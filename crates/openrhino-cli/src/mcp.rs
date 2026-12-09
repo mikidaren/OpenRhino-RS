@@ -121,6 +121,7 @@ pub fn tools() -> Vec<Value> {
                 "height": {"type": "integer", "description": "Image height (default 600)."},
                 "views": {"type": "string", "description": "4view (default 2x2 grid) | perspective | front | top | right."},
                 "bg": {"type": "string", "description": "dark (default) | light."},
+                "mode": {"type": "string", "description": "Rhino 9 display mode: shaded (default) | arctic | technical."},
                 "freecad_cmd": {"type": "string"},
             }),
             &["input_path", "output_path"],
@@ -554,6 +555,7 @@ fn run_tool(name: &str, arguments: &Map<String, Value>) -> Value {
             for (key, flag) in [
                 ("views", "--views"),
                 ("bg", "--bg"),
+                ("mode", "--mode"),
                 ("freecad_cmd", "--freecad-cmd"),
             ] {
                 if let Some(text) = arg(arguments, key) {

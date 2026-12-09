@@ -531,6 +531,21 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             vec![output("geometry", Geometry, empty_geometry())],
         ),
         spec(
+            "solid.chamfer_box",
+            "Chamfer Box",
+            Solid,
+            true,
+            "Pure node creating a watertight architectural chamfered box: 6 inset flat faces, 12 crisp 45-degree edge chamfers and 8 triangular corner chamfers. bevel is clamped to at most 45% of the smallest dimension.",
+            vec![
+                input("width", Float, f(2.0)),
+                input("depth", Float, f(2.0)),
+                input("height", Float, f(2.0)),
+                input("bevel", Float, f(0.15)),
+                input("center", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
             "solid.cylinder",
             "Cylinder",
             Solid,
@@ -1000,6 +1015,22 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             ],
             vec![output("geometry", Geometry, empty_geometry())],
         ),
+        spec(
+            "arch.level_stack",
+            "Arch Level Stack",
+            Solid,
+            true,
+            "Pure node replicating a geometry translated by (0, 0, z) at each comma-separated elevation in levels_csv. Outputs the merged geometry (when merge is true) and the per-level geometry list.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("levels_csv", String, s("0,4.0,8.0,12.0")),
+                input("merge", Bool, b(true)),
+            ],
+            vec![
+                output("geometry", Geometry, empty_geometry()),
+                output("list", GeometryList, empty_geometry_list()),
+            ],
+        ),
         // ---- SubD (pure) -------------------------------------------------
         spec(
             "subd.box",
@@ -1241,6 +1272,37 @@ pub fn node_catalog() -> Vec<NodeSpec> {
                 input("g", Float, f(220.0)),
                 input("b", Float, f(225.0)),
                 input("name", String, s("")),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "transform.color_pattern",
+            "Color Pattern",
+            Transform,
+            true,
+            "Pure node cycling a semicolon-separated r,g,b palette over a geometry list: mesh idx gets palette[(idx / stride.max(1)) % palette.len()].",
+            vec![
+                input("list", GeometryList, empty_geometry_list()),
+                input(
+                    "palette_csv",
+                    String,
+                    s("204,62,52;226,182,52;46,98,168;58,138,88"),
+                ),
+                input("stride", Int, i(1)),
+            ],
+            vec![output("list", GeometryList, empty_geometry_list())],
+        ),
+        spec(
+            "transform.orient",
+            "Orient",
+            Transform,
+            true,
+            "Pure node orienting a geometry for a facade: rotate around X by tilt_deg, then around Z by facing_deg, then translate by origin.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("origin", Vec3, v(0.0, 0.0, 0.0)),
+                input("facing_deg", Float, f(0.0)),
+                input("tilt_deg", Float, f(0.0)),
             ],
             vec![output("geometry", Geometry, empty_geometry())],
         ),
@@ -1556,7 +1618,7 @@ mod tests {
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 100);
+        assert_eq!(catalog.len(), 104);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -1658,6 +1720,10 @@ mod tests {
             "list.collect_curves",
             "list.collect_geometry",
             "transform.scale_xyz",
+            "solid.chamfer_box",
+            "arch.level_stack",
+            "transform.color_pattern",
+            "transform.orient",
         ] {
             find(&catalog, kind);
         }

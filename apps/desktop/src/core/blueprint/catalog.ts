@@ -483,6 +483,110 @@ export function buildCatalog(): NodeSpec[] {
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
     spec(
+      "transform.set_color", "Set Color", "Transform", true,
+      "Pure node tagging a geometry with an RGB color (clamped to 0..=255) and, when non-empty, a new name. A GeometryList input is merged gracefully.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("r", "Float", fv(220)), inp("g", "Float", fv(220)), inp("b", "Float", fv(225)),
+        inp("name", "String", sv("")),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "transform.scale_xyz", "Scale XYZ", "Transform", true,
+      "Pure node non-uniformly scaling a geometry by sx/sy/sz around a center point, flipping triangle winding when sx*sy*sz < 0 and recomputing outward normals.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("sx", "Float", fv(1)), inp("sy", "Float", fv(1)), inp("sz", "Float", fv(1)),
+        inp("center", "Vec3", vecPin(0, 0, 0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "list.array_2d", "List Array 2D", "List", true,
+      "Pure node replicating a geometry over a count_x by count_y grid with translation (ix*step_x, iy*step_y, iy*step_z), so step_y builds a plan grid and step_z stacks facade floors. merge=true also outputs one merged geometry preserving color and name.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("count_x", "Int", iv(4)), inp("count_y", "Int", iv(3)),
+        inp("step_x", "Float", fv(3.6)), inp("step_y", "Float", fv(0)), inp("step_z", "Float", fv(3.2)),
+        inp("merge", "Bool", bv(true)),
+      ],
+      [
+        outp("geometry", "Geometry", emptyGeometryPin()),
+        outp("list", "GeometryList", { kind: "GeometryList", value: [] }),
+      ],
+    ),
+    spec(
+      "list.collect_geometry", "List Collect Geometry", "List", true,
+      "Pure node collecting list_a plus every wired non-empty geometry in g0..g7, in order. When merge is true it also outputs one merged geometry preserving the first non-default color and first non-empty name.",
+      [
+        inp("list_a", "GeometryList", { kind: "GeometryList", value: [] }),
+        inp("g0", "Geometry", emptyGeometryPin()), inp("g1", "Geometry", emptyGeometryPin()),
+        inp("g2", "Geometry", emptyGeometryPin()), inp("g3", "Geometry", emptyGeometryPin()),
+        inp("g4", "Geometry", emptyGeometryPin()), inp("g5", "Geometry", emptyGeometryPin()),
+        inp("g6", "Geometry", emptyGeometryPin()), inp("g7", "Geometry", emptyGeometryPin()),
+        inp("merge", "Bool", bv(true)),
+      ],
+      [
+        outp("list", "GeometryList", { kind: "GeometryList", value: [] }),
+        outp("geometry", "Geometry", emptyGeometryPin()),
+      ],
+    ),
+    spec(
+      "panel.louvers", "Panel Louvers", "Solid", true,
+      "Pure node building kinetic louver blades over lofted curves, or over a parametric cylinder ring (radius/height/center) when no curves are wired; open_angle_deg rotates each blade about its span axis.",
+      [
+        inp("curves", "CurveList", { kind: "CurveList", value: [] }),
+        inp("u_divs", "Int", iv(16)), inp("v_divs", "Int", iv(8)),
+        inp("blade_d", "Float", fv(0.65)), inp("blade_t", "Float", fv(0.06)),
+        inp("open_angle_deg", "Float", fv(35)), inp("along_u", "Bool", bv(true)),
+        inp("radius", "Float", fv(18)), inp("height", "Float", fv(12)),
+        inp("center", "Vec3", vecPin(0, 0, 0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "arch.box_frame", "Arch Box Frame", "Solid", true,
+      "Pure node creating a recessed structural bay / loggia box frame centered at an origin with its base at origin.z.",
+      [
+        inp("width", "Float", fv(3.6)), inp("depth", "Float", fv(2)), inp("height", "Float", fv(3)),
+        inp("wall_t", "Float", fv(0.25)), inp("slab_t", "Float", fv(0.25)),
+        inp("back_wall", "Bool", bv(true)), inp("origin", "Vec3", vecPin(0, 0, 0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "arch.window_bay", "Arch Window Bay", "Solid", true,
+      "Pure node creating a recessed curtain-wall window bay with perimeter frame, mullions, transoms and recessed glass.",
+      [
+        inp("width", "Float", fv(3)), inp("height", "Float", fv(3.2)),
+        inp("recess_depth", "Float", fv(0.45)), inp("frame_w", "Float", fv(0.12)),
+        inp("cols", "Int", iv(3)), inp("rows", "Int", iv(2)),
+        inp("mullion_w", "Float", fv(0.06)), inp("origin", "Vec3", vecPin(0, 0, 0)),
+      ],
+      [outp("frame", "Geometry", emptyGeometryPin()), outp("glass", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "arch.fluted_pier", "Arch Fluted Pier", "Solid", true,
+      "Pure node creating a deeply fluted curved facade pier extruded from origin.z.",
+      [
+        inp("width", "Float", fv(0.85)), inp("depth", "Float", fv(0.65)), inp("height", "Float", fv(3.8)),
+        inp("flute_depth", "Float", fv(0.22)), inp("segments", "Int", iv(12)),
+        inp("origin", "Vec3", vecPin(0, 0, 0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "arch.tapered_piloti", "Arch Tapered Piloti", "Solid", true,
+      "Pure node creating a sculpted tapered piloti frustum between bottom and top rectangles.",
+      [
+        inp("bottom_w", "Float", fv(0.9)), inp("bottom_d", "Float", fv(1.2)),
+        inp("top_w", "Float", fv(1.6)), inp("top_d", "Float", fv(2.2)),
+        inp("height", "Float", fv(7)), inp("origin", "Vec3", vecPin(0, 0, 0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
       "output.viewport", "Viewport Output", "Output", false,
       "Executes: sends a geometry to the 3D viewport with a name, layer and RGB color.",
       [

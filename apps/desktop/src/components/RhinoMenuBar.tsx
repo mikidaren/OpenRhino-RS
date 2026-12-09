@@ -20,6 +20,7 @@ interface MenuItemSpec {
   command?: string;
   action?: MenuAction;
   shortcut?: string;
+  divider?: boolean;
 }
 
 interface MenuSpec {
@@ -43,6 +44,10 @@ const MENUS: MenuSpec[] = [
       { en: "Export OBJ", zh: "导出 OBJ", command: "ExportOBJ" },
       { en: "Export STL", zh: "导出 STL", command: "ExportSTL" },
       { en: "Export IGES", zh: "导出 IGES", command: "ExportIGES" },
+      { en: "", zh: "", divider: true },
+      { en: "Showcase: Kinetic Stadium", zh: "案例：可动表皮体育场", command: "ShowcaseKinetic" },
+      { en: "Showcase: Modernist Slab (Unité)", zh: "案例：现代主义集合住宅", command: "ShowcaseUnite" },
+      { en: "Showcase: Fluted Tower (SOM 28&7)", zh: "案例：槽纹陶土商业塔楼", command: "ShowcaseSom" },
       { en: "Options…", zh: "选项…", action: "options", shortcut: "Ctrl+," },
     ],
   },
@@ -313,7 +318,15 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
             </button>
             {open && (
               <div className="rhino-menu__dropdown" role="menu" aria-label={label}>
-                {menu.items.map((item) => (
+                {menu.items.map((item) =>
+                  item.divider ? (
+                    <div
+                      key="showcase-divider"
+                      role="separator"
+                      aria-hidden="true"
+                      style={{ height: 1, background: "rgba(255,255,255,0.16)", margin: "5px 8px" }}
+                    />
+                  ) : (
                   <button
                     key={`${item.en}-${item.command ?? item.action ?? ""}`}
                     type="button"
@@ -327,7 +340,8 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
                     <span className="rhino-menu__item-label">{lang === "zh-CN" ? item.zh : item.en}</span>
                     {item.shortcut && <span className="rhino-menu__item-shortcut">{item.shortcut}</span>}
                   </button>
-                ))}
+                  ),
+                )}
               </div>
             )}
           </div>

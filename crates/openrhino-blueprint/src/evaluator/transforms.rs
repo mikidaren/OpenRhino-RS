@@ -98,6 +98,15 @@ impl<'a> Evaluator<'a> {
         let r = self.in_i64(node, "r");
         let g = self.in_i64(node, "g");
         let b = self.in_i64(node, "b");
+        // Explicit color only when set in params or wired; otherwise an
+        // upstream mesh color (e.g. from transform.set_color) is preserved
+        // instead of being overwritten by viewport defaults.
+        let explicit_color = ["r", "g", "b"].iter().any(|pin| {
+            node.params.contains_key(*pin)
+                || self
+                    .incoming
+                    .contains_key(&(node.id.clone(), (*pin).to_string()))
+        });
 
         let mut incoming_meshes: Vec<TriMesh> = match value {
             PinValue::Geometry(mesh) => vec![mesh],
@@ -128,7 +137,13 @@ impl<'a> Evaluator<'a> {
             } else if mesh.layer.trim().is_empty() {
                 mesh.layer = "Default".to_string();
             }
-            if !(r == 0 && g == 0 && b == 0) {
+            let preserve_upstream_color = !explicit_color
+                && mesh.color != [192, 192, 192]
+                && mesh.color != [255, 255, 255];
+            if !preserve_upstream_color
+                && explicit_color
+                && !(r == 0 && g == 0 && b == 0)
+            {
                 mesh.color = [clamp_u8(r), clamp_u8(g), clamp_u8(b)];
             }
             if mesh.id.trim().is_empty() {

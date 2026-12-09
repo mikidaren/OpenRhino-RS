@@ -64,7 +64,7 @@ fn help_text() -> &'static str {
        openrhino eval <blueprint.json> [--param key=value ...] [--out-step <p>] [--out-iges <p>] [--out-obj <p>] [--out-stl <p>] [--json]\n\
        openrhino cmd <command-string> | --script <file> [--doc <scene.json>] [--out-doc <scene.json>] [--out-step <p>] [--out-obj <p>] [--out-stl <p>] [--json]\n\
        openrhino inspect <path> [--sections z1,z2,...] [--freecad-cmd <path>] [--json]\n\
-       openrhino render <input> --out <preview.png> [--width 1200] [--height 600] [--views 4view|perspective|front|top] [--bg dark|light] [--json]\n\
+       openrhino render <input> --out <preview.png> [--width 1200] [--height 600] [--views 4view|perspective|front|top] [--bg dark|light] [--mode shaded|arctic|technical] [--json]\n\
        openrhino animate <input> --out <demo.gif> [--param key=start..end ...] [--orbit a0..a1] [--elevation 26] [--frames 24] [--fps 12] [--ping-pong] [--width 640] [--height 480] [--views perspective|4view] [--bg dark|light] [--save-keyframes <dir>] [--json]\n\
        openrhino convert <input> <output> [--freecad-cmd <path>] [--json]\n\
        openrhino freecad status | sync <path> | install-macro [--freecad-cmd <path>] [--launch] [--json]\n\
@@ -142,6 +142,7 @@ const VALUE_FLAGS: &[&str] = &[
     "height",
     "views",
     "bg",
+    "mode",
     "orbit",
     "elevation",
     "frames",
@@ -432,13 +433,15 @@ fn run_render(rest: &[String]) -> CliResult<Value> {
         .to_string();
     let width = parse_render_dim(args.value("width"), 1200, "width")?;
     let height = parse_render_dim(args.value("height"), 600, "height")?;
-    render::render_file(
+    let display_mode = render::parse_mode(args.value("mode").unwrap_or("shaded"))?;
+    render::render_file_with_mode(
         Path::new(&input),
         Path::new(&out),
         width,
         height,
         args.value("views").unwrap_or("4view"),
         args.value("bg").unwrap_or("dark"),
+        display_mode,
         args.value("freecad-cmd"),
     )
 }

@@ -25,6 +25,78 @@
 .vp-hud--bottom-left { left: 10px; bottom: 10px; flex-direction: column; align-items: flex-start; }
 .vp-hud--bottom-right { right: 10px; bottom: 10px; flex-direction: column; align-items: flex-end; pointer-events: none; }
 
+/* ---------- Rhino 9 top-left `Perspective ▾` title dropdown ---------- */
+.vp-title-wrap { position: relative; pointer-events: auto; }
+.vp-title-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 24px; padding: 0 10px;
+  border-radius: 3px;
+  border: 1px solid rgba(31, 111, 235, 0.55);
+  background: #1f6feb; color: #fff;
+  font-size: 11.5px; font-weight: 700; letter-spacing: 0.01em; white-space: nowrap;
+  box-shadow: 0 2px 10px rgba(31, 111, 235, 0.45), var(--ring);
+  cursor: pointer;
+}
+.vp-title-pill:hover { background: #2b7bff; }
+.vp-title-pill svg { opacity: 0.85; flex: none; }
+.vp-title-menu {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 30;
+  min-width: 188px; padding: 4px;
+  border-radius: 3px;
+  background: var(--glass-strong);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: var(--ring), 0 12px 32px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--text-1);
+}
+.vp-title-menu--above { top: auto; bottom: calc(100% + 6px); }
+.vp-title-menu__heading {
+  padding: 5px 8px 3px;
+  font-size: 9.5px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--text-2); white-space: nowrap;
+}
+.vp-title-menu__item {
+  display: flex; align-items: center; gap: 6px;
+  width: 100%; height: 24px; padding: 0 8px;
+  border: none; border-radius: 3px; background: transparent;
+  color: var(--text-1); font-size: 11.5px; font-weight: 500; text-align: left;
+  white-space: nowrap; cursor: pointer;
+}
+.vp-title-menu__item:hover { background: rgba(31, 111, 235, 0.18); color: var(--text-0); }
+.vp-title-menu__item.is-active {
+  background: rgba(31, 111, 235, 0.28); color: var(--text-0); font-weight: 600;
+}
+.vp-title-menu__check {
+  width: 14px; flex: none; text-align: center;
+  color: #7db3ff; font-size: 11px; font-weight: 700;
+}
+.vp-title-menu__dim { color: var(--text-2); font-size: 10.5px; }
+.vp-title-menu__shortcut {
+  margin-left: auto; padding-left: 14px;
+  color: var(--text-2); font-family: var(--mono); font-size: 10px; font-variant-numeric: tabular-nums;
+}
+.vp-title-menu__divider { height: 1px; margin: 4px 2px; background: rgba(255, 255, 255, 0.12); }
+.vp-display-badge { height: 22px; }
+
+/* Light display modes (Arctic/Technical/Pen): title menu stays crisp + flat */
+.viewport3d.is-light-mode .vp-title-menu {
+  background: rgba(255, 255, 255, 0.97);
+  border-color: rgba(30, 36, 48, 0.22);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.7), 0 12px 32px rgba(30, 36, 48, 0.22);
+  color: #232b3a;
+}
+.viewport3d.is-light-mode .vp-title-menu__heading { color: #72809a; }
+.viewport3d.is-light-mode .vp-title-menu__item { color: #232b3a; }
+.viewport3d.is-light-mode .vp-title-menu__item:hover { background: rgba(31, 111, 235, 0.12); color: #101623; }
+.viewport3d.is-light-mode .vp-title-menu__item.is-active { background: #1f6feb; color: #fff; }
+.viewport3d.is-light-mode .vp-title-menu__check { color: #7db3ff; }
+.viewport3d.is-light-mode .vp-title-menu__item.is-active .vp-title-menu__check { color: #fff; }
+.viewport3d.is-light-mode .vp-title-menu__dim,
+.viewport3d.is-light-mode .vp-title-menu__shortcut { color: #72809a; }
+.viewport3d.is-light-mode .vp-title-menu__item.is-active .vp-title-menu__dim { color: rgba(255, 255, 255, 0.8); }
+.viewport3d.is-light-mode .vp-title-menu__divider { background: rgba(30, 36, 48, 0.14); }
+
 .vp-hud__group {
   display: flex; gap: 2px; padding: 3px; border-radius: 999px;
   background: var(--glass);
@@ -36,7 +108,8 @@
 .vp-pill {
   display: inline-flex; align-items: center; gap: 5px;
   border: none; background: transparent; color: var(--text-2);
-  padding: 4px 10px; border-radius: 999px;
+  min-height: 22px;
+  padding: 3px 10px; border-radius: 999px;
   font-size: 11px; font-weight: 600; white-space: nowrap;
 }
 .vp-pill:hover { color: var(--text-0); }

@@ -507,7 +507,9 @@ impl<'a> Evaluator<'a> {
             | "arch.wall_openings" | "arch.stair_flight"
             | "arch.extrude_profile" | "list.array_2d"
             | "list.collect_curves" | "list.collect_geometry"
-            | "transform.scale_xyz" => {
+            | "transform.scale_xyz" | "solid.chamfer_box"
+            | "arch.level_stack" | "transform.color_pattern"
+            | "transform.orient" => {
                 self.diagnose(
                     Some(&node.id),
                     "warning",

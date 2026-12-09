@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
-import { Crosshair, Maximize2, MousePointer2 } from "lucide-react";
+import { ChevronDown, Crosshair, Maximize2, MousePointer2 } from "lucide-react";
 import type {
   ArchObjectProps,
   CameraPreset,
@@ -213,6 +213,29 @@ export default function Viewport3D({
   const [hoverSnap, setHoverSnap] = useState<SnapHit | null>(null);
   const [hoverScreen, setHoverScreen] = useState<{ x: number; y: number } | null>(null);
   const [pushPullUi, setPushPullUi] = useState<{ distance: number; x: number; y: number } | null>(null);
+  /* Rhino 9 viewport title dropdown: anchored at the top-left title pill
+     ("title") or above the bottom-left active-mode badge ("badge"). */
+  const [titleMenuAnchor, setTitleMenuAnchor] = useState<"title" | "badge" | null>(null);
+  const titleMenuRef = useRef<HTMLDivElement | null>(null);
+  const badgeMenuRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!titleMenuAnchor) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (titleMenuRef.current?.contains(target) || badgeMenuRef.current?.contains(target)) return;
+      setTitleMenuAnchor(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setTitleMenuAnchor(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [titleMenuAnchor]);
 
   /* ---- live mirrors read by native handlers / three loop ---- */
   const aidsRef = useRef(aids);
@@ -2049,6 +2072,132 @@ export default function Viewport3D({
     ? `Face ${subObjectSelection.triangleIndices.length} tris · ${(subObjectSelection.area ?? 0).toFixed(2)}`
     : null;
 
+  /* Rhino 9 `Perspective ▾` title dropdown data (bilingual when zh-CN). */
+  const isZh = language === "zh-CN";
+  const activeDisplayMode =
+    DISPLAY_MODES.find((m) => m.id === displayMode) ?? { id: "shaded" as DisplayMode, label: "Shaded" };
+  const DISPLAY_MODE_ZH: Partial<Record<DisplayMode, string>> = {
+    wireframe: "线框",
+    shaded: "着色",
+    ghosted: "幽灵",
+    xray: "X光",
+    rendered: "渲染",
+    arctic: "北极",
+    technical: "技术",
+    pen: "钢笔",
+  };
+  const VIEW_ZH: Partial<Record<CameraPreset, string>> = {
+    perspective: "透视",
+    top: "顶视",
+    front: "前视",
+    right: "右视",
+  };
+  const activeTitlePreset = viewportLayout === "4view" ? activePane : cameraPreset;
+  const applyTitleMenuPreset = (preset: CameraPreset) => {
+    onCameraPresetChange?.(preset);
+    setActivePanePreset(preset);
+    if (viewportLayout === "4view") onViewportLayoutChange?.("single");
+    setTitleMenuAnchor(null);
+  };
+  const renderTitleMenu = () => (
+    <div
+      className={`vp-title-menu${titleMenuAnchor === "badge" ? " vp-title-menu--above" : ""}`}
+      role="menu"
+      aria-label={isZh ? "视图与显示模式" : "Viewport menu"}
+    >
+      <div className="vp-title-menu__heading">
+        {isZh ? "显示模式 · Display Modes" : "Display Modes"}
+      </div>
+      {DISPLAY_MODES.map((m) => {
+        const isActiveMode = displayMode === m.id;
+        const zhLabel = DISPLAY_MODE_ZH[m.id];
+        return (
+          <button
+            key={m.id}
+            type="button"
+            role="menuitemradio"
+            aria-checked={isActiveMode}
+            className={`vp-title-menu__item${isActiveMode ? " is-active" : ""}`}
+            onClick={() => {
+              onDisplayModeChange?.(m.id);
+              setTitleMenuAnchor(null);
+            }}
+            title={zhLabel ? `${m.label} · ${zhLabel}` : m.label}
+          >
+            <span className="vp-title-menu__check">{isActiveMode ? "✓" : ""}</span>
+            <span>{isZh && zhLabel ? zhLabel : m.label}</span>
+            {isZh && zhLabel ? <span className="vp-title-menu__dim">{m.label}</span> : null}
+          </button>
+        );
+      })}
+      <div className="vp-title-menu__divider" role="separator" />
+      <div className="vp-title-menu__heading">{isZh ? "设置视图 · Set View" : "Set View"}</div>
+      {CAMERA_PRESETS.map((p) => {
+        const isActiveView = activeTitlePreset === p.id;
+        const zhLabel = VIEW_ZH[p.id];
+        return (
+          <button
+            key={p.id}
+            type="button"
+            role="menuitemradio"
+            aria-checked={isActiveView}
+            className={`vp-title-menu__item${isActiveView ? " is-active" : ""}`}
+            onClick={() => applyTitleMenuPreset(p.id)}
+            title={zhLabel ? `${p.label} · ${zhLabel}` : p.label}
+          >
+            <span className="vp-title-menu__check">{isActiveView ? "✓" : ""}</span>
+            <span>{isZh && zhLabel ? zhLabel : p.label}</span>
+            {isZh && zhLabel ? <span className="vp-title-menu__dim">{p.label}</span> : null}
+          </button>
+        );
+      })}
+      <button
+        type="button"
+        role="menuitemcheckbox"
+        aria-checked={viewportLayout === "4view"}
+        className={`vp-title-menu__item${viewportLayout === "4view" ? " is-active" : ""}`}
+        onClick={() => {
+          onViewportLayoutChange?.(viewportLayout === "4view" ? "single" : "4view");
+          setTitleMenuAnchor(null);
+        }}
+        title={isZh ? "4View 四视图布局" : "Toggle Rhino 4View layout"}
+      >
+        <span className="vp-title-menu__check">{viewportLayout === "4view" ? "✓" : ""}</span>
+        <span>4View</span>
+        {isZh ? <span className="vp-title-menu__dim">四视图</span> : null}
+      </button>
+      <div className="vp-title-menu__divider" role="separator" />
+      <button
+        type="button"
+        role="menuitem"
+        className="vp-title-menu__item"
+        onClick={() => {
+          fitAllPanes(false);
+          setTitleMenuAnchor(null);
+        }}
+        title={isZh ? "缩放以显示全部对象 (ZE)" : "Zoom Extents (ZE) — fit all objects"}
+      >
+        <span className="vp-title-menu__check" />
+        <span>{isZh ? "缩放至全部" : "Zoom Extents"}</span>
+        <span className="vp-title-menu__shortcut">ZE</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        className="vp-title-menu__item"
+        onClick={() => {
+          fitSelectedPanes();
+          setTitleMenuAnchor(null);
+        }}
+        title={isZh ? "缩放以显示选中对象 (ZS)" : "Zoom Selected (ZS) — fit selected objects"}
+      >
+        <span className="vp-title-menu__check" />
+        <span>{isZh ? "缩放至选中" : "Zoom Selected"}</span>
+        <span className="vp-title-menu__shortcut">ZS</span>
+      </button>
+    </div>
+  );
+
   const marqueeRect = marquee
     ? {
         left: Math.min(marquee.startX, marquee.curX),
@@ -2376,25 +2525,31 @@ export default function Viewport3D({
         </div>
       )}
 
-      {/* Top-left view-preset HUD (single view; in 4View the tabs replace it) */}
+      {/* Top-left Rhino 9 title pill: `Perspective ▾` dropdown (single view;
+          in 4View the per-pane tabs replace it). Double-click toggles 4View. */}
       {viewportLayout === "single" && (
         <div className="vp-hud vp-hud--top-left">
-          <div className="vp-hud__group" role="group" aria-label="Camera preset">
-            {CAMERA_PRESETS.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                className={`vp-pill${cameraPreset === p.id ? " is-active" : ""}`}
-                onClick={() => {
-                  onCameraPresetChange?.(p.id);
-                  setActivePanePreset(p.id);
-                }}
-                onDoubleClick={() => handlePresetPillDoubleClick(p.id)}
-                title={`${p.label} view — double-click active view for 4View`}
-              >
-                {p.label}
-              </button>
-            ))}
+          <div className="vp-title-wrap" ref={titleMenuRef}>
+            <button
+              type="button"
+              className="vp-title-pill"
+              aria-haspopup="menu"
+              aria-expanded={titleMenuAnchor === "title"}
+              onClick={() => setTitleMenuAnchor((prev) => (prev === "title" ? null : "title"))}
+              onDoubleClick={() => {
+                handlePresetPillDoubleClick(cameraPreset);
+                setTitleMenuAnchor(null);
+              }}
+              title={
+                isZh
+                  ? "视图与显示模式 — 双击切换 4View"
+                  : "View & display modes — double-click toggles 4View"
+              }
+            >
+              {PRESET_LABEL[cameraPreset]}
+              <ChevronDown size={12} />
+            </button>
+            {titleMenuAnchor === "title" && renderTitleMenu()}
           </div>
         </div>
       )}
@@ -2492,33 +2647,25 @@ export default function Viewport3D({
             </span>
           )}
         </div>
-        <div
-          className="vp-hud__group"
-          role="group"
-          aria-label="Display mode"
-          style={
-            isLightBackdrop
-              ? {
-                  flexWrap: "wrap",
-                  maxWidth: 520,
-                  background: "rgba(248,250,252,0.9)",
-                  border: "1px solid rgba(15,23,42,0.14)",
-                }
-              : { flexWrap: "wrap", maxWidth: 520 }
-          }
-        >
-          {DISPLAY_MODES.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              className={`vp-pill${displayMode === m.id ? " is-active" : ""}`}
-              style={isLightBackdrop && displayMode !== m.id ? { color: "#334155" } : undefined}
-              onClick={() => onDisplayModeChange?.(m.id)}
-              title={`${m.label} display`}
-            >
-              {m.label}
-            </button>
-          ))}
+        {/* Tiny active-mode badge — the full Display Modes list lives in the
+            Rhino 9 `Perspective ▾` dropdown (also opened from here). */}
+        <div className="vp-title-wrap" ref={badgeMenuRef}>
+          <button
+            type="button"
+            className="vp-pill vp-pill--action vp-display-badge"
+            aria-haspopup="menu"
+            aria-expanded={titleMenuAnchor === "badge"}
+            onClick={() => setTitleMenuAnchor((prev) => (prev === "badge" ? null : "badge"))}
+            title={
+              isZh
+                ? `${DISPLAY_MODE_ZH[displayMode] ?? activeDisplayMode.label} 显示模式 — 打开视图菜单`
+                : `${activeDisplayMode.label} display — open viewport menu`
+            }
+          >
+            {isZh ? (DISPLAY_MODE_ZH[displayMode] ?? activeDisplayMode.label) : activeDisplayMode.label}
+            <ChevronDown size={11} />
+          </button>
+          {titleMenuAnchor === "badge" && renderTitleMenu()}
         </div>
       </div>
 

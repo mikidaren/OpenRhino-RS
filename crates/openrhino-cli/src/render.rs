@@ -87,6 +87,102 @@ pub fn parse_bg(raw: &str) -> CliResult<Bg> {
     }
 }
 
+/// Crisp matte alabaster white override for Arctic mode.
+const ARCTIC_COLOR: [u8; 3] = [242, 244, 247];
+/// Clean light studio paper backdrop used by Arctic mode on a light bg.
+const ARCTIC_BACKDROP: [u8; 3] = [234, 237, 242];
+/// Flat architectural paper fill for Technical mode.
+const TECHNICAL_FILL: [u8; 3] = [245, 243, 238];
+/// Dark ink for Technical crease/silhouette edges.
+const TECHNICAL_INK: [u8; 3] = [34, 38, 46];
+
+/// Rhino 9 display mode (`--mode shaded|arctic|technical`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenderMode {
+    /// Default Rhino 9 Studio 3-point lighting + material colors.
+    Shaded,
+    /// Pure-white architectural clay mode with sky-dome ambient occlusion.
+    Arctic,
+    /// Flat paper fill with razor-sharp dark ink edges.
+    Technical,
+}
+
+impl RenderMode {
+    pub fn name(self) -> &'static str {
+        match self {
+            RenderMode::Shaded => "shaded",
+            RenderMode::Arctic => "arctic",
+            RenderMode::Technical => "technical",
+        }
+    }
+
+    /// Panel backdrop: Arctic on a light bg uses its studio paper
+    /// `[234, 237, 242]`; every other combination keeps the bg theme.
+    fn backdrop_rgb(self, bg: Bg) -> [u8; 3] {
+        match (self, bg) {
+            (RenderMode::Arctic, Bg::Light) => ARCTIC_BACKDROP,
+            _ => bg.rgb(),
+        }
+    }
+
+    /// Base fill color, overriding the mesh/material color where the
+    /// mode demands it (Arctic alabaster, Technical paper).
+    fn fill_rgb(self, fallback: [f64; 3]) -> [f64; 3] {
+        match self {
+            RenderMode::Shaded => fallback,
+            RenderMode::Arctic => u8_rgb(ARCTIC_COLOR),
+            RenderMode::Technical => u8_rgb(TECHNICAL_FILL),
+        }
+    }
+
+    fn light_rgb(self, n: Vec3) -> [f64; 3] {
+        match self {
+            RenderMode::Shaded => studio_light_rgb(n),
+            RenderMode::Arctic => arctic_light_rgb(n),
+            // Technical is a flat paper fill: no directional shading.
+            RenderMode::Technical => [1.0, 1.0, 1.0],
+        }
+    }
+
+    /// Barycentric crease threshold; Technical draws bolder ink edges.
+    fn edge_threshold(self) -> f64 {
+        match self {
+            RenderMode::Technical => 0.048,
+            _ => 0.035,
+        }
+    }
+
+    /// Multiplicative crease darkening for non-ink modes. Arctic uses a
+    /// soft `0.86` instead of the shaded mode's harsh darkening;
+    /// Technical creases are drawn as ink, so this never darkens them.
+    fn edge_factor(self) -> f64 {
+        match self {
+            RenderMode::Shaded => 0.68,
+            RenderMode::Arctic => 0.86,
+            RenderMode::Technical => 1.0,
+        }
+    }
+}
+
+pub fn parse_mode(raw: &str) -> CliResult<RenderMode> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "shaded" => Ok(RenderMode::Shaded),
+        "arctic" => Ok(RenderMode::Arctic),
+        "technical" => Ok(RenderMode::Technical),
+        other => Err(format!(
+            "unknown --mode '{other}'; expected shaded, arctic or technical"
+        )),
+    }
+}
+
+fn u8_rgb(rgb: [u8; 3]) -> [f64; 3] {
+    [
+        f64::from(rgb[0]) / 255.0,
+        f64::from(rgb[1]) / 255.0,
+        f64::from(rgb[2]) / 255.0,
+    ]
+}
+
 // ---------------------------------------------------------------------------
 // Camera / projection
 // ---------------------------------------------------------------------------
@@ -218,6 +314,18 @@ fn studio_light_rgb(n: Vec3) -> [f64; 3] {
         0.28 + 0.72 * key_diff * 0.96 + 0.22 * sky_diff * 0.90 + 0.10 * ground_diff * 0.92,
         0.28 + 0.72 * key_diff * 0.90 + 0.22 * sky_diff * 1.05 + 0.10 * ground_diff * 0.82,
     ]
+}
+
+/// Soft sky-dome ambient-occlusion lighting for Arctic mode: a bright
+/// overhead sky (up-facing normal), a gentle ground bounce, and a faint
+/// cool frontal fill over a high ambient floor, so the white clay stays
+/// crisp and shadowed faces never go harsh or grey.
+fn arctic_light_rgb(n: Vec3) -> [f64; 3] {
+    let sky = n.dot(Vec3::unit_z()).max(0.0);
+    let bounce = n.dot(Vec3::new(0.0, 0.0, -1.0)).max(0.0);
+    let fill = n.dot(Vec3::new(0.2, -0.4, 0.85).normalize()).max(0.0);
+    let v = 0.62 + 0.30 * sky + 0.14 * bounce + 0.08 * fill;
+    [v * 0.98, v * 0.99, v * 1.02]
 }
 
 // ---------------------------------------------------------------------------
@@ -373,6 +481,7 @@ fn render_panel(
     center: Vec3,
     radius: f64,
     panel: &Panel,
+    display_mode: RenderMode,
 ) {
     if panel.w == 0 || panel.h == 0 {
         return;
@@ -382,7 +491,7 @@ fn render_panel(
     // Collect projected triangles (unscaled), then fit to the panel.
     let mut tris: Vec<Tri> = Vec::new();
     for (mi, mesh) in meshes.iter().enumerate() {
-        let color = mesh_color(mesh, mi);
+        let color = display_mode.fill_rgb(mesh_color(mesh, mi));
         let creases = crease_edges(mesh);
         let n = mesh.positions.len();
         for tri in mesh.indices.chunks_exact(3) {
@@ -461,14 +570,15 @@ fn render_panel(
         if n.dot(cam.eye_dir) < 0.0 {
             n = n.scale(-1.0); // two-sided: light the camera-facing side
         }
-        let shade = studio_light_rgb(n);
+        let shade = display_mode.light_rgb(n);
         let view = match cam.eye {
             Some(eye) => (eye - (t.wa + t.wb + t.wc).scale(1.0 / 3.0)).normalize(),
             None => cam.eye_dir,
         };
-        // Subtle glossy highlight from the warm key light only.
+        // Subtle glossy highlight from the warm key light only (Shaded);
+        // Arctic is matte clay and Technical is flat ink, so no specular.
         let key_dot = n.dot(light);
-        let spec = if key_dot > 0.0 {
+        let spec = if display_mode == RenderMode::Shaded && key_dot > 0.0 {
             let refl = (light.scale(-1.0) + n.scale(2.0 * key_dot)).normalize();
             refl.dot(view).max(0.0).powf(28.0) * 0.38
         } else {
@@ -502,15 +612,24 @@ fn render_panel(
                 // boundary/crease edge (w2~0 along AB, w0~0 along BC,
                 // w1~0 along CA). Smooth internal diagonals and smooth
                 // facet boundaries shade seamlessly with no line.
-                let on_crease = (t.crease[0] && w2 < 0.035)
-                    || (t.crease[1] && w0 < 0.035)
-                    || (t.crease[2] && w1 < 0.035);
-                let edge = if on_crease { 0.68 } else { 1.0 };
-                frame[gi] = [
-                    to_byte(t.color[0] * shade[0] * edge + spec),
-                    to_byte(t.color[1] * shade[1] * edge + spec),
-                    to_byte(t.color[2] * shade[2] * edge + spec),
-                ];
+                let edge_threshold = display_mode.edge_threshold();
+                let on_crease = (t.crease[0] && w2 < edge_threshold)
+                    || (t.crease[1] && w0 < edge_threshold)
+                    || (t.crease[2] && w1 < edge_threshold);
+                frame[gi] = if display_mode == RenderMode::Technical && on_crease {
+                    TECHNICAL_INK
+                } else {
+                    let edge = if on_crease {
+                        display_mode.edge_factor()
+                    } else {
+                        1.0
+                    };
+                    [
+                        to_byte(t.color[0] * shade[0] * edge + spec),
+                        to_byte(t.color[1] * shade[1] * edge + spec),
+                        to_byte(t.color[2] * shade[2] * edge + spec),
+                    ]
+                };
             }
         }
     }
@@ -598,6 +717,7 @@ fn draw_dividers(frame: &mut [[u8; 3]], width: u32, height: u32, color: [u8; 3])
 // ---------------------------------------------------------------------------
 
 /// Renders `meshes` into an RGB framebuffer (`width*height` pixels).
+#[allow(dead_code)]
 pub(crate) fn render_image(
     meshes: &[TriMesh],
     width: u32,
@@ -607,7 +727,19 @@ pub(crate) fn render_image(
 ) -> Vec<[u8; 3]> {
     // No orbit override: the perspective panel keeps its exact historical
     // eye direction, so every existing render is pixel-identical.
-    render_image_impl(meshes, width, height, mode, bg, None)
+    render_image_impl(meshes, width, height, mode, bg, None, RenderMode::Shaded)
+}
+
+/// Renders `meshes` in the given Rhino 9 display mode.
+pub(crate) fn render_image_with_mode(
+    meshes: &[TriMesh],
+    width: u32,
+    height: u32,
+    mode: &str,
+    bg: Bg,
+    display_mode: RenderMode,
+) -> Vec<[u8; 3]> {
+    render_image_impl(meshes, width, height, mode, bg, None, display_mode)
 }
 
 /// Renders `meshes` with the perspective camera orbited to the given
@@ -627,7 +759,15 @@ pub fn render_image_orbit(
     let az = azimuth_deg.to_radians();
     let el = elevation_deg.to_radians();
     let eye_dir = Vec3::new(az.cos() * el.cos(), az.sin() * el.cos(), el.sin()).normalize();
-    render_image_impl(meshes, width, height, mode, bg, Some(eye_dir))
+    render_image_impl(
+        meshes,
+        width,
+        height,
+        mode,
+        bg,
+        Some(eye_dir),
+        RenderMode::Shaded,
+    )
 }
 
 fn render_image_impl(
@@ -637,8 +777,9 @@ fn render_image_impl(
     mode: &str,
     bg: Bg,
     orbit_eye: Option<Vec3>,
+    display_mode: RenderMode,
 ) -> Vec<[u8; 3]> {
-    let mut frame = vec![bg.rgb(); (width as usize) * (height as usize)];
+    let mut frame = vec![display_mode.backdrop_rgb(bg); (width as usize) * (height as usize)];
     if width == 0 || height == 0 {
         return frame;
     }
@@ -646,7 +787,16 @@ fn render_image_impl(
     let panels = panel_views(mode, width, height, orbit_eye);
     let mut zbuf = vec![f64::NEG_INFINITY; frame.len()];
     for panel in &panels {
-        render_panel(&mut frame, &mut zbuf, width, meshes, center, radius, panel);
+        render_panel(
+            &mut frame,
+            &mut zbuf,
+            width,
+            meshes,
+            center,
+            radius,
+            panel,
+            display_mode,
+        );
     }
     if mode == "4view" {
         draw_dividers(&mut frame, width, height, bg.divider_rgb());
@@ -737,7 +887,9 @@ pub(crate) fn encode_png(width: u32, height: u32, rgb: &[[u8; 3]]) -> Vec<u8> {
 // File-level entry point (CLI + MCP)
 // ---------------------------------------------------------------------------
 
-/// Loads `input` via `load_any`, renders it, writes PNG to `output`.
+/// Loads `input` via `load_any`, renders it in the default `Shaded`
+/// display mode, writes PNG to `output`.
+#[allow(dead_code)]
 #[allow(clippy::too_many_arguments)]
 pub fn render_file(
     input: &Path,
@@ -746,6 +898,31 @@ pub fn render_file(
     height: u32,
     views: &str,
     bg_raw: &str,
+    freecad_cmd: Option<&str>,
+) -> CliResult<Value> {
+    render_file_with_mode(
+        input,
+        output,
+        width,
+        height,
+        views,
+        bg_raw,
+        RenderMode::Shaded,
+        freecad_cmd,
+    )
+}
+
+/// Loads `input` via `load_any`, renders it in `display_mode`, writes
+/// PNG to `output`.
+#[allow(clippy::too_many_arguments)]
+pub fn render_file_with_mode(
+    input: &Path,
+    output: &Path,
+    width: u32,
+    height: u32,
+    views: &str,
+    bg_raw: &str,
+    display_mode: RenderMode,
     freecad_cmd: Option<&str>,
 ) -> CliResult<Value> {
     let mode = normalize_views(views)?;
@@ -757,7 +934,7 @@ pub fn render_file(
     }
     let doc = load_any(input, freecad_cmd)?;
     let triangle_count: usize = doc.meshes.iter().map(|m| m.indices.len() / 3).sum();
-    let frame = render_image(&doc.meshes, width, height, &mode, bg);
+    let frame = render_image_with_mode(&doc.meshes, width, height, &mode, bg, display_mode);
     let png = encode_png(width, height, &frame);
     std::fs::write(output, &png).map_err(|e| format!("failed to write {}: {e}", output.display()))?;
     Ok(json!({
@@ -769,6 +946,7 @@ pub fn render_file(
         "height": height,
         "views": mode,
         "bg": bg.name(),
+        "mode": display_mode.name(),
         "mesh_count": doc.meshes.len(),
         "triangle_count": triangle_count,
     }))
@@ -897,6 +1075,73 @@ mod tests {
         assert_eq!(parse_bg("light").unwrap(), Bg::Light);
         assert_eq!(parse_bg("DARK").unwrap(), Bg::Dark);
         assert!(parse_bg("blue").is_err());
+    }
+
+    #[test]
+    fn parse_mode_accepts_rhino_modes() {
+        assert_eq!(parse_mode("shaded").unwrap(), RenderMode::Shaded);
+        assert_eq!(parse_mode(" ARCTIC ").unwrap(), RenderMode::Arctic);
+        assert_eq!(parse_mode("Technical").unwrap(), RenderMode::Technical);
+        assert_eq!(RenderMode::Shaded.name(), "shaded");
+        assert_eq!(RenderMode::Arctic.name(), "arctic");
+        assert_eq!(RenderMode::Technical.name(), "technical");
+        assert!(parse_mode("wireframe").is_err());
+        assert!(parse_mode("").is_err());
+    }
+
+    #[test]
+    fn arctic_and_technical_modes_render_distinct_outputs() {
+        let shaded = render_image_with_mode(
+            &scene(),
+            320,
+            240,
+            "perspective",
+            Bg::Dark,
+            RenderMode::Shaded,
+        );
+        let arctic = render_image_with_mode(
+            &scene(),
+            320,
+            240,
+            "perspective",
+            Bg::Light,
+            RenderMode::Arctic,
+        );
+        let technical = render_image_with_mode(
+            &scene(),
+            320,
+            240,
+            "perspective",
+            Bg::Light,
+            RenderMode::Technical,
+        );
+        assert_ne!(shaded, arctic);
+        assert_ne!(arctic, technical);
+        assert_ne!(shaded, technical);
+        // Shaded stays backwards-compatible with the historical path.
+        assert_eq!(
+            shaded,
+            render_image(&scene(), 320, 240, "perspective", Bg::Dark)
+        );
+        // Arctic on a light bg uses its clean studio paper backdrop and
+        // still shades a visible white-clay mesh against it.
+        assert!(arctic.contains(&[234, 237, 242]));
+        assert!(
+            arctic
+                .iter()
+                .filter(|&&px| px != [234, 237, 242])
+                .count()
+                > 300,
+            "arctic mesh should be visible on its paper backdrop"
+        );
+        // Technical is a flat paper fill with razor-sharp dark ink edges.
+        assert!(technical.contains(&[245, 243, 238]));
+        assert!(technical.contains(&[34, 38, 46]));
+        assert_eq!(
+            RenderMode::Arctic.backdrop_rgb(Bg::Light),
+            [234, 237, 242]
+        );
+        assert_eq!(RenderMode::Arctic.backdrop_rgb(Bg::Dark), Bg::Dark.rgb());
     }
 
     #[test]

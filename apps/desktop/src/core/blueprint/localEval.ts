@@ -130,6 +130,341 @@ function pinPlane(value: PinValue | undefined): Plane {
   };
 }
 
+/* ---- Wave-E browser parity: arch primitives, louvers, color ---- */
+
+function colorChannelLocal(value: number, fallback: number): number {
+  const v = finiteOr(value, fallback);
+  return Math.min(255, Math.max(0, Math.round(v)));
+}
+
+function isDefaultMeshColor(c: [number, number, number]): boolean {
+  return (
+    (c[0] === 190 && c[1] === 195 && c[2] === 205) ||
+    (c[0] === 192 && c[1] === 192 && c[2] === 192)
+  );
+}
+
+function pushBoxLocal(
+  mesh: TriMeshData,
+  x0: number, x1: number, y0: number, y1: number, z0: number, z1: number,
+): void {
+  const c: Pt[] = [
+    [x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
+    [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1],
+  ];
+  addQuad(mesh, c[0]!, c[3]!, c[2]!, c[1]!); // bottom -Z
+  addQuad(mesh, c[4]!, c[5]!, c[6]!, c[7]!); // top +Z
+  addQuad(mesh, c[0]!, c[1]!, c[5]!, c[4]!); // front -Y
+  addQuad(mesh, c[2]!, c[3]!, c[7]!, c[6]!); // back +Y
+  addQuad(mesh, c[3]!, c[0]!, c[4]!, c[7]!); // left -X
+  addQuad(mesh, c[1]!, c[2]!, c[6]!, c[5]!); // right +X
+}
+
+function boxFrameMeshLocal(
+  width: number, depth: number, height: number, wallT: number, slabT: number,
+  backWall: boolean, origin: Vec3,
+): TriMeshData {
+  const mesh = emptyMeshData("Box Frame");
+  const w = positiveOr(width, 3.6);
+  const d = positiveOr(depth, 2);
+  const h = positiveOr(height, 3);
+  const wallX = Math.min(Math.max(finiteOr(wallT, 0.25), 0), w * 0.5);
+  const wallBack = Math.min(Math.max(finiteOr(wallT, 0.25), 0), d);
+  const slab = Math.min(Math.max(finiteOr(slabT, 0.25), 0), h * 0.5);
+  const x0 = origin.x - w / 2;
+  const x1 = origin.x + w / 2;
+  const y0 = origin.y - d / 2;
+  const y1 = origin.y + d / 2;
+  const z0 = origin.z;
+  const z1 = z0 + h;
+  const iz0 = z0 + slab;
+  const iz1 = z1 - slab;
+  pushBoxLocal(mesh, x0, x1, y0, y1, z0, z0 + slab);
+  pushBoxLocal(mesh, x0, x1, y0, y1, z1 - slab, z1);
+  pushBoxLocal(mesh, x0, x0 + wallX, y0, y1, iz0, iz1);
+  pushBoxLocal(mesh, x1 - wallX, x1, y0, y1, iz0, iz1);
+  if (backWall) {
+    pushBoxLocal(mesh, x0 + wallX, x1 - wallX, y1 - wallBack, y1, iz0, iz1);
+  }
+  return mesh;
+}
+
+function windowBayMeshesLocal(
+  width: number, height: number, recessDepth: number, frameWIn: number,
+  colsIn: number, rowsIn: number, mullionW: number, origin: Vec3,
+): { frame: TriMeshData; glass: TriMeshData } {
+  const frame = emptyMeshData("Window Frame");
+  const glass = emptyMeshData("Window Glass");
+  const w = positiveOr(width, 3);
+  const h = positiveOr(height, 3.2);
+  const recess = positiveOr(recessDepth, 0.45);
+  const frameW = Math.min(Math.max(finiteOr(frameWIn, 0.12), 0), Math.min(w, h) * 0.5);
+  const mw = positiveOr(mullionW, 0.06);
+  const cols = Math.max(1, colsIn);
+  const rows = Math.max(1, rowsIn);
+  const x0 = origin.x - w / 2;
+  const x1 = origin.x + w / 2;
+  const y0 = origin.y - recess / 2;
+  const y1 = origin.y + recess / 2;
+  const z0 = origin.z;
+  const z1 = z0 + h;
+  const ix0 = x0 + frameW;
+  const ix1 = x1 - frameW;
+  const iz0 = z0 + frameW;
+  const iz1 = z1 - frameW;
+  pushBoxLocal(frame, x0, x1, y0, y1, z0, z0 + frameW);
+  pushBoxLocal(frame, x0, x1, y0, y1, z1 - frameW, z1);
+  pushBoxLocal(frame, x0, ix0, y0, y1, iz0, iz1);
+  pushBoxLocal(frame, ix1, x1, y0, y1, iz0, iz1);
+  const mullionDepth = recess * 0.55;
+  const my0 = origin.y - mullionDepth / 2;
+  const my1 = origin.y + mullionDepth / 2;
+  for (let i = 1; i < cols; i += 1) {
+    const cx = x0 + (w * i) / cols;
+    pushBoxLocal(frame, cx - mw / 2, cx + mw / 2, my0, my1, iz0, iz1);
+  }
+  for (let j = 1; j < rows; j += 1) {
+    const cz = z0 + (h * j) / rows;
+    pushBoxLocal(frame, ix0, ix1, my0, my1, cz - mw / 2, cz + mw / 2);
+  }
+  const glassT = Math.max(recess * 0.12, 0.02);
+  if (ix1 > ix0 && iz1 > iz0) {
+    pushBoxLocal(glass, ix0, ix1, y1 - glassT, y1, iz0, iz1);
+  }
+  return { frame, glass };
+}
+
+function extrudeProfileMeshLocal(
+  name: string, profile: [number, number][], z0: number, height: number,
+): TriMeshData {
+  const mesh = emptyMeshData(name);
+  const n = profile.length;
+  if (n < 3 || !(height > 0)) return mesh;
+  const z1 = z0 + height;
+  const bot: Pt[] = profile.map(([x, y]) => [x, y, z0]);
+  const top: Pt[] = profile.map(([x, y]) => [x, y, z1]);
+  const cen2: [number, number] = [
+    profile.reduce((s, p) => s + p[0], 0) / n,
+    profile.reduce((s, p) => s + p[1], 0) / n,
+  ];
+  const cenBot: Pt = [cen2[0], cen2[1], z0];
+  const cenTop: Pt = [cen2[0], cen2[1], z1];
+  for (let i = 0; i < n; i += 1) {
+    const j = (i + 1) % n;
+    addQuad(mesh, bot[i]!, bot[j]!, top[j]!, top[i]!);
+    addTri(mesh, cenTop, top[i]!, top[j]!);
+    addTri(mesh, cenBot, bot[j]!, bot[i]!);
+  }
+  return mesh;
+}
+
+function flutedPierMeshLocal(
+  width: number, depth: number, height: number, fluteDepthIn: number,
+  segmentsIn: number, origin: Vec3,
+): TriMeshData {
+  const w = positiveOr(width, 0.85);
+  const d = positiveOr(depth, 0.65);
+  const h = positiveOr(height, 3.8);
+  const hw = w / 2;
+  const hd = d / 2;
+  const shoulder = w * 0.12;
+  const fluteW = w - 2 * shoulder;
+  const fluteDepth = Math.min(Math.max(finiteOr(fluteDepthIn, 0.22), 0), d * 0.95);
+  const segments = Math.max(6, segmentsIn);
+  const profile: [number, number][] = [[origin.x - hw, origin.y - hd]];
+  for (let i = 0; i <= segments; i += 1) {
+    const t = i / segments;
+    const x = -hw + shoulder + t * fluteW;
+    const u = 2 * t - 1;
+    profile.push([origin.x + x, origin.y - hd + fluteDepth * (1 - u * u)]);
+  }
+  profile.push([origin.x + hw, origin.y - hd]);
+  profile.push([origin.x + hw, origin.y + hd]);
+  profile.push([origin.x - hw, origin.y + hd]);
+  return extrudeProfileMeshLocal("Fluted Pier", profile, origin.z, h);
+}
+
+function taperedPilotiMeshLocal(
+  bottomW: number, bottomD: number, topW: number, topD: number,
+  height: number, origin: Vec3,
+): TriMeshData {
+  const bw = positiveOr(bottomW, 0.9);
+  const bd = positiveOr(bottomD, 1.2);
+  const tw = positiveOr(topW, 1.6);
+  const td = positiveOr(topD, 2.2);
+  const h = positiveOr(height, 7);
+  const b: Pt[] = [
+    [origin.x - bw / 2, origin.y - bd / 2, origin.z],
+    [origin.x + bw / 2, origin.y - bd / 2, origin.z],
+    [origin.x + bw / 2, origin.y + bd / 2, origin.z],
+    [origin.x - bw / 2, origin.y + bd / 2, origin.z],
+  ];
+  const t: Pt[] = b.map((p, i) => {
+    const sx = i === 1 || i === 2 ? 1 : -1;
+    const sy = i >= 2 ? 1 : -1;
+    void p;
+    return [origin.x + (sx * tw) / 2, origin.y + (sy * td) / 2, origin.z + h];
+  });
+  const mesh = emptyMeshData("Tapered Piloti");
+  const cenB: Pt = [origin.x, origin.y, origin.z];
+  const cenT: Pt = [origin.x, origin.y, origin.z + h];
+  for (let i = 0; i < 4; i += 1) {
+    const j = (i + 1) % 4;
+    addQuad(mesh, b[i]!, b[j]!, t[j]!, t[i]!);
+    addTri(mesh, cenT, t[i]!, t[j]!);
+    addTri(mesh, cenB, b[j]!, b[i]!);
+  }
+  return mesh;
+}
+
+function resampleSectionLocal(curve: CurveData, count: number): Pt[] {
+  const raw = effectivePointsVec(curve.points, curve.closed).map(toPt);
+  if (raw.length === 0) return [];
+  const closed = curve.closed && raw.length > 1;
+  const cols = closed ? count + 1 : count;
+  const out: Pt[] = [];
+  for (let i = 0; i < cols; i += 1) {
+    const t = closed ? i / count : count <= 1 ? 0 : i / (count - 1);
+    let a: Pt;
+    let b: Pt;
+    let f: number;
+    if (closed) {
+      const pos = (((t * raw.length) % raw.length) + raw.length) % raw.length;
+      const i0 = Math.floor(pos);
+      a = raw[i0]!;
+      b = raw[(i0 + 1) % raw.length]!;
+      f = pos - i0;
+    } else if (raw.length === 1) {
+      a = raw[0]!;
+      b = raw[0]!;
+      f = 0;
+    } else {
+      const pos = Math.min(t * (raw.length - 1), raw.length - 1);
+      const i0 = Math.min(Math.floor(pos), raw.length - 2);
+      a = raw[i0]!;
+      b = raw[i0 + 1]!;
+      f = pos - i0;
+    }
+    out.push([
+      a[0] + (b[0] - a[0]) * f,
+      a[1] + (b[1] - a[1]) * f,
+      a[2] + (b[2] - a[2]) * f,
+    ]);
+  }
+  return out;
+}
+
+function louversMeshLocal(
+  curves: CurveData[], uDivsIn: number, vDivsIn: number, bladeDIn: number,
+  bladeTIn: number, openAngleDeg: number, alongU: boolean,
+  radiusIn: number, heightIn: number, center: Vec3,
+): TriMeshData {
+  const mesh = emptyMeshData("Panel Louvers");
+  const uDivs = Math.max(1, uDivsIn);
+  const vDivs = Math.max(1, vDivsIn);
+  const bladeD = positiveOr(bladeDIn, 0.65);
+  const bladeT = Math.max(0.001, finiteOr(bladeTIn, 0.06));
+  const sections: Pt[][] = [];
+  const usable = curves.filter((c) => c.points.length > 0);
+  if (usable.length >= 2) {
+    for (const curve of usable) {
+      const pts = resampleSectionLocal(curve, uDivs);
+      if (pts.length >= 2) sections.push(pts);
+    }
+  }
+  if (sections.length < 2) {
+    sections.length = 0;
+    const radius = positiveOr(radiusIn, 18);
+    const height = positiveOr(heightIn, 12);
+    for (let j = 0; j <= vDivs; j += 1) {
+      const ring: Pt[] = [];
+      for (let i = 0; i <= uDivs; i += 1) {
+        const a = (i / uDivs) * Math.PI * 2;
+        ring.push([
+          center.x + radius * Math.cos(a),
+          center.y + radius * Math.sin(a),
+          center.z + (height * j) / vDivs,
+        ]);
+      }
+      sections.push(ring);
+    }
+  }
+  if (sections.length < 2) return mesh;
+  const cols = Math.min(...sections.map((s) => s.length)) - 1;
+  const rows = sections.length - 1;
+  if (cols < 1 || rows < 1) return mesh;
+  const rad = (finiteOr(openAngleDeg, 35) * Math.PI) / 180;
+  const cosA = Math.cos(rad);
+  const sinA = Math.sin(rad);
+  for (let j = 0; j < rows; j += 1) {
+    for (let i = 0; i < cols; i += 1) {
+      const p00 = sections[j]![i]!;
+      const p10 = sections[j]![i + 1]!;
+      const p01 = sections[j + 1]![i]!;
+      const p11 = sections[j + 1]![i + 1]!;
+      const centerPt: Pt = [
+        (p00[0] + p10[0] + p01[0] + p11[0]) / 4,
+        (p00[1] + p10[1] + p01[1] + p11[1]) / 4,
+        (p00[2] + p10[2] + p01[2] + p11[2]) / 4,
+      ];
+      const uRaw = addPt(subPt(p10, p00), subPt(p11, p01));
+      const vRaw = addPt(subPt(p01, p00), subPt(p11, p10));
+      const uLen = lengthPt(uRaw) / 2;
+      const vLen = lengthPt(vRaw) / 2;
+      let span: Pt;
+      let chordBase: Pt;
+      let spanLen: number;
+      let otherLen: number;
+      if (alongU) {
+        span = uLen > 1e-9 ? normalizePtExact(uRaw) : arbitraryPerpendicularPt(vRaw);
+        chordBase = vLen > 1e-9 ? normalizePtExact(vRaw) : arbitraryPerpendicularPt(span);
+        spanLen = uLen;
+        otherLen = vLen;
+      } else {
+        span = vLen > 1e-9 ? normalizePtExact(vRaw) : arbitraryPerpendicularPt(uRaw);
+        chordBase = uLen > 1e-9 ? normalizePtExact(uRaw) : arbitraryPerpendicularPt(span);
+        spanLen = vLen;
+        otherLen = uLen;
+      }
+      const n0raw = crossPt(span, chordBase);
+      const n0 = lengthPt(n0raw) > 1e-9
+        ? normalizePtExact(n0raw)
+        : arbitraryPerpendicularPt(span);
+      const chordDir = normalizePtExact(
+        addPt(scalePt(chordBase, cosA), scalePt(n0, sinA)),
+      );
+      const nRaw = crossPt(span, chordDir);
+      const nrm = lengthPt(nRaw) > 1e-9 ? normalizePtExact(nRaw) : n0;
+      const halfL = Math.max(spanLen * 0.92, 1e-4) / 2;
+      const chord = otherLen > 1e-9 ? Math.min(bladeD, otherLen * 2.2) : bladeD;
+      const halfD = Math.max(chord, 1e-4) / 2;
+      const halfT = bladeT / 2;
+      const corner = (su: number, sw: number, sn: number): Pt => addPt(
+        centerPt,
+        addPt(
+          addPt(scalePt(span, su * halfL), scalePt(chordDir, sw * halfD)),
+          scalePt(nrm, sn * halfT),
+        ),
+      );
+      const a = corner(-1, -1, -1);
+      const b = corner(1, -1, -1);
+      const c = corner(1, 1, -1);
+      const d = corner(-1, 1, -1);
+      const e = corner(-1, -1, 1);
+      const f = corner(1, -1, 1);
+      const g = corner(1, 1, 1);
+      const h = corner(-1, 1, 1);
+      addQuad(mesh, d, c, b, a);
+      addQuad(mesh, e, f, g, h);
+      addQuad(mesh, a, b, f, e);
+      addQuad(mesh, c, d, h, g);
+      addQuad(mesh, d, a, e, h);
+      addQuad(mesh, b, c, g, f);
+    }
+  }
+  return mesh;
+}
+
 /** Rodrigues rotation of a free vector; degenerate axis is a no-op (Rust). */
 function rotateVectorAxis(v: Pt, axis: Pt, angleRad: number): Pt {
   const len = lengthPt(axis);
@@ -1321,6 +1656,158 @@ class BrowserEvaluator {
       }
       case "transform.merge":
         return { geometry: { kind: "Geometry", value: mergeMeshes([this.geometry(node, "a"), this.geometry(node, "b")]) } };
+      case "transform.set_color": {
+        const mesh = cloneMesh(this.geometry(node, "geometry"));
+        mesh.color = [
+          colorChannelLocal(this.num(node, "r"), 220),
+          colorChannelLocal(this.num(node, "g"), 220),
+          colorChannelLocal(this.num(node, "b"), 225),
+        ];
+        const nm = this.str(node, "name");
+        if (nm.trim()) mesh.name = nm;
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
+      case "transform.scale_xyz": {
+        const sx = finiteOr(this.num(node, "sx"), 1);
+        const sy = finiteOr(this.num(node, "sy"), 1);
+        const sz = finiteOr(this.num(node, "sz"), 1);
+        const scaled = scaleMesh(
+          this.geometry(node, "geometry"),
+          { x: sx, y: sy, z: sz },
+          this.vec(node, "center"),
+        );
+        if (sx * sy * sz < 0) {
+          for (let i = 0; i + 2 < scaled.indices.length; i += 3) {
+            const tmp = scaled.indices[i + 1]!;
+            scaled.indices[i + 1] = scaled.indices[i + 2]!;
+            scaled.indices[i + 2] = tmp;
+          }
+          scaled.normals = scaled.normals.map((n) => [-n[0], -n[1], -n[2]] as Pt);
+        }
+        return { geometry: { kind: "Geometry", value: scaled } };
+      }
+      case "list.array_2d": {
+        const source = this.geometry(node, "geometry");
+        const countX = clampInt(this.int(node, "count_x"), 0, 128);
+        const countY = clampInt(this.int(node, "count_y"), 0, 128);
+        if (source.positions.length === 0) {
+          this.diagnose(node.id, "warning", "list.array_2d: geometry is empty.");
+          return {
+            geometry: { kind: "Geometry", value: emptyMeshData(source.name) },
+            list: { kind: "GeometryList", value: [] },
+          };
+        }
+        if (countX === 0 || countY === 0) {
+          return {
+            geometry: { kind: "Geometry", value: emptyMeshData(source.name) },
+            list: { kind: "GeometryList", value: [] },
+          };
+        }
+        const stepX = finiteOr(this.num(node, "step_x"), 3.6);
+        const stepY = finiteOr(this.num(node, "step_y"), 0);
+        const stepZ = finiteOr(this.num(node, "step_z"), 3.2);
+        const list: TriMeshData[] = [];
+        for (let iy = 0; iy < countY; iy += 1) {
+          for (let ix = 0; ix < countX; ix += 1) {
+            list.push(translateMesh(source, { x: ix * stepX, y: iy * stepY, z: iy * stepZ }));
+          }
+        }
+        let merged: TriMeshData;
+        if (this.bool(node, "merge")) {
+          merged = mergeMeshes(list);
+          merged.color = [...source.color] as [number, number, number];
+          if (source.name) merged.name = source.name;
+        } else {
+          merged = emptyMeshData(source.name);
+          merged.color = [...source.color] as [number, number, number];
+        }
+        return {
+          geometry: { kind: "Geometry", value: merged },
+          list: { kind: "GeometryList", value: list },
+        };
+      }
+      case "list.collect_geometry": {
+        const list: TriMeshData[] = [];
+        const pushValue = (value: PinValue) => {
+          if (value.kind === "GeometryList") {
+            for (const m of value.value) if (m.positions.length > 0) list.push(m);
+          } else if (value.kind === "Geometry" && value.value.positions.length > 0) {
+            list.push(value.value);
+          }
+        };
+        pushValue(this.resolveInput(node, "list_a"));
+        for (let i = 0; i < 8; i += 1) pushValue(this.resolveInput(node, `g${i}`));
+        let geometry: TriMeshData;
+        if (this.bool(node, "merge") && list.length > 0) {
+          geometry = mergeMeshes(list);
+          const named = list.find((m) => m.name.trim());
+          if (named) geometry.name = named.name;
+          const colored = list.find((m) => !isDefaultMeshColor(m.color));
+          if (colored) geometry.color = [...colored.color] as [number, number, number];
+        } else {
+          geometry = emptyMeshData("");
+        }
+        return {
+          list: { kind: "GeometryList", value: list },
+          geometry: { kind: "Geometry", value: geometry },
+        };
+      }
+      case "panel.louvers": {
+        const curvesValue = this.resolveInput(node, "curves");
+        const curves: CurveData[] =
+          curvesValue.kind === "CurveList" ? curvesValue.value
+          : curvesValue.kind === "Curve" ? [curvesValue.value]
+          : [];
+        const mesh = louversMeshLocal(
+          curves,
+          clampInt(this.int(node, "u_divs"), 1, 96),
+          clampInt(this.int(node, "v_divs"), 1, 32),
+          this.num(node, "blade_d"),
+          this.num(node, "blade_t"),
+          finiteOr(this.num(node, "open_angle_deg"), 35),
+          this.bool(node, "along_u"),
+          this.num(node, "radius"),
+          this.num(node, "height"),
+          this.vec(node, "center"),
+        );
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
+      case "arch.box_frame": {
+        const mesh = boxFrameMeshLocal(
+          this.num(node, "width"), this.num(node, "depth"), this.num(node, "height"),
+          this.num(node, "wall_t"), this.num(node, "slab_t"),
+          this.bool(node, "back_wall"), this.vec(node, "origin"),
+        );
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
+      case "arch.window_bay": {
+        const { frame, glass } = windowBayMeshesLocal(
+          this.num(node, "width"), this.num(node, "height"), this.num(node, "recess_depth"),
+          this.num(node, "frame_w"),
+          clampInt(this.int(node, "cols"), 1, 64), clampInt(this.int(node, "rows"), 1, 64),
+          this.num(node, "mullion_w"), this.vec(node, "origin"),
+        );
+        return {
+          frame: { kind: "Geometry", value: frame },
+          glass: { kind: "Geometry", value: glass },
+        };
+      }
+      case "arch.fluted_pier": {
+        const mesh = flutedPierMeshLocal(
+          this.num(node, "width"), this.num(node, "depth"), this.num(node, "height"),
+          this.num(node, "flute_depth"), clampInt(this.int(node, "segments"), 1, 128),
+          this.vec(node, "origin"),
+        );
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
+      case "arch.tapered_piloti": {
+        const mesh = taperedPilotiMeshLocal(
+          this.num(node, "bottom_w"), this.num(node, "bottom_d"),
+          this.num(node, "top_w"), this.num(node, "top_d"),
+          this.num(node, "height"), this.vec(node, "origin"),
+        );
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
       /* ---- Event / Flow / Output / FreeCAD as pure inputs: defaults ---- */
       default: {
         const outputs: Record<string, PinValue> = {};

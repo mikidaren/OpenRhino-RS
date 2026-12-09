@@ -65,6 +65,7 @@ import {
   pipeCurveLocal,
   transformMeshLocal,
 } from "./api/bridge";
+import { getShowcaseBlueprint } from "./core/blueprint/showcase";
 import {
   DEFAULT_MMB_COMMANDS,
   RHINO_COMMAND_CATALOG,
@@ -475,6 +476,37 @@ export default function App() {
       }
     },
     [pushHistory],
+  );
+
+  /* ---------------- File -> Showcase loader ---------------- */
+  const loadShowcase = useCallback(
+    async (cmd: string): Promise<boolean> => {
+      const id =
+        cmd === "ShowcaseKinetic"
+          ? "kinetic"
+          : cmd === "ShowcaseUnite"
+            ? "unite"
+            : cmd === "ShowcaseSom"
+              ? "som"
+              : null;
+      if (!id) return false;
+      const showcaseGraph = getShowcaseBlueprint(id);
+      commit({ graph: showcaseGraph });
+      setLayoutMode((prev) => (prev === "viewport" ? "split" : prev));
+      const res = await compileGraph(showcaseGraph);
+      setFitSignal((s) => s + 1); // ZoomExtents
+      if (cmd === "ShowcaseKinetic") {
+        setKineticOpen(true);
+      }
+      log(
+        res ? "result" : "error",
+        res
+          ? `Showcase loaded: ${showcaseGraph.name} — ${res.meshes.length} meshes, camera fitted (ZoomExtents).`
+          : `Showcase loaded: ${showcaseGraph.name} — evaluation failed, see Diagnostics.`,
+      );
+      return true;
+    },
+    [commit, compileGraph, log],
   );
 
   const doUndo = useCallback(() => {
@@ -2387,6 +2419,10 @@ export default function App() {
       }
 
       /* ---- Blueprint ---- */
+      if (name === "ShowcaseKinetic" || name === "ShowcaseUnite" || name === "ShowcaseSom") {
+        await loadShowcase(name);
+        return;
+      }
       if (name === "Build") {
         const res = await compileGraph(graphRef.current);
         if (res) {
@@ -2436,6 +2472,7 @@ export default function App() {
       resolveSelectedCurve,
       allMeshesNow,
       uniqueCurveName,
+      loadShowcase,
     ],
   );
 
@@ -2491,6 +2528,21 @@ export default function App() {
         repeatLast();
         return;
       }
+      const showcaseToken = text.split(/\s+/)[0] ?? "";
+      const showcaseCmd =
+        showcaseToken.toLowerCase() === "showcasekinetic"
+          ? "ShowcaseKinetic"
+          : showcaseToken.toLowerCase() === "showcaseunite"
+            ? "ShowcaseUnite"
+            : showcaseToken.toLowerCase() === "showcasesom"
+              ? "ShowcaseSom"
+              : null;
+      if (showcaseCmd) {
+        log("command", text);
+        setLastCommand(showcaseCmd);
+        await loadShowcase(showcaseCmd);
+        return;
+      }
       const parsed = resolveCommandInput(text, rhinoOptionsRef.current.customAliases);
       if (!parsed) {
         const firstToken = text.split(/\s+/)[0] ?? text;
@@ -2517,7 +2569,7 @@ export default function App() {
       setLastCommand(parsed.spec.name);
       await executeParsed(parsed);
     },
-    [executeParsed, log, repeatLast],
+    [executeParsed, loadShowcase, log, repeatLast],
   );
 
   const acceptPrompt = useCallback(() => {

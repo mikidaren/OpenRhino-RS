@@ -72,6 +72,262 @@ fn parse_wall_openings(text: &str) -> (Vec<(f64, f64, f64, f64)>, usize) {
     (openings, skipped)
 }
 
+/// Default palette for `transform.color_pattern` when the CSV text yields
+/// no valid `r,g,b` triple.
+const DEFAULT_COLOR_PALETTE: [[u8; 3]; 4] = [
+    [204, 62, 52],
+    [226, 182, 52],
+    [46, 98, 168],
+    [58, 138, 88],
+];
+
+/// Parses a semicolon-separated list of `r,g,b` triples, skipping
+/// malformed tuples. Falls back to [`DEFAULT_COLOR_PALETTE`] when no
+/// valid triple survives.
+fn parse_color_palette(text: &str) -> Vec<[u8; 3]> {
+    let mut palette: Vec<[u8; 3]> = Vec::new();
+    for tuple in text.split(';') {
+        let tuple = tuple.trim();
+        if tuple.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = tuple.split(',').collect();
+        if parts.len() != 3 {
+            continue;
+        }
+        let mut color = [0u8; 3];
+        let mut ok = true;
+        for (slot, part) in color.iter_mut().zip(parts.iter()) {
+            match part.trim().parse::<f64>() {
+                Ok(value) if value.is_finite() => *slot = color_channel(value, 0.0),
+                _ => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok {
+            palette.push(color);
+        }
+    }
+    if palette.is_empty() {
+        DEFAULT_COLOR_PALETTE.to_vec()
+    } else {
+        palette
+    }
+}
+
+/// Parses comma-separated Z elevations for `arch.level_stack`, skipping
+/// empty or non-finite entries. Falls back to a single level at z = 0.
+fn parse_levels(text: &str) -> Vec<f64> {
+    let levels: Vec<f64> = text
+        .split(',')
+        .filter_map(|part| match part.trim().parse::<f64>() {
+            Ok(value) if value.is_finite() => Some(value),
+            _ => None,
+        })
+        .collect();
+    if levels.is_empty() {
+        vec![0.0]
+    } else {
+        levels
+    }
+}
+
+/// Appends one face (a triangle, or a quad triangulated as a fan) whose
+/// winding is flipped when needed so its normal points along `outward`.
+fn push_oriented_face(
+    positions: &[Vec3],
+    indices: &mut Vec<u32>,
+    face: &[u32],
+    outward: Vec3,
+) {
+    if face.len() < 3 {
+        return;
+    }
+    let normal = (positions[face[1] as usize] - positions[face[0] as usize])
+        .cross(positions[face[2] as usize] - positions[face[0] as usize]);
+    let order: Vec<u32> = if normal.dot(outward) < 0.0 {
+        face.iter().rev().copied().collect()
+    } else {
+        face.to_vec()
+    };
+    for corner in 1..order.len() - 1 {
+        indices.extend_from_slice(&[order[0], order[corner], order[corner + 1]]);
+    }
+}
+
+/// Builds a watertight chamfered box centred at `center`: 6 inset flat
+/// faces, 12 rectangular 45-degree edge chamfers and 8 triangular corner
+/// chamfers (44 triangles). `bevel` is clamped to at most 45% of the
+/// smallest dimension. The result is triangle soup with flat normals,
+/// matching `openrhino_geom::make_box`.
+fn chamfer_box_mesh(
+    width: f64,
+    depth: f64,
+    height: f64,
+    bevel_in: f64,
+    center: Vec3,
+) -> TriMesh {
+    let width = positive_or(width, 2.0);
+    let depth = positive_or(depth, 2.0);
+    let height = positive_or(height, 2.0);
+    let (hx, hy, hz) = (width * 0.5, depth * 0.5, height * 0.5);
+    let max_bevel = width.min(depth).min(height) * 0.45;
+    let bevel = finite_or(bevel_in, 0.15).clamp(0.0, max_bevel);
+    let bevel = if bevel > 1e-9 {
+        bevel
+    } else {
+        max_bevel.min(1e-4)
+    };
+
+    // 24 vertices: for every corner (sx, sy, sz) one point on each of the
+    // three faces meeting at that corner, inset by `bevel` along the two
+    // in-face axes. Vertex index = ((sx_idx*2 + sy_idx)*2 + sz_idx)*3 + axis
+    // where axis 0/1/2 picks the X/Y/Z-face point.
+    let mut points: Vec<Vec3> = Vec::with_capacity(24);
+    for sx in [-1.0f64, 1.0] {
+        for sy in [-1.0f64, 1.0] {
+            for sz in [-1.0f64, 1.0] {
+                points.push(Vec3::new(
+                    center.x + sx * hx,
+                    center.y + sy * (hy - bevel),
+                    center.z + sz * (hz - bevel),
+                ));
+                points.push(Vec3::new(
+                    center.x + sx * (hx - bevel),
+                    center.y + sy * hy,
+                    center.z + sz * (hz - bevel),
+                ));
+                points.push(Vec3::new(
+                    center.x + sx * (hx - bevel),
+                    center.y + sy * (hy - bevel),
+                    center.z + sz * hz,
+                ));
+            }
+        }
+    }
+    let vertex = |sx: i32, sy: i32, sz: i32, axis: u32| -> u32 {
+        let sx_idx = usize::try_from(sx + 1).unwrap_or(0) / 2;
+        let sy_idx = usize::try_from(sy + 1).unwrap_or(0) / 2;
+        let sz_idx = usize::try_from(sz + 1).unwrap_or(0) / 2;
+        u32::try_from(((sx_idx * 2 + sy_idx) * 2 + sz_idx) * 3 + axis as usize)
+            .unwrap_or(u32::MAX)
+    };
+
+    let mut indices: Vec<u32> = Vec::new();
+    // 6 inset flat faces.
+    for sx in [-1i32, 1] {
+        push_oriented_face(
+            &points,
+            &mut indices,
+            &[
+                vertex(sx, 1, 1, 0),
+                vertex(sx, -1, 1, 0),
+                vertex(sx, -1, -1, 0),
+                vertex(sx, 1, -1, 0),
+            ],
+            Vec3::new(f64::from(sx), 0.0, 0.0),
+        );
+    }
+    for sy in [-1i32, 1] {
+        push_oriented_face(
+            &points,
+            &mut indices,
+            &[
+                vertex(1, sy, 1, 1),
+                vertex(1, sy, -1, 1),
+                vertex(-1, sy, -1, 1),
+                vertex(-1, sy, 1, 1),
+            ],
+            Vec3::new(0.0, f64::from(sy), 0.0),
+        );
+    }
+    for sz in [-1i32, 1] {
+        push_oriented_face(
+            &points,
+            &mut indices,
+            &[
+                vertex(1, 1, sz, 2),
+                vertex(-1, 1, sz, 2),
+                vertex(-1, -1, sz, 2),
+                vertex(1, -1, sz, 2),
+            ],
+            Vec3::new(0.0, 0.0, f64::from(sz)),
+        );
+    }
+    // 12 edge chamfers.
+    for sy in [-1i32, 1] {
+        for sz in [-1i32, 1] {
+            push_oriented_face(
+                &points,
+                &mut indices,
+                &[
+                    vertex(-1, sy, sz, 1),
+                    vertex(1, sy, sz, 1),
+                    vertex(1, sy, sz, 2),
+                    vertex(-1, sy, sz, 2),
+                ],
+                Vec3::new(0.0, f64::from(sy), f64::from(sz)),
+            );
+        }
+    }
+    for sx in [-1i32, 1] {
+        for sz in [-1i32, 1] {
+            push_oriented_face(
+                &points,
+                &mut indices,
+                &[
+                    vertex(sx, -1, sz, 0),
+                    vertex(sx, 1, sz, 0),
+                    vertex(sx, 1, sz, 2),
+                    vertex(sx, -1, sz, 2),
+                ],
+                Vec3::new(f64::from(sx), 0.0, f64::from(sz)),
+            );
+        }
+    }
+    for sx in [-1i32, 1] {
+        for sy in [-1i32, 1] {
+            push_oriented_face(
+                &points,
+                &mut indices,
+                &[
+                    vertex(sx, sy, -1, 0),
+                    vertex(sx, sy, 1, 0),
+                    vertex(sx, sy, 1, 1),
+                    vertex(sx, sy, -1, 1),
+                ],
+                Vec3::new(f64::from(sx), f64::from(sy), 0.0),
+            );
+        }
+    }
+    // 8 corner triangles.
+    for sx in [-1i32, 1] {
+        for sy in [-1i32, 1] {
+            for sz in [-1i32, 1] {
+                push_oriented_face(
+                    &points,
+                    &mut indices,
+                    &[vertex(sx, sy, sz, 0), vertex(sx, sy, sz, 1), vertex(sx, sy, sz, 2)],
+                    Vec3::new(f64::from(sx), f64::from(sy), f64::from(sz)),
+                );
+            }
+        }
+    }
+
+    // Expand to triangle soup so each face keeps its own flat normal
+    // (house style, cf. `make_box`), then flatten the normals.
+    let mut mesh = TriMesh::new("ChamferBox");
+    mesh.positions = indices
+        .iter()
+        .map(|&i| points[i as usize].to_f32())
+        .collect();
+    mesh.indices = (0..u32::try_from(mesh.positions.len()).unwrap_or(u32::MAX)).collect();
+    mesh.compute_flat_normals();
+    mesh
+}
+
 impl<'a> Evaluator<'a> {
     /// Reads a `Vec3List` input, accepting a single `Vec3` as a
     /// singleton list (same broadcasting as the list nodes).
@@ -122,6 +378,93 @@ impl<'a> Evaluator<'a> {
                 if !name.trim().is_empty() {
                     mesh.name = name;
                 }
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
+            // ---- Color pattern over a geometry list --------------------
+            "transform.color_pattern" => {
+                let mut list = match self.resolve_input(node, "list") {
+                    PinValue::GeometryList(values) => values,
+                    PinValue::Geometry(mesh) => vec![mesh],
+                    _ => Vec::new(),
+                };
+                let palette =
+                    parse_color_palette(&self.in_string(node, "palette_csv"));
+                let stride = self.in_i64(node, "stride").max(1) as usize;
+                for (idx, mesh) in list.iter_mut().enumerate() {
+                    mesh.color = palette[(idx / stride) % palette.len()];
+                }
+                vec![("list".to_string(), PinValue::GeometryList(list))]
+            }
+            // ---- Chamfered box solid -----------------------------------
+            "solid.chamfer_box" => {
+                let width = positive_or(self.in_f64(node, "width"), 2.0);
+                let depth = positive_or(self.in_f64(node, "depth"), 2.0);
+                let height = positive_or(self.in_f64(node, "height"), 2.0);
+                let bevel = finite_or(self.in_f64(node, "bevel"), 0.15);
+                let center = self.in_vec3(node, "center");
+                vec![(
+                    "geometry".to_string(),
+                    PinValue::Geometry(chamfer_box_mesh(
+                        width, depth, height, bevel, center,
+                    )),
+                )]
+            }
+            // ---- Facade level stacking ---------------------------------
+            "arch.level_stack" => {
+                let source = self.in_geometry(node, "geometry");
+                let levels = parse_levels(&self.in_string(node, "levels_csv"));
+                let merge = self.in_bool(node, "merge");
+                if source.positions.is_empty() {
+                    self.diagnose(
+                        Some(&node.id),
+                        "warning",
+                        "arch.level_stack: geometry is empty.".to_string(),
+                    );
+                    vec![
+                        (
+                            "geometry".to_string(),
+                            PinValue::Geometry(
+                                TriMesh::new(source.name.clone())
+                                    .with_color(source.color),
+                            ),
+                        ),
+                        ("list".to_string(), PinValue::GeometryList(Vec::new())),
+                    ]
+                } else {
+                    let list: Vec<TriMesh> = levels
+                        .iter()
+                        .map(|&z| {
+                            let mut copy = source.clone();
+                            copy.translate(Vec3::new(0.0, 0.0, z));
+                            copy
+                        })
+                        .collect();
+                    let geometry = if merge {
+                        let mut merged =
+                            list.iter().fold(TriMesh::new(""), |acc, mesh| {
+                                merge_two(acc, mesh.clone())
+                            });
+                        merged.name = source.name.clone();
+                        merged.color = source.color;
+                        merged
+                    } else {
+                        TriMesh::new(source.name.clone()).with_color(source.color)
+                    };
+                    vec![
+                        ("geometry".to_string(), PinValue::Geometry(geometry)),
+                        ("list".to_string(), PinValue::GeometryList(list)),
+                    ]
+                }
+            }
+            // ---- Facade orientation (tilt, facing, origin) -------------
+            "transform.orient" => {
+                let mut mesh = self.in_geometry(node, "geometry");
+                let origin = self.in_vec3(node, "origin");
+                let facing_deg = finite_or(self.in_f64(node, "facing_deg"), 0.0);
+                let tilt_deg = finite_or(self.in_f64(node, "tilt_deg"), 0.0);
+                mesh.rotate_axis(Vec3::zero(), Vec3::unit_x(), tilt_deg);
+                mesh.rotate_axis(Vec3::zero(), Vec3::unit_z(), facing_deg);
+                mesh.translate(origin);
                 vec![("geometry".to_string(), PinValue::Geometry(mesh))]
             }
             // ---- Panelization on a lofted NURBS surface ----------------
@@ -1109,5 +1452,291 @@ mod tests {
         let bbox = mesh.bounding_box();
         assert!((bbox.min.x - (-2.0)).abs() < 1e-4, "min.x {}", bbox.min.x);
         assert!((bbox.max.x - 0.0).abs() < 1e-4, "max.x {}", bbox.max.x);
+    }
+
+    #[test]
+    fn viewport_preserves_upstream_set_color() {
+        // No r/g/b in viewport params and none wired: the color tagged
+        // upstream by transform.set_color must survive the viewport.
+        let tinted = |viewport_params: Vec<(&str, PinValue)>| {
+            graph(
+                "Viewport Color",
+                vec![
+                    box_node("box"),
+                    node(
+                        "tint",
+                        "transform.set_color",
+                        vec![
+                            ("r", PinValue::Float(10.0)),
+                            ("g", PinValue::Float(20.0)),
+                            ("b", PinValue::Float(30.0)),
+                        ],
+                    ),
+                    node("vp", "output.viewport", viewport_params),
+                ],
+                vec![
+                    wire("w1", "box", "geometry", "tint", "geometry"),
+                    wire("w2", "tint", "geometry", "vp", "geometry"),
+                ],
+            )
+        };
+
+        let result = evaluate_graph(&tinted(vec![(
+            "name",
+            PinValue::String("Kept".to_string()),
+        )]));
+        assert_eq!(result.meshes.len(), 1);
+        assert_eq!(result.meshes[0].color, [10, 20, 30]);
+
+        // Explicit r/g/b params still override the upstream color.
+        let result = evaluate_graph(&tinted(vec![
+            ("name", PinValue::String("Overridden".to_string())),
+            ("r", PinValue::Int(200)),
+            ("g", PinValue::Int(150)),
+            ("b", PinValue::Int(80)),
+        ]));
+        assert_eq!(result.meshes.len(), 1);
+        assert_eq!(result.meshes[0].color, [200, 150, 80]);
+    }
+
+    #[test]
+    fn color_pattern_cycles_palette() {
+        let five_boxes = || {
+            PinValue::GeometryList(vec![
+                mesh_for_list(),
+                mesh_for_list(),
+                mesh_for_list(),
+                mesh_for_list(),
+                mesh_for_list(),
+            ])
+        };
+        let graph = graph(
+            "Color Pattern",
+            vec![
+                node(
+                    "pattern",
+                    "transform.color_pattern",
+                    vec![
+                        ("list", five_boxes()),
+                        (
+                            "palette_csv",
+                            PinValue::String("204,62,52;226,182,52".to_string()),
+                        ),
+                        ("stride", PinValue::Int(2)),
+                    ],
+                ),
+                node("pattern_default", "transform.color_pattern", vec![("list", five_boxes())]),
+            ],
+            vec![],
+        );
+
+        // stride 2: indices 0,1 -> palette[0]; 2,3 -> palette[1]; 4 -> palette[0].
+        match output_value(&graph, "pattern", "list") {
+            PinValue::GeometryList(list) => {
+                assert_eq!(list.len(), 5);
+                let colors: Vec<[u8; 3]> = list.iter().map(|mesh| mesh.color).collect();
+                assert_eq!(
+                    colors,
+                    vec![
+                        [204, 62, 52],
+                        [204, 62, 52],
+                        [226, 182, 52],
+                        [226, 182, 52],
+                        [204, 62, 52],
+                    ]
+                );
+            }
+            other => panic!("expected GeometryList from 'pattern.list', got {other:?}"),
+        }
+
+        // No palette param: the catalog default palette cycles with stride 1.
+        match output_value(&graph, "pattern_default", "list") {
+            PinValue::GeometryList(list) => {
+                assert_eq!(list.len(), 5);
+                assert_eq!(list[0].color, [204, 62, 52]);
+                assert_eq!(list[1].color, [226, 182, 52]);
+                assert_eq!(list[2].color, [46, 98, 168]);
+                assert_eq!(list[3].color, [58, 138, 88]);
+                assert_eq!(list[4].color, [204, 62, 52]);
+            }
+            other => {
+                panic!("expected GeometryList from 'pattern_default.list', got {other:?}")
+            }
+        }
+    }
+
+    #[test]
+    fn chamfer_box_is_watertight_and_smaller_than_full_box() {
+        let chamfer = |id: &str, bevel: f64| {
+            graph(
+                "Chamfer Box",
+                vec![node(
+                    id,
+                    "solid.chamfer_box",
+                    vec![
+                        ("width", PinValue::Float(2.0)),
+                        ("depth", PinValue::Float(2.0)),
+                        ("height", PinValue::Float(2.0)),
+                        ("bevel", PinValue::Float(bevel)),
+                        ("center", PinValue::Vec3(Vec3::zero())),
+                    ],
+                )],
+                vec![],
+            )
+        };
+
+        let mesh = geometry_output(&chamfer("chamfered", 0.15), "chamfered", "geometry");
+        assert_valid_mesh(&mesh);
+        // 6 flat quads (12 tris) + 12 edge quads (24 tris) + 8 corner tris.
+        assert_eq!(mesh.triangle_count(), 44);
+        let bbox = mesh.bounding_box();
+        assert!((bbox.min.x - (-1.0)).abs() < 1e-4, "min.x {}", bbox.min.x);
+        assert!((bbox.max.x - 1.0).abs() < 1e-4, "max.x {}", bbox.max.x);
+        assert!((bbox.min.y - (-1.0)).abs() < 1e-4, "min.y {}", bbox.min.y);
+        assert!((bbox.max.y - 1.0).abs() < 1e-4, "max.y {}", bbox.max.y);
+        assert!((bbox.min.z - (-1.0)).abs() < 1e-4, "min.z {}", bbox.min.z);
+        assert!((bbox.max.z - 1.0).abs() < 1e-4, "max.z {}", bbox.max.z);
+
+        let (volume, _) = openrhino_geom::mesh_volume_and_area(&mesh);
+        assert!(volume > 6.0 && volume < 8.0, "chamfer volume {volume}");
+
+        // Watertight by spatial position: every directed edge occurs
+        // exactly once and its reverse occurs exactly once.
+        let key = |p: [f32; 3]| {
+            (
+                (f64::from(p[0]) * 1e4).round() as i64,
+                (f64::from(p[1]) * 1e4).round() as i64,
+                (f64::from(p[2]) * 1e4).round() as i64,
+            )
+        };
+        let mut directed: std::collections::HashMap<((i64, i64, i64), (i64, i64, i64)), usize> =
+            std::collections::HashMap::new();
+        for tri in mesh.indices.chunks_exact(3) {
+            let keys = [
+                key(mesh.positions[tri[0] as usize]),
+                key(mesh.positions[tri[1] as usize]),
+                key(mesh.positions[tri[2] as usize]),
+            ];
+            for (u, v) in [(keys[0], keys[1]), (keys[1], keys[2]), (keys[2], keys[0])] {
+                *directed.entry((u, v)).or_insert(0) += 1;
+            }
+        }
+        assert!(!directed.is_empty());
+        for (&(u, v), &count) in &directed {
+            assert_eq!(count, 1, "directed edge {u:?}->{v:?} used {count} times");
+            assert_eq!(
+                directed.get(&(v, u)),
+                Some(&1),
+                "missing reverse of edge {u:?}->{v:?}"
+            );
+        }
+
+        // Flat normals are unit length.
+        for normal in &mesh.normals {
+            let length = Vec3::from_f32(*normal).length();
+            assert!((length - 1.0).abs() < 1e-5, "normal length {length}");
+        }
+
+        // An oversized bevel clamps to 45% of the smallest dimension.
+        let clamped = geometry_output(&chamfer("clamped", 10.0), "clamped", "geometry");
+        assert_valid_mesh(&clamped);
+        assert_eq!(clamped.triangle_count(), 44);
+        let (volume, _) = openrhino_geom::mesh_volume_and_area(&clamped);
+        assert!(volume > 0.0 && volume < 8.0, "clamped volume {volume}");
+    }
+
+    #[test]
+    fn level_stack_and_orient_place_floors() {
+        let stack_graph = graph(
+            "Level Stack",
+            vec![
+                box_node("box"),
+                node(
+                    "stack",
+                    "arch.level_stack",
+                    vec![
+                        ("levels_csv", PinValue::String("0,4.0,8.0".to_string())),
+                        ("merge", PinValue::Bool(true)),
+                    ],
+                ),
+                node(
+                    "stack_split",
+                    "arch.level_stack",
+                    vec![
+                        ("levels_csv", PinValue::String("0,4.0,8.0".to_string())),
+                        ("merge", PinValue::Bool(false)),
+                    ],
+                ),
+            ],
+            vec![
+                wire("w1", "box", "geometry", "stack", "geometry"),
+                wire("w2", "box", "geometry", "stack_split", "geometry"),
+            ],
+        );
+
+        let merged = geometry_output(&stack_graph, "stack", "geometry");
+        assert_valid_mesh(&merged);
+        assert_eq!(merged.triangle_count(), 36);
+        let bbox = merged.bounding_box();
+        assert!((bbox.min.z - (-0.5)).abs() < 1e-4, "min.z {}", bbox.min.z);
+        assert!((bbox.max.z - 8.5).abs() < 1e-4, "max.z {}", bbox.max.z);
+
+        match output_value(&stack_graph, "stack", "list") {
+            PinValue::GeometryList(list) => {
+                assert_eq!(list.len(), 3);
+                let top = list[2].bounding_box();
+                assert!((top.min.z - 7.5).abs() < 1e-4, "level 3 min.z {}", top.min.z);
+                assert!((top.max.z - 8.5).abs() < 1e-4, "level 3 max.z {}", top.max.z);
+            }
+            other => panic!("expected GeometryList from 'stack.list', got {other:?}"),
+        }
+
+        // merge=false: geometry stays empty, the list still carries the floors.
+        let split = geometry_output(&stack_graph, "stack_split", "geometry");
+        assert!(split.positions.is_empty(), "unmerged geometry must be empty");
+        match output_value(&stack_graph, "stack_split", "list") {
+            PinValue::GeometryList(list) => assert_eq!(list.len(), 3),
+            other => panic!("expected GeometryList, got {other:?}"),
+        }
+
+        // orient: tilt 90deg about X, then facing 90deg about Z, then origin.
+        // A 2(x) x 1(y) x 1(z) box maps (x,y,z) -> (z,x,y) + (10,0,0), so the
+        // extents become x: 1 wide at x=10, y: 2 wide, z: 1 tall.
+        let orient_graph = graph(
+            "Orient",
+            vec![
+                node(
+                    "slab",
+                    "solid.box",
+                    vec![
+                        ("width", PinValue::Float(2.0)),
+                        ("depth", PinValue::Float(1.0)),
+                        ("height", PinValue::Float(1.0)),
+                        ("center", PinValue::Vec3(Vec3::zero())),
+                    ],
+                ),
+                node(
+                    "oriented",
+                    "transform.orient",
+                    vec![
+                        ("origin", PinValue::Vec3(Vec3::new(10.0, 0.0, 0.0))),
+                        ("facing_deg", PinValue::Float(90.0)),
+                        ("tilt_deg", PinValue::Float(90.0)),
+                    ],
+                ),
+            ],
+            vec![wire("w1", "slab", "geometry", "oriented", "geometry")],
+        );
+        let mesh = geometry_output(&orient_graph, "oriented", "geometry");
+        assert_valid_mesh(&mesh);
+        let bbox = mesh.bounding_box();
+        assert!((bbox.min.x - 9.5).abs() < 1e-4, "min.x {}", bbox.min.x);
+        assert!((bbox.max.x - 10.5).abs() < 1e-4, "max.x {}", bbox.max.x);
+        assert!((bbox.min.y - (-1.0)).abs() < 1e-4, "min.y {}", bbox.min.y);
+        assert!((bbox.max.y - 1.0).abs() < 1e-4, "max.y {}", bbox.max.y);
+        assert!((bbox.min.z - (-0.5)).abs() < 1e-4, "min.z {}", bbox.min.z);
+        assert!((bbox.max.z - 0.5).abs() < 1e-4, "max.z {}", bbox.max.z);
+        let (volume, _) = openrhino_geom::mesh_volume_and_area(&mesh);
+        assert!((volume - 2.0).abs() < 1e-3, "oriented volume {volume}");
     }
 }
