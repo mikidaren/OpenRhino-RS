@@ -216,7 +216,7 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
 
       {/* Row 1 — CPlane coords, units, layer, modeling aids */}
       <div className="rhino-status-bar__row rhino-status-bar__row--1">
-        <span className="rhino-status-bar__coords" title={`${tr("status.cplane", "CPlane")} x y z (mm)`}>
+        <span className="rhino-status-bar__coords" title={`${tr("status.cplane", "CPlane")} x y z (mm)`} style={{ whiteSpace: "nowrap", flexShrink: 0 }}>
           <span className="rhino-status-bar__cplane-label">{tr("status.cplane", "CPlane")}</span>
           <CoordBox label="X" value={cursorPos[0]} colorClass="rhino-coord-box__label--x" language={lang} />
           <CoordBox label="Y" value={cursorPos[1]} colorClass="rhino-coord-box__label--y" language={lang} />
@@ -236,12 +236,13 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
 
         <span
           className="rhino-status-bar__selection"
+          style={{ whiteSpace: "nowrap", flexShrink: 0 }}
           title={`${selectedCount} ${tr("status.of", "of")} ${totalObjects} ${tr("status.objectsSuffix", "objects")}`}
         >
-          <strong className={`rhino-status-bar__selection-count${selectedCount > 0 ? " is-active" : ""}`}>
+          <strong className={`rhino-status-bar__selection-count${selectedCount > 0 ? " is-active" : ""}`} style={{ whiteSpace: "nowrap", flexShrink: 0 }}>
             {selectedCount} {tr("status.selectedSuffix", "selected")}
           </strong>
-          <span className="rhino-status-bar__selection-total"> / {totalObjects} {tr("status.objectsSuffix", "objects")}</span>
+          <span className="rhino-status-bar__selection-total" style={{ whiteSpace: "nowrap", flexShrink: 0 }}> / {totalObjects} {tr("status.objectsSuffix", "objects")}</span>
         </span>
 
         <span className="rhino-status-bar__divider" />

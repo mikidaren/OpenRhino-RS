@@ -512,3 +512,46 @@
   font-size: 10.5px;
 }
 
+/* ==========================================================================
+   Wave H H2 #2 — bottom-left .vp-stats must never hide behind .vp-hint
+   (final overrides, win on order; light-mode rules below keep contrast)
+   ========================================================================== */
+.vp-hud--bottom-left { z-index: 5; max-width: 58%; }
+.vp-hud--bottom-right { max-width: 40%; }
+.vp-stats {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none;
+  background: rgba(18, 22, 29, 0.78);
+  padding: 2px 8px;
+  border-radius: 3px;
+  color: #cbd5e1;
+}
+.vp-stats::-webkit-scrollbar { display: none; }
+.vp-stats > *, .vp-stats strong, .vp-stats__sync {
+  white-space: nowrap; flex-shrink: 0;
+}
+.vp-stats strong { color: #fff; }
+/* Dark pill stays readable on Arctic/Technical/Pen light backdrops */
+.viewport3d.is-light-mode .vp-stats,
+.viewport-root.is-light-mode .vp-stats {
+  background: rgba(18, 22, 29, 0.78);
+  border-color: rgba(18, 22, 29, 0.6);
+  color: #cbd5e1;
+}
+.viewport3d.is-light-mode .vp-stats strong,
+.viewport-root.is-light-mode .vp-stats strong { color: #fff; }
+.viewport3d.is-light-mode .vp-stats__sync,
+.viewport-root.is-light-mode .vp-stats__sync { color: #ffb37a; }
+.vp-hint {
+  max-width: 340px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+@media (max-width: 1200px) {
+  .vp-hint { display: none; }
+}
+

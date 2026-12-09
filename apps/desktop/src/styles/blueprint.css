@@ -269,8 +269,13 @@
 .bp-menu__empty { padding: 14px; font-size: 12px; color: var(--text-2); text-align: center; }
 
 /* Blueprint canvas overlays */
+.bp-footer {
+  position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 8;
+  display: flex; justify-content: space-between; gap: 10px;
+  pointer-events: none;
+  min-width: 0;
+}
 .bp-overlay {
-  position: absolute; bottom: 10px; z-index: 8;
   display: flex; align-items: center; gap: 9px;
   padding: 6px 11px; border-radius: 8px;
   background: var(--glass);
@@ -280,11 +285,27 @@
   -webkit-backdrop-filter: blur(12px);
   font-family: var(--mono); font-size: 10.5px; font-variant-numeric: tabular-nums; color: var(--text-2);
 }
-.bp-overlay--bl { left: 10px; }
-.bp-overlay--br { right: 10px; padding: 3px; gap: 2px; }
+.bp-overlay--bl {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+.bp-overlay--bl > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bp-overlay__stats { flex-shrink: 0; }
+.bp-overlay--br {
+  flex-shrink: 0;
+  padding: 3px; gap: 2px;
+  pointer-events: auto;
+}
 .bp-overlay__sel { color: var(--gold); }
 .bp-overlay__dim { color: var(--text-3); }
 .bp-zoom-btn {
+  flex-shrink: 0;
   display: inline-flex; align-items: center; gap: 4px;
   padding: 4px 7px; border-radius: 6px;
   border: none; background: transparent; color: var(--text-1);

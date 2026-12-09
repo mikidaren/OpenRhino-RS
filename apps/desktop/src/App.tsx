@@ -67,6 +67,20 @@ import {
 } from "./api/bridge";
 import { getShowcaseBlueprint } from "./core/blueprint/showcase";
 import {
+  bevelSubDFace,
+  cloneSubDCage,
+  createSubDBoxCage,
+  createSubDCylinderCage,
+  createSubDPlaneCage,
+  createSubDSphereCage,
+  createSubDTorusCage,
+  extrudeSubDFace,
+  insetSubDFace,
+  reflectSubDCage,
+  subdCageToMesh,
+} from "./core/geometry/subd";
+import type { SubDCage } from "./core/geometry/subd";
+import {
   DEFAULT_MMB_COMMANDS,
   RHINO_COMMAND_CATALOG,
   formatCommandOptions,
@@ -271,6 +285,7 @@ export default function App() {
   splitRatioRef.current = splitRatio;
   const lastExecutedRef = useRef<ParsedCommand | null>(null);
   const lastCreatedIdsRef = useRef<string[]>([]);
+  const subdCagesRef = useRef<Map<string, SubDCage>>(new Map());
   const lastCurveRef = useRef<CurveData | null>(null);
   const nameSeqRef = useRef<Record<string, number>>({});
   const blueprintFocusRef = useRef(false);
@@ -1312,177 +1327,251 @@ export default function App() {
       const centerVec = (fallback: Pt = [0, 0, 0]) =>
         vec(["Center", "Centre", "Point", "Base", "Origin"], fallback);
 
-      /* ---- Rhino 9 SubD & NURBS commands (Menu Bar / Ribbon / Command line) ---- */
-      const subdPrimitive: Partial<
-        Record<string, { kind: "box" | "cylinder" | "sphere" | "cone" | "torus" | "plane"; base: string }>
-      > = {
-        SubDBox: { kind: "box", base: "Box" },
-        SubDSphere: { kind: "sphere", base: "Sphere" },
-        SubDCylinder: { kind: "cylinder", base: "Cylinder" },
-        SubDTorus: { kind: "torus", base: "Torus" },
-        SubDPlane: { kind: "plane", base: "Plane" },
-        NurbsSphere: { kind: "sphere", base: "Sphere" },
-        NurbsTorus: { kind: "torus", base: "Torus" },
-      };
-      const subdPrim = subdPrimitive[name];
-      if (subdPrim) {
-        const primOpts: Record<string, string> = { ...options };
-        if (name === "SubDSphere" || name === "SubDCylinder" || name === "NurbsSphere") {
-          primOpts.Segments = primOpts.Segments ?? "16";
+      /* ---- Rhino 9 SubD & NURBS commands (live Catmull-Clark engine) ---- */
+      const lastSubDEntry = (): { id: string; cage: SubDCage } | null => {
+        const ids = [...subdCagesRef.current.keys()];
+        for (let i = ids.length - 1; i >= 0; i -= 1) {
+          const id = ids[i] as string;
+          const cage = subdCagesRef.current.get(id);
+          if (cage && allMeshesNow().some((m) => m.id === id)) return { id, cage };
         }
-        const mesh = createPrimitiveMesh(subdPrim.kind, primOpts);
-        mesh.name = name;
-        finishCreatedMesh(mesh, name, MESH_COLORS[subdPrim.base]);
+        return null;
+      };
+      const selectedSubDEntries = (): Array<{ id: string; cage: SubDCage }> =>
+        selectedMeshIdsRef.current.flatMap((id) => {
+          const cage = subdCagesRef.current.get(id);
+          return cage ? [{ id, cage }] : [];
+        });
+      const resolveSubDEntries = (): Array<{ id: string; cage: SubDCage }> => {
+        const selected = selectedSubDEntries();
+        if (selected.length > 0) return selected;
+        const last = lastSubDEntry();
+        return last ? [last] : [];
+      };
+      const commitSubDEntries = (
+        entries: Array<{ id: string; cage: SubDCage }>,
+      ): Map<string, TriMeshData> => {
+        const meshesById = new Map(
+          entries.map((e) => [e.id, subdCageToMesh(e.cage, e.id)] as const),
+        );
+        let nextScene = sceneMeshesRef.current.map((m) => meshesById.get(m.id) ?? m);
+        let nextHidden = hiddenMeshIdsRef.current;
+        const blueprintIds = new Set((resultRef.current?.meshes ?? []).map((m) => m.id));
+        for (const entry of entries) {
+          subdCagesRef.current.set(entry.id, entry.cage);
+          if (!nextScene.some((m) => m.id === entry.id)) {
+            nextScene = [...nextScene, meshesById.get(entry.id) as TriMeshData];
+            if (blueprintIds.has(entry.id) && !nextHidden.includes(entry.id)) {
+              nextHidden = [...nextHidden, entry.id];
+            }
+          }
+        }
+        commit({
+          sceneMeshes: nextScene,
+          hiddenMeshIds: nextHidden,
+          selectedMeshIds: entries.map((e) => e.id),
+        });
+        lastCreatedIdsRef.current = entries.map((e) => e.id);
+        return meshesById;
+      };
+      const createSubDObject = (cage: SubDCage): TriMeshData => {
+        const created = finishCreatedMesh(subdCageToMesh(cage, ""), cage.name, cage.color);
+        cage.layer = created.layer;
+        cage.name = created.name;
+        subdCagesRef.current.set(created.id, cage);
+        const stats = computeMeshStats(created);
         log(
           "info",
-          name.startsWith("Nurbs")
-            ? `${name}: NURBS surface created — PointsOn shows control points, ToMesh converts to mesh.`
-            : `${name}: SubD created — SubDTab toggles smooth preview, ToNURBS converts to NURBS.`,
+          `${created.name}: SubD cage ${cage.vertices.length} verts / ${cage.faces.length} faces, ` +
+            `smooth level ${cage.level} -> ${stats.triangles} triangles. Tab toggles Smooth/Box Cage, ToNURBS converts.`,
+        );
+        return created;
+      };
+      const applyToSubD = (
+        label: string,
+        operation: (cage: SubDCage) => SubDCage,
+        success: (cage: SubDCage) => string,
+      ): boolean => {
+        const target = resolveSubDEntries()[0];
+        if (!target) {
+          log("info", `${label}: no SubD object yet — run SubDBox/SubDSphere first.`);
+          return false;
+        }
+        const next = operation(cloneSubDCage(target.cage));
+        next.name = target.cage.name;
+        next.layer = target.cage.layer;
+        commitSubDEntries([{ id: target.id, cage: next }]);
+        log("result", success(next));
+        return true;
+      };
+
+      if (
+        name === "SubDBox" ||
+        name === "SubDSphere" ||
+        name === "SubDCylinder" ||
+        name === "SubDTorus" ||
+        name === "SubDPlane"
+      ) {
+        const origin = centerVec();
+        let cage: SubDCage;
+        if (name === "SubDBox") {
+          cage = createSubDBoxCage(
+            num(["Width", "W"], 10),
+            num(["Depth", "D"], 10),
+            num(["Height", "H"], 10),
+            origin,
+          );
+        } else if (name === "SubDSphere") {
+          cage = createSubDSphereCage(num(["Radius", "R"], 5), origin);
+        } else if (name === "SubDCylinder") {
+          cage = createSubDCylinderCage(
+            num(["Radius", "R"], 5),
+            num(["Height", "H"], 10),
+            Math.round(num(["Segments", "Sides"], 12)),
+            origin,
+          );
+        } else if (name === "SubDTorus") {
+          cage = createSubDTorusCage(
+            num(["MajorRadius", "Major", "R"], 10),
+            num(["MinorRadius", "Minor", "r"], 3),
+            Math.round(num(["USegments", "uSegments"], 16)),
+            Math.round(num(["VSegments", "vSegments"], 10)),
+            origin,
+          );
+        } else {
+          cage = createSubDPlaneCage(
+            num(["Width", "W"], 10),
+            num(["Height", "Depth", "H", "D"], 10),
+            Math.round(num(["SegmentsX", "SX", "XSegments"], 4)),
+            Math.round(num(["SegmentsY", "SY", "YSegments"], 4)),
+            origin,
+          );
+        }
+        cage.layer = activeLayerRef.current;
+        createSubDObject(cage);
+        return;
+      }
+      if (name === "NurbsSphere" || name === "NurbsTorus") {
+        const mesh =
+          name === "NurbsSphere"
+            ? createPrimitiveMesh("sphere", { ...options, Segments: "40" })
+            : createPrimitiveMesh("torus", { ...options, Segments: "40" });
+        mesh.name = name === "NurbsSphere" ? "NURBS Sphere" : "NURBS Torus";
+        finishCreatedMesh(mesh, mesh.name, name === "NurbsSphere" ? MESH_COLORS.Sphere : MESH_COLORS.Torus);
+        log(
+          "info",
+          `${mesh.name}: high-precision NURBS surface (40 segments) — PointsOn shows control points, ToMesh converts to mesh.`,
         );
         return;
       }
       if (name === "SubDExtrude") {
-        let profile = resolveSelectedCurve();
-        if (!profile) {
-          profile = createCurvePrimitive("rectangle", { Width: 10, Height: 10, Center: [0, 0, 0] });
-          log("info", "SubDExtrude: no curve selected — extruding a default 10×10 profile.");
-        }
-        const mesh = extrudeCurveLocal(profile, num(["Height", "H", "Distance"], 10));
-        mesh.name = "SubDExtrude";
-        finishCreatedMesh(mesh, name, MESH_COLORS.Box);
-        log("info", "SubDExtrude: SubD extrusion created — SubDTab smooths, SubDInset/SubDBevel edit faces.");
-        return;
-      }
-      const firstFaceSub = (mesh: TriMeshData): SubObjectSelection | null => {
-        if (mesh.indices.length < 3 || mesh.positions.length < 3) return null;
-        const ia = mesh.indices[0] as number;
-        const ib = mesh.indices[1] as number;
-        const ic = mesh.indices[2] as number;
-        const pa = mesh.positions[ia];
-        const pb = mesh.positions[ib];
-        const pc = mesh.positions[ic];
-        if (!pa || !pb || !pc) return null;
-        const u: Pt = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
-        const v: Pt = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
-        const cross: Pt = [
-          u[1] * v[2] - u[2] * v[1],
-          u[2] * v[0] - u[0] * v[2],
-          u[0] * v[1] - u[1] * v[0],
-        ];
-        const len = Math.hypot(cross[0], cross[1], cross[2]);
-        const normal: [number, number, number] =
-          len > 1e-12 ? [cross[0] / len, cross[1] / len, cross[2] / len] : [0, 0, 1];
-        return {
-          meshId: mesh.id,
-          kind: "face",
-          triangleIndices: [0],
-          vertexIndices: [ia, ib, ic],
-          normal,
-          centroid: [(pa[0] + pb[0] + pc[0]) / 3, (pa[1] + pb[1] + pc[1]) / 3, (pa[2] + pb[2] + pc[2]) / 3],
-          area: len / 2,
-        };
-      };
-      if (name === "SubDInset" || name === "SubDBevel") {
-        const isBevel = name === "SubDBevel";
-        let targetName = subObjectRef.current
-          ? (allMeshesNow().find((m) => m.id === subObjectRef.current?.meshId)?.name ?? "selected SubD")
-          : undefined;
-        if (!subObjectRef.current) {
-          const src = resolveSelected()[0] ?? allMeshesNow()[0];
-          const sub = src ? firstFaceSub(src) : null;
-          if (!src || !sub) {
-            log("info", `${name}: select a SubD object first (or run SubDBox), then ${name}.`);
-            return;
-          }
-          subObjectRef.current = sub;
-          setSubObjectSelection(sub);
-          targetName = src.name;
-          log("info", `${name}: no face picked — using first face of ${src.name} (Ctrl+Shift+Click a face to choose one).`);
-        }
-        if (isBevel) {
-          log("result", `SubDBevel: beveling face on ${targetName ?? "SubD"} (Distance ${fmt2(num(["Distance", "D"], 1))}).`);
-        }
-        handleSubObjectInset(num(["Ratio"], isBevel ? 0.15 : 0.2));
-        return;
-      }
-      if (name === "SubDReflect") {
-        const sources = resolveSelected();
-        if (sources.length === 0) {
-          log("info", "SubDReflect: select a SubD object to mirror across its symmetry plane first.");
-          return;
-        }
-        const pivot = centerVec();
-        const normal = vec(["Normal", "PlaneNormal"], [0, 0, 1]);
-        const baked = bakeTransformed(
-          sources,
-          (m) => transformMeshLocal(m, { mirrorNormal: normal, pivot }),
-          "copy",
-        );
-        commit({
-          sceneMeshes: baked.sceneMeshes,
-          hiddenMeshIds: baked.hiddenMeshIds,
-          selectedMeshIds: baked.newIds,
-        });
-        lastCreatedIdsRef.current = baked.newIds;
-        log(
-          "result",
-          `SubDReflect: mirrored ${sources.length} SubD object(s) across plane through ${fmtVec(pivot)} (normal ${fmtVec(normal)}) — original kept.`,
-        );
-        return;
-      }
-      if (name === "SubDTab") {
-        const sources = resolveSelected();
-        const subdivide = (m: TriMeshData): TriMeshData => {
-          const positions = m.positions.map((p) => [...p] as [number, number, number]);
-          const normals = m.normals.map((n) => [...n] as [number, number, number]);
-          const indices: number[] = [];
-          const mid = (a: number, b: number): number => {
-            const pa = positions[a];
-            const pb = positions[b];
-            if (!pa || !pb) return a;
-            positions.push([(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2]);
-            const na = normals[a] ?? [0, 0, 1];
-            const nb = normals[b] ?? [0, 0, 1];
-            const nx = na[0] + nb[0];
-            const ny = na[1] + nb[1];
-            const nz = na[2] + nb[2];
-            const nlen = Math.hypot(nx, ny, nz);
-            normals.push(nlen > 1e-9 ? [nx / nlen, ny / nlen, nz / nlen] : [0, 0, 1]);
-            return positions.length - 1;
-          };
-          for (let i = 0; i + 2 < m.indices.length; i += 3) {
-            const a = m.indices[i] as number;
-            const b = m.indices[i + 1] as number;
-            const c = m.indices[i + 2] as number;
-            const ab = mid(a, b);
-            const bc = mid(b, c);
-            const ca = mid(c, a);
-            indices.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca);
-          }
-          const out = clone(m);
-          out.positions = positions;
-          out.normals = normals;
-          out.indices = indices;
-          out.edges = [];
-          out.name = `${m.name} Smooth`;
-          return out;
-        };
-        if (sources.length === 0) {
-          const mesh = createPrimitiveMesh("sphere", { ...options, Segments: "16" });
-          mesh.name = "SubDSphere";
-          finishCreatedMesh(mesh, "SubDSphere", MESH_COLORS.Sphere);
+        const dist = num(["Height", "Distance", "H", "D"], 10);
+        const target = resolveSubDEntries()[0];
+        if (!target) {
+          const base = createSubDBoxCage(10, 10, 10, centerVec());
+          base.layer = activeLayerRef.current;
+          createSubDObject(extrudeSubDFace(base, dist));
           log(
             "info",
-            "SubDTab: no SubD selected — created a SubDSphere in smooth (Tab) preview. Run SubDTab on a selection to subdivide it.",
+            `SubDExtrude: no SubD selected — created a SubDBox and extruded its top face by ${fmt2(dist)}.`,
           );
           return;
         }
-        const baked = bakeTransformed(sources, subdivide, "replace");
-        const nextArch = { ...archPropsMapRef.current };
-        sources.forEach((src, i) => {
-          const nid = baked.newIds[i];
-          if (nid && nid !== src.id && nextArch[src.id]) nextArch[nid] = nextArch[src.id];
+        applyToSubD(
+          name,
+          (c) => extrudeSubDFace(c, dist),
+          (c) =>
+            `SubDExtrude: extruded top face of ${c.name} by ${fmt2(dist)} (${c.vertices.length} cage verts, ${c.faces.length} faces).`,
+        );
+        return;
+      }
+      if (name === "SubDInset" || name === "SubDBevel") {
+        const isBevel = name === "SubDBevel";
+        const ratio = num(["Ratio"], isBevel ? 0.15 : 0.2);
+        applyToSubD(
+          name,
+          (c) => (isBevel ? bevelSubDFace(c, ratio) : insetSubDFace(c, ratio)),
+          (c) =>
+            `${name}: ${isBevel ? "beveled" : "inset"} top face of ${c.name} (ratio ${fmt2(ratio)}, ${c.faces.length} faces).`,
+        );
+        return;
+      }
+      if (name === "SubDReflect" || name === "SubDMirror") {
+        applyToSubD(
+          name,
+          (c) => reflectSubDCage(c),
+          (c) => `SubDReflect: mirrored ${c.name} across the X=0 symmetry plane (${c.faces.length} faces).`,
+        );
+        return;
+      }
+      if (name === "SubDTab" || name === "ToggleSubD" || name === "Tab") {
+        const targets = resolveSubDEntries();
+        if (targets.length === 0) {
+          log(
+            "info",
+            "SubDTab: no SubD object yet — run SubDBox/SubDSphere first, then Tab toggles Smooth/Box Cage.",
+          );
+          return;
+        }
+        const flipped = targets.map(({ id, cage }) => {
+          const next = cloneSubDCage(cage);
+          next.smooth = !next.smooth;
+          return { id, cage: next };
         });
+        commitSubDEntries(flipped);
+        for (const entry of flipped) {
+          log(
+            "result",
+            `${entry.cage.name}: SubD display: ${entry.cage.smooth ? "Smooth" : "Box Cage"}`,
+          );
+        }
+        return;
+      }
+      if (name === "ToNURBS") {
+        const selectedMesh = resolveSelected()[0];
+        const subdTarget =
+          selectedSubDEntries()[0] ?? (selectedMesh ? undefined : resolveSubDEntries()[0]);
+        if (subdTarget) {
+          const nurbsCage = cloneSubDCage(subdTarget.cage);
+          nurbsCage.smooth = true;
+          nurbsCage.level = 3;
+          nurbsCage.name = `${subdTarget.cage.name} (NURBS)`;
+          const mesh = subdCageToMesh(nurbsCage, subdTarget.id);
+          const inScene = sceneMeshesRef.current.some((m) => m.id === subdTarget.id);
+          commit({
+            sceneMeshes: inScene
+              ? sceneMeshesRef.current.map((m) => (m.id === subdTarget.id ? mesh : m))
+              : [...sceneMeshesRef.current, mesh],
+            selectedMeshIds: [subdTarget.id],
+          });
+          subdCagesRef.current.delete(subdTarget.id);
+          lastCreatedIdsRef.current = [subdTarget.id];
+          log(
+            "result",
+            `ToNURBS: converted ${subdTarget.cage.name} -> ${nurbsCage.name} (smooth level 3, ${Math.round(mesh.indices.length / 3)} triangles).`,
+          );
+          return;
+        }
+        const meshTarget = selectedMesh ?? allMeshesNow().slice(-1)[0];
+        if (!meshTarget) {
+          const mesh = createPrimitiveMesh("sphere", { ...options, Segments: "40" });
+          mesh.name = "NURBS Sphere";
+          finishCreatedMesh(mesh, mesh.name, MESH_COLORS.Sphere);
+          log("info", "ToNURBS: scene empty — created a default NURBS Sphere.");
+          return;
+        }
+        const baked = bakeTransformed(
+          [meshTarget],
+          (m) => {
+            const converted = clone(m);
+            converted.name = `${m.name} (NURBS)`;
+            return converted;
+          },
+          "replace",
+        );
+        const nextArch = { ...archPropsMapRef.current };
+        const nid = baked.newIds[0];
+        if (nid && nid !== meshTarget.id && nextArch[meshTarget.id]) nextArch[nid] = nextArch[meshTarget.id];
         commit({
           sceneMeshes: baked.sceneMeshes,
           hiddenMeshIds: baked.hiddenMeshIds,
@@ -1490,19 +1579,16 @@ export default function App() {
           archPropsMap: nextArch,
         });
         lastCreatedIdsRef.current = baked.newIds;
-        log(
-          "result",
-          `SubDTab: smooth subdivision preview on ${sources.length} object(s) — cage edges hidden (run again for another level).`,
-        );
+        log("result", `ToNURBS: converted ${meshTarget.name} -> ${meshTarget.name} (NURBS) (triangulated preview).`);
         return;
       }
-      if (name === "ToNURBS" || name === "ToSubD" || name === "ToMesh") {
-        const suffix = name === "ToNURBS" ? "NURBS" : name === "ToSubD" ? "SubD" : "Mesh";
+      if (name === "ToSubD" || name === "ToMesh") {
+        const suffix = name === "ToSubD" ? "SubD" : "Mesh";
         const target = resolveSelected()[0] ?? allMeshesNow().slice(-1)[0];
         if (!target) {
-          const mesh = createPrimitiveMesh(name === "ToNURBS" ? "sphere" : "box", { ...options });
-          mesh.name = name === "ToNURBS" ? "NurbsSphere" : name === "ToSubD" ? "SubDBox" : "Box";
-          finishCreatedMesh(mesh, mesh.name, name === "ToNURBS" ? MESH_COLORS.Sphere : MESH_COLORS.Box);
+          const mesh = createPrimitiveMesh("box", { ...options });
+          mesh.name = name === "ToSubD" ? "SubDBox" : "Box";
+          finishCreatedMesh(mesh, mesh.name, MESH_COLORS.Box);
           log("info", `${name}: scene empty — created a default ${suffix} object.`);
           return;
         }
@@ -2982,6 +3068,11 @@ export default function App() {
 
       if (inField || e.altKey) return;
 
+      if (key === "Tab" && subdCagesRef.current.size > 0) {
+        e.preventDefault();
+        void a.executeRaw("SubDTab");
+        return;
+      }
       if (key === "Escape") {
         a.escape();
         return;

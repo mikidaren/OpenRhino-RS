@@ -195,6 +195,8 @@
   background: var(--bg-1);
   border-bottom: 1px solid var(--line);
   z-index: 14;
+  /* Wave H H2 #1: never overflow onto tabs above or Perspective button below */
+  overflow: hidden;
 }
 .rhino-top-toolbar__tab-strip, .rhino-ribbon__tab-strip {
   display: flex; align-items: center; gap: 2px;
@@ -224,11 +226,17 @@
 .rhino-ribbon-btn--shortcuts:hover { color: var(--gold); border-color: rgba(245, 200, 66, 0.5); }
 
 .rhino-top-toolbar__body, .rhino-ribbon__body {
-  display: flex; align-items: stretch; gap: 10px;
+  display: flex; align-items: center; gap: 10px;
   min-height: 34px; padding: 3px 8px;
+  /* Wave H H2 #1: single-row strip, scroll horizontally instead of wrapping */
+  flex-wrap: nowrap;
+  overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none;
 }
-.rhino-ribbon__group { display: flex; flex-direction: column; justify-content: center; }
-.rhino-ribbon__group-btns { display: flex; gap: 1px; flex-wrap: wrap; }
+.rhino-top-toolbar__body::-webkit-scrollbar, .rhino-ribbon__body::-webkit-scrollbar { display: none; }
+.rhino-ribbon__group { display: flex; flex-direction: column; justify-content: center; flex: 0 0 auto; }
+.rhino-ribbon__group-btns { display: flex; gap: 1px; flex-wrap: nowrap; align-items: center; flex: 0 0 auto; }
+.rhino-ribbon-command { flex: 0 0 auto; }
 .rhino-ribbon__group-label {
   font-size: 8.5px; font-weight: 800; letter-spacing: 0.1em;
   text-transform: uppercase; color: var(--text-3); text-align: center;
@@ -806,4 +814,59 @@
   font-family: var(--mono); font-size: 10px; color: var(--text-3); white-space: nowrap;
 }
 .rhino-osnap-toggle.is-active { background: rgba(52, 211, 153, 0.14); border-color: rgba(52, 211, 153, 0.5); color: #a7e8c9; }
+
+/* ==========================================================================
+   Wave H H2 — live-browser layout glitches (final overrides, win on order)
+   #1 Ribbon: nowrap + horizontal scroll, never wrap/occlude Perspective ▾
+   #5 Status bar: nowrap + shrink-0 readouts, horizontal scroll, never wrap
+   ========================================================================== */
+.rhino-ribbon { overflow: hidden; }
+.rhino-ribbon__body, .rhino-top-toolbar__body {
+  display: flex; flex-wrap: nowrap;
+  overflow-x: auto; overflow-y: hidden;
+  align-items: center; scrollbar-width: none;
+}
+.rhino-ribbon__body::-webkit-scrollbar,
+.rhino-top-toolbar__body::-webkit-scrollbar { display: none; }
+.rhino-ribbon__content { display: flex; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; align-items: center; scrollbar-width: none; }
+.rhino-ribbon__group { flex: 0 0 auto; flex-shrink: 0; }
+.rhino-ribbon__group-btns { display: flex; flex-wrap: nowrap; align-items: center; flex-shrink: 0; }
+.rhino-ribbon-command, .rhino-ribbon-tab, .rhino-ribbon-btn,
+.rhino-ribbon__quick-controls, .rhino-ribbon-seg, .rhino-seg { flex-shrink: 0; white-space: nowrap; }
+.rhino-ribbon__tab-strip {
+  flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+}
+.rhino-ribbon__tab-strip::-webkit-scrollbar { display: none; }
+
+/* #3 (toolbars half): top action bars scroll horizontally, buttons never shrink */
+.topbar, .app-header {
+  flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none; gap: 6px;
+}
+.topbar::-webkit-scrollbar, .app-header::-webkit-scrollbar { display: none; }
+.topbar-btn, .layout-seg, .sun-quick-slider { flex-shrink: 0; }
+
+/* #5 Status bar rows + every readout/button: single line, scroll on overflow */
+.rhino-status-bar__row, .rhino-status-bar__row--1, .rhino-status-bar__row--2,
+.rhino-status-bar__viewport-tabs {
+  flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+}
+.rhino-status-bar__row::-webkit-scrollbar,
+.rhino-status-bar__viewport-tabs::-webkit-scrollbar { display: none; }
+.rhino-status-bar__coords, .rhino-coord-box, .rhino-coord-box__value,
+.rhino-status-bar__cplane-label, .rhino-status-bar__units,
+.rhino-layer-pill, .rhino-layer-pill__name,
+.rhino-status-bar__selection, .rhino-status-bar__selection-count,
+.rhino-status-bar__selection-total, .rhino-status-bar__divider,
+.rhino-aid-toggle, .rhino-aid-toggle__suffix,
+.rhino-gumball-controls, .rhino-gumball-pill,
+.rhino-osnap-filter, .rhino-osnap-check, .rhino-osnap-check__box,
+.rhino-status-bar__osnap-label, .rhino-status-bar__osnap-filters,
+.rhino-status-bar__osnap-hint, .rhino-status-bar__runtime,
+.rhino-status-bar__runtime-dot, .rhino-last-command,
+.rhino-last-command__value, .rhino-status-tab, .rhino-kbd {
+  white-space: nowrap; flex-shrink: 0;
+}
+.rhino-status-bar__selection { overflow: visible; }
+.rhino-layer-pill__name { overflow: hidden; text-overflow: ellipsis; }
 

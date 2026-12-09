@@ -362,3 +362,41 @@ body.split-dragging { user-select: none; }
 .split-handle { width: 3px; }
 .split-handle:hover, .split-handle.is-dragging { width: 5px; }
 
+/* ==========================================================================
+   Wave H H2 — live-browser layout glitches (final overrides, win on order)
+   #3 Topbar: nowrap + horizontal scroll so Sun 42° never pushes
+      `Split | Rhino 3D | UE Blueprint` off-screen (scroll to reach them)
+   #4 Right dock rail: 48px + 9px/0-spacing labels, overflow visible,
+      so PROPERTIES / LAYERS / SHORTCUTS are never clipped mid-letter
+   ========================================================================== */
+.topbar, .app-header {
+  flex-wrap: nowrap;
+  overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none;
+  gap: 6px;
+}
+.topbar::-webkit-scrollbar, .app-header::-webkit-scrollbar { display: none; }
+.topbar__brand, .topbar__titles, .runtime-badge,
+.topbar-btn, .topbar-btn--freecad, .layout-seg, .layout-seg button,
+.sun-quick-slider, .topbar__preset {
+  flex-shrink: 0; white-space: nowrap;
+}
+.topbar__spacer { flex: 1 0 auto; min-width: 8px; }
+
+.right-rail { width: 48px; padding: 8px 2px; overflow: visible; }
+.right-rail button, .dock-rail-btn {
+  font-size: 9px;
+  letter-spacing: 0;
+  overflow: visible;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.right-rail button span, .dock-rail-btn span {
+  max-width: none;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
+  font-size: 9px;
+  letter-spacing: 0;
+}
+

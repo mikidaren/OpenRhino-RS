@@ -323,6 +323,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     return m;
   }, [catalog]);
 
+  const specByKindRef = useRef(specByKind);
+  specByKindRef.current = specByKind;
+
   const errorNodeIds = useMemo(() => {
     const s = new Set<string>();
     (result?.diagnostics ?? []).forEach((d) => {
@@ -339,6 +342,72 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       y: (clientY - rect.top - panRef.current.y) / zoomRef.current,
     };
   }, []);
+
+  /* ---------------- fit whole graph in view ---------------- */
+  const fitView = useCallback(() => {
+    const container = containerRef.current;
+    const g = graphRef.current;
+    if (!container || g.nodes.length === 0) {
+      const np = { x: 42, y: 34 };
+      panRef.current = np;
+      zoomRef.current = 0.92;
+      setPan(np);
+      setZoom(0.92);
+      return;
+    }
+    const rect = container.getBoundingClientRect();
+    const cw = rect.width;
+    const ch = rect.height;
+    if (!Number.isFinite(cw) || !Number.isFinite(ch) || cw <= 0 || ch <= 0) return;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const n of g.nodes) {
+      minX = Math.min(minX, n.position[0]);
+      minY = Math.min(minY, n.position[1]);
+      maxX = Math.max(maxX, n.position[0] + NODE_WIDTH);
+      maxY = Math.max(
+        maxY,
+        n.position[1] + nodeHeight(specByKindRef.current.get(n.kind), n, g),
+      );
+    }
+    if (![minX, minY, maxX, maxY].every(Number.isFinite)) return;
+    const bw = Math.max(1, maxX - minX);
+    const bh = Math.max(1, maxY - minY);
+    const pad = 40;
+    const availW = Math.max(1, cw - pad * 2);
+    const availH = Math.max(1, ch - pad * 2);
+    const nextZoom = Math.min(1.05, Math.max(0.45, Math.min(availW / bw, availH / bh)));
+    const nextPan = {
+      x: pad + (availW - bw * nextZoom) / 2 - minX * nextZoom,
+      y: pad + (availH - bh * nextZoom) / 2 - minY * nextZoom,
+    };
+    zoomRef.current = nextZoom;
+    panRef.current = nextPan;
+    setZoom(nextZoom);
+    setPan(nextPan);
+  }, []);
+
+  // Auto-fit when a new graph loads (e.g. File -> Showcase). Keyed by
+  // name + first node id so ordinary edits / drags / auto-layout do not
+  // yank the viewport, while loading any showcase frames the whole graph.
+  const graphFitKey = `${graph.name ?? ""}:${graph.nodes[0]?.id ?? ""}`;
+  useEffect(() => {
+    let raf = 0;
+    let retries = 0;
+    const run = () => {
+      const rect = containerRef.current?.getBoundingClientRect();
+      if ((!rect || rect.width < 10 || rect.height < 10) && retries < 2) {
+        retries += 1;
+        raf = requestAnimationFrame(run);
+        return;
+      }
+      fitView();
+    };
+    raf = requestAnimationFrame(run);
+    return () => cancelAnimationFrame(raf);
+  }, [graphFitKey, fitView]);
 
   const updateNodeParam = useCallback((nodeId: string, pinId: string, value: PinValue) => {
     const g = graphRef.current;
@@ -1139,44 +1208,46 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         )}
 
         {/* ---------- Overlay chips ---------- */}
-        <div className="bp-overlay bp-overlay--bl">
-          <span>{graph.nodes.length} nodes · {graph.wires.length} wires</span>
-          {selectedNodeId && (
-            <span className="bp-overlay__sel">
-              {graph.nodes.find((n) => n.id === selectedNodeId)?.kind ?? selectedNodeId}
-            </span>
-          )}
-          <span className="bp-overlay__dim">Del removes selected · click wire deletes it</span>
-        </div>
+        <div className="bp-footer">
+          <div
+            className="bp-overlay bp-overlay--bl"
+            title={`${graph.nodes.length} nodes · ${graph.wires.length} wires · Del: remove · Click wire: cut`}
+          >
+            <span className="bp-overlay__stats">{graph.nodes.length} nodes · {graph.wires.length} wires</span>
+            {selectedNodeId && (
+              <span className="bp-overlay__sel">
+                {graph.nodes.find((n) => n.id === selectedNodeId)?.kind ?? selectedNodeId}
+              </span>
+            )}
+            <span className="bp-overlay__dim">Del: remove · Click wire: cut</span>
+          </div>
 
-        <div className="bp-overlay bp-overlay--br">
-          <button
-            type="button"
-            className="bp-zoom-btn"
-            onClick={() => setZoom((z) => Math.max(0.22, z * 0.85))}
-            aria-label="Zoom out"
-          >
-            <Minus size={13} />
-          </button>
-          <button
-            type="button"
-            className="bp-zoom-btn bp-zoom-btn--label"
-            onClick={() => {
-              setZoom(1);
-              setPan({ x: 42, y: 34 });
-            }}
-            title="Reset view (100%)"
-          >
-            <Maximize size={12} /> {Math.round(zoom * 100)}%
-          </button>
-          <button
-            type="button"
-            className="bp-zoom-btn"
-            onClick={() => setZoom((z) => Math.min(2.6, z * 1.18))}
-            aria-label="Zoom in"
-          >
-            <ZoomIn size={13} />
-          </button>
+          <div className="bp-overlay bp-overlay--br">
+            <button
+              type="button"
+              className="bp-zoom-btn"
+              onClick={() => setZoom((z) => Math.max(0.22, z * 0.85))}
+              aria-label="Zoom out"
+            >
+              <Minus size={13} />
+            </button>
+            <button
+              type="button"
+              className="bp-zoom-btn bp-zoom-btn--label"
+              onClick={fitView}
+              title="Fit whole graph in view"
+            >
+              <Maximize size={12} /> {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              className="bp-zoom-btn"
+              onClick={() => setZoom((z) => Math.min(2.6, z * 1.18))}
+              aria-label="Zoom in"
+            >
+              <ZoomIn size={13} />
+            </button>
+          </div>
         </div>
       </div>
     </div>
