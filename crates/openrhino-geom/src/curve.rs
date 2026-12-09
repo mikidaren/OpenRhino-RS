@@ -1,5 +1,6 @@
 //! Polylines and parametric curves sampled to point sequences.
 
+use crate::GeomError;
 use crate::math::{BoundingBox, Plane, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -279,6 +280,106 @@ impl Curve {
         }
     }
 
+    /// Builds a polyline through arbitrary 3D `points`. For closed
+    /// polylines a duplicated final point equal to the first is
+    /// dropped, matching the curve representation used elsewhere.
+    pub fn from_polyline(points: Vec<Vec3>, closed: bool) -> Self {
+        Self {
+            points: effective_points(&points, closed),
+            closed,
+            kind: CurveKind::Polyline,
+        }
+    }
+
+    /// Samples the exact De Boor cubic NURBS evaluator through
+    /// arbitrary 3D control points (see [`Curve::nurbs_cubic`]).
+    pub fn nurbs_from_points(
+        control_points: Vec<Vec3>,
+        closed: bool,
+        samples: usize,
+    ) -> Result<Self, GeomError> {
+        if control_points.is_empty() {
+            return Err(GeomError::InvalidGeometry(
+                "nurbs control points must not be empty".to_string(),
+            ));
+        }
+        if samples == 0 {
+            return Err(GeomError::InvalidGeometry(
+                "nurbs samples must be positive".to_string(),
+            ));
+        }
+        if control_points
+            .iter()
+            .any(|p| !p.x.is_finite() || !p.y.is_finite() || !p.z.is_finite())
+        {
+            return Err(GeomError::InvalidGeometry(
+                "nurbs control points must be finite".to_string(),
+            ));
+        }
+        Ok(Self::nurbs_cubic(&control_points, samples, closed))
+    }
+
+    /// Builds an arc of `radius` from `start_deg` to `end_deg` in any
+    /// 3D `plane`, e.g. a vertical XZ/YZ facade plane obtained via
+    /// [`Plane::from_origin_normal`].
+    pub fn arc_on_plane(
+        plane: Plane,
+        radius: f64,
+        start_deg: f64,
+        end_deg: f64,
+        segments: usize,
+    ) -> Result<Self, GeomError> {
+        if !radius.is_finite() || radius <= 0.0 {
+            return Err(GeomError::InvalidGeometry(
+                "arc radius must be positive and finite".to_string(),
+            ));
+        }
+        if !start_deg.is_finite() || !end_deg.is_finite() {
+            return Err(GeomError::InvalidGeometry(
+                "arc angles must be finite".to_string(),
+            ));
+        }
+        if segments == 0 {
+            return Err(GeomError::InvalidGeometry(
+                "arc segments must be positive".to_string(),
+            ));
+        }
+        Ok(Self::arc(plane, radius, start_deg, end_deg, segments))
+    }
+
+    /// Builds a full circle of `radius` in any 3D `plane`.
+    pub fn circle_on_plane(
+        plane: Plane,
+        radius: f64,
+        segments: usize,
+    ) -> Result<Self, GeomError> {
+        if !radius.is_finite() || radius <= 0.0 {
+            return Err(GeomError::InvalidGeometry(
+                "circle radius must be positive and finite".to_string(),
+            ));
+        }
+        if segments < 3 {
+            return Err(GeomError::InvalidGeometry(
+                "circle segments must be at least 3".to_string(),
+            ));
+        }
+        Ok(Self::circle(plane, radius, segments))
+    }
+
+    /// Builds a `width` by `depth` rectangle centred on any 3D `plane`.
+    pub fn rectangle_on_plane(
+        plane: Plane,
+        width: f64,
+        depth: f64,
+    ) -> Result<Self, GeomError> {
+        if !width.is_finite() || width <= 0.0 || !depth.is_finite() || depth <= 0.0 {
+            return Err(GeomError::InvalidGeometry(
+                "rectangle width and depth must be positive and finite".to_string(),
+            ));
+        }
+        Ok(Self::rectangle(plane, width, depth))
+    }
+
     /// Polyline segments `(from, to)` of the sampled curve, including
     /// the closing segment for closed curves.
     fn segments(&self) -> Vec<(Vec3, Vec3)> {
@@ -364,6 +465,22 @@ impl Curve {
                 .points
                 .iter()
                 .map(|p| (*p - center).rotate_z_deg(deg) + center)
+                .collect(),
+            closed: self.closed,
+            kind: self.kind,
+        }
+    }
+
+    /// Rotates every curve point around the arbitrary axis through
+    /// `origin` along `axis` by `angle_deg` degrees (Rodrigues'
+    /// formula; a degenerate axis leaves the curve unchanged).
+    pub fn rotate_axis(&self, origin: Vec3, axis: Vec3, angle_deg: f64) -> Self {
+        let radians = angle_deg.to_radians();
+        Self {
+            points: self
+                .points
+                .iter()
+                .map(|p| origin + (*p - origin).rotate_axis(axis, radians))
                 .collect(),
             closed: self.closed,
             kind: self.kind,

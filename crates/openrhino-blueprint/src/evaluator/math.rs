@@ -2,7 +2,7 @@
 
 use openrhino_geom::{Plane, Vec3};
 
-use super::Evaluator;
+use super::{finite_or, Evaluator};
 use crate::graph::NodeInstance;
 use crate::types::PinValue;
 
@@ -76,6 +76,35 @@ impl<'a> Evaluator<'a> {
                     a / b
                 };
                 vec![("result".to_string(), PinValue::Float(result))]
+            }
+            "math.pow" => {
+                let base = self.in_f64(node, "base");
+                let exp = self.in_f64(node, "exp");
+                vec![(
+                    "result".to_string(),
+                    PinValue::Float(base.powf(exp)),
+                )]
+            }
+            "math.lerp" => {
+                let a = self.in_f64(node, "a");
+                let b = self.in_f64(node, "b");
+                let t = self.in_f64(node, "t");
+                vec![(
+                    "result".to_string(),
+                    PinValue::Float(a + (b - a) * t),
+                )]
+            }
+            "math.clamp" => {
+                let value = finite_or(self.in_f64(node, "value"), 0.5);
+                let min = finite_or(self.in_f64(node, "min"), 0.0);
+                let max = finite_or(self.in_f64(node, "max"), 1.0);
+                // f64::clamp panics on inverted or NaN bounds; swap so
+                // min > max clamps into the same range instead.
+                let (lo, hi) = if min <= max { (min, max) } else { (max, min) };
+                vec![(
+                    "result".to_string(),
+                    PinValue::Float(value.clamp(lo, hi)),
+                )]
             }
             "math.remap" => {
                 let value = self.in_f64(node, "value");

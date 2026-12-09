@@ -3,9 +3,10 @@
 use std::collections::HashMap;
 
 use openrhino_geom::{
-    extract_coplanar_face_region, extrude_curve, inset_face_region, make_box, make_cone,
-    make_cylinder, make_plane_surface, make_sphere, make_torus, mirror_mesh, pipe_curve,
-    push_pull_face_region, Curve, Plane, TriMesh, Vec3,
+    beam_between, extract_coplanar_face_region, extrude_curve, inset_face_region, linear_array,
+    make_box, make_cone, make_cylinder, make_plane_surface, make_sphere, make_torus, mirror_mesh,
+    pipe_curve, polar_array, push_pull_face_region, sweep_rect_along_curve, Curve, Plane, TriMesh,
+    Vec3,
 };
 use serde_json::{json, Value};
 
@@ -19,7 +20,7 @@ impl SceneDoc {
         let parts: Vec<&str> = command
             .split([';', '\n'])
             .map(str::trim)
-            .filter(|p| !p.is_empty())
+            .filter(|p| !p.is_empty() && !p.starts_with('#') && !p.starts_with("//"))
             .collect();
         if parts.is_empty() {
             return Err("empty command".to_string());
@@ -34,6 +35,16 @@ impl SceneDoc {
             map.insert("message".to_string(), json!(message));
         }
         Ok(value)
+    }
+
+    /// Apply a script text: empty lines and `#`/`//` comments (whole-line
+    /// or trailing) are dropped and the remaining commands are chained.
+    pub fn apply_script(&mut self, script: &str) -> CliResult<Value> {
+        let cleaned = clean_script(script);
+        if cleaned.trim().is_empty() {
+            return Err("empty script: no commands found".to_string());
+        }
+        self.apply_command(&cleaned)
     }
 
     fn apply_one(&mut self, raw: &str) -> CliResult<String> {
@@ -173,6 +184,125 @@ impl SceneDoc {
                 self.meshes.push(mesh);
                 Ok(format!("Created Pipe r={radius} along last curve"))
             }
+            "beam" => {
+                let (start, end) = parse_line(&parsed)?;
+                let width = parsed.num(2, &["width", "w"], 1.0)?;
+                let depth = parsed.num(3, &["depth", "d"], 1.0)?;
+                let end_width = parsed.num(4, &["end_width", "ew"], 0.0)?;
+                let end_depth = parsed.num(5, &["end_depth", "ed"], 0.0)?;
+                let mesh = beam_between(start, end, width, depth, end_width, end_depth)
+                    .map_err(|e| e.to_string())?;
+                self.meshes.push(mesh);
+                Ok(format!(
+                    "Created Beam ({}, {}, {}) to ({}, {}, {}) {} x {}",
+                    start.x, start.y, start.z, end.x, end.y, end.z, width, depth
+                ))
+            }
+            "arcplane" | "arc_plane" => {
+                let origin = parsed
+                    .vec_arg(Some(0), &["origin", "at", "center", "o"])?
+                    .ok_or_else(|| {
+                        "ArcPlane usage: ArcPlane ox,oy,oz nx,ny,nz r start_deg end_deg [segments]"
+                            .to_string()
+                    })?;
+                let normal = parsed
+                    .vec_arg(Some(1), &["normal", "n", "axis"])?
+                    .ok_or_else(|| {
+                        "ArcPlane usage: ArcPlane ox,oy,oz nx,ny,nz r start_deg end_deg [segments]"
+                            .to_string()
+                    })?;
+                let radius = parsed.num(2, &["radius", "r"], f64::NAN)?;
+                if !radius.is_finite() {
+                    return Err(
+                        "ArcPlane usage: ArcPlane ox,oy,oz nx,ny,nz r start_deg end_deg [segments]"
+                            .to_string(),
+                    );
+                }
+                let start_deg = parsed.num(3, &["start", "start_deg", "from"], 0.0)?;
+                let end_deg = parsed.num(4, &["end", "end_deg", "to"], 90.0)?;
+                let segments = parsed.segments(5, &["segments", "segment_count"], 32);
+                let curve = Curve::arc_on_plane(
+                    Plane::from_origin_normal(origin, normal),
+                    radius,
+                    start_deg,
+                    end_deg,
+                    segments,
+                )
+                .map_err(|e| e.to_string())?;
+                self.curves.push(curve);
+                Ok(format!(
+                    "Created ArcPlane r={radius} from {start_deg} to {end_deg} degrees"
+                ))
+            }
+            "sweeprect" | "sweep_rect" => {
+                let curve = self
+                    .curves
+                    .last()
+                    .cloned()
+                    .ok_or_else(|| "SweepRect needs a curve; create one with Line/ArcPlane/Circle first".to_string())?;
+                let width = parsed.num(0, &["width", "w"], 1.0)?;
+                let depth = parsed.num(1, &["depth", "d"], 1.0)?;
+                let up = parsed
+                    .vec_arg(Some(2), &["up", "up_hint", "hint", "direction"])?
+                    .unwrap_or(Vec3::unit_z());
+                let mesh = sweep_rect_along_curve(&curve, width, depth, up)
+                    .map_err(|e| e.to_string())?;
+                self.meshes.push(mesh);
+                Ok(format!("Swept {width} x {depth} rectangle along last curve"))
+            }
+            "arraypolar" | "array_polar" => {
+                let count_value = parsed.num(0, &["count", "n"], f64::NAN)?;
+                if !count_value.is_finite() || count_value < 1.0 {
+                    return Err("ArrayPolar usage: ArrayPolar <count> [total_deg]".to_string());
+                }
+                let count = count_value as usize;
+                let total_deg = parsed.num(1, &["total", "total_deg", "angle", "degrees"], 360.0)?;
+                let source = self
+                    .meshes
+                    .last()
+                    .cloned()
+                    .ok_or_else(|| "ArrayPolar needs a mesh; create one first".to_string())?;
+                let merged = polar_array(&source, count, Vec3::zero(), total_deg);
+                if let Some(last) = self.meshes.last_mut() {
+                    *last = merged;
+                }
+                Ok(format!(
+                    "Created polar array of {count} copies over {total_deg} degrees"
+                ))
+            }
+            "arraylinear" | "array_linear" => {
+                let count_value = parsed.num(0, &["count", "n"], f64::NAN)?;
+                if !count_value.is_finite() || count_value < 1.0 {
+                    return Err("ArrayLinear usage: ArrayLinear <count> dx,dy,dz".to_string());
+                }
+                let count = count_value as usize;
+                let step = parsed
+                    .vec_arg(Some(1), &["step", "offset", "delta", "by"])?
+                    .ok_or_else(|| "ArrayLinear usage: ArrayLinear <count> dx,dy,dz".to_string())?;
+                let source = self
+                    .meshes
+                    .last()
+                    .cloned()
+                    .ok_or_else(|| "ArrayLinear needs a mesh; create one first".to_string())?;
+                let merged = linear_array(&source, count, step);
+                if let Some(last) = self.meshes.last_mut() {
+                    *last = merged;
+                }
+                Ok(format!(
+                    "Created linear array of {count} copies stepping ({}, {}, {})",
+                    step.x, step.y, step.z
+                ))
+            }
+            "duplicate" | "copy" => {
+                let mesh = self
+                    .meshes
+                    .last()
+                    .cloned()
+                    .ok_or_else(|| "Copy needs a mesh; create one first".to_string())?;
+                let name = mesh.name.clone();
+                self.meshes.push(mesh);
+                Ok(format!("Duplicated last mesh '{name}'"))
+            }
             "move" | "translate" => {
                 let delta = parse_move_delta(&parsed)?;
                 if let Some(mesh) = self.meshes.last_mut() {
@@ -303,7 +433,8 @@ impl SceneDoc {
             }
             other => Err(format!(
                 "unknown command '{other}'; supported: Box, Cylinder, Sphere, Cone, Torus, \
-                 Plane, Rectangle, Circle, Line, ExtrudeCrv, Pipe, Move, Rotate, Scale, \
+                 Plane, Rectangle, Circle, Line, ExtrudeCrv, Pipe, Beam, ArcPlane, SweepRect, \
+                 ArrayPolar, ArrayLinear, Copy, Move, Rotate, Scale, \
                  Mirror, PushPull, Inset, What, Clear"
             )),
         }
@@ -437,6 +568,30 @@ impl Parsed {
             )?
             .unwrap_or(Vec3::zero()))
     }
+}
+
+/// Strip empty lines and `#`/`//` comments (whole-line or trailing)
+/// from script text, joining the remaining command lines with newlines.
+fn clean_script(script: &str) -> String {
+    let mut lines: Vec<&str> = Vec::new();
+    for line in script.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("//") {
+            continue;
+        }
+        let mut end = trimmed.len();
+        if let Some(index) = trimmed.find('#') {
+            end = end.min(index);
+        }
+        if let Some(index) = trimmed.find("//") {
+            end = end.min(index);
+        }
+        let cleaned = trimmed[..end].trim();
+        if !cleaned.is_empty() {
+            lines.push(cleaned);
+        }
+    }
+    lines.join("\n")
 }
 
 fn parse_f64(token: &str, what: &str) -> CliResult<f64> {

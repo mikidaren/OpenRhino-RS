@@ -27,6 +27,14 @@ impl<'a> Evaluator<'a> {
                 mesh.rotate_z_deg(angle, center);
                 vec![("geometry".to_string(), PinValue::Geometry(mesh))]
             }
+            "transform.rotate_axis" => {
+                let mut mesh = self.in_geometry(node, "geometry");
+                let origin = self.in_vec3(node, "origin");
+                let axis = self.in_vec3(node, "axis");
+                let angle_deg = finite_or(self.in_f64(node, "angle_deg"), 90.0);
+                mesh.rotate_axis(origin, axis, angle_deg);
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
             "transform.scale" => {
                 let mut mesh = self.in_geometry(node, "geometry");
                 let factor = self.in_vec3(node, "factor");

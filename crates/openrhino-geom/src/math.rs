@@ -98,14 +98,15 @@ impl Vec3 {
     }
 
     /// Rotates around an arbitrary axis through the origin using
-    /// Rodrigues' rotation formula. A degenerate axis leaves `self`
-    /// unchanged.
-    pub fn rotate_axis(self, axis: Self, radians: f64) -> Self {
-        let axis = axis.normalize();
-        if axis == Self::zero() {
+    /// Rodrigues' rotation formula. An axis shorter than `1e-12`
+    /// (or non-finite) is a safe no-op and leaves `self` unchanged.
+    pub fn rotate_axis(self, axis: Self, angle_rad: f64) -> Self {
+        let len = axis.length();
+        if !len.is_finite() || len < 1e-12 {
             return self;
         }
-        let (sin, cos) = radians.sin_cos();
+        let axis = axis.scale(1.0 / len);
+        let (sin, cos) = angle_rad.sin_cos();
         self.scale(cos) + axis.cross(self).scale(sin) + axis.scale(axis.dot(self) * (1.0 - cos))
     }
 

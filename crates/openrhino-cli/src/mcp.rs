@@ -10,7 +10,7 @@ use std::io::{self, BufRead, Write};
 use serde_json::{json, Map, Value};
 
 use crate::run;
-use crate::scene::{convert_file, inspect_path, load_any, SceneDoc};
+use crate::scene::{convert_file, inspect_path_with_sections, load_any, SceneDoc};
 
 const SERVER_NAME: &str = "openrhino";
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -43,15 +43,18 @@ pub fn tools() -> Vec<Value> {
         tool(
             "openrhino_catalog",
             "List all OpenRhino blueprint node kinds with their pins and defaults.",
-            json!({}),
+            json!({
+                "compact": {"type": "boolean", "description": "Concise entries without default payloads."},
+            }),
             &[],
         ),
         tool(
             "openrhino_eval",
-            "Evaluate a blueprint graph (inline JSON or a .json path) into a scene; optional export paths.",
+            "Evaluate a blueprint graph (inline JSON or a .json path) into a scene; optional export paths and param overrides.",
             json!({
                 "blueprint": {"type": "string", "description": "Inline blueprint JSON."},
                 "path": {"type": "string", "description": "Path to a blueprint .json file."},
+                "params": {"type": "object", "description": "Param overrides keyed by node id/label or node.param, e.g. {\"Width\": 5}."},
                 "out_step": {"type": "string"},
                 "out_iges": {"type": "string"},
                 "out_obj": {"type": "string"},
@@ -64,6 +67,7 @@ pub fn tools() -> Vec<Value> {
             "Run one or more geometry commands (Box, Move, PushPull, What, ...) on a scene.",
             json!({
                 "command": {"type": "string", "description": "Command string; chain with ';'."},
+                "script_path": {"type": "string", "description": "Path to a command script file; comments and empty lines are ignored."},
                 "doc_path": {"type": "string", "description": "Optional scene .json to load."},
                 "out_doc_path": {"type": "string"},
                 "out_step_path": {"type": "string"},
@@ -73,7 +77,11 @@ pub fn tools() -> Vec<Value> {
         tool(
             "openrhino_inspect",
             "Inspect a scene, blueprint, STEP, IGES or OBJ file: counts, bbox, volume, area.",
-            json!({"path": {"type": "string"}}),
+            json!({
+                "path": {"type": "string"},
+                "freecad_cmd": {"type": "string"},
+                "sections": {"type": "array", "items": {"type": "number"}, "description": "Optional Z heights for cross-section silhouettes."},
+            }),
             &["path"],
         ),
         tool(
@@ -133,10 +141,20 @@ fn tool_ok(value: &Value) -> Value {
 
 fn run_tool(name: &str, arguments: &Map<String, Value>) -> Value {
     match name {
-        "openrhino_catalog" => match run(&["catalog".to_string(), "--json".to_string()]) {
-            Ok(value) => tool_ok(&value),
-            Err(err) => tool_error(&err),
-        },
+        "openrhino_catalog" => {
+            let mut cli = vec!["catalog".to_string(), "--json".to_string()];
+            if arguments
+                .get("compact")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
+                cli.push("--compact".to_string());
+            }
+            match run(&cli) {
+                Ok(value) => tool_ok(&value),
+                Err(err) => tool_error(&err),
+            }
+        }
         "openrhino_eval" => {
             let source = match arg(arguments, "blueprint") {
                 Some(source) => source.to_string(),
@@ -146,6 +164,27 @@ fn run_tool(name: &str, arguments: &Map<String, Value>) -> Value {
                 },
             };
             let mut cli = vec!["eval".to_string(), source];
+            if let Some(params) = arguments.get("params") {
+                match params.as_object() {
+                    Some(map) => {
+                        for (key, value) in map {
+                            let text = match value {
+                                Value::String(text) => text.clone(),
+                                Value::Number(number) => number.to_string(),
+                                Value::Bool(flag) => flag.to_string(),
+                                _ => {
+                                    return tool_error(
+                                        "openrhino_eval 'params' values must be strings, numbers or booleans",
+                                    )
+                                }
+                            };
+                            cli.push("--param".to_string());
+                            cli.push(format!("{key}={text}"));
+                        }
+                    }
+                    None => return tool_error("openrhino_eval 'params' must be an object"),
+                }
+            }
             for (key, flag) in [
                 ("out_step", "--out-step"),
                 ("out_iges", "--out-iges"),
@@ -164,10 +203,6 @@ fn run_tool(name: &str, arguments: &Map<String, Value>) -> Value {
             }
         }
         "openrhino_cmd" => {
-            let command = match arg(arguments, "command") {
-                Some(command) => command,
-                None => return tool_error("openrhino_cmd needs a 'command' string"),
-            };
             let mut doc = match arg(arguments, "doc_path") {
                 Some(path) => match SceneDoc::load(std::path::Path::new(path)) {
                     Ok(doc) => doc,
@@ -175,9 +210,39 @@ fn run_tool(name: &str, arguments: &Map<String, Value>) -> Value {
                 },
                 None => SceneDoc::new(),
             };
-            let value = match doc.apply_command(command) {
-                Ok(value) => value,
-                Err(err) => return tool_error(&err),
+            let value = match arg(arguments, "script_path") {
+                Some(script_path) => {
+                    let text = match std::fs::read_to_string(script_path) {
+                        Ok(text) => text,
+                        Err(err) => {
+                            return tool_error(&format!(
+                                "failed to read script {script_path}: {err}"
+                            ))
+                        }
+                    };
+                    let combined = match arg(arguments, "command") {
+                        Some(command) => format!("{text}\n{command}"),
+                        None => text,
+                    };
+                    match doc.apply_script(&combined) {
+                        Ok(value) => value,
+                        Err(err) => return tool_error(&err),
+                    }
+                }
+                None => {
+                    let command = match arg(arguments, "command") {
+                        Some(command) => command,
+                        None => {
+                            return tool_error(
+                                "openrhino_cmd needs a 'command' string or 'script_path'",
+                            )
+                        }
+                    };
+                    match doc.apply_command(command) {
+                        Ok(value) => value,
+                        Err(err) => return tool_error(&err),
+                    }
+                }
             };
             let value = match arg(arguments, "out_doc_path") {
                 Some(path) => match doc.save(std::path::Path::new(path)) {
@@ -206,7 +271,31 @@ fn run_tool(name: &str, arguments: &Map<String, Value>) -> Value {
                 Some(path) => path,
                 None => return tool_error("openrhino_inspect needs a 'path'"),
             };
-            match inspect_path(std::path::Path::new(path), arg(arguments, "freecad_cmd")) {
+            let sections: Option<Vec<f64>> = match arguments.get("sections") {
+                None => None,
+                Some(Value::Array(items)) => {
+                    let mut heights = Vec::new();
+                    for item in items {
+                        match item.as_f64() {
+                            Some(value) => heights.push(value),
+                            None => {
+                                return tool_error(
+                                    "openrhino_inspect 'sections' must be an array of numbers",
+                                )
+                            }
+                        }
+                    }
+                    Some(heights)
+                }
+                Some(_) => {
+                    return tool_error("openrhino_inspect 'sections' must be an array of numbers")
+                }
+            };
+            match inspect_path_with_sections(
+                std::path::Path::new(path),
+                arg(arguments, "freecad_cmd"),
+                sections.as_deref(),
+            ) {
                 Ok(value) => tool_ok(&value),
                 Err(err) => tool_error(&err),
             }
@@ -468,7 +557,7 @@ mod tests {
         assert_eq!(result["isError"], json!(false));
         let text = result["content"][0]["text"].as_str().unwrap();
         let catalog: Value = serde_json::from_str(text).unwrap();
-        assert_eq!(catalog["count"], json!(45));
+        assert_eq!(catalog["count"], json!(58));
 
         let id = json!(4);
         let step = temp_path("cmd", "step");
@@ -507,6 +596,76 @@ mod tests {
         assert_eq!(response["jsonrpc"], json!("2.0"));
         assert_eq!(response["id"], id);
         assert_eq!(response["error"]["code"], json!(-32601));
+    }
+
+    #[test]
+    fn tools_call_eval_params_and_inspect_sections() {
+        let blueprint = r#"{
+          "version": "1.0", "name": "mcp-slider", "description": "",
+          "nodes": [
+            {"id":"width_slider","kind":"input.float_slider","position":[0,0],
+             "label":"Width",
+             "params":{"value":{"kind":"Float","value":2.0}}},
+            {"id":"box","kind":"solid.box","position":[0,0],
+             "params":{"depth":{"kind":"Float","value":3.0},
+                       "height":{"kind":"Float","value":4.0}},
+             "label":null},
+            {"id":"vp","kind":"output.viewport","position":[0,0],
+             "params":{"name":{"kind":"String","value":"B"}},"label":null}
+          ],
+          "wires": [
+            {"id":"w1","from_node":"width_slider","from_pin":"value",
+             "to_node":"box","to_pin":"width"},
+            {"id":"w2","from_node":"box","from_pin":"geometry",
+             "to_node":"vp","to_pin":"geometry"}
+          ]
+        }"#;
+        let id = json!(6);
+        let response = call(
+            id.clone(),
+            "tools/call",
+            json!({
+                "name": "openrhino_eval",
+                "arguments": {
+                    "blueprint": blueprint,
+                    "params": {"Width": 5},
+                },
+            }),
+        );
+        let result = assert_valid(&response, &id);
+        assert_eq!(result["isError"], json!(false));
+        let text = result["content"][0]["text"].as_str().unwrap();
+        let summary: Value = serde_json::from_str(text).unwrap();
+        assert!((summary["volume"].as_f64().unwrap() - 60.0).abs() < 1e-4);
+        assert_eq!(summary["applied_params"].as_array().unwrap().len(), 1);
+
+        let scene_path = temp_path("mcp_sections", "json");
+        let mut doc = SceneDoc::new();
+        doc.apply_command("Box 2 2 2").unwrap();
+        doc.save(&scene_path).unwrap();
+
+        let id = json!(7);
+        let response = call(
+            id.clone(),
+            "tools/call",
+            json!({
+                "name": "openrhino_inspect",
+                "arguments": {
+                    "path": scene_path.to_str().unwrap(),
+                    "sections": [0.0, 5.0],
+                },
+            }),
+        );
+        let result = assert_valid(&response, &id);
+        assert_eq!(result["isError"], json!(false));
+        let text = result["content"][0]["text"].as_str().unwrap();
+        let summary: Value = serde_json::from_str(text).unwrap();
+        let sections = summary["sections"].as_array().unwrap();
+        assert_eq!(sections.len(), 2);
+        assert!((sections[0]["width_x"].as_f64().unwrap() - 2.0).abs() < 1e-4);
+        assert_eq!(sections[1]["hit_points"], json!(0));
+
+        let _ = std::fs::remove_file(&scene_path);
     }
 
     #[test]

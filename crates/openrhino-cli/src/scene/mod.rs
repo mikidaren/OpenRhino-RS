@@ -9,8 +9,9 @@ mod commands;
 mod export;
 
 pub use export::{
-    convert_file, doc_from_json_value, eval_blueprint_graph, inspect_path, load_any,
-    load_blueprint,
+    apply_param_overrides, convert_file, doc_from_json_value_with_params,
+    eval_blueprint_graph, inspect_path_with_sections, load_any, load_blueprint,
+    parse_section_heights,
 };
 
 use std::path::Path;
@@ -177,6 +178,7 @@ pub fn load_scene_json(path: &Path) -> CliResult<SceneDoc> {
 
 #[cfg(test)]
 mod tests {
+    use super::export::{doc_from_json_value, inspect_path};
     use super::*;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -347,5 +349,55 @@ mod tests {
         assert!(doc.apply_command("  ").is_err());
         assert!(doc.apply_command("Move 1,2,3").is_err());
         assert!(doc.apply_command("PushPull 99 1").is_err());
+    }
+
+    #[test]
+    fn beam_arcplane_sweeprect_and_arraypolar() {
+        let mut doc = SceneDoc::default();
+        // Beam: 10 long, 2 x 3 section -> volume 60.
+        doc.apply_command("Beam 0,0,0 10,0,0 2 3").unwrap();
+        assert_eq!(doc.meshes.len(), 1);
+        approx(doc.volume(), 60.0);
+
+        // Half-circle arc (r=5, length ~15.7) swept 2 x 2 -> ~62.8.
+        doc.apply_command("ArcPlane 0,0,0 0,1,0 5 0 180 16").unwrap();
+        assert_eq!(doc.curves.len(), 1);
+        doc.apply_command("SweepRect 2 2").unwrap();
+        assert_eq!(doc.meshes.len(), 2);
+        let sweep_vol = doc.volume() - 60.0;
+        assert!(
+            sweep_vol > 58.0 && sweep_vol < 66.0,
+            "sweep volume {sweep_vol}"
+        );
+
+        // Polar array replaces the sweep with 4 merged copies.
+        doc.apply_command("ArrayPolar 4 360").unwrap();
+        assert_eq!(doc.meshes.len(), 2);
+        let total = doc.volume();
+        assert!(total > 290.0 && total < 330.0, "array volume {total}");
+    }
+
+    #[test]
+    fn copy_arraylinear_and_script_comments() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Box 2 2 2").unwrap();
+        doc.apply_command("Copy").unwrap();
+        assert_eq!(doc.meshes.len(), 2);
+        approx(doc.volume(), 16.0);
+
+        // Linear array of 3 replaces the copy: 8 + 3*8 = 32.
+        doc.apply_command("ArrayLinear 3 10,0,0").unwrap();
+        assert_eq!(doc.meshes.len(), 2);
+        approx(doc.volume(), 32.0);
+
+        let mut scripted = SceneDoc::default();
+        scripted
+            .apply_script("# heading comment\n\nBox 2 2 2 // trailing comment\n// another\nWhat")
+            .unwrap();
+        assert_eq!(scripted.meshes.len(), 1);
+        approx(scripted.volume(), 8.0);
+        assert!(scripted.apply_script("# only comments\n// nothing else").is_err());
+        assert!(scripted.apply_command("Duplicate").is_ok());
+        assert_eq!(scripted.meshes.len(), 2);
     }
 }

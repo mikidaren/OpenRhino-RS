@@ -12,10 +12,11 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use crate::scene::{
-    convert_file, doc_from_json_value, eval_blueprint_graph, inspect_path, load_any,
-    load_blueprint, CliResult, SceneDoc,
+    apply_param_overrides, convert_file, doc_from_json_value_with_params, eval_blueprint_graph,
+    inspect_path_with_sections, load_any, load_blueprint, parse_section_heights, CliResult,
+    SceneDoc,
 };
-use openrhino_blueprint::node_catalog;
+use openrhino_blueprint::{node_catalog, NodeSpec};
 use openrhino_freecad::{detect_freecad, install_live_sync_macro, sync_to_freecad};
 use serde_json::{json, Value};
 
@@ -57,10 +58,10 @@ fn help_text() -> &'static str {
      \n\
      Usage:\n\
        openrhino help | --help | -h\n\
-       openrhino catalog [--json]\n\
-       openrhino eval <blueprint.json> [--out-step <p>] [--out-iges <p>] [--out-obj <p>] [--out-stl <p>] [--json]\n\
-       openrhino cmd <command-string> [--doc <scene.json>] [--out-doc <scene.json>] [--out-step <p>] [--out-obj <p>] [--out-stl <p>] [--json]\n\
-       openrhino inspect <path> [--freecad-cmd <path>] [--json]\n\
+       openrhino catalog [--compact] [--json]\n\
+       openrhino eval <blueprint.json> [--param key=value ...] [--out-step <p>] [--out-iges <p>] [--out-obj <p>] [--out-stl <p>] [--json]\n\
+       openrhino cmd <command-string> | --script <file> [--doc <scene.json>] [--out-doc <scene.json>] [--out-step <p>] [--out-obj <p>] [--out-stl <p>] [--json]\n\
+       openrhino inspect <path> [--sections z1,z2,...] [--freecad-cmd <path>] [--json]\n\
        openrhino convert <input> <output> [--freecad-cmd <path>] [--json]\n\
        openrhino freecad status | sync <path> | install-macro [--freecad-cmd <path>] [--launch] [--json]\n\
        openrhino mcp\n\
@@ -68,10 +69,19 @@ fn help_text() -> &'static str {
      Geometry commands for `cmd` (chain with `;`):\n\
        Box w d h, Cylinder r h, Sphere r, Cone r h, Torus R r, Plane w d,\n\
        Rectangle w d, Circle r, Line x1,y1,z1 x2,y2,z2, ExtrudeCrv h, Pipe r,\n\
+       Beam x1,y1,z1 x2,y2,z2 w d [ew ed], ArcPlane o n r start end [segments],\n\
+       SweepRect w d [ux,uy,uz], ArrayPolar count [total_deg],\n\
+       ArrayLinear count dx,dy,dz, Copy (Duplicate),\n\
        Move dx,dy,dz, Rotate deg, Scale factor, Mirror, PushPull tri dist,\n\
        Inset tri ratio, What, Clear\n\
      \n\
      `eval` also accepts inline blueprint JSON in place of a file path.\n\
+     `eval --param` overrides slider values by node id/label, or any node\n\
+     parameter with `--param <node>.<param>=<value>` (repeatable).\n\
+     `catalog --compact` returns concise pin listings without defaults.\n\
+     `inspect --sections 0,5.75,11.5` reports cross-section silhouettes.\n\
+     `cmd --script <file>` runs a script file; `#` and `//` comment lines\n\
+     and empty lines are ignored.\n\
      Command strings may be chained with `;` (e.g. `Box 4 5 6; Move 1,2,3; What`).\n\
      `mcp` speaks line-delimited JSON-RPC 2.0 on stdin/stdout."
 }
@@ -119,13 +129,18 @@ const VALUE_FLAGS: &[&str] = &[
     "doc",
     "out-doc",
     "freecad-cmd",
+    "script",
+    "sections",
 ];
-const BOOL_FLAGS: &[&str] = &["json", "launch"];
+const BOOL_FLAGS: &[&str] = &["json", "launch", "compact"];
+/// Repeatable value flags collected into `Args::multi` instead of `kv`.
+const REPEATABLE_FLAGS: &[&str] = &["param"];
 
 #[derive(Debug, Default)]
 struct Args {
     pos: Vec<String>,
     kv: HashMap<String, String>,
+    multi: HashMap<String, Vec<String>>,
     flags: HashSet<String>,
 }
 
@@ -139,6 +154,10 @@ impl Args {
 
     fn value(&self, key: &str) -> Option<&str> {
         self.kv.get(key).map(String::as_str)
+    }
+
+    fn multi_values(&self, key: &str) -> &[String] {
+        self.multi.get(key).map(Vec::as_slice).unwrap_or(&[])
     }
 
     fn flag(&self, key: &str) -> bool {
@@ -156,7 +175,7 @@ fn parse_args(tokens: &[String]) -> CliResult<Args> {
                 Some((key, value)) => (key, Some(value.to_string())),
                 None => (rest, None),
             };
-            if VALUE_FLAGS.contains(&key) {
+            if VALUE_FLAGS.contains(&key) || REPEATABLE_FLAGS.contains(&key) {
                 let value = match inline {
                     Some(value) => value,
                     None => {
@@ -167,7 +186,11 @@ fn parse_args(tokens: &[String]) -> CliResult<Args> {
                             .ok_or_else(|| format!("--{key} needs a value"))?
                     }
                 };
-                parsed.kv.insert(key.to_string(), value);
+                if REPEATABLE_FLAGS.contains(&key) {
+                    parsed.multi.entry(key.to_string()).or_default().push(value);
+                } else {
+                    parsed.kv.insert(key.to_string(), value);
+                }
             } else if BOOL_FLAGS.contains(&key) {
                 if inline.is_some() {
                     return Err(format!("--{key} does not take a value"));
@@ -196,28 +219,71 @@ fn parse_args(tokens: &[String]) -> CliResult<Args> {
 // Subcommands
 // ---------------------------------------------------------------------------
 
+fn compact_catalog_entry(spec: &NodeSpec) -> Value {
+    let format_pins = |pins: &[openrhino_blueprint::PinDef]| {
+        pins.iter()
+            .map(|pin| format!("{}:{:?}", pin.id, pin.pin_type))
+            .collect::<Vec<_>>()
+    };
+    json!({
+        "kind": spec.kind,
+        "title": spec.title,
+        "category": serde_json::to_value(spec.category)
+            .unwrap_or_else(|_| json!(format!("{:?}", spec.category))),
+        "inputs": format_pins(&spec.inputs),
+        "outputs": format_pins(&spec.outputs),
+    })
+}
+
 fn run_catalog(rest: &[String]) -> CliResult<Value> {
     let args = parse_args(rest)?;
     let nodes = node_catalog();
+    let compact = args.flag("compact");
+    let nodes_value = if compact {
+        json!(nodes.iter().map(compact_catalog_entry).collect::<Vec<_>>())
+    } else {
+        serde_json::to_value(&nodes).map_err(|e| e.to_string())?
+    };
     Ok(json!({
         "ok": true,
         "command": "catalog",
         "count": nodes.len(),
-        "nodes": nodes,
+        "nodes": nodes_value,
+        "compact": compact,
         "json": args.flag("json"),
     }))
 }
 
-pub(crate) fn eval_source(source: &str) -> CliResult<SceneDoc> {
+pub(crate) fn eval_source(
+    source: &str,
+    params: &[(String, String)],
+) -> CliResult<(SceneDoc, Vec<Value>)> {
     let trimmed = source.trim_start();
     if trimmed.starts_with('{') || trimmed.starts_with('[') {
         let value: Value = serde_json::from_str(trimmed)
             .map_err(|e| format!("failed to parse inline blueprint JSON: {e}"))?;
-        doc_from_json_value(&value)
+        doc_from_json_value_with_params(&value, params)
     } else {
-        let graph = load_blueprint(Path::new(source))?;
-        eval_blueprint_graph(&graph)
+        let mut graph = load_blueprint(Path::new(source))?;
+        let applied = apply_param_overrides(&mut graph, params)?;
+        Ok((eval_blueprint_graph(&graph)?, applied))
     }
+}
+
+fn parse_param_overrides(args: &Args) -> CliResult<Vec<(String, String)>> {
+    args.multi_values("param")
+        .iter()
+        .map(|raw| {
+            let (key, value) = raw
+                .split_once('=')
+                .ok_or_else(|| format!("--param '{raw}': expected key=value"))?;
+            let key = key.trim();
+            if key.is_empty() {
+                return Err(format!("--param '{raw}': expected key=value"));
+            }
+            Ok((key.to_string(), value.to_string()))
+        })
+        .collect()
 }
 
 fn export_all(doc: &SceneDoc, args: &Args, flags: &[&str]) -> CliResult<Value> {
@@ -249,27 +315,44 @@ fn run_eval(rest: &[String]) -> CliResult<Value> {
     if source.trim().is_empty() {
         return Err("missing blueprint path or inline JSON".to_string());
     }
-    let doc = eval_source(&source)?;
+    let params = parse_param_overrides(&args)?;
+    let (doc, applied_params) = eval_source(&source, &params)?;
     let exports = export_all(
         &doc,
         &args,
         &["out-step", "out-iges", "out-obj", "out-stl"],
     )?;
     let value = with_field(doc.summary(), "exports", exports);
+    let value = with_field(value, "applied_params", json!(applied_params));
     Ok(with_field(value, "blueprint", json!(source)))
 }
 
 fn run_cmd(rest: &[String]) -> CliResult<Value> {
     let args = parse_args(rest)?;
     let command = args.pos.join(" ");
-    if command.trim().is_empty() {
-        return Err("missing command string".to_string());
+    let script_path = args.value("script").map(str::to_string);
+    if command.trim().is_empty() && script_path.is_none() {
+        return Err("missing command string (or --script <file>)".to_string());
     }
     let mut doc = match args.value("doc") {
         Some(path) => SceneDoc::load(Path::new(path))?,
         None => SceneDoc::new(),
     };
-    let value = doc.apply_command(&command)?;
+    let mut value = match &script_path {
+        Some(path) => {
+            let text = std::fs::read_to_string(path)
+                .map_err(|e| format!("failed to read script {path}: {e}"))?;
+            if command.trim().is_empty() {
+                doc.apply_script(&text)?
+            } else {
+                doc.apply_script(&format!("{text}\n{command}"))?
+            }
+        }
+        None => doc.apply_command(&command)?,
+    };
+    if let Some(path) = &script_path {
+        value = with_field(value, "script", json!(path));
+    }
     let exports = export_all(&doc, &args, &["out-step", "out-obj", "out-stl"])?;
     let value = with_field(value, "exports", exports);
     let value = match args.value("out-doc") {
@@ -285,7 +368,15 @@ fn run_cmd(rest: &[String]) -> CliResult<Value> {
 fn run_inspect(rest: &[String]) -> CliResult<Value> {
     let args = parse_args(rest)?;
     let path = args.positional(0, "input path")?.to_string();
-    let value = inspect_path(Path::new(&path), args.value("freecad-cmd"))?;
+    let sections = args
+        .value("sections")
+        .map(parse_section_heights)
+        .transpose()?;
+    let value = inspect_path_with_sections(
+        Path::new(&path),
+        args.value("freecad-cmd"),
+        sections.as_deref(),
+    )?;
     Ok(with_field(value, "command", json!("inspect")))
 }
 
@@ -500,13 +591,216 @@ mod tests {
     #[test]
     fn catalog_help_and_unknown_command() {
         let catalog = run(&args(&["catalog", "--json"])).unwrap();
-        assert_eq!(catalog["count"], json!(45));
-        assert_eq!(catalog["nodes"].as_array().unwrap().len(), 45);
+        assert_eq!(catalog["count"], json!(58));
+        assert_eq!(catalog["nodes"].as_array().unwrap().len(), 58);
 
         let help = run(&args(&["help"])).unwrap();
         assert!(help["text"].as_str().unwrap().contains("openrhino"));
 
         assert!(run(&args(&["frobnicate"])).is_err());
+    }
+
+    fn slider_blueprint() -> String {
+        r#"{
+          "version": "1.0", "name": "slider-test", "description": "",
+          "nodes": [
+            {"id":"width_slider","kind":"input.float_slider","position":[0,0],
+             "label":"Width",
+             "params":{"value":{"kind":"Float","value":2.0},
+                       "min":{"kind":"Float","value":0.0},
+                       "max":{"kind":"Float","value":10.0}}},
+            {"id":"box","kind":"solid.box","position":[0,0],
+             "params":{"depth":{"kind":"Float","value":3.0},
+                       "height":{"kind":"Float","value":4.0}},
+             "label":null},
+            {"id":"vp","kind":"output.viewport","position":[0,0],
+             "params":{"name":{"kind":"String","value":"B"}},"label":null}
+          ],
+          "wires": [
+            {"id":"w1","from_node":"width_slider","from_pin":"value",
+             "to_node":"box","to_pin":"width"},
+            {"id":"w2","from_node":"box","from_pin":"geometry",
+             "to_node":"vp","to_pin":"geometry"}
+          ]
+        }"#
+        .to_string()
+    }
+
+    #[test]
+    fn eval_param_overrides_slider_by_label_and_dotted() {
+        // Base volume: 2 * 3 * 4 = 24.
+        let base = run(&args(&["eval", &slider_blueprint(), "--json"])).unwrap();
+        approx(base["volume"].as_f64().unwrap(), 24.0);
+        assert_eq!(base["applied_params"].as_array().unwrap().len(), 0);
+
+        // By label (case-insensitive), space form: width 5 -> 60.
+        let value = run(&args(&[
+            "eval",
+            &slider_blueprint(),
+            "--param",
+            "width=5",
+            "--json",
+        ]))
+        .unwrap();
+        approx(value["volume"].as_f64().unwrap(), 60.0);
+        let applied = value["applied_params"].as_array().unwrap();
+        assert_eq!(applied.len(), 1);
+        assert_eq!(applied[0]["node_id"], json!("width_slider"));
+        assert_eq!(applied[0]["param"], json!("value"));
+        approx(applied[0]["value"].as_f64().unwrap(), 5.0);
+
+        // By node id, `--param=key=value` form: width 6 -> 72.
+        let value = run(&args(&[
+            "eval",
+            &slider_blueprint(),
+            "--param=WIDTH_SLIDER=6",
+            "--json",
+        ]))
+        .unwrap();
+        approx(value["volume"].as_f64().unwrap(), 72.0);
+
+        // Dotted form on the slider itself: width 7 -> 84.
+        let value = run(&args(&[
+            "eval",
+            &slider_blueprint(),
+            "--param",
+            "width_slider.value=7",
+            "--json",
+        ]))
+        .unwrap();
+        approx(value["volume"].as_f64().unwrap(), 84.0);
+
+        // Dotted form on an unwired box parameter: 5 * 3 * 4 = 60.
+        let value = run(&args(&[
+            "eval",
+            &inline_blueprint(),
+            "--param",
+            "box.width=5",
+            "--json",
+        ]))
+        .unwrap();
+        approx(value["volume"].as_f64().unwrap(), 60.0);
+        assert_eq!(value["applied_params"][0]["param"], json!("width"));
+
+        // Unknown param keys are an error, not silently dropped.
+        assert!(run(&args(&[
+            "eval",
+            &slider_blueprint(),
+            "--param",
+            "nope=1",
+            "--json",
+        ]))
+        .is_err());
+    }
+
+    #[test]
+    fn catalog_compact_mode() {
+        let value = run(&args(&["catalog", "--compact"])).unwrap();
+        assert_eq!(value["compact"], json!(true));
+        let nodes = value["nodes"].as_array().unwrap();
+        assert_eq!(value["count"].as_u64().unwrap() as usize, nodes.len());
+        let entry = nodes
+            .iter()
+            .find(|node| node["kind"] == json!("solid.box"))
+            .expect("solid.box entry");
+        assert_eq!(entry["category"], json!("Solid"));
+        assert!(entry["title"].as_str().is_some_and(|t| !t.is_empty()));
+        assert!(entry.get("description").is_none());
+        let inputs = entry["inputs"].as_array().unwrap();
+        assert!(inputs.iter().all(|pin| pin.as_str().is_some_and(|s| s.contains(':'))));
+        assert!(inputs.iter().any(|pin| pin == &json!("width:Float")));
+        assert!(entry["outputs"].as_array().is_some_and(|pins| !pins.is_empty()));
+
+        // Default catalog stays bulky/backwards compatible.
+        let full = run(&args(&["catalog", "--json"])).unwrap();
+        assert_eq!(full["compact"], json!(false));
+        let full_entry = full["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["kind"] == json!("solid.box"))
+            .expect("solid.box entry");
+        assert!(full_entry["description"].as_str().is_some_and(|d| !d.is_empty()));
+        assert!(!full_entry["inputs"][0]["default_value"].is_null());
+    }
+
+    #[test]
+    fn inspect_sections_silhouettes() {
+        let scene_path = temp_path("sections", "json");
+        let mut doc = SceneDoc::new();
+        doc.apply_command("Box 2 2 2").unwrap();
+        doc.save(&scene_path).unwrap();
+
+        let value = run(&args(&[
+            "inspect",
+            scene_path.to_str().unwrap(),
+            "--sections",
+            "0,1,5",
+            "--json",
+        ]))
+        .unwrap();
+        let sections = value["sections"].as_array().unwrap();
+        assert_eq!(sections.len(), 3);
+
+        let mid = &sections[0];
+        assert_eq!(mid["z"], json!(0.0));
+        assert!(mid["hit_points"].as_u64().unwrap() > 0);
+        approx(mid["min_x"].as_f64().unwrap(), -1.0);
+        approx(mid["max_x"].as_f64().unwrap(), 1.0);
+        approx(mid["width_x"].as_f64().unwrap(), 2.0);
+        approx(mid["width_y"].as_f64().unwrap(), 2.0);
+
+        // Top face plane z=1 still reports the full 2 x 2 silhouette.
+        approx(sections[1]["width_x"].as_f64().unwrap(), 2.0);
+        assert!(sections[1]["hit_points"].as_u64().unwrap() > 0);
+
+        // Above the box: no hits.
+        assert_eq!(sections[2]["hit_points"], json!(0));
+        assert!(sections[2]["min_x"].is_null());
+
+        let _ = std::fs::remove_file(&scene_path);
+    }
+
+    #[test]
+    fn cmd_script_with_beam_arcplane_sweeprect_arraypolar() {
+        let script_path = temp_path("script", "rhino");
+        std::fs::write(
+            &script_path,
+            "# leading comment\n\
+             // another comment\n\
+             \n\
+             Beam 0,0,0 10,0,0 2 3\n\
+             ArcPlane 0,0,0 0,1,0 5 0 180 16\n\
+             SweepRect 1 1\n\
+             ArrayPolar 4 360\n\
+             What\n",
+        )
+        .unwrap();
+
+        let value = run(&args(&[
+            "cmd",
+            "--script",
+            script_path.to_str().unwrap(),
+            "--json",
+        ]))
+        .unwrap();
+        assert_eq!(value["script"], json!(script_path.to_str().unwrap()));
+        assert_eq!(value["curve_count"], json!(1));
+        // Beam (60) + swept arc merged into 4 polar copies (~4 * 15.7).
+        assert_eq!(value["mesh_count"], json!(2));
+        let volume = value["volume"].as_f64().unwrap();
+        assert!(volume > 115.0 && volume < 130.0, "volume {volume}");
+
+        let inline = run(&args(&[
+            "cmd",
+            "Box 2 2 2; Copy; ArrayLinear 3 10,0,0; What",
+            "--json",
+        ]))
+        .unwrap();
+        assert_eq!(inline["mesh_count"], json!(2));
+        approx(inline["volume"].as_f64().unwrap(), 32.0);
+
+        let _ = std::fs::remove_file(&script_path);
     }
 
     #[test]

@@ -157,6 +157,40 @@ impl TriMesh {
         map_points(&mut self.edges, transform);
     }
 
+    /// Rotates the mesh around the arbitrary axis through `origin`
+    /// along `axis` by `angle_deg` degrees. Positions and wireframe
+    /// edges are transformed; existing per-vertex normals are rotated
+    /// by the same rotation (preserving sharp/flat edges), otherwise
+    /// normals are recomputed. A degenerate axis is a no-op.
+    pub fn rotate_axis(&mut self, origin: Vec3, axis: Vec3, angle_deg: f64) {
+        let axis_len = axis.length();
+        if !axis_len.is_finite() || axis_len < 1e-12 {
+            return;
+        }
+        let radians = angle_deg.to_radians();
+        let transform = |p: Vec3| origin + (p - origin).rotate_axis(axis, radians);
+        map_points(&mut self.positions, transform);
+        map_points(&mut self.edges, transform);
+        if self.normals.len() == self.positions.len() && !self.normals.is_empty() {
+            for normal in self.normals.iter_mut() {
+                let v = Vec3::from_f32(*normal);
+                if v == Vec3::zero() {
+                    continue;
+                }
+                let rotated = v.rotate_axis(axis, radians).normalize();
+                if rotated != Vec3::zero() {
+                    *normal = rotated.to_f32();
+                }
+            }
+        } else if !self.indices.is_empty() {
+            if self.positions.len() == self.indices.len() {
+                self.compute_flat_normals();
+            } else {
+                self.compute_smooth_normals();
+            }
+        }
+    }
+
     pub fn scale(&mut self, factors: Vec3, center: Vec3) {
         let transform = |p: Vec3| {
             let d = p - center;
