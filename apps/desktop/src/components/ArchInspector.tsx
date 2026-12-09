@@ -57,6 +57,7 @@ export interface ArchInspectorProps {
   layers: { name: string; color: string; visible: boolean; locked: boolean }[];
   units: RhinoUnitSystem;
   onUpdateArchProps: (meshIds: string[], patch: Partial<ArchObjectProps>) => void;
+  onUpdateMeshPbr?: (meshId: string, patch: { color?: [number, number, number]; opacity?: number; roughness?: number; metalness?: number }) => void;
   onRenameMesh: (meshId: string, name: string) => void;
   onResizeMesh: (meshId: string, dims: { width?: number; depth?: number; height?: number; baseElevation?: number }) => void;
   onAssignLayer: (meshIds: string[], layer: string) => void;
@@ -134,6 +135,42 @@ const S = {
 function fmt(n: number, digits: number = 2): string {
   return Number.isFinite(n) ? n.toFixed(digits) : "—";
 }
+
+function clamp255(v: number): number {
+  return Math.max(0, Math.min(255, Math.round(v)));
+}
+
+/** `TriMeshData.color` tuple (0–255 ints or 0–1 floats) → `#rrggbb`. */
+function rgbTupleToHex(color: readonly [number, number, number]): string {
+  const max = Math.max(color[0], color[1], color[2], 0.0001);
+  const scale = max > 1.001 ? 1 : 255;
+  const channel = (v: number): string => clamp255(v * scale).toString(16).padStart(2, "0");
+  return `#${channel(color[0])}${channel(color[1])}${channel(color[2])}`;
+}
+
+/** `#rrggbb` → 0–255 RGB tuple for `onUpdateMeshPbr`. */
+function hexToRgbTuple(hex: string): [number, number, number] {
+  const match = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!match) return [185, 190, 199];
+  const n = Number.parseInt(match[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+/** One-click Architectural PBR presets (Quick Architectural PBR Bar). */
+const ARCH_PBR_PRESETS: {
+  name: string;
+  color: [number, number, number];
+  opacity: number;
+  roughness: number;
+  metalness: number;
+}[] = [
+  { name: "Low-E Glass", color: [128, 176, 204], opacity: 0.42, roughness: 0.08, metalness: 0.12 },
+  { name: "Brushed Steel", color: [220, 225, 232], opacity: 1, roughness: 0.24, metalness: 0.72 },
+  { name: "Bronze", color: [138, 104, 64], opacity: 1, roughness: 0.26, metalness: 0.72 },
+  { name: "Béton Brut", color: [196, 193, 186], opacity: 1, roughness: 0.85, metalness: 0 },
+  { name: "Glazed Terracotta", color: [34, 36, 42], opacity: 1, roughness: 0.22, metalness: 0.14 },
+  { name: "Warm Ash Wood", color: [188, 122, 62], opacity: 1, roughness: 0.45, metalness: 0 },
+];
 
 function Section(props: {
   title: string;
@@ -243,7 +280,7 @@ function SliderField(props: {
 export default function ArchInspector(props: ArchInspectorProps) {
   const {
     selectedMeshes, allMeshes, subObject, archPropsMap, levels, layers, units,
-    onUpdateArchProps, onRenameMesh, onResizeMesh, onAssignLayer,
+    onUpdateArchProps, onUpdateMeshPbr, onRenameMesh, onResizeMesh, onAssignLayer,
     onSubObjectPushPull, onSubObjectInset, onSubObjectDelete,
     onClearSubObject, onRunCommand, language,
   } = props;
@@ -278,10 +315,15 @@ export default function ArchInspector(props: ArchInspectorProps) {
   }, [primaryStats]);
 
   const material = primaryProps ? getArchMaterial(primaryProps.materialId) : getArchMaterial(undefined);
-  const effectiveColor = primaryProps?.customColor ?? material.color;
-  const effectiveRoughness = primaryProps?.customRoughness ?? material.roughness;
-  const effectiveMetalness = primaryProps?.customMetalness ?? material.metalness;
-  const effectiveOpacity = primaryProps?.customOpacity ?? material.opacity;
+  const selectedMesh = primary;
+  // Live mesh-authored PBR (Rust `TriMesh`) is the display fallback when
+  // `archProps` has no custom override yet, so selecting a Showcase glass
+  // dome shows its true opacity (0.42) / roughness (0.08) / metalness.
+  const effectiveColor =
+    primaryProps?.customColor ?? (selectedMesh ? rgbTupleToHex(selectedMesh.color) : material.color);
+  const effectiveRoughness = primaryProps?.customRoughness ?? selectedMesh?.roughness ?? 0.55;
+  const effectiveMetalness = primaryProps?.customMetalness ?? selectedMesh?.metalness ?? 0.0;
+  const effectiveOpacity = primaryProps?.customOpacity ?? selectedMesh?.opacity ?? 1.0;
   const hasCustomMaterialOverrides = Boolean(
     primaryProps?.customColor !== undefined ||
     primaryProps?.customRoughness !== undefined ||
@@ -296,6 +338,19 @@ export default function ArchInspector(props: ArchInspectorProps) {
 
   const patchSelected = (patch: Partial<ArchObjectProps>) => {
     if (meshIds.length > 0) onUpdateArchProps(meshIds, patch);
+  };
+
+  /**
+   * Material edits write BOTH the architectural props (Rendered mode +
+   * schedule) and the live mesh PBR via `onUpdateMeshPbr`, so Three.js
+   * restyles the selected mesh in real time.
+   */
+  const patchMaterial = (
+    archPatch: Partial<ArchObjectProps>,
+    pbrPatch: { color?: [number, number, number]; opacity?: number; roughness?: number; metalness?: number },
+  ) => {
+    patchSelected(archPatch);
+    if (selectedMesh) onUpdateMeshPbr?.(selectedMesh.id, pbrPatch);
   };
 
   const parsePushDistance = (): number => {
@@ -656,6 +711,62 @@ export default function ArchInspector(props: ArchInspectorProps) {
 
           {/* ------------------------ Materials & Finishes ------------------------ */}
           <Section title={tr("arch.materials", "Materials & Finishes")}>
+            <div style={{ marginBottom: "10px" }}>
+              <span style={S.fieldLabel}>Quick Architectural PBR Bar</span>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
+                {ARCH_PBR_PRESETS.map((preset) => {
+                  const presetHex = rgbTupleToHex(preset.color);
+                  const active =
+                    effectiveColor.toLowerCase() === presetHex &&
+                    effectiveOpacity === preset.opacity &&
+                    effectiveRoughness === preset.roughness &&
+                    effectiveMetalness === preset.metalness;
+                  return (
+                    <button
+                      key={preset.name}
+                      type="button"
+                      title={`${preset.name} · op ${preset.opacity} · rough ${preset.roughness} · metal ${preset.metalness}`}
+                      aria-pressed={active}
+                      onClick={() =>
+                        patchMaterial(
+                          {
+                            customColor: presetHex,
+                            customRoughness: preset.roughness,
+                            customMetalness: preset.metalness,
+                            customOpacity: preset.opacity,
+                          },
+                          {
+                            color: [preset.color[0], preset.color[1], preset.color[2]],
+                            opacity: preset.opacity,
+                            roughness: preset.roughness,
+                            metalness: preset.metalness,
+                          },
+                        )
+                      }
+                      style={{
+                        cursor: "pointer", display: "flex", alignItems: "center", gap: "6px",
+                        textAlign: "left", borderRadius: "7px", padding: "5px 7px", minWidth: 0,
+                        background: active ? "#24304a" : "#141a22",
+                        border: active ? "2px solid #4da3ff" : "1px solid #2b333f",
+                        color: "#d7dee8", fontSize: "11px",
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: "18px", height: "18px", borderRadius: "5px", flexShrink: 0,
+                          background: presetHex, border: "1px solid rgba(255,255,255,0.25)",
+                          opacity: preset.opacity,
+                        }}
+                      />
+                      <span style={{ minWidth: 0, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        {preset.name}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "7px", marginBottom: "10px" }}>
               {ARCH_MATERIALS.map((mat) => {
                 const active = primaryProps.materialId === mat.id;
@@ -665,7 +776,17 @@ export default function ArchInspector(props: ArchInspectorProps) {
                     type="button"
                     title={`${mat.name} · ${mat.nameZh}`}
                     aria-pressed={active}
-                    onClick={() => patchSelected({ materialId: mat.id })}
+                    onClick={() =>
+                      patchMaterial(
+                        { materialId: mat.id },
+                        {
+                          color: hexToRgbTuple(mat.color),
+                          opacity: mat.opacity,
+                          roughness: mat.roughness,
+                          metalness: mat.metalness,
+                        },
+                      )
+                    }
                     style={{
                       cursor: "pointer", display: "flex", alignItems: "center", gap: "8px",
                       textAlign: "left", borderRadius: "8px", padding: "7px 8px",
@@ -700,7 +821,12 @@ export default function ArchInspector(props: ArchInspectorProps) {
                 <input
                   type="color"
                   value={effectiveColor}
-                  onChange={(e) => patchSelected({ customColor: e.target.value })}
+                  onChange={(e) =>
+                    patchMaterial(
+                      { customColor: e.target.value },
+                      { color: hexToRgbTuple(e.target.value) },
+                    )
+                  }
                   style={{ width: "44px", height: "30px", border: "1px solid #39434f", borderRadius: "6px", background: "#0f141b", padding: "2px", cursor: "pointer" }}
                   aria-label="Custom color"
                 />
@@ -708,21 +834,31 @@ export default function ArchInspector(props: ArchInspectorProps) {
               </span>
             </label>
             <SliderField label={tr("arch.roughness", "Roughness")} value={effectiveRoughness} min={0} max={1} step={0.01}
-              onChange={(v) => patchSelected({ customRoughness: v })} />
+              onChange={(v) => patchMaterial({ customRoughness: v }, { roughness: v })} />
             <SliderField label={tr("arch.metalness", "Metalness")} value={effectiveMetalness} min={0} max={1} step={0.01}
-              onChange={(v) => patchSelected({ customMetalness: v })} />
+              onChange={(v) => patchMaterial({ customMetalness: v }, { metalness: v })} />
             <SliderField label={tr("arch.opacity", "Opacity")} value={effectiveOpacity} min={0} max={1} step={0.01}
-              onChange={(v) => patchSelected({ customOpacity: v })} />
+              onChange={(v) => patchMaterial({ customOpacity: v }, { opacity: v })} />
             {hasCustomMaterialOverrides && (
               <button
                 type="button"
                 style={{ ...S.btn, width: "100%" }}
-                onClick={() => patchSelected({
-                  customColor: undefined,
-                  customRoughness: undefined,
-                  customMetalness: undefined,
-                  customOpacity: undefined,
-                })}
+                onClick={() =>
+                  patchMaterial(
+                    {
+                      customColor: undefined,
+                      customRoughness: undefined,
+                      customMetalness: undefined,
+                      customOpacity: undefined,
+                    },
+                    {
+                      color: hexToRgbTuple(material.color),
+                      opacity: material.opacity,
+                      roughness: material.roughness,
+                      metalness: material.metalness,
+                    },
+                  )
+                }
               >
                 {tr("arch.resetMaterial", "Reset material overrides")}
               </button>

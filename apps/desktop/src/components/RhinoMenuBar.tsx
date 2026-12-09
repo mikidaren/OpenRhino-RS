@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { AppLanguage } from "../i18n/index";
 import { t } from "../i18n/index";
+import type { ShowcaseId } from "../core/blueprint/showcase";
 
 export interface RhinoMenuBarProps {
   onRunCommand: (cmd: string) => void;
+  onLoadShowcase?: (id: ShowcaseId) => void;
   onOpenOptions?: () => void;
   onOpenFreeCad?: () => void;
   onOpenShortcuts?: () => void;
@@ -22,6 +24,7 @@ interface MenuItemSpec {
   en: string;
   zh: string;
   command?: string;
+  showcase?: ShowcaseId;
   action?: MenuAction;
   shortcut?: string;
   divider?: boolean;
@@ -49,9 +52,10 @@ const MENUS: MenuSpec[] = [
       { en: "Export STL", zh: "导出 STL", command: "ExportSTL" },
       { en: "Export IGES", zh: "导出 IGES", command: "ExportIGES" },
       { en: "", zh: "", divider: true },
-      { en: "Showcase: Kinetic Stadium", zh: "案例：可动表皮体育场", command: "ShowcaseKinetic" },
-      { en: "Showcase: Modernist Slab (Unité)", zh: "案例：现代主义集合住宅", command: "ShowcaseUnite" },
-      { en: "Showcase: Fluted Tower (SOM 28&7)", zh: "案例：槽纹陶土商业塔楼", command: "ShowcaseSom" },
+      { en: "Harbin Opera House (PBR Glass)", zh: "哈尔滨大剧院 (透明玻璃)", showcase: "harbin", command: "ShowcaseHarbin" },
+      { en: "Showcase: Kinetic Stadium", zh: "案例：可动表皮体育场", showcase: "kinetic", command: "ShowcaseKinetic" },
+      { en: "Showcase: Modernist Slab (Unité)", zh: "案例：现代主义集合住宅", showcase: "unite", command: "ShowcaseUnite" },
+      { en: "Showcase: Fluted Tower (SOM 28&7)", zh: "案例：槽纹陶土商业塔楼", showcase: "som", command: "ShowcaseSom" },
       { en: "Options…", zh: "选项…", action: "options", shortcut: "Ctrl+," },
     ],
   },
@@ -69,6 +73,8 @@ const MENUS: MenuSpec[] = [
       { en: "Select All", zh: "全选", command: "SelAll", shortcut: "Ctrl+A" },
       { en: "Select None", zh: "取消全选", command: "SelNone" },
       { en: "Invert Selection", zh: "反选", command: "Invert" },
+      { en: "Control Points On (F10)", zh: "控制点开 (F10)", command: "PointsOn" },
+      { en: "Control Points Off (F11)", zh: "控制点关 (F11)", command: "PointsOff" },
     ],
   },
   {
@@ -88,6 +94,8 @@ const MENUS: MenuSpec[] = [
       { en: "Rendered", zh: "渲染", command: "Rendered" },
       { en: "Arctic", zh: "Arctic", command: "Arctic" },
       { en: "Pen", zh: "Pen", command: "Pen" },
+      { en: "Clipping Plane (Section Cut)", zh: "剖切平面 (截面切割)", command: "ClippingPlane" },
+      { en: "Turntable (Orbit Presentation)", zh: "转盘展示 (轨道演示)", command: "Turntable" },
     ],
   },
   {
@@ -133,6 +141,7 @@ const MENUS: MenuSpec[] = [
       { en: "Boolean Union", zh: "布尔并集", command: "BooleanUnion" },
       { en: "Boolean Difference", zh: "布尔差集", command: "BooleanDifference" },
       { en: "Boolean Intersection", zh: "布尔交集", command: "BooleanIntersection" },
+      { en: "Slice Plane", zh: "切片平面", command: "SlicePlane" },
       { en: "PushPull", zh: "推拉", command: "PushPull" },
       { en: "Inset", zh: "内缩", command: "Inset" },
     ],
@@ -219,6 +228,7 @@ const MENUS: MenuSpec[] = [
       { en: "Pen", zh: "Pen", command: "Pen" },
       { en: "Sun Study", zh: "太阳研究", command: "Sun" },
       { en: "Capture View", zh: "捕捉视图", command: "ViewCaptureToFile" },
+      { en: "Set Material (PBR)", zh: "设置材质 (PBR)", command: "SetMaterial" },
     ],
   },
   {
@@ -245,7 +255,7 @@ const MENUS: MenuSpec[] = [
 ];
 
 export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
-  const { onRunCommand, onOpenOptions, onOpenFreeCad, onOpenShortcuts, language, blueprintOpen, onToggleBlueprint, rightSlot } = props;
+  const { onRunCommand, onLoadShowcase, onOpenOptions, onOpenFreeCad, onOpenShortcuts, language, blueprintOpen, onToggleBlueprint, rightSlot } = props;
   const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
   const [openId, setOpenId] = useState<string | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
@@ -288,6 +298,11 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
     if (item.action === "blueprint") {
       if (onToggleBlueprint) onToggleBlueprint();
       else onRunCommand("Grasshopper");
+      return;
+    }
+    if (item.showcase) {
+      onLoadShowcase?.(item.showcase);
+      if (!onLoadShowcase && item.command) onRunCommand(item.command);
       return;
     }
     if (item.command) onRunCommand(item.command);

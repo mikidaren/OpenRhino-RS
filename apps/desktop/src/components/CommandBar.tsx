@@ -28,6 +28,7 @@ export interface CommandBarProps {
   onCancelPrompt: () => void;
   onRepeatLast: () => void;
   onClearLogs?: () => void;
+  onSubDTabToggle?: () => void;
   interactiveSession?: InteractiveSessionState | null;
   onInteractiveText?: (raw: string) => void;
   onInteractiveOptionClick?: (key: string) => void;
@@ -100,6 +101,7 @@ export default function CommandBar({
   onCancelPrompt,
   onRepeatLast,
   onClearLogs,
+  onSubDTabToggle,
   interactiveSession,
   onInteractiveText,
   onInteractiveOptionClick,
@@ -123,6 +125,7 @@ export default function CommandBar({
   const cancelEditRef = useRef(false);
   const prevPromptRef = useRef<ActivePromptState | null>(null);
   const prevInteractiveRef = useRef<InteractiveSessionState | null>(null);
+  const historyDraftRef = useRef("");
 
   // Global "type anywhere to command": focus immediately and seed keystrokes.
   useEffect(() => {
@@ -211,6 +214,7 @@ export default function CommandBar({
     if (!cmd || disabled) return;
     setTypedHistory((h) => [cmd, ...h.filter((x) => x !== cmd)].slice(0, 50));
     setHistoryIndex(null);
+    historyDraftRef.current = "";
     setValue("");
     setHighlight(-1);
     setDismissed(false);
@@ -223,6 +227,7 @@ export default function CommandBar({
     if (!onInteractiveText) return false;
     setTypedHistory((h) => (raw.trim() ? [raw.trim(), ...h.filter((x) => x !== raw.trim())].slice(0, 50) : h));
     setHistoryIndex(null);
+    historyDraftRef.current = "";
     setValue("");
     setHighlight(-1);
     setDismissed(false);
@@ -287,11 +292,12 @@ export default function CommandBar({
       cancelInteractive();
     } else if (activePrompt) {
       onCancelPrompt();
-    } else if (showSuggestions) {
-      setDismissed(true);
-      setHighlight(-1);
     } else {
       setValue("");
+      setHighlight(-1);
+      setDismissed(false);
+      setHistoryIndex(null);
+      historyDraftRef.current = "";
     }
   };
 
@@ -401,10 +407,35 @@ export default function CommandBar({
     setValue((prev) => sanitizeCommandInput(prev.slice(0, -1)));
   };
 
+  // Rhino 9 Tab ergonomics: Tab on an empty idle command line toggles
+  // SubD Smooth <-> Box without losing focus; Tab with text completes the
+  // highlighted autocomplete suggestion. Tab never moves focus away.
+  const handleTab = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!value.trim() && !activePrompt && !interactiveSession) {
+      e.preventDefault();
+      onSubDTabToggle?.();
+      return;
+    }
+    e.preventDefault();
+    if (value.trim() && suggestions.length > 0) {
+      const picked = suggestions[safeHighlight >= 0 ? safeHighlight : 0];
+      if (picked) {
+        setValue(picked.name);
+        setHighlight(-1);
+        setDismissed(true);
+        inputRef.current?.focus();
+      }
+    }
+  };
+
   // Chinese IME active (`e.key === "Process"` / `e.isComposing`): translate
   // the physical `e.code` straight to ASCII, or execute Space/Enter/Esc now.
   const handleImePhysicalKey = (e: React.KeyboardEvent<HTMLInputElement>): boolean => {
     const code = e.code;
+    if (code === "Tab") {
+      handleTab(e);
+      return true;
+    }
     if (code === "Space") {
       e.preventDefault();
       resetImeComposition();
@@ -485,31 +516,29 @@ export default function CommandBar({
       e.preventDefault();
       if (typedHistory.length === 0) return;
       if (e.key === "ArrowUp") {
+        if (historyIndex === null) historyDraftRef.current = value;
         const next = historyIndex === null ? 0 : Math.min(typedHistory.length - 1, historyIndex + 1);
         setHistoryIndex(next);
         setValue(typedHistory[next] ?? "");
+        setHighlight(-1);
+        setDismissed(true);
       } else if (historyIndex !== null) {
         const next = historyIndex - 1;
         if (next < 0) {
           setHistoryIndex(null);
-          setValue("");
+          setValue(historyDraftRef.current);
         } else {
           setHistoryIndex(next);
           setValue(typedHistory[next] ?? "");
         }
+        setHighlight(-1);
+        setDismissed(true);
       }
       return;
     }
 
-    if (e.key === "Tab" && showSuggestions) {
-      e.preventDefault();
-      const picked = suggestions[safeHighlight >= 0 ? safeHighlight : 0];
-      if (picked) {
-        setValue(picked.name);
-        setHighlight(-1);
-        setDismissed(true);
-        inputRef.current?.focus();
-      }
+    if (e.key === "Tab") {
+      handleTab(e);
       return;
     }
 

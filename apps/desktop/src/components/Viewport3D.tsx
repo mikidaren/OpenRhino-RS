@@ -66,6 +66,14 @@ import {
   computeMarqueeMeshSelection,
 } from "../viewport/marqueeSelect";
 import type { MarqueeState } from "../viewport/marqueeSelect";
+import {
+  GRIP_ACTIVE_COLOR,
+  GRIP_COLOR,
+  buildClippingPlaneGizmo,
+  buildControlPointOverlay,
+  makeThreeClippingPlane,
+} from "../viewport/controlPoints";
+import type { ClippingPlaneConfig, ControlPointHandle } from "../viewport/controlPoints";
 
 /* ------------------------------------------------------------------ */
 /* Contract props (rhino-ui-contract.md section 6)                     */
@@ -112,6 +120,13 @@ export interface Viewport3DProps {
   onSubObjectPushPullDrag?: (sub: SubObjectSelection, distance: number, extrudeWalls: boolean) => void;
   captureSignal?: number;
   onCapturedImage?: (dataUrl: string) => void;
+  /* Wave L3: Rhino 9 `PointsOn` grips, live `ClippingPlane` cut, `Turntable` */
+  pointsOn?: boolean;
+  subdControlPoints?: Record<string, [number, number, number][]>;
+  onMoveControlPoint?: (targetKind: "curve" | "subd", targetId: string, pointIndex: number, pos: [number, number, number]) => void;
+  clippingPlane?: ClippingPlaneConfig;
+  onChangeClippingPlane?: (next: ClippingPlaneConfig) => void;
+  turntable?: boolean;
 }
 interface DownInfo {
   button: number;
@@ -129,6 +144,7 @@ interface DownInfo {
   startedOnEmpty: boolean;
   marquee: boolean;
   interactive: boolean;
+  startedOnGrip?: boolean;
 }
 
 /* ================================================================== */
@@ -175,6 +191,12 @@ export default function Viewport3D({
   onSubObjectPushPullDrag,
   captureSignal = 0,
   onCapturedImage,
+  pointsOn = false,
+  subdControlPoints,
+  onMoveControlPoint,
+  clippingPlane,
+  onChangeClippingPlane,
+  turntable = false,
 }: Viewport3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
@@ -205,6 +227,26 @@ export default function Viewport3D({
     distance: 0,
   });
   const prevCaptureSignalRef = useRef(0);
+  /* Wave L3: PointsOn grips / clipping plane / turntable live state */
+  const pointsOnGroupRef = useRef<THREE.Group | null>(null);
+  const clipGizmoGroupRef = useRef<THREE.Group | null>(null);
+  const gripHandlesRef = useRef<ControlPointHandle[]>([]);
+  const gripDragRef = useRef<{
+    handle: ControlPointHandle;
+    plane: THREE.Plane;
+    pane: CameraPreset;
+    pointerId: number;
+  } | null>(null);
+  const hoverGripMeshRef = useRef<THREE.Mesh | null>(null);
+  const activeGripRef = useRef<{ targetKind: "curve" | "subd"; targetId: string; pointIndex: number } | null>(null);
+  const clipPlaneThreeRef = useRef<THREE.Plane>(new THREE.Plane(new THREE.Vector3(0, 0, -1), 0));
+  const clipWasEnabledRef = useRef(false);
+  const turntableRef = useRef(turntable);
+  turntableRef.current = turntable;
+  const pointsOnRef = useRef(pointsOn);
+  pointsOnRef.current = pointsOn;
+  const clippingPlaneRef = useRef<ClippingPlaneConfig | undefined>(clippingPlane);
+  clippingPlaneRef.current = clippingPlane;
 
   const [activePane, setActivePane] = useState<CameraPreset>(cameraPreset);
   const [marquee, setMarquee] = useState<MarqueeState | null>(null);
@@ -282,6 +324,8 @@ export default function Viewport3D({
     onSelectSubObject,
     onSubObjectPushPullDrag,
     onCapturedImage,
+    onMoveControlPoint,
+    onChangeClippingPlane,
   });
   callbacksRef.current = {
     onDisplayModeChange,
@@ -302,6 +346,8 @@ export default function Viewport3D({
     onSelectSubObject,
     onSubObjectPushPullDrag,
     onCapturedImage,
+    onMoveControlPoint,
+    onChangeClippingPlane,
   };
 
   const activePaneRef = useRef<CameraPreset>(cameraPreset);
@@ -377,7 +423,7 @@ export default function Viewport3D({
   /* Controls enable / active pane routing                             */
   /* ---------------------------------------------------------------- */
   function updateControlsEnabled() {
-    const busy = gumballDraggingRef.current || ctrlDollyRef.current !== null;
+    const busy = gumballDraggingRef.current || ctrlDollyRef.current !== null || gripDragRef.current !== null;
     panesRef.current.forEach((pane) => {
       pane.controls.enabled = !busy && pane.preset === activePaneRef.current;
     });
@@ -517,6 +563,101 @@ export default function Viewport3D({
 
   function pickCurveAt(clientX: number, clientY: number, preset: CameraPreset): string | null {
     return pickMeshAndCurveAt(clientX, clientY, preset).curveId;
+  }
+
+  /* Wave L3: raycast PointsOn grip meshes (before regular object picking). */
+  function pickGripAt(clientX: number, clientY: number, preset: CameraPreset): ControlPointHandle | null {
+    if (gripHandlesRef.current.length === 0) return null;
+    const pane = panesRef.current.get(preset);
+    if (!pane) return null;
+    const ndc = ndcForClient(clientX, clientY, preset);
+    if (!ndc) return null;
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, pane.camera);
+    const hits = ray.intersectObjects(gripHandlesRef.current.map((h) => h.mesh), false);
+    if (hits.length === 0) return null;
+    const hitMesh = hits[0].object as THREE.Mesh;
+    return gripHandlesRef.current.find((h) => h.mesh === hitMesh) ?? null;
+  }
+
+  function setGripMaterialColor(mesh: THREE.Mesh, color: number) {
+    const mat = mesh.material as THREE.MeshBasicMaterial | THREE.MeshBasicMaterial[];
+    if (Array.isArray(mat)) mat.forEach((m) => m.color.set(color));
+    else if (mat && "color" in mat) mat.color.set(color);
+  }
+
+  /* Gold while hovered/dragging/active; white otherwise (active grip wins). */
+  function refreshGripColors() {
+    const active = activeGripRef.current;
+    for (const h of gripHandlesRef.current) {
+      const isActive =
+        h.mesh === hoverGripMeshRef.current ||
+        (!!active && h.targetKind === active.targetKind && h.targetId === active.targetId && h.pointIndex === active.pointIndex) ||
+        (!!gripDragRef.current && h === gripDragRef.current.handle);
+      setGripMaterialColor(h.mesh, isActive ? GRIP_ACTIVE_COLOR : GRIP_COLOR);
+    }
+  }
+
+  function finishGripDrag() {
+    if (!gripDragRef.current) return;
+    gripDragRef.current = null;
+    hoverGripMeshRef.current = null;
+    refreshGripColors();
+    updateControlsEnabled();
+  }
+
+  /* Keep the dashed control-polygon glued to a grip while it is dragged. */
+  function syncControlPolygon(handle: ControlPointHandle, pos: THREE.Vector3) {
+    if (handle.targetKind !== "curve") return;
+    const group = pointsOnGroupRef.current;
+    if (!group) return;
+    for (const child of group.children) {
+      if (child.userData.controlPolygonTargetId !== handle.targetId) continue;
+      const line = child as THREE.Line;
+      const attr = line.geometry.getAttribute("position");
+      if (attr && handle.pointIndex >= 0 && handle.pointIndex < attr.count) {
+        attr.setXYZ(handle.pointIndex, pos.x, pos.y, pos.z);
+        attr.needsUpdate = true;
+        line.computeLineDistances();
+      }
+      break;
+    }
+  }
+
+  /* Section-cut extent from the live model bbox (60 fallback, HUD range). */
+  function clippingExtent(): number {
+    const box = computeModelBox();
+    if (!box) return 60;
+    const size = box.getSize(new THREE.Vector3());
+    const extent = Math.max(size.x, size.y, size.z);
+    return Number.isFinite(extent) && extent > 0 ? extent * 1.6 : 60;
+  }
+
+  /*
+   * Apply the live clipping plane to every model mesh material. The shared
+   * THREE.Plane instance is mutated in place (`copy`) so already-assigned
+   * materials track slider moves with no recompile; `needsUpdate` is only
+   * forced when the enabled state (plane count) actually toggles.
+   */
+  function applyClippingToModel() {
+    const cfg = clippingPlaneRef.current;
+    const enabled = !!cfg?.enabled;
+    if (cfg) clipPlaneThreeRef.current.copy(makeThreeClippingPlane(cfg));
+    const planes: THREE.Plane[] = enabled ? [clipPlaneThreeRef.current] : [];
+    const toggled = enabled !== clipWasEnabledRef.current;
+    clipWasEnabledRef.current = enabled;
+    const model = modelRef.current;
+    if (!model) return;
+    model.traverse((obj) => {
+      const mat = (obj as THREE.Object3D & { material?: THREE.Material | THREE.Material[] }).material;
+      if (!mat) return;
+      const mats = Array.isArray(mat) ? mat : [mat];
+      for (const m of mats) {
+        m.clippingPlanes = planes;
+        m.clipShadows = enabled;
+        if (toggled) m.needsUpdate = true;
+      }
+    });
   }
 
   /* Ctrl+Shift+Click: raycast -> hit.faceIndex -> coplanar face region. */
@@ -903,6 +1044,7 @@ export default function Viewport3D({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(mount.clientWidth || 1, mount.clientHeight || 1);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.localClippingEnabled = true;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     mount.appendChild(renderer.domElement);
@@ -1038,11 +1180,36 @@ export default function Viewport3D({
 
     /* --- render loop: ONE renderer, scissor-tested panes --- */
     let raf = 0;
+    let lastFrameTime = performance.now();
     const loop = () => {
       raf = requestAnimationFrame(loop);
+      const now = performance.now();
+      const dt = Math.min(Math.max((now - lastFrameTime) / 1000, 0), 0.1);
+      lastFrameTime = now;
       const w = mount.clientWidth || 1;
       const h = mount.clientHeight || 1;
       const active = panes.get(activePaneRef.current);
+      /* Turntable: smooth perspective azimuth orbit (~0.24 rad/s, dt-based),
+         paused while the user drags the camera / gumball / a PointsOn grip. */
+      if (
+        turntableRef.current &&
+        !gumballDraggingRef.current &&
+        !gripDragRef.current &&
+        !ctrlDollyRef.current &&
+        !downInfoRef.current
+      ) {
+        const persp = panes.get("perspective");
+        if (persp && persp.camera instanceof THREE.PerspectiveCamera) {
+          const offset = persp.camera.position.clone().sub(persp.target);
+          if (offset.lengthSq() > 1e-12) {
+            const spherical = new THREE.Spherical().setFromVector3(offset);
+            spherical.theta += 0.24 * dt;
+            persp.camera.position.copy(persp.target).add(new THREE.Vector3().setFromSpherical(spherical));
+            persp.camera.lookAt(persp.target);
+            persp.controls.target.copy(persp.target);
+          }
+        }
+      }
       if (active && !gumballDraggingRef.current) active.controls.update();
 
       if (layoutRef.current !== "4view") {
@@ -1069,6 +1236,20 @@ export default function Viewport3D({
 
     return () => {
       cancelAnimationFrame(raf);
+      gripDragRef.current = null;
+      gripHandlesRef.current = [];
+      hoverGripMeshRef.current = null;
+      activeGripRef.current = null;
+      if (pointsOnGroupRef.current) {
+        scene.remove(pointsOnGroupRef.current);
+        disposeObject(pointsOnGroupRef.current);
+        pointsOnGroupRef.current = null;
+      }
+      if (clipGizmoGroupRef.current) {
+        scene.remove(clipGizmoGroupRef.current);
+        disposeObject(clipGizmoGroupRef.current);
+        clipGizmoGroupRef.current = null;
+      }
       ro.disconnect();
       panes.forEach((p) => p.controls.dispose());
       panes.clear();
@@ -1173,6 +1354,8 @@ export default function Viewport3D({
     recordsRef.current = records;
     curveRecordsRef.current = curveRecords;
     pickCurvesRef.current = pickCurves;
+    /* Fresh materials must inherit the live section cut immediately. */
+    applyClippingToModel();
 
     /* Auto-fit only when the object set itself changes,
        not on every selection / display tick. */
@@ -1216,6 +1399,58 @@ export default function Viewport3D({
       new Set(hiddenCurveIds),
     );
   }, [result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds]);
+
+  /* Live ClippingPlane: push axis/position/flip onto every model material
+     and show/hide the translucent cyan section gizmo (never clipped). */
+  useEffect(() => {
+    const scene = sceneRef.current;
+    applyClippingToModel();
+    if (clipGizmoGroupRef.current) {
+      if (scene) scene.remove(clipGizmoGroupRef.current);
+      disposeObject(clipGizmoGroupRef.current);
+      clipGizmoGroupRef.current = null;
+    }
+    if (!scene || !clippingPlane?.enabled) return;
+    const gizmo = buildClippingPlaneGizmo(clippingPlane, clippingExtent());
+    scene.add(gizmo);
+    clipGizmoGroupRef.current = gizmo;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clippingPlane, result, extraMeshes, extraCurves]);
+
+  /* PointsOn overlay: white-square grips (+ dashed control polygon) for the
+     selected curves / SubDs, rebuilt on data or selection ticks. */
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (pointsOnGroupRef.current) {
+      if (scene) scene.remove(pointsOnGroupRef.current);
+      disposeObject(pointsOnGroupRef.current);
+      pointsOnGroupRef.current = null;
+    }
+    gripHandlesRef.current = [];
+    hoverGripMeshRef.current = null;
+    if (!pointsOn) {
+      if (gripDragRef.current) finishGripDrag();
+      activeGripRef.current = null;
+      return;
+    }
+    if (!scene) return;
+    const hidden = new Set(hiddenCurveIds);
+    const curves = [...(result?.curves ?? []), ...extraCurves].filter(
+      (c, idx) => !hidden.has(c.id || `curve_${idx}`),
+    );
+    const { group, handles } = buildControlPointOverlay(
+      curves,
+      new Set(selectedCurveIds),
+      subdControlPoints ?? {},
+      new Set(selectedMeshIds),
+      activeGripRef.current,
+    );
+    scene.add(group);
+    pointsOnGroupRef.current = group;
+    gripHandlesRef.current = handles;
+    refreshGripColors();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pointsOn, result, extraCurves, selectedCurveIds, selectedMeshIds, subdControlPoints, hiddenCurveIds]);
 
   /* Live rubber-band preview: curves / ghost meshes / guides / markers.
      The 3D pick-point marker (pick_point_*) survives preview rebuilds so
@@ -1730,7 +1965,28 @@ export default function Viewport3D({
       if (grabbedGumball && e.ctrlKey) setGumballCopy(true);
       let pickedId: string | null = null;
       let pickedCurveId: string | null = null;
-      if (e.button === 0 && !grabbedGumball && !interactiveAtDown) {
+      let startedOnGrip = false;
+      /* PointsOn grips win over regular object picking (and marquee). */
+      if (e.button === 0 && !grabbedGumball && !interactiveAtDown && pointsOnRef.current) {
+        const grip = pickGripAt(e.clientX, e.clientY, pane);
+        const paneState = grip ? panesRef.current.get(pane) : undefined;
+        if (grip && paneState) {
+          const camDir = new THREE.Vector3();
+          paneState.camera.getWorldDirection(camDir);
+          const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(camDir, grip.mesh.position.clone());
+          gripDragRef.current = { handle: grip, plane, pane, pointerId: e.pointerId };
+          activeGripRef.current = {
+            targetKind: grip.targetKind,
+            targetId: grip.targetId,
+            pointIndex: grip.pointIndex,
+          };
+          hoverGripMeshRef.current = grip.mesh;
+          startedOnGrip = true;
+          refreshGripColors();
+          updateControlsEnabled();
+        }
+      }
+      if (e.button === 0 && !grabbedGumball && !interactiveAtDown && !startedOnGrip) {
         pickedId = pickAt(e.clientX, e.clientY, pane);
         pickedCurveId = pickCurveAt(e.clientX, e.clientY, pane);
       }
@@ -1752,11 +2008,13 @@ export default function Viewport3D({
           e.button === 0 &&
           !interactiveAtDown &&
           !grabbedGumball &&
+          !startedOnGrip &&
           pickedId === null &&
           pickedCurveId === null &&
           !ctrlShiftSub,
         marquee: false,
         interactive: interactiveAtDown,
+        startedOnGrip,
       };
     };
 
@@ -1779,6 +2037,42 @@ export default function Viewport3D({
           const dy = e.clientY - ctrlDollyRef.current.lastY;
           ctrlDollyRef.current.lastY = e.clientY;
           dollyPaneByDragDelta(paneState, dy);
+        }
+        return;
+      }
+
+      /* PointsOn grip drag: intersect the drag ray with the camera-facing
+         plane through the grip and report the live position upstream. */
+      if (gripDragRef.current && down?.startedOnGrip && e.pointerId === gripDragRef.current.pointerId) {
+        const drag = gripDragRef.current;
+        const ndc = ndcForClient(e.clientX, e.clientY, drag.pane);
+        const paneState = panesRef.current.get(drag.pane);
+        if (ndc && paneState) {
+          const ray = new THREE.Raycaster();
+          ray.setFromCamera(ndc, paneState.camera);
+          const hit = new THREE.Vector3();
+          if (ray.ray.intersectPlane(drag.plane, hit)) {
+            drag.handle.mesh.position.copy(hit);
+            /* Overlay may have been rebuilt mid-drag by the parent update:
+               glue the current grip (same identity) and ride along on it. */
+            const current = gripHandlesRef.current.find(
+              (h) =>
+                h.targetKind === drag.handle.targetKind &&
+                h.targetId === drag.handle.targetId &&
+                h.pointIndex === drag.handle.pointIndex,
+            );
+            if (current && current.mesh !== drag.handle.mesh) {
+              current.mesh.position.copy(hit);
+              drag.handle = current;
+              refreshGripColors();
+            }
+            syncControlPolygon(drag.handle, hit);
+            callbacksRef.current.onMoveControlPoint?.(drag.handle.targetKind, drag.handle.targetId, drag.handle.pointIndex, [
+              hit.x,
+              hit.y,
+              hit.z,
+            ]);
+          }
         }
         return;
       }
@@ -1820,6 +2114,15 @@ export default function Viewport3D({
         if (inside) {
           const pane = paneAtClient(e.clientX, e.clientY);
           if (pane && pane !== activePaneRef.current) setActivePanePreset(pane);
+          /* Gold PointsOn grip under the cursor (hover affordance). */
+          if (pointsOnRef.current && !sessionRef.current) {
+            const grip = pickGripAt(e.clientX, e.clientY, pane ?? activePaneRef.current);
+            const hoverMesh = grip?.mesh ?? null;
+            if (hoverMesh !== hoverGripMeshRef.current) {
+              hoverGripMeshRef.current = hoverMesh;
+              refreshGripColors();
+            }
+          }
           if (sessionRef.current) {
             const computed = computeInteractivePoint(
               e.clientX,
@@ -1854,6 +2157,7 @@ export default function Viewport3D({
       if (wasCtrlDolly) ctrlDollyRef.current = null;
       downInfoRef.current = null;
       setMarquee(null);
+      if (cancelled) finishGripDrag();
       updateControlsEnabled();
       if (!down || cancelled) return;
 
@@ -1881,6 +2185,12 @@ export default function Viewport3D({
         return;
       }
       if (down.button !== 0) return;
+
+      /* PointsOn drag ended: finish cleanly, no pick/select side effects. */
+      if (down.startedOnGrip) {
+        finishGripDrag();
+        return;
+      }
 
       if (down.interactive) {
         /* Interactive LMB click: snapped 3D point pick (no marquee / object select). */
@@ -1972,6 +2282,10 @@ export default function Viewport3D({
       setHoverSnap(null);
       setHoverScreen(null);
       clearPickMarker();
+      if (hoverGripMeshRef.current) {
+        hoverGripMeshRef.current = null;
+        refreshGripColors();
+      }
     };
 
     /* Tap Ctrl mid-Gumball-drag toggles Copy (Rhino tap-to-copy, on Ctrl).
@@ -2014,6 +2328,7 @@ export default function Viewport3D({
       window.removeEventListener("pointercancel", onCancel);
       window.removeEventListener("keydown", onKeyDownGumballCopy);
       window.removeEventListener("keyup", onKeyUpGumballCopy);
+      finishGripDrag();
       downInfoRef.current = null;
       ctrlDollyRef.current = null;
       setMarquee(null);
@@ -2238,6 +2553,30 @@ export default function Viewport3D({
         : hoverSnap?.kind === "Cen"
           ? "#34d399"
           : "#e2e8f0";
+
+  /* Clipping Plane HUD: slider bounded to the live model bbox on the cut
+     axis (fallback -20..80), always expanded to include the cut position. */
+  const clipCfg = clippingPlane?.enabled ? clippingPlane : null;
+  const clipRange = ((): { min: number; max: number } => {
+    if (!clipCfg) return { min: -20, max: 80 };
+    const box = computeModelBox();
+    let min = -20;
+    let max = 80;
+    if (box) {
+      const idx = clipCfg.axis === "x" ? 0 : clipCfg.axis === "y" ? 1 : 2;
+      const lo = box.min.getComponent(idx);
+      const hi = box.max.getComponent(idx);
+      if (Number.isFinite(lo) && Number.isFinite(hi) && hi - lo > 1e-6) {
+        min = lo;
+        max = hi;
+      }
+    }
+    if (Number.isFinite(clipCfg.position)) {
+      min = Math.min(min, clipCfg.position);
+      max = Math.max(max, clipCfg.position);
+    }
+    return { min, max };
+  })();
 
   return (
     <div className={`viewport3d${isLightBackdrop ? " is-light-mode" : ""}`} ref={mountRef}>
@@ -2475,6 +2814,124 @@ export default function Viewport3D({
         >
           PushPull {pushPullUi.distance >= 0 ? "+" : ""}
           {pushPullUi.distance.toFixed(2)}
+        </div>
+      )}
+
+      {/* Floating Clipping Plane section-cut pill (Rhino 9 dark HUD) */}
+      {clipCfg && (
+        <div
+          role="group"
+          aria-label={isZh ? "剖切平面控制" : "Clipping Plane controls"}
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            position: "absolute",
+            right: 12,
+            bottom: 38,
+            zIndex: 15,
+            display: "flex",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 6,
+            maxWidth: 360,
+            background: "rgba(10, 14, 20, 0.88)",
+            border: "1px solid rgba(34, 211, 238, 0.55)",
+            borderRadius: 999,
+            padding: "5px 8px 5px 12px",
+            color: "#cffafe",
+            fontSize: 11,
+            fontWeight: 600,
+            boxShadow: "0 4px 16px rgba(0,0,0,0.45)",
+          }}
+        >
+          <span style={{ whiteSpace: "nowrap", letterSpacing: 0.2 }}>
+            {isZh ? "剖切平面" : "Clipping Plane"}
+          </span>
+          {(["z", "x", "y"] as const).map((axis) => {
+            const isActive = clipCfg.axis === axis;
+            return (
+              <button
+                key={axis}
+                type="button"
+                aria-pressed={isActive}
+                title={`${isZh ? "剖切轴" : "Cut axis"} ${axis.toUpperCase()}`}
+                onClick={() => onChangeClippingPlane?.({ ...clipCfg, axis })}
+                style={{
+                  padding: "2px 8px",
+                  borderRadius: 999,
+                  border: `1px solid ${isActive ? "rgba(34,211,238,0.9)" : "rgba(255,255,255,0.22)"}`,
+                  background: isActive ? "rgba(34,211,238,0.28)" : "rgba(255,255,255,0.06)",
+                  color: isActive ? "#a5f3fc" : "#e2e8f0",
+                  fontSize: 11,
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                {axis.toUpperCase()}
+              </button>
+            );
+          })}
+          <input
+            type="range"
+            aria-label={isZh ? "剖切位置" : "Clipping plane position"}
+            title={`${clipCfg.axis.toUpperCase()} = ${Number.isFinite(clipCfg.position) ? clipCfg.position.toFixed(2) : "0.00"}`}
+            min={clipRange.min}
+            max={clipRange.max}
+            step={(clipRange.max - clipRange.min) / 200 || 0.1}
+            value={Number.isFinite(clipCfg.position) ? clipCfg.position : clipRange.min}
+            onChange={(e) =>
+              onChangeClippingPlane?.({ ...clipCfg, position: Number(e.target.value) })
+            }
+            style={{ width: 110, accentColor: "#22d3ee", cursor: "pointer" }}
+          />
+          <span
+            style={{
+              fontVariantNumeric: "tabular-nums",
+              color: "#a5f3fc",
+              minWidth: 42,
+              textAlign: "right",
+            }}
+          >
+            {Number.isFinite(clipCfg.position) ? clipCfg.position.toFixed(2) : "0.00"}
+          </span>
+          <button
+            type="button"
+            aria-pressed={!!clipCfg.flip}
+            title={isZh ? "翻转剖切方向" : "Flip cut direction"}
+            onClick={() => onChangeClippingPlane?.({ ...clipCfg, flip: !clipCfg.flip })}
+            style={{
+              padding: "2px 9px",
+              borderRadius: 999,
+              border: `1px solid ${clipCfg.flip ? "rgba(34,211,238,0.9)" : "rgba(255,255,255,0.22)"}`,
+              background: clipCfg.flip ? "rgba(34,211,238,0.28)" : "rgba(255,255,255,0.06)",
+              color: clipCfg.flip ? "#a5f3fc" : "#e2e8f0",
+              fontSize: 11,
+              fontWeight: 700,
+              cursor: "pointer",
+            }}
+          >
+            Flip
+          </button>
+          <button
+            type="button"
+            aria-label={isZh ? "关闭剖切平面" : "Close Clipping Plane"}
+            title={isZh ? "关闭剖切平面" : "Close Clipping Plane"}
+            onClick={() => onChangeClippingPlane?.({ ...clipCfg, enabled: false })}
+            style={{
+              width: 22,
+              height: 22,
+              padding: 0,
+              borderRadius: 999,
+              border: "1px solid rgba(255,255,255,0.22)",
+              background: "rgba(255,255,255,0.06)",
+              color: "#e2e8f0",
+              fontSize: 12,
+              lineHeight: "20px",
+              fontWeight: 700,
+              cursor: "pointer",
+            }}
+          >
+            ×
+          </button>
         </div>
       )}
 

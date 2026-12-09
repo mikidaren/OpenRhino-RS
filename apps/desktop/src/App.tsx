@@ -63,6 +63,7 @@ import {
   transformMeshLocal,
 } from "./api/bridge";
 import { getShowcaseBlueprint } from "./core/blueprint/showcase";
+import type { ShowcaseId } from "./core/blueprint/showcase";
 import {
   bevelSubDFace,
   cloneSubDCage,
@@ -77,6 +78,7 @@ import {
   subdCageToMesh,
 } from "./core/geometry/subd";
 import type { SubDCage } from "./core/geometry/subd";
+import type { ClippingPlaneConfig } from "./viewport/controlPoints";
 import {
   DEFAULT_MMB_COMMANDS,
   RHINO_COMMAND_CATALOG,
@@ -194,6 +196,15 @@ export default function App() {
   const [subObjectSelection, setSubObjectSelection] = useState<SubObjectSelection | null>(null);
   const [captureSignal, setCaptureSignal] = useState(0);
   const [cursorPos, setCursorPos] = useState<[number, number, number]>([0, 0, 0]);
+  /* Wave L: PointsOn grips (F10/F11), ClippingPlane section cut, Turntable orbit */
+  const [pointsOn, setPointsOn] = useState(false);
+  const [clippingPlane, setClippingPlane] = useState<ClippingPlaneConfig>({
+    enabled: false,
+    axis: "z",
+    position: 18,
+    flip: false,
+  });
+  const [turntable, setTurntable] = useState(false);
 
   const [sceneMeshes, setSceneMeshes] = useState<TriMeshData[]>([]);
   const [sceneCurves, setSceneCurves] = useState<CurveData[]>([]);
@@ -283,6 +294,10 @@ export default function App() {
   const lastExecutedRef = useRef<ParsedCommand | null>(null);
   const lastCreatedIdsRef = useRef<string[]>([]);
   const subdCagesRef = useRef<Map<string, SubDCage>>(new Map());
+  const clippingPlaneRef = useRef<ClippingPlaneConfig>(clippingPlane);
+  clippingPlaneRef.current = clippingPlane;
+  const turntableRef = useRef(turntable);
+  turntableRef.current = turntable;
   const lastCurveRef = useRef<CurveData | null>(null);
   const nameSeqRef = useRef<Record<string, number>>({});
   const blueprintFocusRef = useRef(false);
@@ -493,14 +508,16 @@ export default function App() {
   /* ---------------- File -> Showcase loader ---------------- */
   const loadShowcase = useCallback(
     async (cmd: string): Promise<boolean> => {
-      const id =
-        cmd === "ShowcaseKinetic"
-          ? "kinetic"
-          : cmd === "ShowcaseUnite"
-            ? "unite"
-            : cmd === "ShowcaseSom"
-              ? "som"
-              : null;
+      const id: ShowcaseId | null =
+        cmd === "ShowcaseHarbin"
+          ? "harbin"
+          : cmd === "ShowcaseKinetic"
+            ? "kinetic"
+            : cmd === "ShowcaseUnite"
+              ? "unite"
+              : cmd === "ShowcaseSom"
+                ? "som"
+                : null;
       if (!id) return false;
       const showcaseGraph = getShowcaseBlueprint(id);
       commit({ graph: showcaseGraph });
@@ -519,6 +536,27 @@ export default function App() {
       return true;
     },
     [commit, compileGraph, log],
+  );
+
+  /** Menu-bar entry point: `RhinoMenuBar` passes a `ShowcaseId`. */
+  const loadShowcaseById = useCallback(
+    (id: ShowcaseId) => {
+      switch (id) {
+        case "harbin":
+          void loadShowcase("ShowcaseHarbin");
+          break;
+        case "kinetic":
+          void loadShowcase("ShowcaseKinetic");
+          break;
+        case "unite":
+          void loadShowcase("ShowcaseUnite");
+          break;
+        case "som":
+          void loadShowcase("ShowcaseSom");
+          break;
+      }
+    },
+    [loadShowcase],
   );
 
   const doUndo = useCallback(() => {
@@ -1021,6 +1059,166 @@ export default function App() {
       log("result", `Layer: ${sources.length} object(s) moved to “${layer}”.`);
     },
     [allMeshesNow, bakeTransformed, commit, log],
+  );
+
+  /* ---------------- Wave L: live PBR edits + PointsOn deformation ---------------- */
+  /**
+   * Immutably patch PBR fields on the matching scene/eval mesh (same id, no
+   * undo-history push — ArchInspector sliders fire continuously). Returns
+   * whether any mesh was patched.
+   */
+  const handleUpdateMeshPbr = useCallback(
+    (
+      meshId: string,
+      patch: {
+        color?: [number, number, number];
+        opacity?: number;
+        roughness?: number;
+        metalness?: number;
+      },
+    ): boolean => {
+      const clamp01 = (v: number): number | undefined =>
+        Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : undefined;
+      const clamp255 = (v: number): number => Math.round(Math.min(255, Math.max(0, v)));
+      const color: [number, number, number] | undefined =
+        patch.color && patch.color.every((v) => Number.isFinite(v))
+          ? [clamp255(patch.color[0]), clamp255(patch.color[1]), clamp255(patch.color[2])]
+          : undefined;
+      const opacity = patch.opacity !== undefined ? clamp01(patch.opacity) : undefined;
+      const roughness = patch.roughness !== undefined ? clamp01(patch.roughness) : undefined;
+      const metalness = patch.metalness !== undefined ? clamp01(patch.metalness) : undefined;
+      const apply = (m: TriMeshData): TriMeshData => ({
+        ...m,
+        ...(color ? { color } : {}),
+        ...(opacity !== undefined ? { opacity } : {}),
+        ...(roughness !== undefined ? { roughness } : {}),
+        ...(metalness !== undefined ? { metalness } : {}),
+      });
+      let found = false;
+      if (sceneMeshesRef.current.some((m) => m.id === meshId)) {
+        found = true;
+        const nextScene = sceneMeshesRef.current.map((m) => (m.id === meshId ? apply(m) : m));
+        sceneMeshesRef.current = nextScene;
+        setSceneMeshes(nextScene);
+      }
+      const currentResult = resultRef.current;
+      if (currentResult && currentResult.meshes.some((m) => m.id === meshId)) {
+        found = true;
+        const nextResult: EvaluationResult = {
+          ...currentResult,
+          meshes: currentResult.meshes.map((m) => (m.id === meshId ? apply(m) : m)),
+        };
+        resultRef.current = nextResult;
+        setResult(nextResult);
+      }
+      if (color) {
+        const cage = subdCagesRef.current.get(meshId);
+        if (cage) subdCagesRef.current.set(meshId, { ...cage, color: [...color] as [number, number, number] });
+      }
+      return found;
+    },
+    [],
+  );
+
+  /**
+   * Live control-point deformation (`PointsOn` grip drag): curve points are
+   * patched in scene/eval curves; SubD cage vertices are cloned, re-meshed
+   * via `subdCageToMesh` (cage.smooth/level carry the display mode) and the
+   * scene mesh is replaced under the same id. Direct state writes (no
+   * undo-history push) — grip drags fire continuously.
+   */
+  const handleMoveControlPoint = useCallback(
+    (
+      targetKind: "curve" | "subd",
+      targetId: string,
+      pointIndex: number,
+      pos: [number, number, number],
+    ) => {
+      if (pointIndex < 0 || !pos.every((v) => Number.isFinite(v))) return;
+      if (targetKind === "subd") {
+        const cage = subdCagesRef.current.get(targetId);
+        if (!cage || pointIndex >= cage.vertices.length) return;
+        const next = cloneSubDCage(cage);
+        next.vertices[pointIndex] = [pos[0], pos[1], pos[2]] as [number, number, number];
+        subdCagesRef.current.set(targetId, next);
+        const regenerated = subdCageToMesh(next, targetId);
+        const prev = sceneMeshesRef.current.find((m) => m.id === targetId);
+        const mesh: TriMeshData = prev
+          ? {
+              ...regenerated,
+              ...(prev.opacity !== undefined ? { opacity: prev.opacity } : {}),
+              ...(prev.roughness !== undefined ? { roughness: prev.roughness } : {}),
+              ...(prev.metalness !== undefined ? { metalness: prev.metalness } : {}),
+            }
+          : regenerated;
+        const nextScene = prev
+          ? sceneMeshesRef.current.map((m) => (m.id === targetId ? mesh : m))
+          : [...sceneMeshesRef.current, mesh];
+        sceneMeshesRef.current = nextScene;
+        setSceneMeshes(nextScene);
+        return;
+      }
+      const moved = (c: CurveData): CurveData | null =>
+        pointIndex < c.points.length
+          ? {
+              ...c,
+              points: c.points.map((p, i) =>
+                i === pointIndex ? { x: pos[0], y: pos[1], z: pos[2] } : p,
+              ),
+            }
+          : null;
+      const applyToSceneCurve = (sceneIndex: number): boolean => {
+        const source = sceneCurvesRef.current[sceneIndex];
+        if (!source) return false;
+        const nextCurve = moved(source);
+        if (!nextCurve) return false;
+        const nextCurves = sceneCurvesRef.current.map((c, i) => (i === sceneIndex ? nextCurve : c));
+        sceneCurvesRef.current = nextCurves;
+        setSceneCurves(nextCurves);
+        return true;
+      };
+      const sceneIndex = sceneCurvesRef.current.findIndex((c) => c.id === targetId);
+      if (sceneIndex >= 0) {
+        applyToSceneCurve(sceneIndex);
+        return;
+      }
+      const resultCurves = resultRef.current?.curves ?? [];
+      let resultIndex = resultCurves.findIndex((c) => c.id === targetId);
+      if (resultIndex < 0) {
+        // Id-less curves get synthetic `curve_<filteredIndex>` grip ids in
+        // Viewport3D — resolve against the same filtered combined list.
+        const synthetic = /^curve_(\d+)$/.exec(targetId);
+        if (!synthetic) return;
+        const hidden = new Set(hiddenCurveIdsRef.current);
+        const visible: Array<{ source: "result" | "scene"; index: number }> = [
+          ...resultCurves.map((_, index) => ({ source: "result" as const, index })),
+          ...sceneCurvesRef.current.map((_, index) => ({ source: "scene" as const, index })),
+        ].filter((entry, idx) => {
+          const curve =
+            entry.source === "result" ? resultCurves[entry.index] : sceneCurvesRef.current[entry.index];
+          return !hidden.has(curve?.id || `curve_${idx}`);
+        });
+        const hit = visible[Number.parseInt(synthetic[1] as string, 10)];
+        if (!hit) return;
+        if (hit.source === "scene") {
+          applyToSceneCurve(hit.index);
+          return;
+        }
+        resultIndex = hit.index;
+      }
+      const sourceCurve = resultCurves[resultIndex];
+      const currentResult = resultRef.current;
+      if (!sourceCurve || !currentResult) return;
+      const nextCurve = moved(sourceCurve);
+      if (!nextCurve) return;
+      const nextResult: EvaluationResult = {
+        ...currentResult,
+        curves: currentResult.curves.map((c, i) => (i === resultIndex ? nextCurve : c)),
+      };
+      resultRef.current = nextResult;
+      setResult(nextResult);
+    },
+    [],
   );
 
   /* ---------------- interactive Rhino viewport commands ---------------- */
@@ -1609,21 +1807,6 @@ export default function App() {
         });
         lastCreatedIdsRef.current = baked.newIds;
         log("result", `${name}: converted ${target.name} → ${suffix} (triangulated preview).`);
-        return;
-      }
-      if (name === "PointsOn" || name === "PointsOff") {
-        const curves = resolveSelectedCurves();
-        const meshes = resolveSelected();
-        if (curves.length === 0 && meshes.length === 0) {
-          log("info", `${name}: select a NURBS curve/surface first.`);
-          return;
-        }
-        const pts = curves.reduce((sum, c) => sum + c.points.length, 0);
-        const verts = meshes.reduce((sum, m) => sum + m.positions.length, 0);
-        log(
-          "result",
-          `${name}: control points ${name === "PointsOn" ? "on" : "off"} — ${curves.length} curve(s) (${pts} points), ${meshes.length} surface(s) (${verts} vertices).`,
-        );
         return;
       }
 
@@ -2478,6 +2661,206 @@ export default function App() {
         return;
       }
 
+      /* ---- Wave L: PointsOn / ClippingPlane / Turntable / SetMaterial / SlicePlane ---- */
+      const axisIndex: Record<ClippingPlaneConfig["axis"], number> = { x: 0, y: 1, z: 2 };
+      const axisFromNormal = (n: Pt): ClippingPlaneConfig["axis"] => {
+        const ax = Math.abs(n[0]);
+        const ay = Math.abs(n[1]);
+        const az = Math.abs(n[2]);
+        return ax >= ay && ax >= az ? "x" : ay >= az ? "y" : "z";
+      };
+      const sceneAxisMidpoint = (axis: ClippingPlaneConfig["axis"]): number => {
+        const idx = axisIndex[axis];
+        let min = Infinity;
+        let max = -Infinity;
+        let found = false;
+        for (const m of allMeshesNow()) {
+          for (const p of m.positions) {
+            const v = p[idx];
+            if (!Number.isFinite(v)) continue;
+            found = true;
+            if (v < min) min = v;
+            if (v > max) max = v;
+          }
+        }
+        return found ? (min + max) / 2 : axis === "z" ? 15 : 0;
+      };
+      if (name === "PointsOn") {
+        setPointsOn(true);
+        const hiddenCurves = new Set(hiddenCurveIdsRef.current);
+        const resultCurves = resultRef.current?.curves ?? [];
+        const combined: Array<{ curve: CurveData; source: "result" | "scene"; index: number }> = [
+          ...resultCurves.map((curve, index) => ({ curve, source: "result" as const, index })),
+          ...sceneCurvesRef.current.map((curve, index) => ({ curve, source: "scene" as const, index })),
+        ];
+        const visible = combined.filter((e, idx) =>
+          !hiddenCurves.has(e.curve.id || `curve_${idx}`),
+        );
+        let selCurveIds = [...selectedCurveIdsRef.current];
+        let selMeshIds = [...selectedMeshIdsRef.current];
+        if (selCurveIds.length === 0 && selMeshIds.length === 0) {
+          const firstVisible = visible[0];
+          const firstSubD = [...subdCagesRef.current.entries()].find(([id]) =>
+            allMeshesNow().some((m) => m.id === id),
+          );
+          if (firstVisible) {
+            selCurveIds = [firstVisible.curve.id || "curve_0"];
+          } else if (firstSubD) {
+            selMeshIds = [firstSubD[0]];
+          }
+          if (selCurveIds.length > 0) {
+            selectedCurveIdsRef.current = selCurveIds;
+            setSelectedCurveIds(selCurveIds);
+          }
+          if (selMeshIds.length > 0) {
+            selectedMeshIdsRef.current = selMeshIds;
+            setSelectedMeshIds(selMeshIds);
+          }
+        }
+        const curveByOverlayId = new Map<string, CurveData>();
+        visible.forEach((e, idx) => curveByOverlayId.set(e.curve.id || `curve_${idx}`, e.curve));
+        let cpCount = 0;
+        for (const id of selCurveIds) {
+          const curve = curveByOverlayId.get(id) ?? combined.find((e) => e.curve.id === id)?.curve;
+          if (curve) cpCount += curve.points.length;
+        }
+        for (const id of selMeshIds) {
+          const cage = subdCagesRef.current.get(id);
+          if (cage) cpCount += cage.vertices.length;
+        }
+        log(
+          cpCount > 0 ? "result" : "info",
+          cpCount > 0
+            ? `PointsOn: ${cpCount} control point(s) visible — drag a white grip to deform live (F11 / PointsOff hides them).`
+            : "PointsOn: no curve or SubD object to show control points for — create or select a curve/SubD first.",
+        );
+        return;
+      }
+      if (name === "PointsOff") {
+        setPointsOn(false);
+        log("result", "PointsOff: control points hidden (F10 / PointsOn shows them again).");
+        return;
+      }
+      if (name === "ClippingPlane") {
+        const prevClip = clippingPlaneRef.current;
+        const axisRaw = (findOptString(options, ["Axis"]) ?? "").trim().toLowerCase();
+        const axis: ClippingPlaneConfig["axis"] =
+          axisRaw === "x" || axisRaw === "y" || axisRaw === "z"
+            ? axisRaw
+            : axisFromNormal(vec(["Normal", "Direction"], [0, 0, 1]));
+        const idx = axisIndex[axis];
+        const positionOpt = num(["Position", "Distance", "Offset"], Number.NaN);
+        const pointVec = vec(["Point", "Center", "Origin"], [0, 0, 0]);
+        let position = prevClip.position;
+        if (Number.isFinite(positionOpt)) {
+          position = positionOpt;
+        } else if (pointVec[idx] !== 0) {
+          position = pointVec[idx];
+        } else if (!prevClip.enabled) {
+          position = sceneAxisMidpoint(axis);
+        }
+        const flipRaw = (findOptString(options, ["Flip"]) ?? "").trim().toLowerCase();
+        const flip =
+          flipRaw === "true" || flipRaw === "1" || flipRaw === "yes"
+            ? true
+            : flipRaw === "false" || flipRaw === "0" || flipRaw === "no"
+              ? false
+              : (prevClip.flip ?? false);
+        const nextClip: ClippingPlaneConfig = {
+          ...prevClip,
+          enabled: !prevClip.enabled,
+          axis,
+          position,
+          flip,
+        };
+        clippingPlaneRef.current = nextClip;
+        setClippingPlane(nextClip);
+        log(
+          "result",
+          nextClip.enabled
+            ? `ClippingPlane: ON — sectional cut axis=${axis} position=${fmt2(position)}${flip ? " (flipped)" : ""} (re-run to toggle off).`
+            : "ClippingPlane: OFF — section cut removed.",
+        );
+        return;
+      }
+      if (name === "Turntable") {
+        const nextTurntable = !turntableRef.current;
+        turntableRef.current = nextTurntable;
+        setTurntable(nextTurntable);
+        log(
+          "result",
+          `Turntable: ${nextTurntable ? "ON — viewport orbits continuously for presentation" : "OFF — orbit stopped"}.`,
+        );
+        return;
+      }
+      if (name === "SetMaterial") {
+        const rawR = num(["r", "Red"], 0.8);
+        const rawG = num(["g", "Green"], 0.8);
+        const rawB = num(["b", "Blue"], 0.8);
+        const use255 = rawR > 1.001 || rawG > 1.001 || rawB > 1.001;
+        const channel = (v: number): number => {
+          const scaled = use255 ? v : v * 255;
+          return Math.round(Math.min(255, Math.max(0, Number.isFinite(scaled) ? scaled : 0)));
+        };
+        const color: [number, number, number] = [channel(rawR), channel(rawG), channel(rawB)];
+        const clamp01 = (v: number): number => Math.min(1, Math.max(0, v));
+        const opacity = clamp01(num(["opacity"], 1));
+        const roughness = clamp01(num(["roughness"], 0.4));
+        const metalness = clamp01(num(["metalness"], 0));
+        const patch: {
+          color: [number, number, number];
+          opacity: number;
+          roughness: number;
+          metalness: number;
+        } = { color, opacity, roughness, metalness };
+        const selected = resolveSelected();
+        const targets = selected.length > 0 ? selected : allMeshesNow().slice(-1);
+        if (targets.length === 0) {
+          log("error", "SetMaterial: no mesh in scene — create geometry first.");
+          return;
+        }
+        let applied = 0;
+        for (const m of targets) {
+          if (handleUpdateMeshPbr(m.id, patch)) applied += 1;
+        }
+        if (applied === 0) {
+          log("error", "SetMaterial: target mesh not found.");
+          return;
+        }
+        const hex = `#${color.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+        handleUpdateArchProps(
+          targets.map((m) => m.id),
+          {
+            customColor: hex,
+            customOpacity: opacity,
+            customRoughness: roughness,
+            customMetalness: metalness,
+          },
+        );
+        log(
+          "result",
+          `SetMaterial: ${applied} mesh(es) → rgb(${color[0]}, ${color[1]}, ${color[2]}) opacity ${fmt2(opacity)} roughness ${fmt2(roughness)} metalness ${fmt2(metalness)} (live in viewport).`,
+        );
+        return;
+      }
+      if (name === "SlicePlane") {
+        const axis = axisFromNormal(vec(["Normal", "Direction"], [0, 0, 1]));
+        const idx = axisIndex[axis];
+        const pointVec = vec(["Point", "Center", "Origin"], [0, 0, 0]);
+        const position = pointVec[idx] !== 0 ? pointVec[idx] : sceneAxisMidpoint(axis);
+        const prevClip = clippingPlaneRef.current;
+        const nextClip: ClippingPlaneConfig = { ...prevClip, enabled: true, axis, position };
+        clippingPlaneRef.current = nextClip;
+        setClippingPlane(nextClip);
+        const selectedCount = resolveSelected().length;
+        log(
+          "info",
+          `SlicePlane: browser viewport cannot split solids — opened ClippingPlane section cut (axis=${axis}, position=${fmt2(position)})` +
+            `${selectedCount > 0 ? ` for ${selectedCount} selected mesh(es)` : ""}; re-run ClippingPlane to toggle it off.`,
+        );
+        return;
+      }
+
       /* ---- Display modes ---- */
       const displayCmd = DISPLAY_BY_COMMAND[name];
       if (displayCmd) {
@@ -2502,7 +2885,12 @@ export default function App() {
       }
 
       /* ---- Blueprint ---- */
-      if (name === "ShowcaseKinetic" || name === "ShowcaseUnite" || name === "ShowcaseSom") {
+      if (
+        name === "ShowcaseHarbin" ||
+        name === "ShowcaseKinetic" ||
+        name === "ShowcaseUnite" ||
+        name === "ShowcaseSom"
+      ) {
         await loadShowcase(name);
         return;
       }
@@ -2546,6 +2934,8 @@ export default function App() {
       finishCreatedMesh,
       handleSubObjectInset,
       handleSubObjectPushPull,
+      handleUpdateArchProps,
+      handleUpdateMeshPbr,
       curveOptsFromCommand,
       curveTransform,
       log,
@@ -2613,13 +3003,15 @@ export default function App() {
       }
       const showcaseToken = text.split(/\s+/)[0] ?? "";
       const showcaseCmd =
-        showcaseToken.toLowerCase() === "showcasekinetic"
-          ? "ShowcaseKinetic"
-          : showcaseToken.toLowerCase() === "showcaseunite"
-            ? "ShowcaseUnite"
-            : showcaseToken.toLowerCase() === "showcasesom"
-              ? "ShowcaseSom"
-              : null;
+        showcaseToken.toLowerCase() === "showcaseharbin"
+          ? "ShowcaseHarbin"
+          : showcaseToken.toLowerCase() === "showcasekinetic"
+            ? "ShowcaseKinetic"
+            : showcaseToken.toLowerCase() === "showcaseunite"
+              ? "ShowcaseUnite"
+              : showcaseToken.toLowerCase() === "showcasesom"
+                ? "ShowcaseSom"
+                : null;
       if (showcaseCmd) {
         log("command", text);
         setLastCommand(showcaseCmd);
@@ -2694,6 +3086,11 @@ export default function App() {
     },
     [executeRaw],
   );
+
+  /** CommandBar empty-line `Tab` handoff (reuses the SubDTab command path). */
+  const handleToggleSubDSmooth = useCallback(() => {
+    runCommand("SubDTab");
+  }, [runCommand]);
 
   /* ---------------- viewport callbacks ---------------- */
   const handleSelectMeshes = useCallback(
@@ -3003,7 +3400,12 @@ export default function App() {
         }
         if (key === "F10") {
           e.preventDefault();
-          a.executeRaw("Gumball");
+          a.executeRaw("PointsOn");
+          return;
+        }
+        if (key === "F11") {
+          e.preventDefault();
+          a.executeRaw("PointsOff");
           return;
         }
         if (key === "F3") {
@@ -3105,6 +3507,21 @@ export default function App() {
     const deleted = new Set(deletedMeshIds);
     return [...(result?.meshes ?? []), ...sceneMeshes].filter((m) => !deleted.has(m.id));
   }, [result, sceneMeshes, deletedMeshIds]);
+
+  /* Wave L: SubD cage vertices for the PointsOn overlay. Cage edits always
+     replace the scene mesh, so `sceneMeshes` is the invalidation tick. */
+  const subdControlPoints = useMemo<Record<string, [number, number, number][]>>(
+    () =>
+      Object.fromEntries(
+        [...subdCagesRef.current.entries()].map(
+          ([id, cage]): [string, [number, number, number][]] => [
+            id,
+            cage.vertices.map((v) => [v[0], v[1], v[2]] as [number, number, number]),
+          ],
+        ),
+      ),
+    [sceneMeshes],
+  );
 
   /* Modeling aids with the live Osnap filter set merged in (single source of
      truth lives in `osnapFilters` state above). */
@@ -3302,6 +3719,7 @@ export default function App() {
         onOpenFreeCad={() => setFreeCadOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onRunCommand={runCommand}
+        onLoadShowcase={(id) => loadShowcaseById(id)}
         language={lang}
         rightSlot={
           <>
@@ -3389,6 +3807,7 @@ export default function App() {
         onCancelPrompt={cancelPrompt}
         onRepeatLast={() => actionsRef.current.repeatLast()}
         onClearLogs={() => setLogs([])}
+        onSubDTabToggle={handleToggleSubDSmooth}
         interactiveSession={interactiveSession}
         onInteractiveText={handleInteractiveText}
         onInteractiveOptionClick={handleInteractiveOptionClick}
@@ -3493,6 +3912,12 @@ export default function App() {
               onSubObjectPushPullDrag={handleSubObjectPushPull}
               captureSignal={captureSignal}
               onCapturedImage={handleCapturedImage}
+              pointsOn={pointsOn}
+              subdControlPoints={subdControlPoints}
+              onMoveControlPoint={handleMoveControlPoint}
+              clippingPlane={clippingPlane}
+              onChangeClippingPlane={setClippingPlane}
+              turntable={turntable}
             />
           </section>
         )}
@@ -3682,6 +4107,7 @@ export default function App() {
                   layers={layersForInspector}
                   units={rhinoOptions.units}
                   onUpdateArchProps={handleUpdateArchProps}
+                  onUpdateMeshPbr={handleUpdateMeshPbr}
                   onRenameMesh={handleRenameMesh}
                   onResizeMesh={handleResizeMesh}
                   onAssignLayer={handleAssignLayer}

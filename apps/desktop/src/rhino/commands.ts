@@ -13,6 +13,8 @@ export type RhinoCommandCategory =
   | "Analysis"
   | "File"
   | "Blueprint"
+  | "Edit"
+  | "Render"
   | "SubD";
 
 export interface CommandOptionSpec {
@@ -380,14 +382,16 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "ToMesh — select an object, press Enter/Space to convert",
   }),
   c({
-    name: "PointsOn", aliases: ["PtOn"], category: "SubD",
+    name: "PointsOn", aliases: ["pton", "f10", "controlpoints"], category: "Edit",
     summary: "Turn on control points of selected NURBS/SubD objects",
     prompt: "PointsOn — select a curve/surface to show its control points",
+    shortcut: "F10",
   }),
   c({
-    name: "PointsOff", aliases: ["PtOff"], category: "SubD",
+    name: "PointsOff", aliases: ["ptoff", "f11"], category: "Edit",
     summary: "Turn off control points of selected objects",
     prompt: "PointsOff — hide control points",
+    shortcut: "F11",
   }),
   c({
     name: "NurbsSphere", aliases: ["NurbsSph"], category: "SubD",
@@ -528,6 +532,12 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     name: "BooleanIntersection", aliases: ["BI", "Intersection"], category: "Boolean",
     summary: "Boolean intersection of two solids",
     prompt: "BooleanIntersection — select two solids, press Enter/Space",
+  }),
+  c({
+    name: "SlicePlane", aliases: ["splitplane", "slice"], category: "Solid",
+    summary: "Slice selected solids with a plane",
+    prompt: "SlicePlane options — enter plane point/normal or press Enter/Space to accept",
+    options: [opt("Point", "vec3", "0,0,0"), opt("Normal", "vec3", "0,0,1")],
   }),
 
   // ---- File / FreeCAD ----
@@ -704,6 +714,18 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     summary: "Switch to the Perspective viewport (single view)",
     prompt: "Perspective — single perspective viewport",
   }),
+  c({
+    name: "ClippingPlane", aliases: ["clip", "sectioncut", "section"], category: "View",
+    summary: "Create/toggle a clipping (section cut) plane in the viewport",
+    prompt: "ClippingPlane options — enter plane point/normal or press Enter/Space to accept",
+    options: [opt("Point", "vec3", "0,0,0"), opt("Normal", "vec3", "0,0,1")],
+  }),
+  c({
+    name: "Turntable", aliases: ["orbit", "spin"], category: "View",
+    summary: "Orbit the viewport continuously for presentation (turntable)",
+    prompt: "Turntable — orbit/presentation spin of the viewport",
+    options: [opt("Speed", "number", "30")],
+  }),
 
   // ---- Display & modeling aids ----
   c({
@@ -774,6 +796,19 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     summary: "Toggle the Gumball manipulation widget (F10)",
     prompt: "Gumball — toggle the move/rotate/scale widget",
     shortcut: "F10",
+  }),
+  c({
+    name: "SetMaterial", aliases: ["pbr", "material"], category: "Render",
+    summary: "Set a PBR material (color/opacity/roughness/metalness) on selected objects",
+    prompt: "SetMaterial options — enter r/g/b/opacity/roughness/metalness or press Enter/Space to accept",
+    options: [
+      opt("r", "number", "0.8"),
+      opt("g", "number", "0.8"),
+      opt("b", "number", "0.8"),
+      opt("opacity", "number", "1"),
+      opt("roughness", "number", "0.4"),
+      opt("metalness", "number", "0"),
+    ],
   }),
 
   // ---- Blueprint ----
