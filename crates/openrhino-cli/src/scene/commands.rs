@@ -10,7 +10,9 @@ use openrhino_geom::{
     Vec3,
 };
 use openrhino_nurbs::{BrepFace, BrepSolid, ControlPoint, NurbsCurve, NurbsSurface};
-use openrhino_subd::SubDMesh;
+use openrhino_subd::{
+    crease_edges, delete_face, remove_all_creases, scale_face, subdivide_cage, SubDMesh,
+};
 use serde_json::{json, Value};
 
 use super::{CliResult, SceneDoc};
@@ -682,12 +684,14 @@ impl SceneDoc {
                 if !levels_value.is_finite() || levels_value < 0.0 {
                     return Err("SubDSubdivide usage: SubDSubdivide [levels]".to_string());
                 }
-                let levels = (levels_value as usize).min(6);
+                // `subdivide_cage` clamps levels to 1..=3 and permanently
+                // refines the control cage (not just the display mesh).
+                let levels = levels_value as usize;
                 let current = self.subd_meshes.last().cloned().ok_or_else(|| {
                     "SubDSubdivide needs a SubD mesh; create one with SubDBox/SubDSphere first"
                         .to_string()
                 })?;
-                let subdivided = current.subdivide(levels);
+                let subdivided = subdivide_cage(&current, levels);
                 if let Some(last) = self.subd_meshes.last_mut() {
                     *last = subdivided;
                 }
@@ -737,27 +741,150 @@ impl SceneDoc {
                 self.refresh_last_subd_display();
                 Ok(format!("SubDInset face {face} of last SubD mesh by {ratio}"))
             }
-            "subdcrease" | "subd_crease" => {
-                let v0 = parsed.num(0, &["v0", "a"], f64::NAN)?;
-                let v1 = parsed.num(1, &["v1", "b"], f64::NAN)?;
-                if !v0.is_finite() || !v1.is_finite() || v0 < 0.0 || v1 < 0.0 {
-                    return Err("SubDCrease usage: SubDCrease <v0> <v1> [sharpness]".to_string());
+            "subdcrease" | "subd_crease" | "crease" => {
+                // Forms: `SubDCrease [weight]` (every edge of face 0, or
+                // of `face=<idx>`, default weight 2.0), `SubDCrease
+                // <a>,<b> [weight]`, and the legacy `SubDCrease <v0> <v1>
+                // [sharpness]` / `v0=<a> v1=<b> [weight]` single-edge forms.
+                const USAGE: &str = "SubDCrease usage: SubDCrease [weight] | SubDCrease <v0> <v1> [sharpness] | SubDCrease face=<idx> [weight]";
+                let kv_weight = kv_num(&parsed, &["weight", "sharpness", "sharp"])?;
+                let v0_kv = kv_num(&parsed, &["v0", "a"])?;
+                let v1_kv = kv_num(&parsed, &["v1", "b"])?;
+                let mut edges: Vec<(usize, usize)> = Vec::new();
+                let mut face_edges: Option<usize> = None;
+                let weight: f64;
+                if v0_kv.is_some() || v1_kv.is_some() {
+                    let (a, b) = match (v0_kv, v1_kv) {
+                        (Some(a), Some(b)) => (a, b),
+                        _ => return Err(USAGE.to_string()),
+                    };
+                    edges.push((subd_index(a, "SubDCrease v0")?, subd_index(b, "SubDCrease v1")?));
+                    weight = match (kv_weight, parsed.pos.first()) {
+                        (Some(w), _) => w,
+                        (None, Some(token)) if !token.contains(',') => {
+                            parse_f64(token, "SubDCrease weight")?
+                        }
+                        (None, _) => 1.0,
+                    };
+                    if parsed.pos.len() > 1 {
+                        return Err(USAGE.to_string());
+                    }
+                } else if parsed.pos.len() >= 2 && !parsed.pos[0].contains(',') {
+                    if parsed.pos.len() > 3 {
+                        return Err(USAGE.to_string());
+                    }
+                    let a = parse_f64(&parsed.pos[0], "SubDCrease v0")?;
+                    let b = parse_f64(&parsed.pos[1], "SubDCrease v1")?;
+                    edges.push((subd_index(a, "SubDCrease v0")?, subd_index(b, "SubDCrease v1")?));
+                    weight = match (kv_weight, parsed.pos.get(2)) {
+                        (Some(w), _) => w,
+                        (None, Some(token)) => parse_f64(token, "SubDCrease weight")?,
+                        (None, None) => 1.0,
+                    };
+                } else {
+                    // No explicit edge indices: all edges of the chosen face.
+                    let face_value = kv_num(&parsed, &["face", "face_idx"])?;
+                    face_edges = Some(match face_value {
+                        Some(v) => subd_index(v, "SubDCrease face")?,
+                        None => 0,
+                    });
+                    if let Some(first) = parsed.pos.first() {
+                        if first.contains(',') {
+                            if parsed.pos.len() > 2 {
+                                return Err(USAGE.to_string());
+                            }
+                            edges.push(parse_vertex_pair(first, USAGE)?);
+                            face_edges = None;
+                            weight = match (kv_weight, parsed.pos.get(1)) {
+                                (Some(w), _) => w,
+                                (None, Some(token)) => parse_f64(token, "SubDCrease weight")?,
+                                (None, None) => 2.0,
+                            };
+                        } else {
+                            if parsed.pos.len() > 1 {
+                                return Err(USAGE.to_string());
+                            }
+                            weight = match kv_weight {
+                                Some(w) => w,
+                                None => parse_f64(first, "SubDCrease weight")?,
+                            };
+                        }
+                    } else {
+                        weight = kv_weight.unwrap_or(2.0);
+                    }
                 }
-                let sharpness = parsed.num(2, &["sharpness", "sharp"], 1.0)?;
                 {
                     let subd = self.subd_meshes.last_mut().ok_or_else(|| {
                         "SubDCrease needs a SubD mesh; create one with SubDBox/SubDSphere first"
                             .to_string()
                     })?;
-                    subd.try_set_crease(v0 as usize, v1 as usize, sharpness)
-                        .map_err(|e| e.to_string())?;
+                    if let Some(face_idx) = face_edges {
+                        let face = subd.faces.get(face_idx).cloned().ok_or_else(|| {
+                            format!("SubDCrease: invalid face index {face_idx}")
+                        })?;
+                        if face.len() < 2 {
+                            return Err(format!("SubDCrease: degenerate face {face_idx}"));
+                        }
+                        for i in 0..face.len() {
+                            edges.push((face[i], face[(i + 1) % face.len()]));
+                        }
+                    }
+                    crease_edges(subd, &edges, weight);
+                }
+                let edge_count = edges.len();
+                self.refresh_last_subd_display();
+                Ok(format!(
+                    "SubDCreased {edge_count} edge(s) of last SubD mesh with weight {weight}"
+                ))
+            }
+            "subdremovecrease" | "subd_remove_crease" | "removecrease" | "remove_crease" => {
+                {
+                    let subd = self.subd_meshes.last_mut().ok_or_else(|| {
+                        "SubDRemoveCrease needs a SubD mesh; create one with SubDBox/SubDSphere first"
+                            .to_string()
+                    })?;
+                    remove_all_creases(subd);
+                }
+                self.refresh_last_subd_display();
+                Ok("Removed all creases from last SubD mesh".to_string())
+            }
+            "subdscaleface" | "subd_scale_face" | "scaleface" | "scale_face" => {
+                let face = subd_face_arg(&parsed)?;
+                let kv_factor = kv_num(&parsed, &["factor", "scale", "f"])?;
+                let factor = if let Some(f) = kv_factor {
+                    f
+                } else if parsed.pos.len() == 1
+                    && kv_num(&parsed, &["face", "face_idx", "tri", "triangle", "index"])?
+                        .is_some()
+                {
+                    // `SubDScaleFace <factor> face=<idx>`.
+                    parse_f64(&parsed.pos[0], "SubDScaleFace factor")?
+                } else {
+                    parsed.num(1, &["factor", "scale", "f"], 0.6)?
+                };
+                {
+                    let subd = self.subd_meshes.last_mut().ok_or_else(|| {
+                        "SubDScaleFace needs a SubD mesh; create one with SubDBox/SubDSphere first"
+                            .to_string()
+                    })?;
+                    scale_face(subd, face, factor)?;
                 }
                 self.refresh_last_subd_display();
                 Ok(format!(
-                    "SubDCrease set on edge {}..{} sharpness {sharpness}",
-                    v0 as usize,
-                    v1 as usize
+                    "Scaled face {face} of last SubD mesh by {factor}"
                 ))
+            }
+            "subddeleteface" | "subd_delete_face" | "deleteface" | "delete_face" => {
+                let face = subd_face_arg(&parsed)?;
+                {
+                    let subd = self.subd_meshes.last_mut().ok_or_else(|| {
+                        "SubDDeleteFace needs a SubD mesh; create one with SubDBox/SubDSphere first"
+                            .to_string()
+                    })?;
+                    delete_face(subd, face)?;
+                }
+                self.refresh_last_subd_display();
+                Ok(format!("Deleted face {face} of last SubD mesh"))
             }
             "subdreflect" | "subd_reflect" => {
                 let normal = if let Some(value) = parsed.kv.get("axis") {
@@ -940,7 +1067,8 @@ impl SceneDoc {
                  Mirror, PushPull, Inset, BooleanUnion, BooleanDifference, BooleanIntersection, \
                  SlicePlane, SetMaterial, What, Clear, \
                  SubDBox, SubDSphere, SubDCylinder, SubDTorus, SubDPlane, SubDSubdivide, \
-                 SubDExtrude, SubDInset, SubDCrease, SubDReflect, SubDTab, ToggleSubD, ToNURBS"
+                 SubDExtrude, SubDInset, SubDCrease, SubDRemoveCrease, SubDScaleFace, \
+                 SubDDeleteFace, SubDReflect, SubDTab, ToggleSubD, ToNURBS"
             )),
         }
     }
@@ -1129,6 +1257,59 @@ fn subd_seg(parsed: &Parsed, index: usize, aliases: &[&str], default: usize) -> 
         return Ok(default);
     }
     Ok((value as usize).clamp(1, 32))
+}
+
+/// Numeric `key=value` argument by alias, when present.
+fn kv_num(parsed: &Parsed, aliases: &[&str]) -> CliResult<Option<f64>> {
+    for alias in aliases {
+        if let Some(value) = parsed.kv.get(*alias) {
+            return parse_f64(value, alias).map(Some);
+        }
+    }
+    Ok(None)
+}
+
+/// A validated non-negative SubD vertex/face index parsed from a number.
+fn subd_index(value: f64, what: &str) -> CliResult<usize> {
+    if !value.is_finite() || value < 0.0 {
+        return Err(format!(
+            "{what} must be a non-negative number, got {value}"
+        ));
+    }
+    Ok(value as usize)
+}
+
+/// SubD face argument: a `face=`/`face_idx=`/`tri=`/`index=` key, else the
+/// first positional token, else face 0 (so `SubDScaleFace` /
+/// `SubDDeleteFace` work with no arguments).
+fn subd_face_arg(parsed: &Parsed) -> CliResult<usize> {
+    if let Some(value) = kv_num(
+        parsed,
+        &["face", "face_idx", "tri", "triangle", "triangle_index", "index"],
+    )? {
+        return subd_index(value, "face index");
+    }
+    match parsed.pos.first() {
+        Some(token) => {
+            let value = parse_f64(token, "face index")?;
+            subd_index(value, "face index")
+        }
+        None => Ok(0),
+    }
+}
+
+/// One `<a>,<b>` SubD vertex-pair token (used by `SubDCrease a,b`).
+fn parse_vertex_pair(token: &str, usage: &str) -> CliResult<(usize, usize)> {
+    let parts: Vec<&str> = token.split(',').collect();
+    if parts.len() != 2 {
+        return Err(usage.to_string());
+    }
+    let a = parse_f64(parts[0].trim(), "SubDCrease v0")?;
+    let b = parse_f64(parts[1].trim(), "SubDCrease v1")?;
+    Ok((
+        subd_index(a, "SubDCrease v0")?,
+        subd_index(b, "SubDCrease v1")?,
+    ))
 }
 
 fn require_positive(what: &str, value: f64) -> CliResult<()> {

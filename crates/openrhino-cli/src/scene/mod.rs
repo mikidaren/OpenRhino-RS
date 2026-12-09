@@ -817,4 +817,140 @@ mod tests {
         let _ = std::fs::remove_file(&obj_path);
         let _ = std::fs::remove_file(&mtl_path);
     }
+
+    #[test]
+    fn cli_subd_crease_and_remove_crease() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("SubDPlane 2 2").unwrap();
+        assert!(doc.subd_meshes[0].creases.is_empty());
+
+        // No arguments: every edge of face 0 at the default weight 2.0.
+        doc.apply_command("SubDCrease").unwrap();
+        assert_eq!(doc.subd_meshes[0].creases.len(), 4);
+        assert!(doc
+            .subd_meshes[0]
+            .creases
+            .values()
+            .all(|&w| (w - 2.0).abs() < 1e-9));
+
+        doc.apply_command("SubDRemoveCrease").unwrap();
+        assert!(doc.subd_meshes[0].creases.is_empty());
+
+        // Legacy single-edge form keeps working.
+        doc.apply_command("SubDCrease 0 1 0.5").unwrap();
+        assert_eq!(
+            doc.subd_meshes[0].creases.values().copied().collect::<Vec<f64>>(),
+            vec![0.5]
+        );
+        doc.apply_command("RemoveCrease").unwrap();
+        assert!(doc.subd_meshes[0].creases.is_empty());
+
+        // Comma vertex-pair form and the bare `Crease <weight>` alias.
+        doc.apply_command("SubDCrease 0,2 0.75").unwrap();
+        assert_eq!(
+            doc.subd_meshes[0].creases.values().copied().collect::<Vec<f64>>(),
+            vec![0.75]
+        );
+        doc.apply_command("SubDRemoveCrease").unwrap();
+        doc.apply_command("Crease 3.5").unwrap();
+        assert_eq!(doc.subd_meshes[0].creases.len(), 4);
+        assert!(doc
+            .subd_meshes[0]
+            .creases
+            .values()
+            .all(|&w| (w - 3.5).abs() < 1e-9));
+    }
+
+    #[test]
+    fn cli_subd_scale_face_tapers_top() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("SubDBox 2 2 2").unwrap();
+        // Face 0 of a SubDBox is the top face (z = +1).
+        let face = doc.subd_meshes[0].faces[0].clone();
+        let mut centre = Vec3::zero();
+        for &index in &face {
+            centre = centre + doc.subd_meshes[0].vertices[index];
+        }
+        centre = centre.scale(1.0 / (face.len() as f64));
+        let before: Vec<Vec3> = face
+            .iter()
+            .map(|&index| doc.subd_meshes[0].vertices[index])
+            .collect();
+
+        doc.apply_command("SubDScaleFace 0 0.5").unwrap();
+        for (&index, &old) in face.iter().zip(&before) {
+            let new = doc.subd_meshes[0].vertices[index];
+            let expected = centre + (old - centre).scale(0.5);
+            approx_tol(new.x, expected.x, 1e-9);
+            approx_tol(new.y, expected.y, 1e-9);
+            approx_tol(new.z, expected.z, 1e-9);
+            approx_tol(new.z, 1.0, 1e-9);
+        }
+
+        // Defaults: face 0, factor 0.6.
+        let before_default = doc.subd_meshes[0].vertices[face[0]];
+        doc.apply_command("SubDScaleFace").unwrap();
+        let after_default = doc.subd_meshes[0].vertices[face[0]];
+        let expected = centre + (before_default - centre).scale(0.6);
+        approx_tol(after_default.x, expected.x, 1e-9);
+        approx_tol(after_default.y, expected.y, 1e-9);
+        approx_tol(after_default.z, 1.0, 1e-9);
+
+        assert!(doc.apply_command("SubDScaleFace 99 0.5").is_err());
+    }
+
+    #[test]
+    fn cli_subd_delete_face_opens_cage() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("SubDBox 2 2 2").unwrap();
+        assert_eq!(doc.subd_meshes[0].faces.len(), 6);
+        assert!(doc.subd_meshes[0].is_closed());
+
+        // Default face index 0.
+        doc.apply_command("SubDDeleteFace").unwrap();
+        assert_eq!(doc.subd_meshes[0].faces.len(), 5);
+        assert!(!doc.subd_meshes[0].is_closed());
+
+        let mut doc = SceneDoc::default();
+        doc.apply_command("SubDBox 2 2 2").unwrap();
+        doc.apply_command("DeleteFace 5").unwrap();
+        assert_eq!(doc.subd_meshes[0].faces.len(), 5);
+        assert!(doc.apply_command("SubDDeleteFace 99").is_err());
+        assert_eq!(doc.subd_meshes[0].faces.len(), 5);
+    }
+
+    #[test]
+    fn cli_subd_subdivide_quadruples_control_faces() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("SubDPlane 2 2 2 2").unwrap();
+        assert_eq!(doc.subd_meshes[0].faces.len(), 4);
+
+        // Default is one level: 4 control faces become 16.
+        doc.apply_command("SubDSubdivide").unwrap();
+        assert_eq!(doc.subd_meshes[0].faces.len(), 16);
+
+        doc.apply_command("SubDSubdivide 1").unwrap();
+        assert_eq!(doc.subd_meshes[0].faces.len(), 64);
+    }
+
+    #[test]
+    fn cli_subd_ops_report_error_when_no_subd_present() {
+        let mut doc = SceneDoc::default();
+        for command in [
+            "SubDCrease",
+            "SubDCrease 2.0",
+            "SubDCrease 0 1 0.5",
+            "SubDRemoveCrease",
+            "SubDScaleFace",
+            "SubDScaleFace 0 0.5",
+            "SubDDeleteFace",
+            "SubDDeleteFace 0",
+            "SubDSubdivide",
+            "SubDSubdivide 1",
+        ] {
+            let error = doc.apply_command(command).unwrap_err();
+            assert!(error.contains("SubD"), "{command}: {error}");
+        }
+        assert!(doc.subd_meshes.is_empty() && doc.meshes.is_empty());
+    }
 }

@@ -1,7 +1,7 @@
 # OpenRhino-RS Architecture & Modular Governance
 
-> **Status**: Active Engineering Standard (enforced from Sprint 6 onward)  
-> **Target Platform**: Windows Desktop (Tauri v2 + Rust 2021 + React 18 / TypeScript / Three.js) + Headless CLI / MCP Server
+> **Status**: Active Engineering Standard (enforced from Sprint 6 onward) — **v2.0 Final Overnight Milestone**: **325+ Rust unit tests (zero compiler warnings)** across 6 crates (geom 67 · nurbs 77 · subd 27 · blueprint 63 · cli 68 · freecad 23), **116 parametric UE-Blueprint nodes**, Wave K R2/R3 PBR translucent-glass renders (`harbin_r3_persp.png`, `som_r2_persp.png`, `unite_r2_persp.png`, `hazza_r3_kinetic.gif` + `hazza_r3_closed.png`/`hazza_r3_open.png`), live on **GitHub Pages + Vercel** (5 fast parallel Vite chunks).  
+> **Target Platform**: Windows Desktop (Tauri v2 + Rust 2021 + React 18 / TypeScript / Three.js) + Headless CLI / stdio MCP Server + Lightweight Static Web App (same bundle, GitHub Pages auto-deploy from `main` + 1-click Vercel)
 
 ---
 
@@ -12,6 +12,8 @@
 3. **Contract-First Parallelism**: Before spawning worker agents, the Chief Architect freezes the public TypeScript interfaces (`apps/desktop/src/types/`) or Rust public structs/traits. Every specialist agent owns a **disjoint directory** with zero file overlap.
 4. **Rust Kernel as Single Source of Truth**: Geometric math, NURBS/mesh ops, B-Rep/FreeCAD bridging, Blueprint evaluation, and CLI/MCP execution share the same `crates/openrhino-*` core. The frontend pure-TS fallback exists solely for browser-preview mode and mirrors the same contract.
 5. **Rhino-First UX Fidelity**: Interactive CAD workflows (point picking, 3D Osnap, CPlane, Gumball + Ctrl-Copy, Ctrl+Shift Sub-Object PushPull, English-only Space-to-confirm Command line, cascading Flyout toolbars) are decoupled from React rendering state so viewport interaction runs at 60 FPS without React re-render stalls.
+6. **Rhino 9 Chrome Parity (Desktop = Web)**: The sleek Rhino 9 3-bar top chrome — `PointsOn`/`F10` control-point grip dragging, real-time `ClippingPlane` section cut, `Turntable` orbit, `NamedView` camera bookmarks, authentic `RhinoLayerPanel` (search/lightbulb/lock/swatch/count), SubD Smooth↔Box `Tab` toggle, UE5 color-coded Blueprint canvas, live PBR Material Inspector (6 architectural presets), Kinetic Timeline + WebM recorder, full ZH/EN — ships identically in Tauri desktop and the static web bundle (GitHub Pages + Vercel, 5 Vite chunks).
+7. **Single Static Bundle, Dual Deploy**: One Vite build (`apps/desktop/dist`) deploys unchanged to GitHub Pages (auto-deploy from `main` via `.github/workflows/deploy-pages.yml`) and Vercel (`vercel.json`); no server-side rendering or API required.
 
 ---
 
@@ -29,18 +31,20 @@
 │  ├─ app/        React domain hooks (SceneDoc, Commands, Options, I/O)    │
 │  ├─ viewport/   Three.js 3D engine (Camera, Osnap, Gumball, SubObj, FX)  │
 │  ├─ rhino/      Command registry, interactive state machine, BIM arch    │
-│  ├─ components/ Thin presentational UI panels & modals                   │
+│  ├─ components/ UI panels: RhinoLayerPanel, NamedViews, PBR Inspector,  │
+│  │                KineticTimeline (+ WebM), UE5 Blueprint canvas          │
 │  ├─ api/        Thin Tauri IPC adapter                                   │
 │  ├─ core/       Browser-preview fallback geometry/blueprint engine       │
 │  └─ styles/     Modular CSS layers (tokens, layout, viewport, toolbars)  │
 ├──────────────────────────────────────────────────────────────────────────┤
-│  Rust Core Workspace (crates/) — 6 crates, 267 tests                     │
+│  Rust Core Workspace (crates/) — 6 crates, 325+ tests (0 warnings)      │
 │  ├─ openrhino-geom       Z-up math, Curves, Solids, arch primitives, I/O│
 │  ├─ openrhino-nurbs      Exact rational NURBS/B-Rep, STEP AP214, panels │
 │  ├─ openrhino-subd       Semi-sharp Catmull-Clark SubD, ToNURBS         │
-│  ├─ openrhino-blueprint  UE-style Exec + lazy pure dataflow graph engine │
+│  ├─ openrhino-blueprint  UE-style Exec graph engine — 116 nodes         │
 │  ├─ openrhino-freecad    Windows FreeCAD auto-detect, B-Rep & LiveSync   │
-│  └─ openrhino-cli        CLI + stdio MCP (9 tools) + render/animate     │
+│  └─ openrhino-cli        catalog/eval/cmd/render/animate + stdio MCP,   │
+│  │                       2-Pass Schlick Fresnel translucent glass       │
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -50,11 +54,11 @@
 
 ### 3.1 Rust Workspace (`crates/`)
 
-- **`crates/openrhino-geom/src/`** *(56 tests)*
+- **`crates/openrhino-geom/src/`** *(67 tests)*
   - `math.rs` — `Vec3`, `Plane`, `BoundingBox`, Z-up transforms
   - `curve.rs` — Line, Circle, Arc, Rectangle, Polygon, Helix, De Boor NURBS
   - `mesh.rs` — `TriMesh`, normals, volume & surface area
-  - `solid.rs` — Primitive solids, Extrude, Revolve, Loft, Pipe, Arrays, Twist, Mirror
+  - `solid.rs` — Primitive solids, Extrude, Revolve, Loft, Pipe, Arrays, Twist, Mirror, mitered architectural profile sweep
   - `arch.rs` — 7 architectural primitives: `make_fluted_pier`, `make_window_bay`, `make_box_frame`, `make_tapered_piloti`, `make_wall_with_openings`, `make_stair_flight`, `make_extruded_profile`
   - `subobject.rs` — Coplanar face flood-fill, `move_face_region`, watertight `push_pull_face_region`, `inset_face_region`
   - `io/` *(split from monolithic `io.rs`)*:
@@ -64,18 +68,18 @@
     - `io/step.rs` — STEP AP214 faceted B-Rep read/write
     - `io/iges.rs` — IGES 5.3 export
 
-- **`crates/openrhino-nurbs/src/`** *(67 tests)*
-  - `basis.rs`, `curve.rs`, `surface.rs` — Exact rational NURBS curves & surfaces (De Boor evaluation, knots, weights)
+- **`crates/openrhino-nurbs/src/`** *(77 tests)*
+  - `basis.rs`, `curve.rs`, `surface.rs` — Exact rational NURBS curves & surfaces (De Boor evaluation, knots, weights; Fillet/Offset/Iso/Curvature evaluation)
   - `brep.rs` — NURBS B-Rep solids
   - `step_nurbs.rs` — Real ISO 10303-21 `B_SPLINE_SURFACE_WITH_KNOTS` STEP AP214 export
   - `panel.rs` — Parametric UV surface panelization: `offset_surface_shell`, `panelize_quad_grid`, `panelize_diagrid`, `panelize_hex_grid`, `panelize_louvers`
 
-- **`crates/openrhino-subd/src/`** *(21 tests)*
+- **`crates/openrhino-subd/src/`** *(27 tests)*
   - `mesh.rs`, `catmull_clark.rs` — Weighted semi-sharp Catmull-Clark subdivision (`SubDBox/Sphere/Cylinder/Torus/Plane`)
   - `ops.rs` — Extrude / Inset / Bevel / Bridge / Reflect / EdgeLoop, `Tab` Smooth↔Box toggle, `ToNURBS` 4×4 bicubic patch conversion
 
-- **`crates/openrhino-blueprint/src/`** *(52 tests, 104 parametric nodes)*
-  - `types.rs`, `graph.rs`, `catalog.rs`
+- **`crates/openrhino-blueprint/src/`** *(63 tests, 116 parametric nodes)*
+  - `types.rs`, `graph.rs`, `catalog.rs` — searchable 116-node catalog (`openrhino catalog --category <cat> --search <query>`): Inputs, Math, Lists/ForEach, Curves, Exact Rational NURBS Curves/Surfaces/B-Rep/Fillet/Offset/Iso/Curvature, Catmull-Clark SubD, Pure-Rust BSP CSG Booleans, Mitered Architectural Profile Sweep, Panelization Diagrid/Hex/Quad/Kinetic Louvers, Glass Curtain Walls, Architectural Primitives, PBR Materials, Block Instancing, FreeCAD Live Sync
   - `evaluator/` *(split from monolithic `evaluator.rs`)*:
     - `evaluator/mod.rs` — Graph scheduler, cycle detection, Exec dispatch
     - `evaluator/math.rs` — Scalar/Vector/Logic/Flow pure nodes & math expressions
@@ -84,16 +88,17 @@
     - `evaluator/solids.rs` — Solid primitive & surface generation nodes
     - `evaluator/transforms.rs` — Move/Rotate/Scale/Mirror/Twist/Array/Merge nodes
     - `evaluator/nurbs_subd.rs` — NURBS & SubD creation/conversion nodes
-    - `evaluator/panel_arch.rs` — UV panelization, kinetic louvers, architectural primitives, level stacking & color-pattern nodes
+    - `evaluator/panel_arch.rs` — UV panelization (Diagrid/Hex/Quad/Kinetic Louvers), glass curtain walls, architectural primitives, mitered profile sweep, level stacking, color-pattern, PBR materials & block instancing nodes
+    - *(catalog-wide)* Pure-Rust BSP CSG Booleans (Union/Difference/Intersection) and FreeCAD Live Sync nodes
 
-- **`crates/openrhino-cli/src/`** *(48 tests, 9 stdio MCP tools)*
-  - `main.rs` — CLI argument parser & subcommand router (`eval`, `cmd`, `inspect`, `convert`, `render`, `animate`, `mcp`)
-  - `mcp.rs` — stdio JSON-RPC 2.0 MCP Server (9 AI-agent tools)
-  - `render.rs` — Pure-Rust software renderer (`--mode shaded|arctic|technical`, 4-view PNG)
+- **`crates/openrhino-cli/src/`** *(68 tests, stdio MCP server)*
+  - `main.rs` — CLI argument parser & subcommand router (`catalog [--category|--search]`, `eval`, `cmd`, `inspect`, `convert`, `render`, `animate`, `mcp`)
+  - `mcp.rs` — stdio JSON-RPC 2.0 MCP Server for AI agents
+  - `render.rs` — Pure-Rust software renderer (`--param key=value`, `--mode shaded|arctic|technical`, 4-view PNG) with 2-Pass Schlick Fresnel translucent PBR glass (Wave K R2/R3 gallery renders)
   - `animate.rs` — Kinetic Architecture Video/GIF engine: `--param key=start..end` ramps, `--ping-pong`, zero-dependency GIF89a LZW encoder
   - `scene/` *(split from monolithic `scene.rs`)*:
     - `scene/mod.rs` — `SceneDoc` core struct & JSON persistence
-    - `scene/commands.rs` — Rhino text command parser & geometry executors
+    - `scene/commands.rs` — Rhino text command parser & geometry executors (incl. CSG / SubD / NURBS / PBR commands)
     - `scene/export.rs` — Inspect, convert, and multi-format CAD export
 
 ### 3.2 Desktop Frontend (`apps/desktop/src/`)

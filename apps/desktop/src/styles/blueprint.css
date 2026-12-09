@@ -238,6 +238,70 @@
 .bp-menu__search input { flex: 1; min-width: 0; background: transparent; border: none; color: var(--text-0); font-size: 12.5px; }
 .bp-menu__search input:focus { outline: none; }
 .bp-menu__search input::placeholder { color: var(--text-3); }
+/* Category filter chip bar (+ Add Node palette).
+   Real classes are .bp-menu__chips / .bp-menu__chip; .bp-cat-chip* and
+   .bp-palette* aliases keep spec-named markup styled identically.
+   !important on the container box props only: the TSX sets nowrap/auto
+   inline, and wrapping (not sideways scrolling) is what guarantees
+   zero horizontal overflow. Per-chip inline category colours are NOT
+   forced here, so active-chip hues from TSX still win. */
+.bp-menu__chips,
+.bp-cat-chips,
+.bp-cat-chip-bar,
+.bp-palette__chips,
+.bp-palette-chips {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 4px !important;
+  padding: 6px 8px !important;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-1);
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: hidden !important;
+  overflow-y: visible;
+}
+.bp-menu__chip,
+.bp-cat-chip,
+.bp-palette__chip,
+.bp-palette-chip {
+  flex: 0 0 auto; min-width: 0;
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 8px; border-radius: 999px;
+  border: 1px solid var(--line); background: transparent;
+  color: var(--text-1);
+  font-size: 11px; font-weight: 600; line-height: 1.4;
+  white-space: nowrap; cursor: pointer;
+  box-sizing: border-box;
+}
+.bp-menu__chip:hover,
+.bp-cat-chip:hover,
+.bp-palette__chip:hover,
+.bp-palette-chip:hover {
+  border-color: var(--accent); background: var(--bg-4); color: var(--text-0);
+}
+.bp-menu__chip:focus-visible,
+.bp-cat-chip:focus-visible,
+.bp-palette__chip:focus-visible,
+.bp-palette-chip:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 1px; color: var(--text-0);
+}
+.bp-menu__chip.is-active,
+.bp-cat-chip.is-active,
+.bp-menu__chip[aria-pressed="true"],
+.bp-cat-chip[aria-pressed="true"],
+.bp-palette__chip.is-active,
+.bp-palette-chip.is-active {
+  /* Fallback only — TSX inline bg/border (category colour) overrides this. */
+  background: var(--accent-solid); border-color: var(--accent-solid); color: #fff;
+  font-weight: 700;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+.bp-menu__chip > span,
+.bp-cat-chip > span,
+.bp-palette__chip > span,
+.bp-palette-chip > span { flex: none; white-space: nowrap; }
 .bp-menu__close, .fc-icon-btn {
   display: grid; place-items: center; flex: none;
   width: 24px; height: 24px; border-radius: 6px;
@@ -272,8 +336,10 @@
 .bp-footer {
   position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 8;
   display: flex; justify-content: space-between; gap: 10px;
+  flex-wrap: nowrap;
   pointer-events: none;
   min-width: 0;
+  box-sizing: border-box;
 }
 .bp-overlay {
   display: flex; align-items: center; gap: 9px;
@@ -299,6 +365,10 @@
 .bp-overlay__stats { flex-shrink: 0; }
 .bp-overlay--br {
   flex-shrink: 0;
+  flex-wrap: nowrap;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 3px; gap: 2px;
   pointer-events: auto;
 }
@@ -313,6 +383,26 @@
 }
 .bp-zoom-btn:hover { background: var(--bg-4); color: #fff; }
 .bp-zoom-btn--label { cursor: default; color: var(--text-2); }
+.bp-zoom-btn { white-space: nowrap; }
+/* Fit sits inline in `- [45%] + Fit`: never shrink, wrap or collide. */
+.bp-zoom-btn--fit {
+  flex: 0 0 auto; flex-shrink: 0; min-width: 0;
+  display: inline-flex; align-items: center; gap: 4px;
+  white-space: nowrap;
+  padding: 4px 8px 4px 6px; border-radius: 6px;
+  border: 1px solid transparent; background: transparent;
+  color: var(--text-1);
+  font-family: var(--mono); font-size: 10.5px; font-weight: 600;
+  line-height: 1.2; cursor: pointer; box-sizing: border-box;
+}
+.bp-zoom-btn--fit:hover {
+  background: var(--bg-4); color: #fff;
+  border-color: var(--accent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+.bp-zoom-btn--fit:active { transform: translateY(0.5px); }
+.bp-zoom-btn--fit:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; color: #fff; }
+.bp-zoom-btn--fit svg { flex: none; }
 
 /* ============================== Diagnostics / timings ============================== */
 
