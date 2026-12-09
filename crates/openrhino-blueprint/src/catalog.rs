@@ -69,6 +69,18 @@ fn empty_geometry() -> Option<PinValue> {
     Some(PinValue::Geometry(TriMesh::new("")))
 }
 
+fn empty_float_list() -> Option<PinValue> {
+    Some(PinValue::FloatList(Vec::new()))
+}
+
+fn empty_vec3_list() -> Option<PinValue> {
+    Some(PinValue::Vec3List(Vec::new()))
+}
+
+fn empty_curve_list() -> Option<PinValue> {
+    Some(PinValue::CurveList(Vec::new()))
+}
+
 fn spec(
     kind: &str,
     title: &str,
@@ -686,6 +698,191 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             ],
             vec![output("geometry", Geometry, empty_geometry())],
         ),
+        // ---- NURBS exact surfaces/solids (pure) -------------------------
+        spec(
+            "nurbs.cylinder",
+            "NURBS Cylinder",
+            Solid,
+            true,
+            "Pure node creating an exact rational NURBS cylinder solid (BrepSolid::cylinder) rising from a base point, tessellated at u_steps x v_steps.",
+            vec![
+                input("base", Vec3, v(0.0, 0.0, 0.0)),
+                input("radius", Float, f(1.0)),
+                input("height", Float, f(2.0)),
+                input("u_steps", Int, i(24)),
+                input("v_steps", Int, i(8)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "nurbs.sphere",
+            "NURBS Sphere",
+            Solid,
+            true,
+            "Pure node creating an exact rational NURBS sphere solid (BrepSolid::sphere) at a center, tessellated at u_steps x v_steps.",
+            vec![
+                input("center", Vec3, v(0.0, 0.0, 0.0)),
+                input("radius", Float, f(1.0)),
+                input("u_steps", Int, i(24)),
+                input("v_steps", Int, i(16)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "nurbs.torus",
+            "NURBS Torus",
+            Solid,
+            true,
+            "Pure node creating an exact rational NURBS torus solid (BrepSolid::torus) around the Z axis through a center, tessellated at u_steps x v_steps.",
+            vec![
+                input("center", Vec3, v(0.0, 0.0, 0.0)),
+                input("major_radius", Float, f(6.0)),
+                input("minor_radius", Float, f(1.8)),
+                input("u_steps", Int, i(24)),
+                input("v_steps", Int, i(16)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "nurbs.revolve",
+            "NURBS Revolve",
+            Solid,
+            true,
+            "Pure node lifting a curve to a NurbsCurve and revolving it about an arbitrary axis (NurbsSurface::revolve), tessellated at u_steps x v_steps.",
+            vec![
+                input("curve", Curve, empty_curve()),
+                input("axis_origin", Vec3, v(0.0, 0.0, 0.0)),
+                input("axis_dir", Vec3, v(0.0, 0.0, 1.0)),
+                input("angle_deg", Float, f(360.0)),
+                input("u_steps", Int, i(24)),
+                input("v_steps", Int, i(16)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "nurbs.loft",
+            "NURBS Loft",
+            Solid,
+            true,
+            "Pure node lifting a curve list to NurbsCurves and lofting through them (NurbsSurface::loft), tessellated at u_steps x v_steps.",
+            vec![
+                input("curves", CurveList, empty_curve_list()),
+                input("u_steps", Int, i(24)),
+                input("v_steps", Int, i(16)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "nurbs.sweep1",
+            "NURBS Sweep1",
+            Solid,
+            true,
+            "Pure node lifting a rail and a profile curve to NurbsCurves and sweeping the profile along the rail (NurbsSurface::sweep1), tessellated at u_steps x v_steps.",
+            vec![
+                input("rail", Curve, empty_curve()),
+                input("profile", Curve, empty_curve()),
+                input("u_steps", Int, i(24)),
+                input("v_steps", Int, i(16)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        // ---- SubD (pure) -------------------------------------------------
+        spec(
+            "subd.box",
+            "SubD Box",
+            SubD,
+            true,
+            "Pure node creating a Rhino-style SubD box centered at a point. smooth=true shows the Catmull-Clark subdivided limit surface at level; smooth=false shows the flat control cage.",
+            vec![
+                input("center", Vec3, v(0.0, 0.0, 0.0)),
+                input("width", Float, f(2.0)),
+                input("depth", Float, f(2.0)),
+                input("height", Float, f(2.0)),
+                input("level", Int, i(2)),
+                input("smooth", Bool, b(true)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "subd.sphere",
+            "SubD Sphere",
+            SubD,
+            true,
+            "Pure node creating a Rhino-style SubD sphere (quad-cube cage projected onto the sphere) at a center. smooth=true shows the subdivided limit surface at level; smooth=false shows the flat control cage.",
+            vec![
+                input("center", Vec3, v(0.0, 0.0, 0.0)),
+                input("radius", Float, f(1.0)),
+                input("level", Int, i(2)),
+                input("smooth", Bool, b(true)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "subd.cylinder",
+            "SubD Cylinder",
+            SubD,
+            true,
+            "Pure node creating a Rhino-style SubD cylinder rising from a base point. smooth=true shows the subdivided limit surface at level; smooth=false shows the flat control cage.",
+            vec![
+                input("base", Vec3, v(0.0, 0.0, 0.0)),
+                input("radius", Float, f(1.0)),
+                input("height", Float, f(2.0)),
+                input("sides", Int, i(8)),
+                input("level", Int, i(2)),
+                input("smooth", Bool, b(true)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "subd.torus",
+            "SubD Torus",
+            SubD,
+            true,
+            "Pure node creating a Rhino-style SubD torus around the Z axis through a center. smooth=true shows the subdivided limit surface at level; smooth=false shows the flat control cage.",
+            vec![
+                input("center", Vec3, v(0.0, 0.0, 0.0)),
+                input("major_radius", Float, f(6.0)),
+                input("minor_radius", Float, f(1.8)),
+                input("u_segs", Int, i(8)),
+                input("v_segs", Int, i(6)),
+                input("level", Int, i(2)),
+                input("smooth", Bool, b(true)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "subd.extrude_box",
+            "SubD Extrude Box",
+            SubD,
+            true,
+            "Pure node extruding one face of a SubD box control cage along its normal by distance, shown as the smooth limit surface at level.",
+            vec![
+                input("center", Vec3, v(0.0, 0.0, 0.0)),
+                input("width", Float, f(2.0)),
+                input("depth", Float, f(2.0)),
+                input("height", Float, f(2.0)),
+                input("face_index", Int, i(0)),
+                input("distance", Float, f(1.5)),
+                input("level", Int, i(2)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "subd.to_nurbs_box",
+            "SubD To NURBS Box",
+            SubD,
+            true,
+            "Pure node converting a SubD box to NURBS: to_nurbs_patches() bicubic patches become NurbsSurfaces joined in a BrepSolid, tessellated at u_steps x v_steps per patch.",
+            vec![
+                input("center", Vec3, v(0.0, 0.0, 0.0)),
+                input("width", Float, f(2.0)),
+                input("depth", Float, f(2.0)),
+                input("height", Float, f(2.0)),
+                input("u_steps", Int, i(8)),
+                input("v_steps", Int, i(8)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
         // ---- Transform (pure) ------------------------------------------
         spec(
             "transform.move",
@@ -803,6 +1000,172 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             ],
             vec![output("geometry", Geometry, empty_geometry())],
         ),
+        // ---- List (pure) ------------------------------------------------
+        spec(
+            "list.range",
+            "List Range",
+            List,
+            true,
+            "Pure node generating `count` evenly spaced floats from start to end, inclusive: values[i] = start + (end - start) * i / (count - 1).",
+            vec![
+                input("start", Float, f(0.0)),
+                input("end", Float, f(10.0)),
+                input("count", Int, i(5)),
+            ],
+            vec![output("values", FloatList, empty_float_list())],
+        ),
+        spec(
+            "list.series",
+            "List Series",
+            List,
+            true,
+            "Pure node generating `count` floats by arithmetic progression: values[i] = start + step * i.",
+            vec![
+                input("start", Float, f(0.0)),
+                input("step", Float, f(1.0)),
+                input("count", Int, i(5)),
+            ],
+            vec![output("values", FloatList, empty_float_list())],
+        ),
+        spec(
+            "list.length",
+            "List Length",
+            List,
+            true,
+            "Pure node returning the number of elements in a float list.",
+            vec![input("values", FloatList, empty_float_list())],
+            vec![output("count", Int, i(0))],
+        ),
+        spec(
+            "list.get_float",
+            "List Get Float",
+            List,
+            true,
+            "Pure node getting one float by index (negative indices count back from the end; out-of-range indices clamp to the nearest element).",
+            vec![
+                input("values", FloatList, empty_float_list()),
+                input("index", Int, i(0)),
+            ],
+            vec![output("value", Float, f(0.0))],
+        ),
+        spec(
+            "list.remap",
+            "List Remap",
+            List,
+            true,
+            "Pure node linearly remapping every element from [in_min, in_max] to [out_min, out_max].",
+            vec![
+                input("values", FloatList, empty_float_list()),
+                input("in_min", Float, f(0.0)),
+                input("in_max", Float, f(1.0)),
+                input("out_min", Float, f(0.0)),
+                input("out_max", Float, f(1.0)),
+            ],
+            vec![output("values", FloatList, empty_float_list())],
+        ),
+        spec(
+            "list.eval_expr",
+            "List Eval Expr",
+            List,
+            true,
+            "Pure node evaluating a safe parametric expression per element. Variables: t/x (the element value), i (its index), n (list length), pi, e. Operators: + - * / % ^ (power, right-associative), parentheses, implicit multiplication (2t). Functions: sin cos tan asin acos atan atan2 abs sqrt exp ln log log10 floor ceil round sign pow min max clamp lerp. Unparseable expressions leave the list unchanged.",
+            vec![
+                input("values", FloatList, empty_float_list()),
+                input("expr", String, s("t")),
+            ],
+            vec![output("values", FloatList, empty_float_list())],
+        ),
+        spec(
+            "list.make_vec3",
+            "List Make Vec3",
+            List,
+            true,
+            "Pure node zipping xs/ys/zs float lists into a Vec3 list. The result length is the longest input; a singleton broadcasts, a shorter non-empty list repeats its last element, and an empty list reads as zero.",
+            vec![
+                input("xs", FloatList, empty_float_list()),
+                input("ys", FloatList, empty_float_list()),
+                input("zs", FloatList, empty_float_list()),
+            ],
+            vec![output("points", Vec3List, empty_vec3_list())],
+        ),
+        spec(
+            "list.curve_divide",
+            "List Curve Divide",
+            List,
+            true,
+            "Pure node dividing a curve into `count` arc-length-spaced points, with normalized parameters alongside.",
+            vec![
+                input("curve", Curve, empty_curve()),
+                input("count", Int, i(10)),
+            ],
+            vec![
+                output("points", Vec3List, empty_vec3_list()),
+                output("params", FloatList, empty_float_list()),
+            ],
+        ),
+        spec(
+            "list.beams_between",
+            "List Beams Between",
+            List,
+            true,
+            "Pure node building one rectangular beam per (starts[i], ends[i]) pair into a single merged geometry. A singleton list broadcasts against a longer one.",
+            vec![
+                input("starts", Vec3List, empty_vec3_list()),
+                input("ends", Vec3List, empty_vec3_list()),
+                input("width", Float, f(0.2)),
+                input("depth", Float, f(0.2)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "list.copy_to_points",
+            "List Copy To Points",
+            List,
+            true,
+            "Pure node placing a translated copy of a geometry at every point of a Vec3 list, merged into one geometry.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("points", Vec3List, empty_vec3_list()),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "list.loft_curve_list",
+            "List Loft Curve List",
+            List,
+            true,
+            "Pure node lofting through every curve of a CurveList (e.g. the floor outlines of solid.loft_tower).",
+            vec![
+                input("curves", CurveList, empty_curve_list()),
+                input("cap", Bool, b(true)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "list.polyline_from_points",
+            "List Polyline From Points",
+            List,
+            true,
+            "Pure node building a polyline curve through a Vec3 list.",
+            vec![
+                input("points", Vec3List, empty_vec3_list()),
+                input("closed", Bool, b(false)),
+            ],
+            vec![output("curve", Curve, empty_curve())],
+        ),
+        spec(
+            "list.nurbs_from_points",
+            "List Nurbs From Points",
+            List,
+            true,
+            "Pure node building a smooth cubic NURBS curve through a Vec3 list of control points.",
+            vec![
+                input("points", Vec3List, empty_vec3_list()),
+                input("closed", Bool, b(false)),
+                input("samples", Int, i(32)),
+            ],
+            vec![output("curve", Curve, empty_curve())],
+        ),
         // ---- Output (exec) ---------------------------------------------
         spec(
             "output.viewport",
@@ -879,7 +1242,7 @@ mod tests {
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 58);
+        assert_eq!(catalog.len(), 83);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -926,6 +1289,18 @@ mod tests {
             "solid.beam",
             "solid.sweep_rect",
             "solid.loft_sections",
+            "nurbs.cylinder",
+            "nurbs.sphere",
+            "nurbs.torus",
+            "nurbs.revolve",
+            "nurbs.loft",
+            "nurbs.sweep1",
+            "subd.box",
+            "subd.sphere",
+            "subd.cylinder",
+            "subd.torus",
+            "subd.extrude_box",
+            "subd.to_nurbs_box",
             "transform.move",
             "transform.rotate_z",
             "transform.rotate_axis",
@@ -935,6 +1310,19 @@ mod tests {
             "transform.polar_array",
             "transform.merge",
             "transform.mirror",
+            "list.range",
+            "list.series",
+            "list.length",
+            "list.get_float",
+            "list.remap",
+            "list.eval_expr",
+            "list.make_vec3",
+            "list.curve_divide",
+            "list.beams_between",
+            "list.copy_to_points",
+            "list.loft_curve_list",
+            "list.polyline_from_points",
+            "list.nurbs_from_points",
             "output.viewport",
             "output.curve_preview",
             "output.export_step",
@@ -1086,6 +1474,84 @@ mod tests {
         let slider = find(&catalog, "input.float_slider");
         assert!(slider.is_pure);
         assert_eq!(slider.outputs[0].pin_type, PinType::Float);
+
+        // List nodes: pure, List category, list-typed pins with spec defaults.
+        for kind in [
+            "list.range",
+            "list.series",
+            "list.length",
+            "list.get_float",
+            "list.remap",
+            "list.eval_expr",
+            "list.make_vec3",
+            "list.curve_divide",
+            "list.beams_between",
+            "list.copy_to_points",
+            "list.loft_curve_list",
+            "list.polyline_from_points",
+            "list.nurbs_from_points",
+        ] {
+            let node = find(&catalog, kind);
+            assert!(node.is_pure, "{kind} must be pure");
+            assert_eq!(
+                node.category,
+                crate::types::NodeCategory::List,
+                "{kind} category"
+            );
+        }
+
+        let range = find(&catalog, "list.range");
+        assert_eq!(
+            range
+                .inputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("start", PinType::Float, Some(PinValue::Float(0.0))),
+                ("end", PinType::Float, Some(PinValue::Float(10.0))),
+                ("count", PinType::Int, Some(PinValue::Int(5))),
+            ]
+        );
+        assert_eq!(range.outputs[0].pin_type, PinType::FloatList);
+
+        let eval = find(&catalog, "list.eval_expr");
+        assert_eq!(
+            eval.inputs[1].default_value,
+            Some(PinValue::String("t".to_string()))
+        );
+
+        let divide = find(&catalog, "list.curve_divide");
+        assert_eq!(
+            divide
+                .outputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type))
+                .collect::<Vec<_>>(),
+            vec![
+                ("points", PinType::Vec3List),
+                ("params", PinType::FloatList)
+            ]
+        );
+
+        let beams = find(&catalog, "list.beams_between");
+        assert_eq!(
+            beams
+                .inputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type))
+                .collect::<Vec<_>>(),
+            vec![
+                ("starts", PinType::Vec3List),
+                ("ends", PinType::Vec3List),
+                ("width", PinType::Float),
+                ("depth", PinType::Float),
+            ]
+        );
+
+        let loft = find(&catalog, "list.loft_curve_list");
+        assert_eq!(loft.inputs[0].pin_type, PinType::CurveList);
+        assert_eq!(loft.inputs[1].default_value, Some(PinValue::Bool(true)));
     }
 
     #[test]

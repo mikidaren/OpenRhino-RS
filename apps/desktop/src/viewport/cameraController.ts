@@ -1,0 +1,297 @@
+/*
+ * Pure camera helpers for the Rhino-style multi-pane viewport: pane
+ * camera creation/resize, RMB-orbit spherical deltas, Shift+RMB pan,
+ * wheel zoom-toward-cursor, Ctrl+RMB dolly, `fitCameraToBounds` and
+ * `cameraViewMatrix`. Extracted from `components/Viewport3D.tsx`
+ * (Wave A modularization); the component keeps thin wrappers so all
+ * existing behaviour (OrbitControls still drives live mouse orbit/pan/
+ * wheel in the render loop) is preserved 1:1.
+ */
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import type { CameraPreset } from "../types/blueprint";
+import { CAMERA_PRESETS, presetDirection, presetUp } from "./constants";
+import type { PaneRect } from "./osnap";
+
+export interface PaneState {
+  preset: CameraPreset;
+  camera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
+  target: THREE.Vector3;
+  controls: OrbitControls;
+  /** Orthographic frustum height in world units (at zoom 1). */
+  viewHeight: number;
+}
+
+/** One camera + OrbitControls per preset, Rhino mouse-button mapping. */
+export function createPaneCameras(
+  domElement: HTMLElement,
+  startAspect: number,
+): Map<CameraPreset, PaneState> {
+  const panes = new Map<CameraPreset, PaneState>();
+  const startCenter = new THREE.Vector3(0, 0, 10);
+  for (const preset of CAMERA_PRESETS.map((p) => p.id)) {
+    let camera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
+    if (preset === "perspective") {
+      camera = new THREE.PerspectiveCamera(45, startAspect, 0.1, 5000);
+    } else {
+      camera = new THREE.OrthographicCamera(
+        -50 * startAspect, 50 * startAspect, 50, -50, 0.1, 5000,
+      );
+    }
+    camera.up.copy(presetUp(preset));
+    const dist = preset === "perspective" ? 95 : 250;
+    camera.position.copy(startCenter).addScaledVector(presetDirection(preset), dist);
+    camera.lookAt(startCenter);
+
+    const target = startCenter.clone();
+    const controls = new OrbitControls(camera, domElement);
+    controls.target = target;
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.09;
+    controls.screenSpacePanning = true;
+    controls.rotateSpeed = 0.85;
+    controls.panSpeed = 0.9;
+    controls.zoomSpeed = 0.9;
+    controls.minDistance = 0.5;
+    controls.maxDistance = 2000;
+    if (camera instanceof THREE.OrthographicCamera) {
+      controls.minZoom = 0.02;
+      controls.maxZoom = 200;
+    }
+    /* Left button is reserved for picking / marquee / gumball;
+       Middle drag pans. Right button follows the Rhino rule and
+       OrbitControls itself swaps rotate<->pan when Shift is held:
+       perspective RMB = ROTATE (Shift = PAN),
+       parallel panes  RMB = PAN    (Shift = ROTATE).
+       Ctrl+RMB dolly is intercepted manually by the component. */
+    controls.mouseButtons = {
+      LEFT: null,
+      MIDDLE: THREE.MOUSE.PAN,
+      RIGHT: preset === "perspective" ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN,
+    };
+    controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+    controls.enabled = false;
+    panes.set(preset, { preset, camera, target, controls, viewHeight: 100 });
+  }
+  return panes;
+}
+
+export function applyOrthoFrustum(
+  pane: PaneState,
+  aspect: number,
+  resetZoom = false,
+): void {
+  if (!(pane.camera instanceof THREE.OrthographicCamera)) return;
+  const a = Math.max(aspect, 0.0001);
+  const halfH = pane.viewHeight / 2;
+  const halfW = halfH * a;
+  pane.camera.left = -halfW;
+  pane.camera.right = halfW;
+  pane.camera.top = halfH;
+  pane.camera.bottom = -halfH;
+  if (resetZoom) pane.camera.zoom = 1;
+  pane.camera.updateProjectionMatrix();
+}
+
+export function syncPaneCameraSizes(
+  panes: Map<CameraPreset, PaneState>,
+  containerW: number,
+  containerH: number,
+  paneRectForPreset: (preset: CameraPreset, w: number, h: number) => PaneRect,
+): void {
+  panes.forEach((pane) => {
+    const rect = paneRectForPreset(pane.preset, containerW, containerH);
+    const aspect = rect.width / Math.max(1, rect.height);
+    if (pane.camera instanceof THREE.PerspectiveCamera) {
+      pane.camera.aspect = aspect;
+      pane.camera.updateProjectionMatrix();
+    } else {
+      applyOrthoFrustum(pane, aspect);
+    }
+  });
+}
+
+/**
+ * Fit one pane camera to `box` (ZoomExtents). `orthoAspect` is the pane
+ * rect aspect computed by the caller (container size is component-owned).
+ */
+export function fitCameraToBounds(
+  pane: PaneState,
+  box: THREE.Box3,
+  usePresetDir: boolean,
+  orthoAspect: number,
+): void {
+  const camera = pane.camera;
+  let dir: THREE.Vector3;
+  if (usePresetDir) {
+    dir = presetDirection(pane.preset);
+    camera.up.copy(presetUp(pane.preset));
+  } else {
+    const cur = camera.position.clone().sub(pane.target);
+    dir = cur.lengthSq() > 0.0001 ? cur.normalize() : presetDirection(pane.preset);
+  }
+  const center = box.getCenter(new THREE.Vector3());
+  const sphere = box.getBoundingSphere(new THREE.Sphere());
+  const radius = Math.max(sphere.radius, 1);
+  pane.target.copy(center);
+
+  if (camera instanceof THREE.PerspectiveCamera) {
+    const aspect = camera.aspect > 0 ? camera.aspect : 1;
+    const halfV = THREE.MathUtils.degToRad(camera.fov) / 2;
+    const halfH = Math.atan(Math.tan(halfV) * aspect);
+    const halfEff = Math.min(halfV, halfH);
+    const dist = Math.max((radius / Math.sin(halfEff)) * 1.08, 18);
+    camera.position.copy(center).addScaledVector(dir, dist);
+  } else {
+    const aspect = Math.max(orthoAspect, 0.0001);
+    const halfH = Math.max(radius, radius / aspect) * 1.08;
+    pane.viewHeight = Math.max(halfH * 2, 2);
+    const dist = Math.max(250, radius * 4 + 50);
+    camera.position.copy(center).addScaledVector(dir, dist);
+    applyOrthoFrustum(pane, aspect, true);
+  }
+  camera.lookAt(center);
+  pane.controls.target.copy(center);
+  pane.controls.update();
+}
+
+/** World→view matrix for `camera` (refreshes its world matrix first). */
+export function cameraViewMatrix(camera: THREE.Camera): THREE.Matrix4 {
+  camera.updateMatrixWorld();
+  return camera.matrixWorldInverse.clone();
+}
+
+/* ------------------------------------------------------------------ */
+/* Pure pointer-delta camera math (Rhino RMB orbit / Shift+RMB pan /   */
+/* wheel zoom). Live dragging in the component still goes through      */
+/* OrbitControls; these helpers expose the same conventions          */
+/* (rotateSpeed/panSpeed defaults mirror `createPaneCameras`) for      */
+/* programmatic moves and tests.                                       */
+/* ------------------------------------------------------------------ */
+
+/** Spherical deltas OrbitControls applies for a pixel drag. */
+export function orbitDeltaAngles(
+  deltaX: number,
+  deltaY: number,
+  viewportHeightPx: number,
+  rotateSpeed = 0.85,
+): { theta: number; phi: number } {
+  const h = Math.max(1, viewportHeightPx);
+  return {
+    theta: -((2 * Math.PI * deltaX) / h) * rotateSpeed,
+    phi: -((2 * Math.PI * deltaY) / h) * rotateSpeed,
+  };
+}
+
+export function applyOrbitSphericalDelta(
+  camera: THREE.Camera,
+  target: THREE.Vector3,
+  deltaX: number,
+  deltaY: number,
+  viewportHeightPx: number,
+  rotateSpeed = 0.85,
+): void {
+  const offset = camera.position.clone().sub(target);
+  if (offset.lengthSq() < 1e-12) return;
+  const spherical = new THREE.Spherical().setFromVector3(offset);
+  const { theta, phi } = orbitDeltaAngles(deltaX, deltaY, viewportHeightPx, rotateSpeed);
+  spherical.theta += theta;
+  spherical.phi += phi;
+  spherical.phi = THREE.MathUtils.clamp(spherical.phi, 0, Math.PI);
+  spherical.makeSafe();
+  camera.position.copy(target).add(new THREE.Vector3().setFromSpherical(spherical));
+  camera.lookAt(target);
+}
+
+/** Screen-space pan for a pixel drag (Shift+RMB convention). */
+export function panCameraByDelta(
+  camera: THREE.PerspectiveCamera | THREE.OrthographicCamera,
+  target: THREE.Vector3,
+  deltaX: number,
+  deltaY: number,
+  viewportHeightPx: number,
+  panSpeed = 0.9,
+): void {
+  const h = Math.max(1, viewportHeightPx);
+  let worldPerPixel: number;
+  if (camera instanceof THREE.PerspectiveCamera) {
+    const dist = camera.position.distanceTo(target);
+    worldPerPixel = (2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / h;
+  } else {
+    worldPerPixel = (camera.top - camera.bottom) / Math.max(camera.zoom, 1e-6) / h;
+  }
+  camera.updateMatrixWorld();
+  const e = camera.matrixWorld.elements;
+  const right = new THREE.Vector3(e[0] as number, e[1] as number, e[2] as number).normalize();
+  const up = new THREE.Vector3(e[4] as number, e[5] as number, e[6] as number).normalize();
+  const move = right
+    .multiplyScalar(-deltaX * panSpeed * worldPerPixel)
+    .add(up.multiplyScalar(deltaY * panSpeed * worldPerPixel));
+  camera.position.add(move);
+  target.add(move);
+  camera.lookAt(target);
+}
+
+/** Distance-scale factor for a wheel delta (`factor < 1` zooms in). */
+export function wheelDeltaFactor(deltaY: number): number {
+  if (!Number.isFinite(deltaY)) return 1;
+  return THREE.MathUtils.clamp(Math.exp(deltaY * 0.001), 0.5, 2);
+}
+
+/** Dolly so the world point under the cursor stays under the cursor. */
+export function zoomTowardCursor(
+  camera: THREE.PerspectiveCamera | THREE.OrthographicCamera,
+  target: THREE.Vector3,
+  anchor: THREE.Vector3,
+  factor: number,
+): void {
+  if (!Number.isFinite(factor) || factor <= 0 || factor === 1) return;
+  const newTarget = anchor.clone().add(target.clone().sub(anchor).multiplyScalar(factor));
+  if (camera instanceof THREE.PerspectiveCamera) {
+    const offset = camera.position.clone().sub(target).multiplyScalar(factor);
+    camera.position.copy(newTarget).add(offset);
+  } else {
+    camera.zoom = THREE.MathUtils.clamp(camera.zoom / factor, 0.02, 200);
+    camera.updateProjectionMatrix();
+  }
+  target.copy(newTarget);
+  camera.lookAt(target);
+}
+
+/**
+ * Ctrl+RMB vertical dolly (exact former Viewport3D inline math):
+ * perspective scales distance by exp(dy·0.005) clamped per-step and
+ * overall to [0.5, 2000]; ortho scales zoom by exp(−dy·0.005) clamped
+ * to [0.02, 200].
+ */
+export function dollyPaneByDragDelta(pane: PaneState, dy: number): void {
+  const camera = pane.camera;
+  if (camera instanceof THREE.PerspectiveCamera) {
+    const offset = camera.position.clone().sub(pane.target);
+    const dist = offset.length();
+    if (dist > 0.001) {
+      const factor = THREE.MathUtils.clamp(Math.exp(dy * 0.005), 0.5, 2);
+      const next = THREE.MathUtils.clamp(dist * factor, 0.5, 2000);
+      camera.position.copy(pane.target).addScaledVector(offset.normalize(), next);
+      camera.lookAt(pane.target);
+      pane.controls.target.copy(pane.target);
+    }
+  } else {
+    camera.zoom = THREE.MathUtils.clamp(camera.zoom * Math.exp(-dy * 0.005), 0.02, 200);
+    camera.updateProjectionMatrix();
+  }
+}
+
+/** Client point → pane NDC (exact former `ndcForClient` formula). */
+export function clientToPaneNdc(
+  clientX: number,
+  clientY: number,
+  containerRect: { left: number; top: number; width: number; height: number },
+  pane: PaneRect,
+): THREE.Vector2 | null {
+  if (containerRect.width === 0 || containerRect.height === 0) return null;
+  if (pane.width === 0 || pane.height === 0) return null;
+  const x = clientX - containerRect.left - pane.left;
+  const y = clientY - containerRect.top - pane.top;
+  return new THREE.Vector2((x / pane.width) * 2 - 1, -(y / pane.height) * 2 + 1);
+}

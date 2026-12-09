@@ -5,6 +5,7 @@
 //! script, or an MCP client.
 
 mod mcp;
+mod render;
 mod scene;
 
 use std::collections::{HashMap, HashSet};
@@ -62,6 +63,7 @@ fn help_text() -> &'static str {
        openrhino eval <blueprint.json> [--param key=value ...] [--out-step <p>] [--out-iges <p>] [--out-obj <p>] [--out-stl <p>] [--json]\n\
        openrhino cmd <command-string> | --script <file> [--doc <scene.json>] [--out-doc <scene.json>] [--out-step <p>] [--out-obj <p>] [--out-stl <p>] [--json]\n\
        openrhino inspect <path> [--sections z1,z2,...] [--freecad-cmd <path>] [--json]\n\
+       openrhino render <input> --out <preview.png> [--width 1200] [--height 600] [--views 4view|perspective|front|top] [--bg dark|light] [--json]\n\
        openrhino convert <input> <output> [--freecad-cmd <path>] [--json]\n\
        openrhino freecad status | sync <path> | install-macro [--freecad-cmd <path>] [--launch] [--json]\n\
        openrhino mcp\n\
@@ -101,6 +103,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "eval" => run_eval(rest),
         "cmd" => run_cmd(rest),
         "inspect" => run_inspect(rest),
+        "render" => run_render(rest),
         "convert" => run_convert(rest),
         "freecad" => run_freecad(rest),
         "mcp" => {
@@ -112,7 +115,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             }))
         }
         other => Err(format!(
-            "unknown command '{other}'; expected help, catalog, eval, cmd, inspect, convert, freecad or mcp"
+            "unknown command '{other}'; expected help, catalog, eval, cmd, inspect, render, convert, freecad or mcp"
         )),
     }
 }
@@ -131,6 +134,11 @@ const VALUE_FLAGS: &[&str] = &[
     "freecad-cmd",
     "script",
     "sections",
+    "out",
+    "width",
+    "height",
+    "views",
+    "bg",
 ];
 const BOOL_FLAGS: &[&str] = &["json", "launch", "compact"];
 /// Repeatable value flags collected into `Args::multi` instead of `kv`.
@@ -392,6 +400,41 @@ fn run_convert(rest: &[String]) -> CliResult<Value> {
     Ok(with_field(value, "command", json!("convert")))
 }
 
+fn parse_render_dim(raw: Option<&str>, fallback: u32, name: &str) -> CliResult<u32> {
+    match raw {
+        None => Ok(fallback),
+        Some(text) => {
+            let value: u32 = text
+                .parse()
+                .map_err(|_| format!("--{name} '{text}': expected an integer"))?;
+            if !(8..=8192).contains(&value) {
+                return Err(format!("--{name} {value}: expected 8..=8192"));
+            }
+            Ok(value)
+        }
+    }
+}
+
+fn run_render(rest: &[String]) -> CliResult<Value> {
+    let args = parse_args(rest)?;
+    let input = args.positional(0, "input path")?.to_string();
+    let out = args
+        .value("out")
+        .ok_or_else(|| "render needs --out <preview.png>".to_string())?
+        .to_string();
+    let width = parse_render_dim(args.value("width"), 1200, "width")?;
+    let height = parse_render_dim(args.value("height"), 600, "height")?;
+    render::render_file(
+        Path::new(&input),
+        Path::new(&out),
+        width,
+        height,
+        args.value("views").unwrap_or("4view"),
+        args.value("bg").unwrap_or("dark"),
+        args.value("freecad-cmd"),
+    )
+}
+
 fn run_freecad(rest: &[String]) -> CliResult<Value> {
     let args = parse_args(rest)?;
     let action = args
@@ -591,8 +634,11 @@ mod tests {
     #[test]
     fn catalog_help_and_unknown_command() {
         let catalog = run(&args(&["catalog", "--json"])).unwrap();
-        assert_eq!(catalog["count"], json!(58));
-        assert_eq!(catalog["nodes"].as_array().unwrap().len(), 58);
+        assert!(catalog["count"].as_u64().unwrap() >= 58);
+        assert_eq!(
+            catalog["nodes"].as_array().unwrap().len(),
+            catalog["count"].as_u64().unwrap() as usize
+        );
 
         let help = run(&args(&["help"])).unwrap();
         assert!(help["text"].as_str().unwrap().contains("openrhino"));
@@ -808,5 +854,72 @@ mod tests {
         let value = run(&args(&["freecad", "status", "--json"])).unwrap();
         assert_eq!(value["action"], json!("status"));
         assert!(value["install"]["found"].is_boolean());
+    }
+
+    #[test]
+    fn render_box_and_cylinder_writes_png() {
+        let scene_path = temp_path("render_scene", "json");
+        let png_path = temp_path("render_preview", "png");
+        let mut doc = SceneDoc::new();
+        doc.apply_command("Box 4 3 2; Cylinder 1 3").unwrap();
+        doc.save(&scene_path).unwrap();
+
+        let value = run(&args(&[
+            "render",
+            scene_path.to_str().unwrap(),
+            "--out",
+            png_path.to_str().unwrap(),
+            "--width",
+            "400",
+            "--height",
+            "300",
+            "--json",
+        ]))
+        .unwrap();
+        assert_eq!(value["ok"], json!(true));
+        assert_eq!(value["command"], json!("render"));
+        assert_eq!(value["width"], json!(400));
+        assert_eq!(value["height"], json!(300));
+        assert_eq!(value["views"], json!("4view"));
+        assert_eq!(value["mesh_count"], json!(2));
+        assert!(value["triangle_count"].as_u64().unwrap() > 12);
+
+        let png = std::fs::read(&png_path).unwrap();
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        assert!(png.len() > 10_000, "png too small: {} bytes", png.len());
+
+        // Single-view + light background mode also works.
+        let front = run(&args(&[
+            "render",
+            scene_path.to_str().unwrap(),
+            "--out",
+            png_path.to_str().unwrap(),
+            "--views",
+            "front",
+            "--bg",
+            "light",
+            "--width",
+            "320",
+            "--height",
+            "240",
+        ]))
+        .unwrap();
+        assert_eq!(front["views"], json!("front"));
+        assert_eq!(front["bg"], json!("light"));
+
+        // Missing --out and bogus --views are errors.
+        assert!(run(&args(&["render", scene_path.to_str().unwrap()])).is_err());
+        assert!(run(&args(&[
+            "render",
+            scene_path.to_str().unwrap(),
+            "--out",
+            png_path.to_str().unwrap(),
+            "--views",
+            "bogus",
+        ]))
+        .is_err());
+
+        let _ = std::fs::remove_file(&scene_path);
+        let _ = std::fs::remove_file(&png_path);
     }
 }

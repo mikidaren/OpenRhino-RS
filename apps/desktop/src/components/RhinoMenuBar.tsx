@@ -1,0 +1,344 @@
+import { useEffect, useRef, useState } from "react";
+import type { AppLanguage } from "../i18n/index";
+import { t } from "../i18n/index";
+
+export interface RhinoMenuBarProps {
+  onRunCommand: (cmd: string) => void;
+  onOpenOptions?: () => void;
+  onOpenFreeCad?: () => void;
+  onOpenShortcuts?: () => void;
+  language?: AppLanguage;
+  blueprintOpen?: boolean;
+  onToggleBlueprint?: () => void;
+}
+
+type MenuAction = "options" | "freecad" | "shortcuts" | "blueprint";
+
+interface MenuItemSpec {
+  en: string;
+  zh: string;
+  command?: string;
+  action?: MenuAction;
+  shortcut?: string;
+}
+
+interface MenuSpec {
+  id: string;
+  en: string;
+  zh: string;
+  items: MenuItemSpec[];
+}
+
+const MENUS: MenuSpec[] = [
+  {
+    id: "File",
+    en: "File",
+    zh: "文件",
+    items: [
+      { en: "New", zh: "新建", command: "New", shortcut: "Ctrl+N" },
+      { en: "Open", zh: "打开", command: "Import", shortcut: "Ctrl+O" },
+      { en: "Import", zh: "导入", command: "Import" },
+      { en: "Save", zh: "保存", command: "Save", shortcut: "Ctrl+S" },
+      { en: "Export STEP", zh: "导出 STEP", command: "ExportSTEP" },
+      { en: "Export OBJ", zh: "导出 OBJ", command: "ExportOBJ" },
+      { en: "Export STL", zh: "导出 STL", command: "ExportSTL" },
+      { en: "Export IGES", zh: "导出 IGES", command: "ExportIGES" },
+      { en: "Options…", zh: "选项…", action: "options", shortcut: "Ctrl+," },
+    ],
+  },
+  {
+    id: "Edit",
+    en: "Edit",
+    zh: "编辑",
+    items: [
+      { en: "Undo", zh: "撤销", command: "Undo", shortcut: "Ctrl+Z" },
+      { en: "Redo", zh: "重做", command: "Redo", shortcut: "Ctrl+Y" },
+      { en: "Copy", zh: "复制", command: "Copy", shortcut: "Ctrl+C" },
+      { en: "Delete", zh: "删除", command: "Delete", shortcut: "Del" },
+      { en: "Join", zh: "连接", command: "Join" },
+      { en: "Explode", zh: "炸开", command: "Explode" },
+      { en: "Select All", zh: "全选", command: "SelAll", shortcut: "Ctrl+A" },
+      { en: "Select None", zh: "取消全选", command: "SelNone" },
+      { en: "Invert Selection", zh: "反选", command: "Invert" },
+    ],
+  },
+  {
+    id: "View",
+    en: "View",
+    zh: "视图",
+    items: [
+      { en: "Perspective", zh: "透视", command: "Perspective" },
+      { en: "Top", zh: "顶视图", command: "Top" },
+      { en: "Front", zh: "前视图", command: "Front" },
+      { en: "Right", zh: "右视图", command: "Right" },
+      { en: "4 Viewports", zh: "四视口", command: "4View" },
+      { en: "Zoom Extents", zh: "缩放至全图", command: "ZoomExtents", shortcut: "ZE" },
+      { en: "Zoom Selected", zh: "缩放至选择", command: "ZoomSelected", shortcut: "ZS" },
+      { en: "Shaded", zh: "着色", command: "Shaded" },
+      { en: "Wireframe", zh: "线框图", command: "Wireframe" },
+      { en: "Rendered", zh: "渲染", command: "Rendered" },
+      { en: "Arctic", zh: "Arctic", command: "Arctic" },
+      { en: "Pen", zh: "Pen", command: "Pen" },
+    ],
+  },
+  {
+    id: "Curve",
+    en: "Curve",
+    zh: "曲线",
+    items: [
+      { en: "Line", zh: "直线", command: "Line" },
+      { en: "Polyline", zh: "折线", command: "Polyline" },
+      { en: "Arc", zh: "圆弧", command: "Arc" },
+      { en: "Circle", zh: "圆", command: "Circle" },
+      { en: "Rectangle", zh: "矩形", command: "Rectangle" },
+      { en: "Polygon", zh: "多边形", command: "Polygon" },
+      { en: "NURBS Curve", zh: "NURBS 曲线", command: "InterpCrv" },
+      { en: "Helix", zh: "螺旋线", command: "Helix" },
+      { en: "Point", zh: "点", command: "Point" },
+    ],
+  },
+  {
+    id: "Surface",
+    en: "Surface",
+    zh: "曲面",
+    items: [
+      { en: "Plane", zh: "平面", command: "Plane" },
+      { en: "Loft", zh: "放样", command: "Loft" },
+      { en: "Extrude Curve", zh: "曲线拉伸", command: "ExtrudeCrv" },
+      { en: "Revolve", zh: "旋转成体", command: "Revolve" },
+      { en: "Pipe", zh: "管道", command: "Pipe" },
+    ],
+  },
+  {
+    id: "Solid",
+    en: "Solid",
+    zh: "实体",
+    items: [
+      { en: "Box", zh: "长方体", command: "Box" },
+      { en: "Cylinder", zh: "圆柱", command: "Cylinder" },
+      { en: "Sphere", zh: "球体", command: "Sphere" },
+      { en: "Cone", zh: "圆锥", command: "Cone" },
+      { en: "Torus", zh: "圆环", command: "Torus" },
+      { en: "Loft", zh: "放样", command: "Loft" },
+      { en: "Sweep", zh: "扫掠", command: "Pipe" },
+      { en: "Boolean Union", zh: "布尔并集", command: "BooleanUnion" },
+      { en: "Boolean Difference", zh: "布尔差集", command: "BooleanDifference" },
+      { en: "Boolean Intersection", zh: "布尔交集", command: "BooleanIntersection" },
+      { en: "PushPull", zh: "推拉", command: "PushPull" },
+      { en: "Inset", zh: "内缩", command: "Inset" },
+    ],
+  },
+  {
+    id: "SubD",
+    en: "SubD",
+    zh: "SubD",
+    items: [
+      { en: "SubD Box", zh: "SubD 长方体", command: "SubDBox" },
+      { en: "SubD Sphere", zh: "SubD 球体", command: "SubDSphere" },
+      { en: "SubD Cylinder", zh: "SubD 圆柱", command: "SubDCylinder" },
+      { en: "Tab Smooth", zh: "Tab 平滑", command: "TabSmooth" },
+      { en: "To SubD", zh: "转 SubD", command: "ToSubD" },
+      { en: "To Mesh", zh: "转网格", command: "ToMesh" },
+    ],
+  },
+  {
+    id: "Mesh",
+    en: "Mesh",
+    zh: "网格",
+    items: [
+      { en: "Mesh from Box", zh: "由长方体建网格", command: "Box" },
+      { en: "Bounding Box", zh: "包围盒", command: "BoundingBox" },
+      { en: "Object Info (What)", zh: "对象信息", command: "What" },
+      { en: "Volume", zh: "体积", command: "Volume" },
+      { en: "Area", zh: "面积", command: "Area" },
+      { en: "Export OBJ", zh: "导出 OBJ", command: "ExportOBJ" },
+      { en: "Export STL", zh: "导出 STL", command: "ExportSTL" },
+    ],
+  },
+  {
+    id: "Transform",
+    en: "Transform",
+    zh: "变换",
+    items: [
+      { en: "Move", zh: "移动", command: "Move" },
+      { en: "Copy", zh: "复制", command: "Copy" },
+      { en: "Rotate", zh: "旋转", command: "Rotate" },
+      { en: "Scale", zh: "缩放", command: "Scale" },
+      { en: "Scale 1D", zh: "单轴缩放", command: "Scale1D" },
+      { en: "Mirror", zh: "镜像", command: "Mirror" },
+      { en: "Twist", zh: "扭转", command: "Twist" },
+      { en: "Linear Array", zh: "线性阵列", command: "ArrayLinear" },
+      { en: "Polar Array", zh: "极坐标阵列", command: "ArrayPolar" },
+    ],
+  },
+  {
+    id: "Tools",
+    en: "Tools",
+    zh: "工具",
+    items: [
+      { en: "Gumball", zh: "Gumball 控制器", command: "Gumball", shortcut: "F10" },
+      { en: "Grid", zh: "网格", command: "Grid", shortcut: "F7" },
+      { en: "Ortho", zh: "正交", command: "Ortho", shortcut: "F8" },
+      { en: "Osnap", zh: "对象捕捉", command: "Osnap", shortcut: "F3" },
+      { en: "Toggle Blueprint Panel", zh: "切换蓝图面板", action: "blueprint" },
+      { en: "FreeCAD Bridge", zh: "FreeCAD 桥接", action: "freecad" },
+      { en: "Keyboard Shortcuts", zh: "键盘快捷键", action: "shortcuts" },
+      { en: "Options…", zh: "选项…", action: "options", shortcut: "Ctrl+," },
+    ],
+  },
+  {
+    id: "Analyze",
+    en: "Analyze",
+    zh: "分析",
+    items: [
+      { en: "Distance", zh: "距离", command: "Distance" },
+      { en: "Area", zh: "面积", command: "Area" },
+      { en: "Volume", zh: "体积", command: "Volume" },
+      { en: "Object Info (What)", zh: "对象信息", command: "What" },
+      { en: "Bounding Box", zh: "包围盒", command: "BoundingBox" },
+    ],
+  },
+  {
+    id: "Render",
+    en: "Render",
+    zh: "渲染",
+    items: [
+      { en: "Shaded", zh: "着色", command: "Shaded" },
+      { en: "Wireframe", zh: "线框图", command: "Wireframe" },
+      { en: "Rendered", zh: "渲染", command: "Rendered" },
+      { en: "Arctic", zh: "Arctic", command: "Arctic" },
+      { en: "Pen", zh: "Pen", command: "Pen" },
+      { en: "Sun Study", zh: "太阳研究", command: "Sun" },
+      { en: "Capture View", zh: "捕捉视图", command: "ViewCaptureToFile" },
+    ],
+  },
+  {
+    id: "Grasshopper",
+    en: "Grasshopper",
+    zh: "Grasshopper",
+    items: [
+      { en: "Open Grasshopper", zh: "打开 Grasshopper", command: "Grasshopper" },
+      { en: "Build Blueprint", zh: "编译蓝图", command: "Build" },
+      { en: "Sync to FreeCAD", zh: "同步到 FreeCAD", command: "SyncFreeCAD" },
+      { en: "Toggle Blueprint Panel", zh: "切换蓝图面板", action: "blueprint" },
+    ],
+  },
+  {
+    id: "Help",
+    en: "Help",
+    zh: "帮助",
+    items: [
+      { en: "Rhino Help", zh: "Rhino 帮助", command: "Help", shortcut: "F1" },
+      { en: "Keyboard Shortcuts", zh: "键盘快捷键", action: "shortcuts" },
+      { en: "Rhino Options…", zh: "Rhino 选项…", action: "options", shortcut: "Ctrl+," },
+    ],
+  },
+];
+
+export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
+  const { onRunCommand, onOpenOptions, onOpenFreeCad, onOpenShortcuts, language, blueprintOpen, onToggleBlueprint } = props;
+  const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
+  const [openId, setOpenId] = useState<string | null>(null);
+  const barRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!openId) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (target && barRef.current?.contains(target)) return;
+      setOpenId(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenId(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, [openId]);
+
+  const activate = (item: MenuItemSpec) => {
+    setOpenId(null);
+    if (item.action === "options") {
+      if (onOpenOptions) onOpenOptions();
+      else onRunCommand("Options");
+      return;
+    }
+    if (item.action === "freecad") {
+      if (onOpenFreeCad) onOpenFreeCad();
+      else onRunCommand("SyncFreeCAD");
+      return;
+    }
+    if (item.action === "shortcuts") {
+      if (onOpenShortcuts) onOpenShortcuts();
+      else onRunCommand("Help");
+      return;
+    }
+    if (item.action === "blueprint") {
+      if (onToggleBlueprint) onToggleBlueprint();
+      else onRunCommand("Grasshopper");
+      return;
+    }
+    if (item.command) onRunCommand(item.command);
+  };
+
+  const isChecked = (item: MenuItemSpec): boolean => item.action === "blueprint" && Boolean(blueprintOpen);
+
+  return (
+    <div
+      ref={barRef}
+      className="rhino-menu-bar"
+      role="menubar"
+      aria-label={t(lang, "menubar.aria", "Rhino menu bar")}
+    >
+      {MENUS.map((menu) => {
+        const open = openId === menu.id;
+        const label = lang === "zh-CN" ? menu.zh : menu.en;
+        return (
+          <div key={menu.id} className="rhino-menu">
+            <button
+              type="button"
+              role="menuitem"
+              aria-haspopup="menu"
+              aria-expanded={open}
+              className={`rhino-menu__top${open ? " is-open" : ""}`}
+              onClick={() => setOpenId(open ? null : menu.id)}
+              onMouseEnter={() => {
+                if (openId && openId !== menu.id) setOpenId(menu.id);
+              }}
+            >
+              {label}
+            </button>
+            {open && (
+              <div className="rhino-menu__dropdown" role="menu" aria-label={label}>
+                {menu.items.map((item) => (
+                  <button
+                    key={`${item.en}-${item.command ?? item.action ?? ""}`}
+                    type="button"
+                    role="menuitem"
+                    className="rhino-menu__item"
+                    onClick={() => activate(item)}
+                  >
+                    <span className="rhino-menu__item-check" aria-hidden="true">
+                      {isChecked(item) ? "✓" : ""}
+                    </span>
+                    <span className="rhino-menu__item-label">{lang === "zh-CN" ? item.zh : item.en}</span>
+                    {item.shortcut && <span className="rhino-menu__item-shortcut">{item.shortcut}</span>}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
+      <span className="rhino-menu-bar__spacer" />
+      <span className="rhino-menu-bar__brand" title={t(lang, "app.title", "OpenRhino-RS")}>
+        OpenRhino-RS
+      </span>
+    </div>
+  );
+}
+
+export default RhinoMenuBar;

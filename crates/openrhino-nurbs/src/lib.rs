@@ -1,0 +1,31 @@
+//! Exact rational NURBS geometry for OpenRhino: B-spline basis
+//! functions, rational curves, tensor-product surfaces and true
+//! B-Rep solids exported as genuine STEP AP214 NURBS entities.
+//!
+//! Coordinates use the right-handed Z-up CAD convention (Rhino /
+//! FreeCAD) inherited from `openrhino-geom`.
+
+pub mod basis;
+pub mod brep;
+pub mod curve;
+pub mod step_nurbs;
+pub mod surface;
+
+pub use brep::{BrepEdge, BrepFace, BrepSolid, TrimLoop};
+pub use curve::{ControlPoint, NurbsCurve};
+pub use step_nurbs::{export_brep_step_nurbs, to_step_nurbs_string};
+pub use surface::NurbsSurface;
+
+/// Errors returned by the NURBS kernel.
+#[derive(Debug, thiserror::Error)]
+pub enum NurbsError {
+    #[error("invalid NURBS parameter: {0}")]
+    Invalid(String),
+    #[error("geometry error: {0}")]
+    Geom(#[from] openrhino_geom::GeomError),
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+/// Result type used throughout this crate.
+pub type NurbsResult<T> = Result<T, NurbsError>;

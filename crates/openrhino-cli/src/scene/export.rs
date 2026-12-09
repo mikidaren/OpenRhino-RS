@@ -1,9 +1,11 @@
 //! Loading, inspection, conversion and CAD/JSON export for `SceneDoc`.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use openrhino_blueprint::{evaluate_graph, BlueprintGraph, NodeInstance, PinValue};
-use openrhino_geom::{io, mesh_volume_and_area, Vec3};
+use openrhino_geom::{io, mesh_volume_and_area, TriMesh, Vec3};
+use openrhino_nurbs::{ControlPoint, NurbsSurface};
 use serde_json::{json, Value};
 
 use super::{bbox_value, ensure_parent, extension, CliResult, SceneDoc};
@@ -14,8 +16,19 @@ impl SceneDoc {
     pub fn export_to(&self, path: &Path) -> CliResult<()> {
         ensure_parent(path)?;
         match extension(path).as_str() {
-            "step" | "stp" => io::export_step_ap214(&self.meshes, &self.curves, path)
-                .map_err(|e| format!("failed to export STEP {}: {e}", path.display())),
+            "step" | "stp" => {
+                if !self.nurbs_solids.is_empty() || !self.nurbs_curves.is_empty() {
+                    openrhino_nurbs::export_brep_step_nurbs(
+                        &self.nurbs_solids,
+                        &self.nurbs_curves,
+                        path,
+                    )
+                    .map_err(|e| format!("failed to export STEP {}: {e}", path.display()))
+                } else {
+                    io::export_step_ap214(&self.meshes, &self.curves, path)
+                        .map_err(|e| format!("failed to export STEP {}: {e}", path.display()))
+                }
+            }
             "iges" | "igs" => io::export_iges(&self.meshes, &self.curves, path)
                 .map_err(|e| format!("failed to export IGES {}: {e}", path.display())),
             "obj" => io::export_obj(&self.meshes, path)
@@ -438,8 +451,17 @@ pub fn load_any(path: &Path, freecad_cmd: Option<&str>) -> CliResult<SceneDoc> {
                     .map_err(|e| format!("failed to import STEP {}: {e}", path.display()))?;
                 Ok(SceneDoc::from_parts(meshes, Vec::new()))
             } else {
-                let (meshes, curves) = io::import_step_basic(path)
+                let (mut meshes, curves) = io::import_step_basic(path)
                     .map_err(|e| format!("failed to import STEP {}: {e}", path.display()))?;
+                if meshes.is_empty() {
+                    // The faceted reader cannot tessellate the true NURBS
+                    // STEP written from B-Rep solids; fall back to parsing
+                    // its B-spline surfaces directly.
+                    let nurbs_meshes = nurbs_step_meshes(path);
+                    if !nurbs_meshes.is_empty() {
+                        meshes = nurbs_meshes;
+                    }
+                }
                 Ok(SceneDoc::from_parts(meshes, curves))
             }
         }
@@ -537,6 +559,300 @@ pub fn convert_file(
         );
     }
     Ok(value)
+}
+
+// ---------------------------------------------------------------------------
+// Best-effort import of true NURBS STEP files (`B_SPLINE_SURFACE_WITH_KNOTS`
+// complex entities as written by `openrhino_nurbs::export_brep_step_nurbs`):
+// parse each surface's control net / knots / weights and tessellate it,
+// grouping faces by their `*_SHELL`. Anything unparseable is skipped, so a
+// malformed file simply yields no meshes (same as the faceted reader).
+// ---------------------------------------------------------------------------
+
+fn split_top_level(text: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if in_string {
+            current.push(c);
+            if c == '\'' {
+                if chars.peek() == Some(&'\'') {
+                    current.push(chars.next().unwrap());
+                } else {
+                    in_string = false;
+                }
+            }
+            continue;
+        }
+        match c {
+            '\'' => {
+                in_string = true;
+                current.push(c);
+            }
+            '(' => {
+                depth += 1;
+                current.push(c);
+            }
+            ')' => {
+                depth -= 1;
+                current.push(c);
+            }
+            ',' if depth == 0 => {
+                parts.push(current.trim().to_string());
+                current.clear();
+            }
+            _ => current.push(c),
+        }
+    }
+    if !current.trim().is_empty() || !parts.is_empty() {
+        parts.push(current.trim().to_string());
+    }
+    parts
+}
+
+fn matching_paren(text: &str, open: usize) -> Option<usize> {
+    let mut depth = 0i32;
+    let mut in_string = false;
+    for (index, c) in text.char_indices() {
+        if index < open {
+            continue;
+        }
+        match c {
+            '\'' => in_string = !in_string,
+            '(' if !in_string => depth += 1,
+            ')' if !in_string => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn strip_outer_parens(text: &str) -> &str {
+    let trimmed = text.trim();
+    if trimmed.len() >= 2 && trimmed.starts_with('(') && trimmed.ends_with(')') {
+        &trimmed[1..trimmed.len() - 1]
+    } else {
+        trimmed
+    }
+}
+
+fn parse_f64_list(text: &str) -> Option<Vec<f64>> {
+    let inner = strip_outer_parens(text);
+    if inner.trim().is_empty() {
+        return Some(Vec::new());
+    }
+    inner
+        .split(',')
+        .map(|part| part.trim().parse::<f64>().ok())
+        .collect()
+}
+
+fn parse_usize_list(text: &str) -> Option<Vec<usize>> {
+    let inner = strip_outer_parens(text);
+    if inner.trim().is_empty() {
+        return Some(Vec::new());
+    }
+    inner
+        .split(',')
+        .map(|part| part.trim().parse::<usize>().ok())
+        .collect()
+}
+
+fn expand_knots(multiplicities: &[usize], values: &[f64]) -> Option<Vec<f64>> {
+    if multiplicities.len() != values.len() {
+        return None;
+    }
+    let mut knots = Vec::new();
+    for (&count, &value) in multiplicities.iter().zip(values.iter()) {
+        for _ in 0..count {
+            knots.push(value);
+        }
+    }
+    Some(knots)
+}
+
+fn step_ref_ids(text: &str) -> Vec<usize> {
+    let mut refs = Vec::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '#' {
+            let mut digits = String::new();
+            while let Some(&next) = chars.peek() {
+                if next.is_ascii_digit() {
+                    digits.push(chars.next().unwrap());
+                } else {
+                    break;
+                }
+            }
+            if let Ok(id) = digits.parse::<usize>() {
+                refs.push(id);
+            }
+        }
+    }
+    refs
+}
+
+fn parse_cartesian_point(body: &str) -> Option<Vec3> {
+    let open = body.find('(')?;
+    let close = matching_paren(body, open)?;
+    let args = split_top_level(&body[open + 1..close]);
+    let coords = strip_outer_parens(args.get(1)?);
+    let parts: Vec<f64> = coords
+        .split(',')
+        .filter_map(|part| part.trim().parse::<f64>().ok())
+        .collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    Some(Vec3::new(parts[0], parts[1], parts[2]))
+}
+
+fn parse_weight_rows(body: &str) -> Option<Vec<Vec<f64>>> {
+    let key = "RATIONAL_B_SPLINE_SURFACE";
+    let start = body.find(key)? + key.len();
+    let open = body[start..].find('(')? + start;
+    let close = matching_paren(body, open)?;
+    let outer = strip_outer_parens(&body[open + 1..close]);
+    split_top_level(outer)
+        .iter()
+        .map(|row| parse_f64_list(row))
+        .collect()
+}
+
+fn parse_nurbs_surface(body: &str, points: &HashMap<usize, Vec3>) -> Option<NurbsSurface> {
+    let key = "B_SPLINE_SURFACE_WITH_KNOTS";
+    let start = body.find(key)? + key.len();
+    let open = body[start..].find('(')? + start;
+    let close = matching_paren(body, open)?;
+    let args = split_top_level(&body[open + 1..close]);
+    if args.len() < 12 {
+        return None;
+    }
+    let degree_u: usize = args[1].trim().parse().ok()?;
+    let degree_v: usize = args[2].trim().parse().ok()?;
+    let row_groups = split_top_level(strip_outer_parens(&args[3]));
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    for group in &row_groups {
+        rows.push(step_ref_ids(group));
+    }
+    let num_u = rows.len();
+    let num_v = rows.first().map(|row| row.len()).unwrap_or(0);
+    if num_u == 0 || num_v == 0 || rows.iter().any(|row| row.len() != num_v) {
+        return None;
+    }
+    let knots_u = expand_knots(&parse_usize_list(&args[8])?, &parse_f64_list(&args[9])?)?;
+    let knots_v = expand_knots(&parse_usize_list(&args[10])?, &parse_f64_list(&args[11])?)?;
+    let weights = parse_weight_rows(body).unwrap_or_default();
+    let mut control_points = Vec::with_capacity(num_u * num_v);
+    for (iu, row) in rows.iter().enumerate() {
+        for (iv, id) in row.iter().enumerate() {
+            let pos = *points.get(id)?;
+            let weight = weights
+                .get(iu)
+                .and_then(|weights_row| weights_row.get(iv))
+                .copied()
+                .unwrap_or(1.0);
+            control_points.push(ControlPoint { pos, weight });
+        }
+    }
+    NurbsSurface::new(
+        degree_u,
+        degree_v,
+        knots_u,
+        knots_v,
+        num_u,
+        num_v,
+        control_points,
+    )
+    .ok()
+}
+
+fn nurbs_step_meshes(path: &Path) -> Vec<TriMesh> {
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    if !content.contains("B_SPLINE_SURFACE_WITH_KNOTS") {
+        return Vec::new();
+    }
+    let mut entities: HashMap<usize, String> = HashMap::new();
+    for chunk in content.split(';') {
+        let chunk = chunk.trim();
+        let Some(rest) = chunk.strip_prefix('#') else {
+            continue;
+        };
+        let Some((id_text, body)) = rest.split_once('=') else {
+            continue;
+        };
+        if let Ok(id) = id_text.trim().parse::<usize>() {
+            entities.insert(id, body.trim().to_string());
+        }
+    }
+    let mut points: HashMap<usize, Vec3> = HashMap::new();
+    for (id, body) in &entities {
+        if body.starts_with("CARTESIAN_POINT") {
+            if let Some(point) = parse_cartesian_point(body) {
+                points.insert(*id, point);
+            }
+        }
+    }
+    let mut surfaces: HashMap<usize, NurbsSurface> = HashMap::new();
+    for (id, body) in &entities {
+        if body.contains("B_SPLINE_SURFACE_WITH_KNOTS") {
+            if let Some(surface) = parse_nurbs_surface(body, &points) {
+                surfaces.insert(*id, surface);
+            }
+        }
+    }
+    if surfaces.is_empty() {
+        return Vec::new();
+    }
+    let mut face_surface: HashMap<usize, usize> = HashMap::new();
+    for (id, body) in &entities {
+        if body.starts_with("ADVANCED_FACE") {
+            if let Some(surface_id) = step_ref_ids(body).last().copied() {
+                face_surface.insert(*id, surface_id);
+            }
+        }
+    }
+    let mut meshes: Vec<TriMesh> = Vec::new();
+    for body in entities.values() {
+        if !(body.starts_with("CLOSED_SHELL") || body.starts_with("OPEN_SHELL")) {
+            continue;
+        }
+        let mut mesh = TriMesh::new(format!("STEPMesh{}", meshes.len() + 1));
+        for face_id in step_ref_ids(body) {
+            if let Some(surface_id) = face_surface.get(&face_id) {
+                if let Some(surface) = surfaces.get(surface_id) {
+                    let part = surface.tessellate(12, 12, "STEP");
+                    mesh.merge(&part);
+                }
+            }
+        }
+        if !mesh.positions.is_empty() {
+            mesh.compute_flat_normals();
+            meshes.push(mesh);
+        }
+    }
+    if meshes.is_empty() {
+        let mut mesh = TriMesh::new("STEPMesh1");
+        for surface in surfaces.values() {
+            let part = surface.tessellate(12, 12, "STEP");
+            mesh.merge(&part);
+        }
+        if !mesh.positions.is_empty() {
+            mesh.compute_flat_normals();
+            meshes.push(mesh);
+        }
+    }
+    meshes
 }
 
 #[cfg(test)]

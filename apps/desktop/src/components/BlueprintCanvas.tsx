@@ -56,6 +56,8 @@ const CATEGORY_GRADIENTS: Record<NodeCategory, string> = {
   Transform: "linear-gradient(135deg,#7a4ba8,#4c2a6b)",
   Output: "linear-gradient(135deg,#b07c1f,#7a520d)",
   FreeCAD: "linear-gradient(135deg,#cf5527,#8f3413)",
+  List: "linear-gradient(135deg,#8e6bc8,#5b4390)",
+  SubD: "linear-gradient(135deg,#2a9d8f,#175e54)",
 };
 
 const PIN_COLORS: Record<PinType, string> = {
@@ -71,6 +73,7 @@ const PIN_COLORS: Record<PinType, string> = {
   FloatList: "#b388ff",
   CurveList: "#b388ff",
   GeometryList: "#b388ff",
+  Vec3List: "#b388ff",
 };
 
 const LIST_TYPES: PinType[] = ["FloatList", "CurveList", "GeometryList"];

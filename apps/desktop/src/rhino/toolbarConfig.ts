@@ -78,6 +78,7 @@ export type RibbonTabId =
   | "Standard"
   | "Curve"
   | "Solid"
+  | "SubD"
   | "Transform"
   | "Display"
   | "FreeCAD"
@@ -153,6 +154,37 @@ export function iconForCommand(name: string): LucideIcon {
       return ArrowUpDown;
     case "Inset":
       return Minimize2;
+    case "SubDBox":
+    case "ToSubD":
+      return Box;
+    case "SubDSphere":
+    case "NurbsSphere":
+      return Circle;
+    case "SubDCylinder":
+      return Cylinder;
+    case "SubDTorus":
+    case "NurbsTorus":
+      return Torus;
+    case "SubDPlane":
+      return SquareDashed;
+    case "SubDExtrude":
+      return ArrowUpDown;
+    case "SubDInset":
+      return Minimize2;
+    case "SubDBevel":
+      return Pentagon;
+    case "SubDReflect":
+      return FlipHorizontal2;
+    case "SubDTab":
+      return Orbit;
+    case "ToNURBS":
+      return Spline;
+    case "ToMesh":
+      return LayoutGrid;
+    case "PointsOn":
+      return Waypoints;
+    case "PointsOff":
+      return EyeOff;
     case "Options":
       return Settings;
     case "ViewCaptureToFile":
@@ -295,6 +327,7 @@ export const RIBBON_TABS: RibbonTabSpec[] = [
   { id: "Standard", icon: Command },
   { id: "Curve", icon: Spline },
   { id: "Solid", icon: Box },
+  { id: "SubD", icon: Layers },
   { id: "Transform", icon: Move },
   { id: "Display", icon: Eye },
   { id: "FreeCAD", icon: SquareDashed },
@@ -320,6 +353,11 @@ export const RIBBON_GROUPS: Record<RibbonTabId, RibbonGroup[]> = {
     { label: "Build", commands: ["ExtrudeCrv", "Revolve", "Loft", "Pipe"] },
     { label: "Sub-Object", commands: ["PushPull", "Inset"] },
     { label: "Boolean", commands: ["BooleanUnion", "BooleanDifference", "BooleanIntersection"] },
+  ],
+  SubD: [
+    { label: "Create", commands: ["SubDBox", "SubDSphere", "SubDCylinder", "SubDTorus", "SubDPlane", "NurbsSphere", "NurbsTorus"] },
+    { label: "Edit", commands: ["SubDExtrude", "SubDInset", "SubDBevel", "SubDReflect", "SubDTab"] },
+    { label: "Convert", commands: ["ToNURBS", "ToSubD", "ToMesh", "PointsOn", "PointsOff"] },
   ],
   Transform: [
     { label: "Transform", commands: ["Move", "Copy", "Rotate", "Scale", "Scale1D", "Mirror", "Twist"] },
@@ -363,7 +401,7 @@ export const SIDEBAR_SLOTS: SidebarSlot[] = [
   { id: "rectangle", primary: "Rectangle", labelKey: "sidebar.rectangle", fallback: "Rectangle", icon: RectangleHorizontal, subcommands: ["Rectangle", "RectCenter"] },
   { id: "polygon", primary: "Polygon", labelKey: "sidebar.polygon", fallback: "Polygon", icon: Pentagon, subcommands: ["Polygon"] },
   { id: "surface", primary: "Plane", labelKey: "sidebar.surface", fallback: "Surface", icon: Layers, subcommands: ["Plane", "Loft", "ExtrudeCrv", "Revolve"] },
-  { id: "solid", primary: "Box", labelKey: "sidebar.solid", fallback: "Solid", icon: Box, subcommands: ["Box", "Cylinder", "Sphere", "Cone", "Torus", "Pipe", "PushPull", "Inset"] },
+  { id: "solid", primary: "Box", labelKey: "sidebar.solid", fallback: "Solid", icon: Box, subcommands: ["Box", "Cylinder", "Sphere", "Cone", "Torus", "Pipe", "PushPull", "Inset", "SubDBox", "SubDSphere", "SubDCylinder", "SubDTorus", "SubDPlane", "SubDExtrude", "SubDInset", "SubDBevel", "SubDReflect", "SubDTab", "ToNURBS", "PointsOn", "PointsOff", "NurbsSphere", "NurbsTorus"] },
   { id: "boolean", primary: "BooleanUnion", labelKey: "sidebar.boolean", fallback: "Boolean", icon: Plus, subcommands: ["BooleanUnion", "BooleanDifference", "BooleanIntersection", "PushPull", "Inset"] },
   { id: "editJoin", primary: "Join", labelKey: "sidebar.editJoin", fallback: "Edit/Join", icon: Link, subcommands: ["Join", "Explode", "Delete"] },
   { id: "move", primary: "Move", labelKey: "sidebar.move", fallback: "Move", icon: Move, subcommands: ["Move", "Copy"] },

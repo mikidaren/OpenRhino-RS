@@ -17,6 +17,7 @@ pub enum PinType {
     Curve,
     Geometry,
     FloatList,
+    Vec3List,
     CurveList,
     GeometryList,
 }
@@ -50,6 +51,7 @@ pub enum PinValue {
     Curve(Curve),
     Geometry(TriMesh),
     FloatList(Vec<f64>),
+    Vec3List(Vec<Vec3>),
     CurveList(Vec<Curve>),
     GeometryList(Vec<TriMesh>),
 }
@@ -67,6 +69,7 @@ impl PinValue {
             PinValue::Curve(_) => PinType::Curve,
             PinValue::Geometry(_) => PinType::Geometry,
             PinValue::FloatList(_) => PinType::FloatList,
+            PinValue::Vec3List(_) => PinType::Vec3List,
             PinValue::CurveList(_) => PinType::CurveList,
             PinValue::GeometryList(_) => PinType::GeometryList,
         }
@@ -139,6 +142,13 @@ impl PinValue {
         }
     }
 
+    pub fn as_vec3_list(&self) -> Option<&Vec<Vec3>> {
+        match self {
+            PinValue::Vec3List(v) => Some(v),
+            _ => None,
+        }
+    }
+
     pub fn as_curve_list(&self) -> Option<&Vec<Curve>> {
         match self {
             PinValue::CurveList(v) => Some(v),
@@ -162,7 +172,9 @@ pub enum NodeCategory {
     Flow,
     Curve,
     Solid,
+    SubD,
     Transform,
+    List,
     Output,
     FreeCAD,
 }
@@ -201,6 +213,19 @@ mod tests {
             PinValue::FloatList(vec![1.0, 2.0]).as_float_list(),
             Some(&vec![1.0, 2.0])
         );
+        assert_eq!(
+            PinValue::Vec3List(vec![Vec3::new(1.0, 2.0, 3.0)]).as_vec3_list(),
+            Some(&vec![Vec3::new(1.0, 2.0, 3.0)])
+        );
+        assert_eq!(
+            PinValue::Vec3List(vec![Vec3::zero()]).pin_type(),
+            PinType::Vec3List
+        );
+        assert_eq!(
+            PinValue::GeometryList(vec![]).pin_type(),
+            PinType::GeometryList
+        );
+        assert_eq!(PinValue::FloatList(vec![]).as_vec3_list(), None);
     }
 
     #[test]

@@ -111,6 +111,20 @@ pub fn tools() -> Vec<Value> {
             }),
             &["path"],
         ),
+        tool(
+            "openrhino_render",
+            "Render a scene, blueprint, STEP or OBJ file to a multi-view PNG preview with the native pure-Rust software renderer, so you can visually inspect CAD results.",
+            json!({
+                "input_path": {"type": "string", "description": "Input .json/.step/.obj file to render."},
+                "output_path": {"type": "string", "description": "PNG output path."},
+                "width": {"type": "integer", "description": "Image width (default 1200)."},
+                "height": {"type": "integer", "description": "Image height (default 600)."},
+                "views": {"type": "string", "description": "4view (default 2x2 grid) | perspective | front | top | right."},
+                "bg": {"type": "string", "description": "dark (default) | light."},
+                "freecad_cmd": {"type": "string"},
+            }),
+            &["input_path", "output_path"],
+        ),
     ]
 }
 
@@ -358,6 +372,43 @@ fn run_tool(name: &str, arguments: &Map<String, Value>) -> Value {
                 Err(err) => tool_error(&err.to_string()),
             }
         }
+        "openrhino_render" => {
+            let input = match arg(arguments, "input_path") {
+                Some(path) => path.to_string(),
+                None => return tool_error("openrhino_render needs an 'input_path'"),
+            };
+            let output = match arg(arguments, "output_path") {
+                Some(path) => path.to_string(),
+                None => return tool_error("openrhino_render needs an 'output_path'"),
+            };
+            let mut cli = vec![
+                "render".to_string(),
+                input,
+                "--out".to_string(),
+                output,
+                "--json".to_string(),
+            ];
+            for key in ["width", "height"] {
+                if let Some(value) = arguments.get(key).and_then(Value::as_u64) {
+                    cli.push(format!("--{key}"));
+                    cli.push(value.to_string());
+                }
+            }
+            for (key, flag) in [
+                ("views", "--views"),
+                ("bg", "--bg"),
+                ("freecad_cmd", "--freecad-cmd"),
+            ] {
+                if let Some(text) = arg(arguments, key) {
+                    cli.push(flag.to_string());
+                    cli.push(text.to_string());
+                }
+            }
+            match run(&cli) {
+                Ok(value) => tool_ok(&value),
+                Err(err) => tool_error(&err),
+            }
+        }
         other => tool_error(&format!("unknown tool '{other}'")),
     }
 }
@@ -518,7 +569,7 @@ mod tests {
     }
 
     #[test]
-    fn tools_list_exposes_all_seven_tools() {
+    fn tools_list_exposes_all_eight_tools() {
         let id = json!(2);
         let response = call(id.clone(), "tools/list", json!({}));
         let result = assert_valid(&response, &id);
@@ -538,6 +589,7 @@ mod tests {
                 "openrhino_convert",
                 "openrhino_freecad_status",
                 "openrhino_freecad_sync",
+                "openrhino_render",
             ]
         );
         for tool in result["tools"].as_array().unwrap() {
@@ -557,7 +609,11 @@ mod tests {
         assert_eq!(result["isError"], json!(false));
         let text = result["content"][0]["text"].as_str().unwrap();
         let catalog: Value = serde_json::from_str(text).unwrap();
-        assert_eq!(catalog["count"], json!(58));
+        assert!(catalog["count"].as_u64().unwrap() >= 58);
+        assert_eq!(
+            catalog["nodes"].as_array().unwrap().len(),
+            catalog["count"].as_u64().unwrap() as usize
+        );
 
         let id = json!(4);
         let step = temp_path("cmd", "step");
@@ -682,5 +738,44 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("command"));
+    }
+
+    #[test]
+    fn tools_call_render_writes_png() {
+        let scene_path = temp_path("mcp_render_scene", "json");
+        let png_path = temp_path("mcp_render_preview", "png");
+        let mut doc = SceneDoc::new();
+        doc.apply_command("Box 4 3 2; Cylinder 1 3").unwrap();
+        doc.save(&scene_path).unwrap();
+
+        let id = json!(10);
+        let response = call(
+            id.clone(),
+            "tools/call",
+            json!({
+                "name": "openrhino_render",
+                "arguments": {
+                    "input_path": scene_path.to_str().unwrap(),
+                    "output_path": png_path.to_str().unwrap(),
+                    "width": 400,
+                    "height": 300,
+                    "views": "4view",
+                },
+            }),
+        );
+        let result = assert_valid(&response, &id);
+        assert_eq!(result["isError"], json!(false));
+        let text = result["content"][0]["text"].as_str().unwrap();
+        let summary: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(summary["command"], json!("render"));
+        assert_eq!(summary["views"], json!("4view"));
+        assert_eq!(summary["mesh_count"], json!(2));
+
+        let png = std::fs::read(&png_path).unwrap();
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        assert!(png.len() > 10_000, "png too small: {} bytes", png.len());
+
+        let _ = std::fs::remove_file(&scene_path);
+        let _ = std::fs::remove_file(&png_path);
     }
 }

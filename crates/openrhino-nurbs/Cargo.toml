@@ -1,0 +1,10 @@
+[package]
+name = "openrhino-nurbs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+openrhino-geom = { path = "../openrhino-geom" }
+serde.workspace = true
+thiserror.workspace = true

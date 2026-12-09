@@ -1,5 +1,5 @@
 use crate::{GeomError, TriMesh};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 // ----------------------------------------------------------------- OBJ
 
@@ -12,13 +12,57 @@ fn obj_name(name: &str) -> String {
     }
 }
 
+/// Material name for mesh `index` in the sibling `.mtl` file.
+fn material_name(index: usize) -> String {
+    format!("mat_{index}")
+}
+
+/// Sibling `.mtl` path for an OBJ `path` (`model.obj` -> `model.mtl`).
+fn mtl_path(path: &Path) -> PathBuf {
+    path.with_extension("mtl")
+}
+
+/// File-name component referenced by the OBJ `mtllib` record.
+fn mtl_file_name(path: &Path) -> String {
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "model".to_string());
+    format!("{stem}.mtl")
+}
+
+/// Builds the `.mtl` library text: one `newmtl mat_<idx>` per mesh with
+/// its diffuse `Kd` color (mesh `color` is `[u8; 3]`, scaled to 0..1).
+fn build_mtl(meshes: &[TriMesh]) -> String {
+    let mut mtl = String::from("# OpenRhino-RS Material Library\n");
+    for (index, mesh) in meshes.iter().enumerate() {
+        let [r, g, b] = mesh.color;
+        mtl.push_str(&format!(
+            "newmtl {}\nKd {:.6} {:.6} {:.6}\n",
+            material_name(index),
+            f64::from(r) / 255.0,
+            f64::from(g) / 255.0,
+            f64::from(b) / 255.0,
+        ));
+    }
+    mtl
+}
+
 /// Exports meshes as Wavefront OBJ (`o`, `v`, `vn`, `f a//a` records).
+///
+/// Also writes a sibling `<stem>.mtl` material library (one
+/// `newmtl mat_<idx>` per mesh, diffuse `Kd` from the mesh color) and
+/// references it with `mtllib <stem>.mtl` plus a `usemtl mat_<idx>`
+/// record per object group, so external viewers keep per-mesh colors.
 pub fn export_obj(meshes: &[TriMesh], path: &Path) -> Result<(), GeomError> {
     let mut out = String::from("# OpenRhino-RS OBJ Export\n");
+    out.push_str(&format!("mtllib {}\n", mtl_file_name(path)));
     let mut vertex_offset = 0usize;
     let mut normal_offset = 0usize;
-    for mesh in meshes {
+    for (index, mesh) in meshes.iter().enumerate() {
         out.push_str(&format!("o {}\n", obj_name(&mesh.name)));
+        out.push_str(&format!("usemtl {}\n", material_name(index)));
         for p in &mesh.positions {
             out.push_str(&format!(
                 "v {:.6} {:.6} {:.6}\n",
@@ -60,6 +104,7 @@ pub fn export_obj(meshes: &[TriMesh], path: &Path) -> Result<(), GeomError> {
         normal_offset += normals.len();
     }
     std::fs::write(path, out)?;
+    std::fs::write(mtl_path(path), build_mtl(meshes))?;
     Ok(())
 }
 
@@ -202,4 +247,75 @@ pub fn import_obj(path: &Path) -> Result<Vec<TriMesh>, GeomError> {
         meshes.push(current);
     }
     Ok(meshes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{make_box, Vec3};
+
+    fn temp_obj(stem: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "openrhino_obj_mtl_{}_{}.obj",
+            std::process::id(),
+            stem
+        ))
+    }
+
+    #[test]
+    fn export_writes_mtl_with_per_mesh_kd_and_round_trips() {
+        let mut bronze = make_box(2.0, 3.0, 4.0, Vec3::zero());
+        bronze.name = "Bronze Box".to_string();
+        bronze.color = [184, 115, 51];
+        let mut slate = make_box(1.0, 1.0, 1.0, Vec3::new(5.0, 0.0, 0.0));
+        slate.name = "Slate".to_string();
+        slate.color = [112, 128, 144];
+        let meshes = vec![bronze, slate];
+
+        let path = temp_obj("pair");
+        let mtl = mtl_path(&path);
+        export_obj(&meshes, &path).unwrap();
+
+        let obj_text = std::fs::read_to_string(&path).unwrap();
+        assert!(obj_text.contains("mtllib openrhino_obj_mtl_"), "{obj_text}");
+        assert!(obj_text.contains(".mtl\n"), "{obj_text}");
+        assert!(obj_text.contains("o Bronze_Box\n"), "{obj_text}");
+        assert!(obj_text.contains("usemtl mat_0\n"), "{obj_text}");
+        assert!(obj_text.contains("usemtl mat_1\n"), "{obj_text}");
+
+        let mtl_text = std::fs::read_to_string(&mtl).unwrap();
+        assert!(mtl_text.contains("newmtl mat_0\n"), "{mtl_text}");
+        assert!(mtl_text.contains("newmtl mat_1\n"), "{mtl_text}");
+        // 184/255, 115/255, 51/255 etc.
+        assert!(mtl_text.contains("Kd 0.721569 0.450980 0.200000"), "{mtl_text}");
+        assert!(mtl_text.contains("Kd 0.439216 0.501961 0.564706"), "{mtl_text}");
+
+        // Import ignores mtllib/usemtl cleanly and keeps the geometry.
+        let imported = import_obj(&path).unwrap();
+        assert_eq!(imported.len(), 2);
+        assert_eq!(imported[0].triangle_count(), 12);
+        assert_eq!(imported[1].triangle_count(), 12);
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&mtl);
+    }
+
+    #[test]
+    fn import_ignores_mtllib_and_usemtl_records() {
+        let path = temp_obj("plain");
+        std::fs::write(
+            &path,
+            "mtllib whatever.mtl\n\
+             o Solo\n\
+             usemtl mat_0\n\
+             v 0.0 0.0 0.0\nv 1.0 0.0 0.0\nv 0.0 1.0 0.0\n\
+             f 1//1 2//1 3//1\nvendor_extension_record ignored\n",
+        )
+        .unwrap();
+        let imported = import_obj(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(imported.len(), 1);
+        assert_eq!(imported[0].name, "Solo");
+        assert_eq!(imported[0].indices.len(), 3);
+    }
 }

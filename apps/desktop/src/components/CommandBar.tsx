@@ -75,10 +75,10 @@ function logColor(kind: CommandLogEntry["kind"]): string {
 const iconBtnStyle: CSSProperties = {
   display: "inline-grid",
   placeItems: "center",
-  width: 24,
-  height: 24,
+  width: 20,
+  height: 20,
   flex: "none",
-  borderRadius: 6,
+  borderRadius: 3,
   border: "1px solid transparent",
   background: "transparent",
   color: "var(--text-2)",
@@ -588,7 +588,7 @@ export default function CommandBar({
     }
   };
 
-  // Sleek 2-line default history, expandable to 6 lines.
+  // Rhino 9 console: compact 2-line default history, expandable to 6 lines.
   const visibleLogs = logs.slice(expanded ? -6 : -2);
   const interactiveOptions = interactiveSession ? Object.entries(interactiveSession.options) : [];
   const canCloseInteractive =
@@ -605,8 +605,8 @@ export default function CommandBar({
         aria-label={tr("command.historyAria", "Command history")}
         style={
           expanded
-            ? { height: 132, overflowY: "auto", padding: "5px 12px" }
-            : { height: 48, overflowY: "auto", padding: "5px 12px" }
+            ? { height: 96, overflowY: "auto", padding: "3px 8px" }
+            : { height: 36, overflowY: "auto", padding: "3px 8px" }
         }
       >
         {visibleLogs.length === 0 ? (
@@ -629,7 +629,7 @@ export default function CommandBar({
 
       {/* Rhino 3D interactive prompt: prompt + clickable options + hint */}
       {interactiveSession && (
-        <div className="command-bar__prompt-options" style={{ padding: "1px 12px 3px" }}>
+        <div className="command-bar__prompt-options" style={{ padding: "1px 8px 2px" }}>
           <div
             style={{
               display: "flex",
@@ -640,7 +640,7 @@ export default function CommandBar({
           >
             <span
               className="command-bar__prompt-text"
-              style={{ color: "var(--text-0)", fontWeight: 700, fontSize: 12.5 }}
+              style={{ color: "var(--text-0)", fontWeight: 700, fontSize: 12 }}
             >
               {interactiveSession.prompt}
             </span>
@@ -827,10 +827,10 @@ export default function CommandBar({
                 inset: 0,
                 display: "flex",
                 alignItems: "center",
-                padding: "0 10px",
+                padding: "0 8px",
                 pointerEvents: "none",
                 fontFamily: "var(--mono)",
-                fontSize: 12.5,
+                fontSize: 12,
                 whiteSpace: "pre",
                 overflow: "hidden",
               }}
@@ -905,8 +905,8 @@ export default function CommandBar({
               fontWeight: 700,
               letterSpacing: "0.08em",
               lineHeight: 1.4,
-              padding: "1px 5px",
-              borderRadius: 4,
+              padding: "1px 4px",
+              borderRadius: 2,
               border: "1px solid rgba(255,255,255,0.18)",
               color: "var(--text-3)",
               background: "rgba(0,0,0,0.25)",

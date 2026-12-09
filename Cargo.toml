@@ -2,6 +2,8 @@
 resolver = "2"
 members = [
     "crates/openrhino-geom",
+    "crates/openrhino-nurbs",
+    "crates/openrhino-subd",
     "crates/openrhino-blueprint",
     "crates/openrhino-freecad",
     "crates/openrhino-cli",
@@ -19,5 +21,7 @@ serde_json = "1.0"
 thiserror = "2.0"
 uuid = { version = "1.11", features = ["v4", "serde"] }
 openrhino-geom = { path = "crates/openrhino-geom" }
+openrhino-nurbs = { path = "crates/openrhino-nurbs" }
+openrhino-subd = { path = "crates/openrhino-subd" }
 openrhino-blueprint = { path = "crates/openrhino-blueprint" }
 openrhino-freecad = { path = "crates/openrhino-freecad" }

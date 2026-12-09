@@ -8,6 +8,8 @@ use openrhino_geom::{
     pipe_curve, polar_array, push_pull_face_region, sweep_rect_along_curve, Curve, Plane, TriMesh,
     Vec3,
 };
+use openrhino_nurbs::{BrepFace, BrepSolid, ControlPoint, NurbsCurve, NurbsSurface};
+use openrhino_subd::SubDMesh;
 use serde_json::{json, Value};
 
 use super::{CliResult, SceneDoc};
@@ -47,6 +49,73 @@ impl SceneDoc {
         self.apply_command(&cleaned)
     }
 
+    /// Store a SubD cage and push its display mesh: smooth
+    /// (2 subdivision levels) in smooth mode, the flat cage in box mode.
+    fn push_subd_mesh(&mut self, mesh: SubDMesh) {
+        let display = if self.subd_smooth {
+            mesh.to_smooth_trimesh(2)
+        } else {
+            mesh.to_box_trimesh()
+        };
+        self.subd_meshes.push(mesh);
+        self.meshes.push(display);
+    }
+
+    /// Rebuild the display mesh of the last SubD cage in place (found by
+    /// its `"<name> Smooth"` / `"<name> Box"` display name), pushing a
+    /// new mesh when none exists yet.
+    fn refresh_last_subd_display(&mut self) {
+        let (display, smooth_name, box_name) = {
+            let Some(subd) = self.subd_meshes.last() else {
+                return;
+            };
+            let display = if self.subd_smooth {
+                subd.to_smooth_trimesh(2)
+            } else {
+                subd.to_box_trimesh()
+            };
+            (
+                display,
+                format!("{} Smooth", subd.name),
+                format!("{} Box", subd.name),
+            )
+        };
+        if let Some(index) = self
+            .meshes
+            .iter()
+            .rposition(|m| m.name == smooth_name || m.name == box_name)
+        {
+            self.meshes[index] = display;
+        } else {
+            self.meshes.push(display);
+        }
+    }
+
+    /// Apply `transform` to the last SubD cage, but only when the last
+    /// display mesh is that cage's mesh (so parcel transforms of an
+    /// unrelated mesh never move a stale cage).
+    fn map_last_subd_if_display_is_last(&mut self, transform: impl Fn(Vec3) -> Vec3) {
+        let is_last_display = {
+            let Some(subd) = self.subd_meshes.last() else {
+                return;
+            };
+            let smooth_name = format!("{} Smooth", subd.name);
+            let box_name = format!("{} Box", subd.name);
+            self.meshes
+                .last()
+                .map(|m| m.name == smooth_name || m.name == box_name)
+                .unwrap_or(false)
+        };
+        if !is_last_display {
+            return;
+        }
+        if let Some(subd) = self.subd_meshes.last_mut() {
+            for vertex in subd.vertices.iter_mut() {
+                *vertex = transform(*vertex);
+            }
+        }
+    }
+
     fn apply_one(&mut self, raw: &str) -> CliResult<String> {
         let parsed = parse_command(raw)?;
         match parsed.verb.as_str() {
@@ -59,6 +128,8 @@ impl SceneDoc {
                 require_positive("Box depth", d)?;
                 require_positive("Box height", h)?;
                 self.meshes.push(make_box(w, d, h, center));
+                self.nurbs_solids
+                    .push(BrepSolid::box_solid(center, w, d, h));
                 Ok(format!("Created Box {w} x {d} x {h}"))
             }
             "cylinder" | "cyl" => {
@@ -69,6 +140,8 @@ impl SceneDoc {
                 require_positive("Cylinder radius", radius)?;
                 require_positive("Cylinder height", height)?;
                 self.meshes.push(make_cylinder(radius, height, segments, base));
+                self.nurbs_solids
+                    .push(BrepSolid::cylinder(base, radius, height));
                 Ok(format!("Created Cylinder r={radius} h={height}"))
             }
             "sphere" => {
@@ -78,6 +151,7 @@ impl SceneDoc {
                 require_positive("Sphere radius", radius)?;
                 let v_segments = (segments / 2).max(3);
                 self.meshes.push(make_sphere(radius, segments, v_segments, center));
+                self.nurbs_solids.push(BrepSolid::sphere(center, radius));
                 Ok(format!("Created Sphere r={radius}"))
             }
             "cone" => {
@@ -88,6 +162,7 @@ impl SceneDoc {
                 require_positive("Cone radius", radius)?;
                 require_positive("Cone height", height)?;
                 self.meshes.push(make_cone(radius, height, segments, base));
+                self.nurbs_solids.push(BrepSolid::cone(base, radius, height));
                 Ok(format!("Created Cone r={radius} h={height}"))
             }
             "torus" => {
@@ -100,6 +175,8 @@ impl SceneDoc {
                 require_positive("Torus minor radius", minor)?;
                 self.meshes
                     .push(make_torus(major, minor, u_segments, v_segments, center));
+                self.nurbs_solids
+                    .push(BrepSolid::torus(center, major, minor));
                 Ok(format!("Created Torus R={major} r={minor}"))
             }
             "plane" => {
@@ -109,6 +186,14 @@ impl SceneDoc {
                 require_positive("Plane width", width)?;
                 require_positive("Plane depth", depth)?;
                 self.meshes.push(make_plane_surface(width, depth, center));
+                self.nurbs_solids.push(BrepSolid::from_surface(
+                    NurbsSurface::plane(
+                        Plane::from_origin_normal(center, Vec3::unit_z()),
+                        width,
+                        depth,
+                    ),
+                    "Plane",
+                ));
                 Ok(format!("Created Plane {width} x {depth}"))
             }
             "rectangle" | "rect" => {
@@ -123,6 +208,11 @@ impl SceneDoc {
                     depth,
                 );
                 self.curves.push(curve);
+                self.nurbs_curves.push(NurbsCurve::rectangle(
+                    Plane::from_origin_normal(center, Vec3::unit_z()),
+                    width,
+                    depth,
+                ));
                 Ok(format!("Created Rectangle {width} x {depth}"))
             }
             "circle" => {
@@ -149,11 +239,16 @@ impl SceneDoc {
                     segments,
                 );
                 self.curves.push(curve);
+                self.nurbs_curves.push(NurbsCurve::circle(
+                    Plane::from_origin_normal(center, Vec3::unit_z()),
+                    radius,
+                ));
                 Ok(format!("Created Circle r={radius}"))
             }
             "line" => {
                 let (start, end) = parse_line(&parsed)?;
                 self.curves.push(Curve::line(start, end));
+                self.nurbs_curves.push(NurbsCurve::line(start, end));
                 Ok("Created Line".to_string())
             }
             "extrudecrv" | "extrudecurve" | "extrude_crv" | "extrude" => {
@@ -230,6 +325,12 @@ impl SceneDoc {
                 )
                 .map_err(|e| e.to_string())?;
                 self.curves.push(curve);
+                self.nurbs_curves.push(NurbsCurve::arc(
+                    Plane::from_origin_normal(origin, normal),
+                    radius,
+                    start_deg,
+                    end_deg,
+                ));
                 Ok(format!(
                     "Created ArcPlane r={radius} from {start_deg} to {end_deg} degrees"
                 ))
@@ -305,10 +406,21 @@ impl SceneDoc {
             }
             "move" | "translate" => {
                 let delta = parse_move_delta(&parsed)?;
-                if let Some(mesh) = self.meshes.last_mut() {
-                    mesh.translate(delta);
+                if !self.meshes.is_empty() {
+                    if let Some(mesh) = self.meshes.last_mut() {
+                        mesh.translate(delta);
+                    }
+                    if let Some(solid) = self.nurbs_solids.last_mut() {
+                        let moved = solid.translate(delta);
+                        *solid = moved;
+                    }
+                    self.map_last_subd_if_display_is_last(|p| p + delta);
                 } else if let Some(curve) = self.curves.last_mut() {
                     *curve = curve.translate(delta);
+                    if let Some(nurbs) = self.nurbs_curves.last_mut() {
+                        let moved = nurbs.translate(delta);
+                        *nurbs = moved;
+                    }
                 } else {
                     return Err("Move: nothing to move (document is empty)".to_string());
                 }
@@ -319,10 +431,24 @@ impl SceneDoc {
             }
             "rotate" | "rot" => {
                 let (axis, degrees, center) = parse_rotate(&parsed)?;
-                if let Some(mesh) = self.meshes.last_mut() {
-                    rotate_mesh(mesh, axis, degrees, center);
+                if !self.meshes.is_empty() {
+                    if let Some(mesh) = self.meshes.last_mut() {
+                        rotate_mesh(mesh, axis, degrees, center);
+                    }
+                    if let Some(solid) = self.nurbs_solids.last_mut() {
+                        let rotated = solid.rotate_axis(center, axis, degrees);
+                        *solid = rotated;
+                    }
+                    let radians = degrees.to_radians();
+                    self.map_last_subd_if_display_is_last(|p| {
+                        (p - center).rotate_axis(axis, radians) + center
+                    });
                 } else if let Some(curve) = self.curves.last_mut() {
                     *curve = rotate_curve(curve, axis, degrees, center);
+                    if let Some(nurbs) = self.nurbs_curves.last_mut() {
+                        let rotated = nurbs.rotate_axis(center, axis, degrees);
+                        *nurbs = rotated;
+                    }
                 } else {
                     return Err("Rotate: nothing to rotate (document is empty)".to_string());
                 }
@@ -330,10 +456,24 @@ impl SceneDoc {
             }
             "scale" => {
                 let (factor, center) = parse_scale(&parsed)?;
-                if let Some(mesh) = self.meshes.last_mut() {
-                    mesh.scale(factor, center);
+                if !self.meshes.is_empty() {
+                    if let Some(mesh) = self.meshes.last_mut() {
+                        mesh.scale(factor, center);
+                    }
+                    if let Some(solid) = self.nurbs_solids.last_mut() {
+                        let scaled = solid.scale(factor, center);
+                        *solid = scaled;
+                    }
+                    self.map_last_subd_if_display_is_last(|p| {
+                        let d = p - center;
+                        center + Vec3::new(d.x * factor.x, d.y * factor.y, d.z * factor.z)
+                    });
                 } else if let Some(curve) = self.curves.last_mut() {
                     *curve = curve.scale(factor, center);
+                    if let Some(nurbs) = self.nurbs_curves.last_mut() {
+                        let scaled = nurbs.scale(factor, center);
+                        *nurbs = scaled;
+                    }
                 } else {
                     return Err("Scale: nothing to scale (document is empty)".to_string());
                 }
@@ -344,11 +484,22 @@ impl SceneDoc {
             }
             "mirror" | "flip" => {
                 let (origin, normal) = parse_mirror(&parsed)?;
-                if let Some(mesh) = self.meshes.last_mut() {
-                    let source = mesh.clone();
-                    *mesh = mirror_mesh(&source, origin, normal);
+                if !self.meshes.is_empty() {
+                    if let Some(mesh) = self.meshes.last_mut() {
+                        let source = mesh.clone();
+                        *mesh = mirror_mesh(&source, origin, normal);
+                    }
+                    if let Some(solid) = self.nurbs_solids.last_mut() {
+                        let mirrored = mirror_brep_solid(solid, origin, normal);
+                        *solid = mirrored;
+                    }
+                    self.map_last_subd_if_display_is_last(|p| mirror_point(p, origin, normal));
                 } else if let Some(curve) = self.curves.last_mut() {
                     *curve = mirror_curve(curve, origin, normal);
+                    if let Some(nurbs) = self.nurbs_curves.last_mut() {
+                        let mirrored = mirror_nurbs_curve(nurbs, origin, normal);
+                        *nurbs = mirrored;
+                    }
                 } else {
                     return Err("Mirror: nothing to mirror (document is empty)".to_string());
                 }
@@ -419,6 +570,218 @@ impl SceneDoc {
                 *mesh = result;
                 Ok(format!("Inset triangle {tri} by {ratio}"))
             }
+            "subdbox" | "subd_box" => {
+                let w = parsed.num(0, &["width", "w"], 2.0)?;
+                let d = parsed.num(1, &["depth", "d"], 2.0)?;
+                let h = parsed.num(2, &["height", "h"], 2.0)?;
+                require_positive("SubDBox width", w)?;
+                require_positive("SubDBox depth", d)?;
+                require_positive("SubDBox height", h)?;
+                let sx = subd_seg(&parsed, 3, &["sx", "seg_x", "segments_x"], 1)?;
+                let sy = subd_seg(&parsed, 4, &["sy", "seg_y", "segments_y"], 1)?;
+                let sz = subd_seg(&parsed, 5, &["sz", "seg_z", "segments_z"], 1)?;
+                let mesh = SubDMesh::subd_box(Vec3::zero(), w, d, h, sx, sy, sz);
+                self.push_subd_mesh(mesh);
+                Ok(format!("Created SubDBox {w} x {d} x {h} ({sx} x {sy} x {sz})"))
+            }
+            "subdsphere" | "subd_sphere" => {
+                let radius = parsed.num(0, &["radius", "r"], 1.0)?;
+                require_positive("SubDSphere radius", radius)?;
+                self.push_subd_mesh(SubDMesh::subd_sphere(Vec3::zero(), radius));
+                Ok(format!("Created SubDSphere r={radius}"))
+            }
+            "subdcylinder" | "subd_cylinder" | "subdcyl" => {
+                let radius = parsed.num(0, &["radius", "r"], 1.0)?;
+                let height = parsed.num(1, &["height", "h"], 2.0)?;
+                require_positive("SubDCylinder radius", radius)?;
+                require_positive("SubDCylinder height", height)?;
+                let sides = subd_seg(&parsed, 2, &["sides", "segments", "segment_count"], 12)?;
+                let height_segs = subd_seg(&parsed, 3, &["height_segs", "z_segs"], 1)?;
+                self.push_subd_mesh(SubDMesh::subd_cylinder(
+                    Vec3::zero(),
+                    radius,
+                    height,
+                    sides,
+                    height_segs,
+                ));
+                Ok(format!("Created SubDCylinder r={radius} h={height} sides={sides}"))
+            }
+            "subdtorus" | "subd_torus" => {
+                let major = parsed.num(0, &["major_radius", "major", "r"], 3.0)?;
+                let minor = parsed.num(1, &["minor_radius", "minor", "tube_radius"], 1.0)?;
+                require_positive("SubDTorus major radius", major)?;
+                require_positive("SubDTorus minor radius", minor)?;
+                let u_segs = subd_seg(&parsed, 2, &["u", "u_segs", "segments"], 12)?;
+                let v_segs = subd_seg(&parsed, 3, &["v", "v_segs"], 8)?;
+                self.push_subd_mesh(SubDMesh::subd_torus(
+                    Vec3::zero(),
+                    major,
+                    minor,
+                    u_segs,
+                    v_segs,
+                ));
+                Ok(format!("Created SubDTorus R={major} r={minor}"))
+            }
+            "subdplane" | "subd_plane" => {
+                let width = parsed.num(0, &["width", "w"], 4.0)?;
+                let depth = parsed.num(1, &["depth", "d"], 4.0)?;
+                require_positive("SubDPlane width", width)?;
+                require_positive("SubDPlane depth", depth)?;
+                let sx = subd_seg(&parsed, 2, &["sx", "seg_x", "segments_x"], 1)?;
+                let sy = subd_seg(&parsed, 3, &["sy", "seg_y", "segments_y"], 1)?;
+                self.push_subd_mesh(SubDMesh::subd_plane(Vec3::zero(), width, depth, sx, sy));
+                Ok(format!("Created SubDPlane {width} x {depth} ({sx} x {sy})"))
+            }
+            "subdsubdivide" | "subd_subdivide" => {
+                let levels_value = parsed.num(0, &["levels", "level"], 1.0)?;
+                if !levels_value.is_finite() || levels_value < 0.0 {
+                    return Err("SubDSubdivide usage: SubDSubdivide [levels]".to_string());
+                }
+                let levels = (levels_value as usize).min(6);
+                let current = self.subd_meshes.last().cloned().ok_or_else(|| {
+                    "SubDSubdivide needs a SubD mesh; create one with SubDBox/SubDSphere first"
+                        .to_string()
+                })?;
+                let subdivided = current.subdivide(levels);
+                if let Some(last) = self.subd_meshes.last_mut() {
+                    *last = subdivided;
+                }
+                self.refresh_last_subd_display();
+                Ok(format!("Subdivided last SubD mesh {levels} level(s)"))
+            }
+            "subdextrude" | "subd_extrude" => {
+                let face = parsed.tri_index(0)?;
+                let distance = parsed.num(1, &["distance", "dist", "d"], f64::NAN)?;
+                if !distance.is_finite() {
+                    return Err("SubDExtrude usage: SubDExtrude <face_idx> <dist>".to_string());
+                }
+                let current = self.subd_meshes.last().cloned().ok_or_else(|| {
+                    "SubDExtrude needs a SubD mesh; create one with SubDBox/SubDSphere first"
+                        .to_string()
+                })?;
+                let result = current
+                    .extrude_faces(&[face], distance)
+                    .map_err(|e| e.to_string())?;
+                if let Some(last) = self.subd_meshes.last_mut() {
+                    *last = result;
+                }
+                self.refresh_last_subd_display();
+                Ok(format!("SubDExtruded face {face} of last SubD mesh by {distance}"))
+            }
+            "subdinset" | "subd_inset" => {
+                let face = parsed.tri_index(0)?;
+                let ratio_raw = parsed.num(1, &["ratio", "amount", "inset"], f64::NAN)?;
+                if !ratio_raw.is_finite() {
+                    return Err("SubDInset usage: SubDInset <face_idx> <ratio>".to_string());
+                }
+                let ratio = if ratio_raw > 1.0 {
+                    ratio_raw / 100.0
+                } else {
+                    ratio_raw
+                };
+                let current = self.subd_meshes.last().cloned().ok_or_else(|| {
+                    "SubDInset needs a SubD mesh; create one with SubDBox/SubDSphere first"
+                        .to_string()
+                })?;
+                let result = current
+                    .inset_faces(&[face], ratio)
+                    .map_err(|e| e.to_string())?;
+                if let Some(last) = self.subd_meshes.last_mut() {
+                    *last = result;
+                }
+                self.refresh_last_subd_display();
+                Ok(format!("SubDInset face {face} of last SubD mesh by {ratio}"))
+            }
+            "subdcrease" | "subd_crease" => {
+                let v0 = parsed.num(0, &["v0", "a"], f64::NAN)?;
+                let v1 = parsed.num(1, &["v1", "b"], f64::NAN)?;
+                if !v0.is_finite() || !v1.is_finite() || v0 < 0.0 || v1 < 0.0 {
+                    return Err("SubDCrease usage: SubDCrease <v0> <v1> [sharpness]".to_string());
+                }
+                let sharpness = parsed.num(2, &["sharpness", "sharp"], 1.0)?;
+                {
+                    let subd = self.subd_meshes.last_mut().ok_or_else(|| {
+                        "SubDCrease needs a SubD mesh; create one with SubDBox/SubDSphere first"
+                            .to_string()
+                    })?;
+                    subd.try_set_crease(v0 as usize, v1 as usize, sharpness)
+                        .map_err(|e| e.to_string())?;
+                }
+                self.refresh_last_subd_display();
+                Ok(format!(
+                    "SubDCrease set on edge {}..{} sharpness {sharpness}",
+                    v0 as usize,
+                    v1 as usize
+                ))
+            }
+            "subdreflect" | "subd_reflect" => {
+                let normal = if let Some(value) = parsed.kv.get("axis") {
+                    axis_from_word(value).ok_or_else(|| {
+                        format!("SubDReflect axis must be x/y/z, got '{value}'")
+                    })?
+                } else {
+                    let word = parsed.pos.first().map(|t| t.to_ascii_lowercase());
+                    match word.as_deref() {
+                        Some("y") => Vec3::unit_y(),
+                        Some("z") => Vec3::unit_z(),
+                        _ => Vec3::unit_x(),
+                    }
+                };
+                let current = self.subd_meshes.last().cloned().ok_or_else(|| {
+                    "SubDReflect needs a SubD mesh; create one with SubDBox/SubDSphere first"
+                        .to_string()
+                })?;
+                let plane = Plane::from_origin_normal(Vec3::zero(), normal);
+                let result = current.reflect(plane).map_err(|e| e.to_string())?;
+                if let Some(last) = self.subd_meshes.last_mut() {
+                    *last = result;
+                }
+                self.refresh_last_subd_display();
+                Ok("Reflected last SubD mesh".to_string())
+            }
+            "subdtab" | "subd_tab" | "togglesubd" | "toggle_subd" => {
+                self.subd_smooth = !self.subd_smooth;
+                self.refresh_last_subd_display();
+                Ok(format!(
+                    "SubD display mode: {}",
+                    if self.subd_smooth { "Smooth" } else { "Box" }
+                ))
+            }
+            "tonurbs" | "to_nurbs" | "subdtonurbs" => {
+                let current = self.subd_meshes.last().cloned().ok_or_else(|| {
+                    "ToNURBS needs a SubD mesh; create one with SubDBox/SubDSphere first"
+                        .to_string()
+                })?;
+                let name = current.name.clone();
+                let patches = current.to_nurbs_patches();
+                let mut faces = Vec::new();
+                for patch in &patches {
+                    if patch.len() != 4 || patch.iter().any(|row| row.len() != 4) {
+                        continue;
+                    }
+                    let mut control_points = Vec::with_capacity(16);
+                    for row in patch {
+                        for &point in row {
+                            control_points.push(ControlPoint::unweighted(point));
+                        }
+                    }
+                    let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+                    if let Ok(surface) =
+                        NurbsSurface::new(3, 3, knots.clone(), knots, 4, 4, control_points)
+                    {
+                        faces.push(BrepFace::new(surface));
+                    }
+                }
+                if faces.is_empty() {
+                    return Err("ToNURBS: last SubD mesh produced no NURBS patches".to_string());
+                }
+                let face_count = faces.len();
+                self.nurbs_solids
+                    .push(BrepSolid::join(faces, format!("{name} ToNURBS")));
+                Ok(format!(
+                    "Converted last SubD mesh '{name}' to NURBS ({face_count} patches)"
+                ))
+            }
             "what" | "info" => Ok(format!(
                 "What: {} mesh(es), {} curve(s), volume {}, surface area {}",
                 self.meshes.len(),
@@ -429,13 +792,19 @@ impl SceneDoc {
             "clear" => {
                 self.meshes.clear();
                 self.curves.clear();
+                self.nurbs_solids.clear();
+                self.nurbs_curves.clear();
+                self.subd_meshes.clear();
+                self.subd_smooth = true;
                 Ok("Cleared document".to_string())
             }
             other => Err(format!(
                 "unknown command '{other}'; supported: Box, Cylinder, Sphere, Cone, Torus, \
                  Plane, Rectangle, Circle, Line, ExtrudeCrv, Pipe, Beam, ArcPlane, SweepRect, \
                  ArrayPolar, ArrayLinear, Copy, Move, Rotate, Scale, \
-                 Mirror, PushPull, Inset, What, Clear"
+                 Mirror, PushPull, Inset, What, Clear, \
+                 SubDBox, SubDSphere, SubDCylinder, SubDTorus, SubDPlane, SubDSubdivide, \
+                 SubDExtrude, SubDInset, SubDCrease, SubDReflect, SubDTab, ToggleSubD, ToNURBS"
             )),
         }
     }
@@ -614,6 +983,16 @@ fn parse_vec3(token: &str, what: &str) -> CliResult<Vec3> {
         parse_f64(parts[1].trim(), what)?,
         parse_f64(parts[2].trim(), what)?,
     ))
+}
+
+/// SubD cage segment count: like `Parsed::segments` but allows 1..32
+/// (a single-quad cage face is normal for SubD boxes/planes).
+fn subd_seg(parsed: &Parsed, index: usize, aliases: &[&str], default: usize) -> CliResult<usize> {
+    let value = parsed.num(index, aliases, default as f64)?;
+    if !value.is_finite() || value < 1.0 {
+        return Ok(default);
+    }
+    Ok((value as usize).clamp(1, 32))
 }
 
 fn require_positive(what: &str, value: f64) -> CliResult<()> {
@@ -917,5 +1296,43 @@ fn mirror_curve(curve: &Curve, origin: Vec3, normal: Vec3) -> Curve {
             .collect(),
         closed: curve.closed,
         kind: curve.kind,
+    }
+}
+
+fn mirror_point(point: Vec3, origin: Vec3, normal: Vec3) -> Vec3 {
+    let n = normal.normalize();
+    let n = if n == Vec3::zero() { Vec3::unit_z() } else { n };
+    point - n.scale(2.0 * (point - origin).dot(n))
+}
+
+fn mirror_nurbs_curve(curve: &NurbsCurve, origin: Vec3, normal: Vec3) -> NurbsCurve {
+    NurbsCurve {
+        degree: curve.degree,
+        knots: curve.knots.clone(),
+        control_points: curve
+            .control_points
+            .iter()
+            .map(|cp| ControlPoint::new(mirror_point(cp.pos, origin, normal), cp.weight))
+            .collect(),
+        closed: curve.closed,
+    }
+}
+
+fn mirror_brep_solid(solid: &BrepSolid, origin: Vec3, normal: Vec3) -> BrepSolid {
+    let faces = solid
+        .faces
+        .iter()
+        .map(|face| {
+            let mut surface = face.surface.clone();
+            for cp in surface.control_points.iter_mut() {
+                cp.pos = mirror_point(cp.pos, origin, normal);
+            }
+            BrepFace::new(surface.flip_normal())
+        })
+        .collect();
+    BrepSolid {
+        name: solid.name.clone(),
+        faces,
+        closed: solid.closed,
     }
 }

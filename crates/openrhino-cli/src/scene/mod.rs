@@ -17,7 +17,7 @@ pub use export::{
 use std::path::Path;
 
 use openrhino_geom::{mesh_volume_and_area, BoundingBox, Curve, TriMesh, Vec3};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{json, Value};
 
 pub type CliResult<T> = Result<T, String>;
@@ -26,9 +26,155 @@ fn default_version() -> String {
     "1.0".to_string()
 }
 
+fn default_subd_smooth() -> bool {
+    true
+}
+
+// Serde mirror of `openrhino_nurbs::BrepSolid`: the NURBS crate derives
+// `Serialize`/`Deserialize` on its surfaces and curves but not on the
+// B-Rep wrappers, so `SceneDoc` (which) derives both traits serialises
+// solids through these plain-data stand-ins. JSON written before these
+// fields existed still loads: every new field defaults to empty/`true`.
+#[derive(Serialize, Deserialize)]
+struct BrepEdgeRepr {
+    curve: openrhino_nurbs::NurbsCurve,
+    reversed: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct TrimLoopRepr {
+    edges: Vec<BrepEdgeRepr>,
+    closed: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct BrepFaceRepr {
+    surface: openrhino_nurbs::NurbsSurface,
+    loops: Vec<TrimLoopRepr>,
+    reversed: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct BrepSolidRepr {
+    name: String,
+    faces: Vec<BrepFaceRepr>,
+    closed: bool,
+}
+
+fn brep_solid_repr(solid: &openrhino_nurbs::BrepSolid) -> BrepSolidRepr {
+    BrepSolidRepr {
+        name: solid.name.clone(),
+        closed: solid.closed,
+        faces: solid
+            .faces
+            .iter()
+            .map(|face| BrepFaceRepr {
+                surface: face.surface.clone(),
+                reversed: face.reversed,
+                loops: face
+                    .loops
+                    .iter()
+                    .map(|trim| TrimLoopRepr {
+                        closed: trim.closed,
+                        edges: trim
+                            .edges
+                            .iter()
+                            .map(|edge| BrepEdgeRepr {
+                                curve: edge.curve.clone(),
+                                reversed: edge.reversed,
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            })
+            .collect(),
+    }
+}
+
+fn brep_solid_from_repr(repr: BrepSolidRepr) -> openrhino_nurbs::BrepSolid {
+    openrhino_nurbs::BrepSolid {
+        name: repr.name,
+        closed: repr.closed,
+        faces: repr
+            .faces
+            .into_iter()
+            .map(|face| openrhino_nurbs::BrepFace {
+                surface: face.surface,
+                reversed: face.reversed,
+                loops: face
+                    .loops
+                    .into_iter()
+                    .map(|trim| openrhino_nurbs::TrimLoop {
+                        closed: trim.closed,
+                        edges: trim
+                            .edges
+                            .into_iter()
+                            .map(|edge| openrhino_nurbs::BrepEdge {
+                                curve: edge.curve,
+                                reversed: edge.reversed,
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            })
+            .collect(),
+    }
+}
+
+fn serialize_nurbs_solids<S>(
+    solids: &Vec<openrhino_nurbs::BrepSolid>,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    let reprs: Vec<BrepSolidRepr> = solids.iter().map(brep_solid_repr).collect();
+    reprs.serialize(serializer)
+}
+
+fn deserialize_nurbs_solids<'de, D>(
+    deserializer: D,
+) -> Result<Vec<openrhino_nurbs::BrepSolid>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let reprs = Vec::<BrepSolidRepr>::deserialize(deserializer)?;
+    Ok(reprs.into_iter().map(brep_solid_from_repr).collect())
+}
+
+fn nurbs_solids_equal(
+    a: &[openrhino_nurbs::BrepSolid],
+    b: &[openrhino_nurbs::BrepSolid],
+) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(x, y)| {
+            x.name == y.name
+                && x.closed == y.closed
+                && x.faces.len() == y.faces.len()
+                && x.faces.iter().zip(&y.faces).all(|(f, g)| {
+                    f.reversed == g.reversed
+                        && f.surface == g.surface
+                        && f.loops.len() == g.loops.len()
+                        && f.loops.iter().zip(&g.loops).all(|(l, m)| {
+                            l.closed == m.closed
+                                && l.edges.len() == m.edges.len()
+                                && l.edges.iter().zip(&m.edges).all(|(e, h)| {
+                                    e.reversed == h.reversed && e.curve == h.curve
+                                })
+                        })
+                })
+        })
+}
+
 /// A versioned scene: the meshes and curves produced by a blueprint graph,
 /// the `cmd` command language, or a CAD import.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+///
+/// Alongside the tessellated display meshes/curves, primitive commands
+/// also store exact `openrhino-nurbs` B-Rep solids/curves (used for
+/// true NURBS STEP export) and `openrhino-subd` control cages. All new
+/// fields are serde-defaulted, so pre-existing scene JSON loads
+/// unchanged.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SceneDoc {
     #[serde(default = "default_version")]
     pub version: String,
@@ -36,6 +182,31 @@ pub struct SceneDoc {
     pub meshes: Vec<TriMesh>,
     #[serde(default)]
     pub curves: Vec<Curve>,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "serialize_nurbs_solids",
+        deserialize_with = "deserialize_nurbs_solids"
+    )]
+    pub nurbs_solids: Vec<openrhino_nurbs::BrepSolid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nurbs_curves: Vec<openrhino_nurbs::NurbsCurve>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subd_meshes: Vec<openrhino_subd::SubDMesh>,
+    #[serde(default = "default_subd_smooth")]
+    pub subd_smooth: bool,
+}
+
+impl PartialEq for SceneDoc {
+    fn eq(&self, other: &Self) -> bool {
+        self.version == other.version
+            && self.meshes == other.meshes
+            && self.curves == other.curves
+            && nurbs_solids_equal(&self.nurbs_solids, &other.nurbs_solids)
+            && self.nurbs_curves == other.nurbs_curves
+            && self.subd_meshes == other.subd_meshes
+            && self.subd_smooth == other.subd_smooth
+    }
 }
 
 impl Default for SceneDoc {
@@ -44,6 +215,10 @@ impl Default for SceneDoc {
             version: default_version(),
             meshes: Vec::new(),
             curves: Vec::new(),
+            nurbs_solids: Vec::new(),
+            nurbs_curves: Vec::new(),
+            subd_meshes: Vec::new(),
+            subd_smooth: true,
         }
     }
 }
@@ -109,6 +284,9 @@ impl SceneDoc {
             "meshes": self.meshes.len(),
             "curve_count": self.curves.len(),
             "curves": self.curves.len(),
+            "nurbs_solid_count": self.nurbs_solids.len(),
+            "nurbs_curve_count": self.nurbs_curves.len(),
+            "subd_count": self.subd_meshes.len(),
             "object_count": self.meshes.len() + self.curves.len(),
             "vertex_count": self.vertex_count(),
             "vertices": self.vertex_count(),
@@ -399,5 +577,66 @@ mod tests {
         assert!(scripted.apply_script("# only comments\n// nothing else").is_err());
         assert!(scripted.apply_command("Duplicate").is_ok());
         assert_eq!(scripted.meshes.len(), 2);
+    }
+
+    #[test]
+    fn box_nurbs_step_export_is_real_b_spline() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Box 4 5 6").unwrap();
+        assert_eq!(doc.nurbs_solids.len(), 1);
+        assert_eq!(doc.summary()["nurbs_solid_count"], json!(1));
+        approx(doc.volume(), 120.0);
+
+        // Move transforms the stored B-Rep solid with the display mesh.
+        doc.apply_command("Move 10,0,0").unwrap();
+        approx(doc.nurbs_solids[0].bounding_box().min.x, 8.0);
+
+        let step_path = temp_path("nurbs_box", "step");
+        doc.export_to(&step_path).unwrap();
+        let text = std::fs::read_to_string(&step_path).unwrap();
+        assert!(
+            text.contains("B_SPLINE_SURFACE_WITH_KNOTS"),
+            "missing B-spline surface in STEP:\n{text}"
+        );
+        assert!(text.contains("ADVANCED_FACE"));
+        let _ = std::fs::remove_file(&step_path);
+    }
+
+    #[test]
+    fn subd_box_extrude_to_nurbs_step_export() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("SubDBox 2 2 2; SubDExtrude 0 1.5; ToNURBS")
+            .unwrap();
+        assert_eq!(doc.subd_meshes.len(), 1);
+        assert_eq!(doc.summary()["subd_count"], json!(1));
+        assert!(!doc.nurbs_solids.is_empty());
+
+        let step_path = temp_path("subd_tonurbs", "step");
+        doc.export_to(&step_path).unwrap();
+        let text = std::fs::read_to_string(&step_path).unwrap();
+        assert!(text.contains("B_SPLINE_SURFACE_WITH_KNOTS"));
+        assert!(text.contains("ADVANCED_FACE"));
+        let _ = std::fs::remove_file(&step_path);
+    }
+
+    #[test]
+    fn subd_sphere_tab_toggles_triangle_counts() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("SubDSphere 2").unwrap();
+        assert_eq!(doc.subd_meshes.len(), 1);
+        assert!(doc.subd_smooth);
+        let smooth_tris = doc.meshes.last().unwrap().triangle_count();
+
+        doc.apply_command("SubDTab").unwrap();
+        assert!(!doc.subd_smooth);
+        let box_tris = doc.meshes.last().unwrap().triangle_count();
+        assert!(
+            box_tris < smooth_tris,
+            "box triangles {box_tris} should be below smooth {smooth_tris}"
+        );
+
+        doc.apply_command("ToggleSubD").unwrap();
+        assert!(doc.subd_smooth);
+        assert_eq!(doc.meshes.last().unwrap().triangle_count(), smooth_tris);
     }
 }

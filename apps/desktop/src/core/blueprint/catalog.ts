@@ -132,6 +132,24 @@ export function buildCatalog(): NodeSpec[] {
       [inp("a", "Float", fv(0)), inp("b", "Float", fv(1))], [outp("result", "Float", fv(0))],
     ),
     spec(
+      "math.pow", "Pow", "Math", true, "Pure node: base raised to the power exp.",
+      [inp("base", "Float", fv(2)), inp("exp", "Float", fv(2))], [outp("result", "Float", fv(0))],
+    ),
+    spec(
+      "math.lerp", "Lerp", "Math", true,
+      "Pure node linearly interpolating between a and b by t: a + (b - a) * t.",
+      [inp("a", "Float", fv(0)), inp("b", "Float", fv(1)), inp("t", "Float", fv(0.5))],
+      [outp("result", "Float", fv(0))],
+    ),
+    spec(
+      "math.clamp", "Clamp", "Math", true, "Pure node clamping value into the [min, max] range.",
+      [
+        inp("value", "Float", fv(0.5)), inp("min", "Float", fv(0)),
+        inp("max", "Float", fv(1)),
+      ],
+      [outp("result", "Float", fv(0))],
+    ),
+    spec(
       "math.remap", "Remap", "Math", true,
       "Pure node linearly remapping value from [in_min, in_max] to [out_min, out_max].",
       [
@@ -209,6 +227,62 @@ export function buildCatalog(): NodeSpec[] {
       [
         inp("span", "Float", fv(12)), inp("height", "Float", fv(4)),
         inp("amplitude", "Float", fv(0.5)), inp("samples", "Int", iv(48)),
+      ],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "curve.arc_plane", "Arc on Plane", "Curve", true,
+      "Pure node creating an arc curve on an arbitrary construction plane.",
+      [
+        inp("plane", "Plane"), inp("radius", "Float", fv(5)),
+        inp("start_deg", "Float", fv(0)), inp("end_deg", "Float", fv(180)),
+        inp("segments", "Int", iv(24)),
+      ],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "curve.circle_plane", "Circle on Plane", "Curve", true,
+      "Pure node creating a closed circular curve on an arbitrary construction plane.",
+      [
+        inp("plane", "Plane"), inp("radius", "Float", fv(5)),
+        inp("segments", "Int", iv(32)),
+      ],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "curve.rectangle_plane", "Rectangle on Plane", "Curve", true,
+      "Pure node creating a closed rectangular curve on an arbitrary construction plane.",
+      [
+        inp("plane", "Plane"), inp("width", "Float", fv(6)),
+        inp("depth", "Float", fv(4)),
+      ],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "curve.polyline", "Polyline", "Curve", true,
+      "Pure node creating a polyline curve from a JSON array of [x,y,z] or {x,y,z} points.",
+      [
+        inp("points_json", "String", sv("[[0,0,0],[5,0,0],[5,0,5]]")),
+        inp("closed", "Bool", bv(false)),
+      ],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "curve.nurbs_points", "NURBS Points", "Curve", true,
+      "Pure node creating a NURBS curve through control points parsed from a JSON array of [x,y,z] or {x,y,z} points.",
+      [
+        inp("points_json", "String", sv("[[0,0,0],[2,0,3],[5,0,4],[8,0,0]]")),
+        inp("closed", "Bool", bv(false)), inp("samples", "Int", iv(32)),
+      ],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "curve.rotate_axis", "Rotate Curve Axis", "Curve", true,
+      "Pure node rotating a curve around an arbitrary axis through an origin.",
+      [
+        inp("curve", "Curve", emptyCurvePin()),
+        inp("origin", "Vec3", vecPin(0, 0, 0)), inp("axis", "Vec3", vecPin(0, 0, 1)),
+        inp("angle_deg", "Float", fv(90)),
       ],
       [outp("curve", "Curve", emptyCurvePin())],
     ),
@@ -305,6 +379,36 @@ export function buildCatalog(): NodeSpec[] {
       [outp("geometry", "Geometry", emptyGeometryPin()), outp("curves", "CurveList")],
     ),
     spec(
+      "solid.beam", "Beam", "Solid", true,
+      "Pure node creating a (possibly tapered) rectangular beam between start and end points.",
+      [
+        inp("start", "Vec3", vecPin(0, 0, 0)), inp("end", "Vec3", vecPin(0, 0, 5)),
+        inp("width", "Float", fv(0.4)), inp("depth", "Float", fv(0.4)),
+        inp("end_width", "Float", fv(0)), inp("end_depth", "Float", fv(0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.sweep_rect", "Sweep Rect", "Solid", true,
+      "Pure node sweeping a rectangular section along a curve.",
+      [
+        inp("curve", "Curve", emptyCurvePin()),
+        inp("width", "Float", fv(0.4)), inp("depth", "Float", fv(0.2)),
+        inp("up", "Vec3", vecPin(0, 0, 1)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.loft_sections", "Loft Sections", "Solid", true,
+      "Pure node lofting through up to four section curves (non-empty sections, at least two required).",
+      [
+        inp("a", "Curve", emptyCurvePin()), inp("b", "Curve", emptyCurvePin()),
+        inp("c", "Curve", emptyCurvePin()), inp("d", "Curve", emptyCurvePin()),
+        inp("cap", "Bool", bv(true)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
       "transform.move", "Move", "Transform", true,
       "Pure node translating a geometry by an offset vector.",
       [inp("geometry", "Geometry", emptyGeometryPin()), inp("offset", "Vec3", vecPin(0, 0, 0))],
@@ -316,6 +420,16 @@ export function buildCatalog(): NodeSpec[] {
       [
         inp("geometry", "Geometry", emptyGeometryPin()),
         inp("angle_deg", "Float", fv(0)), inp("center", "Vec3", vecPin(0, 0, 0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "transform.rotate_axis", "Rotate Axis", "Transform", true,
+      "Pure node rotating a geometry around an arbitrary axis through an origin.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("origin", "Vec3", vecPin(0, 0, 0)), inp("axis", "Vec3", vecPin(0, 0, 1)),
+        inp("angle_deg", "Float", fv(90)),
       ],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),

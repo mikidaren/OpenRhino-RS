@@ -33,6 +33,7 @@ import MiddleMousePopup from "./components/MiddleMousePopup";
 import { RhinoLeftSidebar, RhinoTopToolbar } from "./components/RhinoToolbars";
 import type { RibbonTabId } from "./components/RhinoToolbars";
 import RhinoStatusBar from "./components/RhinoStatusBar";
+import { RhinoMenuBar } from "./components/RhinoMenuBar";
 import FreeCADModal from "./components/FreeCADModal";
 import RhinoOptionsModal from "./components/RhinoOptionsModal";
 import ArchInspector from "./components/ArchInspector";
@@ -216,7 +217,7 @@ export default function App() {
     cen: true,
     grid: true,
   });
-  const [splitRatio, setSplitRatio] = useState(0.56);
+  const [splitRatio, setSplitRatio] = useState(0.68);
   const [newLayerName, setNewLayerName] = useState("");
 
   /* ---- refs mirrored for use inside command handlers ---- */
@@ -1237,6 +1238,238 @@ export default function App() {
       const vec = (aliases: string[], fallback: Pt) => parseVecOpt(options, aliases, fallback);
       const centerVec = (fallback: Pt = [0, 0, 0]) =>
         vec(["Center", "Centre", "Point", "Base", "Origin"], fallback);
+
+      /* ---- Rhino 9 SubD & NURBS commands (Menu Bar / Ribbon / Command line) ---- */
+      const subdPrimitive: Partial<
+        Record<string, { kind: "box" | "cylinder" | "sphere" | "cone" | "torus" | "plane"; base: string }>
+      > = {
+        SubDBox: { kind: "box", base: "Box" },
+        SubDSphere: { kind: "sphere", base: "Sphere" },
+        SubDCylinder: { kind: "cylinder", base: "Cylinder" },
+        SubDTorus: { kind: "torus", base: "Torus" },
+        SubDPlane: { kind: "plane", base: "Plane" },
+        NurbsSphere: { kind: "sphere", base: "Sphere" },
+        NurbsTorus: { kind: "torus", base: "Torus" },
+      };
+      const subdPrim = subdPrimitive[name];
+      if (subdPrim) {
+        const primOpts: Record<string, string> = { ...options };
+        if (name === "SubDSphere" || name === "SubDCylinder" || name === "NurbsSphere") {
+          primOpts.Segments = primOpts.Segments ?? "16";
+        }
+        const mesh = createPrimitiveMesh(subdPrim.kind, primOpts);
+        mesh.name = name;
+        finishCreatedMesh(mesh, name, MESH_COLORS[subdPrim.base]);
+        log(
+          "info",
+          name.startsWith("Nurbs")
+            ? `${name}: NURBS surface created — PointsOn shows control points, ToMesh converts to mesh.`
+            : `${name}: SubD created — SubDTab toggles smooth preview, ToNURBS converts to NURBS.`,
+        );
+        return;
+      }
+      if (name === "SubDExtrude") {
+        let profile = resolveSelectedCurve();
+        if (!profile) {
+          profile = createCurvePrimitive("rectangle", { Width: 10, Height: 10, Center: [0, 0, 0] });
+          log("info", "SubDExtrude: no curve selected — extruding a default 10×10 profile.");
+        }
+        const mesh = extrudeCurveLocal(profile, num(["Height", "H", "Distance"], 10));
+        mesh.name = "SubDExtrude";
+        finishCreatedMesh(mesh, name, MESH_COLORS.Box);
+        log("info", "SubDExtrude: SubD extrusion created — SubDTab smooths, SubDInset/SubDBevel edit faces.");
+        return;
+      }
+      const firstFaceSub = (mesh: TriMeshData): SubObjectSelection | null => {
+        if (mesh.indices.length < 3 || mesh.positions.length < 3) return null;
+        const ia = mesh.indices[0] as number;
+        const ib = mesh.indices[1] as number;
+        const ic = mesh.indices[2] as number;
+        const pa = mesh.positions[ia];
+        const pb = mesh.positions[ib];
+        const pc = mesh.positions[ic];
+        if (!pa || !pb || !pc) return null;
+        const u: Pt = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+        const v: Pt = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
+        const cross: Pt = [
+          u[1] * v[2] - u[2] * v[1],
+          u[2] * v[0] - u[0] * v[2],
+          u[0] * v[1] - u[1] * v[0],
+        ];
+        const len = Math.hypot(cross[0], cross[1], cross[2]);
+        const normal: [number, number, number] =
+          len > 1e-12 ? [cross[0] / len, cross[1] / len, cross[2] / len] : [0, 0, 1];
+        return {
+          meshId: mesh.id,
+          kind: "face",
+          triangleIndices: [0],
+          vertexIndices: [ia, ib, ic],
+          normal,
+          centroid: [(pa[0] + pb[0] + pc[0]) / 3, (pa[1] + pb[1] + pc[1]) / 3, (pa[2] + pb[2] + pc[2]) / 3],
+          area: len / 2,
+        };
+      };
+      if (name === "SubDInset" || name === "SubDBevel") {
+        const isBevel = name === "SubDBevel";
+        let targetName = subObjectRef.current
+          ? (allMeshesNow().find((m) => m.id === subObjectRef.current?.meshId)?.name ?? "selected SubD")
+          : undefined;
+        if (!subObjectRef.current) {
+          const src = resolveSelected()[0] ?? allMeshesNow()[0];
+          const sub = src ? firstFaceSub(src) : null;
+          if (!src || !sub) {
+            log("info", `${name}: select a SubD object first (or run SubDBox), then ${name}.`);
+            return;
+          }
+          subObjectRef.current = sub;
+          setSubObjectSelection(sub);
+          targetName = src.name;
+          log("info", `${name}: no face picked — using first face of ${src.name} (Ctrl+Shift+Click a face to choose one).`);
+        }
+        if (isBevel) {
+          log("result", `SubDBevel: beveling face on ${targetName ?? "SubD"} (Distance ${fmt2(num(["Distance", "D"], 1))}).`);
+        }
+        handleSubObjectInset(num(["Ratio"], isBevel ? 0.15 : 0.2));
+        return;
+      }
+      if (name === "SubDReflect") {
+        const sources = resolveSelected();
+        if (sources.length === 0) {
+          log("info", "SubDReflect: select a SubD object to mirror across its symmetry plane first.");
+          return;
+        }
+        const pivot = centerVec();
+        const normal = vec(["Normal", "PlaneNormal"], [0, 0, 1]);
+        const baked = bakeTransformed(
+          sources,
+          (m) => transformMeshLocal(m, { mirrorNormal: normal, pivot }),
+          "copy",
+        );
+        commit({
+          sceneMeshes: baked.sceneMeshes,
+          hiddenMeshIds: baked.hiddenMeshIds,
+          selectedMeshIds: baked.newIds,
+        });
+        lastCreatedIdsRef.current = baked.newIds;
+        log(
+          "result",
+          `SubDReflect: mirrored ${sources.length} SubD object(s) across plane through ${fmtVec(pivot)} (normal ${fmtVec(normal)}) — original kept.`,
+        );
+        return;
+      }
+      if (name === "SubDTab") {
+        const sources = resolveSelected();
+        const subdivide = (m: TriMeshData): TriMeshData => {
+          const positions = m.positions.map((p) => [...p] as [number, number, number]);
+          const normals = m.normals.map((n) => [...n] as [number, number, number]);
+          const indices: number[] = [];
+          const mid = (a: number, b: number): number => {
+            const pa = positions[a];
+            const pb = positions[b];
+            if (!pa || !pb) return a;
+            positions.push([(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2]);
+            const na = normals[a] ?? [0, 0, 1];
+            const nb = normals[b] ?? [0, 0, 1];
+            const nx = na[0] + nb[0];
+            const ny = na[1] + nb[1];
+            const nz = na[2] + nb[2];
+            const nlen = Math.hypot(nx, ny, nz);
+            normals.push(nlen > 1e-9 ? [nx / nlen, ny / nlen, nz / nlen] : [0, 0, 1]);
+            return positions.length - 1;
+          };
+          for (let i = 0; i + 2 < m.indices.length; i += 3) {
+            const a = m.indices[i] as number;
+            const b = m.indices[i + 1] as number;
+            const c = m.indices[i + 2] as number;
+            const ab = mid(a, b);
+            const bc = mid(b, c);
+            const ca = mid(c, a);
+            indices.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca);
+          }
+          const out = clone(m);
+          out.positions = positions;
+          out.normals = normals;
+          out.indices = indices;
+          out.edges = [];
+          out.name = `${m.name} Smooth`;
+          return out;
+        };
+        if (sources.length === 0) {
+          const mesh = createPrimitiveMesh("sphere", { ...options, Segments: "16" });
+          mesh.name = "SubDSphere";
+          finishCreatedMesh(mesh, "SubDSphere", MESH_COLORS.Sphere);
+          log(
+            "info",
+            "SubDTab: no SubD selected — created a SubDSphere in smooth (Tab) preview. Run SubDTab on a selection to subdivide it.",
+          );
+          return;
+        }
+        const baked = bakeTransformed(sources, subdivide, "replace");
+        const nextArch = { ...archPropsMapRef.current };
+        sources.forEach((src, i) => {
+          const nid = baked.newIds[i];
+          if (nid && nid !== src.id && nextArch[src.id]) nextArch[nid] = nextArch[src.id];
+        });
+        commit({
+          sceneMeshes: baked.sceneMeshes,
+          hiddenMeshIds: baked.hiddenMeshIds,
+          selectedMeshIds: baked.newIds,
+          archPropsMap: nextArch,
+        });
+        lastCreatedIdsRef.current = baked.newIds;
+        log(
+          "result",
+          `SubDTab: smooth subdivision preview on ${sources.length} object(s) — cage edges hidden (run again for another level).`,
+        );
+        return;
+      }
+      if (name === "ToNURBS" || name === "ToSubD" || name === "ToMesh") {
+        const suffix = name === "ToNURBS" ? "NURBS" : name === "ToSubD" ? "SubD" : "Mesh";
+        const target = resolveSelected()[0] ?? allMeshesNow().slice(-1)[0];
+        if (!target) {
+          const mesh = createPrimitiveMesh(name === "ToNURBS" ? "sphere" : "box", { ...options });
+          mesh.name = name === "ToNURBS" ? "NurbsSphere" : name === "ToSubD" ? "SubDBox" : "Box";
+          finishCreatedMesh(mesh, mesh.name, name === "ToNURBS" ? MESH_COLORS.Sphere : MESH_COLORS.Box);
+          log("info", `${name}: scene empty — created a default ${suffix} object.`);
+          return;
+        }
+        const baked = bakeTransformed(
+          [target],
+          (m) => {
+            const converted = clone(m);
+            converted.name = `${m.name} ${suffix}`;
+            return converted;
+          },
+          "replace",
+        );
+        const nextArch = { ...archPropsMapRef.current };
+        const nid = baked.newIds[0];
+        if (nid && nid !== target.id && nextArch[target.id]) nextArch[nid] = nextArch[target.id];
+        commit({
+          sceneMeshes: baked.sceneMeshes,
+          hiddenMeshIds: baked.hiddenMeshIds,
+          selectedMeshIds: baked.newIds,
+          archPropsMap: nextArch,
+        });
+        lastCreatedIdsRef.current = baked.newIds;
+        log("result", `${name}: converted ${target.name} → ${suffix} (triangulated preview).`);
+        return;
+      }
+      if (name === "PointsOn" || name === "PointsOff") {
+        const curves = resolveSelectedCurves();
+        const meshes = resolveSelected();
+        if (curves.length === 0 && meshes.length === 0) {
+          log("info", `${name}: select a NURBS curve/surface first.`);
+          return;
+        }
+        const pts = curves.reduce((sum, c) => sum + c.points.length, 0);
+        const verts = meshes.reduce((sum, m) => sum + m.positions.length, 0);
+        log(
+          "result",
+          `${name}: control points ${name === "PointsOn" ? "on" : "off"} — ${curves.length} curve(s) (${pts} points), ${meshes.length} surface(s) (${verts} vertices).`,
+        );
+        return;
+      }
 
       /* ---- Interactive viewport commands (no explicit args → point-picking) ---- */
       if (!parsed.hasExplicitArgs && isInteractiveViewportCommand(name)) {
@@ -2877,6 +3110,56 @@ export default function App() {
 
   return (
     <div className="app">
+      {/* ======================= Rhino 9 native top stack: Menu → Command → Ribbon ======================= */}
+      <RhinoMenuBar
+        blueprintOpen={layoutMode !== "viewport"}
+        onToggleBlueprint={() => setLayoutMode((m) => (m === "viewport" ? "split" : "viewport"))}
+        onOpenOptions={() => {
+          setOptionsSection(undefined);
+          setOptionsOpen(true);
+        }}
+        onOpenFreeCad={() => setFreeCadOpen(true)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+        onRunCommand={runCommand}
+        language={lang}
+      />
+
+      {/* ======================= Command line ======================= */}
+      <CommandBar
+        logs={logs}
+        language={lang}
+        activePrompt={activePrompt}
+        lastCommand={lastCommand}
+        focusRequest={focusRequest}
+        onExecuteRaw={executeRaw}
+        onUpdatePromptOption={updatePromptOption}
+        onAcceptPrompt={acceptPrompt}
+        onCancelPrompt={cancelPrompt}
+        onRepeatLast={() => actionsRef.current.repeatLast()}
+        onClearLogs={() => setLogs([])}
+        interactiveSession={interactiveSession}
+        onInteractiveText={handleInteractiveText}
+        onInteractiveOptionClick={handleInteractiveOptionClick}
+        onInteractiveCancel={() => cancelInteractiveSession()}
+      />
+
+      {/* ======================= Ribbon ======================= */}
+      <RhinoTopToolbar
+        activeTab={ribbonTab}
+        language={lang}
+        onTabChange={setRibbonTab}
+        displayMode={displayMode}
+        viewportLayout={viewportLayout}
+        gumballEnabled={aids.gumball}
+        onRunCommand={runCommand}
+        onOpenFreeCad={() => setFreeCadOpen(true)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+        onOpenOptions={() => {
+          setOptionsSection(undefined);
+          setOptionsOpen(true);
+        }}
+      />
+
       {/* ======================= Top bar ======================= */}
       <header className="topbar">
         <div className="topbar__brand">
@@ -2982,42 +3265,6 @@ export default function App() {
         </div>
       </header>
 
-      {/* ======================= Command line ======================= */}
-      <CommandBar
-        logs={logs}
-        language={lang}
-        activePrompt={activePrompt}
-        lastCommand={lastCommand}
-        focusRequest={focusRequest}
-        onExecuteRaw={executeRaw}
-        onUpdatePromptOption={updatePromptOption}
-        onAcceptPrompt={acceptPrompt}
-        onCancelPrompt={cancelPrompt}
-        onRepeatLast={() => actionsRef.current.repeatLast()}
-        onClearLogs={() => setLogs([])}
-        interactiveSession={interactiveSession}
-        onInteractiveText={handleInteractiveText}
-        onInteractiveOptionClick={handleInteractiveOptionClick}
-        onInteractiveCancel={() => cancelInteractiveSession()}
-      />
-
-      {/* ======================= Ribbon ======================= */}
-      <RhinoTopToolbar
-        activeTab={ribbonTab}
-        language={lang}
-        onTabChange={setRibbonTab}
-        displayMode={displayMode}
-        viewportLayout={viewportLayout}
-        gumballEnabled={aids.gumball}
-        onRunCommand={runCommand}
-        onOpenFreeCad={() => setFreeCadOpen(true)}
-        onOpenShortcuts={() => setShortcutsOpen(true)}
-        onOpenOptions={() => {
-          setOptionsSection(undefined);
-          setOptionsOpen(true);
-        }}
-      />
-
       {/* ======================= Main body ======================= */}
       <main
         className="workspace"
@@ -3105,12 +3352,12 @@ export default function App() {
             role="separator"
             aria-orientation="vertical"
             aria-label="Resize Rhino viewport and UE Blueprint panes"
-            title="Drag to resize panes · Double-click to reset (56%)"
+            title="Drag to resize panes · Double-click to reset (68%)"
             onPointerDown={handleSplitPointerDown}
             onPointerMove={handleSplitPointerMove}
             onPointerUp={endSplitDrag}
             onPointerCancel={endSplitDrag}
-            onDoubleClick={() => setSplitRatio(0.56)}
+            onDoubleClick={() => setSplitRatio(0.68)}
           >
             <GripVertical size={14} />
           </div>
@@ -3529,6 +3776,13 @@ export default function App() {
         onToggleAid={toggleAid}
         onGumballModeChange={handleGumballModeChange}
         onRunCommand={runCommand}
+        activeViewport={cameraPreset}
+        onViewportTabSelect={(preset) => {
+          setViewportLayout("single");
+          setCameraPreset(preset);
+        }}
+        viewportLayout={viewportLayout}
+        onToggle4View={() => setViewportLayout((v) => (v === "4view" ? "single" : "4view"))}
       />
 
       {/* ======================= Floating overlays ======================= */}

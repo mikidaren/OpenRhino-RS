@@ -278,7 +278,7 @@
   align-items: center;
   gap: 4px;
   padding: 3px 8px;
-  border-radius: 999px;
+  border-radius: 3px;
   border: 1px solid rgba(124, 240, 190, 0.5);
   background: rgba(14, 46, 38, 0.76);
   color: #8ff0c4;
@@ -287,4 +287,30 @@
   letter-spacing: 0.03em;
   pointer-events: none;
 }
+
+/* ==========================================================================
+   Wave A W6 — Rhino 9 compact viewport HUD (sharp corners, #1f6feb active)
+   ========================================================================== */
+.vp-hud--top-left { top: 6px; left: 6px; gap: 6px; }
+.vp-hud--top-right { top: 6px; right: 6px; gap: 6px; }
+.vp-hud--bottom-left { left: 6px; bottom: 6px; }
+.vp-hud--bottom-right { right: 6px; bottom: 6px; }
+.vp-hud__group { border-radius: 3px; padding: 2px; gap: 1px; }
+.vp-pill { border-radius: 3px; padding: 3px 8px; font-size: 10.5px; }
+.vp-pill.is-active { background: #1f6feb; box-shadow: none; }
+.vp-pill--action { border-radius: 3px; }
+.vp-chip { border-radius: 3px; padding: 3px 8px; font-size: 10.5px; }
+.vp-stats { border-radius: 3px; padding: 5px 10px; font-size: 10.5px; gap: 4px 10px; }
+.vp-hint { border-radius: 3px; padding: 3px 7px; font-size: 10px; }
+.vp-axes-legend { border-radius: 3px; padding: 2px 7px; font-size: 10px; }
+.vp-dim-badge { border-radius: 3px; padding: 3px 8px; font-size: 10.5px; }
+.vp-osnap-tag { border-radius: 3px; padding: 2px 6px; font-size: 10px; }
+.vp-empty { border-radius: 3px; padding: 12px 16px; }
+.vp-view-tab { border-radius: 3px; padding: 2px 8px; font-size: 10.5px; }
+.vp-view-tab--tl { top: 6px; left: 6px; }
+.vp-view-tab--tr { top: 6px; right: 6px; }
+.vp-view-tab--bl { bottom: 6px; left: 6px; }
+.vp-view-tab--br { bottom: 6px; right: 6px; }
+.viewport3d.is-4view .vp-hud--top-right { top: 36px; }
+.sun-quick-slider { border-radius: 3px; padding: 3px 8px; font-size: 10px; }
 

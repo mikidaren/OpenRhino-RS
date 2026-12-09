@@ -3,7 +3,9 @@
 //! memoization.
 
 mod curves;
+mod lists;
 mod math;
+mod nurbs_subd;
 mod solids;
 mod transforms;
 
@@ -99,6 +101,7 @@ fn default_for_pin_type(pin_type: PinType) -> PinValue {
         PinType::Curve => PinValue::Curve(empty_curve()),
         PinType::Geometry => PinValue::Geometry(empty_mesh()),
         PinType::FloatList => PinValue::FloatList(Vec::new()),
+        PinType::Vec3List => PinValue::Vec3List(Vec::new()),
         PinType::CurveList => PinValue::CurveList(Vec::new()),
         PinType::GeometryList => PinValue::GeometryList(Vec::new()),
     }
@@ -354,6 +357,12 @@ impl<'a> Evaluator<'a> {
         if let Some(outputs) = self.compute_transform_node(node) {
             return outputs;
         }
+        if let Some(outputs) = self.compute_list_node(node) {
+            return outputs;
+        }
+        if let Some(outputs) = self.compute_nurbs_subd_node(node) {
+            return outputs;
+        }
         default_outputs(spec)
     }
 
@@ -479,7 +488,15 @@ impl<'a> Evaluator<'a> {
             | "transform.rotate_z" | "transform.rotate_axis" | "transform.scale"
             | "transform.twist"
             | "transform.linear_array" | "transform.polar_array"
-            | "transform.mirror" | "transform.merge" => {
+            | "transform.mirror" | "transform.merge" | "list.range"
+            | "list.series" | "list.length" | "list.get_float" | "list.remap"
+            | "list.eval_expr" | "list.make_vec3" | "list.curve_divide"
+            | "list.beams_between" | "list.copy_to_points"
+            | "list.loft_curve_list" | "list.polyline_from_points"
+            | "list.nurbs_from_points" | "nurbs.cylinder" | "nurbs.sphere"
+            | "nurbs.torus" | "nurbs.revolve" | "nurbs.loft" | "nurbs.sweep1"
+            | "subd.box" | "subd.sphere" | "subd.cylinder" | "subd.torus"
+            | "subd.extrude_box" | "subd.to_nurbs_box" => {
                 self.diagnose(
                     Some(&node.id),
                     "warning",

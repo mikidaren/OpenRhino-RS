@@ -14,15 +14,16 @@
   --bg-2: #1d2129;
   --bg-3: #21252e;
   --bg-4: #252a34;
-  --line: rgba(255, 255, 255, 0.075);
-  --line-strong: rgba(255, 255, 255, 0.13);
+  /* Rhino 9 console hairlines + Rhino-blue accent (#1f6feb) */
+  --line: #2d3138;
+  --line-strong: #3d434d;
   --text-0: #f2f4f7;
   --text-1: #c9cfda;
   --text-2: #9aa3b2;
   --text-3: #6d7686;
-  --accent: #3b9eff;
-  --accent-soft: rgba(59, 158, 255, 0.18);
-  --accent-solid: #2f7fd0;
+  --accent: #1f6feb;
+  --accent-soft: rgba(31, 111, 235, 0.18);
+  --accent-solid: #1f6feb;
   --amber: #f5c842;
   --gold: #f5c842;
   --mint: #34d399;

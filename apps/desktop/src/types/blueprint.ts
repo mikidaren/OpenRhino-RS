@@ -54,7 +54,8 @@ export type PinType =
   | "Geometry"
   | "FloatList"
   | "CurveList"
-  | "GeometryList";
+  | "GeometryList"
+  | "Vec3List";
 
 export type PinDirection = "Input" | "Output";
 
@@ -70,7 +71,8 @@ export type PinValue =
   | { kind: "Geometry"; value: TriMeshData }
   | { kind: "FloatList"; value: number[] }
   | { kind: "CurveList"; value: CurveData[] }
-  | { kind: "GeometryList"; value: TriMeshData[] };
+  | { kind: "GeometryList"; value: TriMeshData[] }
+  | { kind: "Vec3List"; value: Vec3[] };
 
 export interface PinDef {
   id: string;
@@ -89,7 +91,9 @@ export type NodeCategory =
   | "Solid"
   | "Transform"
   | "Output"
-  | "FreeCAD";
+  | "FreeCAD"
+  | "List"
+  | "SubD";
 
 export interface NodeSpec {
   kind: string;

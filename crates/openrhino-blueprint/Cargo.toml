@@ -10,3 +10,5 @@ serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 openrhino-geom.workspace = true
+openrhino-nurbs.workspace = true
+openrhino-subd.workspace = true

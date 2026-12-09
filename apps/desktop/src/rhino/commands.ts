@@ -12,7 +12,8 @@ export type RhinoCommandCategory =
   | "Display"
   | "Analysis"
   | "File"
-  | "Blueprint";
+  | "Blueprint"
+  | "SubD";
 
 export interface CommandOptionSpec {
   key: string;
@@ -278,6 +279,131 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     summary: "Inset a selected solid face toward its centroid",
     prompt: "Inset — Ctrl+Shift+Click a solid face, then enter Ratio:",
     options: [opt("Ratio", "number", "0.2")],
+  }),
+
+  // ---- Rhino 9 SubD & NURBS ----
+  c({
+    name: "SubDBox", aliases: [], category: "SubD",
+    summary: "Create a SubD box (Rhino 9 SubD primitive)",
+    prompt: "SubDBox options — enter dimensions or press Enter/Space to accept",
+    options: [
+      opt("Width", "number", "10"),
+      opt("Depth", "number", "10"),
+      opt("Height", "number", "10"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+  }),
+  c({
+    name: "SubDSphere", aliases: [], category: "SubD",
+    summary: "Create a SubD sphere",
+    prompt: "SubDSphere options — enter radius or press Enter/Space to accept",
+    options: [opt("Radius", "number", "5"), opt("Center", "vec3", "0,0,0")],
+  }),
+  c({
+    name: "SubDCylinder", aliases: [], category: "SubD",
+    summary: "Create a SubD cylinder",
+    prompt: "SubDCylinder options — enter radius/height or press Enter/Space to accept",
+    options: [
+      opt("Radius", "number", "5"),
+      opt("Height", "number", "10"),
+      opt("Center", "vec3", "0,0,0"),
+      opt("Axis", "vec3", "0,0,1"),
+    ],
+  }),
+  c({
+    name: "SubDTorus", aliases: [], category: "SubD",
+    summary: "Create a SubD torus",
+    prompt: "SubDTorus options — enter radii or press Enter/Space to accept",
+    options: [
+      opt("MajorRadius", "number", "10"),
+      opt("MinorRadius", "number", "3"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+  }),
+  c({
+    name: "SubDPlane", aliases: [], category: "SubD",
+    summary: "Create a SubD plane (flat quad grid surface)",
+    prompt: "SubDPlane options — enter dimensions or press Enter/Space to accept",
+    options: [
+      opt("Width", "number", "10"),
+      opt("Height", "number", "10"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+  }),
+  c({
+    name: "SubDExtrude", aliases: ["SubDExt"], category: "SubD",
+    summary: "Extrude a curve/face into a SubD object",
+    prompt: "SubDExtrude options — enter height/direction or press Enter/Space to accept",
+    options: [
+      opt("Height", "number", "10"),
+      opt("Direction", "vec3", "0,0,1"),
+      opt("Both", "bool", "false"),
+    ],
+  }),
+  c({
+    name: "SubDInset", aliases: [], category: "SubD",
+    summary: "Inset a SubD face toward its centroid",
+    prompt: "SubDInset — Ctrl+Shift+Click a SubD face, then enter Ratio:",
+    options: [opt("Ratio", "number", "0.2")],
+  }),
+  c({
+    name: "SubDBevel", aliases: [], category: "SubD",
+    summary: "Bevel a SubD edge/face with a small inset",
+    prompt: "SubDBevel — select a SubD object/face, then enter Distance/Ratio:",
+    options: [opt("Distance", "number", "1"), opt("Ratio", "number", "0.15")],
+  }),
+  c({
+    name: "SubDReflect", aliases: ["SubDMirror"], category: "SubD",
+    summary: "Mirror a SubD object across its symmetry plane (copy)",
+    prompt: "SubDReflect options — enter plane point/normal or press Enter/Space to accept",
+    options: [opt("Point", "vec3", "0,0,0"), opt("Normal", "vec3", "0,0,1")],
+  }),
+  c({
+    name: "SubDTab", aliases: ["TabSmooth", "Tab"], category: "SubD",
+    summary: "Toggle smooth (Tab) subdivision preview on a SubD object",
+    prompt: "SubDTab — select a SubD object, press Tab/Enter to toggle smooth preview",
+    options: [opt("Level", "number", "1")],
+  }),
+  c({
+    name: "ToNURBS", aliases: ["ToNurbs", "ConvertToNURBS"], category: "SubD",
+    summary: "Convert a SubD/mesh object to a NURBS surface",
+    prompt: "ToNURBS — select an object, press Enter/Space to convert",
+  }),
+  c({
+    name: "ToSubD", aliases: ["ConvertToSubD"], category: "SubD",
+    summary: "Convert a selected object to a SubD object",
+    prompt: "ToSubD — select an object, press Enter/Space to convert",
+  }),
+  c({
+    name: "ToMesh", aliases: ["ConvertToMesh"], category: "SubD",
+    summary: "Convert a selected object to a mesh",
+    prompt: "ToMesh — select an object, press Enter/Space to convert",
+  }),
+  c({
+    name: "PointsOn", aliases: ["PtOn"], category: "SubD",
+    summary: "Turn on control points of selected NURBS/SubD objects",
+    prompt: "PointsOn — select a curve/surface to show its control points",
+  }),
+  c({
+    name: "PointsOff", aliases: ["PtOff"], category: "SubD",
+    summary: "Turn off control points of selected objects",
+    prompt: "PointsOff — hide control points",
+  }),
+  c({
+    name: "NurbsSphere", aliases: ["NurbsSph"], category: "SubD",
+    summary: "Create a NURBS sphere",
+    prompt: "NurbsSphere options — enter radius or press Enter/Space to accept",
+    options: [opt("Radius", "number", "5"), opt("Center", "vec3", "0,0,0")],
+  }),
+  c({
+    name: "NurbsTorus", aliases: ["NurbsTor"], category: "SubD",
+    summary: "Create a NURBS torus",
+    prompt: "NurbsTorus options — enter radii or press Enter/Space to accept",
+    options: [
+      opt("MajorRadius", "number", "10"),
+      opt("MinorRadius", "number", "3"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
   }),
   // ---- Transform ----
   c({

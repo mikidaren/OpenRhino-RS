@@ -340,3 +340,25 @@ body.split-dragging { user-select: none; }
   .rhino-options-backdrop, .rhino-options-modal { animation: none; }
 }
 
+/* ==========================================================================
+   Wave A W6 — Rhino 9 compact app frame (28px topbar, sharp 2-3px corners)
+   ========================================================================== */
+.topbar { height: 28px; gap: 8px; padding: 0 8px; border-bottom: 1px solid #2d3138; }
+.logo-mark { width: 20px; height: 20px; border-radius: 3px; }
+.topbar__titles h1 { font-size: 12px; }
+.topbar__titles p { font-size: 10px; }
+.runtime-badge { border-radius: 3px; padding: 2px 8px; height: 20px; font-size: 10px; }
+.topbar__preset { gap: 5px; font-size: 11px; }
+.topbar__preset select, .bp-select { border-radius: 3px; padding: 3px 6px; font-size: 11px; }
+.topbar-btn { border-radius: 3px; padding: 3px 8px; font-size: 11px; }
+.layout-seg { border-radius: 3px; padding: 1px; }
+.layout-seg button { border-radius: 2px; padding: 2px 8px; font-size: 11px; }
+.pane-header { padding: 4px 8px; font-size: 11px; border-bottom: 1px solid #2d3138; }
+.pane-toggle { border-radius: 3px; padding: 2px 7px; font-size: 10.5px; }
+.right-rail button { border-radius: 3px; }
+.scene-sidebar__section { padding: 8px 8px 10px; }
+.object-row { border-radius: 3px; padding: 4px 6px; }
+.eye-btn, .dock-layer-row__eye-btn { width: 20px; height: 20px; border-radius: 3px; }
+.split-handle { width: 3px; }
+.split-handle:hover, .split-handle.is-dragging { width: 5px; }
+

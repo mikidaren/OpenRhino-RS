@@ -1,0 +1,688 @@
+//! Native headless multi-view software renderer (pure Rust, zero deps).
+//!
+//! `openrhino render <input> --out <preview.png>` loads `.obj`, `.step` or
+//! `.json` (SceneDoc/BlueprintGraph) via [`crate::scene::load_any`] and
+//! rasterizes every mesh with a two-sided Phong + conceptual facet-edge
+//! shader into a crisp PNG: a 2x2 grid (`Perspective 3/4`, `Front
+//! Elevation`, `Right Elevation`, `Top Plan`) by default, or a single
+//! full-frame view. PNG output uses a stored-deflate zlib stream, so no
+//! extra crates are needed.
+
+use std::path::Path;
+
+use openrhino_geom::{TriMesh, Vec3};
+use serde_json::{json, Value};
+
+use crate::scene::{load_any, CliResult};
+
+// ---------------------------------------------------------------------------
+// Options
+// ---------------------------------------------------------------------------
+
+/// Panel background theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bg {
+    Dark,
+    Light,
+}
+
+impl Bg {
+    pub fn rgb(self) -> [u8; 3] {
+        match self {
+            Bg::Dark => [27, 29, 34],
+            Bg::Light => [238, 239, 242],
+        }
+    }
+
+    fn divider_rgb(self) -> [u8; 3] {
+        match self {
+            Bg::Dark => [66, 69, 76],
+            Bg::Light => [183, 186, 193],
+        }
+    }
+
+    fn text_rgb(self) -> [u8; 3] {
+        match self {
+            Bg::Dark => [229, 231, 237],
+            Bg::Light => [37, 39, 45],
+        }
+    }
+
+    fn shadow_rgb(self) -> [u8; 3] {
+        match self {
+            Bg::Dark => [8, 9, 11],
+            Bg::Light => [255, 255, 255],
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Bg::Dark => "dark",
+            Bg::Light => "light",
+        }
+    }
+}
+
+/// Normalizes a `--views` value to `4view|perspective|front|right|top`.
+pub fn normalize_views(raw: &str) -> CliResult<String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "4view" | "4-view" | "four" | "grid" => Ok("4view".to_string()),
+        "perspective" | "persp" | "3/4" => Ok("perspective".to_string()),
+        "front" => Ok("front".to_string()),
+        "right" => Ok("right".to_string()),
+        "top" => Ok("top".to_string()),
+        other => Err(format!(
+            "unknown --views '{other}'; expected 4view, perspective, front, right or top"
+        )),
+    }
+}
+
+pub fn parse_bg(raw: &str) -> CliResult<Bg> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "dark" => Ok(Bg::Dark),
+        "light" => Ok(Bg::Light),
+        other => Err(format!("unknown --bg '{other}'; expected dark or light")),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Camera / projection
+// ---------------------------------------------------------------------------
+
+struct Camera {
+    right: Vec3,
+    up: Vec3,
+    fwd: Vec3,
+    eye_dir: Vec3,
+    eye: Option<Vec3>,
+}
+
+fn make_camera(
+    eye_dir: Vec3,
+    up_hint: Vec3,
+    center: Vec3,
+    dist: f64,
+    perspective: bool,
+) -> Camera {
+    let fwd = eye_dir.scale(-1.0);
+    let mut right = fwd.cross(up_hint).normalize();
+    if right.length() < 0.5 {
+        right = fwd.cross(Vec3::unit_x()).normalize();
+    }
+    let up = right.cross(fwd).normalize();
+    let eye = perspective.then(|| center + eye_dir.scale(dist));
+    Camera { right, up, fwd, eye_dir, eye }
+}
+
+/// Projected vertex: panel-space `(x, y)` plus a depth key (larger = nearer).
+#[derive(Clone, Copy)]
+struct Proj {
+    x: f64,
+    y: f64,
+    key: f64,
+}
+
+fn project(cam: &Camera, center: Vec3, p: Vec3) -> Option<Proj> {
+    let rel = p - center;
+    match cam.eye {
+        Some(eye) => {
+            let v = p - eye;
+            let z = v.dot(cam.fwd);
+            if z <= 1e-9 || !z.is_finite() {
+                return None;
+            }
+            Some(Proj {
+                x: v.dot(cam.right) / z,
+                y: v.dot(cam.up) / z,
+                key: 1.0 / z,
+            })
+        }
+        None => Some(Proj {
+            x: rel.dot(cam.right),
+            y: rel.dot(cam.up),
+            key: rel.dot(cam.eye_dir),
+        }),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Scene helpers
+// ---------------------------------------------------------------------------
+
+const PALETTE: [[f64; 3]; 6] = [
+    [0.72, 0.48, 0.30], // warm bronze
+    [0.45, 0.53, 0.60], // slate
+    [0.55, 0.62, 0.50], // sage
+    [0.78, 0.56, 0.36], // copper
+    [0.60, 0.62, 0.66], // steel
+    [0.72, 0.47, 0.40], // clay
+];
+
+fn mesh_color(mesh: &TriMesh, index: usize) -> [f64; 3] {
+    let c = mesh.color;
+    // White / the kernel default gray means "unset": use the palette.
+    if c == [255, 255, 255] || c == [192, 192, 192] {
+        return PALETTE[index % PALETTE.len()];
+    }
+    [f64::from(c[0]) / 255.0, f64::from(c[1]) / 255.0, f64::from(c[2]) / 255.0]
+}
+
+fn scene_bounds(meshes: &[TriMesh]) -> Option<(Vec3, f64)> {
+    let mut lo = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+    let mut hi = Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let mut found = false;
+    for mesh in meshes {
+        for p in &mesh.positions {
+            if !p[0].is_finite() || !p[1].is_finite() || !p[2].is_finite() {
+                continue;
+            }
+            found = true;
+            lo = Vec3::new(
+                lo.x.min(f64::from(p[0])),
+                lo.y.min(f64::from(p[1])),
+                lo.z.min(f64::from(p[2])),
+            );
+            hi = Vec3::new(
+                hi.x.max(f64::from(p[0])),
+                hi.y.max(f64::from(p[1])),
+                hi.z.max(f64::from(p[2])),
+            );
+        }
+    }
+    if !found {
+        return None;
+    }
+    let center = (lo + hi).scale(0.5);
+    let radius = ((hi - lo).length() * 0.5).max(0.5);
+    Some((center, radius))
+}
+
+fn light_dir() -> Vec3 {
+    Vec3::new(-0.42, -0.55, 0.82).normalize()
+}
+
+// ---------------------------------------------------------------------------
+// Panels
+// ---------------------------------------------------------------------------
+
+struct Panel {
+    ox: u32,
+    oy: u32,
+    w: u32,
+    h: u32,
+    eye_dir: Vec3,
+    up_hint: Vec3,
+    perspective: bool,
+    label: &'static str,
+}
+
+fn panel_views(mode: &str, width: u32, height: u32) -> Vec<Panel> {
+    let persp = (
+        Vec3::new(1.0, -1.2, 0.72).normalize(),
+        Vec3::unit_z(),
+        true,
+        "PERSPECTIVE 3/4",
+    );
+    let front = (Vec3::new(0.0, -1.0, 0.0), Vec3::unit_z(), false, "FRONT ELEVATION");
+    let right = (Vec3::unit_x(), Vec3::unit_z(), false, "RIGHT ELEVATION");
+    let top = (Vec3::unit_z(), Vec3::unit_y(), false, "TOP PLAN");
+    let mk = |ox: u32, oy: u32, w: u32, h: u32, v: &(Vec3, Vec3, bool, &'static str)| Panel {
+        ox,
+        oy,
+        w,
+        h,
+        eye_dir: v.0,
+        up_hint: v.1,
+        perspective: v.2,
+        label: v.3,
+    };
+    match mode {
+        "perspective" => vec![mk(0, 0, width, height, &persp)],
+        "front" => vec![mk(0, 0, width, height, &front)],
+        "right" => vec![mk(0, 0, width, height, &right)],
+        "top" => vec![mk(0, 0, width, height, &top)],
+        _ => {
+            let (hw, hh) = (width / 2, height / 2);
+            vec![
+                mk(0, 0, hw, hh, &persp),
+                mk(hw, 0, width - hw, hh, &front),
+                mk(0, hh, hw, height - hh, &right),
+                mk(hw, hh, width - hw, height - hh, &top),
+            ]
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Rasterizer
+// ---------------------------------------------------------------------------
+
+struct Tri {
+    a: Proj,
+    b: Proj,
+    c: Proj,
+    wa: Vec3,
+    wb: Vec3,
+    wc: Vec3,
+    color: [f64; 3],
+}
+
+fn to_byte(v: f64) -> u8 {
+    (v.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_panel(
+    frame: &mut [[u8; 3]],
+    zbuf: &mut [f64],
+    frame_w: u32,
+    meshes: &[TriMesh],
+    center: Vec3,
+    radius: f64,
+    panel: &Panel,
+) {
+    if panel.w == 0 || panel.h == 0 {
+        return;
+    }
+    let dist = (radius * 3.4).max(1.0);
+    let cam = make_camera(panel.eye_dir, panel.up_hint, center, dist, panel.perspective);
+    // Collect projected triangles (unscaled), then fit to the panel.
+    let mut tris: Vec<Tri> = Vec::new();
+    for (mi, mesh) in meshes.iter().enumerate() {
+        let color = mesh_color(mesh, mi);
+        let n = mesh.positions.len();
+        for tri in mesh.indices.chunks_exact(3) {
+            let idx = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
+            if idx.iter().any(|&i| i >= n) {
+                continue;
+            }
+            let world = [
+                Vec3::from_f32(mesh.positions[idx[0]]),
+                Vec3::from_f32(mesh.positions[idx[1]]),
+                Vec3::from_f32(mesh.positions[idx[2]]),
+            ];
+            if world.iter().any(|p| !p.x.is_finite() || !p.y.is_finite() || !p.z.is_finite()) {
+                continue;
+            }
+            let Some(a) = project(&cam, center, world[0]) else { continue };
+            let Some(b) = project(&cam, center, world[1]) else { continue };
+            let Some(c) = project(&cam, center, world[2]) else { continue };
+            tris.push(Tri { a, b, c, wa: world[0], wb: world[1], wc: world[2], color });
+        }
+    }
+    if tris.is_empty() {
+        return;
+    }
+    let (mut min_x, mut min_y) = (f64::INFINITY, f64::INFINITY);
+    let (mut max_x, mut max_y) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for t in &tris {
+        for p in [t.a, t.b, t.c] {
+            min_x = min_x.min(p.x);
+            max_x = max_x.max(p.x);
+            min_y = min_y.min(p.y);
+            max_y = max_y.max(p.y);
+        }
+    }
+    let span_x = (max_x - min_x).max(1e-9);
+    let span_y = (max_y - min_y).max(1e-9);
+    let scale = (f64::from(panel.w) * 0.92 / span_x).min(f64::from(panel.h) * 0.88 / span_y);
+    let mid_x = (min_x + max_x) * 0.5;
+    let mid_y = (min_y + max_y) * 0.5;
+    let map = |p: Proj| Proj {
+        x: (p.x - mid_x) * scale + f64::from(panel.w) * 0.5,
+        y: f64::from(panel.h) * 0.5 - (p.y - mid_y) * scale,
+        key: p.key,
+    };
+    let light = light_dir();
+    for t in &tris {
+        let (a, b, c) = (map(t.a), map(t.b), map(t.c));
+        let area2 = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+        if area2.abs() < 1e-12 {
+            continue;
+        }
+        let nrm = (t.wb - t.wa).cross(t.wc - t.wa);
+        if nrm.length() < 1e-12 {
+            continue;
+        }
+        let mut n = nrm.normalize();
+        if n.dot(cam.eye_dir) < 0.0 {
+            n = n.scale(-1.0); // two-sided: light the camera-facing side
+        }
+        let diff = n.dot(light).max(0.0);
+        let view = match cam.eye {
+            Some(eye) => (eye - (t.wa + t.wb + t.wc).scale(1.0 / 3.0)).normalize(),
+            None => cam.eye_dir,
+        };
+        let refl = (light.scale(-1.0) + n.scale(2.0 * light.dot(n))).normalize();
+        let spec = refl.dot(view).max(0.0).powf(28.0) * 0.38;
+        let shade = 0.34 + 0.78 * diff;
+        let (x_lo, x_hi) = (a.x.min(b.x).min(c.x).floor(), a.x.max(b.x).max(c.x).ceil());
+        let (y_lo, y_hi) = (a.y.min(b.y).min(c.y).floor(), a.y.max(b.y).max(c.y).ceil());
+        for py in y_lo as i64..y_hi as i64 + 1 {
+            if py < 0 || py >= i64::from(panel.h) {
+                continue;
+            }
+            for px in x_lo as i64..x_hi as i64 + 1 {
+                if px < 0 || px >= i64::from(panel.w) {
+                    continue;
+                }
+                let (cx, cy) = (px as f64 + 0.5, py as f64 + 0.5);
+                let e0 = (c.x - b.x) * (cy - b.y) - (c.y - b.y) * (cx - b.x);
+                let e1 = (a.x - c.x) * (cy - c.y) - (a.y - c.y) * (cx - c.x);
+                let e2 = (b.x - a.x) * (cy - a.y) - (b.y - a.y) * (cx - a.x);
+                let (w0, w1, w2) = (e0 / area2, e1 / area2, e2 / area2);
+                if w0 < -1e-9 || w1 < -1e-9 || w2 < -1e-9 {
+                    continue;
+                }
+                let key = w0 * a.key + w1 * b.key + w2 * c.key;
+                let gi = ((panel.oy + py as u32) * frame_w + (panel.ox + px as u32)) as usize;
+                if gi >= zbuf.len() || key <= zbuf[gi] + 1e-12 {
+                    continue;
+                }
+                zbuf[gi] = key;
+                // Conceptual facet edge: darken near-triangle-edge fragments.
+                let edge = if w0.min(w1).min(w2) < 0.035 { 0.68 } else { 1.0 };
+                frame[gi] = [
+                    to_byte(t.color[0] * shade * edge + spec),
+                    to_byte(t.color[1] * shade * edge + spec),
+                    to_byte(t.color[2] * shade * edge + spec),
+                ];
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Label text (tiny 3x5 bitmap font, uppercase view names)
+// ---------------------------------------------------------------------------
+
+fn glyph(ch: char) -> [u8; 5] {
+    match ch.to_ascii_uppercase() {
+        'A' => [2, 5, 7, 5, 5],
+        'C' => [3, 4, 4, 4, 3],
+        'E' => [7, 4, 6, 4, 7],
+        'F' => [7, 4, 6, 4, 4],
+        'G' => [3, 4, 5, 5, 3],
+        'H' => [5, 5, 7, 5, 5],
+        'I' => [7, 2, 2, 2, 7],
+        'L' => [4, 4, 4, 4, 7],
+        'N' => [5, 7, 5, 5, 5],
+        'O' => [2, 5, 5, 5, 2],
+        'P' => [6, 5, 6, 4, 4],
+        'R' => [6, 5, 6, 5, 5],
+        'S' => [3, 4, 2, 1, 6],
+        'T' => [7, 2, 2, 2, 2],
+        'V' => [5, 5, 5, 5, 2],
+        '3' => [6, 1, 2, 1, 6],
+        '4' => [5, 5, 7, 1, 1],
+        '/' => [1, 1, 2, 4, 4],
+        _ => [0, 0, 0, 0, 0],
+    }
+}
+
+fn put_px(frame: &mut [[u8; 3]], w: u32, h: u32, x: i64, y: i64, color: [u8; 3]) {
+    if x >= 0 && y >= 0 && x < i64::from(w) && y < i64::from(h) {
+        frame[(y as u32 * w + x as u32) as usize] = color;
+    }
+}
+
+fn draw_label(frame: &mut [[u8; 3]], w: u32, h: u32, panel: &Panel, text: &str, bg: Bg) {
+    let scale: i64 = if panel.w >= 160 { 2 } else { 1 };
+    let (x0, y0) = (i64::from(panel.ox) + 8, i64::from(panel.oy) + 7);
+    for (pass, color) in [(1i64, bg.shadow_rgb()), (0i64, bg.text_rgb())] {
+        for (ci, ch) in text.chars().enumerate() {
+            let rows = glyph(ch);
+            let gx = x0 + ci as i64 * 4 * scale + pass;
+            for (row, bits) in rows.iter().enumerate() {
+                for col in 0..3i64 {
+                    if bits & (1 << (2 - col)) != 0 {
+                        for dy in 0..scale {
+                            for dx in 0..scale {
+                                put_px(
+                                    frame,
+                                    w,
+                                    h,
+                                    gx + col * scale + dx,
+                                    y0 + row as i64 * scale + pass + dy,
+                                    color,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn draw_dividers(frame: &mut [[u8; 3]], width: u32, height: u32, color: [u8; 3]) {
+    let (mx, my) = (i64::from(width / 2), i64::from(height / 2));
+    for y in 0..i64::from(height) {
+        for x in [mx - 1, mx] {
+            put_px(frame, width, height, x, y, color);
+        }
+    }
+    for x in 0..i64::from(width) {
+        for y in [my - 1, my] {
+            put_px(frame, width, height, x, y, color);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Frame rendering
+// ---------------------------------------------------------------------------
+
+/// Renders `meshes` into an RGB framebuffer (`width*height` pixels).
+pub(crate) fn render_image(
+    meshes: &[TriMesh],
+    width: u32,
+    height: u32,
+    mode: &str,
+    bg: Bg,
+) -> Vec<[u8; 3]> {
+    let mut frame = vec![bg.rgb(); (width as usize) * (height as usize)];
+    if width == 0 || height == 0 {
+        return frame;
+    }
+    let (center, radius) = scene_bounds(meshes).unwrap_or((Vec3::zero(), 1.0));
+    let panels = panel_views(mode, width, height);
+    let mut zbuf = vec![f64::NEG_INFINITY; frame.len()];
+    for panel in &panels {
+        render_panel(&mut frame, &mut zbuf, width, meshes, center, radius, panel);
+    }
+    if mode == "4view" {
+        draw_dividers(&mut frame, width, height, bg.divider_rgb());
+    }
+    for panel in &panels {
+        draw_label(&mut frame, width, height, panel, panel.label, bg);
+    }
+    frame
+}
+
+// ---------------------------------------------------------------------------
+// PNG encoder (stored-deflate zlib, zero dependencies)
+// ---------------------------------------------------------------------------
+
+fn crc32_parts(parts: &[&[u8]]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for part in parts {
+        for &b in *part {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                crc = if crc & 1 == 1 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+            }
+        }
+    }
+    crc ^ 0xFFFF_FFFF
+}
+
+fn adler32(data: &[u8]) -> u32 {
+    let (mut a, mut b) = (1u32, 0u32);
+    for &x in data {
+        a = (a + u32::from(x)) % 65521;
+        b = (b + a) % 65521;
+    }
+    (b << 16) | a
+}
+
+fn zlib_stored(raw: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(raw.len() + raw.len() / 65535 * 5 + 6);
+    out.extend_from_slice(&[0x78, 0x01]);
+    if raw.is_empty() {
+        out.push(1);
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&(!0u16).to_le_bytes());
+    } else {
+        let mut chunks = raw.chunks(65535).peekable();
+        while let Some(chunk) = chunks.next() {
+            out.push(u8::from(chunks.peek().is_none()));
+            let len = u16::try_from(chunk.len()).unwrap_or(u16::MAX);
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(&(!len).to_le_bytes());
+            out.extend_from_slice(chunk);
+        }
+    }
+    out.extend_from_slice(&adler32(raw).to_be_bytes());
+    out
+}
+
+fn png_chunk(out: &mut Vec<u8>, ty: &[u8; 4], data: &[u8]) {
+    let len = u32::try_from(data.len()).unwrap_or(u32::MAX);
+    out.extend_from_slice(&len.to_be_bytes());
+    out.extend_from_slice(ty);
+    out.extend_from_slice(data);
+    out.extend_from_slice(&crc32_parts(&[ty, data]).to_be_bytes());
+}
+
+/// Encodes an RGB framebuffer as a PNG (8-bit truecolor, no interlace).
+pub fn encode_png(width: u32, height: u32, rgb: &[[u8; 3]]) -> Vec<u8> {
+    let mut raw: Vec<u8> = Vec::with_capacity((height as usize) * (1 + width as usize * 3));
+    for y in 0..height as usize {
+        raw.push(0); // filter: none
+        for x in 0..width as usize {
+            let px = rgb.get(y * width as usize + x).copied().unwrap_or([0, 0, 0]);
+            raw.extend_from_slice(&px);
+        }
+    }
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]); // depth 8, truecolor, no interlace
+    let mut out = vec![137u8, 80, 78, 71, 13, 10, 26, 10];
+    png_chunk(&mut out, b"IHDR", &ihdr);
+    png_chunk(&mut out, b"IDAT", &zlib_stored(&raw));
+    png_chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+// ---------------------------------------------------------------------------
+// File-level entry point (CLI + MCP)
+// ---------------------------------------------------------------------------
+
+/// Loads `input` via `load_any`, renders it, writes PNG to `output`.
+#[allow(clippy::too_many_arguments)]
+pub fn render_file(
+    input: &Path,
+    output: &Path,
+    width: u32,
+    height: u32,
+    views: &str,
+    bg_raw: &str,
+    freecad_cmd: Option<&str>,
+) -> CliResult<Value> {
+    let mode = normalize_views(views)?;
+    let bg = parse_bg(bg_raw)?;
+    if width == 0 || height == 0 || width > 8192 || height > 8192 {
+        return Err(format!(
+            "invalid render size {width}x{height}; expected 8..=8192 per side"
+        ));
+    }
+    let doc = load_any(input, freecad_cmd)?;
+    let triangle_count: usize = doc.meshes.iter().map(|m| m.indices.len() / 3).sum();
+    let frame = render_image(&doc.meshes, width, height, &mode, bg);
+    let png = encode_png(width, height, &frame);
+    std::fs::write(output, &png).map_err(|e| format!("failed to write {}: {e}", output.display()))?;
+    Ok(json!({
+        "ok": true,
+        "command": "render",
+        "input": input.display().to_string(),
+        "output": output.display().to_string(),
+        "width": width,
+        "height": height,
+        "views": mode,
+        "bg": bg.name(),
+        "mesh_count": doc.meshes.len(),
+        "triangle_count": triangle_count,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openrhino_geom::{make_box, make_cylinder};
+
+    fn scene() -> Vec<TriMesh> {
+        vec![
+            make_box(4.0, 3.0, 2.0, Vec3::zero()),
+            make_cylinder(1.0, 3.0, 24, Vec3::new(4.5, 0.0, -1.5)),
+        ]
+    }
+
+    fn shaded_pixels(frame: &[[u8; 3]], bg: Bg) -> usize {
+        frame.iter().filter(|&&px| px != bg.rgb()).count()
+    }
+
+    #[test]
+    fn png_magic_ihdr_and_iend() {
+        let frame = render_image(&scene(), 400, 300, "4view", Bg::Dark);
+        let png = encode_png(400, 300, &frame);
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(&png[12..16], b"IHDR");
+        assert_eq!(u32::from_be_bytes(png[16..20].try_into().unwrap()), 400);
+        assert_eq!(u32::from_be_bytes(png[20..24].try_into().unwrap()), 300);
+        assert_eq!(&png[png.len() - 8..png.len() - 4], b"IEND");
+        // Stored (uncompressed) IDAT is always larger than the raw framing.
+        assert!(png.len() > 400 * 300 * 3);
+    }
+
+    #[test]
+    fn box_and_cylinder_produce_shaded_pixels() {
+        let frame = render_image(&scene(), 400, 300, "4view", Bg::Dark);
+        assert!(shaded_pixels(&frame, Bg::Dark) > 1000, "expected visible shading");
+        let mut colors: Vec<[u8; 3]> =
+            frame.iter().copied().filter(|&px| px != Bg::Dark.rgb()).collect();
+        colors.sort_unstable();
+        colors.dedup();
+        assert!(colors.len() >= 8, "expected a shading gradient, got {} colors", colors.len());
+    }
+
+    #[test]
+    fn single_views_and_light_bg_render() {
+        for mode in ["perspective", "front", "top", "right"] {
+            let frame = render_image(&scene(), 240, 180, mode, Bg::Light);
+            assert!(shaded_pixels(&frame, Bg::Light) > 300, "{mode} view empty");
+            let png = encode_png(240, 180, &frame);
+            assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n", "{mode}");
+        }
+    }
+
+    #[test]
+    fn views_and_bg_parsing() {
+        assert_eq!(normalize_views("4VIEW").unwrap(), "4view");
+        assert_eq!(normalize_views(" perspective ").unwrap(), "perspective");
+        assert_eq!(normalize_views("front").unwrap(), "front");
+        assert_eq!(normalize_views("top").unwrap(), "top");
+        assert!(normalize_views("bogus").is_err());
+        assert_eq!(parse_bg("light").unwrap(), Bg::Light);
+        assert_eq!(parse_bg("DARK").unwrap(), Bg::Dark);
+        assert!(parse_bg("blue").is_err());
+    }
+
+    #[test]
+    fn empty_scene_is_a_valid_blank_png() {
+        let frame = render_image(&[], 120, 90, "4view", Bg::Dark);
+        let png = encode_png(120, 90, &frame);
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    }
+}

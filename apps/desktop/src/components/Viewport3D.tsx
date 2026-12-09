@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
-import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import { Crosshair, Maximize2, MousePointer2 } from "lucide-react";
 import type {
@@ -31,8 +30,6 @@ import {
   disposeObject,
   finiteOr,
   parseColorSafe,
-  presetDirection,
-  presetUp,
 } from "../viewport/constants";
 import { buildCPlaneGrid, buildOriginAxes } from "../viewport/grid";
 import {
@@ -56,6 +53,19 @@ import {
 import type { GumballSnapshot } from "../viewport/gumball";
 import { buildSceneCurve, buildSceneMesh } from "../viewport/materials";
 import type { CurveRecord, MeshRecord } from "../viewport/materials";
+import {
+  clientToPaneNdc,
+  createPaneCameras,
+  dollyPaneByDragDelta,
+  fitCameraToBounds,
+  syncPaneCameraSizes,
+} from "../viewport/cameraController";
+import type { PaneState } from "../viewport/cameraController";
+import {
+  computeMarqueeCurveSelection as computeMarqueeCurveSelectionCore,
+  computeMarqueeMeshSelection,
+} from "../viewport/marqueeSelect";
+import type { MarqueeState } from "../viewport/marqueeSelect";
 
 /* ------------------------------------------------------------------ */
 /* Contract props (rhino-ui-contract.md section 6)                     */
@@ -103,14 +113,6 @@ export interface Viewport3DProps {
   captureSignal?: number;
   onCapturedImage?: (dataUrl: string) => void;
 }
-interface PaneState {
-  preset: CameraPreset;
-  camera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
-  target: THREE.Vector3;
-  controls: OrbitControls;
-  /** Orthographic frustum height in world units (at zoom 1). */
-  viewHeight: number;
-}
 interface DownInfo {
   button: number;
   startX: number;
@@ -127,13 +129,6 @@ interface DownInfo {
   startedOnEmpty: boolean;
   marquee: boolean;
   interactive: boolean;
-}
-
-interface MarqueeState {
-  startX: number;
-  startY: number;
-  curX: number;
-  curY: number;
 }
 
 /* ================================================================== */
@@ -347,37 +342,12 @@ export default function Viewport3D({
     const rect = el.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return null;
     const pane = paneRectForPreset(preset, rect.width, rect.height);
-    if (pane.width === 0 || pane.height === 0) return null;
-    const x = clientX - rect.left - pane.left;
-    const y = clientY - rect.top - pane.top;
-    return new THREE.Vector2((x / pane.width) * 2 - 1, -(y / pane.height) * 2 + 1);
-  }
-
-  function applyOrthoFrustum(pane: PaneState, aspect: number, resetZoom = false) {
-    if (!(pane.camera instanceof THREE.OrthographicCamera)) return;
-    const a = Math.max(aspect, 0.0001);
-    const halfH = pane.viewHeight / 2;
-    const halfW = halfH * a;
-    pane.camera.left = -halfW;
-    pane.camera.right = halfW;
-    pane.camera.top = halfH;
-    pane.camera.bottom = -halfH;
-    if (resetZoom) pane.camera.zoom = 1;
-    pane.camera.updateProjectionMatrix();
+    return clientToPaneNdc(clientX, clientY, rect, pane);
   }
 
   function syncCameraSizes() {
     const { w, h } = containerSize();
-    panesRef.current.forEach((pane) => {
-      const rect = paneRectForPreset(pane.preset, w, h);
-      const aspect = rect.width / Math.max(1, rect.height);
-      if (pane.camera instanceof THREE.PerspectiveCamera) {
-        pane.camera.aspect = aspect;
-        pane.camera.updateProjectionMatrix();
-      } else {
-        applyOrthoFrustum(pane, aspect);
-      }
-    });
+    syncPaneCameraSizes(panesRef.current, w, h, paneRectForPreset);
   }
 
   /* ---------------------------------------------------------------- */
@@ -436,40 +406,10 @@ export default function Viewport3D({
   }
 
   function fitPaneToBox(pane: PaneState, box: THREE.Box3, usePresetDir: boolean) {
-    const camera = pane.camera;
-    let dir: THREE.Vector3;
-    if (usePresetDir) {
-      dir = presetDirection(pane.preset);
-      camera.up.copy(presetUp(pane.preset));
-    } else {
-      const cur = camera.position.clone().sub(pane.target);
-      dir = cur.lengthSq() > 0.0001 ? cur.normalize() : presetDirection(pane.preset);
-    }
-    const center = box.getCenter(new THREE.Vector3());
-    const sphere = box.getBoundingSphere(new THREE.Sphere());
-    const radius = Math.max(sphere.radius, 1);
-    pane.target.copy(center);
-
-    if (camera instanceof THREE.PerspectiveCamera) {
-      const aspect = camera.aspect > 0 ? camera.aspect : 1;
-      const halfV = THREE.MathUtils.degToRad(camera.fov) / 2;
-      const halfH = Math.atan(Math.tan(halfV) * aspect);
-      const halfEff = Math.min(halfV, halfH);
-      const dist = Math.max((radius / Math.sin(halfEff)) * 1.08, 18);
-      camera.position.copy(center).addScaledVector(dir, dist);
-    } else {
-      const { w, h } = containerSize();
-      const rect = paneRectForPreset(pane.preset, w, h);
-      const aspect = rect.width / Math.max(1, rect.height);
-      const halfH = Math.max(radius, radius / Math.max(aspect, 0.0001)) * 1.08;
-      pane.viewHeight = Math.max(halfH * 2, 2);
-      const dist = Math.max(250, radius * 4 + 50);
-      camera.position.copy(center).addScaledVector(dir, dist);
-      applyOrthoFrustum(pane, aspect, true);
-    }
-    camera.lookAt(center);
-    pane.controls.target.copy(center);
-    pane.controls.update();
+    const { w, h } = containerSize();
+    const rect = paneRectForPreset(pane.preset, w, h);
+    const aspect = rect.width / Math.max(1, rect.height);
+    fitCameraToBounds(pane, box, usePresetDir, aspect);
   }
 
   function fitPanes(box: THREE.Box3 | null, usePresetDir: boolean) {
@@ -590,55 +530,9 @@ export default function Viewport3D({
     if (!pane) return [];
     const { w, h } = containerSize();
     const rect = paneRectForPreset(preset, w, h);
-    const left = Math.min(m.startX, m.curX);
-    const right = Math.max(m.startX, m.curX);
-    const top = Math.min(m.startY, m.curY);
-    const bottom = Math.max(m.startY, m.curY);
-    const windowSelect = m.curX >= m.startX; /* left -> right */
-    const locked = new Set(lockedRef.current);
-    const ids: string[] = [];
-
-    for (const rec of recordsRef.current) {
-      if (locked.has(rec.id)) continue;
-      rec.object.updateWorldMatrix(true, false);
-      const min = rec.box.min;
-      const max = rec.box.max;
-      const corners: THREE.Vector3[] = [];
-      for (const cx of [min.x, max.x])
-        for (const cy of [min.y, max.y])
-          for (const cz of [min.z, max.z])
-            corners.push(new THREE.Vector3(cx, cy, cz).applyMatrix4(rec.object.matrixWorld));
-      const projected: { x: number; y: number }[] = [];
-      let behind = false;
-      for (const c of corners) {
-        const p = projectToContainer(c, pane.camera, rect);
-        if (!p) behind = true;
-        else projected.push(p);
-      }
-      if (projected.length === 0) continue;
-      if (windowSelect) {
-        /* Window: ALL 8 projected bbox corners must lie inside. */
-        if (behind) continue;
-        const allInside = projected.every(
-          (p) => p.x >= left && p.x <= right && p.y >= top && p.y <= bottom,
-        );
-        if (allInside) ids.push(rec.id);
-      } else {
-        /* Crossing: projected bbox intersects the rectangle. */
-        let minX = Infinity;
-        let maxX = -Infinity;
-        let minY = Infinity;
-        let maxY = -Infinity;
-        for (const p of projected) {
-          if (p.x < minX) minX = p.x;
-          if (p.x > maxX) maxX = p.x;
-          if (p.y < minY) minY = p.y;
-          if (p.y > maxY) maxY = p.y;
-        }
-        if (minX <= right && maxX >= left && minY <= bottom && maxY >= top) ids.push(rec.id);
-      }
-    }
-    return ids;
+    return computeMarqueeMeshSelection(
+      recordsRef.current, m, pane.camera, rect, new Set(lockedRef.current),
+    );
   }
 
   function computeMarqueeCurveSelection(m: MarqueeState, preset: CameraPreset): string[] {
@@ -646,40 +540,9 @@ export default function Viewport3D({
     if (!pane) return [];
     const { w, h } = containerSize();
     const rect = paneRectForPreset(preset, w, h);
-    const left = Math.min(m.startX, m.curX);
-    const right = Math.max(m.startX, m.curX);
-    const top = Math.min(m.startY, m.curY);
-    const bottom = Math.max(m.startY, m.curY);
-    const windowSelect = m.curX >= m.startX; /* left -> right */
-    const lockedCurves = new Set(lockedCurveRef.current);
-    const ids: string[] = [];
-
-    for (const rec of curveRecordsRef.current) {
-      if (lockedCurves.has(rec.id)) continue;
-      rec.object.updateWorldMatrix(true, false);
-      const projected: { x: number; y: number }[] = [];
-      let behind = false;
-      for (const p of rec.points) {
-        const world = new THREE.Vector3(p[0], p[1], p[2]).applyMatrix4(rec.object.matrixWorld);
-        const sp = projectToContainer(world, pane.camera, rect);
-        if (!sp) behind = true;
-        else projected.push(sp);
-      }
-      if (projected.length === 0) continue;
-      if (windowSelect) {
-        /* Window: ALL projected curve vertices must lie inside. */
-        if (behind) continue;
-        if (projected.every((p) => p.x >= left && p.x <= right && p.y >= top && p.y <= bottom)) {
-          ids.push(rec.id);
-        }
-      } else {
-        /* Crossing: any projected curve vertex inside the rectangle. */
-        if (projected.some((p) => p.x >= left && p.x <= right && p.y >= top && p.y <= bottom)) {
-          ids.push(rec.id);
-        }
-      }
-    }
-    return ids;
+    return computeMarqueeCurveSelectionCore(
+      curveRecordsRef.current, m, pane.camera, rect, new Set(lockedCurveRef.current),
+    );
   }
 
   function emitCursorMove(clientX: number, clientY: number, preset: CameraPreset) {
@@ -1109,51 +972,8 @@ export default function Viewport3D({
     pivotRef.current = pivot;
 
     /* --- one camera + OrbitControls per preset --- */
-    const panes = new Map<CameraPreset, PaneState>();
-    const startCenter = new THREE.Vector3(0, 0, 10);
     const startAspect = (mount.clientWidth || 1) / Math.max(1, mount.clientHeight || 1);
-    for (const preset of CAMERA_PRESETS.map((p) => p.id)) {
-      let camera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
-      if (preset === "perspective") {
-        camera = new THREE.PerspectiveCamera(45, startAspect, 0.1, 5000);
-      } else {
-        camera = new THREE.OrthographicCamera(-50 * startAspect, 50 * startAspect, 50, -50, 0.1, 5000);
-      }
-      camera.up.copy(presetUp(preset));
-      const dist = preset === "perspective" ? 95 : 250;
-      camera.position.copy(startCenter).addScaledVector(presetDirection(preset), dist);
-      camera.lookAt(startCenter);
-
-      const target = startCenter.clone();
-      const controls = new OrbitControls(camera, renderer.domElement);
-      controls.target = target;
-      controls.enableDamping = true;
-      controls.dampingFactor = 0.09;
-      controls.screenSpacePanning = true;
-      controls.rotateSpeed = 0.85;
-      controls.panSpeed = 0.9;
-      controls.zoomSpeed = 0.9;
-      controls.minDistance = 0.5;
-      controls.maxDistance = 2000;
-      if (camera instanceof THREE.OrthographicCamera) {
-        controls.minZoom = 0.02;
-        controls.maxZoom = 200;
-      }
-      /* Left button is reserved for picking / marquee / gumball;
-         Middle drag pans. Right button follows the Rhino rule and
-         OrbitControls itself swaps rotate<->pan when Shift is held:
-         perspective RMB = ROTATE (Shift = PAN),
-         parallel panes  RMB = PAN    (Shift = ROTATE).
-         Ctrl+RMB dolly is intercepted manually below. */
-      controls.mouseButtons = {
-        LEFT: null,
-        MIDDLE: THREE.MOUSE.PAN,
-        RIGHT: preset === "perspective" ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN,
-      };
-      controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
-      controls.enabled = false;
-      panes.set(preset, { preset, camera, target, controls, viewHeight: 100 });
-    }
+    const panes = createPaneCameras(renderer.domElement, startAspect);
     panesRef.current = panes;
     syncSizesRef.current = syncCameraSizes;
 
@@ -1935,26 +1755,7 @@ export default function Viewport3D({
         if (paneState) {
           const dy = e.clientY - ctrlDollyRef.current.lastY;
           ctrlDollyRef.current.lastY = e.clientY;
-          const camera = paneState.camera;
-          if (camera instanceof THREE.PerspectiveCamera) {
-            const offset = camera.position.clone().sub(paneState.target);
-            const dist = offset.length();
-            if (dist > 0.001) {
-              const factor = THREE.MathUtils.clamp(Math.exp(dy * 0.005), 0.5, 2);
-              let next = dist * factor;
-              next = THREE.MathUtils.clamp(next, 0.5, 2000);
-              camera.position.copy(paneState.target).addScaledVector(offset.normalize(), next);
-              camera.lookAt(paneState.target);
-              paneState.controls.target.copy(paneState.target);
-            }
-          } else {
-            camera.zoom = THREE.MathUtils.clamp(
-              camera.zoom * Math.exp(-dy * 0.005),
-              0.02,
-              200,
-            );
-            camera.updateProjectionMatrix();
-          }
+          dollyPaneByDragDelta(paneState, dy);
         }
         return;
       }

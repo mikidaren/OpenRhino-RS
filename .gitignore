@@ -11,7 +11,10 @@ Thumbs.db
 .opencode/
 
 # Generated heavy CAD example artifacts (reproducible via scripts)
-examples/eiffel-tower/*.obj
-examples/eiffel-tower/*.step
-examples/eiffel-tower/*.blueprint.json
+examples/**/*.obj
+examples/**/*.mtl
+examples/**/*.step
+examples/**/*.stl
+examples/**/*.blueprint.json
+
 
