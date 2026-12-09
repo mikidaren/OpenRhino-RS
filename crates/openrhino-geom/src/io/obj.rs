@@ -1,4 +1,5 @@
 use crate::{GeomError, TriMesh};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 // ----------------------------------------------------------------- OBJ
@@ -108,6 +109,59 @@ pub fn export_obj(meshes: &[TriMesh], path: &Path) -> Result<(), GeomError> {
     Ok(())
 }
 
+/// Parses an MTL library (`newmtl <name>` + `Kd <r> <g> <b>`) into
+/// `materials`, converting 0.0..=1.0 diffuse floats to `[u8; 3]`.
+/// A missing/unreadable file is silently ignored.
+fn parse_mtl_file(path: &Path, materials: &mut HashMap<String, [u8; 3]>) {
+    let Ok(content) = std::fs::read_to_string(path) else {
+        return;
+    };
+    let mut current_material: Option<String> = None;
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("newmtl ") {
+            current_material = rest.split_whitespace().next().map(str::to_string);
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("Kd ") {
+            let Some(name) = current_material.clone() else {
+                continue;
+            };
+            let values: Vec<f64> = rest
+                .split_whitespace()
+                .filter_map(|token| token.parse::<f64>().ok())
+                .collect();
+            if values.len() >= 3 {
+                let rgb = [
+                    (values[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (values[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (values[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+                ];
+                materials.insert(name, rgb);
+            }
+        }
+    }
+}
+
+/// Applies the active `usemtl` color to `mesh` (looked up in
+/// `materials` by name, falling back to the already-resolved color).
+fn apply_obj_material_color(
+    mesh: &mut TriMesh,
+    materials: &HashMap<String, [u8; 3]>,
+    current_material: Option<&str>,
+    current_color: Option<[u8; 3]>,
+) {
+    if let Some(rgb) = current_material
+        .and_then(|name| materials.get(name).copied())
+        .or(current_color)
+    {
+        mesh.color = rgb;
+    }
+}
+
 fn finalize_obj_mesh(
     mesh: &mut TriMesh,
     normal_source: &[[f32; 3]],
@@ -148,10 +202,14 @@ fn resolve_obj_index(index: i64, total: i64, base: i64) -> Option<usize> {
 }
 
 /// Imports Wavefront OBJ, splitting meshes on `o` records and
-/// triangulating polygon faces.
+/// triangulating polygon faces. `mtllib`/`usemtl` diffuse (`Kd`)
+/// colors are resolved onto each mesh's `color`.
 pub fn import_obj(path: &Path) -> Result<Vec<TriMesh>, GeomError> {
     let content = std::fs::read_to_string(path)?;
     let mut meshes: Vec<TriMesh> = Vec::new();
+    let mut materials: HashMap<String, [u8; 3]> = HashMap::new();
+    let mut current_material: Option<String> = None;
+    let mut current_color: Option<[u8; 3]> = None;
     let mut current = TriMesh::new("Mesh");
     let mut normal_source: Vec<[f32; 3]> = Vec::new();
     let mut face_normals: Vec<Option<usize>> = Vec::new();
@@ -171,13 +229,45 @@ pub fn import_obj(path: &Path) -> Result<Vec<TriMesh>, GeomError> {
             if current.positions.is_empty() {
                 current.name = name.to_string();
             } else {
+                apply_obj_material_color(
+                    &mut current,
+                    &materials,
+                    current_material.as_deref(),
+                    current_color,
+                );
                 finalize_obj_mesh(&mut current, &normal_source, &face_normals);
                 meshes.push(current);
                 base_vertices = total_vertices;
                 base_normals = total_normals;
                 current = TriMesh::new(name);
+                current_material = None;
+                current_color = None;
                 normal_source.clear();
                 face_normals.clear();
+            }
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("mtllib ") {
+            for token in rest.split_whitespace() {
+                let file_name = token.trim_matches('"');
+                if file_name.is_empty() {
+                    continue;
+                }
+                let mtl_file = match path.parent() {
+                    Some(parent) => parent.join(file_name),
+                    None => PathBuf::from(file_name),
+                };
+                parse_mtl_file(&mtl_file, &mut materials);
+            }
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("usemtl ") {
+            if let Some(name) = rest.split_whitespace().next() {
+                current_material = Some(name.to_string());
+                current_color = materials.get(name).copied();
+                if let Some(rgb) = current_color {
+                    current.color = rgb;
+                }
             }
             continue;
         }
@@ -239,10 +329,16 @@ pub fn import_obj(path: &Path) -> Result<Vec<TriMesh>, GeomError> {
             }
             continue;
         }
-        // vt, g, s, usemtl, mtllib and unknown records are ignored.
+        // vt, g, s and unknown records are ignored.
     }
 
     if !current.positions.is_empty() {
+        apply_obj_material_color(
+            &mut current,
+            &materials,
+            current_material.as_deref(),
+            current_color,
+        );
         finalize_obj_mesh(&mut current, &normal_source, &face_normals);
         meshes.push(current);
     }
@@ -290,11 +386,13 @@ mod tests {
         assert!(mtl_text.contains("Kd 0.721569 0.450980 0.200000"), "{mtl_text}");
         assert!(mtl_text.contains("Kd 0.439216 0.501961 0.564706"), "{mtl_text}");
 
-        // Import ignores mtllib/usemtl cleanly and keeps the geometry.
+        // Import resolves mtllib/usemtl Kd colors and keeps the geometry.
         let imported = import_obj(&path).unwrap();
         assert_eq!(imported.len(), 2);
         assert_eq!(imported[0].triangle_count(), 12);
         assert_eq!(imported[1].triangle_count(), 12);
+        assert_eq!(imported[0].color, [184, 115, 51]);
+        assert_eq!(imported[1].color, [112, 128, 144]);
 
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(&mtl);
@@ -317,5 +415,42 @@ mod tests {
         assert_eq!(imported.len(), 1);
         assert_eq!(imported[0].name, "Solo");
         assert_eq!(imported[0].indices.len(), 3);
+    }
+
+    #[test]
+    fn obj_mtl_color_round_trip() {
+        let mut snow_white = make_box(2.0, 2.0, 2.0, Vec3::zero());
+        snow_white.name = "Snow White".to_string();
+        snow_white.color = [238, 240, 245];
+        let mut warm_ash_wood = make_box(1.0, 2.0, 1.0, Vec3::new(4.0, 0.0, 0.0));
+        warm_ash_wood.name = "Warm Ash Wood".to_string();
+        warm_ash_wood.color = [188, 132, 82];
+        let meshes = vec![snow_white, warm_ash_wood];
+
+        let path = temp_obj("kd_round_trip");
+        let mtl = mtl_path(&path);
+        export_obj(&meshes, &path).unwrap();
+
+        let mtl_text = std::fs::read_to_string(&mtl).unwrap();
+        assert!(mtl_text.contains("Kd 0.933333 0.941176 0.960784"), "{mtl_text}");
+        assert!(mtl_text.contains("Kd 0.737255 0.517647 0.321569"), "{mtl_text}");
+
+        let imported = import_obj(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&mtl);
+        assert_eq!(imported.len(), 2);
+        let expected = [[238u8, 240, 245], [188, 132, 82]];
+        for (mesh, expected_rgb) in imported.iter().zip(expected.iter()) {
+            for channel in 0..3 {
+                let diff =
+                    (i32::from(mesh.color[channel]) - i32::from(expected_rgb[channel])).abs();
+                assert!(
+                    diff <= 1,
+                    "color {:?} differs from {:?} by more than 1 per channel",
+                    mesh.color,
+                    expected_rgb
+                );
+            }
+        }
     }
 }

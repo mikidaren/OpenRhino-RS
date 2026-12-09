@@ -314,3 +314,128 @@
 .viewport3d.is-4view .vp-hud--top-right { top: 36px; }
 .sun-quick-slider { border-radius: 3px; padding: 3px 8px; font-size: 10px; }
 
+/* ==========================================================================
+   Wave C C5 — Kinetic architecture timeline (28px Rhino chrome strip)
+   ========================================================================== */
+.kinetic-timeline {
+  height: 28px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-top: 1px solid var(--line-strong, rgba(255, 255, 255, 0.12));
+  background: linear-gradient(180deg, var(--bg-3, #20262f), var(--bg-2, #161b22));
+  color: var(--text-2);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.kinetic-timeline--collapsed { justify-content: flex-start; padding: 0 6px; }
+.kinetic-timeline__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--text-0);
+  flex: none;
+}
+.kinetic-rec-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #e5484d;
+  flex: none;
+}
+.kinetic-btn--rec.is-recording .kinetic-rec-dot { animation: kinetic-pulse 1s ease-in-out infinite; }
+@keyframes kinetic-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+.kinetic-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--glass, rgba(255, 255, 255, 0.06));
+  color: var(--text-1);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.kinetic-pill:hover { border-color: var(--accent, #1f6feb); color: var(--text-0); }
+.kinetic-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: linear-gradient(180deg, #2b333f, #20262f);
+  color: var(--text-1);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex: none;
+}
+.kinetic-btn:hover:not(:disabled) { border-color: var(--accent, #1f6feb); color: var(--text-0); }
+.kinetic-btn:disabled { opacity: 0.45; cursor: default; }
+.kinetic-btn.is-active { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+.kinetic-btn--rec.is-recording { border-color: #e5484d; color: #ff8787; }
+.kinetic-btn--collapse { padding: 0 6px; }
+.kinetic-btn:focus-visible,
+.kinetic-pill:focus-visible,
+.kinetic-select:focus-visible,
+.kinetic-scrub:focus-visible { outline: 1px solid var(--accent, #1f6feb); outline-offset: 1px; }
+.kinetic-select {
+  height: 22px;
+  max-width: 168px;
+  padding: 0 4px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #20262f;
+  color: var(--text-1);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex: none;
+}
+.kinetic-select--speed { max-width: 62px; }
+.kinetic-select:disabled { opacity: 0.45; cursor: default; }
+.kinetic-scrub {
+  flex: 1 1 120px;
+  min-width: 72px;
+  height: 22px;
+  accent-color: #1f6feb;
+  cursor: pointer;
+}
+.kinetic-readout {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-0);
+  flex: none;
+}
+.kinetic-empty {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-2);
+}
+.kinetic-status {
+  flex: none;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--gold, #f5c842);
+  font-size: 10.5px;
+}
+

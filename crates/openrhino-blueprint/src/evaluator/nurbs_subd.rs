@@ -26,7 +26,7 @@ use crate::types::PinValue;
 /// Smooth sampled kinds (`Nurbs`/`Circle`/`Arc`/`Helix`) lift via
 /// interpolating cubic, falling back to a control-point B-spline.
 /// Returns `None` for empty or non-finite curves.
-fn curve_to_nurbs(curve: &Curve) -> Option<NurbsCurve> {
+pub(super) fn curve_to_nurbs(curve: &Curve) -> Option<NurbsCurve> {
     if curve.points.len() < 2
         || curve
             .points
@@ -74,6 +74,42 @@ impl<'a> Evaluator<'a> {
             clamp_usize(self.in_i64(node, "u_steps"), 1, 128),
             clamp_usize(self.in_i64(node, "v_steps"), 1, 128),
         )
+    }
+
+    /// Tessellation for `nurbs.loft`: an explicitly supplied (wired or
+    /// param) `u_samples`/`v_samples` wins, then an explicitly supplied
+    /// `u_steps`/`v_steps`, otherwise the smooth catalog defaults
+    /// (28 x 20) carried by the `u_samples`/`v_samples` pins apply.
+    /// This keeps legacy graphs that only set `u_steps`/`v_steps`
+    /// tessellating exactly as before.
+    fn loft_tessellation(&mut self, node: &NodeInstance) -> (usize, usize) {
+        let u_samples_explicit = self
+            .incoming
+            .contains_key(&(node.id.clone(), "u_samples".to_string()))
+            || node.params.contains_key("u_samples");
+        let u_steps_explicit = self
+            .incoming
+            .contains_key(&(node.id.clone(), "u_steps".to_string()))
+            || node.params.contains_key("u_steps");
+        let v_samples_explicit = self
+            .incoming
+            .contains_key(&(node.id.clone(), "v_samples".to_string()))
+            || node.params.contains_key("v_samples");
+        let v_steps_explicit = self
+            .incoming
+            .contains_key(&(node.id.clone(), "v_steps".to_string()))
+            || node.params.contains_key("v_steps");
+        let u = if u_samples_explicit || !u_steps_explicit {
+            clamp_usize(self.in_i64(node, "u_samples"), 1, 128)
+        } else {
+            clamp_usize(self.in_i64(node, "u_steps"), 1, 128)
+        };
+        let v = if v_samples_explicit || !v_steps_explicit {
+            clamp_usize(self.in_i64(node, "v_samples"), 1, 128)
+        } else {
+            clamp_usize(self.in_i64(node, "v_steps"), 1, 128)
+        };
+        (u, v)
     }
 
     fn level(&mut self, node: &NodeInstance) -> usize {
@@ -131,7 +167,7 @@ impl<'a> Evaluator<'a> {
             }
             "nurbs.loft" => {
                 let curves = self.in_curve_list(node, "curves");
-                let (u_steps, v_steps) = self.steps(node);
+                let (u_steps, v_steps) = self.loft_tessellation(node);
                 let sections: Vec<NurbsCurve> =
                     curves.iter().filter_map(curve_to_nurbs).collect();
                 let mesh = if sections.len() < 2 {

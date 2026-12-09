@@ -81,6 +81,10 @@ fn empty_curve_list() -> Option<PinValue> {
     Some(PinValue::CurveList(Vec::new()))
 }
 
+fn empty_geometry_list() -> Option<PinValue> {
+    Some(PinValue::GeometryList(Vec::new()))
+}
+
 fn spec(
     kind: &str,
     title: &str,
@@ -764,11 +768,13 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             "NURBS Loft",
             Solid,
             true,
-            "Pure node lifting a curve list to NurbsCurves and lofting through them (NurbsSurface::loft), tessellated at u_steps x v_steps.",
+            "Pure node lifting a curve list to NurbsCurves and lofting through them (NurbsSurface::loft), tessellated at u_steps x v_steps or u_samples x v_samples (explicit samples win; smooth defaults 28 x 20).",
             vec![
                 input("curves", CurveList, empty_curve_list()),
                 input("u_steps", Int, i(24)),
                 input("v_steps", Int, i(16)),
+                input("u_samples", Int, i(28)),
+                input("v_samples", Int, i(20)),
             ],
             vec![output("geometry", Geometry, empty_geometry())],
         ),
@@ -783,6 +789,214 @@ pub fn node_catalog() -> Vec<NodeSpec> {
                 input("profile", Curve, empty_curve()),
                 input("u_steps", Int, i(24)),
                 input("v_steps", Int, i(16)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        // ---- Panelization & louvers (pure) -------------------------------
+        spec(
+            "panel.shell",
+            "Panel Shell",
+            Solid,
+            true,
+            "Pure node lofting a curve list to a NURBS surface and building a thickened offset shell (openrhino_nurbs::offset_surface_shell) of the given thickness.",
+            vec![
+                input("curves", CurveList, empty_curve_list()),
+                input("thickness", Float, f(0.6)),
+                input("u_divs", Int, i(32)),
+                input("v_divs", Int, i(24)),
+                input("degree_v", Int, i(3)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "panel.quad_grid",
+            "Panel Quad Grid",
+            Solid,
+            true,
+            "Pure node panelizing a lofted NURBS surface into a quad mullion grid with optional inset glass (openrhino_nurbs::panelize_quad_grid).",
+            vec![
+                input("curves", CurveList, empty_curve_list()),
+                input("u_divs", Int, i(12)),
+                input("v_divs", Int, i(8)),
+                input("frame_w", Float, f(0.18)),
+                input("frame_d", Float, f(0.25)),
+                input("inset_glass", Bool, b(true)),
+            ],
+            vec![
+                output("frames", Geometry, empty_geometry()),
+                output("glass", Geometry, empty_geometry()),
+            ],
+        ),
+        spec(
+            "panel.diagrid",
+            "Panel Diagrid",
+            Solid,
+            true,
+            "Pure node panelizing a lofted NURBS surface into a diamond diagrid with optional inset glass (openrhino_nurbs::panelize_diagrid).",
+            vec![
+                input("curves", CurveList, empty_curve_list()),
+                input("u_divs", Int, i(14)),
+                input("v_divs", Int, i(10)),
+                input("strut_w", Float, f(0.22)),
+                input("strut_d", Float, f(0.32)),
+                input("inset_glass", Bool, b(true)),
+            ],
+            vec![
+                output("frames", Geometry, empty_geometry()),
+                output("glass", Geometry, empty_geometry()),
+            ],
+        ),
+        spec(
+            "panel.hex_grid",
+            "Panel Hex Grid",
+            Solid,
+            true,
+            "Pure node panelizing a lofted NURBS surface into a hexagonal grid with optional inset glass (openrhino_nurbs::panelize_hex_grid).",
+            vec![
+                input("curves", CurveList, empty_curve_list()),
+                input("u_divs", Int, i(12)),
+                input("v_divs", Int, i(8)),
+                input("frame_w", Float, f(0.20)),
+                input("frame_d", Float, f(0.28)),
+                input("inset_glass", Bool, b(true)),
+            ],
+            vec![
+                output("frames", Geometry, empty_geometry()),
+                output("glass", Geometry, empty_geometry()),
+            ],
+        ),
+        spec(
+            "panel.louvers",
+            "Panel Louvers",
+            Solid,
+            true,
+            "Pure node building kinetic breathing-facade louver blades on a lofted NURBS surface (openrhino_nurbs::panelize_louvers); open_angle_deg rotates each blade about its span axis.",
+            vec![
+                input("curves", CurveList, empty_curve_list()),
+                input("u_divs", Int, i(16)),
+                input("v_divs", Int, i(8)),
+                input("blade_d", Float, f(0.65)),
+                input("blade_t", Float, f(0.06)),
+                input("open_angle_deg", Float, f(35.0)),
+                input("along_u", Bool, b(true)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        // ---- Architectural primitives (pure) -----------------------------
+        spec(
+            "arch.box_frame",
+            "Arch Box Frame",
+            Solid,
+            true,
+            "Pure node creating a recessed structural bay / loggia box frame (openrhino_geom::make_box_frame) centered at an origin with its base at origin.z.",
+            vec![
+                input("width", Float, f(3.6)),
+                input("depth", Float, f(2.0)),
+                input("height", Float, f(3.0)),
+                input("wall_t", Float, f(0.25)),
+                input("slab_t", Float, f(0.25)),
+                input("back_wall", Bool, b(true)),
+                input("origin", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "arch.window_bay",
+            "Arch Window Bay",
+            Solid,
+            true,
+            "Pure node creating a recessed curtain-wall window bay (openrhino_geom::make_window_bay) with perimeter frame, mullions, transoms and recessed glass.",
+            vec![
+                input("width", Float, f(3.0)),
+                input("height", Float, f(3.2)),
+                input("recess_depth", Float, f(0.45)),
+                input("frame_w", Float, f(0.12)),
+                input("cols", Int, i(3)),
+                input("rows", Int, i(2)),
+                input("mullion_w", Float, f(0.06)),
+                input("origin", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+            vec![
+                output("frame", Geometry, empty_geometry()),
+                output("glass", Geometry, empty_geometry()),
+            ],
+        ),
+        spec(
+            "arch.fluted_pier",
+            "Arch Fluted Pier",
+            Solid,
+            true,
+            "Pure node creating a deeply fluted curved facade pier (openrhino_geom::make_fluted_pier) extruded from origin.z.",
+            vec![
+                input("width", Float, f(0.85)),
+                input("depth", Float, f(0.65)),
+                input("height", Float, f(3.8)),
+                input("flute_depth", Float, f(0.22)),
+                input("segments", Int, i(12)),
+                input("origin", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "arch.tapered_piloti",
+            "Arch Tapered Piloti",
+            Solid,
+            true,
+            "Pure node creating a sculpted tapered piloti frustum (openrhino_geom::make_tapered_piloti) between bottom and top rectangles.",
+            vec![
+                input("bottom_w", Float, f(0.9)),
+                input("bottom_d", Float, f(1.2)),
+                input("top_w", Float, f(1.6)),
+                input("top_d", Float, f(2.2)),
+                input("height", Float, f(7.0)),
+                input("origin", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "arch.wall_openings",
+            "Arch Wall Openings",
+            Solid,
+            true,
+            "Pure node creating a wall with rectangular door/window cutouts (openrhino_geom::make_wall_with_openings). openings_csv is semicolon-separated x,z,w,h tuples; empty means a solid wall.",
+            vec![
+                input("length", Float, f(10.0)),
+                input("thickness", Float, f(0.3)),
+                input("height", Float, f(3.2)),
+                input(
+                    "openings_csv",
+                    String,
+                    s("1.5,0.9,2.0,1.5;5.5,0.0,1.2,2.2"),
+                ),
+                input("origin", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "arch.stair_flight",
+            "Arch Stair Flight",
+            Solid,
+            true,
+            "Pure node creating a solid stepped stair flight rising along +Y and +Z (openrhino_geom::make_stair_flight) from an origin.",
+            vec![
+                input("width", Float, f(2.4)),
+                input("rise", Float, f(0.17)),
+                input("run", Float, f(0.30)),
+                input("steps", Int, i(16)),
+                input("origin", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "arch.extrude_profile",
+            "Arch Extrude Profile",
+            Solid,
+            true,
+            "Pure node extruding a Vec3 list profile (projected to XY) along +Z (openrhino_geom::make_extruded_profile).",
+            vec![
+                input("points", Vec3List, empty_vec3_list()),
+                input("height", Float, f(3.0)),
+                input("origin", Vec3, v(0.0, 0.0, 0.0)),
             ],
             vec![output("geometry", Geometry, empty_geometry())],
         ),
@@ -937,6 +1151,21 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             vec![output("geometry", Geometry, empty_geometry())],
         ),
         spec(
+            "transform.scale_xyz",
+            "Scale XYZ",
+            Transform,
+            true,
+            "Pure node non-uniformly scaling a geometry by sx/sy/sz around a center point, flipping triangle winding when sx*sy*sz < 0 and recomputing outward normals.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("sx", Float, f(1.0)),
+                input("sy", Float, f(1.0)),
+                input("sz", Float, f(1.0)),
+                input("center", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
             "transform.twist",
             "Twist",
             Transform,
@@ -997,6 +1226,21 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             vec![
                 input("a", Geometry, empty_geometry()),
                 input("b", Geometry, empty_geometry()),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "transform.set_color",
+            "Set Color",
+            Transform,
+            true,
+            "Pure node tagging a geometry with an RGB color (clamped to 0..=255) and, when non-empty, a new name. A GeometryList input is merged gracefully.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("r", Float, f(220.0)),
+                input("g", Float, f(220.0)),
+                input("b", Float, f(225.0)),
+                input("name", String, s("")),
             ],
             vec![output("geometry", Geometry, empty_geometry())],
         ),
@@ -1166,6 +1410,76 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             ],
             vec![output("curve", Curve, empty_curve())],
         ),
+        spec(
+            "list.array_2d",
+            "List Array 2D",
+            List,
+            true,
+            "Pure node replicating a geometry over a count_x by count_y grid with translation (ix*step_x, iy*step_y, iy*step_z), so step_y builds a plan grid and step_z stacks facade floors. merge=true also outputs one merged geometry preserving color and name.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("count_x", Int, i(4)),
+                input("count_y", Int, i(3)),
+                input("step_x", Float, f(3.6)),
+                input("step_y", Float, f(0.0)),
+                input("step_z", Float, f(3.2)),
+                input("merge", Bool, b(true)),
+            ],
+            vec![
+                output("geometry", Geometry, empty_geometry()),
+                output("list", GeometryList, empty_geometry_list()),
+            ],
+        ),
+        spec(
+            "list.collect_curves",
+            "List Collect Curves",
+            List,
+            true,
+            "Pure node concatenating list_a and list_b plus every wired non-empty curve in c0..c11, in order, into one CurveList. Ideal for feeding arbitrary cross-sections into nurbs.loft and panel.* nodes.",
+            vec![
+                input("list_a", CurveList, empty_curve_list()),
+                input("list_b", CurveList, empty_curve_list()),
+                input("c0", Curve, empty_curve()),
+                input("c1", Curve, empty_curve()),
+                input("c2", Curve, empty_curve()),
+                input("c3", Curve, empty_curve()),
+                input("c4", Curve, empty_curve()),
+                input("c5", Curve, empty_curve()),
+                input("c6", Curve, empty_curve()),
+                input("c7", Curve, empty_curve()),
+                input("c8", Curve, empty_curve()),
+                input("c9", Curve, empty_curve()),
+                input("c10", Curve, empty_curve()),
+                input("c11", Curve, empty_curve()),
+            ],
+            vec![
+                output("curves", CurveList, empty_curve_list()),
+                output("count", Int, i(0)),
+            ],
+        ),
+        spec(
+            "list.collect_geometry",
+            "List Collect Geometry",
+            List,
+            true,
+            "Pure node collecting list_a plus every wired non-empty geometry in g0..g7, in order. When merge is true it also outputs one merged geometry preserving the first non-default color and first non-empty name.",
+            vec![
+                input("list_a", GeometryList, empty_geometry_list()),
+                input("g0", Geometry, empty_geometry()),
+                input("g1", Geometry, empty_geometry()),
+                input("g2", Geometry, empty_geometry()),
+                input("g3", Geometry, empty_geometry()),
+                input("g4", Geometry, empty_geometry()),
+                input("g5", Geometry, empty_geometry()),
+                input("g6", Geometry, empty_geometry()),
+                input("g7", Geometry, empty_geometry()),
+                input("merge", Bool, b(true)),
+            ],
+            vec![
+                output("list", GeometryList, empty_geometry_list()),
+                output("geometry", Geometry, empty_geometry()),
+            ],
+        ),
         // ---- Output (exec) ---------------------------------------------
         spec(
             "output.viewport",
@@ -1242,7 +1556,7 @@ mod tests {
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 83);
+        assert_eq!(catalog.len(), 100);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -1327,6 +1641,23 @@ mod tests {
             "output.curve_preview",
             "output.export_step",
             "freecad.sync",
+            "transform.set_color",
+            "panel.shell",
+            "panel.quad_grid",
+            "panel.diagrid",
+            "panel.hex_grid",
+            "panel.louvers",
+            "arch.box_frame",
+            "arch.window_bay",
+            "arch.fluted_pier",
+            "arch.tapered_piloti",
+            "arch.wall_openings",
+            "arch.stair_flight",
+            "arch.extrude_profile",
+            "list.array_2d",
+            "list.collect_curves",
+            "list.collect_geometry",
+            "transform.scale_xyz",
         ] {
             find(&catalog, kind);
         }
@@ -1490,6 +1821,8 @@ mod tests {
             "list.loft_curve_list",
             "list.polyline_from_points",
             "list.nurbs_from_points",
+            "list.collect_curves",
+            "list.collect_geometry",
         ] {
             let node = find(&catalog, kind);
             assert!(node.is_pure, "{kind} must be pure");
@@ -1552,6 +1885,73 @@ mod tests {
         let loft = find(&catalog, "list.loft_curve_list");
         assert_eq!(loft.inputs[0].pin_type, PinType::CurveList);
         assert_eq!(loft.inputs[1].default_value, Some(PinValue::Bool(true)));
+
+        let collect_curves = find(&catalog, "list.collect_curves");
+        assert!(collect_curves.is_pure);
+        assert_eq!(collect_curves.inputs.len(), 14);
+        assert_eq!(collect_curves.inputs[0].pin_type, PinType::CurveList);
+        assert_eq!(collect_curves.inputs[1].pin_type, PinType::CurveList);
+        assert_eq!(collect_curves.inputs[2].pin_type, PinType::Curve);
+        assert_eq!(collect_curves.inputs[13].id, "c11");
+        assert_eq!(
+            collect_curves
+                .outputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type))
+                .collect::<Vec<_>>(),
+            vec![
+                ("curves", PinType::CurveList),
+                ("count", PinType::Int)
+            ]
+        );
+
+        let collect_geometry = find(&catalog, "list.collect_geometry");
+        assert!(collect_geometry.is_pure);
+        assert_eq!(collect_geometry.inputs.len(), 10);
+        assert_eq!(collect_geometry.inputs[0].pin_type, PinType::GeometryList);
+        assert_eq!(collect_geometry.inputs[9].id, "merge");
+        assert_eq!(
+            collect_geometry.inputs[9].default_value,
+            Some(PinValue::Bool(true))
+        );
+        assert_eq!(
+            collect_geometry
+                .outputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type))
+                .collect::<Vec<_>>(),
+            vec![
+                ("list", PinType::GeometryList),
+                ("geometry", PinType::Geometry)
+            ]
+        );
+
+        let scale_xyz = find(&catalog, "transform.scale_xyz");
+        assert!(scale_xyz.is_pure);
+        assert_eq!(
+            scale_xyz.category,
+            crate::types::NodeCategory::Transform
+        );
+        assert_eq!(
+            scale_xyz
+                .inputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("geometry", PinType::Geometry, scale_xyz.inputs[0].default_value.clone()),
+                ("sx", PinType::Float, Some(PinValue::Float(1.0))),
+                ("sy", PinType::Float, Some(PinValue::Float(1.0))),
+                ("sz", PinType::Float, Some(PinValue::Float(1.0))),
+                (
+                    "center",
+                    PinType::Vec3,
+                    Some(PinValue::Vec3(Vec3::zero()))
+                ),
+            ]
+        );
+        assert_eq!(scale_xyz.outputs.len(), 1);
+        assert_eq!(scale_xyz.outputs[0].pin_type, PinType::Geometry);
     }
 
     #[test]

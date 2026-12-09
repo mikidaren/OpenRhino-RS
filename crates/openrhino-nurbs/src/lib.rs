@@ -8,11 +8,16 @@
 pub mod basis;
 pub mod brep;
 pub mod curve;
+pub mod panel;
 pub mod step_nurbs;
 pub mod surface;
 
 pub use brep::{BrepEdge, BrepFace, BrepSolid, TrimLoop};
 pub use curve::{ControlPoint, NurbsCurve};
+pub use panel::{
+    offset_surface_shell, panelize_diagrid, panelize_hex_grid, panelize_louvers,
+    panelize_quad_grid, surface_from_grid,
+};
 pub use step_nurbs::{export_brep_step_nurbs, to_step_nurbs_string};
 pub use surface::NurbsSurface;
 

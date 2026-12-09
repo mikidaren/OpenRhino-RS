@@ -33,6 +33,7 @@ import MiddleMousePopup from "./components/MiddleMousePopup";
 import { RhinoLeftSidebar, RhinoTopToolbar } from "./components/RhinoToolbars";
 import type { RibbonTabId } from "./components/RhinoToolbars";
 import RhinoStatusBar from "./components/RhinoStatusBar";
+import KineticTimeline from "./components/KineticTimeline";
 import { RhinoMenuBar } from "./components/RhinoMenuBar";
 import FreeCADModal from "./components/FreeCADModal";
 import RhinoOptionsModal from "./components/RhinoOptionsModal";
@@ -97,6 +98,7 @@ import type {
   InteractiveSessionState,
   OsnapFilters,
   NodeSpec,
+  PinValue,
   SubObjectSelection,
   TriMeshData,
   Vec3,
@@ -218,6 +220,7 @@ export default function App() {
     grid: true,
   });
   const [splitRatio, setSplitRatio] = useState(0.68);
+  const [kineticOpen, setKineticOpen] = useState(false);
   const [newLayerName, setNewLayerName] = useState("");
 
   /* ---- refs mirrored for use inside command handlers ---- */
@@ -501,6 +504,44 @@ export default function App() {
     applySnapshot(next);
     log("result", "Redo — reapplied the undone change (Ctrl+Y).");
   }, [applySnapshot, log, takeSnapshot]);
+
+  /* ---------------- kinetic timeline ---------------- */
+  const kineticEvalAtRef = useRef(0);
+  const kineticEvalBusyRef = useRef(false);
+  const handleKineticSliderUpdate = useCallback(
+    (nodeId: string, value: number) => {
+      if (!Number.isFinite(value)) return;
+      const current = graphRef.current;
+      const index = current.nodes.findIndex((n) => n.id === nodeId);
+      if (index < 0) return;
+      const node = current.nodes[index];
+      if (!node) return;
+      const prev = node.params["value"];
+      if (prev && prev.kind === "Float" && prev.value === value) return;
+      const pin: PinValue = { kind: "Float", value };
+      const nextGraph: BlueprintGraph = {
+        ...current,
+        nodes: current.nodes.map((n, i) =>
+          i === index ? { ...n, params: { ...n.params, value: pin } } : n,
+        ),
+      };
+      graphRef.current = nextGraph;
+      setGraph(nextGraph);
+      // No pushHistory()/commit(): animation frames must not flood the undo stack.
+      // The 220ms auto-eval debounce would starve while frames arrive at ~28Hz,
+      // so compile directly at a throttled ~3Hz while animating instead.
+      if (!autoEval || kineticEvalBusyRef.current) return;
+      const now = performance.now();
+      if (now - kineticEvalAtRef.current < 300) return;
+      kineticEvalAtRef.current = now;
+      kineticEvalBusyRef.current = true;
+      void compileGraph(nextGraph).finally(() => {
+        kineticEvalBusyRef.current = false;
+        kineticEvalAtRef.current = performance.now();
+      });
+    },
+    [autoEval, compileGraph],
+  );
 
   const lang: AppLanguage = rhinoOptions.appearance.language === "zh-CN" ? "zh-CN" : "en";
 
@@ -3760,6 +3801,14 @@ export default function App() {
           </nav>
         )}
       </main>
+
+      <KineticTimeline
+        graph={graph}
+        onUpdateSlider={handleKineticSliderUpdate}
+        open={kineticOpen}
+        onToggleOpen={() => setKineticOpen((v) => !v)}
+        language={lang}
+      />
 
       {/* ======================= Status bar ======================= */}
       <RhinoStatusBar

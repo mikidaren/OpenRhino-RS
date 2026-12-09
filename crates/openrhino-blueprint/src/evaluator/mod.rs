@@ -6,6 +6,7 @@ mod curves;
 mod lists;
 mod math;
 mod nurbs_subd;
+mod panel_arch;
 mod solids;
 mod transforms;
 
@@ -363,6 +364,9 @@ impl<'a> Evaluator<'a> {
         if let Some(outputs) = self.compute_nurbs_subd_node(node) {
             return outputs;
         }
+        if let Some(outputs) = self.compute_panel_arch_node(node) {
+            return outputs;
+        }
         default_outputs(spec)
     }
 
@@ -496,7 +500,14 @@ impl<'a> Evaluator<'a> {
             | "list.nurbs_from_points" | "nurbs.cylinder" | "nurbs.sphere"
             | "nurbs.torus" | "nurbs.revolve" | "nurbs.loft" | "nurbs.sweep1"
             | "subd.box" | "subd.sphere" | "subd.cylinder" | "subd.torus"
-            | "subd.extrude_box" | "subd.to_nurbs_box" => {
+            | "subd.extrude_box" | "subd.to_nurbs_box" | "transform.set_color"
+            | "panel.shell" | "panel.quad_grid" | "panel.diagrid"
+            | "panel.hex_grid" | "panel.louvers" | "arch.box_frame"
+            | "arch.window_bay" | "arch.fluted_pier" | "arch.tapered_piloti"
+            | "arch.wall_openings" | "arch.stair_flight"
+            | "arch.extrude_profile" | "list.array_2d"
+            | "list.collect_curves" | "list.collect_geometry"
+            | "transform.scale_xyz" => {
                 self.diagnose(
                     Some(&node.id),
                     "warning",

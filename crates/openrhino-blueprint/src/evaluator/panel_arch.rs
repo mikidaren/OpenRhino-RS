@@ -1,0 +1,1113 @@
+//! Panelization, kinetic-louver, architectural-primitive, color and
+//! 2D-array pure node evaluators.
+//!
+//! The `panel.*` nodes lift a [`CurveList`] input to exact NURBS curves
+//! (same helper as `nurbs.loft`), loft them into a [`NurbsSurface`] and
+//! feed that surface to the `openrhino-nurbs` panelization generators
+//! (thickened offset shell, quad grid, diagrid, hex grid and kinetic
+//! louvers). The `arch.*` nodes are thin, sanitising wrappers around
+//! the `openrhino-geom` architectural primitives. `transform.set_color`
+//! tags a mesh with an RGB color (and optional name) and
+//! `list.array_2d` replicates a geometry over a two-axis grid that can
+//! express either a horizontal floor-plate plan or a stacked facade
+//! elevation.
+
+use openrhino_geom::{
+    make_box_frame, make_extruded_profile, make_fluted_pier, make_stair_flight,
+    make_tapered_piloti, make_wall_with_openings, make_window_bay, Curve, TriMesh, Vec3,
+};
+use openrhino_nurbs::{
+    offset_surface_shell, panelize_diagrid, panelize_hex_grid, panelize_louvers,
+    panelize_quad_grid, NurbsCurve, NurbsSurface,
+};
+
+use super::nurbs_subd::curve_to_nurbs;
+use super::{clamp_usize, finite_or, merge_two, positive_or, Evaluator};
+use crate::graph::NodeInstance;
+use crate::types::PinValue;
+
+/// Clamps one RGB channel (given as a float) into `0..=255`.
+fn color_channel(value: f64, fallback: f64) -> u8 {
+    finite_or(value, fallback).round().clamp(0.0, 255.0) as u8
+}
+
+/// Parses a semicolon-separated list of `x,z,w,h` opening tuples.
+/// Empty (or all-whitespace) text means a solid wall. Returns the
+/// parsed openings plus the number of malformed tuples that were
+/// skipped, so the caller can warn about them.
+fn parse_wall_openings(text: &str) -> (Vec<(f64, f64, f64, f64)>, usize) {
+    let mut openings = Vec::new();
+    let mut skipped = 0usize;
+    for tuple in text.split(';') {
+        let tuple = tuple.trim();
+        if tuple.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = tuple.split(',').collect();
+        let parsed: Option<(f64, f64, f64, f64)> = if parts.len() == 4 {
+            let mut values = [0.0f64; 4];
+            let mut ok = true;
+            for (slot, part) in values.iter_mut().zip(parts.iter()) {
+                match part.trim().parse::<f64>() {
+                    Ok(value) if value.is_finite() => *slot = value,
+                    _ => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok {
+                Some((values[0], values[1], values[2], values[3]))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        match parsed {
+            Some(opening) => openings.push(opening),
+            None => skipped += 1,
+        }
+    }
+    (openings, skipped)
+}
+
+impl<'a> Evaluator<'a> {
+    /// Reads a `Vec3List` input, accepting a single `Vec3` as a
+    /// singleton list (same broadcasting as the list nodes).
+    fn in_points_list(&mut self, node: &NodeInstance, pin_id: &str) -> Vec<Vec3> {
+        match self.resolve_input(node, pin_id) {
+            PinValue::Vec3List(values) => values,
+            PinValue::Vec3(value) => vec![value],
+            _ => Vec::new(),
+        }
+    }
+
+    /// Lifts the node's `curves` input to NURBS curves and lofts them
+    /// into one surface. Warns and returns `None` when fewer than two
+    /// non-empty curves survive the lift.
+    fn loft_surface_for_panel(&mut self, node: &NodeInstance) -> Option<NurbsSurface> {
+        let curves = self.in_curve_list(node, "curves");
+        let sections: Vec<NurbsCurve> =
+            curves.iter().filter_map(curve_to_nurbs).collect();
+        if sections.len() < 2 {
+            self.diagnose(
+                Some(&node.id),
+                "warning",
+                format!(
+                    "{}: at least two non-empty curves are required to loft a surface.",
+                    node.kind
+                ),
+            );
+            return None;
+        }
+        Some(NurbsSurface::loft(&sections))
+    }
+
+    pub(super) fn compute_panel_arch_node(
+        &mut self,
+        node: &NodeInstance,
+    ) -> Option<Vec<(String, PinValue)>> {
+        let outputs = match node.kind.as_str() {
+            // ---- Color tagging -----------------------------------------
+            "transform.set_color" => {
+                // `in_geometry` merges a wired `GeometryList` into one
+                // mesh, so list inputs are handled gracefully too.
+                let mut mesh = self.in_geometry(node, "geometry");
+                let r = color_channel(self.in_f64(node, "r"), 220.0);
+                let g = color_channel(self.in_f64(node, "g"), 220.0);
+                let b = color_channel(self.in_f64(node, "b"), 225.0);
+                let name = self.in_string(node, "name");
+                mesh.color = [r, g, b];
+                if !name.trim().is_empty() {
+                    mesh.name = name;
+                }
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
+            // ---- Panelization on a lofted NURBS surface ----------------
+            "panel.shell" => {
+                let thickness = positive_or(self.in_f64(node, "thickness"), 0.6);
+                let u_divs = clamp_usize(self.in_i64(node, "u_divs"), 1, 128);
+                let v_divs = clamp_usize(self.in_i64(node, "v_divs"), 1, 128);
+                // Accepted for catalog compatibility; `NurbsSurface::loft`
+                // picks its v-degree internally from the section count.
+                let degree_v = clamp_usize(self.in_i64(node, "degree_v"), 1, 3);
+                let _ = degree_v;
+                let mesh = match self.loft_surface_for_panel(node) {
+                    Some(surf) => offset_surface_shell(&surf, thickness, u_divs, v_divs),
+                    None => TriMesh::new(""),
+                };
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
+            "panel.quad_grid" => {
+                let u_divs = clamp_usize(self.in_i64(node, "u_divs"), 1, 128);
+                let v_divs = clamp_usize(self.in_i64(node, "v_divs"), 1, 128);
+                let frame_w = positive_or(self.in_f64(node, "frame_w"), 0.18);
+                let frame_d = positive_or(self.in_f64(node, "frame_d"), 0.25);
+                let inset_glass = self.in_bool(node, "inset_glass");
+                let (frames, glass) = match self.loft_surface_for_panel(node) {
+                    Some(surf) => panelize_quad_grid(
+                        &surf,
+                        u_divs,
+                        v_divs,
+                        frame_w,
+                        frame_d,
+                        inset_glass,
+                    ),
+                    None => (TriMesh::new(""), TriMesh::new("")),
+                };
+                vec![
+                    ("frames".to_string(), PinValue::Geometry(frames)),
+                    ("glass".to_string(), PinValue::Geometry(glass)),
+                ]
+            }
+            "panel.diagrid" => {
+                let u_divs = clamp_usize(self.in_i64(node, "u_divs"), 1, 128);
+                let v_divs = clamp_usize(self.in_i64(node, "v_divs"), 1, 128);
+                let strut_w = positive_or(self.in_f64(node, "strut_w"), 0.22);
+                let strut_d = positive_or(self.in_f64(node, "strut_d"), 0.32);
+                let inset_glass = self.in_bool(node, "inset_glass");
+                let (frames, glass) = match self.loft_surface_for_panel(node) {
+                    Some(surf) => panelize_diagrid(
+                        &surf,
+                        u_divs,
+                        v_divs,
+                        strut_w,
+                        strut_d,
+                        inset_glass,
+                    ),
+                    None => (TriMesh::new(""), TriMesh::new("")),
+                };
+                vec![
+                    ("frames".to_string(), PinValue::Geometry(frames)),
+                    ("glass".to_string(), PinValue::Geometry(glass)),
+                ]
+            }
+            "panel.hex_grid" => {
+                let u_divs = clamp_usize(self.in_i64(node, "u_divs"), 1, 128);
+                let v_divs = clamp_usize(self.in_i64(node, "v_divs"), 1, 128);
+                let frame_w = positive_or(self.in_f64(node, "frame_w"), 0.20);
+                let frame_d = positive_or(self.in_f64(node, "frame_d"), 0.28);
+                let inset_glass = self.in_bool(node, "inset_glass");
+                let (frames, glass) = match self.loft_surface_for_panel(node) {
+                    Some(surf) => panelize_hex_grid(
+                        &surf,
+                        u_divs,
+                        v_divs,
+                        frame_w,
+                        frame_d,
+                        inset_glass,
+                    ),
+                    None => (TriMesh::new(""), TriMesh::new("")),
+                };
+                vec![
+                    ("frames".to_string(), PinValue::Geometry(frames)),
+                    ("glass".to_string(), PinValue::Geometry(glass)),
+                ]
+            }
+            "panel.louvers" => {
+                let u_divs = clamp_usize(self.in_i64(node, "u_divs"), 1, 128);
+                let v_divs = clamp_usize(self.in_i64(node, "v_divs"), 1, 128);
+                let blade_d = positive_or(self.in_f64(node, "blade_d"), 0.65);
+                let blade_t = positive_or(self.in_f64(node, "blade_t"), 0.06);
+                let open_angle_deg =
+                    finite_or(self.in_f64(node, "open_angle_deg"), 35.0);
+                let along_u = self.in_bool(node, "along_u");
+                let mesh = match self.loft_surface_for_panel(node) {
+                    Some(surf) => panelize_louvers(
+                        &surf,
+                        u_divs,
+                        v_divs,
+                        blade_d,
+                        blade_t,
+                        open_angle_deg.to_radians(),
+                        along_u,
+                    ),
+                    None => TriMesh::new(""),
+                };
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
+            // ---- Architectural primitives ------------------------------
+            "arch.box_frame" => {
+                let width = positive_or(self.in_f64(node, "width"), 3.6);
+                let depth = positive_or(self.in_f64(node, "depth"), 2.0);
+                let height = positive_or(self.in_f64(node, "height"), 3.0);
+                let wall_t = finite_or(self.in_f64(node, "wall_t"), 0.25);
+                let slab_t = finite_or(self.in_f64(node, "slab_t"), 0.25);
+                let back_wall = self.in_bool(node, "back_wall");
+                let origin = self.in_vec3(node, "origin");
+                let mesh = make_box_frame(
+                    width, depth, height, wall_t, slab_t, back_wall, origin,
+                );
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
+            "arch.window_bay" => {
+                let width = positive_or(self.in_f64(node, "width"), 3.0);
+                let height = positive_or(self.in_f64(node, "height"), 3.2);
+                let recess_depth =
+                    positive_or(self.in_f64(node, "recess_depth"), 0.45);
+                let frame_w = finite_or(self.in_f64(node, "frame_w"), 0.12);
+                let cols = clamp_usize(self.in_i64(node, "cols"), 1, 64);
+                let rows = clamp_usize(self.in_i64(node, "rows"), 1, 64);
+                let mullion_w = positive_or(self.in_f64(node, "mullion_w"), 0.06);
+                let origin = self.in_vec3(node, "origin");
+                let (frame, glass) = make_window_bay(
+                    width,
+                    height,
+                    recess_depth,
+                    frame_w,
+                    cols,
+                    rows,
+                    mullion_w,
+                    origin,
+                );
+                vec![
+                    ("frame".to_string(), PinValue::Geometry(frame)),
+                    ("glass".to_string(), PinValue::Geometry(glass)),
+                ]
+            }
+            "arch.fluted_pier" => {
+                let width = positive_or(self.in_f64(node, "width"), 0.85);
+                let depth = positive_or(self.in_f64(node, "depth"), 0.65);
+                let height = positive_or(self.in_f64(node, "height"), 3.8);
+                let flute_depth =
+                    finite_or(self.in_f64(node, "flute_depth"), 0.22);
+                let segments = clamp_usize(self.in_i64(node, "segments"), 1, 128);
+                let origin = self.in_vec3(node, "origin");
+                let mesh = make_fluted_pier(
+                    width, depth, height, flute_depth, segments, origin,
+                );
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
+            "arch.tapered_piloti" => {
+                let bottom_w = positive_or(self.in_f64(node, "bottom_w"), 0.9);
+                let bottom_d = positive_or(self.in_f64(node, "bottom_d"), 1.2);
+                let top_w = positive_or(self.in_f64(node, "top_w"), 1.6);
+                let top_d = positive_or(self.in_f64(node, "top_d"), 2.2);
+                let height = positive_or(self.in_f64(node, "height"), 7.0);
+                let origin = self.in_vec3(node, "origin");
+                let mesh =
+                    make_tapered_piloti(bottom_w, bottom_d, top_w, top_d, height, origin);
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
+            "arch.wall_openings" => {
+                let length = positive_or(self.in_f64(node, "length"), 10.0);
+                let thickness = positive_or(self.in_f64(node, "thickness"), 0.3);
+                let height = positive_or(self.in_f64(node, "height"), 3.2);
+                let openings_csv = self.in_string(node, "openings_csv");
+                let origin = self.in_vec3(node, "origin");
+                let (openings, skipped) = parse_wall_openings(&openings_csv);
+                if skipped > 0 {
+                    self.diagnose(
+                        Some(&node.id),
+                        "warning",
+                        format!(
+                            "arch.wall_openings: skipped {skipped} malformed \
+                             opening tuple(s); expected 'x,z,w,h' separated by ';'."
+                        ),
+                    );
+                }
+                let mesh =
+                    make_wall_with_openings(length, thickness, height, &openings, origin);
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
+            "arch.stair_flight" => {
+                let width = positive_or(self.in_f64(node, "width"), 2.4);
+                let rise = positive_or(self.in_f64(node, "rise"), 0.17);
+                let run = positive_or(self.in_f64(node, "run"), 0.30);
+                let steps = clamp_usize(self.in_i64(node, "steps"), 0, 512);
+                let origin = self.in_vec3(node, "origin");
+                let mesh = make_stair_flight(width, rise, run, steps, origin);
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
+            "arch.extrude_profile" => {
+                let points = self.in_points_list(node, "points");
+                let height = positive_or(self.in_f64(node, "height"), 3.0);
+                let origin = self.in_vec3(node, "origin");
+                if points.len() < 3 {
+                    self.diagnose(
+                        Some(&node.id),
+                        "warning",
+                        "arch.extrude_profile: at least three profile points \
+                         are required."
+                            .to_string(),
+                    );
+                }
+                let profile: Vec<[f64; 2]> =
+                    points.iter().map(|p| [p.x, p.y]).collect();
+                let mesh = make_extruded_profile(&profile, height, origin);
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
+            // ---- Two-axis replication ----------------------------------
+            "list.array_2d" => {
+                let source = self.in_geometry(node, "geometry");
+                let count_x = clamp_usize(self.in_i64(node, "count_x"), 0, 128);
+                let count_y = clamp_usize(self.in_i64(node, "count_y"), 0, 128);
+                let step_x = finite_or(self.in_f64(node, "step_x"), 3.6);
+                let step_y = finite_or(self.in_f64(node, "step_y"), 0.0);
+                let step_z = finite_or(self.in_f64(node, "step_z"), 3.2);
+                let merge = self.in_bool(node, "merge");
+                if source.positions.is_empty() {
+                    self.diagnose(
+                        Some(&node.id),
+                        "warning",
+                        "list.array_2d: geometry is empty.".to_string(),
+                    );
+                    vec![
+                        (
+                            "geometry".to_string(),
+                            PinValue::Geometry(TriMesh::new(source.name.clone())),
+                        ),
+                        ("list".to_string(), PinValue::GeometryList(Vec::new())),
+                    ]
+                } else if count_x == 0 || count_y == 0 {
+                    vec![
+                        (
+                            "geometry".to_string(),
+                            PinValue::Geometry(TriMesh::new(source.name.clone())),
+                        ),
+                        ("list".to_string(), PinValue::GeometryList(Vec::new())),
+                    ]
+                } else {
+                    // Translation is (ix * step_x, iy * step_y, iy * step_z):
+                    // with step_z = 0 this is a horizontal plan grid, with
+                    // step_y = 0 it stacks a vertical facade elevation.
+                    let mut list: Vec<TriMesh> =
+                        Vec::with_capacity(count_x * count_y);
+                    for iy in 0..count_y {
+                        for ix in 0..count_x {
+                            let mut copy = source.clone();
+                            copy.translate(Vec3::new(
+                                ix as f64 * step_x,
+                                iy as f64 * step_y,
+                                iy as f64 * step_z,
+                            ));
+                            list.push(copy);
+                        }
+                    }
+                    let merged = if merge {
+                        list.iter().fold(TriMesh::new(""), |acc, mesh| {
+                            merge_two(acc, mesh.clone())
+                        })
+                    } else {
+                        TriMesh::new(source.name.clone()).with_color(source.color)
+                    };
+                    vec![
+                        ("geometry".to_string(), PinValue::Geometry(merged)),
+                        ("list".to_string(), PinValue::GeometryList(list)),
+                    ]
+                }
+            }
+            // ---- Collect curves / geometry, non-uniform scale ----------
+            "list.collect_curves" => {
+                let mut curves: Vec<Curve> = Vec::new();
+                for pin in ["list_a", "list_b"] {
+                    for curve in self.in_curve_list(node, pin) {
+                        if !curve.points.is_empty() {
+                            curves.push(curve);
+                        }
+                    }
+                }
+                for pin in [
+                    "c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9",
+                    "c10", "c11",
+                ] {
+                    match self.resolve_input(node, pin) {
+                        PinValue::Curve(curve) => {
+                            if !curve.points.is_empty() {
+                                curves.push(curve);
+                            }
+                        }
+                        PinValue::CurveList(list) => {
+                            curves.extend(
+                                list.into_iter()
+                                    .filter(|curve| !curve.points.is_empty()),
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+                let count = curves.len() as i64;
+                vec![
+                    ("curves".to_string(), PinValue::CurveList(curves)),
+                    ("count".to_string(), PinValue::Int(count)),
+                ]
+            }
+            "list.collect_geometry" => {
+                let mut list: Vec<TriMesh> = Vec::new();
+                match self.resolve_input(node, "list_a") {
+                    PinValue::GeometryList(values) => {
+                        list.extend(
+                            values
+                                .into_iter()
+                                .filter(|mesh| !mesh.positions.is_empty()),
+                        );
+                    }
+                    PinValue::Geometry(mesh) => {
+                        if !mesh.positions.is_empty() {
+                            list.push(mesh);
+                        }
+                    }
+                    _ => {}
+                }
+                for pin in ["g0", "g1", "g2", "g3", "g4", "g5", "g6", "g7"] {
+                    match self.resolve_input(node, pin) {
+                        PinValue::Geometry(mesh) => {
+                            if !mesh.positions.is_empty() {
+                                list.push(mesh);
+                            }
+                        }
+                        PinValue::GeometryList(values) => {
+                            list.extend(
+                                values
+                                    .into_iter()
+                                    .filter(|mesh| !mesh.positions.is_empty()),
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+                let merge = self.in_bool(node, "merge");
+                let geometry = if merge {
+                    let name = list
+                        .iter()
+                        .find(|mesh| !mesh.name.trim().is_empty())
+                        .map(|mesh| mesh.name.clone())
+                        .unwrap_or_default();
+                    let color = list
+                        .iter()
+                        .find(|mesh| mesh.color != [192, 192, 192])
+                        .map(|mesh| mesh.color)
+                        .unwrap_or([192, 192, 192]);
+                    let mut merged = list
+                        .iter()
+                        .fold(TriMesh::new(""), |acc, mesh| merge_two(acc, mesh.clone()));
+                    if !merged.positions.is_empty() {
+                        merged.name = name;
+                        merged.color = color;
+                    }
+                    merged
+                } else {
+                    TriMesh::new("")
+                };
+                vec![
+                    ("list".to_string(), PinValue::GeometryList(list)),
+                    ("geometry".to_string(), PinValue::Geometry(geometry)),
+                ]
+            }
+            "transform.scale_xyz" => {
+                let mut mesh = self.in_geometry(node, "geometry");
+                let sx = finite_or(self.in_f64(node, "sx"), 1.0);
+                let sy = finite_or(self.in_f64(node, "sy"), 1.0);
+                let sz = finite_or(self.in_f64(node, "sz"), 1.0);
+                let center = self.in_vec3(node, "center");
+                mesh.scale(Vec3::new(sx, sy, sz), center);
+                if sx * sy * sz < 0.0 {
+                    for tri in mesh.indices.chunks_exact_mut(3) {
+                        tri.swap(1, 2);
+                    }
+                }
+                if !mesh.positions.is_empty() && !mesh.indices.is_empty() {
+                    if mesh.positions.len() == mesh.indices.len() {
+                        mesh.compute_flat_normals();
+                    } else {
+                        mesh.compute_smooth_normals();
+                    }
+                }
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
+            _ => return None,
+        };
+        Some(outputs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{evaluate_graph, Evaluator};
+    use super::*;
+    use crate::graph::{BlueprintGraph, NodeInstance, Wire};
+    use openrhino_geom::{Curve, CurveKind};
+
+    fn node(id: &str, kind: &str, params: Vec<(&str, PinValue)>) -> NodeInstance {
+        NodeInstance {
+            id: id.to_string(),
+            kind: kind.to_string(),
+            position: [0.0, 0.0],
+            params: params.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+            label: None,
+        }
+    }
+
+    fn wire(id: &str, from_node: &str, from_pin: &str, to_node: &str, to_pin: &str) -> Wire {
+        Wire {
+            id: id.to_string(),
+            from_node: from_node.to_string(),
+            from_pin: from_pin.to_string(),
+            to_node: to_node.to_string(),
+            to_pin: to_pin.to_string(),
+        }
+    }
+
+    fn graph(name: &str, nodes: Vec<NodeInstance>, wires: Vec<Wire>) -> BlueprintGraph {
+        BlueprintGraph {
+            version: "1.0".to_string(),
+            name: name.to_string(),
+            description: "Panel/arch node test".to_string(),
+            nodes,
+            wires,
+        }
+    }
+
+    fn output_value(graph: &BlueprintGraph, node_id: &str, pin_id: &str) -> PinValue {
+        let mut evaluator = Evaluator::new(graph);
+        evaluator.evaluate_output(node_id, pin_id)
+    }
+
+    fn geometry_output(graph: &BlueprintGraph, node_id: &str, pin: &str) -> TriMesh {
+        match output_value(graph, node_id, pin) {
+            PinValue::Geometry(mesh) => mesh,
+            other => panic!("expected Geometry from '{node_id}.{pin}', got {other:?}"),
+        }
+    }
+
+    fn assert_valid_mesh(mesh: &TriMesh) {
+        assert!(mesh.triangle_count() > 0, "mesh '{}' has no triangles", mesh.name);
+        assert_eq!(mesh.indices.len() % 3, 0, "index count not a multiple of 3");
+        assert!(
+            mesh.indices.iter().all(|&i| (i as usize) < mesh.positions.len()),
+            "index out of range"
+        );
+        assert!(
+            mesh.positions
+                .iter()
+                .all(|p| p.iter().all(|x| x.is_finite())),
+            "non-finite position"
+        );
+    }
+
+    fn rect_curve(half: f64, z: f64) -> Curve {
+        Curve {
+            points: vec![
+                Vec3::new(-half, -half, z),
+                Vec3::new(half, -half, z),
+                Vec3::new(half, half, z),
+                Vec3::new(-half, half, z),
+            ],
+            closed: true,
+            kind: CurveKind::Polyline,
+        }
+    }
+
+    fn box_node(id: &str) -> NodeInstance {
+        node(
+            id,
+            "solid.box",
+            vec![
+                ("width", PinValue::Float(1.0)),
+                ("depth", PinValue::Float(1.0)),
+                ("height", PinValue::Float(1.0)),
+                ("center", PinValue::Vec3(Vec3::zero())),
+            ],
+        )
+    }
+
+    #[test]
+    fn set_color_tags_mesh_rgb_and_name() {
+        let g = graph(
+            "Set Color",
+            vec![
+                box_node("box"),
+                node(
+                    "tint",
+                    "transform.set_color",
+                    vec![
+                        ("r", PinValue::Float(300.0)),
+                        ("g", PinValue::Float(-5.0)),
+                        ("b", PinValue::Float(128.0)),
+                        ("name", PinValue::String("Tinted".to_string())),
+                    ],
+                ),
+                node("tint_default", "transform.set_color", vec![]),
+            ],
+            vec![
+                wire("w1", "box", "geometry", "tint", "geometry"),
+                wire("w2", "box", "geometry", "tint_default", "geometry"),
+            ],
+        );
+        let mesh = geometry_output(&g, "tint", "geometry");
+        assert_valid_mesh(&mesh);
+        assert_eq!(mesh.triangle_count(), 12);
+        // 300 clamps to 255, -5 clamps to 0.
+        assert_eq!(mesh.color, [255, 0, 128]);
+        assert_eq!(mesh.name, "Tinted");
+
+        // No params: catalog defaults 220/220/225, source name preserved.
+        let mesh = geometry_output(&g, "tint_default", "geometry");
+        assert_eq!(mesh.color, [220, 220, 225]);
+        assert!(!mesh.name.is_empty());
+
+        // A GeometryList input is merged gracefully and still tagged.
+        let list_graph = graph(
+            "Set Color List",
+            vec![node(
+                "tint",
+                "transform.set_color",
+                vec![
+                    (
+                        "geometry",
+                        PinValue::GeometryList(vec![mesh_for_list()]),
+                    ),
+                    ("r", PinValue::Float(10.0)),
+                    ("g", PinValue::Float(20.0)),
+                    ("b", PinValue::Float(30.0)),
+                ],
+            )],
+            vec![],
+        );
+        let mesh = geometry_output(&list_graph, "tint", "geometry");
+        assert_eq!(mesh.color, [10, 20, 30]);
+        assert_eq!(mesh.triangle_count(), 12);
+    }
+
+    fn mesh_for_list() -> TriMesh {
+        let graph = graph("Box Only", vec![box_node("box")], vec![]);
+        geometry_output(&graph, "box", "geometry")
+    }
+
+    #[test]
+    fn panel_shell_and_diagrid_on_lofted_arch() {
+        let curves = || {
+            PinValue::CurveList(vec![rect_curve(1.0, 0.0), rect_curve(2.0, 3.0)])
+        };
+        let graph = graph(
+            "Panel Shell And Diagrid",
+            vec![
+                node(
+                    "shell",
+                    "panel.shell",
+                    vec![
+                        ("curves", curves()),
+                        ("thickness", PinValue::Float(0.6)),
+                        ("u_divs", PinValue::Int(8)),
+                        ("v_divs", PinValue::Int(6)),
+                        ("degree_v", PinValue::Int(3)),
+                    ],
+                ),
+                node(
+                    "diagrid",
+                    "panel.diagrid",
+                    vec![
+                        ("curves", curves()),
+                        ("u_divs", PinValue::Int(6)),
+                        ("v_divs", PinValue::Int(4)),
+                        ("strut_w", PinValue::Float(0.22)),
+                        ("strut_d", PinValue::Float(0.32)),
+                        ("inset_glass", PinValue::Bool(true)),
+                    ],
+                ),
+            ],
+            vec![],
+        );
+
+        let shell = geometry_output(&graph, "shell", "geometry");
+        assert_valid_mesh(&shell);
+        let (volume, _) = openrhino_geom::mesh_volume_and_area(&shell);
+        assert!(volume > 0.0, "shell volume {volume}");
+        let bbox = shell.bounding_box();
+        // Loft spans z 0..3; the 0.6 shell thickens it slightly on both sides.
+        assert!(bbox.max.z - bbox.min.z > 3.0, "shell z extent {}", bbox.max.z - bbox.min.z);
+        assert!(bbox.max.z - bbox.min.z < 3.9, "shell z extent {}", bbox.max.z - bbox.min.z);
+
+        let frames = geometry_output(&graph, "diagrid", "frames");
+        let glass = geometry_output(&graph, "diagrid", "glass");
+        assert_valid_mesh(&frames);
+        assert_valid_mesh(&glass);
+        assert!(frames.triangle_count() >= 12);
+        assert!(glass.triangle_count() >= 8);
+    }
+
+    #[test]
+    fn panel_louvers_responds_to_open_angle_deg() {
+        let curves = || {
+            PinValue::CurveList(vec![rect_curve(2.0, 0.0), rect_curve(2.0, 3.0)])
+        };
+        let louver_node = |id: &str, angle: f64| {
+            node(
+                id,
+                "panel.louvers",
+                vec![
+                    ("curves", curves()),
+                    ("u_divs", PinValue::Int(4)),
+                    ("v_divs", PinValue::Int(2)),
+                    ("blade_d", PinValue::Float(0.65)),
+                    ("blade_t", PinValue::Float(0.06)),
+                    ("open_angle_deg", PinValue::Float(angle)),
+                    ("along_u", PinValue::Bool(true)),
+                ],
+            )
+        };
+        let graph = graph(
+            "Louvers",
+            vec![louver_node("closed", 0.0), louver_node("open", 90.0)],
+            vec![],
+        );
+        let closed = geometry_output(&graph, "closed", "geometry");
+        let open = geometry_output(&graph, "open", "geometry");
+        assert_valid_mesh(&closed);
+        assert_valid_mesh(&open);
+        // One 12-triangle blade box per cell in both cases.
+        assert_eq!(closed.triangle_count(), 4 * 2 * 12);
+        assert_eq!(open.triangle_count(), closed.triangle_count());
+        // Rotating the blades by 90 degrees visibly moves the vertices.
+        assert_ne!(closed.positions, open.positions);
+    }
+
+    #[test]
+    fn arch_window_bay_and_fluted_pier_nodes() {
+        let graph = graph(
+            "Arch Bay And Pier",
+            vec![
+                node(
+                    "bay",
+                    "arch.window_bay",
+                    vec![
+                        ("width", PinValue::Float(3.0)),
+                        ("height", PinValue::Float(3.2)),
+                        ("recess_depth", PinValue::Float(0.45)),
+                        ("frame_w", PinValue::Float(0.12)),
+                        ("cols", PinValue::Int(3)),
+                        ("rows", PinValue::Int(2)),
+                        ("mullion_w", PinValue::Float(0.06)),
+                        ("origin", PinValue::Vec3(Vec3::zero())),
+                    ],
+                ),
+                node(
+                    "pier",
+                    "arch.fluted_pier",
+                    vec![
+                        ("width", PinValue::Float(0.85)),
+                        ("depth", PinValue::Float(0.65)),
+                        ("height", PinValue::Float(3.8)),
+                        ("flute_depth", PinValue::Float(0.22)),
+                        ("segments", PinValue::Int(12)),
+                        ("origin", PinValue::Vec3(Vec3::zero())),
+                    ],
+                ),
+            ],
+            vec![],
+        );
+        let frame = geometry_output(&graph, "bay", "frame");
+        let glass = geometry_output(&graph, "bay", "glass");
+        assert_valid_mesh(&frame);
+        assert_valid_mesh(&glass);
+        // 4 perimeter boxes + 2 mullions + 1 transom; one glass box.
+        assert_eq!(frame.triangle_count(), 7 * 12);
+        assert_eq!(glass.triangle_count(), 12);
+
+        let pier = geometry_output(&graph, "pier", "geometry");
+        assert_valid_mesh(&pier);
+        let bbox = pier.bounding_box();
+        assert!((bbox.max.z - bbox.min.z - 3.8).abs() < 1e-4, "pier height");
+        assert!((bbox.max.x - bbox.min.x - 0.85).abs() < 1e-4, "pier width");
+        assert!((bbox.max.y - bbox.min.y - 0.65).abs() < 1e-4, "pier depth");
+    }
+
+    #[test]
+    fn arch_wall_openings_parses_csv_and_cuts_voids() {
+        let graph = graph(
+            "Wall Openings",
+            vec![
+                node(
+                    "wall",
+                    "arch.wall_openings",
+                    vec![
+                        ("length", PinValue::Float(10.0)),
+                        ("thickness", PinValue::Float(0.3)),
+                        ("height", PinValue::Float(3.2)),
+                        (
+                            "openings_csv",
+                            PinValue::String(
+                                "1.5,0.9,2.0,1.5;5.5,0.0,1.2,2.2".to_string(),
+                            ),
+                        ),
+                        ("origin", PinValue::Vec3(Vec3::zero())),
+                    ],
+                ),
+                node(
+                    "solid",
+                    "arch.wall_openings",
+                    vec![
+                        ("length", PinValue::Float(10.0)),
+                        ("thickness", PinValue::Float(0.3)),
+                        ("height", PinValue::Float(3.2)),
+                        ("openings_csv", PinValue::String(String::new())),
+                    ],
+                ),
+            ],
+            vec![],
+        );
+        let wall = geometry_output(&graph, "wall", "geometry");
+        assert_valid_mesh(&wall);
+        // 10*0.3*3.2 - (2*1.5 + 1.2*2.2)*0.3 = 9.6 - 1.692.
+        let (volume, _) = openrhino_geom::mesh_volume_and_area(&wall);
+        assert!((volume - 7.908).abs() < 1e-3, "wall volume {volume}");
+
+        // Empty CSV is a solid wall.
+        let solid = geometry_output(&graph, "solid", "geometry");
+        let (volume, _) = openrhino_geom::mesh_volume_and_area(&solid);
+        assert!((volume - 9.6).abs() < 1e-3, "solid wall volume {volume}");
+    }
+
+    #[test]
+    fn list_array_2d_replicates_facade_grid() {
+        let graph = graph(
+            "Array 2D",
+            vec![
+                box_node("box"),
+                node(
+                    "array",
+                    "list.array_2d",
+                    vec![
+                        ("count_x", PinValue::Int(3)),
+                        ("count_y", PinValue::Int(2)),
+                        ("step_x", PinValue::Float(3.6)),
+                        ("step_y", PinValue::Float(0.0)),
+                        ("step_z", PinValue::Float(3.2)),
+                        ("merge", PinValue::Bool(true)),
+                    ],
+                ),
+                node(
+                    "array_split",
+                    "list.array_2d",
+                    vec![
+                        ("count_x", PinValue::Int(3)),
+                        ("count_y", PinValue::Int(2)),
+                        ("step_x", PinValue::Float(3.6)),
+                        ("step_y", PinValue::Float(0.0)),
+                        ("step_z", PinValue::Float(3.2)),
+                        ("merge", PinValue::Bool(false)),
+                    ],
+                ),
+            ],
+            vec![
+                wire("w1", "box", "geometry", "array", "geometry"),
+                wire("w2", "box", "geometry", "array_split", "geometry"),
+            ],
+        );
+
+        let source = geometry_output(&graph, "box", "geometry");
+        let merged = geometry_output(&graph, "array", "geometry");
+        assert_valid_mesh(&merged);
+        assert_eq!(merged.triangle_count(), source.triangle_count() * 6);
+        assert_eq!(merged.name, source.name);
+        assert_eq!(merged.color, source.color);
+        // Grid spans x -0.5 .. 2*3.6+0.5 and z -0.5 .. 3.2+0.5 (vertical stack).
+        let bbox = merged.bounding_box();
+        assert!((bbox.min.x - (-0.5)).abs() < 1e-4, "min.x {}", bbox.min.x);
+        assert!((bbox.max.x - 7.7).abs() < 1e-4, "max.x {}", bbox.max.x);
+        assert!((bbox.min.z - (-0.5)).abs() < 1e-4, "min.z {}", bbox.min.z);
+        assert!((bbox.max.z - 3.7).abs() < 1e-4, "max.z {}", bbox.max.z);
+
+        match output_value(&graph, "array", "list") {
+            PinValue::GeometryList(list) => {
+                assert_eq!(list.len(), 6);
+                for mesh in &list {
+                    assert_eq!(mesh.triangle_count(), source.triangle_count());
+                    assert_eq!(mesh.name, source.name);
+                }
+            }
+            other => panic!("expected GeometryList from 'array.list', got {other:?}"),
+        }
+
+        // merge=false: geometry stays empty, the list still carries the copies.
+        let split = geometry_output(&graph, "array_split", "geometry");
+        assert!(split.positions.is_empty(), "unmerged geometry must be empty");
+        match output_value(&graph, "array_split", "list") {
+            PinValue::GeometryList(list) => assert_eq!(list.len(), 6),
+            other => panic!("expected GeometryList, got {other:?}"),
+        }
+
+        // The graph also evaluates end-to-end through a viewport.
+        let _ = evaluate_graph(&graph);
+    }
+
+    #[test]
+    fn collect_curves_feeds_panel_shell() {
+        let graph = graph(
+            "Collect Curves Feeds Panel Shell",
+            vec![
+                node(
+                    "collect",
+                    "list.collect_curves",
+                    vec![
+                        (
+                            "list_a",
+                            PinValue::CurveList(vec![rect_curve(1.0, 0.0)]),
+                        ),
+                        ("c0", PinValue::Curve(rect_curve(2.0, 3.0))),
+                    ],
+                ),
+                node(
+                    "shell",
+                    "panel.shell",
+                    vec![
+                        ("thickness", PinValue::Float(0.6)),
+                        ("u_divs", PinValue::Int(8)),
+                        ("v_divs", PinValue::Int(6)),
+                        ("degree_v", PinValue::Int(3)),
+                    ],
+                ),
+            ],
+            vec![wire("w1", "collect", "curves", "shell", "curves")],
+        );
+
+        // list_a contributes one curve, wired/param c0 one more; the
+        // remaining unwired c1..c11 slots (empty defaults) add nothing.
+        match output_value(&graph, "collect", "curves") {
+            PinValue::CurveList(curves) => {
+                assert_eq!(curves.len(), 2);
+                assert_eq!(curves[0].points.len(), 4);
+                assert_eq!(curves[1].points.len(), 4);
+            }
+            other => panic!("expected CurveList from 'collect.curves', got {other:?}"),
+        }
+        match output_value(&graph, "collect", "count") {
+            PinValue::Int(count) => assert_eq!(count, 2),
+            other => panic!("expected Int from 'collect.count', got {other:?}"),
+        }
+
+        let shell = geometry_output(&graph, "shell", "geometry");
+        assert_valid_mesh(&shell);
+        let (volume, _) = openrhino_geom::mesh_volume_and_area(&shell);
+        assert!(volume > 0.0, "panel shell volume {volume}");
+        let bbox = shell.bounding_box();
+        assert!(bbox.max.z - bbox.min.z > 3.0, "shell z extent");
+    }
+
+    #[test]
+    fn collect_geometry_merges_wired_parts() {
+        let graph = graph(
+            "Collect Geometry",
+            vec![
+                box_node("box_a"),
+                box_node("box_b"),
+                node(
+                    "tint",
+                    "transform.set_color",
+                    vec![
+                        ("r", PinValue::Float(10.0)),
+                        ("g", PinValue::Float(20.0)),
+                        ("b", PinValue::Float(30.0)),
+                        ("name", PinValue::String("Tinted".to_string())),
+                    ],
+                ),
+                node(
+                    "collect",
+                    "list.collect_geometry",
+                    vec![("merge", PinValue::Bool(true))],
+                ),
+                node(
+                    "collect_split",
+                    "list.collect_geometry",
+                    vec![("merge", PinValue::Bool(false))],
+                ),
+            ],
+            vec![
+                wire("w1", "box_a", "geometry", "tint", "geometry"),
+                wire("w2", "tint", "geometry", "collect", "g0"),
+                wire("w3", "box_b", "geometry", "collect", "g1"),
+                wire("w4", "tint", "geometry", "collect_split", "g0"),
+                wire("w5", "box_b", "geometry", "collect_split", "g1"),
+            ],
+        );
+
+        match output_value(&graph, "collect", "list") {
+            PinValue::GeometryList(list) => {
+                assert_eq!(list.len(), 2);
+                assert!(list.iter().all(|mesh| !mesh.positions.is_empty()));
+            }
+            other => panic!("expected GeometryList from 'collect.list', got {other:?}"),
+        }
+
+        let merged = geometry_output(&graph, "collect", "geometry");
+        assert_valid_mesh(&merged);
+        // Two 1x1x1 boxes (12 triangles each), merged into one geometry
+        // carrying the first non-empty name and first non-default color.
+        assert_eq!(merged.triangle_count(), 24);
+        assert_eq!(merged.name, "Tinted");
+        assert_eq!(merged.color, [10, 20, 30]);
+
+        // merge=false keeps the list but leaves the geometry empty.
+        match output_value(&graph, "collect_split", "list") {
+            PinValue::GeometryList(list) => assert_eq!(list.len(), 2),
+            other => panic!("expected GeometryList, got {other:?}"),
+        }
+        let split = geometry_output(&graph, "collect_split", "geometry");
+        assert!(split.positions.is_empty(), "unmerged geometry must be empty");
+    }
+
+    #[test]
+    fn scale_xyz_non_uniform_bbox() {
+        let scaled = |id: &str, sx: f64, sy: f64, sz: f64, center: Vec3| {
+            graph(
+                "Scale XYZ",
+                vec![
+                    box_node("box"),
+                    node(
+                        id,
+                        "transform.scale_xyz",
+                        vec![
+                            ("sx", PinValue::Float(sx)),
+                            ("sy", PinValue::Float(sy)),
+                            ("sz", PinValue::Float(sz)),
+                            ("center", PinValue::Vec3(center)),
+                        ],
+                    ),
+                ],
+                vec![wire("w1", "box", "geometry", id, "geometry")],
+            )
+        };
+
+        // 1x1x1 box at the origin scaled by (2, 3, 4) about the origin:
+        // resulting 2x3x4 box, volume 24.
+        let graph = scaled("scaled", 2.0, 3.0, 4.0, Vec3::zero());
+        let mesh = geometry_output(&graph, "scaled", "geometry");
+        assert_valid_mesh(&mesh);
+        assert_eq!(mesh.triangle_count(), 12);
+        let bbox = mesh.bounding_box();
+        assert!((bbox.min.x - (-1.0)).abs() < 1e-4, "min.x {}", bbox.min.x);
+        assert!((bbox.max.x - 1.0).abs() < 1e-4, "max.x {}", bbox.max.x);
+        assert!((bbox.min.y - (-1.5)).abs() < 1e-4, "min.y {}", bbox.min.y);
+        assert!((bbox.max.y - 1.5).abs() < 1e-4, "max.y {}", bbox.max.y);
+        assert!((bbox.min.z - (-2.0)).abs() < 1e-4, "min.z {}", bbox.min.z);
+        assert!((bbox.max.z - 2.0).abs() < 1e-4, "max.z {}", bbox.max.z);
+        let (volume, _) = openrhino_geom::mesh_volume_and_area(&mesh);
+        assert!((volume - 24.0).abs() < 1e-3, "volume {volume}");
+        assert!(
+            mesh.normals
+                .iter()
+                .all(|n| n.iter().all(|x| x.is_finite()) && n.iter().any(|x| *x != 0.0)),
+            "normals must be finite and non-zero"
+        );
+
+        // Negative determinant: winding flips, volume/bbox stay correct.
+        let graph = scaled("mirrored", -2.0, 3.0, 4.0, Vec3::zero());
+        let mesh = geometry_output(&graph, "mirrored", "geometry");
+        assert_valid_mesh(&mesh);
+        let (volume, _) = openrhino_geom::mesh_volume_and_area(&mesh);
+        assert!((volume - 24.0).abs() < 1e-3, "mirrored volume {volume}");
+        let bbox = mesh.bounding_box();
+        assert!((bbox.min.x - (-1.0)).abs() < 1e-4, "min.x {}", bbox.min.x);
+        assert!((bbox.max.x - 1.0).abs() < 1e-4, "max.x {}", bbox.max.x);
+
+        // Scaling about an off-origin center: x -0.5..0.5 about x=1 by 2
+        // gives 1 + (-1.5*2) .. 1 + (-0.5*2) = -2..0.
+        let graph = scaled("centered", 2.0, 1.0, 1.0, Vec3::new(1.0, 0.0, 0.0));
+        let mesh = geometry_output(&graph, "centered", "geometry");
+        assert_valid_mesh(&mesh);
+        let bbox = mesh.bounding_box();
+        assert!((bbox.min.x - (-2.0)).abs() < 1e-4, "min.x {}", bbox.min.x);
+        assert!((bbox.max.x - 0.0).abs() < 1e-4, "max.x {}", bbox.max.x);
+    }
+}

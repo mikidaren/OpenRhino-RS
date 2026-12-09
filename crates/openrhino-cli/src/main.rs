@@ -4,6 +4,7 @@
 //! help text), so the same binary is pleasant to drive from a shell, a Python
 //! script, or an MCP client.
 
+mod animate;
 mod mcp;
 mod render;
 mod scene;
@@ -64,6 +65,7 @@ fn help_text() -> &'static str {
        openrhino cmd <command-string> | --script <file> [--doc <scene.json>] [--out-doc <scene.json>] [--out-step <p>] [--out-obj <p>] [--out-stl <p>] [--json]\n\
        openrhino inspect <path> [--sections z1,z2,...] [--freecad-cmd <path>] [--json]\n\
        openrhino render <input> --out <preview.png> [--width 1200] [--height 600] [--views 4view|perspective|front|top] [--bg dark|light] [--json]\n\
+       openrhino animate <input> --out <demo.gif> [--param key=start..end ...] [--orbit a0..a1] [--elevation 26] [--frames 24] [--fps 12] [--ping-pong] [--width 640] [--height 480] [--views perspective|4view] [--bg dark|light] [--save-keyframes <dir>] [--json]\n\
        openrhino convert <input> <output> [--freecad-cmd <path>] [--json]\n\
        openrhino freecad status | sync <path> | install-macro [--freecad-cmd <path>] [--launch] [--json]\n\
        openrhino mcp\n\
@@ -104,6 +106,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "cmd" => run_cmd(rest),
         "inspect" => run_inspect(rest),
         "render" => run_render(rest),
+        "animate" => run_animate(rest),
         "convert" => run_convert(rest),
         "freecad" => run_freecad(rest),
         "mcp" => {
@@ -115,7 +118,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             }))
         }
         other => Err(format!(
-            "unknown command '{other}'; expected help, catalog, eval, cmd, inspect, render, convert, freecad or mcp"
+            "unknown command '{other}'; expected help, catalog, eval, cmd, inspect, render, animate, convert, freecad or mcp"
         )),
     }
 }
@@ -139,8 +142,13 @@ const VALUE_FLAGS: &[&str] = &[
     "height",
     "views",
     "bg",
+    "orbit",
+    "elevation",
+    "frames",
+    "fps",
+    "save-keyframes",
 ];
-const BOOL_FLAGS: &[&str] = &["json", "launch", "compact"];
+const BOOL_FLAGS: &[&str] = &["json", "launch", "compact", "ping-pong"];
 /// Repeatable value flags collected into `Args::multi` instead of `kv`.
 const REPEATABLE_FLAGS: &[&str] = &["param"];
 
@@ -431,6 +439,64 @@ fn run_render(rest: &[String]) -> CliResult<Value> {
         height,
         args.value("views").unwrap_or("4view"),
         args.value("bg").unwrap_or("dark"),
+        args.value("freecad-cmd"),
+    )
+}
+
+fn parse_animate_count(raw: Option<&str>, fallback: u64, name: &str) -> CliResult<u64> {
+    match raw {
+        None => Ok(fallback),
+        Some(text) => text
+            .parse::<u64>()
+            .map_err(|_| format!("--{name} '{text}': expected an unsigned integer")),
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn run_animate(rest: &[String]) -> CliResult<Value> {
+    let args = parse_args(rest)?;
+    let input = args.positional(0, "input path")?.to_string();
+    let out = args
+        .value("out")
+        .ok_or_else(|| "animate needs --out <demo.gif>".to_string())?
+        .to_string();
+    let width = parse_render_dim(args.value("width"), 640, "width")?;
+    let height = parse_render_dim(args.value("height"), 480, "height")?;
+    let bg = render::parse_bg(args.value("bg").unwrap_or("dark"))?;
+    let param_ramps: Vec<(String, f64, f64)> = args
+        .multi_values("param")
+        .iter()
+        .map(|raw| animate::parse_param_ramp(raw))
+        .collect::<CliResult<Vec<_>>>()?;
+    let orbit = args.value("orbit").map(animate::parse_range).transpose()?;
+    let elevation_deg: f64 = match args.value("elevation") {
+        None => 26.0,
+        Some(text) => text
+            .parse::<f64>()
+            .map_err(|_| format!("--elevation '{text}': expected a number"))?,
+    };
+    if !elevation_deg.is_finite() {
+        return Err(format!("--elevation must be finite, got {elevation_deg}"));
+    }
+    let frames = parse_animate_count(args.value("frames"), 24, "frames")?;
+    let fps = parse_animate_count(args.value("fps"), 12, "fps")?;
+    let save_keyframes = args.value("save-keyframes").map(Path::new);
+    animate::animate_blueprint(
+        Path::new(&input),
+        &param_ramps,
+        orbit,
+        elevation_deg,
+        // animate_blueprint clamps to 2..=180 / 1..=50; saturate absurd
+        // inputs instead of truncating them through `as`.
+        usize::try_from(frames).unwrap_or(usize::MAX),
+        u32::try_from(fps).unwrap_or(u32::MAX),
+        args.flag("ping-pong"),
+        width,
+        height,
+        args.value("views").unwrap_or("perspective"),
+        bg,
+        Path::new(&out),
+        save_keyframes,
         args.value("freecad-cmd"),
     )
 }
@@ -921,5 +987,109 @@ mod tests {
 
         let _ = std::fs::remove_file(&scene_path);
         let _ = std::fs::remove_file(&png_path);
+    }
+
+    #[test]
+    fn animate_param_ramp_writes_gif_and_keyframes() {
+        let blueprint_path = temp_path("animate_blueprint", "json");
+        std::fs::write(&blueprint_path, slider_blueprint()).unwrap();
+        let gif_path = temp_path("animate_demo", "gif");
+        let keyframes = std::env::temp_dir().join(format!(
+            "openrhino_cli_main_animate_kf_{}_{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
+
+        let value = run(&args(&[
+            "animate",
+            blueprint_path.to_str().unwrap(),
+            "--out",
+            gif_path.to_str().unwrap(),
+            "--param",
+            "Width=2..5",
+            "--orbit",
+            "-30..330",
+            "--elevation",
+            "26",
+            "--frames",
+            "4",
+            "--fps",
+            "12",
+            "--ping-pong",
+            "--width",
+            "240",
+            "--height",
+            "180",
+            "--views",
+            "perspective",
+            "--bg",
+            "dark",
+            "--save-keyframes",
+            keyframes.to_str().unwrap(),
+            "--json",
+        ]))
+        .unwrap();
+        assert_eq!(value["ok"], json!(true));
+        assert_eq!(value["command"], json!("animate"));
+        assert_eq!(value["frames"], json!(4));
+        assert_eq!(value["ping_pong"], json!(true));
+        assert_eq!(value["param_ramps"].as_array().unwrap().len(), 1);
+
+        let gif = std::fs::read(&gif_path).unwrap();
+        assert_eq!(&gif[..6], b"GIF89a");
+        assert_eq!(*gif.last().unwrap(), 0x3B);
+        for name in ["frame_start.png", "frame_mid.png", "frame_end.png"] {
+            let png = std::fs::read(keyframes.join(name)).unwrap();
+            assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n", "{name}");
+        }
+
+        // Static orbit turntable on a SceneDoc also works (no --param).
+        let scene_path = temp_path("animate_scene", "json");
+        let mut doc = SceneDoc::new();
+        doc.apply_command("Box 4 3 2").unwrap();
+        doc.save(&scene_path).unwrap();
+        let orbit_gif = temp_path("animate_orbit", "gif");
+        let value = run(&args(&[
+            "animate",
+            scene_path.to_str().unwrap(),
+            "--out",
+            orbit_gif.to_str().unwrap(),
+            "--frames",
+            "4",
+            "--width",
+            "200",
+            "--height",
+            "150",
+        ]))
+        .unwrap();
+        assert_eq!(value["orbit"], json!([0.0, 360.0]));
+        assert_eq!(&std::fs::read(&orbit_gif).unwrap()[..6], b"GIF89a");
+
+        // Missing --out, malformed ramps and bogus views are errors.
+        assert!(run(&args(&["animate", blueprint_path.to_str().unwrap()])).is_err());
+        assert!(run(&args(&[
+            "animate",
+            blueprint_path.to_str().unwrap(),
+            "--out",
+            gif_path.to_str().unwrap(),
+            "--param",
+            "Width=2",
+        ]))
+        .is_err());
+        assert!(run(&args(&[
+            "animate",
+            blueprint_path.to_str().unwrap(),
+            "--out",
+            gif_path.to_str().unwrap(),
+            "--views",
+            "bogus",
+        ]))
+        .is_err());
+
+        let _ = std::fs::remove_file(&blueprint_path);
+        let _ = std::fs::remove_file(&gif_path);
+        let _ = std::fs::remove_file(&scene_path);
+        let _ = std::fs::remove_file(&orbit_gif);
+        let _ = std::fs::remove_dir_all(&keyframes);
     }
 }

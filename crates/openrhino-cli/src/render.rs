@@ -2,12 +2,14 @@
 //!
 //! `openrhino render <input> --out <preview.png>` loads `.obj`, `.step` or
 //! `.json` (SceneDoc/BlueprintGraph) via [`crate::scene::load_any`] and
-//! rasterizes every mesh with a two-sided Phong + conceptual facet-edge
-//! shader into a crisp PNG: a 2x2 grid (`Perspective 3/4`, `Front
-//! Elevation`, `Right Elevation`, `Top Plan`) by default, or a single
+//! rasterizes every mesh with a two-sided studio shader (warm key + cool
+//! sky fill + ground bounce, crease-only facet edges) into a crisp PNG: a
+//! 2x2 grid (`Perspective 3/4`, `Front Elevation`, `Right Elevation`,
+//! `Top Plan`) by default, or a single
 //! full-frame view. PNG output uses a stored-deflate zlib stream, so no
 //! extra crates are needed.
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use openrhino_geom::{TriMesh, Vec3};
@@ -201,6 +203,94 @@ fn light_dir() -> Vec3 {
     Vec3::new(-0.42, -0.55, 0.82).normalize()
 }
 
+/// Rhino-style studio 3-point lighting for a unit face normal: a warm key
+/// sun, a cool sky fill at 22%, and a warm ground bounce at 10%, over a
+/// 0.28 ambient floor so shadowed faces stay readable. Returns the
+/// per-channel diffuse multiplier (before the edge factor / specular).
+fn studio_light_rgb(n: Vec3) -> [f64; 3] {
+    let key_diff = n.dot(light_dir()).max(0.0);
+    let sky_diff = n.dot(Vec3::new(0.55, 0.35, 0.75).normalize()).max(0.0);
+    let ground_diff = n.dot(Vec3::new(0.0, 0.0, -1.0)).max(0.0);
+    // Warm key tint (1.00, 0.96, 0.90), cool sky tint (0.82, 0.90, 1.05),
+    // warm ground-bounce tint (1.00, 0.92, 0.82).
+    [
+        0.28 + 0.72 * key_diff + 0.22 * sky_diff * 0.82 + 0.10 * ground_diff,
+        0.28 + 0.72 * key_diff * 0.96 + 0.22 * sky_diff * 0.90 + 0.10 * ground_diff * 0.92,
+        0.28 + 0.72 * key_diff * 0.90 + 0.22 * sky_diff * 1.05 + 0.10 * ground_diff * 0.82,
+    ]
+}
+
+// ---------------------------------------------------------------------------
+// Smart crease edges
+// ---------------------------------------------------------------------------
+
+/// A mesh edge keyed by its two quantized endpoints (sorted).
+type EdgeKey = ((i64, i64, i64), (i64, i64, i64));
+
+/// Quantizes a vertex position to a 1e-3 grid so flat-shaded split
+/// vertices stored at the same 3D corner still share an edge.
+fn quantize(p: Vec3) -> (i64, i64, i64) {
+    (
+        (p.x * 1000.0).round() as i64,
+        (p.y * 1000.0).round() as i64,
+        (p.z * 1000.0).round() as i64,
+    )
+}
+
+fn edge_key(a: (i64, i64, i64), b: (i64, i64, i64)) -> EdgeKey {
+    if a <= b { (a, b) } else { (b, a) }
+}
+
+/// Builds the set of edges worth drawing for `mesh`: boundary edges (one
+/// adjacent triangle) and crease edges whose adjacent face normals turn
+/// sharply (`n0.dot(n1) < 0.90`, i.e. a dihedral angle above ~25.8°).
+/// Smooth interiors — coplanar diagonals, cylinder/NURBS facets — are
+/// excluded, so curved shells render without triangulation lines while
+/// sharp architectural corners stay crisp.
+fn crease_edges(mesh: &TriMesh) -> HashSet<EdgeKey> {
+    let mut edge_normals: HashMap<EdgeKey, Vec<Vec3>> = HashMap::new();
+    let n = mesh.positions.len();
+    for tri in mesh.indices.chunks_exact(3) {
+        let idx = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
+        if idx.iter().any(|&i| i >= n) {
+            continue;
+        }
+        let world = [
+            Vec3::from_f32(mesh.positions[idx[0]]),
+            Vec3::from_f32(mesh.positions[idx[1]]),
+            Vec3::from_f32(mesh.positions[idx[2]]),
+        ];
+        if world.iter().any(|p| !p.x.is_finite() || !p.y.is_finite() || !p.z.is_finite()) {
+            continue;
+        }
+        let nrm = (world[1] - world[0]).cross(world[2] - world[0]);
+        if nrm.length() < 1e-12 {
+            continue;
+        }
+        let q = [quantize(world[0]), quantize(world[1]), quantize(world[2])];
+        if q[0] == q[1] || q[1] == q[2] || q[2] == q[0] {
+            continue;
+        }
+        let normal = nrm.normalize();
+        for (a, b) in [(q[0], q[1]), (q[1], q[2]), (q[2], q[0])] {
+            edge_normals.entry(edge_key(a, b)).or_default().push(normal);
+        }
+    }
+    let mut creases: HashSet<EdgeKey> = HashSet::new();
+    for (edge, normals) in &edge_normals {
+        let boundary = normals.len() == 1;
+        let sharp = normals.iter().enumerate().any(|(i, a)| {
+            normals[i + 1..]
+                .iter()
+                .any(|b| a.dot(*b) < 0.90)
+        });
+        if boundary || sharp {
+            creases.insert(*edge);
+        }
+    }
+    creases
+}
+
 // ---------------------------------------------------------------------------
 // Panels
 // ---------------------------------------------------------------------------
@@ -216,9 +306,9 @@ struct Panel {
     label: &'static str,
 }
 
-fn panel_views(mode: &str, width: u32, height: u32) -> Vec<Panel> {
+fn panel_views(mode: &str, width: u32, height: u32, orbit_eye: Option<Vec3>) -> Vec<Panel> {
     let persp = (
-        Vec3::new(1.0, -1.2, 0.72).normalize(),
+        orbit_eye.unwrap_or_else(|| Vec3::new(1.0, -1.2, 0.72).normalize()),
         Vec3::unit_z(),
         true,
         "PERSPECTIVE 3/4",
@@ -265,6 +355,9 @@ struct Tri {
     wb: Vec3,
     wc: Vec3,
     color: [f64; 3],
+    /// `[AB, BC, CA]` — whether each edge is a boundary/crease edge worth
+    /// drawing (smooth internal diagonals are `false`).
+    crease: [bool; 3],
 }
 
 fn to_byte(v: f64) -> u8 {
@@ -290,6 +383,7 @@ fn render_panel(
     let mut tris: Vec<Tri> = Vec::new();
     for (mi, mesh) in meshes.iter().enumerate() {
         let color = mesh_color(mesh, mi);
+        let creases = crease_edges(mesh);
         let n = mesh.positions.len();
         for tri in mesh.indices.chunks_exact(3) {
             let idx = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
@@ -307,7 +401,26 @@ fn render_panel(
             let Some(a) = project(&cam, center, world[0]) else { continue };
             let Some(b) = project(&cam, center, world[1]) else { continue };
             let Some(c) = project(&cam, center, world[2]) else { continue };
-            tris.push(Tri { a, b, c, wa: world[0], wb: world[1], wc: world[2], color });
+            let q = [
+                quantize(world[0]),
+                quantize(world[1]),
+                quantize(world[2]),
+            ];
+            let crease = [
+                creases.contains(&edge_key(q[0], q[1])),
+                creases.contains(&edge_key(q[1], q[2])),
+                creases.contains(&edge_key(q[2], q[0])),
+            ];
+            tris.push(Tri {
+                a,
+                b,
+                c,
+                wa: world[0],
+                wb: world[1],
+                wc: world[2],
+                color,
+                crease,
+            });
         }
     }
     if tris.is_empty() {
@@ -348,14 +461,19 @@ fn render_panel(
         if n.dot(cam.eye_dir) < 0.0 {
             n = n.scale(-1.0); // two-sided: light the camera-facing side
         }
-        let diff = n.dot(light).max(0.0);
+        let shade = studio_light_rgb(n);
         let view = match cam.eye {
             Some(eye) => (eye - (t.wa + t.wb + t.wc).scale(1.0 / 3.0)).normalize(),
             None => cam.eye_dir,
         };
-        let refl = (light.scale(-1.0) + n.scale(2.0 * light.dot(n))).normalize();
-        let spec = refl.dot(view).max(0.0).powf(28.0) * 0.38;
-        let shade = 0.34 + 0.78 * diff;
+        // Subtle glossy highlight from the warm key light only.
+        let key_dot = n.dot(light);
+        let spec = if key_dot > 0.0 {
+            let refl = (light.scale(-1.0) + n.scale(2.0 * key_dot)).normalize();
+            refl.dot(view).max(0.0).powf(28.0) * 0.38
+        } else {
+            0.0
+        };
         let (x_lo, x_hi) = (a.x.min(b.x).min(c.x).floor(), a.x.max(b.x).max(c.x).ceil());
         let (y_lo, y_hi) = (a.y.min(b.y).min(c.y).floor(), a.y.max(b.y).max(c.y).ceil());
         for py in y_lo as i64..y_hi as i64 + 1 {
@@ -380,12 +498,18 @@ fn render_panel(
                     continue;
                 }
                 zbuf[gi] = key;
-                // Conceptual facet edge: darken near-triangle-edge fragments.
-                let edge = if w0.min(w1).min(w2) < 0.035 { 0.68 } else { 1.0 };
+                // Crease-edge shading: darken only fragments near a
+                // boundary/crease edge (w2~0 along AB, w0~0 along BC,
+                // w1~0 along CA). Smooth internal diagonals and smooth
+                // facet boundaries shade seamlessly with no line.
+                let on_crease = (t.crease[0] && w2 < 0.035)
+                    || (t.crease[1] && w0 < 0.035)
+                    || (t.crease[2] && w1 < 0.035);
+                let edge = if on_crease { 0.68 } else { 1.0 };
                 frame[gi] = [
-                    to_byte(t.color[0] * shade * edge + spec),
-                    to_byte(t.color[1] * shade * edge + spec),
-                    to_byte(t.color[2] * shade * edge + spec),
+                    to_byte(t.color[0] * shade[0] * edge + spec),
+                    to_byte(t.color[1] * shade[1] * edge + spec),
+                    to_byte(t.color[2] * shade[2] * edge + spec),
                 ];
             }
         }
@@ -481,12 +605,45 @@ pub(crate) fn render_image(
     mode: &str,
     bg: Bg,
 ) -> Vec<[u8; 3]> {
+    // No orbit override: the perspective panel keeps its exact historical
+    // eye direction, so every existing render is pixel-identical.
+    render_image_impl(meshes, width, height, mode, bg, None)
+}
+
+/// Renders `meshes` with the perspective camera orbited to the given
+/// azimuth/elevation (degrees). Orthographic panels (front/right/top in
+/// `4view` and the single orthographic modes) keep their fixed directions;
+/// the perspective panel — the whole frame in `perspective` mode — uses
+/// `eye_dir = (az*cos(el), sin(az)*cos(el), sin(el))` normalized.
+pub fn render_image_orbit(
+    meshes: &[TriMesh],
+    width: u32,
+    height: u32,
+    mode: &str,
+    bg: Bg,
+    azimuth_deg: f64,
+    elevation_deg: f64,
+) -> Vec<[u8; 3]> {
+    let az = azimuth_deg.to_radians();
+    let el = elevation_deg.to_radians();
+    let eye_dir = Vec3::new(az.cos() * el.cos(), az.sin() * el.cos(), el.sin()).normalize();
+    render_image_impl(meshes, width, height, mode, bg, Some(eye_dir))
+}
+
+fn render_image_impl(
+    meshes: &[TriMesh],
+    width: u32,
+    height: u32,
+    mode: &str,
+    bg: Bg,
+    orbit_eye: Option<Vec3>,
+) -> Vec<[u8; 3]> {
     let mut frame = vec![bg.rgb(); (width as usize) * (height as usize)];
     if width == 0 || height == 0 {
         return frame;
     }
     let (center, radius) = scene_bounds(meshes).unwrap_or((Vec3::zero(), 1.0));
-    let panels = panel_views(mode, width, height);
+    let panels = panel_views(mode, width, height, orbit_eye);
     let mut zbuf = vec![f64::NEG_INFINITY; frame.len()];
     for panel in &panels {
         render_panel(&mut frame, &mut zbuf, width, meshes, center, radius, panel);
@@ -556,7 +713,7 @@ fn png_chunk(out: &mut Vec<u8>, ty: &[u8; 4], data: &[u8]) {
 }
 
 /// Encodes an RGB framebuffer as a PNG (8-bit truecolor, no interlace).
-pub fn encode_png(width: u32, height: u32, rgb: &[[u8; 3]]) -> Vec<u8> {
+pub(crate) fn encode_png(width: u32, height: u32, rgb: &[[u8; 3]]) -> Vec<u8> {
     let mut raw: Vec<u8> = Vec::with_capacity((height as usize) * (1 + width as usize * 3));
     for y in 0..height as usize {
         raw.push(0); // filter: none
@@ -655,6 +812,69 @@ mod tests {
         colors.sort_unstable();
         colors.dedup();
         assert!(colors.len() >= 8, "expected a shading gradient, got {} colors", colors.len());
+    }
+
+    fn q(x: f64, y: f64, z: f64) -> (i64, i64, i64) {
+        quantize(Vec3::new(x, y, z))
+    }
+
+    #[test]
+    fn crease_edges_box_sharp_only_no_diagonals() {
+        // Flat-shaded split corners still share edges via quantization;
+        // the 6 internal face diagonals are smooth and excluded.
+        let creases = crease_edges(&make_box(4.0, 3.0, 2.0, Vec3::zero()));
+        assert_eq!(creases.len(), 12, "box has exactly 12 sharp edges");
+        assert!(creases.contains(&edge_key(q(-2.0, -1.5, -1.0), q(2.0, -1.5, -1.0))));
+        assert!(!creases.contains(&edge_key(q(-2.0, -1.5, -1.0), q(2.0, -1.5, 1.0))));
+        assert!(!creases.contains(&edge_key(q(2.0, -1.5, -1.0), q(-2.0, -1.5, 1.0))));
+    }
+
+    #[test]
+    fn crease_edges_cylinder_rims_only_smooth_sides() {
+        // 24 segments at 15deg steps: side joins (dot ~0.97) and quad
+        // diagonals are smooth; only the 2x24 cap rims are creases.
+        let creases = crease_edges(&make_cylinder(1.0, 3.0, 24, Vec3::zero()));
+        assert_eq!(creases.len(), 48, "only top/bottom rims are creases");
+        assert!(!creases.contains(&edge_key(q(1.0, 0.0, 0.0), q(1.0, 0.0, 3.0))));
+        let a = 15.0f64.to_radians();
+        let rim = edge_key(
+            q(1.0, 0.0, 0.0),
+            quantize(Vec3::new(a.cos(), a.sin(), 0.0)),
+        );
+        assert!(creases.contains(&rim), "bottom rim segment must be a crease");
+    }
+
+    #[test]
+    fn crease_edges_boundary_and_flat_quad() {
+        let mut quad = TriMesh::new("Quad");
+        quad.positions = vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ];
+        quad.indices = vec![0, 1, 2, 0, 2, 3];
+        let creases = crease_edges(&quad);
+        assert_eq!(creases.len(), 4, "only the 4 boundary edges");
+        assert!(!creases.contains(&edge_key(q(0.0, 0.0, 0.0), q(1.0, 1.0, 0.0))));
+
+        let mut tri = TriMesh::new("Tri");
+        tri.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        tri.indices = vec![0, 1, 2];
+        assert_eq!(crease_edges(&tri).len(), 3, "all boundary edges drawn");
+    }
+
+    #[test]
+    fn studio_lighting_key_sky_ground() {
+        let key = studio_light_rgb(light_dir());
+        assert!(key[0] > key[2], "warm key should favor red: {key:?}");
+        let sky_dir = Vec3::new(0.55, 0.35, 0.75).normalize();
+        let sky = studio_light_rgb(sky_dir);
+        assert!(sky[2] > sky[0], "cool sky should favor blue: {sky:?}");
+        let down = studio_light_rgb(Vec3::new(0.0, 0.0, -1.0));
+        assert!(down[0] > 0.36, "ground bounce lifts undersides: {down:?}");
+        assert!(down[0] < studio_light_rgb(Vec3::unit_z())[0]);
+        assert!(studio_light_rgb(Vec3::unit_x()).iter().all(|c| *c >= 0.28));
     }
 
     #[test]

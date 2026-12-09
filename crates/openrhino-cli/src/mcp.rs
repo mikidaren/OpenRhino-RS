@@ -125,6 +125,29 @@ pub fn tools() -> Vec<Value> {
             }),
             &["input_path", "output_path"],
         ),
+        tool(
+            "openrhino_animate",
+            "Render an animated GIF from a blueprint (with optional per-frame param ramps) or spin a static scene/blueprint/OBJ/STEP through a camera-orbit turntable, with optional PNG keyframes for visual QA.",
+            json!({
+                "input": {"type": "string", "description": "Input blueprint/SceneDoc .json, .obj or .step file."},
+                "input_path": {"type": "string", "description": "Alias for 'input'."},
+                "out": {"type": "string", "description": "Animated .gif output path."},
+                "output_path": {"type": "string", "description": "Alias for 'out'."},
+                "params": {"type": "object", "description": "Param ramps keyed by node id/label or node.param; each value is [start, end] numbers or a \"start..end\" string, e.g. {\"Height\": [1, 6]}. An array of \"key=start..end\" strings is also accepted."},
+                "orbit": {"type": "array", "items": {"type": "number"}, "description": "[start_deg, end_deg] azimuth orbit range; a \"a0..a1\" string is also accepted."},
+                "elevation": {"type": "number", "description": "Camera elevation in degrees (default 26)."},
+                "frames": {"type": "integer", "description": "Frame count (default 24, clamped 2..=180)."},
+                "fps": {"type": "integer", "description": "Frames per second (default 12, clamped 1..=50)."},
+                "ping_pong": {"type": "boolean", "description": "Ease the ramp/orbit 0->1->0 for a seamless loop (default false)."},
+                "width": {"type": "integer", "description": "Image width (default 640)."},
+                "height": {"type": "integer", "description": "Image height (default 480)."},
+                "views": {"type": "string", "description": "perspective (default) | 4view | front | top | right."},
+                "bg": {"type": "string", "description": "dark (default) | light."},
+                "save_keyframes": {"type": "string", "description": "Optional directory for frame_start.png / frame_mid.png / frame_end.png."},
+                "freecad_cmd": {"type": "string"},
+            }),
+            &["input", "out"],
+        ),
     ]
 }
 
@@ -151,6 +174,140 @@ fn tool_ok(value: &Value) -> Value {
         "content": [{"type": "text", "text": text}],
         "isError": false,
     })
+}
+
+fn mcp_number(value: &Value, what: &str) -> Result<f64, String> {
+    value
+        .as_f64()
+        .filter(|n| n.is_finite())
+        .ok_or_else(|| format!("openrhino_animate '{what}' must be a finite number"))
+}
+
+fn mcp_u32_arg(arguments: &Map<String, Value>, name: &str, fallback: u32) -> Result<u32, String> {
+    match arguments.get(name) {
+        None => Ok(fallback),
+        Some(value) => {
+            let n = mcp_number(value, name)?;
+            if n < 0.0 {
+                return Err(format!("openrhino_animate '{name}' must be >= 0"));
+            }
+            Ok(n as u32)
+        }
+    }
+}
+
+/// Accepts every natural MCP spelling of a param ramp:
+/// `{"Height": [1, 6]}`, `{"Height": "1..6"}`,
+/// `{"Height": {"start": 1, "end": 6}}`, or `["Height=1..6", ...]`.
+fn parse_mcp_param_ramps(value: &Value) -> Result<Vec<(String, f64, f64)>, String> {
+    match value {
+        Value::Object(map) => {
+            let mut ramps = Vec::new();
+            for (key, entry) in map {
+                let ramp = match entry {
+                    Value::Array(pair) if pair.len() == 2 => (
+                        mcp_number(&pair[0], key)?,
+                        mcp_number(&pair[1], key)?,
+                    ),
+                    Value::String(text) => crate::animate::parse_range(text)
+                        .map_err(|e| format!("openrhino_animate params '{key}': {e}"))?,
+                    Value::Number(_) => (0.0, mcp_number(entry, key)?),
+                    Value::Object(bounds) => {
+                        let start = bounds
+                            .get("start")
+                            .or_else(|| bounds.get("from"))
+                            .ok_or_else(|| {
+                                format!("openrhino_animate params '{key}': expected start/end numbers")
+                            })?;
+                        let end = bounds
+                            .get("end")
+                            .or_else(|| bounds.get("to"))
+                            .ok_or_else(|| {
+                                format!("openrhino_animate params '{key}': expected start/end numbers")
+                            })?;
+                        (mcp_number(start, key)?, mcp_number(end, key)?)
+                    }
+                    _ => {
+                        return Err(format!(
+                            "openrhino_animate params '{key}': expected [start, end] or \"start..end\""
+                        ))
+                    }
+                };
+                ramps.push((key.clone(), ramp.0, ramp.1));
+            }
+            Ok(ramps)
+        }
+        Value::Array(items) => {
+            let mut ramps = Vec::new();
+            for item in items {
+                match item {
+                    Value::String(text) => {
+                        ramps.push(crate::animate::parse_param_ramp(text).map_err(|e| {
+                            format!("openrhino_animate params: {e}")
+                        })?);
+                    }
+                    Value::Object(entry) => {
+                        if let Some(key) = entry.get("key").and_then(Value::as_str) {
+                            if entry.contains_key("start") || entry.contains_key("end") {
+                                let start = entry.get("start").ok_or_else(|| {
+                                    "openrhino_animate params entry needs 'start' and 'end'"
+                                        .to_string()
+                                })?;
+                                let end = entry.get("end").ok_or_else(|| {
+                                    "openrhino_animate params entry needs 'start' and 'end'"
+                                        .to_string()
+                                })?;
+                                ramps.push((
+                                    key.to_string(),
+                                    mcp_number(start, key)?,
+                                    mcp_number(end, key)?,
+                                ));
+                            } else if let Some(range) = entry.get("range") {
+                                let (start, end) = parse_mcp_orbit(range)?;
+                                ramps.push((key.to_string(), start, end));
+                            } else {
+                                return Err(
+                                    "openrhino_animate params entry needs start/end or range"
+                                        .to_string(),
+                                );
+                            }
+                        } else {
+                            // Single-key map such as {"Height": [1, 6]}.
+                            ramps.extend(parse_mcp_param_ramps(&Value::Object(entry.clone()))?);
+                        }
+                    }
+                    _ => {
+                        return Err(
+                            "openrhino_animate 'params' array entries must be \"key=start..end\" strings"
+                                .to_string(),
+                        )
+                    }
+                }
+            }
+            Ok(ramps)
+        }
+        _ => Err("openrhino_animate 'params' must be an object or array".to_string()),
+    }
+}
+
+fn parse_mcp_orbit(value: &Value) -> Result<(f64, f64), String> {
+    match value {
+        Value::Array(pair) if pair.len() == 2 => Ok((
+            mcp_number(&pair[0], "orbit")?,
+            mcp_number(&pair[1], "orbit")?,
+        )),
+        Value::Array(pair) if pair.len() == 1 => {
+            let single = mcp_number(&pair[0], "orbit")?;
+            Ok((single, single))
+        }
+        Value::String(text) => crate::animate::parse_range(text)
+            .map_err(|e| format!("openrhino_animate 'orbit': {e}")),
+        Value::Number(_) => {
+            let single = mcp_number(value, "orbit")?;
+            Ok((single, single))
+        }
+        _ => Err("openrhino_animate 'orbit' must be [start_deg, end_deg]".to_string()),
+    }
 }
 
 fn run_tool(name: &str, arguments: &Map<String, Value>) -> Value {
@@ -409,6 +566,83 @@ fn run_tool(name: &str, arguments: &Map<String, Value>) -> Value {
                 Err(err) => tool_error(&err),
             }
         }
+        "openrhino_animate" => {
+            let input = match arg(arguments, "input").or_else(|| arg(arguments, "input_path")) {
+                Some(path) => path.to_string(),
+                None => return tool_error("openrhino_animate needs an 'input'"),
+            };
+            let out = match arg(arguments, "out")
+                .or_else(|| arg(arguments, "output_path"))
+                .or_else(|| arg(arguments, "output"))
+            {
+                Some(path) => path.to_string(),
+                None => return tool_error("openrhino_animate needs an 'out'"),
+            };
+            let param_ramps = match arguments.get("params") {
+                None => Vec::new(),
+                Some(value) => match parse_mcp_param_ramps(value) {
+                    Ok(ramps) => ramps,
+                    Err(err) => return tool_error(&err),
+                },
+            };
+            let orbit = match arguments.get("orbit") {
+                None => None,
+                Some(value) => match parse_mcp_orbit(value) {
+                    Ok(range) => Some(range),
+                    Err(err) => return tool_error(&err),
+                },
+            };
+            let width = match mcp_u32_arg(arguments, "width", 640) {
+                Ok(value) => value,
+                Err(err) => return tool_error(&err),
+            };
+            let height = match mcp_u32_arg(arguments, "height", 480) {
+                Ok(value) => value,
+                Err(err) => return tool_error(&err),
+            };
+            let frames = match mcp_u32_arg(arguments, "frames", 24) {
+                Ok(value) => value,
+                Err(err) => return tool_error(&err),
+            };
+            let fps = match mcp_u32_arg(arguments, "fps", 12) {
+                Ok(value) => value,
+                Err(err) => return tool_error(&err),
+            };
+            let elevation_deg = match arguments.get("elevation") {
+                None => 26.0,
+                Some(value) => match mcp_number(value, "elevation") {
+                    Ok(value) => value,
+                    Err(err) => return tool_error(&err),
+                },
+            };
+            let bg = match crate::render::parse_bg(arg(arguments, "bg").unwrap_or("dark")) {
+                Ok(bg) => bg,
+                Err(err) => return tool_error(&err),
+            };
+            let save_keyframes = arg(arguments, "save_keyframes").map(str::to_string);
+            match crate::animate::animate_blueprint(
+                std::path::Path::new(&input),
+                &param_ramps,
+                orbit,
+                elevation_deg,
+                frames as usize,
+                fps,
+                arguments
+                    .get("ping_pong")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                width,
+                height,
+                arg(arguments, "views").unwrap_or("perspective"),
+                bg,
+                std::path::Path::new(&out),
+                save_keyframes.as_deref().map(std::path::Path::new),
+                arg(arguments, "freecad_cmd"),
+            ) {
+                Ok(value) => tool_ok(&value),
+                Err(err) => tool_error(&err),
+            }
+        }
         other => tool_error(&format!("unknown tool '{other}'")),
     }
 }
@@ -569,7 +803,7 @@ mod tests {
     }
 
     #[test]
-    fn tools_list_exposes_all_eight_tools() {
+    fn tools_list_exposes_all_nine_tools() {
         let id = json!(2);
         let response = call(id.clone(), "tools/list", json!({}));
         let result = assert_valid(&response, &id);
@@ -590,6 +824,7 @@ mod tests {
                 "openrhino_freecad_status",
                 "openrhino_freecad_sync",
                 "openrhino_render",
+                "openrhino_animate",
             ]
         );
         for tool in result["tools"].as_array().unwrap() {
@@ -777,5 +1012,77 @@ mod tests {
 
         let _ = std::fs::remove_file(&scene_path);
         let _ = std::fs::remove_file(&png_path);
+    }
+
+    #[test]
+    fn tools_call_animate_writes_gif() {
+        let blueprint = r#"{
+          "version": "1.0", "name": "mcp-animate", "description": "",
+          "nodes": [
+            {"id":"width_slider","kind":"input.float_slider","position":[0,0],
+             "label":"Width",
+             "params":{"value":{"kind":"Float","value":2.0}}},
+            {"id":"box","kind":"solid.box","position":[0,0],
+             "params":{"depth":{"kind":"Float","value":3.0},
+                       "height":{"kind":"Float","value":4.0}},
+             "label":null},
+            {"id":"vp","kind":"output.viewport","position":[0,0],
+             "params":{"name":{"kind":"String","value":"B"}},"label":null}
+          ],
+          "wires": [
+            {"id":"w1","from_node":"width_slider","from_pin":"value",
+             "to_node":"box","to_pin":"width"},
+            {"id":"w2","from_node":"box","from_pin":"geometry",
+             "to_node":"vp","to_pin":"geometry"}
+          ]
+        }"#;
+        let blueprint_path = temp_path("mcp_animate_blueprint", "json");
+        std::fs::write(&blueprint_path, blueprint).unwrap();
+        let gif_path = temp_path("mcp_animate_demo", "gif");
+        let keyframes = std::env::temp_dir().join(format!(
+            "openrhino_cli_mcp_animate_kf_{}_{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
+
+        let id = json!(11);
+        let response = call(
+            id.clone(),
+            "tools/call",
+            json!({
+                "name": "openrhino_animate",
+                "arguments": {
+                    "input": blueprint_path.to_str().unwrap(),
+                    "out": gif_path.to_str().unwrap(),
+                    "params": {"Width": [2, 5]},
+                    "orbit": [-38, -38],
+                    "frames": 4,
+                    "fps": 12,
+                    "width": 240,
+                    "height": 180,
+                    "views": "perspective",
+                    "bg": "dark",
+                    "save_keyframes": keyframes.to_str().unwrap(),
+                },
+            }),
+        );
+        let result = assert_valid(&response, &id);
+        assert_eq!(result["isError"], json!(false));
+        let text = result["content"][0]["text"].as_str().unwrap();
+        let summary: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(summary["command"], json!("animate"));
+        assert_eq!(summary["frames"], json!(4));
+        assert_eq!(summary["param_ramps"].as_array().unwrap().len(), 1);
+
+        let gif = std::fs::read(&gif_path).unwrap();
+        assert_eq!(&gif[..6], b"GIF89a");
+        assert_eq!(*gif.last().unwrap(), 0x3B);
+        assert!(keyframes.join("frame_start.png").exists());
+        assert!(keyframes.join("frame_mid.png").exists());
+        assert!(keyframes.join("frame_end.png").exists());
+
+        let _ = std::fs::remove_file(&blueprint_path);
+        let _ = std::fs::remove_file(&gif_path);
+        let _ = std::fs::remove_dir_all(&keyframes);
     }
 }
