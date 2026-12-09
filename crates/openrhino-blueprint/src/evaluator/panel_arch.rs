@@ -15,17 +15,47 @@
 use openrhino_geom::{
     csg_difference, csg_intersection, csg_union, make_box_frame, make_extruded_profile,
     make_fluted_pier, make_stair_flight, make_tapered_piloti, make_wall_with_openings,
-    make_window_bay, split_mesh_by_plane, sweep_profile_along_path, Curve, TriMesh, Vec3,
+    make_window_bay, split_mesh_by_plane, sweep_profile_along_path, Curve, CurveKind, TriMesh,
+    Vec3,
 };
 use openrhino_nurbs::{
-    offset_surface_shell, panelize_diagrid, panelize_hex_grid, panelize_louvers,
-    panelize_quad_grid, surface_from_grid, NurbsCurve, NurbsSurface,
+    nurbs_fillet_corner, nurbs_offset_planar_curve, nurbs_surface_curvature,
+    nurbs_surface_iso_curve, offset_surface_shell, panelize_diagrid, panelize_hex_grid,
+    panelize_louvers, panelize_quad_grid, surface_from_grid, NurbsCurve, NurbsSurface,
 };
 
 use super::nurbs_subd::curve_to_nurbs;
 use super::{clamp_usize, finite_or, merge_two, positive_or, Evaluator};
 use crate::graph::NodeInstance;
 use crate::types::PinValue;
+
+/// Samples a NURBS curve back into a blueprint (`CurveKind::Nurbs`)
+/// curve at `samples` evenly spaced parameters (at least 2).
+fn sample_nurbs_curve(curve: &NurbsCurve, samples: usize) -> Curve {
+    let n = samples.max(2);
+    let (u0, u1) = curve.domain();
+    let points: Vec<Vec3> = (0..n)
+        .map(|i| {
+            let t = i as f64 / (n - 1) as f64;
+            curve.evaluate(u0 + (u1 - u0) * t)
+        })
+        .collect();
+    Curve {
+        points,
+        closed: curve.closed,
+        kind: CurveKind::Nurbs,
+    }
+}
+
+/// The empty curve returned alongside a warning by the `nurbs.*`
+/// curve nodes when their input cannot be processed.
+fn empty_nurbs_curve() -> Curve {
+    Curve {
+        points: Vec::new(),
+        closed: false,
+        kind: CurveKind::Nurbs,
+    }
+}
 
 /// Clamps one RGB channel (given as a float) into `0..=255`.
 fn color_channel(value: f64, fallback: f64) -> u8 {
@@ -537,6 +567,53 @@ impl<'a> Evaluator<'a> {
             return None;
         }
         Some(NurbsSurface::loft(&sections))
+    }
+
+    /// Builds a NURBS surface directly from the rectangular grid of
+    /// control points given by the node's `curves` input (one curve
+    /// per row, via `surface_from_grid`). Warns and returns `None`
+    /// when fewer than two curves, or curves of unequal length (< 2
+    /// points), are supplied.
+    fn grid_surface_for_nurbs(&mut self, node: &NodeInstance) -> Option<NurbsSurface> {
+        let curves: Vec<Curve> = self
+            .in_curve_list(node, "curves")
+            .into_iter()
+            .filter(|curve| !curve.points.is_empty())
+            .collect();
+        if curves.len() >= 2
+            && curves
+                .iter()
+                .all(|curve| curve.points.len() == curves[0].points.len())
+            && curves[0].points.len() >= 2
+        {
+            let grid: Vec<Vec<Vec3>> =
+                curves.iter().map(|curve| curve.points.clone()).collect();
+            match surface_from_grid(&grid, 3, 3) {
+                Ok(surface) => Some(surface),
+                Err(error) => {
+                    self.diagnose(
+                        Some(&node.id),
+                        "warning",
+                        format!(
+                            "{}: could not build a grid surface from the curves ({error}).",
+                            node.kind
+                        ),
+                    );
+                    None
+                }
+            }
+        } else {
+            self.diagnose(
+                Some(&node.id),
+                "warning",
+                format!(
+                    "{}: at least two curves with equal, non-zero point counts \
+                     are required to build a grid surface.",
+                    node.kind
+                ),
+            );
+            None
+        }
     }
 
     pub(super) fn compute_panel_arch_node(
@@ -1261,6 +1338,110 @@ impl<'a> Evaluator<'a> {
                 }
                 vec![("geometry".to_string(), PinValue::Geometry(mesh))]
             }
+            // ---- NURBS engineering curves & surface samples ----------
+            "nurbs.fillet_corner" => {
+                let p0 = self.in_vec3(node, "p0");
+                let corner = self.in_vec3(node, "corner");
+                let p1 = self.in_vec3(node, "p1");
+                let radius = finite_or(self.in_f64(node, "radius"), 1.0);
+                let samples = clamp_usize(self.in_i64(node, "samples"), 2, 512);
+                match nurbs_fillet_corner(p0, corner, p1, radius) {
+                    Some((t0, t1, arc)) => vec![
+                        (
+                            "curve".to_string(),
+                            PinValue::Curve(sample_nurbs_curve(&arc, samples)),
+                        ),
+                        ("t0".to_string(), PinValue::Vec3(t0)),
+                        ("t1".to_string(), PinValue::Vec3(t1)),
+                    ],
+                    None => {
+                        self.diagnose(
+                            Some(&node.id),
+                            "warning",
+                            format!(
+                                "nurbs.fillet_corner: cannot fillet this corner with \
+                                 radius {radius} (degenerate/collinear segments or the \
+                                 tangent length exceeds a segment); returning an empty \
+                                 curve with t0 = t1 = corner."
+                            ),
+                        );
+                        vec![
+                            ("curve".to_string(), PinValue::Curve(empty_nurbs_curve())),
+                            ("t0".to_string(), PinValue::Vec3(corner)),
+                            ("t1".to_string(), PinValue::Vec3(corner)),
+                        ]
+                    }
+                }
+            }
+            "nurbs.offset_curve" => {
+                let curve = self.in_curve(node, "curve");
+                let distance = finite_or(self.in_f64(node, "distance"), 0.5);
+                let samples = clamp_usize(self.in_i64(node, "samples"), 2, 512);
+                match curve_to_nurbs(&curve) {
+                    Some(nurbs) => {
+                        let offset = nurbs_offset_planar_curve(&nurbs, distance, samples);
+                        vec![(
+                            "curve".to_string(),
+                            PinValue::Curve(sample_nurbs_curve(&offset, samples)),
+                        )]
+                    }
+                    None => {
+                        self.diagnose(
+                            Some(&node.id),
+                            "warning",
+                            "nurbs.offset_curve: input curve has fewer than two \
+                             finite points; returning an empty curve."
+                                .to_string(),
+                        );
+                        vec![("curve".to_string(), PinValue::Curve(empty_nurbs_curve()))]
+                    }
+                }
+            }
+            "nurbs.iso_curve" => {
+                let along_u = self.in_bool(node, "along_u");
+                let param = finite_or(self.in_f64(node, "param"), 0.5);
+                let samples = clamp_usize(self.in_i64(node, "samples"), 2, 512);
+                match self.grid_surface_for_nurbs(node) {
+                    Some(surface) => {
+                        let iso =
+                            nurbs_surface_iso_curve(&surface, along_u, param, samples);
+                        vec![(
+                            "curve".to_string(),
+                            PinValue::Curve(sample_nurbs_curve(&iso, samples)),
+                        )]
+                    }
+                    None => {
+                        vec![("curve".to_string(), PinValue::Curve(empty_nurbs_curve()))]
+                    }
+                }
+            }
+            "nurbs.curvature_sample" => {
+                let u = finite_or(self.in_f64(node, "u"), 0.5);
+                let v = finite_or(self.in_f64(node, "v"), 0.5);
+                match self.grid_surface_for_nurbs(node) {
+                    Some(surface) => {
+                        let sample = nurbs_surface_curvature(&surface, u, v);
+                        vec![
+                            ("point".to_string(), PinValue::Vec3(sample.point)),
+                            ("normal".to_string(), PinValue::Vec3(sample.normal)),
+                            (
+                                "gaussian".to_string(),
+                                PinValue::Float(sample.gaussian),
+                            ),
+                            ("mean".to_string(), PinValue::Float(sample.mean)),
+                        ]
+                    }
+                    None => vec![
+                        ("point".to_string(), PinValue::Vec3(Vec3::zero())),
+                        (
+                            "normal".to_string(),
+                            PinValue::Vec3(Vec3::new(0.0, 0.0, 1.0)),
+                        ),
+                        ("gaussian".to_string(), PinValue::Float(0.0)),
+                        ("mean".to_string(), PinValue::Float(0.0)),
+                    ],
+                }
+            }
             _ => return None,
         };
         Some(outputs)
@@ -1329,6 +1510,65 @@ mod tests {
                 .all(|p| p.iter().all(|x| x.is_finite())),
             "non-finite position"
         );
+    }
+
+    fn curve_output(graph: &BlueprintGraph, node_id: &str, pin: &str) -> Curve {
+        match output_value(graph, node_id, pin) {
+            PinValue::Curve(curve) => curve,
+            other => panic!("expected Curve from '{node_id}.{pin}', got {other:?}"),
+        }
+    }
+
+    fn vec3_output(graph: &BlueprintGraph, node_id: &str, pin: &str) -> Vec3 {
+        match output_value(graph, node_id, pin) {
+            PinValue::Vec3(value) => value,
+            other => panic!("expected Vec3 from '{node_id}.{pin}', got {other:?}"),
+        }
+    }
+
+    fn float_output(graph: &BlueprintGraph, node_id: &str, pin: &str) -> f64 {
+        match output_value(graph, node_id, pin) {
+            PinValue::Float(value) => value,
+            other => panic!("expected Float from '{node_id}.{pin}', got {other:?}"),
+        }
+    }
+
+    /// One horizontal grid row: x = 0, 4, 8 at height `y`, z = 0.
+    fn row_curve(y: f64) -> Curve {
+        Curve {
+            points: vec![
+                Vec3::new(0.0, y, 0.0),
+                Vec3::new(4.0, y, 0.0),
+                Vec3::new(8.0, y, 0.0),
+            ],
+            closed: false,
+            kind: CurveKind::Polyline,
+        }
+    }
+
+    /// Flat 3x3 control grid: rows at y = 0, 2, 4 in the z = 0 plane.
+    fn flat_grid_curves() -> Vec<Curve> {
+        vec![row_curve(0.0), row_curve(2.0), row_curve(4.0)]
+    }
+
+    /// Curved 5x5 control grid lifting a paraboloid z = 0.25 (x² + y²)
+    /// over x, y in -2..=2.
+    fn paraboloid_grid_curves() -> Vec<Curve> {
+        (-2..=2)
+            .map(|j| {
+                let y = j as f64;
+                Curve {
+                    points: (-2..=2)
+                        .map(|i| {
+                            let x = i as f64;
+                            Vec3::new(x, y, 0.25 * (x * x + y * y))
+                        })
+                        .collect(),
+                    closed: false,
+                    kind: CurveKind::Polyline,
+                }
+            })
+            .collect()
     }
 
     fn rect_curve(half: f64, z: f64) -> Curve {
@@ -2624,5 +2864,241 @@ mod tests {
         let bbox = defaulted.bounding_box();
         assert!((bbox.min.x - (-0.5)).abs() < 1e-4, "min.x {}", bbox.min.x);
         assert!((bbox.max.x - 5.5).abs() < 1e-4, "max.x {}", bbox.max.x);
+    }
+
+    #[test]
+    fn nurbs_fillet_corner_node_produces_exact_arc() {
+        // Catalog defaults: p0 (4,0,0), corner (0,0,0), p1 (0,4,0),
+        // radius 1 -> right-angle fillet, tangent length d = 1/tan(45°) = 1,
+        // arc centre (1,1,0), every arc point at distance 1 from it.
+        let graph = graph(
+            "NURBS Fillet Corner",
+            vec![node("fillet", "nurbs.fillet_corner", vec![])],
+            vec![],
+        );
+
+        let t0 = vec3_output(&graph, "fillet", "t0");
+        let t1 = vec3_output(&graph, "fillet", "t1");
+        assert!((t0 - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-9, "t0 {t0:?}");
+        assert!((t1 - Vec3::new(0.0, 1.0, 0.0)).length() < 1e-9, "t1 {t1:?}");
+
+        let curve = curve_output(&graph, "fillet", "curve");
+        assert_eq!(curve.kind, CurveKind::Nurbs);
+        assert_eq!(curve.points.len(), 24, "default samples");
+        assert!((curve.points[0] - t0).length() < 1e-9, "first {:?}", curve.points[0]);
+        assert!(
+            (curve.points[23] - t1).length() < 1e-9,
+            "last {:?}",
+            curve.points[23]
+        );
+        let centre = Vec3::new(1.0, 1.0, 0.0);
+        for point in &curve.points {
+            let distance = (*point - centre).length();
+            assert!(
+                (distance - 1.0).abs() < 1e-6,
+                "arc point {point:?} at distance {distance} from centre"
+            );
+        }
+    }
+
+    #[test]
+    fn nurbs_offset_curve_node_shifts_parallel_distance() {
+        // Straight segment along +X at y = 0; a +0.5 offset goes along
+        // the left-hand normal (-t_y, t_x) = (0, 1), i.e. to y = 0.5,
+        // keeping x running 0..8.
+        let line = Curve {
+            points: vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(8.0, 0.0, 0.0)],
+            closed: false,
+            kind: CurveKind::Line,
+        };
+        let graph = graph(
+            "NURBS Offset Curve",
+            vec![node(
+                "offset",
+                "nurbs.offset_curve",
+                vec![
+                    ("curve", PinValue::Curve(line)),
+                    ("distance", PinValue::Float(0.5)),
+                    ("samples", PinValue::Int(32)),
+                ],
+            )],
+            vec![],
+        );
+
+        let curve = curve_output(&graph, "offset", "curve");
+        assert_eq!(curve.points.len(), 32);
+        for point in &curve.points {
+            assert!(
+                (point.y - 0.5).abs() < 1e-6 && point.z.abs() < 1e-6,
+                "offset point {point:?} is not 0.5 left of the line"
+            );
+        }
+        assert!(curve.points[0].x.abs() < 1e-6, "first {:?}", curve.points[0]);
+        assert!(
+            (curve.points[31].x - 8.0).abs() < 1e-6,
+            "last {:?}",
+            curve.points[31]
+        );
+    }
+
+    #[test]
+    fn nurbs_iso_curve_node_extracts_mid_section() {
+        // Flat grid (rows y = 0,2,4; columns x = 0,4,8): along_u at
+        // v = 0.5 is the line x = 4 running y 0..4; along_v at u = 0.5
+        // is the line y = 2 running x 0..8.
+        let graph = graph(
+            "NURBS Iso Curve",
+            vec![
+                node(
+                    "iso_u",
+                    "nurbs.iso_curve",
+                    vec![
+                        ("curves", PinValue::CurveList(flat_grid_curves())),
+                        ("along_u", PinValue::Bool(true)),
+                        ("param", PinValue::Float(0.5)),
+                        ("samples", PinValue::Int(32)),
+                    ],
+                ),
+                node(
+                    "iso_v",
+                    "nurbs.iso_curve",
+                    vec![
+                        ("curves", PinValue::CurveList(flat_grid_curves())),
+                        ("along_u", PinValue::Bool(false)),
+                        ("param", PinValue::Float(0.5)),
+                        ("samples", PinValue::Int(32)),
+                    ],
+                ),
+            ],
+            vec![],
+        );
+
+        let along_u = curve_output(&graph, "iso_u", "curve");
+        assert_eq!(along_u.points.len(), 32);
+        for point in &along_u.points {
+            assert!(
+                (point.x - 4.0).abs() < 1e-6 && point.z.abs() < 1e-6,
+                "iso-u point {point:?} is not on x = 4"
+            );
+        }
+        assert!(along_u.points[0].y.abs() < 1e-6, "first {:?}", along_u.points[0]);
+        assert!(
+            (along_u.points[31].y - 4.0).abs() < 1e-6,
+            "last {:?}",
+            along_u.points[31]
+        );
+
+        let along_v = curve_output(&graph, "iso_v", "curve");
+        assert_eq!(along_v.points.len(), 32);
+        for point in &along_v.points {
+            assert!(
+                (point.y - 2.0).abs() < 1e-6 && point.z.abs() < 1e-6,
+                "iso-v point {point:?} is not on y = 2"
+            );
+        }
+        assert!(along_v.points[0].x.abs() < 1e-6, "first {:?}", along_v.points[0]);
+        assert!(
+            (along_v.points[31].x - 8.0).abs() < 1e-6,
+            "last {:?}",
+            along_v.points[31]
+        );
+    }
+
+    #[test]
+    fn nurbs_curvature_sample_node_flat_and_curved_surface() {
+        let graph = graph(
+            "NURBS Curvature Sample",
+            vec![
+                node(
+                    "flat",
+                    "nurbs.curvature_sample",
+                    vec![("curves", PinValue::CurveList(flat_grid_curves()))],
+                ),
+                node(
+                    "curved",
+                    "nurbs.curvature_sample",
+                    vec![("curves", PinValue::CurveList(paraboloid_grid_curves()))],
+                ),
+            ],
+            vec![],
+        );
+
+        // Flat grid at (u, v) = (0.5, 0.5): centre of the plane,
+        // normal -Z (rows run +Y, columns +X), zero curvature.
+        let point = vec3_output(&graph, "flat", "point");
+        assert!(
+            (point - Vec3::new(4.0, 2.0, 0.0)).length() < 1e-6,
+            "flat point {point:?}"
+        );
+        let normal = vec3_output(&graph, "flat", "normal");
+        assert!(
+            (normal - Vec3::new(0.0, 0.0, -1.0)).length() < 1e-6,
+            "flat normal {normal:?}"
+        );
+        let gaussian = float_output(&graph, "flat", "gaussian");
+        let mean = float_output(&graph, "flat", "mean");
+        assert!(gaussian.abs() < 1e-6, "flat gaussian {gaussian}");
+        assert!(mean.abs() < 1e-6, "flat mean {mean}");
+
+        // Paraboloid grid: by symmetry the centre sample sits on the
+        // axis (x = y = 0, lifted z > 0) with a vertical normal and a
+        // clearly positive Gaussian curvature.
+        let point = vec3_output(&graph, "curved", "point");
+        assert!(
+            point.x.abs() < 1e-6 && point.y.abs() < 1e-6 && point.z > 0.0,
+            "curved point {point:?}"
+        );
+        let normal = vec3_output(&graph, "curved", "normal");
+        assert!(
+            normal.x.abs() < 0.01 && normal.y.abs() < 0.01 && normal.z.abs() > 0.99,
+            "curved normal {normal:?}"
+        );
+        let gaussian = float_output(&graph, "curved", "gaussian");
+        let mean = float_output(&graph, "curved", "mean");
+        assert!(gaussian > 0.001, "curved gaussian {gaussian}");
+        assert!(mean.abs() > 0.01, "curved mean {mean}");
+    }
+
+    #[test]
+    fn nurbs_fillet_corner_degenerate_emits_warning() {
+        // p0 coincides with the corner: zero-length segment, so the
+        // fillet is impossible and must warn, returning an empty
+        // curve with t0 = t1 = corner.
+        let graph = graph(
+            "NURBS Fillet Degenerate",
+            vec![node(
+                "fillet",
+                "nurbs.fillet_corner",
+                vec![
+                    ("p0", PinValue::Vec3(Vec3::zero())),
+                    ("corner", PinValue::Vec3(Vec3::zero())),
+                    ("p1", PinValue::Vec3(Vec3::new(0.0, 4.0, 0.0))),
+                    ("radius", PinValue::Float(1.0)),
+                ],
+            )],
+            vec![],
+        );
+
+        let mut evaluator = Evaluator::new(&graph);
+        let value = evaluator.evaluate_output("fillet", "curve");
+        match value {
+            PinValue::Curve(curve) => {
+                assert!(curve.points.is_empty(), "degenerate curve {curve:?}");
+            }
+            other => panic!("expected empty Curve, got {other:?}"),
+        }
+        assert!(
+            evaluator
+                .diagnostics
+                .iter()
+                .any(|d| d.severity == "warning"
+                    && d.message.contains("nurbs.fillet_corner")),
+            "expected a nurbs.fillet_corner warning, got {:?}",
+            evaluator.diagnostics
+        );
+        let t0 = vec3_output(&graph, "fillet", "t0");
+        let t1 = vec3_output(&graph, "fillet", "t1");
+        assert!(t0.length() < 1e-12, "t0 {t0:?}");
+        assert!(t1.length() < 1e-12, "t1 {t1:?}");
     }
 }

@@ -513,6 +513,8 @@ impl<'a> Evaluator<'a> {
             | "solid.boolean_difference" | "solid.boolean_intersection"
             | "solid.slice_plane" | "arch.sweep_profile"
             | "arch.glass_curtain" | "block.instance_array"
+            | "nurbs.fillet_corner" | "nurbs.offset_curve" | "nurbs.iso_curve"
+            | "nurbs.curvature_sample"
             | "transform.orient" => {
                 self.diagnose(
                     Some(&node.id),

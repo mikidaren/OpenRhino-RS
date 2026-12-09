@@ -287,6 +287,52 @@ export function buildCatalog(): NodeSpec[] {
       [outp("curve", "Curve", emptyCurvePin())],
     ),
     spec(
+      "nurbs.fillet_corner", "NURBS Fillet Corner", "Curve", true,
+      "Pure node filleting the corner at `corner` between segments to `p0` and `p1` with an exact rational quadratic NURBS arc (openrhino_nurbs::nurbs_fillet_corner); emits a warning and an empty curve when the corner cannot be filleted at the given radius.",
+      [
+        inp("p0", "Vec3", vecPin(4, 0, 0)),
+        inp("corner", "Vec3", vecPin(0, 0, 0)),
+        inp("p1", "Vec3", vecPin(0, 4, 0)),
+        inp("radius", "Float", fv(1)), inp("samples", "Int", iv(24)),
+      ],
+      [
+        outp("curve", "Curve", emptyCurvePin()),
+        outp("t0", "Vec3", vecPin(0, 0, 0)), outp("t1", "Vec3", vecPin(0, 0, 0)),
+      ],
+    ),
+    spec(
+      "nurbs.offset_curve", "NURBS Offset Curve", "Curve", true,
+      "Pure node offsetting a curve in its XY plane by `distance` along the left-hand tangent normal (openrhino_nurbs::nurbs_offset_planar_curve), sampled back into a blueprint curve.",
+      [
+        inp("curve", "Curve", emptyCurvePin()),
+        inp("distance", "Float", fv(0.5)), inp("samples", "Int", iv(32)),
+      ],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "nurbs.iso_curve", "NURBS Iso Curve", "Curve", true,
+      "Pure node extracting an isoparametric curve from the grid surface built over a curve list (openrhino_nurbs::nurbs_surface_iso_curve): along u at fixed v, or along v at fixed u.",
+      [
+        inp("curves", "CurveList", { kind: "CurveList", value: [] }),
+        inp("along_u", "Bool", bv(true)),
+        inp("param", "Float", fv(0.5)), inp("samples", "Int", iv(32)),
+      ],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "nurbs.curvature_sample", "NURBS Curvature Sample", "Math", true,
+      "Pure node sampling point, unit normal, Gaussian curvature and mean curvature of the grid surface built over a curve list at (u, v) (openrhino_nurbs::nurbs_surface_curvature).",
+      [
+        inp("curves", "CurveList", { kind: "CurveList", value: [] }),
+        inp("u", "Float", fv(0.5)), inp("v", "Float", fv(0.5)),
+      ],
+      [
+        outp("point", "Vec3", vecPin(0, 0, 0)),
+        outp("normal", "Vec3", vecPin(0, 0, 1)),
+        outp("gaussian", "Float", fv(0)), outp("mean", "Float", fv(0)),
+      ],
+    ),
+    spec(
       "solid.box", "Box", "Solid", true,
       "Pure node creating a box solid centered at a point.",
       [

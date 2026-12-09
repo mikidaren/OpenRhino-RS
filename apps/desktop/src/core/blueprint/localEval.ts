@@ -706,6 +706,270 @@ function rotateCurveAxisLocal(
   };
 }
 
+/* ===================================================================== */
+/* Wave-O NURBS nodes: ports of openrhino-nurbs ops.rs fillet / planar   */
+/* offset / surface iso-curve / surface curvature over a grid surface    */
+/* built from a CurveList (rows = curves across v, cols = along u).      */
+/* ===================================================================== */
+
+function isFiniteVecLocal(value: Vec3): boolean {
+  return Number.isFinite(value.x) && Number.isFinite(value.y) && Number.isFinite(value.z);
+}
+
+function pinCurveListLocal(value: PinValue | undefined): CurveData[] {
+  if (value?.kind === "CurveList") return value.value;
+  if (value?.kind === "Curve") return [value.value];
+  return [];
+}
+
+/** Port of Rust `nurbs_fillet_corner`: exact tangent points + rational
+ * quadratic Bezier arc (weights [1, cos(theta/2), 1]), or null. */
+function filletCornerLocal(
+  p0: Vec3, corner: Vec3, p1: Vec3, radius: number, samplesIn: number,
+): { curve: CurveData; t0: Vec3; t1: Vec3 } | null {
+  if (!Number.isFinite(radius) || radius <= 0) return null;
+  if (!isFiniteVecLocal(p0) || !isFiniteVecLocal(corner) || !isFiniteVecLocal(p1)) return null;
+  const c = toPt(corner);
+  const v0 = subPt(toPt(p0), c);
+  const v1 = subPt(toPt(p1), c);
+  const len0 = lengthPt(v0);
+  const len1 = lengthPt(v1);
+  if (!Number.isFinite(len0) || !Number.isFinite(len1) || len0 < 1e-12 || len1 < 1e-12) return null;
+  const u0 = scalePt(v0, 1 / len0);
+  const u1 = scalePt(v1, 1 / len1);
+  const sinAlpha = lengthPt(crossPt(u0, u1));
+  if (!Number.isFinite(sinAlpha) || sinAlpha < 1e-12) return null;
+  const alpha = Math.acos(Math.min(1, Math.max(-1, dotPt(u0, u1))));
+  if (!(alpha > 1e-12) || !(Math.PI - alpha > 1e-12)) return null;
+  const tanHalf = Math.tan(0.5 * alpha);
+  if (!Number.isFinite(tanHalf) || tanHalf <= 0) return null;
+  const dist = radius / tanHalf;
+  if (!Number.isFinite(dist) || dist <= 0 || dist > len0 || dist > len1) return null;
+  const t0Pt = addPt(c, scalePt(u0, dist));
+  const t1Pt = addPt(c, scalePt(u1, dist));
+  const wMid = Math.cos(0.5 * (Math.PI - alpha));
+  if (!Number.isFinite(wMid) || wMid <= 0) return null;
+  const n = clampInt(samplesIn, 2, 512);
+  const points: Vec3[] = [];
+  for (let i = 0; i < n; i += 1) {
+    const t = i / (n - 1);
+    const mt = 1 - t;
+    const a = mt * mt;
+    const b = 2 * wMid * mt * t;
+    const cc = t * t;
+    const w = a + b + cc;
+    points.push(toVec3(scalePt(addPt(addPt(scalePt(t0Pt, a), scalePt(c, b)), scalePt(t1Pt, cc)), 1 / w)));
+  }
+  return {
+    curve: { points, closed: false, kind: "Nurbs" },
+    t0: toVec3(t0Pt),
+    t1: toVec3(t1Pt),
+  };
+}
+
+/** Port of Rust `nurbs_offset_planar_curve`: XY left-normal
+ * (-t_y, t_x, 0) offset (unit-X fallback), resampled polyline. */
+function offsetCurveLocal(curve: CurveData, distanceIn: number, samplesIn: number): CurveData {
+  if (curve.points.length === 0) return emptyCurveData();
+  const distance = finiteOr(distanceIn, 0);
+  const sampled = sampleCurveData(curve, clampInt(samplesIn, 2, 512));
+  if (sampled.length === 0) return emptyCurveData();
+  const points: Vec3[] = sampled.map((point, index) => {
+    const prev = curve.closed
+      ? sampled[(index - 1 + sampled.length) % sampled.length] as Vec3
+      : sampled[Math.max(0, index - 1)] as Vec3;
+    const next = curve.closed
+      ? sampled[(index + 1) % sampled.length] as Vec3
+      : sampled[Math.min(sampled.length - 1, index + 1)] as Vec3;
+    const tx = next.x - prev.x;
+    const ty = next.y - prev.y;
+    const xyLen = Math.hypot(tx, ty);
+    const usable = Number.isFinite(xyLen) && xyLen > 1e-14;
+    const nx = usable ? -ty / xyLen : 1;
+    const ny = usable ? tx / xyLen : 0;
+    return { x: point.x + nx * distance, y: point.y + ny * distance, z: point.z };
+  });
+  return { points, closed: curve.closed, kind: curve.kind };
+}
+
+/** Grid over a CurveList: one resampled row (33 cols along u) per curve. */
+function gridSurfaceLocal(curves: CurveData[]): Pt[][] | null {
+  const rows: Pt[][] = [];
+  for (const curve of curves) {
+    if (curve.points.length === 0) continue;
+    const pts = resampleSectionLocal(curve, 33);
+    if (pts.length >= 2) rows.push(pts);
+  }
+  return rows.length >= 2 ? rows : null;
+}
+
+function catmullRomPtLocal(p0: Pt, p1: Pt, p2: Pt, p3: Pt, t: number): Pt {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  const component = (a: number, b: number, c: number, d: number): number =>
+    0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+  return [
+    component(p0[0], p1[0], p2[0], p3[0]),
+    component(p0[1], p1[1], p2[1], p3[1]),
+    component(p0[2], p1[2], p2[2], p3[2]),
+  ];
+}
+
+/** Bicubic Catmull-Rom evaluation of the grid surface at (u, v) in [0,1]^2. */
+function evalGridSurfaceLocal(grid: Pt[][], uIn: number, vIn: number): Pt {
+  const rows = grid.length;
+  const cols = (grid[0] as Pt[]).length;
+  const u = Math.min(1, Math.max(0, finiteOr(uIn, 0.5)));
+  const v = Math.min(1, Math.max(0, finiteOr(vIn, 0.5)));
+  const clampIndex = (index: number, maxIndex: number): number =>
+    Math.min(maxIndex, Math.max(0, index));
+  const colPos = u * (cols - 1);
+  const rowPos = v * (rows - 1);
+  const ci = Math.min(Math.floor(colPos), cols - 2);
+  const ri = Math.min(Math.floor(rowPos), rows - 2);
+  const ct = colPos - ci;
+  const rt = rowPos - ri;
+  const rowPoints: Pt[] = [];
+  for (let rowOffset = -1; rowOffset <= 2; rowOffset += 1) {
+    const row = grid[clampIndex(ri + rowOffset, rows - 1)] as Pt[];
+    rowPoints.push(catmullRomPtLocal(
+      row[clampIndex(ci - 1, cols - 1)] as Pt,
+      row[ci] as Pt,
+      row[ci + 1] as Pt,
+      row[clampIndex(ci + 2, cols - 1)] as Pt,
+      ct,
+    ));
+  }
+  return catmullRomPtLocal(
+    rowPoints[0] as Pt, rowPoints[1] as Pt, rowPoints[2] as Pt, rowPoints[3] as Pt, rt,
+  );
+}
+
+/** Port of Rust `nurbs_surface_iso_curve` over the CurveList grid surface. */
+function isoCurveLocal(
+  curves: CurveData[], alongU: boolean, paramIn: number, samplesIn: number,
+): CurveData {
+  const grid = gridSurfaceLocal(curves);
+  if (!grid) return emptyCurveData();
+  const param = Math.min(1, Math.max(0, finiteOr(paramIn, 0.5)));
+  const n = clampInt(samplesIn, 2, 512);
+  const points: Vec3[] = [];
+  for (let i = 0; i < n; i += 1) {
+    const t = i / (n - 1);
+    points.push(toVec3(alongU
+      ? evalGridSurfaceLocal(grid, t, param)
+      : evalGridSurfaceLocal(grid, param, t)));
+  }
+  return { points, closed: false, kind: "Nurbs" };
+}
+
+/** Port of Rust `nurbs_surface_curvature`: finite differences (h = 1e-4,
+ * central interior / one-sided edges) of the CurveList grid surface. */
+function curvatureSampleLocal(
+  curves: CurveData[], uIn: number, vIn: number,
+): { point: Vec3; normal: Vec3; gaussian: number; mean: number } | null {
+  const grid = gridSurfaceLocal(curves);
+  if (!grid) return null;
+  const u = Math.min(1, Math.max(0, finiteOr(uIn, 0.5)));
+  const v = Math.min(1, Math.max(0, finiteOr(vIn, 0.5)));
+  const h = 1e-4;
+  const s = (uu: number, vv: number): Pt => evalGridSurfaceLocal(grid, uu, vv);
+  const firstU = (uu: number, vv: number): Pt => {
+    if (uu - h >= 0 && uu + h <= 1) return scalePt(subPt(s(uu + h, vv), s(uu - h, vv)), 1 / (2 * h));
+    if (uu - h < 0) {
+      return scalePt(
+        addPt(scalePt(s(uu, vv), -3), addPt(scalePt(s(uu + h, vv), 4), scalePt(s(uu + 2 * h, vv), -1))),
+        1 / (2 * h),
+      );
+    }
+    return scalePt(
+      addPt(scalePt(s(uu, vv), 3), addPt(scalePt(s(uu - h, vv), -4), scalePt(s(uu - 2 * h, vv), 1))),
+      1 / (2 * h),
+    );
+  };
+  const firstV = (uu: number, vv: number): Pt => {
+    if (vv - h >= 0 && vv + h <= 1) return scalePt(subPt(s(uu, vv + h), s(uu, vv - h)), 1 / (2 * h));
+    if (vv - h < 0) {
+      return scalePt(
+        addPt(scalePt(s(uu, vv), -3), addPt(scalePt(s(uu, vv + h), 4), scalePt(s(uu, vv + 2 * h), -1))),
+        1 / (2 * h),
+      );
+    }
+    return scalePt(
+      addPt(scalePt(s(uu, vv), 3), addPt(scalePt(s(uu, vv - h), -4), scalePt(s(uu, vv - 2 * h), 1))),
+      1 / (2 * h),
+    );
+  };
+  const secondU = (uu: number, vv: number): Pt => {
+    if (uu - h >= 0 && uu + h <= 1) {
+      return scalePt(addPt(addPt(s(uu + h, vv), s(uu - h, vv)), scalePt(s(uu, vv), -2)), 1 / (h * h));
+    }
+    if (uu - h < 0) {
+      return scalePt(
+        addPt(scalePt(s(uu, vv), 1), addPt(scalePt(s(uu + h, vv), -2), s(uu + 2 * h, vv))),
+        1 / (h * h),
+      );
+    }
+    return scalePt(
+      addPt(scalePt(s(uu, vv), 1), addPt(scalePt(s(uu - h, vv), -2), s(uu - 2 * h, vv))),
+      1 / (h * h),
+    );
+  };
+  const secondV = (uu: number, vv: number): Pt => {
+    if (vv - h >= 0 && vv + h <= 1) {
+      return scalePt(addPt(addPt(s(uu, vv + h), s(uu, vv - h)), scalePt(s(uu, vv), -2)), 1 / (h * h));
+    }
+    if (vv - h < 0) {
+      return scalePt(
+        addPt(scalePt(s(uu, vv), 1), addPt(scalePt(s(uu, vv + h), -2), s(uu, vv + 2 * h))),
+        1 / (h * h),
+      );
+    }
+    return scalePt(
+      addPt(scalePt(s(uu, vv), 1), addPt(scalePt(s(uu, vv - h), -2), s(uu, vv - 2 * h))),
+      1 / (h * h),
+    );
+  };
+  const mixedUv = (): Pt => {
+    if (v - h >= 0 && v + h <= 1) return scalePt(subPt(firstU(u, v + h), firstU(u, v - h)), 1 / (2 * h));
+    if (v - h < 0) {
+      return scalePt(
+        addPt(scalePt(firstU(u, v), -3), addPt(scalePt(firstU(u, v + h), 4), scalePt(firstU(u, v + 2 * h), -1))),
+        1 / (2 * h),
+      );
+    }
+    return scalePt(
+      addPt(scalePt(firstU(u, v), 3), addPt(scalePt(firstU(u, v - h), -4), scalePt(firstU(u, v - 2 * h), 1))),
+      1 / (2 * h),
+    );
+  };
+  const su = firstU(u, v);
+  const sv = firstV(u, v);
+  const cross = crossPt(su, sv);
+  const crossLen = lengthPt(cross);
+  const normalPt: Pt = Number.isFinite(crossLen) && crossLen > 0 ? scalePt(cross, 1 / crossLen) : [0, 0, 1];
+  const point = toVec3(s(u, v));
+  const normal = toVec3(normalPt);
+  const e = dotPt(su, su);
+  const f = dotPt(su, sv);
+  const g = dotPt(sv, sv);
+  const det = e * g - f * f;
+  if (!Number.isFinite(det) || Math.abs(det) <= 1e-300 || !Number.isFinite(e) || !Number.isFinite(g)) {
+    return { point, normal, gaussian: 0, mean: 0 };
+  }
+  const l = dotPt(secondU(u, v), normalPt);
+  const m = dotPt(mixedUv(), normalPt);
+  const nn = dotPt(secondV(u, v), normalPt);
+  const gaussian = (l * nn - m * m) / det;
+  const mean = (e * nn - 2 * f * m + g * l) / (2 * det);
+  return {
+    point,
+    normal,
+    gaussian: Number.isFinite(gaussian) ? gaussian : 0,
+    mean: Number.isFinite(mean) ? mean : 0,
+  };
+}
+
 function rotateMeshAxisLocal(
   mesh: TriMeshData, origin: Vec3, axis: Vec3, angleDeg: number,
 ): TriMeshData {
@@ -2044,6 +2308,77 @@ class BrowserEvaluator {
           finiteOr(this.num(node, "angle_deg"), 90),
         );
         return { curve: { kind: "Curve", value: curve } };
+      }
+      case "nurbs.fillet_corner": {
+        const built = filletCornerLocal(
+          this.vec(node, "p0"),
+          this.vec(node, "corner"),
+          this.vec(node, "p1"),
+          this.num(node, "radius"),
+          this.int(node, "samples"),
+        );
+        if (!built) {
+          this.diagnose(
+            node.id, "warning",
+            "nurbs.fillet_corner: corner cannot be filleted at the given radius.",
+          );
+          return { curve: emptyCurvePin(), t0: vecPin(0, 0, 0), t1: vecPin(0, 0, 0) };
+        }
+        return {
+          curve: { kind: "Curve", value: built.curve },
+          t0: vecPin(built.t0.x, built.t0.y, built.t0.z),
+          t1: vecPin(built.t1.x, built.t1.y, built.t1.z),
+        };
+      }
+      case "nurbs.offset_curve": {
+        const source = this.curve(node, "curve");
+        if (source.points.length === 0) {
+          this.diagnose(node.id, "warning", "nurbs.offset_curve: input curve is empty.");
+        }
+        const curve = offsetCurveLocal(
+          source,
+          finiteOr(this.num(node, "distance"), 0),
+          this.int(node, "samples"),
+        );
+        return { curve: { kind: "Curve", value: curve } };
+      }
+      case "nurbs.iso_curve": {
+        const curve = isoCurveLocal(
+          pinCurveListLocal(this.resolveInput(node, "curves")),
+          this.bool(node, "along_u"),
+          this.num(node, "param"),
+          this.int(node, "samples"),
+        );
+        if (curve.points.length === 0) {
+          this.diagnose(
+            node.id, "warning",
+            "nurbs.iso_curve: at least two non-empty curves are required.",
+          );
+        }
+        return { curve: { kind: "Curve", value: curve } };
+      }
+      case "nurbs.curvature_sample": {
+        const built = curvatureSampleLocal(
+          pinCurveListLocal(this.resolveInput(node, "curves")),
+          this.num(node, "u"),
+          this.num(node, "v"),
+        );
+        if (!built) {
+          this.diagnose(
+            node.id, "warning",
+            "nurbs.curvature_sample: at least two non-empty curves are required.",
+          );
+          return {
+            point: vecPin(0, 0, 0), normal: vecPin(0, 0, 1),
+            gaussian: fv(0), mean: fv(0),
+          };
+        }
+        return {
+          point: vecPin(built.point.x, built.point.y, built.point.z),
+          normal: vecPin(built.normal.x, built.normal.y, built.normal.z),
+          gaussian: fv(built.gaussian),
+          mean: fv(built.mean),
+        };
       }
       /* ---- Solid ---- */
       case "solid.box": {

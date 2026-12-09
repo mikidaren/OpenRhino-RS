@@ -3,19 +3,13 @@ import type { ChangeEvent, CSSProperties, PointerEvent as ReactPointerEvent } fr
 import {
   Activity,
   AlertTriangle,
-  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Download,
-  Eye,
-  EyeOff,
   GripVertical,
   Keyboard,
   Layers,
-  Lock,
-  LockOpen,
-  Plus,
   Rocket,
   SlidersHorizontal,
   Sun,
@@ -35,6 +29,7 @@ import { RhinoMenuBar } from "./components/RhinoMenuBar";
 import FreeCADModal from "./components/FreeCADModal";
 import RhinoOptionsModal from "./components/RhinoOptionsModal";
 import ArchInspector from "./components/ArchInspector";
+import { RhinoLayerPanel } from "./components/RhinoLayerPanel";
 import {
   DEFAULT_ARCH_LEVELS,
   DEFAULT_RHINO_OPTIONS,
@@ -3666,9 +3661,36 @@ export default function App() {
     }
   };
 
-  const addLayer = () => {
+  const layerObjectCounts = useMemo<Record<string, number>>(
+    () => Object.fromEntries(layerInfos.map((info) => [info.name, info.meshIds.length])),
+    [layerInfos],
+  );
+
+  const selectActiveLayer = (name: string) => {
+    activeLayerRef.current = name;
+    setActiveLayer(name);
+  };
+
+  const parseHexColor = (hex: string): [number, number, number] | null => {
+    const m = hex.trim().match(/^#([0-9a-f]{6})$/i);
+    if (!m) return null;
+    const n = Number.parseInt(m[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  };
+
+  const changeLayerColor = (name: string, hex: string) => {
+    const color = parseHexColor(hex);
+    if (!color) return;
+    commit({
+      layers: layers.some((l) => l.name === name)
+        ? layers.map((l) => (l.name === name ? { ...l, color } : l))
+        : [...layers, { name, color }],
+    });
+  };
+
+  const addLayer = (requestedName?: string) => {
     const taken = new Set(layerInfos.map((l) => l.name));
-    let name = newLayerName.trim();
+    let name = (requestedName ?? newLayerName).trim();
     if (!name) {
       let n = 1;
       while (taken.has(`Layer ${n}`)) n += 1;
@@ -3682,6 +3704,39 @@ export default function App() {
     commit({ layers: [...layers, { name, color }], activeLayer: name });
     setNewLayerName("");
     log("result", `Created layer “${name}” and made it current. New objects will land on it.`);
+  };
+
+  const deleteLayer = (name: string) => {
+    if (name === "Default" || layers.length <= 1 || !layers.some((l) => l.name === name)) return;
+    const hasDefault = layers.some((l) => l.name === "Default");
+    const fallbackColor: [number, number, number] = [150, 160, 175];
+    const nextLayers = layers.filter((l) => l.name !== name);
+    if (!hasDefault) nextLayers.unshift({ name: "Default", color: fallbackColor });
+    commit({
+      layers: nextLayers,
+      activeLayer: activeLayer === name ? "Default" : activeLayer,
+      sceneMeshes: sceneMeshes.map((m) => (m.layer === name ? { ...m, layer: "Default" } : m)),
+      sceneCurves: sceneCurves.map((c) => (c.layer === name ? { ...c, layer: "Default" } : c)),
+    });
+    log("result", `Deleted layer “${name}”. Its objects moved to “Default”.`);
+  };
+
+  const showAllLayers = () => {
+    commit({ hiddenMeshIds: [], hiddenCurveIds: [] });
+    log("result", "All layers shown.");
+  };
+
+  const unlockAllLayers = () => {
+    commit({ lockedMeshIds: [], lockedCurveIds: [] });
+    log("result", "All layers unlocked.");
+  };
+
+  const selectLayerObjects = (name: string) => {
+    const info = layerInfos.find((l) => l.name === name);
+    if (!info) return;
+    const ids = info.meshIds.filter((id) => !lockedSet.has(id));
+    commit({ selectedMeshIds: ids });
+    log("result", `Selected ${ids.length} object(s) on layer “${name}”.`);
   };
 
   const sortedTimings = useMemo(
@@ -4123,162 +4178,21 @@ export default function App() {
               )}
 
               {dockTab === "layers" && (
-                <div>
-                  <p style={{ color: "var(--text-2)", fontSize: 11.5, lineHeight: 1.55, margin: "2px 0 10px" }}>
-                    Click a layer name to make it current — new Box/Cylinder/Curve commands land on it.
-                  </p>
-                  {layerInfos.map((info) => {
-                    const allHidden =
-                      info.meshIds.length > 0 && info.meshIds.every((id) => hiddenSet.has(id));
-                    const allLocked =
-                      info.meshIds.length > 0 && info.meshIds.every((id) => lockedSet.has(id));
-                    const isCurrent = info.name === activeLayer;
-                    return (
-                      <div
-                        key={info.name}
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 7,
-                          padding: "6px 8px",
-                          marginBottom: 5,
-                          borderRadius: 8,
-                          border: "1px solid",
-                          borderColor: isCurrent ? "var(--accent)" : "var(--line)",
-                          background: isCurrent ? "#1d2f45" : "#0d1117",
-                        }}
-                      >
-                        <button
-                          type="button"
-                          title={isCurrent ? "Current layer" : "Set current layer"}
-                          onClick={() => {
-                            activeLayerRef.current = info.name;
-                            setActiveLayer(info.name);
-                          }}
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: 7,
-                            flex: 1,
-                            minWidth: 0,
-                            background: "transparent",
-                            border: "none",
-                            color: "var(--text-0)",
-                            textAlign: "left",
-                            padding: 0,
-                          }}
-                        >
-                          <span
-                            style={{
-                              width: 11,
-                              height: 11,
-                              borderRadius: "50%",
-                              background: rgbCss(info.color),
-                              border: "1px solid var(--line-strong)",
-                              flex: "none",
-                            }}
-                          />
-                          <span
-                            style={{
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              whiteSpace: "nowrap",
-                              fontWeight: isCurrent ? 800 : 600,
-                              fontSize: 12.5,
-                            }}
-                          >
-                            {info.name}
-                          </span>
-                          {isCurrent && <Check size={13} style={{ color: "var(--amber)", flex: "none" }} />}
-                          <span style={{ color: "var(--text-3)", fontSize: 10.5, flex: "none" }}>
-                            {info.meshIds.length} obj
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          title={allHidden ? "Show layer" : "Hide layer"}
-                          aria-label={`${allHidden ? "Show" : "Hide"} layer ${info.name}`}
-                          onClick={() => toggleLayerVisible(info.name)}
-                          style={{
-                            display: "grid",
-                            placeItems: "center",
-                            width: 26,
-                            height: 26,
-                            borderRadius: 6,
-                            border: "none",
-                            background: "transparent",
-                            color: allHidden ? "var(--text-3)" : "var(--amber)",
-                          }}
-                        >
-                          {allHidden ? <EyeOff size={14} /> : <Eye size={14} />}
-                        </button>
-                        <button
-                          type="button"
-                          title={allLocked ? "Unlock layer" : "Lock layer"}
-                          aria-label={`${allLocked ? "Unlock" : "Lock"} layer ${info.name}`}
-                          onClick={() => toggleLayerLock(info.name)}
-                          style={{
-                            display: "grid",
-                            placeItems: "center",
-                            width: 26,
-                            height: 26,
-                            borderRadius: 6,
-                            border: "none",
-                            background: "transparent",
-                            color: allLocked ? "var(--amber)" : "var(--text-2)",
-                          }}
-                        >
-                          {allLocked ? <Lock size={14} /> : <LockOpen size={14} />}
-                        </button>
-                      </div>
-                    );
-                  })}
-                  <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
-                    <input
-                      value={newLayerName}
-                      onChange={(e) => setNewLayerName(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          addLayer();
-                        }
-                      }}
-                      placeholder="New layer name…"
-                      aria-label="New layer name"
-                      spellCheck={false}
-                      autoComplete="off"
-                      style={{
-                        flex: 1,
-                        minWidth: 0,
-                        padding: "6px 9px",
-                        borderRadius: 7,
-                        border: "1px solid var(--line-strong)",
-                        background: "#0d1117",
-                        color: "var(--text-0)",
-                        fontSize: 12,
-                      }}
-                    />
-                    <button
-                      type="button"
-                      onClick={addLayer}
-                      style={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: 4,
-                        padding: "6px 10px",
-                        borderRadius: 7,
-                        border: "1px solid var(--line-strong)",
-                        background: "linear-gradient(180deg, #2b333f, #20262f)",
-                        color: "var(--text-0)",
-                        fontSize: 12,
-                        fontWeight: 700,
-                        flex: "none",
-                      }}
-                    >
-                      <Plus size={13} /> {t(lang, "layers.new", "New Layer")}
-                    </button>
-                  </div>
-                </div>
+                <RhinoLayerPanel
+                  layers={layersForInspector}
+                  activeLayer={activeLayer}
+                  objectCounts={layerObjectCounts}
+                  language={lang}
+                  onSelectActiveLayer={selectActiveLayer}
+                  onToggleVisible={toggleLayerVisible}
+                  onToggleLocked={toggleLayerLock}
+                  onChangeColor={changeLayerColor}
+                  onAddLayer={addLayer}
+                  onDeleteLayer={deleteLayer}
+                  onShowAll={showAllLayers}
+                  onUnlockAll={unlockAllLayers}
+                  onSelectLayerObjects={selectLayerObjects}
+                />
               )}
 
               {dockTab === "shortcuts" && <ShortcutsPanel />}

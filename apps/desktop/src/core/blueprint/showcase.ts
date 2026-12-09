@@ -566,88 +566,205 @@ function somGraph(): BlueprintGraph {
 }
 
 /* ===================================================================== */
-/* 4. Harbin Opera House: crystalline diagrid dome over a warm core       */
+/* 4. Harbin Opera House: snow ribbon shells + glass diagrid dome        */
 /* ===================================================================== */
 
 function harbinGraph(): BlueprintGraph {
   const b = createBuilder();
   const vps: string[] = [];
+  const addViewport = (id: string, label: string, layer: string, r: number, g: number, bl: number, src: string): void => {
+    vps.push(viewport(b, id, 1800, label, label, layer, r, g, bl));
+    b.wire(src, "geometry", id, "geometry");
+  };
 
-  // Plinth + warm wood auditorium core (seen glowing through the dome glass).
-  b.node("plinth", "solid.box", 600, null, {
-    width: fv(40),
-    depth: fv(28),
-    height: fv(0.6),
-    center: vecPin(0, 0, 0.3),
+  // Terraced grand plaza: three stacked stone slabs (tops at z 0.5 / 1.0 / 1.5).
+  const terraces = [
+    { id: "terrace_low", label: "PlazaTerraceLow", width: 68, depth: 44, cz: 0.25, r: 158, g: 150, bl: 136 },
+    { id: "terrace_mid", label: "PlazaTerraceMid", width: 62, depth: 39, cz: 0.75, r: 168, g: 160, bl: 146 },
+    { id: "terrace_top", label: "PlazaTerraceTop", width: 56, depth: 34, cz: 1.25, r: 178, g: 170, bl: 156 },
+  ];
+  terraces.forEach((terrace) => {
+    b.node(terrace.id, "solid.box", 600, null, {
+      width: fv(terrace.width),
+      depth: fv(terrace.depth),
+      height: fv(0.5),
+      center: vecPin(0, 0, terrace.cz),
+    });
+    addViewport(`vp_${terrace.id}`, terrace.label, "Site", terrace.r, terrace.g, terrace.bl, terrace.id);
   });
-  vps.push(viewport(b, "vp_plinth", 1800, "OperaPlinth", "OperaPlinth", "Site", 168, 160, 148));
-  b.wire("plinth", "geometry", "vp_plinth", "geometry");
 
-  b.node("auditorium", "solid.cylinder", 600, null, {
-    radius: fv(9),
-    height: fv(10),
+  // Glossy ice-blue reflecting pools on the front ledge + Songhua River strip.
+  const pool = (id: string, label: string, width: number, depth: number, cx: number, cy: number, cz: number): void => {
+    b.node(id, "solid.box", 600, null, {
+      width: fv(width),
+      depth: fv(depth),
+      height: fv(0.22),
+      center: vecPin(cx, cy, cz),
+    });
+    const col = coloured(b, `${id}_color`, 900, id, "geometry", 104, 182, 212, label);
+    const poolPbr = pbr(b, `${id}_pbr`, 1050, col, "geometry", 0.84, 0.06, 0.05, label);
+    addViewport(`vp_${id}`, label, "Water", 104, 182, 212, poolPbr);
+  };
+  pool("pool_left", "ReflectingPoolLeft", 20, 2.2, -16, -18.2, 1.11);
+  pool("pool_right", "ReflectingPoolRight", 20, 2.2, 16, -18.2, 1.11);
+  pool("river", "SonghuaRiver", 76, 7, 0, -27, 0.11);
+
+  // Low theatre bases grounding each ribbon shell on the top terrace.
+  const theatreBase = (id: string, label: string, cx: number, width: number): void => {
+    b.node(id, "solid.box", 600, null, {
+      width: fv(width),
+      depth: fv(19),
+      height: fv(2),
+      center: vecPin(cx, -0.5, 2.5),
+    });
+    addViewport(`vp_${id}`, label, "Architecture", 176, 168, 154, id);
+  };
+  theatreBase("main_base", "MainTheatreBase", -17, 15);
+  theatreBase("small_base", "SmallTheatreBase", 17.5, 14);
+
+  // TWO sweeping snow-white ribbon shells: organic parabolic arch sections
+  // (curve.nurbs_points over points on z = 1.5 + h*(1 - t^2)) lofted
+  // front-to-back with solid.loft_sections, crests drifting toward the dome.
+  // Main shell apex ~28 m on the left; small shell apex ~18 m on the right.
+  const archSection = (id: string, cx: number, y: number, halfWidth: number, height: number): void => {
+    const ctrl: string[] = [];
+    for (let i = 0; i <= 6; i += 1) {
+      const t = -1 + i / 3;
+      const x = cx + t * halfWidth;
+      const z = 1.5 + height * Math.max(0, 1 - t * t);
+      ctrl.push(`[${x.toFixed(2)},${y.toFixed(2)},${z.toFixed(2)}]`);
+    }
+    b.node(id, "curve.nurbs_points", 600, null, {
+      points_json: sv(`[${ctrl.join(",")}]`),
+      closed: bv(false),
+      samples: iv(21),
+    });
+  };
+  const ribbonShell = (
+    prefix: string,
+    name: string,
+    sections: ReadonlyArray<readonly [number, number, number, number]>,
+  ): void => {
+    const pins = ["a", "b", "c", "d"] as const;
+    sections.forEach((section, i) => {
+      archSection(`${prefix}_sec_${pins[i]}`, section[0], section[1], section[2], section[3]);
+    });
+    b.node(`${prefix}_loft`, "solid.loft_sections", 900, null, { cap: bv(true) });
+    sections.forEach((_, i) => {
+      b.wire(`${prefix}_sec_${pins[i]}`, "curve", `${prefix}_loft`, pins[i] as string);
+    });
+    const col = coloured(b, `${prefix}_color`, 1200, `${prefix}_loft`, "geometry", 242, 245, 248, name);
+    const shellPbr = pbr(b, `${prefix}_pbr`, 1350, col, "geometry", 1, 0.35, 0.22, name);
+    addViewport(`vp_${prefix}`, name, "Roof", 242, 245, 248, shellPbr);
+  };
+  ribbonShell("main_shell", "MainSnowShell", [
+    [-19, -13, 8.5, 8],
+    [-17.5, -5, 10, 22],
+    [-17, 3, 10.5, 26.5],
+    [-18.5, 11, 9, 13],
+  ]);
+  ribbonShell("small_shell", "SmallSnowShell", [
+    [18.5, -11, 7.5, 5],
+    [17.5, -3, 9, 14],
+    [17, 5, 9.5, 16.5],
+    [18.5, 12, 8, 8.5],
+  ]);
+
+  // Warm Manchurian ash wood auditorium core glowing through the dome glass:
+  // a low drum under a sculpted ellipsoid hall (188, 122, 62).
+  b.node("aud_drum", "solid.cylinder", 600, null, {
+    radius: fv(7.5),
+    height: fv(4.5),
     segments: iv(36),
-    base: vecPin(0, 2, 0.6),
+    base: vecPin(0, 1, 1.5),
   });
-  const coreCol = coloured(b, "auditorium_color", 900, "auditorium", "geometry", 184, 126, 72, "AuditoriumCore");
-  vps.push(viewport(b, "vp_auditorium", 1800, "AuditoriumCore", "AuditoriumCore", "Architecture", 184, 126, 72));
-  b.wire(coreCol, "geometry", "vp_auditorium", "geometry");
+  const drumCol = coloured(b, "aud_drum_color", 900, "aud_drum", "geometry", 188, 122, 62, "AuditoriumDrum");
+  const drumPbr = pbr(b, "aud_drum_pbr", 1050, drumCol, "geometry", 1, 0.55, 0.05, "AuditoriumDrum");
+  addViewport("vp_aud_drum", "AuditoriumDrum", "Architecture", 188, 122, 62, drumPbr);
 
-  b.node("stage_tower", "solid.box", 600, null, {
-    width: fv(16),
-    depth: fv(8),
-    height: fv(14),
-    center: vecPin(-4, 10, 7.6),
-  });
-  const stageCol = coloured(b, "stage_color", 900, "stage_tower", "geometry", 196, 124, 76, "StageTower");
-  vps.push(viewport(b, "vp_stage", 1800, "StageTower", "StageTower", "Architecture", 196, 124, 76));
-  b.wire(stageCol, "geometry", "vp_stage", "geometry");
-
-  // Crystalline sky-blue dome glass: opacity 0.42 so the warm core glows inside.
-  b.node("dome", "solid.cone", 600, null, {
-    radius: fv(15),
-    height: fv(7),
+  b.node("aud_core", "solid.sphere", 600, null, {
+    radius: fv(8),
     segments: iv(36),
-    base: vecPin(0, 2, 4),
+    center: vecPin(0, 1, 5),
   });
-  const domeCol = coloured(b, "dome_color", 900, "dome", "geometry", 120, 186, 214, "OperaDomeGlass");
-  const domePbr = pbr(b, "dome_pbr", 1050, domeCol, "geometry", 0.42, 0.08, 0.08, "OperaDomeGlass");
-  vps.push(viewport(b, "vp_dome", 1800, "OperaDomeGlass", "OperaDomeGlass", "Glazing", 120, 186, 214));
-  b.wire(domePbr, "geometry", "vp_dome", "geometry");
+  b.node("aud_core_scale", "transform.scale_xyz", 750, null, {
+    sx: fv(1.3),
+    sy: fv(1.05),
+    sz: fv(0.72),
+    center: vecPin(0, 1, 5),
+  });
+  b.wire("aud_core", "geometry", "aud_core_scale", "geometry");
+  const coreCol = coloured(b, "aud_core_color", 900, "aud_core_scale", "geometry", 188, 122, 62, "AuditoriumCore");
+  const corePbr = pbr(b, "aud_core_pbr", 1050, coreCol, "geometry", 1, 0.55, 0.05, "AuditoriumCore");
+  addViewport("vp_aud_core", "AuditoriumCore", "Architecture", 188, 122, 62, corePbr);
 
-  // Metallic diagrid ring wrapping the dome.
+  // Crystalline sky-blue glass diagrid dome nestled between the shells:
+  // squashed sphere, opacity 0.40 so the warm core glows visibly through it.
+  b.node("dome", "solid.sphere", 600, null, {
+    radius: fv(11.5),
+    segments: iv(36),
+    center: vecPin(0, 1, 5.2),
+  });
+  b.node("dome_scale", "transform.scale_xyz", 750, null, {
+    sx: fv(1),
+    sy: fv(0.92),
+    sz: fv(0.78),
+    center: vecPin(0, 1, 5.2),
+  });
+  b.wire("dome", "geometry", "dome_scale", "geometry");
+  const domeCol = coloured(b, "dome_color", 900, "dome_scale", "geometry", 120, 186, 214, "OperaDomeGlass");
+  const domePbr = pbr(b, "dome_pbr", 1050, domeCol, "geometry", 0.40, 0.08, 0.08, "OperaDomeGlass");
+  addViewport("vp_dome", "OperaDomeGlass", "Glazing", 120, 186, 214, domePbr);
+
+  // Brushed-silver diagrid: louver drum hugging the dome + equator ring.
   b.node("diagrid", "panel.louvers", 600, null, {
     u_divs: iv(36),
     v_divs: iv(6),
-    blade_d: fv(0.5),
+    blade_d: fv(0.45),
     blade_t: fv(0.08),
     along_u: bv(true),
-    radius: fv(15.5),
-    height: fv(11),
-    center: vecPin(0, 2, 0.6),
+    radius: fv(12.1),
+    height: fv(8),
+    center: vecPin(0, 1, 1.5),
     open_angle_deg: fv(45),
   });
-  const diagridCol = coloured(b, "diagrid_color", 900, "diagrid", "geometry", 148, 168, 184, "DiagridFrames");
-  const diagridPbr = pbr(b, "diagrid_pbr", 1050, diagridCol, "geometry", 1, 0.28, 0.65, "DiagridFrames");
-  vps.push(viewport(b, "vp_diagrid", 1800, "DiagridFrames", "DiagridFrames", "Facade", 148, 168, 184));
-  b.wire(diagridPbr, "geometry", "vp_diagrid", "geometry");
+  const diagridCol = coloured(b, "diagrid_color", 900, "diagrid", "geometry", 168, 182, 194, "DiagridFrames");
+  const diagridPbr = pbr(b, "diagrid_pbr", 1050, diagridCol, "geometry", 1, 0.32, 0.72, "DiagridFrames");
+  addViewport("vp_diagrid", "DiagridFrames", "Facade", 168, 182, 194, diagridPbr);
 
-  // Glazed entrance pavilion.
+  b.node("dome_ring", "solid.torus", 600, null, {
+    major_radius: fv(11.6),
+    minor_radius: fv(0.18),
+    u_segments: iv(48),
+    v_segments: iv(10),
+    center: vecPin(0, 1, 5.2),
+  });
+  b.node("dome_ring_scale", "transform.scale_xyz", 750, null, {
+    sx: fv(1),
+    sy: fv(0.92),
+    sz: fv(1),
+    center: vecPin(0, 1, 5.2),
+  });
+  b.wire("dome_ring", "geometry", "dome_ring_scale", "geometry");
+  const ringCol = coloured(b, "dome_ring_color", 900, "dome_ring_scale", "geometry", 168, 182, 194, "DomeRing");
+  const ringPbr = pbr(b, "dome_ring_pbr", 1050, ringCol, "geometry", 1, 0.32, 0.72, "DomeRing");
+  addViewport("vp_dome_ring", "DomeRing", "Facade", 168, 182, 194, ringPbr);
+
+  // Glazed entrance pavilion between the shells, in front of the dome.
   b.node("entrance", "solid.box", 600, null, {
     width: fv(12),
     depth: fv(3),
     height: fv(4),
-    center: vecPin(0, -12, 2.6),
+    center: vecPin(0, -12.5, 3.5),
   });
   const entranceCol = coloured(b, "entrance_color", 900, "entrance", "geometry", 110, 176, 204, "OperaEntranceGlass");
-  const entrancePbr = pbr(b, "entrance_pbr", 1050, entranceCol, "geometry", 0.44, 0.08, 0.08, "OperaEntranceGlass");
-  vps.push(viewport(b, "vp_entrance", 1800, "OperaEntranceGlass", "OperaEntranceGlass", "Glazing", 110, 176, 204));
-  b.wire(entrancePbr, "geometry", "vp_entrance", "geometry");
+  const entrancePbr = pbr(b, "entrance_pbr", 1050, entranceCol, "geometry", 0.40, 0.08, 0.08, "OperaEntranceGlass");
+  addViewport("vp_entrance", "OperaEntranceGlass", "Glazing", 110, 176, 204, entrancePbr);
 
   b.execChain(vps);
   return toGraph(
     "showcase_harbin_opera",
-    "Harbin Opera House — crystalline sky-blue diagrid dome (translucent PBR glass, opacity 0.42) over a warm wood auditorium core, metallic diagrid frames and glazed entrance.",
+    "Harbin Opera House — two sweeping snow-white ribbon shells (242,245,248; roughness 0.35, metalness 0.22) flanking a translucent sky-blue glass diagrid dome (opacity 0.40) over a warm Manchurian ash wood core (188,122,62), terraced plaza steps and glossy reflecting pools.",
     b,
   );
 }

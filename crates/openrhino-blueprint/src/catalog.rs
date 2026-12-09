@@ -860,6 +860,70 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             ],
             vec![output("geometry", Geometry, empty_geometry())],
         ),
+        spec(
+            "nurbs.fillet_corner",
+            "NURBS Fillet Corner",
+            NodeCategory::Curve,
+            true,
+            "Pure node filleting the corner at `corner` between segments to `p0` and `p1` with an exact rational quadratic NURBS arc (openrhino_nurbs::nurbs_fillet_corner); emits a warning and an empty curve when the corner cannot be filleted at the given radius.",
+            vec![
+                input("p0", Vec3, v(4.0, 0.0, 0.0)),
+                input("corner", Vec3, v(0.0, 0.0, 0.0)),
+                input("p1", Vec3, v(0.0, 4.0, 0.0)),
+                input("radius", Float, f(1.0)),
+                input("samples", Int, i(24)),
+            ],
+            vec![
+                output("curve", Curve, empty_curve()),
+                output("t0", Vec3, v(0.0, 0.0, 0.0)),
+                output("t1", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+        ),
+        spec(
+            "nurbs.offset_curve",
+            "NURBS Offset Curve",
+            NodeCategory::Curve,
+            true,
+            "Pure node offsetting a curve in its XY plane by `distance` along the left-hand tangent normal (openrhino_nurbs::nurbs_offset_planar_curve), sampled back into a blueprint curve.",
+            vec![
+                input("curve", Curve, empty_curve()),
+                input("distance", Float, f(0.5)),
+                input("samples", Int, i(32)),
+            ],
+            vec![output("curve", Curve, empty_curve())],
+        ),
+        spec(
+            "nurbs.iso_curve",
+            "NURBS Iso Curve",
+            NodeCategory::Curve,
+            true,
+            "Pure node extracting an isoparametric curve from the grid surface built over a curve list (openrhino_nurbs::nurbs_surface_iso_curve): along u at fixed v, or along v at fixed u.",
+            vec![
+                input("curves", CurveList, empty_curve_list()),
+                input("along_u", Bool, b(true)),
+                input("param", Float, f(0.5)),
+                input("samples", Int, i(32)),
+            ],
+            vec![output("curve", Curve, empty_curve())],
+        ),
+        spec(
+            "nurbs.curvature_sample",
+            "NURBS Curvature Sample",
+            NodeCategory::Math,
+            true,
+            "Pure node sampling point, unit normal, Gaussian curvature and mean curvature of the grid surface built over a curve list at (u, v) (openrhino_nurbs::nurbs_surface_curvature).",
+            vec![
+                input("curves", CurveList, empty_curve_list()),
+                input("u", Float, f(0.5)),
+                input("v", Float, f(0.5)),
+            ],
+            vec![
+                output("point", Vec3, v(0.0, 0.0, 0.0)),
+                output("normal", Vec3, v(0.0, 0.0, 1.0)),
+                output("gaussian", Float, f(0.0)),
+                output("mean", Float, f(0.0)),
+            ],
+        ),
         // ---- Panelization & louvers (pure) -------------------------------
         spec(
             "panel.shell",
@@ -1753,7 +1817,7 @@ mod tests {
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 112);
+        assert_eq!(catalog.len(), 116);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -1806,6 +1870,10 @@ mod tests {
             "nurbs.revolve",
             "nurbs.loft",
             "nurbs.sweep1",
+            "nurbs.fillet_corner",
+            "nurbs.offset_curve",
+            "nurbs.iso_curve",
+            "nurbs.curvature_sample",
             "subd.box",
             "subd.sphere",
             "subd.cylinder",

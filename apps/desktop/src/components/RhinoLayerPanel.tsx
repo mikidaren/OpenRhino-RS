@@ -1,0 +1,657 @@
+import { useMemo, useState } from "react";
+import type { CSSProperties, FormEvent, KeyboardEvent } from "react";
+import type { AppLanguage } from "../i18n/index";
+
+export interface LayerEntry {
+  name: string;
+  color: string;
+  visible: boolean;
+  locked: boolean;
+}
+
+export interface RhinoLayerPanelProps {
+  layers: LayerEntry[];
+  activeLayer: string;
+  objectCounts: Record<string, number>;
+  language?: AppLanguage;
+  onSelectActiveLayer: (name: string) => void;
+  onToggleVisible: (name: string) => void;
+  onToggleLocked: (name: string) => void;
+  onChangeColor: (name: string, hex: string) => void;
+  onAddLayer: (name: string) => void;
+  onDeleteLayer: (name: string) => void;
+  onShowAll?: () => void;
+  onUnlockAll?: () => void;
+  onSelectLayerObjects?: (name: string) => void;
+}
+
+/** Native `<input type="color">` requires `#rrggbb`; App colors may arrive as
+ *  `rgb(r, g, b)` (see `layersForInspector` / `rgbCss`) or short `#rgb`. */
+function toHexColor(value: string): string {
+  const v = value.trim().toLowerCase();
+  if (/^#[0-9a-f]{6}$/.test(v)) return v;
+  if (/^#[0-9a-f]{3}$/.test(v)) {
+    return `#${v[1]}${v[1]}${v[2]}${v[2]}${v[3]}${v[3]}`;
+  }
+  const m = v.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/);
+  if (m) {
+    const parts = [Number(m[1]), Number(m[2]), Number(m[3])].map((n) =>
+      Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0"),
+    );
+    return `#${parts.join("")}`;
+  }
+  return "#aab6c2";
+}
+
+function nextLayerName(layers: LayerEntry[]): string {
+  const taken = new Set(layers.map((l) => l.name.toLowerCase()));
+  let n = 1;
+  while (taken.has(`layer ${n}`)) n += 1;
+  return `Layer ${String(n).padStart(2, "0")}`;
+}
+
+const ROOT_STYLE: CSSProperties = {
+  display: "flex",
+  flexDirection: "column",
+  width: "100%",
+  maxWidth: 280,
+  minWidth: 0,
+  boxSizing: "border-box",
+  overflow: "hidden",
+  background: "#151a22",
+  color: "#d7dee8",
+  fontFamily: '"Segoe UI", system-ui, -apple-system, sans-serif',
+  fontSize: 11,
+  fontVariantNumeric: "tabular-nums",
+  userSelect: "none",
+};
+
+const TOOLBAR_STYLE: CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  gap: 4,
+  padding: "5px 6px",
+  borderBottom: "1px solid #232b36",
+  background: "#1a2029",
+  flex: "none",
+};
+
+function toolbarButton(disabled: boolean): CSSProperties {
+  return {
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    width: 24,
+    height: 22,
+    padding: 0,
+    border: "1px solid #2c3644",
+    borderRadius: 4,
+    background: disabled ? "#171d26" : "linear-gradient(180deg, #2a333f, #20262f)",
+    color: disabled ? "#5a6675" : "#d7dee8",
+    fontSize: 12,
+    lineHeight: 1,
+    cursor: disabled ? "not-allowed" : "pointer",
+    flex: "none",
+  };
+}
+
+const SEARCH_ROW_STYLE: CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  gap: 5,
+  margin: "6px 6px 4px",
+  padding: "0 4px 0 7px",
+  height: 24,
+  border: "1px solid #2c3644",
+  borderRadius: 4,
+  background: "#0f141c",
+  flex: "none",
+  minWidth: 0,
+  boxSizing: "border-box",
+};
+
+const GRID_TEMPLATE = "14px minmax(0, 1fr) 34px 22px 22px 18px";
+
+export function RhinoLayerPanel({
+  layers,
+  activeLayer,
+  objectCounts,
+  language = "en",
+  onSelectActiveLayer,
+  onToggleVisible,
+  onToggleLocked,
+  onChangeColor,
+  onAddLayer,
+  onDeleteLayer,
+  onShowAll,
+  onUnlockAll,
+  onSelectLayerObjects,
+}: RhinoLayerPanelProps) {
+  const zh = language === "zh-CN";
+  const [query, setQuery] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [newLayerName, setNewLayerName] = useState("");
+
+  const queryNorm = query.trim().toLowerCase();
+  const filtered = useMemo(
+    () =>
+      queryNorm
+        ? layers.filter((l) => l.name.toLowerCase().includes(queryNorm))
+        : layers,
+    [layers, queryNorm],
+  );
+
+  const totalObjects = useMemo(
+    () => layers.reduce((sum, l) => sum + (objectCounts[l.name] ?? 0), 0),
+    [layers, objectCounts],
+  );
+
+  const deleteDisabled =
+    activeLayer === "Default" ||
+    layers.length <= 1 ||
+    !layers.some((l) => l.name === activeLayer);
+
+  const newNameTaken =
+    newLayerName.trim().length > 0 &&
+    layers.some((l) => l.name.toLowerCase() === newLayerName.trim().toLowerCase());
+
+  const openCreator = (): void => {
+    setNewLayerName(nextLayerName(layers));
+    setCreating(true);
+  };
+
+  const submitNewLayer = (e: FormEvent<HTMLFormElement>): void => {
+    e.preventDefault();
+    const name = newLayerName.trim();
+    if (!name || newNameTaken) return;
+    onAddLayer(name);
+    setCreating(false);
+    setNewLayerName("");
+  };
+
+  const onSearchKeyDown = (e: KeyboardEvent<HTMLInputElement>): void => {
+    if (e.key === "Escape") setQuery("");
+  };
+
+  const footerSummary = zh
+    ? `共 ${layers.length} 个图层 · ${totalObjects} 个对象`
+    : `${layers.length} ${layers.length === 1 ? "layer" : "layers"} · ${totalObjects} ${
+        totalObjects === 1 ? "object" : "objects"
+      }`;
+
+  return (
+    <div style={ROOT_STYLE} aria-label={zh ? "图层管理器" : "Layer Manager"}>
+      {/* ── Toolbar: + / − / Show All / Unlock All ─────────────────── */}
+      <div style={TOOLBAR_STYLE}>
+        <button
+          type="button"
+          style={toolbarButton(false)}
+          title={zh ? "新建图层" : "New Layer"}
+          aria-label={zh ? "新建图层" : "New Layer"}
+          onClick={openCreator}
+        >
+          +
+        </button>
+        <button
+          type="button"
+          style={toolbarButton(deleteDisabled)}
+          title={
+            deleteDisabled
+              ? zh
+                ? "无法删除当前图层"
+                : "Cannot delete the current layer"
+              : zh
+                ? `删除图层 ${activeLayer}`
+                : `Delete layer ${activeLayer}`
+          }
+          aria-label={zh ? "删除图层" : "Delete Layer"}
+          disabled={deleteDisabled}
+          onClick={() => onDeleteLayer(activeLayer)}
+        >
+          −
+        </button>
+        <span style={{ flex: 1 }} />
+        <button
+          type="button"
+          style={toolbarButton(!onShowAll)}
+          title={zh ? "显示全部图层" : "Show All Layers"}
+          aria-label={zh ? "显示全部" : "Show All"}
+          disabled={!onShowAll}
+          onClick={() => onShowAll?.()}
+        >
+          👁
+        </button>
+        <button
+          type="button"
+          style={toolbarButton(!onUnlockAll)}
+          title={zh ? "解锁全部图层" : "Unlock All Layers"}
+          aria-label={zh ? "解锁全部" : "Unlock All"}
+          disabled={!onUnlockAll}
+          onClick={() => onUnlockAll?.()}
+        >
+          🔓
+        </button>
+      </div>
+
+      {/* ── Inline new-layer editor ────────────────────────────────── */}
+      {creating && (
+        <form
+          onSubmit={submitNewLayer}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 4,
+            margin: "6px 6px 2px",
+            padding: "4px 5px",
+            border: "1px solid #35507a",
+            borderRadius: 4,
+            background: "#0f141c",
+            flex: "none",
+            minWidth: 0,
+            boxSizing: "border-box",
+          }}
+        >
+          <input
+            value={newLayerName}
+            onChange={(e) => setNewLayerName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setCreating(false);
+                setNewLayerName("");
+              }
+            }}
+            placeholder={zh ? "图层名称…" : "Layer name…"}
+            aria-label={zh ? "新建图层名称" : "New layer name"}
+            aria-invalid={newNameTaken}
+            spellCheck={false}
+            autoComplete="off"
+            autoFocus
+            style={{
+              flex: 1,
+              minWidth: 0,
+              height: 20,
+              padding: "0 5px",
+              border: "1px solid #2c3644",
+              borderRadius: 3,
+              background: "#0b0f16",
+              color: "#e6edf5",
+              fontSize: 11,
+              outline: "none",
+            }}
+          />
+          <button
+            type="submit"
+            disabled={!newLayerName.trim() || newNameTaken}
+            title={newNameTaken ? (zh ? "该名称已存在" : "Name already exists") : zh ? "新建" : "Create"}
+            aria-label={zh ? "新建" : "Create layer"}
+            style={{
+              ...toolbarButton(!newLayerName.trim() || newNameTaken),
+              width: 22,
+            }}
+          >
+            ✓
+          </button>
+          <button
+            type="button"
+            title={zh ? "取消" : "Cancel"}
+            aria-label={zh ? "取消" : "Cancel"}
+            style={{ ...toolbarButton(false), width: 22 }}
+            onClick={() => {
+              setCreating(false);
+              setNewLayerName("");
+            }}
+          >
+            ×
+          </button>
+        </form>
+      )}
+
+      {/* ── Live search filter ─────────────────────────────────────── */}
+      <div style={SEARCH_ROW_STYLE}>
+        <span aria-hidden="true" style={{ fontSize: 10, lineHeight: 1, flex: "none", color: "#8b98a9" }}>
+          🔍
+        </span>
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={onSearchKeyDown}
+          placeholder={zh ? "搜索图层…" : "Search layers…"}
+          aria-label={zh ? "搜索图层" : "Search layers"}
+          spellCheck={false}
+          autoComplete="off"
+          style={{
+            flex: 1,
+            minWidth: 0,
+            height: 20,
+            padding: 0,
+            border: "none",
+            background: "transparent",
+            color: "#e6edf5",
+            fontSize: 11,
+            outline: "none",
+          }}
+        />
+        {query.length > 0 && (
+          <button
+            type="button"
+            title={zh ? "清除搜索" : "Clear search"}
+            aria-label={zh ? "清除搜索" : "Clear search"}
+            onClick={() => setQuery("")}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              width: 18,
+              height: 18,
+              padding: 0,
+              border: "none",
+              borderRadius: 3,
+              background: "transparent",
+              color: "#9fb0c3",
+              fontSize: 12,
+              lineHeight: 1,
+              cursor: "pointer",
+              flex: "none",
+            }}
+          >
+            ×
+          </button>
+        )}
+      </div>
+
+      {/* ── Column header ──────────────────────────────────────────── */}
+      <div
+        aria-hidden="true"
+        style={{
+          display: "grid",
+          gridTemplateColumns: GRID_TEMPLATE,
+          alignItems: "center",
+          gap: 4,
+          padding: "3px 8px",
+          borderBottom: "1px solid #232b36",
+          color: "#7d8b9d",
+          fontSize: 9.5,
+          fontWeight: 600,
+          letterSpacing: 0.3,
+          flex: "none",
+          minWidth: 0,
+          boxSizing: "border-box",
+        }}
+      >
+        <span style={{ textAlign: "center" }}>✓</span>
+        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {zh ? "名称" : "Name"}
+        </span>
+        <span style={{ textAlign: "center" }}>{zh ? "对象" : "Count"}</span>
+        <span style={{ textAlign: "center" }}>👁</span>
+        <span style={{ textAlign: "center" }}>🔒</span>
+        <span style={{ textAlign: "center" }}>{zh ? "颜色" : "Color"}</span>
+      </div>
+
+      {/* ── Dense layer table ──────────────────────────────────────── */}
+      <div
+        role="table"
+        aria-label={zh ? "图层列表" : "Layers"}
+        style={{ overflowY: "auto", minHeight: 0, flex: "1 1 auto" }}
+      >
+        {filtered.map((layer) => {
+          const isActive = layer.name === activeLayer;
+          const count = objectCounts[layer.name] ?? 0;
+          const hex = toHexColor(layer.color);
+          return (
+            <div
+              key={layer.name}
+              role="row"
+              aria-selected={isActive}
+              style={{
+                display: "grid",
+                gridTemplateColumns: GRID_TEMPLATE,
+                alignItems: "center",
+                gap: 4,
+                minHeight: 24,
+                padding: "2px 8px",
+                background: isActive ? "#24304a" : "#1b212b",
+                borderBottom: "1px solid #202834",
+                boxSizing: "border-box",
+                minWidth: 0,
+              }}
+            >
+              {/* Active checkmark */}
+              <button
+                type="button"
+                title={isActive ? (zh ? "当前图层" : "Current layer") : zh ? "设为当前图层" : "Set current layer"}
+                aria-label={`${isActive ? (zh ? "当前图层" : "Current layer") : zh ? "设为当前图层" : "Set current layer"}: ${layer.name}`}
+                aria-pressed={isActive}
+                onClick={() => onSelectActiveLayer(layer.name)}
+                onDoubleClick={() => onSelectActiveLayer(layer.name)}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  width: 14,
+                  height: 18,
+                  padding: 0,
+                  border: "none",
+                  background: "transparent",
+                  color: isActive ? "#8ecbff" : "transparent",
+                  fontSize: 12,
+                  fontWeight: 700,
+                  lineHeight: 1,
+                  cursor: "pointer",
+                }}
+              >
+                ✓
+              </button>
+
+              {/* Name — click / double-click sets the active layer */}
+              <button
+                type="button"
+                title={
+                  isActive
+                    ? `${layer.name} — ${zh ? "当前图层" : "current layer"}`
+                    : `${layer.name} — ${zh ? "单击设为当前图层" : "click to make current"}`
+                }
+                aria-label={layer.name}
+                onClick={() => onSelectActiveLayer(layer.name)}
+                onDoubleClick={() => onSelectActiveLayer(layer.name)}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 5,
+                  minWidth: 0,
+                  padding: "1px 2px",
+                  border: "none",
+                  borderRadius: 3,
+                  background: "transparent",
+                  color: layer.visible ? "#e6edf5" : "#77859a",
+                  fontSize: 11,
+                  fontWeight: isActive ? 700 : 500,
+                  textAlign: "left",
+                  cursor: "pointer",
+                  overflow: "hidden",
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: 2,
+                    background: hex,
+                    border: "1px solid rgba(255,255,255,0.25)",
+                    flex: "none",
+                  }}
+                />
+                <span
+                  style={{
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                    minWidth: 0,
+                  }}
+                >
+                  {layer.name}
+                </span>
+              </button>
+
+              {/* Object count — click selects every object on the layer */}
+              <button
+                type="button"
+                title={
+                  onSelectLayerObjects && count > 0
+                    ? zh
+                      ? `选择 ${layer.name} 上的全部对象`
+                      : `Select all objects on ${layer.name}`
+                    : `${count} ${count === 1 ? (zh ? "个对象" : "object") : zh ? "个对象" : "objects"}`
+                }
+                aria-label={
+                  onSelectLayerObjects && count > 0
+                    ? zh
+                      ? `选择图层 ${layer.name} 的 ${count} 个对象`
+                      : `Select ${count} object(s) on layer ${layer.name}`
+                    : `${layer.name}: ${count}`
+                }
+                disabled={!onSelectLayerObjects || count === 0}
+                onClick={() => onSelectLayerObjects?.(layer.name)}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  minWidth: 22,
+                  height: 16,
+                  padding: "0 4px",
+                  border: "1px solid #2c3644",
+                  borderRadius: 999,
+                  background: count > 0 ? "#0f141c" : "transparent",
+                  color: count > 0 ? "#c7d2e0" : "#556274",
+                  fontSize: 10,
+                  fontVariantNumeric: "tabular-nums",
+                  lineHeight: 1,
+                  cursor: onSelectLayerObjects && count > 0 ? "pointer" : "default",
+                  justifySelf: "center",
+                  boxSizing: "border-box",
+                }}
+              >
+                {count}
+              </button>
+
+              {/* Visibility (lightbulb / eye) */}
+              <button
+                type="button"
+                title={layer.visible ? (zh ? "隐藏图层" : "Hide layer") : zh ? "显示图层" : "Show layer"}
+                aria-label={`${layer.visible ? (zh ? "隐藏" : "Hide") : zh ? "显示" : "Show"} ${zh ? "图层" : "layer"} ${layer.name}`}
+                aria-pressed={layer.visible}
+                onClick={() => onToggleVisible(layer.name)}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  width: 22,
+                  height: 20,
+                  padding: 0,
+                  border: "none",
+                  borderRadius: 3,
+                  background: "transparent",
+                  fontSize: 11,
+                  lineHeight: 1,
+                  opacity: layer.visible ? 1 : 0.35,
+                  filter: layer.visible ? "none" : "grayscale(1)",
+                  textDecoration: layer.visible ? "none" : "line-through",
+                  cursor: "pointer",
+                }}
+              >
+                👁
+              </button>
+
+              {/* Lock */}
+              <button
+                type="button"
+                title={layer.locked ? (zh ? "解锁图层" : "Unlock layer") : zh ? "锁定图层" : "Lock layer"}
+                aria-label={`${layer.locked ? (zh ? "解锁" : "Unlock") : zh ? "锁定" : "Lock"} ${zh ? "图层" : "layer"} ${layer.name}`}
+                aria-pressed={layer.locked}
+                onClick={() => onToggleLocked(layer.name)}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  width: 22,
+                  height: 20,
+                  padding: 0,
+                  border: "none",
+                  borderRadius: 3,
+                  background: "transparent",
+                  fontSize: 11,
+                  lineHeight: 1,
+                  opacity: layer.locked ? 1 : 0.4,
+                  filter: layer.locked ? "none" : "grayscale(1)",
+                  cursor: "pointer",
+                }}
+              >
+                {layer.locked ? "🔒" : "🔓"}
+              </button>
+
+              {/* Color swatch — native 14×14 color input */}
+              <input
+                type="color"
+                value={hex}
+                title={`${zh ? "颜色" : "Color"}: ${hex}`}
+                aria-label={`${zh ? "图层颜色" : "Layer color"} ${layer.name}: ${hex}`}
+                onChange={(e) => onChangeColor(layer.name, e.target.value)}
+                style={{
+                  width: 14,
+                  height: 14,
+                  padding: 0,
+                  border: "1px solid rgba(255,255,255,0.28)",
+                  borderRadius: 3,
+                  background: "transparent",
+                  cursor: "pointer",
+                  flex: "none",
+                  justifySelf: "center",
+                  boxSizing: "border-box",
+                }}
+              />
+            </div>
+          );
+        })}
+
+        {filtered.length === 0 && (
+          <div
+            style={{
+              padding: "14px 10px",
+              textAlign: "center",
+              color: "#77859a",
+              fontSize: 11,
+              lineHeight: 1.5,
+            }}
+          >
+            {zh ? `没有与“${query.trim()}”匹配的图层` : `No layers match “${query.trim()}”`}
+          </div>
+        )}
+      </div>
+
+      {/* ── Footer summary ─────────────────────────────────────────── */}
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "flex-end",
+          alignItems: "center",
+          padding: "4px 8px",
+          borderTop: "1px solid #232b36",
+          background: "#1a2029",
+          color: "#7d8b9d",
+          fontSize: 10,
+          fontVariantNumeric: "tabular-nums",
+          whiteSpace: "nowrap",
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+          flex: "none",
+        }}
+      >
+        <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{footerSummary}</span>
+      </div>
+    </div>
+  );
+}
+
+export default RhinoLayerPanel;
