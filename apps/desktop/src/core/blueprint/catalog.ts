@@ -587,6 +587,79 @@ export function buildCatalog(): NodeSpec[] {
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
     spec(
+      "material.pbr", "PBR Material", "Transform", true,
+      "Pure node assigning PBR opacity/roughness/metalness to a geometry (plus RGB color when r, g and b are all >= 0, and a new name when non-empty). Preserved through output.viewport so translucent glass and brushed metal render in the browser viewport.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("r", "Float", fv(-1)), inp("g", "Float", fv(-1)), inp("b", "Float", fv(-1)),
+        inp("opacity", "Float", fv(1)), inp("roughness", "Float", fv(0.55)), inp("metalness", "Float", fv(0)),
+        inp("name", "String", sv("")),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.boolean_union", "Boolean Union", "Solid", true,
+      "Pure node fusing two solids into one geometry (browser fallback merges the meshes, preserving the first operand's color and PBR).",
+      [inp("a", "Geometry", emptyGeometryPin()), inp("b", "Geometry", emptyGeometryPin())],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.boolean_difference", "Boolean Difference", "Solid", true,
+      "Pure node subtracting the second solid from the first (browser fallback keeps first-operand triangles outside the second operand's bounding box, preserving its PBR).",
+      [inp("a", "Geometry", emptyGeometryPin()), inp("b", "Geometry", emptyGeometryPin())],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.boolean_intersection", "Boolean Intersection", "Solid", true,
+      "Pure node intersecting two solids (browser fallback keeps triangles of each operand inside the other's bounding box, preserving the first operand's PBR).",
+      [inp("a", "Geometry", emptyGeometryPin()), inp("b", "Geometry", emptyGeometryPin())],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.slice_plane", "Slice by Plane", "Solid", true,
+      "Pure node clipping a geometry's triangles by a plane (origin + normal) into front and back meshes, with an optional planar cap fill.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("origin", "Vec3", vecPin(0, 0, 0)), inp("normal", "Vec3", vecPin(0, 0, 1)),
+        inp("cap", "Bool", bv(true)),
+      ],
+      [outp("front", "Geometry", emptyGeometryPin()), outp("back", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "arch.sweep_profile", "Arch Sweep Profile", "Solid", true,
+      "Pure node sweeping a 2D profile_xy_json polygon along a 3D path curve (or path_points_json) with clean horizontal mitered corners and start/end caps.",
+      [
+        inp("profile_xy_json", "String", sv("[[0,0],[0.35,0],[0.35,0.6],[0,0.6]]")),
+        inp("path", "Curve", emptyCurvePin()),
+        inp("path_points_json", "String", sv("[[0,0,0],[10,0,0],[10,8,0],[0,8,0]]")),
+        inp("closed_path", "Bool", bv(false)),
+        inp("up", "Vec3", vecPin(0, 0, 1)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "arch.glass_curtain", "Arch Glass Curtain", "Solid", true,
+      "Pure node lofting a panelized glass curtain wall over section curves: metallic mullion frames (roughness 0.28, metalness 0.65) and translucent glass panes (roughness 0.08, metalness 0.08).",
+      [
+        inp("curves", "CurveList", { kind: "CurveList", value: [] }),
+        inp("u_divs", "Int", iv(8)), inp("v_divs", "Int", iv(4)),
+        inp("mullion_w", "Float", fv(0.08)), inp("mullion_d", "Float", fv(0.15)),
+        inp("glass_opacity", "Float", fv(0.42)),
+        inp("glass_r", "Float", fv(148)), inp("glass_g", "Float", fv(198)), inp("glass_b", "Float", fv(228)),
+        inp("frame_r", "Float", fv(52)), inp("frame_g", "Float", fv(58)), inp("frame_b", "Float", fv(66)),
+      ],
+      [outp("frames", "Geometry", emptyGeometryPin()), outp("glass", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "block.instance_array", "Block Instance Array", "Transform", true,
+      "Pure node duplicating a geometry at every transform in transforms_json ([x,y,z], [x,y,z,rot_z_deg] or {pos,rot_z,scale} entries), preserving the source color and PBR.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("transforms_json", "String", sv("[[0,0,0,0],[5,0,0,0]]")),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
       "output.viewport", "Viewport Output", "Output", false,
       "Executes: sends a geometry to the 3D viewport with a name, layer and RGB color.",
       [

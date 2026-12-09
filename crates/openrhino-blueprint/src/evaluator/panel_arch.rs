@@ -13,12 +13,13 @@
 //! elevation.
 
 use openrhino_geom::{
-    make_box_frame, make_extruded_profile, make_fluted_pier, make_stair_flight,
-    make_tapered_piloti, make_wall_with_openings, make_window_bay, Curve, TriMesh, Vec3,
+    csg_difference, csg_intersection, csg_union, make_box_frame, make_extruded_profile,
+    make_fluted_pier, make_stair_flight, make_tapered_piloti, make_wall_with_openings,
+    make_window_bay, split_mesh_by_plane, sweep_profile_along_path, Curve, TriMesh, Vec3,
 };
 use openrhino_nurbs::{
     offset_surface_shell, panelize_diagrid, panelize_hex_grid, panelize_louvers,
-    panelize_quad_grid, NurbsCurve, NurbsSurface,
+    panelize_quad_grid, surface_from_grid, NurbsCurve, NurbsSurface,
 };
 
 use super::nurbs_subd::curve_to_nurbs;
@@ -328,6 +329,184 @@ fn chamfer_box_mesh(
     mesh
 }
 
+/// Copies name, color and PBR fields from a non-empty `source` mesh
+/// onto `mesh`. Used by the CSG / slice nodes so the `a` operand's
+/// material survives even when a backend path rebuilds the mesh.
+fn preserve_pbr_from(mut mesh: TriMesh, source: &TriMesh) -> TriMesh {
+    if source.triangle_count() > 0 {
+        mesh.color = source.color;
+        mesh.opacity = source.opacity;
+        mesh.roughness = source.roughness;
+        mesh.metalness = source.metalness;
+        if !source.name.is_empty() {
+            mesh.name = source.name.clone();
+        }
+    }
+    mesh
+}
+
+/// Fallback 2D profile for `arch.sweep_profile` (matches the catalog default).
+const DEFAULT_PROFILE_XY: [[f64; 2]; 4] =
+    [[0.0, 0.0], [0.35, 0.0], [0.35, 0.6], [0.0, 0.6]];
+
+/// Fallback sweep path for `arch.sweep_profile` (matches the catalog default).
+const DEFAULT_PATH_POINTS: [[f64; 3]; 4] = [
+    [0.0, 0.0, 0.0],
+    [10.0, 0.0, 0.0],
+    [10.0, 8.0, 0.0],
+    [0.0, 8.0, 0.0],
+];
+
+/// Parses a JSON array of `[x, y]` pairs into a sweep profile.
+fn parse_profile_xy(text: &str) -> Option<Vec<[f64; 2]>> {
+    let points: Vec<[f64; 2]> = serde_json::from_str(text).ok()?;
+    if points.len() >= 3
+        && points
+            .iter()
+            .all(|p| p[0].is_finite() && p[1].is_finite())
+    {
+        Some(points)
+    } else {
+        None
+    }
+}
+
+/// Parses one JSON point: `[x, y, z]` array or `{x, y, z}` object.
+fn json_point(value: &serde_json::Value) -> Option<Vec3> {
+    match value {
+        serde_json::Value::Array(coords) if coords.len() >= 3 => {
+            let x = coords[0].as_f64()?;
+            let y = coords[1].as_f64()?;
+            let z = coords[2].as_f64()?;
+            if x.is_finite() && y.is_finite() && z.is_finite() {
+                Some(Vec3::new(x, y, z))
+            } else {
+                None
+            }
+        }
+        serde_json::Value::Object(map) => {
+            let x = map.get("x")?.as_f64()?;
+            let y = map.get("y")?.as_f64()?;
+            let z = map.get("z")?.as_f64()?;
+            if x.is_finite() && y.is_finite() && z.is_finite() {
+                Some(Vec3::new(x, y, z))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Parses a JSON array of 3D points (`[x,y,z]` arrays or `{x,y,z}`
+/// objects), skipping malformed or non-finite entries.
+fn parse_path_points_json(text: &str) -> Vec<Vec3> {
+    let parsed: serde_json::Value = match serde_json::from_str(text) {
+        Ok(value) => value,
+        Err(_) => return Vec::new(),
+    };
+    match parsed {
+        serde_json::Value::Array(items) => {
+            items.iter().filter_map(json_point).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// One placement for `block.instance_array`: translate by `pos` after
+/// rotating around Z by `rot_z_deg` and scaling by `scale` (all about
+/// the origin, in that order).
+#[derive(Debug, Clone, Copy)]
+struct InstanceTransform {
+    pos: Vec3,
+    rot_z_deg: f64,
+    scale: Vec3,
+}
+
+impl InstanceTransform {
+    fn identity() -> Self {
+        Self {
+            pos: Vec3::zero(),
+            rot_z_deg: 0.0,
+            scale: Vec3::new(1.0, 1.0, 1.0),
+        }
+    }
+}
+
+/// Parses `block.instance_array` transforms. Each entry may be
+/// `[x, y, z]`, `[x, y, z, rot_z_deg]`, or an object
+/// `{"pos":[x,y,z], "rot_z":deg, "scale":[sx,sy,sz]}` (scale may also
+/// be a single number). Malformed entries are skipped.
+fn parse_instance_transforms(text: &str) -> Vec<InstanceTransform> {
+    let parsed: serde_json::Value = match serde_json::from_str(text) {
+        Ok(value) => value,
+        Err(_) => return Vec::new(),
+    };
+    let serde_json::Value::Array(items) = parsed else {
+        return Vec::new();
+    };
+    let unit = Vec3::new(1.0, 1.0, 1.0);
+    let mut transforms = Vec::new();
+    for item in &items {
+        match item {
+            serde_json::Value::Array(_) => {
+                if let Some(pos) = json_point(item) {
+                    let rot_z_deg = match item {
+                        serde_json::Value::Array(coords) if coords.len() >= 4 => coords[3]
+                            .as_f64()
+                            .filter(|value| value.is_finite())
+                            .unwrap_or(0.0),
+                        _ => 0.0,
+                    };
+                    transforms.push(InstanceTransform {
+                        pos,
+                        rot_z_deg,
+                        scale: unit,
+                    });
+                }
+            }
+            serde_json::Value::Object(map) => {
+                let pos = ["pos", "position", "translation", "origin"]
+                    .iter()
+                    .find_map(|key| map.get(*key).and_then(json_point))
+                    .unwrap_or_else(Vec3::zero);
+                let rot_z_deg = [
+                    "rot_z",
+                    "rot_z_deg",
+                    "rotation_z",
+                    "rotation_z_deg",
+                    "angle_deg",
+                ]
+                .iter()
+                .find_map(|key| {
+                    map.get(*key)
+                        .and_then(serde_json::Value::as_f64)
+                        .filter(|value| value.is_finite())
+                })
+                .unwrap_or(0.0);
+                let scale = match map.get("scale") {
+                    Some(serde_json::Value::Array(_)) => {
+                        map.get("scale").and_then(json_point).unwrap_or(unit)
+                    }
+                    Some(value) => value
+                        .as_f64()
+                        .filter(|value| value.is_finite())
+                        .map(|s| Vec3::new(s, s, s))
+                        .unwrap_or(unit),
+                    None => unit,
+                };
+                transforms.push(InstanceTransform {
+                    pos,
+                    rot_z_deg,
+                    scale,
+                });
+            }
+            _ => {}
+        }
+    }
+    transforms
+}
+
 impl<'a> Evaluator<'a> {
     /// Reads a `Vec3List` input, accepting a single `Vec3` as a
     /// singleton list (same broadcasting as the list nodes).
@@ -394,6 +573,229 @@ impl<'a> Evaluator<'a> {
                     mesh.color = palette[(idx / stride) % palette.len()];
                 }
                 vec![("list".to_string(), PinValue::GeometryList(list))]
+            }
+            // ---- PBR material tagging ----------------------------------
+            "material.pbr" => {
+                let mut mesh = self.in_geometry(node, "geometry");
+                let r = finite_or(self.in_f64(node, "r"), -1.0);
+                let g = finite_or(self.in_f64(node, "g"), -1.0);
+                let b = finite_or(self.in_f64(node, "b"), -1.0);
+                if r >= 0.0 && g >= 0.0 && b >= 0.0 {
+                    mesh.color = [
+                        color_channel(r, 0.0),
+                        color_channel(g, 0.0),
+                        color_channel(b, 0.0),
+                    ];
+                }
+                let opacity = finite_or(self.in_f64(node, "opacity"), 1.0) as f32;
+                let roughness = finite_or(self.in_f64(node, "roughness"), 0.55) as f32;
+                let metalness = finite_or(self.in_f64(node, "metalness"), 0.0) as f32;
+                let name = self.in_string(node, "name");
+                mesh = mesh.with_pbr(opacity, roughness, metalness);
+                if !name.is_empty() {
+                    mesh.name = name;
+                }
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
+            // ---- CSG booleans (preserve a's material) --------------------
+            "solid.boolean_union" => {
+                let a = self.in_geometry(node, "a");
+                let b = self.in_geometry(node, "b");
+                let mesh = preserve_pbr_from(csg_union(&a, &b), &a);
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
+            "solid.boolean_difference" => {
+                let a = self.in_geometry(node, "a");
+                let b = self.in_geometry(node, "b");
+                let mesh = preserve_pbr_from(csg_difference(&a, &b), &a);
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
+            "solid.boolean_intersection" => {
+                let a = self.in_geometry(node, "a");
+                let b = self.in_geometry(node, "b");
+                let mesh = preserve_pbr_from(csg_intersection(&a, &b), &a);
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
+            // ---- Slice by a plane ----------------------------------------
+            "solid.slice_plane" => {
+                let mesh = self.in_geometry(node, "geometry");
+                let origin = self.in_vec3(node, "origin");
+                let normal = self.in_vec3(node, "normal");
+                let cap = self.in_bool(node, "cap");
+                let (front, back) = split_mesh_by_plane(&mesh, origin, normal, cap);
+                vec![
+                    (
+                        "front".to_string(),
+                        PinValue::Geometry(preserve_pbr_from(front, &mesh)),
+                    ),
+                    (
+                        "back".to_string(),
+                        PinValue::Geometry(preserve_pbr_from(back, &mesh)),
+                    ),
+                ]
+            }
+            // ---- Arbitrary profile sweep -------------------------------
+            "arch.sweep_profile" => {
+                let profile = match parse_profile_xy(&self.in_string(node, "profile_xy_json")) {
+                    Some(profile) => profile,
+                    None => {
+                        self.diagnose(
+                            Some(&node.id),
+                            "warning",
+                            "arch.sweep_profile: profile_xy_json is not a JSON array of \
+                             at least three finite [x,y] points; using the default profile."
+                                .to_string(),
+                        );
+                        DEFAULT_PROFILE_XY.to_vec()
+                    }
+                };
+                let wired_path = self.in_curve(node, "path");
+                let path_points = if !wired_path.points.is_empty() {
+                    wired_path.points
+                } else {
+                    let parsed =
+                        parse_path_points_json(&self.in_string(node, "path_points_json"));
+                    if parsed.len() >= 2 {
+                        parsed
+                    } else {
+                        self.diagnose(
+                            Some(&node.id),
+                            "warning",
+                            "arch.sweep_profile: no wired path and path_points_json has \
+                             fewer than two valid points; using the default path."
+                                .to_string(),
+                        );
+                        DEFAULT_PATH_POINTS
+                            .iter()
+                            .map(|p| Vec3::new(p[0], p[1], p[2]))
+                            .collect()
+                    }
+                };
+                let closed_path = self.in_bool(node, "closed_path");
+                let up = self.in_vec3(node, "up");
+                let mesh =
+                    sweep_profile_along_path(&profile, &path_points, closed_path, up);
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
+            // ---- Glass curtain wall --------------------------------------
+            "arch.glass_curtain" => {
+                let u_divs = clamp_usize(self.in_i64(node, "u_divs"), 1, 128);
+                let v_divs = clamp_usize(self.in_i64(node, "v_divs"), 1, 128);
+                let mullion_w = positive_or(self.in_f64(node, "mullion_w"), 0.08);
+                let mullion_d = positive_or(self.in_f64(node, "mullion_d"), 0.15);
+                let glass_opacity =
+                    finite_or(self.in_f64(node, "glass_opacity"), 0.42);
+                let glass_color = [
+                    color_channel(self.in_f64(node, "glass_r"), 148.0),
+                    color_channel(self.in_f64(node, "glass_g"), 198.0),
+                    color_channel(self.in_f64(node, "glass_b"), 228.0),
+                ];
+                let frame_color = [
+                    color_channel(self.in_f64(node, "frame_r"), 52.0),
+                    color_channel(self.in_f64(node, "frame_g"), 58.0),
+                    color_channel(self.in_f64(node, "frame_b"), 66.0),
+                ];
+                let curves: Vec<Curve> = self
+                    .in_curve_list(node, "curves")
+                    .into_iter()
+                    .filter(|curve| !curve.points.is_empty())
+                    .collect();
+                // Prefer a control-point grid surface when every curve
+                // shares one point count; otherwise fall back to lofting.
+                let grid_surface = if curves.len() >= 2
+                    && curves
+                        .iter()
+                        .all(|curve| curve.points.len() == curves[0].points.len())
+                    && curves[0].points.len() >= 2
+                {
+                    let grid: Vec<Vec<Vec3>> =
+                        curves.iter().map(|curve| curve.points.clone()).collect();
+                    surface_from_grid(&grid, 3, 3).ok()
+                } else {
+                    None
+                };
+                let surface = match grid_surface {
+                    Some(surface) => Some(surface),
+                    None => self.loft_surface_for_panel(node),
+                };
+                let (frames, glass) = match surface {
+                    Some(surface) => panelize_quad_grid(
+                        &surface,
+                        u_divs,
+                        v_divs,
+                        mullion_w,
+                        mullion_d,
+                        true,
+                    ),
+                    None => (TriMesh::new(""), TriMesh::new("")),
+                };
+                let frames = frames
+                    .with_color(frame_color)
+                    .with_pbr(1.0, 0.28, 0.65);
+                let glass = glass
+                    .with_color(glass_color)
+                    .with_pbr(glass_opacity as f32, 0.08, 0.08);
+                vec![
+                    ("frames".to_string(), PinValue::Geometry(frames)),
+                    ("glass".to_string(), PinValue::Geometry(glass)),
+                ]
+            }
+            // ---- Block instances -----------------------------------------
+            "block.instance_array" => {
+                let source = self.in_geometry(node, "geometry");
+                let transforms =
+                    parse_instance_transforms(&self.in_string(node, "transforms_json"));
+                if source.positions.is_empty() {
+                    self.diagnose(
+                        Some(&node.id),
+                        "warning",
+                        "block.instance_array: geometry is empty.".to_string(),
+                    );
+                    vec![("geometry".to_string(), PinValue::Geometry(source))]
+                } else {
+                    let transforms = if transforms.is_empty() {
+                        self.diagnose(
+                            Some(&node.id),
+                            "warning",
+                            "block.instance_array: transforms_json has no valid \
+                             [x,y,z] / [x,y,z,rot_z] / {pos,rot_z,scale} entries; \
+                             placing the source once at the identity."
+                                .to_string(),
+                        );
+                        vec![InstanceTransform::identity()]
+                    } else {
+                        transforms
+                    };
+                    let mut merged = TriMesh::new("");
+                    for transform in &transforms {
+                        let mut copy = source.clone();
+                        // Scale, then rotate around Z, then translate.
+                        copy.scale(transform.scale, Vec3::zero());
+                        if transform.rot_z_deg != 0.0 {
+                            copy.rotate_z_deg(transform.rot_z_deg, Vec3::zero());
+                        }
+                        copy.translate(transform.pos);
+                        if transform.scale.x * transform.scale.y * transform.scale.z < 0.0 {
+                            for tri in copy.indices.chunks_exact_mut(3) {
+                                tri.swap(1, 2);
+                            }
+                            if !copy.positions.is_empty() && !copy.indices.is_empty() {
+                                if copy.positions.len() == copy.indices.len() {
+                                    copy.compute_flat_normals();
+                                } else {
+                                    copy.compute_smooth_normals();
+                                }
+                            }
+                        }
+                        merged = merge_two(merged, copy);
+                    }
+                    merged.name = source.name.clone();
+                    merged.color = source.color;
+                    merged.opacity = source.opacity;
+                    merged.roughness = source.roughness;
+                    merged.metalness = source.metalness;
+                    vec![("geometry".to_string(), PinValue::Geometry(merged))]
+                }
             }
             // ---- Chamfered box solid -----------------------------------
             "solid.chamfer_box" => {
@@ -1738,5 +2140,489 @@ mod tests {
         assert!((bbox.max.z - 0.5).abs() < 1e-4, "max.z {}", bbox.max.z);
         let (volume, _) = openrhino_geom::mesh_volume_and_area(&mesh);
         assert!((volume - 2.0).abs() < 1e-3, "oriented volume {volume}");
+    }
+
+    #[test]
+    fn material_pbr_preserves_through_output_viewport() {
+        let graph = graph(
+            "Material PBR Through Viewport",
+            vec![
+                box_node("box"),
+                node(
+                    "glass",
+                    "material.pbr",
+                    vec![
+                        ("r", PinValue::Float(10.0)),
+                        ("g", PinValue::Float(20.0)),
+                        ("b", PinValue::Float(30.0)),
+                        ("opacity", PinValue::Float(0.42)),
+                        ("roughness", PinValue::Float(0.08)),
+                        ("metalness", PinValue::Float(0.65)),
+                        ("name", PinValue::String("Glassy".to_string())),
+                    ],
+                ),
+                node(
+                    "plain",
+                    "material.pbr",
+                    vec![("opacity", PinValue::Float(0.5))],
+                ),
+                node("vp", "output.viewport", vec![]),
+            ],
+            vec![
+                wire("w1", "box", "geometry", "glass", "geometry"),
+                wire("w2", "box", "geometry", "plain", "geometry"),
+                wire("w3", "glass", "geometry", "vp", "geometry"),
+            ],
+        );
+
+        let source = geometry_output(&graph, "box", "geometry");
+        let mesh = geometry_output(&graph, "glass", "geometry");
+        assert_valid_mesh(&mesh);
+        assert_eq!(mesh.color, [10, 20, 30]);
+        assert_eq!(mesh.name, "Glassy");
+        assert!((mesh.opacity - 0.42).abs() < 1e-6, "opacity {}", mesh.opacity);
+        assert!(
+            (mesh.roughness - 0.08).abs() < 1e-6,
+            "roughness {}",
+            mesh.roughness
+        );
+        assert!(
+            (mesh.metalness - 0.65).abs() < 1e-6,
+            "metalness {}",
+            mesh.metalness
+        );
+
+        // Negative r/g/b defaults keep the source color and name; the
+        // roughness/metalness catalog defaults (0.55 / 0.0) apply.
+        let mesh = geometry_output(&graph, "plain", "geometry");
+        assert_valid_mesh(&mesh);
+        assert_eq!(mesh.color, source.color);
+        assert_eq!(mesh.name, source.name);
+        assert!((mesh.opacity - 0.5).abs() < 1e-6, "opacity {}", mesh.opacity);
+        assert!(
+            (mesh.roughness - 0.55).abs() < 1e-6,
+            "roughness {}",
+            mesh.roughness
+        );
+        assert!(
+            (mesh.metalness - 0.0).abs() < 1e-6,
+            "metalness {}",
+            mesh.metalness
+        );
+
+        // output.viewport must never reset opacity/roughness/metalness.
+        let result = evaluate_graph(&graph);
+        assert_eq!(result.meshes.len(), 1);
+        let mesh = &result.meshes[0];
+        assert_eq!(mesh.name, "Glassy");
+        assert_eq!(mesh.color, [10, 20, 30]);
+        assert!((mesh.opacity - 0.42).abs() < 1e-6, "opacity {}", mesh.opacity);
+        assert!(
+            (mesh.roughness - 0.08).abs() < 1e-6,
+            "roughness {}",
+            mesh.roughness
+        );
+        assert!(
+            (mesh.metalness - 0.65).abs() < 1e-6,
+            "metalness {}",
+            mesh.metalness
+        );
+    }
+
+    #[test]
+    fn solid_boolean_difference_and_union_nodes() {
+        let big_box = |id: &str| {
+            node(
+                id,
+                "solid.box",
+                vec![
+                    ("width", PinValue::Float(2.0)),
+                    ("depth", PinValue::Float(2.0)),
+                    ("height", PinValue::Float(2.0)),
+                    ("center", PinValue::Vec3(Vec3::zero())),
+                ],
+            )
+        };
+        let graph = graph(
+            "Boolean Nodes",
+            vec![
+                big_box("big"),
+                node(
+                    "offset",
+                    "solid.box",
+                    vec![
+                        ("width", PinValue::Float(2.0)),
+                        ("depth", PinValue::Float(2.0)),
+                        ("height", PinValue::Float(2.0)),
+                        ("center", PinValue::Vec3(Vec3::new(1.0, 0.0, 0.0))),
+                    ],
+                ),
+                box_node("unit"),
+                node(
+                    "big_pbr",
+                    "material.pbr",
+                    vec![
+                        ("r", PinValue::Float(10.0)),
+                        ("g", PinValue::Float(20.0)),
+                        ("b", PinValue::Float(30.0)),
+                        ("opacity", PinValue::Float(0.5)),
+                        ("roughness", PinValue::Float(0.2)),
+                        ("metalness", PinValue::Float(0.3)),
+                        ("name", PinValue::String("BigPBR".to_string())),
+                    ],
+                ),
+                node("union", "solid.boolean_union", vec![]),
+                node("diff", "solid.boolean_difference", vec![]),
+                node("inter", "solid.boolean_intersection", vec![]),
+            ],
+            vec![
+                wire("w1", "big", "geometry", "big_pbr", "geometry"),
+                wire("w2", "big_pbr", "geometry", "union", "a"),
+                wire("w3", "offset", "geometry", "union", "b"),
+                wire("w4", "big_pbr", "geometry", "diff", "a"),
+                wire("w5", "unit", "geometry", "diff", "b"),
+                wire("w6", "big", "geometry", "inter", "a"),
+                wire("w7", "offset", "geometry", "inter", "b"),
+            ],
+        );
+
+        // Union of two 2x2x2 boxes offset by 1 in x: 8 + 8 - 4 overlap.
+        let union = geometry_output(&graph, "union", "geometry");
+        assert_valid_mesh(&union);
+        let (volume, _) = openrhino_geom::mesh_volume_and_area(&union);
+        assert!((volume - 12.0).abs() < 1e-3, "union volume {volume}");
+
+        // Difference: 2x2x2 box minus the nested 1x1x1 unit box = 7,
+        // and a's PBR material is preserved.
+        let diff = geometry_output(&graph, "diff", "geometry");
+        assert_valid_mesh(&diff);
+        let (volume, _) = openrhino_geom::mesh_volume_and_area(&diff);
+        assert!((volume - 7.0).abs() < 1e-3, "difference volume {volume}");
+        assert_eq!(diff.color, [10, 20, 30]);
+        assert_eq!(diff.name, "BigPBR");
+        assert!((diff.opacity - 0.5).abs() < 1e-6, "opacity {}", diff.opacity);
+        assert!(
+            (diff.roughness - 0.2).abs() < 1e-6,
+            "roughness {}",
+            diff.roughness
+        );
+        assert!(
+            (diff.metalness - 0.3).abs() < 1e-6,
+            "metalness {}",
+            diff.metalness
+        );
+
+        // Intersection of the offset pair: the 1 x 2 x 2 overlap = 4.
+        let inter = geometry_output(&graph, "inter", "geometry");
+        assert_valid_mesh(&inter);
+        let (volume, _) = openrhino_geom::mesh_volume_and_area(&inter);
+        assert!((volume - 4.0).abs() < 1e-3, "intersection volume {volume}");
+    }
+
+    #[test]
+    fn solid_slice_plane_splits_box() {
+        let graph = graph(
+            "Slice Plane",
+            vec![
+                node(
+                    "big",
+                    "solid.box",
+                    vec![
+                        ("width", PinValue::Float(2.0)),
+                        ("depth", PinValue::Float(2.0)),
+                        ("height", PinValue::Float(2.0)),
+                        ("center", PinValue::Vec3(Vec3::zero())),
+                    ],
+                ),
+                node(
+                    "slice",
+                    "solid.slice_plane",
+                    vec![
+                        ("origin", PinValue::Vec3(Vec3::zero())),
+                        ("normal", PinValue::Vec3(Vec3::unit_z())),
+                        ("cap", PinValue::Bool(true)),
+                    ],
+                ),
+                node("slice_default", "solid.slice_plane", vec![]),
+            ],
+            vec![
+                wire("w1", "big", "geometry", "slice", "geometry"),
+                wire("w2", "big", "geometry", "slice_default", "geometry"),
+            ],
+        );
+
+        let front = geometry_output(&graph, "slice", "front");
+        let back = geometry_output(&graph, "slice", "back");
+        assert_valid_mesh(&front);
+        assert_valid_mesh(&back);
+        let (front_volume, _) = openrhino_geom::mesh_volume_and_area(&front);
+        let (back_volume, _) = openrhino_geom::mesh_volume_and_area(&back);
+        assert!(
+            (front_volume - 4.0).abs() < 1e-3,
+            "front volume {front_volume}"
+        );
+        assert!(
+            (back_volume - 4.0).abs() < 1e-3,
+            "back volume {back_volume}"
+        );
+        assert!(
+            (front_volume + back_volume - 8.0).abs() < 1e-3,
+            "halves must sum to the whole box"
+        );
+
+        // One half occupies z -1..0, the other z 0..1 (order-independent).
+        let halves = [front.bounding_box(), back.bounding_box()];
+        let lower = halves
+            .iter()
+            .min_by(|a, b| a.min.z.partial_cmp(&b.min.z).unwrap())
+            .unwrap();
+        let upper = halves
+            .iter()
+            .max_by(|a, b| a.min.z.partial_cmp(&b.min.z).unwrap())
+            .unwrap();
+        assert!((lower.min.z - (-1.0)).abs() < 1e-4, "lower min.z {}", lower.min.z);
+        assert!(lower.max.z.abs() < 1e-4, "lower max.z {}", lower.max.z);
+        assert!(upper.min.z.abs() < 1e-4, "upper min.z {}", upper.min.z);
+        assert!((upper.max.z - 1.0).abs() < 1e-4, "upper max.z {}", upper.max.z);
+
+        // No params: catalog defaults are origin 0, normal +Z, capped.
+        let front = geometry_output(&graph, "slice_default", "front");
+        let back = geometry_output(&graph, "slice_default", "back");
+        assert_valid_mesh(&front);
+        assert_valid_mesh(&back);
+        let (front_volume, _) = openrhino_geom::mesh_volume_and_area(&front);
+        let (back_volume, _) = openrhino_geom::mesh_volume_and_area(&back);
+        assert!(
+            (front_volume - 4.0).abs() < 1e-3 && (back_volume - 4.0).abs() < 1e-3,
+            "default slice volumes {front_volume} / {back_volume}"
+        );
+    }
+
+    #[test]
+    fn arch_sweep_profile_closed_perimeter_node() {
+        let graph = graph(
+            "Sweep Profile",
+            vec![
+                node(
+                    "closed",
+                    "arch.sweep_profile",
+                    vec![
+                        (
+                            "profile_xy_json",
+                            PinValue::String(
+                                "[[0,0],[0.35,0],[0.35,0.6],[0,0.6]]".to_string(),
+                            ),
+                        ),
+                        (
+                            "path_points_json",
+                            PinValue::String(
+                                "[[0,0,0],[10,0,0],[10,8,0],[0,8,0]]".to_string(),
+                            ),
+                        ),
+                        ("closed_path", PinValue::Bool(true)),
+                        ("up", PinValue::Vec3(Vec3::unit_z())),
+                    ],
+                ),
+                node(
+                    "path_curve",
+                    "curve.polyline",
+                    vec![(
+                        "points_json",
+                        PinValue::String("[[0,0,0],[6,0,0],[6,4,0]]".to_string()),
+                    )],
+                ),
+                node(
+                    "wired",
+                    "arch.sweep_profile",
+                    vec![(
+                        "profile_xy_json",
+                        PinValue::String(
+                            "[[0,0],[0.5,0],[0.5,0.5],[0,0.5]]".to_string(),
+                        ),
+                    )],
+                ),
+                node("defaulted", "arch.sweep_profile", vec![]),
+            ],
+            vec![wire("w1", "path_curve", "curve", "wired", "path")],
+        );
+
+        // Closed rectangular perimeter (36 long) swept with the default
+        // 0.35 x 0.6 profile (area 0.21): volume roughly 0.21 * 36 = 7.56.
+        let closed = geometry_output(&graph, "closed", "geometry");
+        assert_valid_mesh(&closed);
+        let (volume, _) = openrhino_geom::mesh_volume_and_area(&closed);
+        assert!(
+            volume > 4.0 && volume < 12.0,
+            "closed sweep volume {volume}"
+        );
+        let bbox = closed.bounding_box();
+        assert!(bbox.min.x > -1.0 && bbox.max.x < 11.0, "closed bbox x");
+        assert!(bbox.min.y > -1.0 && bbox.max.y < 9.0, "closed bbox y");
+
+        // A wired path curve takes precedence over path_points_json.
+        let wired = geometry_output(&graph, "wired", "geometry");
+        assert_valid_mesh(&wired);
+        let (volume, _) = openrhino_geom::mesh_volume_and_area(&wired);
+        assert!(volume > 1.0 && volume < 4.0, "wired sweep volume {volume}");
+        let bbox = wired.bounding_box();
+        assert!(bbox.max.x > 5.0 && bbox.max.x < 7.0, "wired bbox max.x {}", bbox.max.x);
+        assert!(bbox.max.y > 3.0 && bbox.max.y < 5.0, "wired bbox max.y {}", bbox.max.y);
+
+        // No params at all: catalog defaults build an open perimeter sweep.
+        let defaulted = geometry_output(&graph, "defaulted", "geometry");
+        assert_valid_mesh(&defaulted);
+        let (volume, _) = openrhino_geom::mesh_volume_and_area(&defaulted);
+        assert!(volume > 0.0, "default sweep volume {volume}");
+    }
+
+    #[test]
+    fn arch_glass_curtain_outputs_translucent_glass_and_metal_frames() {
+        let curves = || {
+            PinValue::CurveList(vec![rect_curve(2.0, 0.0), rect_curve(2.0, 3.0)])
+        };
+        let graph = graph(
+            "Glass Curtain",
+            vec![
+                node(
+                    "curtain",
+                    "arch.glass_curtain",
+                    vec![("curves", curves())],
+                ),
+                node(
+                    "curtain_custom",
+                    "arch.glass_curtain",
+                    vec![
+                        ("curves", curves()),
+                        ("glass_opacity", PinValue::Float(0.3)),
+                    ],
+                ),
+            ],
+            vec![],
+        );
+
+        let frames = geometry_output(&graph, "curtain", "frames");
+        let glass = geometry_output(&graph, "curtain", "glass");
+        assert_valid_mesh(&frames);
+        assert_valid_mesh(&glass);
+        assert_eq!(frames.color, [52, 58, 66]);
+        assert!((frames.opacity - 1.0).abs() < 1e-6, "frame opacity {}", frames.opacity);
+        assert!(
+            (frames.roughness - 0.28).abs() < 1e-6,
+            "frame roughness {}",
+            frames.roughness
+        );
+        assert!(
+            (frames.metalness - 0.65).abs() < 1e-6,
+            "frame metalness {}",
+            frames.metalness
+        );
+        assert_eq!(glass.color, [148, 198, 228]);
+        assert!(
+            (glass.opacity - 0.42).abs() < 1e-6,
+            "glass opacity {}",
+            glass.opacity
+        );
+        assert!(
+            (glass.roughness - 0.08).abs() < 1e-6,
+            "glass roughness {}",
+            glass.roughness
+        );
+        assert!(
+            (glass.metalness - 0.08).abs() < 1e-6,
+            "glass metalness {}",
+            glass.metalness
+        );
+
+        // An explicit glass_opacity overrides the catalog default.
+        let glass = geometry_output(&graph, "curtain_custom", "glass");
+        assert_valid_mesh(&glass);
+        assert!(
+            (glass.opacity - 0.3).abs() < 1e-6,
+            "custom glass opacity {}",
+            glass.opacity
+        );
+        assert_eq!(glass.color, [148, 198, 228]);
+    }
+
+    #[test]
+    fn block_instance_array_places_rotated_scaled_copies() {
+        let graph = graph(
+            "Block Instance Array",
+            vec![
+                box_node("box"),
+                node(
+                    "block",
+                    "material.pbr",
+                    vec![
+                        ("r", PinValue::Float(10.0)),
+                        ("g", PinValue::Float(20.0)),
+                        ("b", PinValue::Float(30.0)),
+                        ("opacity", PinValue::Float(0.7)),
+                        ("roughness", PinValue::Float(0.2)),
+                        ("metalness", PinValue::Float(0.4)),
+                        ("name", PinValue::String("Block".to_string())),
+                    ],
+                ),
+                node(
+                    "instances",
+                    "block.instance_array",
+                    vec![(
+                        "transforms_json",
+                        PinValue::String(
+                            "[{\"pos\":[5,0,0],\"rot_z\":90,\"scale\":[2,1,1]},\
+                             [0,0,0,0],[10,0,0]]"
+                                .to_string(),
+                        ),
+                    )],
+                ),
+                node("instances_default", "block.instance_array", vec![]),
+            ],
+            vec![
+                wire("w1", "box", "geometry", "block", "geometry"),
+                wire("w2", "block", "geometry", "instances", "geometry"),
+                wire("w3", "block", "geometry", "instances_default", "geometry"),
+            ],
+        );
+
+        let source = geometry_output(&graph, "block", "geometry");
+        let merged = geometry_output(&graph, "instances", "geometry");
+        assert_valid_mesh(&merged);
+        // Three copies: object form (scaled + rotated), [x,y,z,rot] and
+        // plain [x,y,z] forms all parsed.
+        assert_eq!(merged.triangle_count(), source.triangle_count() * 3);
+        // Source color, name and PBR survive the merge.
+        assert_eq!(merged.color, [10, 20, 30]);
+        assert_eq!(merged.name, "Block");
+        assert!((merged.opacity - 0.7).abs() < 1e-6, "opacity {}", merged.opacity);
+        assert!(
+            (merged.roughness - 0.2).abs() < 1e-6,
+            "roughness {}",
+            merged.roughness
+        );
+        assert!(
+            (merged.metalness - 0.4).abs() < 1e-6,
+            "metalness {}",
+            merged.metalness
+        );
+        // Volumes: scaled copy 2, two plain copies 1 each.
+        let (volume, _) = openrhino_geom::mesh_volume_and_area(&merged);
+        assert!((volume - 4.0).abs() < 1e-3, "instances volume {volume}");
+        // The 2x-scaled copy rotated 90 degrees about Z spans y -1..1;
+        // the [10,0,0] copy takes the merged bbox out to x = 10.5.
+        let bbox = merged.bounding_box();
+        assert!((bbox.min.x - (-0.5)).abs() < 1e-4, "min.x {}", bbox.min.x);
+        assert!((bbox.max.x - 10.5).abs() < 1e-4, "max.x {}", bbox.max.x);
+        assert!((bbox.min.y - (-1.0)).abs() < 1e-4, "min.y {}", bbox.min.y);
+        assert!((bbox.max.y - 1.0).abs() < 1e-4, "max.y {}", bbox.max.y);
+        assert!((bbox.min.z - (-0.5)).abs() < 1e-4, "min.z {}", bbox.min.z);
+        assert!((bbox.max.z - 0.5).abs() < 1e-4, "max.z {}", bbox.max.z);
+
+        // No params: catalog default places copies at x = 0 and x = 5.
+        let defaulted = geometry_output(&graph, "instances_default", "geometry");
+        assert_valid_mesh(&defaulted);
+        assert_eq!(defaulted.triangle_count(), source.triangle_count() * 2);
+        let bbox = defaulted.bounding_box();
+        assert!((bbox.min.x - (-0.5)).abs() < 1e-4, "min.x {}", bbox.min.x);
+        assert!((bbox.max.x - 5.5).abs() < 1e-4, "max.x {}", bbox.max.x);
     }
 }

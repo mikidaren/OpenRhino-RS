@@ -717,6 +717,59 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             ],
             vec![output("geometry", Geometry, empty_geometry())],
         ),
+        spec(
+            "solid.boolean_union",
+            "Boolean Union",
+            Solid,
+            true,
+            "Pure node computing the BSP union of two solids (openrhino_geom::csg_union), preserving a's color and PBR properties.",
+            vec![
+                input("a", Geometry, empty_geometry()),
+                input("b", Geometry, empty_geometry()),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "solid.boolean_difference",
+            "Boolean Difference",
+            Solid,
+            true,
+            "Pure node computing the BSP difference a - b of two solids (openrhino_geom::csg_difference), preserving a's color and PBR properties.",
+            vec![
+                input("a", Geometry, empty_geometry()),
+                input("b", Geometry, empty_geometry()),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "solid.boolean_intersection",
+            "Boolean Intersection",
+            Solid,
+            true,
+            "Pure node computing the BSP intersection of two solids (openrhino_geom::csg_intersection), preserving a's color and PBR properties.",
+            vec![
+                input("a", Geometry, empty_geometry()),
+                input("b", Geometry, empty_geometry()),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "solid.slice_plane",
+            "Slice Plane",
+            Solid,
+            true,
+            "Pure node splitting a solid by a plane into front and back halves (openrhino_geom::split_mesh_by_plane), optionally capped on the cutting plane.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("origin", Vec3, v(0.0, 0.0, 0.0)),
+                input("normal", Vec3, v(0.0, 0.0, 1.0)),
+                input("cap", Bool, b(true)),
+            ],
+            vec![
+                output("front", Geometry, empty_geometry()),
+                output("back", Geometry, empty_geometry()),
+            ],
+        ),
         // ---- NURBS exact surfaces/solids (pure) -------------------------
         spec(
             "nurbs.cylinder",
@@ -1031,6 +1084,54 @@ pub fn node_catalog() -> Vec<NodeSpec> {
                 output("list", GeometryList, empty_geometry_list()),
             ],
         ),
+        spec(
+            "arch.sweep_profile",
+            "Arch Sweep Profile",
+            Solid,
+            true,
+            "Pure node sweeping a 2D profile (profile_xy_json, a JSON array of [x,y] points) along a path (openrhino_geom::sweep_profile_along_path). Uses the wired path curve when connected, otherwise path_points_json (a JSON array of [x,y,z] points). closed_path wraps the path into a loop.",
+            vec![
+                input(
+                    "profile_xy_json",
+                    String,
+                    s("[[0,0],[0.35,0],[0.35,0.6],[0,0.6]]"),
+                ),
+                input("path", Curve, empty_curve()),
+                input(
+                    "path_points_json",
+                    String,
+                    s("[[0,0,0],[10,0,0],[10,8,0],[0,8,0]]"),
+                ),
+                input("closed_path", Bool, b(false)),
+                input("up", Vec3, v(0.0, 0.0, 1.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "arch.glass_curtain",
+            "Arch Glass Curtain",
+            Solid,
+            true,
+            "Pure node building a glass curtain wall on a lofted surface from a curve list (surface_from_grid / loft, then panelize_quad_grid): metallic frames plus translucent glass panes with PBR materials.",
+            vec![
+                input("curves", CurveList, empty_curve_list()),
+                input("u_divs", Int, i(8)),
+                input("v_divs", Int, i(4)),
+                input("mullion_w", Float, f(0.08)),
+                input("mullion_d", Float, f(0.15)),
+                input("glass_opacity", Float, f(0.42)),
+                input("glass_r", Float, f(148.0)),
+                input("glass_g", Float, f(198.0)),
+                input("glass_b", Float, f(228.0)),
+                input("frame_r", Float, f(52.0)),
+                input("frame_g", Float, f(58.0)),
+                input("frame_b", Float, f(66.0)),
+            ],
+            vec![
+                output("frames", Geometry, empty_geometry()),
+                output("glass", Geometry, empty_geometry()),
+            ],
+        ),
         // ---- SubD (pure) -------------------------------------------------
         spec(
             "subd.box",
@@ -1261,6 +1362,24 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             vec![output("geometry", Geometry, empty_geometry())],
         ),
         spec(
+            "material.pbr",
+            "Material PBR",
+            Transform,
+            true,
+            "Pure node tagging a geometry with a PBR material: applies RGB only when r, g and b are all >= 0 (negative defaults keep the source color), plus opacity/roughness/metalness (clamped by TriMesh::with_pbr) and an optional name.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("r", Float, f(-1.0)),
+                input("g", Float, f(-1.0)),
+                input("b", Float, f(-1.0)),
+                input("opacity", Float, f(1.0)),
+                input("roughness", Float, f(0.55)),
+                input("metalness", Float, f(0.0)),
+                input("name", String, s("")),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
             "transform.set_color",
             "Set Color",
             Transform,
@@ -1303,6 +1422,22 @@ pub fn node_catalog() -> Vec<NodeSpec> {
                 input("origin", Vec3, v(0.0, 0.0, 0.0)),
                 input("facing_deg", Float, f(0.0)),
                 input("tilt_deg", Float, f(0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "block.instance_array",
+            "Block Instance Array",
+            Transform,
+            true,
+            "Pure node placing scaled, Z-rotated, translated copies of a geometry from transforms_json: each entry is [x,y,z], [x,y,z,rot_z_deg], or an object {pos:[x,y,z], rot_z:deg, scale:[sx,sy,sz]}. Copies are merged into one geometry preserving the source color, name and PBR properties.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input(
+                    "transforms_json",
+                    String,
+                    s("[[0,0,0,0],[5,0,0,0]]"),
+                ),
             ],
             vec![output("geometry", Geometry, empty_geometry())],
         ),
@@ -1618,7 +1753,7 @@ mod tests {
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 104);
+        assert_eq!(catalog.len(), 112);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -1724,6 +1859,14 @@ mod tests {
             "arch.level_stack",
             "transform.color_pattern",
             "transform.orient",
+            "material.pbr",
+            "solid.boolean_union",
+            "solid.boolean_difference",
+            "solid.boolean_intersection",
+            "solid.slice_plane",
+            "arch.sweep_profile",
+            "arch.glass_curtain",
+            "block.instance_array",
         ] {
             find(&catalog, kind);
         }

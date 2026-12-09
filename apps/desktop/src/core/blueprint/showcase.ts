@@ -1,21 +1,24 @@
 /*
  * Built-in architectural showcase graphs (File -> Showcase).
  *
- * Three lightweight, 100% browser-compatible BlueprintGraphs built only from
+ * Four lightweight, 100% browser-compatible BlueprintGraphs built only from
  * nodes already present in catalog.ts / localEval.ts (panel.louvers,
- * transform.set_color, list.array_2d, list.collect_geometry-free exec chains
- * via output.viewport, arch.box_frame / window_bay / fluted_pier /
+ * transform.set_color, material.pbr, list.array_2d, list.collect_geometry-free
+ * exec chains via output.viewport, arch.box_frame / window_bay / fluted_pier /
  * tapered_piloti, solid.*, input.float_slider, math.lerp).
+ * Glazing wires opacity 0.42-0.50 / roughness 0.08-0.12 through material.pbr
+ * and mullions/frames get metalness 0.55-0.65 / roughness 0.28 brushed metal;
+ * output.viewport preserves those PBR fields into the Three.js viewport.
  *
  * Loaded strictly via the Rhino File menu — no toolbar preset pills.
  */
 import type { BlueprintGraph, NodeInstance, PinValue, Wire } from "../../types/blueprint";
 import { bv, fv, iv, sv, vecPin } from "./catalog";
 
-export type ShowcaseId = "kinetic" | "unite" | "som";
+export type ShowcaseId = "kinetic" | "unite" | "som" | "harbin";
 
 /* ------------------------------------------------------------------ */
-/* Tiny graph builder so the three demos stay terse and wire-safe      */
+/* Tiny graph builder so the four demos stay terse and wire-safe      */
 /* ------------------------------------------------------------------ */
 
 interface Builder {
@@ -104,6 +107,36 @@ function coloured(
   return id;
 }
 
+/**
+ * material.pbr node chained after `src`. Colour is left untouched
+ * (r=g=b=-1, per catalog: colour only applies when all >= 0), so chain it
+ * after `coloured(...)`; PBR fields survive list.array_2d and
+ * output.viewport. Returns the pbr node id — wire THAT onward.
+ */
+function pbr(
+  b: Builder,
+  id: string,
+  x: number,
+  src: string,
+  srcPin: string,
+  opacity: number,
+  roughness: number,
+  metalness: number,
+  name: string,
+): string {
+  b.node(id, "material.pbr", x, null, {
+    r: fv(-1),
+    g: fv(-1),
+    b: fv(-1),
+    opacity: fv(opacity),
+    roughness: fv(roughness),
+    metalness: fv(metalness),
+    name: sv(name),
+  });
+  b.wire(src, srcPin, id, "geometry");
+  return id;
+}
+
 /* ===================================================================== */
 /* 1. Kinetic breathing louver stadium                                   */
 /* ===================================================================== */
@@ -133,6 +166,8 @@ function kineticGraph(): BlueprintGraph {
   });
   b.wire("open_angle", "result", "louvers", "open_angle_deg");
   const louversCol = coloured(b, "louvers_color", 1200, "louvers", "geometry", 196, 158, 92, "KineticLouvers");
+  // Champagne metallic veil: brushed metal, fully opaque.
+  const louversPbr = pbr(b, "louvers_pbr", 1350, louversCol, "geometry", 1, 0.28, 0.55, "KineticLouvers");
 
   // Retractable skylight canopy cone + glass drum + concrete core + deck.
   b.node("canopy", "solid.cone", 900, null, {
@@ -142,6 +177,8 @@ function kineticGraph(): BlueprintGraph {
     base: vecPin(0, 0, 11),
   });
   const canopyCol = coloured(b, "canopy_color", 1200, "canopy", "geometry", 232, 230, 222, "SkylightCanopy");
+  // Retractable oculus roof: translucent so the pitch shows through when closed.
+  const canopyPbr = pbr(b, "canopy_pbr", 1350, canopyCol, "geometry", 0.5, 0.1, 0.1, "SkylightCanopy");
   b.node("glass_drum", "solid.cylinder", 900, null, {
     radius: fv(16),
     height: fv(10.5),
@@ -149,6 +186,8 @@ function kineticGraph(): BlueprintGraph {
     base: vecPin(0, 0, 0.3),
   });
   const glassCol = coloured(b, "glass_color", 1200, "glass_drum", "geometry", 96, 154, 172, "GlassDrum");
+  // Sky-blue glass drum: real translucent PBR glass over the stadium core.
+  const glassPbr = pbr(b, "glass_pbr", 1350, glassCol, "geometry", 0.48, 0.1, 0.08, "GlassDrum");
   b.node("core", "solid.cylinder", 900, null, {
     radius: fv(13),
     height: fv(11),
@@ -169,11 +208,11 @@ function kineticGraph(): BlueprintGraph {
   vps.push(viewport(b, "vp_core", 1500, "StadiumCore", "StadiumCore", "Architecture", 186, 182, 172));
   b.wire(coreCol, "geometry", "vp_core", "geometry");
   vps.push(viewport(b, "vp_glass", 1500, "GlassDrum", "GlassDrum", "Glazing", 96, 154, 172));
-  b.wire(glassCol, "geometry", "vp_glass", "geometry");
+  b.wire(glassPbr, "geometry", "vp_glass", "geometry");
   vps.push(viewport(b, "vp_canopy", 1500, "SkylightCanopy", "SkylightCanopy", "Roof", 232, 230, 222));
-  b.wire(canopyCol, "geometry", "vp_canopy", "geometry");
+  b.wire(canopyPbr, "geometry", "vp_canopy", "geometry");
   vps.push(viewport(b, "vp_louvers", 1500, "KineticLouvers", "KineticLouvers", "Facade", 196, 158, 92));
-  b.wire(louversCol, "geometry", "vp_louvers", "geometry");
+  b.wire(louversPbr, "geometry", "vp_louvers", "geometry");
 
   b.execChain(vps);
   return toGraph(
@@ -299,6 +338,9 @@ function uniteGraph(): BlueprintGraph {
   });
   const frameCol = coloured(b, "win_frame_color", 900, "win_bay", "frame", 92, 78, 58, "WindowFrames");
   const glassCol = coloured(b, "win_glass_color", 900, "win_bay", "glass", 84, 148, 168, "WindowGlass");
+  // Bronze window frames: brushed metal. Glazed mid-street: translucent glass.
+  const framePbr = pbr(b, "win_frame_pbr", 1050, frameCol, "geometry", 1, 0.28, 0.65, "WindowFrames");
+  const glassPbr = pbr(b, "win_glass_pbr", 1050, glassCol, "geometry", 0.46, 0.1, 0.05, "WindowGlass");
   const winArray = (id: string, src: string): string => {
     b.node(id, "list.array_2d", 1200, null, {
       count_x: iv(6),
@@ -311,8 +353,8 @@ function uniteGraph(): BlueprintGraph {
     b.wire(src, "geometry", id, "geometry");
     return id;
   };
-  const frameArray = winArray("win_frame_array", frameCol);
-  const glassArray = winArray("win_glass_array", glassCol);
+  const frameArray = winArray("win_frame_array", framePbr);
+  const glassArray = winArray("win_glass_array", glassPbr);
   vps.push(viewport(b, "vp_win_frame", 1800, "WindowFrames", "WindowFrames", "Facade", 92, 78, 58));
   b.wire(frameArray, "geometry", "vp_win_frame", "geometry");
   vps.push(viewport(b, "vp_win_glass", 1800, "WindowGlass", "WindowGlass", "Glazing", 84, 148, 168));
@@ -388,6 +430,8 @@ function somGraph(): BlueprintGraph {
       origin: vecPin(origin[0], origin[1], origin[2]),
     });
     const col = coloured(b, `${prefix}_pier_color`, 900, `${prefix}_pier`, "geometry", 38, 34, 32, "FlutedPiers");
+    // Fluted black terracotta: subtle glazed-ceramic sheen, fully opaque.
+    const pierPbr = pbr(b, `${prefix}_pier_pbr`, 1050, col, "geometry", 1, 0.25, 0.1, "FlutedPiers");
     b.node(`${prefix}_array`, "list.array_2d", 1200, null, {
       count_x: iv(6),
       count_y: iv(10),
@@ -396,7 +440,7 @@ function somGraph(): BlueprintGraph {
       step_z: fv(3.8),
       merge: bv(true),
     });
-    b.wire(col, "geometry", `${prefix}_array`, "geometry");
+    b.wire(pierPbr, "geometry", `${prefix}_array`, "geometry");
     const vpId = `vp_${prefix}_piers`;
     vps.push(viewport(b, vpId, 2100, prefix === "front" ? "FlutedPiersFront" : "FlutedPiersRear", `FlutedPiers${prefix}`, "Facade", 38, 34, 32));
     b.wire(`${prefix}_array`, "geometry", vpId, "geometry");
@@ -417,6 +461,9 @@ function somGraph(): BlueprintGraph {
   });
   const frameCol = coloured(b, "win_frame_color", 900, "win_bay", "frame", 124, 98, 62, "BronzeFrames");
   const glassCol = coloured(b, "win_glass_color", 900, "win_bay", "glass", 64, 98, 118, "TowerGlass");
+  // Bronze mullions: brushed metal. Recessed bays: translucent low-E glass.
+  const framePbr = pbr(b, "win_frame_pbr", 1050, frameCol, "geometry", 1, 0.28, 0.65, "BronzeFrames");
+  const glassPbr = pbr(b, "win_glass_pbr", 1050, glassCol, "geometry", 0.44, 0.08, 0.12, "TowerGlass");
   const winArray = (id: string, src: string): string => {
     b.node(id, "list.array_2d", 1200, null, {
       count_x: iv(5),
@@ -429,8 +476,8 @@ function somGraph(): BlueprintGraph {
     b.wire(src, "geometry", id, "geometry");
     return id;
   };
-  const frameArray = winArray("win_frame_array", frameCol);
-  const glassArray = winArray("win_glass_array", glassCol);
+  const frameArray = winArray("win_frame_array", framePbr);
+  const glassArray = winArray("win_glass_array", glassPbr);
   vps.push(viewport(b, "vp_win_frame", 2100, "BronzeFrames", "BronzeFrames", "Facade", 124, 98, 62));
   b.wire(frameArray, "geometry", "vp_win_frame", "geometry");
   vps.push(viewport(b, "vp_win_glass", 2100, "TowerGlass", "TowerGlass", "Glazing", 64, 98, 118));
@@ -449,10 +496,12 @@ function somGraph(): BlueprintGraph {
   });
   const lobbyFrameCol = coloured(b, "lobby_frame_color", 900, "lobby_bay", "frame", 124, 98, 62, "LobbyFrames");
   const lobbyGlassCol = coloured(b, "lobby_glass_color", 900, "lobby_bay", "glass", 84, 124, 140, "LobbyGlass");
+  const lobbyFramePbr = pbr(b, "lobby_frame_pbr", 1050, lobbyFrameCol, "geometry", 1, 0.28, 0.65, "LobbyFrames");
+  const lobbyGlassPbr = pbr(b, "lobby_glass_pbr", 1050, lobbyGlassCol, "geometry", 0.44, 0.08, 0.12, "LobbyGlass");
   vps.push(viewport(b, "vp_lobby_frame", 2100, "LobbyFrames", "LobbyFrames", "Facade", 124, 98, 62));
-  b.wire(lobbyFrameCol, "geometry", "vp_lobby_frame", "geometry");
+  b.wire(lobbyFramePbr, "geometry", "vp_lobby_frame", "geometry");
   vps.push(viewport(b, "vp_lobby_glass", 2100, "LobbyGlass", "LobbyGlass", "Glazing", 84, 124, 140));
-  b.wire(lobbyGlassCol, "geometry", "vp_lobby_glass", "geometry");
+  b.wire(lobbyGlassPbr, "geometry", "vp_lobby_glass", "geometry");
 
   b.node("canopy", "solid.box", 600, null, {
     width: fv(16),
@@ -461,8 +510,9 @@ function somGraph(): BlueprintGraph {
     center: vecPin(7.5, -2.2, 3.9),
   });
   const canopyCol = coloured(b, "canopy_color", 900, "canopy", "geometry", 62, 56, 50, "LobbyCanopy");
+  const canopyPbr = pbr(b, "canopy_pbr", 1050, canopyCol, "geometry", 1, 0.28, 0.55, "LobbyCanopy");
   vps.push(viewport(b, "vp_canopy", 2100, "LobbyCanopy", "LobbyCanopy", "Structure", 62, 56, 50));
-  b.wire(canopyCol, "geometry", "vp_canopy", "geometry");
+  b.wire(canopyPbr, "geometry", "vp_canopy", "geometry");
 
   // Setback glazed penthouse crowning the 10-story grid.
   b.node("penthouse", "arch.box_frame", 600, null, {
@@ -490,10 +540,13 @@ function somGraph(): BlueprintGraph {
   });
   const pentFrameCol = coloured(b, "pent_frame_color", 900, "pent_glass_bay", "frame", 124, 98, 62, "PenthouseFrames");
   const pentGlassCol = coloured(b, "pent_glass_color", 900, "pent_glass_bay", "glass", 92, 130, 148, "PenthouseGlass");
+  // Rooftop terrace glazing: metallic mullions + translucent low-E glass.
+  const pentFramePbr = pbr(b, "pent_frame_pbr", 1050, pentFrameCol, "geometry", 1, 0.28, 0.65, "PenthouseFrames");
+  const pentGlassPbr = pbr(b, "pent_glass_pbr", 1050, pentGlassCol, "geometry", 0.44, 0.08, 0.12, "PenthouseGlass");
   vps.push(viewport(b, "vp_pent_frame", 2100, "PenthouseFrames", "PenthouseFrames", "Facade", 124, 98, 62));
-  b.wire(pentFrameCol, "geometry", "vp_pent_frame", "geometry");
+  b.wire(pentFramePbr, "geometry", "vp_pent_frame", "geometry");
   vps.push(viewport(b, "vp_pent_glass", 2100, "PenthouseGlass", "PenthouseGlass", "Glazing", 92, 130, 148));
-  b.wire(pentGlassCol, "geometry", "vp_pent_glass", "geometry");
+  b.wire(pentGlassPbr, "geometry", "vp_pent_glass", "geometry");
 
   b.node("pent_roof", "solid.box", 600, null, {
     width: fv(9.6),
@@ -512,6 +565,93 @@ function somGraph(): BlueprintGraph {
   );
 }
 
+/* ===================================================================== */
+/* 4. Harbin Opera House: crystalline diagrid dome over a warm core       */
+/* ===================================================================== */
+
+function harbinGraph(): BlueprintGraph {
+  const b = createBuilder();
+  const vps: string[] = [];
+
+  // Plinth + warm wood auditorium core (seen glowing through the dome glass).
+  b.node("plinth", "solid.box", 600, null, {
+    width: fv(40),
+    depth: fv(28),
+    height: fv(0.6),
+    center: vecPin(0, 0, 0.3),
+  });
+  vps.push(viewport(b, "vp_plinth", 1800, "OperaPlinth", "OperaPlinth", "Site", 168, 160, 148));
+  b.wire("plinth", "geometry", "vp_plinth", "geometry");
+
+  b.node("auditorium", "solid.cylinder", 600, null, {
+    radius: fv(9),
+    height: fv(10),
+    segments: iv(36),
+    base: vecPin(0, 2, 0.6),
+  });
+  const coreCol = coloured(b, "auditorium_color", 900, "auditorium", "geometry", 184, 126, 72, "AuditoriumCore");
+  vps.push(viewport(b, "vp_auditorium", 1800, "AuditoriumCore", "AuditoriumCore", "Architecture", 184, 126, 72));
+  b.wire(coreCol, "geometry", "vp_auditorium", "geometry");
+
+  b.node("stage_tower", "solid.box", 600, null, {
+    width: fv(16),
+    depth: fv(8),
+    height: fv(14),
+    center: vecPin(-4, 10, 7.6),
+  });
+  const stageCol = coloured(b, "stage_color", 900, "stage_tower", "geometry", 196, 124, 76, "StageTower");
+  vps.push(viewport(b, "vp_stage", 1800, "StageTower", "StageTower", "Architecture", 196, 124, 76));
+  b.wire(stageCol, "geometry", "vp_stage", "geometry");
+
+  // Crystalline sky-blue dome glass: opacity 0.42 so the warm core glows inside.
+  b.node("dome", "solid.cone", 600, null, {
+    radius: fv(15),
+    height: fv(7),
+    segments: iv(36),
+    base: vecPin(0, 2, 4),
+  });
+  const domeCol = coloured(b, "dome_color", 900, "dome", "geometry", 120, 186, 214, "OperaDomeGlass");
+  const domePbr = pbr(b, "dome_pbr", 1050, domeCol, "geometry", 0.42, 0.08, 0.08, "OperaDomeGlass");
+  vps.push(viewport(b, "vp_dome", 1800, "OperaDomeGlass", "OperaDomeGlass", "Glazing", 120, 186, 214));
+  b.wire(domePbr, "geometry", "vp_dome", "geometry");
+
+  // Metallic diagrid ring wrapping the dome.
+  b.node("diagrid", "panel.louvers", 600, null, {
+    u_divs: iv(36),
+    v_divs: iv(6),
+    blade_d: fv(0.5),
+    blade_t: fv(0.08),
+    along_u: bv(true),
+    radius: fv(15.5),
+    height: fv(11),
+    center: vecPin(0, 2, 0.6),
+    open_angle_deg: fv(45),
+  });
+  const diagridCol = coloured(b, "diagrid_color", 900, "diagrid", "geometry", 148, 168, 184, "DiagridFrames");
+  const diagridPbr = pbr(b, "diagrid_pbr", 1050, diagridCol, "geometry", 1, 0.28, 0.65, "DiagridFrames");
+  vps.push(viewport(b, "vp_diagrid", 1800, "DiagridFrames", "DiagridFrames", "Facade", 148, 168, 184));
+  b.wire(diagridPbr, "geometry", "vp_diagrid", "geometry");
+
+  // Glazed entrance pavilion.
+  b.node("entrance", "solid.box", 600, null, {
+    width: fv(12),
+    depth: fv(3),
+    height: fv(4),
+    center: vecPin(0, -12, 2.6),
+  });
+  const entranceCol = coloured(b, "entrance_color", 900, "entrance", "geometry", 110, 176, 204, "OperaEntranceGlass");
+  const entrancePbr = pbr(b, "entrance_pbr", 1050, entranceCol, "geometry", 0.44, 0.08, 0.08, "OperaEntranceGlass");
+  vps.push(viewport(b, "vp_entrance", 1800, "OperaEntranceGlass", "OperaEntranceGlass", "Glazing", 110, 176, 204));
+  b.wire(entrancePbr, "geometry", "vp_entrance", "geometry");
+
+  b.execChain(vps);
+  return toGraph(
+    "showcase_harbin_opera",
+    "Harbin Opera House — crystalline sky-blue diagrid dome (translucent PBR glass, opacity 0.42) over a warm wood auditorium core, metallic diagrid frames and glazed entrance.",
+    b,
+  );
+}
+
 /* ------------------------------------------------------------------ */
 
 export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
@@ -522,5 +662,7 @@ export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
       return uniteGraph();
     case "som":
       return somGraph();
+    case "harbin":
+      return harbinGraph();
   }
 }

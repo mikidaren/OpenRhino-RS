@@ -3,9 +3,10 @@
 use std::collections::HashMap;
 
 use openrhino_geom::{
-    beam_between, extract_coplanar_face_region, extrude_curve, inset_face_region, linear_array,
-    make_box, make_cone, make_cylinder, make_plane_surface, make_sphere, make_torus, mirror_mesh,
-    pipe_curve, polar_array, push_pull_face_region, sweep_rect_along_curve, Curve, Plane, TriMesh,
+    beam_between, csg_difference, csg_intersection, csg_union, extract_coplanar_face_region,
+    extrude_curve, inset_face_region, linear_array, make_box, make_cone, make_cylinder,
+    make_plane_surface, make_sphere, make_torus, mirror_mesh, pipe_curve, polar_array,
+    push_pull_face_region, split_mesh_by_plane, sweep_rect_along_curve, Curve, Plane, TriMesh,
     Vec3,
 };
 use openrhino_nurbs::{BrepFace, BrepSolid, ControlPoint, NurbsCurve, NurbsSurface};
@@ -114,6 +115,50 @@ impl SceneDoc {
                 *vertex = transform(*vertex);
             }
         }
+    }
+
+    /// Shared `BooleanUnion`/`BooleanDifference`/`BooleanIntersection`
+    /// driver: resolve the two operand meshes, run `op`, drop both
+    /// inputs and push the result (now the last mesh, i.e. the target
+    /// of following commands) carrying `mesh_a`'s material.
+    fn apply_boolean(
+        &mut self,
+        parsed: &Parsed,
+        label: &str,
+        suffix: &str,
+        op: fn(&TriMesh, &TriMesh) -> TriMesh,
+    ) -> CliResult<String> {
+        let (index_a, index_b) = resolve_csg_pair(&self.meshes, parsed, label)?;
+        let mesh_a = self.meshes[index_a].clone();
+        let mesh_b = self.meshes[index_b].clone();
+        let name_a = mesh_a.name.clone();
+        let name_b = mesh_b.name.clone();
+        let mut result = op(&mesh_a, &mesh_b);
+        // `csg_*` already preserves `a`'s metadata; restate it so the
+        // material survives any operand-specific shortcut in `geom`.
+        result.id = mesh_a.id.clone();
+        result.layer = mesh_a.layer.clone();
+        result.color = mesh_a.color;
+        result.opacity = mesh_a.opacity;
+        result.roughness = mesh_a.roughness;
+        result.metalness = mesh_a.metalness;
+        result.name = if name_a.trim().is_empty() {
+            label.to_string()
+        } else {
+            format!("{name_a}_{suffix}")
+        };
+        let result_name = result.name.clone();
+        let (high, low) = if index_a > index_b {
+            (index_a, index_b)
+        } else {
+            (index_b, index_a)
+        };
+        self.meshes.remove(high);
+        self.meshes.remove(low);
+        self.meshes.push(result);
+        Ok(format!(
+            "{label}: '{name_a}' and '{name_b}' replaced by '{result_name}'"
+        ))
     }
 
     fn apply_one(&mut self, raw: &str) -> CliResult<String> {
@@ -782,6 +827,96 @@ impl SceneDoc {
                     "Converted last SubD mesh '{name}' to NURBS ({face_count} patches)"
                 ))
             }
+            "booleanunion" | "union" | "csgunion" => {
+                self.apply_boolean(&parsed, "BooleanUnion", "union", csg_union)
+            }
+            "booleandifference" | "diff" | "subtract" | "csgdiff" => {
+                self.apply_boolean(&parsed, "BooleanDifference", "difference", csg_difference)
+            }
+            "booleanintersection" | "intersect" | "csgintersect" => {
+                self.apply_boolean(
+                    &parsed,
+                    "BooleanIntersection",
+                    "intersection",
+                    csg_intersection,
+                )
+            }
+            "sliceplane" | "splitplane" | "clipplane" => {
+                let (origin, normal, cap) = parse_slice_plane(&parsed)?;
+                let index = self.meshes.len().checked_sub(1).ok_or_else(|| {
+                    "SlicePlane needs a mesh; create one first".to_string()
+                })?;
+                let source = self.meshes[index].clone();
+                if source.triangle_count() == 0 {
+                    return Err("SlicePlane: target mesh has no triangles".to_string());
+                }
+                let base_name = if source.name.trim().is_empty() {
+                    "Mesh".to_string()
+                } else {
+                    source.name.clone()
+                };
+                let (mut front, mut back) =
+                    split_mesh_by_plane(&source, origin, normal, cap);
+                front.name = format!("{base_name}_front");
+                back.name = format!("{base_name}_back");
+                let mut parts: Vec<String> = Vec::new();
+                let mut replacements: Vec<TriMesh> = Vec::new();
+                if front.triangle_count() > 0 {
+                    parts.push(format!("front '{}'", front.name));
+                    replacements.push(front);
+                }
+                if back.triangle_count() > 0 {
+                    parts.push(format!("back '{}'", back.name));
+                    replacements.push(back);
+                }
+                if replacements.is_empty() {
+                    return Err(
+                        "SlicePlane: plane does not cut the target mesh (both halves empty)"
+                            .to_string(),
+                    );
+                }
+                self.meshes.remove(index);
+                self.meshes.extend(replacements);
+                Ok(format!(
+                    "SlicePlane split '{base_name}' into {} (cap={cap})",
+                    parts.join(" + ")
+                ))
+            }
+            "setmaterial" | "material" | "pbr" => {
+                let red = parsed.num(0, &["red", "r"], f64::NAN)?;
+                let green = parsed.num(1, &["green", "g"], f64::NAN)?;
+                let blue = parsed.num(2, &["blue", "b"], f64::NAN)?;
+                if !red.is_finite() || !green.is_finite() || !blue.is_finite() {
+                    return Err(
+                        "SetMaterial usage: SetMaterial <r> <g> <b> [opacity] [roughness] [metalness]"
+                            .to_string(),
+                    );
+                }
+                for (label, value) in [("red", red), ("green", green), ("blue", blue)] {
+                    if !(0.0..=255.0).contains(&value) {
+                        return Err(format!(
+                            "SetMaterial {label} must be in 0..=255, got {value}"
+                        ));
+                    }
+                }
+                let opacity = parsed.num(3, &["opacity", "alpha", "a"], 1.0)? as f32;
+                let roughness = parsed.num(4, &["roughness"], 0.55)? as f32;
+                let metalness = parsed.num(5, &["metalness", "metallic"], 0.0)? as f32;
+                let color = [red as u8, green as u8, blue as u8];
+                // `SceneDoc` has no selection list: like Move/Rotate/Scale,
+                // the target is the last mesh.
+                let mesh = self.meshes.last_mut().ok_or_else(|| {
+                    "SetMaterial needs a mesh; create one first".to_string()
+                })?;
+                let name = mesh.name.clone();
+                let mut updated = mesh.clone().with_pbr(opacity, roughness, metalness);
+                updated.color = color;
+                *mesh = updated;
+                Ok(format!(
+                    "SetMaterial on '{name}': color {:?} opacity {} roughness {} metalness {}",
+                    mesh.color, mesh.opacity, mesh.roughness, mesh.metalness
+                ))
+            }
             "what" | "info" => Ok(format!(
                 "What: {} mesh(es), {} curve(s), volume {}, surface area {}",
                 self.meshes.len(),
@@ -802,7 +937,8 @@ impl SceneDoc {
                 "unknown command '{other}'; supported: Box, Cylinder, Sphere, Cone, Torus, \
                  Plane, Rectangle, Circle, Line, ExtrudeCrv, Pipe, Beam, ArcPlane, SweepRect, \
                  ArrayPolar, ArrayLinear, Copy, Move, Rotate, Scale, \
-                 Mirror, PushPull, Inset, What, Clear, \
+                 Mirror, PushPull, Inset, BooleanUnion, BooleanDifference, BooleanIntersection, \
+                 SlicePlane, SetMaterial, What, Clear, \
                  SubDBox, SubDSphere, SubDCylinder, SubDTorus, SubDPlane, SubDSubdivide, \
                  SubDExtrude, SubDInset, SubDCrease, SubDReflect, SubDTab, ToggleSubD, ToNURBS"
             )),
@@ -1078,6 +1214,172 @@ fn parse_cap(parsed: &Parsed) -> bool {
         );
     }
     true
+}
+
+/// Find a mesh by exact id, exact name, case-insensitive id/name, or
+/// (fallback) a positional index token. `exclude` keeps the second
+/// operand from resolving to the first when both share a name.
+fn find_mesh_index(
+    meshes: &[TriMesh],
+    token: &str,
+    exclude: Option<usize>,
+) -> Option<usize> {
+    let token = token.trim();
+    if token.is_empty() {
+        return None;
+    }
+    // Pass 0: exact id/name; pass 1: case-insensitive id/name.
+    for exact in [true, false] {
+        for (index, mesh) in meshes.iter().enumerate() {
+            if Some(index) == exclude {
+                continue;
+            }
+            let matched = if exact {
+                mesh.id == token || mesh.name == token
+            } else {
+                mesh.id.eq_ignore_ascii_case(token) || mesh.name.eq_ignore_ascii_case(token)
+            };
+            if matched {
+                return Some(index);
+            }
+        }
+    }
+    if let Ok(index) = token.parse::<usize>() {
+        if index < meshes.len() && Some(index) != exclude {
+            return Some(index);
+        }
+    }
+    None
+}
+
+/// Resolve the two CSG operands: explicit `[a] [b]` tokens (matched by
+/// id or name, or `a=`/`b=` keys) win; with no tokens the last two
+/// meshes are used (there is no selection list on `SceneDoc`). With a
+/// single token the other operand is the last mesh distinct from it.
+fn resolve_csg_pair(
+    meshes: &[TriMesh],
+    parsed: &Parsed,
+    label: &str,
+) -> CliResult<(usize, usize)> {
+    let usage = format!("{label} needs 2 meshes: {label} [a] [b] or create two meshes first");
+    if meshes.len() < 2 {
+        return Err(usage);
+    }
+    let token_a = parsed
+        .kv
+        .get("a")
+        .or_else(|| parsed.kv.get("first"))
+        .or_else(|| parsed.kv.get("mesh1"))
+        .or_else(|| parsed.pos.first());
+    let token_b = parsed
+        .kv
+        .get("b")
+        .or_else(|| parsed.kv.get("second"))
+        .or_else(|| parsed.kv.get("mesh2"))
+        .or_else(|| parsed.pos.get(1));
+    let index_a = match token_a {
+        Some(token) => find_mesh_index(meshes, token, None)
+            .ok_or_else(|| format!("{label}: no mesh matches '{token}' (id or name)"))?,
+        None => meshes.len() - 2,
+    };
+    let index_b = match token_b {
+        Some(token) => find_mesh_index(meshes, token, Some(index_a))
+            .ok_or_else(|| format!("{label}: no mesh matches '{token}' (id or name)"))?,
+        // Default second operand: the last mesh other than `a`.
+        None if index_a == meshes.len() - 1 => meshes.len() - 2,
+        None => meshes.len() - 1,
+    };
+    if index_a == index_b {
+        return Err(format!("{label}: operands must be two different meshes"));
+    }
+    Ok((index_a, index_b))
+}
+
+/// Parse `SlicePlane [ox oy oz nx ny nz [cap]]`, the vector form
+/// `SlicePlane ox,oy,oz nx,ny,nz [cap]`, or `origin=`/`normal=` keys.
+/// Defaults: origin `(0,0,0)`, normal `(0,0,1)`, `cap = true`.
+fn parse_slice_plane(parsed: &Parsed) -> CliResult<(Vec3, Vec3, bool)> {
+    let usage = "SlicePlane usage: SlicePlane [ox oy oz nx ny nz [cap]]".to_string();
+    let mut origin = parsed
+        .vec_arg(None, &["origin", "at", "o"])?
+        .unwrap_or(Vec3::zero());
+    let mut normal = parsed
+        .vec_arg(None, &["normal", "n", "axis"])?
+        .unwrap_or(Vec3::unit_z());
+    let mut cap = parse_cap(parsed);
+
+    let mut vectors: Vec<Vec3> = Vec::new();
+    let mut numbers: Vec<f64> = Vec::new();
+    for token in &parsed.pos {
+        let word = token.trim().to_ascii_lowercase();
+        match word.as_str() {
+            "nocap" | "no_cap" | "uncapped" | "open" | "false" | "no" | "off" => {
+                cap = false;
+                continue;
+            }
+            "cap" | "capped" | "true" | "yes" | "on" => {
+                cap = true;
+                continue;
+            }
+            _ => {}
+        }
+        if token.contains(',') || token.starts_with('[') || token.starts_with('(') {
+            vectors.push(parse_vec3(token, "SlicePlane vector")?);
+        } else {
+            numbers.push(parse_f64(token, "SlicePlane argument")?);
+        }
+    }
+    if let Some(value) = parsed.kv.get("cap") {
+        cap = !matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "false" | "0" | "no" | "off"
+        );
+    }
+    match vectors.len() {
+        0 => {}
+        1 => {
+            if parsed.kv.contains_key("origin")
+                || parsed.kv.contains_key("at")
+                || parsed.kv.contains_key("o")
+            {
+                normal = vectors[0];
+            } else if parsed.kv.contains_key("normal")
+                || parsed.kv.contains_key("n")
+                || parsed.kv.contains_key("axis")
+            {
+                origin = vectors[0];
+            } else {
+                origin = vectors[0];
+            }
+        }
+        2 => {
+            origin = vectors[0];
+            normal = vectors[1];
+        }
+        _ => return Err(usage),
+    }
+    if vectors.is_empty() {
+        match numbers.len() {
+            0 => {}
+            6 | 7 => {
+                origin = Vec3::new(numbers[0], numbers[1], numbers[2]);
+                normal = Vec3::new(numbers[3], numbers[4], numbers[5]);
+                if numbers.len() == 7 {
+                    cap = numbers[6] != 0.0;
+                }
+            }
+            _ => return Err(usage),
+        }
+    } else if numbers.len() == 1 {
+        // `SlicePlane ox,oy,oz nx,ny,nz <cap>`: a lone trailing number.
+        cap = numbers[0] != 0.0;
+    } else if !numbers.is_empty() {
+        return Err(usage);
+    }
+    if normal == Vec3::zero() {
+        return Err("SlicePlane normal must be a non-zero vector".to_string());
+    }
+    Ok((origin, normal, cap))
 }
 
 fn parse_move_delta(parsed: &Parsed) -> CliResult<Vec3> {

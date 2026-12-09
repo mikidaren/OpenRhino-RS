@@ -1079,6 +1079,571 @@ function loftSectionsMesh(sections: CurveData[], capEnds: boolean): MeshBuildRes
   return { mesh };
 }
 
+/* ---- Wave-J browser parity: PBR material, booleans, slice, sweep, ---- */
+/* ---- glass curtain and block instance arrays.                     ---- */
+
+function clamp01Local(value: number, fallback: number): number {
+  return Math.min(1, Math.max(0, finiteOr(value, fallback)));
+}
+
+/** Copies PBR fields (opacity/roughness/metalness) when the source defines them. */
+function copyPbrLocal(source: TriMeshData, target: TriMeshData): void {
+  if (source.opacity !== undefined) target.opacity = source.opacity;
+  if (source.roughness !== undefined) target.roughness = source.roughness;
+  if (source.metalness !== undefined) target.metalness = source.metalness;
+}
+
+function applyPbrLocal(
+  mesh: TriMeshData, opacity: number, roughness: number, metalness: number,
+): TriMeshData {
+  mesh.opacity = clamp01Local(opacity, 1);
+  mesh.roughness = clamp01Local(roughness, 0.55);
+  mesh.metalness = clamp01Local(metalness, 0);
+  return mesh;
+}
+
+type BBoxLocal = { min: Pt; max: Pt };
+
+function meshBBoxLocal(mesh: TriMeshData): BBoxLocal | null {
+  if (mesh.positions.length === 0) return null;
+  const min: Pt = [Infinity, Infinity, Infinity];
+  const max: Pt = [-Infinity, -Infinity, -Infinity];
+  for (const p of mesh.positions) {
+    for (let axis = 0; axis < 3; axis += 1) {
+      const v = p[axis] as number;
+      if (v < (min[axis] as number)) min[axis] = v;
+      if (v > (max[axis] as number)) max[axis] = v;
+    }
+  }
+  return { min, max };
+}
+
+function centroidInBBoxLocal(c: Pt, bbox: BBoxLocal): boolean {
+  return (
+    c[0] >= bbox.min[0] && c[0] <= bbox.max[0] &&
+    c[1] >= bbox.min[1] && c[1] <= bbox.max[1] &&
+    c[2] >= bbox.min[2] && c[2] <= bbox.max[2]
+  );
+}
+
+/** Browser CSG fallback: keep source triangles whose centroid is in/out of bbox. */
+function filterTrianglesByBBoxLocal(
+  source: TriMeshData, bbox: BBoxLocal | null, keepInside: boolean,
+): TriMeshData {
+  const mesh = emptyMeshData(source.name);
+  mesh.color = [...source.color] as [number, number, number];
+  copyPbrLocal(source, mesh);
+  if (!bbox) return mesh;
+  for (let i = 0; i + 2 < source.indices.length; i += 3) {
+    const a = source.positions[source.indices[i] as number];
+    const b = source.positions[source.indices[i + 1] as number];
+    const c = source.positions[source.indices[i + 2] as number];
+    if (!a || !b || !c) continue;
+    const centroid: Pt = [
+      (a[0] + b[0] + c[0]) / 3,
+      (a[1] + b[1] + c[1]) / 3,
+      (a[2] + b[2] + c[2]) / 3,
+    ];
+    if (centroidInBBoxLocal(centroid, bbox) === keepInside) addTri(mesh, a, b, c);
+  }
+  return mesh;
+}
+
+function booleanFallbackLocal(
+  a: TriMeshData, b: TriMeshData, op: "union" | "difference" | "intersection",
+): TriMeshData {
+  if (op === "union") {
+    const merged = mergeMeshes([a, b]);
+    merged.color = [...a.color] as [number, number, number];
+    if (a.name) merged.name = a.name;
+    copyPbrLocal(a, merged);
+    return merged;
+  }
+  const bboxA = meshBBoxLocal(a);
+  const bboxB = meshBBoxLocal(b);
+  if (op === "difference") {
+    if (!bboxB) return cloneMesh(a);
+    return filterTrianglesByBBoxLocal(a, bboxB, false);
+  }
+  if (!bboxA || !bboxB) {
+    const mesh = emptyMeshData(a.name);
+    mesh.color = [...a.color] as [number, number, number];
+    copyPbrLocal(a, mesh);
+    return mesh;
+  }
+  const merged = mergeMeshes([
+    filterTrianglesByBBoxLocal(a, bboxB, true),
+    filterTrianglesByBBoxLocal(b, bboxA, true),
+  ]);
+  merged.color = [...a.color] as [number, number, number];
+  if (a.name) merged.name = a.name;
+  copyPbrLocal(a, merged);
+  return merged;
+}
+
+function clipPolygonByPlaneLocal(
+  polygon: Pt[], origin: Pt, normal: Pt, keepPositive: boolean,
+): Pt[] {
+  if (polygon.length === 0) return [];
+  const signed = (p: Pt): number => dotPt(subPt(p, origin), normal);
+  const inside = (p: Pt): boolean => (keepPositive ? signed(p) >= 0 : signed(p) <= 0);
+  const out: Pt[] = [];
+  let prev = polygon[polygon.length - 1] as Pt;
+  let prevIn = inside(prev);
+  let prevD = signed(prev);
+  for (const curr of polygon) {
+    const currIn = inside(curr);
+    const currD = signed(curr);
+    if (currIn !== prevIn) {
+      const denom = prevD - currD;
+      const t = Math.abs(denom) > 1e-30 ? prevD / denom : 0;
+      out.push([
+        prev[0] + (curr[0] - prev[0]) * t,
+        prev[1] + (curr[1] - prev[1]) * t,
+        prev[2] + (curr[2] - prev[2]) * t,
+      ]);
+    }
+    if (currIn) out.push(curr);
+    prev = curr;
+    prevIn = currIn;
+    prevD = currD;
+  }
+  return out;
+}
+
+/** Clips every triangle by (origin, normal) into front (normal side) / back. */
+function slicePlaneMeshesLocal(
+  source: TriMeshData, originVec: Vec3, normalVec: Vec3, cap: boolean,
+): { front: TriMeshData; back: TriMeshData } {
+  const origin = toPt(originVec);
+  const rawNormal = toPt(normalVec);
+  const len = lengthPt(rawNormal);
+  if (!Number.isFinite(len) || len < 1e-12 || !isFinitePt(origin)) {
+    const front = cloneMesh(source);
+    const back = emptyMeshData(source.name);
+    back.color = [...source.color] as [number, number, number];
+    copyPbrLocal(source, back);
+    return { front, back };
+  }
+  const normal: Pt = [rawNormal[0] / len, rawNormal[1] / len, rawNormal[2] / len];
+  const front = emptyMeshData(source.name ? `${source.name} Front` : "Slice Front");
+  const back = emptyMeshData(source.name ? `${source.name} Back` : "Slice Back");
+  for (const mesh of [front, back]) {
+    mesh.color = [...source.color] as [number, number, number];
+    copyPbrLocal(source, mesh);
+  }
+  const capPoints: Pt[] = [];
+  const pushCapPoint = (p: Pt): void => {
+    if (!capPoints.some((q) => distPt(q, p) > 1e-9)) capPoints.push(p);
+  };
+  for (let i = 0; i + 2 < source.indices.length; i += 3) {
+    const a = source.positions[source.indices[i] as number];
+    const b = source.positions[source.indices[i + 1] as number];
+    const c = source.positions[source.indices[i + 2] as number];
+    if (!a || !b || !c) continue;
+    const tri: Pt[] = [a, b, c];
+    for (let e = 0; e < 3; e += 1) {
+      const p = tri[e] as Pt;
+      const q = tri[(e + 1) % 3] as Pt;
+      const dp = dotPt(subPt(p, origin), normal);
+      const dq = dotPt(subPt(q, origin), normal);
+      if ((dp > 0 && dq < 0) || (dp < 0 && dq > 0)) {
+        const t = dp / (dp - dq);
+        pushCapPoint([
+          p[0] + (q[0] - p[0]) * t,
+          p[1] + (q[1] - p[1]) * t,
+          p[2] + (q[2] - p[2]) * t,
+        ]);
+      }
+    }
+    const frontPoly = clipPolygonByPlaneLocal(tri, origin, normal, true);
+    for (let k = 1; k + 1 < frontPoly.length; k += 1) {
+      addTri(front, frontPoly[0] as Pt, frontPoly[k] as Pt, frontPoly[k + 1] as Pt);
+    }
+    const backPoly = clipPolygonByPlaneLocal(tri, origin, normal, false);
+    for (let k = 1; k + 1 < backPoly.length; k += 1) {
+      addTri(back, backPoly[0] as Pt, backPoly[k] as Pt, backPoly[k + 1] as Pt);
+    }
+  }
+  if (cap && capPoints.length >= 3) {
+    const centerRaw = centroidPt(capPoints);
+    const off = dotPt(subPt(centerRaw, origin), normal);
+    const center: Pt = subPt(centerRaw, scalePt(normal, off));
+    const uAxis = arbitraryPerpendicularPt(normal);
+    const vAxis = crossPt(normal, uAxis);
+    const sorted = [...capPoints].sort((p, q) => {
+      const ap = Math.atan2(dotPt(subPt(p, center), vAxis), dotPt(subPt(p, center), uAxis));
+      const aq = Math.atan2(dotPt(subPt(q, center), vAxis), dotPt(subPt(q, center), uAxis));
+      return ap - aq;
+    });
+    for (let k = 0; k < sorted.length; k += 1) {
+      const p = sorted[k] as Pt;
+      const q = sorted[(k + 1) % sorted.length] as Pt;
+      addTri(front, center, p, q);
+      addTri(back, center, q, p);
+    }
+  }
+  return { front, back };
+}
+
+function parseProfileJsonLocal(text: string): { profile: [number, number][] } | { error: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text) as unknown;
+  } catch (e) {
+    return { error: `invalid profile_xy_json: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  if (!Array.isArray(parsed)) return { error: "profile_xy_json must be a JSON array of [x,y] points" };
+  const profile: [number, number][] = [];
+  const finiteCoord = (v: unknown): number | null =>
+    typeof v === "number" && Number.isFinite(v) ? v : null;
+  for (let index = 0; index < parsed.length; index += 1) {
+    const item = parsed[index] as unknown;
+    if (Array.isArray(item)) {
+      const x = finiteCoord(item[0]);
+      const y = finiteCoord(item[1]);
+      if (x === null || y === null) {
+        return { error: `profile_xy_json point ${index} must have finite x and y coordinates` };
+      }
+      profile.push([x, y]);
+    } else if (item !== null && typeof item === "object") {
+      const map = item as Record<string, unknown>;
+      const x = finiteCoord(map.x);
+      const y = finiteCoord(map.y);
+      if (x === null || y === null) {
+        return { error: `profile_xy_json point ${index} must have finite "x" and "y"` };
+      }
+      profile.push([x, y]);
+    } else {
+      return { error: `profile_xy_json point ${index} must be an [x,y] array or an {x,y} object` };
+    }
+  }
+  return { profile };
+}
+
+/**
+ * Mirrors Rust `sweep_profile_along_path`: the 2D profile is swept along the
+ * path with parallel-transport frames, horizontal miter scaling at corners
+ * (1 / cos(half-angle) along the corner bisector) and fan end caps.
+ */
+function sweepProfileMeshLocal(
+  profile: [number, number][], pathInput: Pt[], closedPath: boolean, upVec: Vec3,
+): MeshBuildResult {
+  if (profile.length < 2 || profile.some(([x, y]) => !Number.isFinite(x) || !Number.isFinite(y))) {
+    return { error: "sweep profile needs at least 2 finite [x,y] points" };
+  }
+  if (pathInput.some((p) => !isFinitePt(p))) {
+    return { error: "sweep path points must be finite" };
+  }
+  const spine = dedupeConsecutivePt(pathInput, closedPath);
+  const closedLoop = closedPath && spine.length >= 3;
+  if (closedPath && !closedLoop) return { error: "closed sweep path needs at least 3 distinct points" };
+  if (spine.length < 2) return { error: "sweep path needs at least 2 distinct points" };
+  const count = spine.length;
+  const tangents: Pt[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const prev = closedLoop ? (spine[(i + count - 1) % count] as Pt) : (spine[Math.max(0, i - 1)] as Pt);
+    const next = closedLoop ? (spine[(i + 1) % count] as Pt) : (spine[Math.min(count - 1, i + 1)] as Pt);
+    let tangent = normalizePtExact(subPt(next, prev));
+    if (tangent[0] === 0 && tangent[1] === 0 && tangent[2] === 0) {
+      tangent = tangents[tangents.length - 1] ?? [0, 0, 1];
+    }
+    tangents.push(tangent);
+  }
+  const upHintRaw = toPt(upVec);
+  const seedHint: Pt = lengthPt(upHintRaw) < 1e-12 ? [0, 0, 1] : normalizePtExact(upHintRaw);
+  const t0 = tangents[0] as Pt;
+  const projected = subPt(seedHint, scalePt(t0, dotPt(seedHint, t0)));
+  const up0 = lengthPt(projected) > 1e-12 ? normalizePtExact(projected) : arbitraryPerpendicularPt(t0);
+  const side0 = normalizePtExact(crossPt(up0, t0));
+  const sides: Pt[] = [side0];
+  const ups: Pt[] = [crossPt(t0, side0)];
+  for (let i = 1; i < count; i += 1) {
+    const prevT = tangents[i - 1] as Pt;
+    const currT = tangents[i] as Pt;
+    const axis = crossPt(prevT, currT);
+    const sin = lengthPt(axis);
+    const cos = Math.min(1, Math.max(-1, dotPt(prevT, currT)));
+    const prevSide = sides[i - 1] as Pt;
+    const transported = sin > 1e-8 ? rotateVectorAxis(prevSide, axis, Math.atan2(sin, cos)) : prevSide;
+    const orthogonal = subPt(transported, scalePt(currT, dotPt(transported, currT)));
+    const side = lengthPt(orthogonal) > 1e-8 ? normalizePtExact(orthogonal) : arbitraryPerpendicularPt(currT);
+    sides.push(side);
+    ups.push(crossPt(currT, side));
+  }
+  const rings: Pt[][] = spine.map((point, i) => {
+    let miter = 1;
+    const isCorner = closedLoop || (i > 0 && i < count - 1);
+    if (isCorner) {
+      const prevPt = spine[(i + count - 1) % count] as Pt;
+      const inDir = normalizePtExact(subPt(point, prevPt));
+      const cosHalf = dotPt(tangents[i] as Pt, inDir);
+      if (cosHalf > 1e-6) miter = Math.min(1 / cosHalf, 4);
+    }
+    const side = sides[i] as Pt;
+    const upFrame = ups[i] as Pt;
+    return profile.map(([px, py]) =>
+      addPt(point, addPt(scalePt(side, px * miter), scalePt(upFrame, py * miter))));
+  });
+  const steps: Array<[number, number]> = closedLoop
+    ? Array.from({ length: count }, (_, i) => [i, (i + 1) % count] as [number, number])
+    : Array.from({ length: count - 1 }, (_, i) => [i, i + 1] as [number, number]);
+  const mesh = emptyMeshData("Sweep Profile");
+  const ringSize = profile.length;
+  for (const [sIdx, tIdx] of steps) {
+    const rs = rings[sIdx] as Pt[];
+    const rt = rings[tIdx] as Pt[];
+    for (let j = 0; j < ringSize; j += 1) {
+      const next = (j + 1) % ringSize;
+      addQuad(mesh, rs[j] as Pt, rs[next] as Pt, rt[next] as Pt, rt[j] as Pt);
+    }
+  }
+  if (!closedLoop && ringSize >= 3) {
+    addCapFanLocal(mesh, rings[0] as Pt[], true);
+    addCapFanLocal(mesh, rings[count - 1] as Pt[], false);
+  }
+  for (const [sIdx, tIdx] of steps) {
+    const rs = rings[sIdx] as Pt[];
+    const rt = rings[tIdx] as Pt[];
+    for (let j = 0; j < ringSize; j += 1) addEdge(mesh, rs[j] as Pt, rt[j] as Pt);
+  }
+  for (const ring of rings) {
+    for (let j = 0; j < ringSize; j += 1) addEdge(mesh, ring[j] as Pt, ring[(j + 1) % ringSize] as Pt);
+  }
+  if (mesh.indices.length === 0) return { error: "sweep profile produced no triangles" };
+  return { mesh };
+}
+
+function addBeamBoxLocal(
+  mesh: TriMeshData, center: Pt, dirA: Pt, halfA: number,
+  dirB: Pt, halfB: number, dirC: Pt, halfC: number,
+): void {
+  const corner = (sa: number, sb: number, sc: number): Pt => addPt(
+    center,
+    addPt(
+      addPt(scalePt(dirA, sa * halfA), scalePt(dirB, sb * halfB)),
+      scalePt(dirC, sc * halfC),
+    ),
+  );
+  const a = corner(-1, -1, -1);
+  const b = corner(1, -1, -1);
+  const c = corner(1, 1, -1);
+  const d = corner(-1, 1, -1);
+  const e = corner(-1, -1, 1);
+  const f = corner(1, -1, 1);
+  const g = corner(1, 1, 1);
+  const h = corner(-1, 1, 1);
+  addQuad(mesh, d, c, b, a);
+  addQuad(mesh, e, f, g, h);
+  addQuad(mesh, a, b, f, e);
+  addQuad(mesh, c, d, h, g);
+  addQuad(mesh, d, a, e, h);
+  addQuad(mesh, b, c, g, f);
+}
+
+/**
+ * Mirrors Rust `arch.glass_curtain`: lofts the section curves into a grid,
+ * emits inset translucent glass panes and a metallic mullion beam grid.
+ */
+function glassCurtainMeshesLocal(
+  curves: CurveData[], uDivsIn: number, mullionWIn: number, mullionDIn: number,
+  glassOpacityIn: number,
+  glassR: number, glassG: number, glassB: number,
+  frameR: number, frameG: number, frameB: number,
+): { frames: TriMeshData; glass: TriMeshData } {
+  const frames = emptyMeshData("Glass Curtain Frames");
+  const glass = emptyMeshData("Glass Curtain Glass");
+  frames.color = [colorChannelLocal(frameR, 52), colorChannelLocal(frameG, 58), colorChannelLocal(frameB, 66)];
+  applyPbrLocal(frames, 1, 0.28, 0.65);
+  glass.color = [colorChannelLocal(glassR, 148), colorChannelLocal(glassG, 198), colorChannelLocal(glassB, 228)];
+  applyPbrLocal(glass, clamp01Local(glassOpacityIn, 0.42), 0.08, 0.08);
+  const uDivs = Math.max(1, Math.trunc(uDivsIn));
+  const mullionW = positiveOr(mullionWIn, 0.08);
+  const mullionD = positiveOr(mullionDIn, 0.15);
+  const sections: Pt[][] = [];
+  for (const curve of curves) {
+    if (curve.points.length === 0) continue;
+    const pts = resampleSectionLocal(curve, uDivs);
+    if (pts.length >= 2) sections.push(pts);
+  }
+  if (sections.length < 2) return { frames, glass };
+  const cols = Math.min(...sections.map((s) => s.length)) - 1;
+  const rows = sections.length - 1;
+  if (cols < 1 || rows < 1) return { frames, glass };
+  const gridPt = (j: number, i: number): Pt => sections[j]![i] as Pt;
+  const midPt = (a: Pt, b: Pt): Pt => [
+    (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2,
+  ];
+  for (let j = 0; j < rows; j += 1) {
+    for (let i = 0; i < cols; i += 1) {
+      const p00 = gridPt(j, i);
+      const p10 = gridPt(j, i + 1);
+      const p01 = gridPt(j + 1, i);
+      const p11 = gridPt(j + 1, i + 1);
+      const centerPt: Pt = [
+        (p00[0] + p10[0] + p01[0] + p11[0]) / 4,
+        (p00[1] + p10[1] + p01[1] + p11[1]) / 4,
+        (p00[2] + p10[2] + p01[2] + p11[2]) / 4,
+      ];
+      const inset = (p: Pt): Pt => addPt(p, scalePt(subPt(centerPt, p), 0.08));
+      addQuad(glass, inset(p00), inset(p10), inset(p11), inset(p01));
+      addQuad(glass, inset(p01), inset(p11), inset(p10), inset(p00));
+    }
+  }
+  for (let j = 0; j <= rows; j += 1) {
+    for (let i = 0; i < cols; i += 1) {
+      const a = gridPt(j, i);
+      const b = gridPt(j, i + 1);
+      const seg = subPt(b, a);
+      const segLen = lengthPt(seg);
+      if (segLen < 1e-9) continue;
+      const other = j === 0
+        ? subPt(gridPt(1, i), gridPt(0, i))
+        : subPt(gridPt(j, i), gridPt(j - 1, i));
+      const otherLen = lengthPt(other);
+      const dirV = otherLen > 1e-9 ? normalizePtExact(other) : arbitraryPerpendicularPt(seg);
+      const dirU = normalizePtExact(seg);
+      const nRaw = crossPt(dirU, dirV);
+      const nrm = lengthPt(nRaw) > 1e-9 ? normalizePtExact(nRaw) : arbitraryPerpendicularPt(dirU);
+      addBeamBoxLocal(frames, midPt(a, b), dirU, segLen / 2, dirV, mullionW / 2, nrm, mullionD / 2);
+    }
+  }
+  for (let j = 0; j < rows; j += 1) {
+    for (let i = 0; i <= cols; i += 1) {
+      const a = gridPt(j, i);
+      const b = gridPt(j + 1, i);
+      const seg = subPt(b, a);
+      const segLen = lengthPt(seg);
+      if (segLen < 1e-9) continue;
+      const other = i === 0
+        ? subPt(gridPt(j, 1), gridPt(j, 0))
+        : subPt(gridPt(j, i), gridPt(j, i - 1));
+      const otherLen = lengthPt(other);
+      const dirU = otherLen > 1e-9 ? normalizePtExact(other) : arbitraryPerpendicularPt(seg);
+      const dirV = normalizePtExact(seg);
+      const nRaw = crossPt(dirU, dirV);
+      const nrm = lengthPt(nRaw) > 1e-9 ? normalizePtExact(nRaw) : arbitraryPerpendicularPt(dirV);
+      addBeamBoxLocal(frames, midPt(a, b), dirV, segLen / 2, dirU, mullionW / 2, nrm, mullionD / 2);
+    }
+  }
+  return { frames, glass };
+}
+
+type InstanceTransformLocal = { pos: Pt; rotDeg: number; scale: Pt };
+
+function parseInstanceTransformsLocal(
+  text: string,
+): { transforms: InstanceTransformLocal[] } | { error: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text) as unknown;
+  } catch (e) {
+    return { error: `invalid transforms_json: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) {
+    return { error: "transforms_json must be a non-empty JSON array of transforms" };
+  }
+  const finiteCoord = (v: unknown): number | null =>
+    typeof v === "number" && Number.isFinite(v) ? v : null;
+  const vecFrom = (v: unknown): Pt | null => {
+    if (Array.isArray(v)) {
+      const x = finiteCoord(v[0]);
+      const y = finiteCoord(v[1]);
+      const z = finiteCoord(v[2]);
+      return x !== null && y !== null && z !== null ? [x, y, z] : null;
+    }
+    if (v !== null && typeof v === "object") {
+      const map = v as Record<string, unknown>;
+      const x = finiteCoord(map.x);
+      const y = finiteCoord(map.y);
+      const z = finiteCoord(map.z);
+      return x !== null && y !== null && z !== null ? [x, y, z] : null;
+    }
+    return null;
+  };
+  const transforms: InstanceTransformLocal[] = [];
+  for (let index = 0; index < parsed.length; index += 1) {
+    const item = parsed[index] as unknown;
+    if (Array.isArray(item)) {
+      const pos = vecFrom(item);
+      if (!pos) return { error: `transforms_json entry ${index} must start with finite [x,y,z]` };
+      const rotDeg = item.length >= 4 ? finiteCoord(item[3]) : 0;
+      if (rotDeg === null) return { error: `transforms_json entry ${index} rot_z must be finite` };
+      let scale: Pt = [1, 1, 1];
+      if (item.length >= 7) {
+        const s = vecFrom(item.slice(4, 7));
+        if (!s) return { error: `transforms_json entry ${index} scale must be finite [sx,sy,sz]` };
+        scale = s;
+      }
+      transforms.push({ pos, rotDeg, scale });
+    } else if (item !== null && typeof item === "object") {
+      const map = item as Record<string, unknown>;
+      const pos = vecFrom(map.pos ?? map.position ?? map.translation) ?? [0, 0, 0];
+      const rotRaw = finiteCoord(map.rot_z ?? map.rot_z_deg ?? map.rotation_z ?? map.rotation ?? 0);
+      if (rotRaw === null) return { error: `transforms_json entry ${index} rot_z must be finite` };
+      let scale: Pt = [1, 1, 1];
+      const scaleRaw = map.scale;
+      if (typeof scaleRaw === "number") {
+        if (!Number.isFinite(scaleRaw)) return { error: `transforms_json entry ${index} scale must be finite` };
+        scale = [scaleRaw, scaleRaw, scaleRaw];
+      } else if (scaleRaw !== undefined) {
+        const s = vecFrom(scaleRaw);
+        if (!s) return { error: `transforms_json entry ${index} scale must be [sx,sy,sz]` };
+        scale = s;
+      }
+      transforms.push({ pos, rotDeg: rotRaw, scale });
+    } else {
+      return { error: `transforms_json entry ${index} must be an array or an object` };
+    }
+  }
+  return { transforms };
+}
+
+/** Mirrors Rust `block.instance_array`: scale -> rotateZ -> translate per entry. */
+function instanceArrayMeshLocal(
+  source: TriMeshData, transforms: InstanceTransformLocal[],
+): TriMeshData {
+  if (source.positions.length === 0) return cloneMesh(source);
+  const copies = transforms.slice(0, 512).map((tr) => {
+    const copy = cloneMesh(source);
+    const rad = (tr.rotDeg * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const place = (p: Pt): Pt => {
+      const sx = p[0] * tr.scale[0];
+      const sy = p[1] * tr.scale[1];
+      const sz = p[2] * tr.scale[2];
+      return [
+        tr.pos[0] + sx * cos - sy * sin,
+        tr.pos[1] + sx * sin + sy * cos,
+        tr.pos[2] + sz,
+      ];
+    };
+    copy.positions = copy.positions.map(place);
+    copy.edges = copy.edges.map(place);
+    copy.normals = copy.normals.map((n) => {
+      const rotated: Pt = [n[0] * cos - n[1] * sin, n[0] * sin + n[1] * cos, n[2]];
+      const len = lengthPt(rotated);
+      return len > 1e-12 && Number.isFinite(len)
+        ? [rotated[0] / len, rotated[1] / len, rotated[2] / len]
+        : rotated;
+    });
+    if (tr.scale[0] * tr.scale[1] * tr.scale[2] < 0) {
+      for (let i = 0; i + 2 < copy.indices.length; i += 3) {
+        const tmp = copy.indices[i + 1] as number;
+        copy.indices[i + 1] = copy.indices[i + 2] as number;
+        copy.indices[i + 2] = tmp;
+      }
+    }
+    return copy;
+  });
+  const merged = mergeMeshes(copies);
+  merged.color = [...source.color] as [number, number, number];
+  if (source.name) merged.name = source.name;
+  copyPbrLocal(source, merged);
+  return merged;
+}
+
 function defaultForPinType(pinType: PinType): PinValue {
   switch (pinType) {
     case "Exec": return { kind: "Exec" };
@@ -1721,6 +2286,7 @@ class BrowserEvaluator {
           merged = emptyMeshData(source.name);
           merged.color = [...source.color] as [number, number, number];
         }
+        copyPbrLocal(source, merged);
         return {
           geometry: { kind: "Geometry", value: merged },
           list: { kind: "GeometryList", value: list },
@@ -1747,6 +2313,10 @@ class BrowserEvaluator {
         } else {
           geometry = emptyMeshData("");
         }
+        const pbrSource = list.find(
+          (m) => m.opacity !== undefined || m.roughness !== undefined || m.metalness !== undefined,
+        );
+        if (pbrSource) copyPbrLocal(pbrSource, geometry);
         return {
           list: { kind: "GeometryList", value: list },
           geometry: { kind: "Geometry", value: geometry },
@@ -1808,6 +2378,123 @@ class BrowserEvaluator {
         );
         return { geometry: { kind: "Geometry", value: mesh } };
       }
+      /* ---- Wave-J: PBR material, CSG booleans, slice, sweep, curtain, blocks ---- */
+      case "material.pbr": {
+        const mesh = cloneMesh(this.geometry(node, "geometry"));
+        const r = this.num(node, "r");
+        const g = this.num(node, "g");
+        const b = this.num(node, "b");
+        if (r >= 0 && g >= 0 && b >= 0) {
+          mesh.color = [
+            colorChannelLocal(r, 0),
+            colorChannelLocal(g, 0),
+            colorChannelLocal(b, 0),
+          ];
+        }
+        applyPbrLocal(
+          mesh,
+          this.num(node, "opacity"),
+          this.num(node, "roughness"),
+          this.num(node, "metalness"),
+        );
+        const nm = this.str(node, "name");
+        if (nm) mesh.name = nm;
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
+      case "solid.boolean_union": {
+        const mesh = booleanFallbackLocal(
+          this.geometry(node, "a"), this.geometry(node, "b"), "union",
+        );
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
+      case "solid.boolean_difference": {
+        const mesh = booleanFallbackLocal(
+          this.geometry(node, "a"), this.geometry(node, "b"), "difference",
+        );
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
+      case "solid.boolean_intersection": {
+        const mesh = booleanFallbackLocal(
+          this.geometry(node, "a"), this.geometry(node, "b"), "intersection",
+        );
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
+      case "solid.slice_plane": {
+        const origin = this.vec(node, "origin");
+        const normal = this.vec(node, "normal");
+        if (Math.hypot(normal.x, normal.y, normal.z) < 1e-12) {
+          this.diagnose(node.id, "warning", "solid.slice_plane: normal must be a non-zero vector.");
+        }
+        const { front, back } = slicePlaneMeshesLocal(
+          this.geometry(node, "geometry"), origin, normal, this.bool(node, "cap"),
+        );
+        return {
+          front: { kind: "Geometry", value: front },
+          back: { kind: "Geometry", value: back },
+        };
+      }
+      case "arch.sweep_profile": {
+        const parsed = parseProfileJsonLocal(this.str(node, "profile_xy_json"));
+        if ("error" in parsed) {
+          this.diagnose(node.id, "warning", `arch.sweep_profile: ${parsed.error}`);
+          return { geometry: emptyGeometryPin() };
+        }
+        const pathValue = this.resolveInput(node, "path");
+        let pathPts: Pt[];
+        if (pathValue.kind === "Curve" && pathValue.value.points.length > 0) {
+          pathPts = pathValue.value.points.map(toPt);
+        } else {
+          const parsedPath = parsePointsJson(this.str(node, "path_points_json"));
+          if ("error" in parsedPath) {
+            this.diagnose(node.id, "warning", `arch.sweep_profile: ${parsedPath.error}`);
+            return { geometry: emptyGeometryPin() };
+          }
+          pathPts = parsedPath.points.map(toPt);
+        }
+        const built = sweepProfileMeshLocal(
+          parsed.profile, pathPts, this.bool(node, "closed_path"), this.vec(node, "up"),
+        );
+        if ("error" in built) {
+          this.diagnose(node.id, "warning", `arch.sweep_profile: ${built.error}`);
+          return { geometry: emptyGeometryPin() };
+        }
+        return { geometry: { kind: "Geometry", value: built.mesh } };
+      }
+      case "arch.glass_curtain": {
+        const curvesValue = this.resolveInput(node, "curves");
+        const curves: CurveData[] =
+          curvesValue.kind === "CurveList" ? curvesValue.value
+          : curvesValue.kind === "Curve" ? [curvesValue.value]
+          : [];
+        if (curves.filter((c) => c.points.length > 0).length < 2) {
+          this.diagnose(
+            node.id, "warning",
+            "arch.glass_curtain: at least two non-empty section curves are required.",
+          );
+        }
+        const { frames, glass } = glassCurtainMeshesLocal(
+          curves,
+          clampInt(this.int(node, "u_divs"), 1, 96),
+          this.num(node, "mullion_w"),
+          this.num(node, "mullion_d"),
+          this.num(node, "glass_opacity"),
+          this.num(node, "glass_r"), this.num(node, "glass_g"), this.num(node, "glass_b"),
+          this.num(node, "frame_r"), this.num(node, "frame_g"), this.num(node, "frame_b"),
+        );
+        return {
+          frames: { kind: "Geometry", value: frames },
+          glass: { kind: "Geometry", value: glass },
+        };
+      }
+      case "block.instance_array": {
+        const parsed = parseInstanceTransformsLocal(this.str(node, "transforms_json"));
+        if ("error" in parsed) {
+          this.diagnose(node.id, "warning", `block.instance_array: ${parsed.error}`);
+          return { geometry: emptyGeometryPin() };
+        }
+        const mesh = instanceArrayMeshLocal(this.geometry(node, "geometry"), parsed.transforms);
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
       /* ---- Event / Flow / Output / FreeCAD as pure inputs: defaults ---- */
       default: {
         const outputs: Record<string, PinValue> = {};
@@ -1844,6 +2531,9 @@ class BrowserEvaluator {
     const multiple = incomingMeshes.length > 1;
     incomingMeshes.forEach((source, index) => {
       const mesh = cloneMesh(source);
+      // Wave-J: PBR fields authored upstream (material.pbr / glass curtain)
+      // must survive the viewport clone untouched.
+      copyPbrLocal(source, mesh);
       if (name.trim()) {
         mesh.name = multiple && index > 0 ? `${name} ${index}` : name;
       } else if (!mesh.name.trim()) {

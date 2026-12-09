@@ -639,4 +639,182 @@ mod tests {
         assert!(doc.subd_smooth);
         assert_eq!(doc.meshes.last().unwrap().triangle_count(), smooth_tris);
     }
+
+    fn mesh_volume(mesh: &TriMesh) -> f64 {
+        mesh_volume_and_area(mesh).0.abs()
+    }
+
+    fn approx_tol(actual: f64, expected: f64, tol: f64) {
+        assert!(
+            (actual - expected).abs() < tol,
+            "expected {actual} ~= {expected} (tol {tol})"
+        );
+    }
+
+    /// Two overlapping 4x4x4 boxes offset by 2 along x: overlap
+    /// 2*4*4 = 32, so union = 96, intersection = 32, A-B = 32.
+    fn overlapping_boxes() -> SceneDoc {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Box 4 4 4").unwrap();
+        doc.apply_command("Box 4 4 4 2,0,0").unwrap();
+        assert_eq!(doc.meshes.len(), 2);
+        approx_tol(doc.volume(), 128.0, 1e-3);
+        doc
+    }
+
+    #[test]
+    fn cli_boolean_difference_reduces_box_volume() {
+        // Default operands: last two meshes, first minus second.
+        let mut doc = overlapping_boxes();
+        doc.apply_command("BooleanDifference").unwrap();
+        assert_eq!(doc.meshes.len(), 1);
+        approx_tol(doc.volume(), 32.0, 1e-3);
+        assert!(doc.volume() < 64.0, "difference must shrink box A");
+        assert_eq!(doc.meshes[0].name, "Box_difference");
+
+        // Explicit operands resolved by name (second name disambiguated).
+        let mut doc = overlapping_boxes();
+        doc.meshes[1].name = "Cutter".to_string();
+        doc.apply_command("BooleanDifference Box Cutter").unwrap();
+        assert_eq!(doc.meshes.len(), 1);
+        approx_tol(doc.volume(), 32.0, 1e-3);
+
+        // Alias + reversed order: B - A is the mirror half, also 32.
+        let mut doc = overlapping_boxes();
+        doc.meshes[0].name = "Left".to_string();
+        doc.meshes[1].name = "Right".to_string();
+        doc.apply_command("Subtract Right Left").unwrap();
+        assert_eq!(doc.meshes.len(), 1);
+        approx_tol(doc.volume(), 32.0, 1e-3);
+        assert_eq!(doc.meshes[0].name, "Right_difference");
+    }
+
+    #[test]
+    fn cli_boolean_union_and_intersection() {
+        let mut doc = overlapping_boxes();
+        doc.meshes[0].color = [10, 20, 30];
+        doc.meshes[0].opacity = 0.5;
+        doc.apply_command("BooleanUnion").unwrap();
+        assert_eq!(doc.meshes.len(), 1);
+        approx_tol(doc.volume(), 96.0, 1e-3);
+        assert_eq!(doc.meshes[0].name, "Box_union");
+        // a's PBR material is preserved on the result.
+        assert_eq!(doc.meshes[0].color, [10, 20, 30]);
+        approx_tol(f64::from(doc.meshes[0].opacity), 0.5, 1e-6);
+
+        let mut doc = overlapping_boxes();
+        doc.apply_command("BooleanIntersection").unwrap();
+        assert_eq!(doc.meshes.len(), 1);
+        approx_tol(doc.volume(), 32.0, 1e-3);
+        assert_eq!(doc.meshes[0].name, "Box_intersection");
+
+        // Errors: fewer than two meshes, unknown operand name.
+        let mut doc = SceneDoc::default();
+        assert!(doc.apply_command("BooleanUnion").is_err());
+        doc.apply_command("Box 2 2 2").unwrap();
+        assert!(doc.apply_command("Union").is_err());
+        doc.apply_command("Box 2 2 2 5,0,0").unwrap();
+        assert!(doc.apply_command("BooleanUnion NoSuchMesh Box").is_err());
+        assert_eq!(doc.meshes.len(), 2, "failed op must not drop meshes");
+    }
+
+    #[test]
+    fn cli_slice_plane_creates_two_halves() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Box 4 4 4").unwrap();
+        // Numeric form: origin (0,0,0), normal (0,0,1), capped.
+        doc.apply_command("SlicePlane 0 0 0 0 0 1").unwrap();
+        assert_eq!(doc.meshes.len(), 2);
+        assert_eq!(doc.meshes[0].name, "Box_front");
+        assert_eq!(doc.meshes[1].name, "Box_back");
+        approx_tol(mesh_volume(&doc.meshes[0]), 32.0, 1e-3);
+        approx_tol(mesh_volume(&doc.meshes[1]), 32.0, 1e-3);
+        approx_tol(doc.volume(), 64.0, 1e-3);
+
+        // Vector form with an uncapped cut on the last mesh.
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Box 4 4 4").unwrap();
+        doc.apply_command("SlicePlane 0,0,0 1,0,0 nocap").unwrap();
+        assert_eq!(doc.meshes.len(), 2);
+        // Uncapped halves are open shells: their signed volumes still
+        // sum to the original block volume.
+        approx_tol(
+            mesh_volume(&doc.meshes[0]) + mesh_volume(&doc.meshes[1]),
+            64.0,
+            1e-3,
+        );
+
+        // Defaults: SlicePlane with no arguments cuts z=0, capped.
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Box 2 2 2").unwrap();
+        doc.apply_command("SlicePlane").unwrap();
+        assert_eq!(doc.meshes.len(), 2);
+        approx_tol(doc.volume(), 8.0, 1e-3);
+        assert!(SceneDoc::default().apply_command("SlicePlane").is_err());
+    }
+
+    #[test]
+    fn cli_set_material_applies_pbr_glass() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Box 2 2 2").unwrap();
+        doc.apply_command("Box 1 1 1 10,0,0").unwrap();
+        doc.apply_command("SetMaterial 180 220 255 0.35 0.1 0").unwrap();
+        // No selection list: only the last mesh is targeted.
+        assert_eq!(doc.meshes[0].color, [192, 192, 192]);
+        let mesh = &doc.meshes[1];
+        assert_eq!(mesh.color, [180, 220, 255]);
+        approx_tol(f64::from(mesh.opacity), 0.35, 1e-6);
+        approx_tol(f64::from(mesh.roughness), 0.1, 1e-6);
+        approx_tol(f64::from(mesh.metalness), 0.0, 1e-6);
+
+        // Defaults for the optional PBR arguments.
+        doc.apply_command("Material 255 0 0").unwrap();
+        let mesh = &doc.meshes[1];
+        assert_eq!(mesh.color, [255, 0, 0]);
+        approx_tol(f64::from(mesh.opacity), 1.0, 1e-6);
+        approx_tol(f64::from(mesh.roughness), 0.55, 1e-6);
+
+        // Out-of-range color and missing mesh are errors.
+        assert!(doc.apply_command("SetMaterial 256 0 0").is_err());
+        assert!(doc.apply_command("SetMaterial 1 2").is_err());
+        assert!(SceneDoc::default().apply_command("PBR 1 2 3").is_err());
+    }
+
+    #[test]
+    fn cli_set_material_round_trips_through_obj_mtl() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Box 2 2 2").unwrap();
+        doc.apply_command("SetMaterial 200 100 50 0.35 0.1 0.25").unwrap();
+
+        let obj_path = temp_path("setmaterial", "obj");
+        doc.export_to(&obj_path).unwrap();
+        let mtl_path = obj_path.with_extension("mtl");
+        let mtl_text = std::fs::read_to_string(&mtl_path).unwrap();
+        assert!(mtl_text.contains("newmtl mat_0"), "{mtl_text}");
+        // Kd is the u8 color scaled to 0..1 (200/255, 100/255, 50/255).
+        assert!(
+            mtl_text.contains("Kd 0.784314 0.392157 0.196078"),
+            "{mtl_text}"
+        );
+        assert!(mtl_text.contains("d 0.3500"), "{mtl_text}");
+        assert!(mtl_text.contains("Pr 0.100"), "{mtl_text}");
+        assert!(mtl_text.contains("Pm 0.250"), "{mtl_text}");
+
+        let imported = load_any(&obj_path, None).unwrap();
+        assert_eq!(imported.meshes.len(), 1);
+        let mesh = &imported.meshes[0];
+        for (got, want) in mesh.color.iter().zip([200u8, 100, 50]) {
+            assert!(
+                (*got as i32 - want as i32).abs() <= 1,
+                "color {got} should round-trip to {want}"
+            );
+        }
+        approx_tol(f64::from(mesh.opacity), 0.35, 1e-3);
+        approx_tol(f64::from(mesh.roughness), 0.1, 1e-3);
+        approx_tol(f64::from(mesh.metalness), 0.25, 1e-3);
+        approx_tol(imported.volume(), 8.0, 1e-3);
+
+        let _ = std::fs::remove_file(&obj_path);
+        let _ = std::fs::remove_file(&mtl_path);
+    }
 }

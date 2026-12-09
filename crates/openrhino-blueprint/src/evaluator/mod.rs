@@ -509,6 +509,10 @@ impl<'a> Evaluator<'a> {
             | "list.collect_curves" | "list.collect_geometry"
             | "transform.scale_xyz" | "solid.chamfer_box"
             | "arch.level_stack" | "transform.color_pattern"
+            | "material.pbr" | "solid.boolean_union"
+            | "solid.boolean_difference" | "solid.boolean_intersection"
+            | "solid.slice_plane" | "arch.sweep_profile"
+            | "arch.glass_curtain" | "block.instance_array"
             | "transform.orient" => {
                 self.diagnose(
                     Some(&node.id),
