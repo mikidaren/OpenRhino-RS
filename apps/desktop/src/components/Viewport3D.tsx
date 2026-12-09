@@ -10,7 +10,11 @@ import type {
   EvaluationResult,
   GumballMode,
   GumballTransformDelta,
+  InteractivePreview,
+  InteractiveSessionState,
   ModelingAids,
+  OsnapKind,
+  SnapHit,
   TriMeshData,
   ViewportLayout,
 } from "../types/blueprint";
@@ -40,6 +44,12 @@ export interface Viewport3DProps {
   onCursorMove?: (pos: [number, number, number]) => void;
   onGumballTransform?: (ids: string[], delta: GumballTransformDelta) => void;
   onGumballModeChange?: (mode: GumballMode) => void;
+  interactiveSession?: InteractiveSessionState | null;
+  interactivePreview?: InteractivePreview | null;
+  onViewportPickPoint?: (point: [number, number, number], snap: SnapHit | null) => void;
+  onViewportHoverPoint?: (point: [number, number, number], snap: SnapHit | null) => void;
+  onInteractiveFinish?: () => void;
+  onInteractiveCancel?: () => void;
 }
 
 /* ------------------------------------------------------------------ */
@@ -106,6 +116,123 @@ function meshColor(c: [number, number, number]): THREE.Color {
   return new THREE.Color(c[0] / div, c[1] / div, c[2] / div);
 }
 
+/* ------------------------------------------------------------------ */
+/* Osnap candidates (End / Mid / Cen), capped so hover stays at 60fps  */
+/* ------------------------------------------------------------------ */
+interface SnapCandidate {
+  point: [number, number, number];
+  kind: Exclude<OsnapKind, "Grid">;
+}
+const SNAP_END_CAP = 1100;
+const SNAP_MID_CAP = 1100;
+const SNAP_CEN_CAP = 300;
+
+function buildSnapCandidates(
+  meshes: TriMeshData[],
+  curves: CurveData[],
+  hiddenIds: ReadonlySet<string>,
+): SnapCandidate[] {
+  const ends: SnapCandidate[] = [];
+  const mids: SnapCandidate[] = [];
+  const cens: SnapCandidate[] = [];
+  const seenEnd = new Set<string>();
+  const seenMid = new Set<string>();
+  const seenCen = new Set<string>();
+  const keyOf = (p: [number, number, number]) =>
+    `${p[0].toFixed(3)},${p[1].toFixed(3)},${p[2].toFixed(3)}`;
+  const add = (
+    list: SnapCandidate[],
+    seen: Set<string>,
+    cap: number,
+    kind: SnapCandidate["kind"],
+    p: [number, number, number],
+  ) => {
+    if (list.length >= cap) return;
+    const key = keyOf(p);
+    if (seen.has(key)) return;
+    seen.add(key);
+    list.push({ point: [p[0], p[1], p[2]], kind });
+  };
+  const midOf = (
+    a: [number, number, number],
+    b: [number, number, number],
+  ): [number, number, number] => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
+
+  for (const curve of curves) {
+    if (!curve.points || curve.points.length === 0) continue;
+    const pts: [number, number, number][] = curve.points.map((p) => [p.x, p.y, p.z]);
+    add(ends, seenEnd, SNAP_END_CAP, "End", pts[0]);
+    if (!curve.closed && pts.length > 1) {
+      add(ends, seenEnd, SNAP_END_CAP, "End", pts[pts.length - 1]);
+    }
+    const segCount = curve.closed ? pts.length : pts.length - 1;
+    for (let i = 0; i < segCount; i++) {
+      const a = pts[i % pts.length];
+      const b = pts[(i + 1) % pts.length];
+      add(mids, seenMid, SNAP_MID_CAP, "Mid", midOf(a, b));
+    }
+    if (curve.closed && pts.length >= 3) {
+      const c: [number, number, number] = [0, 0, 0];
+      for (const p of pts) {
+        c[0] += p[0];
+        c[1] += p[1];
+        c[2] += p[2];
+      }
+      add(cens, seenCen, SNAP_CEN_CAP, "Cen", [c[0] / pts.length, c[1] / pts.length, c[2] / pts.length]);
+    }
+  }
+
+  for (const mesh of meshes) {
+    if (hiddenIds.has(mesh.id)) continue;
+    if (mesh.positions && mesh.positions.length > 0) {
+      let minX = Infinity, minY = Infinity, minZ = Infinity;
+      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+      for (const p of mesh.positions) {
+        if (p[0] < minX) minX = p[0];
+        if (p[1] < minY) minY = p[1];
+        if (p[2] < minZ) minZ = p[2];
+        if (p[0] > maxX) maxX = p[0];
+        if (p[1] > maxY) maxY = p[1];
+        if (p[2] > maxZ) maxZ = p[2];
+      }
+      if (Number.isFinite(minX)) {
+        add(cens, seenCen, SNAP_CEN_CAP, "Cen", [
+          (minX + maxX) / 2,
+          (minY + maxY) / 2,
+          (minZ + maxZ) / 2,
+        ]);
+      }
+    }
+    if (mesh.edges && mesh.edges.length >= 2) {
+      for (let i = 0; i + 1 < mesh.edges.length; i += 2) {
+        const a = mesh.edges[i];
+        const b = mesh.edges[i + 1];
+        add(ends, seenEnd, SNAP_END_CAP, "End", a);
+        add(ends, seenEnd, SNAP_END_CAP, "End", b);
+        add(mids, seenMid, SNAP_MID_CAP, "Mid", midOf(a, b));
+      }
+    } else if (mesh.indices && mesh.indices.length >= 3 && mesh.positions) {
+      for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
+        const a = mesh.positions[mesh.indices[i]];
+        const b = mesh.positions[mesh.indices[i + 1]];
+        const c = mesh.positions[mesh.indices[i + 2]];
+        if (!a || !b || !c) continue;
+        const pairs: Array<[[number, number, number], [number, number, number]]> = [
+          [a, b],
+          [b, c],
+          [c, a],
+        ];
+        for (const [p, q] of pairs) {
+          add(ends, seenEnd, SNAP_END_CAP, "End", p);
+          add(ends, seenEnd, SNAP_END_CAP, "End", q);
+          add(mids, seenMid, SNAP_MID_CAP, "Mid", midOf(p, q));
+        }
+      }
+    }
+  }
+  return [...ends, ...mids, ...cens];
+}
+
 function disposeObject(root: THREE.Object3D) {
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
@@ -148,6 +275,7 @@ interface DownInfo {
   startedOnMeshId: string | null;
   startedOnEmpty: boolean;
   marquee: boolean;
+  interactive: boolean;
 }
 
 interface MarqueeState {
@@ -199,6 +327,12 @@ export default function Viewport3D({
   onCursorMove,
   onGumballTransform,
   onGumballModeChange,
+  interactiveSession = null,
+  interactivePreview = null,
+  onViewportPickPoint,
+  onViewportHoverPoint,
+  onInteractiveFinish,
+  onInteractiveCancel,
 }: Viewport3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
@@ -213,14 +347,20 @@ export default function Viewport3D({
   const ambientRef = useRef<THREE.AmbientLight | null>(null);
   const keyLightRef = useRef<THREE.DirectionalLight | null>(null);
   const syncSizesRef = useRef<(() => void) | null>(null);
+  const previewGroupRef = useRef<THREE.Group | null>(null);
+  const snapCandidatesRef = useRef<SnapCandidate[]>([]);
 
   const [activePane, setActivePane] = useState<CameraPreset>(cameraPreset);
   const [marquee, setMarquee] = useState<MarqueeState | null>(null);
   const [gumballDraggingUi, setGumballDraggingUi] = useState(false);
+  const [hoverSnap, setHoverSnap] = useState<SnapHit | null>(null);
+  const [hoverScreen, setHoverScreen] = useState<{ x: number; y: number } | null>(null);
 
   /* ---- live mirrors read by native handlers / three loop ---- */
   const aidsRef = useRef(aids);
   aidsRef.current = aids;
+  const sessionRef = useRef<InteractiveSessionState | null>(interactiveSession ?? null);
+  sessionRef.current = interactiveSession ?? null;
   const layoutRef = useRef<ViewportLayout>(viewportLayout);
   layoutRef.current = viewportLayout;
   const cameraPresetRef = useRef<CameraPreset>(cameraPreset);
@@ -239,6 +379,10 @@ export default function Viewport3D({
     onCursorMove,
     onGumballTransform,
     onGumballModeChange,
+    onViewportPickPoint,
+    onViewportHoverPoint,
+    onInteractiveFinish,
+    onInteractiveCancel,
   });
   callbacksRef.current = {
     onDisplayModeChange,
@@ -250,6 +394,10 @@ export default function Viewport3D({
     onCursorMove,
     onGumballTransform,
     onGumballModeChange,
+    onViewportPickPoint,
+    onViewportHoverPoint,
+    onInteractiveFinish,
+    onInteractiveCancel,
   };
 
   const activePaneRef = useRef<CameraPreset>(cameraPreset);
@@ -558,6 +706,165 @@ export default function Viewport3D({
   }
 
   /* ---------------------------------------------------------------- */
+  /* Interactive Osnap + Ortho + height picking                        */
+  /* ---------------------------------------------------------------- */
+  function findOsnapHit(clientX: number, clientY: number, preset: CameraPreset): SnapHit | null {
+    const a = aidsRef.current;
+    if (!a.osnap) return null;
+    const filters = a.osnapFilters;
+    const enabled: Record<OsnapKind, boolean> = {
+      End: filters?.end ?? true,
+      Mid: filters?.mid ?? true,
+      Cen: filters?.cen ?? true,
+      Grid: filters?.grid ?? true,
+    };
+    if (!enabled.End && !enabled.Mid && !enabled.Cen) return null;
+    const pane = panesRef.current.get(preset);
+    const el = canvasWrapRef.current;
+    if (!pane || !el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return null;
+    const paneRect = paneRectForPreset(preset, rect.width, rect.height);
+    const pointerX = clientX - rect.left;
+    const pointerY = clientY - rect.top;
+    const isPerspective = pane.camera instanceof THREE.PerspectiveCamera;
+    const camDir = pane.camera.getWorldDirection(new THREE.Vector3());
+    const v = new THREE.Vector3();
+    const toPoint = new THREE.Vector3();
+    const best = new Map<
+      Exclude<OsnapKind, "Grid">,
+      { point: [number, number, number]; screenX: number; screenY: number; dist2: number }
+    >();
+    for (const cand of snapCandidatesRef.current) {
+      if (!enabled[cand.kind]) continue;
+      v.set(cand.point[0], cand.point[1], cand.point[2]);
+      if (isPerspective) {
+        toPoint.copy(v).sub(pane.camera.position);
+        if (camDir.dot(toPoint) <= 0) continue;
+      }
+      const p = v.project(pane.camera);
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+      const sx = paneRect.left + ((p.x + 1) / 2) * paneRect.width;
+      const sy = paneRect.top + ((1 - p.y) / 2) * paneRect.height;
+      const dx = sx - pointerX;
+      const dy = sy - pointerY;
+      const dist2 = dx * dx + dy * dy;
+      if (dist2 > 14 * 14) continue;
+      const prev = best.get(cand.kind);
+      if (!prev || dist2 < prev.dist2) {
+        best.set(cand.kind, {
+          point: [cand.point[0], cand.point[1], cand.point[2]],
+          screenX: sx,
+          screenY: sy,
+          dist2,
+        });
+      }
+    }
+    /* Priority End > Mid > Cen (Grid is resolved by the caller). */
+    for (const kind of ["End", "Mid", "Cen"] as const) {
+      const hit = best.get(kind);
+      if (hit) return { point: hit.point, kind, screenX: hit.screenX, screenY: hit.screenY };
+    }
+    return null;
+  }
+
+  function computeInteractivePoint(
+    clientX: number,
+    clientY: number,
+    preset: CameraPreset,
+    shiftKey: boolean,
+  ): { point: [number, number, number]; snap: SnapHit | null } | null {
+    const session = sessionRef.current;
+    const pane = panesRef.current.get(preset);
+    if (!session || !pane) return null;
+    const ndc = ndcForClient(clientX, clientY, preset);
+    if (!ndc) return null;
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, pane.camera);
+    const a = aidsRef.current;
+    const step = a.gridSnapStep;
+
+    if (session.pickConstraint.kind === "height") {
+      const base = session.pickConstraint.basePoint;
+      const camDir = pane.camera.getWorldDirection(new THREE.Vector3());
+      /* Vertical plane through basePoint, normal = horizontal camera forward. */
+      const normal = new THREE.Vector3(camDir.x, camDir.y, 0);
+      if (normal.lengthSq() < 1e-8) {
+        /* Top view looks along Z: height on a vertical plane is degenerate. */
+        return { point: [base[0], base[1], base[2]], snap: null };
+      }
+      normal.normalize();
+      const baseVec = new THREE.Vector3(base[0], base[1], base[2]);
+      const plane = new THREE.Plane(normal, -normal.dot(baseVec));
+      const hit = new THREE.Vector3();
+      if (!ray.ray.intersectPlane(plane, hit)) {
+        return { point: [base[0], base[1], base[2]], snap: null };
+      }
+      let z = hit.z;
+      if (a.gridSnap && step > 0) z = Math.round(z / step) * step;
+      return { point: [base[0], base[1], z], snap: null };
+    }
+
+    const picked = session.pickedPoints;
+    const last = picked.length > 0 ? picked[picked.length - 1] : null;
+    const zPlane = a.planar && last ? last[2] : 0;
+    const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -zPlane);
+    const hit = new THREE.Vector3();
+    if (!ray.ray.intersectPlane(plane, hit)) return null;
+
+    const snap = findOsnapHit(clientX, clientY, preset);
+    if (snap) return { point: [snap.point[0], snap.point[1], snap.point[2]], snap };
+
+    let x = hit.x;
+    let y = hit.y;
+    let lockAxis: "x" | "y" | null = null;
+    /* Shift temporarily toggles Ortho, exactly like Rhino. */
+    const orthoActive = Boolean(a.ortho) !== Boolean(shiftKey);
+    if (orthoActive && last) {
+      if (Math.abs(x - last[0]) >= Math.abs(y - last[1])) {
+        y = last[1];
+        lockAxis = "y";
+      } else {
+        x = last[0];
+        lockAxis = "x";
+      }
+    }
+
+    const filtersGrid = a.osnapFilters?.grid ?? true;
+    const gridActive = a.gridSnap || (a.osnap && filtersGrid);
+    if (gridActive && step > 0) {
+      x = Math.round(x / step) * step;
+      y = Math.round(y / step) * step;
+      /* Keep the Ortho-locked coordinate exact after grid snapping. */
+      if (lockAxis === "x" && last) x = last[0];
+      if (lockAxis === "y" && last) y = last[1];
+    }
+
+    let gridSnapHit: SnapHit | null = null;
+    if (a.osnap && filtersGrid && gridActive && step > 0) {
+      const el = canvasWrapRef.current;
+      if (el) {
+        const elRect = el.getBoundingClientRect();
+        const paneRect = paneRectForPreset(preset, elRect.width, elRect.height);
+        const projected = projectToContainer(new THREE.Vector3(x, y, zPlane), pane.camera, paneRect);
+        if (projected) {
+          const dx = projected.x - (clientX - elRect.left);
+          const dy = projected.y - (clientY - elRect.top);
+          if (dx * dx + dy * dy <= 14 * 14) {
+            gridSnapHit = {
+              point: [x, y, zPlane],
+              kind: "Grid",
+              screenX: projected.x,
+              screenY: projected.y,
+            };
+          }
+        }
+      }
+    }
+    return { point: [x, y, zPlane], snap: gridSnapHit };
+  }
+
+  /* ---------------------------------------------------------------- */
   /* Gumball live preview + delta                                      */
   /* ---------------------------------------------------------------- */
   function applyGumballPreview() {
@@ -580,7 +887,7 @@ export default function Viewport3D({
 
   function startGumballDrag() {
     const pivot = pivotRef.current;
-    if (!pivot || gumballSnapshotRef.current) return;
+    if (!pivot || gumballSnapshotRef.current || sessionRef.current) return;
     const locked = new Set(lockedRef.current);
     const selected = new Set(selectedRef.current);
     const picked = recordsRef.current.filter((r) => selected.has(r.id) && !locked.has(r.id));
@@ -680,7 +987,7 @@ export default function Viewport3D({
     rendererRef.current = renderer;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0d1013);
+    scene.background = new THREE.Color(0x191c22);
     sceneRef.current = scene;
 
     /* Lights: hemisphere + warm key + cool rim + fill (+ ambient for Rendered) */
@@ -702,14 +1009,14 @@ export default function Viewport3D({
 
     /* Rhino-style XY construction plane grid (Z = 0) */
     const gridGroup = new THREE.Group();
-    const minor = new THREE.GridHelper(140, 140, 0x232b34, 0x1a2129);
+    const minor = new THREE.GridHelper(140, 140, 0x252a33, 0x252a33);
     minor.rotation.x = Math.PI / 2;
     minor.position.z = -0.02;
     const minorMat = minor.material as THREE.LineBasicMaterial;
     minorMat.transparent = true;
     minorMat.opacity = 0.55;
     gridGroup.add(minor);
-    const major = new THREE.GridHelper(140, 14, 0x39434f, 0x2b333d);
+    const major = new THREE.GridHelper(140, 14, 0x313845, 0x313845);
     major.rotation.x = Math.PI / 2;
     major.position.z = -0.01;
     const majorMat = major.material as THREE.LineBasicMaterial;
@@ -722,8 +1029,8 @@ export default function Viewport3D({
 
     /* XYZ axes: red X, green Y, blue Z */
     const origin = new THREE.Vector3(0, 0, 0);
-    const ax = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), origin, 22, 0xe04646, 3, 1.6);
-    const ay = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), origin, 22, 0x4dc94d, 3, 1.6);
+    const ax = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), origin, 22, 0xd9534f, 3, 1.6);
+    const ay = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), origin, 22, 0x5cb85c, 3, 1.6);
     const az = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), origin, 22, 0x3d7bd9, 3, 1.6);
     scene.add(ax, ay, az);
 
@@ -731,6 +1038,12 @@ export default function Viewport3D({
     model.name = "OpenRhinoModel";
     scene.add(model);
     modelRef.current = model;
+
+    /* Live rubber-band preview group for interactive commands. */
+    const previewGroup = new THREE.Group();
+    previewGroup.name = "RhinoInteractivePreview";
+    scene.add(previewGroup);
+    previewGroupRef.current = previewGroup;
 
     /* Gumball pivot: TransformControls manipulates this identity object. */
     const pivot = new THREE.Object3D();
@@ -865,6 +1178,7 @@ export default function Viewport3D({
       scene.remove(helper);
       disposeObject(helper);
       disposeObject(model);
+      disposeObject(previewGroup);
       disposeObject(gridGroup);
       scene.traverse((obj) => {
         const m = obj as THREE.Mesh;
@@ -877,6 +1191,7 @@ export default function Viewport3D({
       rendererRef.current = null;
       sceneRef.current = null;
       modelRef.current = null;
+      previewGroupRef.current = null;
       gridRef.current = null;
       pivotRef.current = null;
       transformRef.current = null;
@@ -1078,6 +1393,158 @@ export default function Viewport3D({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result, extraMeshes, extraCurves, displayMode, hiddenMeshIds, lockedMeshIds, selectedMeshIds]);
 
+  /* Osnap candidates: rebuilt whenever the scene geometry changes. */
+  useEffect(() => {
+    const meshes: TriMeshData[] = [...(result?.meshes ?? []), ...extraMeshes];
+    const curves: CurveData[] = [...(result?.curves ?? []), ...extraCurves];
+    snapCandidatesRef.current = buildSnapCandidates(meshes, curves, new Set(hiddenMeshIds));
+  }, [result, extraMeshes, extraCurves, hiddenMeshIds]);
+
+  /* Live rubber-band preview: curves / ghost meshes / guides / markers. */
+  useEffect(() => {
+    const group = previewGroupRef.current;
+    if (!group) return;
+    while (group.children.length > 0) {
+      const child = group.children[0];
+      group.remove(child);
+      disposeObject(child);
+    }
+    if (!interactivePreview) return;
+
+    (interactivePreview.curves ?? []).forEach((curve, ci) => {
+      if (!curve.points || curve.points.length < 2) return;
+      const pts = curve.points.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      const mat = new THREE.LineBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.98,
+        depthTest: false,
+      });
+      const line =
+        curve.closed && pts.length > 2 ? new THREE.LineLoop(geo, mat) : new THREE.Line(geo, mat);
+      line.name = `preview_curve_${ci}`;
+      line.renderOrder = 10;
+      group.add(line);
+    });
+
+    (interactivePreview.meshes ?? []).forEach((mesh, mi) => {
+      if (!mesh.positions || mesh.positions.length === 0) return;
+      const geo = new THREE.BufferGeometry();
+      const pos = new Float32Array(mesh.positions.length * 3);
+      mesh.positions.forEach((p, i) => {
+        pos[i * 3] = p[0];
+        pos[i * 3 + 1] = p[1];
+        pos[i * 3 + 2] = p[2];
+      });
+      geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      if (mesh.normals && mesh.normals.length === mesh.positions.length && mesh.normals.length > 0) {
+        const nor = new Float32Array(mesh.normals.length * 3);
+        mesh.normals.forEach((n, i) => {
+          nor[i * 3] = n[0];
+          nor[i * 3 + 1] = n[1];
+          nor[i * 3 + 2] = n[2];
+        });
+        geo.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
+      } else {
+        geo.computeVertexNormals();
+      }
+      if (mesh.indices && mesh.indices.length > 0) geo.setIndex(mesh.indices.slice());
+      geo.computeBoundingBox();
+      geo.computeBoundingSphere();
+
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        roughness: 0.38,
+        metalness: 0.06,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const previewMesh = new THREE.Mesh(geo, mat);
+      previewMesh.name = `preview_mesh_${mi}`;
+      previewMesh.renderOrder = 9;
+      group.add(previewMesh);
+
+      const eMat = new THREE.LineBasicMaterial({
+        color: 0x7dd3fc,
+        transparent: true,
+        opacity: 0.95,
+        depthTest: false,
+      });
+      let edgeGeo: THREE.BufferGeometry;
+      if (mesh.edges && mesh.edges.length >= 2) {
+        const ePos = new Float32Array(mesh.edges.length * 3);
+        mesh.edges.forEach((p, i) => {
+          ePos[i * 3] = p[0];
+          ePos[i * 3 + 1] = p[1];
+          ePos[i * 3 + 2] = p[2];
+        });
+        edgeGeo = new THREE.BufferGeometry();
+        edgeGeo.setAttribute("position", new THREE.BufferAttribute(ePos, 3));
+      } else {
+        edgeGeo = new THREE.EdgesGeometry(geo, 30);
+      }
+      const edges = new THREE.LineSegments(edgeGeo, eMat);
+      edges.name = `preview_mesh_${mi}__edges`;
+      edges.renderOrder = 11;
+      group.add(edges);
+    });
+
+    (interactivePreview.guideLines ?? []).forEach((guide, gi) => {
+      const from = new THREE.Vector3(guide.from[0], guide.from[1], guide.from[2]);
+      const to = new THREE.Vector3(guide.to[0], guide.to[1], guide.to[2]);
+      if (from.distanceToSquared(to) < 1e-12) return;
+      const geo = new THREE.BufferGeometry().setFromPoints([from, to]);
+      const guideColor = guide.color ? new THREE.Color(guide.color) : new THREE.Color(0xf5b93d);
+      const isDashed = guide.dashed !== false;
+      let mat: THREE.Material;
+      if (isDashed) {
+        const len = from.distanceTo(to);
+        const dash = THREE.MathUtils.clamp(len / 14, 0.25, 1.6);
+        mat = new THREE.LineDashedMaterial({
+          color: guideColor,
+          transparent: true,
+          opacity: 0.92,
+          depthTest: false,
+          dashSize: dash,
+          gapSize: dash * 0.62,
+        });
+      } else {
+        mat = new THREE.LineBasicMaterial({
+          color: guideColor,
+          transparent: true,
+          opacity: 0.92,
+          depthTest: false,
+        });
+      }
+      const line = new THREE.Line(geo, mat);
+      line.name = `preview_guide_${gi}`;
+      line.renderOrder = 10;
+      if (isDashed) line.computeLineDistances();
+      group.add(line);
+    });
+
+    const markers = interactivePreview.markers ?? [];
+    if (markers.length > 0) {
+      const pts = markers.map((m) => new THREE.Vector3(m[0], m[1], m[2]));
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      const mat = new THREE.PointsMaterial({
+        color: 0xe0f7ff,
+        size: 7,
+        sizeAttenuation: false,
+        transparent: true,
+        opacity: 0.98,
+        depthTest: false,
+      });
+      const points = new THREE.Points(geo, mat);
+      points.name = "preview_markers";
+      points.renderOrder = 12;
+      group.add(points);
+    }
+  }, [interactivePreview]);
+
   /* Grid visibility + Rendered-mode studio light boost */
   useEffect(() => {
     if (gridRef.current) gridRef.current.visible = aids.showGrid;
@@ -1096,6 +1563,11 @@ export default function Viewport3D({
     tc.setTranslationSnap(aids.gridSnap && aids.gridSnapStep > 0 ? aids.gridSnapStep : null);
     tc.setRotationSnap(aids.ortho ? THREE.MathUtils.degToRad(15) : null);
 
+    if (interactiveSession) {
+      tc.detach();
+      tc.enabled = false;
+      return;
+    }
     if (!aids.gumball) {
       tc.detach();
       tc.enabled = false;
@@ -1143,7 +1615,18 @@ export default function Viewport3D({
     aids.ortho,
     activePane,
     viewportLayout,
+    interactiveSession,
   ]);
+
+  /* Clear transient pick overlays when a session starts / ends. */
+  useEffect(() => {
+    if (!interactiveSession) {
+      setHoverSnap(null);
+      setHoverScreen(null);
+    } else {
+      setMarquee(null);
+    }
+  }, [interactiveSession]);
 
   /* ================================================================== */
   /* Camera preset / layout / fit signals                              */
@@ -1222,9 +1705,10 @@ export default function Viewport3D({
     const onDown = (e: PointerEvent) => {
       const pane = paneAtClient(e.clientX, e.clientY) ?? activePaneRef.current;
       const rect = wrap.getBoundingClientRect();
-      const grabbedGumball = !!transformRef.current?.dragging;
+      const interactiveAtDown = sessionRef.current !== null;
+      const grabbedGumball = !interactiveAtDown && !!transformRef.current?.dragging;
       let pickedId: string | null = null;
-      if (e.button === 0 && !grabbedGumball) {
+      if (e.button === 0 && !grabbedGumball && !interactiveAtDown) {
         pickedId = pickAt(e.clientX, e.clientY, pane);
       }
       downInfoRef.current = {
@@ -1238,8 +1722,9 @@ export default function Viewport3D({
         ctrlKey: e.ctrlKey,
         startedOnGumball: grabbedGumball,
         startedOnMeshId: pickedId,
-        startedOnEmpty: e.button === 0 && !grabbedGumball && pickedId === null,
+        startedOnEmpty: e.button === 0 && !interactiveAtDown && !grabbedGumball && pickedId === null,
         marquee: false,
+        interactive: interactiveAtDown,
       };
     };
 
@@ -1289,6 +1774,8 @@ export default function Viewport3D({
       if (
         down &&
         down.button === 0 &&
+        !down.interactive &&
+        !sessionRef.current &&
         !down.startedOnGumball &&
         down.startedOnEmpty
       ) {
@@ -1306,7 +1793,9 @@ export default function Viewport3D({
         return;
       }
 
-      /* Hover: route to the pane under the cursor + live CPlane cursor */
+      /* Hover: route to the pane under the cursor + live CPlane cursor.
+         During an interactive session this instead drives the Osnap /
+         Ortho / height rubber-band point via onViewportHoverPoint. */
       if (e.buttons === 0 && !down) {
         const rect = wrap.getBoundingClientRect();
         const inside =
@@ -1317,7 +1806,27 @@ export default function Viewport3D({
         if (inside) {
           const pane = paneAtClient(e.clientX, e.clientY);
           if (pane && pane !== activePaneRef.current) setActivePanePreset(pane);
-          emitCursorMove(e.clientX, e.clientY, pane ?? activePaneRef.current);
+          if (sessionRef.current) {
+            const computed = computeInteractivePoint(
+              e.clientX,
+              e.clientY,
+              pane ?? activePaneRef.current,
+              e.shiftKey,
+            );
+            if (computed) {
+              setHoverScreen({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+              setHoverSnap(computed.snap);
+              callbacksRef.current.onViewportHoverPoint?.(computed.point, computed.snap);
+            } else {
+              setHoverScreen(null);
+              setHoverSnap(null);
+            }
+          } else {
+            emitCursorMove(e.clientX, e.clientY, pane ?? activePaneRef.current);
+          }
+        } else if (sessionRef.current) {
+          setHoverScreen(null);
+          setHoverSnap(null);
         }
       }
     };
@@ -1335,8 +1844,18 @@ export default function Viewport3D({
       const cb = callbacksRef.current;
 
       if (down.button === 2) {
-        /* RMB short click (< 4px, no Shift/Ctrl) = Enter / Repeat */
-        if (dist < 4 && !down.ctrlKey && !down.shiftKey) cb.onRepeatLastCommand?.();
+        /* RMB short click (< 4px, no Shift/Ctrl):
+           interactive = Rhino finish/cancel, idle = Repeat Last Command.
+           A longer RMB drag still orbits/pans mid-command via OrbitControls. */
+        if (dist < 4 && !down.ctrlKey && !down.shiftKey) {
+          const activeSession = sessionRef.current;
+          if (activeSession) {
+            if (activeSession.canFinishWithEnter) cb.onInteractiveFinish?.();
+            else cb.onInteractiveCancel?.();
+          } else {
+            cb.onRepeatLastCommand?.();
+          }
+        }
         return;
       }
       if (down.button === 1) {
@@ -1344,7 +1863,22 @@ export default function Viewport3D({
         if (dist < 4) cb.onOpenMmbPopup?.({ x: e.clientX, y: e.clientY });
         return;
       }
-      if (down.button !== 0 || down.startedOnGumball) return;
+      if (down.button !== 0) return;
+
+      if (down.interactive) {
+        /* Interactive LMB click: snapped 3D point pick (no marquee / object select). */
+        if (dist < 5) {
+          const computed = computeInteractivePoint(e.clientX, e.clientY, down.pane, e.shiftKey);
+          if (computed) {
+            const rect = wrap.getBoundingClientRect();
+            setHoverScreen({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+            setHoverSnap(computed.snap);
+            cb.onViewportPickPoint?.(computed.point, computed.snap);
+          }
+        }
+        return;
+      }
+      if (down.startedOnGumball) return;
 
       if (dist < 5) {
         /* Left click pick */
@@ -1382,8 +1916,13 @@ export default function Viewport3D({
 
     const onUp = (e: PointerEvent) => endPointer(e, false);
     const onCancel = (e: PointerEvent) => endPointer(e, true);
+    const onLeave = () => {
+      setHoverSnap(null);
+      setHoverScreen(null);
+    };
 
     wrap.addEventListener("contextmenu", onContextMenu);
+    wrap.addEventListener("pointerleave", onLeave);
     wrap.addEventListener("mousedown", onMouseDownCapture, true);
     wrap.addEventListener("pointerdown", onDownCapture, true);
     wrap.addEventListener("pointerdown", onDown);
@@ -1394,6 +1933,7 @@ export default function Viewport3D({
 
     return () => {
       wrap.removeEventListener("contextmenu", onContextMenu);
+      wrap.removeEventListener("pointerleave", onLeave);
       wrap.removeEventListener("mousedown", onMouseDownCapture, true);
       wrap.removeEventListener("pointerdown", onDownCapture, true);
       wrap.removeEventListener("pointerdown", onDown);
@@ -1447,7 +1987,7 @@ export default function Viewport3D({
   const firstSelected = allMeshes.find((m) => selectedSet.has(m.id)) ?? null;
   const gumballModeLabel =
     aids.gumballMode === "translate" ? "M" : aids.gumballMode === "rotate" ? "R" : "S";
-  const gumballActive = aids.gumball && selectedMeshIds.length > 0;
+  const gumballActive = aids.gumball && !interactiveSession && selectedMeshIds.length > 0;
 
   const marqueeRect = marquee
     ? {
@@ -1459,9 +1999,44 @@ export default function Viewport3D({
       }
     : null;
 
+  const isInteractive = interactiveSession != null;
+  const dimensionScreen = ((): { x: number; y: number } | null => {
+    if (!interactivePreview?.dimensionLabel) return null;
+    const anchor = interactivePreview.dimensionAnchor;
+    if (anchor) {
+      const pane = panesRef.current.get(activePane);
+      const wrapEl = canvasWrapRef.current;
+      if (pane && wrapEl) {
+        const rect = paneRectForPreset(activePane, wrapEl.clientWidth || 1, wrapEl.clientHeight || 1);
+        const projected = projectToContainer(
+          new THREE.Vector3(anchor[0], anchor[1], anchor[2]),
+          pane.camera,
+          rect,
+        );
+        if (projected) return projected;
+      }
+    }
+    if (hoverSnap && hoverSnap.screenX != null && hoverSnap.screenY != null) {
+      return { x: hoverSnap.screenX, y: hoverSnap.screenY };
+    }
+    return hoverScreen;
+  })();
+  const osnapBadgeColor =
+    hoverSnap?.kind === "End"
+      ? "#f5b93d"
+      : hoverSnap?.kind === "Mid"
+        ? "#38bdf8"
+        : hoverSnap?.kind === "Cen"
+          ? "#34d399"
+          : "#e2e8f0";
+
   return (
     <div className="viewport3d" ref={mountRef}>
-      <div className="viewport3d-canvas" ref={canvasWrapRef} />
+      <div
+        className="viewport3d-canvas"
+        ref={canvasWrapRef}
+        style={isInteractive ? { cursor: "crosshair" } : undefined}
+      />
 
       {/* 4View viewport title tabs */}
       {viewportLayout === "4view" &&
@@ -1542,6 +2117,129 @@ export default function Viewport3D({
         </div>
       )}
 
+      {/* Interactive crosshair pick indicator */}
+      {isInteractive && hoverScreen && (
+        <div
+          aria-hidden
+          style={{
+            position: "absolute",
+            left: hoverScreen.x,
+            top: hoverScreen.y,
+            width: 18,
+            height: 18,
+            transform: "translate(-50%, -50%)",
+            pointerEvents: "none",
+            zIndex: 8,
+          }}
+        >
+          <div
+            style={{
+              position: "absolute",
+              left: 0,
+              right: 0,
+              top: "50%",
+              height: 1,
+              marginTop: -0.5,
+              background: "rgba(255,255,255,0.75)",
+            }}
+          />
+          <div
+            style={{
+              position: "absolute",
+              top: 0,
+              bottom: 0,
+              left: "50%",
+              width: 1,
+              marginLeft: -0.5,
+              background: "rgba(255,255,255,0.75)",
+            }}
+          />
+          <div
+            style={{
+              position: "absolute",
+              left: "50%",
+              top: "50%",
+              width: 3,
+              height: 3,
+              transform: "translate(-50%, -50%)",
+              borderRadius: "50%",
+              background: "#fff",
+            }}
+          />
+        </div>
+      )}
+
+      {/* Osnap marker: crisp hollow square + End/Mid/Cen/Grid tag */}
+      {isInteractive && hoverSnap && hoverSnap.screenX != null && hoverSnap.screenY != null && (
+        <div
+          aria-hidden
+          style={{
+            position: "absolute",
+            left: hoverSnap.screenX,
+            top: hoverSnap.screenY,
+            transform: "translate(-50%, -50%)",
+            zIndex: 9,
+            pointerEvents: "none",
+          }}
+        >
+          <div
+            style={{
+              width: 10,
+              height: 10,
+              boxSizing: "border-box",
+              border: `2px solid ${osnapBadgeColor}`,
+              background: "rgba(0,0,0,0.25)",
+            }}
+          />
+          <span
+            style={{
+              position: "absolute",
+              left: 14,
+              top: -7,
+              color: osnapBadgeColor,
+              border: `1px solid ${osnapBadgeColor}`,
+              background: "rgba(10,14,20,0.88)",
+              padding: "1px 5px",
+              borderRadius: 4,
+              fontSize: 10,
+              fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+              fontWeight: 700,
+              lineHeight: "14px",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {hoverSnap.kind}
+          </span>
+        </div>
+      )}
+
+      {/* Floating dimension readout pill */}
+      {isInteractive && interactivePreview?.dimensionLabel && dimensionScreen && (
+        <div
+          aria-hidden
+          style={{
+            position: "absolute",
+            left: dimensionScreen.x,
+            top: dimensionScreen.y,
+            transform: "translate(14px, 14px)",
+            zIndex: 9,
+            pointerEvents: "none",
+            background: "rgba(10, 14, 20, 0.85)",
+            border: "1px solid rgba(94, 234, 212, 0.45)",
+            color: "#e6fff8",
+            padding: "4px 9px",
+            borderRadius: 999,
+            fontSize: 11,
+            fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+            fontVariantNumeric: "tabular-nums",
+            whiteSpace: "nowrap",
+            boxShadow: "0 4px 14px rgba(0,0,0,0.35)",
+          }}
+        >
+          {interactivePreview.dimensionLabel}
+        </div>
+      )}
+
       {/* Top-left view-preset HUD (single view; in 4View the tabs replace it) */}
       {viewportLayout === "single" && (
         <div className="vp-hud vp-hud--top-left">
@@ -1597,7 +2295,7 @@ export default function Viewport3D({
           >
             <Crosshair size={12} /> ZS
           </button>
-          {aids.gumball && (
+          {aids.gumball && !isInteractive && (
             <div className="vp-hud__group" role="group" aria-label="Gumball mode">
               {(["translate", "rotate", "scale"] as GumballMode[]).map((mode) => (
                 <button
@@ -1666,8 +2364,9 @@ export default function Viewport3D({
 
       <div className="vp-hud vp-hud--bottom-right">
         <span className="vp-hint">
-          RMB orbit / pan · Shift+RMB pan / orbit · Ctrl+RMB &amp; wheel zoom · RMB click repeat ·
-          MMB popup · drag empty: blue window / green crossing
+          {isInteractive
+            ? "Click viewport to pick · RMB click finish/cancel · RMB drag orbit · type value or x,y · Esc cancel"
+            : "RMB orbit / pan · Shift+RMB pan / orbit · Ctrl+RMB & wheel zoom · RMB click repeat · MMB popup · drag empty: blue window / green crossing"}
         </span>
         <span className="vp-axes-legend">
           <span className="axis-x">X</span>

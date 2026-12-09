@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { Check, ChevronDown, ChevronUp, History, Terminal, Trash2, X } from "lucide-react";
-import type { CommandLogEntry } from "../types/blueprint";
+import type { CommandLogEntry, InteractiveSessionState } from "../types/blueprint";
 import {
   findCommandSpec,
   formatCommandOptions,
@@ -26,6 +26,10 @@ export interface CommandBarProps {
   onCancelPrompt: () => void;
   onRepeatLast: () => void;
   onClearLogs?: () => void;
+  interactiveSession?: InteractiveSessionState | null;
+  onInteractiveText?: (raw: string) => void;
+  onInteractiveOptionClick?: (key: string) => void;
+  onInteractiveCancel?: () => void;
 }
 
 function parseKeyValue(text: string): { key: string; value: string } | null {
@@ -40,7 +44,7 @@ function highlightedName(name: string, prefix: string): ReactNode {
   if (!p || !name.toLowerCase().startsWith(p.toLowerCase())) return name;
   return (
     <>
-      <strong style={{ color: "var(--amber)" }}>{name.slice(0, p.length)}</strong>
+      <strong className="command-suggest-item__prefix">{name.slice(0, p.length)}</strong>
       {name.slice(p.length)}
     </>
   );
@@ -71,6 +75,9 @@ const iconBtnStyle: CSSProperties = {
   color: "var(--text-2)",
 };
 
+const INTERACTIVE_HINT =
+  "Click in 3D viewport · Type value or x,y · RMB/Enter finish · Esc cancel";
+
 export default function CommandBar({
   logs,
   activePrompt,
@@ -83,6 +90,10 @@ export default function CommandBar({
   onCancelPrompt,
   onRepeatLast,
   onClearLogs,
+  interactiveSession,
+  onInteractiveText,
+  onInteractiveOptionClick,
+  onInteractiveCancel,
 }: CommandBarProps) {
   const [value, setValue] = useState("");
   const [expanded, setExpanded] = useState(false);
@@ -98,6 +109,7 @@ export default function CommandBar({
   const lastFocusSeq = useRef<number | null>(null);
   const cancelEditRef = useRef(false);
   const prevPromptRef = useRef<ActivePromptState | null>(null);
+  const prevInteractiveRef = useRef<InteractiveSessionState | null>(null);
 
   // Global "type anywhere to command": focus immediately and seed keystrokes.
   useEffect(() => {
@@ -133,23 +145,53 @@ export default function CommandBar({
     prevPromptRef.current = activePrompt;
   }, [activePrompt]);
 
+  // A fresh 3D interactive session (new object identity with a new command
+  // name) also starts from a clean line; step changes keep typed text.
+  useEffect(() => {
+    const prev = prevInteractiveRef.current;
+    if (
+      interactiveSession &&
+      (!prev || prev.commandName !== interactiveSession.commandName)
+    ) {
+      setValue("");
+      setHighlight(-1);
+      setDismissed(false);
+      setHistoryIndex(null);
+    }
+    prevInteractiveRef.current = interactiveSession ?? null;
+  }, [interactiveSession]);
+
   // Keep the Rhino command history pinned to its newest lines.
   useEffect(() => {
     const el = logRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [logs, expanded]);
 
+  const hasInteractive = Boolean(interactiveSession);
   const firstToken = value.trim().split(/\s+/)[0] ?? "";
   const suggestions = useMemo< RhinoCommandSpec[]>(() => {
-    if (activePrompt) return [];
+    if (activePrompt || hasInteractive) return [];
     const text = value.trim();
     if (!text || /\s/.test(text)) return [];
     return suggestCommands(firstToken, 8);
-  }, [activePrompt, value, firstToken]);
+  }, [activePrompt, hasInteractive, value, firstToken]);
 
-  const showSuggestions = !dismissed && firstToken.length > 0 && suggestions.length > 0;
+  const showSuggestions =
+    !dismissed && firstToken.length > 0 && suggestions.length > 0 && !/\s/.test(value.trim());
   const safeHighlight =
     highlight >= suggestions.length ? suggestions.length - 1 : highlight;
+
+  // Inline ghost autocomplete: muted suffix of the top match (rec -> tangle).
+  const ghostSuffix = useMemo(() => {
+    if (hasInteractive || activePrompt || dismissed) return "";
+    const text = value.trim();
+    if (!text || /\s/.test(text) || text.length < 1) return "";
+    const top = suggestions[0];
+    if (!top) return "";
+    if (!top.name.toLowerCase().startsWith(text.toLowerCase())) return "";
+    if (top.name.length <= text.length) return "";
+    return top.name.slice(text.length);
+  }, [hasInteractive, activePrompt, dismissed, value, suggestions]);
 
   const run = (rawLine: string) => {
     const cmd = rawLine.trim();
@@ -164,8 +206,30 @@ export default function CommandBar({
     inputRef.current?.focus();
   };
 
+  const submitInteractive = (raw: string) => {
+    if (!onInteractiveText) return false;
+    setTypedHistory((h) => (raw.trim() ? [raw.trim(), ...h.filter((x) => x !== raw.trim())].slice(0, 50) : h));
+    setHistoryIndex(null);
+    setValue("");
+    setHighlight(-1);
+    setDismissed(false);
+    onInteractiveText(raw);
+    inputRef.current?.focus();
+    return true;
+  };
+
+  const cancelInteractive = () => {
+    if (onInteractiveCancel) onInteractiveCancel();
+    else onCancelPrompt();
+  };
+
   const submitCurrent = () => {
     if (disabled) return;
+    // 3D interactive session takes precedence for the command-line text.
+    if (interactiveSession && onInteractiveText) {
+      submitInteractive(value);
+      return;
+    }
     if (activePrompt) {
       const text = value.trim();
       if (!text) {
@@ -193,8 +257,8 @@ export default function CommandBar({
       onRepeatLast();
       return;
     }
-    if (showSuggestions && safeHighlight >= 0) {
-      const picked = suggestions[safeHighlight];
+    if (showSuggestions) {
+      const picked = suggestions[safeHighlight >= 0 ? safeHighlight : 0];
       if (picked) {
         run(picked.name);
         return;
@@ -205,6 +269,21 @@ export default function CommandBar({
 
   const handleSpace = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (disabled) return;
+    if (interactiveSession && onInteractiveText) {
+      const text = value.trim();
+      if (text === "") {
+        e.preventDefault();
+        submitInteractive("");
+        return;
+      }
+      // Rhino Space acts as Enter after a complete option word; otherwise
+      // the space is value input (e.g. `20 15` width/depth entry).
+      if (/^(close|undo|u|c|center)$/i.test(text)) {
+        e.preventDefault();
+        submitInteractive(text);
+      }
+      return;
+    }
     if (activePrompt) {
       if (value.trim() === "") {
         e.preventDefault();
@@ -237,6 +316,15 @@ export default function CommandBar({
     if (spec) {
       e.preventDefault();
       run(spec.name);
+      return;
+    }
+    // Ghost autocomplete: Space executes the #1 highlighted match.
+    if (ghostSuffix) {
+      const top = suggestions[0];
+      if (top) {
+        e.preventDefault();
+        run(top.name);
+      }
     }
   };
 
@@ -247,6 +335,8 @@ export default function CommandBar({
       e.preventDefault();
       if (editingKey) {
         setEditingKey(null);
+      } else if (interactiveSession) {
+        cancelInteractive();
       } else if (activePrompt) {
         onCancelPrompt();
       } else if (showSuggestions) {
@@ -259,7 +349,7 @@ export default function CommandBar({
     }
 
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      if (showSuggestions && suggestions.length > 0) {
+      if (!hasInteractive && showSuggestions && suggestions.length > 0) {
         e.preventDefault();
         setHighlight((prev) => {
           if (e.key === "ArrowDown") return prev < 0 ? 0 : (prev + 1) % suggestions.length;
@@ -298,6 +388,22 @@ export default function CommandBar({
       return;
     }
 
+    // Right-arrow / End accepts the inline ghost completion.
+    if (
+      (e.key === "ArrowRight" || e.key === "End") &&
+      ghostSuffix &&
+      !hasInteractive &&
+      !activePrompt &&
+      inputRef.current &&
+      inputRef.current.selectionStart === value.length &&
+      inputRef.current.selectionEnd === value.length
+    ) {
+      e.preventDefault();
+      const top = suggestions[0];
+      if (top) setValue(top.name);
+      return;
+    }
+
     if (e.key === " " || e.key === "Spacebar") {
       handleSpace(e);
       return;
@@ -329,84 +435,192 @@ export default function CommandBar({
     inputRef.current?.focus();
   };
 
-  const visibleLogs = logs.slice(expanded ? -7 : -3);
+  const handleInteractiveOptionClick = (key: string, current: string) => {
+    if (disabled) return;
+    if (onInteractiveOptionClick) {
+      onInteractiveOptionClick(key);
+      inputRef.current?.focus();
+      return;
+    }
+    const lower = current.trim().toLowerCase();
+    if (lower === "yes" || lower === "no" || lower === "true" || lower === "false") {
+      const next = lower === "yes" || lower === "true" ? "No" : "Yes";
+      if (onInteractiveText) {
+        submitInteractive(`${key}=${next}`);
+        return;
+      }
+    }
+    // Numeric / free-form option: seed the command line for editing.
+    setValue(`${key}=`);
+    setHighlight(-1);
+    setDismissed(false);
+    inputRef.current?.focus();
+    try {
+      inputRef.current?.setSelectionRange(`${key}=`.length, `${key}=`.length);
+    } catch {
+      // Selection may be unavailable in some embeddings; focus is enough.
+    }
+  };
+
+  // Sleek 2-line default history, expandable to 6 lines.
+  const visibleLogs = logs.slice(expanded ? -6 : -2);
+  const interactiveOptions = interactiveSession ? Object.entries(interactiveSession.options) : [];
+  const canCloseInteractive =
+    interactiveSession != null &&
+    (interactiveSession.commandName === "Polyline" || interactiveSession.commandName === "InterpCrv") &&
+    interactiveSession.pickedPoints.length >= 3;
 
   return (
     <div className="command-bar">
-      {/* Rhino command history — 3 lines, expandable to 7 */}
+      {/* Rhino command history — 2 lines, expandable to 6 */}
       <div
         ref={logRef}
+        className={`command-bar__history${expanded ? " is-expanded" : ""}`}
         aria-label="Command history"
-        style={{
-          height: expanded ? 148 : 70,
-          overflowY: "auto",
-          padding: "6px 12px",
-          display: "flex",
-          flexDirection: "column",
-          gap: 2,
-          fontFamily: "var(--mono)",
-          fontSize: 11.5,
-          lineHeight: "18px",
-        }}
+        style={
+          expanded
+            ? { height: 132, overflowY: "auto", padding: "5px 12px" }
+            : { height: 48, overflowY: "auto", padding: "5px 12px" }
+        }
       >
         {visibleLogs.length === 0 ? (
-          <div style={{ color: "var(--text-3)" }}>
+          <div className="command-bar__history-empty">
             No commands yet — type below, or press Enter/Space on an empty line to repeat the last command.
           </div>
         ) : (
           visibleLogs.map((entry) => (
             <div
               key={entry.id}
-              style={{ display: "flex", gap: 10, color: logColor(entry.kind) }}
+              className={`command-bar__log-line command-bar__log-line--${entry.kind} is-${entry.kind}`}
+              style={{ color: logColor(entry.kind) }}
             >
-              <span style={{ color: "var(--text-3)", flex: "none" }}>{entry.time}</span>
-              <span style={{ overflowWrap: "anywhere" }}>{entry.text}</span>
+              <span className="command-bar__log-time">{entry.time}</span>
+              <span className="command-bar__log-text">{entry.text}</span>
             </div>
           ))
         )}
       </div>
 
-      {/* Active interactive prompt: Rhino's clickable ( Key=Value … ) options bar */}
-      {activePrompt && (
-        <div style={{ padding: "2px 12px 4px" }}>
+      {/* Rhino 3D interactive prompt: prompt + clickable options + hint */}
+      {interactiveSession && (
+        <div className="command-bar__prompt-options" style={{ padding: "1px 12px 3px" }}>
           <div
-            style={{
-              fontFamily: "var(--mono)",
-              fontSize: 11.5,
-              color: "var(--text-2)",
-              overflowWrap: "anywhere",
-            }}
-          >
-            {activePrompt.spec.prompt}
-          </div>
-          <div
-            aria-label="Command options"
-            title={formatCommandOptions(activePrompt.spec, activePrompt.values)}
             style={{
               display: "flex",
+              alignItems: "baseline",
+              gap: 10,
               flexWrap: "wrap",
-              alignItems: "center",
-              gap: 4,
-              marginTop: 3,
-              fontFamily: "var(--mono)",
-              fontSize: 12.5,
             }}
           >
-            <span style={{ color: "var(--amber)", fontWeight: 700 }}>
-              {activePrompt.spec.name}:
+            <span
+              className="command-bar__prompt-text"
+              style={{ color: "var(--text-0)", fontWeight: 700, fontSize: 12.5 }}
+            >
+              {interactiveSession.prompt}
             </span>
-            <span style={{ color: "var(--text-3)" }}>(</span>
+            <span
+              style={{
+                marginLeft: "auto",
+                fontFamily: "var(--mono)",
+                fontSize: 10.5,
+                color: "var(--text-3)",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {INTERACTIVE_HINT}
+            </span>
+          </div>
+          <div className="command-bar__options" aria-label="Interactive command options">
+            <span className="command-bar__options-name">{interactiveSession.commandName}:</span>
+            <span className="command-bar__paren">(</span>
+            {interactiveOptions.map(([key, current]) => (
+              <button
+                key={key}
+                type="button"
+                className="command-option-pill"
+                disabled={disabled}
+                title={`Set ${key}`}
+                onClick={() => handleInteractiveOptionClick(key, current)}
+              >
+                <span className="command-option-pill__key">{key}=</span>
+                <span className="command-option-pill__value">{current}</span>
+              </button>
+            ))}
+            {canCloseInteractive && (
+              <button
+                type="button"
+                className="command-option-pill"
+                disabled={disabled}
+                title="Close curve and finish (Close)"
+                onClick={() => {
+                  if (onInteractiveText) submitInteractive("close");
+                }}
+              >
+                Close
+              </button>
+            )}
+            {interactiveSession.pickedPoints.length > 0 && (
+              <button
+                type="button"
+                className="command-option-pill"
+                disabled={disabled}
+                title="Undo last picked point (Undo)"
+                onClick={() => {
+                  if (onInteractiveText) submitInteractive("u");
+                }}
+              >
+                Undo
+              </button>
+            )}
+            <span className="command-bar__paren">)</span>
+            {interactiveSession.canFinishWithEnter && (
+              <button
+                type="button"
+                className="command-prompt-btn command-prompt-btn--accept"
+                disabled={disabled}
+                title="Finish (Enter/RMB)"
+                onClick={() => {
+                  if (!submitInteractive("")) void onAcceptPrompt();
+                }}
+                style={iconBtnStyle}
+              >
+                <Check size={14} />
+              </button>
+            )}
+            <button
+              type="button"
+              className="command-prompt-btn command-prompt-btn--cancel"
+              disabled={disabled}
+              title="Cancel (Esc)"
+              onClick={cancelInteractive}
+              style={iconBtnStyle}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Legacy active prompt: Rhino's clickable ( Key=Value … ) options bar */}
+      {activePrompt && !interactiveSession && (
+        <div className="command-bar__prompt-options">
+          <div className="command-bar__prompt-text">{activePrompt.spec.prompt}</div>
+          <div
+            className="command-bar__options"
+            aria-label="Command options"
+            title={formatCommandOptions(activePrompt.spec, activePrompt.values)}
+          >
+            <span className="command-bar__options-name">{activePrompt.spec.name}:</span>
+            <span className="command-bar__paren">(</span>
             {(activePrompt.spec.options ?? []).map((option) => {
               const current = activePrompt.values[option.key] ?? option.defaultValue;
               if (editingKey === option.key) {
                 return (
-                  <span
-                    key={option.key}
-                    style={{ display: "inline-flex", alignItems: "center", gap: 2 }}
-                  >
+                  <span key={option.key} className="command-option-edit">
                     <span style={{ color: "var(--text-1)" }}>{option.key}=</span>
                     <input
                       autoFocus
+                      className="command-option-edit__input"
                       value={editDraft}
                       disabled={disabled}
                       spellCheck={false}
@@ -426,16 +640,7 @@ export default function CommandBar({
                         if (!cancelEditRef.current) commitEdit(false);
                         cancelEditRef.current = false;
                       }}
-                      style={{
-                        width: `${Math.max(5, editDraft.length + 2)}ch`,
-                        background: "#090c10",
-                        border: "1px solid var(--accent)",
-                        borderRadius: 4,
-                        padding: "2px 5px",
-                        fontFamily: "var(--mono)",
-                        fontSize: 12,
-                        color: "#e8f0f8",
-                      }}
+                      style={{ width: `${Math.max(5, editDraft.length + 2)}ch` }}
                     />
                   </span>
                 );
@@ -444,51 +649,39 @@ export default function CommandBar({
                 <button
                   key={option.key}
                   type="button"
+                  className="command-option-pill"
                   disabled={disabled}
                   title={`Set ${option.key} (${option.kind})`}
                   onClick={() => startEditOption(option.key, current)}
-                  style={{
-                    fontFamily: "var(--mono)",
-                    fontSize: 12.5,
-                    padding: "2px 6px",
-                    borderRadius: 5,
-                    border: "1px solid transparent",
-                    background: "transparent",
-                    color: "var(--text-2)",
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.borderColor = "var(--line-strong)";
-                    e.currentTarget.style.color = "#bfe3ff";
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.borderColor = "transparent";
-                    e.currentTarget.style.color = "var(--text-2)";
-                  }}
                 >
-                  {option.key}=
-                  <span style={{ color: "#8fe3a8", fontWeight: 700 }}>{current}</span>
+                  <span className="command-option-pill__key">{option.key}=</span>
+                  <span className="command-option-pill__value">{current}</span>
                 </button>
               );
             })}
-            <span style={{ color: "var(--text-3)" }}>)</span>
-            <button
-              type="button"
-              disabled={disabled}
-              title="Accept (Enter/Space on empty line)"
-              onClick={() => void onAcceptPrompt()}
-              style={{ ...iconBtnStyle, color: "#8fe3a8" }}
-            >
-              <Check size={14} />
-            </button>
-            <button
-              type="button"
-              disabled={disabled}
-              title="Cancel (Esc)"
-              onClick={onCancelPrompt}
-              style={{ ...iconBtnStyle, color: "#ff8a80" }}
-            >
-              <X size={14} />
-            </button>
+            <span className="command-bar__paren">)</span>
+            <span className="command-bar__prompt-actions">
+              <button
+                type="button"
+                className="command-prompt-btn command-prompt-btn--accept"
+                disabled={disabled}
+                title="Accept (Enter/Space on empty line)"
+                onClick={() => void onAcceptPrompt()}
+                style={iconBtnStyle}
+              >
+                <Check size={14} />
+              </button>
+              <button
+                type="button"
+                className="command-prompt-btn command-prompt-btn--cancel"
+                disabled={disabled}
+                title="Cancel (Esc)"
+                onClick={onCancelPrompt}
+                style={iconBtnStyle}
+              >
+                <X size={14} />
+              </button>
+            </span>
           </div>
         </div>
       )}
@@ -498,7 +691,28 @@ export default function CommandBar({
         <span className="command-bar__prompt">
           <Terminal size={13} /> Command:
         </span>
-        <div style={{ flex: 1, minWidth: 120, position: "relative" }}>
+        <div className="command-bar__input-wrap">
+          {ghostSuffix && (
+            <div
+              aria-hidden="true"
+              className="command-bar__ghost"
+              style={{
+                position: "absolute",
+                inset: 0,
+                display: "flex",
+                alignItems: "center",
+                padding: "0 10px",
+                pointerEvents: "none",
+                fontFamily: "var(--mono)",
+                fontSize: 12.5,
+                whiteSpace: "pre",
+                overflow: "hidden",
+              }}
+            >
+              <span style={{ visibility: "hidden" }}>{value}</span>
+              <span style={{ color: "var(--text-3)", opacity: 0.75 }}>{ghostSuffix}</span>
+            </div>
+          )}
           <input
             ref={inputRef}
             className="command-bar__input"
@@ -512,112 +726,48 @@ export default function CommandBar({
             }}
             onKeyDown={onInputKeyDown}
             placeholder={
-              activePrompt
-                ? "Type Key=Value, or press Enter/Space to accept, Esc to cancel…"
-                : "Type a command — Box, ZE, Move 10,0,5… (Enter/Space on empty repeats)"
+              interactiveSession
+                ? "Type value, x,y or Key=Value — Enter/RMB finish, Esc cancel…"
+                : activePrompt
+                  ? "Type Key=Value, or press Enter/Space to accept, Esc to cancel…"
+                  : "Type a command — Box, ZE, Move 10,0,5… (Enter/Space on empty repeats)"
             }
             aria-label="Rhino command input"
             spellCheck={false}
             autoComplete="off"
+            style={ghostSuffix ? { background: "transparent", position: "relative", zIndex: 1 } : undefined}
           />
           {showSuggestions && (
-            <div
-              role="listbox"
-              aria-label="Command suggestions"
-              style={{
-                position: "absolute",
-                left: 0,
-                bottom: "calc(100% + 6px)",
-                minWidth: 330,
-                maxWidth: 480,
-                maxHeight: 244,
-                overflowY: "auto",
-                padding: 4,
-                borderRadius: 8,
-                border: "1px solid var(--line-strong)",
-                background: "var(--bg-3)",
-                boxShadow: "0 18px 44px rgba(0,0,0,0.6)",
-                zIndex: 30,
-              }}
-            >
+            <div role="listbox" aria-label="Command suggestions" className="command-bar__suggestions">
               {suggestions.map((spec, i) => (
                 <button
                   key={spec.name}
                   type="button"
                   role="option"
-                  aria-selected={i === safeHighlight}
+                  aria-selected={i === safeHighlight || (safeHighlight < 0 && i === 0)}
+                  className={`command-suggest-item${i === safeHighlight || (safeHighlight < 0 && i === 0) ? " is-highlighted" : ""}`}
                   disabled={disabled}
                   onMouseEnter={() => setHighlight(i)}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     run(spec.name);
                   }}
-                  style={{
-                    width: "100%",
-                    display: "flex",
-                    alignItems: "baseline",
-                    gap: 8,
-                    padding: "5px 8px",
-                    border: "none",
-                    borderRadius: 6,
-                    background: i === safeHighlight ? "var(--accent-soft)" : "transparent",
-                    color: i === safeHighlight ? "#fff" : "var(--text-1)",
-                    textAlign: "left",
-                    fontSize: 12,
-                  }}
                 >
-                  <span style={{ fontFamily: "var(--mono)", fontWeight: 700, flex: "none" }}>
+                  <span className="command-suggest-item__name">
                     {highlightedName(spec.name, firstToken)}
                   </span>
                   {spec.aliases.length > 0 && (
-                    <span
-                      style={{
-                        fontFamily: "var(--mono)",
-                        fontSize: 10.5,
-                        color: i === safeHighlight ? "#cfe8ff" : "var(--text-3)",
-                        flex: "none",
-                      }}
-                    >
+                    <span className="command-suggest-item__aliases">
                       [{spec.aliases.join("] [")}]
                     </span>
                   )}
-                  <span
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                      color: i === safeHighlight ? "#e6f3ff" : "var(--text-2)",
-                    }}
-                    title={spec.summary}
-                  >
+                  <span className="command-suggest-item__summary" title={spec.summary}>
                     {spec.summary}
                   </span>
                   {spec.shortcut && (
-                    <span
-                      style={{
-                        fontFamily: "var(--mono)",
-                        fontSize: 10,
-                        color: i === safeHighlight ? "#cfe8ff" : "var(--text-3)",
-                        flex: "none",
-                      }}
-                    >
-                      {spec.shortcut}
-                    </span>
+                    <span className="command-suggest-item__shortcut">{spec.shortcut}</span>
                   )}
-                  <span
-                    style={{
-                      fontSize: 9,
-                      fontWeight: 700,
-                      letterSpacing: "0.06em",
-                      textTransform: "uppercase",
-                      color: i === safeHighlight ? "#cfe8ff" : "var(--text-3)",
-                      flex: "none",
-                    }}
-                  >
-                    {spec.category}
-                  </span>
+                  <span className="command-suggest-item__category">{spec.category}</span>
                 </button>
               ))}
             </div>
@@ -626,22 +776,10 @@ export default function CommandBar({
 
         <button
           type="button"
+          className="command-bar__repeat"
           disabled={disabled || !lastCommand}
           onClick={onRepeatLast}
           title={lastCommand ? `Repeat ${lastCommand} (Enter/Space on empty line)` : "No previous command"}
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 5,
-            padding: "4px 9px",
-            borderRadius: 999,
-            border: "1px solid var(--line-strong)",
-            background: "#0d1117",
-            color: lastCommand ? "var(--amber)" : "var(--text-3)",
-            fontFamily: "var(--mono)",
-            fontSize: 10.5,
-            whiteSpace: "nowrap",
-          }}
         >
           <History size={12} />
           Last: {lastCommand ?? "—"}
@@ -649,8 +787,9 @@ export default function CommandBar({
 
         <button
           type="button"
+          className="command-bar__icon-btn command-bar__expand-btn"
           aria-expanded={expanded}
-          title={expanded ? "Show fewer history lines (3)" : "Show more history lines (7)"}
+          title={expanded ? "Show fewer history lines (2)" : "Show more history lines (6)"}
           onClick={() => setExpanded((v) => !v)}
           style={iconBtnStyle}
         >
@@ -658,6 +797,7 @@ export default function CommandBar({
         </button>
         <button
           type="button"
+          className="command-bar__icon-btn command-bar__clear-btn"
           disabled={disabled || !onClearLogs || logs.length === 0}
           title="Clear command history"
           onClick={onClearLogs}

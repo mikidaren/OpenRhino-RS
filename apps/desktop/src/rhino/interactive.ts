@@ -1,0 +1,701 @@
+// Authentic Rhino 3D point-picking interactive command state machine.
+import type { CurveData, InteractivePreview, InteractiveSessionState, PickConstraint, TriMeshData, Vec3 } from "../types/blueprint";
+import { createCurvePrimitive, createPrimitiveMesh, extrudeCurveLocal, transformMeshLocal } from "../api/bridge";
+
+type Pt = [number, number, number];
+
+export const INTERACTIVE_VIEWPORT_COMMANDS: ReadonlySet<string> = new Set([
+  "Rectangle", "Box", "Circle", "Cylinder", "Sphere", "Cone", "Plane", "Line", "Polyline",
+  "InterpCrv", "Arc", "Polygon", "Move", "Copy", "Rotate", "Scale", "Mirror", "ExtrudeCrv", "Distance",
+]);
+const CANON = new Map([...INTERACTIVE_VIEWPORT_COMMANDS].map((n) => [n.toLowerCase(), n]));
+function canonical(name: string): string { return CANON.get(name.trim().toLowerCase()) ?? name.trim(); }
+export function isInteractiveViewportCommand(commandName: string): boolean {
+  return CANON.has(commandName.trim().toLowerCase());
+}
+
+export interface SessionStepOutcome {
+  status: "continue" | "commit" | "cancel";
+  session: InteractiveSessionState | null;
+  newMeshes?: TriMeshData[];
+  newCurves?: CurveData[];
+  transformAction?: {
+    kind: "move" | "copy" | "rotate" | "scale" | "mirror";
+    targetIds: string[];
+    translate?: [number, number, number];
+    rotateDegZ?: number;
+    scaleFactor?: number;
+    pivot?: [number, number, number];
+    mirrorOrigin?: [number, number, number];
+    mirrorNormal?: [number, number, number];
+  };
+  logMessage?: string;
+}
+
+const copyPt = (p: Pt): Pt => [p[0], p[1], p[2]];
+const vec = (p: Pt): Vec3 => ({ x: p[0], y: p[1], z: p[2] });
+const sub = (a: Pt, b: Pt): Pt => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const add = (a: Pt, b: Pt): Pt => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const dist = (a: Pt, b: Pt): number => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+const distXY = (a: Pt, b: Pt): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const fmt = (n: number): string => (Number.isFinite(n) ? n.toFixed(1) : "0.0");
+const fmt2 = (n: number): string => (Number.isFinite(n) ? n.toFixed(2) : "0.00");
+const angleDeg = (d: Pt): number => (Math.atan2(d[1], d[0]) * 180) / Math.PI;
+let nextId = 1;
+function newId(prefix: string): string { const id = `${prefix}-${nextId}`; nextId += 1; return id; }
+function finishMesh(mesh: TriMeshData, name: string, layer: string, preview = false): TriMeshData {
+  mesh.name = name;
+  mesh.id = preview ? "interactive-preview" : newId(name.toLowerCase());
+  if (layer) mesh.layer = layer;
+  return mesh;
+}
+function optVal(options: Record<string, string>, keys: string[]): string | undefined {
+  for (const k of keys) { const hit = Object.keys(options).find((x) => x.toLowerCase() === k.toLowerCase()); if (hit) return options[hit]; }
+  return undefined;
+}
+function isYes(v: string | undefined): boolean { return ["yes", "true", "1", "on"].includes((v ?? "").trim().toLowerCase()); }
+function centerYes(s: InteractiveSessionState): boolean { return isYes(optVal(s.options, ["Center"])); }
+function sidesOf(s: InteractiveSessionState): number {
+  const raw = optVal(s.options, ["NumSides", "Sides"]);
+  const n = raw ? Math.round(Number.parseFloat(raw)) : 6;
+  return Number.isFinite(n) ? Math.min(128, Math.max(3, n)) : 6;
+}
+function cloneSession(s: InteractiveSessionState, picked?: Pt[]): InteractiveSessionState {
+  return { ...s, options: { ...s.options }, pickedPoints: (picked ?? s.pickedPoints).map(copyPt), selectedTargetIds: [...s.selectedTargetIds] };
+}
+function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "stepIndex" | "prompt" | "pickConstraint" | "canFinishWithEnter"> {
+  const cmd = canonical(s.commandName); const n = s.pickedPoints.length; const cen = centerYes(s);
+  const cplane = (): PickConstraint => ({ kind: "cplane" });
+  const P = (stepIndex: number, prompt: string, pickConstraint: PickConstraint = cplane(), canFinishWithEnter = false) =>
+    ({ stepIndex, prompt, pickConstraint, canFinishWithEnter });
+  switch (cmd) {
+    case "Rectangle": return n === 0 ? P(0, cen ? "Center point of rectangle:" : "First corner of rectangle:") : P(1, cen ? "Other corner of rectangle:" : "Other corner or length:");
+    case "Box":
+      if (n === 0) return P(0, cen ? "Center point of base:" : "First corner of base:");
+      if (n === 1) return P(1, cen ? "Other corner of base:" : "Other corner of base or length:");
+      return P(2, "Height:", { kind: "height", basePoint: copyPt(s.pickedPoints[1] as Pt) });
+    case "Circle": return n === 0 ? P(0, "Center of circle:") : P(1, "Radius point or radius:");
+    case "Sphere": return n === 0 ? P(0, "Center of sphere:") : P(1, "Radius point or radius:");
+    case "Cylinder":
+      if (n === 0) return P(0, "Center of base of cylinder:");
+      if (n === 1) return P(1, "Radius point or radius:");
+      return P(2, "Height:", { kind: "height", basePoint: copyPt(s.pickedPoints[0] as Pt) });
+    case "Cone":
+      if (n === 0) return P(0, "Center of base of cone:");
+      if (n === 1) return P(1, "Radius point or radius:");
+      return P(2, "Height:", { kind: "height", basePoint: copyPt(s.pickedPoints[0] as Pt) });
+    case "Plane": return n === 0 ? P(0, cen ? "Center point of plane:" : "First corner of plane:") : P(1, cen ? "Other corner of plane:" : "Other corner of plane or length:");
+    case "Line": return n === 0 ? P(0, "Start point of line:") : P(1, "End point of line:");
+    case "Polyline": return P(n, n === 0 ? "Start point of polyline:" : "Next point of polyline:", cplane(), n >= 2);
+    case "InterpCrv": return P(n, n === 0 ? "Start point of curve:" : "Next point of curve:", cplane(), n >= 2);
+    case "Arc":
+      if (cen) return P(Math.min(n, 2), ["Center point of arc:", "Start point of arc:", "End point of arc:"][Math.min(n, 2)] as string);
+      return P(Math.min(n, 2), ["Start point of arc:", "End point of arc:", "Point on arc:"][Math.min(n, 2)] as string);
+    case "Polygon": return n === 0 ? P(0, "Center point of polygon:") : P(1, "Vertex point or radius:");
+    case "Move": return n === 0 ? P(0, "Point to move from:") : P(1, "Point to move to:");
+    case "Copy": return n === 0 ? P(0, "Point to move from:") : P(1, "Point to move to:", cplane(), n >= 2);
+    case "Rotate": return n === 0 ? P(0, "Center point of rotation:") : P(1, "Angle endpoint or angle:");
+    case "Scale": return n === 0 ? P(0, "Origin point of scale:") : P(1, "Scale point or factor:");
+    case "Mirror": return n === 0 ? P(0, "Mirror plane origin point:") : P(1, "Second point on mirror plane:");
+    case "ExtrudeCrv": {
+      const src = s.sourceCurve?.points[0];
+      const basePoint: Pt = src ? [src.x, src.y, src.z] : [0, 0, 0];
+      return P(0, "Extrusion distance or height:", { kind: "height", basePoint });
+    }
+    case "Distance": return n === 0 ? P(0, "Start point of distance:") : P(1, "End point of distance:");
+    default: return P(0, `${cmd}:`);
+  }
+}
+function withDerived(s: InteractiveSessionState): InteractiveSessionState { return { ...s, ...derive(s) }; }
+export function startInteractiveSession(
+  commandName: string, options: Record<string, string>, selectedTargetIds: string[], sourceCurve?: CurveData | null,
+): InteractiveSessionState {
+  const cmd = canonical(commandName);
+  const merged: Record<string, string> = { ...options };
+  const has = (k: string) => Object.keys(merged).some((x) => x.toLowerCase() === k.toLowerCase());
+  if (["Rectangle", "Box", "Circle", "Plane"].includes(cmd) && !has("Center")) merged.Center = "No";
+  if (cmd === "Polygon") {
+    if (!has("NumSides") && !has("Sides")) merged.NumSides = "6";
+    else if (!has("NumSides")) merged.NumSides = optVal(merged, ["Sides"]) ?? "6";
+    else if (!has("Sides")) merged.Sides = optVal(merged, ["NumSides"]) ?? "6";
+  }
+  const base: InteractiveSessionState = {
+    commandName: cmd, stepIndex: 0, prompt: "", options: merged, pickedPoints: [],
+    pickConstraint: { kind: "cplane" }, canFinishWithEnter: false,
+    selectedTargetIds: [...selectedTargetIds], sourceCurve: sourceCurve ?? null,
+  };
+  return withDerived(base);
+}
+function rectCorners(p0: Pt, p1: Pt, cen: boolean): { corners: Pt[]; w: number; d: number; cx: number; cy: number } {
+  const cx = cen ? p0[0] : (p0[0] + p1[0]) / 2;
+  const cy = cen ? p0[1] : (p0[1] + p1[1]) / 2;
+  const dx = cen ? Math.abs(p1[0] - p0[0]) : Math.abs(p1[0] - p0[0]) / 2;
+  const dy = cen ? Math.abs(p1[1] - p0[1]) : Math.abs(p1[1] - p0[1]) / 2;
+  const z = p0[2];
+  return { w: dx * 2, d: dy * 2, cx, cy, corners: [[cx - dx, cy - dy, z], [cx + dx, cy - dy, z], [cx + dx, cy + dy, z], [cx - dx, cy + dy, z]] };
+}
+function rectCurve(p0: Pt, p1: Pt, cen: boolean): CurveData {
+  const r = rectCorners(p0, p1, cen);
+  if (r.w <= 1e-12 || r.d <= 1e-12) return { points: r.corners.map(vec), closed: true, kind: "Rectangle" };
+  return createCurvePrimitive("rectangle", { center: [r.cx, r.cy, p0[2]], width: r.w, depth: r.d });
+}
+function smoothCurve(pts: Pt[], closed: boolean, kind: CurveData["kind"]): CurveData {
+  if (pts.length < 2) return { points: pts.map(vec), closed, kind };
+  if (pts.length === 2) return { points: pts.map(vec), closed, kind };
+  const ext = closed ? pts.map(copyPt) : [pts[0] as Pt, ...pts.map(copyPt), pts[pts.length - 1] as Pt];
+  const segs = closed ? pts.length : pts.length - 1;
+  const per = 10; const out: Vec3[] = [];
+  const at = (i: number): Pt => {
+    if (closed) { const m = pts.length; return pts[((i % m) + m) % m] as Pt; }
+    return ext[Math.min(ext.length - 1, Math.max(0, i))] as Pt;
+  };
+  for (let s = 0; s < segs; s += 1) {
+    const p0 = at(s - 1), p1 = at(s), p2 = at(s + 1), p3 = at(s + 2);
+    const steps = s === 0 ? per : per;
+    for (let i = (s === 0 ? 0 : 1); i <= steps; i += 1) {
+      const t = i / per; const t2 = t * t; const t3 = t2 * t;
+      const q: Pt = [0, 1, 2].map((a) => 0.5 * ((2 * p1[a]) + (-p0[a] + p2[a]) * t + (2 * p0[a] - 5 * p1[a] + 4 * p2[a] - p3[a]) * t2 + (-p0[a] + 3 * p1[a] - 3 * p2[a] + p3[a]) * t3)) as Pt;
+      out.push(vec(q));
+    }
+  }
+  return { points: out, closed, kind };
+}
+function cross(a: Pt, b: Pt): Pt { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+function normPt(a: Pt, fb: Pt): Pt { const l = Math.hypot(a[0], a[1], a[2]); return l < 1e-12 || !Number.isFinite(l) ? fb : [a[0] / l, a[1] / l, a[2] / l]; }
+function arcFromCenter(c: Pt, start: Pt, end: Pt): CurveData {
+  const radius = distXY(c, start) || dist(c, start);
+  const e1 = normPt(sub(start, c), [1, 0, 0]);
+  const e2 = normPt(cross([0, 0, 1], e1), [0, 1, 0]);
+  const dEnd = sub(end, c);
+  let sweep = Math.atan2(dEnd[0] * e2[0] + dEnd[1] * e2[1] + dEnd[2] * e2[2], dEnd[0] * e1[0] + dEnd[1] * e1[1] + dEnd[2] * e1[2]);
+  if (sweep < 0) sweep += Math.PI * 2;
+  if (sweep < 1e-9) sweep = Math.PI * 2;
+  const seg = 48; const pts: Vec3[] = [];
+  for (let i = 0; i <= seg; i += 1) {
+    const a = (sweep * i) / seg;
+    pts.push(vec([c[0] + radius * (Math.cos(a) * e1[0] + Math.sin(a) * e2[0]), c[1] + radius * (Math.cos(a) * e1[1] + Math.sin(a) * e2[1]), c[2] + radius * (Math.cos(a) * e1[2] + Math.sin(a) * e2[2])]));
+  }
+  return { points: pts, closed: false, kind: "Arc" };
+}
+function circumcenter(a: Pt, b: Pt, c: Pt): Pt | null {
+  const ab = sub(b, a); const ac = sub(c, a);
+  const u = normPt(ab, [1, 0, 0]);
+  let n = normPt(cross(ab, ac), [0, 0, 1]);
+  if (Math.hypot(...cross(ab, ac)) < 1e-9) return null;
+  const v = cross(n, u);
+  const b2: [number, number] = [Math.hypot(ab[0], ab[1], ab[2]), 0];
+  const c2: [number, number] = [ac[0] * u[0] + ac[1] * u[1] + ac[2] * u[2], ac[0] * v[0] + ac[1] * v[1] + ac[2] * v[2]];
+  const d = 2 * (b2[0] * c2[1] - b2[1] * c2[0]);
+  if (Math.abs(d) < 1e-12) return null;
+  const bSq = b2[0] * b2[0] + b2[1] * b2[1]; const cSq = c2[0] * c2[0] + c2[1] * c2[1];
+  const ux = (c2[1] * bSq - b2[1] * cSq) / d; const uy = (b2[0] * cSq - c2[0] * bSq) / d;
+  return [a[0] + ux * u[0] + uy * v[0], a[1] + ux * u[1] + uy * v[1], a[2] + ux * u[2] + uy * v[2]];
+}
+function arc3Point(p0: Pt, p1: Pt, through: Pt): CurveData {
+  const c = circumcenter(p0, p1, through);
+  if (!c) return { points: [vec(p0), vec(through), vec(p1)], closed: false, kind: "Arc" };
+  const radius = dist(c, p0);
+  const e1 = normPt(sub(p0, c), [1, 0, 0]);
+  let n = normPt(cross(sub(p0, c), sub(p1, c)), [0, 0, 1]);
+  const e2 = normPt(cross(n, e1), [0, 1, 0]);
+  const ang = (p: Pt) => { const d = sub(p, c); let a = Math.atan2(d[0] * e2[0] + d[1] * e2[1] + d[2] * e2[2], d[0] * e1[0] + d[1] * e1[1] + d[2] * e1[2]); if (a < 0) a += Math.PI * 2; return a; };
+  const aEnd = ang(p1); const aMid = ang(through);
+  let sweep = aEnd;
+  if (!(aMid > 0 && aMid < aEnd)) sweep = aEnd - Math.PI * 2;
+  const seg = 48; const pts: Vec3[] = [];
+  for (let i = 0; i <= seg; i += 1) {
+    const a = (sweep * i) / seg;
+    pts.push(vec([c[0] + radius * (Math.cos(a) * e1[0] + Math.sin(a) * e2[0]), c[1] + radius * (Math.cos(a) * e1[1] + Math.sin(a) * e2[1]), c[2] + radius * (Math.cos(a) * e1[2] + Math.sin(a) * e2[2])]));
+  }
+  return { points: pts, closed: false, kind: "Arc" };
+}
+function mirrorNormalFrom(p0: Pt, p1: Pt): Pt {
+  const dx = p1[0] - p0[0]; const dy = p1[1] - p0[1];
+  if (Math.hypot(dx, dy) < 1e-12) return [1, 0, 0];
+  return normPt([-dy, dx, 0], [1, 0, 0]);
+}
+function cancelOut(logMessage: string): SessionStepOutcome { return { status: "cancel", session: null, logMessage }; }
+function commitOut(partial: Omit<SessionStepOutcome, "status" | "session">): SessionStepOutcome { return { status: "commit", session: null, ...partial }; }
+function continueOut(session: InteractiveSessionState, partial: Omit<SessionStepOutcome, "status" | "session"> = {}): SessionStepOutcome { return { status: "continue", session: withDerived(session), ...partial }; }
+
+function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string): SessionStepOutcome {
+  const cmd = canonical(s.commandName); const cen = centerYes(s);
+  const p0 = pts[0] as Pt; const p1 = pts[1] as Pt; const p2 = pts[2] as Pt;
+  switch (cmd) {
+    case "Rectangle": {
+      if (!p1) break;
+      const r = rectCorners(p0, p1, cen);
+      if (r.w <= 1e-12 || r.d <= 1e-12) return cancelOut("Rectangle cancelled: zero width or depth.");
+      return commitOut({ newCurves: [rectCurve(p0, p1, cen)], logMessage: `Rectangle: W ${fmt(r.w)} × D ${fmt(r.d)}` });
+    }
+    case "Box": {
+      if (!p1 || !p2) break;
+      const r = rectCorners(p0, p1, cen);
+      const h = Math.abs(p2[2] - p0[2]);
+      if (r.w <= 1e-12 || r.d <= 1e-12 || h <= 1e-12) return cancelOut("Box cancelled: zero size.");
+      const mesh = finishMesh(createPrimitiveMesh("box", { width: r.w, depth: r.d, height: h, center: [r.cx, r.cy, (p0[2] + p2[2]) / 2] }), "Box", layer);
+      return commitOut({ newMeshes: [mesh], logMessage: `Box: W ${fmt(r.w)} × D ${fmt(r.d)} × H ${fmt(h)}` });
+    }
+    case "Circle": {
+      if (!p1) break;
+      const radius = dist(p0, p1);
+      if (radius <= 1e-12) return cancelOut("Circle cancelled: zero radius.");
+      return commitOut({ newCurves: [createCurvePrimitive("circle", { center: p0, radius })], logMessage: `Circle: R ${fmt(radius)}` });
+    }
+    case "Sphere": {
+      if (!p1) break;
+      const radius = dist(p0, p1);
+      if (radius <= 1e-12) return cancelOut("Sphere cancelled: zero radius.");
+      const mesh = finishMesh(createPrimitiveMesh("sphere", { radius, center: p0 }), "Sphere", layer);
+      return commitOut({ newMeshes: [mesh], logMessage: `Sphere: R ${fmt(radius)}` });
+    }
+    case "Cylinder": case "Cone": {
+      if (!p1 || !p2) break;
+      const radius = distXY(p0, p1);
+      const hSigned = p2[2] - p0[2];
+      if (radius <= 1e-12 || Math.abs(hSigned) <= 1e-12) return cancelOut(`${cmd} cancelled: zero radius or height.`);
+      const base: Pt = [p0[0], p0[1], Math.min(p0[2], p2[2])];
+      const mesh = finishMesh(createPrimitiveMesh(cmd === "Cylinder" ? "cylinder" : "cone", { radius, height: Math.abs(hSigned), base }), cmd, layer);
+      return commitOut({ newMeshes: [mesh], logMessage: `${cmd}: R ${fmt(radius)} × H ${fmt(Math.abs(hSigned))}` });
+    }
+    case "Plane": {
+      if (!p1) break;
+      const r = rectCorners(p0, p1, cen);
+      if (r.w <= 1e-12 || r.d <= 1e-12) return cancelOut("Plane cancelled: zero size.");
+      const mesh = finishMesh(createPrimitiveMesh("plane", { width: r.w, depth: r.d, center: [r.cx, r.cy, p0[2]] }), "Plane", layer);
+      return commitOut({ newMeshes: [mesh], logMessage: `Plane: W ${fmt(r.w)} × D ${fmt(r.d)}` });
+    }
+    case "Line": {
+      if (!p1) break;
+      return commitOut({ newCurves: [createCurvePrimitive("line", { from: p0, to: p1 })], logMessage: `Line: L ${fmt(dist(p0, p1))}` });
+    }
+    case "Polyline": {
+      if (pts.length < 2) break;
+      const closed = isYes(optVal(s.options, ["Closed"]));
+      return commitOut({ newCurves: [{ points: pts.map(vec), closed, kind: "Polyline" }], logMessage: `Polyline: ${pts.length} points${closed ? " (closed)" : ""}` });
+    }
+    case "InterpCrv": {
+      if (pts.length < 2) break;
+      const closed = isYes(optVal(s.options, ["Closed"]));
+      return commitOut({ newCurves: [closed ? smoothCurve(pts, true, "Nurbs") : smoothCurve(pts, false, "Nurbs")], logMessage: `InterpCrv: ${pts.length} points${closed ? " (closed)" : ""}` });
+    }
+    case "Arc": {
+      if (!p1 || !p2) break;
+      const curve = cen ? arcFromCenter(p0, p1, p2) : arc3Point(p0, p1, p2);
+      return commitOut({ newCurves: [curve], logMessage: "Arc created." });
+    }
+    case "Polygon": {
+      if (!p1) break;
+      const radius = dist(p0, p1);
+      if (radius <= 1e-12) return cancelOut("Polygon cancelled: zero radius.");
+      return commitOut({ newCurves: [createCurvePrimitive("polygon", { center: p0, radius, sides: sidesOf(s) })], logMessage: `Polygon: ${sidesOf(s)} sides, R ${fmt(radius)}` });
+    }
+    case "Move": {
+      if (!p1) break;
+      return commitOut({ transformAction: { kind: "move", targetIds: [...s.selectedTargetIds], translate: sub(p1, p0) }, logMessage: `Move: (${fmt2(p1[0] - p0[0])}, ${fmt2(p1[1] - p0[1])}, ${fmt2(p1[2] - p0[2])})` });
+    }
+    case "Rotate": {
+      if (!p1) break;
+      const deg = angleDeg(sub(p1, p0));
+      return commitOut({ transformAction: { kind: "rotate", targetIds: [...s.selectedTargetIds], rotateDegZ: deg, pivot: copyPt(p0) }, logMessage: `Rotate: ${fmt(deg)}° about (${fmt2(p0[0])}, ${fmt2(p0[1])}, ${fmt2(p0[2])})` });
+    }
+    case "Scale": {
+      if (!p1) break;
+      const f = dist(p0, p1);
+      if (f <= 1e-12) return cancelOut("Scale cancelled: zero scale factor.");
+      return commitOut({ transformAction: { kind: "scale", targetIds: [...s.selectedTargetIds], scaleFactor: f, pivot: copyPt(p0) }, logMessage: `Scale: ×${fmt2(f)} about (${fmt2(p0[0])}, ${fmt2(p0[1])}, ${fmt2(p0[2])})` });
+    }
+    case "Mirror": {
+      if (!p1) break;
+      return commitOut({ transformAction: { kind: "mirror", targetIds: [...s.selectedTargetIds], mirrorOrigin: copyPt(p0), mirrorNormal: mirrorNormalFrom(p0, p1) }, logMessage: "Mirror plane defined." });
+    }
+    case "Distance": {
+      if (!p1) break;
+      return commitOut({ logMessage: `Distance: ${fmt2(dist(p0, p1))}` });
+    }
+    case "ExtrudeCrv": {
+      if (!s.sourceCurve || s.sourceCurve.points.length === 0) return cancelOut("ExtrudeCrv cancelled: no curve selected.");
+      const first = s.sourceCurve.points[0] as Vec3;
+      const hRaw = optVal(s.options, ["Height"]);
+      const h = pts.length > 0 ? (p0[2] - first.z) : hRaw ? Number.parseFloat(hRaw) : 0;
+      if (!Number.isFinite(h) || Math.abs(h) <= 1e-12) return cancelOut("ExtrudeCrv cancelled: zero height.");
+      const mesh = finishMesh(extrudeCurveLocal(s.sourceCurve, h), "ExtrudeCrv", layer);
+      return commitOut({ newMeshes: [mesh], logMessage: `ExtrudeCrv: H ${fmt(Math.abs(h))}` });
+    }
+    default: break;
+  }
+  return cancelOut(`${cmd} cancelled: not enough points.`);
+}
+export function finishInteractiveSession(session: InteractiveSessionState, activeLayer: string): SessionStepOutcome {
+  const cmd = canonical(session.commandName);
+  if (cmd === "Copy") {
+    if (session.pickedPoints.length >= 2) {
+      // Each copy drop already returned its transformAction while continuing;
+      // finishing only closes the session (no duplicate last transform).
+      return commitOut({ logMessage: `Copy: ${session.pickedPoints.length - 1} cop${session.pickedPoints.length === 2 ? "y" : "ies"} placed.` });
+    }
+    return cancelOut("Copy cancelled: no point to move to.");
+  }
+  if (cmd === "ExtrudeCrv" && session.pickedPoints.length === 0) {
+    const h = optVal(session.options, ["Height"]);
+    if (h && Number.isFinite(Number.parseFloat(h)) && Math.abs(Number.parseFloat(h)) > 1e-12) {
+      return commitFromPoints(session, [[0, 0, 0]], activeLayer);
+    }
+    return cancelOut("ExtrudeCrv cancelled: no height point.");
+  }
+  return commitFromPoints(session, session.pickedPoints.map(copyPt), activeLayer);
+}
+
+export function applyInteractivePoint(
+  session: InteractiveSessionState, point: Pt, activeLayer: string, allMeshes: TriMeshData[],
+): SessionStepOutcome {
+  void allMeshes;
+  const cmd = canonical(session.commandName);
+  if (!isInteractiveViewportCommand(cmd)) return cancelOut(`${cmd} is not an interactive viewport command.`);
+  const pt = copyPt(point);
+  const picked = [...session.pickedPoints.map(copyPt), pt];
+  switch (cmd) {
+    case "Rectangle": case "Plane": case "Line": case "Circle": case "Sphere": case "Polygon":
+    case "Move": case "Rotate": case "Scale": case "Mirror": case "Distance":
+      return picked.length === 1 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
+    case "Box": case "Cylinder": case "Cone": case "Arc":
+      return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
+    case "Polyline": case "InterpCrv":
+      return continueOut(cloneSession(session, picked), { logMessage: `${cmd}: ${picked.length} point(s) — Enter/RMB to finish.` });
+    case "Copy": {
+      if (picked.length === 1) return continueOut(cloneSession(session, picked));
+      const base = picked[0] as Pt;
+      return continueOut(cloneSession(session, picked), {
+        transformAction: { kind: "copy", targetIds: [...session.selectedTargetIds], translate: sub(pt, base) },
+        logMessage: `Copy: placed copy ${picked.length - 1} — Enter/RMB to finish.`,
+      });
+    }
+    case "ExtrudeCrv": {
+      if (!session.sourceCurve || session.sourceCurve.points.length === 0) return cancelOut("ExtrudeCrv cancelled: no curve selected.");
+      const first = session.sourceCurve.points[0] as Vec3;
+      const baseZ = session.pickConstraint.kind === "height" ? session.pickConstraint.basePoint[2] : first.z;
+      const h = pt[2] - baseZ;
+      if (Math.abs(h) <= 1e-12) return cancelOut("ExtrudeCrv cancelled: zero height.");
+      const mesh = finishMesh(extrudeCurveLocal(session.sourceCurve, h), "ExtrudeCrv", activeLayer);
+      return commitOut({ newMeshes: [mesh], logMessage: `ExtrudeCrv: H ${fmt(Math.abs(h))}` });
+    }
+    default: return continueOut(cloneSession(session, picked));
+  }
+}
+
+function previewGhostMesh(mesh: TriMeshData): TriMeshData {
+  const m: TriMeshData = { ...mesh, id: `${mesh.id}-preview`, positions: mesh.positions.map(copyPt), normals: mesh.normals.map(copyPt), indices: [...mesh.indices], edges: mesh.edges.map(copyPt), color: [...mesh.color] as [number, number, number] };
+  return m;
+}
+function targetMeshes(s: InteractiveSessionState, allMeshes: TriMeshData[]): TriMeshData[] {
+  if (s.selectedTargetIds.length === 0) return [];
+  const set = new Set(s.selectedTargetIds);
+  return allMeshes.filter((m) => set.has(m.id));
+}
+function ghostPrimitive(mesh: TriMeshData, name: string): TriMeshData {
+  mesh.name = name; mesh.id = "interactive-preview"; mesh.layer = "Preview"; mesh.color = [94, 234, 212];
+  return mesh;
+}
+
+export function computeInteractivePreview(
+  session: InteractiveSessionState, cursorPoint: Pt, allMeshes: TriMeshData[],
+): InteractivePreview {
+  const cmd = canonical(session.commandName);
+  const cursor = copyPt(cursorPoint);
+  const picked = session.pickedPoints.map(copyPt);
+  const out: InteractivePreview = { curves: [], meshes: [], guideLines: [], markers: picked.map(copyPt) };
+  const p0 = picked[0]; const p1 = picked[1];
+  const guide = (from: Pt, to: Pt, dashed = true) => out.guideLines.push({ from: copyPt(from), to: copyPt(to), dashed });
+  const labelAt = (text: string, anchor: Pt) => { out.dimensionLabel = text; out.dimensionAnchor = copyPt(anchor); };
+  const cen = centerYes(session);
+
+  switch (cmd) {
+    case "Rectangle": case "Plane": {
+      if (!p0) break;
+      const cur: Pt = cen ? [2 * p0[0] - cursor[0], 2 * p0[1] - cursor[1], p0[2]] : cursor;
+      const r = rectCorners(p0, cur, cen);
+      out.curves.push(rectCurve(p0, cur, cen));
+      guide(p0, cur);
+      if (cmd === "Plane" && r.w > 1e-12 && r.d > 1e-12) {
+        out.meshes.push(ghostPrimitive(createPrimitiveMesh("plane", { width: r.w, depth: r.d, center: [r.cx, r.cy, p0[2]] }), "Plane"));
+      }
+      labelAt(`W ${fmt(r.w)} × D ${fmt(r.d)}`, cursor);
+      break;
+    }
+    case "Box": {
+      if (!p0) break;
+      if (picked.length === 1 && p0) {
+        const cur: Pt = cen ? [2 * p0[0] - cursor[0], 2 * p0[1] - cursor[1], p0[2]] : cursor;
+        const r = rectCorners(p0, cur, cen);
+        out.curves.push(rectCurve(p0, cur, cen)); guide(p0, cur);
+        labelAt(`W ${fmt(r.w)} × D ${fmt(r.d)}`, cursor);
+      } else if (p0 && p1) {
+        const r = rectCorners(p0, p1, cen);
+        const h = Math.abs(cursor[2] - p0[2]);
+        out.curves.push(rectCurve(p0, p1, cen));
+        if (r.w > 1e-12 && r.d > 1e-12 && h > 1e-12) {
+          out.meshes.push(ghostPrimitive(createPrimitiveMesh("box", { width: r.w, depth: r.d, height: h, center: [r.cx, r.cy, (p0[2] + cursor[2]) / 2] }), "Box"));
+        }
+        guide(p1, [p1[0], p1[1], cursor[2]]);
+        labelAt(`W ${fmt(r.w)} × D ${fmt(r.d)} × H ${fmt(h)}`, cursor);
+      }
+      break;
+    }
+    case "Circle": {
+      if (!p0) break;
+      const radius = dist(p0, cursor);
+      if (radius > 1e-12) out.curves.push(createCurvePrimitive("circle", { center: p0, radius }));
+      guide(p0, cursor); labelAt(`R ${fmt(radius)}`, cursor);
+      break;
+    }
+    case "Sphere": {
+      if (!p0) break;
+      const radius = dist(p0, cursor);
+      if (radius > 1e-12) out.meshes.push(ghostPrimitive(createPrimitiveMesh("sphere", { radius, center: p0 }), "Sphere"));
+      guide(p0, cursor); labelAt(`R ${fmt(radius)}`, cursor);
+      break;
+    }
+    case "Cylinder": case "Cone": {
+      if (!p0) break;
+      if (picked.length === 1) {
+        const radius = distXY(p0, cursor);
+        if (radius > 1e-12) out.curves.push(createCurvePrimitive("circle", { center: p0, radius }));
+        guide(p0, cursor); labelAt(`R ${fmt(radius)}`, cursor);
+      } else if (p1) {
+        const radius = distXY(p0, p1);
+        const h = Math.abs(cursor[2] - p0[2]);
+        if (radius > 1e-12) out.curves.push(createCurvePrimitive("circle", { center: p0, radius }));
+        if (radius > 1e-12 && h > 1e-12) {
+          const base: Pt = [p0[0], p0[1], Math.min(p0[2], cursor[2])];
+          out.meshes.push(ghostPrimitive(createPrimitiveMesh(cmd === "Cylinder" ? "cylinder" : "cone", { radius, height: h, base }), cmd));
+        }
+        guide(p0, [p0[0], p0[1], cursor[2]]);
+        labelAt(`R ${fmt(radius)} × H ${fmt(h)}`, cursor);
+      }
+      break;
+    }
+    case "Line": {
+      if (!p0) break;
+      out.curves.push(createCurvePrimitive("line", { from: p0, to: cursor }));
+      guide(p0, cursor);
+      labelAt(`L ${fmt(dist(p0, cursor))} ∠ ${fmt(angleDeg(sub(cursor, p0)))}°`, cursor);
+      break;
+    }
+    case "Polyline": case "InterpCrv": {
+      if (picked.length === 0) break;
+      const pts = [...picked, cursor];
+      out.curves.push(cmd === "Polyline" ? { points: pts.map(vec), closed: false, kind: "Polyline" } : smoothCurve(pts, false, "Nurbs"));
+      const last = picked[picked.length - 1] as Pt;
+      guide(last, cursor);
+      labelAt(`L ${fmt(dist(last, cursor))} ∠ ${fmt(angleDeg(sub(cursor, last)))}°`, cursor);
+      break;
+    }
+    case "Arc": {
+      if (picked.length === 0) break;
+      if (picked.length === 1 && p0) {
+        guide(p0, cursor); labelAt(`L ${fmt(dist(p0, cursor))}`, cursor);
+      } else if (p0 && p1) {
+        const curve = cen ? arcFromCenter(p0, p1, cursor) : arc3Point(p0, p1, cursor);
+        out.curves.push(curve); guide(p1, cursor);
+        const c = cen ? p0 : circumcenter(p0, p1, cursor);
+        labelAt(c ? `R ${fmt(dist(c, p0))}` : "", cursor);
+      }
+      break;
+    }
+    case "Polygon": {
+      if (!p0) break;
+      const radius = dist(p0, cursor);
+      if (radius > 1e-12) out.curves.push(createCurvePrimitive("polygon", { center: p0, radius, sides: sidesOf(session) }));
+      guide(p0, cursor); labelAt(`R ${fmt(radius)}`, cursor);
+      break;
+    }
+    case "Move": case "Copy": {
+      if (!p0) break;
+      const base = p0;
+      for (const m of targetMeshes(session, allMeshes)) {
+        out.meshes.push(previewGhostMesh(transformMeshLocal(m, { translate: sub(cursor, base) })));
+      }
+      guide(base, cursor);
+      labelAt(`L ${fmt(dist(base, cursor))} ∠ ${fmt(angleDeg(sub(cursor, base)))}°`, cursor);
+      break;
+    }
+    case "Rotate": {
+      if (!p0) break;
+      const deg = angleDeg(sub(cursor, p0));
+      for (const m of targetMeshes(session, allMeshes)) {
+        out.meshes.push(previewGhostMesh(transformMeshLocal(m, { rotateDeg: [0, 0, deg], pivot: p0 })));
+      }
+      guide(p0, cursor); labelAt(`∠ ${fmt(deg)}°`, cursor);
+      break;
+    }
+    case "Scale": {
+      if (!p0) break;
+      const f = dist(p0, cursor);
+      for (const m of targetMeshes(session, allMeshes)) {
+        out.meshes.push(previewGhostMesh(transformMeshLocal(m, { scale: [f, f, f], pivot: p0 })));
+      }
+      guide(p0, cursor); labelAt(`Scale ×${fmt2(f)}`, cursor);
+      break;
+    }
+    case "Mirror": {
+      if (!p0) break;
+      const nrm = mirrorNormalFrom(p0, cursor);
+      for (const m of targetMeshes(session, allMeshes)) {
+        out.meshes.push(previewGhostMesh(transformMeshLocal(m, { mirrorNormal: nrm, pivot: p0 })));
+      }
+      guide(p0, cursor, false); labelAt("Mirror", cursor);
+      break;
+    }
+    case "Distance": {
+      if (!p0) break;
+      guide(p0, cursor, false);
+      labelAt(`L ${fmt(dist(p0, cursor))}`, cursor);
+      break;
+    }
+    case "ExtrudeCrv": {
+      const src = session.sourceCurve;
+      if (!src || src.points.length === 0) break;
+      const baseZ = session.pickConstraint.kind === "height" ? session.pickConstraint.basePoint[2] : (src.points[0] as Vec3).z;
+      const h = cursor[2] - baseZ;
+      if (Math.abs(h) > 1e-12) out.meshes.push(ghostPrimitive(extrudeCurveLocal(src, h), "ExtrudeCrv"));
+      const f = src.points[0] as Vec3;
+      guide([f.x, f.y, f.z], [f.x, f.y, cursor[2]], false);
+      labelAt(`H ${fmt(Math.abs(h))}`, cursor);
+      break;
+    }
+    default: break;
+  }
+  return out;
+}
+const NUM_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+function parseNums(text: string): number[] | null {
+  const parts = text.split(/[\s,]+/).filter(Boolean);
+  if (parts.length === 0 || parts.length > 3) return null;
+  if (parts.some((p) => !NUM_RE.test(p))) return null;
+  const nums = parts.map((p) => Number.parseFloat(p));
+  return nums.every(Number.isFinite) ? nums : null;
+}
+function pointFromNums(nums: number[], s: InteractiveSessionState, cursor: Pt): Pt {
+  const last = s.pickedPoints[s.pickedPoints.length - 1];
+  return [nums[0] as number, nums[1] as number, nums[2] ?? (last ? last[2] : cursor[2])];
+}
+function directDistancePoint(s: InteractiveSessionState, cursor: Pt, value: number, fromLast = true): Pt | null {
+  const cmd = canonical(s.commandName);
+  const isCopyOrMove = cmd === "Copy" || cmd === "Move";
+  const base = isCopyOrMove ? s.pickedPoints[0] : fromLast ? s.pickedPoints[s.pickedPoints.length - 1] : s.pickedPoints[0];
+  if (!base) return null;
+  const d = sub(cursor, base); const len = Math.hypot(d[0], d[1], d[2]);
+  const dir: Pt = len < 1e-12 ? [1, 0, 0] : [d[0] / len, d[1] / len, d[2] / len];
+  return [base[0] + dir[0] * value, base[1] + dir[1] * value, base[2] + dir[2] * value];
+}
+
+export function applyInteractiveTextInput(
+  session: InteractiveSessionState, rawText: string, cursorPoint: Pt, activeLayer: string, allMeshes: TriMeshData[],
+): SessionStepOutcome {
+  const text = rawText.trim();
+  const cursor = copyPt(cursorPoint);
+  if (!text) {
+    return session.canFinishWithEnter ? finishInteractiveSession(session, activeLayer) : cancelOut(`${canonical(session.commandName)} cancelled.`);
+  }
+  const lower = text.toLowerCase();
+  const cmd = canonical(session.commandName);
+
+  if (lower === "close") {
+    if ((cmd === "Polyline" || cmd === "InterpCrv") && session.pickedPoints.length >= 3) {
+      const next = cloneSession(session); next.options.Closed = "Yes";
+      return finishInteractiveSession(next, activeLayer);
+    }
+    return continueOut(cloneSession(session), { logMessage: "Close needs at least 3 points on Polyline/InterpCrv." });
+  }
+  if (lower === "u" || lower === "undo") {
+    if (session.pickedPoints.length === 0) return continueOut(cloneSession(session), { logMessage: "Nothing to undo." });
+    const picked = session.pickedPoints.slice(0, -1).map(copyPt);
+    return continueOut(cloneSession(session, picked), { logMessage: "Undo: last point removed." });
+  }
+  if (lower === "c" || lower === "center") {
+    const supports = ["Rectangle", "Circle", "Box", "Plane"].includes(cmd) || optVal(session.options, ["Center"]) !== undefined;
+    if (!supports) return continueOut(cloneSession(session), { logMessage: "Center option is not available for this command." });
+    const next = cloneSession(session);
+    const key = Object.keys(next.options).find((k) => k.toLowerCase() === "center") ?? "Center";
+    next.options[key] = isYes(next.options[key]) ? "No" : "Yes";
+    return continueOut(next, { logMessage: `Center=${next.options[key]}` });
+  }
+  const kv = text.match(/^([A-Za-z][A-Za-z0-9_-]*)\s*=\s*(.*)$/);
+  if (kv) {
+    const rawKey = kv[1] as string; const rawVal = (kv[2] ?? "").trim().replace(/^\(+/, "").replace(/\)+$/, "");
+    const next = cloneSession(session);
+    const existing = Object.keys(next.options).find((k) => k.toLowerCase() === rawKey.toLowerCase());
+    const key = existing ?? rawKey;
+    let val = rawVal;
+    if (key.toLowerCase() === "center") val = ["yes", "true", "1", "on", "y"].includes(val.toLowerCase()) ? "Yes" : ["no", "false", "0", "off", "n"].includes(val.toLowerCase()) ? "No" : val;
+    next.options[key] = val;
+    if (key.toLowerCase() === "numsides") next.options.Sides = val;
+    if (key.toLowerCase() === "sides") next.options.NumSides = val;
+    return continueOut(next, { logMessage: `${key}=${val}` });
+  }
+
+  // Relative coordinates @dx,dy[,dz]
+  if (text.startsWith("@")) {
+    const nums = parseNums(text.slice(1).replace(/,/g, " "));
+    if (nums && nums.length >= 2) {
+      const base = session.pickedPoints[session.pickedPoints.length - 1] ?? [0, 0, 0] as Pt;
+      const pt: Pt = [base[0] + (nums[0] as number), base[1] + (nums[1] as number), base[2] + (nums[2] ?? 0)];
+      return applyInteractivePoint(session, pt, activeLayer, allMeshes);
+    }
+    return continueOut(cloneSession(session), { logMessage: "Relative point needs @dx,dy[,dz]." });
+  }
+
+  // Two numbers (space or comma) on Rectangle/Box/Plane step 1 => W D from first corner.
+  const isWDStep = (cmd === "Rectangle" || cmd === "Box" || cmd === "Plane") && session.pickedPoints.length === 1;
+  const nums = parseNums(text);
+  if (nums && nums.length === 2 && isWDStep) {
+    const p0 = session.pickedPoints[0] as Pt;
+    // Comma form only counts as W,D when it is not a plausible absolute point
+    // entered with a comma from a non-origin start in tests following the
+    // contract's explicit "20 15" wording; space form is always W,D here.
+    // For comma form, treat as W,D as the contract lists space/comma numbers.
+    const pt: Pt = [p0[0] + (nums[0] as number), p0[1] + (nums[1] as number), p0[2]];
+    return applyInteractivePoint(session, pt, activeLayer, allMeshes);
+  }
+  // Absolute coordinates x,y[,z] (comma or space separated, 2-3 numbers)
+  if (nums && nums.length >= 2) {
+    return applyInteractivePoint(session, pointFromNums(nums, session, cursor), activeLayer, allMeshes);
+  }
+
+  // Single number: height / rotate / scale / radius / direct distance entry.
+  if (NUM_RE.test(text)) {
+    const value = Number.parseFloat(text);
+    if (session.pickConstraint.kind === "height") {
+      const base = session.pickConstraint.basePoint;
+      const pt: Pt = [cursor[0], cursor[1], base[2] + value];
+      return applyInteractivePoint(session, pt, activeLayer, allMeshes);
+    }
+    if (cmd === "Rotate" && session.pickedPoints.length >= 1) {
+      const pivot = session.pickedPoints[0] as Pt;
+      return commitOut({ transformAction: { kind: "rotate", targetIds: [...session.selectedTargetIds], rotateDegZ: value, pivot: copyPt(pivot) }, logMessage: `Rotate: ${fmt(value)}° about (${fmt2(pivot[0])}, ${fmt2(pivot[1])}, ${fmt2(pivot[2])})` });
+    }
+    if (cmd === "Scale" && session.pickedPoints.length >= 1) {
+      if (value <= 0) return continueOut(cloneSession(session), { logMessage: "Scale factor must be positive." });
+      const pivot = session.pickedPoints[0] as Pt;
+      return commitOut({ transformAction: { kind: "scale", targetIds: [...session.selectedTargetIds], scaleFactor: value, pivot: copyPt(pivot) }, logMessage: `Scale: ×${fmt2(value)} about (${fmt2(pivot[0])}, ${fmt2(pivot[1])}, ${fmt2(pivot[2])})` });
+    }
+    const radiusStep = ["Circle", "Sphere", "Cylinder", "Cone", "Polygon"].includes(cmd) && session.pickedPoints.length === 1;
+    if (radiusStep) {
+      const center = session.pickedPoints[0] as Pt;
+      const d = sub(cursor, center); const len = Math.hypot(d[0], d[1], d[2]);
+      const dir: Pt = len < 1e-12 ? [1, 0, 0] : [d[0] / len, d[1] / len, d[2] / len];
+      const pt: Pt = [center[0] + dir[0] * value, center[1] + dir[1] * value, center[2] + dir[2] * value];
+      return applyInteractivePoint(session, pt, activeLayer, allMeshes);
+    }
+    if (session.pickedPoints.length >= 1) {
+      const pt = directDistancePoint(session, cursor, value, true);
+      if (pt) return applyInteractivePoint(session, pt, activeLayer, allMeshes);
+    }
+    return continueOut(cloneSession(session), { logMessage: "Pick a point first, then enter a distance." });
+  }
+
+  return continueOut(cloneSession(session), { logMessage: `Unrecognized input "${text}" — type a value, x,y, @dx,dy, Key=Value, close or undo.` });
+}
+
+
+

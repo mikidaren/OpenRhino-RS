@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ChangeEvent, CSSProperties } from "react";
+import type { ChangeEvent, CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -13,6 +13,7 @@ import {
   Eye,
   EyeOff,
   FlipHorizontal2,
+  GripVertical,
   Keyboard,
   Layers,
   Lock,
@@ -23,6 +24,7 @@ import {
   Rocket,
   RotateCw,
   Scaling,
+  SlidersHorizontal,
   Timer,
   Trash2,
   Undo2,
@@ -65,6 +67,15 @@ import {
   suggestCommands,
 } from "./rhino/commands";
 import type { ParsedCommand, RhinoCommandSpec } from "./rhino/commands";
+import {
+  applyInteractivePoint,
+  applyInteractiveTextInput,
+  computeInteractivePreview,
+  finishInteractiveSession,
+  isInteractiveViewportCommand,
+  startInteractiveSession,
+} from "./rhino/interactive";
+import type { SessionStepOutcome } from "./rhino/interactive";
 import type {
   BlueprintGraph,
   BooleanOp,
@@ -75,7 +86,9 @@ import type {
   EvaluationResult,
   GumballMode,
   GumballTransformDelta,
+  InteractiveSessionState,
   ModelingAids,
+  OsnapFilters,
   NodeSpec,
   TriMeshData,
   Vec3,
@@ -665,8 +678,17 @@ export default function App() {
 
   const [freeCadOpen, setFreeCadOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [dockOpen, setDockOpen] = useState(true);
+  const [rightDockOpen, setRightDockOpen] = useState(false);
   const [dockTab, setDockTab] = useState<DockTab>("properties");
+  const [interactiveSession, setInteractiveSession] = useState<InteractiveSessionState | null>(null);
+  const [hoverPoint, setHoverPoint] = useState<Pt>([0, 0, 0]);
+  const [osnapFilters, setOsnapFilters] = useState<OsnapFilters>({
+    end: true,
+    mid: true,
+    cen: true,
+    grid: true,
+  });
+  const [splitRatio, setSplitRatio] = useState(0.56);
   const [newLayerName, setNewLayerName] = useState("");
 
   /* ---- refs mirrored for use inside command handlers ---- */
@@ -695,6 +717,16 @@ export default function App() {
   const futureRef = useRef(future);
   futureRef.current = future;
 
+  const interactiveSessionRef = useRef<InteractiveSessionState | null>(null);
+  interactiveSessionRef.current = interactiveSession;
+  const hoverPointRef = useRef<Pt>([0, 0, 0]);
+  hoverPointRef.current = hoverPoint;
+  const aidsRef = useRef(aids);
+  aidsRef.current = aids;
+  const osnapFiltersRef = useRef(osnapFilters);
+  osnapFiltersRef.current = osnapFilters;
+  const splitRatioRef = useRef(splitRatio);
+  splitRatioRef.current = splitRatio;
   const lastExecutedRef = useRef<ParsedCommand | null>(null);
   const lastCreatedIdsRef = useRef<string[]>([]);
   const lastCurveRef = useRef<CurveData | null>(null);
@@ -997,6 +1029,201 @@ export default function App() {
     [commit, log],
   );
 
+  /* ---------------- interactive Rhino viewport commands ---------------- */
+  const cancelInteractiveSession = useCallback(
+    (message = "Command canceled.") => {
+      if (!interactiveSessionRef.current) return;
+      interactiveSessionRef.current = null;
+      setInteractiveSession(null);
+      log("info", message);
+    },
+    [log],
+  );
+
+  const applyInteractiveOutcome = useCallback(
+    (outcome: SessionStepOutcome) => {
+      const commandName = interactiveSessionRef.current?.commandName ?? "Command";
+      interactiveSessionRef.current = outcome.session;
+      setInteractiveSession(outcome.session);
+      if (outcome.logMessage) {
+        log(outcome.status === "commit" ? "result" : "info", outcome.logMessage);
+      }
+      /* One Undo snapshot for the whole outcome, even when it carries both
+         meshes and curves: record history once, then commit without recording. */
+      const willCommitGeometry =
+        (outcome.newMeshes !== undefined && outcome.newMeshes.length > 0) ||
+        (outcome.newCurves !== undefined && outcome.newCurves.length > 0) ||
+        outcome.transformAction !== undefined;
+      if (willCommitGeometry) pushHistory();
+      if (outcome.newMeshes && outcome.newMeshes.length > 0) {
+        const existingIds = new Set(allMeshesNow().map((x) => x.id));
+        const fresh = outcome.newMeshes.map((m) => {
+          const copy = clone(m);
+          if (!copy.id || existingIds.has(copy.id)) copy.id = uid("mesh");
+          copy.name = uniqueMeshName(copy.name || commandName);
+          copy.layer = activeLayerRef.current;
+          return copy;
+        });
+        commit(
+          {
+            sceneMeshes: [...sceneMeshesRef.current, ...fresh],
+            selectedMeshIds: fresh.map((m) => m.id),
+          },
+          false,
+        );
+        lastCreatedIdsRef.current = fresh.map((m) => m.id);
+      }
+      if (outcome.newCurves && outcome.newCurves.length > 0) {
+        const freshCurves = outcome.newCurves.map((c) => clone(c));
+        commit({ sceneCurves: [...sceneCurvesRef.current, ...freshCurves] }, false);
+        lastCurveRef.current = freshCurves[freshCurves.length - 1] ?? null;
+      }
+      if (outcome.transformAction) {
+        const t = outcome.transformAction;
+        const targetSet = new Set(t.targetIds);
+        const sources = allMeshesNow().filter((m) => targetSet.has(m.id));
+        if (sources.length > 0) {
+          const pivot: Pt = t.pivot ?? [0, 0, 0];
+          let fn: (m: TriMeshData) => TriMeshData;
+          switch (t.kind) {
+            case "rotate": {
+              const deg = t.rotateDegZ ?? 0;
+              fn = (m) => transformMeshLocal(m, { rotateDeg: [0, 0, deg], pivot });
+              break;
+            }
+            case "scale": {
+              const factor = t.scaleFactor ?? 1;
+              fn = (m) => transformMeshLocal(m, { scale: [factor, factor, factor], pivot });
+              break;
+            }
+            case "mirror": {
+              const mirrorOrigin: Pt = t.mirrorOrigin ?? pivot;
+              const mirrorNormal: Pt = t.mirrorNormal ?? [0, 0, 1];
+              fn = (m) => transformMeshLocal(m, { mirrorNormal, pivot: mirrorOrigin });
+              break;
+            }
+            default: {
+              // move / copy
+              const translate: Pt = t.translate ?? [0, 0, 0];
+              fn = (m) => transformMeshLocal(m, { translate });
+              break;
+            }
+          }
+          const baked = bakeTransformed(sources, fn, t.kind === "copy" ? "copy" : "replace");
+          commit(
+            {
+              sceneMeshes: baked.sceneMeshes,
+              hiddenMeshIds: baked.hiddenMeshIds,
+              selectedMeshIds: baked.newIds,
+            },
+            false,
+          );
+          lastCreatedIdsRef.current = baked.newIds;
+        }
+      }
+      if (outcome.status === "commit" && !outcome.logMessage) {
+        log("result", `${commandName} complete.`);
+      }
+    },
+    [allMeshesNow, bakeTransformed, commit, log, pushHistory, uniqueMeshName],
+  );
+
+  const beginInteractiveSession = useCallback(
+    (
+      commandName: string,
+      options: Record<string, string>,
+      targetIds: string[],
+      sourceCurve?: CurveData | null,
+    ) => {
+      const session = startInteractiveSession(commandName, options, targetIds, sourceCurve ?? null);
+      interactiveSessionRef.current = session;
+      setInteractiveSession(session);
+      setActivePrompt(null);
+      setLastCommand(session.commandName);
+      log("command", commandName);
+      log("info", session.prompt);
+      return session;
+    },
+    [log],
+  );
+
+  const handleInteractivePoint = useCallback(
+    (point: Pt) => {
+      const session = interactiveSessionRef.current;
+      if (!session) return;
+      applyInteractiveOutcome(
+        applyInteractivePoint(session, point, activeLayerRef.current, allMeshesNow()),
+      );
+    },
+    [allMeshesNow, applyInteractiveOutcome],
+  );
+
+  const handleInteractiveHover = useCallback((point: Pt) => {
+    hoverPointRef.current = point;
+    setHoverPoint(point);
+    setCursorPos(point);
+  }, []);
+
+  const handleInteractiveText = useCallback(
+    (raw: string) => {
+      const session = interactiveSessionRef.current;
+      if (!session) return;
+      applyInteractiveOutcome(
+        applyInteractiveTextInput(
+          session,
+          raw,
+          hoverPointRef.current,
+          activeLayerRef.current,
+          allMeshesNow(),
+        ),
+      );
+    },
+    [allMeshesNow, applyInteractiveOutcome],
+  );
+
+  const handleInteractiveOptionClick = useCallback(
+    (key: string) => {
+      const session = interactiveSessionRef.current;
+      if (!session) return;
+      const actualKey =
+        Object.keys(session.options).find((k) => k.toLowerCase() === key.toLowerCase()) ?? key;
+      const current = session.options[actualKey];
+      let raw = actualKey;
+      if (current && /^(yes|no)$/i.test(current)) {
+        raw = `${actualKey}=${/^yes$/i.test(current) ? "No" : "Yes"}`;
+      } else if (
+        actualKey.toLowerCase() === "center" ||
+        actualKey.toLowerCase() === "centre"
+      ) {
+        raw = "c";
+      }
+      applyInteractiveOutcome(
+        applyInteractiveTextInput(
+          session,
+          raw,
+          hoverPointRef.current,
+          activeLayerRef.current,
+          allMeshesNow(),
+        ),
+      );
+    },
+    [allMeshesNow, applyInteractiveOutcome],
+  );
+
+  const finishInteractive = useCallback(() => {
+    const session = interactiveSessionRef.current;
+    if (!session) return;
+    applyInteractiveOutcome(finishInteractiveSession(session, activeLayerRef.current));
+  }, [applyInteractiveOutcome]);
+
+  const toggleOsnapFilter = useCallback((key: keyof OsnapFilters) => {
+    setOsnapFilters((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      osnapFiltersRef.current = next;
+      return next;
+    });
+  }, []);
+
   /* ---------------- preset insertion (Blueprint generators) ---------------- */
   const insertPreset = useCallback(
     (preset: BlueprintGraph) => {
@@ -1135,6 +1362,38 @@ export default function App() {
       const vec = (aliases: string[], fallback: Pt) => parseVecOpt(options, aliases, fallback);
       const centerVec = (fallback: Pt = [0, 0, 0]) =>
         vec(["Center", "Centre", "Point", "Base", "Origin"], fallback);
+
+      /* ---- Interactive viewport commands (no explicit args → point-picking) ---- */
+      if (!parsed.hasExplicitArgs && isInteractiveViewportCommand(name)) {
+        const transformCommandNames = new Set(["Move", "Copy", "Rotate", "Scale", "Mirror"]);
+        if (transformCommandNames.has(name)) {
+          const targetIds = resolveSelected().map((m) => m.id);
+          if (targetIds.length === 0) {
+            log(
+              "info",
+              `Select objects first, then run ${name} (or click an object now).`,
+            );
+            return;
+          }
+          beginInteractiveSession(name, { ...options }, targetIds);
+          return;
+        }
+        if (name === "ExtrudeCrv") {
+          const sceneSource =
+            sceneCurvesRef.current[sceneCurvesRef.current.length - 1] ?? null;
+          const compiledCurves = resultRef.current?.curves ?? [];
+          const compiledSource = compiledCurves[compiledCurves.length - 1] ?? null;
+          const sourceCurve = lastCurveRef.current ?? sceneSource ?? compiledSource;
+          if (!sourceCurve) {
+            log("info", "Draw a curve first (e.g. Rec or Circle), then run ExtrudeCrv.");
+            return;
+          }
+          beginInteractiveSession(name, { ...options }, [], clone(sourceCurve));
+          return;
+        }
+        beginInteractiveSession(name, { ...options }, []);
+        return;
+      }
 
       /* ---- Primitives (Box/Cylinder/Sphere/Cone/Torus/Plane) ---- */
       const primKind = PRIMITIVE_KINDS[name];
@@ -1834,6 +2093,10 @@ export default function App() {
   }
 
   const repeatLast = useCallback(() => {
+    if (interactiveSession) {
+      if (interactiveSession.canFinishWithEnter) finishInteractive();
+      return;
+    }
     if (activePrompt) {
       // handled by acceptPrompt through actionsRef below
       return;
@@ -1845,7 +2108,7 @@ export default function App() {
     }
     log("command", last.spec.name);
     void executeParsed({ ...last, options: { ...last.options } });
-  }, [activePrompt, executeParsed, log]);
+  }, [activePrompt, executeParsed, finishInteractive, interactiveSession, log]);
 
   /* ---------------- raw command entry / interactive prompt ---------------- */
   const executeRaw = useCallback(
@@ -1866,7 +2129,12 @@ export default function App() {
         return;
       }
       log("command", text);
-      if (parsed.spec.interactive && !parsed.hasExplicitArgs && (parsed.spec.options?.length ?? 0) > 0) {
+      if (
+        parsed.spec.interactive &&
+        !parsed.hasExplicitArgs &&
+        !isInteractiveViewportCommand(parsed.spec.name) &&
+        (parsed.spec.options?.length ?? 0) > 0
+      ) {
         setActivePrompt({ spec: parsed.spec, values: { ...parsed.options } });
         log("info", `${parsed.spec.prompt} ${formatCommandOptions(parsed.spec, parsed.options)}`);
         return;
@@ -1992,6 +2260,10 @@ export default function App() {
   }, []);
 
   const handleEscape = useCallback(() => {
+    if (interactiveSessionRef.current) {
+      cancelInteractiveSession();
+      return;
+    }
     if (activePrompt) {
       cancelPrompt();
       return;
@@ -2010,7 +2282,7 @@ export default function App() {
     }
     selectedMeshIdsRef.current = [];
     setSelectedMeshIds([]);
-  }, [activePrompt, cancelPrompt, closeMmb, freeCadOpen, mmbOpen, shortcutsOpen]);
+  }, [activePrompt, cancelInteractiveSession, cancelPrompt, closeMmb, freeCadOpen, mmbOpen, shortcutsOpen]);
 
   const handleDeleteSmart = useCallback(() => {
     if (blueprintFocusRef.current && selectedNodeId) {
@@ -2036,7 +2308,9 @@ export default function App() {
     redo: doRedo,
     executeRaw,
     repeatLast: () => {
-      if (activePrompt) acceptPrompt();
+      if (interactiveSession) {
+        if (interactiveSession.canFinishWithEnter) finishInteractive();
+      } else if (activePrompt) acceptPrompt();
       else repeatLast();
     },
     acceptPrompt,
@@ -2164,6 +2438,14 @@ export default function App() {
       }
       if (key.length === 1 && /[a-zA-Z0-9]/.test(key)) {
         a.focusCommand(key);
+      } else if (
+        interactiveSessionRef.current &&
+        key.length === 1 &&
+        /[0-9@\-.,]/.test(key)
+      ) {
+        // Mid-command numeric / coordinate entry (20 Enter, @10,15 Enter) goes
+        // straight to the CommandBar input via focusRequest.
+        a.focusCommand(key);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -2175,6 +2457,73 @@ export default function App() {
     const deleted = new Set(deletedMeshIds);
     return [...(result?.meshes ?? []), ...sceneMeshes].filter((m) => !deleted.has(m.id));
   }, [result, sceneMeshes, deletedMeshIds]);
+
+  /* Modeling aids with the live Osnap filter set merged in (single source of
+     truth lives in `osnapFilters` state above). */
+  const aidsWithOsnap = useMemo<ModelState>(
+    () => ({ ...aids, osnapFilters }),
+    [aids, osnapFilters],
+  );
+
+  /* Live rubber-band preview for the active interactive session. */
+  const interactivePreview = useMemo(
+    () =>
+      interactiveSession
+        ? computeInteractivePreview(interactiveSession, hoverPoint, allMeshesRender)
+        : null,
+    [interactiveSession, hoverPoint, allMeshesRender],
+  );
+
+  /* ---------------- draggable split pane (Rhino viewport | UE-GH) ---------------- */
+  const viewportPaneRef = useRef<HTMLElement | null>(null);
+  const blueprintPaneRef = useRef<HTMLElement | null>(null);
+  const splitDragRef = useRef<{ startX: number; startViewportWidth: number; totalWidth: number } | null>(
+    null,
+  );
+
+  const handleSplitPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const viewportEl = viewportPaneRef.current;
+    const blueprintEl = blueprintPaneRef.current;
+    if (!viewportEl || !blueprintEl) return;
+    const splitter = e.currentTarget;
+    try {
+      splitter.setPointerCapture(e.pointerId);
+    } catch {
+      /* pointer capture is a progressive enhancement */
+    }
+    const viewportRect = viewportEl.getBoundingClientRect();
+    const blueprintRect = blueprintEl.getBoundingClientRect();
+    splitDragRef.current = {
+      startX: e.clientX,
+      startViewportWidth: viewportRect.width,
+      totalWidth: viewportRect.width + blueprintRect.width + 4,
+    };
+    splitter.classList.add("is-dragging");
+    document.body.classList.add("split-dragging");
+  };
+
+  const handleSplitPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = splitDragRef.current;
+    if (!drag) return;
+    const nextViewportWidth = Math.min(
+      Math.max(drag.startViewportWidth + (e.clientX - drag.startX), 300),
+      Math.max(360, drag.totalWidth - 360),
+    );
+    setSplitRatio(Math.min(0.82, Math.max(0.18, nextViewportWidth / drag.totalWidth)));
+  };
+
+  const endSplitDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!splitDragRef.current) return;
+    splitDragRef.current = null;
+    e.currentTarget.classList.remove("is-dragging");
+    document.body.classList.remove("split-dragging");
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      /* already released */
+    }
+  };
 
   const selectedRender = useMemo(
     () => allMeshesRender.filter((m) => selectedMeshIds.includes(m.id)),
@@ -2424,6 +2773,10 @@ export default function App() {
         onCancelPrompt={cancelPrompt}
         onRepeatLast={() => actionsRef.current.repeatLast()}
         onClearLogs={() => setLogs([])}
+        interactiveSession={interactiveSession}
+        onInteractiveText={handleInteractiveText}
+        onInteractiveOptionClick={handleInteractiveOptionClick}
+        onInteractiveCancel={() => cancelInteractiveSession()}
       />
 
       {/* ======================= Ribbon ======================= */}
@@ -2450,14 +2803,25 @@ export default function App() {
         }}
       >
         <RhinoLeftSidebar
-          activeCommand={activePrompt?.spec.name ?? lastCommand}
+          activeCommand={interactiveSession?.commandName ?? activePrompt?.spec.name ?? lastCommand}
           onRunCommand={runCommand}
         />
 
+        <div className="split-panes">
         {layoutMode !== "blueprint" && (
           <section
+            ref={viewportPaneRef}
             className="pane pane--viewport"
-            style={{ flex: "1 1 0", minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}
+            style={{
+              flex:
+                layoutMode === "split"
+                  ? `0 0 ${(splitRatio * 100).toFixed(2)}%`
+                  : "1 1 0",
+              minWidth: 0,
+              minHeight: 0,
+              display: "flex",
+              flexDirection: "column",
+            }}
             onMouseDownCapture={() => {
               blueprintFocusRef.current = false;
             }}
@@ -2472,7 +2836,7 @@ export default function App() {
               hiddenMeshIds={viewportHiddenIds}
               lockedMeshIds={lockedMeshIds}
               selectedMeshIds={selectedMeshIds}
-              aids={aids}
+              aids={aidsWithOsnap}
               fitSignal={fitSignal}
               fitSelectedSignal={fitSelectedSignal}
               onDisplayModeChange={setDisplayMode}
@@ -2484,12 +2848,36 @@ export default function App() {
               onCursorMove={setCursorPos}
               onGumballTransform={handleGumballTransform}
               onGumballModeChange={handleGumballModeChange}
+              interactiveSession={interactiveSession}
+              interactivePreview={interactivePreview}
+              onViewportPickPoint={handleInteractivePoint}
+              onViewportHoverPoint={handleInteractiveHover}
+              onInteractiveFinish={finishInteractive}
+              onInteractiveCancel={() => cancelInteractiveSession()}
             />
           </section>
         )}
 
+        {layoutMode === "split" && (
+          <div
+            className="split-handle"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize Rhino viewport and UE Blueprint panes"
+            title="Drag to resize panes · Double-click to reset (56%)"
+            onPointerDown={handleSplitPointerDown}
+            onPointerMove={handleSplitPointerMove}
+            onPointerUp={endSplitDrag}
+            onPointerCancel={endSplitDrag}
+            onDoubleClick={() => setSplitRatio(0.56)}
+          >
+            <GripVertical size={14} />
+          </div>
+        )}
+
         {layoutMode !== "viewport" && (
           <section
+            ref={blueprintPaneRef}
             className="pane pane--blueprint"
             style={{
               flex: layoutMode === "split" ? "1 1 0" : "1 1 auto",
@@ -2497,7 +2885,7 @@ export default function App() {
               minHeight: 0,
               display: "flex",
               flexDirection: "column",
-              borderLeft: "1px solid #05070a",
+              borderLeft: "none",
             }}
             onMouseDownCapture={() => {
               blueprintFocusRef.current = true;
@@ -2596,20 +2984,22 @@ export default function App() {
             </div>
           </section>
         )}
+        </div>
 
         {/* ======================= Right Dock ======================= */}
-        {dockOpen ? (
+        {rightDockOpen ? (
           <aside
+            className="right-dock"
             aria-label="Rhino dock"
             style={{
               flex: "none",
-              width: 300,
-              minWidth: 240,
+              width: 260,
+              minWidth: 260,
               minHeight: 0,
               display: "flex",
               flexDirection: "column",
               background: "var(--bg-2)",
-              borderLeft: "1px solid #05070a",
+              borderLeft: "1px solid var(--line)",
             }}
           >
             <div style={{ display: "flex", alignItems: "stretch", borderBottom: "1px solid var(--line)", flex: "none" }}>
@@ -2626,7 +3016,7 @@ export default function App() {
               <button
                 type="button"
                 title="Collapse dock"
-                onClick={() => setDockOpen(false)}
+                onClick={() => setRightDockOpen(false)}
                 style={{
                   flex: "none",
                   width: 30,
@@ -2965,37 +3355,56 @@ export default function App() {
             </div>
           </aside>
         ) : (
-          <button
-            type="button"
-            title="Open the Rhino dock (Properties / Layers / Shortcuts)"
-            onClick={() => setDockOpen(true)}
-            style={{
-              flex: "none",
-              width: 30,
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              gap: 8,
-              paddingTop: 10,
-              background: "var(--bg-2)",
-              border: "none",
-              borderLeft: "1px solid #05070a",
-              color: "var(--text-2)",
-            }}
-          >
-            <ChevronLeft size={15} />
-            <span
-              style={{
-                writingMode: "vertical-rl",
-                fontSize: 10,
-                fontWeight: 800,
-                letterSpacing: "0.12em",
-                textTransform: "uppercase",
+          <nav className="right-rail" aria-label="Rhino inspector rail">
+            <button
+              type="button"
+              className={dockTab === "properties" ? "is-active" : ""}
+              title="Properties"
+              aria-label="Open Properties"
+              onClick={() => {
+                setDockTab("properties");
+                setRightDockOpen(true);
               }}
             >
-              Dock
-            </span>
-          </button>
+              <SlidersHorizontal size={16} />
+              <span>Properties</span>
+            </button>
+            <button
+              type="button"
+              className={dockTab === "layers" ? "is-active" : ""}
+              title="Layers"
+              aria-label="Open Layers"
+              onClick={() => {
+                setDockTab("layers");
+                setRightDockOpen(true);
+              }}
+            >
+              <Layers size={16} />
+              <span>Layers</span>
+            </button>
+            <button
+              type="button"
+              className={dockTab === "shortcuts" ? "is-active" : ""}
+              title="Shortcuts"
+              aria-label="Open Shortcuts"
+              onClick={() => {
+                setDockTab("shortcuts");
+                setRightDockOpen(true);
+              }}
+            >
+              <Keyboard size={16} />
+              <span>Shortcuts</span>
+            </button>
+            <button
+              type="button"
+              className="right-rail__expand"
+              title="Open the Rhino dock (Properties / Layers / Shortcuts)"
+              aria-label="Expand inspector dock"
+              onClick={() => setRightDockOpen(true)}
+            >
+              <ChevronLeft size={15} />
+            </button>
+          </nav>
         )}
       </main>
 
@@ -3003,7 +3412,9 @@ export default function App() {
       <RhinoStatusBar
         cursorPos={cursorPos}
         activeLayer={activeLayer}
-        aids={aids}
+        aids={aidsWithOsnap}
+        osnapFilters={osnapFilters}
+        onToggleOsnapFilter={toggleOsnapFilter}
         selectedCount={selectedRender.length}
         totalObjects={allMeshesRender.length}
         lastCommand={lastCommand}
@@ -3128,6 +3539,7 @@ const DEFAULT_AIDS: ModelingAids = {
   ortho: false,
   planar: false,
   osnap: true,
+  osnapFilters: { end: true, mid: true, cen: true, grid: true },
   smartTrack: true,
   gumball: true,
   gumballMode: "translate",

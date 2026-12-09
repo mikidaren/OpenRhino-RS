@@ -165,12 +165,59 @@ export type ViewportLayout = "single" | "4view";
 export type GumballMode = "translate" | "rotate" | "scale";
 export type BooleanOp = "Union" | "Difference" | "Intersection";
 
+export type OsnapKind = "End" | "Mid" | "Cen" | "Grid";
+
+export interface OsnapFilters {
+  end: boolean;
+  mid: boolean;
+  cen: boolean;
+  grid: boolean;
+}
+
+export interface SnapHit {
+  point: [number, number, number];
+  kind: OsnapKind;
+  screenX?: number;
+  screenY?: number;
+}
+
+export type PickConstraint =
+  | { kind: "cplane" }
+  | { kind: "height"; basePoint: [number, number, number] };
+
+export interface InteractivePreview {
+  curves: CurveData[];
+  meshes: TriMeshData[];
+  guideLines: Array<{
+    from: [number, number, number];
+    to: [number, number, number];
+    color?: string;
+    dashed?: boolean;
+  }>;
+  markers: [number, number, number][];
+  dimensionLabel?: string;
+  dimensionAnchor?: [number, number, number];
+}
+
+export interface InteractiveSessionState {
+  commandName: string;
+  stepIndex: number;
+  prompt: string;
+  options: Record<string, string>;
+  pickedPoints: [number, number, number][];
+  pickConstraint: PickConstraint;
+  canFinishWithEnter: boolean;
+  selectedTargetIds: string[];
+  sourceCurve?: CurveData | null;
+}
+
 export interface ModelingAids {
   gridSnap: boolean;
   gridSnapStep: number;
   ortho: boolean;
   planar: boolean;
   osnap: boolean;
+  osnapFilters?: OsnapFilters;
   smartTrack: boolean;
   gumball: boolean;
   gumballMode: GumballMode;

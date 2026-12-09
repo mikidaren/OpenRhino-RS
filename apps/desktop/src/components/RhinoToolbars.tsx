@@ -278,19 +278,13 @@ const RIBBON_GROUPS: Record<RibbonTabId, RibbonGroup[]> = {
     { label: "Analyze", commands: ["What", "Distance", "BoundingBox", "Volume", "Area", "Help"] },
   ],
   Curve: [
-    { label: "Draw", commands: ["Line", "Polyline", "Circle", "Arc", "Rectangle", "Polygon"] },
-    { label: "Draw More", commands: ["Helix", "InterpCrv"] },
+    { label: "Draw", commands: ["Line", "Polyline", "InterpCrv", "Circle", "Arc", "Rectangle", "Polygon"] },
+    { label: "More", commands: ["Helix"] },
     { label: "Solid From Curve", commands: ["ExtrudeCrv", "Pipe", "Revolve", "Loft"] },
   ],
   Solid: [
-    {
-      label: "Primitives",
-      commands: ["Box", "Cylinder", "Sphere", "Cone", "Torus", "Plane"],
-    },
-    {
-      label: "Build",
-      commands: ["ExtrudeCrv", "Revolve", "Loft", "Pipe", "TwistTower", "Pavilion", "Flange"],
-    },
+    { label: "Primitives", commands: ["Box", "Cylinder", "Sphere", "Cone", "Torus", "Plane"] },
+    { label: "Build", commands: ["ExtrudeCrv", "Revolve", "Loft", "Pipe", "TwistTower", "Pavilion", "Flange"] },
     { label: "Boolean", commands: ["BooleanUnion", "BooleanDifference", "BooleanIntersection"] },
   ],
   Transform: [
@@ -299,18 +293,12 @@ const RIBBON_GROUPS: Record<RibbonTabId, RibbonGroup[]> = {
     { label: "Edit", commands: ["Join", "Delete", "Undo", "Redo"] },
   ],
   Display: [
-    {
-      label: "View",
-      commands: ["ZoomExtents", "ZoomSelected", "4View", "Top", "Front", "Right", "Perspective"],
-    },
+    { label: "View", commands: ["ZoomExtents", "ZoomSelected", "4View", "Top", "Front", "Right", "Perspective"] },
     { label: "Display Mode", commands: ["Shaded", "Wireframe", "Ghosted", "XRay", "Rendered"] },
     { label: "Aids", commands: ["Grid", "Ortho", "Osnap", "Gumball"] },
   ],
   FreeCAD: [
-    {
-      label: "FreeCAD Bridge",
-      commands: ["SyncFreeCAD", "Import", "ExportSTEP", "ExportIGES", "ExportOBJ", "ExportSTL"],
-    },
+    { label: "FreeCAD Bridge", commands: ["SyncFreeCAD", "Import", "ExportSTEP", "ExportIGES", "ExportOBJ", "ExportSTL"] },
     { label: "Exact Boolean", commands: ["BooleanUnion", "BooleanDifference", "BooleanIntersection"] },
   ],
   Blueprint: [
@@ -328,18 +316,16 @@ const DISPLAY_MODES: { mode: DisplayMode; command: string; icon: LucideIcon }[] 
   { mode: "rendered", command: "Rendered", icon: Camera },
 ];
 
+// Compact 36px ribbon-button geometry (Rhino 9 strip); colours come from CSS.
 const ribbonCommandBtnStyle: CSSProperties = {
   display: "flex",
   flexDirection: "column",
   alignItems: "center",
   justifyContent: "center",
-  gap: 3,
-  minWidth: 52,
-  padding: "5px 4px 4px",
-  borderRadius: 7,
-  border: "1px solid transparent",
-  background: "transparent",
-  color: "var(--text-1)",
+  gap: 1,
+  minWidth: 44,
+  height: 46,
+  padding: "3px 3px 2px",
 };
 
 function RibbonCommandButton({
@@ -355,33 +341,15 @@ function RibbonCommandButton({
   return (
     <button
       type="button"
+      className="rhino-ribbon-command"
       title={tooltipFor(name)}
       onClick={() => onRunCommand(canonical)}
       style={ribbonCommandBtnStyle}
-      onMouseEnter={(e) => {
-        e.currentTarget.style.background = "#27384c";
-        e.currentTarget.style.borderColor = "var(--accent-soft)";
-        e.currentTarget.style.color = "#bfe3ff";
-      }}
-      onMouseLeave={(e) => {
-        e.currentTarget.style.background = "transparent";
-        e.currentTarget.style.borderColor = "transparent";
-        e.currentTarget.style.color = "var(--text-1)";
-      }}
     >
-      <Icon size={18} />
-      <span
-        style={{
-          fontSize: 9.5,
-          lineHeight: 1.1,
-          maxWidth: 64,
-          overflow: "hidden",
-          textOverflow: "ellipsis",
-          whiteSpace: "nowrap",
-        }}
-      >
-        {canonical}
+      <span className="rhino-ribbon-command__icon">
+        <Icon size={17} strokeWidth={1.7} />
       </span>
+      <span className="rhino-ribbon-command__label">{canonical}</span>
     </button>
   );
 }
@@ -398,40 +366,14 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
     onOpenShortcuts,
   } = props;
 
-  const segBtn = (active: boolean): CSSProperties => ({
-    display: "inline-flex",
-    alignItems: "center",
-    gap: 4,
-    padding: "4px 8px",
-    borderRadius: 6,
-    border: "none",
-    background: active ? "var(--accent-soft)" : "transparent",
-    color: active ? "#fff" : "var(--text-2)",
-    fontSize: 11,
-    fontWeight: active ? 700 : 600,
-    whiteSpace: "nowrap",
-  });
-
   return (
-    <div
-      style={{
-        flex: "none",
-        background: "linear-gradient(180deg, #1d232d, #161b21)",
-        borderBottom: "1px solid #05070a",
-        zIndex: 15,
-      }}
-    >
-      {/* Tab strip */}
+    <div className="rhino-top-toolbar rhino-ribbon">
+      {/* 32px tab strip */}
       <div
         role="tablist"
         aria-label="Rhino ribbon tabs"
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 2,
-          padding: "5px 10px 0",
-          overflowX: "auto",
-        }}
+        className="rhino-top-toolbar__tab-strip rhino-ribbon__tab-strip"
+        style={{ height: 32, paddingTop: 3 }}
       >
         {RIBBON_TABS.map(({ id, icon: Icon }) => {
           const active = id === activeTab;
@@ -441,116 +383,56 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
               type="button"
               role="tab"
               aria-selected={active}
+              className={`rhino-ribbon-tab${active ? " is-active" : ""}`}
               title={`${id} tab`}
               onClick={() => onTabChange(id)}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 5,
-                padding: "5px 11px",
-                borderRadius: "7px 7px 0 0",
-                border: "1px solid",
-                borderBottom: "none",
-                borderColor: active ? "var(--line-strong)" : "transparent",
-                background: active ? "#232b36" : "transparent",
-                color: active ? "#bfe3ff" : "var(--text-2)",
-                fontSize: 11.5,
-                fontWeight: 700,
-                whiteSpace: "nowrap",
-              }}
+              style={{ padding: "4px 10px", fontSize: 11.5 }}
             >
-              <Icon size={13} />
+              <span className="rhino-ribbon-tab__icon">
+                <Icon size={12} strokeWidth={1.8} />
+              </span>
               {id}
             </button>
           );
         })}
         <span style={{ flex: 1 }} />
-        <button
-          type="button"
-          title="Open the FreeCAD Live Bridge"
-          onClick={onOpenFreeCad}
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 6,
-            padding: "5px 10px",
-            marginBottom: 4,
-            borderRadius: 7,
-            border: "1px solid #7a3410",
-            background: "linear-gradient(180deg, #d96a2c, #a84a18)",
-            color: "#fff",
-            fontSize: 11.5,
-            fontWeight: 700,
-            whiteSpace: "nowrap",
-          }}
-        >
-          <SquareDashed size={13} />
-          FreeCAD Bridge
-        </button>
-        <button
-          type="button"
-          title="Keyboard shortcuts cheat sheet"
-          onClick={onOpenShortcuts}
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 6,
-            padding: "5px 10px",
-            marginBottom: 4,
-            borderRadius: 7,
-            border: "1px solid var(--line-strong)",
-            background: "linear-gradient(180deg, #2b333f, #20262f)",
-            color: "var(--text-0)",
-            fontSize: 11.5,
-            fontWeight: 600,
-            whiteSpace: "nowrap",
-          }}
-        >
-          <Keyboard size={13} />
-          Shortcuts
-        </button>
+        <span className="rhino-top-toolbar__actions rhino-ribbon__actions">
+          <button
+            type="button"
+            className="rhino-ribbon-btn rhino-ribbon-btn--freecad"
+            title="Open the FreeCAD Live Bridge"
+            onClick={onOpenFreeCad}
+            style={{ padding: "4px 9px", fontSize: 11 }}
+          >
+            <SquareDashed size={12} />
+            FreeCAD Bridge
+          </button>
+          <button
+            type="button"
+            className="rhino-ribbon-btn rhino-ribbon-btn--shortcuts"
+            title="Keyboard shortcuts cheat sheet"
+            onClick={onOpenShortcuts}
+            style={{ padding: "4px 9px", fontSize: 11 }}
+          >
+            <Keyboard size={12} />
+            Shortcuts
+          </button>
+        </span>
       </div>
 
-      {/* Ribbon body */}
+      {/* 36px icon strip body */}
       <div
-        style={{
-          display: "flex",
-          alignItems: "stretch",
-          gap: 8,
-          padding: "7px 10px 8px",
-          borderTop: "1px solid var(--line)",
-          background: "#232b36",
-          overflowX: "auto",
-        }}
+        className="rhino-top-toolbar__body rhino-ribbon__body"
+        style={{ padding: "4px 10px 5px", gap: 6 }}
       >
         {RIBBON_GROUPS[activeTab].map((group) => (
-          <div
-            key={group.label}
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              padding: "2px 8px 4px",
-              borderRadius: 8,
-              border: "1px solid var(--line)",
-              background: "rgba(0,0,0,0.16)",
-            }}
-          >
-            <div style={{ display: "flex", gap: 2, flex: 1, alignItems: "center" }}>
+          <div key={group.label} className="rhino-ribbon__group" style={{ padding: "2px 6px 2px" }}>
+            <div className="rhino-ribbon__group-btns" style={{ gap: 1 }}>
               {group.commands.map((name) => (
                 <RibbonCommandButton key={name} name={name} onRunCommand={onRunCommand} />
               ))}
             </div>
-            <div
-              style={{
-                textAlign: "center",
-                fontSize: 9,
-                fontWeight: 700,
-                letterSpacing: "0.08em",
-                textTransform: "uppercase",
-                color: "var(--text-3)",
-                paddingTop: 3,
-              }}
-            >
+            <div className="rhino-ribbon__group-label" style={{ paddingTop: 1, fontSize: 8.5 }}>
               {group.label}
             </div>
           </div>
@@ -559,95 +441,57 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
         <span style={{ flex: 1, minWidth: 8 }} />
 
         {/* Display mode + layout + gumball quick controls */}
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            justifyContent: "center",
-            gap: 5,
-            flex: "none",
-          }}
-        >
-          <div
-            role="group"
-            aria-label="Display mode"
-            style={{
-              display: "flex",
-              gap: 2,
-              padding: 3,
-              borderRadius: 8,
-              background: "#0d1117",
-              border: "1px solid var(--line)",
-            }}
-          >
+        <div className="rhino-top-toolbar__quick-controls rhino-ribbon__quick-controls" style={{ gap: 3 }}>
+          <div role="group" aria-label="Display mode" className="rhino-seg rhino-ribbon-seg" style={{ padding: 2 }}>
             {DISPLAY_MODES.map(({ mode, command, icon: Icon }) => (
               <button
                 key={mode}
                 type="button"
+                className={`rhino-seg__btn rhino-ribbon-seg__btn${displayMode === mode ? " is-active" : ""}`}
                 aria-pressed={displayMode === mode}
                 title={tooltipFor(command)}
                 onClick={() => onRunCommand(command)}
-                style={segBtn(displayMode === mode)}
+                style={{ padding: "3px 6px", fontSize: 10.5 }}
               >
-                <Icon size={12} />
+                <Icon size={11} />
                 {command}
               </button>
             ))}
           </div>
-          <div style={{ display: "flex", gap: 6 }}>
-            <div
-              role="group"
-              aria-label="Viewport layout"
-              style={{
-                display: "flex",
-                gap: 2,
-                padding: 3,
-                borderRadius: 8,
-                background: "#0d1117",
-                border: "1px solid var(--line)",
-              }}
-            >
+          <div style={{ display: "flex", gap: 4 }}>
+            <div role="group" aria-label="Viewport layout" className="rhino-seg rhino-ribbon-seg" style={{ padding: 2 }}>
               <button
                 type="button"
+                className={`rhino-seg__btn rhino-ribbon-seg__btn${viewportLayout === "single" ? " is-active" : ""}`}
                 aria-pressed={viewportLayout === "single"}
                 title="Single Perspective viewport [Perspective]"
                 onClick={() => onRunCommand("Perspective")}
-                style={segBtn(viewportLayout === "single")}
+                style={{ padding: "3px 7px", fontSize: 10.5 }}
               >
-                <Monitor size={12} />
+                <Monitor size={11} />
                 Single
               </button>
               <button
                 type="button"
+                className={`rhino-seg__btn rhino-ribbon-seg__btn${viewportLayout === "4view" ? " is-active" : ""}`}
                 aria-pressed={viewportLayout === "4view"}
                 title={tooltipFor("4View")}
                 onClick={() => onRunCommand("4View")}
-                style={segBtn(viewportLayout === "4view")}
+                style={{ padding: "3px 7px", fontSize: 10.5 }}
               >
-                <LayoutDashboard size={12} />
+                <LayoutDashboard size={11} />
                 4View
               </button>
             </div>
             <button
               type="button"
+              className={`rhino-gumball-toggle${gumballEnabled ? " is-on" : ""}`}
               aria-pressed={gumballEnabled}
               title={`${tooltipFor("Gumball")} — currently ${gumballEnabled ? "on" : "off"}`}
               onClick={() => onRunCommand("Gumball")}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 5,
-                padding: "4px 10px",
-                borderRadius: 8,
-                border: "1px solid var(--line)",
-                background: gumballEnabled ? "var(--accent-soft)" : "#0d1117",
-                color: gumballEnabled ? "#fff" : "var(--text-2)",
-                fontSize: 11,
-                fontWeight: gumballEnabled ? 700 : 600,
-                whiteSpace: "nowrap",
-              }}
+              style={{ padding: "3px 8px", fontSize: 10.5 }}
             >
-              <Axis3d size={12} />
+              <Axis3d size={11} />
               Gumball
             </button>
           </div>
@@ -657,31 +501,32 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
   );
 }
 
+// Exact Rhino Main sidebar order (2-column grid, 24 tools).
 const SIDEBAR_ITEMS: { command: string; label: string }[] = [
   { command: "SelAll", label: "Select" },
   { command: "Line", label: "Line" },
   { command: "Polyline", label: "Polyline" },
+  { command: "InterpCrv", label: "InterpCrv" },
   { command: "Circle", label: "Circle" },
+  { command: "Arc", label: "Arc" },
   { command: "Rectangle", label: "Rectangle" },
-  { command: "InterpCrv", label: "NURBS" },
+  { command: "Polygon", label: "Polygon" },
   { command: "Box", label: "Box" },
   { command: "Cylinder", label: "Cylinder" },
   { command: "Sphere", label: "Sphere" },
   { command: "Cone", label: "Cone" },
-  { command: "Torus", label: "Torus" },
-  { command: "ExtrudeCrv", label: "ExtrudeCrv" },
+  { command: "Plane", label: "Plane" },
+  { command: "ExtrudeCrv", label: "Extrude" },
   { command: "Pipe", label: "Pipe" },
   { command: "Move", label: "Move" },
   { command: "Copy", label: "Copy" },
   { command: "Rotate", label: "Rotate" },
   { command: "Scale", label: "Scale" },
   { command: "Mirror", label: "Mirror" },
-  { command: "ArrayLinear", label: "ArrayLinear" },
-  { command: "ArrayPolar", label: "ArrayPolar" },
-  { command: "BooleanUnion", label: "BooleanUnion" },
-  { command: "ZoomExtents", label: "ZoomExtents" },
-  { command: "Hide", label: "Hide" },
-  { command: "Show", label: "Show" },
+  { command: "ArrayLinear", label: "ArrayLin" },
+  { command: "ArrayPolar", label: "ArrayPol" },
+  { command: "BooleanUnion", label: "BoolUnion" },
+  { command: "ZoomExtents", label: "ZoomExt" },
 ];
 
 export function RhinoLeftSidebar(props: RhinoLeftSidebarProps): JSX.Element {
@@ -690,41 +535,12 @@ export function RhinoLeftSidebar(props: RhinoLeftSidebarProps): JSX.Element {
   const activeName = (activeSpec?.name ?? activeCommand ?? "").toLowerCase();
 
   return (
-    <nav
-      aria-label="Rhino tool palette"
-      style={{
-        flex: "none",
-        width: 100,
-        minHeight: 0,
-        overflowY: "auto",
-        background: "var(--bg-2)",
-        borderRight: "1px solid #05070a",
-        padding: "7px 6px 9px",
-      }}
-    >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 5,
-          padding: "0 3px 7px",
-          fontSize: 10,
-          fontWeight: 800,
-          letterSpacing: "0.09em",
-          textTransform: "uppercase",
-          color: "var(--text-3)",
-        }}
-      >
+    <nav aria-label="Rhino tool palette" className="rhino-left-sidebar">
+      <div className="rhino-left-sidebar__header">
         <MousePointer2 size={12} />
         Tools
       </div>
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "1fr 1fr",
-          gap: 4,
-        }}
-      >
+      <div className="rhino-left-sidebar__grid">
         {SIDEBAR_ITEMS.map(({ command, label }) => {
           const Icon = iconForCommand(command);
           const isActive = activeName !== "" && activeName === command.toLowerCase();
@@ -732,50 +548,15 @@ export function RhinoLeftSidebar(props: RhinoLeftSidebarProps): JSX.Element {
             <button
               key={command}
               type="button"
+              className={`rhino-sidebar-btn${isActive ? " is-active" : ""}`}
               aria-pressed={isActive}
               title={tooltipFor(command)}
               onClick={() => onRunCommand(command)}
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                justifyContent: "center",
-                gap: 3,
-                minHeight: 50,
-                padding: "6px 1px 4px",
-                borderRadius: 7,
-                border: "1px solid",
-                borderColor: isActive ? "var(--accent)" : "transparent",
-                background: isActive ? "#26364a" : "transparent",
-                color: isActive ? "#bfe3ff" : "var(--text-1)",
-              }}
-              onMouseEnter={(e) => {
-                if (!isActive) {
-                  e.currentTarget.style.background = "#202833";
-                  e.currentTarget.style.borderColor = "var(--line-strong)";
-                }
-              }}
-              onMouseLeave={(e) => {
-                if (!isActive) {
-                  e.currentTarget.style.background = "transparent";
-                  e.currentTarget.style.borderColor = "transparent";
-                }
-              }}
             >
-              <Icon size={17} />
-              <span
-                style={{
-                  width: "100%",
-                  fontSize: 8.5,
-                  lineHeight: 1.1,
-                  textAlign: "center",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {label}
+              <span className="rhino-sidebar-btn__icon">
+                <Icon size={17} strokeWidth={1.6} />
               </span>
+              <span className="rhino-sidebar-btn__label">{label}</span>
             </button>
           );
         })}
