@@ -42,10 +42,8 @@ import {
   defaultArchProps,
   deleteSubObjectFaceLocal,
   insetFaceLocal,
-  loadRhinoOptions,
   pushPullFaceLocal,
   resizeMeshToDimensions,
-  saveRhinoOptions,
 } from "./rhino/arch";
 import {
   arrayMeshLinearLocal,
@@ -61,7 +59,6 @@ import {
   extrudeCurveLocal,
   freecadBoolean,
   getCatalog,
-  getPresets,
   isTauriRuntime,
   pipeCurveLocal,
   transformMeshLocal,
@@ -69,7 +66,6 @@ import {
 import {
   DEFAULT_MMB_COMMANDS,
   RHINO_COMMAND_CATALOG,
-  findCommandSpec,
   formatCommandOptions,
   resolveCommandInput,
   suggestCommands,
@@ -84,11 +80,12 @@ import {
   startInteractiveSession,
 } from "./rhino/interactive";
 import type { SessionStepOutcome } from "./rhino/interactive";
+import { t } from "./i18n";
+import type { AppLanguage } from "./i18n";
 import type {
   ArchLevelDef,
   ArchObjectProps,
   BlueprintGraph,
-  BooleanOp,
   CameraPreset,
   CommandLogEntry,
   CurveData,
@@ -97,554 +94,54 @@ import type {
   GumballMode,
   GumballTransformDelta,
   InteractiveSessionState,
-  ModelingAids,
   OsnapFilters,
   NodeSpec,
-  RhinoOptionsState,
   SubObjectSelection,
   TriMeshData,
   Vec3,
   ViewportLayout,
 } from "./types/blueprint";
 
-/* ------------------------------------------------------------------ */
-/* Types & constants                                                   */
-/* ------------------------------------------------------------------ */
-
-type LayoutMode = "split" | "viewport" | "blueprint";
-type DockTab = "properties" | "layers" | "shortcuts";
-type AidKey =
-  | "gridSnap"
-  | "ortho"
-  | "planar"
-  | "osnap"
-  | "smartTrack"
-  | "gumball"
-  | "showGrid"
-  | "recordHistory";
-type Pt = [number, number, number];
-
-interface LayerState {
-  name: string;
-  color: [number, number, number];
-}
-
-interface DocSnapshot {
-  graph: BlueprintGraph;
-  sceneMeshes: TriMeshData[];
-  sceneCurves: CurveData[];
-  hiddenMeshIds: string[];
-  lockedMeshIds: string[];
-  selectedMeshIds: string[];
-  deletedMeshIds: string[];
-  layers: LayerState[];
-  activeLayer: string;
-  archPropsMap: Record<string, ArchObjectProps>;
-}
-
-interface KeyboardActions {
-  undo: () => void;
-  redo: () => void;
-  executeRaw: (raw: string) => void | Promise<void>;
-  repeatLast: () => void;
-  acceptPrompt: () => void;
-  cancelPrompt: () => void;
-  escape: () => void;
-  deleteSmart: () => void;
-  focusCommand: (seed: string) => void;
-  toggleBlueprintLayout: () => void;
-  toggleGridSnap: () => void;
-  help: () => void;
-}
-
-const EMPTY_GRAPH: BlueprintGraph = {
-  version: "1.0",
-  name: "Untitled Blueprint",
-  description: "",
-  nodes: [],
-  wires: [],
-};
-
-const DEFAULT_LAYERS: LayerState[] = [
-  { name: "Default", color: [150, 160, 175] },
-  { name: "Architecture", color: [140, 165, 195] },
-  { name: "Structure", color: [120, 125, 135] },
-  { name: "Mechanical", color: [185, 150, 70] },
-  { name: "RhinoModel", color: [198, 110, 58] },
-  { name: "Curves", color: [61, 211, 245] },
-];
-
-const LAYER_PALETTE: [number, number, number][] = [
-  [214, 128, 64],
-  [80, 180, 170],
-  [168, 120, 210],
-  [132, 178, 92],
-  [72, 148, 196],
-  [190, 90, 80],
-];
-
-const MESH_COLORS: Record<string, [number, number, number]> = {
-  Box: [198, 110, 58],
-  Cylinder: [72, 148, 196],
-  Sphere: [132, 178, 92],
-  Cone: [168, 120, 210],
-  Torus: [80, 180, 170],
-  Plane: [170, 175, 182],
-  ExtrudeCrv: [196, 154, 92],
-  Pipe: [190, 90, 80],
-  Revolve: [150, 170, 190],
-  Loft: [150, 170, 190],
-};
-
-const PRIMITIVE_KINDS: Record<string, "box" | "cylinder" | "sphere" | "cone" | "torus" | "plane"> = {
-  Box: "box",
-  Cylinder: "cylinder",
-  Sphere: "sphere",
-  Cone: "cone",
-  Torus: "torus",
-  Plane: "plane",
-};
-
-const CURVE_KINDS: Record<
-  string,
-  "line" | "polyline" | "circle" | "arc" | "rectangle" | "polygon" | "helix" | "nurbs"
-> = {
-  Line: "line",
-  Polyline: "polyline",
-  Circle: "circle",
-  Arc: "arc",
-  Rectangle: "rectangle",
-  Polygon: "polygon",
-  Helix: "helix",
-  InterpCrv: "nurbs",
-};
-
-const BOOLEAN_OPS: Record<string, BooleanOp> = {
-  BooleanUnion: "Union",
-  BooleanDifference: "Difference",
-  BooleanIntersection: "Intersection",
-};
-
-const DISPLAY_BY_COMMAND: Record<string, DisplayMode> = {
-  Shaded: "shaded",
-  Wireframe: "wireframe",
-  Ghosted: "ghosted",
-  XRay: "xray",
-  Rendered: "rendered",
-  Arctic: "arctic",
-  Technical: "technical",
-  Pen: "pen",
-};
-
-const CAMERA_BY_COMMAND: Record<string, CameraPreset> = {
-  Top: "top",
-  Front: "front",
-  Right: "right",
-  Perspective: "perspective",
-};
-
-/* ------------------------------------------------------------------ */
-/* Small helpers                                                       */
-/* ------------------------------------------------------------------ */
-
-function clone<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
-}
-
-function uid(prefix: string): string {
-  const rand =
-    typeof crypto !== "undefined" && "randomUUID" in crypto
-      ? crypto.randomUUID().slice(0, 8)
-      : Math.random().toString(36).slice(2, 10);
-  return `${prefix}_${rand}`;
-}
-
-function fmt2(value: number): string {
-  return Number.isFinite(value) ? value.toFixed(2) : "0.00";
-}
-
-function fmtVec(v: Pt): string {
-  return `${fmt2(v[0])}, ${fmt2(v[1])}, ${fmt2(v[2])}`;
-}
-
-function rgbCss(color: [number, number, number]): string {
-  const max = Math.max(color[0], color[1], color[2], 0.0001);
-  const div = max > 1.001 ? 1 : 255;
-  const r = Math.round(color[0] * div);
-  const g = Math.round(color[1] * div);
-  const b = Math.round(color[2] * div);
-  return `rgb(${r}, ${g}, ${b})`;
-}
-
-function findOptString(options: Record<string, string>, aliases: string[]): string | undefined {
-  const keys = Object.keys(options);
-  for (const alias of aliases) {
-    const needle = alias.toLowerCase();
-    const key = keys.find((k) => k.toLowerCase() === needle);
-    if (key !== undefined) return options[key];
-  }
-  return undefined;
-}
-
-function parseNumOpt(
-  options: Record<string, string>,
-  aliases: string[],
-  fallback: number,
-): number {
-  const raw = findOptString(options, aliases);
-  if (raw === undefined) return fallback;
-  const value = Number.parseFloat(raw);
-  return Number.isFinite(value) ? value : fallback;
-}
-
-function parseVecOpt(options: Record<string, string>, aliases: string[], fallback: Pt): Pt {
-  const raw = findOptString(options, aliases);
-  if (raw === undefined) return fallback;
-  const parts = raw.split(",").map((s) => Number.parseFloat(s.trim()));
-  if (parts.length >= 3 && parts.every(Number.isFinite)) {
-    return [parts[0] as number, parts[1] as number, parts[2] as number];
-  }
-  const single = Number.parseFloat(raw);
-  if (Number.isFinite(single)) return [single, fallback[1], fallback[2]];
-  return fallback;
-}
-
-function collectArgPoints(options: Record<string, string>): string | undefined {
-  const entries = Object.entries(options)
-    .filter(([k]) => /^Arg\d+$/.test(k))
-    .sort((a, b) => Number(a[0].slice(3)) - Number(b[0].slice(3)))
-    .map(([, v]) => v)
-    .filter((v) => /^-?(?:\d+\.?\d*|\.\d+)(?:,-?(?:\d+\.?\d*|\.\d+)){2}$/.test(v.trim()));
-  return entries.length > 0 ? entries.join(";") : undefined;
-}
-
-function blankMesh(name: string): TriMeshData {
-  return {
-    id: "",
-    name,
-    layer: "Default",
-    color: [190, 195, 205],
-    positions: [],
-    normals: [],
-    indices: [],
-    edges: [],
-  };
-}
-
-function pushTriangle(mesh: TriMeshData, a: Pt, b: Pt, c: Pt): void {
-  const ux = b[0] - a[0];
-  const uy = b[1] - a[1];
-  const uz = b[2] - a[2];
-  const vx = c[0] - a[0];
-  const vy = c[1] - a[1];
-  const vz = c[2] - a[2];
-  let nx = uy * vz - uz * vy;
-  let ny = uz * vx - ux * vz;
-  let nz = ux * vy - uy * vx;
-  const len = Math.hypot(nx, ny, nz);
-  if (!Number.isFinite(len) || len < 1e-12) return;
-  nx /= len;
-  ny /= len;
-  nz /= len;
-  const base = mesh.positions.length;
-  mesh.positions.push(a, b, c);
-  mesh.normals.push([nx, ny, nz], [nx, ny, nz], [nx, ny, nz]);
-  mesh.indices.push(base, base + 1, base + 2);
-}
-
-function pushEdge(mesh: TriMeshData, a: Pt, b: Pt): void {
-  mesh.edges.push(a, b);
-}
-
-function buildMeshFromTriangles(tris: Pt[][], name: string): TriMeshData {
-  const mesh = blankMesh(name);
-  for (const tri of tris) {
-    const a = tri[0];
-    const b = tri[1];
-    const c = tri[2];
-    if (!a || !b || !c) continue;
-    pushTriangle(mesh, a, b, c);
-    pushEdge(mesh, a, b);
-    pushEdge(mesh, b, c);
-    pushEdge(mesh, c, a);
-  }
-  return mesh;
-}
-
-function parseSimpleObj(text: string): TriMeshData | null {
-  const verts: Pt[] = [];
-  const tris: Pt[][] = [];
-  const resolve = (token: string): number => {
-    const idx = Number.parseInt(token.split("/")[0] ?? "", 10);
-    if (!Number.isFinite(idx) || idx === 0) return -1;
-    return idx > 0 ? idx - 1 : verts.length + idx;
-  };
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (line.startsWith("v ")) {
-      const parts = line.slice(2).trim().split(/\s+/).map(Number);
-      if (parts.length >= 3 && parts.slice(0, 3).every(Number.isFinite)) {
-        verts.push([parts[0] as number, parts[1] as number, parts[2] as number]);
-      }
-    } else if (line.startsWith("f ")) {
-      const indices = line
-        .slice(2)
-        .trim()
-        .split(/\s+/)
-        .map(resolve)
-        .filter((i) => i >= 0);
-      for (let i = 1; i + 1 < indices.length; i += 1) {
-        const a = verts[indices[0] as number];
-        const b = verts[indices[i] as number];
-        const c = verts[indices[i + 1] as number];
-        if (a && b && c) tris.push([a, b, c]);
-      }
-    }
-  }
-  if (tris.length === 0) return null;
-  return buildMeshFromTriangles(tris, "ImportedOBJ");
-}
-
-function parseSimpleStl(text: string): TriMeshData | null {
-  const points: Pt[] = [];
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (line.startsWith("vertex ")) {
-      const parts = line.slice(7).trim().split(/\s+/).map(Number);
-      if (parts.length >= 3 && parts.slice(0, 3).every(Number.isFinite)) {
-        points.push([parts[0] as number, parts[1] as number, parts[2] as number]);
-      }
-    }
-  }
-  const tris: Pt[][] = [];
-  for (let i = 0; i + 2 < points.length; i += 3) {
-    const a = points[i];
-    const b = points[i + 1];
-    const c = points[i + 2];
-    if (a && b && c) tris.push([a, b, c]);
-  }
-  if (tris.length === 0) return null;
-  return buildMeshFromTriangles(tris, "ImportedSTL");
-}
-
-function curvePointAt(curve: CurveData, index: number): Pt {
-  const pts = curve.points;
-  const i = curve.closed
-    ? ((index % pts.length) + pts.length) % pts.length
-    : Math.min(Math.max(index, 0), pts.length - 1);
-  const p = pts[i] as Vec3;
-  return [p.x, p.y, p.z];
-}
-
-function revolveCurveMeshLocal(curve: CurveData, center: Pt, angleDeg: number): TriMeshData {
-  const mesh = blankMesh("Revolve");
-  if (curve.points.length < 2) return mesh;
-  const profile: Pt[] = curve.points.map((p) => [p.x, p.y, p.z]);
-  const segments = 48;
-  const full = angleDeg >= 359.999;
-  const ringCount = full ? segments : segments + 1;
-  const rings: Pt[][] = [];
-  for (let i = 0; i < ringCount; i += 1) {
-    const ang = ((i / segments) * angleDeg * Math.PI) / 180;
-    const cos = Math.cos(ang);
-    const sin = Math.sin(ang);
-    rings.push(
-      profile.map(([x, y, z]) => {
-        const dx = x - center[0];
-        const dy = y - center[1];
-        return [center[0] + dx * cos - dy * sin, center[1] + dx * sin + dy * cos, z] as Pt;
-      }),
-    );
-  }
-  for (let i = 0; i < ringCount; i += 1) {
-    const next = full ? (i + 1) % segments : i + 1;
-    if (!full && next >= ringCount) break;
-    const ringA = rings[i] as Pt[];
-    const ringB = rings[next] as Pt[];
-    for (let j = 0; j + 1 < profile.length; j += 1) {
-      const a = ringA[j] as Pt;
-      const b = ringB[j] as Pt;
-      const c = ringB[j + 1] as Pt;
-      const d = ringA[j + 1] as Pt;
-      pushTriangle(mesh, a, b, c);
-      pushTriangle(mesh, a, c, d);
-      pushEdge(mesh, a, d);
-    }
-    for (let j = 0; j < profile.length; j += 1) {
-      pushEdge(mesh, ringA[j] as Pt, ringB[j] as Pt);
-    }
-  }
-  return mesh;
-}
-
-function loftCurvesLocal(a: CurveData, b: CurveData): TriMeshData {
-  const mesh = blankMesh("Loft");
-  if (a.points.length === 0 || b.points.length === 0) return mesh;
-  const n = Math.max(a.points.length, b.points.length);
-  const ringA: Pt[] = [];
-  const ringB: Pt[] = [];
-  for (let i = 0; i < n; i += 1) {
-    ringA.push(curvePointAt(a, i));
-    ringB.push(curvePointAt(b, i));
-  }
-  const closed = a.closed || b.closed;
-  const span = closed ? n : n - 1;
-  for (let i = 0; i < span; i += 1) {
-    const next = closed ? (i + 1) % n : i + 1;
-    const p0 = ringA[i] as Pt;
-    const p1 = ringA[next] as Pt;
-    const p2 = ringB[next] as Pt;
-    const p3 = ringB[i] as Pt;
-    pushTriangle(mesh, p0, p1, p2);
-    pushTriangle(mesh, p0, p2, p3);
-    pushEdge(mesh, p0, p1);
-    pushEdge(mesh, p3, p2);
-    pushEdge(mesh, p0, p3);
-  }
-  return mesh;
-}
-
-/* ------------------------------------------------------------------ */
-/* Shortcuts panel (Right Dock tab + modal share this component)       */
-/* ------------------------------------------------------------------ */
-
-const MOUSE_SHORTCUTS: [string, string][] = [
-  ["RMB drag", "Orbit in Perspective / Pan in parallel views"],
-  ["Shift+RMB drag", "Pan / Orbit — inverse of plain RMB"],
-  ["Ctrl+RMB drag", "Dolly zoom (vertical)"],
-  ["MMB drag", "Pan (middle-drag), never browser autoscroll"],
-  ["MMB click", "Middle-Mouse Popup Toolbar (pin/drag it)"],
-  ["RMB click (<4px)", "Repeat last command (Enter/Space equivalent)"],
-  ["LMB drag L→R", "Blue Window box-select (fully inside)"],
-  ["LMB drag R→L", "Green Crossing box-select (intersecting)"],
-  ["LMB click", "Pick object (Shift = toggle, Ctrl = remove)"],
-  ["Wheel", "Zoom the pane under the cursor"],
-];
-
-const KEYBOARD_SHORTCUTS: [string, string][] = [
-  ["Type anywhere", "Seeds the Command: line (Rhino type-to-command)"],
-  ["Enter / Space (empty)", "Accept active prompt, otherwise repeat last command"],
-  ["Esc", "Cancel prompt → close popup → clear selection"],
-  ["Delete / Backspace", "Delete selected objects (or selected Blueprint node)"],
-  ["Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z", "Undo / Redo"],
-  ["Ctrl+A", "SelAll"],
-  ["Ctrl+H / Ctrl+Alt+H", "Hide / Show"],
-  ["Ctrl+Shift+E / Ctrl+Shift+S", "ZoomExtents / ZoomSelected"],
-  ["Ctrl+B", "Build (evaluate Blueprint)"],
-  ["F1", "Help / shortcuts"],
-  ["F4", "Toggle UE Blueprint split"],
-  ["F7 / F8 / F9 / F10 / F3", "Grid / Ortho / Grid Snap / Gumball / Osnap"],
-];
-
-function ShortcutsPanel() {
-  const [filter, setFilter] = useState("");
-  const q = filter.trim().toLowerCase();
-  const match = (s: string) => !q || s.toLowerCase().includes(q);
-
-  const mouse = MOUSE_SHORTCUTS.filter(([k, d]) => match(`${k} ${d}`));
-  const keys = KEYBOARD_SHORTCUTS.filter(([k, d]) => match(`${k} ${d}`));
-  const aliases = RHINO_COMMAND_CATALOG.filter(
-    (s) => s.aliases.length > 0 && match(`${s.name} ${s.aliases.join(" ")} ${s.summary} ${s.shortcut ?? ""}`),
-  );
-  const specs = RHINO_COMMAND_CATALOG.filter(
-    (s) => s.shortcut && match(`${s.name} ${s.shortcut} ${s.summary}`),
-  );
-
-  const rowStyle: CSSProperties = {
-    display: "flex",
-    gap: 8,
-    padding: "4px 2px",
-    borderBottom: "1px solid var(--line)",
-    fontSize: 11.5,
-    lineHeight: 1.45,
-  };
-  const headStyle: CSSProperties = {
-    fontSize: 10,
-    fontWeight: 800,
-    letterSpacing: "0.09em",
-    textTransform: "uppercase",
-    color: "var(--text-3)",
-    padding: "10px 2px 4px",
-  };
-
-  return (
-    <div>
-      <input
-        value={filter}
-        onChange={(e) => setFilter(e.target.value)}
-        placeholder="Search mouse, keys, aliases…"
-        aria-label="Search shortcuts and aliases"
-        spellCheck={false}
-        autoComplete="off"
-        style={{
-          width: "100%",
-          boxSizing: "border-box",
-          padding: "6px 9px",
-          borderRadius: 7,
-          border: "1px solid var(--line-strong)",
-          background: "#0d1117",
-          color: "var(--text-0)",
-          fontSize: 12,
-        }}
-      />
-      {mouse.length > 0 && (
-        <>
-          <div style={headStyle}>Mouse</div>
-          {mouse.map(([k, d]) => (
-            <div key={k} style={rowStyle}>
-              <span style={{ fontFamily: "var(--mono)", color: "var(--amber)", flex: "none", minWidth: 128 }}>{k}</span>
-              <span style={{ color: "var(--text-1)" }}>{d}</span>
-            </div>
-          ))}
-        </>
-      )}
-      {keys.length > 0 && (
-        <>
-          <div style={headStyle}>Keyboard</div>
-          {keys.map(([k, d]) => (
-            <div key={k} style={rowStyle}>
-              <span style={{ fontFamily: "var(--mono)", color: "var(--amber)", flex: "none", minWidth: 128 }}>{k}</span>
-              <span style={{ color: "var(--text-1)" }}>{d}</span>
-            </div>
-          ))}
-        </>
-      )}
-      {aliases.length > 0 && (
-        <>
-          <div style={headStyle}>Command Aliases ({aliases.length})</div>
-          {aliases.map((s) => (
-            <div key={s.name} style={rowStyle}>
-              <span style={{ fontFamily: "var(--mono)", color: "#8fe3a8", flex: "none", minWidth: 128 }}>
-                {s.name} <span style={{ color: "var(--text-3)" }}>[{s.aliases.join("] [")}]</span>
-              </span>
-              <span style={{ color: "var(--text-1)" }}>{s.summary}</span>
-            </div>
-          ))}
-        </>
-      )}
-      {specs.length > 0 && (
-        <>
-          <div style={headStyle}>Command Shortcuts</div>
-          {specs.map((s) => (
-            <div key={s.name} style={rowStyle}>
-              <span style={{ fontFamily: "var(--mono)", color: "var(--amber)", flex: "none", minWidth: 128 }}>
-                {s.shortcut}
-              </span>
-              <span style={{ color: "var(--text-1)" }}>
-                {s.name} — {s.summary}
-              </span>
-            </div>
-          ))}
-        </>
-      )}
-      {mouse.length + keys.length + aliases.length + specs.length === 0 && (
-        <p style={{ color: "var(--text-2)", fontSize: 12, padding: "10px 2px" }}>
-          No shortcuts match “{filter}”.
-        </p>
-      )}
-    </div>
-  );
-}
+import type {
+  AidKey,
+  CurveTransformOptions,
+  DockTab,
+  DocSnapshot,
+  KeyboardActions,
+  LayoutMode,
+  LayerState,
+  ModelState,
+  Pt,
+} from "./app/types";
+import {
+  BOOLEAN_OPS,
+  CAMERA_BY_COMMAND,
+  CURVE_KINDS,
+  DEFAULT_AIDS,
+  DEFAULT_LAYERS,
+  DISPLAY_BY_COMMAND,
+  EMPTY_GRAPH,
+  LAYER_PALETTE,
+  MESH_COLORS,
+  PRIMITIVE_KINDS,
+} from "./app/constants";
+import {
+  clone,
+  collectArgPoints,
+  findOptString,
+  fmt2,
+  fmtVec,
+  loftCurvesLocal,
+  parseNumOpt,
+  parseSimpleObj,
+  parseSimpleStl,
+  parseVecOpt,
+  revolveCurveMeshLocal,
+  rgbCss,
+  uid,
+} from "./app/sceneHelpers";
+import ShortcutsPanel from "./app/ShortcutsPanel";
+import { useRhinoOptions } from "./app/useRhinoOptions";
 
 /* ------------------------------------------------------------------ */
 /* App                                                                 */
@@ -652,7 +149,6 @@ function ShortcutsPanel() {
 
 export default function App() {
   const [catalog, setCatalog] = useState<NodeSpec[]>([]);
-  const [presets, setPresets] = useState<BlueprintGraph[]>([]);
   const [graph, setGraph] = useState<BlueprintGraph>(EMPTY_GRAPH);
   const [result, setResult] = useState<EvaluationResult | null>(null);
   const [compiling, setCompiling] = useState(false);
@@ -669,9 +165,15 @@ export default function App() {
   const [fitSelectedSignal, setFitSelectedSignal] = useState(0);
 
   const [aids, setAids] = useState<ModelState>(DEFAULT_AIDS);
-  const [rhinoOptions, setRhinoOptions] = useState<RhinoOptionsState>(() => loadRhinoOptions());
-  const [optionsOpen, setOptionsOpen] = useState(false);
-  const [optionsSection, setOptionsSection] = useState<string | undefined>(undefined);
+  const {
+    rhinoOptions,
+    setRhinoOptions,
+    rhinoOptionsRef,
+    optionsOpen,
+    setOptionsOpen,
+    optionsSection,
+    setOptionsSection,
+  } = useRhinoOptions();
   const [archPropsMap, setArchPropsMap] = useState<Record<string, ArchObjectProps>>({});
   const [levels] = useState<ArchLevelDef[]>(() => clone(DEFAULT_ARCH_LEVELS));
   const [subObjectSelection, setSubObjectSelection] = useState<SubObjectSelection | null>(null);
@@ -683,6 +185,9 @@ export default function App() {
   const [hiddenMeshIds, setHiddenMeshIds] = useState<string[]>([]);
   const [lockedMeshIds, setLockedMeshIds] = useState<string[]>([]);
   const [selectedMeshIds, setSelectedMeshIds] = useState<string[]>([]);
+  const [selectedCurveIds, setSelectedCurveIds] = useState<string[]>([]);
+  const [hiddenCurveIds, setHiddenCurveIds] = useState<string[]>([]);
+  const [lockedCurveIds, setLockedCurveIds] = useState<string[]>([]);
   const [deletedMeshIds, setDeletedMeshIds] = useState<string[]>([]);
   const [layers, setLayers] = useState<LayerState[]>(DEFAULT_LAYERS);
   const [activeLayer, setActiveLayer] = useState("Default");
@@ -729,6 +234,12 @@ export default function App() {
   lockedMeshIdsRef.current = lockedMeshIds;
   const selectedMeshIdsRef = useRef(selectedMeshIds);
   selectedMeshIdsRef.current = selectedMeshIds;
+  const selectedCurveIdsRef = useRef(selectedCurveIds);
+  selectedCurveIdsRef.current = selectedCurveIds;
+  const hiddenCurveIdsRef = useRef(hiddenCurveIds);
+  hiddenCurveIdsRef.current = hiddenCurveIds;
+  const lockedCurveIdsRef = useRef(lockedCurveIds);
+  lockedCurveIdsRef.current = lockedCurveIds;
   const deletedMeshIdsRef = useRef(deletedMeshIds);
   deletedMeshIdsRef.current = deletedMeshIds;
   const layersRef = useRef(layers);
@@ -746,8 +257,6 @@ export default function App() {
   hoverPointRef.current = hoverPoint;
   const aidsRef = useRef(aids);
   aidsRef.current = aids;
-  const rhinoOptionsRef = useRef(rhinoOptions);
-  rhinoOptionsRef.current = rhinoOptions;
   const archPropsMapRef = useRef(archPropsMap);
   archPropsMapRef.current = archPropsMap;
   const subObjectRef = useRef<SubObjectSelection | null>(null);
@@ -779,12 +288,7 @@ export default function App() {
 
   const isTauri = useMemo(() => isTauriRuntime(), []);
 
-  /* ---------------- Rhino Options persistence & aids/theme sync ---------------- */
-  useEffect(() => {
-    rhinoOptionsRef.current = rhinoOptions;
-    saveRhinoOptions(rhinoOptions);
-  }, [rhinoOptions]);
-
+  /* ---------------- Rhino aids sync (options state, persistence & theme sync live in useRhinoOptions) ---------------- */
   useEffect(() => {
     const showGrid = rhinoOptions.grid.showGrid;
     const gridSnapStep = rhinoOptions.modelingAids.gridSnapStep;
@@ -795,15 +299,8 @@ export default function App() {
     );
   }, [rhinoOptions.grid.showGrid, rhinoOptions.modelingAids.gridSnapStep]);
 
-  useEffect(() => {
-    document.body.classList.toggle(
-      "theme-rhino-light",
-      rhinoOptions.appearance.theme === "rhino-light",
-    );
-    return () => document.body.classList.remove("theme-rhino-light");
-  }, [rhinoOptions.appearance.theme]);
   // Note: `rhinoOptions.freecad.customPath` is the persisted source of truth
-  // (edited in Options -> FreeCAD Bridge, saved via saveRhinoOptions above).
+  // (edited in Options -> FreeCAD Bridge, saved via saveRhinoOptions in useRhinoOptions).
   // FreeCADModal keeps its own transient path field; App intentionally does
   // not pass an unsupported prop to it.
 
@@ -839,18 +336,10 @@ export default function App() {
     let cancelled = false;
     (async () => {
       try {
-        const [cat, pres] = await Promise.all([getCatalog(), getPresets()]);
+        const cat = await getCatalog();
         if (cancelled) return;
         setCatalog(cat);
-        setPresets(pres);
-        if (pres.length > 0) {
-          const first = clone(pres[0] as BlueprintGraph);
-          graphRef.current = first;
-          setGraph(first);
-          log("info", `Loaded preset “${first.name}” (${cat.length} node types, ${pres.length} presets). Type Help or press F1.`);
-        } else {
-          log("info", `Catalog loaded (${cat.length} node types). Right-click the blueprint to add nodes.`);
-        }
+        log("info", `Catalog loaded (${cat.length} node types). Blank workspace ready — type Help or press F1.`);
       } catch (e) {
         if (!cancelled) log("error", `Backend load failed: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -878,6 +367,9 @@ export default function App() {
       hiddenMeshIds: hiddenMeshIdsRef.current,
       lockedMeshIds: lockedMeshIdsRef.current,
       selectedMeshIds: selectedMeshIdsRef.current,
+      selectedCurveIds: selectedCurveIdsRef.current,
+      hiddenCurveIds: hiddenCurveIdsRef.current,
+      lockedCurveIds: lockedCurveIdsRef.current,
       deletedMeshIds: deletedMeshIdsRef.current,
       layers: layersRef.current,
       activeLayer: activeLayerRef.current,
@@ -905,6 +397,12 @@ export default function App() {
     setLockedMeshIds(s.lockedMeshIds);
     selectedMeshIdsRef.current = s.selectedMeshIds;
     setSelectedMeshIds(s.selectedMeshIds);
+    selectedCurveIdsRef.current = s.selectedCurveIds ?? [];
+    setSelectedCurveIds(s.selectedCurveIds ?? []);
+    hiddenCurveIdsRef.current = s.hiddenCurveIds ?? [];
+    setHiddenCurveIds(s.hiddenCurveIds ?? []);
+    lockedCurveIdsRef.current = s.lockedCurveIds ?? [];
+    setLockedCurveIds(s.lockedCurveIds ?? []);
     deletedMeshIdsRef.current = s.deletedMeshIds;
     setDeletedMeshIds(s.deletedMeshIds);
     layersRef.current = s.layers;
@@ -942,6 +440,18 @@ export default function App() {
       if (patch.selectedMeshIds !== undefined) {
         selectedMeshIdsRef.current = patch.selectedMeshIds;
         setSelectedMeshIds(patch.selectedMeshIds);
+      }
+      if (patch.selectedCurveIds !== undefined) {
+        selectedCurveIdsRef.current = patch.selectedCurveIds;
+        setSelectedCurveIds(patch.selectedCurveIds);
+      }
+      if (patch.hiddenCurveIds !== undefined) {
+        hiddenCurveIdsRef.current = patch.hiddenCurveIds;
+        setHiddenCurveIds(patch.hiddenCurveIds);
+      }
+      if (patch.lockedCurveIds !== undefined) {
+        lockedCurveIdsRef.current = patch.lockedCurveIds;
+        setLockedCurveIds(patch.lockedCurveIds);
       }
       if (patch.deletedMeshIds !== undefined) {
         deletedMeshIdsRef.current = patch.deletedMeshIds;
@@ -991,6 +501,8 @@ export default function App() {
     log("result", "Redo — reapplied the undone change (Ctrl+Y).");
   }, [applySnapshot, log, takeSnapshot]);
 
+  const lang: AppLanguage = rhinoOptions.appearance.language === "zh-CN" ? "zh-CN" : "en";
+
   /* ---------------- mesh resolution helpers ---------------- */
   const allMeshesNow = useCallback((): TriMeshData[] => {
     const deleted = new Set(deletedMeshIdsRef.current);
@@ -1004,6 +516,127 @@ export default function App() {
     const locked = new Set(lockedMeshIdsRef.current);
     return allMeshesNow().filter((m) => selected.has(m.id) && !locked.has(m.id));
   }, [allMeshesNow]);
+
+  const resolveSelectedCurves = useCallback((): CurveData[] => {
+    const selected = new Set(selectedCurveIdsRef.current);
+    const hidden = new Set(hiddenCurveIdsRef.current);
+    const locked = new Set(lockedCurveIdsRef.current);
+    return sceneCurvesRef.current.filter(
+      (c) => selected.has(c.id ?? "") && !hidden.has(c.id ?? "") && !locked.has(c.id ?? ""),
+    );
+  }, []);
+
+  const resolveSelectedCurve = useCallback((): CurveData | null => {
+    const picked = resolveSelectedCurves()[0];
+    if (picked) return picked;
+    const hidden = new Set(hiddenCurveIdsRef.current);
+    const curves = sceneCurvesRef.current.filter((c) => !hidden.has(c.id ?? ""));
+    return lastCurveRef.current ?? curves[curves.length - 1] ?? (resultRef.current?.curves ?? []).slice(-1)[0] ?? null;
+  }, [resolveSelectedCurves]);
+
+  const uniqueCurveName = useCallback((base: string): string => {
+    const existing = new Set(sceneCurvesRef.current.map((c) => c.name));
+    let n = (nameSeqRef.current[`curve:${base}`] ?? 0) + 1;
+    let candidate = n <= 1 ? base : `${base} ${n}`;
+    while (existing.has(candidate)) {
+      n += 1;
+      candidate = `${base} ${n}`;
+    }
+    nameSeqRef.current[`curve:${base}`] = n;
+    return candidate;
+  }, []);
+
+  const curveTransform = useCallback((c: CurveData, opts: CurveTransformOptions): CurveData => {
+    const out = clone(c);
+    const pivot = opts.pivot ?? [0, 0, 0];
+    const rad = (d: number) => (d * Math.PI) / 180;
+    out.points = out.points.map((p) => {
+      let x = p.x;
+      let y = p.y;
+      let z = p.z;
+      if (opts.scale) {
+        x = pivot[0] + (x - pivot[0]) * opts.scale[0];
+        y = pivot[1] + (y - pivot[1]) * opts.scale[1];
+        z = pivot[2] + (z - pivot[2]) * opts.scale[2];
+      }
+      if (opts.rotateDeg) {
+        const [rx, ry, rz] = opts.rotateDeg;
+        if (rx) {
+          const dx = x - pivot[0];
+          const dy = y - pivot[1];
+          const dz = z - pivot[2];
+          y = pivot[1] + dy * Math.cos(rad(rx)) - dz * Math.sin(rad(rx));
+          z = pivot[2] + dy * Math.sin(rad(rx)) + dz * Math.cos(rad(rx));
+        }
+        if (ry) {
+          const dx = x - pivot[0];
+          const dy = y - pivot[1];
+          const dz = z - pivot[2];
+          x = pivot[0] + dx * Math.cos(rad(ry)) + dz * Math.sin(rad(ry));
+          z = pivot[2] - dx * Math.sin(rad(ry)) + dz * Math.cos(rad(ry));
+        }
+        if (rz) {
+          const dx = x - pivot[0];
+          const dy = y - pivot[1];
+          x = pivot[0] + dx * Math.cos(rad(rz)) - dy * Math.sin(rad(rz));
+          y = pivot[1] + dx * Math.sin(rad(rz)) + dy * Math.cos(rad(rz));
+        }
+      }
+      if (opts.mirrorNormal) {
+        const n = opts.mirrorNormal;
+        const len = Math.hypot(n[0], n[1], n[2]) || 1;
+        const dot = (x - pivot[0]) * n[0] / len + (y - pivot[1]) * n[1] / len + (z - pivot[2]) * n[2] / len;
+        x -= 2 * dot * n[0] / len;
+        y -= 2 * dot * n[1] / len;
+        z -= 2 * dot * n[2] / len;
+      }
+      if (opts.translate) {
+        x += opts.translate[0];
+        y += opts.translate[1];
+        z += opts.translate[2];
+      }
+      return { x, y, z };
+    });
+    return out;
+  }, []);
+
+  const curveOptsFromCommand = useCallback((
+    cmdName: string,
+    opts: Record<string, string>,
+    num: (aliases: string[], fallback: number) => number,
+    vec: (aliases: string[], fallback: Pt) => Pt,
+    centerVec: (fallback?: Pt) => Pt,
+  ): CurveTransformOptions => {
+    switch (cmdName) {
+      case "Move": return { translate: vec(["Delta", "Offset", "Vector", "Step"], [10, 0, 0]) };
+      case "Copy": return { translate: vec(["Delta", "Offset", "Vector", "Step"], [10, 0, 0]) };
+      case "Rotate": {
+        const angle = num(["Angle", "AngleDeg", "Degrees"], 45);
+        const axis = vec(["Axis", "Direction"], [0, 0, 1]);
+        const ax = Math.abs(axis[0]);
+        const ay = Math.abs(axis[1]);
+        const az = Math.abs(axis[2]);
+        return {
+          rotateDeg: ax >= ay && ax >= az ? [angle * Math.sign(axis[0] || 1), 0, 0] : ay >= az ? [0, angle * Math.sign(axis[1] || 1), 0] : [0, 0, angle * Math.sign(axis[2] || 1)],
+          pivot: centerVec(),
+        };
+      }
+      case "Scale": {
+        const f = num(["Factor", "Scale", "ScaleFactor"], 1.5);
+        return { scale: [f, f, f], pivot: centerVec() };
+      }
+      case "Scale1D": {
+        const f = num(["Factor", "Scale", "ScaleFactor"], 1.5);
+        const axis = vec(["Axis", "Direction"], [1, 0, 0]);
+        const ax = Math.abs(axis[0]);
+        const ay = Math.abs(axis[1]);
+        const az = Math.abs(axis[2]);
+        return { scale: ax >= ay && ax >= az ? [f, 1, 1] : ay >= az ? [1, f, 1] : [1, 1, f], pivot: centerVec() };
+      }
+      case "Mirror": return { mirrorNormal: vec(["Normal", "PlaneNormal"], [0, 0, 1]), pivot: vec(["Point", "Center", "Origin", "Pivot"], [0, 0, 0]) };
+      default: return {};
+    }
+  }, []);
 
   const uniqueMeshName = useCallback((base: string): string => {
     const existing = new Set(allMeshesNow().map((m) => m.name));
@@ -1035,7 +668,7 @@ export default function App() {
         transformed.layer = source.layer || activeLayerRef.current;
         if (mode === "copy") {
           transformed.id = uid("mesh");
-          transformed.name = `${source.name} Copy`;
+          transformed.name = `${source.name}_Copy`;
           nextScene.push(transformed);
           newIds.push(transformed.id);
         } else if (nextScene.some((m) => m.id === source.id)) {
@@ -1081,7 +714,14 @@ export default function App() {
   const finishCreatedCurve = useCallback(
     (curve: CurveData, label: string) => {
       const stored = clone(curve);
-      commit({ sceneCurves: [...sceneCurvesRef.current, stored] });
+      stored.id = uid("crv");
+      stored.name = uniqueCurveName(stored.name || label);
+      stored.layer = activeLayerRef.current;
+      stored.color = stored.color || [61, 211, 245];
+      commit({
+        sceneCurves: [...sceneCurvesRef.current, stored],
+        selectedCurveIds: [stored.id as string],
+      });
       lastCurveRef.current = stored;
       log(
         "result",
@@ -1090,10 +730,8 @@ export default function App() {
       );
       return stored;
     },
-    [commit, log],
+    [commit, log, uniqueCurveName],
   );
-
-  /* ---------- Sub-object PushPull / Inset / Delete + Arch props ---------- */
   const applySubObjectTransform = useCallback(
     (sub: SubObjectSelection, transform: (m: TriMeshData) => TriMeshData, label: string): boolean => {
       const source = allMeshesNow().find((m) => m.id === sub.meshId);
@@ -1344,8 +982,21 @@ export default function App() {
         lastCreatedIdsRef.current = fresh.map((m) => m.id);
       }
       if (outcome.newCurves && outcome.newCurves.length > 0) {
-        const freshCurves = outcome.newCurves.map((c) => clone(c));
-        commit({ sceneCurves: [...sceneCurvesRef.current, ...freshCurves] }, false);
+        const freshCurves = outcome.newCurves.map((c) => {
+          const stored = clone(c);
+          stored.id = uid("crv");
+          stored.name = uniqueCurveName(stored.name || commandName);
+          stored.layer = activeLayerRef.current;
+          stored.color = stored.color || [61, 211, 245];
+          return stored;
+        });
+        commit(
+          {
+            sceneCurves: [...sceneCurvesRef.current, ...freshCurves],
+            selectedCurveIds: freshCurves.map((c) => c.id as string),
+          },
+          false,
+        );
         lastCurveRef.current = freshCurves[freshCurves.length - 1] ?? null;
       }
       if (outcome.transformAction) {
@@ -1494,52 +1145,6 @@ export default function App() {
     });
   }, []);
 
-  /* ---------------- preset insertion (Blueprint generators) ---------------- */
-  const insertPreset = useCallback(
-    (preset: BlueprintGraph) => {
-      const g = graphRef.current;
-      const idMap = new Map<string, string>();
-      preset.nodes.forEach((n) => idMap.set(n.id, uid("node")));
-      const maxY = g.nodes.reduce((m, n) => Math.max(m, n.position[1]), 0);
-      const offsetY = g.nodes.length ? maxY + 70 : 0;
-      const newNodes = preset.nodes.map((n) => ({
-        ...n,
-        id: idMap.get(n.id) ?? uid("node"),
-        position: [n.position[0], n.position[1] + offsetY] as [number, number],
-        params: clone(n.params ?? {}),
-      }));
-      const newWires = preset.wires
-        .filter((w) => idMap.has(w.from_node) && idMap.has(w.to_node))
-        .map((w) => ({
-          ...w,
-          id: uid("wire"),
-          from_node: idMap.get(w.from_node) as string,
-          to_node: idMap.get(w.to_node) as string,
-        }));
-      const next: BlueprintGraph = {
-        ...g,
-        nodes: [...g.nodes, ...newNodes],
-        wires: [...g.wires, ...newWires],
-      };
-      graphRef.current = next;
-      setGraph(next);
-    },
-    [],
-  );
-
-  const handlePresetSelect = useCallback(
-    (preset: BlueprintGraph) => {
-      pushHistory();
-      const next = clone(preset);
-      graphRef.current = next;
-      setGraph(next);
-      setSelectedNodeId(null);
-      blueprintFocusRef.current = false;
-      log("info", `Loaded preset “${next.name}”.`);
-    },
-    [log, pushHistory],
-  );
-
   /* ---------------- exports ---------------- */
   const doExport = useCallback(
     async (kind: "step" | "iges" | "obj" | "stl") => {
@@ -1649,11 +1254,7 @@ export default function App() {
           return;
         }
         if (name === "ExtrudeCrv") {
-          const sceneSource =
-            sceneCurvesRef.current[sceneCurvesRef.current.length - 1] ?? null;
-          const compiledCurves = resultRef.current?.curves ?? [];
-          const compiledSource = compiledCurves[compiledCurves.length - 1] ?? null;
-          const sourceCurve = lastCurveRef.current ?? sceneSource ?? compiledSource;
+          const sourceCurve = resolveSelectedCurve();
           if (!sourceCurve) {
             log("info", "Draw a curve first (e.g. Rec or Circle), then run ExtrudeCrv.");
             return;
@@ -1686,10 +1287,115 @@ export default function App() {
         return;
       }
 
+      /* ---- Solid-from-curve / curve utilities (non-interactive commands) ---- */
+      /* ---- Circle3Pt ---- */
+      if (name === "Circle3Pt") {
+        const pts = findOptString(options, ["Points", "Pts"]) ?? collectArgPoints(options);
+        if (pts) {
+          const numbers = pts.split(/[,;\s]+/).map(Number).filter(Number.isFinite);
+          if (numbers.length >= 6) {
+            const a = numbers.slice(0, 3) as Pt;
+            const b = numbers.slice(3, 6) as Pt;
+            const c = numbers.slice(6, 9) as Pt;
+            if (numbers.length >= 9) {
+              const ab: Pt = [b[0]-a[0], b[1]-a[1], b[2]-a[2]];
+              const ac: Pt = [c[0]-a[0], c[1]-a[1], c[2]-a[2]];
+              const cross: Pt = [ab[1]*ac[2]-ab[2]*ac[1], ab[2]*ac[0]-ab[0]*ac[2], ab[0]*ac[1]-ab[1]*ac[0]];
+              const normal = Math.hypot(...cross) || 1;
+              const d = 2 * normal;
+              const center: Pt = [
+                (cross[1]*ac[2]-cross[2]*ac[1]) / d + a[0],
+                (cross[2]*ac[0]-cross[0]*ac[2]) / d + a[1],
+                (cross[0]*ac[1]-cross[1]*ac[0]) / d + a[2],
+              ];
+              const centerV: Pt = [a[0]-center[0], a[1]-center[1], a[2]-center[2]];
+              const radius = Math.hypot(...centerV);
+              finishCreatedCurve(createCurvePrimitive("circle", { Radius: radius, Center: center }), "Circle3Pt");
+              return;
+            }
+            const mid: Pt = [(a[0]+b[0])/2, (a[1]+b[1])/2, (a[2]+b[2])/2];
+            const radius = Math.hypot(b[0]-a[0], b[1]-a[1], b[2]-a[2]) / 2;
+            finishCreatedCurve(createCurvePrimitive("circle", { Radius: radius, Center: mid }), "Circle3Pt");
+            return;
+          }
+        }
+        log("info", "Circle3Pt: insufficient 3-point data — switching to interactive Circle.");
+        beginInteractiveSession("Circle", { ...options }, []);
+        return;
+      }
+      if (name === "CircleDiameter") {
+        const diameter = num(["Diameter", "D"], 10);
+        finishCreatedCurve(
+          createCurvePrimitive("circle", { Radius: diameter / 2, Center: centerVec() }),
+          "CircleDiameter",
+        );
+        return;
+      }
+      if (name === "RectCenter") {
+        const width = num(["Width", "W"], 10);
+        const height = num(["Height", "H", "Depth", "D"], 10);
+        finishCreatedCurve(
+          createCurvePrimitive("rectangle", { Width: width, Height: height, Center: centerVec() }),
+          "Rectangle",
+        );
+        log("info", "RectCenter: Rectangle created with Center = Yes.");
+        return;
+      }
+      if (name === "Point" || name === "Points") {
+        const pts = findOptString(options, ["Points", "Pts"]) ?? collectArgPoints(options);
+        const list = pts
+          ? (pts.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number)
+          : centerVec().flat();
+        const labels = name === "Points" ? "Points" : "Point";
+        for (let i = 0; i + 2 < list.length; i += 3) {
+          const p = { x: list[i] as number, y: list[i + 1] as number, z: list[i + 2] as number };
+          finishCreatedCurve(
+            { points: [p, { x: p.x, y: p.y, z: p.z }], closed: false, kind: "Line" },
+            labels,
+          );
+        }
+        return;
+      }
+      if (name === "Explode") {
+        const curves = resolveSelectedCurves();
+        if (curves.length === 0) {
+          log("error", "Explode: select a polyline/rectangle/polygon curve first.");
+          return;
+        }
+        const segments: CurveData[] = [];
+        for (const c of curves) {
+          if (!["Polyline", "Rectangle", "Polygon"].includes(c.kind)) continue;
+          const pts = c.points;
+          const count = c.closed ? pts.length : Math.max(0, pts.length - 1);
+          for (let i = 0; i < count; i += 1) {
+            segments.push({
+              points: [{ ...(pts[i] as Vec3) }, { ...(pts[(i + 1) % pts.length] as Vec3) }],
+              closed: false,
+              kind: "Line",
+              name: uniqueCurveName("Line"),
+              layer: c.layer || activeLayerRef.current,
+              color: c.color || [61, 211, 245],
+            });
+          }
+        }
+        if (segments.length === 0) {
+          log("error", "Explode: selected curve(s) are not polyline/rectangle/polygon.");
+          return;
+        }
+        commit({
+          sceneCurves: [
+            ...sceneCurvesRef.current.filter((c) => !curves.some((s) => s.id === c.id)),
+            ...segments,
+          ],
+          selectedCurveIds: segments.map((c) => c.id as string),
+        });
+        log("result", `Explode: created ${segments.length} line segment(s).`);
+        return;
+      }
+
       /* ---- Solid-from-curve ---- */
       if (name === "ExtrudeCrv" || name === "Pipe") {
-        const curves = sceneCurvesRef.current;
-        let profile = lastCurveRef.current ?? curves[curves.length - 1] ?? null;
+        let profile = resolveSelectedCurve();
         if (!profile) {
           profile =
             name === "ExtrudeCrv"
@@ -1710,8 +1416,7 @@ export default function App() {
       }
 
       if (name === "Revolve") {
-        const curves = sceneCurvesRef.current;
-        let profile = lastCurveRef.current ?? curves[curves.length - 1] ?? null;
+        let profile = resolveSelectedCurve();
         if (!profile) {
           profile = {
             points: [
@@ -1730,42 +1435,14 @@ export default function App() {
       }
 
       if (name === "Loft") {
-        const curves = sceneCurvesRef.current;
-        let a: CurveData;
-        let b: CurveData;
-        if (curves.length >= 2) {
-          a = curves[curves.length - 2] as CurveData;
-          b = curves[curves.length - 1] as CurveData;
-        } else {
-          a = createCurvePrimitive("circle", { Radius: 8, Center: [0, 0, 0] });
-          b = createCurvePrimitive("circle", { Radius: 5, Center: [0, 0, 10] });
+        const picked = resolveSelectedCurves();
+        const a = picked[0] ?? createCurvePrimitive("circle", { Radius: 8, Center: [0, 0, 0] });
+        const b = picked[1] ?? createCurvePrimitive("circle", { Radius: 5, Center: [0, 0, 10] });
+        if (picked.length < 2) {
           log("info", "Loft: fewer than two scene curves — lofting between two default circles.");
         }
         const mesh = loftCurvesLocal(a, b);
         finishCreatedMesh(mesh, name, MESH_COLORS[name]);
-        return;
-      }
-
-      /* ---- Blueprint generator presets ---- */
-      if (name === "TwistTower" || name === "Pavilion" || name === "Flange") {
-        const needle = name === "TwistTower" ? "tower" : name.toLowerCase();
-        const preset =
-          presets.find((p) => p.name.toLowerCase().includes(needle)) ??
-          presets.find((p) => p.name.toLowerCase().includes(name === "TwistTower" ? "twist" : needle));
-        if (!preset) {
-          log("error", `${name}: matching Blueprint preset not found (presets still loading?).`);
-          return;
-        }
-        pushHistory();
-        insertPreset(preset);
-        log("result", `${name}: inserted preset “${preset.name}” into the Blueprint and compiling…`);
-        const res = await compileGraph(graphRef.current);
-        if (res) {
-          log(
-            "result",
-            `Build complete: ${res.meshes.length} meshes · ${res.curves.length} curves · ${res.total_duration_ms.toFixed(1)} ms.`,
-          );
-        }
         return;
       }
 
@@ -1783,9 +1460,11 @@ export default function App() {
       ]);
       if (transformNames.has(name)) {
         const sources = resolveSelected();
+        const curveSources = resolveSelectedCurves();
         const lockedSkipped =
-          selectedMeshIdsRef.current.length - resolveSelected().length;
-        if (sources.length === 0) {
+          selectedMeshIdsRef.current.length + selectedCurveIdsRef.current.length -
+          sources.length - curveSources.length;
+        if (sources.length === 0 && curveSources.length === 0) {
           log(
             "error",
             `${name}: no objects selected${lockedSkipped > 0 ? " (locked objects are skipped)" : ""} — click objects in the viewport or run SelAll first.`,
@@ -1878,15 +1557,33 @@ export default function App() {
           }
         }
         const baked = bakeTransformed(sources, fn, mode);
+        let nextCurves = [...sceneCurvesRef.current];
+        const newCurveIds: string[] = [];
+        for (const curve of curveSources) {
+          const transformed = curveTransform(curve, curveOptsFromCommand(name, options, num, vec, centerVec));
+          if (mode === "copy") {
+            transformed.id = uid("crv");
+            transformed.name = `${curve.name || name}_Copy`;
+          } else {
+            transformed.id = curve.id;
+            transformed.name = curve.name;
+          }
+          transformed.layer = curve.layer || activeLayerRef.current;
+          nextCurves = nextCurves.map((c) => (c.id === curve.id ? transformed : c));
+          if (mode === "copy") nextCurves.push(transformed);
+          newCurveIds.push(transformed.id as string);
+        }
         commit({
           sceneMeshes: baked.sceneMeshes,
           hiddenMeshIds: baked.hiddenMeshIds,
           selectedMeshIds: baked.newIds,
+          sceneCurves: nextCurves,
+          selectedCurveIds: newCurveIds,
         });
-        lastCreatedIdsRef.current = baked.newIds;
+        lastCreatedIdsRef.current = [...baked.newIds, ...newCurveIds];
         log(
           "result",
-          `${verb}: ${sources.length} object(s) ${mode === "copy" ? "copied" : "transformed"}` +
+          `${verb}: ${sources.length + curveSources.length} object(s) ${mode === "copy" ? "copied" : "transformed"}` +
             `${lockedSkipped > 0 ? ` (${lockedSkipped} locked skipped)` : ""}.`,
         );
         return;
@@ -1954,19 +1651,23 @@ export default function App() {
       /* ---- Delete ---- */
       if (name === "Delete") {
         const selected = selectedMeshIdsRef.current;
-        if (selected.length === 0) {
+        const selectedCurves = selectedCurveIdsRef.current;
+        if (selected.length === 0 && selectedCurves.length === 0) {
           log("error", "Delete: nothing selected.");
           return;
         }
         const selSet = new Set(selected);
+        const curveSet = new Set(selectedCurves);
         const nextScene = sceneMeshesRef.current.filter((m) => !selSet.has(m.id));
         const nextDeleted = Array.from(new Set([...deletedMeshIdsRef.current, ...selected]));
         commit({
           sceneMeshes: nextScene,
+          sceneCurves: sceneCurvesRef.current.filter((c) => !curveSet.has(c.id ?? "")),
           deletedMeshIds: nextDeleted,
           selectedMeshIds: [],
+          selectedCurveIds: [],
         });
-        log("result", `Delete: removed ${selected.length} object(s). Undo (Ctrl+Z) restores them.`);
+        log("result", `Delete: removed ${selected.length + selectedCurves.length} object(s). Undo (Ctrl+Z) restores them.`);
         return;
       }
 
@@ -2046,75 +1747,109 @@ export default function App() {
       /* ---- Selection ---- */
       if (name === "SelAll") {
         const hidden = new Set(hiddenMeshIdsRef.current);
+        const hiddenCurves = new Set(hiddenCurveIdsRef.current);
+        const locked = new Set(lockedMeshIdsRef.current);
+        const lockedCurves = new Set(lockedCurveIdsRef.current);
+        const ids = allMeshesNow()
+          .filter((m) => !hidden.has(m.id) && !locked.has(m.id))
+          .map((m) => m.id);
+        const curveIds = sceneCurvesRef.current
+          .filter((c) => !hiddenCurves.has(c.id ?? "") && !lockedCurves.has(c.id ?? ""))
+          .map((c) => c.id as string);
+        commit({ selectedMeshIds: ids, selectedCurveIds: curveIds });
+        log("result", `SelAll: ${ids.length + curveIds.length} object(s) selected.`);
+        return;
+      }
+      if (name === "SelNone") {
+        commit({ selectedMeshIds: [], selectedCurveIds: [] });
+        log("result", "SelNone: selection cleared.");
+        return;
+      }
+      if (name === "SelCrv") {
+        const hidden = new Set(hiddenCurveIdsRef.current);
+        const locked = new Set(lockedCurveIdsRef.current);
+        const ids = sceneCurvesRef.current
+          .filter((c) => !hidden.has(c.id ?? "") && !locked.has(c.id ?? ""))
+          .map((c) => c.id as string);
+        commit({ selectedCurveIds: ids, selectedMeshIds: [] });
+        log("result", `SelCrv: ${ids.length} curve(s) selected.`);
+        return;
+      }
+      if (name === "SelSrf" || name === "SelPolysrf") {
+        const hidden = new Set(hiddenMeshIdsRef.current);
         const locked = new Set(lockedMeshIdsRef.current);
         const ids = allMeshesNow()
           .filter((m) => !hidden.has(m.id) && !locked.has(m.id))
           .map((m) => m.id);
-        selectedMeshIdsRef.current = ids;
-        setSelectedMeshIds(ids);
-        log("result", `SelAll: ${ids.length} object(s) selected.`);
-        return;
-      }
-      if (name === "SelNone") {
-        selectedMeshIdsRef.current = [];
-        setSelectedMeshIds([]);
-        log("result", "SelNone: selection cleared.");
+        commit({ selectedMeshIds: ids, selectedCurveIds: [] });
+        log("result", `${name}: ${ids.length} surface(s) selected.`);
         return;
       }
       if (name === "SelLast") {
-        const existing = new Set(allMeshesNow().map((m) => m.id));
+        const existing = new Set([...allMeshesNow().map((m) => m.id), ...sceneCurvesRef.current.map((c) => c.id ?? "")]);
         const ids = lastCreatedIdsRef.current.filter((id) => existing.has(id));
         if (ids.length === 0) {
           log("info", "SelLast: no recent objects to select.");
           return;
         }
-        selectedMeshIdsRef.current = ids;
-        setSelectedMeshIds(ids);
+        commit({ selectedMeshIds: ids, selectedCurveIds: [] });
         log("result", `SelLast: ${ids.length} object(s) selected.`);
         return;
       }
       if (name === "Invert") {
         const hidden = new Set(hiddenMeshIdsRef.current);
+        const hiddenCurves = new Set(hiddenCurveIdsRef.current);
         const locked = new Set(lockedMeshIdsRef.current);
+        const lockedCurves = new Set(lockedCurveIdsRef.current);
         const selected = new Set(selectedMeshIdsRef.current);
+        const selectedCurves = new Set(selectedCurveIdsRef.current);
         const ids = allMeshesNow()
           .filter((m) => !hidden.has(m.id) && !locked.has(m.id) && !selected.has(m.id))
           .map((m) => m.id);
-        selectedMeshIdsRef.current = ids;
-        setSelectedMeshIds(ids);
-        log("result", `Invert: ${ids.length} object(s) now selected.`);
+        const curveIds = sceneCurvesRef.current
+          .filter((c) => !hiddenCurves.has(c.id ?? "") && !lockedCurves.has(c.id ?? "") && !selectedCurves.has(c.id ?? ""))
+          .map((c) => c.id as string);
+        commit({ selectedMeshIds: ids, selectedCurveIds: curveIds });
+        log("result", `Invert: ${ids.length + curveIds.length} object(s) now selected.`);
         return;
       }
 
       /* ---- Visibility ---- */
       if (name === "Hide") {
         const selected = selectedMeshIdsRef.current;
-        if (selected.length === 0) {
+        const selectedCurves = selectedCurveIdsRef.current;
+        if (selected.length === 0 && selectedCurves.length === 0) {
           log("error", "Hide: nothing selected.");
           return;
         }
         commit({
           hiddenMeshIds: Array.from(new Set([...hiddenMeshIdsRef.current, ...selected])),
+          hiddenCurveIds: Array.from(new Set([...hiddenCurveIdsRef.current, ...selectedCurves])),
+          selectedMeshIds: [],
+          selectedCurveIds: [],
         });
-        log("result", `Hide: ${selected.length} object(s) hidden. Run Show to bring them back.`);
+        log("result", `Hide: ${selected.length + selectedCurves.length} object(s) hidden. Run Show to bring them back.`);
         return;
       }
       if (name === "Show") {
         const hidden = new Set(hiddenMeshIdsRef.current);
+        const hiddenCurves = new Set(hiddenCurveIdsRef.current);
         const selectedHidden = selectedMeshIdsRef.current.filter((id) => hidden.has(id));
-        if (selectedHidden.length > 0) {
+        const selectedHiddenCurves = selectedCurveIdsRef.current.filter((id) => hiddenCurves.has(id));
+        if (selectedHidden.length > 0 || selectedHiddenCurves.length > 0) {
           commit({
             hiddenMeshIds: hiddenMeshIdsRef.current.filter((id) => !selectedHidden.includes(id)),
+            hiddenCurveIds: hiddenCurveIdsRef.current.filter((id) => !selectedHiddenCurves.includes(id)),
           });
-          log("result", `Show: ${selectedHidden.length} selected object(s) shown.`);
+          log("result", `Show: ${selectedHidden.length + selectedHiddenCurves.length} selected object(s) shown.`);
         } else {
-          commit({ hiddenMeshIds: [] });
+          commit({ hiddenMeshIds: [], hiddenCurveIds: [] });
           log("result", "Show: all hidden objects shown.");
         }
         return;
       }
       if (name === "Isolate") {
-        const selected = new Set(selectedMeshIdsRef.current);
+        const selected = new Set([...selectedMeshIdsRef.current, ...selectedCurveIdsRef.current]);
         if (selected.size === 0) {
           log("error", "Isolate: select the object(s) to keep visible first.");
           return;
@@ -2122,35 +1857,48 @@ export default function App() {
         const ids = allMeshesNow()
           .filter((m) => !selected.has(m.id))
           .map((m) => m.id);
-        commit({ hiddenMeshIds: Array.from(new Set([...hiddenMeshIdsRef.current, ...ids])) });
-        log("result", `Isolate: ${selected.size} object(s) kept, ${ids.length} hidden.`);
+        const curveIds = sceneCurvesRef.current
+          .filter((c) => !selected.has(c.id ?? ""))
+          .map((c) => c.id as string);
+        commit({
+          hiddenMeshIds: Array.from(new Set([...hiddenMeshIdsRef.current, ...ids])),
+          hiddenCurveIds: Array.from(new Set([...hiddenCurveIdsRef.current, ...curveIds])),
+        });
+        log("result", `Isolate: ${selected.size} object(s) kept, ${ids.length + curveIds.length} hidden.`);
         return;
       }
       if (name === "Lock") {
         const selected = selectedMeshIdsRef.current;
-        if (selected.length === 0) {
+        const selectedCurves = selectedCurveIdsRef.current;
+        if (selected.length === 0 && selectedCurves.length === 0) {
           log("error", "Lock: nothing selected.");
           return;
         }
         const selSet = new Set(selected);
+        const curveSet = new Set(selectedCurves);
         commit({
           lockedMeshIds: Array.from(new Set([...lockedMeshIdsRef.current, ...selected])),
+          lockedCurveIds: Array.from(new Set([...lockedCurveIdsRef.current, ...selectedCurves])),
           selectedMeshIds: selectedMeshIdsRef.current.filter((id) => !selSet.has(id)),
+          selectedCurveIds: selectedCurveIdsRef.current.filter((id) => !curveSet.has(id)),
         });
-        log("result", `Lock: ${selected.length} object(s) locked (excluded from picking/editing).`);
+        log("result", `Lock: ${selected.length + selectedCurves.length} object(s) locked (excluded from picking/editing).`);
         return;
       }
       if (name === "Unlock") {
         const locked = new Set(lockedMeshIdsRef.current);
+        const lockedCurves = new Set(lockedCurveIdsRef.current);
         const selectedLocked = selectedMeshIdsRef.current.filter((id) => locked.has(id));
-        if (selectedLocked.length > 0) {
+        const selectedLockedCurves = selectedCurveIdsRef.current.filter((id) => lockedCurves.has(id));
+        if (selectedLocked.length > 0 || selectedLockedCurves.length > 0) {
           commit({
             lockedMeshIds: lockedMeshIdsRef.current.filter((id) => !selectedLocked.includes(id)),
+            lockedCurveIds: lockedCurveIdsRef.current.filter((id) => !selectedLockedCurves.includes(id)),
           });
-          log("result", `Unlock: ${selectedLocked.length} object(s) unlocked.`);
+          log("result", `Unlock: ${selectedLocked.length + selectedLockedCurves.length} object(s) unlocked.`);
         } else {
-          const count = lockedMeshIdsRef.current.length;
-          commit({ lockedMeshIds: [] });
+          const count = lockedMeshIdsRef.current.length + lockedCurveIdsRef.current.length;
+          commit({ lockedMeshIds: [], lockedCurveIds: [] });
           log("result", `Unlock: all objects unlocked (${count}).`);
         }
         return;
@@ -2159,11 +1907,29 @@ export default function App() {
       /* ---- Analysis ---- */
       if (name === "What" || name === "Volume" || name === "Area" || name === "BoundingBox") {
         const targets = resolveSelected();
+        const curves = resolveSelectedCurves();
         const meshes = targets.length > 0 ? targets : allMeshesNow();
-        if (meshes.length === 0) {
+        if (meshes.length === 0 && curves.length === 0) {
           log("error", `${name}: no objects in the scene yet.`);
           return;
         }
+        if (name === "What") {
+          for (const c of curves) {
+            let length = 0;
+            for (let i = 1; i < c.points.length; i += 1) {
+              const a = c.points[i - 1] as Vec3;
+              const b = c.points[i] as Vec3;
+              length += Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+            }
+            if (c.closed && c.points.length > 1) {
+              const a = c.points[c.points.length - 1] as Vec3;
+              const b = c.points[0] as Vec3;
+              length += Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+            }
+            log("result", `What ${c.name || c.kind} [${c.layer || activeLayerRef.current}]: ${c.kind} curve · ${c.points.length} points · ${c.closed ? "closed" : "open"} · length ${fmt2(length)} mm`);
+          }
+        }
+        if (meshes.length === 0) return;
         if (name === "What" && targets.length === 0) {
           log(
             "info",
@@ -2387,12 +2153,15 @@ export default function App() {
       finishCreatedMesh,
       handleSubObjectInset,
       handleSubObjectPushPull,
-      insertPreset,
+      curveOptsFromCommand,
+      curveTransform,
       log,
-      presets,
       pushHistory,
       resolveSelected,
+      resolveSelectedCurves,
+      resolveSelectedCurve,
       allMeshesNow,
+      uniqueCurveName,
     ],
   );
 
@@ -2542,34 +2311,101 @@ export default function App() {
     [],
   );
 
-  const handleGumballTransform = useCallback(
+  const handleSelectCurves = useCallback(
+    (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => {
+      blueprintFocusRef.current = false;
+      const hidden = new Set(hiddenCurveIdsRef.current);
+      const locked = new Set(lockedCurveIdsRef.current);
+      const valid = ids.filter((id) => !hidden.has(id) && !locked.has(id));
+      setSelectedCurveIds((prev) => {
+        if (mode === "replace") return valid;
+        if (mode === "add") return Array.from(new Set([...prev, ...valid]));
+        if (mode === "toggle") {
+          const set = new Set(prev);
+          for (const id of valid) {
+            if (set.has(id)) set.delete(id);
+            else set.add(id);
+          }
+          return Array.from(set);
+        }
+        const remove = new Set(valid);
+        return prev.filter((id) => !remove.has(id));
+      });
+    },
+    [],
+  );
+
+  const applyGumballTransform = useCallback(
     (ids: string[], delta: GumballTransformDelta) => {
       const locked = new Set(lockedMeshIdsRef.current);
+      const lockedCurves = new Set(lockedCurveIdsRef.current);
+      const hiddenCurves = new Set(hiddenCurveIdsRef.current);
       const sources = allMeshesNow().filter((m) => ids.includes(m.id) && !locked.has(m.id));
-      if (sources.length === 0) return;
-      const baked = bakeTransformed(
-        sources,
-        (m) =>
-          transformMeshLocal(m, {
-            translate: delta.translate,
-            rotateDeg: delta.rotateDeg,
-            scale: delta.scale,
-            pivot: delta.pivot,
-          }),
-        "replace",
+      const curves = sceneCurvesRef.current.filter(
+        (c) => ids.includes(c.id ?? "") && !lockedCurves.has(c.id ?? "") && !hiddenCurves.has(c.id ?? ""),
       );
+      if (sources.length === 0 && curves.length === 0) return;
+      const copy = delta.copy === true;
+      const meshTransform = (m: TriMeshData) =>
+        transformMeshLocal(m, {
+          translate: delta.translate,
+          rotateDeg: delta.rotateDeg,
+          scale: delta.scale,
+          pivot: delta.pivot,
+        });
+      const curveOpts: CurveTransformOptions = {
+        translate: delta.translate,
+        rotateDeg: delta.rotateDeg,
+        scale: delta.scale,
+        pivot: delta.pivot,
+      };
+      const baked = bakeTransformed(sources, meshTransform, copy ? "copy" : "replace");
+      let nextCurves = [...sceneCurvesRef.current];
+      const newCurveIds: string[] = [];
+      for (const curve of curves) {
+        const transformed = curveTransform(curve, curveOpts);
+        transformed.layer = curve.layer || activeLayerRef.current;
+        if (copy) {
+          transformed.id = uid("crv");
+          transformed.name = `${curve.name || "Curve"}_Copy`;
+          nextCurves.push(transformed);
+        } else {
+          transformed.id = curve.id;
+          transformed.name = curve.name;
+          nextCurves = nextCurves.map((c) => (c.id === curve.id ? transformed : c));
+        }
+        newCurveIds.push(transformed.id as string);
+      }
       commit(
         {
           sceneMeshes: baked.sceneMeshes,
           hiddenMeshIds: baked.hiddenMeshIds,
           selectedMeshIds: baked.newIds,
+          sceneCurves: nextCurves,
+          selectedCurveIds: newCurveIds,
         },
         true,
       );
-      lastCreatedIdsRef.current = baked.newIds;
-      log("result", `Gumball ${delta.mode}: transformed ${sources.length} object(s) (Ctrl+Z to undo).`);
+      const total = sources.length + curves.length;
+      lastCreatedIdsRef.current = [...baked.newIds, ...newCurveIds];
+      log(
+        "result",
+        copy
+          ? `Copied ${total} object(s) via Ctrl+Gumball.`
+          : `Gumball ${delta.mode}: transformed ${total} object(s) (Ctrl+Z to undo).`,
+      );
     },
-    [allMeshesNow, bakeTransformed, commit, log],
+    [allMeshesNow, bakeTransformed, commit, curveTransform, log],
+  );
+
+  const handleGumballTransform = useCallback(
+    (ids: string[], delta: GumballTransformDelta) => applyGumballTransform(ids, delta),
+    [applyGumballTransform],
+  );
+
+  const handleGumballTransformCurves = useCallback(
+    (ids: string[], delta: GumballTransformDelta) => applyGumballTransform(ids, delta),
+    [applyGumballTransform],
   );
 
   const handleGumballModeChange = useCallback((mode: GumballMode) => {
@@ -2666,6 +2502,68 @@ export default function App() {
       const inField =
         tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable === true;
       const key = e.key;
+
+      if (interactiveSessionRef.current) {
+        if (key === "Process" || e.isComposing) {
+          const code = e.code || "";
+          const ascii = /^Key[A-Z]$/.test(code)
+            ? code.slice(3).toLowerCase()
+            : /^Digit[0-9]$/.test(code)
+              ? code.slice(5)
+              : code === "Minus" ? "-"
+              : code === "Equal" ? "="
+              : code === "Comma" ? ","
+              : code === "Period" ? "."
+              : code === "Slash" ? "/"
+              : code === "Space" ? " "
+              : code === "Enter" ? "\n"
+              : code === "Backspace" ? "\b"
+              : code === "Escape" ? "\u001b"
+              : "";
+          if (ascii) {
+            e.preventDefault();
+            if (ascii === "\n") {
+              a.repeatLast();
+            } else if (ascii === "\u001b") {
+              a.escape();
+            } else {
+              a.focusCommand(ascii);
+            }
+            return;
+          }
+        }
+      }
+
+      if (!inField && (key === "Process" || e.isComposing)) {
+        const code = e.code || "";
+        const ascii = /^Key[A-Z]$/.test(code)
+          ? code.slice(3).toLowerCase()
+          : /^Digit[0-9]$/.test(code)
+            ? code.slice(5)
+            : code === "Minus" ? "-"
+            : code === "Equal" ? "="
+            : code === "Comma" ? ","
+            : code === "Period" ? "."
+            : code === "Slash" ? "/"
+            : code === "Space" ? " "
+            : code === "Enter" ? "\n"
+            : code === "Backspace" ? "\b"
+            : code === "Escape" ? "\u001b"
+            : "";
+        if (ascii) {
+          e.preventDefault();
+          if (ascii === "\n") {
+            a.repeatLast();
+          } else if (ascii === "\u001b") {
+            a.escape();
+          } else if (ascii === " ") {
+            a.focusCommand(" ");
+          } else {
+            a.focusCommand(ascii);
+          }
+          return;
+        }
+      }
 
       /* Function keys work everywhere. */
       if (!e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -2955,7 +2853,6 @@ export default function App() {
     log("result", `Created layer “${name}” and made it current. New objects will land on it.`);
   };
 
-  const presetValue = presets.some((p) => p.name === graph.name) ? graph.name : "";
   const sortedTimings = useMemo(
     () => [...(result?.timings ?? [])].sort((a, b) => b.duration_us - a.duration_us).slice(0, 7),
     [result],
@@ -3000,27 +2897,6 @@ export default function App() {
           {isTauri ? "Rust / Tauri" : "Browser Preview"}
         </span>
 
-        <label className="topbar__preset">
-          Preset
-          <select
-            value={presetValue}
-            onChange={(e) => {
-              const p = presets.find((x) => x.name === e.target.value);
-              if (p) handlePresetSelect(p);
-            }}
-            aria-label="Preset selector"
-          >
-            <option value="" disabled>
-              {presets.length ? "Select preset…" : "Loading presets…"}
-            </option>
-            {presets.map((p) => (
-              <option key={p.name} value={p.name}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
-
         <span
           title={status}
           style={{
@@ -3043,7 +2919,7 @@ export default function App() {
           onClick={doUndo}
           title="Undo (Ctrl+Z)"
         >
-          <Undo2 size={14} /> Undo
+          <Undo2 size={14} /> {t(lang, "topbar.undo", "Undo")}
         </button>
         <button
           type="button"
@@ -3052,13 +2928,13 @@ export default function App() {
           onClick={doRedo}
           title="Redo (Ctrl+Y)"
         >
-          <Redo2 size={14} /> Redo
+          <Redo2 size={14} /> {t(lang, "topbar.redo", "Redo")}
         </button>
         <button type="button" className="topbar-btn" onClick={() => void doExport("step")} title="Export current geometry as STEP AP214">
-          <Download size={14} /> Export STEP
+          <Download size={14} /> {t(lang, "topbar.exportStep", "Export STEP")}
         </button>
         <button type="button" className="topbar-btn topbar-btn--freecad" onClick={() => setFreeCadOpen(true)} title="Open the FreeCAD Live Bridge">
-          <Rocket size={14} /> FreeCAD Live Sync
+          <Rocket size={14} /> {t(lang, "topbar.freecad", "FreeCAD Live Sync")}
         </button>
         {(displayMode === "rendered" || displayMode === "arctic") && (
           <label
@@ -3089,9 +2965,9 @@ export default function App() {
         <div className="layout-seg" role="group" aria-label="Layout mode">
           {(
             [
-              { id: "split", label: "Split" },
-              { id: "viewport", label: "Rhino 3D" },
-              { id: "blueprint", label: "UE Blueprint" },
+              { id: "split", label: t(lang, "layout.split", "Split") },
+              { id: "viewport", label: t(lang, "layout.viewport", "Rhino 3D") },
+              { id: "blueprint", label: t(lang, "layout.blueprint", "UE Blueprint") },
             ] as { id: LayoutMode; label: string }[]
           ).map((m) => (
             <button
@@ -3109,6 +2985,7 @@ export default function App() {
       {/* ======================= Command line ======================= */}
       <CommandBar
         logs={logs}
+        language={lang}
         activePrompt={activePrompt}
         lastCommand={lastCommand}
         focusRequest={focusRequest}
@@ -3127,6 +3004,7 @@ export default function App() {
       {/* ======================= Ribbon ======================= */}
       <RhinoTopToolbar
         activeTab={ribbonTab}
+        language={lang}
         onTabChange={setRibbonTab}
         displayMode={displayMode}
         viewportLayout={viewportLayout}
@@ -3153,6 +3031,7 @@ export default function App() {
       >
         <RhinoLeftSidebar
           activeCommand={interactiveSession?.commandName ?? activePrompt?.spec.name ?? lastCommand}
+          language={lang}
           onRunCommand={runCommand}
         />
 
@@ -3183,8 +3062,11 @@ export default function App() {
               cameraPreset={cameraPreset}
               viewportLayout={viewportLayout}
               hiddenMeshIds={viewportHiddenIds}
+              hiddenCurveIds={hiddenCurveIds}
               lockedMeshIds={lockedMeshIds}
+              lockedCurveIds={lockedCurveIds}
               selectedMeshIds={selectedMeshIds}
+              selectedCurveIds={selectedCurveIds}
               aids={aidsWithOsnap}
               fitSignal={fitSignal}
               fitSelectedSignal={fitSelectedSignal}
@@ -3192,11 +3074,14 @@ export default function App() {
               onCameraPresetChange={setCameraPreset}
               onViewportLayoutChange={setViewportLayout}
               onSelectMeshes={handleSelectMeshes}
+              onSelectCurves={handleSelectCurves}
               onRepeatLastCommand={() => actionsRef.current.repeatLast()}
               onOpenMmbPopup={handleOpenMmb}
               onCursorMove={setCursorPos}
               onGumballTransform={handleGumballTransform}
+              onGumballTransformCurves={handleGumballTransformCurves}
               onGumballModeChange={handleGumballModeChange}
+              language={lang}
               interactiveSession={interactiveSession}
               interactivePreview={interactivePreview}
               onViewportPickPoint={handleInteractivePoint}
@@ -3251,7 +3136,6 @@ export default function App() {
               <BlueprintCanvas
                 graph={graph}
                 catalog={catalog}
-                presets={presets}
                 result={result}
                 selectedNodeId={selectedNodeId}
                 onSelectedNodeChange={(id) => {
@@ -3268,7 +3152,7 @@ export default function App() {
                 compiling={compiling}
                 autoEval={autoEval}
                 onAutoEvalChange={setAutoEval}
-                onPresetSelect={handlePresetSelect}
+                language={lang}
               />
             </div>
 
@@ -3360,14 +3244,14 @@ export default function App() {
           >
             <div style={{ display: "flex", alignItems: "stretch", borderBottom: "1px solid var(--line)", flex: "none" }}>
               <button type="button" style={dockTabBtn("properties")} onClick={() => setDockTab("properties")}>
-                Properties
+                {t(lang, "dock.properties", "Properties")}
               </button>
               <button type="button" style={dockTabBtn("layers")} onClick={() => setDockTab("layers")}>
                 <Layers size={12} style={{ verticalAlign: "-2px", marginRight: 4 }} />
-                Layers
+                {t(lang, "dock.layers", "Layers")}
               </button>
               <button type="button" style={dockTabBtn("shortcuts")} onClick={() => setDockTab("shortcuts")}>
-                Shortcuts
+                {t(lang, "dock.shortcuts", "Shortcuts")}
               </button>
               <button
                 type="button"
@@ -3391,6 +3275,7 @@ export default function App() {
             <div style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", padding: "10px 12px 14px" }}>
               {dockTab === "properties" && (
                 <ArchInspector
+                  language={lang}
                   selectedMeshes={selectedRender}
                   allMeshes={allMeshesRender}
                   subObject={subObjectSelection}
@@ -3566,7 +3451,7 @@ export default function App() {
                         flex: "none",
                       }}
                     >
-                      <Plus size={13} /> New Layer
+                      <Plus size={13} /> {t(lang, "layers.new", "New Layer")}
                     </button>
                   </div>
                 </div>
@@ -3580,41 +3465,41 @@ export default function App() {
             <button
               type="button"
               className={dockTab === "properties" ? "is-active" : ""}
-              title="Properties"
-              aria-label="Open Properties"
+              title={t(lang, "dock.properties", "Properties")}
+              aria-label={t(lang, "dock.openProperties", "Open Properties")}
               onClick={() => {
                 setDockTab("properties");
                 setRightDockOpen(true);
               }}
             >
               <SlidersHorizontal size={16} />
-              <span>Properties</span>
+              <span>{t(lang, "dock.properties", "Properties")}</span>
             </button>
             <button
               type="button"
               className={dockTab === "layers" ? "is-active" : ""}
-              title="Layers"
-              aria-label="Open Layers"
+              title={t(lang, "dock.layers", "Layers")}
+              aria-label={t(lang, "dock.openLayers", "Open Layers")}
               onClick={() => {
                 setDockTab("layers");
                 setRightDockOpen(true);
               }}
             >
               <Layers size={16} />
-              <span>Layers</span>
+              <span>{t(lang, "dock.layers", "Layers")}</span>
             </button>
             <button
               type="button"
               className={dockTab === "shortcuts" ? "is-active" : ""}
-              title="Shortcuts"
-              aria-label="Open Shortcuts"
+              title={t(lang, "dock.shortcuts", "Shortcuts")}
+              aria-label={t(lang, "dock.openShortcuts", "Open Shortcuts")}
               onClick={() => {
                 setDockTab("shortcuts");
                 setRightDockOpen(true);
               }}
             >
               <Keyboard size={16} />
-              <span>Shortcuts</span>
+              <span>{t(lang, "dock.shortcuts", "Shortcuts")}</span>
             </button>
             <button
               type="button"
@@ -3631,6 +3516,7 @@ export default function App() {
 
       {/* ======================= Status bar ======================= */}
       <RhinoStatusBar
+        language={lang}
         cursorPos={cursorPos}
         activeLayer={activeLayer}
         aids={aidsWithOsnap}
@@ -3648,6 +3534,7 @@ export default function App() {
       {/* ======================= Floating overlays ======================= */}
       <MiddleMousePopup
         open={mmbOpen}
+        language={lang}
         position={mmbPosition}
         pinned={mmbPinned}
         commands={DEFAULT_MMB_COMMANDS}
@@ -3760,19 +3647,3 @@ export default function App() {
     </div>
   );
 }
-
-type ModelState = ModelingAids;
-
-const DEFAULT_AIDS: ModelingAids = {
-  gridSnap: false,
-  gridSnapStep: 5,
-  ortho: false,
-  planar: false,
-  osnap: true,
-  osnapFilters: { end: true, mid: true, cen: true, grid: true },
-  smartTrack: true,
-  gumball: true,
-  gumballMode: "translate",
-  showGrid: true,
-  recordHistory: true,
-};

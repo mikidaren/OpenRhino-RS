@@ -4,6 +4,7 @@ members = [
     "crates/openrhino-geom",
     "crates/openrhino-blueprint",
     "crates/openrhino-freecad",
+    "crates/openrhino-cli",
     "apps/desktop/src-tauri",
 ]
 

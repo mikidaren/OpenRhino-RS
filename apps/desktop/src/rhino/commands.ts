@@ -55,6 +55,19 @@ function c(spec: RhinoCommandSpec): RhinoCommandSpec {
 export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   // ---- Curves ----
   c({
+    name: "Point", aliases: ["Pt"], category: "Curve",
+    summary: "Create a single point",
+    prompt: "Point — pick a point to create",
+    options: [opt("Center", "vec3", "0,0,0")],
+    interactive: true,
+  }),
+  c({
+    name: "Points", aliases: [], category: "Curve",
+    summary: "Create multiple points",
+    prompt: "Points — pick points, press Enter/Space to finish",
+    interactive: true,
+  }),
+  c({
     name: "Line", aliases: ["L"], category: "Curve",
     summary: "Draw a straight line segment",
     prompt: "Line — enter From and To points (e.g. Line 0,0,0 10,0,0)",
@@ -75,6 +88,20 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     interactive: true,
   }),
   c({
+    name: "Circle3Pt", aliases: ["Circle3P"], category: "Curve",
+    summary: "Create a circle through three points",
+    prompt: "Circle3Pt — pick three points on the circle, or press Enter/Space to accept",
+    options: [opt("Radius", "number", "5"), opt("Center", "vec3", "0,0,0")],
+    interactive: true,
+  }),
+  c({
+    name: "CircleDiameter", aliases: ["CircleDia"], category: "Curve",
+    summary: "Create a circle by diameter endpoints",
+    prompt: "CircleDiameter options — enter diameter or press Enter/Space to accept",
+    options: [opt("Diameter", "number", "10"), opt("Center", "vec3", "0,0,0")],
+    interactive: true,
+  }),
+  c({
     name: "Arc", aliases: [], category: "Curve",
     summary: "Create an arc by center, radius and angles",
     prompt: "Arc options — enter radius/angles or press Enter/Space to accept",
@@ -89,6 +116,17 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     name: "Rectangle", aliases: ["Rec", "Rect"], category: "Curve",
     summary: "Create a rectangle by corner, width and height",
     prompt: "Rectangle options — enter dimensions or press Enter/Space to accept",
+    options: [
+      opt("Width", "number", "10"),
+      opt("Height", "number", "10"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+    interactive: true,
+  }),
+  c({
+    name: "RectCenter", aliases: ["RectC"], category: "Curve",
+    summary: "Create a rectangle by center, width and height",
+    prompt: "RectCenter options — enter dimensions or press Enter/Space to accept",
     options: [
       opt("Width", "number", "10"),
       opt("Height", "number", "10"),
@@ -241,22 +279,6 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "Inset — Ctrl+Shift+Click a solid face, then enter Ratio:",
     options: [opt("Ratio", "number", "0.2")],
   }),
-  c({
-    name: "TwistTower", aliases: ["Tower"], category: "Solid",
-    summary: "Create a twisting tower solid (Blueprint generator)",
-    prompt: "TwistTower — compile the Blueprint tower node",
-  }),
-  c({
-    name: "Pavilion", aliases: [], category: "Solid",
-    summary: "Create a pavilion solid (Blueprint generator)",
-    prompt: "Pavilion — compile the Blueprint pavilion node",
-  }),
-  c({
-    name: "Flange", aliases: [], category: "Solid",
-    summary: "Create a flange disc solid (Blueprint generator)",
-    prompt: "Flange — compile the Blueprint flange node",
-  }),
-
   // ---- Transform ----
   c({
     name: "Move", aliases: ["M"], category: "Transform",
@@ -341,6 +363,11 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     name: "Join", aliases: ["J"], category: "Solid",
     summary: "Join selected objects/curves into one object",
     prompt: "Join — select objects, press Enter/Space to join",
+  }),
+  c({
+    name: "Explode", aliases: ["Expl"], category: "Transform",
+    summary: "Explode selected objects/curves into their component parts",
+    prompt: "Explode — select objects, press Enter/Space to explode",
   }),
   c({
     name: "Delete", aliases: ["Del"], category: "Transform",
@@ -440,6 +467,21 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     name: "Invert", aliases: ["Inv"], category: "Select",
     summary: "Invert the current selection",
     prompt: "Invert — flip the selection",
+  }),
+  c({
+    name: "SelCrv", aliases: [], category: "Select",
+    summary: "Select all curves",
+    prompt: "SelCrv — select every curve",
+  }),
+  c({
+    name: "SelSrf", aliases: [], category: "Select",
+    summary: "Select all surfaces",
+    prompt: "SelSrf — select every surface",
+  }),
+  c({
+    name: "SelPolysrf", aliases: ["SelPsrf"], category: "Select",
+    summary: "Select all polysurfaces (closed solids)",
+    prompt: "SelPolysrf — select every polysurface",
   }),
   c({
     name: "Hide", aliases: ["H"], category: "Visibility",

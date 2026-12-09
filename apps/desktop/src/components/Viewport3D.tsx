@@ -14,14 +14,48 @@ import type {
   InteractivePreview,
   InteractiveSessionState,
   ModelingAids,
-  OsnapKind,
   RhinoOptionsState,
   SnapHit,
   SubObjectSelection,
   TriMeshData,
   ViewportLayout,
 } from "../types/blueprint";
-import { DEFAULT_RHINO_OPTIONS, extractCoplanarFaceRegion, getArchMaterial } from "../rhino/arch";
+import { DEFAULT_RHINO_OPTIONS, extractCoplanarFaceRegion } from "../rhino/arch";
+import {
+  CAMERA_PRESETS,
+  DISPLAY_MODES,
+  FOUR_POS,
+  FOUR_PRESETS,
+  LIGHT_BACKDROP_MODES,
+  PRESET_LABEL,
+  disposeObject,
+  finiteOr,
+  parseColorSafe,
+  presetDirection,
+  presetUp,
+} from "../viewport/constants";
+import { buildCPlaneGrid, buildOriginAxes } from "../viewport/grid";
+import {
+  buildPushPullPreviewGroup,
+  buildSubObjectHighlight,
+  extractCoplanarFaceRegionFallback,
+} from "../viewport/subObject";
+import {
+  buildSnapCandidates,
+  computeInteractivePoint as computeInteractivePointCore,
+  findOsnapHit as findOsnapHitCore,
+  paneRectForLayout,
+  projectToContainer,
+} from "../viewport/osnap";
+import type { PaneRect, SnapCandidate } from "../viewport/osnap";
+import {
+  applyGumballDeltaToOriginals,
+  buildGumballSnapshot,
+  buildGumballTransformDelta,
+} from "../viewport/gumball";
+import type { GumballSnapshot } from "../viewport/gumball";
+import { buildSceneCurve, buildSceneMesh } from "../viewport/materials";
+import type { CurveRecord, MeshRecord } from "../viewport/materials";
 
 /* ------------------------------------------------------------------ */
 /* Contract props (rhino-ui-contract.md section 6)                     */
@@ -36,6 +70,9 @@ export interface Viewport3DProps {
   hiddenMeshIds?: string[];
   lockedMeshIds?: string[];
   selectedMeshIds?: string[];
+  selectedCurveIds?: string[];
+  hiddenCurveIds?: string[];
+  lockedCurveIds?: string[];
   aids: ModelingAids;
   fitSignal?: number;
   fitSelectedSignal?: number;
@@ -43,11 +80,14 @@ export interface Viewport3DProps {
   onCameraPresetChange?: (preset: CameraPreset) => void;
   onViewportLayoutChange?: (layout: ViewportLayout) => void;
   onSelectMeshes?: (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => void;
+  onSelectCurves?: (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => void;
   onRepeatLastCommand?: () => void;
   onOpenMmbPopup?: (pos: { x: number; y: number }) => void;
   onCursorMove?: (pos: [number, number, number]) => void;
   onGumballTransform?: (ids: string[], delta: GumballTransformDelta) => void;
+  onGumballTransformCurves?: (ids: string[], delta: GumballTransformDelta) => void;
   onGumballModeChange?: (mode: GumballMode) => void;
+  language?: "en" | "zh-CN";
   interactiveSession?: InteractiveSessionState | null;
   interactivePreview?: InteractivePreview | null;
   onViewportPickPoint?: (point: [number, number, number], snap: SnapHit | null) => void;
@@ -63,422 +103,6 @@ export interface Viewport3DProps {
   captureSignal?: number;
   onCapturedImage?: (dataUrl: string) => void;
 }
-
-/* ------------------------------------------------------------------ */
-/* Constants / small helpers                                           */
-/* ------------------------------------------------------------------ */
-const DISPLAY_MODES: { id: DisplayMode; label: string }[] = [
-  { id: "wireframe", label: "Wireframe" },
-  { id: "shaded", label: "Shaded" },
-  { id: "ghosted", label: "Ghosted" },
-  { id: "xray", label: "X-Ray" },
-  { id: "rendered", label: "Rendered" },
-  { id: "arctic", label: "Arctic" },
-  { id: "technical", label: "Technical" },
-  { id: "pen", label: "Pen" },
-];
-
-const LIGHT_BACKDROP_MODES: ReadonlySet<DisplayMode> = new Set(["arctic", "technical", "pen"]);
-
-const CAMERA_PRESETS: { id: CameraPreset; label: string }[] = [
-  { id: "perspective", label: "Perspective" },
-  { id: "top", label: "Top" },
-  { id: "front", label: "Front" },
-  { id: "right", label: "Right" },
-];
-
-/* Classic Rhino 2x2: TL Top, TR Perspective, BL Front, BR Right */
-const FOUR_PRESETS: CameraPreset[] = ["top", "perspective", "front", "right"];
-const FOUR_POS: Record<CameraPreset, { col: number; row: number }> = {
-  top: { col: 0, row: 0 },
-  perspective: { col: 1, row: 0 },
-  front: { col: 0, row: 1 },
-  right: { col: 1, row: 1 },
-};
-
-const PRESET_LABEL: Record<CameraPreset, string> = {
-  perspective: "Perspective",
-  top: "Top",
-  front: "Front",
-  right: "Right",
-};
-
-const SELECTION_YELLOW = 0xffd84d;
-const LOCKED_GRAY = 0x8d97a1;
-const CYAN = 0x35d3f5;
-const AMBER = 0xf5b93d;
-
-function presetDirection(preset: CameraPreset): THREE.Vector3 {
-  switch (preset) {
-    case "top":
-      return new THREE.Vector3(0, 0, 1);
-    case "front":
-      return new THREE.Vector3(0, -1, 0);
-    case "right":
-      return new THREE.Vector3(1, 0, 0);
-    default:
-      return new THREE.Vector3(1, -1, 0.62).normalize();
-  }
-}
-
-function presetUp(preset: CameraPreset): THREE.Vector3 {
-  /* Top plan view looks straight down -Z, so screen-up is +Y.
-     Every other view keeps Rhino's Z-up screen-up. */
-  return preset === "top" ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, 1);
-}
-
-function meshColor(c: [number, number, number]): THREE.Color {
-  const max = Math.max(c[0], c[1], c[2], 0.0001);
-  const div = max > 1.001 ? 255 : 1;
-  return new THREE.Color(c[0] / div, c[1] / div, c[2] / div);
-}
-
-function parseColorSafe(value: string | undefined, fallback: number): THREE.Color {
-  if (!value) return new THREE.Color(fallback);
-  try {
-    const c = new THREE.Color(value);
-    return c;
-  } catch {
-    return new THREE.Color(fallback);
-  }
-}
-
-function finiteOr(value: number | undefined, fallback: number): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
-}
-
-/* CPlane grid built from live RhinoOptionsState.grid (count/minorSpacing/majorEvery).
-   size = count * minorSpacing so GridHelper spacing == minorSpacing. */
-function buildCPlaneGrid(
-  grid: RhinoOptionsState["grid"] | undefined,
-  light: boolean,
-): THREE.Group {
-  const group = new THREE.Group();
-  group.name = "RhinoCPlaneGrid";
-  const count = THREE.MathUtils.clamp(Math.round(finiteOr(grid?.count, 140)) || 140, 10, 600);
-  const minorSpacing = finiteOr(grid?.minorSpacing, 1) > 0 ? finiteOr(grid?.minorSpacing, 1) : 1;
-  const majorEvery = Math.max(1, Math.round(finiteOr(grid?.majorEvery, 10)) || 10);
-  const size = count * minorSpacing;
-  const minor = new THREE.GridHelper(
-    size,
-    count,
-    light ? 0xc3ccd6 : 0x252a33,
-    light ? 0xc3ccd6 : 0x252a33,
-  );
-  minor.rotation.x = Math.PI / 2;
-  minor.position.z = -0.02;
-  minor.name = "grid-minor";
-  const minorMat = minor.material as THREE.LineBasicMaterial;
-  minorMat.transparent = true;
-  minorMat.opacity = light ? 0.55 : 0.55;
-  group.add(minor);
-  const majorDiv = Math.max(1, Math.round(count / majorEvery));
-  const major = new THREE.GridHelper(size, majorDiv, light ? 0x8fa0b3 : 0x313845, light ? 0x8fa0b3 : 0x313845);
-  major.rotation.x = Math.PI / 2;
-  major.position.z = -0.01;
-  major.name = "grid-major";
-  const majorMat = major.material as THREE.LineBasicMaterial;
-  majorMat.transparent = true;
-  majorMat.opacity = light ? 0.8 : 0.95;
-  group.add(major);
-  return group;
-}
-
-/* Local fallback coplanar extractor (used only if the arch engine returns null),
-   mirroring openrhino-geom::subobject: spatial-epsilon connectivity, 5deg, plane 1e-3. */
-function extractCoplanarFaceRegionFallback(
-  mesh: TriMeshData,
-  seedTriangleIndex: number,
-  angleTolDeg = 5.0,
-): SubObjectSelection | null {
-  const indices = mesh.indices ?? [];
-  const triCount = Math.floor(indices.length / 3);
-  if (seedTriangleIndex < 0 || seedTriangleIndex >= triCount || !mesh.positions) return null;
-  const triVerts = (t: number): [number, number, number][] => {
-    const a = mesh.positions[indices[t * 3]];
-    const b = mesh.positions[indices[t * 3 + 1]];
-    const c = mesh.positions[indices[t * 3 + 2]];
-    return a && b && c ? [a, b, c] : [];
-  };
-  const triNormal = (t: number): THREE.Vector3 | null => {
-    const v = triVerts(t);
-    if (v.length < 3) return null;
-    const a = new THREE.Vector3(...v[0]);
-    const b = new THREE.Vector3(...v[1]);
-    const c = new THREE.Vector3(...v[2]);
-    const n = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
-    return n.lengthSq() > 1e-14 ? n.normalize() : null;
-  };
-  const seedN = triNormal(seedTriangleIndex);
-  const seedV = triVerts(seedTriangleIndex);
-  if (!seedN || seedV.length < 3) return null;
-  const seedP = new THREE.Vector3(...seedV[0]);
-  const cosTol = Math.cos(THREE.MathUtils.degToRad(angleTolDeg));
-  const keyOf = (p: [number, number, number]) =>
-    `${Math.round(p[0] / 1e-4)},${Math.round(p[1] / 1e-4)},${Math.round(p[2] / 1e-4)}`;
-  const byVertex = new Map<string, number[]>();
-  for (let t = 0; t < triCount; t++) {
-    for (const p of triVerts(t)) {
-      const k = keyOf(p);
-      const arr = byVertex.get(k) ?? [];
-      if (!arr.includes(t)) arr.push(t);
-      byVertex.set(k, arr);
-    }
-  }
-  const visited = new Set<number>([seedTriangleIndex]);
-  const queue = [seedTriangleIndex];
-  while (queue.length) {
-    const t = queue.pop() as number;
-    for (const p of triVerts(t)) {
-      for (const nb of byVertex.get(keyOf(p)) ?? []) {
-        if (visited.has(nb)) continue;
-        const n = triNormal(nb);
-        if (!n || n.dot(seedN) < cosTol) continue;
-        const v0 = triVerts(nb)[0];
-        if (!v0) continue;
-        if (Math.abs(new THREE.Vector3(...v0).sub(seedP).dot(seedN)) >= 1e-3) continue;
-        visited.add(nb);
-        queue.push(nb);
-      }
-    }
-  }
-  const triangleIndices = [...visited].sort((a, b) => a - b);
-  const vertexSet = new Set<number>();
-  const centroid = new THREE.Vector3();
-  let area = 0;
-  for (const t of triangleIndices) {
-    const v = triVerts(t);
-    if (v.length < 3) continue;
-    vertexSet.add(indices[t * 3]);
-    vertexSet.add(indices[t * 3 + 1]);
-    vertexSet.add(indices[t * 3 + 2]);
-    const a = new THREE.Vector3(...v[0]);
-    const b = new THREE.Vector3(...v[1]);
-    const c = new THREE.Vector3(...v[2]);
-    centroid.add(a).add(b).add(c);
-    area += new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a)).length() / 2;
-  }
-  if (triangleIndices.length === 0) return null;
-  centroid.multiplyScalar(1 / (triangleIndices.length * 3));
-  return {
-    meshId: mesh.id,
-    kind: "face",
-    triangleIndices,
-    vertexIndices: [...vertexSet],
-    normal: [seedN.x, seedN.y, seedN.z],
-    centroid: [centroid.x, centroid.y, centroid.z],
-    area,
-  };
-}
-
-function subObjectVertex(mesh: TriMeshData, vertexIndex: number): [number, number, number] | null {
-  const p = mesh.positions?.[vertexIndex];
-  return p ? [p[0], p[1], p[2]] : null;
-}
-
-/* Boundary edges (used by exactly 1 selected triangle) as segment points. */
-function subObjectBoundaryPoints(
-  mesh: TriMeshData,
-  sub: SubObjectSelection,
-  offset: THREE.Vector3,
-): number[] {
-  const counts = new Map<string, { a: number; b: number; n: number }>();
-  const indices = mesh.indices ?? [];
-  for (const t of sub.triangleIndices) {
-    const vi = [indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2]];
-    if (vi.some((v) => v === undefined)) continue;
-    const pairs: Array<[number, number]> = [
-      [vi[0], vi[1]],
-      [vi[1], vi[2]],
-      [vi[2], vi[0]],
-    ];
-    for (const [a, b] of pairs) {
-      const key = a < b ? `${a}_${b}` : `${b}_${a}`;
-      const rec = counts.get(key) ?? { a, b, n: 0 };
-      rec.n++;
-      counts.set(key, rec);
-    }
-  }
-  const out: number[] = [];
-  for (const rec of counts.values()) {
-    if (rec.n !== 1) continue;
-    const pa = subObjectVertex(mesh, rec.a);
-    const pb = subObjectVertex(mesh, rec.b);
-    if (!pa || !pb) continue;
-    out.push(pa[0] + offset.x, pa[1] + offset.y, pa[2] + offset.z, pb[0] + offset.x, pb[1] + offset.y, pb[2] + offset.z);
-  }
-  return out;
-}
-
-/* Live PushPull prism: offset top face + side quads along normal*distance. */
-function buildPushPullPrismGeometry(
-  mesh: TriMeshData,
-  sub: SubObjectSelection,
-  distance: number,
-): THREE.BufferGeometry {
-  const n = new THREE.Vector3(...sub.normal);
-  if (n.lengthSq() < 1e-14) n.set(0, 0, 1);
-  n.normalize();
-  const d = n.multiplyScalar(distance);
-  const indices = mesh.indices ?? [];
-  const pos: number[] = [];
-  const push = (vi: number, off: THREE.Vector3) => {
-    const p = subObjectVertex(mesh, vi);
-    if (!p) return false;
-    pos.push(p[0] + off.x, p[1] + off.y, p[2] + off.z);
-    return true;
-  };
-  const zero = new THREE.Vector3();
-  for (const t of sub.triangleIndices) {
-    const vi = [indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2]];
-    if (vi.some((v) => v === undefined)) continue;
-    /* offset top cap */
-    push(vi[0], d); push(vi[1], d); push(vi[2], d);
-    /* side quads a,b,b+d, a+d */
-    const pairs: Array<[number, number]> = [[vi[0], vi[1]], [vi[1], vi[2]], [vi[2], vi[0]]];
-    for (const [a, b] of pairs) {
-      const before = pos.length;
-      push(a, zero); push(b, zero); push(b, d);
-      push(a, zero); push(b, d); push(a, d);
-      if (pos.length !== before + 18) pos.length = before;
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(pos), 3));
-  geo.computeVertexNormals();
-  return geo;
-}
-
-/* ------------------------------------------------------------------ */
-/* Osnap candidates (End / Mid / Cen), capped so hover stays at 60fps  */
-/* ------------------------------------------------------------------ */
-interface SnapCandidate {
-  point: [number, number, number];
-  kind: Exclude<OsnapKind, "Grid">;
-}
-const SNAP_END_CAP = 1100;
-const SNAP_MID_CAP = 1100;
-const SNAP_CEN_CAP = 300;
-
-function buildSnapCandidates(
-  meshes: TriMeshData[],
-  curves: CurveData[],
-  hiddenIds: ReadonlySet<string>,
-): SnapCandidate[] {
-  const ends: SnapCandidate[] = [];
-  const mids: SnapCandidate[] = [];
-  const cens: SnapCandidate[] = [];
-  const seenEnd = new Set<string>();
-  const seenMid = new Set<string>();
-  const seenCen = new Set<string>();
-  const keyOf = (p: [number, number, number]) =>
-    `${p[0].toFixed(3)},${p[1].toFixed(3)},${p[2].toFixed(3)}`;
-  const add = (
-    list: SnapCandidate[],
-    seen: Set<string>,
-    cap: number,
-    kind: SnapCandidate["kind"],
-    p: [number, number, number],
-  ) => {
-    if (list.length >= cap) return;
-    const key = keyOf(p);
-    if (seen.has(key)) return;
-    seen.add(key);
-    list.push({ point: [p[0], p[1], p[2]], kind });
-  };
-  const midOf = (
-    a: [number, number, number],
-    b: [number, number, number],
-  ): [number, number, number] => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
-
-  for (const curve of curves) {
-    if (!curve.points || curve.points.length === 0) continue;
-    const pts: [number, number, number][] = curve.points.map((p) => [p.x, p.y, p.z]);
-    add(ends, seenEnd, SNAP_END_CAP, "End", pts[0]);
-    if (!curve.closed && pts.length > 1) {
-      add(ends, seenEnd, SNAP_END_CAP, "End", pts[pts.length - 1]);
-    }
-    const segCount = curve.closed ? pts.length : pts.length - 1;
-    for (let i = 0; i < segCount; i++) {
-      const a = pts[i % pts.length];
-      const b = pts[(i + 1) % pts.length];
-      add(mids, seenMid, SNAP_MID_CAP, "Mid", midOf(a, b));
-    }
-    if (curve.closed && pts.length >= 3) {
-      const c: [number, number, number] = [0, 0, 0];
-      for (const p of pts) {
-        c[0] += p[0];
-        c[1] += p[1];
-        c[2] += p[2];
-      }
-      add(cens, seenCen, SNAP_CEN_CAP, "Cen", [c[0] / pts.length, c[1] / pts.length, c[2] / pts.length]);
-    }
-  }
-
-  for (const mesh of meshes) {
-    if (hiddenIds.has(mesh.id)) continue;
-    if (mesh.positions && mesh.positions.length > 0) {
-      let minX = Infinity, minY = Infinity, minZ = Infinity;
-      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-      for (const p of mesh.positions) {
-        if (p[0] < minX) minX = p[0];
-        if (p[1] < minY) minY = p[1];
-        if (p[2] < minZ) minZ = p[2];
-        if (p[0] > maxX) maxX = p[0];
-        if (p[1] > maxY) maxY = p[1];
-        if (p[2] > maxZ) maxZ = p[2];
-      }
-      if (Number.isFinite(minX)) {
-        add(cens, seenCen, SNAP_CEN_CAP, "Cen", [
-          (minX + maxX) / 2,
-          (minY + maxY) / 2,
-          (minZ + maxZ) / 2,
-        ]);
-      }
-    }
-    if (mesh.edges && mesh.edges.length >= 2) {
-      for (let i = 0; i + 1 < mesh.edges.length; i += 2) {
-        const a = mesh.edges[i];
-        const b = mesh.edges[i + 1];
-        add(ends, seenEnd, SNAP_END_CAP, "End", a);
-        add(ends, seenEnd, SNAP_END_CAP, "End", b);
-        add(mids, seenMid, SNAP_MID_CAP, "Mid", midOf(a, b));
-      }
-    } else if (mesh.indices && mesh.indices.length >= 3 && mesh.positions) {
-      for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
-        const a = mesh.positions[mesh.indices[i]];
-        const b = mesh.positions[mesh.indices[i + 1]];
-        const c = mesh.positions[mesh.indices[i + 2]];
-        if (!a || !b || !c) continue;
-        const pairs: Array<[[number, number, number], [number, number, number]]> = [
-          [a, b],
-          [b, c],
-          [c, a],
-        ];
-        for (const [p, q] of pairs) {
-          add(ends, seenEnd, SNAP_END_CAP, "End", p);
-          add(ends, seenEnd, SNAP_END_CAP, "End", q);
-          add(mids, seenMid, SNAP_MID_CAP, "Mid", midOf(p, q));
-        }
-      }
-    }
-  }
-  return [...ends, ...mids, ...cens];
-}
-
-function disposeObject(root: THREE.Object3D) {
-  root.traverse((obj) => {
-    const mesh = obj as THREE.Mesh;
-    if (mesh.geometry) mesh.geometry.dispose();
-    const mat = (mesh as { material?: unknown }).material as
-      | THREE.Material
-      | THREE.Material[]
-      | undefined;
-    if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
-    else if (mat) mat.dispose();
-  });
-}
-
 interface PaneState {
   preset: CameraPreset;
   camera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
@@ -487,14 +111,6 @@ interface PaneState {
   /** Orthographic frustum height in world units (at zoom 1). */
   viewHeight: number;
 }
-
-interface MeshRecord {
-  id: string;
-  object: THREE.Mesh;
-  /** Geometry bounding box in local (== world, identity) coordinates. */
-  box: THREE.Box3;
-}
-
 interface DownInfo {
   button: number;
   startX: number;
@@ -507,6 +123,7 @@ interface DownInfo {
   ctrlShift: boolean;
   startedOnGumball: boolean;
   startedOnMeshId: string | null;
+  startedOnCurveId: string | null;
   startedOnEmpty: boolean;
   marquee: boolean;
   interactive: boolean;
@@ -517,23 +134,6 @@ interface MarqueeState {
   startY: number;
   curX: number;
   curY: number;
-}
-
-interface GumballSnapshot {
-  mode: GumballMode;
-  selectedIds: string[];
-  startPos: THREE.Vector3;
-  startQuat: THREE.Quaternion;
-  startScale: THREE.Vector3;
-  startMatrix: THREE.Matrix4;
-  originals: { object: THREE.Object3D; matrix: THREE.Matrix4 }[];
-}
-
-interface PaneRect {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
 }
 
 /* ================================================================== */
@@ -549,6 +149,9 @@ export default function Viewport3D({
   hiddenMeshIds = [],
   lockedMeshIds = [],
   selectedMeshIds = [],
+  selectedCurveIds = [],
+  hiddenCurveIds = [],
+  lockedCurveIds = [],
   aids,
   fitSignal = 0,
   fitSelectedSignal = 0,
@@ -556,11 +159,14 @@ export default function Viewport3D({
   onCameraPresetChange,
   onViewportLayoutChange,
   onSelectMeshes,
+  onSelectCurves,
   onRepeatLastCommand,
   onOpenMmbPopup,
   onCursorMove,
   onGumballTransform,
+  onGumballTransformCurves,
   onGumballModeChange,
+  language = "en",
   interactiveSession = null,
   interactivePreview = null,
   onViewportPickPoint,
@@ -585,6 +191,8 @@ export default function Viewport3D({
   const transformRef = useRef<TransformControls | null>(null);
   const panesRef = useRef<Map<CameraPreset, PaneState>>(new Map());
   const recordsRef = useRef<MeshRecord[]>([]);
+  const curveRecordsRef = useRef<CurveRecord[]>([]);
+  const pickCurvesRef = useRef<THREE.Object3D[]>([]);
   const ambientRef = useRef<THREE.AmbientLight | null>(null);
   const keyLightRef = useRef<THREE.DirectionalLight | null>(null);
   const syncSizesRef = useRef<(() => void) | null>(null);
@@ -606,6 +214,7 @@ export default function Viewport3D({
   const [activePane, setActivePane] = useState<CameraPreset>(cameraPreset);
   const [marquee, setMarquee] = useState<MarqueeState | null>(null);
   const [gumballDraggingUi, setGumballDraggingUi] = useState(false);
+  const [gumballCopyUi, setGumballCopyUi] = useState(false);
   const [hoverSnap, setHoverSnap] = useState<SnapHit | null>(null);
   const [hoverScreen, setHoverScreen] = useState<{ x: number; y: number } | null>(null);
   const [pushPullUi, setPushPullUi] = useState<{ distance: number; x: number; y: number } | null>(null);
@@ -623,6 +232,10 @@ export default function Viewport3D({
   selectedRef.current = selectedMeshIds;
   const lockedRef = useRef<string[]>(lockedMeshIds);
   lockedRef.current = lockedMeshIds;
+  const selectedCurveRef = useRef<string[]>(selectedCurveIds);
+  selectedCurveRef.current = selectedCurveIds;
+  const lockedCurveRef = useRef<string[]>(lockedCurveIds);
+  lockedCurveRef.current = lockedCurveIds;
   const resolvedOptions: RhinoOptionsState = options ?? DEFAULT_RHINO_OPTIONS;
   const optionsRef = useRef<RhinoOptionsState>(resolvedOptions);
   optionsRef.current = resolvedOptions;
@@ -637,10 +250,12 @@ export default function Viewport3D({
     onCameraPresetChange,
     onViewportLayoutChange,
     onSelectMeshes,
+    onSelectCurves,
     onRepeatLastCommand,
     onOpenMmbPopup,
     onCursorMove,
     onGumballTransform,
+    onGumballTransformCurves,
     onGumballModeChange,
     onViewportPickPoint,
     onViewportHoverPoint,
@@ -655,10 +270,12 @@ export default function Viewport3D({
     onCameraPresetChange,
     onViewportLayoutChange,
     onSelectMeshes,
+    onSelectCurves,
     onRepeatLastCommand,
     onOpenMmbPopup,
     onCursorMove,
     onGumballTransform,
+    onGumballTransformCurves,
     onGumballModeChange,
     onViewportPickPoint,
     onViewportHoverPoint,
@@ -673,7 +290,24 @@ export default function Viewport3D({
   const downInfoRef = useRef<DownInfo | null>(null);
   const ctrlDollyRef = useRef<{ pane: CameraPreset; lastY: number } | null>(null);
   const gumballDraggingRef = useRef(false);
+  const gumballCopyRef = useRef(false);
+  const ctrlKeyHeldRef = useRef(false);
+  const lastComputedPickRef = useRef<{
+    point: [number, number, number];
+    snap: SnapHit | null;
+    clientX: number;
+    clientY: number;
+    pane: CameraPreset;
+    stepIndex: number;
+  } | null>(null);
+  /* Worker-spec alias: both names point at the same cached hover pick. */
+  const lastHoverPickRef = lastComputedPickRef;
   const gumballSnapshotRef = useRef<GumballSnapshot | null>(null);
+
+  function setGumballCopy(value: boolean) {
+    gumballCopyRef.current = value;
+    setGumballCopyUi(value);
+  }
   const signatureRef = useRef<string>("");
   const lastCursorRef = useRef<{ time: number; key: string }>({ time: 0, key: "" });
   const prevFitSignalRef = useRef(0);
@@ -688,11 +322,8 @@ export default function Viewport3D({
   }
 
   function paneRectForPreset(preset: CameraPreset, w: number, h: number): PaneRect {
-    if (layoutRef.current !== "4view") return { left: 0, top: 0, width: w, height: h };
-    const pos = FOUR_POS[preset];
-    return { left: (pos.col * w) / 2, top: (pos.row * h) / 2, width: w / 2, height: h / 2 };
+    return paneRectForLayout(layoutRef.current, preset, w, h);
   }
-
   function paneAtClient(clientX: number, clientY: number): CameraPreset | null {
     const el = canvasWrapRef.current;
     if (!el) return null;
@@ -792,6 +423,15 @@ export default function Viewport3D({
       else union.union(b);
       found = true;
     }
+    const selectedCurvesBox = new Set(selectedCurveRef.current);
+    for (const rec of curveRecordsRef.current) {
+      if (!selectedCurvesBox.has(rec.id)) continue;
+      rec.object.updateWorldMatrix(true, false);
+      const b = rec.box.clone().applyMatrix4(rec.object.matrixWorld);
+      if (!found) union.copy(b);
+      else union.union(b);
+      found = true;
+    }
     return found && !union.isEmpty() ? union : null;
   }
 
@@ -853,24 +493,67 @@ export default function Viewport3D({
   /* ---------------------------------------------------------------- */
   /* Picking, marquee, cursor raycast                                  */
   /* ---------------------------------------------------------------- */
-  function pickAt(clientX: number, clientY: number, preset: CameraPreset): string | null {
+  function pickMeshAndCurveAt(
+    clientX: number,
+    clientY: number,
+    preset: CameraPreset,
+  ): { meshId: string | null; curveId: string | null; meshDistance: number; curveDistance: number } {
+    const none = { meshId: null, curveId: null, meshDistance: Infinity, curveDistance: Infinity };
     const pane = panesRef.current.get(preset);
-    if (!pane) return null;
+    if (!pane) return none;
     const ndc = ndcForClient(clientX, clientY, preset);
-    if (!ndc) return null;
+    if (!ndc) return none;
+    pane.camera.updateMatrixWorld();
+    pane.camera.updateProjectionMatrix();
     const locked = new Set(lockedRef.current);
+    const lockedCurves = new Set(lockedCurveRef.current);
+    const ray = new THREE.Raycaster();
+    const camDist = pane.camera.position.distanceTo(pane.target);
+    ray.params.Line.threshold = Math.max(0.3, camDist * 0.018);
+    ray.setFromCamera(ndc, pane.camera);
+
+    let meshId: string | null = null;
+    let meshDistance = Infinity;
     const objects = recordsRef.current
       .filter((r) => !locked.has(r.id))
       .map((r) => r.object);
-    if (objects.length === 0) return null;
-    const ray = new THREE.Raycaster();
-    ray.setFromCamera(ndc, pane.camera);
-    const hits = ray.intersectObjects(objects, false);
-    for (const hit of hits) {
-      const id = hit.object.userData.meshId as string | undefined;
-      if (id && !locked.has(id)) return id;
+    if (objects.length > 0) {
+      const hits = ray.intersectObjects(objects, false);
+      for (const hit of hits) {
+        const id = hit.object.userData.meshId as string | undefined;
+        if (id && !locked.has(id)) {
+          meshId = id;
+          meshDistance = hit.distance;
+          break;
+        }
+      }
     }
-    return null;
+
+    let curveId: string | null = null;
+    let curveDistance = Infinity;
+    const curves = pickCurvesRef.current.filter(
+      (obj) => !lockedCurves.has(obj.userData.curveId as string),
+    );
+    if (curves.length > 0) {
+      const hits = ray.intersectObjects(curves, false);
+      for (const hit of hits) {
+        const id = hit.object.userData.curveId as string | undefined;
+        if (id && !lockedCurves.has(id)) {
+          curveId = id;
+          curveDistance = hit.distance;
+          break;
+        }
+      }
+    }
+    return { meshId, curveId, meshDistance, curveDistance };
+  }
+
+  function pickAt(clientX: number, clientY: number, preset: CameraPreset): string | null {
+    return pickMeshAndCurveAt(clientX, clientY, preset).meshId;
+  }
+
+  function pickCurveAt(clientX: number, clientY: number, preset: CameraPreset): string | null {
+    return pickMeshAndCurveAt(clientX, clientY, preset).curveId;
   }
 
   /* Ctrl+Shift+Click: raycast -> hit.faceIndex -> coplanar face region. */
@@ -902,26 +585,6 @@ export default function Viewport3D({
     }
     return null;
   }
-
-  function projectToContainer(
-    point: THREE.Vector3,
-    camera: THREE.Camera,
-    rect: PaneRect,
-  ): { x: number; y: number } | null {
-    /* Reject points behind a perspective camera (project() would flip them). */
-    if (camera instanceof THREE.PerspectiveCamera) {
-      const dir = camera.getWorldDirection(new THREE.Vector3());
-      const toPoint = point.clone().sub(camera.position);
-      if (dir.dot(toPoint) <= 0) return null;
-    }
-    const p = point.clone().project(camera);
-    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return null;
-    return {
-      x: rect.left + ((p.x + 1) / 2) * rect.width,
-      y: rect.top + ((1 - p.y) / 2) * rect.height,
-    };
-  }
-
   function computeMarqueeSelection(m: MarqueeState, preset: CameraPreset): string[] {
     const pane = panesRef.current.get(preset);
     if (!pane) return [];
@@ -978,6 +641,47 @@ export default function Viewport3D({
     return ids;
   }
 
+  function computeMarqueeCurveSelection(m: MarqueeState, preset: CameraPreset): string[] {
+    const pane = panesRef.current.get(preset);
+    if (!pane) return [];
+    const { w, h } = containerSize();
+    const rect = paneRectForPreset(preset, w, h);
+    const left = Math.min(m.startX, m.curX);
+    const right = Math.max(m.startX, m.curX);
+    const top = Math.min(m.startY, m.curY);
+    const bottom = Math.max(m.startY, m.curY);
+    const windowSelect = m.curX >= m.startX; /* left -> right */
+    const lockedCurves = new Set(lockedCurveRef.current);
+    const ids: string[] = [];
+
+    for (const rec of curveRecordsRef.current) {
+      if (lockedCurves.has(rec.id)) continue;
+      rec.object.updateWorldMatrix(true, false);
+      const projected: { x: number; y: number }[] = [];
+      let behind = false;
+      for (const p of rec.points) {
+        const world = new THREE.Vector3(p[0], p[1], p[2]).applyMatrix4(rec.object.matrixWorld);
+        const sp = projectToContainer(world, pane.camera, rect);
+        if (!sp) behind = true;
+        else projected.push(sp);
+      }
+      if (projected.length === 0) continue;
+      if (windowSelect) {
+        /* Window: ALL projected curve vertices must lie inside. */
+        if (behind) continue;
+        if (projected.every((p) => p.x >= left && p.x <= right && p.y >= top && p.y <= bottom)) {
+          ids.push(rec.id);
+        }
+      } else {
+        /* Crossing: any projected curve vertex inside the rectangle. */
+        if (projected.some((p) => p.x >= left && p.x <= right && p.y >= top && p.y <= bottom)) {
+          ids.push(rec.id);
+        }
+      }
+    }
+    return ids;
+  }
+
   function emitCursorMove(clientX: number, clientY: number, preset: CameraPreset) {
     const pane = panesRef.current.get(preset);
     const cb = callbacksRef.current.onCursorMove;
@@ -1003,69 +707,18 @@ export default function Viewport3D({
     lastCursorRef.current = { time: now, key };
     cb([x, y, z]);
   }
-
   /* ---------------------------------------------------------------- */
-  /* Interactive Osnap + Ortho + height picking                        */
+  /* Interactive Osnap + Ortho + height picking (solvers: viewport/osnap) */
   /* ---------------------------------------------------------------- */
   function findOsnapHit(clientX: number, clientY: number, preset: CameraPreset): SnapHit | null {
-    const a = aidsRef.current;
-    if (!a.osnap) return null;
-    const filters = a.osnapFilters;
-    const enabled: Record<OsnapKind, boolean> = {
-      End: filters?.end ?? true,
-      Mid: filters?.mid ?? true,
-      Cen: filters?.cen ?? true,
-      Grid: filters?.grid ?? true,
-    };
-    if (!enabled.End && !enabled.Mid && !enabled.Cen) return null;
-    const pane = panesRef.current.get(preset);
-    const el = canvasWrapRef.current;
-    if (!pane || !el) return null;
-    const rect = el.getBoundingClientRect();
-    if (rect.width === 0 || rect.height === 0) return null;
-    const paneRect = paneRectForPreset(preset, rect.width, rect.height);
-    const pointerX = clientX - rect.left;
-    const pointerY = clientY - rect.top;
-    const isPerspective = pane.camera instanceof THREE.PerspectiveCamera;
-    const camDir = pane.camera.getWorldDirection(new THREE.Vector3());
-    const v = new THREE.Vector3();
-    const toPoint = new THREE.Vector3();
-    const best = new Map<
-      Exclude<OsnapKind, "Grid">,
-      { point: [number, number, number]; screenX: number; screenY: number; dist2: number }
-    >();
-    for (const cand of snapCandidatesRef.current) {
-      if (!enabled[cand.kind]) continue;
-      v.set(cand.point[0], cand.point[1], cand.point[2]);
-      if (isPerspective) {
-        toPoint.copy(v).sub(pane.camera.position);
-        if (camDir.dot(toPoint) <= 0) continue;
-      }
-      const p = v.project(pane.camera);
-      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
-      const sx = paneRect.left + ((p.x + 1) / 2) * paneRect.width;
-      const sy = paneRect.top + ((1 - p.y) / 2) * paneRect.height;
-      const dx = sx - pointerX;
-      const dy = sy - pointerY;
-      const dist2 = dx * dx + dy * dy;
-      const osnapRadiusPx = finiteOr(optionsRef.current?.modelingAids.osnapRadiusPx, 14) > 0 ? finiteOr(optionsRef.current?.modelingAids.osnapRadiusPx, 14) : 14;
-      if (dist2 > osnapRadiusPx * osnapRadiusPx) continue;
-      const prev = best.get(cand.kind);
-      if (!prev || dist2 < prev.dist2) {
-        best.set(cand.kind, {
-          point: [cand.point[0], cand.point[1], cand.point[2]],
-          screenX: sx,
-          screenY: sy,
-          dist2,
-        });
-      }
-    }
-    /* Priority End > Mid > Cen (Grid is resolved by the caller). */
-    for (const kind of ["End", "Mid", "Cen"] as const) {
-      const hit = best.get(kind);
-      if (hit) return { point: hit.point, kind, screenX: hit.screenX, screenY: hit.screenY };
-    }
-    return null;
+    return findOsnapHitCore(clientX, clientY, preset, {
+      aids: aidsRef.current,
+      options: optionsRef.current,
+      layout: layoutRef.current,
+      panes: panesRef.current,
+      canvasWrapEl: canvasWrapRef.current,
+      snapCandidates: snapCandidatesRef.current,
+    });
   }
 
   function computeInteractivePoint(
@@ -1074,116 +727,117 @@ export default function Viewport3D({
     preset: CameraPreset,
     shiftKey: boolean,
   ): { point: [number, number, number]; snap: SnapHit | null } | null {
-    const session = sessionRef.current;
-    const pane = panesRef.current.get(preset);
-    if (!session || !pane) return null;
-    const ndc = ndcForClient(clientX, clientY, preset);
-    if (!ndc) return null;
-    const ray = new THREE.Raycaster();
-    ray.setFromCamera(ndc, pane.camera);
-    const a = aidsRef.current;
-    const step = a.gridSnapStep;
-
-    if (session.pickConstraint.kind === "height") {
-      const base = session.pickConstraint.basePoint;
-      const camDir = pane.camera.getWorldDirection(new THREE.Vector3());
-      /* Vertical plane through basePoint, normal = horizontal camera forward. */
-      const normal = new THREE.Vector3(camDir.x, camDir.y, 0);
-      if (normal.lengthSq() < 1e-8) {
-        /* Top view looks along Z: height on a vertical plane is degenerate. */
-        return { point: [base[0], base[1], base[2]], snap: null };
-      }
-      normal.normalize();
-      const baseVec = new THREE.Vector3(base[0], base[1], base[2]);
-      const plane = new THREE.Plane(normal, -normal.dot(baseVec));
-      const hit = new THREE.Vector3();
-      if (!ray.ray.intersectPlane(plane, hit)) {
-        return { point: [base[0], base[1], base[2]], snap: null };
-      }
-      let z = hit.z;
-      if (a.gridSnap && step > 0) z = Math.round(z / step) * step;
-      return { point: [base[0], base[1], z], snap: null };
-    }
-
-    const picked = session.pickedPoints;
-    const last = picked.length > 0 ? picked[picked.length - 1] : null;
-    const zPlane = a.planar && last ? last[2] : 0;
-    const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -zPlane);
-    const hit = new THREE.Vector3();
-    if (!ray.ray.intersectPlane(plane, hit)) return null;
-
-    const snap = findOsnapHit(clientX, clientY, preset);
-    if (snap) return { point: [snap.point[0], snap.point[1], snap.point[2]], snap };
-
-    let x = hit.x;
-    let y = hit.y;
-    let lockAxis: "x" | "y" | null = null;
-    let orthoLockedPoint: [number, number] | null = null;
-    /* Shift temporarily toggles Ortho, exactly like Rhino. Angle snap honours
-       options.modelingAids.orthoAngleDeg (15/30/45/90, default 90). */
-    const orthoActive = Boolean(a.ortho) !== Boolean(shiftKey);
-    const orthoAngleDegRaw = finiteOr(optionsRef.current?.modelingAids.orthoAngleDeg, 90);
-    const orthoAngleDeg = orthoAngleDegRaw > 0 ? orthoAngleDegRaw : 90;
-    if (orthoActive && last) {
-      if (orthoAngleDeg >= 89) {
-        if (Math.abs(x - last[0]) >= Math.abs(y - last[1])) {
-          y = last[1];
-          lockAxis = "y";
-        } else {
-          x = last[0];
-          lockAxis = "x";
-        }
-      } else {
-        const dx0 = x - last[0];
-        const dy0 = y - last[1];
-        const len0 = Math.hypot(dx0, dy0);
-        if (len0 > 1e-9) {
-          const ang = Math.atan2(dy0, dx0);
-          const snapped = Math.round(THREE.MathUtils.radToDeg(ang) / orthoAngleDeg) * orthoAngleDeg;
-          const rad = THREE.MathUtils.degToRad(snapped);
-          x = last[0] + Math.cos(rad) * len0;
-          y = last[1] + Math.sin(rad) * len0;
-          orthoLockedPoint = [x, y];
-        }
+    return computeInteractivePointCore(clientX, clientY, preset, shiftKey, {
+      session: sessionRef.current,
+      panes: panesRef.current,
+      aids: aidsRef.current,
+      options: optionsRef.current,
+      layout: layoutRef.current,
+      canvasWrapEl: canvasWrapRef.current,
+      ndcForClient,
+      findOsnapHit,
+    });
+  }
+  /* ---------------------------------------------------------------- */
+  /* 3D pick-point marker (dot + drop-line to z = 0) + zero-drift cache */
+  /* ---------------------------------------------------------------- */
+  function clearPickMarker() {
+    lastHoverPickRef.current = null;
+    const group = previewGroupRef.current;
+    if (!group) return;
+    for (const child of [...group.children]) {
+      if (child.name.startsWith("pick_point_")) {
+        group.remove(child);
+        disposeObject(child);
       }
     }
-
-    const filtersGrid = a.osnapFilters?.grid ?? true;
-    const gridActive = a.gridSnap || (a.osnap && filtersGrid);
-    if (gridActive && step > 0) {
-      x = Math.round(x / step) * step;
-      y = Math.round(y / step) * step;
-      /* Keep the Ortho-locked coordinate exact after grid snapping. */
-      if (lockAxis === "x" && last) x = last[0];
-      if (lockAxis === "y" && last) y = last[1];
-      if (orthoLockedPoint) { x = orthoLockedPoint[0]; y = orthoLockedPoint[1]; }
-    }
-
-    let gridSnapHit: SnapHit | null = null;
-    if (a.osnap && filtersGrid && gridActive && step > 0) {
-      const el = canvasWrapRef.current;
-      if (el) {
-        const elRect = el.getBoundingClientRect();
-        const paneRect = paneRectForPreset(preset, elRect.width, elRect.height);
-        const projected = projectToContainer(new THREE.Vector3(x, y, zPlane), pane.camera, paneRect);
-        if (projected) {
-          const dx = projected.x - (clientX - elRect.left);
-          const dy = projected.y - (clientY - elRect.top);
-          const gridOsnapR = finiteOr(optionsRef.current?.modelingAids.osnapRadiusPx, 14) > 0 ? finiteOr(optionsRef.current?.modelingAids.osnapRadiusPx, 14) : 14;
-          if (dx * dx + dy * dy <= gridOsnapR * gridOsnapR) {
-            gridSnapHit = {
-              point: [x, y, zPlane],
-              kind: "Grid",
-              screenX: projected.x,
-              screenY: projected.y,
-            };
-          }
-        }
-      }
-    }
-    return { point: [x, y, zPlane], snap: gridSnapHit };
   }
 
+  function renderPickMarker(
+    point: [number, number, number],
+    snap: SnapHit | null,
+    preset: CameraPreset,
+  ) {
+    const group = previewGroupRef.current;
+    if (!group) return;
+    for (const child of [...group.children]) {
+      if (child.name.startsWith("pick_point_")) {
+        group.remove(child);
+        disposeObject(child);
+      }
+    }
+    const pointVec = new THREE.Vector3(point[0], point[1], point[2]);
+    const pane = panesRef.current.get(preset);
+    const camDist = pane ? pane.camera.position.distanceTo(pointVec) : 100;
+    const radius = THREE.MathUtils.clamp(camDist * 0.014, 0.12, 2.2);
+    const dot = new THREE.Mesh(
+      new THREE.SphereGeometry(radius, 20, 14),
+      new THREE.MeshBasicMaterial({
+        color: snap ? 0xffd84d : 0x5eead4,
+        transparent: true,
+        opacity: 0.98,
+        depthTest: false,
+      }),
+    );
+    dot.name = "pick_point_dot";
+    dot.position.copy(pointVec);
+    dot.renderOrder = 20;
+    group.add(dot);
+
+    if (Math.abs(pointVec.z) > 1e-4) {
+      const ground = new THREE.Vector3(pointVec.x, pointVec.y, 0);
+      const dash = THREE.MathUtils.clamp(camDist * 0.03, 0.2, 1.5);
+      const dropGeo = new THREE.BufferGeometry().setFromPoints([pointVec.clone(), ground]);
+      const drop = new THREE.Line(
+        dropGeo,
+        new THREE.LineDashedMaterial({
+          color: 0xf5b93d,
+          dashSize: dash,
+          gapSize: dash * 0.62,
+          transparent: true,
+          opacity: 0.9,
+          depthTest: false,
+        }),
+      );
+      drop.name = "pick_point_drop_line";
+      drop.renderOrder = 19;
+      drop.computeLineDistances();
+      group.add(drop);
+
+      const groundDot = new THREE.Mesh(
+        new THREE.SphereGeometry(radius * 0.55, 16, 12),
+        new THREE.MeshBasicMaterial({
+          color: 0xf5b93d,
+          transparent: true,
+          opacity: 0.85,
+          depthTest: false,
+        }),
+      );
+      groundDot.name = "pick_point_ground_dot";
+      groundDot.position.copy(ground);
+      groundDot.renderOrder = 19;
+      group.add(groundDot);
+    }
+  }
+
+  function cacheHoverPick(
+    computed: { point: [number, number, number]; snap: SnapHit | null },
+    clientX: number,
+    clientY: number,
+    preset: CameraPreset,
+  ) {
+    const entry = {
+      point: [computed.point[0], computed.point[1], computed.point[2]] as [number, number, number],
+      snap: computed.snap,
+      clientX,
+      clientY,
+      pane: preset,
+      stepIndex: sessionRef.current?.stepIndex ?? -1,
+    };
+    lastHoverPickRef.current = entry;
+    lastComputedPickRef.current = entry;
+    renderPickMarker(entry.point, entry.snap, preset);
+  }
   /* ---------------------------------------------------------------- */
   /* Gumball live preview + delta                                      */
   /* ---------------------------------------------------------------- */
@@ -1207,29 +861,15 @@ export default function Viewport3D({
       disposeObject(child);
     }
     if (Math.abs(distance) > 1e-6) {
-      const prismGeo = buildPushPullPrismGeometry(mesh, sub, distance);
-      const subColor = parseColorSafe(optionsRef.current?.appearance.subObjectColor, 0xffae00);
-      const prismMat = new THREE.MeshBasicMaterial({
-        color: subColor,
-        transparent: true,
-        opacity: 0.32,
-        depthTest: false,
-        side: THREE.DoubleSide,
-      });
-      const prism = new THREE.Mesh(prismGeo, prismMat);
-      prism.name = "PushPullPreviewPrism";
-      prism.renderOrder = 13;
-      group.add(prism);
-      const edgePts = subObjectBoundaryPoints(mesh, sub, normal.clone().multiplyScalar(distance));
-      if (edgePts.length >= 6) {
-        const eGeo = new THREE.BufferGeometry();
-        eGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(edgePts), 3));
-        const eMat = new THREE.LineBasicMaterial({ color: 0xffd84d, transparent: true, opacity: 0.95, depthTest: false });
-        const edges = new THREE.LineSegments(eGeo, eMat);
-        edges.name = "PushPullPreviewTopEdges";
-        edges.renderOrder = 14;
-        group.add(edges);
-      }
+      group.add(
+        buildPushPullPreviewGroup(
+          mesh,
+          sub,
+          distance,
+          parseColorSafe(optionsRef.current?.appearance.subObjectColor, 0xffae00),
+          normal,
+        ),
+      );
     }
     /* Floating distance pill position (project centroid + normal*distance). */
     const pane = panesRef.current.get(activePaneRef.current);
@@ -1256,7 +896,6 @@ export default function Viewport3D({
     }
     setPushPullUi(null);
   }
-
   function applyGumballPreview() {
     if (subObjectDragRef.current.active) {
       applySubObjectPushPullPreview();
@@ -1265,20 +904,8 @@ export default function Viewport3D({
     const snap = gumballSnapshotRef.current;
     const pivot = pivotRef.current;
     if (!snap || !pivot) return;
-    pivot.updateMatrixWorld(true);
-    const delta = pivot.matrixWorld.clone().multiply(new THREE.Matrix4().copy(snap.startMatrix).invert());
-    const pos = new THREE.Vector3();
-    const quat = new THREE.Quaternion();
-    const scale = new THREE.Vector3();
-    for (const orig of snap.originals) {
-      const preview = delta.clone().multiply(orig.matrix);
-      preview.decompose(pos, quat, scale);
-      orig.object.position.copy(pos);
-      orig.object.quaternion.copy(quat);
-      orig.object.scale.copy(scale);
-    }
+    applyGumballDeltaToOriginals(pivot, snap);
   }
-
   function startGumballDrag() {
     const pivot = pivotRef.current;
     if (!pivot || gumballSnapshotRef.current || sessionRef.current) return;
@@ -1299,26 +926,24 @@ export default function Viewport3D({
     const locked = new Set(lockedRef.current);
     const selected = new Set(selectedRef.current);
     const picked = recordsRef.current.filter((r) => selected.has(r.id) && !locked.has(r.id));
-    if (picked.length === 0) return;
-    pivot.updateMatrixWorld(true);
-    const originals = picked.map((r) => {
-      r.object.updateMatrix();
-      return { object: r.object as THREE.Object3D, matrix: r.object.matrix.clone() };
-    });
-    gumballSnapshotRef.current = {
+    const lockedCurves = new Set(lockedCurveRef.current);
+    const selectedCurves = new Set(selectedCurveRef.current);
+    const pickedCurves = curveRecordsRef.current.filter(
+      (r) => selectedCurves.has(r.id) && !lockedCurves.has(r.id),
+    );
+    if (picked.length === 0 && pickedCurves.length === 0) return;
+    gumballSnapshotRef.current = buildGumballSnapshot({
       mode: aidsRef.current.gumballMode,
-      selectedIds: picked.map((r) => r.id),
-      startPos: pivot.position.clone(),
-      startQuat: pivot.quaternion.clone(),
-      startScale: pivot.scale.clone(),
-      startMatrix: pivot.matrixWorld.clone(),
-      originals,
-    };
+      pivot,
+      pickedMeshes: picked,
+      pickedCurves,
+    });
     gumballDraggingRef.current = true;
+    /* Ctrl already held on pointer-down starts this drag in Copy mode. */
+    setGumballCopy(ctrlKeyHeldRef.current || Boolean(downInfoRef.current?.ctrlKey));
     setGumballDraggingUi(true);
     updateControlsEnabled(); /* suppress camera orbit while dragging */
   }
-
   function finishGumballDrag() {
     /* Sub-object PushPull commit */
     if (subObjectDragRef.current.active) {
@@ -1327,6 +952,7 @@ export default function Viewport3D({
       const distance = subObjectDragRef.current.distance;
       subObjectDragRef.current = { active: false, startCentroid: new THREE.Vector3(), distance: 0 };
       gumballDraggingRef.current = false;
+      setGumballCopy(false);
       setGumballDraggingUi(false);
       clearPushPullPreview();
       /* Rest pivot to the (pre-drag) centroid; parent rebuild will re-seat it. */
@@ -1353,59 +979,29 @@ export default function Viewport3D({
     gumballDraggingRef.current = false;
     setGumballDraggingUi(false);
     updateControlsEnabled();
-    if (!snap || !pivot) return;
+    if (!snap || !pivot) {
+      setGumballCopy(false);
+      return;
+    }
     applyGumballPreviewFinal(snap, pivot);
-    const deltaQuat = pivot.quaternion
-      .clone()
-      .multiply(snap.startQuat.clone().invert());
-    const euler = new THREE.Euler().setFromQuaternion(deltaQuat, "XYZ");
-    const rotateDeg: [number, number, number] = [
-      THREE.MathUtils.radToDeg(euler.x),
-      THREE.MathUtils.radToDeg(euler.y),
-      THREE.MathUtils.radToDeg(euler.z),
-    ];
-    const translateVec = pivot.position.clone().sub(snap.startPos);
-    const scale: [number, number, number] = [
-      snap.startScale.x !== 0 ? pivot.scale.x / snap.startScale.x : 1,
-      snap.startScale.y !== 0 ? pivot.scale.y / snap.startScale.y : 1,
-      snap.startScale.z !== 0 ? pivot.scale.z / snap.startScale.z : 1,
-    ];
-    const nontrivial =
-      translateVec.lengthSq() > 1e-12 ||
-      Math.abs(rotateDeg[0]) > 1e-6 ||
-      Math.abs(rotateDeg[1]) > 1e-6 ||
-      Math.abs(rotateDeg[2]) > 1e-6 ||
-      Math.abs(scale[0] - 1) > 1e-9 ||
-      Math.abs(scale[1] - 1) > 1e-9 ||
-      Math.abs(scale[2] - 1) > 1e-9;
-    if (!nontrivial) return;
-    const delta: GumballTransformDelta = {
-      mode: snap.mode,
-      translate: [translateVec.x, translateVec.y, translateVec.z],
-      rotateDeg,
-      scale,
-      pivot: [snap.startPos.x, snap.startPos.y, snap.startPos.z],
-    };
-    callbacksRef.current.onGumballTransform?.(snap.selectedIds, delta);
+    const delta = buildGumballTransformDelta(snap, pivot, gumballCopyRef.current);
+    if (!delta) {
+      setGumballCopy(false);
+      return;
+    }
+    setGumballCopy(false);
+    if (snap.selectedIds.length > 0) {
+      callbacksRef.current.onGumballTransform?.(snap.selectedIds, delta);
+    }
+    if (snap.selectedCurveIds.length > 0) {
+      callbacksRef.current.onGumballTransformCurves?.(snap.selectedCurveIds, delta);
+    }
     /* Preview transforms stay applied until the parent data (and therefore
        the rebuild effect) catches up with the reported delta. */
   }
-
   function applyGumballPreviewFinal(snap: GumballSnapshot, pivot: THREE.Object3D) {
-    pivot.updateMatrixWorld(true);
-    const delta = pivot.matrixWorld.clone().multiply(new THREE.Matrix4().copy(snap.startMatrix).invert());
-    const pos = new THREE.Vector3();
-    const quat = new THREE.Quaternion();
-    const scale = new THREE.Vector3();
-    for (const orig of snap.originals) {
-      const preview = delta.clone().multiply(orig.matrix);
-      preview.decompose(pos, quat, scale);
-      orig.object.position.copy(pos);
-      orig.object.quaternion.copy(quat);
-      orig.object.scale.copy(scale);
-    }
+    applyGumballDeltaToOriginals(pivot, snap);
   }
-
   /* ================================================================== */
   /* One-time Three.js setup: renderer, panes, controls, gumball        */
   /* ================================================================== */
@@ -1468,13 +1064,7 @@ export default function Viewport3D({
     gridRef.current = gridGroup;
 
     /* XYZ axes: red X, green Y, blue Z (visibility follows options.grid.showAxes) */
-    const axesGroup = new THREE.Group();
-    axesGroup.name = "RhinoAxes";
-    const origin = new THREE.Vector3(0, 0, 0);
-    const ax = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), origin, 22, 0xd9534f, 3, 1.6);
-    const ay = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), origin, 22, 0x5cb85c, 3, 1.6);
-    const az = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), origin, 22, 0x3d7bd9, 3, 1.6);
-    axesGroup.add(ax, ay, az);
+    const axesGroup = buildOriginAxes();
     axesGroup.visible = initialOpts?.grid.showAxes ?? true;
     scene.add(axesGroup);
     axesGroupRef.current = axesGroup;
@@ -1675,10 +1265,11 @@ export default function Viewport3D({
       keyLightRef.current = null;
       syncSizesRef.current = null;
       recordsRef.current = [];
+      curveRecordsRef.current = [];
+      pickCurvesRef.current = [];
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
   /* ================================================================== */
   /* Rebuild model geometry on data / display / selection changes       */
   /* ================================================================== */
@@ -1688,6 +1279,9 @@ export default function Viewport3D({
     const hidden = new Set(hiddenMeshIds);
     const locked = new Set(lockedMeshIds);
     const selected = new Set(selectedMeshIds);
+    const hiddenCurves = new Set(hiddenCurveIds);
+    const lockedCurves = new Set(lockedCurveIds);
+    const selectedCurves = new Set(selectedCurveIds);
 
     while (model.children.length > 0) {
       const child = model.children[0];
@@ -1695,230 +1289,53 @@ export default function Viewport3D({
       disposeObject(child);
     }
     const records: MeshRecord[] = [];
+    const curveRecords: CurveRecord[] = [];
+    const pickCurves: THREE.Object3D[] = [];
 
     const meshes: TriMeshData[] = [...(result?.meshes ?? []), ...extraMeshes];
     const curves: CurveData[] = [...(result?.curves ?? []), ...extraCurves];
-
     meshes.forEach((mesh, meshIndex) => {
       if (hidden.has(mesh.id)) return;
-      const geo = new THREE.BufferGeometry();
-      const pos = new Float32Array(mesh.positions.length * 3);
-      mesh.positions.forEach((p, i) => {
-        pos[i * 3] = p[0];
-        pos[i * 3 + 1] = p[1];
-        pos[i * 3 + 2] = p[2];
-      });
-      geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-      if (mesh.normals && mesh.normals.length === mesh.positions.length && mesh.normals.length > 0) {
-        const nor = new Float32Array(mesh.normals.length * 3);
-        mesh.normals.forEach((n, i) => {
-          nor[i * 3] = n[0];
-          nor[i * 3 + 1] = n[1];
-          nor[i * 3 + 2] = n[2];
-        });
-        geo.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
-      } else {
-        geo.computeVertexNormals();
-      }
-      if (mesh.indices && mesh.indices.length > 0) {
-        geo.setIndex(mesh.indices.slice());
-      }
-      geo.computeBoundingBox();
-      geo.computeBoundingSphere();
-
-      const isLocked = locked.has(mesh.id);
-      const isSelected = selected.has(mesh.id) && !isLocked;
-      const baseColor = meshColor(mesh.color);
-
-      let color = baseColor.clone();
-      let roughness = 0.52;
-      let metalness = 0.22;
-      let transparent = false;
-      let opacity = 1;
-      let depthWrite = true;
-      let wireframe = false;
-      let castShadow = false;
-      let receiveShadow = false;
-
-      if (displayMode === "wireframe") {
-        wireframe = true;
-        roughness = 0.85;
-        metalness = 0.02;
-      } else if (displayMode === "ghosted") {
-        transparent = true;
-        opacity = 0.28;
-        depthWrite = false;
-        roughness = 0.65;
-        metalness = 0.05;
-      } else if (displayMode === "xray") {
-        transparent = true;
-        opacity = 0.14;
-        depthWrite = false;
-        roughness = 0.4;
-        metalness = 0.05;
-      } else if (displayMode === "rendered") {
-        /* PBR Architectural Render: per-object arch material + real sun shadows. */
-        const archProps = archPropsMapRef.current?.[mesh.id];
-        let archDef: ReturnType<typeof getArchMaterial> | undefined;
-        try {
-          archDef = getArchMaterial(archProps?.materialId);
-        } catch {
-          archDef = undefined;
-        }
-        roughness = archProps?.customRoughness ?? archDef?.roughness ?? 0.34;
-        metalness = archProps?.customMetalness ?? archDef?.metalness ?? 0.04;
-        opacity = archProps?.customOpacity ?? archDef?.opacity ?? 1;
-        transparent = Boolean(archDef?.transparent) || opacity < 1;
-        if (opacity < 1) depthWrite = false;
-        if (archProps?.customColor) {
-          color = parseColorSafe(archProps.customColor, 0xffffff);
-        } else if (archProps && archDef) {
-          color = parseColorSafe(archDef.color, 0xffffff);
-        }
-        /* Without arch props, keep the mesh/layer colour but take PBR response. */
-        castShadow = true;
-        receiveShadow = true;
-      } else if (displayMode === "arctic") {
-        /* Rhino iconic white-model maquette: matte plaster, soft shadows, no edges. */
-        color = new THREE.Color("#f5f6f8");
-        roughness = 0.94;
-        metalness = 0.0;
-        castShadow = true;
-        receiveShadow = true;
-      } else if (displayMode === "technical") {
-        color = new THREE.Color("#fbfcfd");
-        roughness = 0.95;
-        metalness = 0.0;
-      } else if (displayMode === "pen") {
-        color = new THREE.Color("#f6f1e6");
-        roughness = 0.95;
-        metalness = 0.0;
-      }
-
-      if (displayMode === "xray" && !isLocked) {
-        /* keep pre-lift below via lerp after mode colour chosen */
-      }
-      if (isLocked) {
-        color.lerp(new THREE.Color(LOCKED_GRAY), 0.55);
-        roughness = 0.9;
-        metalness = 0.02;
-      }
-      if (isSelected) color.lerp(new THREE.Color(SELECTION_YELLOW), 0.32);
-      if (displayMode === "xray" && !isLocked) color.lerp(new THREE.Color(0xffffff), 0.2);
-
-      const mat = new THREE.MeshStandardMaterial({
-        color,
-        roughness,
-        metalness,
-        side: THREE.DoubleSide,
-        wireframe,
-        transparent,
-        opacity,
-        depthWrite,
-        emissive: isSelected ? new THREE.Color(SELECTION_YELLOW) : new THREE.Color(0x000000),
-        emissiveIntensity: isSelected ? 0.22 : 0,
-      });
-      const threeMesh = new THREE.Mesh(geo, mat);
-      threeMesh.name = mesh.name || mesh.id;
-      threeMesh.userData.meshId = mesh.id;
-      threeMesh.userData.meshIndex = meshIndex;
-      threeMesh.castShadow = castShadow;
-      threeMesh.receiveShadow = receiveShadow;
-      model.add(threeMesh);
-      records.push({
-        id: mesh.id,
-        object: threeMesh,
-        box: geo.boundingBox ? geo.boundingBox.clone() : new THREE.Box3(),
-      });
-
-      /* Edge overlay per mode, honouring displayOverrides.showEdges/edgeOpacity.
-         Rendered & Arctic hide edges except the selection highlight. */
-      const overrides = optionsRef.current?.displayOverrides;
-      const edgeOpacityOverride = overrides && typeof overrides.edgeOpacity === "number" && Number.isFinite(overrides.edgeOpacity) ? overrides.edgeOpacity : undefined;
-      let showEdges: boolean;
-      let edgeColor: THREE.Color;
-      let edgeOpacity: number;
-      if (displayMode === "rendered" || displayMode === "arctic") {
-        showEdges = isSelected;
-        edgeColor = new THREE.Color(SELECTION_YELLOW);
-        edgeOpacity = 1;
-      } else if (displayMode === "technical") {
-        showEdges = overrides?.showEdges !== false;
-        edgeColor = isSelected ? new THREE.Color(SELECTION_YELLOW) : new THREE.Color("#1a202c");
-        edgeOpacity = isSelected ? 1 : (edgeOpacityOverride ?? 0.92);
-      } else if (displayMode === "pen") {
-        showEdges = overrides?.showEdges !== false;
-        edgeColor = isSelected ? new THREE.Color(SELECTION_YELLOW) : new THREE.Color("#231f1a");
-        edgeOpacity = isSelected ? 1 : (edgeOpacityOverride ?? 0.95);
-      } else {
-        showEdges = overrides?.showEdges !== false;
-        edgeColor = isSelected
-          ? new THREE.Color(SELECTION_YELLOW)
-          : isLocked
-            ? new THREE.Color(0x77828d)
-            : baseColor.clone().multiplyScalar(0.42);
-        const modeOpacity = isLocked
-          ? 0.55
-          : displayMode === "xray"
-            ? 0.95
-            : displayMode === "ghosted"
-              ? 0.85
-              : displayMode === "wireframe"
-                ? 0.95
-                : isSelected
-                  ? 1
-                  : 0.6;
-        edgeOpacity = edgeOpacityOverride !== undefined && !isSelected ? edgeOpacityOverride : modeOpacity;
-      }
-      if (showEdges) {
-        const eMat = new THREE.LineBasicMaterial({
-          color: edgeColor,
-          transparent: true,
-          opacity: edgeOpacity,
-          depthTest: true,
-        });
-        if (mesh.edges && mesh.edges.length >= 2) {
-          const ePos = new Float32Array(mesh.edges.length * 3);
-          mesh.edges.forEach((p, i) => {
-            ePos[i * 3] = p[0];
-            ePos[i * 3 + 1] = p[1];
-            ePos[i * 3 + 2] = p[2];
-          });
-          const eGeo = new THREE.BufferGeometry();
-          eGeo.setAttribute("position", new THREE.BufferAttribute(ePos, 3));
-          const lines = new THREE.LineSegments(eGeo, eMat);
-          lines.name = `${threeMesh.name}__edges`;
-          model.add(lines);
-        } else {
-          const eGeo = new THREE.EdgesGeometry(geo, 30);
-          const lines = new THREE.LineSegments(eGeo, eMat);
-          lines.name = `${threeMesh.name}__edges`;
-          model.add(lines);
-        }
-      }
+      records.push(
+        buildSceneMesh({
+          model,
+          mesh,
+          meshIndex,
+          displayMode,
+          isLocked: locked.has(mesh.id),
+          isSelected: selected.has(mesh.id) && !locked.has(mesh.id),
+          archProps: archPropsMapRef.current?.[mesh.id],
+          displayOverrides: optionsRef.current?.displayOverrides,
+        }),
+      );
     });
 
     curves.forEach((curve, ci) => {
       if (!curve.points || curve.points.length < 2) return;
-      const pts = curve.points.map((p) => new THREE.Vector3(p.x, p.y, p.z));
-      const geo = new THREE.BufferGeometry().setFromPoints(pts);
-      const mat = new THREE.LineBasicMaterial({
-        color: ci % 2 === 0 ? CYAN : AMBER,
-        transparent: true,
-        opacity: 0.95,
+      const curveId = curve.id || "curve_" + ci;
+      if (hiddenCurves.has(curveId)) return;
+      const isLockedCurve = lockedCurves.has(curveId);
+      const record = buildSceneCurve({
+        model,
+        curve,
+        curveIndex: ci,
+        isLockedCurve,
+        isSelectedCurve: selectedCurves.has(curveId) && !isLockedCurve,
       });
-      const line =
-        curve.closed && pts.length > 2 ? new THREE.LineLoop(geo, mat) : new THREE.Line(geo, mat);
-      line.name = `curve_${ci}_${curve.kind}`;
-      model.add(line);
+      if (!record) return;
+      curveRecords.push(record);
+      if (!isLockedCurve) pickCurves.push(record.object);
     });
 
     recordsRef.current = records;
+    curveRecordsRef.current = curveRecords;
+    pickCurvesRef.current = pickCurves;
 
     /* Auto-fit only when the object set itself changes,
        not on every selection / display tick. */
     const signature =
-      meshes.map((m) => m.id).join("|") + `#${curves.length}${extraMeshes.length}${extraCurves.length}`;
+      meshes.map((m) => m.id).join("|") +
+      `#${curves.map((c, idx) => c.id || "curve_" + idx).join("|")}${extraMeshes.length}${extraCurves.length}`;
     if (signature !== signatureRef.current) {
       const first = signatureRef.current === "";
       signatureRef.current = signature;
@@ -1935,6 +1352,9 @@ export default function Viewport3D({
     hiddenMeshIds,
     lockedMeshIds,
     selectedMeshIds,
+    hiddenCurveIds,
+    lockedCurveIds,
+    selectedCurveIds,
     archPropsMap,
     options?.displayOverrides.showEdges,
     options?.displayOverrides.edgeOpacity,
@@ -1946,15 +1366,22 @@ export default function Viewport3D({
   useEffect(() => {
     const meshes: TriMeshData[] = [...(result?.meshes ?? []), ...extraMeshes];
     const curves: CurveData[] = [...(result?.curves ?? []), ...extraCurves];
-    snapCandidatesRef.current = buildSnapCandidates(meshes, curves, new Set(hiddenMeshIds));
-  }, [result, extraMeshes, extraCurves, hiddenMeshIds]);
+    snapCandidatesRef.current = buildSnapCandidates(
+      meshes,
+      curves,
+      new Set(hiddenMeshIds),
+      new Set(hiddenCurveIds),
+    );
+  }, [result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds]);
 
-  /* Live rubber-band preview: curves / ghost meshes / guides / markers. */
+  /* Live rubber-band preview: curves / ghost meshes / guides / markers.
+     The 3D pick-point marker (pick_point_*) survives preview rebuilds so
+     the hovered landing point never flickers/disappears between moves. */
   useEffect(() => {
     const group = previewGroupRef.current;
     if (!group) return;
-    while (group.children.length > 0) {
-      const child = group.children[0];
+    for (const child of [...group.children]) {
+      if (child.name.startsWith("pick_point_")) continue;
       group.remove(child);
       disposeObject(child);
     }
@@ -2238,7 +1665,6 @@ export default function Viewport3D({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [captureSignal]);
-
   /* Sub-object highlight overlay: amber fill offset along normal, boundary, normal arrow. */
   const subObjectColorOpt = resolvedOptions.appearance?.subObjectColor;
   useEffect(() => {
@@ -2253,52 +1679,12 @@ export default function Viewport3D({
     if (!sub) return;
     const mesh = meshesDataRef.current.get(sub.meshId);
     if (!mesh) return;
-    const normal = new THREE.Vector3(...sub.normal);
-    if (normal.lengthSq() < 1e-14) normal.set(0, 0, 1);
-    normal.normalize();
-    const offset = normal.clone().multiplyScalar(0.015);
-    const indices = mesh.indices ?? [];
-    const posArr: number[] = [];
-    for (const t of sub.triangleIndices) {
-      const vi = [indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2]];
-      for (const vIdx of vi) {
-        const p = subObjectVertex(mesh, vIdx);
-        if (!p) continue;
-        posArr.push(p[0] + offset.x, p[1] + offset.y, p[2] + offset.z);
-      }
-    }
-    if (posArr.length < 9) return;
-    const fillColor = parseColorSafe(subObjectColorOpt || optionsRef.current?.appearance.subObjectColor || "#ffae00", 0xffae00);
-    const fillGeo = new THREE.BufferGeometry();
-    fillGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(posArr), 3));
-    fillGeo.computeVertexNormals();
-    const fillMat = new THREE.MeshBasicMaterial({
-      color: fillColor,
-      transparent: true,
-      opacity: 0.45,
-      depthTest: false,
-      side: THREE.DoubleSide,
-    });
-    const fill = new THREE.Mesh(fillGeo, fillMat);
-    fill.name = "SubObjectHighlightFill";
-    fill.renderOrder = 12;
-    group.add(fill);
-    const boundary = subObjectBoundaryPoints(mesh, sub, offset);
-    if (boundary.length >= 6) {
-      const bGeo = new THREE.BufferGeometry();
-      bGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(boundary), 3));
-      const bMat = new THREE.LineBasicMaterial({ color: 0xffe14d, transparent: true, opacity: 0.98, depthTest: false });
-      const lines = new THREE.LineSegments(bGeo, bMat);
-      lines.name = "SubObjectHighlightBoundary";
-      lines.renderOrder = 13;
-      group.add(lines);
-    }
-    const arrowLen = THREE.MathUtils.clamp(Math.sqrt(Math.max(sub.area || 1, 0.0001)), 1.2, 6);
-    const centroid = new THREE.Vector3(...sub.centroid).addScaledVector(normal, 0.03);
-    const arrow = new THREE.ArrowHelper(normal, centroid, arrowLen, 0xffd84d, Math.min(0.6, arrowLen * 0.3), 0.3);
-    arrow.name = "SubObjectNormalArrow";
-    arrow.renderOrder = 14;
-    group.add(arrow);
+    buildSubObjectHighlight(
+      group,
+      mesh,
+      sub,
+      subObjectColorOpt || optionsRef.current?.appearance.subObjectColor || "#ffae00",
+    );
   }, [subObjectSelection, result, extraMeshes, subObjectColorOpt]);
 
   /* ================================================================== */
@@ -2350,7 +1736,12 @@ export default function Viewport3D({
     const selected = new Set(selectedMeshIds);
     const locked = new Set(lockedMeshIds);
     const picked = recordsRef.current.filter((r) => selected.has(r.id) && !locked.has(r.id));
-    if (picked.length === 0) {
+    const selectedCurves = new Set(selectedCurveIds);
+    const lockedCurves = new Set(lockedCurveIds);
+    const pickedCurves = curveRecordsRef.current.filter(
+      (r) => selectedCurves.has(r.id) && !lockedCurves.has(r.id),
+    );
+    if (picked.length === 0 && pickedCurves.length === 0) {
       tc.detach();
       tc.enabled = false;
       return;
@@ -2358,6 +1749,13 @@ export default function Viewport3D({
     const union = new THREE.Box3();
     let first = true;
     for (const rec of picked) {
+      rec.object.updateWorldMatrix(true, false);
+      const b = rec.box.clone().applyMatrix4(rec.object.matrixWorld);
+      if (first) union.copy(b);
+      else union.union(b);
+      first = false;
+    }
+    for (const rec of pickedCurves) {
       rec.object.updateWorldMatrix(true, false);
       const b = rec.box.clone().applyMatrix4(rec.object.matrixWorld);
       if (first) union.copy(b);
@@ -2378,6 +1776,9 @@ export default function Viewport3D({
     selectedMeshIds,
     lockedMeshIds,
     hiddenMeshIds,
+    selectedCurveIds,
+    lockedCurveIds,
+    hiddenCurveIds,
     result,
     extraMeshes,
     aids.gumball,
@@ -2398,6 +1799,7 @@ export default function Viewport3D({
     if (!interactiveSession) {
       setHoverSnap(null);
       setHoverScreen(null);
+      clearPickMarker();
     } else {
       setMarquee(null);
     }
@@ -2482,9 +1884,12 @@ export default function Viewport3D({
       const rect = wrap.getBoundingClientRect();
       const interactiveAtDown = sessionRef.current !== null;
       const grabbedGumball = !interactiveAtDown && !!transformRef.current?.dragging;
+      if (grabbedGumball && e.ctrlKey) setGumballCopy(true);
       let pickedId: string | null = null;
+      let pickedCurveId: string | null = null;
       if (e.button === 0 && !grabbedGumball && !interactiveAtDown) {
         pickedId = pickAt(e.clientX, e.clientY, pane);
+        pickedCurveId = pickCurveAt(e.clientX, e.clientY, pane);
       }
       const ctrlShiftSub = e.button === 0 && e.ctrlKey && e.shiftKey && !interactiveAtDown && !grabbedGumball;
       downInfoRef.current = {
@@ -2499,7 +1904,14 @@ export default function Viewport3D({
         ctrlShift: ctrlShiftSub,
         startedOnGumball: grabbedGumball,
         startedOnMeshId: pickedId,
-        startedOnEmpty: e.button === 0 && !interactiveAtDown && !grabbedGumball && pickedId === null && !ctrlShiftSub,
+        startedOnCurveId: pickedCurveId,
+        startedOnEmpty:
+          e.button === 0 &&
+          !interactiveAtDown &&
+          !grabbedGumball &&
+          pickedId === null &&
+          pickedCurveId === null &&
+          !ctrlShiftSub,
         marquee: false,
         interactive: interactiveAtDown,
       };
@@ -2592,12 +2004,14 @@ export default function Viewport3D({
               e.shiftKey,
             );
             if (computed) {
+              cacheHoverPick(computed, e.clientX, e.clientY, pane ?? activePaneRef.current);
               setHoverScreen({ x: e.clientX - rect.left, y: e.clientY - rect.top });
               setHoverSnap(computed.snap);
               callbacksRef.current.onViewportHoverPoint?.(computed.point, computed.snap);
             } else {
               setHoverScreen(null);
               setHoverSnap(null);
+              clearPickMarker();
             }
           } else {
             emitCursorMove(e.clientX, e.clientY, pane ?? activePaneRef.current);
@@ -2605,6 +2019,7 @@ export default function Viewport3D({
         } else if (sessionRef.current) {
           setHoverScreen(null);
           setHoverSnap(null);
+          clearPickMarker();
         }
       }
     };
@@ -2646,11 +2061,21 @@ export default function Viewport3D({
       if (down.interactive) {
         /* Interactive LMB click: snapped 3D point pick (no marquee / object select). */
         if (dist < 5) {
-          const computed = computeInteractivePoint(e.clientX, e.clientY, down.pane, e.shiftKey);
+          const cachedPick = lastHoverPickRef.current;
+          const canReusePick =
+            cachedPick !== null &&
+            cachedPick.pane === down.pane &&
+            cachedPick.stepIndex === (sessionRef.current?.stepIndex ?? -1) &&
+            Math.hypot(e.clientX - cachedPick.clientX, e.clientY - cachedPick.clientY) <= 5;
+          const computed =
+            canReusePick && cachedPick
+              ? { point: cachedPick.point, snap: cachedPick.snap }
+              : computeInteractivePoint(e.clientX, e.clientY, down.pane, e.shiftKey);
           if (computed) {
             const rect = wrap.getBoundingClientRect();
             setHoverScreen({ x: e.clientX - rect.left, y: e.clientY - rect.top });
             setHoverSnap(computed.snap);
+            cacheHoverPick(computed, e.clientX, e.clientY, down.pane);
             cb.onViewportPickPoint?.(computed.point, computed.snap);
           }
         }
@@ -2666,15 +2091,23 @@ export default function Viewport3D({
       }
 
       if (dist < 5) {
-        /* Left click pick */
-        const picked = pickAt(e.clientX, e.clientY, down.pane);
-        if (picked) {
-          cb.onSelectMeshes?.(
-            [picked],
-            down.shiftKey ? "toggle" : down.ctrlKey ? "remove" : "replace",
-          );
+        /* Left click pick: meshes AND curves; a closer curve hit wins. */
+        const pickedBoth = pickMeshAndCurveAt(e.clientX, e.clientY, down.pane);
+        const mode: "replace" | "add" | "toggle" | "remove" = down.shiftKey
+          ? "toggle"
+          : down.ctrlKey
+            ? "remove"
+            : "replace";
+        if (
+          pickedBoth.curveId &&
+          (!pickedBoth.meshId || pickedBoth.curveDistance <= pickedBoth.meshDistance)
+        ) {
+          cb.onSelectCurves?.([pickedBoth.curveId], mode);
+        } else if (pickedBoth.meshId) {
+          cb.onSelectMeshes?.([pickedBoth.meshId], mode);
         } else {
           cb.onSelectMeshes?.([], "replace");
+          cb.onSelectCurves?.([], "replace");
         }
         return;
       }
@@ -2695,7 +2128,17 @@ export default function Viewport3D({
           : e.ctrlKey
             ? "remove"
             : "replace";
+        const curveIds = computeMarqueeCurveSelection(
+          {
+            startX: down.relX,
+            startY: down.relY,
+            curX: e.clientX - rect.left,
+            curY: e.clientY - rect.top,
+          },
+          down.pane,
+        );
         cb.onSelectMeshes?.(ids, mode);
+        cb.onSelectCurves?.(curveIds, mode);
       }
     };
 
@@ -2704,6 +2147,23 @@ export default function Viewport3D({
     const onLeave = () => {
       setHoverSnap(null);
       setHoverScreen(null);
+      clearPickMarker();
+    };
+
+    /* Tap Ctrl mid-Gumball-drag toggles Copy (Rhino tap-to-copy, on Ctrl).
+       The held flag also seeds Copy when Ctrl was down at drag start;
+       keyup never clears a tapped-on Copy — only another tap, drag end,
+       or finishGumballDrag resets it. */
+    const onKeyDownGumballCopy = (e: KeyboardEvent) => {
+      if (e.key !== "Control" && e.code !== "ControlLeft" && e.code !== "ControlRight") return;
+      ctrlKeyHeldRef.current = true;
+      if (gumballDraggingRef.current && !e.repeat) {
+        setGumballCopy(!gumballCopyRef.current);
+      }
+    };
+    const onKeyUpGumballCopy = (e: KeyboardEvent) => {
+      if (e.key !== "Control" && e.code !== "ControlLeft" && e.code !== "ControlRight") return;
+      ctrlKeyHeldRef.current = false;
     };
 
     wrap.addEventListener("contextmenu", onContextMenu);
@@ -2715,6 +2175,8 @@ export default function Viewport3D({
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("keydown", onKeyDownGumballCopy);
+    window.addEventListener("keyup", onKeyUpGumballCopy);
 
     return () => {
       wrap.removeEventListener("contextmenu", onContextMenu);
@@ -2726,6 +2188,8 @@ export default function Viewport3D({
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("keydown", onKeyDownGumballCopy);
+      window.removeEventListener("keyup", onKeyUpGumballCopy);
       downInfoRef.current = null;
       ctrlDollyRef.current = null;
       setMarquee(null);
@@ -2770,9 +2234,15 @@ export default function Viewport3D({
   const objectCount = allMeshes.length + allCurves.length;
   const selectedSet = new Set(selectedMeshIds);
   const firstSelected = allMeshes.find((m) => selectedSet.has(m.id)) ?? null;
+  const selectedCurveSetHud = new Set(selectedCurveIds);
+  const firstSelectedCurve =
+    allCurves.find((c, idx) => selectedCurveSetHud.has(c.id || "curve_" + idx)) ?? null;
   const gumballModeLabel =
     aids.gumballMode === "translate" ? "M" : aids.gumballMode === "rotate" ? "R" : "S";
-  const gumballActive = aids.gumball && !interactiveSession && (selectedMeshIds.length > 0 || !!subObjectSelection);
+  const gumballActive =
+    aids.gumball &&
+    !interactiveSession &&
+    (selectedMeshIds.length > 0 || selectedCurveIds.length > 0 || !!subObjectSelection);
   const isLightBackdrop = LIGHT_BACKDROP_MODES.has(displayMode);
   const pushPullSubLabel = subObjectSelection
     ? `Face ${subObjectSelection.triangleIndices.length} tris · ${(subObjectSelection.area ?? 0).toFixed(2)}`
@@ -3058,6 +2528,32 @@ export default function Viewport3D({
         </div>
       )}
 
+      {/* Ctrl tap/hold Copy while dragging the Gumball */}
+      {gumballCopyUi && (
+        <div
+          aria-hidden
+          style={{
+            position: "absolute",
+            top: viewportLayout === "4view" ? 44 : 14,
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 10,
+            pointerEvents: "none",
+            background: "rgba(6, 78, 59, 0.92)",
+            border: "1px solid rgba(52, 211, 153, 0.85)",
+            color: "#d1fae5",
+            padding: "4px 12px",
+            borderRadius: 999,
+            fontSize: 11,
+            fontWeight: 700,
+            whiteSpace: "nowrap",
+            boxShadow: "0 4px 14px rgba(0,0,0,0.4)",
+          }}
+        >
+          {language === "zh-CN" ? "+ Copy (Ctrl) 复制" : "+ Copy (Ctrl)"}
+        </div>
+      )}
+
       {/* Active sub-object chip */}
       {subObjectSelection && pushPullSubLabel && (
         <div
@@ -3159,6 +2655,15 @@ export default function Viewport3D({
             </span>
           </span>
         )}
+        {!firstSelected && firstSelectedCurve && (
+          <span className="vp-chip">
+            <MousePointer2 size={11} /> {firstSelectedCurve.name || firstSelectedCurve.id || "curve"}
+            <span className="vp-chip__dim">
+              · curve
+              {selectedCurveIds.length > 1 ? ` · +${selectedCurveIds.length - 1}` : ""}
+            </span>
+          </span>
+        )}
       </div>
 
       {/* Bottom-left stats + display mode HUD */}
@@ -3220,7 +2725,7 @@ export default function Viewport3D({
         <span className="vp-hint">
           {isInteractive
             ? "Click viewport to pick · RMB click finish/cancel · RMB drag orbit · type value or x,y · Esc cancel"
-            : "RMB orbit / pan · Shift+RMB pan / orbit · Ctrl+RMB & wheel zoom · RMB click repeat · MMB popup · Ctrl+Shift+Click face: sub-object · drag empty: blue window / green crossing"}
+            : "RMB orbit / pan · Shift+RMB pan / orbit · Ctrl+RMB & wheel zoom · RMB click repeat · MMB popup · Ctrl+Shift+Click face: sub-object · drag empty: blue window / green crossing · Ctrl tap/hold while dragging Gumball: copy"}
         </span>
         <span className="vp-axes-legend">
           <span className="axis-x">X</span>

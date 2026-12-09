@@ -22,6 +22,10 @@ export type CurveKind =
   | "Helix";
 
 export interface CurveData {
+  id?: string;
+  name?: string;
+  layer?: string;
+  color?: [number, number, number];
   points: Vec3[];
   closed: boolean;
   kind: CurveKind;
@@ -258,6 +262,7 @@ export interface RhinoOptionsState {
     showGrid: boolean;
   };
   appearance: {
+    language: "en" | "zh-CN";
     theme: "rhino-dark" | "rhino-light";
     viewportBgTop: string;
     viewportBgBottom: string;
@@ -363,6 +368,7 @@ export interface GumballTransformDelta {
   rotateDeg: [number, number, number];
   scale: [number, number, number];
   pivot: [number, number, number];
+  copy?: boolean;
 }
 
 export interface CommandLogEntry {

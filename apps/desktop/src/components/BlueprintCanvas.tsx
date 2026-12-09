@@ -23,6 +23,7 @@ import type {
   PinValue,
   Wire,
 } from "../types/blueprint";
+import { t } from "../i18n";
 
 /* ------------------------------------------------------------------ */
 /* Constants                                                           */
@@ -84,10 +85,6 @@ function uid(prefix: string): string {
       ? crypto.randomUUID().slice(0, 8)
       : Math.random().toString(36).slice(2, 10);
   return `${prefix}_${rand}`;
-}
-
-function cloneGraph(g: BlueprintGraph): BlueprintGraph {
-  return JSON.parse(JSON.stringify(g)) as BlueprintGraph;
 }
 
 function cloneValue(v: PinValue): PinValue {
@@ -236,7 +233,7 @@ function isEditableTarget(e: KeyboardEvent): boolean {
 export interface BlueprintCanvasProps {
   graph: BlueprintGraph;
   catalog: NodeSpec[];
-  presets: BlueprintGraph[];
+  presets?: BlueprintGraph[];
   result?: EvaluationResult | null;
   selectedNodeId?: string | null;
   onSelectedNodeChange?: (id: string | null) => void;
@@ -245,7 +242,8 @@ export interface BlueprintCanvasProps {
   compiling?: boolean;
   autoEval: boolean;
   onAutoEvalChange: (v: boolean) => void;
-  onPresetSelect: (preset: BlueprintGraph) => void;
+  onPresetSelect?: (preset: BlueprintGraph) => void;
+  language?: "en" | "zh-CN";
 }
 
 type DragState =
@@ -276,14 +274,13 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const {
     graph,
     catalog,
-    presets,
     result = null,
     onGraphChange,
     onCompile,
     compiling = false,
     autoEval,
     onAutoEvalChange,
-    onPresetSelect,
+    language = "en",
   } = props;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -900,8 +897,6 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     backgroundPosition: `${pan.x}px ${pan.y}px`,
   };
 
-  const presetValue = presets.some((p) => p.name === graph.name) ? graph.name : "";
-
   return (
     <div className="bp-root">
       {/* ---------- Toolbar ---------- */}
@@ -914,7 +909,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           title="Compile / Build blueprint (Ctrl+B)"
         >
           {compiling ? <Hammer size={14} className="spin" /> : <Play size={14} />}
-          {compiling ? "Building…" : "Compile"}
+          {compiling ? t(language, "blueprint.building", "Building…") : t(language, "blueprint.build", "Compile")}
         </button>
 
         <button
@@ -928,41 +923,19 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           <span className="bp-switch__track">
             <span className="bp-switch__knob" />
           </span>
-          Auto-Eval
+          Auto-Eval {t(language, "bp.autoEval", "")}
         </button>
-
-        <label className="bp-preset-label">
-          Preset
-          <select
-            className="bp-select"
-            value={presetValue}
-            onChange={(e) => {
-              const p = presets.find((x) => x.name === e.target.value);
-              if (p) onPresetSelect(cloneGraph(p));
-            }}
-            aria-label="Load preset blueprint"
-          >
-            <option value="" disabled>
-              {presets.length ? "Load preset…" : "No presets"}
-            </option>
-            {presets.map((p) => (
-              <option key={p.name} value={p.name}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
 
         <span className="bp-toolbar__spacer" />
 
         <button type="button" className="bp-btn" onClick={openAddNodeMenu} title="Add a node (or right-click the canvas)">
-          <Plus size={14} /> Add Node
+          <Plus size={14} /> {t(language, "blueprint.addNode", "Add Node")}
         </button>
         <button type="button" className="bp-btn" onClick={autoLayout} title="Arrange nodes left-to-right by wire depth">
-          <LayoutGrid size={14} /> Auto-Layout
+          <LayoutGrid size={14} /> {t(language, "bp.autoLayout", "Auto-Layout")}
         </button>
         <button type="button" className="bp-btn" onClick={saveJson} title="Download graph as .orbp JSON">
-          <Save size={14} /> Save .orbp
+          <Save size={14} /> {t(language, "blueprint.export", "Save .orbp")}
         </button>
       </div>
 

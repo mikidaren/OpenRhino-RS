@@ -3,11 +3,12 @@ import type { CSSProperties, ReactNode } from "react";
 import { Check, ChevronDown, ChevronUp, History, Terminal, Trash2, X } from "lucide-react";
 import type { CommandLogEntry, InteractiveSessionState } from "../types/blueprint";
 import {
-  findCommandSpec,
   formatCommandOptions,
   suggestCommands,
 } from "../rhino/commands";
 import type { RhinoCommandSpec } from "../rhino/commands";
+import { t } from "../i18n/index";
+import type { AppLanguage } from "../i18n/index";
 
 export interface ActivePromptState {
   spec: RhinoCommandSpec;
@@ -15,6 +16,7 @@ export interface ActivePromptState {
 }
 
 export interface CommandBarProps {
+  language?: AppLanguage;
   logs: CommandLogEntry[];
   activePrompt: ActivePromptState | null;
   lastCommand: string | null;
@@ -36,6 +38,13 @@ function parseKeyValue(text: string): { key: string; value: string } | null {
   const match = text.trim().match(/^([A-Za-z][A-Za-z0-9_-]*)\s*=\s*(.*)$/);
   if (!match) return null;
   return { key: match[1] ?? "", value: match[2] ?? "" };
+}
+
+/** Rhino-style English-only command input: printable ASCII, never spaces. */
+const COMMAND_INPUT_FILTER = /[^A-Za-z0-9_.,=@:\-+/*?()]/g;
+
+function sanitizeCommandInput(raw: string): string {
+  return raw.replace(COMMAND_INPUT_FILTER, "");
 }
 
 /** Bold the matched prefix of a command name inside the autocomplete list. */
@@ -79,6 +88,7 @@ const INTERACTIVE_HINT =
   "Click in 3D viewport · Type value or x,y · RMB/Enter finish · Esc cancel";
 
 export default function CommandBar({
+  language,
   logs,
   activePrompt,
   lastCommand,
@@ -95,6 +105,9 @@ export default function CommandBar({
   onInteractiveOptionClick,
   onInteractiveCancel,
 }: CommandBarProps) {
+  const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
+  const tr = (key: string, fallback?: string): string => t(lang, key, fallback);
+
   const [value, setValue] = useState("");
   const [expanded, setExpanded] = useState(false);
   const [highlight, setHighlight] = useState(-1);
@@ -116,7 +129,7 @@ export default function CommandBar({
     if (!focusRequest || focusRequest.seq === lastFocusSeq.current) return;
     lastFocusSeq.current = focusRequest.seq;
     if (focusRequest.seedText !== undefined) {
-      setValue(focusRequest.seedText);
+      setValue(sanitizeCommandInput(focusRequest.seedText));
       setHighlight(-1);
       setDismissed(false);
       setHistoryIndex(null);
@@ -267,84 +280,196 @@ export default function CommandBar({
     run(text);
   };
 
+  const handleEscape = () => {
+    if (editingKey) {
+      setEditingKey(null);
+    } else if (interactiveSession) {
+      cancelInteractive();
+    } else if (activePrompt) {
+      onCancelPrompt();
+    } else if (showSuggestions) {
+      setDismissed(true);
+      setHighlight(-1);
+    } else {
+      setValue("");
+    }
+  };
+
+  // SPACEBAR = CONFIRM / EXECUTE — NEVER insert a literal space.
   const handleSpace = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    e.preventDefault();
     if (disabled) return;
-    if (interactiveSession && onInteractiveText) {
-      const text = value.trim();
-      if (text === "") {
-        e.preventDefault();
-        submitInteractive("");
+    if (interactiveSession) {
+      if (value.trim() !== "") {
+        if (onInteractiveText) submitInteractive(value);
         return;
       }
-      // Rhino Space acts as Enter after a complete option word; otherwise
-      // the space is value input (e.g. `20 15` width/depth entry).
-      if (/^(close|undo|u|c|center)$/i.test(text)) {
-        e.preventDefault();
-        submitInteractive(text);
+      if (interactiveSession.canFinishWithEnter) {
+        if (onInteractiveText) submitInteractive("");
+        else void onAcceptPrompt();
       }
       return;
     }
     if (activePrompt) {
-      if (value.trim() === "") {
-        e.preventDefault();
+      const text = value.trim();
+      if (!text) {
         void onAcceptPrompt();
         return;
       }
-      const kv = parseKeyValue(value);
+      const kv = parseKeyValue(text);
       if (kv && kv.key) {
-        e.preventDefault();
         onUpdatePromptOption(kv.key, kv.value);
         setValue("");
+        return;
       }
+      if (editingKey) {
+        onUpdatePromptOption(editingKey, text);
+        setEditingKey(null);
+        setValue("");
+        return;
+      }
+      run(text);
       return;
     }
-    if (value.trim() === "") {
-      e.preventDefault();
+    const text = value.trim();
+    if (!text) {
       onRepeatLast();
       return;
     }
-    if (/\s/.test(value.trim())) return; // typing arguments — let the space in
-    if (showSuggestions && safeHighlight >= 0) {
-      const picked = suggestions[safeHighlight];
+    if (showSuggestions) {
+      const picked = suggestions[safeHighlight >= 0 ? safeHighlight : 0];
       if (picked) {
-        e.preventDefault();
         run(picked.name);
         return;
       }
     }
-    const spec = findCommandSpec(value.trim());
-    if (spec) {
-      e.preventDefault();
-      run(spec.name);
+    run(text);
+  };
+
+  // Clear a stuck IME composition buffer (blur + refocus on a microtask).
+  const resetImeComposition = () => {
+    const el = inputRef.current;
+    if (!el) return;
+    const pos = typeof el.selectionStart === "number" ? el.selectionStart : el.value.length;
+    el.blur();
+    queueMicrotask(() => {
+      el.focus();
+      try {
+        el.setSelectionRange(pos, pos);
+      } catch {
+        el.focus();
+      }
+    });
+  };
+
+  const appendAsciiAtCaret = (ch: string) => {
+    const clean = sanitizeCommandInput(ch);
+    if (!clean) return;
+    const el = inputRef.current;
+    if (el && typeof el.selectionStart === "number") {
+      const start = el.selectionStart;
+      const end = el.selectionEnd ?? start;
+      setValue(sanitizeCommandInput(value.slice(0, start) + clean + value.slice(end)));
+      setHighlight(-1);
+      setDismissed(false);
+      setHistoryIndex(null);
+      queueMicrotask(() => {
+        try {
+          el.focus();
+          el.setSelectionRange(start + clean.length, start + clean.length);
+        } catch {
+          el.focus();
+        }
+      });
       return;
     }
-    // Ghost autocomplete: Space executes the #1 highlighted match.
-    if (ghostSuffix) {
-      const top = suggestions[0];
-      if (top) {
-        e.preventDefault();
-        run(top.name);
+    setValue((prev) => sanitizeCommandInput(prev + clean));
+  };
+
+  const deleteCharBeforeCaret = () => {
+    const el = inputRef.current;
+    if (el && typeof el.selectionStart === "number") {
+      const start = el.selectionStart;
+      const end = el.selectionEnd ?? start;
+      if (end > start) {
+        setValue(sanitizeCommandInput(value.slice(0, start) + value.slice(end)));
+      } else if (start > 0) {
+        setValue(sanitizeCommandInput(value.slice(0, start - 1) + value.slice(start)));
       }
+      return;
     }
+    setValue((prev) => sanitizeCommandInput(prev.slice(0, -1)));
+  };
+
+  // Chinese IME active (`e.key === "Process"` / `e.isComposing`): translate
+  // the physical `e.code` straight to ASCII, or execute Space/Enter/Esc now.
+  const handleImePhysicalKey = (e: React.KeyboardEvent<HTMLInputElement>): boolean => {
+    const code = e.code;
+    if (code === "Space") {
+      e.preventDefault();
+      resetImeComposition();
+      handleSpace(e);
+      return true;
+    }
+    if (code === "Enter" || code === "NumpadEnter") {
+      e.preventDefault();
+      resetImeComposition();
+      submitCurrent();
+      return true;
+    }
+    if (code === "Escape") {
+      e.preventDefault();
+      resetImeComposition();
+      handleEscape();
+      return true;
+    }
+    if (code === "Backspace") {
+      e.preventDefault();
+      deleteCharBeforeCaret();
+      resetImeComposition();
+      return true;
+    }
+    let ch: string | null = null;
+    if (/^Key[A-Z]$/.test(code)) {
+      const letter = code.slice(3);
+      ch = e.shiftKey ? letter : letter.toLowerCase();
+    } else if (/^Digit[0-9]$/.test(code)) {
+      ch = code.slice(5);
+    } else if (code === "Minus") ch = "-";
+    else if (code === "Equal") ch = "=";
+    else if (code === "Comma") ch = ",";
+    else if (code === "Period") ch = ".";
+    else if (code === "Slash") ch = "/";
+    if (ch) {
+      e.preventDefault();
+      appendAsciiAtCaret(ch);
+      resetImeComposition();
+      return true;
+    }
+    return false;
   };
 
   const onInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (disabled) return;
 
+    // Windows Chinese IME: physical e.code drives ASCII input directly.
+    if (e.nativeEvent.isComposing || e.key === "Process") {
+      if (handleImePhysicalKey(e)) return;
+      if (e.key === "Process") {
+        e.preventDefault();
+        const cleaned = sanitizeCommandInput(e.currentTarget.value);
+        if (cleaned !== e.currentTarget.value) {
+          e.currentTarget.value = cleaned;
+          setValue(cleaned);
+        }
+        resetImeComposition();
+        return;
+      }
+    }
+
     if (e.key === "Escape") {
       e.preventDefault();
-      if (editingKey) {
-        setEditingKey(null);
-      } else if (interactiveSession) {
-        cancelInteractive();
-      } else if (activePrompt) {
-        onCancelPrompt();
-      } else if (showSuggestions) {
-        setDismissed(true);
-        setHighlight(-1);
-      } else {
-        setValue("");
-      }
+      handleEscape();
       return;
     }
 
@@ -404,12 +529,13 @@ export default function CommandBar({
       return;
     }
 
-    if (e.key === " " || e.key === "Spacebar") {
+    if (e.key === " " || e.key === "Spacebar" || e.code === "Space") {
+      e.preventDefault();
       handleSpace(e);
       return;
     }
 
-    if (e.key === "Enter") {
+    if (e.key === "Enter" || e.code === "NumpadEnter") {
       e.preventDefault();
       submitCurrent();
     }
@@ -476,7 +602,7 @@ export default function CommandBar({
       <div
         ref={logRef}
         className={`command-bar__history${expanded ? " is-expanded" : ""}`}
-        aria-label="Command history"
+        aria-label={tr("command.historyAria", "Command history")}
         style={
           expanded
             ? { height: 132, overflowY: "auto", padding: "5px 12px" }
@@ -485,7 +611,7 @@ export default function CommandBar({
       >
         {visibleLogs.length === 0 ? (
           <div className="command-bar__history-empty">
-            No commands yet — type below, or press Enter/Space on an empty line to repeat the last command.
+            {tr("command.historyEmpty", "No commands yet — type below, or press Enter/Space on an empty line to repeat the last command.")}
           </div>
         ) : (
           visibleLogs.map((entry) => (
@@ -527,10 +653,10 @@ export default function CommandBar({
                 whiteSpace: "nowrap",
               }}
             >
-              {INTERACTIVE_HINT}
+              {tr("command.interactiveHint", INTERACTIVE_HINT)}
             </span>
           </div>
-          <div className="command-bar__options" aria-label="Interactive command options">
+          <div className="command-bar__options" aria-label={tr("command.optionsAria", "Interactive command options")}>
             <span className="command-bar__options-name">{interactiveSession.commandName}:</span>
             <span className="command-bar__paren">(</span>
             {interactiveOptions.map(([key, current]) => (
@@ -539,7 +665,7 @@ export default function CommandBar({
                 type="button"
                 className="command-option-pill"
                 disabled={disabled}
-                title={`Set ${key}`}
+                title={`${tr("command.set", "Set")} ${key}`}
                 onClick={() => handleInteractiveOptionClick(key, current)}
               >
                 <span className="command-option-pill__key">{key}=</span>
@@ -551,12 +677,12 @@ export default function CommandBar({
                 type="button"
                 className="command-option-pill"
                 disabled={disabled}
-                title="Close curve and finish (Close)"
+                title={tr("command.closeTitle", "Close curve and finish (Close)")}
                 onClick={() => {
                   if (onInteractiveText) submitInteractive("close");
                 }}
               >
-                Close
+                {tr("command.close", "Close")}
               </button>
             )}
             {interactiveSession.pickedPoints.length > 0 && (
@@ -564,12 +690,12 @@ export default function CommandBar({
                 type="button"
                 className="command-option-pill"
                 disabled={disabled}
-                title="Undo last picked point (Undo)"
+                title={tr("command.undoTitle", "Undo last picked point (Undo)")}
                 onClick={() => {
                   if (onInteractiveText) submitInteractive("u");
                 }}
               >
-                Undo
+                {tr("command.undo", "Undo")}
               </button>
             )}
             <span className="command-bar__paren">)</span>
@@ -578,7 +704,7 @@ export default function CommandBar({
                 type="button"
                 className="command-prompt-btn command-prompt-btn--accept"
                 disabled={disabled}
-                title="Finish (Enter/RMB)"
+                title={tr("command.finishTitle", "Finish (Enter/RMB)")}
                 onClick={() => {
                   if (!submitInteractive("")) void onAcceptPrompt();
                 }}
@@ -591,7 +717,7 @@ export default function CommandBar({
               type="button"
               className="command-prompt-btn command-prompt-btn--cancel"
               disabled={disabled}
-              title="Cancel (Esc)"
+              title={tr("command.cancelTitle", "Cancel (Esc)")}
               onClick={cancelInteractive}
               style={iconBtnStyle}
             >
@@ -607,7 +733,7 @@ export default function CommandBar({
           <div className="command-bar__prompt-text">{activePrompt.spec.prompt}</div>
           <div
             className="command-bar__options"
-            aria-label="Command options"
+            aria-label={tr("command.legacyOptionsAria", "Command options")}
             title={formatCommandOptions(activePrompt.spec, activePrompt.values)}
           >
             <span className="command-bar__options-name">{activePrompt.spec.name}:</span>
@@ -625,8 +751,8 @@ export default function CommandBar({
                       disabled={disabled}
                       spellCheck={false}
                       autoComplete="off"
-                      aria-label={`Edit ${option.key}`}
-                      onChange={(e) => setEditDraft(e.target.value)}
+                      aria-label={`${tr("command.edit", "Edit")} ${option.key}`}
+                      onChange={(e) => setEditDraft(sanitizeCommandInput(e.target.value))}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
                           e.preventDefault();
@@ -651,7 +777,7 @@ export default function CommandBar({
                   type="button"
                   className="command-option-pill"
                   disabled={disabled}
-                  title={`Set ${option.key} (${option.kind})`}
+                  title={`${tr("command.set", "Set")} ${option.key} (${option.kind})`}
                   onClick={() => startEditOption(option.key, current)}
                 >
                   <span className="command-option-pill__key">{option.key}=</span>
@@ -665,7 +791,7 @@ export default function CommandBar({
                 type="button"
                 className="command-prompt-btn command-prompt-btn--accept"
                 disabled={disabled}
-                title="Accept (Enter/Space on empty line)"
+                title={tr("command.acceptTitle", "Accept (Enter/Space on empty line)")}
                 onClick={() => void onAcceptPrompt()}
                 style={iconBtnStyle}
               >
@@ -675,7 +801,7 @@ export default function CommandBar({
                 type="button"
                 className="command-prompt-btn command-prompt-btn--cancel"
                 disabled={disabled}
-                title="Cancel (Esc)"
+                title={tr("command.cancelTitle", "Cancel (Esc)")}
                 onClick={onCancelPrompt}
                 style={iconBtnStyle}
               >
@@ -689,7 +815,7 @@ export default function CommandBar({
       {/* Command: line */}
       <div className="command-bar__row">
         <span className="command-bar__prompt">
-          <Terminal size={13} /> Command:
+          <Terminal size={13} /> {tr("command.label", "Command:")}
         </span>
         <div className="command-bar__input-wrap">
           {ghostSuffix && (
@@ -719,26 +845,78 @@ export default function CommandBar({
             value={value}
             disabled={disabled}
             onChange={(e) => {
-              setValue(e.target.value);
+              setValue(sanitizeCommandInput(e.target.value));
               setHighlight(-1);
               setDismissed(false);
               setHistoryIndex(null);
             }}
+            onCompositionStart={(e) => {
+              const cleaned = sanitizeCommandInput(e.currentTarget.value);
+              if (cleaned !== e.currentTarget.value) {
+                e.currentTarget.value = cleaned;
+                setValue(cleaned);
+                resetImeComposition();
+              }
+            }}
+            onCompositionUpdate={(e) => {
+              const cleaned = sanitizeCommandInput(e.currentTarget.value);
+              if (cleaned !== e.currentTarget.value) {
+                e.currentTarget.value = cleaned;
+                setValue(cleaned);
+              }
+            }}
+            onCompositionEnd={(e) => {
+              const cleaned = sanitizeCommandInput(e.currentTarget.value);
+              const hadNonAscii =
+                cleaned !== e.currentTarget.value || /[^\x00-\x7F]/.test(e.data ?? "");
+              if (cleaned !== e.currentTarget.value) {
+                e.currentTarget.value = cleaned;
+              }
+              setValue(cleaned);
+              if (hadNonAscii) resetImeComposition();
+            }}
             onKeyDown={onInputKeyDown}
             placeholder={
               interactiveSession
-                ? "Type value, x,y or Key=Value — Enter/RMB finish, Esc cancel…"
+                ? tr("command.placeholder.interactive", "Type value, x,y or Key=Value — Enter/RMB finish, Esc cancel…")
                 : activePrompt
-                  ? "Type Key=Value, or press Enter/Space to accept, Esc to cancel…"
-                  : "Type a command — Box, ZE, Move 10,0,5… (Enter/Space on empty repeats)"
+                  ? tr("command.placeholder.prompt", "Type Key=Value, or press Enter/Space to accept, Esc to cancel…")
+                  : tr("command.placeholder.normal", "Type a command — Box, ZE, Move 10,0,5… (Enter/Space on empty repeats)")
             }
-            aria-label="Rhino command input"
+            aria-label={tr("command.inputAria", "Rhino command input")}
             spellCheck={false}
             autoComplete="off"
-            style={ghostSuffix ? { background: "transparent", position: "relative", zIndex: 1 } : undefined}
+            style={{
+              paddingRight: 36,
+              ...(ghostSuffix ? { background: "transparent", position: "relative", zIndex: 1 } : {}),
+            }}
           />
+          <span
+            className="command-bar__en-badge"
+            aria-hidden="true"
+            title={tr("command.enBadgeTitle", "English-only command input — Space/Enter confirms, never inserts a space")}
+            style={{
+              position: "absolute",
+              right: 8,
+              top: "50%",
+              transform: "translateY(-50%)",
+              zIndex: 2,
+              fontSize: 9,
+              fontWeight: 700,
+              letterSpacing: "0.08em",
+              lineHeight: 1.4,
+              padding: "1px 5px",
+              borderRadius: 4,
+              border: "1px solid rgba(255,255,255,0.18)",
+              color: "var(--text-3)",
+              background: "rgba(0,0,0,0.25)",
+              pointerEvents: "none",
+            }}
+          >
+            EN
+          </span>
           {showSuggestions && (
-            <div role="listbox" aria-label="Command suggestions" className="command-bar__suggestions">
+            <div role="listbox" aria-label={tr("command.suggestionsAria", "Command suggestions")} className="command-bar__suggestions">
               {suggestions.map((spec, i) => (
                 <button
                   key={spec.name}
@@ -779,17 +957,17 @@ export default function CommandBar({
           className="command-bar__repeat"
           disabled={disabled || !lastCommand}
           onClick={onRepeatLast}
-          title={lastCommand ? `Repeat ${lastCommand} (Enter/Space on empty line)` : "No previous command"}
+          title={lastCommand ? `${tr("command.repeatTitlePrefix", "Repeat")} ${lastCommand} (Enter/Space)` : tr("command.noPrevious", "No previous command")}
         >
           <History size={12} />
-          Last: {lastCommand ?? "—"}
+          {tr("command.last", "Last:")} {lastCommand ?? "—"}
         </button>
 
         <button
           type="button"
           className="command-bar__icon-btn command-bar__expand-btn"
           aria-expanded={expanded}
-          title={expanded ? "Show fewer history lines (2)" : "Show more history lines (6)"}
+          title={expanded ? tr("command.showFewerLines", "Show fewer history lines (2)") : tr("command.showMoreLines", "Show more history lines (6)")}
           onClick={() => setExpanded((v) => !v)}
           style={iconBtnStyle}
         >
@@ -799,7 +977,7 @@ export default function CommandBar({
           type="button"
           className="command-bar__icon-btn command-bar__clear-btn"
           disabled={disabled || !onClearLogs || logs.length === 0}
-          title="Clear command history"
+          title={tr("command.clearTitle", "Clear command history")}
           onClick={onClearLogs}
           style={iconBtnStyle}
         >

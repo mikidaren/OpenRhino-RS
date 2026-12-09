@@ -20,6 +20,7 @@
 import type {
   ArchCategory,
   ArchLevelDef,
+  CurveData,
   ArchMaterialDef,
   ArchMaterialId,
   ArchObjectProps,
@@ -93,6 +94,7 @@ export const DEFAULT_RHINO_OPTIONS: RhinoOptionsState = {
     showGrid: true,
   },
   appearance: {
+    language: "en",
     theme: "rhino-dark",
     viewportBgTop: "#18202b",
     viewportBgBottom: "#0c1016",
@@ -188,6 +190,12 @@ function sanitizeRhinoOptions(opts: RhinoOptionsState): RhinoOptionsState {
   if (!Number.isFinite(clean.displayPrecision)) clean.displayPrecision = 2;
   clean.displayPrecision = Math.min(4, Math.max(0, Math.round(clean.displayPrecision)));
   if (!isRecord(clean.customAliases)) clean.customAliases = {};
+  if (!clean.appearance || typeof clean.appearance !== "object") {
+    clean.appearance = { ...DEFAULT_RHINO_OPTIONS.appearance };
+  }
+  if (clean.appearance.language !== "en" && clean.appearance.language !== "zh-CN") {
+    clean.appearance.language = "en";
+  }
   return clean;
 }
 
@@ -998,4 +1006,103 @@ export function resizeMeshToDimensions(
   result.edges = mesh.edges.map(transform);
   recomputeNormals(result);
   return result;
+}
+
+/* ===================================================================== */
+/* Curve transform (Move / Copy source geometry / Rotate / Scale /       */
+/* Mirror / Gumball drag for selected curves)                            */
+/* ===================================================================== */
+
+export interface CurveTransformOptions {
+  translate?: [number, number, number];
+  rotateDeg?: [number, number, number];
+  scale?: [number, number, number];
+  pivot?: [number, number, number];
+  mirrorNormal?: [number, number, number];
+}
+
+function finiteTriple(v: [number, number, number] | undefined, fallback: Pt): Pt {
+  if (!v || !isFinitePt(v)) return [...fallback] as Pt;
+  return [v[0], v[1], v[2]];
+}
+
+/**
+ * Pure curve transform: mirror about the plane through `pivot` with
+ * `mirrorNormal` (if given), then scale about `pivot`, then rotate about
+ * `pivot` (Euler degrees, X then Y then Z), then translate. The input curve
+ * is never mutated; id/name/layer/color/kind/closed are preserved (copied).
+ * Non-finite option components fall back to identity for that part.
+ */
+export function transformCurveLocal(curve: CurveData, opts: CurveTransformOptions): CurveData {
+  const translate = finiteTriple(opts.translate, [0, 0, 0]);
+  const rotateDeg = finiteTriple(opts.rotateDeg, [0, 0, 0]);
+  const scale = opts.scale && isFinitePt(opts.scale) ? [opts.scale[0], opts.scale[1], opts.scale[2]] as Pt : [1, 1, 1] as Pt;
+
+  // Default pivot: bounding-box centre of the curve (origin when empty).
+  let pivot: Pt = [0, 0, 0];
+  if (opts.pivot && isFinitePt(opts.pivot)) {
+    pivot = [opts.pivot[0], opts.pivot[1], opts.pivot[2]];
+  } else if (curve.points.length > 0) {
+    const min: Pt = [Infinity, Infinity, Infinity];
+    const max: Pt = [-Infinity, -Infinity, -Infinity];
+    for (const p of curve.points) {
+      if (p.x < min[0]) min[0] = p.x;
+      if (p.y < min[1]) min[1] = p.y;
+      if (p.z < min[2]) min[2] = p.z;
+      if (p.x > max[0]) max[0] = p.x;
+      if (p.y > max[1]) max[1] = p.y;
+      if (p.z > max[2]) max[2] = p.z;
+    }
+    pivot = [
+      (min[0] + max[0]) / 2,
+      (min[1] + max[1]) / 2,
+      (min[2] + max[2]) / 2,
+    ];
+  }
+
+  const mirrorN: Pt | null =
+    opts.mirrorNormal && isFinitePt(opts.mirrorNormal) && lengthPt(opts.mirrorNormal) > 1e-12
+      ? normalizePt([opts.mirrorNormal[0], opts.mirrorNormal[1], opts.mirrorNormal[2]], [0, 0, 1])
+      : null;
+
+  const radX = (rotateDeg[0] * Math.PI) / 180;
+  const radY = (rotateDeg[1] * Math.PI) / 180;
+  const radZ = (rotateDeg[2] * Math.PI) / 180;
+  const cosX = Math.cos(radX); const sinX = Math.sin(radX);
+  const cosY = Math.cos(radY); const sinY = Math.sin(radY);
+  const cosZ = Math.cos(radZ); const sinZ = Math.sin(radZ);
+
+  const points = curve.points.map((p) => {
+    let pt: Pt = [p.x, p.y, p.z];
+    // Mirror across plane (pivot, mirrorN): p' = p - 2 * ((p-pivot)·n) * n
+    if (mirrorN) {
+      const d = dotPt(subPt(pt, pivot), mirrorN);
+      pt = subPt(pt, scalePt(mirrorN, 2 * d));
+    }
+    // Scale about pivot (per-axis).
+    pt = [
+      pivot[0] + (pt[0] - pivot[0]) * scale[0],
+      pivot[1] + (pt[1] - pivot[1]) * scale[1],
+      pivot[2] + (pt[2] - pivot[2]) * scale[2],
+    ];
+    // Rotate about pivot: X, then Y, then Z.
+    let x = pt[0] - pivot[0]; let y = pt[1] - pivot[1]; let z = pt[2] - pivot[2];
+    let ny = y * cosX - z * sinX; let nz = y * sinX + z * cosX; y = ny; z = nz;
+    let nx = x * cosY + z * sinY; nz = -x * sinY + z * cosY; x = nx; z = nz;
+    nx = x * cosZ - y * sinZ; ny = x * sinZ + y * cosZ; x = nx; y = ny;
+    pt = [pivot[0] + x, pivot[1] + y, pivot[2] + z];
+    // Translate.
+    pt = addPt(pt, translate);
+    return { x: pt[0], y: pt[1], z: pt[2] };
+  });
+
+  return {
+    id: curve.id,
+    name: curve.name,
+    layer: curve.layer,
+    color: curve.color ? [curve.color[0], curve.color[1], curve.color[2]] : undefined,
+    points,
+    closed: curve.closed,
+    kind: curve.kind,
+  };
 }

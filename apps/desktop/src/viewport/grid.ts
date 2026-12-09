@@ -1,0 +1,52 @@
+import * as THREE from "three";
+import type { RhinoOptionsState } from "../types/blueprint";
+import { finiteOr } from "./constants";
+
+/* CPlane grid built from live RhinoOptionsState.grid (count/minorSpacing/majorEvery).
+   size = count * minorSpacing so GridHelper spacing == minorSpacing. */
+export function buildCPlaneGrid(
+  grid: RhinoOptionsState["grid"] | undefined,
+  light: boolean,
+): THREE.Group {
+  const group = new THREE.Group();
+  group.name = "RhinoCPlaneGrid";
+  const count = THREE.MathUtils.clamp(Math.round(finiteOr(grid?.count, 140)) || 140, 10, 600);
+  const minorSpacing = finiteOr(grid?.minorSpacing, 1) > 0 ? finiteOr(grid?.minorSpacing, 1) : 1;
+  const majorEvery = Math.max(1, Math.round(finiteOr(grid?.majorEvery, 10)) || 10);
+  const size = count * minorSpacing;
+  const minor = new THREE.GridHelper(
+    size,
+    count,
+    light ? 0xc3ccd6 : 0x252a33,
+    light ? 0xc3ccd6 : 0x252a33,
+  );
+  minor.rotation.x = Math.PI / 2;
+  minor.position.z = -0.02;
+  minor.name = "grid-minor";
+  const minorMat = minor.material as THREE.LineBasicMaterial;
+  minorMat.transparent = true;
+  minorMat.opacity = light ? 0.55 : 0.55;
+  group.add(minor);
+  const majorDiv = Math.max(1, Math.round(count / majorEvery));
+  const major = new THREE.GridHelper(size, majorDiv, light ? 0x8fa0b3 : 0x313845, light ? 0x8fa0b3 : 0x313845);
+  major.rotation.x = Math.PI / 2;
+  major.position.z = -0.01;
+  major.name = "grid-major";
+  const majorMat = major.material as THREE.LineBasicMaterial;
+  majorMat.transparent = true;
+  majorMat.opacity = light ? 0.8 : 0.95;
+  group.add(major);
+  return group;
+}
+
+/* XYZ axes: red X, green Y, blue Z (visibility follows options.grid.showAxes) */
+export function buildOriginAxes(): THREE.Group {
+    const axesGroup = new THREE.Group();
+    axesGroup.name = "RhinoAxes";
+    const origin = new THREE.Vector3(0, 0, 0);
+    const ax = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), origin, 22, 0xd9534f, 3, 1.6);
+    const ay = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), origin, 22, 0x5cb85c, 3, 1.6);
+    const az = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), origin, 22, 0x3d7bd9, 3, 1.6);
+    axesGroup.add(ax, ay, az);
+  return axesGroup;
+}

@@ -1,87 +1,28 @@
+import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import {
-  ArrowUpDown,
   Axis3d,
-  Ban,
-  Box,
-  Bug,
-  Camera,
-  Circle,
-  CircleDot,
-  Command,
-  Cone,
-  Contrast,
-  Copy,
-  Cylinder,
-  Disc,
-  Dna,
-  Donut,
-  Download,
-  DraftingCompass,
-  Eye,
-  EyeOff,
-  FlipHorizontal2,
-  Ghost,
-  Hammer,
-  Hexagon,
-  History,
-  Info,
   Keyboard,
-  Layers,
   LayoutDashboard,
-  LayoutGrid,
-  LifeBuoy,
-  Link,
-  Lock,
-  LockOpen,
-  Magnet,
-  Maximize,
-  Minimize2,
-  Minus,
   Monitor,
   MousePointer2,
-  Move,
-  Orbit,
-  Pentagon,
-  PenTool,
-  Plus,
-  Pyramid,
-  RectangleHorizontal,
-  Redo2,
-  RefreshCw,
-  Rotate3d,
-  RotateCw,
-  Ruler,
-  Scaling,
-  Scan,
-  Scissors,
   Settings,
-  Shell,
-  Shuffle,
-  Snowflake,
   SquareDashed,
-  Spline,
-  Sun,
-  Torus,
-  Trash2,
-  Undo2,
-  Upload,
-  Waypoints,
-  Zap,
-  ZoomIn,
 } from "lucide-react";
-import type { LucideIcon } from "lucide-react";
 import type { DisplayMode, ViewportLayout } from "../types/blueprint";
 import { findCommandSpec } from "../rhino/commands";
+import {
+  DISPLAY_MODES,
+  RIBBON_GROUPS,
+  RIBBON_TABS,
+  SIDEBAR_SLOTS,
+  iconForCommand,
+} from "../rhino/toolbarConfig";
+import type { RibbonTabId, SidebarSlot } from "../rhino/toolbarConfig";
+import { t } from "../i18n/index";
+import type { AppLanguage } from "../i18n/index";
 
-export type RibbonTabId =
-  | "Standard"
-  | "Curve"
-  | "Solid"
-  | "Transform"
-  | "Display"
-  | "FreeCAD"
-  | "Blueprint";
+export type { RibbonTabId };
 
 export interface RhinoTopToolbarProps {
   activeTab: RibbonTabId;
@@ -95,275 +36,38 @@ export interface RhinoTopToolbarProps {
   /** Opens the Rhino Options dialog (Ctrl+,). Falls back to running
       the `Options` command when omitted. */
   onOpenOptions?: () => void;
+  language?: AppLanguage;
 }
 
 export interface RhinoLeftSidebarProps {
   activeCommand: string | null;
   onRunCommand: (cmd: string) => void;
+  language?: AppLanguage;
 }
 
-function iconForCommand(name: string): LucideIcon {
-  switch (name) {
-    case "Line":
-      return Minus;
-    case "Polyline":
-      return Waypoints;
-    case "Circle":
-    case "Sphere":
-      return Circle;
-    case "Arc":
-      return DraftingCompass;
-    case "Rectangle":
-      return RectangleHorizontal;
-    case "Polygon":
-      return Pentagon;
-    case "Helix":
-      return Dna;
-    case "InterpCrv":
-      return PenTool;
-    case "Box":
-      return Box;
-    case "Cylinder":
-      return Cylinder;
-    case "Cone":
-      return Cone;
-    case "Torus":
-      return Torus;
-    case "Plane":
-      return SquareDashed;
-    case "ExtrudeCrv":
-      return Box;
-    case "Revolve":
-      return RefreshCw;
-    case "Loft":
-      return Layers;
-    case "Pipe":
-      return Donut;
-    case "PushPull":
-      return ArrowUpDown;
-    case "Inset":
-      return Minimize2;
-    case "Options":
-      return Settings;
-    case "ViewCaptureToFile":
-      return Camera;
-    case "Sun":
-      return Sun;
-    case "TwistTower":
-      return Shell;
-    case "Pavilion":
-      return Pyramid;
-    case "Flange":
-      return Disc;
-    case "Move":
-      return Move;
-    case "Copy":
-      return Copy;
-    case "Rotate":
-      return RotateCw;
-    case "Scale":
-    case "Scale1D":
-      return Scaling;
-    case "Mirror":
-      return FlipHorizontal2;
-    case "Twist":
-      return Rotate3d;
-    case "ArrayLinear":
-      return LayoutGrid;
-    case "ArrayPolar":
-      return Orbit;
-    case "Join":
-      return Link;
-    case "Delete":
-      return Trash2;
-    case "Undo":
-      return Undo2;
-    case "Redo":
-      return Redo2;
-    case "BooleanUnion":
-      return Plus;
-    case "BooleanDifference":
-      return Scissors;
-    case "BooleanIntersection":
-      return CircleDot;
-    case "SyncFreeCAD":
-      return RefreshCw;
-    case "Import":
-      return Download;
-    case "ExportSTEP":
-    case "ExportIGES":
-    case "ExportOBJ":
-    case "ExportSTL":
-      return Upload;
-    case "SelAll":
-      return MousePointer2;
-    case "SelNone":
-      return Ban;
-    case "SelLast":
-      return History;
-    case "Invert":
-      return Shuffle;
-    case "Hide":
-      return EyeOff;
-    case "Show":
-      return Eye;
-    case "Isolate":
-      return Scan;
-    case "Lock":
-      return Lock;
-    case "Unlock":
-      return LockOpen;
-    case "What":
-      return Info;
-    case "Distance":
-      return Ruler;
-    case "BoundingBox":
-      return SquareDashed;
-    case "Volume":
-      return Box;
-    case "Area":
-      return LayoutGrid;
-    case "Help":
-      return LifeBuoy;
-    case "ZoomExtents":
-      return Maximize;
-    case "ZoomSelected":
-      return ZoomIn;
-    case "4View":
-      return LayoutDashboard;
-    case "Top":
-    case "Front":
-    case "Right":
-      return Monitor;
-    case "Perspective":
-      return Orbit;
-    case "Shaded":
-      return Contrast;
-    case "Wireframe":
-      return Hexagon;
-    case "Ghosted":
-      return Ghost;
-    case "XRay":
-      return Zap;
-    case "Rendered":
-      return Camera;
-    case "Arctic":
-      return Snowflake;
-    case "Technical":
-      return DraftingCompass;
-    case "Pen":
-      return PenTool;
-    case "Grid":
-      return LayoutGrid;
-    case "Ortho":
-      return Plus;
-    case "Osnap":
-      return Magnet;
-    case "Gumball":
-      return Axis3d;
-    case "Build":
-      return Hammer;
-    case "Grasshopper":
-      return Bug;
-    default:
-      return Command;
-  }
-}
-
-function tooltipFor(name: string): string {
+function tooltipFor(name: string, lang: AppLanguage = "en"): string {
   const spec = findCommandSpec(name);
   if (!spec) return name;
   const aliasHint = spec.aliases.length > 0 ? ` [${spec.aliases.join("] [")}]` : "";
   const shortcutHint = spec.shortcut ? ` (${spec.shortcut})` : "";
-  return `${spec.name}${aliasHint}${shortcutHint} — ${spec.summary}`;
+  const summary = t(lang, `cmd.${spec.name}`, spec.summary);
+  return `${spec.name}${aliasHint}${shortcutHint} — ${summary}`;
 }
-
-interface RibbonGroup {
-  label: string;
-  commands: string[];
-}
-
-const RIBBON_TABS: { id: RibbonTabId; icon: LucideIcon }[] = [
-  { id: "Standard", icon: Command },
-  { id: "Curve", icon: Spline },
-  { id: "Solid", icon: Box },
-  { id: "Transform", icon: Move },
-  { id: "Display", icon: Eye },
-  { id: "FreeCAD", icon: SquareDashed },
-  { id: "Blueprint", icon: DraftingCompass },
-];
-
-const RIBBON_GROUPS: Record<RibbonTabId, RibbonGroup[]> = {
-  Standard: [
-    { label: "Create", commands: ["Box", "Cylinder", "Sphere", "Cone", "Torus", "Plane"] },
-    { label: "Curve", commands: ["Line", "Polyline", "Circle", "Arc", "Rectangle", "Polygon"] },
-    { label: "Select", commands: ["SelAll", "SelNone", "SelLast", "Invert"] },
-    { label: "Edit", commands: ["Undo", "Redo", "Delete", "Join"] },
-    { label: "Analyze", commands: ["What", "Distance", "BoundingBox", "Volume", "Area", "Help"] },
-    { label: "File & Options", commands: ["Options", "ViewCaptureToFile", "Import", "ExportSTEP"] },
-  ],
-  Curve: [
-    { label: "Draw", commands: ["Line", "Polyline", "InterpCrv", "Circle", "Arc", "Rectangle", "Polygon"] },
-    { label: "More", commands: ["Helix"] },
-    { label: "Solid From Curve", commands: ["ExtrudeCrv", "Pipe", "Revolve", "Loft"] },
-  ],
-  Solid: [
-    { label: "Primitives", commands: ["Box", "Cylinder", "Sphere", "Cone", "Torus", "Plane"] },
-    { label: "Build", commands: ["ExtrudeCrv", "Revolve", "Loft", "Pipe", "TwistTower", "Pavilion", "Flange"] },
-    { label: "Sub-Object", commands: ["PushPull", "Inset"] },
-    { label: "Boolean", commands: ["BooleanUnion", "BooleanDifference", "BooleanIntersection"] },
-  ],
-  Transform: [
-    { label: "Transform", commands: ["Move", "Copy", "Rotate", "Scale", "Scale1D", "Mirror", "Twist"] },
-    { label: "Array", commands: ["ArrayLinear", "ArrayPolar"] },
-    { label: "Edit", commands: ["Join", "Delete", "Undo", "Redo"] },
-  ],
-  Display: [
-    { label: "View", commands: ["ZoomExtents", "ZoomSelected", "4View", "Top", "Front", "Right", "Perspective"] },
-    { label: "Display Mode", commands: ["Shaded", "Wireframe", "Ghosted", "XRay", "Rendered", "Arctic", "Technical", "Pen"] },
-    { label: "Render & Capture", commands: ["Sun", "ViewCaptureToFile", "Options"] },
-    { label: "Aids", commands: ["Grid", "Ortho", "Osnap", "Gumball"] },
-  ],
-  FreeCAD: [
-    { label: "FreeCAD Bridge", commands: ["SyncFreeCAD", "Import", "ExportSTEP", "ExportIGES", "ExportOBJ", "ExportSTL"] },
-    { label: "Exact Boolean", commands: ["BooleanUnion", "BooleanDifference", "BooleanIntersection"] },
-  ],
-  Blueprint: [
-    { label: "Graph", commands: ["Build", "Grasshopper", "SyncFreeCAD", "ExportSTEP"] },
-    { label: "Generators", commands: ["TwistTower", "Pavilion", "Flange"] },
-    { label: "Analyze", commands: ["What", "Distance", "BoundingBox", "Volume", "Area"] },
-  ],
-};
-
-const DISPLAY_MODES: { mode: DisplayMode; command: string; icon: LucideIcon }[] = [
-  { mode: "shaded", command: "Shaded", icon: Contrast },
-  { mode: "wireframe", command: "Wireframe", icon: Hexagon },
-  { mode: "ghosted", command: "Ghosted", icon: Ghost },
-  { mode: "xray", command: "XRay", icon: Zap },
-  { mode: "rendered", command: "Rendered", icon: Camera },
-  { mode: "arctic", command: "Arctic", icon: Snowflake },
-  { mode: "technical", command: "Technical", icon: DraftingCompass },
-  { mode: "pen", command: "Pen", icon: PenTool },
-];
 
 // Compact 36px ribbon-button geometry (Rhino 9 strip); colours come from CSS.
 const ribbonCommandBtnStyle: CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
-  alignItems: "center",
-  justifyContent: "center",
-  gap: 1,
-  minWidth: 44,
-  height: 46,
-  padding: "3px 3px 2px",
+  display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+  gap: 1, minWidth: 44, height: 46, padding: "3px 3px 2px",
 };
 
 function RibbonCommandButton({
   name,
   onRunCommand,
+  language = "en",
 }: {
   name: string;
   onRunCommand: (cmd: string) => void;
+  language?: AppLanguage;
 }) {
   const spec = findCommandSpec(name);
   const canonical = spec?.name ?? name;
@@ -372,7 +76,7 @@ function RibbonCommandButton({
     <button
       type="button"
       className="rhino-ribbon-command"
-      title={tooltipFor(name)}
+      title={tooltipFor(name, language)}
       onClick={() => onRunCommand(canonical)}
       style={ribbonCommandBtnStyle}
     >
@@ -395,7 +99,10 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
     onOpenFreeCad,
     onOpenShortcuts,
     onOpenOptions,
+    language,
   } = props;
+  const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
+  const tr = (key: string, fallback?: string): string => t(lang, key, fallback);
 
   return (
     <div className="rhino-top-toolbar rhino-ribbon">
@@ -408,6 +115,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
       >
         {RIBBON_TABS.map(({ id, icon: Icon }) => {
           const active = id === activeTab;
+          const tabLabel = tr(`ribbon.tab.${id}`, id);
           return (
             <button
               key={id}
@@ -415,14 +123,14 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
               role="tab"
               aria-selected={active}
               className={`rhino-ribbon-tab${active ? " is-active" : ""}`}
-              title={`${id} tab`}
+              title={`${tabLabel} ${tr("ribbon.tabTitleSuffix", "tab")}`}
               onClick={() => onTabChange(id)}
               style={{ padding: "4px 10px", fontSize: 11.5 }}
             >
               <span className="rhino-ribbon-tab__icon">
                 <Icon size={12} strokeWidth={1.8} />
               </span>
-              {id}
+              {tabLabel}
             </button>
           );
         })}
@@ -431,28 +139,28 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
           <button
             type="button"
             className="rhino-ribbon-btn rhino-ribbon-btn--freecad"
-            title="Open the FreeCAD Live Bridge"
+            title={tr("topbar.freecadBridgeTitle", "Open the FreeCAD Live Bridge")}
             onClick={onOpenFreeCad}
             style={{ padding: "4px 9px", fontSize: 11 }}
           >
             <SquareDashed size={12} />
-            FreeCAD Bridge
+            {tr("topbar.freecadBridge", "FreeCAD Bridge")}
           </button>
           <button
             type="button"
             className="rhino-ribbon-btn rhino-ribbon-btn--shortcuts"
-            title="Keyboard shortcuts cheat sheet"
+            title={tr("topbar.shortcutsTitle", "Keyboard shortcuts cheat sheet")}
             onClick={onOpenShortcuts}
             style={{ padding: "4px 9px", fontSize: 11 }}
           >
             <Keyboard size={12} />
-            Shortcuts
+            {tr("topbar.shortcuts", "Shortcuts")}
           </button>
           <button
             type="button"
             className="rhino-ribbon-btn rhino-ribbon-btn--options"
-            title={tooltipFor("Options")}
-            aria-label="Rhino Options (Ctrl+,)"
+            title={tooltipFor("Options", lang)}
+            aria-label={tr("topbar.optionsAria", "Rhino Options (Ctrl+,)")}
             onClick={() => {
               if (onOpenOptions) onOpenOptions();
               else onRunCommand("Options");
@@ -460,7 +168,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
             style={{ padding: "4px 9px", fontSize: 11 }}
           >
             <Settings size={12} />
-            Options
+            {tr("topbar.options", "Options")}
           </button>
         </span>
       </div>
@@ -474,11 +182,11 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
           <div key={group.label} className="rhino-ribbon__group" style={{ padding: "2px 6px 2px" }}>
             <div className="rhino-ribbon__group-btns" style={{ gap: 1 }}>
               {group.commands.map((name) => (
-                <RibbonCommandButton key={name} name={name} onRunCommand={onRunCommand} />
+                <RibbonCommandButton key={name} name={name} onRunCommand={onRunCommand} language={lang} />
               ))}
             </div>
             <div className="rhino-ribbon__group-label" style={{ paddingTop: 1, fontSize: 8.5 }}>
-              {group.label}
+              {tr(`ribbon.group.${group.label.toLowerCase().replace(/[^a-z0-9]/g, "")}`, group.label)}
             </div>
           </div>
         ))}
@@ -487,14 +195,14 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
 
         {/* Display mode + layout + gumball quick controls */}
         <div className="rhino-top-toolbar__quick-controls rhino-ribbon__quick-controls" style={{ gap: 3 }}>
-          <div role="group" aria-label="Display mode" className="rhino-seg rhino-ribbon-seg" style={{ padding: 2 }}>
+          <div role="group" aria-label={tr("ribbon.displayModeAria", "Display mode")} className="rhino-seg rhino-ribbon-seg" style={{ padding: 2 }}>
             {DISPLAY_MODES.map(({ mode, command, icon: Icon }) => (
               <button
                 key={mode}
                 type="button"
                 className={`rhino-seg__btn rhino-ribbon-seg__btn${displayMode === mode ? " is-active" : ""}`}
                 aria-pressed={displayMode === mode}
-                title={tooltipFor(command)}
+                title={tooltipFor(command, lang)}
                 onClick={() => onRunCommand(command)}
                 style={{ padding: "3px 6px", fontSize: 10.5 }}
               >
@@ -504,23 +212,23 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
             ))}
           </div>
           <div style={{ display: "flex", gap: 4 }}>
-            <div role="group" aria-label="Viewport layout" className="rhino-seg rhino-ribbon-seg" style={{ padding: 2 }}>
+            <div role="group" aria-label={tr("ribbon.viewportLayoutAria", "Viewport layout")} className="rhino-seg rhino-ribbon-seg" style={{ padding: 2 }}>
               <button
                 type="button"
                 className={`rhino-seg__btn rhino-ribbon-seg__btn${viewportLayout === "single" ? " is-active" : ""}`}
                 aria-pressed={viewportLayout === "single"}
-                title="Single Perspective viewport [Perspective]"
+                title={tr("ribbon.singleTitle", "Single Perspective viewport [Perspective]")}
                 onClick={() => onRunCommand("Perspective")}
                 style={{ padding: "3px 7px", fontSize: 10.5 }}
               >
                 <Monitor size={11} />
-                Single
+                {tr("ribbon.single", "Single")}
               </button>
               <button
                 type="button"
                 className={`rhino-seg__btn rhino-ribbon-seg__btn${viewportLayout === "4view" ? " is-active" : ""}`}
                 aria-pressed={viewportLayout === "4view"}
-                title={tooltipFor("4View")}
+                title={tooltipFor("4View", lang)}
                 onClick={() => onRunCommand("4View")}
                 style={{ padding: "3px 7px", fontSize: 10.5 }}
               >
@@ -532,12 +240,12 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
               type="button"
               className={`rhino-gumball-toggle${gumballEnabled ? " is-on" : ""}`}
               aria-pressed={gumballEnabled}
-              title={`${tooltipFor("Gumball")} — currently ${gumballEnabled ? "on" : "off"}`}
+              title={`${tooltipFor("Gumball", lang)} — ${gumballEnabled ? tr("ribbon.currentlyOn", "currently on") : tr("ribbon.currentlyOff", "currently off")}`}
               onClick={() => onRunCommand("Gumball")}
               style={{ padding: "3px 8px", fontSize: 10.5 }}
             >
               <Axis3d size={11} />
-              Gumball
+              {tr("ribbon.gumball", "Gumball")}
             </button>
           </div>
         </div>
@@ -546,68 +254,217 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
   );
 }
 
-// Exact Rhino Main sidebar order (2-column grid, 24 tools).
-const SIDEBAR_ITEMS: { command: string; label: string }[] = [
-  { command: "SelAll", label: "Select" },
-  { command: "Line", label: "Line" },
-  { command: "Polyline", label: "Polyline" },
-  { command: "InterpCrv", label: "InterpCrv" },
-  { command: "Circle", label: "Circle" },
-  { command: "Arc", label: "Arc" },
-  { command: "Rectangle", label: "Rectangle" },
-  { command: "Polygon", label: "Polygon" },
-  { command: "Box", label: "Box" },
-  { command: "Cylinder", label: "Cylinder" },
-  { command: "Sphere", label: "Sphere" },
-  { command: "Cone", label: "Cone" },
-  { command: "Plane", label: "Plane" },
-  { command: "ExtrudeCrv", label: "Extrude" },
-  { command: "PushPull", label: "PushPull" },
-  { command: "Inset", label: "Inset" },
-  { command: "Pipe", label: "Pipe" },
-  { command: "Move", label: "Move" },
-  { command: "Copy", label: "Copy" },
-  { command: "Rotate", label: "Rotate" },
-  { command: "Scale", label: "Scale" },
-  { command: "Mirror", label: "Mirror" },
-  { command: "ArrayLinear", label: "ArrayLin" },
-  { command: "ArrayPolar", label: "ArrayPol" },
-  { command: "BooleanUnion", label: "BoolUnion" },
-  { command: "ZoomExtents", label: "ZoomExt" },
-];
+interface FlyoutState {
+  slotId: string;
+  top: number;
+  left: number;
+}
 
 export function RhinoLeftSidebar(props: RhinoLeftSidebarProps): JSX.Element {
-  const { activeCommand, onRunCommand } = props;
+  const { activeCommand, onRunCommand, language } = props;
+  const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
+  const tr = (key: string, fallback?: string): string => t(lang, key, fallback);
   const activeSpec = activeCommand ? findCommandSpec(activeCommand) : null;
   const activeName = (activeSpec?.name ?? activeCommand ?? "").toLowerCase();
 
+  const [flyout, setFlyout] = useState<FlyoutState | null>(null);
+  const slotRefs = useRef<Record<string, HTMLElement | null>>({});
+  const flyoutRef = useRef<HTMLDivElement | null>(null);
+  const longPressTimer = useRef<number | null>(null);
+  const longPressFired = useRef(false);
+
+  const clearLongPress = () => {
+    if (longPressTimer.current !== null) {
+      window.clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => clearLongPress();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const openFlyout = (slot: SidebarSlot, anchor: HTMLElement | null) => {
+    const rect = anchor?.getBoundingClientRect();
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 800;
+    const estH = slot.subcommands.length * 36 + 52;
+    const left = rect ? Math.min(rect.right + 6, Math.max(8, vw - 248)) : 132;
+    const top = rect ? Math.min(Math.max(8, rect.top), Math.max(8, vh - estH - 8)) : 8;
+    setFlyout({ slotId: slot.id, top, left });
+  };
+
+  const closeFlyout = () => setFlyout(null);
+
+  const runSlotCommand = (cmd: string) => {
+    const canonical = findCommandSpec(cmd)?.name ?? cmd;
+    closeFlyout();
+    onRunCommand(canonical);
+  };
+
+  // Flyout closes on sub-command click (runSlotCommand), click-outside, or Esc.
+  useEffect(() => {
+    if (!flyout) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (flyoutRef.current?.contains(target)) return;
+      for (const el of Object.values(slotRefs.current)) {
+        if (el?.contains(target)) return;
+      }
+      setFlyout(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFlyout(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, [flyout]);
+
+  const openSlot = flyout ? (SIDEBAR_SLOTS.find((s) => s.id === flyout.slotId) ?? null) : null;
+
+  const cornerBtnStyle: CSSProperties = {
+    position: "absolute", right: 1, bottom: 1, width: 16, height: 16, display: "grid",
+    placeItems: "center", padding: 0, border: "none", background: "transparent",
+    color: "#9fb0c3", cursor: "pointer", fontSize: 8, lineHeight: 1, zIndex: 2,
+  };
+
   return (
-    <nav aria-label="Rhino tool palette" className="rhino-left-sidebar">
+    <nav aria-label={tr("sidebar.aria", "Rhino tool palette")} className="rhino-left-sidebar">
       <div className="rhino-left-sidebar__header">
         <MousePointer2 size={12} />
-        Tools
+        {tr("sidebar.title", "Tools")}
       </div>
       <div className="rhino-left-sidebar__grid">
-        {SIDEBAR_ITEMS.map(({ command, label }) => {
-          const Icon = iconForCommand(command);
-          const isActive = activeName !== "" && activeName === command.toLowerCase();
+        {SIDEBAR_SLOTS.map((slot) => {
+          const Icon = slot.icon;
+          const label = tr(slot.labelKey, slot.fallback);
+          const isActive =
+            activeName !== "" &&
+            (activeName === slot.primary.toLowerCase() ||
+              slot.subcommands.some((c) => c.toLowerCase() === activeName));
+          const isOpen = flyout?.slotId === slot.id;
+          const flyoutTitle = `${label} — ${tr("sidebar.openFlyout", "open flyout")}`;
           return (
-            <button
-              key={command}
-              type="button"
-              className={`rhino-sidebar-btn${isActive ? " is-active" : ""}`}
-              aria-pressed={isActive}
-              title={tooltipFor(command)}
-              onClick={() => onRunCommand(command)}
+            <div
+              key={slot.id}
+              ref={(el) => {
+                slotRefs.current[slot.id] = el;
+              }}
+              data-slot-id={slot.id}
+              style={{ position: "relative" }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                openFlyout(slot, slotRefs.current[slot.id]);
+              }}
             >
-              <span className="rhino-sidebar-btn__icon">
-                <Icon size={17} strokeWidth={1.6} />
-              </span>
-              <span className="rhino-sidebar-btn__label">{label}</span>
-            </button>
+              <button
+                type="button"
+                className={`rhino-sidebar-btn${isActive ? " is-active" : ""}`}
+                aria-pressed={isActive}
+                aria-haspopup="menu"
+                aria-expanded={isOpen}
+                title={tooltipFor(slot.primary, lang)}
+                style={{ width: "100%", height: "100%" }}
+                onPointerDown={(e) => {
+                  if (e.button !== 0) return;
+                  longPressFired.current = false;
+                  clearLongPress();
+                  const anchor = slotRefs.current[slot.id];
+                  longPressTimer.current = window.setTimeout(() => {
+                    longPressFired.current = true;
+                    openFlyout(slot, anchor);
+                  }, 300);
+                }}
+                onPointerUp={clearLongPress}
+                onPointerLeave={clearLongPress}
+                onPointerCancel={clearLongPress}
+                onClick={() => {
+                  if (longPressFired.current) {
+                    longPressFired.current = false;
+                    return;
+                  }
+                  runSlotCommand(slot.primary);
+                }}
+              >
+                <span className="rhino-sidebar-btn__icon">
+                  <Icon size={17} strokeWidth={1.6} />
+                </span>
+                <span className="rhino-sidebar-btn__label">{label}</span>
+              </button>
+              <button
+                type="button"
+                aria-label={flyoutTitle}
+                title={flyoutTitle}
+                aria-haspopup="menu"
+                aria-expanded={isOpen}
+                style={cornerBtnStyle}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (isOpen) closeFlyout();
+                  else openFlyout(slot, slotRefs.current[slot.id]);
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  openFlyout(slot, slotRefs.current[slot.id]);
+                }}
+              >
+                ◢
+              </button>
+            </div>
           );
         })}
       </div>
+
+      {openSlot && flyout && (
+        <div
+          ref={flyoutRef}
+          role="menu"
+          aria-label={tr(openSlot.labelKey, openSlot.fallback)}
+          style={{
+            position: "fixed", top: flyout.top, left: flyout.left, zIndex: 80, minWidth: 210,
+            maxWidth: 240, padding: 6, borderRadius: 8, border: "1px solid rgba(255,255,255,0.16)",
+            background: "#1d232d", boxShadow: "0 14px 36px rgba(0,0,0,0.5)", color: "#d7dee8",
+          }}
+        >
+          <div style={{ padding: "2px 6px 6px", fontSize: 11, fontWeight: 700, color: "#8fa0b5" }}>
+            {tr(openSlot.labelKey, openSlot.fallback)} · {openSlot.primary}
+          </div>
+          {openSlot.subcommands.map((cmd) => {
+            const spec = findCommandSpec(cmd);
+            const canonical = spec?.name ?? cmd;
+            const Icon = iconForCommand(canonical);
+            const isActive = activeName !== "" && activeName === canonical.toLowerCase();
+            return (
+              <button
+                key={cmd}
+                type="button"
+                role="menuitem"
+                title={tooltipFor(canonical, lang)}
+                onClick={() => runSlotCommand(canonical)}
+                style={{
+                  display: "flex", alignItems: "center", gap: 8, width: "100%", textAlign: "left",
+                  padding: "6px 8px", borderRadius: 6, border: "none",
+                  background: isActive ? "#24304a" : "transparent", color: "#d7dee8",
+                  cursor: "pointer", fontSize: 12,
+                }}
+              >
+                <Icon size={15} strokeWidth={1.6} />
+                <span style={{ fontWeight: 600 }}>{canonical}</span>
+                <span style={{ marginLeft: "auto", color: "#8fa0b5", fontSize: 11 }}>
+                  {t(lang, `cmd.${canonical}`, spec?.summary ?? canonical)}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
     </nav>
   );
 }

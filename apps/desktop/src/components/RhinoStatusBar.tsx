@@ -1,6 +1,8 @@
 import type { CSSProperties, ReactNode } from "react";
 import { Layers } from "lucide-react";
 import type { GumballMode, ModelingAids, OsnapFilters } from "../types/blueprint";
+import { t } from "../i18n/index";
+import type { AppLanguage } from "../i18n/index";
 
 export interface RhinoStatusBarProps {
   cursorPos: [number, number, number];
@@ -25,6 +27,7 @@ export interface RhinoStatusBarProps {
   onRunCommand: (cmd: string) => void;
   osnapFilters?: OsnapFilters;
   onToggleOsnapFilter?: (key: keyof OsnapFilters) => void;
+  language?: AppLanguage;
 }
 
 function formatCoord(value: number): string {
@@ -35,16 +38,16 @@ function formatCoord(value: number): string {
 
 const DEFAULT_OSNAP_FILTERS: OsnapFilters = { end: true, mid: true, cen: true, grid: true };
 
-const OSNAP_FIELDS: { key: keyof OsnapFilters; label: string; title: string }[] = [
-  { key: "end", label: "End", title: "Snap to curve endpoints" },
-  { key: "mid", label: "Mid", title: "Snap to curve midpoints" },
-  { key: "cen", label: "Cen", title: "Snap to centers (circle, arc, sphere)" },
-  { key: "grid", label: "Grid", title: "Snap to grid points" },
+const OSNAP_FIELDS: { key: keyof OsnapFilters; labelKey: string; fallbackLabel: string; titleKey: string; fallbackTitle: string }[] = [
+  { key: "end", labelKey: "status.osnapEnd", fallbackLabel: "End", titleKey: "status.osnapEndTitle", fallbackTitle: "Snap to curve endpoints" },
+  { key: "mid", labelKey: "status.osnapMid", fallbackLabel: "Mid", titleKey: "status.osnapMidTitle", fallbackTitle: "Snap to curve midpoints" },
+  { key: "cen", labelKey: "status.osnapCen", fallbackLabel: "Cen", titleKey: "status.osnapCenTitle", fallbackTitle: "Snap to centers (circle, arc, sphere)" },
+  { key: "grid", labelKey: "status.osnapGrid", fallbackLabel: "Grid", titleKey: "status.osnapGridTitle", fallbackTitle: "Snap to grid points" },
 ];
 
-function CoordBox({ label, value, colorClass }: { label: string; value: number; colorClass: string }) {
+function CoordBox({ label, value, colorClass, language = "en" }: { label: string; value: number; colorClass: string; language?: AppLanguage }) {
   return (
-    <span className="rhino-coord-box" title={`CPlane ${label}: ${formatCoord(value)} mm`}>
+    <span className="rhino-coord-box" title={`${t(language, "status.cplane", "CPlane")} ${label}: ${formatCoord(value)} mm`}>
       <span className={`rhino-coord-box__label ${colorClass}`}>{label}</span>
       <span className="rhino-coord-box__value">{formatCoord(value)}</span>
     </span>
@@ -64,7 +67,11 @@ export default function RhinoStatusBar({
   onRunCommand,
   osnapFilters,
   onToggleOsnapFilter,
+  language,
 }: RhinoStatusBarProps) {
+  const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
+  const tr = (key: string, fallback?: string): string => t(lang, key, fallback);
+
   const filters: OsnapFilters = osnapFilters ?? aids.osnapFilters ?? DEFAULT_OSNAP_FILTERS;
 
   const aidToggles: {
@@ -76,35 +83,35 @@ export default function RhinoStatusBar({
   }[] = [
     {
       key: "gridSnap",
-      label: "Grid Snap",
+      label: tr("status.gridSnap", "Grid Snap"),
       active: aids.gridSnap,
-      title: `Toggle grid snap${aids.gridSnap ? ` (step ${aids.gridSnapStep} mm)` : ""}`,
+      title: `${tr("status.gridSnapTitle", "Toggle grid snap")}${aids.gridSnap ? ` (${tr("status.gridSnapStep", "step")} ${aids.gridSnapStep} mm)` : ""}`,
       suffix: aids.gridSnap ? (
         <span className="rhino-aid-toggle__suffix"> {aids.gridSnapStep}</span>
       ) : null,
     },
-    { key: "ortho", label: "Ortho", active: aids.ortho, title: "Toggle Ortho (F8)" },
-    { key: "planar", label: "Planar", active: aids.planar, title: "Toggle Planar mode" },
-    { key: "osnap", label: "Osnap", active: aids.osnap, title: "Toggle object snaps (F3)" },
+    { key: "ortho", label: tr("status.ortho", "Ortho"), active: aids.ortho, title: tr("status.orthoTitle", "Toggle Ortho (F8)") },
+    { key: "planar", label: tr("status.planar", "Planar"), active: aids.planar, title: tr("status.planarTitle", "Toggle Planar mode") },
+    { key: "osnap", label: tr("status.osnap", "Osnap"), active: aids.osnap, title: tr("status.osnapTitle", "Toggle object snaps (F3)") },
     {
       key: "smartTrack",
-      label: "SmartTrack",
+      label: tr("status.smartTrack", "SmartTrack"),
       active: aids.smartTrack,
-      title: "Toggle SmartTrack",
+      title: tr("status.smartTrackTitle", "Toggle SmartTrack"),
     },
-    { key: "showGrid", label: "Grid", active: aids.showGrid, title: "Toggle grid display (F7)" },
+    { key: "showGrid", label: tr("status.grid", "Grid"), active: aids.showGrid, title: tr("status.gridTitle", "Toggle grid display (F7)") },
     {
       key: "recordHistory",
-      label: "Record History",
+      label: tr("status.recordHistory", "Record History"),
       active: aids.recordHistory,
-      title: "Record command history for editing",
+      title: tr("status.recordHistoryTitle", "Record command history for editing"),
     },
   ];
 
   const gumballModes: { mode: GumballMode; pill: string; label: string }[] = [
-    { mode: "translate", pill: "M", label: "Gumball Move" },
-    { mode: "rotate", pill: "R", label: "Gumball Rotate" },
-    { mode: "scale", pill: "S", label: "Gumball Scale" },
+    { mode: "translate", pill: "M", label: tr("status.gumballMove", "Gumball Move") },
+    { mode: "rotate", pill: "R", label: tr("status.gumballRotate", "Gumball Rotate") },
+    { mode: "scale", pill: "S", label: tr("status.gumballScale", "Gumball Scale") },
   ];
 
   const aidBtn = (toggle: (typeof aidToggles)[number]) => (
@@ -124,18 +131,18 @@ export default function RhinoStatusBar({
   const osnapStyle: CSSProperties = aids.osnap ? {} : { opacity: 0.5 };
 
   return (
-    <div className="rhino-status-bar" aria-label="Rhino status bar">
+    <div className="rhino-status-bar" aria-label={tr("status.aria", "Rhino status bar")}>
       {/* CPlane cursor coordinates */}
       <span className="rhino-status-bar__coords">
-        <CoordBox label="X" value={cursorPos[0]} colorClass="rhino-coord-box__label--x" />
-        <CoordBox label="Y" value={cursorPos[1]} colorClass="rhino-coord-box__label--y" />
-        <CoordBox label="Z" value={cursorPos[2]} colorClass="rhino-coord-box__label--z" />
+        <CoordBox label="X" value={cursorPos[0]} colorClass="rhino-coord-box__label--x" language={lang} />
+        <CoordBox label="Y" value={cursorPos[1]} colorClass="rhino-coord-box__label--y" language={lang} />
+        <CoordBox label="Z" value={cursorPos[2]} colorClass="rhino-coord-box__label--z" language={lang} />
       </span>
 
       <span className="rhino-status-bar__divider" />
 
       {/* Active layer */}
-      <span className="rhino-layer-pill" title={`Active layer: ${activeLayer}`}>
+      <span className="rhino-layer-pill" title={`${tr("status.activeLayer", "Active layer")}: ${activeLayer}`}>
         <Layers size={12} className="rhino-layer-pill__icon" />
         <span className="rhino-layer-pill__name">{activeLayer}</span>
       </span>
@@ -143,14 +150,14 @@ export default function RhinoStatusBar({
       {/* Selection */}
       <span
         className="rhino-status-bar__selection"
-        title={`${selectedCount} of ${totalObjects} objects selected`}
+        title={`${selectedCount} ${tr("status.of", "of")} ${totalObjects} ${tr("status.objectsSuffix", "objects")}`}
       >
         <strong
           className={`rhino-status-bar__selection-count${selectedCount > 0 ? " is-active" : ""}`}
         >
-          {selectedCount} selected
+          {selectedCount} {tr("status.selectedSuffix", "selected")}
         </strong>
-        <span className="rhino-status-bar__selection-total"> / {totalObjects} objects</span>
+        <span className="rhino-status-bar__selection-total"> / {totalObjects} {tr("status.objectsSuffix", "objects")}</span>
       </span>
 
       <span className="rhino-status-bar__divider" />
@@ -161,10 +168,10 @@ export default function RhinoStatusBar({
       {/* Rhino 8/9 inline Osnap filter checkboxes: End / Mid / Cen / Grid */}
       <span
         role="group"
-        aria-label="Osnap filters"
+        aria-label={tr("status.osnapFiltersAria", "Osnap filters")}
         style={{ display: "inline-flex", alignItems: "center", gap: 1, ...osnapStyle }}
       >
-        {OSNAP_FIELDS.map(({ key, label, title }) => {
+        {OSNAP_FIELDS.map(({ key, labelKey, fallbackLabel, titleKey, fallbackTitle }) => {
           const active = filters[key];
           return (
             <button
@@ -172,7 +179,7 @@ export default function RhinoStatusBar({
               type="button"
               className={`rhino-aid-toggle rhino-osnap-toggle${active && aids.osnap ? " is-active" : ""}`}
               aria-pressed={active}
-              title={`${title} (${aids.osnap && active ? "on" : "off"})`}
+              title={`${tr(titleKey, fallbackTitle)} (${aids.osnap && active ? tr("status.on", "on") : tr("status.off", "off")})`}
               onClick={() => onToggleOsnapFilter?.(key)}
               style={{
                 padding: "2px 6px",
@@ -194,7 +201,7 @@ export default function RhinoStatusBar({
                   flex: "none",
                 }}
               />
-              {label}
+              {tr(labelKey, fallbackLabel)}
             </button>
           );
         })}
@@ -211,10 +218,10 @@ export default function RhinoStatusBar({
           type="button"
           className={`rhino-aid-toggle${aids.gumball ? " is-active" : ""}`}
           aria-pressed={aids.gumball}
-          title={`Toggle Gumball widget (F10) — ${aids.gumball ? "on" : "off"}; M/R/S pick its mode`}
+          title={`${tr("status.gumballTitle", "Toggle Gumball widget (F10)")} — ${aids.gumball ? tr("status.on", "on") : tr("status.off", "off")}; ${tr("status.gumballModeHint", "M/R/S pick its mode")}`}
           onClick={() => onToggleAid("gumball")}
         >
-          Gumball
+          {tr("status.gumball", "Gumball")}
         </button>
         {gumballModes.map(({ mode, pill, label }) => {
           const active = aids.gumballMode === mode;
@@ -238,8 +245,8 @@ export default function RhinoStatusBar({
       <span style={{ flex: 1, minWidth: 12 }} />
 
       {/* Units */}
-      <span className="rhino-status-bar__units" title="Model units: Millimeters">
-        Millimeters
+      <span className="rhino-status-bar__units" title={tr("status.unitsTitle", "Model units: Millimeters")}>
+        {tr("status.units", "Millimeters")}
       </span>
 
       <span className="rhino-status-bar__divider" />
@@ -249,14 +256,14 @@ export default function RhinoStatusBar({
         className="rhino-status-bar__runtime"
         title={
           isTauri
-            ? "Tauri desktop runtime — commands run in the Rust core"
-            : "Browser preview runtime — lightweight JS evaluator bridge"
+            ? tr("status.runtimeTauriTitle", "Tauri desktop runtime — commands run in the Rust core")
+            : tr("status.runtimeBrowserTitle", "Browser preview runtime — lightweight JS evaluator bridge")
         }
       >
         <span
           className={`rhino-status-bar__runtime-dot${isTauri ? " is-tauri" : " is-browser"}`}
         />
-        {isTauri ? "Tauri" : "Browser"}
+        {isTauri ? tr("status.runtimeTauri", "Tauri") : tr("status.runtimeBrowser", "Browser")}
       </span>
 
       <span className="rhino-status-bar__divider" />
@@ -266,12 +273,12 @@ export default function RhinoStatusBar({
         type="button"
         className="rhino-last-command"
         disabled={!lastCommand}
-        title={lastCommand ? `Repeat ${lastCommand}` : "No command run yet"}
+        title={lastCommand ? `${tr("status.repeatTitlePrefix", "Repeat")} ${lastCommand}` : tr("status.noCommand", "No command run yet")}
         onClick={() => {
           if (lastCommand) onRunCommand(lastCommand);
         }}
       >
-        Last: <span className="rhino-last-command__value">{lastCommand ?? "—"}</span>
+        {tr("status.last", "Last:")} <span className="rhino-last-command__value">{lastCommand ?? "—"}</span>
       </button>
     </div>
   );

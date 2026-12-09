@@ -30,6 +30,8 @@ import {
 } from "lucide-react";
 import { DEFAULT_ARCH_LEVELS, DEFAULT_RHINO_OPTIONS, saveRhinoOptions } from "../rhino/arch";
 import type { RhinoOptionsState, RhinoUnitSystem } from "../types/blueprint";
+import { t } from "../i18n/index";
+import type { AppLanguage } from "../i18n/index";
 
 export interface RhinoOptionsModalProps {
   open: boolean;
@@ -57,25 +59,27 @@ interface SectionDef {
   label: string;
 }
 
-const TREE: { group: string; items: SectionDef[] }[] = [
+const TREE: { group: string; groupKey: string; items: (SectionDef & { labelKey: string })[] }[] = [
   {
     group: "Document Properties",
+    groupKey: "options.group.document",
     items: [
-      { id: "units", label: "Units" },
-      { id: "grid", label: "Grid" },
-      { id: "render", label: "Render & Sun" },
-      { id: "levels", label: "Levels (BIM)" },
+      { id: "units", label: "Units", labelKey: "options.section.units" },
+      { id: "grid", label: "Grid", labelKey: "options.section.grid" },
+      { id: "render", label: "Render & Sun", labelKey: "options.section.render" },
+      { id: "levels", label: "Levels (BIM)", labelKey: "options.section.levels" },
     ],
   },
   {
     group: "Rhino Options",
+    groupKey: "options.group.rhino",
     items: [
-      { id: "appearance", label: "Appearance" },
-      { id: "display", label: "Display Modes" },
-      { id: "modeling", label: "Modeling Aids" },
-      { id: "aliases", label: "Aliases" },
-      { id: "keyboard", label: "Keyboard" },
-      { id: "freecad", label: "FreeCAD Bridge" },
+      { id: "appearance", label: "Appearance", labelKey: "options.section.appearance" },
+      { id: "display", label: "Display Modes", labelKey: "options.section.display" },
+      { id: "modeling", label: "Modeling Aids", labelKey: "options.section.modeling" },
+      { id: "aliases", label: "Aliases", labelKey: "options.section.aliases" },
+      { id: "keyboard", label: "Keyboard", labelKey: "options.section.keyboard" },
+      { id: "freecad", label: "FreeCAD Bridge", labelKey: "options.section.freecad" },
     ],
   },
 ];
@@ -359,6 +363,12 @@ function mergeOptionsFile(parsed: unknown): RhinoOptionsState | null {
   const next = merged as unknown as RhinoOptionsState;
   const units: RhinoUnitSystem[] = ["mm", "cm", "m", "ft", "in"];
   if (!units.includes(next.units)) next.units = "m";
+  if (!next.appearance || typeof next.appearance !== "object") {
+    next.appearance = { ...DEFAULT_RHINO_OPTIONS.appearance };
+  }
+  if (next.appearance.language !== "en" && next.appearance.language !== "zh-CN") {
+    next.appearance.language = "en";
+  }
   return next;
 }
 
@@ -426,6 +436,9 @@ export default function RhinoOptionsModal({
   onResetDefaults,
   onClose,
 }: RhinoOptionsModalProps) {
+  const lang: AppLanguage = options.appearance?.language === "zh-CN" ? "zh-CN" : "en";
+  const tr = (key: string, fallback?: string): string => t(lang, key, fallback);
+
   const [section, setSection] = useState<SectionId>(() => normalizeSection(initialSection));
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [modePreview, setModePreview] = useState("rendered");
@@ -475,7 +488,7 @@ export default function RhinoOptionsModal({
 
   const handleOk = () => {
     saveRhinoOptions(options);
-    setFeedback("Options saved.");
+    setFeedback(tr("options.saved", "Options saved."));
     onClose();
   };
 
@@ -489,7 +502,7 @@ export default function RhinoOptionsModal({
     a.click();
     a.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setFeedback("Exported openrhino-rhino-options.json");
+    setFeedback(`${tr("options.exportedPrefix", "Exported")} openrhino-rhino-options.json`);
   };
 
   const handleImportFile = (file: File | undefined) => {
@@ -498,14 +511,14 @@ export default function RhinoOptionsModal({
       try {
         const merged = mergeOptionsFile(JSON.parse(text) as unknown);
         if (!merged) {
-          setFeedback("Import failed: file is not a Rhino options JSON object.");
+          setFeedback(tr("options.importFailedObject", "Import failed: file is not a Rhino options JSON object."));
           return;
         }
         patch(merged);
         saveRhinoOptions(merged);
-        setFeedback(`Imported options from ${file.name}.`);
+        setFeedback(`${tr("options.importedPrefix", "Imported options from")} ${file.name}.`);
       } catch {
-        setFeedback("Import failed: could not parse JSON file.");
+        setFeedback(tr("options.importFailedParse", "Import failed: could not parse JSON file."));
       }
     });
   };
@@ -514,13 +527,13 @@ export default function RhinoOptionsModal({
     const alias = newAlias.trim();
     const macro = newMacro.trim();
     if (!alias || !macro) {
-      setFeedback("Enter both an alias and its macro / command.");
+      setFeedback(tr("options.aliasBothRequired", "Enter both an alias and its macro / command."));
       return;
     }
     patch({ ...options, customAliases: { ...options.customAliases, [alias]: macro } });
     setNewAlias("");
     setNewMacro("");
-    setFeedback(`Alias "${alias}" added.`);
+    setFeedback(`${tr("options.aliasWord", "Alias")} "${alias}" ${tr("options.addedSuffix", "added.")}`);
   };
 
   const deleteAlias = (alias: string) => {
@@ -536,36 +549,35 @@ export default function RhinoOptionsModal({
   const paneUnits = (
     <>
       <div style={S.card}>
-        <div style={S.cardTitle}>Document Units</div>
-        <Row label="Unit system">
+        <div style={S.cardTitle}>{tr("options.units.title", "Document Units")}</div>
+        <Row label={tr("options.units.system", "Unit system")}>
           <select
             value={options.units}
             onChange={(e) => setUnits(e.target.value as RhinoUnitSystem)}
             style={S.select}
-            aria-label="Unit system"
+            aria-label={tr("options.units.system", "Unit system")}
           >
-            <option value="mm">Millimeters (mm)</option>
-            <option value="cm">Centimeters (cm)</option>
-            <option value="m">Meters (m)</option>
-            <option value="ft">Feet (ft)</option>
-            <option value="in">Inches (in)</option>
+            <option value="mm">{tr("options.units.mm", "Millimeters (mm)")}</option>
+            <option value="cm">{tr("options.units.cm", "Centimeters (cm)")}</option>
+            <option value="m">{tr("options.units.m", "Meters (m)")}</option>
+            <option value="ft">{tr("options.units.ft", "Feet (ft)")}</option>
+            <option value="in">{tr("options.units.in", "Inches (in)")}</option>
           </select>
         </Row>
-        <Row label="Display precision">
+        <Row label={tr("options.units.precision", "Display precision")}>
           <select
             value={options.displayPrecision}
             onChange={(e) => setPrecision(Number(e.target.value))}
             style={S.select}
-            aria-label="Display precision"
+            aria-label={tr("options.units.precision", "Display precision")}
           >
             {[0, 1, 2, 3, 4].map((n) => (
-              <option key={n} value={n}>{n} decimal{n === 1 ? "" : "s"}</option>
+              <option key={n} value={n}>{n} {tr(n === 1 ? "options.units.decimal" : "options.units.decimals", n === 1 ? "decimal" : "decimals")}</option>
             ))}
           </select>
         </Row>
         <p style={S.hint}>
-          Model geometry is stored in metres; the Arch Inspector converts dimensions, areas
-          (suffix²) and volumes (suffix³) into this display unit automatically.
+          {tr("options.units.hint", "Model geometry is stored in metres; the Arch Inspector converts dimensions, areas (suffix²) and volumes (suffix³) into this display unit automatically.")}
         </p>
       </div>
     </>
@@ -574,20 +586,20 @@ export default function RhinoOptionsModal({
   const paneGrid = (
     <>
       <div style={S.card}>
-        <div style={S.cardTitle}>Construction Grid</div>
-        <NumberRow label="Grid count (divisions)" value={options.grid.count} min={10} max={400} step={10}
+        <div style={S.cardTitle}>{tr("options.grid.title", "Construction Grid")}</div>
+        <NumberRow label={tr("options.grid.count", "Grid count (divisions)")} value={options.grid.count} min={10} max={400} step={10}
           onChange={(v) => patchGrid({ count: Math.round(v) })} />
-        <NumberRow label="Minor spacing" value={options.grid.minorSpacing} min={0.05} step={0.1}
+        <NumberRow label={tr("options.grid.minorSpacing", "Minor spacing")} value={options.grid.minorSpacing} min={0.05} step={0.1}
           onChange={(v) => patchGrid({ minorSpacing: v })} />
-        <NumberRow label="Major line every N" value={options.grid.majorEvery} min={1} max={50} step={1}
+        <NumberRow label={tr("options.grid.majorEvery", "Major line every N")} value={options.grid.majorEvery} min={1} max={50} step={1}
           onChange={(v) => patchGrid({ majorEvery: Math.max(1, Math.round(v)) })} />
-        <Row label="Show grid">
-          <Toggle label="Show grid" checked={options.grid.showGrid} onChange={(v) => patchGrid({ showGrid: v })} />
+        <Row label={tr("options.grid.showGrid", "Show grid")}>
+          <Toggle label={tr("options.grid.showGrid", "Show grid")} checked={options.grid.showGrid} onChange={(v) => patchGrid({ showGrid: v })} />
         </Row>
-        <Row label="Show axes">
-          <Toggle label="Show axes" checked={options.grid.showAxes} onChange={(v) => patchGrid({ showAxes: v })} />
+        <Row label={tr("options.grid.showAxes", "Show axes")}>
+          <Toggle label={tr("options.grid.showAxes", "Show axes")} checked={options.grid.showAxes} onChange={(v) => patchGrid({ showAxes: v })} />
         </Row>
-        <p style={S.hint}>Grid spacing, extent and visibility update the viewport live.</p>
+        <p style={S.hint}>{tr("options.grid.hint", "Grid spacing, extent and visibility update the viewport live.")}</p>
       </div>
     </>
   );
@@ -595,48 +607,48 @@ export default function RhinoOptionsModal({
   const paneRender = (
     <>
       <div style={S.card}>
-        <div style={S.cardTitle}>Sun Study — Directional Light</div>
-        <SliderRow label="Sun Elevation" value={options.render.sunElevationDeg} min={5} max={85} step={1} unit="°"
+        <div style={S.cardTitle}>{tr("options.render.title", "Sun Study — Directional Light")}</div>
+        <SliderRow label={tr("options.render.elevation", "Sun Elevation")} value={options.render.sunElevationDeg} min={5} max={85} step={1} unit="°"
           onChange={(v) => patchRender({ sunElevationDeg: v })} />
-        <SliderRow label="Sun Azimuth" value={options.render.sunAzimuthDeg} min={0} max={360} step={1} unit="°"
+        <SliderRow label={tr("options.render.azimuth", "Sun Azimuth")} value={options.render.sunAzimuthDeg} min={0} max={360} step={1} unit="°"
           onChange={(v) => patchRender({ sunAzimuthDeg: v })} />
-        <Row label="Time of day">
+        <Row label={tr("options.render.timeOfDay", "Time of day")}>
           <span style={{ display: "inline-flex", gap: "6px", flexWrap: "wrap" }}>
             <button type="button" style={S.btn} onClick={() => applySunPreset(18, 95)}>
-              <Clock size={13} /> Morning 08:30
+              <Clock size={13} /> {tr("options.render.morning", "Morning 08:30")}
             </button>
             <button type="button" style={S.btn} onClick={() => applySunPreset(68, 180)}>
-              <Clock size={13} /> Noon 12:00
+              <Clock size={13} /> {tr("options.render.noon", "Noon 12:00")}
             </button>
             <button type="button" style={S.btn} onClick={() => applySunPreset(12, 265)}>
-              <Clock size={13} /> Golden Hour 16:30
+              <Clock size={13} /> {tr("options.render.goldenHour", "Golden Hour 16:30")}
             </button>
           </span>
         </Row>
       </div>
       <div style={S.card}>
-        <div style={S.cardTitle}>Rendered View</div>
-        <SliderRow label="Sun Intensity" value={options.render.sunIntensity} min={0} max={4} step={0.1}
+        <div style={S.cardTitle}>{tr("options.render.viewTitle", "Rendered View")}</div>
+        <SliderRow label={tr("options.render.sunIntensity", "Sun Intensity")} value={options.render.sunIntensity} min={0} max={4} step={0.1}
           onChange={(v) => patchRender({ sunIntensity: v })} />
-        <SliderRow label="Ambient Intensity" value={options.render.ambientIntensity} min={0} max={2} step={0.05}
+        <SliderRow label={tr("options.render.ambientIntensity", "Ambient Intensity")} value={options.render.ambientIntensity} min={0} max={2} step={0.05}
           onChange={(v) => patchRender({ ambientIntensity: v })} />
-        <SliderRow label="Exposure" value={options.render.exposure} min={0.2} max={2.5} step={0.05}
+        <SliderRow label={tr("options.render.exposure", "Exposure")} value={options.render.exposure} min={0.2} max={2.5} step={0.05}
           onChange={(v) => patchRender({ exposure: v })} />
-        <Row label="Shadows">
-          <Toggle label="Shadows" checked={options.render.shadowsEnabled}
+        <Row label={tr("options.render.shadows", "Shadows")}>
+          <Toggle label={tr("options.render.shadows", "Shadows")} checked={options.render.shadowsEnabled}
             onChange={(v) => patchRender({ shadowsEnabled: v })} />
         </Row>
-        <Row label="Ground shadow catcher plane">
-          <Toggle label="Ground shadow catcher" checked={options.render.groundShadowPlane}
+        <Row label={tr("options.render.groundShadow", "Ground shadow catcher plane")}>
+          <Toggle label={tr("options.render.groundShadowAria", "Ground shadow catcher")} checked={options.render.groundShadowPlane}
             onChange={(v) => patchRender({ groundShadowPlane: v })} />
         </Row>
-        <Row label="Environment style">
+        <Row label={tr("options.render.envStyle", "Environment style")}>
           <select value={options.render.envStyle}
             onChange={(e) => patchRender({ envStyle: e.target.value as RhinoOptionsState["render"]["envStyle"] })}
-            style={S.select} aria-label="Environment style">
-            <option value="studio">Studio</option>
-            <option value="sky">Clear Sky</option>
-            <option value="overcast">Overcast</option>
+            style={S.select} aria-label={tr("options.render.envStyle", "Environment style")}>
+            <option value="studio">{tr("options.render.envStudio", "Studio")}</option>
+            <option value="sky">{tr("options.render.envSky", "Clear Sky")}</option>
+            <option value="overcast">{tr("options.render.envOvercast", "Overcast")}</option>
           </select>
         </Row>
       </div>
@@ -645,13 +657,13 @@ export default function RhinoOptionsModal({
 
   const paneLevels = (
     <div style={S.card}>
-      <div style={S.cardTitle}>Building Levels (BIM)</div>
+      <div style={S.cardTitle}>{tr("options.levels.title", "Building Levels (BIM)")}</div>
       <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
         <thead>
           <tr style={{ color: "#8fa0b5", textAlign: "left" }}>
-            <th style={{ padding: "6px 8px", borderBottom: "1px solid #2b333f" }}>Level</th>
-            <th style={{ padding: "6px 8px", borderBottom: "1px solid #2b333f" }}>Elevation</th>
-            <th style={{ padding: "6px 8px", borderBottom: "1px solid #2b333f" }}>Story height</th>
+            <th style={{ padding: "6px 8px", borderBottom: "1px solid #2b333f" }}>{tr("options.levels.level", "Level")}</th>
+            <th style={{ padding: "6px 8px", borderBottom: "1px solid #2b333f" }}>{tr("options.levels.elevation", "Elevation")}</th>
+            <th style={{ padding: "6px 8px", borderBottom: "1px solid #2b333f" }}>{tr("options.levels.storyHeight", "Story height")}</th>
           </tr>
         </thead>
         <tbody>
@@ -669,32 +681,39 @@ export default function RhinoOptionsModal({
         </tbody>
       </table>
       <p style={{ ...S.hint, marginTop: "10px" }}>
-        Default architectural levels shipped with the document. Objects reference a level in the
-        Arch Inspector (Identity Data → Level), and the Building Schedule groups areas by level.
+        {tr("options.levels.hint", "Default architectural levels shipped with the document. Objects reference a level in the Arch Inspector (Identity Data → Level), and the Building Schedule groups areas by level.")}
       </p>
     </div>
   );
 
   const paneAppearance = (
     <div style={S.card}>
-      <div style={S.cardTitle}>Appearance</div>
-      <Row label="Theme">
-        <select value={options.appearance.theme}
-          onChange={(e) => patchAppearance({ theme: e.target.value as RhinoOptionsState["appearance"]["theme"] })}
-          style={S.select} aria-label="Theme">
-          <option value="rhino-dark">Rhino Dark</option>
-          <option value="rhino-light">Studio Light</option>
+      <div style={S.cardTitle}>{tr("options.appearance.title", "Appearance")}</div>
+      <Row label="Language / 语言" hint={tr("options.appearance.languageHint", "Interface language — applies live to the top bar, sidebar flyouts, command bar, inspector and status bar.")}>
+        <select value={lang}
+          onChange={(e) => patchAppearance({ language: e.target.value as AppLanguage })}
+          style={S.select} aria-label={tr("options.appearance.language", "Language")}>
+          <option value="en">English</option>
+          <option value="zh-CN">简体中文</option>
         </select>
       </Row>
-      <ColorRow label="Viewport background (top)" value={options.appearance.viewportBgTop}
+      <Row label={tr("options.appearance.theme", "Theme")}>
+        <select value={options.appearance.theme}
+          onChange={(e) => patchAppearance({ theme: e.target.value as RhinoOptionsState["appearance"]["theme"] })}
+          style={S.select} aria-label={tr("options.appearance.theme", "Theme")}>
+          <option value="rhino-dark">{tr("options.appearance.themeDark", "Rhino Dark")}</option>
+          <option value="rhino-light">{tr("options.appearance.themeLight", "Studio Light")}</option>
+        </select>
+      </Row>
+      <ColorRow label={tr("options.appearance.viewportTop", "Viewport background (top)")} value={options.appearance.viewportBgTop}
         onChange={(v) => patchAppearance({ viewportBgTop: v })} />
-      <ColorRow label="Viewport background (bottom)" value={options.appearance.viewportBgBottom}
+      <ColorRow label={tr("options.appearance.viewportBottom", "Viewport background (bottom)")} value={options.appearance.viewportBgBottom}
         onChange={(v) => patchAppearance({ viewportBgBottom: v })} />
-      <ColorRow label="Selection gold" value={options.appearance.selectionColor}
+      <ColorRow label={tr("options.appearance.selectionColor", "Selection gold")} value={options.appearance.selectionColor}
         onChange={(v) => patchAppearance({ selectionColor: v })} />
-      <ColorRow label="Sub-object highlight" value={options.appearance.subObjectColor}
+      <ColorRow label={tr("options.appearance.subObjectColor", "Sub-object highlight")} value={options.appearance.subObjectColor}
         onChange={(v) => patchAppearance({ subObjectColor: v })} />
-      <ColorRow label="Accent color" value={options.appearance.accentColor}
+      <ColorRow label={tr("options.appearance.accentColor", "Accent color")} value={options.appearance.accentColor}
         onChange={(v) => patchAppearance({ accentColor: v })} />
     </div>
   );
@@ -702,7 +721,7 @@ export default function RhinoOptionsModal({
   const paneDisplay = (
     <>
       <div style={S.card}>
-        <div style={S.cardTitle}>Display Mode Preview</div>
+        <div style={S.cardTitle}>{tr("options.display.previewTitle", "Display Mode Preview")}</div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "8px" }}>
           {DISPLAY_MODE_CARDS.map((mode) => {
             const active = modePreview === mode.id;
@@ -719,34 +738,33 @@ export default function RhinoOptionsModal({
                 }}
               >
                 <span style={{ display: "block", height: "34px", borderRadius: "5px", background: mode.swatch, marginBottom: "6px" }} />
-                <span style={{ display: "block", fontWeight: 600, fontSize: "12px" }}>{mode.label}</span>
-                <span style={{ display: "block", color: "#7e8b9d", fontSize: "11px" }}>{mode.blurb}</span>
+                <span style={{ display: "block", fontWeight: 600, fontSize: "12px" }}>{tr(`options.displayMode.${mode.id}.label`, mode.label)}</span>
+                <span style={{ display: "block", color: "#7e8b9d", fontSize: "11px" }}>{tr(`options.displayMode.${mode.id}.blurb`, mode.blurb)}</span>
               </button>
             );
           })}
         </div>
         <p style={{ ...S.hint, marginTop: "8px" }}>
-          The active viewport mode is switched from the viewport toolbar; the overrides below
-          apply to rendered / arctic / technical / pen shading.
+          {tr("options.display.hint", "The active viewport mode is switched from the viewport toolbar; the overrides below apply to rendered / arctic / technical / pen shading.")}
         </p>
       </div>
       <div style={S.card}>
-        <div style={S.cardTitle}>Display Overrides</div>
-        <Row label="Show edges">
-          <Toggle label="Show edges" checked={options.displayOverrides.showEdges}
+        <div style={S.cardTitle}>{tr("options.display.overridesTitle", "Display Overrides")}</div>
+        <Row label={tr("options.display.showEdges", "Show edges")}>
+          <Toggle label={tr("options.display.showEdges", "Show edges")} checked={options.displayOverrides.showEdges}
             onChange={(v) => patchOverrides({ showEdges: v })} />
         </Row>
-        <Row label="Show isocurves">
-          <Toggle label="Show isocurves" checked={options.displayOverrides.showIsocurves}
+        <Row label={tr("options.display.showIsocurves", "Show isocurves")}>
+          <Toggle label={tr("options.display.showIsocurves", "Show isocurves")} checked={options.displayOverrides.showIsocurves}
             onChange={(v) => patchOverrides({ showIsocurves: v })} />
         </Row>
-        <SliderRow label="Edge opacity" value={options.displayOverrides.edgeOpacity} min={0} max={1} step={0.05}
+        <SliderRow label={tr("options.display.edgeOpacity", "Edge opacity")} value={options.displayOverrides.edgeOpacity} min={0} max={1} step={0.05}
           onChange={(v) => patchOverrides({ edgeOpacity: v })} />
-        <SliderRow label="Arctic ambient strength" value={options.displayOverrides.arcticAmbientStrength}
+        <SliderRow label={tr("options.display.arcticAmbient", "Arctic ambient strength")} value={options.displayOverrides.arcticAmbientStrength}
           min={0} max={1.5} step={0.05} onChange={(v) => patchOverrides({ arcticAmbientStrength: v })} />
-        <ColorRow label="Pen paper color" value={options.displayOverrides.penPaperColor}
+        <ColorRow label={tr("options.display.penPaper", "Pen paper color")} value={options.displayOverrides.penPaperColor}
           onChange={(v) => patchOverrides({ penPaperColor: v })} />
-        <ColorRow label="Technical background" value={options.displayOverrides.technicalBgColor}
+        <ColorRow label={tr("options.display.technicalBg", "Technical background")} value={options.displayOverrides.technicalBgColor}
           onChange={(v) => patchOverrides({ technicalBgColor: v })} />
       </div>
     </>
@@ -754,45 +772,45 @@ export default function RhinoOptionsModal({
 
   const paneModeling = (
     <div style={S.card}>
-      <div style={S.cardTitle}>Modeling Aids</div>
-      <NumberRow label="Grid snap step" value={options.modelingAids.gridSnapStep} min={0.01} step={0.1}
+      <div style={S.cardTitle}>{tr("options.modeling.title", "Modeling Aids")}</div>
+      <NumberRow label={tr("options.modeling.gridSnapStep", "Grid snap step")} value={options.modelingAids.gridSnapStep} min={0.01} step={0.1}
         onChange={(v) => patchAids({ gridSnapStep: v })} />
-      <Row label="Ortho snap angle">
+      <Row label={tr("options.modeling.orthoAngle", "Ortho snap angle")}>
         <select value={options.modelingAids.orthoAngleDeg}
           onChange={(e) => patchAids({ orthoAngleDeg: Number(e.target.value) })}
-          style={S.select} aria-label="Ortho snap angle">
+          style={S.select} aria-label={tr("options.modeling.orthoAngle", "Ortho snap angle")}>
           {[15, 30, 45, 90].map((n) => (
             <option key={n} value={n}>{n}°</option>
           ))}
         </select>
       </Row>
-      <SliderRow label="Osnap hit radius" value={options.modelingAids.osnapRadiusPx} min={8} max={24} step={1} unit="px"
+      <SliderRow label={tr("options.modeling.osnapRadius", "Osnap hit radius")} value={options.modelingAids.osnapRadiusPx} min={8} max={24} step={1} unit="px"
         onChange={(v) => patchAids({ osnapRadiusPx: Math.round(v) })} />
-      <SliderRow label="Gumball size" value={options.modelingAids.gumballSize} min={0.5} max={3} step={0.1}
+      <SliderRow label={tr("options.modeling.gumballSize", "Gumball size")} value={options.modelingAids.gumballSize} min={0.5} max={3} step={0.1}
         onChange={(v) => patchAids({ gumballSize: v })} digits={1} />
-      <Row label="Default PushPull mode">
+      <Row label={tr("options.modeling.pushPullMode", "Default PushPull mode")}>
         <select value={options.modelingAids.pushPullMode}
           onChange={(e) => patchAids({ pushPullMode: e.target.value as RhinoOptionsState["modelingAids"]["pushPullMode"] })}
-          style={S.select} aria-label="Default PushPull mode">
-          <option value="extrude">Extrude (walls)</option>
-          <option value="extend">Extend (move face)</option>
+          style={S.select} aria-label={tr("options.modeling.pushPullMode", "Default PushPull mode")}>
+          <option value="extrude">{tr("options.modeling.pushPullExtrude", "Extrude (walls)")}</option>
+          <option value="extend">{tr("options.modeling.pushPullExtend", "Extend (move face)")}</option>
         </select>
       </Row>
-      <p style={S.hint}>Ctrl+Shift+Click a face to sub-object select it, then drag the Gumball (or use the Arch Inspector) to PushPull.</p>
+      <p style={S.hint}>{tr("options.modeling.hint", "Ctrl+Shift+Click a face to sub-object select it, then drag the Gumball (or use the Arch Inspector) to PushPull.")}</p>
     </div>
   );
 
   const paneAliases = (
     <div style={S.card}>
-      <div style={S.cardTitle}>Custom Aliases</div>
+      <div style={S.cardTitle}>{tr("options.aliases.title", "Custom Aliases")}</div>
       {aliasEntries.length === 0 ? (
-        <p style={S.hint}>No custom aliases yet. Add one below — e.g. <code>ZE → ZoomExtents</code>.</p>
+        <p style={S.hint}>{tr("options.aliases.empty", "No custom aliases yet. Add one below — e.g. ZE → ZoomExtents.")}</p>
       ) : (
         aliasEntries.map(([alias, macro]) => (
           <div key={alias} style={{ display: "flex", alignItems: "center", gap: "8px", padding: "5px 0", borderBottom: "1px solid #232b36" }}>
             <code style={{ width: "150px", color: "#ffd166", fontWeight: 700 }}>{alias}</code>
             <span style={{ flex: 1, color: "#c9d3e0" }}>{macro}</span>
-            <button type="button" style={S.iconBtn} onClick={() => deleteAlias(alias)} aria-label={`Delete alias ${alias}`}>
+            <button type="button" style={S.iconBtn} onClick={() => deleteAlias(alias)} aria-label={`${tr("options.delete", "Delete")} ${tr("options.aliasWord", "alias")} ${alias}`}>
               <X size={14} />
             </button>
           </div>
@@ -800,56 +818,75 @@ export default function RhinoOptionsModal({
       )}
       <div style={{ display: "flex", gap: "8px", marginTop: "12px", flexWrap: "wrap" }}>
         <input value={newAlias} onChange={(e) => setNewAlias(e.target.value)}
-          placeholder="Alias (e.g. ZE)" style={{ ...S.input, width: "150px" }} aria-label="New alias" spellCheck={false}
+          placeholder={tr("options.aliases.newPlaceholder", "Alias (e.g. ZE)")} style={{ ...S.input, width: "150px" }} aria-label={tr("options.aliases.newAria", "New alias")} spellCheck={false}
           onKeyDown={(e) => { if (e.key === "Enter") addAlias(); }} />
         <input value={newMacro} onChange={(e) => setNewMacro(e.target.value)}
-          placeholder="Macro / Command (e.g. ZoomExtents)" style={{ ...S.input, flex: 1, minWidth: "180px" }}
-          aria-label="Alias macro or command" spellCheck={false}
+          placeholder={tr("options.aliases.macroPlaceholder", "Macro / Command (e.g. ZoomExtents)")} style={{ ...S.input, flex: 1, minWidth: "180px" }}
+          aria-label={tr("options.aliases.macroAria", "Alias macro or command")} spellCheck={false}
           onKeyDown={(e) => { if (e.key === "Enter") addAlias(); }} />
-        <button type="button" style={S.btn} onClick={addAlias}>Add Alias</button>
+        <button type="button" style={S.btn} onClick={addAlias}>{tr("options.aliases.add", "Add Alias")}</button>
       </div>
     </div>
   );
 
+  const KB_GROUP_KEYS: Record<string, string> = {
+    General: "options.keyboard.group.general",
+    "Modeling Aids": "options.keyboard.group.modeling",
+    "View & Display": "options.keyboard.group.view",
+    Transform: "options.keyboard.group.transform",
+  };
+  const KB_DESC_SUFFIXES: string[] = [
+    "help", "escape", "enterSpace", "build", "undoRedo", "save",
+    "osnap", "grid", "ortho", "gumball", "subobject", "delete",
+    "zoomExtents", "savedViews", "zoomCursor", "mmb",
+    "aliasesMove", "aliasesMirror", "arrays", "gumballDrag",
+  ];
+
   const paneKeyboard = (
     <div style={S.card}>
-      <div style={S.cardTitle}>Keyboard Shortcuts (Rhino Reference)</div>
-      {KEYBOARD_GROUPS.map((group) => (
-        <div key={group.title} style={{ marginBottom: "12px" }}>
-          <div style={{ color: "#8fa0b5", fontWeight: 700, fontSize: "12px", marginBottom: "4px" }}>{group.title}</div>
-          <table style={{ width: "100%", borderCollapse: "collapse" }}>
-            <tbody>
-              {group.rows.map(([key, desc]) => (
-                <tr key={key}>
-                  <td style={{ padding: "4px 8px 4px 0", width: "170px" }}>
-                    <code style={{ background: "#0f141b", border: "1px solid #39434f", borderRadius: "5px", padding: "2px 7px", color: "#ffd166" }}>{key}</code>
-                  </td>
-                  <td style={{ padding: "4px 0", color: "#c9d3e0" }}>{desc}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ))}
+      <div style={S.cardTitle}>{tr("options.keyboard.title", "Keyboard Shortcuts (Rhino Reference)")}</div>
+      {KEYBOARD_GROUPS.map((group, gi) => {
+        const offset = KEYBOARD_GROUPS.slice(0, gi).reduce((acc, g) => acc + g.rows.length, 0);
+        const groupKey = KB_GROUP_KEYS[group.title] ?? "";
+        return (
+          <div key={group.title} style={{ marginBottom: "12px" }}>
+            <div style={{ color: "#8fa0b5", fontWeight: 700, fontSize: "12px", marginBottom: "4px" }}>{groupKey ? tr(groupKey, group.title) : group.title}</div>
+            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+              <tbody>
+                {group.rows.map(([key, desc], ri) => {
+                  const suffix = KB_DESC_SUFFIXES[offset + ri];
+                  return (
+                    <tr key={key}>
+                      <td style={{ padding: "4px 8px 4px 0", width: "170px" }}>
+                        <code style={{ background: "#0f141b", border: "1px solid #39434f", borderRadius: "5px", padding: "2px 7px", color: "#ffd166" }}>{key}</code>
+                      </td>
+                      <td style={{ padding: "4px 0", color: "#c9d3e0" }}>{suffix ? tr(`options.keyboard.desc.${suffix}`, desc) : desc}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        );
+      })}
     </div>
   );
 
   const paneFreecad = (
     <div style={S.card}>
-      <div style={S.cardTitle}>FreeCAD Bridge</div>
-      <Row label="FreeCADCmd.exe path">
+      <div style={S.cardTitle}>{tr("options.freecad.title", "FreeCAD Bridge")}</div>
+      <Row label={tr("options.freecad.path", "FreeCADCmd.exe path")}>
         <input value={options.freecad.customPath}
           onChange={(e) => patchFreecad({ customPath: e.target.value })}
           placeholder="C:\\Program Files\\FreeCAD 1.0\\bin\\FreeCADCmd.exe"
-          style={{ ...S.input, width: "320px" }} spellCheck={false} aria-label="FreeCADCmd.exe path" />
+          style={{ ...S.input, width: "320px" }} spellCheck={false} aria-label={tr("options.freecad.path", "FreeCADCmd.exe path")} />
       </Row>
-      <Row label="Auto-sync on Blueprint compile">
-        <Toggle label="Auto-sync on Blueprint compile" checked={options.freecad.autoSyncOnBuild}
+      <Row label={tr("options.freecad.autoSync", "Auto-sync on Blueprint compile")}>
+        <Toggle label={tr("options.freecad.autoSync", "Auto-sync on Blueprint compile")} checked={options.freecad.autoSyncOnBuild}
           onChange={(v) => patchFreecad({ autoSyncOnBuild: v })} />
       </Row>
       <p style={S.hint}>
-        Override path is used by the FreeCAD Live Bridge probe and sync. Leave empty to
-        auto-detect FreeCADCmd.exe on PATH / standard install locations.
+        {tr("options.freecad.hint", "Override path is used by the FreeCAD Live Bridge probe and sync. Leave empty to auto-detect FreeCADCmd.exe on PATH / standard install locations.")}
       </p>
     </div>
   );
@@ -870,21 +907,21 @@ export default function RhinoOptionsModal({
 
   return (
     <div style={S.overlay} onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div style={S.dialog} role="dialog" aria-modal="true" aria-label="Rhino Options">
+      <div style={S.dialog} role="dialog" aria-modal="true" aria-label={tr("options.group.rhino", "Rhino Options")}>
         <div style={S.header}>
           <div>
-            <div style={{ fontSize: "16px", fontWeight: 700 }}>Options</div>
+            <div style={{ fontSize: "16px", fontWeight: 700 }}>{tr("options.title", "Options")}</div>
             <div style={{ color: "#7e8b9d", fontSize: "12px" }}>
-              Document Properties · Rhino Options — {activeItem?.label ?? "Units"}
+              {tr("options.subtitle", "Document Properties · Rhino Options")} — {activeItem ? tr(activeItem.labelKey, activeItem.label) : tr("options.section.units", "Units")}
             </div>
           </div>
-          <button type="button" style={S.iconBtn} onClick={onClose} aria-label="Close options">
+          <button type="button" style={S.iconBtn} onClick={onClose} aria-label={tr("options.closeAria", "Close options")}>
             <X size={17} />
           </button>
         </div>
 
         <div style={S.body}>
-          <nav style={S.tree} aria-label="Options sections">
+          <nav style={S.tree} aria-label={tr("options.sectionsAria", "Options sections")}>
             {TREE.map((group) => {
               const isCollapsed = collapsed[group.group] === true;
               return (
@@ -896,7 +933,7 @@ export default function RhinoOptionsModal({
                     onClick={() => setCollapsed((prev) => ({ ...prev, [group.group]: !isCollapsed }))}
                   >
                     {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
-                    {group.group}
+                    {tr(group.groupKey, group.group)}
                   </button>
                   {!isCollapsed && group.items.map((item) => {
                     const active = section === item.id;
@@ -916,7 +953,7 @@ export default function RhinoOptionsModal({
                         <span style={{ color: active ? "#ffb020" : "#8fa0b5", display: "inline-flex" }}>
                           {SECTION_ICONS[item.id]}
                         </span>
-                        {item.label}
+                        {tr(item.labelKey, item.label)}
                       </button>
                     );
                   })}
@@ -935,14 +972,14 @@ export default function RhinoOptionsModal({
         )}
 
         <div style={S.footer}>
-          <button type="button" style={S.btn} onClick={() => { onResetDefaults(); setFeedback("Defaults restored."); }}>
-            <RotateCcw size={14} /> Reset Defaults
+          <button type="button" style={S.btn} onClick={() => { onResetDefaults(); setFeedback(tr("options.defaultsRestored", "Defaults restored.")); }}>
+            <RotateCcw size={14} /> {tr("options.resetDefaults", "Reset Defaults")}
           </button>
           <button type="button" style={S.btn} onClick={() => fileRef.current?.click()}>
-            <Upload size={14} /> Import .json
+            <Upload size={14} /> {tr("options.importJson", "Import .json")}
           </button>
           <button type="button" style={S.btn} onClick={handleExport}>
-            <Download size={14} /> Export .json
+            <Download size={14} /> {tr("options.exportJson", "Export .json")}
           </button>
           <input
             ref={fileRef}
@@ -957,7 +994,7 @@ export default function RhinoOptionsModal({
           />
           <span style={{ flex: 1 }} />
           <button type="button" style={S.btnPrimary} onClick={handleOk}>
-            <Check size={15} /> OK
+            <Check size={15} /> {tr("options.ok", "OK")}
           </button>
         </div>
       </div>

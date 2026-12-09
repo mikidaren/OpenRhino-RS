@@ -1,0 +1,766 @@
+//! Rhino text command parsing and execution for `SceneDoc`.
+
+use std::collections::HashMap;
+
+use openrhino_geom::{
+    extract_coplanar_face_region, extrude_curve, inset_face_region, make_box, make_cone,
+    make_cylinder, make_plane_surface, make_sphere, make_torus, mirror_mesh, pipe_curve,
+    push_pull_face_region, Curve, Plane, TriMesh, Vec3,
+};
+use serde_json::{json, Value};
+
+use super::{CliResult, SceneDoc};
+
+impl SceneDoc {
+    /// Apply one command string. Several commands may be chained with `;`
+    /// (or newlines); each is applied in order and the returned JSON is the
+    /// final document summary plus `command` and `message` fields.
+    pub fn apply_command(&mut self, command: &str) -> CliResult<Value> {
+        let parts: Vec<&str> = command
+            .split([';', '\n'])
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .collect();
+        if parts.is_empty() {
+            return Err("empty command".to_string());
+        }
+        let mut message = String::new();
+        for part in &parts {
+            message = self.apply_one(part)?;
+        }
+        let mut value = self.summary();
+        if let Value::Object(map) = &mut value {
+            map.insert("command".to_string(), json!(command));
+            map.insert("message".to_string(), json!(message));
+        }
+        Ok(value)
+    }
+
+    fn apply_one(&mut self, raw: &str) -> CliResult<String> {
+        let parsed = parse_command(raw)?;
+        match parsed.verb.as_str() {
+            "box" => {
+                let w = parsed.num(0, &["width", "w"], 10.0)?;
+                let d = parsed.num(1, &["depth", "d"], 10.0)?;
+                let h = parsed.num(2, &["height", "h"], 10.0)?;
+                let center = parsed.center(3)?;
+                require_positive("Box width", w)?;
+                require_positive("Box depth", d)?;
+                require_positive("Box height", h)?;
+                self.meshes.push(make_box(w, d, h, center));
+                Ok(format!("Created Box {w} x {d} x {h}"))
+            }
+            "cylinder" | "cyl" => {
+                let radius = parsed.num(0, &["radius", "r"], 1.0)?;
+                let height = parsed.num(1, &["height", "h"], 2.0)?;
+                let segments = parsed.segments(2, &["segments", "segment_count"], 32);
+                let base = parsed.center(3)?;
+                require_positive("Cylinder radius", radius)?;
+                require_positive("Cylinder height", height)?;
+                self.meshes.push(make_cylinder(radius, height, segments, base));
+                Ok(format!("Created Cylinder r={radius} h={height}"))
+            }
+            "sphere" => {
+                let radius = parsed.num(0, &["radius", "r"], 1.0)?;
+                let segments = parsed.segments(1, &["segments", "segment_count"], 24);
+                let center = parsed.center(2)?;
+                require_positive("Sphere radius", radius)?;
+                let v_segments = (segments / 2).max(3);
+                self.meshes.push(make_sphere(radius, segments, v_segments, center));
+                Ok(format!("Created Sphere r={radius}"))
+            }
+            "cone" => {
+                let radius = parsed.num(0, &["radius", "r"], 4.0)?;
+                let height = parsed.num(1, &["height", "h"], 10.0)?;
+                let segments = parsed.segments(2, &["segments", "segment_count"], 24);
+                let base = parsed.center(3)?;
+                require_positive("Cone radius", radius)?;
+                require_positive("Cone height", height)?;
+                self.meshes.push(make_cone(radius, height, segments, base));
+                Ok(format!("Created Cone r={radius} h={height}"))
+            }
+            "torus" => {
+                let major = parsed.num(0, &["major_radius", "major", "r"], 6.0)?;
+                let minor = parsed.num(1, &["minor_radius", "minor", "tube_radius"], 1.8)?;
+                let u_segments = parsed.segments(2, &["u_segments", "segments"], 28);
+                let v_segments = parsed.segments(3, &["v_segments"], 16);
+                let center = parsed.center(4)?;
+                require_positive("Torus major radius", major)?;
+                require_positive("Torus minor radius", minor)?;
+                self.meshes
+                    .push(make_torus(major, minor, u_segments, v_segments, center));
+                Ok(format!("Created Torus R={major} r={minor}"))
+            }
+            "plane" => {
+                let width = parsed.num(0, &["width", "w"], 20.0)?;
+                let depth = parsed.num(1, &["depth", "d"], 20.0)?;
+                let center = parsed.center(2)?;
+                require_positive("Plane width", width)?;
+                require_positive("Plane depth", depth)?;
+                self.meshes.push(make_plane_surface(width, depth, center));
+                Ok(format!("Created Plane {width} x {depth}"))
+            }
+            "rectangle" | "rect" => {
+                let width = parsed.num(0, &["width", "w"], 10.0)?;
+                let depth = parsed.num(1, &["depth", "d"], 10.0)?;
+                let center = parsed.center(2)?;
+                require_positive("Rectangle width", width)?;
+                require_positive("Rectangle depth", depth)?;
+                let curve = Curve::rectangle(
+                    Plane::from_origin_normal(center, Vec3::unit_z()),
+                    width,
+                    depth,
+                );
+                self.curves.push(curve);
+                Ok(format!("Created Rectangle {width} x {depth}"))
+            }
+            "circle" => {
+                // Forms: `Circle <radius> [<center>]` and
+                // `Circle <cx,cy,cz> <radius>`.
+                let first_is_vec = parsed
+                    .pos
+                    .first()
+                    .map(|t| t.contains(','))
+                    .unwrap_or(false);
+                let (radius, center, seg_index) = if first_is_vec {
+                    let center = parsed.vec_at(0, "Circle center")?;
+                    let radius = parsed.num(1, &["radius", "r"], 5.0)?;
+                    (radius, center, 2usize)
+                } else {
+                    let radius = parsed.num(0, &["radius", "r"], 5.0)?;
+                    (radius, parsed.center(1)?, 2usize)
+                };
+                require_positive("Circle radius", radius)?;
+                let segments = parsed.segments(seg_index, &["segments", "segment_count"], 32);
+                let curve = Curve::circle(
+                    Plane::from_origin_normal(center, Vec3::unit_z()),
+                    radius,
+                    segments,
+                );
+                self.curves.push(curve);
+                Ok(format!("Created Circle r={radius}"))
+            }
+            "line" => {
+                let (start, end) = parse_line(&parsed)?;
+                self.curves.push(Curve::line(start, end));
+                Ok("Created Line".to_string())
+            }
+            "extrudecrv" | "extrudecurve" | "extrude_crv" | "extrude" => {
+                let curve = self
+                    .curves
+                    .last()
+                    .cloned()
+                    .ok_or_else(|| "ExtrudeCrv needs a curve; create one with Line/Circle/Rectangle first".to_string())?;
+                let direction = parse_extrude_direction(&parsed)?;
+                let cap = parse_cap(&parsed);
+                let mesh = extrude_curve(&curve, direction, cap);
+                self.meshes.push(mesh);
+                Ok(format!(
+                    "Extruded last curve along ({}, {}, {})",
+                    direction.x, direction.y, direction.z
+                ))
+            }
+            "pipe" => {
+                let curve = self
+                    .curves
+                    .last()
+                    .cloned()
+                    .ok_or_else(|| "Pipe needs a curve; create one with Line/Circle/Rectangle first".to_string())?;
+                let radius = parsed.num(0, &["radius", "r"], 0.5)?;
+                let segments = parsed.segments(1, &["segments", "segment_count"], 12);
+                require_positive("Pipe radius", radius)?;
+                let mesh = pipe_curve(&curve, radius, segments, true);
+                self.meshes.push(mesh);
+                Ok(format!("Created Pipe r={radius} along last curve"))
+            }
+            "move" | "translate" => {
+                let delta = parse_move_delta(&parsed)?;
+                if let Some(mesh) = self.meshes.last_mut() {
+                    mesh.translate(delta);
+                } else if let Some(curve) = self.curves.last_mut() {
+                    *curve = curve.translate(delta);
+                } else {
+                    return Err("Move: nothing to move (document is empty)".to_string());
+                }
+                Ok(format!(
+                    "Moved by ({}, {}, {})",
+                    delta.x, delta.y, delta.z
+                ))
+            }
+            "rotate" | "rot" => {
+                let (axis, degrees, center) = parse_rotate(&parsed)?;
+                if let Some(mesh) = self.meshes.last_mut() {
+                    rotate_mesh(mesh, axis, degrees, center);
+                } else if let Some(curve) = self.curves.last_mut() {
+                    *curve = rotate_curve(curve, axis, degrees, center);
+                } else {
+                    return Err("Rotate: nothing to rotate (document is empty)".to_string());
+                }
+                Ok(format!("Rotated {degrees} degrees"))
+            }
+            "scale" => {
+                let (factor, center) = parse_scale(&parsed)?;
+                if let Some(mesh) = self.meshes.last_mut() {
+                    mesh.scale(factor, center);
+                } else if let Some(curve) = self.curves.last_mut() {
+                    *curve = curve.scale(factor, center);
+                } else {
+                    return Err("Scale: nothing to scale (document is empty)".to_string());
+                }
+                Ok(format!(
+                    "Scaled by ({}, {}, {})",
+                    factor.x, factor.y, factor.z
+                ))
+            }
+            "mirror" | "flip" => {
+                let (origin, normal) = parse_mirror(&parsed)?;
+                if let Some(mesh) = self.meshes.last_mut() {
+                    let source = mesh.clone();
+                    *mesh = mirror_mesh(&source, origin, normal);
+                } else if let Some(curve) = self.curves.last_mut() {
+                    *curve = mirror_curve(curve, origin, normal);
+                } else {
+                    return Err("Mirror: nothing to mirror (document is empty)".to_string());
+                }
+                Ok("Mirrored last object".to_string())
+            }
+            "pushpull" | "push_pull" => {
+                let tri = parsed.tri_index(0)?;
+                let distance = parsed.num(1, &["distance", "dist", "d"], f64::NAN)?;
+                if !distance.is_finite() {
+                    return Err(
+                        "PushPull usage: PushPull <tri_idx> <dist> [extrude|extend]".to_string(),
+                    );
+                }
+                let extrude = !parsed.has_token(&["extend"]);
+                let mesh = self
+                    .meshes
+                    .iter_mut()
+                    .rev()
+                    .find(|m| tri < m.triangle_count())
+                    .ok_or_else(|| {
+                        format!("PushPull: triangle index {tri} out of range (no mesh has it)")
+                    })?;
+                let region = extract_coplanar_face_region(mesh, tri, 5.0)
+                    .ok_or_else(|| format!("PushPull: triangle {tri} is degenerate"))?;
+                let result =
+                    push_pull_face_region(mesh, &region.triangle_indices, distance, extrude);
+                *mesh = result;
+                Ok(format!(
+                    "PushPull triangle {tri} by {distance} ({})",
+                    if extrude { "extrude" } else { "extend" }
+                ))
+            }
+            "inset" => {
+                let (tri, ratio_raw) = if parsed.kv.contains_key("tri")
+                    || parsed.kv.contains_key("triangle")
+                    || parsed.kv.contains_key("index")
+                {
+                    let tri = parsed.tri_index(0)?;
+                    let ratio = parsed.num(1, &["ratio", "amount", "inset"], f64::NAN)?;
+                    (tri, ratio)
+                } else if parsed.pos.len() >= 2 {
+                    (parsed.tri_index(0)?, parsed.num(1, &["ratio"], f64::NAN)?)
+                } else if parsed.pos.len() == 1 {
+                    // `Inset <ratio>` applies to the first face of the last mesh.
+                    (0usize, parsed.num(0, &["ratio"], f64::NAN)?)
+                } else {
+                    return Err("Inset usage: Inset <tri_idx> <ratio>".to_string());
+                };
+                if !ratio_raw.is_finite() {
+                    return Err("Inset usage: Inset <tri_idx> <ratio>".to_string());
+                }
+                let ratio = if ratio_raw > 1.0 {
+                    ratio_raw / 100.0
+                } else {
+                    ratio_raw
+                };
+                let mesh = self
+                    .meshes
+                    .iter_mut()
+                    .rev()
+                    .find(|m| tri < m.triangle_count())
+                    .ok_or_else(|| {
+                        format!("Inset: triangle index {tri} out of range (no mesh has it)")
+                    })?;
+                let region = extract_coplanar_face_region(mesh, tri, 5.0)
+                    .ok_or_else(|| format!("Inset: triangle {tri} is degenerate"))?;
+                let result = inset_face_region(mesh, &region.triangle_indices, ratio);
+                *mesh = result;
+                Ok(format!("Inset triangle {tri} by {ratio}"))
+            }
+            "what" | "info" => Ok(format!(
+                "What: {} mesh(es), {} curve(s), volume {}, surface area {}",
+                self.meshes.len(),
+                self.curves.len(),
+                self.volume(),
+                self.surface_area()
+            )),
+            "clear" => {
+                self.meshes.clear();
+                self.curves.clear();
+                Ok("Cleared document".to_string())
+            }
+            other => Err(format!(
+                "unknown command '{other}'; supported: Box, Cylinder, Sphere, Cone, Torus, \
+                 Plane, Rectangle, Circle, Line, ExtrudeCrv, Pipe, Move, Rotate, Scale, \
+                 Mirror, PushPull, Inset, What, Clear"
+            )),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Command-string parsing
+// ---------------------------------------------------------------------------
+
+struct Parsed {
+    verb: String,
+    pos: Vec<String>,
+    kv: HashMap<String, String>,
+}
+
+fn parse_command(raw: &str) -> CliResult<Parsed> {
+    let mut tokens = raw.split_whitespace();
+    let verb = tokens
+        .next()
+        .ok_or_else(|| "empty command".to_string())?
+        .trim_matches(|c| c == '"' || c == '\'')
+        .to_ascii_lowercase();
+    let mut pos = Vec::new();
+    let mut kv = HashMap::new();
+    for token in tokens {
+        let token = token.trim_matches(|c| c == '"' || c == '\'');
+        if token.is_empty() {
+            continue;
+        }
+        if let Some(eq) = token.find('=') {
+            let key = &token[..eq];
+            if !key.is_empty()
+                && key
+                    .chars()
+                    .all(|c| c.is_ascii_alphabetic() || c == '_' || c == '-')
+            {
+                kv.insert(
+                    key.to_ascii_lowercase().replace('-', "_"),
+                    token[eq + 1..].to_string(),
+                );
+                continue;
+            }
+        }
+        pos.push(token.to_string());
+    }
+    Ok(Parsed { verb, pos, kv })
+}
+
+impl Parsed {
+    fn num(&self, index: usize, aliases: &[&str], default: f64) -> CliResult<f64> {
+        for alias in aliases {
+            if let Some(value) = self.kv.get(*alias) {
+                return parse_f64(value, alias);
+            }
+        }
+        match self.pos.get(index) {
+            Some(token) => parse_f64(token, "argument"),
+            None => Ok(default),
+        }
+    }
+
+    fn segments(&self, index: usize, aliases: &[&str], default: usize) -> usize {
+        match self.num(index, aliases, default as f64) {
+            Ok(v) if v.is_finite() && v > 0.0 => (v as usize).clamp(3, 256),
+            _ => default,
+        }
+    }
+
+    fn tri_index(&self, index: usize) -> CliResult<usize> {
+        for alias in ["tri", "triangle", "triangle_index", "index", "face"] {
+            if let Some(value) = self.kv.get(alias) {
+                let v = parse_f64(value, alias)?;
+                if v < 0.0 {
+                    return Err(format!("triangle index must not be negative: {v}"));
+                }
+                return Ok(v as usize);
+            }
+        }
+        let token = self
+            .pos
+            .get(index)
+            .ok_or_else(|| "missing triangle index".to_string())?;
+        let v = parse_f64(token, "triangle index")?;
+        if v < 0.0 {
+            return Err(format!("triangle index must not be negative: {v}"));
+        }
+        Ok(v as usize)
+    }
+
+    fn has_token(&self, words: &[&str]) -> bool {
+        self.pos
+            .iter()
+            .any(|t| words.iter().any(|w| t.eq_ignore_ascii_case(w)))
+            || self.kv.values().any(|v| {
+                v.split(',')
+                    .any(|part| words.iter().any(|w| part.trim().eq_ignore_ascii_case(w)))
+            })
+    }
+
+    /// Vector from a `key=x,y,z` alias or a positional `x,y,z` token.
+    fn vec_arg(&self, pos_index: Option<usize>, aliases: &[&str]) -> CliResult<Option<Vec3>> {
+        for alias in aliases {
+            if let Some(value) = self.kv.get(*alias) {
+                return parse_vec3(value, alias).map(Some);
+            }
+        }
+        if let Some(index) = pos_index {
+            if let Some(token) = self.pos.get(index) {
+                if token.contains(',') || token.starts_with('[') || token.starts_with('(') {
+                    return parse_vec3(token, "vector argument").map(Some);
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    fn vec_at(&self, index: usize, what: &str) -> CliResult<Vec3> {
+        let token = self
+            .pos
+            .get(index)
+            .ok_or_else(|| format!("{what}: missing vector"))?;
+        parse_vec3(token, what)
+    }
+
+    fn center(&self, pos_index: usize) -> CliResult<Vec3> {
+        Ok(self
+            .vec_arg(
+                Some(pos_index),
+                &["center", "centre", "c", "at", "origin", "base"],
+            )?
+            .unwrap_or(Vec3::zero()))
+    }
+}
+
+fn parse_f64(token: &str, what: &str) -> CliResult<f64> {
+    token
+        .trim()
+        .parse::<f64>()
+        .map_err(|_| format!("expected a number for {what}, got '{token}'"))
+}
+
+fn parse_vec3(token: &str, what: &str) -> CliResult<Vec3> {
+    let cleaned = token.trim().trim_matches(|c| c == '[' || c == ']' || c == '(' || c == ')');
+    let parts: Vec<&str> = cleaned.split(',').collect();
+    if parts.len() != 3 {
+        return Err(format!(
+            "expected a vector 'x,y,z' for {what}, got '{token}'"
+        ));
+    }
+    Ok(Vec3::new(
+        parse_f64(parts[0].trim(), what)?,
+        parse_f64(parts[1].trim(), what)?,
+        parse_f64(parts[2].trim(), what)?,
+    ))
+}
+
+fn require_positive(what: &str, value: f64) -> CliResult<()> {
+    if !value.is_finite() || value <= 0.0 {
+        return Err(format!("{what} must be a positive number, got {value}"));
+    }
+    Ok(())
+}
+
+fn axis_from_word(word: &str) -> Option<Vec3> {
+    match word.trim().to_ascii_lowercase().as_str() {
+        "x" => Some(Vec3::unit_x()),
+        "y" => Some(Vec3::unit_y()),
+        "z" => Some(Vec3::unit_z()),
+        _ => None,
+    }
+}
+
+fn parse_line(parsed: &Parsed) -> CliResult<(Vec3, Vec3)> {
+    if let (Some(start), Some(end)) = (
+        parsed.vec_arg(None, &["start", "from", "p1"])?,
+        parsed.vec_arg(None, &["end", "to", "p2"])?,
+    ) {
+        return Ok((start, end));
+    }
+    if parsed.pos.len() >= 2
+        && parsed.pos[0].contains(',')
+        && parsed.pos[1].contains(',')
+    {
+        return Ok((
+            parse_vec3(&parsed.pos[0], "Line start")?,
+            parse_vec3(&parsed.pos[1], "Line end")?,
+        ));
+    }
+    if parsed.pos.len() >= 6 {
+        let nums: CliResult<Vec<f64>> = parsed.pos[..6]
+            .iter()
+            .map(|t| parse_f64(t, "Line point"))
+            .collect();
+        let nums = nums?;
+        return Ok((
+            Vec3::new(nums[0], nums[1], nums[2]),
+            Vec3::new(nums[3], nums[4], nums[5]),
+        ));
+    }
+    Err("Line usage: Line x1,y1,z1 x2,y2,z2".to_string())
+}
+
+fn parse_extrude_direction(parsed: &Parsed) -> CliResult<Vec3> {
+    if let Some(dir) = parsed.vec_arg(None, &["direction", "dir", "vector", "along"])? {
+        return Ok(dir);
+    }
+    if let Some(dir) = parsed.vec_arg(Some(0), &[])? {
+        return Ok(dir);
+    }
+    if parsed.pos.len() >= 3 {
+        let parts: CliResult<Vec<f64>> =
+            parsed.pos[..3].iter().map(|t| parse_f64(t, "ExtrudeCrv direction")).collect();
+        let parts = parts?;
+        return Ok(Vec3::new(parts[0], parts[1], parts[2]));
+    }
+    if let Some(token) = parsed.pos.first() {
+        // `ExtrudeCrv <height>` extrudes along +Z.
+        if let Ok(height) = token.parse::<f64>() {
+            return Ok(Vec3::new(0.0, 0.0, height));
+        }
+    }
+    if let Some(value) = parsed.kv.get("height").or_else(|| parsed.kv.get("length")) {
+        let height = parse_f64(value, "height")?;
+        return Ok(Vec3::new(0.0, 0.0, height));
+    }
+    Ok(Vec3::unit_z())
+}
+
+fn parse_cap(parsed: &Parsed) -> bool {
+    if parsed.has_token(&["nocap", "no_cap", "open", "uncapped"]) {
+        return false;
+    }
+    if let Some(value) = parsed.kv.get("cap") {
+        return !matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "false" | "0" | "no" | "off"
+        );
+    }
+    true
+}
+
+fn parse_move_delta(parsed: &Parsed) -> CliResult<Vec3> {
+    if let Some(delta) = parsed.vec_arg(None, &["offset", "delta", "move", "by"])? {
+        return Ok(delta);
+    }
+    if let Some(delta) = parsed.vec_arg(Some(0), &[])? {
+        return Ok(delta);
+    }
+    if parsed.pos.len() >= 3 {
+        let parts: CliResult<Vec<f64>> =
+            parsed.pos[..3].iter().map(|t| parse_f64(t, "Move delta")).collect();
+        let parts = parts?;
+        return Ok(Vec3::new(parts[0], parts[1], parts[2]));
+    }
+    if let Some(token) = parsed.pos.first() {
+        let value = parse_f64(token, "Move delta")?;
+        return Ok(Vec3::new(value, 0.0, 0.0));
+    }
+    Err("Move usage: Move dx,dy,dz".to_string())
+}
+
+fn parse_rotate(parsed: &Parsed) -> CliResult<(Vec3, f64, Vec3)> {
+    let mut axis: Option<Vec3> = None;
+    let mut center: Option<Vec3> = None;
+    let mut degrees: Option<f64> = None;
+    let mut extra_numbers: Vec<f64> = Vec::new();
+
+    if let Some(value) = parsed.kv.get("axis") {
+        axis = Some(
+            axis_from_word(value)
+                .ok_or_else(|| format!("Rotate axis must be x/y/z or x,y,z, got '{value}'"))?,
+        );
+        // `axis=1,0,0` reaches here only via word parse failure above; handle below.
+    }
+    if axis.is_none() {
+        if let Some(v) = parsed.vec_arg(None, &["axis"])? {
+            axis = Some(v);
+        }
+    }
+    if let Some(v) = parsed.vec_arg(
+        None,
+        &["center", "centre", "c", "at", "origin", "pivot"],
+    )? {
+        center = Some(v);
+    }
+    if let Some(value) = parsed
+        .kv
+        .get("angle")
+        .or_else(|| parsed.kv.get("degrees"))
+        .or_else(|| parsed.kv.get("deg"))
+    {
+        degrees = Some(parse_f64(value, "angle")?);
+    }
+
+    for token in &parsed.pos {
+        if let Some(found) = axis_from_word(token) {
+            axis = Some(found);
+            continue;
+        }
+        if token.contains(',') || token.starts_with('[') || token.starts_with('(') {
+            let vec = parse_vec3(token, "Rotate vector")?;
+            if degrees.is_none() && axis.is_none() {
+                axis = Some(vec);
+            } else if center.is_none() {
+                center = Some(vec);
+            } else {
+                axis = Some(vec);
+            }
+            continue;
+        }
+        let number = parse_f64(token, "Rotate angle")?;
+        if degrees.is_none() {
+            degrees = Some(number);
+        } else {
+            extra_numbers.push(number);
+        }
+    }
+    if center.is_none() && extra_numbers.len() == 3 {
+        center = Some(Vec3::new(
+            extra_numbers[0],
+            extra_numbers[1],
+            extra_numbers[2],
+        ));
+    } else if !extra_numbers.is_empty() && center.is_none() {
+        return Err("Rotate usage: Rotate <deg> [x|y|z] [cx,cy,cz]".to_string());
+    }
+    let degrees = degrees.ok_or_else(|| {
+        "Rotate usage: Rotate <deg> [x|y|z] [cx,cy,cz]".to_string()
+    })?;
+    Ok((axis.unwrap_or(Vec3::unit_z()), degrees, center.unwrap_or(Vec3::zero())))
+}
+
+fn parse_scale(parsed: &Parsed) -> CliResult<(Vec3, Vec3)> {
+    if let Some(factor) = parsed.vec_arg(None, &["factor", "factors", "scale"])? {
+        let center = parsed.center(usize::MAX)?;
+        return Ok((factor, center));
+    }
+    if let Some(factor) = parsed.vec_arg(Some(0), &[])? {
+        let center = parsed.center(1)?;
+        return Ok((factor, center));
+    }
+    let numbers: Vec<f64> = parsed
+        .pos
+        .iter()
+        .filter(|t| !t.contains(','))
+        .map(|t| parse_f64(t, "Scale factor"))
+        .collect::<Result<_, _>>()?;
+    if numbers.len() >= 3 {
+        let center = parsed.center(3)?;
+        return Ok((
+            Vec3::new(numbers[0], numbers[1], numbers[2]),
+            center,
+        ));
+    }
+    if numbers.len() == 1 {
+        let s = numbers[0];
+        return Ok((Vec3::new(s, s, s), parsed.center(1)?));
+    }
+    if let Some(value) = parsed.kv.get("factor").or_else(|| parsed.kv.get("s")) {
+        let s = parse_f64(value, "Scale factor")?;
+        return Ok((Vec3::new(s, s, s), parsed.center(usize::MAX)?));
+    }
+    Err("Scale usage: Scale sx,sy,sz | Scale s".to_string())
+}
+
+fn parse_mirror(parsed: &Parsed) -> CliResult<(Vec3, Vec3)> {
+    let mut origin = Vec3::zero();
+    let mut normal = Vec3::unit_x();
+    if let Some(v) = parsed.vec_arg(None, &["origin", "at", "center"])? {
+        origin = v;
+    }
+    if let Some(v) = parsed.vec_arg(None, &["normal"])? {
+        normal = v;
+    } else if let Some(value) = parsed.kv.get("axis") {
+        normal = axis_from_word(value)
+            .ok_or_else(|| format!("Mirror axis must be x/y/z, got '{value}'"))?;
+    }
+    let mut vecs: Vec<Vec3> = Vec::new();
+    for token in &parsed.pos {
+        if let Some(found) = axis_from_word(token) {
+            normal = found;
+        } else if token.contains(',') || token.starts_with('[') || token.starts_with('(') {
+            vecs.push(parse_vec3(token, "Mirror vector")?);
+        } else {
+            return Err("Mirror usage: Mirror [x|y|z|nx,ny,nz]".to_string());
+        }
+    }
+    match vecs.len() {
+        0 => {}
+        1 => {
+            // A single vector is the plane normal through the origin,
+            // unless the normal already came from key=value.
+            if !parsed.kv.contains_key("normal") && !parsed.kv.contains_key("axis") {
+                normal = vecs[0];
+            } else {
+                origin = vecs[0];
+            }
+        }
+        _ => {
+            origin = vecs[0];
+            normal = vecs[1];
+        }
+    }
+    Ok((origin, normal))
+}
+
+fn rotate_mesh(mesh: &mut TriMesh, axis: Vec3, degrees: f64, center: Vec3) {
+    if axis == Vec3::unit_z() {
+        mesh.rotate_z_deg(degrees, center);
+        return;
+    }
+    let radians = degrees.to_radians();
+    for p in mesh.positions.iter_mut() {
+        let point = Vec3::from_f32(*p);
+        *p = ((point - center).rotate_axis(axis, radians) + center).to_f32();
+    }
+    for p in mesh.edges.iter_mut() {
+        let point = Vec3::from_f32(*p);
+        *p = ((point - center).rotate_axis(axis, radians) + center).to_f32();
+    }
+    if mesh.normals.len() == mesh.positions.len() {
+        for n in mesh.normals.iter_mut() {
+            let vector = Vec3::from_f32(*n);
+            if vector != Vec3::zero() {
+                *n = vector.rotate_axis(axis, radians).to_f32();
+            }
+        }
+    }
+}
+
+fn rotate_curve(curve: &Curve, axis: Vec3, degrees: f64, center: Vec3) -> Curve {
+    if axis == Vec3::unit_z() {
+        return curve.rotate_z_deg(degrees, center);
+    }
+    let radians = degrees.to_radians();
+    Curve {
+        points: curve
+            .points
+            .iter()
+            .map(|p| (*p - center).rotate_axis(axis, radians) + center)
+            .collect(),
+        closed: curve.closed,
+        kind: curve.kind,
+    }
+}
+
+fn mirror_curve(curve: &Curve, origin: Vec3, normal: Vec3) -> Curve {
+    let n = normal.normalize();
+    let n = if n == Vec3::zero() { Vec3::unit_z() } else { n };
+    Curve {
+        points: curve
+            .points
+            .iter()
+            .map(|p| *p - n.scale(2.0 * (*p - origin).dot(n)))
+            .collect(),
+        closed: curve.closed,
+        kind: curve.kind,
+    }
+}

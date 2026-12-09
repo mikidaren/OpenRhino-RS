@@ -1,0 +1,276 @@
+import * as THREE from "three";
+import type {
+  ArchObjectProps,
+  CurveData,
+  DisplayMode,
+  RhinoOptionsState,
+  TriMeshData,
+} from "../types/blueprint";
+import { getArchMaterial } from "../rhino/arch";
+import {
+  AMBER,
+  CYAN,
+  LOCKED_GRAY,
+  SELECTION_YELLOW,
+  meshColor,
+  parseColorSafe,
+} from "./constants";
+
+export interface MeshRecord {
+  id: string;
+  object: THREE.Mesh;
+  /** Geometry bounding box in local (== world, identity) coordinates. */
+  box: THREE.Box3;
+}
+
+export interface CurveRecord {
+  id: string;
+  object: THREE.Object3D;
+  points: [number, number, number][];
+  box: THREE.Box3;
+  closed: boolean;
+}
+
+/* Build one scene mesh (geometry + per-display-mode material + edge overlay)
+   and add it (plus its optional edge lines) to the model group. */
+export function buildSceneMesh(args: {
+  model: THREE.Group;
+  mesh: TriMeshData;
+  meshIndex: number;
+  displayMode: DisplayMode;
+  isLocked: boolean;
+  isSelected: boolean;
+  archProps: ArchObjectProps | undefined;
+  displayOverrides: RhinoOptionsState["displayOverrides"];
+}): MeshRecord {
+  const { model, mesh, meshIndex, displayMode, isLocked, isSelected, archProps } = args;
+  const overrides = args.displayOverrides;
+  const geo = new THREE.BufferGeometry();
+  const pos = new Float32Array(mesh.positions.length * 3);
+  mesh.positions.forEach((p, i) => {
+    pos[i * 3] = p[0];
+    pos[i * 3 + 1] = p[1];
+    pos[i * 3 + 2] = p[2];
+  });
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  if (mesh.normals && mesh.normals.length === mesh.positions.length && mesh.normals.length > 0) {
+    const nor = new Float32Array(mesh.normals.length * 3);
+    mesh.normals.forEach((n, i) => {
+      nor[i * 3] = n[0];
+      nor[i * 3 + 1] = n[1];
+      nor[i * 3 + 2] = n[2];
+    });
+    geo.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
+  } else {
+    geo.computeVertexNormals();
+  }
+  if (mesh.indices && mesh.indices.length > 0) {
+    geo.setIndex(mesh.indices.slice());
+  }
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+
+  const baseColor = meshColor(mesh.color);
+
+  let color = baseColor.clone();
+  let roughness = 0.52;
+  let metalness = 0.22;
+  let transparent = false;
+  let opacity = 1;
+  let depthWrite = true;
+  let wireframe = false;
+  let castShadow = false;
+  let receiveShadow = false;
+
+  if (displayMode === "wireframe") {
+    wireframe = true;
+    roughness = 0.85;
+    metalness = 0.02;
+  } else if (displayMode === "ghosted") {
+    transparent = true;
+    opacity = 0.28;
+    depthWrite = false;
+    roughness = 0.65;
+    metalness = 0.05;
+  } else if (displayMode === "xray") {
+    transparent = true;
+    opacity = 0.14;
+    depthWrite = false;
+    roughness = 0.4;
+    metalness = 0.05;
+  } else if (displayMode === "rendered") {
+    /* PBR Architectural Render: per-object arch material + real sun shadows. */
+    let archDef: ReturnType<typeof getArchMaterial> | undefined;
+    try {
+      archDef = getArchMaterial(archProps?.materialId);
+    } catch {
+      archDef = undefined;
+    }
+    roughness = archProps?.customRoughness ?? archDef?.roughness ?? 0.34;
+    metalness = archProps?.customMetalness ?? archDef?.metalness ?? 0.04;
+    opacity = archProps?.customOpacity ?? archDef?.opacity ?? 1;
+    transparent = Boolean(archDef?.transparent) || opacity < 1;
+    if (opacity < 1) depthWrite = false;
+    if (archProps?.customColor) {
+      color = parseColorSafe(archProps.customColor, 0xffffff);
+    } else if (archProps && archDef) {
+      color = parseColorSafe(archDef.color, 0xffffff);
+    }
+    /* Without arch props, keep the mesh/layer colour but take PBR response. */
+    castShadow = true;
+    receiveShadow = true;
+  } else if (displayMode === "arctic") {
+    /* Rhino iconic white-model maquette: matte plaster, soft shadows, no edges. */
+    color = new THREE.Color("#f5f6f8");
+    roughness = 0.94;
+    metalness = 0.0;
+    castShadow = true;
+    receiveShadow = true;
+  } else if (displayMode === "technical") {
+    color = new THREE.Color("#fbfcfd");
+    roughness = 0.95;
+    metalness = 0.0;
+  } else if (displayMode === "pen") {
+    color = new THREE.Color("#f6f1e6");
+    roughness = 0.95;
+    metalness = 0.0;
+  }
+
+  if (displayMode === "xray" && !isLocked) {
+    /* keep pre-lift below via lerp after mode colour chosen */
+  }
+  if (isLocked) {
+    color.lerp(new THREE.Color(LOCKED_GRAY), 0.55);
+    roughness = 0.9;
+    metalness = 0.02;
+  }
+  if (isSelected) color.lerp(new THREE.Color(SELECTION_YELLOW), 0.32);
+  if (displayMode === "xray" && !isLocked) color.lerp(new THREE.Color(0xffffff), 0.2);
+
+  const mat = new THREE.MeshStandardMaterial({
+    color,
+    roughness,
+    metalness,
+    side: THREE.DoubleSide,
+    wireframe,
+    transparent,
+    opacity,
+    depthWrite,
+    emissive: isSelected ? new THREE.Color(SELECTION_YELLOW) : new THREE.Color(0x000000),
+    emissiveIntensity: isSelected ? 0.22 : 0,
+  });
+  const threeMesh = new THREE.Mesh(geo, mat);
+  threeMesh.name = mesh.name || mesh.id;
+  threeMesh.userData.meshId = mesh.id;
+  threeMesh.userData.meshIndex = meshIndex;
+  threeMesh.castShadow = castShadow;
+  threeMesh.receiveShadow = receiveShadow;
+  model.add(threeMesh);
+  const record: MeshRecord = {
+    id: mesh.id,
+    object: threeMesh,
+    box: geo.boundingBox ? geo.boundingBox.clone() : new THREE.Box3(),
+  };
+
+  /* Edge overlay per mode, honouring displayOverrides.showEdges/edgeOpacity.
+     Rendered & Arctic hide edges except the selection highlight. */
+  const edgeOpacityOverride = overrides && typeof overrides.edgeOpacity === "number" && Number.isFinite(overrides.edgeOpacity) ? overrides.edgeOpacity : undefined;
+  let showEdges: boolean;
+  let edgeColor: THREE.Color;
+  let edgeOpacity: number;
+  if (displayMode === "rendered" || displayMode === "arctic") {
+    showEdges = isSelected;
+    edgeColor = new THREE.Color(SELECTION_YELLOW);
+    edgeOpacity = 1;
+  } else if (displayMode === "technical") {
+    showEdges = overrides?.showEdges !== false;
+    edgeColor = isSelected ? new THREE.Color(SELECTION_YELLOW) : new THREE.Color("#1a202c");
+    edgeOpacity = isSelected ? 1 : (edgeOpacityOverride ?? 0.92);
+  } else if (displayMode === "pen") {
+    showEdges = overrides?.showEdges !== false;
+    edgeColor = isSelected ? new THREE.Color(SELECTION_YELLOW) : new THREE.Color("#231f1a");
+    edgeOpacity = isSelected ? 1 : (edgeOpacityOverride ?? 0.95);
+  } else {
+    showEdges = overrides?.showEdges !== false;
+    edgeColor = isSelected
+      ? new THREE.Color(SELECTION_YELLOW)
+      : isLocked
+        ? new THREE.Color(0x77828d)
+        : baseColor.clone().multiplyScalar(0.42);
+    const modeOpacity = isLocked
+      ? 0.55
+      : displayMode === "xray"
+        ? 0.95
+        : displayMode === "ghosted"
+          ? 0.85
+          : displayMode === "wireframe"
+            ? 0.95
+            : isSelected
+              ? 1
+              : 0.6;
+    edgeOpacity = edgeOpacityOverride !== undefined && !isSelected ? edgeOpacityOverride : modeOpacity;
+  }
+  if (showEdges) {
+    const eMat = new THREE.LineBasicMaterial({
+      color: edgeColor,
+      transparent: true,
+      opacity: edgeOpacity,
+      depthTest: true,
+    });
+    if (mesh.edges && mesh.edges.length >= 2) {
+      const ePos = new Float32Array(mesh.edges.length * 3);
+      mesh.edges.forEach((p, i) => {
+        ePos[i * 3] = p[0];
+        ePos[i * 3 + 1] = p[1];
+        ePos[i * 3 + 2] = p[2];
+      });
+      const eGeo = new THREE.BufferGeometry();
+      eGeo.setAttribute("position", new THREE.BufferAttribute(ePos, 3));
+      const lines = new THREE.LineSegments(eGeo, eMat);
+      lines.name = `${threeMesh.name}__edges`;
+      model.add(lines);
+    } else {
+      const eGeo = new THREE.EdgesGeometry(geo, 30);
+      const lines = new THREE.LineSegments(eGeo, eMat);
+      lines.name = `${threeMesh.name}__edges`;
+      model.add(lines);
+    }
+  }
+  return record;
+}
+
+/* Build one scene curve (line/loop + selection/lock colouring) and add it
+   to the model group. Returns null for degenerate (<2 point) curves. */
+export function buildSceneCurve(args: {
+  model: THREE.Group;
+  curve: CurveData;
+  curveIndex: number;
+  isLockedCurve: boolean;
+  isSelectedCurve: boolean;
+}): CurveRecord | null {
+  const { model, curve, curveIndex: ci, isLockedCurve, isSelectedCurve } = args;
+  if (!curve.points || curve.points.length < 2) return null;
+  const curveId = curve.id || "curve_" + ci;
+  const pts = curve.points.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+  const geo = new THREE.BufferGeometry().setFromPoints(pts);
+  geo.computeBoundingBox();
+  const mat = new THREE.LineBasicMaterial({
+    color: isSelectedCurve ? SELECTION_YELLOW : isLockedCurve ? 0x64748b : ci % 2 === 0 ? CYAN : AMBER,
+    transparent: true,
+    opacity: isLockedCurve ? 0.55 : isSelectedCurve ? 1 : 0.95,
+  });
+  const line =
+    curve.closed && pts.length > 2 ? new THREE.LineLoop(geo, mat) : new THREE.Line(geo, mat);
+  line.name = `curve_${ci}_${curve.kind}`;
+  line.userData.curveId = curve.id || "curve_" + ci;
+  line.userData.curveIndex = ci;
+  line.renderOrder = isSelectedCurve ? 6 : 1;
+  model.add(line);
+  return {
+    id: curveId,
+    object: line,
+    points: curve.points.map((p): [number, number, number] => [p.x, p.y, p.z]),
+    box: geo.boundingBox ? geo.boundingBox.clone() : new THREE.Box3().setFromPoints(pts),
+    closed: curve.closed,
+  };
+}

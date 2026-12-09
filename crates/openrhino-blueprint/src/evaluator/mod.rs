@@ -2,15 +2,17 @@
 //! evaluated lazily on demand (UE Blueprint "pure function" style) with
 //! memoization.
 
+mod curves;
+mod math;
+mod solids;
+mod transforms;
+
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-use openrhino_geom::{
-    extrude_curve, loft_curves, make_box, make_cone, make_cylinder, make_plane_surface,
-    make_sphere, make_torus, mirror_mesh, pipe_curve, polar_array, revolve_curve, Curve,
-    CurveKind, Plane, TriMesh, Vec3,
-};
-use openrhino_geom::{linear_array, twist_mesh};
+use openrhino_geom::{Curve, CurveKind, Plane, TriMesh, Vec3};
+#[cfg(test)]
+use openrhino_geom::make_box;
 
 use crate::catalog::node_catalog;
 use crate::graph::{
@@ -20,7 +22,7 @@ use crate::types::{NodeSpec, PinDef, PinType, PinValue};
 
 const MAX_EXEC_STEPS: usize = 256;
 
-fn finite_or(v: f64, fallback: f64) -> f64 {
+pub(super) fn finite_or(v: f64, fallback: f64) -> f64 {
     if v.is_finite() {
         v
     } else {
@@ -28,7 +30,7 @@ fn finite_or(v: f64, fallback: f64) -> f64 {
     }
 }
 
-fn positive_or(v: f64, fallback: f64) -> f64 {
+pub(super) fn positive_or(v: f64, fallback: f64) -> f64 {
     let v = finite_or(v, fallback);
     if v > 0.0 {
         v
@@ -37,11 +39,11 @@ fn positive_or(v: f64, fallback: f64) -> f64 {
     }
 }
 
-fn clamp_usize(v: i64, min: usize, max: usize) -> usize {
+pub(super) fn clamp_usize(v: i64, min: usize, max: usize) -> usize {
     v.clamp(min as i64, max as i64) as usize
 }
 
-fn clamp_u8(v: i64) -> u8 {
+pub(super) fn clamp_u8(v: i64) -> u8 {
     v.clamp(0, 255) as u8
 }
 
@@ -57,11 +59,11 @@ fn empty_mesh() -> TriMesh {
     TriMesh::new("")
 }
 
-fn plane_at(center: Vec3) -> Plane {
+pub(super) fn plane_at(center: Vec3) -> Plane {
     Plane::from_origin_normal(center, Vec3::unit_z())
 }
 
-fn merge_two(a: TriMesh, b: TriMesh) -> TriMesh {
+pub(super) fn merge_two(a: TriMesh, b: TriMesh) -> TriMesh {
     if a.positions.is_empty() {
         return b;
     }
@@ -333,379 +335,19 @@ impl<'a> Evaluator<'a> {
         node: &NodeInstance,
         spec: &NodeSpec,
     ) -> Vec<(String, PinValue)> {
-        match node.kind.as_str() {
-            // ---- Input --------------------------------------------------
-            "input.float_slider" => {
-                let value = self.in_f64(node, "value");
-                vec![("value".to_string(), PinValue::Float(value))]
-            }
-            "input.int_slider" => {
-                let value = self.in_i64(node, "value");
-                vec![("value".to_string(), PinValue::Int(value))]
-            }
-            "input.bool_toggle" => {
-                let value = self.in_bool(node, "value");
-                vec![("value".to_string(), PinValue::Bool(value))]
-            }
-            "input.vec3" => {
-                let x = self.in_f64(node, "x");
-                let y = self.in_f64(node, "y");
-                let z = self.in_f64(node, "z");
-                vec![("vec".to_string(), PinValue::Vec3(Vec3::new(x, y, z)))]
-            }
-            "input.plane" => {
-                let origin = self.in_vec3(node, "origin");
-                let normal = self.in_vec3(node, "normal");
-                let normal =
-                    if normal.x.is_finite()
-                        && normal.y.is_finite()
-                        && normal.z.is_finite()
-                        && (normal.x != 0.0 || normal.y != 0.0 || normal.z != 0.0)
-                    {
-                        normal
-                    } else {
-                        Vec3::unit_z()
-                    };
-                vec![(
-                    "plane".to_string(),
-                    PinValue::Plane(Plane::from_origin_normal(origin, normal)),
-                )]
-            }
-            // ---- Math ---------------------------------------------------
-            "math.add" => {
-                let result = self.in_f64(node, "a") + self.in_f64(node, "b");
-                vec![("result".to_string(), PinValue::Float(result))]
-            }
-            "math.sub" => {
-                let result = self.in_f64(node, "a") - self.in_f64(node, "b");
-                vec![("result".to_string(), PinValue::Float(result))]
-            }
-            "math.mul" => {
-                let result = self.in_f64(node, "a") * self.in_f64(node, "b");
-                vec![("result".to_string(), PinValue::Float(result))]
-            }
-            "math.div" => {
-                let a = self.in_f64(node, "a");
-                let b = self.in_f64(node, "b");
-                let result = if b == 0.0 {
-                    self.diagnose(
-                        Some(&node.id),
-                        "warning",
-                        "math.div: division by zero, returning 0.".to_string(),
-                    );
-                    0.0
-                } else {
-                    a / b
-                };
-                vec![("result".to_string(), PinValue::Float(result))]
-            }
-            "math.remap" => {
-                let value = self.in_f64(node, "value");
-                let in_min = self.in_f64(node, "in_min");
-                let in_max = self.in_f64(node, "in_max");
-                let out_min = self.in_f64(node, "out_min");
-                let out_max = self.in_f64(node, "out_max");
-                let range = in_max - in_min;
-                let result = if range == 0.0 {
-                    out_min
-                } else {
-                    out_min + (value - in_min) / range * (out_max - out_min)
-                };
-                vec![("result".to_string(), PinValue::Float(result))]
-            }
-            "math.sin_cos" => {
-                let rad = self.in_f64(node, "angle_deg").to_radians();
-                vec![
-                    ("sin".to_string(), PinValue::Float(rad.sin())),
-                    ("cos".to_string(), PinValue::Float(rad.cos())),
-                ]
-            }
-            "math.make_vec3" => {
-                let x = self.in_f64(node, "x");
-                let y = self.in_f64(node, "y");
-                let z = self.in_f64(node, "z");
-                vec![("vec".to_string(), PinValue::Vec3(Vec3::new(x, y, z)))]
-            }
-            "math.break_vec3" => {
-                let vec = self.in_vec3(node, "vec");
-                vec![
-                    ("x".to_string(), PinValue::Float(vec.x)),
-                    ("y".to_string(), PinValue::Float(vec.y)),
-                    ("z".to_string(), PinValue::Float(vec.z)),
-                ]
-            }
-            // ---- Curve --------------------------------------------------
-            "curve.line" => {
-                let start = self.in_vec3(node, "start");
-                let end = self.in_vec3(node, "end");
-                vec![("curve".to_string(), PinValue::Curve(Curve::line(start, end)))]
-            }
-            "curve.circle" => {
-                let center = self.in_vec3(node, "center");
-                let radius = positive_or(self.in_f64(node, "radius"), 1.0);
-                let segments = clamp_usize(self.in_i64(node, "segments"), 3, 256);
-                vec![(
-                    "curve".to_string(),
-                    PinValue::Curve(Curve::circle(plane_at(center), radius, segments)),
-                )]
-            }
-            "curve.rectangle" => {
-                let center = self.in_vec3(node, "center");
-                let width = positive_or(self.in_f64(node, "width"), 1.0);
-                let depth = positive_or(self.in_f64(node, "depth"), 1.0);
-                vec![(
-                    "curve".to_string(),
-                    PinValue::Curve(Curve::rectangle(plane_at(center), width, depth)),
-                )]
-            }
-            "curve.polygon" => {
-                let center = self.in_vec3(node, "center");
-                let radius = positive_or(self.in_f64(node, "radius"), 1.0);
-                let sides = clamp_usize(self.in_i64(node, "sides"), 3, 128);
-                vec![(
-                    "curve".to_string(),
-                    PinValue::Curve(Curve::polygon(plane_at(center), radius, sides)),
-                )]
-            }
-            "curve.arc" => {
-                let center = self.in_vec3(node, "center");
-                let radius = positive_or(self.in_f64(node, "radius"), 1.0);
-                let start_deg = finite_or(self.in_f64(node, "start_deg"), 0.0);
-                let end_deg = finite_or(self.in_f64(node, "end_deg"), 180.0);
-                let segments = clamp_usize(self.in_i64(node, "segments"), 3, 256);
-                vec![(
-                    "curve".to_string(),
-                    PinValue::Curve(Curve::arc(
-                        plane_at(center),
-                        radius,
-                        start_deg,
-                        end_deg,
-                        segments,
-                    )),
-                )]
-            }
-            "curve.helix" => {
-                let origin = self.in_vec3(node, "origin");
-                let radius = positive_or(self.in_f64(node, "radius"), 1.0);
-                let height = finite_or(self.in_f64(node, "height"), 0.0);
-                let turns = finite_or(self.in_f64(node, "turns"), 0.0);
-                let segments = clamp_usize(self.in_i64(node, "segments"), 4, 512);
-                vec![(
-                    "curve".to_string(),
-                    PinValue::Curve(Curve::helix(origin, radius, height, turns, segments)),
-                )]
-            }
-            "curve.nurbs_wave" => {
-                let span = positive_or(self.in_f64(node, "span"), 12.0);
-                let height = finite_or(self.in_f64(node, "height"), 0.0);
-                let amplitude = finite_or(self.in_f64(node, "amplitude"), 0.0);
-                let samples = clamp_usize(self.in_i64(node, "samples"), 4, 512);
-                let mut control: Vec<Vec3> = Vec::with_capacity(9);
-                for step in 0..=8usize {
-                    let t = step as f64 / 8.0;
-                    let x = -span / 2.0 + span * t;
-                    let arch = height * (std::f64::consts::PI * t).sin();
-                    let wave = amplitude
-                        * (2.0 * std::f64::consts::PI * t).sin()
-                        * (std::f64::consts::PI * t).sin();
-                    control.push(Vec3::new(x, 0.0, arch + wave));
-                }
-                vec![(
-                    "curve".to_string(),
-                    PinValue::Curve(Curve::nurbs_cubic(&control, samples, false)),
-                )]
-            }
-            // ---- Solid --------------------------------------------------
-            "solid.box" => {
-                let width = positive_or(self.in_f64(node, "width"), 2.0);
-                let depth = positive_or(self.in_f64(node, "depth"), 2.0);
-                let height = positive_or(self.in_f64(node, "height"), 2.0);
-                let center = self.in_vec3(node, "center");
-                vec![(
-                    "geometry".to_string(),
-                    PinValue::Geometry(make_box(width, depth, height, center)),
-                )]
-            }
-            "solid.cylinder" => {
-                let radius = positive_or(self.in_f64(node, "radius"), 1.0);
-                let height = positive_or(self.in_f64(node, "height"), 1.0);
-                let segments = clamp_usize(self.in_i64(node, "segments"), 3, 128);
-                let base = self.in_vec3(node, "base");
-                vec![(
-                    "geometry".to_string(),
-                    PinValue::Geometry(make_cylinder(radius, height, segments, base)),
-                )]
-            }
-            "solid.sphere" => {
-                let radius = positive_or(self.in_f64(node, "radius"), 1.0);
-                let u_segments = clamp_usize(self.in_i64(node, "segments"), 3, 128);
-                let v_segments = (u_segments / 2).max(3);
-                let center = self.in_vec3(node, "center");
-                vec![(
-                    "geometry".to_string(),
-                    PinValue::Geometry(make_sphere(radius, u_segments, v_segments, center)),
-                )]
-            }
-            "solid.cone" => {
-                let radius = positive_or(self.in_f64(node, "radius"), 4.0);
-                let height = positive_or(self.in_f64(node, "height"), 10.0);
-                let segments = clamp_usize(self.in_i64(node, "segments"), 3, 128);
-                let base = self.in_vec3(node, "base");
-                vec![(
-                    "geometry".to_string(),
-                    PinValue::Geometry(make_cone(radius, height, segments, base)),
-                )]
-            }
-            "solid.torus" => {
-                let major_radius = positive_or(self.in_f64(node, "major_radius"), 6.0);
-                let minor_radius = positive_or(self.in_f64(node, "minor_radius"), 1.8);
-                let u_segments = clamp_usize(self.in_i64(node, "u_segments"), 3, 128);
-                let v_segments = clamp_usize(self.in_i64(node, "v_segments"), 3, 128);
-                let center = self.in_vec3(node, "center");
-                vec![(
-                    "geometry".to_string(),
-                    PinValue::Geometry(make_torus(
-                        major_radius,
-                        minor_radius,
-                        u_segments,
-                        v_segments,
-                        center,
-                    )),
-                )]
-            }
-            "solid.plane" => {
-                let width = positive_or(self.in_f64(node, "width"), 20.0);
-                let depth = positive_or(self.in_f64(node, "depth"), 20.0);
-                let center = self.in_vec3(node, "center");
-                vec![(
-                    "geometry".to_string(),
-                    PinValue::Geometry(make_plane_surface(width, depth, center)),
-                )]
-            }
-            "solid.extrude" => {
-                let curve = self.in_curve(node, "curve");
-                let direction = self.in_vec3(node, "direction");
-                let cap = self.in_bool(node, "cap");
-                vec![(
-                    "geometry".to_string(),
-                    PinValue::Geometry(extrude_curve(&curve, direction, cap)),
-                )]
-            }
-            "solid.revolve" => {
-                let curve = self.in_curve(node, "curve");
-                let angle = finite_or(self.in_f64(node, "angle_deg"), 360.0);
-                let segments = clamp_usize(self.in_i64(node, "segments"), 3, 128);
-                vec![(
-                    "geometry".to_string(),
-                    PinValue::Geometry(revolve_curve(
-                        &curve,
-                        Vec3::zero(),
-                        Vec3::unit_z(),
-                        angle,
-                        segments,
-                    )),
-                )]
-            }
-            "solid.pipe" => {
-                let curve = self.in_curve(node, "curve");
-                let radius = positive_or(self.in_f64(node, "radius"), 0.25);
-                let segments = clamp_usize(self.in_i64(node, "segments"), 3, 64);
-                vec![(
-                    "geometry".to_string(),
-                    PinValue::Geometry(pipe_curve(&curve, radius, segments, true)),
-                )]
-            }
-            "solid.loft_tower" => {
-                let radius = positive_or(self.in_f64(node, "radius"), 1.0);
-                let sides = clamp_usize(self.in_i64(node, "sides"), 3, 64);
-                let height = finite_or(self.in_f64(node, "height"), 0.0).max(0.0);
-                let floors = clamp_usize(self.in_i64(node, "floors"), 1, 128);
-                let twist_deg = finite_or(self.in_f64(node, "twist_deg"), 0.0);
-                let taper = finite_or(self.in_f64(node, "taper"), 1.0).max(0.0);
-
-                let mut curves: Vec<Curve> = Vec::with_capacity(floors + 1);
-                for level in 0..=floors {
-                    let t = level as f64 / floors as f64;
-                    let level_radius = (radius * (1.0 + (taper - 1.0) * t)).max(0.001);
-                    let center = Vec3::new(0.0, 0.0, height * t);
-                    let profile = Curve::polygon(plane_at(center), level_radius, sides);
-                    curves.push(profile.rotate_z_deg(twist_deg * t, center));
-                }
-                let mesh = loft_curves(&curves, true);
-                vec![
-                    ("geometry".to_string(), PinValue::Geometry(mesh)),
-                    ("curves".to_string(), PinValue::CurveList(curves)),
-                ]
-            }
-            // ---- Transform ----------------------------------------------
-            "transform.move" => {
-                let mut mesh = self.in_geometry(node, "geometry");
-                let offset = self.in_vec3(node, "offset");
-                mesh.translate(offset);
-                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
-            }
-            "transform.rotate_z" => {
-                let mut mesh = self.in_geometry(node, "geometry");
-                let angle = finite_or(self.in_f64(node, "angle_deg"), 0.0);
-                let center = self.in_vec3(node, "center");
-                mesh.rotate_z_deg(angle, center);
-                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
-            }
-            "transform.scale" => {
-                let mut mesh = self.in_geometry(node, "geometry");
-                let factor = self.in_vec3(node, "factor");
-                let center = self.in_vec3(node, "center");
-                mesh.scale(factor, center);
-                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
-            }
-            "transform.twist" => {
-                let mesh = self.in_geometry(node, "geometry");
-                let angle = finite_or(self.in_f64(node, "angle_deg"), 0.0);
-                vec![(
-                    "geometry".to_string(),
-                    PinValue::Geometry(twist_mesh(&mesh, angle)),
-                )]
-            }
-            "transform.linear_array" => {
-                let mesh = self.in_geometry(node, "geometry");
-                let count = clamp_usize(self.in_i64(node, "count"), 1, 128);
-                let step = self.in_vec3(node, "step");
-                vec![(
-                    "geometry".to_string(),
-                    PinValue::Geometry(linear_array(&mesh, count, step)),
-                )]
-            }
-            "transform.polar_array" => {
-                let mesh = self.in_geometry(node, "geometry");
-                let count = clamp_usize(self.in_i64(node, "count"), 1, 128);
-                let center = self.in_vec3(node, "center");
-                let total = finite_or(self.in_f64(node, "total_angle_deg"), 360.0);
-                vec![(
-                    "geometry".to_string(),
-                    PinValue::Geometry(polar_array(&mesh, count, center, total)),
-                )]
-            }
-            "transform.mirror" => {
-                let mesh = self.in_geometry(node, "geometry");
-                let origin = self.in_vec3(node, "origin");
-                let normal = self.in_vec3(node, "normal");
-                vec![(
-                    "geometry".to_string(),
-                    PinValue::Geometry(mirror_mesh(&mesh, origin, normal)),
-                )]
-            }
-            "transform.merge" => {
-                let a = self.in_geometry(node, "a");
-                let b = self.in_geometry(node, "b");
-                vec![(
-                    "geometry".to_string(),
-                    PinValue::Geometry(merge_two(a, b)),
-                )]
-            }
-            // ---- Event / Flow / Output / FreeCAD reached as pure inputs:
-            // expose catalog defaults (Exec pins stay Exec).
-            _ => default_outputs(spec),
+        if let Some(outputs) = self.compute_math_node(node) {
+            return outputs;
         }
+        if let Some(outputs) = self.compute_curve_node(node) {
+            return outputs;
+        }
+        if let Some(outputs) = self.compute_solid_node(node) {
+            return outputs;
+        }
+        if let Some(outputs) = self.compute_transform_node(node) {
+            return outputs;
+        }
+        default_outputs(spec)
     }
 
     fn follow_exec(&mut self, from_node: &str, from_pin: &str) {
@@ -713,53 +355,6 @@ impl<'a> Evaluator<'a> {
         let targets = self.outgoing.get(&key).cloned().unwrap_or_default();
         for target in &targets {
             self.exec_node(target);
-        }
-    }
-
-    fn execute_viewport(&mut self, node: &NodeInstance) {
-        let value = self.resolve_input(node, "geometry");
-        let name = self.in_string(node, "name");
-        let layer = self.in_string(node, "layer");
-        let r = self.in_i64(node, "r");
-        let g = self.in_i64(node, "g");
-        let b = self.in_i64(node, "b");
-
-        let mut incoming_meshes: Vec<TriMesh> = match value {
-            PinValue::Geometry(mesh) => vec![mesh],
-            PinValue::GeometryList(list) => list,
-            _ => Vec::new(),
-        };
-        if incoming_meshes.is_empty() {
-            self.diagnose(
-                Some(&node.id),
-                "warning",
-                "output.viewport received no geometry.".to_string(),
-            );
-            return;
-        }
-        let multiple = incoming_meshes.len() > 1;
-        for (index, mut mesh) in incoming_meshes.drain(..).enumerate() {
-            if !name.trim().is_empty() {
-                mesh.name = if multiple && index > 0 {
-                    format!("{name} {index}")
-                } else {
-                    name.clone()
-                };
-            } else if mesh.name.trim().is_empty() {
-                mesh.name = "Mesh".to_string();
-            }
-            if !layer.trim().is_empty() {
-                mesh.layer = layer.clone();
-            } else if mesh.layer.trim().is_empty() {
-                mesh.layer = "Default".to_string();
-            }
-            if !(r == 0 && g == 0 && b == 0) {
-                mesh.color = [clamp_u8(r), clamp_u8(g), clamp_u8(b)];
-            }
-            if mesh.id.trim().is_empty() {
-                mesh.id = format!("{}-{index}", node.id);
-            }
-            self.meshes.push(mesh);
         }
     }
 

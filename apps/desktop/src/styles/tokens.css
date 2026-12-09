@@ -1,0 +1,77 @@
+/* ==========================================================================
+   OpenRhino-RS · Phase 3 — Modern Rhino 9 Dark + UE5 Blueprint / Grasshopper
+   --------------------------------------------------------------------------
+   Surface hierarchy (cool architectural graphite, disciplined single accent):
+     base      #121418   elevated  #181b21   panel  #1d2129   hover #252a34
+     hairline  rgba(255,255,255,.075)        strong rgba(255,255,255,.13)
+     accent    Cerulean #3b9eff · selection Gold #f5c842 · Osnap Mint #34d399
+     FreeCAD   Coral #ea6a3c (FreeCAD badge/buttons only)
+   ========================================================================== */
+
+:root {
+  --bg-0: #121418;
+  --bg-1: #181b21;
+  --bg-2: #1d2129;
+  --bg-3: #21252e;
+  --bg-4: #252a34;
+  --line: rgba(255, 255, 255, 0.075);
+  --line-strong: rgba(255, 255, 255, 0.13);
+  --text-0: #f2f4f7;
+  --text-1: #c9cfda;
+  --text-2: #9aa3b2;
+  --text-3: #6d7686;
+  --accent: #3b9eff;
+  --accent-soft: rgba(59, 158, 255, 0.18);
+  --accent-solid: #2f7fd0;
+  --amber: #f5c842;
+  --gold: #f5c842;
+  --mint: #34d399;
+  --green: #34d399;
+  --orange: #ea6a3c;
+  --coral: #ea6a3c;
+  --red: #f26d6d;
+  --cyan: #5eead4;
+  --mono: "JetBrains Mono", "Cascadia Code", Consolas, "SFMono-Regular", monospace;
+  --sans: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --glass: rgba(24, 27, 33, 0.72);
+  --glass-strong: rgba(29, 33, 41, 0.86);
+  --ring: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --shadow-pop: 0 18px 48px rgba(0, 0, 0, 0.52), 0 2px 10px rgba(0, 0, 0, 0.36);
+}
+
+* { box-sizing: border-box; }
+
+html, body, #root { height: 100%; margin: 0; }
+
+body {
+  font-family: var(--sans);
+  background: var(--bg-0);
+  color: var(--text-0);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: "cv11", "ss01";
+}
+
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: 0.5; }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; }
+.lucide { flex: none; }
+.spin { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+::selection { background: rgba(59, 158, 255, 0.38); color: #fff; }
+
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  background: #333945;
+  border-radius: 6px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+*::-webkit-scrollbar-thumb:hover { background: #454e61; background-clip: padding-box; }
+* { scrollbar-width: thin; scrollbar-color: #333945 transparent; }
+

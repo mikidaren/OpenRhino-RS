@@ -33,6 +33,8 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { findCommandSpec } from "../rhino/commands";
 import type { RhinoCommandSpec } from "../rhino/commands";
+import { t } from "../i18n";
+import type { AppLanguage } from "../i18n";
 
 export interface MiddleMousePopupProps {
   open: boolean;
@@ -43,6 +45,7 @@ export interface MiddleMousePopupProps {
   onTogglePin: () => void;
   onRunCommand: (commandName: string) => void;
   onPositionChange: (pos: { x: number; y: number }) => void;
+  language?: AppLanguage;
 }
 
 const POPUP_WIDTH = 348;
@@ -150,6 +153,7 @@ export default function MiddleMousePopup({
   onTogglePin,
   onRunCommand,
   onPositionChange,
+  language = "en",
 }: MiddleMousePopupProps) {
   const [filter, setFilter] = useState("");
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -265,7 +269,7 @@ export default function MiddleMousePopup({
     <div
       ref={rootRef}
       role="dialog"
-      aria-label="Middle-mouse popup toolbar"
+      aria-label={t(language, "middleMouse.aria", "Middle-mouse popup toolbar")}
       style={{
         position: "fixed",
         left: clamped.x,
@@ -323,10 +327,10 @@ export default function MiddleMousePopup({
             whiteSpace: "nowrap",
           }}
         >
-          Popup Toolbar
+          {t(language, "middleMouse.title", "Popup Toolbar")}
           {pinned && (
             <span style={{ marginLeft: 6, color: "var(--amber)", fontSize: 10 }}>
-              pinned
+              {t(language, "mmb.pinned", "pinned")}
             </span>
           )}
         </span>
@@ -371,8 +375,8 @@ export default function MiddleMousePopup({
               if (!pinned) onClose();
             }
           }}
-          placeholder="Filter commands…"
-          aria-label="Filter popup commands"
+          placeholder={t(language, "mmb.filter", "Filter commands…")}
+          aria-label={t(language, "mmb.filterAria", "Filter popup commands")}
           spellCheck={false}
           autoComplete="off"
           style={{
@@ -389,7 +393,7 @@ export default function MiddleMousePopup({
       <div style={{ overflowY: "auto", minHeight: 0, padding: "8px 8px 10px" }}>
         {visible.length === 0 ? (
           <div style={{ padding: 14, fontSize: 12, color: "var(--text-2)", textAlign: "center" }}>
-            No commands match “{filter}”.
+            {t(language, "mmb.noMatch", "No commands match")} “{filter}”.
           </div>
         ) : (
           groups.map((group) => (

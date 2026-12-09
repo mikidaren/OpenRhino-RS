@@ -1,0 +1,574 @@
+/*
+ * Browser-preview fallback node catalog and presets — mirrors
+ * `openrhino-blueprint::node_catalog()` / `preset_blueprints()`. Extracted
+ * verbatim from `apps/desktop/src/api/bridge.ts` (Sprint 6 modularization).
+ */
+import type {
+  BlueprintGraph,
+  NodeCategory,
+  NodeInstance,
+  NodeSpec,
+  PinDef,
+  PinDirection,
+  PinType,
+  PinValue,
+  Wire,
+} from "../../types/blueprint";
+import { emptyCurveData, emptyMeshData } from "../geometry/math";
+
+/* ===================================================================== */
+/* PinValue constructors (shared by catalog + presets)                    */
+/* ===================================================================== */
+
+export const fv = (value: number): PinValue => ({ kind: "Float", value });
+export const iv = (value: number): PinValue => ({ kind: "Int", value });
+export const bv = (value: boolean): PinValue => ({ kind: "Bool", value });
+export const sv = (value: string): PinValue => ({ kind: "String", value });
+export const vecPin = (x: number, y: number, z: number): PinValue => ({
+  kind: "Vec3",
+  value: { x, y, z },
+});
+
+export const emptyCurvePin = (): PinValue => ({ kind: "Curve", value: emptyCurveData() });
+export const emptyGeometryPin = (): PinValue => ({ kind: "Geometry", value: emptyMeshData("") });
+
+/* ===================================================================== */
+/* Browser catalog — mirrors `openrhino-blueprint::node_catalog()`       */
+/* ===================================================================== */
+
+function humanize(id: string): string {
+  return id
+    .split("_")
+    .map((word) => (word ? word.charAt(0).toUpperCase() + word.slice(1) : word))
+    .join(" ");
+}
+
+function pinDef(
+  id: string,
+  pinType: PinType,
+  direction: PinDirection,
+  defaultValue: PinValue | null,
+): PinDef {
+  return { id, name: humanize(id), pin_type: pinType, direction, default_value: defaultValue };
+}
+
+const inp = (id: string, pinType: PinType, def: PinValue | null = null): PinDef =>
+  pinDef(id, pinType, "Input", def);
+const outp = (id: string, pinType: PinType, def: PinValue | null = null): PinDef =>
+  pinDef(id, pinType, "Output", def);
+
+function spec(
+  kind: string,
+  title: string,
+  category: NodeCategory,
+  isPure: boolean,
+  description: string,
+  inputs: PinDef[],
+  outputs: PinDef[],
+): NodeSpec {
+  return { kind, title, category, is_pure: isPure, description, inputs, outputs };
+}
+
+export function buildCatalog(): NodeSpec[] {
+  return [
+    spec(
+      "event.on_build", "Event BeginBuild", "Event", false,
+      "Entry point of a blueprint. Fires the exec chain when the graph builds.",
+      [], [outp("exec", "Exec")],
+    ),
+    spec(
+      "flow.branch", "Branch", "Flow", false,
+      "Executes exactly one of its two exec outputs, depending on the condition input.",
+      [inp("exec", "Exec"), inp("condition", "Bool", bv(false))],
+      [outp("true_exec", "Exec"), outp("false_exec", "Exec")],
+    ),
+    spec(
+      "flow.sequence", "Sequence", "Flow", false,
+      "Executes its three exec outputs sequentially in pin order.",
+      [inp("exec", "Exec")],
+      [outp("then_0", "Exec"), outp("then_1", "Exec"), outp("then_2", "Exec")],
+    ),
+    spec(
+      "input.float_slider", "Float Slider", "Input", true,
+      "Pure float parameter. Configure value/min/max in the node params.",
+      [], [outp("value", "Float", fv(0))],
+    ),
+    spec(
+      "input.int_slider", "Int Slider", "Input", true,
+      "Pure integer parameter. Configure value/min/max in the node params.",
+      [], [outp("value", "Int", iv(0))],
+    ),
+    spec(
+      "input.bool_toggle", "Bool Toggle", "Input", true,
+      "Pure boolean parameter. Configure value in the node params.",
+      [], [outp("value", "Bool", bv(false))],
+    ),
+    spec(
+      "input.vec3", "Vec3 Input", "Input", true,
+      "Pure node combining three float inputs into a Vec3.",
+      [inp("x", "Float", fv(0)), inp("y", "Float", fv(0)), inp("z", "Float", fv(0))],
+      [outp("vec", "Vec3", vecPin(0, 0, 0))],
+    ),
+    spec(
+      "input.plane", "Plane Input", "Input", true,
+      "Pure node building a construction plane from an origin and a normal.",
+      [inp("origin", "Vec3", vecPin(0, 0, 0)), inp("normal", "Vec3", vecPin(0, 0, 1))],
+      [outp("plane", "Plane")],
+    ),
+    spec(
+      "math.add", "Add", "Math", true, "Pure node: a + b.",
+      [inp("a", "Float", fv(0)), inp("b", "Float", fv(0))], [outp("result", "Float", fv(0))],
+    ),
+    spec(
+      "math.sub", "Subtract", "Math", true, "Pure node: a - b.",
+      [inp("a", "Float", fv(0)), inp("b", "Float", fv(0))], [outp("result", "Float", fv(0))],
+    ),
+    spec(
+      "math.mul", "Multiply", "Math", true, "Pure node: a * b.",
+      [inp("a", "Float", fv(1)), inp("b", "Float", fv(1))], [outp("result", "Float", fv(0))],
+    ),
+    spec(
+      "math.div", "Divide", "Math", true, "Pure node: a / b (0 when b is 0).",
+      [inp("a", "Float", fv(0)), inp("b", "Float", fv(1))], [outp("result", "Float", fv(0))],
+    ),
+    spec(
+      "math.remap", "Remap", "Math", true,
+      "Pure node linearly remapping value from [in_min, in_max] to [out_min, out_max].",
+      [
+        inp("value", "Float", fv(0)), inp("in_min", "Float", fv(0)),
+        inp("in_max", "Float", fv(1)), inp("out_min", "Float", fv(0)),
+        inp("out_max", "Float", fv(1)),
+      ],
+      [outp("result", "Float", fv(0))],
+    ),
+    spec(
+      "math.sin_cos", "Sin/Cos", "Math", true,
+      "Pure node computing sine and cosine of an angle given in degrees.",
+      [inp("angle_deg", "Float", fv(0))],
+      [outp("sin", "Float", fv(0)), outp("cos", "Float", fv(1))],
+    ),
+    spec(
+      "math.make_vec3", "Make Vec3", "Math", true,
+      "Pure node combining three float inputs into a Vec3.",
+      [inp("x", "Float", fv(0)), inp("y", "Float", fv(0)), inp("z", "Float", fv(0))],
+      [outp("vec", "Vec3", vecPin(0, 0, 0))],
+    ),
+    spec(
+      "math.break_vec3", "Break Vec3", "Math", true,
+      "Pure node splitting a Vec3 into its x, y and z components.",
+      [inp("vec", "Vec3", vecPin(0, 0, 0))],
+      [outp("x", "Float", fv(0)), outp("y", "Float", fv(0)), outp("z", "Float", fv(0))],
+    ),
+    spec(
+      "curve.line", "Line", "Curve", true,
+      "Pure node creating a straight line curve between start and end.",
+      [inp("start", "Vec3", vecPin(0, 0, 0)), inp("end", "Vec3", vecPin(1, 0, 0))],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "curve.circle", "Circle", "Curve", true,
+      "Pure node creating a closed circular curve in the XY plane at a center.",
+      [inp("center", "Vec3", vecPin(0, 0, 0)), inp("radius", "Float", fv(5)), inp("segments", "Int", iv(32))],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "curve.rectangle", "Rectangle", "Curve", true,
+      "Pure node creating a closed rectangular curve in the XY plane at a center.",
+      [inp("center", "Vec3", vecPin(0, 0, 0)), inp("width", "Float", fv(10)), inp("depth", "Float", fv(10))],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "curve.polygon", "Polygon", "Curve", true,
+      "Pure node creating a closed regular polygon curve at a center.",
+      [inp("center", "Vec3", vecPin(0, 0, 0)), inp("radius", "Float", fv(5)), inp("sides", "Int", iv(6))],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "curve.arc", "Arc", "Curve", true,
+      "Pure node creating an arc curve between start and end angles in degrees.",
+      [
+        inp("center", "Vec3", vecPin(0, 0, 0)), inp("radius", "Float", fv(5)),
+        inp("start_deg", "Float", fv(0)), inp("end_deg", "Float", fv(180)),
+        inp("segments", "Int", iv(32)),
+      ],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "curve.helix", "Helix", "Curve", true,
+      "Pure node creating a helical curve rising along Z.",
+      [
+        inp("origin", "Vec3", vecPin(0, 0, 0)), inp("radius", "Float", fv(3)),
+        inp("height", "Float", fv(10)), inp("turns", "Float", fv(3)),
+        inp("segments", "Int", iv(64)),
+      ],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "curve.nurbs_wave", "NURBS Wave", "Curve", true,
+      "Pure node creating a smooth wavy arch (rib) curve from cubic NURBS control points.",
+      [
+        inp("span", "Float", fv(12)), inp("height", "Float", fv(4)),
+        inp("amplitude", "Float", fv(0.5)), inp("samples", "Int", iv(48)),
+      ],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "solid.box", "Box", "Solid", true,
+      "Pure node creating a box solid centered at a point.",
+      [
+        inp("width", "Float", fv(2)), inp("depth", "Float", fv(2)),
+        inp("height", "Float", fv(2)), inp("center", "Vec3", vecPin(0, 0, 0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.cylinder", "Cylinder", "Solid", true,
+      "Pure node creating a capped cylinder solid rising from a base point.",
+      [
+        inp("radius", "Float", fv(1)), inp("height", "Float", fv(2)),
+        inp("segments", "Int", iv(32)), inp("base", "Vec3", vecPin(0, 0, 0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.sphere", "Sphere", "Solid", true,
+      "Pure node creating a UV sphere solid at a center.",
+      [
+        inp("radius", "Float", fv(1)), inp("segments", "Int", iv(24)),
+        inp("center", "Vec3", vecPin(0, 0, 0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.cone", "Cone", "Solid", true,
+      "Pure node creating a capped cone solid rising from a base point to an apex.",
+      [
+        inp("radius", "Float", fv(4)), inp("height", "Float", fv(10)),
+        inp("segments", "Int", iv(24)), inp("base", "Vec3", vecPin(0, 0, 0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.torus", "Torus", "Solid", true,
+      "Pure node creating a torus solid around the Z axis through a center point.",
+      [
+        inp("major_radius", "Float", fv(6)), inp("minor_radius", "Float", fv(1.8)),
+        inp("u_segments", "Int", iv(28)), inp("v_segments", "Int", iv(16)),
+        inp("center", "Vec3", vecPin(0, 0, 0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.plane", "Plane", "Solid", true,
+      "Pure node creating a clean rectangular planar surface in the XY plane at a center.",
+      [
+        inp("width", "Float", fv(20)), inp("depth", "Float", fv(20)),
+        inp("center", "Vec3", vecPin(0, 0, 0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.extrude", "Extrude", "Solid", true,
+      "Pure node extruding a curve along a direction vector into a solid.",
+      [
+        inp("curve", "Curve", emptyCurvePin()),
+        inp("direction", "Vec3", vecPin(0, 0, 1)), inp("cap", "Bool", bv(true)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.revolve", "Revolve", "Solid", true,
+      "Pure node revolving a curve around the Z axis into a solid.",
+      [
+        inp("curve", "Curve", emptyCurvePin()),
+        inp("angle_deg", "Float", fv(360)), inp("segments", "Int", iv(32)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.pipe", "Pipe", "Solid", true,
+      "Pure node sweeping a circular profile of the given radius along a curve.",
+      [
+        inp("curve", "Curve", emptyCurvePin()),
+        inp("radius", "Float", fv(0.25)), inp("segments", "Int", iv(12)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.loft_tower", "Loft Tower", "Solid", true,
+      "Pure node lofting rotated, tapered polygon floor outlines into a tower facade. Also outputs the floor outline curves.",
+      [
+        inp("radius", "Float", fv(10)), inp("sides", "Int", iv(6)),
+        inp("height", "Float", fv(48)), inp("floors", "Int", iv(16)),
+        inp("twist_deg", "Float", fv(115)), inp("taper", "Float", fv(0.65)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin()), outp("curves", "CurveList")],
+    ),
+    spec(
+      "transform.move", "Move", "Transform", true,
+      "Pure node translating a geometry by an offset vector.",
+      [inp("geometry", "Geometry", emptyGeometryPin()), inp("offset", "Vec3", vecPin(0, 0, 0))],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "transform.rotate_z", "Rotate Z", "Transform", true,
+      "Pure node rotating a geometry around Z through a center point.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("angle_deg", "Float", fv(0)), inp("center", "Vec3", vecPin(0, 0, 0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "transform.scale", "Scale", "Transform", true,
+      "Pure node scaling a geometry by a per-axis factor around a center point.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("factor", "Vec3", vecPin(1, 1, 1)), inp("center", "Vec3", vecPin(0, 0, 0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "transform.twist", "Twist", "Transform", true,
+      "Pure node twisting a geometry progressively along its height.",
+      [inp("geometry", "Geometry", emptyGeometryPin()), inp("angle_deg", "Float", fv(0))],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "transform.linear_array", "Linear Array", "Transform", true,
+      "Pure node repeating a geometry along a step vector.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("count", "Int", iv(3)), inp("step", "Vec3", vecPin(3, 0, 0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "transform.polar_array", "Polar Array", "Transform", true,
+      "Pure node repeating a geometry around Z through a center point.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("count", "Int", iv(8)), inp("center", "Vec3", vecPin(0, 0, 0)),
+        inp("total_angle_deg", "Float", fv(360)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "transform.mirror", "Mirror", "Transform", true,
+      "Pure node mirroring a geometry across a plane through an origin with a normal.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("origin", "Vec3", vecPin(0, 0, 0)), inp("normal", "Vec3", vecPin(1, 0, 0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "transform.merge", "Merge", "Transform", true,
+      "Pure node merging two geometries into one.",
+      [inp("a", "Geometry", emptyGeometryPin()), inp("b", "Geometry", emptyGeometryPin())],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "output.viewport", "Viewport Output", "Output", false,
+      "Executes: sends a geometry to the 3D viewport with a name, layer and RGB color.",
+      [
+        inp("exec", "Exec"), inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("name", "String", sv("")), inp("layer", "String", sv("")),
+        inp("r", "Int", iv(0)), inp("g", "Int", iv(0)), inp("b", "Int", iv(0)),
+      ],
+      [outp("exec", "Exec")],
+    ),
+    spec(
+      "output.curve_preview", "Curve Preview", "Output", false,
+      "Executes: sends a curve to the viewport as a preview line.",
+      [inp("exec", "Exec"), inp("curve", "Curve", emptyCurvePin())],
+      [outp("exec", "Exec")],
+    ),
+    spec(
+      "output.export_step", "Export STEP", "Output", false,
+      "Executes: records a STEP export path in the evaluation result.",
+      [inp("exec", "Exec"), inp("path", "String", sv(""))],
+      [outp("exec", "Exec")],
+    ),
+    spec(
+      "freecad.sync", "FreeCAD Sync", "FreeCAD", false,
+      "Executes: requests a live sync of the built geometry to FreeCAD.",
+      [inp("exec", "Exec"), inp("enabled", "Bool", bv(true))],
+      [outp("exec", "Exec")],
+    ),
+  ];
+}
+
+/* ===================================================================== */
+/* Browser presets — mirror `openrhino-blueprint::preset_blueprints()`   */
+/* ===================================================================== */
+
+function presetNode(
+  id: string,
+  kind: string,
+  position: [number, number],
+  label: string | null,
+  params: Record<string, PinValue>,
+): NodeInstance {
+  return { id, kind, position, params, label };
+}
+
+function presetWire(id: string, fromNode: string, fromPin: string, toNode: string, toPin: string): Wire {
+  return { id, from_node: fromNode, from_pin: fromPin, to_node: toNode, to_pin: toPin };
+}
+
+function presetGraph(
+  name: string,
+  description: string,
+  nodes: NodeInstance[],
+  wires: Wire[],
+): BlueprintGraph {
+  return { version: "1.0", name, description, nodes, wires };
+}
+
+export function buildPresets(): BlueprintGraph[] {
+  const tower = presetGraph(
+    "Twisted Parametric Tower",
+    "Parametric twisted loft tower with a structural core and plinth, synced to FreeCAD.",
+    [
+      presetNode("event", "event.on_build", [0, 120], null, {}),
+      presetNode("sequence", "flow.sequence", [260, 120], null, {}),
+      presetNode("tower_height", "input.float_slider", [260, 320], "TowerHeight", {
+        value: fv(48), min: fv(5), max: fv(80),
+      }),
+      presetNode("twist_deg", "input.float_slider", [260, 460], "TwistDeg", {
+        value: fv(115), min: fv(0), max: fv(270),
+      }),
+      presetNode("floors", "input.int_slider", [260, 600], "Floors", {
+        value: iv(16), min: iv(2), max: iv(40),
+      }),
+      presetNode("sides", "input.int_slider", [260, 740], "Sides", {
+        value: iv(6), min: iv(3), max: iv(16),
+      }),
+      presetNode("base_radius", "input.float_slider", [260, 880], "BaseRadius", {
+        value: fv(10), min: fv(2), max: fv(25),
+      }),
+      presetNode("taper", "input.float_slider", [260, 1020], "Taper", {
+        value: fv(0.65), min: fv(0.1), max: fv(1),
+      }),
+      presetNode("tower", "solid.loft_tower", [560, 300], null, {}),
+      presetNode("vp_tower", "output.viewport", [860, 220], "TowerFacade", {
+        name: sv("TowerFacade"), layer: sv("Architecture"), r: iv(140), g: iv(165), b: iv(195),
+      }),
+      presetNode("core", "solid.cylinder", [560, 560], null, {
+        radius: fv(4.5), segments: iv(24), base: vecPin(0, 0, 0),
+      }),
+      presetNode("vp_core", "output.viewport", [860, 520], "StructuralCore", {
+        name: sv("StructuralCore"), layer: sv("Structure"), r: iv(70), g: iv(75), b: iv(85),
+      }),
+      presetNode("plinth", "solid.box", [560, 780], null, {
+        width: fv(26), depth: fv(26), height: fv(2), center: vecPin(0, 0, 1),
+      }),
+      presetNode("vp_plinth", "output.viewport", [860, 760], "Plinth", {
+        name: sv("Plinth"), layer: sv("Architecture"), r: iv(160), g: iv(160), b: iv(155),
+      }),
+      presetNode("freecad_sync", "freecad.sync", [1120, 760], null, { enabled: bv(true) }),
+    ],
+    [
+      presetWire("w1", "event", "exec", "sequence", "exec"),
+      presetWire("w2", "sequence", "then_0", "vp_tower", "exec"),
+      presetWire("w3", "sequence", "then_1", "vp_core", "exec"),
+      presetWire("w4", "sequence", "then_2", "vp_plinth", "exec"),
+      presetWire("w5", "vp_plinth", "exec", "freecad_sync", "exec"),
+      presetWire("w6", "tower_height", "value", "tower", "height"),
+      presetWire("w7", "twist_deg", "value", "tower", "twist_deg"),
+      presetWire("w8", "floors", "value", "tower", "floors"),
+      presetWire("w9", "sides", "value", "tower", "sides"),
+      presetWire("w10", "base_radius", "value", "tower", "radius"),
+      presetWire("w11", "taper", "value", "tower", "taper"),
+      presetWire("w12", "tower_height", "value", "core", "height"),
+      presetWire("w13", "tower", "geometry", "vp_tower", "geometry"),
+      presetWire("w14", "core", "geometry", "vp_core", "geometry"),
+      presetWire("w15", "plinth", "geometry", "vp_plinth", "geometry"),
+    ],
+  );
+
+  const pavilion = presetGraph(
+    "Ribbed Parametric Pavilion",
+    "Wavy NURBS ribs arrayed over a stone deck, with a curve preview.",
+    [
+      presetNode("event", "event.on_build", [0, 120], null, {}),
+      presetNode("sequence", "flow.sequence", [260, 120], null, {}),
+      presetNode("rib_curve", "curve.nurbs_wave", [560, 240], null, {
+        span: fv(18), height: fv(6), amplitude: fv(0.6), samples: iv(64),
+      }),
+      presetNode("rib_pipe", "solid.pipe", [840, 240], null, {
+        radius: fv(0.18), segments: iv(12),
+      }),
+      presetNode("rib_array", "transform.linear_array", [1120, 240], null, {
+        count: iv(9), step: vecPin(0, 1.8, 0),
+      }),
+      presetNode("vp_ribs", "output.viewport", [1400, 240], "TimberRibs", {
+        name: sv("TimberRibs"), layer: sv("Architecture"), r: iv(176), g: iv(110), b: iv(66),
+      }),
+      presetNode("deck", "solid.box", [560, 520], null, {
+        width: fv(20), depth: fv(16), height: fv(0.5), center: vecPin(0, 7.2, -0.25),
+      }),
+      presetNode("vp_deck", "output.viewport", [860, 520], "Deck", {
+        name: sv("Deck"), layer: sv("Architecture"), r: iv(140), g: iv(135), b: iv(125),
+      }),
+      presetNode("vp_preview", "output.curve_preview", [560, 760], null, {}),
+    ],
+    [
+      presetWire("w1", "event", "exec", "sequence", "exec"),
+      presetWire("w2", "sequence", "then_0", "vp_ribs", "exec"),
+      presetWire("w3", "sequence", "then_1", "vp_deck", "exec"),
+      presetWire("w4", "sequence", "then_2", "vp_preview", "exec"),
+      presetWire("w5", "rib_curve", "curve", "rib_pipe", "curve"),
+      presetWire("w6", "rib_pipe", "geometry", "rib_array", "geometry"),
+      presetWire("w7", "rib_array", "geometry", "vp_ribs", "geometry"),
+      presetWire("w8", "deck", "geometry", "vp_deck", "geometry"),
+      presetWire("w9", "rib_curve", "curve", "vp_preview", "curve"),
+    ],
+  );
+
+  const flange = presetGraph(
+    "Mechanical Flange (FreeCAD Ready)",
+    "Flange body with a polar bolt pattern, ready to sync to FreeCAD.",
+    [
+      presetNode("event", "event.on_build", [0, 120], null, {}),
+      presetNode("sequence", "flow.sequence", [260, 120], null, {}),
+      presetNode("flange", "solid.cylinder", [560, 220], null, {
+        radius: fv(5), height: fv(1.2), segments: iv(48), base: vecPin(0, 0, 0),
+      }),
+      presetNode("hub", "solid.cylinder", [560, 420], null, {
+        radius: fv(2), height: fv(1.8), segments: iv(32), base: vecPin(0, 0, 1.2),
+      }),
+      presetNode("merge_body", "transform.merge", [840, 300], null, {}),
+      presetNode("vp_body", "output.viewport", [1120, 300], "FlangeBody", {
+        name: sv("FlangeBody"), layer: sv("Mechanical"), r: iv(170), g: iv(175), b: iv(180),
+      }),
+      presetNode("bolt", "solid.cylinder", [560, 640], null, {
+        radius: fv(0.35), height: fv(0.9), segments: iv(16), base: vecPin(0, 0, 0),
+      }),
+      presetNode("bolt_move", "transform.move", [840, 640], null, {
+        offset: vecPin(3.8, 0, 1.2),
+      }),
+      presetNode("bolt_array", "transform.polar_array", [1120, 640], null, {
+        count: iv(8), center: vecPin(0, 0, 0), total_angle_deg: fv(360),
+      }),
+      presetNode("vp_bolts", "output.viewport", [1400, 640], "BoltPattern", {
+        name: sv("BoltPattern"), layer: sv("Mechanical"), r: iv(185), g: iv(150), b: iv(70),
+      }),
+      presetNode("freecad_sync", "freecad.sync", [1660, 640], null, { enabled: bv(true) }),
+    ],
+    [
+      presetWire("w1", "event", "exec", "sequence", "exec"),
+      presetWire("w2", "sequence", "then_0", "vp_body", "exec"),
+      presetWire("w3", "sequence", "then_1", "vp_bolts", "exec"),
+      presetWire("w4", "vp_bolts", "exec", "freecad_sync", "exec"),
+      presetWire("w5", "flange", "geometry", "merge_body", "a"),
+      presetWire("w6", "hub", "geometry", "merge_body", "b"),
+      presetWire("w7", "merge_body", "geometry", "vp_body", "geometry"),
+      presetWire("w8", "bolt", "geometry", "bolt_move", "geometry"),
+      presetWire("w9", "bolt_move", "geometry", "bolt_array", "geometry"),
+      presetWire("w10", "bolt_array", "geometry", "vp_bolts", "geometry"),
+    ],
+  );
+  return [tower, pavilion, flange];
+}

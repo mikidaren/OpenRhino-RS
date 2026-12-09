@@ -1,0 +1,17 @@
+[package]
+name = "openrhino-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "openrhino"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+openrhino-geom.workspace = true
+openrhino-blueprint.workspace = true
+openrhino-freecad.workspace = true

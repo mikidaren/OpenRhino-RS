@@ -1,0 +1,60 @@
+import type { ArchObjectProps, BlueprintGraph, CurveData, ModelingAids, TriMeshData } from "../types/blueprint";
+
+export type LayoutMode = "split" | "viewport" | "blueprint";
+export type DockTab = "properties" | "layers" | "shortcuts";
+export type AidKey =
+  | "gridSnap"
+  | "ortho"
+  | "planar"
+  | "osnap"
+  | "smartTrack"
+  | "gumball"
+  | "showGrid"
+  | "recordHistory";
+export type Pt = [number, number, number];
+
+export type CurveTransformOptions = {
+  translate?: Pt;
+  rotateDeg?: Pt;
+  scale?: Pt;
+  pivot?: Pt;
+  mirrorNormal?: Pt;
+};
+
+export interface LayerState {
+  name: string;
+  color: [number, number, number];
+}
+
+export interface DocSnapshot {
+  graph: BlueprintGraph;
+  sceneMeshes: TriMeshData[];
+  sceneCurves: CurveData[];
+  hiddenMeshIds: string[];
+  lockedMeshIds: string[];
+  selectedMeshIds: string[];
+  selectedCurveIds: string[];
+  hiddenCurveIds: string[];
+  lockedCurveIds: string[];
+  deletedMeshIds: string[];
+  layers: LayerState[];
+  activeLayer: string;
+  archPropsMap: Record<string, ArchObjectProps>;
+}
+
+export interface KeyboardActions {
+  undo: () => void;
+  redo: () => void;
+  executeRaw: (raw: string) => void | Promise<void>;
+  repeatLast: () => void;
+  acceptPrompt: () => void;
+  cancelPrompt: () => void;
+  escape: () => void;
+  deleteSmart: () => void;
+  focusCommand: (seed: string) => void;
+  toggleBlueprintLayout: () => void;
+  toggleGridSnap: () => void;
+  help: () => void;
+}
+
+export type ModelState = ModelingAids;

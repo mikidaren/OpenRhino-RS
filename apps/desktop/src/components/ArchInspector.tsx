@@ -45,6 +45,8 @@ import type {
   SubObjectSelection,
   TriMeshData,
 } from "../types/blueprint";
+import { t } from "../i18n/index";
+import type { AppLanguage } from "../i18n/index";
 
 export interface ArchInspectorProps {
   selectedMeshes: TriMeshData[];
@@ -63,6 +65,7 @@ export interface ArchInspectorProps {
   onSubObjectDelete: () => void;
   onClearSubObject: () => void;
   onRunCommand: (cmd: string) => void;
+  language?: AppLanguage;
 }
 
 /* ------------------------------- styles ------------------------------- */
@@ -242,8 +245,10 @@ export default function ArchInspector(props: ArchInspectorProps) {
     selectedMeshes, allMeshes, subObject, archPropsMap, levels, layers, units,
     onUpdateArchProps, onRenameMesh, onResizeMesh, onAssignLayer,
     onSubObjectPushPull, onSubObjectInset, onSubObjectDelete,
-    onClearSubObject, onRunCommand,
+    onClearSubObject, onRunCommand, language,
   } = props;
+  const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
+  const tr = (key: string, fallback?: string): string => t(lang, key, fallback);
 
   const [pushDistance, setPushDistance] = useState("1");
   const [insetPercent, setInsetPercent] = useState("20");
@@ -349,7 +354,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
   }, [layers, primary]);
 
   const subKindLabel = subObject
-    ? (subObject.kind === "face" ? "Face" : subObject.kind === "edge" ? "Edge" : "Vertex")
+    ? (subObject.kind === "face" ? tr("arch.subFace", "Face") : subObject.kind === "edge" ? tr("arch.subEdge", "Edge") : tr("arch.subVertex", "Vertex"))
     : "";
   const subEdgeLength = subObject?.edgeSegment
     ? Math.hypot(
@@ -360,61 +365,61 @@ export default function ArchInspector(props: ArchInspectorProps) {
     : 0;
 
   const quickActions: { label: string; icon: ReactNode; command: string }[] = [
-    { label: "Move", icon: <Move size={13} />, command: "Move" },
-    { label: "Copy", icon: <Copy size={13} />, command: "Copy" },
-    { label: "Rotate", icon: <RotateCw size={13} />, command: "Rotate" },
-    { label: "Mirror", icon: <FlipHorizontal2 size={13} />, command: "Mirror" },
-    { label: "PushPull", icon: <ArrowUpDown size={13} />, command: "PushPull" },
-    { label: "Hide", icon: <Eye size={13} />, command: "Hide" },
-    { label: "Lock", icon: <Lock size={13} />, command: "Lock" },
-    { label: "Delete", icon: <Trash2 size={13} />, command: "Delete" },
+    { label: tr("cmd.Move", "Move"), icon: <Move size={13} />, command: "Move" },
+    { label: tr("cmd.Copy", "Copy"), icon: <Copy size={13} />, command: "Copy" },
+    { label: tr("cmd.Rotate", "Rotate"), icon: <RotateCw size={13} />, command: "Rotate" },
+    { label: tr("cmd.Mirror", "Mirror"), icon: <FlipHorizontal2 size={13} />, command: "Mirror" },
+    { label: tr("cmd.PushPull", "PushPull"), icon: <ArrowUpDown size={13} />, command: "PushPull" },
+    { label: tr("cmd.Hide", "Hide"), icon: <Eye size={13} />, command: "Hide" },
+    { label: tr("cmd.Lock", "Lock"), icon: <Lock size={13} />, command: "Lock" },
+    { label: tr("cmd.Delete", "Delete"), icon: <Trash2 size={13} />, command: "Delete" },
   ];
 
   return (
     <div style={S.root}>
       {/* ------------------------- Sub-object card ------------------------- */}
       {subObject && (
-        <section style={S.subCard} aria-label="Sub-object selection">
+        <section style={S.subCard} aria-label={tr("arch.subObject", "Sub-object selection")}>
           <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "8px" }}>
             <Crosshair size={15} style={{ color: "#ffb020" }} />
-            <strong style={{ color: "#ffd166", fontSize: "13px" }}>Sub-Object: {subKindLabel}</strong>
-            <span style={{ color: "#8fa0b5", fontSize: "11px" }}>Ctrl+Shift select</span>
+            <strong style={{ color: "#ffd166", fontSize: "13px" }}>{tr("arch.subObject", "Sub-Object")}: {subKindLabel}</strong>
+            <span style={{ color: "#8fa0b5", fontSize: "11px" }}>{tr("arch.subCtrlHint", "Ctrl+Shift select")}</span>
             <span style={{ flex: 1 }} />
-            <button type="button" style={{ ...S.btn, padding: "3px 6px" }} onClick={onClearSubObject} aria-label="Clear sub-object selection">
+            <button type="button" style={{ ...S.btn, padding: "3px 6px" }} onClick={onClearSubObject} aria-label={tr("arch.clearSubAria", "Clear sub-object selection")}>
               <X size={13} />
             </button>
           </div>
 
           {subObject.kind === "edge" ? (
             <div style={S.statRow}>
-              <span style={{ color: "#8fa0b5" }}>Edge Length</span>
+              <span style={{ color: "#8fa0b5" }}>{tr("arch.edgeLength", "Edge Length")}</span>
               <span>{fmt(subEdgeLength * factor)} {unitInfo.suffix}</span>
             </div>
           ) : (
             <div style={S.statRow}>
-              <span style={{ color: "#8fa0b5" }}>Selected Face Area</span>
+              <span style={{ color: "#8fa0b5" }}>{tr("arch.faceArea", "Selected Face Area")}</span>
               <span>{fmt(subObject.area * areaFactor)} {unitInfo.areaSuffix}</span>
             </div>
           )}
           <div style={S.statRow}>
-            <span style={{ color: "#8fa0b5" }}>Normal</span>
+            <span style={{ color: "#8fa0b5" }}>{tr("arch.normal", "Normal")}</span>
             <code style={{ color: "#ffd166" }}>
               ({fmt(subObject.normal[0])}, {fmt(subObject.normal[1])}, {fmt(subObject.normal[2])})
             </code>
           </div>
           <div style={S.statRow}>
-            <span style={{ color: "#8fa0b5" }}>Centroid</span>
+            <span style={{ color: "#8fa0b5" }}>{tr("arch.centroid", "Centroid")}</span>
             <code style={{ color: "#c9d3e0" }}>
               ({fmt(subObject.centroid[0] * factor)}, {fmt(subObject.centroid[1] * factor)}, {fmt(subObject.centroid[2] * factor)})
             </code>
           </div>
           <div style={S.statRow}>
-            <span style={{ color: "#8fa0b5" }}>Triangles</span>
+            <span style={{ color: "#8fa0b5" }}>{tr("arch.triangles", "Triangles")}</span>
             <span>{subObject.triangleIndices.length}</span>
           </div>
 
           <label style={{ ...S.field, marginTop: "10px" }}>
-            <span style={S.fieldLabel}>PushPull distance ({unitInfo.suffix})</span>
+            <span style={S.fieldLabel}>{tr("arch.pushPullDistance", "PushPull distance")} ({unitInfo.suffix})</span>
             <input
               type="text"
               inputMode="decimal"
@@ -424,40 +429,40 @@ export default function ArchInspector(props: ArchInspectorProps) {
                 if (e.key === "Enter") onSubObjectPushPull(parsePushDistance() * (factor !== 0 ? 1 / factor : 1), true);
               }}
               style={{ ...S.input, borderColor: "#8a6a1f" }}
-              aria-label="PushPull distance"
+              aria-label={tr("arch.pushPullDistance", "PushPull distance")}
             />
           </label>
 
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
             <button type="button" style={S.btnGold} onClick={() => onSubObjectPushPull(parsePushDistance() * (factor !== 0 ? 1 / factor : 1), true)}>
-              Push/Pull (Extrude)
+              {tr("arch.pushPullExtrude", "Push/Pull (Extrude)")}
             </button>
             <button type="button" style={S.btn} onClick={() => onSubObjectPushPull(parsePushDistance() * (factor !== 0 ? 1 / factor : 1), false)}>
-              Move Face (Extend)
+              {tr("arch.pushPullExtend", "Move Face (Extend)")}
             </button>
           </div>
 
           <label style={{ ...S.field, marginTop: "8px" }}>
-            <span style={S.fieldLabel}>Inset (%)</span>
+            <span style={S.fieldLabel}>{tr("arch.insetPercent", "Inset (%)")}</span>
             <input
               type="text"
               inputMode="decimal"
               value={insetPercent}
               onChange={(e) => setInsetPercent(e.target.value)}
               style={S.input}
-              aria-label="Inset percent"
+              aria-label={tr("arch.insetPercent", "Inset percent")}
             />
           </label>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
             <button type="button" style={S.btn} onClick={() => onSubObjectInset(parseInsetRatio())}>
-              Inset Face
+              {tr("arch.insetFace", "Inset Face")}
             </button>
             <button
               type="button"
               style={{ ...S.btn, borderColor: "#7a3b3b", color: "#ffb3b3" }}
               onClick={onSubObjectDelete}
             >
-              Delete Face
+              {tr("arch.deleteFace", "Delete Face")}
             </button>
           </div>
           <button
@@ -465,7 +470,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
             style={{ ...S.btn, width: "100%", marginTop: "6px" }}
             onClick={onClearSubObject}
           >
-            Clear Sub-Select (Esc)
+            {tr("arch.clearSub", "Clear Sub-Select (Esc)")}
           </button>
         </section>
       )}
@@ -474,10 +479,9 @@ export default function ArchInspector(props: ArchInspectorProps) {
         <section style={S.section}>
           <div style={{ ...S.sectionBody, textAlign: "center", padding: "18px 14px" }}>
             <Box size={22} style={{ color: "#5f7089" }} />
-            <div style={{ marginTop: "6px", color: "#c9d3e0", fontWeight: 600 }}>No object selected</div>
+            <div style={{ marginTop: "6px", color: "#c9d3e0", fontWeight: 600 }}>{tr("arch.noSelection", "No object selected")}</div>
             <p style={S.hint}>
-              Click geometry in the viewport to edit its architectural properties.
-              Ctrl+Shift+Click a face for sub-object PushPull.
+              {tr("arch.noSelectionHint", "Click geometry in the viewport to edit its architectural properties. Ctrl+Shift+Click a face for sub-object PushPull.")}
             </p>
           </div>
         </section>
@@ -486,21 +490,21 @@ export default function ArchInspector(props: ArchInspectorProps) {
       {hasSelection && primary && primaryProps && dims && primaryStats && (
         <>
           {/* --------------------------- Identity --------------------------- */}
-          <Section title="Identity Data" badge={meshIds.length > 1 ? `${meshIds.length} selected` : undefined}>
+          <Section title={tr("arch.identity", "Identity Data")} badge={meshIds.length > 1 ? `${meshIds.length} ${tr("arch.selectedSuffix", "selected")}` : undefined}>
             <label style={S.field}>
-              <span style={S.fieldLabel}>Name</span>
+              <span style={S.fieldLabel}>{tr("arch.name", "Name")}</span>
               <input
                 type="text"
                 value={primary.name}
                 onChange={(e) => onRenameMesh(primary.id, e.target.value)}
                 style={S.input}
-                aria-label="Object name"
+                aria-label={tr("arch.name", "Object name")}
                 spellCheck={false}
               />
             </label>
 
             <label style={S.field}>
-              <span style={S.fieldLabel}>BIM Category</span>
+              <span style={S.fieldLabel}>{tr("arch.category", "BIM Category")}</span>
               <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                 <span
                   title={categoryDef ? `${categoryDef.label} · ${categoryDef.labelZh}` : undefined}
@@ -513,10 +517,10 @@ export default function ArchInspector(props: ArchInspectorProps) {
                   value={primaryProps.category}
                   onChange={(e) => patchSelected({ category: e.target.value as ArchCategory })}
                   style={S.select}
-                  aria-label="BIM category"
+                  aria-label={tr("arch.category", "BIM category")}
                 >
                   {ARCH_CATEGORIES.map((c) => (
-                    <option key={c.id} value={c.id}>{c.label} · {c.labelZh}</option>
+                    <option key={c.id} value={c.id}>{tr(`arch.category.${c.id}`, c.label)}</option>
                   ))}
                 </select>
               </span>
@@ -524,7 +528,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
               <label style={S.field}>
-                <span style={S.fieldLabel}>Level</span>
+                <span style={S.fieldLabel}>{tr("arch.level", "Level")}</span>
                 <select
                   value={primaryProps.level}
                   onChange={(e) => patchSelected({ level: e.target.value })}
@@ -539,7 +543,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
                 </select>
               </label>
               <label style={S.field}>
-                <span style={S.fieldLabel}>Mark</span>
+                <span style={S.fieldLabel}>{tr("arch.mark", "Mark")}</span>
                 <input
                   type="text"
                   value={primaryProps.mark}
@@ -554,20 +558,20 @@ export default function ArchInspector(props: ArchInspectorProps) {
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
               <label style={S.field}>
-                <span style={S.fieldLabel}>Phase</span>
+                <span style={S.fieldLabel}>{tr("arch.phase", "Phase")}</span>
                 <select
                   value={primaryProps.phase}
                   onChange={(e) => patchSelected({ phase: e.target.value as ArchPhase })}
                   style={S.select}
                   aria-label="Phase"
                 >
-                  <option value="Existing">Existing</option>
-                  <option value="New Construction">New Construction</option>
-                  <option value="Demolished">Demolished</option>
+                  <option value="Existing">{tr("arch.phaseExisting", "Existing")}</option>
+                  <option value="New Construction">{tr("arch.phaseNew", "New Construction")}</option>
+                  <option value="Demolished">{tr("arch.phaseDemolished", "Demolished")}</option>
                 </select>
               </label>
               <label style={S.field}>
-                <span style={S.fieldLabel}>Layer</span>
+                <span style={S.fieldLabel}>{tr("arch.layer", "Layer")}</span>
                 <select
                   value={primary.layer}
                   onChange={(e) => onAssignLayer(meshIds, e.target.value)}
@@ -582,7 +586,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
             </div>
 
             <label style={{ ...S.field, marginBottom: 0 }}>
-              <span style={S.fieldLabel}>Comments</span>
+              <span style={S.fieldLabel}>{tr("arch.comments", "Comments")}</span>
               <textarea
                 value={primaryProps.comments}
                 onChange={(e) => patchSelected({ comments: e.target.value })}
@@ -593,65 +597,65 @@ export default function ArchInspector(props: ArchInspectorProps) {
             </label>
             {meshIds.length > 1 && (
               <p style={{ ...S.hint, marginTop: "6px" }}>
-                Category, level, mark, phase, layer and material edits apply to all {meshIds.length} selected objects.
+                {tr("arch.multiHint1", "Category, level, mark, phase, layer and material edits apply to all")} {meshIds.length} {tr("arch.multiHint2", "selected objects.")}
               </p>
             )}
           </Section>
 
           {/* --------------------- Constraints & Dimensions -------------------- */}
-          <Section title="Constraints & Dimensions">
+          <Section title={tr("arch.constraints", "Constraints & Dimensions")}>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
               <DimensionField
-                label="Base Elevation"
+                label={tr("arch.baseElevation", "Base Elevation")}
                 valueModel={dims.baseElevation}
                 factor={factor}
                 suffix={unitInfo.suffix}
                 onCommitModel={(v) => onResizeMesh(primary.id, { baseElevation: v })}
               />
               <DimensionField
-                label="Height"
+                label={tr("arch.height", "Height")}
                 valueModel={dims.height}
                 factor={factor}
                 suffix={unitInfo.suffix}
                 onCommitModel={(v) => onResizeMesh(primary.id, { height: v })}
               />
               <DimensionField
-                label="Width"
+                label={tr("arch.width", "Width")}
                 valueModel={dims.width}
                 factor={factor}
                 suffix={unitInfo.suffix}
                 onCommitModel={(v) => onResizeMesh(primary.id, { width: v })}
               />
               <DimensionField
-                label="Depth"
+                label={tr("arch.depth", "Depth")}
                 valueModel={dims.depth}
                 factor={factor}
                 suffix={unitInfo.suffix}
                 onCommitModel={(v) => onResizeMesh(primary.id, { depth: v })}
               />
             </div>
-            <p style={{ ...S.hint, margin: "0 0 6px" }}>Typing a dimension and pressing Enter / blur resizes the element live.</p>
+            <p style={{ ...S.hint, margin: "0 0 6px" }}>{tr("arch.dimensionsHint", "Typing a dimension and pressing Enter / blur resizes the element live.")}</p>
 
             <div style={S.statRow}>
-              <span style={{ color: "#8fa0b5" }}>Footprint Area</span>
+              <span style={{ color: "#8fa0b5" }}>{tr("arch.footprintArea", "Footprint Area")}</span>
               <span>{fmt(dims.footprint * areaFactor)} {unitInfo.areaSuffix}</span>
             </div>
             <div style={S.statRow}>
-              <span style={{ color: "#8fa0b5" }}>Surface Area</span>
+              <span style={{ color: "#8fa0b5" }}>{tr("arch.surfaceArea", "Surface Area")}</span>
               <span>{fmt(primaryStats.area * areaFactor)} {unitInfo.areaSuffix}</span>
             </div>
             <div style={S.statRow}>
-              <span style={{ color: "#8fa0b5" }}>Volume</span>
+              <span style={{ color: "#8fa0b5" }}>{tr("arch.volume", "Volume")}</span>
               <span>{fmt(Math.abs(primaryStats.volume) * volFactor)} {unitInfo.volSuffix}</span>
             </div>
             <div style={{ ...S.statRow, borderBottom: "none" }}>
-              <span style={{ color: "#8fa0b5" }}>Triangles</span>
+              <span style={{ color: "#8fa0b5" }}>{tr("arch.triangles", "Triangles")}</span>
               <span>{primaryStats.triangles.toLocaleString()}</span>
             </div>
           </Section>
 
           {/* ------------------------ Materials & Finishes ------------------------ */}
-          <Section title="Materials & Finishes">
+          <Section title={tr("arch.materials", "Materials & Finishes")}>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "7px", marginBottom: "10px" }}>
               {ARCH_MATERIALS.map((mat) => {
                 const active = primaryProps.materialId === mat.id;
@@ -679,10 +683,10 @@ export default function ArchInspector(props: ArchInspectorProps) {
                     />
                     <span style={{ minWidth: 0 }}>
                       <span style={{ display: "block", fontSize: "12px", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                        {mat.nameZh}
+                        {lang === "zh-CN" ? mat.nameZh : mat.name}
                       </span>
                       <span style={{ display: "block", fontSize: "11px", color: "#7e8b9d", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                        {mat.name}
+                        {lang === "zh-CN" ? mat.name : mat.nameZh}
                       </span>
                     </span>
                   </button>
@@ -691,7 +695,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
             </div>
 
             <label style={S.field}>
-              <span style={S.fieldLabel}>Custom Color</span>
+              <span style={S.fieldLabel}>{tr("arch.customColor", "Custom Color")}</span>
               <span style={{ display: "flex", gap: "8px", alignItems: "center" }}>
                 <input
                   type="color"
@@ -703,11 +707,11 @@ export default function ArchInspector(props: ArchInspectorProps) {
                 <code style={{ color: "#9fb0c3", fontSize: "12px" }}>{effectiveColor}</code>
               </span>
             </label>
-            <SliderField label="Roughness" value={effectiveRoughness} min={0} max={1} step={0.01}
+            <SliderField label={tr("arch.roughness", "Roughness")} value={effectiveRoughness} min={0} max={1} step={0.01}
               onChange={(v) => patchSelected({ customRoughness: v })} />
-            <SliderField label="Metalness" value={effectiveMetalness} min={0} max={1} step={0.01}
+            <SliderField label={tr("arch.metalness", "Metalness")} value={effectiveMetalness} min={0} max={1} step={0.01}
               onChange={(v) => patchSelected({ customMetalness: v })} />
-            <SliderField label="Opacity" value={effectiveOpacity} min={0} max={1} step={0.01}
+            <SliderField label={tr("arch.opacity", "Opacity")} value={effectiveOpacity} min={0} max={1} step={0.01}
               onChange={(v) => patchSelected({ customOpacity: v })} />
             {hasCustomMaterialOverrides && (
               <button
@@ -720,13 +724,13 @@ export default function ArchInspector(props: ArchInspectorProps) {
                   customOpacity: undefined,
                 })}
               >
-                Reset material overrides
+                {tr("arch.resetMaterial", "Reset material overrides")}
               </button>
             )}
           </Section>
 
           {/* --------------------------- Quick Actions --------------------------- */}
-          <Section title="Quick Actions" defaultOpen={false}>
+          <Section title={tr("arch.quickActions", "Quick Actions")} defaultOpen={false}>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "6px" }}>
               {quickActions.map((action) => (
                 <button
@@ -746,43 +750,43 @@ export default function ArchInspector(props: ArchInspectorProps) {
 
       {/* ------------------------- Building Schedule ------------------------- */}
       <Section
-        title="Building Schedule"
+        title={tr("arch.schedule", "Building Schedule")}
         icon={<ClipboardList size={14} />}
-        badge={`${allMeshes.length} objects`}
+        badge={`${allMeshes.length} ${tr("arch.objectsSuffix", "objects")}`}
       >
         {allMeshes.length === 0 ? (
-          <p style={S.hint}>No architectural objects in the document yet.</p>
+          <p style={S.hint}>{tr("arch.scheduleEmpty", "No architectural objects in the document yet.")}</p>
         ) : (
           <>
             <div style={S.statRow}>
-              <span style={{ color: "#8fa0b5" }}>Total GFA / Footprint Area</span>
+              <span style={{ color: "#8fa0b5" }}>{tr("arch.totalGfa", "Total GFA / Footprint Area")}</span>
               <strong>{fmt(schedule.totalFootprint * areaFactor)} {unitInfo.areaSuffix}</strong>
             </div>
             <div style={S.statRow}>
-              <span style={{ color: "#8fa0b5" }}>Total Volume</span>
+              <span style={{ color: "#8fa0b5" }}>{tr("arch.totalVolume", "Total Volume")}</span>
               <strong>{fmt(schedule.totalVolume * volFactor)} {unitInfo.volSuffix}</strong>
             </div>
             <div style={{ ...S.statRow, borderBottom: "none" }}>
-              <span style={{ color: "#8fa0b5" }}>Total Triangles</span>
+              <span style={{ color: "#8fa0b5" }}>{tr("arch.totalTriangles", "Total Triangles")}</span>
               <span>{schedule.totalTriangles.toLocaleString()}</span>
             </div>
 
             <div style={{ color: "#8fa0b5", fontWeight: 700, fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.05em", margin: "12px 0 4px" }}>
-              By Category
+              {tr("arch.byCategory", "By Category")}
             </div>
             <table style={S.table}>
               <thead>
                 <tr>
-                  <th style={S.th}>Category</th>
-                  <th style={S.th}>Count</th>
-                  <th style={S.th}>Footprint</th>
-                  <th style={S.th}>Volume</th>
+                  <th style={S.th}>{tr("arch.colCategory", "Category")}</th>
+                  <th style={S.th}>{tr("arch.colCount", "Count")}</th>
+                  <th style={S.th}>{tr("arch.colFootprint", "Footprint")}</th>
+                  <th style={S.th}>{tr("arch.colVolume", "Volume")}</th>
                 </tr>
               </thead>
               <tbody>
                 {[...schedule.byCategory.entries()].map(([key, bucket]) => (
                   <tr key={key}>
-                    <td style={S.td}>{key}</td>
+                    <td style={S.td}>{tr(`arch.category.${key}`, key)}</td>
                     <td style={S.td}>{bucket.count}</td>
                     <td style={S.td}>{fmt(bucket.footprint * areaFactor)} {unitInfo.areaSuffix}</td>
                     <td style={S.td}>{fmt(bucket.volume * volFactor)} {unitInfo.volSuffix}</td>
@@ -792,15 +796,15 @@ export default function ArchInspector(props: ArchInspectorProps) {
             </table>
 
             <div style={{ color: "#8fa0b5", fontWeight: 700, fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.05em", margin: "12px 0 4px" }}>
-              By Level
+              {tr("arch.byLevel", "By Level")}
             </div>
             <table style={S.table}>
               <thead>
                 <tr>
-                  <th style={S.th}>Level</th>
-                  <th style={S.th}>Count</th>
-                  <th style={S.th}>Footprint</th>
-                  <th style={S.th}>Volume</th>
+                  <th style={S.th}>{tr("arch.colLevel", "Level")}</th>
+                  <th style={S.th}>{tr("arch.colCount", "Count")}</th>
+                  <th style={S.th}>{tr("arch.colFootprint", "Footprint")}</th>
+                  <th style={S.th}>{tr("arch.colVolume", "Volume")}</th>
                 </tr>
               </thead>
               <tbody>
