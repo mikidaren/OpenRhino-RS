@@ -1,0 +1,163 @@
+export interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface Plane {
+  origin: Vec3;
+  x_axis: Vec3;
+  y_axis: Vec3;
+  normal: Vec3;
+}
+
+export type CurveKind =
+  | "Polyline"
+  | "Line"
+  | "Circle"
+  | "Arc"
+  | "Rectangle"
+  | "Polygon"
+  | "Nurbs"
+  | "Helix";
+
+export interface CurveData {
+  points: Vec3[];
+  closed: boolean;
+  kind: CurveKind;
+}
+
+export interface TriMeshData {
+  id: string;
+  name: string;
+  layer: string;
+  color: [number, number, number];
+  positions: [number, number, number][];
+  normals: [number, number, number][];
+  indices: number[];
+  edges: [number, number, number][];
+}
+
+export type PinType =
+  | "Exec"
+  | "Float"
+  | "Int"
+  | "Bool"
+  | "String"
+  | "Vec3"
+  | "Plane"
+  | "Curve"
+  | "Geometry"
+  | "FloatList"
+  | "CurveList"
+  | "GeometryList";
+
+export type PinDirection = "Input" | "Output";
+
+export type PinValue =
+  | { kind: "Exec" }
+  | { kind: "Float"; value: number }
+  | { kind: "Int"; value: number }
+  | { kind: "Bool"; value: boolean }
+  | { kind: "String"; value: string }
+  | { kind: "Vec3"; value: Vec3 }
+  | { kind: "Plane"; value: Plane }
+  | { kind: "Curve"; value: CurveData }
+  | { kind: "Geometry"; value: TriMeshData }
+  | { kind: "FloatList"; value: number[] }
+  | { kind: "CurveList"; value: CurveData[] }
+  | { kind: "GeometryList"; value: TriMeshData[] };
+
+export interface PinDef {
+  id: string;
+  name: string;
+  pin_type: PinType;
+  direction: PinDirection;
+  default_value?: PinValue | null;
+}
+
+export type NodeCategory =
+  | "Event"
+  | "Input"
+  | "Math"
+  | "Flow"
+  | "Curve"
+  | "Solid"
+  | "Transform"
+  | "Output"
+  | "FreeCAD";
+
+export interface NodeSpec {
+  kind: string;
+  title: string;
+  category: NodeCategory;
+  is_pure: boolean;
+  description: string;
+  inputs: PinDef[];
+  outputs: PinDef[];
+}
+
+export interface NodeInstance {
+  id: string;
+  kind: string;
+  position: [number, number];
+  params: Record<string, PinValue>;
+  label?: string | null;
+}
+
+export interface Wire {
+  id: string;
+  from_node: string;
+  from_pin: string;
+  to_node: string;
+  to_pin: string;
+}
+
+export interface BlueprintGraph {
+  version: string;
+  name: string;
+  description: string;
+  nodes: NodeInstance[];
+  wires: Wire[];
+}
+
+export interface EvalDiagnostic {
+  node_id?: string | null;
+  severity: string;
+  message: string;
+}
+
+export interface NodeTiming {
+  node_id: string;
+  duration_us: number;
+}
+
+export interface EvaluationResult {
+  meshes: TriMeshData[];
+  curves: CurveData[];
+  diagnostics: EvalDiagnostic[];
+  timings: NodeTiming[];
+  total_duration_ms: number;
+  freecad_sync_requested: boolean;
+  step_export_path?: string | null;
+}
+
+export interface FreeCadInstall {
+  found: boolean;
+  freecad_cmd?: string | null;
+  freecad_gui?: string | null;
+  version?: string | null;
+  macro_dir?: string | null;
+}
+
+export interface SyncReport {
+  ok: boolean;
+  method: string;
+  step_path: string;
+  message: string;
+  stdout: string;
+  stderr: string;
+}
+
+export type DisplayMode = "shaded" | "wireframe" | "ghosted" | "xray";
+export type CameraPreset = "perspective" | "top" | "front" | "right";

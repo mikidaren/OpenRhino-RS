@@ -1,0 +1,768 @@
+//! The static node catalog: one [`NodeSpec`] per blueprint node kind.
+
+use openrhino_geom::{Curve, CurveKind, TriMesh, Vec3};
+
+use crate::types::{NodeCategory, NodeSpec, PinDef, PinDirection, PinType, PinValue};
+
+fn humanize(id: &str) -> String {
+    id.split('_')
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                None => String::new(),
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn input(id: &str, pin_type: PinType, default_value: Option<PinValue>) -> PinDef {
+    PinDef {
+        id: id.to_string(),
+        name: humanize(id),
+        pin_type,
+        direction: PinDirection::Input,
+        default_value,
+    }
+}
+
+fn output(id: &str, pin_type: PinType, default_value: Option<PinValue>) -> PinDef {
+    PinDef {
+        id: id.to_string(),
+        name: humanize(id),
+        pin_type,
+        direction: PinDirection::Output,
+        default_value,
+    }
+}
+
+fn f(v: f64) -> Option<PinValue> {
+    Some(PinValue::Float(v))
+}
+
+fn i(v: i64) -> Option<PinValue> {
+    Some(PinValue::Int(v))
+}
+
+fn b(v: bool) -> Option<PinValue> {
+    Some(PinValue::Bool(v))
+}
+
+fn s(v: &str) -> Option<PinValue> {
+    Some(PinValue::String(v.to_string()))
+}
+
+fn v(x: f64, y: f64, z: f64) -> Option<PinValue> {
+    Some(PinValue::Vec3(Vec3::new(x, y, z)))
+}
+
+fn empty_curve() -> Option<PinValue> {
+    Some(PinValue::Curve(Curve {
+        points: Vec::new(),
+        closed: false,
+        kind: CurveKind::Polyline,
+    }))
+}
+
+fn empty_geometry() -> Option<PinValue> {
+    Some(PinValue::Geometry(TriMesh::new("")))
+}
+
+fn spec(
+    kind: &str,
+    title: &str,
+    category: NodeCategory,
+    is_pure: bool,
+    description: &str,
+    inputs: Vec<PinDef>,
+    outputs: Vec<PinDef>,
+) -> NodeSpec {
+    NodeSpec {
+        kind: kind.to_string(),
+        title: title.to_string(),
+        category,
+        is_pure,
+        description: description.to_string(),
+        inputs,
+        outputs,
+    }
+}
+
+pub fn node_catalog() -> Vec<NodeSpec> {
+    use NodeCategory::*;
+    use PinType::*;
+    use PinType::Curve;
+
+    vec![
+        // ---- Event ------------------------------------------------------
+        spec(
+            "event.on_build",
+            "Event BeginBuild",
+            Event,
+            false,
+            "Entry point of a blueprint. Fires the exec chain when the graph builds.",
+            vec![],
+            vec![output("exec", Exec, None)],
+        ),
+        // ---- Flow -------------------------------------------------------
+        spec(
+            "flow.branch",
+            "Branch",
+            Flow,
+            false,
+            "Executes exactly one of its two exec outputs, depending on the condition input.",
+            vec![
+                input("exec", Exec, None),
+                input("condition", Bool, b(false)),
+            ],
+            vec![
+                output("true_exec", Exec, None),
+                output("false_exec", Exec, None),
+            ],
+        ),
+        spec(
+            "flow.sequence",
+            "Sequence",
+            Flow,
+            false,
+            "Executes its three exec outputs sequentially in pin order.",
+            vec![input("exec", Exec, None)],
+            vec![
+                output("then_0", Exec, None),
+                output("then_1", Exec, None),
+                output("then_2", Exec, None),
+            ],
+        ),
+        // ---- Input (pure) ----------------------------------------------
+        spec(
+            "input.float_slider",
+            "Float Slider",
+            Input,
+            true,
+            "Pure float parameter. Configure value/min/max in the node params.",
+            vec![],
+            vec![output("value", Float, f(0.0))],
+        ),
+        spec(
+            "input.int_slider",
+            "Int Slider",
+            Input,
+            true,
+            "Pure integer parameter. Configure value/min/max in the node params.",
+            vec![],
+            vec![output("value", Int, i(0))],
+        ),
+        spec(
+            "input.bool_toggle",
+            "Bool Toggle",
+            Input,
+            true,
+            "Pure boolean parameter. Configure value in the node params.",
+            vec![],
+            vec![output("value", Bool, b(false))],
+        ),
+        spec(
+            "input.vec3",
+            "Vec3 Input",
+            Input,
+            true,
+            "Pure node combining three float inputs into a Vec3.",
+            vec![
+                input("x", Float, f(0.0)),
+                input("y", Float, f(0.0)),
+                input("z", Float, f(0.0)),
+            ],
+            vec![output("vec", Vec3, v(0.0, 0.0, 0.0))],
+        ),
+        spec(
+            "input.plane",
+            "Plane Input",
+            Input,
+            true,
+            "Pure node building a construction plane from an origin and a normal.",
+            vec![
+                input("origin", Vec3, v(0.0, 0.0, 0.0)),
+                input("normal", Vec3, v(0.0, 0.0, 1.0)),
+            ],
+            vec![output("plane", Plane, None)],
+        ),
+        // ---- Math (pure) ------------------------------------------------
+        spec(
+            "math.add",
+            "Add",
+            Math,
+            true,
+            "Pure node: a + b.",
+            vec![input("a", Float, f(0.0)), input("b", Float, f(0.0))],
+            vec![output("result", Float, f(0.0))],
+        ),
+        spec(
+            "math.sub",
+            "Subtract",
+            Math,
+            true,
+            "Pure node: a - b.",
+            vec![input("a", Float, f(0.0)), input("b", Float, f(0.0))],
+            vec![output("result", Float, f(0.0))],
+        ),
+        spec(
+            "math.mul",
+            "Multiply",
+            Math,
+            true,
+            "Pure node: a * b.",
+            vec![input("a", Float, f(1.0)), input("b", Float, f(1.0))],
+            vec![output("result", Float, f(1.0))],
+        ),
+        spec(
+            "math.div",
+            "Divide",
+            Math,
+            true,
+            "Pure node: a / b (0 when b is 0).",
+            vec![input("a", Float, f(0.0)), input("b", Float, f(1.0))],
+            vec![output("result", Float, f(0.0))],
+        ),
+        spec(
+            "math.remap",
+            "Remap",
+            Math,
+            true,
+            "Pure node linearly remapping value from [in_min, in_max] to [out_min, out_max].",
+            vec![
+                input("value", Float, f(0.0)),
+                input("in_min", Float, f(0.0)),
+                input("in_max", Float, f(1.0)),
+                input("out_min", Float, f(0.0)),
+                input("out_max", Float, f(1.0)),
+            ],
+            vec![output("result", Float, f(0.0))],
+        ),
+        spec(
+            "math.sin_cos",
+            "Sin/Cos",
+            Math,
+            true,
+            "Pure node computing sine and cosine of an angle given in degrees.",
+            vec![input("angle_deg", Float, f(0.0))],
+            vec![
+                output("sin", Float, f(0.0)),
+                output("cos", Float, f(1.0)),
+            ],
+        ),
+        spec(
+            "math.make_vec3",
+            "Make Vec3",
+            Math,
+            true,
+            "Pure node combining three float inputs into a Vec3.",
+            vec![
+                input("x", Float, f(0.0)),
+                input("y", Float, f(0.0)),
+                input("z", Float, f(0.0)),
+            ],
+            vec![output("vec", Vec3, v(0.0, 0.0, 0.0))],
+        ),
+        spec(
+            "math.break_vec3",
+            "Break Vec3",
+            Math,
+            true,
+            "Pure node splitting a Vec3 into its x, y and z components.",
+            vec![input("vec", Vec3, v(0.0, 0.0, 0.0))],
+            vec![
+                output("x", Float, f(0.0)),
+                output("y", Float, f(0.0)),
+                output("z", Float, f(0.0)),
+            ],
+        ),
+        // ---- Curve (pure) ----------------------------------------------
+        spec(
+            "curve.line",
+            "Line",
+            NodeCategory::Curve,
+            true,
+            "Pure node creating a straight line curve between start and end.",
+            vec![
+                input("start", Vec3, v(0.0, 0.0, 0.0)),
+                input("end", Vec3, v(1.0, 0.0, 0.0)),
+            ],
+            vec![output("curve", Curve, empty_curve())],
+        ),
+        spec(
+            "curve.circle",
+            "Circle",
+            NodeCategory::Curve,
+            true,
+            "Pure node creating a closed circular curve in the XY plane at a center.",
+            vec![
+                input("center", Vec3, v(0.0, 0.0, 0.0)),
+                input("radius", Float, f(5.0)),
+                input("segments", Int, i(32)),
+            ],
+            vec![output("curve", Curve, empty_curve())],
+        ),
+        spec(
+            "curve.rectangle",
+            "Rectangle",
+            NodeCategory::Curve,
+            true,
+            "Pure node creating a closed rectangular curve in the XY plane at a center.",
+            vec![
+                input("center", Vec3, v(0.0, 0.0, 0.0)),
+                input("width", Float, f(10.0)),
+                input("depth", Float, f(10.0)),
+            ],
+            vec![output("curve", Curve, empty_curve())],
+        ),
+        spec(
+            "curve.polygon",
+            "Polygon",
+            NodeCategory::Curve,
+            true,
+            "Pure node creating a closed regular polygon curve at a center.",
+            vec![
+                input("center", Vec3, v(0.0, 0.0, 0.0)),
+                input("radius", Float, f(5.0)),
+                input("sides", Int, i(6)),
+            ],
+            vec![output("curve", Curve, empty_curve())],
+        ),
+        spec(
+            "curve.arc",
+            "Arc",
+            NodeCategory::Curve,
+            true,
+            "Pure node creating an arc curve between start and end angles in degrees.",
+            vec![
+                input("center", Vec3, v(0.0, 0.0, 0.0)),
+                input("radius", Float, f(5.0)),
+                input("start_deg", Float, f(0.0)),
+                input("end_deg", Float, f(180.0)),
+                input("segments", Int, i(32)),
+            ],
+            vec![output("curve", Curve, empty_curve())],
+        ),
+        spec(
+            "curve.helix",
+            "Helix",
+            NodeCategory::Curve,
+            true,
+            "Pure node creating a helical curve rising along Z.",
+            vec![
+                input("origin", Vec3, v(0.0, 0.0, 0.0)),
+                input("radius", Float, f(3.0)),
+                input("height", Float, f(10.0)),
+                input("turns", Float, f(3.0)),
+                input("segments", Int, i(64)),
+            ],
+            vec![output("curve", Curve, empty_curve())],
+        ),
+        spec(
+            "curve.nurbs_wave",
+            "NURBS Wave",
+            NodeCategory::Curve,
+            true,
+            "Pure node creating a smooth wavy arch (rib) curve from cubic NURBS control points.",
+            vec![
+                input("span", Float, f(12.0)),
+                input("height", Float, f(4.0)),
+                input("amplitude", Float, f(0.5)),
+                input("samples", Int, i(48)),
+            ],
+            vec![output("curve", Curve, empty_curve())],
+        ),
+        // ---- Solid (pure) ----------------------------------------------
+        spec(
+            "solid.box",
+            "Box",
+            Solid,
+            true,
+            "Pure node creating a box solid centered at a point.",
+            vec![
+                input("width", Float, f(2.0)),
+                input("depth", Float, f(2.0)),
+                input("height", Float, f(2.0)),
+                input("center", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "solid.cylinder",
+            "Cylinder",
+            Solid,
+            true,
+            "Pure node creating a capped cylinder solid rising from a base point.",
+            vec![
+                input("radius", Float, f(1.0)),
+                input("height", Float, f(2.0)),
+                input("segments", Int, i(32)),
+                input("base", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "solid.sphere",
+            "Sphere",
+            Solid,
+            true,
+            "Pure node creating a UV sphere solid at a center.",
+            vec![
+                input("radius", Float, f(1.0)),
+                input("segments", Int, i(24)),
+                input("center", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "solid.extrude",
+            "Extrude",
+            Solid,
+            true,
+            "Pure node extruding a curve along a direction vector into a solid.",
+            vec![
+                input("curve", Curve, empty_curve()),
+                input("direction", Vec3, v(0.0, 0.0, 1.0)),
+                input("cap", Bool, b(true)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "solid.revolve",
+            "Revolve",
+            Solid,
+            true,
+            "Pure node revolving a curve around the Z axis into a solid.",
+            vec![
+                input("curve", Curve, empty_curve()),
+                input("angle_deg", Float, f(360.0)),
+                input("segments", Int, i(32)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "solid.pipe",
+            "Pipe",
+            Solid,
+            true,
+            "Pure node sweeping a circular profile of the given radius along a curve.",
+            vec![
+                input("curve", Curve, empty_curve()),
+                input("radius", Float, f(0.25)),
+                input("segments", Int, i(12)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "solid.loft_tower",
+            "Loft Tower",
+            Solid,
+            true,
+            "Pure node lofting rotated, tapered polygon floor outlines into a tower facade. Also outputs the floor outline curves.",
+            vec![
+                input("radius", Float, f(10.0)),
+                input("sides", Int, i(6)),
+                input("height", Float, f(48.0)),
+                input("floors", Int, i(16)),
+                input("twist_deg", Float, f(115.0)),
+                input("taper", Float, f(0.65)),
+            ],
+            vec![
+                output("geometry", Geometry, empty_geometry()),
+                output("curves", CurveList, None),
+            ],
+        ),
+        // ---- Transform (pure) ------------------------------------------
+        spec(
+            "transform.move",
+            "Move",
+            Transform,
+            true,
+            "Pure node translating a geometry by an offset vector.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("offset", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "transform.rotate_z",
+            "Rotate Z",
+            Transform,
+            true,
+            "Pure node rotating a geometry around Z through a center point.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("angle_deg", Float, f(0.0)),
+                input("center", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "transform.scale",
+            "Scale",
+            Transform,
+            true,
+            "Pure node scaling a geometry by a per-axis factor around a center point.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("factor", Vec3, v(1.0, 1.0, 1.0)),
+                input("center", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "transform.twist",
+            "Twist",
+            Transform,
+            true,
+            "Pure node twisting a geometry progressively along its height.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("angle_deg", Float, f(0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "transform.linear_array",
+            "Linear Array",
+            Transform,
+            true,
+            "Pure node repeating a geometry along a step vector.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("count", Int, i(3)),
+                input("step", Vec3, v(3.0, 0.0, 0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "transform.polar_array",
+            "Polar Array",
+            Transform,
+            true,
+            "Pure node repeating a geometry around Z through a center point.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("count", Int, i(8)),
+                input("center", Vec3, v(0.0, 0.0, 0.0)),
+                input("total_angle_deg", Float, f(360.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "transform.merge",
+            "Merge",
+            Transform,
+            true,
+            "Pure node merging two geometries into one.",
+            vec![
+                input("a", Geometry, empty_geometry()),
+                input("b", Geometry, empty_geometry()),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        // ---- Output (exec) ---------------------------------------------
+        spec(
+            "output.viewport",
+            "Viewport Output",
+            Output,
+            false,
+            "Executes: sends a geometry to the 3D viewport with a name, layer and RGB color.",
+            vec![
+                input("exec", Exec, None),
+                input("geometry", Geometry, empty_geometry()),
+                input("name", String, s("")),
+                input("layer", String, s("")),
+                input("r", Int, i(0)),
+                input("g", Int, i(0)),
+                input("b", Int, i(0)),
+            ],
+            vec![output("exec", Exec, None)],
+        ),
+        spec(
+            "output.curve_preview",
+            "Curve Preview",
+            Output,
+            false,
+            "Executes: sends a curve to the viewport as a preview line.",
+            vec![
+                input("exec", Exec, None),
+                input("curve", Curve, empty_curve()),
+            ],
+            vec![output("exec", Exec, None)],
+        ),
+        spec(
+            "output.export_step",
+            "Export STEP",
+            Output,
+            false,
+            "Executes: records a STEP export path in the evaluation result.",
+            vec![
+                input("exec", Exec, None),
+                input("path", String, s("")),
+            ],
+            vec![output("exec", Exec, None)],
+        ),
+        // ---- FreeCAD (exec) --------------------------------------------
+        spec(
+            "freecad.sync",
+            "FreeCAD Sync",
+            FreeCAD,
+            false,
+            "Executes: requests a live sync of the built geometry to FreeCAD.",
+            vec![
+                input("exec", Exec, None),
+                input("enabled", Bool, b(true)),
+            ],
+            vec![output("exec", Exec, None)],
+        ),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::{PinDirection, PinType};
+    use std::collections::HashSet;
+
+    fn find<'a>(catalog: &'a [NodeSpec], kind: &str) -> &'a NodeSpec {
+        catalog
+            .iter()
+            .find(|s| s.kind == kind)
+            .unwrap_or_else(|| panic!("missing node kind {kind}"))
+    }
+
+    #[test]
+    fn catalog_kinds_are_unique_and_complete() {
+        let catalog = node_catalog();
+        let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
+        assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
+        assert_eq!(catalog.len(), 41);
+        for kind in [
+            "event.on_build",
+            "flow.branch",
+            "flow.sequence",
+            "input.float_slider",
+            "input.int_slider",
+            "input.bool_toggle",
+            "input.vec3",
+            "input.plane",
+            "math.add",
+            "math.sub",
+            "math.mul",
+            "math.div",
+            "math.remap",
+            "math.sin_cos",
+            "math.make_vec3",
+            "math.break_vec3",
+            "curve.line",
+            "curve.circle",
+            "curve.rectangle",
+            "curve.polygon",
+            "curve.arc",
+            "curve.helix",
+            "curve.nurbs_wave",
+            "solid.box",
+            "solid.cylinder",
+            "solid.sphere",
+            "solid.extrude",
+            "solid.revolve",
+            "solid.pipe",
+            "solid.loft_tower",
+            "transform.move",
+            "transform.rotate_z",
+            "transform.scale",
+            "transform.twist",
+            "transform.linear_array",
+            "transform.polar_array",
+            "transform.merge",
+            "output.viewport",
+            "output.curve_preview",
+            "output.export_step",
+            "freecad.sync",
+        ] {
+            find(&catalog, kind);
+        }
+    }
+
+    #[test]
+    fn catalog_pin_shapes() {
+        let catalog = node_catalog();
+
+        let event = find(&catalog, "event.on_build");
+        assert_eq!(event.title, "Event BeginBuild");
+        assert!(!event.is_pure);
+        assert_eq!(event.outputs.len(), 1);
+        assert_eq!(event.outputs[0].id, "exec");
+        assert_eq!(event.outputs[0].pin_type, PinType::Exec);
+        assert_eq!(event.outputs[0].direction, PinDirection::Output);
+
+        let branch = find(&catalog, "flow.branch");
+        assert!(!branch.is_pure);
+        assert_eq!(
+            branch
+                .inputs
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["exec", "condition"]
+        );
+        assert_eq!(branch.inputs[1].pin_type, PinType::Bool);
+        assert_eq!(
+            branch
+                .outputs
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["true_exec", "false_exec"]
+        );
+
+        let seq = find(&catalog, "flow.sequence");
+        assert_eq!(
+            seq.outputs
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["then_0", "then_1", "then_2"]
+        );
+
+        let loft = find(&catalog, "solid.loft_tower");
+        assert!(loft.is_pure);
+        assert_eq!(
+            loft.outputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type))
+                .collect::<Vec<_>>(),
+            vec![
+                ("geometry", PinType::Geometry),
+                ("curves", PinType::CurveList)
+            ]
+        );
+
+        let viewport = find(&catalog, "output.viewport");
+        assert!(!viewport.is_pure);
+        assert_eq!(
+            viewport
+                .inputs
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["exec", "geometry", "name", "layer", "r", "g", "b"]
+        );
+        assert_eq!(viewport.outputs[0].id, "exec");
+
+        let slider = find(&catalog, "input.float_slider");
+        assert!(slider.is_pure);
+        assert_eq!(slider.outputs[0].pin_type, PinType::Float);
+    }
+
+    #[test]
+    fn catalog_serializes_to_json() {
+        let catalog = node_catalog();
+        let text = serde_json::to_string(&catalog).unwrap();
+        let back: Vec<NodeSpec> = serde_json::from_str(&text).unwrap();
+        assert_eq!(catalog, back);
+    }
+}

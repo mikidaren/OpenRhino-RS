@@ -1,0 +1,203 @@
+//! Triangle meshes interchangeable with the viewport and STEP export.
+
+use crate::math::{BoundingBox, Vec3};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TriMesh {
+    pub id: String,
+    pub name: String,
+    pub layer: String,
+    pub color: [u8; 3],
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    pub indices: Vec<u32>,
+    /// Wireframe / isocurve segments as point pairs, drawn as lines.
+    pub edges: Vec<[f32; 3]>,
+}
+
+fn map_points(points: &mut [[f32; 3]], transform: impl Fn(Vec3) -> Vec3) {
+    for p in points.iter_mut() {
+        *p = transform(Vec3::from_f32(*p)).to_f32();
+    }
+}
+
+impl TriMesh {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: name.into(),
+            layer: "Default".to_string(),
+            color: [192, 192, 192],
+            positions: Vec::new(),
+            normals: Vec::new(),
+            indices: Vec::new(),
+            edges: Vec::new(),
+        }
+    }
+
+    pub fn with_name(mut self, name: impl Into<String>) -> Self {
+        self.name = name.into();
+        self
+    }
+
+    pub fn with_color(mut self, color: [u8; 3]) -> Self {
+        self.color = color;
+        self
+    }
+
+    pub fn with_layer(mut self, layer: impl Into<String>) -> Self {
+        self.layer = layer.into();
+        self
+    }
+
+    pub fn add_vertex(&mut self, point: Vec3) -> u32 {
+        self.positions.push(point.to_f32());
+        u32::try_from(self.positions.len() - 1).unwrap_or(u32::MAX)
+    }
+
+    pub fn add_triangle_indices(&mut self, a: u32, b: u32, c: u32) {
+        self.indices.extend_from_slice(&[a, b, c]);
+    }
+
+    pub fn add_triangle(&mut self, a: Vec3, b: Vec3, c: Vec3) {
+        let base = self.add_vertex(a);
+        let b_index = self.add_vertex(b);
+        let c_index = self.add_vertex(c);
+        self.add_triangle_indices(base, b_index, c_index);
+    }
+
+    /// Adds a quad `a -> b -> c -> d` as triangles `(a, b, c)` and
+    /// `(a, c, d)`.
+    pub fn add_quad(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3) {
+        let ia = self.add_vertex(a);
+        let ib = self.add_vertex(b);
+        let ic = self.add_vertex(c);
+        let id = self.add_vertex(d);
+        self.add_triangle_indices(ia, ib, ic);
+        self.add_triangle_indices(ia, ic, id);
+    }
+
+    pub fn add_edge(&mut self, a: Vec3, b: Vec3) {
+        self.edges.push(a.to_f32());
+        self.edges.push(b.to_f32());
+    }
+
+    /// Gives every triangle its own face normal (repeated for its three
+    /// vertices). Works best on non-indexed triangle soup.
+    pub fn compute_flat_normals(&mut self) {
+        self.normals = vec![[0.0, 0.0, 1.0]; self.positions.len()];
+        for tri in self.indices.chunks_exact(3) {
+            let (ia, ib, ic) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+            if ia >= self.positions.len()
+                || ib >= self.positions.len()
+                || ic >= self.positions.len()
+            {
+                continue;
+            }
+            let a = Vec3::from_f32(self.positions[ia]);
+            let b = Vec3::from_f32(self.positions[ib]);
+            let c = Vec3::from_f32(self.positions[ic]);
+            let mut normal = (b - a).cross(c - a).normalize();
+            if normal == Vec3::zero() {
+                normal = Vec3::unit_z();
+            }
+            let n = normal.to_f32();
+            self.normals[ia] = n;
+            self.normals[ib] = n;
+            self.normals[ic] = n;
+        }
+    }
+
+    /// Averages face normals across shared vertices (area weighted).
+    pub fn compute_smooth_normals(&mut self) {
+        let mut accumulated = vec![Vec3::zero(); self.positions.len()];
+        for tri in self.indices.chunks_exact(3) {
+            let (ia, ib, ic) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+            if ia >= accumulated.len() || ib >= accumulated.len() || ic >= accumulated.len() {
+                continue;
+            }
+            let a = Vec3::from_f32(self.positions[ia]);
+            let b = Vec3::from_f32(self.positions[ib]);
+            let c = Vec3::from_f32(self.positions[ic]);
+            let face = (b - a).cross(c - a);
+            accumulated[ia] = accumulated[ia] + face;
+            accumulated[ib] = accumulated[ib] + face;
+            accumulated[ic] = accumulated[ic] + face;
+        }
+        self.normals = accumulated
+            .iter()
+            .map(|n| {
+                let mut unit = n.normalize();
+                if unit == Vec3::zero() {
+                    unit = Vec3::unit_z();
+                }
+                unit.to_f32()
+            })
+            .collect();
+    }
+
+    pub fn merge(&mut self, other: &TriMesh) {
+        let offset = self.positions.len() as u32;
+        self.positions.extend_from_slice(&other.positions);
+        self.normals.extend_from_slice(&other.normals);
+        self.indices
+            .extend(other.indices.iter().map(|i| i + offset));
+        self.edges.extend_from_slice(&other.edges);
+    }
+
+    pub fn translate(&mut self, delta: Vec3) {
+        map_points(&mut self.positions, |p| p + delta);
+        map_points(&mut self.edges, |p| p + delta);
+    }
+
+    pub fn rotate_z_deg(&mut self, deg: f64, center: Vec3) {
+        let transform = |p: Vec3| (p - center).rotate_z_deg(deg) + center;
+        map_points(&mut self.positions, transform);
+        map_points(&mut self.edges, transform);
+    }
+
+    pub fn scale(&mut self, factors: Vec3, center: Vec3) {
+        let transform = |p: Vec3| {
+            let d = p - center;
+            center + Vec3::new(d.x * factors.x, d.y * factors.y, d.z * factors.z)
+        };
+        map_points(&mut self.positions, transform);
+        map_points(&mut self.edges, transform);
+        // Correct normals for non-uniform scaling (inverse-transpose).
+        if self.normals.len() == self.positions.len()
+            && factors.x != 0.0
+            && factors.y != 0.0
+            && factors.z != 0.0
+        {
+            for n in self.normals.iter_mut() {
+                let v = Vec3::from_f32(*n);
+                let corrected =
+                    Vec3::new(v.x / factors.x, v.y / factors.y, v.z / factors.z).normalize();
+                if corrected != Vec3::zero() {
+                    *n = corrected.to_f32();
+                }
+            }
+        }
+    }
+
+    pub fn bounding_box(&self) -> BoundingBox {
+        let mut bbox = BoundingBox::empty();
+        for p in &self.positions {
+            bbox.expand(Vec3::from_f32(*p));
+        }
+        bbox
+    }
+
+    pub fn triangle_count(&self) -> usize {
+        self.indices.len() / 3
+    }
+
+    pub fn vertex_count(&self) -> usize {
+        self.positions.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.positions.is_empty()
+    }
+}

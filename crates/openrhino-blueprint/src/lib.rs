@@ -1,0 +1,18 @@
+//! `openrhino-blueprint` — a UE-Blueprint-inspired parametric graph engine.
+//!
+//! White exec pins drive construction/output order, while pure
+//! data/math/curve/solid/transform nodes evaluate lazily on demand with
+//! memoization, like UE Blueprint pure functions. Values are flat typed
+//! values plus lists; there is no Grasshopper DataTree complexity.
+
+pub mod catalog;
+pub mod evaluator;
+pub mod graph;
+pub mod presets;
+pub mod types;
+
+pub use catalog::node_catalog;
+pub use evaluator::evaluate_graph;
+pub use graph::*;
+pub use presets::preset_blueprints;
+pub use types::*;
