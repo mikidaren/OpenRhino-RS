@@ -26,6 +26,8 @@ import type { RibbonTabId } from "./components/RhinoToolbars";
 import RhinoStatusBar from "./components/RhinoStatusBar";
 import KineticTimeline from "./components/KineticTimeline";
 import { RhinoMenuBar } from "./components/RhinoMenuBar";
+import NamedViewsPopover from "./components/NamedViewsPopover";
+import type { NamedViewBookmark } from "./components/NamedViewsPopover";
 import FreeCADModal from "./components/FreeCADModal";
 import RhinoOptionsModal from "./components/RhinoOptionsModal";
 import ArchInspector from "./components/ArchInspector";
@@ -154,6 +156,57 @@ import {
 } from "./app/sceneHelpers";
 import ShortcutsPanel from "./app/ShortcutsPanel";
 import { useRhinoOptions } from "./app/useRhinoOptions";
+
+/* ------------------------------------------------------------------ */
+/* NamedView camera bookmarks (Rhino 9 `NamedView`)                    */
+/* ------------------------------------------------------------------ */
+
+const NAMED_VIEWS_STORAGE_KEY = "openrhino.namedViews" + ".v1";
+
+type CapturedCamera = {
+  position: [number, number, number];
+  target: [number, number, number];
+};
+
+type RestoreCameraSignal = {
+  seq: number;
+  position: [number, number, number];
+  target: [number, number, number];
+};
+
+function isFiniteVec3(value: unknown): value is [number, number, number] {
+  return (
+    Array.isArray(value) &&
+    value.length === 3 &&
+    value.every((v) => typeof v === "number" && Number.isFinite(v))
+  );
+}
+
+function isNamedViewBookmark(value: unknown): value is NamedViewBookmark {
+  if (!value || typeof value !== "object") return false;
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v["id"] === "string" &&
+    v["id"].length > 0 &&
+    typeof v["name"] === "string" &&
+    isFiniteVec3(v["position"]) &&
+    isFiniteVec3(v["target"]) &&
+    typeof v["createdAt"] === "number" &&
+    Number.isFinite(v["createdAt"])
+  );
+}
+
+function loadNamedViews(): NamedViewBookmark[] {
+  try {
+    const raw = window.localStorage.getItem(NAMED_VIEWS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(isNamedViewBookmark);
+  } catch {
+    return [];
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /* App                                                                 */

@@ -17,8 +17,9 @@ pub mod ops;
 pub use catmull_clark::{subdivide, subdivide_once};
 pub use mesh::*;
 pub use ops::{
-    bevel_edges, bridge_faces, extrude_faces, inset_faces, insert_edge_loop, reflect,
-    remove_crease, set_crease, to_nurbs_patches,
+    bevel_edges, bridge_faces, crease_edges, delete_face, extrude_faces, inset_faces,
+    insert_edge_loop, reflect, remove_all_creases, remove_crease, scale_face, set_crease,
+    subdivide_cage, to_nurbs_patches,
 };
 
 #[cfg(test)]

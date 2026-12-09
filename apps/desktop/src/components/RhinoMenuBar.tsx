@@ -87,6 +87,7 @@ const MENUS: MenuSpec[] = [
       { en: "Front", zh: "前视图", command: "Front" },
       { en: "Right", zh: "右视图", command: "Right" },
       { en: "4 Viewports", zh: "四视口", command: "4View" },
+      { en: "Named Views", zh: "命名视图", command: "NamedView" },
       { en: "Zoom Extents", zh: "缩放至全图", command: "ZoomExtents", shortcut: "ZE" },
       { en: "Zoom Selected", zh: "缩放至选择", command: "ZoomSelected", shortcut: "ZS" },
       { en: "Shaded", zh: "着色", command: "Shaded" },

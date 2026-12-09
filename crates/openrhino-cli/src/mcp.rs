@@ -42,8 +42,10 @@ pub fn tools() -> Vec<Value> {
     vec![
         tool(
             "openrhino_catalog",
-            "List all OpenRhino blueprint node kinds with their pins and defaults.",
+            "List all 116 OpenRhino blueprint node kinds with exact pin names/types and defaults; filter case-insensitively by category (exact) and/or search substring over kind/title/description so agents need not guess pin names.",
             json!({
+                "category": {"type": "string", "description": "Case-insensitive exact category filter, e.g. 'Curve', 'Solid', 'Math'."},
+                "search": {"type": "string", "description": "Case-insensitive substring matched against kind, title and description, e.g. 'diagrid'."},
                 "compact": {"type": "boolean", "description": "Concise entries without default payloads."},
             }),
             &[],
@@ -317,6 +319,12 @@ fn run_tool(name: &str, arguments: &Map<String, Value>) -> Value {
     match name {
         "openrhino_catalog" => {
             let mut cli = vec!["catalog".to_string(), "--json".to_string()];
+            for (key, flag) in [("category", "--category"), ("search", "--search")] {
+                if let Some(text) = arg(arguments, key).map(str::trim).filter(|v| !v.is_empty()) {
+                    cli.push(flag.to_string());
+                    cli.push(text.to_string());
+                }
+            }
             if arguments
                 .get("compact")
                 .and_then(Value::as_bool)
@@ -989,6 +997,106 @@ mod tests {
         assert_eq!(sections[1]["hit_points"], json!(0));
 
         let _ = std::fs::remove_file(&scene_path);
+    }
+
+    #[test]
+    fn mcp_catalog_search_returns_exact_pins() {
+        let catalog_tool = tools()
+            .into_iter()
+            .find(|tool| tool["name"] == json!("openrhino_catalog"))
+            .expect("openrhino_catalog tool");
+        let properties = &catalog_tool["inputSchema"]["properties"];
+        assert_eq!(properties["category"]["type"], json!("string"));
+        assert_eq!(properties["search"]["type"], json!("string"));
+
+        let id = json!(30);
+        let response = call(
+            id.clone(),
+            "tools/call",
+            json!({
+                "name": "openrhino_catalog",
+                "arguments": {"search": "diagrid"},
+            }),
+        );
+        let result = assert_valid(&response, &id);
+        assert_eq!(result["isError"], json!(false));
+        let text = result["content"][0]["text"].as_str().unwrap();
+        let catalog: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(catalog["total"], json!(116));
+        assert!(catalog["count"].as_u64().unwrap() < 116);
+        let diagrid = catalog["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["kind"] == json!("panel.diagrid"))
+            .expect("panel.diagrid entry");
+        let output_ids: Vec<&str> = diagrid["outputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|pin| pin["id"].as_str())
+            .collect();
+        assert_eq!(output_ids, vec!["frames", "glass"]);
+
+        // Unfiltered call still reports the full catalog total.
+        let id = json!(31);
+        let response = call(
+            id.clone(),
+            "tools/call",
+            json!({"name": "openrhino_catalog", "arguments": {}}),
+        );
+        let result = assert_valid(&response, &id);
+        assert_eq!(result["isError"], json!(false));
+        let text = result["content"][0]["text"].as_str().unwrap();
+        let catalog: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(catalog["total"], json!(116));
+        assert_eq!(catalog["count"], json!(116));
+    }
+
+    #[test]
+    fn mcp_catalog_filters_by_category() {
+        let id = json!(32);
+        let response = call(
+            id.clone(),
+            "tools/call",
+            json!({
+                "name": "openrhino_catalog",
+                "arguments": {"category": "Curve"},
+            }),
+        );
+        let result = assert_valid(&response, &id);
+        assert_eq!(result["isError"], json!(false));
+        let text = result["content"][0]["text"].as_str().unwrap();
+        let catalog: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(catalog["total"], json!(116));
+        let nodes = catalog["nodes"].as_array().unwrap();
+        assert_eq!(catalog["count"].as_u64().unwrap() as usize, nodes.len());
+        assert!(!nodes.is_empty());
+        assert!(nodes.iter().all(|node| node["category"] == json!("Curve")));
+        assert!(nodes
+            .iter()
+            .any(|node| node["kind"] == json!("nurbs.fillet_corner")));
+
+        // Category + search combine (AND), case-insensitively.
+        let id = json!(33);
+        let response = call(
+            id.clone(),
+            "tools/call",
+            json!({
+                "name": "openrhino_catalog",
+                "arguments": {"category": "curve", "search": "FILLET"},
+            }),
+        );
+        let result = assert_valid(&response, &id);
+        assert_eq!(result["isError"], json!(false));
+        let text = result["content"][0]["text"].as_str().unwrap();
+        let catalog: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(catalog["total"], json!(116));
+        assert!(catalog["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|node| node["kind"] == json!("nurbs.fillet_corner")));
     }
 
     #[test]

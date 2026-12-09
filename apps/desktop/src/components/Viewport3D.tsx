@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import * as THREE from "three";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import { ChevronDown, Crosshair, Maximize2, MousePointer2 } from "lucide-react";
@@ -127,6 +127,9 @@ export interface Viewport3DProps {
   clippingPlane?: ClippingPlaneConfig;
   onChangeClippingPlane?: (next: ClippingPlaneConfig) => void;
   turntable?: boolean;
+  /* Wave P: Rhino 9 `NamedView` camera bookmark capture/restore bridge */
+  captureCameraRef?: MutableRefObject<(() => { position: [number, number, number]; target: [number, number, number] } | null) | null>;
+  restoreCameraSignal?: { seq: number; position: [number, number, number]; target: [number, number, number] } | null;
 }
 interface DownInfo {
   button: number;
@@ -197,6 +200,8 @@ export default function Viewport3D({
   clippingPlane,
   onChangeClippingPlane,
   turntable = false,
+  captureCameraRef,
+  restoreCameraSignal = null,
 }: Viewport3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
@@ -376,6 +381,8 @@ export default function Viewport3D({
   const lastCursorRef = useRef<{ time: number; key: string }>({ time: 0, key: "" });
   const prevFitSignalRef = useRef(0);
   const prevFitSelectedSignalRef = useRef(0);
+  /* Wave P: last applied NamedView restore seq (-1 = none applied yet). */
+  const prevRestoreCameraSeqRef = useRef(-1);
 
   /* ---------------------------------------------------------------- */
   /* Pane geometry helpers                                             */
@@ -1924,6 +1931,50 @@ export default function Viewport3D({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitSelectedSignal]);
+
+  /* Wave P: NamedView camera bookmark capture — wire `captureCameraRef`
+     to read the live Perspective pane camera on demand. */
+  useEffect(() => {
+    if (!captureCameraRef) return;
+    const captureCamera = (): { position: [number, number, number]; target: [number, number, number] } | null => {
+      const pane = panesRef.current.get("perspective");
+      if (!pane) return null;
+      const p = pane.camera.position;
+      const t = pane.target;
+      if (![p.x, p.y, p.z, t.x, t.y, t.z].every(Number.isFinite)) return null;
+      return {
+        position: [p.x, p.y, p.z],
+        target: [t.x, t.y, t.z],
+      };
+    };
+    captureCameraRef.current = captureCamera;
+    return () => {
+      if (captureCameraRef.current === captureCamera) captureCameraRef.current = null;
+    };
+  }, [captureCameraRef]);
+
+  /* Wave P: NamedView restore — on a new seq, jump the Perspective pane
+     camera + orbit target to the bookmark and re-sync OrbitControls
+     (same pattern as `fitCameraToBounds`) so the next drag orbits from
+     the restored pose instead of snapping back to the pre-restore pose. */
+  useEffect(() => {
+    const signal = restoreCameraSignal;
+    if (!signal) return;
+    if (signal.seq === prevRestoreCameraSeqRef.current) return;
+    prevRestoreCameraSeqRef.current = signal.seq;
+    const pane = panesRef.current.get("perspective");
+    if (!pane) return;
+    const [px, py, pz] = signal.position;
+    const [tx, ty, tz] = signal.target;
+    if (![px, py, pz, tx, ty, tz].every(Number.isFinite)) return;
+    const target = new THREE.Vector3(tx, ty, tz);
+    pane.target.copy(target);
+    pane.controls.target.copy(target);
+    pane.camera.position.set(px, py, pz);
+    pane.camera.lookAt(target);
+    pane.controls.update();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restoreCameraSignal?.seq]);
 
   /* ================================================================== */
   /* Rhino mouse ergonomics (native listeners, refs only)               */

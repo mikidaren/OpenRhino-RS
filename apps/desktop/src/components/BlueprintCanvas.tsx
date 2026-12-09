@@ -44,20 +44,38 @@ const CATEGORY_ORDER: NodeCategory[] = [
   "Transform",
   "Output",
   "FreeCAD",
+  "List",
+  "SubD",
 ];
 
+/* UE5-style flat category colours (also used for palette chip dots). */
+const CATEGORY_COLORS: Record<NodeCategory, string> = {
+  Event: "#991b1b",
+  Flow: "#334155",
+  Input: "#0f766e",
+  Math: "#3730a3",
+  Curve: "#0369a1",
+  Solid: "#047857",
+  Transform: "#6d28d9",
+  Output: "#b45309",
+  FreeCAD: "#c2410c",
+  List: "#9333ea",
+  SubD: "#0d9488",
+};
+
+/* Crisp left-to-right UE5 node-header gradients keyed by category. */
 const CATEGORY_GRADIENTS: Record<NodeCategory, string> = {
-  Event: "linear-gradient(135deg,#a9232d,#6e151c)",
-  Flow: "linear-gradient(135deg,#46556a,#2c3644)",
-  Input: "linear-gradient(135deg,#24806a,#145040)",
-  Math: "linear-gradient(135deg,#4d7d46,#2e5229)",
-  Curve: "linear-gradient(135deg,#24709c,#14425f)",
-  Solid: "linear-gradient(135deg,#355cae,#213a6e)",
-  Transform: "linear-gradient(135deg,#7a4ba8,#4c2a6b)",
-  Output: "linear-gradient(135deg,#b07c1f,#7a520d)",
-  FreeCAD: "linear-gradient(135deg,#cf5527,#8f3413)",
-  List: "linear-gradient(135deg,#8e6bc8,#5b4390)",
-  SubD: "linear-gradient(135deg,#2a9d8f,#175e54)",
+  Event: "linear-gradient(90deg,#991b1b 0%,#7f1d1d 62%,#450a0a 100%)",
+  Flow: "linear-gradient(90deg,#334155 0%,#1e293b 62%,#111827 100%)",
+  Input: "linear-gradient(90deg,#0f766e 0%,#115e59 62%,#042f2e 100%)",
+  Math: "linear-gradient(90deg,#3730a3 0%,#312e81 62%,#1e1b4b 100%)",
+  Curve: "linear-gradient(90deg,#0369a1 0%,#075985 62%,#082f49 100%)",
+  Solid: "linear-gradient(90deg,#047857 0%,#065f46 62%,#022c22 100%)",
+  Transform: "linear-gradient(90deg,#6d28d9 0%,#5b21b6 62%,#2e1065 100%)",
+  Output: "linear-gradient(90deg,#b45309 0%,#92400e 62%,#451a03 100%)",
+  FreeCAD: "linear-gradient(90deg,#c2410c 0%,#9a3412 62%,#431407 100%)",
+  List: "linear-gradient(90deg,#9333ea 0%,#6b21a8 62%,#3b0764 100%)",
+  SubD: "linear-gradient(90deg,#0d9488 0%,#115e59 62%,#042f2e 100%)",
 };
 
 const PIN_COLORS: Record<PinType, string> = {
@@ -295,6 +313,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const [hoverWire, setHoverWire] = useState<string | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [menuSearch, setMenuSearch] = useState("");
+  const [menuCategory, setMenuCategory] = useState<NodeCategory | "All">("All");
 
   const selectedNodeId =
     props.selectedNodeId !== undefined ? props.selectedNodeId : internalSelected;
@@ -531,6 +550,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           const wy = (e.clientY - rect.top - panRef.current.y) / zoomRef.current;
           setMenu({ x: e.clientX - rect.left, y: e.clientY - rect.top, wx, wy });
           setMenuSearch("");
+          setMenuCategory("All");
         }
         return;
       }
@@ -675,6 +695,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const wy = (cy - pan.y) / zoom;
     setMenu({ x: Math.max(12, cx - 170), y: Math.max(12, cy - 120), wx, wy });
     setMenuSearch("");
+    setMenuCategory("All");
   };
 
   const spawnNode = (spec: NodeSpec, wx: number, wy: number) => {
@@ -940,21 +961,27 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   };
 
   /* ---------------- menu ---------------- */
-  const menuGroups = useMemo(() => {
+  const { menuGroups, menuCategoryCounts, menuMatchTotal } = useMemo(() => {
     const q = menuSearch.trim().toLowerCase();
-    return CATEGORY_ORDER.map((cat) => ({
-      cat,
-      specs: catalog.filter(
-        (s) =>
-          s.category === cat &&
-          (!q ||
-            s.title.toLowerCase().includes(q) ||
-            s.kind.toLowerCase().includes(q) ||
-            s.description.toLowerCase().includes(q) ||
-            s.category.toLowerCase().includes(q)),
-      ),
-    })).filter((g) => g.specs.length > 0);
-  }, [catalog, menuSearch]);
+    const matchesSearch = (s: NodeSpec) =>
+      !q ||
+      s.title.toLowerCase().includes(q) ||
+      s.kind.toLowerCase().includes(q) ||
+      s.description.toLowerCase().includes(q) ||
+      s.category.toLowerCase().includes(q);
+    const searchMatches = catalog.filter(matchesSearch);
+    const counts = new Map<NodeCategory, number>(CATEGORY_ORDER.map((cat) => [cat, 0]));
+    searchMatches.forEach((s) => counts.set(s.category, (counts.get(s.category) ?? 0) + 1));
+    const groups = CATEGORY_ORDER.filter(
+      (cat) => menuCategory === "All" || cat === menuCategory,
+    )
+      .map((cat) => ({
+        cat,
+        specs: searchMatches.filter((s) => s.category === cat),
+      }))
+      .filter((g) => g.specs.length > 0);
+    return { menuGroups: groups, menuCategoryCounts: counts, menuMatchTotal: searchMatches.length };
+  }, [catalog, menuSearch, menuCategory]);
 
   const minor = 24 * zoom;
   const bgStyle: React.CSSProperties = {
@@ -1178,10 +1205,107 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 <X size={14} />
               </button>
             </div>
+            <div
+              className="bp-menu__chips"
+              role="group"
+              aria-label="Filter nodes by category"
+              style={{
+                display: "flex",
+                flexWrap: "nowrap",
+                flexShrink: 0,
+                gap: 6,
+                padding: "8px 9px",
+                overflowX: "auto",
+                background: "var(--bg-1)",
+                borderBottom: "1px solid var(--line)",
+              }}
+            >
+              <button
+                type="button"
+                className={`bp-menu__chip${menuCategory === "All" ? " is-active" : ""}`}
+                aria-pressed={menuCategory === "All"}
+                onClick={() => setMenuCategory("All")}
+                title="Show all categories"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 5,
+                  flexShrink: 0,
+                  whiteSpace: "nowrap",
+                  padding: "3px 8px",
+                  borderRadius: 999,
+                  border:
+                    menuCategory === "All"
+                      ? "1px solid var(--accent-solid)"
+                      : "1px solid var(--line)",
+                  background:
+                    menuCategory === "All" ? "var(--accent-solid)" : "transparent",
+                  color: menuCategory === "All" ? "#fff" : "var(--text-1)",
+                  fontSize: 11,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                All
+                <span style={{ fontFamily: "var(--mono)", fontSize: 9, opacity: 0.75 }}>
+                  {menuMatchTotal}
+                </span>
+              </button>
+              {CATEGORY_ORDER.map((cat) => {
+                const count = menuCategoryCounts.get(cat) ?? 0;
+                const isActive = menuCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    className={`bp-menu__chip${isActive ? " is-active" : ""}`}
+                    aria-pressed={isActive}
+                    onClick={() => setMenuCategory(cat)}
+                    title={`Show only ${cat} nodes`}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 5,
+                      flexShrink: 0,
+                      whiteSpace: "nowrap",
+                      padding: "3px 8px",
+                      borderRadius: 999,
+                      border: isActive
+                        ? `1px solid ${CATEGORY_COLORS[cat]}`
+                        : "1px solid var(--line)",
+                      background: isActive ? CATEGORY_COLORS[cat] : "transparent",
+                      color: isActive ? "#fff" : "var(--text-1)",
+                      fontSize: 11,
+                      fontWeight: 600,
+                      cursor: "pointer",
+                      opacity: count === 0 && !isActive ? 0.45 : 1,
+                    }}
+                  >
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        width: 7,
+                        height: 7,
+                        borderRadius: 999,
+                        background: CATEGORY_COLORS[cat],
+                        flexShrink: 0,
+                      }}
+                    />
+                    {cat}
+                    <span style={{ fontFamily: "var(--mono)", fontSize: 9, opacity: 0.75 }}>
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
             <div className="bp-menu__list">
               {catalog.length === 0 && <div className="bp-menu__empty">Loading node catalog…</div>}
               {catalog.length > 0 && menuGroups.length === 0 && (
-                <div className="bp-menu__empty">No nodes match “{menuSearch}”</div>
+                <div className="bp-menu__empty">
+                  No nodes match{menuSearch.trim() ? <> “{menuSearch}”</> : null}
+                  {menuCategory !== "All" ? <> in {menuCategory}</> : null}
+                </div>
               )}
               {menuGroups.map((group) => (
                 <div key={group.cat} className="bp-menu__group">
@@ -1246,6 +1370,15 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               aria-label="Zoom in"
             >
               <ZoomIn size={13} />
+            </button>
+            <button
+              type="button"
+              className="bp-zoom-btn bp-zoom-btn--fit"
+              onClick={fitView}
+              title="Fit whole graph in view"
+              aria-label="Fit whole graph in view"
+            >
+              <Maximize size={12} /> Fit
             </button>
           </div>
         </div>

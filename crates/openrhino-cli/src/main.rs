@@ -60,7 +60,7 @@ fn help_text() -> &'static str {
      \n\
      Usage:\n\
        openrhino help | --help | -h\n\
-       openrhino catalog [--compact] [--json]\n\
+       openrhino catalog [--category <cat>] [--search <query>] [--compact] [--json]\n\
        openrhino eval <blueprint.json> [--param key=value ...] [--out-step <p>] [--out-iges <p>] [--out-obj <p>] [--out-stl <p>] [--json]\n\
        openrhino cmd <command-string> | --script <file> [--doc <scene.json>] [--out-doc <scene.json>] [--out-step <p>] [--out-obj <p>] [--out-stl <p>] [--json]\n\
        openrhino inspect <path> [--sections z1,z2,...] [--freecad-cmd <path>] [--json]\n\
@@ -85,7 +85,9 @@ fn help_text() -> &'static str {
      `render --param key=value` (repeatable, blueprint .json only) and\n\
      `--view quad|persp` (aliases `4`/`3d` for `--views 4view|perspective`)\n\
      render one parametric blueprint state in a single command; `-o` aliases `--out`.\n\
-     `catalog --compact` returns concise pin listings without defaults.\n\
+     `catalog --compact` returns concise pin listings without defaults;\n\
+     `catalog --category Curve` / `--search diagrid` filter case-insensitively\n\
+     (category exact, search substring over kind/title/description).\n\
      `inspect --sections 0,5.75,11.5` reports cross-section silhouettes.\n\
      `cmd --script <file>` runs a script file; `#` and `//` comment lines\n\
      and empty lines are ignored.\n\
@@ -131,6 +133,8 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
 // ---------------------------------------------------------------------------
 
 const VALUE_FLAGS: &[&str] = &[
+    "category",
+    "search",
     "out-step",
     "out-iges",
     "out-obj",
@@ -276,7 +280,33 @@ fn compact_catalog_entry(spec: &NodeSpec) -> Value {
 
 fn run_catalog(rest: &[String]) -> CliResult<Value> {
     let args = parse_args(rest)?;
-    let nodes = node_catalog();
+    let all = node_catalog();
+    let total = all.len();
+    let category = args.value("category").map(str::trim).filter(|v| !v.is_empty());
+    let search = args
+        .value("search")
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_ascii_lowercase);
+    let nodes: Vec<NodeSpec> = all
+        .into_iter()
+        .filter(|spec| {
+            if let Some(category) = category {
+                if !format!("{:?}", spec.category).eq_ignore_ascii_case(category) {
+                    return false;
+                }
+            }
+            if let Some(needle) = &search {
+                let matches = spec.kind.to_ascii_lowercase().contains(needle.as_str())
+                    || spec.title.to_ascii_lowercase().contains(needle.as_str())
+                    || spec.description.to_ascii_lowercase().contains(needle.as_str());
+                if !matches {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
     let compact = args.flag("compact");
     let nodes_value = if compact {
         json!(nodes.iter().map(compact_catalog_entry).collect::<Vec<_>>())
@@ -286,6 +316,7 @@ fn run_catalog(rest: &[String]) -> CliResult<Value> {
     Ok(json!({
         "ok": true,
         "command": "catalog",
+        "total": total,
         "count": nodes.len(),
         "nodes": nodes_value,
         "compact": compact,
@@ -920,6 +951,80 @@ mod tests {
             .expect("solid.box entry");
         assert!(full_entry["description"].as_str().is_some_and(|d| !d.is_empty()));
         assert!(!full_entry["inputs"][0]["default_value"].is_null());
+    }
+
+    #[test]
+    fn cli_catalog_lists_all_116_nodes_and_filters_by_search() {
+        let all = run(&args(&["catalog", "--json"])).unwrap();
+        assert_eq!(all["total"], json!(116));
+        assert_eq!(all["count"], json!(116));
+        assert_eq!(all["nodes"].as_array().unwrap().len(), 116);
+
+        let searched = run(&args(&["catalog", "--search", "diagrid", "--json"])).unwrap();
+        assert_eq!(searched["total"], json!(116));
+        assert!(searched["count"].as_u64().unwrap() < 116);
+        let diagrid = searched["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["kind"] == json!("panel.diagrid"))
+            .expect("panel.diagrid entry");
+        let output_ids: Vec<&str> = diagrid["outputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|pin| pin["id"].as_str())
+            .collect();
+        assert_eq!(output_ids, vec!["frames", "glass"]);
+        let input_ids: Vec<&str> = diagrid["inputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|pin| pin["id"].as_str())
+            .collect();
+        assert!(input_ids.contains(&"curves"));
+
+        // Search is case-insensitive and matches title/description too.
+        let upper = run(&args(&["catalog", "--search", "DIAGRID"])).unwrap();
+        assert_eq!(upper["count"], searched["count"]);
+    }
+
+    #[test]
+    fn cli_catalog_filters_by_category() {
+        let curves = run(&args(&["catalog", "--category", "Curve"])).unwrap();
+        assert_eq!(curves["total"], json!(116));
+        let nodes = curves["nodes"].as_array().unwrap();
+        assert_eq!(curves["count"].as_u64().unwrap() as usize, nodes.len());
+        assert!(!nodes.is_empty());
+        assert!(nodes.iter().all(|node| node["category"] == json!("Curve")));
+        assert!(nodes
+            .iter()
+            .any(|node| node["kind"] == json!("nurbs.fillet_corner")));
+
+        // Category filter is case-insensitive; combined with --search it ANDs.
+        let lower = run(&args(&["catalog", "--category", "curve"])).unwrap();
+        assert_eq!(lower["count"], curves["count"]);
+        let combined = run(&args(&[
+            "catalog",
+            "--category",
+            "Curve",
+            "--search",
+            "fillet",
+        ]))
+        .unwrap();
+        assert_eq!(combined["total"], json!(116));
+        assert!(combined["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|node| node["kind"] == json!("nurbs.fillet_corner")));
+        assert!(combined["count"].as_u64().unwrap() <= curves["count"].as_u64().unwrap());
+
+        // Unknown category yields an empty, well-formed result (not an error).
+        let none = run(&args(&["catalog", "--category", "NoSuchCategory"])).unwrap();
+        assert_eq!(none["total"], json!(116));
+        assert_eq!(none["count"], json!(0));
+        assert!(none["nodes"].as_array().unwrap().is_empty());
     }
 
     #[test]

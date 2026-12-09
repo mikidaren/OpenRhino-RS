@@ -726,6 +726,11 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "Turntable — orbit/presentation spin of the viewport",
     options: [opt("Speed", "number", "30")],
   }),
+  c({
+    name: "NamedView", aliases: ["nv", "views", "bookmark"], category: "View",
+    summary: "Save/restore named camera bookmarks for the viewport",
+    prompt: "NamedView — toggle the Named Views panel (save, restore or delete camera bookmarks)",
+  }),
 
   // ---- Display & modeling aids ----
   c({

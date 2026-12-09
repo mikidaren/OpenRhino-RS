@@ -741,6 +741,102 @@ impl SubDMesh {
             regular
         }
     }
+
+    // -- Crease / scale / delete / subdivide-cage (Rhino 9 tools) -----------
+
+    /// Rhino `Crease`: sets the semi-sharp crease weight, clamped to
+    /// `0.0..=10.0`, on every specified undirected edge. A clamped
+    /// weight of `0.0` clears the edge (smooth). Self-loops and
+    /// out-of-range indices are ignored, matching `set_crease`.
+    /// Catmull-Clark clamps the stored weight to `0.0..=1.0` when
+    /// blending edge/vertex points, so any weight at or above `1.0`
+    /// behaves as a fully sharp crease during subdivision.
+    pub fn crease_edges(&mut self, edges: &[(usize, usize)], weight: f64) {
+        let weight = if weight.is_nan() {
+            0.0
+        } else {
+            weight.clamp(0.0, 10.0)
+        };
+        for &(a, b) in edges {
+            if a == b || a >= self.vertices.len() || b >= self.vertices.len() {
+                continue;
+            }
+            let key = edge_key(a, b);
+            if weight <= 0.0 {
+                self.creases.remove(&key);
+            } else {
+                self.creases.insert(key, weight);
+            }
+        }
+    }
+
+    /// Rhino `RemoveCrease`: clears every crease, restoring a fully
+    /// smooth cage.
+    pub fn remove_all_creases(&mut self) {
+        self.creases.clear();
+    }
+
+    /// Scales the vertices of `face_idx` uniformly about the face
+    /// centroid by `factor` (finite and `> 0.01`). Vertices are shared
+    /// in the cage, so neighbouring faces follow the moved corners.
+    /// On error the mesh is left unchanged.
+    pub fn scale_face(&mut self, face_idx: usize, factor: f64) -> Result<(), String> {
+        if !factor.is_finite() || factor <= 0.01 {
+            return Err(format!(
+                "scale factor must be finite and > 0.01, got {factor}"
+            ));
+        }
+        let face = match self.faces.get(face_idx) {
+            Some(face) => face.clone(),
+            None => return Err(format!("invalid face index {face_idx}")),
+        };
+        if face.len() < 3 {
+            return Err(format!("degenerate face {face_idx}"));
+        }
+        for &vertex in &face {
+            if vertex >= self.vertices.len() {
+                return Err(format!("invalid vertex index {vertex}"));
+            }
+        }
+        let centroid = crate::mesh::face_center_of(&self.vertices, &face);
+        let mut seen = HashSet::new();
+        for &vertex in &face {
+            if seen.insert(vertex) {
+                let point = self.vertices[vertex];
+                self.vertices[vertex] = centroid + (point - centroid).scale(factor);
+            }
+        }
+        Ok(())
+    }
+
+    /// Removes `face_idx`, leaving its edges as an open boundary
+    /// (e.g. a skylight opening before `bridge_faces`). Creases on
+    /// edges that no longer exist in the cage are pruned; creases on
+    /// surviving boundary edges are kept. Vertex indices are stable.
+    pub fn delete_face(&mut self, face_idx: usize) -> Result<(), String> {
+        if face_idx >= self.faces.len() {
+            return Err(format!("invalid face index {face_idx}"));
+        }
+        self.faces.remove(face_idx);
+        let mut live_edges: HashSet<(usize, usize)> = HashSet::new();
+        for face in &self.faces {
+            for (a, b) in directed_edges(face) {
+                if a != b {
+                    live_edges.insert(edge_key(a, b));
+                }
+            }
+        }
+        self.creases.retain(|edge, _| live_edges.contains(edge));
+        Ok(())
+    }
+
+    /// Rhino `Subdivide`: permanently refines the control cage by
+    /// `levels.clamp(1, 3)` Catmull-Clark iterations, returning the
+    /// refined cage. Semi-sharp crease weights decay per level
+    /// exactly as in `subdivide` (sharpness `1.0` stays sharp).
+    pub fn subdivide_cage(&self, levels: usize) -> SubDMesh {
+        self.subdivide(levels.clamp(1, 3))
+    }
 }
 
 fn face_contains_edge(face: &[usize], a: usize, b: usize) -> bool {
@@ -985,6 +1081,26 @@ pub fn to_nurbs_patches(mesh: &SubDMesh) -> Vec<Vec<Vec<Vec3>>> {
     mesh.to_nurbs_patches()
 }
 
+pub fn crease_edges(mesh: &mut SubDMesh, edges: &[(usize, usize)], weight: f64) {
+    mesh.crease_edges(edges, weight);
+}
+
+pub fn remove_all_creases(mesh: &mut SubDMesh) {
+    mesh.remove_all_creases();
+}
+
+pub fn scale_face(mesh: &mut SubDMesh, face_idx: usize, factor: f64) -> Result<(), String> {
+    mesh.scale_face(face_idx, factor)
+}
+
+pub fn delete_face(mesh: &mut SubDMesh, face_idx: usize) -> Result<(), String> {
+    mesh.delete_face(face_idx)
+}
+
+pub fn subdivide_cage(mesh: &SubDMesh, levels: usize) -> SubDMesh {
+    mesh.subdivide_cage(levels)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1220,5 +1336,171 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn crease_edges_sharpens_and_remove_all_creases_restores_smooth() {
+        let mut mesh = SubDMesh::subd_plane(Vec3::zero(), 2.0, 2.0, 1, 1);
+        crease_edges(&mut mesh, &[(0, 1), (3, 2)], 2.5);
+        approx(mesh.crease_sharpness(1, 0), 2.5);
+        approx(mesh.crease_sharpness(2, 3), 2.5);
+        assert_eq!(mesh.creases.len(), 2);
+
+        // Weight clamps to 10.0; invalid and self edges are ignored.
+        crease_edges(&mut mesh, &[(0, 1)], 99.0);
+        approx(mesh.crease_sharpness(0, 1), 10.0);
+        crease_edges(&mut mesh, &[(0, 0), (0, 99)], 1.0);
+        assert_eq!(mesh.creases.len(), 2);
+
+        // A non-positive clamped weight clears the edge back to smooth.
+        crease_edges(&mut mesh, &[(0, 1)], -3.0);
+        approx(mesh.crease_sharpness(0, 1), 0.0);
+        assert_eq!(mesh.creases.len(), 1);
+
+        remove_all_creases(&mut mesh);
+        assert!(mesh.creases.is_empty());
+        approx(mesh.crease_sharpness(2, 3), 0.0);
+
+        // Method forms agree with the free functions.
+        mesh.crease_edges(&[(0, 2)], 0.5);
+        approx(mesh.crease_sharpness(2, 0), 0.5);
+        mesh.remove_all_creases();
+        assert!(mesh.creases.is_empty());
+    }
+
+    #[test]
+    fn scale_face_shrinks_face_area_proportionally() {
+        let mut plane = SubDMesh::subd_plane(Vec3::zero(), 2.0, 2.0, 1, 1);
+        let before = face_area(&plane, 0);
+        approx(before, 4.0);
+
+        scale_face(&mut plane, 0, 0.5).unwrap();
+        let after = face_area(&plane, 0);
+        approx(after, before * 0.25);
+        approx(after, 1.0);
+
+        // Scaling about the centroid leaves the centre in place.
+        let centre = plane.face_center(0).unwrap();
+        approx(centre.x, 0.0);
+        approx(centre.y, 0.0);
+        approx(centre.z, 0.0);
+        plane.validate().unwrap();
+
+        // Growing a face scales its area by factor squared as well.
+        let mut plane = SubDMesh::subd_plane(Vec3::zero(), 2.0, 2.0, 1, 1);
+        plane.scale_face(0, 2.0).unwrap();
+        approx(face_area(&plane, 0), 16.0);
+    }
+
+    #[test]
+    fn scale_face_rejects_invalid_index_and_zero_factor() {
+        let mut mesh = SubDMesh::subd_plane(Vec3::zero(), 2.0, 2.0, 1, 1);
+        assert!(scale_face(&mut mesh, 99, 0.5).is_err());
+        assert!(scale_face(&mut mesh, 0, 0.0).is_err());
+        assert!(scale_face(&mut mesh, 0, 0.01).is_err());
+        assert!(scale_face(&mut mesh, 0, -1.0).is_err());
+        assert!(scale_face(&mut mesh, 0, f64::NAN).is_err());
+        assert!(scale_face(&mut mesh, 0, f64::INFINITY).is_err());
+        assert!(mesh.scale_face(99, 0.5).is_err());
+        // Rejected calls leave the mesh untouched.
+        approx(face_area(&mesh, 0), 4.0);
+        mesh.validate().unwrap();
+    }
+
+    #[test]
+    fn delete_face_creates_open_boundary_edges() {
+        let mut cube = SubDMesh::subd_box(Vec3::zero(), 2.0, 2.0, 2.0, 1, 1, 1);
+        assert!(cube.is_closed());
+
+        delete_face(&mut cube, 0).unwrap();
+        assert_eq!(cube.face_count(), 5);
+        assert!(!cube.is_closed());
+        cube.validate().unwrap();
+
+        // The four edges of the removed face survive as boundary
+        // edges shared by exactly one remaining face.
+        let boundary = cube
+            .edges()
+            .into_iter()
+            .filter(|&(a, b)| {
+                cube.faces
+                    .iter()
+                    .filter(|face| face_contains_edge(face, a, b))
+                    .count()
+                    == 1
+            })
+            .count();
+        assert_eq!(boundary, 4);
+        // Every cube edge (and its crease) still exists on a side face.
+        assert_eq!(cube.creases.len(), 12);
+
+        assert!(delete_face(&mut cube, 99).is_err());
+        let face_count = cube.face_count();
+        assert!(delete_face(&mut cube, face_count).is_err());
+        assert_eq!(cube.face_count(), 5);
+
+        // Deleting the only face of a plane leaves a valid empty cage.
+        let mut plane = SubDMesh::subd_plane(Vec3::zero(), 2.0, 2.0, 1, 1);
+        plane.delete_face(0).unwrap();
+        assert_eq!(plane.face_count(), 0);
+        assert!(!plane.is_closed());
+        plane.validate().unwrap();
+    }
+
+    #[test]
+    fn subdivide_cage_quadruples_quad_face_count_per_level() {
+        let plane = SubDMesh::subd_plane(Vec3::zero(), 2.0, 2.0, 2, 2);
+        assert_eq!(plane.face_count(), 4);
+        assert!(plane.faces.iter().all(|face| face.len() == 4));
+
+        let once = subdivide_cage(&plane, 1);
+        assert_eq!(once.face_count(), 16);
+        assert!(once.faces.iter().all(|face| face.len() == 4));
+        once.validate().unwrap();
+
+        let twice = subdivide_cage(&plane, 2);
+        assert_eq!(twice.face_count(), 64);
+        twice.validate().unwrap();
+
+        // Levels clamp to 1..=3.
+        assert_eq!(subdivide_cage(&plane, 0).face_count(), 16);
+        assert_eq!(subdivide_cage(&plane, 99).face_count(), 256);
+
+        // The original cage is not mutated.
+        assert_eq!(plane.face_count(), 4);
+        assert_eq!(plane.subdivide_cage(1).face_count(), 16);
+    }
+
+    #[test]
+    fn subdivide_cage_preserves_topology_and_bounded_box() {
+        // Sharp-creased closed cube: Catmull-Clark keeps it closed
+        // and pinned corners hold the exact bounding box.
+        let cube = SubDMesh::subd_box(Vec3::zero(), 2.0, 2.0, 2.0, 1, 1, 1);
+        assert!(cube.is_closed());
+        for levels in [1_usize, 2, 3] {
+            let refined = subdivide_cage(&cube, levels);
+            assert!(refined.is_closed(), "level {levels} must stay closed");
+            assert_eq!(refined.face_count(), cube.face_count() * 4_usize.pow(levels as u32));
+            let bbox = refined.bounding_box();
+            approx(bbox.min.x, -1.0);
+            approx(bbox.max.x, 1.0);
+            approx(bbox.min.y, -1.0);
+            approx(bbox.max.y, 1.0);
+            approx(bbox.min.z, -1.0);
+            approx(bbox.max.z, 1.0);
+            refined.validate().unwrap();
+        }
+
+        // Semi-sharp crease weights decay by 0.5 per level: the two
+        // sub-edges of a 0.75 crease carry 0.25 after one level.
+        let mut plane = SubDMesh::subd_plane(Vec3::zero(), 2.0, 2.0, 1, 1);
+        crease_edges(&mut plane, &[(0, 1)], 0.75);
+        let refined = subdivide_cage(&plane, 1);
+        assert_eq!(refined.creases.len(), 2);
+        assert!(refined
+            .creases
+            .values()
+            .all(|&sharpness| (sharpness - 0.25).abs() < 1e-9));
+        refined.validate().unwrap();
     }
 }
