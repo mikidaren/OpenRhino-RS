@@ -159,5 +159,36 @@ export interface SyncReport {
   stderr: string;
 }
 
-export type DisplayMode = "shaded" | "wireframe" | "ghosted" | "xray";
+export type DisplayMode = "shaded" | "wireframe" | "ghosted" | "xray" | "rendered";
 export type CameraPreset = "perspective" | "top" | "front" | "right";
+export type ViewportLayout = "single" | "4view";
+export type GumballMode = "translate" | "rotate" | "scale";
+export type BooleanOp = "Union" | "Difference" | "Intersection";
+
+export interface ModelingAids {
+  gridSnap: boolean;
+  gridSnapStep: number;
+  ortho: boolean;
+  planar: boolean;
+  osnap: boolean;
+  smartTrack: boolean;
+  gumball: boolean;
+  gumballMode: GumballMode;
+  showGrid: boolean;
+  recordHistory: boolean;
+}
+
+export interface GumballTransformDelta {
+  mode: GumballMode;
+  translate: [number, number, number];
+  rotateDeg: [number, number, number];
+  scale: [number, number, number];
+  pivot: [number, number, number];
+}
+
+export interface CommandLogEntry {
+  id: string;
+  time: string;
+  kind: "command" | "info" | "result" | "error";
+  text: string;
+}

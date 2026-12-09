@@ -251,6 +251,153 @@ pub fn make_sphere(radius: f64, u_segments: usize, v_segments: usize, center: Ve
     mesh
 }
 
+/// Cone with base center `base_center` (base circle at its Z, apex at
+/// `base_center.z + height`), a smooth conical side, a flat bottom cap,
+/// base rim edges and four silhouette edges from the cardinal base
+/// points to the apex.
+pub fn make_cone(radius: f64, height: f64, segments: usize, base_center: Vec3) -> TriMesh {
+    let segments = segments.max(3);
+    let radius = radius.max(0.0);
+    let bottom_z = base_center.z;
+    let top_z = base_center.z + height;
+    let point = |angle: f64| {
+        Vec3::new(
+            base_center.x + radius * angle.cos(),
+            base_center.y + radius * angle.sin(),
+            bottom_z,
+        )
+    };
+    let apex_point = Vec3::new(base_center.x, base_center.y, top_z);
+
+    let mut mesh = TriMesh::new("Cone");
+    let mut side_base = Vec::with_capacity(segments);
+    let mut cap_rim = Vec::with_capacity(segments);
+    for j in 0..segments {
+        let angle = 2.0 * std::f64::consts::PI * j as f64 / segments as f64;
+        side_base.push(mesh.add_vertex(point(angle)));
+        cap_rim.push(mesh.add_vertex(point(angle)));
+    }
+    let apex = mesh.add_vertex(apex_point);
+    let bottom_center = mesh.add_vertex(Vec3::new(base_center.x, base_center.y, bottom_z));
+
+    for j in 0..segments {
+        let next = (j + 1) % segments;
+        // Conical side (outward) and bottom cap (-Z).
+        mesh.add_triangle_indices(side_base[j], side_base[next], apex);
+        mesh.add_triangle_indices(bottom_center, cap_rim[next], cap_rim[j]);
+    }
+
+    // Base rim edges plus the four cardinal silhouette edges.
+    for j in 0..segments {
+        let next = (j + 1) % segments;
+        let a0 = 2.0 * std::f64::consts::PI * j as f64 / segments as f64;
+        let a1 = 2.0 * std::f64::consts::PI * next as f64 / segments as f64;
+        mesh.add_edge(point(a0), point(a1));
+    }
+    for k in 0..4 {
+        let angle = std::f64::consts::FRAC_PI_2 * k as f64;
+        mesh.add_edge(point(angle), apex_point);
+    }
+
+    mesh.compute_smooth_normals();
+    mesh
+}
+
+/// Torus around the Z axis through `center` (`major_radius` to the tube
+/// center circle, `minor_radius` the tube radius), with smooth normals
+/// and major/minor isocurve wireframe rings.
+pub fn make_torus(
+    major_radius: f64,
+    minor_radius: f64,
+    u_segments: usize,
+    v_segments: usize,
+    center: Vec3,
+) -> TriMesh {
+    let u_segments = u_segments.max(3);
+    let v_segments = v_segments.max(3);
+    let major_radius = major_radius.max(0.0);
+    let minor_radius = minor_radius.max(0.0);
+    let point = |u: f64, v: f64| {
+        let ring_radius = major_radius + minor_radius * v.cos();
+        Vec3::new(
+            center.x + ring_radius * u.cos(),
+            center.y + ring_radius * u.sin(),
+            center.z + minor_radius * v.sin(),
+        )
+    };
+
+    let mut mesh = TriMesh::new("Torus");
+    let mut grid: Vec<Vec<u32>> = Vec::with_capacity(u_segments);
+    let mut points_grid: Vec<Vec<Vec3>> = Vec::with_capacity(u_segments);
+    for i in 0..u_segments {
+        let u = 2.0 * std::f64::consts::PI * i as f64 / u_segments as f64;
+        let mut indices = Vec::with_capacity(v_segments);
+        let mut points = Vec::with_capacity(v_segments);
+        for j in 0..v_segments {
+            let v = 2.0 * std::f64::consts::PI * j as f64 / v_segments as f64;
+            let p = point(u, v);
+            points.push(p);
+            indices.push(mesh.add_vertex(p));
+        }
+        grid.push(indices);
+        points_grid.push(points);
+    }
+
+    for i in 0..u_segments {
+        let next_i = (i + 1) % u_segments;
+        for j in 0..v_segments {
+            let next_j = (j + 1) % v_segments;
+            let a = grid[i][j];
+            let b = grid[next_i][j];
+            let c = grid[next_i][next_j];
+            let d = grid[i][next_j];
+            mesh.add_triangle_indices(a, b, c);
+            mesh.add_triangle_indices(a, c, d);
+        }
+    }
+
+    // Minor rings (fixed u) and major rings (fixed v).
+    for ring in &points_grid {
+        add_ring_edges(&mut mesh, ring, true);
+    }
+    for j in 0..v_segments {
+        let ring: Vec<Vec3> = (0..u_segments).map(|i| points_grid[i][j]).collect();
+        add_ring_edges(&mut mesh, &ring, true);
+    }
+
+    mesh.compute_smooth_normals();
+    mesh
+}
+
+/// Clean rectangular planar surface in the XY plane at `center`, with
+/// +Z normals and the four border edges.
+pub fn make_plane_surface(width: f64, depth: f64, center: Vec3) -> TriMesh {
+    let width = width.max(0.0);
+    let depth = depth.max(0.0);
+    let (hw, hd) = (width * 0.5, depth * 0.5);
+    let corners = [
+        center + Vec3::new(-hw, -hd, 0.0),
+        center + Vec3::new(hw, -hd, 0.0),
+        center + Vec3::new(hw, hd, 0.0),
+        center + Vec3::new(-hw, hd, 0.0),
+    ];
+
+    let mut mesh = TriMesh::new("Plane");
+    let c0 = mesh.add_vertex(corners[0]);
+    let c1 = mesh.add_vertex(corners[1]);
+    let c2 = mesh.add_vertex(corners[2]);
+    let c3 = mesh.add_vertex(corners[3]);
+    mesh.add_triangle_indices(c0, c1, c2);
+    mesh.add_triangle_indices(c0, c2, c3);
+
+    for i in 0..4 {
+        mesh.add_edge(corners[i], corners[(i + 1) % 4]);
+    }
+
+    mesh.compute_flat_normals();
+    mesh
+}
+
 /// Extrudes a profile curve along `direction`. Closed profiles get fan
 /// caps when `cap` is true. Side winding follows the profile
 /// orientation relative to the extrusion direction.
@@ -644,6 +791,63 @@ pub fn twist_mesh(mesh: &TriMesh, total_angle_deg: f64) -> TriMesh {
         result.compute_smooth_normals();
     }
     result
+}
+
+/// Reflects `mesh` across the plane through `plane_origin` with the
+/// given normal: positions and wireframe edges are mirrored and the
+/// triangle winding is swapped `(a, b, c) -> (a, c, b)` so normals stay
+/// outward, then normals are recomputed (flat for triangle soup,
+/// smooth for shared-vertex meshes). A zero normal falls back to +Z.
+pub fn mirror_mesh(mesh: &TriMesh, plane_origin: Vec3, plane_normal: Vec3) -> TriMesh {
+    let mut result = mesh.clone();
+    let normal = plane_normal.normalize();
+    let normal = if normal == Vec3::zero() {
+        Vec3::unit_z()
+    } else {
+        normal
+    };
+    let reflect = |p: Vec3| {
+        let distance = (p - plane_origin).dot(normal);
+        p - normal.scale(2.0 * distance)
+    };
+    for p in result.positions.iter_mut() {
+        *p = reflect(Vec3::from_f32(*p)).to_f32();
+    }
+    for p in result.edges.iter_mut() {
+        *p = reflect(Vec3::from_f32(*p)).to_f32();
+    }
+    for tri in result.indices.chunks_exact_mut(3) {
+        tri.swap(1, 2);
+    }
+    if result.positions.len() == result.indices.len() {
+        result.compute_flat_normals();
+    } else {
+        result.compute_smooth_normals();
+    }
+    result
+}
+
+/// Returns `(abs_signed_volume, total_surface_area)` computed from the
+/// indexed triangles: `|sum(a . (b x c)) / 6|` and the summed triangle
+/// areas. Out-of-range indices are skipped.
+pub fn mesh_volume_and_area(mesh: &TriMesh) -> (f64, f64) {
+    let mut signed_volume = 0.0;
+    let mut area = 0.0;
+    for tri in mesh.indices.chunks_exact(3) {
+        let (ia, ib, ic) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+        if ia >= mesh.positions.len()
+            || ib >= mesh.positions.len()
+            || ic >= mesh.positions.len()
+        {
+            continue;
+        }
+        let a = Vec3::from_f32(mesh.positions[ia]);
+        let b = Vec3::from_f32(mesh.positions[ib]);
+        let c = Vec3::from_f32(mesh.positions[ic]);
+        signed_volume += a.dot(b.cross(c)) / 6.0;
+        area += (b - a).cross(c - a).length() * 0.5;
+    }
+    (signed_volume.abs(), area)
 }
 
 /// Merges several meshes into one named mesh (indices re-based).

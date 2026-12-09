@@ -107,6 +107,13 @@ fn export_obj(meshes: Vec<TriMesh>, path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn export_stl(meshes: Vec<TriMesh>, path: String) -> Result<String, String> {
+    let destination = resolve_export_path(&path, "stl")?;
+    io::export_stl_ascii(&meshes, &destination).map_err(|e| e.to_string())?;
+    Ok(destination.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
 fn import_cad(path: String, custom_freecad_path: Option<String>) -> Result<Vec<TriMesh>, String> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
@@ -134,6 +141,18 @@ fn freecad_sync(
 }
 
 #[tauri::command]
+fn freecad_boolean(
+    op: openrhino_freecad::BooleanOp,
+    a: TriMesh,
+    b: TriMesh,
+    custom_path: Option<String>,
+) -> Result<TriMesh, String> {
+    let custom = optional_str(custom_path);
+    openrhino_freecad::boolean_via_freecad(op, &a, &b, custom.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn install_freecad_macro(custom_macro_dir: Option<String>) -> Result<String, String> {
     let custom = optional_str(custom_macro_dir);
     let installed = install_live_sync_macro(custom.as_deref()).map_err(|e| e.to_string())?;
@@ -149,9 +168,11 @@ pub fn run() {
             export_step,
             export_iges,
             export_obj,
+            export_stl,
             import_cad,
             freecad_status,
             freecad_sync,
+            freecad_boolean,
             install_freecad_macro
         ])
         .run(tauri::generate_context!())

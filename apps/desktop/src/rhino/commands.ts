@@ -1,0 +1,747 @@
+// Authentic Rhino 8/9 command catalog, aliases, interactive options and a
+// smart `Cmd Key=Val ...` / positional-argument parser for OpenRhino-RS.
+
+export type RhinoCommandCategory =
+  | "Curve"
+  | "Solid"
+  | "Transform"
+  | "Boolean"
+  | "Select"
+  | "Visibility"
+  | "View"
+  | "Display"
+  | "Analysis"
+  | "File"
+  | "Blueprint";
+
+export interface CommandOptionSpec {
+  key: string;
+  label: string;
+  kind: "number" | "vec3" | "bool" | "string";
+  defaultValue: string;
+}
+
+export interface RhinoCommandSpec {
+  name: string;
+  aliases: string[];
+  category: RhinoCommandCategory;
+  summary: string;
+  prompt: string;
+  options?: CommandOptionSpec[];
+  shortcut?: string;
+  interactive?: boolean;
+}
+
+export interface ParsedCommand {
+  spec: RhinoCommandSpec;
+  rawArgs: string;
+  options: Record<string, string>;
+  hasExplicitArgs: boolean;
+}
+
+function opt(
+  key: string,
+  kind: CommandOptionSpec["kind"],
+  defaultValue: string,
+  label: string = key,
+): CommandOptionSpec {
+  return { key, label, kind, defaultValue };
+}
+
+function c(spec: RhinoCommandSpec): RhinoCommandSpec {
+  return spec;
+}
+
+export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
+  // ---- Curves ----
+  c({
+    name: "Line", aliases: ["L"], category: "Curve",
+    summary: "Draw a straight line segment",
+    prompt: "Line — enter From and To points (e.g. Line 0,0,0 10,0,0)",
+    options: [opt("From", "vec3", "0,0,0"), opt("To", "vec3", "10,0,0")],
+    interactive: true,
+  }),
+  c({
+    name: "Polyline", aliases: ["PL"], category: "Curve",
+    summary: "Draw a connected polyline through points",
+    prompt: "Polyline — pick points, press Enter/Space to finish",
+    interactive: true,
+  }),
+  c({
+    name: "Circle", aliases: ["C"], category: "Curve",
+    summary: "Create a circle by center point and radius",
+    prompt: "Circle options — enter radius or press Enter/Space to accept",
+    options: [opt("Radius", "number", "5"), opt("Center", "vec3", "0,0,0")],
+    interactive: true,
+  }),
+  c({
+    name: "Arc", aliases: [], category: "Curve",
+    summary: "Create an arc by center, radius and angles",
+    prompt: "Arc options — enter radius/angles or press Enter/Space to accept",
+    options: [
+      opt("Radius", "number", "5"),
+      opt("Center", "vec3", "0,0,0"),
+      opt("Angle", "number", "180"),
+    ],
+    interactive: true,
+  }),
+  c({
+    name: "Rectangle", aliases: ["Rec", "Rect"], category: "Curve",
+    summary: "Create a rectangle by corner, width and height",
+    prompt: "Rectangle options — enter dimensions or press Enter/Space to accept",
+    options: [
+      opt("Width", "number", "10"),
+      opt("Height", "number", "10"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+    interactive: true,
+  }),
+  c({
+    name: "Polygon", aliases: ["Pol"], category: "Curve",
+    summary: "Create a regular polygon (ngon) by center and radius",
+    prompt: "Polygon options — enter sides/radius or press Enter/Space to accept",
+    options: [
+      opt("Sides", "number", "6"),
+      opt("Radius", "number", "5"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+    interactive: true,
+  }),
+  c({
+    name: "Helix", aliases: [], category: "Curve",
+    summary: "Create a helical curve around an axis",
+    prompt: "Helix options — enter radius/height/turns or press Enter/Space to accept",
+    options: [
+      opt("Radius", "number", "5"),
+      opt("Height", "number", "20"),
+      opt("Turns", "number", "3"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+    interactive: true,
+  }),
+  c({
+    name: "InterpCrv", aliases: ["Curve", "Crv", "InterpCurve"], category: "Curve",
+    summary: "Interpolate a smooth curve through points (NURBS)",
+    prompt: "InterpCrv — pick points, press Enter/Space to finish",
+    interactive: true,
+  }),
+
+  // ---- Solids ----
+  c({
+    name: "Box", aliases: [], category: "Solid",
+    summary: "Create a box by width, depth, height and center",
+    prompt: "Box options — enter dimensions or press Enter/Space to accept",
+    options: [
+      opt("Width", "number", "10"),
+      opt("Depth", "number", "10"),
+      opt("Height", "number", "10"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+    interactive: true,
+  }),
+  c({
+    name: "Cylinder", aliases: ["Cyl"], category: "Solid",
+    summary: "Create a cylinder by radius, height and center",
+    prompt: "Cylinder options — enter radius/height or press Enter/Space to accept",
+    options: [
+      opt("Radius", "number", "5"),
+      opt("Height", "number", "10"),
+      opt("Center", "vec3", "0,0,0"),
+      opt("Axis", "vec3", "0,0,1"),
+    ],
+    interactive: true,
+  }),
+  c({
+    name: "Sphere", aliases: ["Sph"], category: "Solid",
+    summary: "Create a sphere by center and radius",
+    prompt: "Sphere options — enter radius or press Enter/Space to accept",
+    options: [opt("Radius", "number", "5"), opt("Center", "vec3", "0,0,0")],
+    interactive: true,
+  }),
+  c({
+    name: "Cone", aliases: [], category: "Solid",
+    summary: "Create a cone by base radius, height and center",
+    prompt: "Cone options — enter radius/height or press Enter/Space to accept",
+    options: [
+      opt("Radius", "number", "5"),
+      opt("Height", "number", "10"),
+      opt("Center", "vec3", "0,0,0"),
+      opt("Axis", "vec3", "0,0,1"),
+    ],
+    interactive: true,
+  }),
+  c({
+    name: "Torus", aliases: ["Tor"], category: "Solid",
+    summary: "Create a torus by major and minor radius",
+    prompt: "Torus options — enter radii or press Enter/Space to accept",
+    options: [
+      opt("MajorRadius", "number", "10"),
+      opt("MinorRadius", "number", "3"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+    interactive: true,
+  }),
+  c({
+    name: "Plane", aliases: ["Srf"], category: "Solid",
+    summary: "Create a planar surface by width, height and center",
+    prompt: "Plane options — enter dimensions or press Enter/Space to accept",
+    options: [
+      opt("Width", "number", "10"),
+      opt("Height", "number", "10"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+    interactive: true,
+  }),
+  c({
+    name: "ExtrudeCrv", aliases: ["Ext", "Extrude"], category: "Solid",
+    summary: "Extrude a curve/profile into a solid",
+    prompt: "ExtrudeCrv options — enter height/direction or press Enter/Space to accept",
+    options: [
+      opt("Height", "number", "10"),
+      opt("Direction", "vec3", "0,0,1"),
+      opt("Both", "bool", "false"),
+    ],
+    interactive: true,
+  }),
+  c({
+    name: "Revolve", aliases: ["Rev"], category: "Solid",
+    summary: "Revolve a profile curve around an axis",
+    prompt: "Revolve — select a profile, then enter angle or press Enter/Space",
+    options: [
+      opt("Angle", "number", "360"),
+      opt("Axis", "vec3", "0,0,1"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+  }),
+  c({
+    name: "Loft", aliases: [], category: "Solid",
+    summary: "Loft a surface/solid through profile curves",
+    prompt: "Loft — select profile curves, press Enter/Space to finish",
+  }),
+  c({
+    name: "Pipe", aliases: ["PipeCrv"], category: "Solid",
+    summary: "Pipe/sweep a circle radius along a path curve",
+    prompt: "Pipe options — enter radius or press Enter/Space to accept",
+    options: [opt("Radius", "number", "1")],
+    interactive: true,
+  }),
+  c({
+    name: "TwistTower", aliases: ["Tower"], category: "Solid",
+    summary: "Create a twisting tower solid (Blueprint generator)",
+    prompt: "TwistTower — compile the Blueprint tower node",
+  }),
+  c({
+    name: "Pavilion", aliases: [], category: "Solid",
+    summary: "Create a pavilion solid (Blueprint generator)",
+    prompt: "Pavilion — compile the Blueprint pavilion node",
+  }),
+  c({
+    name: "Flange", aliases: [], category: "Solid",
+    summary: "Create a flange disc solid (Blueprint generator)",
+    prompt: "Flange — compile the Blueprint flange node",
+  }),
+
+  // ---- Transform ----
+  c({
+    name: "Move", aliases: ["M"], category: "Transform",
+    summary: "Move selected objects by a delta vector",
+    prompt: "Move options — enter delta or press Enter/Space to accept",
+    options: [opt("Delta", "vec3", "10,0,0")],
+    interactive: true,
+  }),
+  c({
+    name: "Copy", aliases: ["CO", "Cp"], category: "Transform",
+    summary: "Copy selected objects by a delta vector",
+    prompt: "Copy options — enter delta or press Enter/Space to accept",
+    options: [opt("Delta", "vec3", "10,0,0")],
+    interactive: true,
+  }),
+  c({
+    name: "Rotate", aliases: ["RO"], category: "Transform",
+    summary: "Rotate selected objects around an axis by an angle",
+    prompt: "Rotate options — enter angle or press Enter/Space to accept",
+    options: [
+      opt("Angle", "number", "45"),
+      opt("Center", "vec3", "0,0,0"),
+      opt("Axis", "vec3", "0,0,1"),
+    ],
+    interactive: true,
+  }),
+  c({
+    name: "Scale", aliases: ["SC"], category: "Transform",
+    summary: "Scale selected objects uniformly by a factor",
+    prompt: "Scale options — enter factor or press Enter/Space to accept",
+    options: [opt("Factor", "number", "1.5"), opt("Center", "vec3", "0,0,0")],
+    interactive: true,
+  }),
+  c({
+    name: "Scale1D", aliases: ["S1"], category: "Transform",
+    summary: "Scale selected objects along a single axis",
+    prompt: "Scale1D options — enter factor or press Enter/Space to accept",
+    options: [
+      opt("Factor", "number", "1.5"),
+      opt("Center", "vec3", "0,0,0"),
+      opt("Axis", "vec3", "1,0,0"),
+    ],
+    interactive: true,
+  }),
+  c({
+    name: "Mirror", aliases: ["MI"], category: "Transform",
+    summary: "Mirror selected objects across a plane",
+    prompt: "Mirror options — enter plane point/normal or press Enter/Space to accept",
+    options: [opt("Point", "vec3", "0,0,0"), opt("Normal", "vec3", "0,0,1")],
+    interactive: true,
+  }),
+  c({
+    name: "Twist", aliases: [], category: "Transform",
+    summary: "Twist selected objects around an axis",
+    prompt: "Twist options — enter angle or press Enter/Space to accept",
+    options: [
+      opt("Angle", "number", "90"),
+      opt("Center", "vec3", "0,0,0"),
+      opt("Axis", "vec3", "0,0,1"),
+    ],
+    interactive: true,
+  }),
+  c({
+    name: "ArrayLinear", aliases: ["Array", "Arr"], category: "Transform",
+    summary: "Array selected objects linearly (count × step)",
+    prompt: "ArrayLinear options — enter count/step or press Enter/Space to accept",
+    options: [opt("Count", "number", "3"), opt("Step", "vec3", "15,0,0")],
+    interactive: true,
+  }),
+  c({
+    name: "ArrayPolar", aliases: ["PolarArray"], category: "Transform",
+    summary: "Array selected objects in polar coordinates around a center",
+    prompt: "ArrayPolar options — enter count/angle or press Enter/Space to accept",
+    options: [
+      opt("Count", "number", "6"),
+      opt("Center", "vec3", "0,0,0"),
+      opt("Angle", "number", "360"),
+    ],
+    interactive: true,
+  }),
+  c({
+    name: "Join", aliases: ["J"], category: "Solid",
+    summary: "Join selected objects/curves into one object",
+    prompt: "Join — select objects, press Enter/Space to join",
+  }),
+  c({
+    name: "Delete", aliases: ["Del"], category: "Transform",
+    summary: "Delete selected objects",
+    prompt: "Delete — select objects, press Enter/Space to delete",
+  }),
+  c({
+    name: "Undo", aliases: ["U"], category: "Transform",
+    summary: "Undo the last command (Ctrl+Z)",
+    prompt: "Undo the last change",
+    shortcut: "Ctrl+Z",
+  }),
+  c({
+    name: "Redo", aliases: [], category: "Transform",
+    summary: "Redo the undone command (Ctrl+Y)",
+    prompt: "Redo the undone change",
+    shortcut: "Ctrl+Y",
+  }),
+
+  // ---- Boolean ----
+  c({
+    name: "BooleanUnion", aliases: ["BU", "Union"], category: "Boolean",
+    summary: "Boolean union of two (or more) solids",
+    prompt: "BooleanUnion — select two solids, press Enter/Space",
+  }),
+  c({
+    name: "BooleanDifference", aliases: ["BD", "Difference"], category: "Boolean",
+    summary: "Boolean difference: subtract the second solid from the first",
+    prompt: "BooleanDifference — select two solids, press Enter/Space",
+  }),
+  c({
+    name: "BooleanIntersection", aliases: ["BI", "Intersection"], category: "Boolean",
+    summary: "Boolean intersection of two solids",
+    prompt: "BooleanIntersection — select two solids, press Enter/Space",
+  }),
+
+  // ---- File / FreeCAD ----
+  c({
+    name: "SyncFreeCAD", aliases: ["FreeCAD", "Sync"], category: "Blueprint",
+    summary: "Sync the current model to FreeCAD via the Live Bridge",
+    prompt: "SyncFreeCAD — send geometry to FreeCAD",
+  }),
+  c({
+    name: "Import", aliases: ["Imp"], category: "File",
+    summary: "Import geometry from a file (STEP/IGES/OBJ/STL)",
+    prompt: "Import — choose a file to import",
+  }),
+  c({
+    name: "ExportSTEP", aliases: ["Export"], category: "File",
+    summary: "Export selected/all geometry as STEP AP214",
+    prompt: "ExportSTEP — choose a .step destination",
+  }),
+  c({
+    name: "ExportIGES", aliases: ["ExportIges"], category: "File",
+    summary: "Export geometry as IGES",
+    prompt: "ExportIGES — choose a .iges destination",
+  }),
+  c({
+    name: "ExportOBJ", aliases: [], category: "File",
+    summary: "Export geometry as OBJ triangles",
+    prompt: "ExportOBJ — choose a .obj destination",
+  }),
+  c({
+    name: "ExportSTL", aliases: [], category: "File",
+    summary: "Export geometry as STL triangles",
+    prompt: "ExportSTL — choose a .stl destination",
+  }),
+
+  // ---- Selection & Visibility ----
+  c({
+    name: "SelAll", aliases: ["Sel"], category: "Select",
+    summary: "Select all objects",
+    prompt: "SelAll — select every object",
+  }),
+  c({
+    name: "SelNone", aliases: [], category: "Select",
+    summary: "Clear the selection",
+    prompt: "SelNone — deselect everything",
+  }),
+  c({
+    name: "SelLast", aliases: [], category: "Select",
+    summary: "Select the last created/modified objects",
+    prompt: "SelLast — select the most recent objects",
+  }),
+  c({
+    name: "Invert", aliases: ["Inv"], category: "Select",
+    summary: "Invert the current selection",
+    prompt: "Invert — flip the selection",
+  }),
+  c({
+    name: "Hide", aliases: ["H"], category: "Visibility",
+    summary: "Hide selected objects",
+    prompt: "Hide — hide selected objects",
+  }),
+  c({
+    name: "Show", aliases: ["S"], category: "Visibility",
+    summary: "Show hidden objects (or selected hidden objects)",
+    prompt: "Show — unhide objects",
+  }),
+  c({
+    name: "Isolate", aliases: ["Iso"], category: "Visibility",
+    summary: "Isolate selected objects (hide everything else)",
+    prompt: "Isolate — hide all but the selection",
+  }),
+  c({
+    name: "Lock", aliases: [], category: "Visibility",
+    summary: "Lock selected objects from selection/editing",
+    prompt: "Lock — lock selected objects",
+  }),
+  c({
+    name: "Unlock", aliases: [], category: "Visibility",
+    summary: "Unlock locked objects",
+    prompt: "Unlock — unlock objects",
+  }),
+
+  // ---- Analysis ----
+  c({
+    name: "What", aliases: [], category: "Analysis",
+    summary: "Report properties of selected objects",
+    prompt: "What — select objects to inspect",
+  }),
+  c({
+    name: "Distance", aliases: ["Dist"], category: "Analysis",
+    summary: "Measure distance between points/objects",
+    prompt: "Distance — pick two points or objects",
+  }),
+  c({
+    name: "BoundingBox", aliases: ["BBox"], category: "Analysis",
+    summary: "Show the bounding box of selected objects",
+    prompt: "BoundingBox — select objects to measure",
+  }),
+  c({
+    name: "Volume", aliases: ["Vol"], category: "Analysis",
+    summary: "Compute volume of selected solids",
+    prompt: "Volume — select closed solids",
+  }),
+  c({
+    name: "Area", aliases: [], category: "Analysis",
+    summary: "Compute area of selected objects",
+    prompt: "Area — select objects to measure",
+  }),
+  c({
+    name: "Help", aliases: [], category: "Analysis",
+    summary: "Show command help and shortcuts",
+    prompt: "Help — list commands, aliases and shortcuts (F1)",
+    shortcut: "F1",
+  }),
+
+  // ---- View ----
+  c({
+    name: "ZoomExtents", aliases: ["ZE"], category: "View",
+    summary: "Zoom to fit all visible objects",
+    prompt: "ZoomExtents — fit the whole model in view",
+  }),
+  c({
+    name: "ZoomSelected", aliases: ["ZS"], category: "View",
+    summary: "Zoom to fit the current selection",
+    prompt: "ZoomSelected — fit the selection in view",
+  }),
+  c({
+    name: "4View", aliases: ["FourView"], category: "View",
+    summary: "Show the 4-viewport layout (Top/Front/Right/Perspective)",
+    prompt: "4View — switch to four viewports",
+  }),
+  c({
+    name: "Top", aliases: [], category: "View",
+    summary: "Switch to the Top viewport",
+    prompt: "Top — top view",
+  }),
+  c({
+    name: "Front", aliases: [], category: "View",
+    summary: "Switch to the Front viewport",
+    prompt: "Front — front view",
+  }),
+  c({
+    name: "Right", aliases: [], category: "View",
+    summary: "Switch to the Right viewport",
+    prompt: "Right — right side view",
+  }),
+  c({
+    name: "Perspective", aliases: [], category: "View",
+    summary: "Switch to the Perspective viewport (single view)",
+    prompt: "Perspective — single perspective viewport",
+  }),
+
+  // ---- Display & modeling aids ----
+  c({
+    name: "Shaded", aliases: [], category: "Display",
+    summary: "Set display mode to Shaded",
+    prompt: "Shaded — shaded display mode",
+  }),
+  c({
+    name: "Wireframe", aliases: [], category: "Display",
+    summary: "Set display mode to Wireframe",
+    prompt: "Wireframe — wireframe display mode",
+  }),
+  c({
+    name: "Ghosted", aliases: [], category: "Display",
+    summary: "Set display mode to Ghosted (transparent shaded)",
+    prompt: "Ghosted — ghosted display mode",
+  }),
+  c({
+    name: "XRay", aliases: [], category: "Display",
+    summary: "Set display mode to X-Ray",
+    prompt: "XRay — x-ray display mode",
+  }),
+  c({
+    name: "Rendered", aliases: [], category: "Display",
+    summary: "Set display mode to Rendered",
+    prompt: "Rendered — rendered display mode",
+  }),
+  c({
+    name: "Grid", aliases: [], category: "Display",
+    summary: "Toggle the construction grid (F7)",
+    prompt: "Grid — toggle grid visibility",
+    shortcut: "F7",
+  }),
+  c({
+    name: "Ortho", aliases: [], category: "Display",
+    summary: "Toggle Ortho mode (F8)",
+    prompt: "Ortho — toggle ortho snap",
+    shortcut: "F8",
+  }),
+  c({
+    name: "Osnap", aliases: [], category: "Display",
+    summary: "Toggle object snaps (F3)",
+    prompt: "Osnap — toggle object snaps",
+    shortcut: "F3",
+  }),
+  c({
+    name: "Gumball", aliases: [], category: "Display",
+    summary: "Toggle the Gumball manipulation widget (F10)",
+    prompt: "Gumball — toggle the move/rotate/scale widget",
+    shortcut: "F10",
+  }),
+
+  // ---- Blueprint ----
+  c({
+    name: "Build", aliases: ["Compile", "B"], category: "Blueprint",
+    summary: "Compile/evaluate the Blueprint graph (Ctrl+B)",
+    prompt: "Build — evaluate the Blueprint graph",
+    shortcut: "Ctrl+B",
+  }),
+  c({
+    name: "Grasshopper", aliases: ["Blueprint"], category: "Blueprint",
+    summary: "Open the Blueprint/Grasshopper-style visual programming canvas",
+    prompt: "Grasshopper — open the Blueprint canvas",
+  }),
+];
+
+/** 24 most-used Rhino commands for the Middle-Mouse Popup Toolbar. */
+export const DEFAULT_MMB_COMMANDS: string[] = [
+  "Line",
+  "Polyline",
+  "Circle",
+  "Rectangle",
+  "Box",
+  "Cylinder",
+  "Sphere",
+  "Cone",
+  "Torus",
+  "ExtrudeCrv",
+  "Pipe",
+  "Move",
+  "Copy",
+  "Rotate",
+  "Scale",
+  "Mirror",
+  "ArrayLinear",
+  "ArrayPolar",
+  "BooleanUnion",
+  "BooleanDifference",
+  "BooleanIntersection",
+  "ZoomExtents",
+  "Hide",
+  "Show",
+];
+
+function normalizeToken(token: string): string {
+  return token
+    .trim()
+    .replace(/^_+/, "")
+    .replace(/[^a-zA-Z0-9]+$/, "");
+}
+
+export function findCommandSpec(token: string): RhinoCommandSpec | null {
+  const t = normalizeToken(token).toLowerCase();
+  if (!t) return null;
+  return (
+    RHINO_COMMAND_CATALOG.find(
+      (spec) =>
+        spec.name.toLowerCase() === t ||
+        spec.aliases.some((alias) => alias.toLowerCase() === t),
+    ) ?? null
+  );
+}
+
+const VEC3_TOKEN = /^-?(?:\d+\.?\d*|\.\d+)(?:,-?(?:\d+\.?\d*|\.\d+)){2}$/;
+
+function isVec3Token(token: string): boolean {
+  return VEC3_TOKEN.test(token);
+}
+
+function defaultOptions(spec: RhinoCommandSpec): Record<string, string> {
+  const values: Record<string, string> = {};
+  for (const option of spec.options ?? []) {
+    values[option.key] = option.defaultValue;
+  }
+  return values;
+}
+
+/**
+ * Parse a raw command line, Rhino-style:
+ * - `Box Width=20 Height=35`       → named options override defaults
+ * - `Box 10 20 30`                 → positional width/depth/height
+ * - `Move 10,0,5` / `Rotate 45`    → positional vec3 / number
+ * Returns null for empty input or an unknown command token.
+ */
+export function resolveCommandInput(raw: string): ParsedCommand | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const firstSpace = trimmed.search(/\s/);
+  const head = firstSpace === -1 ? trimmed : trimmed.slice(0, firstSpace);
+  const spec = findCommandSpec(head);
+  if (!spec) return null;
+
+  const rawArgs = firstSpace === -1 ? "" : trimmed.slice(firstSpace).trim();
+  const options = defaultOptions(spec);
+  const explicit = new Set<string>();
+
+  if (rawArgs) {
+    const tokens = rawArgs
+      .replace(/\s*=\s*/g, "=")
+      .split(/\s+/)
+      .filter(Boolean);
+    let positionalFallback = 0;
+
+    for (const rawToken of tokens) {
+      const token = rawToken.replace(/^\(+/, "").replace(/\)+$/, "");
+      if (!token) continue;
+
+      const eq = token.indexOf("=");
+      if (eq > 0) {
+        const key = token.slice(0, eq);
+        const value = token.slice(eq + 1);
+        const canonical =
+          (spec.options ?? []).find(
+            (option) => option.key.toLowerCase() === key.toLowerCase(),
+          )?.key ?? key;
+        options[canonical] = value;
+        explicit.add(canonical);
+        continue;
+      }
+
+      // `Box 10,20,30` is read as width,depth,height dimensions.
+      if (spec.name === "Box" && isVec3Token(token) && !explicit.has("Width")) {
+        const [width, depth, height] = token.split(",");
+        if (width !== undefined) options.Width = width;
+        if (depth !== undefined) options.Depth = depth;
+        if (height !== undefined) options.Height = height;
+        explicit.add("Width");
+        explicit.add("Depth");
+        explicit.add("Height");
+        continue;
+      }
+
+      const vec3 = isVec3Token(token);
+      const specs = spec.options ?? [];
+      const target =
+        specs.find(
+          (option) =>
+            !explicit.has(option.key) &&
+            (vec3 ? option.kind === "vec3" : option.kind !== "vec3"),
+        ) ?? specs.find((option) => !explicit.has(option.key));
+
+      if (target) {
+        options[target.key] = token;
+        explicit.add(target.key);
+      } else {
+        positionalFallback += 1;
+        options[`Arg${positionalFallback}`] = token;
+      }
+    }
+  }
+
+  return { spec, rawArgs, options, hasExplicitArgs: rawArgs.length > 0 };
+}
+
+export function suggestCommands(prefix: string, limit: number = 10): RhinoCommandSpec[] {
+  if (limit <= 0) return [];
+  const p = normalizeToken(prefix).toLowerCase();
+  if (!p) return RHINO_COMMAND_CATALOG.slice(0, limit);
+
+  const startsWithPrefix = (spec: RhinoCommandSpec): boolean =>
+    spec.name.toLowerCase().startsWith(p) ||
+    spec.aliases.some((alias) => alias.toLowerCase().startsWith(p));
+  const containsPrefix = (spec: RhinoCommandSpec): boolean =>
+    spec.name.toLowerCase().includes(p) ||
+    spec.aliases.some((alias) => alias.toLowerCase().includes(p));
+
+  return [
+    ...RHINO_COMMAND_CATALOG.filter(startsWithPrefix),
+    ...RHINO_COMMAND_CATALOG.filter(
+      (spec) => !startsWithPrefix(spec) && containsPrefix(spec),
+    ),
+  ].slice(0, limit);
+}
+
+/** Rhino's parenthesized option readout, e.g. `( Width=10  Depth=10  Height=10  Center=0,0,0 )`. */
+export function formatCommandOptions(
+  spec: RhinoCommandSpec,
+  values: Record<string, string>,
+): string {
+  if (!spec.options || spec.options.length === 0) return "";
+  const inner = spec.options
+    .map((option) => `${option.key}=${values[option.key] ?? option.defaultValue}`)
+    .join("  ");
+  return `( ${inner} )`;
+}

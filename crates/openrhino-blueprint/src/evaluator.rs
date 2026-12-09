@@ -6,8 +6,9 @@ use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use openrhino_geom::{
-    extrude_curve, loft_curves, make_box, make_cylinder, make_sphere, pipe_curve, polar_array,
-    revolve_curve, Curve, CurveKind, Plane, TriMesh, Vec3,
+    extrude_curve, loft_curves, make_box, make_cone, make_cylinder, make_plane_surface,
+    make_sphere, make_torus, mirror_mesh, pipe_curve, polar_array, revolve_curve, Curve,
+    CurveKind, Plane, TriMesh, Vec3,
 };
 use openrhino_geom::{linear_array, twist_mesh};
 
@@ -545,6 +546,42 @@ impl<'a> Evaluator<'a> {
                     PinValue::Geometry(make_sphere(radius, u_segments, v_segments, center)),
                 )]
             }
+            "solid.cone" => {
+                let radius = positive_or(self.in_f64(node, "radius"), 4.0);
+                let height = positive_or(self.in_f64(node, "height"), 10.0);
+                let segments = clamp_usize(self.in_i64(node, "segments"), 3, 128);
+                let base = self.in_vec3(node, "base");
+                vec![(
+                    "geometry".to_string(),
+                    PinValue::Geometry(make_cone(radius, height, segments, base)),
+                )]
+            }
+            "solid.torus" => {
+                let major_radius = positive_or(self.in_f64(node, "major_radius"), 6.0);
+                let minor_radius = positive_or(self.in_f64(node, "minor_radius"), 1.8);
+                let u_segments = clamp_usize(self.in_i64(node, "u_segments"), 3, 128);
+                let v_segments = clamp_usize(self.in_i64(node, "v_segments"), 3, 128);
+                let center = self.in_vec3(node, "center");
+                vec![(
+                    "geometry".to_string(),
+                    PinValue::Geometry(make_torus(
+                        major_radius,
+                        minor_radius,
+                        u_segments,
+                        v_segments,
+                        center,
+                    )),
+                )]
+            }
+            "solid.plane" => {
+                let width = positive_or(self.in_f64(node, "width"), 20.0);
+                let depth = positive_or(self.in_f64(node, "depth"), 20.0);
+                let center = self.in_vec3(node, "center");
+                vec![(
+                    "geometry".to_string(),
+                    PinValue::Geometry(make_plane_surface(width, depth, center)),
+                )]
+            }
             "solid.extrude" => {
                 let curve = self.in_curve(node, "curve");
                 let direction = self.in_vec3(node, "direction");
@@ -646,6 +683,15 @@ impl<'a> Evaluator<'a> {
                 vec![(
                     "geometry".to_string(),
                     PinValue::Geometry(polar_array(&mesh, count, center, total)),
+                )]
+            }
+            "transform.mirror" => {
+                let mesh = self.in_geometry(node, "geometry");
+                let origin = self.in_vec3(node, "origin");
+                let normal = self.in_vec3(node, "normal");
+                vec![(
+                    "geometry".to_string(),
+                    PinValue::Geometry(mirror_mesh(&mesh, origin, normal)),
                 )]
             }
             "transform.merge" => {
@@ -822,11 +868,12 @@ impl<'a> Evaluator<'a> {
             | "math.remap" | "math.sin_cos" | "math.make_vec3" | "math.break_vec3"
             | "curve.line" | "curve.circle" | "curve.rectangle" | "curve.polygon"
             | "curve.arc" | "curve.helix" | "curve.nurbs_wave" | "solid.box"
-            | "solid.cylinder" | "solid.sphere" | "solid.extrude" | "solid.revolve"
+            | "solid.cylinder" | "solid.sphere" | "solid.cone" | "solid.torus"
+            | "solid.plane" | "solid.extrude" | "solid.revolve"
             | "solid.pipe" | "solid.loft_tower" | "transform.move"
             | "transform.rotate_z" | "transform.scale" | "transform.twist"
             | "transform.linear_array" | "transform.polar_array"
-            | "transform.merge" => {
+            | "transform.mirror" | "transform.merge" => {
                 self.diagnose(
                     Some(&node.id),
                     "warning",
@@ -1196,6 +1243,195 @@ mod tests {
             assert_no_errors(&result);
             assert!(!result.meshes.is_empty());
         }
+    }
+
+    fn solid_viewport_graph(id: &str, kind: &str, params: Vec<(&str, PinValue)>) -> BlueprintGraph {
+        BlueprintGraph {
+            version: "1.0".to_string(),
+            name: "New Solid Node Test".to_string(),
+            description: "Single pure solid node feeding a viewport".to_string(),
+            nodes: vec![
+                node(id, kind, params),
+                node("vp", "output.viewport", vec![]),
+            ],
+            wires: vec![wire("w1", id, "geometry", "vp", "geometry")],
+        }
+    }
+
+    fn assert_bbox(mesh: &TriMesh, min: Vec3, max: Vec3) {
+        let bbox = mesh.bounding_box();
+        for (actual, expected) in [(bbox.min, min), (bbox.max, max)] {
+            assert!(
+                (actual.x - expected.x).abs() < 1e-4
+                    && (actual.y - expected.y).abs() < 1e-4
+                    && (actual.z - expected.z).abs() < 1e-4,
+                "bbox {actual:?} != {expected:?}"
+            );
+        }
+    }
+
+    fn single_mesh(graph: &BlueprintGraph) -> TriMesh {
+        let result = evaluate_graph(graph);
+        assert_no_errors(&result);
+        assert_eq!(result.meshes.len(), 1);
+        let mesh = result.meshes.into_iter().next().unwrap();
+        assert!(mesh_is_valid(&mesh));
+        mesh
+    }
+
+    #[test]
+    fn cone_node_params_and_defaults() {
+        let mesh = single_mesh(&solid_viewport_graph(
+            "cone",
+            "solid.cone",
+            vec![
+                ("radius", PinValue::Float(2.0)),
+                ("height", PinValue::Float(3.0)),
+                ("segments", PinValue::Int(16)),
+                ("base", PinValue::Vec3(Vec3::new(10.0, 0.0, 5.0))),
+            ],
+        ));
+        assert_eq!(mesh.name, "Cone");
+        assert_eq!(mesh.triangle_count(), 32);
+        assert_bbox(
+            &mesh,
+            Vec3::new(8.0, -2.0, 5.0),
+            Vec3::new(12.0, 2.0, 8.0),
+        );
+        let (volume, _) = openrhino_geom::mesh_volume_and_area(&mesh);
+        assert!(volume > 12.0 && volume < 12.6, "volume {volume}");
+
+        // No params: catalog defaults radius 4, height 10, segments 24.
+        let mesh = single_mesh(&solid_viewport_graph("cone", "solid.cone", vec![]));
+        assert_eq!(mesh.triangle_count(), 48);
+        assert_bbox(
+            &mesh,
+            Vec3::new(-4.0, -4.0, 0.0),
+            Vec3::new(4.0, 4.0, 10.0),
+        );
+    }
+
+    #[test]
+    fn torus_node_params_and_defaults() {
+        let mesh = single_mesh(&solid_viewport_graph(
+            "torus",
+            "solid.torus",
+            vec![
+                ("major_radius", PinValue::Float(2.0)),
+                ("minor_radius", PinValue::Float(0.5)),
+                ("u_segments", PinValue::Int(12)),
+                ("v_segments", PinValue::Int(8)),
+                ("center", PinValue::Vec3(Vec3::new(10.0, 0.0, 5.0))),
+            ],
+        ));
+        assert_eq!(mesh.name, "Torus");
+        assert_eq!(mesh.triangle_count(), 2 * 12 * 8);
+        assert_bbox(
+            &mesh,
+            Vec3::new(7.5, -2.5, 4.5),
+            Vec3::new(12.5, 2.5, 5.5),
+        );
+        let (volume, _) = openrhino_geom::mesh_volume_and_area(&mesh);
+        assert!(volume > 8.0 && volume < 9.9, "volume {volume}");
+
+        // No params: catalog defaults major 6, minor 1.8, 28 x 16.
+        let mesh = single_mesh(&solid_viewport_graph("torus", "solid.torus", vec![]));
+        assert_eq!(mesh.triangle_count(), 2 * 28 * 16);
+        assert_bbox(
+            &mesh,
+            Vec3::new(-7.8, -7.8, -1.8),
+            Vec3::new(7.8, 7.8, 1.8),
+        );
+    }
+
+    #[test]
+    fn plane_node_params_and_defaults() {
+        let mesh = single_mesh(&solid_viewport_graph(
+            "plane",
+            "solid.plane",
+            vec![
+                ("width", PinValue::Float(4.0)),
+                ("depth", PinValue::Float(2.0)),
+                ("center", PinValue::Vec3(Vec3::new(10.0, 20.0, 30.0))),
+            ],
+        ));
+        assert_eq!(mesh.name, "Plane");
+        assert_eq!(mesh.triangle_count(), 2);
+        assert_bbox(
+            &mesh,
+            Vec3::new(8.0, 19.0, 30.0),
+            Vec3::new(12.0, 21.0, 30.0),
+        );
+        for n in &mesh.normals {
+            let normal = Vec3::from_f32(*n);
+            assert!(
+                (normal.x).abs() < 1e-6
+                    && (normal.y).abs() < 1e-6
+                    && (normal.z - 1.0).abs() < 1e-6,
+                "plane normal {normal:?}"
+            );
+        }
+        let (_, area) = openrhino_geom::mesh_volume_and_area(&mesh);
+        assert!((area - 8.0).abs() < 1e-4);
+
+        // No params: catalog defaults width/depth 20 at the origin.
+        let mesh = single_mesh(&solid_viewport_graph("plane", "solid.plane", vec![]));
+        assert_eq!(mesh.triangle_count(), 2);
+        assert_bbox(
+            &mesh,
+            Vec3::new(-10.0, -10.0, 0.0),
+            Vec3::new(10.0, 10.0, 0.0),
+        );
+    }
+
+    #[test]
+    fn mirror_node_mirrors_wired_geometry() {
+        let graph = |mirror_params: Vec<(&str, PinValue)>| BlueprintGraph {
+            version: "1.0".to_string(),
+            name: "Mirror Node Test".to_string(),
+            description: "Box mirrored into negative X".to_string(),
+            nodes: vec![
+                node(
+                    "box",
+                    "solid.box",
+                    vec![
+                        ("width", PinValue::Float(2.0)),
+                        ("depth", PinValue::Float(2.0)),
+                        ("height", PinValue::Float(2.0)),
+                        ("center", PinValue::Vec3(Vec3::new(3.0, 0.0, 0.0))),
+                    ],
+                ),
+                node("mirror", "transform.mirror", mirror_params),
+                node("vp", "output.viewport", vec![]),
+            ],
+            wires: vec![
+                wire("w1", "box", "geometry", "mirror", "geometry"),
+                wire("w2", "mirror", "geometry", "vp", "geometry"),
+            ],
+        };
+
+        // Explicit origin/normal params.
+        let mesh = single_mesh(&graph(vec![
+            ("origin", PinValue::Vec3(Vec3::zero())),
+            ("normal", PinValue::Vec3(Vec3::unit_x())),
+        ]));
+        assert_eq!(mesh.triangle_count(), 12);
+        assert_bbox(
+            &mesh,
+            Vec3::new(-4.0, -1.0, -1.0),
+            Vec3::new(-2.0, 1.0, 1.0),
+        );
+        let (volume, area) = openrhino_geom::mesh_volume_and_area(&mesh);
+        assert!((volume - 8.0).abs() < 1e-4, "volume {volume}");
+        assert!((area - 24.0).abs() < 1e-4, "area {area}");
+
+        // No params: catalog defaults origin (0,0,0), normal (1,0,0).
+        let mesh = single_mesh(&graph(vec![]));
+        assert_bbox(
+            &mesh,
+            Vec3::new(-4.0, -1.0, -1.0),
+            Vec3::new(-2.0, 1.0, 1.0),
+        );
     }
 
     #[test]

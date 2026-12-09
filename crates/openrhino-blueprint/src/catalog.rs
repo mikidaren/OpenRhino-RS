@@ -416,6 +416,48 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             vec![output("geometry", Geometry, empty_geometry())],
         ),
         spec(
+            "solid.cone",
+            "Cone",
+            Solid,
+            true,
+            "Pure node creating a capped cone solid rising from a base point to an apex.",
+            vec![
+                input("radius", Float, f(4.0)),
+                input("height", Float, f(10.0)),
+                input("segments", Int, i(24)),
+                input("base", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "solid.torus",
+            "Torus",
+            Solid,
+            true,
+            "Pure node creating a torus solid around the Z axis through a center point.",
+            vec![
+                input("major_radius", Float, f(6.0)),
+                input("minor_radius", Float, f(1.8)),
+                input("u_segments", Int, i(28)),
+                input("v_segments", Int, i(16)),
+                input("center", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "solid.plane",
+            "Plane",
+            Solid,
+            true,
+            "Pure node creating a clean rectangular planar surface in the XY plane at a center.",
+            vec![
+                input("width", Float, f(20.0)),
+                input("depth", Float, f(20.0)),
+                input("center", Vec3, v(0.0, 0.0, 0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
             "solid.extrude",
             "Extrude",
             Solid,
@@ -552,6 +594,19 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             vec![output("geometry", Geometry, empty_geometry())],
         ),
         spec(
+            "transform.mirror",
+            "Mirror",
+            Transform,
+            true,
+            "Pure node mirroring a geometry across a plane through an origin with a normal.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("origin", Vec3, v(0.0, 0.0, 0.0)),
+                input("normal", Vec3, v(1.0, 0.0, 0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
             "transform.merge",
             "Merge",
             Transform,
@@ -639,7 +694,7 @@ mod tests {
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 41);
+        assert_eq!(catalog.len(), 45);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -667,6 +722,9 @@ mod tests {
             "solid.box",
             "solid.cylinder",
             "solid.sphere",
+            "solid.cone",
+            "solid.torus",
+            "solid.plane",
             "solid.extrude",
             "solid.revolve",
             "solid.pipe",
@@ -678,6 +736,7 @@ mod tests {
             "transform.linear_array",
             "transform.polar_array",
             "transform.merge",
+            "transform.mirror",
             "output.viewport",
             "output.curve_preview",
             "output.export_step",
@@ -752,6 +811,79 @@ mod tests {
             vec!["exec", "geometry", "name", "layer", "r", "g", "b"]
         );
         assert_eq!(viewport.outputs[0].id, "exec");
+
+        let cone = find(&catalog, "solid.cone");
+        assert!(cone.is_pure);
+        assert_eq!(
+            cone.inputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("radius", PinType::Float, Some(PinValue::Float(4.0))),
+                ("height", PinType::Float, Some(PinValue::Float(10.0))),
+                ("segments", PinType::Int, Some(PinValue::Int(24))),
+                (
+                    "base",
+                    PinType::Vec3,
+                    Some(PinValue::Vec3(Vec3::zero()))
+                ),
+            ]
+        );
+        assert_eq!(cone.outputs.len(), 1);
+        assert_eq!(cone.outputs[0].pin_type, PinType::Geometry);
+
+        let torus = find(&catalog, "solid.torus");
+        assert!(torus.is_pure);
+        assert_eq!(
+            torus
+                .inputs
+                .iter()
+                .map(|p| p.default_value.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                Some(PinValue::Float(6.0)),
+                Some(PinValue::Float(1.8)),
+                Some(PinValue::Int(28)),
+                Some(PinValue::Int(16)),
+                Some(PinValue::Vec3(Vec3::zero())),
+            ]
+        );
+
+        let plane = find(&catalog, "solid.plane");
+        assert!(plane.is_pure);
+        assert_eq!(
+            plane
+                .inputs
+                .iter()
+                .map(|p| p.default_value.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                Some(PinValue::Float(20.0)),
+                Some(PinValue::Float(20.0)),
+                Some(PinValue::Vec3(Vec3::zero())),
+            ]
+        );
+
+        let mirror = find(&catalog, "transform.mirror");
+        assert!(mirror.is_pure);
+        assert_eq!(
+            mirror
+                .inputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type))
+                .collect::<Vec<_>>(),
+            vec![
+                ("geometry", PinType::Geometry),
+                ("origin", PinType::Vec3),
+                ("normal", PinType::Vec3),
+            ]
+        );
+        assert_eq!(
+            mirror.inputs[2].default_value,
+            Some(PinValue::Vec3(Vec3::unit_x()))
+        );
+        assert_eq!(mirror.outputs[0].pin_type, PinType::Geometry);
 
         let slider = find(&catalog, "input.float_slider");
         assert!(slider.is_pure);

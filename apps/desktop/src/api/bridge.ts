@@ -22,6 +22,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   BlueprintGraph,
+  BooleanOp,
   CurveData,
   EvalDiagnostic,
   EvaluationResult,
@@ -194,6 +195,40 @@ export async function installFreeCadMacro(customMacroDir?: string): Promise<stri
   throw new Error(
     "Installing the OpenRhinoLiveSync.FCMacro requires the Tauri desktop app " +
       "(a browser cannot write to the FreeCAD macro folder).",
+  );
+}
+
+export async function exportStl(meshes: TriMeshData[], path: string): Promise<string> {
+  if (isTauriRuntime()) {
+    return invoke<string>("export_stl", { meshes, path });
+  }
+  return downloadText(ensureExtension(path, ".stl"), meshesToStl(meshes), "model/stl");
+}
+
+export async function freecadBoolean(
+  op: BooleanOp,
+  a: TriMeshData,
+  b: TriMeshData,
+  customPath?: string,
+): Promise<TriMeshData> {
+  if (isTauriRuntime()) {
+    return invoke<TriMeshData>("freecad_boolean", {
+      op,
+      a,
+      b,
+      customPath: customPath ?? null,
+    });
+  }
+  void customPath;
+  if (op === "Union") {
+    const merged = mergeMeshes([a, b], a.name || b.name || "BooleanUnion");
+    merged.name = a.name && b.name ? `${a.name} ∪ ${b.name}` : merged.name;
+    return merged;
+  }
+  throw new Error(
+    `Boolean ${op} needs the FreeCAD kernel: run the Tauri desktop app (FreeCAD Live Bridge) — ` +
+      "the browser preview can only merge meshes for Union and cannot compute a true " +
+      `${op} solid.`,
   );
 }
 
@@ -494,6 +529,34 @@ function buildCatalog(): NodeSpec[] {
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
     spec(
+      "solid.cone", "Cone", "Solid", true,
+      "Pure node creating a capped cone solid rising from a base point to an apex.",
+      [
+        inp("radius", "Float", fv(4)), inp("height", "Float", fv(10)),
+        inp("segments", "Int", iv(24)), inp("base", "Vec3", vecPin(0, 0, 0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.torus", "Torus", "Solid", true,
+      "Pure node creating a torus solid around the Z axis through a center point.",
+      [
+        inp("major_radius", "Float", fv(6)), inp("minor_radius", "Float", fv(1.8)),
+        inp("u_segments", "Int", iv(28)), inp("v_segments", "Int", iv(16)),
+        inp("center", "Vec3", vecPin(0, 0, 0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.plane", "Plane", "Solid", true,
+      "Pure node creating a clean rectangular planar surface in the XY plane at a center.",
+      [
+        inp("width", "Float", fv(20)), inp("depth", "Float", fv(20)),
+        inp("center", "Vec3", vecPin(0, 0, 0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
       "solid.extrude", "Extrude", "Solid", true,
       "Pure node extruding a curve along a direction vector into a solid.",
       [
@@ -576,6 +639,15 @@ function buildCatalog(): NodeSpec[] {
         inp("geometry", "Geometry", emptyGeometryPin()),
         inp("count", "Int", iv(8)), inp("center", "Vec3", vecPin(0, 0, 0)),
         inp("total_angle_deg", "Float", fv(360)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "transform.mirror", "Mirror", "Transform", true,
+      "Pure node mirroring a geometry across a plane through an origin with a normal.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("origin", "Vec3", vecPin(0, 0, 0)), inp("normal", "Vec3", vecPin(1, 0, 0)),
       ],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
@@ -1042,6 +1114,81 @@ function makeSphere(radius: number, uSegments: number, vSegments: number, center
   return mesh;
 }
 
+function makeCone(radius: number, height: number, segments: number, base: Vec3): TriMeshData {
+  const mesh = emptyMeshData("");
+  const seg = Math.max(3, segments);
+  const basePts: Pt[] = [];
+  for (let i = 0; i < seg; i += 1) {
+    const angle = (i / seg) * Math.PI * 2;
+    basePts.push(ringPointXZ(base, radius, angle, base.z));
+  }
+  const apex: Pt = [base.x, base.y, base.z + height];
+  const baseCenter: Pt = [base.x, base.y, base.z];
+  const ref: Pt = [base.x, base.y, base.z + height / 2];
+  for (let i = 0; i < seg; i += 1) {
+    const next = (i + 1) % seg;
+    addTriOriented(mesh, basePts[i], basePts[next], apex, ref);
+    addTriOriented(mesh, baseCenter, basePts[next], basePts[i], ref);
+    addEdge(mesh, basePts[i], basePts[next]);
+    addEdge(mesh, basePts[i], apex);
+  }
+  return mesh;
+}
+
+function makeTorus(
+  majorRadius: number, minorRadius: number, uSegments: number, vSegments: number, center: Vec3,
+): TriMeshData {
+  const mesh = emptyMeshData("");
+  const u = Math.max(3, uSegments);
+  const v = Math.max(3, vSegments);
+  const pointAt = (iu: number, ivv: number): Pt => {
+    const uu = (iu / u) * Math.PI * 2;
+    const vv = (ivv / v) * Math.PI * 2;
+    const ringR = majorRadius + minorRadius * Math.cos(vv);
+    return [
+      center.x + ringR * Math.cos(uu),
+      center.y + ringR * Math.sin(uu),
+      center.z + minorRadius * Math.sin(vv),
+    ];
+  };
+  const tubeCenterAt = (iu: number): Pt => {
+    const uu = (iu / u) * Math.PI * 2;
+    return [center.x + majorRadius * Math.cos(uu), center.y + majorRadius * Math.sin(uu), center.z];
+  };
+  for (let i = 0; i < u; i += 1) {
+    const nextU = i + 1;
+    for (let j = 0; j < v; j += 1) {
+      const nextV = j + 1;
+      addQuadOriented(
+        mesh,
+        pointAt(i, j), pointAt(nextU, j), pointAt(nextU, nextV), pointAt(i, nextV),
+        tubeCenterAt(i),
+      );
+    }
+    for (let j = 0; j < v; j += 1) {
+      addEdge(mesh, pointAt(i, j), pointAt(i, j + 1));
+    }
+    addEdge(mesh, pointAt(i, 0), pointAt(nextU, 0));
+    addEdge(mesh, pointAt(i, Math.floor(v / 2)), pointAt(nextU, Math.floor(v / 2)));
+  }
+  return mesh;
+}
+
+function makePlaneSurface(width: number, depth: number, center: Vec3): TriMeshData {
+  const mesh = emptyMeshData("");
+  const hw = width / 2;
+  const hd = depth / 2;
+  const c: Pt[] = [
+    [center.x - hw, center.y - hd, center.z],
+    [center.x + hw, center.y - hd, center.z],
+    [center.x + hw, center.y + hd, center.z],
+    [center.x - hw, center.y + hd, center.z],
+  ];
+  addQuad(mesh, c[0], c[1], c[2], c[3]);
+  for (let i = 0; i < 4; i += 1) addEdge(mesh, c[i], c[(i + 1) % 4]);
+  return mesh;
+}
+
 function extrudeCurveMesh(curve: CurveData, direction: Vec3, cap: boolean): TriMeshData {
   const mesh = emptyMeshData("");
   const pts = curve.points.map(toPt);
@@ -1345,6 +1492,469 @@ function polarArrayMesh(
     copies.push(rotateZMesh(mesh, (totalAngleDeg / divisor) * i, center));
   }
   return mergeMeshes(copies, mesh.name || undefined);
+}
+
+/* ===================================================================== */
+/* Pure local geometry helpers (Rhino commands, browser + Tauri)          */
+/* ===================================================================== */
+
+function rotatePointAroundAxis(p: Pt, pivot: Pt, axis: Pt, angleRad: number): Pt {
+  const rel = subPt(p, pivot);
+  const a = normalizePt(axis, [0, 0, 1]);
+  const cos = Math.cos(angleRad);
+  const sin = Math.sin(angleRad);
+  const term1 = scalePt(rel, cos);
+  const term2 = scalePt(crossPt(a, rel), sin);
+  const term3 = scalePt(a, dotPt(a, rel) * (1 - cos));
+  return addPt(pivot, addPt(addPt(term1, term2), term3));
+}
+
+function triangleList(mesh: TriMeshData): [number, number, number][] {
+  return meshTriangles(mesh);
+}
+
+function recomputeNormals(mesh: TriMeshData): void {
+  const tris = triangleList(mesh);
+  if (mesh.positions.length === 0) {
+    mesh.normals = [];
+    return;
+  }
+  if (mesh.indices.length === 0 && mesh.positions.length % 3 === 0) {
+    const normals: Pt[] = [];
+    for (let i = 0; i < mesh.positions.length; i += 3) {
+      const a = mesh.positions[i] as Pt;
+      const b = mesh.positions[i + 1] as Pt;
+      const c = mesh.positions[i + 2] as Pt;
+      const n = normalizePt(crossPt(subPt(b, a), subPt(c, a)), [0, 0, 1]);
+      normals.push(copyPt(n), copyPt(n), copyPt(n));
+    }
+    mesh.normals = normals;
+    return;
+  }
+  const accum: Pt[] = mesh.positions.map((): Pt => [0, 0, 0]);
+  tris.forEach(([a, b, c]) => {
+    const pa = mesh.positions[a];
+    const pb = mesh.positions[b];
+    const pc = mesh.positions[c];
+    if (!pa || !pb || !pc) return;
+    const n = crossPt(subPt(pb, pa), subPt(pc, pa));
+    if (accum[a]) accum[a] = addPt(accum[a] as Pt, n);
+    if (accum[b]) accum[b] = addPt(accum[b] as Pt, n);
+    if (accum[c]) accum[c] = addPt(accum[c] as Pt, n);
+  });
+  mesh.normals = accum.map((n) => normalizePt(n, [0, 0, 1]));
+}
+
+export interface TransformMeshLocalOptions {
+  translate?: [number, number, number];
+  rotateDeg?: [number, number, number];
+  scale?: [number, number, number];
+  pivot?: [number, number, number];
+  mirrorNormal?: [number, number, number];
+  twistDeg?: number;
+}
+
+export function transformMeshLocal(
+  mesh: TriMeshData,
+  opts: TransformMeshLocalOptions,
+): TriMeshData {
+  const result = cloneMesh(mesh);
+  const pivot: Pt = opts.pivot ? copyPt(opts.pivot) : [0, 0, 0];
+  const applyToPoint = (p: Pt): Pt => {
+    let q = copyPt(p);
+    if (opts.scale) {
+      q = [
+        pivot[0] + (q[0] - pivot[0]) * opts.scale[0],
+        pivot[1] + (q[1] - pivot[1]) * opts.scale[1],
+        pivot[2] + (q[2] - pivot[2]) * opts.scale[2],
+      ];
+    }
+    if (opts.mirrorNormal) {
+      const n = normalizePt(copyPt(opts.mirrorNormal), [1, 0, 0]);
+      const d = dotPt(subPt(q, pivot), n);
+      q = subPt(q, scalePt(n, 2 * d));
+    }
+    // Twist is applied before this via twistPoint (bbox-relative z angle).
+    if (opts.rotateDeg) {
+      q = rotatePointAroundAxis(q, pivot, [1, 0, 0], (opts.rotateDeg[0] * Math.PI) / 180);
+      q = rotatePointAroundAxis(q, pivot, [0, 1, 0], (opts.rotateDeg[1] * Math.PI) / 180);
+      q = rotatePointAroundAxis(q, pivot, [0, 0, 1], (opts.rotateDeg[2] * Math.PI) / 180);
+    }
+    if (opts.translate) q = addPt(q, copyPt(opts.translate));
+    return q;
+  };
+  // Twist needs the pre-transform z range; compute from original positions.
+  let zMin = Infinity;
+  let zMax = -Infinity;
+  mesh.positions.forEach((p) => {
+    zMin = Math.min(zMin, p[2]);
+    zMax = Math.max(zMax, p[2]);
+  });
+  const zRange = zMax - zMin;
+  const twistPoint = (p: Pt): Pt => {
+    if (!opts.twistDeg || !Number.isFinite(zRange) || zRange < 1e-12) return p;
+    const t = (p[2] - zMin) / zRange;
+    return rotatePointAroundAxis(p, [pivot[0], pivot[1], p[2]], [0, 0, 1], (t * opts.twistDeg * Math.PI) / 180);
+  };
+  result.positions = result.positions.map((p) => applyToPoint(twistPoint(p)));
+  result.edges = result.edges.map((p) => applyToPoint(twistPoint(p)));
+  if (opts.mirrorNormal) {
+    if (result.indices.length >= 3) {
+      for (let i = 0; i + 2 < result.indices.length; i += 3) {
+        const tmp = result.indices[i + 1];
+        result.indices[i + 1] = result.indices[i + 2] as number;
+        result.indices[i + 2] = tmp as number;
+      }
+    } else {
+      for (let i = 0; i + 2 < result.positions.length; i += 3) {
+        const tmp = result.positions[i + 1] as Pt;
+        result.positions[i + 1] = result.positions[i + 2] as Pt;
+        result.positions[i + 2] = tmp;
+      }
+    }
+  }
+  recomputeNormals(result);
+  return result;
+}
+
+export function computeMeshStats(mesh: TriMeshData): {
+  vertices: number;
+  triangles: number;
+  volume: number;
+  area: number;
+  min: [number, number, number];
+  max: [number, number, number];
+  center: [number, number, number];
+} {
+  const tris = triangleList(mesh);
+  let volume6 = 0;
+  let area = 0;
+  tris.forEach(([a, b, c]) => {
+    const pa = mesh.positions[a];
+    const pb = mesh.positions[b];
+    const pc = mesh.positions[c];
+    if (!pa || !pb || !pc) return;
+    volume6 += dotPt(pa, crossPt(pb, pc));
+    area += lengthPt(crossPt(subPt(pb, pa), subPt(pc, pa))) / 2;
+  });
+  let min: Pt = [0, 0, 0];
+  let max: Pt = [0, 0, 0];
+  if (mesh.positions.length > 0) {
+    min = [Infinity, Infinity, Infinity];
+    max = [-Infinity, -Infinity, -Infinity];
+    mesh.positions.forEach((p) => {
+      for (let axis = 0; axis < 3; axis += 1) {
+        const v = p[axis] as number;
+        if (v < (min[axis] as number)) min[axis] = v;
+        if (v > (max[axis] as number)) max[axis] = v;
+      }
+    });
+  }
+  const center: Pt = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+  return {
+    vertices: mesh.positions.length,
+    triangles: tris.length,
+    volume: volume6 / 6,
+    area,
+    min: copyPt(min),
+    max: copyPt(max),
+    center: copyPt(center),
+  };
+}
+
+type OptValue = number | [number, number, number] | string;
+
+function optNumber(opts: Record<string, OptValue>, keys: string[], fallback: number): number {
+  for (const key of keys) {
+    const v = opts[key];
+    if (typeof v === "number" && Number.isFinite(v)) return v;
+    if (typeof v === "string" && v.trim() !== "") {
+      const parsed = Number.parseFloat(v);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    if (Array.isArray(v) && typeof v[0] === "number") return v[0];
+  }
+  return fallback;
+}
+
+function optVec(
+  opts: Record<string, OptValue>, keys: string[], fallback: Pt,
+): Pt {
+  for (const key of keys) {
+    const v = opts[key];
+    if (Array.isArray(v) && v.length >= 3 && v.every((n) => typeof n === "number")) {
+      return [v[0] as number, v[1] as number, v[2] as number];
+    }
+    if (typeof v === "string") {
+      const parts = v.split(",").map((s) => Number.parseFloat(s.trim()));
+      if (parts.length >= 3 && parts.every(Number.isFinite)) {
+        return [parts[0] as number, parts[1] as number, parts[2] as number];
+      }
+    }
+  }
+  return copyPt(fallback);
+}
+
+function optPoints(opts: Record<string, OptValue>): Pt[] {
+  const raw: unknown = opts.points ?? opts.Points;
+  if (Array.isArray(raw)) {
+    const pts: Pt[] = [];
+    raw.forEach((item) => {
+      if (Array.isArray(item) && item.length >= 3) {
+        pts.push([Number(item[0]), Number(item[1]), Number(item[2])]);
+      } else if (typeof item === "string") {
+        const parts = item.split(",").map((s) => Number.parseFloat(s));
+        if (parts.length >= 3) pts.push([parts[0] as number, parts[1] as number, parts[2] as number]);
+      }
+    });
+    if (pts.length > 0) return pts;
+  }
+  if (typeof raw === "string") {
+    const pts: Pt[] = [];
+    raw.split(";").forEach((chunk) => {
+      const parts = chunk.split(",").map((s) => Number.parseFloat(s.trim()));
+      if (parts.length >= 3 && parts.every(Number.isFinite)) {
+        pts.push([parts[0] as number, parts[1] as number, parts[2] as number]);
+      }
+    });
+    if (pts.length > 0) return pts;
+  }
+  return [];
+}
+
+export function createPrimitiveMesh(
+  kind: "box" | "cylinder" | "sphere" | "cone" | "torus" | "plane",
+  opts: Record<string, number | [number, number, number] | string>,
+): TriMeshData {
+  const o = opts as Record<string, OptValue>;
+  const center = optVec(o, ["center", "Center"], [0, 0, 0]);
+  const centerVec: Vec3 = toVec3(center);
+  switch (kind) {
+    case "box": {
+      const mesh = makeBox(
+        positiveOr(optNumber(o, ["width", "Width", "x"], 10), 10),
+        positiveOr(optNumber(o, ["depth", "Depth", "y"], 10), 10),
+        positiveOr(optNumber(o, ["height", "Height", "z"], 10), 10),
+        centerVec,
+      );
+      mesh.name = "Box";
+      return mesh;
+    }
+    case "cylinder": {
+      const height = positiveOr(optNumber(o, ["height", "Height"], 10), 10);
+      const explicitBase = o.base !== undefined || o.Base !== undefined;
+      const basePt = explicitBase
+        ? optVec(o, ["base", "Base"], center)
+        : [center[0], center[1], center[2] - height / 2] as Pt;
+      const mesh = makeCylinder(
+        positiveOr(optNumber(o, ["radius", "Radius", "r"], 5), 5),
+        height,
+        clampInt(Math.round(optNumber(o, ["segments", "Segments"], 32)), 3, 128),
+        toVec3(basePt),
+      );
+      mesh.name = "Cylinder";
+      return mesh;
+    }
+    case "sphere": {
+      const u = clampInt(Math.round(optNumber(o, ["segments", "Segments"], 24)), 3, 128);
+      const mesh = makeSphere(
+        positiveOr(optNumber(o, ["radius", "Radius", "r"], 5), 5),
+        u,
+        Math.max(3, Math.floor(u / 2)),
+        centerVec,
+      );
+      mesh.name = "Sphere";
+      return mesh;
+    }
+    case "cone": {
+      const height = positiveOr(optNumber(o, ["height", "Height"], 10), 10);
+      const basePt = (o.base !== undefined || o.Base !== undefined)
+        ? optVec(o, ["base", "Base"], center)
+        : [center[0], center[1], center[2] - height / 2] as Pt;
+      const mesh = makeCone(
+        positiveOr(optNumber(o, ["radius", "Radius", "r"], 5), 5),
+        height,
+        clampInt(Math.round(optNumber(o, ["segments", "Segments"], 32)), 3, 128),
+        toVec3(basePt),
+      );
+      mesh.name = "Cone";
+      return mesh;
+    }
+    case "torus": {
+      const mesh = makeTorus(
+        positiveOr(optNumber(o, ["majorRadius", "MajorRadius", "major_radius", "major", "R"], 10), 10),
+        positiveOr(optNumber(o, ["minorRadius", "MinorRadius", "minor_radius", "minor", "r"], 3), 3),
+        clampInt(Math.round(optNumber(o, ["uSegments", "u_segments", "segments", "Segments"], 32)), 3, 128),
+        clampInt(Math.round(optNumber(o, ["vSegments", "v_segments"], 16)), 3, 128),
+        centerVec,
+      );
+      mesh.name = "Torus";
+      return mesh;
+    }
+    case "plane": {
+      const mesh = makePlaneSurface(
+        positiveOr(optNumber(o, ["width", "Width"], 10), 10),
+        positiveOr(optNumber(o, ["depth", "Depth", "height", "Height"], 10), 10),
+        centerVec,
+      );
+      mesh.name = "Plane";
+      return mesh;
+    }
+  }
+}
+
+export function createCurvePrimitive(
+  kind: "line" | "polyline" | "circle" | "arc" | "rectangle" | "polygon" | "helix" | "nurbs",
+  opts: Record<string, number | [number, number, number] | string>,
+): CurveData {
+  const o = opts as Record<string, OptValue>;
+  const center = optVec(o, ["center", "Center"], [0, 0, 0]);
+  const centerVec = toVec3(center);
+  const segments = clampInt(Math.round(optNumber(o, ["segments", "Segments"], 64)), 3, 512);
+  switch (kind) {
+    case "line": {
+      const from = optVec(o, ["from", "From", "start", "Start"], [0, 0, 0]);
+      const to = optVec(o, ["to", "To", "end", "End"], [10, 0, 0]);
+      return { points: [toVec3(from), toVec3(to)], closed: false, kind: "Line" };
+    }
+    case "polyline": {
+      const pts = optPoints(o);
+      const points = (pts.length >= 2 ? pts : [[0, 0, 0], [10, 0, 0], [10, 10, 0]] as Pt[]).map(toVec3);
+      return { points, closed: false, kind: "Polyline" };
+    }
+    case "circle":
+      return {
+        points: circlePoints(centerVec, positiveOr(optNumber(o, ["radius", "Radius", "r"], 5), 5), segments),
+        closed: true,
+        kind: "Circle",
+      };
+    case "arc": {
+      const radius = positiveOr(optNumber(o, ["radius", "Radius", "r"], 5), 5);
+      const startDeg = optNumber(o, ["startDeg", "start_deg", "StartAngle"], 0);
+      const endDeg = optNumber(o, ["endDeg", "end_deg", "Angle"], startDeg + 180);
+      const points: Vec3[] = [];
+      for (let i = 0; i <= segments; i += 1) {
+        const angle = ((startDeg + ((endDeg - startDeg) * i) / segments) * Math.PI) / 180;
+        points.push({
+          x: center[0] + radius * Math.cos(angle),
+          y: center[1] + radius * Math.sin(angle),
+          z: center[2],
+        });
+      }
+      return { points, closed: false, kind: "Arc" };
+    }
+    case "rectangle": {
+      const w = positiveOr(optNumber(o, ["width", "Width"], 10), 10) / 2;
+      const d = positiveOr(optNumber(o, ["depth", "Depth", "height", "Height"], 10), 10) / 2;
+      return {
+        points: [
+          { x: center[0] - w, y: center[1] - d, z: center[2] },
+          { x: center[0] + w, y: center[1] - d, z: center[2] },
+          { x: center[0] + w, y: center[1] + d, z: center[2] },
+          { x: center[0] - w, y: center[1] + d, z: center[2] },
+        ],
+        closed: true,
+        kind: "Rectangle",
+      };
+    }
+    case "polygon":
+      return {
+        points: circlePoints(
+          centerVec,
+          positiveOr(optNumber(o, ["radius", "Radius", "r"], 5), 5),
+          clampInt(Math.round(optNumber(o, ["sides", "Sides"], 6)), 3, 128),
+        ),
+        closed: true,
+        kind: "Polygon",
+      };
+    case "helix": {
+      const radius = positiveOr(optNumber(o, ["radius", "Radius", "r"], 5), 5);
+      const height = optNumber(o, ["height", "Height"], 20);
+      const turns = optNumber(o, ["turns", "Turns"], 3);
+      const points: Vec3[] = [];
+      for (let i = 0; i <= segments; i += 1) {
+        const t = i / segments;
+        const angle = t * turns * Math.PI * 2;
+        points.push({
+          x: center[0] + radius * Math.cos(angle),
+          y: center[1] + radius * Math.sin(angle),
+          z: center[2] + height * t,
+        });
+      }
+      return { points, closed: false, kind: "Helix" };
+    }
+    case "nurbs": {
+      const curve = nurbsWaveCurve(
+        positiveOr(optNumber(o, ["span", "Span", "width", "Width"], 12), 12),
+        optNumber(o, ["height", "Height"], 4),
+        optNumber(o, ["amplitude", "Amplitude"], 0.5),
+        segments,
+      );
+      if (center[0] === 0 && center[1] === 0 && center[2] === 0) return curve;
+      return {
+        points: curve.points.map((p) => ({ x: p.x + center[0], y: p.y + center[1], z: p.z + center[2] })),
+        closed: curve.closed,
+        kind: curve.kind,
+      };
+    }
+  }
+}
+
+export function extrudeCurveLocal(curve: CurveData, height: number): TriMeshData {
+  const mesh = extrudeCurveMesh(curve, { x: 0, y: 0, z: height }, true);
+  mesh.name = "ExtrudeCrv";
+  return mesh;
+}
+
+export function pipeCurveLocal(curve: CurveData, radius: number): TriMeshData {
+  const mesh = pipeCurveMesh(curve, positiveOr(radius, 1), 16);
+  mesh.name = "Pipe";
+  return mesh;
+}
+
+export function arrayMeshLinearLocal(
+  mesh: TriMeshData, count: number, step: [number, number, number],
+): TriMeshData {
+  const result = linearArrayMesh(mesh, clampInt(Math.round(count), 1, 128), {
+    x: step[0],
+    y: step[1],
+    z: step[2],
+  });
+  result.name = mesh.name;
+  return result;
+}
+
+export function arrayMeshPolarLocal(
+  mesh: TriMeshData,
+  count: number,
+  center: [number, number, number],
+  totalAngleDeg: number,
+): TriMeshData {
+  const result = polarArrayMesh(mesh, clampInt(Math.round(count), 1, 128), toVec3(center), totalAngleDeg);
+  result.name = mesh.name;
+  return result;
+}
+
+function meshesToStl(meshes: TriMeshData[]): string {
+  const lines: string[] = ["solid OpenRhinoRS"];
+  meshes.forEach((mesh) => {
+    triangleList(mesh).forEach(([a, b, c]) => {
+      const pa = mesh.positions[a];
+      const pb = mesh.positions[b];
+      const pc = mesh.positions[c];
+      if (!pa || !pb || !pc) return;
+      const n = normalizePt(crossPt(subPt(pb, pa), subPt(pc, pa)), [0, 0, 0]);
+      lines.push(` facet normal ${formatNumber(n[0])} ${formatNumber(n[1])} ${formatNumber(n[2])}`);
+      lines.push("  outer loop");
+      [pa, pb, pc].forEach((p) => {
+        lines.push(`   vertex ${formatNumber(p[0])} ${formatNumber(p[1])} ${formatNumber(p[2])}`);
+      });
+      lines.push("  endloop");
+      lines.push(" endfacet");
+    });
+  });
+  lines.push("endsolid OpenRhinoRS");
+  return `${lines.join("\n")}\n`;
 }
 
 /* ===================================================================== */
@@ -1723,6 +2333,33 @@ class BrowserEvaluator {
         );
         return { geometry: { kind: "Geometry", value: mesh } };
       }
+      case "solid.cone": {
+        const mesh = makeCone(
+          positiveOr(this.num(node, "radius"), 4),
+          positiveOr(this.num(node, "height"), 10),
+          clampInt(this.int(node, "segments"), 3, 128),
+          this.vec(node, "base"),
+        );
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
+      case "solid.torus": {
+        const mesh = makeTorus(
+          positiveOr(this.num(node, "major_radius"), 6),
+          positiveOr(this.num(node, "minor_radius"), 1.8),
+          clampInt(this.int(node, "u_segments"), 3, 128),
+          clampInt(this.int(node, "v_segments"), 3, 128),
+          this.vec(node, "center"),
+        );
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
+      case "solid.plane": {
+        const mesh = makePlaneSurface(
+          positiveOr(this.num(node, "width"), 20),
+          positiveOr(this.num(node, "depth"), 20),
+          this.vec(node, "center"),
+        );
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
       case "solid.extrude": {
         const mesh = extrudeCurveMesh(
           this.curve(node, "curve"),
@@ -1774,6 +2411,15 @@ class BrowserEvaluator {
         return { geometry: { kind: "Geometry", value: linearArrayMesh(this.geometry(node, "geometry"), clampInt(this.int(node, "count"), 1, 128), this.vec(node, "step")) } };
       case "transform.polar_array":
         return { geometry: { kind: "Geometry", value: polarArrayMesh(this.geometry(node, "geometry"), clampInt(this.int(node, "count"), 1, 128), this.vec(node, "center"), finiteOr(this.num(node, "total_angle_deg"), 360)) } };
+      case "transform.mirror": {
+        const origin = this.vec(node, "origin");
+        const normal = this.vec(node, "normal");
+        const mirrored = transformMeshLocal(this.geometry(node, "geometry"), {
+          pivot: [origin.x, origin.y, origin.z],
+          mirrorNormal: [normal.x, normal.y, normal.z],
+        });
+        return { geometry: { kind: "Geometry", value: mirrored } };
+      }
       case "transform.merge":
         return { geometry: { kind: "Geometry", value: mergeMeshes([this.geometry(node, "a"), this.geometry(node, "b")]) } };
       /* ---- Event / Flow / Output / FreeCAD as pure inputs: defaults ---- */

@@ -1,43 +1,135 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ChangeEvent, CSSProperties } from "react";
 import {
   Activity,
   AlertTriangle,
   Box,
+  Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
   Download,
   Eye,
   EyeOff,
+  FlipHorizontal2,
+  Keyboard,
   Layers,
+  Lock,
+  LockOpen,
+  Move,
+  Plus,
+  Redo2,
   Rocket,
+  RotateCw,
+  Scaling,
   Timer,
+  Trash2,
+  Undo2,
+  X,
 } from "lucide-react";
 import Viewport3D from "./components/Viewport3D";
 import BlueprintCanvas from "./components/BlueprintCanvas";
 import CommandBar from "./components/CommandBar";
+import type { ActivePromptState } from "./components/CommandBar";
+import MiddleMousePopup from "./components/MiddleMousePopup";
+import { RhinoLeftSidebar, RhinoTopToolbar } from "./components/RhinoToolbars";
+import type { RibbonTabId } from "./components/RhinoToolbars";
+import RhinoStatusBar from "./components/RhinoStatusBar";
 import FreeCADModal from "./components/FreeCADModal";
 import {
+  arrayMeshLinearLocal,
+  arrayMeshPolarLocal,
+  computeMeshStats,
+  createCurvePrimitive,
+  createPrimitiveMesh,
   evaluateBlueprint,
   exportIges,
   exportObj,
   exportStep,
+  exportStl,
+  extrudeCurveLocal,
+  freecadBoolean,
   getCatalog,
   getPresets,
   isTauriRuntime,
+  pipeCurveLocal,
+  transformMeshLocal,
 } from "./api/bridge";
+import {
+  DEFAULT_MMB_COMMANDS,
+  RHINO_COMMAND_CATALOG,
+  findCommandSpec,
+  formatCommandOptions,
+  resolveCommandInput,
+  suggestCommands,
+} from "./rhino/commands";
+import type { ParsedCommand, RhinoCommandSpec } from "./rhino/commands";
 import type {
   BlueprintGraph,
+  BooleanOp,
   CameraPreset,
+  CommandLogEntry,
+  CurveData,
   DisplayMode,
   EvaluationResult,
-  NodeInstance,
+  GumballMode,
+  GumballTransformDelta,
+  ModelingAids,
   NodeSpec,
-  PinValue,
   TriMeshData,
+  Vec3,
+  ViewportLayout,
 } from "./types/blueprint";
 
-type LayoutMode = "split" | "viewport" | "blueprint";
+/* ------------------------------------------------------------------ */
+/* Types & constants                                                   */
+/* ------------------------------------------------------------------ */
 
-const NODE_X_GAP = 70;
+type LayoutMode = "split" | "viewport" | "blueprint";
+type DockTab = "properties" | "layers" | "shortcuts";
+type AidKey =
+  | "gridSnap"
+  | "ortho"
+  | "planar"
+  | "osnap"
+  | "smartTrack"
+  | "gumball"
+  | "showGrid"
+  | "recordHistory";
+type Pt = [number, number, number];
+
+interface LayerState {
+  name: string;
+  color: [number, number, number];
+}
+
+interface DocSnapshot {
+  graph: BlueprintGraph;
+  sceneMeshes: TriMeshData[];
+  sceneCurves: CurveData[];
+  hiddenMeshIds: string[];
+  lockedMeshIds: string[];
+  selectedMeshIds: string[];
+  deletedMeshIds: string[];
+  layers: LayerState[];
+  activeLayer: string;
+}
+
+interface KeyboardActions {
+  undo: () => void;
+  redo: () => void;
+  executeRaw: (raw: string) => void | Promise<void>;
+  repeatLast: () => void;
+  acceptPrompt: () => void;
+  cancelPrompt: () => void;
+  escape: () => void;
+  deleteSmart: () => void;
+  focusCommand: (seed: string) => void;
+  toggleBlueprintLayout: () => void;
+  toggleGridSnap: () => void;
+  help: () => void;
+}
 
 const EMPTY_GRAPH: BlueprintGraph = {
   version: "1.0",
@@ -47,8 +139,87 @@ const EMPTY_GRAPH: BlueprintGraph = {
   wires: [],
 };
 
-function cloneGraph(g: BlueprintGraph): BlueprintGraph {
-  return JSON.parse(JSON.stringify(g)) as BlueprintGraph;
+const DEFAULT_LAYERS: LayerState[] = [
+  { name: "Default", color: [150, 160, 175] },
+  { name: "Architecture", color: [140, 165, 195] },
+  { name: "Structure", color: [120, 125, 135] },
+  { name: "Mechanical", color: [185, 150, 70] },
+  { name: "RhinoModel", color: [198, 110, 58] },
+  { name: "Curves", color: [61, 211, 245] },
+];
+
+const LAYER_PALETTE: [number, number, number][] = [
+  [214, 128, 64],
+  [80, 180, 170],
+  [168, 120, 210],
+  [132, 178, 92],
+  [72, 148, 196],
+  [190, 90, 80],
+];
+
+const MESH_COLORS: Record<string, [number, number, number]> = {
+  Box: [198, 110, 58],
+  Cylinder: [72, 148, 196],
+  Sphere: [132, 178, 92],
+  Cone: [168, 120, 210],
+  Torus: [80, 180, 170],
+  Plane: [170, 175, 182],
+  ExtrudeCrv: [196, 154, 92],
+  Pipe: [190, 90, 80],
+  Revolve: [150, 170, 190],
+  Loft: [150, 170, 190],
+};
+
+const PRIMITIVE_KINDS: Record<string, "box" | "cylinder" | "sphere" | "cone" | "torus" | "plane"> = {
+  Box: "box",
+  Cylinder: "cylinder",
+  Sphere: "sphere",
+  Cone: "cone",
+  Torus: "torus",
+  Plane: "plane",
+};
+
+const CURVE_KINDS: Record<
+  string,
+  "line" | "polyline" | "circle" | "arc" | "rectangle" | "polygon" | "helix" | "nurbs"
+> = {
+  Line: "line",
+  Polyline: "polyline",
+  Circle: "circle",
+  Arc: "arc",
+  Rectangle: "rectangle",
+  Polygon: "polygon",
+  Helix: "helix",
+  InterpCrv: "nurbs",
+};
+
+const BOOLEAN_OPS: Record<string, BooleanOp> = {
+  BooleanUnion: "Union",
+  BooleanDifference: "Difference",
+  BooleanIntersection: "Intersection",
+};
+
+const DISPLAY_BY_COMMAND: Record<string, DisplayMode> = {
+  Shaded: "shaded",
+  Wireframe: "wireframe",
+  Ghosted: "ghosted",
+  XRay: "xray",
+  Rendered: "rendered",
+};
+
+const CAMERA_BY_COMMAND: Record<string, CameraPreset> = {
+  Top: "top",
+  Front: "front",
+  Right: "right",
+  Perspective: "perspective",
+};
+
+/* ------------------------------------------------------------------ */
+/* Small helpers                                                       */
+/* ------------------------------------------------------------------ */
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
 }
 
 function uid(prefix: string): string {
@@ -59,31 +230,396 @@ function uid(prefix: string): string {
   return `${prefix}_${rand}`;
 }
 
-function specFor(catalog: NodeSpec[], kind: string): NodeSpec | undefined {
-  return catalog.find((s) => s.kind === kind);
+function fmt2(value: number): string {
+  return Number.isFinite(value) ? value.toFixed(2) : "0.00";
 }
 
-function defaultParams(spec: NodeSpec | undefined): Record<string, PinValue> {
-  const params: Record<string, PinValue> = {};
-  spec?.inputs.forEach((p) => {
-    if (p.default_value) params[p.id] = JSON.parse(JSON.stringify(p.default_value)) as PinValue;
-  });
-  return params;
+function fmtVec(v: Pt): string {
+  return `${fmt2(v[0])}, ${fmt2(v[1])}, ${fmt2(v[2])}`;
 }
 
-function meshBounds(mesh: TriMeshData) {
-  let minX = Infinity, minY = Infinity, minZ = Infinity;
-  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-  mesh.positions.forEach((p) => {
-    minX = Math.min(minX, p[0]); minY = Math.min(minY, p[1]); minZ = Math.min(minZ, p[2]);
-    maxX = Math.max(maxX, p[0]); maxY = Math.max(maxY, p[1]); maxZ = Math.max(maxZ, p[2]);
-  });
-  const fmt = (v: number) => (Number.isFinite(v) ? v.toFixed(1) : "—");
+function rgbCss(color: [number, number, number]): string {
+  const max = Math.max(color[0], color[1], color[2], 0.0001);
+  const div = max > 1.001 ? 1 : 255;
+  const r = Math.round(color[0] * div);
+  const g = Math.round(color[1] * div);
+  const b = Math.round(color[2] * div);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+function findOptString(options: Record<string, string>, aliases: string[]): string | undefined {
+  const keys = Object.keys(options);
+  for (const alias of aliases) {
+    const needle = alias.toLowerCase();
+    const key = keys.find((k) => k.toLowerCase() === needle);
+    if (key !== undefined) return options[key];
+  }
+  return undefined;
+}
+
+function parseNumOpt(
+  options: Record<string, string>,
+  aliases: string[],
+  fallback: number,
+): number {
+  const raw = findOptString(options, aliases);
+  if (raw === undefined) return fallback;
+  const value = Number.parseFloat(raw);
+  return Number.isFinite(value) ? value : fallback;
+}
+
+function parseVecOpt(options: Record<string, string>, aliases: string[], fallback: Pt): Pt {
+  const raw = findOptString(options, aliases);
+  if (raw === undefined) return fallback;
+  const parts = raw.split(",").map((s) => Number.parseFloat(s.trim()));
+  if (parts.length >= 3 && parts.every(Number.isFinite)) {
+    return [parts[0] as number, parts[1] as number, parts[2] as number];
+  }
+  const single = Number.parseFloat(raw);
+  if (Number.isFinite(single)) return [single, fallback[1], fallback[2]];
+  return fallback;
+}
+
+function collectArgPoints(options: Record<string, string>): string | undefined {
+  const entries = Object.entries(options)
+    .filter(([k]) => /^Arg\d+$/.test(k))
+    .sort((a, b) => Number(a[0].slice(3)) - Number(b[0].slice(3)))
+    .map(([, v]) => v)
+    .filter((v) => /^-?(?:\d+\.?\d*|\.\d+)(?:,-?(?:\d+\.?\d*|\.\d+)){2}$/.test(v.trim()));
+  return entries.length > 0 ? entries.join(";") : undefined;
+}
+
+function blankMesh(name: string): TriMeshData {
   return {
-    min: `${fmt(minX)}, ${fmt(minY)}, ${fmt(minZ)}`,
-    max: `${fmt(maxX)}, ${fmt(maxY)}, ${fmt(maxZ)}`,
+    id: "",
+    name,
+    layer: "Default",
+    color: [190, 195, 205],
+    positions: [],
+    normals: [],
+    indices: [],
+    edges: [],
   };
 }
+
+function pushTriangle(mesh: TriMeshData, a: Pt, b: Pt, c: Pt): void {
+  const ux = b[0] - a[0];
+  const uy = b[1] - a[1];
+  const uz = b[2] - a[2];
+  const vx = c[0] - a[0];
+  const vy = c[1] - a[1];
+  const vz = c[2] - a[2];
+  let nx = uy * vz - uz * vy;
+  let ny = uz * vx - ux * vz;
+  let nz = ux * vy - uy * vx;
+  const len = Math.hypot(nx, ny, nz);
+  if (!Number.isFinite(len) || len < 1e-12) return;
+  nx /= len;
+  ny /= len;
+  nz /= len;
+  const base = mesh.positions.length;
+  mesh.positions.push(a, b, c);
+  mesh.normals.push([nx, ny, nz], [nx, ny, nz], [nx, ny, nz]);
+  mesh.indices.push(base, base + 1, base + 2);
+}
+
+function pushEdge(mesh: TriMeshData, a: Pt, b: Pt): void {
+  mesh.edges.push(a, b);
+}
+
+function buildMeshFromTriangles(tris: Pt[][], name: string): TriMeshData {
+  const mesh = blankMesh(name);
+  for (const tri of tris) {
+    const a = tri[0];
+    const b = tri[1];
+    const c = tri[2];
+    if (!a || !b || !c) continue;
+    pushTriangle(mesh, a, b, c);
+    pushEdge(mesh, a, b);
+    pushEdge(mesh, b, c);
+    pushEdge(mesh, c, a);
+  }
+  return mesh;
+}
+
+function parseSimpleObj(text: string): TriMeshData | null {
+  const verts: Pt[] = [];
+  const tris: Pt[][] = [];
+  const resolve = (token: string): number => {
+    const idx = Number.parseInt(token.split("/")[0] ?? "", 10);
+    if (!Number.isFinite(idx) || idx === 0) return -1;
+    return idx > 0 ? idx - 1 : verts.length + idx;
+  };
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (line.startsWith("v ")) {
+      const parts = line.slice(2).trim().split(/\s+/).map(Number);
+      if (parts.length >= 3 && parts.slice(0, 3).every(Number.isFinite)) {
+        verts.push([parts[0] as number, parts[1] as number, parts[2] as number]);
+      }
+    } else if (line.startsWith("f ")) {
+      const indices = line
+        .slice(2)
+        .trim()
+        .split(/\s+/)
+        .map(resolve)
+        .filter((i) => i >= 0);
+      for (let i = 1; i + 1 < indices.length; i += 1) {
+        const a = verts[indices[0] as number];
+        const b = verts[indices[i] as number];
+        const c = verts[indices[i + 1] as number];
+        if (a && b && c) tris.push([a, b, c]);
+      }
+    }
+  }
+  if (tris.length === 0) return null;
+  return buildMeshFromTriangles(tris, "ImportedOBJ");
+}
+
+function parseSimpleStl(text: string): TriMeshData | null {
+  const points: Pt[] = [];
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (line.startsWith("vertex ")) {
+      const parts = line.slice(7).trim().split(/\s+/).map(Number);
+      if (parts.length >= 3 && parts.slice(0, 3).every(Number.isFinite)) {
+        points.push([parts[0] as number, parts[1] as number, parts[2] as number]);
+      }
+    }
+  }
+  const tris: Pt[][] = [];
+  for (let i = 0; i + 2 < points.length; i += 3) {
+    const a = points[i];
+    const b = points[i + 1];
+    const c = points[i + 2];
+    if (a && b && c) tris.push([a, b, c]);
+  }
+  if (tris.length === 0) return null;
+  return buildMeshFromTriangles(tris, "ImportedSTL");
+}
+
+function curvePointAt(curve: CurveData, index: number): Pt {
+  const pts = curve.points;
+  const i = curve.closed
+    ? ((index % pts.length) + pts.length) % pts.length
+    : Math.min(Math.max(index, 0), pts.length - 1);
+  const p = pts[i] as Vec3;
+  return [p.x, p.y, p.z];
+}
+
+function revolveCurveMeshLocal(curve: CurveData, center: Pt, angleDeg: number): TriMeshData {
+  const mesh = blankMesh("Revolve");
+  if (curve.points.length < 2) return mesh;
+  const profile: Pt[] = curve.points.map((p) => [p.x, p.y, p.z]);
+  const segments = 48;
+  const full = angleDeg >= 359.999;
+  const ringCount = full ? segments : segments + 1;
+  const rings: Pt[][] = [];
+  for (let i = 0; i < ringCount; i += 1) {
+    const ang = ((i / segments) * angleDeg * Math.PI) / 180;
+    const cos = Math.cos(ang);
+    const sin = Math.sin(ang);
+    rings.push(
+      profile.map(([x, y, z]) => {
+        const dx = x - center[0];
+        const dy = y - center[1];
+        return [center[0] + dx * cos - dy * sin, center[1] + dx * sin + dy * cos, z] as Pt;
+      }),
+    );
+  }
+  for (let i = 0; i < ringCount; i += 1) {
+    const next = full ? (i + 1) % segments : i + 1;
+    if (!full && next >= ringCount) break;
+    const ringA = rings[i] as Pt[];
+    const ringB = rings[next] as Pt[];
+    for (let j = 0; j + 1 < profile.length; j += 1) {
+      const a = ringA[j] as Pt;
+      const b = ringB[j] as Pt;
+      const c = ringB[j + 1] as Pt;
+      const d = ringA[j + 1] as Pt;
+      pushTriangle(mesh, a, b, c);
+      pushTriangle(mesh, a, c, d);
+      pushEdge(mesh, a, d);
+    }
+    for (let j = 0; j < profile.length; j += 1) {
+      pushEdge(mesh, ringA[j] as Pt, ringB[j] as Pt);
+    }
+  }
+  return mesh;
+}
+
+function loftCurvesLocal(a: CurveData, b: CurveData): TriMeshData {
+  const mesh = blankMesh("Loft");
+  if (a.points.length === 0 || b.points.length === 0) return mesh;
+  const n = Math.max(a.points.length, b.points.length);
+  const ringA: Pt[] = [];
+  const ringB: Pt[] = [];
+  for (let i = 0; i < n; i += 1) {
+    ringA.push(curvePointAt(a, i));
+    ringB.push(curvePointAt(b, i));
+  }
+  const closed = a.closed || b.closed;
+  const span = closed ? n : n - 1;
+  for (let i = 0; i < span; i += 1) {
+    const next = closed ? (i + 1) % n : i + 1;
+    const p0 = ringA[i] as Pt;
+    const p1 = ringA[next] as Pt;
+    const p2 = ringB[next] as Pt;
+    const p3 = ringB[i] as Pt;
+    pushTriangle(mesh, p0, p1, p2);
+    pushTriangle(mesh, p0, p2, p3);
+    pushEdge(mesh, p0, p1);
+    pushEdge(mesh, p3, p2);
+    pushEdge(mesh, p0, p3);
+  }
+  return mesh;
+}
+
+/* ------------------------------------------------------------------ */
+/* Shortcuts panel (Right Dock tab + modal share this component)       */
+/* ------------------------------------------------------------------ */
+
+const MOUSE_SHORTCUTS: [string, string][] = [
+  ["RMB drag", "Orbit in Perspective / Pan in parallel views"],
+  ["Shift+RMB drag", "Pan / Orbit — inverse of plain RMB"],
+  ["Ctrl+RMB drag", "Dolly zoom (vertical)"],
+  ["MMB drag", "Pan (middle-drag), never browser autoscroll"],
+  ["MMB click", "Middle-Mouse Popup Toolbar (pin/drag it)"],
+  ["RMB click (<4px)", "Repeat last command (Enter/Space equivalent)"],
+  ["LMB drag L→R", "Blue Window box-select (fully inside)"],
+  ["LMB drag R→L", "Green Crossing box-select (intersecting)"],
+  ["LMB click", "Pick object (Shift = toggle, Ctrl = remove)"],
+  ["Wheel", "Zoom the pane under the cursor"],
+];
+
+const KEYBOARD_SHORTCUTS: [string, string][] = [
+  ["Type anywhere", "Seeds the Command: line (Rhino type-to-command)"],
+  ["Enter / Space (empty)", "Accept active prompt, otherwise repeat last command"],
+  ["Esc", "Cancel prompt → close popup → clear selection"],
+  ["Delete / Backspace", "Delete selected objects (or selected Blueprint node)"],
+  ["Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z", "Undo / Redo"],
+  ["Ctrl+A", "SelAll"],
+  ["Ctrl+H / Ctrl+Alt+H", "Hide / Show"],
+  ["Ctrl+Shift+E / Ctrl+Shift+S", "ZoomExtents / ZoomSelected"],
+  ["Ctrl+B", "Build (evaluate Blueprint)"],
+  ["F1", "Help / shortcuts"],
+  ["F4", "Toggle UE Blueprint split"],
+  ["F7 / F8 / F9 / F10 / F3", "Grid / Ortho / Grid Snap / Gumball / Osnap"],
+];
+
+function ShortcutsPanel() {
+  const [filter, setFilter] = useState("");
+  const q = filter.trim().toLowerCase();
+  const match = (s: string) => !q || s.toLowerCase().includes(q);
+
+  const mouse = MOUSE_SHORTCUTS.filter(([k, d]) => match(`${k} ${d}`));
+  const keys = KEYBOARD_SHORTCUTS.filter(([k, d]) => match(`${k} ${d}`));
+  const aliases = RHINO_COMMAND_CATALOG.filter(
+    (s) => s.aliases.length > 0 && match(`${s.name} ${s.aliases.join(" ")} ${s.summary} ${s.shortcut ?? ""}`),
+  );
+  const specs = RHINO_COMMAND_CATALOG.filter(
+    (s) => s.shortcut && match(`${s.name} ${s.shortcut} ${s.summary}`),
+  );
+
+  const rowStyle: CSSProperties = {
+    display: "flex",
+    gap: 8,
+    padding: "4px 2px",
+    borderBottom: "1px solid var(--line)",
+    fontSize: 11.5,
+    lineHeight: 1.45,
+  };
+  const headStyle: CSSProperties = {
+    fontSize: 10,
+    fontWeight: 800,
+    letterSpacing: "0.09em",
+    textTransform: "uppercase",
+    color: "var(--text-3)",
+    padding: "10px 2px 4px",
+  };
+
+  return (
+    <div>
+      <input
+        value={filter}
+        onChange={(e) => setFilter(e.target.value)}
+        placeholder="Search mouse, keys, aliases…"
+        aria-label="Search shortcuts and aliases"
+        spellCheck={false}
+        autoComplete="off"
+        style={{
+          width: "100%",
+          boxSizing: "border-box",
+          padding: "6px 9px",
+          borderRadius: 7,
+          border: "1px solid var(--line-strong)",
+          background: "#0d1117",
+          color: "var(--text-0)",
+          fontSize: 12,
+        }}
+      />
+      {mouse.length > 0 && (
+        <>
+          <div style={headStyle}>Mouse</div>
+          {mouse.map(([k, d]) => (
+            <div key={k} style={rowStyle}>
+              <span style={{ fontFamily: "var(--mono)", color: "var(--amber)", flex: "none", minWidth: 128 }}>{k}</span>
+              <span style={{ color: "var(--text-1)" }}>{d}</span>
+            </div>
+          ))}
+        </>
+      )}
+      {keys.length > 0 && (
+        <>
+          <div style={headStyle}>Keyboard</div>
+          {keys.map(([k, d]) => (
+            <div key={k} style={rowStyle}>
+              <span style={{ fontFamily: "var(--mono)", color: "var(--amber)", flex: "none", minWidth: 128 }}>{k}</span>
+              <span style={{ color: "var(--text-1)" }}>{d}</span>
+            </div>
+          ))}
+        </>
+      )}
+      {aliases.length > 0 && (
+        <>
+          <div style={headStyle}>Command Aliases ({aliases.length})</div>
+          {aliases.map((s) => (
+            <div key={s.name} style={rowStyle}>
+              <span style={{ fontFamily: "var(--mono)", color: "#8fe3a8", flex: "none", minWidth: 128 }}>
+                {s.name} <span style={{ color: "var(--text-3)" }}>[{s.aliases.join("] [")}]</span>
+              </span>
+              <span style={{ color: "var(--text-1)" }}>{s.summary}</span>
+            </div>
+          ))}
+        </>
+      )}
+      {specs.length > 0 && (
+        <>
+          <div style={headStyle}>Command Shortcuts</div>
+          {specs.map((s) => (
+            <div key={s.name} style={rowStyle}>
+              <span style={{ fontFamily: "var(--mono)", color: "var(--amber)", flex: "none", minWidth: 128 }}>
+                {s.shortcut}
+              </span>
+              <span style={{ color: "var(--text-1)" }}>
+                {s.name} — {s.summary}
+              </span>
+            </div>
+          ))}
+        </>
+      )}
+      {mouse.length + keys.length + aliases.length + specs.length === 0 && (
+        <p style={{ color: "var(--text-2)", fontSize: 12, padding: "10px 2px" }}>
+          No shortcuts match “{filter}”.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* App                                                                 */
+/* ------------------------------------------------------------------ */
 
 export default function App() {
   const [catalog, setCatalog] = useState<NodeSpec[]>([]);
@@ -92,36 +628,111 @@ export default function App() {
   const [result, setResult] = useState<EvaluationResult | null>(null);
   const [compiling, setCompiling] = useState(false);
   const [autoEval, setAutoEval] = useState(true);
-  const [displayMode, setDisplayMode] = useState<DisplayMode>("shaded");
-  const [cameraPreset, setCameraPreset] = useState<CameraPreset>("perspective");
-  const [fitSignal, setFitSignal] = useState(0);
-  const [layoutMode, setLayoutMode] = useState<LayoutMode>("split");
-  const [showSidebar, setShowSidebar] = useState(true);
-  const [freeCadOpen, setFreeCadOpen] = useState(false);
   const [status, setStatus] = useState("Ready — Ctrl+B compiles the blueprint.");
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [selectedMeshId, setSelectedMeshId] = useState<string | null>(null);
-  const [hiddenMeshIds, setHiddenMeshIds] = useState<string[]>([]);
 
+  const [displayMode, setDisplayMode] = useState<DisplayMode>("shaded");
+  const [cameraPreset, setCameraPreset] = useState<CameraPreset>("perspective");
+  const [viewportLayout, setViewportLayout] = useState<ViewportLayout>("single");
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>("split");
+  const [ribbonTab, setRibbonTab] = useState<RibbonTabId>("Standard");
+  const [fitSignal, setFitSignal] = useState(0);
+  const [fitSelectedSignal, setFitSelectedSignal] = useState(0);
+
+  const [aids, setAids] = useState<ModelState>(DEFAULT_AIDS);
+  const [cursorPos, setCursorPos] = useState<[number, number, number]>([0, 0, 0]);
+
+  const [sceneMeshes, setSceneMeshes] = useState<TriMeshData[]>([]);
+  const [sceneCurves, setSceneCurves] = useState<CurveData[]>([]);
+  const [hiddenMeshIds, setHiddenMeshIds] = useState<string[]>([]);
+  const [lockedMeshIds, setLockedMeshIds] = useState<string[]>([]);
+  const [selectedMeshIds, setSelectedMeshIds] = useState<string[]>([]);
+  const [deletedMeshIds, setDeletedMeshIds] = useState<string[]>([]);
+  const [layers, setLayers] = useState<LayerState[]>(DEFAULT_LAYERS);
+  const [activeLayer, setActiveLayer] = useState("Default");
+
+  const [logs, setLogs] = useState<CommandLogEntry[]>([]);
+  const [activePrompt, setActivePrompt] = useState<ActivePromptState | null>(null);
+  const [lastCommand, setLastCommand] = useState<string | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{ seq: number; seedText?: string } | undefined>(undefined);
+
+  const [past, setPast] = useState<DocSnapshot[]>([]);
+  const [future, setFuture] = useState<DocSnapshot[]>([]);
+
+  const [mmbOpen, setMmbOpen] = useState(false);
+  const [mmbPosition, setMmbPosition] = useState({ x: 160, y: 140 });
+  const [mmbPinned, setMmbPinned] = useState(false);
+
+  const [freeCadOpen, setFreeCadOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [dockOpen, setDockOpen] = useState(true);
+  const [dockTab, setDockTab] = useState<DockTab>("properties");
+  const [newLayerName, setNewLayerName] = useState("");
+
+  /* ---- refs mirrored for use inside command handlers ---- */
   const graphRef = useRef(graph);
   graphRef.current = graph;
-  const catalogRef = useRef(catalog);
-  catalogRef.current = catalog;
   const resultRef = useRef(result);
   resultRef.current = result;
+  const sceneMeshesRef = useRef(sceneMeshes);
+  sceneMeshesRef.current = sceneMeshes;
+  const sceneCurvesRef = useRef(sceneCurves);
+  sceneCurvesRef.current = sceneCurves;
+  const hiddenMeshIdsRef = useRef(hiddenMeshIds);
+  hiddenMeshIdsRef.current = hiddenMeshIds;
+  const lockedMeshIdsRef = useRef(lockedMeshIds);
+  lockedMeshIdsRef.current = lockedMeshIds;
+  const selectedMeshIdsRef = useRef(selectedMeshIds);
+  selectedMeshIdsRef.current = selectedMeshIds;
+  const deletedMeshIdsRef = useRef(deletedMeshIds);
+  deletedMeshIdsRef.current = deletedMeshIds;
+  const layersRef = useRef(layers);
+  layersRef.current = layers;
+  const activeLayerRef = useRef(activeLayer);
+  activeLayerRef.current = activeLayer;
+  const pastRef = useRef(past);
+  pastRef.current = past;
+  const futureRef = useRef(future);
+  futureRef.current = future;
+
+  const lastExecutedRef = useRef<ParsedCommand | null>(null);
+  const lastCreatedIdsRef = useRef<string[]>([]);
+  const lastCurveRef = useRef<CurveData | null>(null);
+  const nameSeqRef = useRef<Record<string, number>>({});
+  const blueprintFocusRef = useRef(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const actionsRef = useRef<KeyboardActions>({
+    undo: () => undefined,
+    redo: () => undefined,
+    executeRaw: () => undefined,
+    repeatLast: () => undefined,
+    acceptPrompt: () => undefined,
+    cancelPrompt: () => undefined,
+    escape: () => undefined,
+    deleteSmart: () => undefined,
+    focusCommand: () => undefined,
+    toggleBlueprintLayout: () => undefined,
+    toggleGridSnap: () => undefined,
+    help: () => undefined,
+  });
 
   const isTauri = useMemo(() => isTauriRuntime(), []);
+
+  /* ---------------- logging ---------------- */
+  const log = useCallback((kind: CommandLogEntry["kind"], text: string) => {
+    const time = new Date().toLocaleTimeString([], { hour12: false });
+    setLogs((prev) => [...prev.slice(-299), { id: uid("log"), time, kind, text }]);
+  }, []);
 
   /* ---------------- compile / evaluate ---------------- */
   const compileGraph = useCallback(async (g: BlueprintGraph): Promise<EvaluationResult | null> => {
     setCompiling(true);
     try {
-      const res = await evaluateBlueprint(cloneGraph(g));
+      const res = await evaluateBlueprint(clone(g));
       resultRef.current = res;
       setResult(res);
-      const errors = res.diagnostics.filter((d) =>
-        d.severity.toLowerCase().includes("error"),
-      ).length;
+      const errors = res.diagnostics.filter((d) => d.severity.toLowerCase().includes("error")).length;
       setStatus(
         `Build “${g.name}”: ${res.meshes.length} meshes · ${res.curves.length} curves · ` +
           `${res.total_duration_ms.toFixed(1)} ms${errors ? ` · ${errors} error(s)` : " · no errors"}`,
@@ -139,30 +750,27 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      setStatus("Loading node catalog & presets from Rust core…");
       try {
         const [cat, pres] = await Promise.all([getCatalog(), getPresets()]);
         if (cancelled) return;
-        catalogRef.current = cat;
         setCatalog(cat);
         setPresets(pres);
         if (pres.length > 0) {
-          graphRef.current = cloneGraph(pres[0]);
-          setGraph(cloneGraph(pres[0]));
-          setStatus(`Loaded preset “${pres[0].name}” (${cat.length} node types) — compiling…`);
+          const first = clone(pres[0] as BlueprintGraph);
+          graphRef.current = first;
+          setGraph(first);
+          log("info", `Loaded preset “${first.name}” (${cat.length} node types, ${pres.length} presets). Type Help or press F1.`);
         } else {
-          setStatus(`Catalog loaded (${cat.length} node types). Right-click the blueprint to add nodes.`);
+          log("info", `Catalog loaded (${cat.length} node types). Right-click the blueprint to add nodes.`);
         }
       } catch (e) {
-        if (!cancelled) {
-          setStatus(`Backend load failed: ${e instanceof Error ? e.message : String(e)}`);
-        }
+        if (!cancelled) log("error", `Backend load failed: ${e instanceof Error ? e.message : String(e)}`);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [log]);
 
   /* ---------------- auto-eval (debounced) ---------------- */
   useEffect(() => {
@@ -173,317 +781,1481 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [graph, autoEval, compileGraph]);
 
-  /* ---------------- Ctrl+B compile ---------------- */
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
-        e.preventDefault();
-        void compileGraph(graphRef.current);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [compileGraph]);
-
-  /* ---------------- graph mutation helpers ---------------- */
-  const handlePresetSelect = useCallback((preset: BlueprintGraph) => {
-    const next = cloneGraph(preset);
-    graphRef.current = next;
-    setGraph(next);
-    setSelectedNodeId(null);
-    setStatus(`Preset loaded: “${next.name}”`);
+  /* ---------------- undo / redo stack ---------------- */
+  const takeSnapshot = useCallback((): DocSnapshot => {
+    return clone({
+      graph: graphRef.current,
+      sceneMeshes: sceneMeshesRef.current,
+      sceneCurves: sceneCurvesRef.current,
+      hiddenMeshIds: hiddenMeshIdsRef.current,
+      lockedMeshIds: lockedMeshIdsRef.current,
+      selectedMeshIds: selectedMeshIdsRef.current,
+      deletedMeshIds: deletedMeshIdsRef.current,
+      layers: layersRef.current,
+      activeLayer: activeLayerRef.current,
+    });
   }, []);
 
-  const insertPreset = useCallback((preset: BlueprintGraph) => {
-    const g = graphRef.current;
-    const idMap = new Map<string, string>();
-    preset.nodes.forEach((n) => idMap.set(n.id, uid("node")));
-    const maxY = g.nodes.reduce((m, n) => Math.max(m, n.position[1]), 0);
-    const offsetY = g.nodes.length ? maxY + 70 : 0;
-    const newNodes: NodeInstance[] = preset.nodes.map((n) => ({
-      ...n,
-      id: idMap.get(n.id) ?? uid("node"),
-      position: [n.position[0], n.position[1] + offsetY] as [number, number],
-      params: JSON.parse(JSON.stringify(n.params ?? {})) as Record<string, PinValue>,
-    }));
-    const newWires = preset.wires
-      .filter((w) => idMap.has(w.from_node) && idMap.has(w.to_node))
-      .map((w) => ({
-        ...w,
-        id: uid("wire"),
-        from_node: idMap.get(w.from_node) as string,
-        to_node: idMap.get(w.to_node) as string,
-      }));
-    const next: BlueprintGraph = {
-      ...g,
-      nodes: [...g.nodes, ...newNodes],
-      wires: [...g.wires, ...newWires],
-    };
-    graphRef.current = next;
-    setGraph(next);
-    setStatus(`Inserted preset “${preset.name}” (${newNodes.length} nodes) into the blueprint.`);
+  const pushHistory = useCallback(() => {
+    const snap = takeSnapshot();
+    setPast((prev) => [...prev.slice(-39), snap]);
+    setFuture([]);
+  }, [takeSnapshot]);
+
+  const applySnapshot = useCallback((snap: DocSnapshot) => {
+    const s = clone(snap);
+    graphRef.current = s.graph;
+    setGraph(s.graph);
+    sceneMeshesRef.current = s.sceneMeshes;
+    setSceneMeshes(s.sceneMeshes);
+    sceneCurvesRef.current = s.sceneCurves;
+    setSceneCurves(s.sceneCurves);
+    hiddenMeshIdsRef.current = s.hiddenMeshIds;
+    setHiddenMeshIds(s.hiddenMeshIds);
+    lockedMeshIdsRef.current = s.lockedMeshIds;
+    setLockedMeshIds(s.lockedMeshIds);
+    selectedMeshIdsRef.current = s.selectedMeshIds;
+    setSelectedMeshIds(s.selectedMeshIds);
+    deletedMeshIdsRef.current = s.deletedMeshIds;
+    setDeletedMeshIds(s.deletedMeshIds);
+    layersRef.current = s.layers;
+    setLayers(s.layers);
+    activeLayerRef.current = s.activeLayer;
+    setActiveLayer(s.activeLayer);
+    setActivePrompt(null);
   }, []);
 
-  const insertPrimitive = useCallback(
-    (solidKind: string, outputName: string, rgb: [number, number, number]) => {
-      const cat = catalogRef.current;
-      const solidSpec = specFor(cat, solidKind);
-      const eventSpec = specFor(cat, "event.on_build");
-      const outputSpec = specFor(cat, "output.viewport");
-      if (!solidSpec || !outputSpec) {
-        setStatus(
-          `Cannot add ${solidKind}: catalog entry missing (catalog has ${cat.length} nodes — still loading?).`,
-        );
-        return;
+  const commit = useCallback(
+    (patch: Partial<DocSnapshot>, record = true) => {
+      if (record) pushHistory();
+      if (patch.graph !== undefined) {
+        graphRef.current = patch.graph;
+        setGraph(patch.graph);
       }
-      const g = graphRef.current;
-      const maxX = g.nodes.reduce((m, n) => Math.max(m, n.position[0]), 0);
-      const x = g.nodes.length ? maxX + NODE_X_GAP : 48;
-      const y = 56 + (g.nodes.length % 4) * 36;
-      const eventNode: NodeInstance | null = eventSpec
-        ? { id: uid("node"), kind: "event.on_build", position: [x, y], params: defaultParams(eventSpec), label: null }
-        : null;
-      const solidNode: NodeInstance = {
-        id: uid("node"),
-        kind: solidKind,
-        position: [x + (eventNode ? 300 : 0), y],
-        params: defaultParams(solidSpec),
-        label: null,
-      };
-      const outParams = defaultParams(outputSpec);
-      const setStr = (id: string, v: string) => {
-        if (outputSpec.inputs.some((p) => p.id === id)) outParams[id] = { kind: "String", value: v };
-      };
-      const setInt = (id: string, v: number) => {
-        if (outputSpec.inputs.some((p) => p.id === id)) outParams[id] = { kind: "Int", value: v };
-      };
-      setStr("name", outputName);
-      setStr("layer", "RhinoCommands");
-      setInt("r", rgb[0]);
-      setInt("g", rgb[1]);
-      setInt("b", rgb[2]);
-      const outputNode: NodeInstance = {
-        id: uid("node"),
-        kind: "output.viewport",
-        position: [solidNode.position[0] + 310, y],
-        params: outParams,
-        label: null,
-      };
-      const execOutPin = eventSpec?.outputs[0]?.id ?? "exec";
-      const execInPin = outputSpec.inputs.find((p) => p.pin_type === "Exec")?.id ?? "exec";
-      const geoOutPin = solidSpec.outputs.find((p) => p.pin_type === "Geometry")?.id ?? "geometry";
-      const geoInPin = outputSpec.inputs.find((p) => p.pin_type === "Geometry")?.id ?? "geometry";
-      const wires = [
-        ...(eventNode
-          ? [{ id: uid("wire"), from_node: eventNode.id, from_pin: execOutPin, to_node: outputNode.id, to_pin: execInPin }]
-          : []),
-        { id: uid("wire"), from_node: solidNode.id, from_pin: geoOutPin, to_node: outputNode.id, to_pin: geoInPin },
-      ];
-      const next: BlueprintGraph = {
-        ...g,
-        nodes: [...g.nodes, ...(eventNode ? [eventNode] : []), solidNode, outputNode],
-        wires: [...g.wires, ...wires],
-      };
-      graphRef.current = next;
-      setGraph(next);
-      setStatus(`Added ${outputName} (${solidKind}) — drag its pins on the canvas to rewire.`);
+      if (patch.sceneMeshes !== undefined) {
+        sceneMeshesRef.current = patch.sceneMeshes;
+        setSceneMeshes(patch.sceneMeshes);
+      }
+      if (patch.sceneCurves !== undefined) {
+        sceneCurvesRef.current = patch.sceneCurves;
+        setSceneCurves(patch.sceneCurves);
+      }
+      if (patch.hiddenMeshIds !== undefined) {
+        hiddenMeshIdsRef.current = patch.hiddenMeshIds;
+        setHiddenMeshIds(patch.hiddenMeshIds);
+      }
+      if (patch.lockedMeshIds !== undefined) {
+        lockedMeshIdsRef.current = patch.lockedMeshIds;
+        setLockedMeshIds(patch.lockedMeshIds);
+      }
+      if (patch.selectedMeshIds !== undefined) {
+        selectedMeshIdsRef.current = patch.selectedMeshIds;
+        setSelectedMeshIds(patch.selectedMeshIds);
+      }
+      if (patch.deletedMeshIds !== undefined) {
+        deletedMeshIdsRef.current = patch.deletedMeshIds;
+        setDeletedMeshIds(patch.deletedMeshIds);
+      }
+      if (patch.layers !== undefined) {
+        layersRef.current = patch.layers;
+        setLayers(patch.layers);
+      }
+      if (patch.activeLayer !== undefined) {
+        activeLayerRef.current = patch.activeLayer;
+        setActiveLayer(patch.activeLayer);
+      }
+    },
+    [pushHistory],
+  );
+
+  const doUndo = useCallback(() => {
+    const stack = pastRef.current;
+    if (stack.length === 0) {
+      log("info", "Undo: nothing to undo.");
+      return;
+    }
+    const prev = stack[stack.length - 1] as DocSnapshot;
+    const current = takeSnapshot();
+    setPast((p) => p.slice(0, -1));
+    setFuture((f) => [...f.slice(-39), current]);
+    applySnapshot(prev);
+    log("result", "Undo — reverted the last change (Ctrl+Z).");
+  }, [applySnapshot, log, takeSnapshot]);
+
+  const doRedo = useCallback(() => {
+    const stack = futureRef.current;
+    if (stack.length === 0) {
+      log("info", "Redo: nothing to redo.");
+      return;
+    }
+    const next = stack[stack.length - 1] as DocSnapshot;
+    const current = takeSnapshot();
+    setFuture((f) => f.slice(0, -1));
+    setPast((p) => [...p.slice(-39), current]);
+    applySnapshot(next);
+    log("result", "Redo — reapplied the undone change (Ctrl+Y).");
+  }, [applySnapshot, log, takeSnapshot]);
+
+  /* ---------------- mesh resolution helpers ---------------- */
+  const allMeshesNow = useCallback((): TriMeshData[] => {
+    const deleted = new Set(deletedMeshIdsRef.current);
+    return [...(resultRef.current?.meshes ?? []), ...sceneMeshesRef.current].filter(
+      (m) => !deleted.has(m.id),
+    );
+  }, []);
+
+  const resolveSelected = useCallback((): TriMeshData[] => {
+    const selected = new Set(selectedMeshIdsRef.current);
+    const locked = new Set(lockedMeshIdsRef.current);
+    return allMeshesNow().filter((m) => selected.has(m.id) && !locked.has(m.id));
+  }, [allMeshesNow]);
+
+  const uniqueMeshName = useCallback((base: string): string => {
+    const existing = new Set(allMeshesNow().map((m) => m.name));
+    let n = (nameSeqRef.current[base] ?? 0) + 1;
+    let candidate = n <= 1 ? base : `${base} ${n}`;
+    while (existing.has(candidate)) {
+      n += 1;
+      candidate = `${base} ${n}`;
+    }
+    nameSeqRef.current[base] = n;
+    return candidate;
+  }, [allMeshesNow]);
+
+  /* Bake transformed copies into sceneMeshes.
+     - copy mode: originals stay, transformed clones are appended.
+     - replace mode: scene meshes are transformed in place (same id);
+       Blueprint-result meshes are cloned (new id) and the original hidden. */
+  const bakeTransformed = useCallback(
+    (
+      sources: TriMeshData[],
+      transform: (m: TriMeshData) => TriMeshData,
+      mode: "replace" | "copy",
+    ): { sceneMeshes: TriMeshData[]; hiddenMeshIds: string[]; newIds: string[] } => {
+      let nextScene = [...sceneMeshesRef.current];
+      const nextHidden = [...hiddenMeshIdsRef.current];
+      const newIds: string[] = [];
+      for (const source of sources) {
+        const transformed = transform(source);
+        transformed.layer = source.layer || activeLayerRef.current;
+        if (mode === "copy") {
+          transformed.id = uid("mesh");
+          transformed.name = `${source.name} Copy`;
+          nextScene.push(transformed);
+          newIds.push(transformed.id);
+        } else if (nextScene.some((m) => m.id === source.id)) {
+          transformed.id = source.id;
+          nextScene = nextScene.map((m) => (m.id === source.id ? transformed : m));
+          newIds.push(source.id);
+        } else {
+          transformed.id = uid("mesh");
+          transformed.name = source.name;
+          nextScene.push(transformed);
+          if (!nextHidden.includes(source.id)) nextHidden.push(source.id);
+          newIds.push(transformed.id);
+        }
+      }
+      return { sceneMeshes: nextScene, hiddenMeshIds: nextHidden, newIds };
     },
     [],
   );
 
+  const finishCreatedMesh = useCallback(
+    (mesh: TriMeshData, label: string, color?: [number, number, number]) => {
+      mesh.id = uid("mesh");
+      mesh.layer = activeLayerRef.current;
+      mesh.name = uniqueMeshName(mesh.name || label);
+      if (color) mesh.color = [...color] as [number, number, number];
+      commit({
+        sceneMeshes: [...sceneMeshesRef.current, mesh],
+        selectedMeshIds: [mesh.id],
+      });
+      lastCreatedIdsRef.current = [mesh.id];
+      const stats = computeMeshStats(mesh);
+      log(
+        "result",
+        `Created ${mesh.name} on layer ${mesh.layer} — ${stats.triangles} triangles, ` +
+          `volume ${fmt2(Math.abs(stats.volume))}, area ${fmt2(stats.area)}.`,
+      );
+      return mesh;
+    },
+    [commit, log, uniqueMeshName],
+  );
+
+  const finishCreatedCurve = useCallback(
+    (curve: CurveData, label: string) => {
+      const stored = clone(curve);
+      commit({ sceneCurves: [...sceneCurvesRef.current, stored] });
+      lastCurveRef.current = stored;
+      log(
+        "result",
+        `Created ${label} curve — ${stored.points.length} points${stored.closed ? ", closed" : ""}. ` +
+          "ExtrudeCrv/Pipe will use it as the profile.",
+      );
+      return stored;
+    },
+    [commit, log],
+  );
+
+  /* ---------------- preset insertion (Blueprint generators) ---------------- */
+  const insertPreset = useCallback(
+    (preset: BlueprintGraph) => {
+      const g = graphRef.current;
+      const idMap = new Map<string, string>();
+      preset.nodes.forEach((n) => idMap.set(n.id, uid("node")));
+      const maxY = g.nodes.reduce((m, n) => Math.max(m, n.position[1]), 0);
+      const offsetY = g.nodes.length ? maxY + 70 : 0;
+      const newNodes = preset.nodes.map((n) => ({
+        ...n,
+        id: idMap.get(n.id) ?? uid("node"),
+        position: [n.position[0], n.position[1] + offsetY] as [number, number],
+        params: clone(n.params ?? {}),
+      }));
+      const newWires = preset.wires
+        .filter((w) => idMap.has(w.from_node) && idMap.has(w.to_node))
+        .map((w) => ({
+          ...w,
+          id: uid("wire"),
+          from_node: idMap.get(w.from_node) as string,
+          to_node: idMap.get(w.to_node) as string,
+        }));
+      const next: BlueprintGraph = {
+        ...g,
+        nodes: [...g.nodes, ...newNodes],
+        wires: [...g.wires, ...newWires],
+      };
+      graphRef.current = next;
+      setGraph(next);
+    },
+    [],
+  );
+
+  const handlePresetSelect = useCallback(
+    (preset: BlueprintGraph) => {
+      pushHistory();
+      const next = clone(preset);
+      graphRef.current = next;
+      setGraph(next);
+      setSelectedNodeId(null);
+      blueprintFocusRef.current = false;
+      log("info", `Loaded preset “${next.name}”.`);
+    },
+    [log, pushHistory],
+  );
+
   /* ---------------- exports ---------------- */
   const doExport = useCallback(
-    async (kind: "step" | "iges" | "obj") => {
-      let res = resultRef.current;
-      if (!res) res = await compileGraph(graphRef.current);
-      if (!res || (res.meshes.length === 0 && res.curves.length === 0)) {
-        setStatus("Export failed: no geometry yet — compile the blueprint first (Ctrl+B).");
+    async (kind: "step" | "iges" | "obj" | "stl") => {
+      const all = allMeshesNow();
+      const hidden = new Set(hiddenMeshIdsRef.current);
+      const visible = all.filter((m) => !hidden.has(m.id));
+      const selected = resolveSelected();
+      const meshes = selected.length > 0 ? selected : visible.length > 0 ? visible : all;
+      const curves = [...(resultRef.current?.curves ?? []), ...sceneCurvesRef.current];
+      if (meshes.length === 0 && curves.length === 0) {
+        log("error", `Export${kind.toUpperCase()}: no geometry yet — create objects or compile the blueprint first.`);
         return;
       }
       try {
         const path =
           kind === "step"
-            ? await exportStep(res.meshes, res.curves, "openrhino_export.step")
+            ? await exportStep(meshes, curves, "openrhino_export.step")
             : kind === "iges"
-              ? await exportIges(res.meshes, res.curves, "openrhino_export.iges")
-              : await exportObj(res.meshes, "openrhino_export.obj");
-        setStatus(`Exported ${kind.toUpperCase()} → ${path}`);
+              ? await exportIges(meshes, curves, "openrhino_export.iges")
+              : kind === "stl"
+                ? await exportStl(meshes, "openrhino_export.stl")
+                : await exportObj(meshes, "openrhino_export.obj");
+        log(
+          "result",
+          `Exported ${kind.toUpperCase()} → ${path} (${meshes.length} mesh(es), ${curves.length} curve(s)` +
+            `${selected.length > 0 ? ", selection only" : ""}).`,
+        );
       } catch (e) {
-        setStatus(`Export ${kind.toUpperCase()} failed: ${e instanceof Error ? e.message : String(e)}`);
+        log("error", `Export ${kind.toUpperCase()} failed: ${e instanceof Error ? e.message : String(e)}`);
       }
     },
-    [compileGraph],
+    [allMeshesNow, log, resolveSelected],
   );
 
-  /* ---------------- Rhino commands ---------------- */
-  const handleCommand = useCallback(
-    async (raw: string) => {
-      const key = raw.trim().toLowerCase().replace(/[\s_-]/g, "");
-      const findPreset = (needle: string) =>
-        presets.find((p) => p.name.toLowerCase().includes(needle));
+  /* ---------------- imports ---------------- */
+  const handleImportMeshes = useCallback(
+    (imported: TriMeshData[]) => {
+      if (imported.length === 0) return;
+      const existing = new Set(allMeshesNow().map((m) => m.id));
+      const fresh = imported.map((m, i) => {
+        const copy = clone(m);
+        if (existing.has(copy.id) || !copy.id) copy.id = `${copy.id || "imported"}_import_${i}_${uid("m").slice(-4)}`;
+        if (!copy.layer) copy.layer = activeLayerRef.current;
+        return copy;
+      });
+      commit({
+        sceneMeshes: [...sceneMeshesRef.current, ...fresh],
+        selectedMeshIds: fresh.map((m) => m.id),
+      });
+      lastCreatedIdsRef.current = fresh.map((m) => m.id);
+      log("result", `Imported ${fresh.length} mesh(es) into the scene on layer ${activeLayerRef.current}.`);
+    },
+    [allMeshesNow, commit, log],
+  );
 
-      switch (key) {
-        case "box":
-          insertPrimitive("solid.box", "Box", [198, 110, 58]);
-          return;
-        case "cylinder":
-          insertPrimitive("solid.cylinder", "Cylinder", [72, 148, 196]);
-          return;
-        case "sphere":
-          insertPrimitive("solid.sphere", "Sphere", [132, 178, 92]);
-          return;
-        case "tower": {
-          const p = findPreset("tower");
-          if (p) insertPreset(p);
-          else insertPrimitive("solid.loft_tower", "TowerFacade", [112, 148, 184]);
-          return;
-        }
-        case "pavilion": {
-          const p = findPreset("pavilion");
-          if (p) insertPreset(p);
-          else insertPrimitive("solid.box", "PavilionDeck", [196, 154, 92]);
-          return;
-        }
-        case "flange": {
-          const p = findPreset("flange");
-          if (p) insertPreset(p);
-          else insertPrimitive("solid.cylinder", "FlangeBody", [176, 176, 182]);
-          return;
-        }
-        case "build":
-        case "compile":
-        case "evaluate":
-        case "run":
-          await compileGraph(graphRef.current);
-          return;
-        case "exportstep":
-          await doExport("step");
-          return;
-        case "exportiges":
-          await doExport("iges");
-          return;
-        case "exportobj":
-          await doExport("obj");
-          return;
-        case "syncfreecad":
-        case "freecad":
-        case "freecadsync":
-          setFreeCadOpen(true);
-          setStatus("FreeCAD Live Bridge opened — sync writes STEP and drives FreeCADCmd.");
-          return;
-        case "shaded":
-          setDisplayMode("shaded");
-          setStatus("Display mode: Shaded");
-          return;
-        case "wireframe":
-          setDisplayMode("wireframe");
-          setStatus("Display mode: Wireframe");
-          return;
-        case "ghosted":
-          setDisplayMode("ghosted");
-          setStatus("Display mode: Ghosted");
-          return;
-        case "xray":
-          setDisplayMode("xray");
-          setStatus("Display mode: X-Ray");
-          return;
-        case "zoomextents":
-        case "zoom":
-        case "extents":
-          setFitSignal((s) => s + 1);
-          setStatus("Zoom Extents");
-          return;
-        case "top":
-          setCameraPreset("top");
-          setStatus("View: Top");
-          return;
-        case "front":
-          setCameraPreset("front");
-          setStatus("View: Front");
-          return;
-        case "right":
-          setCameraPreset("right");
-          setStatus("View: Right");
-          return;
-        case "perspective":
-          setCameraPreset("perspective");
-          setStatus("View: Perspective");
-          return;
-        case "help":
-        case "?":
-          setStatus(
-            "Commands: Box · Cylinder · Sphere · Tower · Pavilion · Flange · Build · ExportSTEP · ExportIGES · ExportOBJ · SyncFreeCAD · Shaded · Wireframe · Ghosted · XRay · ZoomExtents · Help",
+  const onImportFile = useCallback(
+    async (e: ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      try {
+        const text = await file.text();
+        let mesh: TriMeshData | null = null;
+        if (/\.obj$/i.test(file.name)) mesh = parseSimpleObj(text);
+        else if (/\.stl$/i.test(file.name)) mesh = parseSimpleStl(text);
+        if (!mesh) {
+          log(
+            "error",
+            `Import: could not parse ${file.name} in the browser preview. STEP/IGES import needs the Tauri desktop app / FreeCAD bridge.`,
           );
           return;
-        default: {
-          const p = presets.find(
-            (x) => x.name.toLowerCase().replace(/[\s_-]/g, "") === key,
+        }
+        mesh.name = file.name.replace(/\.[^.]*$/, "") || mesh.name;
+        mesh.color = [170, 175, 182];
+        handleImportMeshes([mesh]);
+      } catch {
+        log("error", `Import: failed to read ${file.name}.`);
+      }
+    },
+    [handleImportMeshes, log],
+  );
+
+  /* ---------------- command execution ---------------- */
+  const executeParsed = useCallback(
+    async (parsed: ParsedCommand): Promise<void> => {
+      const spec: RhinoCommandSpec = parsed.spec;
+      const name = spec.name;
+      const options = parsed.options;
+      const num = (aliases: string[], fallback: number) => parseNumOpt(options, aliases, fallback);
+      const vec = (aliases: string[], fallback: Pt) => parseVecOpt(options, aliases, fallback);
+      const centerVec = (fallback: Pt = [0, 0, 0]) =>
+        vec(["Center", "Centre", "Point", "Base", "Origin"], fallback);
+
+      /* ---- Primitives (Box/Cylinder/Sphere/Cone/Torus/Plane) ---- */
+      const primKind = PRIMITIVE_KINDS[name];
+      if (primKind) {
+        const mesh = createPrimitiveMesh(primKind, { ...options });
+        finishCreatedMesh(mesh, name, MESH_COLORS[name]);
+        return;
+      }
+
+      /* ---- Curves ---- */
+      const curveKind = CURVE_KINDS[name];
+      if (curveKind) {
+        const opts: Record<string, number | Pt | string> = { ...options };
+        if (name === "Polyline" || name === "InterpCrv") {
+          const pts = findOptString(options, ["Points", "Pts"]) ?? collectArgPoints(options);
+          if (pts) opts.Points = pts;
+        }
+        const curve = createCurvePrimitive(curveKind, opts);
+        finishCreatedCurve(curve, name);
+        return;
+      }
+
+      /* ---- Solid-from-curve ---- */
+      if (name === "ExtrudeCrv" || name === "Pipe") {
+        const curves = sceneCurvesRef.current;
+        let profile = lastCurveRef.current ?? curves[curves.length - 1] ?? null;
+        if (!profile) {
+          profile =
+            name === "ExtrudeCrv"
+              ? createCurvePrimitive("rectangle", { Width: 10, Height: 10, Center: [0, 0, 0] })
+              : createCurvePrimitive("helix", { Radius: 5, Height: 20, Turns: 3, Center: [0, 0, 0] });
+          log("info", `${name}: no curve in scene — using a default profile.`);
+        }
+        if (name === "ExtrudeCrv") {
+          const height = num(["Height", "H", "Distance"], 10);
+          const mesh = extrudeCurveLocal(profile, height);
+          finishCreatedMesh(mesh, name, MESH_COLORS[name]);
+        } else {
+          const radius = num(["Radius", "R"], 1);
+          const mesh = pipeCurveLocal(profile, radius);
+          finishCreatedMesh(mesh, name, MESH_COLORS[name]);
+        }
+        return;
+      }
+
+      if (name === "Revolve") {
+        const curves = sceneCurvesRef.current;
+        let profile = lastCurveRef.current ?? curves[curves.length - 1] ?? null;
+        if (!profile) {
+          profile = {
+            points: [
+              { x: 5, y: 0, z: 0 },
+              { x: 5, y: 0, z: 10 },
+            ],
+            closed: false,
+            kind: "Line",
+          };
+          log("info", "Revolve: no profile curve — using a default vertical profile at x=5.");
+        }
+        const angle = num(["Angle", "AngleDeg"], 360);
+        const mesh = revolveCurveMeshLocal(profile, centerVec(), angle);
+        finishCreatedMesh(mesh, name, MESH_COLORS[name]);
+        return;
+      }
+
+      if (name === "Loft") {
+        const curves = sceneCurvesRef.current;
+        let a: CurveData;
+        let b: CurveData;
+        if (curves.length >= 2) {
+          a = curves[curves.length - 2] as CurveData;
+          b = curves[curves.length - 1] as CurveData;
+        } else {
+          a = createCurvePrimitive("circle", { Radius: 8, Center: [0, 0, 0] });
+          b = createCurvePrimitive("circle", { Radius: 5, Center: [0, 0, 10] });
+          log("info", "Loft: fewer than two scene curves — lofting between two default circles.");
+        }
+        const mesh = loftCurvesLocal(a, b);
+        finishCreatedMesh(mesh, name, MESH_COLORS[name]);
+        return;
+      }
+
+      /* ---- Blueprint generator presets ---- */
+      if (name === "TwistTower" || name === "Pavilion" || name === "Flange") {
+        const needle = name === "TwistTower" ? "tower" : name.toLowerCase();
+        const preset =
+          presets.find((p) => p.name.toLowerCase().includes(needle)) ??
+          presets.find((p) => p.name.toLowerCase().includes(name === "TwistTower" ? "twist" : needle));
+        if (!preset) {
+          log("error", `${name}: matching Blueprint preset not found (presets still loading?).`);
+          return;
+        }
+        pushHistory();
+        insertPreset(preset);
+        log("result", `${name}: inserted preset “${preset.name}” into the Blueprint and compiling…`);
+        const res = await compileGraph(graphRef.current);
+        if (res) {
+          log(
+            "result",
+            `Build complete: ${res.meshes.length} meshes · ${res.curves.length} curves · ${res.total_duration_ms.toFixed(1)} ms.`,
           );
-          if (p) {
-            handlePresetSelect(p);
-            return;
+        }
+        return;
+      }
+
+      /* ---- Transforms on the selection ---- */
+      const transformNames = new Set([
+        "Move",
+        "Copy",
+        "Rotate",
+        "Scale",
+        "Scale1D",
+        "Mirror",
+        "Twist",
+        "ArrayLinear",
+        "ArrayPolar",
+      ]);
+      if (transformNames.has(name)) {
+        const sources = resolveSelected();
+        const lockedSkipped =
+          selectedMeshIdsRef.current.length - resolveSelected().length;
+        if (sources.length === 0) {
+          log(
+            "error",
+            `${name}: no objects selected${lockedSkipped > 0 ? " (locked objects are skipped)" : ""} — click objects in the viewport or run SelAll first.`,
+          );
+          return;
+        }
+        let fn: (m: TriMeshData) => TriMeshData;
+        let mode: "replace" | "copy" = "replace";
+        let verb = name;
+        switch (name) {
+          case "Move": {
+            const delta = vec(["Delta", "Offset", "Vector", "Step"], [10, 0, 0]);
+            fn = (m) => transformMeshLocal(m, { translate: delta });
+            verb = `Move ${fmtVec(delta)}`;
+            break;
           }
-          setStatus(`Unknown command “${raw}”. Type Help to list Rhino commands.`);
+          case "Copy": {
+            const delta = vec(["Delta", "Offset", "Vector", "Step"], [10, 0, 0]);
+            fn = (m) => transformMeshLocal(m, { translate: delta });
+            mode = "copy";
+            verb = `Copy ${fmtVec(delta)}`;
+            break;
+          }
+          case "Rotate": {
+            const angle = num(["Angle", "AngleDeg", "Degrees"], 45);
+            const axis = vec(["Axis", "Direction"], [0, 0, 1]);
+            const pivot = centerVec();
+            const ax = Math.abs(axis[0]);
+            const ay = Math.abs(axis[1]);
+            const az = Math.abs(axis[2]);
+            const rotateDeg: Pt =
+              ax >= ay && ax >= az
+                ? [angle * Math.sign(axis[0] || 1), 0, 0]
+                : ay >= az
+                  ? [0, angle * Math.sign(axis[1] || 1), 0]
+                  : [0, 0, angle * Math.sign(axis[2] || 1)];
+            fn = (m) => transformMeshLocal(m, { rotateDeg, pivot });
+            verb = `Rotate ${fmt2(angle)}°`;
+            break;
+          }
+          case "Scale": {
+            const factor = num(["Factor", "Scale", "ScaleFactor"], 1.5);
+            const pivot = centerVec();
+            fn = (m) => transformMeshLocal(m, { scale: [factor, factor, factor], pivot });
+            verb = `Scale ×${fmt2(factor)}`;
+            break;
+          }
+          case "Scale1D": {
+            const factor = num(["Factor", "Scale", "ScaleFactor"], 1.5);
+            const axis = vec(["Axis", "Direction"], [1, 0, 0]);
+            const pivot = centerVec();
+            const ax = Math.abs(axis[0]);
+            const ay = Math.abs(axis[1]);
+            const az = Math.abs(axis[2]);
+            const scale: Pt =
+              ax >= ay && ax >= az ? [factor, 1, 1] : ay >= az ? [1, factor, 1] : [1, 1, factor];
+            fn = (m) => transformMeshLocal(m, { scale, pivot });
+            verb = `Scale1D ×${fmt2(factor)}`;
+            break;
+          }
+          case "Mirror": {
+            const pivot = vec(["Point", "Center", "Origin", "Pivot"], [0, 0, 0]);
+            const normal = vec(["Normal", "PlaneNormal"], [0, 0, 1]);
+            fn = (m) => transformMeshLocal(m, { mirrorNormal: normal, pivot });
+            verb = "Mirror";
+            break;
+          }
+          case "Twist": {
+            const angle = num(["Angle", "Twist", "TwistDeg"], 90);
+            const pivot = centerVec();
+            fn = (m) => transformMeshLocal(m, { twistDeg: angle, pivot });
+            verb = `Twist ${fmt2(angle)}°`;
+            break;
+          }
+          case "ArrayLinear": {
+            const count = Math.max(1, Math.round(num(["Count", "Items", "Number"], 3)));
+            const step = vec(["Step", "Delta", "Offset", "Spacing"], [15, 0, 0]);
+            fn = (m) => arrayMeshLinearLocal(m, count, step);
+            verb = `ArrayLinear ×${count}`;
+            break;
+          }
+          default: {
+            // ArrayPolar
+            const count = Math.max(1, Math.round(num(["Count", "Items", "Number"], 6)));
+            const total = num(["Angle", "TotalAngle", "TotalAngleDeg"], 360);
+            const center = centerVec();
+            fn = (m) => arrayMeshPolarLocal(m, count, center, total);
+            verb = `ArrayPolar ×${count}`;
+            break;
+          }
         }
+        const baked = bakeTransformed(sources, fn, mode);
+        commit({
+          sceneMeshes: baked.sceneMeshes,
+          hiddenMeshIds: baked.hiddenMeshIds,
+          selectedMeshIds: baked.newIds,
+        });
+        lastCreatedIdsRef.current = baked.newIds;
+        log(
+          "result",
+          `${verb}: ${sources.length} object(s) ${mode === "copy" ? "copied" : "transformed"}` +
+            `${lockedSkipped > 0 ? ` (${lockedSkipped} locked skipped)` : ""}.`,
+        );
+        return;
       }
+
+      /* ---- Undo / Redo ---- */
+      if (name === "Undo") {
+        doUndo();
+        return;
+      }
+      if (name === "Redo") {
+        doRedo();
+        return;
+      }
+
+      /* ---- Join ---- */
+      if (name === "Join") {
+        const sources = resolveSelected();
+        if (sources.length >= 2) {
+          try {
+            let acc = sources[0] as TriMeshData;
+            for (let i = 1; i < sources.length; i += 1) {
+              acc = await freecadBoolean("Union", acc, sources[i] as TriMeshData);
+            }
+            acc.id = uid("mesh");
+            acc.name = `${sources[0]?.name ?? "Joined"} Join`;
+            acc.layer = sources[0]?.layer || activeLayerRef.current;
+            const sourceIds = new Set(sources.map((m) => m.id));
+            const nextScene = sceneMeshesRef.current.filter((m) => !sourceIds.has(m.id));
+            const nextHidden = Array.from(
+              new Set([
+                ...hiddenMeshIdsRef.current,
+                ...sources.filter((m) => !sceneMeshesRef.current.some((s) => s.id === m.id)).map((m) => m.id),
+              ]),
+            );
+            commit({
+              sceneMeshes: [...nextScene, acc],
+              hiddenMeshIds: nextHidden,
+              selectedMeshIds: [acc.id],
+            });
+            lastCreatedIdsRef.current = [acc.id];
+            log("result", `Join: merged ${sources.length} objects into ${acc.name}.`);
+          } catch (e) {
+            log("error", `Join failed: ${e instanceof Error ? e.message : String(e)}`);
+          }
+          return;
+        }
+        if (sceneCurvesRef.current.length > 0) {
+          const points: Vec3[] = [];
+          let allClosed = true;
+          for (const c of sceneCurvesRef.current) {
+            for (const p of c.points) points.push({ x: p.x, y: p.y, z: p.z });
+            if (!c.closed) allClosed = false;
+          }
+          commit({
+            sceneCurves: [{ points, closed: allClosed, kind: "Polyline" }],
+          });
+          log("result", `Join: merged scene curves into one curve (${points.length} points).`);
+          return;
+        }
+        log("error", "Join: select at least two objects first (or create curves to join).");
+        return;
+      }
+
+      /* ---- Delete ---- */
+      if (name === "Delete") {
+        const selected = selectedMeshIdsRef.current;
+        if (selected.length === 0) {
+          log("error", "Delete: nothing selected.");
+          return;
+        }
+        const selSet = new Set(selected);
+        const nextScene = sceneMeshesRef.current.filter((m) => !selSet.has(m.id));
+        const nextDeleted = Array.from(new Set([...deletedMeshIdsRef.current, ...selected]));
+        commit({
+          sceneMeshes: nextScene,
+          deletedMeshIds: nextDeleted,
+          selectedMeshIds: [],
+        });
+        log("result", `Delete: removed ${selected.length} object(s). Undo (Ctrl+Z) restores them.`);
+        return;
+      }
+
+      /* ---- Booleans (FreeCAD kernel in Tauri; Union-merge fallback in browser) ---- */
+      const boolOp = BOOLEAN_OPS[name];
+      if (boolOp) {
+        const sources = resolveSelected();
+        if (sources.length < 2) {
+          log(
+            "error",
+            `${name}: select at least two solids first (currently ${sources.length} usable).`,
+          );
+          return;
+        }
+        const a = sources[0] as TriMeshData;
+        const b = sources[1] as TriMeshData;
+        try {
+          const resultMesh = await freecadBoolean(boolOp, clone(a), clone(b));
+          resultMesh.id = uid("mesh");
+          resultMesh.name = `${a.name} ${boolOp}`;
+          resultMesh.layer = a.layer || activeLayerRef.current;
+          const sourceIds = new Set([a.id, b.id]);
+          const nextScene = sceneMeshesRef.current.filter((m) => !sourceIds.has(m.id));
+          const nextHidden = Array.from(
+            new Set([
+              ...hiddenMeshIdsRef.current,
+              ...sources
+                .slice(0, 2)
+                .filter((m) => !sceneMeshesRef.current.some((s) => s.id === m.id))
+                .map((m) => m.id),
+            ]),
+          );
+          commit({
+            sceneMeshes: [...nextScene, resultMesh],
+            hiddenMeshIds: nextHidden,
+            selectedMeshIds: [resultMesh.id],
+          });
+          lastCreatedIdsRef.current = [resultMesh.id];
+          log("result", `${name}: created ${resultMesh.name} from ${a.name} and ${b.name}.`);
+        } catch (e) {
+          log(
+            "error",
+            `${name} failed: ${e instanceof Error ? e.message : String(e)}`,
+          );
+        }
+        return;
+      }
+
+      /* ---- File / FreeCAD ---- */
+      if (name === "SyncFreeCAD") {
+        setFreeCadOpen(true);
+        log("result", "SyncFreeCAD: FreeCAD Live Bridge opened — sync writes STEP and drives FreeCADCmd.");
+        return;
+      }
+      if (name === "Import") {
+        fileInputRef.current?.click();
+        log("info", "Import: choose an .obj/.stl file (STEP/IGES import via the FreeCAD Bridge in the desktop app).");
+        return;
+      }
+      if (name === "ExportSTEP") {
+        await doExport("step");
+        return;
+      }
+      if (name === "ExportIGES") {
+        await doExport("iges");
+        return;
+      }
+      if (name === "ExportOBJ") {
+        await doExport("obj");
+        return;
+      }
+      if (name === "ExportSTL") {
+        await doExport("stl");
+        return;
+      }
+
+      /* ---- Selection ---- */
+      if (name === "SelAll") {
+        const hidden = new Set(hiddenMeshIdsRef.current);
+        const locked = new Set(lockedMeshIdsRef.current);
+        const ids = allMeshesNow()
+          .filter((m) => !hidden.has(m.id) && !locked.has(m.id))
+          .map((m) => m.id);
+        selectedMeshIdsRef.current = ids;
+        setSelectedMeshIds(ids);
+        log("result", `SelAll: ${ids.length} object(s) selected.`);
+        return;
+      }
+      if (name === "SelNone") {
+        selectedMeshIdsRef.current = [];
+        setSelectedMeshIds([]);
+        log("result", "SelNone: selection cleared.");
+        return;
+      }
+      if (name === "SelLast") {
+        const existing = new Set(allMeshesNow().map((m) => m.id));
+        const ids = lastCreatedIdsRef.current.filter((id) => existing.has(id));
+        if (ids.length === 0) {
+          log("info", "SelLast: no recent objects to select.");
+          return;
+        }
+        selectedMeshIdsRef.current = ids;
+        setSelectedMeshIds(ids);
+        log("result", `SelLast: ${ids.length} object(s) selected.`);
+        return;
+      }
+      if (name === "Invert") {
+        const hidden = new Set(hiddenMeshIdsRef.current);
+        const locked = new Set(lockedMeshIdsRef.current);
+        const selected = new Set(selectedMeshIdsRef.current);
+        const ids = allMeshesNow()
+          .filter((m) => !hidden.has(m.id) && !locked.has(m.id) && !selected.has(m.id))
+          .map((m) => m.id);
+        selectedMeshIdsRef.current = ids;
+        setSelectedMeshIds(ids);
+        log("result", `Invert: ${ids.length} object(s) now selected.`);
+        return;
+      }
+
+      /* ---- Visibility ---- */
+      if (name === "Hide") {
+        const selected = selectedMeshIdsRef.current;
+        if (selected.length === 0) {
+          log("error", "Hide: nothing selected.");
+          return;
+        }
+        commit({
+          hiddenMeshIds: Array.from(new Set([...hiddenMeshIdsRef.current, ...selected])),
+        });
+        log("result", `Hide: ${selected.length} object(s) hidden. Run Show to bring them back.`);
+        return;
+      }
+      if (name === "Show") {
+        const hidden = new Set(hiddenMeshIdsRef.current);
+        const selectedHidden = selectedMeshIdsRef.current.filter((id) => hidden.has(id));
+        if (selectedHidden.length > 0) {
+          commit({
+            hiddenMeshIds: hiddenMeshIdsRef.current.filter((id) => !selectedHidden.includes(id)),
+          });
+          log("result", `Show: ${selectedHidden.length} selected object(s) shown.`);
+        } else {
+          commit({ hiddenMeshIds: [] });
+          log("result", "Show: all hidden objects shown.");
+        }
+        return;
+      }
+      if (name === "Isolate") {
+        const selected = new Set(selectedMeshIdsRef.current);
+        if (selected.size === 0) {
+          log("error", "Isolate: select the object(s) to keep visible first.");
+          return;
+        }
+        const ids = allMeshesNow()
+          .filter((m) => !selected.has(m.id))
+          .map((m) => m.id);
+        commit({ hiddenMeshIds: Array.from(new Set([...hiddenMeshIdsRef.current, ...ids])) });
+        log("result", `Isolate: ${selected.size} object(s) kept, ${ids.length} hidden.`);
+        return;
+      }
+      if (name === "Lock") {
+        const selected = selectedMeshIdsRef.current;
+        if (selected.length === 0) {
+          log("error", "Lock: nothing selected.");
+          return;
+        }
+        const selSet = new Set(selected);
+        commit({
+          lockedMeshIds: Array.from(new Set([...lockedMeshIdsRef.current, ...selected])),
+          selectedMeshIds: selectedMeshIdsRef.current.filter((id) => !selSet.has(id)),
+        });
+        log("result", `Lock: ${selected.length} object(s) locked (excluded from picking/editing).`);
+        return;
+      }
+      if (name === "Unlock") {
+        const locked = new Set(lockedMeshIdsRef.current);
+        const selectedLocked = selectedMeshIdsRef.current.filter((id) => locked.has(id));
+        if (selectedLocked.length > 0) {
+          commit({
+            lockedMeshIds: lockedMeshIdsRef.current.filter((id) => !selectedLocked.includes(id)),
+          });
+          log("result", `Unlock: ${selectedLocked.length} object(s) unlocked.`);
+        } else {
+          const count = lockedMeshIdsRef.current.length;
+          commit({ lockedMeshIds: [] });
+          log("result", `Unlock: all objects unlocked (${count}).`);
+        }
+        return;
+      }
+
+      /* ---- Analysis ---- */
+      if (name === "What" || name === "Volume" || name === "Area" || name === "BoundingBox") {
+        const targets = resolveSelected();
+        const meshes = targets.length > 0 ? targets : allMeshesNow();
+        if (meshes.length === 0) {
+          log("error", `${name}: no objects in the scene yet.`);
+          return;
+        }
+        if (name === "What" && targets.length === 0) {
+          log(
+            "info",
+            `What: ${meshes.length} object(s), ${sceneCurvesRef.current.length} scene curve(s) ` +
+              `on ${new Set(meshes.map((m) => m.layer)).size} layer(s) — select objects for per-object detail.`,
+          );
+          return;
+        }
+        let totalVolume = 0;
+        let totalArea = 0;
+        const unionMin: Pt = [Infinity, Infinity, Infinity];
+        const unionMax: Pt = [-Infinity, -Infinity, -Infinity];
+        for (const mesh of meshes) {
+          const stats = computeMeshStats(mesh);
+          totalVolume += Math.abs(stats.volume);
+          totalArea += stats.area;
+          for (let i = 0; i < 3; i += 1) {
+            unionMin[i] = Math.min(unionMin[i] as number, stats.min[i] as number);
+            unionMax[i] = Math.max(unionMax[i] as number, stats.max[i] as number);
+          }
+          if (name === "What") {
+            log(
+              "result",
+              `What ${mesh.name} [${mesh.layer}]: ${stats.vertices} verts · ${stats.triangles} tris · ` +
+                `volume ${fmt2(Math.abs(stats.volume))} · area ${fmt2(stats.area)} · ` +
+                `bbox ${fmtVec(stats.min)} → ${fmtVec(stats.max)} (center ${fmtVec(stats.center)})`,
+            );
+          } else if (name === "Volume") {
+            log("result", `Volume ${mesh.name}: ${fmt2(Math.abs(stats.volume))} mm³ (signed ${fmt2(stats.volume)})`);
+          } else if (name === "Area") {
+            log("result", `Area ${mesh.name}: ${fmt2(stats.area)} mm²`);
+          }
+        }
+        if (name === "Volume") {
+          log("result", `Volume total: ${fmt2(totalVolume)} mm³ across ${meshes.length} object(s).`);
+        } else if (name === "Area") {
+          log("result", `Area total: ${fmt2(totalArea)} mm² across ${meshes.length} object(s).`);
+        } else if (name === "BoundingBox") {
+          const size: Pt = [
+            (unionMax[0] as number) - (unionMin[0] as number),
+            (unionMax[1] as number) - (unionMin[1] as number),
+            (unionMax[2] as number) - (unionMin[2] as number),
+          ];
+          log(
+            "result",
+            `BoundingBox (${meshes.length} object(s)): min ${fmtVec(unionMin)} · max ${fmtVec(unionMax)} · size ${fmtVec(size)}`,
+          );
+        }
+        return;
+      }
+
+      if (name === "Distance") {
+        const targets = resolveSelected();
+        let a: Pt = [0, 0, 0];
+        let b: Pt;
+        let label: string;
+        if (targets.length >= 2) {
+          a = computeMeshStats(targets[0] as TriMeshData).center;
+          b = computeMeshStats(targets[1] as TriMeshData).center;
+          label = `${(targets[0] as TriMeshData).name} ↔ ${(targets[1] as TriMeshData).name} (centers)`;
+        } else if (targets.length === 1) {
+          b = computeMeshStats(targets[0] as TriMeshData).center;
+          label = `origin ↔ ${(targets[0] as TriMeshData).name} (center)`;
+        } else {
+          b = cursorPos;
+          label = "origin ↔ cursor (CPlane)";
+        }
+        const dist = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+        log("result", `Distance ${label}: ${fmt2(dist)} mm — ${fmtVec(a)} → ${fmtVec(b)}`);
+        return;
+      }
+
+      if (name === "Help") {
+        setShortcutsOpen(true);
+        log(
+          "info",
+          `Help: ${RHINO_COMMAND_CATALOG.length} Rhino commands loaded. ` +
+            "Type any command (or alias like ZE/M/CO) in the Command: line; interactive commands open ( Key=Value ) options — Enter/Space accepts, Esc cancels.",
+        );
+        return;
+      }
+
+      /* ---- View ---- */
+      if (name === "ZoomExtents") {
+        setFitSignal((s) => s + 1);
+        log("result", "ZoomExtents: fitting all objects in view.");
+        return;
+      }
+      if (name === "ZoomSelected") {
+        setFitSelectedSignal((s) => s + 1);
+        log("result", "ZoomSelected: fitting the selection in view.");
+        return;
+      }
+      if (name === "4View") {
+        setViewportLayout("4view");
+        log("result", "4View: Top / Perspective / Front / Right split viewports.");
+        return;
+      }
+      const cameraPresetCmd = CAMERA_BY_COMMAND[name];
+      if (cameraPresetCmd) {
+        setViewportLayout("single");
+        setCameraPreset(cameraPresetCmd);
+        log("result", `Viewport: ${name}.`);
+        return;
+      }
+
+      /* ---- Display modes ---- */
+      const displayCmd = DISPLAY_BY_COMMAND[name];
+      if (displayCmd) {
+        setDisplayMode(displayCmd);
+        log("result", `Display mode: ${name}.`);
+        return;
+      }
+
+      /* ---- Modeling aids ---- */
+      if (name === "Grid" || name === "Ortho" || name === "Osnap" || name === "Gumball") {
+        const key: AidKey =
+          name === "Grid" ? "showGrid" : name === "Ortho" ? "ortho" : name === "Osnap" ? "osnap" : "gumball";
+        const next = !aids[key];
+        toggleAid(key);
+        log("result", `${name}: ${next ? "ON" : "OFF"}.`);
+        return;
+      }
+
+      /* ---- Blueprint ---- */
+      if (name === "Build") {
+        const res = await compileGraph(graphRef.current);
+        if (res) {
+          const errors = res.diagnostics.filter((d) => d.severity.toLowerCase().includes("error")).length;
+          log(
+            errors > 0 ? "error" : "result",
+            `Build “${graphRef.current.name}”: ${res.meshes.length} meshes · ${res.curves.length} curves · ` +
+              `${res.total_duration_ms.toFixed(1)} ms${errors ? ` · ${errors} error(s) — see Diagnostics` : " · no errors"}.`,
+          );
+        } else {
+          log("error", "Build failed — see the Diagnostics strip.");
+        }
+        return;
+      }
+      if (name === "Grasshopper") {
+        setLayoutMode((prev) => (prev === "viewport" ? "split" : prev));
+        log("result", "Grasshopper: UE Blueprint canvas shown (F4 toggles the split).");
+        return;
+      }
+
+      const suggestion = suggestCommands(name, 1)[0];
+      log(
+        "error",
+        `Error: command “${name}” is not implemented yet.` +
+          (suggestion ? ` Did you mean ${suggestion.name}?` : ""),
+      );
     },
-    [compileGraph, doExport, insertPreset, insertPrimitive, presets, handlePresetSelect],
+    [
+      aids,
+      bakeTransformed,
+      commit,
+      compileGraph,
+      cursorPos,
+      doExport,
+      doRedo,
+      doUndo,
+      finishCreatedCurve,
+      finishCreatedMesh,
+      insertPreset,
+      log,
+      presets,
+      pushHistory,
+      resolveSelected,
+      allMeshesNow,
+    ],
   );
 
-  /* ---------------- imported CAD ---------------- */
-  const handleImportMeshes = useCallback((imported: TriMeshData[]) => {
-    if (imported.length === 0) return;
-    setResult((prev) => {
-      const existing = new Set((prev?.meshes ?? []).map((m) => m.id));
-      const fresh = imported.map((m, i) =>
-        existing.has(m.id) ? { ...m, id: `${m.id}_import_${i}` } : m,
-      );
-      const base: EvaluationResult = prev ?? {
-        meshes: [],
-        curves: [],
-        diagnostics: [],
-        timings: [],
-        total_duration_ms: 0,
-        freecad_sync_requested: false,
-        step_export_path: null,
-      };
-      const next = { ...base, meshes: [...base.meshes, ...fresh] };
-      resultRef.current = next;
-      return next;
+  /* Aid toggles need a stable definition before executeParsed's closure above
+     re-renders; function declaration via const below is assigned each render
+     through the closure variable hoisting trick — instead define directly. */
+  function toggleAid(key: AidKey): void {
+    setAids((prev) => {
+      switch (key) {
+        case "gridSnap":
+          return { ...prev, gridSnap: !prev.gridSnap };
+        case "ortho":
+          return { ...prev, ortho: !prev.ortho };
+        case "planar":
+          return { ...prev, planar: !prev.planar };
+        case "osnap":
+          return { ...prev, osnap: !prev.osnap };
+        case "smartTrack":
+          return { ...prev, smartTrack: !prev.smartTrack };
+        case "gumball":
+          return { ...prev, gumball: !prev.gumball };
+        case "showGrid":
+          return { ...prev, showGrid: !prev.showGrid };
+        case "recordHistory":
+          return { ...prev, recordHistory: !prev.recordHistory };
+      }
     });
-    setStatus(`Imported ${imported.length} CAD mesh(es) into the scene.`);
+  }
+
+  const repeatLast = useCallback(() => {
+    if (activePrompt) {
+      // handled by acceptPrompt through actionsRef below
+      return;
+    }
+    const last = lastExecutedRef.current;
+    if (!last) {
+      log("info", "Nothing to repeat yet — run a command first.");
+      return;
+    }
+    log("command", last.spec.name);
+    void executeParsed({ ...last, options: { ...last.options } });
+  }, [activePrompt, executeParsed, log]);
+
+  /* ---------------- raw command entry / interactive prompt ---------------- */
+  const executeRaw = useCallback(
+    async (raw: string): Promise<void> => {
+      const text = raw.trim();
+      if (!text) {
+        repeatLast();
+        return;
+      }
+      const parsed = resolveCommandInput(text);
+      if (!parsed) {
+        const firstToken = text.split(/\s+/)[0] ?? text;
+        const suggestions = suggestCommands(firstToken, 3).map((s) => s.name);
+        log(
+          "error",
+          `Unknown command “${firstToken}”.${suggestions.length ? ` Did you mean: ${suggestions.join(", ")}?` : " Type Help for the command list."}`,
+        );
+        return;
+      }
+      log("command", text);
+      if (parsed.spec.interactive && !parsed.hasExplicitArgs && (parsed.spec.options?.length ?? 0) > 0) {
+        setActivePrompt({ spec: parsed.spec, values: { ...parsed.options } });
+        log("info", `${parsed.spec.prompt} ${formatCommandOptions(parsed.spec, parsed.options)}`);
+        return;
+      }
+      lastExecutedRef.current = { ...parsed, options: { ...parsed.options } };
+      setLastCommand(parsed.spec.name);
+      await executeParsed(parsed);
+    },
+    [executeParsed, log, repeatLast],
+  );
+
+  const acceptPrompt = useCallback(() => {
+    if (!activePrompt) return;
+    const parsed: ParsedCommand = {
+      spec: activePrompt.spec,
+      rawArgs: "",
+      options: { ...activePrompt.values },
+      hasExplicitArgs: true,
+    };
+    setActivePrompt(null);
+    lastExecutedRef.current = parsed;
+    setLastCommand(parsed.spec.name);
+    log("command", `${parsed.spec.name} ${formatCommandOptions(parsed.spec, parsed.options)}`.trim());
+    void executeParsed(parsed);
+  }, [activePrompt, executeParsed, log]);
+
+  const cancelPrompt = useCallback(() => {
+    if (!activePrompt) return;
+    log("info", `${activePrompt.spec.name}: cancelled.`);
+    setActivePrompt(null);
+  }, [activePrompt, log]);
+
+  const updatePromptOption = useCallback(
+    (key: string, value: string) => {
+      setActivePrompt((prev) => {
+        if (!prev) return prev;
+        const canonical =
+          prev.spec.options?.find((o) => o.key.toLowerCase() === key.toLowerCase())?.key ?? key;
+        return { ...prev, values: { ...prev.values, [canonical]: value } };
+      });
+    },
+    [],
+  );
+
+  const runCommand = useCallback(
+    (cmd: string) => {
+      void executeRaw(cmd);
+    },
+    [executeRaw],
+  );
+
+  /* ---------------- viewport callbacks ---------------- */
+  const handleSelectMeshes = useCallback(
+    (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => {
+      blueprintFocusRef.current = false;
+      const locked = new Set(lockedMeshIdsRef.current);
+      const deleted = new Set(deletedMeshIdsRef.current);
+      const valid = ids.filter((id) => !locked.has(id) && !deleted.has(id));
+      setSelectedMeshIds((prev) => {
+        if (mode === "replace") return valid;
+        if (mode === "add") return Array.from(new Set([...prev, ...valid]));
+        if (mode === "toggle") {
+          const set = new Set(prev);
+          for (const id of valid) {
+            if (set.has(id)) set.delete(id);
+            else set.add(id);
+          }
+          return Array.from(set);
+        }
+        const remove = new Set(valid);
+        return prev.filter((id) => !remove.has(id));
+      });
+    },
+    [],
+  );
+
+  const handleGumballTransform = useCallback(
+    (ids: string[], delta: GumballTransformDelta) => {
+      const locked = new Set(lockedMeshIdsRef.current);
+      const sources = allMeshesNow().filter((m) => ids.includes(m.id) && !locked.has(m.id));
+      if (sources.length === 0) return;
+      const baked = bakeTransformed(
+        sources,
+        (m) =>
+          transformMeshLocal(m, {
+            translate: delta.translate,
+            rotateDeg: delta.rotateDeg,
+            scale: delta.scale,
+            pivot: delta.pivot,
+          }),
+        "replace",
+      );
+      commit(
+        {
+          sceneMeshes: baked.sceneMeshes,
+          hiddenMeshIds: baked.hiddenMeshIds,
+          selectedMeshIds: baked.newIds,
+        },
+        true,
+      );
+      lastCreatedIdsRef.current = baked.newIds;
+      log("result", `Gumball ${delta.mode}: transformed ${sources.length} object(s) (Ctrl+Z to undo).`);
+    },
+    [allMeshesNow, bakeTransformed, commit, log],
+  );
+
+  const handleGumballModeChange = useCallback((mode: GumballMode) => {
+    setAids((prev) => ({ ...prev, gumballMode: mode, gumball: true }));
   }, []);
 
-  /* ---------------- scene sidebar data ---------------- */
-  const layers = useMemo(() => {
-    const map = new Map<string, TriMeshData[]>();
-    (result?.meshes ?? []).forEach((m) => {
-      const layer = m.layer || "Default";
-      const arr = map.get(layer) ?? [];
-      arr.push(m);
-      map.set(layer, arr);
-    });
-    return Array.from(map.entries()).map(([name, meshes]) => ({ name, meshes }));
-  }, [result]);
+  const handleOpenMmb = useCallback((pos: { x: number; y: number }) => {
+    setMmbPosition(pos);
+    setMmbOpen(true);
+  }, []);
 
-  const curveKinds = useMemo(() => {
-    const map = new Map<string, number>();
-    (result?.curves ?? []).forEach((c) => map.set(c.kind, (map.get(c.kind) ?? 0) + 1));
-    return Array.from(map.entries());
-  }, [result]);
+  const closeMmb = useCallback(() => {
+    setMmbOpen(false);
+    setMmbPinned(false);
+  }, []);
 
-  const hiddenSet = useMemo(() => new Set(hiddenMeshIds), [hiddenMeshIds]);
-  const toggleMesh = (id: string) =>
-    setHiddenMeshIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-  const toggleLayer = (ids: string[]) => {
-    const allHidden = ids.every((id) => hiddenSet.has(id));
-    setHiddenMeshIds((prev) => {
-      if (allHidden) return prev.filter((x) => !ids.includes(x));
-      return Array.from(new Set([...prev, ...ids]));
-    });
+  const focusCommandBar = useCallback((seed: string) => {
+    setFocusRequest((prev) => ({ seq: (prev?.seq ?? 0) + 1, seedText: seed }));
+  }, []);
+
+  const handleEscape = useCallback(() => {
+    if (activePrompt) {
+      cancelPrompt();
+      return;
+    }
+    if (mmbOpen) {
+      closeMmb();
+      return;
+    }
+    if (shortcutsOpen) {
+      setShortcutsOpen(false);
+      return;
+    }
+    if (freeCadOpen) {
+      setFreeCadOpen(false);
+      return;
+    }
+    selectedMeshIdsRef.current = [];
+    setSelectedMeshIds([]);
+  }, [activePrompt, cancelPrompt, closeMmb, freeCadOpen, mmbOpen, shortcutsOpen]);
+
+  const handleDeleteSmart = useCallback(() => {
+    if (blueprintFocusRef.current && selectedNodeId) {
+      pushHistory();
+      const g = graphRef.current;
+      const next: BlueprintGraph = {
+        ...g,
+        nodes: g.nodes.filter((n) => n.id !== selectedNodeId),
+        wires: g.wires.filter((w) => w.from_node !== selectedNodeId && w.to_node !== selectedNodeId),
+      };
+      graphRef.current = next;
+      setGraph(next);
+      setSelectedNodeId(null);
+      log("result", `Deleted Blueprint node ${selectedNodeId}.`);
+      return;
+    }
+    void executeRaw("Delete");
+  }, [executeRaw, log, pushHistory, selectedNodeId]);
+
+  /* Keep the one-shot keyboard listener pointed at the latest closures. */
+  actionsRef.current = {
+    undo: doUndo,
+    redo: doRedo,
+    executeRaw,
+    repeatLast: () => {
+      if (activePrompt) acceptPrompt();
+      else repeatLast();
+    },
+    acceptPrompt,
+    cancelPrompt,
+    escape: handleEscape,
+    deleteSmart: handleDeleteSmart,
+    focusCommand: focusCommandBar,
+    toggleBlueprintLayout: () =>
+      setLayoutMode((prev) => (prev === "blueprint" ? "split" : "blueprint")),
+    toggleGridSnap: () => toggleAid("gridSnap"),
+    help: () => {
+      void executeRaw("Help");
+    },
   };
 
-  const selectedMesh = (result?.meshes ?? []).find((m) => m.id === selectedMeshId) ?? null;
+  /* ---------------- global Rhino keyboard shortcuts + type-to-command ---------------- */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const a = actionsRef.current;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName ?? "";
+      const inField =
+        tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable === true;
+      const key = e.key;
+
+      /* Function keys work everywhere. */
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (key === "F1") {
+          e.preventDefault();
+          a.help();
+          return;
+        }
+        if (key === "F4") {
+          e.preventDefault();
+          a.toggleBlueprintLayout();
+          return;
+        }
+        if (key === "F7") {
+          e.preventDefault();
+          a.executeRaw("Grid");
+          return;
+        }
+        if (key === "F8") {
+          e.preventDefault();
+          a.executeRaw("Ortho");
+          return;
+        }
+        if (key === "F9") {
+          e.preventDefault();
+          a.toggleGridSnap();
+          return;
+        }
+        if (key === "F10") {
+          e.preventDefault();
+          a.executeRaw("Gumball");
+          return;
+        }
+        if (key === "F3") {
+          e.preventDefault();
+          a.executeRaw("Osnap");
+          return;
+        }
+      }
+
+      if (e.ctrlKey || e.metaKey) {
+        const k = key.toLowerCase();
+        if (k === "z" && !e.shiftKey) {
+          e.preventDefault();
+          a.undo();
+          return;
+        }
+        if (k === "y" || (k === "z" && e.shiftKey)) {
+          e.preventDefault();
+          a.redo();
+          return;
+        }
+        if (k === "b") {
+          e.preventDefault();
+          void a.executeRaw("Build");
+          return;
+        }
+        if (e.shiftKey && k === "e") {
+          e.preventDefault();
+          void a.executeRaw("ZoomExtents");
+          return;
+        }
+        if (e.shiftKey && k === "s") {
+          e.preventDefault();
+          void a.executeRaw("ZoomSelected");
+          return;
+        }
+        if (!inField && k === "a") {
+          e.preventDefault();
+          void a.executeRaw("SelAll");
+          return;
+        }
+        if (!inField && e.altKey && k === "h") {
+          e.preventDefault();
+          void a.executeRaw("Show");
+          return;
+        }
+        if (!inField && k === "h") {
+          e.preventDefault();
+          void a.executeRaw("Hide");
+          return;
+        }
+        return;
+      }
+
+      if (inField || e.altKey) return;
+
+      if (key === "Escape") {
+        a.escape();
+        return;
+      }
+      if (key === "Enter" || key === " ") {
+        e.preventDefault();
+        a.repeatLast();
+        return;
+      }
+      if (key === "Delete" || key === "Backspace") {
+        e.preventDefault();
+        a.deleteSmart();
+        return;
+      }
+      if (key.length === 1 && /[a-zA-Z0-9]/.test(key)) {
+        a.focusCommand(key);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  /* ---------------- derived render data ---------------- */
+  const allMeshesRender = useMemo(() => {
+    const deleted = new Set(deletedMeshIds);
+    return [...(result?.meshes ?? []), ...sceneMeshes].filter((m) => !deleted.has(m.id));
+  }, [result, sceneMeshes, deletedMeshIds]);
+
+  const selectedRender = useMemo(
+    () => allMeshesRender.filter((m) => selectedMeshIds.includes(m.id)),
+    [allMeshesRender, selectedMeshIds],
+  );
+
+  const viewportHiddenIds = useMemo(
+    () => Array.from(new Set([...hiddenMeshIds, ...deletedMeshIds])),
+    [hiddenMeshIds, deletedMeshIds],
+  );
+
+  const selectedStats = useMemo(
+    () => selectedRender.map((mesh) => ({ mesh, stats: computeMeshStats(mesh) })),
+    [selectedRender],
+  );
+
+  const layerInfos = useMemo(() => {
+    const map = new Map<string, { name: string; color: [number, number, number]; meshIds: string[] }>();
+    for (const l of layers) map.set(l.name, { name: l.name, color: l.color, meshIds: [] });
+    for (const m of allMeshesRender) {
+      const name = m.layer || "Default";
+      let info = map.get(name);
+      if (!info) {
+        info = { name, color: m.color, meshIds: [] };
+        map.set(name, info);
+      }
+      info.meshIds.push(m.id);
+    }
+    return Array.from(map.values());
+  }, [layers, allMeshesRender]);
+
+  const hiddenSet = useMemo(() => new Set(hiddenMeshIds), [hiddenMeshIds]);
+  const lockedSet = useMemo(() => new Set(lockedMeshIds), [lockedMeshIds]);
+
+  const toggleLayerVisible = (name: string) => {
+    const info = layerInfos.find((l) => l.name === name);
+    if (!info || info.meshIds.length === 0) return;
+    const allHidden = info.meshIds.every((id) => hiddenSet.has(id));
+    commit({
+      hiddenMeshIds: allHidden
+        ? hiddenMeshIds.filter((id) => !info.meshIds.includes(id))
+        : Array.from(new Set([...hiddenMeshIds, ...info.meshIds])),
+    });
+    log("result", `Layer ${name}: ${allHidden ? "shown" : "hidden"} (${info.meshIds.length} object(s)).`);
+  };
+
+  const toggleLayerLock = (name: string) => {
+    const info = layerInfos.find((l) => l.name === name);
+    if (!info || info.meshIds.length === 0) return;
+    const allLocked = info.meshIds.every((id) => lockedSet.has(id));
+    if (allLocked) {
+      commit({ lockedMeshIds: lockedMeshIds.filter((id) => !info.meshIds.includes(id)) });
+      log("result", `Layer ${name}: unlocked (${info.meshIds.length} object(s)).`);
+    } else {
+      const idSet = new Set(info.meshIds);
+      commit({
+        lockedMeshIds: Array.from(new Set([...lockedMeshIds, ...info.meshIds])),
+        selectedMeshIds: selectedMeshIds.filter((id) => !idSet.has(id)),
+      });
+      log("result", `Layer ${name}: locked (${info.meshIds.length} object(s)).`);
+    }
+  };
+
+  const addLayer = () => {
+    const taken = new Set(layerInfos.map((l) => l.name));
+    let name = newLayerName.trim();
+    if (!name) {
+      let n = 1;
+      while (taken.has(`Layer ${n}`)) n += 1;
+      name = `Layer ${n}`;
+    }
+    if (taken.has(name)) {
+      log("error", `Layer “${name}” already exists.`);
+      return;
+    }
+    const color = LAYER_PALETTE[layers.length % LAYER_PALETTE.length] as [number, number, number];
+    commit({ layers: [...layers, { name, color }], activeLayer: name });
+    setNewLayerName("");
+    log("result", `Created layer “${name}” and made it current. New objects will land on it.`);
+  };
+
   const presetValue = presets.some((p) => p.name === graph.name) ? graph.name : "";
   const sortedTimings = useMemo(
     () => [...(result?.timings ?? [])].sort((a, b) => b.duration_us - a.duration_us).slice(0, 7),
@@ -495,6 +2267,48 @@ export default function App() {
     return m;
   }, [graph]);
 
+  const statRow = (label: string, value: string) => (
+    <div
+      style={{
+        display: "flex",
+        justifyContent: "space-between",
+        gap: 10,
+        padding: "3px 0",
+        borderBottom: "1px solid var(--line)",
+        fontSize: 11.5,
+      }}
+    >
+      <span style={{ color: "var(--text-3)" }}>{label}</span>
+      <span style={{ fontFamily: "var(--mono)", textAlign: "right", color: "var(--text-0)" }}>{value}</span>
+    </div>
+  );
+
+  const quickBtnStyle: CSSProperties = {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 4,
+    padding: "4px 8px",
+    borderRadius: 6,
+    border: "1px solid var(--line-strong)",
+    background: "#0d1117",
+    color: "var(--text-1)",
+    fontSize: 11,
+    fontWeight: 600,
+  };
+
+  const dockTabBtn = (tab: DockTab): CSSProperties => ({
+    flex: 1,
+    padding: "6px 4px",
+    border: "none",
+    borderBottom: dockTab === tab ? "2px solid var(--accent)" : "2px solid transparent",
+    background: dockTab === tab ? "#232b36" : "transparent",
+    color: dockTab === tab ? "#bfe3ff" : "var(--text-2)",
+    fontSize: 11.5,
+    fontWeight: dockTab === tab ? 800 : 600,
+  });
+
+  const singleStats = selectedStats.length === 1 ? (selectedStats[0] as { mesh: TriMeshData; stats: ReturnType<typeof computeMeshStats> }) : null;
+
   return (
     <div className="app">
       {/* ======================= Top bar ======================= */}
@@ -505,13 +2319,16 @@ export default function App() {
           </span>
           <div className="topbar__titles">
             <h1>OpenRhino-RS</h1>
-            <p>Parametric CAD · UE Blueprint · FreeCAD Live Bridge</p>
+            <p>Rhino 8/9 · UE Blueprint · FreeCAD Live Bridge</p>
           </div>
         </div>
 
-        <span className={`runtime-badge${isTauri ? " is-tauri" : " is-browser"}`} title={isTauri ? "Commands run in the Rust core via Tauri v2" : "Browser preview: lightweight JS evaluator bridge"}>
+        <span
+          className={`runtime-badge${isTauri ? " is-tauri" : " is-browser"}`}
+          title={isTauri ? "Commands run in the Rust core via Tauri v2" : "Browser preview: lightweight JS evaluator bridge"}
+        >
           <span className="runtime-badge__dot" />
-          {isTauri ? "Rust / Tauri Runtime" : "Browser Preview"}
+          {isTauri ? "Rust / Tauri" : "Browser Preview"}
         </span>
 
         <label className="topbar__preset">
@@ -535,21 +2352,52 @@ export default function App() {
           </select>
         </label>
 
-        <span className="topbar__spacer" />
+        <span
+          title={status}
+          style={{
+            flex: "1 1 160px",
+            minWidth: 120,
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+            color: "var(--text-2)",
+            fontSize: 11.5,
+          }}
+        >
+          {status}
+        </span>
 
+        <button
+          type="button"
+          className="topbar-btn"
+          disabled={past.length === 0}
+          onClick={doUndo}
+          title="Undo (Ctrl+Z)"
+        >
+          <Undo2 size={14} /> Undo
+        </button>
+        <button
+          type="button"
+          className="topbar-btn"
+          disabled={future.length === 0}
+          onClick={doRedo}
+          title="Redo (Ctrl+Y)"
+        >
+          <Redo2 size={14} /> Redo
+        </button>
         <button type="button" className="topbar-btn" onClick={() => void doExport("step")} title="Export current geometry as STEP AP214">
-          <Download size={14} /> Quick Export STEP
+          <Download size={14} /> Export STEP
         </button>
         <button type="button" className="topbar-btn topbar-btn--freecad" onClick={() => setFreeCadOpen(true)} title="Open the FreeCAD Live Bridge">
-          <Rocket size={14} /> FreeCAD Sync
+          <Rocket size={14} /> FreeCAD Live Sync
         </button>
 
         <div className="layout-seg" role="group" aria-label="Layout mode">
           {(
             [
               { id: "split", label: "Split" },
-              { id: "viewport", label: "3D Viewport" },
-              { id: "blueprint", label: "Blueprint" },
+              { id: "viewport", label: "Rhino 3D" },
+              { id: "blueprint", label: "UE Blueprint" },
             ] as { id: LayoutMode; label: string }[]
           ).map((m) => (
             <button
@@ -564,163 +2412,124 @@ export default function App() {
         </div>
       </header>
 
-      {/* ======================= Rhino command bar ======================= */}
-      <CommandBar status={status} onCommand={handleCommand} />
+      {/* ======================= Command line ======================= */}
+      <CommandBar
+        logs={logs}
+        activePrompt={activePrompt}
+        lastCommand={lastCommand}
+        focusRequest={focusRequest}
+        onExecuteRaw={executeRaw}
+        onUpdatePromptOption={updatePromptOption}
+        onAcceptPrompt={acceptPrompt}
+        onCancelPrompt={cancelPrompt}
+        onRepeatLast={() => actionsRef.current.repeatLast()}
+        onClearLogs={() => setLogs([])}
+      />
 
-      {/* ======================= Workspace ======================= */}
-      <main className={`workspace workspace--${layoutMode}`}>
+      {/* ======================= Ribbon ======================= */}
+      <RhinoTopToolbar
+        activeTab={ribbonTab}
+        onTabChange={setRibbonTab}
+        displayMode={displayMode}
+        viewportLayout={viewportLayout}
+        gumballEnabled={aids.gumball}
+        onRunCommand={runCommand}
+        onOpenFreeCad={() => setFreeCadOpen(true)}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+      />
+
+      {/* ======================= Main body ======================= */}
+      <main
+        className="workspace"
+        style={{
+          flex: "1 1 auto",
+          minHeight: 0,
+          display: "flex",
+          flexDirection: "row",
+          overflow: "hidden",
+        }}
+      >
+        <RhinoLeftSidebar
+          activeCommand={activePrompt?.spec.name ?? lastCommand}
+          onRunCommand={runCommand}
+        />
+
         {layoutMode !== "blueprint" && (
-          <section className="pane pane--viewport">
-            <div className="pane-header">
-              <Box size={14} />
-              <span>3D Viewport — {graph.name}</span>
-              <span className="pane-header__dim">Z-up · XY construction plane · click object to select</span>
-              <span className="pane-header__spacer" />
-              <button
-                type="button"
-                className={`pane-toggle${showSidebar ? " is-on" : ""}`}
-                onClick={() => setShowSidebar((v) => !v)}
-                title="Toggle Scene Objects / Layers sidebar"
-              >
-                <Layers size={13} /> Scene
-              </button>
-            </div>
-            <div className="viewport-row">
-              <Viewport3D
-                result={result}
-                displayMode={displayMode}
-                cameraPreset={cameraPreset}
-                hiddenMeshIds={hiddenMeshIds}
-                selectedMeshId={selectedMeshId}
-                fitSignal={fitSignal}
-                onDisplayModeChange={setDisplayMode}
-                onCameraPresetChange={setCameraPreset}
-                onSelectMesh={setSelectedMeshId}
-              />
-              {showSidebar && (
-                <aside className="scene-sidebar">
-                  <div className="scene-sidebar__section">
-                    <h3>
-                      <Layers size={12} /> Layers
-                    </h3>
-                    {layers.length === 0 && <p className="scene-sidebar__empty">No layers — compile to generate geometry.</p>}
-                    {layers.map((layer) => {
-                      const allHidden = layer.meshes.every((m) => hiddenSet.has(m.id));
-                      const tris = layer.meshes.reduce((s, m) => s + Math.floor(m.indices.length / 3), 0);
-                      return (
-                        <div key={layer.name} className="layer-row">
-                          <span className="layer-row__name" title={layer.name}>{layer.name}</span>
-                          <span className="layer-row__count">{layer.meshes.length} obj · {tris.toLocaleString()} tri</span>
-                          <button
-                            type="button"
-                            className="eye-btn"
-                            onClick={() => toggleLayer(layer.meshes.map((m) => m.id))}
-                            title={allHidden ? "Show layer" : "Hide layer"}
-                            aria-label={`${allHidden ? "Show" : "Hide"} layer ${layer.name}`}
-                          >
-                            {allHidden ? <EyeOff size={13} /> : <Eye size={13} />}
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <div className="scene-sidebar__section">
-                    <h3>Scene Objects</h3>
-                    {(result?.meshes ?? []).length === 0 && (
-                      <p className="scene-sidebar__empty">No objects yet.</p>
-                    )}
-                    {(result?.meshes ?? []).map((mesh) => {
-                      const hidden = hiddenSet.has(mesh.id);
-                      const col = mesh.color;
-                      const maxC = Math.max(col[0], col[1], col[2], 1);
-                      const div = maxC > 1.001 ? 255 : 1;
-                      const rgb = `rgb(${Math.round(col[0] / div * 255)}, ${Math.round(col[1] / div * 255)}, ${Math.round(col[2] / div * 255)})`;
-                      return (
-                        <div
-                          key={mesh.id}
-                          className={`object-row${mesh.id === selectedMeshId ? " is-selected" : ""}${hidden ? " is-hidden" : ""}`}
-                          onClick={() => setSelectedMeshId(mesh.id)}
-                          title={`${mesh.name} · ${mesh.layer}`}
-                        >
-                          <span className="object-row__swatch" style={{ background: rgb }} />
-                          <span className="object-row__main">
-                            <span className="object-row__name">{mesh.name || mesh.id}</span>
-                            <span className="object-row__sub">
-                              {mesh.layer} · {Math.floor(mesh.indices.length / 3).toLocaleString()} tri
-                            </span>
-                          </span>
-                          <button
-                            type="button"
-                            className="eye-btn"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggleMesh(mesh.id);
-                            }}
-                            title={hidden ? "Show object" : "Hide object"}
-                            aria-label={`${hidden ? "Show" : "Hide"} ${mesh.name}`}
-                          >
-                            {hidden ? <EyeOff size={13} /> : <Eye size={13} />}
-                          </button>
-                        </div>
-                      );
-                    })}
-                    {curveKinds.length > 0 && (
-                      <>
-                        <h4 className="scene-sidebar__subhead">Curves</h4>
-                        {curveKinds.map(([kind, count]) => (
-                          <div key={kind} className="curve-row">
-                            <span className="curve-row__dot" />
-                            {kind} <span className="layer-row__count">× {count}</span>
-                          </div>
-                        ))}
-                      </>
-                    )}
-                  </div>
-
-                  {selectedMesh && (
-                    <div className="scene-sidebar__section scene-sidebar__details">
-                      <h3>Selected Object</h3>
-                      <dl>
-                        <dt>Name</dt><dd>{selectedMesh.name || selectedMesh.id}</dd>
-                        <dt>Layer</dt><dd>{selectedMesh.layer}</dd>
-                        <dt>Triangles</dt><dd>{Math.floor(selectedMesh.indices.length / 3).toLocaleString()}</dd>
-                        <dt>Vertices</dt><dd>{selectedMesh.positions.length.toLocaleString()}</dd>
-                        <dt>BBox min</dt><dd>{meshBounds(selectedMesh).min}</dd>
-                        <dt>BBox max</dt><dd>{meshBounds(selectedMesh).max}</dd>
-                      </dl>
-                    </div>
-                  )}
-                </aside>
-              )}
-            </div>
+          <section
+            className="pane pane--viewport"
+            style={{ flex: "1 1 0", minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" }}
+            onMouseDownCapture={() => {
+              blueprintFocusRef.current = false;
+            }}
+          >
+            <Viewport3D
+              result={result}
+              extraMeshes={sceneMeshes}
+              extraCurves={sceneCurves}
+              displayMode={displayMode}
+              cameraPreset={cameraPreset}
+              viewportLayout={viewportLayout}
+              hiddenMeshIds={viewportHiddenIds}
+              lockedMeshIds={lockedMeshIds}
+              selectedMeshIds={selectedMeshIds}
+              aids={aids}
+              fitSignal={fitSignal}
+              fitSelectedSignal={fitSelectedSignal}
+              onDisplayModeChange={setDisplayMode}
+              onCameraPresetChange={setCameraPreset}
+              onViewportLayoutChange={setViewportLayout}
+              onSelectMeshes={handleSelectMeshes}
+              onRepeatLastCommand={() => actionsRef.current.repeatLast()}
+              onOpenMmbPopup={handleOpenMmb}
+              onCursorMove={setCursorPos}
+              onGumballTransform={handleGumballTransform}
+              onGumballModeChange={handleGumballModeChange}
+            />
           </section>
         )}
 
         {layoutMode !== "viewport" && (
-          <section className="pane pane--blueprint">
-            <BlueprintCanvas
-              graph={graph}
-              catalog={catalog}
-              presets={presets}
-              result={result}
-              selectedNodeId={selectedNodeId}
-              onSelectedNodeChange={setSelectedNodeId}
-              onGraphChange={(g) => {
-                graphRef.current = g;
-                setGraph(g);
-              }}
-              onCompile={() => {
-                void compileGraph(graphRef.current);
-              }}
-              compiling={compiling}
-              autoEval={autoEval}
-              onAutoEvalChange={setAutoEval}
-              onPresetSelect={handlePresetSelect}
-            />
+          <section
+            className="pane pane--blueprint"
+            style={{
+              flex: layoutMode === "split" ? "1 1 0" : "1 1 auto",
+              minWidth: 0,
+              minHeight: 0,
+              display: "flex",
+              flexDirection: "column",
+              borderLeft: "1px solid #05070a",
+            }}
+            onMouseDownCapture={() => {
+              blueprintFocusRef.current = true;
+            }}
+          >
+            <div style={{ flex: "1 1 auto", minHeight: 0, display: "flex", flexDirection: "column" }}>
+              <BlueprintCanvas
+                graph={graph}
+                catalog={catalog}
+                presets={presets}
+                result={result}
+                selectedNodeId={selectedNodeId}
+                onSelectedNodeChange={(id) => {
+                  setSelectedNodeId(id);
+                  if (id) blueprintFocusRef.current = true;
+                }}
+                onGraphChange={(g) => {
+                  graphRef.current = g;
+                  setGraph(g);
+                }}
+                onCompile={() => {
+                  void compileGraph(graphRef.current);
+                }}
+                compiling={compiling}
+                autoEval={autoEval}
+                onAutoEvalChange={setAutoEval}
+                onPresetSelect={handlePresetSelect}
+              />
+            </div>
 
-            {/* ---------- Diagnostics / timings ---------- */}
-            <div className="diagnostics-bar">
+            {/* ---------- Diagnostics / Timings ---------- */}
+            <div className="diagnostics-bar" style={{ flex: "none" }}>
               <div className="diagnostics-bar__head">
                 <span>
                   <Activity size={13} /> Diagnostics / Timings
@@ -755,7 +2564,10 @@ export default function App() {
                     const sev = d.severity.toLowerCase();
                     const isError = sev.includes("error") || sev.includes("fatal");
                     return (
-                      <div key={i} className={`diag-row${isError ? " is-error" : sev.includes("warn") ? " is-warn" : ""}`}>
+                      <div
+                        key={`${d.node_id ?? "diag"}-${i}`}
+                        className={`diag-row${isError ? " is-error" : sev.includes("warn") ? " is-warn" : ""}`}
+                      >
                         {isError ? <AlertTriangle size={12} /> : <CheckCircle2 size={12} />}
                         <span className="diag-row__sev">{d.severity}</span>
                         {d.node_id && (
@@ -784,15 +2596,541 @@ export default function App() {
             </div>
           </section>
         )}
+
+        {/* ======================= Right Dock ======================= */}
+        {dockOpen ? (
+          <aside
+            aria-label="Rhino dock"
+            style={{
+              flex: "none",
+              width: 300,
+              minWidth: 240,
+              minHeight: 0,
+              display: "flex",
+              flexDirection: "column",
+              background: "var(--bg-2)",
+              borderLeft: "1px solid #05070a",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "stretch", borderBottom: "1px solid var(--line)", flex: "none" }}>
+              <button type="button" style={dockTabBtn("properties")} onClick={() => setDockTab("properties")}>
+                Properties
+              </button>
+              <button type="button" style={dockTabBtn("layers")} onClick={() => setDockTab("layers")}>
+                <Layers size={12} style={{ verticalAlign: "-2px", marginRight: 4 }} />
+                Layers
+              </button>
+              <button type="button" style={dockTabBtn("shortcuts")} onClick={() => setDockTab("shortcuts")}>
+                Shortcuts
+              </button>
+              <button
+                type="button"
+                title="Collapse dock"
+                onClick={() => setDockOpen(false)}
+                style={{
+                  flex: "none",
+                  width: 30,
+                  display: "grid",
+                  placeItems: "center",
+                  background: "transparent",
+                  border: "none",
+                  borderLeft: "1px solid var(--line)",
+                  color: "var(--text-2)",
+                }}
+              >
+                <ChevronRight size={15} />
+              </button>
+            </div>
+
+            <div style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", padding: "10px 12px 14px" }}>
+              {dockTab === "properties" && (
+                <div>
+                  {selectedRender.length === 0 && (
+                    <>
+                      <p style={{ color: "var(--text-2)", fontSize: 12, lineHeight: 1.6, margin: "2px 0 10px" }}>
+                        Nothing selected. Click an object in the viewport, drag a Window/Crossing box, type{" "}
+                        <strong style={{ color: "var(--amber)" }}>SelAll</strong>, or press{" "}
+                        <strong style={{ color: "var(--amber)" }}>Ctrl+A</strong>.
+                      </p>
+                      {statRow("Objects", String(allMeshesRender.length))}
+                      {statRow("Scene curves", String(sceneCurves.length))}
+                      {statRow("Active layer", activeLayer)}
+                      {statRow("Undo depth", `${past.length} / redo ${future.length}`)}
+                    </>
+                  )}
+
+                  {singleStats && (
+                    <>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
+                        <span
+                          style={{
+                            width: 16,
+                            height: 16,
+                            borderRadius: 4,
+                            background: rgbCss(singleStats.mesh.color),
+                            border: "1px solid var(--line-strong)",
+                            flex: "none",
+                          }}
+                        />
+                        <div style={{ minWidth: 0 }}>
+                          <div
+                            style={{
+                              fontWeight: 700,
+                              fontSize: 13,
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            }}
+                            title={singleStats.mesh.name}
+                          >
+                            {singleStats.mesh.name || singleStats.mesh.id}
+                          </div>
+                          <div style={{ color: "var(--text-3)", fontSize: 10.5, fontFamily: "var(--mono)" }}>
+                            {singleStats.mesh.id}
+                          </div>
+                        </div>
+                      </div>
+                      {statRow("Layer", singleStats.mesh.layer)}
+                      {statRow("Position (center)", fmtVec(singleStats.stats.center))}
+                      {statRow(
+                        "Size (bbox)",
+                        fmtVec([
+                          singleStats.stats.max[0] - singleStats.stats.min[0],
+                          singleStats.stats.max[1] - singleStats.stats.min[1],
+                          singleStats.stats.max[2] - singleStats.stats.min[2],
+                        ]),
+                      )}
+                      {statRow("BBox min", fmtVec(singleStats.stats.min))}
+                      {statRow("BBox max", fmtVec(singleStats.stats.max))}
+                      {statRow("Triangles", singleStats.stats.triangles.toLocaleString())}
+                      {statRow("Vertices", singleStats.stats.vertices.toLocaleString())}
+                      {statRow("Volume", `${fmt2(Math.abs(singleStats.stats.volume))} mm³`)}
+                      {statRow("Area", `${fmt2(singleStats.stats.area)} mm²`)}
+                    </>
+                  )}
+
+                  {selectedRender.length > 1 && (
+                    <>
+                      <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>
+                        {selectedRender.length} objects selected
+                      </div>
+                      {statRow("Total volume", `${fmt2(selectedStats.reduce((s, x) => s + Math.abs(x.stats.volume), 0))} mm³`)}
+                      {statRow("Total area", `${fmt2(selectedStats.reduce((s, x) => s + x.stats.area, 0))} mm²`)}
+                      {statRow(
+                        "Triangles",
+                        selectedStats.reduce((s, x) => s + x.stats.triangles, 0).toLocaleString(),
+                      )}
+                      <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 4 }}>
+                        {selectedStats.map(({ mesh }) => (
+                          <div
+                            key={mesh.id}
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 7,
+                              fontSize: 11.5,
+                              padding: "3px 6px",
+                              borderRadius: 6,
+                              background: "#0d1117",
+                              border: "1px solid var(--line)",
+                            }}
+                          >
+                            <span
+                              style={{
+                                width: 10,
+                                height: 10,
+                                borderRadius: 3,
+                                background: rgbCss(mesh.color),
+                                flex: "none",
+                              }}
+                            />
+                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {mesh.name || mesh.id}
+                            </span>
+                            <span style={{ color: "var(--text-3)", marginLeft: "auto", flex: "none" }}>{mesh.layer}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
+
+                  <div style={{ marginTop: 12 }}>
+                    <div
+                      style={{
+                        fontSize: 10,
+                        fontWeight: 800,
+                        letterSpacing: "0.09em",
+                        textTransform: "uppercase",
+                        color: "var(--text-3)",
+                        marginBottom: 6,
+                      }}
+                    >
+                      Quick transform
+                    </div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                      <button type="button" style={quickBtnStyle} onClick={() => runCommand("Move")} title="Move selected (M)">
+                        <Move size={12} /> Move
+                      </button>
+                      <button type="button" style={quickBtnStyle} onClick={() => runCommand("Copy")} title="Copy selected (CO)">
+                        <Copy size={12} /> Copy
+                      </button>
+                      <button type="button" style={quickBtnStyle} onClick={() => runCommand("Rotate")} title="Rotate selected (RO)">
+                        <RotateCw size={12} /> Rotate
+                      </button>
+                      <button type="button" style={quickBtnStyle} onClick={() => runCommand("Scale")} title="Scale selected (SC)">
+                        <Scaling size={12} /> Scale
+                      </button>
+                      <button type="button" style={quickBtnStyle} onClick={() => runCommand("Mirror")} title="Mirror selected (MI)">
+                        <FlipHorizontal2 size={12} /> Mirror
+                      </button>
+                      <button type="button" style={quickBtnStyle} onClick={() => runCommand("Hide")} title="Hide selected (Ctrl+H)">
+                        <EyeOff size={12} /> Hide
+                      </button>
+                      <button type="button" style={quickBtnStyle} onClick={() => runCommand("Lock")} title="Lock selected">
+                        <Lock size={12} /> Lock
+                      </button>
+                      <button
+                        type="button"
+                        style={{ ...quickBtnStyle, color: "#ff8a80", borderColor: "#5a2b27" }}
+                        onClick={() => runCommand("Delete")}
+                        title="Delete selected (Del)"
+                      >
+                        <Trash2 size={12} /> Delete
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {dockTab === "layers" && (
+                <div>
+                  <p style={{ color: "var(--text-2)", fontSize: 11.5, lineHeight: 1.55, margin: "2px 0 10px" }}>
+                    Click a layer name to make it current — new Box/Cylinder/Curve commands land on it.
+                  </p>
+                  {layerInfos.map((info) => {
+                    const allHidden =
+                      info.meshIds.length > 0 && info.meshIds.every((id) => hiddenSet.has(id));
+                    const allLocked =
+                      info.meshIds.length > 0 && info.meshIds.every((id) => lockedSet.has(id));
+                    const isCurrent = info.name === activeLayer;
+                    return (
+                      <div
+                        key={info.name}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 7,
+                          padding: "6px 8px",
+                          marginBottom: 5,
+                          borderRadius: 8,
+                          border: "1px solid",
+                          borderColor: isCurrent ? "var(--accent)" : "var(--line)",
+                          background: isCurrent ? "#1d2f45" : "#0d1117",
+                        }}
+                      >
+                        <button
+                          type="button"
+                          title={isCurrent ? "Current layer" : "Set current layer"}
+                          onClick={() => {
+                            activeLayerRef.current = info.name;
+                            setActiveLayer(info.name);
+                          }}
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 7,
+                            flex: 1,
+                            minWidth: 0,
+                            background: "transparent",
+                            border: "none",
+                            color: "var(--text-0)",
+                            textAlign: "left",
+                            padding: 0,
+                          }}
+                        >
+                          <span
+                            style={{
+                              width: 11,
+                              height: 11,
+                              borderRadius: "50%",
+                              background: rgbCss(info.color),
+                              border: "1px solid var(--line-strong)",
+                              flex: "none",
+                            }}
+                          />
+                          <span
+                            style={{
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                              fontWeight: isCurrent ? 800 : 600,
+                              fontSize: 12.5,
+                            }}
+                          >
+                            {info.name}
+                          </span>
+                          {isCurrent && <Check size={13} style={{ color: "var(--amber)", flex: "none" }} />}
+                          <span style={{ color: "var(--text-3)", fontSize: 10.5, flex: "none" }}>
+                            {info.meshIds.length} obj
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          title={allHidden ? "Show layer" : "Hide layer"}
+                          aria-label={`${allHidden ? "Show" : "Hide"} layer ${info.name}`}
+                          onClick={() => toggleLayerVisible(info.name)}
+                          style={{
+                            display: "grid",
+                            placeItems: "center",
+                            width: 26,
+                            height: 26,
+                            borderRadius: 6,
+                            border: "none",
+                            background: "transparent",
+                            color: allHidden ? "var(--text-3)" : "var(--amber)",
+                          }}
+                        >
+                          {allHidden ? <EyeOff size={14} /> : <Eye size={14} />}
+                        </button>
+                        <button
+                          type="button"
+                          title={allLocked ? "Unlock layer" : "Lock layer"}
+                          aria-label={`${allLocked ? "Unlock" : "Lock"} layer ${info.name}`}
+                          onClick={() => toggleLayerLock(info.name)}
+                          style={{
+                            display: "grid",
+                            placeItems: "center",
+                            width: 26,
+                            height: 26,
+                            borderRadius: 6,
+                            border: "none",
+                            background: "transparent",
+                            color: allLocked ? "var(--amber)" : "var(--text-2)",
+                          }}
+                        >
+                          {allLocked ? <Lock size={14} /> : <LockOpen size={14} />}
+                        </button>
+                      </div>
+                    );
+                  })}
+                  <div style={{ display: "flex", gap: 6, marginTop: 10 }}>
+                    <input
+                      value={newLayerName}
+                      onChange={(e) => setNewLayerName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          addLayer();
+                        }
+                      }}
+                      placeholder="New layer name…"
+                      aria-label="New layer name"
+                      spellCheck={false}
+                      autoComplete="off"
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        padding: "6px 9px",
+                        borderRadius: 7,
+                        border: "1px solid var(--line-strong)",
+                        background: "#0d1117",
+                        color: "var(--text-0)",
+                        fontSize: 12,
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={addLayer}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 4,
+                        padding: "6px 10px",
+                        borderRadius: 7,
+                        border: "1px solid var(--line-strong)",
+                        background: "linear-gradient(180deg, #2b333f, #20262f)",
+                        color: "var(--text-0)",
+                        fontSize: 12,
+                        fontWeight: 700,
+                        flex: "none",
+                      }}
+                    >
+                      <Plus size={13} /> New Layer
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {dockTab === "shortcuts" && <ShortcutsPanel />}
+            </div>
+          </aside>
+        ) : (
+          <button
+            type="button"
+            title="Open the Rhino dock (Properties / Layers / Shortcuts)"
+            onClick={() => setDockOpen(true)}
+            style={{
+              flex: "none",
+              width: 30,
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              gap: 8,
+              paddingTop: 10,
+              background: "var(--bg-2)",
+              border: "none",
+              borderLeft: "1px solid #05070a",
+              color: "var(--text-2)",
+            }}
+          >
+            <ChevronLeft size={15} />
+            <span
+              style={{
+                writingMode: "vertical-rl",
+                fontSize: 10,
+                fontWeight: 800,
+                letterSpacing: "0.12em",
+                textTransform: "uppercase",
+              }}
+            >
+              Dock
+            </span>
+          </button>
+        )}
       </main>
+
+      {/* ======================= Status bar ======================= */}
+      <RhinoStatusBar
+        cursorPos={cursorPos}
+        activeLayer={activeLayer}
+        aids={aids}
+        selectedCount={selectedRender.length}
+        totalObjects={allMeshesRender.length}
+        lastCommand={lastCommand}
+        isTauri={isTauri}
+        onToggleAid={toggleAid}
+        onGumballModeChange={handleGumballModeChange}
+        onRunCommand={runCommand}
+      />
+
+      {/* ======================= Floating overlays ======================= */}
+      <MiddleMousePopup
+        open={mmbOpen}
+        position={mmbPosition}
+        pinned={mmbPinned}
+        commands={DEFAULT_MMB_COMMANDS}
+        onClose={closeMmb}
+        onTogglePin={() => setMmbPinned((v) => !v)}
+        onRunCommand={runCommand}
+        onPositionChange={setMmbPosition}
+      />
+
+      {shortcutsOpen && (
+        <div
+          role="dialog"
+          aria-label="Rhino shortcuts and aliases"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShortcutsOpen(false);
+          }}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(4,6,9,0.62)",
+            display: "grid",
+            placeItems: "center",
+            zIndex: 90,
+            padding: 18,
+          }}
+        >
+          <div
+            style={{
+              width: "min(680px, 96vw)",
+              maxHeight: "92dvh",
+              display: "flex",
+              flexDirection: "column",
+              borderRadius: 12,
+              border: "1px solid var(--line-strong)",
+              background: "linear-gradient(180deg, var(--bg-3), var(--bg-2))",
+              boxShadow: "0 26px 70px rgba(0,0,0,0.7)",
+              overflow: "hidden",
+            }}
+          >
+            <div
+              style={{
+                flex: "none",
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                padding: "10px 12px",
+                borderBottom: "1px solid var(--line)",
+                fontWeight: 800,
+                fontSize: 13,
+              }}
+            >
+              <Keyboard size={15} style={{ color: "var(--amber)" }} />
+              Rhino Shortcuts &amp; Command Aliases
+              <span style={{ color: "var(--text-3)", fontWeight: 500, fontSize: 11 }}>
+                {RHINO_COMMAND_CATALOG.length} commands · F1 / Esc closes
+              </span>
+              <span style={{ flex: 1 }} />
+              <button
+                type="button"
+                title="Close (Esc)"
+                onClick={() => setShortcutsOpen(false)}
+                style={{
+                  display: "grid",
+                  placeItems: "center",
+                  width: 26,
+                  height: 26,
+                  borderRadius: 6,
+                  border: "1px solid transparent",
+                  background: "transparent",
+                  color: "var(--text-2)",
+                }}
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div style={{ overflowY: "auto", padding: "12px 14px 16px" }}>
+              <ShortcutsPanel />
+            </div>
+          </div>
+        </div>
+      )}
 
       <FreeCADModal
         open={freeCadOpen}
-        meshes={result?.meshes ?? []}
-        curves={result?.curves ?? []}
+        meshes={allMeshesRender}
+        curves={[...(result?.curves ?? []), ...sceneCurves]}
         onClose={() => setFreeCadOpen(false)}
         onImportMeshes={handleImportMeshes}
+      />
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".obj,.stl,.step,.stp,.iges,.igs"
+        aria-label="Import CAD file"
+        style={{ display: "none" }}
+        onChange={(e) => {
+          void onImportFile(e);
+        }}
       />
     </div>
   );
 }
+
+type ModelState = ModelingAids;
+
+const DEFAULT_AIDS: ModelingAids = {
+  gridSnap: false,
+  gridSnapStep: 5,
+  ortho: false,
+  planar: false,
+  osnap: true,
+  smartTrack: true,
+  gumball: true,
+  gumballMode: "translate",
+  showGrid: true,
+  recordHistory: true,
+};

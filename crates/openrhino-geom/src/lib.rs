@@ -396,6 +396,194 @@ mod tests {
     }
 
     #[test]
+    fn cone_solid() {
+        let mesh = make_cone(2.0, 3.0, 16, Vec3::new(10.0, 0.0, 5.0));
+        assert_eq!(mesh.name, "Cone");
+        // 16 conical side triangles + 16 bottom-cap triangles.
+        assert_eq!(mesh.triangle_count(), 32);
+        // Side ring + cap rim (duplicated for the sharp cap edge),
+        // apex and bottom center.
+        assert_eq!(mesh.vertex_count(), 34);
+        // 16 base-rim edges + 4 silhouette edges, 2 points each.
+        assert_eq!(mesh.edges.len(), 40);
+        let bbox = mesh.bounding_box();
+        vec_approx(bbox.min, Vec3::new(8.0, -2.0, 5.0));
+        vec_approx(bbox.max, Vec3::new(12.0, 2.0, 8.0));
+        // Regular 16-gon pyramid: (1/3) * base_area * height ~= 12.24,
+        // just under the analytic cone volume (1/3) * pi * r^2 * h.
+        let volume = mesh_volume(&mesh);
+        assert!(volume > 12.0 && volume < 12.6, "volume {volume}");
+        let (abs_volume, area) = mesh_volume_and_area(&mesh);
+        assert!((abs_volume - volume.abs()).abs() < 1e-6);
+        assert!(area > 0.0);
+        // Apex sits on the axis at base_center.z + height.
+        assert!(
+            mesh.positions
+                .iter()
+                .any(|p| Vec3::from_f32(*p) == Vec3::new(10.0, 0.0, 8.0)),
+            "apex vertex missing"
+        );
+        normal_lengths_are_unit(&mesh);
+
+        // Segment counts below 3 clamp to a triangular cone.
+        let clamped = make_cone(1.0, 1.0, 0, Vec3::zero());
+        assert_eq!(clamped.triangle_count(), 6);
+        normal_lengths_are_unit(&clamped);
+    }
+
+    #[test]
+    fn torus_solid() {
+        let mesh = make_torus(2.0, 0.5, 12, 8, Vec3::new(10.0, 0.0, 5.0));
+        assert_eq!(mesh.name, "Torus");
+        assert_eq!(mesh.triangle_count(), 2 * 12 * 8);
+        assert_eq!(mesh.vertex_count(), 12 * 8);
+        // Minor rings: 12 rings x 8 segments; major rings: 8 rings x
+        // 12 segments; 2 points per edge.
+        assert_eq!(mesh.edges.len(), 2 * (12 * 8 + 8 * 12));
+        let bbox = mesh.bounding_box();
+        vec_approx(bbox.min, Vec3::new(7.5, -2.5, 4.5));
+        vec_approx(bbox.max, Vec3::new(12.5, 2.5, 5.5));
+        // Analytic volume 2 * pi^2 * R * r^2 ~= 9.87; the faceted mesh
+        // sits slightly below it.
+        let (volume, area) = mesh_volume_and_area(&mesh);
+        assert!(volume > 8.0 && volume < 9.9, "volume {volume}");
+        assert!(area > 0.0);
+        // Every vertex lies on the tube: its distance from the Z axis
+        // through the center stays within [R - r, R + r].
+        for p in &mesh.positions {
+            let v = Vec3::from_f32(*p);
+            let radial = ((v.x - 10.0).powi(2) + v.y.powi(2)).sqrt();
+            assert!(
+                radial >= 1.5 - 1e-5 && radial <= 2.5 + 1e-5,
+                "radial distance {radial}"
+            );
+        }
+        normal_lengths_are_unit(&mesh);
+
+        let clamped = make_torus(1.0, 0.25, 0, 0, Vec3::zero());
+        assert_eq!(clamped.triangle_count(), 2 * 3 * 3);
+        normal_lengths_are_unit(&clamped);
+    }
+
+    #[test]
+    fn plane_surface() {
+        let mesh = make_plane_surface(4.0, 2.0, Vec3::new(10.0, 20.0, 30.0));
+        assert_eq!(mesh.name, "Plane");
+        assert_eq!(mesh.triangle_count(), 2);
+        assert_eq!(mesh.vertex_count(), 4);
+        assert_eq!(mesh.edges.len(), 8); // 4 border edges, 2 points each
+        let bbox = mesh.bounding_box();
+        vec_approx(bbox.min, Vec3::new(8.0, 19.0, 30.0));
+        vec_approx(bbox.max, Vec3::new(12.0, 21.0, 30.0));
+        for n in &mesh.normals {
+            vec_approx(Vec3::from_f32(*n), Vec3::unit_z());
+        }
+        // Open planar patch: only the area is meaningful here (the
+        // signed volume of an open surface depends on the origin).
+        let (_, area) = mesh_volume_and_area(&mesh);
+        approx(area, 8.0);
+        normal_lengths_are_unit(&mesh);
+    }
+
+    #[test]
+    fn mirror_mesh_reflection() {
+        let source = make_box(2.0, 2.0, 2.0, Vec3::new(3.0, 0.0, 0.0));
+        let mirrored = mirror_mesh(&source, Vec3::zero(), Vec3::unit_x());
+        // Source is untouched (mirror takes a shared reference).
+        vec_approx(
+            Vec3::from_f32(source.positions[0]),
+            Vec3::new(2.0, -1.0, -1.0),
+        );
+        // X negated, Y/Z unchanged; bounding box flips to negative X.
+        let bbox = mirrored.bounding_box();
+        vec_approx(bbox.min, Vec3::new(-4.0, -1.0, -1.0));
+        vec_approx(bbox.max, Vec3::new(-2.0, 1.0, 1.0));
+        for (orig, copy) in source.positions.iter().zip(&mirrored.positions) {
+            let o = Vec3::from_f32(*orig);
+            vec_approx(
+                Vec3::from_f32(*copy),
+                Vec3::new(-o.x, o.y, o.z),
+            );
+        }
+        for (orig, copy) in source.edges.iter().zip(&mirrored.edges) {
+            let o = Vec3::from_f32(*orig);
+            vec_approx(
+                Vec3::from_f32(*copy),
+                Vec3::new(-o.x, o.y, o.z),
+            );
+        }
+        // Winding swapped per triangle: (a, b, c) -> (a, c, b).
+        for (orig, copy) in source.indices.chunks_exact(3).zip(mirrored.indices.chunks_exact(3))
+        {
+            assert_eq!(copy, [orig[0], orig[2], orig[1]]);
+        }
+        // Volume and area are preserved by mirroring.
+        let (src_vol, src_area) = mesh_volume_and_area(&source);
+        let (mir_vol, mir_area) = mesh_volume_and_area(&mirrored);
+        approx(mir_vol, src_vol);
+        approx(mir_area, src_area);
+        approx(mir_vol, 8.0);
+        approx(mir_area, 24.0);
+        normal_lengths_are_unit(&mirrored);
+
+        // Mirroring twice restores positions and winding.
+        let restored = mirror_mesh(&mirrored, Vec3::zero(), Vec3::unit_x());
+        assert_eq!(restored.positions, source.positions);
+        assert_eq!(restored.indices, source.indices);
+    }
+
+    #[test]
+    fn mirror_mesh_offset_plane_and_zero_normal() {
+        // Plane z = 10 with a +Z normal: z reflects about 10.
+        let source = make_box(2.0, 4.0, 6.0, Vec3::zero());
+        let mirrored = mirror_mesh(&source, Vec3::new(0.0, 0.0, 10.0), Vec3::unit_z());
+        let bbox = mirrored.bounding_box();
+        vec_approx(bbox.min, Vec3::new(-1.0, -2.0, 17.0));
+        vec_approx(bbox.max, Vec3::new(1.0, 2.0, 23.0));
+        let (volume, _) = mesh_volume_and_area(&mirrored);
+        approx(volume, 48.0);
+        normal_lengths_are_unit(&mirrored);
+
+        // Zero normal falls back to +Z (the XY plane through the origin).
+        let flipped = mirror_mesh(&source, Vec3::zero(), Vec3::zero());
+        let bbox = flipped.bounding_box();
+        vec_approx(bbox.min, Vec3::new(-1.0, -2.0, -3.0));
+        vec_approx(bbox.max, Vec3::new(1.0, 2.0, 3.0));
+        let (volume, _) = mesh_volume_and_area(&flipped);
+        approx(volume, 48.0);
+
+        // Non-unit normals are normalized before reflecting.
+        let scaled = mirror_mesh(&source, Vec3::zero(), Vec3::new(5.0, 0.0, 0.0));
+        let reference = mirror_mesh(&source, Vec3::zero(), Vec3::unit_x());
+        assert_eq!(scaled.positions, reference.positions);
+        assert_eq!(scaled.indices, reference.indices);
+    }
+
+    #[test]
+    fn mesh_volume_and_area_values() {
+        let unit_box = make_box(2.0, 3.0, 4.0, Vec3::zero());
+        let (volume, area) = mesh_volume_and_area(&unit_box);
+        approx(volume, 24.0);
+        approx(area, 52.0);
+
+        // Empty mesh.
+        let empty = TriMesh::new("Empty");
+        assert_eq!(mesh_volume_and_area(&empty), (0.0, 0.0));
+
+        // Single right triangle: area 6, no enclosed volume.
+        let mut tri = TriMesh::new("Tri");
+        tri.add_triangle(
+            Vec3::zero(),
+            Vec3::new(3.0, 0.0, 0.0),
+            Vec3::new(0.0, 4.0, 0.0),
+        );
+        tri.compute_flat_normals();
+        let (volume, area) = mesh_volume_and_area(&tri);
+        approx(volume, 0.0);
+        approx(area, 6.0);
+    }
+
+    #[test]
     fn extrude_solid() {
         let profile = Curve::rectangle(Plane::xy(), 2.0, 3.0);
         let solid = extrude_curve(&profile, Vec3::new(0.0, 0.0, 4.0), true);
