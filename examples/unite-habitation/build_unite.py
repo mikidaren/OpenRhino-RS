@@ -1,9 +1,22 @@
-"""Parametric Unité d'Habitation, Marseille (Le Corbusier, 1952) — ~135x24x56 m.
+"""Parametric Unité d'Habitation, Marseille (Le Corbusier, 1952) — ~135x24x56 m. R2.
 
 Built exclusively with OpenRhino Blueprint nodes via target\\debug\\openrhino.exe:
 arch.tapered_piloti, arch.box_frame, arch.window_bay, arch.wall_openings,
-arch.stair_flight, list.array_2d, list.collect_geometry, transform.set_color
+arch.stair_flight, list.array_2d, list.collect_geometry, transform.set_color,
+transform.color_pattern, material.pbr
 (+ solid.box/cylinder/sphere, solid.loft_sections, panel.shell for the roof).
+
+R2 upgrades over R1:
+- Translucent glazed 7th-8th floor Rue Intérieure (shopping street) AND duplex
+  apartment glazing behind the recessed brise-soleil loggias through
+  material.pbr (r=132, g=182, b=208, opacity=0.46, roughness=0.08,
+  metalness=0.10), so interior slabs/corridor depth show through.
+- Béton brut PBR on the raw-concrete families (pilotis, loggia frames, decks,
+  roof terrace/vault/chimneys): roughness=0.85, metalness=0.0, opacity=1.0.
+- Glossy rooftop reflection/wading pool through material.pbr
+  (opacity=0.82, roughness=0.06, metalness=0.0).
+- Polychrome loggia panels via ONE panel array + transform.color_pattern per
+  facade band (4-color Le Corbusier palette) instead of R1's 16 offset arrays.
 
 Every replicated element (36 pilotis, 980 loggia bays, 980 interior windows,
 980 polychrome panels, ...) is ONE source node + ONE list.array_2d node.
@@ -25,7 +38,9 @@ Key evaluator facts this relies on (crates/openrhino-blueprint):
 Usage (repo root):  py examples/unite-habitation/build_unite.py
 Outputs in examples/unite-habitation/: unite.blueprint.json, unite.obj/.mtl,
 unite.step, unite_render.png (1400x1050 4view dark), unite_hero.png
-(1200x800 perspective light), gap_report.md.
+(1200x800 perspective light), unite_r2_hero.png (1280x960 4view light shaded),
+unite_r2_persp.png (1280x960 perspective light shaded), unite_r2_arctic.png
+(1280x960 perspective light arctic), gap_report.md.
 """
 import collections
 import json
@@ -44,8 +59,21 @@ CONCRETE_DARK = (178, 175, 168)
 CONCRETE_PALE = (208, 205, 198)
 CORE_SHADOW = (88, 86, 82)
 FRAME = (62, 66, 72)
-GLASS = (96, 145, 185)
-GLASS_STREET = (110, 165, 205)
+# R2 PBR glazing (material.pbr): street + duplex loggia glass
+GLASS_PBR_RGB = (132, 182, 208)
+GLASS_OPACITY = 0.46
+GLASS_ROUGHNESS = 0.08
+GLASS_METALNESS = 0.10
+GLASS = GLASS_PBR_RGB
+GLASS_STREET = GLASS_PBR_RGB
+# R2 glossy rooftop reflection / wading pool water (material.pbr)
+POOL_OPACITY = 0.82
+POOL_ROUGHNESS = 0.06
+POOL_METALNESS = 0.0
+# R2 béton brut (material.pbr): matte raw concrete
+CONCRETE_OPACITY = 1.0
+CONCRETE_ROUGHNESS = 0.85
+CONCRETE_METALNESS = 0.0
 LAWN = (120, 144, 110)
 FORECOURT = (178, 180, 176)
 POOL_BLUE = (84, 146, 188)
@@ -107,6 +135,26 @@ def set_color(geo, rgb, name, from_pin="geometry"):
     return n
 
 
+def pbr(geo, rgb, name, opacity=1.0, roughness=0.85, metalness=0.0,
+        from_pin="geometry"):
+    """material.pbr: sets RGB (all >= 0) plus opacity/roughness/metalness."""
+    n = add("material.pbr",
+            {"r": F(rgb[0]), "g": F(rgb[1]), "b": F(rgb[2]),
+             "opacity": F(opacity), "roughness": F(roughness),
+             "metalness": F(metalness), "name": S(name)})
+    wire(geo, from_pin, n, "geometry")
+    return n
+
+
+def color_pattern(list_geo, palette, stride=1):
+    """transform.color_pattern over an array_2d `list` output."""
+    csv = ";".join(f"{r},{g},{b}" for (r, g, b) in palette)
+    n = add("transform.color_pattern",
+            {"palette_csv": S(csv), "stride": I(stride)})
+    wire(list_geo, "list", n, "list")
+    return n
+
+
 def viewport(name, geo, from_pin="geometry"):
     """No r/g/b params: viewport only overrides color when non-zero, which
     would clobber the transform.set_color tint upstream."""
@@ -132,10 +180,32 @@ def merge_tree(geos):
                                                      "center": V3((0, 0, -10))})
 
 
-def emit(name, geos, rgb):
-    """Merge a uniform-color bucket, tint it, send it to its own viewport."""
+def emit(name, geos, rgb, opacity=None, roughness=None, metalness=0.0):
+    """Merge a uniform-color bucket, tint it, send it to its own viewport.
+
+    With `roughness` given, the tint goes through material.pbr (with the
+    given opacity/metalness) instead of transform.set_color, so the PBR
+    fields land on the final merged mesh and survive output.viewport.
+    """
     g = merge_tree(list(geos)) if isinstance(geos, (list, tuple)) else geos
-    viewport(name, set_color(g, rgb, name))
+    if roughness is None:
+        viewport(name, set_color(g, rgb, name))
+    else:
+        viewport(name, pbr(g, rgb, name,
+                           opacity=1.0 if opacity is None else opacity,
+                           roughness=roughness, metalness=metalness))
+
+
+def emit_concrete(name, geos, rgb):
+    """Béton brut PBR bucket: matte raw concrete."""
+    emit(name, geos, rgb, opacity=CONCRETE_OPACITY,
+         roughness=CONCRETE_ROUGHNESS, metalness=CONCRETE_METALNESS)
+
+
+def emit_glass(name, geos):
+    """Translucent glazing PBR bucket (street + duplex loggia glass)."""
+    emit(name, geos, GLASS_PBR_RGB, opacity=GLASS_OPACITY,
+         roughness=GLASS_ROUGHNESS, metalness=GLASS_METALNESS)
 
 
 def box(wd, dp, ht, c):
@@ -144,10 +214,10 @@ def box(wd, dp, ht, c):
 
 
 def array2d(src_geo, count_x, count_y, step_x, step_y=0.0, step_z=0.0,
-            src_pin="geometry"):
+            src_pin="geometry", merge=True):
     n = add("list.array_2d", {"count_x": I(count_x), "count_y": I(count_y),
                               "step_x": F(step_x), "step_y": F(step_y),
-                              "step_z": F(step_z), "merge": B(True)})
+                              "step_z": F(step_z), "merge": B(merge)})
     wire(src_geo, src_pin, n, "geometry")
     return n
 
@@ -183,15 +253,15 @@ piloti = add("arch.tapered_piloti",
              {"bottom_w": F(1.4), "bottom_d": F(2.6), "top_w": F(2.4),
               "top_d": F(4.2), "height": F(7.2),
               "origin": V3((PILOTI_X0, -8, 0))})
-piloti_t = set_color(piloti, CONCRETE, "Pilotis")
-# twin rows of 18: second axis is plan-Y (step_z = 0)
+piloti_t = pbr(piloti, CONCRETE, "Pilotis", opacity=CONCRETE_OPACITY,
+               roughness=CONCRETE_ROUGHNESS, metalness=CONCRETE_METALNESS)
+# twin rows of 18: second axis is plan-Y (step_z = 0); PBR survives array_2d
 viewport("Pilotis", array2d(piloti_t, PILOTI_N, 2, PILOTI_DX, step_y=16.0))
 
 rib_src = box(0.7, 23.5, 0.6, (PILOTI_X0, 0, 6.9))
-emit("DeckRibs", set_color(array2d(rib_src, PILOTI_N, 1, PILOTI_DX),
-                           CONCRETE_DARK, "DeckRibs"), CONCRETE_DARK)
+emit_concrete("DeckRibs", array2d(rib_src, PILOTI_N, 1, PILOTI_DX), CONCRETE_DARK)
 
-emit("TransferDeckAndLobby", [
+emit_concrete("TransferDeckAndLobby", [
     box(136, 24.5, 1.3, (0, 0, 7.85)),                 # artificial ground slab
     box(44, 11.6, 6.6, (0, -0.2, 3.7)),                # lobby core behind wall
     box(6, 1.4, 0.5, (0, -12.9, 7.15)),                # stair landing stub
@@ -207,13 +277,13 @@ lobby_wall = add("arch.wall_openings",
                  {"length": F(44), "thickness": F(0.4), "height": F(6.8),
                   "openings_csv": S(";".join(lobby_open)),
                   "origin": V3((-22, -6.2, 0.4))})
-emit("LobbyWall", set_color(lobby_wall, (186, 180, 170), "LobbyWall"), (186, 180, 170))
+emit_concrete("LobbyWall", lobby_wall, (186, 180, 170))
 
 # grand exterior stair up to the transfer deck (rises along +Y and +Z)
 stair = add("arch.stair_flight",
             {"width": F(5), "rise": F(0.25), "run": F(0.35), "steps": I(28),
              "origin": V3((-2.5, -22.5, 0.4))})
-emit("GrandStair", set_color(stair, CONCRETE_DARK, "GrandStair"), CONCRETE_DARK)
+emit_concrete("GrandStair", stair, CONCRETE_DARK)
 
 # ============================================================ residential slab
 emit("InnerCore", [box(128, 18, 43, (0, 0, 30.0))], CORE_SHADOW)
@@ -231,7 +301,7 @@ def gable(origin, angle, name):
              "openings_csv": gable_csv, "origin": V3(origin)})
     r = add("transform.rotate_z", {"angle_deg": F(angle), "center": V3(origin)})
     wire(w, "geometry", r, "geometry")
-    emit(name, set_color(r, CONCRETE, name), CONCRETE)
+    emit_concrete(name, r, CONCRETE)
 
 
 gable((65.5, -9.8, 8.5), 90, "GableEast")    # local +X -> world +Y
@@ -245,9 +315,9 @@ for side, sy in (("South", -1), ("North", 1)):
                   {"width": F(3.6), "depth": F(2.2), "height": F(BAY_H),
                    "wall_t": F(0.15), "slab_t": F(0.25), "back_wall": B(back_wall),
                    "origin": V3((BAY_X0, sy * 10.9, z0))})
-        emit(f"Loggia{side}{band}",
-             set_color(array2d(bay, BAY_N, BAND_FLOORS, BAY_DX, step_z=FLOOR_PITCH),
-                       CONCRETE, f"Loggia{side}{band}"), CONCRETE)
+        emit_concrete(f"Loggia{side}{band}",
+                      array2d(bay, BAY_N, BAND_FLOORS, BAY_DX, step_z=FLOOR_PITCH),
+                      CONCRETE)
 
         # glazed door/window inside every loggia, against the back wall
         win = add("arch.window_bay",
@@ -259,20 +329,27 @@ for side, sy in (("South", -1), ("North", 1)):
              set_color(array2d(win, BAY_N, BAND_FLOORS, BAY_DX,
                                step_z=FLOOR_PITCH, src_pin="frame"),
                        FRAME, f"LoggiaGlassFrame{side}{band}"), FRAME)
-        emit(f"LoggiaGlass{side}{band}",
-             set_color(array2d(win, BAY_N, BAND_FLOORS, BAY_DX,
-                               step_z=FLOOR_PITCH, src_pin="glass"),
-                       GLASS, f"LoggiaGlass{side}{band}"), GLASS)
+        # R2: duplex apartment glazing behind brise-soleil -> translucent PBR
+        emit_glass(f"LoggiaGlass{side}{band}",
+                   array2d(win, BAY_N, BAND_FLOORS, BAY_DX,
+                           step_z=FLOOR_PITCH, src_pin="glass"))
 
-        # polychrome backing/door panels: 4 offset arrays (bay index mod 4)
-        for ci, (cname, rgb) in enumerate(POLYCHROME):
-            first_bay = ci if sy < 0 else 3 - ci
-            n_bays = len(range(first_bay, BAY_N, 4))
-            px = BAY_X0 + BAY_DX * first_bay - 0.95
-            panel = box(1.1, 0.12, 2.1, (px, sy * 10.02, z0 + 1.3))
-            arr = array2d(panel, n_bays, BAND_FLOORS, BAY_DX * 4, step_z=FLOOR_PITCH)
-            emit(f"Accent{cname}{side}{band}",
-                 set_color(arr, rgb, f"Accent{cname}{side}{band}"), rgb)
+        # R2: polychrome panels = ONE panel array + transform.color_pattern
+        # (was 4 offset arrays/color per band in R1). Palette cycles by flat
+        # list index; 35 bays/floor shifts each floor by 35%4=3 bays vs R1's
+        # column-aligned rhythm. North uses the reversed palette (R1 parity).
+        # Panels keep matte concrete PBR (roughness 0.85) under the pattern.
+        panel = box(1.1, 0.12, 2.1, (BAY_X0 - 0.95, sy * 10.02, z0 + 1.3))
+        panel_p = pbr(panel, POLYCHROME[0][1], f"AccentPanels{side}{band}",
+                      opacity=CONCRETE_OPACITY, roughness=CONCRETE_ROUGHNESS,
+                      metalness=CONCRETE_METALNESS)
+        panel_arr = array2d(panel_p, BAY_N, BAND_FLOORS, BAY_DX,
+                            step_z=FLOOR_PITCH, merge=False)
+        palette = [rgb for _, rgb in POLYCHROME]
+        if sy > 0:
+            palette = palette[::-1]
+        pattern = color_pattern(panel_arr, palette, stride=1)
+        viewport(f"AccentPanels{side}{band}", collect(pattern), from_pin="list")
 
     # 7th-8th floor internal shopping street: continuous glazed band
     street = add("arch.window_bay",
@@ -283,34 +360,32 @@ for side, sy in (("South", -1), ("North", 1)):
     emit(f"StreetFrame{side}",
          set_color(array2d(street, BAY_N, 1, BAY_DX, src_pin="frame"),
                    FRAME, f"StreetFrame{side}"), FRAME)
-    emit(f"StreetGlass{side}",
-         set_color(array2d(street, BAY_N, 1, BAY_DX, src_pin="glass"),
-                   GLASS_STREET, f"StreetGlass{side}"), GLASS_STREET)
+    # R2: 7th-8th floor Rue Intérieure glass -> translucent PBR (opacity 0.46)
+    emit_glass(f"StreetGlass{side}",
+               array2d(street, BAY_N, 1, BAY_DX, src_pin="glass"))
     # crisp fascia strips bracketing the street band
-    emit(f"StreetFascia{side}", [
+    emit_concrete(f"StreetFascia{side}", [
         box(131.4, 0.4, 0.55, (0, sy * 11.6, 27.17)),
         box(131.4, 0.4, 0.55, (0, sy * 11.6, 32.62)),
     ], CONCRETE_DARK)
 
 # ============================================================ stair/elevator tower (east)
-emit("Tower", [
+emit_concrete("Tower", [
     box(3.2, 7.6, 57, (67.9, 0, 28.5)),                # z 0..57
     box(3.8, 8.2, 0.6, (67.9, 0, 57.3)),               # cap
 ], CONCRETE_DARK)
 fin_src = box(0.35, 0.18, 46, (69.7, -3.6, 31))
-emit("TowerFins", set_color(array2d(fin_src, 1, 9, 0.0, step_y=0.9),
-                            (160, 156, 148), "TowerFins"), (160, 156, 148))
+emit_concrete("TowerFins", array2d(fin_src, 1, 9, 0.0, step_y=0.9), (160, 156, 148))
 twin = add("arch.window_bay",
            {"width": F(2.0), "height": F(2.2), "recess_depth": F(0.3),
             "frame_w": F(0.1), "cols": I(1), "rows": I(1), "mullion_w": F(0.06),
             "origin": V3((67.9, -3.95, 10))})
 emit("TowerGlassFrame", set_color(array2d(twin, 1, 14, 0.0, step_z=3.5, src_pin="frame"),
                                   FRAME, "TowerGlassFrame"), FRAME)
-emit("TowerGlass", set_color(array2d(twin, 1, 14, 0.0, step_z=3.5, src_pin="glass"),
-                             GLASS, "TowerGlass"), GLASS)
+emit_glass("TowerGlass", array2d(twin, 1, 14, 0.0, step_z=3.5, src_pin="glass"))
 
 # ============================================================ roof terrace
-emit("RoofTerrace", [
+emit_concrete("RoofTerrace", [
     box(136, 24.5, 0.6, (0, 0, 51.8)),                 # roof deck, top z=52.1
     box(136, 0.5, 1.0, (0, -12.0, 52.6)),              # stepped parapet, tier 1
     box(136, 0.5, 1.0, (0, 12.0, 52.6)),
@@ -331,7 +406,9 @@ emit("RoofTerrace", [
 ], CONCRETE)
 emit("RunningTrack", [box(118, 2.6, 0.12, (0, -9.6, 52.16)),
                       box(118, 2.6, 0.12, (0, 9.6, 52.16))], TRACK)
-emit("WadingPool", [box(17.4, 6.9, 0.18, (44, 0, 52.68))], POOL_BLUE)
+# R2: glossy rooftop reflection pool water (opacity 0.82, roughness 0.06)
+emit("WadingPool", [box(17.4, 6.9, 0.18, (44, 0, 52.68))], POOL_BLUE,
+     opacity=POOL_OPACITY, roughness=POOL_ROUGHNESS, metalness=POOL_METALNESS)
 
 # gymnasium barrel vault: panel.shell lofted from arc sections
 vault_secs = []
@@ -348,7 +425,7 @@ for i, sid in enumerate(vault_secs):
 shell = add("panel.shell", {"thickness": F(0.5), "u_divs": I(28), "v_divs": I(12),
                             "degree_v": I(3)})
 wire(cc, "curves", shell, "curves")
-emit("GymnasiumVault", set_color(shell, CONCRETE_PALE, "GymnasiumVault"), CONCRETE_PALE)
+emit_concrete("GymnasiumVault", shell, CONCRETE_PALE)
 
 # pavilion south glazing
 pwin = add("arch.window_bay",
@@ -357,8 +434,7 @@ pwin = add("arch.window_bay",
             "origin": V3((-53.7, -7.65, 52.6))})
 emit("PavilionGlassFrame", set_color(array2d(pwin, 7, 1, 3.9, src_pin="frame"),
                                      FRAME, "PavilionGlassFrame"), FRAME)
-emit("PavilionGlass", set_color(array2d(pwin, 7, 1, 3.9, src_pin="glass"),
-                                GLASS, "PavilionGlass"), GLASS)
+emit_glass("PavilionGlass", array2d(pwin, 7, 1, 3.9, src_pin="glass"))
 
 # twin flared boat chimneys: chained solid.loft_sections over circle sections
 def chimney(cx, cy):
@@ -374,7 +450,7 @@ def chimney(cx, cy):
     return out
 
 
-emit("VentChimneys", chimney(-18, 0) + chimney(60, 0), (198, 195, 188))
+emit_concrete("VentChimneys", chimney(-18, 0) + chimney(60, 0), (198, 195, 188))
 
 # demonstration of the list path: collect the pilotis array list (per-mesh
 # colors preserved) into a collect_geometry node feeding nothing visible is
@@ -390,10 +466,13 @@ viewport("HedgesNorth", hc, from_pin="list")
 # ============================================================ write + run
 OUT.mkdir(parents=True, exist_ok=True)
 doc = {"version": "1.0", "name": "unite-habitation",
-       "description": ("Parametric Unité d'Habitation Marseille 1952: 36 tapered "
-                       "pilotis, transfer deck, 14 loggia bands + glazed shopping "
-                       "street on both facades, polychrome panels, roof terrace "
-                       "with twin lofted chimneys and barrel-vault gymnasium"),
+       "description": ("Parametric Unité d'Habitation Marseille 1952 R2: 36 tapered "
+                       "pilotis, transfer deck, 14 loggia bands + translucent glazed "
+                       "shopping street (material.pbr opacity=0.46) on both facades, "
+                       "polychrome panels via transform.color_pattern, béton brut PBR "
+                       "(roughness=0.85), glossy rooftop pool (opacity=0.82, "
+                       "roughness=0.06), roof terrace with twin lofted chimneys and "
+                       "barrel-vault gymnasium"),
        "nodes": nodes, "wires": wires}
 bp = OUT / "unite.blueprint.json"
 bp.write_text(json.dumps(doc), encoding="utf-8")
@@ -432,7 +511,18 @@ hero = OUT / "unite_hero.png"
 run(["render", str(obj), "--out", str(hero), "--width", "1200", "--height", "800",
      "--views", "perspective", "--bg", "light", "--json"], "render hero")
 
-for f in (bp, obj, step, OUT / "unite.mtl", render, hero):
+# R2 renders (task's `--view quad`/`persp` map to the CLI's 4view/perspective)
+r2_hero = OUT / "unite_r2_hero.png"
+run(["render", str(obj), "--out", str(r2_hero), "--width", "1280", "--height", "960",
+     "--views", "4view", "--bg", "light", "--mode", "shaded", "--json"], "render r2 hero quad")
+r2_persp = OUT / "unite_r2_persp.png"
+run(["render", str(obj), "--out", str(r2_persp), "--width", "1280", "--height", "960",
+     "--views", "perspective", "--bg", "light", "--mode", "shaded", "--json"], "render r2 persp")
+r2_arctic = OUT / "unite_r2_arctic.png"
+run(["render", str(obj), "--out", str(r2_arctic), "--width", "1280", "--height", "960",
+     "--views", "perspective", "--bg", "light", "--mode", "arctic", "--json"], "render r2 arctic")
+
+for f in (bp, obj, step, OUT / "unite.mtl", render, hero, r2_hero, r2_persp, r2_arctic):
     print(f"{'OK ' if f.exists() and f.stat().st_size > 0 else 'MISSING/EMPTY'} "
           f"{f.name} {f.stat().st_size if f.exists() else 0} bytes")
     if not (f.exists() and f.stat().st_size > 0):
@@ -457,9 +547,18 @@ report = f"""# Gap Report — Unité d'Habitation: AI-Agent Ergonomics for Stand
 ## What was built ({len(nodes)} blueprint nodes, {len(wires)} wires)
 
 `examples/unite-habitation/build_unite.py` emits `unite.blueprint.json` and runs
-`openrhino.exe eval` (OBJ+STEP), `inspect --sections 4,15,29,42,54`, and two
-renders (1400×1050 `4view`/dark, 1200×800 `perspective`/light). Verified outputs:
-`unite.obj`, `unite.mtl`, `unite.step`, `unite_render.png`, `unite_hero.png`.
+`openrhino.exe eval` (OBJ+STEP), `inspect --sections 4,15,29,42,54`, and renders
+(1400×1050 `4view`/dark, 1200×800 `perspective`/light, plus the R2 set at
+1280×960 light: `unite_r2_hero.png` 4view shaded, `unite_r2_persp.png`
+perspective shaded, `unite_r2_arctic.png` perspective arctic). Verified outputs:
+`unite.obj`, `unite.mtl`, `unite.step`, `unite_render.png`, `unite_hero.png`,
+`unite_r2_hero.png`, `unite_r2_persp.png`, `unite_r2_arctic.png`.
+
+R2 PBR (`material.pbr`): 7th–8th floor Rue Intérieure street glass and duplex
+loggia glass use RGB 132,182,208 with opacity=0.46, roughness=0.08,
+metalness=0.10; béton brut concrete families use opacity=1.0,
+roughness=0.85, metalness=0.0; the rooftop reflection/wading pool uses
+opacity=0.82, roughness=0.06, metalness=0.0.
 
 | replicated element | instances | technique |
 |---|---|---|
@@ -467,7 +566,7 @@ renders (1400×1050 `4view`/dark, 1200×800 `perspective`/light). Verified outpu
 | deck soffit ribs | {expanded['deck soffit ribs']} | 1 `solid.box` + 1 array |
 | loggia bays (`arch.box_frame`) | {expanded['loggia box_frame bays']} | 4 arrays (S/N × lower/upper), count_y × step_z facade stacks |
 | loggia interior windows (`arch.window_bay`) | {expanded['loggia interior window bays']} | frame+glass arrays sharing one source node |
-| polychrome panels (`transform.set_color`) | {expanded['polychrome backing panels']} | 16 arrays: bay-index-mod-4 offsets × 4 Le Corbusier colors |
+| polychrome panels (`transform.color_pattern`) | {expanded['polychrome backing panels']} | 4 arrays (S/N × lower/upper, merge=False) + 1 `transform.color_pattern` each cycling the 4 Le Corbusier accents; matte concrete PBR on the source panel |
 | shopping-street glazing | {expanded['shopping-street window bays']} | 2 double-height `arch.window_bay` arrays at Z≈27.4–32.3 |
 | **total expanded instances** | **{total_exp}** | from {len(nodes)} nodes total |
 
@@ -494,11 +593,12 @@ with brise-soleil fins, wading pool, running track, theatre steps, trees.
 
 ## Ergonomics gaps found while building (ranked)
 
-1. **No Component/Block instancing with per-instance overrides.** `list.array_2d`
-   clones one source verbatim, so "every 4th bay a different color" needed the
-   mod-4 offset-array hack (16 arrays + 16 `set_color` nodes for one idea).
-   A block/instance node accepting per-instance color/params (or a palette
-   input on `array_2d`) would collapse this to one node.
+1. **No Component/Block instancing with per-instance overrides (partly closed in R2).**
+   `transform.color_pattern` now collapses R1's mod-4 offset-array hack (16 arrays +
+   16 `set_color` nodes) to one array + one pattern per facade band, but it cycles
+   by flat list index, so with 35 bays/floor each floor's rhythm shifts by 3 bays
+   instead of staying column-aligned as in R1. A block/instance node accepting
+   per-instance color by grid coordinate (ix/iy, not flat idx) would fix alignment.
 2. **No Level/Floor-plan manager.** Floors exist only as `z0 + i*FLOOR_PITCH`
    arithmetic repeated per facade/band. A Level abstraction (height, slab,
    openings per level, street level override) would make duplexes, corridor

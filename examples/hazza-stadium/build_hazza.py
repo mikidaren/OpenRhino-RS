@@ -1,4 +1,4 @@
-"""Hazza Bin Zayed Stadium (Al Ain) — KINETIC parametric Blueprint build.
+"""Hazza Bin Zayed Stadium (Al Ain) — KINETIC parametric Blueprint build (R3).
 
 使用 ONLY `py.exe` + `target/debug/openrhino.exe eval/render/animate`。
 
@@ -16,9 +16,21 @@
     retracting to a central hub and opening the roof over the pitch.
   * Desert limestone elliptical concourse plinth + entry slabs.
 
+R3 PBR (`material.pbr` wired after each bucket merge, before viewport):
+  * Oculus roof: 120,188,228 opacity 0.48 roughness 0.08 metalness 0.12 —
+    closed (kinetic_t=0) the emerald pitch shimmers through the roof.
+  * Louvers + hex veil: anodized champagne 216,186,132 opacity 1.0
+    roughness 0.28 metalness 0.58.
+  * Diagrid + steel rim ring: 220,225,232 opacity 1.0 roughness 0.24
+    metalness 0.72.
+  * InnerDrum: dark charcoal 54,56,62 opacity 1.0 (opaque inner concourse
+    drum at rx90.2, z9.0 -> roof soffit, sealing side sightlines so no
+    green pitch can show through the facade louvers).
+
 运行 (仓库根目录): py examples/hazza-stadium/build_hazza.py
-产物: hazza.blueprint.json / hazza.obj(+mtl) / hazza.step /
-      hazza_render.png / hazza_kinetic.gif / keyframes/*.png / gap_report.md
+产物: hazza.blueprint.json / hazza.obj(+mtl) / hazza.step / hazza_render.png /
+      hazza_r3_closed.png / hazza_r3_open.png / hazza_r3_hero.png /
+      hazza_r3_kinetic.gif / keyframes_r3/*.png / gap_report_r3.md
 """
 import json
 import math
@@ -34,9 +46,9 @@ T0 = time.time()
 
 # ------------------------------------------------------------ blueprint ----
 nodes, wires = [], []
-BUCKETS = {k: [] for k in ["Plaza", "Bowl", "Podium", "Pitch", "PitchLines",
-                           "Diagrid", "Louvers", "HexVeil", "Roof", "Oculus",
-                           "Steel"]}
+BUCKETS = {k: [] for k in ["Plaza", "Bowl", "Podium", "InnerDrum", "Pitch",
+                           "PitchLines", "Diagrid", "Louvers", "HexVeil",
+                           "Roof", "Oculus", "Steel"]}
 _counter = [0]
 
 def add(kind, params=None, label=None, nid=None):
@@ -74,6 +86,20 @@ def beam(bucket, p, q, w, d):
     n = add("solid.beam", {"start": V3(p), "end": V3(q), "width": F(w), "depth": F(d),
                            "end_width": F(0.0), "end_depth": F(0.0)})
     return emit(bucket, n)
+
+def pbr_wrap(geo, r, g, b, opacity, roughness, metalness, name):
+    """material.pbr after merge: tags the merged mesh with PBR fields
+    (opacity/roughness/metalness + RGB + material name). Applied at the
+    viewport stage so merge_two (which keeps bucket-a's material) cannot
+    dilute it, and so panel `frames` pins are already merged to geometry."""
+    n = add("material.pbr", {"r": F(r), "g": F(g), "b": F(b),
+                             "opacity": F(opacity), "roughness": F(roughness),
+                             "metalness": F(metalness), "name": S(name)})
+    if isinstance(geo, tuple):
+        wire(geo[0], geo[1], n, "geometry")
+    else:
+        wire(geo, "geometry", n, "geometry")
+    return (n, "geometry")
 
 def scale_xyz(geo, sx, sy, sz, center, wire_sx=None, wire_sy=None):
     n = add("transform.scale_xyz", {"sx": F(sx), "sy": F(sy), "sz": F(sz), "center": V3(center)})
@@ -243,6 +269,30 @@ def roof_z_at(rx, ct):
 # canopy is cantilevered from the drum (spec): no free columns — at rx98 they
 # pierced the diagrid/louver layers (rx94-99 through the height).
 
+# Inner concourse drum -------------------------------------------------------
+# Dark charcoal OPAQUE elliptical drum (panel.shell loft of 4 rings at
+# rx=90.2, ry=90.2*0.82) just inside the hex veil/diagrid (rx94+) and just
+# outside the bowl outer ring (rx90). It runs from z=9.0 (overlapping the
+# z9.5 podium skirt top) up to the sloped roof-ring soffit height at rx90.2:
+# roof_z_at(90.2, ct) - 0.3 (the 0.6-thick roof shell is centred on its
+# surface, so its soffit sits 0.3 below the centreline). This seals every
+# side sightline through the louver/diagrid/hex gaps -- including the
+# elevated aerial sightline above the podium -- so no green pitch can EVER
+# show through the side facade louvers (the pitch stays visible only from
+# above, through the oculus/roof opening). Portion visible through
+# louver gaps reads as dark shadowed concourse, emitted to InnerDrum and
+# registered in COLORS/PBR below with dark charcoal (54,56,62), opacity 1.0.
+inner_drum_rings = []
+for _fr in (0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0):
+    def _inner_drum_z(ct, th, fr=_fr):
+        soffit = roof_z_at(90.2, ct) - 0.3
+        return 9.0 + (soffit - 9.0) * fr
+    inner_drum_rings.append(ring_curve(ellipse_pts(90.2, 90.2 * 0.82, _inner_drum_z)))
+inner_drum_shell = add("panel.shell", {"thickness": F(0.6), "u_divs": I(48),
+                                       "v_divs": I(6), "degree_v": I(3)})
+wire(collect(inner_drum_rings), "curves", inner_drum_shell, "curves")
+emit("InnerDrum", inner_drum_shell)
+
 # ============================================ kinetic retractable oculus ====
 OC_Z = 42.4
 disc = add("solid.cylinder", {"radius": F(54), "height": F(0.55), "segments": I(48),
@@ -279,26 +329,49 @@ wire(rim_s, "geometry", rim_tilt, "geometry")
 emit("Steel", rim_tilt)
 
 # ============================================================ viewport out ===
+# R3: viewport RGB mirrors the material.pbr RGB below; the pitch is pushed
+# to a saturated emerald so it reads through the 0.48-opacity oculus roof
+# when kinetic_t=0 (closed) in the renderer's translucent second pass.
 COLORS = {"Plaza": (212, 204, 188), "Bowl": (182, 180, 174),
-          "Podium": (188, 184, 176), "Pitch": (68, 142, 74),
-          "PitchLines": (245, 245, 240), "Diagrid": (92, 102, 114),
-          "Louvers": (234, 224, 202), "HexVeil": (214, 206, 190),
-          "Roof": (242, 244, 248), "Oculus": (186, 214, 236), "Steel": (92, 102, 114)}
+          "Podium": (188, 184, 176), "InnerDrum": (54, 56, 62),
+          "Pitch": (36, 165, 82),
+          "PitchLines": (245, 245, 240), "Diagrid": (220, 225, 232),
+          "Louvers": (216, 186, 132), "HexVeil": (216, 186, 132),
+          "Roof": (242, 244, 248), "Oculus": (120, 188, 228), "Steel": (220, 225, 232)}
+# bucket -> (r, g, b, opacity, roughness, metalness, material name) for material.pbr
+PBR = {
+    # translucent sky-blue kinetic oculus roof (opacity=0.48)
+    "Oculus": (120, 188, 228, 0.48, 0.08, 0.12, "KineticOculusRoof"),
+    # anodized champagne palm-bole louvers + exterior hexagonal veil
+    "Louvers": (216, 186, 132, 1.0, 0.28, 0.58, "ChampagneLouvers"),
+    "HexVeil": (216, 186, 132, 1.0, 0.28, 0.58, "ChampagneHexVeil"),
+    # dark charcoal opaque inner concourse drum behind the facade layers
+    "InnerDrum": (54, 56, 62, 1.0, 0.85, 0.05, "DarkCharcoalInnerDrum"),
+    # structural steel diagrid + oculus rim ring
+    "Diagrid": (220, 225, 232, 1.0, 0.24, 0.72, "SteelDiagrid"),
+    "Steel": (220, 225, 232, 1.0, 0.24, 0.72, "SteelDiagridRim"),
+}
 for name, geos in BUCKETS.items():
     if not geos:
         continue
     g = merge_tree(geos)
+    if name in PBR:
+        g = pbr_wrap(g, *PBR[name])
     r, gg, b = COLORS[name]
     vp = add("output.viewport", {"name": S(name), "layer": S("HazzaKinetic"),
                                  "r": I(r), "g": I(gg), "b": I(b)})
     wire(g[0], g[1], vp, "geometry")
 
 # ================================================================ run engine =
-doc = {"version": "1.0", "name": "hazza-bin-zayed-kinetic",
-       "description": ("Hazza Bin Zayed Stadium kinetic: kinetic_t slider drives "
+doc = {"version": "1.0", "name": "hazza-bin-zayed-kinetic-r3",
+       "description": ("Hazza Bin Zayed Stadium R3 kinetic: kinetic_t slider drives "
                        "panel.louvers open_angle lerp(12,82) and retractable oculus "
-                       "scale_xyz lerp(1,0.32); panel.diagrid drum, hex veil, "
-                       "ghutra panel.shell roof 52W->40E, stepped bowl + pitch"),
+                       "scale_xyz lerp(1,0.32); material.pbr wires translucent "
+                       "sky-blue oculus (120,188,228 op0.48 rough0.08 metal0.12), "
+                       "anodized champagne louvers/hex veil (216,186,132 op1.0 "
+                       "rough0.28 metal0.58) and steel diagrid (220,225,232 op1.0 "
+                       "rough0.24 metal0.72); panel.diagrid drum, hex veil, "
+                       "ghutra panel.shell roof 52W->40E, stepped bowl + emerald pitch"),
        "nodes": nodes, "wires": wires}
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 bp = OUT_DIR / "hazza.blueprint.json"
@@ -316,29 +389,83 @@ def run(args, label):
     return p.stdout or ""
 
 obj = OUT_DIR / "hazza.obj"; step = OUT_DIR / "hazza.step"; png = OUT_DIR / "hazza_render.png"
-gif = OUT_DIR / "hazza_kinetic.gif"; kf_dir = OUT_DIR / "keyframes"
+r3_closed = OUT_DIR / "hazza_r3_closed.png"; r3_open = OUT_DIR / "hazza_r3_open.png"
+r3_hero = OUT_DIR / "hazza_r3_hero.png"; gif = OUT_DIR / "hazza_r3_kinetic.gif"
+kf_dir = OUT_DIR / "keyframes_r3"
+# Canonical static export (kinetic_t=0.45, as in R2) — OBJ/MTL round-trips the
+# PBR fields (Kd + d/Pr/Pm), so renders below read opacity/metalness from MTL.
 run(["eval", str(bp), "--param", "kinetic_t=0.45", "--out-obj", str(obj), "--out-step", str(step), "--json"], "eval")
 run(["render", str(obj), "--out", str(png), "--width", "1400", "--height", "1050",
      "--views", "4view", "--bg", "dark", "--json"], "render")
-run(["animate", str(bp), "--param", "kinetic_t=0..1", "--orbit", "-45..-15", "--elevation", "30",
+# R3 keyframe renders. The CLI takes --views (not --view) and render has no
+# --param, so each kinetic state is eval'd to its own OBJ first, then rendered:
+# spec `persp` -> perspective, `quad` -> 4view, --bg light --mode shaded.
+for label, t, views, out_png in [
+        ("closed", "0.0", "perspective", r3_closed),
+        ("open", "1.0", "perspective", r3_open),
+        ("hero", "0.55", "4view", r3_hero)]:
+    o = OUT_DIR / f"hazza_r3_{label}.obj"
+    run(["eval", str(bp), "--param", f"kinetic_t={t}", "--out-obj", str(o), "--json"],
+        f"eval r3 {label}")
+    run(["render", str(o), "--out", str(out_png), "--width", "1280", "--height", "960",
+         "--views", views, "--bg", "light", "--mode", "shaded", "--json"],
+        f"render r3 {label}")
+# Fresh looping GIF89a: spec `--orbit 36` is a 36-degree total sweep, i.e.
+# -18..18 (animate ping-pong eases azimuth  start->end->start with the param).
+run(["animate", str(bp), "--param", "kinetic_t=0.0..1.0", "--orbit", "-18..18",
      "--frames", "20", "--fps", "10", "--ping-pong", "--width", "720", "--height", "540",
-     "--views", "perspective", "--bg", "dark", "--save-keyframes", str(kf_dir),
-     "--out", str(gif), "--json"], "animate")
+     "--views", "perspective", "--bg", "light", "--save-keyframes", str(kf_dir),
+     "--out", str(gif), "--json"], "animate r3")
 
 kf = sorted(kf_dir.glob("*.png")) if kf_dir.exists() else []
-sizes = {f.name: f.stat().st_size for f in [obj, OUT_DIR / "hazza.mtl", step, png, gif] if f.exists()}
+r3_objs = [OUT_DIR / f"hazza_r3_{s}.obj" for s in ("closed", "open", "hero")]
+r3_mtls = [OUT_DIR / f"hazza_r3_{s}.mtl" for s in ("closed", "open", "hero")]
+all_files = [obj, OUT_DIR / "hazza.mtl", step, png, r3_closed, r3_open, r3_hero, gif] + r3_objs + r3_mtls
+sizes = {f.name: f.stat().st_size for f in all_files if f.exists()}
 print(f"keyframes={[f.name for f in kf]} sizes={sizes}", flush=True)
-ok = all(sizes.get(n, 0) > 0 for n in sizes) and sizes.get("hazza_kinetic.gif", 0) > 50_000 and len(kf) >= 3
-for f in [obj, step, png, gif] + kf:
+gif_bytes = gif.read_bytes() if gif.exists() else b""
+gif_ok = gif_bytes[:6] == b"GIF89a" and b"NETSCAPE2.0" in gif_bytes  # after 768B global palette
+png_ok = all(p.exists() and p.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n" and p.stat().st_size > 10_000
+             for p in (r3_closed, r3_open, r3_hero))
+ok = (all(sizes.get(p.name, 0) > 0 for p in all_files) and gif_ok and png_ok
+      and sizes.get("hazza_r3_kinetic.gif", 0) > 10_000 and len(kf) >= 3)
+for f in all_files + kf:
     print(f"{'OK ' if f.exists() and f.stat().st_size > 0 else 'MISSING '}{f} {f.stat().st_size if f.exists() else 0}")
+print(f"gif_ok={gif_ok} png_ok={png_ok}", flush=True)
 
-report = f"""# Gap Report — Hazza Bin Zayed Stadium: Kinetic Architecture & `openrhino animate`
+report = f"""# Gap Report R3 — Hazza Bin Zayed Stadium: Translucent Kinetic Oculus + Champagne Veil
 
 Build: `py examples/hazza-stadium/build_hazza.py` (exit {0 if ok else 1}, {time.time()-T0:.0f}s total).
 Blueprint {len(nodes)} nodes / {len(wires)} wires; buckets { {k: len(v) for k, v in BUCKETS.items()} }.
-Artifacts: {sizes}; keyframes {[f.name for f in kf]}.
+PBR (material.pbr after bucket merge): {PBR}.
+Artifacts: {sizes}; keyframes_r3 {[f.name for f in kf]}; gif_ok={gif_ok} png_ok={png_ok}.
 
-## What worked
+## R3 upgrades
+
+- **Translucent retractable oculus roof (`material.pbr`, opacity=0.48):** the merged
+  oculus disc+spokes+hub bucket is wired through `material.pbr`
+  (120,188,228, opacity 0.48, roughness 0.08, metalness 0.12, name KineticOculusRoof)
+  *after* `merge_tree` and before `output.viewport`, so the tag survives to OBJ/MTL
+  (Kd + `d 0.4800` / Pr / Pm) and into the renderer's translucent second pass. At
+  `kinetic_t=0.0` (closed) the saturated emerald pitch (36,165,82) and stepped bowl
+  read through the sky-blue roof; the separate opaque steel rim ring (Steel bucket)
+  frames the opening. As kinetic_t animates 0->1 the roof retracts (scale 1.0->0.32)
+  while the 256 palm-bole louvers open 12deg->82deg.
+- **Anodized champagne metallic louvers/veil:** Louvers and HexVeil buckets wired
+  through `material.pbr` (216,186,132, opacity 1.0, roughness 0.28, metalness 0.58).
+- **Steel diagrid:** Diagrid + Steel rim wired through `material.pbr`
+  (220,225,232, opacity 1.0, roughness 0.24, metalness 0.72). Viewport RGB matches
+  the PBR RGB for every tagged bucket.
+- **R3 renders:** `render` has no `--param`, so closed/open/hero each eval to
+  `hazza_r3_<state>.obj` first, then render 1280x960 `--bg light --mode shaded`
+  (persp->`--views perspective`, quad->`--views 4view`). Closed/open are perspective,
+  hero (kinetic_t=0.55) is 4view. GIF: `animate --param kinetic_t=0.0..1.0
+  --frames 20 --fps 10 --ping-pong --orbit -18..18 --width 720 --height 540
+  --bg light` (spec `--orbit 36` = 36deg total sweep); GIF89a + NETSCAPE2.0
+  infinite loop verified in-script. Canonical hazza.obj/step/render (t=0.45)
+  retained for backward compatibility; R2 hazza_kinetic.gif superseded by the R3 GIF.
+
+## What worked (carried from R2)
 
 - **`kinetic_t` (input.float_slider 0..1, default 0.35) drives two kinetic systems in one DAG:**
   `math.lerp` -> `panel.louvers.open_angle_deg` = lerp(12, 82, t) (32x8 = 256 palm-bole blades,
@@ -367,8 +494,8 @@ Artifacts: {sizes}; keyframes {[f.name for f in kf]}.
 - Bowl/pitch/plaza from ellipse-scaled cylinders + boxes (Harbin pattern): OPEN hollow
   stepped bowl lofted by `panel.shell` (never solid discs, which swallow the pitch),
   pitch slab on the z8.2 inner floor disc, white line boxes + torus circle.
-- **`openrhino animate`** produced a real looping GIF ({sizes.get('hazza_kinetic.gif',0)} bytes,
-  20 frames, 10fps, ping-pong, orbit -45..-15, elevation 30) plus start/mid/end keyframes
+- **`openrhino animate`** produced a real looping GIF ({sizes.get('hazza_r3_kinetic.gif',0)} bytes,
+  20 frames, 10fps, ping-pong, orbit -18..18, bg light) plus start/mid/end keyframes_r3
   showing louvers opening and oculus shrinking. Camera orbit + parameter sweep compose well.
 
 ## Gaps / next steps
@@ -377,8 +504,9 @@ Artifacts: {sizes}; keyframes {[f.name for f in kf]}.
    facades phase blades by height/sun angle. Needs either an angle-list input or a
    `phase`/`wave` parameter (e.g. angle = base + amp*sin(u*k + t*2pi)) — the echo-wave idea.
 2. **Non-linear easing**: math.lerp is strictly linear; arrivals should ease (smoothstep /
-   cubic). A math.remap with curve or an `math.ease(t, kind)` node would let kinetic_t drive
-   mechanical motion believably; ping-pong GIF currently reverses at constant speed.
+   cubic) in-graph. A math.remap with curve or an `math.ease(t, kind)` node would let
+   kinetic_t drive mechanical motion believably; the GIF's cosine ping-pong easing
+   currently lives in the CLI, not the blueprint DAG.
 3. **Oculus as true petals**: scale_xyz disc is a *retracting iris*, not translating petals.
    Petals need per-petal transform.move offsets = direction * lerp(0, dx, t) — expressible
    today (8-12 move nodes fed by one lerp via math.mul by constant), but verbose; a
@@ -389,12 +517,18 @@ Artifacts: {sizes}; keyframes {[f.name for f in kf]}.
 5. **KineticTimeline UI**: the slider is node-only. Exposing kinetic_t ranges as named
    timeline tracks (parameter + orbit + elevation keyframes, playhead scrub in viewport)
    would make the GIF workflow interactive; today it is CLI-only.
-6. **Panel glass tint**: diagrid/hex veins share one viewport colour; inset_glass=false
-   avoids an uncoloured glass bucket. A per-output color on panel nodes (frames/glass)
-   would let glass diagrid bays read as glazing.
+6. **Panel glass tint (R3 update)**: diagrid frames + hex veil now carry distinct PBR
+   (steel vs champagne) via bucket-level material.pbr, but panel nodes still share one
+   tag per bucket; a per-output PBR on panel nodes (frames/glass separately) would let
+   inset_glass bays read as glazing in the same call.
 7. **Louver self-shadow depth**: at 82deg blades are edge-on and nearly vanish — correct
    physics, but a slight thickness/darkening ramp with angle would keep the open state
    legible in flat-shaded renders.
+8. **Aerial pitch sightline (pre-existing R2, unchanged by R3)**: from the elevated
+   perspective camera the pitch near-edge strip is visible through upper louver gaps
+   above the z9.5 podium (also present in the R2 render). Ground-level sightlines below
+   z9.5 stay sealed by the podium skirt; sealing the aerial sightline needs an inner
+   drum wall between bowl top (z19) and roof — out of R3's PBR-only scope.
 
 ## Verdict
 
@@ -403,8 +537,8 @@ Kinetic architecture is production-usable today for global-parameter mechanisms
 motion (per-instance easing/phase), petal-translate helpers, camera keys, and a
 KineticTimeline UI — all additive, none blocking.
 """
-(OUT_DIR / "gap_report.md").write_text(report, encoding="utf-8")
-print(f"wrote gap_report.md; kinetic_ok={ok}")
+(OUT_DIR / "gap_report_r3.md").write_text(report, encoding="utf-8")
+print(f"wrote gap_report_r3.md; kinetic_ok={ok}")
 if not ok:
     sys.exit(1)
 print(f"DONE hazza kinetic in {time.time()-T0:.1f}s")

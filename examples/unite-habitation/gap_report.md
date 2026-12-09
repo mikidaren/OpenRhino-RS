@@ -1,11 +1,20 @@
 # Gap Report — Unité d'Habitation: AI-Agent Ergonomics for Standard Architecture
 
-## What was built (348 blueprint nodes, 299 wires)
+## What was built (273 blueprint nodes, 236 wires)
 
 `examples/unite-habitation/build_unite.py` emits `unite.blueprint.json` and runs
-`openrhino.exe eval` (OBJ+STEP), `inspect --sections 4,15,29,42,54`, and two
-renders (1400×1050 `4view`/dark, 1200×800 `perspective`/light). Verified outputs:
-`unite.obj`, `unite.mtl`, `unite.step`, `unite_render.png`, `unite_hero.png`.
+`openrhino.exe eval` (OBJ+STEP), `inspect --sections 4,15,29,42,54`, and renders
+(1400×1050 `4view`/dark, 1200×800 `perspective`/light, plus the R2 set at
+1280×960 light: `unite_r2_hero.png` 4view shaded, `unite_r2_persp.png`
+perspective shaded, `unite_r2_arctic.png` perspective arctic). Verified outputs:
+`unite.obj`, `unite.mtl`, `unite.step`, `unite_render.png`, `unite_hero.png`,
+`unite_r2_hero.png`, `unite_r2_persp.png`, `unite_r2_arctic.png`.
+
+R2 PBR (`material.pbr`): 7th–8th floor Rue Intérieure street glass and duplex
+loggia glass use RGB 132,182,208 with opacity=0.46, roughness=0.08,
+metalness=0.10; béton brut concrete families use opacity=1.0,
+roughness=0.85, metalness=0.0; the rooftop reflection/wading pool uses
+opacity=0.82, roughness=0.06, metalness=0.0.
 
 | replicated element | instances | technique |
 |---|---|---|
@@ -13,9 +22,9 @@ renders (1400×1050 `4view`/dark, 1200×800 `perspective`/light). Verified outpu
 | deck soffit ribs | 18 | 1 `solid.box` + 1 array |
 | loggia bays (`arch.box_frame`) | 980 | 4 arrays (S/N × lower/upper), count_y × step_z facade stacks |
 | loggia interior windows (`arch.window_bay`) | 980 | frame+glass arrays sharing one source node |
-| polychrome panels (`transform.set_color`) | 980 | 16 arrays: bay-index-mod-4 offsets × 4 Le Corbusier colors |
+| polychrome panels (`transform.color_pattern`) | 980 | 4 arrays (S/N × lower/upper, merge=False) + 1 `transform.color_pattern` each cycling the 4 Le Corbusier accents; matte concrete PBR on the source panel |
 | shopping-street glazing | 70 | 2 double-height `arch.window_bay` arrays at Z≈27.4–32.3 |
-| **total expanded instances** | **3105** | from 348 nodes total |
+| **total expanded instances** | **3105** | from 273 nodes total |
 
 Articulation also included: grand `arch.stair_flight` (28 steps) to the transfer
 deck, `arch.wall_openings` lobby wall and rotated (`transform.rotate_z`) end
@@ -27,8 +36,8 @@ with brise-soleil fins, wading pool, running track, theatre steps, trees.
 ## How much did `list.array_2d` + `arch.*` actually save?
 
 - A node-per-instance graph would need ≈3165 geometry nodes (one per bay,
-  piloti, panel, window…) plus one wire each — roughly **9×
-  more nodes than the 348 used**, and every parametric change (bay
+  piloti, panel, window…) plus one wire each — roughly **11×
+  more nodes than the 273 used**, and every parametric change (bay
   pitch, floor count, color rotation) would be a 100+ node edit instead of a
   one-line constant change in the generator (`BAY_DX`, `FLOOR_PITCH`, …).
 - `arch.box_frame` replaced ~5 hand-built boxes per bay (≈4,900 boxes naive);
@@ -40,11 +49,12 @@ with brise-soleil fins, wading pool, running track, theatre steps, trees.
 
 ## Ergonomics gaps found while building (ranked)
 
-1. **No Component/Block instancing with per-instance overrides.** `list.array_2d`
-   clones one source verbatim, so "every 4th bay a different color" needed the
-   mod-4 offset-array hack (16 arrays + 16 `set_color` nodes for one idea).
-   A block/instance node accepting per-instance color/params (or a palette
-   input on `array_2d`) would collapse this to one node.
+1. **No Component/Block instancing with per-instance overrides (partly closed in R2).**
+   `transform.color_pattern` now collapses R1's mod-4 offset-array hack (16 arrays +
+   16 `set_color` nodes) to one array + one pattern per facade band, but it cycles
+   by flat list index, so with 35 bays/floor each floor's rhythm shifts by 3 bays
+   instead of staying column-aligned as in R1. A block/instance node accepting
+   per-instance color by grid coordinate (ix/iy, not flat idx) would fix alignment.
 2. **No Level/Floor-plan manager.** Floors exist only as `z0 + i*FLOOR_PITCH`
    arithmetic repeated per facade/band. A Level abstraction (height, slab,
    openings per level, street level override) would make duplexes, corridor

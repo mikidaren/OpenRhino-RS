@@ -1,16 +1,22 @@
-"""哈尔滨大剧院 Harbin Opera House (MAD) Round 2 — true NURBS thickened shells.
+"""哈尔滨大剧院 Harbin Opera House (MAD) Round 3 — translucent PBR glass diagrid.
 
-Round 2 upgrades the Round 1 chain-loft workaround to the general-purpose
-capabilities added afterwards:
+R3 upgrades R2.1 (true NURBS thickened shells) with Wave I+J PBR materials:
 
+  * `material.pbr` on every output bucket — diagrid glass is now TRUE
+    translucent sky-blue glass (148,204,236; opacity=0.40, roughness=0.08,
+    metalness=0.08, name="DiagridGlass") so the warm Manchurian ash wood
+    auditorium (188,122,62; roughness=0.45) glows THROUGH the dome in the
+    renderer's 2-pass translucent pass (Fresnel-boosted alpha).
+  * brushed silver-white steel diagrid frames (225,232,240; rough=0.25,
+    metal=0.72), satin snow-white aluminum shells (242,245,248; rough=0.35,
+    metal=0.22), and Songhua River basin (62,96,128; opacity=0.85,
+    rough=0.06, metal=0.15). PBR survives `output.viewport` (r=g=b=0) into
+    OBJ/MTL (`d`/`Pm`/`Pr`) and back into the CLI renderer.
   * `curve.nurbs_points` arch sections (13 control points, clamped cubic,
     sampled=25) -> `list.collect_curves` (c0..c11) -> `panel.shell`
     (thickness=1.6, u_divs=44, v_divs=28): butter-smooth thickened shells.
   * central saddle glass vault: 7 NURBS sections -> `list.collect_curves`
     -> `panel.diagrid` (u=18, v=12, strut 0.28x0.42, inset glass).
-  * `transform.set_color` on every output bucket (snow-white shells,
-    steel frames, icy glass, warm ash wood, stone, water) — viewport nodes
-    carry r=g=b=0 so mesh colors survive into OBJ/MTL.
   * `transform.scale_xyz` shapes the SubD wooden auditorium core.
   * `list.collect_geometry` (merge=true) replaces the R1 binary
     `transform.merge` trees.
@@ -23,14 +29,18 @@ Morphology (metres, X west->east, Y south(-)/north(+), Z up):
   * Glass atrium vault bridging the saddle gap x -18..30, ridge 26 m.
   * Curling entrance ribbon wing along the south-west foot (x -66..-18).
   * Manchurian ash wood core (SubD sphere scaled 1.26/0.966/0.672,
-    R2.1: x0.84 tighter, shifted Y+3.5/Z-1.8 to sit inside the atrium),
+    R2.1: x0.84 tighter, shifted Y+3.5/Z-1.8 to sit cleanly INSIDE the
+    glass atrium — zero clipping through the dome, retained in R3 so the
+    glowing amber-wood curves read through the translucent glass),
     stone plinth 165x105 m, monumental `arch.stair_flight`, two reflection
     pools, and a low perimeter ramp (R2.1: sleeker 9-station arc with
     white glass-balustrade edge curbs) hugging the east-south shell foot.
 
 Run (repo root):  py examples/harbin-opera/build_harbin.py
-Outputs: harbin_r2.blueprint.json / harbin_r2.obj(+mtl) / harbin_r2.step /
-         harbin_r2_render.png / harbin_r2_hero.png / gap_report_r2.md
+Outputs: harbin_r3.blueprint.json / harbin_r3.obj(+mtl) / harbin_r3.step /
+         harbin_r3_hero.png (4view/shaded) / harbin_r3_persp.png
+         (perspective/shaded) / harbin_r3_arctic.png (perspective/arctic) /
+         gap_report_r3.md
 """
 import json
 import math
@@ -152,16 +162,19 @@ def collect_geos(items):
         level = nxt
     return level[0]
 
-def tinted_viewport(item, rgb, name):
-    """transform.set_color then output.viewport with r=g=b=0 so the
-    viewport does not override the mesh color (OBJ/MTL round-trip)."""
-    sc = add("transform.set_color",
-             {"r": F(rgb[0]), "g": F(rgb[1]), "b": F(rgb[2]), "name": S(name)})
-    wire(item[0], item[1], sc, "geometry")
+def pbr_viewport(item, rgb, opacity, roughness, metalness, name):
+    """material.pbr (RGB + opacity/roughness/metalness + name) then
+    output.viewport with r=g=b=0 so the viewport does not override the
+    mesh color/PBR (OBJ/MTL round-trip: Kd/d/Ns/Pm/Pr)."""
+    pbr = add("material.pbr",
+              {"r": F(rgb[0]), "g": F(rgb[1]), "b": F(rgb[2]),
+               "opacity": F(opacity), "roughness": F(roughness),
+               "metalness": F(metalness), "name": S(name)})
+    wire(item[0], item[1], pbr, "geometry")
     vp = add("output.viewport",
-             {"name": S(name), "layer": S("HarbinOperaR2"),
+             {"name": S(name), "layer": S("HarbinOperaR3"),
               "r": I(0), "g": I(0), "b": I(0)})
-    wire(sc, "geometry", vp, "geometry")
+    wire(pbr, "geometry", vp, "geometry")
     return vp
 
 # --- 1) White shells: Grand (west) + Small (east) + entrance ribbon wing ---
@@ -238,26 +251,36 @@ pool_items = [
     (box(40, 9, 0.35, (52, -47, BASE_Z + 0.175)), "geometry"),     # east pool
 ]
 
-# --- 6) Merge buckets, tint, viewport outputs ------------------------------
-tinted_viewport(collect_geos(plaza_items), (204, 206, 210), "StonePlinth")
-tinted_viewport(collect_geos(pool_items), (62, 96, 128), "ReflectionPools")
-tinted_viewport(collect_geos([(west_shell, "geometry"), (east_shell, "geometry"),
-                              (wing_shell, "geometry")] + balustrade_items),
-                (240, 242, 246), "SnowShells")
-tinted_viewport((diagrid, "frames"), (52, 62, 74), "AtriumFrames")
-tinted_viewport((diagrid, "glass"), (142, 198, 232), "AtriumGlass")
-tinted_viewport((wood_scaled, "geometry"), (192, 134, 78), "WoodCore")
+# --- 6) Merge buckets, PBR materials, viewport outputs ---------------------
+# R3: every bucket goes through material.pbr AFTER list.collect_geometry
+# merging, so opacity/roughness/metalness land on the single merged mesh.
+pbr_viewport(collect_geos(plaza_items), (204, 206, 210),
+             opacity=1.0, roughness=0.60, metalness=0.05, name="StonePlinth")
+pbr_viewport(collect_geos(pool_items), (62, 96, 128),
+             opacity=0.85, roughness=0.06, metalness=0.15, name="ReflectionPools")
+pbr_viewport(collect_geos([(west_shell, "geometry"), (east_shell, "geometry"),
+                           (wing_shell, "geometry")] + balustrade_items),
+             (242, 245, 248), opacity=1.0, roughness=0.35, metalness=0.22,
+             name="SnowShells")
+pbr_viewport((diagrid, "frames"), (225, 232, 240),
+             opacity=1.0, roughness=0.25, metalness=0.72, name="AtriumFrames")
+pbr_viewport((diagrid, "glass"), (148, 204, 236),
+             opacity=0.40, roughness=0.08, metalness=0.08, name="DiagridGlass")
+pbr_viewport((wood_scaled, "geometry"), (188, 122, 62),
+             opacity=1.0, roughness=0.45, metalness=0.0, name="WoodCore")
 
 # --- 7) Write blueprint, eval, inspect, render, verify ---------------------
-doc = {"version": "1.0", "name": "harbin-opera-r2",
-       "description": ("Harbin Opera House R2: continuous snow-white NURBS ribbon "
+doc = {"version": "1.0", "name": "harbin-opera-r3",
+       "description": ("Harbin Opera House R3: continuous snow-white NURBS ribbon "
                        "shells (Grand peak 44m at x=-34, saddle 21m, Small wave 29m "
-                       "at x=+46) via list.collect_curves+panel.shell, crystalline "
-                       "diagrid glass atrium, scale_xyz wooden core, stone plinth, "
-                       "stair flight, reflection pools, contour ramp"),
+                       "at x=+46) via list.collect_curves+panel.shell, translucent "
+                       "sky-blue PBR diagrid glass atrium (opacity 0.40) over the "
+                       "glowing warm Manchurian ash wood core inset inside it, "
+                       "scale_xyz wooden core, stone plinth, stair flight, "
+                       "reflection pools, contour ramp"),
        "nodes": nodes, "wires": wires}
 OUT_DIR.mkdir(parents=True, exist_ok=True)
-bp = OUT_DIR / "harbin_r2.blueprint.json"
+bp = OUT_DIR / "harbin_r3.blueprint.json"
 bp.write_text(json.dumps(doc), encoding="utf-8")
 kind_counts = {}
 for n in nodes:
@@ -277,18 +300,28 @@ if not EXE.exists():
     print(f"ERROR openrhino.exe not found at {EXE}")
     sys.exit(2)
 
-obj = OUT_DIR / "harbin_r2.obj"
-step = OUT_DIR / "harbin_r2.step"
-run(["eval", str(bp), "--out-obj", str(obj), "--out-step", str(step), "--json"], "eval")
+obj = OUT_DIR / "harbin_r3.obj"
+step = OUT_DIR / "harbin_r3.step"
+eval_out = run(["eval", str(bp), "--out-obj", str(obj), "--out-step", str(step), "--json"], "eval")
+eval_info = json.loads(eval_out)
+print(f"EVAL ok={eval_info.get('ok')} meshes={eval_info.get('mesh_count')} "
+      f"tris={eval_info.get('triangle_count')}")
+assert eval_info.get("ok") is True and (eval_info.get("mesh_count") or 0) >= 6 \
+    and (eval_info.get("triangle_count") or 0) > 0, f"eval failed: {eval_info}"
 
 ins = run(["inspect", str(obj), "--sections", "2,12,24,36"], "inspect")
 
-png = OUT_DIR / "harbin_r2_render.png"
-run(["render", str(obj), "--out", str(png), "--width", "1400", "--height", "1050",
-     "--views", "4view", "--bg", "dark", "--json"], "render 4view")
-hero = OUT_DIR / "harbin_r2_hero.png"
-run(["render", str(obj), "--out", str(hero), "--width", "1200", "--height", "800",
-     "--views", "perspective", "--bg", "light", "--json"], "render hero")
+# R3 renders (real CLI spelling: --views 4view|perspective, --mode shaded|arctic;
+# spec's `--view quad/persp` maps to 4view/perspective here).
+hero = OUT_DIR / "harbin_r3_hero.png"
+run(["render", str(obj), "--out", str(hero), "--width", "1280", "--height", "960",
+     "--views", "4view", "--bg", "light", "--mode", "shaded", "--json"], "render hero 4view shaded")
+persp = OUT_DIR / "harbin_r3_persp.png"
+run(["render", str(obj), "--out", str(persp), "--width", "1280", "--height", "960",
+     "--views", "perspective", "--bg", "light", "--mode", "shaded", "--json"], "render persp shaded")
+arctic = OUT_DIR / "harbin_r3_arctic.png"
+run(["render", str(obj), "--out", str(arctic), "--width", "1280", "--height", "960",
+     "--views", "perspective", "--bg", "light", "--mode", "arctic", "--json"], "render persp arctic")
 
 # --- verify artifacts, measure OBJ bbox/triangles, read MTL colors --------
 def measure_obj(path):
@@ -305,57 +338,107 @@ def measure_obj(path):
     return size, [round((mins[i] + maxs[i]) / 2, 2) for i in range(3)], tris, faces
 
 def measure_mtl(path):
-    kd = []
+    """Parse MTL materials: {name: {Kd:[rgb255], d, Pm, Pr}}."""
+    mats, cur = {}, None
     if path.exists():
         for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
-            if line.startswith("Kd "):
-                kd.append([round(float(t) * 255) for t in line.split()[1:4]])
-    return kd
+            if line.startswith("newmtl "):
+                cur = line.split(None, 1)[1].strip()
+                mats[cur] = {}
+            elif cur and line.startswith("Kd "):
+                mats[cur]["Kd"] = [round(float(t) * 255) for t in line.split()[1:4]]
+            elif cur and line.startswith("d "):
+                mats[cur]["d"] = float(line.split()[1])
+            elif cur and line.startswith("Pm "):
+                mats[cur]["Pm"] = float(line.split()[1])
+            elif cur and line.startswith("Pr "):
+                mats[cur]["Pr"] = float(line.split()[1])
+    return mats
 
 ok = True
-for f in (obj, step, png, hero, OUT_DIR / "harbin_r2.mtl"):
+for f in (obj, step, hero, persp, arctic, OUT_DIR / "harbin_r3.mtl"):
     if f.exists() and f.stat().st_size > 0:
         print(f"OK {f.name} {f.stat().st_size} bytes")
     else:
         print(f"MISSING/EMPTY {f.name}"); ok = False
 
 bbox_size, bbox_center, tri_count, face_count = measure_obj(obj)
-kd_list = measure_mtl(OUT_DIR / "harbin_r2.mtl")
+mtl_mats = measure_mtl(OUT_DIR / "harbin_r3.mtl")
 print(f"OBJ bbox size={bbox_size} center={bbox_center} faces={face_count} tris={tri_count}")
-print(f"MTL Kd colors: {kd_list}")
+print(f"MTL materials: {json.dumps(mtl_mats, ensure_ascii=False, sort_keys=True)}")
 print("INSPECT head:\n" + ins[:600])
 
+# R3 PBR gate: DiagridGlass must be translucent (d/opacity < 0.5) and the
+# other buckets must carry their specified Kd/Pm/Pr.
+expected_pbr = {
+    "DiagridGlass": ([148, 204, 236], 0.40, 0.08, 0.08),
+    "AtriumFrames": ([225, 232, 240], 1.0, 0.25, 0.72),
+    "SnowShells": ([242, 245, 248], 1.0, 0.35, 0.22),
+    "WoodCore": ([188, 122, 62], 1.0, 0.45, 0.0),
+    "ReflectionPools": ([62, 96, 128], 0.85, 0.06, 0.15),
+}
+pbr_hit = {}
+for name, (kd, d, pr, pm) in expected_pbr.items():
+    m = mtl_mats.get(name)
+    good = bool(m) and m.get("Kd") == kd and abs(m.get("d", -1) - d) < 0.01 \
+        and abs(m.get("Pr", -1) - pr) < 0.01 and abs(m.get("Pm", -1) - pm) < 0.01
+    pbr_hit[name] = bool(good)
+    print(f"PBR {'OK ' if good else 'BAD'} {name}: {m} expected Kd={kd} d={d} Pr={pr} Pm={pm}")
+    ok = ok and good
+glass_d = (mtl_mats.get("DiagridGlass") or {}).get("d", 1.0)
+assert glass_d < 0.5, f"DiagridGlass opacity {glass_d} must be < 0.5"
+assert tri_count > 0 and face_count > 0, "OBJ has no triangles"
+
 # --- gap report -------------------------------------------------------------
-expected_kd = {(240, 242, 246), (52, 62, 74), (142, 198, 232),
-               (192, 134, 78), (204, 206, 210), (62, 96, 128)}
-kd_hit = sorted({tuple(k) for k in kd_list} & expected_kd)
-report = f"""# 哈尔滨大剧院 Round 2 — 与 Round 1 对比差距报告
+kd_list = [m.get("Kd") for m in mtl_mats.values()]
+report = f"""# 哈尔滨大剧院 Round 3 — 半透明 PBR 玻璃 dome 升级报告
 
-构建产物：`build_harbin.py`（Round 2）、`harbin_r2.blueprint.json`、
-`harbin_r2.obj` / `.mtl` / `.step`、`harbin_r2_render.png`（4view/dark）、
-`harbin_r2_hero.png`（perspective/light）、本文件 `gap_report_r2.md`。
+构建产物：`build_harbin.py`（Round 3）、`harbin_r3.blueprint.json`、
+`harbin_r3.obj` / `.mtl` / `.step`、`harbin_r3_hero.png`
+（4view/light/shaded，1280×960）、`harbin_r3_persp.png`
+（perspective/light/shaded）、`harbin_r3_arctic.png`
+（perspective/light/arctic）、本文件 `gap_report_r3.md`。
 
-## 实测规模（Round 2）
+## 实测规模（Round 3，几何沿用 R2.1）
 
 | 指标 | Round 1 | Round 2 |
 |---|---|---|
 | Blueprint 节点 | 805 | {len(nodes)} |
 | Wire | 824 | {len(wires)} |
 | 三角面 | 7 680 | {tri_count} |
-| Mesh / 输出对象 | 7 | 6（StonePlinth / ReflectionPools / SnowShells / AtriumFrames / AtriumGlass / WoodCore）|
+| Mesh / 输出对象 | 7 | 6（StonePlinth / ReflectionPools / SnowShells / AtriumFrames / DiagridGlass / WoodCore）|
 | 总 bbox (m) | 160 × 108 × 56.36 | {bbox_size[0]:g} × {bbox_size[1]:g} × {bbox_size[2]:g}（中心 {bbox_center}）|
 | 大剧院峰高 | 56 m（陡峭帐篷感）| 44 m（低伏雪丘带，截面脊点 x=-34）|
 | 小剧院峰高 | 34 m | 29 m（x=+46 波峰）|
 | 中庭 | 31 m 玻璃山丘 + 手工 beam 网格 | 26 m diagrid 穿晶玻璃拱（x=-18..30）|
 
-节点类型分布（R2）：{json.dumps(kind_counts, ensure_ascii=False, sort_keys=True)}
+节点类型分布（R3）：{json.dumps(kind_counts, ensure_ascii=False, sort_keys=True)}
 
-MTL 中命中的目标 Kd 颜色（共 {len(kd_list)} 条 Kd 行）：{kd_list}
-目标色命中：{sorted(kd_hit)}
-（雪白 [240,242,246] / 钢框 [52,62,74] / 冰蓝玻璃 [142,198,232] /
-曼彻斯特白蜡木 [192,134,78] / 石材 [204,206,210] / 水面 [62,96,128]）
+MTL PBR 材质（Kd/d/Pr/Pm）：{json.dumps(mtl_mats, ensure_ascii=False, sort_keys=True)}
+PBR 校验命中：{pbr_hit}（DiagridGlass d={glass_d} < 0.5）
+（天蓝玻璃 [148,204,236] d=0.40 Pr=0.08 Pm=0.08 / 银白钢框 [225,232,240]
+Pr=0.25 Pm=0.72 / 雪白铝壳 [242,245,248] Pr=0.35 Pm=0.22 /
+曼彻斯特白蜡木 [188,122,62] Pr=0.45 Pm=0.0 /
+石材 [204,206,210] / 松花江水面 [62,96,128] d=0.85 Pr=0.06 Pm=0.15）
 
-## Round 2 相对 Round 1 的改进
+## Round 3 相对 R2.1 的改进（PBR）
+
+0. **真半透明玻璃 + 发光木核**：全部 6 个输出桶改走 `material.pbr`
+   （collect 后、viewport 前）。diagrid 玻璃面板
+   （`panel.diagrid` 的 `"glass"` pin）→ `material.pbr`
+   RGB(148,204,236)、opacity=0.40、roughness=0.08、metalness=0.08、
+   name=DiagridGlass；结构钢框（`"frames"` pin）→ (225,232,240)、
+   Pr=0.25、Pm=0.72 拉丝银白钢；雪白 ribbon 壳（含小剧院壳与入口翼带、
+   坡道白色栏杆 curb）→ (242,245,248)、Pr=0.35、Pm=0.22 缎面阳极铝；
+   木核 → (188,122,62)、Pr=0.45、Pm=0.0；松花江反射水池 →
+   (62,96,128)、opacity=0.85、Pr=0.06、Pm=0.15；石基与台阶保留
+   (204,206,210)、Pr=0.60、Pm=0.05。渲染器以 2-pass 方式先绘不透明
+   物体、后以 Fresnel 增强 alpha 混合半透明玻璃，暖色木核现可
+   读为透过天蓝 dome 发光的体量（修复 R2「玻璃不透明」差距项）。
+   木核沿用 R2.1 收紧内收（×0.84、中心 (2,-17.5,7.0)），完整位于
+   玻璃 dome 内、零穿出。
+
+## Round 2 相对 Round 1 的改进（保留）
 
 1. **真连续 NURBS 增厚壳**：12 条不对称拱截面 `curve.nurbs_points`
    （南坡占宽 57.5%、北坡 42.5%，半椭圆 (1-s²)^0.5 雪丘剖面）经
@@ -387,8 +470,8 @@ MTL 中命中的目标 Kd 颜色（共 {len(kd_list)} 条 Kd 行）：{kd_list}
 - **无布尔/修剪**：壳与玻璃拱仍靠互相嵌入衔接（玻璃端部没入西/东壳
   鞍口），交线为非流形相交；STEP 为镶嵌实体拼合而非单一修剪 B-Rep。
   R2.1 后木核已整体收于玻璃拱内，不再穿出南坡面。
-- **玻璃不透明**：`transform.set_color` 无 alpha/折射，render 中玻璃
-  面板为不透明冰蓝，木核在玻璃后为遮挡而非透视可见。
+- **玻璃折射**：R3 已实现 alpha 半透明 + Fresnel 反射，但无真折射/
+  transmission 与环境贴图；掠射角靠 Fresnel 项近似，色散不可见。
 - **放样参数化**：`NurbsSurface::loft` 按截面序号等距插值而非弧长，
   截面间距不均处（东端 x 60→74）曲面参数速度变化，仍可接受；
   `panel.shell` 的 degree_v 输入实际被忽略（内部按截面数定次）。
@@ -398,8 +481,8 @@ MTL 中命中的目标 Kd 颜色（共 {len(kd_list)} 条 Kd 行）：{kd_list}
 - **坡道栏杆**：R2.1 已加双侧低矮白色栏杆 curb（连续扫掠、无竖杆），
   细柱 r=0.30 隔站支撑；如需通透玻璃栏板可把 curb 改为带 alpha 的
   独立玻璃桶。
-- **阴影/材质**：render 仍为 Studio Crease-Edge 着色，金属度/粗糙度
-  无输入；铝板与钢材仅靠 Kd 区分。
+- **阴影**：render 仍为 Studio Crease-Edge 着色，无实时阴影/环境光
+  遮蔽；金属度/粗糙度经 MTL `Pm`/`Pr` 传入并影响高光带宽。
 
 ## R2.1 Visual QA Note
 
@@ -415,6 +498,8 @@ Round 2 hero 渲染（`harbin_r2_hero.png`）目检后两处手术式修正：
    改为细柱（r=0.30、隔站支撑），与 MAD 雪丘语言衔接。
 3. 重跑 `py examples/harbin-opera/build_harbin.py`（退出码 0），
    更新 `harbin_r2_render.png` 与 `harbin_r2_hero.png`。
+   R3 起产物更名为 `harbin_r3_*` 三张渲染图（hero 4view / persp /
+   arctic，1280×960、light 背景），R2 文件保留不覆盖。
 
 ## 复现
 
@@ -424,9 +509,9 @@ py examples/harbin-opera/build_harbin.py
 脚本内依次调用 `target\\debug\\openrhino.exe eval / inspect / render`
 并自检产物、OBJ bbox/面数与 MTL 颜色，退出码 0 为成功。
 """
-(OUT_DIR / "gap_report_r2.md").write_text(report, encoding="utf-8")
-print(f"OK gap_report_r2.md written ({len(report)} chars)")
+(OUT_DIR / "gap_report_r3.md").write_text(report, encoding="utf-8")
+print(f"OK gap_report_r3.md written ({len(report)} chars)")
 
 if not ok:
     sys.exit(1)
-print(f"DONE harbin_r2 nodes={len(nodes)} tris={tri_count} bbox={bbox_size}")
+print(f"DONE harbin_r3 nodes={len(nodes)} tris={tri_count} bbox={bbox_size} glass_d={glass_d}")

@@ -1,9 +1,17 @@
-"""SOM 28&7 Commercial Building (Chelsea, NYC) - Benchmark 4 extreme detailing test.
+"""SOM 28&7 Commercial Building (Chelsea, NYC) - Benchmark 4 extreme detailing test. R2.
 12 stories + setback penthouse, ~52.2 m total (pergola lowered per visual QA), 30.5 m (X, 7th Ave) x 24.4 m (Y, W 28th St).
-Uses arch.fluted_pier, arch.window_bay, arch.extrude_profile, arch.box_frame,
-arch.wall_openings, list.array_2d, list.collect_geometry, transform.set_color.
+R2: arch.sweep_profile mitered closed-path scalloped terracotta spandrel bands on all
+4 facades; material.pbr black-glazed terracotta (34,36,42 / rough 0.22 / metal 0.14),
+translucent low-E glass (128,176,204 / opacity 0.42 / rough 0.08 / metal 0.12) revealing
+inset interior concrete floor slabs (212,210,204) + warm ceiling/core glow; bronze
+mullions + SE entrance canopy via material.pbr (138,104,64 / rough 0.26 / metal 0.72).
+Uses arch.fluted_pier, arch.window_bay, arch.sweep_profile, arch.extrude_profile,
+arch.box_frame, arch.wall_openings, list.array_2d, list.collect_geometry,
+transform.set_color, material.pbr.
 Run (repo root): py examples/som-28and7/build_som.py
-Outputs: som.blueprint.json, som.obj/.mtl, som.step, som_render.png, som_hero.png
+Outputs: som.blueprint.json, som.obj/.mtl, som.step,
+som_r2_hero.png (--views 4view, shaded), som_r2_persp.png (--views persp, shaded),
+som_r2_technical.png (--views persp, technical)
 """
 import json, math, pathlib, subprocess, sys
 
@@ -19,10 +27,21 @@ TOP = GF_H + N_FL*FL_H            # 46.2
 PH_BASE = TOP + 0.08              # 46.28 terrace paver top
 PH_H = 4.6
 PHX, PHY = 23.5, 17.4             # penthouse plan, 3.5 m setback
-TERR=[38,42,50]; BRONZE=[118,96,74]; GLASS=[118,152,178]; CONC=[176,178,180]
+TERR=[34,36,42]; BRONZE=[138,104,64]; GLASS=[128,176,204]; CONC=[212,210,204]
 MASO=[92,94,98]; GRAN=[156,158,162]; DARK=[58,62,68]; GREEN=[78,118,76]
+INTSLAB=[212,210,204]; INTGLOW=[242,224,190]
 COLORS={"Terracotta":TERR,"Bronze":BRONZE,"Glass":GLASS,"Concrete":CONC,
-        "Masonry":MASO,"Granite":GRAN,"DarkMetal":DARK,"Planters":GREEN}
+        "Masonry":MASO,"Granite":GRAN,"DarkMetal":DARK,"Planters":GREEN,
+        "InteriorSlab":INTSLAB,"InteriorGlow":INTGLOW}
+# bucket -> (r,g,b,opacity,roughness,metalness) applied via material.pbr in emit()
+PBR_SPECS={
+    "Terracotta":(34,36,42,1.0,0.22,0.14),      # black-glazed ceramic terracotta
+    "Glass":(128,176,204,0.42,0.08,0.12),       # translucent low-E glazing
+    "Bronze":(138,104,64,1.0,0.26,0.72),        # anodized bronze mullions/canopy
+    "Concrete":(212,210,204,1.0,0.82,0.0),      # light structural concrete
+    "InteriorSlab":(212,210,204,1.0,0.82,0.0),  # inset floor plates behind glass
+    "InteriorGlow":(242,224,190,1.0,0.90,0.0),  # warm ceiling/core glow
+}
 BUCKETS={k:[] for k in COLORS}
 nodes=[]; wires=[]; _c=[0]
 
@@ -42,7 +61,14 @@ def VL(pts): return {"kind":"Vec3List","value":[{"x":float(p[0]),"y":float(p[1])
 def emit(bucket,geo,rgb=None,name=""):
     rgb=rgb or COLORS[bucket]
     sc=add("transform.set_color",{"r":F(rgb[0]),"g":F(rgb[1]),"b":F(rgb[2]),"name":S(name)})
-    wire(geo,"geometry",sc,"geometry"); BUCKETS[bucket].append(sc); return sc
+    wire(geo,"geometry",sc,"geometry")
+    if bucket in PBR_SPECS:
+        r,g,b,op,rough,metal=PBR_SPECS[bucket]
+        pbr=add("material.pbr",{"r":F(r),"g":F(g),"b":F(b),"opacity":F(op),
+                                "roughness":F(rough),"metalness":F(metal),
+                                "name":S(name or bucket)})
+        wire(sc,"geometry",pbr,"geometry"); BUCKETS[bucket].append(pbr); return pbr
+    BUCKETS[bucket].append(sc); return sc
 def box(bucket,w,d,h,c,rgb=None):
     n=add("solid.box",{"width":F(w),"depth":F(d),"height":F(h),"center":V3(c)})
     return emit(bucket,n,rgb)
@@ -86,13 +112,20 @@ def windows_stack(origin,w,h,deg,count_y,step_y,cols=2,rows=2):
 # window_bay centred XY, base origin.z, opening -Y, glass recessed +Y.
 # Rz(+90)->+X, Rz(180)->+Y, Rz(-90)->-X.
 
-# 1) Plinth, slabs, core, party walls
+# 1) Plinth, interior slabs/core (visible through low-E glass), party walls
 box("Granite",BX+3.5,BY+3.5,0.4,(0,0,0.2))
-slab=add("solid.box",{"width":F(BX-0.1),"depth":F(BY-0.1),"height":F(0.36),"center":V3((0,0,GF_H-0.18))})
-emit("Concrete",lin_array(slab,N_FL+1,(0,0,FL_H)),CONC,"floor_slab")
-box("Masonry",9,7,TOP-GF_H,(-6,3,(TOP+GF_H)/2))
-box("Masonry",9,7,GF_H,(-6,3,GF_H/2))
-box("Masonry",20,0.3,GF_H-0.4,(0,-4,(GF_H-0.4)/2+0.4))
+# Interior plates inset 0.85 m inside the facade line, behind the recessed glass
+# plane (~0.57 m inside): floor plate top at window sill (ground 0.40, tower
+# GF_H+0.78), warm ceiling plate at top of each glass bay.
+box("InteriorSlab",BX-1.7,BY-1.7,0.32,(0,0,0.24),INTSLAB)                    # ground floor, top 0.40
+box("InteriorGlow",BX-1.9,BY-1.9,0.28,(0,0,5.66),INTGLOW)                    # ground ceiling, top 5.80
+slab=add("solid.box",{"width":F(BX-1.7),"depth":F(BY-1.7),"height":F(0.32),"center":V3((0,0,GF_H+0.62))})
+emit("InteriorSlab",lin_array(slab,N_FL,(0,0,FL_H)),INTSLAB,"interior_floor_slab")
+ceil=add("solid.box",{"width":F(BX-1.9),"depth":F(BY-1.9),"height":F(0.28),"center":V3((0,0,GF_H+3.86))})
+emit("InteriorGlow",lin_array(ceil,N_FL,(0,0,FL_H)),INTGLOW,"interior_ceiling_glow")
+box("InteriorGlow",9,7,TOP-GF_H,(-6,3,(TOP+GF_H)/2),INTGLOW)                # warm core
+box("InteriorGlow",9,7,GF_H,(-6,3,GF_H/2),INTGLOW)
+box("InteriorGlow",20,0.3,GF_H-0.4,(0,-4,(GF_H-0.4)/2+0.4),INTGLOW)          # retail back wall
 ops=";".join(f"{2.2+8.0*k},{GF_H+4.0*f+0.2},1.4,2.6" for f in range(N_FL+1) for k in range(3))
 wall=add("arch.wall_openings",{"length":F(BX-6.5),"thickness":F(0.3),"height":F(TOP),"openings_csv":S(ops),"origin":V3((-HX+3.25,HY-1.0,0))})
 emit("Masonry",wall,MASO,"party_wall_north")
@@ -117,26 +150,19 @@ nw=pier_node((-HX,HY,GF_H),0.72,0.78,FL_H,0.24)
 emit("Terracotta",lin_array(nw,N_FL,(0,0,FL_H)),TERR,"pier_NW_corner")
 box("Bronze",0.22,0.22,TOP,(HX,-HY,TOP/2),BRONZE)  # glazed SE corner mullion
 
-# 3) Stepped scalloped spandrels via arch.extrude_profile (plan strips, 3 steps)
-def scallop(length,n_bays,bulge=0.07,seg=6):
-    out=[]
-    for i in range(n_bays*seg+1):
-        u=i/(n_bays*seg); out.append((u*length,bulge*(0.5-0.5*math.cos(2*math.pi*u*n_bays))))
-    return out
-def spandrel_south(front,z0,h):
-    fr=scallop(BX,10); pts=[(-HX,0.30),(HX,0.30)]+[(HX-x,front-s) for x,s in reversed(fr)]
-    n=add("arch.extrude_profile",{"points":VL(pts),"height":F(h),"origin":V3((0,-HY,z0))})
-    emit("Terracotta",lin_array(n,N_FL,(0,0,FL_H)),TERR,"spandrel_south")
-def spandrel_east(front,z0,h):
-    fr=scallop(BY,8); pts=[(-0.30,-HY),(-0.30,HY)]+[(front-s,HY-y) for y,s in reversed(fr)]
-    n=add("arch.extrude_profile",{"points":VL(pts),"height":F(h),"origin":V3((HX,0,z0))})
-    emit("Terracotta",lin_array(n,N_FL,(0,0,FL_H)),TERR,"spandrel_east")
-spandrel_south(-0.44,GF_H,0.36); spandrel_south(-0.30,GF_H+0.36,0.10); spandrel_south(-0.40,GF_H+0.46,0.32)
-spandrel_east(0.44,GF_H,0.36); spandrel_east(0.30,GF_H+0.36,0.10); spandrel_east(0.40,GF_H+0.46,0.32)
-sb=add("solid.box",{"width":F(BX),"depth":F(0.76),"height":F(0.78),"center":V3((0,HY,GF_H+0.39))})
-emit("Terracotta",lin_array(sb,N_FL,(0,0,FL_H)),TERR,"spandrel_north")
-sb2=add("solid.box",{"width":F(0.76),"depth":F(BY),"height":F(0.78),"center":V3((-HX,0,GF_H+0.39))})
-emit("Terracotta",lin_array(sb2,N_FL,(0,0,FL_H)),TERR,"spandrel_west")
+# 3) Mitered swept scalloped spandrel bands via arch.sweep_profile (R2, all 4 facades).
+# Profile (u = outward along right=tangent x up, v = up from band base, band 0.78 high):
+# stepped drip edge at base (0.44 out), concave flute relief (in 0.36 / out 0.44 / in 0.36)
+# up the front face, stepped cap (0.42) under the window sill, back face 0.32 inside.
+# Closed rectangular path on the facade line -> sweep miter scale 1/cos45 at each 90 deg
+# corner gives razor-sharp mitered corners extending 0.44 m past each corner point.
+SPANDREL_PROFILE=[[-0.32,0.0],[0.38,0.0],[0.44,0.08],[0.36,0.22],[0.44,0.38],
+                  [0.36,0.52],[0.42,0.62],[0.42,0.78],[-0.32,0.78]]
+SPANDREL_PATH=[[-HX,-HY,GF_H],[HX,-HY,GF_H],[HX,HY,GF_H],[-HX,HY,GF_H]]
+sp=add("arch.sweep_profile",{"profile_xy_json":S(json.dumps(SPANDREL_PROFILE)),
+                             "path_points_json":S(json.dumps(SPANDREL_PATH)),
+                             "closed_path":B(True),"up":V3((0,0,1))})
+emit("Terracotta",lin_array(sp,N_FL,(0,0,FL_H)),TERR,"spandrel_swept")
 
 # 4) Double-height ground floor, 6.1 m double bays
 g=pier_node((-HX,-HY,0),0.9,0.85,GF_H,0.28)
@@ -166,6 +192,7 @@ for y in (-9.5,-6.0,-2.5,0.5): beam("DarkMetal",(HX,y,6.0),(HX+2.5,y,5.05),0.07,
 # 5) Penthouse + terrace + pergola (46.28..52.2)
 box("Granite",BX,BY,0.08,(0,0,TOP+0.04),GRAN)
 PHW_Z=PH_BASE+0.15; PH_WIN_H=4.17
+box("InteriorSlab",PHX-1.6,PHY-1.6,0.28,(0,0,PHW_Z-0.14),INTSLAB)  # penthouse floor plate behind clerestory glass
 step_s=PHX/8
 pp=pier_node((-PHX/2,-PHY/2,PH_BASE),0.6,0.65,PH_H,0.18,seg=12)
 emit("Terracotta",array2d(pp,9,1,step_s,0,0),TERR,"penthouse_pier_south")
@@ -219,7 +246,7 @@ for name,geos in BUCKETS.items():
     wire(g,"geometry",vp,"geometry")
 
 # 7) Write + eval/inspect/render
-doc={"version":"1.0","name":"som-28and7","description":"SOM 28&7 Chelsea tower: 12 stories + setback penthouse, fluted black terracotta grid, bronze window bays, stepped scalloped spandrels, double-height ground floor, pergola canopy; 30.5x24.4m, ~52.2m total","nodes":nodes,"wires":wires}
+doc={"version":"1.0","name":"som-28and7","description":"SOM 28&7 Chelsea tower R2: 12 stories + setback penthouse, fluted black-glazed terracotta grid, mitered swept scalloped spandrel bands (arch.sweep_profile, closed, all 4 facades), translucent low-E glass (material.pbr opacity 0.42) revealing inset interior concrete slabs + warm glow core, bronze mullions/canopy, double-height ground floor, grounded pergola canopy; 30.5x24.4m, ~52.2m total","nodes":nodes,"wires":wires}
 OUT.mkdir(parents=True,exist_ok=True)
 bp=OUT/"som.blueprint.json"; bp.write_text(json.dumps(doc),encoding="utf-8")
 kinds={}
@@ -233,15 +260,32 @@ def run(args,label):
         print((p.stderr or "")[:2400]); raise SystemExit(f"{label} failed rc={p.returncode}")
     return p.stdout or ""
 obj=OUT/"som.obj"; step=OUT/"som.step"
-run(["eval",str(bp),"--out-obj",str(obj),"--out-step",str(step),"--json"],"eval")
+ev=run(["eval",str(bp),"--out-obj",str(obj),"--out-step",str(step),"--json"],"eval")
+try:
+    d=json.loads(ev)
+    errs=[x for x in (d.get("diagnostics") or []) if isinstance(x,dict) and x.get("severity") in ("error","Error")]
+    print(f"EVAL ok={d.get('ok')} meshes={d.get('mesh_count')} tris={d.get('triangle_count')} diagnostics={len(d.get('diagnostics') or [])} errors={len(errs)}")
+    if errs or d.get("ok") is False: raise SystemExit(f"eval errors: {errs[:3]}")
+except SystemExit: raise
+except Exception as e: print(f"eval parse note: {e}")
+# exact PBR metadata in blueprint graph
+for want in (("material.pbr",0.42),("material.pbr",0.22),("material.pbr",0.26)):
+    hits=[n for n in nodes if n["kind"]==want[0] and abs(n["params"].get("roughness",{}).get("value",-1)-(0.08 if want[1]==0.42 else want[1]))<1e-9]
+    print(f"PBR roughness={0.08 if want[1]==0.42 else want[1]} nodes={len(hits)}")
+assert any(n["kind"]=="arch.sweep_profile" and n["params"]["closed_path"]["value"] is True for n in nodes), "no closed sweep_profile"
+glass=[n for n in nodes if n["kind"]=="material.pbr" and n["params"].get("opacity",{}).get("value")==0.42]
+assert glass and all(n["params"]["r"]["value"]==128 and n["params"]["g"]["value"]==176 and n["params"]["b"]["value"]==204 and n["params"]["metalness"]["value"]==0.12 for n in glass)
+print(f"SWEEP closed nodes={sum(1 for n in nodes if n['kind']=='arch.sweep_profile')} GLASS_PBR opacity0.42 nodes={len(glass)}")
 ins=run(["inspect",str(obj),"--sections","3,14,26,38,48","--json"],"inspect")
 try:
     d=json.loads(ins); bb=d.get("bbox") or {}
     print(f"INSPECT bbox min={bb.get('min')} max={bb.get('max')} size={bb.get('size')} meshes={d.get('mesh_count')} tris={d.get('triangle_count')}")
 except Exception as e: print(f"inspect parse note: {e}")
-run(["render",str(obj),"--out",str(OUT/"som_render.png"),"--width","1400","--height","1050","--views","4view","--bg","dark","--json"],"render 4view")
-run(["render",str(obj),"--out",str(OUT/"som_hero.png"),"--width","1200","--height","900","--views","perspective","--bg","light","--json"],"render hero")
-for f in (obj,OUT/"som.mtl",step,OUT/"som_render.png",OUT/"som_hero.png"):
+# CLI flags: --views 4view is the quad view; --views persp is perspective alias.
+run(["render",str(obj),"--out",str(OUT/"som_r2_hero.png"),"--width","1280","--height","960","--views","4view","--bg","light","--mode","shaded","--json"],"render r2 hero quad")
+run(["render",str(obj),"--out",str(OUT/"som_r2_persp.png"),"--width","1280","--height","960","--views","persp","--bg","light","--mode","shaded","--json"],"render r2 persp")
+run(["render",str(obj),"--out",str(OUT/"som_r2_technical.png"),"--width","1280","--height","960","--views","persp","--bg","light","--mode","technical","--json"],"render r2 technical")
+for f in (obj,OUT/"som.mtl",step,OUT/"som_r2_hero.png",OUT/"som_r2_persp.png",OUT/"som_r2_technical.png"):
     if f.exists() and f.stat().st_size>0: print(f"OK {f.name} {f.stat().st_size} bytes")
     else: print(f"MISSING/EMPTY {f.name}"); sys.exit(1)
 print("DONE som-28and7")
