@@ -34,17 +34,40 @@ fn mtl_file_name(path: &Path) -> String {
 }
 
 /// Builds the `.mtl` library text: one `newmtl mat_<idx>` per mesh with
-/// its diffuse `Kd` color (mesh `color` is `[u8; 3]`, scaled to 0..1).
+/// its diffuse `Kd` color (mesh `color` is `[u8; 3]`, scaled to 0..1)
+/// plus PBR transparency/specular records: `d` (opacity), `Ns`
+/// (Blinn shininess derived from roughness), `Pm` (metalness) and
+/// `Pr` (roughness, written last so it wins on re-import).
 fn build_mtl(meshes: &[TriMesh]) -> String {
     let mut mtl = String::from("# OpenRhino-RS Material Library\n");
     for (index, mesh) in meshes.iter().enumerate() {
         let [r, g, b] = mesh.color;
+        let opacity = if mesh.opacity.is_finite() {
+            f64::from(mesh.opacity).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let roughness = if mesh.roughness.is_finite() {
+            f64::from(mesh.roughness).clamp(0.0, 1.0)
+        } else {
+            0.55
+        };
+        let metalness = if mesh.metalness.is_finite() {
+            f64::from(mesh.metalness).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let ns = (1.0 - roughness) * 200.0 + 10.0;
         mtl.push_str(&format!(
-            "newmtl {}\nKd {:.6} {:.6} {:.6}\n",
+            "newmtl {}\nKd {:.6} {:.6} {:.6}\nd {:.4}\nNs {:.1}\nPm {:.3}\nPr {:.3}\n",
             material_name(index),
             f64::from(r) / 255.0,
             f64::from(g) / 255.0,
             f64::from(b) / 255.0,
+            opacity,
+            ns,
+            metalness,
+            roughness,
         ));
     }
     mtl
@@ -109,10 +132,30 @@ pub fn export_obj(meshes: &[TriMesh], path: &Path) -> Result<(), GeomError> {
     Ok(())
 }
 
-/// Parses an MTL library (`newmtl <name>` + `Kd <r> <g> <b>`) into
+/// One parsed `.mtl` material: diffuse color plus optional PBR fields
+/// (each `None` until its record is seen, so partial materials keep the
+/// mesh's existing/default values).
+#[derive(Debug, Clone, Copy, Default)]
+struct ObjMaterial {
+    color: Option<[u8; 3]>,
+    opacity: Option<f32>,
+    roughness: Option<f32>,
+    metalness: Option<f32>,
+}
+
+/// First finite float token of an MTL record value, if any.
+fn mtl_first_float(rest: &str) -> Option<f32> {
+    rest.split_whitespace()
+        .next()
+        .and_then(|token| token.parse::<f32>().ok())
+        .filter(|value| value.is_finite())
+}
+
+/// Parses an MTL library (`newmtl <name>` + `Kd <r> <g> <b>`, `d`/`Tr`
+/// opacity, `Pm` metalness, `Pr` roughness, `Ns` shininess) into
 /// `materials`, converting 0.0..=1.0 diffuse floats to `[u8; 3]`.
 /// A missing/unreadable file is silently ignored.
-fn parse_mtl_file(path: &Path, materials: &mut HashMap<String, [u8; 3]>) {
+fn parse_mtl_file(path: &Path, materials: &mut HashMap<String, ObjMaterial>) {
     let Ok(content) = std::fs::read_to_string(path) else {
         return;
     };
@@ -124,12 +167,15 @@ fn parse_mtl_file(path: &Path, materials: &mut HashMap<String, [u8; 3]>) {
         }
         if let Some(rest) = line.strip_prefix("newmtl ") {
             current_material = rest.split_whitespace().next().map(str::to_string);
+            if let Some(name) = &current_material {
+                materials.entry(name.clone()).or_default();
+            }
             continue;
         }
+        let Some(name) = current_material.clone() else {
+            continue;
+        };
         if let Some(rest) = line.strip_prefix("Kd ") {
-            let Some(name) = current_material.clone() else {
-                continue;
-            };
             let values: Vec<f64> = rest
                 .split_whitespace()
                 .filter_map(|token| token.parse::<f64>().ok())
@@ -140,25 +186,61 @@ fn parse_mtl_file(path: &Path, materials: &mut HashMap<String, [u8; 3]>) {
                     (values[1].clamp(0.0, 1.0) * 255.0).round() as u8,
                     (values[2].clamp(0.0, 1.0) * 255.0).round() as u8,
                 ];
-                materials.insert(name, rgb);
+                materials.entry(name).or_default().color = Some(rgb);
             }
+            continue;
+        }
+        if let Some(value) = line.strip_prefix("d ").and_then(mtl_first_float) {
+            materials.entry(name).or_default().opacity =
+                Some(value.clamp(0.02, 1.0));
+            continue;
+        }
+        if let Some(value) = line.strip_prefix("Tr ").and_then(mtl_first_float) {
+            materials.entry(name).or_default().opacity =
+                Some((1.0 - value).clamp(0.02, 1.0));
+            continue;
+        }
+        if let Some(value) = line.strip_prefix("Pm ").and_then(mtl_first_float) {
+            materials.entry(name).or_default().metalness =
+                Some(value.clamp(0.0, 1.0));
+            continue;
+        }
+        if let Some(value) = line.strip_prefix("Pr ").and_then(mtl_first_float) {
+            materials.entry(name).or_default().roughness =
+                Some(value.clamp(0.0, 1.0));
+            continue;
+        }
+        if let Some(value) = line.strip_prefix("Ns ").and_then(mtl_first_float) {
+            materials.entry(name).or_default().roughness =
+                Some((1.0 - (value - 10.0) / 200.0).clamp(0.0, 1.0));
         }
     }
 }
 
-/// Applies the active `usemtl` color to `mesh` (looked up in
-/// `materials` by name, falling back to the already-resolved color).
-fn apply_obj_material_color(
+/// Applies the active `usemtl` material (color + PBR) to `mesh` (looked
+/// up in `materials` by name, falling back to the `usemtl`-time snapshot).
+fn apply_obj_material(
     mesh: &mut TriMesh,
-    materials: &HashMap<String, [u8; 3]>,
+    materials: &HashMap<String, ObjMaterial>,
     current_material: Option<&str>,
-    current_color: Option<[u8; 3]>,
+    current_mat: Option<ObjMaterial>,
 ) {
-    if let Some(rgb) = current_material
+    let resolved = current_material
         .and_then(|name| materials.get(name).copied())
-        .or(current_color)
-    {
-        mesh.color = rgb;
+        .or(current_mat);
+    if let Some(mat) = resolved {
+        if let Some(rgb) = mat.color {
+            mesh.color = rgb;
+        }
+        if let Some(opacity) = mat.opacity {
+            mesh.opacity = opacity;
+        }
+        if let Some(roughness) = mat.roughness {
+            mesh.roughness = roughness;
+        }
+        if let Some(metalness) = mat.metalness {
+            mesh.metalness = metalness;
+        }
     }
 }
 
@@ -203,13 +285,14 @@ fn resolve_obj_index(index: i64, total: i64, base: i64) -> Option<usize> {
 
 /// Imports Wavefront OBJ, splitting meshes on `o` records and
 /// triangulating polygon faces. `mtllib`/`usemtl` diffuse (`Kd`)
-/// colors are resolved onto each mesh's `color`.
+/// colors and PBR records (`d`/`Tr`, `Pm`, `Pr`, `Ns`) are resolved
+/// onto each mesh's `color`, `opacity`, `roughness` and `metalness`.
 pub fn import_obj(path: &Path) -> Result<Vec<TriMesh>, GeomError> {
     let content = std::fs::read_to_string(path)?;
     let mut meshes: Vec<TriMesh> = Vec::new();
-    let mut materials: HashMap<String, [u8; 3]> = HashMap::new();
+    let mut materials: HashMap<String, ObjMaterial> = HashMap::new();
     let mut current_material: Option<String> = None;
-    let mut current_color: Option<[u8; 3]> = None;
+    let mut current_mat: Option<ObjMaterial> = None;
     let mut current = TriMesh::new("Mesh");
     let mut normal_source: Vec<[f32; 3]> = Vec::new();
     let mut face_normals: Vec<Option<usize>> = Vec::new();
@@ -229,11 +312,11 @@ pub fn import_obj(path: &Path) -> Result<Vec<TriMesh>, GeomError> {
             if current.positions.is_empty() {
                 current.name = name.to_string();
             } else {
-                apply_obj_material_color(
+                apply_obj_material(
                     &mut current,
                     &materials,
                     current_material.as_deref(),
-                    current_color,
+                    current_mat,
                 );
                 finalize_obj_mesh(&mut current, &normal_source, &face_normals);
                 meshes.push(current);
@@ -241,7 +324,7 @@ pub fn import_obj(path: &Path) -> Result<Vec<TriMesh>, GeomError> {
                 base_normals = total_normals;
                 current = TriMesh::new(name);
                 current_material = None;
-                current_color = None;
+                current_mat = None;
                 normal_source.clear();
                 face_normals.clear();
             }
@@ -264,10 +347,13 @@ pub fn import_obj(path: &Path) -> Result<Vec<TriMesh>, GeomError> {
         if let Some(rest) = line.strip_prefix("usemtl ") {
             if let Some(name) = rest.split_whitespace().next() {
                 current_material = Some(name.to_string());
-                current_color = materials.get(name).copied();
-                if let Some(rgb) = current_color {
-                    current.color = rgb;
-                }
+                current_mat = materials.get(name).copied();
+                apply_obj_material(
+                    &mut current,
+                    &materials,
+                    current_material.as_deref(),
+                    current_mat,
+                );
             }
             continue;
         }
@@ -333,11 +419,11 @@ pub fn import_obj(path: &Path) -> Result<Vec<TriMesh>, GeomError> {
     }
 
     if !current.positions.is_empty() {
-        apply_obj_material_color(
+        apply_obj_material(
             &mut current,
             &materials,
             current_material.as_deref(),
-            current_color,
+            current_mat,
         );
         finalize_obj_mesh(&mut current, &normal_source, &face_normals);
         meshes.push(current);
@@ -452,5 +538,48 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn obj_mtl_pbr_opacity_round_trip() {
+        let glass = make_box(2.0, 2.0, 2.0, Vec3::zero())
+            .with_pbr(0.42, 0.12, 0.08);
+        let mut glass_mesh = glass;
+        glass_mesh.name = "Glass Pane".to_string();
+        glass_mesh.color = [90, 160, 220];
+        let meshes = vec![glass_mesh];
+
+        let path = temp_obj("pbr_round_trip");
+        let mtl = mtl_path(&path);
+        export_obj(&meshes, &path).unwrap();
+
+        let mtl_text = std::fs::read_to_string(&mtl).unwrap();
+        assert!(mtl_text.contains("newmtl mat_0\n"), "{mtl_text}");
+        assert!(mtl_text.contains("\nd 0.4200\n"), "{mtl_text}");
+        // Ns = (1.0 - 0.12) * 200.0 + 10.0 = 186.0
+        assert!(mtl_text.contains("\nNs 186.0\n"), "{mtl_text}");
+        assert!(mtl_text.contains("\nPm 0.080\n"), "{mtl_text}");
+        assert!(mtl_text.contains("\nPr 0.120\n"), "{mtl_text}");
+
+        let imported = import_obj(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&mtl);
+        assert_eq!(imported.len(), 1);
+        let mesh = &imported[0];
+        assert!(
+            (mesh.opacity - 0.42).abs() <= 1e-2,
+            "opacity {} should round-trip 0.42 within 1e-2",
+            mesh.opacity
+        );
+        assert!(
+            (mesh.roughness - 0.12).abs() <= 1e-2,
+            "roughness {} should round-trip 0.12 within 1e-2",
+            mesh.roughness
+        );
+        assert!(
+            (mesh.metalness - 0.08).abs() <= 1e-2,
+            "metalness {} should round-trip 0.08 within 1e-2",
+            mesh.metalness
+        );
     }
 }

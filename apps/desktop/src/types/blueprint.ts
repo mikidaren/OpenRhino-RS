@@ -40,6 +40,12 @@ export interface TriMeshData {
   normals: [number, number, number][];
   indices: number[];
   edges: [number, number, number][];
+  /** PBR opacity authored by the Rust `TriMesh` (`0.02..1.0`, default `1.0`); < 0.99 renders translucent glass in WebGL. */
+  opacity?: number;
+  /** PBR roughness authored by the Rust `TriMesh` (`0..1`, default `0.55`). */
+  roughness?: number;
+  /** PBR metalness authored by the Rust `TriMesh` (`0..1`, default `0.0`). */
+  metalness?: number;
 }
 
 export type PinType =

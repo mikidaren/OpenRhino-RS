@@ -3,12 +3,29 @@
 use crate::math::{BoundingBox, Vec3};
 use serde::{Deserialize, Serialize};
 
+fn default_opacity() -> f32 {
+    1.0
+}
+
+fn default_roughness() -> f32 {
+    0.55
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TriMesh {
     pub id: String,
     pub name: String,
     pub layer: String,
     pub color: [u8; 3],
+    /// Alpha opacity in `0.02..=1.0` (`1.0` = opaque, `< 0.98` = translucent).
+    #[serde(default = "default_opacity")]
+    pub opacity: f32,
+    /// Surface roughness in `0.0..=1.0` (lower = glossier).
+    #[serde(default = "default_roughness")]
+    pub roughness: f32,
+    /// Metalness in `0.0..=1.0` (`0.0` = dielectric, `1.0` = metal).
+    #[serde(default)]
+    pub metalness: f32,
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
     pub indices: Vec<u32>,
@@ -29,6 +46,9 @@ impl TriMesh {
             name: name.into(),
             layer: "Default".to_string(),
             color: [192, 192, 192],
+            opacity: default_opacity(),
+            roughness: default_roughness(),
+            metalness: 0.0,
             positions: Vec::new(),
             normals: Vec::new(),
             indices: Vec::new(),
@@ -48,6 +68,34 @@ impl TriMesh {
 
     pub fn with_layer(mut self, layer: impl Into<String>) -> Self {
         self.layer = layer.into();
+        self
+    }
+
+    /// Sets opacity clamped to `0.02..=1.0` (non-finite falls back to `1.0`).
+    pub fn with_opacity(mut self, opacity: f32) -> Self {
+        self.opacity = if opacity.is_finite() {
+            opacity.clamp(0.02, 1.0)
+        } else {
+            default_opacity()
+        };
+        self
+    }
+
+    /// Sets the PBR material properties, each clamped to its valid range
+    /// (opacity `0.02..=1.0`, roughness/metalness `0.0..=1.0`); non-finite
+    /// inputs fall back to the defaults (`1.0` / `0.55` / `0.0`).
+    pub fn with_pbr(mut self, opacity: f32, roughness: f32, metalness: f32) -> Self {
+        self = self.with_opacity(opacity);
+        self.roughness = if roughness.is_finite() {
+            roughness.clamp(0.0, 1.0)
+        } else {
+            default_roughness()
+        };
+        self.metalness = if metalness.is_finite() {
+            metalness.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         self
     }
 
@@ -138,6 +186,19 @@ impl TriMesh {
     }
 
     pub fn merge(&mut self, other: &TriMesh) {
+        // An empty target adopts the source's material; its name is only
+        // inherited when empty, so a custom name set via `TriMesh::new`
+        // (e.g. "BooleanUnion") survives the first merge. A non-empty
+        // target always keeps its own PBR properties and color.
+        if self.positions.is_empty() {
+            if self.name.is_empty() {
+                self.name.clone_from(&other.name);
+            }
+            self.color = other.color;
+            self.opacity = other.opacity;
+            self.roughness = other.roughness;
+            self.metalness = other.metalness;
+        }
         let offset = self.positions.len() as u32;
         self.positions.extend_from_slice(&other.positions);
         self.normals.extend_from_slice(&other.normals);

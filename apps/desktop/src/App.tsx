@@ -3,7 +3,6 @@ import type { ChangeEvent, CSSProperties, PointerEvent as ReactPointerEvent } fr
 import {
   Activity,
   AlertTriangle,
-  Box,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -17,12 +16,10 @@ import {
   Lock,
   LockOpen,
   Plus,
-  Redo2,
   Rocket,
   SlidersHorizontal,
   Sun,
   Timer,
-  Undo2,
   X,
 } from "lucide-react";
 import Viewport3D from "./components/Viewport3D";
@@ -3306,6 +3303,77 @@ export default function App() {
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onRunCommand={runCommand}
         language={lang}
+        rightSlot={
+          <>
+            <span
+              className={`runtime-badge runtime-badge--mini${isTauri ? " is-tauri" : " is-browser"}`}
+              title={`${isTauri ? "Desktop — commands run in the Rust core via Tauri v2" : "Web — browser preview: lightweight JS evaluator bridge"} · ${status}`}
+            >
+              <span className="runtime-badge__dot" />
+              {isTauri ? "Desktop" : "Web"}
+            </span>
+            <div className="layout-seg layout-seg--mini" role="group" aria-label="Layout mode">
+              {(
+                [
+                  { id: "split", label: t(lang, "layout.split", "Split") },
+                  { id: "viewport", label: "3D" },
+                  { id: "blueprint", label: t(lang, "layout.blueprint", "Blueprint") },
+                ] as { id: LayoutMode; label: string }[]
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  className={layoutMode === m.id ? "is-active" : ""}
+                  onClick={() => setLayoutMode(m.id)}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="menu-right-btn"
+              onClick={() => void doExport("step")}
+              title="Export current geometry as STEP AP214"
+            >
+              <Download size={12} /> STEP
+            </button>
+            <button
+              type="button"
+              className="menu-right-btn menu-right-btn--freecad"
+              onClick={() => setFreeCadOpen(true)}
+              title="FreeCAD Live Bridge — open for status & sync"
+            >
+              <span className="menu-right-btn__dot" aria-hidden="true" />
+              <Rocket size={12} /> FreeCAD
+            </button>
+            {(displayMode === "rendered" || displayMode === "arctic") && (
+              <label
+                className="sun-quick-slider sun-quick-slider--mini"
+                title={`Sun elevation ${Math.round(rhinoOptions.render.sunElevationDeg)}° — scrub daylight shadows live (full Sun settings: Options → Render & Sun)`}
+              >
+                <Sun size={12} />
+                <span>Sun {Math.round(rhinoOptions.render.sunElevationDeg)}°</span>
+                <input
+                  type="range"
+                  min={2}
+                  max={85}
+                  step={1}
+                  value={rhinoOptions.render.sunElevationDeg}
+                  aria-label="Sun elevation degrees"
+                  onChange={(e) => {
+                    const elevation = Number(e.target.value);
+                    setRhinoOptions((prev) =>
+                      prev.render.sunElevationDeg === elevation
+                        ? prev
+                        : { ...prev, render: { ...prev.render, sunElevationDeg: elevation } },
+                    );
+                  }}
+                />
+              </label>
+            )}
+          </>
+        }
       />
 
       {/* ======================= Command line ======================= */}
@@ -3344,111 +3412,10 @@ export default function App() {
         }}
       />
 
-      {/* ======================= Top bar ======================= */}
-      <header className="topbar">
-        <div className="topbar__brand">
-          <span className="logo-mark">
-            <Box size={18} />
-          </span>
-          <div className="topbar__titles">
-            <h1>OpenRhino-RS</h1>
-            <p>Rhino 8/9 · UE Blueprint · FreeCAD Live Bridge</p>
-          </div>
-        </div>
-
-        <span
-          className={`runtime-badge${isTauri ? " is-tauri" : " is-browser"}`}
-          title={isTauri ? "Commands run in the Rust core via Tauri v2" : "Browser preview: lightweight JS evaluator bridge"}
-        >
-          <span className="runtime-badge__dot" />
-          {isTauri ? "Rust / Tauri" : "Browser Preview"}
-        </span>
-
-        <span
-          title={status}
-          style={{
-            flex: "1 1 160px",
-            minWidth: 120,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-            color: "var(--text-2)",
-            fontSize: 11.5,
-          }}
-        >
-          {status}
-        </span>
-
-        <button
-          type="button"
-          className="topbar-btn"
-          disabled={past.length === 0}
-          onClick={doUndo}
-          title="Undo (Ctrl+Z)"
-        >
-          <Undo2 size={14} /> {t(lang, "topbar.undo", "Undo")}
-        </button>
-        <button
-          type="button"
-          className="topbar-btn"
-          disabled={future.length === 0}
-          onClick={doRedo}
-          title="Redo (Ctrl+Y)"
-        >
-          <Redo2 size={14} /> {t(lang, "topbar.redo", "Redo")}
-        </button>
-        <button type="button" className="topbar-btn" onClick={() => void doExport("step")} title="Export current geometry as STEP AP214">
-          <Download size={14} /> {t(lang, "topbar.exportStep", "Export STEP")}
-        </button>
-        <button type="button" className="topbar-btn topbar-btn--freecad" onClick={() => setFreeCadOpen(true)} title="Open the FreeCAD Live Bridge">
-          <Rocket size={14} /> {t(lang, "topbar.freecad", "FreeCAD Live Sync")}
-        </button>
-        {(displayMode === "rendered" || displayMode === "arctic") && (
-          <label
-            className="sun-quick-slider"
-            title={`Sun elevation ${Math.round(rhinoOptions.render.sunElevationDeg)}° — scrub daylight shadows live (full Sun settings: Options → Render & Sun)`}
-          >
-            <Sun size={13} />
-            <span>Sun {Math.round(rhinoOptions.render.sunElevationDeg)}°</span>
-            <input
-              type="range"
-              min={2}
-              max={85}
-              step={1}
-              value={rhinoOptions.render.sunElevationDeg}
-              aria-label="Sun elevation degrees"
-              onChange={(e) => {
-                const elevation = Number(e.target.value);
-                setRhinoOptions((prev) =>
-                  prev.render.sunElevationDeg === elevation
-                    ? prev
-                    : { ...prev, render: { ...prev.render, sunElevationDeg: elevation } },
-                );
-              }}
-            />
-          </label>
-        )}
-
-        <div className="layout-seg" role="group" aria-label="Layout mode">
-          {(
-            [
-              { id: "split", label: t(lang, "layout.split", "Split") },
-              { id: "viewport", label: t(lang, "layout.viewport", "Rhino 3D") },
-              { id: "blueprint", label: t(lang, "layout.blueprint", "UE Blueprint") },
-            ] as { id: LayoutMode; label: string }[]
-          ).map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              className={layoutMode === m.id ? "is-active" : ""}
-              onClick={() => setLayoutMode(m.id)}
-            >
-              {m.label}
-            </button>
-          ))}
-        </div>
-      </header>
-
+      {/* Rhino 9 3-bar chrome only (MenuBar → CommandBar → Ribbon above);
+          the redundant 4th topbar row was consolidated into RhinoMenuBar's
+          rightSlot — Undo/Redo live in the Ribbon + Ctrl+Z/Y, Build in the
+          Blueprint header + Ctrl+B. Main body follows directly. */}
       {/* ======================= Main body ======================= */}
       <main
         className="workspace"

@@ -72,6 +72,21 @@ export function buildSceneMesh(args: {
 
   const baseColor = meshColor(mesh.color);
 
+  /* Mesh-authored PBR from the Rust TriMesh (optional fields). Clamped to
+     valid PBR ranges; `undefined` when the mesh does not specify a value,
+     so per-display-mode / arch-preset fallbacks below still apply. */
+  const clamp01 = (value: number): number => Math.max(0, Math.min(1, value));
+  const meshOpacity =
+    typeof mesh.opacity === "number" && Number.isFinite(mesh.opacity) ? clamp01(mesh.opacity) : undefined;
+  const meshRoughness =
+    typeof mesh.roughness === "number" && Number.isFinite(mesh.roughness)
+      ? clamp01(mesh.roughness)
+      : undefined;
+  const meshMetalness =
+    typeof mesh.metalness === "number" && Number.isFinite(mesh.metalness)
+      ? clamp01(mesh.metalness)
+      : undefined;
+
   let color = baseColor.clone();
   let roughness = 0.52;
   let metalness = 0.22;
@@ -98,6 +113,19 @@ export function buildSceneMesh(args: {
     depthWrite = false;
     roughness = 0.4;
     metalness = 0.05;
+  } else if (displayMode === "shaded") {
+    /* Real-time shaded view honours mesh-authored PBR (arch presets are a
+       Rendered-mode concept). Translucent meshes (curtain-wall glass,
+       skylights, railings) render transparent in WebGL. */
+    if (meshRoughness !== undefined) roughness = meshRoughness;
+    if (meshMetalness !== undefined) metalness = meshMetalness;
+    if (typeof mesh.opacity === "number" && mesh.opacity < 0.99) {
+      transparent = true;
+      opacity = Math.max(0.08, Math.min(0.98, mesh.opacity));
+      depthWrite = false;
+    } else if (meshOpacity !== undefined) {
+      opacity = meshOpacity;
+    }
   } else if (displayMode === "rendered") {
     /* PBR Architectural Render: per-object arch material + real sun shadows. */
     let archDef: ReturnType<typeof getArchMaterial> | undefined;
@@ -106,11 +134,19 @@ export function buildSceneMesh(args: {
     } catch {
       archDef = undefined;
     }
-    roughness = archProps?.customRoughness ?? archDef?.roughness ?? 0.34;
-    metalness = archProps?.customMetalness ?? archDef?.metalness ?? 0.04;
-    opacity = archProps?.customOpacity ?? archDef?.opacity ?? 1;
+    /* Precedence: explicit archProps custom overrides win, then mesh-authored
+       PBR (Rust glass/metal), then the arch material preset, then defaults.
+       (archProps is auto-populated for every mesh, so letting the generic
+       preset beat mesh PBR would make mesh.opacity/roughness/metalness dead.) */
+    roughness = archProps?.customRoughness ?? meshRoughness ?? archDef?.roughness ?? 0.34;
+    metalness = archProps?.customMetalness ?? meshMetalness ?? archDef?.metalness ?? 0.04;
+    opacity = archProps?.customOpacity ?? meshOpacity ?? archDef?.opacity ?? 1;
     transparent = Boolean(archDef?.transparent) || opacity < 1;
-    if (opacity < 1) depthWrite = false;
+    if (opacity < 1) {
+      transparent = true;
+      opacity = Math.max(0.08, Math.min(0.98, opacity));
+      depthWrite = false;
+    }
     if (archProps?.customColor) {
       color = parseColorSafe(archProps.customColor, 0xffffff);
     } else if (archProps && archDef) {

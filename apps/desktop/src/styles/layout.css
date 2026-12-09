@@ -400,3 +400,210 @@ body.split-dragging { user-select: none; }
   letter-spacing: 0;
 }
 
+/* ==========================================================================
+   Wave I4 — Rhino 9 3-bar chrome: MenuBar right-slot controls
+   The old 4th `.topbar` row is gone; its controls now live compactly at the
+   right end of the 24px RhinoMenuBar (`.rhino-menu-bar__right-slot`):
+   runtime pill · Split/3D/Blueprint seg · STEP · FreeCAD · Sun (rendered/
+   arctic only). Import order is layout -> toolbars -> viewport, so every
+   rule below is scoped one class deeper than the sheet it overrides
+   (`.app > .rhino-menu-bar ...`, `.rhino-menu-bar__right-slot ...`) to win
+   on specificity rather than order. All controls are a single 20px line
+   inside the 24px bar: zero wrap, zero vertical overflow, and the slot
+   itself is the only horizontally shrinkable/clippable region (menus shed
+   width via ellipsis first), so the bar can never overflow the window.
+   The bar itself must NOT get overflow:hidden — that would clip the
+   menu dropdowns anchored to `.rhino-menu`.
+   ========================================================================== */
+.app > .rhino-menu-bar {
+  height: 24px;
+  min-height: 24px;
+  max-height: 24px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  align-items: stretch;
+}
+.app > .rhino-menu-bar .rhino-menu__top {
+  height: 24px;
+  border-radius: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.app > .rhino-menu-bar .rhino-menu { flex: 0 1 auto; min-width: 0; }
+.app > .rhino-menu-bar .rhino-menu-bar__spacer { flex: 1 1 0; min-width: 0; }
+.app > .rhino-menu-bar .rhino-menu-bar__brand {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-left: 4px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+
+.rhino-menu-bar__right-slot {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  margin-left: 6px;
+  padding: 0 2px 0 10px;
+  border-left: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+/* Shared single-line geometry for every compact right-slot control */
+.rhino-menu-bar__right-slot .menu-right-btn,
+.rhino-menu-bar__right-slot .runtime-badge--mini,
+.rhino-menu-bar__right-slot .layout-seg--mini,
+.rhino-menu-bar__right-slot .sun-quick-slider--mini {
+  height: 20px;
+  flex: none;
+  white-space: nowrap;
+  line-height: 1;
+}
+.rhino-menu-bar__right-slot .menu-right-btn:focus-visible,
+.rhino-menu-bar__right-slot .layout-seg--mini button:focus-visible,
+.rhino-menu-bar__right-slot .sun-quick-slider--mini input:focus-visible {
+  outline-offset: -1px;
+}
+
+/* Runtime pill (Web / Desktop) — squared Rhino 9 rendition of the old badge */
+.rhino-menu-bar__right-slot .runtime-badge--mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 7px;
+  border-radius: 2px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--text-2);
+  font-size: 10px;
+  font-weight: 600;
+}
+.rhino-menu-bar__right-slot .runtime-badge--mini .runtime-badge__dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+}
+
+/* Layout segmented control (Split | 3D | Blueprint) */
+.rhino-menu-bar__right-slot .layout-seg--mini {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 1px;
+  border-radius: 2px;
+  border: 1px solid var(--line);
+  background: var(--bg-0);
+}
+.rhino-menu-bar__right-slot .layout-seg--mini button {
+  height: 16px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 1px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.rhino-menu-bar__right-slot .layout-seg--mini button:hover { color: var(--text-0); }
+.rhino-menu-bar__right-slot .layout-seg--mini button.is-active {
+  background: var(--accent-solid);
+  color: #fff;
+  box-shadow: none;
+}
+
+/* Compact action buttons (STEP export / FreeCAD bridge) */
+.rhino-menu-bar__right-slot .menu-right-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  border-radius: 2px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-3);
+  color: var(--text-1);
+  font-size: 11px;
+  font-weight: 600;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.rhino-menu-bar__right-slot .menu-right-btn:hover {
+  background: var(--bg-4);
+  color: var(--text-0);
+  border-color: var(--text-3);
+}
+.rhino-menu-bar__right-slot .menu-right-btn:active { background: var(--bg-2); }
+.rhino-menu-bar__right-slot .menu-right-btn--freecad {
+  background: linear-gradient(180deg, #cf6128, #a84a1c);
+  border-color: rgba(234, 106, 60, 0.5);
+  color: #fff;
+}
+.rhino-menu-bar__right-slot .menu-right-btn--freecad:hover {
+  background: linear-gradient(180deg, #dd6f33, #b95120);
+  border-color: var(--coral);
+  color: #fff;
+}
+.rhino-menu-bar__right-slot .menu-right-btn__dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--mint);
+  box-shadow: 0 0 6px rgba(52, 211, 153, 0.8);
+}
+
+/* Sun elevation quick-slider (rendered/arctic only) — the one control
+   allowed to shrink, so it absorbs narrow-window pressure first. */
+.rhino-menu-bar__right-slot .sun-quick-slider--mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 0 7px;
+  border-radius: 2px;
+  border: 1px solid rgba(245, 200, 66, 0.4);
+  background: rgba(245, 200, 66, 0.08);
+  color: var(--gold);
+  font-size: 10px;
+}
+.rhino-menu-bar__right-slot .sun-quick-slider--mini > span {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.rhino-menu-bar__right-slot .sun-quick-slider--mini input[type="range"] {
+  width: 72px;
+  height: 16px;
+  flex: 0 1 72px;
+  min-width: 24px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--amber);
+  cursor: pointer;
+}
+
+/* Narrow windows: shed decoration, then the sun slider, never the bar */
+@media (max-width: 1320px) {
+  .rhino-menu-bar__right-slot .sun-quick-slider--mini input[type="range"] {
+    width: 48px;
+    flex-basis: 48px;
+  }
+}
+@media (max-width: 1080px) {
+  .rhino-menu-bar__right-slot .runtime-badge--mini { display: none; }
+}
+@media (max-width: 920px) {
+  .rhino-menu-bar__right-slot .sun-quick-slider--mini { display: none; }
+  .app > .rhino-menu-bar .rhino-menu-bar__brand { display: none; }
+}
+@media (max-width: 760px) {
+  .app > .rhino-menu-bar .rhino-menu__top { padding: 0 6px; }
+  .rhino-menu-bar__right-slot { gap: 4px; padding-left: 8px; }
+}
+

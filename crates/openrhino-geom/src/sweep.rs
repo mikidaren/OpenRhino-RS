@@ -443,6 +443,272 @@ pub fn loft_curves_capped(sections: &[Curve], cap_ends: bool) -> Result<TriMesh,
     loft_sections(sections, cap_ends)
 }
 
+/// Lateral (`right`) vector for a sweep segment: `tangent x up`,
+/// falling back to an arbitrary perpendicular when the tangent is
+/// (near-)parallel to `up`.
+fn profile_right_vector(tangent: Vec3, up: Vec3) -> Vec3 {
+    let right = tangent.cross(up);
+    if right.length() > 1e-9 {
+        right.normalize()
+    } else {
+        arbitrary_perpendicular(tangent)
+    }
+}
+
+/// Ear-clipping triangulation of a simple 2D polygon, returned as
+/// counter-clockwise index triples in the polygon's own coordinate
+/// plane. Concave (e.g. scalloped) polygons are handled; if no ear
+/// can be clipped (degenerate/self-intersecting input) the remaining
+/// polygon falls back to a fan from its first vertex.
+fn triangulate_profile_polygon(profile: &[[f64; 2]]) -> Vec<[usize; 3]> {
+    let count = profile.len();
+    if count < 3 {
+        return Vec::new();
+    }
+    if count == 3 {
+        return vec![[0, 1, 2]];
+    }
+    let mut twice_signed_area = 0.0;
+    for i in 0..count {
+        let a = profile[i];
+        let b = profile[(i + 1) % count];
+        twice_signed_area += a[0] * b[1] - b[0] * a[1];
+    }
+
+    // Strict point-in-triangle test for a CCW ear (a, b, c).
+    let point_in_triangle = |point: [f64; 2], a: [f64; 2], b: [f64; 2], c: [f64; 2]| -> bool {
+        let d1 = (b[0] - a[0]) * (point[1] - a[1]) - (b[1] - a[1]) * (point[0] - a[0]);
+        let d2 = (c[0] - b[0]) * (point[1] - b[1]) - (c[1] - b[1]) * (point[0] - b[0]);
+        let d3 = (a[0] - c[0]) * (point[1] - c[1]) - (a[1] - c[1]) * (point[0] - c[0]);
+        d1 > 1e-12 && d2 > 1e-12 && d3 > 1e-12
+    };
+
+    let mut remaining: Vec<usize> = (0..count).collect();
+    if twice_signed_area < 0.0 {
+        remaining.reverse();
+    }
+    let mut triangles: Vec<[usize; 3]> = Vec::with_capacity(count - 2);
+    while remaining.len() > 3 {
+        let mut clipped = false;
+        for position in 0..remaining.len() {
+            let previous = remaining[(position + remaining.len() - 1) % remaining.len()];
+            let current = remaining[position];
+            let next = remaining[(position + 1) % remaining.len()];
+            let (a, b, c) = (profile[previous], profile[current], profile[next]);
+            let turn = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+            if turn <= 1e-12 {
+                continue;
+            }
+            let mut is_ear = true;
+            for &other in &remaining {
+                if other == previous || other == current || other == next {
+                    continue;
+                }
+                if point_in_triangle(profile[other], a, b, c) {
+                    is_ear = false;
+                    break;
+                }
+            }
+            if is_ear {
+                triangles.push([previous, current, next]);
+                remaining.remove(position);
+                clipped = true;
+                break;
+            }
+        }
+        if !clipped {
+            break;
+        }
+    }
+    if remaining.len() == 3 {
+        triangles.push([remaining[0], remaining[1], remaining[2]]);
+    } else if remaining.len() > 3 {
+        for i in 1..remaining.len() - 1 {
+            triangles.push([remaining[0], remaining[i], remaining[i + 1]]);
+        }
+    }
+    triangles
+}
+
+/// Sweeps a closed 2D profile polygon along a 3D polyline `path`
+/// with clean mitered corner joints, returning a watertight
+/// flat-shaded [`TriMesh`] named `"Swept Profile"`.
+///
+/// Each profile point is `(u, v)`: `u` is the lateral offset along
+/// the miter-scaled bisector of the incoming/outgoing right vectors
+/// (`tangent x up_hint`, with a perpendicular fallback for vertical
+/// segments) and `v` is the offset along the normalized `up_hint`
+/// (a zero hint defaults to world Z). At each path vertex the
+/// bisector `miter = (r_in + r_out).normalize()` is scaled by
+/// `(1 / miter.dot(r_in).max(0.25)).min(3.0)`, so the cross-section
+/// keeps its exact width at arbitrary-angle corners with no
+/// pinching or gaps. Endpoints use their single segment's right
+/// vector at scale 1. Profile orientation is normalized to
+/// counter-clockwise in `(u, v)`, consecutive rings are stitched
+/// into quads closed around the profile loop, and open sweeps get
+/// ear-clipped planar end caps with outward normals. When
+/// `closed_path` is true the path wraps into a loop and no caps
+/// are added. Degenerate inputs (fewer than 3 profile points or
+/// zero profile area, fewer than 2 path points — 3 for a closed
+/// loop — or non-finite coordinates) return a clean empty mesh
+/// instead of panicking.
+pub fn sweep_profile_along_path(
+    profile_2d: &[[f64; 2]],
+    path: &[Vec3],
+    closed_path: bool,
+    up_hint: Vec3,
+) -> TriMesh {
+    let empty_mesh = || {
+        let mut mesh = TriMesh::new("Swept Profile");
+        mesh.compute_flat_normals();
+        mesh
+    };
+    if profile_2d.len() < 3 || path.len() < 2 || (closed_path && path.len() < 3) {
+        return empty_mesh();
+    }
+    if !is_finite(up_hint)
+        || profile_2d
+            .iter()
+            .any(|p| !p[0].is_finite() || !p[1].is_finite())
+        || path.iter().any(|p| !is_finite(*p))
+    {
+        return empty_mesh();
+    }
+
+    // Clean the profile: drop consecutive duplicates and a repeated
+    // closing point, require positive area, normalize to CCW.
+    let mut profile: Vec<[f64; 2]> = Vec::with_capacity(profile_2d.len());
+    for &point in profile_2d {
+        let duplicate = profile.last().is_some_and(|last: &[f64; 2]| {
+            (point[0] - last[0]).abs() <= 1e-12 && (point[1] - last[1]).abs() <= 1e-12
+        });
+        if !duplicate {
+            profile.push(point);
+        }
+    }
+    if profile.len() > 1 {
+        let first = profile[0];
+        let last = profile[profile.len() - 1];
+        if (first[0] - last[0]).abs() <= 1e-12 && (first[1] - last[1]).abs() <= 1e-12 {
+            profile.pop();
+        }
+    }
+    if profile.len() < 3 {
+        return empty_mesh();
+    }
+    let mut twice_signed_area = 0.0;
+    for i in 0..profile.len() {
+        let a = profile[i];
+        let b = profile[(i + 1) % profile.len()];
+        twice_signed_area += a[0] * b[1] - b[0] * a[1];
+    }
+    if !twice_signed_area.is_finite() || twice_signed_area.abs() <= 2.0e-12 {
+        return empty_mesh();
+    }
+    if twice_signed_area < 0.0 {
+        profile.reverse();
+    }
+
+    let up = if up_hint.length() <= 1e-12 {
+        Vec3::unit_z()
+    } else {
+        let max_component = up_hint.x.abs().max(up_hint.y.abs()).max(up_hint.z.abs());
+        up_hint.scale(1.0 / max_component).normalize()
+    };
+
+    let spine = dedupe_consecutive(path, closed_path);
+    if spine.len() < 2 || (closed_path && spine.len() < 3) {
+        return empty_mesh();
+    }
+    let count = spine.len();
+    let segment_count = if closed_path { count } else { count - 1 };
+    let mut segment_tangents: Vec<Vec3> = Vec::with_capacity(segment_count);
+    for i in 0..segment_count {
+        let next = if closed_path {
+            (i + 1) % count
+        } else {
+            i + 1
+        };
+        let tangent = (spine[next] - spine[i]).normalize();
+        let tangent = if tangent == Vec3::zero() {
+            segment_tangents
+                .last()
+                .copied()
+                .unwrap_or_else(|| Vec3::unit_x())
+        } else {
+            tangent
+        };
+        segment_tangents.push(tangent);
+    }
+
+    // Mitered station rings: path[i] + miter * (u * scale) + up * v.
+    let mut rings: Vec<Vec<Vec3>> = Vec::with_capacity(count);
+    for i in 0..count {
+        let (tangent_in, tangent_out) = if closed_path {
+            (segment_tangents[(i + count - 1) % count], segment_tangents[i])
+        } else if i == 0 {
+            (segment_tangents[0], segment_tangents[0])
+        } else if i == count - 1 {
+            (segment_tangents[count - 2], segment_tangents[count - 2])
+        } else {
+            (segment_tangents[i - 1], segment_tangents[i])
+        };
+        let right_in = profile_right_vector(tangent_in, up);
+        let right_out = profile_right_vector(tangent_out, up);
+        let bisector = right_in + right_out;
+        let (miter, scale) = if bisector.length() <= 1e-12 {
+            (right_in, 1.0)
+        } else {
+            let miter = bisector.normalize();
+            let scale = (1.0 / miter.dot(right_in).max(0.25)).min(3.0);
+            (miter, scale)
+        };
+        let mut ring: Vec<Vec3> = Vec::with_capacity(profile.len());
+        for &[u, v] in &profile {
+            ring.push(spine[i] + miter.scale(u * scale) + up.scale(v));
+        }
+        rings.push(ring);
+    }
+
+    let steps: Vec<(usize, usize)> = if closed_path {
+        (0..count).map(|i| (i, (i + 1) % count)).collect()
+    } else {
+        (0..count - 1).map(|i| (i, i + 1)).collect()
+    };
+    let profile_count = profile.len();
+
+    let mut mesh = TriMesh::new("Swept Profile");
+    for &(s, t) in &steps {
+        for j in 0..profile_count {
+            let next = (j + 1) % profile_count;
+            mesh.add_quad(rings[s][j], rings[t][j], rings[t][next], rings[s][next]);
+        }
+    }
+    if !closed_path {
+        let cap_triangles = triangulate_profile_polygon(&profile);
+        let first_ring = &rings[0];
+        let last_ring = &rings[count - 1];
+        for &[a, b, c] in &cap_triangles {
+            mesh.add_triangle(first_ring[a], first_ring[b], first_ring[c]);
+            mesh.add_triangle(last_ring[a], last_ring[c], last_ring[b]);
+        }
+    }
+
+    for &(s, t) in &steps {
+        for j in 0..profile_count {
+            mesh.add_edge(rings[s][j], rings[t][j]);
+        }
+    }
+    for ring in &rings {
+        for j in 0..profile_count {
+            mesh.add_edge(ring[j], ring[(j + 1) % profile_count]);
+        }
+    }
+
+    mesh.compute_flat_normals();
+    mesh
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -830,5 +1096,162 @@ mod tests {
         assert!(loft_sections(&[bottom.clone()], true).is_err());
         let open_section = Curve::line(Vec3::zero(), Vec3::unit_x());
         assert!(loft_sections(&[bottom, open_section], true).is_err());
+    }
+
+    /// Every undirected triangle edge (by quantized position) must be
+    /// shared by exactly two triangles, and no triangle may be
+    /// degenerate. Triangle soup duplicates vertices per face, so
+    /// positions — not indices — are the shared identity here.
+    fn assert_watertight_by_position(mesh: &TriMesh) {
+        use std::collections::HashMap;
+
+        fn key(point: [f32; 3]) -> (i64, i64, i64) {
+            (
+                (f64::from(point[0]) * 1.0e4).round() as i64,
+                (f64::from(point[1]) * 1.0e4).round() as i64,
+                (f64::from(point[2]) * 1.0e4).round() as i64,
+            )
+        }
+
+        let mut counts: HashMap<((i64, i64, i64), (i64, i64, i64)), usize> = HashMap::new();
+        for tri in mesh.indices.chunks_exact(3) {
+            let corners = [
+                key(mesh.positions[tri[0] as usize]),
+                key(mesh.positions[tri[1] as usize]),
+                key(mesh.positions[tri[2] as usize]),
+            ];
+            assert!(
+                corners[0] != corners[1] && corners[1] != corners[2] && corners[2] != corners[0],
+                "degenerate triangle {tri:?}"
+            );
+            for &(a, b) in &[
+                (corners[0], corners[1]),
+                (corners[1], corners[2]),
+                (corners[2], corners[0]),
+            ] {
+                let edge = if a <= b { (a, b) } else { (b, a) };
+                *counts.entry(edge).or_insert(0) += 1;
+            }
+        }
+        assert!(!counts.is_empty());
+        for (edge, count) in &counts {
+            assert_eq!(*count, 2, "edge {edge:?} appears {count} times");
+        }
+    }
+
+    #[test]
+    fn sweep_profile_straight_segment_exact_volume() {
+        // 2 (u) by 3 (v) rectangle, area 6, swept 10 m along +X.
+        let profile = [[-1.0, 0.0], [1.0, 0.0], [1.0, 3.0], [-1.0, 3.0]];
+        let path = [Vec3::zero(), Vec3::new(10.0, 0.0, 0.0)];
+        let mesh = sweep_profile_along_path(&profile, &path, false, Vec3::unit_z());
+        assert_eq!(mesh.name, "Swept Profile");
+        assert_eq!(mesh.triangle_count(), 12);
+        approx(signed_volume(&mesh), 60.0, 1e-5);
+        let bbox = mesh.bounding_box();
+        vec_approx(bbox.min, Vec3::new(0.0, -1.0, 0.0), 1e-6);
+        vec_approx(bbox.max, Vec3::new(10.0, 1.0, 3.0), 1e-6);
+        assert_watertight_by_position(&mesh);
+        assert_unit_normals(&mesh);
+    }
+
+    #[test]
+    fn sweep_profile_closed_square_perimeter_has_clean_90deg_miters() {
+        // 1-wide, 2-tall profile around a closed 10 x 8 m perimeter.
+        // Mitered outer boundary is 11 x 9, inner 9 x 7: annulus
+        // area 99 - 63 = 36, times height 2 = 72 exactly.
+        let profile = [[-0.5, 0.0], [0.5, 0.0], [0.5, 2.0], [-0.5, 2.0]];
+        let path = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(10.0, 0.0, 0.0),
+            Vec3::new(10.0, 8.0, 0.0),
+            Vec3::new(0.0, 8.0, 0.0),
+        ];
+        let mesh = sweep_profile_along_path(&profile, &path, true, Vec3::unit_z());
+        assert_eq!(mesh.triangle_count(), 32);
+        approx(signed_volume(&mesh), 72.0, 1e-4);
+        let bbox = mesh.bounding_box();
+        vec_approx(bbox.min, Vec3::new(-0.5, -0.5, 0.0), 1e-5);
+        vec_approx(bbox.max, Vec3::new(10.5, 8.5, 2.0), 1e-5);
+        for point in &mesh.positions {
+            assert!(
+                point.iter().all(|c| c.is_finite()),
+                "non-finite position {point:?}"
+            );
+        }
+        assert_watertight_by_position(&mesh);
+        assert_unit_normals(&mesh);
+    }
+
+    #[test]
+    fn sweep_profile_curved_scalloped_spandrel_around_l_corner() {
+        // Concave terracotta-style spandrel: 0.5-deep (u -0.15..0.35),
+        // 1.2-tall (v 0..1.2) profile whose outer face steps in at
+        // two scallop notches (triangles of area 0.0225 cut from the
+        // 0.6 rectangle, profile area 0.555). Swept 6 m along +X,
+        // mitered 90 degrees, then 4 m along +Y. Exact volume:
+        // A * (6 + 4) + 2 * integral(u dA) = 5.55 + 2 * 0.0465.
+        let profile = [
+            [-0.15, 0.0],
+            [0.35, 0.0],
+            [0.35, 0.3],
+            [0.2, 0.45],
+            [0.35, 0.6],
+            [0.35, 0.9],
+            [0.2, 1.05],
+            [0.35, 1.2],
+            [-0.15, 1.2],
+        ];
+        let path = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(6.0, 0.0, 0.0),
+            Vec3::new(6.0, 4.0, 0.0),
+        ];
+        let mesh = sweep_profile_along_path(&profile, &path, false, Vec3::unit_z());
+        // Sides: 2 segments x 9 edges x 2; caps: (9 - 2) x 2.
+        assert_eq!(mesh.triangle_count(), 50);
+        approx(signed_volume(&mesh), 5.643, 1e-3);
+        let bbox = mesh.bounding_box();
+        vec_approx(bbox.min, Vec3::new(0.0, -0.35, 0.0), 1e-5);
+        vec_approx(bbox.max, Vec3::new(6.35, 4.0, 1.2), 1e-5);
+
+        // Exact profile depth (0.5 in u) on the start ring at x = 0,
+        // where the lateral direction is -Y.
+        let start_ys: Vec<f32> = mesh
+            .positions
+            .iter()
+            .filter(|p| p[0].abs() <= 1e-4)
+            .map(|p| p[1])
+            .collect();
+        assert!(!start_ys.is_empty());
+        let min_y = start_ys.iter().copied().fold(f32::INFINITY, f32::min);
+        let max_y = start_ys.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        approx(f64::from(max_y - min_y), 0.5, 1e-5);
+
+        assert_watertight_by_position(&mesh);
+        assert_unit_normals(&mesh);
+    }
+
+    #[test]
+    fn sweep_profile_degenerate_inputs_safe() {
+        let profile = [[-0.5, 0.0], [0.5, 0.0], [0.5, 1.0], [-0.5, 1.0]];
+        let path = [Vec3::zero(), Vec3::new(4.0, 0.0, 0.0)];
+        let short_path = [Vec3::zero()];
+        let short_profile = [[0.0, 0.0], [1.0, 0.0]];
+        let nan_hint = Vec3::new(f64::NAN, 0.0, 0.0);
+        for mesh in [
+            sweep_profile_along_path(&profile, &short_path, false, Vec3::unit_z()),
+            sweep_profile_along_path(&profile, &[], false, Vec3::unit_z()),
+            sweep_profile_along_path(&short_profile, &path, false, Vec3::unit_z()),
+            sweep_profile_along_path(&[], &path, false, Vec3::unit_z()),
+            sweep_profile_along_path(&profile, &path, true, Vec3::unit_z()),
+            sweep_profile_along_path(&profile, &path, false, nan_hint),
+        ] {
+            assert_eq!(mesh.name, "Swept Profile");
+            assert!(mesh.positions.is_empty());
+            assert!(mesh.indices.is_empty());
+            assert!(mesh.normals.is_empty());
+            assert_eq!(mesh.triangle_count(), 0);
+        }
     }
 }

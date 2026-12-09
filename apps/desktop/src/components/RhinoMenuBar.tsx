@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import type { AppLanguage } from "../i18n/index";
 import { t } from "../i18n/index";
 
@@ -10,6 +11,9 @@ export interface RhinoMenuBarProps {
   language?: AppLanguage;
   blueprintOpen?: boolean;
   onToggleBlueprint?: () => void;
+  /** Compact workspace controls rendered at the right end of the 22px menu bar
+   *  (authentic Rhino 9 3-bar chrome: no separate 4th topbar row). */
+  rightSlot?: ReactNode;
 }
 
 type MenuAction = "options" | "freecad" | "shortcuts" | "blueprint";
@@ -241,7 +245,7 @@ const MENUS: MenuSpec[] = [
 ];
 
 export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
-  const { onRunCommand, onOpenOptions, onOpenFreeCad, onOpenShortcuts, language, blueprintOpen, onToggleBlueprint } = props;
+  const { onRunCommand, onOpenOptions, onOpenFreeCad, onOpenShortcuts, language, blueprintOpen, onToggleBlueprint, rightSlot } = props;
   const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
   const [openId, setOpenId] = useState<string | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
@@ -348,6 +352,7 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
         );
       })}
       <span className="rhino-menu-bar__spacer" />
+      {rightSlot ? <div className="rhino-menu-bar__right-slot">{rightSlot}</div> : null}
       <span className="rhino-menu-bar__brand" title={t(lang, "app.title", "OpenRhino-RS")}>
         OpenRhino-RS
       </span>

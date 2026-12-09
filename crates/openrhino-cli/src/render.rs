@@ -466,10 +466,83 @@ struct Tri {
     /// `[AB, BC, CA]` — whether each edge is a boundary/crease edge worth
     /// drawing (smooth internal diagonals are `false`).
     crease: [bool; 3],
+    /// Sanitized PBR fields copied from the source mesh.
+    opacity: f32,
+    roughness: f32,
+    metalness: f32,
+    mesh_index: usize,
+    /// Mean projected depth key (larger = nearer) for back-to-front
+    /// translucent ordering.
+    centroid_key: f64,
+    /// Whether this triangle belongs to Pass 2 (translucent) rather than
+    /// Pass 1 (opaque). Always `false` in Technical mode.
+    translucent: bool,
 }
 
 fn to_byte(v: f64) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+/// Sanitized `(opacity, roughness, metalness)` for a mesh: non-finite
+/// values fall back to the kernel defaults (`1.0`, `0.55`, `0.0`).
+fn mesh_pbr(mesh: &TriMesh) -> (f32, f32, f32) {
+    let opacity = if mesh.opacity.is_finite() {
+        mesh.opacity.clamp(0.02, 1.0)
+    } else {
+        1.0
+    };
+    let roughness = if mesh.roughness.is_finite() {
+        mesh.roughness.clamp(0.0, 1.0)
+    } else {
+        0.55
+    };
+    let metalness = if mesh.metalness.is_finite() {
+        mesh.metalness.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (opacity, roughness, metalness)
+}
+
+/// A mesh is translucent (Pass 2) when its opacity is below the opaque
+/// threshold. Technical mode is a flat ink drawing, so it stays opaque.
+fn is_translucent_opacity(opacity: f32, display_mode: RenderMode) -> bool {
+    display_mode != RenderMode::Technical && opacity < 0.98
+}
+
+/// Schlick Fresnel reflectance for incidence cosine `cos_theta`
+/// (`1.0` = face-on): `F0 = 0.04 + 0.86 * metalness` (dielectric glass
+/// rim to metallic reflection), `F = F0 + (1 - F0) * (1 - cos)^5`.
+fn schlick_fresnel(cos_theta: f64, metalness: f32) -> f64 {
+    let f0 = 0.04 + 0.86 * f64::from(metalness.clamp(0.0, 1.0));
+    let m = 1.0 - cos_theta.clamp(0.0, 1.0);
+    f0 + (1.0 - f0) * m.powi(5)
+}
+
+/// Effective translucent alpha: `(opacity + fresnel * 0.25)` clamped to
+/// `0.12..=0.96`; Arctic uses a slightly softer (`* 0.85`) alpha.
+fn effective_alpha(opacity: f32, fresnel: f64, display_mode: RenderMode) -> f64 {
+    let base = if opacity.is_finite() {
+        f64::from(opacity.clamp(0.02, 1.0))
+    } else {
+        1.0
+    };
+    let alpha = (base + fresnel.clamp(0.0, 1.0) * 0.25).clamp(0.12, 0.96);
+    match display_mode {
+        RenderMode::Arctic => (alpha * 0.85).clamp(0.10, 0.92),
+        _ => alpha,
+    }
+}
+
+/// Alpha-blends linear-ish source color `src` over framebuffer `dst`:
+/// `out = src * alpha + dst * (1 - alpha)` per channel.
+fn alpha_blend(src: [f64; 3], dst: [u8; 3], alpha: f64) -> [u8; 3] {
+    let a = alpha.clamp(0.0, 1.0);
+    [
+        to_byte(src[0] * a + f64::from(dst[0]) / 255.0 * (1.0 - a)),
+        to_byte(src[1] * a + f64::from(dst[1]) / 255.0 * (1.0 - a)),
+        to_byte(src[2] * a + f64::from(dst[2]) / 255.0 * (1.0 - a)),
+    ]
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -492,6 +565,8 @@ fn render_panel(
     let mut tris: Vec<Tri> = Vec::new();
     for (mi, mesh) in meshes.iter().enumerate() {
         let color = display_mode.fill_rgb(mesh_color(mesh, mi));
+        let (opacity, roughness, metalness) = mesh_pbr(mesh);
+        let translucent = is_translucent_opacity(opacity, display_mode);
         let creases = crease_edges(mesh);
         let n = mesh.positions.len();
         for tri in mesh.indices.chunks_exact(3) {
@@ -529,6 +604,12 @@ fn render_panel(
                 wc: world[2],
                 color,
                 crease,
+                opacity,
+                roughness,
+                metalness,
+                mesh_index: mi,
+                centroid_key: (a.key + b.key + c.key) / 3.0,
+                translucent,
             });
         }
     }
@@ -555,9 +636,117 @@ fn render_panel(
         y: f64::from(panel.h) * 0.5 - (p.y - mid_y) * scale,
         key: p.key,
     };
+    // Bake panel-space mapping into the triangles so both passes share it.
+    for t in &mut tris {
+        t.a = map(t.a);
+        t.b = map(t.b);
+        t.c = map(t.c);
+    }
+    // ---- Pass 1 (opaque): rasterize every opaque triangle in scene
+    // order, writing depth to the shared Z-buffer and RGB to the
+    // framebuffer (Rhino 9 Studio crease-edge shading plus a subtle
+    // roughness-scaled specular highlight). All-opaque scenes are
+    // pixel-identical to the historical single-pass path (default
+    // roughness 0.55 / metalness 0.0 keeps the legacy specular).
+    let opaque_order: Vec<usize> = tris
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| !t.translucent)
+        .map(|(i, _)| i)
+        .collect();
+    rasterize_tris(
+        frame,
+        zbuf,
+        None,
+        frame_w,
+        panel,
+        &cam,
+        display_mode,
+        &tris,
+        &opaque_order,
+        false,
+    );
+    // ---- Pass 2 (translucent glass): group translucent triangles by
+    // mesh, draw mesh groups back-to-front (painter's algorithm), and
+    // within a group front-to-back against a per-mesh translucent
+    // Z-buffer so two triangles of the same glass shell blend at most
+    // once per pixel. Fragments are tested against the frozen Pass-1
+    // opaque Z-buffer (the shared `zbuf`, never overwritten here), so
+    // interiors behind opaque geometry stay hidden while objects
+    // behind glass remain visible through the alpha blend.
+    let mut groups: Vec<(usize, Vec<usize>)> = Vec::new();
+    let mut group_pos: HashMap<usize, usize> = HashMap::new();
+    for (i, t) in tris.iter().enumerate() {
+        if t.translucent {
+            match group_pos.get(&t.mesh_index) {
+                Some(&pos) => groups[pos].1.push(i),
+                None => {
+                    group_pos.insert(t.mesh_index, groups.len());
+                    groups.push((t.mesh_index, vec![i]));
+                }
+            }
+        }
+    }
+    let avg_key = |idxs: &[usize]| {
+        idxs.iter().map(|&i| tris[i].centroid_key).sum::<f64>()
+            / idxs.len().max(1) as f64
+    };
+    for (_, idxs) in &mut groups {
+        idxs.sort_by(|&a, &b| {
+            tris[b]
+                .centroid_key
+                .partial_cmp(&tris[a].centroid_key)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+    }
+    groups.sort_by(|(_, a), (_, b)| {
+        avg_key(a)
+            .partial_cmp(&avg_key(b))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    for (_, idxs) in &groups {
+        let mut trans_zbuf =
+            vec![f64::NEG_INFINITY; (panel.w as usize) * (panel.h as usize)];
+        rasterize_tris(
+            frame,
+            &mut trans_zbuf,
+            Some(&*zbuf),
+            frame_w,
+            panel,
+            &cam,
+            display_mode,
+            &tris,
+            idxs,
+            true,
+        );
+    }
+}
+
+/// Rasterizes the triangles listed in `order` (indices into `tris`).
+///
+/// Opaque pass (`translucent_pass = false`): `zbuf` is the shared
+/// frame Z-buffer, tested and written per fragment. Translucent pass:
+/// `zbuf` is a per-mesh translucent Z-buffer (panel-local indexing,
+/// front-to-back within the mesh so a glass shell blends once per
+/// pixel) while `occlude_zbuf` is the frozen Pass-1 opaque Z-buffer
+/// (frame indexing) that fragments must pass but never overwrite.
+#[allow(clippy::too_many_arguments)]
+fn rasterize_tris(
+    frame: &mut [[u8; 3]],
+    zbuf: &mut [f64],
+    occlude_zbuf: Option<&[f64]>,
+    frame_w: u32,
+    panel: &Panel,
+    cam: &Camera,
+    display_mode: RenderMode,
+    tris: &[Tri],
+    order: &[usize],
+    translucent_pass: bool,
+) {
     let light = light_dir();
-    for t in &tris {
-        let (a, b, c) = (map(t.a), map(t.b), map(t.c));
+    for &tri_index in order {
+        let t = &tris[tri_index];
+        let (a, b, c) = (t.a, t.b, t.c);
         let area2 = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
         if area2.abs() < 1e-12 {
             continue;
@@ -577,13 +766,34 @@ fn render_panel(
         };
         // Subtle glossy highlight from the warm key light only (Shaded);
         // Arctic is matte clay and Technical is flat ink, so no specular.
+        // Roughness-scaled: shininess/intensity are anchored at the
+        // default roughness 0.55 (legacy exponent 28, scale 1.0) so
+        // default opaque meshes keep identical pixels, while smooth
+        // (low-roughness) surfaces get a tighter, stronger highlight.
+        // Metalness tints the specular by the base color and boosts it.
         let key_dot = n.dot(light);
-        let spec = if display_mode == RenderMode::Shaded && key_dot > 0.0 {
+        let roughness = f64::from(t.roughness.clamp(0.0, 1.0));
+        let metalness = f64::from(t.metalness.clamp(0.0, 1.0));
+        let spec_scalar = if display_mode == RenderMode::Shaded && key_dot > 0.0 {
             let refl = (light.scale(-1.0) + n.scale(2.0 * key_dot)).normalize();
-            refl.dot(view).max(0.0).powf(28.0) * 0.38
+            let shininess = (28.0 * (1.0 - roughness) / 0.45).clamp(4.0, 128.0);
+            let spec_scale = ((1.05 - roughness) / 0.50).clamp(0.25, 2.0);
+            refl.dot(view).max(0.0).powf(shininess)
+                * 0.38
+                * spec_scale
+                * (1.0 + metalness * 0.6)
         } else {
             0.0
         };
+        let spec = [
+            spec_scalar * ((1.0 - metalness) + metalness * t.color[0]),
+            spec_scalar * ((1.0 - metalness) + metalness * t.color[1]),
+            spec_scalar * ((1.0 - metalness) + metalness * t.color[2]),
+        ];
+        // Schlick Fresnel rim reflection on glass (translucent pass):
+        // grazing fragments reflect more, face-on fragments stay clear.
+        let fresnel = schlick_fresnel(n.dot(view), t.metalness);
+        let eff_alpha = effective_alpha(t.opacity, fresnel, display_mode);
         let (x_lo, x_hi) = (a.x.min(b.x).min(c.x).floor(), a.x.max(b.x).max(c.x).ceil());
         let (y_lo, y_hi) = (a.y.min(b.y).min(c.y).floor(), a.y.max(b.y).max(c.y).ceil());
         for py in y_lo as i64..y_hi as i64 + 1 {
@@ -604,10 +814,27 @@ fn render_panel(
                 }
                 let key = w0 * a.key + w1 * b.key + w2 * c.key;
                 let gi = ((panel.oy + py as u32) * frame_w + (panel.ox + px as u32)) as usize;
-                if gi >= zbuf.len() || key <= zbuf[gi] + 1e-12 {
-                    continue;
+                if translucent_pass {
+                    // Test against the frozen opaque Z-buffer (hidden
+                    // interiors stay occluded) and this mesh's own
+                    // translucent Z-buffer; never write the opaque one.
+                    let Some(occlude) = occlude_zbuf else {
+                        continue;
+                    };
+                    if gi >= occlude.len() || key <= occlude[gi] + 1e-12 {
+                        continue;
+                    }
+                    let li = (py as usize) * (panel.w as usize) + px as usize;
+                    if li >= zbuf.len() || key <= zbuf[li] + 1e-12 {
+                        continue;
+                    }
+                    zbuf[li] = key;
+                } else {
+                    if gi >= zbuf.len() || key <= zbuf[gi] + 1e-12 {
+                        continue;
+                    }
+                    zbuf[gi] = key;
                 }
-                zbuf[gi] = key;
                 // Crease-edge shading: darken only fragments near a
                 // boundary/crease edge (w2~0 along AB, w0~0 along BC,
                 // w1~0 along CA). Smooth internal diagonals and smooth
@@ -624,11 +851,27 @@ fn render_panel(
                     } else {
                         1.0
                     };
-                    [
-                        to_byte(t.color[0] * shade[0] * edge + spec),
-                        to_byte(t.color[1] * shade[1] * edge + spec),
-                        to_byte(t.color[2] * shade[2] * edge + spec),
-                    ]
+                    let src = [
+                        t.color[0] * shade[0] * edge + spec[0],
+                        t.color[1] * shade[1] * edge + spec[1],
+                        t.color[2] * shade[2] * edge + spec[2],
+                    ];
+                    if translucent_pass {
+                        // Alpha blend over the Pass-1 framebuffer;
+                        // crisp crease edges (glass mullions) blend at
+                        // near-opaque alpha so they stay razor sharp.
+                        let mut alpha = eff_alpha;
+                        if on_crease {
+                            let crease_alpha = match display_mode {
+                                RenderMode::Arctic => 0.72,
+                                _ => 0.85,
+                            };
+                            alpha = alpha.max(crease_alpha);
+                        }
+                        alpha_blend(src, frame[gi], alpha)
+                    } else {
+                        [to_byte(src[0]), to_byte(src[1]), to_byte(src[2])]
+                    }
                 };
             }
         }
@@ -1149,5 +1392,90 @@ mod tests {
         let frame = render_image(&[], 120, 90, "4view", Bg::Dark);
         let png = encode_png(120, 90, &frame);
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    }
+
+    #[test]
+    fn translucent_glass_reveals_opaque_object_behind() {
+        // Front elevation looks along +Y, so the mesh at smaller Y is
+        // in front. Glass is listed FIRST to prove the 2-pass renderer
+        // draws opaque geometry before blending translucent glass over
+        // it, regardless of scene order.
+        let mut glass = make_box(3.0, 1.0, 3.0, Vec3::new(0.0, -2.0, 0.0));
+        glass.name = "Glass".to_string();
+        glass.color = [30, 80, 220];
+        let glass = glass.with_pbr(0.40, 0.12, 0.08);
+        let mut red = make_box(4.0, 1.0, 4.0, Vec3::new(0.0, 2.0, 0.0));
+        red.name = "Red Behind".to_string();
+        red.color = [220, 30, 30];
+        let red = red.with_opacity(1.0);
+        let meshes = vec![glass, red];
+
+        let (w, h) = (320u32, 240u32);
+        let frame = render_image(&meshes, w, h, "front", Bg::Light);
+        let center = frame[(h / 2) as usize * w as usize + (w / 2) as usize];
+        // Center pixel: blue glass (opacity 0.40) blended over the red
+        // opaque box behind it must carry BOTH channels strongly:
+        // red leaks through (r high, far above the green channel) and
+        // glass blue is present (b high). A pure-red pixel would have
+        // b ~= g, a pure-blue pixel would have r ~= g.
+        assert!(
+            center[0] >= 40 && center[2] >= 40,
+            "center pixel {center:?} should blend red (behind) and blue (glass)"
+        );
+        assert!(
+            i32::from(center[0]) > i32::from(center[1]) + 20
+                && i32::from(center[2]) > i32::from(center[1]) + 20,
+            "center pixel {center:?} should show both red and blue over green"
+        );
+        // Somewhere in the frame there is also pure-ish red (the ring
+        // of the larger red box outside the smaller glass pane), and
+        // the blended center differs from that pure red.
+        assert!(
+            frame
+                .iter()
+                .any(|px| px[0] > 80 && px[2] < 60 && i32::from(px[0]) > i32::from(px[1]) + 30),
+            "expected a pure red region outside the glass pane"
+        );
+        assert!(
+            frame
+                .iter()
+                .any(|px| px[0] >= 40 && px[2] >= 40 && i32::from(px[0]) > i32::from(px[1]) + 20 && i32::from(px[2]) > i32::from(px[1]) + 20),
+            "expected blended red+blue pixels where glass overlaps the red box"
+        );
+        // Control: the red box alone at the center is (nearly) pure red,
+        // so the blue channel above really comes from the glass blend.
+        let red_only = render_image(&[meshes[1].clone()], w, h, "front", Bg::Light);
+        let red_center = red_only[(h / 2) as usize * w as usize + (w / 2) as usize];
+        assert!(
+            i32::from(center[2]) > i32::from(red_center[2]) + 20,
+            "blended center {center:?} should be bluer than red-only {red_center:?}"
+        );
+        assert!(
+            center[0] < red_center[0],
+            "blended center {center:?} should be less red than red-only {red_center:?}"
+        );
+    }
+
+    #[test]
+    fn translucent_effective_alpha_fresnel_and_arctic_softening() {
+        // Face-on glass: Fresnel ~= F0 (0.04 dielectric), so
+        // eff_alpha ~= opacity + 0.04 * 0.25.
+        let face_on = schlick_fresnel(1.0, 0.0);
+        assert!((face_on - 0.04).abs() < 1e-9, "face-on fresnel {face_on}");
+        let a = effective_alpha(0.40, face_on, RenderMode::Shaded);
+        assert!((a - 0.41).abs() < 1e-6, "shaded eff_alpha {a}");
+        // Grazing incidence reflects much more.
+        let grazing = schlick_fresnel(0.0, 0.0);
+        assert!((grazing - 1.0).abs() < 1e-9, "grazing fresnel {grazing}");
+        assert!(
+            effective_alpha(0.40, grazing, RenderMode::Shaded) > a + 0.2,
+            "grazing glass should be far more opaque"
+        );
+        // Arctic softens the same alpha.
+        let arctic = effective_alpha(0.40, face_on, RenderMode::Arctic);
+        assert!(arctic < a, "arctic alpha {arctic} should be softer than shaded {a}");
+        // Blend math: 50% white over black is mid grey.
+        assert_eq!(alpha_blend([1.0, 1.0, 1.0], [0, 0, 0], 0.5), [128, 128, 128]);
+        assert_eq!(alpha_blend([0.0, 0.0, 1.0], [255, 0, 0], 0.0), [255, 0, 0]);
     }
 }

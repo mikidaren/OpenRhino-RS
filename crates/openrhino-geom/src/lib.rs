@@ -4,6 +4,7 @@
 //! Coordinates use the right-handed Z-up CAD convention (Rhino/FreeCAD).
 
 pub mod arch;
+pub mod boolean;
 pub mod curve;
 pub mod io;
 pub mod math;
@@ -13,6 +14,7 @@ pub mod subobject;
 pub mod sweep;
 
 pub use arch::*;
+pub use boolean::*;
 pub use curve::*;
 pub use math::*;
 pub use mesh::*;
