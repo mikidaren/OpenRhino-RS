@@ -119,7 +119,9 @@ pub fn tools() -> Vec<Value> {
                 "output_path": {"type": "string", "description": "PNG output path."},
                 "width": {"type": "integer", "description": "Image width (default 1200)."},
                 "height": {"type": "integer", "description": "Image height (default 600)."},
-                "views": {"type": "string", "description": "4view (default 2x2 grid) | perspective | front | top | right."},
+                "views": {"type": "string", "description": "4view (default 2x2 grid) | perspective | front | top | right. Aliases: quad/4 -> 4view, persp/3d -> perspective."},
+                "view": {"type": "string", "description": "Alias for 'views': quad/4 -> 4view, persp/3d -> perspective."},
+                "params": {"type": "object", "description": "Optional blueprint param overrides mapping param name (node id/label or node.param) to a number, e.g. {\"Width\": 5}. Blueprint .json inputs only."},
                 "bg": {"type": "string", "description": "dark (default) | light."},
                 "mode": {"type": "string", "description": "Rhino 9 display mode: shaded (default) | arctic | technical."},
                 "freecad_cmd": {"type": "string"},
@@ -552,8 +554,36 @@ fn run_tool(name: &str, arguments: &Map<String, Value>) -> Value {
                     cli.push(value.to_string());
                 }
             }
+            if let Some(params) = arguments.get("params") {
+                match params.as_object() {
+                    Some(map) => {
+                        for (key, value) in map {
+                            let text = match value {
+                                Value::Number(number) => number.to_string(),
+                                Value::String(text) => text.clone(),
+                                Value::Bool(flag) => flag.to_string(),
+                                _ => {
+                                    return tool_error(
+                                        "openrhino_render 'params' values must be numbers, strings or booleans",
+                                    )
+                                }
+                            };
+                            cli.push("--param".to_string());
+                            cli.push(format!("{key}={text}"));
+                        }
+                    }
+                    None => {
+                        return tool_error(
+                            "openrhino_render 'params' must be an object mapping param name to number",
+                        )
+                    }
+                }
+            }
+            if let Some(text) = arg(arguments, "views").or_else(|| arg(arguments, "view")) {
+                cli.push("--views".to_string());
+                cli.push(crate::normalize_view_alias(text));
+            }
             for (key, flag) in [
-                ("views", "--views"),
                 ("bg", "--bg"),
                 ("mode", "--mode"),
                 ("freecad_cmd", "--freecad-cmd"),
@@ -1011,6 +1041,160 @@ mod tests {
         let png = std::fs::read(&png_path).unwrap();
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
         assert!(png.len() > 10_000, "png too small: {} bytes", png.len());
+
+        let _ = std::fs::remove_file(&scene_path);
+        let _ = std::fs::remove_file(&png_path);
+    }
+
+    #[test]
+    fn mcp_render_accepts_params_and_mode() {
+        // The schema advertises params / view / mode for openrhino_render.
+        let render_tool = tools()
+            .into_iter()
+            .find(|tool| tool["name"] == json!("openrhino_render"))
+            .expect("openrhino_render tool");
+        let properties = &render_tool["inputSchema"]["properties"];
+        assert_eq!(properties["params"]["type"], json!("object"));
+        assert!(properties.get("view").is_some(), "missing 'view' alias");
+        assert!(properties.get("mode").is_some(), "missing 'mode'");
+
+        let blueprint = r#"{
+          "version": "1.0", "name": "mcp-render-params", "description": "",
+          "nodes": [
+            {"id":"width_slider","kind":"input.float_slider","position":[0,0],
+             "label":"Width",
+             "params":{"value":{"kind":"Float","value":2.0}}},
+            {"id":"box","kind":"solid.box","position":[0,0],
+             "params":{"depth":{"kind":"Float","value":3.0},
+                       "height":{"kind":"Float","value":4.0}},
+             "label":null},
+            {"id":"vp","kind":"output.viewport","position":[0,0],
+             "params":{"name":{"kind":"String","value":"B"}},"label":null}
+          ],
+          "wires": [
+            {"id":"w1","from_node":"width_slider","from_pin":"value",
+             "to_node":"box","to_pin":"width"},
+            {"id":"w2","from_node":"box","from_pin":"geometry",
+             "to_node":"vp","to_pin":"geometry"}
+          ]
+        }"#;
+        let blueprint_path = temp_path("mcp_render_blueprint", "json");
+        std::fs::write(&blueprint_path, blueprint).unwrap();
+        let png_small = temp_path("mcp_render_param_small", "png");
+        let png_large = temp_path("mcp_render_param_large", "png");
+
+        let id = json!(20);
+        let response = call(
+            id.clone(),
+            "tools/call",
+            json!({
+                "name": "openrhino_render",
+                "arguments": {
+                    "input_path": blueprint_path.to_str().unwrap(),
+                    "output_path": png_small.to_str().unwrap(),
+                    "width": 320,
+                    "height": 240,
+                    "views": "quad",
+                    "params": {"Width": 2},
+                    "mode": "technical",
+                },
+            }),
+        );
+        let result = assert_valid(&response, &id);
+        assert_eq!(result["isError"], json!(false));
+        let text = result["content"][0]["text"].as_str().unwrap();
+        let summary: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(summary["command"], json!("render"));
+        assert_eq!(summary["views"], json!("4view"));
+        assert_eq!(summary["mode"], json!("technical"));
+        assert_eq!(summary["applied_params"].as_array().unwrap().len(), 1);
+
+        let id = json!(21);
+        let response = call(
+            id.clone(),
+            "tools/call",
+            json!({
+                "name": "openrhino_render",
+                "arguments": {
+                    "input_path": blueprint_path.to_str().unwrap(),
+                    "output_path": png_large.to_str().unwrap(),
+                    "width": 320,
+                    "height": 240,
+                    "view": "persp",
+                    "params": {"Width": 8},
+                    "mode": "arctic",
+                },
+            }),
+        );
+        let result = assert_valid(&response, &id);
+        assert_eq!(result["isError"], json!(false));
+        let text = result["content"][0]["text"].as_str().unwrap();
+        let summary: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(summary["views"], json!("perspective"));
+        assert_eq!(summary["mode"], json!("arctic"));
+
+        let small_png = std::fs::read(&png_small).unwrap();
+        let large_png = std::fs::read(&png_large).unwrap();
+        assert_eq!(&small_png[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(&large_png[..8], b"\x89PNG\r\n\x1a\n");
+        assert_ne!(
+            small_png, large_png,
+            "different MCP params/mode/view must produce different PNGs"
+        );
+
+        // Non-object params are a clean tool error, not a panic.
+        let id = json!(22);
+        let response = call(
+            id.clone(),
+            "tools/call",
+            json!({
+                "name": "openrhino_render",
+                "arguments": {
+                    "input_path": blueprint_path.to_str().unwrap(),
+                    "output_path": png_small.to_str().unwrap(),
+                    "params": ["Width=2"],
+                },
+            }),
+        );
+        let result = assert_valid(&response, &id);
+        assert_eq!(result["isError"], json!(true));
+        assert!(result["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("params"));
+
+        for path in [&blueprint_path, &png_small, &png_large] {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    #[test]
+    fn mcp_render_rejects_params_on_non_blueprint() {
+        let scene_path = temp_path("mcp_render_param_scene", "json");
+        let png_path = temp_path("mcp_render_param_err", "png");
+        let mut doc = SceneDoc::new();
+        doc.apply_command("Box 2 2 2").unwrap();
+        doc.save(&scene_path).unwrap();
+
+        let id = json!(23);
+        let response = call(
+            id.clone(),
+            "tools/call",
+            json!({
+                "name": "openrhino_render",
+                "arguments": {
+                    "input_path": scene_path.to_str().unwrap(),
+                    "output_path": png_path.to_str().unwrap(),
+                    "params": {"Width": 5},
+                },
+            }),
+        );
+        let result = assert_valid(&response, &id);
+        assert_eq!(result["isError"], json!(true));
+        assert!(result["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("blueprint"));
 
         let _ = std::fs::remove_file(&scene_path);
         let _ = std::fs::remove_file(&png_path);

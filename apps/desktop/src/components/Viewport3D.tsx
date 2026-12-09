@@ -2826,17 +2826,18 @@ export default function Viewport3D({
           style={{
             position: "absolute",
             right: 12,
-            bottom: 38,
+            bottom: 64,
             zIndex: 15,
             display: "flex",
             alignItems: "center",
-            flexWrap: "wrap",
+            flexWrap: "nowrap",
+            whiteSpace: "nowrap",
+            width: "auto",
             gap: 6,
-            maxWidth: 360,
             background: "rgba(10, 14, 20, 0.88)",
             border: "1px solid rgba(34, 211, 238, 0.55)",
             borderRadius: 999,
-            padding: "5px 8px 5px 12px",
+            padding: "4px 8px",
             color: "#cffafe",
             fontSize: 11,
             fontWeight: 600,
@@ -2881,7 +2882,7 @@ export default function Viewport3D({
             onChange={(e) =>
               onChangeClippingPlane?.({ ...clipCfg, position: Number(e.target.value) })
             }
-            style={{ width: 110, accentColor: "#22d3ee", cursor: "pointer" }}
+            style={{ width: 88, accentColor: "#22d3ee", cursor: "pointer" }}
           />
           <span
             style={{

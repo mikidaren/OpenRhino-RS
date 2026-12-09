@@ -64,7 +64,7 @@ fn help_text() -> &'static str {
        openrhino eval <blueprint.json> [--param key=value ...] [--out-step <p>] [--out-iges <p>] [--out-obj <p>] [--out-stl <p>] [--json]\n\
        openrhino cmd <command-string> | --script <file> [--doc <scene.json>] [--out-doc <scene.json>] [--out-step <p>] [--out-obj <p>] [--out-stl <p>] [--json]\n\
        openrhino inspect <path> [--sections z1,z2,...] [--freecad-cmd <path>] [--json]\n\
-       openrhino render <input> --out <preview.png> [--width 1200] [--height 600] [--views 4view|perspective|front|top] [--bg dark|light] [--mode shaded|arctic|technical] [--json]\n\
+       openrhino render <input> --out <preview.png> [-o <preview.png>] [--param key=value ...] [--width 1200] [--height 600] [--views 4view|perspective|front|top] [--view quad|persp] [--bg dark|light] [--mode shaded|arctic|technical] [--json]\n\
        openrhino animate <input> --out <demo.gif> [--param key=start..end ...] [--orbit a0..a1] [--elevation 26] [--frames 24] [--fps 12] [--ping-pong] [--width 640] [--height 480] [--views perspective|4view] [--bg dark|light] [--save-keyframes <dir>] [--json]\n\
        openrhino convert <input> <output> [--freecad-cmd <path>] [--json]\n\
        openrhino freecad status | sync <path> | install-macro [--freecad-cmd <path>] [--launch] [--json]\n\
@@ -82,6 +82,9 @@ fn help_text() -> &'static str {
      `eval` also accepts inline blueprint JSON in place of a file path.\n\
      `eval --param` overrides slider values by node id/label, or any node\n\
      parameter with `--param <node>.<param>=<value>` (repeatable).\n\
+     `render --param key=value` (repeatable, blueprint .json only) and\n\
+     `--view quad|persp` (aliases `4`/`3d` for `--views 4view|perspective`)\n\
+     render one parametric blueprint state in a single command; `-o` aliases `--out`.\n\
      `catalog --compact` returns concise pin listings without defaults.\n\
      `inspect --sections 0,5.75,11.5` reports cross-section silhouettes.\n\
      `cmd --script <file>` runs a script file; `#` and `//` comment lines\n\
@@ -141,6 +144,7 @@ const VALUE_FLAGS: &[&str] = &[
     "width",
     "height",
     "views",
+    "view",
     "bg",
     "mode",
     "orbit",
@@ -187,6 +191,24 @@ fn parse_args(tokens: &[String]) -> CliResult<Args> {
     let mut index = 0usize;
     while index < tokens.len() {
         let token = &tokens[index];
+        if token == "-o" {
+            index += 1;
+            let value = tokens
+                .get(index)
+                .cloned()
+                .ok_or_else(|| "--out needs a value".to_string())?;
+            parsed.kv.insert("out".to_string(), value);
+            index += 1;
+            continue;
+        }
+        if let Some(value) = token.strip_prefix("-o=") {
+            if value.is_empty() {
+                return Err("--out needs a value".to_string());
+            }
+            parsed.kv.insert("out".to_string(), value.to_string());
+            index += 1;
+            continue;
+        }
         if let Some(rest) = token.strip_prefix("--") {
             let (key, inline) = match rest.split_once('=') {
                 Some((key, value)) => (key, Some(value.to_string())),
@@ -409,6 +431,18 @@ fn run_convert(rest: &[String]) -> CliResult<Value> {
     Ok(with_field(value, "command", json!("convert")))
 }
 
+/// Normalize friendly view aliases (`quad`/`4` -> `4view`,
+/// `persp`/`3d` -> `perspective`) before the canonical validation in
+/// `render::normalize_views`. Other names pass through trimmed, so the
+/// canonical parser still rejects unknown views.
+pub(crate) fn normalize_view_alias(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "quad" | "4" => "4view".to_string(),
+        "persp" | "3d" => "perspective".to_string(),
+        _ => raw.trim().to_string(),
+    }
+}
+
 fn parse_render_dim(raw: Option<&str>, fallback: u32, name: &str) -> CliResult<u32> {
     match raw {
         None => Ok(fallback),
@@ -434,16 +468,60 @@ fn run_render(rest: &[String]) -> CliResult<Value> {
     let width = parse_render_dim(args.value("width"), 1200, "width")?;
     let height = parse_render_dim(args.value("height"), 600, "height")?;
     let display_mode = render::parse_mode(args.value("mode").unwrap_or("shaded"))?;
-    render::render_file_with_mode(
-        Path::new(&input),
-        Path::new(&out),
-        width,
-        height,
-        args.value("views").unwrap_or("4view"),
-        args.value("bg").unwrap_or("dark"),
-        display_mode,
-        args.value("freecad-cmd"),
-    )
+    let params = parse_param_overrides(&args)?;
+    let views_raw = args
+        .value("views")
+        .or_else(|| args.value("view"))
+        .unwrap_or("4view");
+    let views = render::normalize_views(&normalize_view_alias(views_raw))?;
+    if params.is_empty() {
+        return render::render_file_with_mode(
+            Path::new(&input),
+            Path::new(&out),
+            width,
+            height,
+            &views,
+            args.value("bg").unwrap_or("dark"),
+            display_mode,
+            args.value("freecad-cmd"),
+        );
+    }
+    // `--param` renders one parametric state of a blueprint in a single
+    // command: evaluate the graph with the overrides (like `eval` and
+    // `animate`) before rasterizing, instead of reloading the file.
+    let input_path = Path::new(&input);
+    let is_json = input_path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"));
+    if !is_json {
+        return Err("--param overrides only apply to blueprint .json inputs".to_string());
+    }
+    let text = std::fs::read_to_string(input_path)
+        .map_err(|e| format!("failed to read {}: {e}", input_path.display()))?;
+    let value: Value = serde_json::from_str(&text)
+        .map_err(|e| format!("failed to parse JSON {}: {e}", input_path.display()))?;
+    let (doc, applied_params) = doc_from_json_value_with_params(&value, &params)?;
+    let bg = render::parse_bg(args.value("bg").unwrap_or("dark"))?;
+    let frame = render::render_image_with_mode(&doc.meshes, width, height, &views, bg, display_mode);
+    let png = render::encode_png(width, height, &frame);
+    let out_path = Path::new(&out);
+    std::fs::write(out_path, &png)
+        .map_err(|e| format!("failed to write {}: {e}", out_path.display()))?;
+    Ok(json!({
+        "ok": true,
+        "command": "render",
+        "input": input,
+        "output": out,
+        "width": width,
+        "height": height,
+        "views": views,
+        "bg": bg.name(),
+        "mode": display_mode.name(),
+        "mesh_count": doc.meshes.len(),
+        "triangle_count": doc.triangle_count(),
+        "applied_params": applied_params,
+    }))
 }
 
 fn parse_animate_count(raw: Option<&str>, fallback: u64, name: &str) -> CliResult<u64> {
@@ -484,6 +562,11 @@ fn run_animate(rest: &[String]) -> CliResult<Value> {
     let frames = parse_animate_count(args.value("frames"), 24, "frames")?;
     let fps = parse_animate_count(args.value("fps"), 12, "fps")?;
     let save_keyframes = args.value("save-keyframes").map(Path::new);
+    let animate_views = normalize_view_alias(
+        args.value("views")
+            .or_else(|| args.value("view"))
+            .unwrap_or("perspective"),
+    );
     animate::animate_blueprint(
         Path::new(&input),
         &param_ramps,
@@ -496,7 +579,7 @@ fn run_animate(rest: &[String]) -> CliResult<Value> {
         args.flag("ping-pong"),
         width,
         height,
-        args.value("views").unwrap_or("perspective"),
+        &animate_views,
         bg,
         Path::new(&out),
         save_keyframes,
@@ -985,6 +1068,163 @@ mod tests {
             png_path.to_str().unwrap(),
             "--views",
             "bogus",
+        ]))
+        .is_err());
+
+        let _ = std::fs::remove_file(&scene_path);
+        let _ = std::fs::remove_file(&png_path);
+    }
+
+    #[test]
+    fn render_blueprint_with_param_override_and_view_aliases() {
+        let blueprint_path = temp_path("render_blueprint", "json");
+        std::fs::write(&blueprint_path, slider_blueprint()).unwrap();
+        let png_small = temp_path("render_param_small", "png");
+        let png_large = temp_path("render_param_large", "png");
+        let png_4 = temp_path("render_param_4", "png");
+        let png_3d = temp_path("render_param_3d", "png");
+
+        let small = run(&args(&[
+            "render",
+            blueprint_path.to_str().unwrap(),
+            "--out",
+            png_small.to_str().unwrap(),
+            "--param",
+            "Width=2",
+            "--view",
+            "persp",
+            "--mode",
+            "shaded",
+            "--width",
+            "320",
+            "--height",
+            "240",
+        ]))
+        .unwrap();
+        assert_eq!(small["ok"], json!(true));
+        assert_eq!(small["command"], json!("render"));
+        assert_eq!(small["views"], json!("perspective"));
+        assert_eq!(small["mode"], json!("shaded"));
+        assert_eq!(small["applied_params"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            small["applied_params"][0]["node_id"],
+            json!("width_slider")
+        );
+
+        let large = run(&args(&[
+            "render",
+            blueprint_path.to_str().unwrap(),
+            "-o",
+            png_large.to_str().unwrap(),
+            "--param=Width=8",
+            "--view",
+            "quad",
+            "--width",
+            "320",
+            "--height",
+            "240",
+        ]))
+        .unwrap();
+        assert_eq!(large["views"], json!("4view"));
+        assert_eq!(large["mode"], json!("shaded"));
+
+        let alias_4 = run(&args(&[
+            "render",
+            blueprint_path.to_str().unwrap(),
+            "--out",
+            png_4.to_str().unwrap(),
+            "--param",
+            "Width=3",
+            "--view",
+            "4",
+            "--width",
+            "320",
+            "--height",
+            "240",
+        ]))
+        .unwrap();
+        assert_eq!(alias_4["views"], json!("4view"));
+
+        let alias_3d = run(&args(&[
+            "render",
+            blueprint_path.to_str().unwrap(),
+            "--out",
+            png_3d.to_str().unwrap(),
+            "--param",
+            "Width=3",
+            "--view",
+            "3d",
+            "--width",
+            "320",
+            "--height",
+            "240",
+        ]))
+        .unwrap();
+        assert_eq!(alias_3d["views"], json!("perspective"));
+
+        let small_png = std::fs::read(&png_small).unwrap();
+        let large_png = std::fs::read(&png_large).unwrap();
+        assert_eq!(&small_png[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(&large_png[..8], b"\x89PNG\r\n\x1a\n");
+        assert!(
+            small_png.len() > 1_000 && large_png.len() > 1_000,
+            "rendered PNGs too small: {} / {} bytes",
+            small_png.len(),
+            large_png.len()
+        );
+        assert_ne!(
+            small_png, large_png,
+            "different --param values must produce visibly different PNGs"
+        );
+
+        for path in [&blueprint_path, &png_small, &png_large, &png_4, &png_3d] {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    #[test]
+    fn normalize_view_aliases_and_render_param_errors() {
+        assert_eq!(normalize_view_alias(" quad "), "4view");
+        assert_eq!(normalize_view_alias("QUAD"), "4view");
+        assert_eq!(normalize_view_alias("4"), "4view");
+        assert_eq!(normalize_view_alias("persp"), "perspective");
+        assert_eq!(normalize_view_alias("PERSP"), "perspective");
+        assert_eq!(normalize_view_alias("3d"), "perspective");
+        assert_eq!(normalize_view_alias("front"), "front");
+
+        let scene_path = temp_path("render_param_scene", "json");
+        let png_path = temp_path("render_param_err", "png");
+        let mut doc = SceneDoc::new();
+        doc.apply_command("Box 2 2 2").unwrap();
+        doc.save(&scene_path).unwrap();
+
+        // --param only applies to blueprint graphs, not SceneDoc JSON.
+        assert!(run(&args(&[
+            "render",
+            scene_path.to_str().unwrap(),
+            "--out",
+            png_path.to_str().unwrap(),
+            "--param",
+            "Width=2",
+        ]))
+        .is_err());
+        // Bogus --view and malformed --param are errors, not silently dropped.
+        assert!(run(&args(&[
+            "render",
+            scene_path.to_str().unwrap(),
+            "--out",
+            png_path.to_str().unwrap(),
+            "--view",
+            "bogus",
+        ]))
+        .is_err());
+        assert!(run(&args(&[
+            "render",
+            scene_path.to_str().unwrap(),
+            "--out",
+            png_path.to_str().unwrap(),
+            "--param",
+            "Width",
         ]))
         .is_err());
 

@@ -122,12 +122,19 @@ const S = {
     display: "flex", justifyContent: "space-between", alignItems: "baseline",
     padding: "4px 0", borderBottom: "1px solid #232b36",
   } as CSSProperties,
-  table: { width: "100%", borderCollapse: "collapse" as const, fontSize: "12px" } as CSSProperties,
+  table: {
+    width: "100%", boxSizing: "border-box" as const, tableLayout: "fixed" as const,
+    borderCollapse: "collapse" as const, fontSize: "10px",
+  } as CSSProperties,
   th: {
-    textAlign: "left" as const, color: "#8fa0b5", fontWeight: 700, padding: "5px 6px",
+    textAlign: "left" as const, color: "#8fa0b5", fontWeight: 700, padding: "3px 4px",
+    fontSize: "10px", boxSizing: "border-box" as const, overflowWrap: "anywhere" as const,
     borderBottom: "1px solid #2b333f",
   } as CSSProperties,
-  td: { padding: "5px 6px", borderBottom: "1px solid #232b36", color: "#c9d3e0" } as CSSProperties,
+  td: {
+    padding: "3px 4px", fontSize: "10px", boxSizing: "border-box" as const,
+    overflowWrap: "anywhere" as const, borderBottom: "1px solid #232b36", color: "#c9d3e0",
+  } as CSSProperties,
 };
 
 /* ------------------------------ helpers ------------------------------- */
@@ -167,9 +174,9 @@ const ARCH_PBR_PRESETS: {
   { name: "Low-E Glass", color: [128, 176, 204], opacity: 0.42, roughness: 0.08, metalness: 0.12 },
   { name: "Brushed Steel", color: [220, 225, 232], opacity: 1, roughness: 0.24, metalness: 0.72 },
   { name: "Bronze", color: [138, 104, 64], opacity: 1, roughness: 0.26, metalness: 0.72 },
-  { name: "Béton Brut", color: [196, 193, 186], opacity: 1, roughness: 0.85, metalness: 0 },
-  { name: "Glazed Terracotta", color: [34, 36, 42], opacity: 1, roughness: 0.22, metalness: 0.14 },
-  { name: "Warm Ash Wood", color: [188, 122, 62], opacity: 1, roughness: 0.45, metalness: 0 },
+  { name: "Concrete", color: [196, 193, 186], opacity: 1, roughness: 0.85, metalness: 0 },
+  { name: "Terracotta", color: [34, 36, 42], opacity: 1, roughness: 0.22, metalness: 0.14 },
+  { name: "Ash Wood", color: [188, 122, 62], opacity: 1, roughness: 0.45, metalness: 0 },
 ];
 
 function Section(props: {
@@ -744,21 +751,25 @@ export default function ArchInspector(props: ArchInspectorProps) {
                         )
                       }
                       style={{
-                        cursor: "pointer", display: "flex", alignItems: "center", gap: "6px",
-                        textAlign: "left", borderRadius: "7px", padding: "5px 7px", minWidth: 0,
+                        cursor: "pointer", display: "flex", alignItems: "center", gap: "4px",
+                        textAlign: "left", borderRadius: "7px", padding: "4px 5px", minWidth: 0,
+                        boxSizing: "border-box" as const,
                         background: active ? "#24304a" : "#141a22",
                         border: active ? "2px solid #4da3ff" : "1px solid #2b333f",
-                        color: "#d7dee8", fontSize: "11px",
+                        color: "#d7dee8", fontSize: "10px",
                       }}
                     >
                       <span
                         style={{
-                          width: "18px", height: "18px", borderRadius: "5px", flexShrink: 0,
+                          width: "14px", height: "14px", borderRadius: "4px", flexShrink: 0,
+                          boxSizing: "border-box" as const,
                           background: presetHex, border: "1px solid rgba(255,255,255,0.25)",
                           opacity: preset.opacity,
                         }}
                       />
-                      <span style={{ minWidth: 0, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                      {/* No nowrap/ellipsis: at ~86px wide the label wraps
+                          between words instead of ever truncating. */}
+                      <span style={{ minWidth: 0, fontWeight: 600, fontSize: "10px", lineHeight: 1.15, letterSpacing: "-0.02em", whiteSpace: "normal", overflowWrap: "break-word" }}>
                         {preset.name}
                       </span>
                     </button>
@@ -911,6 +922,12 @@ export default function ArchInspector(props: ArchInspectorProps) {
               {tr("arch.byCategory", "By Category")}
             </div>
             <table style={S.table}>
+              <colgroup>
+                <col style={{ width: "32%" }} />
+                <col style={{ width: "15%" }} />
+                <col style={{ width: "26%" }} />
+                <col style={{ width: "27%" }} />
+              </colgroup>
               <thead>
                 <tr>
                   <th style={S.th}>{tr("arch.colCategory", "Category")}</th>
@@ -935,6 +952,12 @@ export default function ArchInspector(props: ArchInspectorProps) {
               {tr("arch.byLevel", "By Level")}
             </div>
             <table style={S.table}>
+              <colgroup>
+                <col style={{ width: "32%" }} />
+                <col style={{ width: "15%" }} />
+                <col style={{ width: "26%" }} />
+                <col style={{ width: "27%" }} />
+              </colgroup>
               <thead>
                 <tr>
                   <th style={S.th}>{tr("arch.colLevel", "Level")}</th>
