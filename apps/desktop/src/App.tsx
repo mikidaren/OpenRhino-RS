@@ -8,25 +8,20 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Copy,
   Download,
   Eye,
   EyeOff,
-  FlipHorizontal2,
   GripVertical,
   Keyboard,
   Layers,
   Lock,
   LockOpen,
-  Move,
   Plus,
   Redo2,
   Rocket,
-  RotateCw,
-  Scaling,
   SlidersHorizontal,
+  Sun,
   Timer,
-  Trash2,
   Undo2,
   X,
 } from "lucide-react";
@@ -39,6 +34,19 @@ import { RhinoLeftSidebar, RhinoTopToolbar } from "./components/RhinoToolbars";
 import type { RibbonTabId } from "./components/RhinoToolbars";
 import RhinoStatusBar from "./components/RhinoStatusBar";
 import FreeCADModal from "./components/FreeCADModal";
+import RhinoOptionsModal from "./components/RhinoOptionsModal";
+import ArchInspector from "./components/ArchInspector";
+import {
+  DEFAULT_ARCH_LEVELS,
+  DEFAULT_RHINO_OPTIONS,
+  defaultArchProps,
+  deleteSubObjectFaceLocal,
+  insetFaceLocal,
+  loadRhinoOptions,
+  pushPullFaceLocal,
+  resizeMeshToDimensions,
+  saveRhinoOptions,
+} from "./rhino/arch";
 import {
   arrayMeshLinearLocal,
   arrayMeshPolarLocal,
@@ -77,6 +85,8 @@ import {
 } from "./rhino/interactive";
 import type { SessionStepOutcome } from "./rhino/interactive";
 import type {
+  ArchLevelDef,
+  ArchObjectProps,
   BlueprintGraph,
   BooleanOp,
   CameraPreset,
@@ -90,6 +100,8 @@ import type {
   ModelingAids,
   OsnapFilters,
   NodeSpec,
+  RhinoOptionsState,
+  SubObjectSelection,
   TriMeshData,
   Vec3,
   ViewportLayout,
@@ -127,6 +139,7 @@ interface DocSnapshot {
   deletedMeshIds: string[];
   layers: LayerState[];
   activeLayer: string;
+  archPropsMap: Record<string, ArchObjectProps>;
 }
 
 interface KeyboardActions {
@@ -218,6 +231,9 @@ const DISPLAY_BY_COMMAND: Record<string, DisplayMode> = {
   Ghosted: "ghosted",
   XRay: "xray",
   Rendered: "rendered",
+  Arctic: "arctic",
+  Technical: "technical",
+  Pen: "pen",
 };
 
 const CAMERA_BY_COMMAND: Record<string, CameraPreset> = {
@@ -653,6 +669,13 @@ export default function App() {
   const [fitSelectedSignal, setFitSelectedSignal] = useState(0);
 
   const [aids, setAids] = useState<ModelState>(DEFAULT_AIDS);
+  const [rhinoOptions, setRhinoOptions] = useState<RhinoOptionsState>(() => loadRhinoOptions());
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [optionsSection, setOptionsSection] = useState<string | undefined>(undefined);
+  const [archPropsMap, setArchPropsMap] = useState<Record<string, ArchObjectProps>>({});
+  const [levels] = useState<ArchLevelDef[]>(() => clone(DEFAULT_ARCH_LEVELS));
+  const [subObjectSelection, setSubObjectSelection] = useState<SubObjectSelection | null>(null);
+  const [captureSignal, setCaptureSignal] = useState(0);
   const [cursorPos, setCursorPos] = useState<[number, number, number]>([0, 0, 0]);
 
   const [sceneMeshes, setSceneMeshes] = useState<TriMeshData[]>([]);
@@ -723,6 +746,11 @@ export default function App() {
   hoverPointRef.current = hoverPoint;
   const aidsRef = useRef(aids);
   aidsRef.current = aids;
+  const rhinoOptionsRef = useRef(rhinoOptions);
+  rhinoOptionsRef.current = rhinoOptions;
+  const archPropsMapRef = useRef(archPropsMap);
+  archPropsMapRef.current = archPropsMap;
+  const subObjectRef = useRef<SubObjectSelection | null>(null);
   const osnapFiltersRef = useRef(osnapFilters);
   osnapFiltersRef.current = osnapFilters;
   const splitRatioRef = useRef(splitRatio);
@@ -750,6 +778,34 @@ export default function App() {
   });
 
   const isTauri = useMemo(() => isTauriRuntime(), []);
+
+  /* ---------------- Rhino Options persistence & aids/theme sync ---------------- */
+  useEffect(() => {
+    rhinoOptionsRef.current = rhinoOptions;
+    saveRhinoOptions(rhinoOptions);
+  }, [rhinoOptions]);
+
+  useEffect(() => {
+    const showGrid = rhinoOptions.grid.showGrid;
+    const gridSnapStep = rhinoOptions.modelingAids.gridSnapStep;
+    setAids((prev) =>
+      prev.showGrid === showGrid && prev.gridSnapStep === gridSnapStep
+        ? prev
+        : { ...prev, showGrid, gridSnapStep },
+    );
+  }, [rhinoOptions.grid.showGrid, rhinoOptions.modelingAids.gridSnapStep]);
+
+  useEffect(() => {
+    document.body.classList.toggle(
+      "theme-rhino-light",
+      rhinoOptions.appearance.theme === "rhino-light",
+    );
+    return () => document.body.classList.remove("theme-rhino-light");
+  }, [rhinoOptions.appearance.theme]);
+  // Note: `rhinoOptions.freecad.customPath` is the persisted source of truth
+  // (edited in Options -> FreeCAD Bridge, saved via saveRhinoOptions above).
+  // FreeCADModal keeps its own transient path field; App intentionally does
+  // not pass an unsupported prop to it.
 
   /* ---------------- logging ---------------- */
   const log = useCallback((kind: CommandLogEntry["kind"], text: string) => {
@@ -825,6 +881,7 @@ export default function App() {
       deletedMeshIds: deletedMeshIdsRef.current,
       layers: layersRef.current,
       activeLayer: activeLayerRef.current,
+      archPropsMap: archPropsMapRef.current,
     });
   }, []);
 
@@ -854,6 +911,8 @@ export default function App() {
     setLayers(s.layers);
     activeLayerRef.current = s.activeLayer;
     setActiveLayer(s.activeLayer);
+    archPropsMapRef.current = s.archPropsMap ?? {};
+    setArchPropsMap(s.archPropsMap ?? {});
     setActivePrompt(null);
   }, []);
 
@@ -895,6 +954,10 @@ export default function App() {
       if (patch.activeLayer !== undefined) {
         activeLayerRef.current = patch.activeLayer;
         setActiveLayer(patch.activeLayer);
+      }
+      if (patch.archPropsMap !== undefined) {
+        archPropsMapRef.current = patch.archPropsMap;
+        setArchPropsMap(patch.archPropsMap);
       }
     },
     [pushHistory],
@@ -1001,6 +1064,7 @@ export default function App() {
       commit({
         sceneMeshes: [...sceneMeshesRef.current, mesh],
         selectedMeshIds: [mesh.id],
+        archPropsMap: { ...archPropsMapRef.current, [mesh.id]: defaultArchProps(mesh) },
       });
       lastCreatedIdsRef.current = [mesh.id];
       const stats = computeMeshStats(mesh);
@@ -1027,6 +1091,212 @@ export default function App() {
       return stored;
     },
     [commit, log],
+  );
+
+  /* ---------- Sub-object PushPull / Inset / Delete + Arch props ---------- */
+  const applySubObjectTransform = useCallback(
+    (sub: SubObjectSelection, transform: (m: TriMeshData) => TriMeshData, label: string): boolean => {
+      const source = allMeshesNow().find((m) => m.id === sub.meshId);
+      if (!source) {
+        log("error", `${label}: sub-object mesh “${sub.meshId}” no longer exists.`);
+        return false;
+      }
+      const transformed = transform(clone(source));
+      const baked = bakeTransformed([source], () => transformed, "replace");
+      const nextArch = { ...archPropsMapRef.current };
+      const newId = baked.newIds[0];
+      if (newId && newId !== source.id && nextArch[source.id]) nextArch[newId] = nextArch[source.id];
+      commit({
+        sceneMeshes: baked.sceneMeshes,
+        hiddenMeshIds: baked.hiddenMeshIds,
+        selectedMeshIds: newId ? [newId] : [source.id],
+        archPropsMap: nextArch,
+      });
+      subObjectRef.current = null;
+      setSubObjectSelection(null);
+      lastCreatedIdsRef.current = newId ? [newId] : [];
+      log("result", `${label} on ${source.name} face — done (Ctrl+Z to undo).`);
+      return true;
+    },
+    [allMeshesNow, bakeTransformed, commit, log],
+  );
+
+  const handleSubObjectPushPull = useCallback(
+    (sub: SubObjectSelection, distance: number, extrudeWalls: boolean) => {
+      applySubObjectTransform(
+        sub,
+        (m) => pushPullFaceLocal(m, sub, distance, extrudeWalls),
+        `PushPull ${fmt2(distance)} (${extrudeWalls ? "Extrude" : "Extend"})`,
+      );
+    },
+    [applySubObjectTransform],
+  );
+
+  const handleSubObjectInset = useCallback(
+    (ratio: number) => {
+      const sub = subObjectRef.current;
+      if (!sub) {
+        log("info", "Inset: Ctrl+Shift+Click any face on a solid to select it first.");
+        return;
+      }
+      const r = Math.min(0.9, Math.max(0.01, ratio));
+      applySubObjectTransform(sub, (m) => insetFaceLocal(m, sub, r), `Inset ${fmt2(r)}`);
+    },
+    [applySubObjectTransform, log],
+  );
+
+  const handleSubObjectDelete = useCallback(() => {
+    const sub = subObjectRef.current;
+    if (!sub) {
+      log("info", "Delete face: Ctrl+Shift+Click any face on a solid to select it first.");
+      return;
+    }
+    applySubObjectTransform(sub, (m) => deleteSubObjectFaceLocal(m, sub), "Delete face");
+  }, [applySubObjectTransform, log]);
+
+  const handleClearSubObject = useCallback(() => {
+    subObjectRef.current = null;
+    setSubObjectSelection(null);
+  }, []);
+
+  const handleSelectSubObject = useCallback(
+    (sub: SubObjectSelection | null) => {
+      subObjectRef.current = sub;
+      setSubObjectSelection(sub);
+      if (!sub) {
+        log("info", "Sub-object selection cleared.");
+        return;
+      }
+      setRightDockOpen(true);
+      setDockTab("properties");
+      selectedMeshIdsRef.current = [sub.meshId];
+      setSelectedMeshIds([sub.meshId]);
+      const kindLabel = sub.kind === "face" ? "Face" : sub.kind === "edge" ? "Edge" : "Vertex";
+      log(
+        "result",
+        `Sub-object selected: ${kindLabel} (Area ${fmt2(sub.area)} m²) — drag Gumball normal or run PushPull / Inset / Delete.`,
+      );
+    },
+    [log],
+  );
+
+  const handleCapturedImage = useCallback(
+    (dataUrl: string) => {
+      try {
+        const a = document.createElement("a");
+        a.href = dataUrl;
+        a.download = "openrhino-render.png";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      } catch {
+        /* PNG download is best-effort in the browser preview */
+      }
+      log("result", "Viewport captured to PNG.");
+    },
+    [log],
+  );
+
+  const handleUpdateArchProps = useCallback(
+    (meshIds: string[], patch: Partial<ArchObjectProps>) => {
+      const next = { ...archPropsMapRef.current };
+      for (const id of meshIds) {
+        const mesh = allMeshesNow().find((m) => m.id === id);
+        const base = next[id] ?? defaultArchProps(mesh);
+        next[id] = { ...base, ...patch };
+      }
+      archPropsMapRef.current = next;
+      setArchPropsMap(next);
+    },
+    [allMeshesNow],
+  );
+
+  const handleRenameMesh = useCallback(
+    (meshId: string, name: string) => {
+      const source = allMeshesNow().find((m) => m.id === meshId);
+      const clean = name.trim();
+      if (!source || !clean || clean === source.name) return;
+      const baked = bakeTransformed(
+        [source],
+        (m) => {
+          const c = clone(m);
+          c.name = clean;
+          return c;
+        },
+        "replace",
+      );
+      const nextArch = { ...archPropsMapRef.current };
+      const newId = baked.newIds[0];
+      if (newId && newId !== source.id && nextArch[source.id]) nextArch[newId] = nextArch[source.id];
+      commit({
+        sceneMeshes: baked.sceneMeshes,
+        hiddenMeshIds: baked.hiddenMeshIds,
+        selectedMeshIds: baked.newIds,
+        archPropsMap: nextArch,
+      });
+      log("result", `Renamed “${source.name}” to “${clean}”.`);
+    },
+    [allMeshesNow, bakeTransformed, commit, log],
+  );
+
+  const handleResizeMesh = useCallback(
+    (
+      meshId: string,
+      dims: { width?: number; depth?: number; height?: number; baseElevation?: number },
+    ) => {
+      const source = allMeshesNow().find((m) => m.id === meshId);
+      if (!source) return;
+      const baked = bakeTransformed(
+        [source],
+        (m) => resizeMeshToDimensions(clone(m), dims),
+        "replace",
+      );
+      const nextArch = { ...archPropsMapRef.current };
+      const newId = baked.newIds[0];
+      if (newId && newId !== source.id && nextArch[source.id]) nextArch[newId] = nextArch[source.id];
+      commit({
+        sceneMeshes: baked.sceneMeshes,
+        hiddenMeshIds: baked.hiddenMeshIds,
+        selectedMeshIds: baked.newIds,
+        archPropsMap: nextArch,
+      });
+      log("result", `Resized ${source.name} — dimensions updated (Ctrl+Z to undo).`);
+    },
+    [allMeshesNow, bakeTransformed, commit, log],
+  );
+
+  const handleAssignLayer = useCallback(
+    (meshIds: string[], layer: string) => {
+      const idSet = new Set(meshIds);
+      const sources = allMeshesNow().filter((m) => idSet.has(m.id));
+      if (sources.length === 0 || !layer) return;
+      const baked = bakeTransformed(
+        sources,
+        (m) => {
+          const c = clone(m);
+          c.layer = layer;
+          return c;
+        },
+        "replace",
+      );
+      const nextArch = { ...archPropsMapRef.current };
+      sources.forEach((src, i) => {
+        const newId = baked.newIds[i];
+        if (newId && newId !== src.id && nextArch[src.id]) nextArch[newId] = nextArch[src.id];
+      });
+      const nextLayers = layersRef.current.some((l) => l.name === layer)
+        ? layersRef.current
+        : [...layersRef.current, { name: layer, color: [170, 175, 182] as [number, number, number] }];
+      commit({
+        sceneMeshes: baked.sceneMeshes,
+        hiddenMeshIds: baked.hiddenMeshIds,
+        selectedMeshIds: baked.newIds,
+        archPropsMap: nextArch,
+        layers: nextLayers,
+      });
+      log("result", `Layer: ${sources.length} object(s) moved to “${layer}”.`);
+    },
+    [allMeshesNow, bakeTransformed, commit, log],
   );
 
   /* ---------------- interactive Rhino viewport commands ---------------- */
@@ -2000,6 +2270,59 @@ export default function App() {
         return;
       }
 
+      /* ---- Options / Sun / ViewCapture / Sub-Object PushPull & Inset ---- */
+      if (name === "Options") {
+        setOptionsSection(undefined);
+        setOptionsOpen(true);
+        log("result", "Options: Rhino Options dialog opened (Ctrl+,).");
+        return;
+      }
+      if (name === "Sun") {
+        setOptionsSection("Render & Sun");
+        setOptionsOpen(true);
+        log("result", "Sun: Render & Sun settings opened in Rhino Options.");
+        return;
+      }
+      if (name === "ViewCaptureToFile") {
+        setCaptureSignal((s) => s + 1);
+        log("info", "ViewCaptureToFile: capturing viewport to PNG…");
+        return;
+      }
+      if (name === "PushPull") {
+        const sub = subObjectRef.current;
+        if (!sub) {
+          log(
+            "info",
+            "Ctrl+Shift+Click any face on a solid to select it, then drag the Gumball or enter PushPull <distance>.",
+          );
+          setRightDockOpen(true);
+          setDockTab("properties");
+          return;
+        }
+        const distance = num(["Distance", "Dist", "D", "Value"], 3.0);
+        const modeRaw = findOptString(options, ["Mode"]);
+        const explicitMode = modeRaw !== undefined && /mode\s*=/i.test(parsed.rawArgs);
+        const extrudeWalls =
+          modeRaw && explicitMode
+            ? !/(extend|move)/i.test(modeRaw)
+            : rhinoOptionsRef.current.modelingAids.pushPullMode !== "extend";
+        handleSubObjectPushPull(sub, distance, extrudeWalls);
+        return;
+      }
+      if (name === "Inset") {
+        if (!subObjectRef.current) {
+          log(
+            "info",
+            "Ctrl+Shift+Click any face on a solid to select it, then run Inset <ratio> (e.g. Inset 0.2).",
+          );
+          setRightDockOpen(true);
+          setDockTab("properties");
+          return;
+        }
+        handleSubObjectInset(num(["Ratio"], 0.2));
+        return;
+      }
+
       /* ---- Display modes ---- */
       const displayCmd = DISPLAY_BY_COMMAND[name];
       if (displayCmd) {
@@ -2014,6 +2337,11 @@ export default function App() {
           name === "Grid" ? "showGrid" : name === "Ortho" ? "ortho" : name === "Osnap" ? "osnap" : "gumball";
         const next = !aids[key];
         toggleAid(key);
+        if (key === "showGrid") {
+          setRhinoOptions((prev) =>
+            prev.grid.showGrid === next ? prev : { ...prev, grid: { ...prev.grid, showGrid: next } },
+          );
+        }
         log("result", `${name}: ${next ? "ON" : "OFF"}.`);
         return;
       }
@@ -2057,6 +2385,8 @@ export default function App() {
       doUndo,
       finishCreatedCurve,
       finishCreatedMesh,
+      handleSubObjectInset,
+      handleSubObjectPushPull,
       insertPreset,
       log,
       presets,
@@ -2118,7 +2448,7 @@ export default function App() {
         repeatLast();
         return;
       }
-      const parsed = resolveCommandInput(text);
+      const parsed = resolveCommandInput(text, rhinoOptionsRef.current.customAliases);
       if (!parsed) {
         const firstToken = text.split(/\s+/)[0] ?? text;
         const suggestions = suggestCommands(firstToken, 3).map((s) => s.name);
@@ -2131,6 +2461,7 @@ export default function App() {
       log("command", text);
       if (
         parsed.spec.interactive &&
+        parsed.spec.name !== "PushPull" &&
         !parsed.hasExplicitArgs &&
         !isInteractiveViewportCommand(parsed.spec.name) &&
         (parsed.spec.options?.length ?? 0) > 0
@@ -2282,7 +2613,7 @@ export default function App() {
     }
     selectedMeshIdsRef.current = [];
     setSelectedMeshIds([]);
-  }, [activePrompt, cancelInteractiveSession, cancelPrompt, closeMmb, freeCadOpen, mmbOpen, shortcutsOpen]);
+  }, [activePrompt, cancelInteractiveSession, cancelPrompt, closeMmb, freeCadOpen, mmbOpen, optionsOpen, shortcutsOpen]);
 
   const handleDeleteSmart = useCallback(() => {
     if (blueprintFocusRef.current && selectedNodeId) {
@@ -2390,6 +2721,11 @@ export default function App() {
         if (k === "b") {
           e.preventDefault();
           void a.executeRaw("Build");
+          return;
+        }
+        if (k === ",") {
+          e.preventDefault();
+          void a.executeRaw("Options");
           return;
         }
         if (e.shiftKey && k === "e") {
@@ -2535,11 +2871,6 @@ export default function App() {
     [hiddenMeshIds, deletedMeshIds],
   );
 
-  const selectedStats = useMemo(
-    () => selectedRender.map((mesh) => ({ mesh, stats: computeMeshStats(mesh) })),
-    [selectedRender],
-  );
-
   const layerInfos = useMemo(() => {
     const map = new Map<string, { name: string; color: [number, number, number]; meshIds: string[] }>();
     for (const l of layers) map.set(l.name, { name: l.name, color: l.color, meshIds: [] });
@@ -2555,8 +2886,27 @@ export default function App() {
     return Array.from(map.values());
   }, [layers, allMeshesRender]);
 
+  const archPropsMapComplete = useMemo(() => {
+    const next: Record<string, ArchObjectProps> = { ...archPropsMap };
+    for (const m of allMeshesRender) {
+      if (!next[m.id]) next[m.id] = defaultArchProps(m);
+    }
+    return next;
+  }, [archPropsMap, allMeshesRender]);
+
   const hiddenSet = useMemo(() => new Set(hiddenMeshIds), [hiddenMeshIds]);
   const lockedSet = useMemo(() => new Set(lockedMeshIds), [lockedMeshIds]);
+
+  const layersForInspector = useMemo(
+    () =>
+      layerInfos.map((info) => ({
+        name: info.name,
+        color: rgbCss(info.color),
+        visible: !info.meshIds.every((id) => hiddenSet.has(id)),
+        locked: info.meshIds.length > 0 && info.meshIds.every((id) => lockedSet.has(id)),
+      })),
+    [layerInfos, hiddenSet, lockedSet],
+  );
 
   const toggleLayerVisible = (name: string) => {
     const info = layerInfos.find((l) => l.name === name);
@@ -2616,35 +2966,6 @@ export default function App() {
     return m;
   }, [graph]);
 
-  const statRow = (label: string, value: string) => (
-    <div
-      style={{
-        display: "flex",
-        justifyContent: "space-between",
-        gap: 10,
-        padding: "3px 0",
-        borderBottom: "1px solid var(--line)",
-        fontSize: 11.5,
-      }}
-    >
-      <span style={{ color: "var(--text-3)" }}>{label}</span>
-      <span style={{ fontFamily: "var(--mono)", textAlign: "right", color: "var(--text-0)" }}>{value}</span>
-    </div>
-  );
-
-  const quickBtnStyle: CSSProperties = {
-    display: "inline-flex",
-    alignItems: "center",
-    gap: 4,
-    padding: "4px 8px",
-    borderRadius: 6,
-    border: "1px solid var(--line-strong)",
-    background: "#0d1117",
-    color: "var(--text-1)",
-    fontSize: 11,
-    fontWeight: 600,
-  };
-
   const dockTabBtn = (tab: DockTab): CSSProperties => ({
     flex: 1,
     padding: "6px 4px",
@@ -2656,7 +2977,6 @@ export default function App() {
     fontWeight: dockTab === tab ? 800 : 600,
   });
 
-  const singleStats = selectedStats.length === 1 ? (selectedStats[0] as { mesh: TriMeshData; stats: ReturnType<typeof computeMeshStats> }) : null;
 
   return (
     <div className="app">
@@ -2740,6 +3060,31 @@ export default function App() {
         <button type="button" className="topbar-btn topbar-btn--freecad" onClick={() => setFreeCadOpen(true)} title="Open the FreeCAD Live Bridge">
           <Rocket size={14} /> FreeCAD Live Sync
         </button>
+        {(displayMode === "rendered" || displayMode === "arctic") && (
+          <label
+            className="sun-quick-slider"
+            title={`Sun elevation ${Math.round(rhinoOptions.render.sunElevationDeg)}° — scrub daylight shadows live (full Sun settings: Options → Render & Sun)`}
+          >
+            <Sun size={13} />
+            <span>Sun {Math.round(rhinoOptions.render.sunElevationDeg)}°</span>
+            <input
+              type="range"
+              min={2}
+              max={85}
+              step={1}
+              value={rhinoOptions.render.sunElevationDeg}
+              aria-label="Sun elevation degrees"
+              onChange={(e) => {
+                const elevation = Number(e.target.value);
+                setRhinoOptions((prev) =>
+                  prev.render.sunElevationDeg === elevation
+                    ? prev
+                    : { ...prev, render: { ...prev.render, sunElevationDeg: elevation } },
+                );
+              }}
+            />
+          </label>
+        )}
 
         <div className="layout-seg" role="group" aria-label="Layout mode">
           {(
@@ -2789,6 +3134,10 @@ export default function App() {
         onRunCommand={runCommand}
         onOpenFreeCad={() => setFreeCadOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
+        onOpenOptions={() => {
+          setOptionsSection(undefined);
+          setOptionsOpen(true);
+        }}
       />
 
       {/* ======================= Main body ======================= */}
@@ -2854,6 +3203,13 @@ export default function App() {
               onViewportHoverPoint={handleInteractiveHover}
               onInteractiveFinish={finishInteractive}
               onInteractiveCancel={() => cancelInteractiveSession()}
+              archPropsMap={archPropsMapComplete}
+              options={rhinoOptions}
+              subObjectSelection={subObjectSelection}
+              onSelectSubObject={handleSelectSubObject}
+              onSubObjectPushPullDrag={handleSubObjectPushPull}
+              captureSignal={captureSignal}
+              onCapturedImage={handleCapturedImage}
             />
           </section>
         )}
@@ -3034,162 +3390,27 @@ export default function App() {
 
             <div style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", padding: "10px 12px 14px" }}>
               {dockTab === "properties" && (
-                <div>
-                  {selectedRender.length === 0 && (
-                    <>
-                      <p style={{ color: "var(--text-2)", fontSize: 12, lineHeight: 1.6, margin: "2px 0 10px" }}>
-                        Nothing selected. Click an object in the viewport, drag a Window/Crossing box, type{" "}
-                        <strong style={{ color: "var(--amber)" }}>SelAll</strong>, or press{" "}
-                        <strong style={{ color: "var(--amber)" }}>Ctrl+A</strong>.
-                      </p>
-                      {statRow("Objects", String(allMeshesRender.length))}
-                      {statRow("Scene curves", String(sceneCurves.length))}
-                      {statRow("Active layer", activeLayer)}
-                      {statRow("Undo depth", `${past.length} / redo ${future.length}`)}
-                    </>
-                  )}
-
-                  {singleStats && (
-                    <>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
-                        <span
-                          style={{
-                            width: 16,
-                            height: 16,
-                            borderRadius: 4,
-                            background: rgbCss(singleStats.mesh.color),
-                            border: "1px solid var(--line-strong)",
-                            flex: "none",
-                          }}
-                        />
-                        <div style={{ minWidth: 0 }}>
-                          <div
-                            style={{
-                              fontWeight: 700,
-                              fontSize: 13,
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              whiteSpace: "nowrap",
-                            }}
-                            title={singleStats.mesh.name}
-                          >
-                            {singleStats.mesh.name || singleStats.mesh.id}
-                          </div>
-                          <div style={{ color: "var(--text-3)", fontSize: 10.5, fontFamily: "var(--mono)" }}>
-                            {singleStats.mesh.id}
-                          </div>
-                        </div>
-                      </div>
-                      {statRow("Layer", singleStats.mesh.layer)}
-                      {statRow("Position (center)", fmtVec(singleStats.stats.center))}
-                      {statRow(
-                        "Size (bbox)",
-                        fmtVec([
-                          singleStats.stats.max[0] - singleStats.stats.min[0],
-                          singleStats.stats.max[1] - singleStats.stats.min[1],
-                          singleStats.stats.max[2] - singleStats.stats.min[2],
-                        ]),
-                      )}
-                      {statRow("BBox min", fmtVec(singleStats.stats.min))}
-                      {statRow("BBox max", fmtVec(singleStats.stats.max))}
-                      {statRow("Triangles", singleStats.stats.triangles.toLocaleString())}
-                      {statRow("Vertices", singleStats.stats.vertices.toLocaleString())}
-                      {statRow("Volume", `${fmt2(Math.abs(singleStats.stats.volume))} mm³`)}
-                      {statRow("Area", `${fmt2(singleStats.stats.area)} mm²`)}
-                    </>
-                  )}
-
-                  {selectedRender.length > 1 && (
-                    <>
-                      <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>
-                        {selectedRender.length} objects selected
-                      </div>
-                      {statRow("Total volume", `${fmt2(selectedStats.reduce((s, x) => s + Math.abs(x.stats.volume), 0))} mm³`)}
-                      {statRow("Total area", `${fmt2(selectedStats.reduce((s, x) => s + x.stats.area, 0))} mm²`)}
-                      {statRow(
-                        "Triangles",
-                        selectedStats.reduce((s, x) => s + x.stats.triangles, 0).toLocaleString(),
-                      )}
-                      <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 4 }}>
-                        {selectedStats.map(({ mesh }) => (
-                          <div
-                            key={mesh.id}
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              gap: 7,
-                              fontSize: 11.5,
-                              padding: "3px 6px",
-                              borderRadius: 6,
-                              background: "#0d1117",
-                              border: "1px solid var(--line)",
-                            }}
-                          >
-                            <span
-                              style={{
-                                width: 10,
-                                height: 10,
-                                borderRadius: 3,
-                                background: rgbCss(mesh.color),
-                                flex: "none",
-                              }}
-                            />
-                            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                              {mesh.name || mesh.id}
-                            </span>
-                            <span style={{ color: "var(--text-3)", marginLeft: "auto", flex: "none" }}>{mesh.layer}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </>
-                  )}
-
-                  <div style={{ marginTop: 12 }}>
-                    <div
-                      style={{
-                        fontSize: 10,
-                        fontWeight: 800,
-                        letterSpacing: "0.09em",
-                        textTransform: "uppercase",
-                        color: "var(--text-3)",
-                        marginBottom: 6,
-                      }}
-                    >
-                      Quick transform
-                    </div>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
-                      <button type="button" style={quickBtnStyle} onClick={() => runCommand("Move")} title="Move selected (M)">
-                        <Move size={12} /> Move
-                      </button>
-                      <button type="button" style={quickBtnStyle} onClick={() => runCommand("Copy")} title="Copy selected (CO)">
-                        <Copy size={12} /> Copy
-                      </button>
-                      <button type="button" style={quickBtnStyle} onClick={() => runCommand("Rotate")} title="Rotate selected (RO)">
-                        <RotateCw size={12} /> Rotate
-                      </button>
-                      <button type="button" style={quickBtnStyle} onClick={() => runCommand("Scale")} title="Scale selected (SC)">
-                        <Scaling size={12} /> Scale
-                      </button>
-                      <button type="button" style={quickBtnStyle} onClick={() => runCommand("Mirror")} title="Mirror selected (MI)">
-                        <FlipHorizontal2 size={12} /> Mirror
-                      </button>
-                      <button type="button" style={quickBtnStyle} onClick={() => runCommand("Hide")} title="Hide selected (Ctrl+H)">
-                        <EyeOff size={12} /> Hide
-                      </button>
-                      <button type="button" style={quickBtnStyle} onClick={() => runCommand("Lock")} title="Lock selected">
-                        <Lock size={12} /> Lock
-                      </button>
-                      <button
-                        type="button"
-                        style={{ ...quickBtnStyle, color: "#ff8a80", borderColor: "#5a2b27" }}
-                        onClick={() => runCommand("Delete")}
-                        title="Delete selected (Del)"
-                      >
-                        <Trash2 size={12} /> Delete
-                      </button>
-                    </div>
-                  </div>
-                </div>
+                <ArchInspector
+                  selectedMeshes={selectedRender}
+                  allMeshes={allMeshesRender}
+                  subObject={subObjectSelection}
+                  archPropsMap={archPropsMapComplete}
+                  levels={levels}
+                  layers={layersForInspector}
+                  units={rhinoOptions.units}
+                  onUpdateArchProps={handleUpdateArchProps}
+                  onRenameMesh={handleRenameMesh}
+                  onResizeMesh={handleResizeMesh}
+                  onAssignLayer={handleAssignLayer}
+                  onSubObjectPushPull={(distance, extrudeWalls) => {
+                    const sub = subObjectRef.current;
+                    if (sub) handleSubObjectPushPull(sub, distance, extrudeWalls);
+                  }}
+                  onSubObjectInset={handleSubObjectInset}
+                  onSubObjectDelete={handleSubObjectDelete}
+                  onClearSubObject={handleClearSubObject}
+                  onRunCommand={runCommand}
+                />
               )}
 
               {dockTab === "layers" && (
@@ -3508,6 +3729,15 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <RhinoOptionsModal
+        open={optionsOpen}
+        initialSection={optionsSection}
+        options={rhinoOptions}
+        onChange={setRhinoOptions}
+        onResetDefaults={() => setRhinoOptions(clone(DEFAULT_RHINO_OPTIONS))}
+        onClose={() => setOptionsOpen(false)}
+      />
 
       <FreeCADModal
         open={freeCadOpen}

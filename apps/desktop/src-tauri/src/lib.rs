@@ -16,7 +16,7 @@ use openrhino_freecad::{
     detect_freecad, import_via_freecad, install_live_sync_macro, sync_to_freecad, FreeCadInstall,
     SyncReport,
 };
-use openrhino_geom::{io, Curve, TriMesh};
+use openrhino_geom::{io, push_pull_face_region, Curve, TriMesh};
 
 /// Normalize an optional string argument from the frontend: blank or
 /// whitespace-only values become `None`.
@@ -153,6 +153,16 @@ fn freecad_boolean(
 }
 
 #[tauri::command]
+fn push_pull_mesh(
+    mesh: TriMesh,
+    triangle_indices: Vec<usize>,
+    distance: f64,
+    extrude_walls: bool,
+) -> TriMesh {
+    push_pull_face_region(&mesh, &triangle_indices, distance, extrude_walls)
+}
+
+#[tauri::command]
 fn install_freecad_macro(custom_macro_dir: Option<String>) -> Result<String, String> {
     let custom = optional_str(custom_macro_dir);
     let installed = install_live_sync_macro(custom.as_deref()).map_err(|e| e.to_string())?;
@@ -173,7 +183,8 @@ pub fn run() {
             freecad_status,
             freecad_sync,
             freecad_boolean,
-            install_freecad_macro
+            install_freecad_macro,
+            push_pull_mesh
         ])
         .run(tauri::generate_context!())
         .expect("error while running OpenRhino-RS");

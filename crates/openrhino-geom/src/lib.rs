@@ -8,11 +8,13 @@ pub mod io;
 pub mod math;
 pub mod mesh;
 pub mod solid;
+pub mod subobject;
 
 pub use curve::*;
 pub use math::*;
 pub use mesh::*;
 pub use solid::*;
+pub use subobject::*;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GeomError {

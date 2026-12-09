@@ -1,0 +1,822 @@
+// Revit-inspired Architect Properties & Building Schedule panel (Right Dock).
+//
+// - Sub-Object Face/Edge card (gold accent, appears automatically when a
+//   Ctrl+Shift sub-object is selected): face area, normal, PushPull distance
+//   with Extrude / Extend / Inset / Delete one-click edits.
+// - Identity Data: name, BIM category, level, mark, phase, layer, comments.
+// - Constraints & Dimensions: base elevation / width / depth / height are
+//   editable (blur or Enter live-resizes via `onResizeMesh`); footprint,
+//   surface area, volume and triangle count are computed live.
+// - Materials & Finishes: 2×5 PBR swatch grid + custom color / roughness /
+//   metalness / opacity overrides.
+// - Quick Actions + a live Building Schedule grouped by category and level.
+
+import { useMemo, useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
+import {
+  ArrowUpDown,
+  Box,
+  ChevronDown,
+  ChevronRight,
+  ClipboardList,
+  Copy,
+  Crosshair,
+  Eye,
+  FlipHorizontal2,
+  Lock,
+  Move,
+  RotateCw,
+  Trash2,
+  X,
+} from "lucide-react";
+import { computeMeshStats } from "../api/bridge";
+import {
+  ARCH_CATEGORIES,
+  ARCH_MATERIALS,
+  defaultArchProps,
+  getArchMaterial,
+  unitScaleLabel,
+} from "../rhino/arch";
+import type {
+  ArchCategory,
+  ArchObjectProps,
+  ArchPhase,
+  RhinoUnitSystem,
+  SubObjectSelection,
+  TriMeshData,
+} from "../types/blueprint";
+
+export interface ArchInspectorProps {
+  selectedMeshes: TriMeshData[];
+  allMeshes: TriMeshData[];
+  subObject: SubObjectSelection | null;
+  archPropsMap: Record<string, ArchObjectProps>;
+  levels: import("../types/blueprint").ArchLevelDef[];
+  layers: { name: string; color: string; visible: boolean; locked: boolean }[];
+  units: RhinoUnitSystem;
+  onUpdateArchProps: (meshIds: string[], patch: Partial<ArchObjectProps>) => void;
+  onRenameMesh: (meshId: string, name: string) => void;
+  onResizeMesh: (meshId: string, dims: { width?: number; depth?: number; height?: number; baseElevation?: number }) => void;
+  onAssignLayer: (meshIds: string[], layer: string) => void;
+  onSubObjectPushPull: (distance: number, extrudeWalls: boolean) => void;
+  onSubObjectInset: (ratio: number) => void;
+  onSubObjectDelete: () => void;
+  onClearSubObject: () => void;
+  onRunCommand: (cmd: string) => void;
+}
+
+/* ------------------------------- styles ------------------------------- */
+
+const S = {
+  root: {
+    display: "flex", flexDirection: "column", gap: "10px", overflowY: "auto",
+    padding: "10px", color: "#d7dee8", fontSize: "13px",
+    fontFamily: "'Segoe UI', Inter, system-ui, sans-serif",
+  } as CSSProperties,
+  section: {
+    background: "#1b212b", border: "1px solid #2b333f", borderRadius: "8px", overflow: "hidden",
+  } as CSSProperties,
+  sectionHead: {
+    display: "flex", alignItems: "center", gap: "6px", width: "100%", cursor: "pointer",
+    background: "#202834", border: "none", borderBottom: "1px solid #2b333f",
+    color: "#c9d3e0", padding: "8px 10px", fontSize: "12px", fontWeight: 700,
+    letterSpacing: "0.04em", textTransform: "uppercase" as const, textAlign: "left" as const,
+  } as CSSProperties,
+  sectionBody: { padding: "10px 12px 12px" } as CSSProperties,
+  subCard: {
+    background: "#221c10", border: "1px solid #8a6a1f", borderRadius: "8px",
+    boxShadow: "0 0 0 1px rgba(255,176,32,0.25), 0 6px 18px rgba(0,0,0,0.35)",
+    padding: "10px 12px 12px",
+  } as CSSProperties,
+  field: { marginBottom: "8px" } as CSSProperties,
+  fieldLabel: {
+    display: "block", color: "#8fa0b5", fontSize: "11px", fontWeight: 700,
+    letterSpacing: "0.05em", textTransform: "uppercase" as const, marginBottom: "4px",
+  } as CSSProperties,
+  input: {
+    width: "100%", boxSizing: "border-box" as const, background: "#0f141b",
+    border: "1px solid #39434f", borderRadius: "6px", color: "#e6edf5",
+    padding: "6px 8px", fontSize: "13px", outline: "none",
+  } as CSSProperties,
+  select: {
+    width: "100%", boxSizing: "border-box" as const, background: "#0f141b",
+    border: "1px solid #39434f", borderRadius: "6px", color: "#e6edf5",
+    padding: "6px 8px", fontSize: "13px", outline: "none",
+  } as CSSProperties,
+  hint: { color: "#7e8b9d", fontSize: "12px", lineHeight: 1.45 } as CSSProperties,
+  btn: {
+    display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "5px",
+    cursor: "pointer", background: "#232b36", border: "1px solid #3a4452", color: "#d7dee8",
+    borderRadius: "7px", padding: "6px 9px", fontSize: "12px",
+  } as CSSProperties,
+  btnGold: {
+    display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "5px",
+    cursor: "pointer", background: "#8a5a00", border: "1px solid #ffb020", color: "#fff6e0",
+    borderRadius: "7px", padding: "6px 9px", fontSize: "12px", fontWeight: 600,
+  } as CSSProperties,
+  statRow: {
+    display: "flex", justifyContent: "space-between", alignItems: "baseline",
+    padding: "4px 0", borderBottom: "1px solid #232b36",
+  } as CSSProperties,
+  table: { width: "100%", borderCollapse: "collapse" as const, fontSize: "12px" } as CSSProperties,
+  th: {
+    textAlign: "left" as const, color: "#8fa0b5", fontWeight: 700, padding: "5px 6px",
+    borderBottom: "1px solid #2b333f",
+  } as CSSProperties,
+  td: { padding: "5px 6px", borderBottom: "1px solid #232b36", color: "#c9d3e0" } as CSSProperties,
+};
+
+/* ------------------------------ helpers ------------------------------- */
+
+function fmt(n: number, digits: number = 2): string {
+  return Number.isFinite(n) ? n.toFixed(digits) : "—";
+}
+
+function Section(props: {
+  title: string;
+  icon?: ReactNode;
+  defaultOpen?: boolean;
+  badge?: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(props.defaultOpen !== false);
+  return (
+    <section style={S.section}>
+      <button type="button" style={S.sectionHead} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        {props.icon}
+        <span style={{ flex: 1 }}>{props.title}</span>
+        {props.badge ? (
+          <span style={{ background: "#232b36", border: "1px solid #3a4452", borderRadius: "999px", padding: "1px 8px", fontSize: "11px", color: "#9fb0c3" }}>
+            {props.badge}
+          </span>
+        ) : null}
+      </button>
+      {open ? <div style={S.sectionBody}>{props.children}</div> : null}
+    </section>
+  );
+}
+
+/**
+ * Editable dimension in display units; commits (converted back to model
+ * units) on blur or Enter, exactly when the parent should resize the mesh.
+ */
+function DimensionField(props: {
+  label: string;
+  valueModel: number;
+  factor: number;
+  suffix: string;
+  disabled?: boolean;
+  onCommitModel: (modelValue: number) => void;
+}) {
+  const display = props.valueModel * props.factor;
+  const [text, setText] = useState(() => fmt(display));
+  const [focused, setFocused] = useState(false);
+  const shown = focused ? text : fmt(display);
+
+  const commit = () => {
+    const parsed = Number.parseFloat(text.replace(",", "."));
+    if (Number.isFinite(parsed) && props.factor !== 0) {
+      props.onCommitModel(parsed / props.factor);
+    }
+  };
+
+  return (
+    <label style={S.field}>
+      <span style={S.fieldLabel}>{props.label}</span>
+      <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+        <input
+          type="text"
+          inputMode="decimal"
+          value={shown}
+          disabled={props.disabled}
+          onFocus={(e) => { setFocused(true); setText(fmt(display)); e.target.select(); }}
+          onBlur={() => { setFocused(false); commit(); }}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") { commit(); e.currentTarget.blur(); }
+            if (e.key === "Escape") { setText(fmt(display)); e.currentTarget.blur(); }
+          }}
+          style={{ ...S.input, flex: 1 }}
+          aria-label={props.label}
+        />
+        <span style={{ color: "#7e8b9d", fontSize: "12px", minWidth: "22px" }}>{props.suffix}</span>
+      </span>
+    </label>
+  );
+}
+
+function SliderField(props: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  disabled?: boolean;
+  onChange: (v: number) => void;
+}) {
+  return (
+    <label style={S.field}>
+      <span style={S.fieldLabel}>
+        {props.label} <span style={{ color: "#5f7089", fontWeight: 400 }}>{fmt(props.value, 2)}</span>
+      </span>
+      <input
+        type="range"
+        min={props.min}
+        max={props.max}
+        step={props.step}
+        value={props.value}
+        disabled={props.disabled}
+        onChange={(e) => props.onChange(Number(e.target.value))}
+        style={{ width: "100%", accentColor: "#4da3ff" }}
+        aria-label={props.label}
+      />
+    </label>
+  );
+}
+
+/* ------------------------------ component ----------------------------- */
+
+export default function ArchInspector(props: ArchInspectorProps) {
+  const {
+    selectedMeshes, allMeshes, subObject, archPropsMap, levels, layers, units,
+    onUpdateArchProps, onRenameMesh, onResizeMesh, onAssignLayer,
+    onSubObjectPushPull, onSubObjectInset, onSubObjectDelete,
+    onClearSubObject, onRunCommand,
+  } = props;
+
+  const [pushDistance, setPushDistance] = useState("1");
+  const [insetPercent, setInsetPercent] = useState("20");
+
+  const unitInfo = useMemo(() => unitScaleLabel(units), [units]);
+  const factor = unitInfo.toDisplay(1);
+  const areaFactor = factor * factor;
+  const volFactor = areaFactor * factor;
+
+  const meshIds = useMemo(() => selectedMeshes.map((m) => m.id), [selectedMeshes]);
+  const primary = selectedMeshes[0];
+  const primaryProps: ArchObjectProps | null = primary
+    ? (archPropsMap[primary.id] ?? defaultArchProps(primary))
+    : null;
+
+  const primaryStats = useMemo(() => (primary ? computeMeshStats(primary) : null), [primary]);
+  const dims = useMemo(() => {
+    if (!primaryStats) return null;
+    const { min, max } = primaryStats;
+    return {
+      width: max[0] - min[0],
+      depth: max[1] - min[1],
+      height: max[2] - min[2],
+      baseElevation: min[2],
+      footprint: (max[0] - min[0]) * (max[1] - min[1]),
+    };
+  }, [primaryStats]);
+
+  const material = primaryProps ? getArchMaterial(primaryProps.materialId) : getArchMaterial(undefined);
+  const effectiveColor = primaryProps?.customColor ?? material.color;
+  const effectiveRoughness = primaryProps?.customRoughness ?? material.roughness;
+  const effectiveMetalness = primaryProps?.customMetalness ?? material.metalness;
+  const effectiveOpacity = primaryProps?.customOpacity ?? material.opacity;
+  const hasCustomMaterialOverrides = Boolean(
+    primaryProps?.customColor !== undefined ||
+    primaryProps?.customRoughness !== undefined ||
+    primaryProps?.customMetalness !== undefined ||
+    primaryProps?.customOpacity !== undefined,
+  );
+
+  const hasSelection = Boolean(primary) && primaryProps !== null && dims !== null && primaryStats !== null;
+  const categoryDef = primaryProps
+    ? (ARCH_CATEGORIES.find((c) => c.id === primaryProps.category) ?? ARCH_CATEGORIES[0])
+    : undefined;
+
+  const patchSelected = (patch: Partial<ArchObjectProps>) => {
+    if (meshIds.length > 0) onUpdateArchProps(meshIds, patch);
+  };
+
+  const parsePushDistance = (): number => {
+    const v = Number.parseFloat(pushDistance.replace(",", "."));
+    return Number.isFinite(v) ? v : 1;
+  };
+  const parseInsetRatio = (): number => {
+    const v = Number.parseFloat(insetPercent.replace(",", "."));
+    if (!Number.isFinite(v)) return 0.2;
+    // Accept either a percent (20) or a fraction (0.2).
+    const ratio = v > 1 ? v / 100 : v;
+    return Math.min(0.95, Math.max(0, ratio));
+  };
+
+  const schedule = useMemo(() => {
+    interface Bucket { count: number; footprint: number; volume: number }
+    const byCategory = new Map<string, Bucket>();
+    const byLevel = new Map<string, Bucket>();
+    let totalFootprint = 0;
+    let totalVolume = 0;
+    let totalTriangles = 0;
+    const addTo = (map: Map<string, Bucket>, key: string, footprint: number, volume: number) => {
+      const bucket = map.get(key) ?? { count: 0, footprint: 0, volume: 0 };
+      bucket.count += 1;
+      bucket.footprint += footprint;
+      bucket.volume += volume;
+      map.set(key, bucket);
+    };
+    for (const mesh of allMeshes) {
+      const stats = computeMeshStats(mesh);
+      const footprint = (stats.max[0] - stats.min[0]) * (stats.max[1] - stats.min[1]);
+      const volume = Math.abs(stats.volume);
+      const p = archPropsMap[mesh.id] ?? defaultArchProps(mesh);
+      totalFootprint += footprint;
+      totalVolume += volume;
+      totalTriangles += stats.triangles;
+      addTo(byCategory, p.category, footprint, volume);
+      addTo(byLevel, p.level || "—", footprint, volume);
+    }
+    return { byCategory, byLevel, totalFootprint, totalVolume, totalTriangles };
+  }, [allMeshes, archPropsMap]);
+
+  const levelOptions = useMemo(() => {
+    const opts = [...levels];
+    const current = primaryProps?.level;
+    if (current && !opts.some((l) => l.id === current)) {
+      opts.push({ id: current, name: current, elevation: 0, storyHeight: 0 });
+    }
+    return opts;
+  }, [levels, primaryProps?.level]);
+
+  const layerOptions = useMemo(() => {
+    const names = layers.map((l) => l.name);
+    if (primary && !names.includes(primary.layer)) names.push(primary.layer);
+    return names;
+  }, [layers, primary]);
+
+  const subKindLabel = subObject
+    ? (subObject.kind === "face" ? "Face" : subObject.kind === "edge" ? "Edge" : "Vertex")
+    : "";
+  const subEdgeLength = subObject?.edgeSegment
+    ? Math.hypot(
+        subObject.edgeSegment[1][0] - subObject.edgeSegment[0][0],
+        subObject.edgeSegment[1][1] - subObject.edgeSegment[0][1],
+        subObject.edgeSegment[1][2] - subObject.edgeSegment[0][2],
+      )
+    : 0;
+
+  const quickActions: { label: string; icon: ReactNode; command: string }[] = [
+    { label: "Move", icon: <Move size={13} />, command: "Move" },
+    { label: "Copy", icon: <Copy size={13} />, command: "Copy" },
+    { label: "Rotate", icon: <RotateCw size={13} />, command: "Rotate" },
+    { label: "Mirror", icon: <FlipHorizontal2 size={13} />, command: "Mirror" },
+    { label: "PushPull", icon: <ArrowUpDown size={13} />, command: "PushPull" },
+    { label: "Hide", icon: <Eye size={13} />, command: "Hide" },
+    { label: "Lock", icon: <Lock size={13} />, command: "Lock" },
+    { label: "Delete", icon: <Trash2 size={13} />, command: "Delete" },
+  ];
+
+  return (
+    <div style={S.root}>
+      {/* ------------------------- Sub-object card ------------------------- */}
+      {subObject && (
+        <section style={S.subCard} aria-label="Sub-object selection">
+          <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "8px" }}>
+            <Crosshair size={15} style={{ color: "#ffb020" }} />
+            <strong style={{ color: "#ffd166", fontSize: "13px" }}>Sub-Object: {subKindLabel}</strong>
+            <span style={{ color: "#8fa0b5", fontSize: "11px" }}>Ctrl+Shift select</span>
+            <span style={{ flex: 1 }} />
+            <button type="button" style={{ ...S.btn, padding: "3px 6px" }} onClick={onClearSubObject} aria-label="Clear sub-object selection">
+              <X size={13} />
+            </button>
+          </div>
+
+          {subObject.kind === "edge" ? (
+            <div style={S.statRow}>
+              <span style={{ color: "#8fa0b5" }}>Edge Length</span>
+              <span>{fmt(subEdgeLength * factor)} {unitInfo.suffix}</span>
+            </div>
+          ) : (
+            <div style={S.statRow}>
+              <span style={{ color: "#8fa0b5" }}>Selected Face Area</span>
+              <span>{fmt(subObject.area * areaFactor)} {unitInfo.areaSuffix}</span>
+            </div>
+          )}
+          <div style={S.statRow}>
+            <span style={{ color: "#8fa0b5" }}>Normal</span>
+            <code style={{ color: "#ffd166" }}>
+              ({fmt(subObject.normal[0])}, {fmt(subObject.normal[1])}, {fmt(subObject.normal[2])})
+            </code>
+          </div>
+          <div style={S.statRow}>
+            <span style={{ color: "#8fa0b5" }}>Centroid</span>
+            <code style={{ color: "#c9d3e0" }}>
+              ({fmt(subObject.centroid[0] * factor)}, {fmt(subObject.centroid[1] * factor)}, {fmt(subObject.centroid[2] * factor)})
+            </code>
+          </div>
+          <div style={S.statRow}>
+            <span style={{ color: "#8fa0b5" }}>Triangles</span>
+            <span>{subObject.triangleIndices.length}</span>
+          </div>
+
+          <label style={{ ...S.field, marginTop: "10px" }}>
+            <span style={S.fieldLabel}>PushPull distance ({unitInfo.suffix})</span>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={pushDistance}
+              onChange={(e) => setPushDistance(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") onSubObjectPushPull(parsePushDistance() * (factor !== 0 ? 1 / factor : 1), true);
+              }}
+              style={{ ...S.input, borderColor: "#8a6a1f" }}
+              aria-label="PushPull distance"
+            />
+          </label>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
+            <button type="button" style={S.btnGold} onClick={() => onSubObjectPushPull(parsePushDistance() * (factor !== 0 ? 1 / factor : 1), true)}>
+              Push/Pull (Extrude)
+            </button>
+            <button type="button" style={S.btn} onClick={() => onSubObjectPushPull(parsePushDistance() * (factor !== 0 ? 1 / factor : 1), false)}>
+              Move Face (Extend)
+            </button>
+          </div>
+
+          <label style={{ ...S.field, marginTop: "8px" }}>
+            <span style={S.fieldLabel}>Inset (%)</span>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={insetPercent}
+              onChange={(e) => setInsetPercent(e.target.value)}
+              style={S.input}
+              aria-label="Inset percent"
+            />
+          </label>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
+            <button type="button" style={S.btn} onClick={() => onSubObjectInset(parseInsetRatio())}>
+              Inset Face
+            </button>
+            <button
+              type="button"
+              style={{ ...S.btn, borderColor: "#7a3b3b", color: "#ffb3b3" }}
+              onClick={onSubObjectDelete}
+            >
+              Delete Face
+            </button>
+          </div>
+          <button
+            type="button"
+            style={{ ...S.btn, width: "100%", marginTop: "6px" }}
+            onClick={onClearSubObject}
+          >
+            Clear Sub-Select (Esc)
+          </button>
+        </section>
+      )}
+
+      {!hasSelection && (
+        <section style={S.section}>
+          <div style={{ ...S.sectionBody, textAlign: "center", padding: "18px 14px" }}>
+            <Box size={22} style={{ color: "#5f7089" }} />
+            <div style={{ marginTop: "6px", color: "#c9d3e0", fontWeight: 600 }}>No object selected</div>
+            <p style={S.hint}>
+              Click geometry in the viewport to edit its architectural properties.
+              Ctrl+Shift+Click a face for sub-object PushPull.
+            </p>
+          </div>
+        </section>
+      )}
+
+      {hasSelection && primary && primaryProps && dims && primaryStats && (
+        <>
+          {/* --------------------------- Identity --------------------------- */}
+          <Section title="Identity Data" badge={meshIds.length > 1 ? `${meshIds.length} selected` : undefined}>
+            <label style={S.field}>
+              <span style={S.fieldLabel}>Name</span>
+              <input
+                type="text"
+                value={primary.name}
+                onChange={(e) => onRenameMesh(primary.id, e.target.value)}
+                style={S.input}
+                aria-label="Object name"
+                spellCheck={false}
+              />
+            </label>
+
+            <label style={S.field}>
+              <span style={S.fieldLabel}>BIM Category</span>
+              <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <span
+                  title={categoryDef ? `${categoryDef.label} · ${categoryDef.labelZh}` : undefined}
+                  style={{
+                    width: "14px", height: "14px", borderRadius: "4px", flexShrink: 0,
+                    background: categoryDef?.defaultColor ?? "#b9bec7", border: "1px solid #39434f",
+                  }}
+                />
+                <select
+                  value={primaryProps.category}
+                  onChange={(e) => patchSelected({ category: e.target.value as ArchCategory })}
+                  style={S.select}
+                  aria-label="BIM category"
+                >
+                  {ARCH_CATEGORIES.map((c) => (
+                    <option key={c.id} value={c.id}>{c.label} · {c.labelZh}</option>
+                  ))}
+                </select>
+              </span>
+            </label>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+              <label style={S.field}>
+                <span style={S.fieldLabel}>Level</span>
+                <select
+                  value={primaryProps.level}
+                  onChange={(e) => patchSelected({ level: e.target.value })}
+                  style={S.select}
+                  aria-label="Building level"
+                >
+                  {levelOptions.map((level) => (
+                    <option key={level.id} value={level.id}>
+                      {level.name} {fmt(level.elevation, 1)}m
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label style={S.field}>
+                <span style={S.fieldLabel}>Mark</span>
+                <input
+                  type="text"
+                  value={primaryProps.mark}
+                  onChange={(e) => patchSelected({ mark: e.target.value })}
+                  style={S.input}
+                  placeholder="e.g. W-101"
+                  aria-label="Mark"
+                  spellCheck={false}
+                />
+              </label>
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+              <label style={S.field}>
+                <span style={S.fieldLabel}>Phase</span>
+                <select
+                  value={primaryProps.phase}
+                  onChange={(e) => patchSelected({ phase: e.target.value as ArchPhase })}
+                  style={S.select}
+                  aria-label="Phase"
+                >
+                  <option value="Existing">Existing</option>
+                  <option value="New Construction">New Construction</option>
+                  <option value="Demolished">Demolished</option>
+                </select>
+              </label>
+              <label style={S.field}>
+                <span style={S.fieldLabel}>Layer</span>
+                <select
+                  value={primary.layer}
+                  onChange={(e) => onAssignLayer(meshIds, e.target.value)}
+                  style={S.select}
+                  aria-label="Layer"
+                >
+                  {layerOptions.map((name) => (
+                    <option key={name} value={name}>{name}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <label style={{ ...S.field, marginBottom: 0 }}>
+              <span style={S.fieldLabel}>Comments</span>
+              <textarea
+                value={primaryProps.comments}
+                onChange={(e) => patchSelected({ comments: e.target.value })}
+                rows={2}
+                style={{ ...S.input, resize: "vertical" }}
+                aria-label="Comments"
+              />
+            </label>
+            {meshIds.length > 1 && (
+              <p style={{ ...S.hint, marginTop: "6px" }}>
+                Category, level, mark, phase, layer and material edits apply to all {meshIds.length} selected objects.
+              </p>
+            )}
+          </Section>
+
+          {/* --------------------- Constraints & Dimensions -------------------- */}
+          <Section title="Constraints & Dimensions">
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+              <DimensionField
+                label="Base Elevation"
+                valueModel={dims.baseElevation}
+                factor={factor}
+                suffix={unitInfo.suffix}
+                onCommitModel={(v) => onResizeMesh(primary.id, { baseElevation: v })}
+              />
+              <DimensionField
+                label="Height"
+                valueModel={dims.height}
+                factor={factor}
+                suffix={unitInfo.suffix}
+                onCommitModel={(v) => onResizeMesh(primary.id, { height: v })}
+              />
+              <DimensionField
+                label="Width"
+                valueModel={dims.width}
+                factor={factor}
+                suffix={unitInfo.suffix}
+                onCommitModel={(v) => onResizeMesh(primary.id, { width: v })}
+              />
+              <DimensionField
+                label="Depth"
+                valueModel={dims.depth}
+                factor={factor}
+                suffix={unitInfo.suffix}
+                onCommitModel={(v) => onResizeMesh(primary.id, { depth: v })}
+              />
+            </div>
+            <p style={{ ...S.hint, margin: "0 0 6px" }}>Typing a dimension and pressing Enter / blur resizes the element live.</p>
+
+            <div style={S.statRow}>
+              <span style={{ color: "#8fa0b5" }}>Footprint Area</span>
+              <span>{fmt(dims.footprint * areaFactor)} {unitInfo.areaSuffix}</span>
+            </div>
+            <div style={S.statRow}>
+              <span style={{ color: "#8fa0b5" }}>Surface Area</span>
+              <span>{fmt(primaryStats.area * areaFactor)} {unitInfo.areaSuffix}</span>
+            </div>
+            <div style={S.statRow}>
+              <span style={{ color: "#8fa0b5" }}>Volume</span>
+              <span>{fmt(Math.abs(primaryStats.volume) * volFactor)} {unitInfo.volSuffix}</span>
+            </div>
+            <div style={{ ...S.statRow, borderBottom: "none" }}>
+              <span style={{ color: "#8fa0b5" }}>Triangles</span>
+              <span>{primaryStats.triangles.toLocaleString()}</span>
+            </div>
+          </Section>
+
+          {/* ------------------------ Materials & Finishes ------------------------ */}
+          <Section title="Materials & Finishes">
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "7px", marginBottom: "10px" }}>
+              {ARCH_MATERIALS.map((mat) => {
+                const active = primaryProps.materialId === mat.id;
+                return (
+                  <button
+                    key={mat.id}
+                    type="button"
+                    title={`${mat.name} · ${mat.nameZh}`}
+                    aria-pressed={active}
+                    onClick={() => patchSelected({ materialId: mat.id })}
+                    style={{
+                      cursor: "pointer", display: "flex", alignItems: "center", gap: "8px",
+                      textAlign: "left", borderRadius: "8px", padding: "7px 8px",
+                      background: active ? "#24304a" : "#141a22",
+                      border: active ? "2px solid #4da3ff" : "1px solid #2b333f",
+                      color: "#d7dee8",
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: "26px", height: "26px", borderRadius: "6px", flexShrink: 0,
+                        background: mat.color, border: "1px solid rgba(255,255,255,0.25)",
+                        opacity: mat.opacity,
+                      }}
+                    />
+                    <span style={{ minWidth: 0 }}>
+                      <span style={{ display: "block", fontSize: "12px", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        {mat.nameZh}
+                      </span>
+                      <span style={{ display: "block", fontSize: "11px", color: "#7e8b9d", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                        {mat.name}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <label style={S.field}>
+              <span style={S.fieldLabel}>Custom Color</span>
+              <span style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                <input
+                  type="color"
+                  value={effectiveColor}
+                  onChange={(e) => patchSelected({ customColor: e.target.value })}
+                  style={{ width: "44px", height: "30px", border: "1px solid #39434f", borderRadius: "6px", background: "#0f141b", padding: "2px", cursor: "pointer" }}
+                  aria-label="Custom color"
+                />
+                <code style={{ color: "#9fb0c3", fontSize: "12px" }}>{effectiveColor}</code>
+              </span>
+            </label>
+            <SliderField label="Roughness" value={effectiveRoughness} min={0} max={1} step={0.01}
+              onChange={(v) => patchSelected({ customRoughness: v })} />
+            <SliderField label="Metalness" value={effectiveMetalness} min={0} max={1} step={0.01}
+              onChange={(v) => patchSelected({ customMetalness: v })} />
+            <SliderField label="Opacity" value={effectiveOpacity} min={0} max={1} step={0.01}
+              onChange={(v) => patchSelected({ customOpacity: v })} />
+            {hasCustomMaterialOverrides && (
+              <button
+                type="button"
+                style={{ ...S.btn, width: "100%" }}
+                onClick={() => patchSelected({
+                  customColor: undefined,
+                  customRoughness: undefined,
+                  customMetalness: undefined,
+                  customOpacity: undefined,
+                })}
+              >
+                Reset material overrides
+              </button>
+            )}
+          </Section>
+
+          {/* --------------------------- Quick Actions --------------------------- */}
+          <Section title="Quick Actions" defaultOpen={false}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "6px" }}>
+              {quickActions.map((action) => (
+                <button
+                  key={action.label}
+                  type="button"
+                  style={S.btn}
+                  onClick={() => onRunCommand(action.command)}
+                  aria-label={action.label}
+                >
+                  {action.icon} {action.label}
+                </button>
+              ))}
+            </div>
+          </Section>
+        </>
+      )}
+
+      {/* ------------------------- Building Schedule ------------------------- */}
+      <Section
+        title="Building Schedule"
+        icon={<ClipboardList size={14} />}
+        badge={`${allMeshes.length} objects`}
+      >
+        {allMeshes.length === 0 ? (
+          <p style={S.hint}>No architectural objects in the document yet.</p>
+        ) : (
+          <>
+            <div style={S.statRow}>
+              <span style={{ color: "#8fa0b5" }}>Total GFA / Footprint Area</span>
+              <strong>{fmt(schedule.totalFootprint * areaFactor)} {unitInfo.areaSuffix}</strong>
+            </div>
+            <div style={S.statRow}>
+              <span style={{ color: "#8fa0b5" }}>Total Volume</span>
+              <strong>{fmt(schedule.totalVolume * volFactor)} {unitInfo.volSuffix}</strong>
+            </div>
+            <div style={{ ...S.statRow, borderBottom: "none" }}>
+              <span style={{ color: "#8fa0b5" }}>Total Triangles</span>
+              <span>{schedule.totalTriangles.toLocaleString()}</span>
+            </div>
+
+            <div style={{ color: "#8fa0b5", fontWeight: 700, fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.05em", margin: "12px 0 4px" }}>
+              By Category
+            </div>
+            <table style={S.table}>
+              <thead>
+                <tr>
+                  <th style={S.th}>Category</th>
+                  <th style={S.th}>Count</th>
+                  <th style={S.th}>Footprint</th>
+                  <th style={S.th}>Volume</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...schedule.byCategory.entries()].map(([key, bucket]) => (
+                  <tr key={key}>
+                    <td style={S.td}>{key}</td>
+                    <td style={S.td}>{bucket.count}</td>
+                    <td style={S.td}>{fmt(bucket.footprint * areaFactor)} {unitInfo.areaSuffix}</td>
+                    <td style={S.td}>{fmt(bucket.volume * volFactor)} {unitInfo.volSuffix}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            <div style={{ color: "#8fa0b5", fontWeight: 700, fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.05em", margin: "12px 0 4px" }}>
+              By Level
+            </div>
+            <table style={S.table}>
+              <thead>
+                <tr>
+                  <th style={S.th}>Level</th>
+                  <th style={S.th}>Count</th>
+                  <th style={S.th}>Footprint</th>
+                  <th style={S.th}>Volume</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...schedule.byLevel.entries()].map(([key, bucket]) => (
+                  <tr key={key}>
+                    <td style={S.td}>{key}</td>
+                    <td style={S.td}>{bucket.count}</td>
+                    <td style={S.td}>{fmt(bucket.footprint * areaFactor)} {unitInfo.areaSuffix}</td>
+                    <td style={S.td}>{fmt(bucket.volume * volFactor)} {unitInfo.volSuffix}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
+      </Section>
+    </div>
+  );
+}

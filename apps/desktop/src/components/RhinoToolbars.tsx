@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import {
+  ArrowUpDown,
   Axis3d,
   Ban,
   Box,
@@ -35,6 +36,7 @@ import {
   LockOpen,
   Magnet,
   Maximize,
+  Minimize2,
   Minus,
   Monitor,
   MousePointer2,
@@ -53,10 +55,13 @@ import {
   Scaling,
   Scan,
   Scissors,
+  Settings,
   Shell,
   Shuffle,
+  Snowflake,
   SquareDashed,
   Spline,
+  Sun,
   Torus,
   Trash2,
   Undo2,
@@ -87,6 +92,9 @@ export interface RhinoTopToolbarProps {
   onRunCommand: (cmd: string) => void;
   onOpenFreeCad: () => void;
   onOpenShortcuts: () => void;
+  /** Opens the Rhino Options dialog (Ctrl+,). Falls back to running
+      the `Options` command when omitted. */
+  onOpenOptions?: () => void;
 }
 
 export interface RhinoLeftSidebarProps {
@@ -131,6 +139,16 @@ function iconForCommand(name: string): LucideIcon {
       return Layers;
     case "Pipe":
       return Donut;
+    case "PushPull":
+      return ArrowUpDown;
+    case "Inset":
+      return Minimize2;
+    case "Options":
+      return Settings;
+    case "ViewCaptureToFile":
+      return Camera;
+    case "Sun":
+      return Sun;
     case "TwistTower":
       return Shell;
     case "Pavilion":
@@ -229,6 +247,12 @@ function iconForCommand(name: string): LucideIcon {
       return Zap;
     case "Rendered":
       return Camera;
+    case "Arctic":
+      return Snowflake;
+    case "Technical":
+      return DraftingCompass;
+    case "Pen":
+      return PenTool;
     case "Grid":
       return LayoutGrid;
     case "Ortho":
@@ -276,6 +300,7 @@ const RIBBON_GROUPS: Record<RibbonTabId, RibbonGroup[]> = {
     { label: "Select", commands: ["SelAll", "SelNone", "SelLast", "Invert"] },
     { label: "Edit", commands: ["Undo", "Redo", "Delete", "Join"] },
     { label: "Analyze", commands: ["What", "Distance", "BoundingBox", "Volume", "Area", "Help"] },
+    { label: "File & Options", commands: ["Options", "ViewCaptureToFile", "Import", "ExportSTEP"] },
   ],
   Curve: [
     { label: "Draw", commands: ["Line", "Polyline", "InterpCrv", "Circle", "Arc", "Rectangle", "Polygon"] },
@@ -285,6 +310,7 @@ const RIBBON_GROUPS: Record<RibbonTabId, RibbonGroup[]> = {
   Solid: [
     { label: "Primitives", commands: ["Box", "Cylinder", "Sphere", "Cone", "Torus", "Plane"] },
     { label: "Build", commands: ["ExtrudeCrv", "Revolve", "Loft", "Pipe", "TwistTower", "Pavilion", "Flange"] },
+    { label: "Sub-Object", commands: ["PushPull", "Inset"] },
     { label: "Boolean", commands: ["BooleanUnion", "BooleanDifference", "BooleanIntersection"] },
   ],
   Transform: [
@@ -294,7 +320,8 @@ const RIBBON_GROUPS: Record<RibbonTabId, RibbonGroup[]> = {
   ],
   Display: [
     { label: "View", commands: ["ZoomExtents", "ZoomSelected", "4View", "Top", "Front", "Right", "Perspective"] },
-    { label: "Display Mode", commands: ["Shaded", "Wireframe", "Ghosted", "XRay", "Rendered"] },
+    { label: "Display Mode", commands: ["Shaded", "Wireframe", "Ghosted", "XRay", "Rendered", "Arctic", "Technical", "Pen"] },
+    { label: "Render & Capture", commands: ["Sun", "ViewCaptureToFile", "Options"] },
     { label: "Aids", commands: ["Grid", "Ortho", "Osnap", "Gumball"] },
   ],
   FreeCAD: [
@@ -314,6 +341,9 @@ const DISPLAY_MODES: { mode: DisplayMode; command: string; icon: LucideIcon }[] 
   { mode: "ghosted", command: "Ghosted", icon: Ghost },
   { mode: "xray", command: "XRay", icon: Zap },
   { mode: "rendered", command: "Rendered", icon: Camera },
+  { mode: "arctic", command: "Arctic", icon: Snowflake },
+  { mode: "technical", command: "Technical", icon: DraftingCompass },
+  { mode: "pen", command: "Pen", icon: PenTool },
 ];
 
 // Compact 36px ribbon-button geometry (Rhino 9 strip); colours come from CSS.
@@ -364,6 +394,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
     onRunCommand,
     onOpenFreeCad,
     onOpenShortcuts,
+    onOpenOptions,
   } = props;
 
   return (
@@ -416,6 +447,20 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
           >
             <Keyboard size={12} />
             Shortcuts
+          </button>
+          <button
+            type="button"
+            className="rhino-ribbon-btn rhino-ribbon-btn--options"
+            title={tooltipFor("Options")}
+            aria-label="Rhino Options (Ctrl+,)"
+            onClick={() => {
+              if (onOpenOptions) onOpenOptions();
+              else onRunCommand("Options");
+            }}
+            style={{ padding: "4px 9px", fontSize: 11 }}
+          >
+            <Settings size={12} />
+            Options
           </button>
         </span>
       </div>
@@ -517,6 +562,8 @@ const SIDEBAR_ITEMS: { command: string; label: string }[] = [
   { command: "Cone", label: "Cone" },
   { command: "Plane", label: "Plane" },
   { command: "ExtrudeCrv", label: "Extrude" },
+  { command: "PushPull", label: "PushPull" },
+  { command: "Inset", label: "Inset" },
   { command: "Pipe", label: "Pipe" },
   { command: "Move", label: "Move" },
   { command: "Copy", label: "Copy" },

@@ -226,6 +226,22 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     interactive: true,
   }),
   c({
+    name: "PushPull", aliases: ["PP"], category: "Solid",
+    summary: "Push or pull a selected solid face along its normal (Rhino 8 Sub-Object PushPull)",
+    prompt: "PushPull — Ctrl+Shift+Click a solid face, then drag Gumball or enter Distance:",
+    options: [
+      opt("Distance", "number", "3.0"),
+      opt("Mode", "string", "Extrude"),
+    ],
+    interactive: true,
+  }),
+  c({
+    name: "Inset", aliases: ["InsetFace"], category: "Solid",
+    summary: "Inset a selected solid face toward its centroid",
+    prompt: "Inset — Ctrl+Shift+Click a solid face, then enter Ratio:",
+    options: [opt("Ratio", "number", "0.2")],
+  }),
+  c({
     name: "TwistTower", aliases: ["Tower"], category: "Solid",
     summary: "Create a twisting tower solid (Blueprint generator)",
     prompt: "TwistTower — compile the Blueprint tower node",
@@ -392,6 +408,17 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     summary: "Export geometry as STL triangles",
     prompt: "ExportSTL — choose a .stl destination",
   }),
+  c({
+    name: "Options", aliases: ["Opt", "Preferences", "Settings"], category: "File",
+    summary: "Open the Rhino Options dialog",
+    prompt: "Options — open Rhino Options (Units, Grid, Display, Modeling Aids, Aliases)",
+    shortcut: "Ctrl+,",
+  }),
+  c({
+    name: "ViewCaptureToFile", aliases: ["Capture", "Screenshot", "RenderPNG"], category: "File",
+    summary: "Capture current 3D viewport to a high-res PNG image",
+    prompt: "ViewCaptureToFile — capture the current viewport to a PNG image",
+  }),
 
   // ---- Selection & Visibility ----
   c({
@@ -537,6 +564,26 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "Rendered — rendered display mode",
   }),
   c({
+    name: "Arctic", aliases: ["WhiteModel"], category: "Display",
+    summary: "Switch viewport to Rhino Arctic white-model AO mode",
+    prompt: "Arctic — white-model display mode",
+  }),
+  c({
+    name: "Technical", aliases: ["Tech"], category: "Display",
+    summary: "Switch viewport to Rhino Technical drafting mode",
+    prompt: "Technical — architectural drafting display mode",
+  }),
+  c({
+    name: "Pen", aliases: ["Sketch"], category: "Display",
+    summary: "Switch viewport to Rhino Pen architectural sketch mode",
+    prompt: "Pen — hand-drawn pen sketch display mode",
+  }),
+  c({
+    name: "Sun", aliases: ["SunStudy", "RenderSettings"], category: "Display",
+    summary: "Open Render & Sun angle settings in Rhino Options",
+    prompt: "Sun — open Render & Sun settings in Rhino Options",
+  }),
+  c({
     name: "Grid", aliases: [], category: "Display",
     summary: "Toggle the construction grid (F7)",
     prompt: "Grid — toggle grid visibility",
@@ -610,16 +657,43 @@ function normalizeToken(token: string): string {
     .replace(/[^a-zA-Z0-9]+$/, "");
 }
 
-export function findCommandSpec(token: string): RhinoCommandSpec | null {
-  const t = normalizeToken(token).toLowerCase();
-  if (!t) return null;
+function findCatalogSpec(normalizedLower: string): RhinoCommandSpec | null {
+  if (!normalizedLower) return null;
   return (
     RHINO_COMMAND_CATALOG.find(
       (spec) =>
-        spec.name.toLowerCase() === t ||
-        spec.aliases.some((alias) => alias.toLowerCase() === t),
+        spec.name.toLowerCase() === normalizedLower ||
+        spec.aliases.some((alias) => alias.toLowerCase() === normalizedLower),
     ) ?? null
   );
+}
+
+export function findCommandSpec(
+  token: string,
+  customAliases?: Record<string, string>,
+): RhinoCommandSpec | null {
+  const t = normalizeToken(token).toLowerCase();
+  if (!t) return null;
+  // User-defined aliases from Rhino Options -> Aliases (backwards-compatible
+  // optional parameter): keys are the typed alias, values the target command
+  // name/token, e.g. { "BB": "Box", "mymove": "Move" }.
+  if (customAliases) {
+    for (const [alias, target] of Object.entries(customAliases)) {
+      if (normalizeToken(alias).toLowerCase() !== t) continue;
+      const targetToken = normalizeToken(target).toLowerCase();
+      if (!targetToken || targetToken === t) break;
+      const direct = findCatalogSpec(targetToken);
+      if (direct) return direct;
+      // One hop through another custom alias, with a loop guard.
+      for (const [alias2, target2] of Object.entries(customAliases)) {
+        if (normalizeToken(alias2).toLowerCase() !== targetToken) continue;
+        const next = findCatalogSpec(normalizeToken(target2).toLowerCase());
+        if (next) return next;
+      }
+      break;
+    }
+  }
+  return findCatalogSpec(t);
 }
 
 const VEC3_TOKEN = /^-?(?:\d+\.?\d*|\.\d+)(?:,-?(?:\d+\.?\d*|\.\d+)){2}$/;
@@ -643,13 +717,16 @@ function defaultOptions(spec: RhinoCommandSpec): Record<string, string> {
  * - `Move 10,0,5` / `Rotate 45`    → positional vec3 / number
  * Returns null for empty input or an unknown command token.
  */
-export function resolveCommandInput(raw: string): ParsedCommand | null {
+export function resolveCommandInput(
+  raw: string,
+  customAliases?: Record<string, string>,
+): ParsedCommand | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
 
   const firstSpace = trimmed.search(/\s/);
   const head = firstSpace === -1 ? trimmed : trimmed.slice(0, firstSpace);
-  const spec = findCommandSpec(head);
+  const spec = findCommandSpec(head, customAliases);
   if (!spec) return null;
 
   const rawArgs = firstSpace === -1 ? "" : trimmed.slice(firstSpace).trim();

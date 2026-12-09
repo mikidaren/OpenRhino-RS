@@ -159,11 +159,143 @@ export interface SyncReport {
   stderr: string;
 }
 
-export type DisplayMode = "shaded" | "wireframe" | "ghosted" | "xray" | "rendered";
+export type DisplayMode =
+  | "shaded"
+  | "wireframe"
+  | "ghosted"
+  | "xray"
+  | "rendered"
+  | "arctic"
+  | "technical"
+  | "pen";
 export type CameraPreset = "perspective" | "top" | "front" | "right";
 export type ViewportLayout = "single" | "4view";
 export type GumballMode = "translate" | "rotate" | "scale";
 export type BooleanOp = "Union" | "Difference" | "Intersection";
+
+export type ArchCategory =
+  | "Generic"
+  | "Wall"
+  | "Slab"
+  | "Column"
+  | "Beam"
+  | "CurtainWall"
+  | "Roof"
+  | "Mass"
+  | "Site"
+  | "Furniture";
+
+export type ArchPhase = "Existing" | "New Construction" | "Demolished";
+
+export type ArchMaterialId =
+  | "default"
+  | "concrete"
+  | "timber"
+  | "glass"
+  | "aluminum"
+  | "corten"
+  | "travertine"
+  | "plaster"
+  | "brick"
+  | "water";
+
+export interface ArchMaterialDef {
+  id: ArchMaterialId;
+  name: string;
+  nameZh: string;
+  color: string;
+  roughness: number;
+  metalness: number;
+  opacity: number;
+  transparent?: boolean;
+}
+
+export interface ArchObjectProps {
+  category: ArchCategory;
+  level: string;
+  baseOffset: number;
+  topOffset: number;
+  mark: string;
+  phase: ArchPhase;
+  comments: string;
+  materialId: ArchMaterialId;
+  customColor?: string;
+  customRoughness?: number;
+  customMetalness?: number;
+  customOpacity?: number;
+}
+
+export interface ArchLevelDef {
+  id: string;
+  name: string;
+  elevation: number;
+  storyHeight: number;
+}
+
+export type SubObjectKind = "face" | "edge" | "vertex";
+
+export interface SubObjectSelection {
+  meshId: string;
+  kind: SubObjectKind;
+  triangleIndices: number[];
+  vertexIndices: number[];
+  normal: [number, number, number];
+  centroid: [number, number, number];
+  area: number;
+  edgeSegment?: [[number, number, number], [number, number, number]];
+}
+
+export type RhinoUnitSystem = "mm" | "cm" | "m" | "ft" | "in";
+
+export interface RhinoOptionsState {
+  units: RhinoUnitSystem;
+  displayPrecision: number;
+  grid: {
+    count: number;
+    minorSpacing: number;
+    majorEvery: number;
+    showAxes: boolean;
+    showGrid: boolean;
+  };
+  appearance: {
+    theme: "rhino-dark" | "rhino-light";
+    viewportBgTop: string;
+    viewportBgBottom: string;
+    selectionColor: string;
+    subObjectColor: string;
+    accentColor: string;
+  };
+  render: {
+    sunElevationDeg: number;
+    sunAzimuthDeg: number;
+    sunIntensity: number;
+    ambientIntensity: number;
+    shadowsEnabled: boolean;
+    groundShadowPlane: boolean;
+    exposure: number;
+    envStyle: "studio" | "sky" | "overcast";
+  };
+  displayOverrides: {
+    showEdges: boolean;
+    showIsocurves: boolean;
+    edgeOpacity: number;
+    arcticAmbientStrength: number;
+    penPaperColor: string;
+    technicalBgColor: string;
+  };
+  modelingAids: {
+    gridSnapStep: number;
+    orthoAngleDeg: number;
+    osnapRadiusPx: number;
+    gumballSize: number;
+    pushPullMode: "extrude" | "extend";
+  };
+  customAliases: Record<string, string>;
+  freecad: {
+    customPath: string;
+    autoSyncOnBuild: boolean;
+  };
+}
 
 export type OsnapKind = "End" | "Mid" | "Cen" | "Grid";
 

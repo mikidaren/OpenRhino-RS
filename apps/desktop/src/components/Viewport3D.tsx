@@ -4,6 +4,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import { Crosshair, Maximize2, MousePointer2 } from "lucide-react";
 import type {
+  ArchObjectProps,
   CameraPreset,
   CurveData,
   DisplayMode,
@@ -14,10 +15,13 @@ import type {
   InteractiveSessionState,
   ModelingAids,
   OsnapKind,
+  RhinoOptionsState,
   SnapHit,
+  SubObjectSelection,
   TriMeshData,
   ViewportLayout,
 } from "../types/blueprint";
+import { DEFAULT_RHINO_OPTIONS, extractCoplanarFaceRegion, getArchMaterial } from "../rhino/arch";
 
 /* ------------------------------------------------------------------ */
 /* Contract props (rhino-ui-contract.md section 6)                     */
@@ -50,18 +54,31 @@ export interface Viewport3DProps {
   onViewportHoverPoint?: (point: [number, number, number], snap: SnapHit | null) => void;
   onInteractiveFinish?: () => void;
   onInteractiveCancel?: () => void;
+  /* Phase 4: architectural props, live Rhino options, sub-objects, capture */
+  archPropsMap?: Record<string, ArchObjectProps>;
+  options?: RhinoOptionsState;
+  subObjectSelection?: SubObjectSelection | null;
+  onSelectSubObject?: (sub: SubObjectSelection | null) => void;
+  onSubObjectPushPullDrag?: (sub: SubObjectSelection, distance: number, extrudeWalls: boolean) => void;
+  captureSignal?: number;
+  onCapturedImage?: (dataUrl: string) => void;
 }
 
 /* ------------------------------------------------------------------ */
 /* Constants / small helpers                                           */
 /* ------------------------------------------------------------------ */
 const DISPLAY_MODES: { id: DisplayMode; label: string }[] = [
-  { id: "shaded", label: "Shaded" },
   { id: "wireframe", label: "Wireframe" },
+  { id: "shaded", label: "Shaded" },
   { id: "ghosted", label: "Ghosted" },
   { id: "xray", label: "X-Ray" },
   { id: "rendered", label: "Rendered" },
+  { id: "arctic", label: "Arctic" },
+  { id: "technical", label: "Technical" },
+  { id: "pen", label: "Pen" },
 ];
+
+const LIGHT_BACKDROP_MODES: ReadonlySet<DisplayMode> = new Set(["arctic", "technical", "pen"]);
 
 const CAMERA_PRESETS: { id: CameraPreset; label: string }[] = [
   { id: "perspective", label: "Perspective" },
@@ -114,6 +131,222 @@ function meshColor(c: [number, number, number]): THREE.Color {
   const max = Math.max(c[0], c[1], c[2], 0.0001);
   const div = max > 1.001 ? 255 : 1;
   return new THREE.Color(c[0] / div, c[1] / div, c[2] / div);
+}
+
+function parseColorSafe(value: string | undefined, fallback: number): THREE.Color {
+  if (!value) return new THREE.Color(fallback);
+  try {
+    const c = new THREE.Color(value);
+    return c;
+  } catch {
+    return new THREE.Color(fallback);
+  }
+}
+
+function finiteOr(value: number | undefined, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+/* CPlane grid built from live RhinoOptionsState.grid (count/minorSpacing/majorEvery).
+   size = count * minorSpacing so GridHelper spacing == minorSpacing. */
+function buildCPlaneGrid(
+  grid: RhinoOptionsState["grid"] | undefined,
+  light: boolean,
+): THREE.Group {
+  const group = new THREE.Group();
+  group.name = "RhinoCPlaneGrid";
+  const count = THREE.MathUtils.clamp(Math.round(finiteOr(grid?.count, 140)) || 140, 10, 600);
+  const minorSpacing = finiteOr(grid?.minorSpacing, 1) > 0 ? finiteOr(grid?.minorSpacing, 1) : 1;
+  const majorEvery = Math.max(1, Math.round(finiteOr(grid?.majorEvery, 10)) || 10);
+  const size = count * minorSpacing;
+  const minor = new THREE.GridHelper(
+    size,
+    count,
+    light ? 0xc3ccd6 : 0x252a33,
+    light ? 0xc3ccd6 : 0x252a33,
+  );
+  minor.rotation.x = Math.PI / 2;
+  minor.position.z = -0.02;
+  minor.name = "grid-minor";
+  const minorMat = minor.material as THREE.LineBasicMaterial;
+  minorMat.transparent = true;
+  minorMat.opacity = light ? 0.55 : 0.55;
+  group.add(minor);
+  const majorDiv = Math.max(1, Math.round(count / majorEvery));
+  const major = new THREE.GridHelper(size, majorDiv, light ? 0x8fa0b3 : 0x313845, light ? 0x8fa0b3 : 0x313845);
+  major.rotation.x = Math.PI / 2;
+  major.position.z = -0.01;
+  major.name = "grid-major";
+  const majorMat = major.material as THREE.LineBasicMaterial;
+  majorMat.transparent = true;
+  majorMat.opacity = light ? 0.8 : 0.95;
+  group.add(major);
+  return group;
+}
+
+/* Local fallback coplanar extractor (used only if the arch engine returns null),
+   mirroring openrhino-geom::subobject: spatial-epsilon connectivity, 5deg, plane 1e-3. */
+function extractCoplanarFaceRegionFallback(
+  mesh: TriMeshData,
+  seedTriangleIndex: number,
+  angleTolDeg = 5.0,
+): SubObjectSelection | null {
+  const indices = mesh.indices ?? [];
+  const triCount = Math.floor(indices.length / 3);
+  if (seedTriangleIndex < 0 || seedTriangleIndex >= triCount || !mesh.positions) return null;
+  const triVerts = (t: number): [number, number, number][] => {
+    const a = mesh.positions[indices[t * 3]];
+    const b = mesh.positions[indices[t * 3 + 1]];
+    const c = mesh.positions[indices[t * 3 + 2]];
+    return a && b && c ? [a, b, c] : [];
+  };
+  const triNormal = (t: number): THREE.Vector3 | null => {
+    const v = triVerts(t);
+    if (v.length < 3) return null;
+    const a = new THREE.Vector3(...v[0]);
+    const b = new THREE.Vector3(...v[1]);
+    const c = new THREE.Vector3(...v[2]);
+    const n = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
+    return n.lengthSq() > 1e-14 ? n.normalize() : null;
+  };
+  const seedN = triNormal(seedTriangleIndex);
+  const seedV = triVerts(seedTriangleIndex);
+  if (!seedN || seedV.length < 3) return null;
+  const seedP = new THREE.Vector3(...seedV[0]);
+  const cosTol = Math.cos(THREE.MathUtils.degToRad(angleTolDeg));
+  const keyOf = (p: [number, number, number]) =>
+    `${Math.round(p[0] / 1e-4)},${Math.round(p[1] / 1e-4)},${Math.round(p[2] / 1e-4)}`;
+  const byVertex = new Map<string, number[]>();
+  for (let t = 0; t < triCount; t++) {
+    for (const p of triVerts(t)) {
+      const k = keyOf(p);
+      const arr = byVertex.get(k) ?? [];
+      if (!arr.includes(t)) arr.push(t);
+      byVertex.set(k, arr);
+    }
+  }
+  const visited = new Set<number>([seedTriangleIndex]);
+  const queue = [seedTriangleIndex];
+  while (queue.length) {
+    const t = queue.pop() as number;
+    for (const p of triVerts(t)) {
+      for (const nb of byVertex.get(keyOf(p)) ?? []) {
+        if (visited.has(nb)) continue;
+        const n = triNormal(nb);
+        if (!n || n.dot(seedN) < cosTol) continue;
+        const v0 = triVerts(nb)[0];
+        if (!v0) continue;
+        if (Math.abs(new THREE.Vector3(...v0).sub(seedP).dot(seedN)) >= 1e-3) continue;
+        visited.add(nb);
+        queue.push(nb);
+      }
+    }
+  }
+  const triangleIndices = [...visited].sort((a, b) => a - b);
+  const vertexSet = new Set<number>();
+  const centroid = new THREE.Vector3();
+  let area = 0;
+  for (const t of triangleIndices) {
+    const v = triVerts(t);
+    if (v.length < 3) continue;
+    vertexSet.add(indices[t * 3]);
+    vertexSet.add(indices[t * 3 + 1]);
+    vertexSet.add(indices[t * 3 + 2]);
+    const a = new THREE.Vector3(...v[0]);
+    const b = new THREE.Vector3(...v[1]);
+    const c = new THREE.Vector3(...v[2]);
+    centroid.add(a).add(b).add(c);
+    area += new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a)).length() / 2;
+  }
+  if (triangleIndices.length === 0) return null;
+  centroid.multiplyScalar(1 / (triangleIndices.length * 3));
+  return {
+    meshId: mesh.id,
+    kind: "face",
+    triangleIndices,
+    vertexIndices: [...vertexSet],
+    normal: [seedN.x, seedN.y, seedN.z],
+    centroid: [centroid.x, centroid.y, centroid.z],
+    area,
+  };
+}
+
+function subObjectVertex(mesh: TriMeshData, vertexIndex: number): [number, number, number] | null {
+  const p = mesh.positions?.[vertexIndex];
+  return p ? [p[0], p[1], p[2]] : null;
+}
+
+/* Boundary edges (used by exactly 1 selected triangle) as segment points. */
+function subObjectBoundaryPoints(
+  mesh: TriMeshData,
+  sub: SubObjectSelection,
+  offset: THREE.Vector3,
+): number[] {
+  const counts = new Map<string, { a: number; b: number; n: number }>();
+  const indices = mesh.indices ?? [];
+  for (const t of sub.triangleIndices) {
+    const vi = [indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2]];
+    if (vi.some((v) => v === undefined)) continue;
+    const pairs: Array<[number, number]> = [
+      [vi[0], vi[1]],
+      [vi[1], vi[2]],
+      [vi[2], vi[0]],
+    ];
+    for (const [a, b] of pairs) {
+      const key = a < b ? `${a}_${b}` : `${b}_${a}`;
+      const rec = counts.get(key) ?? { a, b, n: 0 };
+      rec.n++;
+      counts.set(key, rec);
+    }
+  }
+  const out: number[] = [];
+  for (const rec of counts.values()) {
+    if (rec.n !== 1) continue;
+    const pa = subObjectVertex(mesh, rec.a);
+    const pb = subObjectVertex(mesh, rec.b);
+    if (!pa || !pb) continue;
+    out.push(pa[0] + offset.x, pa[1] + offset.y, pa[2] + offset.z, pb[0] + offset.x, pb[1] + offset.y, pb[2] + offset.z);
+  }
+  return out;
+}
+
+/* Live PushPull prism: offset top face + side quads along normal*distance. */
+function buildPushPullPrismGeometry(
+  mesh: TriMeshData,
+  sub: SubObjectSelection,
+  distance: number,
+): THREE.BufferGeometry {
+  const n = new THREE.Vector3(...sub.normal);
+  if (n.lengthSq() < 1e-14) n.set(0, 0, 1);
+  n.normalize();
+  const d = n.multiplyScalar(distance);
+  const indices = mesh.indices ?? [];
+  const pos: number[] = [];
+  const push = (vi: number, off: THREE.Vector3) => {
+    const p = subObjectVertex(mesh, vi);
+    if (!p) return false;
+    pos.push(p[0] + off.x, p[1] + off.y, p[2] + off.z);
+    return true;
+  };
+  const zero = new THREE.Vector3();
+  for (const t of sub.triangleIndices) {
+    const vi = [indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2]];
+    if (vi.some((v) => v === undefined)) continue;
+    /* offset top cap */
+    push(vi[0], d); push(vi[1], d); push(vi[2], d);
+    /* side quads a,b,b+d, a+d */
+    const pairs: Array<[number, number]> = [[vi[0], vi[1]], [vi[1], vi[2]], [vi[2], vi[0]]];
+    for (const [a, b] of pairs) {
+      const before = pos.length;
+      push(a, zero); push(b, zero); push(b, d);
+      push(a, zero); push(b, d); push(a, d);
+      if (pos.length !== before + 18) pos.length = before;
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(pos), 3));
+  geo.computeVertexNormals();
+  return geo;
 }
 
 /* ------------------------------------------------------------------ */
@@ -271,6 +504,7 @@ interface DownInfo {
   pane: CameraPreset;
   shiftKey: boolean;
   ctrlKey: boolean;
+  ctrlShift: boolean;
   startedOnGumball: boolean;
   startedOnMeshId: string | null;
   startedOnEmpty: boolean;
@@ -333,6 +567,13 @@ export default function Viewport3D({
   onViewportHoverPoint,
   onInteractiveFinish,
   onInteractiveCancel,
+  archPropsMap = {},
+  options,
+  subObjectSelection = null,
+  onSelectSubObject,
+  onSubObjectPushPullDrag,
+  captureSignal = 0,
+  onCapturedImage,
 }: Viewport3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
@@ -349,12 +590,25 @@ export default function Viewport3D({
   const syncSizesRef = useRef<(() => void) | null>(null);
   const previewGroupRef = useRef<THREE.Group | null>(null);
   const snapCandidatesRef = useRef<SnapCandidate[]>([]);
+  const subObjectGroupRef = useRef<THREE.Group | null>(null);
+  const pushPullPreviewRef = useRef<THREE.Group | null>(null);
+  const shadowCatcherRef = useRef<THREE.Mesh | null>(null);
+  const axesGroupRef = useRef<THREE.Group | null>(null);
+  const hemiRef = useRef<THREE.HemisphereLight | null>(null);
+  const meshesDataRef = useRef<Map<string, TriMeshData>>(new Map());
+  const subObjectDragRef = useRef<{ active: boolean; startCentroid: THREE.Vector3; distance: number }>({
+    active: false,
+    startCentroid: new THREE.Vector3(),
+    distance: 0,
+  });
+  const prevCaptureSignalRef = useRef(0);
 
   const [activePane, setActivePane] = useState<CameraPreset>(cameraPreset);
   const [marquee, setMarquee] = useState<MarqueeState | null>(null);
   const [gumballDraggingUi, setGumballDraggingUi] = useState(false);
   const [hoverSnap, setHoverSnap] = useState<SnapHit | null>(null);
   const [hoverScreen, setHoverScreen] = useState<{ x: number; y: number } | null>(null);
+  const [pushPullUi, setPushPullUi] = useState<{ distance: number; x: number; y: number } | null>(null);
 
   /* ---- live mirrors read by native handlers / three loop ---- */
   const aidsRef = useRef(aids);
@@ -369,6 +623,15 @@ export default function Viewport3D({
   selectedRef.current = selectedMeshIds;
   const lockedRef = useRef<string[]>(lockedMeshIds);
   lockedRef.current = lockedMeshIds;
+  const resolvedOptions: RhinoOptionsState = options ?? DEFAULT_RHINO_OPTIONS;
+  const optionsRef = useRef<RhinoOptionsState>(resolvedOptions);
+  optionsRef.current = resolvedOptions;
+  const archPropsMapRef = useRef(archPropsMap);
+  archPropsMapRef.current = archPropsMap;
+  const subObjectRef = useRef<SubObjectSelection | null>(subObjectSelection ?? null);
+  subObjectRef.current = subObjectSelection ?? null;
+  const meshesDataLive: TriMeshData[] = [...(result?.meshes ?? []), ...extraMeshes];
+  meshesDataRef.current = new Map(meshesDataLive.map((m) => [m.id, m]));
   const callbacksRef = useRef({
     onDisplayModeChange,
     onCameraPresetChange,
@@ -383,6 +646,9 @@ export default function Viewport3D({
     onViewportHoverPoint,
     onInteractiveFinish,
     onInteractiveCancel,
+    onSelectSubObject,
+    onSubObjectPushPullDrag,
+    onCapturedImage,
   });
   callbacksRef.current = {
     onDisplayModeChange,
@@ -398,6 +664,9 @@ export default function Viewport3D({
     onViewportHoverPoint,
     onInteractiveFinish,
     onInteractiveCancel,
+    onSelectSubObject,
+    onSubObjectPushPullDrag,
+    onCapturedImage,
   };
 
   const activePaneRef = useRef<CameraPreset>(cameraPreset);
@@ -604,6 +873,36 @@ export default function Viewport3D({
     return null;
   }
 
+  /* Ctrl+Shift+Click: raycast -> hit.faceIndex -> coplanar face region. */
+  function pickSubObjectAt(clientX: number, clientY: number, preset: CameraPreset): SubObjectSelection | null {
+    const pane = panesRef.current.get(preset);
+    if (!pane) return null;
+    const ndc = ndcForClient(clientX, clientY, preset);
+    if (!ndc) return null;
+    const locked = new Set(lockedRef.current);
+    const objects = recordsRef.current.filter((r) => !locked.has(r.id)).map((r) => r.object);
+    if (objects.length === 0) return null;
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, pane.camera);
+    const hits = ray.intersectObjects(objects, false);
+    for (const hit of hits) {
+      const meshId = hit.object.userData.meshId as string | undefined;
+      if (!meshId || locked.has(meshId)) continue;
+      const mesh = meshesDataRef.current.get(meshId);
+      if (!mesh) continue;
+      const faceIndex = typeof hit.faceIndex === "number" ? hit.faceIndex : 0;
+      let sub: SubObjectSelection | null = null;
+      try {
+        sub = extractCoplanarFaceRegion(mesh, faceIndex ?? 0);
+      } catch {
+        sub = null;
+      }
+      if (!sub) sub = extractCoplanarFaceRegionFallback(mesh, faceIndex ?? 0);
+      if (sub) return sub;
+    }
+    return null;
+  }
+
   function projectToContainer(
     point: THREE.Vector3,
     camera: THREE.Camera,
@@ -749,7 +1048,8 @@ export default function Viewport3D({
       const dx = sx - pointerX;
       const dy = sy - pointerY;
       const dist2 = dx * dx + dy * dy;
-      if (dist2 > 14 * 14) continue;
+      const osnapRadiusPx = finiteOr(optionsRef.current?.modelingAids.osnapRadiusPx, 14) > 0 ? finiteOr(optionsRef.current?.modelingAids.osnapRadiusPx, 14) : 14;
+      if (dist2 > osnapRadiusPx * osnapRadiusPx) continue;
       const prev = best.get(cand.kind);
       if (!prev || dist2 < prev.dist2) {
         best.set(cand.kind, {
@@ -818,15 +1118,33 @@ export default function Viewport3D({
     let x = hit.x;
     let y = hit.y;
     let lockAxis: "x" | "y" | null = null;
-    /* Shift temporarily toggles Ortho, exactly like Rhino. */
+    let orthoLockedPoint: [number, number] | null = null;
+    /* Shift temporarily toggles Ortho, exactly like Rhino. Angle snap honours
+       options.modelingAids.orthoAngleDeg (15/30/45/90, default 90). */
     const orthoActive = Boolean(a.ortho) !== Boolean(shiftKey);
+    const orthoAngleDegRaw = finiteOr(optionsRef.current?.modelingAids.orthoAngleDeg, 90);
+    const orthoAngleDeg = orthoAngleDegRaw > 0 ? orthoAngleDegRaw : 90;
     if (orthoActive && last) {
-      if (Math.abs(x - last[0]) >= Math.abs(y - last[1])) {
-        y = last[1];
-        lockAxis = "y";
+      if (orthoAngleDeg >= 89) {
+        if (Math.abs(x - last[0]) >= Math.abs(y - last[1])) {
+          y = last[1];
+          lockAxis = "y";
+        } else {
+          x = last[0];
+          lockAxis = "x";
+        }
       } else {
-        x = last[0];
-        lockAxis = "x";
+        const dx0 = x - last[0];
+        const dy0 = y - last[1];
+        const len0 = Math.hypot(dx0, dy0);
+        if (len0 > 1e-9) {
+          const ang = Math.atan2(dy0, dx0);
+          const snapped = Math.round(THREE.MathUtils.radToDeg(ang) / orthoAngleDeg) * orthoAngleDeg;
+          const rad = THREE.MathUtils.degToRad(snapped);
+          x = last[0] + Math.cos(rad) * len0;
+          y = last[1] + Math.sin(rad) * len0;
+          orthoLockedPoint = [x, y];
+        }
       }
     }
 
@@ -838,6 +1156,7 @@ export default function Viewport3D({
       /* Keep the Ortho-locked coordinate exact after grid snapping. */
       if (lockAxis === "x" && last) x = last[0];
       if (lockAxis === "y" && last) y = last[1];
+      if (orthoLockedPoint) { x = orthoLockedPoint[0]; y = orthoLockedPoint[1]; }
     }
 
     let gridSnapHit: SnapHit | null = null;
@@ -850,7 +1169,8 @@ export default function Viewport3D({
         if (projected) {
           const dx = projected.x - (clientX - elRect.left);
           const dy = projected.y - (clientY - elRect.top);
-          if (dx * dx + dy * dy <= 14 * 14) {
+          const gridOsnapR = finiteOr(optionsRef.current?.modelingAids.osnapRadiusPx, 14) > 0 ? finiteOr(optionsRef.current?.modelingAids.osnapRadiusPx, 14) : 14;
+          if (dx * dx + dy * dy <= gridOsnapR * gridOsnapR) {
             gridSnapHit = {
               point: [x, y, zPlane],
               kind: "Grid",
@@ -867,7 +1187,81 @@ export default function Viewport3D({
   /* ---------------------------------------------------------------- */
   /* Gumball live preview + delta                                      */
   /* ---------------------------------------------------------------- */
+  function applySubObjectPushPullPreview() {
+    const pivot = pivotRef.current;
+    const sub = subObjectRef.current;
+    const group = pushPullPreviewRef.current;
+    if (!pivot || !sub || !group) return;
+    const mesh = meshesDataRef.current.get(sub.meshId);
+    if (!mesh) return;
+    pivot.updateMatrixWorld(true);
+    const normal = new THREE.Vector3(...sub.normal);
+    if (normal.lengthSq() < 1e-14) normal.set(0, 0, 1);
+    normal.normalize();
+    const displacement = pivot.position.clone().sub(subObjectDragRef.current.startCentroid);
+    const distance = displacement.dot(normal);
+    subObjectDragRef.current.distance = distance;
+    while (group.children.length > 0) {
+      const child = group.children[0];
+      group.remove(child);
+      disposeObject(child);
+    }
+    if (Math.abs(distance) > 1e-6) {
+      const prismGeo = buildPushPullPrismGeometry(mesh, sub, distance);
+      const subColor = parseColorSafe(optionsRef.current?.appearance.subObjectColor, 0xffae00);
+      const prismMat = new THREE.MeshBasicMaterial({
+        color: subColor,
+        transparent: true,
+        opacity: 0.32,
+        depthTest: false,
+        side: THREE.DoubleSide,
+      });
+      const prism = new THREE.Mesh(prismGeo, prismMat);
+      prism.name = "PushPullPreviewPrism";
+      prism.renderOrder = 13;
+      group.add(prism);
+      const edgePts = subObjectBoundaryPoints(mesh, sub, normal.clone().multiplyScalar(distance));
+      if (edgePts.length >= 6) {
+        const eGeo = new THREE.BufferGeometry();
+        eGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(edgePts), 3));
+        const eMat = new THREE.LineBasicMaterial({ color: 0xffd84d, transparent: true, opacity: 0.95, depthTest: false });
+        const edges = new THREE.LineSegments(eGeo, eMat);
+        edges.name = "PushPullPreviewTopEdges";
+        edges.renderOrder = 14;
+        group.add(edges);
+      }
+    }
+    /* Floating distance pill position (project centroid + normal*distance). */
+    const pane = panesRef.current.get(activePaneRef.current);
+    const wrapEl = canvasWrapRef.current;
+    if (pane && wrapEl) {
+      const rect = paneRectForPreset(activePaneRef.current, wrapEl.clientWidth || 1, wrapEl.clientHeight || 1);
+      const anchor = new THREE.Vector3(...sub.centroid).addScaledVector(normal, distance);
+      const screen = projectToContainer(anchor, pane.camera, rect);
+      if (screen) setPushPullUi({ distance, x: screen.x, y: screen.y });
+      else setPushPullUi({ distance, x: 24, y: 24 });
+    } else {
+      setPushPullUi({ distance, x: 24, y: 24 });
+    }
+  }
+
+  function clearPushPullPreview() {
+    const group = pushPullPreviewRef.current;
+    if (group) {
+      while (group.children.length > 0) {
+        const child = group.children[0];
+        group.remove(child);
+        disposeObject(child);
+      }
+    }
+    setPushPullUi(null);
+  }
+
   function applyGumballPreview() {
+    if (subObjectDragRef.current.active) {
+      applySubObjectPushPullPreview();
+      return;
+    }
     const snap = gumballSnapshotRef.current;
     const pivot = pivotRef.current;
     if (!snap || !pivot) return;
@@ -888,6 +1282,20 @@ export default function Viewport3D({
   function startGumballDrag() {
     const pivot = pivotRef.current;
     if (!pivot || gumballSnapshotRef.current || sessionRef.current) return;
+    /* Sub-object PushPull takes precedence over whole-object Gumball. */
+    const sub0 = subObjectRef.current;
+    if (sub0 && aidsRef.current.gumball && !sessionRef.current) {
+      subObjectDragRef.current = {
+        active: true,
+        startCentroid: new THREE.Vector3(...sub0.centroid),
+        distance: 0,
+      };
+      gumballDraggingRef.current = true;
+      setGumballDraggingUi(true);
+      updateControlsEnabled();
+      applySubObjectPushPullPreview();
+      return;
+    }
     const locked = new Set(lockedRef.current);
     const selected = new Set(selectedRef.current);
     const picked = recordsRef.current.filter((r) => selected.has(r.id) && !locked.has(r.id));
@@ -912,6 +1320,33 @@ export default function Viewport3D({
   }
 
   function finishGumballDrag() {
+    /* Sub-object PushPull commit */
+    if (subObjectDragRef.current.active) {
+      const sub = subObjectRef.current;
+      const pivot = pivotRef.current;
+      const distance = subObjectDragRef.current.distance;
+      subObjectDragRef.current = { active: false, startCentroid: new THREE.Vector3(), distance: 0 };
+      gumballDraggingRef.current = false;
+      setGumballDraggingUi(false);
+      clearPushPullPreview();
+      /* Rest pivot to the (pre-drag) centroid; parent rebuild will re-seat it. */
+      if (pivot && sub) {
+        pivot.position.set(sub.centroid[0], sub.centroid[1], sub.centroid[2]);
+        pivot.quaternion.identity();
+        const nrm = new THREE.Vector3(...sub.normal);
+        if (nrm.lengthSq() > 1e-14) {
+          nrm.normalize();
+          pivot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), nrm);
+        }
+        pivot.updateMatrixWorld(true);
+      }
+      updateControlsEnabled();
+      if (sub && Math.abs(distance) > 1e-3) {
+        const extrudeWalls = (optionsRef.current?.modelingAids.pushPullMode ?? "extrude") === "extrude";
+        callbacksRef.current.onSubObjectPushPullDrag?.(sub, distance, extrudeWalls);
+      }
+      return;
+    }
     const snap = gumballSnapshotRef.current;
     const pivot = pivotRef.current;
     gumballSnapshotRef.current = null;
@@ -978,10 +1413,16 @@ export default function Viewport3D({
     const mount = canvasWrapRef.current;
     if (!mount) return;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: "high-performance",
+      preserveDrawingBuffer: true,
+    });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(mount.clientWidth || 1, mount.clientHeight || 1);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     mount.appendChild(renderer.domElement);
     renderer.domElement.style.display = "block";
     rendererRef.current = renderer;
@@ -993,12 +1434,24 @@ export default function Viewport3D({
     /* Lights: hemisphere + warm key + cool rim + fill (+ ambient for Rendered) */
     const hemi = new THREE.HemisphereLight(0xdfe9ff, 0x33291d, 1.05);
     scene.add(hemi);
+    hemiRef.current = hemi;
     const ambient = new THREE.AmbientLight(0xfff1dd, 0.35);
     scene.add(ambient);
     ambientRef.current = ambient;
     const key = new THREE.DirectionalLight(0xfff2df, 2.4);
     key.position.set(55, -42, 85);
+    key.castShadow = false;
+    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.camera.left = -90;
+    key.shadow.camera.right = 90;
+    key.shadow.camera.top = 90;
+    key.shadow.camera.bottom = -90;
+    key.shadow.camera.near = 1;
+    key.shadow.camera.far = 400;
+    key.shadow.bias = -0.0005;
+    key.target.position.set(0, 0, 0);
     scene.add(key);
+    scene.add(key.target);
     keyLightRef.current = key;
     const rim = new THREE.DirectionalLight(0x7fb4ff, 1.15);
     rim.position.set(-60, 44, 26);
@@ -1007,32 +1460,46 @@ export default function Viewport3D({
     fill.position.set(-20, -60, 30);
     scene.add(fill);
 
-    /* Rhino-style XY construction plane grid (Z = 0) */
-    const gridGroup = new THREE.Group();
-    const minor = new THREE.GridHelper(140, 140, 0x252a33, 0x252a33);
-    minor.rotation.x = Math.PI / 2;
-    minor.position.z = -0.02;
-    const minorMat = minor.material as THREE.LineBasicMaterial;
-    minorMat.transparent = true;
-    minorMat.opacity = 0.55;
-    gridGroup.add(minor);
-    const major = new THREE.GridHelper(140, 14, 0x313845, 0x313845);
-    major.rotation.x = Math.PI / 2;
-    major.position.z = -0.01;
-    const majorMat = major.material as THREE.LineBasicMaterial;
-    majorMat.transparent = true;
-    majorMat.opacity = 0.95;
-    gridGroup.add(major);
-    gridGroup.visible = aidsRef.current.showGrid;
+    /* Rhino-style XY construction plane grid (Z = 0), rebuilt live from options.grid */
+    const initialOpts = optionsRef.current;
+    const gridGroup = buildCPlaneGrid(initialOpts?.grid, false);
+    gridGroup.visible = aidsRef.current.showGrid && (initialOpts?.grid.showGrid ?? true);
     scene.add(gridGroup);
     gridRef.current = gridGroup;
 
-    /* XYZ axes: red X, green Y, blue Z */
+    /* XYZ axes: red X, green Y, blue Z (visibility follows options.grid.showAxes) */
+    const axesGroup = new THREE.Group();
+    axesGroup.name = "RhinoAxes";
     const origin = new THREE.Vector3(0, 0, 0);
     const ax = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), origin, 22, 0xd9534f, 3, 1.6);
     const ay = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), origin, 22, 0x5cb85c, 3, 1.6);
     const az = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), origin, 22, 0x3d7bd9, 3, 1.6);
-    scene.add(ax, ay, az);
+    axesGroup.add(ax, ay, az);
+    axesGroup.visible = initialOpts?.grid.showAxes ?? true;
+    scene.add(axesGroup);
+    axesGroupRef.current = axesGroup;
+
+    /* Ground shadow-catcher (Rendered/Arctic architectural sun shadows on site) */
+    const shadowCatcher = new THREE.Mesh(
+      new THREE.PlaneGeometry(600, 600),
+      new THREE.ShadowMaterial({ opacity: 0.26 }),
+    );
+    shadowCatcher.name = "GroundShadowCatcher";
+    shadowCatcher.position.z = -0.01;
+    shadowCatcher.receiveShadow = true;
+    shadowCatcher.visible = false;
+    scene.add(shadowCatcher);
+    shadowCatcherRef.current = shadowCatcher;
+
+    /* Sub-object highlight + live PushPull prism groups */
+    const subObjectGroup = new THREE.Group();
+    subObjectGroup.name = "RhinoSubObjectHighlight";
+    scene.add(subObjectGroup);
+    subObjectGroupRef.current = subObjectGroup;
+    const pushPullGroup = new THREE.Group();
+    pushPullGroup.name = "RhinoPushPullPreview";
+    scene.add(pushPullGroup);
+    pushPullPreviewRef.current = pushPullGroup;
 
     const model = new THREE.Group();
     model.name = "OpenRhinoModel";
@@ -1180,6 +1647,10 @@ export default function Viewport3D({
       disposeObject(model);
       disposeObject(previewGroup);
       disposeObject(gridGroup);
+      disposeObject(axesGroup);
+      disposeObject(subObjectGroup);
+      disposeObject(pushPullGroup);
+      disposeObject(shadowCatcher);
       scene.traverse((obj) => {
         const m = obj as THREE.Mesh;
         if (m.geometry) m.geometry.dispose();
@@ -1193,6 +1664,11 @@ export default function Viewport3D({
       modelRef.current = null;
       previewGroupRef.current = null;
       gridRef.current = null;
+      axesGroupRef.current = null;
+      shadowCatcherRef.current = null;
+      subObjectGroupRef.current = null;
+      pushPullPreviewRef.current = null;
+      hemiRef.current = null;
       pivotRef.current = null;
       transformRef.current = null;
       ambientRef.current = null;
@@ -1255,16 +1731,15 @@ export default function Viewport3D({
       const baseColor = meshColor(mesh.color);
 
       let color = baseColor.clone();
-      if (isLocked) color.lerp(new THREE.Color(LOCKED_GRAY), 0.65);
-      if (isSelected) color.lerp(new THREE.Color(SELECTION_YELLOW), 0.32);
-      if (displayMode === "xray" && !isLocked) color.lerp(new THREE.Color(0xffffff), 0.2);
-
       let roughness = 0.52;
       let metalness = 0.22;
       let transparent = false;
       let opacity = 1;
       let depthWrite = true;
       let wireframe = false;
+      let castShadow = false;
+      let receiveShadow = false;
+
       if (displayMode === "wireframe") {
         wireframe = true;
         roughness = 0.85;
@@ -1282,15 +1757,54 @@ export default function Viewport3D({
         roughness = 0.4;
         metalness = 0.05;
       } else if (displayMode === "rendered") {
-        /* Warm studio look: glossy/matte architectural surfaces,
-           no mesh wireframe and (below) no edge overlay. */
-        roughness = 0.34;
-        metalness = 0.04;
+        /* PBR Architectural Render: per-object arch material + real sun shadows. */
+        const archProps = archPropsMapRef.current?.[mesh.id];
+        let archDef: ReturnType<typeof getArchMaterial> | undefined;
+        try {
+          archDef = getArchMaterial(archProps?.materialId);
+        } catch {
+          archDef = undefined;
+        }
+        roughness = archProps?.customRoughness ?? archDef?.roughness ?? 0.34;
+        metalness = archProps?.customMetalness ?? archDef?.metalness ?? 0.04;
+        opacity = archProps?.customOpacity ?? archDef?.opacity ?? 1;
+        transparent = Boolean(archDef?.transparent) || opacity < 1;
+        if (opacity < 1) depthWrite = false;
+        if (archProps?.customColor) {
+          color = parseColorSafe(archProps.customColor, 0xffffff);
+        } else if (archProps && archDef) {
+          color = parseColorSafe(archDef.color, 0xffffff);
+        }
+        /* Without arch props, keep the mesh/layer colour but take PBR response. */
+        castShadow = true;
+        receiveShadow = true;
+      } else if (displayMode === "arctic") {
+        /* Rhino iconic white-model maquette: matte plaster, soft shadows, no edges. */
+        color = new THREE.Color("#f5f6f8");
+        roughness = 0.94;
+        metalness = 0.0;
+        castShadow = true;
+        receiveShadow = true;
+      } else if (displayMode === "technical") {
+        color = new THREE.Color("#fbfcfd");
+        roughness = 0.95;
+        metalness = 0.0;
+      } else if (displayMode === "pen") {
+        color = new THREE.Color("#f6f1e6");
+        roughness = 0.95;
+        metalness = 0.0;
+      }
+
+      if (displayMode === "xray" && !isLocked) {
+        /* keep pre-lift below via lerp after mode colour chosen */
       }
       if (isLocked) {
+        color.lerp(new THREE.Color(LOCKED_GRAY), 0.55);
         roughness = 0.9;
         metalness = 0.02;
       }
+      if (isSelected) color.lerp(new THREE.Color(SELECTION_YELLOW), 0.32);
+      if (displayMode === "xray" && !isLocked) color.lerp(new THREE.Color(0xffffff), 0.2);
 
       const mat = new THREE.MeshStandardMaterial({
         color,
@@ -1308,6 +1822,8 @@ export default function Viewport3D({
       threeMesh.name = mesh.name || mesh.id;
       threeMesh.userData.meshId = mesh.id;
       threeMesh.userData.meshIndex = meshIndex;
+      threeMesh.castShadow = castShadow;
+      threeMesh.receiveShadow = receiveShadow;
       model.add(threeMesh);
       records.push({
         id: mesh.id,
@@ -1315,30 +1831,50 @@ export default function Viewport3D({
         box: geo.boundingBox ? geo.boundingBox.clone() : new THREE.Box3(),
       });
 
-      /* Rhino edge overlay: bright yellow (#ffd84d) when selected,
-         muted gray when locked, darkened surface colour otherwise.
-         Rendered mode hides edges except for the selection highlight. */
-      const showEdges = displayMode !== "rendered" || isSelected;
-      if (showEdges) {
-        const edgeColor = isSelected
+      /* Edge overlay per mode, honouring displayOverrides.showEdges/edgeOpacity.
+         Rendered & Arctic hide edges except the selection highlight. */
+      const overrides = optionsRef.current?.displayOverrides;
+      const edgeOpacityOverride = overrides && typeof overrides.edgeOpacity === "number" && Number.isFinite(overrides.edgeOpacity) ? overrides.edgeOpacity : undefined;
+      let showEdges: boolean;
+      let edgeColor: THREE.Color;
+      let edgeOpacity: number;
+      if (displayMode === "rendered" || displayMode === "arctic") {
+        showEdges = isSelected;
+        edgeColor = new THREE.Color(SELECTION_YELLOW);
+        edgeOpacity = 1;
+      } else if (displayMode === "technical") {
+        showEdges = overrides?.showEdges !== false;
+        edgeColor = isSelected ? new THREE.Color(SELECTION_YELLOW) : new THREE.Color("#1a202c");
+        edgeOpacity = isSelected ? 1 : (edgeOpacityOverride ?? 0.92);
+      } else if (displayMode === "pen") {
+        showEdges = overrides?.showEdges !== false;
+        edgeColor = isSelected ? new THREE.Color(SELECTION_YELLOW) : new THREE.Color("#231f1a");
+        edgeOpacity = isSelected ? 1 : (edgeOpacityOverride ?? 0.95);
+      } else {
+        showEdges = overrides?.showEdges !== false;
+        edgeColor = isSelected
           ? new THREE.Color(SELECTION_YELLOW)
           : isLocked
             ? new THREE.Color(0x77828d)
             : baseColor.clone().multiplyScalar(0.42);
+        const modeOpacity = isLocked
+          ? 0.55
+          : displayMode === "xray"
+            ? 0.95
+            : displayMode === "ghosted"
+              ? 0.85
+              : displayMode === "wireframe"
+                ? 0.95
+                : isSelected
+                  ? 1
+                  : 0.6;
+        edgeOpacity = edgeOpacityOverride !== undefined && !isSelected ? edgeOpacityOverride : modeOpacity;
+      }
+      if (showEdges) {
         const eMat = new THREE.LineBasicMaterial({
           color: edgeColor,
           transparent: true,
-          opacity: isLocked
-            ? 0.55
-            : displayMode === "xray"
-              ? 0.95
-              : displayMode === "ghosted"
-                ? 0.85
-                : displayMode === "wireframe"
-                  ? 0.95
-                  : isSelected
-                    ? 1
-                    : 0.6,
+          opacity: edgeOpacity,
           depthTest: true,
         });
         if (mesh.edges && mesh.edges.length >= 2) {
@@ -1391,7 +1927,20 @@ export default function Viewport3D({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [result, extraMeshes, extraCurves, displayMode, hiddenMeshIds, lockedMeshIds, selectedMeshIds]);
+  }, [
+    result,
+    extraMeshes,
+    extraCurves,
+    displayMode,
+    hiddenMeshIds,
+    lockedMeshIds,
+    selectedMeshIds,
+    archPropsMap,
+    options?.displayOverrides.showEdges,
+    options?.displayOverrides.edgeOpacity,
+    options?.displayOverrides.technicalBgColor,
+    options?.displayOverrides.penPaperColor,
+  ]);
 
   /* Osnap candidates: rebuilt whenever the scene geometry changes. */
   useEffect(() => {
@@ -1545,12 +2094,212 @@ export default function Viewport3D({
     }
   }, [interactivePreview]);
 
-  /* Grid visibility + Rendered-mode studio light boost */
+  /* Live RhinoOptionsState: dynamic grid rebuild from options.grid */
+  const gridCount = resolvedOptions.grid?.count;
+  const gridMinorSpacing = resolvedOptions.grid?.minorSpacing;
+  const gridMajorEvery = resolvedOptions.grid?.majorEvery;
+  const gridShowAxes = resolvedOptions.grid?.showAxes;
+  const gridShowGrid = resolvedOptions.grid?.showGrid;
   useEffect(() => {
-    if (gridRef.current) gridRef.current.visible = aids.showGrid;
-    if (ambientRef.current) ambientRef.current.intensity = displayMode === "rendered" ? 0.75 : 0.35;
-    if (keyLightRef.current) keyLightRef.current.intensity = displayMode === "rendered" ? 3.0 : 2.4;
-  }, [aids.showGrid, displayMode]);
+    const grid = gridRef.current;
+    if (!grid || !grid.parent) return;
+    const light = LIGHT_BACKDROP_MODES.has(displayMode);
+    const rebuilt = buildCPlaneGrid(optionsRef.current?.grid, light);
+    rebuilt.visible = aidsRef.current.showGrid && (gridShowGrid ?? true);
+    const parent = grid.parent;
+    parent.remove(grid);
+    disposeObject(grid);
+    parent.add(rebuilt);
+    gridRef.current = rebuilt;
+    if (axesGroupRef.current) axesGroupRef.current.visible = gridShowAxes ?? true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gridCount, gridMinorSpacing, gridMajorEvery, gridShowGrid, gridShowAxes, aids.showGrid, displayMode]);
+
+  /* Live render state: background, ACES exposure, sun position/shadows, catcher. */
+  const sunElevationDeg = resolvedOptions.render?.sunElevationDeg;
+  const sunAzimuthDeg = resolvedOptions.render?.sunAzimuthDeg;
+  const sunIntensityOpt = resolvedOptions.render?.sunIntensity;
+  const ambientIntensityOpt = resolvedOptions.render?.ambientIntensity;
+  const shadowsEnabledOpt = resolvedOptions.render?.shadowsEnabled;
+  const groundShadowOpt = resolvedOptions.render?.groundShadowPlane;
+  const exposureOpt = resolvedOptions.render?.exposure;
+  const envStyleOpt = resolvedOptions.render?.envStyle;
+  const bgTopOpt = resolvedOptions.appearance?.viewportBgTop;
+  const techBgOpt = resolvedOptions.displayOverrides?.technicalBgColor;
+  const penPaperOpt = resolvedOptions.displayOverrides?.penPaperColor;
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    const scene = sceneRef.current;
+    const opts = optionsRef.current;
+    const isRendered = displayMode === "rendered";
+    const isArctic = displayMode === "arctic";
+    const isShadowMode = isRendered || isArctic;
+    const shadowsEnabled = shadowsEnabledOpt ?? true;
+    if (renderer) {
+      renderer.shadowMap.enabled = isShadowMode;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.toneMapping = isRendered ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+      renderer.toneMappingExposure = finiteOr(exposureOpt, 1) > 0 ? finiteOr(exposureOpt, 1) : 1;
+    }
+    if (scene) {
+      if (displayMode === "arctic") {
+        scene.background = parseColorSafe("#e8ecf1", 0xe8ecf1);
+      } else if (displayMode === "technical") {
+        scene.background = parseColorSafe(techBgOpt || opts?.displayOverrides?.technicalBgColor || "#f3f5f8", 0xf3f5f8);
+      } else if (displayMode === "pen") {
+        scene.background = parseColorSafe(penPaperOpt || opts?.displayOverrides?.penPaperColor || "#f6f1e6", 0xf6f1e6);
+      } else {
+        scene.background = parseColorSafe(bgTopOpt || "#191c22", 0x191c22);
+      }
+    }
+    const key = keyLightRef.current;
+    if (key) {
+      const el = THREE.MathUtils.degToRad(finiteOr(sunElevationDeg, 50));
+      const az = THREE.MathUtils.degToRad(finiteOr(sunAzimuthDeg, -35));
+      const r = 120;
+      key.position.set(r * Math.cos(el) * Math.cos(az), r * Math.cos(el) * Math.sin(az), r * Math.sin(el));
+      key.target.position.set(0, 0, 0);
+      key.target.updateMatrixWorld(true);
+      key.castShadow = isShadowMode && shadowsEnabled;
+      key.shadow.camera.left = -90;
+      key.shadow.camera.right = 90;
+      key.shadow.camera.top = 90;
+      key.shadow.camera.bottom = -90;
+      key.shadow.camera.near = 1;
+      key.shadow.camera.far = 400;
+      key.shadow.bias = -0.0005;
+      if (key.shadow.mapSize.x !== 2048 || key.shadow.mapSize.y !== 2048) {
+        key.shadow.mapSize.set(2048, 2048);
+        if (key.shadow.map) { key.shadow.map.dispose(); key.shadow.map = null; }
+      }
+      key.shadow.camera.updateProjectionMatrix();
+      const envDim = envStyleOpt === "overcast" ? 0.55 : envStyleOpt === "sky" ? 1.15 : 1;
+      key.intensity = isShadowMode
+        ? finiteOr(sunIntensityOpt, 3) * envDim
+        : isRendered ? 3.0 : 2.4;
+    }
+    if (ambientRef.current) {
+      ambientRef.current.intensity = isShadowMode
+        ? finiteOr(ambientIntensityOpt, displayMode === "rendered" ? 0.75 : 0.5)
+        : 0.35;
+    }
+    if (hemiRef.current) {
+      hemiRef.current.intensity = displayMode === "arctic" ? 1.25 : displayMode === "technical" || displayMode === "pen" ? 0.9 : 1.05;
+    }
+    if (shadowCatcherRef.current) {
+      shadowCatcherRef.current.visible = isShadowMode && (groundShadowOpt ?? true);
+    }
+  }, [
+    displayMode,
+    sunElevationDeg,
+    sunAzimuthDeg,
+    sunIntensityOpt,
+    ambientIntensityOpt,
+    shadowsEnabledOpt,
+    groundShadowOpt,
+    exposureOpt,
+    envStyleOpt,
+    bgTopOpt,
+    techBgOpt,
+    penPaperOpt,
+  ]);
+
+  /* ViewCaptureToFile: captureSignal increment -> synchronous render -> PNG dataURL. */
+  useEffect(() => {
+    if (!captureSignal || captureSignal <= 0) return;
+    if (captureSignal === prevCaptureSignalRef.current) return;
+    prevCaptureSignalRef.current = captureSignal;
+    const renderer = rendererRef.current;
+    const scene = sceneRef.current;
+    if (!renderer || !scene) return;
+    try {
+      const { w, h } = containerSize();
+      if (layoutRef.current === "4view") {
+        renderer.setScissorTest(true);
+        for (const preset of FOUR_PRESETS) {
+          const pane = panesRef.current.get(preset);
+          if (!pane) continue;
+          const rect = paneRectForPreset(preset, w, h);
+          const yBottom = h - (rect.top + rect.height);
+          renderer.setViewport(rect.left, yBottom, rect.width, rect.height);
+          renderer.setScissor(rect.left, yBottom, rect.width, rect.height);
+          renderer.render(scene, pane.camera);
+        }
+        renderer.setScissorTest(false);
+      } else {
+        const pane = panesRef.current.get(cameraPresetRef.current) ?? panesRef.current.get(activePaneRef.current);
+        renderer.setScissorTest(false);
+        renderer.setViewport(0, 0, w, h);
+        if (pane) renderer.render(scene, pane.camera);
+      }
+      callbacksRef.current.onCapturedImage?.(renderer.domElement.toDataURL("image/png"));
+    } catch {
+      /* capture unavailable (context lost) — ignore silently */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [captureSignal]);
+
+  /* Sub-object highlight overlay: amber fill offset along normal, boundary, normal arrow. */
+  const subObjectColorOpt = resolvedOptions.appearance?.subObjectColor;
+  useEffect(() => {
+    const group = subObjectGroupRef.current;
+    if (!group) return;
+    while (group.children.length > 0) {
+      const child = group.children[0];
+      group.remove(child);
+      disposeObject(child);
+    }
+    const sub = subObjectSelection ?? null;
+    if (!sub) return;
+    const mesh = meshesDataRef.current.get(sub.meshId);
+    if (!mesh) return;
+    const normal = new THREE.Vector3(...sub.normal);
+    if (normal.lengthSq() < 1e-14) normal.set(0, 0, 1);
+    normal.normalize();
+    const offset = normal.clone().multiplyScalar(0.015);
+    const indices = mesh.indices ?? [];
+    const posArr: number[] = [];
+    for (const t of sub.triangleIndices) {
+      const vi = [indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2]];
+      for (const vIdx of vi) {
+        const p = subObjectVertex(mesh, vIdx);
+        if (!p) continue;
+        posArr.push(p[0] + offset.x, p[1] + offset.y, p[2] + offset.z);
+      }
+    }
+    if (posArr.length < 9) return;
+    const fillColor = parseColorSafe(subObjectColorOpt || optionsRef.current?.appearance.subObjectColor || "#ffae00", 0xffae00);
+    const fillGeo = new THREE.BufferGeometry();
+    fillGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(posArr), 3));
+    fillGeo.computeVertexNormals();
+    const fillMat = new THREE.MeshBasicMaterial({
+      color: fillColor,
+      transparent: true,
+      opacity: 0.45,
+      depthTest: false,
+      side: THREE.DoubleSide,
+    });
+    const fill = new THREE.Mesh(fillGeo, fillMat);
+    fill.name = "SubObjectHighlightFill";
+    fill.renderOrder = 12;
+    group.add(fill);
+    const boundary = subObjectBoundaryPoints(mesh, sub, offset);
+    if (boundary.length >= 6) {
+      const bGeo = new THREE.BufferGeometry();
+      bGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(boundary), 3));
+      const bMat = new THREE.LineBasicMaterial({ color: 0xffe14d, transparent: true, opacity: 0.98, depthTest: false });
+      const lines = new THREE.LineSegments(bGeo, bMat);
+      lines.name = "SubObjectHighlightBoundary";
+      lines.renderOrder = 13;
+      group.add(lines);
+    }
+    const arrowLen = THREE.MathUtils.clamp(Math.sqrt(Math.max(sub.area || 1, 0.0001)), 1.2, 6);
+    const centroid = new THREE.Vector3(...sub.centroid).addScaledVector(normal, 0.03);
+    const arrow = new THREE.ArrowHelper(normal, centroid, arrowLen, 0xffd84d, Math.min(0.6, arrowLen * 0.3), 0.3);
+    arrow.name = "SubObjectNormalArrow";
+    arrow.renderOrder = 14;
+    group.add(arrow);
+  }, [subObjectSelection, result, extraMeshes, subObjectColorOpt]);
 
   /* ================================================================== */
   /* Gumball sync: attach pivot at selection centroid, mode + snaps     */
@@ -1559,9 +2308,11 @@ export default function Viewport3D({
     const tc = transformRef.current;
     const pivot = pivotRef.current;
     if (!tc || !pivot) return;
-    tc.setMode(aids.gumballMode);
+    const gumballSizeOpt = finiteOr(optionsRef.current?.modelingAids.gumballSize, 0);
+    if (gumballSizeOpt > 0) tc.setSize(THREE.MathUtils.clamp(gumballSizeOpt, 0.4, 1.8));
     tc.setTranslationSnap(aids.gridSnap && aids.gridSnapStep > 0 ? aids.gridSnapStep : null);
-    tc.setRotationSnap(aids.ortho ? THREE.MathUtils.degToRad(15) : null);
+    const rotSnapDeg = finiteOr(optionsRef.current?.modelingAids.orthoAngleDeg, 15);
+    tc.setRotationSnap(aids.ortho ? THREE.MathUtils.degToRad(rotSnapDeg > 0 ? rotSnapDeg : 15) : null);
 
     if (interactiveSession) {
       tc.detach();
@@ -1574,6 +2325,27 @@ export default function Viewport3D({
       return;
     }
     if (gumballDraggingRef.current) return;
+
+    /* Sub-object Gumball: seat at face centroid, translate mode, Z along normal. */
+    const sub = subObjectSelection ?? null;
+    if (sub) {
+      tc.setMode("translate");
+      pivot.position.set(sub.centroid[0], sub.centroid[1], sub.centroid[2]);
+      pivot.quaternion.identity();
+      const nrm = new THREE.Vector3(...sub.normal);
+      if (nrm.lengthSq() > 1e-14) {
+        nrm.normalize();
+        pivot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), nrm);
+      }
+      pivot.scale.set(1, 1, 1);
+      pivot.updateMatrixWorld(true);
+      const paneSub = panesRef.current.get(activePaneRef.current);
+      if (paneSub) tc.camera = paneSub.camera;
+      tc.attach(pivot);
+      tc.enabled = true;
+      return;
+    }
+    tc.setMode(aids.gumballMode);
 
     const selected = new Set(selectedMeshIds);
     const locked = new Set(lockedMeshIds);
@@ -1616,6 +2388,9 @@ export default function Viewport3D({
     activePane,
     viewportLayout,
     interactiveSession,
+    subObjectSelection,
+    options?.modelingAids.orthoAngleDeg,
+    options?.modelingAids.gumballSize,
   ]);
 
   /* Clear transient pick overlays when a session starts / ends. */
@@ -1711,6 +2486,7 @@ export default function Viewport3D({
       if (e.button === 0 && !grabbedGumball && !interactiveAtDown) {
         pickedId = pickAt(e.clientX, e.clientY, pane);
       }
+      const ctrlShiftSub = e.button === 0 && e.ctrlKey && e.shiftKey && !interactiveAtDown && !grabbedGumball;
       downInfoRef.current = {
         button: e.button,
         startX: e.clientX,
@@ -1720,9 +2496,10 @@ export default function Viewport3D({
         pane,
         shiftKey: e.shiftKey,
         ctrlKey: e.ctrlKey,
+        ctrlShift: ctrlShiftSub,
         startedOnGumball: grabbedGumball,
         startedOnMeshId: pickedId,
-        startedOnEmpty: e.button === 0 && !interactiveAtDown && !grabbedGumball && pickedId === null,
+        startedOnEmpty: e.button === 0 && !interactiveAtDown && !grabbedGumball && pickedId === null && !ctrlShiftSub,
         marquee: false,
         interactive: interactiveAtDown,
       };
@@ -1777,6 +2554,7 @@ export default function Viewport3D({
         !down.interactive &&
         !sessionRef.current &&
         !down.startedOnGumball &&
+        !down.ctrlShift &&
         down.startedOnEmpty
       ) {
         const dist = Math.hypot(e.clientX - down.startX, e.clientY - down.startY);
@@ -1879,6 +2657,13 @@ export default function Viewport3D({
         return;
       }
       if (down.startedOnGumball) return;
+
+      /* Ctrl+Shift+Left-Click: Rhino sub-object face selection (exact shortcut). */
+      if ((down as DownInfo).ctrlShift && dist < 5) {
+        const sub = pickSubObjectAt(e.clientX, e.clientY, down.pane);
+        cb.onSelectSubObject?.(sub);
+        return;
+      }
 
       if (dist < 5) {
         /* Left click pick */
@@ -1987,7 +2772,11 @@ export default function Viewport3D({
   const firstSelected = allMeshes.find((m) => selectedSet.has(m.id)) ?? null;
   const gumballModeLabel =
     aids.gumballMode === "translate" ? "M" : aids.gumballMode === "rotate" ? "R" : "S";
-  const gumballActive = aids.gumball && !interactiveSession && selectedMeshIds.length > 0;
+  const gumballActive = aids.gumball && !interactiveSession && (selectedMeshIds.length > 0 || !!subObjectSelection);
+  const isLightBackdrop = LIGHT_BACKDROP_MODES.has(displayMode);
+  const pushPullSubLabel = subObjectSelection
+    ? `Face ${subObjectSelection.triangleIndices.length} tris · ${(subObjectSelection.area ?? 0).toFixed(2)}`
+    : null;
 
   const marqueeRect = marquee
     ? {
@@ -2031,7 +2820,7 @@ export default function Viewport3D({
           : "#e2e8f0";
 
   return (
-    <div className="viewport3d" ref={mountRef}>
+    <div className={`viewport3d${isLightBackdrop ? " is-light-mode" : ""}`} ref={mountRef}>
       <div
         className="viewport3d-canvas"
         ref={canvasWrapRef}
@@ -2240,6 +3029,56 @@ export default function Viewport3D({
         </div>
       )}
 
+      {/* Floating PushPull distance pill while dragging the sub-object Gumball */}
+      {pushPullUi && (
+        <div
+          aria-hidden
+          style={{
+            position: "absolute",
+            left: pushPullUi.x,
+            top: pushPullUi.y,
+            transform: "translate(14px, -28px)",
+            zIndex: 10,
+            pointerEvents: "none",
+            background: "rgba(43, 30, 4, 0.88)",
+            border: "1px solid rgba(255, 174, 0, 0.65)",
+            color: "#ffe1a1",
+            padding: "4px 10px",
+            borderRadius: 999,
+            fontSize: 11,
+            fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+            fontVariantNumeric: "tabular-nums",
+            fontWeight: 700,
+            whiteSpace: "nowrap",
+            boxShadow: "0 4px 14px rgba(0,0,0,0.35)",
+          }}
+        >
+          PushPull {pushPullUi.distance >= 0 ? "+" : ""}
+          {pushPullUi.distance.toFixed(2)}
+        </div>
+      )}
+
+      {/* Active sub-object chip */}
+      {subObjectSelection && pushPullSubLabel && (
+        <div
+          style={{
+            position: "absolute",
+            left: 10,
+            bottom: viewportLayout === "4view" ? 10 : 86,
+            zIndex: 6,
+            pointerEvents: "none",
+          }}
+        >
+          <span className="vp-chip" title="Ctrl+Shift+Click a face to change sub-object">
+            Sub-object · {pushPullSubLabel}
+            <span className="vp-chip__dim">
+              · n ({subObjectSelection.normal[0].toFixed(2)}, {subObjectSelection.normal[1].toFixed(2)},{" "}
+              {subObjectSelection.normal[2].toFixed(2)})
+            </span>
+          </span>
+        </div>
+      )}
+
       {/* Top-left view-preset HUD (single view; in 4View the tabs replace it) */}
       {viewportLayout === "single" && (
         <div className="vp-hud vp-hud--top-left">
@@ -2347,12 +3186,27 @@ export default function Viewport3D({
             </span>
           )}
         </div>
-        <div className="vp-hud__group" role="group" aria-label="Display mode">
+        <div
+          className="vp-hud__group"
+          role="group"
+          aria-label="Display mode"
+          style={
+            isLightBackdrop
+              ? {
+                  flexWrap: "wrap",
+                  maxWidth: 520,
+                  background: "rgba(248,250,252,0.9)",
+                  border: "1px solid rgba(15,23,42,0.14)",
+                }
+              : { flexWrap: "wrap", maxWidth: 520 }
+          }
+        >
           {DISPLAY_MODES.map((m) => (
             <button
               key={m.id}
               type="button"
               className={`vp-pill${displayMode === m.id ? " is-active" : ""}`}
+              style={isLightBackdrop && displayMode !== m.id ? { color: "#334155" } : undefined}
               onClick={() => onDisplayModeChange?.(m.id)}
               title={`${m.label} display`}
             >
@@ -2366,7 +3220,7 @@ export default function Viewport3D({
         <span className="vp-hint">
           {isInteractive
             ? "Click viewport to pick · RMB click finish/cancel · RMB drag orbit · type value or x,y · Esc cancel"
-            : "RMB orbit / pan · Shift+RMB pan / orbit · Ctrl+RMB & wheel zoom · RMB click repeat · MMB popup · drag empty: blue window / green crossing"}
+            : "RMB orbit / pan · Shift+RMB pan / orbit · Ctrl+RMB & wheel zoom · RMB click repeat · MMB popup · Ctrl+Shift+Click face: sub-object · drag empty: blue window / green crossing"}
         </span>
         <span className="vp-axes-legend">
           <span className="axis-x">X</span>
