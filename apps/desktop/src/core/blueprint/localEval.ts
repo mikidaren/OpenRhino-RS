@@ -39,6 +39,7 @@ import {
   toVec3,
 } from "../geometry/math";
 import type { Pt } from "../geometry/math";
+import type { LoftKernel } from "./loftKernel";
 import {
   addEdge,
   addQuad,
@@ -3394,7 +3395,7 @@ class BrowserEvaluator {
   private freecadSyncRequested = false;
   private stepExportPath: string | null = null;
 
-  constructor(graph: BlueprintGraph) {
+  constructor(graph: BlueprintGraph, private readonly loftKernel?: LoftKernel) {
     this.graph = graph;
     buildCatalog().forEach((s) => this.specs.set(s.kind, s));
     graph.nodes.forEach((n) => this.nodes.set(n.id, n));
@@ -4587,17 +4588,45 @@ class BrowserEvaluator {
         return { geometry: { kind: "Geometry", value: built.mesh } };
       }
       case "nurbs.loft": {
-        const curves = this.curveList(node, "curves").filter((c) => c.points.length >= 2);
-        if (curves.length < 2) {
-          this.diagnose(node.id, "warning", "nurbs.loft: at least two non-empty curves are required.");
-          return { geometry: emptyGeometryPin() };
+        try {
+          const curves = this.curveList(node, "curves").filter((curve) => curve.points.length > 0);
+          const smoothSections = this.bool(node, "smooth_sections");
+          const autoAlign = this.bool(node, "auto_align");
+          const rings = clampInt(this.int(node, "rings"), 0, 128);
+          const seams = clampInt(this.int(node, "seams"), 0, 128);
+          if (!this.loftKernel) {
+            if (smoothSections || autoAlign || rings || seams) {
+              throw new Error("Browser NURBS kernel could not load. For local builds run npm run build:nurbs before npm run build.");
+            }
+            const built = loftSectionsMesh(curves, false);
+            if ("error" in built) throw new Error(built.error);
+            this.diagnose(node.id, "warning", "NURBS kernel unavailable. Showing the straight-section preview.");
+            return { geometry: { kind: "Geometry", value: built.mesh } };
+          }
+          const steps = (samples: string, fallback: string) => {
+            const explicit = (pin: string) => node.params[pin] || this.incoming.has(`${node.id}\0${pin}`);
+            const pin = explicit(samples) || !explicit(fallback) ? samples : fallback;
+            return clampInt(this.int(node, pin), 2, 384);
+          };
+          const result = this.loftKernel({
+            curves,
+            smooth_sections: smoothSections,
+            auto_align: autoAlign,
+            u_steps: steps("u_samples", "u_steps"),
+            v_steps: steps("v_samples", "v_steps"),
+            chord_error: positiveOr(this.num(node, "chord_error"), 0.02),
+            rings,
+            seams,
+          });
+          return {
+            geometry: { kind: "Geometry", value: result.mesh },
+            rings: { kind: "CurveList", value: result.rings },
+            seams: { kind: "CurveList", value: result.seams },
+          };
+        } catch (error) {
+          this.diagnose(node.id, "error", `nurbs.loft: ${error instanceof Error ? error.message : String(error)}`);
+          return {};
         }
-        const built = loftSectionsMesh(curves, false);
-        if ("error" in built) {
-          this.diagnose(node.id, "warning", `nurbs.loft: ${built.error}`);
-          return { geometry: emptyGeometryPin() };
-        }
-        return { geometry: { kind: "Geometry", value: built.mesh } };
       }
       case "nurbs.sweep1": {
         const rail = this.curve(node, "rail");
@@ -5336,6 +5365,6 @@ class BrowserEvaluator {
 }
 
 /** Fallback pure-TS graph evaluation used when no Tauri runtime is present. */
-export function evaluateGraphLocal(graph: BlueprintGraph): EvaluationResult {
-  return new BrowserEvaluator(graph).run();
+export function evaluateGraphLocal(graph: BlueprintGraph, loftKernel?: LoftKernel): EvaluationResult {
+  return new BrowserEvaluator(graph, loftKernel).run();
 }

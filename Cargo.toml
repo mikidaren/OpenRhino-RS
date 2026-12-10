@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/openrhino-geom",
     "crates/openrhino-nurbs",
+    "crates/openrhino-nurbs-web",
     "crates/openrhino-subd",
     "crates/openrhino-blueprint",
     "crates/openrhino-freecad",

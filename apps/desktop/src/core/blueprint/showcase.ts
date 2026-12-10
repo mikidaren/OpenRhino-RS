@@ -15,7 +15,7 @@
 import type { BlueprintGraph, NodeInstance, PinValue, Wire } from "../../types/blueprint";
 import { bv, fv, iv, sv, vecPin } from "./catalog";
 
-export type ShowcaseId = "kinetic" | "unite" | "som" | "harbin";
+export type ShowcaseId = "kinetic" | "unite" | "som" | "harbin" | "henderson";
 
 /* ------------------------------------------------------------------ */
 /* Tiny graph builder so the four demos stay terse and wire-safe      */
@@ -771,6 +771,86 @@ function harbinGraph(): BlueprintGraph {
 
 /* ------------------------------------------------------------------ */
 
+function hendersonLoftGraph(): BlueprintGraph {
+  const b = createBuilder();
+  // Photo-derived sections from the facade study. Both modes share the
+  // same wire inputs, so the toggle isolates the change in loft method.
+  const profiles = [
+    [10, 14.3, 12, -2, 0.025, -0.15],
+    [43, 20.3, 16.3, -2, 0.070, -0.10],
+    [106, 19.3, 16, 0.5, 0.055, 0.07],
+    [187.1, 21.6, 17.5, 1.2, 0.075, 0.13],
+  ];
+  const precision = (n: number) => Math.round(n * 1000) / 1000;
+  const sections = profiles.map(([z, rx, ry, cx, amplitude, shift], index) => {
+    const points = Array.from({ length: 144 }, (_, i) => {
+      const angle = (2 * Math.PI * i) / 144 - shift;
+      const c = Math.cos(angle);
+      const s = Math.sin(angle);
+      const petal = Math.cos(12 * angle + 0.38);
+      const r = (1 + amplitude * petal + 0.018 * Math.cos(5 * angle + 1.6))
+        / (Math.abs(c) ** 3.05 + Math.abs(s) ** 3.05) ** (1 / 3.05);
+      const crown = index === 3 ? 1.8 * petal + 1.2 * Math.cos(angle + 0.8) : 0;
+      return [cx + rx * c * r, ry * s * r, z + crown].map(precision);
+    });
+    if (index === 3) {
+      const offset = 190 - Math.max(...points.map((point) => point[2]));
+      for (const point of points) point[2] = precision(point[2] + offset);
+    }
+    return b.node(`ring_${index}`, "curve.polyline", 0, `Section ${index + 1}`, {
+      points_json: sv(JSON.stringify(points)), closed: bv(true),
+    });
+  });
+  b.node("section_list", "list.collect_curves", 340, "Ordered sections");
+  b.node("smooth", "nurbs.loft", 640, "Smooth NURBS skin", {
+    smooth_sections: bv(true), u_samples: iv(72), v_samples: iv(36), chord_error: fv(0.04),
+    rings: iv(36), seams: iv(12),
+  });
+  b.node("ruled", "solid.loft_sections", 640, "Original straight sections", { cap: bv(false) });
+  b.node("compare", "input.bool_toggle", 0, "Use smooth loft", { value: bv(true) });
+  b.node("event", "event.on_build", 0, null);
+  b.node("branch", "flow.branch", 340, "Compare loft methods");
+  const glass = { r: fv(55), g: fv(115), b: fv(179), opacity: fv(1), roughness: fv(0.28), metalness: fv(0.10) };
+  b.node("smooth_glass", "material.pbr", 930, "Identical material", glass);
+  b.node("ruled_glass", "material.pbr", 930, "Identical material", glass);
+  const exact = viewport(b, "vp_smooth", 950, "Smooth", "The Henderson · smooth NURBS skin", "Glass", 55, 115, 179);
+  const ruled = viewport(b, "vp_ruled", 950, "Ruled", "The Henderson · straight section mesh", "Glass", 55, 115, 179);
+  for (const [i, id] of sections.entries()) {
+    b.wire(id, "curve", "section_list", `c${i}`);
+    b.wire(id, "curve", "ruled", ["a", "b", "c", "d"][i]);
+  }
+  b.wire("section_list", "curves", "smooth", "curves");
+  b.wire("smooth", "geometry", "smooth_glass", "geometry");
+  b.wire("ruled", "geometry", "ruled_glass", "geometry");
+  b.wire("smooth_glass", "geometry", exact, "geometry");
+  b.wire("ruled_glass", "geometry", ruled, "geometry");
+  b.wire("event", "exec", "branch", "exec");
+  b.wire("compare", "value", "branch", "condition");
+  b.wire("branch", "true_exec", exact, "exec");
+  b.wire("branch", "false_exec", ruled, "exec");
+  b.node("guides_on", "input.bool_toggle", 620, "Show façade guides", { value: bv(false) });
+  b.node("guides_branch", "flow.branch", 1270, "Toggle façade curves");
+  b.node("ring_preview", "output.curve_preview", 1560, "Horizontal guides");
+  b.node("seam_preview", "output.curve_preview", 1850, "Vertical guides");
+  b.wire(exact, "exec", "guides_branch", "exec");
+  b.wire("guides_on", "value", "guides_branch", "condition");
+  b.wire("guides_branch", "true_exec", "ring_preview", "exec");
+  b.wire("ring_preview", "exec", "seam_preview", "exec");
+  b.wire("smooth", "rings", "ring_preview", "curve");
+  b.wire("smooth", "seams", "seam_preview", "curve");
+  const positions: Record<string, [number, number]> = {
+    ring_0: [0, 0], ring_1: [0, 150], ring_2: [0, 300], ring_3: [0, 450],
+    event: [0, 625],
+    compare: [310, 0], section_list: [310, 150], guides_on: [310, 625],
+    branch: [620, 0], smooth: [620, 155], ruled: [620, 650],
+    smooth_glass: [930, 100], ruled_glass: [930, 535],
+    vp_smooth: [1240, 155], vp_ruled: [1240, 585], guides_branch: [1550, 155],
+    ring_preview: [1860, 155], seam_preview: [1860, 315],
+  };
+  for (const node of b.nodes) node.position = positions[node.id];
+  return toGraph("The Henderson — Loft comparison", "Toggle Use smooth loft to compare the two surfaces. Both use the same four reference sections.", b);
+}
+
 export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
   switch (id) {
     case "kinetic":
@@ -781,5 +861,7 @@ export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
       return somGraph();
     case "harbin":
       return harbinGraph();
+    case "henderson":
+      return hendersonLoftGraph();
   }
 }

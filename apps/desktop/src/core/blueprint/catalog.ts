@@ -842,15 +842,24 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "nurbs.loft", "NURBS Loft", "Solid", true,
-      "Pure node lifting a curve list to NurbsCurves and lofting through them (NurbsSurface::loft), tessellated at u_steps x v_steps or u_samples x v_samples (explicit samples win; smooth defaults 28 x 20) and emitting the exact single-face B-Rep alongside.",
+      "Fit a NURBS surface through ordered sections. Smooth Sections fits cubic profiles; Auto Align matches directions and seams. Rings and Seams sample the same surface.",
       [
         inp("curves", "CurveList", { kind: "CurveList", value: [] }),
         inp("u_steps", "Int", iv(24)),
         inp("v_steps", "Int", iv(16)),
         inp("u_samples", "Int", iv(28)),
         inp("v_samples", "Int", iv(20)),
+        inp("smooth_sections", "Bool", bv(false)),
+        inp("auto_align", "Bool", bv(false)),
+        inp("chord_error", "Float", fv(0.02)),
+        inp("rings", "Int", iv(0)),
+        inp("seams", "Int", iv(0)),
       ],
-      [outp("geometry", "Geometry", emptyGeometryPin())],
+      [
+        outp("geometry", "Geometry", emptyGeometryPin()),
+        outp("rings", "CurveList", { kind: "CurveList", value: [] }),
+        outp("seams", "CurveList", { kind: "CurveList", value: [] }),
+      ],
     ),
     spec(
       "nurbs.sweep1", "NURBS Sweep1", "Solid", true,

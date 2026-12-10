@@ -986,10 +986,17 @@ pub fn node_catalog() -> Vec<NodeSpec> {
                 input("v_steps", Int, i(16)),
                 input("u_samples", Int, i(28)),
                 input("v_samples", Int, i(20)),
+                input("smooth_sections", Bool, b(false)),
+                input("auto_align", Bool, b(false)),
+                input("chord_error", Float, f(0.02)),
+                input("rings", Int, i(0)),
+                input("seams", Int, i(0)),
             ],
             vec![
                 output("geometry", Geometry, empty_geometry()),
                 output("brep", Brep, None),
+                output("rings", CurveList, empty_curve_list()),
+                output("seams", CurveList, empty_curve_list()),
             ],
         ),
         spec(
@@ -3075,12 +3082,16 @@ mod tests {
         ] {
             let node = find(&catalog, kind);
             assert!(node.is_pure, "{kind} must be pure");
+            let mut expected = vec![("geometry", PinType::Geometry), ("brep", PinType::Brep)];
+            if kind == "nurbs.loft" {
+                expected.extend([("rings", PinType::CurveList), ("seams", PinType::CurveList)]);
+            }
             assert_eq!(
                 node.outputs
                     .iter()
                     .map(|p| (p.id.as_str(), p.pin_type))
                     .collect::<Vec<_>>(),
-                vec![("geometry", PinType::Geometry), ("brep", PinType::Brep),],
+                expected,
                 "{kind} outputs"
             );
         }

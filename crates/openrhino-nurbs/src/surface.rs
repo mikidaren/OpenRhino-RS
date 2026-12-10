@@ -222,7 +222,7 @@ fn curve_homogeneous_at(curve: &NurbsCurve, u: f64) -> [f64; 4] {
     acc
 }
 
-fn normalize_curve(curve: &NurbsCurve) -> NurbsCurve {
+fn normalize_curve(curve: &NurbsCurve, preserve_extension: bool) -> NurbsCurve {
     let (start, end) = domain_of(&curve.knots, curve.degree, curve.control_points.len());
     if !(end > start) || !start.is_finite() || !end.is_finite() {
         return curve.clone();
@@ -231,7 +231,10 @@ fn normalize_curve(curve: &NurbsCurve) -> NurbsCurve {
     let knots = curve
         .knots
         .iter()
-        .map(|k| ((k - start) / span).clamp(0.0, 1.0))
+        .map(|k| {
+            let value = (k - start) / span;
+            if preserve_extension { value } else { value.clamp(0.0, 1.0) }
+        })
         .collect();
     NurbsCurve {
         degree: curve.degree,
@@ -367,7 +370,15 @@ fn unify_sections(sections: &[NurbsCurve]) -> Vec<NurbsCurve> {
     if sections.is_empty() {
         return Vec::new();
     }
-    let normalized: Vec<NurbsCurve> = sections.iter().map(normalize_curve).collect();
+    // Identical periodic knot vectors already share the same basis.
+    // Preserve their extension knots so the seam retains its derivatives.
+    if sections.iter().all(|curve| {
+        curve.degree == sections[0].degree && curve.knots == sections[0].knots
+    }) {
+        return sections.iter().map(|curve| normalize_curve(curve, true)).collect();
+    }
+    let normalized: Vec<NurbsCurve> = sections.iter().map(|curve| normalize_curve(curve, false)).collect();
+
     let max_degree = normalized.iter().map(|c| c.degree).max().unwrap_or(1);
     let elevated: Vec<NurbsCurve> = normalized
         .into_iter()
