@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import {
   Activity,
@@ -17,14 +17,14 @@ import {
   X,
 } from "lucide-react";
 import Viewport3D from "./components/Viewport3D";
-import BlueprintCanvas from "./components/BlueprintCanvas";
+const BlueprintCanvas = lazy(() => import("./components/BlueprintCanvas"));
 import CommandBar from "./components/CommandBar";
 import type { ActivePromptState } from "./components/CommandBar";
 import MiddleMousePopup from "./components/MiddleMousePopup";
 import { RhinoLeftSidebar, RhinoTopToolbar } from "./components/RhinoToolbars";
 import type { RibbonTabId } from "./components/RhinoToolbars";
 import RhinoStatusBar from "./components/RhinoStatusBar";
-import KineticTimeline from "./components/KineticTimeline";
+const KineticTimeline = lazy(() => import("./components/KineticTimeline"));
 import { RhinoMenuBar } from "./components/RhinoMenuBar";
 import { planarMeshNormal } from "./viewport/gumball";
 import {
@@ -38,10 +38,10 @@ import {
 } from "./viewport/cplane";
 import type { CPlaneState } from "./viewport/cplane";
 import NamedViewsPopover from "./components/NamedViewsPopover";
-import RhinoAIPanel from "./components/RhinoAIPanel";
+const RhinoAIPanel = lazy(() => import("./components/RhinoAIPanel"));
 import type { RhinoAIPromptSignal } from "./components/RhinoAIPanel";
 import type { NamedViewBookmark } from "./components/NamedViewsPopover";
-import LayoutSheetView from "./components/LayoutSheetView";
+const LayoutSheetView = lazy(() => import("./components/LayoutSheetView"));
 import {
   computeContourCurves,
   computeMake2D,
@@ -50,8 +50,8 @@ import {
   defaultLayoutSheet,
 } from "./viewport/drafting";
 import type { DraftingAnnotation, LayoutSheet, Make2DView } from "./viewport/drafting";
-import FreeCADModal from "./components/FreeCADModal";
-import RhinoOptionsModal from "./components/RhinoOptionsModal";
+const FreeCADModal = lazy(() => import("./components/FreeCADModal"));
+const RhinoOptionsModal = lazy(() => import("./components/RhinoOptionsModal"));
 import ArchInspector from "./components/ArchInspector";
 import { RhinoLayerPanel } from "./components/RhinoLayerPanel";
 import {
@@ -8277,6 +8277,7 @@ export default function App() {
             }}
           >
             <div style={{ flex: "1 1 auto", minHeight: 0, display: "flex", flexDirection: "column" }}>
+              <Suspense fallback={null}>
               <BlueprintCanvas
                 graph={graph}
                 catalog={catalog}
@@ -8298,6 +8299,7 @@ export default function App() {
                 onAutoEvalChange={setAutoEval}
                 language={lang}
               />
+              </Suspense>
             </div>
 
             {/* ---------- Diagnostics / Timings ---------- */}
@@ -8518,6 +8520,7 @@ export default function App() {
         )}
       </main>
 
+      <Suspense fallback={null}>
       <KineticTimeline
         graph={graph}
         onUpdateSlider={handleKineticSliderUpdate}
@@ -8525,6 +8528,7 @@ export default function App() {
         onToggleOpen={() => setKineticOpen((v) => !v)}
         language={lang}
       />
+      </Suspense>
 
       {/* ======================= Status bar ======================= */}
       <RhinoStatusBar
@@ -8565,6 +8569,7 @@ export default function App() {
         />
       </div>
 
+      <Suspense fallback={null}>
       <RhinoAIPanel
         open={rhinoAIOpen}
         onOpen={() => setRhinoAIOpen(true)}
@@ -8573,7 +8578,9 @@ export default function App() {
         language={lang}
         promptSignal={rhinoAISignal}
       />
+      </Suspense>
 
+      <Suspense fallback={null}>
       <LayoutSheetView
         open={layoutOpen}
         sheet={layoutSheet}
@@ -8582,6 +8589,7 @@ export default function App() {
         onSheetChange={setLayoutSheet}
         onClose={() => setLayoutOpen(false)}
       />
+      </Suspense>
 
       <MiddleMousePopup
         open={mmbOpen}
@@ -8668,6 +8676,7 @@ export default function App() {
         </div>
       )}
 
+      <Suspense fallback={null}>
       <RhinoOptionsModal
         open={optionsOpen}
         initialSection={optionsSection}
@@ -8676,7 +8685,9 @@ export default function App() {
         onResetDefaults={() => setRhinoOptions(clone(DEFAULT_RHINO_OPTIONS))}
         onClose={() => setOptionsOpen(false)}
       />
+      </Suspense>
 
+      <Suspense fallback={null}>
       <FreeCADModal
         open={freeCadOpen}
         meshes={allMeshesRender}
@@ -8684,6 +8695,7 @@ export default function App() {
         onClose={() => setFreeCadOpen(false)}
         onImportMeshes={handleImportMeshes}
       />
+      </Suspense>
 
       <input
         ref={fileInputRef}

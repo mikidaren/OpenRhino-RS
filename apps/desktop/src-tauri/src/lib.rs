@@ -16,7 +16,8 @@ use openrhino_freecad::{
     detect_freecad, import_via_freecad, install_live_sync_macro, sync_to_freecad, FreeCadInstall,
     SyncReport,
 };
-use openrhino_geom::{io, push_pull_face_region, Curve, TriMesh};
+use openrhino_geom::drafting_r6::{export_make2d_svg, make_2d_projection, Make2DView};
+use openrhino_geom::{io, push_pull_face_region, shrink_wrap_meshes, Curve, TriMesh};
 
 /// Normalize an optional string argument from the frontend: blank or
 /// whitespace-only values become `None`.
@@ -114,6 +115,106 @@ fn export_stl(meshes: Vec<TriMesh>, path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn export_dxf(meshes: Vec<TriMesh>, curves: Vec<Curve>, path: String) -> Result<String, String> {
+    let destination = resolve_export_path(&path, "dxf")?;
+    io::export_dxf(&meshes, &curves, &destination).map_err(|e| e.to_string())?;
+    Ok(destination.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn export_gltf(meshes: Vec<TriMesh>, path: String) -> Result<String, String> {
+    let destination = resolve_export_path(&path, "gltf")?;
+    io::export_gltf(&meshes, &destination).map_err(|e| e.to_string())?;
+    Ok(destination.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn export_glb(meshes: Vec<TriMesh>, path: String) -> Result<String, String> {
+    let destination = resolve_export_path(&path, "glb")?;
+    io::export_glb(&meshes, &destination).map_err(|e| e.to_string())?;
+    Ok(destination.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn export_ply(meshes: Vec<TriMesh>, path: String) -> Result<String, String> {
+    let destination = resolve_export_path(&path, "ply")?;
+    io::export_ply(&meshes, &destination).map_err(|e| e.to_string())?;
+    Ok(destination.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn export_svg(meshes: Vec<TriMesh>, curves: Vec<Curve>, path: String) -> Result<String, String> {
+    let destination = resolve_export_path(&path, "svg")?;
+    io::export_svg_2d(&meshes, &curves, Make2DView::Top, false, &destination)
+        .map_err(|e| e.to_string())?;
+    Ok(destination.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn export_pdf(meshes: Vec<TriMesh>, curves: Vec<Curve>, path: String) -> Result<String, String> {
+    let destination = resolve_export_path(&path, "pdf")?;
+    io::export_pdf_2d(&meshes, &curves, Make2DView::Top, false, &destination)
+        .map_err(|e| e.to_string())?;
+    Ok(destination.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn export_3dm(meshes: Vec<TriMesh>, curves: Vec<Curve>, path: String) -> Result<String, String> {
+    let destination = resolve_export_path(&path, "3dm")?;
+    io::export_3dm(&meshes, &curves, &destination).map_err(|e| e.to_string())?;
+    Ok(destination.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn shrink_wrap(
+    meshes: Vec<TriMesh>,
+    voxel_size: f64,
+    offset: f64,
+) -> Result<TriMesh, String> {
+    shrink_wrap_meshes(&meshes, voxel_size, offset, 2).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn quad_remesh(mesh: TriMesh, target_quads: usize) -> Result<TriMesh, String> {
+    let remeshed =
+        openrhino_subd::quad_remesh_trimesh(&mesh, target_quads, 0).map_err(|e| e.to_string())?;
+    Ok(remeshed.to_smooth_trimesh(1))
+}
+
+#[tauri::command]
+fn make2d_svg(
+    meshes: Vec<TriMesh>,
+    view_dir: [f64; 3],
+    width_mm: f64,
+    height_mm: f64,
+) -> Result<String, String> {
+    if !width_mm.is_finite() || width_mm <= 0.0 || !height_mm.is_finite() || height_mm <= 0.0 {
+        return Err(format!(
+            "make2d_svg: width_mm and height_mm must be positive and finite, got {width_mm} x {height_mm}"
+        ));
+    }
+    if view_dir.iter().any(|v| !v.is_finite()) {
+        return Err(format!(
+            "make2d_svg: view_dir must be finite, got {view_dir:?}"
+        ));
+    }
+    let (ax, ay, az) = (
+        view_dir[0].abs(),
+        view_dir[1].abs(),
+        view_dir[2].abs(),
+    );
+    let view = if az >= ax && az >= ay {
+        Make2DView::Top
+    } else if ay >= ax {
+        Make2DView::Front
+    } else {
+        Make2DView::Right
+    };
+    let result = make_2d_projection(&meshes, &[], view, true);
+    Ok(export_make2d_svg(&result, width_mm, height_mm))
+}
+
+#[tauri::command]
 fn import_cad(path: String, custom_freecad_path: Option<String>) -> Result<Vec<TriMesh>, String> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
@@ -179,6 +280,16 @@ pub fn run() {
             export_iges,
             export_obj,
             export_stl,
+            export_dxf,
+            export_gltf,
+            export_glb,
+            export_ply,
+            export_svg,
+            export_pdf,
+            export_3dm,
+            shrink_wrap,
+            quad_remesh,
+            make2d_svg,
             import_cad,
             freecad_status,
             freecad_sync,

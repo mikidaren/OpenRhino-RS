@@ -119,6 +119,8 @@ const MENUS: MenuSpec[] = [
       { en: "Clear Clipping Sections", zh: "清除剖切截面", command: "ClearClippingSections" },
       { en: "AutoCPlane (Rhino 8)", zh: "自动工作平面 (Rhino 8)", command: "AutoCPlane" },
       { en: "Turntable (Orbit Presentation)", zh: "转盘展示 (轨道演示)", command: "Turntable" },
+      { en: "Make2D", zh: "二维投影", command: "Make2D" },
+      { en: "Layout…", zh: "图纸布局…", command: "Layout" },
     ],
   },
   {
@@ -149,6 +151,7 @@ const MENUS: MenuSpec[] = [
       { en: "Extrude Curve", zh: "曲线拉伸", command: "ExtrudeCrv" },
       { en: "Revolve", zh: "旋转成体", command: "Revolve" },
       { en: "Pipe", zh: "管道", command: "Pipe" },
+      { en: "Make2D", zh: "二维投影", command: "Make2D" },
     ],
   },
   {
@@ -169,6 +172,7 @@ const MENUS: MenuSpec[] = [
       { en: "Slice Plane", zh: "切片平面", command: "SlicePlane" },
       { en: "PushPull", zh: "推拉", command: "PushPull" },
       { en: "Inset", zh: "内缩", command: "Inset" },
+      { en: "ShrinkWrap (Rhino 8)", zh: "收缩包裹 (Rhino 8)", command: "ShrinkWrap" },
     ],
   },
   {
@@ -220,6 +224,7 @@ const MENUS: MenuSpec[] = [
     items: [
       { en: "Mesh from Box", zh: "由长方体建网格", command: "Box" },
       { en: "ShrinkWrap (Rhino 8)", zh: "收缩包裹 (Rhino 8)", command: "ShrinkWrap" },
+      { en: "QuadRemesh", zh: "四边重网格", command: "QuadRemesh" },
       { en: "Bounding Box", zh: "包围盒", command: "BoundingBox" },
       { en: "Object Info (What)", zh: "对象信息", command: "What" },
       { en: "Volume", zh: "体积", command: "Volume" },

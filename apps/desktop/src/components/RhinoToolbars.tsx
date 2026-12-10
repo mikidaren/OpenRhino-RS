@@ -118,7 +118,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
         role="tablist"
         aria-label="Rhino ribbon tabs"
         className="rhino-top-toolbar__tab-strip rhino-ribbon__tab-strip"
-        style={{ height: 24 }}
+        style={{ height: 24, overflowX: "auto", flexWrap: "nowrap" }}
       >
         {RIBBON_TABS.map(({ id, icon: Icon }) => {
           const active = id === activeTab;
@@ -135,7 +135,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                 e.currentTarget.blur();
                 onTabChange(id);
               }}
-              style={{ padding: "2px 8px", fontSize: 11 }}
+              style={{ padding: "2px 8px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
             >
               <span className="rhino-ribbon-tab__icon">
                 <Icon size={11} strokeWidth={1.7} />

@@ -8,7 +8,8 @@ use openrhino_geom::{
     extrude_curve, hydrostatics_report, inset_face_region, linear_array, maelstrom_mesh,
     make_box, make_cone, make_cylinder, make_plane_surface, make_sphere, make_torus, mirror_mesh,
     pipe_curve, polar_array, push_pull_face_region, shrink_wrap_meshes, split_mesh_by_plane,
-    sweep_rect_along_curve, ClippingSectionPlane, Curve, HatchPattern, Plane, TriMesh, Vec3,
+    sweep_rect_along_curve, ClippingSectionPlane, Curve, CurveKind, HatchPattern, Plane, TriMesh,
+    Vec3,
 };
 use openrhino_geom::drafting_r6::{
     contour_meshes, export_make2d_dxf, export_make2d_svg, make_2d_projection, section_meshes,
@@ -16,12 +17,16 @@ use openrhino_geom::drafting_r6::{
 };
 use openrhino_geom::solid_edit_r6::*;
 use openrhino_nurbs::{
-    elmo_rebuild_curve, global_edge_continuity, inflate_curve_2d, stretch_curve, BrepFace,
-    BrepSolid, ControlPoint, NurbsCurve, NurbsSurface,
+    elmo_rebuild_curve, global_edge_continuity, inflate_curve_2d, nurbs_catenary, nurbs_dev_loft,
+    nurbs_drape_surface, nurbs_hyperbola, nurbs_parabola, nurbs_paraboloid,
+    nurbs_truncated_pyramid, nurbs_tween_surfaces, nurbs_variable_fillet_srf, stretch_curve,
+    BrepFace, BrepSolid, ControlPoint, NurbsCurve, NurbsSurface, TweenSurfaces,
+    VariableFilletSrf,
 };
 use openrhino_subd::{
-    crease_edges, delete_face, quad_remesh_trimesh, remove_all_creases, scale_face,
-    subd_knife_cut, subd_multipipe, subd_soft_transform, subdivide_cage, SubDMesh,
+    crease_edges, delete_face, quad_remesh_trimesh, remove_all_creases, scale_face, subd_ellipsoid,
+    subd_knife_cut, subd_multipipe, subd_radiate, subd_soft_transform, subd_sweep2,
+    subd_truncated_cone, subdivide_cage, SubDMesh,
 };
 use serde_json::{json, Value};
 
@@ -72,6 +77,67 @@ impl SceneDoc {
         };
         self.subd_meshes.push(mesh);
         self.meshes.push(display);
+    }
+
+    /// Sample a NURBS curve into the scene's polyline curves and store
+    /// the exact NURBS curve alongside it. Returns the sample count.
+    fn push_sampled_nurbs_curve(&mut self, curve: NurbsCurve) -> usize {
+        let (u0, u1) = curve.domain();
+        let samples = 33usize;
+        let points: Vec<Vec3> = (0..samples)
+            .map(|i| {
+                let t = i as f64 / (samples - 1) as f64;
+                curve.evaluate(u0 + (u1 - u0) * t)
+            })
+            .collect();
+        let count = points.len();
+        self.curves.push(Curve {
+            points,
+            closed: false,
+            kind: CurveKind::Nurbs,
+        });
+        self.nurbs_curves.push(curve);
+        count
+    }
+
+    /// Tessellate a NURBS surface into the scene meshes and store it as
+    /// a single-face Brep solid.
+    fn push_nurbs_surface(&mut self, surface: NurbsSurface, name: &str) {
+        let mesh = surface.tessellate(16, 16, name);
+        self.meshes.push(mesh);
+        self.nurbs_solids
+            .push(BrepSolid::from_surface(surface, name.to_string()));
+    }
+
+    /// Two compatible surfaces for tween/fillet commands: the first
+    /// faces of the last two NURBS solids when available, otherwise
+    /// canonical planes (the second raised +2 in Z) so the command
+    /// still executes on an empty document.
+    fn surface_pair(&self) -> (NurbsSurface, NurbsSurface) {
+        let plane_at = |z: f64| {
+            NurbsSurface::plane(
+                Plane::from_origin_normal(Vec3::new(0.0, 0.0, z), Vec3::unit_z()),
+                10.0,
+                10.0,
+            )
+        };
+        let mut solids: Vec<NurbsSurface> = self
+            .nurbs_solids
+            .iter()
+            .filter_map(|solid| solid.faces.first().map(|face| face.surface.clone()))
+            .collect();
+        match solids.len() {
+            0 => (plane_at(0.0), plane_at(2.0)),
+            1 => {
+                let first = solids.pop().unwrap();
+                (first, plane_at(2.0))
+            }
+            _ => {
+                let second = solids.pop().unwrap();
+                let first = solids.pop().unwrap();
+                (first, second)
+            }
+        }
     }
 
     /// Rebuild the display mesh of the last SubD cage in place (found by
@@ -2280,6 +2346,277 @@ impl SceneDoc {
                 mesh.name = name.clone();
                 Ok(format!("Maelstrom twisted '{name}' by {angle} deg radius={radius} ({tris} triangles)"))
             }
+            "catenary" => {
+                // `Catenary [start x,y,z] [end x,y,z] [length] [samples]`
+                let start = parsed
+                    .vec_arg(Some(0), &["start", "from", "p1"])?
+                    .unwrap_or(Vec3::new(-5.0, 0.0, 0.0));
+                let end = parsed
+                    .vec_arg(Some(1), &["end", "to", "p2"])?
+                    .unwrap_or(Vec3::new(5.0, 0.0, 0.0));
+                let length = parsed.num(2, &["length", "len"], 14.0)?;
+                let samples_raw = parsed.num(3, &["samples", "sample_count"], 24.0)?;
+                require_positive("Catenary length", length)?;
+                if !samples_raw.is_finite() || samples_raw < 2.0 {
+                    return Err("Catenary usage: Catenary [start x,y,z] [end x,y,z] [length] [samples>=2]".to_string());
+                }
+                let curve = nurbs_catenary(start, end, length, samples_raw as usize)
+                    .map_err(|e| e.to_string())?;
+                let points = self.push_sampled_nurbs_curve(curve);
+                Ok(format!("Created Catenary from ({}, {}, {}) to ({}, {}, {}) length={length} ({points} points)", start.x, start.y, start.z, end.x, end.y, end.z))
+            }
+            "parabola" => {
+                // `Parabola [vertex x,y,z] [focus x,y,z] [extent] [samples]`
+                let vertex = parsed
+                    .vec_arg(Some(0), &["vertex", "at", "origin"])?
+                    .unwrap_or(Vec3::zero());
+                let focus = parsed
+                    .vec_arg(Some(1), &["focus"])?
+                    .unwrap_or(Vec3::new(0.0, 0.0, 2.0));
+                let extent = parsed.num(2, &["extent", "size"], 6.0)?;
+                let samples_raw = parsed.num(3, &["samples", "sample_count"], 24.0)?;
+                require_positive("Parabola extent", extent)?;
+                if !samples_raw.is_finite() || samples_raw < 2.0 {
+                    return Err("Parabola usage: Parabola [vertex x,y,z] [focus x,y,z] [extent] [samples>=2]".to_string());
+                }
+                let curve = nurbs_parabola(vertex, focus, extent, samples_raw as usize)
+                    .map_err(|e| e.to_string())?;
+                let points = self.push_sampled_nurbs_curve(curve);
+                Ok(format!("Created Parabola vertex=({:.3}, {:.3}, {:.3}) extent={extent} ({points} points)", vertex.x, vertex.y, vertex.z))
+            }
+            "hyperbola" => {
+                // `Hyperbola [center x,y,z] [a] [b] [extent] [samples]`
+                let center = parsed.center(0)?;
+                let a = parsed.num(1, &["a", "semi_major"], 4.0)?;
+                let b = parsed.num(2, &["b", "semi_minor"], 2.0)?;
+                let extent = parsed.num(3, &["extent"], 1.2)?;
+                let samples_raw = parsed.num(4, &["samples", "sample_count"], 24.0)?;
+                require_positive("Hyperbola a", a)?;
+                require_positive("Hyperbola b", b)?;
+                require_positive("Hyperbola extent", extent)?;
+                if !samples_raw.is_finite() || samples_raw < 2.0 {
+                    return Err("Hyperbola usage: Hyperbola [center x,y,z] [a] [b] [extent] [samples>=2]".to_string());
+                }
+                let curve = nurbs_hyperbola(center, a, b, extent, samples_raw as usize)
+                    .map_err(|e| e.to_string())?;
+                let points = self.push_sampled_nurbs_curve(curve);
+                Ok(format!("Created Hyperbola centre=({:.3}, {:.3}, {:.3}) a={a} b={b} extent={extent} ({points} points)", center.x, center.y, center.z))
+            }
+            "drape" => {
+                // `Drape [nx] [ny] [z_top]` drapes a surface over the last mesh.
+                let target = self.meshes.last().cloned().ok_or_else(|| {
+                    "Drape needs a mesh; create one with Box/Sphere first".to_string()
+                })?;
+                let nx_raw = parsed.num(0, &["nx", "u_samples"], 8.0)?;
+                let ny_raw = parsed.num(1, &["ny", "v_samples"], 8.0)?;
+                let default_top = target
+                    .positions
+                    .iter()
+                    .map(|p| p[2] as f64)
+                    .fold(f64::NEG_INFINITY, f64::max)
+                    + 1.0;
+                let z_top = parsed.num(2, &["z_top", "top", "z"], default_top)?;
+                if !nx_raw.is_finite() || nx_raw < 2.0 || !ny_raw.is_finite() || ny_raw < 2.0 || !z_top.is_finite() {
+                    return Err("Drape usage: Drape [nx>=2] [ny>=2] [z_top]".to_string());
+                }
+                let surface = nurbs_drape_surface(&target, nx_raw as usize, ny_raw as usize, z_top)
+                    .map_err(|e| e.to_string())?;
+                self.push_nurbs_surface(surface, "Drape");
+                Ok(format!("Created Drape surface over '{}' {}x{} z_top={z_top}", target.name, nx_raw as usize, ny_raw as usize))
+            }
+            "devloft" | "dev_loft" => {
+                // `DevLoft [samples]` lofts between the last two NURBS curves.
+                if self.nurbs_curves.len() < 2 {
+                    return Err("DevLoft needs two NURBS curves; create them with Line/Circle/Rectangle first".to_string());
+                }
+                let samples_raw = parsed.num(0, &["samples", "sample_count"], 16.0)?;
+                if !samples_raw.is_finite() || samples_raw < 2.0 {
+                    return Err("DevLoft usage: DevLoft [samples>=2]".to_string());
+                }
+                let (c1, c2) = {
+                    let n = self.nurbs_curves.len();
+                    (self.nurbs_curves[n - 2].clone(), self.nurbs_curves[n - 1].clone())
+                };
+                let surface = nurbs_dev_loft(&c1, &c2, samples_raw as usize)
+                    .map_err(|e| e.to_string())?;
+                self.push_nurbs_surface(surface, "DevLoft");
+                Ok(format!("Created DevLoft surface from last two curves samples={}", samples_raw as usize))
+            }
+            "paraboloid" => {
+                // `Paraboloid [radius] [height] [origin x,y,z]`
+                let radius = parsed.num(0, &["radius", "r"], 2.0)?;
+                let height = parsed.num(1, &["height", "h"], 2.0)?;
+                let origin = parsed.center(2)?;
+                require_positive("Paraboloid radius", radius)?;
+                require_positive("Paraboloid height", height)?;
+                let solid = nurbs_paraboloid(origin, radius, height)
+                    .map_err(|e| e.to_string())?;
+                let mesh = solid.tessellate(20, 20);
+                let tris = mesh.triangle_count();
+                self.meshes.push(mesh);
+                self.nurbs_solids.push(solid);
+                Ok(format!("Created Paraboloid r={radius} h={height} ({tris} triangles)"))
+            }
+            "truncatedpyramid" | "truncated_pyramid" => {
+                // `TruncatedPyramid [sides] [r_bottom] [r_top] [height] [origin x,y,z]`
+                let sides_raw = parsed.num(0, &["sides", "segment_count", "segments"], 4.0)?;
+                let r_bottom = parsed.num(1, &["r_bottom", "radius_bottom", "bottom"], 3.0)?;
+                let r_top = parsed.num(2, &["r_top", "radius_top", "top"], 1.5)?;
+                let height = parsed.num(3, &["height", "h"], 3.0)?;
+                let origin = parsed.center(4)?;
+                if !sides_raw.is_finite() || sides_raw < 3.0 {
+                    return Err("TruncatedPyramid usage: TruncatedPyramid [sides>=3] [r_bottom] [r_top>=0] [height] [origin]".to_string());
+                }
+                require_positive("TruncatedPyramid r_bottom", r_bottom)?;
+                if !r_top.is_finite() || r_top < 0.0 {
+                    return Err("TruncatedPyramid r_top must be finite and >= 0".to_string());
+                }
+                require_positive("TruncatedPyramid height", height)?;
+                let solid = nurbs_truncated_pyramid(origin, sides_raw as usize, r_bottom, r_top, height)
+                    .map_err(|e| e.to_string())?;
+                let mesh = solid.tessellate(8, 8);
+                let tris = mesh.triangle_count();
+                self.meshes.push(mesh);
+                self.nurbs_solids.push(solid);
+                Ok(format!("Created TruncatedPyramid sides={} r_bottom={r_bottom} r_top={r_top} h={height} ({tris} triangles)", sides_raw as usize))
+            }
+            "subdellipsoid" | "subd_ellipsoid" => {
+                // `SubDEllipsoid [rx] [ry] [rz] [center x,y,z]`
+                let rx = parsed.num(0, &["rx", "x"], 3.0)?;
+                let ry = parsed.num(1, &["ry", "y"], 2.0)?;
+                let rz = parsed.num(2, &["rz", "z"], 1.5)?;
+                let center = parsed.center(3)?;
+                require_positive("SubDEllipsoid rx", rx)?;
+                require_positive("SubDEllipsoid ry", ry)?;
+                require_positive("SubDEllipsoid rz", rz)?;
+                let mesh = subd_ellipsoid(center, Vec3::new(rx, ry, rz))
+                    .map_err(|e| e.to_string())?;
+                let name = mesh.name.clone();
+                let faces = mesh.face_count();
+                self.push_subd_mesh(mesh);
+                Ok(format!("Created SubDEllipsoid '{name}' radii=({rx}, {ry}, {rz}) ({faces} faces)"))
+            }
+            "subdtruncatedcone" | "subd_truncated_cone" => {
+                // `SubDTruncatedCone [r_bottom] [r_top] [height] [sides] [height_segs]`
+                let r_bottom = parsed.num(0, &["r_bottom", "radius_bottom", "bottom"], 3.0)?;
+                let r_top = parsed.num(1, &["r_top", "radius_top", "top"], 1.5)?;
+                let height = parsed.num(2, &["height", "h"], 3.0)?;
+                let sides = subd_seg(&parsed, 3, &["sides", "segments", "segment_count"], 12)?;
+                let height_segs = subd_seg(&parsed, 4, &["height_segs", "z_segs"], 2)?;
+                require_positive("SubDTruncatedCone r_bottom", r_bottom)?;
+                if !r_top.is_finite() || r_top < 0.0 {
+                    return Err("SubDTruncatedCone r_top must be finite and >= 0".to_string());
+                }
+                require_positive("SubDTruncatedCone height", height)?;
+                let mesh = subd_truncated_cone(Vec3::zero(), r_bottom, r_top, height, sides, height_segs)
+                    .map_err(|e| e.to_string())?;
+                let name = mesh.name.clone();
+                let faces = mesh.face_count();
+                self.push_subd_mesh(mesh);
+                Ok(format!("Created SubDTruncatedCone '{name}' r_bottom={r_bottom} r_top={r_top} h={height} sides={sides} ({faces} faces)"))
+            }
+            "sweep2subd" | "sweep2_subd" | "sweep2" => {
+                // `Sweep2SubD` sweeps a profile along a rail guided by a
+                // second rail. With 3+ scene curves the last three are
+                // rail, guide rail and profile (in creation order);
+                // fewer curves fall back to synthetic guide/profile data.
+                let square_at = |c: Vec3| {
+                    vec![
+                        c + Vec3::new(-0.5, -0.5, 0.0),
+                        c + Vec3::new(0.5, -0.5, 0.0),
+                        c + Vec3::new(0.5, 0.5, 0.0),
+                        c + Vec3::new(-0.5, 0.5, 0.0),
+                    ]
+                };
+                let curve_points: Vec<Vec<Vec3>> = self
+                    .curves
+                    .iter()
+                    .map(|c| c.points.clone())
+                    .filter(|p| p.len() >= 2)
+                    .collect();
+                let (rail, guide, profile) = match curve_points.len() {
+                    0 => (
+                        vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(5.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0)],
+                        vec![Vec3::new(0.0, 2.0, 0.0), Vec3::new(5.0, 2.0, 0.0), Vec3::new(10.0, 2.0, 0.0)],
+                        square_at(Vec3::zero()),
+                    ),
+                    1 => {
+                        let rail = curve_points[0].clone();
+                        let guide: Vec<Vec3> = rail.iter().map(|p| *p + Vec3::new(0.0, 2.0, 0.0)).collect();
+                        let profile = square_at(rail[0]);
+                        (rail, guide, profile)
+                    }
+                    2 => {
+                        let rail = curve_points[1].clone();
+                        let profile = square_at(rail[0]);
+                        (rail, curve_points[0].clone(), profile)
+                    }
+                    _ => {
+                        let n = curve_points.len();
+                        (curve_points[n - 3].clone(), curve_points[n - 2].clone(), curve_points[n - 1].clone())
+                    }
+                };
+                let mesh = subd_sweep2(&rail, &guide, &profile).map_err(|e| e.to_string())?;
+                let name = mesh.name.clone();
+                let faces = mesh.face_count();
+                self.push_subd_mesh(mesh);
+                Ok(format!("Created Sweep2SubD '{name}' rail={}pts guide={}pts profile={}pts ({faces} faces)", rail.len(), guide.len(), profile.len()))
+            }
+            "radiate" | "subdradiate" | "subd_radiate" => {
+                // `Radiate [copies] [total_angle_deg] [center x,y,z] [axis x,y,z]`:
+                // fans copies of the last SubD mesh around an axis.
+                let copies_raw = parsed.num(0, &["copies", "count", "n"], 4.0)?;
+                let angle_deg = parsed.num(1, &["angle", "total_angle", "degrees"], 360.0)?;
+                let center = parsed.center(2)?;
+                let axis = parsed
+                    .vec_arg(Some(3), &["axis"])?
+                    .unwrap_or(Vec3::unit_z());
+                if !copies_raw.is_finite() || copies_raw < 1.0 || copies_raw > 64.0 || !angle_deg.is_finite() {
+                    return Err("Radiate usage: Radiate [copies 1..=64] [total_angle_deg] [center x,y,z] [axis x,y,z]".to_string());
+                }
+                let current = self.subd_meshes.last().cloned().ok_or_else(|| {
+                    "Radiate needs a SubD mesh; create one with SubDBox/SubDEllipsoid first".to_string()
+                })?;
+                let before = current.vertices.len();
+                let result = subd_radiate(&current, center, axis, copies_raw as usize, angle_deg.to_radians())
+                    .map_err(|e| e.to_string())?;
+                let after = result.vertices.len();
+                let name = result.name.clone();
+                self.push_subd_mesh(result);
+                Ok(format!("Radiate created '{name}' with {} copies ({angle_deg} deg, {before} -> {after} vertices)", copies_raw as usize))
+            }
+            "tweensurfaces" | "tween_surfaces" | "tween" => {
+                // `TweenSurfaces [count]` interpolates between the
+                // surface pair (see `surface_pair`).
+                let count_raw = parsed.num(0, &["count", "n", "surfaces"], 3.0)?;
+                if !count_raw.is_finite() || count_raw < 1.0 || count_raw > 32.0 {
+                    return Err("TweenSurfaces usage: TweenSurfaces [count 1..=32]".to_string());
+                }
+                let (s1, s2) = self.surface_pair();
+                let surfaces = nurbs_tween_surfaces(&s1, &s2, &TweenSurfaces::new(count_raw as usize))
+                    .map_err(|e| e.to_string())?;
+                let count = surfaces.len();
+                for (i, surface) in surfaces.into_iter().enumerate() {
+                    self.push_nurbs_surface(surface, &format!("TweenSurfaces{i}"));
+                }
+                Ok(format!("Created {count} TweenSurfaces surface(s)"))
+            }
+            "variablefillet" | "variable_fillet" | "variablefilletsrf" | "variable_fillet_srf" => {
+                // `VariableFilletSrf [radius] [samples] [edge]`
+                let radius = parsed.num(0, &["radius", "r"], 0.5)?;
+                let samples_raw = parsed.num(1, &["samples", "sample_count"], 12.0)?;
+                let edge_raw = parsed.num(2, &["edge", "edge_idx"], 0.0)?;
+                require_positive("VariableFilletSrf radius", radius)?;
+                if !samples_raw.is_finite() || samples_raw < 2.0 || !edge_raw.is_finite() || edge_raw < 0.0 {
+                    return Err("VariableFilletSrf usage: VariableFilletSrf [radius>0] [samples>=2] [edge>=0]".to_string());
+                }
+                let (s1, s2) = self.surface_pair();
+                let params = VariableFilletSrf::constant(radius, samples_raw as usize);
+                let surface = nurbs_variable_fillet_srf(&s1, &s2, edge_raw as usize, &params)
+                    .map_err(|e| e.to_string())?;
+                self.push_nurbs_surface(surface, "VariableFilletSrf");
+                Ok(format!("Created VariableFilletSrf radius={radius} samples={} edge={}", samples_raw as usize, edge_raw as usize))
+            }
             "clippingdrawing" | "clipping_drawing" => {
                 // `ClippingDrawing [origin] [normal] [depth] [out.svg]`
                 // (also `origin=`/`normal=`/`depth=`/`out=`/`name=` keys).
@@ -2439,7 +2776,9 @@ impl SceneDoc {
                  FilletEdge, ChamferEdge, Shell, WireCut, BooleanSplit, Cap, MergeCoplanar, \
                  ShrinkWrap, QuadRemesh, MultiPipe, Knife, SoftTransform, Elmo, InflateCrv, \
                  StretchCrv, GlobalEdgeContinuity, Clash, Hydrostatics, Maelstrom, \
-                 MeshBooleanUnion, MeshBooleanDifference, MeshBooleanIntersection, ClippingDrawing"
+                 MeshBooleanUnion, MeshBooleanDifference, MeshBooleanIntersection, ClippingDrawing, \
+                 Catenary, Parabola, Hyperbola, Drape, DevLoft, Paraboloid, TruncatedPyramid, \
+                 SubDEllipsoid, SubDTruncatedCone, Sweep2SubD, Radiate, TweenSurfaces, VariableFilletSrf"
             )),
         }
     }
@@ -4000,5 +4339,222 @@ mod tests {
         assert!(box_doc().apply_command("ClippingDrawing 0,0,0 0,0,1 5 out.png").is_err());
 
         let _ = std::fs::remove_file(&svg_path);
+    }
+
+    #[test]
+    fn cli_catenary_creates_sagging_curve() {
+        let mut doc = SceneDoc::default();
+        let message = doc
+            .apply_command("Catenary -5,0,0 5,0,0 16 24")
+            .unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("Catenary"), "{message}");
+        assert_eq!(doc.curves.len(), 1);
+        assert_eq!(doc.nurbs_curves.len(), 1);
+        let pts = &doc.curves[0].points;
+        assert!(pts.len() >= 24);
+        assert!((pts[0].z).abs() < 1e-6 && (pts[pts.len() - 1].z).abs() < 1e-6);
+        let min_z = pts.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
+        assert!(min_z < -0.5, "catenary should sag below its chord, min_z={min_z}");
+        assert!(SceneDoc::default().apply_command("Catenary -5,0,0 5,0,0 0").is_err());
+    }
+
+    #[test]
+    fn cli_parabola_creates_curve() {
+        let mut doc = SceneDoc::default();
+        let message = doc
+            .apply_command("Parabola 0,0,0 0,0,2 6 24")
+            .unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("Parabola"), "{message}");
+        assert_eq!(doc.curves.len(), 1);
+        assert_eq!(doc.nurbs_curves.len(), 1);
+        assert!(doc.curves[0].points.len() >= 24);
+        assert!(SceneDoc::default().apply_command("Parabola 0,0,0 0,0,0").is_err());
+    }
+
+    #[test]
+    fn cli_hyperbola_creates_curve() {
+        let mut doc = SceneDoc::default();
+        let message = doc
+            .apply_command("Hyperbola 0,0,0 4 2 1.2 24")
+            .unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("Hyperbola"), "{message}");
+        assert_eq!(doc.curves.len(), 1);
+        assert_eq!(doc.nurbs_curves.len(), 1);
+        let min_x = doc.curves[0].points.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+        assert!((min_x - 4.0).abs() < 0.05, "hyperbola vertex x should be ~a=4, got {min_x}");
+        assert!(SceneDoc::default().apply_command("Hyperbola 0,0,0 0 2 1.2").is_err());
+    }
+
+    #[test]
+    fn cli_drape_creates_surface_mesh_over_last_mesh() {
+        let mut doc = box_doc();
+        let (meshes_before, solids_before) = (doc.meshes.len(), doc.nurbs_solids.len());
+        let message = doc.apply_command("Drape 6 6 5").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("Drape"), "{message}");
+        assert_eq!(doc.meshes.len(), meshes_before + 1);
+        assert_eq!(doc.nurbs_solids.len(), solids_before + 1);
+        assert!(doc.meshes.last().unwrap().triangle_count() > 0);
+        assert!(SceneDoc::default().apply_command("Drape").is_err());
+        assert!(box_doc().apply_command("Drape 1 6 5").is_err());
+    }
+
+    #[test]
+    fn cli_devloft_lofts_between_last_two_curves() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Line 0,0,0 10,0,0").unwrap();
+        doc.apply_command("Line 0,0,3 10,0,3").unwrap();
+        assert_eq!(doc.nurbs_curves.len(), 2);
+        let message = doc.apply_command("DevLoft 12").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("DevLoft"), "{message}");
+        assert_eq!(doc.meshes.len(), 1);
+        assert_eq!(doc.nurbs_solids.len(), 1);
+        assert!(doc.meshes[0].triangle_count() > 0);
+        let mut single = SceneDoc::default();
+        single.apply_command("Line 0,0,0 10,0,0").unwrap();
+        assert!(single.apply_command("DevLoft").is_err());
+    }
+
+    #[test]
+    fn cli_paraboloid_creates_solid_and_mesh() {
+        let mut doc = SceneDoc::default();
+        let message = doc.apply_command("Paraboloid 2 3").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("Paraboloid"), "{message}");
+        assert_eq!(doc.meshes.len(), 1);
+        assert_eq!(doc.nurbs_solids.len(), 1);
+        assert!(doc.meshes[0].triangle_count() > 0);
+        assert!(SceneDoc::default().apply_command("Paraboloid 0 3").is_err());
+    }
+
+    #[test]
+    fn cli_truncated_pyramid_creates_solid_and_mesh() {
+        let mut doc = SceneDoc::default();
+        let message = doc.apply_command("TruncatedPyramid 4 3 1.5 3").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("TruncatedPyramid"), "{message}");
+        assert_eq!(doc.meshes.len(), 1);
+        assert_eq!(doc.nurbs_solids.len(), 1);
+        assert!(doc.meshes[0].triangle_count() > 0);
+        assert!(SceneDoc::default().apply_command("TruncatedPyramid 2 3 1.5 3").is_err());
+    }
+
+    #[test]
+    fn cli_subd_ellipsoid_creates_scaled_subd() {
+        let mut doc = SceneDoc::default();
+        let message = doc.apply_command("SubDEllipsoid 3 2 1.5").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("SubDEllipsoid"), "{message}");
+        assert_eq!(doc.subd_meshes.len(), 1);
+        assert_eq!(doc.meshes.len(), 1);
+        assert!(doc.subd_meshes[0].face_count() > 0);
+        let max_x = doc.subd_meshes[0].vertices.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
+        assert!(max_x > 2.6 && max_x <= 3.0, "ellipsoid rx extent should approach 3, got {max_x}");
+        assert!(SceneDoc::default().apply_command("SubDEllipsoid 3 2 0").is_err());
+    }
+
+    #[test]
+    fn cli_subd_truncated_cone_creates_subd() {
+        let mut doc = SceneDoc::default();
+        let message = doc.apply_command("SubDTruncatedCone 3 1.5 3 12 2").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("SubDTruncatedCone"), "{message}");
+        assert_eq!(doc.subd_meshes.len(), 1);
+        assert_eq!(doc.meshes.len(), 1);
+        assert!(doc.subd_meshes[0].face_count() > 0);
+        let max_z = doc.subd_meshes[0].vertices.iter().map(|p| p.z).fold(f64::NEG_INFINITY, f64::max);
+        let min_z = doc.subd_meshes[0].vertices.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
+        assert!(max_z > 2.9 && min_z > -0.05, "cone z range should be ~0..3, got {min_z}..{max_z}");
+        assert!(SceneDoc::default().apply_command("SubDTruncatedCone 3 1.5 0").is_err());
+    }
+
+    #[test]
+    fn cli_sweep2_subd_sweeps_profile_along_rail() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Line 0,0,0 10,0,0").unwrap();
+        doc.apply_command("Line 0,2,0 10,2,0").unwrap();
+        doc.apply_command("Rectangle 1 1").unwrap();
+        let message = doc.apply_command("Sweep2SubD").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("Sweep2SubD"), "{message}");
+        assert_eq!(doc.subd_meshes.len(), 1);
+        assert!(doc.subd_meshes[0].face_count() > 0);
+        assert!(!doc.meshes.is_empty());
+        // Synthetic fallback also executes on an empty document.
+        let mut empty = SceneDoc::default();
+        empty.apply_command("Sweep2SubD").unwrap();
+        assert_eq!(empty.subd_meshes.len(), 1);
+    }
+
+    #[test]
+    fn cli_radiate_fans_subd_copies() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("SubDBox 2 2 2").unwrap();
+        let before = doc.subd_meshes[0].vertices.len();
+        let message = doc.apply_command("Radiate 4 360").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("Radiate"), "{message}");
+        assert_eq!(doc.subd_meshes.len(), 2);
+        assert_eq!(doc.subd_meshes[1].vertices.len(), before * 4);
+        assert!(SceneDoc::default().apply_command("Radiate").is_err());
+        let mut doc2 = SceneDoc::default();
+        doc2.apply_command("SubDBox 2 2 2").unwrap();
+        assert!(doc2.apply_command("Radiate 0").is_err());
+    }
+
+    #[test]
+    fn cli_tween_surfaces_creates_interpolated_meshes() {
+        let mut doc = box_doc();
+        let (meshes_before, solids_before) = (doc.meshes.len(), doc.nurbs_solids.len());
+        let message = doc.apply_command("TweenSurfaces 3").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("TweenSurfaces"), "{message}");
+        assert_eq!(doc.meshes.len(), meshes_before + 3);
+        assert_eq!(doc.nurbs_solids.len(), solids_before + 3);
+        assert!(doc.meshes[meshes_before..].iter().all(|m| m.triangle_count() > 0));
+        assert!(box_doc().apply_command("TweenSurfaces 0").is_err());
+    }
+
+    #[test]
+    fn cli_variable_fillet_srf_creates_fillet_surface() {
+        let mut doc = box_doc();
+        let (meshes_before, solids_before) = (doc.meshes.len(), doc.nurbs_solids.len());
+        let message = doc.apply_command("VariableFilletSrf 0.5 12 0").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("VariableFilletSrf"), "{message}");
+        assert_eq!(doc.meshes.len(), meshes_before + 1);
+        assert_eq!(doc.nurbs_solids.len(), solids_before + 1);
+        assert!(doc.meshes.last().unwrap().triangle_count() > 0);
+        assert!(box_doc().apply_command("VariableFilletSrf 0").is_err());
     }
 }
