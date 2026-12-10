@@ -15,6 +15,20 @@ import {
 } from "./math";
 import type { Pt } from "./math";
 
+/* Wave R6-6B2 multi-format I/O (DXF / glTF+GLB / PLY / SVG / PDF / .3dm). */
+export {
+  downloadBytes,
+  meshesAndCurvesToDxf,
+  meshesAndCurvesTo3dmBytes,
+  meshesToGlbBytes,
+  meshesToGltfJson,
+  meshesToPly,
+  parseDxf,
+  parsePly,
+  sceneToPdf2DBytes,
+  sceneToSvg2D,
+} from "./cadIoR6";
+
 export function ensureExtension(name: string, ext: string): string {
   const base = displayName(name, `openrhino_export${ext}`);
   return base.toLowerCase().endsWith(ext) ? base : `${base}${ext}`;

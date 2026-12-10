@@ -62,8 +62,8 @@ fn help_text() -> &'static str {
      Usage:\n\
        openrhino help | --help | -h\n\
        openrhino catalog [--category <cat>] [--search <query>] [--compact] [--json]\n\
-       openrhino eval <blueprint.json> [--param key=value ...] [--out-step <p>] [--out-iges <p>] [--out-obj <p>] [--out-stl <p>] [--json]\n\
-       openrhino cmd <command-string> | --script <file> [--doc <scene.json>] [--out-doc <scene.json>] [--out-step <p>] [--out-obj <p>] [--out-stl <p>] [--json]\n\
+       openrhino eval <blueprint.json> [--param key=value ...] [--out-step <p>] [--out-iges <p>] [--out-obj <p>] [--out-stl <p>] [--out-dxf <p>] [--out-gltf <p>] [--out-glb <p>] [--out-ply <p>] [--out-svg <p>] [--out-pdf <p>] [--out-3dm <p>] [--json]\n\
+       openrhino cmd <command-string> | --script <file> [--doc <scene.json>] [--out-doc <scene.json>] [--out-step <p>] [--out-obj <p>] [--out-stl <p>] [--out-dxf <p>] [--out-gltf <p>] [--out-glb <p>] [--out-ply <p>] [--out-svg <p>] [--out-pdf <p>] [--out-3dm <p>] [--json]\n\
        openrhino inspect <path> [--sections z1,z2,...] [--freecad-cmd <path>] [--json]\n\
        openrhino render <input> --out <preview.png> [-o <preview.png>] [--param key=value ...] [--width 1200] [--height 600] [--views 4view|perspective|front|top] [--view quad|persp] [--azimuth <deg>] [--elevation <deg>] [--bg dark|light] [--mode shaded|arctic|technical] [--json]\n\
        openrhino animate <input> --out <demo.gif> [--param key=start..end ...] [--orbit a0..a1] [--elevation 26] [--frames 24] [--fps 12] [--ping-pong] [--width 640] [--height 480] [--views perspective|4view] [--bg dark|light] [--save-keyframes <dir>] [--json]\n\
@@ -142,6 +142,13 @@ const VALUE_FLAGS: &[&str] = &[
     "out-iges",
     "out-obj",
     "out-stl",
+    "out-dxf",
+    "out-gltf",
+    "out-glb",
+    "out-ply",
+    "out-svg",
+    "out-pdf",
+    "out-3dm",
     "doc",
     "out-doc",
     "freecad-cmd",
@@ -394,7 +401,10 @@ fn run_eval(rest: &[String]) -> CliResult<Value> {
     let exports = export_all(
         &doc,
         &args,
-        &["out-step", "out-iges", "out-obj", "out-stl"],
+        &[
+            "out-step", "out-iges", "out-obj", "out-stl", "out-dxf", "out-gltf", "out-glb",
+            "out-ply", "out-svg", "out-pdf", "out-3dm",
+        ],
     )?;
     let value = with_field(doc.summary(), "exports", exports);
     let value = with_field(value, "applied_params", json!(applied_params));
@@ -427,7 +437,14 @@ fn run_cmd(rest: &[String]) -> CliResult<Value> {
     if let Some(path) = &script_path {
         value = with_field(value, "script", json!(path));
     }
-    let exports = export_all(&doc, &args, &["out-step", "out-obj", "out-stl"])?;
+    let exports = export_all(
+        &doc,
+        &args,
+        &[
+            "out-step", "out-obj", "out-stl", "out-dxf", "out-gltf", "out-glb", "out-ply",
+            "out-svg", "out-pdf", "out-3dm",
+        ],
+    )?;
     let value = with_field(value, "exports", exports);
     let value = match args.value("out-doc") {
         Some(path) => {

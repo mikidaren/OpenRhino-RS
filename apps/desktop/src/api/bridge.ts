@@ -33,14 +33,26 @@ import type {
 import { buildCatalog, buildPresets } from "../core/blueprint/catalog";
 import { evaluateGraphLocal } from "../core/blueprint/localEval";
 import {
+  downloadBytes,
   downloadText,
   ensureExtension,
+  meshesAndCurvesTo3dmBytes,
+  meshesAndCurvesToDxf,
+  meshesToGlbBytes,
+  meshesToGltfJson,
   meshesToIges,
   meshesToObj,
+  meshesToPly,
   meshesToStep,
   meshesToStl,
+  parseDxf,
   parseObjText,
+  parsePly,
+  sceneToPdf2DBytes,
+  sceneToSvg2D,
 } from "../core/geometry/cadIo";
+
+export { parseDxf, parsePly };
 import { mergeMeshes } from "../core/geometry/meshBuilders";
 
 export {
@@ -121,6 +133,125 @@ export async function exportObj(meshes: TriMeshData[], path: string): Promise<st
   return downloadText(ensureExtension(path, ".obj"), meshesToObj(meshes), "text/plain");
 }
 
+/* Wave R6-6B2: DXF / glTF / GLB / PLY / SVG / PDF / .3dm exports.
+   Tauri prefers the Rust command; if it is unavailable the browser
+   download below still delivers a genuine file. */
+
+export async function exportDxf(
+  meshes: TriMeshData[],
+  curves: CurveData[],
+  path: string,
+): Promise<string> {
+  if (isTauriRuntime()) {
+    try {
+      return await invoke<string>("export_dxf", { meshes, curves, path });
+    } catch {
+      /* fall through to the browser download */
+    }
+  }
+  return downloadText(
+    ensureExtension(path, ".dxf"),
+    meshesAndCurvesToDxf(meshes, curves),
+    "application/dxf",
+  );
+}
+
+export async function exportGltf(meshes: TriMeshData[], path: string): Promise<string> {
+  if (isTauriRuntime()) {
+    try {
+      return await invoke<string>("export_gltf", { meshes, path });
+    } catch {
+      /* fall through to the browser download */
+    }
+  }
+  return downloadText(
+    ensureExtension(path, ".gltf"),
+    meshesToGltfJson(meshes),
+    "model/gltf+json",
+  );
+}
+
+export async function exportGlb(meshes: TriMeshData[], path: string): Promise<string> {
+  if (isTauriRuntime()) {
+    try {
+      return await invoke<string>("export_glb", { meshes, path });
+    } catch {
+      /* fall through to the browser download */
+    }
+  }
+  return downloadBytes(ensureExtension(path, ".glb"), meshesToGlbBytes(meshes), "model/gltf-binary");
+}
+
+export async function exportPly(meshes: TriMeshData[], path: string): Promise<string> {
+  if (isTauriRuntime()) {
+    try {
+      return await invoke<string>("export_ply", { meshes, path });
+    } catch {
+      /* fall through to the browser download */
+    }
+  }
+  return downloadText(ensureExtension(path, ".ply"), meshesToPly(meshes), "text/plain");
+}
+
+export async function exportSvg(
+  meshes: TriMeshData[],
+  curves: CurveData[],
+  path: string,
+): Promise<string> {
+  if (isTauriRuntime()) {
+    try {
+      return await invoke<string>("export_svg", { meshes, curves, path });
+    } catch {
+      /* fall through to the browser download */
+    }
+  }
+  return downloadText(
+    ensureExtension(path, ".svg"),
+    sceneToSvg2D(meshes, curves),
+    "image/svg+xml",
+  );
+}
+
+export async function exportPdf(
+  meshes: TriMeshData[],
+  curves: CurveData[],
+  path: string,
+): Promise<string> {
+  if (isTauriRuntime()) {
+    try {
+      return await invoke<string>("export_pdf", { meshes, curves, path });
+    } catch {
+      /* fall through to the browser download */
+    }
+  }
+  return downloadBytes(
+    ensureExtension(path, ".pdf"),
+    sceneToPdf2DBytes(meshes, curves),
+    "application/pdf",
+  );
+}
+
+export async function export3dm(
+  meshes: TriMeshData[],
+  curves: CurveData[],
+  path: string,
+): Promise<string> {
+  if (isTauriRuntime()) {
+    try {
+      return await invoke<string>("export_3dm", { meshes, curves, path });
+    } catch {
+      /* fall through to the browser download */
+    }
+  }
+  return downloadBytes(
+    ensureExtension(path, ".3dm"),
+    meshesAndCurvesTo3dmBytes(meshes, curves),
+    "application/octet-stream",
+  );
+}
+
+export const export3DM = export3dm;
+
 export async function importCad(
   path: string,
   customFreecadPath?: string,
@@ -131,14 +262,29 @@ export async function importCad(
       customFreecadPath: customFreecadPath ?? null,
     });
   }
-  // Browser preview cannot read local files. It can, however, fetch an OBJ
-  // document over http(s) and parse it into meshes.
+  // Browser preview cannot read local files. It can, however, fetch an OBJ,
+  // DXF or PLY document over http(s) and parse it into meshes.
   if (/^https?:\/\//i.test(path.trim())) {
     const response = await fetch(path.trim());
     if (!response.ok) {
       throw new Error(`Failed to fetch ${path} (HTTP ${response.status}).`);
     }
     const text = await response.text();
+    const lower = path.trim().toLowerCase();
+    if (lower.endsWith(".dxf")) {
+      const meshes = parseDxf(text).meshes;
+      if (meshes.length === 0) {
+        throw new Error(`No DXF geometry found at ${path}.`);
+      }
+      return meshes;
+    }
+    if (lower.endsWith(".ply")) {
+      const meshes = parsePly(text);
+      if (meshes.length === 0) {
+        throw new Error(`No PLY geometry found at ${path}.`);
+      }
+      return meshes;
+    }
     const meshes = parseObjText(text, path.trim().split(/[\\/]/).pop() ?? "imported.obj");
     if (meshes.length === 0) {
       throw new Error(`No OBJ geometry found at ${path}.`);
@@ -147,7 +293,7 @@ export async function importCad(
   }
   throw new Error(
     `Browser preview cannot read local CAD files ("${path}"). ` +
-      "Run the Tauri desktop app for STEP/IGES/FCStd import, or pass an http(s) .obj URL.",
+      "Run the Tauri desktop app for STEP/IGES/FCStd import, or pass an http(s) .obj/.dxf/.ply URL.",
   );
 }
 

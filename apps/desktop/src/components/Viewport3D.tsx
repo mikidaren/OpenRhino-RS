@@ -63,6 +63,9 @@ import type {
 import { extrudeCurveLocal } from "../core/geometry/localOps";
 import { buildSceneCurve, buildSceneMesh } from "../viewport/materials";
 import type { CurveRecord, MeshRecord } from "../viewport/materials";
+import { buildSceneLightsGroup } from "../viewport/lights";
+import type { SceneLight } from "../viewport/lights";
+import type { UvMappingMode } from "../viewport/uvMapping";
 import { buildDraftingGroup } from "../viewport/drafting";
 import type { DraftingAnnotation } from "../viewport/drafting";
 import {
@@ -156,6 +159,11 @@ export interface Viewport3DProps {
   restoreCameraSignal?: { seq: number; position: [number, number, number]; target: [number, number, number] } | null;
   /* Wave R6-4c: CurvatureGraph / Dir / ShowEdges analysis overlays */
   analysisOverlays?: AnalysisOverlayState;
+  /* Wave R6-6B1: Rhino 6 scene lights + UV texture mapping */
+  sceneLights?: SceneLight[];
+  selectedLightId?: string | null;
+  uvMappings?: Record<string, UvMappingMode>;
+  mappingWidgetVisible?: boolean;
   /** Drafting annotations (dimensions, leaders, text, hatch, ...) rendered over the model. */
   annotations?: DraftingAnnotation[];
 }
@@ -234,6 +242,10 @@ export default function Viewport3D({
   restoreCameraSignal = null,
   analysisOverlays = DEFAULT_ANALYSIS_OVERLAYS,
   annotations = [],
+  sceneLights,
+  selectedLightId = null,
+  uvMappings,
+  mappingWidgetVisible = false,
 }: Viewport3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
@@ -1568,6 +1580,8 @@ export default function Viewport3D({
           isSelected: selected.has(mesh.id) && !locked.has(mesh.id),
           archProps: archPropsMapRef.current?.[mesh.id],
           displayOverrides: optionsRef.current?.displayOverrides,
+          uvMapping: uvMappings?.[mesh.id],
+          mappingWidgetVisible,
         }),
       );
     });
@@ -1615,6 +1629,8 @@ export default function Viewport3D({
     options?.displayOverrides.edgeOpacity,
     options?.displayOverrides.technicalBgColor,
     options?.displayOverrides.penPaperColor,
+    uvMappings,
+    mappingWidgetVisible,
   ]);
 
   /* Analysis overlays (CurvatureGraph / Dir / ShowEdges) live in their own
@@ -1641,6 +1657,19 @@ export default function Viewport3D({
       if (analysisOverlayGroupRef.current === group) analysisOverlayGroupRef.current = null;
     };
   }, [result, extraMeshes, hiddenMeshIds, analysisOverlays]);
+
+  /* Rhino 6 scene lights: real Three.js lights + wireframe gizmos in their
+     own scene group so model rebuilds never wipe them. */
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene || !sceneLights || sceneLights.length === 0) return;
+    const group = buildSceneLightsGroup(sceneLights, { selectedLightId });
+    scene.add(group);
+    return () => {
+      scene.remove(group);
+      disposeObject(group);
+    };
+  }, [sceneLights, selectedLightId]);
 
   /* Drafting annotations (dimensions, leaders, text, dots, hatches, revclouds)
      live in their own scene group so model rebuilds never wipe them. */
@@ -1921,6 +1950,12 @@ export default function Viewport3D({
         scene.background = parseColorSafe(techBgOpt || opts?.displayOverrides?.technicalBgColor || "#f3f5f8", 0xf3f5f8);
       } else if (displayMode === "pen") {
         scene.background = parseColorSafe(penPaperOpt || opts?.displayOverrides?.penPaperColor || "#f6f1e6", 0xf6f1e6);
+      } else if (displayMode === "artistic") {
+        /* Warm parchment paper */
+        scene.background = parseColorSafe("#f3ead8", 0xf3ead8);
+      } else if (displayMode === "monochrome") {
+        /* Pure architectural crisp-white paper */
+        scene.background = parseColorSafe("#f8f9fb", 0xf8f9fb);
       } else {
         scene.background = parseColorSafe(bgTopOpt || "#191c22", 0x191c22);
       }
@@ -1957,7 +1992,16 @@ export default function Viewport3D({
         : 0.35;
     }
     if (hemiRef.current) {
-      hemiRef.current.intensity = displayMode === "arctic" ? 1.25 : displayMode === "technical" || displayMode === "pen" ? 0.9 : 1.05;
+      hemiRef.current.intensity =
+        displayMode === "arctic"
+          ? 1.25
+          : displayMode === "monochrome"
+            ? 0.8
+            : displayMode === "artistic"
+              ? 0.95
+              : displayMode === "technical" || displayMode === "pen"
+                ? 0.9
+                : 1.05;
     }
     if (shadowCatcherRef.current) {
       shadowCatcherRef.current.visible = isShadowMode && (groundShadowOpt ?? true);

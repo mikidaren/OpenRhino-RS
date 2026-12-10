@@ -68,10 +68,17 @@ import {
   createCurvePrimitive,
   createPrimitiveMesh,
   evaluateBlueprint,
+  export3dm,
+  exportDxf,
+  exportGlb,
+  exportGltf,
   exportIges,
   exportObj,
+  exportPdf,
+  exportPly,
   exportStep,
   exportStl,
+  exportSvg,
   extrudeCurveLocal,
   freecadBoolean,
   getCatalog,
@@ -79,6 +86,7 @@ import {
   pipeCurveLocal,
   transformMeshLocal,
 } from "./api/bridge";
+import { parseDxf, parsePly } from "./core/geometry/cadIoR6";
 import { getShowcaseBlueprint } from "./core/blueprint/showcase";
 import type { ShowcaseId } from "./core/blueprint/showcase";
 import {
@@ -105,6 +113,9 @@ import {
   weldMesh,
 } from "./viewport/analysisModes";
 import type { AnalysisOverlayState, MeshEditResult } from "./viewport/analysisModes";
+import { createSceneLight } from "./viewport/lights";
+import type { SceneLight, SceneLightKind } from "./viewport/lights";
+import type { UvMappingMode } from "./viewport/uvMapping";
 import {
   DEFAULT_MMB_COMMANDS,
   RHINO_COMMAND_CATALOG,
@@ -404,6 +415,11 @@ export default function App() {
     flip: false,
   });
   const [turntable, setTurntable] = useState(false);
+  /* Wave R6-6B1: Rhino 6 scene lights + UV texture mapping */
+  const [sceneLights, setSceneLights] = useState<SceneLight[]>([]);
+  const [selectedLightId, setSelectedLightId] = useState<string | null>(null);
+  const [uvMappings, setUvMappings] = useState<Record<string, UvMappingMode>>({});
+  const [mappingWidgetVisible, setMappingWidgetVisible] = useState(false);
 
   /* Wave R6-3a: construction plane, groups, block instances, named CPlanes */
   const [cplane, setCplane] = useState<CPlaneState>(WORLD_TOP_CPLANE);
@@ -525,6 +541,16 @@ export default function App() {
   clippingPlaneRef.current = clippingPlane;
   const turntableRef = useRef(turntable);
   turntableRef.current = turntable;
+  /* Wave R6-6B1 mirrors for the command handlers */
+  const sceneLightsRef = useRef<SceneLight[]>(sceneLights);
+  sceneLightsRef.current = sceneLights;
+  const selectedLightIdRef = useRef<string | null>(selectedLightId);
+  selectedLightIdRef.current = selectedLightId;
+  const uvMappingsRef = useRef<Record<string, UvMappingMode>>(uvMappings);
+  uvMappingsRef.current = uvMappings;
+  const mappingWidgetVisibleRef = useRef(mappingWidgetVisible);
+  mappingWidgetVisibleRef.current = mappingWidgetVisible;
+  const lightNameSeqRef = useRef(0);
   const lastCurveRef = useRef<CurveData | null>(null);
   /* Wave R6-3a: CPlane stack, groups, blocks, RecordHistory parent→child links */
   const cplaneRef = useRef<CPlaneState>(cplane);
@@ -1710,7 +1736,20 @@ export default function App() {
 
   /* ---------------- exports ---------------- */
   const doExport = useCallback(
-    async (kind: "step" | "iges" | "obj" | "stl") => {
+    async (
+      kind:
+        | "step"
+        | "iges"
+        | "obj"
+        | "stl"
+        | "dxf"
+        | "gltf"
+        | "glb"
+        | "ply"
+        | "svg"
+        | "pdf"
+        | "3dm",
+    ) => {
       const all = allMeshesNow();
       const hidden = new Set(hiddenMeshIdsRef.current);
       const visible = all.filter((m) => !hidden.has(m.id));
@@ -1722,14 +1761,42 @@ export default function App() {
         return;
       }
       try {
-        const path =
-          kind === "step"
-            ? await exportStep(meshes, curves, "openrhino_export.step")
-            : kind === "iges"
-              ? await exportIges(meshes, curves, "openrhino_export.iges")
-              : kind === "stl"
-                ? await exportStl(meshes, "openrhino_export.stl")
-                : await exportObj(meshes, "openrhino_export.obj");
+        let path: string;
+        switch (kind) {
+          case "step":
+            path = await exportStep(meshes, curves, "openrhino_export.step");
+            break;
+          case "iges":
+            path = await exportIges(meshes, curves, "openrhino_export.iges");
+            break;
+          case "stl":
+            path = await exportStl(meshes, "openrhino_export.stl");
+            break;
+          case "dxf":
+            path = await exportDxf(meshes, curves, "openrhino_export.dxf");
+            break;
+          case "gltf":
+            path = await exportGltf(meshes, "openrhino_export.gltf");
+            break;
+          case "glb":
+            path = await exportGlb(meshes, "openrhino_export.glb");
+            break;
+          case "ply":
+            path = await exportPly(meshes, "openrhino_export.ply");
+            break;
+          case "svg":
+            path = await exportSvg(meshes, curves, "openrhino_export.svg");
+            break;
+          case "pdf":
+            path = await exportPdf(meshes, curves, "openrhino_export.pdf");
+            break;
+          case "3dm":
+            path = await export3dm(meshes, curves, "openrhino_export.3dm");
+            break;
+          default:
+            path = await exportObj(meshes, "openrhino_export.obj");
+            break;
+        }
         log(
           "result",
           `Exported ${kind.toUpperCase()} → ${path} (${meshes.length} mesh(es), ${curves.length} curve(s)` +
@@ -2625,9 +2692,24 @@ export default function App() {
         log("result", "SyncFreeCAD: FreeCAD Live Bridge opened — sync writes STEP and drives FreeCADCmd.");
         return;
       }
-      if (name === "Import") {
+      if (name === "Import" || name === "ImportDXF" || name === "ImportPLY") {
+        if (fileInputRef.current) {
+          fileInputRef.current.accept =
+            name === "ImportDXF"
+              ? ".dxf"
+              : name === "ImportPLY"
+                ? ".ply"
+                : ".dxf,.ply,.obj,.stl,.step,.stp,.json";
+        }
         fileInputRef.current?.click();
-        log("info", "Import: choose an .obj/.stl file (STEP/IGES import via the FreeCAD Bridge in the desktop app).");
+        log(
+          "info",
+          name === "ImportDXF"
+            ? "ImportDXF: choose a .dxf file."
+            : name === "ImportPLY"
+              ? "ImportPLY: choose a .ply file."
+              : "Import: choose a .dxf/.ply/.obj/.stl file (STEP/IGES import via the FreeCAD Bridge in the desktop app).",
+        );
         return;
       }
       if (name === "ExportSTEP") {
@@ -2644,6 +2726,34 @@ export default function App() {
       }
       if (name === "ExportSTL") {
         await doExport("stl");
+        return;
+      }
+      if (name === "ExportDXF") {
+        await doExport("dxf");
+        return;
+      }
+      if (name === "ExportGLTF") {
+        await doExport("gltf");
+        return;
+      }
+      if (name === "ExportGLB") {
+        await doExport("glb");
+        return;
+      }
+      if (name === "ExportPLY") {
+        await doExport("ply");
+        return;
+      }
+      if (name === "ExportSVG") {
+        await doExport("svg");
+        return;
+      }
+      if (name === "ExportPDF") {
+        await doExport("pdf");
+        return;
+      }
+      if (name === "Export3DM") {
+        await doExport("3dm");
         return;
       }
 
@@ -4029,6 +4139,168 @@ export default function App() {
             `${selectedCount > 0 ? ` for ${selectedCount} selected mesh(es)` : ""}; re-run ClippingPlane to toggle it off.`,
         );
         return;
+      }
+
+      /* ---- Wave R6-6B1: Rhino 6 scene lights + UV texture mapping ---- */
+      {
+        const lightKindByCommand: Record<string, SceneLightKind> = {
+          PointLight: "PointLight",
+          Spotlight: "Spotlight",
+          DirectionalLight: "DirectionalLight",
+          LinearLight: "LinearLight",
+          RectangularLight: "RectangularLight",
+        };
+        const boolOpt = (aliases: string[], fallback: boolean): boolean => {
+          const raw = (findOptString(options, aliases) ?? "").trim().toLowerCase();
+          if (raw === "true" || raw === "1" || raw === "yes" || raw === "on") return true;
+          if (raw === "false" || raw === "0" || raw === "no" || raw === "off") return false;
+          return fallback;
+        };
+        if (lightKindByCommand[name]) {
+          const kind = lightKindByCommand[name] as SceneLightKind;
+          lightNameSeqRef.current += 1;
+          const requestedName = (findOptString(options, ["Name"]) ?? "").trim();
+          const light = createSceneLight(kind, {
+            name: requestedName || `${kind} ${lightNameSeqRef.current}`,
+            position: vec(["Position", "Point"], [0, 0, 30]),
+            target: vec(["Target"], [0, 0, 0]),
+            color: (findOptString(options, ["Color"]) ?? "").trim() || undefined,
+            intensity: Math.max(0, num(["Intensity"], kind === "PointLight" ? 1.2 : 2)),
+            distance: Math.max(0, num(["Distance"], 0)),
+            angleDeg: num(["Angle", "AngleDeg"], 45),
+            enabled: boolOpt(["Enabled"], true),
+            castShadow: boolOpt(["CastShadow", "Shadow"], kind === "Spotlight" || kind === "DirectionalLight"),
+          });
+          const next = [...sceneLightsRef.current, light];
+          sceneLightsRef.current = next;
+          setSceneLights(next);
+          selectedLightIdRef.current = light.id;
+          setSelectedLightId(light.id);
+          log(
+            "result",
+            `${kind}: created “${light.name}” at (${fmt2(light.position[0])}, ${fmt2(light.position[1])}, ${fmt2(light.position[2])}) ` +
+              `intensity ${fmt2(light.intensity)}${light.enabled ? "" : " (disabled)"} — gizmo shown in viewport (SelLight / ClearLights).`,
+          );
+          return;
+        }
+        if (name === "Lights") {
+          const list = sceneLightsRef.current;
+          if (list.length === 0) {
+            log("info", "Lights: no scene lights yet — PointLight / Spotlight / DirectionalLight / LinearLight / RectangularLight creates one.");
+          } else {
+            log(
+              "result",
+              `Lights (${list.length}): ${list
+                .map((l) => `${l.name} [${l.kind}, intensity ${fmt2(l.intensity)}${l.enabled ? "" : ", off"}]`)
+                .join("; ")}`,
+            );
+          }
+          return;
+        }
+        if (name === "SelLight") {
+          const list = sceneLightsRef.current;
+          if (list.length === 0) {
+            log("info", "SelLight: no scene lights to select — create one first (e.g. PointLight).");
+            return;
+          }
+          const requested = (findOptString(options, ["Name"]) ?? "").trim().toLowerCase();
+          let picked: SceneLight | undefined;
+          if (requested) {
+            picked = list.find((l) => l.name.toLowerCase() === requested || l.id.toLowerCase() === requested);
+            if (!picked) {
+              log("info", `SelLight: no light named “${requested}” — lights: ${list.map((l) => l.name).join(", ")}.`);
+              return;
+            }
+          } else {
+            const idx = list.findIndex((l) => l.id === selectedLightIdRef.current);
+            picked = list[(idx + 1) % list.length] ?? list[0];
+          }
+          if (!picked) return;
+          selectedLightIdRef.current = picked.id;
+          setSelectedLightId(picked.id);
+          log("result", `SelLight: selected “${picked.name}” (${picked.kind}, intensity ${fmt2(picked.intensity)}${picked.enabled ? "" : ", off"}) — its gizmo is highlighted.`);
+          return;
+        }
+        if (name === "ClearLights") {
+          const count = sceneLightsRef.current.length;
+          sceneLightsRef.current = [];
+          setSceneLights([]);
+          selectedLightIdRef.current = null;
+          setSelectedLightId(null);
+          log("result", count > 0 ? `ClearLights: removed ${count} scene light(s).` : "ClearLights: no scene lights to clear.");
+          return;
+        }
+
+        const uvModeByCommand: Record<string, UvMappingMode> = {
+          ApplyBoxMapping: "box",
+          ApplyPlanarMapping: "planar",
+          ApplyCylindricalMapping: "cylindrical",
+          ApplySphericalMapping: "spherical",
+          ApplySurfaceMapping: "surface",
+        };
+        if (uvModeByCommand[name]) {
+          const mode = uvModeByCommand[name] as UvMappingMode;
+          const selected = resolveSelected();
+          const targets = selected.length > 0 ? selected : allMeshesNow();
+          if (targets.length === 0) {
+            log("error", `${name}: no mesh in scene — create geometry first.`);
+            return;
+          }
+          const next: Record<string, UvMappingMode> = { ...uvMappingsRef.current };
+          for (const m of targets) next[m.id] = mode;
+          uvMappingsRef.current = next;
+          setUvMappings(next);
+          mappingWidgetVisibleRef.current = true;
+          setMappingWidgetVisible(true);
+          log(
+            "result",
+            `${name}: ${mode} UV mapping applied to ${targets.length} mesh(es)${selected.length > 0 ? " (selection)" : " (all objects)"} — mapping widget shown (MappingWidgetOff hides it, ClearMapping removes it).`,
+          );
+          return;
+        }
+        if (name === "MappingWidget") {
+          mappingWidgetVisibleRef.current = true;
+          setMappingWidgetVisible(true);
+          const count = Object.keys(uvMappingsRef.current).length;
+          log(
+            count > 0 ? "result" : "info",
+            count > 0
+              ? `MappingWidget: ON — widget shown on ${count} mapped object(s).`
+              : "MappingWidget: ON — no UV mapping assigned yet (run ApplyBoxMapping etc. first).",
+          );
+          return;
+        }
+        if (name === "MappingWidgetOff") {
+          mappingWidgetVisibleRef.current = false;
+          setMappingWidgetVisible(false);
+          log("result", "MappingWidgetOff: mapping widget hidden.");
+          return;
+        }
+        if (name === "ClearMapping") {
+          const selected = resolveSelected();
+          const next: Record<string, UvMappingMode> = { ...uvMappingsRef.current };
+          let removed = 0;
+          if (selected.length > 0) {
+            for (const m of selected) {
+              if (next[m.id] !== undefined) {
+                delete next[m.id];
+                removed += 1;
+              }
+            }
+          } else {
+            removed = Object.keys(next).length;
+            for (const key of Object.keys(next)) delete next[key];
+          }
+          uvMappingsRef.current = next;
+          setUvMappings(next);
+          log(
+            removed > 0 ? "result" : "info",
+            removed > 0
+              ? `ClearMapping: UV mapping removed from ${removed} object(s).`
+              : "ClearMapping: no UV mapping assigned to clear.",
+          );
+          return;
+        }
       }
 
       /* ---- Display modes ---- */
@@ -5840,6 +6112,10 @@ export default function App() {
               captureCameraRef={captureCameraRef}
               restoreCameraSignal={restoreCameraSignal}
               analysisOverlays={analysisOverlays}
+              sceneLights={sceneLights}
+              selectedLightId={selectedLightId}
+              uvMappings={uvMappings}
+              mappingWidgetVisible={mappingWidgetVisible}
             />
           </section>
         )}
@@ -6280,7 +6556,7 @@ export default function App() {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".obj,.stl,.step,.stp,.iges,.igs"
+        accept=".dxf,.ply,.obj,.stl,.step,.stp,.json"
         aria-label="Import CAD file"
         style={{ display: "none" }}
         onChange={(e) => {

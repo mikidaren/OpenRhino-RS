@@ -184,7 +184,9 @@ export type DisplayMode =
   | "pen"
   | "zebra"
   | "emap"
-  | "draftangle";
+  | "draftangle"
+  | "artistic"
+  | "monochrome";
 export type CameraPreset =
   | "perspective"
   | "top"

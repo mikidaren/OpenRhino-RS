@@ -10,12 +10,20 @@ import { getArchMaterial } from "../rhino/arch";
 import { createAnalysisMaterial, isAnalysisShaderMode } from "./analysisModes";
 import {
   AMBER,
+  ARTISTIC_CLAY,
+  ARTISTIC_EDGE,
   CYAN,
   LOCKED_GRAY,
+  MONOCHROME_CLAY,
+  MONOCHROME_EDGE,
   SELECTION_YELLOW,
   meshColor,
   parseColorSafe,
 } from "./constants";
+import { applyUvMapping, buildMappingWidget } from "./uvMapping";
+import type { UvMappingMode } from "./uvMapping";
+
+export type { UvMappingMode } from "./uvMapping";
 
 export interface MeshRecord {
   id: string;
@@ -43,6 +51,10 @@ export function buildSceneMesh(args: {
   isSelected: boolean;
   archProps: ArchObjectProps | undefined;
   displayOverrides: RhinoOptionsState["displayOverrides"];
+  /** Rhino 6 UV mapping for this mesh (resolved from App `uvMappings`). */
+  uvMapping?: UvMappingMode;
+  /** Show the wireframe mapping-widget gizmo for this mesh. */
+  mappingWidgetVisible?: boolean;
 }): MeshRecord {
   const { model, mesh, meshIndex, displayMode, isLocked, isSelected, archProps } = args;
   const overrides = args.displayOverrides;
@@ -70,6 +82,9 @@ export function buildSceneMesh(args: {
   }
   geo.computeBoundingBox();
   geo.computeBoundingSphere();
+  if (args.uvMapping) {
+    applyUvMapping(geo, args.uvMapping);
+  }
 
   const baseColor = meshColor(mesh.color);
 
@@ -171,6 +186,18 @@ export function buildSceneMesh(args: {
     color = new THREE.Color("#f6f1e6");
     roughness = 0.95;
     metalness = 0.0;
+  } else if (displayMode === "artistic") {
+    /* Warm parchment look: soft matte warm-sepia clay (paper bg is set in
+       Viewport3D); dark charcoal ink edges are added below. */
+    color = new THREE.Color(ARTISTIC_CLAY);
+    roughness = 0.92;
+    metalness = 0.0;
+  } else if (displayMode === "monochrome") {
+    /* Crisp architectural white paper: neutral alabaster matte clay with a
+       high-contrast ambient-occlusion feel (flat matte + fine dark edges). */
+    color = new THREE.Color(MONOCHROME_CLAY);
+    roughness = 0.96;
+    metalness = 0.0;
   }
 
   if (displayMode === "xray" && !isLocked) {
@@ -229,6 +256,14 @@ export function buildSceneMesh(args: {
     showEdges = overrides?.showEdges !== false;
     edgeColor = isSelected ? new THREE.Color(SELECTION_YELLOW) : new THREE.Color("#231f1a");
     edgeOpacity = isSelected ? 1 : (edgeOpacityOverride ?? 0.95);
+  } else if (displayMode === "artistic") {
+    showEdges = overrides?.showEdges !== false;
+    edgeColor = isSelected ? new THREE.Color(SELECTION_YELLOW) : new THREE.Color(ARTISTIC_EDGE);
+    edgeOpacity = isSelected ? 1 : (edgeOpacityOverride ?? 0.85);
+  } else if (displayMode === "monochrome") {
+    showEdges = overrides?.showEdges !== false;
+    edgeColor = isSelected ? new THREE.Color(SELECTION_YELLOW) : new THREE.Color(MONOCHROME_EDGE);
+    edgeOpacity = isSelected ? 1 : (edgeOpacityOverride ?? 0.9);
   } else {
     showEdges = overrides?.showEdges !== false;
     edgeColor = isSelected
@@ -274,6 +309,17 @@ export function buildSceneMesh(args: {
       lines.name = `${threeMesh.name}__edges`;
       model.add(lines);
     }
+  }
+  /* Mapping widget gizmo (Rhino `MappingWidget`): wireframe projection
+     volume sized to this mesh, only when a UV mapping is assigned. */
+  if (args.mappingWidgetVisible && args.uvMapping && geo.boundingBox) {
+    const widget = buildMappingWidget(
+      geo.boundingBox,
+      args.uvMapping,
+      isSelected ? SELECTION_YELLOW : 0xffd84d,
+    );
+    widget.name = `${threeMesh.name}__mappingWidget`;
+    model.add(widget);
   }
   return record;
 }

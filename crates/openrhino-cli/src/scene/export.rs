@@ -11,8 +11,10 @@ use serde_json::{json, Value};
 use super::{bbox_value, ensure_parent, extension, CliResult, SceneDoc};
 
 impl SceneDoc {
-    /// Export by file extension: `.step/.stp`, `.iges/.igs`, `.obj`, `.stl`
-    /// or `.json` (the scene document itself).
+    /// Export by file extension: `.step/.stp`, `.iges/.igs`, `.obj`, `.stl`,
+    /// `.dxf`, `.gltf`, `.glb`, `.ply`, `.svg`, `.pdf`, `.3dm` or `.json`
+    /// (the scene document itself). `.svg`/`.pdf` write the Top-view
+    /// Make2D drafting projection.
     pub fn export_to(&self, path: &Path) -> CliResult<()> {
         ensure_parent(path)?;
         match extension(path).as_str() {
@@ -35,9 +37,35 @@ impl SceneDoc {
                 .map_err(|e| format!("failed to export OBJ {}: {e}", path.display())),
             "stl" => io::export_stl_ascii(&self.meshes, path)
                 .map_err(|e| format!("failed to export STL {}: {e}", path.display())),
+            "dxf" => io::export_dxf(&self.meshes, &self.curves, path)
+                .map_err(|e| format!("failed to export DXF {}: {e}", path.display())),
+            "gltf" => io::export_gltf(&self.meshes, path)
+                .map_err(|e| format!("failed to export glTF {}: {e}", path.display())),
+            "glb" => io::export_glb(&self.meshes, path)
+                .map_err(|e| format!("failed to export GLB {}: {e}", path.display())),
+            "ply" => io::export_ply(&self.meshes, path)
+                .map_err(|e| format!("failed to export PLY {}: {e}", path.display())),
+            "svg" => io::export_svg_2d(
+                &self.meshes,
+                &self.curves,
+                openrhino_geom::drafting_r6::Make2DView::Top,
+                false,
+                path,
+            )
+            .map_err(|e| format!("failed to export SVG {}: {e}", path.display())),
+            "pdf" => io::export_pdf_2d(
+                &self.meshes,
+                &self.curves,
+                openrhino_geom::drafting_r6::Make2DView::Top,
+                false,
+                path,
+            )
+            .map_err(|e| format!("failed to export PDF {}: {e}", path.display())),
+            "3dm" => io::export_3dm(&self.meshes, &self.curves, path)
+                .map_err(|e| format!("failed to export 3DM {}: {e}", path.display())),
             "json" => self.save(path),
             other => Err(format!(
-                "unsupported output format '.{other}' for {}; supported: step, iges, obj, stl, json",
+                "unsupported output format '.{other}' for {}; supported: step, iges, obj, stl, dxf, gltf, glb, ply, svg, pdf, 3dm, json",
                 path.display()
             )),
         }
@@ -441,7 +469,8 @@ pub fn load_any_json(path: &Path) -> CliResult<SceneDoc> {
 }
 
 /// Load a scene from any supported input: `.json` (scene or blueprint),
-/// `.step`/`.stp`, `.obj`, `.iges`/`.igs` (via FreeCAD when available).
+/// `.step`/`.stp`, `.obj`, `.dxf`, `.gltf`/`.glb`, `.ply`, `.3dm`,
+/// `.iges`/`.igs` (via FreeCAD when available).
 /// When `freecad_cmd` is `Some`, STEP import also goes through FreeCAD.
 pub fn load_any(path: &Path, freecad_cmd: Option<&str>) -> CliResult<SceneDoc> {
     match extension(path).as_str() {
@@ -476,8 +505,28 @@ pub fn load_any(path: &Path, freecad_cmd: Option<&str>) -> CliResult<SceneDoc> {
                 .map_err(|e| format!("failed to import IGES {}: {e}", path.display()))?;
             Ok(SceneDoc::from_parts(meshes, Vec::new()))
         }
+        "dxf" => {
+            let (meshes, curves) = io::import_dxf(path)
+                .map_err(|e| format!("failed to import DXF {}: {e}", path.display()))?;
+            Ok(SceneDoc::from_parts(meshes, curves))
+        }
+        "gltf" | "glb" => {
+            let meshes = io::import_gltf_or_glb(path)
+                .map_err(|e| format!("failed to import glTF/GLB {}: {e}", path.display()))?;
+            Ok(SceneDoc::from_parts(meshes, Vec::new()))
+        }
+        "ply" => {
+            let meshes = io::import_ply(path)
+                .map_err(|e| format!("failed to import PLY {}: {e}", path.display()))?;
+            Ok(SceneDoc::from_parts(meshes, Vec::new()))
+        }
+        "3dm" => {
+            let (meshes, curves) = io::import_3dm(path)
+                .map_err(|e| format!("failed to import 3DM {}: {e}", path.display()))?;
+            Ok(SceneDoc::from_parts(meshes, curves))
+        }
         other => Err(format!(
-            "unsupported input format '.{other}' for {}; supported: json, step, stp, iges, igs, obj",
+            "unsupported input format '.{other}' for {}; supported: json, step, stp, iges, igs, obj, dxf, gltf, glb, ply, 3dm",
             path.display()
         )),
     }
@@ -999,5 +1048,168 @@ mod tests {
         assert!((mid["width_y"].as_f64().unwrap() - 4.0).abs() < 1e-4);
         assert_eq!(sections[1]["hit_points"], json!(0));
         assert!(sections[1]["min_x"].is_null());
+    }
+
+    // --- Wave R6-6C multi-format I/O roundtrips (DXF/glTF/GLB/PLY/SVG/PDF/3DM) ---
+
+    fn r66c_temp_path(name: &str, extension: &str) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, Ordering::SeqCst);
+        std::env::temp_dir().join(format!(
+            "openrhino_cli_r66c_{}_{}_{}.{}",
+            std::process::id(),
+            name,
+            n,
+            extension
+        ))
+    }
+
+    fn r66c_box_doc() -> SceneDoc {
+        let mut doc = SceneDoc::new();
+        doc.apply_command("Box 2 2 2").unwrap();
+        assert_eq!(doc.meshes.len(), 1);
+        assert!((doc.volume() - 8.0).abs() < 1e-4, "box volume {}", doc.volume());
+        doc
+    }
+
+    fn r66c_assert_box_roundtrip(loaded: &SceneDoc) {
+        assert_eq!(loaded.meshes.len(), 1, "expected one mesh after roundtrip");
+        assert_eq!(loaded.meshes[0].triangle_count(), 12);
+        assert!(
+            (loaded.volume() - 8.0).abs() < 1e-3,
+            "roundtripped volume {} != 8",
+            loaded.volume()
+        );
+    }
+
+    #[test]
+    fn r66c_dxf_export_load_any_roundtrip() {
+        let doc = r66c_box_doc();
+        let path = r66c_temp_path("box", "dxf");
+        doc.export_to(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("3DFACE"), "missing 3DFACE in DXF:\n{text}");
+        assert!(text.contains("EOF"), "missing EOF in DXF:\n{text}");
+        let loaded = load_any(&path, None).unwrap();
+        r66c_assert_box_roundtrip(&loaded);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn r66c_gltf_export_load_any_roundtrip() {
+        let doc = r66c_box_doc();
+        let path = r66c_temp_path("box", "gltf");
+        doc.export_to(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let value: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["asset"]["version"], json!("2.0"));
+        let loaded = load_any(&path, None).unwrap();
+        r66c_assert_box_roundtrip(&loaded);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn r66c_glb_export_load_any_roundtrip() {
+        let doc = r66c_box_doc();
+        let path = r66c_temp_path("box", "glb");
+        doc.export_to(&path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(&bytes[0..4], b"glTF", "bad GLB magic");
+        let loaded = load_any(&path, None).unwrap();
+        r66c_assert_box_roundtrip(&loaded);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn r66c_ply_export_load_any_roundtrip() {
+        let doc = r66c_box_doc();
+        let path = r66c_temp_path("box", "ply");
+        doc.export_to(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("ply\nformat ascii 1.0\n"), "{text}");
+        assert!(text.contains("element face 12"), "{text}");
+        let loaded = load_any(&path, None).unwrap();
+        r66c_assert_box_roundtrip(&loaded);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn r66c_svg_export_top_view() {
+        let doc = r66c_box_doc();
+        let path = r66c_temp_path("box", "svg");
+        doc.export_to(&path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("<?xml"), "{text}");
+        assert!(text.contains("<svg"), "{text}");
+        assert!(text.contains("<line"), "expected visible Top-view lines:\n{text}");
+        assert!(text.trim_end().ends_with("</svg>"), "{text}");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn r66c_pdf_export_top_view() {
+        let doc = r66c_box_doc();
+        let path = r66c_temp_path("box", "pdf");
+        doc.export_to(&path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(&bytes[0..8], b"%PDF-1.4", "bad PDF header");
+        assert!(
+            bytes.windows(5).any(|w| w == b"%%EOF"),
+            "missing %%EOF trailer"
+        );
+        assert!(
+            bytes.windows(9).any(|w| w == b"/MediaBox"),
+            "missing /MediaBox"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn r66c_3dm_export_load_any_roundtrip() {
+        let mut doc = r66c_box_doc();
+        doc.apply_command("Rectangle 4 2").unwrap();
+        let path = r66c_temp_path("box", "3dm");
+        doc.export_to(&path).unwrap();
+        assert!(std::fs::metadata(&path).unwrap().len() > 0);
+        let loaded = load_any(&path, None).unwrap();
+        r66c_assert_box_roundtrip(&loaded);
+        assert!(!loaded.curves.is_empty(), "curve should survive 3DM roundtrip");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn r66c_convert_file_across_new_formats() {
+        let doc = r66c_box_doc();
+        let json_path = r66c_temp_path("box", "json");
+        doc.export_to(&json_path).unwrap();
+
+        // json -> ply -> glb via convert_file (load_any + export_to).
+        let ply_path = r66c_temp_path("converted", "ply");
+        let converted = convert_file(&json_path, &ply_path, None).unwrap();
+        assert_eq!(converted["input_format"], json!("json"));
+        assert_eq!(converted["output_format"], json!("ply"));
+        let from_ply = load_any(&ply_path, None).unwrap();
+        r66c_assert_box_roundtrip(&from_ply);
+
+        let glb_path = r66c_temp_path("converted", "glb");
+        let converted = convert_file(&ply_path, &glb_path, None).unwrap();
+        assert_eq!(converted["output_format"], json!("glb"));
+        let from_glb = load_any(&glb_path, None).unwrap();
+        r66c_assert_box_roundtrip(&from_glb);
+
+        // json -> svg / pdf via convert_file.
+        let svg_path = r66c_temp_path("converted", "svg");
+        convert_file(&json_path, &svg_path, None).unwrap();
+        assert!(std::fs::read_to_string(&svg_path).unwrap().contains("<svg"));
+
+        let pdf_path = r66c_temp_path("converted", "pdf");
+        convert_file(&json_path, &pdf_path, None).unwrap();
+        let bytes = std::fs::read(&pdf_path).unwrap();
+        assert_eq!(&bytes[0..8], b"%PDF-1.4");
+
+        for path in [&json_path, &ply_path, &glb_path, &svg_path, &pdf_path] {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
