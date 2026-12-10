@@ -13,12 +13,15 @@ pub mod panel;
 pub mod step_nurbs;
 pub mod surface;
 
-pub use brep::{BrepEdge, BrepFace, BrepSolid, TrimLoop};
+pub use brep::{project_curve_to_surface_uv, BrepEdge, BrepFace, BrepSolid, TrimLoop};
 pub use curve::{ControlPoint, NurbsCurve};
 pub use ops::*;
+pub use ops::{
+    nurbs_blend_curves, nurbs_crv_2view, nurbs_perp_frames, nurbs_rebuild_curve, CurveFrame,
+};
 pub use panel::{
-    offset_surface_shell, panelize_diagrid, panelize_hex_grid, panelize_louvers,
-    panelize_quad_grid, surface_from_grid,
+    offset_surface_shell, panelize_diagrid, panelize_diagrid_brep, panelize_hex_grid,
+    panelize_louvers, panelize_quad_grid, surface_from_grid,
 };
 pub use step_nurbs::{export_brep_step_nurbs, to_step_nurbs_string};
 pub use surface::NurbsSurface;

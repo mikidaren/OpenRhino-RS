@@ -11,6 +11,8 @@
 //! their cell centroid.
 
 use crate::basis::clamped_uniform_knots;
+use crate::brep::{BrepFace, BrepSolid};
+use crate::curve::NurbsCurve;
 use crate::surface::NurbsSurface;
 use crate::{NurbsError, NurbsResult};
 use openrhino_geom::{TriMesh, Vec3};
@@ -688,6 +690,493 @@ pub fn panelize_diagrid(
 }
 
 // ---------------------------------------------------------------------------
+// 4b. Trimmed diagrid B-Rep
+// ---------------------------------------------------------------------------
+
+/// Signed area of a UV polygon (positive when counter-clockwise).
+fn uv_area(polygon: &[[f64; 2]]) -> f64 {
+    if polygon.len() < 3 {
+        return 0.0;
+    }
+    let mut sum = 0.0;
+    for i in 0..polygon.len() {
+        let a = polygon[i];
+        let b = polygon[(i + 1) % polygon.len()];
+        sum += a[0] * b[1] - b[0] * a[1];
+    }
+    0.5 * sum
+}
+
+/// Drops repeated consecutive points (and a repeated closing point)
+/// closer than `eps`, plus non-finite points.
+fn uv_clean(points: &[[f64; 2]], eps: f64) -> Vec<[f64; 2]> {
+    let mut out: Vec<[f64; 2]> = Vec::with_capacity(points.len());
+    for &point in points {
+        if !point[0].is_finite() || !point[1].is_finite() {
+            continue;
+        }
+        if let Some(last) = out.last() {
+            if (point[0] - last[0]).abs() <= eps && (point[1] - last[1]).abs() <= eps {
+                continue;
+            }
+        }
+        out.push(point);
+    }
+    while out.len() > 1 {
+        let first = out[0];
+        let last = out[out.len() - 1];
+        if (first[0] - last[0]).abs() <= eps && (first[1] - last[1]).abs() <= eps {
+            out.pop();
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+fn uv_cross(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+/// Triangle membership with a tolerance, so points on internal edges of a
+/// triangulation count for at least one triangle.
+fn point_in_triangle(p: [f64; 2], a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> bool {
+    const EPS: f64 = 1e-12;
+    let d1 = uv_cross(a, b, p);
+    let d2 = uv_cross(b, c, p);
+    let d3 = uv_cross(c, a, p);
+    let has_negative = d1 < -EPS || d2 < -EPS || d3 < -EPS;
+    let has_positive = d1 > EPS || d2 > EPS || d3 > EPS;
+    !(has_negative && has_positive)
+}
+
+fn point_in_region(point: [f64; 2], triangles: &[[[f64; 2]; 3]]) -> bool {
+    triangles
+        .iter()
+        .any(|t| point_in_triangle(point, t[0], t[1], t[2]))
+}
+
+/// Sutherland-Hodgman clip of `subject` against the convex `clip` polygon.
+fn clip_polygon_convex(subject: &[[f64; 2]], clip: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    if clip.len() < 3 {
+        return Vec::new();
+    }
+    let mut current: Vec<[f64; 2]> = subject.to_vec();
+    for i in 0..clip.len() {
+        if current.is_empty() {
+            break;
+        }
+        let a = clip[i];
+        let b = clip[(i + 1) % clip.len()];
+        let mut next: Vec<[f64; 2]> = Vec::with_capacity(current.len() + 2);
+        let count = current.len();
+        for k in 0..count {
+            let p = current[k];
+            let q = current[(k + 1) % count];
+            let side_p = uv_cross(a, b, p);
+            let side_q = uv_cross(a, b, q);
+            let p_in = side_p >= -1e-12;
+            let q_in = side_q >= -1e-12;
+            if p_in {
+                next.push(p);
+            }
+            if p_in != q_in {
+                let denom = side_p - side_q;
+                let t = if denom.abs() > 1e-300 {
+                    (side_p / denom).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                next.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+            }
+        }
+        current = next;
+    }
+    uv_clean(&current, 1e-12)
+}
+
+fn max_uv_u(polygon: &[[f64; 2]]) -> f64 {
+    polygon
+        .iter()
+        .map(|p| p[0])
+        .fold(f64::NEG_INFINITY, f64::max)
+}
+
+/// Triangulates the UV trim region (`loops[0]` outer, `loops[1..]` holes):
+/// loops are oriented, holes are bridged into the outer ring and the
+/// result is ear-clipped, exactly like the trimmed tessellation does.
+fn region_triangles(loops: &[Vec<[f64; 2]>]) -> Vec<[[f64; 2]; 3]> {
+    let Some(first) = loops.first() else {
+        return Vec::new();
+    };
+    let mut outer = uv_clean(first, 1e-9);
+    if outer.len() < 3 {
+        return Vec::new();
+    }
+    if uv_area(&outer) < 0.0 {
+        outer.reverse();
+    }
+    let mut holes: Vec<Vec<[f64; 2]>> = loops[1..]
+        .iter()
+        .map(|hole| uv_clean(hole, 1e-9))
+        .filter(|hole| hole.len() >= 3)
+        .collect();
+    for hole in &mut holes {
+        if uv_area(hole) > 0.0 {
+            hole.reverse();
+        }
+    }
+    holes.sort_by(|a, b| max_uv_u(b).total_cmp(&max_uv_u(a)));
+    for hole in &holes {
+        if let Some((outer_index, hole_index)) = crate::brep::bridge_hole(&outer, hole) {
+            crate::brep::merge_hole(&mut outer, hole, outer_index, hole_index);
+        }
+    }
+    crate::brep::ear_clip(&outer)
+        .into_iter()
+        .map(|[a, b, c]| [outer[a], outer[b], outer[c]])
+        .collect()
+}
+
+/// Intersection of `polygon` with the trim region, as disjoint polygons.
+/// A polygon fully inside the region is returned whole (no arbitrary
+/// splits along the triangulation).
+fn region_pieces(polygon: &[[f64; 2]], triangles: &[[[f64; 2]; 3]]) -> Vec<Vec<[f64; 2]>> {
+    if polygon.len() < 3 || triangles.is_empty() {
+        return Vec::new();
+    }
+    let target = uv_area(polygon).abs();
+    if target < 1e-14 {
+        return Vec::new();
+    }
+    let mut pieces: Vec<Vec<[f64; 2]>> = Vec::new();
+    let mut covered = 0.0;
+    for triangle in triangles {
+        let piece = clip_polygon_convex(polygon, triangle);
+        let area = uv_area(&piece).abs();
+        if area > 1e-14 {
+            covered += area;
+            pieces.push(piece);
+        }
+    }
+    if target - covered <= 1e-6 * target {
+        return vec![polygon.to_vec()];
+    }
+    pieces
+}
+
+/// Parameter `t` where segment `a -> b` crosses segment `c -> d`.
+fn segment_intersection_param(
+    a: [f64; 2],
+    b: [f64; 2],
+    c: [f64; 2],
+    d: [f64; 2],
+) -> Option<f64> {
+    let r = [b[0] - a[0], b[1] - a[1]];
+    let s = [d[0] - c[0], d[1] - c[1]];
+    let denom = r[0] * s[1] - r[1] * s[0];
+    if denom.abs() < 1e-15 {
+        return None;
+    }
+    let ca = [c[0] - a[0], c[1] - a[1]];
+    let t = (ca[0] * s[1] - ca[1] * s[0]) / denom;
+    let u = (ca[0] * r[1] - ca[1] * r[0]) / denom;
+    if (-1e-12..=1.0 + 1e-12).contains(&t) && (-1e-12..=1.0 + 1e-12).contains(&u) {
+        Some(t.clamp(0.0, 1.0))
+    } else {
+        None
+    }
+}
+
+/// Splits segment `a -> b` at every trim loop crossing and keeps the
+/// intervals whose midpoint lies inside the region.
+fn clip_segment_to_region(
+    a: [f64; 2],
+    b: [f64; 2],
+    loops: &[Vec<[f64; 2]>],
+    triangles: &[[[f64; 2]; 3]],
+) -> Vec<([f64; 2], [f64; 2])> {
+    let mut params = vec![0.0, 1.0];
+    for lp in loops {
+        let count = lp.len();
+        for i in 0..count {
+            if let Some(t) = segment_intersection_param(a, b, lp[i], lp[(i + 1) % count]) {
+                params.push(t);
+            }
+        }
+    }
+    params.sort_by(f64::total_cmp);
+    params.dedup_by(|x, y| (*x - *y).abs() < 1e-9);
+    let lerp = |t: f64| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    let mut out = Vec::new();
+    for window in params.windows(2) {
+        let (t0, t1) = (window[0], window[1]);
+        if t1 - t0 < 1e-9 {
+            continue;
+        }
+        if point_in_region(lerp((t0 + t1) * 0.5), triangles) {
+            out.push((lerp(t0), lerp(t1)));
+        }
+    }
+    out
+}
+
+/// Outward unit surface normal at `uv`, honouring a reversed face.
+fn surface_normal(surface: &NurbsSurface, reversed: bool, uv: [f64; 2]) -> Vec3 {
+    let normal = unit_or(surface.normal(uv[0], uv[1]), Vec3::unit_z());
+    if reversed {
+        normal.scale(-1.0)
+    } else {
+        normal
+    }
+}
+
+/// Insets a pane polygon by the physical distance `inset` (moved toward its
+/// centroid in 3D, then projected back to UV).  Falls back to the input
+/// when the inset would collapse the pane.
+fn inset_pane_uv(surface: &NurbsSurface, uv: &[[f64; 2]], inset: f64) -> Vec<[f64; 2]> {
+    if !inset.is_finite() || inset <= 0.0 || uv.len() < 3 {
+        return uv.to_vec();
+    }
+    let corners: Vec<Vec3> = uv
+        .iter()
+        .map(|p| surface.evaluate(p[0], p[1]))
+        .collect();
+    let centroid = average(&corners);
+    let moved = inset_toward(&corners, centroid, inset, 0.45);
+    let projected: Vec<[f64; 2]> = moved
+        .iter()
+        .map(|p| {
+            let (u, v, _, _) = surface.closest_uv(*p);
+            [u, v]
+        })
+        .collect();
+    let projected = uv_clean(&projected, 1e-12);
+    if projected.len() < 3 || uv_area(&projected).abs() < uv_area(uv).abs() * 0.05 {
+        uv.to_vec()
+    } else {
+        projected
+    }
+}
+
+/// Exact trimmed NURBS glass pane: one [`BrepFace`] over the face surface
+/// trimmed by `uv`, plus its tessellation with smooth analytic normals.
+fn glass_pane(
+    surface: &NurbsSurface,
+    reversed: bool,
+    uv: &[[f64; 2]],
+    name: &str,
+) -> Option<(BrepSolid, TriMesh)> {
+    let polygon = uv_clean(uv, 1e-12);
+    if polygon.len() < 3 || uv_area(&polygon).abs() < 1e-14 {
+        return None;
+    }
+    let brep_face = BrepFace::from_uv_loops(surface.clone(), vec![polygon], reversed).ok()?;
+    let mesh = brep_face.tessellate(4, 4, name);
+    Some((BrepSolid::join(vec![brep_face], name), mesh))
+}
+
+/// Exact NURBS strut along `a -> b`: a capped prism whose cross-section is
+/// `width` wide in the surface and `depth` deep along the surface normal.
+fn strut_brep(
+    surface: &NurbsSurface,
+    reversed: bool,
+    a: [f64; 2],
+    b: [f64; 2],
+    width: f64,
+    depth: f64,
+) -> Option<BrepSolid> {
+    let p0 = surface.evaluate(a[0], a[1]);
+    let p1 = surface.evaluate(b[0], b[1]);
+    let axis = p1.sub(p0);
+    let length = axis.length();
+    if !length.is_finite() || length < 1e-9 {
+        return None;
+    }
+    let tangent = axis.scale(1.0 / length);
+    let normal = unit_or(
+        surface_normal(surface, reversed, a).add(surface_normal(surface, reversed, b)),
+        surface_normal(surface, reversed, a),
+    );
+    let projected = normal.sub(tangent.scale(normal.dot(tangent)));
+    let up = if projected.length() > 1e-10 {
+        projected.normalize()
+    } else {
+        any_perpendicular(tangent)
+    };
+    let side = {
+        let candidate = up.cross(tangent);
+        if candidate.length() > 1e-12 {
+            candidate.normalize()
+        } else {
+            any_perpendicular(tangent)
+        }
+    };
+    let depth_dir = tangent.cross(side);
+    let half_w = width * 0.5;
+    let half_d = depth * 0.5;
+    let ring = [
+        p0.sub(side.scale(half_w)).sub(depth_dir.scale(half_d)),
+        p0.add(side.scale(half_w)).sub(depth_dir.scale(half_d)),
+        p0.add(side.scale(half_w)).add(depth_dir.scale(half_d)),
+        p0.sub(side.scale(half_w)).add(depth_dir.scale(half_d)),
+    ];
+    let profile = NurbsCurve::polyline(&ring, true).ok()?;
+    Some(BrepSolid::extrude_capped(&profile, axis))
+}
+
+/// Trimmed diagrid B-Rep: exact NURBS struts and glass panes clipped to a
+/// face's UV trim loops.
+///
+/// Diamond cells are generated on the `u_divs x v_divs` parameter grid
+/// (like [`panelize_diagrid`]) and clipped against `face.uv_loops` (outer
+/// boundary and holes; the full `[u0, u1] x [v0, v1]` domain when empty), so
+/// no glass pane or strut leaves a trimmed opening.  Each surviving pane
+/// becomes an exact trimmed [`NurbsSurface`] [`BrepSolid`] plus smooth
+/// analytic-normal triangles; each surviving diagrid edge becomes an exact
+/// extruded NURBS [`BrepSolid`] strut plus a smooth strut mesh.
+///
+/// `strut_w` / `strut_d` are the strut cross-section width and depth, and
+/// `inset_glass` is the physical clearance between the glass pane and the
+/// strut centreline.
+///
+/// Returns `(frame_breps, glass_breps, frame_mesh, glass_mesh)`.
+pub fn panelize_diagrid_brep(
+    face: &BrepFace,
+    u_divs: usize,
+    v_divs: usize,
+    strut_w: f64,
+    strut_d: f64,
+    inset_glass: f64,
+) -> (Vec<BrepSolid>, Vec<BrepSolid>, TriMesh, TriMesh) {
+    let u_divs = u_divs.max(2);
+    let v_divs = v_divs.max(2);
+    let strut_w = positive_or(strut_w, 0.1);
+    let strut_d = positive_or(strut_d, 0.15);
+    let inset = if inset_glass.is_finite() && inset_glass > 0.0 {
+        inset_glass
+    } else {
+        0.0
+    };
+    let surface = &face.surface;
+    let (u0, u1) = surface.domain_u();
+    let (v0, v1) = surface.domain_v();
+
+    // Trim region in UV (outer first, then holes).
+    let loops: Vec<Vec<[f64; 2]>> = if face.uv_loops.is_empty() {
+        vec![vec![[u0, v0], [u1, v0], [u1, v1], [u0, v1]]]
+    } else {
+        face.uv_loops
+            .iter()
+            .map(|lp| uv_clean(lp, 1e-9))
+            .filter(|lp| lp.len() >= 3)
+            .collect()
+    };
+    let triangles = region_triangles(&loops);
+
+    let param = |i: i32, j: i32| -> [f64; 2] {
+        [
+            u0 + (u1 - u0) * i as f64 / u_divs as f64,
+            v0 + (v1 - v0) * j as f64 / v_divs as f64,
+        ]
+    };
+    let inside_index = |i: i32, j: i32| {
+        i >= 0 && j >= 0 && i <= u_divs as i32 && j <= v_divs as i32
+    };
+
+    let mut frame_breps: Vec<BrepSolid> = Vec::new();
+    let mut glass_breps: Vec<BrepSolid> = Vec::new();
+    let mut frame_mesh = TriMesh::new("Diagrid Frames").with_color([95, 100, 112]);
+    let mut glass_mesh = TriMesh::new("Diagrid Glass Panels").with_color([130, 190, 225]);
+    let mut edges: HashSet<((usize, usize), (usize, usize))> = HashSet::new();
+
+    let offsets: [(i32, i32); 4] = [(-1, 0), (0, -1), (1, 0), (0, 1)];
+    for ci in 0..=u_divs as i32 {
+        for cj in 0..=v_divs as i32 {
+            if (ci + cj) % 2 != 0 {
+                continue;
+            }
+            let diamond: Vec<[i32; 2]> = offsets
+                .iter()
+                .map(|(dx, dy)| [ci + dx, cj + dy])
+                .collect();
+            for k in 0..4 {
+                let a = diamond[k];
+                let b = diamond[(k + 1) % 4];
+                if inside_index(a[0], a[1]) && inside_index(b[0], b[1]) {
+                    edges.insert(edge_key(
+                        (a[0] as usize, a[1] as usize),
+                        (b[0] as usize, b[1] as usize),
+                    ));
+                }
+            }
+            let polygon: Vec<(f64, f64)> = diamond
+                .iter()
+                .map(|p| {
+                    let uv = param(p[0], p[1]);
+                    (uv[0], uv[1])
+                })
+                .collect();
+            let clipped: Vec<[f64; 2]> = clip_polygon_rect(&polygon, u0, u1, v0, v1)
+                .into_iter()
+                .map(|(u, v)| [u, v])
+                .collect();
+            let clipped = uv_clean(&clipped, 1e-12);
+            if clipped.len() < 3 || uv_area(&clipped).abs() < 1e-14 {
+                continue;
+            }
+            for piece in region_pieces(&clipped, &triangles) {
+                let pane_uv = inset_pane_uv(surface, &piece, inset);
+                if let Some((solid, mesh)) =
+                    glass_pane(surface, face.reversed, &pane_uv, "Diagrid Glass Pane")
+                {
+                    glass_breps.push(solid);
+                    glass_mesh.merge(&mesh);
+                }
+            }
+        }
+    }
+
+    // Perimeter edge ring so the boundary is always closed.
+    for i in 0..u_divs {
+        edges.insert(edge_key((i, 0), (i + 1, 0)));
+        edges.insert(edge_key((i, v_divs), (i + 1, v_divs)));
+    }
+    for j in 0..v_divs {
+        edges.insert(edge_key((0, j), (0, j + 1)));
+        edges.insert(edge_key((u_divs, j), (u_divs, j + 1)));
+    }
+
+    for (a, b) in &edges {
+        let pa = param(a.0 as i32, a.1 as i32);
+        let pb = param(b.0 as i32, b.1 as i32);
+        for (sa, sb) in clip_segment_to_region(pa, pb, &loops, &triangles) {
+            if let Some(strut) = strut_brep(surface, face.reversed, sa, sb, strut_w, strut_d) {
+                frame_breps.push(strut);
+            }
+            let normal = unit_or(
+                surface_normal(surface, face.reversed, sa)
+                    .add(surface_normal(surface, face.reversed, sb)),
+                surface_normal(surface, face.reversed, sa),
+            );
+            if let Some(mesh) = oriented_strut(
+                surface.evaluate(sa[0], sa[1]),
+                surface.evaluate(sb[0], sb[1]),
+                normal,
+                strut_w,
+                strut_d,
+            ) {
+                frame_mesh.merge(&mesh);
+            }
+        }
+    }
+    if !frame_mesh.positions.is_empty() {
+        frame_mesh.compute_smooth_normals();
+    }
+    (frame_breps, glass_breps, frame_mesh, glass_mesh)
+}
+
+// ---------------------------------------------------------------------------
 // 5. Hexagonal grid
 // ---------------------------------------------------------------------------
 
@@ -997,6 +1486,48 @@ mod tests {
         bbox.max.sub(bbox.min)
     }
 
+    fn polygon_contains(p: [f64; 2], polygon: &[[f64; 2]]) -> bool {
+        let mut inside = false;
+        let count = polygon.len();
+        for i in 0..count {
+            let a = polygon[i];
+            let b = polygon[(i + 1) % count];
+            if (a[1] > p[1]) != (b[1] > p[1]) {
+                let x = a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
+                if x > p[0] {
+                    inside = !inside;
+                }
+            }
+        }
+        inside
+    }
+
+    fn polygon_distance(p: [f64; 2], polygon: &[[f64; 2]]) -> f64 {
+        let count = polygon.len();
+        let mut best = f64::INFINITY;
+        for i in 0..count {
+            let a = polygon[i];
+            let b = polygon[(i + 1) % count];
+            let edge = [b[0] - a[0], b[1] - a[1]];
+            let len2 = edge[0] * edge[0] + edge[1] * edge[1];
+            let t = if len2 > 1e-30 {
+                (((p[0] - a[0]) * edge[0] + (p[1] - a[1]) * edge[1]) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let d = [
+                a[0] + edge[0] * t - p[0],
+                a[1] + edge[1] * t - p[1],
+            ];
+            best = best.min((d[0] * d[0] + d[1] * d[1]).sqrt());
+        }
+        best
+    }
+
+    fn strictly_inside(p: [f64; 2], polygon: &[[f64; 2]], margin: f64) -> bool {
+        polygon_contains(p, polygon) && polygon_distance(p, polygon) > margin
+    }
+
     #[test]
     fn surface_from_grid_builds_smooth_dome() {
         let grid = dome_grid(5, 2.0, 1.5);
@@ -1099,6 +1630,67 @@ mod tests {
         assert_valid_mesh(&frames2);
         assert!(panels2.positions.is_empty());
         assert_eq!(frames2.triangle_count(), frames.triangle_count());
+    }
+
+    #[test]
+    fn panelize_diagrid_brep_respects_trim_loops() {
+        let plane = surface_from_grid(&flat_grid(4, 2.0), 2, 2).expect("plane");
+        let outer = vec![[0.05, 0.1], [0.55, 0.1], [0.55, 0.9], [0.05, 0.9]];
+        let hole = vec![[0.25, 0.35], [0.45, 0.35], [0.45, 0.65], [0.25, 0.65]];
+        let face = BrepFace::from_uv_loops(plane, vec![outer.clone(), hole.clone()], false)
+            .expect("trimmed face");
+
+        let (frame_breps, glass_breps, frame_mesh, glass_mesh) =
+            panelize_diagrid_brep(&face, 4, 4, 0.06, 0.1, 0.02);
+        assert!(!frame_breps.is_empty(), "no frame BrepSolids");
+        assert!(!glass_breps.is_empty(), "no glass BrepSolids");
+        for solid in frame_breps.iter().chain(glass_breps.iter()) {
+            assert!(!solid.faces.is_empty(), "empty BrepSolid '{}'", solid.name);
+            for brep_face in &solid.faces {
+                assert!(!brep_face.surface.control_points.is_empty());
+            }
+        }
+        assert!(!frame_mesh.positions.is_empty());
+        assert!(!glass_mesh.positions.is_empty());
+        assert_eq!(frame_mesh.normals.len(), frame_mesh.positions.len());
+        assert_eq!(glass_mesh.normals.len(), glass_mesh.positions.len());
+
+        // Panes are clipped to the outer loop and never enter the hole.
+        for solid in &glass_breps {
+            for brep_face in &solid.faces {
+                for uv_loop in &brep_face.uv_loops {
+                    for uv in uv_loop {
+                        assert!(
+                            polygon_contains(*uv, &outer) || polygon_distance(*uv, &outer) < 1e-7,
+                            "glass pane outside the trim loop at {uv:?}"
+                        );
+                        assert!(
+                            !strictly_inside(*uv, &hole, 1e-9),
+                            "glass pane inside the hole at {uv:?}"
+                        );
+                    }
+                }
+            }
+        }
+
+        // The tessellated glass stays inside the trim region.
+        for point in &glass_mesh.positions {
+            let (u, v, _, _) = face.surface.closest_uv(Vec3::from_f32(*point));
+            assert!(u <= 0.55 + 1e-7, "glass mesh past the trim boundary at u = {u}");
+            assert!(
+                !strictly_inside([u, v], &hole, 1e-7),
+                "glass mesh in the hole at ({u}, {v})"
+            );
+        }
+        // Struts are clipped too; only their half-width may overhang.
+        for point in &frame_mesh.positions {
+            let (u, v, _, _) = face.surface.closest_uv(Vec3::from_f32(*point));
+            assert!(u <= 0.55 + 0.01, "strut past the trim boundary at u = {u}");
+            assert!(
+                !strictly_inside([u, v], &hole, 0.02),
+                "strut in the hole at ({u}, {v})"
+            );
+        }
     }
 
     #[test]

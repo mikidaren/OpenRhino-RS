@@ -327,6 +327,64 @@ impl NurbsCurve {
         Self::build_from_weighted(points, degree, closed)
     }
 
+    /// Curve from (unweighted positions, per-point weights) of the
+    /// given degree.
+    ///
+    /// `degree` may be any value in `1..=7`; it is clamped to that
+    /// range and further clamped to `points.len() - 1` (for a
+    /// closed curve, to the count after closing). Requires at
+    /// least two points, exactly one weight per point, and every
+    /// weight finite and strictly positive. Open curves use a
+    /// clamped uniform knot vector over `[0, 1]`. A closed curve
+    /// whose first and last points differ is closed cleanly by
+    /// appending the first weighted point at the end (a duplicated
+    /// closing point is dropped first), also with a uniform
+    /// clamped knot vector, so it starts and ends at the same
+    /// point.
+    pub fn from_weighted_points(
+        points: &[Vec3],
+        weights: &[f64],
+        degree: usize,
+        closed: bool,
+    ) -> NurbsResult<Self> {
+        if points.len() < 2 {
+            return Err(invalid("from_weighted_points requires at least two points"));
+        }
+        if weights.len() != points.len() {
+            return Err(invalid(format!(
+                "expected {} weights for {} points, got {}",
+                points.len(),
+                points.len(),
+                weights.len()
+            )));
+        }
+        for (i, (&pos, &weight)) in points.iter().zip(weights).enumerate() {
+            if !finite_vec(pos) {
+                return Err(invalid(format!("point {i} must be finite")));
+            }
+            if !weight.is_finite() || weight <= 0.0 {
+                return Err(invalid(format!(
+                    "weight {i} must be positive and finite, got {weight}"
+                )));
+            }
+        }
+        let mut cps: Vec<ControlPoint> = points
+            .iter()
+            .zip(weights)
+            .map(|(&pos, &weight)| ControlPoint::new(pos, weight))
+            .collect();
+        if closed {
+            if cps.len() > 1 && cps[0].pos.distance(cps[cps.len() - 1].pos) < 1e-9 {
+                cps.pop();
+            }
+            let first = cps[0];
+            cps.push(first);
+        }
+        let eff = degree.clamp(1, 7).min(cps.len() - 1);
+        let knots = clamped_uniform_knots(cps.len(), eff);
+        Self::new(eff, knots, cps, closed)
+    }
+
     /// Straight line from `a` to `b` (degree 1, domain `[0, 1]`).
     pub fn line(a: Vec3, b: Vec3) -> Self {
         Self {
@@ -727,6 +785,49 @@ impl NurbsCurve {
         self.derivative(u).normalize()
     }
 
+    /// Exact second derivative `C''(u)` (zero for a degree-0 or
+    /// single-point curve). With the homogeneous curve `A(u)` and
+    /// weight `W(u)` (`C = A / W`, `A = C * W`), differentiating
+    /// twice gives `A'' = C'' * W + 2 * C' * W' + C * W''`, hence
+    /// `C'' = (A'' - 2 * C' * W' - C * W'') / W` using the
+    /// homogeneous first and second derivatives from
+    /// [`ders_basis_funs`].
+    pub fn second_derivative(&self, u: f64) -> Vec3 {
+        if self.control_points.len() <= 1 || self.degree == 0 {
+            return Vec3::zero();
+        }
+        let u = self.clamp_to_domain(u);
+        let span = self.span_at(u);
+        let ders = ders_basis_funs(span, u, self.degree, 2, &self.knots);
+        let first = span.saturating_sub(self.degree);
+        let mut numerator = Vec3::zero();
+        let mut denominator = 0.0;
+        let mut d_numerator = Vec3::zero();
+        let mut d_denominator = 0.0;
+        let mut dd_numerator = Vec3::zero();
+        let mut dd_denominator = 0.0;
+        for k in 0..=self.degree {
+            let idx = first + k;
+            if idx >= self.control_points.len() {
+                continue;
+            }
+            let cp = &self.control_points[idx];
+            numerator = numerator + cp.pos.scale(ders[0][k] * cp.weight);
+            denominator += ders[0][k] * cp.weight;
+            d_numerator = d_numerator + cp.pos.scale(ders[1][k] * cp.weight);
+            d_denominator += ders[1][k] * cp.weight;
+            dd_numerator = dd_numerator + cp.pos.scale(ders[2][k] * cp.weight);
+            dd_denominator += ders[2][k] * cp.weight;
+        }
+        if denominator.abs() < 1e-300 {
+            return Vec3::zero();
+        }
+        let point = numerator.scale(1.0 / denominator);
+        let d_point = (d_numerator - point.scale(d_denominator)).scale(1.0 / denominator);
+        (dd_numerator - d_point.scale(2.0 * d_denominator) - point.scale(dd_denominator))
+            .scale(1.0 / denominator)
+    }
+
     /// Boehm single knot insertion at `u` (strictly inside the
     /// domain, multiplicity below `degree`). Performed in
     /// homogeneous coordinates, so the rational shape is preserved
@@ -886,6 +987,94 @@ impl NurbsCurve {
                 closed: false,
             },
         ))
+    }
+
+    /// Split the curve at `t`; alias for [`NurbsCurve::split`].
+    pub fn split_at(&self, t: f64) -> NurbsResult<(Self, Self)> {
+        self.split(t)
+    }
+
+    /// Closest point on the curve to `point`, returned as
+    /// `(u, C(u), |C(u) - point|)`.
+    ///
+    /// A dense uniform sampling (513 parameters over the domain)
+    /// brackets the global nearest sample; Newton iteration on
+    /// `g(u) = (C(u) - point) . C'(u)` with
+    /// `g'(u) = |C'(u)|^2 + (C(u) - point) . C''(u)` then refines
+    /// the parameter inside that bracket. The best parameter seen
+    /// (dense sample or any Newton iterate) wins, so the result is
+    /// never worse than the dense sample.
+    pub fn closest_param(&self, point: Vec3) -> (f64, Vec3, f64) {
+        let (lo, hi) = self.domain();
+        if self.control_points.is_empty() {
+            return (lo, Vec3::zero(), point.length());
+        }
+        if self.control_points.len() == 1 {
+            let pos = self.control_points[0].pos;
+            return (0.5 * (lo + hi), pos, pos.distance(point));
+        }
+        if !(hi > lo) || !point.x.is_finite() || !point.y.is_finite() || !point.z.is_finite() {
+            let nearest = self.evaluate(lo);
+            return (lo, nearest, nearest.distance(point));
+        }
+        const DENSE: usize = 512;
+        let mut best_i = 0usize;
+        let mut best_u = lo;
+        let mut best_point = self.evaluate(lo);
+        let mut best_dist = best_point.distance(point);
+        for i in 1..=DENSE {
+            let u = lo + (hi - lo) * i as f64 / DENSE as f64;
+            let candidate = self.evaluate(u);
+            let dist = candidate.distance(point);
+            if dist < best_dist {
+                best_dist = dist;
+                best_u = u;
+                best_point = candidate;
+                best_i = i;
+            }
+        }
+        let bracket_lo = if best_i == 0 {
+            lo
+        } else {
+            lo + (hi - lo) * (best_i - 1) as f64 / DENSE as f64
+        };
+        let bracket_hi = if best_i >= DENSE {
+            hi
+        } else {
+            lo + (hi - lo) * (best_i + 1) as f64 / DENSE as f64
+        };
+        let mut u = best_u;
+        for _ in 0..50 {
+            let curve_point = self.evaluate(u);
+            let dist = curve_point.distance(point);
+            if dist < best_dist {
+                best_dist = dist;
+                best_u = u;
+                best_point = curve_point;
+            }
+            let diff = curve_point - point;
+            let first = self.derivative(u);
+            let second = self.second_derivative(u);
+            let g = diff.dot(first);
+            let gp = first.dot(first) + diff.dot(second);
+            if !g.is_finite() || !gp.is_finite() || gp <= 1e-300 {
+                break;
+            }
+            let next = (u - g / gp).clamp(bracket_lo, bracket_hi);
+            if !next.is_finite() || (next - u).abs() <= 1e-13 * (hi - lo) {
+                u = next;
+                break;
+            }
+            u = next;
+        }
+        let curve_point = self.evaluate(u);
+        let dist = curve_point.distance(point);
+        if dist < best_dist {
+            best_u = u;
+            best_point = curve_point;
+            best_dist = dist;
+        }
+        (best_u, best_point, best_dist)
     }
 
     fn split_degree_zero(&self, u: f64) -> NurbsResult<(Self, Self)> {
@@ -1772,5 +1961,230 @@ mod tests {
         vec_approx(bbox.min, Vec3::new(-1.0, -4.0, 0.0), 1e-12);
         vec_approx(bbox.max, Vec3::new(3.0, 2.0, 5.0), 1e-12);
         assert_eq!(curve.num_control_points(), 2);
+    }
+
+    #[test]
+    fn from_weighted_points_degree5_and_7_rational() {
+        // Degree-5 Bezier (6 points): midpoint uses Bernstein
+        // coefficients (1, 5, 10, 10, 5, 1) / 32 with the weights.
+        let pts5 = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 2.0, 0.0),
+            Vec3::new(2.0, 0.0, 1.0),
+            Vec3::new(3.0, 2.0, 0.0),
+            Vec3::new(4.0, 0.0, 1.0),
+            Vec3::new(5.0, 2.0, 0.0),
+        ];
+        let w5 = [1.0, 2.0, 1.0, 0.5, 1.0, 3.0];
+        let curve5 = NurbsCurve::from_weighted_points(&pts5, &w5, 5, false).unwrap();
+        assert_eq!(curve5.degree, 5);
+        assert_eq!(curve5.control_points.len(), 6);
+        assert!(!curve5.closed);
+        for (cp, &w) in curve5.control_points.iter().zip(&w5) {
+            approx(cp.weight, w, 1e-12);
+        }
+        let bern5 = [1.0, 5.0, 10.0, 10.0, 5.0, 1.0];
+        let mut num = Vec3::zero();
+        let mut den = 0.0;
+        for (i, p) in pts5.iter().enumerate() {
+            num = num + p.scale(bern5[i] * w5[i]);
+            den += bern5[i] * w5[i];
+        }
+        vec_approx(curve5.evaluate(0.5), num.scale(1.0 / den), 1e-12);
+        vec_approx(curve5.evaluate(0.0), pts5[0], 1e-12);
+        vec_approx(curve5.evaluate(1.0), pts5[5], 1e-12);
+        // The rational (weighted) midpoint differs from the
+        // unweighted degree-5 curve at the same points.
+        let plain5 = NurbsCurve::from_control_points(&pts5, 5, false).unwrap();
+        assert!(
+            curve5.evaluate(0.5).distance(plain5.evaluate(0.5)) > 1e-3,
+            "weights must affect the rational shape"
+        );
+
+        // Degree-7 Bezier (8 points) with varying weights.
+        let pts7: Vec<Vec3> = (0..8)
+            .map(|i| {
+                Vec3::new(
+                    i as f64,
+                    ((i * i) % 3) as f64,
+                    (i % 2) as f64 * 0.5,
+                )
+            })
+            .collect();
+        let w7 = [1.0, 0.5, 2.0, 1.0, 1.5, 0.75, 1.0, 2.5];
+        let curve7 = NurbsCurve::from_weighted_points(&pts7, &w7, 7, false).unwrap();
+        assert_eq!(curve7.degree, 7);
+        assert_eq!(curve7.knots.len(), 8 + 7 + 1);
+        assert!(curve7.knots[..8].iter().all(|&k| k == 0.0));
+        assert!(curve7.knots[8..].iter().all(|&k| k == 1.0));
+        let bern7 = [1.0, 7.0, 21.0, 35.0, 35.0, 21.0, 7.0, 1.0];
+        let mut num = Vec3::zero();
+        let mut den = 0.0;
+        for (i, p) in pts7.iter().enumerate() {
+            num = num + p.scale(bern7[i] * w7[i]);
+            den += bern7[i] * w7[i];
+        }
+        vec_approx(curve7.evaluate(0.5), num.scale(1.0 / den), 1e-11);
+        vec_approx(curve7.evaluate(0.0), pts7[0], 1e-12);
+        vec_approx(curve7.evaluate(1.0), pts7[7], 1e-12);
+
+        // Degree 5 with more points than degree + 1 (not Bezier):
+        // weights and count are preserved, ends interpolate the
+        // first / last control points.
+        let pts9: Vec<Vec3> = (0..9)
+            .map(|i| Vec3::new(i as f64 * 0.5, (i % 3) as f64, 0.0))
+            .collect();
+        let w9: Vec<f64> = (0..9).map(|i| 0.5 + 0.25 * i as f64).collect();
+        let curve9 = NurbsCurve::from_weighted_points(&pts9, &w9, 5, false).unwrap();
+        assert_eq!(curve9.degree, 5);
+        assert_eq!(curve9.control_points.len(), 9);
+        for (cp, &w) in curve9.control_points.iter().zip(&w9) {
+            approx(cp.weight, w, 1e-12);
+        }
+        vec_approx(curve9.evaluate(0.0), pts9[0], 1e-12);
+        vec_approx(curve9.evaluate(1.0), pts9[8], 1e-12);
+    }
+
+    #[test]
+    fn from_weighted_points_validation_closed_and_degree_clamp() {
+        let pts = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::new(2.0, 0.0, 0.0),
+        ];
+        // Degree clamped to points.len() - 1.
+        let clamped = NurbsCurve::from_weighted_points(&pts, &[1.0, 2.0, 1.0], 7, false).unwrap();
+        assert_eq!(clamped.degree, 2);
+        let clamped5 = NurbsCurve::from_weighted_points(&pts, &[1.0, 1.0, 1.0], 5, false).unwrap();
+        assert_eq!(clamped5.degree, 2);
+        // Validation failures.
+        assert!(NurbsCurve::from_weighted_points(&pts[..1], &[1.0], 1, false).is_err());
+        assert!(NurbsCurve::from_weighted_points(&pts, &[1.0, 1.0], 1, false).is_err());
+        assert!(NurbsCurve::from_weighted_points(&pts, &[1.0, 0.0, 1.0], 1, false).is_err());
+        assert!(NurbsCurve::from_weighted_points(&pts, &[1.0, -1.0, 1.0], 1, false).is_err());
+        assert!(NurbsCurve::from_weighted_points(&pts, &[1.0, f64::NAN, 1.0], 1, false).is_err());
+        assert!(NurbsCurve::from_weighted_points(&pts, &[1.0, f64::INFINITY, 1.0], 1, false)
+            .is_err());
+        let bad_pt = [pts[0], Vec3::new(f64::NAN, 0.0, 0.0), pts[2]];
+        assert!(NurbsCurve::from_weighted_points(&bad_pt, &[1.0, 1.0, 1.0], 1, false).is_err());
+
+        // Closed without a duplicated closing point: appended
+        // start point, uniform clamped knots, ends meet.
+        let square = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        ];
+        let weights = [1.0, 2.0, 1.0, 0.5];
+        let closed = NurbsCurve::from_weighted_points(&square, &weights, 3, true).unwrap();
+        assert!(closed.closed);
+        assert_eq!(closed.degree, 3);
+        assert_eq!(closed.control_points.len(), 5);
+        approx(closed.control_points[4].weight, weights[0], 1e-12);
+        vec_approx(closed.evaluate(0.0), square[0], 1e-12);
+        vec_approx(closed.evaluate(1.0), square[0], 1e-12);
+        vec_approx(closed.evaluate(0.0), closed.evaluate(1.0), 1e-12);
+        assert!(closed.knots[..4].iter().all(|&k| k == 0.0));
+        assert!(closed.knots[5..].iter().all(|&k| k == 1.0));
+        // With an explicit duplicated closing point the result is
+        // the same closed curve (duplicate dropped, start appended).
+        let mut dup_pts = square.to_vec();
+        dup_pts.push(square[0]);
+        let dup_weights = [1.0, 2.0, 1.0, 0.5, 9.0];
+        let closed_dup =
+            NurbsCurve::from_weighted_points(&dup_pts, &dup_weights, 3, true).unwrap();
+        assert_eq!(closed_dup.control_points.len(), 5);
+        approx(closed_dup.control_points[4].weight, 1.0, 1e-12);
+        vec_approx(closed_dup.evaluate(0.5), closed.evaluate(0.5), 1e-12);
+    }
+
+    #[test]
+    fn closest_param_finds_on_curve_and_offset_points() {
+        let pts = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 2.0, 0.0),
+            Vec3::new(2.0, 2.0, 0.0),
+            Vec3::new(3.0, 1.0, 0.0),
+            Vec3::new(4.0, 0.0, 0.0),
+        ];
+        let curve = NurbsCurve::from_control_points(&pts, 3, false).unwrap();
+        // A point exactly on the curve.
+        for &u_true in &[0.13, 0.37, 0.5, 0.62, 0.91] {
+            let on_curve = curve.evaluate(u_true);
+            let (u, nearest, dist) = curve.closest_param(on_curve);
+            approx(u, u_true, 1e-7);
+            vec_approx(nearest, on_curve, 1e-9);
+            approx(dist, 0.0, 1e-9);
+        }
+        // Offset along the in-plane normal: the nearest parameter
+        // is unchanged and the distance is the offset length.
+        let u_true = 0.62;
+        let tangent = curve.tangent(u_true);
+        let normal = tangent.cross(Vec3::unit_z()).normalize();
+        let offset_point = curve.evaluate(u_true) + normal.scale(0.3);
+        let (u, nearest, dist) = curve.closest_param(offset_point);
+        approx(u, u_true, 1e-6);
+        vec_approx(nearest, curve.evaluate(u_true), 1e-9);
+        approx(dist, 0.3, 1e-9);
+        // Beyond the end along the end tangent: closest is the end.
+        let beyond = curve.end_point() + curve.derivative(1.0);
+        let (u, nearest, dist) = curve.closest_param(beyond);
+        approx(u, 1.0, 1e-12);
+        vec_approx(nearest, curve.end_point(), 1e-12);
+        approx(dist, curve.derivative(1.0).length(), 1e-12);
+        // Before the start likewise.
+        let before = curve.start_point() - curve.derivative(0.0);
+        let (u, _, _) = curve.closest_param(before);
+        approx(u, 0.0, 1e-12);
+        // Second derivative matches finite differences of the first
+        // (away from the interior knot at 0.5, where C''') jumps).
+        let h = 1e-6;
+        for &u0 in &[0.2, 0.37, 0.8] {
+            let numeric = (curve.derivative(u0 + h) - curve.derivative(u0 - h))
+                .scale(1.0 / (2.0 * h));
+            assert!(
+                curve.second_derivative(u0).distance(numeric) < 1e-5,
+                "u={u0} analytic {:?} vs numeric {numeric:?}",
+                curve.second_derivative(u0)
+            );
+        }
+        // Empty curve: origin with the parameter domain start.
+        let empty = NurbsCurve::unchecked(0, vec![0.0, 1.0], Vec::new(), false);
+        let (u, nearest, dist) = empty.closest_param(Vec3::new(3.0, 4.0, 0.0));
+        approx(u, 0.0, 1e-12);
+        vec_approx(nearest, Vec3::zero(), 1e-12);
+        approx(dist, 5.0, 1e-12);
+    }
+
+    #[test]
+    fn split_at_alias_preserves_halves() {
+        let pts = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 2.0, 0.0),
+            Vec3::new(3.0, 2.0, 1.0),
+            Vec3::new(4.0, 0.0, 1.0),
+            Vec3::new(5.0, 0.0, 0.0),
+        ];
+        let curve = NurbsCurve::from_control_points(&pts, 3, false).unwrap();
+        let (left, right) = curve.split_at(0.4).unwrap();
+        let (left2, right2) = curve.split(0.4).unwrap();
+        assert_eq!(left, left2);
+        assert_eq!(right, right2);
+        assert_eq!(left.domain(), (0.0, 0.4));
+        assert_eq!(right.domain(), (0.4, 1.0));
+        vec_approx(left.end_point(), curve.evaluate(0.4), 1e-12);
+        vec_approx(right.start_point(), curve.evaluate(0.4), 1e-12);
+        for step in 0..=10 {
+            let t = step as f64 / 10.0;
+            vec_approx(left.evaluate(0.4 * t), curve.evaluate(0.4 * t), 1e-10);
+            vec_approx(
+                right.evaluate(0.4 + 0.6 * t),
+                curve.evaluate(0.4 + 0.6 * t),
+                1e-10,
+            );
+        }
+        assert!(curve.split_at(0.0).is_err());
+        assert!(curve.split_at(1.0).is_err());
     }
 }

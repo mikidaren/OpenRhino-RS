@@ -101,6 +101,7 @@ fn brep_solid_from_repr(repr: BrepSolidRepr) -> openrhino_nurbs::BrepSolid {
             .map(|face| openrhino_nurbs::BrepFace {
                 surface: face.surface,
                 reversed: face.reversed,
+                uv_loops: Vec::new(),
                 loops: face
                     .loops
                     .into_iter()

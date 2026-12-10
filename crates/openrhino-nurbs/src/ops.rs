@@ -3,7 +3,8 @@
 //! curve extraction, and differential (Gaussian / mean / principal)
 //! surface curvature analysis.
 
-use crate::{ControlPoint, NurbsCurve, NurbsSurface};
+use crate::basis::{basis_funs, find_span};
+use crate::{ControlPoint, NurbsCurve, NurbsError, NurbsResult, NurbsSurface};
 use openrhino_geom::Vec3;
 
 fn finite_vec(v: Vec3) -> bool {
@@ -382,6 +383,574 @@ pub fn nurbs_surface_curvature(surface: &NurbsSurface, u: f64, v: f64) -> Surfac
     }
 }
 
+fn invalid(message: impl Into<String>) -> NurbsError {
+    NurbsError::Invalid(message.into())
+}
+
+/// Solve `matrix * x = rhs` (right-hand sides packed as points) by
+/// Gauss-Jordan elimination with partial pivoting.
+fn solve_linear_system(matrix: Vec<Vec<f64>>, rhs: &[Vec3]) -> NurbsResult<Vec<Vec3>> {
+    let n = rhs.len();
+    if n == 0 || matrix.len() != n || matrix.iter().any(|row| row.len() != n) {
+        return Err(invalid("interpolation system is not square"));
+    }
+    let mut aug: Vec<Vec<f64>> = matrix
+        .into_iter()
+        .zip(rhs)
+        .map(|(row, b)| {
+            let mut r = row;
+            r.push(b.x);
+            r.push(b.y);
+            r.push(b.z);
+            r
+        })
+        .collect();
+    for col in 0..n {
+        let mut pivot = col;
+        let mut best = aug[col][col].abs();
+        for r in (col + 1)..n {
+            let candidate = aug[r][col].abs();
+            if candidate > best {
+                best = candidate;
+                pivot = r;
+            }
+        }
+        if best < 1e-14 {
+            return Err(invalid("interpolation system is singular"));
+        }
+        if pivot != col {
+            aug.swap(pivot, col);
+        }
+        let pivot_value = aug[col][col];
+        for r in 0..n {
+            if r == col {
+                continue;
+            }
+            let factor = aug[r][col] / pivot_value;
+            if factor == 0.0 {
+                continue;
+            }
+            for c in col..(n + 3) {
+                let value = aug[col][c] * factor;
+                aug[r][c] -= value;
+            }
+        }
+    }
+    Ok((0..n)
+        .map(|i| {
+            Vec3::new(
+                aug[i][n] / aug[i][i],
+                aug[i][n + 1] / aug[i][i],
+                aug[i][n + 2] / aug[i][i],
+            )
+        })
+        .collect())
+}
+
+/// `count` points on `curve` at uniform arc length. With
+/// `distinct_closed` the points are the distinct points around
+/// the loop (the last is not a repeat of the first); otherwise
+/// both ends are included.
+fn arc_length_resample(curve: &NurbsCurve, count: usize, distinct_closed: bool) -> Vec<Vec3> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let (lo, hi) = curve.domain();
+    if !(hi > lo) {
+        return vec![curve.evaluate(lo); count];
+    }
+    const DENSE: usize = 2048;
+    let mut dense = Vec::with_capacity(DENSE + 1);
+    let mut cumulative = Vec::with_capacity(DENSE + 1);
+    let mut total = 0.0;
+    let mut previous: Option<Vec3> = None;
+    for i in 0..=DENSE {
+        let u = lo + (hi - lo) * i as f64 / DENSE as f64;
+        let point = curve.evaluate(u);
+        if let Some(prev) = previous {
+            total += prev.distance(point);
+        }
+        previous = Some(point);
+        dense.push(point);
+        cumulative.push(total);
+    }
+    if !total.is_finite() || total <= 1e-300 {
+        return vec![dense[0]; count];
+    }
+    let mut result = Vec::with_capacity(count);
+    let mut segment = 0usize;
+    for i in 0..count {
+        let target = if distinct_closed {
+            total * i as f64 / count as f64
+        } else if count == 1 {
+            0.0
+        } else {
+            total * i as f64 / (count - 1) as f64
+        };
+        while segment + 1 < cumulative.len() && cumulative[segment + 1] < target {
+            segment += 1;
+        }
+        if segment + 1 >= dense.len() {
+            result.push(dense[dense.len() - 1]);
+        } else {
+            let seg_len = cumulative[segment + 1] - cumulative[segment];
+            let t = if seg_len > 0.0 {
+                ((target - cumulative[segment]) / seg_len).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            result.push(dense[segment].lerp(dense[segment + 1], t));
+        }
+    }
+    result
+}
+
+/// Global interpolation of `points` at the given `degree`
+/// (`1..=7`, clamped to `points.len() - 1`): chord-length
+/// parameters, Piegl knot averaging, clamped knots over `[0, 1]`.
+fn global_interpolate_open(points: &[Vec3], degree: usize) -> NurbsResult<NurbsCurve> {
+    let n = points.len();
+    if n < 2 {
+        return Err(invalid("global interpolation requires at least two points"));
+    }
+    if points.iter().any(|p| !finite_vec(*p)) {
+        return Err(invalid("interpolation points must be finite"));
+    }
+    let p = degree.clamp(1, 7).min(n - 1);
+    let mut increments: Vec<f64> = points.windows(2).map(|w| w[0].distance(w[1])).collect();
+    if increments.iter().any(|d| !d.is_finite() || *d <= 0.0) {
+        increments = vec![1.0; n - 1];
+    }
+    let total: f64 = increments.iter().sum();
+    if !total.is_finite() || total <= 0.0 {
+        return Err(invalid("interpolation points must span a positive length"));
+    }
+    let mut params = vec![0.0; n];
+    let mut acc = 0.0;
+    for i in 1..n {
+        acc += increments[i - 1];
+        params[i] = acc / total;
+    }
+    let mut knots = vec![0.0; n + p + 1];
+    for slot in knots.iter_mut().skip(n) {
+        *slot = 1.0;
+    }
+    if n > p + 1 {
+        for j in 1..=(n - p - 1) {
+            let avg: f64 = params[j..(j + p)].iter().sum::<f64>() / p as f64;
+            knots[p + j] = avg;
+        }
+    }
+    let mut matrix = vec![vec![0.0; n]; n];
+    for i in 0..n {
+        if i == 0 {
+            matrix[i][0] = 1.0;
+        } else if i == n - 1 {
+            matrix[i][n - 1] = 1.0;
+        } else {
+            let span = find_span(n - 1, p, params[i], &knots);
+            let basis = basis_funs(span, params[i], p, &knots);
+            for (k, value) in basis.iter().enumerate() {
+                let col = (span + k).saturating_sub(p);
+                if col < n {
+                    matrix[i][col] = *value;
+                }
+            }
+        }
+    }
+    let solved = solve_linear_system(matrix, points)?;
+    let cps: Vec<ControlPoint> = solved.iter().map(|&pos| ControlPoint::unweighted(pos)).collect();
+    NurbsCurve::new(p, knots, cps, false)
+}
+
+/// Periodic global interpolation of the distinct loop points
+/// `points` at the given `degree` (`1..=7`, clamped to
+/// `points.len() - 1`): uniform parameters `i / m`, uniform
+/// periodic knots over `[0, 1]` and cyclically extended control
+/// points (the same construction as the closed cubic
+/// interpolation in `curve.rs`, generalized to any degree).
+fn global_interpolate_closed(points: &[Vec3], degree: usize) -> NurbsResult<NurbsCurve> {
+    let m = points.len();
+    if m < 2 {
+        return Err(invalid("closed interpolation requires at least two points"));
+    }
+    if points.iter().any(|p| !finite_vec(*p)) {
+        return Err(invalid("interpolation points must be finite"));
+    }
+    if m == 2 {
+        return NurbsCurve::polyline(points, true);
+    }
+    let p = degree.clamp(1, 7).min(m - 1);
+    let num_q = m + p;
+    let knots: Vec<f64> = (0..=(m + 2 * p))
+        .map(|j| (j as f64 - p as f64) / m as f64)
+        .collect();
+    let mut matrix = vec![vec![0.0; m]; m];
+    for i in 0..m {
+        let u = i as f64 / m as f64;
+        let span = find_span(num_q - 1, p, u, &knots);
+        let basis = basis_funs(span, u, p, &knots);
+        for (k, value) in basis.iter().enumerate() {
+            let q_idx = (span + k) as i64 - p as i64;
+            let c_idx = (q_idx - 1).rem_euclid(m as i64) as usize;
+            matrix[i][c_idx] += *value;
+        }
+    }
+    let solved = solve_linear_system(matrix, points)?;
+    let cps: Vec<ControlPoint> = (0..num_q)
+        .map(|j| {
+            let idx = (j as i64 - 1).rem_euclid(m as i64) as usize;
+            ControlPoint::unweighted(solved[idx])
+        })
+        .collect();
+    NurbsCurve::new(p, knots, cps, true)
+}
+
+/// Rhino *Crv2View*: build the 3D curve combining a plan (XY)
+/// curve with an elevation curve.
+///
+/// The elevation is auto-detected as an X-Z profile when
+/// `elev_curve`'s X span is at least its Y span, and as a Y-Z
+/// profile otherwise. `plan_xy` is sampled at `samples` points
+/// (at least 2); for each sample the matching elevation
+/// parameter is located by the closest horizontal coordinate
+/// (dense sampling of `elev_curve` followed by Newton refinement
+/// of the horizontal coordinate in the bracketing segment), its
+/// Z is taken, and a smooth degree-3 NURBS curve interpolating
+/// the resulting 3D points `(x, y, z)` is returned.
+pub fn nurbs_crv_2view(
+    plan_xy: &NurbsCurve,
+    elev_curve: &NurbsCurve,
+    samples: usize,
+) -> NurbsResult<NurbsCurve> {
+    plan_xy.validate()?;
+    elev_curve.validate()?;
+    let n = samples.max(2);
+    let (plo, phi) = plan_xy.domain();
+    let (elo, ehi) = elev_curve.domain();
+    if !(phi > plo) || !(ehi > elo) {
+        return Err(invalid("crv2view requires curves with positive-length domains"));
+    }
+    // Auto-detect X-Z vs Y-Z elevation from the sampled spans.
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for i in 0..=256 {
+        let u = elo + (ehi - elo) * i as f64 / 256.0;
+        let p = elev_curve.evaluate(u);
+        min_x = min_x.min(p.x);
+        max_x = max_x.max(p.x);
+        min_y = min_y.min(p.y);
+        max_y = max_y.max(p.y);
+    }
+    let use_x = (max_x - min_x) >= (max_y - min_y);
+    let horizontal = |p: Vec3| if use_x { p.x } else { p.y };
+
+    // Dense elevation samples for the nearest-horizontal search.
+    const DENSE: usize = 1024;
+    let mut elev_horiz = Vec::with_capacity(DENSE + 1);
+    for i in 0..=DENSE {
+        let u = elo + (ehi - elo) * i as f64 / DENSE as f64;
+        elev_horiz.push(horizontal(elev_curve.evaluate(u)));
+    }
+
+    let mut points: Vec<Vec3> = Vec::with_capacity(n);
+    for i in 0..n {
+        let pu = plo + (phi - plo) * i as f64 / (n - 1) as f64;
+        let plan_point = plan_xy.evaluate(pu);
+        let target = horizontal(plan_point);
+        let mut best_idx = 0usize;
+        let mut best_gap = f64::INFINITY;
+        for (idx, &h) in elev_horiz.iter().enumerate() {
+            let gap = (h - target).abs();
+            if gap < best_gap {
+                best_gap = gap;
+                best_idx = idx;
+            }
+        }
+        let bracket_lo = elo
+            + (ehi - elo) * best_idx.saturating_sub(1) as f64 / DENSE as f64;
+        let bracket_hi = elo
+            + (ehi - elo) * (best_idx + 1).min(DENSE) as f64 / DENSE as f64;
+        // Newton refinement of horiz(v) - target = 0 in the bracket.
+        let mut v = elo + (ehi - elo) * best_idx as f64 / DENSE as f64;
+        for _ in 0..32 {
+            let ep = elev_curve.evaluate(v);
+            let ed = elev_curve.derivative(v);
+            let err = horizontal(ep) - target;
+            if !err.is_finite() || err.abs() <= 1e-12 * (1.0 + target.abs()) {
+                break;
+            }
+            let dh = if use_x { ed.x } else { ed.y };
+            if !dh.is_finite() || dh.abs() < 1e-14 {
+                break;
+            }
+            let next = (v - err / dh).clamp(bracket_lo, bracket_hi);
+            if !next.is_finite() {
+                break;
+            }
+            let converged = (next - v).abs() <= 1e-13 * (ehi - elo);
+            v = next;
+            if converged {
+                break;
+            }
+        }
+        let z = elev_curve.evaluate(v).z;
+        let point = Vec3::new(plan_point.x, plan_point.y, z);
+        if points.last().map_or(true, |last: &Vec3| last.distance(point) > 1e-12) {
+            points.push(point);
+        }
+    }
+    if points.len() < 2 {
+        return Err(invalid("crv2view produced fewer than two distinct points"));
+    }
+    NurbsCurve::interpolate_cubic(&points, false)
+}
+
+/// Blend curve joining the end of `c0` to the start of `c1`.
+///
+/// Cubic ($G^1$, degree 3, 4 control points) when `g2 == false`,
+/// quintic ($G^2$, degree 5, 6 control points) when `g2 == true`.
+/// Both are clamped Bezier curves over `[0, 1]` matching the end
+/// positions exactly, with first derivatives scaled by
+/// `bulge0` / `bulge1` (`C'(0) = bulge0 * c0'(end)`,
+/// `C'(1) = bulge1 * c1'(start)`); the quintic additionally
+/// matches the second derivatives (`C''(0) = c0''(end)`,
+/// `C''(1) = c1''(start)`). The bulges must be positive and
+/// finite.
+///
+/// For a Bezier curve `C'(0) = p (P1 - P0)`,
+/// `C'(1) = p (P_p - P_{p-1})`, `C''(0) = p (p - 1) (P2 - 2 P1 +
+/// P0)` and `C''(1) = p (p - 1) (P_p - 2 P_{p-1} + P_{p-2})`,
+/// which gives the interior control points below directly.
+pub fn nurbs_blend_curves(
+    c0: &NurbsCurve,
+    c1: &NurbsCurve,
+    g2: bool,
+    bulge0: f64,
+    bulge1: f64,
+) -> NurbsResult<NurbsCurve> {
+    c0.validate()?;
+    c1.validate()?;
+    if !bulge0.is_finite() || bulge0 <= 0.0 {
+        return Err(invalid(format!(
+            "bulge0 must be positive and finite, got {bulge0}"
+        )));
+    }
+    if !bulge1.is_finite() || bulge1 <= 0.0 {
+        return Err(invalid(format!(
+            "bulge1 must be positive and finite, got {bulge1}"
+        )));
+    }
+    let c0_hi = c0.domain().1;
+    let c1_lo = c1.domain().0;
+    let start = c0.evaluate(c0_hi);
+    let end = c1.evaluate(c1_lo);
+    let d0 = c0.derivative(c0_hi);
+    let d1 = c1.derivative(c1_lo);
+    if !g2 {
+        let p1 = start + d0.scale(bulge0 / 3.0);
+        let p2 = end - d1.scale(bulge1 / 3.0);
+        let cps = vec![
+            ControlPoint::unweighted(start),
+            ControlPoint::unweighted(p1),
+            ControlPoint::unweighted(p2),
+            ControlPoint::unweighted(end),
+        ];
+        return NurbsCurve::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], cps, false);
+    }
+    let s0 = c0.second_derivative(c0_hi);
+    let s1 = c1.second_derivative(c1_lo);
+    // P1/P4 from the (scaled) first derivatives; P2/P3 from the
+    // second derivatives: P2 = S0/20 - P0 + 2 P1,
+    // P3 = S1/20 - P5 + 2 P4.
+    let p1 = start + d0.scale(bulge0 / 5.0);
+    let p2 = start.scale(-1.0) + p1.scale(2.0) + s0.scale(1.0 / 20.0);
+    let p4 = end - d1.scale(bulge1 / 5.0);
+    let p3 = end.scale(-1.0) + p4.scale(2.0) + s1.scale(1.0 / 20.0);
+    let cps = vec![
+        ControlPoint::unweighted(start),
+        ControlPoint::unweighted(p1),
+        ControlPoint::unweighted(p2),
+        ControlPoint::unweighted(p3),
+        ControlPoint::unweighted(p4),
+        ControlPoint::unweighted(end),
+    ];
+    NurbsCurve::new(
+        5,
+        vec![0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+        cps,
+        false,
+    )
+}
+
+/// Rebuild `curve` at the given `degree` (`1..=7`, clamped to
+/// `ctrl_count - 1`) with `ctrl_count` control points: the curve
+/// is resampled at uniform arc length and a global NURBS curve
+/// interpolating those points is built. Closed curves rebuild
+/// as periodic closed curves through the resampled loop points.
+pub fn nurbs_rebuild_curve(
+    curve: &NurbsCurve,
+    degree: usize,
+    ctrl_count: usize,
+) -> NurbsResult<NurbsCurve> {
+    curve.validate()?;
+    if ctrl_count < 2 {
+        return Err(invalid(format!(
+            "rebuild requires at least two control points, got {ctrl_count}"
+        )));
+    }
+    if curve.closed {
+        let points = arc_length_resample(curve, ctrl_count, true);
+        global_interpolate_closed(&points, degree)
+    } else {
+        let points = arc_length_resample(curve, ctrl_count, false);
+        global_interpolate_open(&points, degree)
+    }
+}
+
+/// Orthonormal frame on a curve at one parameter: `origin` on the
+/// curve, unit `tangent` along the curve, and unit `normal` /
+/// `binormal` spanning the perpendicular plane (right-handed:
+/// `binormal = tangent x normal`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CurveFrame {
+    pub origin: Vec3,
+    pub tangent: Vec3,
+    pub normal: Vec3,
+    pub binormal: Vec3,
+}
+
+/// A unit vector perpendicular to the unit vector `tangent`:
+/// the coordinate axis least aligned with `tangent`, projected
+/// onto the perpendicular plane and normalized.
+fn arbitrary_perp(tangent: Vec3) -> Vec3 {
+    // Prefer X on near-ties (within 1e-9 of the minimum |dot|):
+    // a +Y tangent from a curve evaluation can carry a tiny
+    // non-zero X component whose |dot| loses to an exactly-zero
+    // Z |dot|, which would flip the frame normal from +X to +Z.
+    let axes = [Vec3::unit_x(), Vec3::unit_y(), Vec3::unit_z()];
+    let mut dots = [f64::INFINITY; 3];
+    for (i, axis) in axes.iter().enumerate() {
+        dots[i] = axis.dot(tangent).abs();
+    }
+    let min_dot = dots.iter().copied().fold(f64::INFINITY, f64::min);
+    let best = axes
+        .iter()
+        .zip(dots.iter())
+        .find(|(_, d)| **d <= min_dot + 1e-9)
+        .map(|(axis, _)| *axis)
+        .unwrap_or(Vec3::unit_x());
+    (best - tangent.scale(best.dot(tangent))).normalize()
+}
+
+/// Reflection of `v` across the plane with unit normal
+/// `plane_normal` (through the origin).
+fn reflect_across_plane(v: Vec3, plane_normal: Vec3) -> Vec3 {
+    if plane_normal.length() < 1e-300 {
+        return v;
+    }
+    v - plane_normal.scale(2.0 * v.dot(plane_normal))
+}
+
+/// Double-reflection parallel transport of `normal` (perpendicular
+/// to the unit `tangent_from`) to a vector perpendicular to the
+/// unit `tangent_to`, with no twist about the tangent: reflect
+/// across the bisector plane of the two tangents, then across
+/// the tangent plane at the new tangent. The composition is the
+/// minimal rotation taking `tangent_from` to `tangent_to`, i.e.
+/// the discrete rotation-minimizing (Bishop) transport.
+fn transport_normal(normal: Vec3, tangent_from: Vec3, tangent_to: Vec3) -> Vec3 {
+    let bisector = tangent_from + tangent_to;
+    if bisector.length() < 1e-12 {
+        // Opposite tangents: a half-turn about the binormal of
+        // the previous frame sends tangent_from to tangent_to
+        // and normal to -normal.
+        return normal.scale(-1.0);
+    }
+    let after_first = reflect_across_plane(normal, bisector.normalize());
+    reflect_across_plane(after_first, tangent_to)
+}
+
+/// `count` rotation-minimizing (Bishop) perpendicular frames
+/// along `curve`, at parameters uniform over the domain
+/// including both ends (`count == 1` gives the start frame;
+/// `count == 0` or an empty curve gives no frames).
+///
+/// Frames are propagated by double-reflection parallel transport
+/// of the normal from one sampled tangent to the next, so the
+/// normal does not twist about the tangent (twist-free): between
+/// neighbouring frames it rotates only as much as the tangent
+/// itself turns.
+pub fn nurbs_perp_frames(curve: &NurbsCurve, count: usize) -> Vec<CurveFrame> {
+    if count == 0 || curve.control_points.is_empty() {
+        return Vec::new();
+    }
+    let (lo, hi) = curve.domain();
+    let param = |i: usize| {
+        if count == 1 {
+            lo
+        } else {
+            lo + (hi - lo) * i as f64 / (count - 1) as f64
+        }
+    };
+    // Unit tangents along the samples, carrying the previous
+    // tangent over any sample where the derivative vanishes.
+    let mut fallback = Vec3::unit_x();
+    for i in 0..count {
+        let t = curve.tangent(param(i));
+        if t.length() > 1e-12 {
+            fallback = t.normalize();
+            break;
+        }
+    }
+    let mut tangents = Vec::with_capacity(count);
+    let mut previous = fallback;
+    for i in 0..count {
+        let t = curve.tangent(param(i));
+        if t.length() > 1e-12 && t.x.is_finite() && t.y.is_finite() && t.z.is_finite() {
+            previous = t.normalize();
+        }
+        tangents.push(previous);
+    }
+
+    let mut frames = Vec::with_capacity(count);
+    let t0 = tangents[0];
+    let n0 = arbitrary_perp(t0);
+    frames.push(CurveFrame {
+        origin: curve.evaluate(param(0)),
+        tangent: t0,
+        normal: n0,
+        binormal: t0.cross(n0).normalize(),
+    });
+    for i in 1..count {
+        let prev = frames[i - 1];
+        let t = tangents[i];
+        let transported = transport_normal(prev.normal, prev.tangent, t);
+        // Re-orthogonalize against the (possibly re-used) tangent;
+        // fall back to the transported / previous normal, then to
+        // an arbitrary perpendicular, if transport degenerates.
+        let mut n = transported - t.scale(transported.dot(t));
+        if n.length() < 1e-12 {
+            let from_prev = prev.normal - t.scale(prev.normal.dot(t));
+            n = if from_prev.length() >= 1e-12 {
+                from_prev
+            } else {
+                arbitrary_perp(t)
+            };
+        }
+        let n = n.normalize();
+        frames.push(CurveFrame {
+            origin: curve.evaluate(param(i)),
+            tangent: t,
+            normal: n,
+            binormal: t.cross(n).normalize(),
+        });
+    }
+    frames
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -715,5 +1284,416 @@ mod tests {
         approx(c1.gaussian, 1.0 / 9.0, 1e-6);
         approx(c1.mean, 7.0 / (6.0 * 6.0_f64.sqrt()), 1e-6);
         approx(c1.k1 * c1.k2, c1.gaussian, 1e-9);
+    }
+
+    #[test]
+    fn crv2view_xz_elevation_preserves_plan_xy() {
+        // Plan runs along X with Y drifting from -3 to 3; the
+        // elevation is the X-Z parabola through (0,0,0), (5,0,5),
+        // (10,0,0), i.e. z(x) = 20 * (x/10) * (1 - x/10).
+        let plan_pts = [
+            Vec3::new(0.0, -3.0, 0.0),
+            Vec3::new(5.0, 0.0, 0.0),
+            Vec3::new(10.0, 3.0, 0.0),
+        ];
+        let plan = NurbsCurve::interpolate_cubic(&plan_pts, false).unwrap();
+        let elev_pts = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(5.0, 0.0, 5.0),
+            Vec3::new(10.0, 0.0, 0.0),
+        ];
+        let elev = NurbsCurve::interpolate_cubic(&elev_pts, false).unwrap();
+        let view = nurbs_crv_2view(&plan, &elev, 9).unwrap();
+        assert_eq!(view.degree, 3);
+        assert!(!view.closed);
+        vec_approx(view.evaluate(0.0), Vec3::new(0.0, -3.0, 0.0), 1e-9);
+        vec_approx(view.evaluate(1.0), Vec3::new(10.0, 3.0, 0.0), 1e-9);
+        vec_approx(view.evaluate(0.5), Vec3::new(5.0, 0.0, 5.0), 1e-8);
+        // Everywhere the Z follows the elevation parabola in X
+        // (not in Y: at x = 0, y = -3, the Y-Z reading would also
+        // give z = 0 only by coincidence at the ends, but the
+        // mid-height at x = 5 with y = 0 distinguishes them only
+        // through the endpoints above; check the whole profile).
+        for step in 0..=40 {
+            let p = view.evaluate(step as f64 / 40.0);
+            let expected_z = 20.0 * (p.x / 10.0) * (1.0 - p.x / 10.0);
+            assert!(
+                (p.z - expected_z).abs() < 0.08,
+                "x={} z={} expected about {expected_z}",
+                p.x,
+                p.z
+            );
+            assert!(p.z >= -1e-9, "z={}", p.z);
+        }
+        // Empty / degenerate inputs are rejected.
+        let empty = NurbsCurve::unchecked(0, vec![0.0, 1.0], Vec::new(), false);
+        assert!(nurbs_crv_2view(&empty, &elev, 9).is_err());
+        assert!(nurbs_crv_2view(&plan, &empty, 9).is_err());
+    }
+
+    #[test]
+    fn crv2view_yz_elevation_auto_detected() {
+        // Plan runs along Y; the elevation varies in Y-Z (x span
+        // zero, y span 10), so Z must be matched by Y.
+        let plan = NurbsCurve::line(Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 10.0, 0.0));
+        let elev_pts = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 5.0, 4.0),
+            Vec3::new(0.0, 10.0, 0.0),
+        ];
+        let elev = NurbsCurve::interpolate_cubic(&elev_pts, false).unwrap();
+        let view = nurbs_crv_2view(&plan, &elev, 9).unwrap();
+        assert_eq!(view.degree, 3);
+        vec_approx(view.evaluate(0.0), Vec3::new(2.0, 0.0, 0.0), 1e-9);
+        vec_approx(view.evaluate(1.0), Vec3::new(2.0, 10.0, 0.0), 1e-9);
+        vec_approx(view.evaluate(0.5), Vec3::new(2.0, 5.0, 4.0), 1e-8);
+        for step in 0..=20 {
+            let p = view.evaluate(step as f64 / 20.0);
+            approx(p.x, 2.0, 1e-9);
+            let expected_z = 16.0 * (p.y / 10.0) * (1.0 - p.y / 10.0);
+            assert!(
+                (p.z - expected_z).abs() < 0.08,
+                "y={} z={} expected about {expected_z}",
+                p.y,
+                p.z
+            );
+        }
+    }
+
+    #[test]
+    fn blend_g1_cubic_matches_positions_and_scaled_derivatives() {
+        let c0 = NurbsCurve::line(Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0));
+        let c1 = NurbsCurve::line(Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 0.0));
+        let blend = nurbs_blend_curves(&c0, &c1, false, 1.0, 1.0).unwrap();
+        assert_eq!(blend.degree, 3);
+        assert_eq!(blend.control_points.len(), 4);
+        assert_eq!(blend.knots, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]);
+        // The blend joins c0's end to c1's start: both are the
+        // corner (10, 0, 0), so the blend ends there (not at c1's
+        // end (10, 10, 0)), heading along c1's start derivative.
+        vec_approx(blend.evaluate(0.0), Vec3::new(10.0, 0.0, 0.0), 1e-12);
+        vec_approx(blend.evaluate(1.0), Vec3::new(10.0, 0.0, 0.0), 1e-12);
+        vec_approx(blend.derivative(0.0), Vec3::new(10.0, 0.0, 0.0), 1e-12);
+        vec_approx(blend.derivative(1.0), Vec3::new(0.0, 10.0, 0.0), 1e-12);
+        // Interior control points of the unscaled Hermite cubic.
+        vec_approx(
+            blend.control_points[1].pos,
+            Vec3::new(10.0 + 10.0 / 3.0, 0.0, 0.0),
+            1e-12,
+        );
+        vec_approx(
+            blend.control_points[2].pos,
+            Vec3::new(10.0, -10.0 / 3.0, 0.0),
+            1e-12,
+        );
+
+        // Bulges scale the end derivatives.
+        let scaled = nurbs_blend_curves(&c0, &c1, false, 0.5, 2.0).unwrap();
+        vec_approx(scaled.derivative(0.0), Vec3::new(5.0, 0.0, 0.0), 1e-12);
+        vec_approx(scaled.derivative(1.0), Vec3::new(0.0, 20.0, 0.0), 1e-12);
+        vec_approx(scaled.evaluate(0.0), Vec3::new(10.0, 0.0, 0.0), 1e-12);
+        vec_approx(scaled.evaluate(1.0), Vec3::new(10.0, 0.0, 0.0), 1e-12);
+
+        // Directional G1 on curved inputs: end tangents stay
+        // parallel to the source tangents for any bulge.
+        let curved0 = NurbsCurve::from_control_points(
+            &[
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(2.0, 0.0, 0.0),
+                Vec3::new(4.0, 2.0, 0.0),
+                Vec3::new(6.0, 2.0, 0.0),
+            ],
+            3,
+            false,
+        )
+        .unwrap();
+        let curved1 = NurbsCurve::from_control_points(
+            &[
+                Vec3::new(6.0, 2.0, 0.0),
+                Vec3::new(6.0, 4.0, 0.0),
+                Vec3::new(8.0, 6.0, 0.0),
+                Vec3::new(10.0, 6.0, 0.0),
+            ],
+            3,
+            false,
+        )
+        .unwrap();
+        let curved = nurbs_blend_curves(&curved0, &curved1, false, 0.7, 1.3).unwrap();
+        vec_approx(
+            curved.derivative(0.0),
+            curved0.derivative(1.0).scale(0.7),
+            1e-12,
+        );
+        vec_approx(
+            curved.derivative(1.0),
+            curved1.derivative(0.0).scale(1.3),
+            1e-12,
+        );
+        approx(
+            curved.tangent(0.0).dot(curved0.tangent(1.0)),
+            1.0,
+            1e-12,
+        );
+        approx(
+            curved.tangent(1.0).dot(curved1.tangent(0.0)),
+            1.0,
+            1e-12,
+        );
+
+        // Invalid bulges are rejected.
+        assert!(nurbs_blend_curves(&c0, &c1, false, 0.0, 1.0).is_err());
+        assert!(nurbs_blend_curves(&c0, &c1, false, 1.0, -1.0).is_err());
+        assert!(nurbs_blend_curves(&c0, &c1, false, f64::NAN, 1.0).is_err());
+        assert!(nurbs_blend_curves(&c0, &c1, true, 1.0, f64::INFINITY).is_err());
+    }
+
+    #[test]
+    fn blend_g2_quintic_matches_positions_first_and_second_derivatives() {
+        // c0 ends at (6,2,0) heading +X with C'(1) = (6,0,0) and
+        // C''(1) = 6 (P3 - 2 P2 + P1) = (0,-12,0). c1 starts at
+        // the same point heading +Y with C'(0) = (0,6,0) and
+        // C''(0) = 6 (P2 - 2 P1 + P0) = (12,0,0).
+        let c0 = NurbsCurve::from_control_points(
+            &[
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(2.0, 0.0, 0.0),
+                Vec3::new(4.0, 2.0, 0.0),
+                Vec3::new(6.0, 2.0, 0.0),
+            ],
+            3,
+            false,
+        )
+        .unwrap();
+        let c1 = NurbsCurve::from_control_points(
+            &[
+                Vec3::new(6.0, 2.0, 0.0),
+                Vec3::new(6.0, 4.0, 0.0),
+                Vec3::new(8.0, 6.0, 0.0),
+                Vec3::new(10.0, 6.0, 0.0),
+            ],
+            3,
+            false,
+        )
+        .unwrap();
+        vec_approx(c0.second_derivative(1.0), Vec3::new(0.0, -12.0, 0.0), 1e-12);
+        vec_approx(c1.second_derivative(0.0), Vec3::new(12.0, 0.0, 0.0), 1e-12);
+
+        let blend = nurbs_blend_curves(&c0, &c1, true, 1.0, 1.0).unwrap();
+        assert_eq!(blend.degree, 5);
+        assert_eq!(blend.control_points.len(), 6);
+        assert_eq!(
+            blend.knots,
+            vec![0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+        );
+        vec_approx(blend.evaluate(0.0), Vec3::new(6.0, 2.0, 0.0), 1e-12);
+        vec_approx(blend.evaluate(1.0), Vec3::new(6.0, 2.0, 0.0), 1e-12);
+        vec_approx(blend.derivative(0.0), Vec3::new(6.0, 0.0, 0.0), 1e-12);
+        vec_approx(blend.derivative(1.0), Vec3::new(0.0, 6.0, 0.0), 1e-12);
+        vec_approx(blend.second_derivative(0.0), Vec3::new(0.0, -12.0, 0.0), 1e-9);
+        vec_approx(blend.second_derivative(1.0), Vec3::new(12.0, 0.0, 0.0), 1e-9);
+        vec_approx(
+            blend.second_derivative(0.0),
+            c0.second_derivative(1.0),
+            1e-9,
+        );
+        vec_approx(
+            blend.second_derivative(1.0),
+            c1.second_derivative(0.0),
+            1e-9,
+        );
+
+        // Bulges scale only the first derivatives; the matched
+        // second derivatives are unchanged.
+        let scaled = nurbs_blend_curves(&c0, &c1, true, 0.5, 2.0).unwrap();
+        assert_eq!(scaled.degree, 5);
+        vec_approx(scaled.derivative(0.0), Vec3::new(3.0, 0.0, 0.0), 1e-12);
+        vec_approx(scaled.derivative(1.0), Vec3::new(0.0, 12.0, 0.0), 1e-12);
+        vec_approx(scaled.second_derivative(0.0), Vec3::new(0.0, -12.0, 0.0), 1e-9);
+        vec_approx(scaled.second_derivative(1.0), Vec3::new(12.0, 0.0, 0.0), 1e-9);
+        vec_approx(scaled.evaluate(0.0), Vec3::new(6.0, 2.0, 0.0), 1e-12);
+        vec_approx(scaled.evaluate(1.0), Vec3::new(6.0, 2.0, 0.0), 1e-12);
+    }
+
+    #[test]
+    fn rebuild_curve_degrees_counts_endpoints_and_shape() {
+        let original = NurbsCurve::from_control_points(
+            &[
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(0.0, 3.0, 0.0),
+                Vec3::new(3.0, 3.0, 1.0),
+                Vec3::new(6.0, 0.0, 1.0),
+                Vec3::new(8.0, 0.0, 0.0),
+            ],
+            3,
+            false,
+        )
+        .unwrap();
+        let max_deviation = |rebuilt: &NurbsCurve| -> f64 {
+            let mut worst = 0.0f64;
+            for step in 0..=40 {
+                let p = rebuilt.evaluate(step as f64 / 40.0);
+                worst = worst.max(original.closest_param(p).2);
+            }
+            for step in 0..=40 {
+                let p = original.evaluate(step as f64 / 40.0);
+                worst = worst.max(rebuilt.closest_param(p).2);
+            }
+            worst
+        };
+
+        let rebuilt5 = nurbs_rebuild_curve(&original, 5, 12).unwrap();
+        assert_eq!(rebuilt5.degree, 5);
+        assert_eq!(rebuilt5.control_points.len(), 12);
+        assert!(!rebuilt5.closed);
+        vec_approx(rebuilt5.evaluate(0.0), original.evaluate(0.0), 1e-9);
+        vec_approx(rebuilt5.evaluate(1.0), original.evaluate(1.0), 1e-9);
+        assert!(max_deviation(&rebuilt5) < 0.05, "degree-5 deviation");
+
+        let rebuilt3 = nurbs_rebuild_curve(&original, 3, 20).unwrap();
+        assert_eq!(rebuilt3.degree, 3);
+        assert_eq!(rebuilt3.control_points.len(), 20);
+        vec_approx(rebuilt3.evaluate(0.0), original.evaluate(0.0), 1e-9);
+        vec_approx(rebuilt3.evaluate(1.0), original.evaluate(1.0), 1e-9);
+        assert!(max_deviation(&rebuilt3) < 0.02, "degree-3 deviation");
+
+        let rebuilt7 = nurbs_rebuild_curve(&original, 7, 16).unwrap();
+        assert_eq!(rebuilt7.degree, 7);
+        assert_eq!(rebuilt7.control_points.len(), 16);
+        vec_approx(rebuilt7.evaluate(0.0), original.evaluate(0.0), 1e-9);
+        vec_approx(rebuilt7.evaluate(1.0), original.evaluate(1.0), 1e-9);
+        assert!(max_deviation(&rebuilt7) < 0.1, "degree-7 deviation");
+
+        // Degree clamped to ctrl_count - 1.
+        let rebuilt_clamped = nurbs_rebuild_curve(&original, 5, 3).unwrap();
+        assert_eq!(rebuilt_clamped.degree, 2);
+        assert_eq!(rebuilt_clamped.control_points.len(), 3);
+
+        // Two control points: the chord line between the ends.
+        let rebuilt_line = nurbs_rebuild_curve(&original, 1, 2).unwrap();
+        assert_eq!(rebuilt_line.degree, 1);
+        assert_eq!(rebuilt_line.control_points.len(), 2);
+        vec_approx(
+            rebuilt_line.evaluate(0.5),
+            original.evaluate(0.0).lerp(original.evaluate(1.0), 0.5),
+            1e-9,
+        );
+
+        // Straight lines rebuild exactly at any degree.
+        let line = NurbsCurve::line(Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0));
+        let rebuilt_line5 = nurbs_rebuild_curve(&line, 5, 8).unwrap();
+        assert_eq!(rebuilt_line5.degree, 5);
+        for step in 0..=20 {
+            let p = rebuilt_line5.evaluate(step as f64 / 20.0);
+            approx(p.y, 0.0, 1e-9);
+            approx(p.z, 0.0, 1e-9);
+            assert!(p.x >= -1e-9 && p.x <= 10.0 + 1e-9, "x={}", p.x);
+        }
+
+        assert!(nurbs_rebuild_curve(&original, 3, 1).is_err());
+        assert!(nurbs_rebuild_curve(&original, 3, 0).is_err());
+        let empty = NurbsCurve::unchecked(0, vec![0.0, 1.0], Vec::new(), false);
+        assert!(nurbs_rebuild_curve(&empty, 3, 8).is_err());
+    }
+
+    #[test]
+    fn rebuild_closed_circle_stays_closed_and_circular() {
+        let circle = NurbsCurve::circle_on_plane(Plane::xy(), 2.0).unwrap();
+        let rebuilt = nurbs_rebuild_curve(&circle, 3, 12).unwrap();
+        assert!(rebuilt.closed);
+        assert_eq!(rebuilt.degree, 3);
+        vec_approx(rebuilt.evaluate(0.0), rebuilt.evaluate(1.0), 1e-9);
+        vec_approx(rebuilt.evaluate(0.0), circle.evaluate(0.0), 1e-9);
+        for step in 0..=80 {
+            let p = rebuilt.evaluate(step as f64 / 80.0);
+            approx(p.length(), 2.0, 0.05);
+            approx(p.z, 0.0, 1e-9);
+        }
+        approx(
+            rebuilt.approximate_length(400),
+            2.0 * std::f64::consts::PI * 2.0,
+            0.1,
+        );
+    }
+
+    #[test]
+    fn perp_frames_orthonormal_on_helix() {
+        let helix_pts: Vec<Vec3> = (0..9)
+            .map(|i| {
+                let a = i as f64 * std::f64::consts::PI / 4.0;
+                Vec3::new(2.0 * a.cos(), 2.0 * a.sin(), i as f64 * 0.35)
+            })
+            .collect();
+        let helix = NurbsCurve::interpolate_cubic(&helix_pts, false).unwrap();
+        let count = 25usize;
+        let frames = nurbs_perp_frames(&helix, count);
+        assert_eq!(frames.len(), count);
+        assert!(nurbs_perp_frames(&helix, 0).is_empty());
+        let single = nurbs_perp_frames(&helix, 1);
+        assert_eq!(single.len(), 1);
+        vec_approx(single[0].origin, helix.evaluate(0.0), 1e-12);
+
+        for (i, frame) in frames.iter().enumerate() {
+            let u = i as f64 / (count - 1) as f64;
+            vec_approx(frame.origin, helix.evaluate(u), 1e-12);
+            // Tangent is the curve's unit tangent there.
+            vec_approx(frame.tangent, helix.tangent(u), 1e-9);
+            approx(frame.tangent.length(), 1.0, 1e-12);
+            approx(frame.normal.length(), 1.0, 1e-12);
+            approx(frame.binormal.length(), 1.0, 1e-12);
+            approx(frame.tangent.dot(frame.normal), 0.0, 1e-12);
+            approx(frame.tangent.dot(frame.binormal), 0.0, 1e-12);
+            approx(frame.normal.dot(frame.binormal), 0.0, 1e-12);
+            vec_approx(
+                frame.binormal,
+                frame.tangent.cross(frame.normal),
+                1e-12,
+            );
+        }
+        // Twist-free continuity: neighbouring normals and
+        // binormals turn only as much as the tangent turns.
+        for pair in frames.windows(2) {
+            assert!(
+                pair[0].normal.dot(pair[1].normal) > 0.85,
+                "normal jump {:?} -> {:?}",
+                pair[0].normal,
+                pair[1].normal
+            );
+            assert!(pair[0].binormal.dot(pair[1].binormal) > 0.85);
+        }
+    }
+
+    #[test]
+    fn perp_frames_on_planar_circle_have_constant_binormal() {
+        let circle = NurbsCurve::circle_on_plane(Plane::xy(), 3.0).unwrap();
+        let frames = nurbs_perp_frames(&circle, 17);
+        assert_eq!(frames.len(), 17);
+        // At (3,0,0) the tangent is +Y; the least-aligned axis is
+        // X, so the Bishop normal starts along +X and the
+        // binormal along -Z, and for a planar curve the binormal
+        // of a rotation-minimizing frame stays constant.
+        vec_approx(frames[0].tangent, Vec3::unit_y(), 1e-12);
+        vec_approx(frames[0].normal, Vec3::unit_x(), 1e-12);
+        for frame in &frames {
+            vec_approx(frame.binormal, Vec3::new(0.0, 0.0, -1.0), 1e-9);
+            approx(frame.normal.length(), 1.0, 1e-12);
+            approx(frame.tangent.dot(frame.normal), 0.0, 1e-12);
+            let u = frames
+                .iter()
+                .position(|f| std::ptr::eq(f, frame))
+                .unwrap() as f64
+                / 16.0;
+            vec_approx(frame.origin, circle.evaluate(u), 1e-12);
+            vec_approx(frame.tangent, circle.tangent(u), 1e-9);
+        }
+        for pair in frames.windows(2) {
+            assert!(pair[0].normal.dot(pair[1].normal) > 0.9);
+        }
+        // Straight line: the frame is constant.
+        let line = NurbsCurve::line(Vec3::new(0.0, 0.0, 0.0), Vec3::new(5.0, 0.0, 0.0));
+        for frame in nurbs_perp_frames(&line, 5) {
+            vec_approx(frame.tangent, Vec3::unit_x(), 1e-12);
+            vec_approx(frame.normal, Vec3::unit_y(), 1e-12);
+            vec_approx(frame.binormal, Vec3::unit_z(), 1e-12);
+        }
     }
 }

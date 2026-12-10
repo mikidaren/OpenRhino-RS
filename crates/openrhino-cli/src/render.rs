@@ -416,7 +416,7 @@ struct Panel {
 
 fn panel_views(mode: &str, width: u32, height: u32, orbit_eye: Option<Vec3>) -> Vec<Panel> {
     let persp = (
-        orbit_eye.unwrap_or_else(|| Vec3::new(1.0, -1.2, 0.72).normalize()),
+        orbit_eye.unwrap_or_else(default_perspective_eye_dir),
         Vec3::unit_z(),
         true,
         "PERSPECTIVE 3/4",
@@ -477,6 +477,105 @@ struct Tri {
     /// Whether this triangle belongs to Pass 2 (translucent) rather than
     /// Pass 1 (opaque). Always `false` in Technical mode.
     translucent: bool,
+    /// Valid per-vertex normals `(n0, n1, n2)` for barycentric Phong
+    /// interpolation, when the source mesh carries normals whose count
+    /// matches `positions` and whose length exceeds `0.5`. `None` falls
+    /// back seamlessly to the flat face normal.
+    vertex_normals: Option<[Vec3; 3]>,
+}
+
+/// Returns the three vertex normals for triangle `idx` of `mesh` when
+/// `mesh` has usable smooth normals: `normals.len()` matches
+/// `positions.len()` (and is non-empty) and every referenced normal is
+/// finite with length `> 0.5`. Otherwise returns `None` (flat shading).
+fn validated_vertex_normals(mesh: &TriMesh, idx: [usize; 3]) -> Option<[Vec3; 3]> {
+    if mesh.normals.is_empty() || mesh.normals.len() != mesh.positions.len() {
+        return None;
+    }
+    let normals = [
+        Vec3::from_f32(mesh.normals[idx[0]]),
+        Vec3::from_f32(mesh.normals[idx[1]]),
+        Vec3::from_f32(mesh.normals[idx[2]]),
+    ];
+    if normals.iter().any(|n| {
+        !n.x.is_finite() || !n.y.is_finite() || !n.z.is_finite() || n.length() <= 0.5
+    }) {
+        return None;
+    }
+    Some(normals)
+}
+
+/// Barycentric Phong normal interpolation:
+/// `(n0*w0 + n1*w1 + n2*w2).normalize()`. Returns `None` when the
+/// interpolated normal degenerates (opposing vertex normals cancel) or
+/// is non-finite, so the caller can fall back to the flat face normal.
+fn interpolated_vertex_normal(
+    normals: [Vec3; 3],
+    w0: f64,
+    w1: f64,
+    w2: f64,
+) -> Option<Vec3> {
+    let n = normals[0].scale(w0) + normals[1].scale(w1) + normals[2].scale(w2);
+    if !n.x.is_finite() || !n.y.is_finite() || !n.z.is_finite() || n.length() < 1e-12 {
+        return None;
+    }
+    Some(n.normalize())
+}
+
+/// Two-sided lighting: flips `n` to face the camera (`eye_dir` points
+/// from the scene toward the eye) when it points away.
+fn two_sided(n: Vec3, eye_dir: Vec3) -> Vec3 {
+    if n.dot(eye_dir) < 0.0 {
+        n.scale(-1.0)
+    } else {
+        n
+    }
+}
+
+/// Per-triangle shading evaluated for normal `n` (already two-sided and
+/// unit length): `(diffuse shade, specular, effective alpha)`. The
+/// Schlick Fresnel term is folded into the effective alpha, so glass
+/// rim reflections use the same (possibly interpolated) normal as the
+/// studio / Arctic diffuse lighting.
+fn tri_shading(
+    n: Vec3,
+    view: Vec3,
+    light: Vec3,
+    display_mode: RenderMode,
+    t: &Tri,
+) -> ([f64; 3], [f64; 3], f64) {
+    let shade = display_mode.light_rgb(n);
+    // Subtle glossy highlight from the warm key light only (Shaded);
+    // Arctic is matte clay and Technical is flat ink, so no specular.
+    // Roughness-scaled: shininess/intensity are anchored at the
+    // default roughness 0.55 (legacy exponent 28, scale 1.0) so
+    // default opaque meshes keep identical pixels, while smooth
+    // (low-roughness) surfaces get a tighter, stronger highlight.
+    // Metalness tints the specular by the base color and boosts it.
+    let key_dot = n.dot(light);
+    let roughness = f64::from(t.roughness.clamp(0.0, 1.0));
+    let metalness = f64::from(t.metalness.clamp(0.0, 1.0));
+    let spec_scalar = if display_mode == RenderMode::Shaded && key_dot > 0.0 {
+        let refl = (light.scale(-1.0) + n.scale(2.0 * key_dot)).normalize();
+        let shininess = (28.0 * (1.0 - roughness) / 0.45).clamp(4.0, 128.0);
+        let spec_scale = ((1.05 - roughness) / 0.50).clamp(0.25, 2.0);
+        refl.dot(view).max(0.0).powf(shininess)
+            * 0.38
+            * spec_scale
+            * (1.0 + metalness * 0.6)
+    } else {
+        0.0
+    };
+    let spec = [
+        spec_scalar * ((1.0 - metalness) + metalness * t.color[0]),
+        spec_scalar * ((1.0 - metalness) + metalness * t.color[1]),
+        spec_scalar * ((1.0 - metalness) + metalness * t.color[2]),
+    ];
+    // Schlick Fresnel rim reflection on glass (translucent pass):
+    // grazing fragments reflect more, face-on fragments stay clear.
+    let fresnel = schlick_fresnel(n.dot(view), t.metalness);
+    let eff_alpha = effective_alpha(t.opacity, fresnel, display_mode);
+    (shade, spec, eff_alpha)
 }
 
 fn to_byte(v: f64) -> u8 {
@@ -610,6 +709,7 @@ fn render_panel(
                 mesh_index: mi,
                 centroid_key: (a.key + b.key + c.key) / 3.0,
                 translucent,
+                vertex_normals: validated_vertex_normals(mesh, idx),
             });
         }
     }
@@ -755,45 +855,15 @@ fn rasterize_tris(
         if nrm.length() < 1e-12 {
             continue;
         }
-        let mut n = nrm.normalize();
-        if n.dot(cam.eye_dir) < 0.0 {
-            n = n.scale(-1.0); // two-sided: light the camera-facing side
-        }
-        let shade = display_mode.light_rgb(n);
+        // Flat face normal, two-sided flipped to the camera-facing side.
+        let flat_n = two_sided(nrm.normalize(), cam.eye_dir);
         let view = match cam.eye {
             Some(eye) => (eye - (t.wa + t.wb + t.wc).scale(1.0 / 3.0)).normalize(),
             None => cam.eye_dir,
         };
-        // Subtle glossy highlight from the warm key light only (Shaded);
-        // Arctic is matte clay and Technical is flat ink, so no specular.
-        // Roughness-scaled: shininess/intensity are anchored at the
-        // default roughness 0.55 (legacy exponent 28, scale 1.0) so
-        // default opaque meshes keep identical pixels, while smooth
-        // (low-roughness) surfaces get a tighter, stronger highlight.
-        // Metalness tints the specular by the base color and boosts it.
-        let key_dot = n.dot(light);
-        let roughness = f64::from(t.roughness.clamp(0.0, 1.0));
-        let metalness = f64::from(t.metalness.clamp(0.0, 1.0));
-        let spec_scalar = if display_mode == RenderMode::Shaded && key_dot > 0.0 {
-            let refl = (light.scale(-1.0) + n.scale(2.0 * key_dot)).normalize();
-            let shininess = (28.0 * (1.0 - roughness) / 0.45).clamp(4.0, 128.0);
-            let spec_scale = ((1.05 - roughness) / 0.50).clamp(0.25, 2.0);
-            refl.dot(view).max(0.0).powf(shininess)
-                * 0.38
-                * spec_scale
-                * (1.0 + metalness * 0.6)
-        } else {
-            0.0
-        };
-        let spec = [
-            spec_scalar * ((1.0 - metalness) + metalness * t.color[0]),
-            spec_scalar * ((1.0 - metalness) + metalness * t.color[1]),
-            spec_scalar * ((1.0 - metalness) + metalness * t.color[2]),
-        ];
-        // Schlick Fresnel rim reflection on glass (translucent pass):
-        // grazing fragments reflect more, face-on fragments stay clear.
-        let fresnel = schlick_fresnel(n.dot(view), t.metalness);
-        let eff_alpha = effective_alpha(t.opacity, fresnel, display_mode);
+        // Flat-shaded fallback (used verbatim when the mesh has no valid
+        // per-vertex normals, and when Phong interpolation degenerates).
+        let flat_shading = tri_shading(flat_n, view, light, display_mode, t);
         let (x_lo, x_hi) = (a.x.min(b.x).min(c.x).floor(), a.x.max(b.x).max(c.x).ceil());
         let (y_lo, y_hi) = (a.y.min(b.y).min(c.y).floor(), a.y.max(b.y).max(c.y).ceil());
         for py in y_lo as i64..y_hi as i64 + 1 {
@@ -835,6 +905,29 @@ fn rasterize_tris(
                     }
                     zbuf[gi] = key;
                 }
+                // Smooth Phong per-pixel shading: when this triangle
+                // carries valid vertex normals, interpolate and
+                // normalize the normal at this fragment and reuse that
+                // same normal for the two-sided studio / Arctic diffuse
+                // lighting, the specular highlight, and the Schlick
+                // Fresnel glass alpha. Without vertex normals (or on a
+                // degenerate interpolation) the flat triangle shading
+                // above is used unchanged.
+                let (shade, spec, eff_alpha) = match t.vertex_normals {
+                    Some(vertex_normals) => match interpolated_vertex_normal(
+                        vertex_normals, w0, w1, w2,
+                    ) {
+                        Some(n) => tri_shading(
+                            two_sided(n, cam.eye_dir),
+                            view,
+                            light,
+                            display_mode,
+                            t,
+                        ),
+                        None => flat_shading,
+                    },
+                    None => flat_shading,
+                };
                 // Crease-edge shading: darken only fragments near a
                 // boundary/crease edge (w2~0 along AB, w0~0 along BC,
                 // w1~0 along CA). Smooth internal diagonals and smooth
@@ -982,14 +1075,83 @@ pub(crate) fn render_image_with_mode(
     bg: Bg,
     display_mode: RenderMode,
 ) -> Vec<[u8; 3]> {
-    render_image_impl(meshes, width, height, mode, bg, None, display_mode)
+    render_image_with_camera(meshes, width, height, mode, bg, display_mode, None, None)
+}
+
+/// Parses one optional camera angle flag (`--azimuth` / `--elevation`,
+/// in degrees): `None` stays `None`, finite numbers pass through, and
+/// non-numeric / non-finite values are errors naming the flag.
+pub fn parse_camera_angle(raw: Option<&str>, flag: &str) -> CliResult<Option<f64>> {
+    match raw {
+        None => Ok(None),
+        Some(text) => {
+            let value: f64 = text
+                .trim()
+                .parse()
+                .map_err(|_| format!("--{flag} '{text}': expected a number (degrees)"))?;
+            if !value.is_finite() {
+                return Err(format!("--{flag} must be finite, got {value}"));
+            }
+            Ok(Some(value))
+        }
+    }
+}
+
+/// The historical default perspective eye direction (before any orbit).
+fn default_perspective_eye_dir() -> Vec3 {
+    Vec3::new(1.0, -1.2, 0.72).normalize()
+}
+
+/// Eye direction for the perspective panel from optional azimuth /
+/// elevation angles (degrees), or `None` when neither is provided (the
+/// default camera is then kept unchanged). Angles are converted to
+/// radians and combined as
+/// `eye_dir = (el.cos() * az.cos(), el.cos() * az.sin(), el.sin())`
+/// normalized. When only one axis is provided, the other keeps the
+/// angle of the default camera. Non-finite angles yield `None`.
+pub(crate) fn camera_eye_dir(
+    azimuth_deg: Option<f64>,
+    elevation_deg: Option<f64>,
+) -> Option<Vec3> {
+    if azimuth_deg.is_none() && elevation_deg.is_none() {
+        return None;
+    }
+    if azimuth_deg.is_some_and(|v| !v.is_finite())
+        || elevation_deg.is_some_and(|v| !v.is_finite())
+    {
+        return None;
+    }
+    let default = default_perspective_eye_dir();
+    let default_azimuth = default.y.atan2(default.x);
+    let default_elevation = default.z.clamp(-1.0, 1.0).asin();
+    let az = azimuth_deg.map_or(default_azimuth, f64::to_radians);
+    let el = elevation_deg.map_or(default_elevation, f64::to_radians);
+    Some(Vec3::new(el.cos() * az.cos(), el.cos() * az.sin(), el.sin()).normalize())
+}
+
+/// Renders `meshes` in `display_mode`, optionally orbiting only the
+/// perspective camera to `azimuth_deg` / `elevation_deg` (degrees; see
+/// [`camera_eye_dir`]). Orthographic panels keep their fixed directions.
+pub fn render_image_with_camera(
+    meshes: &[TriMesh],
+    width: u32,
+    height: u32,
+    mode: &str,
+    bg: Bg,
+    display_mode: RenderMode,
+    azimuth_deg: Option<f64>,
+    elevation_deg: Option<f64>,
+) -> Vec<[u8; 3]> {
+    let orbit_eye = camera_eye_dir(azimuth_deg, elevation_deg);
+    render_image_impl(meshes, width, height, mode, bg, orbit_eye, display_mode)
 }
 
 /// Renders `meshes` with the perspective camera orbited to the given
 /// azimuth/elevation (degrees). Orthographic panels (front/right/top in
 /// `4view` and the single orthographic modes) keep their fixed directions;
 /// the perspective panel — the whole frame in `perspective` mode — uses
-/// `eye_dir = (az*cos(el), sin(az)*cos(el), sin(el))` normalized.
+/// `eye_dir = (el.cos() * az.cos(), el.cos() * az.sin(), el.sin())`
+/// normalized (angles converted from degrees to radians).
 pub fn render_image_orbit(
     meshes: &[TriMesh],
     width: u32,
@@ -999,17 +1161,15 @@ pub fn render_image_orbit(
     azimuth_deg: f64,
     elevation_deg: f64,
 ) -> Vec<[u8; 3]> {
-    let az = azimuth_deg.to_radians();
-    let el = elevation_deg.to_radians();
-    let eye_dir = Vec3::new(az.cos() * el.cos(), az.sin() * el.cos(), el.sin()).normalize();
-    render_image_impl(
+    render_image_with_camera(
         meshes,
         width,
         height,
         mode,
         bg,
-        Some(eye_dir),
         RenderMode::Shaded,
+        Some(azimuth_deg),
+        Some(elevation_deg),
     )
 }
 
@@ -1168,6 +1328,47 @@ pub fn render_file_with_mode(
     display_mode: RenderMode,
     freecad_cmd: Option<&str>,
 ) -> CliResult<Value> {
+    render_file_with_mode_and_camera(
+        input,
+        output,
+        width,
+        height,
+        views,
+        bg_raw,
+        display_mode,
+        freecad_cmd,
+        None,
+        None,
+    )
+}
+
+/// Loads `input` via `load_any`, renders it in `display_mode` and
+/// writes PNG to `output`, optionally orbiting the perspective camera
+/// to `azimuth_deg` / `elevation_deg` (degrees; `None` keeps the
+/// default camera for that axis).
+#[allow(clippy::too_many_arguments)]
+pub fn render_file_with_mode_and_camera(
+    input: &Path,
+    output: &Path,
+    width: u32,
+    height: u32,
+    views: &str,
+    bg_raw: &str,
+    display_mode: RenderMode,
+    freecad_cmd: Option<&str>,
+    azimuth_deg: Option<f64>,
+    elevation_deg: Option<f64>,
+) -> CliResult<Value> {
+    if let Some(value) = azimuth_deg {
+        if !value.is_finite() {
+            return Err(format!("--azimuth must be finite, got {value}"));
+        }
+    }
+    if let Some(value) = elevation_deg {
+        if !value.is_finite() {
+            return Err(format!("--elevation must be finite, got {value}"));
+        }
+    }
     let mode = normalize_views(views)?;
     let bg = parse_bg(bg_raw)?;
     if width == 0 || height == 0 || width > 8192 || height > 8192 {
@@ -1177,7 +1378,16 @@ pub fn render_file_with_mode(
     }
     let doc = load_any(input, freecad_cmd)?;
     let triangle_count: usize = doc.meshes.iter().map(|m| m.indices.len() / 3).sum();
-    let frame = render_image_with_mode(&doc.meshes, width, height, &mode, bg, display_mode);
+    let frame = render_image_with_camera(
+        &doc.meshes,
+        width,
+        height,
+        &mode,
+        bg,
+        display_mode,
+        azimuth_deg,
+        elevation_deg,
+    );
     let png = encode_png(width, height, &frame);
     std::fs::write(output, &png).map_err(|e| format!("failed to write {}: {e}", output.display()))?;
     Ok(json!({
@@ -1190,6 +1400,8 @@ pub fn render_file_with_mode(
         "views": mode,
         "bg": bg.name(),
         "mode": display_mode.name(),
+        "azimuth": azimuth_deg,
+        "elevation": elevation_deg,
         "mesh_count": doc.meshes.len(),
         "triangle_count": triangle_count,
     }))
@@ -1477,5 +1689,111 @@ mod tests {
         // Blend math: 50% white over black is mid grey.
         assert_eq!(alpha_blend([1.0, 1.0, 1.0], [0, 0, 0], 0.5), [128, 128, 128]);
         assert_eq!(alpha_blend([0.0, 0.0, 1.0], [255, 0, 0], 0.0), [255, 0, 0]);
+    }
+
+    #[test]
+    fn smooth_phong_normals_interpolate_unlike_flat_shading() {
+        // Barycentric Phong interpolation: unit length, and a corner
+        // weight reproduces that vertex normal exactly.
+        let normals = [Vec3::unit_z(), Vec3::unit_x(), Vec3::unit_y()];
+        let mid = interpolated_vertex_normal(normals, 1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0)
+            .expect("non-degenerate interpolation");
+        assert!((mid.length() - 1.0).abs() < 1e-9, "interpolated normal {mid:?}");
+        let corner = interpolated_vertex_normal(normals, 1.0, 0.0, 0.0).unwrap();
+        assert!(corner.dot(normals[0]) > 1.0 - 1e-9, "corner weight {corner:?}");
+        // Opposing vertex normals cancel: the caller falls back to flat.
+        let opposing = [Vec3::unit_z(), Vec3::unit_z().scale(-1.0), Vec3::unit_z()];
+        assert!(interpolated_vertex_normal(opposing, 0.5, 0.5, 0.0).is_none());
+
+        // A cylinder carries smooth per-vertex normals; dropping them (or
+        // desyncing the count) falls back to flat facet shading.
+        let smooth = make_cylinder(1.0, 3.0, 24, Vec3::zero());
+        assert!(validated_vertex_normals(&smooth, [0, 1, 2]).is_some());
+        let mut flat = smooth.clone();
+        flat.normals.clear();
+        assert!(validated_vertex_normals(&flat, [0, 1, 2]).is_none());
+        let mut desynced = smooth.clone();
+        desynced.normals.pop();
+        assert!(validated_vertex_normals(&desynced, [0, 1, 2]).is_none());
+
+        let render = |meshes: &[TriMesh]| {
+            render_image_with_camera(
+                meshes,
+                240,
+                180,
+                "perspective",
+                Bg::Dark,
+                RenderMode::Shaded,
+                None,
+                None,
+            )
+        };
+        let smooth_frame = render(std::slice::from_ref(&smooth));
+        let flat_frame = render(std::slice::from_ref(&flat));
+        assert_ne!(
+            smooth_frame, flat_frame,
+            "Phong normal interpolation must differ from flat shading"
+        );
+        // Both still shade the same silhouette against the backdrop.
+        assert!(shaded_pixels(&smooth_frame, Bg::Dark) > 300);
+        assert!(shaded_pixels(&flat_frame, Bg::Dark) > 300);
+    }
+
+    #[test]
+    fn camera_angle_cli_parsing_and_orbit() {
+        // Absent flags stay None; finite numbers pass through trimmed.
+        assert_eq!(parse_camera_angle(None, "azimuth").unwrap(), None);
+        assert_eq!(parse_camera_angle(Some(" -38.5 "), "azimuth").unwrap(), Some(-38.5));
+        assert_eq!(parse_camera_angle(Some("26"), "elevation").unwrap(), Some(26.0));
+        // Non-numeric and non-finite values are errors naming the flag.
+        let err = parse_camera_angle(Some("north"), "azimuth").unwrap_err();
+        assert!(err.contains("--azimuth"), "{err}");
+        let err = parse_camera_angle(Some("inf"), "elevation").unwrap_err();
+        assert!(err.contains("--elevation"), "{err}");
+        assert!(parse_camera_angle(Some("NaN"), "azimuth").is_err());
+
+        // No flags keep the historical default camera untouched.
+        assert!(camera_eye_dir(None, None).is_none());
+        // Explicit angles orbit it: (el.cos()*az.cos(), el.cos()*az.sin(), el.sin()).
+        let orbit = camera_eye_dir(Some(45.0), Some(30.0)).unwrap();
+        let (az, el) = (45.0f64.to_radians(), 30.0f64.to_radians());
+        assert!((orbit.length() - 1.0).abs() < 1e-9, "orbit {orbit:?}");
+        assert!((orbit.x - el.cos() * az.cos()).abs() < 1e-9, "orbit {orbit:?}");
+        assert!((orbit.y - el.cos() * az.sin()).abs() < 1e-9, "orbit {orbit:?}");
+        assert!((orbit.z - el.sin()).abs() < 1e-9, "orbit {orbit:?}");
+        // A single axis keeps the default angle of the other axis.
+        let default = default_perspective_eye_dir();
+        let only_az = camera_eye_dir(Some(0.0), None).unwrap();
+        assert!((only_az.z - default.z).abs() < 1e-9, "elevation must be kept: {only_az:?}");
+        assert!(only_az.y.abs() < 1e-9, "azimuth 0 has no Y component: {only_az:?}");
+        assert!(only_az.x > 0.9, "azimuth 0 looks along +X: {only_az:?}");
+        // Non-finite angles never orbit.
+        assert!(camera_eye_dir(Some(f64::NAN), None).is_none());
+
+        // Wiring: None/None is pixel-identical to the historical path, and
+        // real angles move the perspective camera.
+        let base = render_image_with_camera(
+            &scene(),
+            240,
+            180,
+            "perspective",
+            Bg::Dark,
+            RenderMode::Shaded,
+            None,
+            None,
+        );
+        assert_eq!(base, render_image(&scene(), 240, 180, "perspective", Bg::Dark));
+        let orbited = render_image_with_camera(
+            &scene(),
+            240,
+            180,
+            "perspective",
+            Bg::Dark,
+            RenderMode::Shaded,
+            Some(120.0),
+            Some(15.0),
+        );
+        assert_ne!(base, orbited, "--azimuth/--elevation must orbit the camera");
+        assert!(shaded_pixels(&orbited, Bg::Dark) > 300);
     }
 }

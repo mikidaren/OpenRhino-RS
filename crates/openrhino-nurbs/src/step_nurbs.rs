@@ -693,6 +693,32 @@ mod tests {
     }
 
     #[test]
+    fn export_trimmed_holed_shell_step() {
+        use crate::brep::BrepFace;
+        use openrhino_geom::Plane;
+
+        let outer = NurbsCurve::circle(Plane::xy(), 2.0);
+        let hole_plane = Plane::from_origin_normal(Vec3::new(0.5, 0.0, 0.0), Vec3::unit_z());
+        let hole = NurbsCurve::circle(hole_plane, 0.5);
+        let face = BrepFace::planar_trimmed(&outer, &[hole], 32).expect("trimmed face");
+        let shell =
+            BrepSolid::offset_trimmed_shell(&face, 0.25, "Trimmed Holed Shell").expect("shell");
+
+        let text = to_step_nurbs_string(&[shell], &[]);
+        assert!(text.starts_with("ISO-10303-21;"));
+        assert!(text.contains("B_SPLINE_SURFACE_WITH_KNOTS"));
+        assert!(text.contains("ADVANCED_FACE"));
+        assert!(text.contains("FACE_OUTER_BOUND"));
+        assert!(text.contains("FACE_BOUND"));
+        assert_eq!(
+            text.matches("FACETED_BREP").count(),
+            0,
+            "trimmed holed shell must stay exact NURBS"
+        );
+        assert!(text.ends_with("END-ISO-10303-21;\n"));
+    }
+
+    #[test]
     fn entity_ids_are_sequential_and_unique() {
         let solid = BrepSolid::cylinder(Vec3::zero(), 1.0, 2.0);
         let text = to_step_nurbs_string(&[solid], &[]);

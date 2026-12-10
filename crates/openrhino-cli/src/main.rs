@@ -64,7 +64,7 @@ fn help_text() -> &'static str {
        openrhino eval <blueprint.json> [--param key=value ...] [--out-step <p>] [--out-iges <p>] [--out-obj <p>] [--out-stl <p>] [--json]\n\
        openrhino cmd <command-string> | --script <file> [--doc <scene.json>] [--out-doc <scene.json>] [--out-step <p>] [--out-obj <p>] [--out-stl <p>] [--json]\n\
        openrhino inspect <path> [--sections z1,z2,...] [--freecad-cmd <path>] [--json]\n\
-       openrhino render <input> --out <preview.png> [-o <preview.png>] [--param key=value ...] [--width 1200] [--height 600] [--views 4view|perspective|front|top] [--view quad|persp] [--bg dark|light] [--mode shaded|arctic|technical] [--json]\n\
+       openrhino render <input> --out <preview.png> [-o <preview.png>] [--param key=value ...] [--width 1200] [--height 600] [--views 4view|perspective|front|top] [--view quad|persp] [--azimuth <deg>] [--elevation <deg>] [--bg dark|light] [--mode shaded|arctic|technical] [--json]\n\
        openrhino animate <input> --out <demo.gif> [--param key=start..end ...] [--orbit a0..a1] [--elevation 26] [--frames 24] [--fps 12] [--ping-pong] [--width 640] [--height 480] [--views perspective|4view] [--bg dark|light] [--save-keyframes <dir>] [--json]\n\
        openrhino convert <input> <output> [--freecad-cmd <path>] [--json]\n\
        openrhino freecad status | sync <path> | install-macro [--freecad-cmd <path>] [--launch] [--json]\n\
@@ -152,6 +152,7 @@ const VALUE_FLAGS: &[&str] = &[
     "bg",
     "mode",
     "orbit",
+    "azimuth",
     "elevation",
     "frames",
     "fps",
@@ -499,6 +500,10 @@ fn run_render(rest: &[String]) -> CliResult<Value> {
     let width = parse_render_dim(args.value("width"), 1200, "width")?;
     let height = parse_render_dim(args.value("height"), 600, "height")?;
     let display_mode = render::parse_mode(args.value("mode").unwrap_or("shaded"))?;
+    // Optional perspective-camera orbit in degrees; absent flags keep the
+    // historical default camera, non-numeric / non-finite values are errors.
+    let azimuth = render::parse_camera_angle(args.value("azimuth"), "azimuth")?;
+    let elevation = render::parse_camera_angle(args.value("elevation"), "elevation")?;
     let params = parse_param_overrides(&args)?;
     let views_raw = args
         .value("views")
@@ -506,7 +511,7 @@ fn run_render(rest: &[String]) -> CliResult<Value> {
         .unwrap_or("4view");
     let views = render::normalize_views(&normalize_view_alias(views_raw))?;
     if params.is_empty() {
-        return render::render_file_with_mode(
+        return render::render_file_with_mode_and_camera(
             Path::new(&input),
             Path::new(&out),
             width,
@@ -515,6 +520,8 @@ fn run_render(rest: &[String]) -> CliResult<Value> {
             args.value("bg").unwrap_or("dark"),
             display_mode,
             args.value("freecad-cmd"),
+            azimuth,
+            elevation,
         );
     }
     // `--param` renders one parametric state of a blueprint in a single
@@ -534,7 +541,16 @@ fn run_render(rest: &[String]) -> CliResult<Value> {
         .map_err(|e| format!("failed to parse JSON {}: {e}", input_path.display()))?;
     let (doc, applied_params) = doc_from_json_value_with_params(&value, &params)?;
     let bg = render::parse_bg(args.value("bg").unwrap_or("dark"))?;
-    let frame = render::render_image_with_mode(&doc.meshes, width, height, &views, bg, display_mode);
+    let frame = render::render_image_with_camera(
+        &doc.meshes,
+        width,
+        height,
+        &views,
+        bg,
+        display_mode,
+        azimuth,
+        elevation,
+    );
     let png = render::encode_png(width, height, &frame);
     let out_path = Path::new(&out);
     std::fs::write(out_path, &png)
@@ -549,6 +565,8 @@ fn run_render(rest: &[String]) -> CliResult<Value> {
         "views": views,
         "bg": bg.name(),
         "mode": display_mode.name(),
+        "azimuth": azimuth,
+        "elevation": elevation,
         "mesh_count": doc.meshes.len(),
         "triangle_count": doc.triangle_count(),
         "applied_params": applied_params,
