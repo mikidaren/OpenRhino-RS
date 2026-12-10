@@ -11,6 +11,7 @@ pub mod brep;
 pub mod curve;
 pub mod curve_ops_r6;
 pub mod gap_fill_r6_7;
+pub mod gap_fill_r6_11;
 pub mod ops;
 pub mod panel;
 pub mod rhino9_ops;
@@ -24,6 +25,7 @@ pub use brep::{project_curve_to_surface_uv, BrepEdge, BrepFace, BrepSolid, TrimL
 pub use curve::{ControlPoint, NurbsCurve};
 pub use curve_ops_r6::*;
 pub use gap_fill_r6_7::*;
+pub use gap_fill_r6_11::*;
 pub use ops::*;
 pub use rhino9_ops::*;
 pub use solid_ops_r6::*;

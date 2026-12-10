@@ -21,25 +21,10 @@ export default defineConfig({
           ) {
             return "react-vendor";
           }
-          if (normalized.includes("/src/core/blueprint/")) {
-            return "blueprint-engine";
-          }
-          // Shared low-level modules (geometry, bridge, types) must sit BELOW both
-          // blueprint-engine and rhino-viewport: blueprint -> geometry and
-          // viewport -> geometry/api, so keeping them in a leaf chunk avoids the
-          // blueprint-engine <-> rhino-viewport cycle.
-          if (normalized.includes("/src/core/geometry/")) {
-            return "geometry-core";
-          }
-          if (normalized.includes("/src/api/")) {
-            return "api-bridge";
-          }
-          if (
-            normalized.includes("/src/rhino/") ||
-            normalized.includes("/src/viewport/")
-          ) {
-            return "rhino-viewport";
-          }
+          // App source chunks are deliberately NOT force-split: blueprint,
+          // geometry, api, rhino and viewport modules import each other, and
+          // forcing them into separate manual chunks produced a Rollup
+          // circular-chunk warning. Let Rollup chunk-naturally instead.
         },
       },
     },

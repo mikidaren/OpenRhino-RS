@@ -237,7 +237,7 @@ export function resetGapFillR610State(): void {
 /* Normalized context                                                    */
 /* ===================================================================== */
 
-interface NormCtx {
+export interface NormCtx {
   options: Record<string, string>;
   raw: string;
   cursor: Pt;
@@ -304,7 +304,7 @@ function asValue<T>(src: T | (() => T) | undefined, fb: T): T {
   return typeof src === "function" ? (src as () => T)() : src;
 }
 
-function normalizeCtx(ctx: GapFillR610Ctx, rawArgs: string): NormCtx {
+export function normalizeCtx(ctx: GapFillR610Ctx, rawArgs: string): NormCtx {
   const cursorRaw: unknown = (ctx as unknown as Record<string, unknown>)["cursor"];
   const cursor: Pt =
     Array.isArray(cursorRaw) && cursorRaw.length >= 3
