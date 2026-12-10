@@ -21,6 +21,7 @@ import type {
 import { DEFAULT_RHINO_OPTIONS, extractCoplanarFaceRegion } from "../rhino/arch";
 import {
   CAMERA_PRESETS,
+  CONCEPT_SKY,
   DISPLAY_MODES,
   FOUR_POS,
   FOUR_PRESETS,
@@ -2073,6 +2074,9 @@ export default function Viewport3D({
       } else if (displayMode === "monochrome") {
         /* Pure architectural crisp-white paper */
         scene.background = parseColorSafe("#f8f9fb", 0xf8f9fb);
+      } else if (displayMode === "concept") {
+        /* Rhino 9 Concept: crisp soft blue-gray architectural sky */
+        scene.background = parseColorSafe(CONCEPT_SKY, 0xdce6f0);
       } else {
         scene.background = parseColorSafe(bgTopOpt || "#191c22", 0x191c22);
       }
@@ -2112,7 +2116,9 @@ export default function Viewport3D({
       hemiRef.current.intensity =
         displayMode === "arctic"
           ? 1.25
-          : displayMode === "monochrome"
+          : displayMode === "concept"
+            ? 1.15
+            : displayMode === "monochrome"
             ? 0.8
             : displayMode === "artistic"
               ? 0.95
@@ -2875,6 +2881,9 @@ export default function Viewport3D({
     zebra: "斑马线",
     emap: "环境贴图",
     draftangle: "拔模角",
+    artistic: "艺术模式",
+    monochrome: "单色模式",
+    concept: "概念模式",
   };
   const VIEW_ZH: Partial<Record<CameraPreset, string>> = {
     perspective: "透视",

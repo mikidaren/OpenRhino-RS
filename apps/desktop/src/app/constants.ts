@@ -88,6 +88,7 @@ export const DISPLAY_BY_COMMAND: Record<string, DisplayMode> = {
   Pen: "pen",
   Artistic: "artistic",
   Monochrome: "monochrome",
+  Concept: "concept",
   Zebra: "zebra",
   EMap: "emap",
   DraftAngle: "draftangle",

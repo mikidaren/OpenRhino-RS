@@ -19,6 +19,7 @@ export type RhinoCommandCategory =
   | "Blueprint"
   | "Edit"
   | "Render"
+  | "AI"
   | "SubD";
 
 export interface CommandOptionSpec {
@@ -1650,6 +1651,69 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     name: "Monochrome", aliases: ["Mono"], category: "Display",
     summary: "Switch viewport to Monochrome crisp-white architectural clay mode (Rhino 6)",
     prompt: "Monochrome — crisp-white paper with alabaster clay shading",
+  }),
+
+  // ---- Wave R9-1B: Rhino 9 Concept / RhinoAI / V9 commands ----
+  c({
+    name: "Concept", aliases: ["ConceptModel"], category: "Display",
+    summary: "Switch viewport to Rhino 9 Concept mode: #dce6f0 blue-gray sky, matte clay, charcoal creases",
+    prompt: "Concept — Rhino 9 concept display mode (blue-gray sky, matte shading, charcoal outlines)",
+  }),
+  c({
+    name: "GlobalEdgeContinuity", aliases: ["EdgeContinuity"], category: "Analysis",
+    summary: "Report global edge continuity (naked/non-manifold/sharp edges) across the model (Rhino 9)",
+    prompt: "GlobalEdgeContinuity options — enter crease angle (deg) or press Enter/Space to accept",
+    options: [opt("Angle", "number", "30"), opt("Tolerance", "number", "0.5")],
+  }),
+  c({
+    name: "Elmo", aliases: ["ElmoEdgeLoop"], category: "SubD",
+    summary: "Move a SubD edge loop by a delta (Rhino 9 Elmo)",
+    prompt: "Elmo options — enter FaceIndex/Delta or press Enter/Space to accept",
+    options: [opt("FaceIndex", "number", "-1"), opt("Delta", "vec3", "0,0,1"), opt("Distance", "number", "1")],
+  }),
+  c({
+    name: "InflateCrv", aliases: ["InflateCurve"], category: "Curve",
+    summary: "Inflate a curve outward from its centroid by a distance (Rhino 9)",
+    prompt: "InflateCrv — select a curve, enter Distance or press Enter/Space to accept",
+    options: [opt("Distance", "number", "1"), opt("Center", "vec3", "0,0,0")],
+  }),
+  c({
+    name: "StretchCrv", aliases: ["StretchCurve"], category: "Curve",
+    summary: "Stretch a curve along an axis about a center point (Rhino 9)",
+    prompt: "StretchCrv — select a curve, enter Factor/Axis/Center or press Enter/Space to accept",
+    options: [
+      opt("Factor", "number", "1.5"),
+      opt("Axis", "vec3", "1,0,0"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+  }),
+  c({
+    name: "BatchRenderNamedViews", aliases: ["BatchRender"], category: "Render",
+    summary: "Capture a PNG render for every named view in sequence (Rhino 9)",
+    prompt: "BatchRenderNamedViews — render every saved named view to PNG in turn",
+    options: [opt("Prefix", "string", "openrhino"), opt("Scale", "number", "1")],
+  }),
+  c({
+    name: "RhinoAI", aliases: ["AI", "OpenRhinoAI"], category: "AI",
+    summary: "Open the Rhino 9 RhinoAI natural-language CAD assistant panel (Rhino 9)",
+    prompt: "RhinoAI — describe CAD in words, e.g. RhinoAI Prompt=\"12m twisted glass pavilion\"",
+    options: [opt("Prompt", "string", "")],
+  }),
+  c({
+    name: "FillSubD", aliases: ["FillSubDs"], category: "SubD",
+    summary: "Fill holes in a SubD object, closing its cage (Rhino 9)",
+    prompt: "FillSubD — select a SubD object, press Enter/Space to fill its holes",
+    options: [opt("Tolerance", "number", "0.0001")],
+  }),
+  c({
+    name: "SoftTransformSrf", aliases: ["SoftTransformSurface"], category: "SubD",
+    summary: "Soft-transform a surface/SubD with a falloff around a center (Rhino 9)",
+    prompt: "SoftTransformSrf options — enter Center/Delta/Radius or press Enter/Space to accept",
+    options: [
+      opt("Center", "vec3", "0,0,5"),
+      opt("Delta", "vec3", "0,0,5"),
+      opt("Radius", "number", "10"),
+    ],
   }),
   // ---- Rhino 6 scene lights ----
   c({

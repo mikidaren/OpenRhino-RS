@@ -186,7 +186,8 @@ export type DisplayMode =
   | "emap"
   | "draftangle"
   | "artistic"
-  | "monochrome";
+  | "monochrome"
+  | "concept";
 export type CameraPreset =
   | "perspective"
   | "top"

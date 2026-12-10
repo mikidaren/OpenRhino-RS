@@ -12,6 +12,8 @@ import {
   AMBER,
   ARTISTIC_CLAY,
   ARTISTIC_EDGE,
+  CONCEPT_CLAY,
+  CONCEPT_EDGE,
   CYAN,
   LOCKED_GRAY,
   MONOCHROME_CLAY,
@@ -198,6 +200,21 @@ export function buildSceneMesh(args: {
     color = new THREE.Color(MONOCHROME_CLAY);
     roughness = 0.96;
     metalness = 0.0;
+  } else if (displayMode === "concept") {
+    /* Rhino 9 Concept: smooth matte blue-gray ambient clay on the crisp
+       #dce6f0 sky (backdrop set in Viewport3D); translucent authored meshes
+       (glass) stay translucent so pavilion glazing still reads. Bold charcoal
+       crease/silhouette edges are added below. */
+    color = new THREE.Color(CONCEPT_CLAY);
+    roughness = 0.9;
+    metalness = 0.0;
+    if (meshOpacity !== undefined && meshOpacity < 0.99) {
+      transparent = true;
+      opacity = Math.max(0.12, Math.min(0.85, meshOpacity));
+      depthWrite = false;
+    }
+    castShadow = displayMode === "concept";
+    receiveShadow = displayMode === "concept";
   }
 
   if (displayMode === "xray" && !isLocked) {
@@ -264,6 +281,11 @@ export function buildSceneMesh(args: {
     showEdges = overrides?.showEdges !== false;
     edgeColor = isSelected ? new THREE.Color(SELECTION_YELLOW) : new THREE.Color(MONOCHROME_EDGE);
     edgeOpacity = isSelected ? 1 : (edgeOpacityOverride ?? 0.9);
+  } else if (displayMode === "concept") {
+    /* Bold crisp charcoal crease & silhouette outlines (Rhino 9 Concept). */
+    showEdges = overrides?.showEdges !== false;
+    edgeColor = isSelected ? new THREE.Color(SELECTION_YELLOW) : new THREE.Color(CONCEPT_EDGE);
+    edgeOpacity = isSelected ? 1 : (edgeOpacityOverride ?? 0.95);
   } else {
     showEdges = overrides?.showEdges !== false;
     edgeColor = isSelected

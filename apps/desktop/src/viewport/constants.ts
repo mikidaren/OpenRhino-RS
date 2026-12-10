@@ -12,6 +12,7 @@ export const DISPLAY_MODES: { id: DisplayMode; label: string }[] = [
   { id: "pen", label: "Pen" },
   { id: "artistic", label: "Artistic" },
   { id: "monochrome", label: "Monochrome" },
+  { id: "concept", label: "Concept" },
   { id: "zebra", label: "Zebra" },
   { id: "emap", label: "EMap" },
   { id: "draftangle", label: "Draft Angle" },
@@ -23,6 +24,7 @@ export const LIGHT_BACKDROP_MODES: ReadonlySet<DisplayMode> = new Set([
   "pen",
   "artistic",
   "monochrome",
+  "concept",
 ]);
 
 /** Wave R6-6B1 paper / ink / clay palette for the Artistic & Monochrome modes. */
@@ -32,6 +34,10 @@ export const ARTISTIC_EDGE = "#3a2f26";
 export const MONOCHROME_PAPER = "#f8f9fb";
 export const MONOCHROME_CLAY = "#e9ebee";
 export const MONOCHROME_EDGE = "#1e232b";
+/** Wave R9-1B Rhino 9 Concept palette: crisp blue-gray sky, matte blue-gray clay, charcoal creases. */
+export const CONCEPT_SKY = "#dce6f0";
+export const CONCEPT_CLAY = "#b7c8dc";
+export const CONCEPT_EDGE = "#20262e";
 
 export const CAMERA_PRESETS: { id: CameraPreset; label: string }[] = [
   { id: "perspective", label: "Perspective" },
