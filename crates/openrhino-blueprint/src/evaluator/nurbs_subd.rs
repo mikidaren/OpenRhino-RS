@@ -14,7 +14,7 @@ use openrhino_geom::{Curve, CurveKind, TriMesh};
 use openrhino_nurbs::{BrepFace, BrepSolid, ControlPoint, NurbsCurve, NurbsSurface};
 use openrhino_subd::SubDMesh;
 
-use super::{clamp_usize, finite_or, positive_or, Evaluator};
+use super::{clamp_usize, finite_or, nurbs_curve_to_curve, positive_or, Evaluator};
 use crate::graph::NodeInstance;
 use crate::types::PinValue;
 
@@ -60,6 +60,57 @@ fn subd_display(mesh: &SubDMesh, level: usize, smooth: bool) -> TriMesh {
         mesh.to_smooth_trimesh(level)
     } else {
         mesh.to_box_trimesh()
+    }
+}
+
+/// Parses an optional JSON array of positive weights. Returns
+/// `Ok(None)` for an empty/blank string (unit weights).
+fn parse_weights_json(text: &str) -> Result<Option<Vec<f64>>, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let value: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| format!("invalid weights_json: {e}"))?;
+    let items = value
+        .as_array()
+        .ok_or_else(|| "weights_json must be a JSON array of numbers".to_string())?;
+    let mut weights = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let weight = item
+            .as_f64()
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .ok_or_else(|| format!("weights_json weight {index} must be positive and finite"))?;
+        weights.push(weight);
+    }
+    Ok(Some(weights))
+}
+
+/// The first face surface of a solid, honouring its `reversed` flag.
+fn first_surface(brep: &BrepSolid) -> Option<NurbsSurface> {
+    brep.faces.first().map(|face| {
+        if face.reversed {
+            face.surface.flip_normal()
+        } else {
+            face.surface.clone()
+        }
+    })
+}
+
+/// Wraps a trimmed face into an exact offset shell when `thickness`
+/// is non-zero, otherwise returns the open single-face solid. A shell
+/// that cannot be built (e.g. an untrimmed face) falls back to the
+/// plain face so the node still yields usable geometry.
+fn shell_or_face(face: BrepFace, thickness: f64, name: &str) -> BrepSolid {
+    if thickness.is_finite() && thickness.abs() >= 1e-12 {
+        if let Ok(shell) = BrepSolid::offset_trimmed_shell(&face, thickness, name) {
+            return shell;
+        }
+    }
+    BrepSolid {
+        name: name.to_string(),
+        faces: vec![face],
+        closed: false,
     }
 }
 
@@ -116,6 +167,67 @@ impl<'a> Evaluator<'a> {
         clamp_usize(self.in_i64(node, "level"), 0, 4)
     }
 
+    /// Explicit `u_samples` x `v_samples` tessellation (falling back to
+    /// the catalog defaults carried on those pins).
+    fn samples(&mut self, node: &NodeInstance) -> (usize, usize) {
+        (
+            clamp_usize(self.in_i64(node, "u_samples"), 1, 128),
+            clamp_usize(self.in_i64(node, "v_samples"), 1, 128),
+        )
+    }
+
+    /// Resolves an exact B-Rep pin (`Brep`/`BrepList`/`NurbsSurface`).
+    fn in_brep(&mut self, node: &NodeInstance, pin_id: &str) -> Option<BrepSolid> {
+        let value = self.resolve_input(node, pin_id);
+        super::pin_as_brep(&value)
+    }
+
+    /// Standard three-pin surface result shared by `nurbs.sweep2`,
+    /// `nurbs.network_srf` and `nurbs.blend_srf`: the exact surface,
+    /// an exact B-Rep (an offset shell when `thickness` > 0, otherwise
+    /// a single trimmed-able face), and its tessellation.
+    fn surface_outputs(
+        &mut self,
+        surface: Option<NurbsSurface>,
+        name: &str,
+        thickness: f64,
+        u_samples: usize,
+        v_samples: usize,
+    ) -> Vec<(String, PinValue)> {
+        match surface {
+            Some(surface) => {
+                let brep = if thickness.is_finite() && thickness.abs() >= 1e-12 {
+                    // An offset shell needs a trimmed face with UV loops;
+                    // wrapping the full parameter rectangle gives the
+                    // natural boundary of the surface.
+                    match BrepFace::trimmed(surface.clone(), None, &[], 8) {
+                        Ok(face) => shell_or_face(face, thickness, name),
+                        Err(_) => BrepSolid::from_surface(surface.clone(), name),
+                    }
+                } else {
+                    BrepSolid::from_surface(surface.clone(), name)
+                };
+                let mesh = brep.tessellate(u_samples, v_samples);
+                vec![
+                    ("surface".to_string(), PinValue::NurbsSurface(surface)),
+                    ("brep".to_string(), PinValue::Brep(brep)),
+                    ("geometry".to_string(), PinValue::Geometry(mesh)),
+                ]
+            }
+            None => {
+                let empty = super::empty_brep();
+                vec![
+                    (
+                        "surface".to_string(),
+                        PinValue::NurbsSurface(super::empty_nurbs_surface()),
+                    ),
+                    ("brep".to_string(), PinValue::Brep(empty.clone())),
+                    ("geometry".to_string(), PinValue::Geometry(TriMesh::new(""))),
+                ]
+            }
+        }
+    }
+
     pub(super) fn compute_nurbs_subd_node(
         &mut self,
         node: &NodeInstance,
@@ -127,24 +239,61 @@ impl<'a> Evaluator<'a> {
                 let radius = positive_or(self.in_f64(node, "radius"), 1.0);
                 let height = positive_or(self.in_f64(node, "height"), 2.0);
                 let (u_steps, v_steps) = self.steps(node);
-                let mesh = BrepSolid::cylinder(base, radius, height).tessellate(u_steps, v_steps);
-                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+                let brep = BrepSolid::cylinder(base, radius, height);
+                let mesh = brep.tessellate(u_steps, v_steps);
+                vec![
+                    ("geometry".to_string(), PinValue::Geometry(mesh)),
+                    ("brep".to_string(), PinValue::Brep(brep)),
+                ]
             }
             "nurbs.sphere" => {
                 let center = self.in_vec3(node, "center");
                 let radius = positive_or(self.in_f64(node, "radius"), 1.0);
                 let (u_steps, v_steps) = self.steps(node);
-                let mesh = BrepSolid::sphere(center, radius).tessellate(u_steps, v_steps);
-                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+                let brep = BrepSolid::sphere(center, radius);
+                let mesh = brep.tessellate(u_steps, v_steps);
+                vec![
+                    ("geometry".to_string(), PinValue::Geometry(mesh)),
+                    ("brep".to_string(), PinValue::Brep(brep)),
+                ]
             }
             "nurbs.torus" => {
                 let center = self.in_vec3(node, "center");
                 let major_radius = positive_or(self.in_f64(node, "major_radius"), 6.0);
                 let minor_radius = positive_or(self.in_f64(node, "minor_radius"), 1.8);
                 let (u_steps, v_steps) = self.steps(node);
-                let mesh =
-                    BrepSolid::torus(center, major_radius, minor_radius).tessellate(u_steps, v_steps);
-                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+                let brep = BrepSolid::torus(center, major_radius, minor_radius);
+                let mesh = brep.tessellate(u_steps, v_steps);
+                vec![
+                    ("geometry".to_string(), PinValue::Geometry(mesh)),
+                    ("brep".to_string(), PinValue::Brep(brep)),
+                ]
+            }
+            "nurbs.extrude" => {
+                let curve = self.in_curve(node, "curve");
+                let direction = self.in_vec3(node, "direction");
+                let (u_steps, v_steps) = self.steps(node);
+                match curve_to_nurbs(&curve) {
+                    Some(profile) => {
+                        let brep = BrepSolid::extrude_capped(&profile, direction);
+                        let mesh = brep.tessellate(u_steps, v_steps);
+                        vec![
+                            ("geometry".to_string(), PinValue::Geometry(mesh)),
+                            ("brep".to_string(), PinValue::Brep(brep)),
+                        ]
+                    }
+                    None => {
+                        let mesh = self.warn_empty(
+                            node,
+                            "nurbs.extrude: curve must have at least two finite points."
+                                .to_string(),
+                        );
+                        vec![
+                            ("geometry".to_string(), PinValue::Geometry(mesh)),
+                            ("brep".to_string(), PinValue::Brep(super::empty_brep())),
+                        ]
+                    }
+                }
             }
             // ---- NURBS curve-driven surfaces ----------------------------
             "nurbs.revolve" => {
@@ -153,49 +302,613 @@ impl<'a> Evaluator<'a> {
                 let axis_dir = self.in_vec3(node, "axis_dir");
                 let angle_deg = finite_or(self.in_f64(node, "angle_deg"), 360.0);
                 let (u_steps, v_steps) = self.steps(node);
-                let mesh = match curve_to_nurbs(&curve) {
+                let brep = match curve_to_nurbs(&curve) {
                     Some(profile) => {
-                        NurbsSurface::revolve(&profile, axis_origin, axis_dir, angle_deg)
-                            .tessellate(u_steps, v_steps, "NurbsRevolve")
+                        let surface =
+                            NurbsSurface::revolve(&profile, axis_origin, axis_dir, angle_deg);
+                        BrepSolid::from_surface(surface, "NurbsRevolve")
                     }
-                    None => self.warn_empty(
-                        node,
-                        "nurbs.revolve: curve must have at least two finite points.".to_string(),
-                    ),
+                    None => {
+                        self.diagnose(
+                            Some(&node.id),
+                            "warning",
+                            "nurbs.revolve: curve must have at least two finite points."
+                                .to_string(),
+                        );
+                        super::empty_brep()
+                    }
                 };
-                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+                let mesh = brep.tessellate(u_steps, v_steps);
+                vec![
+                    ("geometry".to_string(), PinValue::Geometry(mesh)),
+                    ("brep".to_string(), PinValue::Brep(brep)),
+                ]
             }
             "nurbs.loft" => {
                 let curves = self.in_curve_list(node, "curves");
                 let (u_steps, v_steps) = self.loft_tessellation(node);
-                let sections: Vec<NurbsCurve> =
-                    curves.iter().filter_map(curve_to_nurbs).collect();
-                let mesh = if sections.len() < 2 {
-                    self.warn_empty(
-                        node,
+                let sections: Vec<NurbsCurve> = curves.iter().filter_map(curve_to_nurbs).collect();
+                let brep = if sections.len() < 2 {
+                    self.diagnose(
+                        Some(&node.id),
+                        "warning",
                         "nurbs.loft: at least two non-empty curves are required.".to_string(),
-                    )
+                    );
+                    super::empty_brep()
                 } else {
-                    NurbsSurface::loft(&sections).tessellate(u_steps, v_steps, "NurbsLoft")
+                    BrepSolid::from_surface(NurbsSurface::loft(&sections), "NurbsLoft")
                 };
-                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+                let mesh = brep.tessellate(u_steps, v_steps);
+                vec![
+                    ("geometry".to_string(), PinValue::Geometry(mesh)),
+                    ("brep".to_string(), PinValue::Brep(brep)),
+                ]
             }
             "nurbs.sweep1" => {
                 let rail = self.in_curve(node, "rail");
                 let profile = self.in_curve(node, "profile");
                 let (u_steps, v_steps) = self.steps(node);
-                let mesh = match (curve_to_nurbs(&rail), curve_to_nurbs(&profile)) {
-                    (Some(rail), Some(profile)) => {
-                        NurbsSurface::sweep1(&rail, &profile)
-                            .tessellate(u_steps, v_steps, "NurbsSweep1")
-                    }
-                    _ => self.warn_empty(
-                        node,
-                        "nurbs.sweep1: rail and profile must each have at least two finite points."
-                            .to_string(),
+                let brep = match (curve_to_nurbs(&rail), curve_to_nurbs(&profile)) {
+                    (Some(rail), Some(profile)) => BrepSolid::from_surface(
+                        NurbsSurface::sweep1(&rail, &profile),
+                        "NurbsSweep1",
                     ),
+                    _ => {
+                        self.diagnose(
+                            Some(&node.id),
+                            "warning",
+                            "nurbs.sweep1: rail and profile must each have at least two finite points."
+                                .to_string(),
+                        );
+                        super::empty_brep()
+                    }
                 };
-                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+                let mesh = brep.tessellate(u_steps, v_steps);
+                vec![
+                    ("geometry".to_string(), PinValue::Geometry(mesh)),
+                    ("brep".to_string(), PinValue::Brep(brep)),
+                ]
+            }
+            // ---- NURBS high-order curves and surfaces -------------------
+            "nurbs.curve_high_degree" => {
+                // `points_json`/`weights_json` are normally JSON strings,
+                // but wired `Vec3List` points / `FloatList` weights carry
+                // the same data without serialization.
+                let points_result = match self.resolve_input(node, "points_json") {
+                    PinValue::Vec3List(points) => Ok(points),
+                    PinValue::Curve(curve) => Ok(curve.points),
+                    _ => super::curves::parse_points_json(&self.in_string(node, "points_json")),
+                };
+                let weights_result = match self.resolve_input(node, "weights_json") {
+                    PinValue::FloatList(list) => {
+                        if list.iter().all(|w| w.is_finite() && *w > 0.0) {
+                            Ok(Some(list))
+                        } else {
+                            Err("weights must be positive and finite".to_string())
+                        }
+                    }
+                    PinValue::Float(value) => Ok(Some(vec![value])),
+                    _ => parse_weights_json(&self.in_string(node, "weights_json")),
+                };
+                let degree = clamp_usize(self.in_i64(node, "degree"), 1, 7);
+                let closed = self.in_bool(node, "closed");
+                match points_result {
+                    Ok(points) if points.len() >= 2 => {
+                        let weights = match weights_result {
+                            Ok(Some(weights)) if weights.len() == points.len() => weights,
+                            Ok(Some(_)) => {
+                                self.diagnose(
+                                    Some(&node.id),
+                                    "warning",
+                                    "nurbs.curve_high_degree: weights_json length does not match \
+                                     points_json; using unit weights."
+                                        .to_string(),
+                                );
+                                vec![1.0; points.len()]
+                            }
+                            Ok(None) => vec![1.0; points.len()],
+                            Err(message) => {
+                                self.diagnose(
+                                    Some(&node.id),
+                                    "warning",
+                                    format!("nurbs.curve_high_degree: {message}"),
+                                );
+                                vec![1.0; points.len()]
+                            }
+                        };
+                        match NurbsCurve::from_weighted_points(&points, &weights, degree, closed) {
+                            Ok(nurbs) => {
+                                let curve = nurbs_curve_to_curve(&nurbs, 48);
+                                vec![
+                                    ("nurbs_curve".to_string(), PinValue::NurbsCurve(nurbs)),
+                                    ("curve".to_string(), PinValue::Curve(curve)),
+                                ]
+                            }
+                            Err(e) => {
+                                let message = format!("nurbs.curve_high_degree: {e}");
+                                self.diagnose(Some(&node.id), "warning", message);
+                                vec![
+                                    (
+                                        "nurbs_curve".to_string(),
+                                        PinValue::NurbsCurve(super::empty_nurbs_curve()),
+                                    ),
+                                    ("curve".to_string(), PinValue::Curve(super::empty_curve())),
+                                ]
+                            }
+                        }
+                    }
+                    Ok(_) => {
+                        self.diagnose(
+                            Some(&node.id),
+                            "warning",
+                            "nurbs.curve_high_degree: at least two points are required."
+                                .to_string(),
+                        );
+                        vec![
+                            (
+                                "nurbs_curve".to_string(),
+                                PinValue::NurbsCurve(super::empty_nurbs_curve()),
+                            ),
+                            ("curve".to_string(), PinValue::Curve(super::empty_curve())),
+                        ]
+                    }
+                    Err(message) => {
+                        self.diagnose(
+                            Some(&node.id),
+                            "warning",
+                            format!("nurbs.curve_high_degree: {message}"),
+                        );
+                        vec![
+                            (
+                                "nurbs_curve".to_string(),
+                                PinValue::NurbsCurve(super::empty_nurbs_curve()),
+                            ),
+                            ("curve".to_string(), PinValue::Curve(super::empty_curve())),
+                        ]
+                    }
+                }
+            }
+            "nurbs.crv_2view" => {
+                let plan_curve = self.in_curve(node, "plan_curve");
+                let elev_curve = self.in_curve(node, "elev_curve");
+                let samples = clamp_usize(self.in_i64(node, "samples"), 2, 512);
+                let result = match (curve_to_nurbs(&plan_curve), curve_to_nurbs(&elev_curve)) {
+                    (Some(plan), Some(elev)) => {
+                        match openrhino_nurbs::nurbs_crv_2view(&plan, &elev, samples) {
+                            Ok(nurbs) => Some(nurbs),
+                            Err(e) => {
+                                self.diagnose(
+                                    Some(&node.id),
+                                    "warning",
+                                    format!("nurbs.crv_2view: {e}"),
+                                );
+                                None
+                            }
+                        }
+                    }
+                    _ => {
+                        self.diagnose(
+                            Some(&node.id),
+                            "warning",
+                            "nurbs.crv_2view: plan and elevation curves must each have at least \
+                             two finite points."
+                                .to_string(),
+                        );
+                        None
+                    }
+                };
+                match result {
+                    Some(nurbs) => {
+                        let curve = nurbs_curve_to_curve(&nurbs, samples);
+                        vec![
+                            ("nurbs_curve".to_string(), PinValue::NurbsCurve(nurbs)),
+                            ("curve".to_string(), PinValue::Curve(curve)),
+                        ]
+                    }
+                    None => vec![
+                        (
+                            "nurbs_curve".to_string(),
+                            PinValue::NurbsCurve(super::empty_nurbs_curve()),
+                        ),
+                        ("curve".to_string(), PinValue::Curve(super::empty_curve())),
+                    ],
+                }
+            }
+            "nurbs.blend_curves" => {
+                let c0 = self.in_curve(node, "c0");
+                let c1 = self.in_curve(node, "c1");
+                let g2 = self.in_bool(node, "g2");
+                let bulge0 = self.in_f64(node, "bulge0");
+                let bulge1 = self.in_f64(node, "bulge1");
+                let result = match (curve_to_nurbs(&c0), curve_to_nurbs(&c1)) {
+                    (Some(a), Some(b)) => {
+                        match openrhino_nurbs::nurbs_blend_curves(&a, &b, g2, bulge0, bulge1) {
+                            Ok(nurbs) => Some(nurbs),
+                            Err(e) => {
+                                self.diagnose(
+                                    Some(&node.id),
+                                    "warning",
+                                    format!("nurbs.blend_curves: {e}"),
+                                );
+                                None
+                            }
+                        }
+                    }
+                    _ => {
+                        self.diagnose(
+                            Some(&node.id),
+                            "warning",
+                            "nurbs.blend_curves: c0 and c1 must each have at least two finite \
+                             points."
+                                .to_string(),
+                        );
+                        None
+                    }
+                };
+                match result {
+                    Some(nurbs) => {
+                        let curve = nurbs_curve_to_curve(&nurbs, 64);
+                        vec![
+                            ("nurbs_curve".to_string(), PinValue::NurbsCurve(nurbs)),
+                            ("curve".to_string(), PinValue::Curve(curve)),
+                        ]
+                    }
+                    None => vec![
+                        (
+                            "nurbs_curve".to_string(),
+                            PinValue::NurbsCurve(super::empty_nurbs_curve()),
+                        ),
+                        ("curve".to_string(), PinValue::Curve(super::empty_curve())),
+                    ],
+                }
+            }
+            "nurbs.rebuild_curve" => {
+                let curve = self.in_curve(node, "curve");
+                let degree = clamp_usize(self.in_i64(node, "degree"), 1, 7);
+                let ctrl_count = clamp_usize(self.in_i64(node, "ctrl_count"), 2, 1024);
+                let result = match curve_to_nurbs(&curve) {
+                    Some(profile) => {
+                        match openrhino_nurbs::nurbs_rebuild_curve(&profile, degree, ctrl_count) {
+                            Ok(nurbs) => Some(nurbs),
+                            Err(e) => {
+                                self.diagnose(
+                                    Some(&node.id),
+                                    "warning",
+                                    format!("nurbs.rebuild_curve: {e}"),
+                                );
+                                None
+                            }
+                        }
+                    }
+                    None => {
+                        self.diagnose(
+                            Some(&node.id),
+                            "warning",
+                            "nurbs.rebuild_curve: curve must have at least two finite points."
+                                .to_string(),
+                        );
+                        None
+                    }
+                };
+                match result {
+                    Some(nurbs) => {
+                        let curve = nurbs_curve_to_curve(&nurbs, 64);
+                        vec![
+                            ("nurbs_curve".to_string(), PinValue::NurbsCurve(nurbs)),
+                            ("curve".to_string(), PinValue::Curve(curve)),
+                        ]
+                    }
+                    None => vec![
+                        (
+                            "nurbs_curve".to_string(),
+                            PinValue::NurbsCurve(super::empty_nurbs_curve()),
+                        ),
+                        ("curve".to_string(), PinValue::Curve(super::empty_curve())),
+                    ],
+                }
+            }
+            "nurbs.perp_frames" => {
+                let curve = self.in_curve(node, "curve");
+                let count = clamp_usize(self.in_i64(node, "count"), 0, 1024);
+                let frames = match curve_to_nurbs(&curve) {
+                    Some(profile) => openrhino_nurbs::nurbs_perp_frames(&profile, count),
+                    None => {
+                        if count > 0 {
+                            self.diagnose(
+                                Some(&node.id),
+                                "warning",
+                                "nurbs.perp_frames: curve must have at least two finite points."
+                                    .to_string(),
+                            );
+                        }
+                        Vec::new()
+                    }
+                };
+                let mut origins = Vec::with_capacity(frames.len());
+                let mut tangents = Vec::with_capacity(frames.len());
+                let mut normals = Vec::with_capacity(frames.len());
+                let mut binormals = Vec::with_capacity(frames.len());
+                for frame in frames {
+                    origins.push(frame.origin);
+                    tangents.push(frame.tangent);
+                    normals.push(frame.normal);
+                    binormals.push(frame.binormal);
+                }
+                vec![
+                    ("points".to_string(), PinValue::Vec3List(origins)),
+                    ("tangents".to_string(), PinValue::Vec3List(tangents)),
+                    ("normals".to_string(), PinValue::Vec3List(normals)),
+                    ("binormals".to_string(), PinValue::Vec3List(binormals)),
+                ]
+            }
+            "nurbs.sweep2" => {
+                let rail1 = self.in_curve(node, "rail1");
+                let rail2 = self.in_curve(node, "rail2");
+                let profiles = self.in_curve_list(node, "profiles");
+                let (u_samples, v_samples) = self.samples(node);
+                let thickness = finite_or(self.in_f64(node, "thickness"), 0.0);
+                let surface = match (
+                    curve_to_nurbs(&rail1),
+                    curve_to_nurbs(&rail2),
+                    profiles
+                        .iter()
+                        .filter_map(curve_to_nurbs)
+                        .collect::<Vec<_>>(),
+                ) {
+                    (Some(rail1), Some(rail2), sections) if !sections.is_empty() => {
+                        match NurbsSurface::sweep2(&rail1, &rail2, &sections, v_samples) {
+                            Ok(surface) => Some(surface),
+                            Err(e) => {
+                                self.diagnose(
+                                    Some(&node.id),
+                                    "warning",
+                                    format!("nurbs.sweep2: {e}"),
+                                );
+                                None
+                            }
+                        }
+                    }
+                    _ => {
+                        self.diagnose(
+                            Some(&node.id),
+                            "warning",
+                            "nurbs.sweep2: rails must be non-empty and at least one profile is \
+                             required."
+                                .to_string(),
+                        );
+                        None
+                    }
+                };
+                self.surface_outputs(surface, "NurbsSweep2", thickness, u_samples, v_samples)
+            }
+            "nurbs.network_srf" => {
+                let u_curves = self.in_curve_list(node, "u_curves");
+                let v_curves = self.in_curve_list(node, "v_curves");
+                let (u_samples, v_samples) = self.samples(node);
+                let thickness = finite_or(self.in_f64(node, "thickness"), 0.0);
+                let u: Vec<NurbsCurve> = u_curves.iter().filter_map(curve_to_nurbs).collect();
+                let v: Vec<NurbsCurve> = v_curves.iter().filter_map(curve_to_nurbs).collect();
+                let surface = if u.is_empty() || v.is_empty() {
+                    self.diagnose(
+                        Some(&node.id),
+                        "warning",
+                        "nurbs.network_srf: at least one u curve and one v curve are required."
+                            .to_string(),
+                    );
+                    None
+                } else {
+                    match NurbsSurface::network_srf(&u, &v) {
+                        Ok(surface) => Some(surface),
+                        Err(e) => {
+                            self.diagnose(
+                                Some(&node.id),
+                                "warning",
+                                format!("nurbs.network_srf: {e}"),
+                            );
+                            None
+                        }
+                    }
+                };
+                self.surface_outputs(surface, "NurbsNetworkSrf", thickness, u_samples, v_samples)
+            }
+            "nurbs.blend_srf" => {
+                let srf_a = self.in_brep(node, "srf_a");
+                let srf_b = self.in_brep(node, "srf_b");
+                let edge_a = clamp_usize(self.in_i64(node, "edge_a"), 0, 3);
+                let edge_b = clamp_usize(self.in_i64(node, "edge_b"), 0, 3);
+                let bulge = finite_or(self.in_f64(node, "bulge"), 1.0);
+                let g2 = self.in_bool(node, "g2");
+                let (u_samples, v_samples) = self.samples(node);
+                let thickness = finite_or(self.in_f64(node, "thickness"), 0.0);
+                let surface = match (
+                    srf_a.as_ref().and_then(first_surface),
+                    srf_b.as_ref().and_then(first_surface),
+                ) {
+                    (Some(a), Some(b)) => {
+                        match NurbsSurface::blend_srf(&a, edge_a, &b, edge_b, bulge, g2) {
+                            Ok(surface) => Some(surface),
+                            Err(e) => {
+                                self.diagnose(
+                                    Some(&node.id),
+                                    "warning",
+                                    format!("nurbs.blend_srf: {e}"),
+                                );
+                                None
+                            }
+                        }
+                    }
+                    _ => {
+                        self.diagnose(
+                            Some(&node.id),
+                            "warning",
+                            "nurbs.blend_srf: srf_a and srf_b must each carry a B-Rep face."
+                                .to_string(),
+                        );
+                        None
+                    }
+                };
+                self.surface_outputs(surface, "NurbsBlendSrf", thickness, u_samples, v_samples)
+            }
+            "nurbs.planar_trimmed" => {
+                let outer_curve = self.in_curve(node, "outer_curve");
+                let holes = self.in_curve_list(node, "holes");
+                let thickness = finite_or(self.in_f64(node, "thickness"), 0.0);
+                let (u_samples, v_samples) = self.samples(node);
+                let brep = match curve_to_nurbs(&outer_curve) {
+                    Some(outer) => {
+                        let holes: Vec<NurbsCurve> =
+                            holes.iter().filter_map(curve_to_nurbs).collect();
+                        match BrepFace::planar_trimmed(&outer, &holes, u_samples.max(v_samples)) {
+                            Ok(face) => Some(shell_or_face(face, thickness, "NurbsPlanarTrimmed")),
+                            Err(e) => {
+                                self.diagnose(
+                                    Some(&node.id),
+                                    "warning",
+                                    format!("nurbs.planar_trimmed: {e}"),
+                                );
+                                None
+                            }
+                        }
+                    }
+                    None => {
+                        self.diagnose(
+                            Some(&node.id),
+                            "warning",
+                            "nurbs.planar_trimmed: outer_curve must have at least two finite \
+                             points."
+                                .to_string(),
+                        );
+                        None
+                    }
+                };
+                let brep = brep.unwrap_or_else(super::empty_brep);
+                let mesh = brep.tessellate(u_samples, v_samples);
+                vec![
+                    ("brep".to_string(), PinValue::Brep(brep)),
+                    ("geometry".to_string(), PinValue::Geometry(mesh)),
+                ]
+            }
+            "nurbs.trim_srf" => {
+                let surface_brep = self.in_brep(node, "surface");
+                let outer_curve = self.in_curve(node, "outer_curve");
+                let holes = self.in_curve_list(node, "holes");
+                let thickness = finite_or(self.in_f64(node, "thickness"), 0.0);
+                let (u_samples, v_samples) = self.samples(node);
+                let base = surface_brep.as_ref().and_then(first_surface);
+                let brep = match (base, curve_to_nurbs(&outer_curve)) {
+                    (Some(surface), Some(outer)) => {
+                        let holes: Vec<NurbsCurve> =
+                            holes.iter().filter_map(curve_to_nurbs).collect();
+                        match BrepFace::trimmed(
+                            surface,
+                            Some(&outer),
+                            &holes,
+                            u_samples.max(v_samples),
+                        ) {
+                            Ok(face) => Some(shell_or_face(face, thickness, "NurbsTrimSrf")),
+                            Err(e) => {
+                                self.diagnose(
+                                    Some(&node.id),
+                                    "warning",
+                                    format!("nurbs.trim_srf: {e}"),
+                                );
+                                None
+                            }
+                        }
+                    }
+                    _ => {
+                        self.diagnose(
+                            Some(&node.id),
+                            "warning",
+                            "nurbs.trim_srf: surface must carry a B-Rep face and outer_curve at \
+                             least two finite points."
+                                .to_string(),
+                        );
+                        None
+                    }
+                };
+                let brep = brep.unwrap_or_else(super::empty_brep);
+                let mesh = brep.tessellate(u_samples, v_samples);
+                vec![
+                    ("brep".to_string(), PinValue::Brep(brep)),
+                    ("geometry".to_string(), PinValue::Geometry(mesh)),
+                ]
+            }
+            "nurbs.project_curve" => {
+                let curve = self.in_curve(node, "curve");
+                let surface_brep = self.in_brep(node, "surface");
+                let samples = clamp_usize(self.in_i64(node, "samples"), 2, 512);
+                let result = match (
+                    curve_to_nurbs(&curve),
+                    surface_brep.as_ref().and_then(first_surface),
+                ) {
+                    (Some(profile), Some(surface)) => {
+                        let (_uv, pulled) = openrhino_nurbs::project_curve_to_surface_uv(
+                            &surface, &profile, samples,
+                        );
+                        Some(pulled)
+                    }
+                    _ => {
+                        self.diagnose(
+                            Some(&node.id),
+                            "warning",
+                            "nurbs.project_curve: curve must have at least two finite points and \
+                             surface must carry a B-Rep face."
+                                .to_string(),
+                        );
+                        None
+                    }
+                };
+                match result {
+                    Some(nurbs) => {
+                        let curve = nurbs_curve_to_curve(&nurbs, samples);
+                        vec![
+                            ("nurbs_curve".to_string(), PinValue::NurbsCurve(nurbs)),
+                            ("curve".to_string(), PinValue::Curve(curve)),
+                        ]
+                    }
+                    None => vec![
+                        (
+                            "nurbs_curve".to_string(),
+                            PinValue::NurbsCurve(super::empty_nurbs_curve()),
+                        ),
+                        ("curve".to_string(), PinValue::Curve(super::empty_curve())),
+                    ],
+                }
+            }
+            "nurbs.offset_shell" => {
+                let source = self.in_brep(node, "brep");
+                let thickness = finite_or(self.in_f64(node, "thickness"), 0.5);
+                let (u_samples, v_samples) = self.samples(node);
+                let brep = match source.as_ref().and_then(|brep| brep.faces.first()) {
+                    Some(face) => {
+                        match BrepSolid::offset_trimmed_shell(face, thickness, "NurbsOffsetShell") {
+                            Ok(shell) => shell,
+                            Err(e) => {
+                                self.diagnose(
+                                    Some(&node.id),
+                                    "warning",
+                                    format!("nurbs.offset_shell: {e}"),
+                                );
+                                super::empty_brep()
+                            }
+                        }
+                    }
+                    None => {
+                        self.diagnose(
+                            Some(&node.id),
+                            "warning",
+                            "nurbs.offset_shell: brep must carry at least one trimmed face."
+                                .to_string(),
+                        );
+                        super::empty_brep()
+                    }
+                };
+                let mesh = brep.tessellate(u_samples, v_samples);
+                vec![
+                    ("brep".to_string(), PinValue::Brep(brep)),
+                    ("geometry".to_string(), PinValue::Geometry(mesh)),
+                ]
             }
             // ---- SubD ---------------------------------------------------
             "subd.box" => {
@@ -328,21 +1041,23 @@ mod tests {
             id: id.to_string(),
             kind: kind.to_string(),
             position: [0.0, 0.0],
-            params: params.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+            params: params
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
             label: None,
         }
     }
 
-    fn viewport_graph(
-        id: &str,
-        kind: &str,
-        params: Vec<(&str, PinValue)>,
-    ) -> BlueprintGraph {
+    fn viewport_graph(id: &str, kind: &str, params: Vec<(&str, PinValue)>) -> BlueprintGraph {
         BlueprintGraph {
             version: "1.0".to_string(),
             name: "NURBS SubD Node Test".to_string(),
             description: "Single pure NURBS/SubD node feeding a viewport".to_string(),
-            nodes: vec![node(id, kind, params), node("vp", "output.viewport", vec![])],
+            nodes: vec![
+                node(id, kind, params),
+                node("vp", "output.viewport", vec![]),
+            ],
             wires: vec![Wire {
                 id: "w1".to_string(),
                 from_node: id.to_string(),
@@ -357,7 +1072,9 @@ mod tests {
         assert!(mesh.triangle_count() > 0, "mesh has no triangles");
         assert_eq!(mesh.indices.len() % 3, 0, "index count not a multiple of 3");
         assert!(
-            mesh.indices.iter().all(|&i| (i as usize) < mesh.positions.len()),
+            mesh.indices
+                .iter()
+                .all(|&i| (i as usize) < mesh.positions.len()),
             "index out of range"
         );
         assert!(
@@ -418,6 +1135,15 @@ mod tests {
             closed: true,
             kind: CurveKind::Polyline,
         }
+    }
+
+    fn assert_vec_approx(actual: Vec3, expected: Vec3, tol: f64) {
+        assert!(
+            (actual.x - expected.x).abs() < tol
+                && (actual.y - expected.y).abs() < tol
+                && (actual.z - expected.z).abs() < tol,
+            "vec {actual:?} != {expected:?} (tol {tol})"
+        );
     }
 
     #[test]
@@ -554,7 +1280,10 @@ mod tests {
             );
         }
         let (volume, _) = openrhino_geom::mesh_volume_and_area(&mesh);
-        assert!(volume > 15.0 && volume < 34.0, "subd sphere volume {volume}");
+        assert!(
+            volume > 15.0 && volume < 34.0,
+            "subd sphere volume {volume}"
+        );
     }
 
     #[test]
@@ -607,5 +1336,531 @@ mod tests {
                 "to-nurbs extent {extent} must stay inside the extrapolated control hull"
             );
         }
+    }
+
+    fn out_value(graph: &BlueprintGraph, node_id: &str, pin: &str) -> PinValue {
+        let mut evaluator = Evaluator::new(graph);
+        evaluator.evaluate_output(node_id, pin)
+    }
+
+    fn no_errors(graph: &BlueprintGraph) -> crate::graph::EvaluationResult {
+        let result = evaluate_graph(graph);
+        let errors: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter(|d| d.severity == "error")
+            .collect();
+        assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+        result
+    }
+
+    fn two_node_graph(id: &str, kind: &str, params: Vec<(&str, PinValue)>) -> BlueprintGraph {
+        BlueprintGraph {
+            version: "1.0".to_string(),
+            name: "NURBS Node Output Test".to_string(),
+            description: "Single node with no wires; outputs read directly".to_string(),
+            nodes: vec![node(id, kind, params)],
+            wires: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn nurbs_high_degree_curve_emits_exact_and_sampled() {
+        let graph = two_node_graph(
+            "c",
+            "nurbs.curve_high_degree",
+            vec![
+                (
+                    "points_json",
+                    PinValue::String("[[0,0,0],[2,0,6],[5,0,4],[8,0,0]]".to_string()),
+                ),
+                ("degree", PinValue::Int(5)),
+                ("closed", PinValue::Bool(false)),
+            ],
+        );
+        let nurbs = match out_value(&graph, "c", "nurbs_curve") {
+            PinValue::NurbsCurve(curve) => curve,
+            other => panic!("expected a NURBS curve, got {other:?}"),
+        };
+        assert_eq!(nurbs.degree, 3, "degree clamps to points.len() - 1");
+        let sampled = match out_value(&graph, "c", "curve") {
+            PinValue::Curve(curve) => curve,
+            other => panic!("expected a curve, got {other:?}"),
+        };
+        assert_eq!(sampled.kind, CurveKind::Nurbs);
+        assert!(sampled.points.len() >= 32);
+        assert!((sampled.points[0].x).abs() < 1e-9);
+        assert!((sampled.points[sampled.points.len() - 1].x - 8.0).abs() < 1e-6);
+
+        // Explicit weights shorten the arc towards the weighted point.
+        let weighted = two_node_graph(
+            "c",
+            "nurbs.curve_high_degree",
+            vec![
+                (
+                    "points_json",
+                    PinValue::String("[[0,0,0],[5,0,0],[10,0,0]]".to_string()),
+                ),
+                ("weights_json", PinValue::String("[1, 0.2, 1]".to_string())),
+                ("degree", PinValue::Int(2)),
+            ],
+        );
+        let nurbs = match out_value(&weighted, "c", "nurbs_curve") {
+            PinValue::NurbsCurve(curve) => curve,
+            other => panic!("expected a NURBS curve, got {other:?}"),
+        };
+        let (a, b) = nurbs.domain();
+        let mid = nurbs.evaluate((a + b) * 0.5);
+        assert!((mid.x - 5.0).abs() < 1e-9, "symmetric mid x {}", mid.x);
+        // A light middle weight pulls the quarter point towards the start
+        // (unweighted quadratic would sit at x = 2.5 there).
+        let quarter = nurbs.evaluate(a + (b - a) * 0.25);
+        assert!(
+            quarter.x < 2.0,
+            "light middle weight must pull x towards 0, got {}",
+            quarter.x
+        );
+    }
+
+    #[test]
+    fn nurbs_crv_2view_combines_plan_and_elevation() {
+        let plan = Curve {
+            points: vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0)],
+            closed: false,
+            kind: CurveKind::Line,
+        };
+        let elev = Curve {
+            points: vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 5.0)],
+            closed: false,
+            kind: CurveKind::Line,
+        };
+        let graph = two_node_graph(
+            "c",
+            "nurbs.crv_2view",
+            vec![
+                ("plan_curve", PinValue::Curve(plan)),
+                ("elev_curve", PinValue::Curve(elev)),
+                ("samples", PinValue::Int(24)),
+            ],
+        );
+        let sampled = match out_value(&graph, "c", "curve") {
+            PinValue::Curve(curve) => curve,
+            other => panic!("expected a curve, got {other:?}"),
+        };
+        assert!(sampled.points.len() >= 16);
+        // The result lifts X along Z: start at z 0, end at z 5.
+        assert!(sampled.points[0].z.abs() < 1e-6);
+        assert!((sampled.points[sampled.points.len() - 1].z - 5.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn nurbs_blend_and_rebuild_curve_emit_curves() {
+        let c0 = Curve {
+            points: vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(4.0, 0.0, 0.0)],
+            closed: false,
+            kind: CurveKind::Line,
+        };
+        let c1 = Curve {
+            points: vec![Vec3::new(8.0, 4.0, 0.0), Vec3::new(8.0, 8.0, 0.0)],
+            closed: false,
+            kind: CurveKind::Line,
+        };
+        let blend = two_node_graph(
+            "b",
+            "nurbs.blend_curves",
+            vec![
+                ("c0", PinValue::Curve(c0.clone())),
+                ("c1", PinValue::Curve(c1)),
+                ("g2", PinValue::Bool(true)),
+                ("bulge0", PinValue::Float(1.0)),
+                ("bulge1", PinValue::Float(1.0)),
+            ],
+        );
+        let nurbs = match out_value(&blend, "b", "nurbs_curve") {
+            PinValue::NurbsCurve(curve) => curve,
+            other => panic!("expected a NURBS curve, got {other:?}"),
+        };
+        assert_eq!(nurbs.degree, 5, "G2 blend is a quintic");
+        let (a, b) = nurbs.domain();
+        assert_vec_approx(nurbs.evaluate(a), Vec3::new(4.0, 0.0, 0.0), 1e-9);
+        assert_vec_approx(nurbs.evaluate(b), Vec3::new(8.0, 4.0, 0.0), 1e-9);
+
+        let rebuild = two_node_graph(
+            "r",
+            "nurbs.rebuild_curve",
+            vec![
+                ("curve", PinValue::Curve(c0)),
+                ("degree", PinValue::Int(3)),
+                ("ctrl_count", PinValue::Int(8)),
+            ],
+        );
+        let nurbs = match out_value(&rebuild, "r", "nurbs_curve") {
+            PinValue::NurbsCurve(curve) => curve,
+            other => panic!("expected a NURBS curve, got {other:?}"),
+        };
+        assert_eq!(nurbs.degree, 3);
+        let (a, b) = nurbs.domain();
+        assert_vec_approx(nurbs.evaluate(a), Vec3::zero(), 1e-6);
+        assert_vec_approx(nurbs.evaluate(b), Vec3::new(4.0, 0.0, 0.0), 1e-6);
+    }
+
+    #[test]
+    fn nurbs_perp_frames_are_orthonormal() {
+        let line = Curve {
+            points: vec![Vec3::zero(), Vec3::new(0.0, 0.0, 10.0)],
+            closed: false,
+            kind: CurveKind::Line,
+        };
+        let graph = two_node_graph(
+            "f",
+            "nurbs.perp_frames",
+            vec![
+                ("curve", PinValue::Curve(line)),
+                ("count", PinValue::Int(5)),
+            ],
+        );
+        let (points, tangents, normals, binormals) = (
+            out_value(&graph, "f", "points"),
+            out_value(&graph, "f", "tangents"),
+            out_value(&graph, "f", "normals"),
+            out_value(&graph, "f", "binormals"),
+        );
+        let points = points.as_vec3_list().cloned().unwrap();
+        let tangents = tangents.as_vec3_list().cloned().unwrap();
+        let normals = normals.as_vec3_list().cloned().unwrap();
+        let binormals = binormals.as_vec3_list().cloned().unwrap();
+        assert_eq!(points.len(), 5);
+        assert_eq!(tangents.len(), 5);
+        assert_eq!(normals.len(), 5);
+        assert_eq!(binormals.len(), 5);
+        for tangent in &tangents {
+            assert_vec_approx(*tangent, Vec3::unit_z(), 1e-9);
+        }
+        for ((normal, binormal), tangent) in normals.iter().zip(&binormals).zip(&tangents) {
+            assert!((normal.length() - 1.0).abs() < 1e-9);
+            assert!((binormal.length() - 1.0).abs() < 1e-9);
+            assert!(normal.dot(*tangent).abs() < 1e-9);
+            assert!(binormal.dot(*tangent).abs() < 1e-9);
+            assert!(normal.dot(*binormal).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn nurbs_cylinder_and_sphere_emit_matching_brep() {
+        let cylinder = two_node_graph(
+            "c",
+            "nurbs.cylinder",
+            vec![
+                ("radius", PinValue::Float(2.0)),
+                ("height", PinValue::Float(5.0)),
+            ],
+        );
+        let brep = out_value(&cylinder, "c", "brep");
+        let brep = brep.as_brep().expect("cylinder emits a brep");
+        assert!(brep.closed);
+        let mesh = match out_value(&cylinder, "c", "geometry") {
+            PinValue::Geometry(mesh) => mesh,
+            other => panic!("expected geometry, got {other:?}"),
+        };
+        assert_valid_mesh(&mesh);
+        let (volume, _) = openrhino_geom::mesh_volume_and_area(&mesh);
+        let expected = std::f64::consts::PI * 4.0 * 5.0;
+        assert!(
+            volume > expected * 0.9 && volume < expected * 1.1,
+            "cylinder volume {volume}"
+        );
+
+        let sphere = two_node_graph("s", "nurbs.sphere", vec![("radius", PinValue::Float(1.0))]);
+        let brep = out_value(&sphere, "s", "brep");
+        assert!(brep.as_brep().is_some_and(|brep| brep.closed));
+    }
+
+    #[test]
+    fn nurbs_extrude_builds_capped_prism() {
+        // Closed square in XY extruded along +Z.
+        let profile = Curve {
+            points: vec![
+                Vec3::new(-1.0, -1.0, 0.0),
+                Vec3::new(1.0, -1.0, 0.0),
+                Vec3::new(1.0, 1.0, 0.0),
+                Vec3::new(-1.0, 1.0, 0.0),
+            ],
+            closed: true,
+            kind: CurveKind::Polyline,
+        };
+        let graph = two_node_graph(
+            "e",
+            "nurbs.extrude",
+            vec![
+                ("curve", PinValue::Curve(profile)),
+                ("direction", PinValue::Vec3(Vec3::new(0.0, 0.0, 3.0))),
+                ("u_steps", PinValue::Int(8)),
+                ("v_steps", PinValue::Int(8)),
+            ],
+        );
+        let brep = out_value(&graph, "e", "brep");
+        let brep = brep.as_brep().expect("extrude emits a brep");
+        assert!(brep.closed);
+        let bbox = brep.bounding_box();
+        assert!((bbox.min.x + 1.0).abs() < 1e-6, "min.x {}", bbox.min.x);
+        assert!((bbox.max.x - 1.0).abs() < 1e-6, "max.x {}", bbox.max.x);
+        assert!((bbox.max.z - 3.0).abs() < 1e-6, "max.z {}", bbox.max.z);
+    }
+
+    #[test]
+    fn nurbs_sweep2_network_and_blend_emit_surfaces() {
+        let rail1 = Curve {
+            points: vec![Vec3::zero(), Vec3::new(10.0, 0.0, 0.0)],
+            closed: false,
+            kind: CurveKind::Line,
+        };
+        let rail2 = Curve {
+            points: vec![Vec3::new(0.0, 6.0, 0.0), Vec3::new(10.0, 6.0, 0.0)],
+            closed: false,
+            kind: CurveKind::Line,
+        };
+        let profile = Curve {
+            points: vec![Vec3::zero(), Vec3::new(0.0, 6.0, 0.0)],
+            closed: false,
+            kind: CurveKind::Line,
+        };
+        let sweep2 = two_node_graph(
+            "s",
+            "nurbs.sweep2",
+            vec![
+                ("rail1", PinValue::Curve(rail1.clone())),
+                ("rail2", PinValue::Curve(rail2.clone())),
+                ("profiles", PinValue::CurveList(vec![profile.clone()])),
+                ("u_samples", PinValue::Int(8)),
+                ("v_samples", PinValue::Int(8)),
+            ],
+        );
+        let result = no_errors(&sweep2);
+        assert!(result.meshes.is_empty() || result.meshes.iter().all(|m| m.triangle_count() > 0));
+        assert!(matches!(
+            out_value(&sweep2, "s", "surface"),
+            PinValue::NurbsSurface(_)
+        ));
+        assert!(out_value(&sweep2, "s", "brep").as_brep().is_some());
+
+        // Network surface through a grid of lines.
+        let u_lines: Vec<Curve> = (0..=1)
+            .map(|i| {
+                let y = i as f64 * 5.0;
+                Curve {
+                    points: vec![Vec3::new(0.0, y, 0.0), Vec3::new(10.0, y, 0.0)],
+                    closed: false,
+                    kind: CurveKind::Line,
+                }
+            })
+            .collect();
+        let v_lines: Vec<Curve> = (0..=1)
+            .map(|i| {
+                let x = i as f64 * 10.0;
+                Curve {
+                    points: vec![Vec3::new(x, 0.0, 0.0), Vec3::new(x, 5.0, 0.0)],
+                    closed: false,
+                    kind: CurveKind::Line,
+                }
+            })
+            .collect();
+        let network = two_node_graph(
+            "n",
+            "nurbs.network_srf",
+            vec![
+                ("u_curves", PinValue::CurveList(u_lines)),
+                ("v_curves", PinValue::CurveList(v_lines)),
+                ("u_samples", PinValue::Int(8)),
+                ("v_samples", PinValue::Int(8)),
+            ],
+        );
+        no_errors(&network);
+        assert!(matches!(
+            out_value(&network, "n", "surface"),
+            PinValue::NurbsSurface(_)
+        ));
+
+        // thickness > 0 turns the swept surface into a closed offset shell.
+        let thick = two_node_graph(
+            "s",
+            "nurbs.sweep2",
+            vec![
+                ("rail1", PinValue::Curve(rail1.clone())),
+                ("rail2", PinValue::Curve(rail2.clone())),
+                ("profiles", PinValue::CurveList(vec![profile.clone()])),
+                ("u_samples", PinValue::Int(8)),
+                ("v_samples", PinValue::Int(8)),
+                ("thickness", PinValue::Float(0.4)),
+            ],
+        );
+        no_errors(&thick);
+        let brep = out_value(&thick, "s", "brep");
+        let brep = brep.as_brep().expect("thick sweep2 emits a brep");
+        assert!(brep.closed, "thickness must produce a closed shell");
+    }
+
+    #[test]
+    fn nurbs_planar_trimmed_brep_and_shell() {
+        let outer = Curve {
+            points: vec![
+                Vec3::new(-2.0, -2.0, 0.0),
+                Vec3::new(2.0, -2.0, 0.0),
+                Vec3::new(2.0, 2.0, 0.0),
+                Vec3::new(-2.0, 2.0, 0.0),
+            ],
+            closed: true,
+            kind: CurveKind::Polyline,
+        };
+        let hole = Curve {
+            points: vec![
+                Vec3::new(-0.5, -0.5, 0.0),
+                Vec3::new(0.5, -0.5, 0.0),
+                Vec3::new(0.5, 0.5, 0.0),
+                Vec3::new(-0.5, 0.5, 0.0),
+            ],
+            closed: true,
+            kind: CurveKind::Polyline,
+        };
+        let graph = two_node_graph(
+            "p",
+            "nurbs.planar_trimmed",
+            vec![
+                ("outer_curve", PinValue::Curve(outer)),
+                ("holes", PinValue::CurveList(vec![hole])),
+                ("u_samples", PinValue::Int(16)),
+                ("v_samples", PinValue::Int(16)),
+            ],
+        );
+        let brep = out_value(&graph, "p", "brep");
+        let brep = brep.as_brep().expect("planar trimmed emits a brep");
+        assert_eq!(brep.faces.len(), 1);
+        assert_eq!(brep.faces[0].uv_loops.len(), 2, "outer loop plus one hole");
+        let mesh = match out_value(&graph, "p", "geometry") {
+            PinValue::Geometry(mesh) => mesh,
+            other => panic!("expected geometry, got {other:?}"),
+        };
+        assert_valid_mesh(&mesh);
+        // 4 x 4 outline minus a 1 x 1 hole -> ~15 units of area.
+        let (_, area) = openrhino_geom::mesh_volume_and_area(&mesh);
+        assert!(area > 14.0 && area < 16.0, "trimmed area {area}");
+    }
+
+    #[test]
+    fn nurbs_surface_nodes_and_projection_chain() {
+        // Build a planar trimmed face, trim it again, offset it into a
+        // shell, and project a curve onto it: exercises trim_srf,
+        // offset_shell and project_curve end to end.
+        let outer = Curve {
+            points: vec![
+                Vec3::new(-2.0, -2.0, 0.0),
+                Vec3::new(2.0, -2.0, 0.0),
+                Vec3::new(2.0, 2.0, 0.0),
+                Vec3::new(-2.0, 2.0, 0.0),
+            ],
+            closed: true,
+            kind: CurveKind::Polyline,
+        };
+        let prep_graph = two_node_graph(
+            "p",
+            "nurbs.planar_trimmed",
+            vec![
+                ("outer_curve", PinValue::Curve(outer.clone())),
+                ("u_samples", PinValue::Int(12)),
+                ("v_samples", PinValue::Int(12)),
+            ],
+        );
+        let mut prep = Evaluator::new(&prep_graph);
+        let face = prep
+            .evaluate_output("p", "brep")
+            .as_brep()
+            .cloned()
+            .expect("planar face");
+
+        let trim = two_node_graph(
+            "t",
+            "nurbs.trim_srf",
+            vec![
+                ("surface", PinValue::Brep(face.clone())),
+                ("outer_curve", PinValue::Curve(outer.clone())),
+                ("u_samples", PinValue::Int(12)),
+                ("v_samples", PinValue::Int(12)),
+            ],
+        );
+        let trimmed = out_value(&trim, "t", "brep");
+        assert!(trimmed.as_brep().is_some_and(|b| !b.faces.is_empty()));
+
+        let shell = two_node_graph(
+            "o",
+            "nurbs.offset_shell",
+            vec![
+                ("brep", PinValue::Brep(face.clone())),
+                ("thickness", PinValue::Float(0.5)),
+                ("u_samples", PinValue::Int(12)),
+                ("v_samples", PinValue::Int(12)),
+            ],
+        );
+        let shelled = out_value(&shell, "o", "brep");
+        let shelled = shelled.as_brep().expect("offset shell emits a brep");
+        assert!(shelled.closed, "offset shell must be a closed solid");
+        assert!(shelled.faces.len() >= 3);
+
+        let line = Curve {
+            points: vec![Vec3::new(-1.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0)],
+            closed: false,
+            kind: CurveKind::Line,
+        };
+        let project = two_node_graph(
+            "j",
+            "nurbs.project_curve",
+            vec![
+                ("curve", PinValue::Curve(line)),
+                ("surface", PinValue::Brep(face)),
+                ("samples", PinValue::Int(24)),
+            ],
+        );
+        let pulled = out_value(&project, "j", "curve");
+        let pulled = match pulled {
+            PinValue::Curve(curve) => curve,
+            other => panic!("expected a curve, got {other:?}"),
+        };
+        // The projected curve stays on the z=0 plane it was pulled onto.
+        for point in &pulled.points {
+            assert!(point.z.abs() < 1e-6, "projected point off plane: {point:?}");
+        }
+        assert!(pulled.points.len() >= 16);
+    }
+
+    #[test]
+    fn nurbs_brep_output_consumes_new_brep_pin() {
+        // nurbs.cylinder -> output.nurbs_brep, verifying the upgraded
+        // node's `brep` pin feeds the exact B-Rep output path.
+        let graph = BlueprintGraph {
+            version: "1.0".to_string(),
+            name: "NURBS Brep Output Chain".to_string(),
+            description: "Exact cylinder into output.nurbs_brep".to_string(),
+            nodes: vec![
+                node(
+                    "c",
+                    "nurbs.cylinder",
+                    vec![
+                        ("radius", PinValue::Float(1.5)),
+                        ("height", PinValue::Float(3.0)),
+                    ],
+                ),
+                node("out", "output.nurbs_brep", vec![]),
+            ],
+            wires: vec![Wire {
+                id: "w".to_string(),
+                from_node: "c".to_string(),
+                from_pin: "brep".to_string(),
+                to_node: "out".to_string(),
+                to_pin: "brep".to_string(),
+            }],
+        };
+        let result = no_errors(&graph);
+        assert_eq!(result.nurbs_solids.len(), 1);
+        assert_eq!(result.meshes.len(), 1);
+        assert_valid_mesh(&result.meshes[0]);
+        assert_eq!(result.meshes[0].name, "Cylinder");
     }
 }

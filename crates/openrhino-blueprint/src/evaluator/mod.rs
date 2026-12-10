@@ -13,14 +13,13 @@ mod transforms;
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-use openrhino_geom::{Curve, CurveKind, Plane, TriMesh, Vec3};
 #[cfg(test)]
 use openrhino_geom::make_box;
+use openrhino_geom::{Curve, CurveKind, Plane, TriMesh, Vec3};
+use openrhino_nurbs::{BrepSolid, NurbsCurve, NurbsSurface};
 
 use crate::catalog::node_catalog;
-use crate::graph::{
-    BlueprintGraph, EvalDiagnostic, EvaluationResult, NodeInstance, NodeTiming,
-};
+use crate::graph::{BlueprintGraph, EvalDiagnostic, EvaluationResult, NodeInstance, NodeTiming};
 use crate::types::{NodeSpec, PinDef, PinType, PinValue};
 
 const MAX_EXEC_STEPS: usize = 256;
@@ -82,6 +81,138 @@ pub(super) fn merge_two(a: TriMesh, b: TriMesh) -> TriMesh {
     result
 }
 
+/// Tessellation density used when a B-Rep must be displayed as a mesh.
+const BREP_U_STEPS: usize = 24;
+const BREP_V_STEPS: usize = 24;
+
+/// A degenerate B-Rep (no faces) used as the catalog default for
+/// `PinType::Brep`, so unwired pins carry no exact geometry.
+pub(super) fn empty_brep() -> BrepSolid {
+    BrepSolid {
+        name: String::new(),
+        faces: Vec::new(),
+        closed: false,
+    }
+}
+
+/// An empty exact curve (no control points), the `PinType::NurbsCurve`
+/// analogue of [`empty_curve`].
+pub(super) fn empty_nurbs_curve() -> NurbsCurve {
+    NurbsCurve {
+        degree: 1,
+        knots: Vec::new(),
+        control_points: Vec::new(),
+        closed: false,
+    }
+}
+
+/// A zero-extent planar patch, the `PinType::NurbsSurface` default.
+pub(super) fn empty_nurbs_surface() -> NurbsSurface {
+    NurbsSurface::plane(Plane::xy(), 0.0, 0.0)
+}
+
+/// Coerces a pin value to an exact NURBS curve.
+///
+/// Accepts a `NurbsCurve` directly or lifts a sampled `Curve` polyline
+/// through the same piecewise/cubic interpolation the NURBS nodes use.
+pub(super) fn pin_as_nurbs_curve(val: &PinValue) -> Option<NurbsCurve> {
+    match val {
+        PinValue::NurbsCurve(curve) => Some(curve.clone()),
+        PinValue::Curve(curve) => nurbs_subd::curve_to_nurbs(curve),
+        PinValue::CurveList(curves) => curves.first().and_then(nurbs_subd::curve_to_nurbs),
+        _ => None,
+    }
+}
+
+/// Coerces a pin value to a B-Rep solid.
+///
+/// Accepts a `Brep` directly or wraps a `NurbsSurface` (single face)
+/// via [`BrepSolid::from_surface`]. Lists yield their first solid.
+pub(super) fn pin_as_brep(val: &PinValue) -> Option<BrepSolid> {
+    match val {
+        PinValue::Brep(brep) => Some(brep.clone()),
+        PinValue::BrepList(list) => list.first().cloned(),
+        PinValue::NurbsSurface(surface) => Some(BrepSolid::from_surface(surface.clone(), "Brep")),
+        _ => None,
+    }
+}
+
+/// Brep/BrepList payload of a pin, if it carries exact geometry.
+pub(super) fn pin_as_brep_list(val: &PinValue) -> Option<Vec<BrepSolid>> {
+    match val {
+        PinValue::BrepList(list) => Some(list.clone()),
+        other => pin_as_brep(other).map(|brep| vec![brep]),
+    }
+}
+
+/// Coerces a pin value to a displayable triangle mesh.
+///
+/// Accepts `Geometry`/`GeometryList` as-is and tessellates exact
+/// `Brep`, `BrepList` and `NurbsSurface` values with smooth normals.
+pub(super) fn pin_as_mesh(val: &PinValue) -> Option<TriMesh> {
+    match val {
+        PinValue::Geometry(mesh) => Some(mesh.clone()),
+        PinValue::GeometryList(list) => Some(list.iter().cloned().fold(empty_mesh(), merge_two)),
+        PinValue::Brep(brep) => Some(brep_tessellation(brep)),
+        PinValue::BrepList(list) => Some(
+            list.iter()
+                .map(brep_tessellation)
+                .fold(empty_mesh(), merge_two),
+        ),
+        PinValue::NurbsSurface(surface) => {
+            let mut mesh = surface.tessellate(BREP_U_STEPS, BREP_V_STEPS, "");
+            mesh.compute_smooth_normals();
+            Some(mesh)
+        }
+        _ => None,
+    }
+}
+
+/// Smooth-normal tessellation of a B-Rep solid for the viewport.
+pub(super) fn brep_tessellation(brep: &BrepSolid) -> TriMesh {
+    let mut mesh = brep.tessellate(BREP_U_STEPS, BREP_V_STEPS);
+    if mesh.normals.len() != mesh.positions.len() {
+        mesh.compute_smooth_normals();
+    }
+    mesh
+}
+
+/// Samples an exact NURBS curve into a blueprint `Curve` polyline.
+pub(super) fn nurbs_curve_to_curve(curve: &NurbsCurve, samples: usize) -> Curve {
+    let mut points = Vec::new();
+    if !curve.control_points.is_empty() {
+        let count = samples.max(2);
+        let (a, b) = curve.domain();
+        for i in 0..count {
+            let t = if curve.closed {
+                a + (b - a) * i as f64 / count as f64
+            } else {
+                a + (b - a) * i as f64 / (count - 1) as f64
+            };
+            points.push(curve.evaluate(t));
+        }
+    }
+    Curve {
+        points,
+        closed: curve.closed,
+        kind: CurveKind::Nurbs,
+    }
+}
+
+/// Styling inherited by exact geometry from `transform.set_color` /
+/// `material.pbr` nodes upstream of an output (a `BrepSolid` carries no
+/// material of its own).
+#[derive(Default)]
+struct BrepStyle {
+    color: Option<[u8; 3]>,
+    pbr: Option<(f32, f32, f32)>,
+}
+
+/// Clamps one RGB channel (given as a float) into `0..=255`.
+fn color_channel_from(value: f64, fallback: f64) -> u8 {
+    finite_or(value, fallback).round().clamp(0.0, 255.0) as u8
+}
+
 fn find_pin<'a>(spec: &'a NodeSpec, pin_id: &str, input: bool) -> Option<&'a PinDef> {
     if input {
         spec.inputs.iter().find(|p| p.id == pin_id)
@@ -105,6 +236,10 @@ fn default_for_pin_type(pin_type: PinType) -> PinValue {
         PinType::Vec3List => PinValue::Vec3List(Vec::new()),
         PinType::CurveList => PinValue::CurveList(Vec::new()),
         PinType::GeometryList => PinValue::GeometryList(Vec::new()),
+        PinType::NurbsCurve => PinValue::NurbsCurve(empty_nurbs_curve()),
+        PinType::NurbsSurface => PinValue::NurbsSurface(empty_nurbs_surface()),
+        PinType::Brep => PinValue::Brep(empty_brep()),
+        PinType::BrepList => PinValue::BrepList(Vec::new()),
     }
 }
 
@@ -143,6 +278,8 @@ struct Evaluator<'a> {
     timings: Vec<NodeTiming>,
     meshes: Vec<TriMesh>,
     curves: Vec<Curve>,
+    nurbs_solids: Vec<BrepSolid>,
+    nurbs_curves: Vec<NurbsCurve>,
     exec_steps: usize,
     exec_limit_reported: bool,
     freecad_sync_requested: bool,
@@ -157,7 +294,13 @@ impl<'a> Evaluator<'a> {
             .collect();
         let mut nodes: HashMap<String, NodeInstance> = HashMap::new();
         for node in &graph.nodes {
-            nodes.insert(node.id.clone(), node.clone());
+            let mut node = node.clone();
+            // `transform.translate` is the documented name for the
+            // translate node; the catalog calls it `transform.move`.
+            if node.kind == "transform.translate" {
+                node.kind = "transform.move".to_string();
+            }
+            nodes.insert(node.id.clone(), node);
         }
         let mut incoming: HashMap<(String, String), (String, String)> = HashMap::new();
         let mut outgoing: HashMap<(String, String), Vec<String>> = HashMap::new();
@@ -182,6 +325,8 @@ impl<'a> Evaluator<'a> {
             timings: Vec::new(),
             meshes: Vec::new(),
             curves: Vec::new(),
+            nurbs_solids: Vec::new(),
+            nurbs_curves: Vec::new(),
             exec_steps: 0,
             exec_limit_reported: false,
             freecad_sync_requested: false,
@@ -263,17 +408,16 @@ impl<'a> Evaluator<'a> {
                     list.remove(0)
                 }
             }
+            PinValue::NurbsCurve(c) => nurbs_curve_to_curve(&c, 64),
             _ => empty_curve(),
         }
     }
 
     fn in_geometry(&mut self, node: &NodeInstance, pin_id: &str) -> TriMesh {
-        match self.resolve_input(node, pin_id) {
-            PinValue::Geometry(m) => m,
-            PinValue::GeometryList(list) => list
-                .into_iter()
-                .fold(empty_mesh(), |acc, m| merge_two(acc, m)),
-            _ => empty_mesh(),
+        let value = self.resolve_input(node, pin_id);
+        match pin_as_mesh(&value) {
+            Some(mesh) => mesh,
+            None => empty_mesh(),
         }
     }
 
@@ -341,11 +485,10 @@ impl<'a> Evaluator<'a> {
             .unwrap_or_else(|| default_for_pin(&spec, pin_id, false))
     }
 
-    fn compute_node(
-        &mut self,
-        node: &NodeInstance,
-        spec: &NodeSpec,
-    ) -> Vec<(String, PinValue)> {
+    fn compute_node(&mut self, node: &NodeInstance, spec: &NodeSpec) -> Vec<(String, PinValue)> {
+        if let Some(outputs) = self.compute_brep_transform_node(node) {
+            return outputs;
+        }
         if let Some(outputs) = self.compute_math_node(node) {
             return outputs;
         }
@@ -425,37 +568,54 @@ impl<'a> Evaluator<'a> {
                 }
             }
             "output.viewport" => {
-                self.execute_viewport(&node);
+                self.execute_viewport_dispatch(&node);
+                self.follow_exec(&node.id, "exec");
+            }
+            "output.nurbs_brep" => {
+                self.execute_nurbs_brep(&node);
                 self.follow_exec(&node.id, "exec");
             }
             "output.curve_preview" => {
                 let value = self.resolve_input(&node, "curve");
-                match value {
-                    PinValue::Curve(curve) => {
-                        if curve.points.is_empty() {
-                            self.diagnose(
-                                Some(&node.id),
-                                "warning",
-                                "output.curve_preview received an empty curve.".to_string(),
-                            );
-                        } else {
-                            self.curves.push(curve);
-                        }
-                    }
-                    PinValue::CurveList(list) => {
-                        for curve in list {
+                let entries: Vec<PinValue> = match value {
+                    PinValue::Curve(curve) => vec![PinValue::Curve(curve)],
+                    PinValue::CurveList(list) => list.into_iter().map(PinValue::Curve).collect(),
+                    PinValue::NurbsCurve(curve) => vec![PinValue::NurbsCurve(curve)],
+                    _ => Vec::new(),
+                };
+                let mut pushed = false;
+                for entry in entries {
+                    match entry {
+                        PinValue::Curve(curve) => {
                             if !curve.points.is_empty() {
+                                // First-class passthrough: the preview also
+                                // carries the exact NURBS representation.
+                                if let Some(nurbs) =
+                                    pin_as_nurbs_curve(&PinValue::Curve(curve.clone()))
+                                {
+                                    self.nurbs_curves.push(nurbs);
+                                }
                                 self.curves.push(curve);
+                                pushed = true;
                             }
                         }
+                        PinValue::NurbsCurve(curve) => {
+                            if curve.control_points.is_empty() {
+                                continue;
+                            }
+                            self.curves.push(nurbs_curve_to_curve(&curve, 64));
+                            self.nurbs_curves.push(curve);
+                            pushed = true;
+                        }
+                        _ => {}
                     }
-                    _ => {
-                        self.diagnose(
-                            Some(&node.id),
-                            "warning",
-                            "output.curve_preview expected a Curve input.".to_string(),
-                        );
-                    }
+                }
+                if !pushed {
+                    self.diagnose(
+                        Some(&node.id),
+                        "warning",
+                        "output.curve_preview expected a non-empty Curve input.".to_string(),
+                    );
                 }
                 self.follow_exec(&node.id, "exec");
             }
@@ -478,42 +638,129 @@ impl<'a> Evaluator<'a> {
                 }
                 self.follow_exec(&node.id, "exec");
             }
-            "input.float_slider" | "input.int_slider" | "input.bool_toggle" | "input.vec3"
-            | "input.plane" | "math.add" | "math.sub" | "math.mul" | "math.div"
-            | "math.pow" | "math.lerp" | "math.clamp" | "math.remap" | "math.sin_cos"
-            | "math.make_vec3" | "math.break_vec3" | "curve.line" | "curve.circle"
-            | "curve.rectangle" | "curve.polygon" | "curve.arc" | "curve.helix"
-            | "curve.nurbs_wave" | "curve.arc_plane" | "curve.circle_plane"
-            | "curve.rectangle_plane" | "curve.polyline" | "curve.nurbs_points"
-            | "curve.rotate_axis" | "solid.box" | "solid.cylinder" | "solid.sphere"
-            | "solid.cone" | "solid.torus" | "solid.plane" | "solid.extrude"
-            | "solid.revolve" | "solid.pipe" | "solid.loft_tower" | "solid.beam"
-            | "solid.sweep_rect" | "solid.loft_sections" | "transform.move"
-            | "transform.rotate_z" | "transform.rotate_axis" | "transform.scale"
+            "input.float_slider"
+            | "input.int_slider"
+            | "input.bool_toggle"
+            | "input.vec3"
+            | "input.plane"
+            | "math.add"
+            | "math.sub"
+            | "math.mul"
+            | "math.div"
+            | "math.pow"
+            | "math.lerp"
+            | "math.clamp"
+            | "math.remap"
+            | "math.sin_cos"
+            | "math.make_vec3"
+            | "math.break_vec3"
+            | "math.graph_mapper"
+            | "curve.line"
+            | "curve.circle"
+            | "curve.rectangle"
+            | "curve.polygon"
+            | "curve.arc"
+            | "curve.helix"
+            | "curve.nurbs_wave"
+            | "curve.arc_plane"
+            | "curve.circle_plane"
+            | "curve.rectangle_plane"
+            | "curve.polyline"
+            | "curve.nurbs_points"
+            | "curve.rotate_axis"
+            | "solid.box"
+            | "solid.cylinder"
+            | "solid.sphere"
+            | "solid.cone"
+            | "solid.torus"
+            | "solid.plane"
+            | "solid.extrude"
+            | "solid.revolve"
+            | "solid.pipe"
+            | "solid.loft_tower"
+            | "solid.beam"
+            | "solid.sweep_rect"
+            | "solid.loft_sections"
+            | "transform.move"
+            | "transform.rotate_z"
+            | "transform.rotate_axis"
+            | "transform.scale"
             | "transform.twist"
-            | "transform.linear_array" | "transform.polar_array"
-            | "transform.mirror" | "transform.merge" | "list.range"
-            | "list.series" | "list.length" | "list.get_float" | "list.remap"
-            | "list.eval_expr" | "list.make_vec3" | "list.curve_divide"
-            | "list.beams_between" | "list.copy_to_points"
-            | "list.loft_curve_list" | "list.polyline_from_points"
-            | "list.nurbs_from_points" | "nurbs.cylinder" | "nurbs.sphere"
-            | "nurbs.torus" | "nurbs.revolve" | "nurbs.loft" | "nurbs.sweep1"
-            | "subd.box" | "subd.sphere" | "subd.cylinder" | "subd.torus"
-            | "subd.extrude_box" | "subd.to_nurbs_box" | "transform.set_color"
-            | "panel.shell" | "panel.quad_grid" | "panel.diagrid"
-            | "panel.hex_grid" | "panel.louvers" | "arch.box_frame"
-            | "arch.window_bay" | "arch.fluted_pier" | "arch.tapered_piloti"
-            | "arch.wall_openings" | "arch.stair_flight"
-            | "arch.extrude_profile" | "list.array_2d"
-            | "list.collect_curves" | "list.collect_geometry"
-            | "transform.scale_xyz" | "solid.chamfer_box"
-            | "arch.level_stack" | "transform.color_pattern"
-            | "material.pbr" | "solid.boolean_union"
-            | "solid.boolean_difference" | "solid.boolean_intersection"
-            | "solid.slice_plane" | "arch.sweep_profile"
-            | "arch.glass_curtain" | "block.instance_array"
-            | "nurbs.fillet_corner" | "nurbs.offset_curve" | "nurbs.iso_curve"
+            | "transform.linear_array"
+            | "transform.polar_array"
+            | "transform.mirror"
+            | "transform.merge"
+            | "list.range"
+            | "list.series"
+            | "list.length"
+            | "list.get_float"
+            | "list.remap"
+            | "list.eval_expr"
+            | "list.make_vec3"
+            | "list.curve_divide"
+            | "list.beams_between"
+            | "list.copy_to_points"
+            | "list.loft_curve_list"
+            | "list.polyline_from_points"
+            | "list.nurbs_from_points"
+            | "nurbs.cylinder"
+            | "nurbs.sphere"
+            | "nurbs.torus"
+            | "nurbs.revolve"
+            | "nurbs.loft"
+            | "nurbs.sweep1"
+            | "nurbs.extrude"
+            | "nurbs.curve_high_degree"
+            | "nurbs.crv_2view"
+            | "nurbs.blend_curves"
+            | "nurbs.rebuild_curve"
+            | "nurbs.perp_frames"
+            | "nurbs.sweep2"
+            | "nurbs.network_srf"
+            | "nurbs.blend_srf"
+            | "nurbs.planar_trimmed"
+            | "nurbs.trim_srf"
+            | "nurbs.project_curve"
+            | "nurbs.offset_shell"
+            | "subd.box"
+            | "subd.sphere"
+            | "subd.cylinder"
+            | "subd.torus"
+            | "subd.extrude_box"
+            | "subd.to_nurbs_box"
+            | "transform.set_color"
+            | "panel.shell"
+            | "panel.quad_grid"
+            | "panel.diagrid"
+            | "panel.diagrid_brep"
+            | "panel.hex_grid"
+            | "panel.louvers"
+            | "arch.box_frame"
+            | "arch.window_bay"
+            | "arch.fluted_pier"
+            | "arch.tapered_piloti"
+            | "arch.wall_openings"
+            | "arch.stair_flight"
+            | "arch.extrude_profile"
+            | "list.array_2d"
+            | "list.collect_curves"
+            | "list.collect_curves_dynamic"
+            | "list.collect_geometry"
+            | "transform.scale_xyz"
+            | "solid.chamfer_box"
+            | "arch.level_stack"
+            | "transform.color_pattern"
+            | "material.pbr"
+            | "solid.boolean_union"
+            | "solid.boolean_difference"
+            | "solid.boolean_intersection"
+            | "solid.slice_plane"
+            | "arch.sweep_profile"
+            | "arch.glass_curtain"
+            | "block.instance_array"
+            | "nurbs.fillet_corner"
+            | "nurbs.offset_curve"
+            | "nurbs.iso_curve"
             | "nurbs.curvature_sample"
             | "transform.orient" => {
                 self.diagnose(
@@ -564,7 +811,7 @@ impl<'a> Evaluator<'a> {
             .graph
             .nodes
             .iter()
-            .filter(|n| n.kind == "output.viewport")
+            .filter(|n| n.kind == "output.viewport" || n.kind == "output.nurbs_brep")
             .map(|n| n.id.clone())
             .collect();
         if !viewports.is_empty() {
@@ -577,9 +824,367 @@ impl<'a> Evaluator<'a> {
         self.diagnose(
             None,
             "warning",
-            "No 'event.on_build' or 'output.viewport' node found; nothing to execute."
-                .to_string(),
+            "No 'event.on_build' or 'output.viewport' node found; nothing to execute.".to_string(),
         );
+    }
+
+    // ---- B-Rep passthrough helpers ------------------------------------
+
+    /// True when the node has a wired or parameter-supplied value for
+    /// `pin_id`, i.e. the pin is not just sitting on its catalog default.
+    fn pin_supplied(&self, node: &NodeInstance, pin_id: &str) -> bool {
+        node.params.contains_key(pin_id)
+            || self
+                .incoming
+                .contains_key(&(node.id.clone(), pin_id.to_string()))
+    }
+
+    /// Resolves the exact B-Rep payload of a node: an optional `brep`
+    /// pin (Brep/BrepList) or, failing that, a `geometry` pin that
+    /// already carries exact geometry.
+    fn resolve_brep_input(&mut self, node: &NodeInstance) -> Option<Vec<BrepSolid>> {
+        self.resolve_brep_source(node)
+            .and_then(|value| pin_as_brep_list(&value))
+    }
+
+    /// The raw pin value that carries a node's exact geometry.
+    fn resolve_brep_source(&mut self, node: &NodeInstance) -> Option<PinValue> {
+        for pin in ["brep", "geometry"] {
+            if !self.pin_supplied(node, pin) {
+                continue;
+            }
+            let value = self.resolve_input(node, pin);
+            if pin_as_brep_list(&value).is_some() {
+                return Some(value);
+            }
+        }
+        None
+    }
+
+    /// Colour/PBR applied by `transform.set_color` / `material.pbr`
+    /// nodes standing between a B-Rep and its output. Read from their
+    /// parameters while walking upstream, so exact geometry keeps its
+    /// styling even though `PinValue::Brep` carries no material. The
+    /// style node closest to the output wins.
+    fn inherited_brep_style(&self, node_id: &str, pin_id: &str) -> BrepStyle {
+        let mut colors: Vec<Option<[u8; 3]>> = Vec::new();
+        let mut pbrs: Vec<Option<(f32, f32, f32)>> = Vec::new();
+        let mut cursor = (node_id.to_string(), pin_id.to_string());
+        for _ in 0..16 {
+            let next = self.incoming.get(&cursor).cloned();
+            let Some((from_node, from_pin)) = next else {
+                break;
+            };
+            if let Some(upstream) = self.nodes.get(&from_node) {
+                match upstream.kind.as_str() {
+                    "transform.set_color" => {
+                        if upstream.params.contains_key("r")
+                            || upstream.params.contains_key("g")
+                            || upstream.params.contains_key("b")
+                        {
+                            let channel = |pin: &str, fallback: f64| {
+                                upstream
+                                    .params
+                                    .get(pin)
+                                    .and_then(PinValue::as_f64)
+                                    .map(|v| color_channel_from(v, fallback))
+                            };
+                            colors.push(Some([
+                                channel("r", 220.0).unwrap_or(220),
+                                channel("g", 220.0).unwrap_or(220),
+                                channel("b", 225.0).unwrap_or(225),
+                            ]));
+                        } else {
+                            colors.push(None);
+                        }
+                        pbrs.push(None);
+                    }
+                    "material.pbr" => {
+                        let rgb = ["r", "g", "b"].iter().all(|pin| {
+                            upstream
+                                .params
+                                .get(*pin)
+                                .and_then(PinValue::as_f64)
+                                .is_some_and(|v| v >= 0.0)
+                        });
+                        colors.push(rgb.then(|| {
+                            [
+                                color_channel_from(
+                                    upstream.params["r"].as_f64().unwrap_or(0.0),
+                                    0.0,
+                                ),
+                                color_channel_from(
+                                    upstream.params["g"].as_f64().unwrap_or(0.0),
+                                    0.0,
+                                ),
+                                color_channel_from(
+                                    upstream.params["b"].as_f64().unwrap_or(0.0),
+                                    0.0,
+                                ),
+                            ]
+                        }));
+                        if upstream.params.contains_key("opacity")
+                            || upstream.params.contains_key("roughness")
+                            || upstream.params.contains_key("metalness")
+                        {
+                            let read = |pin: &str, fallback: f64| {
+                                upstream
+                                    .params
+                                    .get(pin)
+                                    .and_then(PinValue::as_f64)
+                                    .unwrap_or(fallback) as f32
+                            };
+                            pbrs.push(Some((
+                                read("opacity", 1.0),
+                                read("roughness", 0.55),
+                                read("metalness", 0.0),
+                            )));
+                        } else {
+                            pbrs.push(None);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            cursor = (from_node, from_pin);
+        }
+        BrepStyle {
+            color: colors.into_iter().flatten().next(),
+            pbr: pbrs.into_iter().flatten().next(),
+        }
+    }
+
+    /// Colour, layer and PBR styling shared by the viewport and the
+    /// dedicated NURBS/B-Rep output node.
+    fn styled_brep_meshes(
+        &mut self,
+        node: &NodeInstance,
+        source_pin: &str,
+        breps: &[BrepSolid],
+        explicit_color: bool,
+    ) -> Vec<TriMesh> {
+        let name = self.in_string(node, "name");
+        let layer = self.in_string(node, "layer");
+        // Only an explicitly supplied colour overrides the inherited one;
+        // missing r/g/b pins must not silently paint the solid black.
+        let explicit_rgb = explicit_color.then(|| {
+            (
+                clamp_u8(self.in_i64(node, "r")),
+                clamp_u8(self.in_i64(node, "g")),
+                clamp_u8(self.in_i64(node, "b")),
+            )
+        });
+        let style = self.inherited_brep_style(&node.id, source_pin);
+        let node_pbr = if self.pin_supplied(node, "opacity")
+            || self.pin_supplied(node, "roughness")
+            || self.pin_supplied(node, "metalness")
+        {
+            Some((
+                self.pbr_channel(node, "opacity", 1.0),
+                self.pbr_channel(node, "roughness", 0.55),
+                self.pbr_channel(node, "metalness", 0.0),
+            ))
+        } else {
+            None
+        };
+        let pbr = node_pbr.or(style.pbr);
+        let multiple = breps.len() > 1;
+
+        breps
+            .iter()
+            .enumerate()
+            .map(|(index, brep)| {
+                let mut mesh = brep_tessellation(brep);
+                if !name.trim().is_empty() {
+                    mesh.name = if multiple && index > 0 {
+                        format!("{name} {index}")
+                    } else {
+                        name.clone()
+                    };
+                } else if !brep.name.trim().is_empty() {
+                    mesh.name = if multiple && index > 0 {
+                        format!("{} {index}", brep.name)
+                    } else {
+                        brep.name.clone()
+                    };
+                } else if mesh.name.trim().is_empty() {
+                    mesh.name = "Brep".to_string();
+                }
+                if !layer.trim().is_empty() {
+                    mesh.layer = layer.clone();
+                } else if mesh.layer.trim().is_empty() {
+                    mesh.layer = "Default".to_string();
+                }
+                match explicit_rgb {
+                    Some(rgb) if rgb != (0, 0, 0) => mesh.color = [rgb.0, rgb.1, rgb.2],
+                    _ => {
+                        if let Some(color) = style.color {
+                            mesh.color = color;
+                        }
+                    }
+                }
+                if let Some((opacity, roughness, metalness)) = pbr {
+                    mesh = mesh.with_pbr(opacity, roughness, metalness);
+                }
+                if mesh.id.trim().is_empty() {
+                    mesh.id = format!("{}-{index}", node.id);
+                }
+                mesh
+            })
+            .collect()
+    }
+
+    /// Reads a PBR channel from the node's own params/wires, falling
+    /// back to `fallback` when the pin is absent (catalog gaps aside).
+    fn pbr_channel(&mut self, node: &NodeInstance, pin: &str, fallback: f32) -> f32 {
+        if self.pin_supplied(node, pin) {
+            finite_or(self.in_f64(node, pin), fallback as f64) as f32
+        } else {
+            fallback
+        }
+    }
+
+    /// Executes `output.nurbs_brep`: pushes the exact solids into
+    /// `nurbs_solids` and their styled tessellations into `meshes`.
+    fn execute_nurbs_brep(&mut self, node: &NodeInstance) {
+        for pin in ["brep", "geometry"] {
+            if !self.pin_supplied(node, pin) {
+                continue;
+            }
+            let value = self.resolve_input(node, pin);
+            let Some(mut list) = pin_as_brep_list(&value) else {
+                continue;
+            };
+            list.retain(|brep| !brep.faces.is_empty());
+            if list.is_empty() {
+                self.diagnose(
+                    Some(&node.id),
+                    "warning",
+                    "output.nurbs_brep received a B-Rep with no faces.".to_string(),
+                );
+                return;
+            }
+            let explicit_color = ["r", "g", "b"]
+                .iter()
+                .any(|pin| self.pin_supplied(node, pin));
+            let styled = self.styled_brep_meshes(node, pin, &list, explicit_color);
+            self.nurbs_solids.extend(list);
+            self.meshes.extend(styled);
+            return;
+        }
+        self.diagnose(
+            Some(&node.id),
+            "warning",
+            "output.nurbs_brep received no B-Rep input.".to_string(),
+        );
+    }
+
+    /// `output.viewport` dispatch: exact B-Rep inputs are pushed as
+    /// solids with tessellated meshes; mesh inputs keep the legacy path.
+    fn execute_viewport_dispatch(&mut self, node: &NodeInstance) {
+        let explicit_color = ["r", "g", "b"]
+            .iter()
+            .any(|pin| self.pin_supplied(node, pin));
+
+        let mut has_mesh_input = false;
+        let mut pushed = false;
+
+        for pin in ["brep", "geometry"] {
+            if !self.pin_supplied(node, pin) {
+                continue;
+            }
+            let value = self.resolve_input(node, pin);
+            if matches!(&value, PinValue::Geometry(_) | PinValue::GeometryList(_)) {
+                has_mesh_input = true;
+                continue;
+            }
+            let Some(list) = pin_as_brep_list(&value) else {
+                continue;
+            };
+            let list: Vec<BrepSolid> = list
+                .into_iter()
+                .filter(|brep| !brep.faces.is_empty())
+                .collect();
+            if list.is_empty() {
+                continue;
+            }
+            let styled = self.styled_brep_meshes(node, pin, &list, explicit_color);
+            self.nurbs_solids.extend(list);
+            self.meshes.extend(styled);
+            pushed = true;
+        }
+
+        // Mesh inputs keep the legacy viewport path; so does a viewport
+        // with nothing wired at all (it produces the legacy warning).
+        // Exact B-Rep geometry is fully handled above, so the legacy
+        // path would only duplicate it as an empty default mesh.
+        if has_mesh_input || !pushed {
+            self.execute_viewport(node);
+        }
+    }
+
+    /// Transform/styling nodes given a B-Rep: instead of flattening the
+    /// exact geometry to a tessellated mesh, they map the exact solid
+    /// (`translate`/`rotate_z`/`scale`) or pass it straight through
+    /// (`set_color`/`material.pbr` — their colour and PBR parameters are
+    /// picked up by the output node from the wire's upstream chain).
+    fn compute_brep_transform_node(
+        &mut self,
+        node: &NodeInstance,
+    ) -> Option<Vec<(String, PinValue)>> {
+        let brep_aware = matches!(
+            node.kind.as_str(),
+            "transform.move"
+                | "transform.translate"
+                | "transform.rotate_z"
+                | "transform.scale"
+                | "transform.set_color"
+                | "material.pbr"
+        );
+        if !brep_aware {
+            return None;
+        }
+        // Remember whether the input was a single solid so the output
+        // keeps the caller's exact value shape (`Brep` stays `Brep`).
+        let single = matches!(self.resolve_brep_source(node), Some(PinValue::Brep(_)));
+        let breps = self.resolve_brep_input(node)?;
+
+        let transformed: Vec<BrepSolid> = match node.kind.as_str() {
+            "transform.move" | "transform.translate" => {
+                let offset = self.in_vec3(node, "offset");
+                breps.iter().map(|b| b.translate(offset)).collect()
+            }
+            "transform.rotate_z" => {
+                let angle = finite_or(self.in_f64(node, "angle_deg"), 0.0);
+                let center = self.in_vec3(node, "center");
+                breps
+                    .iter()
+                    .map(|b| b.rotate_axis(center, Vec3::unit_z(), angle))
+                    .collect()
+            }
+            "transform.scale" => {
+                let factor = self.in_vec3(node, "factor");
+                let center = self.in_vec3(node, "center");
+                breps.iter().map(|b| b.scale(factor, center)).collect()
+            }
+            _ => breps,
+        };
+        let named = self.in_string(node, "name");
+        let mut transformed: Vec<BrepSolid> = transformed
+            .into_iter()
+            .map(|mut brep| {
+                if !named.trim().is_empty() {
+                    brep.name = named.clone();
+                }
+                brep
+            })
+            .collect();
+        let value = if single && transformed.len() == 1 {
+            PinValue::Brep(transformed.remove(0))
+        } else {
+            PinValue::BrepList(transformed)
+        };
+        Some(vec![("geometry".to_string(), value)])
     }
 }
 
@@ -595,6 +1200,8 @@ pub fn evaluate_graph(graph: &BlueprintGraph) -> EvaluationResult {
         total_duration_ms: started.elapsed().as_secs_f64() * 1000.0,
         freecad_sync_requested: evaluator.freecad_sync_requested,
         step_export_path: evaluator.step_export_path,
+        nurbs_solids: evaluator.nurbs_solids,
+        nurbs_curves: evaluator.nurbs_curves,
     }
 }
 
@@ -645,7 +1252,8 @@ mod tests {
             assert!(
                 mesh_is_valid(mesh),
                 "preset {} produced invalid mesh '{}'",
-                graph.name, mesh.name
+                graph.name,
+                mesh.name
             );
         }
         result
@@ -701,16 +1309,15 @@ mod tests {
         assert!(result.freecad_sync_requested);
     }
 
-    fn node(
-        id: &str,
-        kind: &str,
-        params: Vec<(&str, PinValue)>,
-    ) -> NodeInstance {
+    fn node(id: &str, kind: &str, params: Vec<(&str, PinValue)>) -> NodeInstance {
         NodeInstance {
             id: id.to_string(),
             kind: kind.to_string(),
             position: [0.0, 0.0],
-            params: params.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+            params: params
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
             label: None,
         }
     }
@@ -830,7 +1437,10 @@ mod tests {
             .iter()
             .map(|p| p[0])
             .fold(f32::NEG_INFINITY, f32::max);
-        assert!((max_x - min_x - 4.0).abs() < 1e-4, "box width {min_x}..{max_x}");
+        assert!(
+            (max_x - min_x - 4.0).abs() < 1e-4,
+            "box width {min_x}..{max_x}"
+        );
     }
 
     #[test]
@@ -935,22 +1545,14 @@ mod tests {
         ));
         assert_eq!(mesh.name, "Cone");
         assert_eq!(mesh.triangle_count(), 32);
-        assert_bbox(
-            &mesh,
-            Vec3::new(8.0, -2.0, 5.0),
-            Vec3::new(12.0, 2.0, 8.0),
-        );
+        assert_bbox(&mesh, Vec3::new(8.0, -2.0, 5.0), Vec3::new(12.0, 2.0, 8.0));
         let (volume, _) = openrhino_geom::mesh_volume_and_area(&mesh);
         assert!(volume > 12.0 && volume < 12.6, "volume {volume}");
 
         // No params: catalog defaults radius 4, height 10, segments 24.
         let mesh = single_mesh(&solid_viewport_graph("cone", "solid.cone", vec![]));
         assert_eq!(mesh.triangle_count(), 48);
-        assert_bbox(
-            &mesh,
-            Vec3::new(-4.0, -4.0, 0.0),
-            Vec3::new(4.0, 4.0, 10.0),
-        );
+        assert_bbox(&mesh, Vec3::new(-4.0, -4.0, 0.0), Vec3::new(4.0, 4.0, 10.0));
     }
 
     #[test]
@@ -968,22 +1570,14 @@ mod tests {
         ));
         assert_eq!(mesh.name, "Torus");
         assert_eq!(mesh.triangle_count(), 2 * 12 * 8);
-        assert_bbox(
-            &mesh,
-            Vec3::new(7.5, -2.5, 4.5),
-            Vec3::new(12.5, 2.5, 5.5),
-        );
+        assert_bbox(&mesh, Vec3::new(7.5, -2.5, 4.5), Vec3::new(12.5, 2.5, 5.5));
         let (volume, _) = openrhino_geom::mesh_volume_and_area(&mesh);
         assert!(volume > 8.0 && volume < 9.9, "volume {volume}");
 
         // No params: catalog defaults major 6, minor 1.8, 28 x 16.
         let mesh = single_mesh(&solid_viewport_graph("torus", "solid.torus", vec![]));
         assert_eq!(mesh.triangle_count(), 2 * 28 * 16);
-        assert_bbox(
-            &mesh,
-            Vec3::new(-7.8, -7.8, -1.8),
-            Vec3::new(7.8, 7.8, 1.8),
-        );
+        assert_bbox(&mesh, Vec3::new(-7.8, -7.8, -1.8), Vec3::new(7.8, 7.8, 1.8));
     }
 
     #[test]
@@ -1007,9 +1601,7 @@ mod tests {
         for n in &mesh.normals {
             let normal = Vec3::from_f32(*n);
             assert!(
-                (normal.x).abs() < 1e-6
-                    && (normal.y).abs() < 1e-6
-                    && (normal.z - 1.0).abs() < 1e-6,
+                (normal.x).abs() < 1e-6 && (normal.y).abs() < 1e-6 && (normal.z - 1.0).abs() < 1e-6,
                 "plane normal {normal:?}"
             );
         }
@@ -1170,6 +1762,109 @@ mod tests {
     }
 
     #[test]
+    fn graph_mapper_shapes_a_float_list() {
+        fn values(graph: &BlueprintGraph, id: &str) -> Vec<f64> {
+            match Evaluator::new(graph).evaluate_output(id, "values") {
+                PinValue::FloatList(list) => list,
+                other => panic!("expected FloatList from '{id}', got {other:?}"),
+            }
+        }
+        let graph = BlueprintGraph {
+            version: "1.0".to_string(),
+            name: "Graph Mapper".to_string(),
+            description: "math.graph_mapper".to_string(),
+            nodes: vec![
+                node(
+                    "bezier",
+                    "math.graph_mapper",
+                    vec![
+                        ("values", PinValue::FloatList(vec![0.0, 5.0, 10.0])),
+                        ("kind", PinValue::String("bezier".to_string())),
+                        ("p0", PinValue::Float(0.5)),
+                        ("p1", PinValue::Float(0.5)),
+                    ],
+                ),
+                node(
+                    "gaussian",
+                    "math.graph_mapper",
+                    vec![
+                        ("values", PinValue::FloatList(vec![0.0, 5.0, 10.0])),
+                        ("kind", PinValue::String("gaussian".to_string())),
+                        ("p0", PinValue::Float(0.5)),
+                        ("p1", PinValue::Float(0.2)),
+                    ],
+                ),
+                node(
+                    "sine",
+                    "math.graph_mapper",
+                    vec![
+                        ("values", PinValue::FloatList(vec![0.0, 1.0])),
+                        ("kind", PinValue::String("sine".to_string())),
+                        ("p0", PinValue::Float(0.0)),
+                        ("p1", PinValue::Float(0.5)),
+                    ],
+                ),
+                node(
+                    "power",
+                    "math.graph_mapper",
+                    vec![
+                        ("values", PinValue::FloatList(vec![0.0, 5.0, 10.0])),
+                        ("kind", PinValue::String("power".to_string())),
+                        ("p0", PinValue::Float(2.0)),
+                        ("p1", PinValue::Float(0.0)),
+                    ],
+                ),
+                node(
+                    "unknown",
+                    "math.graph_mapper",
+                    vec![
+                        ("values", PinValue::FloatList(vec![1.0, 2.0, 3.0])),
+                        ("kind", PinValue::String("spiral".to_string())),
+                    ],
+                ),
+                node(
+                    "default_kind",
+                    "math.graph_mapper",
+                    vec![("values", PinValue::FloatList(vec![0.0, 10.0]))],
+                ),
+            ],
+            wires: Vec::new(),
+        };
+
+        // bezier with p0 = p1 = 0.5 is the identity over normalized input.
+        let bezier = values(&graph, "bezier");
+        assert_eq!(bezier.len(), 3);
+        assert!((bezier[0] - 0.0).abs() < 1e-6);
+        assert!((bezier[1] - 0.5).abs() < 1e-6);
+        assert!((bezier[2] - 1.0).abs() < 1e-6);
+
+        // gaussian peaks at the middle (t = 0.5 = p0) and falls off.
+        let gaussian = values(&graph, "gaussian");
+        assert!(gaussian[1] > gaussian[0] && gaussian[1] > gaussian[2]);
+        assert!((gaussian[1] - 1.0).abs() < 1e-6);
+
+        // sine from 0 to pi at t = 0..1 gives 0 and 1.
+        let sine = values(&graph, "sine");
+        assert!((sine[0] - 0.0).abs() < 1e-6);
+        assert!((sine[1] - 1.0).abs() < 1e-6);
+
+        // power t^2 over 0, 0.5, 1 gives 0, 0.25, 1.
+        let power = values(&graph, "power");
+        assert!((power[0] - 0.0).abs() < 1e-6);
+        assert!((power[1] - 0.25).abs() < 1e-6);
+        assert!((power[2] - 1.0).abs() < 1e-6);
+
+        // Unknown kind leaves values unchanged.
+        let unknown = values(&graph, "unknown");
+        assert_eq!(unknown, vec![1.0, 2.0, 3.0]);
+
+        // Missing kind defaults to bezier (identity).
+        let default_kind = values(&graph, "default_kind");
+        assert!((default_kind[0] - 0.0).abs() < 1e-6);
+        assert!((default_kind[1] - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
     fn curve_plane_polyline_nurbs_and_rotate_axis_nodes() {
         let graph = BlueprintGraph {
             version: "1.0".to_string(),
@@ -1213,8 +1908,7 @@ mod tests {
                         (
                             "points_json",
                             PinValue::String(
-                                "[{\"x\":0,\"y\":1,\"z\":2},{\"x\":3,\"y\":4,\"z\":5}]"
-                                    .to_string(),
+                                "[{\"x\":0,\"y\":1,\"z\":2},{\"x\":3,\"y\":4,\"z\":5}]".to_string(),
                             ),
                         ),
                         ("closed", PinValue::Bool(true)),
@@ -1239,7 +1933,10 @@ mod tests {
         assert_eq!(arc.points.len(), 25);
         assert_eq!(arc.kind, CurveKind::Arc);
         for point in &arc.points {
-            assert!(point.y.abs() < 1e-9, "arc point {point:?} leaves the XZ plane");
+            assert!(
+                point.y.abs() < 1e-9,
+                "arc point {point:?} leaves the XZ plane"
+            );
         }
         assert_vec_approx(arc.points[0], Vec3::new(5.0, 0.0, 0.0), 1e-9);
         assert_vec_approx(arc.points[24], Vec3::new(-5.0, 0.0, 0.0), 1e-9);
@@ -1254,7 +1951,10 @@ mod tests {
         assert_eq!(circle.points.len(), 8);
         assert!(circle.closed);
         for point in &circle.points {
-            assert!(point.y.abs() < 1e-9, "circle point {point:?} leaves the XZ plane");
+            assert!(
+                point.y.abs() < 1e-9,
+                "circle point {point:?} leaves the XZ plane"
+            );
         }
         assert_vec_approx(circle.points[0], Vec3::new(2.0, 0.0, 0.0), 1e-9);
         assert_vec_approx(circle.points[4], Vec3::new(-2.0, 0.0, 0.0), 1e-9);
@@ -1363,21 +2063,13 @@ mod tests {
         ));
         assert_eq!(mesh.name, "Beam");
         assert_eq!(mesh.triangle_count(), 12);
-        assert_bbox(
-            &mesh,
-            Vec3::new(-0.2, -0.2, 0.0),
-            Vec3::new(0.2, 0.2, 5.0),
-        );
+        assert_bbox(&mesh, Vec3::new(-0.2, -0.2, 0.0), Vec3::new(0.2, 0.2, 5.0));
         let (volume, _) = openrhino_geom::mesh_volume_and_area(&mesh);
         assert!((volume - 0.8).abs() < 1e-4, "volume {volume}");
 
         // No params: catalog defaults are the same vertical 0.4 x 0.4 beam.
         let mesh = single_mesh(&solid_viewport_graph("beam", "solid.beam", vec![]));
-        assert_bbox(
-            &mesh,
-            Vec3::new(-0.2, -0.2, 0.0),
-            Vec3::new(0.2, 0.2, 5.0),
-        );
+        assert_bbox(&mesh, Vec3::new(-0.2, -0.2, 0.0), Vec3::new(0.2, 0.2, 5.0));
     }
 
     #[test]
@@ -1417,11 +2109,7 @@ mod tests {
         let mesh = single_mesh(&graph);
         assert_eq!(mesh.name, "Loft");
         assert_eq!(mesh.triangle_count(), 16);
-        assert_bbox(
-            &mesh,
-            Vec3::new(-2.0, -2.0, 0.0),
-            Vec3::new(2.0, 2.0, 3.0),
-        );
+        assert_bbox(&mesh, Vec3::new(-2.0, -2.0, 0.0), Vec3::new(2.0, 2.0, 3.0));
         // A1 = 4, A2 = 16, L = 3 -> 3/3 * (4 + 16 + 8) = 28.
         let (volume, _) = openrhino_geom::mesh_volume_and_area(&mesh);
         assert!((volume - 28.0).abs() < 1e-4, "volume {volume}");
@@ -1463,13 +2151,370 @@ mod tests {
         let mesh = single_mesh(&graph);
         assert_eq!(mesh.triangle_count(), 12);
         // (x, y, z) -> (x, -z, y): y in 2..4 becomes z, z in -1..1 becomes -y.
-        assert_bbox(
-            &mesh,
-            Vec3::new(-1.0, -1.0, 2.0),
-            Vec3::new(1.0, 1.0, 4.0),
-        );
+        assert_bbox(&mesh, Vec3::new(-1.0, -1.0, 2.0), Vec3::new(1.0, 1.0, 4.0));
         let (volume, _) = openrhino_geom::mesh_volume_and_area(&mesh);
         assert!((volume - 8.0).abs() < 1e-4, "volume {volume}");
+    }
+
+    #[test]
+    fn pin_coercion_helpers_lift_and_tessellate() {
+        // pin_as_mesh tessellates a B-Rep with smooth normals.
+        let brep = BrepSolid::cylinder(Vec3::zero(), 2.0, 4.0);
+        let mesh = pin_as_mesh(&PinValue::Brep(brep.clone())).expect("brep tessellates");
+        assert!(mesh_is_valid(&mesh));
+        assert!(mesh.triangle_count() > 8);
+        assert_eq!(mesh.normals.len(), mesh.positions.len());
+        // BrepList tessellates into one merged mesh.
+        let merged = pin_as_mesh(&PinValue::BrepList(vec![brep.clone(), brep.clone()]))
+            .expect("brep list tessellates");
+        assert!(merged.triangle_count() > mesh.triangle_count());
+
+        // pin_as_brep wraps a NurbsSurface into an open single-face solid.
+        let surface = NurbsSurface::plane(Plane::xy(), 4.0, 2.0);
+        let solid = pin_as_brep(&PinValue::NurbsSurface(surface)).expect("surface wraps");
+        assert_eq!(solid.faces.len(), 1);
+        assert!(!solid.closed);
+
+        // pin_as_nurbs_curve lifts a sampled Curve into an exact curve.
+        let curve = Curve {
+            points: vec![Vec3::zero(), Vec3::new(5.0, 0.0, 0.0)],
+            closed: false,
+            kind: CurveKind::Line,
+        };
+        let nurbs = pin_as_nurbs_curve(&PinValue::Curve(curve)).expect("curve lifts");
+        let (a, b) = nurbs.domain();
+        assert_vec_approx(nurbs.evaluate(a), Vec3::zero(), 1e-9);
+        assert_vec_approx(nurbs.evaluate(b), Vec3::new(5.0, 0.0, 0.0), 1e-9);
+    }
+
+    #[test]
+    fn viewport_brep_input_pushes_exact_solid_and_styled_mesh() {
+        let brep = BrepSolid::cylinder(Vec3::zero(), 2.0, 5.0);
+        let graph = BlueprintGraph {
+            version: "1.0".to_string(),
+            name: "Viewport Brep Test".to_string(),
+            description: "Exact Brep wired into output.viewport".to_string(),
+            nodes: vec![
+                node("event", "event.on_build", vec![]),
+                node(
+                    "vp",
+                    "output.viewport",
+                    vec![
+                        ("geometry", PinValue::Brep(brep.clone())),
+                        ("name", PinValue::String("ExactCylinder".to_string())),
+                        ("layer", PinValue::String("Nurbs".to_string())),
+                        ("r", PinValue::Int(200)),
+                        ("g", PinValue::Int(60)),
+                        ("b", PinValue::Int(90)),
+                    ],
+                ),
+            ],
+            wires: vec![wire("w1", "event", "exec", "vp", "exec")],
+        };
+        let result = evaluate_graph(&graph);
+        assert_no_errors(&result);
+        assert_eq!(result.nurbs_solids.len(), 1, "exact solid must be pushed");
+        assert!(
+            crate::types::brep_solid_eq(&result.nurbs_solids[0], &brep),
+            "the pushed solid must be exact, not a reconstruction"
+        );
+        assert_eq!(result.meshes.len(), 1);
+        let mesh = &result.meshes[0];
+        assert_eq!(mesh.name, "ExactCylinder");
+        assert_eq!(mesh.layer, "Nurbs");
+        assert_eq!(mesh.color, [200, 60, 90]);
+        assert!(mesh_is_valid(mesh));
+        let (volume, _) = openrhino_geom::mesh_volume_and_area(mesh);
+        let expected = std::f64::consts::PI * 2.0 * 2.0 * 5.0;
+        assert!(
+            volume > expected * 0.9 && volume < expected * 1.1,
+            "cylinder volume {volume} vs {expected}"
+        );
+    }
+
+    #[test]
+    fn viewport_brep_pin_outputs_wired_upstream_solid() {
+        let brep = BrepSolid::box_solid(Vec3::zero(), 2.0, 2.0, 2.0);
+        let graph = BlueprintGraph {
+            version: "1.0".to_string(),
+            name: "Viewport Brep Pin Test".to_string(),
+            description: "Exact Brep wired to the optional brep pin".to_string(),
+            nodes: vec![
+                node(
+                    "move",
+                    "transform.move",
+                    vec![
+                        ("geometry", PinValue::Brep(brep.clone())),
+                        ("offset", PinValue::Vec3(Vec3::new(0.0, 0.0, 3.0))),
+                    ],
+                ),
+                node("vp", "output.viewport", vec![]),
+            ],
+            wires: vec![wire("w1", "move", "geometry", "vp", "brep")],
+        };
+        let result = evaluate_graph(&graph);
+        assert_no_errors(&result);
+        assert_eq!(result.nurbs_solids.len(), 1);
+        let bbox = result.nurbs_solids[0].bounding_box();
+        assert!((bbox.min.z - 2.0).abs() < 1e-6, "min.z {}", bbox.min.z);
+        assert!((bbox.max.z - 4.0).abs() < 1e-6, "max.z {}", bbox.max.z);
+        assert_eq!(result.meshes.len(), 1);
+        assert!(mesh_is_valid(&result.meshes[0]));
+    }
+
+    #[test]
+    fn transform_chain_preserves_brep_exactly() {
+        let brep = BrepSolid::box_solid(Vec3::zero(), 2.0, 2.0, 2.0);
+        let graph = BlueprintGraph {
+            version: "1.0".to_string(),
+            name: "Brep Transform Chain Test".to_string(),
+            description: "move -> rotate_z -> scale on an exact solid".to_string(),
+            nodes: vec![
+                node("event", "event.on_build", vec![]),
+                node(
+                    "move",
+                    "transform.move",
+                    vec![
+                        ("geometry", PinValue::Brep(brep.clone())),
+                        ("offset", PinValue::Vec3(Vec3::new(10.0, 0.0, 0.0))),
+                    ],
+                ),
+                node(
+                    "rot",
+                    "transform.rotate_z",
+                    vec![
+                        ("angle_deg", PinValue::Float(90.0)),
+                        ("center", PinValue::Vec3(Vec3::zero())),
+                    ],
+                ),
+                node(
+                    "scale",
+                    "transform.scale",
+                    vec![
+                        ("factor", PinValue::Vec3(Vec3::new(2.0, 2.0, 2.0))),
+                        ("center", PinValue::Vec3(Vec3::zero())),
+                    ],
+                ),
+                node("vp", "output.viewport", vec![]),
+            ],
+            wires: vec![
+                wire("w1", "event", "exec", "vp", "exec"),
+                wire("w2", "move", "geometry", "rot", "geometry"),
+                wire("w3", "rot", "geometry", "scale", "geometry"),
+                wire("w4", "scale", "geometry", "vp", "geometry"),
+            ],
+        };
+        let result = evaluate_graph(&graph);
+        assert_no_errors(&result);
+        assert_eq!(result.nurbs_solids.len(), 1);
+        // (10,0,0) rotated 90 degrees about Z lands on (0,10,0); scaling
+        // by 2 around the origin widens the box to +/-2 on every axis.
+        let bbox = result.nurbs_solids[0].bounding_box();
+        assert!((bbox.min.x + 2.0).abs() < 1e-6, "min.x {}", bbox.min.x);
+        assert!((bbox.max.x - 2.0).abs() < 1e-6, "max.x {}", bbox.max.x);
+        assert!((bbox.min.y - 18.0).abs() < 1e-6, "min.y {}", bbox.min.y);
+        assert!((bbox.max.y - 22.0).abs() < 1e-6, "max.y {}", bbox.max.y);
+        assert!((bbox.min.z + 2.0).abs() < 1e-6, "min.z {}", bbox.min.z);
+        assert!((bbox.max.z - 2.0).abs() < 1e-6, "max.z {}", bbox.max.z);
+        assert_eq!(result.meshes.len(), 1);
+        assert!(mesh_is_valid(&result.meshes[0]));
+    }
+
+    #[test]
+    fn set_color_and_pbr_style_brep_for_viewport() {
+        let brep = BrepSolid::box_solid(Vec3::zero(), 2.0, 2.0, 2.0);
+        let graph = BlueprintGraph {
+            version: "1.0".to_string(),
+            name: "Brep Styling Test".to_string(),
+            description: "set_color and material.pbr pass a Brep through".to_string(),
+            nodes: vec![
+                node("event", "event.on_build", vec![]),
+                node(
+                    "tint",
+                    "transform.set_color",
+                    vec![
+                        ("geometry", PinValue::Brep(brep.clone())),
+                        ("r", PinValue::Float(210.0)),
+                        ("g", PinValue::Float(45.0)),
+                        ("b", PinValue::Float(60.0)),
+                    ],
+                ),
+                node(
+                    "pbr",
+                    "material.pbr",
+                    vec![
+                        ("opacity", PinValue::Float(0.4)),
+                        ("roughness", PinValue::Float(0.2)),
+                        ("metalness", PinValue::Float(0.9)),
+                    ],
+                ),
+                node("vp", "output.viewport", vec![]),
+            ],
+            wires: vec![
+                wire("w1", "event", "exec", "vp", "exec"),
+                wire("w2", "tint", "geometry", "pbr", "geometry"),
+                wire("w3", "pbr", "geometry", "vp", "geometry"),
+            ],
+        };
+        let result = evaluate_graph(&graph);
+        assert_no_errors(&result);
+        assert_eq!(
+            result.nurbs_solids.len(),
+            1,
+            "styling must not drop the Brep"
+        );
+        assert!(
+            crate::types::brep_solid_eq(&result.nurbs_solids[0], &brep),
+            "styling must not rebuild the solid"
+        );
+        assert_eq!(result.meshes.len(), 1);
+        let mesh = &result.meshes[0];
+        assert_eq!(mesh.color, [210, 45, 60], "color from set_color");
+        assert!(
+            (mesh.opacity - 0.4).abs() < 1e-4,
+            "opacity {}",
+            mesh.opacity
+        );
+        assert!(
+            (mesh.roughness - 0.2).abs() < 1e-4,
+            "roughness {}",
+            mesh.roughness
+        );
+        assert!(
+            (mesh.metalness - 0.9).abs() < 1e-4,
+            "metalness {}",
+            mesh.metalness
+        );
+    }
+
+    #[test]
+    fn nurbs_brep_output_node_styles_solids_and_meshes() {
+        let cylinder = BrepSolid::cylinder(Vec3::zero(), 1.0, 4.0);
+        let cap = BrepSolid::box_solid(Vec3::new(0.0, 0.0, 6.0), 2.0, 2.0, 2.0);
+        let graph = BlueprintGraph {
+            version: "1.0".to_string(),
+            name: "Nurbs Brep Output Test".to_string(),
+            description: "output.nurbs_brep with a BrepList".to_string(),
+            nodes: vec![
+                node("event", "event.on_build", vec![]),
+                node(
+                    "nb",
+                    "output.nurbs_brep",
+                    vec![
+                        (
+                            "brep",
+                            PinValue::BrepList(vec![cylinder.clone(), cap.clone()]),
+                        ),
+                        ("name", PinValue::String("TwinSolids".to_string())),
+                        ("layer", PinValue::String("Exact".to_string())),
+                        ("r", PinValue::Int(90)),
+                        ("g", PinValue::Int(140)),
+                        ("b", PinValue::Int(220)),
+                        ("opacity", PinValue::Float(0.5)),
+                        ("roughness", PinValue::Float(0.3)),
+                        ("metalness", PinValue::Float(0.1)),
+                    ],
+                ),
+            ],
+            wires: vec![wire("w1", "event", "exec", "nb", "exec")],
+        };
+        let result = evaluate_graph(&graph);
+        assert_no_errors(&result);
+        assert_eq!(result.nurbs_solids.len(), 2);
+        assert!(crate::types::brep_solid_eq(
+            &result.nurbs_solids[0],
+            &cylinder
+        ));
+        assert!(crate::types::brep_solid_eq(&result.nurbs_solids[1], &cap));
+        assert_eq!(result.meshes.len(), 2);
+        for mesh in &result.meshes {
+            assert!(mesh_is_valid(mesh));
+            assert_eq!(mesh.layer, "Exact");
+            assert_eq!(mesh.color, [90, 140, 220]);
+            assert!((mesh.opacity - 0.5).abs() < 1e-4);
+            assert!((mesh.roughness - 0.3).abs() < 1e-4);
+            assert!((mesh.metalness - 0.1).abs() < 1e-4);
+        }
+        assert_eq!(result.meshes[0].name, "TwinSolids");
+        assert_eq!(result.meshes[1].name, "TwinSolids 1");
+    }
+
+    #[test]
+    fn curve_preview_passes_nurbs_curve_through() {
+        let nurbs = NurbsCurve::line(Vec3::zero(), Vec3::new(5.0, 0.0, 0.0));
+        let graph = BlueprintGraph {
+            version: "1.0".to_string(),
+            name: "Nurbs Curve Preview Test".to_string(),
+            description: "output.curve_preview with an exact NURBS curve".to_string(),
+            nodes: vec![
+                node("event", "event.on_build", vec![]),
+                node(
+                    "cp",
+                    "output.curve_preview",
+                    vec![("curve", PinValue::NurbsCurve(nurbs.clone()))],
+                ),
+            ],
+            wires: vec![wire("w1", "event", "exec", "cp", "exec")],
+        };
+        let result = evaluate_graph(&graph);
+        assert_no_errors(&result);
+        assert_eq!(result.curves.len(), 1);
+        let preview = &result.curves[0];
+        assert_eq!(preview.kind, CurveKind::Nurbs);
+        assert_eq!(preview.points.len(), 64);
+        assert_vec_approx(preview.points[0], Vec3::zero(), 1e-9);
+        assert_vec_approx(preview.points[63], Vec3::new(5.0, 0.0, 0.0), 1e-9);
+        assert_eq!(result.nurbs_curves.len(), 1);
+        assert_eq!(result.nurbs_curves[0], nurbs);
+    }
+
+    #[test]
+    fn transform_translate_alias_moves_brep() {
+        let brep = BrepSolid::box_solid(Vec3::zero(), 2.0, 2.0, 2.0);
+        let graph = BlueprintGraph {
+            version: "1.0".to_string(),
+            name: "Translate Alias Test".to_string(),
+            description: "transform.translate aliases transform.move".to_string(),
+            nodes: vec![
+                node(
+                    "shift",
+                    "transform.translate",
+                    vec![
+                        ("geometry", PinValue::Brep(brep)),
+                        ("offset", PinValue::Vec3(Vec3::new(0.0, 5.0, 0.0))),
+                    ],
+                ),
+                node("vp", "output.viewport", vec![]),
+            ],
+            wires: vec![wire("w1", "shift", "geometry", "vp", "geometry")],
+        };
+        let result = evaluate_graph(&graph);
+        assert_no_errors(&result);
+        assert_eq!(result.nurbs_solids.len(), 1);
+        let bbox = result.nurbs_solids[0].bounding_box();
+        assert!((bbox.min.y - 4.0).abs() < 1e-6, "min.y {}", bbox.min.y);
+        assert!((bbox.max.y - 6.0).abs() < 1e-6, "max.y {}", bbox.max.y);
+    }
+
+    #[test]
+    fn viewport_without_brep_input_keeps_legacy_mesh_path() {
+        // A viewport with no exact geometry must behave exactly as
+        // before: the legacy geometry path runs, nothing lands in
+        // `nurbs_solids`, and no error is raised.
+        let graph = BlueprintGraph {
+            version: "1.0".to_string(),
+            name: "Empty Viewport Test".to_string(),
+            description: "No geometry wired".to_string(),
+            nodes: vec![
+                node("event", "event.on_build", vec![]),
+                node("vp", "output.viewport", vec![]),
+            ],
+            wires: vec![wire("w1", "event", "exec", "vp", "exec")],
+        };
+        let result = evaluate_graph(&graph);
+        assert_no_errors(&result);
+        assert!(result.nurbs_solids.is_empty());
+        assert!(result.nurbs_curves.is_empty());
     }
 
     #[test]

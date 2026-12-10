@@ -3,9 +3,9 @@
 //! section loft.
 
 use openrhino_geom::{
-    beam_between, extrude_curve, loft_curves, loft_sections, make_box, make_cone,
-    make_cylinder, make_plane_surface, make_sphere, make_torus, pipe_curve, revolve_curve,
-    sweep_rect_along_curve, Curve, TriMesh, Vec3,
+    beam_between, extrude_curve, loft_curves, loft_sections, make_box, make_cone, make_cylinder,
+    make_plane_surface, make_sphere, make_torus, pipe_curve, revolve_curve, sweep_rect_along_curve,
+    Curve, TriMesh, Vec3,
 };
 
 use super::{clamp_usize, finite_or, plane_at, positive_or, Evaluator};
@@ -148,18 +148,13 @@ impl<'a> Evaluator<'a> {
                 // <= 0 end dimensions fall back to width/depth in the geom layer.
                 let end_width = finite_or(self.in_f64(node, "end_width"), 0.0);
                 let end_depth = finite_or(self.in_f64(node, "end_depth"), 0.0);
-                let mesh =
-                    match beam_between(start, end, width, depth, end_width, end_depth) {
-                        Ok(mesh) => mesh,
-                        Err(e) => {
-                            self.diagnose(
-                                Some(&node.id),
-                                "warning",
-                                format!("solid.beam: {e}"),
-                            );
-                            TriMesh::new("")
-                        }
-                    };
+                let mesh = match beam_between(start, end, width, depth, end_width, end_depth) {
+                    Ok(mesh) => mesh,
+                    Err(e) => {
+                        self.diagnose(Some(&node.id), "warning", format!("solid.beam: {e}"));
+                        TriMesh::new("")
+                    }
+                };
                 vec![("geometry".to_string(), PinValue::Geometry(mesh))]
             }
             "solid.sweep_rect" => {
@@ -170,11 +165,7 @@ impl<'a> Evaluator<'a> {
                 let mesh = match sweep_rect_along_curve(&curve, width, depth, up) {
                     Ok(mesh) => mesh,
                     Err(e) => {
-                        self.diagnose(
-                            Some(&node.id),
-                            "warning",
-                            format!("solid.sweep_rect: {e}"),
-                        );
+                        self.diagnose(Some(&node.id), "warning", format!("solid.sweep_rect: {e}"));
                         TriMesh::new("")
                     }
                 };

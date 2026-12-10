@@ -274,6 +274,35 @@ impl SceneDoc {
             .sum()
     }
 
+    /// Total number of B-Rep faces across all exact NURBS solids.
+    pub fn nurbs_face_count(&self) -> usize {
+        self.nurbs_solids
+            .iter()
+            .map(|solid| solid.faces.len())
+            .sum()
+    }
+
+    /// Number of trimmed B-Rep faces: faces carrying exact UV trim
+    /// polygons or more than one loop (i.e. inner hole loops).
+    pub fn trimmed_face_count(&self) -> usize {
+        self.nurbs_solids
+            .iter()
+            .flat_map(|solid| solid.faces.iter())
+            .filter(|face| !face.uv_loops.is_empty() || face.loops.len() > 1)
+            .count()
+    }
+
+    /// STEP export flavour: `"nurbs_brep"` when exact NURBS solids or
+    /// curves are present (true B-spline STEP export), else
+    /// `"faceted_mesh"`.
+    pub fn step_mode(&self) -> &'static str {
+        if !self.nurbs_solids.is_empty() || !self.nurbs_curves.is_empty() {
+            "nurbs_brep"
+        } else {
+            "faceted_mesh"
+        }
+    }
+
     /// Structured summary used by every CLI/MCP output flavour.
     pub fn summary(&self) -> Value {
         let volume = self.volume();
@@ -286,7 +315,10 @@ impl SceneDoc {
             "curve_count": self.curves.len(),
             "curves": self.curves.len(),
             "nurbs_solid_count": self.nurbs_solids.len(),
+            "nurbs_face_count": self.nurbs_face_count(),
+            "trimmed_face_count": self.trimmed_face_count(),
             "nurbs_curve_count": self.nurbs_curves.len(),
+            "step_mode": self.step_mode(),
             "subd_count": self.subd_meshes.len(),
             "object_count": self.meshes.len() + self.curves.len(),
             "vertex_count": self.vertex_count(),
@@ -578,6 +610,43 @@ mod tests {
         assert!(scripted.apply_script("# only comments\n// nothing else").is_err());
         assert!(scripted.apply_command("Duplicate").is_ok());
         assert_eq!(scripted.meshes.len(), 2);
+    }
+
+    #[test]
+    fn summary_reports_nurbs_face_stats_and_step_mode() {
+        // Empty and faceted-only documents export faceted STEP.
+        let mut empty = SceneDoc::default();
+        assert_eq!(empty.summary()["step_mode"], json!("faceted_mesh"));
+        empty.meshes.push(openrhino_geom::make_box(1.0, 1.0, 1.0, Vec3::zero()));
+        assert_eq!(empty.summary()["step_mode"], json!("faceted_mesh"));
+        assert_eq!(empty.summary()["nurbs_face_count"], json!(0));
+        assert_eq!(empty.summary()["trimmed_face_count"], json!(0));
+
+        // A NURBS box solid: 1 solid, 6 untrimmed faces.
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Box 2 3 4").unwrap();
+        let summary = doc.summary();
+        assert_eq!(summary["nurbs_solid_count"], json!(1));
+        assert_eq!(summary["nurbs_face_count"], json!(6));
+        assert_eq!(summary["trimmed_face_count"], json!(0));
+        assert_eq!(summary["nurbs_curve_count"], json!(0));
+        assert_eq!(summary["step_mode"], json!("nurbs_brep"));
+
+        // A face carrying exact UV trim loops counts as trimmed.
+        let surface = doc.nurbs_solids[0].faces[0].surface.clone();
+        let uv = vec![vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]];
+        let trimmed_face = openrhino_nurbs::BrepFace::from_uv_loops(surface, uv, false).unwrap();
+        doc.nurbs_solids[0].faces.push(trimmed_face);
+        let summary = doc.summary();
+        assert_eq!(summary["nurbs_face_count"], json!(7));
+        assert_eq!(summary["trimmed_face_count"], json!(1));
+
+        // NURBS curves alone also select the exact STEP flavour.
+        let mut curves_only = SceneDoc::default();
+        curves_only.apply_command("Rectangle 2 2").unwrap();
+        assert_eq!(curves_only.nurbs_curves.len(), 1);
+        assert_eq!(curves_only.summary()["step_mode"], json!("nurbs_brep"));
+        assert_eq!(curves_only.summary()["nurbs_solid_count"], json!(0));
     }
 
     #[test]

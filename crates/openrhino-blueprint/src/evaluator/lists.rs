@@ -82,7 +82,10 @@ impl<'a> Evaluator<'a> {
                     }
                     generated
                 };
-                vec![("values".to_string(), PinValue::FloatList(std::mem::take(&mut values)))]
+                vec![(
+                    "values".to_string(),
+                    PinValue::FloatList(std::mem::take(&mut values)),
+                )]
             }
             "list.series" => {
                 let start = finite_or(self.in_f64(node, "start"), 0.0);
@@ -160,9 +163,7 @@ impl<'a> Evaluator<'a> {
                         self.diagnose(
                             Some(&node.id),
                             "warning",
-                            format!(
-                                "list.eval_expr: {message}; returning values unchanged."
-                            ),
+                            format!("list.eval_expr: {message}; returning values unchanged."),
                         );
                         values.iter().map(|&v| finite_or(v, 0.0)).collect()
                     }
@@ -187,11 +188,7 @@ impl<'a> Evaluator<'a> {
             }
             "list.curve_divide" => {
                 let curve = self.in_curve(node, "curve");
-                let count = clamp_usize(
-                    self.in_i64(node, "count"),
-                    1,
-                    MAX_LIST_COUNT as usize,
-                );
+                let count = clamp_usize(self.in_i64(node, "count"), 1, MAX_LIST_COUNT as usize);
                 if curve.points.is_empty() {
                     self.diagnose(
                         Some(&node.id),
@@ -229,13 +226,9 @@ impl<'a> Evaluator<'a> {
                     self.diagnose(
                         Some(&node.id),
                         "warning",
-                        "list.beams_between: starts and ends must be non-empty."
-                            .to_string(),
+                        "list.beams_between: starts and ends must be non-empty.".to_string(),
                     );
-                    vec![(
-                        "geometry".to_string(),
-                        PinValue::Geometry(TriMesh::new("")),
-                    )]
+                    vec![("geometry".to_string(), PinValue::Geometry(TriMesh::new("")))]
                 } else {
                     let count = starts.len().max(ends.len());
                     let mut merged = TriMesh::new("");
@@ -270,13 +263,9 @@ impl<'a> Evaluator<'a> {
                     self.diagnose(
                         Some(&node.id),
                         "warning",
-                        "list.copy_to_points: geometry and points must be non-empty."
-                            .to_string(),
+                        "list.copy_to_points: geometry and points must be non-empty.".to_string(),
                     );
-                    vec![(
-                        "geometry".to_string(),
-                        PinValue::Geometry(TriMesh::new("")),
-                    )]
+                    vec![("geometry".to_string(), PinValue::Geometry(TriMesh::new("")))]
                 } else {
                     let mut merged = TriMesh::new("");
                     for point in &points {
@@ -301,16 +290,39 @@ impl<'a> Evaluator<'a> {
                         "list.loft_curve_list: curve list contains no non-empty curves."
                             .to_string(),
                     );
-                    vec![(
-                        "geometry".to_string(),
-                        PinValue::Geometry(TriMesh::new("")),
-                    )]
+                    vec![("geometry".to_string(), PinValue::Geometry(TriMesh::new("")))]
                 } else {
                     vec![(
                         "geometry".to_string(),
                         PinValue::Geometry(loft_curves(&curves, cap)),
                     )]
                 }
+            }
+            "list.collect_curves_dynamic" => {
+                let mut curves: Vec<Curve> = Vec::new();
+                for pin in ["list_a", "list_b"] {
+                    curves.extend(
+                        self.in_curve_list(node, pin)
+                            .into_iter()
+                            .filter(|curve| !curve.points.is_empty()),
+                    );
+                }
+                for pin in ["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7"] {
+                    match self.resolve_input(node, pin) {
+                        PinValue::Curve(curve) => {
+                            if !curve.points.is_empty() {
+                                curves.push(curve);
+                            }
+                        }
+                        PinValue::CurveList(list) => {
+                            curves.extend(
+                                list.into_iter().filter(|curve| !curve.points.is_empty()),
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+                vec![("curves".to_string(), PinValue::CurveList(curves))]
             }
             "list.polyline_from_points" => {
                 let points = self.in_vec3_list(node, "points");
@@ -579,12 +591,15 @@ impl ExprParser {
                 Some(Token::Slash) => BinOp::Div,
                 Some(Token::Percent) => BinOp::Mod,
                 // Implicit multiplication: `2t`, `2pi`, `3(t + 1)`, `(a)(b)`.
-                Some(Token::Number(_))
-                | Some(Token::Ident(_))
-                | Some(Token::LeftParen) => BinOp::Mul,
+                Some(Token::Number(_)) | Some(Token::Ident(_)) | Some(Token::LeftParen) => {
+                    BinOp::Mul
+                }
                 _ => break,
             };
-            if !matches!(self.peek(), Some(Token::Number(_)) | Some(Token::Ident(_)) | Some(Token::LeftParen)) {
+            if !matches!(
+                self.peek(),
+                Some(Token::Number(_)) | Some(Token::Ident(_)) | Some(Token::LeftParen)
+            ) {
                 self.bump();
             }
             let right = self.parse_unary(depth)?;
@@ -673,17 +688,19 @@ fn evaluate_expression_list(ast: &Expr, values: &[f64]) -> (Vec<f64>, bool) {
     let output: Vec<f64> = values
         .iter()
         .enumerate()
-        .map(|(index, &t)| match evaluate_expr(ast, t, index, values.len()) {
-            Ok(value) if value.is_finite() => value,
-            Ok(_) => {
-                had_error = true;
-                0.0
-            }
-            Err(_) => {
-                had_error = true;
-                0.0
-            }
-        })
+        .map(
+            |(index, &t)| match evaluate_expr(ast, t, index, values.len()) {
+                Ok(value) if value.is_finite() => value,
+                Ok(_) => {
+                    had_error = true;
+                    0.0
+                }
+                Err(_) => {
+                    had_error = true;
+                    0.0
+                }
+            },
+        )
         .collect();
     (output, had_error)
 }
@@ -787,13 +804,9 @@ fn apply_function(name: &str, args: &[f64]) -> Result<f64, String> {
         }
         _ => {
             if args.len() != 1 {
-                return Err(format!(
-                    "{name} expects 1 argument, got {}",
-                    args.len()
-                ));
+                return Err(format!("{name} expects 1 argument, got {}", args.len()));
             }
-            apply_single_function(name, args[0])
-                .ok_or_else(|| format!("unknown function '{name}'"))
+            apply_single_function(name, args[0]).ok_or_else(|| format!("unknown function '{name}'"))
         }
     }
 }
@@ -840,7 +853,10 @@ mod tests {
             id: id.to_string(),
             kind: kind.to_string(),
             position: [0.0, 0.0],
-            params: params.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+            params: params
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
             label: None,
         }
     }
@@ -1033,10 +1049,7 @@ mod tests {
             &float_list_output(&graph, "series", "values"),
             &[1.0, 3.5, 6.0, 8.5],
         );
-        assert_eq!(
-            output_value(&graph, "length", "count"),
-            PinValue::Int(5)
-        );
+        assert_eq!(output_value(&graph, "length", "count"), PinValue::Int(5));
         assert_eq!(output_value(&graph, "get", "value"), PinValue::Float(20.0));
         assert_eq!(
             output_value(&graph, "get_last", "value"),
@@ -1223,11 +1236,7 @@ mod tests {
         );
         let mesh = single_mesh(&graph);
         assert!(mesh.triangle_count() >= 16);
-        assert_bbox(
-            &mesh,
-            Vec3::new(-2.0, -2.0, 0.0),
-            Vec3::new(2.0, 2.0, 3.0),
-        );
+        assert_bbox(&mesh, Vec3::new(-2.0, -2.0, 0.0), Vec3::new(2.0, 2.0, 3.0));
     }
 
     #[test]
@@ -1263,11 +1272,7 @@ mod tests {
         );
         let mesh = single_mesh(&beams_graph);
         assert_eq!(mesh.triangle_count(), 24);
-        assert_bbox(
-            &mesh,
-            Vec3::new(-0.1, -0.1, 0.0),
-            Vec3::new(2.1, 0.1, 3.0),
-        );
+        assert_bbox(&mesh, Vec3::new(-0.1, -0.1, 0.0), Vec3::new(2.1, 0.1, 3.0));
         let (volume, _) = openrhino_geom::mesh_volume_and_area(&mesh);
         assert!((volume - 0.24).abs() < 1e-4, "volume {volume}");
 
@@ -1286,10 +1291,7 @@ mod tests {
                                 Vec3::new(1.0, 0.0, 0.0),
                             ]),
                         ),
-                        (
-                            "ends",
-                            PinValue::Vec3List(vec![Vec3::new(0.0, 0.0, 2.0)]),
-                        ),
+                        ("ends", PinValue::Vec3List(vec![Vec3::new(0.0, 0.0, 2.0)])),
                     ],
                 ),
                 node("vp", "output.viewport", vec![]),
@@ -1333,11 +1335,7 @@ mod tests {
         );
         let mesh = single_mesh(&copy_graph);
         assert_eq!(mesh.triangle_count(), 36);
-        assert_bbox(
-            &mesh,
-            Vec3::new(-3.5, -0.5, -0.5),
-            Vec3::new(3.5, 0.5, 0.5),
-        );
+        assert_bbox(&mesh, Vec3::new(-3.5, -0.5, -0.5), Vec3::new(3.5, 0.5, 0.5));
         let (volume, _) = openrhino_geom::mesh_volume_and_area(&mesh);
         assert!((volume - 3.0).abs() < 1e-4, "volume {volume}");
     }
@@ -1421,7 +1419,11 @@ mod tests {
 
         let heights = float_list_output(&graph, "heights", "values");
         assert_eq!(heights.len(), 9);
-        assert!((heights[0] - 6.25).abs() < 1e-9, "first height {}", heights[0]);
+        assert!(
+            (heights[0] - 6.25).abs() < 1e-9,
+            "first height {}",
+            heights[0]
+        );
         assert!(
             (heights[8] - 0.9375).abs() < 1e-9,
             "last height {}",
@@ -1448,17 +1450,54 @@ mod tests {
         );
         assert!((bbox.min.y - (-0.1)).abs() < 1e-4, "min.y {}", bbox.min.y);
         assert!((bbox.max.y - 0.1).abs() < 1e-4, "max.y {}", bbox.max.y);
-        assert!(
-            bbox.max.z > 6.0 && bbox.max.z < 6.6,
-            "max.z {}",
-            bbox.max.z
-        );
-        assert!(
-            bbox.min.z > 0.4 && bbox.min.z < 1.1,
-            "min.z {}",
-            bbox.min.z
-        );
+        assert!(bbox.max.z > 6.0 && bbox.max.z < 6.6, "max.z {}", bbox.max.z);
+        assert!(bbox.min.z > 0.4 && bbox.min.z < 1.1, "min.z {}", bbox.min.z);
         let (volume, _) = openrhino_geom::mesh_volume_and_area(&mesh);
         assert!(volume > 0.4 && volume < 2.0, "sweep volume {volume}");
+    }
+
+    #[test]
+    fn collect_curves_dynamic_concatenates_lists_and_single_pins() {
+        let curve = |y: f64, z: f64| {
+            Curve::from_polyline(
+                vec![
+                    Vec3::new(0.0, y, z),
+                    Vec3::new(4.0, y, z),
+                    Vec3::new(4.0, y + 2.0, z),
+                ],
+                false,
+            )
+        };
+        let graph = graph(
+            "Collect Curves Dynamic",
+            vec![node(
+                "collect",
+                "list.collect_curves_dynamic",
+                vec![
+                    (
+                        "list_a",
+                        PinValue::CurveList(vec![curve(0.0, 0.0), curve(2.0, 0.0)]),
+                    ),
+                    ("list_b", PinValue::CurveList(vec![curve(0.0, 3.0)])),
+                    ("c0", PinValue::Curve(curve(1.0, 1.0))),
+                    ("c1", PinValue::Curve(Curve {
+                        points: Vec::new(),
+                        closed: false,
+                        kind: CurveKind::Polyline,
+                    })),
+                    ("c2", PinValue::Curve(curve(3.0, 2.0))),
+                ],
+            )],
+            vec![],
+        );
+
+        match output_value(&graph, "collect", "curves") {
+            PinValue::CurveList(curves) => {
+                // list_a (2) + list_b (1) + c0 + c2 = 5; empty c1 skipped.
+                assert_eq!(curves.len(), 5);
+                assert!(curves.iter().all(|curve| !curve.points.is_empty()));
+            }
+            other => panic!("expected CurveList from 'collect.curves', got {other:?}"),
+        }
     }
 }

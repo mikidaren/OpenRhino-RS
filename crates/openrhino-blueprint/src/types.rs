@@ -3,6 +3,7 @@
 //! `apps/desktop/src/types/blueprint.ts` exactly.
 
 use openrhino_geom::{Curve, Plane, TriMesh, Vec3};
+use openrhino_nurbs::{BrepSolid, NurbsCurve, NurbsSurface};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -20,6 +21,10 @@ pub enum PinType {
     Vec3List,
     CurveList,
     GeometryList,
+    NurbsCurve,
+    NurbsSurface,
+    Brep,
+    BrepList,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -38,7 +43,7 @@ pub struct PinDef {
     pub default_value: Option<PinValue>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value")]
 pub enum PinValue {
     Exec,
@@ -54,6 +59,10 @@ pub enum PinValue {
     Vec3List(Vec<Vec3>),
     CurveList(Vec<Curve>),
     GeometryList(Vec<TriMesh>),
+    NurbsCurve(NurbsCurve),
+    NurbsSurface(NurbsSurface),
+    Brep(BrepSolid),
+    BrepList(Vec<BrepSolid>),
 }
 
 impl PinValue {
@@ -72,6 +81,10 @@ impl PinValue {
             PinValue::Vec3List(_) => PinType::Vec3List,
             PinValue::CurveList(_) => PinType::CurveList,
             PinValue::GeometryList(_) => PinType::GeometryList,
+            PinValue::NurbsCurve(_) => PinType::NurbsCurve,
+            PinValue::NurbsSurface(_) => PinType::NurbsSurface,
+            PinValue::Brep(_) => PinType::Brep,
+            PinValue::BrepList(_) => PinType::BrepList,
         }
     }
 
@@ -162,6 +175,84 @@ impl PinValue {
             _ => None,
         }
     }
+
+    pub fn as_nurbs_curve(&self) -> Option<&NurbsCurve> {
+        match self {
+            PinValue::NurbsCurve(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    pub fn as_nurbs_surface(&self) -> Option<&NurbsSurface> {
+        match self {
+            PinValue::NurbsSurface(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    pub fn as_brep(&self) -> Option<&BrepSolid> {
+        match self {
+            PinValue::Brep(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    pub fn as_brep_list(&self) -> Option<&Vec<BrepSolid>> {
+        match self {
+            PinValue::BrepList(v) => Some(v),
+            _ => None,
+        }
+    }
+}
+
+/// Structural equality for a B-Rep solid. `openrhino-nurbs` does not
+/// derive `PartialEq` on `BrepSolid`, but every component it holds is
+/// comparable, so blueprint values can still be compared exactly.
+pub fn brep_solid_eq(a: &BrepSolid, b: &BrepSolid) -> bool {
+    a.name == b.name
+        && a.closed == b.closed
+        && a.faces.len() == b.faces.len()
+        && a.faces.iter().zip(b.faces.iter()).all(|(x, y)| {
+            x.surface == y.surface
+                && x.reversed == y.reversed
+                && x.uv_loops == y.uv_loops
+                && x.loops.len() == y.loops.len()
+                && x.loops.iter().zip(y.loops.iter()).all(|(l, r)| {
+                    l.closed == r.closed
+                        && l.edges.len() == r.edges.len()
+                        && l.edges
+                            .iter()
+                            .zip(r.edges.iter())
+                            .all(|(e, f)| e.reversed == f.reversed && e.curve == f.curve)
+                })
+        })
+}
+
+impl PartialEq for PinValue {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (PinValue::Exec, PinValue::Exec) => true,
+            (PinValue::Float(a), PinValue::Float(b)) => a == b,
+            (PinValue::Int(a), PinValue::Int(b)) => a == b,
+            (PinValue::Bool(a), PinValue::Bool(b)) => a == b,
+            (PinValue::String(a), PinValue::String(b)) => a == b,
+            (PinValue::Vec3(a), PinValue::Vec3(b)) => a == b,
+            (PinValue::Plane(a), PinValue::Plane(b)) => a == b,
+            (PinValue::Curve(a), PinValue::Curve(b)) => a == b,
+            (PinValue::Geometry(a), PinValue::Geometry(b)) => a == b,
+            (PinValue::FloatList(a), PinValue::FloatList(b)) => a == b,
+            (PinValue::Vec3List(a), PinValue::Vec3List(b)) => a == b,
+            (PinValue::CurveList(a), PinValue::CurveList(b)) => a == b,
+            (PinValue::GeometryList(a), PinValue::GeometryList(b)) => a == b,
+            (PinValue::NurbsCurve(a), PinValue::NurbsCurve(b)) => a == b,
+            (PinValue::NurbsSurface(a), PinValue::NurbsSurface(b)) => a == b,
+            (PinValue::Brep(a), PinValue::Brep(b)) => brep_solid_eq(a, b),
+            (PinValue::BrepList(a), PinValue::BrepList(b)) => {
+                a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| brep_solid_eq(x, y))
+            }
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -238,8 +329,80 @@ mod tests {
             serde_json::to_string(&PinValue::Exec).unwrap(),
             r#"{"kind":"Exec"}"#
         );
-        let round: PinValue =
-            serde_json::from_str(r#"{"kind":"Int","value":7}"#).unwrap();
+        let round: PinValue = serde_json::from_str(r#"{"kind":"Int","value":7}"#).unwrap();
         assert_eq!(round, PinValue::Int(7));
+    }
+
+    #[test]
+    fn nurbs_brep_pin_value_shapes() {
+        let brep = BrepSolid::box_solid(Vec3::zero(), 1.0, 2.0, 3.0);
+        let curve = NurbsCurve::line(Vec3::zero(), Vec3::unit_x());
+        let surface = NurbsSurface::plane(Plane::xy(), 4.0, 2.0);
+
+        assert_eq!(
+            PinValue::NurbsCurve(curve.clone()).pin_type(),
+            PinType::NurbsCurve
+        );
+        assert_eq!(
+            PinValue::NurbsSurface(surface.clone()).pin_type(),
+            PinType::NurbsSurface
+        );
+        assert_eq!(PinValue::Brep(brep.clone()).pin_type(), PinType::Brep);
+        assert_eq!(
+            PinValue::BrepList(vec![brep.clone()]).pin_type(),
+            PinType::BrepList
+        );
+
+        // Manual structural equality: identical solids compare equal,
+        // different shapes do not.
+        assert_eq!(PinValue::Brep(brep.clone()), PinValue::Brep(brep.clone()));
+        assert_ne!(
+            PinValue::Brep(brep.clone()),
+            PinValue::Brep(BrepSolid::box_solid(Vec3::zero(), 9.0, 9.0, 9.0))
+        );
+        assert_ne!(
+            PinValue::BrepList(vec![brep.clone()]),
+            PinValue::Brep(brep.clone())
+        );
+        assert_eq!(
+            PinValue::BrepList(vec![brep.clone()]),
+            PinValue::BrepList(vec![brep.clone()])
+        );
+
+        // Tagged serde shape round-trips through the nurbs types.
+        let json = serde_json::to_string(&PinValue::Brep(brep.clone())).unwrap();
+        assert!(json.starts_with(r#"{"kind":"Brep""#), "json {json}");
+        let back: PinValue = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, PinValue::Brep(brep.clone()));
+        let curve_json = serde_json::to_string(&PinValue::NurbsCurve(curve.clone())).unwrap();
+        assert!(curve_json.starts_with(r#"{"kind":"NurbsCurve""#));
+        assert_eq!(
+            serde_json::from_str::<PinValue>(&curve_json).unwrap(),
+            PinValue::NurbsCurve(curve)
+        );
+        let surface_json = serde_json::to_string(&PinValue::NurbsSurface(surface.clone())).unwrap();
+        assert!(surface_json.starts_with(r#"{"kind":"NurbsSurface""#));
+        assert_eq!(
+            serde_json::from_str::<PinValue>(&surface_json).unwrap(),
+            PinValue::NurbsSurface(surface)
+        );
+
+        // Typed accessors.
+        let accessor_curve = NurbsCurve::line(Vec3::zero(), Vec3::unit_x());
+        let accessor_surface = NurbsSurface::plane(Plane::xy(), 1.0, 1.0);
+        assert_eq!(
+            PinValue::Brep(brep).as_brep().map(|b| b.faces.len()),
+            Some(6)
+        );
+        assert!(PinValue::NurbsCurve(accessor_curve)
+            .as_nurbs_curve()
+            .is_some());
+        assert!(PinValue::NurbsSurface(accessor_surface)
+            .as_nurbs_surface()
+            .is_some());
+        assert_eq!(
+            PinValue::BrepList(Vec::new()).as_brep_list().map(Vec::len),
+            Some(0)
+        );
     }
 }

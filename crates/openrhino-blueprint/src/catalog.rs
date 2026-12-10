@@ -107,8 +107,8 @@ fn spec(
 
 pub fn node_catalog() -> Vec<NodeSpec> {
     use NodeCategory::*;
-    use PinType::*;
     use PinType::Curve;
+    use PinType::*;
 
     vec![
         // ---- Event ------------------------------------------------------
@@ -330,6 +330,20 @@ pub fn node_catalog() -> Vec<NodeSpec> {
                 output("y", Float, f(0.0)),
                 output("z", Float, f(0.0)),
             ],
+        ),
+        spec(
+            "math.graph_mapper",
+            "Graph Mapper",
+            Math,
+            true,
+            "Pure node remapping a float list through a normalized graph. Values are normalized to 0..1 by their own min/max, then mapped by kind and returned in graph units: bezier (cubic graph from (0,0) to (1,1) with lower handle (p0,0) and upper handle (p1,1); p0 = p1 = 0.5 is the identity), gaussian (bell exp(-((t - p0)^2) / (2 p1^2))), sine (sin(pi (p1 t + p0))) or power ((1 - |p1|) t^p0 + |p1| t). Unknown kinds warn and leave the values unchanged.",
+            vec![
+                input("values", FloatList, empty_float_list()),
+                input("kind", String, s("bezier")),
+                input("p0", Float, f(0.5)),
+                input("p1", Float, f(0.5)),
+            ],
+            vec![output("values", FloatList, empty_float_list())],
         ),
         // ---- Curve (pure) ----------------------------------------------
         spec(
@@ -776,7 +790,7 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             "NURBS Cylinder",
             Solid,
             true,
-            "Pure node creating an exact rational NURBS cylinder solid (BrepSolid::cylinder) rising from a base point, tessellated at u_steps x v_steps.",
+            "Pure node creating an exact rational NURBS cylinder solid (BrepSolid::cylinder) rising from a base point, tessellated at u_steps x v_steps and emitting the exact B-Rep alongside.",
             vec![
                 input("base", Vec3, v(0.0, 0.0, 0.0)),
                 input("radius", Float, f(1.0)),
@@ -784,28 +798,34 @@ pub fn node_catalog() -> Vec<NodeSpec> {
                 input("u_steps", Int, i(24)),
                 input("v_steps", Int, i(8)),
             ],
-            vec![output("geometry", Geometry, empty_geometry())],
+            vec![
+                output("geometry", Geometry, empty_geometry()),
+                output("brep", Brep, None),
+            ],
         ),
         spec(
             "nurbs.sphere",
             "NURBS Sphere",
             Solid,
             true,
-            "Pure node creating an exact rational NURBS sphere solid (BrepSolid::sphere) at a center, tessellated at u_steps x v_steps.",
+            "Pure node creating an exact rational NURBS sphere solid (BrepSolid::sphere) at a center, tessellated at u_steps x v_steps and emitting the exact B-Rep alongside.",
             vec![
                 input("center", Vec3, v(0.0, 0.0, 0.0)),
                 input("radius", Float, f(1.0)),
                 input("u_steps", Int, i(24)),
                 input("v_steps", Int, i(16)),
             ],
-            vec![output("geometry", Geometry, empty_geometry())],
+            vec![
+                output("geometry", Geometry, empty_geometry()),
+                output("brep", Brep, None),
+            ],
         ),
         spec(
             "nurbs.torus",
             "NURBS Torus",
             Solid,
             true,
-            "Pure node creating an exact rational NURBS torus solid (BrepSolid::torus) around the Z axis through a center, tessellated at u_steps x v_steps.",
+            "Pure node creating an exact rational NURBS torus solid (BrepSolid::torus) around the Z axis through a center, tessellated at u_steps x v_steps and emitting the exact B-Rep alongside.",
             vec![
                 input("center", Vec3, v(0.0, 0.0, 0.0)),
                 input("major_radius", Float, f(6.0)),
@@ -813,14 +833,17 @@ pub fn node_catalog() -> Vec<NodeSpec> {
                 input("u_steps", Int, i(24)),
                 input("v_steps", Int, i(16)),
             ],
-            vec![output("geometry", Geometry, empty_geometry())],
+            vec![
+                output("geometry", Geometry, empty_geometry()),
+                output("brep", Brep, None),
+            ],
         ),
         spec(
             "nurbs.revolve",
             "NURBS Revolve",
             Solid,
             true,
-            "Pure node lifting a curve to a NurbsCurve and revolving it about an arbitrary axis (NurbsSurface::revolve), tessellated at u_steps x v_steps.",
+            "Pure node lifting a curve to a NurbsCurve and revolving it about an arbitrary axis (NurbsSurface::revolve), tessellated at u_steps x v_steps and emitting the exact single-face B-Rep alongside.",
             vec![
                 input("curve", Curve, empty_curve()),
                 input("axis_origin", Vec3, v(0.0, 0.0, 0.0)),
@@ -829,14 +852,17 @@ pub fn node_catalog() -> Vec<NodeSpec> {
                 input("u_steps", Int, i(24)),
                 input("v_steps", Int, i(16)),
             ],
-            vec![output("geometry", Geometry, empty_geometry())],
+            vec![
+                output("geometry", Geometry, empty_geometry()),
+                output("brep", Brep, None),
+            ],
         ),
         spec(
             "nurbs.loft",
             "NURBS Loft",
             Solid,
             true,
-            "Pure node lifting a curve list to NurbsCurves and lofting through them (NurbsSurface::loft), tessellated at u_steps x v_steps or u_samples x v_samples (explicit samples win; smooth defaults 28 x 20).",
+            "Pure node lifting a curve list to NurbsCurves and lofting through them (NurbsSurface::loft), tessellated at u_steps x v_steps or u_samples x v_samples (explicit samples win; smooth defaults 28 x 20) and emitting the exact single-face B-Rep alongside.",
             vec![
                 input("curves", CurveList, empty_curve_list()),
                 input("u_steps", Int, i(24)),
@@ -844,21 +870,264 @@ pub fn node_catalog() -> Vec<NodeSpec> {
                 input("u_samples", Int, i(28)),
                 input("v_samples", Int, i(20)),
             ],
-            vec![output("geometry", Geometry, empty_geometry())],
+            vec![
+                output("geometry", Geometry, empty_geometry()),
+                output("brep", Brep, None),
+            ],
         ),
         spec(
             "nurbs.sweep1",
             "NURBS Sweep1",
             Solid,
             true,
-            "Pure node lifting a rail and a profile curve to NurbsCurves and sweeping the profile along the rail (NurbsSurface::sweep1), tessellated at u_steps x v_steps.",
+            "Pure node lifting a rail and a profile curve to NurbsCurves and sweeping the profile along the rail (NurbsSurface::sweep1), tessellated at u_steps x v_steps and emitting the exact single-face B-Rep alongside.",
             vec![
                 input("rail", Curve, empty_curve()),
                 input("profile", Curve, empty_curve()),
                 input("u_steps", Int, i(24)),
                 input("v_steps", Int, i(16)),
             ],
-            vec![output("geometry", Geometry, empty_geometry())],
+            vec![
+                output("geometry", Geometry, empty_geometry()),
+                output("brep", Brep, None),
+            ],
+        ),
+        spec(
+            "nurbs.extrude",
+            "NURBS Extrude",
+            Solid,
+            true,
+            "Pure node extruding a planar profile curve along a direction into an exact capped B-Rep prism (BrepSolid::extrude_capped), tessellated at u_steps x v_steps.",
+            vec![
+                input("curve", Curve, empty_curve()),
+                input("direction", Vec3, v(0.0, 0.0, 1.0)),
+                input("u_steps", Int, i(24)),
+                input("v_steps", Int, i(16)),
+            ],
+            vec![
+                output("geometry", Geometry, empty_geometry()),
+                output("brep", Brep, None),
+            ],
+        ),
+        spec(
+            "nurbs.curve_high_degree",
+            "NURBS High-Degree Curve",
+            NodeCategory::Curve,
+            true,
+            "Pure node building an exact rational NURBS curve of degree 1..7 from JSON control points and optional per-point weights (NurbsCurve::from_weighted_points), sampled back into a blueprint curve.",
+            vec![
+                input(
+                    "points_json",
+                    String,
+                    s("[[0,0,0],[2,0,3],[5,0,4],[8,0,0]]"),
+                ),
+                input("weights_json", String, s("")),
+                input("degree", Int, i(3)),
+                input("closed", Bool, b(false)),
+            ],
+            vec![
+                output("nurbs_curve", NurbsCurve, None),
+                output("curve", Curve, empty_curve()),
+            ],
+        ),
+        spec(
+            "nurbs.crv_2view",
+            "NURBS Curve 2 View",
+            NodeCategory::Curve,
+            true,
+            "Pure node combining a plan (XY) curve with an elevation curve into a single 3D curve (nurbs_crv_2view), sampled back into a blueprint curve.",
+            vec![
+                input("plan_curve", Curve, empty_curve()),
+                input("elev_curve", Curve, empty_curve()),
+                input("samples", Int, i(48)),
+            ],
+            vec![
+                output("nurbs_curve", NurbsCurve, None),
+                output("curve", Curve, empty_curve()),
+            ],
+        ),
+        spec(
+            "nurbs.blend_curves",
+            "NURBS Blend Curves",
+            NodeCategory::Curve,
+            true,
+            "Pure node building a cubic (G1) or quintic (G2) blend from the end of c0 to the start of c1 (nurbs_blend_curves); bulge0/bulge1 scale the matched end tangents.",
+            vec![
+                input("c0", Curve, empty_curve()),
+                input("c1", Curve, empty_curve()),
+                input("g2", Bool, b(false)),
+                input("bulge0", Float, f(1.0)),
+                input("bulge1", Float, f(1.0)),
+            ],
+            vec![
+                output("nurbs_curve", NurbsCurve, None),
+                output("curve", Curve, empty_curve()),
+            ],
+        ),
+        spec(
+            "nurbs.rebuild_curve",
+            "NURBS Rebuild Curve",
+            NodeCategory::Curve,
+            true,
+            "Pure node rebuilding a curve at `degree` with `ctrl_count` control points by uniform arc-length resampling (nurbs_rebuild_curve), sampled back into a blueprint curve.",
+            vec![
+                input("curve", Curve, empty_curve()),
+                input("degree", Int, i(3)),
+                input("ctrl_count", Int, i(16)),
+            ],
+            vec![
+                output("nurbs_curve", NurbsCurve, None),
+                output("curve", Curve, empty_curve()),
+            ],
+        ),
+        spec(
+            "nurbs.perp_frames",
+            "NURBS Perp Frames",
+            NodeCategory::Curve,
+            true,
+            "Pure node sampling `count` rotation-minimizing perpendicular frames along a curve (nurbs_perp_frames): origins, unit tangents, normals and binormals.",
+            vec![
+                input("curve", Curve, empty_curve()),
+                input("count", Int, i(16)),
+            ],
+            vec![
+                output("points", Vec3List, empty_vec3_list()),
+                output("tangents", Vec3List, empty_vec3_list()),
+                output("normals", Vec3List, empty_vec3_list()),
+                output("binormals", Vec3List, empty_vec3_list()),
+            ],
+        ),
+        spec(
+            "nurbs.sweep2",
+            "NURBS Sweep2",
+            Solid,
+            true,
+            "Pure node sweeping profile curves between two rails (NurbsSurface::sweep2), tessellated at u_samples x v_samples. thickness > 0 also builds an exact offset shell B-Rep.",
+            vec![
+                input("rail1", Curve, empty_curve()),
+                input("rail2", Curve, empty_curve()),
+                input("profiles", CurveList, empty_curve_list()),
+                input("u_samples", Int, i(24)),
+                input("v_samples", Int, i(16)),
+                input("thickness", Float, f(0.0)),
+            ],
+            vec![
+                output("surface", NurbsSurface, None),
+                output("brep", Brep, None),
+                output("geometry", Geometry, empty_geometry()),
+            ],
+        ),
+        spec(
+            "nurbs.network_srf",
+            "NURBS Network Surface",
+            Solid,
+            true,
+            "Pure node building a network surface through crossing u/v curve networks (NurbsSurface::network_srf), tessellated at u_samples x v_samples. thickness > 0 also builds an exact offset shell B-Rep.",
+            vec![
+                input("u_curves", CurveList, empty_curve_list()),
+                input("v_curves", CurveList, empty_curve_list()),
+                input("u_samples", Int, i(24)),
+                input("v_samples", Int, i(16)),
+                input("thickness", Float, f(0.0)),
+            ],
+            vec![
+                output("surface", NurbsSurface, None),
+                output("brep", Brep, None),
+                output("geometry", Geometry, empty_geometry()),
+            ],
+        ),
+        spec(
+            "nurbs.blend_srf",
+            "NURBS Blend Surface",
+            Solid,
+            true,
+            "Pure node blending two faces along matching edges (NurbsSurface::blend_srf): edges index 0=u_min, 1=u_max, 2=v_min, 3=v_max; g2 builds a quintic G2 ribbon. thickness > 0 also builds an exact offset shell B-Rep.",
+            vec![
+                input("srf_a", Brep, None),
+                input("srf_b", Brep, None),
+                input("edge_a", Int, i(1)),
+                input("edge_b", Int, i(0)),
+                input("bulge", Float, f(1.0)),
+                input("g2", Bool, b(false)),
+                input("u_samples", Int, i(24)),
+                input("v_samples", Int, i(16)),
+                input("thickness", Float, f(0.0)),
+            ],
+            vec![
+                output("surface", NurbsSurface, None),
+                output("brep", Brep, None),
+                output("geometry", Geometry, empty_geometry()),
+            ],
+        ),
+        spec(
+            "nurbs.planar_trimmed",
+            "NURBS Planar Trimmed",
+            Solid,
+            true,
+            "Pure node building an exact planar trimmed B-Rep face from an outer boundary curve plus hole curves (BrepFace::planar_trimmed); thickness > 0 turns it into an exact offset shell.",
+            vec![
+                input("outer_curve", Curve, empty_curve()),
+                input("holes", CurveList, empty_curve_list()),
+                input("thickness", Float, f(0.0)),
+                input("u_samples", Int, i(24)),
+                input("v_samples", Int, i(24)),
+            ],
+            vec![
+                output("brep", Brep, None),
+                output("geometry", Geometry, empty_geometry()),
+            ],
+        ),
+        spec(
+            "nurbs.trim_srf",
+            "NURBS Trim Surface",
+            Solid,
+            true,
+            "Pure node trimming an existing B-Rep face by pulling an outer boundary curve and hole curves onto its surface (BrepFace::trimmed); thickness > 0 turns it into an exact offset shell.",
+            vec![
+                input("surface", Brep, None),
+                input("outer_curve", Curve, empty_curve()),
+                input("holes", CurveList, empty_curve_list()),
+                input("thickness", Float, f(0.0)),
+                input("u_samples", Int, i(24)),
+                input("v_samples", Int, i(24)),
+            ],
+            vec![
+                output("brep", Brep, None),
+                output("geometry", Geometry, empty_geometry()),
+            ],
+        ),
+        spec(
+            "nurbs.project_curve",
+            "NURBS Project Curve",
+            NodeCategory::Curve,
+            true,
+            "Pure node pulling a curve onto a B-Rep face's surface (project_curve_to_surface_uv), emitting the on-surface NURBS curve and its sampled blueprint curve.",
+            vec![
+                input("curve", Curve, empty_curve()),
+                input("surface", Brep, None),
+                input("samples", Int, i(48)),
+            ],
+            vec![
+                output("nurbs_curve", NurbsCurve, None),
+                output("curve", Curve, empty_curve()),
+            ],
+        ),
+        spec(
+            "nurbs.offset_shell",
+            "NURBS Offset Shell",
+            Solid,
+            true,
+            "Pure node offsetting a trimmed B-Rep face by `thickness` into a closed exact shell (BrepSolid::offset_trimmed_shell), tessellated at u_samples x v_samples.",
+            vec![
+                input("brep", Brep, None),
+                input("thickness", Float, f(0.5)),
+                input("u_samples", Int, i(24)),
+                input("v_samples", Int, i(24)),
+            ],
+            vec![
+                output("brep", Brep, None),
+                output("geometry", Geometry, empty_geometry()),
+            ],
         ),
         spec(
             "nurbs.fillet_corner",
@@ -930,7 +1199,7 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             "Panel Shell",
             Solid,
             true,
-            "Pure node lofting a curve list to a NURBS surface and building a thickened offset shell (openrhino_nurbs::offset_surface_shell) of the given thickness.",
+            "Pure node lofting a curve list to a NURBS surface and building a thickened offset shell (openrhino_nurbs::offset_surface_shell) of the given thickness; also emits the exact NURBS B-Rep of the shell.",
             vec![
                 input("curves", CurveList, empty_curve_list()),
                 input("thickness", Float, f(0.6)),
@@ -938,7 +1207,10 @@ pub fn node_catalog() -> Vec<NodeSpec> {
                 input("v_divs", Int, i(24)),
                 input("degree_v", Int, i(3)),
             ],
-            vec![output("geometry", Geometry, empty_geometry())],
+            vec![
+                output("geometry", Geometry, empty_geometry()),
+                output("brep", Brep, None),
+            ],
         ),
         spec(
             "panel.quad_grid",
@@ -974,6 +1246,27 @@ pub fn node_catalog() -> Vec<NodeSpec> {
                 input("inset_glass", Bool, b(true)),
             ],
             vec![
+                output("frames", Geometry, empty_geometry()),
+                output("glass", Geometry, empty_geometry()),
+            ],
+        ),
+        spec(
+            "panel.diagrid_brep",
+            "Panel Diagrid Brep",
+            Solid,
+            true,
+            "Pure node panelizing a B-Rep face (or NurbsSurface) into a diamond diagrid of exact NURBS struts and glass panes clipped to the face's UV trim loops (openrhino_nurbs::panelize_diagrid_brep); emits the exact frame/glass solids alongside their meshes.",
+            vec![
+                input("brep", Brep, None),
+                input("u_divs", Int, i(10)),
+                input("v_divs", Int, i(10)),
+                input("strut_w", Float, f(0.12)),
+                input("strut_d", Float, f(0.18)),
+                input("inset_glass", Float, f(0.04)),
+            ],
+            vec![
+                output("frames_brep", BrepList, None),
+                output("glass_brep", BrepList, None),
                 output("frames", Geometry, empty_geometry()),
                 output("glass", Geometry, empty_geometry()),
             ],
@@ -1719,6 +2012,26 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             ],
         ),
         spec(
+            "list.collect_curves_dynamic",
+            "List Collect Curves Dynamic",
+            List,
+            true,
+            "Pure node concatenating list_a and list_b plus every wired non-empty curve in c0..c7, in order, into one CurveList. A leaner list.collect_curves with eight extra single-curve pins for smaller panels.",
+            vec![
+                input("list_a", CurveList, empty_curve_list()),
+                input("list_b", CurveList, empty_curve_list()),
+                input("c0", Curve, empty_curve()),
+                input("c1", Curve, empty_curve()),
+                input("c2", Curve, empty_curve()),
+                input("c3", Curve, empty_curve()),
+                input("c4", Curve, empty_curve()),
+                input("c5", Curve, empty_curve()),
+                input("c6", Curve, empty_curve()),
+                input("c7", Curve, empty_curve()),
+            ],
+            vec![output("curves", CurveList, empty_curve_list())],
+        ),
+        spec(
             "list.collect_geometry",
             "List Collect Geometry",
             List,
@@ -1756,6 +2069,26 @@ pub fn node_catalog() -> Vec<NodeSpec> {
                 input("r", Int, i(0)),
                 input("g", Int, i(0)),
                 input("b", Int, i(0)),
+            ],
+            vec![output("exec", Exec, None)],
+        ),
+        spec(
+            "output.nurbs_brep",
+            "NURBS B-Rep Output",
+            Output,
+            false,
+            "Executes: sends exact B-Rep solids to the viewport (and the evaluation result), keeping them as true NURBS for STEP export rather than flattening to a mesh, with a name, layer, RGB color, opacity, roughness and metalness.",
+            vec![
+                input("exec", Exec, None),
+                input("brep", Brep, None),
+                input("name", String, s("")),
+                input("layer", String, s("")),
+                input("r", Int, i(0)),
+                input("g", Int, i(0)),
+                input("b", Int, i(0)),
+                input("opacity", Float, f(-1.0)),
+                input("roughness", Float, f(-1.0)),
+                input("metalness", Float, f(-1.0)),
             ],
             vec![output("exec", Exec, None)],
         ),
@@ -1817,7 +2150,7 @@ mod tests {
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 116);
+        assert_eq!(catalog.len(), 133);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -1838,6 +2171,7 @@ mod tests {
             "math.sin_cos",
             "math.make_vec3",
             "math.break_vec3",
+            "math.graph_mapper",
             "curve.line",
             "curve.circle",
             "curve.rectangle",
@@ -1870,6 +2204,19 @@ mod tests {
             "nurbs.revolve",
             "nurbs.loft",
             "nurbs.sweep1",
+            "nurbs.extrude",
+            "nurbs.curve_high_degree",
+            "nurbs.crv_2view",
+            "nurbs.blend_curves",
+            "nurbs.rebuild_curve",
+            "nurbs.perp_frames",
+            "nurbs.sweep2",
+            "nurbs.network_srf",
+            "nurbs.blend_srf",
+            "nurbs.planar_trimmed",
+            "nurbs.trim_srf",
+            "nurbs.project_curve",
+            "nurbs.offset_shell",
             "nurbs.fillet_corner",
             "nurbs.offset_curve",
             "nurbs.iso_curve",
@@ -1904,12 +2251,14 @@ mod tests {
             "list.nurbs_from_points",
             "output.viewport",
             "output.curve_preview",
+            "output.nurbs_brep",
             "output.export_step",
             "freecad.sync",
             "transform.set_color",
             "panel.shell",
             "panel.quad_grid",
             "panel.diagrid",
+            "panel.diagrid_brep",
             "panel.hex_grid",
             "panel.louvers",
             "arch.box_frame",
@@ -1921,6 +2270,7 @@ mod tests {
             "arch.extrude_profile",
             "list.array_2d",
             "list.collect_curves",
+            "list.collect_curves_dynamic",
             "list.collect_geometry",
             "transform.scale_xyz",
             "solid.chamfer_box",
@@ -2017,11 +2367,7 @@ mod tests {
                 ("radius", PinType::Float, Some(PinValue::Float(4.0))),
                 ("height", PinType::Float, Some(PinValue::Float(10.0))),
                 ("segments", PinType::Int, Some(PinValue::Int(24))),
-                (
-                    "base",
-                    PinType::Vec3,
-                    Some(PinValue::Vec3(Vec3::zero()))
-                ),
+                ("base", PinType::Vec3, Some(PinValue::Vec3(Vec3::zero()))),
             ]
         );
         assert_eq!(cone.outputs.len(), 1);
@@ -2099,6 +2445,7 @@ mod tests {
             "list.polyline_from_points",
             "list.nurbs_from_points",
             "list.collect_curves",
+            "list.collect_curves_dynamic",
             "list.collect_geometry",
         ] {
             let node = find(&catalog, kind);
@@ -2176,10 +2523,7 @@ mod tests {
                 .iter()
                 .map(|p| (p.id.as_str(), p.pin_type))
                 .collect::<Vec<_>>(),
-            vec![
-                ("curves", PinType::CurveList),
-                ("count", PinType::Int)
-            ]
+            vec![("curves", PinType::CurveList), ("count", PinType::Int)]
         );
 
         let collect_geometry = find(&catalog, "list.collect_geometry");
@@ -2205,10 +2549,7 @@ mod tests {
 
         let scale_xyz = find(&catalog, "transform.scale_xyz");
         assert!(scale_xyz.is_pure);
-        assert_eq!(
-            scale_xyz.category,
-            crate::types::NodeCategory::Transform
-        );
+        assert_eq!(scale_xyz.category, crate::types::NodeCategory::Transform);
         assert_eq!(
             scale_xyz
                 .inputs
@@ -2216,19 +2557,281 @@ mod tests {
                 .map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone()))
                 .collect::<Vec<_>>(),
             vec![
-                ("geometry", PinType::Geometry, scale_xyz.inputs[0].default_value.clone()),
+                (
+                    "geometry",
+                    PinType::Geometry,
+                    scale_xyz.inputs[0].default_value.clone()
+                ),
                 ("sx", PinType::Float, Some(PinValue::Float(1.0))),
                 ("sy", PinType::Float, Some(PinValue::Float(1.0))),
                 ("sz", PinType::Float, Some(PinValue::Float(1.0))),
-                (
-                    "center",
-                    PinType::Vec3,
-                    Some(PinValue::Vec3(Vec3::zero()))
-                ),
+                ("center", PinType::Vec3, Some(PinValue::Vec3(Vec3::zero()))),
             ]
         );
         assert_eq!(scale_xyz.outputs.len(), 1);
         assert_eq!(scale_xyz.outputs[0].pin_type, PinType::Geometry);
+    }
+    #[test]
+    fn nurbs_high_order_pin_shapes() {
+        let catalog = node_catalog();
+
+        let high_degree = find(&catalog, "nurbs.curve_high_degree");
+        assert!(high_degree.is_pure);
+        assert_eq!(high_degree.category, crate::types::NodeCategory::Curve);
+        assert_eq!(
+            high_degree
+                .inputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type))
+                .collect::<Vec<_>>(),
+            vec![
+                ("points_json", PinType::String),
+                ("weights_json", PinType::String),
+                ("degree", PinType::Int),
+                ("closed", PinType::Bool),
+            ]
+        );
+        assert_eq!(high_degree.inputs[2].default_value, Some(PinValue::Int(3)));
+        assert_eq!(
+            high_degree.inputs[1].default_value,
+            Some(PinValue::String(String::new()))
+        );
+        assert_eq!(
+            high_degree
+                .outputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type))
+                .collect::<Vec<_>>(),
+            vec![
+                ("nurbs_curve", PinType::NurbsCurve),
+                ("curve", PinType::Curve),
+            ]
+        );
+
+        for (kind, inputs) in [
+            (
+                "nurbs.crv_2view",
+                vec![
+                    ("plan_curve", PinType::Curve),
+                    ("elev_curve", PinType::Curve),
+                    ("samples", PinType::Int),
+                ],
+            ),
+            (
+                "nurbs.rebuild_curve",
+                vec![
+                    ("curve", PinType::Curve),
+                    ("degree", PinType::Int),
+                    ("ctrl_count", PinType::Int),
+                ],
+            ),
+            (
+                "nurbs.blend_curves",
+                vec![
+                    ("c0", PinType::Curve),
+                    ("c1", PinType::Curve),
+                    ("g2", PinType::Bool),
+                    ("bulge0", PinType::Float),
+                    ("bulge1", PinType::Float),
+                ],
+            ),
+        ] {
+            let node = find(&catalog, kind);
+            assert!(node.is_pure, "{kind} must be pure");
+            assert_eq!(
+                node.inputs
+                    .iter()
+                    .map(|p| (p.id.as_str(), p.pin_type))
+                    .collect::<Vec<_>>(),
+                inputs,
+                "{kind} inputs"
+            );
+            assert_eq!(node.outputs.len(), 2, "{kind} outputs");
+            assert_eq!(node.outputs[0].pin_type, PinType::NurbsCurve);
+            assert_eq!(node.outputs[1].pin_type, PinType::Curve);
+        }
+
+        let crv = find(&catalog, "nurbs.crv_2view");
+        assert_eq!(crv.inputs[2].default_value, Some(PinValue::Int(48)));
+        let rebuild = find(&catalog, "nurbs.rebuild_curve");
+        assert_eq!(rebuild.inputs[1].default_value, Some(PinValue::Int(3)));
+        assert_eq!(rebuild.inputs[2].default_value, Some(PinValue::Int(16)));
+        let blend = find(&catalog, "nurbs.blend_curves");
+        assert_eq!(blend.inputs[2].default_value, Some(PinValue::Bool(false)));
+
+        let perp = find(&catalog, "nurbs.perp_frames");
+        assert!(perp.is_pure);
+        assert_eq!(
+            perp.outputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type))
+                .collect::<Vec<_>>(),
+            vec![
+                ("points", PinType::Vec3List),
+                ("tangents", PinType::Vec3List),
+                ("normals", PinType::Vec3List),
+                ("binormals", PinType::Vec3List),
+            ]
+        );
+        assert_eq!(perp.inputs[1].default_value, Some(PinValue::Int(16)));
+    }
+
+    #[test]
+    fn nurbs_surface_and_brep_pin_shapes() {
+        let catalog = node_catalog();
+
+        for kind in ["nurbs.sweep2", "nurbs.network_srf", "nurbs.blend_srf"] {
+            let node = find(&catalog, kind);
+            assert!(node.is_pure, "{kind} must be pure");
+            assert_eq!(node.category, crate::types::NodeCategory::Solid);
+            assert_eq!(
+                node.outputs
+                    .iter()
+                    .map(|p| (p.id.as_str(), p.pin_type))
+                    .collect::<Vec<_>>(),
+                vec![
+                    ("surface", PinType::NurbsSurface),
+                    ("brep", PinType::Brep),
+                    ("geometry", PinType::Geometry),
+                ],
+                "{kind} outputs"
+            );
+            assert!(node.inputs.iter().any(|p| p.id == "u_samples"));
+            assert!(node.inputs.iter().any(|p| p.id == "v_samples"));
+            let thickness = node.inputs.iter().find(|p| p.id == "thickness").unwrap();
+            assert_eq!(thickness.pin_type, PinType::Float);
+        }
+
+        let sweep2 = find(&catalog, "nurbs.sweep2");
+        assert_eq!(
+            sweep2
+                .inputs
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                "rail1",
+                "rail2",
+                "profiles",
+                "u_samples",
+                "v_samples",
+                "thickness",
+            ]
+        );
+        assert_eq!(
+            sweep2.inputs[2].pin_type,
+            PinType::CurveList,
+            "profiles is a curve list"
+        );
+        assert_eq!(sweep2.inputs[5].default_value, Some(PinValue::Float(0.0)));
+
+        let blend_srf = find(&catalog, "nurbs.blend_srf");
+        assert_eq!(
+            blend_srf
+                .inputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type))
+                .collect::<Vec<_>>(),
+            vec![
+                ("srf_a", PinType::Brep),
+                ("srf_b", PinType::Brep),
+                ("edge_a", PinType::Int),
+                ("edge_b", PinType::Int),
+                ("bulge", PinType::Float),
+                ("g2", PinType::Bool),
+                ("u_samples", PinType::Int),
+                ("v_samples", PinType::Int),
+                ("thickness", PinType::Float),
+            ]
+        );
+
+        for kind in [
+            "nurbs.planar_trimmed",
+            "nurbs.trim_srf",
+            "nurbs.offset_shell",
+        ] {
+            let node = find(&catalog, kind);
+            assert!(node.is_pure, "{kind} must be pure");
+            assert_eq!(
+                node.outputs
+                    .iter()
+                    .map(|p| (p.id.as_str(), p.pin_type))
+                    .collect::<Vec<_>>(),
+                vec![("brep", PinType::Brep), ("geometry", PinType::Geometry),],
+                "{kind} outputs"
+            );
+        }
+
+        let trim = find(&catalog, "nurbs.trim_srf");
+        assert_eq!(trim.inputs[0].id, "surface");
+        assert_eq!(trim.inputs[0].pin_type, PinType::Brep);
+        assert_eq!(trim.inputs[2].pin_type, PinType::CurveList);
+        let shell = find(&catalog, "nurbs.offset_shell");
+        assert_eq!(shell.inputs[1].id, "thickness");
+        assert_eq!(shell.inputs[1].default_value, Some(PinValue::Float(0.5)));
+
+        let project = find(&catalog, "nurbs.project_curve");
+        assert_eq!(project.category, crate::types::NodeCategory::Curve);
+        assert_eq!(
+            project
+                .inputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type))
+                .collect::<Vec<_>>(),
+            vec![
+                ("curve", PinType::Curve),
+                ("surface", PinType::Brep),
+                ("samples", PinType::Int),
+            ]
+        );
+        assert_eq!(project.outputs[0].pin_type, PinType::NurbsCurve);
+        assert_eq!(project.inputs[2].default_value, Some(PinValue::Int(48)));
+
+        // Every upgraded NURBS node now carries a `brep` output pin.
+        for kind in [
+            "nurbs.cylinder",
+            "nurbs.sphere",
+            "nurbs.torus",
+            "nurbs.revolve",
+            "nurbs.loft",
+            "nurbs.sweep1",
+            "nurbs.extrude",
+        ] {
+            let node = find(&catalog, kind);
+            assert!(node.is_pure, "{kind} must be pure");
+            assert_eq!(
+                node.outputs
+                    .iter()
+                    .map(|p| (p.id.as_str(), p.pin_type))
+                    .collect::<Vec<_>>(),
+                vec![("geometry", PinType::Geometry), ("brep", PinType::Brep),],
+                "{kind} outputs"
+            );
+        }
+
+        let output = find(&catalog, "output.nurbs_brep");
+        assert!(!output.is_pure);
+        assert_eq!(output.category, crate::types::NodeCategory::Output);
+        assert_eq!(
+            output
+                .inputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type))
+                .collect::<Vec<_>>(),
+            vec![
+                ("exec", PinType::Exec),
+                ("brep", PinType::Brep),
+                ("name", PinType::String),
+                ("layer", PinType::String),
+                ("r", PinType::Int),
+                ("g", PinType::Int),
+                ("b", PinType::Int),
+                ("opacity", PinType::Float),
+                ("roughness", PinType::Float),
+                ("metalness", PinType::Float),
+            ]
+        );
+        assert_eq!(output.outputs[0].pin_type, PinType::Exec);
     }
 
     #[test]

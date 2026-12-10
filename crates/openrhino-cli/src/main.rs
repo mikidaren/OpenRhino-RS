@@ -792,6 +792,93 @@ mod tests {
         let _ = std::fs::remove_file(&stl);
     }
 
+    /// Blueprint exercising the exact NURBS pipeline: a `nurbs.sweep2`
+    /// surface plus a `nurbs.planar_trimmed` face with a hole, both routed
+    /// through `output.nurbs_brep`, then exported to STEP.
+    fn nurbs_brep_blueprint() -> String {
+        r#"{
+          "version": "1.0", "name": "cli-nurbs-brep", "description": "",
+          "nodes": [
+            {"id":"rail1","kind":"curve.line","position":[0,0],"label":null,
+             "params":{"start":{"kind":"Vec3","value":{"x":0.0,"y":0.0,"z":0.0}},
+                       "end":{"kind":"Vec3","value":{"x":10.0,"y":0.0,"z":0.0}}}},
+            {"id":"rail2","kind":"curve.line","position":[0,0],"label":null,
+             "params":{"start":{"kind":"Vec3","value":{"x":0.0,"y":6.0,"z":0.0}},
+                       "end":{"kind":"Vec3","value":{"x":10.0,"y":6.0,"z":2.0}}}},
+            {"id":"profile","kind":"curve.line","position":[0,0],"label":null,
+             "params":{"start":{"kind":"Vec3","value":{"x":0.0,"y":0.0,"z":0.0}},
+                       "end":{"kind":"Vec3","value":{"x":0.0,"y":6.0,"z":0.0}}}},
+            {"id":"sweep","kind":"nurbs.sweep2","position":[0,0],"label":null,
+             "params":{"u_samples":{"kind":"Int","value":10},
+                       "v_samples":{"kind":"Int","value":10}}},
+            {"id":"outer","kind":"curve.rectangle","position":[0,0],"label":null,
+             "params":{"center":{"kind":"Vec3","value":{"x":0.0,"y":0.0,"z":0.0}},
+                       "width":{"kind":"Float","value":8.0},
+                       "depth":{"kind":"Float","value":6.0}}},
+            {"id":"hole","kind":"curve.rectangle","position":[0,0],"label":null,
+             "params":{"center":{"kind":"Vec3","value":{"x":0.0,"y":0.0,"z":0.0}},
+                       "width":{"kind":"Float","value":2.0},
+                       "depth":{"kind":"Float","value":2.0}}},
+            {"id":"trim","kind":"nurbs.planar_trimmed","position":[0,0],"label":null,
+             "params":{"u_samples":{"kind":"Int","value":16},
+                       "v_samples":{"kind":"Int","value":16}}},
+            {"id":"out_sweep","kind":"output.nurbs_brep","position":[0,0],"label":null,
+             "params":{"name":{"kind":"String","value":"Sweep"}}},
+            {"id":"out_trim","kind":"output.nurbs_brep","position":[0,0],"label":null,
+             "params":{"name":{"kind":"String","value":"Trimmed"}}}
+          ],
+          "wires": [
+            {"id":"w1","from_node":"rail1","from_pin":"curve","to_node":"sweep","to_pin":"rail1"},
+            {"id":"w2","from_node":"rail2","from_pin":"curve","to_node":"sweep","to_pin":"rail2"},
+            {"id":"w3","from_node":"profile","from_pin":"curve","to_node":"sweep","to_pin":"profiles"},
+            {"id":"w4","from_node":"sweep","from_pin":"brep","to_node":"out_sweep","to_pin":"brep"},
+            {"id":"w5","from_node":"outer","from_pin":"curve","to_node":"trim","to_pin":"outer_curve"},
+            {"id":"w6","from_node":"hole","from_pin":"curve","to_node":"trim","to_pin":"holes"},
+            {"id":"w7","from_node":"trim","from_pin":"brep","to_node":"out_trim","to_pin":"brep"}
+          ]
+        }"#
+        .to_string()
+    }
+
+    #[test]
+    fn nurbs_blueprint_to_step_keeps_true_b_rep_with_hole() {
+        let step = temp_path("nurbs_brep", "step");
+        let value = run(&args(&[
+            "eval",
+            &nurbs_brep_blueprint(),
+            "--out-step",
+            step.to_str().unwrap(),
+            "--json",
+        ]))
+        .unwrap();
+
+        // Both exact solids reached the document; STEP is the NURBS B-Rep
+        // flavour, never a faceted mesh.
+        assert_eq!(value["step_mode"], json!("nurbs_brep"));
+        assert!(value["nurbs_solid_count"].as_u64().unwrap() >= 2);
+        assert_eq!(value["exports"].as_array().unwrap().len(), 1);
+
+        let text = std::fs::read_to_string(&step).unwrap();
+        assert!(
+            text.contains("B_SPLINE_SURFACE_WITH_KNOTS"),
+            "missing B-spline surfaces in STEP"
+        );
+        assert!(
+            text.contains("FACE_OUTER_BOUND"),
+            "missing outer face bound"
+        );
+        assert!(
+            text.contains("FACE_BOUND"),
+            "missing inner face bound (the hole)"
+        );
+        assert_eq!(
+            text.matches("FACETED_BREP").count(),
+            0,
+            "STEP must not contain faceted B-reps"
+        );
+        let _ = std::fs::remove_file(&step);
+    }
+
     #[test]
     fn inspect_and_convert_round_trip() {
         let scene_path = temp_path("scene", "json");
@@ -972,15 +1059,15 @@ mod tests {
     }
 
     #[test]
-    fn cli_catalog_lists_all_116_nodes_and_filters_by_search() {
+    fn cli_catalog_lists_all_133_nodes_and_filters_by_search() {
         let all = run(&args(&["catalog", "--json"])).unwrap();
-        assert_eq!(all["total"], json!(116));
-        assert_eq!(all["count"], json!(116));
-        assert_eq!(all["nodes"].as_array().unwrap().len(), 116);
+        assert_eq!(all["total"], json!(133));
+        assert_eq!(all["count"], json!(133));
+        assert_eq!(all["nodes"].as_array().unwrap().len(), 133);
 
         let searched = run(&args(&["catalog", "--search", "diagrid", "--json"])).unwrap();
-        assert_eq!(searched["total"], json!(116));
-        assert!(searched["count"].as_u64().unwrap() < 116);
+        assert_eq!(searched["total"], json!(133));
+        assert!(searched["count"].as_u64().unwrap() < 133);
         let diagrid = searched["nodes"]
             .as_array()
             .unwrap()
@@ -1010,7 +1097,7 @@ mod tests {
     #[test]
     fn cli_catalog_filters_by_category() {
         let curves = run(&args(&["catalog", "--category", "Curve"])).unwrap();
-        assert_eq!(curves["total"], json!(116));
+        assert_eq!(curves["total"], json!(133));
         let nodes = curves["nodes"].as_array().unwrap();
         assert_eq!(curves["count"].as_u64().unwrap() as usize, nodes.len());
         assert!(!nodes.is_empty());
@@ -1030,7 +1117,7 @@ mod tests {
             "fillet",
         ]))
         .unwrap();
-        assert_eq!(combined["total"], json!(116));
+        assert_eq!(combined["total"], json!(133));
         assert!(combined["nodes"]
             .as_array()
             .unwrap()
@@ -1040,7 +1127,7 @@ mod tests {
 
         // Unknown category yields an empty, well-formed result (not an error).
         let none = run(&args(&["catalog", "--category", "NoSuchCategory"])).unwrap();
-        assert_eq!(none["total"], json!(116));
+        assert_eq!(none["total"], json!(133));
         assert_eq!(none["count"], json!(0));
         assert!(none["nodes"].as_array().unwrap().is_empty());
     }

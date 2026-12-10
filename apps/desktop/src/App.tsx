@@ -737,9 +737,9 @@ export default function App() {
   const resolveProfileCurve = useCallback((): CurveData | null => {
     const picked = resolveSelectedCurves()[0];
     if (picked) return picked;
-    const hidden = new Set(hiddenCurveIdsRef.current);
-    const visible = sceneCurvesRef.current.filter((c) => !hidden.has(c.id ?? ""));
-    if (!repeatingRef.current && visible.length === 1) return visible[0] ?? null;
+    /* Convenience fallback: the one and only scene curve, never on a repeat. */
+    const curves = sceneCurvesRef.current;
+    if (!repeatingRef.current && curves.length === 1) return curves[0] ?? null;
     return null;
   }, [resolveSelectedCurves]);
 
@@ -2690,13 +2690,14 @@ export default function App() {
 
       /* ---- View ---- */
       if (name === "NamedView") {
+        /* Toggle via refs + log so this branch needs no late-bound closure. */
         const next = !namedViewsOpenRef.current;
         namedViewsOpenRef.current = next;
         setNamedViewsOpen(next);
         log(
           "result",
           next
-            ? `NamedView: panel open — save the current camera angle, then restore/delete bookmarks (${namedViews.length} saved).`
+            ? `NamedView: panel open — save the current camera angle, then restore/delete bookmarks (${namedViewsRef.current.length} saved).`
             : "NamedView: panel closed.",
         );
         return;
@@ -3063,7 +3064,6 @@ export default function App() {
       allMeshesNow,
       uniqueCurveName,
       loadShowcase,
-      namedViews.length,
     ],
   );
 
@@ -3367,28 +3367,47 @@ export default function App() {
         mesh.layer = curve.layer || activeLayerRef.current;
         mesh.color = MESH_COLORS["ExtrudeCrv"] ?? mesh.color;
         finishCreatedMesh(mesh, "ExtrudeCrv");
+        /* Drop the consumed profile curve from the selection so a repeat
+           cannot stack another solid onto it. */
+        commit({ selectedCurveIds: [] }, false);
         return;
       }
       const planar = resolveSelected()
         .map((mesh) => ({ mesh, normal: planarMeshNormal(mesh) }))
         .find((entry) => entry.normal !== null);
       if (planar && planar.normal) {
+        const { mesh } = planar;
         const n = planar.normal;
-        /* `normal` may point either way; honour the gumball drag direction. */
+        /* Honor the gumball drag direction against the surface normal. */
         const sign = n.x * axis[0] + n.y * axis[1] + n.z * axis[2] < 0 ? -1 : 1;
-        const extruded = transformMeshLocal(clone(planar.mesh), {
-          translate: [n.x * distance * sign, n.y * distance * sign, n.z * distance * sign],
-        });
-        extruded.name = `${planar.mesh.name || "Plane"} Extrude`;
-        finishCreatedMesh(extruded, "ExtrudeSrF");
-        return;
+        const triCount = Math.floor(mesh.indices.length / 3);
+        if (triCount > 0) {
+          /* A planar surface is one face: push/pull it into a solid slab with
+             watertight side walls (same kernel as a Ctrl+Shift face drag). */
+          const stats = computeMeshStats(mesh);
+          const sub: SubObjectSelection = {
+            meshId: mesh.id,
+            kind: "face",
+            triangleIndices: Array.from({ length: triCount }, (_, i) => i),
+            vertexIndices: Array.from(new Set(mesh.indices)),
+            normal: [n.x * sign, n.y * sign, n.z * sign],
+            centroid: stats.center,
+            area: stats.area,
+          };
+          applySubObjectTransform(
+            sub,
+            (m) => pushPullFaceLocal(m, sub, distance, true),
+            `Gumball extrude ${fmt2(distance)}`,
+          );
+          return;
+        }
       }
       log(
         "info",
         "Gumball extrude: select a curve, a planar surface, or Ctrl+Shift+Click a face first.",
       );
     },
-    [finishCreatedMesh, handleSubObjectPushPull, log, resolveSelected, resolveSelectedCurves],
+    [applySubObjectTransform, commit, finishCreatedMesh, handleSubObjectPushPull, log, resolveSelected, resolveSelectedCurves],
   );
 
   const handleOpenMmb = useCallback((pos: { x: number; y: number }) => {
@@ -3411,17 +3430,18 @@ export default function App() {
     }
   }, []);
 
-  const handleNamedViewToggle = useCallback(() => {
-    setNamedViewsOpen((prev) => {
-      namedViewsOpenRef.current = !prev;
-      return !prev;
-    });
-  }, []);
-
   /* Keep the ref mirror in sync for the one-shot keyboard/command closures. */
   useEffect(() => {
     namedViewsOpenRef.current = namedViewsOpen;
   }, [namedViewsOpen]);
+  useEffect(() => {
+    namedViewsRef.current = namedViews;
+  }, [namedViews]);
+
+  const closeNamedViews = useCallback(() => {
+    namedViewsOpenRef.current = false;
+    setNamedViewsOpen(false);
+  }, []);
 
   const handleNamedViewSave = useCallback(
     (name: string) => {
@@ -3433,19 +3453,19 @@ export default function App() {
       }
       const bookmark: NamedViewBookmark = {
         id: uid("nv"),
-        name: name.trim() || `View ${namedViews.length + 1}`,
+        name: name.trim() || `View ${namedViewsRef.current.length + 1}`,
         position: cam.position,
         target: cam.target,
         createdAt: Date.now(),
       };
-      persistNamedViews([...namedViews, bookmark]);
+      persistNamedViews([...namedViewsRef.current, bookmark]);
       log(
         "result",
         `NamedView: saved “${bookmark.name}” at pos ${fmtVec(bookmark.position)}. ` +
           "Restore it from the Named Views panel.",
       );
     },
-    [log, namedViews, persistNamedViews],
+    [log, persistNamedViews],
   );
 
   const handleNamedViewRestore = useCallback(
@@ -3463,11 +3483,11 @@ export default function App() {
 
   const handleNamedViewDelete = useCallback(
     (id: string) => {
-      const target = namedViews.find((v) => v.id === id);
-      persistNamedViews(namedViews.filter((v) => v.id !== id));
+      const target = namedViewsRef.current.find((v) => v.id === id);
+      persistNamedViews(namedViewsRef.current.filter((v) => v.id !== id));
       if (target) log("result", `NamedView: deleted “${target.name}”.`);
     },
-    [log, namedViews, persistNamedViews],
+    [log, persistNamedViews],
   );
 
   /* Ctrl+V / Ctrl+D: duplicate the mesh+curve selection as a translated copy. */
@@ -3659,7 +3679,7 @@ export default function App() {
       const key = e.key;
 
       if (interactiveSessionRef.current) {
-        if (key === "Process" || e.isComposing) {
+        if ((key === "Process" || e.isComposing) && !e.ctrlKey && !e.metaKey && !e.altKey) {
           const code = e.code || "";
           const ascii = /^Key[A-Z]$/.test(code)
             ? code.slice(3).toLowerCase()
@@ -3682,6 +3702,8 @@ export default function App() {
             } else if (ascii === "\u001b") {
               a.escape();
             } else {
+              /* Keeps the CommandBar focused for numeric entry (a literal
+                 backspace is stripped by the ASCII filter). */
               a.focusCommand(ascii);
             }
             return;
@@ -3689,7 +3711,7 @@ export default function App() {
         }
       }
 
-      if (!inField && (key === "Process" || e.isComposing)) {
+      if (!inField && (key === "Process" || e.isComposing) && !e.ctrlKey && !e.metaKey && !e.altKey) {
         const code = e.code || "";
         const ascii = /^Key[A-Z]$/.test(code)
           ? code.slice(3).toLowerCase()
@@ -3711,10 +3733,12 @@ export default function App() {
             a.repeatLast();
           } else if (ascii === "\u001b") {
             a.escape();
-          } else if (ascii === " ") {
-            a.focusCommand(" ");
-          } else {
+          } else if (ascii === "\b") {
+            /* Mid-command backspace: focus the command line (the ASCII
+               filter strips the literal control char). */
             a.focusCommand(ascii);
+          } else {
+            a.focusCommand(ascii === " " ? "" : ascii);
           }
           return;
         }
@@ -3735,44 +3759,46 @@ export default function App() {
       const isDelete = code === "Delete" || key === "Delete";
       const isBackspace = code === "Backspace" || key === "Backspace";
 
-      /* Function keys work everywhere. */
+      /* Function keys work everywhere (matched on the physical `e.code` so
+         they fire identically with the Chinese IME active). */
       if (!e.ctrlKey && !e.metaKey && !e.altKey) {
-        if (key === "F1") {
+        const fn = /^F\d{1,2}$/.test(code) ? code : key;
+        if (fn === "F1") {
           e.preventDefault();
           a.help();
           return;
         }
-        if (key === "F4") {
+        if (fn === "F4") {
           e.preventDefault();
           a.toggleBlueprintLayout();
           return;
         }
-        if (key === "F7") {
+        if (fn === "F7") {
           e.preventDefault();
           void a.executeRaw("Grid");
           return;
         }
-        if (key === "F8") {
+        if (fn === "F8") {
           e.preventDefault();
           void a.executeRaw("Ortho");
           return;
         }
-        if (key === "F9") {
+        if (fn === "F9") {
           e.preventDefault();
           a.toggleGridSnap();
           return;
         }
-        if (key === "F10") {
+        if (fn === "F10") {
           e.preventDefault();
           void a.executeRaw("PointsOn");
           return;
         }
-        if (key === "F11") {
+        if (fn === "F11") {
           e.preventDefault();
           void a.executeRaw("PointsOff");
           return;
         }
-        if (key === "F3") {
+        if (fn === "F3") {
           e.preventDefault();
           void a.executeRaw("Osnap");
           return;
@@ -3780,6 +3806,18 @@ export default function App() {
       }
 
       if (e.ctrlKey || e.metaKey) {
+        /* The CommandBar keeps focus after every command, so object clipboard
+           shortcuts must still work from its (usually empty) input line —
+           only a real text selection/text makes Ctrl+C/V native. */
+        const isCommandInput = (target as HTMLElement | null)?.classList?.contains("command-bar__input") === true;
+        const inputEl = isCommandInput ? (target as HTMLInputElement) : null;
+        const hasTextSelection =
+          !!inputEl &&
+          typeof inputEl.selectionStart === "number" &&
+          typeof inputEl.selectionEnd === "number" &&
+          inputEl.selectionEnd > inputEl.selectionStart;
+        const commandLineEmpty = !inputEl || inputEl.value.trim() === "";
+        const objectClipboard = !inField || (isCommandInput && commandLineEmpty && !hasTextSelection);
         if (letter === "Z" && !e.shiftKey) {
           e.preventDefault();
           a.undo();
@@ -3810,33 +3848,33 @@ export default function App() {
           void a.executeRaw("ZoomSelected");
           return;
         }
-        if (!inField && letter === "A") {
+        if (objectClipboard && letter === "A") {
           e.preventDefault();
           void a.executeRaw("SelAll");
           return;
         }
-        if (!inField && e.altKey && letter === "H") {
+        if (objectClipboard && e.altKey && letter === "H") {
           e.preventDefault();
           void a.executeRaw("Show");
           return;
         }
-        if (!inField && letter === "H") {
+        if (objectClipboard && letter === "H") {
           e.preventDefault();
           void a.executeRaw("Hide");
           return;
         }
         /* Copy / Paste / Duplicate act on the current viewport selection. */
-        if (!inField && letter === "C") {
+        if (objectClipboard && letter === "C") {
           e.preventDefault();
           a.copySelection();
           return;
         }
-        if (!inField && letter === "V") {
+        if (objectClipboard && letter === "V") {
           e.preventDefault();
           a.pasteClipboard();
           return;
         }
-        if (!inField && letter === "D") {
+        if (objectClipboard && letter === "D") {
           e.preventDefault();
           a.duplicateSelection();
           return;
@@ -4678,15 +4716,19 @@ export default function App() {
       />
 
       {/* ======================= Floating overlays ======================= */}
-      <NamedViewsPopover
-        open={namedViewsOpen}
-        views={namedViews}
-        language={lang}
-        onSaveCurrent={handleNamedViewSave}
-        onRestore={handleNamedViewRestore}
-        onDelete={handleNamedViewDelete}
-        onClose={() => setNamedViewsOpen(false)}
-      />
+      {/* Fixed anchor so the absolute-positioned Named Views panel lands
+          beside the viewport instead of over the menu/command bar. */}
+      <div style={{ position: "fixed", top: 150, right: 0, width: 0, height: 0, zIndex: 60 }}>
+        <NamedViewsPopover
+          open={namedViewsOpen}
+          views={namedViews}
+          language={lang}
+          onSaveCurrent={handleNamedViewSave}
+          onRestore={handleNamedViewRestore}
+          onDelete={handleNamedViewDelete}
+          onClose={closeNamedViews}
+        />
+      </div>
 
       <MiddleMousePopup
         open={mmbOpen}

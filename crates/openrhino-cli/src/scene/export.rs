@@ -52,7 +52,10 @@ pub fn load_blueprint(path: &Path) -> CliResult<BlueprintGraph> {
 }
 
 /// Evaluate a blueprint graph into a scene document; any error-severity
-/// diagnostic fails the evaluation.
+/// diagnostic fails the evaluation. The exact B-Rep solids and NURBS
+/// curves produced by the graph are carried onto the document so
+/// `.step` export writes true NURBS B-reps (see [`SceneDoc::export_to`])
+/// and the summary stats report them.
 pub fn eval_blueprint_graph(graph: &BlueprintGraph) -> CliResult<SceneDoc> {
     let result = evaluate_graph(graph);
     let errors: Vec<&str> = result
@@ -67,7 +70,10 @@ pub fn eval_blueprint_graph(graph: &BlueprintGraph) -> CliResult<SceneDoc> {
             errors.join("; ")
         ));
     }
-    Ok(SceneDoc::from_parts(result.meshes, result.curves))
+    let mut doc = SceneDoc::from_parts(result.meshes, result.curves);
+    doc.nurbs_solids = result.nurbs_solids;
+    doc.nurbs_curves = result.nurbs_curves;
+    Ok(doc)
 }
 
 /// Build a scene from a JSON value: a blueprint graph (optionally wrapped
@@ -926,6 +932,51 @@ mod tests {
 
         assert!(apply_param_overrides(&mut graph, &[("nope".to_string(), "1".to_string())]).is_err());
         assert!(apply_param_overrides(&mut graph, &[("flag".to_string(), "maybe".to_string())]).is_err());
+    }
+
+    #[test]
+    fn blueprint_eval_carries_nurbs_solids_onto_document() {
+        // A viewport fed an exact B-Rep solid pushes both the tessellated
+        // mesh and the exact solid; `eval_blueprint_graph` must carry the
+        // solid onto `doc.nurbs_solids` so STEP export and stats see it.
+        use openrhino_blueprint::NodeInstance;
+        let solid = openrhino_nurbs::BrepSolid::cylinder(Vec3::zero(), 1.0, 2.0);
+        let graph = BlueprintGraph {
+            version: "1.0".to_string(),
+            name: "brep".to_string(),
+            description: String::new(),
+            nodes: vec![NodeInstance {
+                id: "vp".to_string(),
+                kind: "output.viewport".to_string(),
+                position: [0.0, 0.0],
+                params: HashMap::from([("geometry".to_string(), PinValue::Brep(solid))]),
+                label: None,
+            }],
+            wires: Vec::new(),
+        };
+        let doc = eval_blueprint_graph(&graph).unwrap();
+        assert_eq!(doc.nurbs_solids.len(), 1);
+        assert_eq!(doc.meshes.len(), 1, "tessellated mesh still present");
+        let summary = doc.summary();
+        assert_eq!(summary["nurbs_solid_count"], json!(1));
+        assert_eq!(summary["nurbs_face_count"], json!(3));
+        assert_eq!(summary["step_mode"], json!("nurbs_brep"));
+
+        // STEP export uses the exact B-rep writer, not the mesh facets.
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let step_path = std::env::temp_dir().join(format!(
+            "openrhino_cli_export_brep_{}_{}.step",
+            std::process::id(),
+            stamp
+        ));
+        doc.export_to(&step_path).unwrap();
+        let text = std::fs::read_to_string(&step_path).unwrap();
+        assert!(text.contains("B_SPLINE_SURFACE_WITH_KNOTS"));
+        assert!(text.contains("ADVANCED_FACE"));
+        let _ = std::fs::remove_file(&step_path);
     }
 
     #[test]

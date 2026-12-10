@@ -20,8 +20,9 @@ use openrhino_geom::{
 };
 use openrhino_nurbs::{
     nurbs_fillet_corner, nurbs_offset_planar_curve, nurbs_surface_curvature,
-    nurbs_surface_iso_curve, offset_surface_shell, panelize_diagrid, panelize_hex_grid,
-    panelize_louvers, panelize_quad_grid, surface_from_grid, NurbsCurve, NurbsSurface,
+    nurbs_surface_iso_curve, offset_surface_shell, panelize_diagrid, panelize_diagrid_brep,
+    panelize_hex_grid, panelize_louvers, panelize_quad_grid, surface_from_grid, BrepFace,
+    BrepSolid, NurbsCurve, NurbsSurface,
 };
 
 use super::nurbs_subd::curve_to_nurbs;
@@ -105,12 +106,8 @@ fn parse_wall_openings(text: &str) -> (Vec<(f64, f64, f64, f64)>, usize) {
 
 /// Default palette for `transform.color_pattern` when the CSV text yields
 /// no valid `r,g,b` triple.
-const DEFAULT_COLOR_PALETTE: [[u8; 3]; 4] = [
-    [204, 62, 52],
-    [226, 182, 52],
-    [46, 98, 168],
-    [58, 138, 88],
-];
+const DEFAULT_COLOR_PALETTE: [[u8; 3]; 4] =
+    [[204, 62, 52], [226, 182, 52], [46, 98, 168], [58, 138, 88]];
 
 /// Parses a semicolon-separated list of `r,g,b` triples, skipping
 /// malformed tuples. Falls back to [`DEFAULT_COLOR_PALETTE`] when no
@@ -167,12 +164,7 @@ fn parse_levels(text: &str) -> Vec<f64> {
 
 /// Appends one face (a triangle, or a quad triangulated as a fan) whose
 /// winding is flipped when needed so its normal points along `outward`.
-fn push_oriented_face(
-    positions: &[Vec3],
-    indices: &mut Vec<u32>,
-    face: &[u32],
-    outward: Vec3,
-) {
+fn push_oriented_face(positions: &[Vec3], indices: &mut Vec<u32>, face: &[u32], outward: Vec3) {
     if face.len() < 3 {
         return;
     }
@@ -193,13 +185,7 @@ fn push_oriented_face(
 /// chamfers (44 triangles). `bevel` is clamped to at most 45% of the
 /// smallest dimension. The result is triangle soup with flat normals,
 /// matching `openrhino_geom::make_box`.
-fn chamfer_box_mesh(
-    width: f64,
-    depth: f64,
-    height: f64,
-    bevel_in: f64,
-    center: Vec3,
-) -> TriMesh {
+fn chamfer_box_mesh(width: f64, depth: f64, height: f64, bevel_in: f64, center: Vec3) -> TriMesh {
     let width = positive_or(width, 2.0);
     let depth = positive_or(depth, 2.0);
     let height = positive_or(height, 2.0);
@@ -242,8 +228,7 @@ fn chamfer_box_mesh(
         let sx_idx = usize::try_from(sx + 1).unwrap_or(0) / 2;
         let sy_idx = usize::try_from(sy + 1).unwrap_or(0) / 2;
         let sz_idx = usize::try_from(sz + 1).unwrap_or(0) / 2;
-        u32::try_from(((sx_idx * 2 + sy_idx) * 2 + sz_idx) * 3 + axis as usize)
-            .unwrap_or(u32::MAX)
+        u32::try_from(((sx_idx * 2 + sy_idx) * 2 + sz_idx) * 3 + axis as usize).unwrap_or(u32::MAX)
     };
 
     let mut indices: Vec<u32> = Vec::new();
@@ -340,7 +325,11 @@ fn chamfer_box_mesh(
                 push_oriented_face(
                     &points,
                     &mut indices,
-                    &[vertex(sx, sy, sz, 0), vertex(sx, sy, sz, 1), vertex(sx, sy, sz, 2)],
+                    &[
+                        vertex(sx, sy, sz, 0),
+                        vertex(sx, sy, sz, 1),
+                        vertex(sx, sy, sz, 2),
+                    ],
                     Vec3::new(f64::from(sx), f64::from(sy), f64::from(sz)),
                 );
             }
@@ -376,8 +365,7 @@ fn preserve_pbr_from(mut mesh: TriMesh, source: &TriMesh) -> TriMesh {
 }
 
 /// Fallback 2D profile for `arch.sweep_profile` (matches the catalog default).
-const DEFAULT_PROFILE_XY: [[f64; 2]; 4] =
-    [[0.0, 0.0], [0.35, 0.0], [0.35, 0.6], [0.0, 0.6]];
+const DEFAULT_PROFILE_XY: [[f64; 2]; 4] = [[0.0, 0.0], [0.35, 0.0], [0.35, 0.6], [0.0, 0.6]];
 
 /// Fallback sweep path for `arch.sweep_profile` (matches the catalog default).
 const DEFAULT_PATH_POINTS: [[f64; 3]; 4] = [
@@ -390,11 +378,7 @@ const DEFAULT_PATH_POINTS: [[f64; 3]; 4] = [
 /// Parses a JSON array of `[x, y]` pairs into a sweep profile.
 fn parse_profile_xy(text: &str) -> Option<Vec<[f64; 2]>> {
     let points: Vec<[f64; 2]> = serde_json::from_str(text).ok()?;
-    if points.len() >= 3
-        && points
-            .iter()
-            .all(|p| p[0].is_finite() && p[1].is_finite())
-    {
+    if points.len() >= 3 && points.iter().all(|p| p[0].is_finite() && p[1].is_finite()) {
         Some(points)
     } else {
         None
@@ -436,9 +420,7 @@ fn parse_path_points_json(text: &str) -> Vec<Vec3> {
         Err(_) => return Vec::new(),
     };
     match parsed {
-        serde_json::Value::Array(items) => {
-            items.iter().filter_map(json_point).collect()
-        }
+        serde_json::Value::Array(items) => items.iter().filter_map(json_point).collect(),
         _ => Vec::new(),
     }
 }
@@ -553,8 +535,7 @@ impl<'a> Evaluator<'a> {
     /// non-empty curves survive the lift.
     fn loft_surface_for_panel(&mut self, node: &NodeInstance) -> Option<NurbsSurface> {
         let curves = self.in_curve_list(node, "curves");
-        let sections: Vec<NurbsCurve> =
-            curves.iter().filter_map(curve_to_nurbs).collect();
+        let sections: Vec<NurbsCurve> = curves.iter().filter_map(curve_to_nurbs).collect();
         if sections.len() < 2 {
             self.diagnose(
                 Some(&node.id),
@@ -586,8 +567,7 @@ impl<'a> Evaluator<'a> {
                 .all(|curve| curve.points.len() == curves[0].points.len())
             && curves[0].points.len() >= 2
         {
-            let grid: Vec<Vec<Vec3>> =
-                curves.iter().map(|curve| curve.points.clone()).collect();
+            let grid: Vec<Vec<Vec3>> = curves.iter().map(|curve| curve.points.clone()).collect();
             match surface_from_grid(&grid, 3, 3) {
                 Ok(surface) => Some(surface),
                 Err(error) => {
@@ -643,8 +623,7 @@ impl<'a> Evaluator<'a> {
                     PinValue::Geometry(mesh) => vec![mesh],
                     _ => Vec::new(),
                 };
-                let palette =
-                    parse_color_palette(&self.in_string(node, "palette_csv"));
+                let palette = parse_color_palette(&self.in_string(node, "palette_csv"));
                 let stride = self.in_i64(node, "stride").max(1) as usize;
                 for (idx, mesh) in list.iter_mut().enumerate() {
                     mesh.color = palette[(idx / stride) % palette.len()];
@@ -730,8 +709,7 @@ impl<'a> Evaluator<'a> {
                 let path_points = if !wired_path.points.is_empty() {
                     wired_path.points
                 } else {
-                    let parsed =
-                        parse_path_points_json(&self.in_string(node, "path_points_json"));
+                    let parsed = parse_path_points_json(&self.in_string(node, "path_points_json"));
                     if parsed.len() >= 2 {
                         parsed
                     } else {
@@ -750,8 +728,7 @@ impl<'a> Evaluator<'a> {
                 };
                 let closed_path = self.in_bool(node, "closed_path");
                 let up = self.in_vec3(node, "up");
-                let mesh =
-                    sweep_profile_along_path(&profile, &path_points, closed_path, up);
+                let mesh = sweep_profile_along_path(&profile, &path_points, closed_path, up);
                 vec![("geometry".to_string(), PinValue::Geometry(mesh))]
             }
             // ---- Glass curtain wall --------------------------------------
@@ -760,8 +737,7 @@ impl<'a> Evaluator<'a> {
                 let v_divs = clamp_usize(self.in_i64(node, "v_divs"), 1, 128);
                 let mullion_w = positive_or(self.in_f64(node, "mullion_w"), 0.08);
                 let mullion_d = positive_or(self.in_f64(node, "mullion_d"), 0.15);
-                let glass_opacity =
-                    finite_or(self.in_f64(node, "glass_opacity"), 0.42);
+                let glass_opacity = finite_or(self.in_f64(node, "glass_opacity"), 0.42);
                 let glass_color = [
                     color_channel(self.in_f64(node, "glass_r"), 148.0),
                     color_channel(self.in_f64(node, "glass_g"), 198.0),
@@ -796,22 +772,16 @@ impl<'a> Evaluator<'a> {
                     None => self.loft_surface_for_panel(node),
                 };
                 let (frames, glass) = match surface {
-                    Some(surface) => panelize_quad_grid(
-                        &surface,
-                        u_divs,
-                        v_divs,
-                        mullion_w,
-                        mullion_d,
-                        true,
-                    ),
+                    Some(surface) => {
+                        panelize_quad_grid(&surface, u_divs, v_divs, mullion_w, mullion_d, true)
+                    }
                     None => (TriMesh::new(""), TriMesh::new("")),
                 };
-                let frames = frames
-                    .with_color(frame_color)
-                    .with_pbr(1.0, 0.28, 0.65);
-                let glass = glass
-                    .with_color(glass_color)
-                    .with_pbr(glass_opacity as f32, 0.08, 0.08);
+                let frames = frames.with_color(frame_color).with_pbr(1.0, 0.28, 0.65);
+                let glass =
+                    glass
+                        .with_color(glass_color)
+                        .with_pbr(glass_opacity as f32, 0.08, 0.08);
                 vec![
                     ("frames".to_string(), PinValue::Geometry(frames)),
                     ("glass".to_string(), PinValue::Geometry(glass)),
@@ -883,9 +853,7 @@ impl<'a> Evaluator<'a> {
                 let center = self.in_vec3(node, "center");
                 vec![(
                     "geometry".to_string(),
-                    PinValue::Geometry(chamfer_box_mesh(
-                        width, depth, height, bevel, center,
-                    )),
+                    PinValue::Geometry(chamfer_box_mesh(width, depth, height, bevel, center)),
                 )]
             }
             // ---- Facade level stacking ---------------------------------
@@ -903,8 +871,7 @@ impl<'a> Evaluator<'a> {
                         (
                             "geometry".to_string(),
                             PinValue::Geometry(
-                                TriMesh::new(source.name.clone())
-                                    .with_color(source.color),
+                                TriMesh::new(source.name.clone()).with_color(source.color),
                             ),
                         ),
                         ("list".to_string(), PinValue::GeometryList(Vec::new())),
@@ -919,10 +886,9 @@ impl<'a> Evaluator<'a> {
                         })
                         .collect();
                     let geometry = if merge {
-                        let mut merged =
-                            list.iter().fold(TriMesh::new(""), |acc, mesh| {
-                                merge_two(acc, mesh.clone())
-                            });
+                        let mut merged = list
+                            .iter()
+                            .fold(TriMesh::new(""), |acc, mesh| merge_two(acc, mesh.clone()));
                         merged.name = source.name.clone();
                         merged.color = source.color;
                         merged
@@ -955,11 +921,97 @@ impl<'a> Evaluator<'a> {
                 // picks its v-degree internally from the section count.
                 let degree_v = clamp_usize(self.in_i64(node, "degree_v"), 1, 3);
                 let _ = degree_v;
-                let mesh = match self.loft_surface_for_panel(node) {
-                    Some(surf) => offset_surface_shell(&surf, thickness, u_divs, v_divs),
-                    None => TriMesh::new(""),
+                match self.loft_surface_for_panel(node) {
+                    Some(surf) => {
+                        let mesh = offset_surface_shell(&surf, thickness, u_divs, v_divs);
+                        // Exact B-Rep of the same shell: trimming the lofted
+                        // surface over its natural boundary and offsetting it
+                        // keeps every skin exact NURBS for STEP export.
+                        let brep = match BrepFace::trimmed(surf.clone(), None, &[], 8) {
+                            Ok(face) => BrepSolid::offset_trimmed_shell(
+                                &face,
+                                thickness,
+                                "PanelShell",
+                            )
+                            .unwrap_or(BrepSolid {
+                                name: "PanelShell".to_string(),
+                                faces: vec![face],
+                                closed: false,
+                            }),
+                            Err(_) => BrepSolid::from_surface(surf, "PanelShell"),
+                        };
+                        vec![
+                            ("geometry".to_string(), PinValue::Geometry(mesh)),
+                            ("brep".to_string(), PinValue::Brep(brep)),
+                        ]
+                    }
+                    None => vec![
+                        ("geometry".to_string(), PinValue::Geometry(TriMesh::new(""))),
+                        (
+                            "brep".to_string(),
+                            PinValue::Brep(BrepSolid {
+                                name: "PanelShell".to_string(),
+                                faces: Vec::new(),
+                                closed: false,
+                            }),
+                        ),
+                    ],
+                }
+            }
+            "panel.diagrid_brep" => {
+                let u_divs = clamp_usize(self.in_i64(node, "u_divs"), 2, 128);
+                let v_divs = clamp_usize(self.in_i64(node, "v_divs"), 2, 128);
+                let strut_w = positive_or(self.in_f64(node, "strut_w"), 0.12);
+                let strut_d = positive_or(self.in_f64(node, "strut_d"), 0.18);
+                let inset_glass = finite_or(self.in_f64(node, "inset_glass"), 0.04).max(0.0);
+                // Accept a B-Rep face or a bare NurbsSurface on the `brep`
+                // pin; a NurbsSurface wraps into a single full-domain face.
+                let face = match self.resolve_input(node, "brep") {
+                    PinValue::Brep(solid) => solid.faces.first().cloned(),
+                    PinValue::BrepList(list) => {
+                        list.first().and_then(|solid| solid.faces.first().cloned())
+                    }
+                    PinValue::NurbsSurface(surface) => {
+                        BrepFace::trimmed(surface, None, &[], 8).ok()
+                    }
+                    _ => None,
                 };
-                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+                match face {
+                    Some(face) => {
+                        let (frame_breps, glass_breps, frames, glass) = panelize_diagrid_brep(
+                            &face,
+                            u_divs,
+                            v_divs,
+                            strut_w,
+                            strut_d,
+                            inset_glass,
+                        );
+                        vec![
+                            (
+                                "frames_brep".to_string(),
+                                PinValue::BrepList(frame_breps),
+                            ),
+                            ("glass_brep".to_string(), PinValue::BrepList(glass_breps)),
+                            ("frames".to_string(), PinValue::Geometry(frames)),
+                            ("glass".to_string(), PinValue::Geometry(glass)),
+                        ]
+                    }
+                    None => {
+                        self.diagnose(
+                            Some(&node.id),
+                            "warning",
+                            "panel.diagrid_brep: brep must carry a B-Rep face or a \
+                             NurbsSurface."
+                                .to_string(),
+                        );
+                        vec![
+                            ("frames_brep".to_string(), PinValue::BrepList(Vec::new())),
+                            ("glass_brep".to_string(), PinValue::BrepList(Vec::new())),
+                            ("frames".to_string(), PinValue::Geometry(TriMesh::new(""))),
+                            ("glass".to_string(), PinValue::Geometry(TriMesh::new(""))),
+                        ]
+                    }
+                }
             }
             "panel.quad_grid" => {
                 let u_divs = clamp_usize(self.in_i64(node, "u_divs"), 1, 128);
@@ -968,14 +1020,9 @@ impl<'a> Evaluator<'a> {
                 let frame_d = positive_or(self.in_f64(node, "frame_d"), 0.25);
                 let inset_glass = self.in_bool(node, "inset_glass");
                 let (frames, glass) = match self.loft_surface_for_panel(node) {
-                    Some(surf) => panelize_quad_grid(
-                        &surf,
-                        u_divs,
-                        v_divs,
-                        frame_w,
-                        frame_d,
-                        inset_glass,
-                    ),
+                    Some(surf) => {
+                        panelize_quad_grid(&surf, u_divs, v_divs, frame_w, frame_d, inset_glass)
+                    }
                     None => (TriMesh::new(""), TriMesh::new("")),
                 };
                 vec![
@@ -990,14 +1037,9 @@ impl<'a> Evaluator<'a> {
                 let strut_d = positive_or(self.in_f64(node, "strut_d"), 0.32);
                 let inset_glass = self.in_bool(node, "inset_glass");
                 let (frames, glass) = match self.loft_surface_for_panel(node) {
-                    Some(surf) => panelize_diagrid(
-                        &surf,
-                        u_divs,
-                        v_divs,
-                        strut_w,
-                        strut_d,
-                        inset_glass,
-                    ),
+                    Some(surf) => {
+                        panelize_diagrid(&surf, u_divs, v_divs, strut_w, strut_d, inset_glass)
+                    }
                     None => (TriMesh::new(""), TriMesh::new("")),
                 };
                 vec![
@@ -1012,14 +1054,9 @@ impl<'a> Evaluator<'a> {
                 let frame_d = positive_or(self.in_f64(node, "frame_d"), 0.28);
                 let inset_glass = self.in_bool(node, "inset_glass");
                 let (frames, glass) = match self.loft_surface_for_panel(node) {
-                    Some(surf) => panelize_hex_grid(
-                        &surf,
-                        u_divs,
-                        v_divs,
-                        frame_w,
-                        frame_d,
-                        inset_glass,
-                    ),
+                    Some(surf) => {
+                        panelize_hex_grid(&surf, u_divs, v_divs, frame_w, frame_d, inset_glass)
+                    }
                     None => (TriMesh::new(""), TriMesh::new("")),
                 };
                 vec![
@@ -1032,8 +1069,7 @@ impl<'a> Evaluator<'a> {
                 let v_divs = clamp_usize(self.in_i64(node, "v_divs"), 1, 128);
                 let blade_d = positive_or(self.in_f64(node, "blade_d"), 0.65);
                 let blade_t = positive_or(self.in_f64(node, "blade_t"), 0.06);
-                let open_angle_deg =
-                    finite_or(self.in_f64(node, "open_angle_deg"), 35.0);
+                let open_angle_deg = finite_or(self.in_f64(node, "open_angle_deg"), 35.0);
                 let along_u = self.in_bool(node, "along_u");
                 let mesh = match self.loft_surface_for_panel(node) {
                     Some(surf) => panelize_louvers(
@@ -1058,16 +1094,13 @@ impl<'a> Evaluator<'a> {
                 let slab_t = finite_or(self.in_f64(node, "slab_t"), 0.25);
                 let back_wall = self.in_bool(node, "back_wall");
                 let origin = self.in_vec3(node, "origin");
-                let mesh = make_box_frame(
-                    width, depth, height, wall_t, slab_t, back_wall, origin,
-                );
+                let mesh = make_box_frame(width, depth, height, wall_t, slab_t, back_wall, origin);
                 vec![("geometry".to_string(), PinValue::Geometry(mesh))]
             }
             "arch.window_bay" => {
                 let width = positive_or(self.in_f64(node, "width"), 3.0);
                 let height = positive_or(self.in_f64(node, "height"), 3.2);
-                let recess_depth =
-                    positive_or(self.in_f64(node, "recess_depth"), 0.45);
+                let recess_depth = positive_or(self.in_f64(node, "recess_depth"), 0.45);
                 let frame_w = finite_or(self.in_f64(node, "frame_w"), 0.12);
                 let cols = clamp_usize(self.in_i64(node, "cols"), 1, 64);
                 let rows = clamp_usize(self.in_i64(node, "rows"), 1, 64);
@@ -1092,13 +1125,10 @@ impl<'a> Evaluator<'a> {
                 let width = positive_or(self.in_f64(node, "width"), 0.85);
                 let depth = positive_or(self.in_f64(node, "depth"), 0.65);
                 let height = positive_or(self.in_f64(node, "height"), 3.8);
-                let flute_depth =
-                    finite_or(self.in_f64(node, "flute_depth"), 0.22);
+                let flute_depth = finite_or(self.in_f64(node, "flute_depth"), 0.22);
                 let segments = clamp_usize(self.in_i64(node, "segments"), 1, 128);
                 let origin = self.in_vec3(node, "origin");
-                let mesh = make_fluted_pier(
-                    width, depth, height, flute_depth, segments, origin,
-                );
+                let mesh = make_fluted_pier(width, depth, height, flute_depth, segments, origin);
                 vec![("geometry".to_string(), PinValue::Geometry(mesh))]
             }
             "arch.tapered_piloti" => {
@@ -1108,8 +1138,7 @@ impl<'a> Evaluator<'a> {
                 let top_d = positive_or(self.in_f64(node, "top_d"), 2.2);
                 let height = positive_or(self.in_f64(node, "height"), 7.0);
                 let origin = self.in_vec3(node, "origin");
-                let mesh =
-                    make_tapered_piloti(bottom_w, bottom_d, top_w, top_d, height, origin);
+                let mesh = make_tapered_piloti(bottom_w, bottom_d, top_w, top_d, height, origin);
                 vec![("geometry".to_string(), PinValue::Geometry(mesh))]
             }
             "arch.wall_openings" => {
@@ -1129,8 +1158,7 @@ impl<'a> Evaluator<'a> {
                         ),
                     );
                 }
-                let mesh =
-                    make_wall_with_openings(length, thickness, height, &openings, origin);
+                let mesh = make_wall_with_openings(length, thickness, height, &openings, origin);
                 vec![("geometry".to_string(), PinValue::Geometry(mesh))]
             }
             "arch.stair_flight" => {
@@ -1155,8 +1183,7 @@ impl<'a> Evaluator<'a> {
                             .to_string(),
                     );
                 }
-                let profile: Vec<[f64; 2]> =
-                    points.iter().map(|p| [p.x, p.y]).collect();
+                let profile: Vec<[f64; 2]> = points.iter().map(|p| [p.x, p.y]).collect();
                 let mesh = make_extruded_profile(&profile, height, origin);
                 vec![("geometry".to_string(), PinValue::Geometry(mesh))]
             }
@@ -1194,8 +1221,7 @@ impl<'a> Evaluator<'a> {
                     // Translation is (ix * step_x, iy * step_y, iy * step_z):
                     // with step_z = 0 this is a horizontal plan grid, with
                     // step_y = 0 it stacks a vertical facade elevation.
-                    let mut list: Vec<TriMesh> =
-                        Vec::with_capacity(count_x * count_y);
+                    let mut list: Vec<TriMesh> = Vec::with_capacity(count_x * count_y);
                     for iy in 0..count_y {
                         for ix in 0..count_x {
                             let mut copy = source.clone();
@@ -1208,9 +1234,8 @@ impl<'a> Evaluator<'a> {
                         }
                     }
                     let merged = if merge {
-                        list.iter().fold(TriMesh::new(""), |acc, mesh| {
-                            merge_two(acc, mesh.clone())
-                        })
+                        list.iter()
+                            .fold(TriMesh::new(""), |acc, mesh| merge_two(acc, mesh.clone()))
                     } else {
                         TriMesh::new(source.name.clone()).with_color(source.color)
                     };
@@ -1231,8 +1256,7 @@ impl<'a> Evaluator<'a> {
                     }
                 }
                 for pin in [
-                    "c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9",
-                    "c10", "c11",
+                    "c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9", "c10", "c11",
                 ] {
                     match self.resolve_input(node, pin) {
                         PinValue::Curve(curve) => {
@@ -1241,10 +1265,8 @@ impl<'a> Evaluator<'a> {
                             }
                         }
                         PinValue::CurveList(list) => {
-                            curves.extend(
-                                list.into_iter()
-                                    .filter(|curve| !curve.points.is_empty()),
-                            );
+                            curves
+                                .extend(list.into_iter().filter(|curve| !curve.points.is_empty()));
                         }
                         _ => {}
                     }
@@ -1259,11 +1281,7 @@ impl<'a> Evaluator<'a> {
                 let mut list: Vec<TriMesh> = Vec::new();
                 match self.resolve_input(node, "list_a") {
                     PinValue::GeometryList(values) => {
-                        list.extend(
-                            values
-                                .into_iter()
-                                .filter(|mesh| !mesh.positions.is_empty()),
-                        );
+                        list.extend(values.into_iter().filter(|mesh| !mesh.positions.is_empty()));
                     }
                     PinValue::Geometry(mesh) => {
                         if !mesh.positions.is_empty() {
@@ -1281,9 +1299,7 @@ impl<'a> Evaluator<'a> {
                         }
                         PinValue::GeometryList(values) => {
                             list.extend(
-                                values
-                                    .into_iter()
-                                    .filter(|mesh| !mesh.positions.is_empty()),
+                                values.into_iter().filter(|mesh| !mesh.positions.is_empty()),
                             );
                         }
                         _ => {}
@@ -1403,8 +1419,7 @@ impl<'a> Evaluator<'a> {
                 let samples = clamp_usize(self.in_i64(node, "samples"), 2, 512);
                 match self.grid_surface_for_nurbs(node) {
                     Some(surface) => {
-                        let iso =
-                            nurbs_surface_iso_curve(&surface, along_u, param, samples);
+                        let iso = nurbs_surface_iso_curve(&surface, along_u, param, samples);
                         vec![(
                             "curve".to_string(),
                             PinValue::Curve(sample_nurbs_curve(&iso, samples)),
@@ -1424,10 +1439,7 @@ impl<'a> Evaluator<'a> {
                         vec![
                             ("point".to_string(), PinValue::Vec3(sample.point)),
                             ("normal".to_string(), PinValue::Vec3(sample.normal)),
-                            (
-                                "gaussian".to_string(),
-                                PinValue::Float(sample.gaussian),
-                            ),
+                            ("gaussian".to_string(), PinValue::Float(sample.gaussian)),
                             ("mean".to_string(), PinValue::Float(sample.mean)),
                         ]
                     }
@@ -1460,7 +1472,10 @@ mod tests {
             id: id.to_string(),
             kind: kind.to_string(),
             position: [0.0, 0.0],
-            params: params.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+            params: params
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
             label: None,
         }
     }
@@ -1498,10 +1513,16 @@ mod tests {
     }
 
     fn assert_valid_mesh(mesh: &TriMesh) {
-        assert!(mesh.triangle_count() > 0, "mesh '{}' has no triangles", mesh.name);
+        assert!(
+            mesh.triangle_count() > 0,
+            "mesh '{}' has no triangles",
+            mesh.name
+        );
         assert_eq!(mesh.indices.len() % 3, 0, "index count not a multiple of 3");
         assert!(
-            mesh.indices.iter().all(|&i| (i as usize) < mesh.positions.len()),
+            mesh.indices
+                .iter()
+                .all(|&i| (i as usize) < mesh.positions.len()),
             "index out of range"
         );
         assert!(
@@ -1639,10 +1660,7 @@ mod tests {
                 "tint",
                 "transform.set_color",
                 vec![
-                    (
-                        "geometry",
-                        PinValue::GeometryList(vec![mesh_for_list()]),
-                    ),
+                    ("geometry", PinValue::GeometryList(vec![mesh_for_list()])),
                     ("r", PinValue::Float(10.0)),
                     ("g", PinValue::Float(20.0)),
                     ("b", PinValue::Float(30.0)),
@@ -1662,9 +1680,7 @@ mod tests {
 
     #[test]
     fn panel_shell_and_diagrid_on_lofted_arch() {
-        let curves = || {
-            PinValue::CurveList(vec![rect_curve(1.0, 0.0), rect_curve(2.0, 3.0)])
-        };
+        let curves = || PinValue::CurveList(vec![rect_curve(1.0, 0.0), rect_curve(2.0, 3.0)]);
         let graph = graph(
             "Panel Shell And Diagrid",
             vec![
@@ -1701,8 +1717,16 @@ mod tests {
         assert!(volume > 0.0, "shell volume {volume}");
         let bbox = shell.bounding_box();
         // Loft spans z 0..3; the 0.6 shell thickens it slightly on both sides.
-        assert!(bbox.max.z - bbox.min.z > 3.0, "shell z extent {}", bbox.max.z - bbox.min.z);
-        assert!(bbox.max.z - bbox.min.z < 3.9, "shell z extent {}", bbox.max.z - bbox.min.z);
+        assert!(
+            bbox.max.z - bbox.min.z > 3.0,
+            "shell z extent {}",
+            bbox.max.z - bbox.min.z
+        );
+        assert!(
+            bbox.max.z - bbox.min.z < 3.9,
+            "shell z extent {}",
+            bbox.max.z - bbox.min.z
+        );
 
         let frames = geometry_output(&graph, "diagrid", "frames");
         let glass = geometry_output(&graph, "diagrid", "glass");
@@ -1713,10 +1737,71 @@ mod tests {
     }
 
     #[test]
+    fn panel_shell_emits_exact_brep_and_diagrid_brep_trims_a_face() {
+        let curves = || PinValue::CurveList(vec![rect_curve(1.0, 0.0), rect_curve(2.0, 3.0)]);
+        let shell_graph = graph(
+            "Panel Shell Brep",
+            vec![node(
+                "shell",
+                "panel.shell",
+                vec![
+                    ("curves", curves()),
+                    ("thickness", PinValue::Float(0.6)),
+                    ("u_divs", PinValue::Int(8)),
+                    ("v_divs", PinValue::Int(6)),
+                ],
+            )],
+            vec![],
+        );
+        let brep = output_value(&shell_graph, "shell", "brep");
+        let brep = brep.as_brep().expect("panel.shell must emit a brep");
+        assert!(!brep.faces.is_empty(), "panel.shell brep has no faces");
+        let (geometry, _) = openrhino_geom::mesh_volume_and_area(&geometry_output(
+            &shell_graph, "shell", "geometry",
+        ));
+        assert!(geometry > 0.0, "shell geometry volume {geometry}");
+
+        // A planar NurbsSurface face on the `brep` pin is panelized into
+        // exact NURBS struts and glass panes clipped to the face domain.
+        let surface = openrhino_nurbs::NurbsSurface::plane(openrhino_geom::Plane::xy(), 8.0, 6.0);
+        let diagrid = graph(
+            "Diagrid Brep",
+            vec![node(
+                "diagrid",
+                "panel.diagrid_brep",
+                vec![
+                    ("brep", PinValue::NurbsSurface(surface)),
+                    ("u_divs", PinValue::Int(4)),
+                    ("v_divs", PinValue::Int(4)),
+                    ("strut_w", PinValue::Float(0.12)),
+                    ("strut_d", PinValue::Float(0.18)),
+                    ("inset_glass", PinValue::Float(0.04)),
+                ],
+            )],
+            vec![],
+        );
+        match output_value(&diagrid, "diagrid", "frames_brep") {
+            PinValue::BrepList(list) => {
+                assert!(!list.is_empty(), "diagrid frames_brep is empty");
+                assert!(list.iter().all(|brep| !brep.faces.is_empty()));
+            }
+            other => panic!("expected BrepList frames_brep, got {other:?}"),
+        }
+        match output_value(&diagrid, "diagrid", "glass_brep") {
+            PinValue::BrepList(list) => {
+                assert!(!list.is_empty(), "diagrid glass_brep is empty");
+            }
+            other => panic!("expected BrepList glass_brep, got {other:?}"),
+        }
+        let frames = geometry_output(&diagrid, "diagrid", "frames");
+        let glass = geometry_output(&diagrid, "diagrid", "glass");
+        assert_valid_mesh(&frames);
+        assert_valid_mesh(&glass);
+    }
+
+    #[test]
     fn panel_louvers_responds_to_open_angle_deg() {
-        let curves = || {
-            PinValue::CurveList(vec![rect_curve(2.0, 0.0), rect_curve(2.0, 3.0)])
-        };
+        let curves = || PinValue::CurveList(vec![rect_curve(2.0, 0.0), rect_curve(2.0, 3.0)]);
         let louver_node = |id: &str, angle: f64| {
             node(
                 id,
@@ -1812,9 +1897,7 @@ mod tests {
                         ("height", PinValue::Float(3.2)),
                         (
                             "openings_csv",
-                            PinValue::String(
-                                "1.5,0.9,2.0,1.5;5.5,0.0,1.2,2.2".to_string(),
-                            ),
+                            PinValue::String("1.5,0.9,2.0,1.5;5.5,0.0,1.2,2.2".to_string()),
                         ),
                         ("origin", PinValue::Vec3(Vec3::zero())),
                     ],
@@ -1907,7 +1990,10 @@ mod tests {
 
         // merge=false: geometry stays empty, the list still carries the copies.
         let split = geometry_output(&graph, "array_split", "geometry");
-        assert!(split.positions.is_empty(), "unmerged geometry must be empty");
+        assert!(
+            split.positions.is_empty(),
+            "unmerged geometry must be empty"
+        );
         match output_value(&graph, "array_split", "list") {
             PinValue::GeometryList(list) => assert_eq!(list.len(), 6),
             other => panic!("expected GeometryList, got {other:?}"),
@@ -1926,10 +2012,7 @@ mod tests {
                     "collect",
                     "list.collect_curves",
                     vec![
-                        (
-                            "list_a",
-                            PinValue::CurveList(vec![rect_curve(1.0, 0.0)]),
-                        ),
+                        ("list_a", PinValue::CurveList(vec![rect_curve(1.0, 0.0)])),
                         ("c0", PinValue::Curve(rect_curve(2.0, 3.0))),
                     ],
                 ),
@@ -2029,7 +2112,10 @@ mod tests {
             other => panic!("expected GeometryList, got {other:?}"),
         }
         let split = geometry_output(&graph, "collect_split", "geometry");
-        assert!(split.positions.is_empty(), "unmerged geometry must be empty");
+        assert!(
+            split.positions.is_empty(),
+            "unmerged geometry must be empty"
+        );
     }
 
     #[test]
@@ -2167,7 +2253,11 @@ mod tests {
                         ("stride", PinValue::Int(2)),
                     ],
                 ),
-                node("pattern_default", "transform.color_pattern", vec![("list", five_boxes())]),
+                node(
+                    "pattern_default",
+                    "transform.color_pattern",
+                    vec![("list", five_boxes())],
+                ),
             ],
             vec![],
         );
@@ -2327,15 +2417,26 @@ mod tests {
             PinValue::GeometryList(list) => {
                 assert_eq!(list.len(), 3);
                 let top = list[2].bounding_box();
-                assert!((top.min.z - 7.5).abs() < 1e-4, "level 3 min.z {}", top.min.z);
-                assert!((top.max.z - 8.5).abs() < 1e-4, "level 3 max.z {}", top.max.z);
+                assert!(
+                    (top.min.z - 7.5).abs() < 1e-4,
+                    "level 3 min.z {}",
+                    top.min.z
+                );
+                assert!(
+                    (top.max.z - 8.5).abs() < 1e-4,
+                    "level 3 max.z {}",
+                    top.max.z
+                );
             }
             other => panic!("expected GeometryList from 'stack.list', got {other:?}"),
         }
 
         // merge=false: geometry stays empty, the list still carries the floors.
         let split = geometry_output(&stack_graph, "stack_split", "geometry");
-        assert!(split.positions.is_empty(), "unmerged geometry must be empty");
+        assert!(
+            split.positions.is_empty(),
+            "unmerged geometry must be empty"
+        );
         match output_value(&stack_graph, "stack_split", "list") {
             PinValue::GeometryList(list) => assert_eq!(list.len(), 3),
             other => panic!("expected GeometryList, got {other:?}"),
@@ -2420,7 +2521,11 @@ mod tests {
         assert_valid_mesh(&mesh);
         assert_eq!(mesh.color, [10, 20, 30]);
         assert_eq!(mesh.name, "Glassy");
-        assert!((mesh.opacity - 0.42).abs() < 1e-6, "opacity {}", mesh.opacity);
+        assert!(
+            (mesh.opacity - 0.42).abs() < 1e-6,
+            "opacity {}",
+            mesh.opacity
+        );
         assert!(
             (mesh.roughness - 0.08).abs() < 1e-6,
             "roughness {}",
@@ -2438,7 +2543,11 @@ mod tests {
         assert_valid_mesh(&mesh);
         assert_eq!(mesh.color, source.color);
         assert_eq!(mesh.name, source.name);
-        assert!((mesh.opacity - 0.5).abs() < 1e-6, "opacity {}", mesh.opacity);
+        assert!(
+            (mesh.opacity - 0.5).abs() < 1e-6,
+            "opacity {}",
+            mesh.opacity
+        );
         assert!(
             (mesh.roughness - 0.55).abs() < 1e-6,
             "roughness {}",
@@ -2456,7 +2565,11 @@ mod tests {
         let mesh = &result.meshes[0];
         assert_eq!(mesh.name, "Glassy");
         assert_eq!(mesh.color, [10, 20, 30]);
-        assert!((mesh.opacity - 0.42).abs() < 1e-6, "opacity {}", mesh.opacity);
+        assert!(
+            (mesh.opacity - 0.42).abs() < 1e-6,
+            "opacity {}",
+            mesh.opacity
+        );
         assert!(
             (mesh.roughness - 0.08).abs() < 1e-6,
             "roughness {}",
@@ -2540,7 +2653,11 @@ mod tests {
         assert!((volume - 7.0).abs() < 1e-3, "difference volume {volume}");
         assert_eq!(diff.color, [10, 20, 30]);
         assert_eq!(diff.name, "BigPBR");
-        assert!((diff.opacity - 0.5).abs() < 1e-6, "opacity {}", diff.opacity);
+        assert!(
+            (diff.opacity - 0.5).abs() < 1e-6,
+            "opacity {}",
+            diff.opacity
+        );
         assert!(
             (diff.roughness - 0.2).abs() < 1e-6,
             "roughness {}",
@@ -2620,10 +2737,18 @@ mod tests {
             .iter()
             .max_by(|a, b| a.min.z.partial_cmp(&b.min.z).unwrap())
             .unwrap();
-        assert!((lower.min.z - (-1.0)).abs() < 1e-4, "lower min.z {}", lower.min.z);
+        assert!(
+            (lower.min.z - (-1.0)).abs() < 1e-4,
+            "lower min.z {}",
+            lower.min.z
+        );
         assert!(lower.max.z.abs() < 1e-4, "lower max.z {}", lower.max.z);
         assert!(upper.min.z.abs() < 1e-4, "upper min.z {}", upper.min.z);
-        assert!((upper.max.z - 1.0).abs() < 1e-4, "upper max.z {}", upper.max.z);
+        assert!(
+            (upper.max.z - 1.0).abs() < 1e-4,
+            "upper max.z {}",
+            upper.max.z
+        );
 
         // No params: catalog defaults are origin 0, normal +Z, capped.
         let front = geometry_output(&graph, "slice_default", "front");
@@ -2649,15 +2774,11 @@ mod tests {
                     vec![
                         (
                             "profile_xy_json",
-                            PinValue::String(
-                                "[[0,0],[0.35,0],[0.35,0.6],[0,0.6]]".to_string(),
-                            ),
+                            PinValue::String("[[0,0],[0.35,0],[0.35,0.6],[0,0.6]]".to_string()),
                         ),
                         (
                             "path_points_json",
-                            PinValue::String(
-                                "[[0,0,0],[10,0,0],[10,8,0],[0,8,0]]".to_string(),
-                            ),
+                            PinValue::String("[[0,0,0],[10,0,0],[10,8,0],[0,8,0]]".to_string()),
                         ),
                         ("closed_path", PinValue::Bool(true)),
                         ("up", PinValue::Vec3(Vec3::unit_z())),
@@ -2676,9 +2797,7 @@ mod tests {
                     "arch.sweep_profile",
                     vec![(
                         "profile_xy_json",
-                        PinValue::String(
-                            "[[0,0],[0.5,0],[0.5,0.5],[0,0.5]]".to_string(),
-                        ),
+                        PinValue::String("[[0,0],[0.5,0],[0.5,0.5],[0,0.5]]".to_string()),
                     )],
                 ),
                 node("defaulted", "arch.sweep_profile", vec![]),
@@ -2705,8 +2824,16 @@ mod tests {
         let (volume, _) = openrhino_geom::mesh_volume_and_area(&wired);
         assert!(volume > 1.0 && volume < 4.0, "wired sweep volume {volume}");
         let bbox = wired.bounding_box();
-        assert!(bbox.max.x > 5.0 && bbox.max.x < 7.0, "wired bbox max.x {}", bbox.max.x);
-        assert!(bbox.max.y > 3.0 && bbox.max.y < 5.0, "wired bbox max.y {}", bbox.max.y);
+        assert!(
+            bbox.max.x > 5.0 && bbox.max.x < 7.0,
+            "wired bbox max.x {}",
+            bbox.max.x
+        );
+        assert!(
+            bbox.max.y > 3.0 && bbox.max.y < 5.0,
+            "wired bbox max.y {}",
+            bbox.max.y
+        );
 
         // No params at all: catalog defaults build an open perimeter sweep.
         let defaulted = geometry_output(&graph, "defaulted", "geometry");
@@ -2717,17 +2844,11 @@ mod tests {
 
     #[test]
     fn arch_glass_curtain_outputs_translucent_glass_and_metal_frames() {
-        let curves = || {
-            PinValue::CurveList(vec![rect_curve(2.0, 0.0), rect_curve(2.0, 3.0)])
-        };
+        let curves = || PinValue::CurveList(vec![rect_curve(2.0, 0.0), rect_curve(2.0, 3.0)]);
         let graph = graph(
             "Glass Curtain",
             vec![
-                node(
-                    "curtain",
-                    "arch.glass_curtain",
-                    vec![("curves", curves())],
-                ),
+                node("curtain", "arch.glass_curtain", vec![("curves", curves())]),
                 node(
                     "curtain_custom",
                     "arch.glass_curtain",
@@ -2745,7 +2866,11 @@ mod tests {
         assert_valid_mesh(&frames);
         assert_valid_mesh(&glass);
         assert_eq!(frames.color, [52, 58, 66]);
-        assert!((frames.opacity - 1.0).abs() < 1e-6, "frame opacity {}", frames.opacity);
+        assert!(
+            (frames.opacity - 1.0).abs() < 1e-6,
+            "frame opacity {}",
+            frames.opacity
+        );
         assert!(
             (frames.roughness - 0.28).abs() < 1e-6,
             "frame roughness {}",
@@ -2833,7 +2958,11 @@ mod tests {
         // Source color, name and PBR survive the merge.
         assert_eq!(merged.color, [10, 20, 30]);
         assert_eq!(merged.name, "Block");
-        assert!((merged.opacity - 0.7).abs() < 1e-6, "opacity {}", merged.opacity);
+        assert!(
+            (merged.opacity - 0.7).abs() < 1e-6,
+            "opacity {}",
+            merged.opacity
+        );
         assert!(
             (merged.roughness - 0.2).abs() < 1e-6,
             "roughness {}",
@@ -2885,7 +3014,11 @@ mod tests {
         let curve = curve_output(&graph, "fillet", "curve");
         assert_eq!(curve.kind, CurveKind::Nurbs);
         assert_eq!(curve.points.len(), 24, "default samples");
-        assert!((curve.points[0] - t0).length() < 1e-9, "first {:?}", curve.points[0]);
+        assert!(
+            (curve.points[0] - t0).length() < 1e-9,
+            "first {:?}",
+            curve.points[0]
+        );
         assert!(
             (curve.points[23] - t1).length() < 1e-9,
             "last {:?}",
@@ -2933,7 +3066,11 @@ mod tests {
                 "offset point {point:?} is not 0.5 left of the line"
             );
         }
-        assert!(curve.points[0].x.abs() < 1e-6, "first {:?}", curve.points[0]);
+        assert!(
+            curve.points[0].x.abs() < 1e-6,
+            "first {:?}",
+            curve.points[0]
+        );
         assert!(
             (curve.points[31].x - 8.0).abs() < 1e-6,
             "last {:?}",
@@ -2981,7 +3118,11 @@ mod tests {
                 "iso-u point {point:?} is not on x = 4"
             );
         }
-        assert!(along_u.points[0].y.abs() < 1e-6, "first {:?}", along_u.points[0]);
+        assert!(
+            along_u.points[0].y.abs() < 1e-6,
+            "first {:?}",
+            along_u.points[0]
+        );
         assert!(
             (along_u.points[31].y - 4.0).abs() < 1e-6,
             "last {:?}",
@@ -2996,7 +3137,11 @@ mod tests {
                 "iso-v point {point:?} is not on y = 2"
             );
         }
-        assert!(along_v.points[0].x.abs() < 1e-6, "first {:?}", along_v.points[0]);
+        assert!(
+            along_v.points[0].x.abs() < 1e-6,
+            "first {:?}",
+            along_v.points[0]
+        );
         assert!(
             (along_v.points[31].x - 8.0).abs() < 1e-6,
             "last {:?}",
@@ -3091,8 +3236,7 @@ mod tests {
             evaluator
                 .diagnostics
                 .iter()
-                .any(|d| d.severity == "warning"
-                    && d.message.contains("nurbs.fillet_corner")),
+                .any(|d| d.severity == "warning" && d.message.contains("nurbs.fillet_corner")),
             "expected a nurbs.fillet_corner warning, got {:?}",
             evaluator.diagnostics
         );

@@ -335,7 +335,13 @@ fn mechanical_flange() -> BlueprintGraph {
                     ("base", vec3(0.0, 0.0, 1.2)),
                 ],
             ),
-            node("merge_body", "transform.merge", [840.0, 300.0], None, vec![]),
+            node(
+                "merge_body",
+                "transform.merge",
+                [840.0, 300.0],
+                None,
+                vec![],
+            ),
             node(
                 "vp_body",
                 "output.viewport",
@@ -443,7 +449,11 @@ mod tests {
         for graph in &presets {
             let mut ids = HashSet::new();
             for node in &graph.nodes {
-                assert!(ids.insert(node.id.as_str()), "duplicate node id {}", node.id);
+                assert!(
+                    ids.insert(node.id.as_str()),
+                    "duplicate node id {}",
+                    node.id
+                );
             }
             let mut wire_ids = HashSet::new();
             for wire in &graph.wires {

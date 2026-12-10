@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use openrhino_geom::{Curve, TriMesh};
+use openrhino_nurbs::{BrepSolid, NurbsCurve};
 use serde::{Deserialize, Serialize};
 
 use crate::types::PinValue;
@@ -55,7 +56,7 @@ pub struct NodeTiming {
     pub duration_us: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EvaluationResult {
     pub meshes: Vec<TriMesh>,
     pub curves: Vec<Curve>,
@@ -65,4 +66,32 @@ pub struct EvaluationResult {
     pub freecad_sync_requested: bool,
     #[serde(default)]
     pub step_export_path: Option<String>,
+    /// Exact B-Rep solids produced by `output.nurbs_brep` / viewport
+    /// passthrough; the meshes in `meshes` are their tessellations.
+    #[serde(default)]
+    pub nurbs_solids: Vec<BrepSolid>,
+    /// Exact NURBS curves produced by NURBS-aware outputs.
+    #[serde(default)]
+    pub nurbs_curves: Vec<NurbsCurve>,
+}
+
+/// `BrepSolid` carries no `PartialEq` upstream, so equality compares
+/// the exact geometry field-wise (see [`crate::types::brep_solid_eq`]).
+impl PartialEq for EvaluationResult {
+    fn eq(&self, other: &Self) -> bool {
+        self.meshes == other.meshes
+            && self.curves == other.curves
+            && self.diagnostics == other.diagnostics
+            && self.timings == other.timings
+            && self.total_duration_ms == other.total_duration_ms
+            && self.freecad_sync_requested == other.freecad_sync_requested
+            && self.step_export_path == other.step_export_path
+            && self.nurbs_solids.len() == other.nurbs_solids.len()
+            && self
+                .nurbs_solids
+                .iter()
+                .zip(other.nurbs_solids.iter())
+                .all(|(a, b)| crate::types::brep_solid_eq(a, b))
+            && self.nurbs_curves == other.nurbs_curves
+    }
 }

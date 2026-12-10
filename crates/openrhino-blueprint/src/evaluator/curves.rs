@@ -9,7 +9,7 @@ use crate::types::PinValue;
 
 /// Parses a JSON array of points, each either `[x, y, z]` or
 /// `{"x": .., "y": .., "z": ..}`. Extra array elements are ignored.
-fn parse_points_json(text: &str) -> Result<Vec<Vec3>, String> {
+pub(super) fn parse_points_json(text: &str) -> Result<Vec<Vec3>, String> {
     let value: serde_json::Value =
         serde_json::from_str(text).map_err(|e| format!("invalid points_json: {e}"))?;
     let items = value
@@ -26,12 +26,9 @@ fn parse_points_json(text: &str) -> Result<Vec<Vec3>, String> {
                 }
                 let mut xyz = [0.0; 3];
                 for (axis, coord) in coords[..3].iter().enumerate() {
-                    xyz[axis] = coord
-                        .as_f64()
-                        .filter(|v| v.is_finite())
-                        .ok_or_else(|| {
-                            format!("points_json point {index} has a non-finite coordinate")
-                        })?;
+                    xyz[axis] = coord.as_f64().filter(|v| v.is_finite()).ok_or_else(|| {
+                        format!("points_json point {index} has a non-finite coordinate")
+                    })?;
                 }
                 Vec3::new(xyz[0], xyz[1], xyz[2])
             }
@@ -69,7 +66,10 @@ impl<'a> Evaluator<'a> {
             "curve.line" => {
                 let start = self.in_vec3(node, "start");
                 let end = self.in_vec3(node, "end");
-                vec![("curve".to_string(), PinValue::Curve(Curve::line(start, end)))]
+                vec![(
+                    "curve".to_string(),
+                    PinValue::Curve(Curve::line(start, end)),
+                )]
             }
             "curve.circle" => {
                 let center = self.in_vec3(node, "center");
@@ -152,20 +152,10 @@ impl<'a> Evaluator<'a> {
                 let start_deg = finite_or(self.in_f64(node, "start_deg"), 0.0);
                 let end_deg = finite_or(self.in_f64(node, "end_deg"), 180.0);
                 let segments = clamp_usize(self.in_i64(node, "segments"), 1, 256);
-                let curve = match Curve::arc_on_plane(
-                    plane,
-                    radius,
-                    start_deg,
-                    end_deg,
-                    segments,
-                ) {
+                let curve = match Curve::arc_on_plane(plane, radius, start_deg, end_deg, segments) {
                     Ok(curve) => curve,
                     Err(e) => {
-                        self.diagnose(
-                            Some(&node.id),
-                            "warning",
-                            format!("curve.arc_plane: {e}"),
-                        );
+                        self.diagnose(Some(&node.id), "warning", format!("curve.arc_plane: {e}"));
                         empty_curve()
                     }
                 };
