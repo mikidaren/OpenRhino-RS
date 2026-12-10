@@ -37,13 +37,14 @@ import {
   extractCoplanarFaceRegionFallback,
 } from "../viewport/subObject";
 import {
+  buildCurveSegments,
   buildSnapCandidates,
   computeInteractivePoint as computeInteractivePointCore,
   findOsnapHit as findOsnapHitCore,
   paneRectForLayout,
   projectToContainer,
 } from "../viewport/osnap";
-import type { PaneRect, SnapCandidate } from "../viewport/osnap";
+import type { PaneRect, SnapCandidate, SnapSegment } from "../viewport/osnap";
 import {
   applyGumballDeltaToOriginals,
   buildGumballSnapshot,
@@ -231,6 +232,7 @@ export default function Viewport3D({
   const syncSizesRef = useRef<(() => void) | null>(null);
   const previewGroupRef = useRef<THREE.Group | null>(null);
   const snapCandidatesRef = useRef<SnapCandidate[]>([]);
+  const snapSegmentsRef = useRef<SnapSegment[]>([]);
   const subObjectGroupRef = useRef<THREE.Group | null>(null);
   const pushPullPreviewRef = useRef<THREE.Group | null>(null);
   const shadowCatcherRef = useRef<THREE.Mesh | null>(null);
@@ -761,6 +763,9 @@ export default function Viewport3D({
   /* Interactive Osnap + Ortho + height picking (solvers: viewport/osnap) */
   /* ---------------------------------------------------------------- */
   function findOsnapHit(clientX: number, clientY: number, preset: CameraPreset): SnapHit | null {
+    const picked = sessionRef.current?.pickedPoints;
+    const prevPoint =
+      picked && picked.length > 0 ? picked[picked.length - 1] : null;
     return findOsnapHitCore(clientX, clientY, preset, {
       aids: aidsRef.current,
       options: optionsRef.current,
@@ -768,6 +773,8 @@ export default function Viewport3D({
       panes: panesRef.current,
       canvasWrapEl: canvasWrapRef.current,
       snapCandidates: snapCandidatesRef.current,
+      snapSegments: snapSegmentsRef.current,
+      prevPoint,
     });
   }
 
@@ -1591,6 +1598,7 @@ export default function Viewport3D({
       new Set(hiddenMeshIds),
       new Set(hiddenCurveIds),
     );
+    snapSegmentsRef.current = buildCurveSegments(curves, new Set(hiddenCurveIds));
   }, [result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds]);
 
   /* Live ClippingPlane: push axis/position/flip onto every model material

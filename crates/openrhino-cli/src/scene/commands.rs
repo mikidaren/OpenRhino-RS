@@ -9,6 +9,7 @@ use openrhino_geom::{
     push_pull_face_region, split_mesh_by_plane, sweep_rect_along_curve, Curve, Plane, TriMesh,
     Vec3,
 };
+use openrhino_geom::solid_edit_r6::*;
 use openrhino_nurbs::{BrepFace, BrepSolid, ControlPoint, NurbsCurve, NurbsSurface};
 use openrhino_subd::{
     crease_edges, delete_face, remove_all_creases, scale_face, subdivide_cage, SubDMesh,
@@ -968,6 +969,151 @@ impl SceneDoc {
                     csg_intersection,
                 )
             }
+            "filletedge" | "fillet_edge" | "fillet" => {
+                let radius = parsed.num(0, &["radius", "r"], 1.0)?;
+                let segments = (parsed.num(1, &["segments", "segment_count"], 3.0)? as usize)
+                    .clamp(1, 16);
+                require_positive("FilletEdge radius", radius)?;
+                let mesh = self.meshes.last_mut().ok_or_else(|| {
+                    "FilletEdge needs a mesh; create one with Box/Sphere first".to_string()
+                })?;
+                let name = mesh.name.clone();
+                let before = mesh.triangle_count();
+                let result = fillet_mesh_edges(mesh, radius, segments);
+                let after = result.triangle_count();
+                *mesh = result;
+                Ok(format!(
+                    "Filleted edges of '{name}' r={radius} segments={segments}: {before} -> {after} triangles"
+                ))
+            }
+            "chamferedge" | "chamfer_edge" | "chamfer" => {
+                let distance = parsed.num(0, &["distance", "dist", "d"], 1.0)?;
+                require_positive("ChamferEdge distance", distance)?;
+                let mesh = self.meshes.last_mut().ok_or_else(|| {
+                    "ChamferEdge needs a mesh; create one with Box/Sphere first".to_string()
+                })?;
+                let name = mesh.name.clone();
+                let before = mesh.triangle_count();
+                let result = chamfer_mesh_edges(mesh, distance);
+                let after = result.triangle_count();
+                *mesh = result;
+                Ok(format!(
+                    "Chamfered edges of '{name}' distance={distance}: {before} -> {after} triangles"
+                ))
+            }
+            "shell" | "shellsolid" | "shell_solid" => {
+                let thickness = parsed.num(0, &["thickness", "t", "distance", "d"], 0.5)?;
+                require_positive("Shell thickness", thickness)?;
+                let mesh = self.meshes.last_mut().ok_or_else(|| {
+                    "Shell needs a mesh; create one with Box/Sphere first".to_string()
+                })?;
+                let name = mesh.name.clone();
+                let before = mesh.triangle_count();
+                let result = shell_mesh(mesh, thickness);
+                let after = result.triangle_count();
+                *mesh = result;
+                Ok(format!(
+                    "Shelled '{name}' thickness={thickness}: {before} -> {after} triangles"
+                ))
+            }
+            "wirecut" | "wire_cut" => {
+                let wire = self.curves.last().cloned().ok_or_else(|| {
+                    "WireCut needs a wire curve; create one with Rectangle/Circle first".to_string()
+                })?;
+                let mesh = self.meshes.last().cloned().ok_or_else(|| {
+                    "WireCut needs a mesh; create one first".to_string()
+                })?;
+                let base = if mesh.name.trim().is_empty() {
+                    "WireCut".to_string()
+                } else {
+                    mesh.name.clone()
+                };
+                let (mut inside, mut outside) = wire_cut(&mesh, &wire);
+                if inside.triangle_count() == 0 {
+                    return Err(
+                        "WireCut: the wire does not cut the mesh (no inside piece)".to_string(),
+                    );
+                }
+                inside.name = format!("{base}_inside");
+                outside.name = format!("{base}_outside");
+                self.meshes.pop();
+                let mut parts: Vec<String> = Vec::new();
+                if outside.triangle_count() > 0 {
+                    parts.push(format!("outside '{}'", outside.name));
+                    self.meshes.push(outside);
+                }
+                parts.push(format!("inside '{}'", inside.name));
+                self.meshes.push(inside);
+                Ok(format!("WireCut split '{base}' into {}", parts.join(" + ")))
+            }
+            "booleansplit" | "boolean_split" => {
+                let (index_a, index_b) =
+                    resolve_csg_pair(&self.meshes, &parsed, "BooleanSplit")?;
+                let mesh_a = self.meshes[index_a].clone();
+                let mesh_b = self.meshes[index_b].clone();
+                let base = if mesh_a.name.trim().is_empty() {
+                    "BooleanSplit".to_string()
+                } else {
+                    mesh_a.name.clone()
+                };
+                let (mut difference, mut intersection) = boolean_split(&mesh_a, &mesh_b);
+                difference.name = format!("{base}_difference");
+                intersection.name = format!("{base}_intersection");
+                let mut parts: Vec<String> = Vec::new();
+                if difference.triangle_count() > 0 {
+                    parts.push(format!("difference '{}'", difference.name));
+                }
+                if intersection.triangle_count() > 0 {
+                    parts.push(format!("intersection '{}'", intersection.name));
+                }
+                if parts.is_empty() {
+                    return Err(
+                        "BooleanSplit: both pieces are empty (the operands do not touch)"
+                            .to_string(),
+                    );
+                }
+                let (high, low) = if index_a > index_b {
+                    (index_a, index_b)
+                } else {
+                    (index_b, index_a)
+                };
+                self.meshes.remove(high);
+                self.meshes.remove(low);
+                if difference.triangle_count() > 0 {
+                    self.meshes.push(difference);
+                }
+                if intersection.triangle_count() > 0 {
+                    self.meshes.push(intersection);
+                }
+                Ok(format!("BooleanSplit of '{base}' into {}", parts.join(" + ")))
+            }
+            "cap" | "capholes" | "cap_holes" => {
+                let mesh = self.meshes.last_mut().ok_or_else(|| {
+                    "Cap needs a mesh; create one first".to_string()
+                })?;
+                let name = mesh.name.clone();
+                let before = mesh.triangle_count();
+                let result = cap_planar_mesh_holes(mesh);
+                let after = result.triangle_count();
+                *mesh = result;
+                Ok(format!(
+                    "Capped planar holes of '{name}': {before} -> {after} triangles"
+                ))
+            }
+            "mergecoplanar" | "merge_coplanar" | "mergeallcoplanarfaces" | "mergefaces"
+            | "merge_faces" => {
+                let mesh = self.meshes.last_mut().ok_or_else(|| {
+                    "MergeCoplanar needs a mesh; create one first".to_string()
+                })?;
+                let name = mesh.name.clone();
+                let before = mesh.triangle_count();
+                let result = merge_all_coplanar_faces(mesh);
+                let after = result.triangle_count();
+                *mesh = result;
+                Ok(format!(
+                    "Merged coplanar faces of '{name}': {before} -> {after} triangles"
+                ))
+            }
             "sliceplane" | "splitplane" | "clipplane" => {
                 let (origin, normal, cap) = parse_slice_plane(&parsed)?;
                 let index = self.meshes.len().checked_sub(1).ok_or_else(|| {
@@ -1068,7 +1214,8 @@ impl SceneDoc {
                  SlicePlane, SetMaterial, What, Clear, \
                  SubDBox, SubDSphere, SubDCylinder, SubDTorus, SubDPlane, SubDSubdivide, \
                  SubDExtrude, SubDInset, SubDCrease, SubDRemoveCrease, SubDScaleFace, \
-                 SubDDeleteFace, SubDReflect, SubDTab, ToggleSubD, ToNURBS"
+                 SubDDeleteFace, SubDReflect, SubDTab, ToggleSubD, ToNURBS, \
+                 FilletEdge, ChamferEdge, Shell, WireCut, BooleanSplit, Cap, MergeCoplanar"
             )),
         }
     }
@@ -1817,5 +1964,194 @@ fn mirror_brep_solid(solid: &BrepSolid, origin: Vec3, normal: Vec3) -> BrepSolid
         name: solid.name.clone(),
         faces,
         closed: solid.closed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openrhino_geom::mesh_volume_and_area;
+
+    fn mesh_volume(mesh: &TriMesh) -> f64 {
+        mesh_volume_and_area(mesh).0.abs()
+    }
+
+    fn approx_tol(actual: f64, expected: f64, tol: f64) {
+        assert!(
+            (actual - expected).abs() < tol,
+            "expected {actual} ~= {expected} (tol {tol})"
+        );
+    }
+
+    fn box_doc() -> SceneDoc {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Box 4 4 4").unwrap();
+        doc
+    }
+
+    #[test]
+    fn cli_fillet_and_chamfer_edge_keep_volume() {
+        let mut doc = box_doc();
+        let message = doc.apply_command("FilletEdge 0.5 3").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("Filleted"), "{message}");
+        assert_eq!(doc.meshes.len(), 1);
+        // Rounding convex edges trims a little material; the result
+        // stays a beveled box with (almost) the same volume.
+        assert!(doc.volume() > 0.85 * 64.0 && doc.volume() <= 64.0 + 1e-2,
+            "fillet volume {}", doc.volume());
+
+        let mut doc = box_doc();
+        doc.apply_command("ChamferEdge 0.5").unwrap();
+        assert_eq!(doc.meshes.len(), 1);
+        assert!(doc.volume() > 0.85 * 64.0 && doc.volume() <= 64.0 + 1e-2,
+            "chamfer volume {}", doc.volume());
+
+        // A non-convex pass on an already-beveled mesh still succeeds.
+        doc.apply_command("Fillet 0.25").unwrap();
+        doc.apply_command("Chamfer").unwrap();
+
+        // Invalid parameters and a missing mesh are errors.
+        assert!(box_doc().apply_command("FilletEdge -1").is_err());
+        assert!(box_doc().apply_command("ChamferEdge 0").is_err());
+        assert!(SceneDoc::default().apply_command("FilletEdge 1").is_err());
+        assert!(SceneDoc::default().apply_command("ChamferEdge 1").is_err());
+    }
+
+    #[test]
+    fn cli_shell_hollows_a_box() {
+        let mut doc = box_doc();
+        doc.apply_command("Shell 0.5").unwrap();
+        assert_eq!(doc.meshes.len(), 1);
+        // The enclosed volume is the wall material: the 4x4x4 outer box
+        // minus the 3x3x3 inner cavity = 37, with the rim walls closing it.
+        assert!(doc.meshes[0].triangle_count() > 12);
+        approx_tol(doc.volume(), 64.0 - 27.0, 0.5);
+
+        // A flat 10x10 sheet becomes a 0.5-thick slab.
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Plane 10 10").unwrap();
+        doc.apply_command("Shell 0.5").unwrap();
+        approx_tol(doc.volume(), 50.0, 0.5);
+
+        assert!(box_doc().apply_command("Shell 0").is_err());
+        assert!(SceneDoc::default().apply_command("Shell 1").is_err());
+    }
+
+    #[test]
+    fn cli_wirecut_splits_with_last_curve() {
+        let mut doc = box_doc();
+        // A 2x2 wire in the z=0 plane through an 4x4x4 box: the prism
+        // cuts a 2x2 column (height 4 -> 16) out of the box (48 left).
+        doc.apply_command("Rectangle 2 2").unwrap();
+        doc.apply_command("WireCut").unwrap();
+        assert_eq!(doc.meshes.len(), 2);
+        assert_eq!(doc.meshes[0].name, "Box_outside");
+        assert_eq!(doc.meshes[1].name, "Box_inside");
+        approx_tol(mesh_volume(&doc.meshes[0]), 48.0, 0.5);
+        approx_tol(mesh_volume(&doc.meshes[1]), 16.0, 0.5);
+        approx_tol(doc.volume(), 64.0, 0.5);
+
+        // Needs both a curve and a mesh.
+        assert!(box_doc().apply_command("WireCut").is_err());
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Rectangle 2 2").unwrap();
+        assert!(doc.apply_command("WireCut").is_err());
+    }
+
+    #[test]
+    fn cli_booleansplit_returns_difference_and_intersection() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Box 4 4 4").unwrap();
+        doc.apply_command("Box 4 4 4 2,0,0").unwrap();
+        doc.apply_command("BooleanSplit").unwrap();
+        assert_eq!(doc.meshes.len(), 2);
+        assert_eq!(doc.meshes[0].name, "Box_difference");
+        assert_eq!(doc.meshes[1].name, "Box_intersection");
+        approx_tol(mesh_volume(&doc.meshes[0]), 32.0, 1e-2);
+        approx_tol(mesh_volume(&doc.meshes[1]), 32.0, 1e-2);
+
+        // Needs two meshes.
+        assert!(box_doc().apply_command("BooleanSplit").is_err());
+    }
+
+    #[test]
+    fn cli_cap_closes_an_open_hole() {
+        // A box with its top face removed is open; cap restores it.
+        let mut doc = box_doc();
+        let open = delete_coplanar_top(&doc.meshes[0]);
+        let before = open.triangle_count();
+        doc.meshes[0] = open;
+        doc.apply_command("Cap").unwrap();
+        let after = doc.meshes[0].triangle_count();
+        assert!(after > before, "cap should add triangles: {before} -> {after}");
+        approx_tol(doc.volume(), 64.0, 1e-2);
+
+        // CapHoles alias; a closed mesh stays closed.
+        doc.apply_command("CapHoles").unwrap();
+        approx_tol(doc.volume(), 64.0, 1e-2);
+
+        assert!(SceneDoc::default().apply_command("Cap").is_err());
+    }
+
+    /// Removes every triangle of the box's top face (normal +z at z=2).
+    fn delete_coplanar_top(mesh: &TriMesh) -> TriMesh {
+        let mut result = TriMesh::new(&mesh.name);
+        for i in 0..mesh.triangle_count() {
+            let base = i * 3;
+            let idx = [
+                mesh.indices[base] as usize,
+                mesh.indices[base + 1] as usize,
+                mesh.indices[base + 2] as usize,
+            ];
+            let pts = idx.map(|k| Vec3::from_f32(mesh.positions[k]));
+            let top = pts.iter().all(|p| (p.z - 2.0).abs() < 1e-6);
+            if !top {
+                result.add_triangle(pts[0], pts[1], pts[2]);
+            }
+        }
+        result.compute_flat_normals();
+        result
+    }
+
+    #[test]
+    fn cli_merge_coplanar_faces_reduces_triangles() {
+        // A 2x2 grid of quads in one plane: 8 coplanar triangles that
+        // merge into a single face (2 triangles).
+        let mut grid = TriMesh::new("Grid");
+        for i in 0..2 {
+            for j in 0..2 {
+                let (x0, y0) = (i as f64, j as f64);
+                let (x1, y1) = (x0 + 1.0, y0 + 1.0);
+                grid.add_quad(
+                    Vec3::new(x0, y0, 0.0),
+                    Vec3::new(x1, y0, 0.0),
+                    Vec3::new(x1, y1, 0.0),
+                    Vec3::new(x0, y1, 0.0),
+                );
+            }
+        }
+        grid.compute_flat_normals();
+        assert_eq!(grid.triangle_count(), 8);
+        let mut doc = SceneDoc::default();
+        doc.meshes.push(grid);
+        doc.apply_command("MergeCoplanar").unwrap();
+        // The coplanar group collapses to the outer boundary loop; the
+        // exact count depends on the ear-clipping fallback, but it is
+        // strictly fewer triangles and the area is preserved.
+        let merged = doc.meshes[0].triangle_count();
+        assert!(merged < 8, "merge should reduce triangles: 8 -> {merged}");
+        approx_tol(doc.surface_area(), 4.0, 1e-6);
+
+        // On a box every face is already 2 triangles: the command
+        // succeeds and keeps the geometry intact.
+        let mut doc = box_doc();
+        doc.apply_command("MergeFaces").unwrap();
+        approx_tol(doc.volume(), 64.0, 1e-2);
+
+        // A missing mesh is an error.
+        assert!(SceneDoc::default().apply_command("MergeCoplanar").is_err());
     }
 }

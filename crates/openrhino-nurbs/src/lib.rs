@@ -13,6 +13,7 @@ pub mod ops;
 pub mod panel;
 pub mod step_nurbs;
 pub mod surface;
+pub mod surface_ops_r6;
 
 pub use brep::{project_curve_to_surface_uv, BrepEdge, BrepFace, BrepSolid, TrimLoop};
 pub use curve::{ControlPoint, NurbsCurve};

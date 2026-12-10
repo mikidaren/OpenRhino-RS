@@ -784,6 +784,123 @@ pub fn node_catalog() -> Vec<NodeSpec> {
                 output("back", Geometry, empty_geometry()),
             ],
         ),
+        spec(
+            "solid.fillet_edge",
+            "Fillet Edge",
+            Solid,
+            true,
+            "Pure node rounding every sharp manifold edge of a solid with a circular fillet of `radius`, split into `segments` strips (0 clamps to 1, values above 16 clamp to 16). Concave edges gain material; boundary, non-manifold and near-flat edges are untouched, and a non-positive radius returns the input unchanged.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("radius", Float, f(0.1)),
+                input("segments", Int, i(3)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "solid.chamfer_edge",
+            "Chamfer Edge",
+            Solid,
+            true,
+            "Pure node chamfering every sharp manifold edge of a solid: each adjacent face is trimmed by `distance` along the edge and bridged with a flat strip. A non-positive distance returns the input unchanged.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("distance", Float, f(0.1)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "solid.shell",
+            "Shell",
+            Solid,
+            true,
+            "Pure node hollowing a solid to the given wall `thickness` (clamped to 49% of the smallest bounding-box dimension): outer surface, inward-offset inner surface with reversed winding, and rim walls stitching every open boundary. A non-positive thickness returns the input unchanged.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("thickness", Float, f(0.1)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "solid.boolean_split",
+            "Boolean Split",
+            Solid,
+            true,
+            "Pure node splitting solid a by solid b into the part outside b and the part inside b (openrhino_geom::boolean_split). The two pieces partition a, and both keep a's color and PBR properties.",
+            vec![
+                input("a", Geometry, empty_geometry()),
+                input("b", Geometry, empty_geometry()),
+            ],
+            vec![
+                output("outside", Geometry, empty_geometry()),
+                output("inside", Geometry, empty_geometry()),
+            ],
+        ),
+        spec(
+            "solid.ellipsoid",
+            "Ellipsoid",
+            Solid,
+            true,
+            "Pure node creating an exact NURBS ellipsoid (openrhino_nurbs::nurbs_ellipsoid) at a centre with semi-axes rx/ry/rz, tessellated at u_steps x v_steps into a display mesh.",
+            vec![
+                input("center", Vec3, v(0.0, 0.0, 0.0)),
+                input("rx", Float, f(1.0)),
+                input("ry", Float, f(1.0)),
+                input("rz", Float, f(1.0)),
+                input("u_steps", Int, i(24)),
+                input("v_steps", Int, i(16)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "solid.tcone",
+            "Truncated Cone",
+            Solid,
+            true,
+            "Pure node creating an exact NURBS truncated cone / frustum (openrhino_nurbs::nurbs_truncated_cone) rising from a base point with bottom and top radii and a height, tessellated at u_steps x v_steps into a display mesh.",
+            vec![
+                input("base", Vec3, v(0.0, 0.0, 0.0)),
+                input("bottom_radius", Float, f(2.0)),
+                input("top_radius", Float, f(1.0)),
+                input("height", Float, f(4.0)),
+                input("u_steps", Int, i(24)),
+                input("v_steps", Int, i(8)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "solid.pyramid",
+            "Pyramid",
+            Solid,
+            true,
+            "Pure node creating an exact NURBS regular pyramid / frustum (openrhino_nurbs::nurbs_pyramid) from a base centre, side count, base radius, height and top radius (0 = apex), tessellated at u_steps x v_steps into a display mesh.",
+            vec![
+                input("base", Vec3, v(0.0, 0.0, 0.0)),
+                input("sides", Int, i(4)),
+                input("radius", Float, f(2.0)),
+                input("height", Float, f(4.0)),
+                input("top_radius", Float, f(0.0)),
+                input("u_steps", Int, i(16)),
+                input("v_steps", Int, i(8)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "solid.tube",
+            "Tube",
+            Solid,
+            true,
+            "Pure node creating an exact NURBS hollow cylinder / tube solid (openrhino_nurbs::nurbs_tube) along +Z from a base point with outer/inner radii and a height, tessellated at u_steps x v_steps into a display mesh.",
+            vec![
+                input("base", Vec3, v(0.0, 0.0, 0.0)),
+                input("outer_radius", Float, f(1.0)),
+                input("inner_radius", Float, f(0.5)),
+                input("height", Float, f(2.0)),
+                input("u_steps", Int, i(24)),
+                input("v_steps", Int, i(8)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
         // ---- NURBS exact surfaces/solids (pure) -------------------------
         spec(
             "nurbs.cylinder",
@@ -1667,6 +1784,74 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             vec![output("geometry", Geometry, empty_geometry())],
         ),
         spec(
+            "transform.bend",
+            "Bend",
+            Transform,
+            true,
+            "Pure node bending a geometry into a circular arc in the XY plane (openrhino_geom::bend_mesh): the bend runs along +X from the bounding-box minimum, the neutral axis is the bounding-box centre line in Y, and angle_deg is spread over the X length. Errors when the radius would fold the mesh.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("angle_deg", Float, f(90.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "transform.taper",
+            "Taper",
+            Transform,
+            true,
+            "Pure node tapering a geometry linearly along Z (openrhino_geom::taper_mesh): the bounding-box bottom keeps its XY size while the top is scaled by top_scale about the vertical axis through the bounding-box centre.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("top_scale", Float, f(0.5)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "transform.stretch",
+            "Stretch",
+            Transform,
+            true,
+            "Pure node stretching a geometry along an axis by factor, anchored at origin (openrhino_geom::stretch_mesh): points on the plane through origin normal to axis stay fixed and points further along the axis move proportionally further.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("factor", Float, f(2.0)),
+                input("origin", Vec3, v(0.0, 0.0, 0.0)),
+                input("axis", Vec3, v(0.0, 0.0, 1.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "transform.shear",
+            "Shear",
+            Transform,
+            true,
+            "Pure node shearing a geometry so X and Y offsets grow linearly with height above the bounding-box bottom (openrhino_geom::shear_mesh): x' = x + shear_x*(z - z_min), y' = y + shear_y*(z - z_min); the base layer stays fixed and Z is unchanged.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("shear_x", Float, f(0.5)),
+                input("shear_y", Float, f(0.0)),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
+            "transform.cage_edit",
+            "Cage Edit",
+            Transform,
+            true,
+            "Pure node deforming a geometry with a free-form (FFD) Bernstein lattice (openrhino_geom::cage_edit_ffd): the lattice spans origin to origin + size with per-axis polynomial degrees degree_x/y/z, and displacements holds (dx+1)(dy+1)(dz+1) control offsets in X-major order (index = i + (dx+1)(j + (dy+1)k)). An empty displacement list is the identity; vertices outside the lattice are unchanged.",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("origin", Vec3, v(-1.0, -1.0, -1.0)),
+                input("size", Vec3, v(2.0, 2.0, 2.0)),
+                input("degree_x", Int, i(1)),
+                input("degree_y", Int, i(1)),
+                input("degree_z", Int, i(1)),
+                input("displacements", Vec3List, empty_vec3_list()),
+            ],
+            vec![output("geometry", Geometry, empty_geometry())],
+        ),
+        spec(
             "transform.linear_array",
             "Linear Array",
             Transform,
@@ -2150,7 +2335,7 @@ mod tests {
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 133);
+        assert_eq!(catalog.len(), 146);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -2232,6 +2417,11 @@ mod tests {
             "transform.rotate_axis",
             "transform.scale",
             "transform.twist",
+            "transform.bend",
+            "transform.taper",
+            "transform.stretch",
+            "transform.shear",
+            "transform.cage_edit",
             "transform.linear_array",
             "transform.polar_array",
             "transform.merge",
@@ -2282,6 +2472,14 @@ mod tests {
             "solid.boolean_difference",
             "solid.boolean_intersection",
             "solid.slice_plane",
+            "solid.fillet_edge",
+            "solid.chamfer_edge",
+            "solid.shell",
+            "solid.boolean_split",
+            "solid.ellipsoid",
+            "solid.tcone",
+            "solid.pyramid",
+            "solid.tube",
             "arch.sweep_profile",
             "arch.glass_curtain",
             "block.instance_array",
@@ -2570,6 +2768,84 @@ mod tests {
         );
         assert_eq!(scale_xyz.outputs.len(), 1);
         assert_eq!(scale_xyz.outputs[0].pin_type, PinType::Geometry);
+    }
+
+    #[test]
+    fn r6_solid_and_udt_node_shapes() {
+        let catalog = node_catalog();
+
+        for kind in [
+            "solid.fillet_edge",
+            "solid.chamfer_edge",
+            "solid.shell",
+            "solid.boolean_split",
+            "solid.ellipsoid",
+            "solid.tcone",
+            "solid.pyramid",
+            "solid.tube",
+        ] {
+            let node = find(&catalog, kind);
+            assert!(node.is_pure, "{kind} must be pure");
+            assert_eq!(
+                node.category,
+                crate::types::NodeCategory::Solid,
+                "{kind} category"
+            );
+        }
+        for kind in [
+            "transform.bend",
+            "transform.taper",
+            "transform.stretch",
+            "transform.shear",
+            "transform.cage_edit",
+        ] {
+            let node = find(&catalog, kind);
+            assert!(node.is_pure, "{kind} must be pure");
+            assert_eq!(
+                node.category,
+                crate::types::NodeCategory::Transform,
+                "{kind} category"
+            );
+            assert_eq!(node.inputs[0].id, "geometry");
+            assert_eq!(node.inputs[0].pin_type, PinType::Geometry);
+            assert_eq!(node.outputs.len(), 1, "{kind} outputs");
+            assert_eq!(node.outputs[0].pin_type, PinType::Geometry);
+        }
+
+        let split = find(&catalog, "solid.boolean_split");
+        assert_eq!(
+            split
+                .outputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type))
+                .collect::<Vec<_>>(),
+            vec![
+                ("outside", PinType::Geometry),
+                ("inside", PinType::Geometry)
+            ]
+        );
+
+        let tube = find(&catalog, "solid.tube");
+        assert_eq!(
+            tube.inputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type))
+                .collect::<Vec<_>>(),
+            vec![
+                ("base", PinType::Vec3),
+                ("outer_radius", PinType::Float),
+                ("inner_radius", PinType::Float),
+                ("height", PinType::Float),
+                ("u_steps", PinType::Int),
+                ("v_steps", PinType::Int),
+            ]
+        );
+
+        let cage = find(&catalog, "transform.cage_edit");
+        assert_eq!(cage.inputs.len(), 7);
+        assert_eq!(cage.inputs[3].default_value, Some(PinValue::Int(1)));
+        assert_eq!(cage.inputs[6].id, "displacements");
+        assert_eq!(cage.inputs[6].pin_type, PinType::Vec3List);
     }
     #[test]
     fn nurbs_high_order_pin_shapes() {

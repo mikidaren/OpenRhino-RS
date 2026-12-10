@@ -1,7 +1,10 @@
 //! Transform pure node evaluators (move, rotate, scale, mirror, twist, arrays,
 //! merge) and viewport output execution.
 
-use openrhino_geom::{linear_array, mirror_mesh, polar_array, twist_mesh, TriMesh};
+use openrhino_geom::{
+    bend_mesh, cage_edit_ffd, linear_array, mirror_mesh, polar_array, shear_mesh, stretch_mesh,
+    taper_mesh, twist_mesh, GeomError, TriMesh, Vec3,
+};
 
 use super::{clamp_u8, clamp_usize, finite_or, merge_two, Evaluator};
 use crate::graph::NodeInstance;
@@ -50,6 +53,63 @@ impl<'a> Evaluator<'a> {
                     PinValue::Geometry(twist_mesh(&mesh, angle)),
                 )]
             }
+            "transform.bend" => {
+                let mesh = self.in_geometry(node, "geometry");
+                let angle = finite_or(self.in_f64(node, "angle_deg"), 90.0);
+                let mesh = self.deform_mesh(node, "transform.bend", bend_mesh(&mesh, angle));
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
+            "transform.taper" => {
+                let mesh = self.in_geometry(node, "geometry");
+                let top_scale = finite_or(self.in_f64(node, "top_scale"), 0.5);
+                let mesh = self.deform_mesh(node, "transform.taper", taper_mesh(&mesh, top_scale));
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
+            "transform.stretch" => {
+                let mesh = self.in_geometry(node, "geometry");
+                let factor = finite_or(self.in_f64(node, "factor"), 2.0);
+                let origin = self.in_vec3(node, "origin");
+                let axis = self.in_vec3(node, "axis");
+                let mesh = self.deform_mesh(
+                    node,
+                    "transform.stretch",
+                    stretch_mesh(&mesh, factor, origin, axis),
+                );
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
+            "transform.shear" => {
+                let mesh = self.in_geometry(node, "geometry");
+                let shear_x = finite_or(self.in_f64(node, "shear_x"), 0.5);
+                let shear_y = finite_or(self.in_f64(node, "shear_y"), 0.0);
+                let mesh = self.deform_mesh(
+                    node,
+                    "transform.shear",
+                    shear_mesh(&mesh, shear_x, shear_y),
+                );
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
+            "transform.cage_edit" => {
+                let mesh = self.in_geometry(node, "geometry");
+                let origin = self.in_vec3(node, "origin");
+                let size = self.in_vec3(node, "size");
+                let dx = clamp_usize(self.in_i64(node, "degree_x"), 0, 8);
+                let dy = clamp_usize(self.in_i64(node, "degree_y"), 0, 8);
+                let dz = clamp_usize(self.in_i64(node, "degree_z"), 0, 8);
+                let expected = (dx + 1) * (dy + 1) * (dz + 1);
+                let mut displacements: Vec<Vec3> = match self.resolve_input(node, "displacements") {
+                    PinValue::Vec3List(values) => values,
+                    _ => Vec::new(),
+                };
+                if displacements.is_empty() {
+                    displacements = vec![Vec3::zero(); expected];
+                }
+                let mesh = self.deform_mesh(
+                    node,
+                    "transform.cage_edit",
+                    cage_edit_ffd(&mesh, origin, size, (dx, dy, dz), &displacements),
+                );
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
             "transform.linear_array" => {
                 let mesh = self.in_geometry(node, "geometry");
                 let count = clamp_usize(self.in_i64(node, "count"), 1, 128);
@@ -86,6 +146,23 @@ impl<'a> Evaluator<'a> {
             _ => return None,
         };
         Some(outputs)
+    }
+
+    /// Maps a fallible mesh deformation result: failures become a node
+    /// warning and an empty mesh instead of aborting the graph.
+    fn deform_mesh(
+        &mut self,
+        node: &NodeInstance,
+        label: &str,
+        result: Result<TriMesh, GeomError>,
+    ) -> TriMesh {
+        match result {
+            Ok(mesh) => mesh,
+            Err(e) => {
+                self.diagnose(Some(&node.id), "warning", format!("{label}: {e}"));
+                TriMesh::new("")
+            }
+        }
     }
 
     pub(super) fn execute_viewport(&mut self, node: &NodeInstance) {

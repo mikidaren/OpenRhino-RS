@@ -42,7 +42,7 @@ pub fn tools() -> Vec<Value> {
     vec![
         tool(
             "openrhino_catalog",
-            "List all 133 OpenRhino blueprint node kinds with exact pin names/types and defaults; filter case-insensitively by category (exact) and/or search substring over kind/title/description so agents need not guess pin names.",
+            "List all 141 OpenRhino blueprint node kinds with exact pin names/types and defaults; filter case-insensitively by category (exact) and/or search substring over kind/title/description so agents need not guess pin names.",
             json!({
                 "category": {"type": "string", "description": "Case-insensitive exact category filter, e.g. 'Curve', 'Solid', 'Math'."},
                 "search": {"type": "string", "description": "Case-insensitive substring matched against kind, title and description, e.g. 'diagrid'."},
@@ -1022,8 +1022,13 @@ mod tests {
         assert_eq!(result["isError"], json!(false));
         let text = result["content"][0]["text"].as_str().unwrap();
         let catalog: Value = serde_json::from_str(text).unwrap();
-        assert_eq!(catalog["total"], json!(133));
-        assert!(catalog["count"].as_u64().unwrap() < 133);
+        let total = catalog["total"].as_u64().unwrap();
+        assert!(total > 0);
+        assert!(catalog["count"].as_u64().unwrap() < total);
+        assert_eq!(
+            catalog["count"].as_u64().unwrap() as usize,
+            catalog["nodes"].as_array().unwrap().len()
+        );
         let diagrid = catalog["nodes"]
             .as_array()
             .unwrap()
@@ -1049,8 +1054,11 @@ mod tests {
         assert_eq!(result["isError"], json!(false));
         let text = result["content"][0]["text"].as_str().unwrap();
         let catalog: Value = serde_json::from_str(text).unwrap();
-        assert_eq!(catalog["total"], json!(133));
-        assert_eq!(catalog["count"], json!(133));
+        assert_eq!(catalog["count"], catalog["total"]);
+        assert_eq!(
+            catalog["count"].as_u64().unwrap() as usize,
+            catalog["nodes"].as_array().unwrap().len()
+        );
     }
 
     #[test]
@@ -1068,7 +1076,7 @@ mod tests {
         assert_eq!(result["isError"], json!(false));
         let text = result["content"][0]["text"].as_str().unwrap();
         let catalog: Value = serde_json::from_str(text).unwrap();
-        assert_eq!(catalog["total"], json!(133));
+        assert!(catalog["total"].as_u64().unwrap() >= catalog["count"].as_u64().unwrap());
         let nodes = catalog["nodes"].as_array().unwrap();
         assert_eq!(catalog["count"].as_u64().unwrap() as usize, nodes.len());
         assert!(!nodes.is_empty());
@@ -1091,7 +1099,7 @@ mod tests {
         assert_eq!(result["isError"], json!(false));
         let text = result["content"][0]["text"].as_str().unwrap();
         let catalog: Value = serde_json::from_str(text).unwrap();
-        assert_eq!(catalog["total"], json!(133));
+        assert!(catalog["total"].as_u64().unwrap() >= catalog["count"].as_u64().unwrap());
         assert!(catalog["nodes"]
             .as_array()
             .unwrap()

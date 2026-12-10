@@ -325,7 +325,7 @@ export type OsnapKind =
   | "Quad"
   | "Grid";
 
-/** One key per OsnapKind. All keys are optional so older saved states stay valid; missing keys default to true. */
+/** One key per OsnapKind. All keys are optional so older saved states stay valid; missing keys fall back to DEFAULT_OSNAP_FILTERS. */
 export interface OsnapFilters {
   end?: boolean;
   near?: boolean;
@@ -338,6 +338,20 @@ export interface OsnapFilters {
   quad?: boolean;
   grid?: boolean;
 }
+
+/** Rhino defaults: End/Near/Point/Mid/Cen/Grid on; Int/Perp/Tan/Quad off. */
+export const DEFAULT_OSNAP_FILTERS: Required<OsnapFilters> = {
+  end: true,
+  near: true,
+  point: true,
+  mid: true,
+  cen: true,
+  int: false,
+  perp: false,
+  tan: false,
+  quad: false,
+  grid: true,
+};
 
 export interface SnapHit {
   point: [number, number, number];

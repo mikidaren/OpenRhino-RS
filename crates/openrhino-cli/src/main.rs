@@ -1059,15 +1059,16 @@ mod tests {
     }
 
     #[test]
-    fn cli_catalog_lists_all_133_nodes_and_filters_by_search() {
+    fn cli_catalog_lists_all_nodes_and_filters_by_search() {
         let all = run(&args(&["catalog", "--json"])).unwrap();
-        assert_eq!(all["total"], json!(133));
-        assert_eq!(all["count"], json!(133));
-        assert_eq!(all["nodes"].as_array().unwrap().len(), 133);
+        let total = all["total"].as_u64().unwrap();
+        assert!(total > 0);
+        assert_eq!(all["count"].as_u64().unwrap(), total);
+        assert_eq!(all["nodes"].as_array().unwrap().len() as u64, total);
 
         let searched = run(&args(&["catalog", "--search", "diagrid", "--json"])).unwrap();
-        assert_eq!(searched["total"], json!(133));
-        assert!(searched["count"].as_u64().unwrap() < 133);
+        assert_eq!(searched["total"].as_u64().unwrap(), total);
+        assert!(searched["count"].as_u64().unwrap() < total);
         let diagrid = searched["nodes"]
             .as_array()
             .unwrap()
@@ -1096,8 +1097,10 @@ mod tests {
 
     #[test]
     fn cli_catalog_filters_by_category() {
+        let all = run(&args(&["catalog"])).unwrap();
+        let total = all["total"].as_u64().unwrap();
         let curves = run(&args(&["catalog", "--category", "Curve"])).unwrap();
-        assert_eq!(curves["total"], json!(133));
+        assert_eq!(curves["total"].as_u64().unwrap(), total);
         let nodes = curves["nodes"].as_array().unwrap();
         assert_eq!(curves["count"].as_u64().unwrap() as usize, nodes.len());
         assert!(!nodes.is_empty());
@@ -1117,7 +1120,7 @@ mod tests {
             "fillet",
         ]))
         .unwrap();
-        assert_eq!(combined["total"], json!(133));
+        assert_eq!(combined["total"].as_u64().unwrap(), total);
         assert!(combined["nodes"]
             .as_array()
             .unwrap()
@@ -1127,7 +1130,7 @@ mod tests {
 
         // Unknown category yields an empty, well-formed result (not an error).
         let none = run(&args(&["catalog", "--category", "NoSuchCategory"])).unwrap();
-        assert_eq!(none["total"], json!(133));
+        assert_eq!(none["total"].as_u64().unwrap(), total);
         assert_eq!(none["count"], json!(0));
         assert!(none["nodes"].as_array().unwrap().is_empty());
     }

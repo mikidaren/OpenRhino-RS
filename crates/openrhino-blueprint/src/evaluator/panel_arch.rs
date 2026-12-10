@@ -351,7 +351,7 @@ fn chamfer_box_mesh(width: f64, depth: f64, height: f64, bevel_in: f64, center: 
 /// Copies name, color and PBR fields from a non-empty `source` mesh
 /// onto `mesh`. Used by the CSG / slice nodes so the `a` operand's
 /// material survives even when a backend path rebuilds the mesh.
-fn preserve_pbr_from(mut mesh: TriMesh, source: &TriMesh) -> TriMesh {
+pub(super) fn preserve_pbr_from(mut mesh: TriMesh, source: &TriMesh) -> TriMesh {
     if source.triangle_count() > 0 {
         mesh.color = source.color;
         mesh.opacity = source.opacity;

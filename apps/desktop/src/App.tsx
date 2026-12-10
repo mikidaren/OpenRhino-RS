@@ -116,6 +116,7 @@ import type {
   Vec3,
   ViewportLayout,
 } from "./types/blueprint";
+import { DEFAULT_OSNAP_FILTERS } from "./types/blueprint";
 
 import type {
   AidKey,
@@ -296,8 +297,14 @@ export default function App() {
   const [hoverPoint, setHoverPoint] = useState<Pt>([0, 0, 0]);
   const [osnapFilters, setOsnapFilters] = useState<OsnapFilters>({
     end: true,
+    near: true,
+    point: true,
     mid: true,
     cen: true,
+    int: false,
+    perp: false,
+    tan: false,
+    quad: false,
     grid: true,
   });
   const [splitRatio, setSplitRatio] = useState(0.68);
@@ -1518,7 +1525,7 @@ export default function App() {
 
   const toggleOsnapFilter = useCallback((key: keyof OsnapFilters) => {
     setOsnapFilters((prev) => {
-      const next = { ...prev, [key]: !prev[key] };
+      const next = { ...prev, [key]: !(prev[key] ?? DEFAULT_OSNAP_FILTERS[key]) };
       osnapFiltersRef.current = next;
       return next;
     });

@@ -42,7 +42,9 @@ import type { Pt } from "../geometry/math";
 import {
   addEdge,
   addQuad,
+  addQuadOriented,
   addTri,
+  addTriOriented,
   circlePoints,
   extrudeCurveMesh,
   linearArrayMesh,
@@ -64,6 +66,16 @@ import {
   twistMesh,
 } from "../geometry/meshBuilders";
 import { transformMeshLocal } from "../geometry/localOps";
+import {
+  cloneSubDCage,
+  createSubDBoxCage,
+  createSubDCylinderCage,
+  createSubDSphereCage,
+  createSubDTorusCage,
+  extrudeSubDFace,
+  subdCageToMesh,
+} from "../geometry/subd";
+import type { SubDCage } from "../geometry/subd";
 import {
   buildCatalog,
   bv,
@@ -104,6 +116,24 @@ function pinGeometry(value: PinValue | undefined): TriMeshData {
   if (value?.kind === "Geometry") return value.value;
   if (value?.kind === "GeometryList") return mergeMeshes(value.value);
   return emptyMeshData("");
+}
+/** R6-1e: scalar-list coercions mirroring Rust `in_float_list` / vec3-list getters. */
+function pinFloatListLocal(value: PinValue | undefined): number[] {
+  if (value?.kind === "FloatList") return [...value.value];
+  if (value?.kind === "Float" || value?.kind === "Int") return [value.value];
+  return [];
+}
+function pinVec3ListLocal(value: PinValue | undefined): Vec3[] {
+  if (value?.kind === "Vec3List") {
+    return value.value.map((p) => ({ x: p.x, y: p.y, z: p.z }));
+  }
+  if (value?.kind === "Vec3") return [{ x: value.value.x, y: value.value.y, z: value.value.z }];
+  return [];
+}
+function pinGeometryListLocal(value: PinValue | undefined): TriMeshData[] {
+  if (value?.kind === "GeometryList") return [...value.value];
+  if (value?.kind === "Geometry") return [value.value];
+  return [];
 }
 
 /* ===================================================================== */
@@ -1908,6 +1938,1419 @@ function instanceArrayMeshLocal(
   return merged;
 }
 
+/* ===================================================================== */
+/* R6-1e: browser-preview ports for the remaining Rust catalog nodes      */
+/* (math.graph_mapper, list.*, nurbs.*, panel.*, arch.*, subd.*,          */
+/* transform.color_pattern/orient, solid.chamfer_box). Exact-kernel B-Rep */
+/* outputs have no TS PinType, so these emit tessellated previews.        */
+/* ===================================================================== */
+
+const R6_MAX_LIST_COUNT = 100_000;
+const R6_MAX_EXPR_DEPTH = 100;
+
+/** `math.graph_mapper` shape curves (port of Rust `GraphShape::map`). */
+function graphMapperShapeLocal(kind: string, t: number, p0: number, p1: number): number | null {
+  switch (kind) {
+    case "bezier": {
+      const a = Math.min(1, Math.max(0, p0));
+      const b = Math.min(1, Math.max(0, p1));
+      const xAt = (s: number) => {
+        const u = 1 - s;
+        return 3 * u * u * s * a + 3 * u * s * s * b + s * s * s;
+      };
+      const yAt = (s: number) => {
+        const u = 1 - s;
+        return 3 * u * s * s + s * s * s;
+      };
+      let lo = 0;
+      let hi = 1;
+      for (let i = 0; i < 40; i += 1) {
+        const mid = 0.5 * (lo + hi);
+        if (xAt(mid) < t) lo = mid;
+        else hi = mid;
+      }
+      return yAt(0.5 * (lo + hi));
+    }
+    case "gaussian": {
+      const sigma = Math.abs(p1) < 1e-9 ? 1e-9 : Math.abs(p1);
+      return Math.exp(-((t - p0) * (t - p0)) / (2 * sigma * sigma));
+    }
+    case "sine":
+      return Math.sin(Math.PI * (p1 * t + p0));
+    case "power": {
+      const blend = Math.min(1, Math.abs(p1));
+      return (1 - blend) * Math.pow(t, p0) + blend * t;
+    }
+    default:
+      return null;
+  }
+}
+
+function graphMapperLocal(
+  values: number[], kindText: string, p0In: number, p1In: number,
+): { values: number[]; unknownKind: boolean } {
+  const kind = kindText.trim() === "" ? "bezier" : kindText.trim().toLowerCase();
+  const p0 = finiteOr(p0In, 0.5);
+  const p1 = finiteOr(p1In, 0.5);
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const v of values) {
+    if (Number.isFinite(v)) {
+      lo = Math.min(lo, v);
+      hi = Math.max(hi, v);
+    }
+  }
+  const span = hi - lo;
+  const normalized = values.map((v) =>
+    !Number.isFinite(v) || !(span > 0) ? 0 : Math.min(1, Math.max(0, (v - lo) / span)),
+  );
+  const probe = graphMapperShapeLocal(kind, 0, p0, p1);
+  if (probe === null) {
+    return { values: values.map((v) => finiteOr(v, 0)), unknownKind: true };
+  }
+  return {
+    values: normalized.map((t) => finiteOr(graphMapperShapeLocal(kind, t, p0, p1) ?? 0, 0)),
+    unknownKind: false,
+  };
+}
+
+/** Linear remap identical to Rust `remap_value` (collapsed range -> out_min). */
+function remapFloatLocal(
+  value: number, inMin: number, inMax: number, outMin: number, outMax: number,
+): number {
+  const range = inMax - inMin;
+  const mapped = range === 0 ? outMin : outMin + ((value - inMin) / range) * (outMax - outMin);
+  return finiteOr(mapped, outMin);
+}
+
+/** Rust `broadcast_float`: empty reads 0, short lists clamp to their last element. */
+function broadcastFloatLocal(values: number[], index: number): number {
+  if (values.length === 0) return 0;
+  return values[Math.min(index, values.length - 1)] as number;
+}
+
+/* ---- list.eval_expr: safe expression language (port of lists.rs) ---- */
+
+type ExprTokenLocal =
+  | { kind: "num"; value: number }
+  | { kind: "ident"; name: string }
+  | { kind: "op"; op: string }
+  | { kind: "lparen" }
+  | { kind: "rparen" }
+  | { kind: "comma" };
+
+type ExprNodeLocal =
+  | { type: "num"; value: number }
+  | { type: "var"; name: string }
+  | { type: "neg"; arg: ExprNodeLocal }
+  | { type: "bin"; op: string; left: ExprNodeLocal; right: ExprNodeLocal }
+  | { type: "call"; name: string; args: ExprNodeLocal[] };
+
+function tokenizeExprLocal(text: string): ExprTokenLocal[] {
+  const tokens: ExprTokenLocal[] = [];
+  let pos = 0;
+  const isDigit = (c: string | undefined) => c !== undefined && c >= "0" && c <= "9";
+  while (pos < text.length) {
+    const ch = text[pos] as string;
+    if (/\s/.test(ch)) {
+      pos += 1;
+      continue;
+    }
+    if ("+-*/%^".includes(ch)) {
+      tokens.push({ kind: "op", op: ch });
+      pos += 1;
+      continue;
+    }
+    if (ch === "(") {
+      tokens.push({ kind: "lparen" });
+      pos += 1;
+      continue;
+    }
+    if (ch === ")") {
+      tokens.push({ kind: "rparen" });
+      pos += 1;
+      continue;
+    }
+    if (ch === ",") {
+      tokens.push({ kind: "comma" });
+      pos += 1;
+      continue;
+    }
+    if (isDigit(ch) || (ch === "." && isDigit(text[pos + 1]))) {
+      const start = pos;
+      while (pos < text.length && isDigit(text[pos])) pos += 1;
+      if (text[pos] === ".") {
+        pos += 1;
+        while (pos < text.length && isDigit(text[pos])) pos += 1;
+      }
+      if (text[pos] === "e" || text[pos] === "E") {
+        const save = pos;
+        pos += 1;
+        if (text[pos] === "+" || text[pos] === "-") pos += 1;
+        if (isDigit(text[pos])) {
+          while (pos < text.length && isDigit(text[pos])) pos += 1;
+        } else {
+          pos = save;
+        }
+      }
+      const numText = text.slice(start, pos);
+      const value = Number.parseFloat(numText);
+      if (!Number.isFinite(value) && Number.isNaN(value)) {
+        throw new Error(`invalid number '${numText}'`);
+      }
+      tokens.push({ kind: "num", value });
+      continue;
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      const start = pos;
+      while (pos < text.length && /[A-Za-z0-9_]/.test(text[pos] as string)) pos += 1;
+      tokens.push({ kind: "ident", name: text.slice(start, pos).toLowerCase() });
+      continue;
+    }
+    throw new Error(`unexpected character '${ch}'`);
+  }
+  return tokens;
+}
+
+class ExprParserLocal {
+  private pos = 0;
+
+  constructor(private readonly tokens: ExprTokenLocal[]) {}
+
+  parseAll(): ExprNodeLocal {
+    const expr = this.parseAdd(0);
+    if (this.pos !== this.tokens.length) {
+      throw new Error("unexpected trailing tokens in expression");
+    }
+    return expr;
+  }
+
+  private peek(): ExprTokenLocal | undefined {
+    return this.tokens[this.pos];
+  }
+
+  private bump(): ExprTokenLocal | undefined {
+    const tok = this.tokens[this.pos];
+    if (tok !== undefined) this.pos += 1;
+    return tok;
+  }
+
+  private checkDepth(depth: number): void {
+    if (depth > R6_MAX_EXPR_DEPTH) throw new Error("expression is nested too deeply");
+  }
+
+  private parseAdd(depth: number): ExprNodeLocal {
+    this.checkDepth(depth);
+    let left = this.parseMul(depth);
+    for (;;) {
+      const tok = this.peek();
+      if (tok?.kind !== "op" || (tok.op !== "+" && tok.op !== "-")) break;
+      this.bump();
+      const right = this.parseMul(depth);
+      left = { type: "bin", op: tok.op, left, right };
+    }
+    return left;
+  }
+
+  private parseMul(depth: number): ExprNodeLocal {
+    let left = this.parseUnary(depth);
+    for (;;) {
+      const tok = this.peek();
+      let op: string;
+      if (tok?.kind === "op" && (tok.op === "*" || tok.op === "/" || tok.op === "%")) {
+        this.bump();
+        op = tok.op;
+      } else if (tok?.kind === "num" || tok?.kind === "ident" || tok?.kind === "lparen") {
+        op = "*"; // implicit multiplication: 2t, 3(t + 1), (a)(b)
+      } else {
+        break;
+      }
+      const right = this.parseUnary(depth);
+      left = { type: "bin", op, left, right };
+    }
+    return left;
+  }
+
+  private parseUnary(depth: number): ExprNodeLocal {
+    this.checkDepth(depth);
+    const tok = this.peek();
+    if (tok?.kind === "op" && tok.op === "-") {
+      this.bump();
+      return { type: "neg", arg: this.parseUnary(depth + 1) };
+    }
+    if (tok?.kind === "op" && tok.op === "+") {
+      this.bump();
+      return this.parseUnary(depth + 1);
+    }
+    return this.parsePow(depth);
+  }
+
+  private parsePow(depth: number): ExprNodeLocal {
+    const base = this.parsePrimary(depth);
+    const tok = this.peek();
+    if (tok?.kind === "op" && tok.op === "^") {
+      this.bump();
+      const exponent = this.parseUnary(depth + 1); // right-associative
+      return { type: "bin", op: "^", left: base, right: exponent };
+    }
+    return base;
+  }
+
+  private parsePrimary(depth: number): ExprNodeLocal {
+    const tok = this.bump();
+    if (tok === undefined) throw new Error("unexpected end of expression");
+    if (tok.kind === "num") return { type: "num", value: tok.value };
+    if (tok.kind === "ident") {
+      if (this.peek()?.kind === "lparen") {
+        this.bump();
+        const args: ExprNodeLocal[] = [];
+        if (this.peek()?.kind !== "rparen") {
+          for (;;) {
+            args.push(this.parseAdd(depth + 1));
+            if (this.peek()?.kind === "comma") {
+              this.bump();
+              continue;
+            }
+            break;
+          }
+        }
+        if (this.bump()?.kind !== "rparen") {
+          throw new Error(`expected ')' after arguments to '${tok.name}'`);
+        }
+        return { type: "call", name: tok.name, args };
+      }
+      return { type: "var", name: tok.name };
+    }
+    if (tok.kind === "lparen") {
+      const expr = this.parseAdd(depth + 1);
+      if (this.bump()?.kind !== "rparen") throw new Error("expected ')' in expression");
+      return expr;
+    }
+    throw new Error("unexpected token in expression");
+  }
+}
+
+function applyExprFunctionLocal(name: string, args: number[]): number {
+  const arity = (want: number) => {
+    if (args.length !== want) throw new Error(`${name} expects ${want} arguments, got ${args.length}`);
+  };
+  switch (name) {
+    case "pow":
+      arity(2);
+      return Math.pow(args[0] as number, args[1] as number);
+    case "atan2":
+      arity(2);
+      return Math.atan2(args[0] as number, args[1] as number);
+    case "min":
+      if (args.length === 0) throw new Error("min expects at least 1 argument");
+      return args.reduce((a, b) => Math.min(a, b), Infinity);
+    case "max":
+      if (args.length === 0) throw new Error("max expects at least 1 argument");
+      return args.reduce((a, b) => Math.max(a, b), -Infinity);
+    case "clamp": {
+      arity(3);
+      const lo = Math.min(args[1] as number, args[2] as number);
+      const hi = Math.max(args[1] as number, args[2] as number);
+      return Math.max(lo, Math.min(hi, args[0] as number));
+    }
+    case "lerp":
+      arity(3);
+      return (args[0] as number) + ((args[1] as number) - (args[0] as number)) * (args[2] as number);
+    default:
+      break;
+  }
+  if (args.length !== 1) throw new Error(`${name} expects 1 argument, got ${args.length}`);
+  const v = args[0] as number;
+  switch (name) {
+    case "sin": return Math.sin(v);
+    case "cos": return Math.cos(v);
+    case "tan": return Math.tan(v);
+    case "asin": return Math.asin(v);
+    case "acos": return Math.acos(v);
+    case "atan": return Math.atan(v);
+    case "abs": return Math.abs(v);
+    case "sqrt": return Math.sqrt(v);
+    case "exp": return Math.exp(v);
+    case "ln":
+    case "log": return Math.log(v);
+    case "log2": return Math.log2(v);
+    case "log10": return Math.log10(v);
+    case "floor": return Math.floor(v);
+    case "ceil": return Math.ceil(v);
+    case "round": return Math.round(v);
+    case "sign": return v > 0 ? 1 : v < 0 ? -1 : 0;
+    default:
+      throw new Error(`unknown function '${name}'`);
+  }
+}
+
+function evalExprLocal(node: ExprNodeLocal, t: number, index: number, count: number): number {
+  switch (node.type) {
+    case "num":
+      return node.value;
+    case "var":
+      switch (node.name) {
+        case "t":
+        case "x":
+        case "v":
+          return t;
+        case "i":
+          return index;
+        case "n":
+          return count;
+        case "pi":
+          return Math.PI;
+        case "e":
+          return Math.E;
+        case "tau":
+          return Math.PI * 2;
+        default:
+          throw new Error(`unknown variable '${node.name}'`);
+      }
+    case "neg":
+      return -evalExprLocal(node.arg, t, index, count);
+    case "bin": {
+      const l = evalExprLocal(node.left, t, index, count);
+      const r = evalExprLocal(node.right, t, index, count);
+      switch (node.op) {
+        case "+": return l + r;
+        case "-": return l - r;
+        case "*": return l * r;
+        case "/":
+          if (r === 0) throw new Error("division by zero");
+          return l / r;
+        case "%":
+          if (r === 0) throw new Error("modulo by zero");
+          return l % r;
+        case "^": return Math.pow(l, r);
+        default: throw new Error(`unknown operator '${node.op}'`);
+      }
+    }
+    case "call":
+      return applyExprFunctionLocal(
+        node.name,
+        node.args.map((a) => evalExprLocal(a, t, index, count)),
+      );
+  }
+}
+
+function evalExprListLocal(
+  text: string, values: number[],
+): { values: number[]; hadError: boolean } | { error: string } {
+  let ast: ExprNodeLocal;
+  try {
+    const tokens = tokenizeExprLocal(text);
+    if (tokens.length === 0) throw new Error("expression is empty");
+    ast = new ExprParserLocal(tokens).parseAll();
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : String(e) };
+  }
+  let hadError = false;
+  const out = values.map((t, index) => {
+    try {
+      const v = evalExprLocal(ast, t, index, values.length);
+      if (!Number.isFinite(v)) {
+        hadError = true;
+        return 0;
+      }
+      return v;
+    } catch {
+      hadError = true;
+      return 0;
+    }
+  });
+  return { values: out, hadError };
+}
+
+/* ---- Weighted NURBS curves, 2-view, blends, rebuild, perp frames ---- */
+
+/** 4D (homogeneous) de Boor, mirroring `deBoorPt`'s span logic. */
+function deBoor4Local(knots: number[], control: number[][], degreeIn: number, tIn: number): number[] {
+  const n = control.length;
+  if (n === 0) return [0, 0, 0, 1];
+  if (n === 1) return [...(control[0] as number[])];
+  const degree = Math.min(degreeIn, n - 1);
+  const t = Math.min(1, Math.max(0, tIn));
+  let span = n - 1;
+  for (let k = degree; k < n; k += 1) {
+    if (t < (knots[k + 1] as number)) {
+      span = k;
+      break;
+    }
+  }
+  if (t >= (knots[n] as number)) span = n - 1;
+  const first = span - degree;
+  const d: number[][] = control.slice(first, span + 1).map((p) => [...p]);
+  for (let r = 1; r <= degree; r += 1) {
+    for (let i = span; i >= first + r; i -= 1) {
+      const j = i - first;
+      const denom = (knots[i + degree - r + 1] as number) - (knots[i] as number);
+      const alpha = Math.abs(denom) < F64_EPSILON ? 0 : (t - (knots[i] as number)) / denom;
+      const prev = d[j - 1] as number[];
+      const curr = d[j] as number[];
+      d[j] = [
+        prev[0] * (1 - alpha) + curr[0] * alpha,
+        prev[1] * (1 - alpha) + curr[1] * alpha,
+        prev[2] * (1 - alpha) + curr[2] * alpha,
+        prev[3] * (1 - alpha) + curr[3] * alpha,
+      ];
+    }
+  }
+  return d[degree] as number[];
+}
+
+/** Browser port of `NurbsCurve::from_weighted_points` sampling (48 samples in Rust). */
+function nurbsWeightedCurveLocal(
+  points: Vec3[], weights: number[], degreeIn: number, closed: boolean, samplesIn: number,
+): { curve: CurveData } | { error: string } {
+  if (points.length < 2) return { error: "at least two points are required" };
+  const degreeReq = Math.max(1, Math.trunc(finiteOr(degreeIn, 3)));
+  let pts = points;
+  let wts = weights;
+  if (closed) {
+    pts = [points[points.length - 1] as Vec3, ...points, points[0] as Vec3];
+    wts = [weights[weights.length - 1] as number, ...weights, weights[0] as number];
+  }
+  const degree = Math.min(degreeReq, pts.length - 1);
+  const knots = clampedUniformKnots(pts.length, degree);
+  const control4 = pts.map((p, i) => {
+    const w = wts[i] as number;
+    return [p.x * w, p.y * w, p.z * w, w];
+  });
+  const samples = clampInt(Math.trunc(samplesIn), 2, 512);
+  const out: Vec3[] = [];
+  for (let i = 0; i < samples; i += 1) {
+    const h = deBoor4Local(knots, control4, degree, i / (samples - 1));
+    const w = h[3] as number;
+    out.push(w === 0
+      ? { x: 0, y: 0, z: 0 }
+      : { x: (h[0] as number) / w, y: (h[1] as number) / w, z: (h[2] as number) / w });
+  }
+  return { curve: { points: out, closed, kind: "Nurbs" } };
+}
+
+/** Parses `weights_json`: empty text -> null (unit weights). */
+function parseWeightsJsonLocal(text: string): { weights: number[] | null } | { error: string } {
+  if (text.trim() === "") return { weights: null };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text) as unknown;
+  } catch (e) {
+    return { error: `invalid weights_json: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  if (!Array.isArray(parsed)) return { error: "weights_json must be a JSON array of numbers" };
+  const weights: number[] = [];
+  for (let i = 0; i < parsed.length; i += 1) {
+    const v = parsed[i];
+    if (typeof v !== "number" || !Number.isFinite(v)) {
+      return { error: `weights_json entry ${i} must be a finite number` };
+    }
+    weights.push(v);
+  }
+  return { weights };
+}
+
+/** Browser port of `nurbs_crv_2view`: plan XY + elevation Z (nearest-horizontal). */
+function crv2ViewLocal(
+  plan: CurveData, elev: CurveData, samplesIn: number,
+): { curve: CurveData } | { error: string } {
+  if (plan.points.length < 2 || elev.points.length < 2) {
+    return { error: "plan and elevation curves must each have at least two finite points" };
+  }
+  const samples = clampInt(Math.trunc(samplesIn), 2, 512);
+  const planPts = sampleCurveData(plan, samples);
+  const elevPts = sampleCurveData(elev, 1025);
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of elevPts) {
+    minX = Math.min(minX, p.x);
+    maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y);
+    maxY = Math.max(maxY, p.y);
+  }
+  const useX = maxX - minX >= maxY - minY;
+  const horiz = (p: Vec3) => (useX ? p.x : p.y);
+  const points: Vec3[] = planPts.map((p) => {
+    const target = horiz(p);
+    let best = elevPts[0] as Vec3;
+    let bestGap = Infinity;
+    for (const ep of elevPts) {
+      const gap = Math.abs(horiz(ep) - target);
+      if (gap < bestGap) {
+        bestGap = gap;
+        best = ep;
+      }
+    }
+    return { x: p.x, y: p.y, z: best.z };
+  });
+  return { curve: nurbsCubicCurve(points, samples, false) };
+}
+
+/** Cubic/quintic Hermite blend from c0's end to c1's start (browser preview). */
+function blendCurvesLocal(
+  c0: CurveData, c1: CurveData, g2: boolean, bulge0In: number, bulge1In: number,
+): { curve: CurveData } | { error: string } {
+  const aPts = effectivePointsVec(c0.points, c0.closed);
+  const bPts = effectivePointsVec(c1.points, c1.closed);
+  if (aPts.length < 2 || bPts.length < 2) {
+    return { error: "c0 and c1 must each have at least two finite points" };
+  }
+  const pEnd = toPt(aPts[aPts.length - 1] as Vec3);
+  const pPrev = toPt(aPts[aPts.length - 2] as Vec3);
+  const pStart = toPt(bPts[0] as Vec3);
+  const pNext = toPt(bPts[1] as Vec3);
+  const chord = distPt(pEnd, pStart);
+  if (!(chord > 1e-12) || !Number.isFinite(chord)) {
+    return { error: "blend endpoints must be distinct" };
+  }
+  const t0 = scalePt(normalizePtExact(subPt(pEnd, pPrev)), finiteOr(bulge0In, 1));
+  const t1 = scalePt(normalizePtExact(subPt(pNext, pStart)), finiteOr(bulge1In, 1));
+  const m0 = scalePt(t0, chord);
+  const m1 = scalePt(t1, chord);
+  const samples = 64;
+  const points: Vec3[] = [];
+  for (let i = 0; i < samples; i += 1) {
+    const t = i / (samples - 1);
+    let p: Pt;
+    if (!g2) {
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const h00 = 2 * t3 - 3 * t2 + 1;
+      const h10 = t3 - 2 * t2 + t;
+      const h01 = -2 * t3 + 3 * t2;
+      const h11 = t3 - t2;
+      p = addPt(
+        addPt(scalePt(pEnd, h00), scalePt(m0, h10)),
+        addPt(scalePt(pStart, h01), scalePt(m1, h11)),
+      );
+    } else {
+      // Quintic Hermite with zero end accelerations (preview G2 blend).
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const t4 = t3 * t;
+      const t5 = t4 * t;
+      const h0 = 1 - 10 * t3 + 15 * t4 - 6 * t5;
+      const h1 = t - 6 * t3 + 8 * t4 - 3 * t5;
+      const h3 = 10 * t3 - 15 * t4 + 6 * t5;
+      const h4 = -4 * t3 + 7 * t4 - 3 * t5;
+      p = addPt(
+        addPt(scalePt(pEnd, h0), scalePt(m0, h1)),
+        addPt(scalePt(pStart, h3), scalePt(m1, h4)),
+      );
+    }
+    points.push(toVec3(p));
+  }
+  return { curve: { points, closed: false, kind: "Nurbs" } };
+}
+
+/** Arc-length resample + clamped B-spline rebuild (browser preview of `nurbs_rebuild_curve`). */
+function rebuildCurveLocal(
+  curve: CurveData, degreeIn: number, ctrlCountIn: number,
+): { curve: CurveData } | { error: string } {
+  if (curve.points.length < 2) return { error: "curve must have at least two finite points" };
+  const ctrlCount = clampInt(Math.trunc(ctrlCountIn), 2, 1024);
+  const ctrl = sampleCurveData(curve, ctrlCount).map(toPt);
+  const degree = Math.min(Math.max(1, Math.trunc(finiteOr(degreeIn, 3))), ctrl.length - 1);
+  const knots = clampedUniformKnots(ctrl.length, degree);
+  const samples = 64;
+  const points: Vec3[] = [];
+  for (let i = 0; i < samples; i += 1) {
+    points.push(toVec3(deBoorPt(knots, ctrl, degree, i / (samples - 1))));
+  }
+  return { curve: { points, closed: curve.closed, kind: "Nurbs" } };
+}
+
+/** Parallel-transport frames along a resampled curve (`nurbs.perp_frames` preview). */
+function perpFramesLocal(
+  curve: CurveData, countIn: number,
+): { points: Vec3[]; tangents: Vec3[]; normals: Vec3[]; binormals: Vec3[] } | { error: string } {
+  if (curve.points.length < 2) return { error: "curve must have at least two finite points" };
+  const count = clampInt(Math.trunc(countIn), 0, 1024);
+  if (count === 0) return { points: [], tangents: [], normals: [], binormals: [] };
+  const pts = sampleCurveData(curve, count);
+  const tangents: Pt[] = [];
+  for (let i = 0; i < pts.length; i += 1) {
+    const prev = pts[Math.max(0, i - 1)] as Vec3;
+    const next = pts[Math.min(pts.length - 1, i + 1)] as Vec3;
+    const d = subPt(toPt(next), toPt(prev));
+    tangents.push(lengthPt(d) > 1e-12 ? normalizePtExact(d) : (tangents[i - 1] ?? [1, 0, 0]));
+  }
+  const normals: Pt[] = [];
+  let currentNormal = arbitraryPerpendicularPt(tangents[0] as Pt);
+  for (let i = 0; i < pts.length; i += 1) {
+    const t = tangents[i] as Pt;
+    const projected = subPt(currentNormal, scalePt(t, dotPt(currentNormal, t)));
+    currentNormal = lengthPt(projected) > 1e-12
+      ? normalizePtExact(projected)
+      : arbitraryPerpendicularPt(t);
+    normals.push(currentNormal);
+  }
+  return {
+    points: pts,
+    tangents: tangents.map(toVec3),
+    normals: normals.map(toVec3),
+    binormals: tangents.map((t, i) => toVec3(crossPt(t, normals[i] as Pt))),
+  };
+}
+
+/* ---- solid.chamfer_box (port of Rust `chamfer_box_mesh`) ---- */
+
+function chamferBoxMeshLocal(
+  widthIn: number, depthIn: number, heightIn: number, bevelIn: number, center: Vec3,
+): TriMeshData {
+  const mesh = emptyMeshData("ChamferBox");
+  const width = positiveOr(widthIn, 2);
+  const depth = positiveOr(depthIn, 2);
+  const height = positiveOr(heightIn, 2);
+  const hx = width * 0.5;
+  const hy = depth * 0.5;
+  const hz = height * 0.5;
+  const maxBevel = Math.min(width, depth, height) * 0.45;
+  let bevel = Math.min(maxBevel, Math.max(0, finiteOr(bevelIn, 0.15)));
+  bevel = bevel > 1e-9 ? bevel : Math.min(maxBevel, 1e-4);
+  const cx = center.x;
+  const cy = center.y;
+  const cz = center.z;
+  const pts: Pt[] = [];
+  for (const sx of [-1, 1]) {
+    for (const sy of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        pts.push([cx + sx * hx, cy + sy * (hy - bevel), cz + sz * (hz - bevel)]);
+        pts.push([cx + sx * (hx - bevel), cy + sy * hy, cz + sz * (hz - bevel)]);
+        pts.push([cx + sx * (hx - bevel), cy + sy * (hy - bevel), cz + sz * hz]);
+      }
+    }
+  }
+  const vertex = (sx: number, sy: number, sz: number, axis: number): number =>
+    (((sx < 0 ? 0 : 1) * 2 + (sy < 0 ? 0 : 1)) * 2 + (sz < 0 ? 0 : 1)) * 3 + axis;
+  const face = (indices: number[], outward: Pt) => {
+    const a = pts[indices[0] as number] as Pt;
+    const b = pts[indices[1] as number] as Pt;
+    const c = pts[indices[2] as number] as Pt;
+    const normal = crossPt(subPt(b, a), subPt(c, a));
+    const order = dotPt(normal, outward) < 0 ? [...indices].reverse() : indices;
+    const p0 = pts[order[0] as number] as Pt;
+    for (let k = 1; k + 1 < order.length; k += 1) {
+      addTri(mesh, p0, pts[order[k] as number] as Pt, pts[order[k + 1] as number] as Pt);
+    }
+  };
+  for (const sx of [-1, 1]) {
+    face([vertex(sx, 1, 1, 0), vertex(sx, -1, 1, 0), vertex(sx, -1, -1, 0), vertex(sx, 1, -1, 0)], [sx, 0, 0]);
+  }
+  for (const sy of [-1, 1]) {
+    face([vertex(1, sy, 1, 1), vertex(1, sy, -1, 1), vertex(-1, sy, -1, 1), vertex(-1, sy, 1, 1)], [0, sy, 0]);
+  }
+  for (const sz of [-1, 1]) {
+    face([vertex(1, 1, sz, 2), vertex(-1, 1, sz, 2), vertex(-1, -1, sz, 2), vertex(1, -1, sz, 2)], [0, 0, sz]);
+  }
+  for (const sy of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      face([vertex(-1, sy, sz, 1), vertex(1, sy, sz, 1), vertex(1, sy, sz, 2), vertex(-1, sy, sz, 2)], [0, sy, sz]);
+    }
+  }
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      face([vertex(sx, -1, sz, 0), vertex(sx, 1, sz, 0), vertex(sx, 1, sz, 2), vertex(sx, -1, sz, 2)], [sx, 0, sz]);
+    }
+  }
+  for (const sx of [-1, 1]) {
+    for (const sy of [-1, 1]) {
+      face([vertex(sx, sy, -1, 0), vertex(sx, sy, 1, 0), vertex(sx, sy, 1, 1), vertex(sx, sy, -1, 1)], [sx, sy, 0]);
+    }
+  }
+  for (const sx of [-1, 1]) {
+    for (const sy of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        face([vertex(sx, sy, sz, 0), vertex(sx, sy, sz, 1), vertex(sx, sy, sz, 2)], [sx, sy, sz]);
+      }
+    }
+  }
+  return mesh;
+}
+
+/* ---- arch.wall_openings / stair_flight / extrude_profile ---- */
+
+/** Port of Rust `parse_wall_openings` (`x,z,w,h` tuples separated by ';'). */
+function parseWallOpeningsLocal(text: string): { openings: Array<[number, number, number, number]>; skipped: number } {
+  const openings: Array<[number, number, number, number]> = [];
+  let skipped = 0;
+  for (const rawTuple of text.split(";")) {
+    const tuple = rawTuple.trim();
+    if (tuple === "") continue;
+    const parts = tuple.split(",");
+    let parsed: [number, number, number, number] | null = null;
+    if (parts.length === 4) {
+      const values: number[] = [];
+      let ok = true;
+      for (const part of parts) {
+        const v = Number(part.trim());
+        if (part.trim() === "" || !Number.isFinite(v)) {
+          ok = false;
+          break;
+        }
+        values.push(v);
+      }
+      if (ok) parsed = [values[0] as number, values[1] as number, values[2] as number, values[3] as number];
+    }
+    if (parsed) openings.push(parsed);
+    else skipped += 1;
+  }
+  return { openings, skipped };
+}
+
+function uniqueSortedLocal(values: number[]): number[] {
+  const sorted = [...values].sort((a, b) => a - b);
+  const out: number[] = [];
+  for (const v of sorted) {
+    if (out.length === 0 || Math.abs(v - (out[out.length - 1] as number)) > 1e-12) out.push(v);
+  }
+  return out;
+}
+
+/** Port of Rust `make_wall_with_openings` (cell grid minus opening rects). */
+function wallOpeningsMeshLocal(
+  lengthIn: number, thicknessIn: number, heightIn: number,
+  openings: Array<[number, number, number, number]>, origin: Vec3,
+): TriMeshData {
+  const mesh = emptyMeshData("Wall");
+  const length = positiveOr(lengthIn, 10);
+  const thickness = positiveOr(thicknessIn, 0.3);
+  const height = positiveOr(heightIn, 3.2);
+  const rects: Array<[number, number, number, number]> = [];
+  for (const [xs, zs, ow, oh] of openings) {
+    if (![xs, zs, ow, oh].every(Number.isFinite) || ow <= 0 || oh <= 0) continue;
+    const x0 = Math.min(length, Math.max(0, xs));
+    const x1 = Math.min(length, Math.max(0, xs + ow));
+    const z0 = Math.min(height, Math.max(0, zs));
+    const z1 = Math.min(height, Math.max(0, zs + oh));
+    if (x1 > x0 && z1 > z0) rects.push([x0, z0, x1, z1]);
+  }
+  const xsVals: number[] = [0, length];
+  const zsVals: number[] = [0, height];
+  for (const [x0, z0, x1, z1] of rects) {
+    xsVals.push(x0, x1);
+    zsVals.push(z0, z1);
+  }
+  const xs = uniqueSortedLocal(xsVals);
+  const zs = uniqueSortedLocal(zsVals);
+  const y0 = origin.y - thickness * 0.5;
+  const y1 = origin.y + thickness * 0.5;
+  for (let i = 0; i + 1 < xs.length; i += 1) {
+    for (let j = 0; j + 1 < zs.length; j += 1) {
+      const cx = ((xs[i] as number) + (xs[i + 1] as number)) * 0.5;
+      const cz = ((zs[j] as number) + (zs[j + 1] as number)) * 0.5;
+      const inside = rects.some(([ox0, oz0, ox1, oz1]) => cx >= ox0 && cx <= ox1 && cz >= oz0 && cz <= oz1);
+      if (inside) continue;
+      pushBoxLocal(
+        mesh,
+        origin.x + (xs[i] as number), origin.x + (xs[i + 1] as number),
+        y0, y1,
+        origin.z + (zs[j] as number), origin.z + (zs[j + 1] as number),
+      );
+    }
+  }
+  return mesh;
+}
+
+/** Port of Rust `make_stair_flight` (solid stepped flight along +Y/+Z). */
+function stairFlightMeshLocal(
+  widthIn: number, riseIn: number, runIn: number, stepsIn: number, origin: Vec3,
+): TriMeshData {
+  const mesh = emptyMeshData("Stair Flight");
+  const width = positiveOr(widthIn, 2.4);
+  const rise = positiveOr(riseIn, 0.17);
+  const run = positiveOr(runIn, 0.3);
+  const steps = Math.max(0, Math.trunc(stepsIn));
+  if (steps === 0) return mesh;
+  const x0 = origin.x;
+  const x1 = x0 + width;
+  const y0 = origin.y;
+  const z0 = origin.z;
+  const totalY = steps * run;
+  const totalZ = steps * rise;
+  addQuad(mesh, [x0, y0, z0], [x0, y0 + totalY, z0], [x1, y0 + totalY, z0], [x1, y0, z0]);
+  addQuad(mesh, [x1, y0 + totalY, z0], [x0, y0 + totalY, z0], [x0, y0 + totalY, z0 + totalZ], [x1, y0 + totalY, z0 + totalZ]);
+  for (let i = 0; i < steps; i += 1) {
+    const yLow = y0 + i * run;
+    const yHigh = yLow + run;
+    const zTop = z0 + (i + 1) * rise;
+    const zPrev = z0 + i * rise;
+    addQuad(mesh, [x0, yLow, zTop], [x1, yLow, zTop], [x1, yHigh, zTop], [x0, yHigh, zTop]);
+    addQuad(mesh, [x0, yLow, zPrev], [x1, yLow, zPrev], [x1, yLow, zTop], [x0, yLow, zTop]);
+    addQuad(mesh, [x0, yHigh, z0], [x0, yLow, z0], [x0, yLow, zTop], [x0, yHigh, zTop]);
+    addQuad(mesh, [x1, yLow, z0], [x1, yHigh, z0], [x1, yHigh, zTop], [x1, yLow, zTop]);
+  }
+  return mesh;
+}
+
+/** Port of Rust `make_extruded_profile` (XY profile from origin, extruded +Z). */
+function extrudeProfilePointsMeshLocal(points: Vec3[], heightIn: number, origin: Vec3): TriMeshData {
+  if (points.length < 3) return emptyMeshData("Extruded Profile");
+  const curve: CurveData = {
+    points: points.map((p) => ({ x: origin.x + p.x, y: origin.y + p.y, z: origin.z })),
+    closed: true,
+    kind: "Polygon",
+  };
+  const mesh = extrudeCurveMesh(curve, { x: 0, y: 0, z: positiveOr(heightIn, 3) }, true);
+  mesh.name = "Extruded Profile";
+  return mesh;
+}
+
+/* ---- transform.color_pattern palette + arch.level_stack levels ---- */
+
+const DEFAULT_COLOR_PALETTE_LOCAL: Array<[number, number, number]> = [
+  [204, 62, 52], [226, 182, 52], [46, 98, 168], [58, 138, 88],
+];
+
+/** Port of Rust `parse_color_palette` (`r,g,b` triples separated by ';'). */
+function parseColorPaletteLocal(text: string): Array<[number, number, number]> {
+  const palette: Array<[number, number, number]> = [];
+  for (const rawTuple of text.split(";")) {
+    const tuple = rawTuple.trim();
+    if (tuple === "") continue;
+    const parts = tuple.split(",");
+    if (parts.length !== 3) continue;
+    const color: [number, number, number] = [0, 0, 0];
+    let ok = true;
+    for (let i = 0; i < 3; i += 1) {
+      const part = (parts[i] as string).trim();
+      const v = Number(part);
+      if (part === "" || !Number.isFinite(v)) {
+        ok = false;
+        break;
+      }
+      color[i] = colorChannelLocal(v, 0);
+    }
+    if (ok) palette.push(color);
+  }
+  return palette.length > 0 ? palette : DEFAULT_COLOR_PALETTE_LOCAL.map(([r, g, b]) => [r, g, b] as [number, number, number]);
+}
+
+/** Port of Rust `parse_levels` (comma-separated Z elevations, default [0]). */
+function parseLevelsLocal(text: string): number[] {
+  const levels: number[] = [];
+  for (const part of text.split(",")) {
+    const trimmed = part.trim();
+    if (trimmed === "") continue;
+    const v = Number(trimmed);
+    if (Number.isFinite(v)) levels.push(v);
+  }
+  return levels.length > 0 ? levels : [0];
+}
+
+/* ---- mesh offset / shell / planar face / projection previews ---- */
+
+/** Offset every vertex along its normal (browser preview of offset shells). */
+function offsetMeshLocal(mesh: TriMeshData, dist: number): TriMeshData {
+  const out = cloneMesh(mesh);
+  out.positions = out.positions.map((p, i) => {
+    const n = out.normals[i] ?? ([0, 0, 1] as Pt);
+    return addPt(p, scalePt(n, dist));
+  });
+  out.edges = out.edges.map((p) => addPt(p, scalePt([0, 0, 1] as Pt, dist)));
+  return out;
+}
+
+/** Two-sided offset shell preview (no rim stitching). */
+function shellPreviewMeshLocal(mesh: TriMeshData, thickness: number): TriMeshData {
+  const merged = mergeMeshes([
+    offsetMeshLocal(mesh, thickness * 0.5),
+    offsetMeshLocal(mesh, -thickness * 0.5),
+  ]);
+  if (mesh.name) merged.name = mesh.name;
+  return merged;
+}
+
+/** Planar trimmed face preview: fan triangulation, or extruded when thickened. */
+function planarTrimmedMeshLocal(
+  outer: CurveData, thickness: number, name: string,
+): { mesh: TriMeshData } | { error: string } {
+  const pts: Pt[] = [];
+  for (const p of effectivePointsVec(outer.points, true)) {
+    const pt = toPt(p);
+    if (pts.length === 0 || distPt(pts[pts.length - 1] as Pt, pt) > 1e-12) pts.push(pt);
+  }
+  while (pts.length > 1 && distPt(pts[0] as Pt, pts[pts.length - 1] as Pt) <= 1e-12) pts.pop();
+  if (Number.isFinite(thickness) && Math.abs(thickness) >= 1e-12) {
+    const curve: CurveData = { points: pts.map(toVec3), closed: true, kind: "Polygon" };
+    const mesh = extrudeCurveMesh(curve, { x: 0, y: 0, z: thickness }, true);
+    mesh.name = name;
+    return { mesh };
+  }
+  if (pts.length < 3) return { error: "outer boundary must have at least three points" };
+  const mesh = emptyMeshData(name);
+  addCapFanLocal(mesh, pts, false);
+  addCapFanLocal(mesh, pts, true);
+  return { mesh };
+}
+
+/** Closest point on a triangle (Ericson), for `nurbs.project_curve` preview. */
+function closestPtOnTriLocal(p: Pt, a: Pt, b: Pt, c: Pt): Pt {
+  const ab = subPt(b, a);
+  const ac = subPt(c, a);
+  const ap = subPt(p, a);
+  const d1 = dotPt(ab, ap);
+  const d2 = dotPt(ac, ap);
+  if (d1 <= 0 && d2 <= 0) return [...a] as Pt;
+  const bp = subPt(p, b);
+  const d3 = dotPt(ab, bp);
+  const d4 = dotPt(ac, bp);
+  if (d3 >= 0 && d4 <= d3) return [...b] as Pt;
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+    const v = d1 / (d1 - d3);
+    return addPt(a, scalePt(ab, v));
+  }
+  const cp = subPt(p, c);
+  const d5 = dotPt(ab, cp);
+  const d6 = dotPt(ac, cp);
+  if (d6 >= 0 && d5 <= d6) return [...c] as Pt;
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+    const w = d2 / (d2 - d6);
+    return addPt(a, scalePt(ac, w));
+  }
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+    const w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+    return addPt(b, scalePt(subPt(c, b), w));
+  }
+  const denom = 1 / (va + vb + vc);
+  const v = vb * denom;
+  const w = vc * denom;
+  return addPt(a, addPt(scalePt(ab, v), scalePt(ac, w)));
+}
+
+/** Pull a resampled curve onto the nearest points of a tessellated surface. */
+function projectOntoMeshLocal(curve: CurveData, mesh: TriMeshData, samplesIn: number): CurveData {
+  const tris: Array<[Pt, Pt, Pt]> = [];
+  const push3 = (i: number, j: number, k: number) => {
+    const a = mesh.positions[i];
+    const b = mesh.positions[j];
+    const c = mesh.positions[k];
+    if (a && b && c) tris.push([a, b, c]);
+  };
+  if (mesh.indices.length >= 3) {
+    for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
+      push3(mesh.indices[i] as number, mesh.indices[i + 1] as number, mesh.indices[i + 2] as number);
+    }
+  } else {
+    for (let i = 0; i + 2 < mesh.positions.length; i += 3) push3(i, i + 1, i + 2);
+  }
+  const stride = Math.max(1, Math.ceil(tris.length / 4000));
+  const sampled = sampleCurveData(curve, clampInt(Math.trunc(samplesIn), 2, 512));
+  const points: Vec3[] = sampled.map((v) => {
+    const p = toPt(v);
+    let best: Pt = p;
+    let bestDist = Infinity;
+    for (let ti = 0; ti < tris.length; ti += stride) {
+      const [a, b, c] = tris[ti] as [Pt, Pt, Pt];
+      const q = closestPtOnTriLocal(p, a, b, c);
+      const d = distPt(p, q);
+      if (d < bestDist) {
+        bestDist = d;
+        best = q;
+      }
+    }
+    return toVec3(best);
+  });
+  return { points, closed: curve.closed, kind: "Nurbs" };
+}
+
+/* ---- sweep1 / revolve / sweep2 / network surface previews ---- */
+
+/** Parallel-transport sweep of a profile along a rail (`NurbsSurface::sweep1` preview). */
+function sweep1MeshLocal(rail: CurveData, profile: CurveData): MeshBuildResult {
+  const railPtsAll = effectivePointsVec(rail.points, rail.closed).map(toPt);
+  const profPts = effectivePointsVec(profile.points, profile.closed).map(toPt);
+  if (railPtsAll.length < 2 || profPts.length < 1) {
+    return { error: "rail and profile must each have at least two finite points" };
+  }
+  for (const p of [...railPtsAll, ...profPts]) {
+    if (!isFinitePt(p)) return { error: "rail and profile must each have at least two finite points" };
+  }
+  const stations = clampInt(railPtsAll.length * 2 + 1, 9, 33);
+  const railPts = sampleCurveData(rail, stations).map(toPt);
+  const tangentAt = (i: number): Pt => {
+    const prev = railPts[Math.max(0, i - 1)] as Pt;
+    const next = railPts[Math.min(railPts.length - 1, i + 1)] as Pt;
+    const d = subPt(next, prev);
+    return lengthPt(d) > 1e-12 ? normalizePtExact(d) : [0, 0, 1];
+  };
+  const t0 = tangentAt(0);
+  const e10 = arbitraryPerpendicularPt(t0);
+  const e20 = crossPt(t0, e10);
+  const start = railPts[0] as Pt;
+  const comps = profPts.map((p) => {
+    const rel = subPt(p, start);
+    return [dotPt(rel, e10), dotPt(rel, e20), dotPt(rel, t0)] as [number, number, number];
+  });
+  const sections: CurveData[] = [];
+  let prevE1 = e10;
+  let prevT = t0;
+  for (let i = 0; i < railPts.length; i += 1) {
+    let t = tangentAt(i);
+    if (lengthPt(t) < 1e-12) t = prevT;
+    let e1 = subPt(prevE1, scalePt(t, dotPt(prevE1, t)));
+    e1 = lengthPt(e1) > 1e-12 ? normalizePtExact(e1) : arbitraryPerpendicularPt(t);
+    const e2 = crossPt(t, e1);
+    const centre = railPts[i] as Pt;
+    const pts = comps.map(([a, b, c]) =>
+      addPt(centre, addPt(addPt(scalePt(e1, a), scalePt(e2, b)), scalePt(t, c))),
+    );
+    sections.push({ points: pts.map(toVec3), closed: profile.closed, kind: "Nurbs" });
+    prevE1 = e1;
+    prevT = t;
+  }
+  return loftSectionsMesh(sections, false);
+}
+
+/** Revolve a profile around an arbitrary axis (`NurbsSurface::revolve` preview). */
+function revolveArbitraryMeshLocal(
+  curve: CurveData, axisOrigin: Vec3, axisDir: Vec3,
+  angleDegIn: number, uStepsIn: number, vStepsIn: number,
+): MeshBuildResult {
+  const axis = toPt(axisDir);
+  if (lengthPt(axis) < 1e-12 || !isFinitePt(axis)) return { error: "revolve axis must be non-zero" };
+  const profile = sampleCurveData(curve, clampInt(Math.trunc(vStepsIn), 2, 128)).map(toPt);
+  if (profile.length < 2) return { error: "curve must have at least two finite points" };
+  const u = clampInt(Math.trunc(uStepsIn), 1, 128);
+  const angleDeg = finiteOr(angleDegIn, 360);
+  const fullTurn = angleDeg >= 360 - 1e-9;
+  const ringCount = fullTurn ? u : u + 1;
+  const origin = toPt(axisOrigin);
+  const rings: Pt[][] = [];
+  for (let i = 0; i < ringCount; i += 1) {
+    const rad = ((angleDeg * i) / u) * (Math.PI / 180);
+    rings.push(profile.map((p) => rotatePointAxis(p, origin, axis, rad)));
+  }
+  const mesh = emptyMeshData("NurbsRevolve");
+  const ringPairs = fullTurn ? ringCount : ringCount - 1;
+  for (let i = 0; i < ringPairs; i += 1) {
+    const r1 = rings[i] as Pt[];
+    const r2 = rings[(i + 1) % ringCount] as Pt[];
+    for (let j = 0; j + 1 < r1.length; j += 1) {
+      addQuad(mesh, r1[j] as Pt, r2[j] as Pt, r2[j + 1] as Pt, r1[j + 1] as Pt);
+    }
+  }
+  return { mesh };
+}
+
+function lerpPtLocal(a: Pt, b: Pt, t: number): Pt {
+  return addPt(a, scalePt(subPt(b, a), t));
+}
+
+function ptAtFractionLocal(pts: Pt[], f: number): Pt {
+  if (pts.length === 0) return [0, 0, 0];
+  if (pts.length === 1) return [...(pts[0] as Pt)] as Pt;
+  const pos = Math.min(1, Math.max(0, f)) * (pts.length - 1);
+  const i = Math.min(Math.floor(pos), pts.length - 2);
+  return lerpPtLocal(pts[i] as Pt, pts[i + 1] as Pt, pos - i);
+}
+
+/** Two-rail sweep with profile deviations (browser preview of `NurbsSurface::sweep2`). */
+function sweep2MeshLocal(
+  rail1: CurveData, rail2: CurveData, profilesIn: CurveData[],
+  uSamplesIn: number, vSamplesIn: number,
+): MeshBuildResult {
+  const profiles = profilesIn.filter((c) => effectivePointsVec(c.points, c.closed).length >= 2);
+  if (profiles.length === 0) return { error: "rails must be non-empty and at least one profile is required" };
+  const uSamples = clampInt(Math.trunc(uSamplesIn), 2, 128);
+  const vSamples = clampInt(Math.trunc(vSamplesIn), 2, 128);
+  const railCount = uSamples + 1;
+  const r1Pts = sampleCurveData(rail1, railCount).map(toPt);
+  const r2Pts = sampleCurveData(rail2, railCount).map(toPt);
+  const kCount = vSamples + 1;
+  const nearestFraction = (pts: Pt[], target: Pt): number => {
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    pts.forEach((p, idx) => {
+      const d = distPt(p, target);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = idx;
+      }
+    });
+    return pts.length <= 1 ? 0 : bestIdx / (pts.length - 1);
+  };
+  const entries = profiles.map((profIn) => {
+    let profPts = sampleCurveData(profIn, kCount).map(toPt);
+    const start = profPts[0] as Pt;
+    const end = profPts[profPts.length - 1] as Pt;
+    if (distPt(end, r1Pts[0] as Pt) < distPt(start, r1Pts[0] as Pt)) {
+      profPts = [...profPts].reverse();
+    }
+    const fStart = nearestFraction(r1Pts, profPts[0] as Pt);
+    const fEnd = nearestFraction(r2Pts, profPts[profPts.length - 1] as Pt);
+    const f = (fStart + fEnd) * 0.5;
+    const devs = profPts.map((p, k) => {
+      const w = k / (kCount - 1);
+      const chordPt = lerpPtLocal(ptAtFractionLocal(r1Pts, f), ptAtFractionLocal(r2Pts, f), w);
+      return subPt(p, chordPt);
+    });
+    return { f, devs };
+  });
+  entries.sort((a, b) => a.f - b.f);
+  const devAt = (f: number): Pt[] => {
+    const first = entries[0] as { f: number; devs: Pt[] };
+    const last = entries[entries.length - 1] as { f: number; devs: Pt[] };
+    if (entries.length === 1 || f <= first.f) return first.devs;
+    if (f >= last.f) return last.devs;
+    for (let i = 0; i + 1 < entries.length; i += 1) {
+      const a = entries[i] as { f: number; devs: Pt[] };
+      const b = entries[i + 1] as { f: number; devs: Pt[] };
+      if (f >= a.f && f <= b.f) {
+        const t = b.f - a.f > 1e-12 ? (f - a.f) / (b.f - a.f) : 0;
+        return a.devs.map((d, k) => lerpPtLocal(d, b.devs[k] as Pt, t));
+      }
+    }
+    return last.devs;
+  };
+  const sections: CurveData[] = [];
+  for (let i = 0; i <= uSamples; i += 1) {
+    const f = i / uSamples;
+    const devs = devAt(f);
+    const pts: Pt[] = [];
+    for (let k = 0; k < kCount; k += 1) {
+      const w = k / (kCount - 1);
+      const base = lerpPtLocal(ptAtFractionLocal(r1Pts, f), ptAtFractionLocal(r2Pts, f), w);
+      pts.push(addPt(base, devs[k] as Pt));
+    }
+    sections.push({ points: pts.map(toVec3), closed: false, kind: "Nurbs" });
+  }
+  return loftSectionsMesh(sections, false);
+}
+
+/** Uniform grid mesh from a parametric point function (network-surface preview). */
+function gridSurfaceMeshLocal(
+  pointAt: (u: number, v: number) => Pt, uStepsIn: number, vStepsIn: number, name: string,
+): TriMeshData {
+  const mesh = emptyMeshData(name);
+  const uSteps = clampInt(Math.trunc(uStepsIn), 1, 128);
+  const vSteps = clampInt(Math.trunc(vStepsIn), 1, 128);
+  const grid: Pt[][] = [];
+  for (let j = 0; j <= vSteps; j += 1) {
+    const row: Pt[] = [];
+    for (let i = 0; i <= uSteps; i += 1) row.push(pointAt(i / uSteps, j / vSteps));
+    grid.push(row);
+  }
+  for (let j = 0; j < vSteps; j += 1) {
+    for (let i = 0; i < uSteps; i += 1) {
+      addQuad(
+        mesh,
+        grid[j]![i] as Pt, grid[j]![i + 1] as Pt,
+        grid[j + 1]![i + 1] as Pt, grid[j + 1]![i] as Pt,
+      );
+    }
+  }
+  return mesh;
+}
+
+/** Boundary loop of a soup mesh, walked by rounded-coordinate edge keys. */
+function boundaryLoopLocal(mesh: TriMeshData): Pt[] | null {
+  if (mesh.positions.length < 3) return null;
+  const keyOf = (p: Pt) => `${p[0]!.toFixed(6)},${p[1]!.toFixed(6)},${p[2]!.toFixed(6)}`;
+  type EdgeAcc = { a: Pt; b: Pt; count: number };
+  const edges = new Map<string, EdgeAcc>();
+  const addEdgePair = (pa: Pt, pb: Pt) => {
+    const ka = keyOf(pa);
+    const kb = keyOf(pb);
+    if (ka === kb) return;
+    const key = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+    const existing = edges.get(key);
+    if (existing) existing.count += 1;
+    else edges.set(key, { a: pa, b: pb, count: 1 });
+  };
+  const tri = (i: number, j: number, k: number) => {
+    const a = mesh.positions[i];
+    const b = mesh.positions[j];
+    const c = mesh.positions[k];
+    if (!a || !b || !c) return;
+    addEdgePair(a, b);
+    addEdgePair(b, c);
+    addEdgePair(c, a);
+  };
+  if (mesh.indices.length >= 3) {
+    for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
+      tri(mesh.indices[i] as number, mesh.indices[i + 1] as number, mesh.indices[i + 2] as number);
+    }
+  } else {
+    for (let i = 0; i + 2 < mesh.positions.length; i += 3) tri(i, i + 1, i + 2);
+  }
+  const adjacency = new Map<string, { pt: Pt; nbrs: string[] }>();
+  const link = (pa: Pt, pb: Pt) => {
+    const ka = keyOf(pa);
+    const kb = keyOf(pb);
+    for (const [from, to] of [[ka, kb], [kb, ka]] as Array<[string, string]>) {
+      const entry = adjacency.get(from) ?? { pt: from === ka ? pa : pb, nbrs: [] };
+      if (!entry.nbrs.includes(to)) entry.nbrs.push(to);
+      adjacency.set(from, entry);
+    }
+  };
+  for (const e of edges.values()) {
+    if (e.count === 1) link(e.a, e.b);
+  }
+  const first = adjacency.keys().next().value as string | undefined;
+  if (first === undefined) return null;
+  const loop: Pt[] = [];
+  let prev = "";
+  let cur = first;
+  for (let guard = 0; guard <= adjacency.size + 2; guard += 1) {
+    const entry = adjacency.get(cur);
+    if (!entry) break;
+    loop.push(entry.pt);
+    const next = entry.nbrs.find((n) => n !== prev);
+    if (next === undefined || next === first) {
+      if (next === first && loop.length >= 3) return loop;
+      break;
+    }
+    prev = cur;
+    cur = next;
+  }
+  return loop.length >= 3 ? loop : null;
+}
+
+/** SubD display mesh: smooth subdivides `level` times, flat shows the cage. */
+function subdDisplayMeshLocal(cage: SubDCage, levelIn: number, smooth: boolean): TriMeshData {
+  const copy = cloneSubDCage(cage);
+  copy.smooth = smooth;
+  copy.level = clampInt(Math.trunc(levelIn), 0, 4);
+  return subdCageToMesh(copy, cage.name);
+}
+
+/* ---- panel.quad_grid / diagrid / hex_grid + diagrid_brep previews ---- */
+
+/**
+ * Beam-grid panelization over the section-curve grid surface. The browser
+ * preview draws quad mullions (also used for hex cells), boundary + both
+ * diagonals for diagrids, and inset glass panes when requested.
+ */
+function panelGridMeshesLocal(
+  curves: CurveData[], uDivsIn: number, frameWIn: number, frameDIn: number,
+  insetGlass: boolean, mode: "quad" | "diagrid" | "hex",
+): { frames: TriMeshData; glass: TriMeshData } {
+  const frames = emptyMeshData("Panel Frames");
+  const glass = emptyMeshData("Panel Glass");
+  const frameW = positiveOr(frameWIn, 0.18);
+  const frameD = positiveOr(frameDIn, 0.25);
+  const uDivs = clampInt(Math.trunc(uDivsIn), 1, 128);
+  const sections: Pt[][] = [];
+  for (const curve of curves) {
+    if (curve.points.length === 0) continue;
+    const pts = resampleSectionLocal(curve, uDivs + 1);
+    if (pts.length >= 2) sections.push(pts);
+  }
+  if (sections.length < 2) return { frames, glass };
+  const cols = Math.min(...sections.map((s) => s.length)) - 1;
+  const rows = sections.length - 1;
+  if (cols < 1 || rows < 1) return { frames, glass };
+  const gridPt = (j: number, i: number): Pt => sections[j]![i] as Pt;
+  const cellNormal = (jIn: number, iIn: number): Pt => {
+    const j = Math.min(rows - 1, Math.max(0, jIn));
+    const i = Math.min(cols - 1, Math.max(0, iIn));
+    const d1 = subPt(gridPt(j + 1, i + 1), gridPt(j, i));
+    const d2 = subPt(gridPt(j, i + 1), gridPt(j + 1, i));
+    const n = crossPt(d1, d2);
+    return lengthPt(n) > 1e-12 ? normalizePtExact(n) : [0, 0, 1];
+  };
+  const addBeam = (a: Pt, b: Pt, normalHint: Pt) => {
+    const seg = subPt(b, a);
+    const len = lengthPt(seg);
+    if (!(len > 1e-12)) return;
+    const dir = normalizePtExact(seg);
+    let other = crossPt(normalHint, dir);
+    other = lengthPt(other) > 1e-12 ? normalizePtExact(other) : arbitraryPerpendicularPt(dir);
+    const nRaw = crossPt(dir, other);
+    const nrm = lengthPt(nRaw) > 1e-12 ? normalizePtExact(nRaw) : arbitraryPerpendicularPt(dir);
+    const mid = scalePt(addPt(a, b), 0.5);
+    addBeamBoxLocal(frames, mid, dir, len / 2, other, frameW / 2, nrm, frameD / 2);
+  };
+  if (insetGlass) {
+    glass.color = [148, 198, 228];
+    applyPbrLocal(glass, 0.42, 0.08, 0.08);
+    for (let j = 0; j < rows; j += 1) {
+      for (let i = 0; i < cols; i += 1) {
+        const p00 = gridPt(j, i);
+        const p10 = gridPt(j, i + 1);
+        const p01 = gridPt(j + 1, i);
+        const p11 = gridPt(j + 1, i + 1);
+        const centre: Pt = [
+          (p00[0] + p10[0] + p01[0] + p11[0]) / 4,
+          (p00[1] + p10[1] + p01[1] + p11[1]) / 4,
+          (p00[2] + p10[2] + p01[2] + p11[2]) / 4,
+        ];
+        const inset = (p: Pt): Pt => addPt(p, scalePt(subPt(centre, p), 0.08));
+        addQuad(glass, inset(p00), inset(p10), inset(p11), inset(p01));
+        addQuad(glass, inset(p01), inset(p11), inset(p10), inset(p00));
+      }
+    }
+  }
+  if (mode === "diagrid") {
+    for (let j = 0; j < rows; j += 1) {
+      for (let i = 0; i < cols; i += 1) {
+        const nrm = cellNormal(j, i);
+        addBeam(gridPt(j, i), gridPt(j + 1, i + 1), nrm);
+        addBeam(gridPt(j, i + 1), gridPt(j + 1, i), nrm);
+      }
+    }
+    for (let i = 0; i < cols; i += 1) {
+      addBeam(gridPt(0, i), gridPt(0, i + 1), cellNormal(0, i));
+      addBeam(gridPt(rows, i), gridPt(rows, i + 1), cellNormal(rows - 1, i));
+    }
+    for (let j = 0; j < rows; j += 1) {
+      addBeam(gridPt(j, 0), gridPt(j + 1, 0), cellNormal(j, 0));
+      addBeam(gridPt(j, cols), gridPt(j + 1, cols), cellNormal(j, cols - 1));
+    }
+  } else {
+    // quad (and hex preview): full mullion grid along grid lines.
+    for (let j = 0; j <= rows; j += 1) {
+      for (let i = 0; i < cols; i += 1) {
+        addBeam(gridPt(j, i), gridPt(j, i + 1), cellNormal(j, i));
+      }
+    }
+    for (let i = 0; i <= cols; i += 1) {
+      for (let j = 0; j < rows; j += 1) {
+        addBeam(gridPt(j, i), gridPt(j + 1, i), cellNormal(j, i));
+      }
+    }
+  }
+  return { frames, glass };
+}
+
+/**
+ * `panel.diagrid_brep` browser preview: the TS `brep` pin carries the
+ * tessellated face, so struts are beamed along its wireframe edges and the
+ * glass is the face itself with glass PBR.
+ */
+function diagridBrepPreviewLocal(
+  mesh: TriMeshData, strutW: number, strutD: number, insetGlass: number,
+): { frames: TriMeshData; glass: TriMeshData } {
+  let frames = emptyMeshData("Diagrid Frames");
+  let glass = emptyMeshData("Diagrid Glass");
+  if (mesh.positions.length === 0) return { frames, glass };
+  const beams: TriMeshData[] = [];
+  for (let idx = 0; idx + 1 < mesh.edges.length && beams.length < 600; idx += 2) {
+    const built = beamBetweenMesh(
+      toVec3(mesh.edges[idx] as Pt), toVec3(mesh.edges[idx + 1] as Pt),
+      positiveOr(strutW, 0.12), positiveOr(strutD, 0.18), 0, 0,
+    );
+    if ("mesh" in built) beams.push(built.mesh);
+  }
+  if (beams.length > 0) {
+    frames = mergeMeshes(beams);
+    frames.name = "Diagrid Frames";
+  }
+  if (insetGlass > 0) {
+    glass = cloneMesh(mesh);
+    glass.color = [148, 198, 228];
+    applyPbrLocal(glass, 0.42, 0.08, 0.08);
+    glass.name = "Diagrid Glass";
+  }
+  return { frames, glass };
+}
+
 function defaultForPinType(pinType: PinType): PinValue {
   switch (pinType) {
     case "Exec": return { kind: "Exec" };
@@ -1976,12 +3419,12 @@ class BrowserEvaluator {
       events.forEach((id) => this.execNode(id));
     } else {
       const viewports = this.graph.nodes
-        .filter((n) => n.kind === "output.viewport")
+        .filter((n) => n.kind === "output.viewport" || n.kind === "output.nurbs_brep")
         .map((n) => n.id);
       if (viewports.length > 0) {
         viewports.forEach((id) => this.execNode(id));
       } else {
-        this.diagnose(null, "warning", "No 'event.on_build' or 'output.viewport' node found; nothing to execute.");
+        this.diagnose(null, "warning", "No 'event.on_build', 'output.viewport' or 'output.nurbs_brep' node found; nothing to execute.");
       }
     }
     return {
@@ -2046,6 +3489,18 @@ class BrowserEvaluator {
   }
   private geometry(node: NodeInstance, pinId: string): TriMeshData {
     return pinGeometry(this.resolveInput(node, pinId));
+  }
+  private floatList(node: NodeInstance, pinId: string): number[] {
+    return pinFloatListLocal(this.resolveInput(node, pinId));
+  }
+  private vec3List(node: NodeInstance, pinId: string): Vec3[] {
+    return pinVec3ListLocal(this.resolveInput(node, pinId));
+  }
+  private geometryList(node: NodeInstance, pinId: string): TriMeshData[] {
+    return pinGeometryListLocal(this.resolveInput(node, pinId));
+  }
+  private curveList(node: NodeInstance, pinId: string): CurveData[] {
+    return pinCurveListLocal(this.resolveInput(node, pinId));
   }
 
   private evaluateOutput(nodeId: string, pinId: string): PinValue {
@@ -2830,6 +4285,852 @@ class BrowserEvaluator {
         const mesh = instanceArrayMeshLocal(this.geometry(node, "geometry"), parsed.transforms);
         return { geometry: { kind: "Geometry", value: mesh } };
       }
+      /* ---- R6-1e: math.graph_mapper ---- */
+      case "math.graph_mapper": {
+        const values = this.floatList(node, "values");
+        const mapped = graphMapperLocal(
+          values,
+          this.str(node, "kind"),
+          this.num(node, "p0"),
+          this.num(node, "p1"),
+        );
+        if (mapped.unknownKind) {
+          this.diagnose(
+            node.id, "warning",
+            `math.graph_mapper: unknown kind '${this.str(node, "kind").trim().toLowerCase()}'; expected bezier, gaussian, sine or power. Returning values unchanged.`,
+          );
+        }
+        return { values: { kind: "FloatList", value: mapped.values } };
+      }
+      /* ---- R6-1e: list.* scalar/list nodes ---- */
+      case "list.range": {
+        const start = finiteOr(this.num(node, "start"), 0);
+        const end = finiteOr(this.num(node, "end"), 10);
+        const count = clampInt(this.int(node, "count"), 0, R6_MAX_LIST_COUNT);
+        let values: number[];
+        if (count === 0) values = [];
+        else if (count === 1) values = [start];
+        else {
+          values = Array.from({ length: count }, (_, i) => start + ((end - start) * i) / (count - 1));
+          values[count - 1] = end;
+        }
+        return { values: { kind: "FloatList", value: values } };
+      }
+      case "list.series": {
+        const start = finiteOr(this.num(node, "start"), 0);
+        const step = finiteOr(this.num(node, "step"), 1);
+        const count = clampInt(this.int(node, "count"), 0, R6_MAX_LIST_COUNT);
+        return {
+          values: {
+            kind: "FloatList",
+            value: Array.from({ length: count }, (_, i) => start + step * i),
+          },
+        };
+      }
+      case "list.length": {
+        const value = this.resolveInput(node, "values");
+        let count = 0;
+        if (
+          value.kind === "FloatList" || value.kind === "Vec3List"
+          || value.kind === "CurveList" || value.kind === "GeometryList"
+        ) {
+          count = value.value.length;
+        }
+        return { count: iv(count) };
+      }
+      case "list.get_float": {
+        const values = this.floatList(node, "values");
+        if (values.length === 0) {
+          this.diagnose(node.id, "warning", "list.get_float: values list is empty, returning 0.");
+          return { value: fv(0) };
+        }
+        let index = this.int(node, "index");
+        if (index < 0) index += values.length;
+        index = Math.min(values.length - 1, Math.max(0, index));
+        return { value: fv(values[index] as number) };
+      }
+      case "list.remap": {
+        const inMin = finiteOr(this.num(node, "in_min"), 0);
+        const inMax = finiteOr(this.num(node, "in_max"), 1);
+        const outMin = finiteOr(this.num(node, "out_min"), 0);
+        const outMax = finiteOr(this.num(node, "out_max"), 1);
+        return {
+          values: {
+            kind: "FloatList",
+            value: this.floatList(node, "values").map((v) => remapFloatLocal(v, inMin, inMax, outMin, outMax)),
+          },
+        };
+      }
+      case "list.eval_expr": {
+        const values = this.floatList(node, "values");
+        const exprText = this.str(node, "expr").trim() === "" ? "t" : this.str(node, "expr");
+        const evaluated = evalExprListLocal(exprText, values);
+        if ("error" in evaluated) {
+          this.diagnose(
+            node.id, "warning",
+            `list.eval_expr: ${evaluated.error}; returning values unchanged.`,
+          );
+          return { values: { kind: "FloatList", value: values.map((v) => finiteOr(v, 0)) } };
+        }
+        if (evaluated.hadError) {
+          this.diagnose(
+            node.id, "warning",
+            "list.eval_expr: some elements failed to evaluate (division by zero, sqrt of a negative, ...) and were replaced with 0.",
+          );
+        }
+        return { values: { kind: "FloatList", value: evaluated.values } };
+      }
+      case "list.make_vec3": {
+        const xs = this.floatList(node, "xs");
+        const ys = this.floatList(node, "ys");
+        const zs = this.floatList(node, "zs");
+        const count = Math.max(xs.length, ys.length, zs.length);
+        const points: Vec3[] = [];
+        for (let i = 0; i < count; i += 1) {
+          points.push({
+            x: broadcastFloatLocal(xs, i),
+            y: broadcastFloatLocal(ys, i),
+            z: broadcastFloatLocal(zs, i),
+          });
+        }
+        return { points: { kind: "Vec3List", value: points } };
+      }
+      case "list.curve_divide": {
+        const curve = this.curve(node, "curve");
+        const count = clampInt(this.int(node, "count"), 1, R6_MAX_LIST_COUNT);
+        if (curve.points.length === 0) {
+          this.diagnose(node.id, "warning", "list.curve_divide: curve is empty.");
+          return {
+            points: { kind: "Vec3List", value: [] },
+            params: { kind: "FloatList", value: [] },
+          };
+        }
+        const points = sampleCurveData(curve, count);
+        const params: number[] = points.length <= 1
+          ? points.map(() => 0)
+          : points.map((_, i) => (curve.closed ? i / points.length : i / (points.length - 1)));
+        return {
+          points: { kind: "Vec3List", value: points },
+          params: { kind: "FloatList", value: params },
+        };
+      }
+      case "list.beams_between": {
+        const starts = this.vec3List(node, "starts");
+        const ends = this.vec3List(node, "ends");
+        const width = positiveOr(this.num(node, "width"), 0.2);
+        const depth = positiveOr(this.num(node, "depth"), 0.2);
+        if (starts.length === 0 || ends.length === 0) {
+          this.diagnose(node.id, "warning", "list.beams_between: starts and ends must be non-empty.");
+          return { geometry: emptyGeometryPin() };
+        }
+        const count = Math.max(starts.length, ends.length);
+        const beams: TriMeshData[] = [];
+        let failures = 0;
+        for (let i = 0; i < count; i += 1) {
+          const built = beamBetweenMesh(
+            starts[Math.min(i, starts.length - 1)] as Vec3,
+            ends[Math.min(i, ends.length - 1)] as Vec3,
+            width, depth, 0, 0,
+          );
+          if ("error" in built) failures += 1;
+          else beams.push(built.mesh);
+        }
+        if (failures > 0) {
+          this.diagnose(
+            node.id, "warning",
+            `list.beams_between: ${failures} beam(s) skipped (degenerate or non-finite endpoints).`,
+          );
+        }
+        return { geometry: { kind: "Geometry", value: beams.length > 0 ? mergeMeshes(beams) : emptyMeshData("") } };
+      }
+      case "list.copy_to_points": {
+        const source = this.geometry(node, "geometry");
+        const points = this.vec3List(node, "points");
+        if (source.positions.length === 0 || points.length === 0) {
+          this.diagnose(node.id, "warning", "list.copy_to_points: geometry and points must be non-empty.");
+          return { geometry: emptyGeometryPin() };
+        }
+        const merged = mergeMeshes(points.map((pt) => translateMesh(source, pt)));
+        merged.color = [...source.color] as [number, number, number];
+        if (source.name) merged.name = source.name;
+        copyPbrLocal(source, merged);
+        return { geometry: { kind: "Geometry", value: merged } };
+      }
+      case "list.loft_curve_list": {
+        const curves = this.curveList(node, "curves").filter((c) => c.points.length > 0);
+        if (curves.length === 0) {
+          this.diagnose(node.id, "warning", "list.loft_curve_list: curve list contains no non-empty curves.");
+          return { geometry: emptyGeometryPin() };
+        }
+        const built = loftSectionsMesh(curves, this.bool(node, "cap"));
+        if ("error" in built) {
+          this.diagnose(node.id, "warning", `list.loft_curve_list: ${built.error}`);
+          return { geometry: emptyGeometryPin() };
+        }
+        return { geometry: { kind: "Geometry", value: built.mesh } };
+      }
+      case "list.polyline_from_points": {
+        const points = this.vec3List(node, "points");
+        if (points.length === 0) {
+          this.diagnose(node.id, "warning", "list.polyline_from_points: points list is empty.");
+          return { curve: emptyCurvePin() };
+        }
+        const closed = this.bool(node, "closed");
+        const curve: CurveData = {
+          points: effectivePointsVec(points, closed),
+          closed,
+          kind: "Polyline",
+        };
+        return { curve: { kind: "Curve", value: curve } };
+      }
+      case "list.nurbs_from_points": {
+        const points = this.vec3List(node, "points");
+        if (points.length < 2) {
+          this.diagnose(node.id, "warning", "list.nurbs_from_points: at least two points are required.");
+          return { curve: emptyCurvePin() };
+        }
+        const curve = nurbsCubicCurve(
+          points,
+          clampInt(this.int(node, "samples"), 1, 512),
+          this.bool(node, "closed"),
+        );
+        return { curve: { kind: "Curve", value: curve } };
+      }
+      case "list.collect_curves":
+      case "list.collect_curves_dynamic": {
+        const curves: CurveData[] = [];
+        const pushList = (value: PinValue) => {
+          if (value.kind === "CurveList") {
+            for (const c of value.value) if (c.points.length > 0) curves.push(cloneCurve(c));
+          } else if (value.kind === "Curve" && value.value.points.length > 0) {
+            curves.push(cloneCurve(value.value));
+          }
+        };
+        pushList(this.resolveInput(node, "list_a"));
+        pushList(this.resolveInput(node, "list_b"));
+        const extra = node.kind === "list.collect_curves" ? 12 : 8;
+        for (let i = 0; i < extra; i += 1) pushList(this.resolveInput(node, `c${i}`));
+        if (node.kind === "list.collect_curves") {
+          return {
+            curves: { kind: "CurveList", value: curves },
+            count: iv(curves.length),
+          };
+        }
+        return { curves: { kind: "CurveList", value: curves } };
+      }
+      /* ---- R6-1e: solid.chamfer_box ---- */
+      case "solid.chamfer_box": {
+        const mesh = chamferBoxMeshLocal(
+          this.num(node, "width"), this.num(node, "depth"), this.num(node, "height"),
+          this.num(node, "bevel"), this.vec(node, "center"),
+        );
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
+      /* ---- R6-1e: nurbs.* tessellated previews (exact B-Rep pins omitted in TS) ---- */
+      case "nurbs.cylinder": {
+        const mesh = makeCylinder(
+          positiveOr(this.num(node, "radius"), 1),
+          positiveOr(this.num(node, "height"), 2),
+          clampInt(this.int(node, "u_steps"), 1, 128),
+          this.vec(node, "base"),
+        );
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
+      case "nurbs.sphere": {
+        const mesh = makeSphere(
+          positiveOr(this.num(node, "radius"), 1),
+          clampInt(this.int(node, "u_steps"), 1, 128),
+          clampInt(this.int(node, "v_steps"), 1, 128),
+          this.vec(node, "center"),
+        );
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
+      case "nurbs.torus": {
+        const mesh = makeTorus(
+          positiveOr(this.num(node, "major_radius"), 6),
+          positiveOr(this.num(node, "minor_radius"), 1.8),
+          clampInt(this.int(node, "u_steps"), 1, 128),
+          clampInt(this.int(node, "v_steps"), 1, 128),
+          this.vec(node, "center"),
+        );
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
+      case "nurbs.extrude": {
+        const curve = this.curve(node, "curve");
+        const usable = curve.points.length >= 2
+          && curve.points.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z));
+        if (!usable) {
+          this.diagnose(node.id, "warning", "nurbs.extrude: curve must have at least two finite points.");
+          return { geometry: emptyGeometryPin() };
+        }
+        const mesh = extrudeCurveMesh(curve, this.vec(node, "direction"), true);
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
+      case "nurbs.revolve": {
+        const curve = this.curve(node, "curve");
+        if (curve.points.length < 2) {
+          this.diagnose(node.id, "warning", "nurbs.revolve: curve must have at least two finite points.");
+          return { geometry: emptyGeometryPin() };
+        }
+        const built = revolveArbitraryMeshLocal(
+          curve,
+          this.vec(node, "axis_origin"),
+          this.vec(node, "axis_dir"),
+          this.num(node, "angle_deg"),
+          this.int(node, "u_steps"),
+          this.int(node, "v_steps"),
+        );
+        if ("error" in built) {
+          this.diagnose(node.id, "warning", `nurbs.revolve: ${built.error}`);
+          return { geometry: emptyGeometryPin() };
+        }
+        return { geometry: { kind: "Geometry", value: built.mesh } };
+      }
+      case "nurbs.loft": {
+        const curves = this.curveList(node, "curves").filter((c) => c.points.length >= 2);
+        if (curves.length < 2) {
+          this.diagnose(node.id, "warning", "nurbs.loft: at least two non-empty curves are required.");
+          return { geometry: emptyGeometryPin() };
+        }
+        const built = loftSectionsMesh(curves, false);
+        if ("error" in built) {
+          this.diagnose(node.id, "warning", `nurbs.loft: ${built.error}`);
+          return { geometry: emptyGeometryPin() };
+        }
+        return { geometry: { kind: "Geometry", value: built.mesh } };
+      }
+      case "nurbs.sweep1": {
+        const rail = this.curve(node, "rail");
+        const profile = this.curve(node, "profile");
+        if (rail.points.length < 2 || profile.points.length < 2) {
+          this.diagnose(node.id, "warning", "nurbs.sweep1: rail and profile must each have at least two finite points.");
+          return { geometry: emptyGeometryPin() };
+        }
+        const built = sweep1MeshLocal(rail, profile);
+        if ("error" in built) {
+          this.diagnose(node.id, "warning", `nurbs.sweep1: ${built.error}`);
+          return { geometry: emptyGeometryPin() };
+        }
+        return { geometry: { kind: "Geometry", value: built.mesh } };
+      }
+      case "nurbs.curve_high_degree": {
+        const pointsValue = this.resolveInput(node, "points_json");
+        let points: Vec3[] | null = null;
+        let pointsError: string | null = null;
+        if (pointsValue.kind === "Vec3List") {
+          points = pointsValue.value.map((p) => ({ x: p.x, y: p.y, z: p.z }));
+        } else if (pointsValue.kind === "Curve") {
+          points = pointsValue.value.points;
+        } else {
+          const parsed = parsePointsJson(this.str(node, "points_json"));
+          if ("error" in parsed) pointsError = parsed.error;
+          else points = parsed.points;
+        }
+        if (pointsError !== null || points === null || points.length < 2) {
+          this.diagnose(
+            node.id, "warning",
+            pointsError !== null
+              ? `nurbs.curve_high_degree: ${pointsError}`
+              : "nurbs.curve_high_degree: at least two points are required.",
+          );
+          return { curve: emptyCurvePin() };
+        }
+        const weightsValue = this.resolveInput(node, "weights_json");
+        let weights: number[] | null = null;
+        let weightsWarning: string | null = null;
+        if (weightsValue.kind === "FloatList") {
+          if (weightsValue.value.every((w) => Number.isFinite(w) && w > 0)) weights = [...weightsValue.value];
+          else weightsWarning = "weights must be positive and finite";
+        } else if (weightsValue.kind === "Float") {
+          weights = [weightsValue.value];
+        } else {
+          const parsedWeights = parseWeightsJsonLocal(this.str(node, "weights_json"));
+          if ("error" in parsedWeights) weightsWarning = parsedWeights.error;
+          else weights = parsedWeights.weights;
+        }
+        let usedWeights: number[];
+        if (weightsWarning !== null) {
+          this.diagnose(node.id, "warning", `nurbs.curve_high_degree: ${weightsWarning}`);
+          usedWeights = points.map(() => 1);
+        } else if (weights !== null && weights.length === points.length
+          && weights.every((w) => Number.isFinite(w) && w > 0)) {
+          usedWeights = weights;
+        } else if (weights !== null && weights.length === points.length) {
+          this.diagnose(node.id, "warning", "nurbs.curve_high_degree: weights must be positive and finite");
+          usedWeights = points.map(() => 1);
+        } else if (weights !== null) {
+          this.diagnose(
+            node.id, "warning",
+            "nurbs.curve_high_degree: weights_json length does not match points_json; using unit weights.",
+          );
+          usedWeights = points.map(() => 1);
+        } else {
+          usedWeights = points.map(() => 1);
+        }
+        const built = nurbsWeightedCurveLocal(
+          points, usedWeights, this.int(node, "degree"), this.bool(node, "closed"), 48,
+        );
+        if ("error" in built) {
+          this.diagnose(node.id, "warning", `nurbs.curve_high_degree: ${built.error}`);
+          return { curve: emptyCurvePin() };
+        }
+        return { curve: { kind: "Curve", value: built.curve } };
+      }
+      case "nurbs.crv_2view": {
+        const plan = this.curve(node, "plan_curve");
+        const elev = this.curve(node, "elev_curve");
+        if (plan.points.length < 2 || elev.points.length < 2) {
+          this.diagnose(
+            node.id, "warning",
+            "nurbs.crv_2view: plan and elevation curves must each have at least two finite points.",
+          );
+          return { curve: emptyCurvePin() };
+        }
+        const built = crv2ViewLocal(plan, elev, clampInt(this.int(node, "samples"), 2, 512));
+        if ("error" in built) {
+          this.diagnose(node.id, "warning", `nurbs.crv_2view: ${built.error}`);
+          return { curve: emptyCurvePin() };
+        }
+        return { curve: { kind: "Curve", value: built.curve } };
+      }
+      case "nurbs.blend_curves": {
+        const built = blendCurvesLocal(
+          this.curve(node, "c0"),
+          this.curve(node, "c1"),
+          this.bool(node, "g2"),
+          this.num(node, "bulge0"),
+          this.num(node, "bulge1"),
+        );
+        if ("error" in built) {
+          this.diagnose(node.id, "warning", `nurbs.blend_curves: ${built.error}`);
+          return { curve: emptyCurvePin() };
+        }
+        return { curve: { kind: "Curve", value: built.curve } };
+      }
+      case "nurbs.rebuild_curve": {
+        const built = rebuildCurveLocal(
+          this.curve(node, "curve"),
+          this.int(node, "degree"),
+          this.int(node, "ctrl_count"),
+        );
+        if ("error" in built) {
+          this.diagnose(node.id, "warning", `nurbs.rebuild_curve: ${built.error}`);
+          return { curve: emptyCurvePin() };
+        }
+        return { curve: { kind: "Curve", value: built.curve } };
+      }
+      case "nurbs.perp_frames": {
+        const count = clampInt(this.int(node, "count"), 0, 1024);
+        const curve = this.curve(node, "curve");
+        const built = perpFramesLocal(curve, count);
+        if ("error" in built) {
+          if (count > 0) this.diagnose(node.id, "warning", `nurbs.perp_frames: ${built.error}`);
+          return {
+            points: { kind: "Vec3List", value: [] },
+            tangents: { kind: "Vec3List", value: [] },
+            normals: { kind: "Vec3List", value: [] },
+            binormals: { kind: "Vec3List", value: [] },
+          };
+        }
+        return {
+          points: { kind: "Vec3List", value: built.points },
+          tangents: { kind: "Vec3List", value: built.tangents },
+          normals: { kind: "Vec3List", value: built.normals },
+          binormals: { kind: "Vec3List", value: built.binormals },
+        };
+      }
+      case "nurbs.sweep2": {
+        const rail1 = this.curve(node, "rail1");
+        const rail2 = this.curve(node, "rail2");
+        const profiles = this.curveList(node, "profiles");
+        const thickness = finiteOr(this.num(node, "thickness"), 0);
+        if (rail1.points.length < 2 || rail2.points.length < 2 || profiles.length === 0) {
+          this.diagnose(
+            node.id, "warning",
+            "nurbs.sweep2: rails must be non-empty and at least one profile is required.",
+          );
+          return { geometry: emptyGeometryPin() };
+        }
+        const built = sweep2MeshLocal(
+          rail1, rail2, profiles,
+          clampInt(this.int(node, "u_samples"), 1, 128),
+          clampInt(this.int(node, "v_samples"), 1, 128),
+        );
+        if ("error" in built) {
+          this.diagnose(node.id, "warning", `nurbs.sweep2: ${built.error}`);
+          return { geometry: emptyGeometryPin() };
+        }
+        const mesh = Math.abs(thickness) >= 1e-12
+          ? shellPreviewMeshLocal(built.mesh, thickness)
+          : built.mesh;
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
+      case "nurbs.network_srf": {
+        const uCurves = this.curveList(node, "u_curves");
+        const vCurves = this.curveList(node, "v_curves");
+        const thickness = finiteOr(this.num(node, "thickness"), 0);
+        const uGrid = gridSurfaceLocal(uCurves);
+        const vGrid = gridSurfaceLocal(vCurves);
+        if (!uGrid || !vGrid) {
+          this.diagnose(
+            node.id, "warning",
+            "nurbs.network_srf: at least one u curve and one v curve are required.",
+          );
+          return { geometry: emptyGeometryPin() };
+        }
+        const mesh = gridSurfaceMeshLocal(
+          (u, v) => scalePt(
+            addPt(evalGridSurfaceLocal(uGrid, u, v), evalGridSurfaceLocal(vGrid, v, u)),
+            0.5,
+          ),
+          clampInt(this.int(node, "u_samples"), 1, 128),
+          clampInt(this.int(node, "v_samples"), 1, 128),
+          "NurbsNetworkSrf",
+        );
+        return {
+          geometry: {
+            kind: "Geometry",
+            value: Math.abs(thickness) >= 1e-12 ? shellPreviewMeshLocal(mesh, thickness) : mesh,
+          },
+        };
+      }
+      case "nurbs.blend_srf": {
+        const thickness = finiteOr(this.num(node, "thickness"), 0);
+        const edgeCurveOf = (mesh: TriMeshData, edge: number): CurveData | null => {
+          const loop = boundaryLoopLocal(mesh);
+          if (!loop || loop.length < 3) return null;
+          const axisIdx = edge <= 1 ? 0 : 1;
+          const coords = loop.map((p) => p[axisIdx] as number);
+          const lo = Math.min(...coords);
+          const hi = Math.max(...coords);
+          const span = hi - lo;
+          const target = edge % 2 === 0 ? lo : hi;
+          const near = loop.filter((p) => Math.abs((p[axisIdx] as number) - target) <= Math.max(span * 0.15, 1e-9));
+          const pts = (near.length >= 2 ? near : loop)
+            .map(toVec3)
+            .sort((a, b) => {
+              const ka = axisIdx === 0 ? a.y : a.x;
+              const kb = axisIdx === 0 ? b.y : b.x;
+              return ka - kb;
+            });
+          if (pts.length < 2) return null;
+          return {
+            points: sampleCurveData({ points: pts, closed: false, kind: "Polyline" }, 16),
+            closed: false,
+            kind: "Nurbs",
+          };
+        };
+        const curveA = edgeCurveOf(this.geometry(node, "srf_a"), clampInt(this.int(node, "edge_a"), 0, 3));
+        const curveB = edgeCurveOf(this.geometry(node, "srf_b"), clampInt(this.int(node, "edge_b"), 0, 3));
+        if (!curveA || !curveB) {
+          this.diagnose(
+            node.id, "warning",
+            "nurbs.blend_srf: srf_a and srf_b must each carry a B-Rep face.",
+          );
+          return { geometry: emptyGeometryPin() };
+        }
+        const built = loftSectionsMesh([curveA, curveB], false);
+        if ("error" in built) {
+          this.diagnose(node.id, "warning", `nurbs.blend_srf: ${built.error}`);
+          return { geometry: emptyGeometryPin() };
+        }
+        const mesh = Math.abs(thickness) >= 1e-12
+          ? shellPreviewMeshLocal(built.mesh, thickness)
+          : built.mesh;
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
+      case "nurbs.planar_trimmed": {
+        const outer = this.curve(node, "outer_curve");
+        if (outer.points.length < 2) {
+          this.diagnose(node.id, "warning", "nurbs.planar_trimmed: outer_curve must have at least two finite points.");
+          return { geometry: emptyGeometryPin() };
+        }
+        const built = planarTrimmedMeshLocal(
+          outer, finiteOr(this.num(node, "thickness"), 0), "NurbsPlanarTrimmed",
+        );
+        if ("error" in built) {
+          this.diagnose(node.id, "warning", `nurbs.planar_trimmed: ${built.error}`);
+          return { geometry: emptyGeometryPin() };
+        }
+        return { geometry: { kind: "Geometry", value: built.mesh } };
+      }
+      case "nurbs.trim_srf": {
+        const surface = this.geometry(node, "surface");
+        const outer = this.curve(node, "outer_curve");
+        if (surface.positions.length === 0 || outer.points.length < 2) {
+          this.diagnose(
+            node.id, "warning",
+            "nurbs.trim_srf: surface must carry a B-Rep face and outer_curve at least two finite points.",
+          );
+          return { geometry: emptyGeometryPin() };
+        }
+        // Browser preview: the tessellated face stands in for the trimmed face.
+        const thickness = finiteOr(this.num(node, "thickness"), 0);
+        const mesh = Math.abs(thickness) >= 1e-12
+          ? shellPreviewMeshLocal(cloneMesh(surface), thickness)
+          : cloneMesh(surface);
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
+      case "nurbs.project_curve": {
+        const curve = this.curve(node, "curve");
+        const surface = this.geometry(node, "surface");
+        if (curve.points.length < 2 || surface.positions.length === 0) {
+          this.diagnose(
+            node.id, "warning",
+            "nurbs.project_curve: curve must have at least two finite points and surface must carry a B-Rep face.",
+          );
+          return { curve: emptyCurvePin() };
+        }
+        const projected = projectOntoMeshLocal(
+          curve, surface, clampInt(this.int(node, "samples"), 2, 512),
+        );
+        return { curve: { kind: "Curve", value: projected } };
+      }
+      case "nurbs.offset_shell": {
+        const source = this.geometry(node, "brep");
+        if (source.positions.length === 0) {
+          this.diagnose(node.id, "warning", "nurbs.offset_shell: brep must carry at least one trimmed face.");
+          return { geometry: emptyGeometryPin() };
+        }
+        const mesh = offsetMeshLocal(source, finiteOr(this.num(node, "thickness"), 0.5));
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
+      /* ---- R6-1e: panel.* ---- */
+      case "panel.shell": {
+        const curves = this.curveList(node, "curves").filter((c) => c.points.length >= 2);
+        if (curves.length < 2) {
+          this.diagnose(node.id, "warning", "panel.shell: at least two non-empty curves are required.");
+          return { geometry: emptyGeometryPin() };
+        }
+        const built = loftSectionsMesh(curves, false);
+        if ("error" in built) {
+          this.diagnose(node.id, "warning", `panel.shell: ${built.error}`);
+          return { geometry: emptyGeometryPin() };
+        }
+        const mesh = shellPreviewMeshLocal(built.mesh, positiveOr(this.num(node, "thickness"), 0.6));
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
+      case "panel.quad_grid":
+      case "panel.diagrid":
+      case "panel.hex_grid": {
+        const isQuad = node.kind === "panel.quad_grid";
+        const isDiag = node.kind === "panel.diagrid";
+        const { frames, glass } = panelGridMeshesLocal(
+          this.curveList(node, "curves"),
+          clampInt(this.int(node, "u_divs"), 1, 128),
+          isQuad ? this.num(node, "frame_w") : isDiag ? this.num(node, "strut_w") : this.num(node, "frame_w"),
+          isQuad ? this.num(node, "frame_d") : isDiag ? this.num(node, "strut_d") : this.num(node, "frame_d"),
+          this.bool(node, "inset_glass"),
+          isDiag ? "diagrid" : isQuad ? "quad" : "hex",
+        );
+        return {
+          frames: { kind: "Geometry", value: frames },
+          glass: { kind: "Geometry", value: glass },
+        };
+      }
+      case "panel.diagrid_brep": {
+        const source = this.geometry(node, "brep");
+        const inset = Math.max(0, finiteOr(this.num(node, "inset_glass"), 0.04));
+        if (source.positions.length === 0) {
+          this.diagnose(
+            node.id, "warning",
+            "panel.diagrid_brep: brep must carry a B-Rep face or a NurbsSurface.",
+          );
+          return {
+            frames: { kind: "Geometry", value: emptyMeshData("") },
+            glass: { kind: "Geometry", value: emptyMeshData("") },
+          };
+        }
+        const { frames, glass } = diagridBrepPreviewLocal(
+          source,
+          positiveOr(this.num(node, "strut_w"), 0.12),
+          positiveOr(this.num(node, "strut_d"), 0.18),
+          inset,
+        );
+        return {
+          frames: { kind: "Geometry", value: frames },
+          glass: { kind: "Geometry", value: glass },
+        };
+      }
+      /* ---- R6-1e: arch.wall_openings / stair_flight / extrude_profile / level_stack ---- */
+      case "arch.wall_openings": {
+        const { openings, skipped } = parseWallOpeningsLocal(this.str(node, "openings_csv"));
+        if (skipped > 0) {
+          this.diagnose(
+            node.id, "warning",
+            `arch.wall_openings: skipped ${skipped} malformed opening tuple(s); expected 'x,z,w,h' separated by ';'.`,
+          );
+        }
+        const mesh = wallOpeningsMeshLocal(
+          this.num(node, "length"), this.num(node, "thickness"), this.num(node, "height"),
+          openings, this.vec(node, "origin"),
+        );
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
+      case "arch.stair_flight": {
+        const mesh = stairFlightMeshLocal(
+          this.num(node, "width"), this.num(node, "rise"), this.num(node, "run"),
+          clampInt(this.int(node, "steps"), 0, 512), this.vec(node, "origin"),
+        );
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
+      case "arch.extrude_profile": {
+        const points = this.vec3List(node, "points");
+        if (points.length < 3) {
+          this.diagnose(
+            node.id, "warning",
+            "arch.extrude_profile: at least three profile points are required.",
+          );
+        }
+        const mesh = extrudeProfilePointsMeshLocal(
+          points, this.num(node, "height"), this.vec(node, "origin"),
+        );
+        return { geometry: { kind: "Geometry", value: mesh } };
+      }
+      case "arch.level_stack": {
+        const source = this.geometry(node, "geometry");
+        const levels = parseLevelsLocal(this.str(node, "levels_csv"));
+        if (source.positions.length === 0) {
+          this.diagnose(node.id, "warning", "arch.level_stack: geometry is empty.");
+          const empty = emptyMeshData(source.name);
+          empty.color = [...source.color] as [number, number, number];
+          return {
+            geometry: { kind: "Geometry", value: empty },
+            list: { kind: "GeometryList", value: [] },
+          };
+        }
+        const list = levels.map((z) => translateMesh(source, { x: 0, y: 0, z }));
+        let geometry: TriMeshData;
+        if (this.bool(node, "merge")) {
+          geometry = mergeMeshes(list);
+          geometry.name = source.name;
+          geometry.color = [...source.color] as [number, number, number];
+          copyPbrLocal(source, geometry);
+        } else {
+          geometry = emptyMeshData(source.name);
+          geometry.color = [...source.color] as [number, number, number];
+        }
+        return {
+          geometry: { kind: "Geometry", value: geometry },
+          list: { kind: "GeometryList", value: list },
+        };
+      }
+      /* ---- R6-1e: subd.* (TS Catmull-Clark cages) ---- */
+      case "subd.box": {
+        const cage = createSubDBoxCage(
+          positiveOr(this.num(node, "width"), 2),
+          positiveOr(this.num(node, "depth"), 2),
+          positiveOr(this.num(node, "height"), 2),
+          toPt(this.vec(node, "center")),
+        );
+        return {
+          geometry: {
+            kind: "Geometry",
+            value: subdDisplayMeshLocal(cage, clampInt(this.int(node, "level"), 0, 4), this.bool(node, "smooth")),
+          },
+        };
+      }
+      case "subd.sphere": {
+        const cage = createSubDSphereCage(
+          positiveOr(this.num(node, "radius"), 1),
+          toPt(this.vec(node, "center")),
+        );
+        return {
+          geometry: {
+            kind: "Geometry",
+            value: subdDisplayMeshLocal(cage, clampInt(this.int(node, "level"), 0, 4), this.bool(node, "smooth")),
+          },
+        };
+      }
+      case "subd.cylinder": {
+        const height = positiveOr(this.num(node, "height"), 2);
+        const cage = createSubDCylinderCage(
+          positiveOr(this.num(node, "radius"), 1),
+          height,
+          clampInt(this.int(node, "sides"), 3, 64),
+          toPt(this.vec(node, "base")),
+        );
+        const mesh = subdDisplayMeshLocal(
+          cage, clampInt(this.int(node, "level"), 0, 4), this.bool(node, "smooth"),
+        );
+        // TS cylinder cages are centered; Rust subd.cylinder rises from base.
+        return { geometry: { kind: "Geometry", value: translateMesh(mesh, { x: 0, y: 0, z: height / 2 }) } };
+      }
+      case "subd.torus": {
+        const cage = createSubDTorusCage(
+          positiveOr(this.num(node, "major_radius"), 6),
+          positiveOr(this.num(node, "minor_radius"), 1.8),
+          clampInt(this.int(node, "u_segs"), 3, 64),
+          clampInt(this.int(node, "v_segs"), 3, 64),
+          toPt(this.vec(node, "center")),
+        );
+        return {
+          geometry: {
+            kind: "Geometry",
+            value: subdDisplayMeshLocal(cage, clampInt(this.int(node, "level"), 0, 4), this.bool(node, "smooth")),
+          },
+        };
+      }
+      case "subd.extrude_box": {
+        const cage = createSubDBoxCage(
+          positiveOr(this.num(node, "width"), 2),
+          positiveOr(this.num(node, "depth"), 2),
+          positiveOr(this.num(node, "height"), 2),
+          toPt(this.vec(node, "center")),
+        );
+        const faceIndex = this.int(node, "face_index");
+        if (faceIndex < 0 || faceIndex >= cage.faces.length) {
+          this.diagnose(
+            node.id, "warning",
+            `subd.extrude_box: face_index ${faceIndex} out of range for ${cage.faces.length} faces.`,
+          );
+          return { geometry: emptyGeometryPin() };
+        }
+        const reordered = cloneSubDCage(cage);
+        const faces = [...reordered.faces];
+        const [targetFace] = faces.splice(faceIndex, 1);
+        faces.push(targetFace as number[]);
+        reordered.faces = faces;
+        const extruded = extrudeSubDFace(reordered, finiteOr(this.num(node, "distance"), 1.5));
+        return {
+          geometry: {
+            kind: "Geometry",
+            value: subdDisplayMeshLocal(extruded, clampInt(this.int(node, "level"), 0, 4), true),
+          },
+        };
+      }
+      case "subd.to_nurbs_box": {
+        const cage = createSubDBoxCage(
+          positiveOr(this.num(node, "width"), 2),
+          positiveOr(this.num(node, "depth"), 2),
+          positiveOr(this.num(node, "height"), 2),
+          toPt(this.vec(node, "center")),
+        );
+        // Preview: smooth limit surface stands in for the NURBS patch join.
+        return { geometry: { kind: "Geometry", value: subdDisplayMeshLocal(cage, 2, true) } };
+      }
+      /* ---- R6-1e: transform.color_pattern / orient ---- */
+      case "transform.color_pattern": {
+        const list = this.geometryList(node, "list").map((m) => cloneMesh(m));
+        const palette = parseColorPaletteLocal(this.str(node, "palette_csv"));
+        const stride = Math.max(1, this.int(node, "stride"));
+        list.forEach((mesh, idx) => {
+          mesh.color = [...(palette[Math.floor(idx / stride) % palette.length] as [number, number, number])];
+        });
+        return { list: { kind: "GeometryList", value: list } };
+      }
+      case "transform.orient": {
+        const zero: Vec3 = { x: 0, y: 0, z: 0 };
+        const tilted = rotateMeshAxisLocal(
+          this.geometry(node, "geometry"), zero, { x: 1, y: 0, z: 0 },
+          finiteOr(this.num(node, "tilt_deg"), 0),
+        );
+        const faced = rotateMeshAxisLocal(
+          tilted, zero, { x: 0, y: 0, z: 1 },
+          finiteOr(this.num(node, "facing_deg"), 0),
+        );
+        return { geometry: { kind: "Geometry", value: translateMesh(faced, this.vec(node, "origin")) } };
+      }
       /* ---- Event / Flow / Output / FreeCAD as pure inputs: defaults ---- */
       default: {
         const outputs: Record<string, PinValue> = {};
@@ -2848,8 +5149,8 @@ class BrowserEvaluator {
     targets.forEach((target) => this.execNode(target));
   }
 
-  private executeViewport(node: NodeInstance): void {
-    const value = this.resolveInput(node, "geometry");
+  private executeViewport(node: NodeInstance, geometryPin = "geometry", applyPbrPins = false): void {
+    const value = this.resolveInput(node, geometryPin);
     const name = this.str(node, "name");
     const layer = this.str(node, "layer");
     const r = this.int(node, "r");
@@ -2860,7 +5161,12 @@ class BrowserEvaluator {
     if (value.kind === "Geometry") incomingMeshes = [value.value];
     else if (value.kind === "GeometryList") incomingMeshes = value.value;
     if (incomingMeshes.length === 0) {
-      this.diagnose(node.id, "warning", "output.viewport received no geometry.");
+      this.diagnose(
+        node.id, "warning",
+        geometryPin === "geometry"
+          ? "output.viewport received no geometry."
+          : "output.nurbs_brep received no geometry.",
+      );
       return;
     }
     const multiple = incomingMeshes.length > 1;
@@ -2883,6 +5189,58 @@ class BrowserEvaluator {
         const clampU8 = (v: number) => Math.min(255, Math.max(0, Math.round(v)));
         mesh.color = [clampU8(r), clampU8(g), clampU8(b)];
       }
+      if (applyPbrPins) {
+        // output.nurbs_brep PBR pins use -1 as "unset"; only overwrite set fields.
+        const opacity = this.num(node, "opacity");
+        const roughness = this.num(node, "roughness");
+        const metalness = this.num(node, "metalness");
+        if (opacity >= 0) mesh.opacity = clamp01Local(opacity, 1);
+        if (roughness >= 0) mesh.roughness = clamp01Local(roughness, 0.55);
+        if (metalness >= 0) mesh.metalness = clamp01Local(metalness, 0);
+      }
+      if (!mesh.id.trim()) mesh.id = `${node.id}-${index}`;
+      this.meshes.push(mesh);
+    });
+  }
+
+  private executeNurbsBrep(node: NodeInstance): void {
+    const value = this.resolveInput(node, "brep");
+    const name = this.str(node, "name");
+    const layer = this.str(node, "layer");
+    const r = this.int(node, "r");
+    const g = this.int(node, "g");
+    const b = this.int(node, "b");
+    let incomingMeshes: TriMeshData[] = [];
+    if (value.kind === "Geometry") incomingMeshes = [value.value];
+    else if (value.kind === "GeometryList") incomingMeshes = value.value;
+    if (incomingMeshes.length === 0) {
+      this.diagnose(node.id, "warning", "output.nurbs_brep received no geometry.");
+      return;
+    }
+    const multiple = incomingMeshes.length > 1;
+    incomingMeshes.forEach((source, index) => {
+      const mesh = cloneMesh(source);
+      copyPbrLocal(source, mesh);
+      if (name.trim()) {
+        mesh.name = multiple && index > 0 ? `${name} ${index}` : name;
+      } else if (!mesh.name.trim()) {
+        mesh.name = "Mesh";
+      }
+      if (layer.trim()) {
+        mesh.layer = layer;
+      } else if (!mesh.layer.trim()) {
+        mesh.layer = "Default";
+      }
+      if (!(r === 0 && g === 0 && b === 0)) {
+        const clampU8 = (v: number) => Math.min(255, Math.max(0, Math.round(v)));
+        mesh.color = [clampU8(r), clampU8(g), clampU8(b)];
+      }
+      const opacity = this.num(node, "opacity");
+      const roughness = this.num(node, "roughness");
+      const metalness = this.num(node, "metalness");
+      if (opacity >= 0) mesh.opacity = clamp01Local(opacity, 1);
+      if (roughness >= 0) mesh.roughness = clamp01Local(roughness, 0.55);
+      if (metalness >= 0) mesh.metalness = clamp01Local(metalness, 0);
       if (!mesh.id.trim()) mesh.id = `${node.id}-${index}`;
       this.meshes.push(mesh);
     });
@@ -2953,6 +5311,10 @@ class BrowserEvaluator {
       }
       case "freecad.sync":
         if (this.bool(node, "enabled")) this.freecadSyncRequested = true;
+        this.followExec(node.id, "exec");
+        break;
+      case "output.nurbs_brep":
+        this.executeNurbsBrep(node);
         this.followExec(node.id, "exec");
         break;
       default:

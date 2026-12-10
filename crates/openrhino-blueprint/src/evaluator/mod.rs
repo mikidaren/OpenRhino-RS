@@ -686,6 +686,11 @@ impl<'a> Evaluator<'a> {
             | "transform.rotate_axis"
             | "transform.scale"
             | "transform.twist"
+            | "transform.bend"
+            | "transform.taper"
+            | "transform.stretch"
+            | "transform.shear"
+            | "transform.cage_edit"
             | "transform.linear_array"
             | "transform.polar_array"
             | "transform.mirror"
@@ -755,6 +760,14 @@ impl<'a> Evaluator<'a> {
             | "solid.boolean_difference"
             | "solid.boolean_intersection"
             | "solid.slice_plane"
+            | "solid.fillet_edge"
+            | "solid.chamfer_edge"
+            | "solid.shell"
+            | "solid.boolean_split"
+            | "solid.ellipsoid"
+            | "solid.tcone"
+            | "solid.pyramid"
+            | "solid.tube"
             | "arch.sweep_profile"
             | "arch.glass_curtain"
             | "block.instance_array"
@@ -1616,6 +1629,268 @@ mod tests {
             Vec3::new(-10.0, -10.0, 0.0),
             Vec3::new(10.0, 10.0, 0.0),
         );
+    }
+
+    #[test]
+    fn r6_solid_primitives_tessellate() {
+        let ellipsoid = single_mesh(&solid_viewport_graph(
+            "ellipsoid",
+            "solid.ellipsoid",
+            vec![
+                ("rx", PinValue::Float(2.0)),
+                ("ry", PinValue::Float(1.0)),
+                ("rz", PinValue::Float(1.5)),
+            ],
+        ));
+        let bbox = ellipsoid.bounding_box();
+        assert!(bbox.min.x >= -2.001 && bbox.max.x <= 2.001, "{bbox:?}");
+        assert!(bbox.min.y >= -1.001 && bbox.max.y <= 1.001, "{bbox:?}");
+        assert!(bbox.min.z >= -1.501 && bbox.max.z <= 1.501, "{bbox:?}");
+        assert!(bbox.max.z > 1.4, "ellipsoid lost its z extent: {bbox:?}");
+
+        let cone = single_mesh(&solid_viewport_graph(
+            "tcone",
+            "solid.tcone",
+            vec![
+                ("bottom_radius", PinValue::Float(2.0)),
+                ("top_radius", PinValue::Float(1.0)),
+                ("height", PinValue::Float(3.0)),
+            ],
+        ));
+        assert_bbox(&cone, Vec3::new(-2.0, -2.0, 0.0), Vec3::new(2.0, 2.0, 3.0));
+
+        let pyramid = single_mesh(&solid_viewport_graph(
+            "pyramid",
+            "solid.pyramid",
+            vec![
+                ("sides", PinValue::Int(4)),
+                ("radius", PinValue::Float(2.0)),
+                ("height", PinValue::Float(3.0)),
+            ],
+        ));
+        assert_bbox(
+            &pyramid,
+            Vec3::new(-2.0, -2.0, 0.0),
+            Vec3::new(2.0, 2.0, 3.0),
+        );
+
+        let tube = single_mesh(&solid_viewport_graph(
+            "tube",
+            "solid.tube",
+            vec![
+                ("outer_radius", PinValue::Float(2.0)),
+                ("inner_radius", PinValue::Float(1.0)),
+                ("height", PinValue::Float(3.0)),
+            ],
+        ));
+        assert_bbox(&tube, Vec3::new(-2.0, -2.0, 0.0), Vec3::new(2.0, 2.0, 3.0));
+    }
+
+    #[test]
+    fn r6_solid_editing_nodes() {
+        let box_mesh = || PinValue::Geometry(make_box(2.0, 2.0, 2.0, Vec3::zero()));
+        let base_volume = openrhino_geom::mesh_volume_and_area(&make_box(
+            2.0,
+            2.0,
+            2.0,
+            Vec3::zero(),
+        ))
+        .0;
+
+        let filleted = single_mesh(&solid_viewport_graph(
+            "fillet",
+            "solid.fillet_edge",
+            vec![
+                ("geometry", box_mesh()),
+                ("radius", PinValue::Float(0.2)),
+                ("segments", PinValue::Int(3)),
+            ],
+        ));
+        let (volume, _) = openrhino_geom::mesh_volume_and_area(&filleted);
+        assert!(volume > 0.0 && volume < base_volume, "fillet volume {volume}");
+
+        let chamfered = single_mesh(&solid_viewport_graph(
+            "chamfer",
+            "solid.chamfer_edge",
+            vec![
+                ("geometry", box_mesh()),
+                ("distance", PinValue::Float(0.2)),
+            ],
+        ));
+        let (volume, _) = openrhino_geom::mesh_volume_and_area(&chamfered);
+        assert!(
+            volume > 0.0 && volume < base_volume,
+            "chamfer volume {volume}"
+        );
+
+        let shelled = single_mesh(&solid_viewport_graph(
+            "shell",
+            "solid.shell",
+            vec![
+                ("geometry", box_mesh()),
+                ("thickness", PinValue::Float(0.2)),
+            ],
+        ));
+        let (volume, _) = openrhino_geom::mesh_volume_and_area(&shelled);
+        assert!(volume > 0.0 && volume < base_volume, "shell volume {volume}");
+
+        // Boolean split partitions a box into outside/inside pieces.
+        let graph = BlueprintGraph {
+            version: "1.0".to_string(),
+            name: "Boolean Split Test".to_string(),
+            description: "Box split by an overlapping box".to_string(),
+            nodes: vec![
+                node(
+                    "a",
+                    "solid.box",
+                    vec![
+                        ("width", PinValue::Float(2.0)),
+                        ("depth", PinValue::Float(2.0)),
+                        ("height", PinValue::Float(2.0)),
+                    ],
+                ),
+                node(
+                    "b",
+                    "solid.box",
+                    vec![
+                        ("width", PinValue::Float(2.0)),
+                        ("depth", PinValue::Float(2.0)),
+                        ("height", PinValue::Float(2.0)),
+                        ("center", PinValue::Vec3(Vec3::new(1.0, 0.0, 0.0))),
+                    ],
+                ),
+                node("split", "solid.boolean_split", vec![]),
+                node(
+                    "vp_out",
+                    "output.viewport",
+                    vec![("name", PinValue::String("Outside".to_string()))],
+                ),
+                node(
+                    "vp_in",
+                    "output.viewport",
+                    vec![("name", PinValue::String("Inside".to_string()))],
+                ),
+            ],
+            wires: vec![
+                wire("w1", "a", "geometry", "split", "a"),
+                wire("w2", "b", "geometry", "split", "b"),
+                wire("w3", "split", "outside", "vp_out", "geometry"),
+                wire("w4", "split", "inside", "vp_in", "geometry"),
+            ],
+        };
+        let result = evaluate_graph(&graph);
+        assert_no_errors(&result);
+        assert_eq!(result.meshes.len(), 2);
+        let volume_of = |name: &str| {
+            let mesh = result.meshes.iter().find(|m| m.name == name).unwrap();
+            openrhino_geom::mesh_volume_and_area(mesh).0
+        };
+        let (outside, inside) = (volume_of("Outside"), volume_of("Inside"));
+        assert!(outside > 1.0, "outside volume {outside}");
+        assert!(inside > 1.0, "inside volume {inside}");
+        assert!(
+            ((outside + inside) - base_volume).abs() < 0.2,
+            "split volumes {outside} + {inside}"
+        );
+    }
+
+    #[test]
+    fn r6_udt_deformation_nodes() {
+        // Taper: the top of a 4-tall box collapses onto the centre axis.
+        let tapered = single_mesh(&solid_viewport_graph(
+            "taper",
+            "transform.taper",
+            vec![
+                (
+                    "geometry",
+                    PinValue::Geometry(make_box(2.0, 2.0, 4.0, Vec3::zero())),
+                ),
+                ("top_scale", PinValue::Float(0.0)),
+            ],
+        ));
+        let bbox = tapered.bounding_box();
+        assert!((bbox.max.z - 2.0).abs() < 1e-4, "{bbox:?}");
+        assert!((bbox.max.x - 1.0).abs() < 1e-4, "{bbox:?}");
+        assert!((bbox.min.x + 1.0).abs() < 1e-4, "{bbox:?}");
+
+        // Stretch along +X doubles the X coordinate (anchored at the origin).
+        let stretched = single_mesh(&solid_viewport_graph(
+            "stretch",
+            "transform.stretch",
+            vec![
+                (
+                    "geometry",
+                    PinValue::Geometry(make_box(2.0, 2.0, 2.0, Vec3::new(2.0, 0.0, 0.0))),
+                ),
+                ("factor", PinValue::Float(2.0)),
+                ("origin", PinValue::Vec3(Vec3::zero())),
+                ("axis", PinValue::Vec3(Vec3::unit_x())),
+            ],
+        ));
+        assert_bbox(
+            &stretched,
+            Vec3::new(2.0, -1.0, -1.0),
+            Vec3::new(6.0, 1.0, 1.0),
+        );
+
+        // Shear: X offset grows by shear_x per unit height above the base.
+        let sheared = single_mesh(&solid_viewport_graph(
+            "shear",
+            "transform.shear",
+            vec![
+                (
+                    "geometry",
+                    PinValue::Geometry(make_box(2.0, 2.0, 2.0, Vec3::zero())),
+                ),
+                ("shear_x", PinValue::Float(0.5)),
+                ("shear_y", PinValue::Float(0.0)),
+            ],
+        ));
+        assert_bbox(
+            &sheared,
+            Vec3::new(-1.0, -1.0, -1.0),
+            Vec3::new(2.0, 1.0, 1.0),
+        );
+
+        // Bend: a 90 degree bend keeps Z and pulls the far X end into -Y.
+        let bent = single_mesh(&solid_viewport_graph(
+            "bend",
+            "transform.bend",
+            vec![
+                (
+                    "geometry",
+                    PinValue::Geometry(make_box(4.0, 0.4, 0.4, Vec3::new(2.0, 0.0, 0.0))),
+                ),
+                ("angle_deg", PinValue::Float(90.0)),
+            ],
+        ));
+        let bbox = bent.bounding_box();
+        assert!((bbox.min.z + 0.2).abs() < 1e-3, "{bbox:?}");
+        assert!((bbox.max.z - 0.2).abs() < 1e-3, "{bbox:?}");
+        assert!(bbox.max.x <= 4.0 + 1e-3, "{bbox:?}");
+        assert!(bbox.min.y < -1.5, "bend should curve into -Y: {bbox:?}");
+
+        // Cage edit: uniform control offsets translate every vertex.
+        let caged = single_mesh(&solid_viewport_graph(
+            "cage",
+            "transform.cage_edit",
+            vec![
+                (
+                    "geometry",
+                    PinValue::Geometry(make_box(2.0, 2.0, 2.0, Vec3::zero())),
+                ),
+                ("origin", PinValue::Vec3(Vec3::new(-1.0, -1.0, -1.0))),
+                ("size", PinValue::Vec3(Vec3::new(2.0, 2.0, 2.0))),
+                ("degree_x", PinValue::Int(1)),
+                ("degree_y", PinValue::Int(1)),
+                ("degree_z", PinValue::Int(1)),
+                (
+                    "displacements",
+                    PinValue::Vec3List(vec![Vec3::new(0.0, 0.0, 1.0); 8]),
+                ),
+            ],
+        ));
+        assert_bbox(&caged, Vec3::new(-1.0, -1.0, 0.0), Vec3::new(1.0, 1.0, 2.0));
     }
 
     #[test]

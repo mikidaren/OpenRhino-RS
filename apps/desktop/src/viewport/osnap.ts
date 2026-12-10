@@ -60,7 +60,23 @@ export interface SnapSegment {
   a: [number, number, number];
   b: [number, number, number];
   closedCurve: boolean;
+  /** Index of the owning curve in the array passed to buildCurveSegments (groups closed loops for Tan). */
+  curveIndex?: number;
 }
+
+/** Rhino defaults per kind, used when a filter key is missing (backwards-compatible old 4-key states). */
+export const OSNAP_DEFAULT_ENABLED: Record<OsnapKind, boolean> = {
+  End: true,
+  Near: true,
+  Point: true,
+  Mid: true,
+  Cen: true,
+  Int: false,
+  Perp: false,
+  Tan: false,
+  Quad: false,
+  Grid: true,
+};
 
 export const SNAP_END_CAP = 1100;
 export const SNAP_MID_CAP = 1100;
@@ -96,8 +112,8 @@ export const OSNAP_KIND_TO_FILTER: Record<OsnapKind, OsnapFilterKey> = {
 };
 
 export function osnapFilterEnabled(filters: ModelingAids["osnapFilters"], kind: OsnapKind): boolean {
-  if (!filters) return true;
-  return filters[OSNAP_KIND_TO_FILTER[kind]] ?? true;
+  if (!filters) return OSNAP_DEFAULT_ENABLED[kind];
+  return filters[OSNAP_KIND_TO_FILTER[kind]] ?? OSNAP_DEFAULT_ENABLED[kind];
 }
 
 /** Segment list for the curves a snapping pass may consider (hidden ones skipped). */
@@ -118,6 +134,7 @@ export function buildCurveSegments(
         a: pts[i % pts.length],
         b: pts[(i + 1) % pts.length],
         closedCurve: curve.closed,
+        curveIndex,
       });
     }
   }
@@ -200,14 +217,43 @@ export function buildSnapCandidates(
       const b = pts[(i + 1) % pts.length];
       add("Mid", midOf(a, b));
     }
-    if (curve.closed && pts.length >= 3) {
-      const c: [number, number, number] = [0, 0, 0];
-      for (const p of pts) {
-        c[0] += p[0];
-        c[1] += p[1];
-        c[2] += p[2];
+    const arcLike = !curve.closed && (curve.kind === "Arc" || curve.kind === "Circle");
+    if ((curve.closed || arcLike) && pts.length >= 3) {
+      if (curve.closed) {
+        /* Circle centre = circumcenter (exact for non-uniform sampling); other closed curves use the vertex average. */
+        const cc = curve.kind === "Circle" ? arcCircumcenter(pts) : null;
+        if (cc) {
+          add("Cen", cc);
+        } else {
+          const c: [number, number, number] = [0, 0, 0];
+          for (const p of pts) {
+            c[0] += p[0];
+            c[1] += p[1];
+            c[2] += p[2];
+          }
+          add("Cen", [c[0] / pts.length, c[1] / pts.length, c[2] / pts.length]);
+        }
+      } else {
+        /* Arc centre = circumcenter of its sampled points; bounding-box centre as fallback. */
+        const cc = arcCircumcenter(pts);
+        if (cc) {
+          add("Cen", cc);
+        } else {
+          let minX = Infinity, minY = Infinity, minZ = Infinity;
+          let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+          for (const p of pts) {
+            if (p[0] < minX) minX = p[0];
+            if (p[1] < minY) minY = p[1];
+            if (p[2] < minZ) minZ = p[2];
+            if (p[0] > maxX) maxX = p[0];
+            if (p[1] > maxY) maxY = p[1];
+            if (p[2] > maxZ) maxZ = p[2];
+          }
+          if (Number.isFinite(minX)) {
+            add("Cen", [(minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2]);
+          }
+        }
       }
-      add("Cen", [c[0] / pts.length, c[1] / pts.length, c[2] / pts.length]);
       /* Quadrant points: extremes along each CPlane-ish axis. */
       for (let axis = 0; axis < 3; axis++) {
         let minP = pts[0];
@@ -354,11 +400,13 @@ function tangentPointsOnCircle(
   normal: THREE.Vector3,
 ): [number, number, number][] {
   const f = new THREE.Vector3(from[0] - center[0], from[1] - center[1], from[2] - center[2]);
-  const d2 = f.lengthSq() - f.dot(normal) * f.dot(normal);
+  /* Tangent points lie in the curve plane: project the offset onto it first. */
+  const inPlane = f.clone().addScaledVector(normal, -f.dot(normal));
+  const d2 = inPlane.lengthSq();
   if (d2 <= radius * radius + TOL_EPS) return [];
   const d = Math.sqrt(d2);
   const angle = Math.acos(Math.max(-1, Math.min(1, radius / d)));
-  const base = f.clone().normalize();
+  const base = inPlane.normalize();
   const out: [number, number, number][] = [];
   for (const sign of [1, -1]) {
     const dir = base.clone().applyAxisAngle(normal, sign * angle);
@@ -370,6 +418,33 @@ function tangentPointsOnCircle(
     out.push(p);
   }
   return out;
+}
+
+/** Circumcenter of sampled arc points (first/mid/last), validated against every point; null when they are not concyclic. */
+function arcCircumcenter(pts: [number, number, number][]): [number, number, number] | null {
+  if (pts.length < 3) return null;
+  const a = pts[0];
+  const b = pts[Math.floor(pts.length / 2)];
+  const c = pts[pts.length - 1];
+  const B = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const C = new THREE.Vector3(c[0] - a[0], c[1] - a[1], c[2] - a[2]);
+  const n = new THREE.Vector3().crossVectors(B, C);
+  if (n.lengthSq() < TOL_EPS) return null;
+  n.normalize();
+  const e1 = B.clone().normalize();
+  const e2 = new THREE.Vector3().crossVectors(n, e1);
+  const alpha = B.length() / 2;
+  const e2c = e2.dot(C);
+  if (Math.abs(e2c) < TOL_EPS) return null;
+  const beta = (C.lengthSq() / 2 - alpha * e1.dot(C)) / e2c;
+  const center = new THREE.Vector3(a[0], a[1], a[2]).addScaledVector(e1, alpha).addScaledVector(e2, beta);
+  const radius = center.distanceTo(new THREE.Vector3(a[0], a[1], a[2]));
+  if (!(radius > TOL_EPS)) return null;
+  const tol = Math.max(1e-3, radius * 0.02);
+  for (const p of pts) {
+    if (Math.abs(Math.hypot(p[0] - center.x, p[1] - center.y, p[2] - center.z) - radius) > tol) return null;
+  }
+  return [center.x, center.y, center.z];
 }
 
 function circleOfPoints(pts: [number, number, number][]):
@@ -540,6 +615,10 @@ export function findOsnapHit(
         for (let j = i + 1; j < window.length; j++) {
           const s1 = window[i].seg;
           const s2 = window[j].seg;
+          /* Segments sharing a joint meet at an End/Point, not an Int. */
+          const touch = (p: [number, number, number], q: [number, number, number]) =>
+            Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 1e-9;
+          if (touch(s1.a, s2.a) || touch(s1.a, s2.b) || touch(s1.b, s2.a) || touch(s1.b, s2.b)) continue;
           const x = segmentSegmentClosest(s1.a, s1.b, s2.a, s2.b);
           if (!x || x.dist > tol) continue;
           const p: [number, number, number] = [
@@ -554,18 +633,18 @@ export function findOsnapHit(
     }
   }
   if (enabled("Tan") && prev) {
-    /* Tangent points from prevPoint onto closed circular/elliptical point loops. */
-    for (const cand of ctx.snapCandidates) {
-      if (cand.kind !== "Cen") continue;
-      /* The loop around a center candidate is recovered from the segments it owns. */
-      const loop: [number, number, number][] = [];
-      for (const seg of segments) {
-        if (!seg.closedCurve) continue;
-        if (Math.hypot(seg.a[0] - cand.point[0], seg.a[1] - cand.point[1], seg.a[2] - cand.point[2]) < 1e-3 ||
-          Math.hypot(seg.b[0] - cand.point[0], seg.b[1] - cand.point[1], seg.b[2] - cand.point[2]) < 1e-3) {
-          loop.push(seg.a, seg.b);
-        }
-      }
+    /* Tangent points from prevPoint onto closed circular/elliptical loops.
+       Segments are grouped by owning curve; a closed loop contributes each
+       vertex once (its segments run a -> b in curve order). */
+    const loops = new Map<number, [number, number, number][]>();
+    for (const seg of segments) {
+      if (!seg.closedCurve) continue;
+      const key = seg.curveIndex ?? -1;
+      const loop = loops.get(key);
+      if (loop) loop.push(seg.a);
+      else loops.set(key, [seg.a]);
+    }
+    for (const loop of loops.values()) {
       const circle = circleOfPoints(loop);
       if (!circle) continue;
       for (const tp of tangentPointsOnCircle(prev, circle.center, circle.radius, circle.normal)) {

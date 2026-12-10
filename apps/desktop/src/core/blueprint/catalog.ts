@@ -140,7 +140,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "math.mul", "Multiply", "Math", true, "Pure node: a * b.",
-      [inp("a", "Float", fv(1)), inp("b", "Float", fv(1))], [outp("result", "Float", fv(0))],
+      [inp("a", "Float", fv(1)), inp("b", "Float", fv(1))], [outp("result", "Float", fv(1))],
     ),
     spec(
       "math.div", "Divide", "Math", true, "Pure node: a / b (0 when b is 0).",

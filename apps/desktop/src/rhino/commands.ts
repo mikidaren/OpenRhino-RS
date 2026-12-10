@@ -166,6 +166,69 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "InterpCrv — pick points, press Enter/Space to finish",
     interactive: true,
   }),
+  c({
+    name: "Ellipse", aliases: [], category: "Curve",
+    summary: "Create an ellipse by center, radii and rotation (Rhino 6)",
+    prompt: "Ellipse options - enter radii/rotation or press Enter/Space to accept",
+    options: [
+      opt("RadiusU", "number", "8"),
+      opt("RadiusV", "number", "5"),
+      opt("Rotation", "number", "0"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+  }),
+  c({
+    name: "Spiral", aliases: ["SpiralCrv"], category: "Curve",
+    summary: "Create an Archimedean spiral curve (Rhino 6)",
+    prompt: "Spiral options - enter radii/turns or press Enter/Space to accept",
+    options: [
+      opt("StartRadius", "number", "1"),
+      opt("EndRadius", "number", "10"),
+      opt("Turns", "number", "3"),
+      opt("StartAngle", "number", "0"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+  }),
+  c({
+    name: "Chamfer", aliases: ["ChamferCrv"], category: "Curve",
+    summary: "Chamfer curve corners, or between two curves (Rhino 6)",
+    prompt: "Chamfer - select one curve (its corners) or two curves, then enter distances",
+    options: [opt("Distance1", "number", "2"), opt("Distance2", "number", "2")],
+  }),
+  c({
+    name: "Fillet", aliases: ["FilletCrv"], category: "Curve",
+    summary: "Fillet curve corners with an arc, or between two curves (Rhino 6)",
+    prompt: "Fillet - select one curve (its corners) or two curves, then enter radius",
+    options: [opt("Radius", "number", "2")],
+  }),
+  c({
+    name: "Offset", aliases: ["OffsetCrv"], category: "Curve",
+    summary: "Offset a planar curve by a distance (Rhino 6)",
+    prompt: "Offset options - enter distance (negative reverses side) or press Enter/Space",
+    options: [opt("Distance", "number", "1")],
+  }),
+  c({
+    name: "Extend", aliases: ["ExtendCrv"], category: "Curve",
+    summary: "Extend an open curve by length at one end (Rhino 6)",
+    prompt: "Extend options - enter length / end or press Enter/Space to accept",
+    options: [opt("Length", "number", "5"), opt("AtEnd", "bool", "true")],
+  }),
+  c({
+    name: "Divide", aliases: ["DivideCrv"], category: "Curve",
+    summary: "Divide a curve into equal segments, placing points (Rhino 6)",
+    prompt: "Divide options - enter count or segment length or press Enter/Space",
+    options: [opt("Count", "number", "4"), opt("SegmentLength", "number", "0")],
+  }),
+  c({
+    name: "CloseCrv", aliases: [], category: "Curve",
+    summary: "Close an open curve (Rhino 6)",
+    prompt: "CloseCrv - select a curve, press Enter/Space to close it",
+  }),
+  c({
+    name: "Flip", aliases: ["FlipCrv"], category: "Curve",
+    summary: "Reverse curve direction (Rhino 6)",
+    prompt: "Flip - select a curve, press Enter/Space to reverse it",
+  }),
 
   // ---- Solids ----
   c({
@@ -281,6 +344,98 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     summary: "Inset a selected solid face toward its centroid",
     prompt: "Inset — Ctrl+Shift+Click a solid face, then enter Ratio:",
     options: [opt("Ratio", "number", "0.2")],
+  }),
+  c({
+    name: "Ellipsoid", aliases: [], category: "Solid",
+    summary: "Create an ellipsoid solid by three radii (Rhino 6)",
+    prompt: "Ellipsoid options - enter radii or press Enter/Space to accept",
+    options: [
+      opt("RadiusX", "number", "8"),
+      opt("RadiusY", "number", "5"),
+      opt("RadiusZ", "number", "3"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+  }),
+  c({
+    name: "TCone", aliases: ["Frustum", "TruncatedCone"], category: "Solid",
+    summary: "Create a truncated cone (frustum) solid (Rhino 6)",
+    prompt: "TCone options - enter radii/height or press Enter/Space to accept",
+    options: [
+      opt("Radius1", "number", "8"),
+      opt("Radius2", "number", "3"),
+      opt("Height", "number", "10"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+  }),
+  c({
+    name: "Pyramid", aliases: [], category: "Solid",
+    summary: "Create a pyramid solid by sides, base radius and height (Rhino 6)",
+    prompt: "Pyramid options - enter sides/radius/height or press Enter/Space to accept",
+    options: [
+      opt("Sides", "number", "4"),
+      opt("Radius", "number", "8"),
+      opt("Height", "number", "10"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+  }),
+  c({
+    name: "Tube", aliases: [], category: "Solid",
+    summary: "Create a hollow tube solid (Rhino 6)",
+    prompt: "Tube options - enter radii/height or press Enter/Space to accept",
+    options: [
+      opt("Radius", "number", "3"),
+      opt("InnerRadius", "number", "2"),
+      opt("Height", "number", "12"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+  }),
+  c({
+    name: "SrfPt", aliases: [], category: "Solid",
+    summary: "Create a surface through a grid of points (Rhino 6)",
+    prompt: "SrfPt options - enter Points as x,y,z;x,y,z;... plus Rows, or press Enter/Space",
+    options: [
+      opt("Points", "string", "0,0,0;10,0,0;0,10,0;10,10,0"),
+      opt("Rows", "number", "0"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+  }),
+  c({
+    name: "Cap", aliases: ["CapHoles"], category: "Solid",
+    summary: "Cap planar holes in a mesh/solid (Rhino 6)",
+    prompt: "Cap - select a mesh with planar holes, press Enter/Space to cap",
+  }),
+  c({
+    name: "BooleanSplit", aliases: [], category: "Boolean",
+    summary: "Boolean split into difference and intersection pieces (Rhino 6)",
+    prompt: "BooleanSplit - select two solids, press Enter/Space",
+  }),
+  c({
+    name: "FilletEdge", aliases: ["FilletEdges"], category: "Solid",
+    summary: "Fillet sharp mesh edges with a radius (Rhino 6)",
+    prompt: "FilletEdge options - enter radius/segments or press Enter/Space to accept",
+    options: [opt("Radius", "number", "1"), opt("Segments", "number", "3")],
+  }),
+  c({
+    name: "ChamferEdge", aliases: ["ChamferEdges"], category: "Solid",
+    summary: "Chamfer sharp mesh edges (Rhino 6)",
+    prompt: "ChamferEdge options - enter distance or press Enter/Space to accept",
+    options: [opt("Distance", "number", "1")],
+  }),
+  c({
+    name: "Shell", aliases: [], category: "Solid",
+    summary: "Shell a solid or sheet by a thickness (Rhino 6)",
+    prompt: "Shell options - enter thickness or press Enter/Space to accept",
+    options: [opt("Thickness", "number", "0.5")],
+  }),
+  c({
+    name: "WireCut", aliases: [], category: "Solid",
+    summary: "Cut a mesh with a wire curve (Rhino 6)",
+    prompt: "WireCut - select a solid and a wire curve, press Enter/Space",
+  }),
+  c({
+    name: "MergeAllCoplanarFaces", aliases: ["MergeFaces"], category: "Solid",
+    summary: "Merge all coplanar faces of a mesh (Rhino 6)",
+    prompt: "MergeAllCoplanarFaces - select a mesh, press Enter/Space",
   }),
 
   // ---- Rhino 9 SubD & NURBS ----
@@ -490,6 +645,89 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     interactive: true,
   }),
   c({
+    name: "Scale2D", aliases: [], category: "Transform",
+    summary: "Scale in the CPlane plane by two factors (Rhino 6)",
+    prompt: "Scale2D options - enter ScaleX/ScaleY or press Enter/Space to accept",
+    options: [
+      opt("ScaleX", "number", "2"),
+      opt("ScaleY", "number", "2"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+  }),
+  c({
+    name: "ScaleNU", aliases: [], category: "Transform",
+    summary: "Non-uniform scale by XYZ factors about a point (Rhino 6)",
+    prompt: "ScaleNU options - enter Factors=x,y,z or press Enter/Space to accept",
+    options: [opt("Factors", "vec3", "2,1,1"), opt("Center", "vec3", "0,0,0")],
+  }),
+  c({
+    name: "Rotate3D", aliases: [], category: "Transform",
+    summary: "Rotate about an arbitrary 3D axis through a point (Rhino 6)",
+    prompt: "Rotate3D options - enter angle/axis or press Enter/Space to accept",
+    options: [
+      opt("Angle", "number", "45"),
+      opt("Axis", "vec3", "0,0,1"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+  }),
+  c({
+    name: "Bend", aliases: [], category: "Transform",
+    summary: "Bend selected objects along X into a circular arc (Rhino 6)",
+    prompt: "Bend options - enter angle in degrees or press Enter/Space to accept",
+    options: [opt("Angle", "number", "90")],
+  }),
+  c({
+    name: "Taper", aliases: [], category: "Transform",
+    summary: "Taper selected objects toward the top (Rhino 6)",
+    prompt: "Taper options - enter TopScale or press Enter/Space to accept",
+    options: [opt("TopScale", "number", "0.5")],
+  }),
+  c({
+    name: "Stretch", aliases: [], category: "Transform",
+    summary: "Stretch selected objects along an axis by a factor (Rhino 6)",
+    prompt: "Stretch options - enter factor/axis or press Enter/Space to accept",
+    options: [
+      opt("Factor", "number", "1.5"),
+      opt("Axis", "vec3", "1,0,0"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+  }),
+  c({
+    name: "Shear", aliases: [], category: "Transform",
+    summary: "Shear selected objects (x/y offset per z) (Rhino 6)",
+    prompt: "Shear options - enter ShearX/ShearY or press Enter/Space to accept",
+    options: [opt("ShearX", "number", "0.2"), opt("ShearY", "number", "0")],
+  }),
+  c({
+    name: "Align", aliases: [], category: "Transform",
+    summary: "Align bounding-box centres of selected objects to a point (Rhino 6)",
+    prompt: "Align options - enter target Point or press Enter/Space to accept",
+    options: [opt("Point", "vec3", "0,0,0")],
+  }),
+  c({
+    name: "Distribute", aliases: [], category: "Transform",
+    summary: "Distribute selected centres evenly between start and end (Rhino 6)",
+    prompt: "Distribute options - enter Start/End points or press Enter/Space",
+    options: [opt("Start", "vec3", "0,0,0"), opt("End", "vec3", "30,0,0")],
+  }),
+  c({
+    name: "ProjectToCPlane", aliases: ["ProjectToPlane"], category: "Transform",
+    summary: "Project selected points/objects onto the construction plane (Rhino 6)",
+    prompt: "ProjectToCPlane options - enter plane Point/Normal or press Enter/Space",
+    options: [opt("Point", "vec3", "0,0,0"), opt("Normal", "vec3", "0,0,1")],
+  }),
+  c({
+    name: "SetPt", aliases: [], category: "Transform",
+    summary: "Set selected coordinates to given values (Rhino 6)",
+    prompt: "SetPt options - enter Point and SetX/SetY/SetZ or press Enter/Space",
+    options: [
+      opt("Point", "vec3", "0,0,0"),
+      opt("SetX", "bool", "true"),
+      opt("SetY", "bool", "true"),
+      opt("SetZ", "bool", "true"),
+    ],
+  }),
+  c({
     name: "Join", aliases: ["J"], category: "Solid",
     summary: "Join selected objects/curves into one object",
     prompt: "Join — select objects, press Enter/Space to join",
@@ -670,6 +908,37 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     name: "Area", aliases: [], category: "Analysis",
     summary: "Compute area of selected objects",
     prompt: "Area — select objects to measure",
+  }),
+  c({
+    name: "Length", aliases: ["Len"], category: "Analysis",
+    summary: "Measure the length of selected curves (Rhino 6)",
+    prompt: "Length - select curves to measure",
+  }),
+  c({
+    name: "Angle", aliases: [], category: "Analysis",
+    summary: "Measure the angle between two curves/objects (Rhino 6)",
+    prompt: "Angle - select two curves or objects to measure",
+  }),
+  c({
+    name: "AreaCentroid", aliases: [], category: "Analysis",
+    summary: "Report the surface-area centroid of selected meshes (Rhino 6)",
+    prompt: "AreaCentroid - select meshes to measure",
+  }),
+  c({
+    name: "VolumeCentroid", aliases: [], category: "Analysis",
+    summary: "Report the volume centroid of selected solids (Rhino 6)",
+    prompt: "VolumeCentroid - select closed solids to measure",
+  }),
+  c({
+    name: "Check", aliases: [], category: "Analysis",
+    summary: "Check mesh diagnostics: closed, degenerate, volume (Rhino 6)",
+    prompt: "Check - select meshes to validate",
+  }),
+  c({
+    name: "ShowEdges", aliases: [], category: "Analysis",
+    summary: "Toggle mesh edge display (Rhino 6)",
+    prompt: "ShowEdges options - Mode=toggle/on/off or press Enter/Space to toggle",
+    options: [opt("Mode", "string", "toggle")],
   }),
   c({
     name: "Help", aliases: [], category: "Analysis",

@@ -42,7 +42,18 @@ function formatCoord(value: number): string {
   return rounded === "-0.00" ? "0.00" : rounded;
 }
 
-const DEFAULT_OSNAP_FILTERS: OsnapFilters = { end: true, mid: true, cen: true, grid: true };
+const DEFAULT_OSNAP_FILTERS: OsnapFilters = {
+  end: true,
+  near: true,
+  point: true,
+  mid: true,
+  cen: true,
+  int: false,
+  perp: false,
+  tan: false,
+  quad: false,
+  grid: true,
+};
 
 type OsnapRowKey = "end" | "near" | "point" | "mid" | "cen" | "int" | "perp" | "tan" | "quad" | "grid";
 
@@ -50,24 +61,24 @@ interface OsnapRowField {
   key: OsnapRowKey;
   en: string;
   zh: string;
-  filterKey: keyof OsnapFilters | null;
+  filterKey: keyof OsnapFilters;
   defaultOn: boolean;
   titleEn: string;
   titleZh: string;
 }
 
-// Rhino 9 permanent bottom Osnap strip. Only End/Mid/Cen/Grid map onto the
-// frozen OsnapFilters contract; the remaining kinds are local UI toggles.
+// Rhino permanent bottom Osnap strip. All 10 kinds wire directly to
+// OsnapFilters via onToggleOsnapFilter — no local UI-only state.
 const OSNAP_ROW: OsnapRowField[] = [
   { key: "end", en: "End", zh: "端点", filterKey: "end", defaultOn: true, titleEn: "Snap to curve endpoints", titleZh: "捕捉曲线端点" },
-  { key: "near", en: "Near", zh: "近点", filterKey: null, defaultOn: true, titleEn: "Snap to nearest point on curve", titleZh: "捕捉曲线上最近点" },
-  { key: "point", en: "Point", zh: "点", filterKey: null, defaultOn: true, titleEn: "Snap to control points", titleZh: "捕捉控制点" },
+  { key: "near", en: "Near", zh: "近点", filterKey: "near", defaultOn: true, titleEn: "Snap to nearest point on curve", titleZh: "捕捉曲线上最近点" },
+  { key: "point", en: "Point", zh: "点", filterKey: "point", defaultOn: true, titleEn: "Snap to control points", titleZh: "捕捉控制点" },
   { key: "mid", en: "Mid", zh: "中点", filterKey: "mid", defaultOn: true, titleEn: "Snap to curve midpoints", titleZh: "捕捉曲线中点" },
   { key: "cen", en: "Cen", zh: "中心", filterKey: "cen", defaultOn: true, titleEn: "Snap to centers (circle, arc, sphere)", titleZh: "捕捉中心（圆、圆弧、球体）" },
-  { key: "int", en: "Int", zh: "交点", filterKey: null, defaultOn: false, titleEn: "Snap to curve intersections", titleZh: "捕捉曲线交点" },
-  { key: "perp", en: "Perp", zh: "垂足", filterKey: null, defaultOn: false, titleEn: "Snap perpendicular to curve", titleZh: "捕捉曲线垂足点" },
-  { key: "tan", en: "Tan", zh: "切点", filterKey: null, defaultOn: false, titleEn: "Snap tangent to curve", titleZh: "捕捉曲线切点" },
-  { key: "quad", en: "Quad", zh: "象限点", filterKey: null, defaultOn: false, titleEn: "Snap to quadrant points", titleZh: "捕捉象限点" },
+  { key: "int", en: "Int", zh: "交点", filterKey: "int", defaultOn: false, titleEn: "Snap to curve intersections", titleZh: "捕捉曲线交点" },
+  { key: "perp", en: "Perp", zh: "垂足", filterKey: "perp", defaultOn: false, titleEn: "Snap perpendicular to curve", titleZh: "捕捉曲线垂足点" },
+  { key: "tan", en: "Tan", zh: "切点", filterKey: "tan", defaultOn: false, titleEn: "Snap tangent to curve", titleZh: "捕捉曲线切点" },
+  { key: "quad", en: "Quad", zh: "象限点", filterKey: "quad", defaultOn: false, titleEn: "Snap to quadrant points", titleZh: "捕捉象限点" },
   { key: "grid", en: "Grid", zh: "网格", filterKey: "grid", defaultOn: true, titleEn: "Snap to grid points", titleZh: "捕捉网格点" },
 ];
 
@@ -111,13 +122,7 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
   const tr = (key: string, fallback?: string): string => t(lang, key, fallback);
   const filters: OsnapFilters = osnapFilters ?? aids.osnapFilters ?? DEFAULT_OSNAP_FILTERS;
 
-  // Local toggles for Osnap kinds outside the frozen OsnapFilters contract,
-  // plus AutoCPlane (no ModelingAids field). Visual state only.
-  const [extraOsnap, setExtraOsnap] = useState<Record<string, boolean>>(() => {
-    const init: Record<string, boolean> = {};
-    for (const f of OSNAP_ROW) if (!f.filterKey) init[f.key] = f.defaultOn;
-    return init;
-  });
+  // AutoCPlane has no ModelingAids field; local toggle only.
   const [autoCPlane, setAutoCPlane] = useState(false);
 
   const showViewportTabs = Boolean(onViewportTabSelect || activeViewport || onToggle4View || viewportLayout);
@@ -173,7 +178,7 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
   const osnapStyle: CSSProperties = aids.osnap ? {} : { opacity: 0.5 };
 
   const osnapActive = (f: OsnapRowField): boolean =>
-    f.filterKey ? Boolean(filters[f.filterKey]) : Boolean(extraOsnap[f.key] ?? f.defaultOn);
+    filters[f.filterKey] ?? f.defaultOn;
 
   return (
     <div className="rhino-status-bar" aria-label={tr("status.aria", "Rhino status bar")}>
@@ -334,10 +339,7 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
                 className={`rhino-osnap-check${effectivelyOn ? " is-active" : ""}`}
                 aria-pressed={active}
                 title={`${lang === "zh-CN" ? f.titleZh : f.titleEn} (${effectivelyOn ? tr("status.on", "on") : tr("status.off", "off")})`}
-                onClick={() => {
-                  if (f.filterKey) onToggleOsnapFilter?.(f.filterKey);
-                  else setExtraOsnap((prev) => ({ ...prev, [f.key]: !(prev[f.key] ?? f.defaultOn) }));
-                }}
+                onClick={() => onToggleOsnapFilter?.(f.filterKey)}
               >
                 <span className={`rhino-osnap-check__box${effectivelyOn ? " is-on" : ""}`} aria-hidden="true" />
                 {f.en}

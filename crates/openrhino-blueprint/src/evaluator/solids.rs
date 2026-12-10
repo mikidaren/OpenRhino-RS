@@ -3,14 +3,29 @@
 //! section loft.
 
 use openrhino_geom::{
-    beam_between, extrude_curve, loft_curves, loft_sections, make_box, make_cone, make_cylinder,
-    make_plane_surface, make_sphere, make_torus, pipe_curve, revolve_curve, sweep_rect_along_curve,
-    Curve, TriMesh, Vec3,
+    beam_between, boolean_split, chamfer_mesh_edges, extrude_curve, fillet_mesh_edges, loft_curves,
+    loft_sections, make_box, make_cone, make_cylinder, make_plane_surface, make_sphere, make_torus,
+    pipe_curve, revolve_curve, shell_mesh, sweep_rect_along_curve, Curve, TriMesh, Vec3,
 };
+use openrhino_nurbs::surface_ops_r6::{
+    nurbs_ellipsoid, nurbs_pyramid, nurbs_truncated_cone, nurbs_tube,
+};
+use openrhino_nurbs::BrepSolid;
 
+use super::panel_arch::preserve_pbr_from;
 use super::{clamp_usize, finite_or, plane_at, positive_or, Evaluator};
 use crate::graph::NodeInstance;
 use crate::types::PinValue;
+
+/// Tessellates an exact B-Rep solid into a display mesh, filling in
+/// smooth normals when the tessellator did not provide them.
+fn tessellate_brep(brep: &BrepSolid, u_steps: usize, v_steps: usize) -> TriMesh {
+    let mut mesh = brep.tessellate(u_steps, v_steps);
+    if mesh.normals.len() != mesh.positions.len() {
+        mesh.compute_smooth_normals();
+    }
+    mesh
+}
 
 impl<'a> Evaluator<'a> {
     pub(super) fn compute_solid_node(
@@ -199,6 +214,113 @@ impl<'a> Evaluator<'a> {
                             );
                             TriMesh::new("")
                         }
+                    }
+                };
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
+            // ---- R6 solid editing ---------------------------------------
+            "solid.fillet_edge" => {
+                let mesh = self.in_geometry(node, "geometry");
+                let radius = finite_or(self.in_f64(node, "radius"), 0.1);
+                let segments = clamp_usize(self.in_i64(node, "segments"), 0, 16);
+                vec![(
+                    "geometry".to_string(),
+                    PinValue::Geometry(fillet_mesh_edges(&mesh, radius, segments)),
+                )]
+            }
+            "solid.chamfer_edge" => {
+                let mesh = self.in_geometry(node, "geometry");
+                let distance = finite_or(self.in_f64(node, "distance"), 0.1);
+                vec![(
+                    "geometry".to_string(),
+                    PinValue::Geometry(chamfer_mesh_edges(&mesh, distance)),
+                )]
+            }
+            "solid.shell" => {
+                let mesh = self.in_geometry(node, "geometry");
+                let thickness = finite_or(self.in_f64(node, "thickness"), 0.1);
+                vec![(
+                    "geometry".to_string(),
+                    PinValue::Geometry(shell_mesh(&mesh, thickness)),
+                )]
+            }
+            "solid.boolean_split" => {
+                let a = self.in_geometry(node, "a");
+                let b = self.in_geometry(node, "b");
+                let (outside, inside) = boolean_split(&a, &b);
+                vec![
+                    (
+                        "outside".to_string(),
+                        PinValue::Geometry(preserve_pbr_from(outside, &a)),
+                    ),
+                    (
+                        "inside".to_string(),
+                        PinValue::Geometry(preserve_pbr_from(inside, &a)),
+                    ),
+                ]
+            }
+            // ---- R6 solid primitives (exact NURBS, tessellated) ---------
+            "solid.ellipsoid" => {
+                let center = self.in_vec3(node, "center");
+                let rx = positive_or(self.in_f64(node, "rx"), 1.0);
+                let ry = positive_or(self.in_f64(node, "ry"), 1.0);
+                let rz = positive_or(self.in_f64(node, "rz"), 1.0);
+                let u_steps = clamp_usize(self.in_i64(node, "u_steps"), 2, 128);
+                let v_steps = clamp_usize(self.in_i64(node, "v_steps"), 2, 128);
+                let mesh = match nurbs_ellipsoid(center, rx, ry, rz) {
+                    Ok(brep) => tessellate_brep(&brep, u_steps, v_steps),
+                    Err(e) => {
+                        self.diagnose(Some(&node.id), "warning", format!("solid.ellipsoid: {e}"));
+                        TriMesh::new("")
+                    }
+                };
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
+            "solid.tcone" => {
+                let base = self.in_vec3(node, "base");
+                let bottom_radius = positive_or(self.in_f64(node, "bottom_radius"), 2.0);
+                let top_radius = finite_or(self.in_f64(node, "top_radius"), 1.0).max(0.0);
+                let height = positive_or(self.in_f64(node, "height"), 4.0);
+                let u_steps = clamp_usize(self.in_i64(node, "u_steps"), 2, 128);
+                let v_steps = clamp_usize(self.in_i64(node, "v_steps"), 2, 128);
+                let mesh = match nurbs_truncated_cone(base, bottom_radius, top_radius, height) {
+                    Ok(brep) => tessellate_brep(&brep, u_steps, v_steps),
+                    Err(e) => {
+                        self.diagnose(Some(&node.id), "warning", format!("solid.tcone: {e}"));
+                        TriMesh::new("")
+                    }
+                };
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
+            "solid.pyramid" => {
+                let base = self.in_vec3(node, "base");
+                let sides = clamp_usize(self.in_i64(node, "sides"), 3, 64);
+                let radius = positive_or(self.in_f64(node, "radius"), 2.0);
+                let height = positive_or(self.in_f64(node, "height"), 4.0);
+                let top_radius = finite_or(self.in_f64(node, "top_radius"), 0.0).max(0.0);
+                let u_steps = clamp_usize(self.in_i64(node, "u_steps"), 2, 128);
+                let v_steps = clamp_usize(self.in_i64(node, "v_steps"), 2, 128);
+                let mesh = match nurbs_pyramid(base, sides, radius, height, top_radius) {
+                    Ok(brep) => tessellate_brep(&brep, u_steps, v_steps),
+                    Err(e) => {
+                        self.diagnose(Some(&node.id), "warning", format!("solid.pyramid: {e}"));
+                        TriMesh::new("")
+                    }
+                };
+                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+            }
+            "solid.tube" => {
+                let base = self.in_vec3(node, "base");
+                let outer_radius = positive_or(self.in_f64(node, "outer_radius"), 1.0);
+                let inner_radius = positive_or(self.in_f64(node, "inner_radius"), 0.5);
+                let height = positive_or(self.in_f64(node, "height"), 2.0);
+                let u_steps = clamp_usize(self.in_i64(node, "u_steps"), 2, 128);
+                let v_steps = clamp_usize(self.in_i64(node, "v_steps"), 2, 128);
+                let mesh = match nurbs_tube(base, outer_radius, inner_radius, height) {
+                    Ok(brep) => tessellate_brep(&brep, u_steps, v_steps),
+                    Err(e) => {
+                        self.diagnose(Some(&node.id), "warning", format!("solid.tube: {e}"));
+                        TriMesh::new("")
                     }
                 };
                 vec![("geometry".to_string(), PinValue::Geometry(mesh))]
