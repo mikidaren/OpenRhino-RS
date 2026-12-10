@@ -36,6 +36,7 @@ import {
   meshesToIges,
   meshesToObj,
   meshesToStep,
+  meshesToStl,
   parseObjText,
 } from "../core/geometry/cadIo";
 import {
@@ -69,24 +70,18 @@ function loadLocalEval(): Promise<typeof import("../core/blueprint/localEval")> 
  * Q-6B follow-up: the blueprint catalog is only needed for browser-fallback
  * work (the Tauri runtime answers via Rust), so it is dynamic-imported on
  * first use instead of weighing down `index-*.js`. The cadIo / cadIoR6
- * serializers above are statically imported; `meshesToStl` alone is still
- * loaded on demand via `loadCadIo` in `exportStl` below.
+ * serializers above are statically imported — `cadIo` is never also
+ * dynamic-imported here, which removes the Vite reporter warning
+ * ("cadIo.ts is dynamically imported by bridge.ts but also statically
+ * imported ... dynamic import will not move module into another chunk").
  */
 let catalogPromise: Promise<typeof import("../core/blueprint/catalog")> | null = null;
-let cadIoPromise: Promise<typeof import("../core/geometry/cadIo")> | null = null;
 
 function loadCatalog(): Promise<typeof import("../core/blueprint/catalog")> {
   if (!catalogPromise) {
     catalogPromise = import("../core/blueprint/catalog");
   }
   return catalogPromise;
-}
-
-function loadCadIo(): Promise<typeof import("../core/geometry/cadIo")> {
-  if (!cadIoPromise) {
-    cadIoPromise = import("../core/geometry/cadIo");
-  }
-  return cadIoPromise;
 }
 
 export { parseDxf, parsePly };
@@ -401,7 +396,6 @@ export async function exportStl(meshes: TriMeshData[], path: string): Promise<st
   if (isTauriRuntime()) {
     return invoke<string>("export_stl", { meshes, path });
   }
-  const { meshesToStl } = await loadCadIo();
   return downloadText(ensureExtension(path, ".stl"), meshesToStl(meshes), "model/stl");
 }
 

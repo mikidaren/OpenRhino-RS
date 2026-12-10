@@ -65,6 +65,8 @@ const MENUS: MenuSpec[] = [
       { en: "Showcase: Kinetic Stadium", zh: "案例：可动表皮体育场", showcase: "kinetic", command: "ShowcaseKinetic" },
       { en: "Showcase: Modernist Slab (Unité)", zh: "案例：现代主义集合住宅", showcase: "unite", command: "ShowcaseUnite" },
       { en: "Showcase: Fluted Tower (SOM 28&7)", zh: "案例：槽纹陶土商业塔楼", showcase: "som", command: "ShowcaseSom" },
+      { en: "V9 Catenary Pavilion", zh: "V9 悬链线亭", showcase: "catenary_pavilion", command: "ShowcaseCatenaryPavilion" },
+      { en: "V9 SubD MultiPipe Canopy", zh: "V9 SubD 多管天棚", showcase: "multipipe_canopy", command: "ShowcaseMultipipeCanopy" },
       { en: "Options…", zh: "选项…", action: "options", shortcut: "Ctrl+," },
     ],
   },

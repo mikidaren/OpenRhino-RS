@@ -40,7 +40,10 @@ pub use panel::{
     offset_surface_shell, panelize_diagrid, panelize_diagrid_brep, panelize_hex_grid,
     panelize_louvers, panelize_quad_grid, surface_from_grid,
 };
-pub use step_nurbs::{export_brep_step_nurbs, to_step_nurbs_string};
+pub use step_nurbs::{
+    export_brep_step_nurbs, import_step_nurbs, parse_step_nurbs_string, to_step_nurbs_string,
+    StepNurbsImport,
+};
 pub use surface::NurbsSurface;
 
 /// Errors returned by the NURBS kernel.

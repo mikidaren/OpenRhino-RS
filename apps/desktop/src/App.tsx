@@ -16,11 +16,13 @@ import {
   Timer,
   X,
 } from "lucide-react";
-import Viewport3D from "./components/Viewport3D";
+/* Q-8B: keep index-*.js < 700 kB — the 3D viewport (and its Three.js scene
+   code) is its own lazy chunk instead of weighing down the entry chunk. */
+const Viewport3D = lazy(() => import("./components/Viewport3D"));
 const BlueprintCanvas = lazy(() => import("./components/BlueprintCanvas"));
 import CommandBar from "./components/CommandBar";
 import type { ActivePromptState } from "./components/CommandBar";
-import MiddleMousePopup from "./components/MiddleMousePopup";
+const MiddleMousePopup = lazy(() => import("./components/MiddleMousePopup"));
 import { RhinoLeftSidebar, RhinoTopToolbar } from "./components/RhinoToolbars";
 import type { RibbonTabId } from "./components/RhinoToolbars";
 import RhinoStatusBar from "./components/RhinoStatusBar";
@@ -37,7 +39,7 @@ import {
   normalizeCPlane,
 } from "./viewport/cplane";
 import type { CPlaneState } from "./viewport/cplane";
-import NamedViewsPopover from "./components/NamedViewsPopover";
+const NamedViewsPopover = lazy(() => import("./components/NamedViewsPopover"));
 const RhinoAIPanel = lazy(() => import("./components/RhinoAIPanel"));
 import type { RhinoAIPromptSignal } from "./components/RhinoAIPanel";
 import type { NamedViewBookmark } from "./components/NamedViewsPopover";
@@ -53,7 +55,9 @@ import type { DraftingAnnotation, LayoutSheet, Make2DView } from "./viewport/dra
 const FreeCADModal = lazy(() => import("./components/FreeCADModal"));
 const RhinoOptionsModal = lazy(() => import("./components/RhinoOptionsModal"));
 const ArchInspector = lazy(() => import("./components/ArchInspector"));
-import { RhinoLayerPanel } from "./components/RhinoLayerPanel";
+const RhinoLayerPanel = lazy(() =>
+  import("./components/RhinoLayerPanel").then((m) => ({ default: m.RhinoLayerPanel })),
+);
 import {
   DEFAULT_ARCH_LEVELS,
   DEFAULT_RHINO_OPTIONS,
@@ -234,7 +238,7 @@ import {
   rgbCss,
   uid,
 } from "./app/sceneHelpers";
-import ShortcutsPanel from "./app/ShortcutsPanel";
+const ShortcutsPanel = lazy(() => import("./app/ShortcutsPanel"));
 import { useRhinoOptions } from "./app/useRhinoOptions";
 
 /* ------------------------------------------------------------------ */
@@ -863,7 +867,11 @@ export default function App() {
               ? "unite"
               : cmd === "ShowcaseSom"
                 ? "som"
-                : null;
+                : cmd === "ShowcaseCatenaryPavilion"
+                  ? "catenary_pavilion"
+                  : cmd === "ShowcaseMultipipeCanopy"
+                    ? "multipipe_canopy"
+                    : null;
       if (!id) return false;
       const { getShowcaseBlueprint } = await import("./core/blueprint/showcase");
       const showcaseGraph = getShowcaseBlueprint(id);
@@ -900,6 +908,12 @@ export default function App() {
           break;
         case "som":
           void loadShowcase("ShowcaseSom");
+          break;
+        case "catenary_pavilion":
+          void loadShowcase("ShowcaseCatenaryPavilion");
+          break;
+        case "multipipe_canopy":
+          void loadShowcase("ShowcaseMultipipeCanopy");
           break;
       }
     },
@@ -6897,7 +6911,9 @@ export default function App() {
         name === "ShowcaseHarbin" ||
         name === "ShowcaseKinetic" ||
         name === "ShowcaseUnite" ||
-        name === "ShowcaseSom"
+        name === "ShowcaseSom" ||
+        name === "ShowcaseCatenaryPavilion" ||
+        name === "ShowcaseMultipipeCanopy"
       ) {
         await loadShowcase(name);
         return;
@@ -7031,7 +7047,11 @@ export default function App() {
               ? "ShowcaseUnite"
               : showcaseToken.toLowerCase() === "showcasesom"
                 ? "ShowcaseSom"
-                : null;
+                : showcaseToken.toLowerCase() === "showcasecatenarypavilion"
+                  ? "ShowcaseCatenaryPavilion"
+                  : showcaseToken.toLowerCase() === "showcasemultipipecanopy"
+                    ? "ShowcaseMultipipeCanopy"
+                    : null;
       if (showcaseCmd) {
         log("command", text);
         setLastCommand(showcaseCmd);
@@ -8261,6 +8281,7 @@ export default function App() {
               blueprintFocusRef.current = false;
             }}
           >
+            <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <Viewport3D
               result={result}
               extraMeshes={sceneMeshes}
@@ -8320,6 +8341,7 @@ export default function App() {
               uvMappings={uvMappings}
               mappingWidgetVisible={mappingWidgetVisible}
             />
+            </Suspense>
           </section>
         )}
 
@@ -8528,6 +8550,7 @@ export default function App() {
               )}
 
               {dockTab === "layers" && (
+                <Suspense fallback={null}>
                 <RhinoLayerPanel
                   layers={layersForInspector}
                   activeLayer={activeLayer}
@@ -8543,9 +8566,14 @@ export default function App() {
                   onUnlockAll={unlockAllLayers}
                   onSelectLayerObjects={selectLayerObjects}
                 />
+                </Suspense>
               )}
 
-              {dockTab === "shortcuts" && <ShortcutsPanel />}
+              {dockTab === "shortcuts" && (
+                <Suspense fallback={null}>
+                  <ShortcutsPanel />
+                </Suspense>
+              )}
             </div>
           </aside>
         ) : (
@@ -8640,15 +8668,19 @@ export default function App() {
       {/* Fixed anchor so the absolute-positioned Named Views panel lands
           beside the viewport instead of over the menu/command bar. */}
       <div style={{ position: "fixed", top: 150, right: 0, width: 0, height: 0, zIndex: 60 }}>
-        <NamedViewsPopover
-          open={namedViewsOpen}
-          views={namedViews}
-          language={lang}
-          onSaveCurrent={handleNamedViewSave}
-          onRestore={handleNamedViewRestore}
-          onDelete={handleNamedViewDelete}
-          onClose={closeNamedViews}
-        />
+        {namedViewsOpen && (
+          <Suspense fallback={null}>
+            <NamedViewsPopover
+              open={namedViewsOpen}
+              views={namedViews}
+              language={lang}
+              onSaveCurrent={handleNamedViewSave}
+              onRestore={handleNamedViewRestore}
+              onDelete={handleNamedViewDelete}
+              onClose={closeNamedViews}
+            />
+          </Suspense>
+        )}
       </div>
 
       <Suspense fallback={null}>
@@ -8673,17 +8705,21 @@ export default function App() {
       />
       </Suspense>
 
-      <MiddleMousePopup
-        open={mmbOpen}
-        language={lang}
-        position={mmbPosition}
-        pinned={mmbPinned}
-        commands={DEFAULT_MMB_COMMANDS}
-        onClose={closeMmb}
-        onTogglePin={() => setMmbPinned((v) => !v)}
-        onRunCommand={runCommand}
-        onPositionChange={setMmbPosition}
-      />
+      {mmbOpen && (
+        <Suspense fallback={null}>
+          <MiddleMousePopup
+            open={mmbOpen}
+            language={lang}
+            position={mmbPosition}
+            pinned={mmbPinned}
+            commands={DEFAULT_MMB_COMMANDS}
+            onClose={closeMmb}
+            onTogglePin={() => setMmbPinned((v) => !v)}
+            onRunCommand={runCommand}
+            onPositionChange={setMmbPosition}
+          />
+        </Suspense>
+      )}
 
       {shortcutsOpen && (
         <div
@@ -8752,7 +8788,9 @@ export default function App() {
               </button>
             </div>
             <div style={{ overflowY: "auto", padding: "12px 14px 16px" }}>
-              <ShortcutsPanel />
+              <Suspense fallback={null}>
+                <ShortcutsPanel />
+              </Suspense>
             </div>
           </div>
         </div>

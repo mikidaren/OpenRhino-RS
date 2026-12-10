@@ -9,12 +9,12 @@
 //! vertices and edges are deduplicated by (rounded) geometry, so
 //! adjacent faces of a closed solid share `EDGE_CURVE`s.
 
-use crate::brep::{BrepEdge, BrepFace, BrepSolid};
+use crate::brep::{BrepEdge, BrepFace, BrepSolid, TrimLoop};
 use crate::curve::{ControlPoint, NurbsCurve};
 use crate::surface::NurbsSurface;
-use crate::NurbsResult;
+use crate::{NurbsError, NurbsResult};
 use openrhino_geom::Vec3;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 fn fmt_num(value: f64) -> String {
@@ -323,7 +323,7 @@ impl StepBuilder {
                 _ => false,
             };
         let mut text = format!(
-            "(BOUNDED_CURVE()B_SPLINE_CURVE_WITH_KNOTS('',{},{},.UNSPECIFIED.,{},.F.,({}),({}),.UNSPECIFIED.)",
+            "(BOUNDED_CURVE()B_SPLINE_CURVE_WITH_KNOTS('',{},({}),.UNSPECIFIED.,{},.F.,({}),({}),.UNSPECIFIED.)",
             curve.degree,
             join_ids(&point_ids),
             bool_literal(closed),
@@ -598,11 +598,704 @@ pub fn export_brep_step_nurbs(
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// ISO 10303-21 STEP AP214 NURBS import
+// ---------------------------------------------------------------------------
+
+/// Exact NURBS entities recovered from a STEP AP214 file.
+#[derive(Debug, Clone, Default)]
+pub struct StepNurbsImport {
+    /// B-Rep solids assembled from `CLOSED_SHELL` / `OPEN_SHELL` groups.
+    pub solids: Vec<BrepSolid>,
+    /// Every parsed `B_SPLINE_SURFACE_WITH_KNOTS` (rational when weighted).
+    pub surfaces: Vec<NurbsSurface>,
+    /// Every parsed `B_SPLINE_CURVE_WITH_KNOTS` (rational when weighted).
+    pub curves: Vec<NurbsCurve>,
+}
+
+/// Splits STEP statements on `;` outside strings and `/* */` comments.
+fn step_statements(text: &str) -> Vec<String> {
+    let mut statements = Vec::new();
+    let mut current = String::new();
+    let mut in_string = false;
+    let mut in_comment = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if in_comment {
+            if c == '*' && chars.peek() == Some(&'/') {
+                chars.next();
+                in_comment = false;
+            }
+            continue;
+        }
+        if in_string {
+            current.push(c);
+            if c == '\'' {
+                if chars.peek() == Some(&'\'') {
+                    current.push(chars.next().unwrap());
+                } else {
+                    in_string = false;
+                }
+            }
+            continue;
+        }
+        match c {
+            '\'' => {
+                in_string = true;
+                current.push(c);
+            }
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                in_comment = true;
+            }
+            ';' => {
+                let trimmed = current.trim();
+                if !trimmed.is_empty() {
+                    statements.push(trimmed.to_string());
+                }
+                current.clear();
+            }
+            _ => current.push(c),
+        }
+    }
+    statements
+}
+
+/// Maps entity id -> body text (the part after `=`).
+fn step_entities(text: &str) -> HashMap<usize, String> {
+    let mut entities = HashMap::new();
+    for statement in step_statements(text) {
+        let Some(rest) = statement.strip_prefix('#') else {
+            continue;
+        };
+        let Some((id_text, body)) = rest.split_once('=') else {
+            continue;
+        };
+        if let Ok(id) = id_text.trim().parse::<usize>() {
+            entities.insert(id, body.trim().to_string());
+        }
+    }
+    entities
+}
+
+fn sorted_ids(entities: &HashMap<usize, String>) -> Vec<usize> {
+    let mut ids: Vec<usize> = entities.keys().copied().collect();
+    ids.sort_unstable();
+    ids
+}
+
+fn split_top_level(text: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if in_string {
+            current.push(c);
+            if c == '\'' {
+                if chars.peek() == Some(&'\'') {
+                    current.push(chars.next().unwrap());
+                } else {
+                    in_string = false;
+                }
+            }
+            continue;
+        }
+        match c {
+            '\'' => {
+                in_string = true;
+                current.push(c);
+            }
+            '(' => {
+                depth += 1;
+                current.push(c);
+            }
+            ')' => {
+                depth -= 1;
+                current.push(c);
+            }
+            ',' if depth == 0 => {
+                parts.push(current.trim().to_string());
+                current.clear();
+            }
+            _ => current.push(c),
+        }
+    }
+    if !current.trim().is_empty() || !parts.is_empty() {
+        parts.push(current.trim().to_string());
+    }
+    parts
+}
+
+/// First `(` after `start` that is outside a STEP string literal.
+fn find_open_paren(text: &str, start: usize) -> Option<usize> {
+    let mut in_string = false;
+    let mut chars = text
+        .char_indices()
+        .skip_while(|(index, _)| *index < start)
+        .peekable();
+    while let Some((index, c)) = chars.next() {
+        if in_string {
+            if c == '\'' {
+                if chars.peek().map(|(_, next)| *next) == Some('\'') {
+                    chars.next();
+                } else {
+                    in_string = false;
+                }
+            }
+            continue;
+        }
+        match c {
+            '\'' => in_string = true,
+            '(' => return Some(index),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn matching_paren(text: &str, open: usize) -> Option<usize> {
+    let rest = &text[open..];
+    let mut depth = 0i32;
+    let mut in_string = false;
+    let mut chars = rest.char_indices().peekable();
+    while let Some((offset, c)) = chars.next() {
+        if in_string {
+            if c == '\'' {
+                if chars.peek().map(|(_, next)| *next) == Some('\'') {
+                    chars.next();
+                } else {
+                    in_string = false;
+                }
+            }
+            continue;
+        }
+        match c {
+            '\'' => in_string = true,
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(open + offset);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Argument list of `keyword(...)` inside a (possibly complex) entity body.
+fn step_keyword_args(body: &str, keyword: &str) -> Option<Vec<String>> {
+    let start = body.find(keyword)? + keyword.len();
+    let open = find_open_paren(body, start)?;
+    let close = matching_paren(body, open)?;
+    Some(split_top_level(&body[open + 1..close]))
+}
+
+fn strip_outer_parens(text: &str) -> &str {
+    let trimmed = text.trim();
+    if trimmed.len() >= 2 && trimmed.starts_with('(') && trimmed.ends_with(')') {
+        &trimmed[1..trimmed.len() - 1]
+    } else {
+        trimmed
+    }
+}
+
+fn parse_f64_list(text: &str) -> Option<Vec<f64>> {
+    let inner = strip_outer_parens(text);
+    if inner.trim().is_empty() {
+        return Some(Vec::new());
+    }
+    inner
+        .split(',')
+        .map(|part| part.trim().parse::<f64>().ok())
+        .collect()
+}
+
+fn parse_usize_list(text: &str) -> Option<Vec<usize>> {
+    let inner = strip_outer_parens(text);
+    if inner.trim().is_empty() {
+        return Some(Vec::new());
+    }
+    inner
+        .split(',')
+        .map(|part| part.trim().parse::<usize>().ok())
+        .collect()
+}
+
+fn expand_knots(multiplicities: &[usize], values: &[f64]) -> Option<Vec<f64>> {
+    if multiplicities.len() != values.len() {
+        return None;
+    }
+    let mut knots = Vec::new();
+    for (&count, &value) in multiplicities.iter().zip(values.iter()) {
+        for _ in 0..count {
+            knots.push(value);
+        }
+    }
+    Some(knots)
+}
+
+fn ref_ids(text: &str) -> Vec<usize> {
+    let mut refs = Vec::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '#' {
+            let mut digits = String::new();
+            while let Some(&next) = chars.peek() {
+                if next.is_ascii_digit() {
+                    digits.push(chars.next().unwrap());
+                } else {
+                    break;
+                }
+            }
+            if let Ok(id) = digits.parse::<usize>() {
+                refs.push(id);
+            }
+        }
+    }
+    refs
+}
+
+fn step_bool(text: &str) -> bool {
+    text.trim().eq_ignore_ascii_case(".T.")
+}
+
+fn parse_step_string(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    let inner = trimmed.strip_prefix('\'')?.strip_suffix('\'')?;
+    Some(inner.replace("''", "'"))
+}
+
+fn parse_cartesian_point(body: &str) -> Option<Vec3> {
+    let args = step_keyword_args(body, "CARTESIAN_POINT")?;
+    let coords = strip_outer_parens(args.get(1)?);
+    let values: Vec<f64> = coords
+        .split(',')
+        .filter_map(|part| part.trim().parse::<f64>().ok())
+        .collect();
+    match values.len() {
+        0 => None,
+        1 => Some(Vec3::new(values[0], 0.0, 0.0)),
+        2 => Some(Vec3::new(values[0], values[1], 0.0)),
+        _ => Some(Vec3::new(values[0], values[1], values[2])),
+    }
+}
+
+fn parse_nurbs_curve(body: &str, points: &HashMap<usize, Vec3>) -> Option<NurbsCurve> {
+    let args = step_keyword_args(body, "B_SPLINE_CURVE_WITH_KNOTS")?;
+    if args.len() < 8 {
+        return None;
+    }
+    let degree: usize = args[1].trim().parse().ok()?;
+    let point_ids = ref_ids(&args[2]);
+    let closed = step_bool(&args[4]);
+    let knots = expand_knots(&parse_usize_list(&args[6])?, &parse_f64_list(&args[7])?)?;
+    let weights = match step_keyword_args(body, "RATIONAL_B_SPLINE_CURVE") {
+        Some(weight_args) => parse_f64_list(weight_args.first()?)?,
+        None => Vec::new(),
+    };
+    if !weights.is_empty() && weights.len() != point_ids.len() {
+        return None;
+    }
+    let mut control_points = Vec::with_capacity(point_ids.len());
+    for (index, id) in point_ids.iter().enumerate() {
+        let pos = *points.get(id)?;
+        let weight = weights.get(index).copied().unwrap_or(1.0);
+        control_points.push(ControlPoint::new(pos, weight));
+    }
+    NurbsCurve::new(degree, knots, control_points, closed).ok()
+}
+
+fn parse_weight_rows(body: &str) -> Option<Vec<Vec<f64>>> {
+    let args = step_keyword_args(body, "RATIONAL_B_SPLINE_SURFACE")?;
+    let outer = strip_outer_parens(args.first()?);
+    split_top_level(outer)
+        .iter()
+        .map(|row| parse_f64_list(row))
+        .collect()
+}
+
+fn parse_nurbs_surface(body: &str, points: &HashMap<usize, Vec3>) -> Option<NurbsSurface> {
+    let args = step_keyword_args(body, "B_SPLINE_SURFACE_WITH_KNOTS")?;
+    if args.len() < 12 {
+        return None;
+    }
+    let degree_u: usize = args[1].trim().parse().ok()?;
+    let degree_v: usize = args[2].trim().parse().ok()?;
+    let row_groups = split_top_level(strip_outer_parens(&args[3]));
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    for group in &row_groups {
+        rows.push(ref_ids(group));
+    }
+    let num_u = rows.len();
+    let num_v = rows.first().map(|row| row.len()).unwrap_or(0);
+    if num_u == 0 || num_v == 0 || rows.iter().any(|row| row.len() != num_v) {
+        return None;
+    }
+    let knots_u = expand_knots(&parse_usize_list(&args[8])?, &parse_f64_list(&args[9])?)?;
+    let knots_v = expand_knots(&parse_usize_list(&args[10])?, &parse_f64_list(&args[11])?)?;
+    let weights = parse_weight_rows(body).unwrap_or_default();
+    if !weights.is_empty()
+        && (weights.len() != num_u || weights.iter().any(|row| row.len() != num_v))
+    {
+        return None;
+    }
+    let mut control_points = Vec::with_capacity(num_u * num_v);
+    for (iu, row) in rows.iter().enumerate() {
+        for (iv, id) in row.iter().enumerate() {
+            let pos = *points.get(id)?;
+            let weight = weights
+                .get(iu)
+                .and_then(|weight_row| weight_row.get(iv))
+                .copied()
+                .unwrap_or(1.0);
+            control_points.push(ControlPoint::new(pos, weight));
+        }
+    }
+    NurbsSurface::new(
+        degree_u,
+        degree_v,
+        knots_u,
+        knots_v,
+        num_u,
+        num_v,
+        control_points,
+    )
+    .ok()
+}
+
+fn parse_oriented_edge(
+    entities: &HashMap<usize, String>,
+    id: usize,
+) -> Option<(usize, bool)> {
+    let body = entities.get(&id)?;
+    if body.starts_with("ORIENTED_EDGE") {
+        let args = step_keyword_args(body, "ORIENTED_EDGE")?;
+        let edge_id = ref_ids(args.get(3)?).first().copied()?;
+        let orientation = args.get(4).map(|text| step_bool(text)).unwrap_or(true);
+        Some((edge_id, orientation))
+    } else if body.starts_with("EDGE_CURVE") {
+        Some((id, true))
+    } else {
+        None
+    }
+}
+
+fn parse_edge_curve(
+    entities: &HashMap<usize, String>,
+    id: usize,
+) -> Option<(usize, bool)> {
+    let body = entities.get(&id)?;
+    if !body.starts_with("EDGE_CURVE") {
+        return None;
+    }
+    let args = step_keyword_args(body, "EDGE_CURVE")?;
+    let curve_id = ref_ids(args.get(3)?).first().copied()?;
+    let same_sense = args.get(4).map(|text| step_bool(text)).unwrap_or(true);
+    Some((curve_id, same_sense))
+}
+
+fn parse_trim_loop(
+    entities: &HashMap<usize, String>,
+    curves: &HashMap<usize, NurbsCurve>,
+    loop_id: usize,
+) -> Option<TrimLoop> {
+    let body = entities.get(&loop_id)?;
+    let args = step_keyword_args(body, "EDGE_LOOP")?;
+    let mut edges = Vec::new();
+    for oriented_id in ref_ids(args.get(1)?) {
+        let Some((edge_id, orientation)) = parse_oriented_edge(entities, oriented_id) else {
+            continue;
+        };
+        let Some((curve_id, same_sense)) = parse_edge_curve(entities, edge_id) else {
+            continue;
+        };
+        let Some(curve) = curves.get(&curve_id) else {
+            continue;
+        };
+        edges.push(BrepEdge {
+            curve: curve.clone(),
+            reversed: orientation != same_sense,
+        });
+    }
+    if edges.is_empty() {
+        None
+    } else {
+        Some(TrimLoop { edges, closed: true })
+    }
+}
+
+fn parse_bound_loop(entities: &HashMap<usize, String>, bound_id: usize) -> Option<usize> {
+    let body = entities.get(&bound_id)?;
+    let keyword = if body.starts_with("FACE_OUTER_BOUND") {
+        "FACE_OUTER_BOUND"
+    } else if body.starts_with("FACE_BOUND") {
+        "FACE_BOUND"
+    } else {
+        return None;
+    };
+    let args = step_keyword_args(body, keyword)?;
+    ref_ids(args.get(1)?).first().copied()
+}
+
+fn parse_advanced_face(
+    entities: &HashMap<usize, String>,
+    curves: &HashMap<usize, NurbsCurve>,
+    face_id: usize,
+) -> Option<(usize, bool, Vec<TrimLoop>)> {
+    let body = entities.get(&face_id)?;
+    let args = step_keyword_args(body, "ADVANCED_FACE")?;
+    let surface_id = ref_ids(args.get(2)?).first().copied()?;
+    let same_sense = args.get(3).map(|text| step_bool(text)).unwrap_or(true);
+    let mut loops = Vec::new();
+    for bound_id in ref_ids(args.get(1)?) {
+        if let Some(loop_id) = parse_bound_loop(entities, bound_id) {
+            if let Some(trim) = parse_trim_loop(entities, curves, loop_id) {
+                loops.push(trim);
+            }
+        }
+    }
+    Some((surface_id, same_sense, loops))
+}
+
+fn shell_faces(
+    entities: &HashMap<usize, String>,
+    shell_id: usize,
+) -> Option<(bool, Vec<usize>)> {
+    let body = entities.get(&shell_id)?;
+    let (closed, keyword) = if body.starts_with("CLOSED_SHELL") {
+        (true, "CLOSED_SHELL")
+    } else if body.starts_with("OPEN_SHELL") {
+        (false, "OPEN_SHELL")
+    } else {
+        return None;
+    };
+    let args = step_keyword_args(body, keyword)?;
+    Some((closed, ref_ids(args.get(1)?)))
+}
+
+/// Shell entity id -> product name, following
+/// `SHAPE_DEFINITION_REPRESENTATION` -> `PROPERTY_DEFINITION` ->
+/// `PRODUCT_FORMATION` -> `PRODUCT`.
+fn step_shell_names(entities: &HashMap<usize, String>) -> HashMap<usize, String> {
+    let ids = sorted_ids(entities);
+    let mut products: HashMap<usize, String> = HashMap::new();
+    let mut formations: HashMap<usize, usize> = HashMap::new();
+    let mut properties: HashMap<usize, usize> = HashMap::new();
+    let mut representations: HashMap<usize, usize> = HashMap::new();
+    for &id in &ids {
+        let Some(body) = entities.get(&id) else {
+            continue;
+        };
+        if body.starts_with("PRODUCT(") {
+            if let Some(args) = step_keyword_args(body, "PRODUCT") {
+                if let Some(name) = args.get(1).and_then(|text| parse_step_string(text)) {
+                    products.insert(id, name);
+                }
+            }
+        } else if body.starts_with("PRODUCT_FORMATION(") {
+            if let Some(args) = step_keyword_args(body, "PRODUCT_FORMATION") {
+                if let Some(product_id) = args.get(2).and_then(|text| ref_ids(text).first().copied()) {
+                    formations.insert(id, product_id);
+                }
+            }
+        } else if body.starts_with("PROPERTY_DEFINITION(") {
+            if let Some(args) = step_keyword_args(body, "PROPERTY_DEFINITION") {
+                if let Some(formation_id) = args.get(2).and_then(|text| ref_ids(text).first().copied()) {
+                    properties.insert(id, formation_id);
+                }
+            }
+        } else if body.starts_with("SHAPE_DEFINITION_REPRESENTATION(") {
+            if let Some(args) = step_keyword_args(body, "SHAPE_DEFINITION_REPRESENTATION") {
+                if let (Some(property_id), Some(representation_id)) = (
+                    args.first().and_then(|text| ref_ids(text).first().copied()),
+                    args.get(1).and_then(|text| ref_ids(text).first().copied()),
+                ) {
+                    representations.insert(representation_id, property_id);
+                }
+            }
+        }
+    }
+    let mut names = HashMap::new();
+    for &representation_id in &ids {
+        let Some(property_id) = representations.get(&representation_id) else {
+            continue;
+        };
+        let Some(formation_id) = properties.get(property_id) else {
+            continue;
+        };
+        let Some(product_id) = formations.get(formation_id) else {
+            continue;
+        };
+        let Some(name) = products.get(product_id) else {
+            continue;
+        };
+        let Some(body) = entities.get(&representation_id) else {
+            continue;
+        };
+        for reference in ref_ids(body) {
+            if let Some(target) = entities.get(&reference) {
+                if target.starts_with("CLOSED_SHELL") || target.starts_with("OPEN_SHELL") {
+                    names.insert(reference, name.clone());
+                }
+            }
+        }
+    }
+    names
+}
+
+/// Parses ISO 10303-21 STEP AP214 text into exact NURBS solids,
+/// surfaces and curves.  Tolerates unknown entities: anything that is
+/// not a supported NURBS entity is skipped.
+pub fn parse_step_nurbs_string(text: &str) -> NurbsResult<StepNurbsImport> {
+    if !text.contains("DATA;") && !text.contains("DATA ;") {
+        return Err(NurbsError::Invalid(
+            "STEP text has no DATA section".to_string(),
+        ));
+    }
+    let entities = step_entities(text);
+    let ids = sorted_ids(&entities);
+
+    let mut points: HashMap<usize, Vec3> = HashMap::new();
+    for &id in &ids {
+        if let Some(body) = entities.get(&id) {
+            if body.starts_with("CARTESIAN_POINT") {
+                if let Some(point) = parse_cartesian_point(body) {
+                    points.insert(id, point);
+                }
+            }
+        }
+    }
+
+    let mut curves_by_id: HashMap<usize, NurbsCurve> = HashMap::new();
+    let mut curves: Vec<NurbsCurve> = Vec::new();
+    for &id in &ids {
+        let Some(body) = entities.get(&id) else {
+            continue;
+        };
+        if body.contains("B_SPLINE_CURVE_WITH_KNOTS") {
+            if let Some(curve) = parse_nurbs_curve(body, &points) {
+                curves_by_id.insert(id, curve.clone());
+                curves.push(curve);
+            }
+        }
+    }
+
+    let mut surfaces_by_id: HashMap<usize, NurbsSurface> = HashMap::new();
+    let mut surfaces: Vec<NurbsSurface> = Vec::new();
+    for &id in &ids {
+        let Some(body) = entities.get(&id) else {
+            continue;
+        };
+        if body.contains("B_SPLINE_SURFACE_WITH_KNOTS") {
+            if let Some(surface) = parse_nurbs_surface(body, &points) {
+                surfaces_by_id.insert(id, surface.clone());
+                surfaces.push(surface);
+            }
+        }
+    }
+
+    let face_ids: Vec<usize> = ids
+        .iter()
+        .copied()
+        .filter(|id| {
+            entities
+                .get(id)
+                .map(|body| body.starts_with("ADVANCED_FACE"))
+                .unwrap_or(false)
+        })
+        .collect();
+    let shell_names = step_shell_names(&entities);
+    let mut used_faces: HashSet<usize> = HashSet::new();
+    let mut solids: Vec<BrepSolid> = Vec::new();
+    for &shell_id in &ids {
+        let Some((closed, shell_face_ids)) = shell_faces(&entities, shell_id) else {
+            continue;
+        };
+        let mut faces = Vec::new();
+        for face_id in shell_face_ids {
+            let Some((surface_id, same_sense, loops)) =
+                parse_advanced_face(&entities, &curves_by_id, face_id)
+            else {
+                continue;
+            };
+            let Some(surface) = surfaces_by_id.get(&surface_id) else {
+                continue;
+            };
+            used_faces.insert(face_id);
+            faces.push(BrepFace {
+                surface: surface.clone(),
+                loops,
+                reversed: !same_sense,
+                uv_loops: Vec::new(),
+            });
+        }
+        if faces.is_empty() {
+            continue;
+        }
+        let name = shell_names
+            .get(&shell_id)
+            .cloned()
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| format!("STEP Solid {}", solids.len() + 1));
+        solids.push(BrepSolid {
+            name,
+            faces,
+            closed,
+        });
+    }
+
+    // Faces outside any shell still form one open solid.
+    let mut loose_faces = Vec::new();
+    for &face_id in &face_ids {
+        if used_faces.contains(&face_id) {
+            continue;
+        }
+        let Some((surface_id, same_sense, loops)) =
+            parse_advanced_face(&entities, &curves_by_id, face_id)
+        else {
+            continue;
+        };
+        let Some(surface) = surfaces_by_id.get(&surface_id) else {
+            continue;
+        };
+        loose_faces.push(BrepFace {
+            surface: surface.clone(),
+            loops,
+            reversed: !same_sense,
+            uv_loops: Vec::new(),
+        });
+    }
+    if !loose_faces.is_empty() {
+        solids.push(BrepSolid {
+            name: format!("STEP Solid {}", solids.len() + 1),
+            faces: loose_faces,
+            closed: false,
+        });
+    }
+
+    Ok(StepNurbsImport {
+        solids,
+        surfaces,
+        curves,
+    })
+}
+
+/// Reads and parses a STEP AP214 file at `path`.
+pub fn import_step_nurbs(path: &Path) -> NurbsResult<StepNurbsImport> {
+    let text = std::fs::read_to_string(path)?;
+    parse_step_nurbs_string(&text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::brep::BrepSolid;
     use crate::curve::NurbsCurve;
+    use openrhino_geom::Plane;
 
     fn manual_line(a: Vec3, b: Vec3) -> NurbsCurve {
         NurbsCurve {
@@ -738,5 +1431,224 @@ mod tests {
         let max_id = *seen.iter().max().unwrap();
         assert_eq!(seen.len(), max_id);
         assert_eq!(*seen.iter().min().unwrap(), 1);
+    }
+
+    // --- STEP NURBS import round-trips --------------------------------
+
+    fn approx_eq(a: f64, b: f64) -> bool {
+        (a - b).abs() <= 1e-8 * (1.0 + a.abs().max(b.abs()))
+    }
+
+    fn assert_curve_close(original: &NurbsCurve, imported: &NurbsCurve) {
+        assert_eq!(original.degree, imported.degree);
+        assert_eq!(original.closed, imported.closed);
+        assert_eq!(original.knots.len(), imported.knots.len());
+        for (a, b) in original.knots.iter().zip(imported.knots.iter()) {
+            assert!(approx_eq(*a, *b), "knot {a} != {b}");
+        }
+        assert_eq!(original.control_points.len(), imported.control_points.len());
+        for (a, b) in original
+            .control_points
+            .iter()
+            .zip(imported.control_points.iter())
+        {
+            assert!(approx_eq(a.pos.x, b.pos.x), "x {} != {}", a.pos.x, b.pos.x);
+            assert!(approx_eq(a.pos.y, b.pos.y), "y {} != {}", a.pos.y, b.pos.y);
+            assert!(approx_eq(a.pos.z, b.pos.z), "z {} != {}", a.pos.z, b.pos.z);
+            assert!(
+                approx_eq(a.weight, b.weight),
+                "weight {} != {}",
+                a.weight,
+                b.weight
+            );
+        }
+    }
+
+    fn assert_surface_close(original: &NurbsSurface, imported: &NurbsSurface) {
+        assert_eq!(original.degree_u, imported.degree_u);
+        assert_eq!(original.degree_v, imported.degree_v);
+        assert_eq!(original.num_u, imported.num_u);
+        assert_eq!(original.num_v, imported.num_v);
+        assert_eq!(original.knots_u.len(), imported.knots_u.len());
+        assert_eq!(original.knots_v.len(), imported.knots_v.len());
+        for (a, b) in original.knots_u.iter().zip(imported.knots_u.iter()) {
+            assert!(approx_eq(*a, *b), "u knot {a} != {b}");
+        }
+        for (a, b) in original.knots_v.iter().zip(imported.knots_v.iter()) {
+            assert!(approx_eq(*a, *b), "v knot {a} != {b}");
+        }
+        for (a, b) in original
+            .control_points
+            .iter()
+            .zip(imported.control_points.iter())
+        {
+            assert!(approx_eq(a.pos.x, b.pos.x));
+            assert!(approx_eq(a.pos.y, b.pos.y));
+            assert!(approx_eq(a.pos.z, b.pos.z));
+            assert!(approx_eq(a.weight, b.weight));
+        }
+    }
+
+    fn unique_temp_path(stem: &str) -> std::path::PathBuf {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!(
+            "openrhino_nurbs_import_{}_{}_{}.step",
+            std::process::id(),
+            stem,
+            stamp
+        ))
+    }
+
+    #[test]
+    fn import_non_rational_cubic_curve_roundtrips() {
+        let curve = NurbsCurve::new(
+            3,
+            vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            vec![
+                ControlPoint::unweighted(Vec3::new(0.0, 0.0, 0.0)),
+                ControlPoint::unweighted(Vec3::new(1.0, 2.0, 0.0)),
+                ControlPoint::unweighted(Vec3::new(3.0, 2.0, 0.0)),
+                ControlPoint::unweighted(Vec3::new(4.0, 0.0, 1.0)),
+            ],
+            false,
+        )
+        .unwrap();
+        let text = to_step_nurbs_string(&[], std::slice::from_ref(&curve));
+        let imported = parse_step_nurbs_string(&text).unwrap();
+        assert_eq!(imported.curves.len(), 1);
+        assert!(imported.solids.is_empty());
+        assert!(imported.surfaces.is_empty());
+        assert_curve_close(&curve, &imported.curves[0]);
+    }
+
+    #[test]
+    fn import_rational_circle_curve_roundtrips() {
+        let curve = NurbsCurve::circle(Plane::xy(), 2.0);
+        assert!(curve
+            .control_points
+            .iter()
+            .any(|point| (point.weight - 1.0).abs() > 1e-9));
+        let text = to_step_nurbs_string(&[], std::slice::from_ref(&curve));
+        assert!(text.contains("RATIONAL_B_SPLINE_CURVE"));
+        let imported = parse_step_nurbs_string(&text).unwrap();
+        assert_eq!(imported.curves.len(), 1);
+        assert_curve_close(&curve, &imported.curves[0]);
+    }
+
+    #[test]
+    fn import_nurbs_surface_roundtrips() {
+        let surface = NurbsSurface::plane(Plane::xy(), 2.0, 3.0);
+        let solid = BrepSolid::from_surface(surface.clone(), "Sheet");
+        let text = to_step_nurbs_string(&[solid], &[]);
+        let imported = parse_step_nurbs_string(&text).unwrap();
+        assert_eq!(imported.surfaces.len(), 1);
+        assert_surface_close(&surface, &imported.surfaces[0]);
+        assert_eq!(imported.solids.len(), 1);
+        assert!(!imported.solids[0].closed);
+        assert_eq!(imported.solids[0].faces.len(), 1);
+    }
+
+    #[test]
+    fn import_box_solid_roundtrips() {
+        let solid = BrepSolid::box_solid(Vec3::zero(), 2.0, 3.0, 4.0);
+        let text = to_step_nurbs_string(&[solid], &[]);
+        let imported = parse_step_nurbs_string(&text).unwrap();
+        assert_eq!(imported.solids.len(), 1);
+        let imported_solid = &imported.solids[0];
+        assert!(imported_solid.closed);
+        assert_eq!(imported_solid.faces.len(), 6);
+        assert_eq!(imported.surfaces.len(), 6);
+        assert_eq!(imported.curves.len(), 12);
+        // Every face loop is a closed four-edge box boundary.
+        for face in &imported_solid.faces {
+            assert_eq!(face.loops.len(), 1);
+            assert_eq!(face.loops[0].edges.len(), 4);
+        }
+        let bbox = imported_solid.bounding_box();
+        assert!(approx_eq(bbox.min.x, -1.0));
+        assert!(approx_eq(bbox.max.x, 1.0));
+        assert!(approx_eq(bbox.min.y, -1.5));
+        assert!(approx_eq(bbox.max.y, 1.5));
+        assert!(approx_eq(bbox.min.z, -2.0));
+        assert!(approx_eq(bbox.max.z, 2.0));
+    }
+
+    #[test]
+    fn import_curved_solid_roundtrips() {
+        let solid = BrepSolid::cylinder(Vec3::zero(), 2.0, 3.0);
+        let text = to_step_nurbs_string(&[solid], &[]);
+        assert!(text.contains("RATIONAL_B_SPLINE_SURFACE"));
+        let imported = parse_step_nurbs_string(&text).unwrap();
+        assert_eq!(imported.solids.len(), 1);
+        let imported_solid = &imported.solids[0];
+        assert!(imported_solid.closed);
+        assert_eq!(imported_solid.faces.len(), 3);
+        assert_eq!(imported.surfaces.len(), 3);
+        assert!(!imported.curves.is_empty());
+        assert!(imported
+            .surfaces
+            .iter()
+            .any(|surface| surface
+                .control_points
+                .iter()
+                .any(|point| (point.weight - 1.0).abs() > 1e-9)));
+        let bbox = imported_solid.bounding_box();
+        assert!(approx_eq(bbox.min.x, -2.0));
+        assert!(approx_eq(bbox.max.x, 2.0));
+        assert!(approx_eq(bbox.min.z, 0.0));
+        assert!(approx_eq(bbox.max.z, 3.0));
+    }
+
+    #[test]
+    fn import_open_shell_solid_roundtrips() {
+        let solid = BrepSolid::from_surface(
+            NurbsSurface::plane(Plane::xy(), 1.0, 1.0),
+            "Open Sheet",
+        );
+        let text = to_step_nurbs_string(&[solid], &[]);
+        assert!(text.contains("OPEN_SHELL"));
+        let imported = parse_step_nurbs_string(&text).unwrap();
+        assert_eq!(imported.solids.len(), 1);
+        assert!(!imported.solids[0].closed);
+        assert_eq!(imported.solids[0].faces.len(), 1);
+    }
+
+    #[test]
+    fn import_step_file_roundtrips() {
+        let solid = BrepSolid::box_solid(Vec3::new(1.0, 2.0, 3.0), 1.0, 1.0, 1.0);
+        let path = unique_temp_path("file");
+        export_brep_step_nurbs(&[solid.clone()], &[], &path).unwrap();
+        let imported = import_step_nurbs(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(imported.solids.len(), 1);
+        assert_eq!(imported.solids[0].faces.len(), 6);
+        let original = solid.bounding_box();
+        let roundtrip = imported.solids[0].bounding_box();
+        assert!(approx_eq(original.min.x, roundtrip.min.x));
+        assert!(approx_eq(original.max.x, roundtrip.max.x));
+        assert!(approx_eq(original.min.y, roundtrip.min.y));
+        assert!(approx_eq(original.max.y, roundtrip.max.y));
+        assert!(approx_eq(original.min.z, roundtrip.min.z));
+        assert!(approx_eq(original.max.z, roundtrip.max.z));
+    }
+
+    #[test]
+    fn import_ignores_non_nurbs_entities() {
+        let text = "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n\
+                    #1=CARTESIAN_POINT('',(1.,2.,3.));\n\
+                    #2=DIRECTION('',(0.,0.,1.));\n\
+                    ENDSEC;\nEND-ISO-10303-21;\n";
+        let imported = parse_step_nurbs_string(text).unwrap();
+        assert!(imported.solids.is_empty());
+        assert!(imported.surfaces.is_empty());
+        assert!(imported.curves.is_empty());
+    }
+
+    #[test]
+    fn import_rejects_text_without_data_section() {
+        assert!(parse_step_nurbs_string("ISO-10303-21;").is_err());
     }
 }

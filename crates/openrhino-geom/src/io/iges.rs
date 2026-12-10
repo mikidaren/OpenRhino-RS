@@ -277,7 +277,7 @@ fn point_at(values: &[f64], index: usize) -> Vec3 {
 fn collect_parameter_entities(text: &str) -> Vec<String> {
     let mut order: Vec<usize> = Vec::new();
     let mut by_entry: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
-    let mut push_chunk = |entry: usize, chunk: &str, order: &mut Vec<usize>, by_entry: &mut std::collections::HashMap<usize, String>| {
+    let push_chunk = |entry: usize, chunk: &str, order: &mut Vec<usize>, by_entry: &mut std::collections::HashMap<usize, String>| {
         if !by_entry.contains_key(&entry) {
             order.push(entry);
         }
@@ -519,7 +519,7 @@ fn import_bspline_126(values: &[f64]) -> Option<Curve> {
 
     let mut weights: Vec<f64> = vec![1.0; control_count];
     let mut knots: Vec<f64> = Vec::new();
-    let mut control_points: Vec<Vec3> = Vec::new();
+    let control_points: Vec<Vec3>;
 
     let triplets = |chunk: &[f64]| -> Vec<Vec3> {
         chunk
@@ -710,7 +710,7 @@ mod iges_import_tests {
     /// Wraps one parameter record in a minimal 80-column IGES file.
     fn iges_file(records: &[String]) -> String {
         let mut out = String::new();
-        let mut p_line = |out: &mut String, seq: usize, body: &str| {
+        let p_line = |out: &mut String, seq: usize, body: &str| {
             let mut padded = body.to_string();
             while padded.chars().count() < 72 {
                 padded.push(' ');

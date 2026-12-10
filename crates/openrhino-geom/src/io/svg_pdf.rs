@@ -471,7 +471,7 @@ fn parse_path_d(d: &str) -> Vec<Curve> {
     let mut command = '\0';
     let mut index = 0usize;
 
-    let mut take_number = |index: &mut usize| -> Option<f64> {
+    let take_number = |index: &mut usize| -> Option<f64> {
         match tokens.get(*index) {
             Some(PathToken::Number(value)) => {
                 *index += 1;

@@ -493,6 +493,41 @@ pub fn load_any(path: &Path, freecad_cmd: Option<&str>) -> CliResult<SceneDoc> {
                     .map_err(|e| format!("failed to import STEP {}: {e}", path.display()))?;
                 Ok(SceneDoc::from_parts(meshes, Vec::new()))
             } else {
+                // Prefer the exact NURBS importer: it recovers B-Rep
+                // solids, surfaces and curves from B-spline entities.
+                if let Ok(imported) = openrhino_nurbs::import_step_nurbs(path) {
+                    if !imported.solids.is_empty()
+                        || !imported.surfaces.is_empty()
+                        || !imported.curves.is_empty()
+                    {
+                        let mut meshes: Vec<TriMesh> = Vec::new();
+                        for solid in &imported.solids {
+                            let mesh = solid.tessellate(16, 16);
+                            if mesh.triangle_count() > 0 {
+                                meshes.push(mesh);
+                            }
+                        }
+                        if meshes.is_empty() {
+                            let mut mesh = TriMesh::new("STEP NURBS");
+                            for surface in &imported.surfaces {
+                                mesh.merge(&surface.tessellate(16, 16, "STEP NURBS"));
+                            }
+                            if mesh.triangle_count() > 0 {
+                                meshes.push(mesh);
+                            }
+                        }
+                        let curves: Vec<openrhino_geom::Curve> = imported
+                            .curves
+                            .iter()
+                            .map(|curve| curve.to_polyline_curve(64))
+                            .collect();
+                        let mut doc = SceneDoc::from_parts(meshes, curves);
+                        doc.nurbs_solids = imported.solids;
+                        doc.nurbs_curves = imported.curves;
+                        return Ok(doc);
+                    }
+                }
+                // No NURBS entities: fall back to the faceted reader.
                 let (mut meshes, curves) = io::import_step_basic(path)
                     .map_err(|e| format!("failed to import STEP {}: {e}", path.display()))?;
                 if meshes.is_empty() {
@@ -1063,6 +1098,31 @@ mod tests {
         assert!(text.contains("B_SPLINE_SURFACE_WITH_KNOTS"));
         assert!(text.contains("ADVANCED_FACE"));
         let _ = std::fs::remove_file(&step_path);
+    }
+
+    #[test]
+    fn step_nurbs_roundtrip_loads_real_solids() {
+        // Export an exact B-Rep box, then load the `.step` back through
+        // `load_any`: the NURBS importer must recover the solid, carry it
+        // onto the document and tessellate a display mesh.
+        let solid = openrhino_nurbs::BrepSolid::box_solid(Vec3::zero(), 2.0, 2.0, 2.0);
+        let path = r66c_temp_path("nurbs_box", "step");
+        openrhino_nurbs::export_brep_step_nurbs(&[solid], &[], &path).unwrap();
+        let doc = load_any(&path, None).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(doc.nurbs_solids.len(), 1, "exact solid not recovered");
+        assert_eq!(doc.nurbs_solids[0].faces.len(), 6);
+        assert!(!doc.meshes.is_empty(), "no display mesh tessellated");
+        assert!(
+            doc.meshes.iter().map(|m| m.triangle_count()).sum::<usize>() > 0,
+            "display mesh has no triangles"
+        );
+        assert!(
+            (doc.volume() - 8.0).abs() < 1e-2,
+            "tessellated volume {} != 8",
+            doc.volume()
+        );
+        assert_eq!(doc.step_mode(), "nurbs_brep");
     }
 
     #[test]

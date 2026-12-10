@@ -1281,7 +1281,7 @@ mod tests {
     #[test]
     fn all_presets_evaluate_without_errors() {
         let presets = preset_blueprints();
-        assert_eq!(presets.len(), 3);
+        assert_eq!(presets.len(), 5);
         for graph in &presets {
             assert_preset_ok(graph);
         }

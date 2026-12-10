@@ -1,7 +1,7 @@
 /*
  * Built-in architectural showcase graphs (File -> Showcase).
  *
- * Four lightweight, 100% browser-compatible BlueprintGraphs built only from
+ * Six lightweight, 100% browser-compatible BlueprintGraphs built only from
  * nodes already present in catalog.ts / localEval.ts (panel.louvers,
  * transform.set_color, material.pbr, list.array_2d, list.collect_geometry-free
  * exec chains via output.viewport, arch.box_frame / window_bay / fluted_pier /
@@ -15,7 +15,13 @@
 import type { BlueprintGraph, NodeInstance, PinValue, Wire } from "../../types/blueprint";
 import { bv, fv, iv, sv, vecPin } from "./catalog";
 
-export type ShowcaseId = "kinetic" | "unite" | "som" | "harbin";
+export type ShowcaseId =
+  | "kinetic"
+  | "unite"
+  | "som"
+  | "harbin"
+  | "catenary_pavilion"
+  | "multipipe_canopy";
 
 /* ------------------------------------------------------------------ */
 /* Tiny graph builder so the four demos stay terse and wire-safe      */
@@ -769,6 +775,239 @@ function harbinGraph(): BlueprintGraph {
   );
 }
 
+/* ===================================================================== */
+/* 5. V9 Catenary Pavilion: suspension cable net over a glass core       */
+/* ===================================================================== */
+
+function catenaryPavilionGraph(): BlueprintGraph {
+  const b = createBuilder();
+  const vps: string[] = [];
+  const addViewport = (id: string, label: string, layer: string, r: number, g: number, bl: number, src: string): void => {
+    vps.push(viewport(b, id, 2100, label, label, layer, r, g, bl));
+    b.wire(src, "geometry", id, "geometry");
+  };
+
+  // Podium deck the cable net floats over.
+  b.node("deck", "solid.box", 600, null, {
+    width: fv(30),
+    depth: fv(20),
+    height: fv(0.5),
+    center: vecPin(0, 0, 0.25),
+  });
+  addViewport("vp_deck", "PavilionDeck", "Site", 156, 150, 138, "deck");
+
+  // Glass pavilion core wrapped in a tight Rhino 8 ShrinkWrap skin (V9).
+  b.node("core", "solid.box", 600, null, {
+    width: fv(12),
+    depth: fv(7),
+    height: fv(3.2),
+    center: vecPin(0, 0, 2.1),
+  });
+  b.node("core_wrap", "solid.shrink_wrap", 900, null, {
+    edge_length: fv(0.65),
+    offset: fv(0.12),
+  });
+  b.wire("core", "geometry", "core_wrap", "geometry");
+  const coreCol = coloured(b, "core_wrap_color", 1200, "core_wrap", "geometry", 150, 196, 214, "WrappedGlassCore");
+  const corePbr = pbr(b, "core_wrap_pbr", 1350, coreCol, "geometry", 0.55, 0.12, 0.1, "WrappedGlassCore");
+  addViewport("vp_core_wrap", "WrappedGlassCore", "Glazing", 150, 196, 214, corePbr);
+
+  // Corner pylons + two beefier main masts carry the net at z = 12.
+  const pylon = (id: string, x: number, y: number, radius: number, label: string): void => {
+    b.node(id, "solid.cylinder", 600, null, {
+      radius: fv(radius),
+      height: fv(11.5),
+      segments: iv(20),
+      base: vecPin(x, y, 0.5),
+    });
+    const col = coloured(b, `${id}_color`, 900, id, "geometry", 142, 150, 160, label);
+    const pbrId = pbr(b, `${id}_pbr`, 1050, col, "geometry", 1, 0.35, 0.65, label);
+    addViewport(`vp_${id}`, label, "Structure", 142, 150, 160, pbrId);
+  };
+  pylon("mast_west", -11, 0, 0.38, "MainMastWest");
+  pylon("mast_east", 11, 0, 0.38, "MainMastEast");
+  pylon("pylon_sw", -11, -8, 0.24, "PylonSW");
+  pylon("pylon_se", 11, -8, 0.24, "PylonSE");
+  pylon("pylon_nw", -11, 8, 0.24, "PylonNW");
+  pylon("pylon_ne", 11, 8, 0.24, "PylonNE");
+
+  // Suspension net: V9 curve.catenary cables swept into steel ribbons.
+  // Five cross-span cables (the y=0 main cable sags deepest) plus two
+  // longitudinal side cables tying the pylon tops together.
+  const cable = (
+    id: string,
+    label: string,
+    from: [number, number, number],
+    to: [number, number, number],
+    sag: number,
+    width: number,
+  ): void => {
+    b.node(id, "curve.catenary", 600, null, {
+      from: vecPin(from[0], from[1], from[2]),
+      to: vecPin(to[0], to[1], to[2]),
+      sag: fv(sag),
+      samples: iv(33),
+    });
+    b.node(`${id}_ribbon`, "solid.ribbon", 900, null, {
+      width: fv(width),
+      thickness: fv(0.07),
+      up: vecPin(0, 0, 1),
+      samples: iv(32),
+    });
+    b.wire(id, "curve", `${id}_ribbon`, "curve");
+    const col = coloured(b, `${id}_color`, 1200, `${id}_ribbon`, "geometry", 168, 176, 188, label);
+    const pbrId = pbr(b, `${id}_pbr`, 1350, col, "geometry", 1, 0.32, 0.7, label);
+    addViewport(`vp_${id}`, label, "Structure", 168, 176, 188, pbrId);
+  };
+  cable("cable_s", "CatenaryCableSouth", [-11, -8, 12], [11, -8, 12], 3, 0.22);
+  cable("cable_ms", "CatenaryCableMidSouth", [-11, -4, 12], [11, -4, 12], 3.6, 0.22);
+  cable("cable_main", "CatenaryMainCable", [-11, 0, 12], [11, 0, 12], 4.5, 0.45);
+  cable("cable_mn", "CatenaryCableMidNorth", [-11, 4, 12], [11, 4, 12], 3.6, 0.22);
+  cable("cable_n", "CatenaryCableNorth", [-11, 8, 12], [11, 8, 12], 3, 0.22);
+  cable("cable_west_side", "CatenarySideCableWest", [-11, -8, 12], [-11, 8, 12], 1.5, 0.2);
+  cable("cable_east_side", "CatenarySideCableEast", [11, -8, 12], [11, 8, 12], 1.5, 0.2);
+
+  // Warm lanterns hanging just below the main cable's sag curve.
+  const lantern = (id: string, x: number, z: number): void => {
+    b.node(id, "solid.sphere", 600, null, {
+      radius: fv(0.38),
+      segments: iv(20),
+      center: vecPin(x, 0, z),
+    });
+    const col = coloured(b, `${id}_color`, 900, id, "geometry", 246, 198, 110, id === "lantern_c" ? "LanternCentre" : `Lantern${id.slice(-1)}`);
+    const pbrId = pbr(b, `${id}_pbr`, 1050, col, "geometry", 0.85, 0.4, 0.05, "Lantern");
+    addViewport(`vp_${id}`, `Lantern${id}`, "Lighting", 246, 198, 110, pbrId);
+  };
+  lantern("lantern_w", -6, 8.3);
+  lantern("lantern_c", 0, 6.9);
+  lantern("lantern_e", 6, 8.3);
+
+  // Shallow reflecting pool in front of the wrapped core.
+  b.node("pool", "solid.box", 600, null, {
+    width: fv(16),
+    depth: fv(2.4),
+    height: fv(0.22),
+    center: vecPin(0, -7.5, 0.61),
+  });
+  const poolCol = coloured(b, "pool_color", 900, "pool", "geometry", 104, 182, 212, "PavilionPool");
+  const poolPbr = pbr(b, "pool_pbr", 1050, poolCol, "geometry", 0.84, 0.06, 0.05, "PavilionPool");
+  addViewport("vp_pool", "PavilionPool", "Water", 104, 182, 212, poolPbr);
+
+  b.execChain(vps);
+  return toGraph(
+    "showcase_v9_catenary_pavilion",
+    "V9 Catenary Pavilion — a suspension net of V9 curve.catenary cables (solid.ribbon steel bands, main cable sag 4.5) hung between six pylons over a solid.shrink_wrap glass core, with lanterns under the main cable.",
+    b,
+  );
+}
+
+/* ===================================================================== */
+/* 6. V9 SubD MultiPipe Canopy: stitched pipe lattice over a wrapped drum */
+/* ===================================================================== */
+
+function multipipeCanopyGraph(): BlueprintGraph {
+  const b = createBuilder();
+  const vps: string[] = [];
+  const addViewport = (id: string, label: string, layer: string, r: number, g: number, bl: number, src: string): void => {
+    vps.push(viewport(b, id, 2100, label, label, layer, r, g, bl));
+    b.wire(src, "geometry", id, "geometry");
+  };
+
+  b.node("deck", "solid.box", 600, null, {
+    width: fv(32),
+    depth: fv(22),
+    height: fv(0.5),
+    center: vecPin(0, 0, 0.25),
+  });
+  addViewport("vp_deck", "CanopyDeck", "Site", 156, 150, 138, "deck");
+
+  // Central drum, skinned with a V9 solid.shrink_wrap voxel wrap.
+  b.node("drum", "solid.box", 600, null, {
+    width: fv(7),
+    depth: fv(4.5),
+    height: fv(3),
+    center: vecPin(0, 0, 2),
+  });
+  b.node("drum_wrap", "solid.shrink_wrap", 900, null, {
+    edge_length: fv(0.6),
+    offset: fv(0.15),
+  });
+  b.wire("drum", "geometry", "drum_wrap", "geometry");
+  const drumCol = coloured(b, "drum_wrap_color", 1200, "drum_wrap", "geometry", 196, 188, 172, "WrappedDrum");
+  const drumPbr = pbr(b, "drum_wrap_pbr", 1350, drumCol, "geometry", 1, 0.45, 0.08, "WrappedDrum");
+  addViewport("vp_drum_wrap", "WrappedDrum", "Architecture", 196, 188, 172, drumPbr);
+
+  // Four canopy columns whose tops (z = 9.5) anchor the pipe lattice.
+  const column = (id: string, x: number, y: number): void => {
+    b.node(id, "solid.cylinder", 600, null, {
+      radius: fv(0.3),
+      height: fv(9),
+      segments: iv(20),
+      base: vecPin(x, y, 0.5),
+    });
+    const col = coloured(b, `${id}_color`, 900, id, "geometry", 150, 156, 164, `Column${id.slice(-1).toUpperCase()}`);
+    const pbrId = pbr(b, `${id}_pbr`, 1050, col, "geometry", 1, 0.35, 0.65, "CanopyColumn");
+    addViewport(`vp_${id}`, `CanopyColumn${id}`, "Structure", 150, 156, 164, pbrId);
+  };
+  column("col_sw", -9, -6);
+  column("col_se", 9, -6);
+  column("col_nw", -9, 6);
+  column("col_ne", 9, 6);
+
+  // Lattice rails: four arched cross rails (V9 curve.catenary, X span) and
+  // two longitudinal polylines, collected into one CurveList for MultiPipe.
+  const railYs = [-6, -2, 2, 6];
+  railYs.forEach((y, i) => {
+    b.node(`rail_${i}`, "curve.catenary", 600, null, {
+      from: vecPin(-11, y, 9.5),
+      to: vecPin(11, y, 9.5),
+      sag: fv(2.2),
+      samples: iv(33),
+    });
+  });
+  const longRail = (id: string, x: number): void => {
+    b.node(id, "curve.polyline", 600, null, {
+      points_json: sv(`[[${x},-8,10.4],[${x},-3,11.3],[${x},3,11.3],[${x},8,10.4]]`),
+      closed: bv(false),
+    });
+  };
+  longRail("long_rail_w", -6);
+  longRail("long_rail_e", 6);
+
+  b.node("collect", "list.collect_curves", 900, null);
+  ["rail_0", "rail_1", "rail_2", "rail_3", "long_rail_w", "long_rail_e"].forEach((curveId, i) => {
+    b.wire(curveId, "curve", "collect", `c${i}`);
+  });
+  b.node("canopy_pipes", "subd.multipipe", 1200, null, {
+    radius: fv(0.38),
+    radial_segments: iv(8),
+    level: iv(1),
+    smooth: bv(true),
+  });
+  b.wire("collect", "curves", "canopy_pipes", "curves");
+  const pipeCol = coloured(b, "canopy_color", 1500, "canopy_pipes", "geometry", 232, 226, 214, "MultiPipeCanopy");
+  const pipePbr = pbr(b, "canopy_pbr", 1650, pipeCol, "geometry", 1, 0.3, 0.55, "MultiPipeCanopy");
+  addViewport("vp_canopy_pipes", "MultiPipeCanopy", "Roof", 232, 226, 214, pipePbr);
+
+  // Translucent glass infill disc floating just under the pipe lattice.
+  b.node("glass_disc", "solid.cylinder", 600, null, {
+    radius: fv(6.5),
+    height: fv(0.18),
+    segments: iv(36),
+    base: vecPin(0, 0, 10.2),
+  });
+  const glassCol = coloured(b, "glass_color", 900, "glass_disc", "geometry", 120, 186, 214, "CanopyGlass");
+  const glassPbr = pbr(b, "glass_pbr", 1050, glassCol, "geometry", 0.45, 0.08, 0.08, "CanopyGlass");
+  addViewport("vp_glass_disc", "CanopyGlass", "Glazing", 120, 186, 214, glassPbr);
+
+  b.execChain(vps);
+  return toGraph(
+    "showcase_v9_multipipe_canopy",
+    "V9 SubD MultiPipe Canopy — six V9 curve.catenary / polyline rails collected into subd.multipipe as one stitched SubD pipe lattice over a translucent glass disc and a solid.shrink_wrap drum.",
+    b,
+  );
+}
+
 /* ------------------------------------------------------------------ */
 
 export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
@@ -781,5 +1020,9 @@ export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
       return somGraph();
     case "harbin":
       return harbinGraph();
+    case "catenary_pavilion":
+      return catenaryPavilionGraph();
+    case "multipipe_canopy":
+      return multipipeCanopyGraph();
   }
 }

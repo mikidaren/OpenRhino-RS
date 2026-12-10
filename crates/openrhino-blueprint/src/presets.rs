@@ -421,11 +421,176 @@ fn mechanical_flange() -> BlueprintGraph {
     )
 }
 
+fn v9_catenary_pavilion() -> BlueprintGraph {
+    graph(
+        "V9 Catenary Pavilion",
+        "Two catenary arches lofted into a shell with a piped ridge beam (Rhino V9 curve nodes).",
+        vec![
+            node("event", "event.on_build", [0.0, 120.0], None, vec![]),
+            node("sequence", "flow.sequence", [260.0, 120.0], None, vec![]),
+            node(
+                "arch_front",
+                "curve.catenary",
+                [560.0, 240.0],
+                Some("ArchFront"),
+                vec![
+                    ("origin", vec3(-8.0, 0.0, 0.0)),
+                    ("end", vec3(8.0, 0.0, 0.0)),
+                    ("length", f(20.0)),
+                    ("count", i(48)),
+                ],
+            ),
+            node(
+                "arch_back",
+                "curve.catenary",
+                [560.0, 460.0],
+                Some("ArchBack"),
+                vec![
+                    ("origin", vec3(-8.0, 6.0, 0.0)),
+                    ("end", vec3(8.0, 6.0, 0.0)),
+                    ("length", f(24.0)),
+                    ("count", i(48)),
+                ],
+            ),
+            node(
+                "shell",
+                "solid.loft_sections",
+                [860.0, 320.0],
+                Some("CatenaryShell"),
+                vec![("cap", b(true))],
+            ),
+            node(
+                "ridge",
+                "solid.pipe",
+                [860.0, 560.0],
+                Some("CatenaryRidge"),
+                vec![("radius", f(0.15)), ("segments", i(10))],
+            ),
+            node(
+                "vp_shell",
+                "output.viewport",
+                [1160.0, 300.0],
+                Some("CatenaryShell"),
+                vec![
+                    ("name", s("CatenaryShell")),
+                    ("layer", s("Architecture")),
+                    ("r", i(205)),
+                    ("g", i(196)),
+                    ("b", i(178)),
+                ],
+            ),
+            node(
+                "vp_ridge",
+                "output.viewport",
+                [1160.0, 560.0],
+                Some("CatenaryRidge"),
+                vec![
+                    ("name", s("CatenaryRidge")),
+                    ("layer", s("Structure")),
+                    ("r", i(92)),
+                    ("g", i(64)),
+                    ("b", i(51)),
+                ],
+            ),
+        ],
+        vec![
+            wire("w1", "event", "exec", "sequence", "exec"),
+            wire("w2", "sequence", "then_0", "vp_shell", "exec"),
+            wire("w3", "sequence", "then_1", "vp_ridge", "exec"),
+            wire("w4", "arch_front", "curve", "shell", "a"),
+            wire("w5", "arch_back", "curve", "shell", "b"),
+            wire("w6", "shell", "geometry", "vp_shell", "geometry"),
+            wire("w7", "arch_front", "curve", "ridge", "curve"),
+            wire("w8", "ridge", "geometry", "vp_ridge", "geometry"),
+        ],
+    )
+}
+
+fn v9_subd_multipipe_canopy() -> BlueprintGraph {
+    graph(
+        "V9 SubD MultiPipe Canopy",
+        "SubD multipipe canopy grown from loft-tower floor outlines and shrink-wrapped (Rhino V9 SubD nodes).",
+        vec![
+            node("event", "event.on_build", [0.0, 120.0], None, vec![]),
+            node("sequence", "flow.sequence", [260.0, 120.0], None, vec![]),
+            node(
+                "frame",
+                "solid.loft_tower",
+                [560.0, 220.0],
+                Some("CanopyFrame"),
+                vec![
+                    ("radius", f(6.0)),
+                    ("sides", i(8)),
+                    ("height", f(12.0)),
+                    ("floors", i(6)),
+                    ("twist_deg", f(30.0)),
+                    ("taper", f(0.7)),
+                ],
+            ),
+            node(
+                "pipes",
+                "subd.multipipe",
+                [860.0, 240.0],
+                Some("CanopyPipes"),
+                vec![("radius", f(0.18)), ("count", i(6))],
+            ),
+            node(
+                "wrap",
+                "solid.shrink_wrap",
+                [1160.0, 240.0],
+                Some("CanopyWrap"),
+                vec![
+                    ("distance", f(0.4)),
+                    ("radius", f(0.02)),
+                    ("count", i(2)),
+                ],
+            ),
+            node(
+                "vp_canopy",
+                "output.viewport",
+                [1460.0, 220.0],
+                Some("CanopyPipes"),
+                vec![
+                    ("name", s("CanopyPipes")),
+                    ("layer", s("Architecture")),
+                    ("r", i(120)),
+                    ("g", i(180)),
+                    ("b", i(160)),
+                ],
+            ),
+            node(
+                "vp_frame",
+                "output.viewport",
+                [1460.0, 520.0],
+                Some("CanopyFrame"),
+                vec![
+                    ("name", s("CanopyFrame")),
+                    ("layer", s("Structure")),
+                    ("r", i(150)),
+                    ("g", i(150)),
+                    ("b", i(155)),
+                ],
+            ),
+        ],
+        vec![
+            wire("w1", "event", "exec", "sequence", "exec"),
+            wire("w2", "sequence", "then_0", "vp_canopy", "exec"),
+            wire("w3", "sequence", "then_1", "vp_frame", "exec"),
+            wire("w4", "frame", "curves", "pipes", "curves"),
+            wire("w5", "pipes", "geometry", "wrap", "geometry"),
+            wire("w6", "wrap", "geometry", "vp_canopy", "geometry"),
+            wire("w7", "frame", "geometry", "vp_frame", "geometry"),
+        ],
+    )
+}
+
 pub fn preset_blueprints() -> Vec<BlueprintGraph> {
     vec![
         twisted_parametric_tower(),
         ribbed_parametric_pavilion(),
         mechanical_flange(),
+        v9_catenary_pavilion(),
+        v9_subd_multipipe_canopy(),
     ]
 }
 
@@ -443,7 +608,9 @@ mod tests {
             vec![
                 "Twisted Parametric Tower",
                 "Ribbed Parametric Pavilion",
-                "Mechanical Flange (FreeCAD Ready)"
+                "Mechanical Flange (FreeCAD Ready)",
+                "V9 Catenary Pavilion",
+                "V9 SubD MultiPipe Canopy",
             ]
         );
         for graph in &presets {
