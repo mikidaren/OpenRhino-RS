@@ -1512,6 +1512,82 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "ClippingPlane options — enter plane point/normal or press Enter/Space to accept",
     options: [opt("Point", "vec3", "0,0,0"), opt("Normal", "vec3", "0,0,1")],
   }),
+  // ---- Rhino 8 ClippingSections / ClippingDrawings & AutoCPlane (R8-1B) ----
+  c({
+    name: "ShrinkWrap", aliases: ["Shrinkwrap"], category: "Solid",
+    summary: "Create a tight-fitting wrap mesh around the selection (Rhino 8)",
+    prompt: "ShrinkWrap options - enter EdgeLength/Offset or press Enter/Space to accept",
+    options: [opt("EdgeLength", "number", "0"), opt("Offset", "number", "0")],
+  }),
+  c({
+    name: "ClippingSections", aliases: ["ClippingSection"], category: "View",
+    summary: "Create and manage named clipping sections (Rhino 8)",
+    prompt: "ClippingSections options - enter Origin/Normal (or Axis/Position) and Name, or press Enter/Space",
+    options: [
+      opt("Origin", "vec3", "0,0,0"),
+      opt("Point", "vec3", "0,0,0"),
+      opt("Normal", "vec3", "0,0,1"),
+      opt("Axis", "string", "z"),
+      opt("Position", "number", "0"),
+      opt("Flip", "bool", "false"),
+      opt("Name", "string", ""),
+    ],
+  }),
+  c({
+    name: "ClippingDrawings", aliases: ["ClippingDrawing"], category: "Drafting",
+    summary: "Show/update the linked 2D drawing curves of the clipping sections (Rhino 8)",
+    prompt: "ClippingDrawings - recompute and show section drawings for the clipping sections",
+  }),
+  c({
+    name: "ExtractClippingSections", aliases: ["ExtractClippingSection"], category: "Drafting",
+    summary: "Extract the cut curves of the clipping sections into the scene (Rhino 8)",
+    prompt: "ExtractClippingSections - extract section cut curves (selected section, or all)",
+    options: [opt("Name", "string", "")],
+  }),
+  c({
+    name: "ExtractClippingSlices", aliases: ["ExtractClippingSlice"], category: "Drafting",
+    summary: "Extract flat slice meshes from the closed loops of the clipping sections (Rhino 8)",
+    prompt: "ExtractClippingSlices - extract flat slice meshes (selected section, or all)",
+    options: [opt("Name", "string", "")],
+  }),
+  c({
+    name: "UpdateClippingDrawings", aliases: ["UpdateClippingDrawing"], category: "Drafting",
+    summary: "Refresh every clipping-section drawing from the current model (Rhino 8)",
+    prompt: "UpdateClippingDrawings - recompute all section drawings and extracted curves",
+  }),
+  c({
+    name: "ClearClippingSections", aliases: ["ClearClippingSection"], category: "View",
+    summary: "Remove all clipping sections (Rhino 8)",
+    prompt: "ClearClippingSections - remove every clipping section",
+  }),
+  c({
+    name: "SaveClippingSectionViews", aliases: ["SaveClippingSectionView"], category: "View",
+    summary: "Save a named camera view onto each clipping section (Rhino 8)",
+    prompt: "SaveClippingSectionViews - save a NamedView looking along each section normal",
+  }),
+  c({
+    name: "SaveClippingSectionCPlanes", aliases: ["SaveClippingSectionCPlane"], category: "CPlane",
+    summary: "Save a named CPlane for each clipping section (Rhino 8)",
+    prompt: "SaveClippingSectionCPlanes - save named CPlanes from the clipping sections",
+  }),
+  c({
+    name: "ViewClippingSections", aliases: ["ViewClippingSection"], category: "View",
+    summary: "Show/hide the clipping-section planes in the viewport (Rhino 8)",
+    prompt: "ViewClippingSections - toggle section-plane visibility in the viewport",
+    options: [opt("Name", "string", ""), opt("Visible", "string", "")],
+  }),
+  c({
+    name: "AutoCPlane", aliases: ["AutoCPl"], category: "CPlane",
+    summary: "Set the CPlane automatically to a selected/picked face (Rhino 8)",
+    prompt: "AutoCPlane options - enter FaceIndex, or press Enter/Space to use the selection",
+    options: [opt("FaceIndex", "number", "-1")],
+  }),
+  c({
+    name: "SelClippingPlane", aliases: ["SelClippingSections", "SelSection"], category: "Select",
+    summary: "Select (cycle) a clipping plane/section (Rhino 8)",
+    prompt: "SelClippingPlane - press Enter/Space to cycle, or enter Name= to select",
+    options: [opt("Name", "string", "")],
+  }),
   c({
     name: "Turntable", aliases: ["orbit", "spin"], category: "View",
     summary: "Orbit the viewport continuously for presentation (turntable)",

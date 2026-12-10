@@ -96,6 +96,8 @@ import {
   makeThreeClippingPlane,
 } from "../viewport/controlPoints";
 import type { ClippingPlaneConfig, ControlPointHandle } from "../viewport/controlPoints";
+import { clippingSectionFrameCorners } from "../viewport/rhino8";
+import type { ClippingSectionState } from "../viewport/rhino8";
 
 /* ------------------------------------------------------------------ */
 /* Contract props (rhino-ui-contract.md section 6)                     */
@@ -153,6 +155,8 @@ export interface Viewport3DProps {
   onMoveControlPoint?: (targetKind: "curve" | "subd", targetId: string, pointIndex: number, pos: [number, number, number]) => void;
   clippingPlane?: ClippingPlaneConfig;
   onChangeClippingPlane?: (next: ClippingPlaneConfig) => void;
+  /* Wave R8-1B: Rhino 8 named clipping sections (+ live linked drawings) */
+  clippingSections?: ClippingSectionState[];
   turntable?: boolean;
   /* Wave P: Rhino 9 `NamedView` camera bookmark capture/restore bridge */
   captureCameraRef?: MutableRefObject<(() => { position: [number, number, number]; target: [number, number, number] } | null) | null>;
@@ -237,6 +241,7 @@ export default function Viewport3D({
   onMoveControlPoint,
   clippingPlane,
   onChangeClippingPlane,
+  clippingSections,
   turntable = false,
   captureCameraRef,
   restoreCameraSignal = null,
@@ -304,6 +309,10 @@ export default function Viewport3D({
   pointsOnRef.current = pointsOn;
   const clippingPlaneRef = useRef<ClippingPlaneConfig | undefined>(clippingPlane);
   clippingPlaneRef.current = clippingPlane;
+  /* Wave R8-1B: named clipping sections (frames + live drawings) */
+  const clippingSectionsGroupRef = useRef<THREE.Group | null>(null);
+  const clippingSectionsRef = useRef<ClippingSectionState[] | undefined>(clippingSections);
+  clippingSectionsRef.current = clippingSections;
 
   const [activePane, setActivePane] = useState<CameraPreset>(cameraPreset);
   const [marquee, setMarquee] = useState<MarqueeState | null>(null);
@@ -701,9 +710,27 @@ export default function Viewport3D({
    */
   function applyClippingToModel() {
     const cfg = clippingPlaneRef.current;
-    const enabled = !!cfg?.enabled;
+    const legacyEnabled = !!cfg?.enabled;
     if (cfg) clipPlaneThreeRef.current.copy(makeThreeClippingPlane(cfg));
-    const planes: THREE.Plane[] = enabled ? [clipPlaneThreeRef.current] : [];
+    const planes: THREE.Plane[] = legacyEnabled ? [clipPlaneThreeRef.current] : [];
+    /* Wave R8-1B: every enabled named section also cuts the model. The kept
+       side mirrors the legacy plane (normal side is removed unless flipped). */
+    for (const section of clippingSectionsRef.current ?? []) {
+      if (!section.enabled) continue;
+      const n = new THREE.Vector3(section.normal.x, section.normal.y, section.normal.z);
+      if (n.lengthSq() < 1e-12) continue;
+      n.normalize();
+      const sign = section.flip ? 1 : -1;
+      const originDot =
+        n.x * section.origin.x + n.y * section.origin.y + n.z * section.origin.z;
+      planes.push(
+        new THREE.Plane(
+          new THREE.Vector3(sign * n.x, sign * n.y, sign * n.z),
+          -sign * originDot,
+        ),
+      );
+    }
+    const enabled = planes.length > 0;
     const toggled = enabled !== clipWasEnabledRef.current;
     clipWasEnabledRef.current = enabled;
     const model = modelRef.current;
@@ -1698,7 +1725,9 @@ export default function Viewport3D({
   }, [result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds]);
 
   /* Live ClippingPlane: push axis/position/flip onto every model material
-     and show/hide the translucent cyan section gizmo (never clipped). */
+     and show/hide the translucent cyan section gizmo (never clipped).
+     Wave R8-1B: named ClippingSections get amber frames (+ live drawing
+     curves when showDrawing) and also apply as material clipping planes. */
   useEffect(() => {
     const scene = sceneRef.current;
     applyClippingToModel();
@@ -1707,12 +1736,100 @@ export default function Viewport3D({
       disposeObject(clipGizmoGroupRef.current);
       clipGizmoGroupRef.current = null;
     }
-    if (!scene || !clippingPlane?.enabled) return;
-    const gizmo = buildClippingPlaneGizmo(clippingPlane, clippingExtent());
-    scene.add(gizmo);
-    clipGizmoGroupRef.current = gizmo;
+    if (clippingSectionsGroupRef.current) {
+      if (scene) scene.remove(clippingSectionsGroupRef.current);
+      disposeObject(clippingSectionsGroupRef.current);
+      clippingSectionsGroupRef.current = null;
+    }
+    if (!scene) return;
+    if (clippingPlane?.enabled) {
+      const gizmo = buildClippingPlaneGizmo(clippingPlane, clippingExtent());
+      scene.add(gizmo);
+      clipGizmoGroupRef.current = gizmo;
+    }
+    const visibleSections = (clippingSections ?? []).filter((s) => s.visible);
+    if (visibleSections.length > 0) {
+      const group = new THREE.Group();
+      group.name = "RhinoClippingSections";
+      const extent = clippingExtent();
+      for (const section of visibleSections) {
+        const color = section.selected ? 0xffc400 : 0xff8c42;
+        const corners = clippingSectionFrameCorners(section, extent).map(
+          (p) => new THREE.Vector3(p.x, p.y, p.z),
+        );
+        const frame = new THREE.LineLoop(
+          new THREE.BufferGeometry().setFromPoints(corners),
+          new THREE.LineBasicMaterial({
+            color,
+            transparent: true,
+            opacity: 0.95,
+            depthTest: false,
+            clippingPlanes: [],
+          }),
+        );
+        frame.name = `clipping_section_frame_${section.id}`;
+        frame.renderOrder = 26;
+        group.add(frame);
+        const origin = new THREE.Vector3(section.origin.x, section.origin.y, section.origin.z);
+        const xAxis = new THREE.Vector3(section.xAxis.x, section.xAxis.y, section.xAxis.z);
+        const yAxis = new THREE.Vector3(section.yAxis.x, section.yAxis.y, section.yAxis.z);
+        const normal = new THREE.Vector3(section.normal.x, section.normal.y, section.normal.z);
+        const basis = new THREE.Matrix4().makeBasis(xAxis, yAxis, normal);
+        const fill = new THREE.Mesh(
+          new THREE.PlaneGeometry(extent, extent),
+          new THREE.MeshBasicMaterial({
+            color,
+            transparent: true,
+            opacity: 0.08,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+            depthTest: false,
+            clippingPlanes: [],
+          }),
+        );
+        fill.name = `clipping_section_fill_${section.id}`;
+        fill.applyMatrix4(basis);
+        fill.position.copy(origin);
+        fill.renderOrder = 25;
+        group.add(fill);
+        /* Live linked drawing curves (ClippingDrawings), never clipped. */
+        if (section.showDrawing) {
+          for (const curve of section.cutCurves) {
+            if (!curve.points || curve.points.length < 2) continue;
+            const pts = curve.points.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+            const geo = new THREE.BufferGeometry().setFromPoints(pts);
+            const line = curve.closed
+              ? new THREE.LineLoop(
+                  geo,
+                  new THREE.LineBasicMaterial({
+                    color: 0xff5a5a,
+                    transparent: true,
+                    opacity: 0.95,
+                    depthTest: false,
+                    clippingPlanes: [],
+                  }),
+                )
+              : new THREE.Line(
+                  geo,
+                  new THREE.LineBasicMaterial({
+                    color: 0xff5a5a,
+                    transparent: true,
+                    opacity: 0.95,
+                    depthTest: false,
+                    clippingPlanes: [],
+                  }),
+                );
+            line.name = `clipping_drawing_${section.id}`;
+            line.renderOrder = 27;
+            group.add(line);
+          }
+        }
+      }
+      scene.add(group);
+      clippingSectionsGroupRef.current = group;
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clippingPlane, result, extraMeshes, extraCurves]);
+  }, [clippingPlane, clippingSections, result, extraMeshes, extraCurves]);
 
   /* PointsOn overlay: white-square grips (+ dashed control polygon) for the
      selected curves / SubDs, rebuilt on data or selection ticks. */

@@ -125,6 +125,17 @@ import {
 import type { SubDCage } from "./core/geometry/subd";
 import type { ClippingPlaneConfig } from "./viewport/controlPoints";
 import {
+  clippingSectionPlane,
+  computeAutoCPlane,
+  createClippingSection,
+  createClippingSectionFromAxis,
+  extractClippingSliceMeshes,
+  planeToCPlaneState,
+  shrinkWrapMeshes,
+  updateClippingSectionDrawing,
+} from "./viewport/rhino8";
+import type { ClippingSectionState } from "./viewport/rhino8";
+import {
   DEFAULT_ANALYSIS_OVERLAYS,
   fillMeshHoles,
   reduceMesh,
@@ -434,6 +445,9 @@ export default function App() {
     position: 18,
     flip: false,
   });
+  /* Wave R8-1B: Rhino 8 named ClippingSections (+ linked drawings) */
+  const [clippingSections, setClippingSections] = useState<ClippingSectionState[]>([]);
+  const [selectedClippingSectionId, setSelectedClippingSectionId] = useState<string | null>(null);
   const [turntable, setTurntable] = useState(false);
   /* Wave R6-6B1: Rhino 6 scene lights + UV texture mapping */
   const [sceneLights, setSceneLights] = useState<SceneLight[]>([]);
@@ -559,6 +573,11 @@ export default function App() {
   const subdCagesRef = useRef<Map<string, SubDCage>>(new Map());
   const clippingPlaneRef = useRef<ClippingPlaneConfig>(clippingPlane);
   clippingPlaneRef.current = clippingPlane;
+  /* Wave R8-1B mirrors */
+  const clippingSectionsRef = useRef<ClippingSectionState[]>(clippingSections);
+  clippingSectionsRef.current = clippingSections;
+  const selectedClippingSectionIdRef = useRef<string | null>(selectedClippingSectionId);
+  selectedClippingSectionIdRef.current = selectedClippingSectionId;
   const turntableRef = useRef(turntable);
   turntableRef.current = turntable;
   /* Wave R6-6B1 mirrors for the command handlers */
@@ -4494,6 +4513,432 @@ export default function App() {
         return;
       }
 
+      /* ---- Wave R8-1B: ShrinkWrap / ClippingSections / AutoCPlane ---- */
+      {
+        const syncClippingSections = (next: ClippingSectionState[]) => {
+          clippingSectionsRef.current = next;
+          setClippingSections(next);
+        };
+        const syncSelectedClippingSection = (id: string | null) => {
+          selectedClippingSectionIdRef.current = id;
+          setSelectedClippingSectionId(id);
+        };
+        const sectionBoolOpt = (aliases: string[], fallback: boolean): boolean => {
+          const raw = (findOptString(options, aliases) ?? "").trim().toLowerCase();
+          if (raw === "true" || raw === "1" || raw === "yes" || raw === "on") return true;
+          if (raw === "false" || raw === "0" || raw === "no" || raw === "off") return false;
+          return fallback;
+        };
+        const targetClippingSections = (nameOpt: string): ClippingSectionState[] => {
+          const all = clippingSectionsRef.current;
+          if (all.length === 0) return [];
+          const wanted = nameOpt.trim().toLowerCase();
+          if (wanted) {
+            const byName = all.filter((s) => s.name.toLowerCase() === wanted);
+            if (byName.length > 0) return byName;
+          }
+          const selId = selectedClippingSectionIdRef.current;
+          const selected = selId ? all.filter((s) => s.id === selId) : [];
+          return selected.length > 0 ? selected : all;
+        };
+        const refreshClippingSections = (
+          sections: ClippingSectionState[],
+          meshesForDraw: TriMeshData[],
+        ): ClippingSectionState[] =>
+          sections.map((s) => {
+            const updated = updateClippingSectionDrawing(s, meshesForDraw);
+            return { ...updated, selected: s.selected, visible: s.visible, enabled: s.enabled };
+          });
+        const withRefreshedSections = (refreshed: ClippingSectionState[]): ClippingSectionState[] => {
+          const byId = new Map(refreshed.map((s) => [s.id, s]));
+          return clippingSectionsRef.current.map((s) => byId.get(s.id) ?? s);
+        };
+        /* Replace curves previously extracted from refreshed sections (same ids). */
+        const syncExtractedClippingCurves = (refreshed: ClippingSectionState[]): CurveData[] => {
+          let nextCurves = sceneCurvesRef.current;
+          for (const sec of refreshed) {
+            if (sec.extractedCurveIds.length === 0) continue;
+            const rebuilt = sec.cutCurves.map((curve, index) => {
+              const stored = clone(curve);
+              stored.id = sec.extractedCurveIds[index] ?? uid("crv");
+              stored.name = `${sec.name} Drawing ${index + 1}`;
+              stored.layer = activeLayerRef.current;
+              stored.color = curve.color ?? ([255, 90, 90] as [number, number, number]);
+              return stored;
+            });
+            const oldIds = new Set(sec.extractedCurveIds);
+            nextCurves = [
+              ...nextCurves.filter((c) => !oldIds.has(c.id ?? "")),
+              ...rebuilt,
+            ];
+            sec.extractedCurveIds = rebuilt.map((c) => c.id as string);
+          }
+          return nextCurves;
+        };
+
+        if (name === "ShrinkWrap") {
+          const sources = resolveSelected().length > 0 ? resolveSelected() : allMeshesNow();
+          if (sources.length === 0) {
+            log("error", "ShrinkWrap: no mesh in the scene — create geometry first.");
+            return;
+          }
+          const edgeLenRaw = num(["EdgeLength", "EdgeLen", "Edge"], 0);
+          const edgeLen = edgeLenRaw > 0 ? edgeLenRaw : undefined;
+          const offset = num(["Offset"], 0);
+          const mesh = shrinkWrapMeshes(sources, edgeLen, offset);
+          if (mesh.positions.length === 0 || mesh.indices.length === 0) {
+            log("error", "ShrinkWrap: could not build a wrap mesh from the source geometry.");
+            return;
+          }
+          mesh.name = "ShrinkWrap";
+          finishCreatedMesh(mesh, "ShrinkWrap");
+          log(
+            "result",
+            `ShrinkWrap: wrapped ${sources.length} mesh(es) — ${mesh.positions.length} verts, ` +
+              `${mesh.indices.length / 3} triangles, edge ${edgeLen !== undefined ? fmt2(edgeLen) : "auto"}, offset ${fmt2(offset)}.`,
+          );
+          return;
+        }
+
+        if (name === "ClippingSections") {
+          const requestedName = (findOptString(options, ["Name"]) ?? "").trim();
+          const axisRaw = (findOptString(options, ["Axis"]) ?? "").trim().toLowerCase();
+          const positionRaw = num(["Position"], Number.NaN);
+          const flip = sectionBoolOpt(["Flip"], false);
+          let section: ClippingSectionState;
+          if (
+            (axisRaw === "x" || axisRaw === "y" || axisRaw === "z") &&
+            Number.isFinite(positionRaw)
+          ) {
+            section = createClippingSectionFromAxis(
+              axisRaw,
+              positionRaw,
+              flip,
+              requestedName || undefined,
+            );
+          } else {
+            const originPt = vec(["Origin", "Point", "Center"], [0, 0, 0]);
+            const normalPt = vec(["Normal", "Direction"], [0, 0, 1]);
+            let origin: Vec3 = { x: originPt[0], y: originPt[1], z: originPt[2] };
+            if (
+              (axisRaw === "x" || axisRaw === "y" || axisRaw === "z") &&
+              originPt[0] === 0 &&
+              originPt[1] === 0 &&
+              originPt[2] === 0
+            ) {
+              const mid = sceneAxisMidpoint(axisRaw);
+              origin =
+                axisRaw === "x"
+                  ? { x: mid, y: 0, z: 0 }
+                  : axisRaw === "y"
+                    ? { x: 0, y: mid, z: 0 }
+                    : { x: 0, y: 0, z: mid };
+            }
+            section = createClippingSection(
+              origin,
+              { x: normalPt[0], y: normalPt[1], z: normalPt[2] },
+              requestedName || undefined,
+            );
+            section.flip = flip;
+          }
+          section.enabled = true;
+          section.visible = true;
+          section.selected = true;
+          syncClippingSections([
+            ...clippingSectionsRef.current.map((s) => ({ ...s, selected: false })),
+            section,
+          ]);
+          syncSelectedClippingSection(section.id);
+          /* Keep the legacy single-plane viewport cut in sync when the
+             section normal is axis-dominant (the common case). */
+          const legacyAxis = axisFromNormal([section.normal.x, section.normal.y, section.normal.z]);
+          const originComponents: Record<ClippingPlaneConfig["axis"], number> = {
+            x: section.origin.x,
+            y: section.origin.y,
+            z: section.origin.z,
+          };
+          const legacyNext: ClippingPlaneConfig = {
+            ...clippingPlaneRef.current,
+            enabled: true,
+            axis: legacyAxis,
+            position: originComponents[legacyAxis],
+            flip: section.flip,
+          };
+          clippingPlaneRef.current = legacyNext;
+          setClippingPlane(legacyNext);
+          log(
+            "result",
+            `ClippingSections: created “${section.name}” at (${fmt2(section.origin.x)}, ${fmt2(section.origin.y)}, ${fmt2(section.origin.z)}) ` +
+              `normal (${fmt2(section.normal.x)}, ${fmt2(section.normal.y)}, ${fmt2(section.normal.z)})${section.flip ? " (flipped)" : ""} — sectioning ON.`,
+          );
+          return;
+        }
+
+        if (name === "ClippingDrawings" || name === "UpdateClippingDrawings") {
+          if (clippingSectionsRef.current.length === 0) {
+            log("info", `${name}: no clipping sections — run ClippingSections first.`);
+            return;
+          }
+          const meshesForDraw = allMeshesNow();
+          const refreshed = refreshClippingSections(clippingSectionsRef.current, meshesForDraw);
+          syncClippingSections(refreshed);
+          const nextCurves = syncExtractedClippingCurves(refreshed);
+          if (nextCurves !== sceneCurvesRef.current) {
+            commit({ sceneCurves: nextCurves }, false);
+          }
+          const curveCount = refreshed.reduce((n, s) => n + s.cutCurves.length, 0);
+          log(
+            "result",
+            `${name}: ${refreshed.length} section(s) refreshed — ${curveCount} cut curve(s) ` +
+              `across ${meshesForDraw.length} mesh(es)${name === "ClippingDrawings" ? " (live drawings shown in viewport)" : ""}.`,
+          );
+          return;
+        }
+
+        if (name === "ExtractClippingSections") {
+          if (clippingSectionsRef.current.length === 0) {
+            log("info", "ExtractClippingSections: no clipping sections — run ClippingSections first.");
+            return;
+          }
+          const nameOpt = findOptString(options, ["Name"]) ?? "";
+          const targets = targetClippingSections(nameOpt);
+          const refreshed = refreshClippingSections(targets, allMeshesNow());
+          syncClippingSections(withRefreshedSections(refreshed));
+          const previousIds = new Set(refreshed.flatMap((s) => s.extractedCurveIds));
+          const added: CurveData[] = [];
+          for (const sec of refreshed) {
+            const newIds: string[] = [];
+            for (const curve of sec.cutCurves) {
+              const stored = clone(curve);
+              stored.id = uid("crv");
+              stored.name = `${sec.name} Section`;
+              stored.layer = activeLayerRef.current;
+              stored.color = curve.color ?? ([255, 90, 90] as [number, number, number]);
+              added.push(stored);
+              newIds.push(stored.id);
+            }
+            sec.extractedCurveIds = newIds;
+          }
+          if (added.length === 0) {
+            log("info", "ExtractClippingSections: the section plane does not cut any mesh.");
+            return;
+          }
+          commit({
+            sceneCurves: [
+              ...sceneCurvesRef.current.filter((c) => !previousIds.has(c.id ?? "")),
+              ...added,
+            ],
+            selectedCurveIds: added.map((c) => c.id as string),
+          });
+          log(
+            "result",
+            `ExtractClippingSections: ${added.length} cut curve(s) extracted from ${refreshed.length} section(s).`,
+          );
+          return;
+        }
+
+        if (name === "ExtractClippingSlices") {
+          if (clippingSectionsRef.current.length === 0) {
+            log("info", "ExtractClippingSlices: no clipping sections — run ClippingSections first.");
+            return;
+          }
+          const nameOpt = findOptString(options, ["Name"]) ?? "";
+          const targets = targetClippingSections(nameOpt);
+          const meshesForDraw = allMeshesNow();
+          const refreshed = refreshClippingSections(targets, meshesForDraw);
+          syncClippingSections(withRefreshedSections(refreshed));
+          const sliceIds: string[] = [];
+          let sliceCount = 0;
+          for (const sec of refreshed) {
+            const slices = extractClippingSliceMeshes(
+              meshesForDraw,
+              sec.origin,
+              sec.normal,
+              `${sec.name} Slice`,
+            );
+            for (const slice of slices) {
+              const created = finishCreatedMesh(slice, `${sec.name} Slice`, slice.color);
+              sliceIds.push(created.id);
+              sliceCount += 1;
+            }
+          }
+          if (sliceCount === 0) {
+            log("info", "ExtractClippingSlices: no closed cut loops to slice (open sections produce no slice meshes).");
+            return;
+          }
+          commit({
+            sceneMeshes: sceneMeshesRef.current,
+            selectedMeshIds: sliceIds,
+          });
+          log("result", `ExtractClippingSlices: ${sliceCount} slice mesh(es) created.`);
+          return;
+        }
+
+        if (name === "ClearClippingSections") {
+          const count = clippingSectionsRef.current.length;
+          syncClippingSections([]);
+          syncSelectedClippingSection(null);
+          const legacyNext: ClippingPlaneConfig = { ...clippingPlaneRef.current, enabled: false };
+          clippingPlaneRef.current = legacyNext;
+          setClippingPlane(legacyNext);
+          log(
+            "result",
+            count > 0
+              ? `ClearClippingSections: removed ${count} clipping section(s) (extracted curves/meshes stay in the scene).`
+              : "ClearClippingSections: no clipping sections to clear.",
+          );
+          return;
+        }
+
+        if (name === "SaveClippingSectionViews") {
+          const all = clippingSectionsRef.current;
+          if (all.length === 0) {
+            log("info", "SaveClippingSectionViews: no clipping sections — run ClippingSections first.");
+            return;
+          }
+          const bounds = boundsOfPoints(allMeshesNow().flatMap((m) => m.positions));
+          const diag = bounds
+            ? Math.hypot(bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2])
+            : 60;
+          const dist = Math.max(20, diag * 1.2);
+          const bookmarks: NamedViewBookmark[] = all.map((s) => ({
+            id: uid("nv"),
+            name: `${s.name} View`,
+            position: [
+              s.origin.x - s.normal.x * dist,
+              s.origin.y - s.normal.y * dist,
+              s.origin.z - s.normal.z * dist,
+            ],
+            target: [s.origin.x, s.origin.y, s.origin.z],
+            createdAt: Date.now(),
+          }));
+          const nextViews = [...namedViewsRef.current, ...bookmarks];
+          namedViewsRef.current = nextViews;
+          setNamedViews(nextViews);
+          try {
+            window.localStorage.setItem(NAMED_VIEWS_STORAGE_KEY, JSON.stringify(nextViews));
+          } catch {
+            /* persistence is best-effort */
+          }
+          const last = bookmarks[bookmarks.length - 1] as NamedViewBookmark;
+          namedViewSeqRef.current += 1;
+          setRestoreCameraSignal({
+            seq: namedViewSeqRef.current,
+            position: last.position,
+            target: last.target,
+          });
+          log(
+            "result",
+            `SaveClippingSectionViews: saved ${bookmarks.length} named view(s) (${bookmarks.map((b) => b.name).join(", ")}) — viewing the last one.`,
+          );
+          return;
+        }
+
+        if (name === "SaveClippingSectionCPlanes") {
+          const all = clippingSectionsRef.current;
+          if (all.length === 0) {
+            log("info", "SaveClippingSectionCPlanes: no clipping sections — run ClippingSections first.");
+            return;
+          }
+          const nextNamed = { ...namedCplanesRef.current };
+          for (const sec of all) {
+            const cplaneName = `${sec.name} CPlane`;
+            nextNamed[cplaneName] = planeToCPlaneState(clippingSectionPlane(sec), cplaneName);
+          }
+          namedCplanesRef.current = nextNamed;
+          setNamedCplanes(nextNamed);
+          saveNamedCPlanes(nextNamed);
+          const activeSec =
+            all.find((s) => s.id === selectedClippingSectionIdRef.current) ?? (all[all.length - 1] as ClippingSectionState);
+          setCPlaneLive(
+            planeToCPlaneState(clippingSectionPlane(activeSec), `${activeSec.name} CPlane`),
+            `clipping section “${activeSec.name}”`,
+          );
+          log(
+            "result",
+            `SaveClippingSectionCPlanes: saved ${all.length} named CPlane(s) (${all.map((s) => `${s.name} CPlane`).join(", ")}).`,
+          );
+          return;
+        }
+
+        if (name === "ViewClippingSections") {
+          if (clippingSectionsRef.current.length === 0) {
+            log("info", "ViewClippingSections: no clipping sections — run ClippingSections first.");
+            return;
+          }
+          const nameOpt = findOptString(options, ["Name"]) ?? "";
+          const targets = targetClippingSections(nameOpt);
+          const targetIds = new Set(targets.map((s) => s.id));
+          const visibleRaw = (findOptString(options, ["Visible", "Show"]) ?? "").trim().toLowerCase();
+          const nextVisible =
+            visibleRaw === "true" || visibleRaw === "1" || visibleRaw === "yes" || visibleRaw === "on"
+              ? true
+              : visibleRaw === "false" || visibleRaw === "0" || visibleRaw === "no" || visibleRaw === "off"
+                ? false
+                : targets.some((s) => !s.visible);
+          syncClippingSections(
+            clippingSectionsRef.current.map((s) =>
+              targetIds.has(s.id) ? { ...s, visible: nextVisible } : s,
+            ),
+          );
+          log(
+            "result",
+            `ViewClippingSections: ${targets.length} section(s) ${nextVisible ? "shown" : "hidden"} in the viewport.`,
+          );
+          return;
+        }
+
+        if (name === "AutoCPlane") {
+          const target = resolveSelected()[0] ?? allMeshesNow().slice(-1)[0];
+          if (!target) {
+            log("error", "AutoCPlane: no mesh in the scene — create or select a face first.");
+            return;
+          }
+          const faceIndexRaw = num(["FaceIndex", "Triangle", "Tri"], -1);
+          let triIndex: number | undefined = faceIndexRaw >= 0 ? Math.trunc(faceIndexRaw) : undefined;
+          if (triIndex === undefined) {
+            const sub = subObjectRef.current;
+            if (sub && sub.meshId === target.id && sub.triangleIndices[0] !== undefined) {
+              triIndex = sub.triangleIndices[0];
+            }
+          }
+          const plane = computeAutoCPlane(target, triIndex);
+          setCPlaneLive(
+            planeToCPlaneState(plane, `AutoCPlane: ${target.name}`),
+            `AutoCPlane on ${target.name}${triIndex !== undefined ? ` face ${triIndex}` : ""}`,
+          );
+          return;
+        }
+
+        if (name === "SelClippingPlane") {
+          const all = clippingSectionsRef.current;
+          if (all.length === 0) {
+            log("info", "SelClippingPlane: no clipping sections — run ClippingSections first.");
+            return;
+          }
+          const nameOpt = (findOptString(options, ["Name"]) ?? "").trim().toLowerCase();
+          let chosen: ClippingSectionState | undefined;
+          if (nameOpt) {
+            chosen = all.find((s) => s.name.toLowerCase() === nameOpt);
+            if (!chosen) {
+              log("error", `SelClippingPlane: no section named “${nameOpt}”.`);
+              return;
+            }
+          } else {
+            const currentIndex = all.findIndex((s) => s.id === selectedClippingSectionIdRef.current);
+            chosen = all[(currentIndex + 1) % all.length] as ClippingSectionState;
+          }
+          syncClippingSections(all.map((s) => ({ ...s, selected: s.id === chosen.id })));
+          syncSelectedClippingSection(chosen.id);
+          log(
+            "result",
+            `SelClippingPlane: selected “${chosen.name}” at (${fmt2(chosen.origin.x)}, ${fmt2(chosen.origin.y)}, ${fmt2(chosen.origin.z)}) ` +
+              `normal (${fmt2(chosen.normal.x)}, ${fmt2(chosen.normal.y)}, ${fmt2(chosen.normal.z)}) (${all.indexOf(chosen) + 1}/${all.length}).`,
+          );
+          return;
+        }
+      }
+
       /* ---- Wave R6-6B1: Rhino 6 scene lights + UV texture mapping ---- */
       {
         const lightKindByCommand: Record<string, SceneLightKind> = {
@@ -6461,6 +6906,7 @@ export default function App() {
               onMoveControlPoint={handleMoveControlPoint}
               clippingPlane={clippingPlane}
               onChangeClippingPlane={setClippingPlane}
+              clippingSections={clippingSections}
               turntable={turntable}
               captureCameraRef={captureCameraRef}
               restoreCameraSignal={restoreCameraSignal}
