@@ -9,6 +9,10 @@ use openrhino_geom::{
     push_pull_face_region, split_mesh_by_plane, sweep_rect_along_curve, Curve, Plane, TriMesh,
     Vec3,
 };
+use openrhino_geom::drafting_r6::{
+    contour_meshes, export_make2d_dxf, export_make2d_svg, make_2d_projection, section_meshes,
+    silhouette_edges, Make2DView,
+};
 use openrhino_geom::solid_edit_r6::*;
 use openrhino_nurbs::{BrepFace, BrepSolid, ControlPoint, NurbsCurve, NurbsSurface};
 use openrhino_subd::{
@@ -1984,6 +1988,119 @@ impl SceneDoc {
                 self.cplane = CPlane::default();
                 Ok("Cleared document".to_string())
             }
+            "contour" => {
+                // `Contour <spacing> [nx,ny,nz]` sections every mesh with
+                // planes perpendicular to the normal and stores the loops.
+                let spacing = parsed.num(0, &["spacing", "step", "distance"], 1.0)?;
+                if !spacing.is_finite() || spacing <= 0.0 {
+                    return Err(
+                        "Contour usage: Contour <spacing> [nx,ny,nz]".to_string()
+                    );
+                }
+                let normal = parsed
+                    .vec_arg(Some(1), &["normal", "n", "axis", "dir", "direction"])?
+                    .unwrap_or(Vec3::unit_z());
+                let curves = contour_meshes(&self.meshes, Vec3::zero(), normal, spacing);
+                let count = curves.len();
+                self.curves.extend(curves);
+                Ok(format!(
+                    "Created {count} contour curve(s) at spacing {spacing}"
+                ))
+            }
+            "section" => {
+                // `Section <px,py,pz> [nx,ny,nz]` slices every mesh with
+                // one plane through the point with the given normal.
+                let origin = parsed.vec_at(0, "Section plane origin")?;
+                let normal = parsed
+                    .vec_arg(Some(1), &["normal", "n", "axis"])?
+                    .unwrap_or(Vec3::unit_z());
+                let plane = Plane::from_origin_normal(origin, normal);
+                let curves = section_meshes(&self.meshes, &plane);
+                let count = curves.len();
+                self.curves.extend(curves);
+                Ok(format!(
+                    "Created {count} section curve(s) through ({}, {}, {})",
+                    origin.x, origin.y, origin.z
+                ))
+            }
+            "silhouette" => {
+                // `Silhouette [vx,vy,vz]` keeps crease, boundary and
+                // front/back facing edges for the view direction.
+                let view_dir = parsed
+                    .vec_arg(Some(0), &["view", "dir", "direction", "from"])?
+                    .unwrap_or(Vec3::unit_z());
+                let edges = silhouette_edges(&self.meshes, view_dir);
+                let count = edges.len();
+                for (start, end) in edges {
+                    self.curves.push(Curve::line(start, end));
+                }
+                Ok(format!("Created {count} silhouette edge(s)"))
+            }
+            "make2d" => {
+                // `Make2D [top|front|right|perspective|4view] [out_path] [hidden]`
+                let include_hidden = parsed.kv.contains_key("hidden")
+                    || parsed
+                        .pos
+                        .iter()
+                        .any(|token| token.eq_ignore_ascii_case("hidden"));
+                let tokens: Vec<&String> = parsed
+                    .pos
+                    .iter()
+                    .filter(|token| !token.eq_ignore_ascii_case("hidden"))
+                    .collect();
+                let (view, view_name, out_index) = match tokens
+                    .first()
+                    .map(|token| token.to_ascii_lowercase())
+                    .as_deref()
+                {
+                    Some("top") => (Make2DView::Top, "top", 1),
+                    Some("front") => (Make2DView::Front, "front", 1),
+                    Some("right") => (Make2DView::Right, "right", 1),
+                    Some("perspective") | Some("persp") | Some("3d") => {
+                        (Make2DView::Perspective, "perspective", 1)
+                    }
+                    Some("4view") | Some("quad") | Some("4") => {
+                        (Make2DView::FourView, "4view", 1)
+                    }
+                    _ => (Make2DView::FourView, "4view", 0),
+                };
+                let result = make_2d_projection(
+                    &self.meshes,
+                    &self.curves,
+                    view,
+                    include_hidden,
+                );
+                let visible = result.segments.iter().filter(|seg| !seg.hidden).count();
+                let hidden = result.segments.len() - visible;
+                let mut message = format!(
+                    "Make2D {view_name}: {visible} visible, {hidden} hidden segment(s)"
+                );
+                let out_path = tokens
+                    .get(out_index)
+                    .map(|token| token.to_string())
+                    .or_else(|| parsed.kv.get("out").cloned());
+                if let Some(path) = out_path {
+                    let extension = std::path::Path::new(&path)
+                        .extension()
+                        .and_then(|ext| ext.to_str())
+                        .map(|ext| ext.to_ascii_lowercase())
+                        .unwrap_or_default();
+                    let content = match extension.as_str() {
+                        "svg" => export_make2d_svg(&result, 297.0, 210.0),
+                        "dxf" => export_make2d_dxf(&result),
+                        other => {
+                            return Err(format!(
+                                "Make2D out path must end in .svg or .dxf, got '{other}'"
+                            ))
+                        }
+                    };
+                    std::fs::write(&path, content).map_err(|e| {
+                        format!("failed to write Make2D output {path}: {e}")
+                    })?;
+                    message.push_str(&format!("; exported to {path}"));
+                }
+                Ok(message)
+            }
             other => Err(format!(
                 "unknown command '{other}'; supported: Box, Cylinder, Sphere, Cone, Torus, \
                  Plane, Rectangle, Circle, Line, ExtrudeCrv, Pipe, Beam, ArcPlane, SweepRect, \
@@ -3198,5 +3315,130 @@ mod tests {
         doc.apply_command("Layer Empty show").unwrap();
         assert_eq!(doc.layers.len(), 1);
         assert!(doc.apply_command("Layer Empty sideways").is_err());
+    }
+
+    #[test]
+    fn cli_contour_and_section_create_curves() {
+        // `Contour 1` on a 4x4x4 box (z in -2..2) sections at the
+        // interior levels z = -1, 0, 1.
+        let mut doc = box_doc();
+        let message = doc.apply_command("Contour 1").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("contour"), "{message}");
+        assert_eq!(doc.curves.len(), 3, "contour curves: {message}");
+        for curve in &doc.curves {
+            assert!(curve.points.len() >= 4);
+            let z = curve.points[0].z;
+            assert!(
+                curve.points.iter().all(|p| (p.z - z).abs() < 1e-9),
+                "contour loop is not planar at one z"
+            );
+            assert!(z == -1.0 || z == 0.0 || z == 1.0, "unexpected level {z}");
+        }
+
+        // `Section 0,0,0` slices the box with the single z=0 plane.
+        let mut doc = box_doc();
+        let message = doc.apply_command("Section 0,0,0").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("section"), "{message}");
+        assert_eq!(doc.curves.len(), 1);
+        assert!(doc.curves[0].points.len() >= 4);
+        assert!(
+            doc.curves[0]
+                .points
+                .iter()
+                .all(|p| p.z.abs() < 1e-9),
+            "section loop must lie in the z=0 plane"
+        );
+
+        // Usage errors are errors, not empty results.
+        assert!(box_doc().apply_command("Contour 0").is_err());
+        assert!(box_doc().apply_command("Contour -1").is_err());
+        assert!(box_doc().apply_command("Section").is_err());
+    }
+
+    #[test]
+    fn cli_silhouette_creates_edge_curves() {
+        let mut doc = box_doc();
+        let message = doc.apply_command("Silhouette 0,0,1").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("silhouette"), "{message}");
+        assert!(!doc.curves.is_empty(), "silhouette produced no curves");
+        assert!(
+            doc.curves.iter().all(|curve| curve.points.len() == 2),
+            "silhouette edges are stored as two-point curves"
+        );
+
+        // The default view direction also works.
+        let mut doc = box_doc();
+        doc.apply_command("Silhouette").unwrap();
+        assert!(!doc.curves.is_empty());
+    }
+
+    #[test]
+    fn cli_make2d_scene_command_exports_svg_and_dxf() {
+        let svg_path = std::env::temp_dir().join(format!(
+            "openrhino_cli_scene_make2d_{}.svg",
+            std::process::id()
+        ));
+        let dxf_path = std::env::temp_dir().join(format!(
+            "openrhino_cli_scene_make2d_{}.dxf",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&svg_path);
+        let _ = std::fs::remove_file(&dxf_path);
+
+        let mut doc = box_doc();
+        let message =
+            doc.apply_command(&format!("Make2D top {}", svg_path.display()))
+                .unwrap()["message"]
+                .as_str()
+                .unwrap()
+                .to_string();
+        assert!(message.contains("Make2D top:"), "{message}");
+        assert!(message.contains("exported to"), "{message}");
+        let svg = std::fs::read_to_string(&svg_path).unwrap();
+        assert!(svg.contains("<svg"), "missing svg root");
+        assert!(svg.contains("Make2D-Visible"), "missing visible group");
+
+        // The `hidden` token keeps occluded segments and DXF exports.
+        let mut doc = box_doc();
+        let message = doc
+            .apply_command(&format!(
+                "Make2D front {} hidden",
+                dxf_path.display()
+            ))
+            .unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("Make2D front:"), "{message}");
+        assert!(
+            !message.contains(", 0 hidden"),
+            "expected hidden segments in: {message}"
+        );
+        let dxf = std::fs::read_to_string(&dxf_path).unwrap();
+        assert!(dxf.contains("ENTITIES"), "missing DXF entities section");
+        assert!(dxf.contains("Make2D_Visible"), "missing visible layer");
+
+        // No output path: 4view is the default and only reports counts.
+        let mut doc = box_doc();
+        let message = doc.apply_command("Make2D 4view").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("Make2D 4view:"), "{message}");
+
+        // Unsupported output extensions are errors.
+        assert!(box_doc().apply_command("Make2D top out.png").is_err());
+
+        let _ = std::fs::remove_file(&svg_path);
+        let _ = std::fs::remove_file(&dxf_path);
     }
 }

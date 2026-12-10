@@ -5,6 +5,7 @@
 //! script, or an MCP client.
 
 mod animate;
+mod make2d;
 mod mcp;
 mod render;
 mod scene;
@@ -66,6 +67,7 @@ fn help_text() -> &'static str {
        openrhino inspect <path> [--sections z1,z2,...] [--freecad-cmd <path>] [--json]\n\
        openrhino render <input> --out <preview.png> [-o <preview.png>] [--param key=value ...] [--width 1200] [--height 600] [--views 4view|perspective|front|top] [--view quad|persp] [--azimuth <deg>] [--elevation <deg>] [--bg dark|light] [--mode shaded|arctic|technical] [--json]\n\
        openrhino animate <input> --out <demo.gif> [--param key=start..end ...] [--orbit a0..a1] [--elevation 26] [--frames 24] [--fps 12] [--ping-pong] [--width 640] [--height 480] [--views perspective|4view] [--bg dark|light] [--save-keyframes <dir>] [--json]\n\
+       openrhino make2d <input> --out <out.svg|out.dxf> [--views 4view|top|front|right|perspective] [--hidden] [--width-mm 297] [--height-mm 210] [--param key=value ...] [--json]\n\
        openrhino convert <input> <output> [--freecad-cmd <path>] [--json]\n\
        openrhino freecad status | sync <path> | install-macro [--freecad-cmd <path>] [--launch] [--json]\n\
        openrhino mcp\n\
@@ -112,6 +114,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "inspect" => run_inspect(rest),
         "render" => run_render(rest),
         "animate" => run_animate(rest),
+        "make2d" => make2d::run_make2d(rest),
         "convert" => run_convert(rest),
         "freecad" => run_freecad(rest),
         "mcp" => {

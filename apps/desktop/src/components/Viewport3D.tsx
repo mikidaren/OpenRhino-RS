@@ -63,6 +63,8 @@ import type {
 import { extrudeCurveLocal } from "../core/geometry/localOps";
 import { buildSceneCurve, buildSceneMesh } from "../viewport/materials";
 import type { CurveRecord, MeshRecord } from "../viewport/materials";
+import { buildDraftingGroup } from "../viewport/drafting";
+import type { DraftingAnnotation } from "../viewport/drafting";
 import {
   DEFAULT_ANALYSIS_OVERLAYS,
   buildCurvatureGraphOverlay,
@@ -154,6 +156,8 @@ export interface Viewport3DProps {
   restoreCameraSignal?: { seq: number; position: [number, number, number]; target: [number, number, number] } | null;
   /* Wave R6-4c: CurvatureGraph / Dir / ShowEdges analysis overlays */
   analysisOverlays?: AnalysisOverlayState;
+  /** Drafting annotations (dimensions, leaders, text, hatch, ...) rendered over the model. */
+  annotations?: DraftingAnnotation[];
 }
 interface DownInfo {
   button: number;
@@ -229,6 +233,7 @@ export default function Viewport3D({
   captureCameraRef,
   restoreCameraSignal = null,
   analysisOverlays = DEFAULT_ANALYSIS_OVERLAYS,
+  annotations = [],
 }: Viewport3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
@@ -1636,6 +1641,19 @@ export default function Viewport3D({
       if (analysisOverlayGroupRef.current === group) analysisOverlayGroupRef.current = null;
     };
   }, [result, extraMeshes, hiddenMeshIds, analysisOverlays]);
+
+  /* Drafting annotations (dimensions, leaders, text, dots, hatches, revclouds)
+     live in their own scene group so model rebuilds never wipe them. */
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene || annotations.length === 0) return;
+    const group = buildDraftingGroup(annotations);
+    scene.add(group);
+    return () => {
+      scene.remove(group);
+      disposeObject(group);
+    };
+  }, [annotations]);
 
   /* Osnap candidates: rebuilt whenever the scene geometry changes. */
   useEffect(() => {

@@ -39,6 +39,15 @@ import {
 import type { CPlaneState } from "./viewport/cplane";
 import NamedViewsPopover from "./components/NamedViewsPopover";
 import type { NamedViewBookmark } from "./components/NamedViewsPopover";
+import LayoutSheetView from "./components/LayoutSheetView";
+import {
+  computeContourCurves,
+  computeMake2D,
+  computeSectionCurves,
+  computeSilhouetteCurves,
+  defaultLayoutSheet,
+} from "./viewport/drafting";
+import type { DraftingAnnotation, LayoutSheet, Make2DView } from "./viewport/drafting";
 import FreeCADModal from "./components/FreeCADModal";
 import RhinoOptionsModal from "./components/RhinoOptionsModal";
 import ArchInspector from "./components/ArchInspector";
@@ -272,6 +281,21 @@ function meshSignature(m: TriMeshData): string {
   return `${pts}|${m.indices.length}`;
 }
 
+/** Axis-aligned bounds of a point soup (used by DimArea / DimVolume / Hatch). */
+function boundsOfPoints(points: [number, number, number][]): { min: Pt; max: Pt } | null {
+  if (points.length === 0) return null;
+  const min: Pt = [Infinity, Infinity, Infinity];
+  const max: Pt = [-Infinity, -Infinity, -Infinity];
+  for (const p of points) {
+    for (let i = 0; i < 3; i += 1) {
+      const value = p[i] as number;
+      if (value < (min[i] as number)) min[i] = value;
+      if (value > (max[i] as number)) max[i] = value;
+    }
+  }
+  return { min, max };
+}
+
 /** Merge a list of meshes into one mesh (attributes concatenated, indices offset). */
 function mergeMeshList(meshes: TriMeshData[], name: string): TriMeshData | null {
   if (meshes.length === 0) return null;
@@ -389,6 +413,9 @@ export default function App() {
 
   const [sceneMeshes, setSceneMeshes] = useState<TriMeshData[]>([]);
   const [sceneCurves, setSceneCurves] = useState<CurveData[]>([]);
+  const [annotations, setAnnotations] = useState<DraftingAnnotation[]>([]);
+  const [layoutOpen, setLayoutOpen] = useState(false);
+  const [layoutSheet, setLayoutSheet] = useState<LayoutSheet>(() => defaultLayoutSheet());
   const [hiddenMeshIds, setHiddenMeshIds] = useState<string[]>([]);
   const [lockedMeshIds, setLockedMeshIds] = useState<string[]>([]);
   const [selectedMeshIds, setSelectedMeshIds] = useState<string[]>([]);
@@ -482,6 +509,10 @@ export default function App() {
   aidsRef.current = aids;
   const archPropsMapRef = useRef(archPropsMap);
   archPropsMapRef.current = archPropsMap;
+  /* Drafting annotations + hatch pattern scale (R6-5B). */
+  const annotationsRef = useRef<DraftingAnnotation[]>(annotations);
+  annotationsRef.current = annotations;
+  const hatchSpacingRef = useRef(1);
   const subObjectRef = useRef<SubObjectSelection | null>(null);
   const osnapFiltersRef = useRef(osnapFilters);
   osnapFiltersRef.current = osnapFilters;
@@ -4023,6 +4054,382 @@ export default function App() {
         return;
       }
 
+      /* ---- Drafting: dimensions, text, hatch, Make2D, contour/section/silhouette, layout ---- */
+      {
+        const vecFrom = (p: Pt): Vec3 => ({ x: p[0], y: p[1], z: p[2] });
+        const addAnnotation = (annotation: DraftingAnnotation): number => {
+          const next = [...annotationsRef.current, annotation];
+          annotationsRef.current = next;
+          setAnnotations(next);
+          return next.length;
+        };
+        const addGeneratedCurves = (label: string, generated: CurveData[]): void => {
+          if (generated.length === 0) {
+            log("info", `${label}: no curves generated.`);
+            return;
+          }
+          const added = generated.map((curve, index) => {
+            const stored = clone(curve);
+            stored.id = uid("crv");
+            stored.name = `${curve.name ?? label} ${index + 1}`;
+            stored.layer = activeLayerRef.current;
+            return stored;
+          });
+          commit({ sceneCurves: [...sceneCurvesRef.current, ...added] });
+          log("result", `${label}: ${added.length} curve(s) added to the scene.`);
+        };
+        const selectedBounds = (): { min: Pt; max: Pt } | null => {
+          const selected = resolveSelected();
+          const source = selected.length > 0 ? selected : allMeshesNow();
+          return boundsOfPoints(source.flatMap((mesh) => mesh.positions));
+        };
+        const selectAnnotationKinds = (label: string, kinds: DraftingAnnotation["kind"][]): void => {
+          const kindSet = new Set<DraftingAnnotation["kind"]>(kinds);
+          let count = 0;
+          const next = annotationsRef.current.map((annotation) => {
+            const hit = kindSet.has(annotation.kind);
+            if (hit) count += 1;
+            return { ...annotation, selected: hit };
+          });
+          annotationsRef.current = next;
+          setAnnotations(next);
+          log("result", `${label}: ${count} annotation(s) selected.`);
+        };
+
+        if (name === "Dim" || name === "DimAligned" || name === "DimRotated") {
+          const p1 = vec(["From", "Point1", "Base"], cursorPos);
+          const p2 = vec(["To", "Point2"], [p1[0] + 10, p1[1], p1[2]]);
+          const gap = num(["Gap", "Offset"], 2);
+          const text = findOptString(options, ["Text", "Label"]);
+          const base = {
+            id: uid("ann"),
+            p1: vecFrom(p1),
+            p2: vecFrom(p2),
+            gap,
+            ...(text ? { text } : {}),
+          };
+          const count =
+            name === "Dim"
+              ? addAnnotation({ kind: "dim_linear", ...base })
+              : name === "DimAligned"
+                ? addAnnotation({ kind: "dim_aligned", ...base })
+                : addAnnotation({ kind: "dim_rotated", ...base, angle: num(["Angle"], 0) });
+          log("result", `${name}: dimension added (${count} annotation(s)).`);
+          return;
+        }
+        if (name === "DimAngle") {
+          const vertex = vec(["Vertex", "Center", "Base"], cursorPos);
+          const point1 = vec(["Point1", "From"], [vertex[0] + 10, vertex[1], vertex[2]]);
+          const point2 = vec(["Point2", "To"], [vertex[0], vertex[1] + 10, vertex[2]]);
+          addAnnotation({
+            kind: "dim_angle",
+            id: uid("ann"),
+            vertex: vecFrom(vertex),
+            p1: vecFrom(point1),
+            p2: vecFrom(point2),
+          });
+          log("result", "DimAngle: angular dimension added.");
+          return;
+        }
+        if (name === "DimRadius") {
+          const center = centerVec(cursorPos);
+          const edge = vec(["Point", "Edge", "RadiusPoint"], [center[0] + 5, center[1], center[2]]);
+          addAnnotation({
+            kind: "dim_radius",
+            id: uid("ann"),
+            center: vecFrom(center),
+            point: vecFrom(edge),
+          });
+          log("result", "DimRadius: radius dimension added.");
+          return;
+        }
+        if (name === "DimDiameter") {
+          const center = centerVec(cursorPos);
+          const point1 = vec(["Point1"], [center[0] - 5, center[1], center[2]]);
+          const point2 = vec(["Point2"], [center[0] + 5, center[1], center[2]]);
+          addAnnotation({
+            kind: "dim_diameter",
+            id: uid("ann"),
+            center: vecFrom(center),
+            points: [vecFrom(point1), vecFrom(point2)],
+          });
+          log("result", "DimDiameter: diameter dimension added.");
+          return;
+        }
+        if (name === "DimOrdinate") {
+          const axisRaw = (findOptString(options, ["Axis"]) ?? "x").toLowerCase();
+          const axis: "x" | "y" | "z" = axisRaw === "y" ? "y" : axisRaw === "z" ? "z" : "x";
+          addAnnotation({
+            kind: "dim_ordinate",
+            id: uid("ann"),
+            axis,
+            coordinate: num(["Coordinate", "Coord"], cursorPos[0]),
+          });
+          log("result", `DimOrdinate: ordinate dimension on ${axis} added.`);
+          return;
+        }
+        if (name === "DimArea" || name === "DimVolume") {
+          const bounds = selectedBounds();
+          if (!bounds) {
+            log("info", `${name}: no geometry in the scene.`);
+            return;
+          }
+          const { min, max } = bounds;
+          const rectangle: Vec3[] = [
+            { x: min[0], y: min[1], z: min[2] },
+            { x: max[0], y: min[1], z: min[2] },
+            { x: max[0], y: max[1], z: min[2] },
+            { x: min[0], y: max[1], z: min[2] },
+          ];
+          if (name === "DimArea") {
+            addAnnotation({ kind: "dim_area", id: uid("ann"), boundary: rectangle });
+          } else {
+            addAnnotation({
+              kind: "dim_volume",
+              id: uid("ann"),
+              boundary: [
+                ...rectangle,
+                { x: min[0], y: min[1], z: max[2] },
+                { x: max[0], y: min[1], z: max[2] },
+                { x: max[0], y: max[1], z: max[2] },
+                { x: min[0], y: max[1], z: max[2] },
+              ],
+            });
+          }
+          log("result", `${name}: annotation added.`);
+          return;
+        }
+        if (name === "DimCurveLength") {
+          const curve = resolveSelectedCurve();
+          if (!curve) {
+            log("info", "DimCurveLength: select a curve first.");
+            return;
+          }
+          addAnnotation({ kind: "dim_curve_length", id: uid("ann"), curve: clone(curve) });
+          log("result", "DimCurveLength: curve length dimension added.");
+          return;
+        }
+        if (name === "Leader") {
+          const point = vec(["Point", "From"], cursorPos);
+          const text = findOptString(options, ["Text", "Note"]) ?? "Note";
+          addAnnotation({
+            kind: "leader",
+            id: uid("ann"),
+            points: [
+              vecFrom(point),
+              vecFrom([point[0] + 5, point[1] + 3, point[2]]),
+              vecFrom([point[0] + 15, point[1] + 3, point[2]]),
+            ],
+            text,
+          });
+          log("result", `Leader: “${text}” added.`);
+          return;
+        }
+        if (name === "Text") {
+          const point = vec(["Point", "Insertion"], cursorPos);
+          const value = findOptString(options, ["Text", "Value"]) ?? "Text";
+          addAnnotation({
+            kind: "text",
+            id: uid("ann"),
+            value,
+            insertion: vecFrom(point),
+            height: num(["Height"], 1),
+          });
+          log("result", `Text: “${value}” added.`);
+          return;
+        }
+        if (name === "Dot") {
+          const point = vec(["Point"], cursorPos);
+          addAnnotation({
+            kind: "dot",
+            id: uid("ann"),
+            position: vecFrom(point),
+            radius: num(["Radius"], 0.25),
+          });
+          log("result", "Dot: marker added.");
+          return;
+        }
+        if (name === "Hatch") {
+          const boundaryCurve = resolveSelectedCurves()[0];
+          let boundary: Vec3[] = [];
+          if (boundaryCurve) {
+            boundary = boundaryCurve.points.map((p) => ({ x: p.x, y: p.y, z: p.z }));
+          } else {
+            const bounds = selectedBounds();
+            if (bounds) {
+              const { min, max } = bounds;
+              boundary = [
+                { x: min[0], y: min[1], z: min[2] },
+                { x: max[0], y: min[1], z: min[2] },
+                { x: max[0], y: max[1], z: min[2] },
+                { x: min[0], y: max[1], z: min[2] },
+              ];
+            }
+          }
+          if (boundary.length < 3) {
+            log("info", "Hatch: select a closed curve or a mesh first.");
+            return;
+          }
+          const count = addAnnotation({
+            kind: "hatch",
+            id: uid("ann"),
+            boundary,
+            spacing: num(["Spacing"], hatchSpacingRef.current),
+            angleDeg: num(["Angle"], 45),
+            cross: (findOptString(options, ["Cross"]) ?? "false").toLowerCase() === "true",
+          });
+          log("result", `Hatch: pattern added (${count} annotation(s)).`);
+          return;
+        }
+        if (name === "HatchScale") {
+          const factor = Math.max(0.01, num(["Scale", "Factor"], 2));
+          hatchSpacingRef.current = Math.max(0.01, hatchSpacingRef.current * factor);
+          let hatches = 0;
+          const next = annotationsRef.current.map((annotation) => {
+            if (annotation.kind !== "hatch") return annotation;
+            hatches += 1;
+            return { ...annotation, spacing: Math.max(0.01, (annotation.spacing ?? 1) * factor) };
+          });
+          annotationsRef.current = next;
+          setAnnotations(next);
+          log("result", `HatchScale: ${hatches} hatch pattern(s) scaled ×${fmt2(factor)}.`);
+          return;
+        }
+        if (name === "Centermark") {
+          const center = centerVec(cursorPos);
+          addAnnotation({
+            kind: "centermark",
+            id: uid("ann"),
+            center: vecFrom(center),
+            radius: num(["Radius"], 2),
+            lineLength: num(["LineLength", "Length"], 3),
+          });
+          log("result", "Centermark: center mark added.");
+          return;
+        }
+        if (name === "RevCloud") {
+          const from = vec(["From", "Point1", "Base"], cursorPos);
+          const to = vec(["To", "Point2"], [from[0] + 20, from[1] + 10, from[2]]);
+          addAnnotation({
+            kind: "revcloud",
+            id: uid("ann"),
+            points: [
+              { x: from[0], y: from[1], z: from[2] },
+              { x: to[0], y: from[1], z: from[2] },
+              { x: to[0], y: to[1], z: from[2] },
+              { x: from[0], y: to[1], z: from[2] },
+            ],
+            convex: (findOptString(options, ["Convex"]) ?? "true").toLowerCase() !== "false",
+            width: Math.abs(to[0] - from[0]),
+            height: Math.abs(to[1] - from[1]),
+          });
+          log("result", "RevCloud: revision cloud added.");
+          return;
+        }
+        if (name === "Make2D") {
+          const rawView = (findOptString(options, ["View", "Direction"]) ?? "top").toLowerCase();
+          const view: Make2DView =
+            rawView === "front" || rawView === "right" || rawView === "perspective" || rawView === "4view"
+              ? rawView
+              : "top";
+          const includeHidden =
+            (findOptString(options, ["IncludeHidden", "Hidden"]) ?? "false").toLowerCase() === "true";
+          const output = computeMake2D(allMeshesNow(), sceneCurvesRef.current, view, includeHidden);
+          addGeneratedCurves(`Make2D (${view})`, output.curves);
+          log(
+            "result",
+            `Make2D: ${output.visibleCount} visible / ${output.hiddenCount} hidden segment(s).`,
+          );
+          return;
+        }
+        if (name === "Contour") {
+          addGeneratedCurves(
+            "Contour",
+            computeContourCurves(allMeshesNow(), num(["Spacing", "Interval"], 1), vecFrom(vec(["Normal", "Direction"], [0, 0, 1]))),
+          );
+          return;
+        }
+        if (name === "Section") {
+          addGeneratedCurves(
+            "Section",
+            computeSectionCurves(
+              allMeshesNow(),
+              vecFrom(vec(["Origin", "Point", "Base"], [0, 0, 0])),
+              vecFrom(vec(["Normal", "Direction"], [0, 0, 1])),
+            ),
+          );
+          return;
+        }
+        if (name === "Silhouette") {
+          addGeneratedCurves(
+            "Silhouette",
+            computeSilhouetteCurves(allMeshesNow(), vecFrom(vec(["Direction", "Light"], [0, 0, -1]))),
+          );
+          return;
+        }
+        if (name === "Layout" || name === "LayoutProperties" || name === "PrintPreview") {
+          const paper = (findOptString(options, ["PaperSize"]) ?? "").toUpperCase();
+          if (paper === "A4" || paper === "A3" || paper === "A1") {
+            setLayoutSheet((prev) => ({ ...prev, paperSize: paper }));
+          }
+          setLayoutOpen(true);
+          log("result", `${name}: paper-space Layout sheet open.`);
+          return;
+        }
+        if (name === "Detail") {
+          const rawView = (findOptString(options, ["View"]) ?? "top").toLowerCase();
+          const view = rawView === "front" || rawView === "right" || rawView === "perspective" ? rawView : "top";
+          const scale = Math.max(1, num(["Scale"], 100));
+          setLayoutSheet((prev) => ({
+            ...prev,
+            details: [
+              ...prev.details,
+              { id: uid("detail"), name: `Detail ${prev.details.length + 1}`, view, scale },
+            ],
+          }));
+          setLayoutOpen(true);
+          log("result", `Detail: added ${view} viewport at 1:${scale}.`);
+          return;
+        }
+        if (name === "SelDim") {
+          selectAnnotationKinds("SelDim", [
+            "dim_linear",
+            "dim_aligned",
+            "dim_rotated",
+            "dim_angle",
+            "dim_radius",
+            "dim_diameter",
+            "dim_ordinate",
+            "dim_area",
+            "dim_volume",
+            "dim_curve_length",
+          ]);
+          return;
+        }
+        if (name === "SelDot") {
+          selectAnnotationKinds("SelDot", ["dot"]);
+          return;
+        }
+        if (name === "SelText") {
+          selectAnnotationKinds("SelText", ["text"]);
+          return;
+        }
+        if (name === "SelHatch") {
+          selectAnnotationKinds("SelHatch", ["hatch"]);
+          return;
+        }
+        if (name === "SelLeader") {
+          selectAnnotationKinds("SelLeader", ["leader"]);
+          return;
+        }
+        if (name === "ClearAnnotations") {
+          annotationsRef.current = [];
+          setAnnotations([]);
+          log("result", "ClearAnnotations: all drafting annotations removed.");
+          return;
+        }
+      }
+
       /* ---- Blueprint ---- */
       if (
         name === "ShowcaseHarbin" ||
@@ -4629,6 +5036,10 @@ export default function App() {
       closeMmb();
       return;
     }
+    if (layoutOpen) {
+      setLayoutOpen(false);
+      return;
+    }
     if (shortcutsOpen) {
       setShortcutsOpen(false);
       return;
@@ -4643,7 +5054,7 @@ export default function App() {
     }
     selectedMeshIdsRef.current = [];
     setSelectedMeshIds([]);
-  }, [activePrompt, cancelInteractiveSession, cancelPrompt, closeMmb, freeCadOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen]);
+  }, [activePrompt, cancelInteractiveSession, cancelPrompt, closeMmb, freeCadOpen, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen]);
 
   const handleDeleteSmart = useCallback(() => {
     if (blueprintFocusRef.current && selectedNodeId) {
@@ -5380,6 +5791,7 @@ export default function App() {
               result={result}
               extraMeshes={sceneMeshes}
               extraCurves={sceneCurves}
+              annotations={annotations}
               displayMode={displayMode}
               cameraPreset={cameraPreset}
               viewportLayout={viewportLayout}
@@ -5753,6 +6165,15 @@ export default function App() {
           onClose={closeNamedViews}
         />
       </div>
+
+      <LayoutSheetView
+        open={layoutOpen}
+        sheet={layoutSheet}
+        meshes={allMeshesRender}
+        curves={sceneCurves}
+        onSheetChange={setLayoutSheet}
+        onClose={() => setLayoutOpen(false)}
+      />
 
       <MiddleMousePopup
         open={mmbOpen}

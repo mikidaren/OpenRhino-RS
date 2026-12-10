@@ -14,6 +14,7 @@ export type RhinoCommandCategory =
   | "View"
   | "Display"
   | "Analysis"
+  | "Drafting"
   | "File"
   | "Blueprint"
   | "Edit"
@@ -1308,7 +1309,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "Isometric — isometric view",
   }),
   c({
-    name: "ClippingPlane", aliases: ["clip", "sectioncut", "section"], category: "View",
+    name: "ClippingPlane", aliases: ["clip", "sectioncut"], category: "View",
     summary: "Create/toggle a clipping (section cut) plane in the viewport",
     prompt: "ClippingPlane options — enter plane point/normal or press Enter/Space to accept",
     options: [opt("Point", "vec3", "0,0,0"), opt("Normal", "vec3", "0,0,1")],
@@ -1407,6 +1408,214 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
       opt("roughness", "number", "0.4"),
       opt("metalness", "number", "0"),
     ],
+  }),
+
+  // ---- Drafting ----
+  c({
+    name: "Dim", aliases: ["Dimension"], category: "Drafting",
+    summary: "Create a linear dimension between two points",
+    prompt: "Dim options - From/To points and gap, or press Enter/Space to accept",
+    options: [opt("From", "vec3", "0,0,0"), opt("To", "vec3", "10,0,0"), opt("Gap", "number", "2")],
+  }),
+  c({
+    name: "DimAligned", aliases: ["DimAli"], category: "Drafting",
+    summary: "Create an aligned dimension parallel to two points",
+    prompt: "DimAligned options - From/To points and gap",
+    options: [opt("From", "vec3", "0,0,0"), opt("To", "vec3", "10,5,0"), opt("Gap", "number", "2")],
+  }),
+  c({
+    name: "DimRotated", aliases: ["DimRot"], category: "Drafting",
+    summary: "Create a rotated dimension at a given angle",
+    prompt: "DimRotated options - From/To points, Angle and gap",
+    options: [
+      opt("From", "vec3", "0,0,0"),
+      opt("To", "vec3", "10,5,0"),
+      opt("Angle", "number", "0"),
+      opt("Gap", "number", "2"),
+    ],
+  }),
+  c({
+    name: "DimAngle", aliases: ["DimAng"], category: "Drafting",
+    summary: "Create an angular dimension between two rays",
+    prompt: "DimAngle options - Vertex and two points",
+    options: [
+      opt("Vertex", "vec3", "0,0,0"),
+      opt("Point1", "vec3", "10,0,0"),
+      opt("Point2", "vec3", "0,10,0"),
+    ],
+  }),
+  c({
+    name: "DimRadius", aliases: ["DimRad"], category: "Drafting",
+    summary: "Create a radius dimension for a circle/arc",
+    prompt: "DimRadius options - Center and edge Point",
+    options: [opt("Center", "vec3", "0,0,0"), opt("Point", "vec3", "5,0,0")],
+  }),
+  c({
+    name: "DimDiameter", aliases: ["DimDia"], category: "Drafting",
+    summary: "Create a diameter dimension across a circle",
+    prompt: "DimDiameter options - Center and two points across the circle",
+    options: [
+      opt("Center", "vec3", "0,0,0"),
+      opt("Point1", "vec3", "-5,0,0"),
+      opt("Point2", "vec3", "5,0,0"),
+    ],
+  }),
+  c({
+    name: "DimOrdinate", aliases: ["DimOrd"], category: "Drafting",
+    summary: "Create an ordinate dimension along an axis",
+    prompt: "DimOrdinate options - Axis=x|y|z and Coordinate",
+    options: [opt("Axis", "string", "x"), opt("Coordinate", "number", "10")],
+  }),
+  c({
+    name: "DimArea", aliases: ["DimA"], category: "Drafting",
+    summary: "Dimension the area of the selected mesh/curve boundary",
+    prompt: "DimArea - select objects, press Enter/Space",
+  }),
+  c({
+    name: "DimVolume", aliases: ["DimV"], category: "Drafting",
+    summary: "Dimension the volume of the selected solid",
+    prompt: "DimVolume - select closed solids, press Enter/Space",
+  }),
+  c({
+    name: "DimCurveLength", aliases: ["DimLen"], category: "Drafting",
+    summary: "Dimension the length of a curve",
+    prompt: "DimCurveLength - select a curve, press Enter/Space",
+  }),
+  c({
+    name: "Leader", aliases: ["Ldr"], category: "Drafting",
+    summary: "Create a leader line with a text note",
+    prompt: "Leader options - Point and Text",
+    options: [opt("Point", "vec3", "0,0,0"), opt("Text", "string", "Note")],
+  }),
+  c({
+    name: "Text", aliases: ["Txt"], category: "Drafting",
+    summary: "Create a text annotation",
+    prompt: "Text options - insertion Point, Text and Height",
+    options: [
+      opt("Point", "vec3", "0,0,0"),
+      opt("Text", "string", "Text"),
+      opt("Height", "number", "1"),
+    ],
+  }),
+  c({
+    name: "Dot", aliases: ["Dt"], category: "Drafting",
+    summary: "Create a dot marker",
+    prompt: "Dot options - Point and Radius",
+    options: [opt("Point", "vec3", "0,0,0"), opt("Radius", "number", "0.25")],
+  }),
+  c({
+    name: "Hatch", aliases: ["Ht"], category: "Drafting",
+    summary: "Hatch the selected boundary with a clipped pattern",
+    prompt: "Hatch options - Spacing, Angle, Cross, or press Enter/Space to accept",
+    options: [
+      opt("Spacing", "number", "1"),
+      opt("Angle", "number", "45"),
+      opt("Cross", "bool", "false"),
+    ],
+  }),
+  c({
+    name: "HatchScale", aliases: ["HS"], category: "Drafting",
+    summary: "Scale existing hatch patterns (and the default spacing)",
+    prompt: "HatchScale options - Scale factor",
+    options: [opt("Scale", "number", "2")],
+  }),
+  c({
+    name: "Centermark", aliases: ["Cmark"], category: "Drafting",
+    summary: "Create a center mark with cross hairs",
+    prompt: "Centermark options - Center, Radius, LineLength",
+    options: [
+      opt("Center", "vec3", "0,0,0"),
+      opt("Radius", "number", "2"),
+      opt("LineLength", "number", "3"),
+    ],
+  }),
+  c({
+    name: "RevCloud", aliases: ["RevC"], category: "Drafting",
+    summary: "Create a revision cloud around a rectangle",
+    prompt: "RevCloud options - From/To corners, Convex, Width, Height",
+    options: [
+      opt("From", "vec3", "0,0,0"),
+      opt("To", "vec3", "20,10,0"),
+      opt("Convex", "bool", "true"),
+      opt("Width", "number", "10"),
+      opt("Height", "number", "10"),
+    ],
+  }),
+  c({
+    name: "Make2D", aliases: ["M2D"], category: "Drafting",
+    summary: "Generate a 2D projection (with hidden lines) of the model",
+    prompt: "Make2D options - View=top|front|right|perspective|4view, IncludeHidden",
+    options: [opt("View", "string", "top"), opt("IncludeHidden", "bool", "false")],
+  }),
+  c({
+    name: "Contour", aliases: ["Ctr"], category: "Drafting",
+    summary: "Compute contour curves at a spacing along a direction",
+    prompt: "Contour options - Spacing and Normal",
+    options: [opt("Spacing", "number", "1"), opt("Normal", "vec3", "0,0,1")],
+  }),
+  c({
+    name: "Section", aliases: ["Sect"], category: "Drafting",
+    summary: "Compute section curves through the model with a plane",
+    prompt: "Section options - Origin and Normal",
+    options: [opt("Origin", "vec3", "0,0,0"), opt("Normal", "vec3", "0,0,1")],
+  }),
+  c({
+    name: "Silhouette", aliases: ["Sil"], category: "Drafting",
+    summary: "Compute silhouette curves for a light direction",
+    prompt: "Silhouette options - Direction",
+    options: [opt("Direction", "vec3", "0,0,-1")],
+  }),
+  c({
+    name: "Layout", aliases: ["Lay"], category: "Drafting",
+    summary: "Open the paper-space Layout sheet",
+    prompt: "Layout options - PaperSize=A4|A3|A1",
+    options: [opt("PaperSize", "string", "A3")],
+  }),
+  c({
+    name: "Detail", aliases: ["Det"], category: "Drafting",
+    summary: "Open Layout and add a detail viewport",
+    prompt: "Detail options - View=top|front|right|perspective, Scale",
+    options: [opt("View", "string", "top"), opt("Scale", "number", "100")],
+  }),
+  c({
+    name: "LayoutProperties", aliases: ["LayProps"], category: "Drafting",
+    summary: "Edit paper size and title block of the Layout sheet",
+    prompt: "LayoutProperties - opens the Layout sheet title block",
+  }),
+  c({
+    name: "PrintPreview", aliases: ["Print"], category: "Drafting",
+    summary: "Open the Layout sheet for print preview",
+    prompt: "PrintPreview - opens the Layout sheet, use Print there",
+  }),
+  c({
+    name: "SelDim", aliases: ["SelDims"], category: "Drafting",
+    summary: "Select all dimension annotations",
+    prompt: "SelDim - select every dimension annotation",
+  }),
+  c({
+    name: "SelDot", aliases: ["SelDots"], category: "Drafting",
+    summary: "Select all dot annotations",
+    prompt: "SelDot - select every dot annotation",
+  }),
+  c({
+    name: "SelText", aliases: ["SelTxt"], category: "Drafting",
+    summary: "Select all text annotations",
+    prompt: "SelText - select every text annotation",
+  }),
+  c({
+    name: "SelHatch", aliases: ["SelHatches"], category: "Drafting",
+    summary: "Select all hatch annotations",
+    prompt: "SelHatch - select every hatch annotation",
+  }),
+  c({
+    name: "SelLeader", aliases: ["SelLeaders"], category: "Drafting",
+    summary: "Select all leader annotations",
+    prompt: "SelLeader - select every leader annotation",
+  }),
+  c({
+    name: "ClearAnnotations", aliases: ["ClearAnnots"], category: "Drafting",
+    summary: "Delete all drafting annotations",
+    prompt: "ClearAnnotations - remove every annotation",
   }),
 
   // ---- Blueprint ----

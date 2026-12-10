@@ -6,6 +6,7 @@
 pub mod arch;
 pub mod boolean;
 pub mod curve;
+pub mod drafting_r6;
 pub mod io;
 pub mod math;
 pub mod mesh;
@@ -19,6 +20,8 @@ pub mod transform_r6;
 pub use arch::*;
 pub use boolean::*;
 pub use curve::*;
+pub use drafting_r6::*;
+pub use io::*;
 pub use math::*;
 pub use mesh::*;
 pub use mesh_ops_r6::*;
