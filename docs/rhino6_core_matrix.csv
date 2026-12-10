@@ -8,9 +8,9 @@
 7,6. 选取、可见性、图层、群组、图块与建构历史,Select Points,选取点,AddPrevV,,,❌ 缺失,,,R6-3
 8,6. 选取、可见性、图层、群组、图块与建构历史,Grouping,群组,AddToGroup,Add to group,加入至群组,✅ 已对齐,AddToGroup,,R6-3
 9,5. 变动、UDT 空间变形与阵列,Align and Distribute,对齐与分布,Align,Align top,向上对齐,✅ 已对齐,Align,R6-1 Kernel/UI,R6-1
-10,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,AlignVertices,Align vertices to tolerance,以公差对齐顶点,❌ 缺失,,,R6-6
-11,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,AlongLine,Along line,轨迹直线上,❌ 缺失,,,R6-1
-12,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,AlongParallel,Along parallel,平行线上,❌ 缺失,,,R6-1
+10,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,AlignVertices,Align vertices to tolerance,以公差对齐顶点,✅ 已对齐,AlignVertices,,R6-6
+11,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,AlongLine,Along line,轨迹直线上,✅ 已对齐,AlongLine,,R6-1
+12,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,AlongParallel,Along parallel,平行线上,✅ 已对齐,AlongParallel,,R6-1
 13,8. 几何分析与诊断修复,Analyze,分析,Angle,Angle,角度,✅ 已对齐,Angle,R6-1 Kernel/UI,R6-4
 14,10. 渲染材质、Grasshopper 1 与核心 I/O,Texture Mapping,贴图轴,ApplyBoxMapping,Box mapping,立方体贴图轴,✅ 已对齐,ApplyBoxMapping,,R6-6
 15,2. 曲线绘制与编辑,Curve From Object,从物件建立曲线,ApplyCrv,,,✅ 已对齐,ApplyCrv,,R6-1
@@ -26,25 +26,25 @@
 25,10. 渲染材质、Grasshopper 1 与核心 I/O,Curve Tools,曲线工具,ArcBlend,ArcBlend,弧形混接,✅ 已对齐,ArcBlend,,R6-6
 26,6. 选取、可见性、图层、群组、图块与建构历史,Mass Properties,质量属性,Area,Area,面积,✅ 已对齐,Area,solid::mesh_volume_and_area,R6-3
 27,6. 选取、可见性、图层、群组、图块与建构历史,Mass Properties,质量属性,AreaCentroid,Area centroid,面积重心,✅ 已对齐,AreaCentroid,R6-1 Kernel/UI,R6-3
-28,6. 选取、可见性、图层、群组、图块与建构历史,Mass Properties,质量属性,AreaMoments,Area moments,面积力矩,❌ 缺失,,,R6-3
+28,6. 选取、可见性、图层、群组、图块与建构历史,Mass Properties,质量属性,AreaMoments,Area moments,面积力矩,✅ 已对齐,AreaMoments,,R6-3
 29,10. 渲染材质、Grasshopper 1 与核心 I/O,Main1,主要 1,Array,Rectangular array,矩形阵列,✅ 已对齐,Array,,R6-6
-30,5. 变动、UDT 空间变形与阵列,Array,阵列,ArrayCrvOld,,,❌ 缺失,,,R6-1
-31,5. 变动、UDT 空间变形与阵列,Array,阵列,ArrayCrvOnSrf,Array along curve on surface,沿着曲面上的曲线阵列,❌ 缺失,,,R6-1
+30,5. 变动、UDT 空间变形与阵列,Array,阵列,ArrayCrvOld,,,✅ 已对齐,ArrayCrvOld,,R6-1
+31,5. 变动、UDT 空间变形与阵列,Array,阵列,ArrayCrvOnSrf,Array along curve on surface,沿着曲面上的曲线阵列,✅ 已对齐,ArrayCrvOnSrf,,R6-1
 32,4. 实体建模、布尔与基础编辑,Holes,洞,ArrayHole,Array hole,以洞做阵列,✅ 已对齐,ArrayHole,,R6-2
 33,4. 实体建模、布尔与基础编辑,Holes,洞,ArrayHolePolar,Array hole polar,以洞做环形阵列,✅ 已对齐,ArrayHolePolar,,R6-2
 34,5. 变动、UDT 空间变形与阵列,Array,阵列,ArrayLinear,ArrayLinear,直线阵列,✅ 已对齐,ArrayLinear,transform.linear_array,R6-1
 35,5. 变动、UDT 空间变形与阵列,Transform,变动,ArrayPolar,Polar array,环形阵列,✅ 已对齐,ArrayPolar,transform.polar_array,R6-1
-36,5. 变动、UDT 空间变形与阵列,Array,阵列,ArraySrf,Array on surface,在曲面上阵列,❌ 缺失,,,R6-1
+36,5. 变动、UDT 空间变形与阵列,Array,阵列,ArraySrf,Array on surface,在曲面上阵列,✅ 已对齐,ArraySrf,,R6-1
 37,9. 工程出图、尺寸标注与图纸配置,Annotate,注解点,Arrowhead,Add/remove arrowhead on curve,加入/移除曲线箭头,❌ 缺失,,,R6-5
 38,10. 渲染材质、Grasshopper 1 与核心 I/O,Tools,工具,AttachGHSData,Attach GHS data,附加 GHS 数据,❌ 缺失,,,R6-6
-39,8. 几何分析与诊断修复,Diagnostics,检测,Audit,Audit,核对,❌ 缺失,,,R6-4
+39,8. 几何分析与诊断修复,Diagnostics,检测,Audit,Audit,核对,✅ 已对齐,Audit,,R6-4
 40,7. 工作视窗、命名视图与显示模式,CPlanes,工作平面,AutoAlignCPlane,AutoAlignCPlane,,❌ 缺失,,,R6-3
 41,10. 渲染材质、Grasshopper 1 与核心 I/O,File,文件,AutoSave,AutoSave,自动保存,❌ 缺失,,,R6-6
 42,7. 工作视窗、命名视图与显示模式,Background Bitmap,背景图,BackgroundBitmap,Place background bitmap,放置背景图,❌ 缺失,,,R6-3
 43,10. 渲染材质、Grasshopper 1 与核心 I/O,Texture Mapping,贴图轴,BakeMapping,Bake Mapping,烘焙贴图轴,❌ 缺失,,,R6-6
 44,10. 渲染材质、Grasshopper 1 与核心 I/O,Render Tools,渲染工具,BatchRenderNamedViews,BatchRender,,✅ 已对齐,BatchRenderNamedViews,,R6-6
 45,5. 变动、UDT 空间变形与阵列,Transform,变动,Bend,Bend,弯曲,✅ 已对齐,Bend,R6-1 Kernel/UI,R6-1
-46,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,Between,Between,两点间,🟡 部分对齐,,Kernel/BP,R6-1
+46,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,Between,Between,两点间,✅ 已对齐,Between,Kernel/BP,R6-1
 47,2. 曲线绘制与编辑,Curve From Object,从物件建立曲线,BlendCrv,Blend perpendicular,垂直混接,🟡 部分对齐,,BP:nurbs.blend_curves,R6-1
 48,10. 渲染材质、Grasshopper 1 与核心 I/O,Solid Tools,实体工具,BlendEdge,,,✅ 已对齐,BlendEdge,,R6-6
 49,10. 渲染材质、Grasshopper 1 与核心 I/O,Surface Tools,曲面工具,BlendSrf,Blend Surface,混接曲面,🟡 部分对齐,,BP:nurbs.blend_srf,R6-6
@@ -52,7 +52,7 @@
 51,6. 选取、可见性、图层、群组、图块与建构历史,Block,图块,BlockEdit,Edit block definition,编辑图块定义,❌ 缺失,,,R6-3
 52,6. 选取、可见性、图层、群组、图块与建构历史,Block,图块,BlockManager,Block manager,图块管理员,✅ 已对齐,BlockManager,,R6-3
 53,6. 选取、可见性、图层、群组、图块与建构历史,Block,图块,BlockResetScale,BlockResetScale,图块比例重置,❌ 缺失,,,R6-3
-54,10. 渲染材质、Grasshopper 1 与核心 I/O,Solid Tools,实体工具,Boolean2Objects,,,❌ 缺失,,,R6-6
+54,10. 渲染材质、Grasshopper 1 与核心 I/O,Solid Tools,实体工具,Boolean2Objects,,,✅ 已对齐,Boolean2Objects,,R6-6
 55,10. 渲染材质、Grasshopper 1 与核心 I/O,Solid Tools,实体工具,BooleanDifference,Boolean difference,布尔运算差集,✅ 已对齐,BooleanDifference,solid.boolean_difference,R6-6
 56,10. 渲染材质、Grasshopper 1 与核心 I/O,Solid Tools,实体工具,BooleanIntersection,Boolean intersection,布尔运算相交,✅ 已对齐,BooleanIntersection,solid.boolean_intersection,R6-6
 57,10. 渲染材质、Grasshopper 1 与核心 I/O,Solid Tools,实体工具,BooleanSplit,Boolean split,布尔运算分割,✅ 已对齐,BooleanSplit,,R6-6
@@ -61,7 +61,7 @@
 60,8. 几何分析与诊断修复,Analyze,分析,Bounce,Bounce,反弹,❌ 缺失,,,R6-4
 61,10. 渲染材质、Grasshopper 1 与核心 I/O,Box,立方体,BoundingBox,Bounding box,边框方块,✅ 已对齐,BoundingBox,math::BoundingBox,R6-6
 62,10. 渲染材质、Grasshopper 1 与核心 I/O,Box,立方体,Box,"Box: Corner to Corner, Height",立方体: 角对角、高度,✅ 已对齐,Box,solid.box,R6-6
-63,5. 变动、UDT 空间变形与阵列,Transform,变动,BoxEdit,BoxEdit,方块编辑,❌ 缺失,,,R6-1
+63,5. 变动、UDT 空间变形与阵列,Transform,变动,BoxEdit,BoxEdit,方块编辑,✅ 已对齐,BoxEdit,,R6-1
 64,9. 工程出图、尺寸标注与图纸配置,Draw Order,显示顺序,BringForward,Forward,向前,❌ 缺失,,,R6-5
 65,9. 工程出图、尺寸标注与图纸配置,Draw Order,显示顺序,BringtoFront,Front,最前面,❌ 缺失,,,R6-5
 66,5. 变动、UDT 空间变形与阵列,Cage,变形控制器,Cage,,,🟡 部分对齐,,Kernel/BP,R6-1
@@ -72,7 +72,7 @@
 71,10. 渲染材质、Grasshopper 1 与核心 I/O,Solid Tools,实体工具,Cap,Cap planar holes,将平面洞加盖,✅ 已对齐,Cap,R6-1 Kernel/UI,R6-6
 72,2. 曲线绘制与编辑,Curve,曲线,Catenary,Catenary,悬链线,✅ 已对齐,Catenary,,R6-1
 73,9. 工程出图、尺寸标注与图纸配置,Dimension,尺寸标注,Centermark,C-Mark,标注圆心,✅ 已对齐,Centermark,,R6-5
-74,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,CenterSnap,Center,中心点,❌ 缺失,,,R6-1
+74,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,CenterSnap,Center,中心点,✅ 已对齐,CenterSnap,,R6-1
 75,10. 渲染材质、Grasshopper 1 与核心 I/O,Curve Tools,曲线工具,Chamfer,Chamfer curves,曲线斜角,✅ 已对齐,Chamfer,R6-1 Kernel/UI,R6-6
 76,10. 渲染材质、Grasshopper 1 与核心 I/O,Solid Tools,实体工具,ChamferEdge,ChamferEdge,边缘斜角,✅ 已对齐,ChamferEdge,,R6-6
 77,10. 渲染材质、Grasshopper 1 与核心 I/O,Surface Tools,曲面工具,ChamferSrf,Chamfer Surface,曲面斜角,🟡 部分对齐,,Kernel/BP,R6-6
@@ -81,9 +81,9 @@
 80,9. 工程出图、尺寸标注与图纸配置,Layout,图纸配置,ChangeSpace,ChangeSpace,更改空间,❌ 缺失,,,R6-5
 81,6. 选取、可见性、图层、群组、图块与建构历史,Layer,图层,ChangeToCurrentLayer,ChangeToCurrentLayer,更改至目前的图层,❌ 缺失,,,R6-3
 82,8. 几何分析与诊断修复,Geometry Fix,几何图形修正,Check,Check objects,检查物件,✅ 已对齐,Check,R6-1 Kernel/UI,R6-4
-83,8. 几何分析与诊断修复,Geometry Fix,几何图形修正,CheckNewObjects,,,❌ 缺失,,,R6-4
+83,8. 几何分析与诊断修复,Geometry Fix,几何图形修正,CheckNewObjects,,,✅ 已对齐,CheckNewObjects,,R6-4
 84,2. 曲线绘制与编辑,Circle,圆,Circle,"Circle: center, radius",圆: 中心点、半径,✅ 已对齐,Circle,curve.circle,R6-1
-85,8. 几何分析与诊断修复,Analyze,分析,Clash,Clash,碰撞,❌ 缺失,,,R6-4
+85,8. 几何分析与诊断修复,Analyze,分析,Clash,Clash,碰撞,✅ 已对齐,Clash,,R6-4
 86,10. 渲染材质、Grasshopper 1 与核心 I/O,Tools,工具,ClearAllMeshes,Clear render and analysis meshes,清除渲染与分析网格,❌ 缺失,,,R6-6
 87,10. 渲染材质、Grasshopper 1 与核心 I/O,Tools,工具,ClearAnalysisMeshes,Clear Analysis Meshes,清除分析网格,❌ 缺失,,,R6-6
 88,9. 工程出图、尺寸标注与图纸配置,Sections,剖面,ClearClippingSections,Clear clipping sections,清除截平面剖面,✅ 已对齐,ClearClippingSections,,R6-5
@@ -93,12 +93,12 @@
 92,10. 渲染材质、Grasshopper 1 与核心 I/O,Curve Tools,曲线工具,CloseCrv,Close open curves,封闭开放的曲线,✅ 已对齐,CloseCrv,R6-1 Kernel/UI,R6-6
 93,8. 几何分析与诊断修复,Analyze,分析,ClosestPt,Closest points between two objects,数个物件的最接近点,✅ 已对齐,ClosestPt,,R6-4
 94,7. 工作视窗、命名视图与显示模式,Viewport Layout,工作视窗配置,CloseViewport,Close Viewport,关闭工作视窗,❌ 缺失,,,R6-3
-95,8. 几何分析与诊断修复,Collapse Mesh,折叠网格,CollapseMeshEdge,Collapse edge,折叠网格边缘,❌ 缺失,,,R6-4
-96,8. 几何分析与诊断修复,Collapse Mesh,折叠网格,CollapseMeshFace,Collapse face,折叠网格面,❌ 缺失,,,R6-4
-97,8. 几何分析与诊断修复,Collapse Mesh,折叠网格,CollapseMeshFacesByArea,Face area,以面积,❌ 缺失,,,R6-4
-98,8. 几何分析与诊断修复,Collapse Mesh,折叠网格,CollapseMeshFacesByAspectRatio,Aspect ratio,以长宽比,❌ 缺失,,,R6-4
-99,8. 几何分析与诊断修复,Collapse Mesh,折叠网格,CollapseMeshFacesByEdgeLength,Edge length,以边缘长度,❌ 缺失,,,R6-4
-100,8. 几何分析与诊断修复,Collapse Mesh,折叠网格,CollapseMeshVertex,Collapse vertex,折叠网格顶点,❌ 缺失,,,R6-4
+95,8. 几何分析与诊断修复,Collapse Mesh,折叠网格,CollapseMeshEdge,Collapse edge,折叠网格边缘,✅ 已对齐,CollapseMeshEdge,,R6-4
+96,8. 几何分析与诊断修复,Collapse Mesh,折叠网格,CollapseMeshFace,Collapse face,折叠网格面,✅ 已对齐,CollapseMeshFace,,R6-4
+97,8. 几何分析与诊断修复,Collapse Mesh,折叠网格,CollapseMeshFacesByArea,Face area,以面积,✅ 已对齐,CollapseMeshFacesByArea,,R6-4
+98,8. 几何分析与诊断修复,Collapse Mesh,折叠网格,CollapseMeshFacesByAspectRatio,Aspect ratio,以长宽比,✅ 已对齐,CollapseMeshFacesByAspectRatio,,R6-4
+99,8. 几何分析与诊断修复,Collapse Mesh,折叠网格,CollapseMeshFacesByEdgeLength,Edge length,以边缘长度,✅ 已对齐,CollapseMeshFacesByEdgeLength,,R6-4
+100,8. 几何分析与诊断修复,Collapse Mesh,折叠网格,CollapseMeshVertex,Collapse vertex,折叠网格顶点,✅ 已对齐,CollapseMeshVertex,,R6-4
 101,10. 渲染材质、Grasshopper 1 与核心 I/O,Help,说明,CommandHelp,Command context help,即时联机说明,❌ 缺失,,,R6-6
 102,10. 渲染材质、Grasshopper 1 与核心 I/O,Tools,工具,CommandHistory,Command history,指令历史,❌ 缺失,,,R6-6
 103,10. 渲染材质、Grasshopper 1 与核心 I/O,Help,说明,Commands,,,❌ 缺失,,,R6-6
@@ -133,7 +133,7 @@
 132,2. 曲线绘制与编辑,Point,点,CrvStart,Mark curve start,标示曲线起点,✅ 已对齐,CrvStart,,R6-1
 133,10. 渲染材质、Grasshopper 1 与核心 I/O,Curve Tools,曲线工具,CSec,Curve from cross section profiles,从断面轮廓线建立曲线,❌ 缺失,,,R6-6
 134,2. 曲线绘制与编辑,Point Edit,点的编辑,CullControlPolygon,Cull control polygon backfaces,隐藏背面控制点连线,❌ 缺失,,,R6-1
-135,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,CullDegenerateMeshFaces,Cull degenerate mesh faces,剔除退化的网格面,🟡 部分对齐,,Kernel/BP,R6-6
+135,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,CullDegenerateMeshFaces,Cull degenerate mesh faces,剔除退化的网格面,✅ 已对齐,CullDegenerateMeshFaces,Kernel/BP,R6-6
 136,6. 选取、可见性、图层、群组、图块与建构历史,Layer,图层,Current,Current layer,目前的图层,❌ 缺失,,,R6-3
 137,8. 几何分析与诊断修复,Analyze,分析,Curvature,Curvature,曲率,🟡 部分对齐,,BP:nurbs.curvature_sample,R6-4
 138,3. NURBS 曲面建模与编辑,Surface Analysis,曲面分析,CurvatureAnalysis,Curvature analysis,曲率分析,✅ 已对齐,CurvatureAnalysis,,R6-1
@@ -147,7 +147,7 @@
 146,10. 渲染材质、Grasshopper 1 与核心 I/O,Standard,标准,Cut,Cut,剪切,🟡 部分对齐,,Kernel/BP,R6-6
 147,10. 渲染材质、Grasshopper 1 与核心 I/O,Plane,平面,CutPlane,Cutting plane,切割用平面,✅ 已对齐,CutPlane,,R6-6
 148,4. 实体建模、布尔与基础编辑,Solid Creation,建立实体,Cylinder,Cylinder,圆柱体,✅ 已对齐,Cylinder,solid.cylinder/nurbs.cylinder,R6-2
-149,10. 渲染材质、Grasshopper 1 与核心 I/O,Solid Tools,实体工具,DeleteFaces,Delete faces,删除网格面,❌ 缺失,,,R6-6
+149,10. 渲染材质、Grasshopper 1 与核心 I/O,Solid Tools,实体工具,DeleteFaces,Delete faces,删除网格面,✅ 已对齐,DeleteFaces,,R6-6
 150,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,DeleteMeshNgons,DeleteMeshNgons,删除网格中的 Ngon,❌ 缺失,,,R6-6
 151,10. 渲染材质、Grasshopper 1 与核心 I/O,Curve Tools,曲线工具,DeleteSubCrv,Delete sub-curve,截断曲线,✅ 已对齐,DeleteSubCrv,,R6-6
 152,9. 工程出图、尺寸标注与图纸配置,Layout,图纸配置,Detail,Add detail view,新增子视图,✅ 已对齐,Detail,,R6-5
@@ -168,7 +168,7 @@
 167,10. 渲染材质、Grasshopper 1 与核心 I/O,Main2,主要 2,Dir,Analyze direction,分析方向,✅ 已对齐,Dir,,R6-6
 168,10. 渲染材质、Grasshopper 1 与核心 I/O,Lights,灯光,DirectionalLight,Create directional light,建立平行光,✅ 已对齐,DirectionalLight,,R6-6
 169,7. 工作视窗、命名视图与显示模式,Display,显示,DisableClippingPlane,DisableClippingPlanes,停用截平面,❌ 缺失,,,R6-3
-170,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,DisableOsnap,Disable/enable object snap,启用/停用物件锁点,❌ 缺失,,,R6-1
+170,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,DisableOsnap,Disable/enable object snap,启用/停用物件锁点,✅ 已对齐,DisableOsnap,,R6-1
 171,8. 几何分析与诊断修复,Analyze,分析,Distance,Distance,距离显示,✅ 已对齐,Distance,interactive.ts,R6-4
 172,5. 变动、UDT 空间变形与阵列,Align and Distribute,对齐与分布,Distribute,Distribute,平均分布,✅ 已对齐,Distribute,R6-1 Kernel/UI,R6-1
 173,2. 曲线绘制与编辑,Point,点,Divide,Divide curve by number of segments,依线段数目分段曲线,✅ 已对齐,Divide,R6-1 Kernel/UI,R6-1
@@ -190,7 +190,7 @@
 189,2. 曲线绘制与编辑,Curve From Object,从物件建立曲线,DupFaceBorder,Duplicate face border,复制面的边框,✅ 已对齐,DupFaceBorder,,R6-1
 190,6. 选取、可见性、图层、群组、图块与建构历史,Layer,图层,DupLayer,Duplicate layer,复制图层,❌ 缺失,,,R6-3
 191,2. 曲线绘制与编辑,Curve From Object,从物件建立曲线,DupMeshEdge,,,✅ 已对齐,DupMeshEdge,,R6-1
-192,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,DupMeshHoleBoundary,Duplicate mesh hole boundary,复制网格洞的边界,❌ 缺失,,,R6-6
+192,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,DupMeshHoleBoundary,Duplicate mesh hole boundary,复制网格洞的边界,✅ 已对齐,DupMeshHoleBoundary,,R6-6
 193,10. 渲染材质、Grasshopper 1 与核心 I/O,Tools,工具,EarthAnchorPoint,Place GIS earth anchor point,放置 GIS 地球定位锚点,❌ 缺失,,,R6-6
 194,3. NURBS 曲面建模与编辑,Surface Analysis,曲面分析,EdgeContinuity,EdgeContinuity,边缘连续性,✅ 已对齐,EdgeContinuity,Kernel/BP,R6-1
 195,3. NURBS 曲面建模与编辑,Surface Creation,建立曲面,EdgeSrf,"Surface from 2, 3 or 4 edge curves",以二、三或四个边缘曲线建立曲面,🟡 部分对齐,,R6-1 Kernel/UI,R6-1
@@ -205,7 +205,7 @@
 204,5. 变动、UDT 空间变形与阵列,Move,移动,Enable,,,❌ 缺失,,,R6-1
 205,7. 工作视窗、命名视图与显示模式,Display,显示,EnableClippingPlane,,,❌ 缺失,,,R6-3
 206,2. 曲线绘制与编辑,Point Edit,点的编辑,EndBulge,Adjust end bulge,调整曲线端点转折,✅ 已对齐,EndBulge,,R6-1
-207,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,EndSnap,End,端点,❌ 缺失,,,R6-1
+207,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,EndSnap,End,端点,✅ 已对齐,EndSnap,,R6-1
 208,10. 渲染材质、Grasshopper 1 与核心 I/O,Standard,标准,Enter,4 viewports,四个工作视窗,🟡 部分对齐,,Kernel/BP,R6-6
 209,8. 几何分析与诊断修复,Analyze,分析,EvaluatePt,Evaluate point,点的座标,✅ 已对齐,EvaluatePt,,R6-4
 210,3. NURBS 曲面建模与编辑,Surface Analysis,曲面分析,EvaluateUVPt,,,✅ 已对齐,EvaluateUVPt,,R6-1
@@ -220,25 +220,25 @@
 219,10. 渲染材质、Grasshopper 1 与核心 I/O,Extend,延伸,ExtendCrvOnSrf,Extend curve on surface,延伸曲面上的曲线,❌ 缺失,,,R6-6
 220,10. 渲染材质、Grasshopper 1 与核心 I/O,Extend,延伸,ExtendDynamic,Extend curve,延伸曲线,❌ 缺失,,,R6-6
 221,10. 渲染材质、Grasshopper 1 与核心 I/O,Surface Tools,曲面工具,ExtendSrf,Extend surface,延伸曲面,🟡 部分对齐,,R6-1 Kernel/UI,R6-6
-222,8. 几何分析与诊断修复,Geometry Fix,几何图形修正,ExtractBadSrf,,,❌ 缺失,,,R6-4
+222,8. 几何分析与诊断修复,Geometry Fix,几何图形修正,ExtractBadSrf,,,✅ 已对齐,ExtractBadSrf,,R6-4
 223,9. 工程出图、尺寸标注与图纸配置,Sections,剖面,ExtractClippingSections,Extract clipping sections,抽离截平面剖面,✅ 已对齐,ExtractClippingSections,,R6-5
 224,9. 工程出图、尺寸标注与图纸配置,Sections,剖面,ExtractClippingSlices,,,✅ 已对齐,ExtractClippingSlices,,R6-5
-225,8. 几何分析与诊断修复,Extract Mesh,抽离网格,ExtractConnectedMeshFaces,X Connected,抽离相接的网格面,❌ 缺失,,,R6-4
-226,8. 几何分析与诊断修复,Mesh Creation,建立网格,ExtractControlPolygon,Extract mesh from control polygon,以控制点连线建立网格,❌ 缺失,,,R6-4
+225,8. 几何分析与诊断修复,Extract Mesh,抽离网格,ExtractConnectedMeshFaces,X Connected,抽离相接的网格面,✅ 已对齐,ExtractConnectedMeshFaces,,R6-4
+226,8. 几何分析与诊断修复,Mesh Creation,建立网格,ExtractControlPolygon,Extract mesh from control polygon,以控制点连线建立网格,✅ 已对齐,ExtractControlPolygon,,R6-4
 227,10. 渲染材质、Grasshopper 1 与核心 I/O,Texture Mapping,贴图轴,ExtractCustomMappingObject,MappingObject,贴图轴物件,❌ 缺失,,,R6-6
-228,8. 几何分析与诊断修复,Extract Mesh,抽离网格,ExtractDuplicateMeshFaces,X Duplicate,抽离重复的网格面,❌ 缺失,,,R6-4
+228,8. 几何分析与诊断修复,Extract Mesh,抽离网格,ExtractDuplicateMeshFaces,X Duplicate,抽离重复的网格面,✅ 已对齐,ExtractDuplicateMeshFaces,,R6-4
 229,2. 曲线绘制与编辑,Curve From Object,从物件建立曲线,ExtractIsoCurve,Extract isocurve,抽离结构线,🟡 部分对齐,,BP:nurbs.iso_curve,R6-1
 230,9. 工程出图、尺寸标注与图纸配置,Drafting,出图,ExtractLineTypeSegments,ExtractLineTypeSegments,,❌ 缺失,,,R6-5
-231,8. 几何分析与诊断修复,Extract Mesh,抽离网格,ExtractMeshEdges,X Edges,抽离网格边缘,❌ 缺失,,,R6-4
-232,8. 几何分析与诊断修复,Extract Mesh,抽离网格,ExtractMeshFaces,X Faces,抽离网格面,❌ 缺失,,,R6-4
-233,8. 几何分析与诊断修复,Extract Mesh,抽离网格,ExtractMeshFacesByArea,X Area,以面积抽离网格面,❌ 缺失,,,R6-4
-234,8. 几何分析与诊断修复,Extract Mesh,抽离网格,ExtractMeshFacesByAspectRatio,X Aspect Ratio,以长宽比抽离网格面,❌ 缺失,,,R6-4
-235,8. 几何分析与诊断修复,Extract Mesh,抽离网格,ExtractMeshFacesByDraftAngle,X Draft Angle,以拔模角度抽离网格面,❌ 缺失,,,R6-4
-236,8. 几何分析与诊断修复,Extract Mesh,抽离网格,ExtractmeshFacesByEdgeLength,X Edge Length,以边缘长度抽离网格面,❌ 缺失,,,R6-4
-237,8. 几何分析与诊断修复,Extract Mesh,抽离网格,ExtractMeshPart,X Part,抽离个别的网格,❌ 缺失,,,R6-4
-238,5. 变动、UDT 空间变形与阵列,Cage,变形控制器,ExtractOriginalCaptives,ExtractOriginalCaptives,抽离受控物件,❌ 缺失,,,R6-1
+231,8. 几何分析与诊断修复,Extract Mesh,抽离网格,ExtractMeshEdges,X Edges,抽离网格边缘,✅ 已对齐,ExtractMeshEdges,,R6-4
+232,8. 几何分析与诊断修复,Extract Mesh,抽离网格,ExtractMeshFaces,X Faces,抽离网格面,✅ 已对齐,ExtractMeshFaces,,R6-4
+233,8. 几何分析与诊断修复,Extract Mesh,抽离网格,ExtractMeshFacesByArea,X Area,以面积抽离网格面,✅ 已对齐,ExtractMeshFacesByArea,,R6-4
+234,8. 几何分析与诊断修复,Extract Mesh,抽离网格,ExtractMeshFacesByAspectRatio,X Aspect Ratio,以长宽比抽离网格面,✅ 已对齐,ExtractMeshFacesByAspectRatio,,R6-4
+235,8. 几何分析与诊断修复,Extract Mesh,抽离网格,ExtractMeshFacesByDraftAngle,X Draft Angle,以拔模角度抽离网格面,✅ 已对齐,ExtractMeshFacesByDraftAngle,,R6-4
+236,8. 几何分析与诊断修复,Extract Mesh,抽离网格,ExtractmeshFacesByEdgeLength,X Edge Length,以边缘长度抽离网格面,✅ 已对齐,ExtractmeshFacesByEdgeLength,,R6-4
+237,8. 几何分析与诊断修复,Extract Mesh,抽离网格,ExtractMeshPart,X Part,抽离个别的网格,✅ 已对齐,ExtractMeshPart,,R6-4
+238,5. 变动、UDT 空间变形与阵列,Cage,变形控制器,ExtractOriginalCaptives,ExtractOriginalCaptives,抽离受控物件,✅ 已对齐,ExtractOriginalCaptives,,R6-1
 239,2. 曲线绘制与编辑,Curve From Object,从物件建立曲线,ExtractPt,Extract points,抽离点,✅ 已对齐,ExtractPt,,R6-1
-240,10. 渲染材质、Grasshopper 1 与核心 I/O,Render Tools,渲染工具,ExtractRenderMesh,Extract render mesh,提取渲染网格,❌ 缺失,,,R6-6
+240,10. 渲染材质、Grasshopper 1 与核心 I/O,Render Tools,渲染工具,ExtractRenderMesh,Extract render mesh,提取渲染网格,✅ 已对齐,ExtractRenderMesh,,R6-6
 241,8. 几何分析与诊断修复,Geometry Fix,几何图形修正,ExtractSrf,,,🟡 部分对齐,,Kernel/BP,R6-4
 242,10. 渲染材质、Grasshopper 1 与核心 I/O,Curve Tools,曲线工具,ExtractSubCrv,Extract sub-curve,抽离子线段,✅ 已对齐,ExtractSubCrv,,R6-6
 243,2. 曲线绘制与编辑,Curve From Object,从物件建立曲线,ExtractWireframe,Extract wireframe,抽离线框,🟡 部分对齐,,Kernel/BP,R6-1
@@ -246,7 +246,7 @@
 245,4. 实体建模、布尔与基础编辑,Extrude,挤出,ExtrudeCrvAlongCrv,Extrude along curve,沿着曲线挤出,✅ 已对齐,ExtrudeCrvAlongCrv,,R6-2
 246,4. 实体建模、布尔与基础编辑,Extrude,挤出,ExtrudeCrvTapered,Extrude curve tapered,挤出曲线成锥状,🟡 部分对齐,,R6-1 Kernel/UI,R6-2
 247,4. 实体建模、布尔与基础编辑,Extrude,挤出,ExtrudeCrvToPoint,Extrude to point,挤出至点,🟡 部分对齐,,R6-1 Kernel/UI,R6-2
-248,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,ExtrudeMesh,Extrude mesh,挤出网格,❌ 缺失,,,R6-6
+248,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,ExtrudeMesh,Extrude mesh,挤出网格,✅ 已对齐,ExtrudeMesh,,R6-6
 249,4. 实体建模、布尔与基础编辑,Extrude Solid,挤出建立实体,ExtrudeSrf,Extrude surface,挤出曲面,✅ 已对齐,ExtrudeSrf,,R6-2
 250,4. 实体建模、布尔与基础编辑,Extrude Solid,挤出建立实体,ExtrudeSrfAlongCrv,Extrude surface along curve,沿着曲线挤出曲面,✅ 已对齐,ExtrudeSrfAlongCrv,,R6-2
 251,4. 实体建模、布尔与基础编辑,Extrude Solid,挤出建立实体,ExtrudeSrfTapered,Extrude surface tapered,挤出曲面成锥状,✅ 已对齐,ExtrudeSrfTapered,,R6-2
@@ -260,22 +260,22 @@
 259,10. 渲染材质、Grasshopper 1 与核心 I/O,Main2,主要 2,FilletSrf,Fillet Surface,曲面圆角,🟡 部分对齐,,Kernel/BP,R6-6
 260,3. NURBS 曲面建模与编辑,Surface Fillets,曲面圆角,FilletSrfCrv,FilletSrfCrv,,✅ 已对齐,FilletSrfCrv,,R6-1
 261,3. NURBS 曲面建模与编辑,Surface Fillets,曲面圆角,FilletSrfToRail,FilletSrfToRail,,✅ 已对齐,FilletSrfToRail,,R6-1
-262,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,FillMeshHole,Fill Mesh Hole,填补网格洞,🟡 部分对齐,,Kernel/BP,R6-6
+262,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,FillMeshHole,Fill Mesh Hole,填补网格洞,✅ 已对齐,FillMeshHole,Kernel/BP,R6-6
 263,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,FillMeshHoles,,,✅ 已对齐,FillMeshHoles,,R6-6
 264,4. 实体建模、布尔与基础编辑,Extrude,挤出,Fin,Extrude curve normal to surface,往曲面法线方向挤出曲线,🟡 部分对齐,,Kernel/BP,R6-2
 265,9. 工程出图、尺寸标注与图纸配置,Drafting,出图,FindText,FindText,搜索文字,❌ 缺失,,,R6-5
 266,10. 渲染材质、Grasshopper 1 与核心 I/O,Curve Tools,曲线工具,FitCrv,Refit curve,重新逼近曲线,✅ 已对齐,FitCrv,,R6-6
 267,2. 曲线绘制与编辑,Curve From Object,从物件建立曲线,FitCurveToSurface,FitCurveToSurface,,❌ 缺失,,,R6-1
 268,10. 渲染材质、Grasshopper 1 与核心 I/O,Surface Tools,曲面工具,FitSrf,Refit surface to tolerance,以公差重新逼近曲面,✅ 已对齐,FitSrf,,R6-6
-269,5. 变动、UDT 空间变形与阵列,Move,移动,FixedLengthCrvEdit,Edit curve with fixed length,编辑曲线但不改变长度,❌ 缺失,,,R6-1
+269,5. 变动、UDT 空间变形与阵列,Move,移动,FixedLengthCrvEdit,Edit curve with fixed length,编辑曲线但不改变长度,✅ 已对齐,FixedLengthCrvEdit,,R6-1
 270,2. 曲线绘制与编辑,Curve,曲线,Flat,,,🟡 部分对齐,,Kernel/BP,R6-1
-271,10. 渲染材质、Grasshopper 1 与核心 I/O,STL Tools,STL 工具,FlatShade,Toggle flat shade mode,切换平坦着色模式,❌ 缺失,,,R6-6
+271,10. 渲染材质、Grasshopper 1 与核心 I/O,STL Tools,STL 工具,FlatShade,Toggle flat shade mode,切换平坦着色模式,✅ 已对齐,FlatShade,,R6-6
 272,10. 渲染材质、Grasshopper 1 与核心 I/O,Surface Tools,曲面工具,FlattenSrf,,,✅ 已对齐,FlattenSrf,,R6-6
 273,10. 渲染材质、Grasshopper 1 与核心 I/O,Main2,主要 2,Flip,,,✅ 已对齐,Flip,R6-1 Kernel/UI,R6-6
 274,5. 变动、UDT 空间变形与阵列,Transform,变动,Flow,Flow along curve,沿着曲线流动,🟡 部分对齐,,R6-1 Kernel/UI,R6-1
-275,10. 渲染材质、Grasshopper 1 与核心 I/O,Main1,主要 1,FlowAlongSrf,Flow along surface,沿着曲面流动,❌ 缺失,,,R6-6
+275,10. 渲染材质、Grasshopper 1 与核心 I/O,Main1,主要 1,FlowAlongSrf,Flow along surface,沿着曲面流动,✅ 已对齐,FlowAlongSrf,,R6-6
 276,4. 实体建模、布尔与基础编辑,Solid Editing,编辑实体,FoldFace,Fold planar faces,将面折叠,✅ 已对齐,FoldFace,,R6-2
-277,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,From,From,基准点,🟡 部分对齐,,Kernel/BP,R6-1
+277,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,From,From,基准点,✅ 已对齐,From,Kernel/BP,R6-1
 278,8. 几何分析与诊断修复,Analyze,分析,GCon,Geometric continuity of 2 curves,两条曲线的几何连续性,✅ 已对齐,GCon,,R6-4
 279,10. 渲染材质、Grasshopper 1 与核心 I/O,Grasshopper,,Grasshopper,Grasshopper,载入 Grasshopper,✅ 已对齐,Grasshopper,BlueprintCanvas.tsx,R6-1
 280,10. 渲染材质、Grasshopper 1 与核心 I/O,Grasshopper,,GrasshopperPlayer,GH Player,GH 播放器,❌ 缺失,,,R6-1
@@ -283,9 +283,9 @@
 282,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,Grid,Grid size,格线间距,✅ 已对齐,Grid,grid.ts,R6-1
 283,10. 渲染材质、Grasshopper 1 与核心 I/O,Main1,主要 1,Group,Group,群组,✅ 已对齐,Group,,R6-6
 284,3. NURBS 曲面建模与编辑,Organic,有机,Gumball,Gumball,操作轴,✅ 已对齐,Gumball,rhinoGumball.ts,R6-1
-285,1. 物件锁点、建模辅助、工作平面与操作轴,Gumball,操作轴,GumballAlignment,To Cplane,至工作平面,❌ 缺失,,,R6-1
-286,1. 物件锁点、建模辅助、工作平面与操作轴,Gumball,操作轴,GumballAutoReset,Gumball Auto Reset,自动重置操作轴,❌ 缺失,,,R6-1
-287,1. 物件锁点、建模辅助、工作平面与操作轴,Gumball,操作轴,GumballRelocate,RelocateGumball,重新定位操作轴,❌ 缺失,,,R6-1
+285,1. 物件锁点、建模辅助、工作平面与操作轴,Gumball,操作轴,GumballAlignment,To Cplane,至工作平面,✅ 已对齐,GumballAlignment,,R6-1
+286,1. 物件锁点、建模辅助、工作平面与操作轴,Gumball,操作轴,GumballAutoReset,Gumball Auto Reset,自动重置操作轴,✅ 已对齐,GumballAutoReset,,R6-1
+287,1. 物件锁点、建模辅助、工作平面与操作轴,Gumball,操作轴,GumballRelocate,RelocateGumball,重新定位操作轴,✅ 已对齐,GumballRelocate,,R6-1
 288,2. 曲线绘制与编辑,Curve,曲线,HandleCurve,,,❌ 缺失,,,R6-1
 289,9. 工程出图、尺寸标注与图纸配置,Dimension,尺寸标注,Hatch,Hatch,剖面线,✅ 已对齐,Hatch,,R6-5
 290,9. 工程出图、尺寸标注与图纸配置,Drafting,出图,HatchBase,HatchBase,剖面线基准点,❌ 缺失,,,R6-5
@@ -303,14 +303,14 @@
 302,6. 选取、可见性、图层、群组、图块与建构历史,History,建构历史,History,History settings,建构历史设置,✅ 已对齐,History,,R6-3
 303,6. 选取、可见性、图层、群组、图块与建构历史,History,建构历史,HistoryPurge,Purge history,清除建构历史,❌ 缺失,,,R6-3
 304,6. 选取、可见性、图层、群组、图块与建构历史,History,建构历史,HistoryUpdate,Update history on selected objects,更新选取物件的建构历史,❌ 缺失,,,R6-3
-305,6. 选取、可见性、图层、群组、图块与建构历史,Mass Properties,质量属性,Hydrostatics,Hydrostatics,流体静力,❌ 缺失,,,R6-3
+305,6. 选取、可见性、图层、群组、图块与建构历史,Mass Properties,质量属性,Hydrostatics,Hydrostatics,流体静力,✅ 已对齐,Hydrostatics,,R6-3
 306,2. 曲线绘制与编辑,Curve,曲线,Hyperbola,Hyperbola,双曲线,✅ 已对齐,Hyperbola,,R6-1
 307,10. 渲染材质、Grasshopper 1 与核心 I/O,Tools,工具,Hyperlink,Hyperlink tool,超连结工具,❌ 缺失,,,R6-6
 308,10. 渲染材质、Grasshopper 1 与核心 I/O,STL Tools,STL 工具,Import,Import...,导入...,✅ 已对齐,Import,cadIo.ts,R6-6
 309,9. 工程出图、尺寸标注与图纸配置,Dimension,尺寸标注,ImportAnnotationStyles,ImportAnnotationStyles,导入注解样式,❌ 缺失,,,R6-5
 310,9. 工程出图、尺寸标注与图纸配置,Layout,图纸配置,ImportLayout,Import Layout,导入图纸配置,❌ 缺失,,,R6-5
 311,10. 渲染材质、Grasshopper 1 与核心 I/O,File,文件,IncrementalSave,Incremental save,递增保存,❌ 缺失,,,R6-6
-312,10. 渲染材质、Grasshopper 1 与核心 I/O,Plane,平面,InfinitePlane,iPlane,无限平面,❌ 缺失,,,R6-6
+312,10. 渲染材质、Grasshopper 1 与核心 I/O,Plane,平面,InfinitePlane,iPlane,无限平面,✅ 已对齐,InfinitePlane,,R6-6
 313,10. 渲染材质、Grasshopper 1 与核心 I/O,File,文件,Insert,Insert,插入,✅ 已对齐,Insert,BP:block.instance_array,R6-6
 314,2. 曲线绘制与编辑,Point Edit,点的编辑,InsertControlPoint,Insert a control point,插入一个控制点,✅ 已对齐,InsertControlPoint,,R6-1
 315,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,InsertEdge,Insert edge (loop),插入边缘 (循环),✅ 已对齐,InsertEdge,Kernel:subd::insert_edge_loop,R6-6
@@ -321,7 +321,7 @@
 320,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,InsertPoint,InsertPt,插入点,🟡 部分对齐,,Kernel/BP,R6-6
 321,4. 实体建模、布尔与基础编辑,Solid Editing,编辑实体,Inset,Inset,插入,✅ 已对齐,Inset,subobject::inset_face_region,R6-2
 322,2. 曲线绘制与编辑,Curve From Object,从物件建立曲线,Intersect,Object intersection,物件相交,🟡 部分对齐,,R6-1 Kernel/UI,R6-1
-323,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,IntersectionSnap,Int snap,交点物件锁点,❌ 缺失,,,R6-1
+323,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,IntersectionSnap,Int snap,交点物件锁点,✅ 已对齐,IntersectionSnap,,R6-1
 324,8. 几何分析与诊断修复,Analyze,分析,IntersectSelf,IntersectSelf,自相交,✅ 已对齐,IntersectSelf,,R6-4
 325,2. 曲线绘制与编辑,Curve From Object,从物件建立曲线,IntersectTwoSets,IntersectTwoSets,以两组物件计算相交,✅ 已对齐,IntersectTwoSets,,R6-1
 326,8. 几何分析与诊断修复,Geometry Fix,几何图形修正,Invert,Hide Others,隐藏其它物件,✅ 已对齐,Invert,commands.ts,R6-4
@@ -330,9 +330,9 @@
 329,10. 渲染材质、Grasshopper 1 与核心 I/O,Lock,锁定,IsolateLock,IsolateLock,隔离锁定,❌ 缺失,,,R6-6
 330,7. 工作视窗、命名视图与显示模式,Isometric,等角视图,IsoMetric,NW,西北,✅ 已对齐,IsoMetric,,R6-3
 331,8. 几何分析与诊断修复,Geometry Fix,几何图形修正,Join,Join,组合,✅ 已对齐,Join,brep::join,R6-4
-332,8. 几何分析与诊断修复,Mesh Sidebar,网格边栏,JoinCopy,,,❌ 缺失,,,R6-4
-333,8. 几何分析与诊断修复,Geometry Fix,几何图形修正,JoinEdge,Join 2 naked edges,组合两个外露边缘,❌ 缺失,,,R6-4
-334,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,KnotSnap,Knot,节点,❌ 缺失,,,R6-1
+332,8. 几何分析与诊断修复,Mesh Sidebar,网格边栏,JoinCopy,,,✅ 已对齐,JoinCopy,,R6-4
+333,8. 几何分析与诊断修复,Geometry Fix,几何图形修正,JoinEdge,Join 2 naked edges,组合两个外露边缘,✅ 已对齐,JoinEdge,,R6-4
+334,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,KnotSnap,Knot,节点,✅ 已对齐,KnotSnap,,R6-1
 335,3. NURBS 曲面建模与编辑,Organic,有机,Lasso,Lasso points,以套索圈选点,❌ 缺失,,,R6-1
 336,6. 选取、可见性、图层、群组、图块与建构历史,Layer,图层,Layer,Layers,图层,✅ 已对齐,RhinoLayerPanel,RhinoLayerPanel.tsx,R6-3
 337,6. 选取、可见性、图层、群组、图块与建构历史,Layer,图层,LayerStateManager,Layer state manager,图层状态管理员,❌ 缺失,,,R6-3
@@ -355,7 +355,7 @@
 354,3. NURBS 曲面建模与编辑,Surface Creation,建立曲面,Loft,Loft,放样,✅ 已对齐,Loft,nurbs.loft,R6-1
 355,10. 渲染材质、Grasshopper 1 与核心 I/O,Tools,工具,MacroEditor,Open macro editor,打开巨集编辑器,❌ 缺失,,,R6-6
 356,10. 渲染材质、Grasshopper 1 与核心 I/O,Tools,工具,Macros,Macros,巨集,❌ 缺失,,,R6-6
-357,10. 渲染材质、Grasshopper 1 与核心 I/O,Deformation Tools,变形工具,Maelstrom,Maelstrom,绕转,❌ 缺失,,,R6-6
+357,10. 渲染材质、Grasshopper 1 与核心 I/O,Deformation Tools,变形工具,Maelstrom,Maelstrom,绕转,✅ 已对齐,Maelstrom,,R6-6
 358,9. 工程出图、尺寸标注与图纸配置,Dimension,尺寸标注,Make2D,Make 2-D drawing,建立 2D 图面,✅ 已对齐,Make2D,,R6-5
 359,4. 实体建模、布尔与基础编辑,Holes,洞,MakeHole,Make hole,建立洞,🟡 部分对齐,,Kernel/BP,R6-2
 360,10. 渲染材质、Grasshopper 1 与核心 I/O,Surface Tools,曲面工具,MakeNonPeriodic,,,✅ 已对齐,MakeNonPeriodic,,R6-6
@@ -369,7 +369,7 @@
 368,10. 渲染材质、Grasshopper 1 与核心 I/O,Curve Tools,曲线工具,MatchCrvDir,MatchCurveDir,符合曲线方向,✅ 已对齐,MatchCrvDir,,R6-6
 369,6. 选取、可见性、图层、群组、图块与建构历史,Layer,图层,MatchLayer,,,❌ 缺失,,,R6-3
 370,10. 渲染材质、Grasshopper 1 与核心 I/O,Texture Mapping,贴图轴,MatchMapping,Match mapping,匹配贴图轴,❌ 缺失,,,R6-6
-371,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,MatchMeshEdge,Match mesh edges,衔接网格边缘,❌ 缺失,,,R6-6
+371,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,MatchMeshEdge,Match mesh edges,衔接网格边缘,✅ 已对齐,MatchMeshEdge,,R6-6
 372,6. 选取、可见性、图层、群组、图块与建构历史,Properties,属性,MatchProperties,MatchProperties,匹配属性,❌ 缺失,,,R6-3
 373,10. 渲染材质、Grasshopper 1 与核心 I/O,Surface Tools,曲面工具,MatchSrf,Match surface,衔接曲面,✅ 已对齐,MatchSrf,Kernel/BP,R6-6
 374,7. 工作视窗、命名视图与显示模式,Viewport Layout,工作视窗配置,MaxViewport,Maximize/restore viewport,最大化/还原工作视窗,❌ 缺失,,,R6-3
@@ -380,34 +380,34 @@
 379,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,MergeFaces,MergeFaces,合并网格面,✅ 已对齐,MergeFaces,,R6-6
 380,10. 渲染材质、Grasshopper 1 与核心 I/O,Surface Tools,曲面工具,MergeSrf,Merge surfaces,合并曲面,✅ 已对齐,MergeSrf,Kernel/BP,R6-6
 381,10. 渲染材质、Grasshopper 1 与核心 I/O,Main2,主要 2,Mesh,Mesh from surface/polysurface,转换曲面/多重曲面为网格,✅ 已对齐,ToMesh,TriMesh,R6-6
-382,8. 几何分析与诊断修复,Mesh Booleans,网格布尔运算,MeshBooleanDifference,Mesh Boolean difference,网格布尔运算差集,❌ 缺失,,,R6-4
-383,8. 几何分析与诊断修复,Mesh Booleans,网格布尔运算,MeshBooleanIntersection,Mesh Boolean intersection,网格布尔运算相交,❌ 缺失,,,R6-4
-384,8. 几何分析与诊断修复,Mesh Booleans,网格布尔运算,MeshBooleanSplit,Mesh Boolean split,网格布尔运算分割,❌ 缺失,,,R6-4
-385,8. 几何分析与诊断修复,Mesh Booleans,网格布尔运算,MeshBooleanUnion,Mesh Boolean union,网格布尔运算联集,❌ 缺失,,,R6-4
-386,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshBox,Mesh box,网格立方体,❌ 缺失,,,R6-4
-387,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshCone,Mesh cone,网格圆锥体,❌ 缺失,,,R6-4
-388,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshCylinder,Mesh cylinder,网格圆柱体,❌ 缺失,,,R6-4
+382,8. 几何分析与诊断修复,Mesh Booleans,网格布尔运算,MeshBooleanDifference,Mesh Boolean difference,网格布尔运算差集,✅ 已对齐,MeshBooleanDifference,,R6-4
+383,8. 几何分析与诊断修复,Mesh Booleans,网格布尔运算,MeshBooleanIntersection,Mesh Boolean intersection,网格布尔运算相交,✅ 已对齐,MeshBooleanIntersection,,R6-4
+384,8. 几何分析与诊断修复,Mesh Booleans,网格布尔运算,MeshBooleanSplit,Mesh Boolean split,网格布尔运算分割,✅ 已对齐,MeshBooleanSplit,,R6-4
+385,8. 几何分析与诊断修复,Mesh Booleans,网格布尔运算,MeshBooleanUnion,Mesh Boolean union,网格布尔运算联集,✅ 已对齐,MeshBooleanUnion,,R6-4
+386,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshBox,Mesh box,网格立方体,✅ 已对齐,MeshBox,,R6-4
+387,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshCone,Mesh cone,网格圆锥体,✅ 已对齐,MeshCone,,R6-4
+388,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshCylinder,Mesh cylinder,网格圆柱体,✅ 已对齐,MeshCylinder,,R6-4
 389,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshEllipsoid,Mesh Ellipsoid: From Center,网格椭圆体: 从中心点,❌ 缺失,,,R6-4
 390,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshFromLines,MeshFromLines,从直线建立网格,❌ 缺失,,,R6-4
-391,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,MeshFromPoints,Mesh from points,从点建立网格,❌ 缺失,,,R6-6
-392,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,MeshIntersect,Mesh intersect,网格相交,❌ 缺失,,,R6-6
+391,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,MeshFromPoints,Mesh from points,从点建立网格,✅ 已对齐,MeshFromPoints,,R6-6
+392,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,MeshIntersect,Mesh intersect,网格相交,✅ 已对齐,MeshIntersect,,R6-6
 393,2. 曲线绘制与编辑,Curve From Object,从物件建立曲线,MeshOutline,Mesh outline,网格轮廓线,✅ 已对齐,MeshOutline,,R6-1
 394,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshPatch,Mesh patch,网格嵌面,❌ 缺失,,,R6-4
-395,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshPlane,Mesh plane,网格平面,❌ 缺失,,,R6-4
+395,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshPlane,Mesh plane,网格平面,✅ 已对齐,MeshPlane,,R6-4
 396,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshPolyline,Mesh from closed polyline,以封闭的多重直线建立网格,❌ 缺失,,,R6-4
-397,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,MeshRepair,MeshRepair,网格修复,❌ 缺失,,,R6-6
-398,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshSphere,Mesh sphere,网格球体,❌ 缺失,,,R6-4
+397,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,MeshRepair,MeshRepair,网格修复,✅ 已对齐,MeshRepair,,R6-6
+398,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshSphere,Mesh sphere,网格球体,✅ 已对齐,MeshSphere,,R6-4
 399,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshSplit,Mesh split,分割网格,❌ 缺失,,,R6-4
-400,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshTorus,Mesh torus,网格环状体,❌ 缺失,,,R6-4
+400,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshTorus,Mesh torus,网格环状体,✅ 已对齐,MeshTorus,,R6-4
 401,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshTrim,Mesh trim,修剪网格,🟡 部分对齐,,Kernel/BP,R6-4
 402,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshTruncatedCone,Mesh TCone,网格平顶锥体,❌ 缺失,,,R6-4
-403,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,MidPoint,Midpoint,中点,❌ 缺失,,,R6-1
+403,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,MidPoint,Midpoint,中点,✅ 已对齐,MidPoint,,R6-1
 404,10. 渲染材质、Grasshopper 1 与核心 I/O,Recently Used,最近使用,MikiRhino,MikiRhino,显示或隐藏 MikiRhino 面板,❌ 缺失,,,R6-6
 405,5. 变动、UDT 空间变形与阵列,Transform,变动,Mirror,Mirror,镜像,✅ 已对齐,Mirror,transform.mirror,R6-1
 406,6. 选取、可见性、图层、群组、图块与建构历史,Block,图块,ModelBasePoint,Set model base point,设置模型基准点,❌ 缺失,,,R6-3
-407,7. 工作视窗、命名视图与显示模式,CPlanes,工作平面,ModelingAids,Set UPlane Mode,设置同步工作平面模式,❌ 缺失,,,R6-3
+407,7. 工作视窗、命名视图与显示模式,CPlanes,工作平面,ModelingAids,Set UPlane Mode,设置同步工作平面模式,✅ 已对齐,ModelingAids,,R6-3
 408,8. 几何分析与诊断修复,Collapse Mesh,折叠网格,Move,Move,移动,✅ 已对齐,Move,transform.move,R6-4
-409,5. 变动、UDT 空间变形与阵列,Move,移动,MoveCrv,Move subcurve,移动副曲线,❌ 缺失,,,R6-1
+409,5. 变动、UDT 空间变形与阵列,Move,移动,MoveCrv,Move subcurve,移动副曲线,✅ 已对齐,MoveCrv,,R6-1
 410,4. 实体建模、布尔与基础编辑,Solid Editing,编辑实体,MoveEdge,Move Edge,移动边缘,✅ 已对齐,MoveEdge,,R6-2
 411,2. 曲线绘制与编辑,Curve From Object,从物件建立曲线,MoveExtractedIsocurve,,,❌ 缺失,,,R6-1
 412,4. 实体建模、布尔与基础编辑,Solid Editing,编辑实体,MoveFace,Move face,将面移动,🟡 部分对齐,,Kernel/BP,R6-2
@@ -415,13 +415,13 @@
 414,10. 渲染材质、Grasshopper 1 与核心 I/O,Render Sidebar,渲染边栏,MoveTargetToObjects,Target to object,目标点至物件,❌ 缺失,,,R6-6
 415,4. 实体建模、布尔与基础编辑,Solid Editing,编辑实体,MoveUntrimmedEdge,,,✅ 已对齐,MoveUntrimmedEdge,,R6-2
 416,4. 实体建模、布尔与基础编辑,Solid Editing,编辑实体,MoveUntrimmedFace,,,✅ 已对齐,MoveUntrimmedFace,,R6-2
-417,2. 曲线绘制与编辑,Point Edit,点的编辑,MoveUVN,Move UVN,UVN 移动,❌ 缺失,,,R6-1
-418,2. 曲线绘制与编辑,Point Edit,点的编辑,MoveUVNOff,,,❌ 缺失,,,R6-1
+417,2. 曲线绘制与编辑,Point Edit,点的编辑,MoveUVN,Move UVN,UVN 移动,✅ 已对齐,MoveUVN,,R6-1
+418,2. 曲线绘制与编辑,Point Edit,点的编辑,MoveUVNOff,,,✅ 已对齐,MoveUVNOff,,R6-1
 419,7. 工作视窗、命名视图与显示模式,CPlanes,工作平面,MPlane,MPLane,动态工作平面,❌ 缺失,,,R6-3
 420,7. 工作视窗、命名视图与显示模式,CPlanes,工作平面,NamedCPlane,SelectSaved CPlane,选取已储存的工作平面,✅ 已对齐,NamedCPlane,,R6-3
 421,6. 选取、可见性、图层、群组、图块与建构历史,Select,选取,NamedSelections,NamedSelections,已命名选集,❌ 缺失,,,R6-3
 422,10. 渲染材质、Grasshopper 1 与核心 I/O,Render Sidebar,渲染边栏,NamedView,Edit named views,编辑已命名视图,✅ 已对齐,NamedView,NamedViewsPopover.tsx,R6-6
-423,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,NearSnap,Near,最近点,❌ 缺失,,,R6-1
+423,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,NearSnap,Near,最近点,✅ 已对齐,NearSnap,,R6-1
 424,9. 工程出图、尺寸标注与图纸配置,Sections,剖面,NestedClippingDrawing,NestedClippingDrawing,,❌ 缺失,,,R6-5
 425,3. NURBS 曲面建模与编辑,Surface Creation,建立曲面,NetworkSrf,Surface from network of curves,从网线建立曲面,🟡 部分对齐,,BP:nurbs.network_srf,R6-1
 426,10. 渲染材质、Grasshopper 1 与核心 I/O,File,文件,New,New,新建文件,🟡 部分对齐,,Kernel/BP,R6-6
@@ -430,7 +430,7 @@
 429,6. 选取、可见性、图层、群组、图块与建构历史,Select Points,选取点,NextU,Next U,U 方向的下一点,❌ 缺失,,,R6-3
 430,6. 选取、可见性、图层、群组、图块与建构历史,Select Points,选取点,NextV,Next V,V 方向的下一点,❌ 缺失,,,R6-3
 431,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,NoEcho,"End, Point, Mid, Cen, Int, Tan, Perp and Quad",端点、点、中点、中心点、交点、切点、垂直点、四分点,❌ 缺失,,,R6-1
-432,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,NoSnap,No object snap,无物件锁点,❌ 缺失,,,R6-1
+432,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,NoSnap,No object snap,无物件锁点,✅ 已对齐,NoSnap,,R6-1
 433,10. 渲染材质、Grasshopper 1 与核心 I/O,File,文件,Notes,Notes,附注,❌ 缺失,,,R6-6
 434,10. 渲染材质、Grasshopper 1 与核心 I/O,Curve Tools,曲线工具,Offset,Offset curve,偏移曲线,✅ 已对齐,Offset,BP:nurbs.offset_curve,R6-6
 435,10. 渲染材质、Grasshopper 1 与核心 I/O,Curve Tools,曲线工具,OffsetCrvOnSrf,Offset curve on surface,偏移曲面上的曲线,❌ 缺失,,,R6-6
@@ -439,22 +439,22 @@
 438,10. 渲染材质、Grasshopper 1 与核心 I/O,Curve Tools,曲线工具,OffsetNormal,Offset curve normal to surface,往曲面法线方向偏移曲线,❌ 缺失,,,R6-6
 439,10. 渲染材质、Grasshopper 1 与核心 I/O,Surface Tools,曲面工具,OffsetSrf,Offset Surface,偏移曲面,🟡 部分对齐,,BP:nurbs.offset_shell,R6-6
 440,6. 选取、可见性、图层、群组、图块与建构历史,Layer,图层,On,All layers on,打开全部图层,🟡 部分对齐,,Kernel/BP,R6-3
-441,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,OnCurve,On curve,曲线上,❌ 缺失,,,R6-1
+441,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,OnCurve,On curve,曲线上,✅ 已对齐,OnCurve,,R6-1
 442,6. 选取、可见性、图层、群组、图块与建构历史,Layer,图层,OneLayerOff,One layer off,只关闭一个图层,❌ 缺失,,,R6-3
 443,6. 选取、可见性、图层、群组、图块与建构历史,Layer,图层,OneLayerOn,One layer on,只打开一个图层,❌ 缺失,,,R6-3
 444,10. 渲染材质、Grasshopper 1 与核心 I/O,View,视图,OneView,OneView,单一视图,❌ 缺失,,,R6-6
-445,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,OnPOlySurface,On polysurface,多重曲面上,❌ 缺失,,,R6-1
-446,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,OnSurface,On surface,曲面上,❌ 缺失,,,R6-1
+445,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,OnPOlySurface,On polysurface,多重曲面上,✅ 已对齐,OnPOlySurface,,R6-1
+446,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,OnSurface,On surface,曲面上,✅ 已对齐,OnSurface,,R6-1
 447,10. 渲染材质、Grasshopper 1 与核心 I/O,STL Tools,STL 工具,Open,Open,打开文件,✅ 已对齐,ImportOBJ/STEP/JSON,cadIo.ts,R6-6
 448,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,OptionsPage,SmartTracking options,智慧轨迹选项,❌ 缺失,,,R6-1
 449,5. 变动、UDT 空间变形与阵列,Transform,变动,Orient,Orient: 2 points,定位: 两点,🟡 部分对齐,,BP:transform.orient,R6-1
 450,5. 变动、UDT 空间变形与阵列,Transform,变动,Orient3Pt,,,🟡 部分对齐,,BP:transform.orient,R6-1
 451,7. 工作视窗、命名视图与显示模式,Set View,设置视图,OrientCameraToSrf,Look at surface,正对曲面,❌ 缺失,,,R6-3
-452,5. 变动、UDT 空间变形与阵列,Transform,变动,OrientCrvToEdge,Orient curve to edge,定位曲线至边缘,❌ 缺失,,,R6-1
-453,5. 变动、UDT 空间变形与阵列,Transform,变动,OrientOncrv,Orient perpendicular to curve,垂直定位至曲线,❌ 缺失,,,R6-1
-454,5. 变动、UDT 空间变形与阵列,Transform,变动,OrientOnSrf,Orient on surface,定位至曲面,❌ 缺失,,,R6-1
+452,5. 变动、UDT 空间变形与阵列,Transform,变动,OrientCrvToEdge,Orient curve to edge,定位曲线至边缘,✅ 已对齐,OrientCrvToEdge,,R6-1
+453,5. 变动、UDT 空间变形与阵列,Transform,变动,OrientOncrv,Orient perpendicular to curve,垂直定位至曲线,✅ 已对齐,OrientOncrv,,R6-1
+454,5. 变动、UDT 空间变形与阵列,Transform,变动,OrientOnSrf,Orient on surface,定位至曲面,✅ 已对齐,OrientOnSrf,,R6-1
 455,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,Ortho,Ortho toggle,切换正交,✅ 已对齐,Ortho,RhinoStatusBar.tsx,R6-1
-456,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,OrthoAngle,,,❌ 缺失,,,R6-1
+456,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,OrthoAngle,,,✅ 已对齐,OrthoAngle,,R6-1
 457,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,Osnap,,,✅ 已对齐,Osnap,osnap.ts,R6-1
 458,10. 渲染材质、Grasshopper 1 与核心 I/O,STL Tools,STL 工具,Output,Single mesh face,单一网格面,❌ 缺失,,,R6-6
 459,10. 渲染材质、Grasshopper 1 与核心 I/O,Tools,工具,PackageManager,PackageManager,程序包管理器,❌ 缺失,,,R6-6
@@ -464,13 +464,13 @@
 463,2. 曲线绘制与编辑,Curve,曲线,Parabola3Pt,Parabola3Pt,抛物线 - 三点,✅ 已对齐,Parabola3Pt,,R6-1
 464,4. 实体建模、布尔与基础编辑,Solid Creation,建立实体,Paraboloid,Paraboloid,抛物面锥体,✅ 已对齐,Paraboloid,,R6-2
 465,10. 渲染材质、Grasshopper 1 与核心 I/O,Standard,标准,Paste,Paste,粘贴,❌ 缺失,,,R6-6
-466,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,PatchSingleFace,Add a mesh face,嵌入单一网格面,❌ 缺失,,,R6-6
+466,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,PatchSingleFace,Add a mesh face,嵌入单一网格面,✅ 已对齐,PatchSingleFace,,R6-6
 467,6. 选取、可见性、图层、群组、图块与建构历史,Hide Clusters,隐藏物件组,Pause,Cluster A,物件组 A,❌ 缺失,,,R6-3
-468,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,Perpendicular,Perpendicular to,垂直点,❌ 缺失,,,R6-1
-469,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,PerpendicularFrom,Perpendicular from,垂直起点,❌ 缺失,,,R6-1
-470,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,PersistentOnCurve,,,❌ 缺失,,,R6-1
-471,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,PersistentOnPolysurface,,,❌ 缺失,,,R6-1
-472,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,PersistentOnSurface,,,❌ 缺失,,,R6-1
+468,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,Perpendicular,Perpendicular to,垂直点,✅ 已对齐,Perpendicular,,R6-1
+469,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,PerpendicularFrom,Perpendicular from,垂直起点,✅ 已对齐,PerpendicularFrom,,R6-1
+470,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,PersistentOnCurve,,,✅ 已对齐,PersistentOnCurve,,R6-1
+471,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,PersistentOnPolysurface,,,✅ 已对齐,PersistentOnPolysurface,,R6-1
+472,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,PersistentOnSurface,,,✅ 已对齐,PersistentOnSurface,,R6-1
 473,10. 渲染材质、Grasshopper 1 与核心 I/O,Render Sidebar,渲染边栏,PerspectiveAngle,,,❌ 缺失,,,R6-6
 474,10. 渲染材质、Grasshopper 1 与核心 I/O,Render Sidebar,渲染边栏,PerspectiveMatch,Match perspective projection,匹配透视投影,❌ 缺失,,,R6-6
 475,10. 渲染材质、Grasshopper 1 与核心 I/O,Plane,平面,Picture,Picture,图像,❌ 缺失,,,R6-6
@@ -492,7 +492,7 @@
 491,2. 曲线绘制与编辑,Point,点,PointGrid,Point grid,点格,✅ 已对齐,PointGrid,,R6-1
 492,10. 渲染材质、Grasshopper 1 与核心 I/O,Lights,灯光,PointLight,Create point light,建立点光源,✅ 已对齐,PointLight,,R6-6
 493,3. NURBS 曲面建模与编辑,Surface Analysis,曲面分析,PointsFromUV,Point from UV coordinates,以 UV 座标建立点,❌ 缺失,,,R6-1
-494,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,PointSnap,Point OSnap,点物件锁点,❌ 缺失,,,R6-1
+494,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,PointSnap,Point OSnap,点物件锁点,✅ 已对齐,PointSnap,,R6-1
 495,8. 几何分析与诊断修复,Collapse Mesh,折叠网格,PointsOff,,,✅ 已对齐,PointsOff,controlPoints.ts,R6-4
 496,8. 几何分析与诊断修复,Geometry Fix,几何图形修正,PointsOn,Control points on,打开控制点,✅ 已对齐,PointsOn,controlPoints.ts,R6-4
 497,10. 渲染材质、Grasshopper 1 与核心 I/O,Main1,主要 1,Polygon,"Polygon: Center, Radius",多边形: 中心点、半径,✅ 已对齐,Polygon,curve.polygon,R6-6
@@ -505,7 +505,7 @@
 504,7. 工作视窗、命名视图与显示模式,Display,显示,PrintDisplay,PrintDisplay,打印显示,❌ 缺失,,,R6-3
 505,10. 渲染材质、Grasshopper 1 与核心 I/O,Main1,主要 1,Project,Project,投影,🟡 部分对齐,,BP:nurbs.project_curve,R6-6
 506,10. 渲染材质、Grasshopper 1 与核心 I/O,Render Sidebar,渲染边栏,Projection,Toggle view projection,切换视图投影模式,🟡 部分对齐,,Kernel/BP,R6-6
-507,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,ProjectOSnap,Toggle Project-to-CPlane,切换投影至工作平面,❌ 缺失,,,R6-1
+507,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,ProjectOSnap,Toggle Project-to-CPlane,切换投影至工作平面,✅ 已对齐,ProjectOSnap,,R6-1
 508,5. 变动、UDT 空间变形与阵列,Transform,变动,ProjectToCPlane,Project to CPlane,投影至工作平面,✅ 已对齐,ProjectToCPlane,R6-1 Kernel/UI,R6-1
 509,6. 选取、可见性、图层、群组、图块与建构历史,Properties,属性,Properties,Show properties panel,显示属性面板,✅ 已对齐,ArchInspector,ArchInspector.tsx,R6-3
 510,10. 渲染材质、Grasshopper 1 与核心 I/O,Lights,灯光,PropertiesPage,Light properties,灯光属性,❌ 缺失,,,R6-6
@@ -514,7 +514,7 @@
 513,10. 渲染材质、Grasshopper 1 与核心 I/O,Tools,工具,Purge,Purge unused block definitions and layers,清除未使用的图块定义和图层,❌ 缺失,,,R6-6
 514,4. 实体建模、布尔与基础编辑,Solid Creation,建立实体,Pyramid,Pyramid,棱锥,✅ 已对齐,Pyramid,R6-1 Kernel/UI,R6-2
 515,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,QuadrangulateMesh,Quadrangulate mesh,四角化网格,❌ 缺失,,,R6-6
-516,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,QuadrantSnap,Quadrant,四分点,❌ 缺失,,,R6-1
+516,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,QuadrantSnap,Quadrant,四分点,✅ 已对齐,QuadrantSnap,,R6-1
 517,8. 几何分析与诊断修复,Analyze,分析,Radius,Radius,半径,❌ 缺失,,,R6-4
 518,3. NURBS 曲面建模与编辑,Surface Creation,建立曲面,RailRevolve,,,🟡 部分对齐,,R6-1 Kernel/UI,R6-1
 519,10. 渲染材质、Grasshopper 1 与核心 I/O,Tools,工具,ReadCommandFile,Read command file,读取指令文件,❌ 缺失,,,R6-6
@@ -535,8 +535,8 @@
 534,10. 渲染材质、Grasshopper 1 与核心 I/O,Tools,工具,ReducePointCloud,ReducePointCloud,缩减点云,❌ 缺失,,,R6-6
 535,10. 渲染材质、Grasshopper 1 与核心 I/O,Surface Tools,曲面工具,RefitTrim,RefitTrim,重新逼近已修剪曲面,❌ 缺失,,,R6-6
 536,10. 渲染材质、Grasshopper 1 与核心 I/O,Texture Tools,贴图工具,RefreshAllTextures,Refresh all textures,更新所有贴图,❌ 缺失,,,R6-6
-537,5. 变动、UDT 空间变形与阵列,Cage,变形控制器,ReleaseFromCage,Release objects from control cage,从变形控制器中释放物件,❌ 缺失,,,R6-1
-538,5. 变动、UDT 空间变形与阵列,Transform,变动,RemapCPlane,Remap to CPlane,重新对应至工作平面,❌ 缺失,,,R6-1
+537,5. 变动、UDT 空间变形与阵列,Cage,变形控制器,ReleaseFromCage,Release objects from control cage,从变形控制器中释放物件,✅ 已对齐,ReleaseFromCage,,R6-1
+538,5. 变动、UDT 空间变形与阵列,Transform,变动,RemapCPlane,Remap to CPlane,重新对应至工作平面,✅ 已对齐,RemapCPlane,,R6-1
 539,8. 几何分析与诊断修复,Geometry Fix,几何图形修正,RemoveAllNakedMicroEdges,RemoveAllNakedMicroEdges,移除所有点状外露边缘,❌ 缺失,,,R6-4
 540,2. 曲线绘制与编辑,Point Edit,点的编辑,RemoveControlPoint,Remove a control point,移除一个控制点,❌ 缺失,,,R6-1
 541,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,RemoveCrease,Remove SubD or mesh crease,移除细分物件或网格的锐边,✅ 已对齐,RemoveCrease,CLI/Kernel:subd.remove_crease,R6-6
@@ -583,9 +583,9 @@
 582,10. 渲染材质、Grasshopper 1 与核心 I/O,Main1,主要 1,Scale,Scale 3-D,三轴缩放,✅ 已对齐,Scale,transform.scale,R6-6
 583,3. NURBS 曲面建模与编辑,Organic,有机,Scale1D,Expand along X,沿着 X 展开,✅ 已对齐,Scale1D,transform.scale_xyz,R6-1
 584,10. 渲染材质、Grasshopper 1 与核心 I/O,Main1,主要 1,Scale2D,,,✅ 已对齐,Scale2D,R6-1 Kernel/UI,R6-6
-585,5. 变动、UDT 空间变形与阵列,Scale,缩放,ScaleByPlane,ScaleByPlane,在定义的平面上缩放,❌ 缺失,,,R6-1
+585,5. 变动、UDT 空间变形与阵列,Scale,缩放,ScaleByPlane,ScaleByPlane,在定义的平面上缩放,✅ 已对齐,ScaleByPlane,,R6-1
 586,5. 变动、UDT 空间变形与阵列,Scale,缩放,ScaleNU,Non-uniform scale,不等比缩放,✅ 已对齐,ScaleNU,R6-1 Kernel/UI,R6-1
-587,5. 变动、UDT 空间变形与阵列,Scale,缩放,ScalePositions,ScalePositions,缩放位置,❌ 缺失,,,R6-1
+587,5. 变动、UDT 空间变形与阵列,Scale,缩放,ScalePositions,ScalePositions,缩放位置,✅ 已对齐,ScalePositions,,R6-1
 588,9. 工程出图、尺寸标注与图纸配置,Drafting,出图,ScaleTextHeight,ScaleTextHeight,缩放文本高度,❌ 缺失,,,R6-5
 589,10. 渲染材质、Grasshopper 1 与核心 I/O,Tools,工具,ScriptEditor,ScriptEditor,脚本编辑器,❌ 缺失,,,R6-6
 590,2. 曲线绘制与编辑,Curve From Object,从物件建立曲线,Section,Section,断面线,✅ 已对齐,Section,,R6-1
@@ -598,7 +598,7 @@
 597,6. 选取、可见性、图层、群组、图块与建构历史,Select,选取,SelBox,Select by 3-D Box,以立方体选取,❌ 缺失,,,R6-3
 598,6. 选取、可见性、图层、群组、图块与建构历史,Select,选取,SelBrush,Select by brushing,以笔刷选取,❌ 缺失,,,R6-3
 599,6. 选取、可见性、图层、群组、图块与建构历史,Select Points,选取点,SelBrushPoints,Select points by brushing,以笔刷选取点,❌ 缺失,,,R6-3
-600,5. 变动、UDT 空间变形与阵列,Cage,变形控制器,SelCaptives,Select captives,选取受控制物件,❌ 缺失,,,R6-1
+600,5. 变动、UDT 空间变形与阵列,Cage,变形控制器,SelCaptives,Select captives,选取受控制物件,✅ 已对齐,SelCaptives,,R6-1
 601,6. 选取、可见性、图层、群组、图块与建构历史,Select Chain,连锁选取,SelChain,Select chain with G-0 continuity,以 G0 连续性连锁选取,❌ 缺失,,,R6-3
 602,6. 选取、可见性、图层、群组、图块与建构历史,History,建构历史,SelChildren,Select children,选取建构历史子物件,❌ 缺失,,,R6-3
 603,6. 选取、可见性、图层、群组、图块与建构历史,Select,选取,SelCircular,Select by circle,以圆形选取,❌ 缺失,,,R6-3
@@ -612,7 +612,7 @@
 611,6. 选取、可见性、图层、群组、图块与建构历史,Select Points,选取点,SelConnected,Select connected points,选取相邻的点,❌ 缺失,,,R6-3
 612,6. 选取、可见性、图层、群组、图块与建构历史,Select Points,选取点,SelControlPoint,SelControlPoint,选取控制点,❌ 缺失,,,R6-3
 613,6. 选取、可见性、图层、群组、图块与建构历史,Select Points,选取点,SelControlPointRegion,SelControlPointRegion,选取控制点范围,❌ 缺失,,,R6-3
-614,5. 变动、UDT 空间变形与阵列,Cage,变形控制器,SelControls,Select controls,选取控制物件,❌ 缺失,,,R6-1
+614,5. 变动、UDT 空间变形与阵列,Cage,变形控制器,SelControls,Select controls,选取控制物件,✅ 已对齐,SelControls,,R6-1
 615,6. 选取、可见性、图层、群组、图块与建构历史,Select Curves,选取曲线,SelCrv,Select curves,选取曲线,✅ 已对齐,SelCrv,commands.ts,R6-3
 616,9. 工程出图、尺寸标注与图纸配置,Drafting,出图,SelDim,Select dimensions,选取尺寸标注,✅ 已对齐,SelDim,,R6-5
 617,6. 选取、可见性、图层、群组、图块与建构历史,Select Dimensions,选取尺寸标注,SelDimAngular,SelDimAngular,,❌ 缺失,,,R6-3
@@ -710,11 +710,11 @@
 709,3. NURBS 曲面建模与编辑,Surface Analysis,曲面分析,ShowDirOff,,,✅ 已对齐,ShowDirOff,,R6-1
 710,8. 几何分析与诊断修复,Geometry Fix,几何图形修正,ShowEdges,Show edges,显示边缘,✅ 已对齐,ShowEdges,,R6-4
 711,8. 几何分析与诊断修复,Geometry Fix,几何图形修正,ShowEdgesOff,,,❌ 缺失,,,R6-4
-712,8. 几何分析与诊断修复,Diagnostics,检测,ShowEnds,ShowEnds,显示端点,❌ 缺失,,,R6-4
-713,8. 几何分析与诊断修复,Diagnostics,检测,ShowEndsOff,Turn off showing curve ends,关闭曲线端点显示,❌ 缺失,,,R6-4
+712,8. 几何分析与诊断修复,Diagnostics,检测,ShowEnds,ShowEnds,显示端点,✅ 已对齐,ShowEnds,,R6-4
+713,8. 几何分析与诊断修复,Diagnostics,检测,ShowEndsOff,Turn off showing curve ends,关闭曲线端点显示,✅ 已对齐,ShowEndsOff,,R6-4
 714,9. 工程出图、尺寸标注与图纸配置,Layout,图纸配置,ShowInDetail,,,❌ 缺失,,,R6-5
 715,9. 工程出图、尺寸标注与图纸配置,Layout,图纸配置,ShowLayersInDetail,HideLayersInDetail,将图层在子视图里隐藏,❌ 缺失,,,R6-5
-716,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,ShowOsnap,Show Object Snap Panel,显示物件锁点面板,❌ 缺失,,,R6-1
+716,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,ShowOsnap,Show Object Snap Panel,显示物件锁点面板,✅ 已对齐,ShowOsnap,,R6-1
 717,10. 渲染材质、Grasshopper 1 与核心 I/O,Texture Tools,贴图工具,ShowPanel,Textures,贴图,❌ 缺失,,,R6-6
 718,6. 选取、可见性、图层、群组、图块与建构历史,Select Points,选取点,ShowPt,,,❌ 缺失,,,R6-3
 719,8. 几何分析与诊断修复,Geometry Fix,几何图形修正,ShowSelected,,,✅ 已对齐,ShowSelected,,R6-4
@@ -727,14 +727,14 @@
 726,2. 曲线绘制与编辑,Curve,曲线,Sketch,Sketch,描绘,✅ 已对齐,Sketch,,R6-1
 727,4. 实体建模、布尔与基础编辑,Extrude Solid,挤出建立实体,Slab,Slab from polyline,以多重直线挤出成厚片,🟡 部分对齐,,Kernel/BP,R6-2
 728,5. 变动、UDT 空间变形与阵列,Transform,变动,Slide,Slide,滑动,✅ 已对齐,Slide,,R6-1
-729,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,SmartTrack,SmartTracking On,打开智慧轨迹,❌ 缺失,,,R6-1
+729,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,SmartTrack,SmartTracking On,打开智慧轨迹,✅ 已对齐,SmartTrack,,R6-1
 730,10. 渲染材质、Grasshopper 1 与核心 I/O,Surface Tools,曲面工具,Smash,Smash,压平,❌ 缺失,,,R6-6
 731,8. 几何分析与诊断修复,Geometry Fix,几何图形修正,Smooth,Smooth,使平滑,🟡 部分对齐,,Kernel/BP,R6-4
-732,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,SnapSize,,,❌ 缺失,,,R6-1
-733,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,SnapToLocked,SnapToLocked,锁点于锁定的物件,❌ 缺失,,,R6-1
-734,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,SnapToMeshObject,SnapToMeshObject,锁点到网格物件,❌ 缺失,,,R6-1
-735,5. 变动、UDT 空间变形与阵列,Move,移动,SoftEditCrv,Soft-edit curve,不等量编辑曲线,❌ 缺失,,,R6-1
-736,5. 变动、UDT 空间变形与阵列,Move,移动,SoftEditSrf,,,❌ 缺失,,,R6-1
+732,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,SnapSize,,,✅ 已对齐,SnapSize,,R6-1
+733,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,SnapToLocked,SnapToLocked,锁点于锁定的物件,✅ 已对齐,SnapToLocked,,R6-1
+734,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,SnapToMeshObject,SnapToMeshObject,锁点到网格物件,✅ 已对齐,SnapToMeshObject,,R6-1
+735,5. 变动、UDT 空间变形与阵列,Move,移动,SoftEditCrv,Soft-edit curve,不等量编辑曲线,✅ 已对齐,SoftEditCrv,,R6-1
+736,5. 变动、UDT 空间变形与阵列,Move,移动,SoftEditSrf,,,✅ 已对齐,SoftEditSrf,,R6-1
 737,5. 变动、UDT 空间变形与阵列,Move,移动,SoftMove,Soft move,不等量移动,✅ 已对齐,SoftMove,,R6-1
 738,10. 渲染材质、Grasshopper 1 与核心 I/O,Solid Tools,实体工具,SolidPtOn,Solid pt on,打开实体点,❌ 缺失,,,R6-6
 739,10. 渲染材质、Grasshopper 1 与核心 I/O,Sphere,球体,Sphere,"Sphere: Center, Radius",球体: 中心点、半径,✅ 已对齐,Sphere,solid.sphere/nurbs.sphere,R6-6
@@ -766,8 +766,8 @@
 765,7. 工作视窗、命名视图与显示模式,Viewport Layout,工作视窗配置,SynchronizeViews,Synchronize views,视图同步化,❌ 缺失,,,R6-3
 766,10. 渲染材质、Grasshopper 1 与核心 I/O,Tools,工具,SystemInfo,Sys Info,系统信息,❌ 缺失,,,R6-6
 767,7. 工作视窗、命名视图与显示模式,Set View,设置视图,TabVisibility,Views,视图,❌ 缺失,,,R6-3
-768,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,Tan,Tangent to,切点,🟡 部分对齐,,R6-1 Kernel/UI,R6-1
-769,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,TangentFrom,Tangent from,正切起点,❌ 缺失,,,R6-1
+768,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,Tan,Tangent to,切点,✅ 已对齐,Tan,R6-1 Kernel/UI,R6-1
+769,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,TangentFrom,Tangent from,正切起点,✅ 已对齐,TangentFrom,,R6-1
 770,5. 变动、UDT 空间变形与阵列,Transform,变动,Taper,Taper,锥状化,✅ 已对齐,Taper,R6-1 Kernel/UI,R6-1
 771,9. 工程出图、尺寸标注与图纸配置,Dimension,尺寸标注,Text,Text,文字,✅ 已对齐,Text,,R6-5
 772,10. 渲染材质、Grasshopper 1 与核心 I/O,Main1,主要 1,TextObject,Text object,文字物件,❌ 缺失,,,R6-6
@@ -805,8 +805,8 @@
 804,10. 渲染材质、Grasshopper 1 与核心 I/O,Surface Tools,曲面工具,UntrimAll,UntrimAll,,❌ 缺失,,,R6-6
 805,4. 实体建模、布尔与基础编辑,Holes,洞,UntrimHoles,Delete hole,将洞删除,✅ 已对齐,UntrimHoles,,R6-2
 806,8. 几何分析与诊断修复,Welding,熔接,Unweld,,,✅ 已对齐,Unweld,,R6-4
-807,8. 几何分析与诊断修复,Welding,熔接,UnweldEdge,,,❌ 缺失,,,R6-4
-808,8. 几何分析与诊断修复,Welding,熔接,UnweldVertex,,,❌ 缺失,,,R6-4
+807,8. 几何分析与诊断修复,Welding,熔接,UnweldEdge,,,✅ 已对齐,UnweldEdge,,R6-4
+808,8. 几何分析与诊断修复,Welding,熔接,UnweldVertex,,,✅ 已对齐,UnweldVertex,,R6-4
 809,10. 渲染材质、Grasshopper 1 与核心 I/O,Texture Mapping,贴图轴,Unwrap,Unwrap,拆解 UV,❌ 缺失,,,R6-6
 810,6. 选取、可见性、图层、群组、图块与建构历史,Block,图块,Update,UpdateBlocks,更新图块,❌ 缺失,,,R6-3
 811,9. 工程出图、尺寸标注与图纸配置,Sections,剖面,UpdateClippingDrawings,Update clipping drawings,更新截平面图纸,✅ 已对齐,UpdateClippingDrawings,,R6-5
@@ -815,7 +815,7 @@
 814,10. 渲染材质、Grasshopper 1 与核心 I/O,Surface Tools,曲面工具,VariableChamferSrf,Variable radius surface chamfer,不等距曲面斜角,❌ 缺失,,,R6-6
 815,10. 渲染材质、Grasshopper 1 与核心 I/O,Surface Tools,曲面工具,VariableFilletSrf,Variable radius surface fillet,不等距曲面圆角,❌ 缺失,,,R6-6
 816,10. 渲染材质、Grasshopper 1 与核心 I/O,Surface Tools,曲面工具,VariableOffsetSrf,Variable offset of surface,不等距偏移曲面,❌ 缺失,,,R6-6
-817,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,Vertex,Vertex,顶点,🟡 部分对齐,,Kernel/BP,R6-1
+817,1. 物件锁点、建模辅助、工作平面与操作轴,Object Snap,物件锁点,Vertex,Vertex,顶点,✅ 已对齐,Vertex,Kernel/BP,R6-1
 818,7. 工作视窗、命名视图与显示模式,Display,显示,View,,,🟡 部分对齐,,Kernel/BP,R6-3
 819,3. NURBS 曲面建模与编辑,Surface Analysis,曲面分析,ViewCaptureToClipboard,,,❌ 缺失,,,R6-1
 820,3. NURBS 曲面建模与编辑,Surface Analysis,曲面分析,ViewCaptureToFile,Capture viewport to file,捕捉工作视窗至文件,✅ 已对齐,ViewCaptureToFile,Viewport3D.tsx / render.rs,R6-1
@@ -833,8 +833,8 @@
 832,7. 工作视窗、命名视图与显示模式,Set View,设置视图,WalkAbout,WalkAbout,导览,❌ 缺失,,,R6-3
 833,2. 曲线绘制与编辑,Point Edit,点的编辑,Weight,Edit control point weight,编辑控制点权值,🟡 部分对齐,,Kernel/BP,R6-1
 834,10. 渲染材质、Grasshopper 1 与核心 I/O,STL Tools,STL 工具,Weld,Weld mesh,熔接网格,✅ 已对齐,Weld,,R6-6
-835,8. 几何分析与诊断修复,Welding,熔接,WeldEdge,Weld mesh edge,熔接网格边缘,❌ 缺失,,,R6-4
-836,8. 几何分析与诊断修复,Welding,熔接,WeldVertices,Weld mesh vertices,熔接网格顶点,❌ 缺失,,,R6-4
+835,8. 几何分析与诊断修复,Welding,熔接,WeldEdge,Weld mesh edge,熔接网格边缘,✅ 已对齐,WeldEdge,,R6-4
+836,8. 几何分析与诊断修复,Welding,熔接,WeldVertices,Weld mesh vertices,熔接网格顶点,✅ 已对齐,WeldVertices,,R6-4
 837,8. 几何分析与诊断修复,Diagnostics,检测,What,,,✅ 已对齐,What,commands.ts / CLI what,R6-4
 838,10. 渲染材质、Grasshopper 1 与核心 I/O,Tools,工具,WindowLayout,Manage UI window layout,管理 UI 视窗布局,❌ 缺失,,,R6-6
 839,4. 实体建模、布尔与基础编辑,Solid Editing,编辑实体,WireCut,Wire cut,线切割,✅ 已对齐,WireCut,,R6-2
