@@ -7675,6 +7675,18 @@ export default function App() {
           void a.executeRaw("ZoomSelected");
           return;
         }
+        if (letter === "A") {
+          const activeElement = document.activeElement as HTMLElement | null;
+          const activeIsEditable =
+            document.activeElement instanceof HTMLInputElement ||
+            document.activeElement instanceof HTMLTextAreaElement ||
+            activeElement?.isContentEditable === true;
+          if (activeIsEditable || inField) {
+            /* Focus is in a text field: let the browser select its text
+               (native Ctrl+A) instead of intercepting it as SelAll. */
+            return;
+          }
+        }
         if (objectClipboard && letter === "A") {
           e.preventDefault();
           void a.executeRaw("SelAll");

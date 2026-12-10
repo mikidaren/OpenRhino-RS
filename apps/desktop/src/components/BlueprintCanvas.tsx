@@ -251,6 +251,30 @@ function isEditableTarget(e: KeyboardEvent): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || t.isContentEditable;
 }
 
+/**
+ * Clamp the Add Node popup inside the canvas. The canvas has
+ * `overflow: hidden`, so a popup opened near the right/bottom edge
+ * (common in Split mode, where the blueprint pane is narrow/short)
+ * would otherwise be clipped. Popup width mirrors `.bp-menu`
+ * (342px); height estimates search + chips + the capped list.
+ */
+function clampMenuPosition(
+  x: number,
+  y: number,
+  containerW: number,
+  containerH: number,
+): { x: number; y: number } {
+  const margin = 12;
+  const menuW = 342;
+  const menuH = 430;
+  const maxX = Math.max(margin, containerW - menuW - margin);
+  const maxY = Math.max(margin, containerH - menuH - margin);
+  return {
+    x: Math.min(Math.max(margin, x), maxX),
+    y: Math.min(Math.max(margin, y), maxY),
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /* Numeric editing + Grasshopper-style scrubbers                       */
 /* ------------------------------------------------------------------ */
@@ -871,7 +895,13 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         if (rect) {
           const wx = (e.clientX - rect.left - panRef.current.x) / zoomRef.current;
           const wy = (e.clientY - rect.top - panRef.current.y) / zoomRef.current;
-          setMenu({ x: e.clientX - rect.left, y: e.clientY - rect.top, wx, wy });
+          const pos = clampMenuPosition(
+            e.clientX - rect.left,
+            e.clientY - rect.top,
+            rect.width,
+            rect.height,
+          );
+          setMenu({ x: pos.x, y: pos.y, wx, wy });
           setMenuSearch("");
           setMenuCategory("All");
         }
@@ -1016,7 +1046,13 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const cy = rect ? rect.height / 2 : 200;
     const wx = (cx - pan.x) / zoom;
     const wy = (cy - pan.y) / zoom;
-    setMenu({ x: Math.max(12, cx - 170), y: Math.max(12, cy - 120), wx, wy });
+    const pos = clampMenuPosition(
+      cx - 170,
+      cy - 120,
+      rect ? rect.width : cx * 2,
+      rect ? rect.height : cy * 2,
+    );
+    setMenu({ x: pos.x, y: pos.y, wx, wy });
     setMenuSearch("");
     setMenuCategory("All");
   };
@@ -1565,7 +1601,12 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         {menu && (
           <div
             className="bp-menu"
-            style={{ left: menu.x, top: menu.y }}
+            style={{
+              left: menu.x,
+              top: menu.y,
+              maxWidth: "calc(100% - 24px)",
+              maxHeight: "calc(100% - 24px)",
+            }}
             onPointerDown={(e) => e.stopPropagation()}
             onContextMenu={(e) => e.preventDefault()}
           >
@@ -1676,7 +1717,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 );
               })}
             </div>
-            <div className="bp-menu__list">
+            <div
+              className="bp-menu__list"
+              style={{ maxHeight: "min(360px, 55vh)", overflowY: "auto" }}
+            >
               {catalog.length === 0 && <div className="bp-menu__empty">Loading node catalog…</div>}
               {catalog.length > 0 && menuGroups.length === 0 && (
                 <div className="bp-menu__empty">
