@@ -55,6 +55,9 @@ export interface KeyboardActions {
   toggleBlueprintLayout: () => void;
   toggleGridSnap: () => void;
   help: () => void;
+  copySelection: () => void;
+  pasteClipboard: () => void;
+  duplicateSelection: () => void;
 }
 
 export type ModelState = ModelingAids;

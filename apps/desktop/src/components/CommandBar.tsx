@@ -625,6 +625,20 @@ export default function CommandBar({
     (interactiveSession.commandName === "Polyline" || interactiveSession.commandName === "InterpCrv") &&
     interactiveSession.pickedPoints.length >= 3;
 
+  /* Inline prompt: the prompt text replaces the idle `Command:` label inside
+     the one fixed-height row, so mounting a prompt never moves the bar. */
+  const promptActive = Boolean(interactiveSession || activePrompt);
+  const promptLabel = interactiveSession
+    ? interactiveSession.prompt
+    : activePrompt
+      ? activePrompt.spec.prompt
+      : "";
+  const promptCommandName = interactiveSession
+    ? interactiveSession.commandName
+    : activePrompt
+      ? activePrompt.spec.name
+      : "";
+
   return (
     <div className="command-bar">
       {/* Rhino command history — 2 lines, expandable to 6 */}
@@ -656,172 +670,150 @@ export default function CommandBar({
         )}
       </div>
 
-      {/* Rhino 3D interactive prompt: prompt + clickable options + hint */}
-      {interactiveSession && (
-        <div className="command-bar__prompt-options" style={{ padding: "1px 8px 2px" }}>
+      {/* Single fixed-height row. A live prompt is rendered INLINE in the
+          Command: label slot so the bar never grows or jumps by a pixel. */}
+      <div className={`command-bar__row${promptActive ? " is-prompt" : ""}`}>
+        {promptActive ? (
           <div
-            style={{
-              display: "flex",
-              alignItems: "baseline",
-              gap: 10,
-              flexWrap: "wrap",
-            }}
+            className="command-bar__prompt-inline"
+            title={
+              interactiveSession
+                ? tr("command.interactiveHint", INTERACTIVE_HINT)
+                : activePrompt
+                  ? formatCommandOptions(activePrompt.spec, activePrompt.values)
+                  : undefined
+            }
           >
+            <span className="command-bar__prompt-text">{promptLabel}</span>
             <span
-              className="command-bar__prompt-text"
-              style={{ color: "var(--text-0)", fontWeight: 700, fontSize: 12 }}
-            >
-              {interactiveSession.prompt}
-            </span>
-            <span
-              style={{
-                marginLeft: "auto",
-                fontFamily: "var(--mono)",
-                fontSize: 10.5,
-                color: "var(--text-3)",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {tr("command.interactiveHint", INTERACTIVE_HINT)}
-            </span>
-          </div>
-          <div className="command-bar__options" aria-label={tr("command.optionsAria", "Interactive command options")}>
-            <span className="command-bar__options-name">{interactiveSession.commandName}:</span>
-            <span className="command-bar__paren">(</span>
-            {interactiveOptions.map(([key, current]) => (
-              <button
-                key={key}
-                type="button"
-                className="command-option-pill"
-                disabled={disabled}
-                title={`${tr("command.set", "Set")} ${key}`}
-                onClick={() => handleInteractiveOptionClick(key, current)}
-              >
-                <span className="command-option-pill__key">{key}=</span>
-                <span className="command-option-pill__value">{current}</span>
-              </button>
-            ))}
-            {canCloseInteractive && (
-              <button
-                type="button"
-                className="command-option-pill"
-                disabled={disabled}
-                title={tr("command.closeTitle", "Close curve and finish (Close)")}
-                onClick={() => {
-                  if (onInteractiveText) submitInteractive("close");
-                }}
-              >
-                {tr("command.close", "Close")}
-              </button>
-            )}
-            {interactiveSession.pickedPoints.length > 0 && (
-              <button
-                type="button"
-                className="command-option-pill"
-                disabled={disabled}
-                title={tr("command.undoTitle", "Undo last picked point (Undo)")}
-                onClick={() => {
-                  if (onInteractiveText) submitInteractive("u");
-                }}
-              >
-                {tr("command.undo", "Undo")}
-              </button>
-            )}
-            <span className="command-bar__paren">)</span>
-            {interactiveSession.canFinishWithEnter && (
-              <button
-                type="button"
-                className="command-prompt-btn command-prompt-btn--accept"
-                disabled={disabled}
-                title={tr("command.finishTitle", "Finish (Enter/RMB)")}
-                onClick={() => {
-                  if (!submitInteractive("")) void onAcceptPrompt();
-                }}
-                style={iconBtnStyle}
-              >
-                <Check size={14} />
-              </button>
-            )}
-            <button
-              type="button"
-              className="command-prompt-btn command-prompt-btn--cancel"
-              disabled={disabled}
-              title={tr("command.cancelTitle", "Cancel (Esc)")}
-              onClick={cancelInteractive}
-              style={iconBtnStyle}
-            >
-              <X size={14} />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Legacy active prompt: Rhino's clickable ( Key=Value … ) options bar */}
-      {activePrompt && !interactiveSession && (
-        <div className="command-bar__prompt-options">
-          <div className="command-bar__prompt-text">{activePrompt.spec.prompt}</div>
-          <div
-            className="command-bar__options"
-            aria-label={tr("command.legacyOptionsAria", "Command options")}
-            title={formatCommandOptions(activePrompt.spec, activePrompt.values)}
-          >
-            <span className="command-bar__options-name">{activePrompt.spec.name}:</span>
-            <span className="command-bar__paren">(</span>
-            {(activePrompt.spec.options ?? []).map((option) => {
-              const current = activePrompt.values[option.key] ?? option.defaultValue;
-              if (editingKey === option.key) {
-                return (
-                  <span key={option.key} className="command-option-edit">
-                    <span style={{ color: "var(--text-1)" }}>{option.key}=</span>
-                    <input
-                      autoFocus
-                      className="command-option-edit__input"
-                      value={editDraft}
-                      disabled={disabled}
-                      spellCheck={false}
-                      autoComplete="off"
-                      aria-label={`${tr("command.edit", "Edit")} ${option.key}`}
-                      onChange={(e) => setEditDraft(sanitizeCommandInput(e.target.value))}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          commitEdit(true);
-                        } else if (e.key === "Escape") {
-                          e.preventDefault();
-                          cancelEdit();
-                        }
-                      }}
-                      onBlur={() => {
-                        if (!cancelEditRef.current) commitEdit(false);
-                        cancelEditRef.current = false;
-                      }}
-                      style={{ width: `${Math.max(5, editDraft.length + 2)}ch` }}
-                    />
-                  </span>
-                );
+              className="command-bar__options"
+              aria-label={
+                interactiveSession
+                  ? tr("command.optionsAria", "Interactive command options")
+                  : tr("command.legacyOptionsAria", "Command options")
               }
-              return (
-                <button
-                  key={option.key}
-                  type="button"
-                  className="command-option-pill"
-                  disabled={disabled}
-                  title={`${tr("command.set", "Set")} ${option.key} (${option.kind})`}
-                  onClick={() => startEditOption(option.key, current)}
-                >
-                  <span className="command-option-pill__key">{option.key}=</span>
-                  <span className="command-option-pill__value">{current}</span>
-                </button>
-              );
-            })}
-            <span className="command-bar__paren">)</span>
+            >
+              <span className="command-bar__options-name">{promptCommandName}:</span>
+              <span className="command-bar__paren">(</span>
+              {interactiveSession
+                ? [
+                    ...interactiveOptions.map(([key, current]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        className="command-option-pill"
+                        disabled={disabled}
+                        title={`${tr("command.set", "Set")} ${key}`}
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          handleInteractiveOptionClick(key, current);
+                        }}
+                      >
+                        <span className="command-option-pill__key">{key}=</span>
+                        <span className="command-option-pill__value">{current}</span>
+                      </button>
+                    )),
+                    canCloseInteractive ? (
+                      <button
+                        key="__close"
+                        type="button"
+                        className="command-option-pill"
+                        disabled={disabled}
+                        title={tr("command.closeTitle", "Close curve and finish (Close)")}
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          if (onInteractiveText) submitInteractive("close");
+                        }}
+                      >
+                        {tr("command.close", "Close")}
+                      </button>
+                    ) : null,
+                    interactiveSession.pickedPoints.length > 0 ? (
+                      <button
+                        key="__undo"
+                        type="button"
+                        className="command-option-pill"
+                        disabled={disabled}
+                        title={tr("command.undoTitle", "Undo last picked point (Undo)")}
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          if (onInteractiveText) submitInteractive("u");
+                        }}
+                      >
+                        {tr("command.undo", "Undo")}
+                      </button>
+                    ) : null,
+                  ]
+                : (activePrompt?.spec.options ?? []).map((option) => {
+                    const current = activePrompt?.values[option.key] ?? option.defaultValue;
+                    if (editingKey === option.key) {
+                      return (
+                        <span key={option.key} className="command-option-edit">
+                          <span style={{ color: "var(--text-1)" }}>{option.key}=</span>
+                          <input
+                            autoFocus
+                            className="command-option-edit__input"
+                            value={editDraft}
+                            disabled={disabled}
+                            spellCheck={false}
+                            autoComplete="off"
+                            aria-label={`${tr("command.edit", "Edit")} ${option.key}`}
+                            onChange={(e) => setEditDraft(sanitizeCommandInput(e.target.value))}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                commitEdit(true);
+                              } else if (e.key === "Escape") {
+                                e.preventDefault();
+                                cancelEdit();
+                              }
+                            }}
+                            onBlur={() => {
+                              if (!cancelEditRef.current) commitEdit(false);
+                              cancelEditRef.current = false;
+                            }}
+                            style={{ width: `${Math.max(5, editDraft.length + 2)}ch` }}
+                          />
+                        </span>
+                      );
+                    }
+                    return (
+                      <button
+                        key={option.key}
+                        type="button"
+                        className="command-option-pill"
+                        disabled={disabled}
+                        title={`${tr("command.set", "Set")} ${option.key} (${option.kind})`}
+                        onClick={(e) => {
+                          e.currentTarget.blur();
+                          startEditOption(option.key, current);
+                        }}
+                      >
+                        <span className="command-option-pill__key">{option.key}=</span>
+                        <span className="command-option-pill__value">{current}</span>
+                      </button>
+                    );
+                  })}
+              <span className="command-bar__paren">)</span>
+            </span>
             <span className="command-bar__prompt-actions">
               <button
                 type="button"
                 className="command-prompt-btn command-prompt-btn--accept"
                 disabled={disabled}
-                title={tr("command.acceptTitle", "Accept (Enter/Space on empty line)")}
-                onClick={() => void onAcceptPrompt()}
+                title={
+                  interactiveSession
+                    ? tr("command.finishTitle", "Finish (Enter/RMB)")
+                    : tr("command.acceptTitle", "Accept (Enter/Space on empty line)")
+                }
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  if (interactiveSession) {
+                    if (!submitInteractive("")) void onAcceptPrompt();
+                  } else {
+                    void onAcceptPrompt();
+                  }
+                }}
                 style={iconBtnStyle}
               >
                 <Check size={14} />
@@ -831,21 +823,22 @@ export default function CommandBar({
                 className="command-prompt-btn command-prompt-btn--cancel"
                 disabled={disabled}
                 title={tr("command.cancelTitle", "Cancel (Esc)")}
-                onClick={onCancelPrompt}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  if (interactiveSession) cancelInteractive();
+                  else onCancelPrompt();
+                }}
                 style={iconBtnStyle}
               >
                 <X size={14} />
               </button>
             </span>
           </div>
-        </div>
-      )}
-
-      {/* Command: line */}
-      <div className="command-bar__row">
-        <span className="command-bar__prompt">
-          <Terminal size={13} /> {tr("command.label", "Command:")}
-        </span>
+        ) : (
+          <span className="command-bar__prompt">
+            <Terminal size={13} /> {tr("command.label", "Command:")}
+          </span>
+        )}
         <div className="command-bar__input-wrap">
           {ghostSuffix && (
             <div

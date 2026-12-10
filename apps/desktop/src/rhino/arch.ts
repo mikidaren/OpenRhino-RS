@@ -62,13 +62,9 @@ export const ARCH_CATEGORIES: { id: ArchCategory; label: string; labelZh: string
   { id: "Furniture", label: "Furniture", labelZh: "家具", defaultColor: "#c48aa0" },
 ];
 
-export const DEFAULT_ARCH_LEVELS: ArchLevelDef[] = [
-  { id: "L1", name: "L1 Ground", elevation: 0.0, storyHeight: 4.2 },
-  { id: "L2", name: "L2", elevation: 4.2, storyHeight: 3.9 },
-  { id: "L3", name: "L3", elevation: 8.1, storyHeight: 3.9 },
-  { id: "L4", name: "L4", elevation: 12.0, storyHeight: 3.9 },
-  { id: "Roof", name: "Roof", elevation: 15.9, storyHeight: 3.6 },
-];
+// Blank projects start with NO floors: levels are opt-in BIM data, added
+// from the Arch Inspector in BIM mode.
+export const DEFAULT_ARCH_LEVELS: ArchLevelDef[] = [];
 
 export function getArchMaterial(id: ArchMaterialId | undefined): ArchMaterialDef {
   const fallback: ArchMaterialDef = {
@@ -225,6 +221,36 @@ export function saveRhinoOptions(opts: RhinoOptionsState): void {
 }
 
 /* ===================================================================== */
+/* Opt-in BIM / Architecture mode                                        */
+/* ===================================================================== */
+
+/** localStorage key for the opt-in BIM mode flag (default OFF). */
+export const BIM_MODE_STORAGE_KEY = "openrhino.bimMode.v1";
+/** window event dispatched whenever BIM mode changes, so every panel syncs. */
+export const BIM_MODE_EVENT = "openrhino:bimModeChanged";
+
+/** Read the persisted BIM mode flag (false by default / when unavailable). */
+export function loadBimMode(): boolean {
+  try {
+    if (typeof window === "undefined") return false;
+    return window.localStorage.getItem(BIM_MODE_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+/** Persist the BIM mode flag and notify other panels via `BIM_MODE_EVENT`. */
+export function saveBimMode(enabled: boolean): void {
+  try {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem(BIM_MODE_STORAGE_KEY, enabled ? "true" : "false");
+    window.dispatchEvent(new CustomEvent<boolean>(BIM_MODE_EVENT, { detail: enabled }));
+  } catch {
+    // Storage unavailable: the toggle still works for this session via state.
+  }
+}
+
+/* ===================================================================== */
 /* Default architectural properties for an object                        */
 /* ===================================================================== */
 
@@ -275,7 +301,7 @@ export function defaultArchProps(mesh?: TriMeshData): ArchObjectProps {
   const category = inferCategory(haystack);
   return {
     category,
-    level: "L1",
+    level: "",
     baseOffset,
     topOffset,
     mark: "",

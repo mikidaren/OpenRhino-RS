@@ -265,11 +265,29 @@ export default function MiddleMousePopup({
     if (!pinned) onClose();
   };
 
+  /* Popup pointer events must never reach the 3D viewport underneath —
+     otherwise a popup command click also fires a viewport pick / RMB repeat
+     and re-launches the command (the ExtrudeCrv duplicate-solid bug).
+     `stopPropagation` on capture-sensitive pointer AND mouse events covers
+     both React and native listeners on the wrapper below. */
+  const stopViewportEvents = (e: { stopPropagation: () => void }) => {
+    e.stopPropagation();
+  };
+
   return (
     <div
       ref={rootRef}
       role="dialog"
       aria-label={t(language, "middleMouse.aria", "Middle-mouse popup toolbar")}
+      onPointerDown={stopViewportEvents}
+      onPointerUp={stopViewportEvents}
+      onMouseDown={stopViewportEvents}
+      onMouseUp={stopViewportEvents}
+      onClick={stopViewportEvents}
+      onContextMenu={(e) => {
+        e.stopPropagation();
+        e.preventDefault();
+      }}
       style={{
         position: "fixed",
         left: clamped.x,
@@ -338,7 +356,10 @@ export default function MiddleMousePopup({
           type="button"
           aria-pressed={pinned}
           title={pinned ? "Unpin (close on outside click / Esc / run)" : "Pin popup so it stays open and draggable"}
-          onClick={onTogglePin}
+          onClick={(e) => {
+            e.currentTarget.blur();
+            onTogglePin();
+          }}
           style={{
             ...headerBtnStyle,
             color: pinned ? "var(--amber)" : "var(--text-2)",
@@ -347,7 +368,15 @@ export default function MiddleMousePopup({
         >
           {pinned ? <PinOff size={14} /> : <Pin size={14} />}
         </button>
-        <button type="button" title="Close (Esc)" onClick={onClose} style={headerBtnStyle}>
+        <button
+          type="button"
+          title="Close (Esc)"
+          onClick={(e) => {
+            e.currentTarget.blur();
+            onClose();
+          }}
+          style={headerBtnStyle}
+        >
           <X size={14} />
         </button>
       </div>
@@ -428,7 +457,20 @@ export default function MiddleMousePopup({
                       key={name}
                       type="button"
                       title={`${canonical}${aliasHint}${shortcutHint}${spec ? ` — ${spec.summary}` : ""}`}
-                      onClick={() => runCommand(canonical)}
+                      onClick={(e) => {
+                        /* Blur so a following Space/Enter never re-fires this
+                           button, and stop the click reaching the viewport. */
+                        e.currentTarget.blur();
+                        e.stopPropagation();
+                        e.preventDefault();
+                        runCommand(canonical);
+                      }}
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                      }}
+                      onMouseDown={(e) => {
+                        e.stopPropagation();
+                      }}
                       style={{
                         display: "flex",
                         flexDirection: "column",

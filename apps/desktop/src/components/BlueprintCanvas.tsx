@@ -29,7 +29,16 @@ import { t } from "../i18n";
 /* Constants                                                           */
 /* ------------------------------------------------------------------ */
 
-export const NODE_WIDTH = 238;
+/*
+ * Node width. Driven by the X/Y/Z editors: each axis is its own row
+ * (label · field · drag bar). With the 78px output column:
+ *   248 - 2*10 (body pad) - 78 (outputs) = 150px for an input row
+ *   150 - 17 (control indent) - 13 (label) - 8 (gaps) - 40 (bar)
+ *   = 72px of visible width for every axis field — well past the 52px
+ *   minimum, and still narrow enough that the 260px preset columns keep a
+ *   clear gap between nodes.
+ */
+export const NODE_WIDTH = 248;
 const HEADER_H = 36;
 const BODY_PAD_TOP = 10;
 const ROW_LINE_H = 23;
@@ -144,26 +153,26 @@ function isConnectedOutput(graph: BlueprintGraph, nodeId: string, pinId: string)
   return graph.wires.some((w) => w.from_node === nodeId && w.from_pin === pinId);
 }
 
+const SLIDER_BODY_H = 70;
+/* Must mirror .bp-vec-axis height in blueprint.css. */
+const AXIS_ROW_H = 22;
+
+function hasSliderBody(node: NodeInstance): boolean {
+  return node.kind === "input.float_slider" || node.kind === "input.int_slider";
+}
+
 function inputRowHeight(node: NodeInstance, pin: PinDef, connected: boolean): number {
   if (connected) return ROW_LINE_H;
-  if (
-    (node.kind === "input.float_slider" || node.kind === "input.int_slider") &&
-    pin.id === "value"
-  ) {
-    return 58;
-  }
-  if (
-    (node.kind === "input.float_slider" || node.kind === "input.int_slider") &&
-    (pin.id === "min" || pin.id === "max")
-  ) {
-    return 50;
-  }
   switch (pin.pin_type) {
     case "Float":
     case "Int":
+      /* pin row + field/drag-bar row */
+      return ROW_LINE_H + 32;
     case "String":
-    case "Vec3":
       return 50;
+    /* X / Y / Z: pin row + control margin/padding + three compact axis rows. */
+    case "Vec3":
+      return ROW_LINE_H + 2 + 3 + 3 * AXIS_ROW_H + 2 * 3 + 1;
     case "Bool":
       return 46;
     default:
@@ -173,12 +182,6 @@ function inputRowHeight(node: NodeInstance, pin: PinDef, connected: boolean): nu
 
 function hasInlineControl(node: NodeInstance, pin: PinDef, connected: boolean): boolean {
   if (connected) return false;
-  if (
-    (node.kind === "input.float_slider" || node.kind === "input.int_slider") &&
-    pin.id === "value"
-  ) {
-    return true;
-  }
   return ["Float", "Int", "Bool", "String", "Vec3"].includes(pin.pin_type);
 }
 
@@ -192,8 +195,9 @@ function nodeHeight(
     (s, p) => s + inputRowHeight(node, p, isConnectedInput(graph, node.id, p.id)),
     0,
   );
+  const sliderExtra = hasSliderBody(node) ? SLIDER_BODY_H : 0;
   const outputSum = spec.outputs.length * ROW_LINE_H;
-  return HEADER_H + BODY_PAD_TOP + Math.max(inputSum, outputSum, 26) + BODY_PAD_TOP;
+  return HEADER_H + BODY_PAD_TOP + Math.max(inputSum + sliderExtra, outputSum, 26) + BODY_PAD_TOP;
 }
 
 function inputAnchor(
@@ -245,6 +249,325 @@ function isEditableTarget(e: KeyboardEvent): boolean {
   if (!t) return false;
   const tag = t.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || t.isContentEditable;
+}
+
+/* ------------------------------------------------------------------ */
+/* Numeric editing + Grasshopper-style scrubbers                       */
+/* ------------------------------------------------------------------ */
+
+function formatNumber(v: number, isInt: boolean): string {
+  if (!Number.isFinite(v)) return "0";
+  if (isInt) return String(Math.round(v));
+  return String(Math.round(v * 1e6) / 1e6);
+}
+
+/** Returns null for partial drafts such as "", "-", "." or "1e". */
+function parseNumericDraft(raw: string): number | null {
+  const s = raw.trim();
+  if (!s || s === "-" || s === "+" || s === "." || s === "-." || s === "+.") return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** Nominal scrub/range window around the current value. */
+function scrubRange(value: number, isInt: boolean, fallback: number): { min: number; max: number } {
+  const lo = Math.min(0, value, fallback);
+  const hiBase = Math.max(1, Math.abs(value), Math.abs(fallback));
+  const max = isInt ? Math.max(Math.ceil(hiBase * 2), 8) : Math.max(hiBase * 2, 1);
+  return { min: lo, max };
+}
+
+/** Symmetric window for a coordinate axis, so ± is reachable from one bar. */
+function axisScrubRange(value: number): { min: number; max: number } {
+  const half = Math.max(1, Math.abs(value) * 2, Math.ceil(Math.abs(value)) + 1);
+  return { min: -half, max: half };
+}
+
+interface NumericDraftInputProps {
+  value: number;
+  isInt?: boolean;
+  ariaLabel?: string;
+  title?: string;
+  className?: string;
+  onCommit: (value: number) => void;
+}
+
+/**
+ * Grasshopper-style numeric field.
+ *
+ * Holds its own string draft while editing, so typing `-`, `5.`, clearing
+ * every digit or holding Backspace never snaps the value to `0` mid-edit (a
+ * `type="number"` DOM would sanitise `-` away before any handler could see
+ * it). Valid keystrokes commit live, so the geometry updates as you type;
+ * Enter and blur finalise, Escape discards. Pointer/mouse/key events never
+ * bubble, so canvas pan, node delete and global shortcuts cannot hijack
+ * typing.
+ */
+function NumericDraftInput({
+  value,
+  isInt = false,
+  ariaLabel,
+  title,
+  className = "bp-num-input",
+  onCommit,
+}: NumericDraftInputProps) {
+  const [draft, setDraft] = useState<string | null>(null);
+  /* Latest committed value, so blur/Enter handlers never act on a stale
+     closure value after a live typing commit re-rendered the node. */
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  /* Set by Escape so the blur that follows does not re-commit the draft the
+     user just rejected. */
+  const discardRef = useRef(false);
+  /* Value on focus: live typing already committed, so Escape has to put this
+     back rather than merely drop the draft string. */
+  const focusValueRef = useRef(value);
+
+  const normalize = (raw: string): number | null => {
+    const parsed = parseNumericDraft(raw);
+    if (parsed === null) return null;
+    return isInt ? Math.round(parsed) : parsed;
+  };
+
+  const commitDraft = (raw: string) => {
+    const next = normalize(raw);
+    if (next !== null && next !== valueRef.current) onCommit(next);
+    return next;
+  };
+
+  const step = (delta: number) => {
+    const base = valueRef.current;
+    const next = isInt ? Math.round(base + delta) : Math.round((base + delta) * 1e6) / 1e6;
+    setDraft(null);
+    if (next !== base) onCommit(next);
+  };
+
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      autoComplete="off"
+      spellCheck={false}
+      value={draft ?? formatNumber(value, isInt)}
+      className={className}
+      aria-label={ariaLabel}
+      title={title}
+      onFocus={(e) => {
+        focusValueRef.current = valueRef.current;
+        e.currentTarget.select();
+      }}
+      onChange={(e) => {
+        const raw = e.currentTarget.value;
+        setDraft(raw);
+        commitDraft(raw);
+      }}
+      onKeyDown={(e) => {
+        // Never let Delete/Backspace/Enter/arrows reach the canvas shortcuts.
+        e.stopPropagation();
+        if (e.key === "Enter") {
+          const el = e.currentTarget;
+          const next = commitDraft(el.value);
+          setDraft(null);
+          el.value = formatNumber(next ?? valueRef.current, isInt);
+          e.preventDefault();
+          el.blur();
+        } else if (e.key === "Escape") {
+          /* Cancel the whole edit: live typing already wrote each keystroke,
+             so restore the value the field had on focus. */
+          discardRef.current = true;
+          setDraft(null);
+          e.preventDefault();
+          const restore = focusValueRef.current;
+          if (restore !== valueRef.current) onCommit(restore);
+          e.currentTarget.blur();
+        } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+          e.preventDefault();
+          const unit = e.shiftKey ? 10 : e.altKey ? 0.1 : 1;
+          const delta = isInt ? Math.max(1, Math.round(unit)) : unit;
+          step(e.key === "ArrowUp" ? delta : -delta);
+        }
+      }}
+      onBlur={(e) => {
+        if (discardRef.current) {
+          discardRef.current = false;
+          setDraft(null);
+          e.currentTarget.value = formatNumber(valueRef.current, isInt);
+          return;
+        }
+        const el = e.currentTarget;
+        const next = commitDraft(el.value);
+        setDraft(null);
+        el.value = formatNumber(next ?? valueRef.current, isInt);
+      }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+    />
+  );
+}
+
+/** Compact inline drag-bar shown next to every unconnected Float/Int field. */
+function DragBar({
+  value,
+  isInt = false,
+  min,
+  max,
+  bounded = false,
+  ariaLabel,
+  onChange,
+  onReset,
+}: {
+  value: number;
+  isInt?: boolean;
+  min: number;
+  max: number;
+  /** True for real range sliders; false lets an inline field scrub past min/max. */
+  bounded?: boolean;
+  ariaLabel?: string;
+  onChange: (v: number) => void;
+  onReset?: () => void;
+}) {
+  const dragRef = useRef<{ x: number; v: number; step: number; lo: number; hi: number } | null>(
+    null,
+  );
+  const boundedRef = useRef(bounded);
+  boundedRef.current = bounded;
+  /* Follow the live window, but hold it still for the duration of a drag so
+     a window that the parent derives from the value cannot rescale the
+     mapping under the cursor mid-gesture. */
+  const rangeRef = useRef<{ min: number; max: number }>({ min, max });
+  if (!dragRef.current) rangeRef.current = { min, max };
+  const lo = rangeRef.current.min;
+  const hi = rangeRef.current.max;
+  const span = Math.max(1e-6, hi - lo);
+  const t = Math.min(1, Math.max(0, (value - lo) / span));
+  const stepBase = isInt ? Math.max(1, Math.round(span / 120)) : span / 160;
+
+  const resolve = (v: number, l: number, h: number) => {
+    /* Unbounded fields keep a sanity cap far outside the visible window, so
+       the bar can scrub past its own ends (Grasshopper behaviour) without
+       ever sending a non-finite value into the evaluator. */
+    const limit = Math.max(Math.abs(l), Math.abs(h)) * 1e4;
+    const clamped = boundedRef.current
+      ? Math.min(h, Math.max(l, v))
+      : Math.min(limit, Math.max(-limit, v));
+    return isInt ? Math.round(clamped) : Math.round(clamped * 1000) / 1000;
+  };
+
+  useEffect(() => () => document.body.classList.remove("bp-scrubbing"), []);
+
+  return (
+    <div
+      className="bp-dragbar"
+      role="slider"
+      tabIndex={0}
+      aria-label={ariaLabel}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuenow={value}
+      title="Drag to scrub · Shift = fine · Alt = coarse · Double-click resets"
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        /* preventDefault blocks the implicit focus, so claim it ourselves:
+           a focused slider keeps Delete / Backspace / letter keys from
+           reaching the canvas shortcuts while the user is scrubbing. */
+        e.currentTarget.focus();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        /* Freeze the window for the whole gesture: the parent may hand us a
+           new min/max as the value changes, which would rescale the mapping
+           mid-drag and make the scrub accelerate. */
+        dragRef.current = { x: e.clientX, v: value, step: stepBase, lo, hi };
+        document.body.classList.add("bp-scrubbing");
+      }}
+      onPointerMove={(e) => {
+        const d = dragRef.current;
+        if (!d) return;
+        const scale = e.shiftKey ? 0.1 : e.altKey ? 10 : 1;
+        onChange(resolve(d.v + (e.clientX - d.x) * d.step * scale, d.lo, d.hi));
+      }}
+      onPointerUp={(e) => {
+        dragRef.current = null;
+        document.body.classList.remove("bp-scrubbing");
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+          /* pointer already released */
+        }
+      }}
+      onPointerCancel={() => {
+        dragRef.current = null;
+        document.body.classList.remove("bp-scrubbing");
+      }}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        onReset?.();
+      }}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+          e.preventDefault();
+          onChange(resolve(value - stepBase, lo, hi));
+        } else if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+          e.preventDefault();
+          onChange(resolve(value + stepBase, lo, hi));
+        }
+      }}
+    >
+      <span className="bp-dragbar__fill" style={{ width: `${t * 100}%` }} />
+      <span className="bp-dragbar__thumb" style={{ left: `${t * 100}%` }} />
+    </div>
+  );
+}
+
+/** Coloured X / Y / Z label that scrubs its coordinate on horizontal drag. */
+function AxisScrubLabel({
+  axis,
+  value,
+  onChange,
+}: {
+  axis: "x" | "y" | "z";
+  value: number;
+  onChange: (v: number) => void;
+}) {
+  const dragRef = useRef<{ x: number; v: number } | null>(null);
+  useEffect(() => () => document.body.classList.remove("bp-scrubbing"), []);
+  return (
+    <span
+      className={`bp-vec-axis__label is-${axis}`}
+      title={`${axis.toUpperCase()} — drag to scrub · Shift ×0.1 · Alt ×10`}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        dragRef.current = { x: e.clientX, v: value };
+        document.body.classList.add("bp-scrubbing");
+      }}
+      onPointerMove={(e) => {
+        const d = dragRef.current;
+        if (!d) return;
+        const step = e.shiftKey ? 0.01 : e.altKey ? 1 : 0.1;
+        onChange(Math.round((d.v + (e.clientX - d.x) * step) * 1e4) / 1e4);
+      }}
+      onPointerUp={(e) => {
+        dragRef.current = null;
+        document.body.classList.remove("bp-scrubbing");
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+          /* pointer already released */
+        }
+      }}
+      onPointerCancel={() => {
+        dragRef.current = null;
+        document.body.classList.remove("bp-scrubbing");
+      }}
+      onDoubleClick={(e) => e.stopPropagation()}
+    >
+      {axis.toUpperCase()}
+    </span>
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -819,72 +1142,117 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   };
 
   /* ---------------- inline controls ---------------- */
+  /* Dedicated Float/Int Slider node body. These nodes expose no input pins,
+     so the control lives directly in the body rather than on a pin row. */
+  const renderSliderBody = (node: NodeInstance) => {
+    const spec = specByKind.get(node.kind);
+    const pin = spec?.outputs.find((p) => p.id === "value");
+    const isInt = node.kind === "input.int_slider";
+    let min = paramNumber(node, "min") ?? pinDefaultNumber(spec, "min") ?? 0;
+    let max = paramNumber(node, "max") ?? pinDefaultNumber(spec, "max") ?? min + 100;
+    if (!Number.isFinite(min)) min = 0;
+    if (!Number.isFinite(max) || max <= min) max = min + 100;
+    const val = pin ? numberValue(node, spec, pin, min) : min;
+    const commit = (raw: number) => {
+      const clamped = Math.min(max, Math.max(min, raw));
+      updateNodeParam(
+        node.id,
+        "value",
+        isInt
+          ? { kind: "Int", value: Math.round(clamped) }
+          : { kind: "Float", value: clamped },
+      );
+    };
+    return (
+      <div className="bp-slider-body" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="bp-slider-body__row">
+          <NumericDraftInput
+            value={val}
+            isInt={isInt}
+            className="bp-num-input bp-num-input--slider"
+            ariaLabel={`${node.label || spec?.title || "Slider"} value`}
+            title="Type a value, or drag the bar below (Shift = fine, Alt = coarse)"
+            onCommit={commit}
+          />
+          <span className="bp-slider-readout">{isInt ? Math.round(val) : Number(val.toFixed(3))}</span>
+        </div>
+        <DragBar
+          value={val}
+          isInt={isInt}
+          min={min}
+          max={max}
+          bounded
+          ariaLabel={`${node.label || spec?.title || "Slider"} drag bar`}
+          onChange={commit}
+        />
+        <div className="bp-slider-body__bounds">
+          <NumericDraftInput
+            value={min}
+            isInt={isInt}
+            className="bp-num-input bp-num-input--bound"
+            ariaLabel={`${node.label || spec?.title || "Slider"} minimum`}
+            title="Range minimum"
+            onCommit={(v) =>
+              updateNodeParam(node.id, "min", isInt ? { kind: "Int", value: Math.round(v) } : { kind: "Float", value: v })
+            }
+          />
+          <span className="bp-slider-body__bounds-dash">…</span>
+          <NumericDraftInput
+            value={max}
+            isInt={isInt}
+            className="bp-num-input bp-num-input--bound"
+            ariaLabel={`${node.label || spec?.title || "Slider"} maximum`}
+            title="Range maximum"
+            onCommit={(v) =>
+              updateNodeParam(node.id, "max", isInt ? { kind: "Int", value: Math.round(v) } : { kind: "Float", value: v })
+            }
+          />
+        </div>
+      </div>
+    );
+  };
+
   const renderControl = (node: NodeInstance, pin: PinDef) => {
     const spec = specByKind.get(node.kind);
     const stop = (e: React.PointerEvent) => e.stopPropagation();
-
-    if (
-      (node.kind === "input.float_slider" || node.kind === "input.int_slider") &&
-      pin.id === "value"
-    ) {
-      const isInt = node.kind === "input.int_slider";
-      let min = paramNumber(node, "min") ?? pinDefaultNumber(spec, "min") ?? 0;
-      let max = paramNumber(node, "max") ?? pinDefaultNumber(spec, "max") ?? min + 100;
-      if (!Number.isFinite(min)) min = 0;
-      if (!Number.isFinite(max) || max <= min) max = min + 100;
-      const val = numberValue(node, spec, pin, min);
-      const step = isInt ? 1 : (max - min) / 200 || 0.1;
-      const display = Math.abs(val) < 10 ? val.toFixed(2) : Math.abs(val) < 100 ? val.toFixed(1) : String(Math.round(val));
-      return (
-        <div className="bp-control bp-control--slider" onPointerDown={stop}>
-          <input
-            type="range"
-            min={min}
-            max={max}
-            step={step}
-            value={val}
-            onChange={(e) => {
-              const raw = parseFloat(e.target.value);
-              updateNodeParam(
-                node.id,
-                pin.id,
-                isInt
-                  ? { kind: "Int", value: Math.round(raw) }
-                  : { kind: "Float", value: raw },
-              );
-            }}
-            aria-label={`${pin.name} slider`}
-          />
-          <span className="bp-slider-readout">
-            {display}
-            <span className="bp-slider-range">
-              {min}…{max}
-            </span>
-          </span>
-        </div>
-      );
-    }
 
     switch (pin.pin_type) {
       case "Float":
       case "Int": {
         const isInt = pin.pin_type === "Int";
         const val = numberValue(node, spec, pin, 0);
+        const { min, max } = scrubRange(val, isInt, pinDefaultNumber(spec, pin.id) ?? 0);
         return (
-          <div className="bp-control" onPointerDown={stop}>
-            <input
-              type="number"
-              className="bp-num-input"
-              step={isInt ? 1 : "any"}
-              value={Number.isFinite(val) ? val : 0}
-              onChange={(e) => {
-                const raw = parseFloat(e.target.value);
+          <div className="bp-control bp-control--num" onPointerDown={stop}>
+            <NumericDraftInput
+              value={val}
+              isInt={isInt}
+              ariaLabel={pin.name}
+              onCommit={(v) =>
                 updateNodeParam(node.id, pin.id, {
                   kind: isInt ? "Int" : "Float",
-                  value: Number.isFinite(raw) ? (isInt ? Math.round(raw) : raw) : 0,
-                } as PinValue);
-              }}
-              aria-label={pin.name}
+                  value: isInt ? Math.round(v) : v,
+                } as PinValue)
+              }
+            />
+            <DragBar
+              value={val}
+              isInt={isInt}
+              min={min}
+              max={max}
+              ariaLabel={`${pin.name} drag bar`}
+              onChange={(v) =>
+                updateNodeParam(node.id, pin.id, {
+                  kind: isInt ? "Int" : "Float",
+                  value: v,
+                } as PinValue)
+              }
+              onReset={() =>
+                updateNodeParam(node.id, pin.id, {
+                  kind: isInt ? "Int" : "Float",
+                  value: pinDefaultNumber(spec, pin.id) ?? 0,
+                } as PinValue)
+              }
             />
           </div>
         );
@@ -916,6 +1284,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               className="bp-text-input"
               value={val}
               onChange={(e) => updateNodeParam(node.id, pin.id, { kind: "String", value: e.target.value })}
+              onKeyDown={(e) => e.stopPropagation()}
               aria-label={pin.name}
             />
           </div>
@@ -929,29 +1298,36 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             : pin.default_value?.kind === "Vec3"
               ? pin.default_value.value
               : { x: 0, y: 0, z: 0 };
-        const axis = (key: "x" | "y" | "z", cls: string) => (
-          <label key={key} className={`bp-vec-axis ${cls}`}>
-            <span>{key.toUpperCase()}</span>
-            <input
-              type="number"
-              step="any"
-              value={vec[key]}
-              onChange={(e) => {
-                const raw = parseFloat(e.target.value);
-                updateNodeParam(node.id, pin.id, {
-                  kind: "Vec3",
-                  value: { ...vec, [key]: Number.isFinite(raw) ? raw : 0 },
-                });
-              }}
-              aria-label={`${pin.name} ${key}`}
-            />
-          </label>
-        );
+        const setAxis = (key: "x" | "y" | "z", v: number) =>
+          updateNodeParam(node.id, pin.id, { kind: "Vec3", value: { ...vec, [key]: v } });
+        const axis = (key: "x" | "y" | "z") => {
+          const v = Number.isFinite(vec[key]) ? vec[key] : 0;
+          const { min, max } = axisScrubRange(v);
+          return (
+            <div key={key} className={`bp-vec-axis is-${key}`}>
+              <AxisScrubLabel axis={key} value={v} onChange={(nv) => setAxis(key, nv)} />
+              <NumericDraftInput
+                value={v}
+                className="bp-vec-input"
+                ariaLabel={`${pin.name} ${key}`}
+                title={`${pin.name} ${key.toUpperCase()} — drag ${key.toUpperCase()} to scrub`}
+                onCommit={(nv) => setAxis(key, nv)}
+              />
+              <DragBar
+                value={v}
+                min={min}
+                max={max}
+                ariaLabel={`${pin.name} ${key} drag bar`}
+                onChange={(nv) => setAxis(key, nv)}
+              />
+            </div>
+          );
+        };
         return (
           <div className="bp-control bp-control--vec3" onPointerDown={stop}>
-            {axis("x", "is-x")}
-            {axis("y", "is-y")}
-            {axis("z", "is-z")}
+            {axis("x")}
+            {axis("y")}
+            {axis("z")}
           </div>
         );
       }
@@ -1140,6 +1516,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                   {!spec && <div className="bp-node__unknown">Unknown kind “{node.kind}”</div>}
                   <div className="bp-node__cols">
                     <div className="bp-node__inputs">
+                      {hasSliderBody(node) && renderSliderBody(node)}
                       {(spec?.inputs ?? []).map((pin) => {
                         const connected = isConnectedInput(graph, node.id, pin.id);
                         const showControl = hasInlineControl(node, pin, connected);

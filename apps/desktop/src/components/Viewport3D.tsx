@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import * as THREE from "three";
-import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import { ChevronDown, Crosshair, Maximize2, MousePointer2 } from "lucide-react";
 import type {
   ArchObjectProps,
@@ -49,8 +48,16 @@ import {
   applyGumballDeltaToOriginals,
   buildGumballSnapshot,
   buildGumballTransformDelta,
+  gumballModeForHandleKind,
+  planarMeshNormal,
 } from "../viewport/gumball";
 import type { GumballSnapshot } from "../viewport/gumball";
+import { RhinoGumball } from "../viewport/rhinoGumball";
+import type {
+  RhinoGumballDragResult,
+  RhinoGumballHandleInfo,
+} from "../viewport/rhinoGumball";
+import { extrudeCurveLocal } from "../core/geometry/localOps";
 import { buildSceneCurve, buildSceneMesh } from "../viewport/materials";
 import type { CurveRecord, MeshRecord } from "../viewport/materials";
 import {
@@ -105,6 +112,9 @@ export interface Viewport3DProps {
   onGumballTransform?: (ids: string[], delta: GumballTransformDelta) => void;
   onGumballTransformCurves?: (ids: string[], delta: GumballTransformDelta) => void;
   onGumballModeChange?: (mode: GumballMode) => void;
+  /* U1c: Rhino Gumball extrude-dot commit (curve / planar surface extrusion
+     along the gumball +Z/normal axis; wired by App in U1e). */
+  onGumballExtrude?: (distance: number, axis: [number, number, number]) => void;
   language?: "en" | "zh-CN";
   interactiveSession?: InteractiveSessionState | null;
   interactivePreview?: InteractivePreview | null;
@@ -180,6 +190,7 @@ export default function Viewport3D({
   onGumballTransform,
   onGumballTransformCurves,
   onGumballModeChange,
+  onGumballExtrude,
   language = "en",
   interactiveSession = null,
   interactivePreview = null,
@@ -210,7 +221,7 @@ export default function Viewport3D({
   const modelRef = useRef<THREE.Group | null>(null);
   const gridRef = useRef<THREE.Group | null>(null);
   const pivotRef = useRef<THREE.Object3D | null>(null);
-  const transformRef = useRef<TransformControls | null>(null);
+  const gumballRef = useRef<RhinoGumball | null>(null);
   const panesRef = useRef<Map<CameraPreset, PaneState>>(new Map());
   const recordsRef = useRef<MeshRecord[]>([]);
   const curveRecordsRef = useRef<CurveRecord[]>([]);
@@ -226,7 +237,13 @@ export default function Viewport3D({
   const axesGroupRef = useRef<THREE.Group | null>(null);
   const hemiRef = useRef<THREE.HemisphereLight | null>(null);
   const meshesDataRef = useRef<Map<string, TriMeshData>>(new Map());
-  const subObjectDragRef = useRef<{ active: boolean; startCentroid: THREE.Vector3; distance: number }>({
+  const subObjectDragRef = useRef<{
+    active: boolean;
+    startCentroid: THREE.Vector3;
+    distance: number;
+    /* Extrude-dot drags feed an explicit distance (pivot stays put). */
+    explicit?: boolean;
+  }>({
     active: false,
     startCentroid: new THREE.Vector3(),
     distance: 0,
@@ -259,7 +276,7 @@ export default function Viewport3D({
   const [gumballCopyUi, setGumballCopyUi] = useState(false);
   const [hoverSnap, setHoverSnap] = useState<SnapHit | null>(null);
   const [hoverScreen, setHoverScreen] = useState<{ x: number; y: number } | null>(null);
-  const [pushPullUi, setPushPullUi] = useState<{ distance: number; x: number; y: number } | null>(null);
+  const [pushPullUi, setPushPullUi] = useState<{ distance: number; x: number; y: number; label?: string } | null>(null);
   /* Rhino 9 viewport title dropdown: anchored at the top-left title pill
      ("title") or above the bottom-left active-mode badge ("badge"). */
   const [titleMenuAnchor, setTitleMenuAnchor] = useState<"title" | "badge" | null>(null);
@@ -310,6 +327,9 @@ export default function Viewport3D({
   subObjectRef.current = subObjectSelection ?? null;
   const meshesDataLive: TriMeshData[] = [...(result?.meshes ?? []), ...extraMeshes];
   meshesDataRef.current = new Map(meshesDataLive.map((m) => [m.id, m]));
+  /* Live curve-data mirror (extrude ghost preview reads this through refs). */
+  const curvesDataRef = useRef<CurveData[]>([]);
+  curvesDataRef.current = [...(result?.curves ?? []), ...extraCurves];
   const callbacksRef = useRef({
     onDisplayModeChange,
     onCameraPresetChange,
@@ -322,6 +342,7 @@ export default function Viewport3D({
     onGumballTransform,
     onGumballTransformCurves,
     onGumballModeChange,
+    onGumballExtrude,
     onViewportPickPoint,
     onViewportHoverPoint,
     onInteractiveFinish,
@@ -344,6 +365,7 @@ export default function Viewport3D({
     onGumballTransform,
     onGumballTransformCurves,
     onGumballModeChange,
+    onGumballExtrude,
     onViewportPickPoint,
     onViewportHoverPoint,
     onInteractiveFinish,
@@ -377,7 +399,6 @@ export default function Viewport3D({
     gumballCopyRef.current = value;
     setGumballCopyUi(value);
   }
-  const signatureRef = useRef<string>("");
   const lastCursorRef = useRef<{ time: number; key: string }>({ time: 0, key: "" });
   const prevFitSignalRef = useRef(0);
   const prevFitSelectedSignalRef = useRef(0);
@@ -439,11 +460,6 @@ export default function Viewport3D({
   function setActivePanePreset(preset: CameraPreset) {
     activePaneRef.current = preset;
     setActivePane((prev) => (prev === preset ? prev : preset));
-    const pane = panesRef.current.get(preset);
-    const tc = transformRef.current;
-    if (tc && pane && !gumballDraggingRef.current) {
-      tc.camera = pane.camera;
-    }
     updateControlsEnabled();
   }
 
@@ -886,9 +902,13 @@ export default function Viewport3D({
     const normal = new THREE.Vector3(...sub.normal);
     if (normal.lengthSq() < 1e-14) normal.set(0, 0, 1);
     normal.normalize();
-    const displacement = pivot.position.clone().sub(subObjectDragRef.current.startCentroid);
-    const distance = displacement.dot(normal);
-    subObjectDragRef.current.distance = distance;
+    const dragState = subObjectDragRef.current;
+    /* Extrude-dot drags report an explicit distance (the pivot stays put);
+       arrow drags keep deriving it from the pivot displacement. */
+    const distance = dragState.explicit
+      ? dragState.distance
+      : pivot.position.clone().sub(dragState.startCentroid).dot(normal);
+    dragState.distance = distance;
     while (group.children.length > 0) {
       const child = group.children[0];
       group.remove(child);
@@ -940,23 +960,36 @@ export default function Viewport3D({
     if (!snap || !pivot) return;
     applyGumballDeltaToOriginals(pivot, snap);
   }
-  function startGumballDrag() {
+  function startGumballDrag(handle: RhinoGumballHandleInfo, ctrlDown: boolean) {
     const pivot = pivotRef.current;
     if (!pivot || gumballSnapshotRef.current || sessionRef.current) return;
-    /* Sub-object PushPull takes precedence over whole-object Gumball. */
     const sub0 = subObjectRef.current;
-    if (sub0 && aidsRef.current.gumball && !sessionRef.current) {
+    const isExtrude = handle.kind === "extrude";
+    /* Sub-object PushPull takes precedence for translate-class handles
+       (Rhino face drag = push/pull along the face normal). Rotate/scale
+       handles fall through to the whole-object transform below. */
+    const translateClass =
+      handle.kind === "move" || handle.kind === "plane" || handle.kind === "center" || isExtrude;
+    if (sub0 && aidsRef.current.gumball && translateClass) {
       subObjectDragRef.current = {
         active: true,
         startCentroid: new THREE.Vector3(...sub0.centroid),
         distance: 0,
+        explicit: isExtrude,
       };
       gumballDraggingRef.current = true;
+      setGumballCopy(false);
       setGumballDraggingUi(true);
       updateControlsEnabled();
       applySubObjectPushPullPreview();
       return;
     }
+    gumballDraggingRef.current = true;
+    setGumballDraggingUi(true);
+    updateControlsEnabled(); /* suppress camera orbit while dragging */
+    /* Pure extrude-dot drag: no transform snapshot — live ghost preview +
+       onGumballExtrude commit instead. */
+    if (isExtrude) return;
     const locked = new Set(lockedRef.current);
     const selected = new Set(selectedRef.current);
     const picked = recordsRef.current.filter((r) => selected.has(r.id) && !locked.has(r.id));
@@ -967,16 +1000,13 @@ export default function Viewport3D({
     );
     if (picked.length === 0 && pickedCurves.length === 0) return;
     gumballSnapshotRef.current = buildGumballSnapshot({
-      mode: aidsRef.current.gumballMode,
+      mode: gumballModeForHandleKind(handle.kind),
       pivot,
       pickedMeshes: picked,
       pickedCurves,
     });
-    gumballDraggingRef.current = true;
     /* Ctrl already held on pointer-down starts this drag in Copy mode. */
-    setGumballCopy(ctrlKeyHeldRef.current || Boolean(downInfoRef.current?.ctrlKey));
-    setGumballDraggingUi(true);
-    updateControlsEnabled(); /* suppress camera orbit while dragging */
+    setGumballCopy(ctrlDown || ctrlKeyHeldRef.current);
   }
   function finishGumballDrag() {
     /* Sub-object PushPull commit */
@@ -1035,6 +1065,171 @@ export default function Viewport3D({
   }
   function applyGumballPreviewFinal(snap: GumballSnapshot, pivot: THREE.Object3D) {
     applyGumballDeltaToOriginals(pivot, snap);
+  }
+  /* ---------------------------------------------------------------- */
+  /* Rhino Gumball extrude-dot drag: live ghost + commit               */
+  /* ---------------------------------------------------------------- */
+  function clearGumballExtrudeGhost() {
+    const group = previewGroupRef.current;
+    if (!group) return;
+    for (const child of [...group.children]) {
+      if (child.name.startsWith("gumball_extrude")) {
+        group.remove(child);
+        disposeObject(child);
+      }
+    }
+  }
+
+  function previewGumballExtrude(distance: number, axisWorld: THREE.Vector3, active: boolean) {
+    /* Sub-object face: reuse the live PushPull prism ghost + pill. */
+    if (subObjectDragRef.current.active) {
+      if (!active) return;
+      subObjectDragRef.current.distance = distance;
+      applySubObjectPushPullPreview();
+      return;
+    }
+    clearGumballExtrudeGhost();
+    if (!active) {
+      setPushPullUi(null);
+      return;
+    }
+    buildGumballExtrudeGhost(distance, axisWorld);
+  }
+
+  function buildGumballExtrudeGhost(distance: number, axisWorld: THREE.Vector3) {
+    const group = previewGroupRef.current;
+    if (!group || Math.abs(distance) <= 1e-4) return;
+    const pivot = pivotRef.current;
+    /* Dashed amber guide from the gumball along the extrude axis. */
+    if (pivot) {
+      pivot.updateMatrixWorld(true);
+      const from = new THREE.Vector3().setFromMatrixPosition(pivot.matrixWorld);
+      const to = from.clone().addScaledVector(axisWorld, distance);
+      const dash = THREE.MathUtils.clamp(Math.abs(distance) / 12, 0.25, 2);
+      const guide = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([from, to]),
+        new THREE.LineDashedMaterial({
+          color: 0xffd84d,
+          transparent: true,
+          opacity: 0.95,
+          depthTest: false,
+          dashSize: dash,
+          gapSize: dash * 0.6,
+        }),
+      );
+      guide.name = "gumball_extrude_guide";
+      guide.renderOrder = 998;
+      guide.computeLineDistances();
+      group.add(guide);
+    }
+    /* Selected curve: solid ghost extrusion along the world Z axis. */
+    const curveIds = new Set(selectedCurveRef.current);
+    const curve = curvesDataRef.current.find((c, idx) => curveIds.has(c.id ?? `curve_${idx}`));
+    if (curve && Math.abs(axisWorld.z) > 0.999 && curve.points.length > 1) {
+      try {
+        const ghostData = extrudeCurveLocal(curve, distance);
+        const geo = new THREE.BufferGeometry();
+        const pos = new Float32Array(ghostData.positions.length * 3);
+        ghostData.positions.forEach((p, i) => {
+          pos[i * 3] = p[0];
+          pos[i * 3 + 1] = p[1];
+          pos[i * 3 + 2] = p[2];
+        });
+        geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+        if (ghostData.indices && ghostData.indices.length > 0) geo.setIndex(ghostData.indices.slice());
+        geo.computeVertexNormals();
+        geo.computeBoundingSphere();
+        const ghostMesh = new THREE.Mesh(
+          geo,
+          new THREE.MeshStandardMaterial({
+            color: 0xffd84d,
+            roughness: 0.4,
+            metalness: 0.05,
+            transparent: true,
+            opacity: 0.24,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          }),
+        );
+        ghostMesh.name = "gumball_extrude_ghost";
+        ghostMesh.renderOrder = 997;
+        group.add(ghostMesh);
+        const edges = new THREE.LineSegments(
+          new THREE.EdgesGeometry(geo, 30),
+          new THREE.LineBasicMaterial({
+            color: 0xffe9a1,
+            transparent: true,
+            opacity: 0.95,
+            depthTest: false,
+          }),
+        );
+        edges.name = "gumball_extrude_ghost_edges";
+        edges.renderOrder = 998;
+        group.add(edges);
+      } catch {
+        /* ghost extrusion unavailable — guide line + pill still show */
+      }
+    } else {
+      /* Planar surface: shifted wireframe ghost along the extrude axis. */
+      const selected = new Set(selectedRef.current);
+      const meshData = [...meshesDataRef.current.values()].find((m) => selected.has(m.id));
+      if (meshData && meshData.edges.length > 0 && meshData.edges.length <= 4000) {
+        const pts: THREE.Vector3[] = [];
+        for (const p of meshData.edges) {
+          pts.push(new THREE.Vector3(p[0], p[1], p[2]).addScaledVector(axisWorld, distance));
+        }
+        const wire = new THREE.LineSegments(
+          new THREE.BufferGeometry().setFromPoints(pts),
+          new THREE.LineBasicMaterial({
+            color: 0xffd84d,
+            transparent: true,
+            opacity: 0.8,
+            depthTest: false,
+          }),
+        );
+        wire.name = "gumball_extrude_wire";
+        wire.renderOrder = 998;
+        group.add(wire);
+      }
+    }
+    /* Floating distance pill at the extrude tip. */
+    const pane = panesRef.current.get(activePaneRef.current);
+    const wrapEl = canvasWrapRef.current;
+    if (pane && wrapEl && pivot) {
+      pivot.updateMatrixWorld(true);
+      const anchor = new THREE.Vector3()
+        .setFromMatrixPosition(pivot.matrixWorld)
+        .addScaledVector(axisWorld, distance);
+      const rect = paneRectForPreset(activePaneRef.current, wrapEl.clientWidth || 1, wrapEl.clientHeight || 1);
+      const screen = projectToContainer(anchor, pane.camera, rect);
+      setPushPullUi({ distance, x: screen?.x ?? 24, y: screen?.y ?? 24, label: "Extrude" });
+    }
+  }
+
+  function commitRhinoGumballDrag(result: RhinoGumballDragResult) {
+    /* Sub-object PushPull (arrow or extrude-dot drag on a face). */
+    if (subObjectDragRef.current.active) {
+      finishGumballDrag();
+      return;
+    }
+    if (result.handle.kind === "extrude") {
+      gumballDraggingRef.current = false;
+      setGumballDraggingUi(false);
+      setGumballCopy(false);
+      clearGumballExtrudeGhost();
+      setPushPullUi(null);
+      updateControlsEnabled();
+      const d = result.distance;
+      if (Math.abs(d) > 1e-4) {
+        callbacksRef.current.onGumballExtrude?.(d, [
+          result.axisWorld.x,
+          result.axisWorld.y,
+          result.axisWorld.z,
+        ]);
+      }
+      return;
+    }
+    finishGumballDrag();
   }
   /* ================================================================== */
   /* One-time Three.js setup: renderer, panes, controls, gumball        */
@@ -1137,40 +1332,40 @@ export default function Viewport3D({
     scene.add(previewGroup);
     previewGroupRef.current = previewGroup;
 
-    /* Gumball pivot: TransformControls manipulates this identity object. */
+    /* Gumball pivot: the Rhino Gumball manipulates this identity object. */
     const pivot = new THREE.Object3D();
     pivot.name = "RhinoGumballPivot";
     scene.add(pivot);
     pivotRef.current = pivot;
+
+    /* --- Rhino 9 Gumball (all-in-one move/rotate/scale/planar/extrude) ---
+       Constructed BEFORE the pane cameras so its pointerdown listener on
+       the canvas registers ahead of OrbitControls: a grabbed handle then
+       stopImmediatePropagation()'s the event so neither orbit nor object
+       picking ever sees the gesture. */
+    const gumball = new RhinoGumball({
+      scene,
+      domElement: renderer.domElement,
+      pivot,
+      toNdc: (cx, cy) => ndcForClient(cx, cy, activePaneRef.current),
+      getCamera: () => panesRef.current.get(activePaneRef.current)?.camera ?? null,
+      isCopy: () => gumballCopyRef.current,
+      onDragStart: (handle, ctrlDown) => startGumballDrag(handle, ctrlDown),
+      onPreview: (handle) => {
+        if (handle.kind === "extrude") return;
+        applyGumballPreview();
+      },
+      onCommit: (res) => commitRhinoGumballDrag(res),
+      onExtrudePreview: (distance, axisWorld, active) =>
+        previewGumballExtrude(distance, axisWorld, active),
+    });
+    gumballRef.current = gumball;
 
     /* --- one camera + OrbitControls per preset --- */
     const startAspect = (mount.clientWidth || 1) / Math.max(1, mount.clientHeight || 1);
     const panes = createPaneCameras(renderer.domElement, startAspect);
     panesRef.current = panes;
     syncSizesRef.current = syncCameraSizes;
-
-    /* --- Rhino Gumball (TransformControls, r170 helper pattern) --- */
-    const activeInitial = panes.get(activePaneRef.current) ?? panes.get("perspective");
-    const transformControls = new TransformControls(
-      activeInitial ? activeInitial.camera : new THREE.PerspectiveCamera(),
-      renderer.domElement,
-    );
-    transformControls.setSize(0.9);
-    transformControls.enabled = false;
-    const helper = transformControls.getHelper();
-    scene.add(helper);
-    transformRef.current = transformControls;
-
-    transformControls.addEventListener("dragging-changed", (event) => {
-      if (event.value === true) {
-        startGumballDrag();
-      } else {
-        finishGumballDrag();
-      }
-    });
-    transformControls.addEventListener("objectChange", () => {
-      if (gumballDraggingRef.current) applyGumballPreview();
-    });
 
     syncCameraSizes();
     updateControlsEnabled();
@@ -1222,6 +1417,7 @@ export default function Viewport3D({
       if (layoutRef.current !== "4view") {
         const pane = panes.get(cameraPresetRef.current) ?? active;
         if (!pane) return;
+        gumballRef.current?.update(pane.camera);
         renderer.setScissorTest(false);
         renderer.setViewport(0, 0, w, h);
         renderer.render(scene, pane.camera);
@@ -1234,6 +1430,7 @@ export default function Viewport3D({
           const yBottom = h - (rect.top + rect.height); /* WebGL origin is bottom-left */
           renderer.setViewport(rect.left, yBottom, rect.width, rect.height);
           renderer.setScissor(rect.left, yBottom, rect.width, rect.height);
+          gumballRef.current?.update(pane.camera);
           renderer.render(scene, pane.camera);
         }
         renderer.setScissorTest(false);
@@ -1261,10 +1458,8 @@ export default function Viewport3D({
       panes.forEach((p) => p.controls.dispose());
       panes.clear();
       panesRef.current = new Map();
-      transformControls.detach();
-      transformControls.dispose();
-      scene.remove(helper);
-      disposeObject(helper);
+      gumball.dispose();
+      gumballRef.current = null;
       disposeObject(model);
       disposeObject(previewGroup);
       disposeObject(gridGroup);
@@ -1291,7 +1486,7 @@ export default function Viewport3D({
       pushPullPreviewRef.current = null;
       hemiRef.current = null;
       pivotRef.current = null;
-      transformRef.current = null;
+      gumballRef.current = null;
       ambientRef.current = null;
       keyLightRef.current = null;
       syncSizesRef.current = null;
@@ -1364,18 +1559,9 @@ export default function Viewport3D({
     /* Fresh materials must inherit the live section cut immediately. */
     applyClippingToModel();
 
-    /* Auto-fit only when the object set itself changes,
-       not on every selection / display tick. */
-    const signature =
-      meshes.map((m) => m.id).join("|") +
-      `#${curves.map((c, idx) => c.id || "curve_" + idx).join("|")}${extraMeshes.length}${extraCurves.length}`;
-    if (signature !== signatureRef.current) {
-      const first = signatureRef.current === "";
-      signatureRef.current = signature;
-      if (meshes.length > 0 || curves.length > 0) {
-        requestAnimationFrame(() => fitAllPanes(first));
-      }
-    }
+    /* U1c Bug #3: no auto-zoom on draw/create — the camera stays where
+       the user left it; ZE / ZS / Showcase load (fitSignal) and the
+       manual Fit buttons are the only things that re-fit the panes. */
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     result,
@@ -1773,34 +1959,34 @@ export default function Viewport3D({
   }, [subObjectSelection, result, extraMeshes, subObjectColorOpt]);
 
   /* ================================================================== */
-  /* Gumball sync: attach pivot at selection centroid, mode + snaps     */
+  /* Gumball sync: seat pivot at selection centroid, snaps + canExtrude */
   /* ================================================================== */
   useEffect(() => {
-    const tc = transformRef.current;
+    const g = gumballRef.current;
     const pivot = pivotRef.current;
-    if (!tc || !pivot) return;
+    if (!g || !pivot) return;
     const gumballSizeOpt = finiteOr(optionsRef.current?.modelingAids.gumballSize, 0);
-    if (gumballSizeOpt > 0) tc.setSize(THREE.MathUtils.clamp(gumballSizeOpt, 0.4, 1.8));
-    tc.setTranslationSnap(aids.gridSnap && aids.gridSnapStep > 0 ? aids.gridSnapStep : null);
+    g.setSize(gumballSizeOpt > 0 ? THREE.MathUtils.clamp(gumballSizeOpt, 0.4, 1.8) : 1);
+    g.setTranslateSnap(aids.gridSnap && aids.gridSnapStep > 0 ? aids.gridSnapStep : null);
     const rotSnapDeg = finiteOr(optionsRef.current?.modelingAids.orthoAngleDeg, 15);
-    tc.setRotationSnap(aids.ortho ? THREE.MathUtils.degToRad(rotSnapDeg > 0 ? rotSnapDeg : 15) : null);
+    g.setRotateSnap(aids.ortho ? THREE.MathUtils.degToRad(rotSnapDeg > 0 ? rotSnapDeg : 15) : null);
 
     if (interactiveSession) {
-      tc.detach();
-      tc.enabled = false;
+      g.setEnabled(false);
       return;
     }
     if (!aids.gumball) {
-      tc.detach();
-      tc.enabled = false;
+      g.setEnabled(false);
       return;
     }
     if (gumballDraggingRef.current) return;
 
-    /* Sub-object Gumball: seat at face centroid, translate mode, Z along normal. */
+    /* Sub-object Gumball: seat at the face centroid, Z along the face
+       normal — the extrude dot extrudes the face along that normal. */
     const sub = subObjectSelection ?? null;
+    let canExtrude = false;
     if (sub) {
-      tc.setMode("translate");
+      canExtrude = true;
       pivot.position.set(sub.centroid[0], sub.centroid[1], sub.centroid[2]);
       pivot.quaternion.identity();
       const nrm = new THREE.Vector3(...sub.normal);
@@ -1810,53 +1996,57 @@ export default function Viewport3D({
       }
       pivot.scale.set(1, 1, 1);
       pivot.updateMatrixWorld(true);
-      const paneSub = panesRef.current.get(activePaneRef.current);
-      if (paneSub) tc.camera = paneSub.camera;
-      tc.attach(pivot);
-      tc.enabled = true;
-      return;
+    } else {
+      const selected = new Set(selectedMeshIds);
+      const locked = new Set(lockedMeshIds);
+      const picked = recordsRef.current.filter((r) => selected.has(r.id) && !locked.has(r.id));
+      const selectedCurves = new Set(selectedCurveIds);
+      const lockedCurves = new Set(lockedCurveIds);
+      const pickedCurves = curveRecordsRef.current.filter(
+        (r) => selectedCurves.has(r.id) && !lockedCurves.has(r.id),
+      );
+      if (picked.length === 0 && pickedCurves.length === 0) {
+        g.setEnabled(false);
+        return;
+      }
+      const union = new THREE.Box3();
+      let first = true;
+      for (const rec of picked) {
+        rec.object.updateWorldMatrix(true, false);
+        const b = rec.box.clone().applyMatrix4(rec.object.matrixWorld);
+        if (first) union.copy(b);
+        else union.union(b);
+        first = false;
+      }
+      for (const rec of pickedCurves) {
+        rec.object.updateWorldMatrix(true, false);
+        const b = rec.box.clone().applyMatrix4(rec.object.matrixWorld);
+        if (first) union.copy(b);
+        else union.union(b);
+        first = false;
+      }
+      const center = union.getCenter(new THREE.Vector3());
+      pivot.position.copy(center);
+      pivot.quaternion.identity();
+      pivot.scale.set(1, 1, 1);
+      /* Planar surface (Rhino `Plane`): seat the extrude axis (+Z) on the
+         surface normal; curves keep world axes (extrude straight up). */
+      let planarFound = false;
+      for (const rec of picked) {
+        const mesh = meshesDataRef.current.get(rec.id);
+        if (!mesh) continue;
+        const n = planarMeshNormal(mesh);
+        if (n) {
+          pivot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+          planarFound = true;
+          break;
+        }
+      }
+      pivot.updateMatrixWorld(true);
+      canExtrude = pickedCurves.length > 0 || planarFound;
     }
-    tc.setMode(aids.gumballMode);
-
-    const selected = new Set(selectedMeshIds);
-    const locked = new Set(lockedMeshIds);
-    const picked = recordsRef.current.filter((r) => selected.has(r.id) && !locked.has(r.id));
-    const selectedCurves = new Set(selectedCurveIds);
-    const lockedCurves = new Set(lockedCurveIds);
-    const pickedCurves = curveRecordsRef.current.filter(
-      (r) => selectedCurves.has(r.id) && !lockedCurves.has(r.id),
-    );
-    if (picked.length === 0 && pickedCurves.length === 0) {
-      tc.detach();
-      tc.enabled = false;
-      return;
-    }
-    const union = new THREE.Box3();
-    let first = true;
-    for (const rec of picked) {
-      rec.object.updateWorldMatrix(true, false);
-      const b = rec.box.clone().applyMatrix4(rec.object.matrixWorld);
-      if (first) union.copy(b);
-      else union.union(b);
-      first = false;
-    }
-    for (const rec of pickedCurves) {
-      rec.object.updateWorldMatrix(true, false);
-      const b = rec.box.clone().applyMatrix4(rec.object.matrixWorld);
-      if (first) union.copy(b);
-      else union.union(b);
-      first = false;
-    }
-    const center = union.getCenter(new THREE.Vector3());
-    pivot.position.copy(center);
-    pivot.quaternion.identity();
-    pivot.scale.set(1, 1, 1);
-    pivot.updateMatrixWorld(true);
-
-    const pane = panesRef.current.get(activePaneRef.current);
-    if (pane) tc.camera = pane.camera;
-    tc.attach(pivot);
-    tc.enabled = true;
+    g.setCanExtrude(canExtrude);
+    g.setEnabled(true);
   }, [
     selectedMeshIds,
     lockedMeshIds,
@@ -1867,7 +2057,6 @@ export default function Viewport3D({
     result,
     extraMeshes,
     aids.gumball,
-    aids.gumballMode,
     aids.gridSnap,
     aids.gridSnapStep,
     aids.ortho,
@@ -1908,9 +2097,6 @@ export default function Viewport3D({
     if (viewportLayout === "single") {
       setActivePanePreset(cameraPresetRef.current);
     } else {
-      const pane = panesRef.current.get(activePaneRef.current);
-      const tc = transformRef.current;
-      if (tc && pane && !gumballDraggingRef.current) tc.camera = pane.camera;
       updateControlsEnabled();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1990,10 +2176,10 @@ export default function Viewport3D({
       if (e.button === 1) e.preventDefault();
     };
 
-    /* Capture phase on the wrapper runs BEFORE OrbitControls /
-       TransformControls (listeners on the canvas itself), so the
-       hovered pane is routed first and Ctrl+RMB dolly can disable
-       the orbit controls before they ever see the gesture. */
+    /* Capture phase on the wrapper runs BEFORE OrbitControls (listeners
+       on the canvas itself), so the hovered pane is routed first and
+       Ctrl+RMB dolly can disable the orbit controls before they ever
+       see the gesture. */
     const onDownCapture = (e: PointerEvent) => {
       const pane = paneAtClient(e.clientX, e.clientY);
       if (pane) setActivePanePreset(pane);
@@ -2005,14 +2191,15 @@ export default function Viewport3D({
       }
     };
 
-    /* Bubble phase on the wrapper runs AFTER the canvas listeners,
-       so TransformControls has already set .dragging if the pointer
-       grabbed the gumball. */
+    /* Bubble phase on the wrapper. The Rhino Gumball consumes its own
+       pointerdown on the canvas (stopImmediatePropagation before
+       OrbitControls), so a handle grab normally never reaches here;
+       the dragging check below stays as a safety net. */
     const onDown = (e: PointerEvent) => {
       const pane = paneAtClient(e.clientX, e.clientY) ?? activePaneRef.current;
       const rect = wrap.getBoundingClientRect();
       const interactiveAtDown = sessionRef.current !== null;
-      const grabbedGumball = !interactiveAtDown && !!transformRef.current?.dragging;
+      const grabbedGumball = !interactiveAtDown && !!gumballRef.current?.dragging;
       if (grabbedGumball && e.ctrlKey) setGumballCopy(true);
       let pickedId: string | null = null;
       let pickedCurveId: string | null = null;
@@ -2427,8 +2614,6 @@ export default function Viewport3D({
   const selectedCurveSetHud = new Set(selectedCurveIds);
   const firstSelectedCurve =
     allCurves.find((c, idx) => selectedCurveSetHud.has(c.id || "curve_" + idx)) ?? null;
-  const gumballModeLabel =
-    aids.gumballMode === "translate" ? "M" : aids.gumballMode === "rotate" ? "R" : "S";
   const gumballActive =
     aids.gumball &&
     !interactiveSession &&
@@ -2863,7 +3048,7 @@ export default function Viewport3D({
             boxShadow: "0 4px 14px rgba(0,0,0,0.35)",
           }}
         >
-          PushPull {pushPullUi.distance >= 0 ? "+" : ""}
+          {pushPullUi.label ?? "PushPull"} {pushPullUi.distance >= 0 ? "+" : ""}
           {pushPullUi.distance.toFixed(2)}
         </div>
       )}
@@ -3096,19 +3281,9 @@ export default function Viewport3D({
             <Crosshair size={12} /> ZS
           </button>
           {aids.gumball && !isInteractive && (
-            <div className="vp-hud__group" role="group" aria-label="Gumball mode">
-              {(["translate", "rotate", "scale"] as GumballMode[]).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  className={`vp-pill${aids.gumballMode === mode ? " is-active" : ""}`}
-                  onClick={() => onGumballModeChange?.(mode)}
-                  title={`Gumball ${mode === "translate" ? "M" : mode === "rotate" ? "R" : "S"} — ${mode}`}
-                >
-                  {mode === "translate" ? "M" : mode === "rotate" ? "R" : "S"}
-                </button>
-              ))}
-            </div>
+            <span className="vp-pill" title="Gumball: all handles live — drag arrows to move, arcs to rotate, squares to scale (Shift = uniform), center dot to move freely, amber dot to extrude">
+              Gumball
+            </span>
           )}
         </div>
         {firstSelected && (
@@ -3151,7 +3326,7 @@ export default function Viewport3D({
           )}
           {gumballActive && (
             <span style={gumballDraggingUi ? { color: "#ffd84d" } : undefined}>
-              Gumball <strong>{gumballModeLabel}</strong>
+              Gumball
               {gumballDraggingUi ? " · dragging" : ""}
             </span>
           )}

@@ -266,7 +266,7 @@ export function buildSceneMesh(args: {
       lines.name = `${threeMesh.name}__edges`;
       model.add(lines);
     } else {
-      const eGeo = new THREE.EdgesGeometry(geo, 30);
+      const eGeo = new THREE.EdgesGeometry(geo, 35);
       const lines = new THREE.LineSegments(eGeo, eMat);
       lines.name = `${threeMesh.name}__edges`;
       model.add(lines);

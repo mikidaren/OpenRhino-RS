@@ -48,12 +48,27 @@ function pinDef(
   pinType: PinType,
   direction: PinDirection,
   defaultValue: PinValue | null,
+  name?: string,
 ): PinDef {
-  return { id, name: humanize(id), pin_type: pinType, direction, default_value: defaultValue };
+  return {
+    id,
+    name: name ?? humanize(id),
+    pin_type: pinType,
+    direction,
+    default_value: defaultValue,
+  };
 }
 
 const inp = (id: string, pinType: PinType, def: PinValue | null = null): PinDef =>
   pinDef(id, pinType, "Input", def);
+/* Explicitly named input — used for the Vec3 starting-point pins so the
+   canvas reads “Center” / “Origin” / “Start” instead of a raw id. */
+const inpNamed = (
+  id: string,
+  pinType: PinType,
+  name: string,
+  def: PinValue | null = null,
+): PinDef => pinDef(id, pinType, "Input", def, name);
 const outp = (id: string, pinType: PinType, def: PinValue | null = null): PinDef =>
   pinDef(id, pinType, "Output", def);
 
@@ -180,19 +195,30 @@ export function buildCatalog(): NodeSpec[] {
     spec(
       "curve.line", "Line", "Curve", true,
       "Pure node creating a straight line curve between start and end.",
-      [inp("start", "Vec3", vecPin(0, 0, 0)), inp("end", "Vec3", vecPin(1, 0, 0))],
+      [
+        inpNamed("start", "Vec3", "Start", vecPin(0, 0, 0)),
+        inpNamed("end", "Vec3", "End", vecPin(1, 0, 0)),
+      ],
       [outp("curve", "Curve", emptyCurvePin())],
     ),
     spec(
       "curve.circle", "Circle", "Curve", true,
       "Pure node creating a closed circular curve in the XY plane at a center.",
-      [inp("center", "Vec3", vecPin(0, 0, 0)), inp("radius", "Float", fv(5)), inp("segments", "Int", iv(32))],
+      [
+        inpNamed("center", "Vec3", "Center", vecPin(0, 0, 0)),
+        inp("radius", "Float", fv(5)),
+        inp("segments", "Int", iv(32)),
+      ],
       [outp("curve", "Curve", emptyCurvePin())],
     ),
     spec(
       "curve.rectangle", "Rectangle", "Curve", true,
       "Pure node creating a closed rectangular curve in the XY plane at a center.",
-      [inp("center", "Vec3", vecPin(0, 0, 0)), inp("width", "Float", fv(10)), inp("depth", "Float", fv(10))],
+      [
+        inpNamed("center", "Vec3", "Center", vecPin(0, 0, 0)),
+        inp("width", "Float", fv(10)),
+        inp("depth", "Float", fv(10)),
+      ],
       [outp("curve", "Curve", emptyCurvePin())],
     ),
     spec(
@@ -337,7 +363,8 @@ export function buildCatalog(): NodeSpec[] {
       "Pure node creating a box solid centered at a point.",
       [
         inp("width", "Float", fv(2)), inp("depth", "Float", fv(2)),
-        inp("height", "Float", fv(2)), inp("center", "Vec3", vecPin(0, 0, 0)),
+        inp("height", "Float", fv(2)),
+        inpNamed("center", "Vec3", "Center", vecPin(0, 0, 0)),
       ],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
@@ -346,7 +373,8 @@ export function buildCatalog(): NodeSpec[] {
       "Pure node creating a capped cylinder solid rising from a base point.",
       [
         inp("radius", "Float", fv(1)), inp("height", "Float", fv(2)),
-        inp("segments", "Int", iv(32)), inp("base", "Vec3", vecPin(0, 0, 0)),
+        inp("segments", "Int", iv(32)),
+        inpNamed("base", "Vec3", "Origin", vecPin(0, 0, 0)),
       ],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
@@ -355,7 +383,7 @@ export function buildCatalog(): NodeSpec[] {
       "Pure node creating a UV sphere solid at a center.",
       [
         inp("radius", "Float", fv(1)), inp("segments", "Int", iv(24)),
-        inp("center", "Vec3", vecPin(0, 0, 0)),
+        inpNamed("center", "Vec3", "Center", vecPin(0, 0, 0)),
       ],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
@@ -364,7 +392,8 @@ export function buildCatalog(): NodeSpec[] {
       "Pure node creating a capped cone solid rising from a base point to an apex.",
       [
         inp("radius", "Float", fv(4)), inp("height", "Float", fv(10)),
-        inp("segments", "Int", iv(24)), inp("base", "Vec3", vecPin(0, 0, 0)),
+        inp("segments", "Int", iv(24)),
+        inpNamed("base", "Vec3", "Origin", vecPin(0, 0, 0)),
       ],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
@@ -374,7 +403,7 @@ export function buildCatalog(): NodeSpec[] {
       [
         inp("major_radius", "Float", fv(6)), inp("minor_radius", "Float", fv(1.8)),
         inp("u_segments", "Int", iv(28)), inp("v_segments", "Int", iv(16)),
-        inp("center", "Vec3", vecPin(0, 0, 0)),
+        inpNamed("center", "Vec3", "Center", vecPin(0, 0, 0)),
       ],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
@@ -383,7 +412,7 @@ export function buildCatalog(): NodeSpec[] {
       "Pure node creating a clean rectangular planar surface in the XY plane at a center.",
       [
         inp("width", "Float", fv(20)), inp("depth", "Float", fv(20)),
-        inp("center", "Vec3", vecPin(0, 0, 0)),
+        inpNamed("center", "Vec3", "Center", vecPin(0, 0, 0)),
       ],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),

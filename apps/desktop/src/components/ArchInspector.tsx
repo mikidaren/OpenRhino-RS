@@ -1,21 +1,20 @@
-// Revit-inspired Architect Properties & Building Schedule panel (Right Dock).
+// Rhino-style Properties panel (Right Dock) with an opt-in BIM mode.
 //
 // - Sub-Object Face/Edge card (gold accent, appears automatically when a
 //   Ctrl+Shift sub-object is selected): face area, normal, PushPull distance
 //   with Extrude / Extend / Inset / Delete one-click edits.
-// - Identity Data: name, BIM category, level, mark, phase, layer, comments.
-// - Constraints & Dimensions: base elevation / width / depth / height are
-//   editable (blur or Enter live-resizes via `onResizeMesh`); footprint,
-//   surface area, volume and triangle count are computed live.
-// - Materials & Finishes: 2×5 PBR swatch grid + custom color / roughness /
-//   metalness / opacity overrides.
-// - Quick Actions + a live Building Schedule grouped by category and level.
+// - Default (BIM mode OFF): a clean generic Object Properties panel with
+//   Name, Layer, Object Type, Dimensions & Bounds, Materials & PBR and Quick
+//   Actions. No BIM category, floors, marks or schedule.
+// - Opt-in BIM mode ON: reveals BIM Category, custom Levels (with an inline
+//   "+ Add Level" button), Mark, comments and the Building Schedule.
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import {
   ArrowUpDown,
   Box,
+  Building2,
   ChevronDown,
   ChevronRight,
   ClipboardList,
@@ -25,6 +24,7 @@ import {
   FlipHorizontal2,
   Lock,
   Move,
+  Plus,
   RotateCw,
   Trash2,
   X,
@@ -33,14 +33,17 @@ import { computeMeshStats } from "../api/bridge";
 import {
   ARCH_CATEGORIES,
   ARCH_MATERIALS,
+  BIM_MODE_EVENT,
   defaultArchProps,
   getArchMaterial,
+  loadBimMode,
+  saveBimMode,
   unitScaleLabel,
 } from "../rhino/arch";
 import type {
   ArchCategory,
+  ArchLevelDef,
   ArchObjectProps,
-  ArchPhase,
   RhinoUnitSystem,
   SubObjectSelection,
   TriMeshData,
@@ -76,6 +79,20 @@ const S = {
     display: "flex", flexDirection: "column", gap: "10px", overflowY: "auto",
     padding: "10px", color: "#d7dee8", fontSize: "13px",
     fontFamily: "'Segoe UI', Inter, system-ui, sans-serif",
+  } as CSSProperties,
+  bimBar: {
+    display: "flex", alignItems: "center", gap: "8px",
+    background: "#1b212b", border: "1px solid #2b333f", borderRadius: "8px",
+    padding: "7px 10px",
+  } as CSSProperties,
+  switchTrack: {
+    width: "36px", height: "20px", borderRadius: "999px", border: "1px solid #3a4452",
+    position: "relative", cursor: "pointer", padding: 0, flexShrink: 0,
+    transition: "background 0.12s ease",
+  } as CSSProperties,
+  switchThumb: {
+    position: "absolute", top: "2px", width: "14px", height: "14px",
+    borderRadius: "50%", background: "#ffffff", transition: "left 0.12s ease",
   } as CSSProperties,
   section: {
     background: "#1b212b", border: "1px solid #2b333f", borderRadius: "8px", overflow: "hidden",
@@ -161,6 +178,42 @@ function hexToRgbTuple(hex: string): [number, number, number] {
   if (!match) return [185, 190, 199];
   const n = Number.parseInt(match[1], 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+/**
+ * Infer the Rhino-ish object type cleanly from the mesh: SubD by name/layer,
+ * Curve for wireframe-only geometry, NURBS Solid when the triangle shell is
+ * watertight (every edge shared by exactly two faces), Surface otherwise.
+ */
+function inferObjectType(mesh: TriMeshData | undefined, triangleCount: number): string {
+  if (!mesh) return "—";
+  const haystack = `${mesh.name} ${mesh.layer}`.toLowerCase();
+  if (/(subd|sub-d|细分)/.test(haystack)) return "SubD";
+  if (triangleCount === 0) return mesh.edges.length > 0 ? "Curve" : "Empty";
+  const spatialKey = (p: [number, number, number]): string =>
+    `${Math.round(p[0] * 1e4)},${Math.round(p[1] * 1e4)},${Math.round(p[2] * 1e4)}`;
+  const tris: [number, number, number][] = [];
+  if (mesh.indices.length >= 3) {
+    for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
+      tris.push([mesh.indices[i] as number, mesh.indices[i + 1] as number, mesh.indices[i + 2] as number]);
+    }
+  } else {
+    for (let i = 0; i + 2 < mesh.positions.length; i += 3) tris.push([i, i + 1, i + 2]);
+  }
+  const edgeCounts = new Map<string, number>();
+  for (const tri of tris) {
+    const pts = tri.map((idx) => mesh.positions[idx]);
+    if (pts.some((p) => !p)) continue;
+    for (let e = 0; e < 3; e += 1) {
+      const a = spatialKey(pts[e] as [number, number, number]);
+      const b = spatialKey(pts[(e + 1) % 3] as [number, number, number]);
+      const key = a <= b ? `${a}|${b}` : `${b}|${a}`;
+      edgeCounts.set(key, (edgeCounts.get(key) ?? 0) + 1);
+    }
+  }
+  if (edgeCounts.size === 0) return "Surface";
+  for (const count of edgeCounts.values()) if (count !== 2) return "Surface";
+  return "NURBS Solid";
 }
 
 /** One-click Architectural PBR presets (Quick Architectural PBR Bar). */
@@ -293,9 +346,29 @@ export default function ArchInspector(props: ArchInspectorProps) {
   } = props;
   const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
   const tr = (key: string, fallback?: string): string => t(lang, key, fallback);
+  /** Inline bilingual label for strings that have no i18n key yet. */
+  const L = (en: string, zh: string): string => (lang === "zh-CN" ? zh : en);
 
   const [pushDistance, setPushDistance] = useState("1");
   const [insetPercent, setInsetPercent] = useState("20");
+  const [bimMode, setBimMode] = useState<boolean>(() => loadBimMode());
+  const [localLevels, setLocalLevels] = useState<ArchLevelDef[]>(levels);
+
+  // Stay in sync with the Options dialog (and any other BIM toggle) via the
+  // custom window event, and with the document levels passed by App.tsx.
+  useEffect(() => {
+    const onBimChanged = () => setBimMode(loadBimMode());
+    window.addEventListener(BIM_MODE_EVENT, onBimChanged);
+    return () => window.removeEventListener(BIM_MODE_EVENT, onBimChanged);
+  }, []);
+  useEffect(() => {
+    setLocalLevels(levels);
+  }, [levels]);
+
+  const toggleBimMode = (enabled: boolean) => {
+    setBimMode(enabled);
+    saveBimMode(enabled);
+  };
 
   const unitInfo = useMemo(() => unitScaleLabel(units), [units]);
   const factor = unitInfo.toDisplay(1);
@@ -342,6 +415,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
   const categoryDef = primaryProps
     ? (ARCH_CATEGORIES.find((c) => c.id === primaryProps.category) ?? ARCH_CATEGORIES[0])
     : undefined;
+  const objectType = inferObjectType(primary, primaryStats?.triangles ?? 0);
 
   const patchSelected = (patch: Partial<ArchObjectProps>) => {
     if (meshIds.length > 0) onUpdateArchProps(meshIds, patch);
@@ -401,13 +475,27 @@ export default function ArchInspector(props: ArchInspectorProps) {
   }, [allMeshes, archPropsMap]);
 
   const levelOptions = useMemo(() => {
-    const opts = [...levels];
+    const opts = [...localLevels];
     const current = primaryProps?.level;
     if (current && !opts.some((l) => l.id === current)) {
       opts.push({ id: current, name: current, elevation: 0, storyHeight: 0 });
     }
     return opts;
-  }, [levels, primaryProps?.level]);
+  }, [localLevels, primaryProps?.level]);
+
+  const addLevel = () => {
+    setLocalLevels((prev) => {
+      const last = prev[prev.length - 1];
+      const elevation = last ? last.elevation + (last.storyHeight || 3.9) : 0;
+      let n = prev.length + 1;
+      let id = `L${n}`;
+      while (prev.some((l) => l.id === id)) {
+        n += 1;
+        id = `L${n}`;
+      }
+      return [...prev, { id, name: id, elevation, storyHeight: 3.9 }];
+    });
+  };
 
   const layerOptions = useMemo(() => {
     const names = layers.map((l) => l.name);
@@ -437,8 +525,29 @@ export default function ArchInspector(props: ArchInspectorProps) {
     { label: tr("cmd.Delete", "Delete"), icon: <Trash2 size={13} />, command: "Delete" },
   ];
 
+  const bimToggleLabel = L("BIM / Arch Mode (Optional)", "BIM / 建筑模式 (可选)");
+
   return (
     <div style={S.root}>
+      {/* --------------------------- BIM mode switch --------------------------- */}
+      <div style={S.bimBar}>
+        <Building2 size={15} style={{ color: bimMode ? "#ffb020" : "#8fa0b5", flexShrink: 0 }} />
+        <span style={{ flex: 1, fontWeight: 600, fontSize: "12px", color: bimMode ? "#ffd166" : "#c9d3e0" }}>
+          {bimToggleLabel}
+        </span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={bimMode}
+          aria-label={bimToggleLabel}
+          title={bimToggleLabel}
+          onClick={() => toggleBimMode(!bimMode)}
+          style={{ ...S.switchTrack, background: bimMode ? "#2563eb" : "#2a323e", borderColor: bimMode ? "#2f6fed" : "#3a4452" }}
+        >
+          <span style={{ ...S.switchThumb, left: bimMode ? "18px" : "2px" }} />
+        </button>
+      </div>
+
       {/* ------------------------- Sub-object card ------------------------- */}
       {subObject && (
         <section style={S.subCard} aria-label={tr("arch.subObject", "Sub-object selection")}>
@@ -543,7 +652,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
             <Box size={22} style={{ color: "#5f7089" }} />
             <div style={{ marginTop: "6px", color: "#c9d3e0", fontWeight: 600 }}>{tr("arch.noSelection", "No object selected")}</div>
             <p style={S.hint}>
-              {tr("arch.noSelectionHint", "Click geometry in the viewport to edit its architectural properties. Ctrl+Shift+Click a face for sub-object PushPull.")}
+              {tr("arch.noSelectionHint", "Click geometry in the viewport to edit its properties. Ctrl+Shift+Click a face for sub-object PushPull.")}
             </p>
           </div>
         </section>
@@ -551,8 +660,8 @@ export default function ArchInspector(props: ArchInspectorProps) {
 
       {hasSelection && primary && primaryProps && dims && primaryStats && (
         <>
-          {/* --------------------------- Identity --------------------------- */}
-          <Section title={tr("arch.identity", "Identity Data")} badge={meshIds.length > 1 ? `${meshIds.length} ${tr("arch.selectedSuffix", "selected")}` : undefined}>
+          {/* ----------------------- Object Properties ----------------------- */}
+          <Section title={L("Object Properties", "对象属性")} badge={meshIds.length > 1 ? `${meshIds.length} ${tr("arch.selectedSuffix", "selected")}` : undefined}>
             <label style={S.field}>
               <span style={S.fieldLabel}>{tr("arch.name", "Name")}</span>
               <input
@@ -566,106 +675,27 @@ export default function ArchInspector(props: ArchInspectorProps) {
             </label>
 
             <label style={S.field}>
-              <span style={S.fieldLabel}>{tr("arch.category", "BIM Category")}</span>
-              <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <span
-                  title={categoryDef ? `${categoryDef.label} · ${categoryDef.labelZh}` : undefined}
-                  style={{
-                    width: "14px", height: "14px", borderRadius: "4px", flexShrink: 0,
-                    background: categoryDef?.defaultColor ?? "#b9bec7", border: "1px solid #39434f",
-                  }}
-                />
-                <select
-                  value={primaryProps.category}
-                  onChange={(e) => patchSelected({ category: e.target.value as ArchCategory })}
-                  style={S.select}
-                  aria-label={tr("arch.category", "BIM category")}
-                >
-                  {ARCH_CATEGORIES.map((c) => (
-                    <option key={c.id} value={c.id}>{tr(`arch.category.${c.id}`, c.label)}</option>
-                  ))}
-                </select>
-              </span>
+              <span style={S.fieldLabel}>{tr("arch.layer", "Layer")}</span>
+              <select
+                value={primary.layer}
+                onChange={(e) => onAssignLayer(meshIds, e.target.value)}
+                style={S.select}
+                aria-label="Layer"
+              >
+                {layerOptions.map((name) => (
+                  <option key={name} value={name}>{name}</option>
+                ))}
+              </select>
             </label>
 
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
-              <label style={S.field}>
-                <span style={S.fieldLabel}>{tr("arch.level", "Level")}</span>
-                <select
-                  value={primaryProps.level}
-                  onChange={(e) => patchSelected({ level: e.target.value })}
-                  style={S.select}
-                  aria-label="Building level"
-                >
-                  {levelOptions.map((level) => (
-                    <option key={level.id} value={level.id}>
-                      {level.name} {fmt(level.elevation, 1)}m
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label style={S.field}>
-                <span style={S.fieldLabel}>{tr("arch.mark", "Mark")}</span>
-                <input
-                  type="text"
-                  value={primaryProps.mark}
-                  onChange={(e) => patchSelected({ mark: e.target.value })}
-                  style={S.input}
-                  placeholder="e.g. W-101"
-                  aria-label="Mark"
-                  spellCheck={false}
-                />
-              </label>
+            <div style={{ ...S.statRow, borderBottom: "none", marginBottom: 0 }}>
+              <span style={{ color: "#8fa0b5" }}>{L("Object Type", "对象类型")}</span>
+              <strong style={{ color: "#e6edf5" }}>{objectType}</strong>
             </div>
-
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
-              <label style={S.field}>
-                <span style={S.fieldLabel}>{tr("arch.phase", "Phase")}</span>
-                <select
-                  value={primaryProps.phase}
-                  onChange={(e) => patchSelected({ phase: e.target.value as ArchPhase })}
-                  style={S.select}
-                  aria-label="Phase"
-                >
-                  <option value="Existing">{tr("arch.phaseExisting", "Existing")}</option>
-                  <option value="New Construction">{tr("arch.phaseNew", "New Construction")}</option>
-                  <option value="Demolished">{tr("arch.phaseDemolished", "Demolished")}</option>
-                </select>
-              </label>
-              <label style={S.field}>
-                <span style={S.fieldLabel}>{tr("arch.layer", "Layer")}</span>
-                <select
-                  value={primary.layer}
-                  onChange={(e) => onAssignLayer(meshIds, e.target.value)}
-                  style={S.select}
-                  aria-label="Layer"
-                >
-                  {layerOptions.map((name) => (
-                    <option key={name} value={name}>{name}</option>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            <label style={{ ...S.field, marginBottom: 0 }}>
-              <span style={S.fieldLabel}>{tr("arch.comments", "Comments")}</span>
-              <textarea
-                value={primaryProps.comments}
-                onChange={(e) => patchSelected({ comments: e.target.value })}
-                rows={2}
-                style={{ ...S.input, resize: "vertical" }}
-                aria-label="Comments"
-              />
-            </label>
-            {meshIds.length > 1 && (
-              <p style={{ ...S.hint, marginTop: "6px" }}>
-                {tr("arch.multiHint1", "Category, level, mark, phase, layer and material edits apply to all")} {meshIds.length} {tr("arch.multiHint2", "selected objects.")}
-              </p>
-            )}
           </Section>
 
-          {/* --------------------- Constraints & Dimensions -------------------- */}
-          <Section title={tr("arch.constraints", "Constraints & Dimensions")}>
+          {/* --------------------- Dimensions & Bounds -------------------- */}
+          <Section title={L("Dimensions & Bounds", "尺寸与边界")}>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
               <DimensionField
                 label={tr("arch.baseElevation", "Base Elevation")}
@@ -699,27 +729,19 @@ export default function ArchInspector(props: ArchInspectorProps) {
             <p style={{ ...S.hint, margin: "0 0 6px" }}>{tr("arch.dimensionsHint", "Typing a dimension and pressing Enter / blur resizes the element live.")}</p>
 
             <div style={S.statRow}>
-              <span style={{ color: "#8fa0b5" }}>{tr("arch.footprintArea", "Footprint Area")}</span>
+              <span style={{ color: "#8fa0b5" }}>{L("Area", "面积")}</span>
               <span>{fmt(dims.footprint * areaFactor)} {unitInfo.areaSuffix}</span>
             </div>
-            <div style={S.statRow}>
-              <span style={{ color: "#8fa0b5" }}>{tr("arch.surfaceArea", "Surface Area")}</span>
-              <span>{fmt(primaryStats.area * areaFactor)} {unitInfo.areaSuffix}</span>
-            </div>
-            <div style={S.statRow}>
+            <div style={{ ...S.statRow, borderBottom: "none" }}>
               <span style={{ color: "#8fa0b5" }}>{tr("arch.volume", "Volume")}</span>
               <span>{fmt(Math.abs(primaryStats.volume) * volFactor)} {unitInfo.volSuffix}</span>
             </div>
-            <div style={{ ...S.statRow, borderBottom: "none" }}>
-              <span style={{ color: "#8fa0b5" }}>{tr("arch.triangles", "Triangles")}</span>
-              <span>{primaryStats.triangles.toLocaleString()}</span>
-            </div>
           </Section>
 
-          {/* ------------------------ Materials & Finishes ------------------------ */}
-          <Section title={tr("arch.materials", "Materials & Finishes")}>
+          {/* ------------------------ Materials & PBR ------------------------ */}
+          <Section title={L("Materials & PBR", "材质与 PBR")}>
             <div style={{ marginBottom: "10px" }}>
-              <span style={S.fieldLabel}>Quick Architectural PBR Bar</span>
+              <span style={S.fieldLabel}>{L("Quick PBR Bar", "快捷 PBR")}</span>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
                 {ARCH_PBR_PRESETS.map((preset) => {
                   const presetHex = rgbTupleToHex(preset.color);
@@ -778,53 +800,56 @@ export default function ArchInspector(props: ArchInspectorProps) {
               </div>
             </div>
 
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "7px", marginBottom: "10px" }}>
-              {ARCH_MATERIALS.map((mat) => {
-                const active = primaryProps.materialId === mat.id;
-                return (
-                  <button
-                    key={mat.id}
-                    type="button"
-                    title={`${mat.name} · ${mat.nameZh}`}
-                    aria-pressed={active}
-                    onClick={() =>
-                      patchMaterial(
-                        { materialId: mat.id },
-                        {
-                          color: hexToRgbTuple(mat.color),
-                          opacity: mat.opacity,
-                          roughness: mat.roughness,
-                          metalness: mat.metalness,
-                        },
-                      )
-                    }
-                    style={{
-                      cursor: "pointer", display: "flex", alignItems: "center", gap: "8px",
-                      textAlign: "left", borderRadius: "8px", padding: "7px 8px",
-                      background: active ? "#24304a" : "#141a22",
-                      border: active ? "2px solid #4da3ff" : "1px solid #2b333f",
-                      color: "#d7dee8",
-                    }}
-                  >
-                    <span
+            {/* Full architectural material library is BIM-only. */}
+            {bimMode && (
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "7px", marginBottom: "10px" }}>
+                {ARCH_MATERIALS.map((mat) => {
+                  const active = primaryProps.materialId === mat.id;
+                  return (
+                    <button
+                      key={mat.id}
+                      type="button"
+                      title={`${mat.name} · ${mat.nameZh}`}
+                      aria-pressed={active}
+                      onClick={() =>
+                        patchMaterial(
+                          { materialId: mat.id },
+                          {
+                            color: hexToRgbTuple(mat.color),
+                            opacity: mat.opacity,
+                            roughness: mat.roughness,
+                            metalness: mat.metalness,
+                          },
+                        )
+                      }
                       style={{
-                        width: "26px", height: "26px", borderRadius: "6px", flexShrink: 0,
-                        background: mat.color, border: "1px solid rgba(255,255,255,0.25)",
-                        opacity: mat.opacity,
+                        cursor: "pointer", display: "flex", alignItems: "center", gap: "8px",
+                        textAlign: "left", borderRadius: "8px", padding: "7px 8px",
+                        background: active ? "#24304a" : "#141a22",
+                        border: active ? "2px solid #4da3ff" : "1px solid #2b333f",
+                        color: "#d7dee8",
                       }}
-                    />
-                    <span style={{ minWidth: 0 }}>
-                      <span style={{ display: "block", fontSize: "12px", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                        {lang === "zh-CN" ? mat.nameZh : mat.name}
+                    >
+                      <span
+                        style={{
+                          width: "26px", height: "26px", borderRadius: "6px", flexShrink: 0,
+                          background: mat.color, border: "1px solid rgba(255,255,255,0.25)",
+                          opacity: mat.opacity,
+                        }}
+                      />
+                      <span style={{ minWidth: 0 }}>
+                        <span style={{ display: "block", fontSize: "12px", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {lang === "zh-CN" ? mat.nameZh : mat.name}
+                        </span>
+                        <span style={{ display: "block", fontSize: "11px", color: "#7e8b9d", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {lang === "zh-CN" ? mat.name : mat.nameZh}
+                        </span>
                       </span>
-                      <span style={{ display: "block", fontSize: "11px", color: "#7e8b9d", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                        {lang === "zh-CN" ? mat.name : mat.nameZh}
-                      </span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             <label style={S.field}>
               <span style={S.fieldLabel}>{tr("arch.customColor", "Custom Color")}</span>
@@ -877,7 +902,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
           </Section>
 
           {/* --------------------------- Quick Actions --------------------------- */}
-          <Section title={tr("arch.quickActions", "Quick Actions")} defaultOpen={false}>
+          <Section title={tr("arch.quickActions", "Quick Actions")}>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "6px" }}>
               {quickActions.map((action) => (
                 <button
@@ -892,94 +917,207 @@ export default function ArchInspector(props: ArchInspectorProps) {
               ))}
             </div>
           </Section>
+
+          {/* --------------------------- BIM sections --------------------------- */}
+          {bimMode && (
+            <>
+              <Section title={L("BIM Identity", "BIM 信息")}>
+                <label style={S.field}>
+                  <span style={S.fieldLabel}>{tr("arch.category", "BIM Category")}</span>
+                  <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                    <span
+                      title={categoryDef ? `${categoryDef.label} · ${categoryDef.labelZh}` : undefined}
+                      style={{
+                        width: "14px", height: "14px", borderRadius: "4px", flexShrink: 0,
+                        background: categoryDef?.defaultColor ?? "#b9bec7", border: "1px solid #39434f",
+                      }}
+                    />
+                    <select
+                      value={primaryProps.category}
+                      onChange={(e) => patchSelected({ category: e.target.value as ArchCategory })}
+                      style={S.select}
+                      aria-label={tr("arch.category", "BIM category")}
+                    >
+                      {ARCH_CATEGORIES.map((c) => (
+                        <option key={c.id} value={c.id}>{tr(`arch.category.${c.id}`, c.label)}</option>
+                      ))}
+                    </select>
+                  </span>
+                </label>
+
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                  <label style={S.field}>
+                    <span style={S.fieldLabel}>{tr("arch.level", "Level")}</span>
+                    <select
+                      value={primaryProps.level}
+                      onChange={(e) => patchSelected({ level: e.target.value })}
+                      style={S.select}
+                      aria-label="Building level"
+                    >
+                      <option value="">{L("Unassigned", "未指定")}</option>
+                      {levelOptions.map((level) => (
+                        <option key={level.id} value={level.id}>
+                          {level.name} {fmt(level.elevation, 1)}m
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label style={S.field}>
+                    <span style={S.fieldLabel}>{tr("arch.mark", "Mark")}</span>
+                    <input
+                      type="text"
+                      value={primaryProps.mark}
+                      onChange={(e) => patchSelected({ mark: e.target.value })}
+                      style={S.input}
+                      placeholder="e.g. W-101"
+                      aria-label="Mark"
+                      spellCheck={false}
+                    />
+                  </label>
+                </div>
+
+                <label style={{ ...S.field, marginBottom: 0 }}>
+                  <span style={S.fieldLabel}>{tr("arch.comments", "Comments")}</span>
+                  <textarea
+                    value={primaryProps.comments}
+                    onChange={(e) => patchSelected({ comments: e.target.value })}
+                    rows={2}
+                    style={{ ...S.input, resize: "vertical" }}
+                    aria-label="Comments"
+                  />
+                </label>
+                {meshIds.length > 1 && (
+                  <p style={{ ...S.hint, marginTop: "6px" }}>
+                    {L(
+                      `Category, level, mark, layer and material edits apply to all ${meshIds.length} selected objects.`,
+                      `类别、楼层、标记、图层和材质修改将应用到全部 ${meshIds.length} 个选中对象。`,
+                    )}
+                  </p>
+                )}
+              </Section>
+
+              <Section title={L("Levels", "楼层")} badge={`${localLevels.length}`} icon={<Building2 size={14} />}>
+                {localLevels.length === 0 ? (
+                  <p style={S.hint}>
+                    {L("No levels yet. Add floors only when you need them.", "尚未添加楼层。需要时再添加。")}
+                  </p>
+                ) : (
+                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12px" }}>
+                    <thead>
+                      <tr style={{ color: "#8fa0b5", textAlign: "left" }}>
+                        <th style={{ padding: "4px 6px", borderBottom: "1px solid #2b333f" }}>{L("Level", "楼层")}</th>
+                        <th style={{ padding: "4px 6px", borderBottom: "1px solid #2b333f" }}>{L("Elevation", "标高")}</th>
+                        <th style={{ padding: "4px 6px", borderBottom: "1px solid #2b333f" }}>{L("Story height", "层高")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {localLevels.map((level) => (
+                        <tr key={level.id}>
+                          <td style={{ padding: "5px 6px", borderBottom: "1px solid #232b36" }}>{level.name}</td>
+                          <td style={{ padding: "5px 6px", borderBottom: "1px solid #232b36" }}>{fmt(level.elevation, 1)} m</td>
+                          <td style={{ padding: "5px 6px", borderBottom: "1px solid #232b36" }}>{fmt(level.storyHeight, 1)} m</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+                <button type="button" style={{ ...S.btn, width: "100%", marginTop: "8px" }} onClick={addLevel}>
+                  <Plus size={13} /> {L("Add Level", "添加楼层")}
+                </button>
+              </Section>
+            </>
+          )}
         </>
       )}
 
       {/* ------------------------- Building Schedule ------------------------- */}
-      <Section
-        title={tr("arch.schedule", "Building Schedule")}
-        icon={<ClipboardList size={14} />}
-        badge={`${allMeshes.length} ${tr("arch.objectsSuffix", "objects")}`}
-      >
-        {allMeshes.length === 0 ? (
-          <p style={S.hint}>{tr("arch.scheduleEmpty", "No architectural objects in the document yet.")}</p>
-        ) : (
-          <>
-            <div style={S.statRow}>
-              <span style={{ color: "#8fa0b5" }}>{tr("arch.totalGfa", "Total GFA / Footprint Area")}</span>
-              <strong>{fmt(schedule.totalFootprint * areaFactor)} {unitInfo.areaSuffix}</strong>
-            </div>
-            <div style={S.statRow}>
-              <span style={{ color: "#8fa0b5" }}>{tr("arch.totalVolume", "Total Volume")}</span>
-              <strong>{fmt(schedule.totalVolume * volFactor)} {unitInfo.volSuffix}</strong>
-            </div>
-            <div style={{ ...S.statRow, borderBottom: "none" }}>
-              <span style={{ color: "#8fa0b5" }}>{tr("arch.totalTriangles", "Total Triangles")}</span>
-              <span>{schedule.totalTriangles.toLocaleString()}</span>
-            </div>
+      {bimMode && (
+        <Section
+          title={tr("arch.schedule", "Building Schedule")}
+          icon={<ClipboardList size={14} />}
+          defaultOpen={false}
+          badge={`${allMeshes.length} ${tr("arch.objectsSuffix", "objects")}`}
+        >
+          {allMeshes.length === 0 ? (
+            <p style={S.hint}>{tr("arch.scheduleEmpty", "No architectural objects in the document yet.")}</p>
+          ) : (
+            <>
+              <div style={S.statRow}>
+                <span style={{ color: "#8fa0b5" }}>{tr("arch.totalGfa", "Total GFA / Footprint Area")}</span>
+                <strong>{fmt(schedule.totalFootprint * areaFactor)} {unitInfo.areaSuffix}</strong>
+              </div>
+              <div style={S.statRow}>
+                <span style={{ color: "#8fa0b5" }}>{tr("arch.totalVolume", "Total Volume")}</span>
+                <strong>{fmt(schedule.totalVolume * volFactor)} {unitInfo.volSuffix}</strong>
+              </div>
+              <div style={{ ...S.statRow, borderBottom: "none" }}>
+                <span style={{ color: "#8fa0b5" }}>{tr("arch.totalTriangles", "Total Triangles")}</span>
+                <span>{schedule.totalTriangles.toLocaleString()}</span>
+              </div>
 
-            <div style={{ color: "#8fa0b5", fontWeight: 700, fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.05em", margin: "12px 0 4px" }}>
-              {tr("arch.byCategory", "By Category")}
-            </div>
-            <table style={S.table}>
-              <colgroup>
-                <col style={{ width: "32%" }} />
-                <col style={{ width: "15%" }} />
-                <col style={{ width: "26%" }} />
-                <col style={{ width: "27%" }} />
-              </colgroup>
-              <thead>
-                <tr>
-                  <th style={S.th}>{tr("arch.colCategory", "Category")}</th>
-                  <th style={S.th}>{tr("arch.colCount", "Count")}</th>
-                  <th style={S.th}>{tr("arch.colFootprint", "Footprint")}</th>
-                  <th style={S.th}>{tr("arch.colVolume", "Volume")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {[...schedule.byCategory.entries()].map(([key, bucket]) => (
-                  <tr key={key}>
-                    <td style={S.td}>{tr(`arch.category.${key}`, key)}</td>
-                    <td style={S.td}>{bucket.count}</td>
-                    <td style={S.td}>{fmt(bucket.footprint * areaFactor)} {unitInfo.areaSuffix}</td>
-                    <td style={S.td}>{fmt(bucket.volume * volFactor)} {unitInfo.volSuffix}</td>
+              <div style={{ color: "#8fa0b5", fontWeight: 700, fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.05em", margin: "12px 0 4px" }}>
+                {tr("arch.byCategory", "By Category")}
+              </div>
+              <table style={S.table}>
+                <colgroup>
+                  <col style={{ width: "32%" }} />
+                  <col style={{ width: "15%" }} />
+                  <col style={{ width: "26%" }} />
+                  <col style={{ width: "27%" }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th style={S.th}>{tr("arch.colCategory", "Category")}</th>
+                    <th style={S.th}>{tr("arch.colCount", "Count")}</th>
+                    <th style={S.th}>{tr("arch.colFootprint", "Footprint")}</th>
+                    <th style={S.th}>{tr("arch.colVolume", "Volume")}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {[...schedule.byCategory.entries()].map(([key, bucket]) => (
+                    <tr key={key}>
+                      <td style={S.td}>{tr(`arch.category.${key}`, key)}</td>
+                      <td style={S.td}>{bucket.count}</td>
+                      <td style={S.td}>{fmt(bucket.footprint * areaFactor)} {unitInfo.areaSuffix}</td>
+                      <td style={S.td}>{fmt(bucket.volume * volFactor)} {unitInfo.volSuffix}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
 
-            <div style={{ color: "#8fa0b5", fontWeight: 700, fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.05em", margin: "12px 0 4px" }}>
-              {tr("arch.byLevel", "By Level")}
-            </div>
-            <table style={S.table}>
-              <colgroup>
-                <col style={{ width: "32%" }} />
-                <col style={{ width: "15%" }} />
-                <col style={{ width: "26%" }} />
-                <col style={{ width: "27%" }} />
-              </colgroup>
-              <thead>
-                <tr>
-                  <th style={S.th}>{tr("arch.colLevel", "Level")}</th>
-                  <th style={S.th}>{tr("arch.colCount", "Count")}</th>
-                  <th style={S.th}>{tr("arch.colFootprint", "Footprint")}</th>
-                  <th style={S.th}>{tr("arch.colVolume", "Volume")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {[...schedule.byLevel.entries()].map(([key, bucket]) => (
-                  <tr key={key}>
-                    <td style={S.td}>{key}</td>
-                    <td style={S.td}>{bucket.count}</td>
-                    <td style={S.td}>{fmt(bucket.footprint * areaFactor)} {unitInfo.areaSuffix}</td>
-                    <td style={S.td}>{fmt(bucket.volume * volFactor)} {unitInfo.volSuffix}</td>
+              <div style={{ color: "#8fa0b5", fontWeight: 700, fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.05em", margin: "12px 0 4px" }}>
+                {tr("arch.byLevel", "By Level")}
+              </div>
+              <table style={S.table}>
+                <colgroup>
+                  <col style={{ width: "32%" }} />
+                  <col style={{ width: "15%" }} />
+                  <col style={{ width: "26%" }} />
+                  <col style={{ width: "27%" }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th style={S.th}>{tr("arch.colLevel", "Level")}</th>
+                    <th style={S.th}>{tr("arch.colCount", "Count")}</th>
+                    <th style={S.th}>{tr("arch.colFootprint", "Footprint")}</th>
+                    <th style={S.th}>{tr("arch.colVolume", "Volume")}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </>
-        )}
-      </Section>
+                </thead>
+                <tbody>
+                  {[...schedule.byLevel.entries()].map(([key, bucket]) => (
+                    <tr key={key}>
+                      <td style={S.td}>{key}</td>
+                      <td style={S.td}>{bucket.count}</td>
+                      <td style={S.td}>{fmt(bucket.footprint * areaFactor)} {unitInfo.areaSuffix}</td>
+                      <td style={S.td}>{fmt(bucket.volume * volFactor)} {unitInfo.volSuffix}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          )}
+        </Section>
+      )}
     </div>
   );
 }

@@ -80,7 +80,11 @@ function RibbonCommandButton({
       className="rhino-ribbon-command"
       title={tooltipFor(name, language)}
       aria-label={canonical}
-      onClick={() => onRunCommand(canonical)}
+      onClick={(e) => {
+        /* Blur: a focused button would swallow Space/Enter as a re-click. */
+        e.currentTarget.blur();
+        onRunCommand(canonical);
+      }}
       style={ribbonCommandBtnStyle}
     >
       <span className="rhino-ribbon-command__icon">
@@ -127,7 +131,10 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
               aria-selected={active}
               className={`rhino-ribbon-tab${active ? " is-active" : ""}`}
               title={`${tabLabel} ${tr("ribbon.tabTitleSuffix", "tab")}`}
-              onClick={() => onTabChange(id)}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onTabChange(id);
+              }}
               style={{ padding: "2px 8px", fontSize: 11 }}
             >
               <span className="rhino-ribbon-tab__icon">
@@ -143,7 +150,10 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
             type="button"
             className="rhino-ribbon-btn rhino-ribbon-btn--freecad"
             title={tr("topbar.freecadBridgeTitle", "Open the FreeCAD Live Bridge")}
-            onClick={onOpenFreeCad}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenFreeCad();
+            }}
             style={{ padding: "2px 7px", fontSize: 11 }}
           >
             <SquareDashed size={11} />
@@ -153,7 +163,10 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
             type="button"
             className="rhino-ribbon-btn rhino-ribbon-btn--shortcuts"
             title={tr("topbar.shortcutsTitle", "Keyboard shortcuts cheat sheet")}
-            onClick={onOpenShortcuts}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenShortcuts();
+            }}
             style={{ padding: "2px 7px", fontSize: 11 }}
           >
             <Keyboard size={11} />
@@ -164,7 +177,8 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
             className="rhino-ribbon-btn rhino-ribbon-btn--options"
             title={tooltipFor("Options", lang)}
             aria-label={tr("topbar.optionsAria", "Rhino Options (Ctrl+,)")}
-            onClick={() => {
+            onClick={(e) => {
+              e.currentTarget.blur();
               if (onOpenOptions) onOpenOptions();
               else onRunCommand("Options");
             }}
@@ -208,7 +222,10 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                 className={`rhino-seg__btn rhino-ribbon-seg__btn${displayMode === mode ? " is-active" : ""}`}
                 aria-pressed={displayMode === mode}
                 title={tooltipFor(command, lang)}
-                onClick={() => onRunCommand(command)}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onRunCommand(command);
+                }}
                 style={{ padding: "2px 5px", fontSize: 10.5 }}
               >
                 <Icon size={11} />
@@ -223,7 +240,10 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                 className={`rhino-seg__btn rhino-ribbon-seg__btn${viewportLayout === "single" ? " is-active" : ""}`}
                 aria-pressed={viewportLayout === "single"}
                 title={tr("ribbon.singleTitle", "Single Perspective viewport [Perspective]")}
-                onClick={() => onRunCommand("Perspective")}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onRunCommand("Perspective");
+                }}
                 style={{ padding: "2px 6px", fontSize: 10.5 }}
               >
                 <Monitor size={11} />
@@ -234,7 +254,10 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                 className={`rhino-seg__btn rhino-ribbon-seg__btn${viewportLayout === "4view" ? " is-active" : ""}`}
                 aria-pressed={viewportLayout === "4view"}
                 title={tooltipFor("4View", lang)}
-                onClick={() => onRunCommand("4View")}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onRunCommand("4View");
+                }}
                 style={{ padding: "2px 6px", fontSize: 10.5 }}
               >
                 <LayoutDashboard size={11} />
@@ -246,7 +269,10 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
               className={`rhino-gumball-toggle${gumballEnabled ? " is-on" : ""}`}
               aria-pressed={gumballEnabled}
               title={`${tooltipFor("Gumball", lang)} — ${gumballEnabled ? tr("ribbon.currentlyOn", "currently on") : tr("ribbon.currentlyOff", "currently off")}`}
-              onClick={() => onRunCommand("Gumball")}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onRunCommand("Gumball");
+              }}
               style={{ padding: "2px 7px", fontSize: 10.5 }}
             >
               <Axis3d size={11} />
@@ -394,7 +420,8 @@ export function RhinoLeftSidebar(props: RhinoLeftSidebarProps): JSX.Element {
                 onPointerUp={clearLongPress}
                 onPointerLeave={clearLongPress}
                 onPointerCancel={clearLongPress}
-                onClick={() => {
+                onClick={(e) => {
+                  e.currentTarget.blur();
                   if (longPressFired.current) {
                     longPressFired.current = false;
                     return;
@@ -417,6 +444,7 @@ export function RhinoLeftSidebar(props: RhinoLeftSidebarProps): JSX.Element {
                 aria-expanded={isOpen}
                 style={cornerBtnStyle}
                 onClick={(e) => {
+                  e.currentTarget.blur();
                   e.stopPropagation();
                   if (isOpen) closeFlyout();
                   else openFlyout(slot, slotRefs.current[slot.id]);
@@ -451,7 +479,10 @@ export function RhinoLeftSidebar(props: RhinoLeftSidebarProps): JSX.Element {
               className="rhino-flyout-panel__close"
               aria-label={tr("common.close", "Close")}
               title={tr("common.close", "Close")}
-              onClick={closeFlyout}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                closeFlyout();
+              }}
             >
               <X size={12} />
             </button>
@@ -469,7 +500,10 @@ export function RhinoLeftSidebar(props: RhinoLeftSidebarProps): JSX.Element {
                   role="menuitem"
                   className={`rhino-flyout-cell${isActive ? " is-active" : ""}`}
                   title={tooltipFor(canonical, lang)}
-                  onClick={() => runSlotCommand(canonical)}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    runSlotCommand(canonical);
+                  }}
                 >
                   <span className="rhino-flyout-cell__icon">
                     <Icon size={16} strokeWidth={1.6} />

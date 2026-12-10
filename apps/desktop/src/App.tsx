@@ -26,6 +26,7 @@ import type { RibbonTabId } from "./components/RhinoToolbars";
 import RhinoStatusBar from "./components/RhinoStatusBar";
 import KineticTimeline from "./components/KineticTimeline";
 import { RhinoMenuBar } from "./components/RhinoMenuBar";
+import { planarMeshNormal } from "./viewport/gumball";
 import NamedViewsPopover from "./components/NamedViewsPopover";
 import type { NamedViewBookmark } from "./components/NamedViewsPopover";
 import FreeCADModal from "./components/FreeCADModal";
@@ -278,6 +279,15 @@ export default function App() {
   const [mmbPosition, setMmbPosition] = useState({ x: 160, y: 140 });
   const [mmbPinned, setMmbPinned] = useState(false);
 
+  /* ---- Rhino 9 `NamedView` camera bookmarks ---- */
+  const [namedViews, setNamedViews] = useState<NamedViewBookmark[]>(() => loadNamedViews());
+  const [namedViewsOpen, setNamedViewsOpen] = useState(false);
+  const [restoreCameraSignal, setRestoreCameraSignal] = useState<RestoreCameraSignal | null>(null);
+  const captureCameraRef = useRef<(() => CapturedCamera | null) | null>(null);
+  const namedViewSeqRef = useRef(0);
+  const namedViewsOpenRef = useRef(false);
+  const namedViewsRef = useRef<NamedViewBookmark[]>([]);
+
   const [freeCadOpen, setFreeCadOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [rightDockOpen, setRightDockOpen] = useState(false);
@@ -347,6 +357,14 @@ export default function App() {
   const turntableRef = useRef(turntable);
   turntableRef.current = turntable;
   const lastCurveRef = useRef<CurveData | null>(null);
+  /* Timestamp of the last interactive-command geometry commit. A RMB click
+     that finishes an interactive command must not immediately relaunch it. */
+  const lastInteractiveCommitAtRef = useRef(0);
+  /* True while `executeParsed` is running because of a repeat (RMB / Enter
+     on an empty line) — repeats must never invent geometry sources. */
+  const repeatingRef = useRef(false);
+  /* Ctrl+C / Ctrl+V clipboard (cloned scene geometry). */
+  const clipboardRef = useRef<{ meshes: TriMeshData[]; curves: CurveData[] }>({ meshes: [], curves: [] });
   const nameSeqRef = useRef<Record<string, number>>({});
   const blueprintFocusRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -364,6 +382,9 @@ export default function App() {
     toggleBlueprintLayout: () => undefined,
     toggleGridSnap: () => undefined,
     help: () => undefined,
+    copySelection: () => undefined,
+    pasteClipboard: () => undefined,
+    duplicateSelection: () => undefined,
   });
 
   const isTauri = useMemo(() => isTauriRuntime(), []);
@@ -704,6 +725,22 @@ export default function App() {
     const hidden = new Set(hiddenCurveIdsRef.current);
     const curves = sceneCurvesRef.current.filter((c) => !hidden.has(c.id ?? ""));
     return lastCurveRef.current ?? curves[curves.length - 1] ?? (resultRef.current?.curves ?? []).slice(-1)[0] ?? null;
+  }, [resolveSelectedCurves]);
+
+  /**
+   * `ExtrudeCrv` / `Pipe` profile resolution.
+   * Only an explicitly selected curve is a valid profile. The single
+   * remaining scene curve is an acceptable convenience fallback, but NEVER
+   * while repeating a command — a repeated ExtrudeCrv on an already-consumed
+   * curve used to stack identical solids on top of each other.
+   */
+  const resolveProfileCurve = useCallback((): CurveData | null => {
+    const picked = resolveSelectedCurves()[0];
+    if (picked) return picked;
+    const hidden = new Set(hiddenCurveIdsRef.current);
+    const visible = sceneCurvesRef.current.filter((c) => !hidden.has(c.id ?? ""));
+    if (!repeatingRef.current && visible.length === 1) return visible[0] ?? null;
+    return null;
   }, [resolveSelectedCurves]);
 
   const uniqueCurveName = useCallback((base: string): string => {
@@ -1295,6 +1332,11 @@ export default function App() {
         (outcome.newCurves !== undefined && outcome.newCurves.length > 0) ||
         outcome.transformAction !== undefined;
       if (willCommitGeometry) pushHistory();
+      if (willCommitGeometry) {
+        /* Remember when interactive geometry last landed so an accidental
+           "right-click to finish" cannot relaunch the same command. */
+        lastInteractiveCommitAtRef.current = performance.now();
+      }
       if (outcome.newMeshes && outcome.newMeshes.length > 0) {
         const existingIds = new Set(allMeshesNow().map((x) => x.id));
         const fresh = outcome.newMeshes.map((m) => {
@@ -1304,14 +1346,19 @@ export default function App() {
           copy.layer = activeLayerRef.current;
           return copy;
         });
+        /* The source curve has been consumed into a solid: drop it from the
+           selection so a repeated ExtrudeCrv cannot stack a duplicate solid
+           onto the same old profile. */
         commit(
           {
             sceneMeshes: [...sceneMeshesRef.current, ...fresh],
             selectedMeshIds: fresh.map((m) => m.id),
+            selectedCurveIds: [],
           },
           false,
         );
         lastCreatedIdsRef.current = fresh.map((m) => m.id);
+        lastInteractiveCommitAtRef.current = performance.now();
       }
       if (outcome.newCurves && outcome.newCurves.length > 0) {
         const freshCurves = outcome.newCurves.map((c) => {
@@ -1874,9 +1921,14 @@ export default function App() {
           return;
         }
         if (name === "ExtrudeCrv") {
-          const sourceCurve = resolveSelectedCurve();
+          const sourceCurve = resolveProfileCurve();
           if (!sourceCurve) {
-            log("info", "Draw a curve first (e.g. Rec or Circle), then run ExtrudeCrv.");
+            log(
+              "error",
+              repeatingRef.current
+                ? "ExtrudeCrv: select a curve first"
+                : "ExtrudeCrv: select a curve first — draw one (e.g. Rec or Circle), or keep a single scene curve.",
+            );
             return;
           }
           beginInteractiveSession(name, { ...options }, [], clone(sourceCurve));
@@ -2015,13 +2067,17 @@ export default function App() {
 
       /* ---- Solid-from-curve ---- */
       if (name === "ExtrudeCrv" || name === "Pipe") {
-        let profile = resolveSelectedCurve();
+        let profile = resolveProfileCurve();
         if (!profile) {
+          if (repeatingRef.current && name === "ExtrudeCrv") {
+            log("error", "ExtrudeCrv: select a curve first");
+            return;
+          }
           profile =
             name === "ExtrudeCrv"
               ? createCurvePrimitive("rectangle", { Width: 10, Height: 10, Center: [0, 0, 0] })
               : createCurvePrimitive("helix", { Radius: 5, Height: 20, Turns: 3, Center: [0, 0, 0] });
-          log("info", `${name}: no curve in scene — using a default profile.`);
+          log("info", `${name}: no curve selected — using a default profile.`);
         }
         if (name === "ExtrudeCrv") {
           const height = num(["Height", "H", "Distance"], 10);
@@ -2633,6 +2689,18 @@ export default function App() {
       }
 
       /* ---- View ---- */
+      if (name === "NamedView") {
+        const next = !namedViewsOpenRef.current;
+        namedViewsOpenRef.current = next;
+        setNamedViewsOpen(next);
+        log(
+          "result",
+          next
+            ? `NamedView: panel open — save the current camera angle, then restore/delete bookmarks (${namedViews.length} saved).`
+            : "NamedView: panel closed.",
+        );
+        return;
+      }
       if (name === "ZoomExtents") {
         setFitSignal((s) => s + 1);
         log("result", "ZoomExtents: fitting all objects in view.");
@@ -2991,9 +3059,11 @@ export default function App() {
       resolveSelected,
       resolveSelectedCurves,
       resolveSelectedCurve,
+      resolveProfileCurve,
       allMeshesNow,
       uniqueCurveName,
       loadShowcase,
+      namedViews.length,
     ],
   );
 
@@ -3038,8 +3108,19 @@ export default function App() {
       return;
     }
     log("command", last.spec.name);
-    void executeParsed({ ...last, options: { ...last.options } });
+    repeatingRef.current = true;
+    void executeParsed({ ...last, options: { ...last.options } }).finally(() => {
+      repeatingRef.current = false;
+    });
   }, [activePrompt, executeParsed, finishInteractive, interactiveSession, log]);
+
+  /* RMB-click repeat is deliberately deaf for 400 ms after an interactive
+     command committed — the finishing right-click must never relaunch it
+     (e.g. a second ExtrudeCrv solid on the same curve). */
+  const handleRepeatLastFromViewport = useCallback(() => {
+    if (performance.now() - lastInteractiveCommitAtRef.current < 400) return;
+    actionsRef.current.repeatLast();
+  }, []);
 
   /* ---------------- raw command entry / interactive prompt ---------------- */
   const executeRaw = useCallback(
@@ -3266,6 +3347,50 @@ export default function App() {
     setAids((prev) => ({ ...prev, gumballMode: mode, gumball: true }));
   }, []);
 
+  /**
+   * Rhino Gumball extrude dot commit. Precedence mirrors the viewport:
+   * a Ctrl+Shift face sub-object pushes/pulls its face, an explicitly
+   * selected curve extrudes into a solid, and a planar surface mesh is
+   * extruded along its own normal into a solid slab.
+   */
+  const handleGumballExtrude = useCallback(
+    (distance: number, axis: [number, number, number]) => {
+      if (!Number.isFinite(distance) || Math.abs(distance) < 1e-4) return;
+      const sub = subObjectRef.current;
+      if (sub && sub.kind === "face") {
+        handleSubObjectPushPull(sub, distance, true);
+        return;
+      }
+      const curve = resolveSelectedCurves()[0];
+      if (curve) {
+        const mesh = extrudeCurveLocal(curve, distance);
+        mesh.layer = curve.layer || activeLayerRef.current;
+        mesh.color = MESH_COLORS["ExtrudeCrv"] ?? mesh.color;
+        finishCreatedMesh(mesh, "ExtrudeCrv");
+        return;
+      }
+      const planar = resolveSelected()
+        .map((mesh) => ({ mesh, normal: planarMeshNormal(mesh) }))
+        .find((entry) => entry.normal !== null);
+      if (planar && planar.normal) {
+        const n = planar.normal;
+        /* `normal` may point either way; honour the gumball drag direction. */
+        const sign = n.x * axis[0] + n.y * axis[1] + n.z * axis[2] < 0 ? -1 : 1;
+        const extruded = transformMeshLocal(clone(planar.mesh), {
+          translate: [n.x * distance * sign, n.y * distance * sign, n.z * distance * sign],
+        });
+        extruded.name = `${planar.mesh.name || "Plane"} Extrude`;
+        finishCreatedMesh(extruded, "ExtrudeSrF");
+        return;
+      }
+      log(
+        "info",
+        "Gumball extrude: select a curve, a planar surface, or Ctrl+Shift+Click a face first.",
+      );
+    },
+    [finishCreatedMesh, handleSubObjectPushPull, log, resolveSelected, resolveSelectedCurves],
+  );
+
   const handleOpenMmb = useCallback((pos: { x: number; y: number }) => {
     setMmbPosition(pos);
     setMmbOpen(true);
@@ -3275,6 +3400,175 @@ export default function App() {
     setMmbOpen(false);
     setMmbPinned(false);
   }, []);
+
+  /* ---------------- Rhino 9 `NamedView` camera bookmarks ---------------- */
+  const persistNamedViews = useCallback((next: NamedViewBookmark[]) => {
+    setNamedViews(next);
+    try {
+      window.localStorage.setItem(NAMED_VIEWS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      /* localStorage may be unavailable (private mode) — bookmarks stay in memory. */
+    }
+  }, []);
+
+  const handleNamedViewToggle = useCallback(() => {
+    setNamedViewsOpen((prev) => {
+      namedViewsOpenRef.current = !prev;
+      return !prev;
+    });
+  }, []);
+
+  /* Keep the ref mirror in sync for the one-shot keyboard/command closures. */
+  useEffect(() => {
+    namedViewsOpenRef.current = namedViewsOpen;
+  }, [namedViewsOpen]);
+
+  const handleNamedViewSave = useCallback(
+    (name: string) => {
+      const capture = captureCameraRef.current;
+      const cam = typeof capture === "function" ? capture() : null;
+      if (!cam) {
+        log("error", "NamedView: the Perspective viewport is not ready to capture yet.");
+        return;
+      }
+      const bookmark: NamedViewBookmark = {
+        id: uid("nv"),
+        name: name.trim() || `View ${namedViews.length + 1}`,
+        position: cam.position,
+        target: cam.target,
+        createdAt: Date.now(),
+      };
+      persistNamedViews([...namedViews, bookmark]);
+      log(
+        "result",
+        `NamedView: saved “${bookmark.name}” at pos ${fmtVec(bookmark.position)}. ` +
+          "Restore it from the Named Views panel.",
+      );
+    },
+    [log, namedViews, persistNamedViews],
+  );
+
+  const handleNamedViewRestore = useCallback(
+    (view: NamedViewBookmark) => {
+      namedViewSeqRef.current += 1;
+      setRestoreCameraSignal({
+        seq: namedViewSeqRef.current,
+        position: view.position,
+        target: view.target,
+      });
+      log("result", `NamedView: restored “${view.name}”.`);
+    },
+    [log],
+  );
+
+  const handleNamedViewDelete = useCallback(
+    (id: string) => {
+      const target = namedViews.find((v) => v.id === id);
+      persistNamedViews(namedViews.filter((v) => v.id !== id));
+      if (target) log("result", `NamedView: deleted “${target.name}”.`);
+    },
+    [log, namedViews, persistNamedViews],
+  );
+
+  /* Ctrl+V / Ctrl+D: duplicate the mesh+curve selection as a translated copy. */
+  const offsetCopySelection = useCallback(
+    (delta: Pt, label: string) => {
+      const meshes = resolveSelected();
+      const curves = resolveSelectedCurves();
+      if (meshes.length === 0 && curves.length === 0) {
+        log("error", `${label}: nothing selected — click objects in the viewport first.`);
+        return;
+      }
+      const baked = bakeTransformed(meshes, (m) => transformMeshLocal(m, { translate: delta }), "copy");
+      let nextCurves = [...sceneCurvesRef.current];
+      const newCurveIds: string[] = [];
+      for (const curve of curves) {
+        const transformed = curveTransform(curve, { translate: delta });
+        transformed.id = uid("crv");
+        transformed.name = `${curve.name || "Curve"}_Copy`;
+        transformed.layer = curve.layer || activeLayerRef.current;
+        nextCurves = [...nextCurves, transformed];
+        newCurveIds.push(transformed.id as string);
+      }
+      commit({
+        sceneMeshes: baked.sceneMeshes,
+        hiddenMeshIds: baked.hiddenMeshIds,
+        sceneCurves: nextCurves,
+        selectedMeshIds: baked.newIds,
+        selectedCurveIds: newCurveIds,
+      });
+      lastCreatedIdsRef.current = [...baked.newIds, ...newCurveIds];
+      log(
+        "result",
+        `${label}: duplicated ${meshes.length + curves.length} object(s) ${fmtVec(delta)} away.`,
+      );
+    },
+    [bakeTransformed, commit, curveTransform, log, resolveSelected, resolveSelectedCurves],
+  );
+
+  const copySelectionToClipboard = useCallback(() => {
+    const meshes = resolveSelected();
+    const curves = resolveSelectedCurves();
+    if (meshes.length === 0 && curves.length === 0) {
+      log("error", "Copy: nothing selected — click objects in the viewport first.");
+      return;
+    }
+    clipboardRef.current = { meshes: meshes.map((m) => clone(m)), curves: curves.map((c) => clone(c)) };
+    log(
+      "result",
+      `Copy: ${meshes.length} object(s) / ${curves.length} curve(s) copied — Ctrl+V pastes an offset copy.`,
+    );
+  }, [log, resolveSelected, resolveSelectedCurves]);
+
+  const pasteClipboard = useCallback(() => {
+    const { meshes, curves } = clipboardRef.current;
+    if (meshes.length === 0 && curves.length === 0) {
+      log("info", "Paste: the clipboard is empty — select objects and press Ctrl+C first.");
+      return;
+    }
+    const delta: Pt = [10, 0, 0];
+    let nextScene = [...sceneMeshesRef.current];
+    const newIds: string[] = [];
+    for (const source of meshes) {
+      const copy = clone(source);
+      copy.id = uid("mesh");
+      copy.name = uniqueMeshName(`${source.name || "Object"}_Copy`);
+      copy.layer = source.layer || activeLayerRef.current;
+      copy.positions = copy.positions.map((p) => [p[0] + delta[0], p[1] + delta[1], p[2] + delta[2]]);
+      /* `edges` is a FLAT array of points (consecutive pairs = one edge). */
+      copy.edges = copy.edges.map((p) => [
+        p[0] + delta[0],
+        p[1] + delta[1],
+        p[2] + delta[2],
+      ]);
+      nextScene = [...nextScene, copy];
+      newIds.push(copy.id);
+    }
+    let nextCurves = [...sceneCurvesRef.current];
+    const newCurveIds: string[] = [];
+    for (const source of curves) {
+      const moved = curveTransform(source, { translate: delta });
+      moved.id = uid("crv");
+      moved.name = uniqueCurveName(`${source.name || "Curve"}_Copy`);
+      moved.layer = source.layer || activeLayerRef.current;
+      nextCurves = [...nextCurves, moved];
+      newCurveIds.push(moved.id as string);
+    }
+    const nextArch = { ...archPropsMapRef.current };
+    for (const id of newIds) nextArch[id] = defaultArchProps(nextScene.find((m) => m.id === id));
+    commit({
+      sceneMeshes: nextScene,
+      sceneCurves: nextCurves,
+      selectedMeshIds: newIds,
+      selectedCurveIds: newCurveIds,
+      archPropsMap: nextArch,
+    });
+    lastCreatedIdsRef.current = [...newIds, ...newCurveIds];
+    log(
+      "result",
+      `Paste: ${meshes.length} object(s) / ${curves.length} curve(s) pasted with a ${fmtVec(delta)} offset.`,
+    );
+  }, [commit, curveTransform, log, uniqueCurveName, uniqueMeshName]);
 
   const focusCommandBar = useCallback((seed: string) => {
     setFocusRequest((prev) => ({ seq: (prev?.seq ?? 0) + 1, seedText: seed }));
@@ -3297,13 +3591,17 @@ export default function App() {
       setShortcutsOpen(false);
       return;
     }
+    if (namedViewsOpen) {
+      setNamedViewsOpen(false);
+      return;
+    }
     if (freeCadOpen) {
       setFreeCadOpen(false);
       return;
     }
     selectedMeshIdsRef.current = [];
     setSelectedMeshIds([]);
-  }, [activePrompt, cancelInteractiveSession, cancelPrompt, closeMmb, freeCadOpen, mmbOpen, optionsOpen, shortcutsOpen]);
+  }, [activePrompt, cancelInteractiveSession, cancelPrompt, closeMmb, freeCadOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen]);
 
   const handleDeleteSmart = useCallback(() => {
     if (blueprintFocusRef.current && selectedNodeId) {
@@ -3345,6 +3643,9 @@ export default function App() {
     help: () => {
       void executeRaw("Help");
     },
+    copySelection: copySelectionToClipboard,
+    pasteClipboard,
+    duplicateSelection: () => offsetCopySelection([10, 0, 0], "Duplicate"),
   };
 
   /* ---------------- global Rhino keyboard shortcuts + type-to-command ---------------- */
@@ -3419,6 +3720,21 @@ export default function App() {
         }
       }
 
+      /* Windows Chinese IME reports `e.key === "Process"` / keyCode 229 and
+         leaves `e.key` empty for the physical key. `e.code` is always the
+         real physical key, so every shortcut below is matched on `e.code`
+         first and falls back to `e.key` for browsers without `code`. */
+      const code = e.code || "";
+      const keyUpper = key.length === 1 ? key.toUpperCase() : key;
+      const codeLetter = /^Key([A-Z])$/.exec(code)?.[1] ?? "";
+      const letter = codeLetter || (/^[A-Z]$/.test(keyUpper) ? keyUpper : "");
+      const isComma = code === "Comma" || key === ",";
+      const isSpace = code === "Space" || key === " " || key === "Spacebar";
+      const isEnter = code === "Enter" || code === "NumpadEnter" || key === "Enter";
+      const isEscape = code === "Escape" || key === "Escape";
+      const isDelete = code === "Delete" || key === "Delete";
+      const isBackspace = code === "Backspace" || key === "Backspace";
+
       /* Function keys work everywhere. */
       if (!e.ctrlKey && !e.metaKey && !e.altKey) {
         if (key === "F1") {
@@ -3433,12 +3749,12 @@ export default function App() {
         }
         if (key === "F7") {
           e.preventDefault();
-          a.executeRaw("Grid");
+          void a.executeRaw("Grid");
           return;
         }
         if (key === "F8") {
           e.preventDefault();
-          a.executeRaw("Ortho");
+          void a.executeRaw("Ortho");
           return;
         }
         if (key === "F9") {
@@ -3448,66 +3764,81 @@ export default function App() {
         }
         if (key === "F10") {
           e.preventDefault();
-          a.executeRaw("PointsOn");
+          void a.executeRaw("PointsOn");
           return;
         }
         if (key === "F11") {
           e.preventDefault();
-          a.executeRaw("PointsOff");
+          void a.executeRaw("PointsOff");
           return;
         }
         if (key === "F3") {
           e.preventDefault();
-          a.executeRaw("Osnap");
+          void a.executeRaw("Osnap");
           return;
         }
       }
 
       if (e.ctrlKey || e.metaKey) {
-        const k = key.toLowerCase();
-        if (k === "z" && !e.shiftKey) {
+        if (letter === "Z" && !e.shiftKey) {
           e.preventDefault();
           a.undo();
           return;
         }
-        if (k === "y" || (k === "z" && e.shiftKey)) {
+        if (letter === "Y" || (letter === "Z" && e.shiftKey)) {
           e.preventDefault();
           a.redo();
           return;
         }
-        if (k === "b") {
+        if (letter === "B") {
           e.preventDefault();
           void a.executeRaw("Build");
           return;
         }
-        if (k === ",") {
+        if (isComma) {
           e.preventDefault();
           void a.executeRaw("Options");
           return;
         }
-        if (e.shiftKey && k === "e") {
+        if (e.shiftKey && letter === "E") {
           e.preventDefault();
           void a.executeRaw("ZoomExtents");
           return;
         }
-        if (e.shiftKey && k === "s") {
+        if (e.shiftKey && letter === "S") {
           e.preventDefault();
           void a.executeRaw("ZoomSelected");
           return;
         }
-        if (!inField && k === "a") {
+        if (!inField && letter === "A") {
           e.preventDefault();
           void a.executeRaw("SelAll");
           return;
         }
-        if (!inField && e.altKey && k === "h") {
+        if (!inField && e.altKey && letter === "H") {
           e.preventDefault();
           void a.executeRaw("Show");
           return;
         }
-        if (!inField && k === "h") {
+        if (!inField && letter === "H") {
           e.preventDefault();
           void a.executeRaw("Hide");
+          return;
+        }
+        /* Copy / Paste / Duplicate act on the current viewport selection. */
+        if (!inField && letter === "C") {
+          e.preventDefault();
+          a.copySelection();
+          return;
+        }
+        if (!inField && letter === "V") {
+          e.preventDefault();
+          a.pasteClipboard();
+          return;
+        }
+        if (!inField && letter === "D") {
+          e.preventDefault();
+          a.duplicateSelection();
           return;
         }
         return;
@@ -3515,31 +3846,37 @@ export default function App() {
 
       if (inField || e.altKey) return;
 
-      if (key === "Tab" && subdCagesRef.current.size > 0) {
+      if ((code === "Tab" || key === "Tab") && subdCagesRef.current.size > 0) {
         e.preventDefault();
         void a.executeRaw("SubDTab");
         return;
       }
-      if (key === "Escape") {
+      if (isEscape) {
+        e.preventDefault();
         a.escape();
         return;
       }
-      if (key === "Enter" || key === " ") {
+      if (isEnter || isSpace) {
         e.preventDefault();
         a.repeatLast();
         return;
       }
-      if (key === "Delete" || key === "Backspace") {
+      if (isDelete || isBackspace) {
         e.preventDefault();
         a.deleteSmart();
         return;
       }
-      if (key.length === 1 && /[a-zA-Z0-9]/.test(key)) {
-        a.focusCommand(key);
+      /* Type-to-command from the physical key (Chinese IME safe). */
+      const typed =
+        codeLetter ||
+        (/^[A-Z]$/.test(keyUpper) ? keyUpper : "") ||
+        (/^Digit[0-9]$/.test(code) ? code.slice(5) : /^[0-9]$/.test(key) ? key : "");
+      if (typed) {
+        a.focusCommand(typed.toLowerCase());
       } else if (
         interactiveSessionRef.current &&
-        key.length === 1 &&
-        /[0-9@\-.,]/.test(key)
+        (/^(Comma|Period|Minus|Slash|Semicolon|Quote|Backquote|Equal)$/.test(code) ||
+          (key.length === 1 && /[0-9@\-.,]/.test(key)))
       ) {
         // Mid-command numeric / coordinate entry (20 Enter, @10,15 Enter) goes
         // straight to the CommandBar input via focusRequest.
@@ -4000,12 +4337,13 @@ export default function App() {
               onViewportLayoutChange={setViewportLayout}
               onSelectMeshes={handleSelectMeshes}
               onSelectCurves={handleSelectCurves}
-              onRepeatLastCommand={() => actionsRef.current.repeatLast()}
+              onRepeatLastCommand={handleRepeatLastFromViewport}
               onOpenMmbPopup={handleOpenMmb}
               onCursorMove={setCursorPos}
               onGumballTransform={handleGumballTransform}
               onGumballTransformCurves={handleGumballTransformCurves}
               onGumballModeChange={handleGumballModeChange}
+              onGumballExtrude={handleGumballExtrude}
               language={lang}
               interactiveSession={interactiveSession}
               interactivePreview={interactivePreview}
@@ -4026,6 +4364,8 @@ export default function App() {
               clippingPlane={clippingPlane}
               onChangeClippingPlane={setClippingPlane}
               turntable={turntable}
+              captureCameraRef={captureCameraRef}
+              restoreCameraSignal={restoreCameraSignal}
             />
           </section>
         )}
@@ -4338,6 +4678,16 @@ export default function App() {
       />
 
       {/* ======================= Floating overlays ======================= */}
+      <NamedViewsPopover
+        open={namedViewsOpen}
+        views={namedViews}
+        language={lang}
+        onSaveCurrent={handleNamedViewSave}
+        onRestore={handleNamedViewRestore}
+        onDelete={handleNamedViewDelete}
+        onClose={() => setNamedViewsOpen(false)}
+      />
+
       <MiddleMousePopup
         open={mmbOpen}
         language={lang}

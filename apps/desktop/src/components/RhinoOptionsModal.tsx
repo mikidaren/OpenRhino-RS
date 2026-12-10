@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import {
+  Building2,
   Check,
   ChevronDown,
   ChevronRight,
@@ -28,7 +29,14 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { DEFAULT_ARCH_LEVELS, DEFAULT_RHINO_OPTIONS, saveRhinoOptions } from "../rhino/arch";
+import {
+  BIM_MODE_EVENT,
+  DEFAULT_ARCH_LEVELS,
+  DEFAULT_RHINO_OPTIONS,
+  loadBimMode,
+  saveBimMode,
+  saveRhinoOptions,
+} from "../rhino/arch";
 import type { RhinoOptionsState, RhinoUnitSystem } from "../types/blueprint";
 import { t } from "../i18n/index";
 import type { AppLanguage } from "../i18n/index";
@@ -438,14 +446,28 @@ export default function RhinoOptionsModal({
 }: RhinoOptionsModalProps) {
   const lang: AppLanguage = options.appearance?.language === "zh-CN" ? "zh-CN" : "en";
   const tr = (key: string, fallback?: string): string => t(lang, key, fallback);
+  const BIM_MODE_LABEL = lang === "zh-CN" ? "BIM / 建筑模式 (可选)" : "BIM / Arch Mode (Optional)";
 
   const [section, setSection] = useState<SectionId>(() => normalizeSection(initialSection));
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [modePreview, setModePreview] = useState("rendered");
+  const [bimMode, setBimMode] = useState<boolean>(() => loadBimMode());
   const [newAlias, setNewAlias] = useState("");
   const [newMacro, setNewMacro] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  // Keep the checkbox in sync with the Arch Inspector's BIM toggle.
+  useEffect(() => {
+    const onBimChanged = () => setBimMode(loadBimMode());
+    window.addEventListener(BIM_MODE_EVENT, onBimChanged);
+    return () => window.removeEventListener(BIM_MODE_EVENT, onBimChanged);
+  }, []);
+
+  const setBimModePersisted = (enabled: boolean) => {
+    setBimMode(enabled);
+    saveBimMode(enabled);
+  };
 
   useEffect(() => {
     if (open) {
@@ -658,30 +680,36 @@ export default function RhinoOptionsModal({
   const paneLevels = (
     <div style={S.card}>
       <div style={S.cardTitle}>{tr("options.levels.title", "Building Levels (BIM)")}</div>
-      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
-        <thead>
-          <tr style={{ color: "#8fa0b5", textAlign: "left" }}>
-            <th style={{ padding: "6px 8px", borderBottom: "1px solid #2b333f" }}>{tr("options.levels.level", "Level")}</th>
-            <th style={{ padding: "6px 8px", borderBottom: "1px solid #2b333f" }}>{tr("options.levels.elevation", "Elevation")}</th>
-            <th style={{ padding: "6px 8px", borderBottom: "1px solid #2b333f" }}>{tr("options.levels.storyHeight", "Story height")}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {DEFAULT_ARCH_LEVELS.map((level) => (
-            <tr key={level.id}>
-              <td style={{ padding: "7px 8px", borderBottom: "1px solid #232b36" }}>{level.name}</td>
-              <td style={{ padding: "7px 8px", borderBottom: "1px solid #232b36" }}>
-                {level.elevation.toFixed(1)} m
-              </td>
-              <td style={{ padding: "7px 8px", borderBottom: "1px solid #232b36" }}>
-                {level.storyHeight.toFixed(1)} m
-              </td>
+      {DEFAULT_ARCH_LEVELS.length === 0 ? (
+        <p style={S.hint}>
+          {tr("options.levels.empty", "No levels in this document. New projects start with no floors; enable BIM / Arch Mode in the Properties panel to add levels with \"+ Add Level\".")}
+        </p>
+      ) : (
+        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
+          <thead>
+            <tr style={{ color: "#8fa0b5", textAlign: "left" }}>
+              <th style={{ padding: "6px 8px", borderBottom: "1px solid #2b333f" }}>{tr("options.levels.level", "Level")}</th>
+              <th style={{ padding: "6px 8px", borderBottom: "1px solid #2b333f" }}>{tr("options.levels.elevation", "Elevation")}</th>
+              <th style={{ padding: "6px 8px", borderBottom: "1px solid #2b333f" }}>{tr("options.levels.storyHeight", "Story height")}</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {DEFAULT_ARCH_LEVELS.map((level) => (
+              <tr key={level.id}>
+                <td style={{ padding: "7px 8px", borderBottom: "1px solid #232b36" }}>{level.name}</td>
+                <td style={{ padding: "7px 8px", borderBottom: "1px solid #232b36" }}>
+                  {level.elevation.toFixed(1)} m
+                </td>
+                <td style={{ padding: "7px 8px", borderBottom: "1px solid #232b36" }}>
+                  {level.storyHeight.toFixed(1)} m
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
       <p style={{ ...S.hint, marginTop: "10px" }}>
-        {tr("options.levels.hint", "Default architectural levels shipped with the document. Objects reference a level in the Arch Inspector (Identity Data → Level), and the Building Schedule groups areas by level.")}
+        {tr("options.levels.hint", "Levels are opt-in BIM data. Objects reference a level in the Properties panel (BIM mode), and the Building Schedule groups areas by level.")}
       </p>
     </div>
   );
@@ -696,6 +724,27 @@ export default function RhinoOptionsModal({
           <option value="en">English</option>
           <option value="zh-CN">简体中文</option>
         </select>
+      </Row>
+      <Row
+        label={BIM_MODE_LABEL}
+        hint={tr(
+          "options.appearance.bimModeHint",
+          "Off by default: the Properties panel shows generic Rhino object properties. Turn on to reveal BIM category, levels, marks and the building schedule.",
+        )}
+      >
+        <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", cursor: "pointer" }}>
+          <input
+            type="checkbox"
+            checked={bimMode}
+            onChange={(e) => setBimModePersisted(e.target.checked)}
+            style={{ width: "16px", height: "16px", accentColor: "#4da3ff", cursor: "pointer" }}
+            aria-label={BIM_MODE_LABEL}
+          />
+          <Building2 size={14} style={{ color: bimMode ? "#ffb020" : "#8fa0b5" }} />
+          <span style={{ color: "#c9d3e0", fontSize: "13px" }}>
+            {bimMode ? (lang === "zh-CN" ? "开" : "On") : (lang === "zh-CN" ? "关" : "Off")}
+          </span>
+        </label>
       </Row>
       <Row label={tr("options.appearance.theme", "Theme")}>
         <select value={options.appearance.theme}

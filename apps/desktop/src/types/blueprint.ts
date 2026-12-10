@@ -230,7 +230,8 @@ export interface ArchObjectProps {
   baseOffset: number;
   topOffset: number;
   mark: string;
-  phase: ArchPhase;
+  /** Legacy field, kept for backwards compatibility only; never rendered in the UI. */
+  phase?: ArchPhase;
   comments: string;
   materialId: ArchMaterialId;
   customColor?: string;

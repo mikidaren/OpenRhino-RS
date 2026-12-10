@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import type { GumballMode, GumballTransformDelta } from "../types/blueprint";
+import type { GumballMode, GumballTransformDelta, TriMeshData } from "../types/blueprint";
+import type { RhinoGumballHandleKind } from "./rhinoGumball";
 
 export interface GumballSnapshot {
   mode: GumballMode;
@@ -73,6 +74,54 @@ export function buildGumballTransformDelta(
 export interface GumballPickRecordLike {
   id: string;
   object: THREE.Object3D;
+}
+
+/* All-in-one Rhino 9 Gumball: the reported delta mode follows the handle
+   that was actually dragged (arrows/planes/center -> translate, arcs ->
+   rotate, scale squares -> scale) instead of a global M/R/S toggle. */
+export function gumballModeForHandleKind(kind: RhinoGumballHandleKind): GumballMode {
+  if (kind === "rotate") return "rotate";
+  if (kind === "scale") return "scale";
+  return "translate";
+}
+
+/**
+ * Area-weighted surface normal of a genuinely planar mesh (a Rhino `Plane`
+ * surface / flat plate), or null when the mesh is not planar — opposing
+ * normals (a box's top+bottom) cancel out, fanned normals (a cylinder
+ * side) fail the 2° cone test.
+ */
+export function planarMeshNormal(mesh: TriMeshData): THREE.Vector3 | null {
+  const pos = mesh.positions ?? [];
+  const idx = mesh.indices ?? [];
+  const triCount = Math.floor(idx.length / 3);
+  if (triCount < 1 || pos.length < 3) return null;
+  const avg = new THREE.Vector3();
+  const normals: THREE.Vector3[] = [];
+  let totalArea = 0;
+  for (let t = 0; t < triCount; t++) {
+    const a = pos[idx[t * 3] ?? 0];
+    const b = pos[idx[t * 3 + 1] ?? 0];
+    const c = pos[idx[t * 3 + 2] ?? 0];
+    if (!a || !b || !c) continue;
+    const ab = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    const ac = new THREE.Vector3(c[0] - a[0], c[1] - a[1], c[2] - a[2]);
+    const n = new THREE.Vector3().crossVectors(ab, ac);
+    const twiceArea = n.length();
+    if (twiceArea < 1e-12) continue;
+    n.multiplyScalar(1 / twiceArea);
+    normals.push(n);
+    avg.addScaledVector(n, twiceArea * 0.5);
+    totalArea += twiceArea * 0.5;
+  }
+  if (normals.length === 0 || totalArea < 1e-9) return null;
+  if (avg.lengthSq() < 1e-14) return null; /* degenerate: normals cancel */
+  const dir = avg.clone().normalize();
+  const cosTol = Math.cos(THREE.MathUtils.degToRad(2));
+  for (const n of normals) {
+    if (n.dot(dir) < cosTol) return null;
+  }
+  return dir;
 }
 
 /* Snapshot every selected (non-locked) mesh/curve object's local matrix

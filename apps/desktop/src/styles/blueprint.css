@@ -118,7 +118,7 @@
 }
 .bp-node__cols { display: flex; align-items: flex-start; }
 .bp-node__inputs { flex: 1; min-width: 0; }
-.bp-node__outputs { flex: none; width: 106px; }
+.bp-node__outputs { flex: none; width: 78px; }
 .bp-row { position: relative; }
 .bp-rowline {
   position: relative; height: 23px;
@@ -163,6 +163,19 @@
 }
 .bp-pin-label--out { text-align: right; }
 
+/* Number fields: no browser spin buttons, ever. They steal width and
+   clip the X/Y/Z values on narrow nodes. Scoped to the canvas so the rest
+   of the app is untouched. */
+.bp-root input::-webkit-inner-spin-button,
+.bp-root input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.bp-root input[type="number"] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
 .bp-control { margin: 2px 1px 0 17px; }
 .bp-num-input, .bp-text-input {
   width: 100%; height: 24px;
@@ -171,14 +184,65 @@
   font-family: var(--mono); font-size: 11px; font-variant-numeric: tabular-nums; color: #dff0ff;
 }
 .bp-num-input:focus, .bp-text-input:focus { outline: none; border-color: var(--accent); }
-.bp-control--slider { display: flex; align-items: center; gap: 7px; height: 31px; }
-.bp-control--slider input[type="range"] { flex: 1; min-width: 0; accent-color: var(--mint); height: 18px; cursor: pointer; }
+.bp-num-input:focus { box-shadow: 0 0 0 1px rgba(88, 166, 255, 0.35); }
+
+/* Float / Int row: field + compact Grasshopper drag bar. */
+.bp-control--num { display: flex; align-items: center; gap: 6px; height: 30px; }
+.bp-control--num .bp-num-input { flex: 1 1 auto; min-width: 52px; width: auto; }
+.bp-control--num .bp-dragbar { flex: 0 0 52px; min-width: 40px; }
+
+/* Compact inline slider used beside every unconnected numeric field. */
+.bp-dragbar {
+  position: relative; flex: none;
+  height: 14px; min-width: 32px;
+  border-radius: 999px; overflow: hidden;
+  background: linear-gradient(180deg, #0d1116, #161c24);
+  border: 1px solid var(--line-strong);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.65);
+  cursor: ew-resize; touch-action: none;
+}
+.bp-dragbar:hover { border-color: var(--accent); }
+.bp-dragbar:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.bp-dragbar__fill {
+  position: absolute; left: 0; top: 0; bottom: 0;
+  background: linear-gradient(90deg, rgba(108, 217, 108, 0.25), rgba(108, 217, 108, 0.6));
+  border-radius: 999px;
+  pointer-events: none;
+}
+.bp-dragbar__thumb {
+  position: absolute; top: 50%; width: 8px; height: 8px; border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: #d7f7d7; border: 1px solid rgba(0, 0, 0, 0.6);
+  box-shadow: 0 0 5px rgba(108, 217, 108, 0.85);
+  pointer-events: none;
+}
+body.bp-scrubbing,
+body.bp-scrubbing * { cursor: ew-resize !important; user-select: none !important; }
+
+/* Dedicated Float/Int Slider node body: typed value + readout + big drag bar. */
+.bp-slider-body { display: flex; flex-direction: column; gap: 4px; padding: 0 1px 2px 17px; }
+.bp-slider-body__row { display: flex; align-items: center; gap: 7px; }
+.bp-num-input--slider { flex: 1 1 auto; min-width: 0; width: auto; }
+.bp-slider-body .bp-dragbar { width: 100%; height: 16px; }
+.bp-slider-body__bounds {
+  display: flex; align-items: center; gap: 4px;
+  font-family: var(--mono); font-size: 8.5px; color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.bp-num-input--bound {
+  flex: 1 1 0; min-width: 0; width: auto;
+  height: 17px; padding: 0 4px;
+  font-size: 9px; color: var(--text-2);
+  background: transparent; border-color: transparent;
+}
+.bp-num-input--bound:hover { border-color: var(--line-strong); background: var(--bg-0); }
+.bp-num-input--bound:focus { background: var(--bg-0); border-color: var(--accent); }
+.bp-slider-body__bounds-dash { flex: none; color: var(--text-3); }
 .bp-slider-readout {
-  flex: none; width: 56px; text-align: right;
+  flex: none; min-width: 44px; text-align: right;
   font-family: var(--mono); font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums;
   color: #a7e8c9; line-height: 1.15;
 }
-.bp-slider-range { display: block; font-size: 8.5px; font-weight: 400; color: var(--text-3); }
 .bp-bool-toggle {
   display: inline-flex; align-items: center; gap: 6px;
   height: 21px; padding: 2px 9px 2px 3px; border-radius: 999px;
@@ -188,19 +252,36 @@
 .bp-bool-toggle__knob { width: 13px; height: 13px; border-radius: 50%; background: #5a6779; flex: none; }
 .bp-bool-toggle.is-on { color: #ffb3ab; border-color: rgba(242, 109, 109, 0.6); }
 .bp-bool-toggle.is-on .bp-bool-toggle__knob { background: var(--red); box-shadow: 0 0 7px rgba(242, 109, 109, 0.8); }
-.bp-control--vec3 { display: flex; gap: 4px; }
-.bp-vec-axis { flex: 1; min-width: 0; display: flex; align-items: center; gap: 3px; }
-.bp-vec-axis span { font-family: var(--mono); font-size: 9px; font-weight: 800; }
-.bp-vec-axis.is-x span { color: #ff8f88; }
-.bp-vec-axis.is-y span { color: #7ee2a8; }
-.bp-vec-axis.is-z span { color: #8fc3ff; }
-.bp-vec-axis input {
-  flex: 1; min-width: 0; width: 100%; height: 24px;
-  background: var(--bg-0); border: 1px solid var(--line-strong); border-radius: 5px;
-  padding: 2px 4px;
-  font-family: var(--mono); font-size: 10px; font-variant-numeric: tabular-nums; color: #dff0ff;
+/* Vec3 (X/Y/Z) editor: one tidy row per axis, label scrubbable. */
+.bp-control--vec3 {
+  display: flex; flex-direction: column; gap: 3px;
+  margin: 2px 1px 0;
+  padding: 3px 0 1px 17px;
 }
-.bp-vec-axis input:focus { outline: none; border-color: var(--accent); }
+.bp-vec-axis {
+  display: flex; align-items: center; gap: 4px;
+  height: 22px;
+}
+.bp-vec-axis__label {
+  flex: none; width: 14px; text-align: center;
+  font-family: var(--mono); font-size: 9px; font-weight: 800;
+  border-radius: 4px; padding: 2px 0;
+  cursor: ew-resize; touch-action: none; user-select: none;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.bp-vec-axis__label:hover { background: rgba(255, 255, 255, 0.12); }
+.bp-vec-axis__label.is-x { color: #ff8f88; }
+.bp-vec-axis__label.is-y { color: #7ee2a8; }
+.bp-vec-axis__label.is-z { color: #8fc3ff; }
+.bp-vec-input {
+  flex: 1 1 auto; min-width: 0; width: 100%; height: 24px;
+  background: var(--bg-0); border: 1px solid var(--line-strong); border-radius: 5px;
+  padding: 2px 6px;
+  font-family: var(--mono); font-size: 11px; font-variant-numeric: tabular-nums; color: #dff0ff;
+}
+.bp-vec-input:focus { outline: none; border-color: var(--accent); }
+.bp-vec-axis .bp-dragbar { flex: 0 0 40px; min-width: 32px; }
 
 .bp-empty {
   position: absolute; left: 70px; top: 80px; width: 320px;

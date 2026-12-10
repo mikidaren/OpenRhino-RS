@@ -64,6 +64,128 @@ export function addQuadOriented(
   addTriOriented(mesh, a, c, d, reference);
 }
 
+/** Add a triangle with explicit per-vertex normals (smooth analytic shading). */
+function addTriNormals(
+  mesh: TriMeshData, a: Pt, b: Pt, c: Pt, na: Pt, nb: Pt, nc: Pt,
+): void {
+  const base = mesh.positions.length;
+  mesh.positions.push(copyPt(a), copyPt(b), copyPt(c));
+  mesh.normals.push(copyPt(na), copyPt(nb), copyPt(nc));
+  mesh.indices.push(base, base + 1, base + 2);
+}
+
+/** Add a triangle with explicit normals, flipped (if needed) to face away from `reference`. */
+function addTriOrientedNormals(
+  mesh: TriMeshData, a: Pt, b: Pt, c: Pt, reference: Pt, na: Pt, nb: Pt, nc: Pt,
+): void {
+  const normal = crossPt(subPt(b, a), subPt(c, a));
+  const centroid = scalePt(addPt(addPt(a, b), c), 1 / 3);
+  if (dotPt(normal, subPt(centroid, reference)) < 0) {
+    addTriNormals(mesh, a, c, b, na, nc, nb);
+  } else {
+    addTriNormals(mesh, a, b, c, na, nb, nc);
+  }
+}
+
+/** Add a quad (two triangles) with explicit per-corner normals. */
+function addQuadNormals(
+  mesh: TriMeshData, a: Pt, b: Pt, c: Pt, d: Pt, na: Pt, nb: Pt, nc: Pt, nd: Pt,
+): void {
+  addTriNormals(mesh, a, b, c, na, nb, nc);
+  addTriNormals(mesh, a, c, d, na, nc, nd);
+}
+
+/** Add a quad with explicit normals, oriented away from `reference`. */
+function addQuadOrientedNormals(
+  mesh: TriMeshData, a: Pt, b: Pt, c: Pt, d: Pt, reference: Pt,
+  na: Pt, nb: Pt, nc: Pt, nd: Pt,
+): void {
+  addTriOrientedNormals(mesh, a, b, c, reference, na, nb, nc);
+  addTriOrientedNormals(mesh, a, c, d, reference, na, nc, nd);
+}
+
+/** Cosine of the 35° smoothing threshold shared by normal + edge rules. */
+const SMOOTH_COS = Math.cos((35 * Math.PI) / 180);
+
+/* Grid surface with smooth averaged normals: adjacent face normals are
+   averaged per vertex while they agree within 35°, otherwise each face keeps
+   its own (sharp crease) normal. `wrapRow`/`wrapCol` close the grid in the
+   U (ring) / V (profile) direction. Winding is oriented away from the
+   per-cell `referenceAt` point, matching the old addQuadOriented output. */
+function addGridSurface(
+  mesh: TriMeshData,
+  grid: Pt[][],
+  wrapRow: boolean,
+  wrapCol: boolean,
+  referenceAt: (row: number, col: number) => Pt,
+): void {
+  const rows = grid.length;
+  if (rows < 2 || grid[0].length < 2) return;
+  const cols = grid[0].length;
+  const rowCells = wrapRow ? rows : rows - 1;
+  const colCells = wrapCol ? cols : cols - 1;
+  const at = (r: number, c: number): Pt =>
+    grid[((r % rows) + rows) % rows][((c % cols) + cols) % cols];
+
+  const faceNormals: Pt[][] = [];
+  const flipWinding: boolean[][] = [];
+  for (let r = 0; r < rowCells; r += 1) {
+    faceNormals.push([]);
+    flipWinding.push([]);
+    for (let c = 0; c < colCells; c += 1) {
+      const a = at(r, c);
+      const b = at(r + 1, c);
+      const d = at(r, c + 1);
+      const e = at(r + 1, c + 1);
+      const normal = normalizePt(crossPt(subPt(b, a), subPt(d, a)), [0, 0, 1]);
+      const centroid = scalePt(addPt(addPt(a, b), addPt(d, e)), 1 / 4);
+      const outward = dotPt(normal, subPt(centroid, referenceAt(r, c))) >= 0;
+      faceNormals[r].push(outward ? normal : scalePt(normal, -1));
+      flipWinding[r].push(!outward);
+    }
+  }
+  const incident = (r: number, c: number): Pt[] => {
+    const result: Pt[] = [];
+    for (let dr = -1; dr <= 0; dr += 1) {
+      const rr = r + dr;
+      if ((rr < 0 || rr >= rowCells) && !wrapRow) continue;
+      for (let dc = -1; dc <= 0; dc += 1) {
+        const cc = c + dc;
+        if ((cc < 0 || cc >= colCells) && !wrapCol) continue;
+        result.push(faceNormals[(rr + rowCells) % rowCells][(cc + colCells) % colCells]);
+      }
+    }
+    return result;
+  };
+  const cornerNormal = (r: number, c: number, own: Pt): Pt => {
+    const normals = incident(r, c);
+    for (let i = 0; i < normals.length; i += 1) {
+      for (let j = i + 1; j < normals.length; j += 1) {
+        if (dotPt(normals[i], normals[j]) < SMOOTH_COS) return own;
+      }
+    }
+    return normalizePt(normals.reduce<Pt>((sum, n) => addPt(sum, n), [0, 0, 0]), own);
+  };
+  for (let r = 0; r < rowCells; r += 1) {
+    for (let c = 0; c < colCells; c += 1) {
+      const a = at(r, c);
+      const b = at(r + 1, c);
+      const e = at(r + 1, c + 1);
+      const d = at(r, c + 1);
+      const own = faceNormals[r][c];
+      const na = cornerNormal(r, c, own);
+      const nb = cornerNormal(r + 1, c, own);
+      const ne = cornerNormal(r + 1, c + 1, own);
+      const nd = cornerNormal(r, c + 1, own);
+      if (flipWinding[r][c]) {
+        addQuadNormals(mesh, a, d, e, b, na, nd, ne, nb);
+      } else {
+        addQuadNormals(mesh, a, b, e, d, na, nb, ne, nd);
+      }
+    }
+  }
+}
+
 export function mergeMeshes(meshes: TriMeshData[], name?: string): TriMeshData {
   const result = emptyMeshData(name ?? "");
   for (const mesh of meshes) {
@@ -122,104 +244,152 @@ function ringPointXZ(center: Vec3, radius: number, angleRad: number, z: number):
 }
 
 export function makeCylinder(
-  radius: number, height: number, segments: number, base: Vec3,
+  radius: number, height: number, segments = 48, base: Vec3 = { x: 0, y: 0, z: 0 },
 ): TriMeshData {
   const mesh = emptyMeshData("");
   const seg = Math.max(3, segments);
   const bottom: Pt[] = [];
   const top: Pt[] = [];
+  const radial: Pt[] = [];
   for (let i = 0; i < seg; i += 1) {
     const angle = (i / seg) * Math.PI * 2;
     bottom.push(ringPointXZ(base, radius, angle, base.z));
     top.push(ringPointXZ(base, radius, angle, base.z + height));
+    radial.push([Math.cos(angle), Math.sin(angle), 0]);
   }
   const bottomCenter: Pt = [base.x, base.y, base.z];
   const topCenter: Pt = [base.x, base.y, base.z + height];
+  const up: Pt = [0, 0, 1];
+  const down: Pt = [0, 0, -1];
   for (let i = 0; i < seg; i += 1) {
     const next = (i + 1) % seg;
-    addQuad(mesh, bottom[i], bottom[next], top[next], top[i]);
-    addTri(mesh, topCenter, top[i], top[next]);
-    addTri(mesh, bottomCenter, bottom[next], bottom[i]);
+    /* Smooth radial side wall, flat axial caps. */
+    addQuadNormals(
+      mesh, bottom[i], bottom[next], top[next], top[i],
+      radial[i], radial[next], radial[next], radial[i],
+    );
+    addTriNormals(mesh, topCenter, top[i], top[next], up, up, up);
+    addTriNormals(mesh, bottomCenter, bottom[next], bottom[i], down, down, down);
+    /* Clean B-rep edges: bottom/top rims only (plus the single seam below). */
     addEdge(mesh, bottom[i], bottom[next]);
     addEdge(mesh, top[i], top[next]);
-    addEdge(mesh, bottom[i], top[i]);
   }
+  addEdge(mesh, bottom[0], top[0]);
   return mesh;
 }
 
-export function makeSphere(radius: number, uSegments: number, vSegments: number, center: Vec3): TriMeshData {
+export function makeSphere(
+  radius: number, uSegments = 32, vSegments = 24, center: Vec3 = { x: 0, y: 0, z: 0 },
+): TriMeshData {
   const mesh = emptyMeshData("");
+  const u = Math.max(3, uSegments);
+  const v = Math.max(2, vSegments);
   const centerPt = toPt(center);
   const pointAt = (iy: number, iu: number): Pt => {
-    const phi = (iy / vSegments) * Math.PI;
-    const theta = (iu / uSegments) * Math.PI * 2;
+    const phi = (iy / v) * Math.PI;
+    const theta = (iu / u) * Math.PI * 2;
     return [
       center.x + radius * Math.sin(phi) * Math.cos(theta),
       center.y + radius * Math.sin(phi) * Math.sin(theta),
       center.z + radius * Math.cos(phi),
     ];
   };
+  const normalAt = (p: Pt): Pt => normalizePt(subPt(p, centerPt), [0, 0, 1]);
   const topPole = pointAt(0, 0);
-  const bottomPole = pointAt(vSegments, 0);
+  const bottomPole = pointAt(v, 0);
+  const topPoleNormal: Pt = [0, 0, 1];
+  const bottomPoleNormal: Pt = [0, 0, -1];
   const rings: Pt[][] = [];
-  for (let iy = 1; iy < vSegments; iy += 1) {
+  const ringNormals: Pt[][] = [];
+  for (let iy = 1; iy < v; iy += 1) {
     const ring: Pt[] = [];
-    for (let iu = 0; iu < uSegments; iu += 1) ring.push(pointAt(iy, iu));
+    const normals: Pt[] = [];
+    for (let iu = 0; iu < u; iu += 1) {
+      const point = pointAt(iy, iu);
+      ring.push(point);
+      normals.push(normalAt(point));
+    }
     rings.push(ring);
+    ringNormals.push(normals);
   }
   if (rings.length > 0) {
     const first = rings[0];
+    const firstN = ringNormals[0];
     const last = rings[rings.length - 1];
-    for (let iu = 0; iu < uSegments; iu += 1) {
-      const next = (iu + 1) % uSegments;
-      addTriOriented(mesh, topPole, first[iu], first[next], centerPt);
-      addTriOriented(mesh, bottomPole, last[next], last[iu], centerPt);
-      addEdge(mesh, topPole, first[iu]);
-      addEdge(mesh, last[iu], bottomPole);
+    const lastN = ringNormals[ringNormals.length - 1];
+    for (let iu = 0; iu < u; iu += 1) {
+      const next = (iu + 1) % u;
+      addTriOrientedNormals(
+        mesh, topPole, first[iu], first[next], centerPt,
+        topPoleNormal, firstN[iu], firstN[next],
+      );
+      addTriOrientedNormals(
+        mesh, bottomPole, last[next], last[iu], centerPt,
+        bottomPoleNormal, lastN[next], lastN[iu],
+      );
     }
-    rings.forEach((ring) => {
-      for (let iu = 0; iu < uSegments; iu += 1) {
-        addEdge(mesh, ring[iu], ring[(iu + 1) % uSegments]);
-      }
-    });
     for (let r = 0; r + 1 < rings.length; r += 1) {
-      for (let iu = 0; iu < uSegments; iu += 1) {
-        const next = (iu + 1) % uSegments;
-        addQuadOriented(
+      for (let iu = 0; iu < u; iu += 1) {
+        const next = (iu + 1) % u;
+        addQuadOrientedNormals(
           mesh,
           rings[r][iu], rings[r][next], rings[r + 1][next], rings[r + 1][iu],
           centerPt,
+          ringNormals[r][iu], ringNormals[r][next],
+          ringNormals[r + 1][next], ringNormals[r + 1][iu],
         );
+      }
+    }
+    /* Clean NURBS isocurves: equator + two principal meridians (no cage). */
+    const equator = rings[Math.min(rings.length - 1, Math.max(0, Math.round(v / 2) - 1))];
+    for (let iu = 0; iu < u; iu += 1) {
+      addEdge(mesh, equator[iu], equator[(iu + 1) % u]);
+    }
+    for (const iu of [0, Math.floor(u / 2)]) {
+      addEdge(mesh, topPole, rings[0][iu]);
+      for (let r = 0; r + 1 < rings.length; r += 1) {
         addEdge(mesh, rings[r][iu], rings[r + 1][iu]);
       }
+      addEdge(mesh, rings[rings.length - 1][iu], bottomPole);
     }
   }
   return mesh;
 }
 
-export function makeCone(radius: number, height: number, segments: number, base: Vec3): TriMeshData {
+export function makeCone(
+  radius: number, height: number, segments = 48, base: Vec3 = { x: 0, y: 0, z: 0 },
+): TriMeshData {
   const mesh = emptyMeshData("");
   const seg = Math.max(3, segments);
   const basePts: Pt[] = [];
+  const wallNormals: Pt[] = [];
+  const slope = height !== 0 ? radius / height : 0;
   for (let i = 0; i < seg; i += 1) {
     const angle = (i / seg) * Math.PI * 2;
     basePts.push(ringPointXZ(base, radius, angle, base.z));
+    wallNormals.push(normalizePt([Math.cos(angle), Math.sin(angle), slope], [0, 0, 1]));
   }
   const apex: Pt = [base.x, base.y, base.z + height];
   const baseCenter: Pt = [base.x, base.y, base.z];
   const ref: Pt = [base.x, base.y, base.z + height / 2];
+  const down: Pt = [0, 0, -1];
   for (let i = 0; i < seg; i += 1) {
     const next = (i + 1) % seg;
-    addTriOriented(mesh, basePts[i], basePts[next], apex, ref);
-    addTriOriented(mesh, baseCenter, basePts[next], basePts[i], ref);
+    const apexNormal = normalizePt(addPt(wallNormals[i], wallNormals[next]), wallNormals[i]);
+    addTriOrientedNormals(
+      mesh, basePts[i], basePts[next], apex, ref,
+      wallNormals[i], wallNormals[next], apexNormal,
+    );
+    addTriOrientedNormals(mesh, baseCenter, basePts[next], basePts[i], ref, down, down, down);
     addEdge(mesh, basePts[i], basePts[next]);
-    addEdge(mesh, basePts[i], apex);
   }
+  addEdge(mesh, basePts[0], apex);
   return mesh;
 }
 
 export function makeTorus(
-  majorRadius: number, minorRadius: number, uSegments: number, vSegments: number, center: Vec3,
+  majorRadius: number, minorRadius: number, uSegments = 48, vSegments = 24,
+  center: Vec3 = { x: 0, y: 0, z: 0 },
 ): TriMeshData {
   const mesh = emptyMeshData("");
   const u = Math.max(3, uSegments);
@@ -234,6 +404,11 @@ export function makeTorus(
       center.z + minorRadius * Math.sin(vv),
     ];
   };
+  const normalAt = (iu: number, ivv: number): Pt => {
+    const uu = (iu / u) * Math.PI * 2;
+    const vv = (ivv / v) * Math.PI * 2;
+    return [Math.cos(vv) * Math.cos(uu), Math.cos(vv) * Math.sin(uu), Math.sin(vv)];
+  };
   const tubeCenterAt = (iu: number): Pt => {
     const uu = (iu / u) * Math.PI * 2;
     return [center.x + majorRadius * Math.cos(uu), center.y + majorRadius * Math.sin(uu), center.z];
@@ -242,17 +417,24 @@ export function makeTorus(
     const nextU = i + 1;
     for (let j = 0; j < v; j += 1) {
       const nextV = j + 1;
-      addQuadOriented(
+      addQuadOrientedNormals(
         mesh,
         pointAt(i, j), pointAt(nextU, j), pointAt(nextU, nextV), pointAt(i, nextV),
         tubeCenterAt(i),
+        normalAt(i, j), normalAt(nextU, j), normalAt(nextU, nextV), normalAt(i, nextV),
       );
     }
+  }
+  /* Clean NURBS isocurves: outer/inner equator + two principal meridians. */
+  const halfV = Math.floor(v / 2);
+  for (let i = 0; i < u; i += 1) {
+    addEdge(mesh, pointAt(i, 0), pointAt(i + 1, 0));
+    addEdge(mesh, pointAt(i, halfV), pointAt(i + 1, halfV));
+  }
+  for (const i of [0, Math.floor(u / 2)]) {
     for (let j = 0; j < v; j += 1) {
       addEdge(mesh, pointAt(i, j), pointAt(i, j + 1));
     }
-    addEdge(mesh, pointAt(i, 0), pointAt(nextU, 0));
-    addEdge(mesh, pointAt(i, Math.floor(v / 2)), pointAt(nextU, Math.floor(v / 2)));
   }
   return mesh;
 }
@@ -277,23 +459,81 @@ export function extrudeCurveMesh(curve: CurveData, direction: Vec3, cap: boolean
   const pts = curve.points.map(toPt);
   if (pts.length < 2) return mesh;
   const dir = toPt(direction);
+  const dirUnit = normalizePt(dir, [0, 0, 1]);
   const top = pts.map((p) => addPt(p, dir));
-  const segmentCount = curve.closed ? pts.length : pts.length - 1;
+  const count = pts.length;
+  const segmentCount = curve.closed ? count : count - 1;
+
+  /* Per-segment side-wall face normals (outward for closed profiles). */
+  const faceNormals: Pt[] = [];
   for (let i = 0; i < segmentCount; i += 1) {
-    const next = curve.closed ? (i + 1) % pts.length : i + 1;
-    addQuad(mesh, pts[i], pts[next], top[next], top[i]);
+    const next = curve.closed ? (i + 1) % count : i + 1;
+    faceNormals.push(normalizePt(crossPt(subPt(pts[next], pts[i]), dirUnit), [0, 0, 1]));
+  }
+  if (curve.closed && count >= 3) {
+    /* Signed profile area in the plane ⟂ direction decides winding. */
+    const helper: Pt = Math.abs(dirUnit[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const e1 = normalizePt(crossPt(helper, dirUnit), [1, 0, 0]);
+    const e2 = crossPt(dirUnit, e1);
+    let area = 0;
+    for (let i = 0; i < count; i += 1) {
+      const next = (i + 1) % count;
+      area +=
+        dotPt(pts[i], e1) * dotPt(pts[next], e2) - dotPt(pts[next], e1) * dotPt(pts[i], e2);
+    }
+    if (area < 0) {
+      for (let i = 0; i < faceNormals.length; i += 1) faceNormals[i] = scalePt(faceNormals[i], -1);
+    }
+  }
+  const adjacentFaces = (i: number): number[] => {
+    if (curve.closed) return [(i - 1 + segmentCount) % segmentCount, i % segmentCount];
+    const faces: number[] = [];
+    if (i > 0) faces.push(i - 1);
+    if (i < count - 1) faces.push(i);
+    return faces;
+  };
+  const isSharpCorner = (i: number): boolean => {
+    const faces = adjacentFaces(i);
+    if (faces.length < 2) return true;
+    return dotPt(faceNormals[faces[0]], faceNormals[faces[1]]) < SMOOTH_COS;
+  };
+  const cornerNormal = (i: number, face: number): Pt => {
+    if (isSharpCorner(i)) return faceNormals[face];
+    const faces = adjacentFaces(i);
+    return normalizePt(addPt(faceNormals[faces[0]], faceNormals[faces[1]]), faceNormals[face]);
+  };
+
+  for (let i = 0; i < segmentCount; i += 1) {
+    const next = curve.closed ? (i + 1) % count : i + 1;
+    const nStart = cornerNormal(i, i);
+    const nEnd = cornerNormal(next, i);
+    addQuadNormals(mesh, pts[i], pts[next], top[next], top[i], nStart, nEnd, nEnd, nStart);
     addEdge(mesh, pts[i], pts[next]);
     addEdge(mesh, top[i], top[next]);
-    addEdge(mesh, pts[i], top[i]);
   }
   if (cap && curve.closed && pts.length >= 3) {
     const bottomCenter = centroidPt(pts);
     const topCenter = addPt(bottomCenter, dir);
     const materialCenter = addPt(bottomCenter, scalePt(dir, 0.5));
+    const bottomNormal = scalePt(dirUnit, -1);
+    const topNormal = dirUnit;
     for (let i = 0; i < pts.length; i += 1) {
       const next = (i + 1) % pts.length;
-      addTriOriented(mesh, bottomCenter, pts[i], pts[next], materialCenter);
-      addTriOriented(mesh, topCenter, top[i], top[next], materialCenter);
+      addTriOrientedNormals(
+        mesh, bottomCenter, pts[i], pts[next], materialCenter,
+        bottomNormal, bottomNormal, bottomNormal,
+      );
+      addTriOrientedNormals(
+        mesh, topCenter, top[i], top[next], materialCenter,
+        topNormal, topNormal, topNormal,
+      );
+    }
+  }
+  /* Vertical edge lines only at sharp corners; a single seam for smooth
+     closed profiles (e.g. extruded circles) and open-curve end caps. */
+  for (let i = 0; i < count; i += 1) {
+    if (isSharpCorner(i) || (curve.closed && i === 0)) {
+      addEdge(mesh, pts[i], top[i]);
     }
   }
   return mesh;
@@ -308,22 +548,17 @@ export function revolveCurveMesh(curve: CurveData, angleDeg: number, segments: n
   const ringCount = fullTurn ? seg : seg + 1;
   const rings: Pt[][] = [];
   for (let i = 0; i < ringCount; i += 1) {
-    const angle = ((fullTurn ? i / seg : i / seg) * angleDeg * Math.PI) / 180;
+    const angle = ((i / seg) * angleDeg * Math.PI) / 180;
     rings.push(profile.map((p) => rotateZPt(p, [0, 0, p[2]], angle)));
   }
+  addGridSurface(mesh, rings, fullTurn, false, (_r, c) => [
+    0, 0, (profile[c][2] + profile[c + 1][2]) / 2,
+  ]);
   for (let i = 0; i < rings.length; i += 1) {
     const nextIndex = fullTurn ? (i + 1) % seg : i + 1;
     if (!fullTurn && nextIndex >= rings.length) break;
     for (let j = 0; j + 1 < profile.length; j += 1) {
-      const ref: Pt = [0, 0, (profile[j][2] + profile[j + 1][2]) / 2];
-      addQuadOriented(
-        mesh,
-        rings[i][j], rings[nextIndex][j], rings[nextIndex][j + 1], rings[i][j + 1],
-        ref,
-      );
       addEdge(mesh, rings[i][j], rings[i][j + 1]);
-    }
-    for (let j = 0; j + 1 < profile.length; j += 1) {
       addEdge(mesh, rings[i][j], rings[nextIndex][j]);
     }
   }
@@ -353,12 +588,8 @@ export function pipeCurveMesh(curve: CurveData, radius: number, radialSegments: 
     }
     return ring;
   });
+  addGridSurface(mesh, rings, false, true, (r) => scalePt(addPt(pts[r], pts[r + 1]), 0.5));
   for (let i = 0; i + 1 < rings.length; i += 1) {
-    const ref = scalePt(addPt(pts[i], pts[i + 1]), 0.5);
-    for (let k = 0; k < seg; k += 1) {
-      const next = (k + 1) % seg;
-      addQuadOriented(mesh, rings[i][k], rings[i][next], rings[i + 1][next], rings[i + 1][k], ref);
-    }
     for (let k = 0; k < seg; k += 1) {
       addEdge(mesh, rings[i][k], rings[i + 1][k]);
     }
@@ -403,15 +634,12 @@ export function loftTower(
     curves.push({ points, closed: true, kind: "Polygon" });
   }
   const materialCenter: Pt = [0, 0, height / 2];
+  addGridSurface(mesh, levels, false, true, (r) => [
+    0, 0, (levels[r][0][2] + levels[r + 1][0][2]) / 2,
+  ]);
   for (let level = 0; level + 1 < levels.length; level += 1) {
-    const zRef = (levels[level][0][2] + levels[level + 1][0][2]) / 2;
     for (let s = 0; s < sides; s += 1) {
       const next = (s + 1) % sides;
-      addQuadOriented(
-        mesh,
-        levels[level][s], levels[level][next], levels[level + 1][next], levels[level + 1][s],
-        [0, 0, zRef],
-      );
       addEdge(mesh, levels[level][s], levels[level][next]);
       addEdge(mesh, levels[level][s], levels[level + 1][s]);
     }
