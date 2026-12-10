@@ -3621,7 +3621,8 @@ export default function App() {
           log("result", `CurvatureGraph: comb hairlines ${next.curvatureGraph ? "ON" : "OFF"}.`);
         } else {
           const flipRaw = (findOptString(options, ["Flip"]) ?? "").trim().toLowerCase();
-          const hasFlip = flipRaw !== "";
+          /* Options always carry defaults; only `Flip=...` typed by the user flips. */
+          const hasFlip = /(^|\s)\(?flip\s*=/i.test(parsed.rawArgs);
           const flipValue = flipRaw === "true" || flipRaw === "1" || flipRaw === "yes" || flipRaw === "on";
           next = hasFlip
             ? { ...prev, dir: true, dirFlip: flipValue }
