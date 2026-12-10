@@ -195,7 +195,7 @@ function nodeHeight(
     (s, p) => s + inputRowHeight(node, p, isConnectedInput(graph, node.id, p.id)),
     0,
   );
-  const sliderExtra = hasSliderBody(node) ? SLIDER_BODY_H : 0;
+  const sliderExtra = hasSliderBody(node) ? SLIDER_BODY_H : node.kind === "input.bool_toggle" ? 30 : 0;
   const outputSum = spec.outputs.length * ROW_LINE_H;
   return HEADER_H + BODY_PAD_TOP + Math.max(inputSum + sliderExtra, outputSum, 26) + BODY_PAD_TOP;
 }
@@ -1517,6 +1517,11 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                   <div className="bp-node__cols">
                     <div className="bp-node__inputs">
                       {hasSliderBody(node) && renderSliderBody(node)}
+                      {node.kind === "input.bool_toggle" && spec?.outputs[0] && (
+                        <div className="bp-slider-body">
+                          {renderControl(node, spec.outputs[0])}
+                        </div>
+                      )}
                       {(spec?.inputs ?? []).map((pin) => {
                         const connected = isConnectedInput(graph, node.id, pin.id);
                         const showControl = hasInlineControl(node, pin, connected);

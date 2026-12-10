@@ -3,6 +3,8 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -22,6 +24,22 @@ jobs:
         with:
           node-version: "20"
 
+      - name: Setup Rust for WebAssembly
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install wasm-bindgen
+        run: |
+          version=0.2.106
+          asset=wasm-bindgen-${version}-x86_64-unknown-linux-musl
+          curl --fail --location --retry 3 "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${version}/${asset}.tar.gz" --output "${RUNNER_TEMP}/wasm-bindgen.tar.gz"
+          tar -xzf "${RUNNER_TEMP}/wasm-bindgen.tar.gz" -C "${RUNNER_TEMP}"
+          echo "${RUNNER_TEMP}/${asset}" >> "${GITHUB_PATH}"
+
+      - name: Build browser NURBS kernel
+        run: npm --prefix apps/desktop run build:nurbs
+
       - name: Install dependencies
         run: npm --prefix apps/desktop ci
 
@@ -29,9 +47,11 @@ jobs:
         run: VITE_BASE_URL=/OpenRhino-RS/ npm --prefix apps/desktop run build
 
       - name: Upload Pages artifact
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v3
         with:
           path: apps/desktop/dist
 
       - name: Deploy to GitHub Pages
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/deploy-pages@v4

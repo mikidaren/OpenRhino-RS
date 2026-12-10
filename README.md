@@ -37,6 +37,22 @@ openrhino render examples/eiffel-tower/eiffel_v2.blueprint.json --mode arctic --
 
 ---
 
+### Browser NURBS loft
+
+Open **File → Showcase: The Henderson (Loft Comparison)** and switch **Use smooth loft** in the blueprint to compare the same four profiles. **NURBS Loft** interpolates through the ordered sections. **Smooth Sections** fits sampled profiles with cubic curves, and **Auto Align** optionally aligns closed seams and directions. The **Rings** and **Seams** curve lists sample the same UV surface for façade details. The browser displays an adaptive mesh. The desktop evaluator also exposes the exact B-Rep.
+
+GitHub Pages builds the kernel into the static site. To enable the feature in a local browser build, install Rust and run:
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.106 --locked
+npm --prefix apps/desktop ci
+npm --prefix apps/desktop run build:nurbs
+npm --prefix apps/desktop run build
+```
+
+The standard JavaScript nodes continue to work without the optional kernel. Static hosts that serve this showcase also need the generated `public/nurbs` assets.
+
 ## 🦀 6-Crate Modular Rust Architecture · 六 crates 模块化 Rust 架构
 
 **325+ Rust unit tests (zero compiler warnings)** — each crate is independently testable and depends strictly downward (see [ARCHITECTURE.md](ARCHITECTURE.md)).

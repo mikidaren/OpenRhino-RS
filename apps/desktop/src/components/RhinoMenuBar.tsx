@@ -55,6 +55,7 @@ const MENUS: MenuSpec[] = [
       { en: "Harbin Opera House (PBR Glass)", zh: "哈尔滨大剧院 (透明玻璃)", showcase: "harbin", command: "ShowcaseHarbin" },
       { en: "Showcase: Kinetic Stadium", zh: "案例：可动表皮体育场", showcase: "kinetic", command: "ShowcaseKinetic" },
       { en: "Showcase: Modernist Slab (Unité)", zh: "案例：现代主义集合住宅", showcase: "unite", command: "ShowcaseUnite" },
+      { en: "Showcase: The Henderson (Loft Comparison)", zh: "案例：恒基宏峰（放样对比）", showcase: "henderson", command: "ShowcaseHenderson" },
       { en: "Showcase: Fluted Tower (SOM 28&7)", zh: "案例：槽纹陶土商业塔楼", showcase: "som", command: "ShowcaseSom" },
       { en: "Options…", zh: "选项…", action: "options", shortcut: "Ctrl+," },
     ],

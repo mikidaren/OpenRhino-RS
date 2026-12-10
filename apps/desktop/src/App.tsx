@@ -593,7 +593,9 @@ export default function App() {
               ? "unite"
               : cmd === "ShowcaseSom"
                 ? "som"
-                : null;
+                : cmd === "ShowcaseHenderson"
+                  ? "henderson"
+                  : null;
       if (!id) return false;
       const showcaseGraph = getShowcaseBlueprint(id);
       commit({ graph: showcaseGraph });
@@ -629,6 +631,9 @@ export default function App() {
           break;
         case "som":
           void loadShowcase("ShowcaseSom");
+          break;
+        case "henderson":
+          void loadShowcase("ShowcaseHenderson");
           break;
       }
     },
@@ -3013,7 +3018,8 @@ export default function App() {
         name === "ShowcaseHarbin" ||
         name === "ShowcaseKinetic" ||
         name === "ShowcaseUnite" ||
-        name === "ShowcaseSom"
+        name === "ShowcaseSom" ||
+        name === "ShowcaseHenderson"
       ) {
         await loadShowcase(name);
         return;
@@ -3147,7 +3153,9 @@ export default function App() {
               ? "ShowcaseUnite"
               : showcaseToken.toLowerCase() === "showcasesom"
                 ? "ShowcaseSom"
-                : null;
+                : showcaseToken.toLowerCase() === "showcasehenderson"
+                  ? "ShowcaseHenderson"
+                  : null;
       if (showcaseCmd) {
         log("command", text);
         setLastCommand(showcaseCmd);

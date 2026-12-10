@@ -327,6 +327,39 @@ impl<'a> Evaluator<'a> {
             "nurbs.loft" => {
                 let curves = self.in_curve_list(node, "curves");
                 let (u_steps, v_steps) = self.loft_tessellation(node);
+                let smooth = self.in_bool(node, "smooth_sections");
+                let align = self.in_bool(node, "auto_align");
+                let rings = clamp_usize(self.in_i64(node, "rings"), 0, 128);
+                let seams = clamp_usize(self.in_i64(node, "seams"), 0, 128);
+                let adaptive = node.params.contains_key("chord_error")
+                    || self.incoming.contains_key(&(node.id.clone(), "chord_error".into()));
+                if smooth || align || rings > 0 || seams > 0 || adaptive {
+                    match openrhino_nurbs::loft_preview::LoftPreview::from_sections(&curves, smooth, align) {
+                        Ok(loft) => {
+                            let chord = positive_or(self.in_f64(node, "chord_error"), 0.02);
+                            let mesh = loft.tessellate(u_steps, v_steps, chord);
+                            let ring_curves = (1..=rings).map(|i| {
+                                loft.iso_curve(true, i as f64 / (rings + 1) as f64, u_steps.max(96))
+                            }).collect();
+                            let seam_curves = (0..seams).map(|i| {
+                                loft.iso_curve(false, i as f64 / seams as f64, v_steps.max(64))
+                            }).collect();
+                            return Some(vec![
+                                ("geometry".into(), PinValue::Geometry(mesh)),
+                                ("brep".into(), PinValue::Brep(BrepSolid::from_surface(loft.surface, "NurbsLoft"))),
+                                ("rings".into(), PinValue::CurveList(ring_curves)),
+                                ("seams".into(), PinValue::CurveList(seam_curves)),
+                            ]);
+                        }
+                        Err(error) => {
+                            let mesh = self.warn_empty(node, format!("nurbs.loft: {error}"));
+                            return Some(vec![
+                                ("geometry".into(), PinValue::Geometry(mesh)),
+                                ("brep".into(), PinValue::Brep(super::empty_brep())),
+                            ]);
+                        }
+                    }
+                }
                 let sections: Vec<NurbsCurve> = curves.iter().filter_map(curve_to_nurbs).collect();
                 let brep = if sections.len() < 2 {
                     self.diagnose(

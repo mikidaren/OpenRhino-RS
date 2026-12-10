@@ -32,6 +32,7 @@ import type {
 } from "../types/blueprint";
 import { buildCatalog, buildPresets } from "../core/blueprint/catalog";
 import { evaluateGraphLocal } from "../core/blueprint/localEval";
+import { evaluateWithBrowserLoft } from "./browserLoft";
 import {
   downloadText,
   ensureExtension,
@@ -81,7 +82,9 @@ export async function evaluateBlueprint(graph: BlueprintGraph): Promise<Evaluati
   if (isTauriRuntime()) {
     return invoke<EvaluationResult>("evaluate_blueprint", { graph });
   }
-  return evaluateGraphLocal(graph);
+  return graph.nodes.some((node) => node.kind === "nurbs.loft")
+    ? evaluateWithBrowserLoft(graph)
+    : evaluateGraphLocal(graph);
 }
 
 export async function exportStep(

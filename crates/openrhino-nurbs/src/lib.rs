@@ -9,6 +9,7 @@ pub mod basis;
 pub mod brep;
 pub mod curve;
 pub mod curve_ops_r6;
+pub mod loft_preview;
 pub mod ops;
 pub mod panel;
 pub mod step_nurbs;
