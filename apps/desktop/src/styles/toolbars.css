@@ -893,3 +893,48 @@
 .rhino-status-bar__selection { overflow: visible; }
 .rhino-layer-pill__name { overflow: hidden; text-overflow: ellipsis; }
 
+/* ==========================================================================
+   Q-5B narrow-desktop overflow (1024px): menubar labels and ribbon
+   right-side actions (FreeCAD Bridge / Shortcuts / Options, display-mode
+   + layout + Gumball quick controls) must never shrink, truncate, or
+   hard-clip offscreen. Both top bars are single-line horizontal scroll
+   containers; every item is flex-shrink: 0 + white-space: nowrap, so
+   narrow widths scroll instead of squeezing (the layout.css rules above
+   carry the same fix at higher specificity for the menu bar).
+   ========================================================================== */
+.rhino-ribbon, .rhino-top-toolbar { max-width: 100%; min-width: 0; }
+.rhino-ribbon__tab-strip, .rhino-top-toolbar__tab-strip {
+  flex-wrap: nowrap;
+  overflow-x: auto; overflow-y: hidden;
+  max-width: 100%; min-width: 0;
+  scrollbar-width: none; scroll-behavior: smooth;
+}
+.rhino-ribbon__body, .rhino-top-toolbar__body {
+  flex-wrap: nowrap;
+  overflow-x: auto; overflow-y: hidden;
+  max-width: 100%; min-width: 0;
+  scrollbar-width: none; scroll-behavior: smooth;
+}
+.rhino-ribbon__tab-strip::-webkit-scrollbar,
+.rhino-top-toolbar__tab-strip::-webkit-scrollbar,
+.rhino-ribbon__body::-webkit-scrollbar,
+.rhino-top-toolbar__body::-webkit-scrollbar { display: none; }
+.rhino-menu-bar {
+  flex-wrap: nowrap;
+  overflow-x: auto; overflow-y: hidden;
+  max-width: 100%; min-width: 0;
+  scrollbar-width: none; scroll-behavior: smooth;
+}
+.rhino-menu-bar::-webkit-scrollbar { display: none; }
+.rhino-menu, .app > .rhino-menu-bar .rhino-menu { flex: 0 0 auto; flex-shrink: 0; }
+.rhino-menu__top, .app > .rhino-menu-bar .rhino-menu__top {
+  flex-shrink: 0; white-space: nowrap; overflow: visible; text-overflow: clip;
+}
+.rhino-menu-bar__right-slot, .rhino-menu-bar__brand { flex-shrink: 0; white-space: nowrap; }
+.rhino-ribbon__body > *, .rhino-ribbon__tab-strip > * { flex-shrink: 0; }
+.rhino-ribbon-btn, .rhino-gumball-toggle,
+.rhino-top-toolbar__actions, .rhino-ribbon__actions,
+.rhino-top-toolbar__quick-controls, .rhino-ribbon__quick-controls {
+  flex-shrink: 0; white-space: nowrap;
+}
+

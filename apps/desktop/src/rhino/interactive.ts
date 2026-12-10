@@ -5,7 +5,7 @@ import { createCurvePrimitive, createPrimitiveMesh, extrudeCurveLocal, transform
 type Pt = [number, number, number];
 
 export const INTERACTIVE_VIEWPORT_COMMANDS: ReadonlySet<string> = new Set([
-  "Rectangle", "Box", "Circle", "Cylinder", "Sphere", "Cone", "Plane", "Line", "Polyline",
+  "Rectangle", "Box", "Circle", "Cylinder", "Sphere", "Cone", "Torus", "Plane", "Line", "Polyline",
   "InterpCrv", "Arc", "Polygon", "Move", "Copy", "Rotate", "Scale", "Mirror", "ExtrudeCrv", "Distance",
 ]);
 const CANON = new Map([...INTERACTIVE_VIEWPORT_COMMANDS].map((n) => [n.toLowerCase(), n]));
@@ -69,22 +69,23 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
   const P = (stepIndex: number, prompt: string, pickConstraint: PickConstraint = cplane(), canFinishWithEnter = false) =>
     ({ stepIndex, prompt, pickConstraint, canFinishWithEnter });
   switch (cmd) {
-    case "Rectangle": return n === 0 ? P(0, cen ? "Center point of rectangle:" : "First corner of rectangle:") : P(1, cen ? "Other corner of rectangle:" : "Other corner or length:");
+    case "Rectangle": return n === 0 ? P(0, cen ? "Center point of rectangle:" : "First corner of rectangle:", cplane(), true) : P(1, cen ? "Other corner of rectangle:" : "Other corner or length:");
     case "Box":
-      if (n === 0) return P(0, cen ? "Center point of base:" : "First corner of base:");
+      if (n === 0) return P(0, cen ? "Center point of base:" : "First corner of base:", cplane(), true);
       if (n === 1) return P(1, cen ? "Other corner of base:" : "Other corner of base or length:");
       return P(2, "Height:", { kind: "height", basePoint: copyPt(s.pickedPoints[1] as Pt) });
-    case "Circle": return n === 0 ? P(0, "Center of circle:") : P(1, "Radius point or radius:");
-    case "Sphere": return n === 0 ? P(0, "Center of sphere:") : P(1, "Radius point or radius:");
+    case "Circle": return n === 0 ? P(0, "Center of circle:", cplane(), true) : P(1, "Radius point or radius:");
+    case "Sphere": return n === 0 ? P(0, "Center of sphere:", cplane(), true) : P(1, "Radius point or radius:");
+    case "Torus": return n === 0 ? P(0, "Center of torus:", cplane(), true) : P(1, "Major radius point or radius:");
     case "Cylinder":
-      if (n === 0) return P(0, "Center of base of cylinder:");
+      if (n === 0) return P(0, "Center of base of cylinder:", cplane(), true);
       if (n === 1) return P(1, "Radius point or radius:");
       return P(2, "Height:", { kind: "height", basePoint: copyPt(s.pickedPoints[0] as Pt) });
     case "Cone":
-      if (n === 0) return P(0, "Center of base of cone:");
+      if (n === 0) return P(0, "Center of base of cone:", cplane(), true);
       if (n === 1) return P(1, "Radius point or radius:");
       return P(2, "Height:", { kind: "height", basePoint: copyPt(s.pickedPoints[0] as Pt) });
-    case "Plane": return n === 0 ? P(0, cen ? "Center point of plane:" : "First corner of plane:") : P(1, cen ? "Other corner of plane:" : "Other corner of plane or length:");
+    case "Plane": return n === 0 ? P(0, cen ? "Center point of plane:" : "First corner of plane:", cplane(), true) : P(1, cen ? "Other corner of plane:" : "Other corner of plane or length:");
     case "Line": return n === 0 ? P(0, "Start point of line:") : P(1, "End point of line:");
     case "Polyline": return P(n, n === 0 ? "Start point of polyline:" : "Next point of polyline:", cplane(), n >= 2);
     case "InterpCrv": return P(n, n === 0 ? "Start point of curve:" : "Next point of curve:", cplane(), n >= 2);
@@ -249,6 +250,16 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string):
       const mesh = finishMesh(createPrimitiveMesh("sphere", { radius, center: p0 }), "Sphere", layer);
       return commitOut({ newMeshes: [mesh], logMessage: `Sphere: R ${fmt(radius)}` });
     }
+    case "Torus": {
+      if (!p1) break;
+      const major = dist(p0, p1);
+      if (major <= 1e-12) return cancelOut("Torus cancelled: zero major radius.");
+      const minorRaw = optVal(s.options, ["MinorRadius", "Minor", "minorRadius"]);
+      const minorParsed = minorRaw ? Number.parseFloat(minorRaw) : 3;
+      const minor = Number.isFinite(minorParsed) && minorParsed > 1e-12 ? minorParsed : 3;
+      const mesh = finishMesh(createPrimitiveMesh("torus", { majorRadius: major, minorRadius: minor, center: p0 }), "Torus", layer);
+      return commitOut({ newMeshes: [mesh], logMessage: `Torus: R ${fmt(major)} × r ${fmt(minor)}` });
+    }
     case "Cylinder": case "Cone": {
       if (!p1 || !p2) break;
       const radius = distXY(p0, p1);
@@ -326,6 +337,105 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string):
   }
   return cancelOut(`${cmd} cancelled: not enough points.`);
 }
+export const DEFAULT_COMMIT_PRIMITIVE_COMMANDS: readonly string[] = [
+  "Box", "Sphere", "Cylinder", "Cone", "Torus", "Plane", "Circle", "Rectangle",
+];
+
+export function isDefaultCommitPrimitiveCommand(commandName: string): boolean {
+  return DEFAULT_COMMIT_PRIMITIVE_COMMANDS.includes(canonical(commandName));
+}
+
+export function shouldCommitDefaultOnEmptyEnter(session: InteractiveSessionState): boolean {
+  return session.pickedPoints.length === 0 && isDefaultCommitPrimitiveCommand(session.commandName);
+}
+
+function optPositiveNum(s: InteractiveSessionState, keys: string[], fallback: number): number {
+  const raw = optVal(s.options, keys);
+  if (raw === undefined) return fallback;
+  const value = Number.parseFloat(raw);
+  return Number.isFinite(value) && value > 1e-12 ? value : fallback;
+}
+
+function optCenterPt(s: InteractiveSessionState): Pt {
+  const raw = optVal(s.options, ["Center"]);
+  if (raw && !isYes(raw) && raw.trim().toLowerCase() !== "no") {
+    const parts = raw.split(/[\s,]+/).filter(Boolean).map((p) => Number.parseFloat(p));
+    if (parts.length >= 3 && parts.slice(0, 3).every((v) => Number.isFinite(v))) {
+      return [parts[0] as number, parts[1] as number, parts[2] as number];
+    }
+    if (parts.length === 2 && parts.every((v) => Number.isFinite(v))) {
+      return [parts[0] as number, parts[1] as number, 0];
+    }
+  }
+  return [0, 0, 0];
+}
+
+/**
+ * Commit the displayed default primitive for an empty Enter / Finish
+ * at step 0 (no picked points). Defaults match rhino/commands.ts and
+ * createPrimitiveMesh: Box/Plane/Rectangle 10x10, Box height 10,
+ * Sphere/Circle/Cylinder/Cone radius 5, Cylinder/Cone height 10,
+ * Torus major 10 / minor 3, all centered at the Center option (0,0,0).
+ * Explicit positive options already on the session win over defaults.
+ */
+export function commitDefaultPrimitive(
+  session: InteractiveSessionState,
+  activeLayer: string,
+): SessionStepOutcome {
+  const cmd = canonical(session.commandName);
+  const center = optCenterPt(session);
+  switch (cmd) {
+    case "Box": {
+      const width = optPositiveNum(session, ["Width", "width"], 10);
+      const depth = optPositiveNum(session, ["Depth", "depth"], 10);
+      const height = optPositiveNum(session, ["Height", "height"], 10);
+      const mesh = finishMesh(createPrimitiveMesh("box", { width, depth, height, center }), "Box", activeLayer);
+      return commitOut({ newMeshes: [mesh], logMessage: `Box: W ${fmt(width)} × D ${fmt(depth)} × H ${fmt(height)} (default)` });
+    }
+    case "Sphere": {
+      const radius = optPositiveNum(session, ["Radius", "radius", "r"], 5);
+      const mesh = finishMesh(createPrimitiveMesh("sphere", { radius, center }), "Sphere", activeLayer);
+      return commitOut({ newMeshes: [mesh], logMessage: `Sphere: R ${fmt(radius)} (default)` });
+    }
+    case "Cylinder":
+    case "Cone": {
+      const radius = optPositiveNum(session, ["Radius", "radius", "r"], 5);
+      const height = optPositiveNum(session, ["Height", "height"], 10);
+      const mesh = finishMesh(
+        createPrimitiveMesh(cmd === "Cylinder" ? "cylinder" : "cone", { radius, height, center }),
+        cmd,
+        activeLayer,
+      );
+      return commitOut({ newMeshes: [mesh], logMessage: `${cmd}: R ${fmt(radius)} × H ${fmt(height)} (default)` });
+    }
+    case "Torus": {
+      const major = optPositiveNum(session, ["MajorRadius", "majorRadius", "Major", "R"], 10);
+      const minor = optPositiveNum(session, ["MinorRadius", "minorRadius", "Minor", "r"], 3);
+      const mesh = finishMesh(createPrimitiveMesh("torus", { majorRadius: major, minorRadius: minor, center }), "Torus", activeLayer);
+      return commitOut({ newMeshes: [mesh], logMessage: `Torus: R ${fmt(major)} × r ${fmt(minor)} (default)` });
+    }
+    case "Plane": {
+      const width = optPositiveNum(session, ["Width", "width"], 10);
+      const depth = optPositiveNum(session, ["Depth", "depth", "Height", "height"], 10);
+      const mesh = finishMesh(createPrimitiveMesh("plane", { width, depth, center }), "Plane", activeLayer);
+      return commitOut({ newMeshes: [mesh], logMessage: `Plane: W ${fmt(width)} × D ${fmt(depth)} (default)` });
+    }
+    case "Circle": {
+      const radius = optPositiveNum(session, ["Radius", "radius", "r"], 5);
+      return commitOut({ newCurves: [createCurvePrimitive("circle", { center, radius })], logMessage: `Circle: R ${fmt(radius)} (default)` });
+    }
+    case "Rectangle": {
+      const width = optPositiveNum(session, ["Width", "width"], 10);
+      const depth = optPositiveNum(session, ["Depth", "depth", "Height", "height"], 10);
+      return commitOut({ newCurves: [createCurvePrimitive("rectangle", { center, width, depth })], logMessage: `Rectangle: W ${fmt(width)} × D ${fmt(depth)} (default)` });
+    }
+    default:
+      return cancelOut(`${cmd} cancelled.`);
+  }
+}
+
+export const createDefaultPrimitiveOutcome = commitDefaultPrimitive;
+
 export function finishInteractiveSession(session: InteractiveSessionState, activeLayer: string): SessionStepOutcome {
   const cmd = canonical(session.commandName);
   if (cmd === "Copy") {
@@ -335,6 +445,9 @@ export function finishInteractiveSession(session: InteractiveSessionState, activ
       return commitOut({ logMessage: `Copy: ${session.pickedPoints.length - 1} cop${session.pickedPoints.length === 2 ? "y" : "ies"} placed.` });
     }
     return cancelOut("Copy cancelled: no point to move to.");
+  }
+  if (shouldCommitDefaultOnEmptyEnter(session)) {
+    return commitDefaultPrimitive(session, activeLayer);
   }
   if (cmd === "ExtrudeCrv" && session.pickedPoints.length === 0) {
     const h = optVal(session.options, ["Height"]);
@@ -355,7 +468,7 @@ export function applyInteractivePoint(
   const pt = copyPt(point);
   const picked = [...session.pickedPoints.map(copyPt), pt];
   switch (cmd) {
-    case "Rectangle": case "Plane": case "Line": case "Circle": case "Sphere": case "Polygon":
+    case "Rectangle": case "Plane": case "Line": case "Circle": case "Sphere": case "Torus": case "Polygon":
     case "Move": case "Rotate": case "Scale": case "Mirror": case "Distance":
       return picked.length === 1 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
     case "Box": case "Cylinder": case "Cone": case "Arc":
@@ -453,6 +566,16 @@ export function computeInteractivePreview(
       const radius = dist(p0, cursor);
       if (radius > 1e-12) out.meshes.push(ghostPrimitive(createPrimitiveMesh("sphere", { radius, center: p0 }), "Sphere"));
       guide(p0, cursor); labelAt(`R ${fmt(radius)}`, cursor);
+      break;
+    }
+    case "Torus": {
+      if (!p0) break;
+      const major = dist(p0, cursor);
+      const minorRaw = optVal(session.options, ["MinorRadius", "Minor", "minorRadius"]);
+      const minorParsed = minorRaw ? Number.parseFloat(minorRaw) : 3;
+      const minor = Number.isFinite(minorParsed) && minorParsed > 1e-12 ? minorParsed : 3;
+      if (major > 1e-12) out.meshes.push(ghostPrimitive(createPrimitiveMesh("torus", { majorRadius: major, minorRadius: minor, center: p0 }), "Torus"));
+      guide(p0, cursor); labelAt(`R ${fmt(major)} × r ${fmt(minor)}`, cursor);
       break;
     }
     case "Cylinder": case "Cone": {
@@ -595,7 +718,9 @@ export function applyInteractiveTextInput(
   const text = rawText.trim();
   const cursor = copyPt(cursorPoint);
   if (!text) {
-    return session.canFinishWithEnter ? finishInteractiveSession(session, activeLayer) : cancelOut(`${canonical(session.commandName)} cancelled.`);
+    return session.canFinishWithEnter || shouldCommitDefaultOnEmptyEnter(session)
+      ? finishInteractiveSession(session, activeLayer)
+      : cancelOut(`${canonical(session.commandName)} cancelled.`);
   }
   const lower = text.toLowerCase();
   const cmd = canonical(session.commandName);
@@ -679,7 +804,7 @@ export function applyInteractiveTextInput(
       const pivot = session.pickedPoints[0] as Pt;
       return commitOut({ transformAction: { kind: "scale", targetIds: [...session.selectedTargetIds], scaleFactor: value, pivot: copyPt(pivot) }, logMessage: `Scale: ×${fmt2(value)} about (${fmt2(pivot[0])}, ${fmt2(pivot[1])}, ${fmt2(pivot[2])})` });
     }
-    const radiusStep = ["Circle", "Sphere", "Cylinder", "Cone", "Polygon"].includes(cmd) && session.pickedPoints.length === 1;
+    const radiusStep = ["Circle", "Sphere", "Cylinder", "Cone", "Torus", "Polygon"].includes(cmd) && session.pickedPoints.length === 1;
     if (radiusStep) {
       const center = session.pickedPoints[0] as Pt;
       const d = sub(cursor, center); const len = Math.hypot(d[0], d[1], d[2]);

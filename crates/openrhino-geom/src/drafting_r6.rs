@@ -1168,35 +1168,194 @@ struct ProjectedTriangle {
     depths: [f64; 3],
 }
 
-fn is_occluded(
+/// Padding applied to a triangle's 2D AABB for grid insertion and
+/// AABB early-outs. The barycentric tolerance (`-1e-9`) can accept
+/// points displaced outside a triangle by roughly `1e-9 * size`, so
+/// this pad (at least `1e-9`, and `1e-7 * size` for large triangles)
+/// guarantees the grid never prunes a triangle the original linear
+/// scan would have reported, keeping visibility results identical.
+fn triangle_aabb_pad(aabb: [f64; 4]) -> f64 {
+    let width = (aabb[2] - aabb[0]).abs();
+    let height = (aabb[3] - aabb[1]).abs();
+    (width.max(height) * 1e-7).max(1e-9)
+}
+
+/// Exact barycentric occlusion test against a single projected
+/// triangle (the per-triangle core of the original linear scan).
+fn projected_triangle_occludes(
+    triangle: &ProjectedTriangle,
     point2d: [f64; 2],
     depth: f64,
-    triangles: &[ProjectedTriangle],
     epsilon: f64,
 ) -> bool {
-    for triangle in triangles {
-        let [a, b, c] = triangle.points;
-        let v0 = [b[0] - a[0], b[1] - a[1]];
-        let v1 = [c[0] - a[0], c[1] - a[1]];
-        let v2 = [point2d[0] - a[0], point2d[1] - a[1]];
-        let denominator = v0[0] * v1[1] - v1[0] * v0[1];
-        if denominator.abs() < 1e-12 {
-            continue;
+    let [a, b, c] = triangle.points;
+    let v0 = [b[0] - a[0], b[1] - a[1]];
+    let v1 = [c[0] - a[0], c[1] - a[1]];
+    let v2 = [point2d[0] - a[0], point2d[1] - a[1]];
+    let denominator = v0[0] * v1[1] - v1[0] * v0[1];
+    if denominator.abs() < 1e-12 {
+        return false;
+    }
+    let alpha = (v2[0] * v1[1] - v1[0] * v2[1]) / denominator;
+    let beta = (v0[0] * v2[1] - v2[0] * v0[1]) / denominator;
+    let gamma = 1.0 - alpha - beta;
+    const TOL: f64 = -1e-9;
+    if alpha < TOL || beta < TOL || gamma < TOL {
+        return false;
+    }
+    let triangle_depth =
+        gamma * triangle.depths[0] + alpha * triangle.depths[1] + beta * triangle.depths[2];
+    triangle_depth > depth + epsilon
+}
+
+/// Uniform 64x64 2D spatial grid over the projected triangles'
+/// overall 2D AABB, accelerating Make2D occlusion queries.
+///
+/// Each projected triangle is stored once alongside its
+/// `[min_x, min_y, max_x, max_y]` AABB and its `max_depth`, and its
+/// index is listed in every grid cell its (padded) AABB covers.
+/// [`ProjectedTriangleGrid::is_occluded`] then only barycentrically
+/// tests triangles in the query point's cell, after fast AABB and
+/// `max_depth` early-outs, instead of linearly scanning every
+/// projected triangle for every sub-segment.
+struct ProjectedTriangleGrid {
+    triangles: Vec<ProjectedTriangle>,
+    triangle_aabbs: Vec<[f64; 4]>,
+    triangle_max_depths: Vec<f64>,
+    bounds_min: [f64; 2],
+    bounds_max: [f64; 2],
+    cells: Vec<Vec<u32>>,
+}
+
+impl ProjectedTriangleGrid {
+    const RESOLUTION: usize = 64;
+
+    fn new(triangles: Vec<ProjectedTriangle>) -> Self {
+        let mut triangle_aabbs: Vec<[f64; 4]> = Vec::with_capacity(triangles.len());
+        let mut triangle_max_depths: Vec<f64> = Vec::with_capacity(triangles.len());
+        let mut bounds_min = [f64::INFINITY, f64::INFINITY];
+        let mut bounds_max = [f64::NEG_INFINITY, f64::NEG_INFINITY];
+        for triangle in &triangles {
+            let aabb = [
+                triangle.points[0][0].min(triangle.points[1][0]).min(triangle.points[2][0]),
+                triangle.points[0][1].min(triangle.points[1][1]).min(triangle.points[2][1]),
+                triangle.points[0][0].max(triangle.points[1][0]).max(triangle.points[2][0]),
+                triangle.points[0][1].max(triangle.points[1][1]).max(triangle.points[2][1]),
+            ];
+            triangle_aabbs.push(aabb);
+            triangle_max_depths.push(
+                triangle.depths[0].max(triangle.depths[1]).max(triangle.depths[2]),
+            );
+            if aabb.iter().all(|v| v.is_finite()) {
+                bounds_min[0] = bounds_min[0].min(aabb[0]);
+                bounds_min[1] = bounds_min[1].min(aabb[1]);
+                bounds_max[0] = bounds_max[0].max(aabb[2]);
+                bounds_max[1] = bounds_max[1].max(aabb[3]);
+            }
         }
-        let alpha = (v2[0] * v1[1] - v1[0] * v2[1]) / denominator;
-        let beta = (v0[0] * v2[1] - v2[0] * v0[1]) / denominator;
-        let gamma = 1.0 - alpha - beta;
-        const TOL: f64 = -1e-9;
-        if alpha < TOL || beta < TOL || gamma < TOL {
-            continue;
+        if !bounds_min[0].is_finite() {
+            bounds_min = [0.0, 0.0];
+            bounds_max = [0.0, 0.0];
         }
-        let triangle_depth =
-            gamma * triangle.depths[0] + alpha * triangle.depths[1] + beta * triangle.depths[2];
-        if triangle_depth > depth + epsilon {
-            return true;
+
+        let mut grid = Self {
+            triangles,
+            triangle_aabbs,
+            triangle_max_depths,
+            bounds_min,
+            bounds_max,
+            cells: vec![Vec::new(); Self::RESOLUTION * Self::RESOLUTION],
+        };
+        for index in 0..grid.triangles.len() {
+            let aabb = grid.triangle_aabbs[index];
+            if !aabb.iter().all(|v| v.is_finite()) {
+                continue;
+            }
+            let pad = triangle_aabb_pad(aabb);
+            let (x0, y0) = grid.cell_of([aabb[0] - pad, aabb[1] - pad]);
+            let (x1, y1) = grid.cell_of([aabb[2] + pad, aabb[3] + pad]);
+            for cy in y0..=y1 {
+                for cx in x0..=x1 {
+                    grid.cells[cy * Self::RESOLUTION + cx].push(index as u32);
+                }
+            }
+        }
+        grid
+    }
+
+    /// Cell size along one axis (`0.0` for a degenerate extent).
+    fn cell_size(&self, axis: usize) -> f64 {
+        let extent = self.bounds_max[axis] - self.bounds_min[axis];
+        if extent.is_finite() && extent > 0.0 {
+            extent / Self::RESOLUTION as f64
+        } else {
+            0.0
         }
     }
-    false
+
+    /// Clamped grid cell coordinates for `point2d`. Points outside
+    /// the grid AABB clamp to the nearest edge cell; the subsequent
+    /// per-triangle AABB + barycentric checks still decide occlusion
+    /// exactly as the linear scan did.
+    fn cell_of(&self, point2d: [f64; 2]) -> (usize, usize) {
+        let axis_index = |value: f64, axis: usize| -> usize {
+            let size = self.cell_size(axis);
+            if !(size > 0.0) || !value.is_finite() {
+                let _ = value;
+                return 0;
+            }
+            let t = ((value - self.bounds_min[axis]) / size).floor();
+            if t <= 0.0 {
+                0
+            } else if t >= (Self::RESOLUTION - 1) as f64 {
+                Self::RESOLUTION - 1
+            } else {
+                t as usize
+            }
+        };
+        (axis_index(point2d[0], 0), axis_index(point2d[1], 1))
+    }
+
+    /// Whether any projected triangle in `point2d`'s grid cell
+    /// occludes a point at `depth` (within `epsilon`). Identical in
+    /// result to a linear barycentric scan over every triangle.
+    fn is_occluded(&self, point2d: [f64; 2], depth: f64, epsilon: f64) -> bool {
+        if self.triangles.is_empty()
+            || !point2d[0].is_finite()
+            || !point2d[1].is_finite()
+        {
+            return false;
+        }
+        let (cx, cy) = self.cell_of(point2d);
+        for &index in &self.cells[cy * Self::RESOLUTION + cx] {
+            let index = index as usize;
+            let aabb = self.triangle_aabbs[index];
+            // Fast AABB early-out (padded, see `triangle_aabb_pad`).
+            let pad = triangle_aabb_pad(aabb);
+            if point2d[0] < aabb[0] - pad
+                || point2d[0] > aabb[2] + pad
+                || point2d[1] < aabb[1] - pad
+                || point2d[1] > aabb[3] + pad
+            {
+                continue;
+            }
+            // `max_depth` early-out: barycentric weights sum to 1
+            // and are >= -1e-9, so the interpolated depth can exceed
+            // `max_depth` by at most ~1e-9 * depth range; the slack
+            // below (1e-7 * range) keeps this early-out exact.
+            let triangle = &self.triangles[index];
+            let depth_min = triangle.depths[0].min(triangle.depths[1]).min(triangle.depths[2]);
+            let depth_range = (self.triangle_max_depths[index] - depth_min).abs();
+            let slack = depth_range * 1e-7 + 1e-12;
+            if self.triangle_max_depths[index] + slack <= depth + epsilon {
+                continue;
+            }
+            if projected_triangle_occludes(triangle, point2d, depth, epsilon) {
+                return true;
+            }
+        }
+        false
+    }
 }
 
 const MAKE2D_SUBDIVISIONS: usize = 8;
@@ -1242,8 +1401,11 @@ fn single_view_projection(
         }
     }
 
-    // Projected mesh triangles for depth testing.
-    let projected_triangles: Vec<ProjectedTriangle> = mesh_triangles(meshes)
+    // Projected mesh triangles for depth testing, indexed in a
+    // uniform 64x64 2D grid so each occlusion query only tests the
+    // triangles covering the query point's cell.
+    let grid = ProjectedTriangleGrid::new(
+        mesh_triangles(meshes)
         .iter()
         .map(|triangle| {
             let mut points = [[0.0; 2]; 3];
@@ -1255,7 +1417,8 @@ fn single_view_projection(
             }
             ProjectedTriangle { points, depths }
         })
-        .collect();
+        .collect(),
+    );
 
     let mut bbox_diag = 0.0f64;
     for mesh in meshes {
@@ -1282,7 +1445,7 @@ fn single_view_projection(
             }
             let midpoint = a.lerp(*b, 0.5 * (t0 + t1));
             let (mid2d, mid_depth) = project_point(midpoint, &frame);
-            let hidden = is_occluded(mid2d, mid_depth, &projected_triangles, depth_epsilon);
+            let hidden = grid.is_occluded(mid2d, mid_depth, depth_epsilon);
             if hidden && !include_hidden {
                 continue;
             }
@@ -2482,6 +2645,88 @@ mod tests {
         assert!(dxf.contains("Make2D_Hidden"));
         assert_eq!(dxf.matches("\nLINE\n").count(), 0);
         assert!(dxf.trim_end().ends_with("EOF"));
+    }
+
+    #[test]
+    fn make2d_spatial_grid_tower_200_boxes_fast_and_matches_linear_scan() {
+        // 200 boxes (10 x 10 footprint, 2 storeys) = 200 * 12 = 2,400
+        // triangles. In Front view (looking along +Y) the boxes nearer
+        // y = -6 occlude identical boxes behind them, so the result
+        // must contain both visible and hidden segments.
+        let mut meshes = Vec::new();
+        for i in 0..200usize {
+            let col = (i % 10) as f64;
+            let row = ((i / 10) % 10) as f64;
+            let storey = (i / 100) as f64;
+            meshes.push(make_box(
+                2.0,
+                2.0,
+                2.0,
+                Vec3::new(col * 3.0 - 13.5, row * 3.0 - 13.5, storey * 3.0),
+            ));
+        }
+        let triangles: usize = meshes.iter().map(|m| m.triangle_count()).sum();
+        assert_eq!(triangles, 2400);
+
+        let started = std::time::Instant::now();
+        let front = make_2d_projection(&meshes, &[], Make2DView::Front, true);
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "grid Make2D on 200 boxes took {elapsed:?}"
+        );
+        assert!(!front.segments.is_empty());
+        assert!(front.segments.iter().any(|s| !s.hidden));
+        assert!(front.segments.iter().any(|s| s.hidden));
+        assert!(front.bounds_max[0] > front.bounds_min[0]);
+        assert!(front.bounds_max[1] > front.bounds_min[1]);
+        for segment in &front.segments {
+            assert!(segment.start.iter().all(|v| v.is_finite()));
+            assert!(segment.end.iter().all(|v| v.is_finite()));
+        }
+
+        let top = make_2d_projection(&meshes, &[], Make2DView::Top, true);
+        assert!(!top.segments.is_empty());
+        assert!(top.segments.iter().any(|s| !s.hidden));
+        assert!(top.segments.iter().any(|s| s.hidden));
+
+        // The grid must agree exactly with a brute-force linear
+        // barycentric scan over every projected triangle.
+        let frame = view_frame(Make2DView::Front);
+        let projected: Vec<ProjectedTriangle> = mesh_triangles(&meshes)
+            .iter()
+            .map(|triangle| {
+                let mut points = [[0.0; 2]; 3];
+                let mut depths = [0.0; 3];
+                for (i, vertex) in triangle.iter().enumerate() {
+                    let (p2d, depth) = project_point(*vertex, &frame);
+                    points[i] = p2d;
+                    depths[i] = depth;
+                }
+                ProjectedTriangle { points, depths }
+            })
+            .collect();
+        let grid = ProjectedTriangleGrid::new(projected);
+        let linear = |point2d: [f64; 2], depth: f64, epsilon: f64| -> bool {
+            grid.triangles
+                .iter()
+                .any(|t| projected_triangle_occludes(t, point2d, depth, epsilon))
+        };
+        for depth in [-20.0, -13.5, 0.0, 13.5, 20.0] {
+            for ix in 0..21 {
+                for iy in 0..21 {
+                    let point = [
+                        -16.0 + ix as f64 * 1.6,
+                        -4.0 + iy as f64 * 0.4,
+                    ];
+                    assert_eq!(
+                        grid.is_occluded(point, depth, 1e-6),
+                        linear(point, depth, 1e-6),
+                        "grid/linear mismatch at {point:?} depth {depth}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

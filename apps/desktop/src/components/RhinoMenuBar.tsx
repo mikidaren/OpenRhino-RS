@@ -385,6 +385,7 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
   const { onRunCommand, onLoadShowcase, onOpenOptions, onOpenFreeCad, onOpenShortcuts, language, blueprintOpen, onToggleBlueprint, rightSlot } = props;
   const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
   const [openId, setOpenId] = useState<string | null>(null);
+  const [menuAnchor, setMenuAnchor] = useState<{ id: string; top: number; left: number } | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -437,6 +438,12 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
 
   const isChecked = (item: MenuItemSpec): boolean => item.action === "blueprint" && Boolean(blueprintOpen);
 
+  const anchorFor = (id: string, el: HTMLElement): { id: string; top: number; left: number } => {
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth || rect.left + 216;
+    return { id, top: rect.bottom + 1, left: Math.max(0, Math.min(rect.left, Math.max(0, vw - 216))) };
+  };
+
   return (
     <div
       ref={barRef}
@@ -455,15 +462,35 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
               aria-haspopup="menu"
               aria-expanded={open}
               className={`rhino-menu__top${open ? " is-open" : ""}`}
-              onClick={() => setOpenId(open ? null : menu.id)}
-              onMouseEnter={() => {
-                if (openId && openId !== menu.id) setOpenId(menu.id);
+              onClick={(e) => {
+                if (open) {
+                  setOpenId(null);
+                  setMenuAnchor(null);
+                } else {
+                  setMenuAnchor(anchorFor(menu.id, e.currentTarget));
+                  setOpenId(menu.id);
+                }
+              }}
+              onMouseEnter={(e) => {
+                if (openId && openId !== menu.id) {
+                  setMenuAnchor(anchorFor(menu.id, e.currentTarget));
+                  setOpenId(menu.id);
+                }
               }}
             >
               {label}
             </button>
             {open && (
-              <div className="rhino-menu__dropdown" role="menu" aria-label={label}>
+              <div
+                className="rhino-menu__dropdown"
+                role="menu"
+                aria-label={label}
+                style={
+                  menuAnchor?.id === menu.id
+                    ? { position: "fixed" as const, top: menuAnchor.top, left: menuAnchor.left }
+                    : undefined
+                }
+              >
                 {menu.items.map((item, itemIndex) =>
                   item.divider ? (
                     <div

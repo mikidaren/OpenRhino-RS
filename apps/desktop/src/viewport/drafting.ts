@@ -128,27 +128,34 @@ function chainSegments(segments: { a: Vec3; b: Vec3 }[]): Vec3[][] {
       grew = false;
       const head = line[0];
       const tail = line[line.length - 1];
-      if (key(head) === key(tail) && line.length > 3) break;
-      for (let i = 0; i < segments.length; i++) {
+      const headKey = key(head);
+      const tailKey = key(tail);
+      if (headKey === tailKey && line.length > 3) break;
+      // Only segments incident to the snapshot head/tail can match this
+      // pass; visiting them in index order reproduces the original
+      // full-scan order and branch priority exactly.
+      const candidateSet = new Set<number>();
+      for (const i of byPoint.get(tailKey) ?? []) candidateSet.add(i);
+      for (const i of byPoint.get(headKey) ?? []) candidateSet.add(i);
+      const candidates = [...candidateSet].sort((a, b) => a - b);
+      for (const i of candidates) {
         if (used[i]) continue;
         const seg = segments[i];
-        if (key(seg.a) === key(tail)) {
+        const aKey = key(seg.a);
+        const bKey = key(seg.b);
+        if (aKey === tailKey) {
           line.push(seg.b);
-          used[i] = true;
-          grew = true;
-        } else if (key(seg.b) === key(tail)) {
+        } else if (bKey === tailKey) {
           line.push(seg.a);
-          used[i] = true;
-          grew = true;
-        } else if (key(seg.b) === key(head)) {
+        } else if (bKey === headKey) {
           line.unshift(seg.a);
-          used[i] = true;
-          grew = true;
-        } else if (key(seg.a) === key(head)) {
+        } else if (aKey === headKey) {
           line.unshift(seg.b);
-          used[i] = true;
-          grew = true;
+        } else {
+          continue;
         }
+        used[i] = true;
+        grew = true;
       }
     }
     if (line.length >= 2) polylines.push(line);
@@ -343,6 +350,164 @@ interface Polyline2 {
   hidden: boolean;
 }
 
+/* ------------------------------------------- projected triangle grid */
+
+export interface ProjectedTriangle {
+  points: [[number, number], [number, number], [number, number]];
+  depths: [number, number, number];
+}
+
+export const MAKE2D_GRID_RESOLUTION = 64;
+const MAKE2D_SUBDIVISIONS = 8;
+
+/** Padding for a triangle's 2D AABB, so grid/AABB pruning never drops a triangle the barycentric test (tol -1e-9) could accept. */
+function triangleAabbPad(aabb: [number, number, number, number]): number {
+  const width = Math.abs(aabb[2] - aabb[0]);
+  const height = Math.abs(aabb[3] - aabb[1]);
+  return Math.max(Math.max(width, height) * 1e-7, 1e-9);
+}
+
+/** Exact barycentric occlusion test against a single projected triangle. */
+export function projectedTriangleOccludes(
+  triangle: ProjectedTriangle,
+  pt2d: [number, number],
+  depth: number,
+  eps: number,
+): boolean {
+  const [a, b, c] = triangle.points;
+  const v0x = b[0] - a[0];
+  const v0y = b[1] - a[1];
+  const v1x = c[0] - a[0];
+  const v1y = c[1] - a[1];
+  const v2x = pt2d[0] - a[0];
+  const v2y = pt2d[1] - a[1];
+  const denominator = v0x * v1y - v1x * v0y;
+  if (Math.abs(denominator) < 1e-12) return false;
+  const alpha = (v2x * v1y - v1x * v2y) / denominator;
+  const beta = (v0x * v2y - v2x * v0y) / denominator;
+  const gamma = 1.0 - alpha - beta;
+  const tol = -1e-9;
+  if (alpha < tol || beta < tol || gamma < tol) return false;
+  const triangleDepth =
+    gamma * triangle.depths[0] + alpha * triangle.depths[1] + beta * triangle.depths[2];
+  return triangleDepth > depth + eps;
+}
+
+/**
+ * Uniform 64x64 2D spatial grid over the projected triangles' overall
+ * 2D AABB. Each triangle is stored once with its per-triangle 2D AABB
+ * and maxDepth; its index is listed in every cell its padded AABB
+ * covers. `isOccluded` therefore only tests triangles in the query
+ * point's cell, after AABB and maxDepth early-outs.
+ */
+export class ProjectedTriangleGrid {
+  static readonly RESOLUTION = MAKE2D_GRID_RESOLUTION;
+
+  readonly resolution = MAKE2D_GRID_RESOLUTION;
+  readonly triangles: ProjectedTriangle[];
+  readonly triangleAabbs: [number, number, number, number][];
+  readonly triangleMaxDepths: number[];
+  readonly boundsMin: [number, number];
+  readonly boundsMax: [number, number];
+  readonly cells: number[][];
+
+  constructor(projectedTriangles: ProjectedTriangle[]) {
+    this.triangles = projectedTriangles;
+    this.triangleAabbs = [];
+    this.triangleMaxDepths = [];
+    let boundsMin: [number, number] = [Infinity, Infinity];
+    let boundsMax: [number, number] = [-Infinity, -Infinity];
+    for (const triangle of projectedTriangles) {
+      const aabb: [number, number, number, number] = [
+        Math.min(triangle.points[0][0], triangle.points[1][0], triangle.points[2][0]),
+        Math.min(triangle.points[0][1], triangle.points[1][1], triangle.points[2][1]),
+        Math.max(triangle.points[0][0], triangle.points[1][0], triangle.points[2][0]),
+        Math.max(triangle.points[0][1], triangle.points[1][1], triangle.points[2][1]),
+      ];
+      this.triangleAabbs.push(aabb);
+      this.triangleMaxDepths.push(
+        Math.max(triangle.depths[0], triangle.depths[1], triangle.depths[2]),
+      );
+      if (aabb.every((v) => Number.isFinite(v))) {
+        boundsMin = [Math.min(boundsMin[0], aabb[0]), Math.min(boundsMin[1], aabb[1])];
+        boundsMax = [Math.max(boundsMax[0], aabb[2]), Math.max(boundsMax[1], aabb[3])];
+      }
+    }
+    if (!Number.isFinite(boundsMin[0])) {
+      boundsMin = [0, 0];
+      boundsMax = [0, 0];
+    }
+    this.boundsMin = boundsMin;
+    this.boundsMax = boundsMax;
+    this.cells = Array.from({ length: this.resolution * this.resolution }, () => [] as number[]);
+    for (let index = 0; index < this.triangles.length; index++) {
+      const aabb = this.triangleAabbs[index];
+      if (!aabb || !aabb.every((v) => Number.isFinite(v))) continue;
+      const pad = triangleAabbPad(aabb);
+      const [x0, y0] = this.cellOf([aabb[0] - pad, aabb[1] - pad]);
+      const [x1, y1] = this.cellOf([aabb[2] + pad, aabb[3] + pad]);
+      for (let cy = y0; cy <= y1; cy++) {
+        for (let cx = x0; cx <= x1; cx++) {
+          this.cells[cy * this.resolution + cx].push(index);
+        }
+      }
+    }
+  }
+
+  private cellSize(axis: 0 | 1): number {
+    const extent = this.boundsMax[axis] - this.boundsMin[axis];
+    return Number.isFinite(extent) && extent > 0 ? extent / this.resolution : 0;
+  }
+
+  /** Clamped grid cell for `pt2d`; out-of-grid points clamp to the nearest edge cell and are decided by the AABB/barycentric checks. */
+  private cellOf(pt2d: [number, number]): [number, number] {
+    const axisIndex = (value: number, axis: 0 | 1): number => {
+      const size = this.cellSize(axis);
+      if (!(size > 0) || !Number.isFinite(value)) return 0;
+      const t = Math.floor((value - this.boundsMin[axis]) / size);
+      if (t <= 0) return 0;
+      if (t >= this.resolution - 1) return this.resolution - 1;
+      return t;
+    };
+    return [axisIndex(pt2d[0], 0), axisIndex(pt2d[1], 1)];
+  }
+
+  /**
+   * Whether any projected triangle occludes `pt2d` at `depth`
+   * (within `eps`). Identical in result to a linear barycentric scan.
+   */
+  isOccluded(pt2d: [number, number], depth: number, eps: number): boolean {
+    if (this.triangles.length === 0 || !Number.isFinite(pt2d[0]) || !Number.isFinite(pt2d[1])) {
+      return false;
+    }
+    const [cx, cy] = this.cellOf(pt2d);
+    for (const index of this.cells[cy * this.resolution + cx]) {
+      const aabb = this.triangleAabbs[index];
+      const triangle = this.triangles[index];
+      if (!aabb || !triangle) continue;
+      // Per-triangle 2D AABB early-out (padded, see triangleAabbPad).
+      const pad = triangleAabbPad(aabb);
+      if (
+        pt2d[0] < aabb[0] - pad ||
+        pt2d[0] > aabb[2] + pad ||
+        pt2d[1] < aabb[1] - pad ||
+        pt2d[1] > aabb[3] + pad
+      ) {
+        continue;
+      }
+      // maxDepth early-out: barycentric weights sum to 1 and are
+      // >= -1e-9, so interpolated depth exceeds maxDepth by at most
+      // ~1e-9 * depth range; the 1e-7 * range slack keeps it exact.
+      const maxDepth = this.triangleMaxDepths[index];
+      const depthMin = Math.min(triangle.depths[0], triangle.depths[1], triangle.depths[2]);
+      const slack = Math.abs(maxDepth - depthMin) * 1e-7 + 1e-12;
+      if (maxDepth + slack <= depth + eps) continue;
+      if (projectedTriangleOccludes(triangle, pt2d, depth, eps)) return true;
+    }
+    return false;
+  }
+}
+
 function collectMake2DPolylines(
   meshes: TriMeshData[],
   curves: CurveData[],
@@ -351,14 +516,88 @@ function collectMake2DPolylines(
 ): { polylines: Polyline2[]; visibleCount: number; hiddenCount: number } {
   const basis = viewBasis(view);
   const proj = (p: Vec3): [number, number] => [dot(p, basis.u), dot(p, basis.v)];
+  const depthOf = (p: Vec3): number => dot(p, basis.d);
   const visibleSegs: { a: Vec3; b: Vec3 }[] = [];
   const hiddenSegs: { a: Vec3; b: Vec3 }[] = [];
   let visibleCount = 0;
   let hiddenCount = 0;
 
+  // Global 64x64 spatial grid over every projected mesh triangle.
+  const projectedTriangles: ProjectedTriangle[] = [];
+  let boundsMin3 = v3(Infinity, Infinity, Infinity);
+  let boundsMax3 = v3(-Infinity, -Infinity, -Infinity);
+  for (const mesh of meshes) {
+    for (const p of mesh.positions) {
+      boundsMin3 = v3(Math.min(boundsMin3.x, p[0]), Math.min(boundsMin3.y, p[1]), Math.min(boundsMin3.z, p[2]));
+      boundsMax3 = v3(Math.max(boundsMax3.x, p[0]), Math.max(boundsMax3.y, p[1]), Math.max(boundsMax3.z, p[2]));
+    }
+    for (const tri of meshTriangles(mesh)) {
+      const pts3 = tri.map((i) => vertex(mesh, i));
+      projectedTriangles.push({
+        points: [proj(pts3[0] as Vec3), proj(pts3[1] as Vec3), proj(pts3[2] as Vec3)],
+        depths: [depthOf(pts3[0] as Vec3), depthOf(pts3[1] as Vec3), depthOf(pts3[2] as Vec3)],
+      });
+    }
+  }
+  const grid = new ProjectedTriangleGrid(projectedTriangles);
+  const diag = Number.isFinite(boundsMin3.x)
+    ? Math.hypot(boundsMax3.x - boundsMin3.x, boundsMax3.y - boundsMin3.y, boundsMax3.z - boundsMin3.z)
+    : 0;
+  const depthEpsilon = Math.max(1e-6, diag * 1e-6);
+
+  // Emit one candidate edge, subdivided like the Rust kernel: each
+  // sub-segment midpoint is depth-tested against the grid, and
+  // contiguous runs of equal visibility merge back into one segment
+  // (partially occluded edges split at the occlusion boundary).
+  const emitEdge = (pa: Vec3, pb: Vec3): void => {
+    if (len(sub(pb, pa)) < 1e-9) return;
+    let runStart: [number, number] | null = null;
+    let runHidden: boolean | null = null;
+    const flush = (end: [number, number]): void => {
+      if (runStart === null || runHidden === null) return;
+      const dx = end[0] - runStart[0];
+      const dy = end[1] - runStart[1];
+      if (dx * dx + dy * dy <= 1e-18) return;
+      const seg = { a: v3(runStart[0], runStart[1], 0), b: v3(end[0], end[1], 0) };
+      if (runHidden) {
+        hiddenCount += 1;
+        if (includeHidden) hiddenSegs.push(seg);
+      } else {
+        visibleSegs.push(seg);
+        visibleCount += 1;
+      }
+    };
+    for (let i = 0; i < MAKE2D_SUBDIVISIONS; i++) {
+      const t0 = i / MAKE2D_SUBDIVISIONS;
+      const t1 = (i + 1) / MAKE2D_SUBDIVISIONS;
+      const p0 = lerpVec(pa, pb, t0);
+      const p1 = lerpVec(pa, pb, t1);
+      const start2d = proj(p0);
+      const end2d = proj(p1);
+      const dx = end2d[0] - start2d[0];
+      const dy = end2d[1] - start2d[1];
+      if (dx * dx + dy * dy <= 1e-18) {
+        flush(start2d);
+        runStart = null;
+        runHidden = null;
+        continue;
+      }
+      const mid = lerpVec(pa, pb, 0.5 * (t0 + t1));
+      const hidden = grid.isOccluded(proj(mid), depthOf(mid), depthEpsilon);
+      if (runStart === null || runHidden === null) {
+        runStart = start2d;
+        runHidden = hidden;
+      } else if (hidden !== runHidden) {
+        flush(start2d);
+        runStart = start2d;
+        runHidden = hidden;
+      }
+      if (i === MAKE2D_SUBDIVISIONS - 1) flush(end2d);
+    }
+  };
+
   for (const mesh of meshes) {
     const tris = meshTriangles(mesh);
-    const faceNx = tris.map((tri) => faceNormal(mesh, tri));
     const edgeFaces = new Map<string, { tris: number[]; a: number; b: number }>();
     tris.forEach((tri, ti) => {
       for (let e = 0; e < 3; e++) {
@@ -380,27 +619,11 @@ function collectMake2DPolylines(
         }
       }
     }
-    const emit = (aIdx: number, bIdx: number, frontFacing: boolean): void => {
-      const pa = vertex(mesh, aIdx);
-      const pb = vertex(mesh, bIdx);
-      if (len(sub(pb, pa)) < 1e-9) return;
-      const [au, av] = proj(pa);
-      const [bu, bv] = proj(pb);
-      const seg = { a: v3(au, av, 0), b: v3(bu, bv, 0) };
-      if (frontFacing) {
-        visibleSegs.push(seg);
-        visibleCount += 1;
-      } else {
-        hiddenCount += 1;
-        if (includeHidden) hiddenSegs.push(seg);
-      }
-    };
     for (const [k, entry] of edgeFaces) {
-      const facing = entry.tris.some((ti) => dot(faceNx[ti], basis.d) > 1e-6);
-      emit(entry.a, entry.b, facing);
+      emitEdge(vertex(mesh, entry.a), vertex(mesh, entry.b));
       declared.delete(k);
     }
-    for (const [a, b] of declared.values()) emit(a, b, true);
+    for (const [a, b] of declared.values()) emitEdge(vertex(mesh, a), vertex(mesh, b));
   }
 
   const polylines: Polyline2[] = [];

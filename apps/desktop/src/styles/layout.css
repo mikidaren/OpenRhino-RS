@@ -421,23 +421,34 @@ body.split-dragging { user-select: none; }
   max-height: 24px;
   flex-wrap: nowrap;
   min-width: 0;
+  max-width: 100%;
   align-items: stretch;
+  /* Q-5B narrow desktop (1024px): never shrink/truncate menu labels;
+     the bar itself scrolls horizontally instead. Menu dropdowns are
+     anchored position:fixed in RhinoMenuBar so they escape this
+     scroll container instead of being clipped by it. */
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  scroll-behavior: smooth;
 }
 .app > .rhino-menu-bar .rhino-menu__top {
   height: 24px;
   border-radius: 0;
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
 }
-.app > .rhino-menu-bar .rhino-menu { flex: 0 1 auto; min-width: 0; }
+.app > .rhino-menu-bar .rhino-menu { flex: 0 0 auto; flex-shrink: 0; }
 .app > .rhino-menu-bar .rhino-menu-bar__spacer { flex: 1 1 0; min-width: 0; }
 .app > .rhino-menu-bar .rhino-menu-bar__brand {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
   margin-left: 4px;
   padding-left: 10px;
   border-left: 1px solid var(--line);
@@ -447,9 +458,10 @@ body.split-dragging { user-select: none; }
   display: flex;
   align-items: center;
   gap: 5px;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
+  flex-shrink: 0;
   min-width: 0;
-  overflow: hidden;
+  overflow: visible;
   margin-left: 6px;
   padding: 0 2px 0 10px;
   border-left: 1px solid var(--line);

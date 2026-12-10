@@ -1067,6 +1067,11 @@ pub(crate) fn render_image(
 }
 
 /// Renders `meshes` in the given Rhino 9 display mode.
+///
+/// Kept as the mode-aware entry point alongside
+/// [`render_image`]; it is not yet wired into the CLI dispatch, so
+/// the dead-code lint is allowed here rather than deleting the API.
+#[allow(dead_code)]
 pub(crate) fn render_image_with_mode(
     meshes: &[TriMesh],
     width: u32,

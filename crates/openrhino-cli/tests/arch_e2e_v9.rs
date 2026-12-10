@@ -1,13 +1,17 @@
-//! End-to-end architectural suite (Q-3A): the five flagship example
-//! Blueprints evaluate to finite geometry, the Harbin Opera meshes
-//! survive every CAD export format, and the Rhino 7/8/9 flagship
-//! kernels (ShrinkWrap, QuadRemesh, clipping drawings, global edge
-//! continuity, Elmo rebuild, SubD Radiate / MultiPipe) run for real.
+//! End-to-end architectural suite (Q-3A, CI-safe Q-5A): every
+//! built-in preset evaluates to finite geometry (always available,
+//! including on GitHub Actions where the gitignored
+//! `examples/**/*.blueprint.json` files do not exist), the richest
+//! preset's meshes survive every CAD export format, local flagship
+//! example Blueprints are additionally evaluated only when present
+//! on disk, and the Rhino 7/8/9 flagship kernels (ShrinkWrap,
+//! QuadRemesh, clipping drawings, global edge continuity, Elmo
+//! rebuild, SubD Radiate / MultiPipe) run for real.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use openrhino_blueprint::{evaluate_graph, BlueprintGraph, EvaluationResult};
+use openrhino_blueprint::{evaluate_graph, preset_blueprints, BlueprintGraph, EvaluationResult};
 use openrhino_geom::io::{
     export_3dm, export_dxf, export_glb, export_gltf, export_pdf_2d, export_ply, export_svg_2d,
 };
@@ -61,6 +65,32 @@ fn assert_meshes_finite(meshes: &[TriMesh], context: &str) {
     }
 }
 
+fn total_triangles(meshes: &[TriMesh]) -> usize {
+    meshes.iter().map(|m| m.triangle_count()).sum()
+}
+
+/// Evaluate every built-in preset and return the richest result
+/// (most triangles). Built-in presets are compiled in, so this is
+/// always available even on CI without the local example files.
+fn richest_preset_result() -> EvaluationResult {
+    let presets = preset_blueprints();
+    assert!(
+        !presets.is_empty(),
+        "expected at least one built-in preset blueprint"
+    );
+    let mut best: Option<EvaluationResult> = None;
+    let mut best_triangles = 0usize;
+    for graph in &presets {
+        let result = evaluate_graph(graph);
+        let triangles = total_triangles(&result.meshes);
+        if best.is_none() || triangles > best_triangles {
+            best_triangles = triangles;
+            best = Some(result);
+        }
+    }
+    best.expect("at least one built-in preset was evaluated")
+}
+
 fn assert_file_text(path: &Path, context: &str) -> String {
     String::from_utf8_lossy(&assert_file_nonempty(path, context)).into_owned()
 }
@@ -73,7 +103,31 @@ fn assert_file_nonempty(path: &Path, context: &str) -> Vec<u8> {
 }
 
 #[test]
-fn e2e_all_five_architectural_blueprints() {
+fn e2e_all_builtin_presets_and_optional_examples() {
+    // Always (including on CI): every built-in preset must evaluate
+    // to non-empty, finite geometry.
+    let presets = preset_blueprints();
+    assert!(
+        !presets.is_empty(),
+        "expected at least one built-in preset blueprint"
+    );
+    for graph in &presets {
+        let result = evaluate_graph(graph);
+        assert!(
+            !result.meshes.is_empty(),
+            "preset {}: evaluated blueprint produced no meshes",
+            graph.name
+        );
+        assert!(
+            total_triangles(&result.meshes) > 0,
+            "preset {}: expected non-zero triangles",
+            graph.name
+        );
+        assert_meshes_finite(&result.meshes, &graph.name);
+    }
+
+    // Locally only: the gitignored flagship example files may not
+    // exist (e.g. on GitHub Actions), so never panic when absent.
     let blueprints = [
         "eiffel-tower/eiffel_v2_tall.blueprint.json",
         "harbin-opera/harbin_r4.blueprint.json",
@@ -82,25 +136,37 @@ fn e2e_all_five_architectural_blueprints() {
         "unite-habitation/unite.blueprint.json",
     ];
     for relative in blueprints {
-        let result = load_and_evaluate(relative);
-        assert!(
-            result.meshes.len() > 0,
-            "{relative}: evaluated blueprint produced no meshes"
-        );
-        assert_meshes_finite(&result.meshes, relative);
+        let path = examples_dir().join(relative);
+        if path.exists() {
+            let result = load_and_evaluate(relative);
+            assert!(
+                !result.meshes.is_empty(),
+                "{relative}: evaluated blueprint produced no meshes"
+            );
+            assert!(
+                total_triangles(&result.meshes) > 0,
+                "{relative}: expected non-zero triangles"
+            );
+            assert_meshes_finite(&result.meshes, relative);
+        }
     }
 }
 
 #[test]
 fn e2e_multi_format_cad_export_roundtrip() {
-    let result = load_and_evaluate("harbin-opera/harbin_r4.blueprint.json");
-    assert_meshes_finite(&result.meshes, "harbin-opera");
+    // Richest built-in preset: always available, even on CI.
+    let result = richest_preset_result();
+    assert!(
+        !result.meshes.is_empty(),
+        "richest preset: expected at least one mesh"
+    );
+    assert_meshes_finite(&result.meshes, "richest built-in preset");
     let meshes = &result.meshes;
     let curves = &result.curves;
     let mut temp_files: Vec<PathBuf> = Vec::new();
 
     // DXF (ASCII group-code file starting with section 0).
-    let dxf = temp_path("harbin", "dxf");
+    let dxf = temp_path("preset", "dxf");
     export_dxf(meshes, curves, &dxf).expect("DXF export failed");
     let dxf_text = assert_file_text(&dxf, "DXF");
     assert!(
@@ -110,7 +176,7 @@ fn e2e_multi_format_cad_export_roundtrip() {
     temp_files.push(dxf);
 
     // glTF (JSON text).
-    let gltf = temp_path("harbin", "gltf");
+    let gltf = temp_path("preset", "gltf");
     export_gltf(meshes, &gltf).expect("glTF export failed");
     let gltf_text = assert_file_text(&gltf, "glTF");
     assert!(
@@ -120,7 +186,7 @@ fn e2e_multi_format_cad_export_roundtrip() {
     temp_files.push(gltf);
 
     // GLB (binary glTF container).
-    let glb = temp_path("harbin", "glb");
+    let glb = temp_path("preset", "glb");
     export_glb(meshes, &glb).expect("GLB export failed");
     let glb_bytes = assert_file_nonempty(&glb, "GLB");
     assert!(
@@ -130,21 +196,21 @@ fn e2e_multi_format_cad_export_roundtrip() {
     temp_files.push(glb);
 
     // PLY (ASCII header).
-    let ply = temp_path("harbin", "ply");
+    let ply = temp_path("preset", "ply");
     export_ply(meshes, &ply).expect("PLY export failed");
     let ply_text = assert_file_text(&ply, "PLY");
     assert!(ply_text.starts_with("ply"), "PLY: missing ply header");
     temp_files.push(ply);
 
     // SVG 2D drafting projection.
-    let svg = temp_path("harbin", "svg");
+    let svg = temp_path("preset", "svg");
     export_svg_2d(meshes, curves, Make2DView::Top, false, &svg).expect("SVG export failed");
     let svg_text = assert_file_text(&svg, "SVG");
     assert!(svg_text.contains("<svg"), "SVG: missing <svg element");
     temp_files.push(svg);
 
     // PDF 2D drafting projection.
-    let pdf = temp_path("harbin", "pdf");
+    let pdf = temp_path("preset", "pdf");
     export_pdf_2d(meshes, curves, Make2DView::Top, false, &pdf).expect("PDF export failed");
     let pdf_bytes = assert_file_nonempty(&pdf, "PDF");
     assert!(
@@ -154,7 +220,7 @@ fn e2e_multi_format_cad_export_roundtrip() {
     temp_files.push(pdf);
 
     // Rhino 3DM.
-    let three_dm = temp_path("harbin", "3dm");
+    let three_dm = temp_path("preset", "3dm");
     export_3dm(meshes, curves, &three_dm).expect("3DM export failed");
     let three_dm_bytes = assert_file_nonempty(&three_dm, "3DM");
     assert!(
@@ -170,7 +236,7 @@ fn e2e_multi_format_cad_export_roundtrip() {
         "Make2D: projection produced no segments"
     );
 
-    let make2d_svg = temp_path("harbin_make2d", "svg");
+    let make2d_svg = temp_path("preset_make2d", "svg");
     std::fs::write(&make2d_svg, export_make2d_svg(&drawing, 297.0, 210.0))
         .expect("failed to write Make2D SVG");
     let make2d_svg_text = assert_file_text(&make2d_svg, "Make2D SVG");
@@ -180,7 +246,7 @@ fn e2e_multi_format_cad_export_roundtrip() {
     );
     temp_files.push(make2d_svg);
 
-    let make2d_dxf = temp_path("harbin_make2d", "dxf");
+    let make2d_dxf = temp_path("preset_make2d", "dxf");
     std::fs::write(&make2d_dxf, export_make2d_dxf(&drawing))
         .expect("failed to write Make2D DXF");
     let make2d_dxf_text = assert_file_text(&make2d_dxf, "Make2D DXF");
@@ -189,6 +255,29 @@ fn e2e_multi_format_cad_export_roundtrip() {
         "Make2D DXF: missing 0/SECTION markers"
     );
     temp_files.push(make2d_dxf);
+
+    // Locally only: when the Harbin Opera example is present, lock
+    // in that the 2D spatial grid Make2D runs on a real large
+    // building. Absent on CI (gitignored), so never panic.
+    let harbin_path = examples_dir().join("harbin-opera/harbin_r4.blueprint.json");
+    if harbin_path.exists() {
+        let harbin = load_and_evaluate("harbin-opera/harbin_r4.blueprint.json");
+        assert_meshes_finite(&harbin.meshes, "harbin-opera");
+        let harbin_drawing =
+            make_2d_projection(&harbin.meshes, &harbin.curves, Make2DView::Top, true);
+        assert!(
+            !harbin_drawing.segments.is_empty(),
+            "Harbin Make2D: projection produced no segments"
+        );
+        assert!(
+            harbin_drawing.segments.iter().any(|s| !s.hidden),
+            "Harbin Make2D: expected visible segments"
+        );
+        for segment in &harbin_drawing.segments {
+            assert!(segment.start.iter().all(|v| v.is_finite()));
+            assert!(segment.end.iter().all(|v| v.is_finite()));
+        }
+    }
 
     for path in &temp_files {
         let _ = std::fs::remove_file(path);

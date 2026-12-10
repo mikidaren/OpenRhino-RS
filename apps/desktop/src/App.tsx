@@ -169,6 +169,7 @@ import {
   computeInteractivePreview,
   finishInteractiveSession,
   isInteractiveViewportCommand,
+  shouldCommitDefaultOnEmptyEnter,
   startInteractiveSession,
 } from "./rhino/interactive";
 import type { SessionStepOutcome } from "./rhino/interactive";
@@ -6918,7 +6919,7 @@ export default function App() {
 
   const repeatLast = useCallback(() => {
     if (interactiveSession) {
-      if (interactiveSession.canFinishWithEnter) finishInteractive();
+      if (interactiveSession.canFinishWithEnter || shouldCommitDefaultOnEmptyEnter(interactiveSession)) finishInteractive();
       return;
     }
     if (activePrompt) {
@@ -7475,7 +7476,7 @@ export default function App() {
     executeRaw,
     repeatLast: () => {
       if (interactiveSession) {
-        if (interactiveSession.canFinishWithEnter) finishInteractive();
+        if (interactiveSession.canFinishWithEnter || shouldCommitDefaultOnEmptyEnter(interactiveSession)) finishInteractive();
       } else if (activePrompt) acceptPrompt();
       else repeatLast();
     },

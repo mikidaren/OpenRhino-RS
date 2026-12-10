@@ -60,6 +60,7 @@ function tooltipFor(name: string, lang: AppLanguage = "en"): string {
 const ribbonCommandBtnStyle: CSSProperties = {
   display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
   gap: 0, minWidth: 30, height: 27, padding: "1px 2px",
+  flexShrink: 0, whiteSpace: "nowrap",
 };
 
 function RibbonCommandButton({
@@ -154,7 +155,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
               e.currentTarget.blur();
               onOpenFreeCad();
             }}
-            style={{ padding: "2px 7px", fontSize: 11 }}
+            style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
           >
             <SquareDashed size={11} />
             {tr("topbar.freecadBridge", "FreeCAD Bridge")}
@@ -167,7 +168,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
               e.currentTarget.blur();
               onOpenShortcuts();
             }}
-            style={{ padding: "2px 7px", fontSize: 11 }}
+            style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
           >
             <Keyboard size={11} />
             {tr("topbar.shortcuts", "Shortcuts")}
@@ -182,7 +183,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
               if (onOpenOptions) onOpenOptions();
               else onRunCommand("Options");
             }}
-            style={{ padding: "2px 7px", fontSize: 11 }}
+            style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
           >
             <Settings size={11} />
             {tr("topbar.options", "Options")}
@@ -273,7 +274,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                 e.currentTarget.blur();
                 onRunCommand("Gumball");
               }}
-              style={{ padding: "2px 7px", fontSize: 10.5 }}
+              style={{ padding: "2px 7px", fontSize: 10.5, flexShrink: 0, whiteSpace: "nowrap" }}
             >
               <Axis3d size={11} />
               {tr("ribbon.gumball", "Gumball")}
