@@ -1956,11 +1956,11 @@ class BrowserEvaluator {
     buildCatalog().forEach((s) => this.specs.set(s.kind, s));
     graph.nodes.forEach((n) => this.nodes.set(n.id, n));
     graph.wires.forEach((wire) => {
-      const inKey = `${wire.to_node} ${wire.to_pin}`;
+      const inKey = `${wire.to_node}\0${wire.to_pin}`;
       if (!this.incoming.has(inKey)) {
         this.incoming.set(inKey, { fromNode: wire.from_node, fromPin: wire.from_pin });
       }
-      const outKey = `${wire.from_node} ${wire.from_pin}`;
+      const outKey = `${wire.from_node}\0${wire.from_pin}`;
       const targets = this.outgoingExec.get(outKey) ?? [];
       targets.push(wire.to_node);
       this.outgoingExec.set(outKey, targets);
@@ -2016,7 +2016,7 @@ class BrowserEvaluator {
   }
 
   private resolveInput(node: NodeInstance, pinId: string): PinValue {
-    const wire = this.incoming.get(`${node.id} ${pinId}`);
+    const wire = this.incoming.get(`${node.id}\0${pinId}`);
     if (wire) return this.evaluateOutput(wire.fromNode, wire.fromPin);
     const param = node.params[pinId];
     if (param) return param;
@@ -2049,7 +2049,7 @@ class BrowserEvaluator {
   }
 
   private evaluateOutput(nodeId: string, pinId: string): PinValue {
-    const key = `${nodeId} ${pinId}`;
+    const key = `${nodeId}\0${pinId}`;
     const cached = this.cache.get(key);
     if (cached) return cached;
     const node = this.nodes.get(nodeId);
@@ -2076,7 +2076,7 @@ class BrowserEvaluator {
     this.visiting.delete(nodeId);
     this.recordTiming(nodeId, start);
     Object.entries(outputs).forEach(([outPin, value]) => {
-      this.cache.set(`${nodeId} ${outPin}`, value);
+      this.cache.set(`${nodeId}\0${outPin}`, value);
     });
     return outputs[pinId] ?? this.specDefault(node, pinId, false);
   }
@@ -2844,7 +2844,7 @@ class BrowserEvaluator {
   }
 
   private followExec(fromNode: string, fromPin: string): void {
-    const targets = this.outgoingExec.get(`${fromNode} ${fromPin}`) ?? [];
+    const targets = this.outgoingExec.get(`${fromNode}\0${fromPin}`) ?? [];
     targets.forEach((target) => this.execNode(target));
   }
 

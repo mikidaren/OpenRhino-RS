@@ -12,6 +12,7 @@ pub mod mesh;
 pub mod solid;
 pub mod subobject;
 pub mod sweep;
+pub mod transform_r6;
 
 pub use arch::*;
 pub use boolean::*;
@@ -21,6 +22,7 @@ pub use mesh::*;
 pub use solid::*;
 pub use subobject::*;
 pub use sweep::*;
+pub use transform_r6::*;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GeomError {

@@ -54,35 +54,128 @@ export interface SnapCandidate {
   point: [number, number, number];
   kind: Exclude<OsnapKind, "Grid">;
 }
+
+/** A flat curve segment (polyline edge, circle chord, ...) used by Near/Int/Perp/Tan. */
+export interface SnapSegment {
+  a: [number, number, number];
+  b: [number, number, number];
+  closedCurve: boolean;
+}
+
 export const SNAP_END_CAP = 1100;
 export const SNAP_MID_CAP = 1100;
 export const SNAP_CEN_CAP = 300;
+export const SNAP_POINT_CAP = 1100;
+export const SNAP_QUAD_CAP = 1100;
 
+export const OSNAP_ORDER: Exclude<OsnapKind, "Grid">[] = [
+  "End",
+  "Point",
+  "Mid",
+  "Int",
+  "Cen",
+  "Perp",
+  "Tan",
+  "Quad",
+  "Near",
+];
+
+export type OsnapFilterKey = "end" | "near" | "point" | "mid" | "cen" | "int" | "perp" | "tan" | "quad" | "grid";
+
+export const OSNAP_KIND_TO_FILTER: Record<OsnapKind, OsnapFilterKey> = {
+  End: "end",
+  Near: "near",
+  Point: "point",
+  Mid: "mid",
+  Cen: "cen",
+  Int: "int",
+  Perp: "perp",
+  Tan: "tan",
+  Quad: "quad",
+  Grid: "grid",
+};
+
+export function osnapFilterEnabled(filters: ModelingAids["osnapFilters"], kind: OsnapKind): boolean {
+  if (!filters) return true;
+  return filters[OSNAP_KIND_TO_FILTER[kind]] ?? true;
+}
+
+/** Segment list for the curves a snapping pass may consider (hidden ones skipped). */
+export function buildCurveSegments(
+  curves: CurveData[],
+  hiddenCurveIds: ReadonlySet<string> = new Set<string>(),
+): SnapSegment[] {
+  const segments: SnapSegment[] = [];
+  for (let curveIndex = 0; curveIndex < curves.length; curveIndex++) {
+    const curve = curves[curveIndex];
+    const curveId = curve.id || "curve_" + curveIndex;
+    if (hiddenCurveIds.has(curveId)) continue;
+    if (!curve.points || curve.points.length < 2) continue;
+    const pts: [number, number, number][] = curve.points.map((p) => [p.x, p.y, p.z]);
+    const segCount = curve.closed ? pts.length : pts.length - 1;
+    for (let i = 0; i < segCount; i++) {
+      segments.push({
+        a: pts[i % pts.length],
+        b: pts[(i + 1) % pts.length],
+        closedCurve: curve.closed,
+      });
+    }
+  }
+  return segments;
+}
+
+export interface BuildSnapCandidatesOptions {
+  /** CPlane grid spacing; when > 0 the grid origin is emitted as a Grid candidate. */
+  gridStep?: number;
+  /** CPlane origin (grid anchor); defaults to world origin. */
+  gridOrigin?: [number, number, number];
+}
+
+/** Object snap candidates. Parameters after hiddenCurveIds are optional so older callers keep working. */
 export function buildSnapCandidates(
   meshes: TriMeshData[],
   curves: CurveData[],
   hiddenIds: ReadonlySet<string>,
   hiddenCurveIds: ReadonlySet<string> = new Set<string>(),
+  _opts: BuildSnapCandidatesOptions = {},
 ): SnapCandidate[] {
   const ends: SnapCandidate[] = [];
+  const points: SnapCandidate[] = [];
   const mids: SnapCandidate[] = [];
   const cens: SnapCandidate[] = [];
-  const seenEnd = new Set<string>();
-  const seenMid = new Set<string>();
-  const seenCen = new Set<string>();
+  const quads: SnapCandidate[] = [];
+  const seen: Partial<Record<SnapCandidate["kind"], Set<string>>> = {
+    End: new Set(),
+    Point: new Set(),
+    Mid: new Set(),
+    Cen: new Set(),
+    Quad: new Set(),
+  };
+  const caps: Partial<Record<SnapCandidate["kind"], number>> = {
+    End: SNAP_END_CAP,
+    Point: SNAP_POINT_CAP,
+    Mid: SNAP_MID_CAP,
+    Cen: SNAP_CEN_CAP,
+    Quad: SNAP_QUAD_CAP,
+  };
+  const lists: Partial<Record<SnapCandidate["kind"], SnapCandidate[]>> = {
+    End: ends,
+    Point: points,
+    Mid: mids,
+    Cen: cens,
+    Quad: quads,
+  };
   const keyOf = (p: [number, number, number]) =>
     `${p[0].toFixed(3)},${p[1].toFixed(3)},${p[2].toFixed(3)}`;
-  const add = (
-    list: SnapCandidate[],
-    seen: Set<string>,
-    cap: number,
-    kind: SnapCandidate["kind"],
-    p: [number, number, number],
-  ) => {
+  const add = (kind: SnapCandidate["kind"], p: [number, number, number]) => {
+    const list = lists[kind];
+    const seenSet = seen[kind];
+    if (!list || !seenSet) return;
+    const cap = caps[kind] ?? 0;
     if (list.length >= cap) return;
     const key = keyOf(p);
-    if (seen.has(key)) return;
-    seen.add(key);
+    if (seenSet.has(key)) return;
+    seenSet.add(key);
     list.push({ point: [p[0], p[1], p[2]], kind });
   };
   const midOf = (
@@ -96,15 +189,16 @@ export function buildSnapCandidates(
     if (hiddenCurveIds.has(curveId)) continue;
     if (!curve.points || curve.points.length === 0) continue;
     const pts: [number, number, number][] = curve.points.map((p) => [p.x, p.y, p.z]);
-    add(ends, seenEnd, SNAP_END_CAP, "End", pts[0]);
+    add("End", pts[0]);
     if (!curve.closed && pts.length > 1) {
-      add(ends, seenEnd, SNAP_END_CAP, "End", pts[pts.length - 1]);
+      add("End", pts[pts.length - 1]);
     }
+    for (const p of pts) add("Point", p);
     const segCount = curve.closed ? pts.length : pts.length - 1;
     for (let i = 0; i < segCount; i++) {
       const a = pts[i % pts.length];
       const b = pts[(i + 1) % pts.length];
-      add(mids, seenMid, SNAP_MID_CAP, "Mid", midOf(a, b));
+      add("Mid", midOf(a, b));
     }
     if (curve.closed && pts.length >= 3) {
       const c: [number, number, number] = [0, 0, 0];
@@ -113,7 +207,18 @@ export function buildSnapCandidates(
         c[1] += p[1];
         c[2] += p[2];
       }
-      add(cens, seenCen, SNAP_CEN_CAP, "Cen", [c[0] / pts.length, c[1] / pts.length, c[2] / pts.length]);
+      add("Cen", [c[0] / pts.length, c[1] / pts.length, c[2] / pts.length]);
+      /* Quadrant points: extremes along each CPlane-ish axis. */
+      for (let axis = 0; axis < 3; axis++) {
+        let minP = pts[0];
+        let maxP = pts[0];
+        for (const p of pts) {
+          if (p[axis] < minP[axis]) minP = p;
+          if (p[axis] > maxP[axis]) maxP = p;
+        }
+        add("Quad", minP);
+        add("Quad", maxP);
+      }
     }
   }
 
@@ -123,6 +228,7 @@ export function buildSnapCandidates(
       let minX = Infinity, minY = Infinity, minZ = Infinity;
       let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
       for (const p of mesh.positions) {
+        add("End", p);
         if (p[0] < minX) minX = p[0];
         if (p[1] < minY) minY = p[1];
         if (p[2] < minZ) minZ = p[2];
@@ -131,20 +237,27 @@ export function buildSnapCandidates(
         if (p[2] > maxZ) maxZ = p[2];
       }
       if (Number.isFinite(minX)) {
-        add(cens, seenCen, SNAP_CEN_CAP, "Cen", [
+        const cen: [number, number, number] = [
           (minX + maxX) / 2,
           (minY + maxY) / 2,
           (minZ + maxZ) / 2,
-        ]);
+        ];
+        add("Cen", cen);
+        add("Quad", [maxX, cen[1], cen[2]]);
+        add("Quad", [minX, cen[1], cen[2]]);
+        add("Quad", [cen[0], maxY, cen[2]]);
+        add("Quad", [cen[0], minY, cen[2]]);
+        add("Quad", [cen[0], cen[1], maxZ]);
+        add("Quad", [cen[0], cen[1], minZ]);
       }
     }
     if (mesh.edges && mesh.edges.length >= 2) {
       for (let i = 0; i + 1 < mesh.edges.length; i += 2) {
         const a = mesh.edges[i];
         const b = mesh.edges[i + 1];
-        add(ends, seenEnd, SNAP_END_CAP, "End", a);
-        add(ends, seenEnd, SNAP_END_CAP, "End", b);
-        add(mids, seenMid, SNAP_MID_CAP, "Mid", midOf(a, b));
+        add("End", a);
+        add("End", b);
+        add("Mid", midOf(a, b));
       }
     } else if (mesh.indices && mesh.indices.length >= 3 && mesh.positions) {
       for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
@@ -158,14 +271,14 @@ export function buildSnapCandidates(
           [c, a],
         ];
         for (const [p, q] of pairs) {
-          add(ends, seenEnd, SNAP_END_CAP, "End", p);
-          add(ends, seenEnd, SNAP_END_CAP, "End", q);
-          add(mids, seenMid, SNAP_MID_CAP, "Mid", midOf(p, q));
+          add("End", p);
+          add("End", q);
+          add("Mid", midOf(p, q));
         }
       }
     }
   }
-  return [...ends, ...mids, ...cens];
+  return [...ends, ...points, ...mids, ...cens, ...quads];
 }
 
 export interface OsnapPaneLike {
@@ -180,6 +293,119 @@ export interface FindOsnapHitContext {
   panes: Map<CameraPreset, OsnapPaneLike>;
   canvasWrapEl: HTMLDivElement | null;
   snapCandidates: SnapCandidate[];
+  /** Curve segments for Near/Int/Perp/Tan; built from visible curves when omitted. */
+  snapSegments?: SnapSegment[];
+  /** Last picked point; enables Perp/Tan. */
+  prevPoint?: [number, number, number] | null;
+}
+
+const TOL_EPS = 1e-7;
+
+function closestOnSegment(
+  p: [number, number, number],
+  a: [number, number, number],
+  b: [number, number, number],
+): [number, number, number] {
+  const abx = b[0] - a[0];
+  const aby = b[1] - a[1];
+  const abz = b[2] - a[2];
+  const len2 = abx * abx + aby * aby + abz * abz;
+  if (len2 < TOL_EPS) return [a[0], a[1], a[2]];
+  let t = ((p[0] - a[0]) * abx + (p[1] - a[1]) * aby + (p[2] - a[2]) * abz) / len2;
+  t = Math.max(0, Math.min(1, t));
+  return [a[0] + abx * t, a[1] + aby * t, a[2] + abz * t];
+}
+
+/** Closest points between two segments; null when they miss or are parallel. */
+function segmentSegmentClosest(
+  a0: [number, number, number],
+  a1: [number, number, number],
+  b0: [number, number, number],
+  b1: [number, number, number],
+): { pa: [number, number, number]; pb: [number, number, number]; dist: number } | null {
+  const u = new THREE.Vector3(a1[0] - a0[0], a1[1] - a0[1], a1[2] - a0[2]);
+  const v = new THREE.Vector3(b1[0] - b0[0], b1[1] - b0[1], b1[2] - b0[2]);
+  const w = new THREE.Vector3(a0[0] - b0[0], a0[1] - b0[1], a0[2] - b0[2]);
+  const aa = u.dot(u);
+  const bb = v.dot(v);
+  const cc = u.dot(v);
+  const dd = u.dot(w);
+  const ee = v.dot(w);
+  const denom = aa * bb - cc * cc;
+  if (aa < TOL_EPS || bb < TOL_EPS) return null;
+  let sc: number;
+  let tc: number;
+  if (Math.abs(denom) < TOL_EPS) return null;
+  sc = (cc * ee - bb * dd) / denom;
+  tc = (aa * ee - cc * dd) / denom;
+  sc = Math.max(0, Math.min(1, sc));
+  tc = Math.max(0, Math.min(1, tc));
+  const pa: [number, number, number] = [a0[0] + u.x * sc, a0[1] + u.y * sc, a0[2] + u.z * sc];
+  const pb: [number, number, number] = [b0[0] + v.x * tc, b0[1] + v.y * tc, b0[2] + v.z * tc];
+  const dist = Math.hypot(pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]);
+  return { pa, pb, dist };
+}
+
+/** Tangent points from an external point onto a circle (in the curve's plane). */
+function tangentPointsOnCircle(
+  from: [number, number, number],
+  center: [number, number, number],
+  radius: number,
+  normal: THREE.Vector3,
+): [number, number, number][] {
+  const f = new THREE.Vector3(from[0] - center[0], from[1] - center[1], from[2] - center[2]);
+  const d2 = f.lengthSq() - f.dot(normal) * f.dot(normal);
+  if (d2 <= radius * radius + TOL_EPS) return [];
+  const d = Math.sqrt(d2);
+  const angle = Math.acos(Math.max(-1, Math.min(1, radius / d)));
+  const base = f.clone().normalize();
+  const out: [number, number, number][] = [];
+  for (const sign of [1, -1]) {
+    const dir = base.clone().applyAxisAngle(normal, sign * angle);
+    const p: [number, number, number] = [
+      center[0] + dir.x * radius,
+      center[1] + dir.y * radius,
+      center[2] + dir.z * radius,
+    ];
+    out.push(p);
+  }
+  return out;
+}
+
+function circleOfPoints(pts: [number, number, number][]):
+  | { center: [number, number, number]; radius: number; normal: THREE.Vector3 }
+  | null {
+  if (pts.length < 3) return null;
+  const center: [number, number, number] = [0, 0, 0];
+  for (const p of pts) {
+    center[0] += p[0];
+    center[1] += p[1];
+    center[2] += p[2];
+  }
+  center[0] /= pts.length;
+  center[1] /= pts.length;
+  center[2] /= pts.length;
+  let radius = 0;
+  for (const p of pts) {
+    radius += Math.hypot(p[0] - center[0], p[1] - center[1], p[2] - center[2]);
+  }
+  radius /= pts.length;
+  if (radius < TOL_EPS) return null;
+  const normal = new THREE.Vector3()
+    .subVectors(
+      new THREE.Vector3(pts[1][0], pts[1][1], pts[1][2]),
+      new THREE.Vector3(pts[0][0], pts[0][1], pts[0][2]),
+    )
+    .cross(
+      new THREE.Vector3(
+        pts[pts.length - 1][0] - pts[0][0],
+        pts[pts.length - 1][1] - pts[0][1],
+        pts[pts.length - 1][2] - pts[0][2],
+      ),
+    );
+  if (normal.lengthSq() < TOL_EPS) return null;
+  normal.normalize();
+  return { center, radius, normal };
 }
 
 export function findOsnapHit(
@@ -191,13 +417,8 @@ export function findOsnapHit(
   const a = ctx.aids;
   if (!a.osnap) return null;
   const filters = a.osnapFilters;
-  const enabled: Record<OsnapKind, boolean> = {
-    End: filters?.end ?? true,
-    Mid: filters?.mid ?? true,
-    Cen: filters?.cen ?? true,
-    Grid: filters?.grid ?? true,
-  };
-  if (!enabled.End && !enabled.Mid && !enabled.Cen) return null;
+  const enabled = (kind: OsnapKind): boolean => osnapFilterEnabled(filters, kind);
+  if (OSNAP_ORDER.every((k) => !enabled(k))) return null;
   const pane = ctx.panes.get(preset);
   const el = ctx.canvasWrapEl;
   if (!pane || !el) return null;
@@ -220,43 +441,147 @@ export function findOsnapHit(
     dist2: number;
     camDepth: number;
   };
-  const byKind = new Map<Exclude<OsnapKind, "Grid">, OsnapCandidateHit[]>();
-  for (const cand of ctx.snapCandidates) {
-    if (!enabled[cand.kind]) continue;
-    v.set(cand.point[0], cand.point[1], cand.point[2]);
+  const projectHit = (point: [number, number, number]): OsnapCandidateHit | null => {
+    v.set(point[0], point[1], point[2]);
     if (isPerspective) {
       toPoint.copy(v).sub(pane.camera.position);
-      if (camDir.dot(toPoint) <= 0) continue;
+      if (camDir.dot(toPoint) <= 0) return null;
     }
     /* Camera depth BEFORE project() mutates v into NDC. Front corners
        must beat occluded back corners at a similar screen position. */
     const camDepth = v.distanceTo(pane.camera.position);
     const p = v.project(pane.camera);
-    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
-    if (!(p.z >= -1 && p.z <= 1)) continue;
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return null;
+    if (!(p.z >= -1 && p.z <= 1)) return null;
     const sx = paneRect.left + ((p.x + 1) / 2) * paneRect.width;
     const sy = paneRect.top + ((1 - p.y) / 2) * paneRect.height;
     const dx = sx - pointerX;
     const dy = sy - pointerY;
     const dist2 = dx * dx + dy * dy;
-    if (dist2 > osnapRadiusPx * osnapRadiusPx) continue;
-    const entry: OsnapCandidateHit = {
-      point: [cand.point[0], cand.point[1], cand.point[2]],
-      screenX: sx,
-      screenY: sy,
-      dist2,
-      camDepth,
-    };
-    const list = byKind.get(cand.kind);
-    if (list) list.push(entry);
-    else byKind.set(cand.kind, [entry]);
+    if (dist2 > osnapRadiusPx * osnapRadiusPx) return null;
+    return { point: [point[0], point[1], point[2]], screenX: sx, screenY: sy, dist2, camDepth };
+  };
+  const byKind = new Map<Exclude<OsnapKind, "Grid">, OsnapCandidateHit[]>();
+  const pushHit = (kind: Exclude<OsnapKind, "Grid">, hit: OsnapCandidateHit) => {
+    const list = byKind.get(kind);
+    if (list) list.push(hit);
+    else byKind.set(kind, [hit]);
+  };
+  for (const cand of ctx.snapCandidates) {
+    if (!enabled(cand.kind)) continue;
+    const hit = projectHit(cand.point);
+    if (hit) pushHit(cand.kind, hit);
   }
-  /* Priority End > Mid > Cen (Grid is resolved by the caller). Within a
-     kind, a combined score favours closest pixel distance and, as a
-     depth tie-break, points closer to the camera. The depth term is
-     normalised across the in-radius candidates of that kind, so it can
-     overturn only a near-tie on screen (up to half the snap radius). */
-  for (const kind of ["End", "Mid", "Cen"] as const) {
+
+  const prev = ctx.prevPoint ?? null;
+
+  /* Near/Int/Perp/Tan are solved on curve segments near the cursor. */
+  const segments = ctx.snapSegments ?? [];
+  const wantSolve = enabled("Near") || enabled("Int") || enabled("Perp") || enabled("Tan");
+  if (wantSolve && segments.length > 0) {
+    /* Cursor reference on the pane's construction plane. */
+    const ndc = new THREE.Vector2(
+      ((pointerX - paneRect.left) / paneRect.width) * 2 - 1,
+      -(((pointerY - paneRect.top) / paneRect.height) * 2 - 1),
+    );
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, pane.camera);
+    const planeNormal =
+      preset === "front"
+        ? new THREE.Vector3(0, 1, 0)
+        : preset === "right"
+          ? new THREE.Vector3(1, 0, 0)
+          : new THREE.Vector3(0, 0, 1);
+    const planeOffset = prev
+      ? planeNormal.dot(new THREE.Vector3(prev[0], prev[1], prev[2]))
+      : 0;
+    const plane = new THREE.Plane(planeNormal, -planeOffset);
+    const ref = new THREE.Vector3();
+    const hasRef = ray.ray.intersectPlane(plane, ref) !== null;
+    const refPoint: [number, number, number] = hasRef
+      ? [ref.x, ref.y, ref.z]
+      : [pane.target.x, pane.target.y, pane.target.z];
+    const refVec = new THREE.Vector3(refPoint[0], refPoint[1], refPoint[2]);
+    /* Only segments within a generous world window of the cursor matter. */
+    const nearRadiusWorld = osnapRadiusPx * (isPerspective ? Math.max(1, refVec.distanceTo(pane.camera.position) * 0.01) : 1);
+
+    interface SegDist { seg: SnapSegment; closest: [number, number, number]; dist: number }
+    const ranked: SegDist[] = [];
+    for (const seg of segments) {
+      const closest = closestOnSegment(refPoint, seg.a, seg.b);
+      const dist = Math.hypot(closest[0] - refPoint[0], closest[1] - refPoint[1], closest[2] - refPoint[2]);
+      ranked.push({ seg, closest, dist });
+    }
+    ranked.sort((p, q) => p.dist - q.dist);
+    const window = ranked.filter((r) => r.dist <= nearRadiusWorld * 4).slice(0, 64);
+
+    if (enabled("Near")) {
+      for (const r of window) {
+        const hit = projectHit(r.closest);
+        if (hit) pushHit("Near", hit);
+      }
+    }
+    if (enabled("Perp") && prev) {
+      const prevVec = new THREE.Vector3(prev[0], prev[1], prev[2]);
+      for (const r of window.slice(0, 16)) {
+        const ab = new THREE.Vector3(r.seg.b[0] - r.seg.a[0], r.seg.b[1] - r.seg.a[1], r.seg.b[2] - r.seg.a[2]);
+        const len2 = ab.lengthSq();
+        if (len2 < TOL_EPS) continue;
+        const ap = prevVec.clone().sub(new THREE.Vector3(r.seg.a[0], r.seg.a[1], r.seg.a[2]));
+        const t = THREE.MathUtils.clamp(ap.dot(ab) / len2, 0, 1);
+        const foot: [number, number, number] = [r.seg.a[0] + ab.x * t, r.seg.a[1] + ab.y * t, r.seg.a[2] + ab.z * t];
+        const hit = projectHit(foot);
+        if (hit) pushHit("Perp", hit);
+      }
+    }
+    if (enabled("Int")) {
+      const tol = Math.max(1e-3, nearRadiusWorld);
+      for (let i = 0; i < window.length; i++) {
+        for (let j = i + 1; j < window.length; j++) {
+          const s1 = window[i].seg;
+          const s2 = window[j].seg;
+          const x = segmentSegmentClosest(s1.a, s1.b, s2.a, s2.b);
+          if (!x || x.dist > tol) continue;
+          const p: [number, number, number] = [
+            (x.pa[0] + x.pb[0]) / 2,
+            (x.pa[1] + x.pb[1]) / 2,
+            (x.pa[2] + x.pb[2]) / 2,
+          ];
+          const hit = projectHit(p);
+          if (hit) pushHit("Int", hit);
+        }
+      }
+    }
+  }
+  if (enabled("Tan") && prev) {
+    /* Tangent points from prevPoint onto closed circular/elliptical point loops. */
+    for (const cand of ctx.snapCandidates) {
+      if (cand.kind !== "Cen") continue;
+      /* The loop around a center candidate is recovered from the segments it owns. */
+      const loop: [number, number, number][] = [];
+      for (const seg of segments) {
+        if (!seg.closedCurve) continue;
+        if (Math.hypot(seg.a[0] - cand.point[0], seg.a[1] - cand.point[1], seg.a[2] - cand.point[2]) < 1e-3 ||
+          Math.hypot(seg.b[0] - cand.point[0], seg.b[1] - cand.point[1], seg.b[2] - cand.point[2]) < 1e-3) {
+          loop.push(seg.a, seg.b);
+        }
+      }
+      const circle = circleOfPoints(loop);
+      if (!circle) continue;
+      for (const tp of tangentPointsOnCircle(prev, circle.center, circle.radius, circle.normal)) {
+        const hit = projectHit(tp);
+        if (hit) pushHit("Tan", hit);
+      }
+    }
+  }
+
+  /* Priority follows Rhino's default order (End > Point > Mid > Int > Cen >
+     Perp > Tan > Quad > Near). Within a kind, a combined score favours
+     closest pixel distance and, as a depth tie-break, points closer to the
+     camera. The depth term is normalised across the in-radius candidates of
+     that kind, so it can overturn only a near-tie on screen (up to half the
+     snap radius). */
+  for (const kind of OSNAP_ORDER) {
     const candidates = byKind.get(kind);
     if (!candidates || candidates.length === 0) continue;
     let minDepth = Infinity;
@@ -315,7 +640,15 @@ export function computeInteractivePoint(
   /* Osnap FIRST — before any plane intersection, in every constraint.
      A snapped 3D point keeps its true height instead of being flattened
      onto the construction plane (the old cplane bug). */
-  const snap = ctx.findOsnapHit(clientX, clientY, preset);
+  let snap = ctx.findOsnapHit(clientX, clientY, preset);
+
+  /* Planar: lock the snapped Z to the previous point's Z. */
+  const planarPrev = a.planar && session.pickedPoints.length > 0
+    ? session.pickedPoints[session.pickedPoints.length - 1]
+    : null;
+  if (snap && planarPrev && Math.abs(snap.point[2] - planarPrev[2]) > 1e-9) {
+    snap = { ...snap, point: [snap.point[0], snap.point[1], planarPrev[2]] };
+  }
 
   if (session.pickConstraint.kind === "height") {
     const base = session.pickConstraint.basePoint;

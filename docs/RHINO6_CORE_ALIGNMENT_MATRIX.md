@@ -8,22 +8,22 @@
 | :--- | :---: | :--- |
 | **Rhino 6.0 核心命令总数** | **846** 条 | 覆盖 10 大基础建模、出图、分析与 I/O 支柱 |
 | **✅ 已对齐** | **74** 条 (8.7%) | 前端命令 + 交互/内核均已可用 |
-| **🟡 部分对齐 (仅内核/蓝图/CLI)** | **22** 条 (2.6%) | 已有 Rust 内核或蓝图节点，待接通前端命令/UI |
-| **❌ 缺失** | **750** 条 (88.7%) | 按 `R6-1`–`R6-6` 6 个波次逐步 1:1 补齐 |
+| **🟡 部分对齐 (仅内核/蓝图/CLI)** | **65** 条 (7.7%) | 已有 Rust 内核或蓝图节点，待接通前端命令/UI |
+| **❌ 缺失** | **707** 条 (83.6%) | 按 `R6-1`–`R6-6` 6 个波次逐步 1:1 补齐 |
 
 ## 1. 10 大核心支柱覆盖率总表
 
 | 支柱 | 命令数 | ✅ 已对齐 | 🟡 部分 | ❌ 缺失 | 覆盖率 | 主波次 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| 1. 物件锁点、建模辅助、工作平面与操作轴 | 41 | 3 | 0 | 38 | 7.3% | R6-1 |
-| 10. 渲染材质、Grasshopper 1 与核心 I/O | 299 | 29 | 12 | 258 | 13.7% | R6-6 |
-| 2. 曲线绘制与编辑 | 59 | 4 | 2 | 53 | 10.2% | R6-1 |
-| 3. NURBS 曲面建模与编辑 | 41 | 5 | 4 | 32 | 22.0% | R6-1 |
-| 4. 实体建模、布尔与基础编辑 | 43 | 6 | 0 | 37 | 14.0% | R6-2 |
-| 5. 变动、UDT 空间变形与阵列 | 38 | 4 | 2 | 32 | 15.8% | R6-1 |
-| 6. 选取、可见性、图层、群组、图块与建构历史 | 147 | 9 | 0 | 138 | 6.1% | R6-3 |
+| 1. 物件锁点、建模辅助、工作平面与操作轴 | 41 | 3 | 1 | 37 | 9.8% | R6-1 |
+| 10. 渲染材质、Grasshopper 1 与核心 I/O | 299 | 29 | 27 | 243 | 18.7% | R6-6 |
+| 2. 曲线绘制与编辑 | 59 | 4 | 7 | 48 | 18.6% | R6-1 |
+| 3. NURBS 曲面建模与编辑 | 41 | 5 | 6 | 30 | 26.8% | R6-1 |
+| 4. 实体建模、布尔与基础编辑 | 43 | 6 | 4 | 33 | 23.3% | R6-2 |
+| 5. 变动、UDT 空间变形与阵列 | 38 | 4 | 11 | 23 | 39.5% | R6-1 |
+| 6. 选取、可见性、图层、群组、图块与建构历史 | 147 | 9 | 2 | 136 | 7.5% | R6-3 |
 | 7. 工作视窗、命名视图与显示模式 | 34 | 2 | 0 | 32 | 5.9% | R6-3 |
-| 8. 几何分析与诊断修复 | 86 | 12 | 2 | 72 | 16.3% | R6-4 |
+| 8. 几何分析与诊断修复 | 86 | 12 | 7 | 67 | 22.1% | R6-4 |
 | 9. 工程出图、尺寸标注与图纸配置 | 58 | 0 | 0 | 58 | 0.0% | R6-5 |
 
 ## 2. 6 波次 `Miki免费` 并行实施计划 (`R6-1`–`R6-6`)
@@ -83,7 +83,7 @@
 | 732 | `SnapSize` |  | ❌ 缺失 | - | R6-1 |
 | 733 | `SnapToLocked` | 锁点于锁定的物件 | ❌ 缺失 | - | R6-1 |
 | 734 | `SnapToMeshObject` | 锁点到网格物件 | ❌ 缺失 | - | R6-1 |
-| 768 | `Tan` | 切点 | ❌ 缺失 | - | R6-1 |
+| 768 | `Tan` | 切点 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-1 |
 | 769 | `TangentFrom` | 正切起点 | ❌ 缺失 | - | R6-1 |
 | 817 | `Vertex` | 顶点 | ❌ 缺失 | - | R6-1 |
 
@@ -121,15 +121,15 @@
 | 62 | `Box` | 立方体: 角对角、高度 | ✅ 已对齐 | Box | R6-6 |
 | 68 | `Calc` | 计算器 | ❌ 缺失 | - | R6-6 |
 | 69 | `CalcRPN` |  | ❌ 缺失 | - | R6-6 |
-| 71 | `Cap` | 将平面洞加盖 | ❌ 缺失 | - | R6-6 |
-| 75 | `Chamfer` | 曲线斜角 | ❌ 缺失 | - | R6-6 |
+| 71 | `Cap` | 将平面洞加盖 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-6 |
+| 75 | `Chamfer` | 曲线斜角 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-6 |
 | 76 | `ChamferEdge` | 边缘斜角 | ❌ 缺失 | - | R6-6 |
 | 77 | `ChamferSrf` | 曲面斜角 | ❌ 缺失 | - | R6-6 |
-| 78 | `ChangeDegree` | 更改曲面阶数 | ❌ 缺失 | - | R6-6 |
+| 78 | `ChangeDegree` | 更改曲面阶数 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-6 |
 | 86 | `ClearAllMeshes` | 清除渲染与分析网格 | ❌ 缺失 | - | R6-6 |
 | 87 | `ClearAnalysisMeshes` | 清除分析网格 | ❌ 缺失 | - | R6-6 |
 | 90 | `ClearUndo` | 清除复原缓冲区 | ❌ 缺失 | - | R6-6 |
-| 92 | `CloseCrv` | 封闭开放的曲线 | ❌ 缺失 | - | R6-6 |
+| 92 | `CloseCrv` | 封闭开放的曲线 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-6 |
 | 101 | `CommandHelp` | 即时联机说明 | ❌ 缺失 | - | R6-6 |
 | 102 | `CommandHistory` | 指令历史 | ❌ 缺失 | - | R6-6 |
 | 103 | `Commands` |  | ❌ 缺失 | - | R6-6 |
@@ -167,16 +167,16 @@
 | 197 | `EditLightByLooking` | 以视图编辑灯光 | ❌ 缺失 | - | R6-6 |
 | 198 | `EditPtOn` | 打开编辑点 | ❌ 缺失 | - | R6-6 |
 | 199 | `EditScript` | 编辑 RhinoScript | ❌ 缺失 | - | R6-6 |
-| 201 | `Ellipsoid` | 椭圆体: 从中心点 | ❌ 缺失 | - | R6-6 |
+| 201 | `Ellipsoid` | 椭圆体: 从中心点 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-6 |
 | 208 | `Enter` | 四个工作视窗 | ❌ 缺失 | - | R6-6 |
 | 213 | `Export` | 导出选取的物件 | ✅ 已对齐 | ExportSTEP/IGES/OBJ/STL | R6-6 |
 | 214 | `ExportBitmaps` | 导出图片 | ❌ 缺失 | - | R6-6 |
 | 216 | `ExportRUIFile` | 导出 RUI 文件 | ❌ 缺失 | - | R6-6 |
 | 217 | `ExportWithOrigin` | 以原点导出... | ❌ 缺失 | - | R6-6 |
-| 218 | `Extend` | 延伸到边界 | ❌ 缺失 | - | R6-6 |
+| 218 | `Extend` | 延伸到边界 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-6 |
 | 219 | `ExtendCrvOnSrf` | 延伸曲面上的曲线 | ❌ 缺失 | - | R6-6 |
 | 220 | `ExtendDynamic` | 延伸曲线 | ❌ 缺失 | - | R6-6 |
-| 221 | `ExtendSrf` | 延伸曲面 | ❌ 缺失 | - | R6-6 |
+| 221 | `ExtendSrf` | 延伸曲面 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-6 |
 | 227 | `ExtractCustomMappingObject` | 贴图轴物件 | ❌ 缺失 | - | R6-6 |
 | 240 | `ExtractRenderMesh` | 提取渲染网格 | ❌ 缺失 | - | R6-6 |
 | 242 | `ExtractSubCrv` | 抽离子线段 | ❌ 缺失 | - | R6-6 |
@@ -194,7 +194,7 @@
 | 268 | `FitSrf` | 以公差重新逼近曲面 | ❌ 缺失 | - | R6-6 |
 | 271 | `FlatShade` | 切换平坦着色模式 | ❌ 缺失 | - | R6-6 |
 | 272 | `FlattenSrf` |  | ❌ 缺失 | - | R6-6 |
-| 273 | `Flip` |  | ❌ 缺失 | - | R6-6 |
+| 273 | `Flip` |  | 🟡 部分对齐 | R6-1 Kernel/UI | R6-6 |
 | 275 | `FlowAlongSrf` | 沿着曲面流动 | ❌ 缺失 | - | R6-6 |
 | 279 | `Grasshopper` | 载入 Grasshopper | ✅ 已对齐 | Grasshopper | R6-1 |
 | 280 | `GrasshopperPlayer` | GH 播放器 | ❌ 缺失 | - | R6-1 |
@@ -223,7 +223,7 @@
 | 363 | `MakeUniformUV` |  | ❌ 缺失 | - | R6-6 |
 | 364 | `MappingWidget` | 显示贴图轴 | ❌ 缺失 | - | R6-6 |
 | 365 | `MappingWidgetOff` |  | ❌ 缺失 | - | R6-6 |
-| 367 | `Match` | 衔接曲线 | ❌ 缺失 | - | R6-6 |
+| 367 | `Match` | 衔接曲线 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-6 |
 | 368 | `MatchCrvDir` | 符合曲线方向 | ❌ 缺失 | - | R6-6 |
 | 370 | `MatchMapping` | 匹配贴图轴 | ❌ 缺失 | - | R6-6 |
 | 371 | `MatchMeshEdge` | 衔接网格边缘 | ❌ 缺失 | - | R6-6 |
@@ -308,7 +308,7 @@
 | 559 | `Restore` |  | ❌ 缺失 | - | R6-6 |
 | 561 | `Revert` | 恢复 | ❌ 缺失 | - | R6-6 |
 | 567 | `Rotate` | 2D 旋转 | ✅ 已对齐 | Rotate | R6-6 |
-| 568 | `Rotate3D` |  | ❌ 缺失 | - | R6-6 |
+| 568 | `Rotate3D` |  | 🟡 部分对齐 | R6-1 Kernel/UI | R6-6 |
 | 570 | `RotateView` | 旋转视图 | ❌ 缺失 | - | R6-6 |
 | 573 | `Save` | 储存文件 | ✅ 已对齐 | ExportJSON/STEP/OBJ/STL | R6-6 |
 | 574 | `SaveACopy` | 保存当前文件的副本 | ❌ 缺失 | - | R6-6 |
@@ -318,7 +318,7 @@
 | 580 | `SaveSmall` | 最小化保存 | ❌ 缺失 | - | R6-6 |
 | 581 | `SaveWindowLayout` |  | ❌ 缺失 | - | R6-6 |
 | 582 | `Scale` | 三轴缩放 | ✅ 已对齐 | Scale | R6-6 |
-| 584 | `Scale2D` |  | ❌ 缺失 | - | R6-6 |
+| 584 | `Scale2D` |  | 🟡 部分对齐 | R6-1 Kernel/UI | R6-6 |
 | 589 | `ScriptEditor` | 脚本编辑器 | ❌ 缺失 | - | R6-6 |
 | 591 | `SelAll` | 全部选取 | ✅ 已对齐 | SelAll | R6-6 |
 | 647 | `SelNakedMeshEdgePt` | 显示并选取未熔接的网格边缘点 | ❌ 缺失 | - | R6-6 |
@@ -336,7 +336,7 @@
 | 701 | `SetWorkingFolder` | 文件夹 | ❌ 缺失 | - | R6-6 |
 | 705 | `Shell` | 薄壳 | ❌ 缺失 | - | R6-6 |
 | 717 | `ShowPanel` | 贴图 | ❌ 缺失 | - | R6-6 |
-| 725 | `SimplifyCrv` | 简化直线与圆弧 | ❌ 缺失 | - | R6-6 |
+| 725 | `SimplifyCrv` | 简化直线与圆弧 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-6 |
 | 730 | `Smash` | 压平 | ❌ 缺失 | - | R6-6 |
 | 738 | `SolidPtOn` | 打开实体点 | ❌ 缺失 | - | R6-6 |
 | 739 | `Sphere` | 球体: 中心点、半径 | ✅ 已对齐 | Sphere | R6-6 |
@@ -348,10 +348,10 @@
 | 750 | `Spotlight` | 建立聚光灯 | ❌ 缺失 | - | R6-6 |
 | 751 | `Squish` | 压平 | ❌ 缺失 | - | R6-6 |
 | 752 | `SquishBack` |  | ❌ 缺失 | - | R6-6 |
-| 754 | `SrfPt` | 指定三或四个角建立曲面 | ❌ 缺失 | - | R6-6 |
+| 754 | `SrfPt` | 指定三或四个角建立曲面 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-6 |
 | 756 | `SrfSeam` | 调整封闭曲面的接缝 | ❌ 缺失 | - | R6-6 |
 | 757 | `Stitch` | 缝合 | ❌ 缺失 | - | R6-6 |
-| 758 | `Stretch` | 延展 | ❌ 缺失 | - | R6-6 |
+| 758 | `Stretch` | 延展 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-6 |
 | 760 | `SwapMeshEdge` | 对调网格边缘 | ❌ 缺失 | - | R6-6 |
 | 763 | `Symmetry` | 对称 | ❌ 缺失 | - | R6-6 |
 | 764 | `SynchronizeRenderColors` | 套用至材质颜色 | ❌ 缺失 | - | R6-6 |
@@ -371,7 +371,7 @@
 | 799 | `Unlock` |  | ✅ 已对齐 | Unlock | R6-6 |
 | 800 | `UnlockSelected` | 解除锁定选取的物件 | ❌ 缺失 | - | R6-6 |
 | 801 | `UnpackTextures` | 使贴图座标重叠 | ❌ 缺失 | - | R6-6 |
-| 802 | `UnrollSrf` | 摊平可展开的曲面 | ❌ 缺失 | - | R6-6 |
+| 802 | `UnrollSrf` | 摊平可展开的曲面 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-6 |
 | 804 | `UntrimAll` |  | ❌ 缺失 | - | R6-6 |
 | 809 | `Unwrap` | 拆解 UV | ❌ 缺失 | - | R6-6 |
 | 812 | `UVEditor` | UV 编辑器 | ❌ 缺失 | - | R6-6 |
@@ -399,7 +399,7 @@
 | 47 | `BlendCrv` | 垂直混接 | 🟡 部分对齐 | BP:nurbs.blend_curves | R6-1 |
 | 72 | `Catenary` | 悬链线 | ❌ 缺失 | - | R6-1 |
 | 84 | `Circle` | 圆: 中心点、半径 | ✅ 已对齐 | Circle | R6-1 |
-| 105 | `Conic` | 圆锥线 | ❌ 缺失 | - | R6-1 |
+| 105 | `Conic` | 圆锥线 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-1 |
 | 111 | `Contour` | 等距断面线 | ❌ 缺失 | - | R6-1 |
 | 112 | `Convert` | 将曲线转换为多重直线 | ❌ 缺失 | - | R6-1 |
 | 127 | `CreateUVCrv` | 建立 UV 曲线 | ❌ 缺失 | - | R6-1 |
@@ -408,13 +408,13 @@
 | 134 | `CullControlPolygon` | 隐藏背面控制点连线 | ❌ 缺失 | - | R6-1 |
 | 144 | `CurveThroughPolyline` | 从多重直线建立控制点曲线 | ❌ 缺失 | - | R6-1 |
 | 145 | `CurveThroughPt` | 多重直线: 通过数个点 | ❌ 缺失 | - | R6-1 |
-| 173 | `Divide` | 依线段数目分段曲线 | ❌ 缺失 | - | R6-1 |
+| 173 | `Divide` | 依线段数目分段曲线 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-1 |
 | 185 | `DrapePt` | 在物件上产生布帘点 | ❌ 缺失 | - | R6-1 |
 | 187 | `DupBorder` | 复制边框 | ❌ 缺失 | - | R6-1 |
 | 188 | `DupEdge` | 复制边缘 | ❌ 缺失 | - | R6-1 |
 | 189 | `DupFaceBorder` | 复制面的边框 | ❌ 缺失 | - | R6-1 |
 | 191 | `DupMeshEdge` |  | ❌ 缺失 | - | R6-1 |
-| 200 | `Ellipse` | 椭圆: 从中心点 | ❌ 缺失 | - | R6-1 |
+| 200 | `Ellipse` | 椭圆: 从中心点 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-1 |
 | 206 | `EndBulge` | 调整曲线端点转折 | ❌ 缺失 | - | R6-1 |
 | 229 | `ExtractIsoCurve` | 抽离结构线 | 🟡 部分对齐 | BP:nurbs.iso_curve | R6-1 |
 | 239 | `ExtractPt` | 抽离点 | ❌ 缺失 | - | R6-1 |
@@ -427,7 +427,7 @@
 | 306 | `Hyperbola` | 双曲线 | ❌ 缺失 | - | R6-1 |
 | 314 | `InsertControlPoint` | 插入一个控制点 | ❌ 缺失 | - | R6-1 |
 | 317 | `InsertKink` | 插入锐角点 | ❌ 缺失 | - | R6-1 |
-| 322 | `Intersect` | 物件相交 | ❌ 缺失 | - | R6-1 |
+| 322 | `Intersect` | 物件相交 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-1 |
 | 325 | `IntersectTwoSets` | 以两组物件计算相交 | ❌ 缺失 | - | R6-1 |
 | 344 | `Line` | 直线 | ✅ 已对齐 | Line | R6-1 |
 | 346 | `Lines` | 线段 | ❌ 缺失 | - | R6-1 |
@@ -451,7 +451,7 @@
 | 706 | `ShortPath` | 测地线 (最短路径) | ❌ 缺失 | - | R6-1 |
 | 724 | `Silhouette` | 轮廓线 | ❌ 缺失 | - | R6-1 |
 | 726 | `Sketch` | 描绘 | ❌ 缺失 | - | R6-1 |
-| 740 | `Spiral` | 螺旋线 | ❌ 缺失 | - | R6-1 |
+| 740 | `Spiral` | 螺旋线 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-1 |
 | 786 | `TweenCurves` | 均分曲线 | ❌ 缺失 | - | R6-1 |
 | 833 | `Weight` | 编辑控制点权值 | ❌ 缺失 | - | R6-1 |
 
@@ -468,7 +468,7 @@
 | 183 | `DragStrength` | 拖拽强度 | ❌ 缺失 | - | R6-1 |
 | 184 | `Drape` | 在物件上产生布帘曲面 | ❌ 缺失 | - | R6-1 |
 | 194 | `EdgeContinuity` | 边缘连续性 | ❌ 缺失 | - | R6-1 |
-| 195 | `EdgeSrf` | 以二、三或四个边缘曲线建立曲面 | ❌ 缺失 | - | R6-1 |
+| 195 | `EdgeSrf` | 以二、三或四个边缘曲线建立曲面 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-1 |
 | 202 | `EMap` | 环境贴图 | ❌ 缺失 | - | R6-1 |
 | 203 | `EMapOff` |  | ❌ 缺失 | - | R6-1 |
 | 210 | `EvaluateUVPt` |  | ❌ 缺失 | - | R6-1 |
@@ -483,7 +483,7 @@
 | 481 | `PlanarSrf` | 以平面曲线建立曲面 | 🟡 部分对齐 | BP:nurbs.planar_trimmed | R6-1 |
 | 490 | `PointDeviation` | 点集合偏差值 | ❌ 缺失 | - | R6-1 |
 | 493 | `PointsFromUV` | 以 UV 座标建立点 | ❌ 缺失 | - | R6-1 |
-| 518 | `RailRevolve` |  | ❌ 缺失 | - | R6-1 |
+| 518 | `RailRevolve` |  | 🟡 部分对齐 | R6-1 Kernel/UI | R6-1 |
 | 544 | `RemoveKnot` | 移除节点 | ❌ 缺失 | - | R6-1 |
 | 562 | `Revolve` | 旋转成形 | ✅ 已对齐 | Revolve | R6-1 |
 | 566 | `RibbonOffset` | 彩带偏移 | ❌ 缺失 | - | R6-1 |
@@ -513,8 +513,8 @@
 | 148 | `Cylinder` | 圆柱体 | ✅ 已对齐 | Cylinder | R6-2 |
 | 244 | `ExtrudeCrv` | 直线挤出 | ✅ 已对齐 | ExtrudeCrv | R6-2 |
 | 245 | `ExtrudeCrvAlongCrv` | 沿着曲线挤出 | ❌ 缺失 | - | R6-2 |
-| 246 | `ExtrudeCrvTapered` | 挤出曲线成锥状 | ❌ 缺失 | - | R6-2 |
-| 247 | `ExtrudeCrvToPoint` | 挤出至点 | ❌ 缺失 | - | R6-2 |
+| 246 | `ExtrudeCrvTapered` | 挤出曲线成锥状 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-2 |
+| 247 | `ExtrudeCrvToPoint` | 挤出至点 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-2 |
 | 249 | `ExtrudeSrf` | 挤出曲面 | ❌ 缺失 | - | R6-2 |
 | 250 | `ExtrudeSrfAlongCrv` | 沿着曲线挤出曲面 | ❌ 缺失 | - | R6-2 |
 | 251 | `ExtrudeSrfTapered` | 挤出曲面成锥状 | ❌ 缺失 | - | R6-2 |
@@ -533,7 +533,7 @@
 | 464 | `Paraboloid` | 抛物面锥体 | ❌ 缺失 | - | R6-2 |
 | 476 | `Pipe` | 圆管 (平头盖) | ✅ 已对齐 | Pipe | R6-2 |
 | 477 | `PlaceHole` |  | ❌ 缺失 | - | R6-2 |
-| 514 | `Pyramid` | 棱锥 | ❌ 缺失 | - | R6-2 |
+| 514 | `Pyramid` | 棱锥 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-2 |
 | 563 | `RevolvedHole` | 旋转成洞 | ❌ 缺失 | - | R6-2 |
 | 564 | `Rib` | 肋 | ❌ 缺失 | - | R6-2 |
 | 565 | `Ribbon` | 彩带 | ❌ 缺失 | - | R6-2 |
@@ -544,7 +544,7 @@
 | 778 | `Torus` | 环状体 | ✅ 已对齐 | Torus | R6-2 |
 | 782 | `TruncatedCone` | 平顶锥体 | ❌ 缺失 | - | R6-2 |
 | 783 | `TruncatedPyramid` | 平顶棱锥 | ❌ 缺失 | - | R6-2 |
-| 784 | `Tube` | 圆柱管 | ❌ 缺失 | - | R6-2 |
+| 784 | `Tube` | 圆柱管 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-2 |
 | 798 | `UnjoinEdge` | 取消边缘的组合状态 | ❌ 缺失 | - | R6-2 |
 | 805 | `UntrimHoles` | 将洞删除 | ❌ 缺失 | - | R6-2 |
 | 839 | `WireCut` | 线切割 | ❌ 缺失 | - | R6-2 |
@@ -553,21 +553,21 @@
 
 | # | 命令 | 中文名 | 状态 | OpenRhino 对应 | 波次 |
 | :---: | :--- | :--- | :---: | :--- | :---: |
-| 9 | `Align` | 向上对齐 | ❌ 缺失 | - | R6-1 |
+| 9 | `Align` | 向上对齐 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-1 |
 | 30 | `ArrayCrvOld` |  | ❌ 缺失 | - | R6-1 |
 | 31 | `ArrayCrvOnSrf` | 沿着曲面上的曲线阵列 | ❌ 缺失 | - | R6-1 |
 | 34 | `ArrayLinear` | 直线阵列 | ✅ 已对齐 | ArrayLinear | R6-1 |
 | 35 | `ArrayPolar` | 环形阵列 | ✅ 已对齐 | ArrayPolar | R6-1 |
 | 36 | `ArraySrf` | 在曲面上阵列 | ❌ 缺失 | - | R6-1 |
-| 45 | `Bend` | 弯曲 | ❌ 缺失 | - | R6-1 |
+| 45 | `Bend` | 弯曲 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-1 |
 | 63 | `BoxEdit` | 方块编辑 | ❌ 缺失 | - | R6-1 |
 | 66 | `Cage` |  | ❌ 缺失 | - | R6-1 |
-| 67 | `CageEdit` | 变形控制器编辑 | ❌ 缺失 | - | R6-1 |
-| 172 | `Distribute` | 平均分布 | ❌ 缺失 | - | R6-1 |
+| 67 | `CageEdit` | 变形控制器编辑 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-1 |
+| 172 | `Distribute` | 平均分布 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-1 |
 | 204 | `Enable` |  | ❌ 缺失 | - | R6-1 |
 | 238 | `ExtractOriginalCaptives` | 抽离受控物件 | ❌ 缺失 | - | R6-1 |
 | 269 | `FixedLengthCrvEdit` | 编辑曲线但不改变长度 | ❌ 缺失 | - | R6-1 |
-| 274 | `Flow` | 沿着曲线流动 | ❌ 缺失 | - | R6-1 |
+| 274 | `Flow` | 沿着曲线流动 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-1 |
 | 405 | `Mirror` | 镜像 | ✅ 已对齐 | Mirror | R6-1 |
 | 409 | `MoveCrv` | 移动副曲线 | ❌ 缺失 | - | R6-1 |
 | 449 | `Orient` | 定位: 两点 | 🟡 部分对齐 | BP:transform.orient | R6-1 |
@@ -575,21 +575,21 @@
 | 452 | `OrientCrvToEdge` | 定位曲线至边缘 | ❌ 缺失 | - | R6-1 |
 | 453 | `OrientOncrv` | 垂直定位至曲线 | ❌ 缺失 | - | R6-1 |
 | 454 | `OrientOnSrf` | 定位至曲面 | ❌ 缺失 | - | R6-1 |
-| 508 | `ProjectToCPlane` | 投影至工作平面 | ❌ 缺失 | - | R6-1 |
+| 508 | `ProjectToCPlane` | 投影至工作平面 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-1 |
 | 537 | `ReleaseFromCage` | 从变形控制器中释放物件 | ❌ 缺失 | - | R6-1 |
 | 538 | `RemapCPlane` | 重新对应至工作平面 | ❌ 缺失 | - | R6-1 |
 | 585 | `ScaleByPlane` | 在定义的平面上缩放 | ❌ 缺失 | - | R6-1 |
-| 586 | `ScaleNU` | 不等比缩放 | ❌ 缺失 | - | R6-1 |
+| 586 | `ScaleNU` | 不等比缩放 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-1 |
 | 587 | `ScalePositions` | 缩放位置 | ❌ 缺失 | - | R6-1 |
 | 600 | `SelCaptives` | 选取受控制物件 | ❌ 缺失 | - | R6-1 |
 | 614 | `SelControls` | 选取控制物件 | ❌ 缺失 | - | R6-1 |
 | 692 | `SetPt` | 设置点 | ❌ 缺失 | - | R6-1 |
-| 704 | `Shear` | 倾斜 | ❌ 缺失 | - | R6-1 |
+| 704 | `Shear` | 倾斜 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-1 |
 | 728 | `Slide` | 滑动 | ❌ 缺失 | - | R6-1 |
 | 735 | `SoftEditCrv` | 不等量编辑曲线 | ❌ 缺失 | - | R6-1 |
 | 736 | `SoftEditSrf` |  | ❌ 缺失 | - | R6-1 |
 | 737 | `SoftMove` | 不等量移动 | ❌ 缺失 | - | R6-1 |
-| 770 | `Taper` | 锥状化 | ❌ 缺失 | - | R6-1 |
+| 770 | `Taper` | 锥状化 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-1 |
 | 788 | `Twist` | 扭转 | ✅ 已对齐 | Twist | R6-1 |
 
 ### 6. 选取、可见性、图层、群组、图块与建构历史 (147 条)
@@ -604,7 +604,7 @@
 | 7 | `AddPrevV` |  | ❌ 缺失 | - | R6-3 |
 | 8 | `AddToGroup` | 加入至群组 | ❌ 缺失 | - | R6-3 |
 | 26 | `Area` | 面积 | ✅ 已对齐 | Area | R6-3 |
-| 27 | `AreaCentroid` | 面积重心 | ❌ 缺失 | - | R6-3 |
+| 27 | `AreaCentroid` | 面积重心 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-3 |
 | 28 | `AreaMoments` | 面积力矩 | ❌ 缺失 | - | R6-3 |
 | 51 | `BlockEdit` | 编辑图块定义 | ❌ 缺失 | - | R6-3 |
 | 52 | `BlockManager` | 图块管理员 | ❌ 缺失 | - | R6-3 |
@@ -740,7 +740,7 @@
 | 797 | `UnisolateLock` |  | ❌ 缺失 | - | R6-3 |
 | 810 | `Update` | 更新图块 | ❌ 缺失 | - | R6-3 |
 | 829 | `Volume` | 体积 | ✅ 已对齐 | Volume | R6-3 |
-| 830 | `VolumeCentroid` | 体积重心 | ❌ 缺失 | - | R6-3 |
+| 830 | `VolumeCentroid` | 体积重心 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-3 |
 | 831 | `VolumeMoments` | 体积力矩 | ❌ 缺失 | - | R6-3 |
 | 840 | `Worksession` |  | ❌ 缺失 | - | R6-3 |
 
@@ -787,11 +787,11 @@
 
 | # | 命令 | 中文名 | 状态 | OpenRhino 对应 | 波次 |
 | :---: | :--- | :--- | :---: | :--- | :---: |
-| 13 | `Angle` | 角度 | ❌ 缺失 | - | R6-4 |
+| 13 | `Angle` | 角度 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-4 |
 | 39 | `Audit` | 核对 | ❌ 缺失 | - | R6-4 |
 | 60 | `Bounce` | 反弹 | ❌ 缺失 | - | R6-4 |
 | 70 | `Cancel` | 取消 | ❌ 缺失 | - | R6-4 |
-| 82 | `Check` | 检查物件 | ❌ 缺失 | - | R6-4 |
+| 82 | `Check` | 检查物件 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-4 |
 | 83 | `CheckNewObjects` |  | ❌ 缺失 | - | R6-4 |
 | 85 | `Clash` | 碰撞 | ❌ 缺失 | - | R6-4 |
 | 93 | `ClosestPt` | 数个物件的最接近点 | ❌ 缺失 | - | R6-4 |
@@ -860,13 +860,13 @@
 | 712 | `ShowEnds` | 显示端点 | ❌ 缺失 | - | R6-4 |
 | 713 | `ShowEndsOff` | 关闭曲线端点显示 | ❌ 缺失 | - | R6-4 |
 | 719 | `ShowSelected` |  | ❌ 缺失 | - | R6-4 |
-| 722 | `ShrinkTrimmedSrf` | 缩回已修剪曲面 | ❌ 缺失 | - | R6-4 |
+| 722 | `ShrinkTrimmedSrf` | 缩回已修剪曲面 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-4 |
 | 723 | `ShrinkTrimmedSrfToEdge` |  | ❌ 缺失 | - | R6-4 |
 | 731 | `Smooth` | 使平滑 | ❌ 缺失 | - | R6-4 |
-| 741 | `Split` | 分割 | ❌ 缺失 | - | R6-4 |
+| 741 | `Split` | 分割 | 🟡 部分对齐 | R6-1 Kernel/UI | R6-4 |
 | 781 | `Trim` | 修剪 | 🟡 部分对齐 | BP:nurbs.trim_srf | R6-4 |
 | 789 | `Undo` | 复原 | ✅ 已对齐 | Undo | R6-4 |
-| 803 | `Untrim` |  | ❌ 缺失 | - | R6-4 |
+| 803 | `Untrim` |  | 🟡 部分对齐 | R6-1 Kernel/UI | R6-4 |
 | 806 | `Unweld` |  | ❌ 缺失 | - | R6-4 |
 | 807 | `UnweldEdge` |  | ❌ 缺失 | - | R6-4 |
 | 808 | `UnweldVertex` |  | ❌ 缺失 | - | R6-4 |

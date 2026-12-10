@@ -313,13 +313,30 @@ export interface RhinoOptionsState {
   };
 }
 
-export type OsnapKind = "End" | "Mid" | "Cen" | "Grid";
+export type OsnapKind =
+  | "End"
+  | "Near"
+  | "Point"
+  | "Mid"
+  | "Cen"
+  | "Int"
+  | "Perp"
+  | "Tan"
+  | "Quad"
+  | "Grid";
 
+/** One key per OsnapKind. All keys are optional so older saved states stay valid; missing keys default to true. */
 export interface OsnapFilters {
-  end: boolean;
-  mid: boolean;
-  cen: boolean;
-  grid: boolean;
+  end?: boolean;
+  near?: boolean;
+  point?: boolean;
+  mid?: boolean;
+  cen?: boolean;
+  int?: boolean;
+  perp?: boolean;
+  tan?: boolean;
+  quad?: boolean;
+  grid?: boolean;
 }
 
 export interface SnapHit {
