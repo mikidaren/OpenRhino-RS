@@ -13,6 +13,7 @@
 pub mod catmull_clark;
 pub mod mesh;
 pub mod ops;
+pub mod ops_v9;
 
 pub use catmull_clark::{subdivide, subdivide_once};
 pub use mesh::*;
@@ -20,6 +21,11 @@ pub use ops::{
     bevel_edges, bridge_faces, crease_edges, delete_face, extrude_faces, inset_faces,
     insert_edge_loop, reflect, remove_all_creases, remove_crease, scale_face, set_crease,
     subdivide_cage, to_nurbs_patches,
+};
+pub use ops_v9::{
+    quad_remesh_trimesh, subd_insert_point, subd_knife_cut, subd_loft, subd_match_target,
+    subd_multipipe, subd_offset, subd_slide_edge, subd_soft_transform, subd_stitch_vertices,
+    subd_sweep1,
 };
 
 #[cfg(test)]

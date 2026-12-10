@@ -568,6 +568,159 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
       opt("Center", "vec3", "0,0,0"),
     ],
   }),
+
+  // ---- Rhino 7/9 SubD suite & QuadRemesh (R7-1B) ----
+  c({
+    name: "SubDCone", aliases: ["SubDConeCage"], category: "SubD",
+    summary: "Create a SubD cone (Rhino 7 SubD primitive)",
+    prompt: "SubDCone options — enter radius/height or press Enter/Space to accept",
+    options: [
+      opt("Radius", "number", "5"),
+      opt("Height", "number", "10"),
+      opt("Segments", "number", "12"),
+      opt("TopRadius", "number", "0"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+  }),
+  c({
+    name: "SubDLoft", aliases: ["LoftSubD"], category: "SubD",
+    summary: "Loft a SubD cage through selected profile curves",
+    prompt: "SubDLoft — select profile curves (or press Enter/Space for a default loft)",
+    options: [
+      opt("Closed", "bool", "true"),
+      opt("Capped", "bool", "true"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+  }),
+  c({
+    name: "SubDSweep1", aliases: ["SweepSubD", "SubDSweep"], category: "SubD",
+    summary: "Sweep a profile along one rail curve as a SubD cage (Rhino 7)",
+    prompt: "SubDSweep1 options — enter Radius or press Enter/Space to accept",
+    options: [
+      opt("Radius", "number", "2"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+  }),
+  c({
+    name: "MultiPipe", aliases: ["MultiPipes"], category: "SubD",
+    summary: "Pipe several rails at once as SubD cages (Rhino 7)",
+    prompt: "MultiPipe options — enter Radius or press Enter/Space to accept",
+    options: [
+      opt("Radius", "number", "1"),
+      opt("Segments", "number", "8"),
+    ],
+  }),
+  c({
+    name: "ExtrudeSubD", aliases: [], category: "SubD",
+    summary: "Extrude the top face of a SubD object (Rhino 7)",
+    prompt: "ExtrudeSubD options — enter Height or press Enter/Space to accept",
+    options: [
+      opt("Height", "number", "10"),
+      opt("Direction", "vec3", "0,0,1"),
+      opt("Center", "vec3", "0,0,0"),
+    ],
+  }),
+  c({
+    name: "Bevel", aliases: ["SubDBevelFace"], category: "SubD",
+    summary: "Bevel the top face/edge of a SubD object (Rhino 7)",
+    prompt: "Bevel options — enter Ratio or press Enter/Space to accept",
+    options: [opt("Distance", "number", "1"), opt("Ratio", "number", "0.15")],
+  }),
+  c({
+    name: "Bridge", aliases: ["SubDBridge"], category: "SubD",
+    summary: "Bridge two SubD faces/objects with a connecting strip (Rhino 7)",
+    prompt: "Bridge — select two SubD objects, or press Enter/Space to bridge the top face",
+    options: [opt("Distance", "number", "5")],
+  }),
+  c({
+    name: "SubDCrease", aliases: ["Crease"], category: "SubD",
+    summary: "Crease edges of a SubD object so they stay sharp (Rhino 7)",
+    prompt: "SubDCrease — select a SubD object, press Enter/Space to crease its top-face edges",
+    options: [opt("FaceIndex", "number", "-1")],
+  }),
+  c({
+    name: "RemoveCrease", aliases: ["RemoveCreases"], category: "SubD",
+    summary: "Remove creases from a SubD object (Rhino 7)",
+    prompt: "RemoveCrease — select a SubD object, press Enter/Space to clear its creases",
+    options: [opt("FaceIndex", "number", "-1")],
+  }),
+  c({
+    name: "InsertEdge", aliases: ["InsertSubDEdge"], category: "SubD",
+    summary: "Insert an edge split across a SubD face (Rhino 7)",
+    prompt: "InsertEdge — select a SubD object, press Enter/Space to split its top face",
+    options: [opt("FaceIndex", "number", "-1")],
+  }),
+  c({
+    name: "Slide", aliases: ["SubDSlide"], category: "SubD",
+    summary: "Slide a SubD vertex/edge by a delta (Rhino 7)",
+    prompt: "Slide options — enter Vertex/Delta or press Enter/Space to accept",
+    options: [
+      opt("Vertex", "number", "0"),
+      opt("Delta", "vec3", "1,0,0"),
+      opt("Distance", "number", "1"),
+    ],
+  }),
+  c({
+    name: "Stitch", aliases: ["SubDStitch"], category: "SubD",
+    summary: "Stitch SubD objects together, welding coincident vertices (Rhino 7)",
+    prompt: "Stitch options — enter Tolerance or press Enter/Space to accept",
+    options: [opt("Tolerance", "number", "0.0001")],
+  }),
+  c({
+    name: "Reflect", aliases: ["SubDReflectFace"], category: "SubD",
+    summary: "Reflect a SubD object across a plane (Rhino 7)",
+    prompt: "Reflect options — enter Point/Normal or press Enter/Space to accept",
+    options: [opt("Point", "vec3", "0,0,0"), opt("Normal", "vec3", "1,0,0")],
+  }),
+  c({
+    name: "OffsetSubD", aliases: ["SubDOffset"], category: "SubD",
+    summary: "Offset a SubD cage along its vertex normals (Rhino 7)",
+    prompt: "OffsetSubD options — enter Distance (negative inward) or press Enter/Space",
+    options: [opt("Distance", "number", "1")],
+  }),
+  c({
+    name: "SubDDisplayToggle", aliases: ["ToggleSubDDisplay", "SubDBoxSmooth"], category: "SubD",
+    summary: "Toggle a SubD between Smooth and Box Cage display (Rhino 7/9 Tab)",
+    prompt: "SubDDisplayToggle options — Mode=toggle|smooth|box or press Enter/Space to toggle",
+    options: [opt("Mode", "string", "toggle")],
+  }),
+  c({
+    name: "QuadRemesh", aliases: ["QuadRemesher", "RemeshQuad"], category: "SubD",
+    summary: "Remesh a mesh/SubD into a clean quad SubD cage (Rhino 7)",
+    prompt: "QuadRemesh options — enter TargetFaces or press Enter/Space to accept",
+    options: [opt("TargetFaces", "number", "200")],
+  }),
+  c({
+    name: "Knife", aliases: ["SubDKnife"], category: "SubD",
+    summary: "Cut a SubD cage with a plane (Rhino 7)",
+    prompt: "Knife options — enter Point/Normal or press Enter/Space to accept",
+    options: [
+      opt("Point", "vec3", "0,0,0"),
+      opt("Normal", "vec3", "0,0,1"),
+      opt("KeepNegative", "bool", "false"),
+    ],
+  }),
+  c({
+    name: "MatchSubD", aliases: ["Match"], category: "SubD",
+    summary: "Match a SubD cage onto a target SubD/curve/mesh (Rhino 7)",
+    prompt: "MatchSubD options — enter Strength or press Enter/Space to accept",
+    options: [opt("Strength", "number", "1")],
+  }),
+  c({
+    name: "SoftTransform", aliases: ["SoftMove"], category: "SubD",
+    summary: "Softly transform SubD vertices with a falloff around a centre (Rhino 7)",
+    prompt: "SoftTransform options — enter Center/Delta/Radius or press Enter/Space",
+    options: [
+      opt("Center", "vec3", "0,0,5"),
+      opt("Delta", "vec3", "0,0,5"),
+      opt("Radius", "number", "10"),
+    ],
+  }),
+  c({
+    name: "SelSubD", aliases: ["SelectSubD", "SelSubDs"], category: "SubD",
+    summary: "Select all SubD objects (Rhino 7)",
+    prompt: "SelSubD — select every SubD object",
+  }),
   // ---- Transform ----
   c({
     name: "Move", aliases: ["M"], category: "Transform",

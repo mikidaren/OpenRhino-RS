@@ -93,10 +93,30 @@ import {
   bevelSubDFace,
   cloneSubDCage,
   createSubDBoxCage,
+  createSubDConeCage,
   createSubDCylinderCage,
+  createSubDLoftCage,
+  createSubDSweep1Cage,
+  createMultiPipeCage,
   createSubDPlaneCage,
   createSubDSphereCage,
   createSubDTorusCage,
+  /* Rhino 7 SubD suite (subdR7.ts, re-exported via subd.ts) */
+  Bevel as bevelSubDR7,
+  Bridge as bridgeSubDR7,
+  InsertEdge as insertSubDEdgeR7,
+  Knife as knifeSubDR7,
+  MatchSubD as matchSubDR7,
+  OffsetSubD as offsetSubDR7,
+  QuadRemesh as quadRemeshR7,
+  Reflect as reflectSubDR7,
+  RemoveCrease as removeCreaseR7,
+  Slide as slideSubDR7,
+  SoftTransform as softTransformR7,
+  Stitch as stitchSubDR7,
+  SubDCrease as creaseSubDR7,
+  SubDDisplayToggle as toggleSubDDisplayR7,
+  ToSubD as toSubDR7,
   extrudeSubDFace,
   insetSubDFace,
   reflectSubDCage,
@@ -1951,7 +1971,8 @@ export default function App() {
         name === "SubDSphere" ||
         name === "SubDCylinder" ||
         name === "SubDTorus" ||
-        name === "SubDPlane"
+        name === "SubDPlane" ||
+        name === "SubDCone"
       ) {
         const origin = centerVec();
         let cage: SubDCage;
@@ -1979,6 +2000,14 @@ export default function App() {
             Math.round(num(["VSegments", "vSegments"], 10)),
             origin,
           );
+        } else if (name === "SubDCone") {
+          cage = createSubDConeCage(
+            num(["Radius", "R"], 5),
+            num(["Height", "H"], 10),
+            Math.round(num(["Segments", "Sides"], 12)),
+            origin,
+            num(["TopRadius"], 0),
+          );
         } else {
           cage = createSubDPlaneCage(
             num(["Width", "W"], 10),
@@ -1990,6 +2019,293 @@ export default function App() {
         }
         cage.layer = activeLayerRef.current;
         createSubDObject(cage);
+        return;
+      }
+      /* ---- Rhino 7 SubD suite (R7-1B, subdR7.ts) ---- */
+      const subdOptBool = (key: string, fallback: boolean): boolean => {
+        const raw = options[key];
+        return raw === undefined ? fallback : raw.toLowerCase() === "true" || raw === "1";
+      };
+      if (name === "SubDLoft") {
+        const closed = subdOptBool("Closed", true);
+        const capped = subdOptBool("Capped", true);
+        const selectedCurves = resolveSelectedCurves();
+        const profiles =
+          selectedCurves.length >= 2
+            ? selectedCurves
+            : selectedCurves.length === 1
+              ? [
+                  selectedCurves[0] as CurveData,
+                  {
+                    ...(selectedCurves[0] as CurveData),
+                    points: (selectedCurves[0] as CurveData).points.map((p) => ({
+                      x: p.x,
+                      y: p.y,
+                      z: p.z + 5,
+                    })),
+                  },
+                ]
+              : sceneCurvesRef.current.length >= 2
+                ? [...sceneCurvesRef.current]
+                : [];
+        const cage =
+          profiles.length >= 2
+            ? createSubDLoftCage(profiles, { closed, capped })
+            : createSubDLoftCage([], { closed, capped });
+        cage.layer = activeLayerRef.current;
+        createSubDObject(cage);
+        if (profiles.length < 2) {
+          log("info", "SubDLoft: no profile curves selected — created a default two-profile loft.");
+        }
+        return;
+      }
+      if (name === "SubDSweep1") {
+        const radius = num(["Radius", "R"], 2);
+        const curves = resolveSelectedCurves();
+        const profileCurve = curves[0];
+        const pathCurve = curves[1] ?? (curves.length === 1 ? undefined : sceneCurvesRef.current[1]);
+        const scenePath = curves.length === 1 ? (profileCurve as CurveData) : pathCurve;
+        const cage = profileCurve && pathCurve
+          ? createSubDSweep1Cage(profileCurve, pathCurve)
+          : scenePath
+            ? createSubDSweep1Cage(radius, scenePath)
+            : createSubDSweep1Cage(radius, []);
+        cage.layer = activeLayerRef.current;
+        createSubDObject(cage);
+        return;
+      }
+      if (name === "MultiPipe") {
+        const radius = num(["Radius", "R"], 1);
+        const selectedCurves = resolveSelectedCurves();
+        const paths = selectedCurves.length > 0 ? selectedCurves : [...sceneCurvesRef.current];
+        const cage = createMultiPipeCage(paths.length > 0 ? paths : [], radius, {
+          radialSegments: Math.round(num(["Segments", "RadialSegments"], 8)),
+        });
+        cage.layer = activeLayerRef.current;
+        createSubDObject(cage);
+        if (paths.length === 0) {
+          log("info", "MultiPipe: no rail curves selected — created default twin pipes.");
+        }
+        return;
+      }
+      if (name === "Bridge") {
+        const dist = num(["Distance"], 5);
+        const selected = selectedSubDEntries();
+        if (selected.length >= 2) {
+          const first = selected[0] as { id: string; cage: SubDCage };
+          const second = selected[1] as { id: string; cage: SubDCage };
+          const bridged = bridgeSubDR7(cloneSubDCage(first.cage), cloneSubDCage(second.cage));
+          bridged.name = first.cage.name;
+          bridged.layer = first.cage.layer;
+          subdCagesRef.current.delete(second.id);
+          commitSubDEntries([{ id: first.id, cage: bridged }]);
+          commit({
+            sceneMeshes: sceneMeshesRef.current.filter((m) => m.id !== second.id),
+            selectedMeshIds: [first.id],
+          });
+          log("result", `Bridge: connected ${first.cage.name} to ${second.cage.name} (${bridged.faces.length} faces).`);
+        } else {
+          applyToSubD(
+            name,
+            (c) => bridgeSubDR7(c, undefined, { distance: dist }),
+            (c) => `Bridge: bridged the top face of ${c.name} outward by ${fmt2(dist)} (${c.faces.length} faces).`,
+          );
+        }
+        return;
+      }
+      if (name === "SubDCrease" || name === "RemoveCrease") {
+        const faceRaw = Math.round(num(["FaceIndex"], -1));
+        const faceIndex = faceRaw >= 0 ? faceRaw : undefined;
+        applyToSubD(
+          name,
+          (c) => (name === "SubDCrease" ? creaseSubDR7(c, undefined, faceIndex) : removeCreaseR7(c, undefined, faceIndex)),
+          (c) =>
+            `${name}: ${c.name} now has ${c.creases?.length ?? 0} creased edge(s) — subdivision keeps them sharp.`,
+        );
+        return;
+      }
+      if (name === "InsertEdge") {
+        const faceRaw = Math.round(num(["FaceIndex"], -1));
+        const faceIndex = faceRaw >= 0 ? faceRaw : undefined;
+        applyToSubD(
+          name,
+          (c) => insertSubDEdgeR7(c, faceIndex),
+          (c) => `InsertEdge: split a face of ${c.name} with a new edge (${c.vertices.length} cage verts, ${c.faces.length} faces).`,
+        );
+        return;
+      }
+      if (name === "Slide") {
+        const subVertex = subObjectRef.current?.kind === "vertex" ? subObjectRef.current.vertexIndices[0] : undefined;
+        const vertex = Math.round(subVertex ?? num(["Vertex", "VertexIndex", "Index"], 0));
+        const delta = vec(["Delta", "Direction", "Vector"], [1, 0, 0]);
+        applyToSubD(
+          name,
+          (c) => slideSubDR7(c, vertex, delta),
+          (c) => `Slide: moved vertex ${vertex} of ${c.name} by ${fmtVec(delta)} along the surface.`,
+        );
+        return;
+      }
+      if (name === "Stitch") {
+        const tol = num(["Tolerance"], 0.0001);
+        const selected = selectedSubDEntries();
+        if (selected.length >= 2) {
+          const first = selected[0] as { id: string; cage: SubDCage };
+          const rest = selected.slice(1);
+          const stitched = stitchSubDR7(selected.map((e) => cloneSubDCage(e.cage)), tol);
+          stitched.name = first.cage.name;
+          stitched.layer = first.cage.layer;
+          for (const entry of rest) subdCagesRef.current.delete(entry.id);
+          commitSubDEntries([{ id: first.id, cage: stitched }]);
+          commit({
+            sceneMeshes: sceneMeshesRef.current.filter((m) => !rest.some((e) => e.id === m.id)),
+            selectedMeshIds: [first.id],
+          });
+          log("result", `Stitch: welded ${selected.length} SubD objects into ${first.cage.name} (tolerance ${tol}).`);
+        } else {
+          applyToSubD(
+            name,
+            (c) => stitchSubDR7(c, tol),
+            (c) => `Stitch: welded coincident vertices of ${c.name} (tolerance ${tol}, ${c.vertices.length} verts).`,
+          );
+        }
+        return;
+      }
+      if (name === "Reflect") {
+        const point = vec(["Point", "Center", "Origin"], [0, 0, 0]);
+        const normal = vec(["Normal", "Direction"], [1, 0, 0]);
+        applyToSubD(
+          name,
+          (c) => reflectSubDR7(c, point, normal),
+          (c) => `Reflect: mirrored ${c.name} across the plane through ${fmtVec(point)} (normal ${fmtVec(normal)}).`,
+        );
+        return;
+      }
+      if (name === "OffsetSubD") {
+        const dist = num(["Distance"], 1);
+        applyToSubD(
+          name,
+          (c) => offsetSubDR7(c, dist),
+          (c) => `OffsetSubD: offset ${c.name} by ${fmt2(dist)} along its vertex normals.`,
+        );
+        return;
+      }
+      if (name === "SubDDisplayToggle") {
+        const targets = resolveSubDEntries();
+        if (targets.length === 0) {
+          log("info", "SubDDisplayToggle: no SubD object yet — run SubDBox/SubDSphere first.");
+          return;
+        }
+        const modeRaw = (options["Mode"] ?? "toggle").toLowerCase();
+        const mode = (modeRaw === "smooth" || modeRaw === "box" || modeRaw === "flat" ? modeRaw : "toggle") as
+          | "smooth"
+          | "box"
+          | "toggle";
+        const flipped = targets.map(({ id, cage }) => ({ id, cage: toggleSubDDisplayR7(cage, mode) }));
+        commitSubDEntries(flipped);
+        for (const entry of flipped) {
+          log("result", `${entry.cage.name}: SubD display: ${entry.cage.smooth ? "Smooth" : "Box Cage"}`);
+        }
+        return;
+      }
+      if (name === "Knife") {
+        const point = vec(["Point", "Center", "Origin"], [0, 0, 0]);
+        const normal = vec(["Normal", "Direction"], [0, 0, 1]);
+        const keepNegative = subdOptBool("KeepNegative", false);
+        applyToSubD(
+          name,
+          (c) => knifeSubDR7(c, { point, normal, keepSide: keepNegative ? "negative" : "positive" }),
+          (c) => `Knife: cut ${c.name} with the plane at ${fmtVec(point)} — kept the ${keepNegative ? "negative" : "positive"} side (${c.faces.length} faces).`,
+        );
+        return;
+      }
+      if (name === "MatchSubD") {
+        const strength = num(["Strength"], 1);
+        const selected = selectedSubDEntries();
+        const source = selected[0];
+        const targetEntry =
+          selected[1] ??
+          (() => {
+            const last = lastSubDEntry();
+            return last && source && last.id !== source.id ? last : undefined;
+          })();
+        if (source && targetEntry) {
+          const targetCage = cloneSubDCage(targetEntry.cage);
+          applyToSubD(
+            name,
+            (c) => matchSubDR7(c, targetCage, strength),
+            (c) => `MatchSubD: matched ${c.name} onto ${targetEntry.cage.name} (strength ${fmt2(strength)}).`,
+          );
+        } else if (source) {
+          const meshTarget = resolveSelected().find((m) => m.id !== source.id);
+          if (meshTarget) {
+            const targetMesh = clone(meshTarget);
+            applyToSubD(
+              name,
+              (c) => matchSubDR7(c, targetMesh, strength),
+              (c) => `MatchSubD: matched ${c.name} onto ${meshTarget.name} (strength ${fmt2(strength)}).`,
+            );
+          } else {
+            log("info", "MatchSubD: select a second SubD object (or a mesh) as the match target.");
+          }
+        } else {
+          log("info", "MatchSubD: no SubD object yet — run SubDBox/SubDSphere first.");
+        }
+        return;
+      }
+      if (name === "SoftTransform") {
+        const centre = vec(["Center", "Centre", "Point"], [0, 0, 5]);
+        const delta = vec(["Delta", "Vector", "Direction"], [0, 0, 5]);
+        const radius = num(["Radius", "Falloff"], 10);
+        applyToSubD(
+          name,
+          (c) => softTransformR7(c, { center: centre, delta, radius }),
+          (c) => `SoftTransform: soft-moved ${c.name} around ${fmtVec(centre)} by ${fmtVec(delta)} (radius ${fmt2(radius)}).`,
+        );
+        return;
+      }
+      if (name === "SelSubD") {
+        const live = new Set(allMeshesNow().map((m) => m.id));
+        const ids = [...subdCagesRef.current.keys()].filter((id) => live.has(id));
+        if (ids.length === 0) {
+          log("info", "SelSubD: no SubD objects in the scene yet.");
+        } else {
+          commit({ selectedMeshIds: ids });
+          log("result", `SelSubD: selected ${ids.length} SubD object(s).`);
+        }
+        return;
+      }
+      if (name === "QuadRemesh") {
+        const target = Math.round(num(["TargetFaces", "Faces", "Count"], 200));
+        if (resolveSubDEntries().length > 0) {
+          applyToSubD(
+            name,
+            (c) => {
+              const remeshed = quadRemeshR7(c, target);
+              remeshed.name = c.name;
+              return remeshed;
+            },
+            (c) => `QuadRemesh: remeshed ${c.name} into a clean quad cage (${c.faces.length} faces, ${c.vertices.length} verts).`,
+          );
+          return;
+        }
+        const meshTarget = resolveSelected()[0] ?? allMeshesNow().slice(-1)[0];
+        if (meshTarget) {
+          const cage = quadRemeshR7(clone(meshTarget), target);
+          cage.layer = activeLayerRef.current;
+          const created = createSubDObject(cage);
+          commit({
+            hiddenMeshIds: hiddenMeshIdsRef.current.includes(meshTarget.id)
+              ? hiddenMeshIdsRef.current
+              : [...hiddenMeshIdsRef.current, meshTarget.id],
+            selectedMeshIds: [created.id],
+          });
+          log("result", `QuadRemesh: remeshed ${meshTarget.name} -> ${created.name} (${cage.faces.length} quad faces).`);
+          return;
+        }
+        const fallback = quadRemeshR7(createSubDBoxCage(10, 10, 10, centerVec()), target);
+        fallback.layer = activeLayerRef.current;
+        createSubDObject(fallback);
+        log("info", "QuadRemesh: scene empty — remeshed a default SubDBox into quads.");
         return;
       }
       if (name === "NurbsSphere" || name === "NurbsTorus") {
@@ -2005,7 +2321,7 @@ export default function App() {
         );
         return;
       }
-      if (name === "SubDExtrude") {
+      if (name === "SubDExtrude" || name === "ExtrudeSubD") {
         const dist = num(["Height", "Distance", "H", "D"], 10);
         const target = resolveSubDEntries()[0];
         if (!target) {
@@ -2026,8 +2342,8 @@ export default function App() {
         );
         return;
       }
-      if (name === "SubDInset" || name === "SubDBevel") {
-        const isBevel = name === "SubDBevel";
+      if (name === "SubDInset" || name === "SubDBevel" || name === "Bevel") {
+        const isBevel = name === "SubDBevel" || name === "Bevel";
         const ratio = num(["Ratio"], isBevel ? 0.15 : 0.2);
         applyToSubD(
           name,
@@ -2123,21 +2439,56 @@ export default function App() {
         log("result", `ToNURBS: converted ${meshTarget.name} -> ${meshTarget.name} (NURBS) (triangulated preview).`);
         return;
       }
-      if (name === "ToSubD" || name === "ToMesh") {
-        const suffix = name === "ToSubD" ? "SubD" : "Mesh";
+      if (name === "ToSubD") {
+        if (selectedSubDEntries().length > 0) {
+          log("info", "ToSubD: selection is already a SubD object.");
+          return;
+        }
+        const meshTarget = resolveSelected()[0] ?? allMeshesNow().slice(-1)[0];
+        if (meshTarget) {
+          const cage = toSubDR7(clone(meshTarget));
+          cage.layer = activeLayerRef.current;
+          const created = createSubDObject(cage);
+          commit({
+            hiddenMeshIds: hiddenMeshIdsRef.current.includes(meshTarget.id)
+              ? hiddenMeshIdsRef.current
+              : [...hiddenMeshIdsRef.current, meshTarget.id],
+            selectedMeshIds: [created.id],
+          });
+          log(
+            "result",
+            `ToSubD: converted ${meshTarget.name} -> editable SubD cage ${created.name} (${cage.vertices.length} verts, ${cage.faces.length} faces) — Tab toggles Smooth/Box.`,
+          );
+          return;
+        }
+        const curveTarget = resolveSelectedCurve();
+        if (curveTarget) {
+          const cage = toSubDR7(clone(curveTarget));
+          cage.layer = activeLayerRef.current;
+          createSubDObject(cage);
+          log("result", `ToSubD: converted curve ${curveTarget.name ?? ""} into a SubD cage.`);
+          return;
+        }
+        const fallback = createSubDBoxCage(10, 10, 10, centerVec());
+        fallback.layer = activeLayerRef.current;
+        createSubDObject(fallback);
+        log("info", "ToSubD: scene empty — created a default SubDBox cage.");
+        return;
+      }
+      if (name === "ToMesh") {
         const target = resolveSelected()[0] ?? allMeshesNow().slice(-1)[0];
         if (!target) {
           const mesh = createPrimitiveMesh("box", { ...options });
-          mesh.name = name === "ToSubD" ? "SubDBox" : "Box";
+          mesh.name = "Box";
           finishCreatedMesh(mesh, mesh.name, MESH_COLORS.Box);
-          log("info", `${name}: scene empty — created a default ${suffix} object.`);
+          log("info", "ToMesh: scene empty — created a default Box mesh.");
           return;
         }
         const baked = bakeTransformed(
           [target],
           (m) => {
             const converted = clone(m);
-            converted.name = `${m.name} ${suffix}`;
+            converted.name = `${m.name} Mesh`;
             return converted;
           },
           "replace",
@@ -2151,8 +2502,10 @@ export default function App() {
           selectedMeshIds: baked.newIds,
           archPropsMap: nextArch,
         });
+        subdCagesRef.current.delete(target.id);
+        if (nid) subdCagesRef.current.delete(nid);
         lastCreatedIdsRef.current = baked.newIds;
-        log("result", `${name}: converted ${target.name} → ${suffix} (triangulated preview).`);
+        log("result", `${name}: converted ${target.name} → Mesh (triangulated preview).`);
         return;
       }
 

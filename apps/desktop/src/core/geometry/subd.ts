@@ -29,6 +29,8 @@ export interface SubDCage {
   name: string;
   color: [number, number, number];
   layer: string;
+  /** Rhino 7 creased edges (vertex-index pairs); honoured by `subdivideOnce`. */
+  creases?: [number, number][];
 }
 
 type Tup = [number, number, number];
@@ -54,7 +56,7 @@ function makeCage(
 }
 
 export function cloneSubDCage(cage: SubDCage): SubDCage {
-  return {
+  const out: SubDCage = {
     vertices: cage.vertices.map(copyPt),
     faces: cage.faces.map((f) => [...f]),
     smooth: cage.smooth,
@@ -63,6 +65,10 @@ export function cloneSubDCage(cage: SubDCage): SubDCage {
     color: [...cage.color] as Tup,
     layer: cage.layer,
   };
+  if (cage.creases && cage.creases.length > 0) {
+    out.creases = cage.creases.map((e) => [e[0], e[1]] as [number, number]);
+  }
+  return out;
 }
 
 function vert(cage: SubDCage, index: number): Pt {
@@ -127,13 +133,14 @@ export function subdivideOnce(cage: SubDCage): SubDCage {
   );
   const edges = collectEdges(cage);
   const edgeList = [...edges.values()];
+  const creaseSet = new Set((cage.creases ?? []).map((e) => edgeKey(e[0], e[1])));
 
   // Edge points: interior edges average endpoints + adjacent face points;
-  // boundary edges (single adjacent face) are plain midpoints.
+  // boundary and creased edges (Rhino 7 SubDCrease) are plain midpoints.
   const edgePoints: Pt[] = edgeList.map((e) => {
     const pa = vert(cage, e.a);
     const pb = vert(cage, e.b);
-    if (e.faces.length <= 1) return scalePt(addPt(pa, pb), 0.5);
+    if (e.faces.length <= 1 || creaseSet.has(edgeKey(e.a, e.b))) return scalePt(addPt(pa, pb), 0.5);
     const sum = e.faces.reduce<Pt>(
       (acc, fi) => addPt(acc, facePoints[fi] as Pt),
       addPt(pa, pb),
@@ -159,7 +166,19 @@ export function subdivideOnce(cage: SubDCage): SubDCage {
     for (const vi of face) vertexFaces[vi]?.push(fi);
   });
 
+  const creaseNeighbours: number[][] = cage.vertices.map(() => []);
+  for (const e of cage.creases ?? []) {
+    if (creaseNeighbours[e[0]]) creaseNeighbours[e[0]]?.push(e[1]);
+    if (creaseNeighbours[e[1]]) creaseNeighbours[e[1]]?.push(e[0]);
+  }
+
   const vertexPoints: Pt[] = cage.vertices.map((p, vi) => {
+    const creased = creaseNeighbours[vi] ?? [];
+    if (creased.length >= 2) {
+      const prev = vert(cage, creased[0] as number);
+      const next = vert(cage, creased[1] as number);
+      return scalePt(addPt(addPt(prev, next), scalePt(p, 6)), 1 / 8);
+    }
     const boundary = boundaryNeighbours[vi] ? [...boundaryNeighbours[vi]] : [];
     if (boundary.length >= 2) {
       const prev = vert(cage, boundary[0] as number);
@@ -199,6 +218,17 @@ export function subdivideOnce(cage: SubDCage): SubDCage {
   const out = cloneSubDCage(cage);
   out.vertices = [...vertexPoints, ...edgePoints, ...facePoints.map(copyPt)];
   out.faces = newFaces;
+  // Remap creases onto the refined edge segments (vertex points keep their
+  // original indices; edge points start at `vertexCount`).
+  if (cage.creases && cage.creases.length > 0) {
+    const refined: [number, number][] = [];
+    for (const e of cage.creases) {
+      const ei = edgeIndex.get(edgeKey(e[0], e[1]));
+      if (ei === undefined) continue;
+      refined.push([e[0], ei], [ei, e[1]]);
+    }
+    out.creases = refined;
+  }
   return out;
 }
 
@@ -532,3 +562,6 @@ export function reflectSubDCage(cage: SubDCage): SubDCage {
   out.faces = cage.faces.map((f) => [...f].reverse());
   return out;
 }
+
+/* Rhino 7/9 SubD suite + QuadRemesh (cone/loft/sweep/multi-pipe/knife/…). */
+export * from "./subdR7";

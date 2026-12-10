@@ -166,9 +166,35 @@ const MENUS: MenuSpec[] = [
       { en: "SubD Box", zh: "SubD 长方体", command: "SubDBox" },
       { en: "SubD Sphere", zh: "SubD 球体", command: "SubDSphere" },
       { en: "SubD Cylinder", zh: "SubD 圆柱", command: "SubDCylinder" },
+      { en: "SubD Torus", zh: "SubD 圆环", command: "SubDTorus" },
+      { en: "SubD Plane", zh: "SubD 平面", command: "SubDPlane" },
+      { en: "SubD Cone", zh: "SubD 圆锥", command: "SubDCone" },
+      { en: "SubD Loft", zh: "SubD 放样", command: "SubDLoft" },
+      { en: "SubD Sweep1", zh: "SubD 单轨扫掠", command: "SubDSweep1" },
+      { en: "MultiPipe", zh: "多重管道", command: "MultiPipe" },
+      { en: "", zh: "", divider: true },
+      { en: "Extrude SubD", zh: "拉伸 SubD", command: "ExtrudeSubD" },
+      { en: "Bevel", zh: "倒角", command: "Bevel" },
+      { en: "Bridge", zh: "桥接", command: "Bridge" },
+      { en: "Crease", zh: "折痕", command: "SubDCrease" },
+      { en: "Remove Crease", zh: "移除折痕", command: "RemoveCrease" },
+      { en: "Insert Edge", zh: "插入边", command: "InsertEdge" },
+      { en: "Slide", zh: "滑动顶点", command: "Slide" },
+      { en: "Stitch", zh: "缝合", command: "Stitch" },
+      { en: "Reflect", zh: "反射", command: "Reflect" },
+      { en: "Offset SubD", zh: "偏移 SubD", command: "OffsetSubD" },
+      { en: "", zh: "", divider: true },
+      { en: "Box / Smooth Display (Tab)", zh: "方框/平滑显示 (Tab)", command: "SubDDisplayToggle" },
       { en: "Tab Smooth", zh: "Tab 平滑", command: "TabSmooth" },
+      { en: "Knife", zh: "刀切", command: "Knife" },
+      { en: "Match SubD", zh: "匹配 SubD", command: "MatchSubD" },
+      { en: "Soft Transform", zh: "柔性变换", command: "SoftTransform" },
+      { en: "QuadRemesh", zh: "四边重网格", command: "QuadRemesh" },
+      { en: "", zh: "", divider: true },
+      { en: "To NURBS", zh: "转 NURBS", command: "ToNURBS" },
       { en: "To SubD", zh: "转 SubD", command: "ToSubD" },
       { en: "To Mesh", zh: "转网格", command: "ToMesh" },
+      { en: "Select SubD", zh: "选择 SubD", command: "SelSubD" },
     ],
   },
   {
@@ -408,10 +434,10 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
             </button>
             {open && (
               <div className="rhino-menu__dropdown" role="menu" aria-label={label}>
-                {menu.items.map((item) =>
+                {menu.items.map((item, itemIndex) =>
                   item.divider ? (
                     <div
-                      key="showcase-divider"
+                      key={`divider-${menu.id}-${itemIndex}`}
                       role="separator"
                       aria-hidden="true"
                       style={{ height: 1, background: "rgba(255,255,255,0.16)", margin: "5px 8px" }}
