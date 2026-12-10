@@ -89,6 +89,7 @@ import {
   transformMeshLocal,
 } from "./api/bridge";
 import { parseDxf, parsePly } from "./core/geometry/cadIoR6";
+import { executeGapFillR67Command } from "./core/geometry/gapFillR67";
 import { getShowcaseBlueprint } from "./core/blueprint/showcase";
 import type { ShowcaseId } from "./core/blueprint/showcase";
 import {
@@ -1912,6 +1913,93 @@ export default function App() {
       const vec = (aliases: string[], fallback: Pt) => parseVecOpt(options, aliases, fallback);
       const centerVec = (fallback: Pt = [0, 0, 0]) =>
         vec(["Center", "Centre", "Point", "Base", "Origin"], fallback);
+
+      /* ---- Wave R6-7B: Rhino 6 Curves, Surfaces & Holes (gapFillR67.ts) ---- */
+      if (
+        executeGapFillR67Command(name.toLowerCase(), parsed.rawArgs, {
+          options,
+          meshes: () => allMeshesNow(),
+          selectedMeshes: () => resolveSelected(),
+          curves: () => sceneCurvesRef.current,
+          selectedCurves: () => resolveSelectedCurves(),
+          selectedCurve: () => resolveSelectedCurve(),
+          cursor: hoverPointRef.current as [number, number, number],
+          addMesh: (mesh, label) => {
+            finishCreatedMesh(mesh, label);
+          },
+          addCurve: (curve, label) => {
+            finishCreatedCurve(curve, label);
+          },
+          addCurves: (curves, label) => {
+            if (curves.length === 0) return;
+            const stored = curves.map((curve) => {
+              const s = clone(curve);
+              s.id = uid("crv");
+              s.name = uniqueCurveName(s.name || label);
+              s.layer = activeLayerRef.current;
+              s.color = s.color || ([61, 211, 245] as [number, number, number]);
+              return s;
+            });
+            commit({
+              sceneCurves: [...sceneCurvesRef.current, ...stored],
+              selectedCurveIds: stored.map((s) => s.id as string),
+            });
+            lastCurveRef.current = stored[stored.length - 1] ?? null;
+            log("result", `Created ${stored.length} curve(s) — ${label}.`);
+          },
+          updateMesh: (mesh) => {
+            const source = allMeshesNow().find((m) => m.id === mesh.id);
+            if (!source) return;
+            const baked = bakeTransformed([source], () => clone(mesh), "replace");
+            const nextArch = { ...archPropsMapRef.current };
+            const newId = baked.newIds[0];
+            if (newId && newId !== source.id && nextArch[source.id]) nextArch[newId] = nextArch[source.id];
+            commit({
+              sceneMeshes: baked.sceneMeshes,
+              hiddenMeshIds: baked.hiddenMeshIds,
+              selectedMeshIds: newId ? [newId] : [source.id],
+              archPropsMap: nextArch,
+            });
+            lastCreatedIdsRef.current = newId ? [newId] : [];
+          },
+          updateCurve: (curve) => {
+            const idx = sceneCurvesRef.current.findIndex((c) => c.id === curve.id);
+            if (idx >= 0) {
+              const stored = clone(curve);
+              const next = [...sceneCurvesRef.current];
+              next[idx] = stored;
+              commit({ sceneCurves: next, selectedCurveIds: [curve.id as string] });
+              lastCurveRef.current = stored;
+            } else {
+              finishCreatedCurve(curve, curve.name || "Curve");
+            }
+          },
+          removeCurves: (ids) => {
+            const drop = new Set(ids);
+            commit({
+              sceneCurves: sceneCurvesRef.current.filter((c) => !drop.has(c.id ?? "")),
+              selectedCurveIds: selectedCurveIdsRef.current.filter((id) => !drop.has(id)),
+            });
+          },
+          removeMeshes: (ids) => {
+            const drop = new Set(ids);
+            commit({
+              sceneMeshes: sceneMeshesRef.current.filter((m) => !drop.has(m.id)),
+              deletedMeshIds: Array.from(new Set([...deletedMeshIdsRef.current, ...ids])),
+              selectedMeshIds: selectedMeshIdsRef.current.filter((id) => !drop.has(id)),
+            });
+          },
+          setDisplayMode: (mode) => setDisplayMode(mode),
+          setOverlays: (patch) => {
+            const next = { ...analysisOverlaysRef.current, ...patch };
+            analysisOverlaysRef.current = next;
+            setAnalysisOverlays(next);
+          },
+          log: (kind, text) => log(kind, text),
+        })
+      ) {
+        return;
+      }
 
       /* ---- Rhino 9 SubD & NURBS commands (live Catmull-Clark engine) ---- */
       const lastSubDEntry = (): { id: string; cage: SubDCage } | null => {
