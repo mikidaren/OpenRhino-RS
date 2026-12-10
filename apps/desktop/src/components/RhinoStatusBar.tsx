@@ -87,6 +87,10 @@ const VIEWPORT_TABS: { preset: CameraPreset; en: string; zh: string; command: st
   { preset: "top", en: "Top", zh: "顶视图", command: "Top" },
   { preset: "front", en: "Front", zh: "前视图", command: "Front" },
   { preset: "right", en: "Right", zh: "右视图", command: "Right" },
+  { preset: "bottom", en: "Bottom", zh: "底视图", command: "Bottom" },
+  { preset: "back", en: "Back", zh: "后视图", command: "Back" },
+  { preset: "left", en: "Left", zh: "左视图", command: "Left" },
+  { preset: "isometric", en: "Isometric", zh: "等轴测", command: "Isometric" },
 ];
 
 function CoordBox({ label, value, colorClass, language = "en" }: { label: string; value: number; colorClass: string; language?: AppLanguage }) {

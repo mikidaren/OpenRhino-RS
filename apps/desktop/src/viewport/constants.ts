@@ -10,6 +10,9 @@ export const DISPLAY_MODES: { id: DisplayMode; label: string }[] = [
   { id: "arctic", label: "Arctic" },
   { id: "technical", label: "Technical" },
   { id: "pen", label: "Pen" },
+  { id: "zebra", label: "Zebra" },
+  { id: "emap", label: "EMap" },
+  { id: "draftangle", label: "Draft Angle" },
 ];
 
 export const LIGHT_BACKDROP_MODES: ReadonlySet<DisplayMode> = new Set(["arctic", "technical", "pen"]);

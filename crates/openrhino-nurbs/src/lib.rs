@@ -5,6 +5,7 @@
 //! Coordinates use the right-handed Z-up CAD convention (Rhino /
 //! FreeCAD) inherited from `openrhino-geom`.
 
+pub mod analysis_r6;
 pub mod basis;
 pub mod brep;
 pub mod curve;
@@ -16,6 +17,7 @@ pub mod step_nurbs;
 pub mod surface;
 pub mod surface_ops_r6;
 
+pub use analysis_r6::*;
 pub use brep::{project_curve_to_surface_uv, BrepEdge, BrepFace, BrepSolid, TrimLoop};
 pub use curve::{ControlPoint, NurbsCurve};
 pub use curve_ops_r6::*;

@@ -86,6 +86,9 @@ export const DISPLAY_BY_COMMAND: Record<string, DisplayMode> = {
   Arctic: "arctic",
   Technical: "technical",
   Pen: "pen",
+  Zebra: "zebra",
+  EMap: "emap",
+  DraftAngle: "draftangle",
 };
 
 export const CAMERA_BY_COMMAND: Record<string, CameraPreset> = {

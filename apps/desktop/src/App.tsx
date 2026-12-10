@@ -88,6 +88,15 @@ import {
 import type { SubDCage } from "./core/geometry/subd";
 import type { ClippingPlaneConfig } from "./viewport/controlPoints";
 import {
+  DEFAULT_ANALYSIS_OVERLAYS,
+  fillMeshHoles,
+  reduceMesh,
+  repairMesh,
+  unweldMesh,
+  weldMesh,
+} from "./viewport/analysisModes";
+import type { AnalysisOverlayState, MeshEditResult } from "./viewport/analysisModes";
+import {
   DEFAULT_MMB_COMMANDS,
   RHINO_COMMAND_CATALOG,
   formatCommandOptions,
@@ -336,6 +345,10 @@ export default function App() {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 
   const [displayMode, setDisplayMode] = useState<DisplayMode>("shaded");
+  /* Wave R6-4c: CurvatureGraph / Dir / ShowEdges analysis overlays */
+  const [analysisOverlays, setAnalysisOverlays] = useState<AnalysisOverlayState>(DEFAULT_ANALYSIS_OVERLAYS);
+  const analysisOverlaysRef = useRef(analysisOverlays);
+  analysisOverlaysRef.current = analysisOverlays;
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>("perspective");
   const [viewportLayout, setViewportLayout] = useState<ViewportLayout>("single");
   const [layoutMode, setLayoutMode] = useState<LayoutMode>("split");
@@ -3589,6 +3602,103 @@ export default function App() {
         return;
       }
 
+      /* ---- Analysis overlays: ShowEdges / CurvatureGraph / Dir ---- */
+      if (name === "ShowEdges" || name === "CurvatureGraph" || name === "Dir") {
+        const prev = analysisOverlaysRef.current;
+        let next: AnalysisOverlayState;
+        if (name === "ShowEdges") {
+          const modeRaw = (findOptString(options, ["Mode"]) ?? "toggle").trim().toLowerCase();
+          const value =
+            modeRaw === "on" || modeRaw === "true" || modeRaw === "yes"
+              ? true
+              : modeRaw === "off" || modeRaw === "false" || modeRaw === "no"
+                ? false
+                : !prev.nakedEdges;
+          next = { ...prev, nakedEdges: value };
+          log("result", `ShowEdges: naked-edge overlay ${value ? "ON" : "OFF"} (magenta = boundary edges).`);
+        } else if (name === "CurvatureGraph") {
+          next = { ...prev, curvatureGraph: !prev.curvatureGraph };
+          log("result", `CurvatureGraph: comb hairlines ${next.curvatureGraph ? "ON" : "OFF"}.`);
+        } else {
+          const flipRaw = (findOptString(options, ["Flip"]) ?? "").trim().toLowerCase();
+          const hasFlip = flipRaw !== "";
+          const flipValue = flipRaw === "true" || flipRaw === "1" || flipRaw === "yes" || flipRaw === "on";
+          next = hasFlip
+            ? { ...prev, dir: true, dirFlip: flipValue }
+            : { ...prev, dir: !prev.dir };
+          log(
+            "result",
+            `Dir: normal arrows ${next.dir ? "ON" : "OFF"}${next.dir ? ` (${next.dirFlip ? "flipped inward" : "outward"})` : ""}.`,
+          );
+        }
+        analysisOverlaysRef.current = next;
+        setAnalysisOverlays(next);
+        return;
+      }
+
+      /* ---- Mesh editing: Weld / Unweld / ReduceMesh / FillMeshHoles / RepairMesh ---- */
+      if (
+        name === "Weld" ||
+        name === "Unweld" ||
+        name === "ReduceMesh" ||
+        name === "FillMeshHoles" ||
+        name === "RepairMesh"
+      ) {
+        const targets = resolveSelected();
+        const pool = targets.length > 0 ? targets : allMeshesNow().slice(-1);
+        if (pool.length === 0) {
+          log("error", `${name}: select a mesh first.`);
+          return;
+        }
+        const edited = new Map<string, TriMeshData>();
+        const summaries: string[] = [];
+        for (const source of pool) {
+          let edit: MeshEditResult;
+          if (name === "Weld") {
+            edit = weldMesh(source, num(["Tolerance", "Tol"], 0.0001));
+          } else if (name === "Unweld") {
+            edit = unweldMesh(source);
+          } else if (name === "ReduceMesh") {
+            edit = reduceMesh(source, num(["Percentage", "Percent", "Ratio"], 50) / 100);
+          } else if (name === "FillMeshHoles") {
+            edit = fillMeshHoles(source, Math.round(num(["MaxEdges", "Edges"], 1024)));
+          } else {
+            edit = repairMesh(source, num(["Tolerance", "Tol"], 0.0001));
+          }
+          if (edit.mesh.positions.length === 0) {
+            summaries.push(`${source.name}: ${edit.summary} (skipped empty result)`);
+            continue;
+          }
+          edited.set(source.id, edit.mesh);
+          summaries.push(`${source.name}: ${edit.summary}`);
+        }
+        if (edited.size === 0) {
+          summaries.forEach((line) => log("error", line));
+          return;
+        }
+        const nextScene = sceneMeshesRef.current.map((mesh) => edited.get(mesh.id) ?? mesh);
+        const resultIds = new Set((resultRef.current?.meshes ?? []).map((mesh) => mesh.id));
+        const additions: TriMeshData[] = [];
+        const hiddenOriginals: string[] = [];
+        for (const [id, mesh] of edited) {
+          if (nextScene.some((candidate) => candidate.id === id)) continue;
+          if (!resultIds.has(id)) continue;
+          additions.push({ ...mesh, id: uid("mesh") });
+          hiddenOriginals.push(id);
+        }
+        const hidden =
+          hiddenOriginals.length > 0
+            ? Array.from(new Set([...hiddenMeshIdsRef.current, ...hiddenOriginals]))
+            : hiddenMeshIdsRef.current;
+        commit({
+          sceneMeshes: [...nextScene, ...additions],
+          hiddenMeshIds: hidden,
+          selectedMeshIds: additions.length > 0 ? additions.map((mesh) => mesh.id) : selectedMeshIdsRef.current,
+        });
+        summaries.forEach((line) => log("result", line));
+        return;
+      }
+
       if (name === "Help") {
         setShortcutsOpen(true);
         log(
@@ -5316,6 +5426,7 @@ export default function App() {
               turntable={turntable}
               captureCameraRef={captureCameraRef}
               restoreCameraSignal={restoreCameraSignal}
+              analysisOverlays={analysisOverlays}
             />
           </section>
         )}

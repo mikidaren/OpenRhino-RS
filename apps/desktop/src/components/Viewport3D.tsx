@@ -64,6 +64,13 @@ import { extrudeCurveLocal } from "../core/geometry/localOps";
 import { buildSceneCurve, buildSceneMesh } from "../viewport/materials";
 import type { CurveRecord, MeshRecord } from "../viewport/materials";
 import {
+  DEFAULT_ANALYSIS_OVERLAYS,
+  buildCurvatureGraphOverlay,
+  buildDirOverlay,
+  buildNakedEdgeOverlay,
+} from "../viewport/analysisModes";
+import type { AnalysisOverlayState } from "../viewport/analysisModes";
+import {
   clientToPaneNdc,
   createPaneCameras,
   dollyPaneByDragDelta,
@@ -145,6 +152,8 @@ export interface Viewport3DProps {
   /* Wave P: Rhino 9 `NamedView` camera bookmark capture/restore bridge */
   captureCameraRef?: MutableRefObject<(() => { position: [number, number, number]; target: [number, number, number] } | null) | null>;
   restoreCameraSignal?: { seq: number; position: [number, number, number]; target: [number, number, number] } | null;
+  /* Wave R6-4c: CurvatureGraph / Dir / ShowEdges analysis overlays */
+  analysisOverlays?: AnalysisOverlayState;
 }
 interface DownInfo {
   button: number;
@@ -219,6 +228,7 @@ export default function Viewport3D({
   turntable = false,
   captureCameraRef,
   restoreCameraSignal = null,
+  analysisOverlays = DEFAULT_ANALYSIS_OVERLAYS,
 }: Viewport3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
@@ -259,6 +269,7 @@ export default function Viewport3D({
   /* Wave L3: PointsOn grips / clipping plane / turntable live state */
   const pointsOnGroupRef = useRef<THREE.Group | null>(null);
   const clipGizmoGroupRef = useRef<THREE.Group | null>(null);
+  const analysisOverlayGroupRef = useRef<THREE.Group | null>(null);
   const gripHandlesRef = useRef<ControlPointHandle[]>([]);
   const gripDragRef = useRef<{
     handle: ControlPointHandle;
@@ -1601,6 +1612,31 @@ export default function Viewport3D({
     options?.displayOverrides.penPaperColor,
   ]);
 
+  /* Analysis overlays (CurvatureGraph / Dir / ShowEdges) live in their own
+     scene group, so display-mode and model rebuilds never wipe them. */
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    if (!analysisOverlays.curvatureGraph && !analysisOverlays.dir && !analysisOverlays.nakedEdges) {
+      return;
+    }
+    const hidden = new Set(hiddenMeshIds);
+    const meshes = [...(result?.meshes ?? []), ...extraMeshes].filter((mesh) => !hidden.has(mesh.id));
+    if (meshes.length === 0) return;
+    const group = new THREE.Group();
+    group.name = "analysisOverlays";
+    if (analysisOverlays.nakedEdges) group.add(buildNakedEdgeOverlay(meshes));
+    if (analysisOverlays.curvatureGraph) group.add(buildCurvatureGraphOverlay(meshes));
+    if (analysisOverlays.dir) group.add(buildDirOverlay(meshes, { flip: analysisOverlays.dirFlip }));
+    scene.add(group);
+    analysisOverlayGroupRef.current = group;
+    return () => {
+      scene.remove(group);
+      disposeObject(group);
+      if (analysisOverlayGroupRef.current === group) analysisOverlayGroupRef.current = null;
+    };
+  }, [result, extraMeshes, hiddenMeshIds, analysisOverlays]);
+
   /* Osnap candidates: rebuilt whenever the scene geometry changes. */
   useEffect(() => {
     const meshes: TriMeshData[] = [...(result?.meshes ?? []), ...extraMeshes];
@@ -2657,6 +2693,9 @@ export default function Viewport3D({
     arctic: "北极",
     technical: "技术",
     pen: "钢笔",
+    zebra: "斑马线",
+    emap: "环境贴图",
+    draftangle: "拔模角",
   };
   const VIEW_ZH: Partial<Record<CameraPreset, string>> = {
     perspective: "透视",

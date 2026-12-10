@@ -7,6 +7,7 @@ import type {
   TriMeshData,
 } from "../types/blueprint";
 import { getArchMaterial } from "../rhino/arch";
+import { createAnalysisMaterial, isAnalysisShaderMode } from "./analysisModes";
 import {
   AMBER,
   CYAN,
@@ -183,18 +184,20 @@ export function buildSceneMesh(args: {
   if (isSelected) color.lerp(new THREE.Color(SELECTION_YELLOW), 0.32);
   if (displayMode === "xray" && !isLocked) color.lerp(new THREE.Color(0xffffff), 0.2);
 
-  const mat = new THREE.MeshStandardMaterial({
-    color,
-    roughness,
-    metalness,
-    side: THREE.DoubleSide,
-    wireframe,
-    transparent,
-    opacity,
-    depthWrite,
-    emissive: isSelected ? new THREE.Color(SELECTION_YELLOW) : new THREE.Color(0x000000),
-    emissiveIntensity: isSelected ? 0.22 : 0,
-  });
+  const mat: THREE.Material = isAnalysisShaderMode(displayMode)
+    ? createAnalysisMaterial(displayMode)
+    : new THREE.MeshStandardMaterial({
+        color,
+        roughness,
+        metalness,
+        side: THREE.DoubleSide,
+        wireframe,
+        transparent,
+        opacity,
+        depthWrite,
+        emissive: isSelected ? new THREE.Color(SELECTION_YELLOW) : new THREE.Color(0x000000),
+        emissiveIntensity: isSelected ? 0.22 : 0,
+      });
   const threeMesh = new THREE.Mesh(geo, mat);
   threeMesh.name = mesh.name || mesh.id;
   threeMesh.userData.meshId = mesh.id;
@@ -214,7 +217,7 @@ export function buildSceneMesh(args: {
   let showEdges: boolean;
   let edgeColor: THREE.Color;
   let edgeOpacity: number;
-  if (displayMode === "rendered" || displayMode === "arctic") {
+  if (displayMode === "rendered" || displayMode === "arctic" || isAnalysisShaderMode(displayMode)) {
     showEdges = isSelected;
     edgeColor = new THREE.Color(SELECTION_YELLOW);
     edgeOpacity = 1;

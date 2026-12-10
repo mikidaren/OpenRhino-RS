@@ -181,7 +181,10 @@ export type DisplayMode =
   | "rendered"
   | "arctic"
   | "technical"
-  | "pen";
+  | "pen"
+  | "zebra"
+  | "emap"
+  | "draftangle";
 export type CameraPreset =
   | "perspective"
   | "top"
