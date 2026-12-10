@@ -1,6 +1,6 @@
 # Gap Report — Unité d'Habitation: AI-Agent Ergonomics for Standard Architecture
 
-## What was built (273 blueprint nodes, 236 wires)
+## What was built (291 blueprint nodes, 252 wires)
 
 `examples/unite-habitation/build_unite.py` emits `unite.blueprint.json` and runs
 `openrhino.exe eval` (OBJ+STEP), `inspect --sections 4,15,29,42,54`, and renders
@@ -24,7 +24,7 @@ opacity=0.82, roughness=0.06, metalness=0.0.
 | loggia interior windows (`arch.window_bay`) | 980 | frame+glass arrays sharing one source node |
 | polychrome panels (`transform.color_pattern`) | 980 | 4 arrays (S/N × lower/upper, merge=False) + 1 `transform.color_pattern` each cycling the 4 Le Corbusier accents; matte concrete PBR on the source panel |
 | shopping-street glazing | 70 | 2 double-height `arch.window_bay` arrays at Z≈27.4–32.3 |
-| **total expanded instances** | **3105** | from 273 nodes total |
+| **total expanded instances** | **3105** | from 291 nodes total |
 
 Articulation also included: grand `arch.stair_flight` (28 steps) to the transfer
 deck, `arch.wall_openings` lobby wall and rotated (`transform.rotate_z`) end
@@ -36,8 +36,8 @@ with brise-soleil fins, wading pool, running track, theatre steps, trees.
 ## How much did `list.array_2d` + `arch.*` actually save?
 
 - A node-per-instance graph would need ≈3165 geometry nodes (one per bay,
-  piloti, panel, window…) plus one wire each — roughly **11×
-  more nodes than the 273 used**, and every parametric change (bay
+  piloti, panel, window…) plus one wire each — roughly **10×
+  more nodes than the 291 used**, and every parametric change (bay
   pitch, floor count, color rotation) would be a 100+ node edit instead of a
   one-line constant change in the generator (`BAY_DX`, `FLOOR_PITCH`, …).
 - `arch.box_frame` replaced ~5 hand-built boxes per bay (≈4,900 boxes naive);

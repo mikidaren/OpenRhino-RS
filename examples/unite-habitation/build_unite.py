@@ -222,6 +222,26 @@ def array2d(src_geo, count_x, count_y, step_x, step_y=0.0, step_z=0.0,
     return n
 
 
+def rotate180(node, origin, pin="geometry"):
+    """Flip a window bay 180 deg about its own origin (north-facade facing)."""
+    n = add("transform.rotate_z", {"angle_deg": F(180.0), "center": V3(origin)})
+    wire(node, pin, n, "geometry")
+    return n
+
+
+def oriented_pair(node, origin, flip):
+    """Return (frame_node, frame_pin, glass_node, glass_pin) for a window bay.
+
+    South facade bays already face -Y (glass on the +Y rear). North facade
+    bays need a 180 deg turn about their origin so the glass rear sits
+    inward, against the core, instead of against the outer face.
+    """
+    if flip:
+        return (rotate180(node, origin, "frame"), "geometry",
+                rotate180(node, origin, "glass"), "geometry")
+    return (node, "frame", node, "glass")
+
+
 def collect(list_geo):
     """list.collect_geometry around an array_2d list (merge=False: the list
     itself, with per-mesh colors/names, is what the viewport receives)."""
@@ -249,9 +269,11 @@ emit("TreeTrunks", trunks, TRUNK)
 emit("TreeCanopies", canopies, CANOPY)
 
 # ============================================================ pilotis + deck
+# R4b fix 1: pilotis terminate at z = 6.6, cleanly beneath the deck ribs
+# (z 6.6..7.2) that carry the transfer deck (z 7.2..8.5).
 piloti = add("arch.tapered_piloti",
              {"bottom_w": F(1.4), "bottom_d": F(2.6), "top_w": F(2.4),
-              "top_d": F(4.2), "height": F(7.2),
+              "top_d": F(4.2), "height": F(6.6),
               "origin": V3((PILOTI_X0, -8, 0))})
 piloti_t = pbr(piloti, CONCRETE, "Pilotis", opacity=CONCRETE_OPACITY,
                roughness=CONCRETE_ROUGHNESS, metalness=CONCRETE_METALNESS)
@@ -261,13 +283,16 @@ viewport("Pilotis", array2d(piloti_t, PILOTI_N, 2, PILOTI_DX, step_y=16.0))
 rib_src = box(0.7, 23.5, 0.6, (PILOTI_X0, 0, 6.9))
 emit_concrete("DeckRibs", array2d(rib_src, PILOTI_N, 1, PILOTI_DX), CONCRETE_DARK)
 
+# R4b fix 1+2: transfer deck z 7.2..8.5; lobby core depth 11.0 (y +-5.5,
+# centre 0.1) rising 0.4..7.2; stair landing seated on the deck top band
+# (y -13.65..-12.25, z 7.20..8.50) flush against the south deck face.
 emit_concrete("TransferDeckAndLobby", [
-    box(136, 24.5, 1.3, (0, 0, 7.85)),                 # artificial ground slab
-    box(44, 11.6, 6.6, (0, -0.2, 3.7)),                # lobby core behind wall
-    box(6, 1.4, 0.5, (0, -12.9, 7.15)),                # stair landing stub
+    box(132.6, 24.5, 1.3, (0, 0, 7.85)),               # artificial ground slab
+    box(44, 11.0, 6.8, (0, 0.1, 3.8)),                 # lobby core behind wall
+    box(6, 1.4, 1.3, (0, -12.95, 7.85)),               # stair landing
 ], CONCRETE)
 
-# lobby south wall with punched doors/windows (wall along +X at y=-6.2)
+# lobby south wall with punched doors/windows (wall along +X at y=-5.6)
 lobby_open = []
 for dx in (3, 11, 19, 27, 35):
     lobby_open.append(f"{dx},0,2.2,3.4")
@@ -276,17 +301,20 @@ for dx in (6.5, 14.5, 22.5, 30.5, 38.5):
 lobby_wall = add("arch.wall_openings",
                  {"length": F(44), "thickness": F(0.4), "height": F(6.8),
                   "openings_csv": S(";".join(lobby_open)),
-                  "origin": V3((-22, -6.2, 0.4))})
+                  "origin": V3((-22, -5.6, 0.4))})
 emit_concrete("LobbyWall", lobby_wall, (186, 180, 170))
 
-# grand exterior stair up to the transfer deck (rises along +Y and +Z)
+# grand exterior stair up to the transfer deck (rises along +Y and +Z):
+# starts on the forecourt top (z = 0.55) and its last riser tops out at
+# z = 8.50, y = -13.65, met by the landing above.
 stair = add("arch.stair_flight",
-            {"width": F(5), "rise": F(0.25), "run": F(0.35), "steps": I(28),
-             "origin": V3((-2.5, -22.5, 0.4))})
+            {"width": F(5), "rise": F(0.2484375), "run": F(0.35), "steps": I(32),
+             "origin": V3((-2.5, -24.85, 0.55))})
 emit_concrete("GrandStair", stair, CONCRETE_DARK)
 
 # ============================================================ residential slab
-emit("InnerCore", [box(128, 18, 43, (0, 0, 30.0))], CORE_SHADOW)
+# R4b fix 3: core depth 19.6 (y = +-9.8) closes the back of the North loggias.
+emit("InnerCore", [box(128, 19.6, 43, (0, 0, 30.0))], CORE_SHADOW)
 
 gable_open = []
 for gx in (1.5, 4.7, 7.9, 11.1, 14.3, 17.1):
@@ -304,12 +332,13 @@ def gable(origin, angle, name):
     emit_concrete(name, r, CONCRETE)
 
 
-gable((65.5, -9.8, 8.5), 90, "GableEast")    # local +X -> world +Y
-gable((-65.5, 9.8, 8.5), -90, "GableWest")   # local +X -> world -Y
+gable((66.0, -9.8, 8.5), 90, "GableEast")    # local +X -> world +Y
+gable((-66.0, 9.8, 8.5), -90, "GableWest")   # local +X -> world -Y
 
 # ---- loggia facade bands + street band, both long facades -----------------
 for side, sy in (("South", -1), ("North", 1)):
     back_wall = sy < 0     # box_frame back wall is on its +Y face (south ok)
+    flip = sy > 0          # R4b fix 3: north bays turn 180 deg to face inward
     for band, z0 in (("Lower", LOWER_Z), ("Upper", UPPER_Z)):
         bay = add("arch.box_frame",
                   {"width": F(3.6), "depth": F(2.2), "height": F(BAY_H),
@@ -320,19 +349,21 @@ for side, sy in (("South", -1), ("North", 1)):
                       CONCRETE)
 
         # glazed door/window inside every loggia, against the back wall
+        win_origin = (BAY_X0 + 0.55, sy * 10.12, z0 + 0.45)
         win = add("arch.window_bay",
                   {"width": F(1.9), "height": F(1.5), "recess_depth": F(0.25),
                    "frame_w": F(0.09), "cols": I(2), "rows": I(1),
                    "mullion_w": F(0.05),
-                   "origin": V3((BAY_X0 + 0.55, sy * 10.12, z0 + 0.45))})
+                   "origin": V3(win_origin)})
+        f_node, f_pin, g_node, g_pin = oriented_pair(win, win_origin, flip)
         emit(f"LoggiaGlassFrame{side}{band}",
-             set_color(array2d(win, BAY_N, BAND_FLOORS, BAY_DX,
-                               step_z=FLOOR_PITCH, src_pin="frame"),
+             set_color(array2d(f_node, BAY_N, BAND_FLOORS, BAY_DX,
+                               step_z=FLOOR_PITCH, src_pin=f_pin),
                        FRAME, f"LoggiaGlassFrame{side}{band}"), FRAME)
         # R2: duplex apartment glazing behind brise-soleil -> translucent PBR
         emit_glass(f"LoggiaGlass{side}{band}",
-                   array2d(win, BAY_N, BAND_FLOORS, BAY_DX,
-                           step_z=FLOOR_PITCH, src_pin="glass"))
+                   array2d(g_node, BAY_N, BAND_FLOORS, BAY_DX,
+                           step_z=FLOOR_PITCH, src_pin=g_pin))
 
         # R2: polychrome panels = ONE panel array + transform.color_pattern
         # (was 4 offset arrays/color per band in R1). Palette cycles by flat
@@ -352,30 +383,38 @@ for side, sy in (("South", -1), ("North", 1)):
         viewport(f"AccentPanels{side}{band}", collect(pattern), from_pin="list")
 
     # 7th-8th floor internal shopping street: continuous glazed band
+    # R4b fix 3: sill at z = 27.70 (sits on the lower fascia) rising 4.60 to
+    # exactly 32.30 where the upper fascia starts; north bay turned 180 deg.
+    street_origin = (BAY_X0, sy * 10.6, 27.70)
     street = add("arch.window_bay",
-                 {"width": F(3.5), "height": F(4.9), "recess_depth": F(1.6),
+                 {"width": F(3.5), "height": F(4.6), "recess_depth": F(1.6),
                   "frame_w": F(0.14), "cols": I(3), "rows": I(2),
                   "mullion_w": F(0.07),
-                  "origin": V3((BAY_X0, sy * 10.6, 27.45))})
+                  "origin": V3(street_origin)})
+    sf_node, sf_pin, sg_node, sg_pin = oriented_pair(street, street_origin, flip)
     emit(f"StreetFrame{side}",
-         set_color(array2d(street, BAY_N, 1, BAY_DX, src_pin="frame"),
+         set_color(array2d(sf_node, BAY_N, 1, BAY_DX, src_pin=sf_pin),
                    FRAME, f"StreetFrame{side}"), FRAME)
     # R2: 7th-8th floor Rue Intérieure glass -> translucent PBR (opacity 0.46)
     emit_glass(f"StreetGlass{side}",
-               array2d(street, BAY_N, 1, BAY_DX, src_pin="glass"))
-    # crisp fascia strips bracketing the street band
+               array2d(sg_node, BAY_N, 1, BAY_DX, src_pin=sg_pin))
+    # R4b fix 3: fascia strips bracket the band without crossing it
+    # (lower 27.30..27.70, upper 32.30..32.70).
     emit_concrete(f"StreetFascia{side}", [
-        box(131.4, 0.4, 0.55, (0, sy * 11.6, 27.17)),
-        box(131.4, 0.4, 0.55, (0, sy * 11.6, 32.62)),
+        box(131.4, 0.4, 0.40, (0, sy * 11.6, 27.50)),
+        box(131.4, 0.4, 0.40, (0, sy * 11.6, 32.50)),
     ], CONCRETE_DARK)
 
 # ============================================================ stair/elevator tower (east)
+# R4b fix 4: tower x = 66.3..69.5 abuts the east gable outer face (66.30).
 emit_concrete("Tower", [
     box(3.2, 7.6, 57, (67.9, 0, 28.5)),                # z 0..57
     box(3.8, 8.2, 0.6, (67.9, 0, 57.3)),               # cap
 ], CONCRETE_DARK)
-fin_src = box(0.35, 0.18, 46, (69.7, -3.6, 31))
+# R4b fix 4: fins seated flush on the tower face x = 69.5 (centre 69.675)
+fin_src = box(0.35, 0.18, 46, (69.675, -3.6, 31))
 emit_concrete("TowerFins", array2d(fin_src, 1, 9, 0.0, step_y=0.9), (160, 156, 148))
+# R4b fix 4: glass plane flush with the tower south face at y = -3.80
 twin = add("arch.window_bay",
            {"width": F(2.0), "height": F(2.2), "recess_depth": F(0.3),
             "frame_w": F(0.1), "cols": I(1), "rows": I(1), "mullion_w": F(0.06),
@@ -386,37 +425,57 @@ emit_glass("TowerGlass", array2d(twin, 1, 14, 0.0, step_z=3.5, src_pin="glass"))
 
 # ============================================================ roof terrace
 emit_concrete("RoofTerrace", [
-    box(136, 24.5, 0.6, (0, 0, 51.8)),                 # roof deck, top z=52.1
-    box(136, 0.5, 1.0, (0, -12.0, 52.6)),              # stepped parapet, tier 1
-    box(136, 0.5, 1.0, (0, 12.0, 52.6)),
-    box(0.5, 24.5, 1.0, (-67.75, 0, 52.6)),
-    box(0.5, 24.5, 1.0, (67.75, 0, 52.6)),
+    box(132.6, 24.5, 0.6, (0, 0, 51.8)),               # roof deck, top z=52.1
+    box(132.6, 0.5, 1.0, (0, -12.0, 52.6)),            # stepped parapet, tier 1
+    box(132.6, 0.5, 1.0, (0, 12.0, 52.6)),
+    box(0.5, 23.5, 1.0, (-66.05, 0, 52.6)),            # R4b fix 4: x = +-66.05
+    box(0.5, 23.5, 1.0, (66.05, 0, 52.6)),             # R4b fix 5: depth 23.5
     box(132, 0.4, 0.5, (0, -12.0, 53.35)),             # tier 2
     box(132, 0.4, 0.5, (0, 12.0, 53.35)),
     box(28, 0.5, 3.2, (-42, -7.25, 53.7)),             # nursery/gymnasium walls
     box(28, 0.5, 3.2, (-42, 7.25, 53.7)),
-    box(0.5, 15, 3.2, (-56, 0, 53.7)),
+    box(0.5, 14.0, 3.2, (-56, 0, 53.7)),               # R4b fix 5: y = +-7.0
     box(0.6, 0.6, 3.2, (-28, -7, 53.7)),                # open east colonnade
     box(0.6, 0.6, 3.2, (-28, 7, 53.7)),
     box(18, 0.6, 3.2, (17, 10.5, 53.7)),               # open-air theatre back wall
     box(18, 1.6, 1.5, (17, 5.5, 52.85)),               # theatre bench steps
     box(18, 1.6, 1.0, (17, 3.9, 52.6)),
     box(18, 1.6, 0.5, (17, 2.3, 52.35)),
-    box(19, 8.5, 0.55, (44, 0, 52.35)),                # wading-pool rim
+], CONCRETE)
+# R4b fix 7: wading-pool rim = 4 non-overlapping perimeter curbs (0.6 m wide)
+# around a 19.0 x 8.5 m footprint, z 52.10..52.65, on a thin basin floor.
+POOL_CX, POOL_CY, POOL_W, POOL_D, RIM = 44.0, 0.0, 19.0, 8.5, 0.6
+rim_hi_z, rim_lo_z = 52.65, 52.10
+emit_concrete("WadingPoolRim", [
+    # basin floor: 19.0 x 8.5, z 52.10..52.20
+    box(POOL_W, POOL_D, 0.10, (POOL_CX, POOL_CY, 52.15)),
+    # south / north curbs span the full width
+    box(POOL_W, RIM, rim_hi_z - rim_lo_z,
+        (POOL_CX, POOL_CY - (POOL_D - RIM) / 2, (rim_hi_z + rim_lo_z) / 2)),
+    box(POOL_W, RIM, rim_hi_z - rim_lo_z,
+        (POOL_CX, POOL_CY + (POOL_D - RIM) / 2, (rim_hi_z + rim_lo_z) / 2)),
+    # east / west curbs fit between them
+    box(RIM, POOL_D - 2 * RIM, rim_hi_z - rim_lo_z,
+        (POOL_CX - (POOL_W - RIM) / 2, POOL_CY, (rim_hi_z + rim_lo_z) / 2)),
+    box(RIM, POOL_D - 2 * RIM, rim_hi_z - rim_lo_z,
+        (POOL_CX + (POOL_W - RIM) / 2, POOL_CY, (rim_hi_z + rim_lo_z) / 2)),
 ], CONCRETE)
 emit("RunningTrack", [box(118, 2.6, 0.12, (0, -9.6, 52.16)),
                       box(118, 2.6, 0.12, (0, 9.6, 52.16))], TRACK)
-# R2: glossy rooftop reflection pool water (opacity 0.82, roughness 0.06)
-emit("WadingPool", [box(17.4, 6.9, 0.18, (44, 0, 52.68))], POOL_BLUE,
+# R4b fix 7: water seats inside the basin, 13 cm below the rim top.
+emit("WadingPool", [box(17.8, 7.3, 0.32, (POOL_CX, POOL_CY, 52.36))],
+     POOL_BLUE,
      opacity=POOL_OPACITY, roughness=POOL_ROUGHNESS, metalness=POOL_METALNESS)
 
 # gymnasium barrel vault: panel.shell lofted from arc sections
+# R4b fix 5: springline raised to z = 55.55 so the 0.5 m thickened soffit
+# lands on the wall tops at z = 55.30 instead of sinking into them.
 vault_secs = []
 for vx in (-56, -47, -38, -28):
     pts = []
     for i in range(11):
         yv = -7.5 + 1.5 * i
-        pts.append((vx, yv, 55.3 + 3.3 * math.cos(math.pi * yv / 15.0)))
+        pts.append((vx, yv, 55.55 + 3.3 * math.cos(math.pi * yv / 15.0)))
     vault_secs.append(add("curve.polyline",
                           {"points_json": pts_json(pts), "closed": B(False)}))
 cc = add("list.collect_curves", {})
@@ -428,10 +487,19 @@ wire(cc, "curves", shell, "curves")
 emit_concrete("GymnasiumVault", shell, CONCRETE_PALE)
 
 # pavilion south glazing
+# R4b fix 6: the solid south gymnasium wall becomes a punched wall with the
+# exact 7 openings that seat the pavilion glazing.
+gym_open = ";".join(f"{0.7 + 3.9 * i},0.5,3.2,2.2" for i in range(7))
+gym_wall = add("arch.wall_openings",
+               {"length": F(28), "thickness": F(0.5), "height": F(3.2),
+                "openings_csv": S(gym_open),
+                "origin": V3((-56, -7.25, 52.1))})
+emit_concrete("GymnasiumSouthWall", gym_wall, CONCRETE)
+
 pwin = add("arch.window_bay",
            {"width": F(3.2), "height": F(2.2), "recess_depth": F(0.3),
             "frame_w": F(0.1), "cols": I(2), "rows": I(1), "mullion_w": F(0.06),
-            "origin": V3((-53.7, -7.65, 52.6))})
+            "origin": V3((-53.7, -7.25, 52.6))})
 emit("PavilionGlassFrame", set_color(array2d(pwin, 7, 1, 3.9, src_pin="frame"),
                                      FRAME, "PavilionGlassFrame"), FRAME)
 emit_glass("PavilionGlass", array2d(pwin, 7, 1, 3.9, src_pin="glass"))
@@ -522,7 +590,19 @@ r2_arctic = OUT / "unite_r2_arctic.png"
 run(["render", str(obj), "--out", str(r2_arctic), "--width", "1280", "--height", "960",
      "--views", "perspective", "--bg", "light", "--mode", "arctic", "--json"], "render r2 arctic")
 
-for f in (bp, obj, step, OUT / "unite.mtl", render, hero, r2_hero, r2_persp, r2_arctic):
+# R4b renders: same framing as the R2 set, new names for the fixed model.
+r3_hero = OUT / "unite_r3_hero.png"
+run(["render", str(obj), "--out", str(r3_hero), "--width", "1280", "--height", "960",
+     "--views", "4view", "--bg", "light", "--mode", "shaded", "--json"], "render r3 hero quad")
+r3_persp = OUT / "unite_r3_persp.png"
+run(["render", str(obj), "--out", str(r3_persp), "--width", "1280", "--height", "960",
+     "--views", "perspective", "--bg", "light", "--mode", "shaded", "--json"], "render r3 persp")
+r3_arctic = OUT / "unite_r3_arctic.png"
+run(["render", str(obj), "--out", str(r3_arctic), "--width", "1280", "--height", "960",
+     "--views", "perspective", "--bg", "light", "--mode", "arctic", "--json"], "render r3 arctic")
+
+for f in (bp, obj, step, OUT / "unite.mtl", render, hero, r2_hero, r2_persp, r2_arctic,
+          r3_hero, r3_persp, r3_arctic):
     print(f"{'OK ' if f.exists() and f.stat().st_size > 0 else 'MISSING/EMPTY'} "
           f"{f.name} {f.stat().st_size if f.exists() else 0} bytes")
     if not (f.exists() and f.stat().st_size > 0):

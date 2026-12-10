@@ -1,6 +1,6 @@
-"""SOM 28&7 Commercial Building (Chelsea, NYC) - Benchmark 4 extreme detailing test. R2.
-12 stories + setback penthouse, ~52.2 m total (pergola lowered per visual QA), 30.5 m (X, 7th Ave) x 24.4 m (Y, W 28th St).
-R2: arch.sweep_profile mitered closed-path scalloped terracotta spandrel bands on all
+"""SOM 28&7 Commercial Building (Chelsea, NYC) - Benchmark 4 extreme detailing test. R4a.
+12 stories + setback penthouse, ~52.3 m total, 30.5 m (X, 7th Ave) x 24.4 m (Y, W 28th St).
+R2 base: arch.sweep_profile mitered closed-path scalloped terracotta spandrel bands on all
 4 facades; material.pbr black-glazed terracotta (34,36,42 / rough 0.22 / metal 0.14),
 translucent low-E glass (128,176,204 / opacity 0.42 / rough 0.08 / metal 0.12) revealing
 inset interior concrete floor slabs (212,210,204) + warm ceiling/core glow; bronze
@@ -9,9 +9,15 @@ Uses arch.fluted_pier, arch.window_bay, arch.sweep_profile, arch.extrude_profile
 arch.box_frame, arch.wall_openings, list.array_2d, list.collect_geometry,
 transform.set_color, material.pbr.
 Run (repo root): py examples/som-28and7/build_som.py
+R4a: every eave/joint clipping bug fixed - piers start at WIN_Z and end 0.78 m
+below the next spandrel band, ground piers stop at the ground lintel soffit,
+SE corner mullion split per floor, continuous L-shaped entrance canopy with
+stand-off brackets + tie-rods, penthouse piers flush under the roof soffit with
+N/W piers added, bulkhead seated on the roof, pergola beams/slats seated, and
+terrace glass/handrails/planters/party walls all seated on real supports.
 Outputs: som.blueprint.json, som.obj/.mtl, som.step,
-som_r2_hero.png (--views 4view, shaded), som_r2_persp.png (--views persp, shaded),
-som_r2_technical.png (--views persp, technical)
+som_r3_hero.png (--views 4view, shaded), som_r3_persp.png (--views persp, shaded),
+som_r3_technical.png (--views persp, technical)
 """
 import json, math, pathlib, subprocess, sys
 
@@ -114,6 +120,8 @@ def windows_stack(origin,w,h,deg,count_y,step_y,cols=2,rows=2):
 
 # 1) Plinth, interior slabs/core (visible through low-E glass), party walls
 box("Granite",BX+3.5,BY+3.5,0.4,(0,0,0.2))
+# R4a: party walls pulled outside the ±0.85 interior plate edge, seated on the
+# slab top (z = 0.4) and running to TOP.
 # Interior plates inset 0.85 m inside the facade line, behind the recessed glass
 # plane (~0.57 m inside): floor plate top at window sill (ground 0.40, tower
 # GF_H+0.78), warm ceiling plate at top of each glass bay.
@@ -126,29 +134,38 @@ emit("InteriorGlow",lin_array(ceil,N_FL,(0,0,FL_H)),INTGLOW,"interior_ceiling_gl
 box("InteriorGlow",9,7,TOP-GF_H,(-6,3,(TOP+GF_H)/2),INTGLOW)                # warm core
 box("InteriorGlow",9,7,GF_H,(-6,3,GF_H/2),INTGLOW)
 box("InteriorGlow",20,0.3,GF_H-0.4,(0,-4,(GF_H-0.4)/2+0.4),INTGLOW)          # retail back wall
+# R4a fix 7: party walls seated on the slab top, shifted to y = HY-0.65 and
+# x = -HX+0.65 (z = 0.4..TOP), clear of both the facade glass plane and the
+# ±0.85 interior plate edge so nothing interpenetrates.
 ops=";".join(f"{2.2+8.0*k},{GF_H+4.0*f+0.2},1.4,2.6" for f in range(N_FL+1) for k in range(3))
-wall=add("arch.wall_openings",{"length":F(BX-6.5),"thickness":F(0.3),"height":F(TOP),"openings_csv":S(ops),"origin":V3((-HX+3.25,HY-1.0,0))})
+wall=add("arch.wall_openings",{"length":F(BX-1.3),"thickness":F(0.3),"height":F(TOP-0.4),"openings_csv":S(ops),"origin":V3((-HX+0.65,HY-0.65,0.4))})
 emit("Masonry",wall,MASO,"party_wall_north")
-wall_w=add("arch.wall_openings",{"length":F(BY-6.5),"thickness":F(0.3),"height":F(TOP),"openings_csv":S(ops),"origin":V3((-HX+0.95,-HY+3.25,0))})
-emit("Masonry",rotz(wall_w,"geometry",-HX+0.95,-HY+3.25,90),MASO,"party_wall_west")
+wall_w=add("arch.wall_openings",{"length":F(BY-1.3),"thickness":F(0.3),"height":F(TOP-0.4),"openings_csv":S(ops),"origin":V3((-HX+0.65,-HY+0.65,0.4))})
+emit("Masonry",rotz(wall_w,"geometry",-HX+0.65,-HY+0.65,90),MASO,"party_wall_west")
 
 # 2) Tower facade floors 2-11
 WIN_Z=GF_H+0.78; WIN_H=FL_H-0.78  # 3.22
-p=pier_node((-HX,-HY,GF_H),0.72,0.78,FL_H,0.24)
+# R4a fix 1: piers sit flush on the spandrel band top (WIN_Z) and stop flush
+# under the next band, so the band reads as a continuous scalloped ribbon.
+p=pier_node((-HX,-HY,WIN_Z),0.72,0.78,WIN_H,0.24)
 emit("Terracotta",array2d(p,10,N_FL,BAY,0,FL_H),TERR,"pier_south")
 windows_array((-HX+BAY/2,-HY+0.15,WIN_Z),2.36,WIN_H,0,10,N_FL,BAY,0,FL_H)
-pe=pier_node((HX,-HY+BAY,GF_H),0.72,0.78,FL_H,0.24)
+pe=pier_node((HX,-HY+BAY,WIN_Z),0.72,0.78,WIN_H,0.24)
 emit("Terracotta",lin_array(array2d(rotz(pe,"geometry",HX,-HY+BAY,90),1,8,0,BAY,0),N_FL,(0,0,FL_H)),TERR,"pier_east")
 windows_stack((HX-0.15,-HY+BAY/2,WIN_Z),2.36,WIN_H,90,8,BAY)
-pn=pier_node((-HX+BAY,HY,GF_H),0.72,0.78,FL_H,0.24)
+pn=pier_node((-HX+BAY,HY,WIN_Z),0.72,0.78,WIN_H,0.24)
 emit("Terracotta",lin_array(array2d(rotz(pn,"geometry",-HX+BAY,HY,180),9,1,BAY,0,0),N_FL,(0,0,FL_H)),TERR,"pier_north")
 windows_array((-HX+BAY/2,HY-0.15,WIN_Z),2.36,WIN_H,180,10,N_FL,BAY,0,FL_H)
-pw=pier_node((-HX,-HY+BAY,GF_H),0.72,0.78,FL_H,0.24)
+pw=pier_node((-HX,-HY+BAY,WIN_Z),0.72,0.78,WIN_H,0.24)
 emit("Terracotta",lin_array(array2d(rotz(pw,"geometry",-HX,-HY+BAY,-90),1,7,0,BAY,0),N_FL,(0,0,FL_H)),TERR,"pier_west")
 windows_stack((-HX+0.15,-HY+BAY/2,WIN_Z),2.36,WIN_H,-90,8,BAY)
-nw=pier_node((-HX,HY,GF_H),0.72,0.78,FL_H,0.24)
+nw=pier_node((-HX,HY,WIN_Z),0.72,0.78,WIN_H,0.24)
 emit("Terracotta",lin_array(nw,N_FL,(0,0,FL_H)),TERR,"pier_NW_corner")
-box("Bronze",0.22,0.22,TOP,(HX,-HY,TOP/2),BRONZE)  # glazed SE corner mullion
+# R4a fix 3: glazed SE corner mullion in clean floor-to-floor segments, recessed
+# onto the glazing plane so it meets glass and spandrel bands without piercing.
+box("Bronze",0.22,0.22,GF_H-0.4-0.4,(HX-0.15,-HY+0.15,(0.4+GF_H-0.4)/2),BRONZE)
+cm=add("solid.box",{"width":F(0.22),"depth":F(0.22),"height":F(WIN_H),"center":V3((HX-0.15,-HY+0.15,WIN_Z+WIN_H/2))})
+emit("Bronze",lin_array(cm,N_FL,(0,0,FL_H)),BRONZE,"corner_mullion_SE")
 
 # 3) Mitered swept scalloped spandrel bands via arch.sweep_profile (R2, all 4 facades).
 # Profile (u = outward along right=tangent x up, v = up from band base, band 0.78 high):
@@ -165,68 +182,103 @@ sp=add("arch.sweep_profile",{"profile_xy_json":S(json.dumps(SPANDREL_PROFILE)),
 emit("Terracotta",lin_array(sp,N_FL,(0,0,FL_H)),TERR,"spandrel_swept")
 
 # 4) Double-height ground floor, 6.1 m double bays
-g=pier_node((-HX,-HY,0),0.9,0.85,GF_H,0.28)
+# R4a fix 2: piers stop at the ground lintel soffit (window top 0.4+5.4 = 5.8)
+# instead of running through the lintel header beams.
+g=pier_node((-HX,-HY,0),0.9,0.85,GF_H-0.4,0.28)
 emit("Terracotta",array2d(g,5,1,2*BAY,0,0),TERR,"ground_pier_south")
 windows_array((-HX+BAY,-HY+0.15,0.4),5.3,5.4,0,5,1,2*BAY,0,0,cols=4,rows=2)
-ge=pier_node((HX,-HY+2*BAY,0),0.9,0.85,GF_H,0.28)
+ge=pier_node((HX,-HY+2*BAY,0),0.9,0.85,GF_H-0.4,0.28)
 emit("Terracotta",array2d(rotz(ge,"geometry",HX,-HY+2*BAY,90),1,3,0,2*BAY,0),TERR,"ground_pier_east")
 windows_array((HX-0.15,-HY+BAY,0.4),5.3,5.4,90,1,4,0,2*BAY,0,cols=4,rows=2)
-gn=pier_node((-HX+2*BAY,HY,0),0.9,0.85,GF_H,0.28)
+gn=pier_node((-HX+2*BAY,HY,0),0.9,0.85,GF_H-0.4,0.28)
 emit("Terracotta",array2d(rotz(gn,"geometry",-HX+2*BAY,HY,180),4,1,2*BAY,0,0),TERR,"ground_pier_north")
 windows_array((-HX+BAY,HY-0.15,0.4),5.3,5.4,180,5,1,2*BAY,0,0,cols=4,rows=2)
-gw=pier_node((-HX,-HY+2*BAY,0),0.9,0.85,GF_H,0.28)
+gw=pier_node((-HX,-HY+2*BAY,0),0.9,0.85,GF_H-0.4,0.28)
 emit("Terracotta",array2d(rotz(gw,"geometry",-HX,-HY+2*BAY,-90),1,3,0,2*BAY,0),TERR,"ground_pier_west")
 windows_array((-HX+0.15,-HY+BAY,0.4),5.3,5.4,-90,1,4,0,2*BAY,0,cols=4,rows=2)
-box("Terracotta",BX,0.7,0.4,(0,-HY,GF_H-0.2),TERR); box("Terracotta",0.7,BY,0.4,(HX,0,GF_H-0.2),TERR)
-box("Terracotta",BX,0.7,0.4,(0,HY,GF_H-0.2),TERR); box("Terracotta",0.7,BY,0.4,(-HX,0,GF_H-0.2),TERR)
-# entrance canopy slabs + bulkhead collected via list.collect_geometry
-can_s=add("arch.extrude_profile",{"points":VL([(0,0),(12.4,0),(12.4,-2.8),(0,-2.8)]),"height":F(0.35),"origin":V3((HX-12.4,-HY,4.65))})
-can_e=add("arch.extrude_profile",{"points":VL([(0,0),(2.8,0),(2.8,12.0),(0,12.0)]),"height":F(0.35),"origin":V3((HX,-HY,4.65))})
-bulk=add("solid.box",{"width":F(6),"depth":F(4),"height":F(2.2),"center":V3((-8,5,TOP+0.08+1.1+0.67))})
+# Ground lintel header beams: N/S run full width, E/W trimmed to BY-0.7 so the
+# corners butt cleanly against the N/S beams with zero overlap.
+box("Terracotta",BX,0.7,0.4,(0,-HY,GF_H-0.2),TERR); box("Terracotta",0.7,BY-0.7,0.4,(HX,0,GF_H-0.2),TERR)
+box("Terracotta",BX,0.7,0.4,(0,HY,GF_H-0.2),TERR); box("Terracotta",0.7,BY-0.7,0.4,(-HX,0,GF_H-0.2),TERR)
+# R4a fix 4: continuous L-shaped entrance canopy (top z = 5.00) whose inner
+# edges stand off the pier outer faces (y = -HY-0.43, x = HX+0.43), so the slab
+# never pierces the fluted ground piers. Extends round the SE corner.
+CAN_Y=-HY-0.43; CAN_X=HX+0.43; CAN_T=5.00; CAN_B=4.65
+can=add("arch.extrude_profile",{"points":VL([(HX-12.4,CAN_Y),(CAN_X,CAN_Y),
+        (CAN_X,-HY+12.0),(HX+2.8,-HY+12.0),(HX+2.8,-HY-2.8),(HX-12.4,-HY-2.8)]),
+        "height":F(CAN_T-CAN_B),"origin":V3((0,0,CAN_B))})
+bulk=add("solid.box",{"width":F(6),"depth":F(4),"height":F(0.75),"center":V3((-8,5,51.325))})
 col=add("list.collect_geometry",{"merge":B(True)})
-wire(can_s,"geometry",col,"g0"); wire(can_e,"geometry",col,"g1"); wire(bulk,"geometry",col,"g2")
+wire(can,"geometry",col,"g0"); wire(bulk,"geometry",col,"g1")
 emit("DarkMetal",col,DARK,"canopy_and_bulkhead")
-for x in (5.0,8.5,12.0,15.0): beam("DarkMetal",(x,-HY,6.0),(x,-HY-2.5,5.05),0.07,0.07,DARK)
-for y in (-9.5,-6.0,-2.5,0.5): beam("DarkMetal",(HX,y,6.0),(HX+2.5,y,5.05),0.07,0.07,DARK)
+# Bronze stand-off brackets land on the ground lintel soffit (5.8) and carry the
+# canopy inner edge at 5.00; tie-rods anchor on the lintel face onto the canopy.
+for x in (5.0,8.5,12.0,15.0):
+    beam("DarkMetal",(x,-HY-0.36,5.8),(x,CAN_Y-0.12,CAN_T),0.12,0.12,DARK)
+    beam("DarkMetal",(x,-HY-0.36,6.0),(x,-HY-2.2,CAN_T),0.07,0.07,DARK)
+for y in (-10.5,-7.5,-4.5,-1.5):
+    beam("DarkMetal",(HX+0.36,y,5.8),(CAN_X+0.12,y,CAN_T),0.12,0.12,DARK)
+    beam("DarkMetal",(HX+0.36,y,6.0),(HX+2.2,y,CAN_T),0.07,0.07,DARK)
 
 # 5) Penthouse + terrace + pergola (46.28..52.2)
 box("Granite",BX,BY,0.08,(0,0,TOP+0.04),GRAN)
 PHW_Z=PH_BASE+0.15; PH_WIN_H=4.17
+PH_ROOF_B=PH_BASE+4.32           # 50.60 = penthouse roof soffit (and window head)
+PH_PIER_H=PH_ROOF_B-PH_BASE      # 4.32, flush under the roof soffit
 box("InteriorSlab",PHX-1.6,PHY-1.6,0.28,(0,0,PHW_Z-0.14),INTSLAB)  # penthouse floor plate behind clerestory glass
 step_s=PHX/8
-pp=pier_node((-PHX/2,-PHY/2,PH_BASE),0.6,0.65,PH_H,0.18,seg=12)
+pp=pier_node((-PHX/2,-PHY/2,PH_BASE),0.6,0.65,PH_PIER_H,0.18,seg=12)
 emit("Terracotta",array2d(pp,9,1,step_s,0,0),TERR,"penthouse_pier_south")
 windows_array((-PHX/2+step_s/2,-PHY/2+0.12,PHW_Z),step_s-0.55,PH_WIN_H,0,8,1,step_s,0,0,cols=3,rows=2)
 step_e=PHY/6
-ppe=pier_node((PHX/2,-PHY/2+step_e,PH_BASE),0.6,0.65,PH_H,0.18,seg=12)
+ppe=pier_node((PHX/2,-PHY/2+step_e,PH_BASE),0.6,0.65,PH_PIER_H,0.18,seg=12)
 emit("Terracotta",array2d(rotz(ppe,"geometry",PHX/2,-PHY/2+step_e,90),1,5,0,step_e,0),TERR,"penthouse_pier_east")
 windows_array((PHX/2-0.12,-PHY/2+step_e/2,PHW_Z),step_e-0.55,PH_WIN_H,90,1,6,0,step_e,0,cols=3,rows=2)
+# R4a fix 5a: matching North + West penthouse piers (and both remaining corners)
+# so the clerestory storey is enclosed on all four sides, flush under the roof.
+ppn=pier_node((-PHX/2,PHY/2,PH_BASE),0.6,0.65,PH_PIER_H,0.18,seg=12)
+emit("Terracotta",array2d(rotz(ppn,"geometry",-PHX/2,PHY/2,180),9,1,step_s,0,0),TERR,"penthouse_pier_north")
 windows_array((-PHX/2+step_s/2,PHY/2-0.12,PHW_Z),step_s-0.55,PH_WIN_H,180,8,1,step_s,0,0,cols=3,rows=2)
+ppw=pier_node((-PHX/2,-PHY/2+step_e,PH_BASE),0.6,0.65,PH_PIER_H,0.18,seg=12)
+emit("Terracotta",array2d(rotz(ppw,"geometry",-PHX/2,-PHY/2+step_e,-90),1,5,0,step_e,0),TERR,"penthouse_pier_west")
 windows_array((-PHX/2+0.12,-PHY/2+step_e/2,PHW_Z),step_e-0.55,PH_WIN_H,-90,1,6,0,step_e,0,cols=3,rows=2)
-box("Concrete",PHX+0.4,PHY+0.4,0.35,(0,0,PH_BASE+PH_WIN_H+0.175),CONC)
+# Penthouse roof slab: soffit on the pier tops / window heads, top at 50.95
+box("Concrete",PHX+0.4,PHY+0.4,0.35,(0,0,PH_ROOF_B+0.175),CONC)
 bf=add("arch.box_frame",{"width":F(2.8),"depth":F(2.2),"height":F(3.0),"wall_t":F(0.2),"slab_t":F(0.2),"back_wall":B(True),"origin":V3((-13.5,4.0,PH_BASE))})
 emit("Bronze",bf,BRONZE,"roof_pavilion_frame")
-RAIL_Z=PH_BASE+0.55
-box("Glass",BX-0.2,0.08,1.05,(0,-HY+0.12,RAIL_Z),GLASS); box("Glass",BX-0.2,0.08,1.05,(0,HY-0.12,RAIL_Z),GLASS)
-box("Glass",0.08,BY-0.2,1.05,(HX-0.12,0,RAIL_Z),GLASS); box("Glass",0.08,BY-0.2,1.05,(-HX+0.12,0,RAIL_Z),GLASS)
-box("Bronze",BX-0.2,0.14,0.08,(0,-HY+0.12,PH_BASE+1.12),BRONZE); box("Bronze",BX-0.2,0.14,0.08,(0,HY-0.12,PH_BASE+1.12),BRONZE)
-box("Bronze",0.14,BY-0.2,0.08,(HX-0.12,0,PH_BASE+1.12),BRONZE); box("Bronze",0.14,BY-0.2,0.08,(-HX+0.12,0,PH_BASE+1.12),BRONZE)
-for x in (-11,-4,3,10): box("Planters",5.5,0.9,0.55,(x,-HY+1.1,PH_BASE+0.28),GREEN)
-for y in (-7,0,7): box("Planters",0.9,5.5,0.55,(HX-1.1,y,PH_BASE+0.28),GREEN)
-for x in (-13,-10.5,-8,-5.5,-3,-0.5,2,4.5,7,9.5,12):
-    s=add("solid.sphere",{"radius":F(0.55),"segments":I(10),"center":V3((x,-HY+1.1,PH_BASE+0.75))}); emit("Planters",s,GREEN,"shrub")
-for y in (-8.5,-6,-3.5,-1,1.5,4,6.5,9):
-    s=add("solid.sphere",{"radius":F(0.55),"segments":I(10),"center":V3((HX-1.1,y,PH_BASE+0.75))}); emit("Planters",s,GREEN,"shrub")
+# R4a fix 7: glass seated on the pavers (PH_BASE) with the bronze handrail flush
+# on the glass top (PH_BASE+1.08..1.16); E/W runs trimmed to BY-0.38 so the
+# corners butt cleanly instead of interpenetrating the N/S runs.
+GL_H=1.08; HR_Z=PH_BASE+1.12
+box("Glass",BX-0.2,0.08,GL_H,(0,-HY+0.12,PH_BASE+GL_H/2),GLASS); box("Glass",BX-0.2,0.08,GL_H,(0,HY-0.12,PH_BASE+GL_H/2),GLASS)
+box("Glass",0.08,BY-0.38,GL_H,(HX-0.12,0,PH_BASE+GL_H/2),GLASS); box("Glass",0.08,BY-0.38,GL_H,(-HX+0.12,0,PH_BASE+GL_H/2),GLASS)
+box("Bronze",BX-0.2,0.14,0.08,(0,-HY+0.12,HR_Z),BRONZE); box("Bronze",BX-0.2,0.14,0.08,(0,HY-0.12,HR_Z),BRONZE)
+box("Bronze",0.14,BY-0.38,0.08,(HX-0.12,0,HR_Z),BRONZE); box("Bronze",0.14,BY-0.38,0.08,(-HX+0.12,0,HR_Z),BRONZE)
+# R4a fix 7: shrubs sit ONLY over real planter boxes, bedded on the soil top.
+SOIL_Z=PH_BASE+0.55
+for px in (-11,-4,3,10):
+    box("Planters",5.5,0.9,0.55,(px,-HY+1.1,PH_BASE+0.28),GREEN)
+    for k in (-1,0,1):
+        s=add("solid.sphere",{"radius":F(0.42),"segments":I(10),"center":V3((px+1.7*k,-HY+1.1,SOIL_Z+0.42))})
+        emit("Planters",s,GREEN,"shrub")
+for py in (-7,0,7):
+    box("Planters",0.9,5.5,0.55,(HX-1.1,py,PH_BASE+0.28),GREEN)
+    for k in (-1,0,1):
+        s=add("solid.sphere",{"radius":F(0.42),"segments":I(10),"center":V3((HX-1.1,py+1.7*k,SOIL_Z+0.42))})
+        emit("Planters",s,GREEN,"shrub")
 # Pergola columns rest on the terrace slab (PH_BASE) OUTSIDE the penthouse
-# walls; canopy sits just above the penthouse roof (roof top 50.80 m):
-# beams 51.70..52.05, slats to 52.20 m (QA fix: was floating stubs at 50.8+).
-COL_Z0=PH_BASE; COL_Z1=51.70
+# walls; canopy sits just above the penthouse roof slab (top 50.95 m):
+# beams 51.70..52.05, slats seated on the beams to 52.30 m.
+COL_Z0=PH_BASE; COL_Z1=51.70; BEAM_Z=51.875
 for cx in (-PHX/2-1.0,PHX/2+1.0):
     for cy in (-PHY/2-1.0,PHY/2+1.0):
         box("DarkMetal",0.35,0.35,COL_Z1-COL_Z0,(cx,cy,(COL_Z0+COL_Z1)/2),DARK)
-box("DarkMetal",PHX+2.4,0.4,0.35,(0,-PHY/2-1.0,51.875),DARK); box("DarkMetal",PHX+2.4,0.4,0.35,(0,PHY/2+1.0,51.875),DARK)
-box("DarkMetal",0.4,PHY+2.4,0.35,(-PHX/2-1.0,0,51.875),DARK); box("DarkMetal",0.4,PHY+2.4,0.35,(PHX/2+1.0,0,51.875),DARK)
-slat=add("solid.box",{"width":F(PHX+2.0),"depth":F(0.35),"height":F(0.3),"center":V3((0,-PHY/2-0.8,52.05))})
+box("DarkMetal",PHX+2.4,0.4,0.35,(0,-PHY/2-1.0,BEAM_Z),DARK); box("DarkMetal",PHX+2.4,0.4,0.35,(0,PHY/2+1.0,BEAM_Z),DARK)
+# R4a fix 6: E/W perimeter beams trimmed to depth PHY+1.6 so they butt between
+# the N/S beams instead of fouling their ends.
+box("DarkMetal",0.4,PHY+1.6,0.35,(-PHX/2-1.0,0,BEAM_Z),DARK); box("DarkMetal",0.4,PHY+1.6,0.35,(PHX/2+1.0,0,BEAM_Z),DARK)
+# Slats seated ON TOP of the beams: bottom 52.05, height 0.25, center 52.175
+slat=add("solid.box",{"width":F(PHX+2.0),"depth":F(0.35),"height":F(0.25),"center":V3((0,-PHY/2-0.8,52.175))})
 emit("DarkMetal",lin_array(slat,16,(0,(PHY+1.6)/15,0)),DARK,"pergola_slat")
 
 # 6) Merge buckets -> viewport outputs
@@ -246,7 +298,7 @@ for name,geos in BUCKETS.items():
     wire(g,"geometry",vp,"geometry")
 
 # 7) Write + eval/inspect/render
-doc={"version":"1.0","name":"som-28and7","description":"SOM 28&7 Chelsea tower R2: 12 stories + setback penthouse, fluted black-glazed terracotta grid, mitered swept scalloped spandrel bands (arch.sweep_profile, closed, all 4 facades), translucent low-E glass (material.pbr opacity 0.42) revealing inset interior concrete slabs + warm glow core, bronze mullions/canopy, double-height ground floor, grounded pergola canopy; 30.5x24.4m, ~52.2m total","nodes":nodes,"wires":wires}
+doc={"version":"1.0","name":"som-28and7","description":"SOM 28&7 Chelsea tower R4a: 12 stories + setback penthouse, fluted black-glazed terracotta grid, mitered swept scalloped spandrel bands (arch.sweep_profile, closed, all 4 facades), translucent low-E glass (material.pbr opacity 0.42) revealing inset interior concrete slabs + warm glow core, bronze mullions/canopy, double-height ground floor, grounded pergola canopy; all pier/eave/canopy/guardrail/pergola joints clipped clean; 30.5x24.4m, ~52.3m total","nodes":nodes,"wires":wires}
 OUT.mkdir(parents=True,exist_ok=True)
 bp=OUT/"som.blueprint.json"; bp.write_text(json.dumps(doc),encoding="utf-8")
 kinds={}
@@ -282,10 +334,10 @@ try:
     print(f"INSPECT bbox min={bb.get('min')} max={bb.get('max')} size={bb.get('size')} meshes={d.get('mesh_count')} tris={d.get('triangle_count')}")
 except Exception as e: print(f"inspect parse note: {e}")
 # CLI flags: --views 4view is the quad view; --views persp is perspective alias.
-run(["render",str(obj),"--out",str(OUT/"som_r2_hero.png"),"--width","1280","--height","960","--views","4view","--bg","light","--mode","shaded","--json"],"render r2 hero quad")
-run(["render",str(obj),"--out",str(OUT/"som_r2_persp.png"),"--width","1280","--height","960","--views","persp","--bg","light","--mode","shaded","--json"],"render r2 persp")
-run(["render",str(obj),"--out",str(OUT/"som_r2_technical.png"),"--width","1280","--height","960","--views","persp","--bg","light","--mode","technical","--json"],"render r2 technical")
-for f in (obj,OUT/"som.mtl",step,OUT/"som_r2_hero.png",OUT/"som_r2_persp.png",OUT/"som_r2_technical.png"):
+run(["render",str(obj),"--out",str(OUT/"som_r3_hero.png"),"--width","1280","--height","960","--views","4view","--bg","light","--mode","shaded","--json"],"render r3 hero quad")
+run(["render",str(obj),"--out",str(OUT/"som_r3_persp.png"),"--width","1280","--height","960","--views","persp","--bg","light","--mode","shaded","--json"],"render r3 persp")
+run(["render",str(obj),"--out",str(OUT/"som_r3_technical.png"),"--width","1280","--height","960","--views","persp","--bg","light","--mode","technical","--json"],"render r3 technical")
+for f in (obj,OUT/"som.mtl",step,OUT/"som_r3_hero.png",OUT/"som_r3_persp.png",OUT/"som_r3_technical.png"):
     if f.exists() and f.stat().st_size>0: print(f"OK {f.name} {f.stat().st_size} bytes")
     else: print(f"MISSING/EMPTY {f.name}"); sys.exit(1)
 print("DONE som-28and7")
