@@ -618,9 +618,15 @@ mod tests {
 
         let stl_path = temp_path("roundtrip", "stl");
         doc.export_to(&stl_path).unwrap();
-        assert!(std::fs::read_to_string(&stl_path)
-            .unwrap()
-            .starts_with("solid"));
+        let stl_bytes = std::fs::read(&stl_path).unwrap();
+        assert_eq!(stl_bytes.len(), 84 + 12 * 50);
+        assert_eq!(
+            u32::from_le_bytes([stl_bytes[80], stl_bytes[81], stl_bytes[82], stl_bytes[83]]),
+            12
+        );
+        let imported = load_any(&stl_path, None).unwrap();
+        assert_eq!(imported.meshes.len(), 1);
+        approx(imported.volume(), 24.0);
         let _ = std::fs::remove_file(&stl_path);
     }
 

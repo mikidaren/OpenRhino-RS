@@ -220,8 +220,49 @@ fn import_cad(path: String, custom_freecad_path: Option<String>) -> Result<Vec<T
     if trimmed.is_empty() {
         return Err("Import path is empty.".to_string());
     }
+    let file_path = Path::new(trimmed);
+    let extension = file_path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    // Native pure-Rust importers first; FreeCAD is the fallback for
+    // formats (or files) the native readers cannot handle.
+    match extension.as_str() {
+        "obj" => return io::import_obj(file_path).map_err(|e| e.to_string()),
+        "stl" => return io::import_stl(file_path).map_err(|e| e.to_string()),
+        "ply" => return io::import_ply(file_path).map_err(|e| e.to_string()),
+        "gltf" | "glb" => {
+            return io::import_gltf_or_glb(file_path).map_err(|e| e.to_string());
+        }
+        "off" => return io::import_off(file_path).map_err(|e| e.to_string()),
+        "dxf" => {
+            return io::import_dxf(file_path)
+                .map(|(meshes, _curves)| meshes)
+                .map_err(|e| e.to_string());
+        }
+        "3dm" => {
+            return io::import_3dm(file_path)
+                .map(|(meshes, _curves)| meshes)
+                .map_err(|e| e.to_string());
+        }
+        "step" | "stp" => {
+            if let Ok((meshes, _curves)) = io::import_step_basic(file_path) {
+                if !meshes.is_empty() {
+                    return Ok(meshes);
+                }
+            }
+        }
+        "iges" | "igs" => {
+            if let Ok((meshes, _curves)) = io::import_iges(file_path) {
+                if !meshes.is_empty() {
+                    return Ok(meshes);
+                }
+            }
+        }
+        _ => {}
+    }
     let custom = optional_str(custom_freecad_path);
-    import_via_freecad(Path::new(trimmed), custom.as_deref()).map_err(|e| e.to_string())
+    import_via_freecad(file_path, custom.as_deref()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

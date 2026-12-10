@@ -11,10 +11,10 @@ use serde_json::{json, Value};
 use super::{bbox_value, ensure_parent, extension, CliResult, SceneDoc};
 
 impl SceneDoc {
-    /// Export by file extension: `.step/.stp`, `.iges/.igs`, `.obj`, `.stl`,
-    /// `.dxf`, `.gltf`, `.glb`, `.ply`, `.svg`, `.pdf`, `.3dm` or `.json`
-    /// (the scene document itself). `.svg`/`.pdf` write the Top-view
-    /// Make2D drafting projection.
+    /// Export by file extension: `.step/.stp`, `.iges/.igs`, `.obj`, `.stl`
+    /// (binary), `.dxf`, `.gltf`, `.glb`, `.ply`, `.off`, `.dae`, `.x3d`,
+    /// `.svg`, `.pdf`, `.3dm` or `.json` (the scene document itself).
+    /// `.svg`/`.pdf` write the Top-view Make2D drafting projection.
     pub fn export_to(&self, path: &Path) -> CliResult<()> {
         ensure_parent(path)?;
         match extension(path).as_str() {
@@ -35,7 +35,7 @@ impl SceneDoc {
                 .map_err(|e| format!("failed to export IGES {}: {e}", path.display())),
             "obj" => io::export_obj(&self.meshes, path)
                 .map_err(|e| format!("failed to export OBJ {}: {e}", path.display())),
-            "stl" => io::export_stl_ascii(&self.meshes, path)
+            "stl" => io::export_stl_binary(&self.meshes, path)
                 .map_err(|e| format!("failed to export STL {}: {e}", path.display())),
             "dxf" => io::export_dxf(&self.meshes, &self.curves, path)
                 .map_err(|e| format!("failed to export DXF {}: {e}", path.display())),
@@ -45,6 +45,12 @@ impl SceneDoc {
                 .map_err(|e| format!("failed to export GLB {}: {e}", path.display())),
             "ply" => io::export_ply(&self.meshes, path)
                 .map_err(|e| format!("failed to export PLY {}: {e}", path.display())),
+            "off" => io::export_off(&self.meshes, path)
+                .map_err(|e| format!("failed to export OFF {}: {e}", path.display())),
+            "dae" => io::export_dae(&self.meshes, path)
+                .map_err(|e| format!("failed to export COLLADA {}: {e}", path.display())),
+            "x3d" => io::export_x3d(&self.meshes, path)
+                .map_err(|e| format!("failed to export X3D {}: {e}", path.display())),
             "svg" => io::export_svg_2d(
                 &self.meshes,
                 &self.curves,
@@ -65,7 +71,7 @@ impl SceneDoc {
                 .map_err(|e| format!("failed to export 3DM {}: {e}", path.display())),
             "json" => self.save(path),
             other => Err(format!(
-                "unsupported output format '.{other}' for {}; supported: step, iges, obj, stl, dxf, gltf, glb, ply, svg, pdf, 3dm, json",
+                "unsupported output format '.{other}' for {}; supported: step, iges, obj, stl, dxf, gltf, glb, ply, off, dae, x3d, svg, pdf, 3dm, json",
                 path.display()
             )),
         }
@@ -469,8 +475,9 @@ pub fn load_any_json(path: &Path) -> CliResult<SceneDoc> {
 }
 
 /// Load a scene from any supported input: `.json` (scene or blueprint),
-/// `.step`/`.stp`, `.obj`, `.dxf`, `.gltf`/`.glb`, `.ply`, `.3dm`,
-/// `.iges`/`.igs` (via FreeCAD when available).
+/// `.step`/`.stp`, `.obj`, `.stl`, `.off`, `.dxf`, `.gltf`/`.glb`,
+/// `.ply`, `.3dm`, `.svg` (curves), `.iges`/`.igs` (native IGES,
+/// FreeCAD fallback when it yields nothing).
 /// When `freecad_cmd` is `Some`, STEP import also goes through FreeCAD.
 pub fn load_any(path: &Path, freecad_cmd: Option<&str>) -> CliResult<SceneDoc> {
     match extension(path).as_str() {
@@ -500,11 +507,26 @@ pub fn load_any(path: &Path, freecad_cmd: Option<&str>) -> CliResult<SceneDoc> {
                 Ok(SceneDoc::from_parts(meshes, curves))
             }
         }
-        "iges" | "igs" => {
-            let meshes = openrhino_freecad::import_via_freecad(path, freecad_cmd)
-                .map_err(|e| format!("failed to import IGES {}: {e}", path.display()))?;
-            Ok(SceneDoc::from_parts(meshes, Vec::new()))
-        }
+        "iges" | "igs" => match io::import_iges(path) {
+            Ok((meshes, curves)) if !meshes.is_empty() || !curves.is_empty() => {
+                Ok(SceneDoc::from_parts(meshes, curves))
+            }
+            Err(e) if freecad_cmd.is_none() => Err(format!(
+                "failed to import IGES {}: {e}",
+                path.display()
+            )),
+            Ok(_) if freecad_cmd.is_some() => {
+                let meshes = openrhino_freecad::import_via_freecad(path, freecad_cmd)
+                    .map_err(|e| format!("failed to import IGES {}: {e}", path.display()))?;
+                Ok(SceneDoc::from_parts(meshes, Vec::new()))
+            }
+            Ok((meshes, curves)) => Ok(SceneDoc::from_parts(meshes, curves)),
+            Err(_) => {
+                let meshes = openrhino_freecad::import_via_freecad(path, freecad_cmd)
+                    .map_err(|e| format!("failed to import IGES {}: {e}", path.display()))?;
+                Ok(SceneDoc::from_parts(meshes, Vec::new()))
+            }
+        },
         "dxf" => {
             let (meshes, curves) = io::import_dxf(path)
                 .map_err(|e| format!("failed to import DXF {}: {e}", path.display()))?;
@@ -525,8 +547,23 @@ pub fn load_any(path: &Path, freecad_cmd: Option<&str>) -> CliResult<SceneDoc> {
                 .map_err(|e| format!("failed to import 3DM {}: {e}", path.display()))?;
             Ok(SceneDoc::from_parts(meshes, curves))
         }
+        "stl" => {
+            let meshes = io::import_stl(path)
+                .map_err(|e| format!("failed to import STL {}: {e}", path.display()))?;
+            Ok(SceneDoc::from_parts(meshes, Vec::new()))
+        }
+        "off" => {
+            let meshes = io::import_off(path)
+                .map_err(|e| format!("failed to import OFF {}: {e}", path.display()))?;
+            Ok(SceneDoc::from_parts(meshes, Vec::new()))
+        }
+        "svg" => {
+            let curves = io::import_svg(path)
+                .map_err(|e| format!("failed to import SVG {}: {e}", path.display()))?;
+            Ok(SceneDoc::from_parts(Vec::new(), curves))
+        }
         other => Err(format!(
-            "unsupported input format '.{other}' for {}; supported: json, step, stp, iges, igs, obj, dxf, gltf, glb, ply, 3dm",
+            "unsupported input format '.{other}' for {}; supported: json, step, stp, iges, igs, obj, stl, off, dxf, gltf, glb, ply, svg, 3dm",
             path.display()
         )),
     }
@@ -1209,6 +1246,61 @@ mod tests {
         assert_eq!(&bytes[0..8], b"%PDF-1.4");
 
         for path in [&json_path, &ply_path, &glb_path, &svg_path, &pdf_path] {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    #[test]
+    fn q6a_stl_off_dae_x3d_svg_iges_wiring() {
+        let doc = r66c_box_doc();
+
+        // Binary STL write + native read round-trip.
+        let stl_path = r66c_temp_path("q6a", "stl");
+        doc.export_to(&stl_path).unwrap();
+        let bytes = std::fs::read(&stl_path).unwrap();
+        assert_eq!(bytes.len(), 84 + 12 * 50);
+        let loaded = load_any(&stl_path, None).unwrap();
+        r66c_assert_box_roundtrip(&loaded);
+
+        // OFF write + read round-trip.
+        let off_path = r66c_temp_path("q6a", "off");
+        doc.export_to(&off_path).unwrap();
+        assert!(std::fs::read_to_string(&off_path).unwrap().contains("\nOFF\n"));
+        let loaded = load_any(&off_path, None).unwrap();
+        r66c_assert_box_roundtrip(&loaded);
+
+        // COLLADA / X3D write-only formats.
+        let dae_path = r66c_temp_path("q6a", "dae");
+        doc.export_to(&dae_path).unwrap();
+        let text = std::fs::read_to_string(&dae_path).unwrap();
+        assert!(text.contains("version=\"1.4.1\""), "{text}");
+        assert!(text.contains("<geometry "), "{text}");
+        assert!(text.contains("<triangles count=\"12\">"), "{text}");
+
+        let x3d_path = r66c_temp_path("q6a", "x3d");
+        doc.export_to(&x3d_path).unwrap();
+        let text = std::fs::read_to_string(&x3d_path).unwrap();
+        assert!(text.contains("<X3D "), "{text}");
+        assert!(text.contains("<IndexedFaceSet"), "{text}");
+
+        // SVG read back as curves.
+        let svg_path = r66c_temp_path("q6a", "svg");
+        doc.export_to(&svg_path).unwrap();
+        let loaded = load_any(&svg_path, None).unwrap();
+        assert!(loaded.meshes.is_empty());
+        assert!(!loaded.curves.is_empty(), "SVG lines should import as curves");
+
+        // Native IGES read (no FreeCAD): triangles + edge lines.
+        let iges_path = r66c_temp_path("q6a", "iges");
+        doc.export_to(&iges_path).unwrap();
+        let loaded = load_any(&iges_path, None).unwrap();
+        assert_eq!(loaded.meshes.len(), 1);
+        assert_eq!(loaded.meshes[0].triangle_count(), 12);
+        assert!(!loaded.curves.is_empty(), "box edges should import as IGES lines");
+
+        for path in [
+            &stl_path, &off_path, &dae_path, &x3d_path, &svg_path, &iges_path,
+        ] {
             let _ = std::fs::remove_file(path);
         }
     }

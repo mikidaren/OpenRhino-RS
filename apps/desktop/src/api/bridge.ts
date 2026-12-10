@@ -30,27 +30,64 @@ import type {
   SyncReport,
   TriMeshData,
 } from "../types/blueprint";
-import { buildCatalog, buildPresets } from "../core/blueprint/catalog";
-import { evaluateGraphLocal } from "../core/blueprint/localEval";
 import {
-  downloadBytes,
   downloadText,
   ensureExtension,
+  meshesToIges,
+  meshesToObj,
+  meshesToStep,
+  parseObjText,
+} from "../core/geometry/cadIo";
+import {
+  downloadBytes,
   meshesAndCurvesTo3dmBytes,
   meshesAndCurvesToDxf,
   meshesToGlbBytes,
   meshesToGltfJson,
-  meshesToIges,
-  meshesToObj,
   meshesToPly,
-  meshesToStep,
-  meshesToStl,
   parseDxf,
-  parseObjText,
   parsePly,
   sceneToPdf2DBytes,
   sceneToSvg2D,
-} from "../core/geometry/cadIo";
+} from "../core/geometry/cadIoR6";
+/*
+ * Q-6B: `localEval` (the pure-TS blueprint evaluator) is large and pulls
+ * `v9Eval` → `gapFillR67/R68` with it, so it must not sit in the entry
+ * chunk. `evaluateBlueprint` is already async, so the evaluator module
+ * is loaded on first browser-side evaluation and cached thereafter.
+ */
+let localEvalPromise: Promise<typeof import("../core/blueprint/localEval")> | null = null;
+
+function loadLocalEval(): Promise<typeof import("../core/blueprint/localEval")> {
+  if (!localEvalPromise) {
+    localEvalPromise = import("../core/blueprint/localEval");
+  }
+  return localEvalPromise;
+}
+
+/*
+ * Q-6B follow-up: the blueprint catalog is only needed for browser-fallback
+ * work (the Tauri runtime answers via Rust), so it is dynamic-imported on
+ * first use instead of weighing down `index-*.js`. The cadIo / cadIoR6
+ * serializers above are statically imported; `meshesToStl` alone is still
+ * loaded on demand via `loadCadIo` in `exportStl` below.
+ */
+let catalogPromise: Promise<typeof import("../core/blueprint/catalog")> | null = null;
+let cadIoPromise: Promise<typeof import("../core/geometry/cadIo")> | null = null;
+
+function loadCatalog(): Promise<typeof import("../core/blueprint/catalog")> {
+  if (!catalogPromise) {
+    catalogPromise = import("../core/blueprint/catalog");
+  }
+  return catalogPromise;
+}
+
+function loadCadIo(): Promise<typeof import("../core/geometry/cadIo")> {
+  if (!cadIoPromise) {
+    cadIoPromise = import("../core/geometry/cadIo");
+  }
+  return cadIoPromise;
+}
 
 export { parseDxf, parsePly };
 import { mergeMeshes } from "../core/geometry/meshBuilders";
@@ -79,6 +116,7 @@ export async function getCatalog(): Promise<NodeSpec[]> {
   if (isTauriRuntime()) {
     return invoke<NodeSpec[]>("get_catalog");
   }
+  const { buildCatalog } = await loadCatalog();
   return buildCatalog();
 }
 
@@ -86,6 +124,7 @@ export async function getPresets(): Promise<BlueprintGraph[]> {
   if (isTauriRuntime()) {
     return invoke<BlueprintGraph[]>("get_presets");
   }
+  const { buildPresets } = await loadCatalog();
   return buildPresets();
 }
 
@@ -93,6 +132,7 @@ export async function evaluateBlueprint(graph: BlueprintGraph): Promise<Evaluati
   if (isTauriRuntime()) {
     return invoke<EvaluationResult>("evaluate_blueprint", { graph });
   }
+  const { evaluateGraphLocal } = await loadLocalEval();
   return evaluateGraphLocal(graph);
 }
 
@@ -361,6 +401,7 @@ export async function exportStl(meshes: TriMeshData[], path: string): Promise<st
   if (isTauriRuntime()) {
     return invoke<string>("export_stl", { meshes, path });
   }
+  const { meshesToStl } = await loadCadIo();
   return downloadText(ensureExtension(path, ".stl"), meshesToStl(meshes), "model/stl");
 }
 

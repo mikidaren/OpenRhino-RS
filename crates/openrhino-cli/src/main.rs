@@ -805,9 +805,12 @@ mod tests {
         assert!(std::fs::read_to_string(&step)
             .unwrap()
             .contains("ISO-10303"));
-        assert!(std::fs::read_to_string(&stl)
-            .unwrap()
-            .starts_with("solid"));
+        let stl_bytes = std::fs::read(&stl).unwrap();
+        assert_eq!(stl_bytes.len(), 84 + 12 * 50);
+        assert_eq!(
+            u32::from_le_bytes([stl_bytes[80], stl_bytes[81], stl_bytes[82], stl_bytes[83]]),
+            12
+        );
         let _ = std::fs::remove_file(&step);
         let _ = std::fs::remove_file(&stl);
     }

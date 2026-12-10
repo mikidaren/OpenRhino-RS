@@ -52,7 +52,7 @@ import {
 import type { DraftingAnnotation, LayoutSheet, Make2DView } from "./viewport/drafting";
 const FreeCADModal = lazy(() => import("./components/FreeCADModal"));
 const RhinoOptionsModal = lazy(() => import("./components/RhinoOptionsModal"));
-import ArchInspector from "./components/ArchInspector";
+const ArchInspector = lazy(() => import("./components/ArchInspector"));
 import { RhinoLayerPanel } from "./components/RhinoLayerPanel";
 import {
   DEFAULT_ARCH_LEVELS,
@@ -88,14 +88,15 @@ import {
   pipeCurveLocal,
   transformMeshLocal,
 } from "./api/bridge";
-import { parseDxf, parsePly } from "./core/geometry/cadIoR6";
-import { executeGapFillR67Command } from "./core/geometry/gapFillR67";
-import { executeGapFillR68Command } from "./core/geometry/gapFillR68";
-import { executeWorkflowCommandR69 } from "./rhino/workflowCommandsR69";
-import { executeGapFillR610Command } from "./rhino/gapFillR610";
-import { executeGapFillR611Command } from "./rhino/gapFillR611";
-import { executeGapFillR92Command } from "./rhino/gapFillR92";
-import { getShowcaseBlueprint } from "./core/blueprint/showcase";
+import {
+  executeGapFillR67CommandLazy,
+  executeGapFillR68CommandLazy,
+  executeWorkflowCommandR69Lazy,
+  executeGapFillR610CommandLazy,
+  executeGapFillR611CommandLazy,
+  executeGapFillR92CommandLazy,
+  preloadGapFillPacks,
+} from "./rhino/lazyGapFillLoader";
 import type { ShowcaseId } from "./core/blueprint/showcase";
 import {
   bevelSubDFace,
@@ -228,8 +229,6 @@ import {
   fmtVec,
   loftCurvesLocal,
   parseNumOpt,
-  parseSimpleObj,
-  parseSimpleStl,
   parseVecOpt,
   revolveCurveMeshLocal,
   rgbCss,
@@ -661,6 +660,12 @@ export default function App() {
 
   const isTauri = useMemo(() => isTauriRuntime(), []);
 
+  /* Q-6B: warm the lazy gap-fill dispatcher chunks during idle time so
+     command dispatch usually hits the loader's synchronous fast path. */
+  useEffect(() => {
+    preloadGapFillPacks();
+  }, []);
+
   /* ---------------- Rhino aids sync (options state, persistence & theme sync live in useRhinoOptions) ---------------- */
   useEffect(() => {
     const showGrid = rhinoOptions.grid.showGrid;
@@ -860,6 +865,7 @@ export default function App() {
                 ? "som"
                 : null;
       if (!id) return false;
+      const { getShowcaseBlueprint } = await import("./core/blueprint/showcase");
       const showcaseGraph = getShowcaseBlueprint(id);
       commit({ graph: showcaseGraph });
       setLayoutMode((prev) => (prev === "viewport" ? "split" : prev));
@@ -1892,31 +1898,92 @@ export default function App() {
     [allMeshesNow, commit, log],
   );
 
+  /** Commit browser-imported meshes + curves (meshes keep the same
+      id-deduping as `handleImportMeshes`; curves get fresh ids/names). */
+  const handleImportedGeometry = useCallback(
+    (imported: { meshes: TriMeshData[]; curves: CurveData[] }) => {
+      if (imported.meshes.length === 0 && imported.curves.length === 0) return;
+      const existing = new Set(allMeshesNow().map((m) => m.id));
+      const freshMeshes = imported.meshes.map((m, i) => {
+        const copy = clone(m);
+        if (existing.has(copy.id) || !copy.id) copy.id = `${copy.id || "imported"}_import_${i}_${uid("m").slice(-4)}`;
+        if (!copy.layer) copy.layer = activeLayerRef.current;
+        return copy;
+      });
+      const storedCurves = imported.curves.map((curve) => {
+        const s = clone(curve);
+        s.id = uid("crv");
+        s.name = uniqueCurveName(s.name || "ImportedCurve");
+        s.layer = s.layer || activeLayerRef.current;
+        s.color = s.color || ([61, 211, 245] as [number, number, number]);
+        return s;
+      });
+      commit({
+        ...(freshMeshes.length > 0
+          ? {
+              sceneMeshes: [...sceneMeshesRef.current, ...freshMeshes],
+              selectedMeshIds: freshMeshes.map((m) => m.id),
+            }
+          : {}),
+        ...(storedCurves.length > 0
+          ? {
+              sceneCurves: [...sceneCurvesRef.current, ...storedCurves],
+              selectedCurveIds: storedCurves.map((c) => c.id as string),
+            }
+          : {}),
+      });
+      if (freshMeshes.length > 0) lastCreatedIdsRef.current = freshMeshes.map((m) => m.id);
+      if (storedCurves.length > 0) lastCurveRef.current = storedCurves[storedCurves.length - 1] ?? null;
+      log(
+        "result",
+        `Imported ${freshMeshes.length} mesh(es) and ${storedCurves.length} curve(s) into the scene on layer ${activeLayerRef.current}.`,
+      );
+    },
+    [allMeshesNow, commit, log, uniqueCurveName],
+  );
+
   const onImportFile = useCallback(
     async (e: ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
       e.target.value = "";
       if (!file) return;
       try {
-        const text = await file.text();
-        let mesh: TriMeshData | null = null;
-        if (/\.obj$/i.test(file.name)) mesh = parseSimpleObj(text);
-        else if (/\.stl$/i.test(file.name)) mesh = parseSimpleStl(text);
-        if (!mesh) {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        let result: { meshes: TriMeshData[]; curves: CurveData[] };
+        try {
+          const { importCadFileBytes } = await import("./core/geometry/cadIoImport");
+          result = importCadFileBytes(file.name, bytes);
+        } catch (err) {
+          if (/\.(step|stp|iges|igs)$/i.test(file.name)) {
+            log(
+              "error",
+              `Import: could not parse ${file.name} in the browser preview. STEP/IGES import needs the Tauri desktop app / FreeCAD bridge.`,
+            );
+          } else {
+            log(
+              "error",
+              `Import: ${err instanceof Error ? err.message : `failed to parse ${file.name}.`}`,
+            );
+          }
+          return;
+        }
+        if (result.meshes.length === 0 && result.curves.length === 0) {
           log(
             "error",
-            `Import: could not parse ${file.name} in the browser preview. STEP/IGES import needs the Tauri desktop app / FreeCAD bridge.`,
+            `Import: no geometry found in ${file.name}. Supported browser formats: .obj/.stl/.ply/.dxf/.gltf/.glb/.svg/.off/.3dm (STEP/IGES needs the Tauri desktop app).`,
           );
           return;
         }
-        mesh.name = file.name.replace(/\.[^.]*$/, "") || mesh.name;
-        mesh.color = [170, 175, 182];
-        handleImportMeshes([mesh]);
+        const stem = file.name.replace(/\.[^.]*$/, "");
+        for (const mesh of result.meshes) {
+          if (!mesh.name) mesh.name = stem || "imported";
+        }
+        handleImportedGeometry(result);
       } catch {
         log("error", `Import: failed to read ${file.name}.`);
       }
     },
-    [handleImportMeshes, log],
+    [handleImportedGeometry, log],
   );
 
   /* ---------------- command execution ---------------- */
@@ -1933,7 +2000,7 @@ export default function App() {
 
       /* ---- Wave R6-7B: Rhino 6 Curves, Surfaces & Holes (gapFillR67.ts) ---- */
       if (
-        executeGapFillR67Command(name.toLowerCase(), parsed.rawArgs, {
+        await executeGapFillR67CommandLazy(name.toLowerCase(), parsed.rawArgs, {
           options,
           meshes: () => allMeshesNow(),
           selectedMeshes: () => resolveSelected(),
@@ -2020,7 +2087,7 @@ export default function App() {
 
       /* ---- Wave R6-8B: Rhino 6 Meshes, UDT & OSnap/Modeling Aids (gapFillR68.ts) ---- */
       if (
-        executeGapFillR68Command(name.toLowerCase(), parsed.rawArgs, {
+        await executeGapFillR68CommandLazy(name.toLowerCase(), parsed.rawArgs, {
           options,
           meshes: () => allMeshesNow(),
           selectedMeshes: () => resolveSelected(),
@@ -2157,7 +2224,7 @@ export default function App() {
 
       /* ---- Wave R6-9A: Rhino 6 Workflow, Viewports, Layers, Blocks & Drafting Order (workflowCommandsR69.ts) ---- */
       if (
-        executeWorkflowCommandR69(name.toLowerCase(), parsed.rawArgs, {
+        await executeWorkflowCommandR69Lazy(name.toLowerCase(), parsed.rawArgs, {
           options,
           meshes: () => allMeshesNow(),
           selectedMeshes: () => resolveSelected(),
@@ -2382,7 +2449,7 @@ export default function App() {
 
       /* ---- Wave R6-10B: Promoted partials + Sel* suite + Animation/Render/Camera (gapFillR610.ts) ---- */
       if (
-        executeGapFillR610Command(name.toLowerCase(), parsed.rawArgs, {
+        await executeGapFillR610CommandLazy(name.toLowerCase(), parsed.rawArgs, {
           options,
           meshes: () => allMeshesNow(),
           selectedMeshes: () => resolveSelected(),
@@ -2561,7 +2628,7 @@ export default function App() {
 
       /* ---- Wave R6-11B: Final 134 Rhino 6.0 commands (gapFillR611.ts) ---- */
       if (
-        executeGapFillR611Command(name.toLowerCase(), parsed.rawArgs, {
+        await executeGapFillR611CommandLazy(name.toLowerCase(), parsed.rawArgs, {
           options,
           meshes: () => allMeshesNow(),
           selectedMeshes: () => resolveSelected(),
@@ -2792,7 +2859,7 @@ export default function App() {
 
       /* ---- Wave R9-2B: 83 remaining Rhino 9.0 commands (gapFillR92.ts) ---- */
       if (
-        executeGapFillR92Command(name.toLowerCase(), parsed.rawArgs, {
+        await executeGapFillR92CommandLazy(name.toLowerCase(), parsed.rawArgs, {
           options,
           meshes: () => allMeshesNow(),
           selectedMeshes: () => resolveSelected(),
@@ -4059,7 +4126,7 @@ export default function App() {
               ? ".dxf"
               : name === "ImportPLY"
                 ? ".ply"
-                : ".dxf,.ply,.obj,.stl,.step,.stp,.json";
+                : ".dxf,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.json";
         }
         fileInputRef.current?.click();
         log(
@@ -4068,7 +4135,7 @@ export default function App() {
             ? "ImportDXF: choose a .dxf file."
             : name === "ImportPLY"
               ? "ImportPLY: choose a .ply file."
-              : "Import: choose a .dxf/.ply/.obj/.stl file (STEP/IGES import via the FreeCAD Bridge in the desktop app).",
+              : "Import: choose a .obj/.stl/.ply/.dxf/.gltf/.glb/.svg/.off/.3dm file (STEP/IGES import via the FreeCAD Bridge in the desktop app).",
         );
         return;
       }
@@ -8433,6 +8500,7 @@ export default function App() {
 
             <div style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", padding: "10px 12px 14px" }}>
               {dockTab === "properties" && (
+                <Suspense fallback={null}>
                 <ArchInspector
                   language={lang}
                   selectedMeshes={selectedRender}
@@ -8456,6 +8524,7 @@ export default function App() {
                   onClearSubObject={handleClearSubObject}
                   onRunCommand={runCommand}
                 />
+                </Suspense>
               )}
 
               {dockTab === "layers" && (
@@ -8713,7 +8782,7 @@ export default function App() {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".dxf,.ply,.obj,.stl,.step,.stp,.json"
+        accept=".dxf,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.json"
         aria-label="Import CAD file"
         style={{ display: "none" }}
         onChange={(e) => {
