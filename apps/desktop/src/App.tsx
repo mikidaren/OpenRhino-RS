@@ -91,6 +91,7 @@ import {
 import { parseDxf, parsePly } from "./core/geometry/cadIoR6";
 import { executeGapFillR67Command } from "./core/geometry/gapFillR67";
 import { executeGapFillR68Command } from "./core/geometry/gapFillR68";
+import { executeWorkflowCommandR69 } from "./rhino/workflowCommandsR69";
 import { getShowcaseBlueprint } from "./core/blueprint/showcase";
 import type { ShowcaseId } from "./core/blueprint/showcase";
 import {
@@ -570,6 +571,15 @@ export default function App() {
   /* Drafting annotations + hatch pattern scale (R6-5B). */
   const annotationsRef = useRef<DraftingAnnotation[]>(annotations);
   annotationsRef.current = annotations;
+  /* Wave R6-9A mirrors so workflowCommandsR69 can read layout/camera/display state. */
+  const layoutSheetRef = useRef<LayoutSheet>(layoutSheet);
+  layoutSheetRef.current = layoutSheet;
+  const viewportLayoutRef = useRef(viewportLayout);
+  viewportLayoutRef.current = viewportLayout;
+  const cameraPresetRef = useRef(cameraPreset);
+  cameraPresetRef.current = cameraPreset;
+  const displayModeRef = useRef(displayMode);
+  displayModeRef.current = displayMode;
   const hatchSpacingRef = useRef(1);
   const subObjectRef = useRef<SubObjectSelection | null>(null);
   const osnapFiltersRef = useRef(osnapFilters);
@@ -577,6 +587,7 @@ export default function App() {
   const splitRatioRef = useRef(splitRatio);
   splitRatioRef.current = splitRatio;
   const lastExecutedRef = useRef<ParsedCommand | null>(null);
+  const lastNonEnterCommandRef = useRef<ParsedCommand | null>(null);
   const lastCreatedIdsRef = useRef<string[]>([]);
   const subdCagesRef = useRef<Map<string, SubDCage>>(new Map());
   const clippingPlaneRef = useRef<ClippingPlaneConfig>(clippingPlane);
@@ -1909,6 +1920,7 @@ export default function App() {
     async (parsed: ParsedCommand): Promise<void> => {
       const spec: RhinoCommandSpec = parsed.spec;
       const name = spec.name;
+      if (name.toLowerCase() !== "enter") lastNonEnterCommandRef.current = parsed;
       const options = parsed.options;
       const num = (aliases: string[], fallback: number) => parseNumOpt(options, aliases, fallback);
       const vec = (aliases: string[], fallback: Pt) => parseVecOpt(options, aliases, fallback);
@@ -2133,6 +2145,231 @@ export default function App() {
               setCplane(cp);
             }
           },
+          log: (kind, text) => log(kind, text),
+        })
+      ) {
+        return;
+      }
+
+      /* ---- Wave R6-9A: Rhino 6 Workflow, Viewports, Layers, Blocks & Drafting Order (workflowCommandsR69.ts) ---- */
+      if (
+        executeWorkflowCommandR69(name.toLowerCase(), parsed.rawArgs, {
+          options,
+          meshes: () => allMeshesNow(),
+          selectedMeshes: () => resolveSelected(),
+          curves: () => sceneCurvesRef.current,
+          selectedCurves: () => resolveSelectedCurves(),
+          selectedCurve: () => resolveSelectedCurve(),
+          cursor: hoverPointRef.current as [number, number, number],
+          selectedMeshIds: () => selectedMeshIdsRef.current,
+          selectedCurveIds: () => selectedCurveIdsRef.current,
+          hiddenMeshIds: () => hiddenMeshIdsRef.current,
+          hiddenCurveIds: () => hiddenCurveIdsRef.current,
+          lockedMeshIds: () => lockedMeshIdsRef.current,
+          lockedCurveIds: () => lockedCurveIdsRef.current,
+          layers: () => layersRef.current,
+          activeLayer: () => activeLayerRef.current,
+          annotations: () => annotationsRef.current,
+          layoutSheet: () => layoutSheetRef.current,
+          sceneLights: () => sceneLightsRef.current,
+          selectedLightId: () => selectedLightIdRef.current,
+          uvMappings: () => uvMappingsRef.current,
+          clipboard: () => clipboardRef.current,
+          viewportLayout: () => viewportLayoutRef.current,
+          cameraPreset: () => cameraPresetRef.current,
+          displayMode: () => displayModeRef.current,
+          addMesh: (mesh, label) => {
+            finishCreatedMesh(mesh, label);
+          },
+          addMeshes: (meshes, label) => {
+            if (meshes.length === 0) return;
+            const stored = meshes.map((mesh) => {
+              const s = clone(mesh);
+              s.id = uid("mesh");
+              s.name = uniqueMeshName(s.name || label);
+              s.layer = activeLayerRef.current;
+              return s;
+            });
+            commit({
+              sceneMeshes: [...sceneMeshesRef.current, ...stored],
+              selectedMeshIds: stored.map((s) => s.id),
+              archPropsMap: {
+                ...archPropsMapRef.current,
+                ...Object.fromEntries(stored.map((s) => [s.id, defaultArchProps(s)])),
+              },
+            });
+            lastCreatedIdsRef.current = stored.map((s) => s.id);
+            log("result", `Created ${stored.length} mesh(es) — ${label}.`);
+          },
+          addCurve: (curve, label) => {
+            finishCreatedCurve(curve, label);
+          },
+          addCurves: (curves, label) => {
+            if (curves.length === 0) return;
+            const stored = curves.map((curve) => {
+              const s = clone(curve);
+              s.id = uid("crv");
+              s.name = uniqueCurveName(s.name || label);
+              s.layer = activeLayerRef.current;
+              s.color = s.color || ([61, 211, 245] as [number, number, number]);
+              return s;
+            });
+            commit({
+              sceneCurves: [...sceneCurvesRef.current, ...stored],
+              selectedCurveIds: stored.map((s) => s.id as string),
+            });
+            lastCurveRef.current = stored[stored.length - 1] ?? null;
+            log("result", `Created ${stored.length} curve(s) — ${label}.`);
+          },
+          updateMesh: (mesh) => {
+            const source = allMeshesNow().find((m) => m.id === mesh.id);
+            if (!source) return;
+            const baked = bakeTransformed([source], () => clone(mesh), "replace");
+            const nextArch = { ...archPropsMapRef.current };
+            const newId = baked.newIds[0];
+            if (newId && newId !== source.id && nextArch[source.id]) nextArch[newId] = nextArch[source.id];
+            commit({
+              sceneMeshes: baked.sceneMeshes,
+              hiddenMeshIds: baked.hiddenMeshIds,
+              selectedMeshIds: newId ? [newId] : [source.id],
+              archPropsMap: nextArch,
+            });
+            lastCreatedIdsRef.current = newId ? [newId] : [];
+          },
+          updateCurve: (curve) => {
+            const idx = sceneCurvesRef.current.findIndex((cv) => cv.id === curve.id);
+            if (idx >= 0) {
+              const stored = clone(curve);
+              const next = [...sceneCurvesRef.current];
+              next[idx] = stored;
+              commit({ sceneCurves: next, selectedCurveIds: [curve.id as string] });
+              lastCurveRef.current = stored;
+            } else {
+              finishCreatedCurve(curve, curve.name || "Curve");
+            }
+          },
+          removeCurves: (ids) => {
+            const drop = new Set(ids);
+            commit({
+              sceneCurves: sceneCurvesRef.current.filter((cv) => !drop.has(cv.id ?? "")),
+              selectedCurveIds: selectedCurveIdsRef.current.filter((id) => !drop.has(id)),
+            });
+          },
+          removeMeshes: (ids) => {
+            const drop = new Set(ids);
+            commit({
+              sceneMeshes: sceneMeshesRef.current.filter((m) => !drop.has(m.id)),
+              deletedMeshIds: Array.from(new Set([...deletedMeshIdsRef.current, ...ids])),
+              selectedMeshIds: selectedMeshIdsRef.current.filter((id) => !drop.has(id)),
+            });
+          },
+          selectMeshes: (ids) => {
+            selectedMeshIdsRef.current = ids;
+            setSelectedMeshIds(ids);
+          },
+          selectCurves: (ids) => {
+            selectedCurveIdsRef.current = ids;
+            setSelectedCurveIds(ids);
+          },
+          setHiddenMeshIds: (ids) => commit({ hiddenMeshIds: ids }),
+          setHiddenCurveIds: (ids) => commit({ hiddenCurveIds: ids }),
+          setLockedMeshIds: (ids) => commit({ lockedMeshIds: ids }),
+          setLockedCurveIds: (ids) => commit({ lockedCurveIds: ids }),
+          setLayers: (next) => commit({ layers: next }),
+          setActiveLayer: (layerName) => commit({ activeLayer: layerName }),
+          setAnnotations: (next) => {
+            annotationsRef.current = next;
+            setAnnotations(next);
+          },
+          setLayoutSheet: (next) => {
+            layoutSheetRef.current = next;
+            setLayoutSheet(next);
+          },
+          setLayoutOpen: (open) => setLayoutOpen(open),
+          setDisplayMode: (mode) => setDisplayMode(mode),
+          setCameraPreset: (preset) => setCameraPreset(preset),
+          setViewportLayout: (layout) => setViewportLayout(layout),
+          setClippingEnabled: (enabled, patch) => {
+            const next = { ...clippingPlaneRef.current, ...(patch ?? {}), enabled };
+            clippingPlaneRef.current = next;
+            setClippingPlane(next);
+          },
+          setTurntable: (on) => {
+            turntableRef.current = on;
+            setTurntable(on);
+          },
+          setPointsOn: (on) => setPointsOn(on),
+          setSceneLights: (lights) => {
+            sceneLightsRef.current = lights;
+            setSceneLights(lights);
+          },
+          setSelectedLightId: (id) => {
+            selectedLightIdRef.current = id;
+            setSelectedLightId(id);
+          },
+          setUvMappings: (mappings) => {
+            uvMappingsRef.current = mappings;
+            setUvMappings(mappings);
+          },
+          setMappingWidgetVisible: (visible) => {
+            mappingWidgetVisibleRef.current = visible;
+            setMappingWidgetVisible(visible);
+          },
+          setClipboard: (clip) => {
+            clipboardRef.current = clip;
+          },
+          setCplane: (cp) => {
+            cplaneRef.current = cp;
+            setCplane(cp);
+          },
+          getCplane: () => cplaneRef.current,
+          fitAll: () => setFitSignal((s) => s + 1),
+          fitSelected: () => setFitSelectedSignal((s) => s + 1),
+          captureViewport: () => setCaptureSignal((s) => s + 1),
+          openOptions: (section) => {
+            if (section) setOptionsSection(section);
+            setOptionsOpen(true);
+          },
+          clearUndo: () => {
+            pastRef.current = [];
+            futureRef.current = [];
+            setPast([]);
+            setFuture([]);
+          },
+          purgeRecordHistory: () => {
+            historyLinksRef.current.clear();
+          },
+          executeRaw: (raw) => {
+            actionsRef.current.executeRaw(raw);
+          },
+          repeatLast: () => {
+            const prevCommand = lastNonEnterCommandRef.current;
+            if (prevCommand) {
+              lastExecutedRef.current = { ...prevCommand, options: { ...prevCommand.options } };
+              setLastCommand(prevCommand.spec.name);
+              void executeParsed({ ...prevCommand, options: { ...prevCommand.options } });
+            } else {
+              actionsRef.current.repeatLast();
+            }
+          },
+          lastCommandName: () => lastNonEnterCommandRef.current?.spec.name ?? "",
+          commandNames: () => RHINO_COMMAND_CATALOG.map((specEntry) => specEntry.name),
+          downloadText: (filename, text) => {
+            try {
+              const blob = new Blob([text], { type: "application/json" });
+              const url = URL.createObjectURL(blob);
+              const anchor = document.createElement("a");
+              anchor.href = url;
+              anchor.download = filename;
+              document.body.appendChild(anchor);
+              anchor.click();
+              anchor.remove();
+              URL.revokeObjectURL(url);
+            } catch {
+              /* download is best-effort in the browser preview */
+            }
+          },
+          setStatus: (text) => setStatus(text),
           log: (kind, text) => log(kind, text),
         })
       ) {

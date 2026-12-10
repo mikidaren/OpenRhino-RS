@@ -3,20 +3,25 @@
 use std::collections::{BTreeMap, HashMap};
 
 use openrhino_geom::{
-    beam_between, csg_difference, csg_intersection, csg_union, extract_coplanar_face_region,
-    extrude_curve, inset_face_region, linear_array, make_box, make_cone, make_cylinder,
-    make_plane_surface, make_sphere, make_torus, mirror_mesh, pipe_curve, polar_array,
-    push_pull_face_region, split_mesh_by_plane, sweep_rect_along_curve, Curve, Plane, TriMesh,
-    Vec3,
+    beam_between, clash_detect_meshes, csg_difference, csg_intersection, csg_union,
+    export_clipping_drawing_svg, extract_clipping_drawing, extract_coplanar_face_region,
+    extrude_curve, hydrostatics_report, inset_face_region, linear_array, maelstrom_mesh,
+    make_box, make_cone, make_cylinder, make_plane_surface, make_sphere, make_torus, mirror_mesh,
+    pipe_curve, polar_array, push_pull_face_region, shrink_wrap_meshes, split_mesh_by_plane,
+    sweep_rect_along_curve, ClippingSectionPlane, Curve, HatchPattern, Plane, TriMesh, Vec3,
 };
 use openrhino_geom::drafting_r6::{
     contour_meshes, export_make2d_dxf, export_make2d_svg, make_2d_projection, section_meshes,
     silhouette_edges, Make2DView,
 };
 use openrhino_geom::solid_edit_r6::*;
-use openrhino_nurbs::{BrepFace, BrepSolid, ControlPoint, NurbsCurve, NurbsSurface};
+use openrhino_nurbs::{
+    elmo_rebuild_curve, global_edge_continuity, inflate_curve_2d, stretch_curve, BrepFace,
+    BrepSolid, ControlPoint, NurbsCurve, NurbsSurface,
+};
 use openrhino_subd::{
-    crease_edges, delete_face, remove_all_creases, scale_face, subdivide_cage, SubDMesh,
+    crease_edges, delete_face, quad_remesh_trimesh, remove_all_creases, scale_face,
+    subd_knife_cut, subd_multipipe, subd_soft_transform, subdivide_cage, SubDMesh,
 };
 use serde_json::{json, Value};
 
@@ -1114,13 +1119,15 @@ impl SceneDoc {
                     "Converted last SubD mesh '{name}' to NURBS ({face_count} patches)"
                 ))
             }
-            "booleanunion" | "union" | "csgunion" => {
+            "booleanunion" | "union" | "csgunion" | "meshbooleanunion" | "mesh_boolean_union" => {
                 self.apply_boolean(&parsed, "BooleanUnion", "union", csg_union)
             }
-            "booleandifference" | "diff" | "subtract" | "csgdiff" => {
+            "booleandifference" | "diff" | "subtract" | "csgdiff" | "meshbooleandifference"
+            | "mesh_boolean_difference" => {
                 self.apply_boolean(&parsed, "BooleanDifference", "difference", csg_difference)
             }
-            "booleanintersection" | "intersect" | "csgintersect" => {
+            "booleanintersection" | "intersect" | "csgintersect" | "meshbooleanintersection"
+            | "mesh_boolean_intersection" => {
                 self.apply_boolean(
                     &parsed,
                     "BooleanIntersection",
@@ -2036,6 +2043,323 @@ impl SceneDoc {
                 }
                 Ok(format!("Created {count} silhouette edge(s)"))
             }
+            "shrinkwrap" | "shrink_wrap" => {
+                // `ShrinkWrap [target_edge_len] [offset] [smooth_iters]`
+                // wraps every mesh in the document into one watertight mesh.
+                if self.meshes.is_empty() {
+                    return Err(
+                        "ShrinkWrap needs a mesh; create one with Box/Sphere first".to_string(),
+                    );
+                }
+                let target_edge_len = parsed.num(0, &["edge", "target_edge_len", "target", "resolution"], 0.5)?;
+                let offset = parsed.num(1, &["offset"], 0.0)?;
+                let smooth_raw = parsed.num(2, &["smooth", "smooth_iters", "iters", "iterations"], 2.0)?;
+                if !smooth_raw.is_finite() || smooth_raw < 0.0 {
+                    return Err("ShrinkWrap usage: ShrinkWrap [target_edge_len] [offset] [smooth_iters]".to_string());
+                }
+                require_positive("ShrinkWrap target_edge_len", target_edge_len)?;
+                let first = self.meshes[0].clone();
+                let mut result = shrink_wrap_meshes(&self.meshes, target_edge_len, offset, smooth_raw as usize)
+                    .map_err(|e| e.to_string())?;
+                result.id = first.id.clone();
+                result.layer = first.layer.clone();
+                result.color = first.color;
+                result.opacity = first.opacity;
+                result.roughness = first.roughness;
+                result.metalness = first.metalness;
+                result.name = if first.name.trim().is_empty() {
+                    "ShrinkWrap".to_string()
+                } else {
+                    format!("{}_ShrinkWrap", first.name)
+                };
+                let name = result.name.clone();
+                let tris = result.triangle_count();
+                self.meshes = vec![result];
+                Ok(format!("ShrinkWrap created '{name}' ({tris} triangles, edge={target_edge_len} offset={offset} smooth={} )", smooth_raw as usize))
+            }
+            "quadremesh" | "quad_remesh" => {
+                // `QuadRemesh [target_quads] [smooth_iters]` remeshes the
+                // last mesh into a quad-dominant SubD cage.
+                let source = self.meshes.last().cloned().ok_or_else(|| {
+                    "QuadRemesh needs a mesh; create one with Box/Sphere first".to_string()
+                })?;
+                let default_target = (source.triangle_count() / 2).max(6) as f64;
+                let target_raw = parsed.num(0, &["target", "target_quads", "quads", "count"], default_target)?;
+                let smooth_raw = parsed.num(1, &["smooth", "smooth_iters", "iters"], 0.0)?;
+                if !target_raw.is_finite() || target_raw < 1.0 || !smooth_raw.is_finite() || smooth_raw < 0.0 {
+                    return Err("QuadRemesh usage: QuadRemesh [target_quads] [smooth_iters]".to_string());
+                }
+                let remeshed = quad_remesh_trimesh(&source, target_raw as usize, smooth_raw as usize)
+                    .map_err(|e| e.to_string())?;
+                let faces = remeshed.face_count();
+                let name = remeshed.name.clone();
+                self.push_subd_mesh(remeshed);
+                Ok(format!("QuadRemesh created SubD '{name}' with {faces} face(s) (target {} smooth {})", target_raw as usize, smooth_raw as usize))
+            }
+            "multipipe" | "multi_pipe" | "subdmultipipe" | "subd_multipipe" => {
+                // `MultiPipe [radius] [struts]` builds a SubD pipe network
+                // around every curve in the document (each curve is a branch).
+                let polylines: Vec<Vec<Vec3>> = self.curves.iter().map(|c| c.points.clone()).filter(|p| p.len() >= 2).collect();
+                if polylines.is_empty() {
+                    return Err("MultiPipe needs at least one curve with 2+ points; create one with Line/Circle/Rectangle first".to_string());
+                }
+                let radius = parsed.num(0, &["radius", "r"], 0.5)?;
+                require_positive("MultiPipe radius", radius)?;
+                let struts_raw = parsed.num(1, &["struts", "segments", "segment_count"], 6.0)?;
+                if !struts_raw.is_finite() || struts_raw < 3.0 {
+                    return Err("MultiPipe usage: MultiPipe [radius] [struts>=3]".to_string());
+                }
+                let pipe = subd_multipipe(&polylines, radius, struts_raw as usize).map_err(|e| e.to_string())?;
+                let name = pipe.name.clone();
+                let faces = pipe.face_count();
+                self.push_subd_mesh(pipe);
+                Ok(format!("MultiPipe created SubD '{name}' from {} branch(es) r={radius} struts={} ({faces} faces)", polylines.len(), struts_raw as usize))
+            }
+            "knife" | "knifecut" | "knife_cut" | "subdknife" | "subd_knife" | "subdknifecut" | "subd_knife_cut" => {
+                // `Knife [origin] [normal]` cuts the last SubD cage with a plane.
+                let (origin, normal, _cap) = parse_slice_plane(&parsed)?;
+                let plane = Plane::from_origin_normal(origin, normal);
+                let current = self.subd_meshes.last().cloned().ok_or_else(|| {
+                    "Knife needs a SubD mesh; create one with SubDBox/SubDSphere first".to_string()
+                })?;
+                let result = subd_knife_cut(&current, &plane).map_err(|e| e.to_string())?;
+                if let Some(last) = self.subd_meshes.last_mut() {
+                    *last = result;
+                }
+                self.refresh_last_subd_display();
+                Ok(format!("Knife cut last SubD mesh with plane at ({}, {}, {}) normal ({}, {}, {})", origin.x, origin.y, origin.z, normal.x, normal.y, normal.z))
+            }
+            "softtransform" | "soft_transform" | "subdsofttransform" | "subd_soft_transform" => {
+                // `SoftTransform <center x,y,z> <delta x,y,z> [radius]`
+                // (or `center=`/`delta=`/`radius=` keys).
+                let center = parsed.vec_arg(Some(0), &["center", "centre", "at", "c"])?
+                    .unwrap_or(Vec3::zero());
+                // Delta is the second vector token unless given by key.
+                let delta_from_key = parsed.vec_arg(None, &["delta", "by", "move", "offset"])?;
+                let delta = match delta_from_key {
+                    Some(d) => Some(d),
+                    None => {
+                        let vectors: Vec<Vec3> = parsed.pos.iter()
+                            .filter(|t| t.contains(',') || t.starts_with('[') || t.starts_with('('))
+                            .map(|t| parse_vec3(t, "SoftTransform vector"))
+                            .collect::<CliResult<Vec<_>>>()?;
+                        vectors.get(1).copied()
+                    }
+                };
+                let delta = delta.ok_or_else(|| "SoftTransform usage: SoftTransform <center x,y,z> <delta x,y,z> [radius]".to_string())?;
+                let radius = match kv_num(&parsed, &["radius", "r"])? {
+                    Some(r) => r,
+                    None => {
+                        let number = parsed.pos.iter()
+                            .filter(|t| !t.contains(',') && !t.starts_with('[') && !t.starts_with('('))
+                            .next()
+                            .map(|t| parse_f64(t, "SoftTransform radius"))
+                            .transpose()?;
+                        number.unwrap_or(2.0)
+                    }
+                };
+                require_positive("SoftTransform radius", radius)?;
+                let current = self.subd_meshes.last().cloned().ok_or_else(|| {
+                    "SoftTransform needs a SubD mesh; create one with SubDBox/SubDSphere/SubDPlane first".to_string()
+                })?;
+                let result = subd_soft_transform(&current, center, radius, delta);
+                if let Some(last) = self.subd_meshes.last_mut() {
+                    *last = result;
+                }
+                self.refresh_last_subd_display();
+                Ok(format!("SoftTransform moved last SubD mesh around ({}, {}, {}) radius={radius} by ({}, {}, {})", center.x, center.y, center.z, delta.x, delta.y, delta.z))
+            }
+            "elmo" => {
+                // `Elmo [target_cps] [degree] [smooth_weight]` rebuilds the
+                // last NURBS curve.
+                let current = self.nurbs_curves.last().cloned().ok_or_else(|| {
+                    "Elmo needs a NURBS curve; create one with Line/Circle/Rectangle first".to_string()
+                })?;
+                let target_raw = parsed.num(0, &["cps", "count", "control_points", "points", "target"], current.control_points.len() as f64)?;
+                let degree_raw = parsed.num(1, &["degree", "deg"], current.degree as f64)?;
+                let smooth = parsed.num(2, &["smooth", "weight", "smooth_weight"], 0.0)?;
+                if !target_raw.is_finite() || target_raw < 2.0 || !degree_raw.is_finite() || degree_raw < 1.0 {
+                    return Err("Elmo usage: Elmo [target_cps>=2] [degree>=1] [smooth_weight]".to_string());
+                }
+                let rebuilt = elmo_rebuild_curve(&current, target_raw as usize, degree_raw as usize, smooth)
+                    .map_err(|e| e.to_string())?;
+                let cps = rebuilt.control_points.len();
+                let degree = rebuilt.degree;
+                if let Some(last) = self.nurbs_curves.last_mut() {
+                    *last = rebuilt;
+                }
+                Ok(format!("Elmo rebuilt last NURBS curve with {cps} control point(s) degree={degree} smooth={smooth}"))
+            }
+            "inflatecrv" | "inflate_crv" | "inflatecurve" | "inflate_curve" => {
+                // `InflateCrv [amount]` offsets the last NURBS curve in its plane.
+                let current = self.nurbs_curves.last().cloned().ok_or_else(|| {
+                    "InflateCrv needs a NURBS curve; create one with Line/Circle/Rectangle first".to_string()
+                })?;
+                let amount = parsed.num(0, &["amount", "dist", "distance", "offset"], 0.5)?;
+                let inflated = inflate_curve_2d(&current, amount).map_err(|e| e.to_string())?;
+                if let Some(last) = self.nurbs_curves.last_mut() {
+                    *last = inflated;
+                }
+                Ok(format!("InflateCrv inflated last NURBS curve by {amount}"))
+            }
+            "stretchcrv" | "stretch_crv" | "stretchcurve" | "stretch_curve" => {
+                // `StretchCrv [target_length] [start|end]` (end is default).
+                let current = self.nurbs_curves.last().cloned().ok_or_else(|| {
+                    "StretchCrv needs a NURBS curve; create one with Line/Circle/Rectangle first".to_string()
+                })?;
+                let from_end = if parsed.has_token(&["start"]) || parsed.kv.get("from").map(|v| v.eq_ignore_ascii_case("start")).unwrap_or(false) {
+                    false
+                } else {
+                    true
+                };
+                let default_len = current.approximate_length(65) * 1.5;
+                let target_len = parsed.num(0, &["length", "target", "target_len", "len"], default_len)?;
+                require_positive("StretchCrv target length", target_len)?;
+                let stretched = stretch_curve(&current, from_end, target_len).map_err(|e| e.to_string())?;
+                if let Some(last) = self.nurbs_curves.last_mut() {
+                    *last = stretched;
+                }
+                Ok(format!("StretchCrv stretched last NURBS curve to length {target_len} from {}", if from_end { "end" } else { "start" }))
+            }
+            "globaledgecontinuity" | "global_edge_continuity" => {
+                // `GlobalEdgeContinuity [g0_tol] [g1_tol_deg] [samples]`
+                // audits shared edges of every NURBS solid (read-only).
+                if self.nurbs_solids.is_empty() {
+                    return Err("GlobalEdgeContinuity needs a NURBS solid; create one with Box/Sphere first".to_string());
+                }
+                let g0_tol = parsed.num(0, &["g0", "g0_tol", "tol"], 1e-6)?;
+                let g1_tol = parsed.num(1, &["g1", "g1_tol", "g1_tol_deg", "angle"], 1.0)?;
+                let samples_raw = parsed.num(2, &["samples", "sample_count"], 9.0)?;
+                if !g0_tol.is_finite() || g0_tol < 0.0 || !g1_tol.is_finite() || g1_tol < 0.0 || !samples_raw.is_finite() || samples_raw < 2.0 {
+                    return Err("GlobalEdgeContinuity usage: GlobalEdgeContinuity [g0_tol] [g1_tol_deg] [samples>=2]".to_string());
+                }
+                let solids = self.nurbs_solids.clone();
+                let report = global_edge_continuity(&solids, g0_tol, g1_tol, samples_raw as usize);
+                Ok(format!("GlobalEdgeContinuity: {} shared edge(s), worst G0 gap {:.6}, worst G1 angle {:.3} deg, G0 {}, G1 {}", report.pairs.len(), report.worst_g0_gap, report.worst_g1_angle_deg, if report.all_pass_g0 { "pass" } else { "fail" }, if report.all_pass_g1 { "pass" } else { "fail" }))
+            }
+            "clash" => {
+                // `Clash [a] [b]` (read-only): reports whether two meshes clash.
+                let (index_a, index_b) = resolve_csg_pair(&self.meshes, &parsed, "Clash")?;
+                let mesh_a = self.meshes[index_a].clone();
+                let mesh_b = self.meshes[index_b].clone();
+                let clashing = clash_detect_meshes(&mesh_a, &mesh_b);
+                if clashing {
+                    Ok(format!("Clash detected between '{}' and '{}'", mesh_a.name, mesh_b.name))
+                } else {
+                    Ok(format!("No clash between '{}' and '{}'", mesh_a.name, mesh_b.name))
+                }
+            }
+            "hydrostatics" => {
+                // `Hydrostatics [water_z]` reports submerged volume/COB.
+                let mesh = self.meshes.last().cloned().ok_or_else(|| {
+                    "Hydrostatics needs a mesh; create one with Box/Sphere first".to_string()
+                })?;
+                let water_z = parsed.num(0, &["water_z", "waterline", "level", "z"], 0.0)?;
+                if !water_z.is_finite() {
+                    return Err("Hydrostatics usage: Hydrostatics [water_z]".to_string());
+                }
+                let (volume, cob) = hydrostatics_report(&mesh, water_z);
+                Ok(format!("Hydrostatics at water_z={water_z}: submerged volume {volume:.6}, centre of buoyancy ({:.6}, {:.6}, {:.6})", cob.x, cob.y, cob.z))
+            }
+            "maelstrom" => {
+                // `Maelstrom [angle_deg] [radius] [center]` twists the last mesh.
+                let angle = parsed.num(0, &["angle", "angle_deg", "degrees"], 90.0)?;
+                let radius = parsed.num(1, &["radius", "r"], 2.0)?;
+                let center = parsed.center(2)?;
+                if !angle.is_finite() || !radius.is_finite() || radius < 0.0 {
+                    return Err("Maelstrom usage: Maelstrom [angle_deg] [radius] [center x,y,z]".to_string());
+                }
+                let mesh = self.meshes.last_mut().ok_or_else(|| {
+                    "Maelstrom needs a mesh; create one with Box/Sphere first".to_string()
+                })?;
+                let name = mesh.name.clone();
+                let source = mesh.clone();
+                let result = maelstrom_mesh(&source, center, angle, radius);
+                let tris = result.triangle_count();
+                *mesh = result;
+                mesh.name = name.clone();
+                Ok(format!("Maelstrom twisted '{name}' by {angle} deg radius={radius} ({tris} triangles)"))
+            }
+            "clippingdrawing" | "clipping_drawing" => {
+                // `ClippingDrawing [origin] [normal] [depth] [out.svg]`
+                // (also `origin=`/`normal=`/`depth=`/`out=`/`name=` keys).
+                if self.meshes.is_empty() {
+                    return Err("ClippingDrawing needs a mesh; create one with Box/Sphere first".to_string());
+                }
+                let mut origin = parsed.vec_arg(None, &["origin", "at", "o"])?
+                    .unwrap_or(Vec3::zero());
+                let mut normal = parsed.vec_arg(None, &["normal", "n", "axis"])?
+                    .unwrap_or(Vec3::unit_z());
+                let mut depth = kv_num(&parsed, &["depth", "d"])?;
+                let mut out_path = parsed.kv.get("out").cloned();
+                let mut vectors: Vec<Vec3> = Vec::new();
+                for token in &parsed.pos {
+                    if token.contains(',') || token.starts_with('[') || token.starts_with('(') {
+                        vectors.push(parse_vec3(token, "ClippingDrawing vector")?);
+                    } else if let Ok(value) = token.parse::<f64>() {
+                        if depth.is_none() {
+                            depth = Some(value);
+                        }
+                    } else if out_path.is_none() {
+                        out_path = Some(token.clone());
+                    }
+                }
+                if vectors.len() > 2 {
+                    return Err("ClippingDrawing usage: ClippingDrawing [origin x,y,z] [normal x,y,z] [depth] [out.svg]".to_string());
+                }
+                if vectors.len() >= 1 {
+                    if parsed.kv.contains_key("origin") || parsed.kv.contains_key("at") || parsed.kv.contains_key("o") {
+                        normal = vectors[0];
+                    } else if parsed.kv.contains_key("normal") || parsed.kv.contains_key("n") || parsed.kv.contains_key("axis") {
+                        origin = vectors[0];
+                    } else {
+                        origin = vectors[0];
+                    }
+                }
+                if vectors.len() >= 2 {
+                    normal = vectors[1];
+                }
+                if normal == Vec3::zero() {
+                    return Err("ClippingDrawing normal must be a non-zero vector".to_string());
+                }
+                let depth = depth.unwrap_or(5.0);
+                if !depth.is_finite() || depth < 0.0 {
+                    return Err("ClippingDrawing usage: ClippingDrawing [origin x,y,z] [normal x,y,z] [depth>=0] [out.svg]".to_string());
+                }
+                let show_fill = !parsed.has_token(&["nofill", "no_fill"])
+                    && !matches!(parsed.kv.get("fill").map(|v| v.to_ascii_lowercase()).as_deref(), Some("false" | "0" | "no" | "off"));
+                let name = parsed.kv.get("name").cloned().unwrap_or_else(|| "ClippingDrawing".to_string());
+                let section = ClippingSectionPlane {
+                    id: name.clone(),
+                    name: name.clone(),
+                    plane: Plane::from_origin_normal(origin, normal),
+                    depth,
+                    hatch_pattern: HatchPattern::Parallel { spacing: 1.0, angle_deg: 45.0 },
+                    show_fill,
+                };
+                if let Some(path) = &out_path {
+                    let extension = std::path::Path::new(path)
+                        .extension()
+                        .and_then(|ext| ext.to_str())
+                        .map(|ext| ext.to_ascii_lowercase())
+                        .unwrap_or_default();
+                    if extension != "svg" {
+                        return Err(format!("ClippingDrawing out path must end in .svg, got '{extension}'"));
+                    }
+                }
+                let drawing = extract_clipping_drawing(&self.meshes, &section);
+                let cut_count = drawing.cut_curves.len();
+                let hatch_count = drawing.hatch_segments.len();
+                let background = drawing.background_make2d.segments.len();
+                self.curves.extend(drawing.cut_curves.clone());
+                let mut message = format!("ClippingDrawing '{name}': {cut_count} cut curve(s), {hatch_count} hatch segment(s), {background} background segment(s)");
+                if let Some(path) = out_path {
+                    let content = export_clipping_drawing_svg(&drawing, 297.0, 210.0);
+                    std::fs::write(&path, content).map_err(|e| format!("failed to write ClippingDrawing output {path}: {e}"))?;
+                    message.push_str(&format!("; exported to {path}"));
+                }
+                Ok(message)
+            }
             "make2d" => {
                 // `Make2D [top|front|right|perspective|4view] [out_path] [hidden]`
                 let include_hidden = parsed.kv.contains_key("hidden")
@@ -2112,7 +2436,10 @@ impl SceneDoc {
                  SubDBox, SubDSphere, SubDCylinder, SubDTorus, SubDPlane, SubDSubdivide, \
                  SubDExtrude, SubDInset, SubDCrease, SubDRemoveCrease, SubDScaleFace, \
                  SubDDeleteFace, SubDReflect, SubDTab, ToggleSubD, ToNURBS, \
-                 FilletEdge, ChamferEdge, Shell, WireCut, BooleanSplit, Cap, MergeCoplanar"
+                 FilletEdge, ChamferEdge, Shell, WireCut, BooleanSplit, Cap, MergeCoplanar, \
+                 ShrinkWrap, QuadRemesh, MultiPipe, Knife, SoftTransform, Elmo, InflateCrv, \
+                 StretchCrv, GlobalEdgeContinuity, Clash, Hydrostatics, Maelstrom, \
+                 MeshBooleanUnion, MeshBooleanDifference, MeshBooleanIntersection, ClippingDrawing"
             )),
         }
     }
@@ -3440,5 +3767,238 @@ mod tests {
 
         let _ = std::fs::remove_file(&svg_path);
         let _ = std::fs::remove_file(&dxf_path);
+    }
+
+    #[test]
+    fn cli_shrinkwrap_wraps_all_meshes_into_one() {
+        let mut doc = box_doc();
+        let message = doc.apply_command("ShrinkWrap 1 0.25 2").unwrap()["message"]
+            .as_str().unwrap().to_string();
+        assert!(message.contains("ShrinkWrap"), "{message}");
+        assert_eq!(doc.meshes.len(), 1);
+        assert!(doc.meshes[0].triangle_count() > 0);
+        let volume = mesh_volume(&doc.meshes[0]);
+        assert!(volume > 64.0 && volume < 95.0, "shrinkwrap volume {volume}");
+        assert!(SceneDoc::default().apply_command("ShrinkWrap").is_err());
+        assert!(box_doc().apply_command("ShrinkWrap 0").is_err());
+    }
+
+    #[test]
+    fn cli_quadremesh_creates_subd_from_last_mesh() {
+        let mut doc = box_doc();
+        let message = doc.apply_command("QuadRemesh 6 0").unwrap()["message"]
+            .as_str().unwrap().to_string();
+        assert!(message.contains("QuadRemesh"), "{message}");
+        assert_eq!(doc.subd_meshes.len(), 1);
+        assert!(doc.subd_meshes[0].face_count() >= 4);
+        doc.subd_meshes[0].validate().unwrap();
+        assert!(SceneDoc::default().apply_command("QuadRemesh").is_err());
+    }
+
+    #[test]
+    fn cli_multipipe_builds_subd_tube_from_curves() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Line 0,0,0 3,0,0").unwrap();
+        doc.apply_command("Line 3,0,0 3,3,0").unwrap();
+        let message = doc.apply_command("MultiPipe 0.5 6").unwrap()["message"]
+            .as_str().unwrap().to_string();
+        assert!(message.contains("MultiPipe"), "{message}");
+        assert_eq!(doc.subd_meshes.len(), 1);
+        assert!(doc.subd_meshes[0].is_closed());
+        doc.subd_meshes[0].validate().unwrap();
+        assert!(SceneDoc::default().apply_command("MultiPipe").is_err());
+    }
+
+    #[test]
+    fn cli_knife_cuts_last_subd_mesh() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("SubDBox 4 4 4").unwrap();
+        let faces_before = doc.subd_meshes[0].face_count();
+        let message = doc.apply_command("Knife 0,0,0 0,0,1").unwrap()["message"]
+            .as_str().unwrap().to_string();
+        assert!(message.contains("Knife"), "{message}");
+        assert!(doc.subd_meshes[0].face_count() > 0);
+        assert_ne!(doc.subd_meshes[0].face_count(), faces_before);
+        doc.subd_meshes[0].validate().unwrap();
+        assert!(box_doc().apply_command("Knife").is_err());
+    }
+
+    #[test]
+    fn cli_soft_transform_moves_subd_vertices_within_radius() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("SubDPlane 4 4 3 3").unwrap();
+        let message = doc.apply_command("SoftTransform 0,0,0 0,0,1 3").unwrap()["message"]
+            .as_str().unwrap().to_string();
+        assert!(message.contains("SoftTransform"), "{message}");
+        let max_z = doc.subd_meshes[0].vertices.iter().map(|p| p.z).fold(f64::NEG_INFINITY, f64::max);
+        assert!(max_z > 0.01 && max_z <= 1.0, "soft transform max_z {max_z}");
+        assert!(box_doc().apply_command("SoftTransform 0,0,0 0,0,1 2").is_err());
+    }
+
+    #[test]
+    fn cli_elmo_rebuilds_last_nurbs_curve() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Line 0,0,0 10,0,0").unwrap();
+        let message = doc.apply_command("Elmo 6 3 0").unwrap()["message"]
+            .as_str().unwrap().to_string();
+        assert!(message.contains("Elmo"), "{message}");
+        let rebuilt = &doc.nurbs_curves.last().unwrap();
+        assert_eq!(rebuilt.control_points.len(), 6);
+        assert_eq!(rebuilt.degree, 3);
+        approx_tol(rebuilt.evaluate(0.0).distance(Vec3::zero()), 0.0, 1e-6);
+        approx_tol(rebuilt.evaluate(1.0).x, 10.0, 1e-6);
+        assert!(doc.apply_command("Elmo 1 3 0").is_err());
+        assert!(SceneDoc::default().apply_command("Elmo").is_err());
+    }
+
+    #[test]
+    fn cli_inflatecrv_offsets_last_nurbs_curve() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Circle 2").unwrap();
+        let message = doc.apply_command("InflateCrv 0.5").unwrap()["message"]
+            .as_str().unwrap().to_string();
+        assert!(message.contains("InflateCrv"), "{message}");
+        let inflated = doc.nurbs_curves.last().unwrap();
+        approx_tol(inflated.evaluate(0.0).length(), 2.5, 0.02);
+        approx_tol(inflated.evaluate(0.5).length(), 2.5, 0.02);
+        assert!(SceneDoc::default().apply_command("InflateCrv").is_err());
+    }
+
+    #[test]
+    fn cli_stretchcrv_stretches_last_nurbs_curve() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Line 0,0,0 10,0,0").unwrap();
+        let message = doc.apply_command("StretchCrv 15 end").unwrap()["message"]
+            .as_str().unwrap().to_string();
+        assert!(message.contains("StretchCrv"), "{message}");
+        let stretched = doc.nurbs_curves.last().unwrap();
+        approx_tol(stretched.approximate_length(65), 15.0, 1e-6);
+        approx_tol(stretched.evaluate(1.0).x, 15.0, 1e-6);
+
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Line 0,0,0 10,0,0").unwrap();
+        doc.apply_command("StretchCrv 4 start").unwrap();
+        let shrunk = doc.nurbs_curves.last().unwrap();
+        approx_tol(shrunk.approximate_length(65), 4.0, 1e-6);
+        approx_tol(shrunk.evaluate(1.0).x, 10.0, 1e-6);
+
+        // Closed curves cannot be stretched.
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Circle 2").unwrap();
+        assert!(doc.apply_command("StretchCrv 20").is_err());
+    }
+
+    #[test]
+    fn cli_global_edge_continuity_reports_box_edges() {
+        let mut doc = box_doc();
+        let message = doc.apply_command("GlobalEdgeContinuity 0.01 95 9").unwrap()["message"]
+            .as_str().unwrap().to_string();
+        assert!(message.contains("GlobalEdgeContinuity"), "{message}");
+        assert!(message.contains("shared edge"), "{message}");
+        assert!(message.contains("G0 pass"), "{message}");
+        assert!(SceneDoc::default().apply_command("GlobalEdgeContinuity").is_err());
+        assert!(box_doc().apply_command("GlobalEdgeContinuity -1").is_err());
+    }
+
+    #[test]
+    fn cli_clash_detects_overlap_and_misses_far_meshes() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Box 4 4 4").unwrap();
+        doc.apply_command("Box 4 4 4 1,0,0").unwrap();
+        let message = doc.apply_command("Clash").unwrap()["message"]
+            .as_str().unwrap().to_string();
+        assert!(message.contains("Clash detected"), "{message}");
+
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Box 4 4 4").unwrap();
+        doc.apply_command("Box 4 4 4 20,0,0").unwrap();
+        let message = doc.apply_command("Clash").unwrap()["message"]
+            .as_str().unwrap().to_string();
+        assert!(message.contains("No clash"), "{message}");
+
+        assert!(box_doc().apply_command("Clash").is_err());
+    }
+
+    #[test]
+    fn cli_hydrostatics_reports_submerged_volume() {
+        let mut doc = box_doc();
+        let message = doc.apply_command("Hydrostatics 0").unwrap()["message"]
+            .as_str().unwrap().to_string();
+        assert!(message.contains("Hydrostatics"), "{message}");
+        assert!(message.contains("volume 32."), "{message}");
+
+        let message = doc.apply_command("Hydrostatics 5").unwrap()["message"]
+            .as_str().unwrap().to_string();
+        assert!(message.contains("volume 64."), "{message}");
+        let message = doc.apply_command("Hydrostatics -5").unwrap()["message"]
+            .as_str().unwrap().to_string();
+        assert!(message.contains("volume 0."), "{message}");
+        assert!(SceneDoc::default().apply_command("Hydrostatics").is_err());
+    }
+
+    #[test]
+    fn cli_maelstrom_twists_last_mesh() {
+        let mut doc = box_doc();
+        let before: Vec<Vec3> = doc.meshes[0].positions.iter().map(|p| Vec3::from_f32(*p)).collect();
+        let message = doc.apply_command("Maelstrom 90 10").unwrap()["message"]
+            .as_str().unwrap().to_string();
+        assert!(message.contains("Maelstrom"), "{message}");
+        assert_eq!(doc.meshes[0].triangle_count(), 12);
+        let moved = doc.meshes[0].positions.iter().map(|p| Vec3::from_f32(*p)).zip(before.iter())
+            .any(|(a, b)| a.distance(*b) > 0.1);
+        assert!(moved, "maelstrom should move vertices");
+        assert!(box_doc().apply_command("Maelstrom 90 -1").is_err());
+        assert!(SceneDoc::default().apply_command("Maelstrom").is_err());
+    }
+
+    #[test]
+    fn cli_mesh_boolean_commands_union_difference_intersection() {
+        for (command, expected) in [
+            ("MeshBooleanUnion", 96.0),
+            ("MeshBooleanDifference", 32.0),
+            ("MeshBooleanIntersection", 32.0),
+        ] {
+            let mut doc = SceneDoc::default();
+            doc.apply_command("Box 4 4 4").unwrap();
+            doc.apply_command("Box 4 4 4 2,0,0").unwrap();
+            let message = doc.apply_command(command).unwrap()["message"]
+                .as_str().unwrap().to_string();
+            assert!(message.contains("Boolean"), "{command}: {message}");
+            assert_eq!(doc.meshes.len(), 1, "{command}");
+            approx_tol(mesh_volume(&doc.meshes[0]), expected, 0.5);
+        }
+    }
+
+    #[test]
+    fn cli_clipping_drawing_cuts_and_exports_svg() {
+        let svg_path = std::env::temp_dir().join(format!(
+            "openrhino_cli_scene_clipping_{}.svg",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&svg_path);
+
+        let mut doc = box_doc();
+        let curves_before = doc.curves.len();
+        let message = doc
+            .apply_command(&format!("ClippingDrawing 0,0,0 0,0,1 5 {}", svg_path.display()))
+            .unwrap()["message"]
+            .as_str().unwrap().to_string();
+        assert!(message.contains("ClippingDrawing"), "{message}");
+        assert!(message.contains("cut curve"), "{message}");
+        assert!(doc.curves.len() > curves_before, "cut curves should be added: {message}");
+        let svg = std::fs::read_to_string(&svg_path).unwrap();
+        assert!(svg.contains("<svg"), "missing svg root");
+
+        // Defaults (xy plane through origin) also cut the box.
+        let mut doc = box_doc();
+        let message = doc.apply_command("ClippingDrawing").unwrap()["message"]
+            .as_str().unwrap().to_string();
+        assert!(message.contains("ClippingDrawing"), "{message}");
+        assert!(!doc.curves.is_empty());
+
+        assert!(SceneDoc::default().apply_command("ClippingDrawing").is_err());
+        assert!(box_doc().apply_command("ClippingDrawing 0,0,0 0,0,1 5 out.png").is_err());
+
+        let _ = std::fs::remove_file(&svg_path);
     }
 }
