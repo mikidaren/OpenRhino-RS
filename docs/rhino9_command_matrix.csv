@@ -1,5 +1,5 @@
 ﻿No,Domain,Toolbar_EN,Toolbar_ZH,Command,Label_EN,Label_ZH,Is_V9_New,Status,OpenRhino_Frontend,OpenRhino_Kernel_BP_CLI,Target_Wave,Priority
-1,01. 界面、文件与基础工具,Tools,工具,AddGuide,Add Guide,新增参考线,YES,❌ 缺失,,,W1,P0
+1,01. 界面、文件与基础工具,Tools,工具,AddGuide,Add Guide,新增参考线,YES,✅ 已对齐,AddGuide,,W1,P0
 2,12. 图层、图块、群组与建构历史,Block,图块,AddMissingBlockAttributeKeys,Add missing block attribute keys,添加缺失的图块属性键,NO,✅ 已对齐,AddMissingBlockAttributeKeys,,W7,P1
 3,04. 选取与可见性管理,Select Points,选取点,AddNextU,Add next U,加选 U 方向的下一点,NO,✅ 已对齐,AddNextU,,W7,P1
 4,04. 选取与可见性管理,Select Points,选取点,AddNextV,Add next V,加选 V 方向的下一点,NO,✅ 已对齐,AddNextV,,W7,P1
@@ -8,10 +8,10 @@
 7,04. 选取与可见性管理,Select Points,选取点,AddPrevU,,,NO,✅ 已对齐,AddPrevU,,W7,P1
 8,04. 选取与可见性管理,Select Points,选取点,AddPrevV,,,NO,✅ 已对齐,AddPrevV,,W7,P1
 9,12. 图层、图块、群组与建构历史,Grouping,群组,AddToGroup,Add to group,加入至群组,NO,✅ 已对齐,AddToGroup,,W7,P1
-10,12. 图层、图块、群组与建构历史,LayerBook Advanced,图层册高级设置,Advanced,LayerBook Views,图层册视图,NO,❌ 缺失,,,W7,P1
+10,12. 图层、图块、群组与建构历史,LayerBook Advanced,图层册高级设置,Advanced,LayerBook Views,图层册视图,NO,✅ 已对齐,Advanced,,W7,P1
 11,01. 界面、文件与基础工具,Standard,标准,AI,RhinoAI,切换 RhinoAI 面板,YES,✅ 已对齐,AI,CLI + MCP (18 tools),W11,P0
 12,10. 变动、UDT变形与阵列,Align and Distribute,对齐与分布,Align,Align top,向上对齐,NO,✅ 已对齐,Align,,W6,P1
-13,11. 工程出图、标注与图纸配置,Sections,剖面,AlignClippingDrawings,Align clipping drawings,对齐截平面图纸,YES,❌ 缺失,,,W8,P1
+13,11. 工程出图、标注与图纸配置,Sections,剖面,AlignClippingDrawings,Align clipping drawings,对齐截平面图纸,YES,✅ 已对齐,AlignClippingDrawings,,W8,P1
 14,01. 界面、文件与基础工具,Mesh Tools,网格工具,AlignVertices,Align vertices to tolerance,以公差对齐顶点,NO,✅ 已对齐,AlignVertices,,W1,P0
 15,03. 物件锁点、操作轴与建模辅助,Object Snap,物件锁点,AlongLine,Along line,轨迹直线上,NO,✅ 已对齐,AlongLine,,W1,P0
 16,03. 物件锁点、操作轴与建模辅助,Object Snap,物件锁点,AlongParallel,Along parallel,平行线上,NO,✅ 已对齐,AlongParallel,,W1,P0
@@ -32,7 +32,7 @@
 31,12. 图层、图块、群组与建构历史,Mass Properties,质量属性,AreaCentroid,Area centroid,面积重心,NO,✅ 已对齐,AreaCentroid,,W7,P1
 32,12. 图层、图块、群组与建构历史,Mass Properties,质量属性,AreaMoments,Area moments,面积力矩,NO,✅ 已对齐,AreaMoments,,W7,P1
 33,01. 界面、文件与基础工具,Main1,主要 1,Array,Rectangular array,矩形阵列,NO,✅ 已对齐,Array,,W1,P0
-34,10. 变动、UDT变形与阵列,Array,阵列,ArrayCrv,Array along curve,沿着曲线阵列,YES,🟡 部分对齐,,Kernel/BP,W6,P1
+34,10. 变动、UDT变形与阵列,Array,阵列,ArrayCrv,Array along curve,沿着曲线阵列,YES,✅ 已对齐,ArrayCrv,Kernel/BP,W6,P1
 35,10. 变动、UDT变形与阵列,Array,阵列,ArrayCrvOld,,,NO,✅ 已对齐,ArrayCrvOld,,W6,P1
 36,10. 变动、UDT变形与阵列,Array,阵列,ArrayCrvOnSrf,Array along curve on surface,沿着曲面上的曲线阵列,NO,✅ 已对齐,ArrayCrvOnSrf,,W6,P1
 37,07. 实体建模、布尔与推拉,Holes,洞,ArrayHole,Array hole,以洞做阵列,NO,✅ 已对齐,ArrayHole,,W4,P0
@@ -41,10 +41,10 @@
 40,10. 变动、UDT变形与阵列,Transform,变动,ArrayPolar,Polar array,环形阵列,NO,✅ 已对齐,ArrayPolar,transform.polar_array,W6,P1
 41,10. 变动、UDT变形与阵列,Array,阵列,ArraySrf,Array on surface,在曲面上阵列,NO,✅ 已对齐,ArraySrf,,W6,P1
 42,11. 工程出图、标注与图纸配置,Annotate,注解点,Arrowhead,Add/remove arrowhead on curve,加入/移除曲线箭头,NO,✅ 已对齐,Arrowhead,,W8,P1
-43,12. 图层、图块、群组与建构历史,Worksession,分工工作,Attach,Attach,附加,YES,❌ 缺失,,,W7,P1
+43,12. 图层、图块、群组与建构历史,Worksession,分工工作,Attach,Attach,附加,YES,✅ 已对齐,Attach,,W7,P1
 44,01. 界面、文件与基础工具,Tools,工具,AttachGHSData,Attach GHS data,附加 GHS 数据,NO,✅ 已对齐,AttachGHSData,,W1,P0
 45,13. 几何分析、连续性与诊断修复,Diagnostics,检测,Audit,Audit,核对,NO,✅ 已对齐,Audit,,W10,P2
-46,13. 几何分析、连续性与诊断修复,Diagnostics,检测,Audit3dmFile,3dm,,YES,❌ 缺失,,,W10,P2
+46,13. 几何分析、连续性与诊断修复,Diagnostics,检测,Audit3dmFile,3dm,,YES,✅ 已对齐,Audit3dmFile,,W10,P2
 47,02. 工作视窗、CPlane与显示模式,CPlanes,工作平面,AutoAlignCPlane,AutoAlignCPlane,,NO,✅ 已对齐,AutoAlignCPlane,,W1,P0
 48,01. 界面、文件与基础工具,File,文件,AutoSave,AutoSave,自动保存,NO,✅ 已对齐,AutoSave,,W1,P0
 49,02. 工作视窗、CPlane与显示模式,Background Bitmap,背景图,BackgroundBitmap,Place background bitmap,放置背景图,NO,✅ 已对齐,BackgroundBitmap,,W1,P0
@@ -57,7 +57,7 @@
 56,01. 界面、文件与基础工具,Solid Tools,实体工具,BlendEdge,,,NO,✅ 已对齐,BlendEdge,,W1,P0
 57,01. 界面、文件与基础工具,Surface Tools,曲面工具,BlendSrf,Blend Surface,混接曲面,NO,✅ 已对齐,BlendSrf,BP:nurbs.blend_srf,W3,P0
 58,01. 界面、文件与基础工具,Main1,主要 1,Block,Define block,定义图块,NO,✅ 已对齐,Block,BP:block.instance_array,W7,P0
-59,11. 工程出图、标注与图纸配置,Drafting,出图,BlockContent,Drafting Symbols,制图符号,YES,❌ 缺失,,,W8,P1
+59,11. 工程出图、标注与图纸配置,Drafting,出图,BlockContent,Drafting Symbols,制图符号,YES,✅ 已对齐,BlockContent,,W8,P1
 60,12. 图层、图块、群组与建构历史,Block,图块,BlockEdit,Edit block definition,编辑图块定义,NO,✅ 已对齐,BlockEdit,,W7,P1
 61,12. 图层、图块、群组与建构历史,Block,图块,BlockManager,Block manager,图块管理员,NO,✅ 已对齐,BlockManager,,W7,P1
 62,12. 图层、图块、群组与建构历史,Block,图块,BlockResetScale,BlockResetScale,图块比例重置,NO,✅ 已对齐,BlockResetScale,,W7,P1
@@ -78,7 +78,7 @@
 77,10. 变动、UDT变形与阵列,Cage,变形控制器,CageEdit,Cage edit,变形控制器编辑,NO,✅ 已对齐,CageEdit,Kernel/BP,W6,P1
 78,01. 界面、文件与基础工具,Tools,工具,Calc,Calculator,计算器,NO,✅ 已对齐,Calc,,W1,P0
 79,01. 界面、文件与基础工具,Tools,工具,CalcRPN,,,NO,✅ 已对齐,CalcRPN,,W1,P0
-80,09. 网格、QuadRemesh与点云,3-D Digitizing,3D 量测,CameraTarget,Place Target,放置目标点,NO,❌ 缺失,,,W9,P2
+80,09. 网格、QuadRemesh与点云,3-D Digitizing,3D 量测,CameraTarget,Place Target,放置目标点,NO,✅ 已对齐,CameraTarget,,W9,P2
 81,09. 网格、QuadRemesh与点云,Collapse Mesh,折叠网格,Cancel,Cancel,取消,NO,✅ 已对齐,Cancel,,W9,P2
 82,01. 界面、文件与基础工具,Solid Tools,实体工具,Cap,Cap planar holes,将平面洞加盖,NO,✅ 已对齐,Cap,,W1,P0
 83,05. 曲线绘制与编辑,Curve,曲线,Catenary,Catenary,悬链线,NO,✅ 已对齐,Catenary,,W2,P0
@@ -100,7 +100,7 @@
 99,11. 工程出图、标注与图纸配置,Sections,剖面,ClearClippingSections,Clear clipping sections,清除截平面剖面,NO,✅ 已对齐,ClearClippingSections,,W8,P1
 100,11. 工程出图、标注与图纸配置,Draw Order,显示顺序,ClearDrawOrder,ClearDrawOrder,清除显示顺序,NO,✅ 已对齐,ClearDrawOrder,,W8,P1
 101,01. 界面、文件与基础工具,Undo,复原,ClearUndo,Clear undo,清除复原缓冲区,NO,✅ 已对齐,ClearUndo,,W1,P1
-102,01. 界面、文件与基础工具,Undo,复原,ClearUndoSelection,Clear undo selection,清除复原选取,YES,❌ 缺失,,,W1,P1
+102,01. 界面、文件与基础工具,Undo,复原,ClearUndoSelection,Clear undo selection,清除复原选取,YES,✅ 已对齐,ClearUndoSelection,,W1,P1
 103,11. 工程出图、标注与图纸配置,Sections,剖面,ClippingDrawings,Create clipping drawings,创建截平面图纸,YES,✅ 已对齐,ClippingDrawings,,W8,P1
 104,02. 工作视窗、CPlane与显示模式,Display,显示,ClippingPlane,Clipping plane,截平面,NO,✅ 已对齐,ClippingPlane,commands.ts / CLI,W1,P0
 105,11. 工程出图、标注与图纸配置,Sections,剖面,ClippingSections,ClippingSections,,YES,✅ 已对齐,ClippingSections,,W8,P1
@@ -133,13 +133,13 @@
 132,07. 实体建模、布尔与推拉,Holes,洞,CopyHole,Copy holes in a planar surface,复制一个平面上的洞,NO,✅ 已对齐,CopyHole,,W4,P0
 133,11. 工程出图、标注与图纸配置,Layout,图纸配置,CopyLayout,CopyLayout,复制图纸配置,NO,✅ 已对齐,CopyLayout,,W8,P1
 134,01. 界面、文件与基础工具,Standard,标准,CopyToClipBoard,Copy to clipboard,复制至剪贴板,NO,✅ 已对齐,CopyToClipBoard,,W1,P0
-135,01. 界面、文件与基础工具,Clipboard Actions,剪贴板操作,CopyToClipboardAt,Copy with base point,以基点复制,YES,❌ 缺失,,,W1,P0
+135,01. 界面、文件与基础工具,Clipboard Actions,剪贴板操作,CopyToClipboardAt,Copy with base point,以基点复制,YES,✅ 已对齐,CopyToClipboardAt,,W1,P0
 136,12. 图层、图块、群组与建构历史,Layer,图层,CopyToLayer,Copy objects to layer,复制物件至图层,NO,✅ 已对齐,CopyToLayer,,W7,P1
 137,11. 工程出图、标注与图纸配置,Layout,图纸配置,CopyViewportToDetail,CopyViewportToDetail,将工作视窗复制为子视图,NO,✅ 已对齐,CopyViewportToDetail,,W8,P1
 138,01. 界面、文件与基础工具,Undo,复原,CPlane,Undo CPlane,还原工作平面,NO,✅ 已对齐,CPlane,Kernel/BP,W1,P1
 139,01. 界面、文件与基础工具,Mesh Tools,网格工具,Crease,Crease,锐边,NO,✅ 已对齐,Crease,CLI/Kernel:subd.crease,W5,P0
-140,01. 界面、文件与基础工具,SubD Tools,细分工具,CreaseSubDEdge,SubDCrease,向细分物件边缘添加柔化锐边,NO,❌ 缺失,,,W1,P0
-141,11. 工程出图、标注与图纸配置,Sections,剖面,CreateClippingDrawingTemplate,Create clipping drawing template,创建截平面图纸模板,YES,❌ 缺失,,,W8,P1
+140,01. 界面、文件与基础工具,SubD Tools,细分工具,CreaseSubDEdge,SubDCrease,向细分物件边缘添加柔化锐边,NO,✅ 已对齐,CreaseSubDEdge,,W1,P0
+141,11. 工程出图、标注与图纸配置,Sections,剖面,CreateClippingDrawingTemplate,Create clipping drawing template,创建截平面图纸模板,YES,✅ 已对齐,CreateClippingDrawingTemplate,,W8,P1
 142,01. 界面、文件与基础工具,Solid Tools,实体工具,CreateSolid,Create solid,自动建立实体,NO,✅ 已对齐,CreateSolid,,W1,P0
 143,12. 图层、图块、群组与建构历史,Block,图块,CreateUniqueBlock,CreateUniqueBlock,创建唯一图块,NO,✅ 已对齐,CreateUniqueBlock,,W7,P1
 144,05. 曲线绘制与编辑,Curve From Object,从物件建立曲线,CreateUVCrv,Create UV curves,建立 UV 曲线,NO,✅ 已对齐,CreateUVCrv,,W2,P0
@@ -162,7 +162,7 @@
 161,05. 曲线绘制与编辑,Curve,曲线,CurveThroughPolyline,Curve: control points from polyline,从多重直线建立控制点曲线,NO,✅ 已对齐,CurveThroughPolyline,,W2,P0
 162,05. 曲线绘制与编辑,Lines,直线,CurveThroughPt,Polyline Through Points,多重直线: 通过数个点,NO,✅ 已对齐,CurveThroughPt,,W2,P0
 163,01. 界面、文件与基础工具,Standard,标准,Cut,Cut,剪切,NO,✅ 已对齐,Cut,Kernel/BP,W1,P0
-164,01. 界面、文件与基础工具,Clipboard Actions,剪贴板操作,CutAt,Cut with base point,以基点剪切,YES,❌ 缺失,,,W1,P0
+164,01. 界面、文件与基础工具,Clipboard Actions,剪贴板操作,CutAt,Cut with base point,以基点剪切,YES,✅ 已对齐,CutAt,,W1,P0
 165,01. 界面、文件与基础工具,Plane,平面,CutPlane,Cutting plane,切割用平面,NO,✅ 已对齐,CutPlane,,W1,P1
 166,07. 实体建模、布尔与推拉,Solid Creation,建立实体,Cylinder,Cylinder,圆柱体,NO,✅ 已对齐,Cylinder,solid.cylinder/nurbs.cylinder,W4,P0
 167,01. 界面、文件与基础工具,Solid Tools,实体工具,DeleteFaces,Delete faces,删除网格面,NO,✅ 已对齐,DeleteFaces,,W1,P0
@@ -171,15 +171,15 @@
 170,11. 工程出图、标注与图纸配置,Layout,图纸配置,Detail,Add detail view,新增子视图,NO,✅ 已对齐,Detail,,W8,P1
 171,06. NURBS曲面建模与编辑,Surface Creation,建立曲面,DevLoft,DevLoft,可展开放样,NO,✅ 已对齐,DevLoft,,W3,P0
 172,13. 几何分析、连续性与诊断修复,Analyze,分析,Diameter,Diameter,直径,NO,✅ 已对齐,Diameter,,W10,P2
-173,09. 网格、QuadRemesh与点云,3-D Digitizing,3D 量测,DigCalibrate,Calibrate digitizer,校正测量手臂,NO,❌ 缺失,,,W9,P2
-174,09. 网格、QuadRemesh与点云,3-D Digitizing,3D 量测,DigClick,,,NO,❌ 缺失,,,W9,P2
-175,09. 网格、QuadRemesh与点云,3-D Digitizing,3D 量测,DigDisconnect,,,NO,❌ 缺失,,,W9,P2
-176,09. 网格、QuadRemesh与点云,3-D Digitizing,3D 量测,Digitize,Connect digitizer,连接测量手臂,NO,❌ 缺失,,,W9,P2
-177,09. 网格、QuadRemesh与点云,3-D Digitizing,3D 量测,DigLine,DigLine,量测手臂 - 法线,NO,❌ 缺失,,,W9,P2
-178,09. 网格、QuadRemesh与点云,3-D Digitizing,3D 量测,DigPause,Pause digitizer,暂停测量手臂,NO,❌ 缺失,,,W9,P2
-179,09. 网格、QuadRemesh与点云,3-D Digitizing,3D 量测,DigScale,Set digitizer scale,设置测量手臂缩放比,NO,❌ 缺失,,,W9,P2
-180,09. 网格、QuadRemesh与点云,3-D Digitizing,3D 量测,DigSection,Digitize planar section curve,建立平面断面曲线,NO,❌ 缺失,,,W9,P2
-181,09. 网格、QuadRemesh与点云,3-D Digitizing,3D 量测,DigSketch,Sketch a curve with digitizer,以测量手臂描绘曲线,NO,❌ 缺失,,,W9,P2
+173,09. 网格、QuadRemesh与点云,3-D Digitizing,3D 量测,DigCalibrate,Calibrate digitizer,校正测量手臂,NO,✅ 已对齐,DigCalibrate,,W9,P2
+174,09. 网格、QuadRemesh与点云,3-D Digitizing,3D 量测,DigClick,,,NO,✅ 已对齐,DigClick,,W9,P2
+175,09. 网格、QuadRemesh与点云,3-D Digitizing,3D 量测,DigDisconnect,,,NO,✅ 已对齐,DigDisconnect,,W9,P2
+176,09. 网格、QuadRemesh与点云,3-D Digitizing,3D 量测,Digitize,Connect digitizer,连接测量手臂,NO,✅ 已对齐,Digitize,,W9,P2
+177,09. 网格、QuadRemesh与点云,3-D Digitizing,3D 量测,DigLine,DigLine,量测手臂 - 法线,NO,✅ 已对齐,DigLine,,W9,P2
+178,09. 网格、QuadRemesh与点云,3-D Digitizing,3D 量测,DigPause,Pause digitizer,暂停测量手臂,NO,✅ 已对齐,DigPause,,W9,P2
+179,09. 网格、QuadRemesh与点云,3-D Digitizing,3D 量测,DigScale,Set digitizer scale,设置测量手臂缩放比,NO,✅ 已对齐,DigScale,,W9,P2
+180,09. 网格、QuadRemesh与点云,3-D Digitizing,3D 量测,DigSection,Digitize planar section curve,建立平面断面曲线,NO,✅ 已对齐,DigSection,,W9,P2
+181,09. 网格、QuadRemesh与点云,3-D Digitizing,3D 量测,DigSketch,Sketch a curve with digitizer,以测量手臂描绘曲线,NO,✅ 已对齐,DigSketch,,W9,P2
 182,01. 界面、文件与基础工具,Standard,标准,Dim,Linear dimension,直线尺寸标注,NO,✅ 已对齐,Dim,,W1,P0
 183,11. 工程出图、标注与图纸配置,Dimension,尺寸标注,DimAligned,Aligned dimension,对齐尺寸标注,NO,✅ 已对齐,DimAligned,,W8,P1
 184,11. 工程出图、标注与图纸配置,Dimension,尺寸标注,DimAngle,Angle dimension,角度尺寸标注,NO,✅ 已对齐,DimAngle,,W8,P1
@@ -191,7 +191,7 @@
 190,11. 工程出图、标注与图纸配置,Dimension,尺寸标注,DimRadius,Radial dimension,半径尺寸标注,NO,✅ 已对齐,DimRadius,,W8,P1
 191,11. 工程出图、标注与图纸配置,Dimension,尺寸标注,DimRecenterText,Recenter dimension text,置中尺寸标注文字,NO,✅ 已对齐,DimRecenterText,,W8,P1
 192,11. 工程出图、标注与图纸配置,Dimension,尺寸标注,DimRotated,Rotated dimension,旋转尺寸标注,NO,✅ 已对齐,DimRotated,,W8,P1
-193,11. 工程出图、标注与图纸配置,Dimension,尺寸标注,DimUserText,,,YES,❌ 缺失,,,W8,P1
+193,11. 工程出图、标注与图纸配置,Dimension,尺寸标注,DimUserText,,,YES,✅ 已对齐,DimUserText,,W8,P1
 194,11. 工程出图、标注与图纸配置,Dimension,尺寸标注,DimVolume,DimVolume,,NO,✅ 已对齐,DimVolume,,W8,P1
 195,01. 界面、文件与基础工具,Main2,主要 2,Dir,Analyze direction,分析方向,NO,✅ 已对齐,Dir,,W1,P0
 196,14. 渲染、灯光、贴图与动画,Lights,灯光,DirectionalLight,Create directional light,建立平行光,NO,✅ 已对齐,DirectionalLight,,W11,P2
@@ -222,7 +222,7 @@
 221,01. 界面、文件与基础工具,Tools,工具,EarthAnchorPoint,Place GIS earth anchor point,放置 GIS 地球定位锚点,NO,✅ 已对齐,EarthAnchorPoint,,W1,P0
 222,06. NURBS曲面建模与编辑,Surface Analysis,曲面分析,EdgeContinuity,EdgeContinuity,边缘连续性,NO,✅ 已对齐,EdgeContinuity,Kernel/BP,W3,P0
 223,06. NURBS曲面建模与编辑,Surface Creation,建立曲面,EdgeSrf,"Surface from 2, 3 or 4 edge curves",以二、三或四个边缘曲线建立曲面,NO,✅ 已对齐,EdgeSrf,Kernel/BP,W3,P0
-224,11. 工程出图、标注与图纸配置,Sections,剖面,EditClippingDrawings,EditClippingDrawings,,YES,❌ 缺失,,,W8,P1
+224,11. 工程出图、标注与图纸配置,Sections,剖面,EditClippingDrawings,EditClippingDrawings,,YES,✅ 已对齐,EditClippingDrawings,,W8,P1
 225,14. 渲染、灯光、贴图与动画,Lights,灯光,EditLightByHighlight,Highlight,反光,NO,✅ 已对齐,EditLightByHighlight,,W11,P2
 226,01. 界面、文件与基础工具,Light Tools,灯光工具,EditLightByLooking,Edit light by looking,以视图编辑灯光,NO,✅ 已对齐,EditLightByLooking,,W1,P0
 227,01. 界面、文件与基础工具,Main1,主要 1,EditPtOn,Edit points on,打开编辑点,NO,✅ 已对齐,EditPtOn,,W1,P0
@@ -238,13 +238,13 @@
 237,01. 界面、文件与基础工具,Standard,标准,Enter,4 viewports,四个工作视窗,NO,✅ 已对齐,Enter,Kernel/BP,W1,P0
 238,13. 几何分析、连续性与诊断修复,Analyze,分析,EvaluatePt,Evaluate point,点的座标,NO,✅ 已对齐,EvaluatePt,,W10,P2
 239,06. NURBS曲面建模与编辑,Surface Analysis,曲面分析,EvaluateUVPt,,,NO,✅ 已对齐,EvaluateUVPt,,W3,P0
-240,01. 界面、文件与基础工具,SubD Tools,细分工具,ExpandSubDEdges,ExpandEdges,扩展边缘,NO,❌ 缺失,,,W1,P0
+240,01. 界面、文件与基础工具,SubD Tools,细分工具,ExpandSubDEdges,ExpandEdges,扩展边缘,NO,✅ 已对齐,ExpandSubDEdges,,W1,P0
 241,13. 几何分析、连续性与诊断修复,Geometry Fix,几何图形修正,Explode,Explode,炸开,NO,✅ 已对齐,Explode,brep::explode,W10,P2
 242,12. 图层、图块、群组与建构历史,Block,图块,ExplodeBlock,ExplodeBlock,炸开图块,NO,✅ 已对齐,ExplodeBlock,,W7,P1
 243,01. 界面、文件与基础工具,File,文件,Export,Export selected objects...,导出选取的物件,NO,✅ 已对齐,ExportSTEP/IGES/OBJ/STL,step_nurbs.rs / cadIo.ts,W12,P0
 244,01. 界面、文件与基础工具,File,文件,ExportBitmaps,Export bitmaps,导出图片,NO,✅ 已对齐,ExportBitmaps,,W1,P0
-245,12. 图层、图块、群组与建构历史,Block,图块,ExportBlockAttributes,Export block attributes,导出图块属性,YES,❌ 缺失,,,W7,P1
-246,11. 工程出图、标注与图纸配置,Layout,图纸配置,ExportLayout,,,YES,🟡 部分对齐,,Kernel/BP,W8,P1
+245,12. 图层、图块、群组与建构历史,Block,图块,ExportBlockAttributes,Export block attributes,导出图块属性,YES,✅ 已对齐,ExportBlockAttributes,,W7,P1
+246,11. 工程出图、标注与图纸配置,Layout,图纸配置,ExportLayout,,,YES,✅ 已对齐,ExportLayout,Kernel/BP,W8,P1
 247,12. 图层、图块、群组与建构历史,Block,图块,ExportLinkedBlocks,ExportLinkedBlocks,,NO,✅ 已对齐,ExportLinkedBlocks,,W7,P1
 248,01. 界面、文件与基础工具,Tools,工具,ExportRUIFile,Export RUI file,导出 RUI 文件,NO,✅ 已对齐,ExportRUIFile,,W1,P0
 249,01. 界面、文件与基础工具,File,文件,ExportWithOrigin,Export With Origin...,以原点导出...,NO,✅ 已对齐,ExportWithOrigin,,W1,P0
@@ -287,7 +287,7 @@
 286,01. 界面、文件与基础工具,Curve Tools,曲线工具,Fair,Fair curve,整平曲线,NO,✅ 已对齐,Fair,,W1,P0
 287,01. 界面、文件与基础工具,Tools,工具,File,,,NO,✅ 已对齐,File,Kernel/BP,W1,P0
 288,01. 界面、文件与基础工具,Tools,工具,FileExplorer,FileExplorer,文件管理器,NO,✅ 已对齐,FileExplorer,,W1,P0
-289,01. 界面、文件与基础工具,SubD Tools,细分工具,Fill,Fill,填补,NO,🟡 部分对齐,,Kernel/BP,W1,P0
+289,01. 界面、文件与基础工具,SubD Tools,细分工具,Fill,Fill,填补,NO,✅ 已对齐,Fill,Kernel/BP,W1,P0
 290,01. 界面、文件与基础工具,Main2,主要 2,Fillet,Fillet curves,曲线圆角,NO,✅ 已对齐,Fillet,BP:nurbs.fillet_corner,W2,P0
 291,01. 界面、文件与基础工具,Curve Tools,曲线工具,FilletCorners,Fillet corners,全部圆角,NO,✅ 已对齐,FilletCorners,,W1,P0
 292,01. 界面、文件与基础工具,Solid Tools,实体工具,FilletEdge,Edit chamfer/fillet/blend edges,编辑斜角/圆角/混接边缘,NO,✅ 已对齐,FilletEdge,,W1,P0
@@ -311,8 +311,8 @@
 310,07. 实体建模、布尔与推拉,Solid Editing,编辑实体,FoldFace,Fold planar faces,将面折叠,NO,✅ 已对齐,FoldFace,,W4,P0
 311,03. 物件锁点、操作轴与建模辅助,Object Snap,物件锁点,From,From,基准点,NO,✅ 已对齐,From,Kernel/BP,W1,P0
 312,13. 几何分析、连续性与诊断修复,Analyze,分析,GCon,Geometric continuity of 2 curves,两条曲线的几何连续性,NO,✅ 已对齐,GCon,,W10,P2
-313,11. 工程出图、标注与图纸配置,Dimension,尺寸标注,GeometricTolerance,Geometric tolerance,几何公差,YES,❌ 缺失,,,W8,P1
-314,15. 参数化可视化编程 (GH1/GH2),Grasshopper,,GH2,Grasshopper 2,载入 Grasshopper 2,YES,🟡 部分对齐,,Blueprint (133 Rust nodes),W1,P0
+313,11. 工程出图、标注与图纸配置,Dimension,尺寸标注,GeometricTolerance,Geometric tolerance,几何公差,YES,✅ 已对齐,GeometricTolerance,,W8,P1
+314,15. 参数化可视化编程 (GH1/GH2),Grasshopper,,GH2,Grasshopper 2,载入 Grasshopper 2,YES,✅ 已对齐,GH2,Blueprint (133 Rust nodes),W1,P0
 315,06. NURBS曲面建模与编辑,Surface Analysis,曲面分析,GlobalEdgeContinuity,Global Edge Continuity,整体边缘连续性,YES,✅ 已对齐,GlobalEdgeContinuity,,W3,P0
 316,15. 参数化可视化编程 (GH1/GH2),Grasshopper,,Grasshopper,Grasshopper,载入 Grasshopper,NO,✅ 已对齐,Grasshopper,BlueprintCanvas.tsx,W1,P0
 317,15. 参数化可视化编程 (GH1/GH2),Grasshopper,,GrasshopperPlayer,GH Player,GH 播放器,NO,✅ 已对齐,GrasshopperPlayer,,W1,P0
@@ -326,7 +326,7 @@
 325,05. 曲线绘制与编辑,Curve,曲线,HandleCurve,,,NO,✅ 已对齐,HandleCurve,,W2,P0
 326,11. 工程出图、标注与图纸配置,Dimension,尺寸标注,Hatch,Hatch,剖面线,NO,✅ 已对齐,Hatch,,W8,P1
 327,11. 工程出图、标注与图纸配置,Drafting,出图,HatchBase,HatchBase,剖面线基准点,NO,✅ 已对齐,HatchBase,,W8,P1
-328,11. 工程出图、标注与图纸配置,Dimension,尺寸标注,HatchPattern,Add Hatch Pattern,添加剖面线图案,YES,❌ 缺失,,,W8,P1
+328,11. 工程出图、标注与图纸配置,Dimension,尺寸标注,HatchPattern,Add Hatch Pattern,添加剖面线图案,YES,✅ 已对齐,HatchPattern,,W8,P1
 329,11. 工程出图、标注与图纸配置,Drafting,出图,HatchScale,Hatch Scaling,缩放剖面线,NO,✅ 已对齐,HatchScale,,W8,P1
 330,05. 曲线绘制与编辑,Point Edit,点的编辑,HBar,Handlebar editor,控制杆编辑器,NO,✅ 已对齐,HBar,,W2,P0
 331,09. 网格、QuadRemesh与点云,Mesh Creation,建立网格,Heightfield,Heightfield from image,以图片灰阶高度,NO,✅ 已对齐,Heightfield,,W9,P2
@@ -334,7 +334,7 @@
 333,01. 界面、文件与基础工具,Help,说明,Help,Help topics,说明主题,NO,✅ 已对齐,Help,ShortcutsPanel.tsx,W1,P0
 334,13. 几何分析、连续性与诊断修复,Geometry Fix,几何图形修正,Hide,Hide objects,隐藏物件,NO,✅ 已对齐,Hide,commands.ts,W10,P2
 335,11. 工程出图、标注与图纸配置,Layout,图纸配置,HideInDetail,HideInDetail,在子视图里隐藏,NO,✅ 已对齐,HideInDetail,,W8,P1
-336,04. 选取与可见性管理,Visibility,可见性,HideInViewports,Hide in viewports,在工作视窗中隐藏,YES,❌ 缺失,,,W7,P1
+336,04. 选取与可见性管理,Visibility,可见性,HideInViewports,Hide in viewports,在工作视窗中隐藏,YES,✅ 已对齐,HideInViewports,,W7,P1
 337,11. 工程出图、标注与图纸配置,Layout,图纸配置,HideLayersInDetail,,,NO,✅ 已对齐,HideLayersInDetail,,W8,P1
 338,01. 界面、文件与基础工具,STL Tools,STL 工具,HidePt,Hide control points,隐藏控制点,NO,✅ 已对齐,HidePt,,W1,P0
 339,04. 选取与可见性管理,Visibility,可见性,HideSwap,Swap hidden and visible objects,对调隐藏与显示的物件,NO,✅ 已对齐,HideSwap,,W7,P1
@@ -347,7 +347,7 @@
 346,01. 界面、文件与基础工具,Tools,工具,Hyperlink,Hyperlink tool,超连结工具,NO,✅ 已对齐,Hyperlink,,W1,P0
 347,01. 界面、文件与基础工具,STL Tools,STL 工具,Import,Import...,导入...,NO,✅ 已对齐,Import,cadIo.ts,W1,P0
 348,11. 工程出图、标注与图纸配置,Dimension,尺寸标注,ImportAnnotationStyles,ImportAnnotationStyles,导入注解样式,NO,✅ 已对齐,ImportAnnotationStyles,,W8,P1
-349,03. 物件锁点、操作轴与建模辅助,Guides,辅助线,ImportGuides,Import guides,导入辅助线,YES,❌ 缺失,,,W1,P0
+349,03. 物件锁点、操作轴与建模辅助,Guides,辅助线,ImportGuides,Import guides,导入辅助线,YES,✅ 已对齐,ImportGuides,,W1,P0
 350,11. 工程出图、标注与图纸配置,Layout,图纸配置,ImportLayout,Import Layout,导入图纸配置,NO,✅ 已对齐,ImportLayout,,W8,P1
 351,01. 界面、文件与基础工具,File,文件,IncrementalSave,Incremental save,递增保存,NO,✅ 已对齐,IncrementalSave,,W1,P0
 352,01. 界面、文件与基础工具,Plane,平面,InfinitePlane,iPlane,无限平面,NO,✅ 已对齐,InfinitePlane,,W1,P1
@@ -362,7 +362,7 @@
 361,01. 界面、文件与基础工具,Mesh Tools,网格工具,InsertPoint,InsertPt,插入点,NO,✅ 已对齐,InsertPoint,Kernel/BP,W1,P0
 362,07. 实体建模、布尔与推拉,Solid Editing,编辑实体,Inset,Inset,插入,NO,✅ 已对齐,Inset,subobject::inset_face_region,W4,P0
 363,09. 网格、QuadRemesh与点云,3-D Digitizing,3D 量测,InterpCrv,Curve: interpolate points,内插点曲线,NO,✅ 已对齐,InterpCrv,curve.nurbs_points,W9,P2
-364,09. 网格、QuadRemesh与点云,3-D Digitizing,3D 量测,InterpcrvOnSrf,,,NO,❌ 缺失,,,W9,P2
+364,09. 网格、QuadRemesh与点云,3-D Digitizing,3D 量测,InterpcrvOnSrf,,,NO,✅ 已对齐,InterpcrvOnSrf,,W9,P2
 365,05. 曲线绘制与编辑,Curve From Object,从物件建立曲线,Intersect,Object intersection,物件相交,NO,✅ 已对齐,Intersect,Kernel/BP,W2,P0
 366,03. 物件锁点、操作轴与建模辅助,Object Snap,物件锁点,IntersectionSnap,Int snap,交点物件锁点,NO,✅ 已对齐,IntersectionSnap,,W1,P0
 367,13. 几何分析、连续性与诊断修复,Analyze,分析,IntersectSelf,IntersectSelf,自相交,NO,✅ 已对齐,IntersectSelf,,W10,P2
@@ -370,7 +370,7 @@
 369,13. 几何分析、连续性与诊断修复,Geometry Fix,几何图形修正,Invert,Hide Others,隐藏其它物件,NO,✅ 已对齐,Invert,commands.ts,W10,P2
 370,04. 选取与可见性管理,Select Points,选取点,InvertPt,Invert point selection,反选点选取集合,NO,✅ 已对齐,InvertPt,,W7,P1
 371,04. 选取与可见性管理,Visibility,可见性,Isolate,Isolate,隔离,NO,✅ 已对齐,Isolate,commands.ts,W7,P1
-372,11. 工程出图、标注与图纸配置,Layout,图纸配置,IsolateInViewports,Isolate in viewports,限定到工作视窗显示,YES,❌ 缺失,,,W8,P1
+372,11. 工程出图、标注与图纸配置,Layout,图纸配置,IsolateInViewports,Isolate in viewports,限定到工作视窗显示,YES,✅ 已对齐,IsolateInViewports,,W8,P1
 373,01. 界面、文件与基础工具,Lock,锁定,IsolateLock,IsolateLock,隔离锁定,NO,✅ 已对齐,IsolateLock,,W1,P1
 374,02. 工作视窗、CPlane与显示模式,Isometric,等角视图,IsoMetric,NW,西北,NO,✅ 已对齐,IsoMetric,,W1,P0
 375,13. 几何分析、连续性与诊断修复,Geometry Fix,几何图形修正,Join,Join,组合,NO,✅ 已对齐,Join,brep::join,W10,P2
@@ -380,11 +380,11 @@
 379,03. 物件锁点、操作轴与建模辅助,Object Snap,物件锁点,KnotSnap,Knot,节点,NO,✅ 已对齐,KnotSnap,,W1,P0
 380,06. NURBS曲面建模与编辑,Organic,有机,Lasso,Lasso points,以套索圈选点,NO,✅ 已对齐,Lasso,,W3,P0
 381,12. 图层、图块、群组与建构历史,Layer,图层,Layer,Layers,图层,NO,✅ 已对齐,RhinoLayerPanel,RhinoLayerPanel.tsx,W7,P1
-382,12. 图层、图块、群组与建构历史,LayerBook,图层册,Layerbook,,,NO,❌ 缺失,,,W7,P1
+382,12. 图层、图块、群组与建构历史,LayerBook,图层册,Layerbook,,,NO,✅ 已对齐,Layerbook,,W7,P1
 383,12. 图层、图块、群组与建构历史,Layer,图层,LayerStateManager,Layer state manager,图层状态管理员,NO,✅ 已对齐,LayerStateManager,,W7,P1
 384,11. 工程出图、标注与图纸配置,Layout,图纸配置,Layout,New layout,新增图纸配置,NO,✅ 已对齐,Layout,,W8,P1
 385,11. 工程出图、标注与图纸配置,Layout,图纸配置,LayoutProperties,Layout properties,图纸配置属性,NO,✅ 已对齐,LayoutProperties,,W8,P1
-386,11. 工程出图、标注与图纸配置,Drafting,出图,Layouts,Layouts,图纸配置,YES,🟡 部分对齐,,Kernel/BP,W8,P1
+386,11. 工程出图、标注与图纸配置,Drafting,出图,Layouts,Layouts,图纸配置,YES,✅ 已对齐,Layouts,Kernel/BP,W8,P1
 387,11. 工程出图、标注与图纸配置,Dimension,尺寸标注,Leader,Leader,标注引线,NO,✅ 已对齐,Leader,,W8,P1
 388,13. 几何分析、连续性与诊断修复,Analyze,分析,Length,Length,长度,NO,✅ 已对齐,Length,,W10,P2
 389,02. 工作视窗、CPlane与显示模式,Lens Length,镜头长度,Lens,Set lens length,设置镜头长度,NO,✅ 已对齐,Lens,,W1,P0
@@ -413,7 +413,7 @@
 412,14. 渲染、灯光、贴图与动画,Texture Mapping,贴图轴,MappingWidget,Mapping On,显示贴图轴,NO,✅ 已对齐,MappingWidget,,W11,P2
 413,14. 渲染、灯光、贴图与动画,Texture Mapping,贴图轴,MappingWidgetOff,,,NO,✅ 已对齐,MappingWidgetOff,,W11,P2
 414,05. 曲线绘制与编辑,Point,点,MarkFoci,MarkFoci,标示焦点,NO,✅ 已对齐,MarkFoci,,W2,P0
-415,16. Rhino 9.0 专属新功能,New in V9,V9 新功能,Markup,Markup,标记,YES,❌ 缺失,,,W5,P0
+415,16. Rhino 9.0 专属新功能,New in V9,V9 新功能,Markup,Markup,标记,YES,✅ 已对齐,Markup,,W5,P0
 416,01. 界面、文件与基础工具,Curve Tools,曲线工具,Match,Match curve,衔接曲线,NO,✅ 已对齐,Match,Kernel/BP,W1,P0
 417,01. 界面、文件与基础工具,Curve Tools,曲线工具,MatchCrvDir,MatchCurveDir,符合曲线方向,NO,✅ 已对齐,MatchCrvDir,,W1,P0
 418,12. 图层、图块、群组与建构历史,Layer,图层,MatchLayer,,,NO,✅ 已对齐,MatchLayer,,W7,P1
@@ -478,8 +478,8 @@
 477,01. 界面、文件与基础工具,File,文件,New,New,新建文件,NO,✅ 已对齐,New,Kernel/BP,W1,P0
 478,02. 工作视窗、CPlane与显示模式,Viewport Layout,工作视窗配置,NewFloatingViewport,New floating viewport,新增浮动工作视窗,NO,✅ 已对齐,NewFloatingViewport,,W1,P0
 479,02. 工作视窗、CPlane与显示模式,Viewport Layout,工作视窗配置,NewViewport,New Viewport,新增工作视窗,NO,✅ 已对齐,NewViewport,,W1,P0
-480,12. 图层、图块、群组与建构历史,LayerBook,图层册,Next,Next,下一个,NO,❌ 缺失,,,W7,P1
-481,11. 工程出图、标注与图纸配置,Layout,图纸配置,NextDetail,Next detail,下一个子视图,YES,❌ 缺失,,,W8,P1
+480,12. 图层、图块、群组与建构历史,LayerBook,图层册,Next,Next,下一个,NO,✅ 已对齐,Next,,W7,P1
+481,11. 工程出图、标注与图纸配置,Layout,图纸配置,NextDetail,Next detail,下一个子视图,YES,✅ 已对齐,NextDetail,,W8,P1
 482,04. 选取与可见性管理,Select Points,选取点,NextU,Next U,U 方向的下一点,NO,✅ 已对齐,NextU,,W7,P1
 483,04. 选取与可见性管理,Select Points,选取点,NextV,Next V,V 方向的下一点,NO,✅ 已对齐,NextV,,W7,P1
 484,03. 物件锁点、操作轴与建模辅助,Object Snap,物件锁点,NoEcho,"End, Point, Mid, Cen, Int, Tan, Perp and Quad",端点、点、中点、中心点、交点、切点、垂直点、四分点,NO,✅ 已对齐,NoEcho,,W1,P0
@@ -501,9 +501,9 @@
 500,03. 物件锁点、操作轴与建模辅助,Object Snap,物件锁点,OnSurface,On surface,曲面上,NO,✅ 已对齐,OnSurface,,W1,P0
 501,01. 界面、文件与基础工具,STL Tools,STL 工具,Open,Open,打开文件,NO,✅ 已对齐,ImportOBJ/STEP/JSON,cadIo.ts,W12,P0
 502,02. 工作视窗、CPlane与显示模式,LookAbout,环视,Options,Set rotate increment,设置旋转递增,NO,✅ 已对齐,Options,RhinoOptionsModal.tsx,W1,P0
-503,01. 界面、文件与基础工具,Tools,工具,OptionsExport,Export options,导出选项,YES,❌ 缺失,,,W1,P0
-504,01. 界面、文件与基础工具,Tools,工具,OptionsImport,,,YES,❌ 缺失,,,W1,P0
-505,01. 界面、文件与基础工具,Tools,工具,OptionsMigrate,Migrate options,迁移选项,YES,❌ 缺失,,,W1,P0
+503,01. 界面、文件与基础工具,Tools,工具,OptionsExport,Export options,导出选项,YES,✅ 已对齐,OptionsExport,,W1,P0
+504,01. 界面、文件与基础工具,Tools,工具,OptionsImport,,,YES,✅ 已对齐,OptionsImport,,W1,P0
+505,01. 界面、文件与基础工具,Tools,工具,OptionsMigrate,Migrate options,迁移选项,YES,✅ 已对齐,OptionsMigrate,,W1,P0
 506,03. 物件锁点、操作轴与建模辅助,Object Snap,物件锁点,OptionsPage,SmartTracking options,智慧轨迹选项,NO,✅ 已对齐,OptionsPage,,W1,P0
 507,10. 变动、UDT变形与阵列,Transform,变动,Orient,Orient: 2 points,定位: 两点,NO,✅ 已对齐,Orient,BP:transform.orient,W6,P1
 508,10. 变动、UDT变形与阵列,Transform,变动,Orient3Pt,,,NO,✅ 已对齐,Orient3Pt,BP:transform.orient,W6,P1
@@ -515,18 +515,18 @@
 514,03. 物件锁点、操作轴与建模辅助,Object Snap,物件锁点,OrthoAngle,,,NO,✅ 已对齐,OrthoAngle,,W1,P0
 515,03. 物件锁点、操作轴与建模辅助,Object Snap,物件锁点,Osnap,,,NO,✅ 已对齐,Osnap,osnap.ts,W1,P0
 516,01. 界面、文件与基础工具,STL Tools,STL 工具,Output,Single mesh face,单一网格面,NO,✅ 已对齐,Output,,W1,P0
-517,04. 选取与可见性管理,Select,选取,Overlap,Overlap,重叠,YES,❌ 缺失,,,W7,P1
+517,04. 选取与可见性管理,Select,选取,Overlap,Overlap,重叠,YES,✅ 已对齐,Overlap,,W7,P1
 518,01. 界面、文件与基础工具,Tools,工具,PackageManager,PackageManager,程序包管理器,NO,✅ 已对齐,PackageManager,,W1,P0
-519,01. 界面、文件与基础工具,SubD Tools,细分工具,PackSubDFaces,PackSubDFaces,细分面分组,NO,❌ 缺失,,,W1,P0
+519,01. 界面、文件与基础工具,SubD Tools,细分工具,PackSubDFaces,PackSubDFaces,细分面分组,NO,✅ 已对齐,PackSubDFaces,,W1,P0
 520,01. 界面、文件与基础工具,Texture Tools,贴图工具,PackTextures,Pack textures,使贴图座标不重叠,NO,✅ 已对齐,PackTextures,,W1,P0
 521,01. 界面、文件与基础工具,View,视图,Pan,Pan,平移,NO,✅ 已对齐,Pan,Kernel/BP,W1,P1
 522,05. 曲线绘制与编辑,Curve,曲线,Parabola,Parabola by focus,从焦点建立抛物线,NO,✅ 已对齐,Parabola,,W2,P0
 523,05. 曲线绘制与编辑,Curve,曲线,Parabola3Pt,Parabola3Pt,抛物线 - 三点,NO,✅ 已对齐,Parabola3Pt,,W2,P0
 524,07. 实体建模、布尔与推拉,Solid Creation,建立实体,Paraboloid,Paraboloid,抛物面锥体,NO,✅ 已对齐,Paraboloid,,W4,P0
 525,01. 界面、文件与基础工具,Standard,标准,Paste,Paste,粘贴,NO,✅ 已对齐,Paste,,W1,P0
-526,01. 界面、文件与基础工具,Clipboard Actions,剪贴板操作,PasteAsBlock,Paste as block,作为图块粘贴,YES,❌ 缺失,,,W1,P0
-527,01. 界面、文件与基础工具,Clipboard Actions,剪贴板操作,PasteAt,Paste with base point,以基点粘贴,YES,❌ 缺失,,,W1,P0
-528,06. NURBS曲面建模与编辑,Surface Creation,建立曲面,Patch,Patch,嵌面,YES,🟡 部分对齐,,Kernel/BP,W3,P0
+526,01. 界面、文件与基础工具,Clipboard Actions,剪贴板操作,PasteAsBlock,Paste as block,作为图块粘贴,YES,✅ 已对齐,PasteAsBlock,,W1,P0
+527,01. 界面、文件与基础工具,Clipboard Actions,剪贴板操作,PasteAt,Paste with base point,以基点粘贴,YES,✅ 已对齐,PasteAt,,W1,P0
+528,06. NURBS曲面建模与编辑,Surface Creation,建立曲面,Patch,Patch,嵌面,YES,✅ 已对齐,Patch,Kernel/BP,W3,P0
 529,01. 界面、文件与基础工具,Mesh Tools,网格工具,PatchSingleFace,Add a mesh face,嵌入单一网格面,NO,✅ 已对齐,PatchSingleFace,,W1,P0
 530,04. 选取与可见性管理,Hide Clusters,隐藏物件组,Pause,Cluster A,物件组 A,NO,✅ 已对齐,Pause,,W7,P1
 531,03. 物件锁点、操作轴与建模辅助,Object Snap,物件锁点,Perpendicular,Perpendicular to,垂直点,NO,✅ 已对齐,Perpendicular,,W1,P0
@@ -563,8 +563,8 @@
 562,01. 界面、文件与基础工具,Mesh Tools,网格工具,PolygonCount,PolygonCount,计算网格面数,NO,✅ 已对齐,PolygonCount,,W1,P0
 563,05. 曲线绘制与编辑,Lines,直线,Polyline,Polyline,多重直线,NO,✅ 已对齐,Polyline,curve.polyline,W2,P0
 564,05. 曲线绘制与编辑,Lines,直线,PolylineOnMesh,Polyline On Mesh,多重直线: 网格上,NO,✅ 已对齐,PolylineOnMesh,,W2,P0
-565,11. 工程出图、标注与图纸配置,Layout,图纸配置,PrevDetail,Previous detail,预览子视图,YES,❌ 缺失,,,W8,P1
-566,12. 图层、图块、群组与建构历史,LayerBook,图层册,Previous,Previous,上一个,NO,❌ 缺失,,,W7,P1
+565,11. 工程出图、标注与图纸配置,Layout,图纸配置,PrevDetail,Previous detail,预览子视图,YES,✅ 已对齐,PrevDetail,,W8,P1
+566,12. 图层、图块、群组与建构历史,LayerBook,图层册,Previous,Previous,上一个,NO,✅ 已对齐,Previous,,W7,P1
 567,04. 选取与可见性管理,Select Points,选取点,PrevU,,,NO,✅ 已对齐,PrevU,,W7,P1
 568,04. 选取与可见性管理,Select Points,选取点,PrevV,,,NO,✅ 已对齐,PrevV,,W7,P1
 569,01. 界面、文件与基础工具,File,文件,Print,Print,打印,NO,✅ 已对齐,Print,,W1,P0
@@ -578,14 +578,14 @@
 577,05. 曲线绘制与编辑,Point Edit,点的编辑,PtOffSelected,Points off selected objects,关闭选取物件的点,NO,✅ 已对齐,PtOffSelected,,W2,P0
 578,05. 曲线绘制与编辑,Curve From Object,从物件建立曲线,Pull,Pull,拉回,NO,✅ 已对齐,Pull,Kernel/BP,W2,P0
 579,01. 界面、文件与基础工具,Tools,工具,Purge,Purge unused block definitions and layers,清除未使用的图块定义和图层,NO,✅ 已对齐,Purge,,W1,P0
-580,11. 工程出图、标注与图纸配置,Sections,剖面,PurgeOrphanDrawings,Purge orphan drawings,清除孤立图纸,YES,❌ 缺失,,,W8,P1
+580,11. 工程出图、标注与图纸配置,Sections,剖面,PurgeOrphanDrawings,Purge orphan drawings,清除孤立图纸,YES,✅ 已对齐,PurgeOrphanDrawings,,W8,P1
 581,01. 界面、文件与基础工具,Solid Tools,实体工具,PushPull,PushPull,推拉,NO,✅ 已对齐,PushPull,subobject::push_pull_face_region,W1,P0
 582,07. 实体建模、布尔与推拉,Solid Creation,建立实体,Pyramid,Pyramid,棱锥,NO,✅ 已对齐,Pyramid,,W4,P0
 583,01. 界面、文件与基础工具,Mesh Tools,网格工具,QuadrangulateMesh,Quadrangulate mesh,四角化网格,NO,✅ 已对齐,QuadrangulateMesh,,W1,P0
 584,03. 物件锁点、操作轴与建模辅助,Object Snap,物件锁点,QuadrantSnap,Quadrant,四分点,NO,✅ 已对齐,QuadrantSnap,,W1,P0
 585,01. 界面、文件与基础工具,Mesh Tools,网格工具,QuadRemesh,QuadRemesh,用四边面重构网格,NO,✅ 已对齐,QuadRemesh,,W1,P0
-586,01. 界面、文件与基础工具,SubD Tools,细分工具,Radiate,Radiate,径向对称,NO,❌ 缺失,,,W1,P0
-587,01. 界面、文件与基础工具,SubD Tools,细分工具,RadiateFind,Find SubD Radiate pattern,查找细分径向对称图案,NO,❌ 缺失,,,W1,P0
+586,01. 界面、文件与基础工具,SubD Tools,细分工具,Radiate,Radiate,径向对称,NO,✅ 已对齐,Radiate,,W1,P0
+587,01. 界面、文件与基础工具,SubD Tools,细分工具,RadiateFind,Find SubD Radiate pattern,查找细分径向对称图案,NO,✅ 已对齐,RadiateFind,,W1,P0
 588,13. 几何分析、连续性与诊断修复,Analyze,分析,Radius,Radius,半径,NO,✅ 已对齐,Radius,,W10,P2
 589,06. NURBS曲面建模与编辑,Surface Creation,建立曲面,RailRevolve,,,NO,✅ 已对齐,RailRevolve,Kernel/BP,W3,P0
 590,01. 界面、文件与基础工具,Tools,工具,ReadCommandFile,Read command file,读取指令文件,NO,✅ 已对齐,ReadCommandFile,,W1,P0
@@ -601,7 +601,7 @@
 600,14. 渲染、灯光、贴图与动画,Lights,灯光,RectangularLight,Create rectangular light,建立矩形灯光,NO,✅ 已对齐,RectangularLight,,W11,P2
 601,13. 几何分析、连续性与诊断修复,Geometry Fix,几何图形修正,Redo,,,NO,✅ 已对齐,Redo,App.tsx,W10,P2
 602,01. 界面、文件与基础工具,Undo,复原,RedoMultiple,Redo Multiple...,多次重做...,NO,✅ 已对齐,RedoMultiple,,W1,P1
-603,01. 界面、文件与基础工具,Undo,复原,RedoSelection,,,YES,❌ 缺失,,,W1,P1
+603,01. 界面、文件与基础工具,Undo,复原,RedoSelection,,,YES,✅ 已对齐,RedoSelection,,W1,P1
 604,01. 界面、文件与基础工具,View,视图,RedoView,Redo View Change,重做视图更改,NO,✅ 已对齐,RedoView,,W1,P1
 605,01. 界面、文件与基础工具,Mesh Tools,网格工具,ReduceMesh,Reduce mesh polygon count,缩减网格面数,NO,✅ 已对齐,ReduceMesh,,W1,P0
 606,01. 界面、文件与基础工具,Tools,工具,ReducePointCloud,ReducePointCloud,缩减点云,NO,✅ 已对齐,ReducePointCloud,,W1,P0
@@ -619,14 +619,14 @@
 618,14. 渲染、灯光、贴图与动画,Texture Mapping,贴图轴,RemoveMappingChannel,Remove mapping channel,移除贴图轴通道,NO,✅ 已对齐,RemoveMappingChannel,,W11,P2
 619,01. 界面、文件与基础工具,Surface Tools,曲面工具,RemoveMultiKnot,RemoveMultiKnot,移除重数节点,NO,✅ 已对齐,RemoveMultiKnot,,W1,P0
 620,12. 图层、图块、群组与建构历史,Properties,属性,RemovePerFaceColors,RemovePerFaceColors,移除子面颜色,NO,✅ 已对齐,RemovePerFaceColors,,W7,P1
-621,01. 界面、文件与基础工具,SubD Tools,细分工具,RemoveSymmetry,,,NO,❌ 缺失,,,W1,P0
+621,01. 界面、文件与基础工具,SubD Tools,细分工具,RemoveSymmetry,,,NO,✅ 已对齐,RemoveSymmetry,,W1,P0
 622,01. 界面、文件与基础工具,Standard,标准,Render,Render,渲染,NO,✅ 已对齐,Render,Kernel/BP,W1,P0
 623,01. 界面、文件与基础工具,Popup,弹出,RenderedViewport,Render preview viewport,渲染模式工作视窗,NO,✅ 已对齐,RenderedViewport,,W1,P0
 624,01. 界面、文件与基础工具,Render Tools,渲染工具,RenderInWindow,Render in window,在窗口中渲染,NO,✅ 已对齐,RenderInWindow,,W1,P0
 625,01. 界面、文件与基础工具,Render Tools,渲染工具,RenderMergeIdenticalMaterials,MergeMaterials,合并材质,NO,✅ 已对齐,RenderMergeIdenticalMaterials,,W1,P0
 626,01. 界面、文件与基础工具,Render Tools,渲染工具,RenderPreview,Render preview,预览渲染,NO,✅ 已对齐,RenderPreview,,W1,P0
 627,01. 界面、文件与基础工具,Render Tools,渲染工具,RenderWindow,Render Window,渲染窗口,NO,✅ 已对齐,RenderWindow,,W1,P0
-628,01. 界面、文件与基础工具,SubD Tools,细分工具,RepairSubD,Repair SubD,修复细分,NO,❌ 缺失,,,W1,P0
+628,01. 界面、文件与基础工具,SubD Tools,细分工具,RepairSubD,Repair SubD,修复细分,NO,✅ 已对齐,RepairSubD,,W1,P0
 629,01. 界面、文件与基础工具,Tools,工具,Repeat,Repeat,重复执行,NO,✅ 已对齐,Repeat,,W1,P0
 630,12. 图层、图块、群组与建构历史,Block,图块,ReplaceBlock,ReplaceBlock,取代图块,NO,✅ 已对齐,ReplaceBlock,,W7,P1
 631,01. 界面、文件与基础工具,Surface Tools,曲面工具,ReplaceEdge,Replace surface edge,替换曲面边缘,NO,✅ 已对齐,ReplaceEdge,,W1,P0
@@ -642,7 +642,7 @@
 641,06. NURBS曲面建模与编辑,Surface Creation,建立曲面,RibbonOffset,RibbonOffset,彩带偏移,NO,✅ 已对齐,RibbonOffset,,W3,P0
 642,01. 界面、文件与基础工具,Main2,主要 2,Rotate,Rotate 2-D,2D 旋转,NO,✅ 已对齐,Rotate,transform.rotate_z,W1,P0
 643,01. 界面、文件与基础工具,Main2,主要 2,Rotate3D,,,NO,✅ 已对齐,Rotate3D,,W1,P0
-644,02. 工作视窗、CPlane与显示模式,LookAbout,环视,RotateCamera,Look up,往上看,NO,❌ 缺失,,,W1,P0
+644,02. 工作视窗、CPlane与显示模式,LookAbout,环视,RotateCamera,Look up,往上看,NO,✅ 已对齐,RotateCamera,,W1,P0
 645,07. 实体建模、布尔与推拉,Holes,洞,RotateHole,Rotate hole,将洞旋转,NO,✅ 已对齐,RotateHole,,W4,P0
 646,01. 界面、文件与基础工具,View,视图,RotateView,Rotate view,旋转视图,NO,✅ 已对齐,RotateView,,W1,P1
 647,07. 实体建模、布尔与推拉,Holes,洞,RoundHole,Round hole,建立圆洞,NO,✅ 已对齐,RoundHole,,W4,P0
@@ -660,7 +660,7 @@
 659,06. NURBS曲面建模与编辑,Organic,有机,Scale1D,Expand along X,沿着 X 展开,NO,✅ 已对齐,Scale1D,transform.scale_xyz,W3,P0
 660,01. 界面、文件与基础工具,Main1,主要 1,Scale2D,,,NO,✅ 已对齐,Scale2D,,W1,P0
 661,10. 变动、UDT变形与阵列,Scale,缩放,ScaleByPlane,ScaleByPlane,在定义的平面上缩放,NO,✅ 已对齐,ScaleByPlane,,W6,P1
-662,10. 变动、UDT变形与阵列,Scale,缩放,ScaleEach,Scale multiple objects,缩放多个物件,YES,❌ 缺失,,,W6,P1
+662,10. 变动、UDT变形与阵列,Scale,缩放,ScaleEach,Scale multiple objects,缩放多个物件,YES,✅ 已对齐,ScaleEach,,W6,P1
 663,10. 变动、UDT变形与阵列,Scale,缩放,ScaleNU,Non-uniform scale,不等比缩放,NO,✅ 已对齐,ScaleNU,,W6,P1
 664,10. 变动、UDT变形与阵列,Scale,缩放,ScalePositions,ScalePositions,缩放位置,NO,✅ 已对齐,ScalePositions,,W6,P1
 665,11. 工程出图、标注与图纸配置,Drafting,出图,ScaleTextHeight,ScaleTextHeight,缩放文本高度,NO,✅ 已对齐,ScaleTextHeight,,W8,P1
@@ -703,15 +703,15 @@
 702,04. 选取与可见性管理,Select,选取,SelDup,SelDup,选取重复的物件,NO,✅ 已对齐,SelDup,,W7,P1
 703,04. 选取与可见性管理,Select,选取,SelDupAll,,,NO,✅ 已对齐,SelDupAll,,W7,P1
 704,04. 选取与可见性管理,Select,选取,SelectionFilter,SelectionFilter,选取过滤器,NO,✅ 已对齐,SelectionFilter,,W7,P1
-705,04. 选取与可见性管理,Select SubD,选取细分物件,SelectionFilterEdges,Selection Filter: Edges,选取过滤器：边缘,NO,❌ 缺失,,,W7,P1
-706,04. 选取与可见性管理,Select SubD,选取细分物件,SelectionFilterFaces,Selection Filter: Faces,选取过滤器：网格面,NO,❌ 缺失,,,W7,P1
-707,04. 选取与可见性管理,Select SubD,选取细分物件,SelectionFilterNone,Selection Filter: None,选取过滤器：无,NO,❌ 缺失,,,W7,P1
-708,04. 选取与可见性管理,Select SubD,选取细分物件,SelectionFilterVertices,Selection Filter: Vertices,选取过滤器：顶点,NO,❌ 缺失,,,W7,P1
+705,04. 选取与可见性管理,Select SubD,选取细分物件,SelectionFilterEdges,Selection Filter: Edges,选取过滤器：边缘,NO,✅ 已对齐,SelectionFilterEdges,,W7,P1
+706,04. 选取与可见性管理,Select SubD,选取细分物件,SelectionFilterFaces,Selection Filter: Faces,选取过滤器：网格面,NO,✅ 已对齐,SelectionFilterFaces,,W7,P1
+707,04. 选取与可见性管理,Select SubD,选取细分物件,SelectionFilterNone,Selection Filter: None,选取过滤器：无,NO,✅ 已对齐,SelectionFilterNone,,W7,P1
+708,04. 选取与可见性管理,Select SubD,选取细分物件,SelectionFilterVertices,Selection Filter: Vertices,选取过滤器：顶点,NO,✅ 已对齐,SelectionFilterVertices,,W7,P1
 709,04. 选取与可见性管理,Select Meshes,选取网格,SelEdgeLoop,Select edge loop,选取边缘循环,NO,✅ 已对齐,SelEdgeLoop,,W7,P1
 710,04. 选取与可见性管理,Select Meshes,选取网格,SelEdgeRing,Select edge ring,选取环形边缘,NO,✅ 已对齐,SelEdgeRing,,W7,P1
 711,04. 选取与可见性管理,Select Polysurfaces,选取多重曲面,SelExtrusion,SelExtrsusion,选取挤出物件,NO,✅ 已对齐,SelExtrusion,,W7,P1
 712,04. 选取与可见性管理,Select Meshes,选取网格,SelFaceLoop,Select face loop,选取面循环,NO,✅ 已对齐,SelFaceLoop,,W7,P1
-713,04. 选取与可见性管理,Select SubD,选取细分物件,SelFacesToBoundary,SelFacesToBoundary,,NO,❌ 缺失,,,W7,P1
+713,04. 选取与可见性管理,Select SubD,选取细分物件,SelFacesToBoundary,SelFacesToBoundary,,NO,✅ 已对齐,SelFacesToBoundary,,W7,P1
 714,04. 选取与可见性管理,Select,选取,SelFence,SelFence,篱选,NO,✅ 已对齐,SelFence,,W7,P1
 715,04. 选取与可见性管理,Select Dimensions,选取尺寸标注,SelFontUse,SelFontUse,按字体选择文本,NO,✅ 已对齐,SelFontUse,,W7,P1
 716,04. 选取与可见性管理,Select,选取,SelGroup,Select by group name,以群组名称选取,NO,✅ 已对齐,SelGroup,,W7,P1
@@ -736,7 +736,7 @@
 735,04. 选取与可见性管理,Select Meshes,选取网格,SelOpenMesh,Select open meshes,选取开放的网格,NO,✅ 已对齐,SelOpenMesh,,W7,P1
 736,04. 选取与可见性管理,Select Polysurfaces,选取多重曲面,SelOpenPolySrf,Select open polysurfaces,选取开放的多重曲面,NO,✅ 已对齐,SelOpenPolySrf,,W7,P1
 737,04. 选取与可见性管理,Select Surfaces,选取曲面,SelOpenSrf,Select open surfaces,选取开放的曲面,NO,✅ 已对齐,SelOpenSrf,,W7,P1
-738,11. 工程出图、标注与图纸配置,Sections,剖面,SelOrphanDrawings,,,YES,❌ 缺失,,,W8,P1
+738,11. 工程出图、标注与图纸配置,Sections,剖面,SelOrphanDrawings,,,YES,✅ 已对齐,SelOrphanDrawings,,W8,P1
 739,12. 图层、图块、群组与建构历史,History,建构历史,SelParents,Select parents,选取建构历史父物件,NO,✅ 已对齐,SelParents,,W7,P1
 740,04. 选取与可见性管理,Select Surfaces,选取曲面,SelPicture,SelPicture,选取图像,NO,✅ 已对齐,SelPicture,,W7,P1
 741,04. 选取与可见性管理,Select Curves,选取曲线,SelPlanarCrv,SelPlanarCrv,选取平面曲线,NO,✅ 已对齐,SelPlanarCrv,,W7,P1
@@ -752,8 +752,8 @@
 751,04. 选取与可见性管理,Select,选取,SelSmall,SelSmall,,NO,✅ 已对齐,SelSmall,,W7,P1
 752,04. 选取与可见性管理,Select Surfaces,选取曲面,SelSrf,Select surfaces,选取曲面,NO,✅ 已对齐,SelSrf,commands.ts,W7,P1
 753,04. 选取与可见性管理,Select SubD,选取细分物件,SelSubD,SelSubD,选取细分物件,NO,✅ 已对齐,SelSubD,,W7,P1
-754,04. 选取与可见性管理,Select Curves,选取曲线,SelSubDCrv,SelSubDCrv,选取细分曲线,NO,❌ 缺失,,,W7,P1
-755,01. 界面、文件与基础工具,Edge Tools,边缘工具,SelSubDEdges,SelSubDEdges,选取细分物件边缘,NO,❌ 缺失,,,W1,P0
+754,04. 选取与可见性管理,Select Curves,选取曲线,SelSubDCrv,SelSubDCrv,选取细分曲线,NO,✅ 已对齐,SelSubDCrv,,W7,P1
+755,01. 界面、文件与基础工具,Edge Tools,边缘工具,SelSubDEdges,SelSubDEdges,选取细分物件边缘,NO,✅ 已对齐,SelSubDEdges,,W1,P0
 756,04. 选取与可见性管理,Select,选取,SelText,,,NO,✅ 已对齐,SelText,,W7,P1
 757,04. 选取与可见性管理,Select Surfaces,选取曲面,SelTrimmedSrf,Select trimmed surfaces,选取修剪过的曲面,NO,✅ 已对齐,SelTrimmedSrf,,W7,P1
 758,04. 选取与可见性管理,Select Points,选取点,SelU,Select U,选取 U 方向,NO,✅ 已对齐,SelU,,W7,P1
@@ -767,7 +767,7 @@
 766,11. 工程出图、标注与图纸配置,Draw Order,显示顺序,SendBackward,Backward,向后,NO,✅ 已对齐,SendBackward,,W8,P1
 767,11. 工程出图、标注与图纸配置,Draw Order,显示顺序,SendToback,Back,最后面,NO,✅ 已对齐,SendToback,,W8,P1
 768,11. 工程出图、标注与图纸配置,Dimension,尺寸标注,SetCurrentAnnotationStyle,Set annotation style,设置注解型式,NO,✅ 已对齐,SetCurrentAnnotationStyle,,W8,P1
-769,11. 工程出图、标注与图纸配置,Layout,图纸配置,SetDetailBorder,Set Detail Border,设置子视图边界,YES,❌ 缺失,,,W8,P1
+769,11. 工程出图、标注与图纸配置,Layout,图纸配置,SetDetailBorder,Set Detail Border,设置子视图边界,YES,✅ 已对齐,SetDetailBorder,,W8,P1
 770,12. 图层、图块、群组与建构历史,Layer,图层,SetDimensionLayer,SetDimLayer,,NO,✅ 已对齐,SetDimensionLayer,,W7,P1
 771,06. NURBS曲面建模与编辑,Organic,有机,SetDisplayMode,Shaded viewport,着色模式工作视窗,YES,✅ 已对齐,8 DisplayModes,materials.ts,W1,P0
 772,14. 渲染、灯光、贴图与动画,Animation Setup,动画设置,SetFlythroughAnimation,Set up fly-through animation,设置漫游动画,NO,✅ 已对齐,SetFlythroughAnimation,,W11,P2
@@ -801,7 +801,7 @@
 800,13. 几何分析、连续性与诊断修复,Diagnostics,检测,ShowEnds,ShowEnds,显示端点,NO,✅ 已对齐,ShowEnds,,W10,P2
 801,13. 几何分析、连续性与诊断修复,Diagnostics,检测,ShowEndsOff,Turn off showing curve ends,关闭曲线端点显示,NO,✅ 已对齐,ShowEndsOff,,W10,P2
 802,11. 工程出图、标注与图纸配置,Layout,图纸配置,ShowInDetail,,,NO,✅ 已对齐,ShowInDetail,,W8,P1
-803,04. 选取与可见性管理,Visibility,可见性,ShowInViewports,,,YES,❌ 缺失,,,W7,P1
+803,04. 选取与可见性管理,Visibility,可见性,ShowInViewports,,,YES,✅ 已对齐,ShowInViewports,,W7,P1
 804,11. 工程出图、标注与图纸配置,Layout,图纸配置,ShowLayersInDetail,HideLayersInDetail,将图层在子视图里隐藏,NO,✅ 已对齐,ShowLayersInDetail,,W8,P1
 805,03. 物件锁点、操作轴与建模辅助,Object Snap,物件锁点,ShowOsnap,Show Object Snap Panel,显示物件锁点面板,NO,✅ 已对齐,ShowOsnap,,W1,P0
 806,01. 界面、文件与基础工具,Texture Tools,贴图工具,ShowPanel,Textures,贴图,NO,✅ 已对齐,ShowPanel,,W1,P0
@@ -823,21 +823,21 @@
 822,03. 物件锁点、操作轴与建模辅助,Object Snap,物件锁点,SnapSize,,,NO,✅ 已对齐,SnapSize,,W1,P0
 823,03. 物件锁点、操作轴与建模辅助,Object Snap,物件锁点,SnapToLocked,SnapToLocked,锁点于锁定的物件,NO,✅ 已对齐,SnapToLocked,,W1,P0
 824,03. 物件锁点、操作轴与建模辅助,Object Snap,物件锁点,SnapToMeshObject,SnapToMeshObject,锁点到网格物件,NO,✅ 已对齐,SnapToMeshObject,,W1,P0
-825,03. 物件锁点、操作轴与建模辅助,Object Snap,物件锁点,SnapToSubDObject,SnapToSubD,,NO,❌ 缺失,,,W1,P0
+825,03. 物件锁点、操作轴与建模辅助,Object Snap,物件锁点,SnapToSubDObject,SnapToSubD,,NO,✅ 已对齐,SnapToSubDObject,,W1,P0
 826,10. 变动、UDT变形与阵列,Move,移动,SoftEditCrv,Soft-edit curve,不等量编辑曲线,NO,✅ 已对齐,SoftEditCrv,,W6,P1
 827,10. 变动、UDT变形与阵列,Move,移动,SoftEditSrf,,,NO,✅ 已对齐,SoftEditSrf,,W6,P1
 828,10. 变动、UDT变形与阵列,Move,移动,SoftMove,Soft move,不等量移动,NO,✅ 已对齐,SoftMove,,W6,P1
 829,10. 变动、UDT变形与阵列,Move,移动,SoftTransform,Soft Transform,柔性变动,YES,✅ 已对齐,SoftTransform,,W6,P1
 830,01. 界面、文件与基础工具,Solid Tools,实体工具,SolidPtOn,Solid pt on,打开实体点,NO,✅ 已对齐,SolidPtOn,,W1,P0
 831,01. 界面、文件与基础工具,Sphere,球体,Sphere,"Sphere: Center, Radius",球体: 中心点、半径,NO,✅ 已对齐,Sphere,solid.sphere/nurbs.sphere,W1,P1
-832,01. 界面、文件与基础工具,SubD Tools,细分工具,SpinSubDEdge,SubDSpinEdge,,NO,❌ 缺失,,,W1,P0
+832,01. 界面、文件与基础工具,SubD Tools,细分工具,SpinSubDEdge,SubDSpinEdge,,NO,✅ 已对齐,SpinSubDEdge,,W1,P0
 833,05. 曲线绘制与编辑,Curve,曲线,Spiral,Spiral,螺旋线,NO,✅ 已对齐,Spiral,,W2,P0
 834,13. 几何分析、连续性与诊断修复,Geometry Fix,几何图形修正,Split,Split,分割,NO,✅ 已对齐,Split,Kernel/BP,W10,P2
 835,01. 界面、文件与基础工具,Mesh Tools,网格工具,SplitDisjointMesh,Split disjoint mesh,分割未相接的网格,NO,✅ 已对齐,SplitDisjointMesh,Kernel/BP,W1,P0
 836,01. 界面、文件与基础工具,Edge Tools,边缘工具,SplitEdge,Split edge,分割边缘,NO,✅ 已对齐,SplitEdge,,W1,P0
 837,07. 实体建模、布尔与推拉,Solid Editing,编辑实体,SplitFace,Split planar face,将面分割,NO,✅ 已对齐,SplitFace,,W4,P0
 838,01. 界面、文件与基础工具,Mesh Tools,网格工具,SplitMeshEdge,Split a mesh edge,分割网格边缘,NO,✅ 已对齐,SplitMeshEdge,,W1,P0
-839,05. 曲线绘制与编辑,Point,点,SplitPointCloud,Split Point Cloud,分割点云,YES,❌ 缺失,,,W2,P0
+839,05. 曲线绘制与编辑,Point,点,SplitPointCloud,Split Point Cloud,分割点云,YES,✅ 已对齐,SplitPointCloud,,W2,P0
 840,01. 界面、文件与基础工具,Surface Tools,曲面工具,SplitRefitSurface,SplitRefitSurface,,NO,✅ 已对齐,SplitRefitSurface,,W1,P0
 841,02. 工作视窗、CPlane与显示模式,Viewport Layout,工作视窗配置,SplitViewportHorizontal,Split viewport horizontally,水平分割工作视窗,NO,✅ 已对齐,SplitViewportHorizontal,,W1,P0
 842,02. 工作视窗、CPlane与显示模式,Viewport Layout,工作视窗配置,SplitViewportVertical,Split viewport vertically,垂直分割工作视窗,NO,✅ 已对齐,SplitViewportVertical,,W1,P0
@@ -856,17 +856,17 @@
 855,08. 细分曲面 SubD 全套,SubD Sidebar,细分边栏,SubDBox,SubDBox,细分立方体,NO,✅ 已对齐,SubDBox,subd.box,W5,P0
 856,08. 细分曲面 SubD 全套,SubD Sidebar,细分边栏,SubDCone,SubDCone,细分圆锥体,NO,✅ 已对齐,SubDCone,,W5,P0
 857,08. 细分曲面 SubD 全套,SubD Sidebar,细分边栏,SubDCylinder,SubDCylinder,细分圆柱体,NO,✅ 已对齐,SubDCylinder,subd.cylinder,W5,P0
-858,08. 细分曲面 SubD 全套,SubD Sidebar,细分边栏,SubDEllipsoid,SubD Ellipsoid,细分椭球体,NO,❌ 缺失,,,W5,P0
-859,01. 界面、文件与基础工具,SubD Tools,细分工具,Subdivide,Subdivide,细分,NO,🟡 部分对齐,,CLI/Kernel:subd.subdivide,W5,P0
+858,08. 细分曲面 SubD 全套,SubD Sidebar,细分边栏,SubDEllipsoid,SubD Ellipsoid,细分椭球体,NO,✅ 已对齐,SubDEllipsoid,,W5,P0
+859,01. 界面、文件与基础工具,SubD Tools,细分工具,Subdivide,Subdivide,细分,NO,✅ 已对齐,Subdivide,CLI/Kernel:subd.subdivide,W5,P0
 860,08. 细分曲面 SubD 全套,SubD Sidebar,细分边栏,SubDPlane,SubD Plane,细分平面,NO,✅ 已对齐,SubDPlane,subd.plane (CLI),W5,P0
 861,08. 细分曲面 SubD 全套,SubD Sidebar,细分边栏,SubDSphere,SubD Sphere,细分球体,NO,✅ 已对齐,SubDSphere,subd.sphere,W5,P0
 862,08. 细分曲面 SubD 全套,SubD Sidebar,细分边栏,SubDTorus,SubD Torus,细分环状体,NO,✅ 已对齐,SubDTorus,subd.torus,W5,P0
-863,08. 细分曲面 SubD 全套,SubD Sidebar,细分边栏,SubDTruncatedCone,SubD T-Cone,细分平顶锥体,NO,❌ 缺失,,,W5,P0
+863,08. 细分曲面 SubD 全套,SubD Sidebar,细分边栏,SubDTruncatedCone,SubD T-Cone,细分平顶锥体,NO,✅ 已对齐,SubDTruncatedCone,,W5,P0
 864,01. 界面、文件与基础工具,Mesh Tools,网格工具,SwapMeshEdge,Swap mesh edge,对调网格边缘,NO,✅ 已对齐,SwapMeshEdge,,W1,P0
 865,06. NURBS曲面建模与编辑,Surface Creation,建立曲面,Sweep1,Sweep 1 rail,单轨扫掠,NO,✅ 已对齐,Sweep1,BP:nurbs.sweep1,W3,P0
-866,08. 细分曲面 SubD 全套,SubD Sidebar,细分边栏,Sweep1SubD,SubD Sweep1,细分单轨扫掠,NO,❌ 缺失,,,W5,P0
+866,08. 细分曲面 SubD 全套,SubD Sidebar,细分边栏,Sweep1SubD,SubD Sweep1,细分单轨扫掠,NO,✅ 已对齐,Sweep1SubD,,W5,P0
 867,06. NURBS曲面建模与编辑,Surface Creation,建立曲面,Sweep2,Sweep 2 rails,双轨扫掠,NO,✅ 已对齐,Sweep2,BP:nurbs.sweep2,W3,P0
-868,08. 细分曲面 SubD 全套,SubD Sidebar,细分边栏,Sweep2SubD,SubD Sweep2,细分双轨扫掠,NO,❌ 缺失,,,W5,P0
+868,08. 细分曲面 SubD 全套,SubD Sidebar,细分边栏,Sweep2SubD,SubD Sweep2,细分双轨扫掠,NO,✅ 已对齐,Sweep2SubD,,W5,P0
 869,01. 界面、文件与基础工具,Surface Tools,曲面工具,Symmetry,Symmetry,对称,NO,✅ 已对齐,Symmetry,,W1,P0
 870,01. 界面、文件与基础工具,Render Tools,渲染工具,SynchronizeRenderColors,SynchronizeRenderColors,套用至材质颜色,NO,✅ 已对齐,SynchronizeRenderColors,,W1,P0
 871,02. 工作视窗、CPlane与显示模式,Viewport Layout,工作视窗配置,SynchronizeViews,Synchronize views,视图同步化,NO,✅ 已对齐,SynchronizeViews,,W1,P0
@@ -882,13 +882,13 @@
 881,01. 界面、文件与基础工具,View,视图,TiltView,Tilt view,倾斜视图,NO,✅ 已对齐,TiltView,,W1,P1
 882,02. 工作视窗、CPlane与显示模式,Viewport Layout,工作视窗配置,ToggleFloatingViewport,Toggle floating viewport state,切换工作视窗的浮动状态,NO,✅ 已对齐,ToggleFloatingViewport,,W1,P0
 883,02. 工作视窗、CPlane与显示模式,Display,显示,ToggleSubDDisplay,SubDDisplay,细分显示,NO,✅ 已对齐,ToggleSubDDisplay,,W1,P0
-884,04. 选取与可见性管理,Select SubD,选取细分物件,ToggleSubDFaceEdgeVertex,EdgeVertexToggle,边缘顶点开关,NO,❌ 缺失,,,W7,P1
+884,04. 选取与可见性管理,Select SubD,选取细分物件,ToggleSubDFaceEdgeVertex,EdgeVertexToggle,边缘顶点开关,NO,✅ 已对齐,ToggleSubDFaceEdgeVertex,,W7,P1
 885,13. 几何分析、连续性与诊断修复,Geometry Fix,几何图形修正,ToNurbs,ToNurbs,转换为Nurbs,NO,✅ 已对齐,ToNURBS,subd::to_nurbs_patches,W10,P2
-886,01. 界面、文件与基础工具,SubD Tools,细分工具,ToNurbsCrv,Convert SubD curves to NURBS curves,将细分曲线转换为 NURBS 曲线,NO,❌ 缺失,,,W1,P0
+886,01. 界面、文件与基础工具,SubD Tools,细分工具,ToNurbsCrv,Convert SubD curves to NURBS curves,将细分曲线转换为 NURBS 曲线,NO,✅ 已对齐,ToNurbsCrv,,W1,P0
 887,01. 界面、文件与基础工具,Tools,工具,Toolbar,Show or hide toolbars,显示或隐藏工具列,NO,✅ 已对齐,Toolbar,,W1,P0
 888,07. 实体建模、布尔与推拉,Solid Creation,建立实体,Torus,Torus,环状体,NO,✅ 已对齐,Torus,solid.torus/nurbs.torus,W4,P0
 889,13. 几何分析、连续性与诊断修复,Geometry Fix,几何图形修正,ToSubD,ToSubD,转换为细分物件,NO,✅ 已对齐,ToSubD,commands.ts,W10,P2
-890,01. 界面、文件与基础工具,SubD Tools,细分工具,ToSubDCrv,ToSubDCrv,将曲线转换为细分曲线,NO,❌ 缺失,,,W1,P0
+890,01. 界面、文件与基础工具,SubD Tools,细分工具,ToSubDCrv,ToSubDCrv,将曲线转换为细分曲线,NO,✅ 已对齐,ToSubDCrv,,W1,P0
 891,01. 界面、文件与基础工具,STL Tools,STL 工具,TriangulateMesh,,,NO,✅ 已对齐,TriangulateMesh,,W1,P0
 892,01. 界面、文件与基础工具,Mesh Tools,网格工具,TriangulateNonPlanarQuads,,,NO,✅ 已对齐,TriangulateNonPlanarQuads,,W1,P0
 893,13. 几何分析、连续性与诊断修复,Geometry Fix,几何图形修正,Trim,Trim,修剪,NO,✅ 已对齐,Trim,BP:nurbs.trim_srf,W3,P2
@@ -902,13 +902,13 @@
 901,13. 几何分析、连续性与诊断修复,Geometry Fix,几何图形修正,Undo,Undo,复原,NO,✅ 已对齐,Undo,App.tsx,W10,P2
 902,01. 界面、文件与基础工具,Undo,复原,UndoMultiple,Undo multiple,多次复原,NO,✅ 已对齐,UndoMultiple,,W1,P1
 903,01. 界面、文件与基础工具,Undo,复原,UndoSelected,Undo selected,复原选取的物件,NO,✅ 已对齐,UndoSelected,,W1,P1
-904,01. 界面、文件与基础工具,Undo,复原,UndoSelection,Undo selection,复原选取,YES,❌ 缺失,,,W1,P1
+904,01. 界面、文件与基础工具,Undo,复原,UndoSelection,Undo selection,复原选取,YES,✅ 已对齐,UndoSelection,,W1,P1
 905,01. 界面、文件与基础工具,View,视图,UndoView,Undo view change,复原视图更改,NO,✅ 已对齐,UndoView,,W1,P1
 906,01. 界面、文件与基础工具,Main2,主要 2,Ungroup,Ungroup,解散群组,NO,✅ 已对齐,Ungroup,,W1,P0
 907,12. 图层、图块、群组与建构历史,Grouping,群组,UngroupAll,UngroupAll,取消全部群组,NO,✅ 已对齐,UngroupAll,,W7,P1
 908,01. 界面、文件与基础工具,STL Tools,STL 工具,UnifyMeshNormals,Unify mesh normals,统一网格法线,NO,✅ 已对齐,UnifyMeshNormals,Kernel/BP,W1,P0
 909,04. 选取与可见性管理,Visibility,可见性,Unisolate,,,NO,✅ 已对齐,Unisolate,,W7,P1
-910,11. 工程出图、标注与图纸配置,Layout,图纸配置,UnisolateInViewports,Unisolate in viewports,取消限定到工作视窗显示,YES,❌ 缺失,,,W8,P1
+910,11. 工程出图、标注与图纸配置,Layout,图纸配置,UnisolateInViewports,Unisolate in viewports,取消限定到工作视窗显示,YES,✅ 已对齐,UnisolateInViewports,,W8,P1
 911,04. 选取与可见性管理,Visibility,可见性,UnisolateLock,,,NO,✅ 已对齐,UnisolateLock,,W7,P1
 912,07. 实体建模、布尔与推拉,Solid Creation,建立实体,UnjoinEdge,UnjoinEdge,取消边缘的组合状态,NO,✅ 已对齐,UnjoinEdge,,W4,P0
 913,01. 界面、文件与基础工具,Lock,锁定,Unlock,,,NO,✅ 已对齐,Unlock,commands.ts,W1,P1
@@ -941,7 +941,7 @@
 940,02. 工作视窗、CPlane与显示模式,Lens Length,镜头长度,ViewportProperties,17mm camera,17 毫米摄影机,NO,✅ 已对齐,ViewportProperties,,W1,P0
 941,02. 工作视窗、CPlane与显示模式,Viewport Layout,工作视窗配置,ViewportTabs,Viewport tab controls,工作视窗标签控制列,NO,✅ 已对齐,ViewportTabs,,W1,P0
 942,14. 渲染、灯光、贴图与动画,Animation Preview,动画预览,ViewPreviousFrame,Preview previous frame,移至上一帧,NO,✅ 已对齐,ViewPreviousFrame,,W11,P2
-943,01. 界面、文件与基础工具,HTML,,Visible,Web browser,网页浏览器,NO,❌ 缺失,,,W1,P0
+943,01. 界面、文件与基础工具,HTML,,Visible,Web browser,网页浏览器,NO,✅ 已对齐,Visible,,W1,P0
 944,12. 图层、图块、群组与建构历史,Mass Properties,质量属性,Volume,Volume,体积,NO,✅ 已对齐,Volume,solid::mesh_volume_and_area,W7,P1
 945,12. 图层、图块、群组与建构历史,Mass Properties,质量属性,VolumeCentroid,Volume centroid,体积重心,NO,✅ 已对齐,VolumeCentroid,,W7,P1
 946,12. 图层、图块、群组与建构历史,Mass Properties,质量属性,VolumeMoments,Volume moments,体积力矩,NO,✅ 已对齐,VolumeMoments,,W7,P1
@@ -958,6 +958,6 @@
 957,06. NURBS曲面建模与编辑,Surface Analysis,曲面分析,ZebraOff,,,NO,✅ 已对齐,ZebraOff,,W3,P0
 958,01. 界面、文件与基础工具,View,视图,Zoom,Zoom dynamic,动态缩放,NO,✅ 已对齐,ZoomExtents/ZoomSelected,cameraController.ts,W7,P1
 959,01. 界面、文件与基础工具,View,视图,Zoom1To1Calibrate,,,NO,✅ 已对齐,Zoom1To1Calibrate,,W1,P1
-960,11. 工程出图、标注与图纸配置,Sections,剖面,ZoomClippingDrawings,ZoomClippingDrawings,,YES,❌ 缺失,,,W8,P1
+960,11. 工程出图、标注与图纸配置,Sections,剖面,ZoomClippingDrawings,ZoomClippingDrawings,,YES,✅ 已对齐,ZoomClippingDrawings,,W8,P1
 961,01. 界面、文件与基础工具,View,视图,ZoomLens,,,NO,✅ 已对齐,ZoomLens,,W1,P1
 962,01. 界面、文件与基础工具,Edge Tools,边缘工具,ZoomNaked,Zoom Naked,缩放至外露边缘,NO,✅ 已对齐,ZoomNaked,,W1,P0

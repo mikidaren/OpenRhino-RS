@@ -14,6 +14,7 @@ pub mod catmull_clark;
 pub mod mesh;
 pub mod ops;
 pub mod ops_v9;
+pub mod ops_v9_extra;
 
 pub use catmull_clark::{subdivide, subdivide_once};
 pub use mesh::*;
@@ -27,6 +28,7 @@ pub use ops_v9::{
     subd_multipipe, subd_offset, subd_slide_edge, subd_soft_transform, subd_stitch_vertices,
     subd_sweep1,
 };
+pub use ops_v9_extra::*;
 
 #[cfg(test)]
 mod tests {
