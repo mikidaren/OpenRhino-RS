@@ -86,6 +86,7 @@ import {
   sv,
   vecPin,
 } from "./catalog";
+import { V9_NODE_KINDS, evaluateV9Node } from "./v9Eval";
 
 /* ===================================================================== */
 /* Browser graph evaluator (mirrors `openrhino-blueprint` semantics)      */
@@ -3537,6 +3538,16 @@ class BrowserEvaluator {
   }
 
   private computeNode(node: NodeInstance, specFound: NodeSpec): Record<string, PinValue> {
+    // Q-1B: 13 synced R6 nodes + 32 V9 nodes evaluate through v9Eval over
+    // the resolved spec inputs (wires win over params over spec defaults).
+    if (V9_NODE_KINDS.has(node.kind)) {
+      const v9Inputs: Record<string, PinValue> = {};
+      specFound.inputs.forEach((pin) => {
+        v9Inputs[pin.id] = this.resolveInput(node, pin.id);
+      });
+      const v9Outputs = evaluateV9Node(node.kind, v9Inputs);
+      if (v9Outputs) return v9Outputs;
+    }
     switch (node.kind) {
       /* ---- Input ---- */
       case "input.float_slider":

@@ -1408,6 +1408,558 @@ export function buildCatalog(): NodeSpec[] {
       ],
       [outp("curves", "CurveList", { kind: "CurveList", value: [] })],
     ),
+    /* ================================================================= */
+    /* Q-1B: 13 synced R6 Rust nodes (pins mirror                        */
+    /* `crates/openrhino-blueprint/src/catalog.rs`) + 32 new V9 nodes.    */
+    /* Browser evaluators live in `./v9Eval.ts`.                          */
+    /* ================================================================= */
+    /* ---- R6 solid editing / primitives ---- */
+    spec(
+      "solid.fillet_edge", "Fillet Edge", "Solid", true,
+      "Pure node rounding every sharp manifold edge of a solid with a circular fillet of `radius`, split into `segments` strips (0 clamps to 1, values above 16 clamp to 16). Browser fallback rounds welded vertices toward their neighbour centroids; a non-positive radius returns the input unchanged.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("radius", "Float", fv(0.1)),
+        inp("segments", "Int", iv(3)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.chamfer_edge", "Chamfer Edge", "Solid", true,
+      "Pure node chamfering every sharp manifold edge of a solid by `distance`. Browser fallback cuts welded vertices toward their neighbour centroids in one pass; a non-positive distance returns the input unchanged.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("distance", "Float", fv(0.1)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.shell", "Shell", "Solid", true,
+      "Pure node hollowing a solid to the given wall `thickness` (clamped to 49% of the smallest bounding-box dimension): outer surface plus an inward-offset inner surface with reversed winding. A non-positive thickness returns the input unchanged.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("thickness", "Float", fv(0.1)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.boolean_split", "Boolean Split", "Solid", true,
+      "Pure node splitting solid a by solid b into the part outside b and the part inside b. The two pieces partition a, and both keep a's color and PBR properties.",
+      [
+        inp("a", "Geometry", emptyGeometryPin()),
+        inp("b", "Geometry", emptyGeometryPin()),
+      ],
+      [
+        outp("outside", "Geometry", emptyGeometryPin()),
+        outp("inside", "Geometry", emptyGeometryPin()),
+      ],
+    ),
+    spec(
+      "solid.ellipsoid", "Ellipsoid", "Solid", true,
+      "Pure node creating an ellipsoid at a centre with semi-axes rx/ry/rz, tessellated at u_steps x v_steps into a display mesh.",
+      [
+        inp("center", "Vec3", vecPin(0, 0, 0)),
+        inp("rx", "Float", fv(1)),
+        inp("ry", "Float", fv(1)),
+        inp("rz", "Float", fv(1)),
+        inp("u_steps", "Int", iv(24)),
+        inp("v_steps", "Int", iv(16)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.tcone", "Truncated Cone", "Solid", true,
+      "Pure node creating a truncated cone / frustum rising from a base point with bottom and top radii and a height, tessellated at u_steps x v_steps into a display mesh.",
+      [
+        inp("base", "Vec3", vecPin(0, 0, 0)),
+        inp("bottom_radius", "Float", fv(2)),
+        inp("top_radius", "Float", fv(1)),
+        inp("height", "Float", fv(4)),
+        inp("u_steps", "Int", iv(24)),
+        inp("v_steps", "Int", iv(8)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.pyramid", "Pyramid", "Solid", true,
+      "Pure node creating a regular pyramid / frustum from a base centre, side count, base radius, height and top radius (0 = apex), tessellated at u_steps x v_steps into a display mesh.",
+      [
+        inp("base", "Vec3", vecPin(0, 0, 0)),
+        inp("sides", "Int", iv(4)),
+        inp("radius", "Float", fv(2)),
+        inp("height", "Float", fv(4)),
+        inp("top_radius", "Float", fv(0)),
+        inp("u_steps", "Int", iv(16)),
+        inp("v_steps", "Int", iv(8)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.tube", "Tube", "Solid", true,
+      "Pure node creating a hollow cylinder / tube solid along +Z from a base point with outer/inner radii and a height, tessellated at u_steps x v_steps into a display mesh.",
+      [
+        inp("base", "Vec3", vecPin(0, 0, 0)),
+        inp("outer_radius", "Float", fv(1)),
+        inp("inner_radius", "Float", fv(0.5)),
+        inp("height", "Float", fv(2)),
+        inp("u_steps", "Int", iv(24)),
+        inp("v_steps", "Int", iv(8)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    /* ---- R6 transforms ---- */
+    spec(
+      "transform.bend", "Bend", "Transform", true,
+      "Pure node bending a geometry into a circular arc in the XY plane: the bend runs along +X from the bounding-box minimum, the neutral axis is the bounding-box centre line in Y, and angle_deg is spread over the X length.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("angle_deg", "Float", fv(90)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "transform.taper", "Taper", "Transform", true,
+      "Pure node tapering a geometry linearly along Z: the bounding-box bottom keeps its XY size while the top is scaled by top_scale about the vertical axis through the bounding-box centre.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("top_scale", "Float", fv(0.5)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "transform.stretch", "Stretch", "Transform", true,
+      "Pure node stretching a geometry along an axis by factor, anchored at origin: points on the plane through origin normal to axis stay fixed and points further along the axis move proportionally further.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("factor", "Float", fv(2)),
+        inp("origin", "Vec3", vecPin(0, 0, 0)),
+        inp("axis", "Vec3", vecPin(0, 0, 1)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "transform.shear", "Shear", "Transform", true,
+      "Pure node shearing a geometry so X and Y offsets grow linearly with height above the bounding-box bottom: x' = x + shear_x*(z - z_min), y' = y + shear_y*(z - z_min); Z is unchanged.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("shear_x", "Float", fv(0.5)),
+        inp("shear_y", "Float", fv(0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "transform.cage_edit", "Cage Edit", "Transform", true,
+      "Pure node deforming a geometry with a free-form (FFD) Bernstein lattice spanning origin to origin + size with per-axis degrees degree_x/y/z; displacements holds (dx+1)(dy+1)(dz+1) control offsets in X-major order. An empty displacement list is the identity; vertices outside the lattice are unchanged.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("origin", "Vec3", vecPin(-1, -1, -1)),
+        inp("size", "Vec3", vecPin(2, 2, 2)),
+        inp("degree_x", "Int", iv(1)),
+        inp("degree_y", "Int", iv(1)),
+        inp("degree_z", "Int", iv(1)),
+        inp("displacements", "Vec3List", { kind: "Vec3List", value: [] }),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    /* ---- V9 curves ---- */
+    spec(
+      "curve.catenary", "Catenary", "Curve", true,
+      "Pure node creating a catenary curve between `from` and `to` with the given perpendicular sag at midspan, sampled at `samples` points.",
+      [
+        inp("from", "Vec3", vecPin(-5, 0, 0)),
+        inp("to", "Vec3", vecPin(5, 0, 0)),
+        inp("sag", "Float", fv(2)),
+        inp("samples", "Int", iv(33)),
+      ],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "curve.parabola", "Parabola", "Curve", true,
+      "Pure node creating a parabola centred at `center`, spanning `span` along `axis` and rising `height` along `up` (1 - (2t-1)^2 profile).",
+      [
+        inp("center", "Vec3", vecPin(0, 0, 0)),
+        inp("axis", "Vec3", vecPin(1, 0, 0)),
+        inp("up", "Vec3", vecPin(0, 0, 1)),
+        inp("span", "Float", fv(10)),
+        inp("height", "Float", fv(3)),
+        inp("samples", "Int", iv(33)),
+      ],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "curve.hyperbola", "Hyperbola", "Curve", true,
+      "Pure node creating a hyperbola branch centred at `center`: points center + axis*a*cosh(s) + up*b*sinh(s) for s in [-1.6, 1.6].",
+      [
+        inp("center", "Vec3", vecPin(0, 0, 0)),
+        inp("axis", "Vec3", vecPin(1, 0, 0)),
+        inp("up", "Vec3", vecPin(0, 0, 1)),
+        inp("a", "Float", fv(2)),
+        inp("b", "Float", fv(1.5)),
+        inp("samples", "Int", iv(33)),
+      ],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "curve.elmo_rebuild", "ELMO Rebuild", "Curve", true,
+      "Pure node rebuilding a curve at `ctrl_count` arc-length-spaced control points, fairing them (`degree` passes) and resampling `samples` points with Catmull-Rom interpolation.",
+      [
+        inp("curve", "Curve", emptyCurvePin()),
+        inp("degree", "Int", iv(3)),
+        inp("ctrl_count", "Int", iv(16)),
+        inp("samples", "Int", iv(48)),
+      ],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "curve.inflate", "Inflate Curve", "Curve", true,
+      "Pure node inflating a curve outward by `amount` along its planar left-hand normals (flipped inward for closed loops so the result always grows away from the centroid).",
+      [
+        inp("curve", "Curve", emptyCurvePin()),
+        inp("amount", "Float", fv(0.5)),
+        inp("samples", "Int", iv(48)),
+      ],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "curve.stretch", "Stretch Curve", "Curve", true,
+      "Pure node stretching a curve along `axis` by `factor`, anchored at `origin`: points on the plane through origin normal to axis stay fixed.",
+      [
+        inp("curve", "Curve", emptyCurvePin()),
+        inp("factor", "Float", fv(1.5)),
+        inp("origin", "Vec3", vecPin(0, 0, 0)),
+        inp("axis", "Vec3", vecPin(1, 0, 0)),
+      ],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "curve.fillet_corners", "Fillet Corners", "Curve", true,
+      "Pure node filleting every interior corner of a polyline with quadratic Bezier arcs trimmed at most 45% of the shorter adjoining segment (radius clamped accordingly).",
+      [
+        inp("curve", "Curve", emptyCurvePin()),
+        inp("radius", "Float", fv(1)),
+        inp("samples", "Int", iv(48)),
+      ],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "curve.sub_curve", "Sub Curve", "Curve", true,
+      "Pure node extracting the arc-length sub-range [t0, t1] of a curve, resampled at `samples` points.",
+      [
+        inp("curve", "Curve", emptyCurvePin()),
+        inp("t0", "Float", fv(0)),
+        inp("t1", "Float", fv(1)),
+        inp("samples", "Int", iv(48)),
+      ],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "curve.offset_normal", "Offset Normal", "Curve", true,
+      "Pure node offsetting a curve by `distance` along its 3D surface normal (binormal = tangent x normal hint, normal = binormal x tangent).",
+      [
+        inp("curve", "Curve", emptyCurvePin()),
+        inp("distance", "Float", fv(0.5)),
+        inp("normal", "Vec3", vecPin(0, 0, 1)),
+        inp("samples", "Int", iv(48)),
+      ],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "curve.gcon", "GCon Fair Curve", "Curve", true,
+      "Pure node fairing a curve toward G2 continuity (fairness 0..1 controls Laplacian passes, endpoints preserved for open curves) and reporting its polyline length.",
+      [
+        inp("curve", "Curve", emptyCurvePin()),
+        inp("samples", "Int", iv(48)),
+        inp("fairness", "Float", fv(0.5)),
+      ],
+      [
+        outp("curve", "Curve", emptyCurvePin()),
+        outp("length", "Float", fv(0)),
+      ],
+    ),
+    /* ---- V9 solid / surface ---- */
+    spec(
+      "solid.dev_loft", "Developable Loft", "Solid", true,
+      "Pure node lofting through a curve list (arc-length resampled to a common count) into a developable surface, with optional end caps for closed sections.",
+      [
+        inp("curves", "CurveList", { kind: "CurveList", value: [] }),
+        inp("cap", "Bool", bv(true)),
+        inp("samples", "Int", iv(32)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.drape", "Drape", "Solid", true,
+      "Pure node draping a geometry onto the sinusoidal ground surface z = plane_z + amplitude*sin(2*pi*x/wavelength)*cos(2*pi*y/wavelength).",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("plane_z", "Float", fv(0)),
+        inp("amplitude", "Float", fv(1)),
+        inp("wavelength", "Float", fv(6)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.paraboloid", "Paraboloid", "Solid", true,
+      "Pure node creating a circular paraboloid surface: rings of radius t*radius at height t^2*height above `center`, tessellated at u_steps x v_steps.",
+      [
+        inp("center", "Vec3", vecPin(0, 0, 0)),
+        inp("radius", "Float", fv(5)),
+        inp("height", "Float", fv(3)),
+        inp("u_steps", "Int", iv(24)),
+        inp("v_steps", "Int", iv(12)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.truncated_pyramid", "Truncated Pyramid", "Solid", true,
+      "Pure node creating a truncated pyramid frustum from a base centre, side count, bottom/top radii and a height, subdivided into v_steps bands.",
+      [
+        inp("base", "Vec3", vecPin(0, 0, 0)),
+        inp("sides", "Int", iv(4)),
+        inp("bottom_radius", "Float", fv(3)),
+        inp("top_radius", "Float", fv(1.5)),
+        inp("height", "Float", fv(4)),
+        inp("rotation_deg", "Float", fv(0)),
+        inp("v_steps", "Int", iv(4)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.ribbon", "Ribbon", "Solid", true,
+      "Pure node sweeping a flat ribbon of the given `width` and `thickness` along a curve, oriented against the `up` hint.",
+      [
+        inp("curve", "Curve", emptyCurvePin()),
+        inp("width", "Float", fv(1)),
+        inp("thickness", "Float", fv(0.05)),
+        inp("up", "Vec3", vecPin(0, 0, 1)),
+        inp("samples", "Int", iv(32)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.tween_surfaces", "Tween Surfaces", "Solid", true,
+      "Pure node tweening between two surfaces by t in [0,1]: per-vertex interpolation when both meshes share topology, otherwise rank-paired welded interpolation.",
+      [
+        inp("geometry_a", "Geometry", emptyGeometryPin()),
+        inp("geometry_b", "Geometry", emptyGeometryPin()),
+        inp("t", "Float", fv(0.5)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.variable_offset_srf", "Variable Offset Surface", "Solid", true,
+      "Pure node offsetting a surface along its vertex normals by thickness*(1 + variation*sin(position/wavelength)) — a smoothly varying wall thickness.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("thickness", "Float", fv(0.5)),
+        inp("variation", "Float", fv(0.5)),
+        inp("wavelength", "Float", fv(4)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.extrude_srf", "Extrude Surface", "Solid", true,
+      "Pure node extruding a curve surface-style along `direction` in `steps` bands (an open swept surface, not a capped solid).",
+      [
+        inp("curve", "Curve", emptyCurvePin()),
+        inp("direction", "Vec3", vecPin(0, 0, 4)),
+        inp("steps", "Int", iv(8)),
+        inp("samples", "Int", iv(32)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    /* ---- V9 SubD ---- */
+    spec(
+      "subd.multipipe", "SubD MultiPipe", "SubD", true,
+      "Pure node sweeping circular pipes of `radius` along every curve of a CurveList and stitching them into one SubD cage, shown subdivided at `level`.",
+      [
+        inp("curves", "CurveList", { kind: "CurveList", value: [] }),
+        inp("radius", "Float", fv(0.8)),
+        inp("radial_segments", "Int", iv(8)),
+        inp("level", "Int", iv(1)),
+        inp("smooth", "Bool", bv(true)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "subd.loft", "SubD Loft", "SubD", true,
+      "Pure node lofting a SubD cage through a list of section curves, shown subdivided at `level`.",
+      [
+        inp("curves", "CurveList", { kind: "CurveList", value: [] }),
+        inp("closed", "Bool", bv(true)),
+        inp("cap", "Bool", bv(true)),
+        inp("segments", "Int", iv(8)),
+        inp("level", "Int", iv(1)),
+        inp("smooth", "Bool", bv(true)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "subd.sweep1", "SubD Sweep1", "SubD", true,
+      "Pure node sweeping a profile curve along a rail curve into a SubD cage (a circular profile of `radius` is used when the profile is empty), shown subdivided at `level`.",
+      [
+        inp("rail", "Curve", emptyCurvePin()),
+        inp("profile", "Curve", emptyCurvePin()),
+        inp("radius", "Float", fv(1)),
+        inp("cap", "Bool", bv(true)),
+        inp("level", "Int", iv(1)),
+        inp("smooth", "Bool", bv(true)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "subd.sweep2", "SubD Sweep2", "SubD", true,
+      "Pure node sweeping a profile between two rails: at each station the profile is scaled to the rail separation and framed by the rail direction and path tangent.",
+      [
+        inp("rail1", "Curve", emptyCurvePin()),
+        inp("rail2", "Curve", emptyCurvePin()),
+        inp("profile", "Curve", emptyCurvePin()),
+        inp("path_segments", "Int", iv(8)),
+        inp("profile_segments", "Int", iv(8)),
+        inp("cap", "Bool", bv(true)),
+        inp("level", "Int", iv(1)),
+        inp("smooth", "Bool", bv(true)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "subd.radiate", "SubD Radiate", "SubD", true,
+      "Pure node creating a radiating SubD cage: `rings` concentric twisting rings rising `height_per_ring` each from `center` out to `radius`.",
+      [
+        inp("center", "Vec3", vecPin(0, 0, 0)),
+        inp("radius", "Float", fv(5)),
+        inp("rings", "Int", iv(4)),
+        inp("sides", "Int", iv(8)),
+        inp("height_per_ring", "Float", fv(1)),
+        inp("twist_deg", "Float", fv(0)),
+        inp("level", "Int", iv(1)),
+        inp("smooth", "Bool", bv(true)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "subd.quad_remesh", "SubD Quad Remesh", "SubD", true,
+      "Pure node remeshing a triangle mesh into a quad SubD cage targeting `target_faces` faces (triangle pairing + quad subdivision), shown subdivided at `level`.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("target_faces", "Int", iv(200)),
+        inp("level", "Int", iv(1)),
+        inp("smooth", "Bool", bv(true)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    /* ---- V9 mesh / drafting / analysis ---- */
+    spec(
+      "solid.shrink_wrap", "Shrink Wrap", "Solid", true,
+      "Pure node wrapping a tight watertight voxel surface around a geometry at `edge_length` resolution, grown/shrunk by `offset` (Rhino 8 ShrinkWrap).",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("edge_length", "Float", fv(0.5)),
+        inp("offset", "Float", fv(0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "curve.make2d", "Make 2D", "Curve", true,
+      "Pure node projecting a geometry plus its silhouette/section edges into 2D drawing curves for a named view (top/front/right/perspective/4view), optionally including hidden lines.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("view", "String", sv("top")),
+        inp("include_hidden", "Bool", bv(false)),
+      ],
+      [
+        outp("curves", "CurveList", { kind: "CurveList", value: [] }),
+        outp("curve", "Curve", emptyCurvePin()),
+        outp("visible_count", "Int", iv(0)),
+        outp("hidden_count", "Int", iv(0)),
+      ],
+    ),
+    spec(
+      "curve.section", "Section Curves", "Curve", true,
+      "Pure node intersecting a geometry with a plane (origin + normal) and chaining the cut segments into section curves.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("origin", "Vec3", vecPin(0, 0, 0)),
+        inp("normal", "Vec3", vecPin(0, 0, 1)),
+      ],
+      [
+        outp("curves", "CurveList", { kind: "CurveList", value: [] }),
+        outp("curve", "Curve", emptyCurvePin()),
+      ],
+    ),
+    spec(
+      "curve.contour", "Contour Curves", "Curve", true,
+      "Pure node slicing a geometry with parallel planes along `normal` every `spacing` and chaining each slice into contour curves.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("spacing", "Float", fv(0.5)),
+        inp("normal", "Vec3", vecPin(0, 0, 1)),
+      ],
+      [
+        outp("curves", "CurveList", { kind: "CurveList", value: [] }),
+        outp("curve", "Curve", emptyCurvePin()),
+      ],
+    ),
+    spec(
+      "transform.maelstrom", "Maelstrom", "Transform", true,
+      "Pure node swirling a geometry around the Z axis through `center`: rotation angle_deg*strength falls off exponentially with radius, with a slight lift toward the vortex core.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("angle_deg", "Float", fv(360)),
+        inp("strength", "Float", fv(1)),
+        inp("center", "Vec3", vecPin(0, 0, 0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "transform.soft_move", "Soft Move", "Transform", true,
+      "Pure node softly moving a geometry: vertices within `radius` of `center` are displaced by `offset` scaled by a cosine falloff raised to `falloff`.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("offset", "Vec3", vecPin(0, 0, 2)),
+        inp("center", "Vec3", vecPin(0, 0, 0)),
+        inp("radius", "Float", fv(5)),
+        inp("falloff", "Float", fv(1)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "math.clash_detect", "Clash Detect", "Math", true,
+      "Pure node detecting clashes between two geometries: triangle-triangle intersection count, bounding-box overlap volume and minimum vertex-to-surface distance.",
+      [
+        inp("a", "Geometry", emptyGeometryPin()),
+        inp("b", "Geometry", emptyGeometryPin()),
+      ],
+      [
+        outp("clash", "Bool", bv(false)),
+        outp("intersections", "Int", iv(0)),
+        outp("count", "Int", iv(0)),
+        outp("min_distance", "Float", fv(0)),
+        outp("distance", "Float", fv(0)),
+        outp("overlap_volume", "Float", fv(0)),
+        outp("volume", "Float", fv(0)),
+      ],
+    ),
+    spec(
+      "math.hydrostatics", "Hydrostatics", "Math", true,
+      "Pure node computing hydrostatic properties of a (watertight) geometry at `waterline_z`: total and submerged volumes (triangles clipped below the waterplane plus a cap fan), displacement for the given density, draft, wetted/surface area and centre of buoyancy.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("waterline_z", "Float", fv(0)),
+        inp("density", "Float", fv(1)),
+      ],
+      [
+        outp("volume", "Float", fv(0)),
+        outp("submerged_volume", "Float", fv(0)),
+        outp("displacement", "Float", fv(0)),
+        outp("buoyancy", "Float", fv(0)),
+        outp("draft", "Float", fv(0)),
+        outp("wetted_area", "Float", fv(0)),
+        outp("surface_area", "Float", fv(0)),
+        outp("center_of_buoyancy_z", "Float", fv(0)),
+        outp("waterline_z", "Float", fv(0)),
+      ],
+    ),
     /* ---- Output ---- */
     spec(
       "output.nurbs_brep", "NURBS B-Rep Output", "Output", false,

@@ -1,0 +1,1256 @@
+//! Rhino V9 / V8 pure node evaluators: conic & catenary curves, Elmo
+//! rebuild, curve inflate/stretch/fillet/sub/offset/GCon, developable
+//! loft, drape, paraboloid, truncated pyramid, ribbon, tween and
+//! variable-offset surfaces, SubD multipipe/loft/sweeps/radiate/quad
+//! remesh, shrink-wrap, Make2D, section/contour curves, maelstrom and
+//! soft-move mesh edits, clash detection and hydrostatics.
+//!
+//! Every node calls the real kernel function in `openrhino-nurbs`,
+//! `openrhino-subd` or `openrhino-geom`, coercing sampled blueprint
+//! curves/meshes to exact NURBS/SubD types with the shared evaluator
+//! helpers, and tessellates NURBS/SubD results back to blueprint
+//! `Geometry`/`Curve`/`CurveList` pins. Empty curve/mesh inputs fall
+//! back to a small canonical sample so a default-wired node still
+//! evaluates to visible geometry; kernel failures warn and emit the
+//! pin's empty default.
+
+use openrhino_geom::{
+    clash_detect_meshes, contour_meshes, hydrostatics_report, maelstrom_mesh, make_2d_projection,
+    make_box, section_meshes, shrink_wrap_meshes, soft_move_mesh, Curve, CurveKind, Make2DView,
+    Plane, TriMesh, Vec3,
+};
+use openrhino_nurbs::{
+    elmo_rebuild_curve, inflate_curve_2d, nurbs_catenary, nurbs_dev_loft, nurbs_drape_surface,
+    nurbs_extrude_srf, nurbs_fillet_corners, nurbs_gcon, nurbs_hyperbola, nurbs_offset_normal,
+    nurbs_parabola, nurbs_paraboloid, nurbs_ribbon_offset, nurbs_sub_crv, nurbs_truncated_pyramid,
+    nurbs_tween_surfaces, nurbs_variable_offset_srf, stretch_curve, FilletCorners, NurbsCurve,
+    NurbsSurface, OffsetNormal, SubCrv, TweenSurfaces, VariableOffsetSrf,
+};
+use openrhino_subd::{
+    quad_remesh_trimesh, subd_loft, subd_multipipe, subd_radiate, subd_sweep1, subd_sweep2,
+    SubDMesh,
+};
+
+use super::{
+    brep_tessellation, clamp_usize, empty_curve, finite_or, merge_two, nurbs_curve_to_curve,
+    pin_as_nurbs_curve, positive_or, Evaluator,
+};
+use crate::graph::NodeInstance;
+use crate::types::PinValue;
+
+fn out(name: &str, value: PinValue) -> (String, PinValue) {
+    (name.to_string(), value)
+}
+
+fn empty_curve_value() -> PinValue {
+    PinValue::Curve(empty_curve())
+}
+
+fn empty_geometry_value() -> PinValue {
+    PinValue::Geometry(TriMesh::new(""))
+}
+
+fn curve_geometry(curve: &NurbsCurve, samples: usize) -> PinValue {
+    PinValue::Curve(nurbs_curve_to_curve(curve, samples))
+}
+
+fn surface_geometry(surface: &NurbsSurface) -> TriMesh {
+    let mut mesh = surface.tessellate(16, 16, "");
+    mesh.compute_smooth_normals();
+    mesh
+}
+
+fn fallback_curve() -> Curve {
+    Curve {
+        points: vec![
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(5.0, 0.0, 2.0),
+            Vec3::new(10.0, 0.0, 0.0),
+        ],
+        closed: false,
+        kind: CurveKind::Polyline,
+    }
+}
+
+fn fallback_profile() -> Curve {
+    Curve {
+        points: vec![
+            Vec3::new(0.0, 1.0, 1.0),
+            Vec3::new(0.0, -1.0, 1.0),
+            Vec3::new(0.0, -1.0, -1.0),
+            Vec3::new(0.0, 1.0, -1.0),
+        ],
+        closed: true,
+        kind: CurveKind::Polyline,
+    }
+}
+
+fn fallback_box() -> TriMesh {
+    make_box(2.0, 2.0, 2.0, Vec3::zero())
+}
+
+fn fallback_nurbs() -> NurbsCurve {
+    pin_as_nurbs_curve(&PinValue::Curve(fallback_curve()))
+        .expect("fallback curve must lift to a NURBS curve")
+}
+
+fn surface_from_value(value: &PinValue) -> Option<NurbsSurface> {
+    match value {
+        PinValue::NurbsSurface(surface) => Some(surface.clone()),
+        PinValue::Brep(brep) => brep.faces.first().map(|face| {
+            if face.reversed {
+                face.surface.flip_normal()
+            } else {
+                face.surface.clone()
+            }
+        }),
+        PinValue::BrepList(list) => list.first().and_then(|brep| brep.faces.first()).map(
+            |face| {
+                if face.reversed {
+                    face.surface.flip_normal()
+                } else {
+                    face.surface.clone()
+                }
+            },
+        ),
+        PinValue::NurbsCurve(curve) => Some(NurbsSurface::extrude(curve, Vec3::unit_z())),
+        PinValue::Curve(curve) => pin_as_nurbs_curve(&PinValue::Curve(curve.clone()))
+            .map(|nurbs| NurbsSurface::extrude(&nurbs, Vec3::unit_z())),
+        PinValue::CurveList(curves) if curves.len() >= 2 => {
+            let lifted: Option<Vec<NurbsCurve>> = curves
+                .iter()
+                .map(|c| pin_as_nurbs_curve(&PinValue::Curve(c.clone())))
+                .collect();
+            lifted.map(|sections| NurbsSurface::loft(&sections))
+        }
+        _ => None,
+    }
+}
+
+impl<'a> Evaluator<'a> {
+    fn warn_v9(&mut self, node: &NodeInstance, message: &str) {
+        self.diagnose(
+            Some(&node.id),
+            "warning",
+            format!("{}: {message}", node.kind),
+        );
+    }
+
+    fn in_nurbs(&mut self, node: &NodeInstance, pin_id: &str) -> NurbsCurve {
+        let value = self.resolve_input(node, pin_id);
+        pin_as_nurbs_curve(&value).unwrap_or_else(fallback_nurbs)
+    }
+
+    fn in_surface(&mut self, node: &NodeInstance, pin_id: &str) -> NurbsSurface {
+        let value = self.resolve_input(node, pin_id);
+        surface_from_value(&value)
+            .unwrap_or_else(|| NurbsSurface::extrude(&fallback_nurbs(), Vec3::unit_z()))
+    }
+
+    fn in_geometry_or(&mut self, node: &NodeInstance, pin_id: &str, fallback: TriMesh) -> TriMesh {
+        let mesh = self.in_geometry(node, pin_id);
+        if mesh.triangle_count() == 0 {
+            fallback
+        } else {
+            mesh
+        }
+    }
+
+    fn dir_or_z(&mut self, node: &NodeInstance, pin_id: &str) -> Vec3 {
+        let dir = self.in_vec3(node, pin_id);
+        if dir.length() < 1e-12 {
+            Vec3::unit_z()
+        } else {
+            dir
+        }
+    }
+
+    pub(super) fn compute_rhino_v9_node(
+        &mut self,
+        node: &NodeInstance,
+    ) -> Option<Vec<(String, PinValue)>> {
+        let outputs = match node.kind.as_str() {
+            // ---- Curve --------------------------------------------------
+            "curve.catenary" => {
+                let start = self.in_vec3(node, "origin");
+                let end = self.in_vec3(node, "end");
+                let length = positive_or(self.in_f64(node, "length"), 12.0);
+                let count = clamp_usize(self.in_i64(node, "count"), 2, 256);
+                match nurbs_catenary(start, end, length, count) {
+                    Ok(curve) => vec![out("curve", curve_geometry(&curve, 48))],
+                    Err(_) => {
+                        self.warn_v9(node, "catenary kernel rejected its inputs");
+                        vec![out("curve", empty_curve_value())]
+                    }
+                }
+            }
+            "curve.parabola" => {
+                let vertex = self.in_vec3(node, "origin");
+                let focus = self.in_vec3(node, "center");
+                let extent = positive_or(self.in_f64(node, "length"), 5.0);
+                let count = clamp_usize(self.in_i64(node, "count"), 2, 256);
+                match nurbs_parabola(vertex, focus, extent, count) {
+                    Ok(curve) => vec![out("curve", curve_geometry(&curve, 48))],
+                    Err(_) => {
+                        self.warn_v9(node, "parabola kernel rejected its inputs");
+                        vec![out("curve", empty_curve_value())]
+                    }
+                }
+            }
+            "curve.hyperbola" => {
+                let center = self.in_vec3(node, "center");
+                let a = positive_or(self.in_f64(node, "radius"), 3.0);
+                let b = positive_or(self.in_f64(node, "height"), 2.0);
+                let extent = positive_or(self.in_f64(node, "length"), 1.0);
+                let count = clamp_usize(self.in_i64(node, "count"), 2, 256);
+                match nurbs_hyperbola(center, a, b, extent, count) {
+                    Ok(curve) => vec![out("curve", curve_geometry(&curve, 48))],
+                    Err(_) => {
+                        self.warn_v9(node, "hyperbola kernel rejected its inputs");
+                        vec![out("curve", empty_curve_value())]
+                    }
+                }
+            }
+            "curve.elmo_rebuild" => {
+                let curve = self.in_nurbs(node, "curve");
+                let target = clamp_usize(self.in_i64(node, "count"), 2, 256);
+                let degree = clamp_usize(self.in_i64(node, "degree"), 1, 7);
+                let smooth = finite_or(self.in_f64(node, "smooth"), 0.1).max(0.0);
+                match elmo_rebuild_curve(&curve, target, degree, smooth) {
+                    Ok(rebuilt) => vec![out("curve", curve_geometry(&rebuilt, 48))],
+                    Err(_) => {
+                        self.warn_v9(node, "Elmo rebuild kernel rejected its inputs");
+                        vec![out("curve", empty_curve_value())]
+                    }
+                }
+            }
+            "curve.inflate" => {
+                let curve = self.in_nurbs(node, "curve");
+                let amount = finite_or(self.in_f64(node, "distance"), 0.5);
+                match inflate_curve_2d(&curve, amount) {
+                    Ok(inflated) => vec![out("curve", curve_geometry(&inflated, 48))],
+                    Err(_) => {
+                        self.warn_v9(node, "inflate kernel rejected its inputs");
+                        vec![out("curve", empty_curve_value())]
+                    }
+                }
+            }
+            "curve.stretch" => {
+                let curve = self.in_nurbs(node, "curve");
+                let target = positive_or(self.in_f64(node, "length"), 12.0);
+                let from_end = self.in_bool(node, "from_end");
+                match stretch_curve(&curve, from_end, target) {
+                    Ok(stretched) => vec![out("curve", curve_geometry(&stretched, 48))],
+                    Err(_) => {
+                        self.warn_v9(node, "stretch kernel rejected its inputs");
+                        vec![out("curve", empty_curve_value())]
+                    }
+                }
+            }
+            "curve.fillet_corners" => {
+                let curve = self.in_nurbs(node, "curve");
+                let radius = positive_or(self.in_f64(node, "radius"), 0.5);
+                match nurbs_fillet_corners(&curve, &FilletCorners::new(radius)) {
+                    Ok(filleted) => vec![out("curve", curve_geometry(&filleted, 48))],
+                    Err(_) => {
+                        self.warn_v9(node, "fillet-corners kernel rejected its inputs");
+                        vec![out("curve", empty_curve_value())]
+                    }
+                }
+            }
+            "curve.sub_curve" => {
+                let curve = self.in_nurbs(node, "curve");
+                let t0 = finite_or(self.in_f64(node, "t0"), 0.25).clamp(0.0, 0.9);
+                let t1 = finite_or(self.in_f64(node, "t1"), 0.75).clamp(t0 + 0.01, 1.0);
+                match nurbs_sub_crv(&curve, &SubCrv::new(t0, t1)) {
+                    Ok(sub) => vec![out("curve", curve_geometry(&sub, 48))],
+                    Err(_) => {
+                        self.warn_v9(node, "sub-curve kernel rejected its inputs");
+                        vec![out("curve", empty_curve_value())]
+                    }
+                }
+            }
+            "curve.offset_normal" => {
+                let curve = self.in_nurbs(node, "curve");
+                let distance = finite_or(self.in_f64(node, "distance"), 0.5);
+                match nurbs_offset_normal(&curve, &OffsetNormal::new(distance)) {
+                    Ok(offset) => vec![out("curve", curve_geometry(&offset, 48))],
+                    Err(_) => {
+                        self.warn_v9(node, "offset-normal kernel rejected its inputs");
+                        vec![out("curve", empty_curve_value())]
+                    }
+                }
+            }
+            "curve.gcon" => {
+                let a = self.in_nurbs(node, "curve_a");
+                let b = self.in_nurbs(node, "curve_b");
+                let (gap, angle, curvature) = nurbs_gcon(&a, &b);
+                vec![
+                    out("result", PinValue::Float(angle)),
+                    out("gap", PinValue::Float(gap)),
+                    out("curvature", PinValue::Float(curvature)),
+                ]
+            }
+            // ---- Solid / surface ---------------------------------------
+            "solid.dev_loft" => {
+                let a = self.in_nurbs(node, "curve_a");
+                let b = self.in_nurbs(node, "curve_b");
+                let samples = clamp_usize(self.in_i64(node, "count"), 2, 128);
+                match nurbs_dev_loft(&a, &b, samples) {
+                    Ok(surface) => vec![out("geometry", PinValue::Geometry(surface_geometry(&surface)))],
+                    Err(_) => {
+                        self.warn_v9(node, "developable loft kernel rejected its inputs");
+                        vec![out("geometry", empty_geometry_value())]
+                    }
+                }
+            }
+            "solid.drape" => {
+                let mesh = self.in_geometry_or(node, "geometry", fallback_box());
+                let n = clamp_usize(self.in_i64(node, "count"), 2, 64);
+                let z_top = finite_or(self.in_f64(node, "height"), 10.0);
+                match nurbs_drape_surface(&mesh, n, n, z_top) {
+                    Ok(surface) => vec![out("geometry", PinValue::Geometry(surface_geometry(&surface)))],
+                    Err(_) => {
+                        self.warn_v9(node, "drape kernel rejected its inputs");
+                        vec![out("geometry", empty_geometry_value())]
+                    }
+                }
+            }
+            "solid.paraboloid" => {
+                let origin = self.in_vec3(node, "origin");
+                let radius = positive_or(self.in_f64(node, "radius"), 3.0);
+                let height = positive_or(self.in_f64(node, "height"), 4.0);
+                match nurbs_paraboloid(origin, radius, height) {
+                    Ok(brep) => vec![out("geometry", PinValue::Geometry(brep_tessellation(&brep)))],
+                    Err(_) => {
+                        self.warn_v9(node, "paraboloid kernel rejected its inputs");
+                        vec![out("geometry", empty_geometry_value())]
+                    }
+                }
+            }
+            "solid.truncated_pyramid" => {
+                let origin = self.in_vec3(node, "origin");
+                let sides = clamp_usize(self.in_i64(node, "count"), 3, 64);
+                let r_bottom = positive_or(self.in_f64(node, "radius"), 3.0);
+                let r_top = finite_or(self.in_f64(node, "distance"), 1.5).max(0.0);
+                let height = positive_or(self.in_f64(node, "height"), 4.0);
+                match nurbs_truncated_pyramid(origin, sides, r_bottom, r_top, height) {
+                    Ok(brep) => vec![out("geometry", PinValue::Geometry(brep_tessellation(&brep)))],
+                    Err(_) => {
+                        self.warn_v9(node, "truncated pyramid kernel rejected its inputs");
+                        vec![out("geometry", empty_geometry_value())]
+                    }
+                }
+            }
+            "solid.ribbon" => {
+                let curve = self.in_nurbs(node, "curve");
+                let width = positive_or(self.in_f64(node, "distance"), 1.5);
+                let mut normal = self.in_vec3(node, "origin");
+                if normal.length() < 1e-12 {
+                    normal = Vec3::new(0.0, 1.0, 0.0);
+                }
+                match nurbs_ribbon_offset(&curve, width, normal) {
+                    Ok(surface) => vec![out("geometry", PinValue::Geometry(surface_geometry(&surface)))],
+                    Err(_) => {
+                        self.warn_v9(node, "ribbon kernel rejected its inputs");
+                        vec![out("geometry", empty_geometry_value())]
+                    }
+                }
+            }
+            "solid.tween_surfaces" => {
+                let s1 = self.in_surface(node, "curve_a");
+                let s2 = self.in_surface(node, "curve_b");
+                let count = clamp_usize(self.in_i64(node, "count"), 1, 16);
+                match nurbs_tween_surfaces(&s1, &s2, &TweenSurfaces::new(count)) {
+                    Ok(surfaces) if !surfaces.is_empty() => {
+                        let mesh = surfaces
+                            .iter()
+                            .map(surface_geometry)
+                            .fold(TriMesh::new(""), merge_two);
+                        vec![out("geometry", PinValue::Geometry(mesh))]
+                    }
+                    _ => {
+                        self.warn_v9(node, "tween surfaces kernel rejected its inputs");
+                        vec![out("geometry", empty_geometry_value())]
+                    }
+                }
+            }
+            "solid.variable_offset_srf" => {
+                let surface = self.in_surface(node, "curve");
+                let d0 = finite_or(self.in_f64(node, "distance"), 0.2);
+                let d1 = finite_or(self.in_f64(node, "height"), 0.6);
+                match nurbs_variable_offset_srf(&surface, &VariableOffsetSrf::new(vec![d0, d1])) {
+                    Ok(offset) => vec![out("geometry", PinValue::Geometry(surface_geometry(&offset)))],
+                    Err(_) => {
+                        self.warn_v9(node, "variable offset kernel rejected its inputs");
+                        vec![out("geometry", empty_geometry_value())]
+                    }
+                }
+            }
+            "solid.extrude_srf" => {
+                let surface = self.in_surface(node, "curve");
+                let mut dir = self.in_vec3(node, "direction");
+                if dir.length() < 1e-12 {
+                    dir = Vec3::new(0.0, 0.0, 3.0);
+                }
+                match nurbs_extrude_srf(&surface, dir) {
+                    Ok(brep) => vec![out("geometry", PinValue::Geometry(brep_tessellation(&brep)))],
+                    Err(_) => {
+                        self.warn_v9(node, "extrude surface kernel rejected its inputs");
+                        vec![out("geometry", empty_geometry_value())]
+                    }
+                }
+            }
+            // ---- SubD ---------------------------------------------------
+            "subd.multipipe" => {
+                let mut polylines: Vec<Vec<Vec3>> = self
+                    .in_curve_list(node, "curves")
+                    .into_iter()
+                    .map(|c| c.points)
+                    .filter(|p| p.len() >= 2)
+                    .collect();
+                if polylines.is_empty() {
+                    polylines = vec![
+                        vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(5.0, 0.0, 0.0), Vec3::new(5.0, 5.0, 0.0)],
+                        vec![Vec3::new(5.0, 0.0, 0.0), Vec3::new(5.0, -5.0, 0.0)],
+                    ];
+                }
+                let radius = positive_or(self.in_f64(node, "radius"), 0.3);
+                let struts = clamp_usize(self.in_i64(node, "count"), 3, 32);
+                match subd_multipipe(&polylines, radius, struts) {
+                    Ok(mesh) => vec![out("geometry", PinValue::Geometry(mesh.to_smooth_trimesh(1)))],
+                    Err(_) => {
+                        self.warn_v9(node, "multipipe kernel rejected its inputs");
+                        vec![out("geometry", empty_geometry_value())]
+                    }
+                }
+            }
+            "subd.loft" => {
+                let mut profiles: Vec<Vec<Vec3>> = self
+                    .in_curve_list(node, "curves")
+                    .into_iter()
+                    .map(|c| c.points)
+                    .filter(|p| p.len() >= 2)
+                    .collect();
+                if profiles.len() < 2 {
+                    profiles = vec![
+                        vec![Vec3::new(-2.0, -2.0, 0.0), Vec3::new(2.0, -2.0, 0.0), Vec3::new(2.0, 2.0, 0.0), Vec3::new(-2.0, 2.0, 0.0)],
+                        vec![Vec3::new(-1.0, -1.0, 5.0), Vec3::new(1.0, -1.0, 5.0), Vec3::new(1.0, 1.0, 5.0), Vec3::new(-1.0, 1.0, 5.0)],
+                    ];
+                }
+                let closed = self.in_bool(node, "closed");
+                match subd_loft(&profiles, closed) {
+                    Ok(mesh) => vec![out("geometry", PinValue::Geometry(mesh.to_smooth_trimesh(1)))],
+                    Err(_) => {
+                        self.warn_v9(node, "SubD loft kernel rejected its inputs");
+                        vec![out("geometry", empty_geometry_value())]
+                    }
+                }
+            }
+            "subd.sweep1" => {
+                let rail_curve = self.in_curve(node, "curve");
+                let rail = if rail_curve.points.len() >= 2 {
+                    rail_curve.points.clone()
+                } else {
+                    fallback_curve().points
+                };
+                let profile_curve = self.in_curve(node, "profile");
+                let profile = if profile_curve.points.len() >= 3 {
+                    profile_curve.points.clone()
+                } else {
+                    fallback_profile().points
+                };
+                match subd_sweep1(&rail, &profile) {
+                    Ok(mesh) => vec![out("geometry", PinValue::Geometry(mesh.to_smooth_trimesh(1)))],
+                    Err(_) => {
+                        self.warn_v9(node, "SubD sweep1 kernel rejected its inputs");
+                        vec![out("geometry", empty_geometry_value())]
+                    }
+                }
+            }
+            "subd.sweep2" => {
+                let rail_curve = self.in_curve(node, "curve");
+                let rail = if rail_curve.points.len() >= 2 {
+                    rail_curve.points.clone()
+                } else {
+                    fallback_curve().points
+                };
+                let guide_curve = self.in_curve(node, "curve_a");
+                let guide = if guide_curve.points.len() >= 2 {
+                    guide_curve.points.clone()
+                } else {
+                    rail.iter().map(|p| Vec3::new(p.x, p.y + 2.0, p.z)).collect()
+                };
+                let profile_curve = self.in_curve(node, "profile");
+                let profile = if profile_curve.points.len() >= 3 {
+                    profile_curve.points.clone()
+                } else {
+                    fallback_profile().points
+                };
+                match subd_sweep2(&rail, &guide, &profile) {
+                    Ok(mesh) => vec![out("geometry", PinValue::Geometry(mesh.to_smooth_trimesh(1)))],
+                    Err(_) => {
+                        self.warn_v9(node, "SubD sweep2 kernel rejected its inputs");
+                        vec![out("geometry", empty_geometry_value())]
+                    }
+                }
+            }
+            "subd.radiate" => {
+                let center = self.in_vec3(node, "center");
+                let axis = self.dir_or_z(node, "direction");
+                let copies = clamp_usize(self.in_i64(node, "count"), 1, 64);
+                let angle_rad = finite_or(self.in_f64(node, "angle"), 360.0).to_radians();
+                let offset_box = || {
+                    SubDMesh::subd_box(
+                        center + Vec3::new(3.0, 0.0, 0.0),
+                        1.0,
+                        1.0,
+                        1.0,
+                        1,
+                        1,
+                        1,
+                    )
+                };
+                let raw = self.in_geometry(node, "geometry");
+                let base = if raw.triangle_count() > 0 {
+                    quad_remesh_trimesh(&raw, 24, 1).unwrap_or_else(|_| offset_box())
+                } else {
+                    offset_box()
+                };
+                match subd_radiate(&base, center, axis, copies, angle_rad) {
+                    Ok(mesh) => vec![out("geometry", PinValue::Geometry(mesh.to_smooth_trimesh(1)))],
+                    Err(_) => {
+                        self.warn_v9(node, "radiate kernel rejected its inputs");
+                        vec![out("geometry", empty_geometry_value())]
+                    }
+                }
+            }
+            "subd.quad_remesh" => {
+                let mesh = self.in_geometry_or(node, "geometry", fallback_box());
+                let target = clamp_usize(self.in_i64(node, "count"), 4, 512);
+                let smooth = clamp_usize(self.in_i64(node, "level"), 0, 8);
+                match quad_remesh_trimesh(&mesh, target, smooth) {
+                    Ok(cage) => vec![out("geometry", PinValue::Geometry(cage.to_smooth_trimesh(1)))],
+                    Err(_) => {
+                        self.warn_v9(node, "quad remesh kernel rejected its inputs");
+                        vec![out("geometry", empty_geometry_value())]
+                    }
+                }
+            }
+            // ---- Mesh / V8 / drafting / analysis -----------------------
+            "solid.shrink_wrap" => {
+                let mesh = self.in_geometry_or(node, "geometry", fallback_box());
+                let edge = positive_or(self.in_f64(node, "distance"), 0.5);
+                let offset = finite_or(self.in_f64(node, "radius"), 0.05);
+                let smooth = clamp_usize(self.in_i64(node, "count"), 0, 16);
+                match shrink_wrap_meshes(&[mesh.clone()], edge, offset, smooth) {
+                    Ok(wrapped) => vec![out("geometry", PinValue::Geometry(wrapped))],
+                    Err(_) => {
+                        self.warn_v9(node, "shrink-wrap kernel rejected its inputs");
+                        vec![out("geometry", PinValue::Geometry(mesh))]
+                    }
+                }
+            }
+            "curve.make2d" => {
+                let mesh = self.in_geometry_or(node, "geometry", fallback_box());
+                let curves = self.in_curve_list(node, "curves");
+                let view = match self.in_string(node, "view").to_ascii_lowercase().as_str() {
+                    "front" => Make2DView::Front,
+                    "right" => Make2DView::Right,
+                    "perspective" => Make2DView::Perspective,
+                    "four" | "fourview" => Make2DView::FourView,
+                    _ => Make2DView::Top,
+                };
+                let hidden = self.in_bool(node, "closed");
+                let result = make_2d_projection(&[mesh], &curves, view, hidden);
+                let projected: Vec<Curve> = result
+                    .segments
+                    .iter()
+                    .map(|seg| Curve {
+                        points: vec![
+                            Vec3::new(seg.start[0], seg.start[1], 0.0),
+                            Vec3::new(seg.end[0], seg.end[1], 0.0),
+                        ],
+                        closed: false,
+                        kind: CurveKind::Polyline,
+                    })
+                    .collect();
+                vec![out("curves", PinValue::CurveList(projected))]
+            }
+            "curve.section" => {
+                let mesh = self.in_geometry_or(node, "geometry", fallback_box());
+                let origin = self.in_vec3(node, "origin");
+                let dir = self.dir_or_z(node, "direction");
+                let plane = Plane::from_origin_normal(origin, dir);
+                let curves = section_meshes(&[mesh], &plane);
+                vec![out("curves", PinValue::CurveList(curves))]
+            }
+            "curve.contour" => {
+                let mesh = self.in_geometry_or(node, "geometry", fallback_box());
+                let origin = self.in_vec3(node, "origin");
+                let dir = self.dir_or_z(node, "direction");
+                let spacing = positive_or(self.in_f64(node, "distance"), 0.5);
+                let curves = contour_meshes(&[mesh], origin, dir, spacing);
+                vec![out("curves", PinValue::CurveList(curves))]
+            }
+            "transform.maelstrom" => {
+                let mesh = self.in_geometry_or(node, "geometry", fallback_box());
+                let center = self.in_vec3(node, "center");
+                let angle = finite_or(self.in_f64(node, "angle"), 90.0);
+                let radius = finite_or(self.in_f64(node, "radius"), 5.0);
+                let twisted = maelstrom_mesh(&mesh, center, angle, radius);
+                vec![out("geometry", PinValue::Geometry(twisted))]
+            }
+            "transform.soft_move" => {
+                let mesh = self.in_geometry_or(node, "geometry", fallback_box());
+                let center = self.in_vec3(node, "center");
+                let radius = positive_or(self.in_f64(node, "radius"), 5.0);
+                let delta = self.in_vec3(node, "offset");
+                let moved = soft_move_mesh(&mesh, center, radius, delta);
+                vec![out("geometry", PinValue::Geometry(moved))]
+            }
+            "math.clash_detect" => {
+                let a = self.in_geometry_or(node, "geometry", fallback_box());
+                let b = self.in_geometry_or(
+                    node,
+                    "mesh",
+                    make_box(2.0, 2.0, 2.0, Vec3::new(1.0, 0.0, 0.0)),
+                );
+                let clashes = clash_detect_meshes(&a, &b);
+                vec![
+                    out("clashes", PinValue::Bool(clashes)),
+                    out("result", PinValue::Bool(clashes)),
+                ]
+            }
+            "math.hydrostatics" => {
+                let mesh = self.in_geometry_or(node, "geometry", fallback_box());
+                let water_z = finite_or(self.in_f64(node, "height"), 0.0);
+                let (volume, centroid) = hydrostatics_report(&mesh, water_z);
+                vec![
+                    out("volume", PinValue::Float(volume)),
+                    out("centroid", PinValue::Vec3(centroid)),
+                ]
+            }
+            _ => return None,
+        };
+        Some(outputs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Evaluator;
+    use super::*;
+    use crate::catalog::node_catalog;
+    use crate::graph::BlueprintGraph;
+    use crate::types::NodeCategory;
+    use std::collections::HashSet;
+
+    fn eval_pin(kind: &str, params: Vec<(&str, PinValue)>, pin: &str) -> PinValue {
+        let graph = BlueprintGraph {
+            version: "1.0".to_string(),
+            name: "Rhino V9 Node Test".to_string(),
+            description: "Single Rhino V9/V8 node evaluated directly".to_string(),
+            nodes: vec![NodeInstance {
+                id: "n".to_string(),
+                kind: kind.to_string(),
+                position: [0.0, 0.0],
+                params: params
+                    .into_iter()
+                    .map(|(k, v)| (k.to_string(), v))
+                    .collect(),
+                label: None,
+            }],
+            wires: Vec::new(),
+        };
+        let mut evaluator = Evaluator::new(&graph);
+        evaluator.evaluate_output("n", pin)
+    }
+
+    fn assert_mesh_valid(mesh: &TriMesh) {
+        assert!(mesh.triangle_count() > 0, "mesh has no triangles");
+        assert_eq!(mesh.indices.len() % 3, 0);
+        assert!(mesh.indices.iter().all(|&i| (i as usize) < mesh.positions.len()));
+        assert!(mesh.positions.iter().all(|p| p.iter().all(|x| x.is_finite())));
+    }
+
+    fn eval_mesh(kind: &str, params: Vec<(&str, PinValue)>) -> TriMesh {
+        match eval_pin(kind, params, "geometry") {
+            PinValue::Geometry(mesh) => {
+                assert_mesh_valid(&mesh);
+                mesh
+            }
+            other => panic!("{kind} geometry pin gave {other:?}"),
+        }
+    }
+
+    fn eval_curve(kind: &str, params: Vec<(&str, PinValue)>) -> Curve {
+        match eval_pin(kind, params, "curve") {
+            PinValue::Curve(curve) => {
+                assert!(curve.points.len() >= 2, "{kind} curve has <2 points");
+                assert!(curve.points.iter().all(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite()));
+                curve
+            }
+            other => panic!("{kind} curve pin gave {other:?}"),
+        }
+    }
+
+    fn eval_curves(kind: &str, params: Vec<(&str, PinValue)>) -> Vec<Curve> {
+        match eval_pin(kind, params, "curves") {
+            PinValue::CurveList(curves) => {
+                assert!(!curves.is_empty(), "{kind} produced no curves");
+                assert!(curves.iter().all(|c| c.points.len() >= 2));
+                curves
+            }
+            other => panic!("{kind} curves pin gave {other:?}"),
+        }
+    }
+
+    fn line(a: Vec3, b: Vec3) -> Curve {
+        Curve {
+            points: vec![a, b],
+            closed: false,
+            kind: CurveKind::Polyline,
+        }
+    }
+
+    fn poly(points: Vec<Vec3>, closed: bool) -> Curve {
+        Curve {
+            points,
+            closed,
+            kind: CurveKind::Polyline,
+        }
+    }
+
+    fn square_xy(half: f64, z: f64) -> Curve {
+        poly(
+            vec![
+                Vec3::new(-half, -half, z),
+                Vec3::new(half, -half, z),
+                Vec3::new(half, half, z),
+                Vec3::new(-half, half, z),
+            ],
+            true,
+        )
+    }
+
+    fn curve_length(curve: &Curve) -> f64 {
+        curve.points.windows(2).map(|w| w[0].distance(w[1])).sum()
+    }
+
+    fn box_mesh(center: Vec3) -> PinValue {
+        PinValue::Geometry(make_box(2.0, 2.0, 2.0, center))
+    }
+
+    // ---- Catalog --------------------------------------------------------
+
+    #[test]
+    fn catalog_has_new_nodes_uniquely() {
+        let catalog = node_catalog();
+        assert!(catalog.len() >= 178, "catalog len {}", catalog.len());
+        let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
+        assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
+        for (kind, category) in [
+            ("curve.catenary", NodeCategory::Curve),
+            ("curve.parabola", NodeCategory::Curve),
+            ("curve.hyperbola", NodeCategory::Curve),
+            ("curve.elmo_rebuild", NodeCategory::Curve),
+            ("curve.inflate", NodeCategory::Curve),
+            ("curve.stretch", NodeCategory::Curve),
+            ("curve.fillet_corners", NodeCategory::Curve),
+            ("curve.sub_curve", NodeCategory::Curve),
+            ("curve.offset_normal", NodeCategory::Curve),
+            ("curve.gcon", NodeCategory::Curve),
+            ("solid.dev_loft", NodeCategory::Solid),
+            ("solid.drape", NodeCategory::Solid),
+            ("solid.paraboloid", NodeCategory::Solid),
+            ("solid.truncated_pyramid", NodeCategory::Solid),
+            ("solid.ribbon", NodeCategory::Solid),
+            ("solid.tween_surfaces", NodeCategory::Solid),
+            ("solid.variable_offset_srf", NodeCategory::Solid),
+            ("solid.extrude_srf", NodeCategory::Solid),
+            ("subd.multipipe", NodeCategory::SubD),
+            ("subd.loft", NodeCategory::SubD),
+            ("subd.sweep1", NodeCategory::SubD),
+            ("subd.sweep2", NodeCategory::SubD),
+            ("subd.radiate", NodeCategory::SubD),
+            ("subd.quad_remesh", NodeCategory::SubD),
+            ("solid.shrink_wrap", NodeCategory::Solid),
+            ("curve.make2d", NodeCategory::Curve),
+            ("curve.section", NodeCategory::Curve),
+            ("curve.contour", NodeCategory::Curve),
+            ("transform.maelstrom", NodeCategory::Transform),
+            ("transform.soft_move", NodeCategory::Transform),
+            ("math.clash_detect", NodeCategory::Math),
+            ("math.hydrostatics", NodeCategory::Math),
+        ] {
+            let spec = catalog
+                .iter()
+                .find(|s| s.kind == kind)
+                .unwrap_or_else(|| panic!("missing {kind}"));
+            assert_eq!(spec.category, category, "{kind} category");
+            assert!(spec.is_pure, "{kind} must be pure");
+        }
+    }
+
+    // ---- Curve group ----------------------------------------------------
+
+    #[test]
+    fn catenary_sags_between_endpoints() {
+        let curve = eval_curve(
+            "curve.catenary",
+            vec![
+                ("origin", PinValue::Vec3(Vec3::zero())),
+                ("end", PinValue::Vec3(Vec3::new(10.0, 0.0, 0.0))),
+                ("length", PinValue::Float(12.0)),
+                ("count", PinValue::Int(32)),
+            ],
+        );
+        assert!(curve.points.iter().any(|p| p.z < -0.1), "catenary should sag");
+        assert!(curve_length(&curve) > 11.0);
+    }
+
+    #[test]
+    fn parabola_and_hyperbola_build() {
+        let p = eval_curve(
+            "curve.parabola",
+            vec![
+                ("origin", PinValue::Vec3(Vec3::zero())),
+                ("center", PinValue::Vec3(Vec3::new(0.0, 0.0, 2.0))),
+                ("length", PinValue::Float(5.0)),
+                ("count", PinValue::Int(32)),
+            ],
+        );
+        assert!(p.points.iter().any(|pt| pt.z > 0.5));
+        let h = eval_curve(
+            "curve.hyperbola",
+            vec![
+                ("center", PinValue::Vec3(Vec3::zero())),
+                ("radius", PinValue::Float(3.0)),
+                ("height", PinValue::Float(2.0)),
+                ("length", PinValue::Float(1.0)),
+                ("count", PinValue::Int(32)),
+            ],
+        );
+        assert!(h.points.iter().all(|pt| pt.x >= 2.9), "right branch x>=a");
+    }
+
+    #[test]
+    fn elmo_rebuild_inflate_and_offset_normal() {
+        let bent = poly(
+            vec![
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(2.0, 0.0, 3.0),
+                Vec3::new(5.0, 0.0, 4.0),
+                Vec3::new(8.0, 0.0, 0.0),
+            ],
+            false,
+        );
+        eval_curve(
+            "curve.elmo_rebuild",
+            vec![
+                ("curve", PinValue::Curve(bent.clone())),
+                ("count", PinValue::Int(16)),
+                ("degree", PinValue::Int(3)),
+                ("smooth", PinValue::Float(0.1)),
+            ],
+        );
+        let inflated = eval_curve(
+            "curve.inflate",
+            vec![
+                ("curve", PinValue::Curve(square_xy(2.0, 0.0))),
+                ("distance", PinValue::Float(0.5)),
+            ],
+        );
+        assert!(curve_length(&inflated) > 16.0, "inflated square perimeter grows");
+        let offset = eval_curve(
+            "curve.offset_normal",
+            vec![
+                ("curve", PinValue::Curve(bent)),
+                ("distance", PinValue::Float(0.5)),
+            ],
+        );
+        assert!(offset.points.iter().any(|p| p.y.abs() > 0.2));
+    }
+
+    #[test]
+    fn stretch_lengthens_curve() {
+        let curve = eval_curve(
+            "curve.stretch",
+            vec![
+                ("curve", PinValue::Curve(line(Vec3::zero(), Vec3::new(10.0, 0.0, 0.0)))),
+                ("length", PinValue::Float(15.0)),
+                ("from_end", PinValue::Bool(true)),
+            ],
+        );
+        assert!(curve_length(&curve) > 13.5, "length {}", curve_length(&curve));
+    }
+
+    #[test]
+    fn fillet_corners_and_sub_curve() {
+        let corner = poly(
+            vec![Vec3::zero(), Vec3::new(5.0, 0.0, 0.0), Vec3::new(5.0, 5.0, 0.0)],
+            false,
+        );
+        // The sharp corner point itself must be cut away.
+        let filleted = eval_curve(
+            "curve.fillet_corners",
+            vec![
+                ("curve", PinValue::Curve(corner.clone())),
+                ("radius", PinValue::Float(1.0)),
+            ],
+        );
+        assert!(
+            filleted.points.iter().all(|p| p.distance(Vec3::new(5.0, 0.0, 0.0)) > 0.2),
+            "corner (5,0,0) should be filleted away"
+        );
+        let sub = eval_curve(
+            "curve.sub_curve",
+            vec![
+                ("curve", PinValue::Curve(corner)),
+                ("t0", PinValue::Float(0.25)),
+                ("t1", PinValue::Float(0.75)),
+            ],
+        );
+        assert!(curve_length(&sub) > 2.0 && curve_length(&sub) < 9.0);
+    }
+
+    #[test]
+    fn gcon_measures_right_angle_join() {
+        let a = line(Vec3::zero(), Vec3::new(5.0, 0.0, 0.0));
+        let b = line(Vec3::new(5.0, 0.0, 0.0), Vec3::new(5.0, 5.0, 0.0));
+        let angle = eval_pin(
+            "curve.gcon",
+            vec![
+                ("curve_a", PinValue::Curve(a)),
+                ("curve_b", PinValue::Curve(b)),
+            ],
+            "result",
+        );
+        let gap = eval_pin(
+            "curve.gcon",
+            vec![
+                ("curve_a", PinValue::Curve(line(Vec3::zero(), Vec3::new(5.0, 0.0, 0.0)))),
+                ("curve_b", PinValue::Curve(line(Vec3::new(5.0, 0.0, 0.0), Vec3::new(5.0, 5.0, 0.0)))),
+            ],
+            "gap",
+        );
+        match (angle, gap) {
+            (PinValue::Float(angle), PinValue::Float(gap)) => {
+                assert!((angle.abs() - 90.0).abs() < 5.0, "angle {angle}");
+                assert!(gap.abs() < 1e-6, "gap {gap}");
+            }
+            other => panic!("gcon pins gave {other:?}"),
+        }
+    }
+
+    // ---- Solid / surface group -------------------------------------------
+
+    #[test]
+    fn dev_loft_and_ribbon_build() {
+        eval_mesh(
+            "solid.dev_loft",
+            vec![
+                ("curve_a", PinValue::Curve(line(Vec3::new(-2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)))),
+                ("curve_b", PinValue::Curve(line(Vec3::new(-1.0, 0.0, 5.0), Vec3::new(1.0, 0.0, 5.0)))),
+                ("count", PinValue::Int(16)),
+            ],
+        );
+        let ribbon = eval_mesh(
+            "solid.ribbon",
+            vec![
+                ("curve", PinValue::Curve(line(Vec3::zero(), Vec3::new(6.0, 0.0, 0.0)))),
+                ("distance", PinValue::Float(1.5)),
+                ("origin", PinValue::Vec3(Vec3::new(0.0, 1.0, 0.0))),
+            ],
+        );
+        let bbox = ribbon.bounding_box();
+        assert!((bbox.max.y - bbox.min.y).abs() > 1.0, "ribbon width in y");
+    }
+
+    #[test]
+    fn drape_paraboloid_and_pyramid_build() {
+        eval_mesh(
+            "solid.drape",
+            vec![
+                ("geometry", box_mesh(Vec3::zero())),
+                ("count", PinValue::Int(12)),
+                ("height", PinValue::Float(10.0)),
+            ],
+        );
+        let parab = eval_mesh(
+            "solid.paraboloid",
+            vec![
+                ("origin", PinValue::Vec3(Vec3::zero())),
+                ("radius", PinValue::Float(3.0)),
+                ("height", PinValue::Float(4.0)),
+            ],
+        );
+        let bb = parab.bounding_box();
+        assert!((bb.max.z - 4.0).abs() < 0.05 && (bb.max.x - 3.0).abs() < 0.1);
+        eval_mesh(
+            "solid.truncated_pyramid",
+            vec![
+                ("origin", PinValue::Vec3(Vec3::zero())),
+                ("radius", PinValue::Float(3.0)),
+                ("height", PinValue::Float(4.0)),
+                ("count", PinValue::Int(4)),
+                ("distance", PinValue::Float(1.5)),
+            ],
+        );
+    }
+
+    #[test]
+    fn tween_variable_offset_and_extrude_srf_build() {
+        eval_mesh(
+            "solid.tween_surfaces",
+            vec![
+                ("curve_a", PinValue::Curve(line(Vec3::new(-2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)))),
+                ("curve_b", PinValue::Curve(line(Vec3::new(-2.0, 0.0, 4.0), Vec3::new(2.0, 0.0, 4.0)))),
+                ("count", PinValue::Int(3)),
+            ],
+        );
+        eval_mesh(
+            "solid.variable_offset_srf",
+            vec![
+                ("curve", PinValue::Curve(line(Vec3::new(-2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)))),
+                ("distance", PinValue::Float(0.2)),
+                ("height", PinValue::Float(0.6)),
+            ],
+        );
+        eval_mesh(
+            "solid.extrude_srf",
+            vec![
+                ("curve", PinValue::Curve(square_xy(2.0, 0.0))),
+                ("direction", PinValue::Vec3(Vec3::new(0.0, 0.0, 3.0))),
+            ],
+        );
+    }
+
+    // ---- SubD group -------------------------------------------------------
+
+    #[test]
+    fn subd_multipipe_and_loft_build() {
+        eval_mesh(
+            "subd.multipipe",
+            vec![
+                (
+                    "curves",
+                    PinValue::CurveList(vec![
+                        poly(
+                            vec![Vec3::zero(), Vec3::new(5.0, 0.0, 0.0), Vec3::new(5.0, 5.0, 0.0)],
+                            false,
+                        ),
+                        line(Vec3::new(5.0, 0.0, 0.0), Vec3::new(5.0, -5.0, 0.0)),
+                    ]),
+                ),
+                ("radius", PinValue::Float(0.3)),
+                ("count", PinValue::Int(8)),
+            ],
+        );
+        eval_mesh(
+            "subd.loft",
+            vec![
+                (
+                    "curves",
+                    PinValue::CurveList(vec![square_xy(2.0, 0.0), square_xy(1.0, 5.0)]),
+                ),
+                ("closed", PinValue::Bool(true)),
+            ],
+        );
+    }
+
+    #[test]
+    fn subd_sweep1_and_sweep2_build() {
+        let rail = poly(
+            vec![Vec3::zero(), Vec3::new(5.0, 0.0, 0.0), Vec3::new(5.0, 5.0, 0.0)],
+            false,
+        );
+        let profile = poly(
+            vec![
+                Vec3::new(0.0, 1.0, 1.0),
+                Vec3::new(0.0, -1.0, 1.0),
+                Vec3::new(0.0, -1.0, -1.0),
+                Vec3::new(0.0, 1.0, -1.0),
+            ],
+            true,
+        );
+        eval_mesh(
+            "subd.sweep1",
+            vec![
+                ("curve", PinValue::Curve(rail.clone())),
+                ("profile", PinValue::Curve(profile.clone())),
+            ],
+        );
+        eval_mesh(
+            "subd.sweep2",
+            vec![
+                ("curve", PinValue::Curve(rail)),
+                (
+                    "curve_a",
+                    PinValue::Curve(poly(
+                        vec![Vec3::new(0.0, 3.0, 0.0), Vec3::new(5.0, 3.0, 0.0), Vec3::new(5.0, 8.0, 0.0)],
+                        false,
+                    )),
+                ),
+                ("profile", PinValue::Curve(profile)),
+            ],
+        );
+    }
+
+    #[test]
+    fn subd_radiate_and_quad_remesh_build() {
+        let radiated = eval_mesh(
+            "subd.radiate",
+            vec![
+                ("geometry", PinValue::Geometry(TriMesh::new(""))),
+                ("center", PinValue::Vec3(Vec3::zero())),
+                ("direction", PinValue::Vec3(Vec3::unit_z())),
+                ("count", PinValue::Int(4)),
+                ("angle", PinValue::Float(360.0)),
+            ],
+        );
+        let bb = radiated.bounding_box();
+        assert!(
+            bb.max.x - bb.min.x > 5.0 && bb.max.y - bb.min.y > 5.0,
+            "radiated copies should span around the axis: {bb:?}"
+        );
+        eval_mesh(
+            "subd.quad_remesh",
+            vec![
+                ("geometry", box_mesh(Vec3::zero())),
+                ("count", PinValue::Int(32)),
+                ("level", PinValue::Int(1)),
+            ],
+        );
+    }
+
+    // ---- Mesh / V8 / drafting / analysis group ---------------------------
+
+    #[test]
+    fn shrink_wrap_builds() {
+        eval_mesh(
+            "solid.shrink_wrap",
+            vec![
+                ("geometry", box_mesh(Vec3::zero())),
+                ("distance", PinValue::Float(0.5)),
+                ("radius", PinValue::Float(0.05)),
+                ("count", PinValue::Int(2)),
+            ],
+        );
+    }
+
+    #[test]
+    fn make2d_section_and_contour_build() {
+        eval_curves(
+            "curve.make2d",
+            vec![
+                ("geometry", box_mesh(Vec3::zero())),
+                ("curves", PinValue::CurveList(vec![])),
+                ("view", PinValue::String("Top".to_string())),
+                ("closed", PinValue::Bool(true)),
+            ],
+        );
+        eval_curves(
+            "curve.section",
+            vec![
+                ("geometry", box_mesh(Vec3::zero())),
+                ("origin", PinValue::Vec3(Vec3::zero())),
+                ("direction", PinValue::Vec3(Vec3::unit_z())),
+            ],
+        );
+        let contours = eval_curves(
+            "curve.contour",
+            vec![
+                ("geometry", box_mesh(Vec3::zero())),
+                ("origin", PinValue::Vec3(Vec3::zero())),
+                ("direction", PinValue::Vec3(Vec3::unit_z())),
+                ("distance", PinValue::Float(0.5)),
+            ],
+        );
+        assert!(contours.len() >= 2, "several contour levels expected");
+    }
+
+    #[test]
+    fn maelstrom_and_soft_move_deform() {
+        let src = make_box(2.0, 2.0, 2.0, Vec3::zero());
+        let twisted = eval_mesh(
+            "transform.maelstrom",
+            vec![
+                ("geometry", PinValue::Geometry(src.clone())),
+                ("center", PinValue::Vec3(Vec3::zero())),
+                ("angle", PinValue::Float(90.0)),
+                ("radius", PinValue::Float(5.0)),
+            ],
+        );
+        assert_ne!(twisted.positions, src.positions, "maelstrom must move points");
+        let moved = eval_mesh(
+            "transform.soft_move",
+            vec![
+                ("geometry", PinValue::Geometry(src.clone())),
+                ("center", PinValue::Vec3(Vec3::zero())),
+                ("radius", PinValue::Float(10.0)),
+                ("offset", PinValue::Vec3(Vec3::new(0.0, 0.0, 1.0))),
+            ],
+        );
+        assert_ne!(moved.positions, src.positions, "soft move must move points");
+        let dz: f32 = moved.positions.iter().zip(&src.positions).map(|(a, b)| a[2] - b[2]).sum();
+        assert!(dz > 0.0, "soft move should lift points in +z");
+    }
+
+    #[test]
+    fn clash_detect_and_hydrostatics_report() {
+        let hit = eval_pin(
+            "math.clash_detect",
+            vec![
+                ("geometry", box_mesh(Vec3::zero())),
+                ("mesh", box_mesh(Vec3::new(0.5, 0.0, 0.0))),
+            ],
+            "clashes",
+        );
+        assert_eq!(hit, PinValue::Bool(true));
+        let miss = eval_pin(
+            "math.clash_detect",
+            vec![
+                ("geometry", box_mesh(Vec3::zero())),
+                ("mesh", box_mesh(Vec3::new(10.0, 0.0, 0.0))),
+            ],
+            "clashes",
+        );
+        assert_eq!(miss, PinValue::Bool(false));
+        let volume = eval_pin(
+            "math.hydrostatics",
+            vec![
+                ("geometry", box_mesh(Vec3::zero())),
+                ("height", PinValue::Float(0.0)),
+            ],
+            "volume",
+        );
+        let centroid = eval_pin(
+            "math.hydrostatics",
+            vec![
+                ("geometry", box_mesh(Vec3::zero())),
+                ("height", PinValue::Float(0.0)),
+            ],
+            "centroid",
+        );
+        match (volume, centroid) {
+            (PinValue::Float(v), PinValue::Vec3(c)) => {
+                // Half of the 2x2x2 box lies below z=0.
+                assert!(v > 3.0 && v < 5.0, "displaced volume {v}");
+                assert!(c.z < 0.0, "centroid below waterline: {c:?}");
+            }
+            other => panic!("hydrostatics pins gave {other:?}"),
+        }
+    }
+
+    #[test]
+    fn default_wired_nodes_still_build() {
+        // No params at all: catalog defaults plus evaluator fallbacks
+        // must still yield visible output for representative nodes.
+        eval_mesh("solid.paraboloid", vec![]);
+        eval_mesh("subd.quad_remesh", vec![]);
+        eval_curve("curve.catenary", vec![]);
+        eval_curves("curve.section", vec![]);
+    }
+}

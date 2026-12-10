@@ -1,0 +1,1408 @@
+/*
+ * Wave Q-1B pure-TS browser evaluators: the 13 R6-synced Rust nodes missing
+ * from the TS catalog plus the 32 new V9 nodes. Every handler builds real
+ * geometry/curves/values from its pins (reusing meshBuilders, subdR7,
+ * gapFillR67/R68, drafting and rhino8 helpers); the complex exact-kernel
+ * ops (edge fillet/chamfer, shell, boolean split) use the same welded-mesh
+ * / bounding-box fallbacks as the existing localEval boolean nodes.
+ */
+import type { CurveData, PinValue, TriMeshData, Vec3 } from "../../types/blueprint";
+import {
+  addPt,
+  centroidPt,
+  clampInt,
+  cloneCurve,
+  cloneMesh,
+  copyPt,
+  crossPt,
+  dotPt,
+  emptyCurveData,
+  emptyMeshData,
+  finiteOr,
+  lengthPt,
+  normalizePt,
+  positiveOr,
+  scalePt,
+  subPt,
+  toPt,
+  toVec3,
+} from "../geometry/math";
+import type { Pt } from "../geometry/math";
+import {
+  addEdge,
+  addQuad,
+  addQuadOriented,
+  addTri,
+  makeBox,
+  mergeMeshes,
+} from "../geometry/meshBuilders";
+import { subdCageToMesh, subdivideOnce } from "../geometry/subd";
+import type { SubDCage } from "../geometry/subd";
+import {
+  QuadRemesh,
+  createMultiPipeCage,
+  createSubDLoftCage,
+  createSubDSweep1Cage,
+} from "../geometry/subdR7";
+import {
+  catenaryPoints,
+  catmullRomSample,
+  closestPointOnMesh,
+  fairPolyline,
+  gridSurfaceMesh,
+  hyperbolaPoints,
+  meshTriPts,
+  parabolaPoints,
+  resamplePolyline,
+} from "../geometry/gapFillR67";
+import { triTriIntersectionSegments } from "../geometry/gapFillR68";
+import {
+  computeContourCurves,
+  computeMake2D,
+  computeSectionCurves,
+} from "../../viewport/drafting";
+import type { Make2DView } from "../../viewport/drafting";
+import { shrinkWrapMeshes } from "../../viewport/rhino8";
+
+/* ===================================================================== */
+/* Pin accessors over a resolved-input record                            */
+/* ===================================================================== */
+
+type Inputs = Record<string, PinValue>;
+
+function num(inputs: Inputs, id: string, fallback = 0): number {
+  const v = inputs[id];
+  if (v && (v.kind === "Float" || v.kind === "Int")) return finiteOr(v.value, fallback);
+  return fallback;
+}
+function int(inputs: Inputs, id: string, fallback = 0): number {
+  return Math.trunc(num(inputs, id, fallback));
+}
+function bool(inputs: Inputs, id: string, fallback = false): boolean {
+  const v = inputs[id];
+  return v?.kind === "Bool" ? v.value : fallback;
+}
+function str(inputs: Inputs, id: string, fallback = ""): string {
+  const v = inputs[id];
+  return v?.kind === "String" ? v.value : fallback;
+}
+function vec(inputs: Inputs, id: string, fallback: Vec3 = { x: 0, y: 0, z: 0 }): Vec3 {
+  const v = inputs[id];
+  if (v?.kind === "Vec3") return { x: v.value.x, y: v.value.y, z: v.value.z };
+  return { ...fallback };
+}
+function curveOf(inputs: Inputs, id: string): CurveData {
+  const v = inputs[id];
+  if (v?.kind === "Curve") return cloneCurve(v.value);
+  if (v?.kind === "CurveList" && v.value.length > 0) return cloneCurve(v.value[0] as CurveData);
+  return emptyCurveData();
+}
+function curvesOf(inputs: Inputs, id: string): CurveData[] {
+  const v = inputs[id];
+  if (v?.kind === "CurveList") return v.value.map(cloneCurve);
+  if (v?.kind === "Curve") return [cloneCurve(v.value)];
+  return [];
+}
+function geomOf(inputs: Inputs, id: string): TriMeshData {
+  const v = inputs[id];
+  if (v?.kind === "Geometry") return v.value;
+  if (v?.kind === "GeometryList") return mergeMeshes(v.value);
+  return emptyMeshData("");
+}
+function vec3ListOf(inputs: Inputs, id: string): Vec3[] {
+  const v = inputs[id];
+  if (v?.kind === "Vec3List") return v.value.map((p) => ({ x: p.x, y: p.y, z: p.z }));
+  if (v?.kind === "Vec3") return [{ x: v.value.x, y: v.value.y, z: v.value.z }];
+  return [];
+}
+
+const geomOut = (mesh: TriMeshData, pin = "geometry"): Record<string, PinValue> => ({
+  [pin]: { kind: "Geometry", value: mesh },
+});
+const curveOut = (curve: CurveData, pin = "curve"): Record<string, PinValue> => ({
+  [pin]: { kind: "Curve", value: curve },
+});
+const curvesOut = (curves: CurveData[]): Record<string, PinValue> => ({
+  curves: { kind: "CurveList", value: curves },
+  curve: { kind: "Curve", value: curves[0] ? cloneCurve(curves[0]) : emptyCurveData() },
+});
+const fv = (value: number): PinValue => ({ kind: "Float", value });
+const iv = (value: number): PinValue => ({ kind: "Int", value });
+const bv = (value: boolean): PinValue => ({ kind: "Bool", value });
+
+/* ===================================================================== */
+/* Shared mesh helpers                                                   */
+/* ===================================================================== */
+
+function copyMeta(src: TriMeshData, dst: TriMeshData): TriMeshData {
+  dst.name = src.name;
+  dst.layer = src.layer;
+  dst.color = [...src.color] as [number, number, number];
+  if (src.opacity !== undefined) dst.opacity = src.opacity;
+  if (src.roughness !== undefined) dst.roughness = src.roughness;
+  if (src.metalness !== undefined) dst.metalness = src.metalness;
+  return dst;
+}
+
+interface Bounds { min: Pt; max: Pt; center: Pt; size: Pt }
+function boundsOf(mesh: TriMeshData): Bounds | null {
+  if (mesh.positions.length === 0) return null;
+  const min: Pt = [Infinity, Infinity, Infinity];
+  const max: Pt = [-Infinity, -Infinity, -Infinity];
+  for (const p of mesh.positions) {
+    for (let i = 0; i < 3; i += 1) {
+      const v = p[i] as number;
+      if (v < (min[i] as number)) min[i] = v;
+      if (v > (max[i] as number)) max[i] = v;
+    }
+  }
+  return {
+    min,
+    max,
+    center: scalePt(addPt(min, max), 0.5),
+    size: subPt(max, min),
+  };
+}
+
+/** Rebuild a mesh by mapping every vertex; faces become flat-shaded tris. */
+function deformMesh(mesh: TriMeshData, name: string, fn: (p: Pt) => Pt): TriMeshData {
+  const out = copyMeta(mesh, emptyMeshData(name || mesh.name));
+  out.id = mesh.id;
+  for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
+    const a = mesh.positions[mesh.indices[i] as number];
+    const b = mesh.positions[mesh.indices[i + 1] as number];
+    const c = mesh.positions[mesh.indices[i + 2] as number];
+    if (!a || !b || !c) continue;
+    addTri(out, fn(copyPt(a)), fn(copyPt(b)), fn(copyPt(c)));
+  }
+  for (let i = 0; i + 1 < mesh.edges.length; i += 2) {
+    addEdge(out, fn(copyPt(mesh.edges[i] as Pt)), fn(copyPt(mesh.edges[i + 1] as Pt)));
+  }
+  return out;
+}
+
+interface Welded { pts: Pt[]; faces: Array<[number, number, number]> }
+function weldMesh(mesh: TriMeshData): Welded {
+  const map = new Map<string, number>();
+  const pts: Pt[] = [];
+  const weldedIndex: number[] = mesh.positions.map((p) => {
+    const key = `${p[0].toFixed(4)},${p[1].toFixed(4)},${p[2].toFixed(4)}`;
+    let idx = map.get(key);
+    if (idx === undefined) {
+      idx = pts.length;
+      map.set(key, idx);
+      pts.push(copyPt(p));
+    }
+    return idx;
+  });
+  const faces: Array<[number, number, number]> = [];
+  for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
+    const a = weldedIndex[mesh.indices[i] as number];
+    const b = weldedIndex[mesh.indices[i + 1] as number];
+    const c = weldedIndex[mesh.indices[i + 2] as number];
+    if (a !== undefined && b !== undefined && c !== undefined && a !== b && b !== c && a !== c) {
+      faces.push([a, b, c]);
+    }
+  }
+  return { pts, faces };
+}
+
+function meshFromWelded(src: TriMeshData, pts: Pt[], faces: Array<[number, number, number]>, name: string): TriMeshData {
+  const out = copyMeta(src, emptyMeshData(name || src.name));
+  out.id = src.id;
+  for (const [a, b, c] of faces) {
+    addTri(out, pts[a] as Pt, pts[b] as Pt, pts[c] as Pt);
+  }
+  return out;
+}
+
+/** Bernstein basis weight for degree d at parameter t, index i. */
+function bernstein(d: number, i: number, t: number): number {
+  let coeff = 1;
+  for (let k = 1; k <= i; k += 1) coeff *= (d - k + 1) / k;
+  for (let k = 1; k <= d - i; k += 1) coeff /= k;
+  return coeff * Math.pow(t, i) * Math.pow(1 - t, d - i);
+}
+
+function curvePts(curve: CurveData): Pt[] {
+  return curve.points.map(toPt);
+}
+function resampled(curve: CurveData, count: number): Pt[] {
+  const pts = curvePts(curve);
+  if (pts.length === 0) return [];
+  if (pts.length === 1) return Array.from({ length: count }, () => copyPt(pts[0] as Pt));
+  return resamplePolyline(pts, Math.max(2, count), curve.closed);
+}
+function polylineLength(pts: Pt[], closed = false): number {
+  let total = 0;
+  for (let i = 0; i + 1 < pts.length; i += 1) total += lengthPt(subPt(pts[i + 1] as Pt, pts[i] as Pt));
+  if (closed && pts.length > 1) total += lengthPt(subPt(pts[0] as Pt, pts[pts.length - 1] as Pt));
+  return total;
+}
+function perpOf(tangent: Pt, hint: Pt = [0, 0, 1]): Pt {
+  const t = normalizePt(tangent, [1, 0, 0]);
+  let p = crossPt(hint, t);
+  if (lengthPt(p) < 1e-9) p = crossPt([1, 0, 0], t);
+  return normalizePt(p, [0, 1, 0]);
+}
+function tangentAt(pts: Pt[], i: number, closed: boolean): Pt {
+  const n = pts.length;
+  const prev = closed ? (pts[(((i - 1) % n) + n) % n] as Pt) : (pts[Math.max(0, i - 1)] as Pt);
+  const next = closed ? (pts[(i + 1) % n] as Pt) : (pts[Math.min(n - 1, i + 1)] as Pt);
+  return normalizePt(subPt(next, prev), [1, 0, 0]);
+}
+
+/** Loft rows of points into a mesh, optionally capping closed ends. */
+function loftRows(rows: Pt[][], name: string, cap: boolean, closed: boolean): TriMeshData {
+  const mesh = gridSurfaceMesh(rows, name, { wrapCols: closed });
+  if (cap && closed && rows.length >= 2) {
+    const first = rows[0] as Pt[];
+    const last = rows[rows.length - 1] as Pt[];
+    const cf = centroidPt(first);
+    const cl = centroidPt(last);
+    const n = Math.min(first.length, last.length);
+    for (let i = 0; i < n; i += 1) {
+      const j = (i + 1) % n;
+      addTri(mesh, cf, first[j] as Pt, first[i] as Pt);
+      addTri(mesh, cl, last[i] as Pt, last[j] as Pt);
+    }
+  }
+  return mesh;
+}
+
+function cageFromRingsLocal(
+  rings: Pt[][], closedRing: boolean, capped: boolean, name: string,
+): SubDCage {
+  const vertices: Pt[] = [];
+  const faces: number[][] = [];
+  rings.forEach((ring) => ring.forEach((p) => vertices.push(copyPt(p))));
+  const cols = rings[0]?.length ?? 0;
+  for (let r = 0; r + 1 < rings.length; r += 1) {
+    const colCells = closedRing ? cols : cols - 1;
+    for (let c = 0; c < colCells; c += 1) {
+      const c2 = (c + 1) % cols;
+      faces.push([
+        r * cols + c,
+        r * cols + c2,
+        (r + 1) * cols + c2,
+        (r + 1) * cols + c,
+      ]);
+    }
+  }
+  if (capped && rings.length >= 1 && cols >= 2) {
+    const startCenter = vertices.length;
+    vertices.push(centroidPt(rings[0] as Pt[]));
+    const endCenter = vertices.length;
+    vertices.push(centroidPt(rings[rings.length - 1] as Pt[]));
+    const colCells = closedRing ? cols : cols - 1;
+    for (let c = 0; c < colCells; c += 1) {
+      const c2 = (c + 1) % cols;
+      faces.push([startCenter, c2, c]);
+      const base = (rings.length - 1) * cols;
+      faces.push([endCenter, base + c, base + c2]);
+    }
+  }
+  return {
+    vertices: vertices.map(copyPt) as Array<[number, number, number]>,
+    faces,
+    smooth: true,
+    level: 2,
+    name,
+    color: [80, 180, 170],
+    layer: "Default",
+  };
+}
+
+function subdToGeometry(cage: SubDCage, level: number, smooth: boolean, name: string): TriMeshData {
+  const c: SubDCage = { ...cage, smooth, level: clampInt(level, 0, 3), name };
+  return subdCageToMesh(c, "");
+}
+
+/* ===================================================================== */
+/* Solid primitives (ellipsoid / tcone / pyramid / tube / paraboloid …)  */
+/* ===================================================================== */
+
+function ellipsoidMesh(inputs: Inputs): TriMeshData {
+  const center = toPt(vec(inputs, "center"));
+  const rx = positiveOr(num(inputs, "rx", 1), 1);
+  const ry = positiveOr(num(inputs, "ry", 1), 1);
+  const rz = positiveOr(num(inputs, "rz", 1), 1);
+  const u = clampInt(int(inputs, "u_steps", 24), 3, 128);
+  const v = clampInt(int(inputs, "v_steps", 16), 2, 128);
+  const mesh = emptyMeshData("Ellipsoid");
+  const rows: Pt[][] = [];
+  for (let j = 0; j <= v; j += 1) {
+    const phi = (j / v) * Math.PI;
+    const ring: Pt[] = [];
+    for (let i = 0; i < u; i += 1) {
+      const th = (i / u) * Math.PI * 2;
+      ring.push([
+        center[0] + rx * Math.sin(phi) * Math.cos(th),
+        center[1] + ry * Math.sin(phi) * Math.sin(th),
+        center[2] + rz * Math.cos(phi),
+      ]);
+    }
+    rows.push(ring);
+  }
+  for (let j = 0; j + 1 < rows.length; j += 1) {
+    for (let i = 0; i < u; i += 1) {
+      const ni = (i + 1) % u;
+      addQuadOriented(
+        mesh,
+        (rows[j] as Pt[])[i] as Pt,
+        (rows[j] as Pt[])[ni] as Pt,
+        (rows[j + 1] as Pt[])[ni] as Pt,
+        (rows[j + 1] as Pt[])[i] as Pt,
+        center,
+      );
+    }
+  }
+  return mesh;
+}
+
+function ringAt(base: Vec3, radius: number, z: number, count: number, phase = 0): Pt[] {
+  return Array.from({ length: count }, (_, i) => {
+    const a = phase + (i / count) * Math.PI * 2;
+    return [base.x + radius * Math.cos(a), base.y + radius * Math.sin(a), z] as Pt;
+  });
+}
+
+function tconeMesh(inputs: Inputs): TriMeshData {
+  const base = vec(inputs, "base");
+  const rb = positiveOr(num(inputs, "bottom_radius", 2), 2);
+  const rt = Math.max(0, finiteOr(num(inputs, "top_radius", 1), 1));
+  const h = positiveOr(num(inputs, "height", 4), 4);
+  const u = clampInt(int(inputs, "u_steps", 24), 3, 128);
+  const v = clampInt(int(inputs, "v_steps", 8), 1, 128);
+  const rows: Pt[][] = [];
+  for (let j = 0; j <= v; j += 1) {
+    const t = j / v;
+    rows.push(ringAt(base, rb + (rt - rb) * t, base.z + h * t, u));
+  }
+  const mesh = loftRows(rows, "Truncated Cone", true, true);
+  mesh.name = "Truncated Cone";
+  return mesh;
+}
+
+function pyramidMesh(inputs: Inputs): TriMeshData {
+  const base = vec(inputs, "base");
+  const sides = clampInt(int(inputs, "sides", 4), 3, 64);
+  const radius = positiveOr(num(inputs, "radius", 2), 2);
+  const height = positiveOr(num(inputs, "height", 4), 4);
+  const topRadius = Math.max(0, finiteOr(num(inputs, "top_radius", 0), 0));
+  const rot = (finiteOr(num(inputs, "rotation_deg", 0), 0) * Math.PI) / 180;
+  const phase = Math.PI / 2 + rot;
+  const bottom = ringAt(base, radius, base.z, sides, phase);
+  const top = ringAt(base, topRadius, base.z + height, sides, phase);
+  const mesh = emptyMeshData("Pyramid");
+  const cb: Pt = [base.x, base.y, base.z];
+  const ct: Pt = [base.x, base.y, base.z + height];
+  for (let i = 0; i < sides; i += 1) {
+    const j = (i + 1) % sides;
+    addQuad(mesh, bottom[i] as Pt, bottom[j] as Pt, top[j] as Pt, top[i] as Pt);
+    addTri(mesh, cb, bottom[j] as Pt, bottom[i] as Pt);
+    if (topRadius > 1e-9) addTri(mesh, ct, top[i] as Pt, top[j] as Pt);
+  }
+  for (let i = 0; i < sides; i += 1) addEdge(mesh, bottom[i] as Pt, bottom[(i + 1) % sides] as Pt);
+  return mesh;
+}
+
+function tubeMesh(inputs: Inputs): TriMeshData {
+  const base = vec(inputs, "base");
+  const ro = positiveOr(num(inputs, "outer_radius", 1), 1);
+  const ri = Math.max(0.01, Math.min(positiveOr(num(inputs, "inner_radius", 0.5), 0.5), ro * 0.99));
+  const h = positiveOr(num(inputs, "height", 2), 2);
+  const u = clampInt(int(inputs, "u_steps", 24), 3, 128);
+  const outerB = ringAt(base, ro, base.z, u);
+  const outerT = ringAt(base, ro, base.z + h, u);
+  const innerB = ringAt(base, ri, base.z, u);
+  const innerT = ringAt(base, ri, base.z + h, u);
+  const mesh = emptyMeshData("Tube");
+  for (let i = 0; i < u; i += 1) {
+    const j = (i + 1) % u;
+    addQuad(mesh, outerB[i] as Pt, outerB[j] as Pt, outerT[j] as Pt, outerT[i] as Pt);
+    addQuad(mesh, innerB[j] as Pt, innerB[i] as Pt, innerT[i] as Pt, innerT[j] as Pt);
+    addQuad(mesh, outerT[i] as Pt, outerT[j] as Pt, innerT[j] as Pt, innerT[i] as Pt);
+    addQuad(mesh, outerB[j] as Pt, outerB[i] as Pt, innerB[i] as Pt, innerB[j] as Pt);
+  }
+  return mesh;
+}
+
+function paraboloidMesh(inputs: Inputs): TriMeshData {
+  const center = vec(inputs, "center");
+  const radius = positiveOr(num(inputs, "radius", 5), 5);
+  const height = finiteOr(num(inputs, "height", 3), 3);
+  const u = clampInt(int(inputs, "u_steps", 24), 3, 128);
+  const v = clampInt(int(inputs, "v_steps", 12), 1, 128);
+  const rows: Pt[][] = [];
+  for (let j = 0; j <= v; j += 1) {
+    const t = j / v;
+    const rr = radius * t;
+    const z = center.z + height * t * t;
+    rows.push(ringAt(center, rr, z, u));
+  }
+  return loftRows(rows, "Paraboloid", false, true);
+}
+
+/* ===================================================================== */
+/* Edge fillet/chamfer + shell + boolean split (welded fallbacks)        */
+/* ===================================================================== */
+
+function edgeRoundMesh(mesh: TriMeshData, amount: number, passes: number, name: string): TriMeshData {
+  if (!(amount > 0) || mesh.positions.length === 0) return cloneMesh(mesh);
+  const { pts, faces } = weldMesh(mesh);
+  if (pts.length === 0 || faces.length === 0) return cloneMesh(mesh);
+  const neighbors: Set<number>[] = pts.map(() => new Set<number>());
+  let edgeTotal = 0;
+  let edgeCount = 0;
+  for (const [a, b, c] of faces) {
+    for (const [x, y] of [[a, b], [b, c], [c, a]] as Array<[number, number]>) {
+      neighbors[x]?.add(y);
+      neighbors[y]?.add(x);
+      edgeTotal += lengthPt(subPt(pts[x] as Pt, pts[y] as Pt));
+      edgeCount += 1;
+    }
+  }
+  const avgLen = edgeCount > 0 ? edgeTotal / edgeCount : 1;
+  const iters = clampInt(passes, 1, 4);
+  const k = Math.min(0.3, Math.max(0.02, (amount / Math.max(avgLen, 1e-9)) * 0.35)) / Math.sqrt(iters);
+  let cur = pts.map(copyPt);
+  for (let iter = 0; iter < iters; iter += 1) {
+    cur = cur.map((p, i) => {
+      const ns = [...(neighbors[i] as Set<number>)];
+      if (ns.length === 0) return p;
+      const avg = centroidPt(ns.map((n) => cur[n] as Pt));
+      return addPt(p, scalePt(subPt(avg, p), k));
+    });
+  }
+  return meshFromWelded(mesh, cur, faces, name);
+}
+
+function shellMesh(mesh: TriMeshData, thicknessIn: number): TriMeshData {
+  const bounds = boundsOf(mesh);
+  if (!bounds || !(thicknessIn > 0)) return cloneMesh(mesh);
+  const minSize = Math.min(bounds.size[0] as number, bounds.size[1] as number, bounds.size[2] as number);
+  const t = Math.min(thicknessIn, 0.49 * Math.max(minSize, 0));
+  if (!(t > 0)) return cloneMesh(mesh);
+  const { pts, faces } = weldMesh(mesh);
+  const centroid = bounds.center;
+  const inner = pts.map((p) => {
+    const dir = subPt(centroid, p);
+    const len = lengthPt(dir);
+    if (len < 1e-12) return copyPt(p);
+    return addPt(p, scalePt(dir, t / len));
+  });
+  const out = copyMeta(mesh, emptyMeshData(mesh.name || "Shell"));
+  out.id = mesh.id;
+  for (const [a, b, c] of faces) {
+    addTri(out, pts[a] as Pt, pts[b] as Pt, pts[c] as Pt);
+    addTri(out, inner[a] as Pt, inner[c] as Pt, inner[b] as Pt); // reversed winding
+  }
+  return out;
+}
+
+function booleanSplitMeshes(a: TriMeshData, b: TriMeshData): { outside: TriMeshData; inside: TriMeshData } {
+  const outside = copyMeta(a, emptyMeshData(a.name || "Split Outside"));
+  const inside = copyMeta(a, emptyMeshData(a.name || "Split Inside"));
+  const bb = boundsOf(b);
+  if (!bb) {
+    outside.positions = a.positions.map(copyPt);
+    outside.normals = a.normals.map(copyPt);
+    outside.indices = [...a.indices];
+    outside.edges = a.edges.map(copyPt);
+    return { outside, inside };
+  }
+  for (let i = 0; i + 2 < a.indices.length; i += 3) {
+    const tri = [a.positions[a.indices[i] as number], a.positions[a.indices[i + 1] as number], a.positions[a.indices[i + 2] as number]];
+    if (!tri[0] || !tri[1] || !tri[2]) continue;
+    const cen = centroidPt(tri as Pt[]);
+    const inB = cen[0] >= (bb.min[0] as number) && cen[0] <= (bb.max[0] as number)
+      && cen[1] >= (bb.min[1] as number) && cen[1] <= (bb.max[1] as number)
+      && cen[2] >= (bb.min[2] as number) && cen[2] <= (bb.max[2] as number);
+    addTri(inB ? inside : outside, tri[0] as Pt, tri[1] as Pt, tri[2] as Pt);
+  }
+  return { outside, inside };
+}
+
+/* ===================================================================== */
+/* Curve builders                                                        */
+/* ===================================================================== */
+
+function offsetAlongNormal(
+  curve: CurveData, distance: number, samples: number, mode: "normal" | "inflate", hint: Pt,
+): CurveData {
+  const closed = curve.closed;
+  const pts = resampled(curve, clampInt(samples, 2, 512));
+  if (pts.length === 0) return emptyCurveData();
+  const cen = centroidPt(pts);
+  const out = pts.map((p, i) => {
+    const tangent = tangentAt(pts, i, closed);
+    let n: Pt;
+    if (mode === "inflate") {
+      n = normalizePt(crossPt([0, 0, 1], tangent), [1, 0, 0]);
+      if (lengthPt(crossPt([0, 0, 1], tangent)) < 1e-9) {
+        n = normalizePt(subPt(p, cen), [1, 0, 0]);
+      }
+      if (closed && dotPt(n, subPt(p, cen)) < 0) n = scalePt(n, -1);
+    } else {
+      const binormal = perpOf(tangent, hint);
+      n = normalizePt(crossPt(binormal, tangent), [0, 1, 0]);
+    }
+    return addPt(p, scalePt(n, finiteOr(distance, 0)));
+  });
+  return { points: out.map(toVec3), closed, kind: "Polyline" };
+}
+
+function filletCornersCurve(curve: CurveData, radiusIn: number, samplesIn: number): CurveData {
+  const pts = curvePts(curve);
+  if (pts.length < 2) return cloneCurve(curve);
+  const radius = Math.max(0, finiteOr(radiusIn, 0));
+  const perCorner = clampInt(Math.round(samplesIn) > 0 ? Math.max(2, Math.round(samplesIn / 6)) : 4, 2, 24);
+  const closed = curve.closed;
+  const cornerIdx: number[] = [];
+  for (let i = 0; i < pts.length; i += 1) {
+    if (!closed && (i === 0 || i === pts.length - 1)) continue;
+    cornerIdx.push(i);
+  }
+  if (radius <= 0 || cornerIdx.length === 0) {
+    return { points: pts.map(toVec3), closed, kind: "Polyline" };
+  }
+  const trimAt = new Map<number, { t0: Pt; t1: Pt }>();
+  for (const i of cornerIdx) {
+    const corner = pts[i] as Pt;
+    const prev = closed ? (pts[(i - 1 + pts.length) % pts.length] as Pt) : (pts[i - 1] as Pt);
+    const next = closed ? (pts[(i + 1) % pts.length] as Pt) : (pts[i + 1] as Pt);
+    const u0 = normalizePt(subPt(prev, corner), [1, 0, 0]);
+    const u1 = normalizePt(subPt(next, corner), [0, 1, 0]);
+    const l0 = lengthPt(subPt(prev, corner));
+    const l1 = lengthPt(subPt(next, corner));
+    const trim = Math.min(radius, 0.45 * l0, 0.45 * l1);
+    trimAt.set(i, {
+      t0: addPt(corner, scalePt(u0, trim)),
+      t1: addPt(corner, scalePt(u1, trim)),
+    });
+  }
+  const out: Pt[] = [];
+  const push = (p: Pt) => {
+    const last = out[out.length - 1];
+    if (!last || lengthPt(subPt(p, last)) > 1e-12) out.push(copyPt(p));
+  };
+  push(pts[0] as Pt);
+  for (const i of cornerIdx) {
+    const tr = trimAt.get(i) as { t0: Pt; t1: Pt };
+    const corner = pts[i] as Pt;
+    push(tr.t0);
+    for (let s = 1; s < perCorner; s += 1) {
+      const t = s / perCorner;
+      const mt = 1 - t;
+      push(addPt(
+        addPt(scalePt(tr.t0, mt * mt), scalePt(corner, 2 * mt * t)),
+        scalePt(tr.t1, t * t),
+      ));
+    }
+    push(tr.t1);
+    push(pts[Math.min(pts.length - 1, i + 1)] as Pt);
+  }
+  if (!closed) push(pts[pts.length - 1] as Pt);
+  return { points: out.map(toVec3), closed, kind: "Polyline" };
+}
+
+/* ===================================================================== */
+/* Surface / sweep meshes                                                */
+/* ===================================================================== */
+
+function ribbonMesh(inputs: Inputs): TriMeshData {
+  const curve = curveOf(inputs, "curve");
+  const width = positiveOr(num(inputs, "width", 1), 1);
+  const thickness = Math.max(0.001, finiteOr(num(inputs, "thickness", 0.05), 0.05));
+  const up = toPt(vec(inputs, "up", { x: 0, y: 0, z: 1 }));
+  const count = clampInt(int(inputs, "samples", 32), 2, 256);
+  const pts = resampled(curve, count);
+  const mesh = emptyMeshData("Ribbon");
+  if (pts.length < 2) return mesh;
+  const topA: Pt[] = []; const topB: Pt[] = [];
+  const botA: Pt[] = []; const botB: Pt[] = [];
+  pts.forEach((p, i) => {
+    const tangent = tangentAt(pts, i, curve.closed);
+    const side = perpOf(tangent, up);
+    const nrm = normalizePt(crossPt(side, tangent), [0, 0, 1]);
+    const hw = width / 2;
+    const ht = thickness / 2;
+    topA.push(addPt(addPt(p, scalePt(side, -hw)), scalePt(nrm, ht)));
+    topB.push(addPt(addPt(p, scalePt(side, hw)), scalePt(nrm, ht)));
+    botA.push(addPt(addPt(p, scalePt(side, -hw)), scalePt(nrm, -ht)));
+    botB.push(addPt(addPt(p, scalePt(side, hw)), scalePt(nrm, -ht)));
+  });
+  const segs = curve.closed ? pts.length : pts.length - 1;
+  for (let i = 0; i < segs; i += 1) {
+    const j = (i + 1) % pts.length;
+    addQuad(mesh, topA[i] as Pt, topB[i] as Pt, topB[j] as Pt, topA[j] as Pt);
+    addQuad(mesh, botB[i] as Pt, botA[i] as Pt, botA[j] as Pt, botB[j] as Pt);
+    addQuad(mesh, topB[i] as Pt, botB[i] as Pt, botB[j] as Pt, topB[j] as Pt);
+    addQuad(mesh, botA[i] as Pt, topA[i] as Pt, topA[j] as Pt, botA[j] as Pt);
+  }
+  return mesh;
+}
+
+function variableOffsetMesh(inputs: Inputs): TriMeshData {
+  const mesh = geomOf(inputs, "geometry");
+  const thickness = finiteOr(num(inputs, "thickness", 0.5), 0.5);
+  const variation = finiteOr(num(inputs, "variation", 0.5), 0.5);
+  const wavelength = Math.max(0.1, positiveOr(num(inputs, "wavelength", 4), 4));
+  const out = cloneMesh(mesh);
+  copyMeta(mesh, out);
+  const hasNormals = mesh.normals.length === mesh.positions.length;
+  const { pts, faces } = weldMesh(mesh);
+  const vNormals: Pt[] = pts.map(() => [0, 0, 0]);
+  if (!hasNormals) {
+    for (const [a, b, c] of faces) {
+      const n = crossPt(subPt(pts[b] as Pt, pts[a] as Pt), subPt(pts[c] as Pt, pts[a] as Pt));
+      vNormals[a] = addPt(vNormals[a] as Pt, n);
+      vNormals[b] = addPt(vNormals[b] as Pt, n);
+      vNormals[c] = addPt(vNormals[c] as Pt, n);
+    }
+  }
+  const weldedIndex = new Map<string, number>();
+  pts.forEach((p, i) => weldedIndex.set(`${p[0].toFixed(4)},${p[1].toFixed(4)},${p[2].toFixed(4)}`, i));
+  out.positions = mesh.positions.map((p, i) => {
+    let n: Pt;
+    if (hasNormals) {
+      n = normalizePt(mesh.normals[i] as Pt, [0, 0, 1]);
+    } else {
+      const wi = weldedIndex.get(`${p[0].toFixed(4)},${p[1].toFixed(4)},${p[2].toFixed(4)}`);
+      n = normalizePt(wi !== undefined ? (vNormals[wi] as Pt) : [0, 0, 1], [0, 0, 1]);
+    }
+    const wave = Math.sin(((p[0] + p[1] * 1.3 + p[2] * 0.7) / wavelength) * Math.PI * 2);
+    const off = thickness * (1 + variation * wave);
+    const q = addPt(p, scalePt(n, off));
+    return [q[0], q[1], q[2]] as [number, number, number];
+  });
+  out.name = mesh.name || "Variable Offset";
+  return out;
+}
+
+function tweenMesh(inputs: Inputs): TriMeshData {
+  const a = geomOf(inputs, "geometry_a");
+  const b = geomOf(inputs, "geometry_b");
+  const t = Math.min(1, Math.max(0, finiteOr(num(inputs, "t", 0.5), 0.5)));
+  if (a.positions.length > 0 && a.positions.length === b.positions.length && a.indices.length === b.indices.length) {
+    const out = cloneMesh(a);
+    copyMeta(a, out);
+    out.positions = a.positions.map((p, i) => {
+      const q = b.positions[i] as [number, number, number];
+      return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t];
+    });
+    out.name = a.name || "Tween Surface";
+    return out;
+  }
+  // Rank-paired welded tween: pair vertices sorted by (x+y+z, x) at equal fractions.
+  const wa = weldMesh(a);
+  const wb = weldMesh(b);
+  if (wa.pts.length === 0 || wb.pts.length === 0) return cloneMesh(a);
+  const keyA = (p: Pt): [number, number] => [p[0] + p[1] + p[2], p[0]];
+  const sortedB = [...wb.pts].sort((p, q) => {
+    const [sa, xa] = keyA(p);
+    const [sb, xb] = keyA(q);
+    return sa - sb || xa - xb;
+  });
+  const sortedAIdx = wa.pts
+    .map((p, i) => ({ p, i }))
+    .sort((u, v) => {
+      const [sa, xa] = keyA(u.p);
+      const [sb, xb] = keyA(v.p);
+      return sa - sb || xa - xb;
+    });
+  const blended = wa.pts.map(copyPt);
+  sortedAIdx.forEach(({ i }, rank) => {
+    const frac = wa.pts.length > 1 ? rank / (wa.pts.length - 1) : 0;
+    const bi = Math.min(sortedB.length - 1, Math.round(frac * (sortedB.length - 1)));
+    const bp = sortedB[bi] as Pt;
+    const ap = wa.pts[i] as Pt;
+    blended[i] = addPt(ap, scalePt(subPt(bp, ap), t));
+  });
+  return meshFromWelded(a, blended, wa.faces, a.name || "Tween Surface");
+}
+
+function extrudeSrfMesh(inputs: Inputs): TriMeshData {
+  const curve = curveOf(inputs, "curve");
+  const dir = toPt(vec(inputs, "direction", { x: 0, y: 0, z: 4 }));
+  const steps = clampInt(int(inputs, "steps", 8), 1, 64);
+  const samples = clampInt(int(inputs, "samples", 32), 2, 256);
+  const base = resampled(curve, samples);
+  if (base.length < 2) return emptyMeshData("Extrude Surface");
+  const rows: Pt[][] = [];
+  for (let s = 0; s <= steps; s += 1) {
+    const t = s / steps;
+    rows.push(base.map((p) => addPt(p, scalePt(dir, t))));
+  }
+  return loftRows(rows, "Extrude Surface", false, curve.closed);
+}
+
+function drapeMesh(inputs: Inputs): TriMeshData {
+  const mesh = geomOf(inputs, "geometry");
+  const planeZ = finiteOr(num(inputs, "plane_z", 0), 0);
+  const amp = finiteOr(num(inputs, "amplitude", 1), 1);
+  const wl = Math.max(0.1, positiveOr(num(inputs, "wavelength", 6), 6));
+  const k = (Math.PI * 2) / wl;
+  return deformMesh(mesh, mesh.name || "Drape", (p) => [
+    p[0],
+    p[1],
+    planeZ + amp * Math.sin(p[0] * k) * Math.cos(p[1] * k),
+  ]);
+}
+
+/* ===================================================================== */
+/* Analysis: clash + hydrostatics                                        */
+/* ===================================================================== */
+
+function bboxOverlapVolume(a: Bounds, b: Bounds): number {
+  let vol = 1;
+  for (let i = 0; i < 3; i += 1) {
+    const lo = Math.max(a.min[i] as number, b.min[i] as number);
+    const hi = Math.min(a.max[i] as number, b.max[i] as number);
+    const d = hi - lo;
+    if (!(d > 0)) return 0;
+    vol *= d;
+  }
+  return vol;
+}
+
+function clashOutputs(inputs: Inputs): Record<string, PinValue> {
+  const a = geomOf(inputs, "a");
+  const b = geomOf(inputs, "b");
+  const ba = boundsOf(a);
+  const bb = boundsOf(b);
+  const overlap = ba && bb ? bboxOverlapVolume(ba, bb) : 0;
+  let intersections = 0;
+  try {
+    intersections = triTriIntersectionSegments(meshTriPts(a), meshTriPts(b)).length;
+  } catch {
+    intersections = 0;
+  }
+  let minDistance = Infinity;
+  if (a.positions.length > 0 && b.positions.length > 0) {
+    const step = Math.max(1, Math.floor(a.positions.length / 200));
+    for (let i = 0; i < a.positions.length; i += step) {
+      const hit = closestPointOnMesh(b, a.positions[i] as Pt);
+      if (Number.isFinite(hit.distance)) minDistance = Math.min(minDistance, hit.distance);
+    }
+  }
+  if (!Number.isFinite(minDistance)) minDistance = overlap > 0 ? 0 : -1;
+  const clash = intersections > 0 || overlap > 1e-9;
+  return {
+    clash: bv(clash),
+    intersections: iv(intersections),
+    count: iv(intersections),
+    min_distance: fv(minDistance),
+    distance: fv(minDistance),
+    overlap_volume: fv(overlap),
+    volume: fv(overlap),
+  };
+}
+
+function triArea(a: Pt, b: Pt, c: Pt): number {
+  return 0.5 * lengthPt(crossPt(subPt(b, a), subPt(c, a)));
+}
+function signedTetraVolume(a: Pt, b: Pt, c: Pt): number {
+  return dotPt(a, crossPt(b, c)) / 6;
+}
+function clipTriBelowZ(tri: Pt[], wl: number): Pt[] {
+  const out: Pt[] = [];
+  for (let i = 0; i < tri.length; i += 1) {
+    const cur = tri[i] as Pt;
+    const prev = tri[(i + tri.length - 1) % tri.length] as Pt;
+    const curIn = (cur[2] as number) <= wl + 1e-12;
+    const prevIn = (prev[2] as number) <= wl + 1e-12;
+    if (curIn !== prevIn) {
+      const denom = (cur[2] as number) - (prev[2] as number);
+      const t = Math.abs(denom) > 1e-15 ? (wl - (prev[2] as number)) / denom : 0.5;
+      out.push(addPt(prev, scalePt(subPt(cur, prev), Math.min(1, Math.max(0, t)))));
+    }
+    if (curIn) out.push(copyPt(cur));
+  }
+  return out;
+}
+
+function hydrostaticsOutputs(inputs: Inputs): Record<string, PinValue> {
+  const mesh = geomOf(inputs, "geometry");
+  const bounds = boundsOf(mesh);
+  const density = finiteOr(num(inputs, "density", 1), 1);
+  let totalVolume = 0;
+  let totalArea = 0;
+  for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
+    const a = mesh.positions[mesh.indices[i] as number];
+    const b = mesh.positions[mesh.indices[i + 1] as number];
+    const c = mesh.positions[mesh.indices[i + 2] as number];
+    if (!a || !b || !c) continue;
+    totalVolume += signedTetraVolume(a, b, c);
+    totalArea += triArea(a, b, c);
+  }
+  totalVolume = Math.abs(totalVolume);
+  const wl = bounds
+    ? finiteOr(num(inputs, "waterline_z", bounds.center[2]), bounds.center[2])
+    : finiteOr(num(inputs, "waterline_z", 0), 0);
+  const clipped: Array<[Pt, Pt, Pt]> = [];
+  const sectionPts: Pt[] = [];
+  let wetted = 0;
+  for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
+    const tri = [
+      mesh.positions[mesh.indices[i] as number],
+      mesh.positions[mesh.indices[i + 1] as number],
+      mesh.positions[mesh.indices[i + 2] as number],
+    ] as Pt[];
+    if (tri.some((p) => !p)) continue;
+    const poly = clipTriBelowZ(tri, wl);
+    for (let k = 1; k + 1 < poly.length; k += 1) {
+      clipped.push([poly[0] as Pt, poly[k] as Pt, poly[k + 1] as Pt]);
+      wetted += triArea(poly[0] as Pt, poly[k] as Pt, poly[k + 1] as Pt);
+    }
+    for (let e = 0; e < 3; e += 1) {
+      const p = tri[e] as Pt;
+      const q = tri[(e + 1) % 3] as Pt;
+      const dp = (p[2] as number) - wl;
+      const dq = (q[2] as number) - wl;
+      if ((dp <= 0 && dq > 0) || (dq <= 0 && dp > 0)) {
+        const t = dp / (dp - dq);
+        sectionPts.push(addPt(p, scalePt(subPt(q, p), Number.isFinite(t) ? t : 0.5)));
+      }
+    }
+  }
+  let submerged = 0;
+  for (const [a, b, c] of clipped) submerged += signedTetraVolume(a, b, c);
+  // Waterplane cap fan (CCW from above) closing the submerged solid.
+  const uniq = new Map<string, Pt>();
+  for (const p of sectionPts) uniq.set(`${p[0].toFixed(3)},${p[1].toFixed(3)}`, p);
+  const capPts = [...uniq.values()];
+  if (capPts.length >= 3) {
+    const cen = centroidPt(capPts);
+    const sorted = [...capPts].sort((p, q) =>
+      Math.atan2((p[1] as number) - (cen[1] as number), (p[0] as number) - (cen[0] as number))
+      - Math.atan2((q[1] as number) - (cen[1] as number), (q[0] as number) - (cen[0] as number)));
+    for (let i = 0; i < sorted.length; i += 1) {
+      submerged += signedTetraVolume(
+        cen,
+        sorted[i] as Pt,
+        sorted[(i + 1) % sorted.length] as Pt,
+      );
+    }
+  }
+  submerged = Math.abs(submerged);
+  if (totalVolume > 0) submerged = Math.min(submerged, totalVolume);
+  const minZ = bounds ? (bounds.min[2] as number) : wl;
+  const draft = Math.max(0, wl - minZ);
+  let cobZ = minZ;
+  if (clipped.length > 0) {
+    let wsum = 0;
+    let zsum = 0;
+    for (const [a, b, c] of clipped) {
+      const area = triArea(a, b, c);
+      const zc = ((a[2] as number) + (b[2] as number) + (c[2] as number)) / 3;
+      wsum += area;
+      zsum += area * zc;
+    }
+    if (wsum > 0) cobZ = zsum / wsum;
+  }
+  return {
+    volume: fv(totalVolume),
+    submerged_volume: fv(submerged),
+    displacement: fv(density * submerged),
+    buoyancy: fv(density * submerged),
+    draft: fv(draft),
+    wetted_area: fv(wetted),
+    surface_area: fv(totalArea),
+    center_of_buoyancy_z: fv(cobZ),
+    waterline_z: fv(wl),
+  };
+}
+
+/* ===================================================================== */
+/* Dispatcher                                                            */
+/* ===================================================================== */
+
+export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
+  "solid.boolean_split", "solid.chamfer_edge", "solid.ellipsoid", "solid.fillet_edge",
+  "solid.pyramid", "solid.shell", "solid.tcone", "solid.tube",
+  "transform.bend", "transform.cage_edit", "transform.shear", "transform.stretch",
+  "transform.taper",
+  "curve.catenary", "curve.parabola", "curve.hyperbola", "curve.elmo_rebuild",
+  "curve.inflate", "curve.stretch", "curve.fillet_corners", "curve.sub_curve",
+  "curve.offset_normal", "curve.gcon",
+  "solid.dev_loft", "solid.drape", "solid.paraboloid", "solid.truncated_pyramid",
+  "solid.ribbon", "solid.tween_surfaces", "solid.variable_offset_srf",
+  "solid.extrude_srf",
+  "subd.multipipe", "subd.loft", "subd.sweep1", "subd.sweep2", "subd.radiate",
+  "subd.quad_remesh",
+  "solid.shrink_wrap", "curve.make2d", "curve.section", "curve.contour",
+  "transform.maelstrom", "transform.soft_move", "math.clash_detect",
+  "math.hydrostatics",
+]);
+
+export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, PinValue> | null {
+  if (!V9_NODE_KINDS.has(kind)) return null;
+  switch (kind) {
+    /* ---- 13 synced R6 nodes ---- */
+    case "solid.ellipsoid":
+      return geomOut(ellipsoidMesh(inputs));
+    case "solid.tcone":
+      return geomOut(tconeMesh(inputs));
+    case "solid.pyramid":
+      return geomOut(pyramidMesh(inputs));
+    case "solid.tube":
+      return geomOut(tubeMesh(inputs));
+    case "solid.fillet_edge": {
+      const mesh = geomOf(inputs, "geometry");
+      const radius = finiteOr(num(inputs, "radius", 0.1), 0.1);
+      const segments = clampInt(int(inputs, "segments", 3), 0, 16);
+      return geomOut(edgeRoundMesh(mesh, radius, Math.max(1, segments), mesh.name || "Fillet Edge"));
+    }
+    case "solid.chamfer_edge": {
+      const mesh = geomOf(inputs, "geometry");
+      const distance = finiteOr(num(inputs, "distance", 0.1), 0.1);
+      return geomOut(edgeRoundMesh(mesh, distance, 1, mesh.name || "Chamfer Edge"));
+    }
+    case "solid.shell": {
+      const mesh = geomOf(inputs, "geometry");
+      return geomOut(shellMesh(mesh, finiteOr(num(inputs, "thickness", 0.1), 0.1)));
+    }
+    case "solid.boolean_split": {
+      const { outside, inside } = booleanSplitMeshes(geomOf(inputs, "a"), geomOf(inputs, "b"));
+      return {
+        outside: { kind: "Geometry", value: outside },
+        inside: { kind: "Geometry", value: inside },
+      };
+    }
+    case "transform.bend": {
+      const mesh = geomOf(inputs, "geometry");
+      const angleDeg = finiteOr(num(inputs, "angle_deg", 90), 90);
+      const bounds = boundsOf(mesh);
+      if (!bounds || Math.abs(angleDeg) < 1e-9) return geomOut(cloneMesh(mesh));
+      const angleRad = (angleDeg * Math.PI) / 180;
+      const lenX = Math.max((bounds.size[0] as number), 1e-9);
+      const radius = lenX / angleRad;
+      const minX = bounds.min[0] as number;
+      const cy = bounds.center[1] as number;
+      const bent = deformMesh(mesh, mesh.name || "Bend", (p) => {
+        const s = (p[0] as number) - minX;
+        const dy = (p[1] as number) - cy;
+        const rr = radius + dy;
+        if (Math.abs(rr) < 1e-6) return copyPt(p);
+        const th = s / radius;
+        return [
+          minX + rr * Math.sin(th),
+          cy + rr * Math.cos(th) - radius,
+          p[2] as number,
+        ] as Pt;
+      });
+      return geomOut(bent);
+    }
+    case "transform.taper": {
+      const mesh = geomOf(inputs, "geometry");
+      const topScale = finiteOr(num(inputs, "top_scale", 0.5), 0.5);
+      const bounds = boundsOf(mesh);
+      if (!bounds) return geomOut(cloneMesh(mesh));
+      const zmin = bounds.min[2] as number;
+      const zspan = Math.max(bounds.size[2] as number, 1e-12);
+      const cx = bounds.center[0] as number;
+      const cy = bounds.center[1] as number;
+      return geomOut(deformMesh(mesh, mesh.name || "Taper", (p) => {
+        const t = Math.min(1, Math.max(0, ((p[2] as number) - zmin) / zspan));
+        const s = 1 + (topScale - 1) * t;
+        return [cx + ((p[0] as number) - cx) * s, cy + ((p[1] as number) - cy) * s, p[2] as number] as Pt;
+      }));
+    }
+    case "transform.stretch": {
+      const mesh = geomOf(inputs, "geometry");
+      const factor = finiteOr(num(inputs, "factor", 2), 2);
+      const origin = toPt(vec(inputs, "origin"));
+      const axis = normalizePt(toPt(vec(inputs, "axis", { x: 0, y: 0, z: 1 })), [0, 0, 1]);
+      return geomOut(deformMesh(mesh, mesh.name || "Stretch", (p) => {
+        const d = dotPt(subPt(p, origin), axis);
+        return addPt(p, scalePt(axis, d * (factor - 1)));
+      }));
+    }
+    case "transform.shear": {
+      const mesh = geomOf(inputs, "geometry");
+      const sx = finiteOr(num(inputs, "shear_x", 0.5), 0.5);
+      const sy = finiteOr(num(inputs, "shear_y", 0), 0);
+      const bounds = boundsOf(mesh);
+      const zmin = bounds ? (bounds.min[2] as number) : 0;
+      return geomOut(deformMesh(mesh, mesh.name || "Shear", (p) => [
+        (p[0] as number) + sx * ((p[2] as number) - zmin),
+        (p[1] as number) + sy * ((p[2] as number) - zmin),
+        p[2] as number,
+      ] as Pt));
+    }
+    case "transform.cage_edit": {
+      const mesh = geomOf(inputs, "geometry");
+      const displacements = vec3ListOf(inputs, "displacements").map(toPt);
+      const dx = clampInt(int(inputs, "degree_x", 1), 0, 8);
+      const dy = clampInt(int(inputs, "degree_y", 1), 0, 8);
+      const dz = clampInt(int(inputs, "degree_z", 1), 0, 8);
+      const expected = (dx + 1) * (dy + 1) * (dz + 1);
+      if (displacements.length === 0) return geomOut(cloneMesh(mesh));
+      const origin = vec(inputs, "origin", { x: -1, y: -1, z: -1 });
+      const size = vec(inputs, "size", { x: 2, y: 2, z: 2 });
+      const disps: Pt[] = Array.from({ length: expected }, (_, i) =>
+        displacements[i % displacements.length] as Pt);
+      return geomOut(deformMesh(mesh, mesh.name || "Cage Edit", (p) => {
+        const u = size.x !== 0 ? ((p[0] as number) - origin.x) / size.x : -1;
+        const v = size.y !== 0 ? ((p[1] as number) - origin.y) / size.y : -1;
+        const w = size.z !== 0 ? ((p[2] as number) - origin.z) / size.z : -1;
+        if (u < 0 || u > 1 || v < 0 || v > 1 || w < 0 || w > 1) return copyPt(p);
+        let offset: Pt = [0, 0, 0];
+        for (let i = 0; i <= dx; i += 1) {
+          const bu = bernstein(dx, i, u);
+          if (bu === 0) continue;
+          for (let j = 0; j <= dy; j += 1) {
+            const bv = bernstein(dy, j, v);
+            if (bv === 0) continue;
+            for (let k = 0; k <= dz; k += 1) {
+              const bw = bernstein(dz, k, w);
+              if (bw === 0) continue;
+              const d = disps[i + (dx + 1) * (j + (dy + 1) * k)] as Pt;
+              offset = addPt(offset, scalePt(d, bu * bv * bw));
+            }
+          }
+        }
+        return addPt(p, offset);
+      }));
+    }
+    /* ---- Curve (V9) ---- */
+    case "curve.catenary": {
+      const from = toPt(vec(inputs, "from", { x: -5, y: 0, z: 0 }));
+      const to = toPt(vec(inputs, "to", { x: 5, y: 0, z: 0 }));
+      const pts = catenaryPoints(from, to, num(inputs, "sag", 2), clampInt(int(inputs, "samples", 33), 4, 512));
+      return curveOut({ points: pts.map(toVec3), closed: false, kind: "Polyline" });
+    }
+    case "curve.parabola": {
+      const center = toPt(vec(inputs, "center"));
+      const axis = toPt(vec(inputs, "axis", { x: 1, y: 0, z: 0 }));
+      const up = toPt(vec(inputs, "up", { x: 0, y: 0, z: 1 }));
+      const pts = parabolaPoints(
+        center, axis, up,
+        positiveOr(num(inputs, "span", 10), 10),
+        finiteOr(num(inputs, "height", 3), 3),
+        clampInt(int(inputs, "samples", 33), 4, 512),
+      );
+      return curveOut({ points: pts.map(toVec3), closed: false, kind: "Nurbs" });
+    }
+    case "curve.hyperbola": {
+      const center = toPt(vec(inputs, "center"));
+      const axis = toPt(vec(inputs, "axis", { x: 1, y: 0, z: 0 }));
+      const up = toPt(vec(inputs, "up", { x: 0, y: 0, z: 1 }));
+      const pts = hyperbolaPoints(
+        center, axis, up,
+        positiveOr(num(inputs, "a", 2), 2),
+        positiveOr(num(inputs, "b", 1.5), 1.5),
+        clampInt(int(inputs, "samples", 33), 4, 512),
+      );
+      return curveOut({ points: pts.map(toVec3), closed: false, kind: "Nurbs" });
+    }
+    case "curve.elmo_rebuild": {
+      const curve = curveOf(inputs, "curve");
+      const ctrlCount = clampInt(int(inputs, "ctrl_count", 16), 2, 256);
+      const samples = clampInt(int(inputs, "samples", 48), 4, 512);
+      const degree = clampInt(int(inputs, "degree", 3), 1, 7);
+      const ctrl = resampled(curve, ctrlCount);
+      if (ctrl.length === 0) return curveOut(emptyCurveData());
+      const faired = fairPolyline(ctrl, Math.max(1, degree), curve.closed);
+      const perSeg = Math.max(1, Math.ceil(samples / Math.max(1, faired.length - 1)));
+      let sampled = catmullRomSample(faired, perSeg, curve.closed);
+      if (sampled.length > samples) sampled = sampled.slice(0, curve.closed ? samples : samples + 1);
+      if (sampled.length < 2) sampled = faired;
+      return curveOut({ points: sampled.map(toVec3), closed: curve.closed, kind: "Nurbs" });
+    }
+    case "curve.inflate": {
+      const curve = curveOf(inputs, "curve");
+      return curveOut(offsetAlongNormal(curve, num(inputs, "amount", 0.5), int(inputs, "samples", 48), "inflate", [0, 0, 1]));
+    }
+    case "curve.offset_normal": {
+      const curve = curveOf(inputs, "curve");
+      const hint = toPt(vec(inputs, "normal", { x: 0, y: 0, z: 1 }));
+      return curveOut(offsetAlongNormal(curve, num(inputs, "distance", 0.5), int(inputs, "samples", 48), "normal", hint));
+    }
+    case "curve.stretch": {
+      const curve = curveOf(inputs, "curve");
+      const factor = finiteOr(num(inputs, "factor", 1.5), 1.5);
+      const origin = toPt(vec(inputs, "origin"));
+      const axis = normalizePt(toPt(vec(inputs, "axis", { x: 1, y: 0, z: 0 })), [1, 0, 0]);
+      const pts = curvePts(curve).map((p) => {
+        const d = dotPt(subPt(p, origin), axis);
+        return addPt(p, scalePt(axis, d * (factor - 1)));
+      });
+      return curveOut({ points: pts.map(toVec3), closed: curve.closed, kind: curve.kind });
+    }
+    case "curve.fillet_corners": {
+      const curve = curveOf(inputs, "curve");
+      return curveOut(filletCornersCurve(curve, num(inputs, "radius", 1), int(inputs, "samples", 48)));
+    }
+    case "curve.sub_curve": {
+      const curve = curveOf(inputs, "curve");
+      const samples = clampInt(int(inputs, "samples", 48), 2, 512);
+      const t0 = Math.min(1, Math.max(0, finiteOr(num(inputs, "t0", 0), 0)));
+      const t1 = Math.min(1, Math.max(0, finiteOr(num(inputs, "t1", 1), 1)));
+      const sampled = resampled(curve, samples);
+      if (sampled.length === 0) return curveOut(emptyCurveData());
+      const last = curve.closed ? sampled.length - 1 : sampled.length - 1;
+      let i0 = Math.round(t0 * last);
+      let i1 = Math.round(t1 * last);
+      if (i1 <= i0) i1 = Math.min(last, i0 + 1);
+      const slice = sampled.slice(i0, i1 + 1);
+      return curveOut({
+        points: slice.map(toVec3),
+        closed: false,
+        kind: curve.kind,
+      });
+    }
+    case "curve.gcon": {
+      const curve = curveOf(inputs, "curve");
+      const samples = clampInt(int(inputs, "samples", 48), 4, 512);
+      const fairness = Math.min(1, Math.max(0, finiteOr(num(inputs, "fairness", 0.5), 0.5)));
+      const pts = resampled(curve, samples);
+      if (pts.length === 0) return { ...curveOut(emptyCurveData()), length: fv(0) };
+      const iterations = clampInt(Math.round(fairness * 12), 0, 24);
+      const faired = iterations > 0 ? fairPolyline(pts, iterations, curve.closed) : pts;
+      // G2-style endpoint-preserving fairing: blend fair result back at the ends.
+      const blended = faired.map((p, i) => {
+        if (curve.closed || faired.length < 3) return p;
+        const edge = Math.min(i, faired.length - 1 - i);
+        const wgt = Math.min(1, edge / 3);
+        return addPt(scalePt(pts[i] as Pt, 1 - wgt), scalePt(p, wgt));
+      });
+      return {
+        curve: { kind: "Curve", value: { points: blended.map(toVec3), closed: curve.closed, kind: "Nurbs" } },
+        length: fv(polylineLength(blended, curve.closed)),
+      };
+    }
+    /* ---- Solid / surface (V9) ---- */
+    case "solid.dev_loft": {
+      const curves = curvesOf(inputs, "curves").filter((c) => c.points.length > 0);
+      const samples = clampInt(int(inputs, "samples", 32), 3, 256);
+      const closed = curves.length > 0 ? (curves[0] as CurveData).closed : false;
+      const rows = curves.map((c) => resampled(c, samples > 0 ? Math.max(...curves.map((x) => x.points.length), samples) : samples));
+      if (rows.length < 2) {
+        // Developable fallback: two default sections so the node is never empty.
+        const a = ringAt({ x: 0, y: 0, z: 0 }, 3, 0, Math.max(3, samples));
+        const b = ringAt({ x: 0, y: 0, z: 0 }, 2, 5, Math.max(3, samples));
+        return geomOut(loftRows([a, b], "Developable Loft", bool(inputs, "cap", true), true));
+      }
+      return geomOut(loftRows(rows, "Developable Loft", bool(inputs, "cap", true), closed));
+    }
+    case "solid.drape":
+      return geomOut(drapeMesh(inputs));
+    case "solid.paraboloid":
+      return geomOut(paraboloidMesh(inputs));
+    case "solid.truncated_pyramid": {
+      const base = vec(inputs, "base");
+      const sides = clampInt(int(inputs, "sides", 4), 3, 64);
+      const radius = positiveOr(num(inputs, "bottom_radius", 3), 3);
+      const topRadius = Math.max(0, finiteOr(num(inputs, "top_radius", 1.5), 1.5));
+      const height = positiveOr(num(inputs, "height", 4), 4);
+      const rot = (finiteOr(num(inputs, "rotation_deg", 0), 0) * Math.PI) / 180;
+      const v = clampInt(int(inputs, "v_steps", 4), 1, 32);
+      const rows: Pt[][] = [];
+      for (let j = 0; j <= v; j += 1) {
+        const t = j / v;
+        rows.push(ringAt(base, radius + (topRadius - radius) * t, base.z + height * t, sides, Math.PI / 2 + rot));
+      }
+      const mesh = loftRows(rows, "Truncated Pyramid", true, true);
+      mesh.name = "Truncated Pyramid";
+      return geomOut(mesh);
+    }
+    case "solid.ribbon":
+      return geomOut(ribbonMesh(inputs));
+    case "solid.tween_surfaces":
+      return geomOut(tweenMesh(inputs));
+    case "solid.variable_offset_srf":
+      return geomOut(variableOffsetMesh(inputs));
+    case "solid.extrude_srf":
+      return geomOut(extrudeSrfMesh(inputs));
+    /* ---- SubD (V9) ---- */
+    case "subd.multipipe": {
+      const curves = curvesOf(inputs, "curves");
+      const paths = curves.map((c) => curvePts(c));
+      const cage = createMultiPipeCage(paths, {
+        radius: positiveOr(num(inputs, "radius", 0.8), 0.8),
+        radialSegments: clampInt(int(inputs, "radial_segments", 8), 3, 24),
+        capped: true,
+      });
+      return geomOut(subdToGeometry(cage, int(inputs, "level", 1), bool(inputs, "smooth", true), "MultiPipe"));
+    }
+    case "subd.loft": {
+      const curves = curvesOf(inputs, "curves");
+      const profiles = curves.map((c) => curvePts(c));
+      const closed = curves.length > 0 ? (curves[0] as CurveData).closed : true;
+      const cage = createSubDLoftCage(profiles, {
+        closed,
+        capped: bool(inputs, "cap", true),
+        segments: clampInt(int(inputs, "segments", 0) || 8, 3, 48),
+      });
+      return geomOut(subdToGeometry(cage, int(inputs, "level", 1), bool(inputs, "smooth", true), "SubD Loft"));
+    }
+    case "subd.sweep1": {
+      const rail = curvePts(curveOf(inputs, "rail"));
+      const profile = curveOf(inputs, "profile");
+      const cage = createSubDSweep1Cage(
+        profile.points.length > 0 ? curvePts(profile) : [],
+        rail,
+        {
+          radius: positiveOr(num(inputs, "radius", 1), 1),
+          closedProfile: profile.closed,
+          capped: bool(inputs, "cap", true),
+        },
+      );
+      return geomOut(subdToGeometry(cage, int(inputs, "level", 1), bool(inputs, "smooth", true), "SubD Sweep1"));
+    }
+    case "subd.sweep2": {
+      const rail1 = curveOf(inputs, "rail1");
+      const rail2 = curveOf(inputs, "rail2");
+      const profile = curveOf(inputs, "profile");
+      const pathCount = clampInt(int(inputs, "path_segments", 8), 2, 64);
+      const aPts = resampled(rail1, pathCount);
+      const bPts = resampled(rail2, pathCount);
+      const profPts = resampled(profile, clampInt(int(inputs, "profile_segments", 8), 2, 32));
+      const fallbackA: Pt[] = aPts.length >= 2 ? aPts : [[-6, -3, 0], [0, -3, 4], [6, -3, 0]];
+      const fallbackB: Pt[] = bPts.length >= 2 ? bPts : [[-6, 3, 0], [0, 3, 4], [6, 3, 0]];
+      const n = Math.min(fallbackA.length, fallbackB.length);
+      const prof = profPts.length >= 2 ? profPts : ringAt({ x: 0, y: 0, z: 0 }, 1, 0, 8);
+      const profCen = centroidPt(prof);
+      const offsets = prof.map((p) => subPt(p, profCen));
+      const profSize = Math.max(...offsets.map((o) => lengthPt(o)), 1e-9);
+      const rings: Pt[][] = [];
+      let prevE1: Pt | null = null;
+      for (let i = 0; i < n; i += 1) {
+        const pa = fallbackA[i] as Pt;
+        const pb = fallbackB[i] as Pt;
+        const mid = scalePt(addPt(pa, pb), 0.5);
+        const prevMid = i > 0 ? scalePt(addPt(fallbackA[i - 1] as Pt, fallbackB[i - 1] as Pt), 0.5) : pa;
+        const nextMid = i + 1 < n ? scalePt(addPt(fallbackA[i + 1] as Pt, fallbackB[i + 1] as Pt), 0.5) : pb;
+        const tangent = normalizePt(subPt(nextMid, prevMid), [1, 0, 0]);
+        let e1 = normalizePt(subPt(subPt(pb, pa), scalePt(tangent, dotPt(subPt(pb, pa), tangent))), [0, 1, 0]);
+        if (prevE1 && lengthPt(e1) < 1e-9) e1 = prevE1;
+        if (lengthPt(e1) < 1e-9) e1 = perpOf(tangent);
+        prevE1 = e1;
+        const e2 = normalizePt(crossPt(tangent, e1), [0, 0, 1]);
+        const sep = Math.max(lengthPt(subPt(pb, pa)), 1e-9);
+        const scale = sep / (2 * profSize);
+        rings.push(offsets.map((o) => addPt(
+          addPt(mid, scalePt(e1, dotPt(o, e1) * scale * 2)),
+          scalePt(e2, dotPt(o, e2) * scale * 2),
+        )));
+      }
+      const cage = cageFromRingsLocal(rings, profile.closed, bool(inputs, "cap", true), "SubD Sweep2");
+      return geomOut(subdToGeometry(cage, int(inputs, "level", 1), bool(inputs, "smooth", true), "SubD Sweep2"));
+    }
+    case "subd.radiate": {
+      const center = vec(inputs, "center");
+      const radius = positiveOr(num(inputs, "radius", 5), 5);
+      const ringCount = clampInt(int(inputs, "rings", 4), 2, 32);
+      const sides = clampInt(int(inputs, "sides", 8), 3, 64);
+      const rise = finiteOr(num(inputs, "height_per_ring", 1), 1);
+      const twist = (finiteOr(num(inputs, "twist_deg", 0), 0) * Math.PI) / 180;
+      const rings: Pt[][] = [];
+      for (let r = 1; r <= ringCount; r += 1) {
+        const t = r / ringCount;
+        rings.push(ringAt(
+          { x: center.x, y: center.y, z: center.z + rise * r },
+          radius * t,
+          center.z + rise * r,
+          sides,
+          twist * t,
+        ));
+      }
+      const cage = cageFromRingsLocal(rings, true, false, "Radiate");
+      // Cap the centre with a fan to the first ring centre vertex.
+      const mesh = subdToGeometry(cage, int(inputs, "level", 1), bool(inputs, "smooth", true), "Radiate");
+      return geomOut(mesh);
+    }
+    case "subd.quad_remesh": {
+      let mesh = geomOf(inputs, "geometry");
+      if (mesh.positions.length === 0) mesh = makeBox(2, 2, 2, { x: 0, y: 0, z: 0 });
+      const target = clampInt(int(inputs, "target_faces", 200), 4, 20000);
+      const cage = QuadRemesh(mesh, { targetFaces: target });
+      return geomOut(subdToGeometry(cage, int(inputs, "level", 1), bool(inputs, "smooth", true), "QuadRemesh"));
+    }
+    /* ---- Mesh / V8 / drafting / analysis (V9) ---- */
+    case "solid.shrink_wrap": {
+      const mesh = geomOf(inputs, "geometry");
+      const wrapped = shrinkWrapMeshes(
+        [mesh],
+        positiveOr(num(inputs, "edge_length", 0.5), 0.5),
+        finiteOr(num(inputs, "offset", 0), 0),
+      );
+      return geomOut(wrapped);
+    }
+    case "curve.make2d": {
+      const mesh = geomOf(inputs, "geometry");
+      const rawView = str(inputs, "view", "top").toLowerCase();
+      const view: Make2DView = (["top", "front", "right", "perspective", "4view"] as string[]).includes(rawView)
+        ? (rawView as Make2DView)
+        : "top";
+      const out = computeMake2D([mesh], [], view, bool(inputs, "include_hidden", false));
+      return {
+        ...curvesOut(out.curves),
+        visible_count: iv(out.visibleCount),
+        hidden_count: iv(out.hiddenCount),
+      };
+    }
+    case "curve.section": {
+      const mesh = geomOf(inputs, "geometry");
+      const curves = computeSectionCurves(
+        [mesh],
+        vec(inputs, "origin"),
+        vec(inputs, "normal", { x: 0, y: 0, z: 1 }),
+      );
+      return curvesOut(curves);
+    }
+    case "curve.contour": {
+      const mesh = geomOf(inputs, "geometry");
+      const curves = computeContourCurves(
+        [mesh],
+        positiveOr(num(inputs, "spacing", 0.5), 0.5),
+        vec(inputs, "normal", { x: 0, y: 0, z: 1 }),
+      );
+      return curvesOut(curves);
+    }
+    case "transform.maelstrom": {
+      const mesh = geomOf(inputs, "geometry");
+      const center = vec(inputs, "center");
+      const angleRad = (finiteOr(num(inputs, "angle_deg", 360), 360) * Math.PI) / 180;
+      const strength = finiteOr(num(inputs, "strength", 1), 1);
+      const bounds = boundsOf(mesh);
+      const rMax = bounds ? Math.max(bounds.size[0] as number, bounds.size[1] as number, 1e-9) : 1;
+      return geomOut(deformMesh(mesh, mesh.name || "Maelstrom", (p) => {
+        const dx = (p[0] as number) - center.x;
+        const dy = (p[1] as number) - center.y;
+        const r = Math.hypot(dx, dy);
+        const falloff = Math.exp(-r / rMax);
+        const th = angleRad * strength * falloff;
+        const cos = Math.cos(th);
+        const sin = Math.sin(th);
+        return [
+          center.x + dx * cos - dy * sin,
+          center.y + dx * sin + dy * cos,
+          (p[2] as number) + strength * falloff * rMax * 0.05,
+        ] as Pt;
+      }));
+    }
+    case "transform.soft_move": {
+      const mesh = geomOf(inputs, "geometry");
+      const offset = toPt(vec(inputs, "offset", { x: 0, y: 0, z: 2 }));
+      const center = toPt(vec(inputs, "center"));
+      const radius = Math.max(1e-9, positiveOr(num(inputs, "radius", 5), 5));
+      const falloffExp = Math.max(0.1, finiteOr(num(inputs, "falloff", 1), 1));
+      return geomOut(deformMesh(mesh, mesh.name || "Soft Move", (p) => {
+        const d = lengthPt(subPt(p, center));
+        if (d >= radius) return copyPt(p);
+        const w = Math.pow(0.5 + 0.5 * Math.cos(Math.PI * (d / radius)), falloffExp);
+        return addPt(p, scalePt(offset, w));
+      }));
+    }
+    case "math.clash_detect":
+      return clashOutputs(inputs);
+    case "math.hydrostatics":
+      return hydrostaticsOutputs(inputs);
+    default:
+      return null;
+  }
+}

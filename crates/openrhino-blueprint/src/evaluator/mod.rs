@@ -7,6 +7,7 @@ mod lists;
 mod math;
 mod nurbs_subd;
 mod panel_arch;
+mod rhino_v9_nodes;
 mod solids;
 mod transforms;
 
@@ -486,6 +487,7 @@ impl<'a> Evaluator<'a> {
     }
 
     fn compute_node(&mut self, node: &NodeInstance, spec: &NodeSpec) -> Vec<(String, PinValue)> {
+        if let Some(outputs) = self.compute_rhino_v9_node(node) { return outputs; }
         if let Some(outputs) = self.compute_brep_transform_node(node) {
             return outputs;
         }
