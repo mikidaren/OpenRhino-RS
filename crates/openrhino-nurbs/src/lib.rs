@@ -29,6 +29,10 @@ pub use gap_fill_r6_11::*;
 pub use ops::*;
 pub use rhino9_ops::*;
 pub use solid_ops_r6::*;
+// Explicit re-exports shadow the same names glob-exported from
+// `gap_fill_r6_7` (which keeps its own `nurbs_merge_srf` / `nurbs_match_srf`
+// under its module path), resolving the ambiguous glob re-exports.
+pub use solid_ops_r6::{nurbs_match_srf, nurbs_merge_srf};
 pub use ops::{
     nurbs_blend_curves, nurbs_crv_2view, nurbs_perp_frames, nurbs_rebuild_curve, CurveFrame,
 };

@@ -218,7 +218,7 @@ impl KnifeBuilder {
             }
         };
         let mut out: Vec<usize> = Vec::new();
-        let mut push = |out: &mut Vec<usize>, v: usize| {
+        let push = |out: &mut Vec<usize>, v: usize| {
             if out.last() != Some(&v) {
                 out.push(v);
             }
@@ -827,7 +827,7 @@ pub fn subd_multipipe(
         let center = mesh.add_vertex(node_pos[node]);
         node_center[node] = Some(center);
         for &si in &incident[node] {
-            let (a, b) = segments[si];
+            let (a, _b) = segments[si];
             let ring = if a == node {
                 &seg_rings[si][0]
             } else {

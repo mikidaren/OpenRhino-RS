@@ -17,7 +17,9 @@ use crate::brep::{BrepEdge, BrepFace, BrepSolid, TrimLoop};
 use crate::curve::{ControlPoint, NurbsCurve};
 use crate::surface::NurbsSurface;
 use crate::{NurbsError, NurbsResult};
-use openrhino_geom::{Plane, TriMesh, Vec3};
+use openrhino_geom::{TriMesh, Vec3};
+#[cfg(test)]
+use openrhino_geom::Plane;
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
 
 // ---------------------------------------------------------------------------

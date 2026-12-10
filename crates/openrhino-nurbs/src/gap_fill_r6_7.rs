@@ -54,14 +54,6 @@ fn point_at_fraction(curve: &NurbsCurve, t: f64) -> Vec3 {
     curve.evaluate(a + (b - a) * t.clamp(0.0, 1.0))
 }
 
-fn tangent_at_fraction(curve: &NurbsCurve, t: f64) -> Vec3 {
-    let (a, b) = curve.domain();
-    if !(b > a) {
-        return Vec3::zero();
-    }
-    curve.tangent(a + (b - a) * t.clamp(0.0, 1.0))
-}
-
 fn curvature_at(curve: &NurbsCurve, u: f64) -> f64 {
     let d1 = curve.derivative(u);
     let speed = d1.length();
@@ -1046,10 +1038,6 @@ pub fn nurbs_curve_boolean_2d(a: &NurbsCurve, b: &NurbsCurve, op: u8) -> NurbsRe
             }
         }
         params.sort_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal));
-        params.retain(|&u| {
-            // keep first of each near-duplicate run (scan from the end keeps order simple)
-            true
-        });
         let mut deduped: Vec<f64> = Vec::new();
         for u in params {
             match deduped.last() {
@@ -1062,7 +1050,7 @@ pub fn nurbs_curve_boolean_2d(a: &NurbsCurve, b: &NurbsCurve, op: u8) -> NurbsRe
     let params_a = split_params(a);
     let params_b = split_params(b);
     let mut out: Vec<NurbsCurve> = Vec::new();
-    let mut consider = |curve: &NurbsCurve, params: &[f64], other_poly: &[Vec3], is_a: bool, out: &mut Vec<NurbsCurve>| {
+    let consider = |curve: &NurbsCurve, params: &[f64], other_poly: &[Vec3], is_a: bool, out: &mut Vec<NurbsCurve>| {
         for w in params.windows(2) {
             let (u0, u1) = (w[0], w[1]);
             let Some(piece) = piece_curve(curve, u0, u1) else { continue };
@@ -1488,24 +1476,6 @@ pub fn nurbs_extrude_crv_along_crv(profile: &NurbsCurve, path: &NurbsCurve) -> N
     check_curve(profile, "sweep profile")?;
     check_curve(path, "sweep path")?;
     Ok(NurbsSurface::sweep1(path, profile))
-}
-
-/// Edge of `srf` closest to `target_point`: returns (edge, midpoint).
-fn closest_edge(srf: &NurbsSurface, target_point: Vec3) -> (usize, Vec3) {
-    let mut best_edge = 0usize;
-    let mut best_pt = Vec3::zero();
-    let mut best_d = f64::INFINITY;
-    for e in 0..4 {
-        let c = boundary_curve(srf, e);
-        let mid = point_at_fraction(&c, 0.5);
-        let d = mid.distance(target_point);
-        if d < best_d {
-            best_d = d;
-            best_edge = e;
-            best_pt = mid;
-        }
-    }
-    (best_edge, best_pt)
 }
 
 /// Connect surfaces (`ConnectSrf`): the lofted surface between the
@@ -2219,7 +2189,7 @@ mod tests {
         let s2 = NurbsSurface::plane(plane2, 2.0, 2.0);
         let conn = nurbs_connect_srf(&s1, &s2).unwrap();
         let (u0, u1) = conn.domain_u();
-        let (v0, v1) = conn.domain_v();
+        let (v0, _v1) = conn.domain_v();
         vec_approx(conn.evaluate(u0, v0), s1.evaluate(u1, v0), 1e-6);
         // Adjacent planes (sharing the x=1 edge) merge exactly.
         let plane3 = Plane {
@@ -2262,8 +2232,8 @@ mod tests {
             Vec3::new(5.0, 0.0, 3.0),
             1e-9,
         );
-        let (tu0, tu1) = target.domain_u();
-        let (tv0, tv1) = target.domain_v();
+        let (tu0, _tu1) = target.domain_u();
+        let (tv0, _tv1) = target.domain_v();
         vec_approx(matched.evaluate(u0, v0), target.evaluate(tu0, tv0), 1e-9);
     }
 

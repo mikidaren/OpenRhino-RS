@@ -27,6 +27,7 @@ jobs:
         working-directory: apps/desktop
         run: |
           npm install
+          npm test
           npm run build
 
       - name: Check Tauri Desktop Crate (Windows)

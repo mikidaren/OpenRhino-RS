@@ -621,8 +621,21 @@ function edgeKey(a: number, b: number): string { return a < b ? `${a}_${b}` : `$
 function meshEdgeCounts(m: TriMeshData): Map<string, number> {
   const counts = new Map<string, number>();
   const idx = triIndices(m);
+  // Weld by quantized position first: soup meshes (e.g. makeBox) duplicate
+  // corner vertices per face, so raw index pairs never match across faces
+  // and every edge would look naked. Representative ids are first-occurrence
+  // vertex indices, keeping nakedEdges() index pairs valid.
+  const repByPos = new Map<string, number>();
+  const repOf = (vi: number): number => {
+    const p = m.positions[vi] ?? [0, 0, 0];
+    const key = `${Math.round(p[0] * 10000)},${Math.round(p[1] * 10000)},${Math.round(p[2] * 10000)}`;
+    const hit = repByPos.get(key);
+    if (hit !== undefined) return hit;
+    repByPos.set(key, vi);
+    return vi;
+  };
   for (let i = 0; i + 2 < idx.length; i += 3) {
-    const vs = [idx[i] as number, idx[i + 1] as number, idx[i + 2] as number];
+    const vs = [repOf(idx[i] as number), repOf(idx[i + 1] as number), repOf(idx[i + 2] as number)];
     for (let e = 0; e < 3; e++) {
       const k = edgeKey(vs[e] as number, vs[(e + 1) % 3] as number);
       counts.set(k, (counts.get(k) ?? 0) + 1);

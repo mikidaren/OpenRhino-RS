@@ -718,7 +718,7 @@ fn bevel_mesh_edges(mesh: &TriMesh, mode: BevelMode) -> TriMesh {
 
     // Corner-patch points collected from strips and clipped faces.
     let mut corner_points: HashMap<SpatialKey, Vec<Vec3>> = HashMap::new();
-    let mut add_corner = |map: &mut HashMap<SpatialKey, Vec<Vec3>>, key: SpatialKey, p: Vec3| {
+    let add_corner = |map: &mut HashMap<SpatialKey, Vec<Vec3>>, key: SpatialKey, p: Vec3| {
         map.entry(key).or_default().push(p);
     };
     for (i, tri) in tris.iter().enumerate() {
