@@ -27,6 +27,16 @@ import RhinoStatusBar from "./components/RhinoStatusBar";
 import KineticTimeline from "./components/KineticTimeline";
 import { RhinoMenuBar } from "./components/RhinoMenuBar";
 import { planarMeshNormal } from "./viewport/gumball";
+import {
+  WORLD_FRONT_CPLANE,
+  WORLD_RIGHT_CPLANE,
+  WORLD_TOP_CPLANE,
+  cplaneFromNormal,
+  cplaneFromPoints,
+  isCPlaneState,
+  normalizeCPlane,
+} from "./viewport/cplane";
+import type { CPlaneState } from "./viewport/cplane";
 import NamedViewsPopover from "./components/NamedViewsPopover";
 import type { NamedViewBookmark } from "./components/NamedViewsPopover";
 import FreeCADModal from "./components/FreeCADModal";
@@ -176,6 +186,108 @@ type RestoreCameraSignal = {
   target: [number, number, number];
 };
 
+/* ------------------------------------------------------------------ */
+/* Rhino 6 groups / block instances / history / named CPlanes          */
+/* ------------------------------------------------------------------ */
+
+interface ObjectGroup {
+  name: string;
+  ids: string[];
+}
+
+interface BlockDef {
+  name: string;
+  basePoint: [number, number, number];
+  meshes: TriMeshData[];
+  curves: CurveData[];
+}
+
+interface BlockInstance {
+  id: string;
+  blockName: string;
+  insertion: [number, number, number];
+  scale: number;
+  angleDeg: number;
+  objectIds: string[];
+}
+
+const NAMED_CPLANES_STORAGE_KEY = "openrhino.namedCPlanes." + "v1";
+
+function loadNamedCPlanes(): Record<string, CPlaneState> {
+  try {
+    const raw = window.localStorage.getItem(NAMED_CPLANES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: Record<string, CPlaneState> = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (isCPlaneState(value)) out[key] = value;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveNamedCPlanes(map: Record<string, CPlaneState>): void {
+  try {
+    window.localStorage.setItem(NAMED_CPLANES_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    /* persistence is best-effort */
+  }
+}
+
+/** Watertight check: every triangle edge is shared by exactly two triangles. */
+function meshIsClosed(m: TriMeshData): boolean {
+  const count = new Map<string, number>();
+  const tri = m.indices.length > 0 ? m.indices : m.positions.map((_, i) => i);
+  for (let i = 0; i + 2 < tri.length; i += 3) {
+    const ids = [tri[i] as number, tri[i + 1] as number, tri[i + 2] as number];
+    for (let e = 0; e < 3; e += 1) {
+      const a = ids[e] as number;
+      const b = ids[(e + 1) % 3] as number;
+      const key = a < b ? `${a}_${b}` : `${b}_${a}`;
+      count.set(key, (count.get(key) ?? 0) + 1);
+    }
+  }
+  if (count.size === 0) return false;
+  for (const n of count.values()) if (n !== 2) return false;
+  return true;
+}
+
+/** Geometry fingerprint used by SelDup. */
+function meshSignature(m: TriMeshData): string {
+  const pts = m.positions
+    .map((p) => `${p[0].toFixed(3)},${p[1].toFixed(3)},${p[2].toFixed(3)}`)
+    .join(";");
+  return `${pts}|${m.indices.length}`;
+}
+
+/** Merge a list of meshes into one mesh (attributes concatenated, indices offset). */
+function mergeMeshList(meshes: TriMeshData[], name: string): TriMeshData | null {
+  if (meshes.length === 0) return null;
+  const first = meshes[0] as TriMeshData;
+  const out: TriMeshData = {
+    id: "",
+    name,
+    layer: first.layer,
+    color: [...first.color] as [number, number, number],
+    positions: [],
+    normals: [],
+    indices: [],
+    edges: [],
+  };
+  for (const m of meshes) {
+    const base = out.positions.length;
+    out.positions.push(...m.positions.map((p) => [...p] as [number, number, number]));
+    out.normals.push(...m.normals.map((n) => [...n] as [number, number, number]));
+    const idx = m.indices.length > 0 ? m.indices : m.positions.map((_, i) => i);
+    out.indices.push(...idx.map((i) => i + base));
+    out.edges.push(...m.edges.map((e) => [...e] as [number, number, number]));
+  }
+  return out;
+}
+
 function isFiniteVec3(value: unknown): value is [number, number, number] {
   return (
     Array.isArray(value) &&
@@ -255,6 +367,12 @@ export default function App() {
     flip: false,
   });
   const [turntable, setTurntable] = useState(false);
+
+  /* Wave R6-3a: construction plane, groups, block instances, named CPlanes */
+  const [cplane, setCplane] = useState<CPlaneState>(WORLD_TOP_CPLANE);
+  const [groups, setGroups] = useState<ObjectGroup[]>([]);
+  const [blocks, setBlocks] = useState<BlockDef[]>([]);
+  const [namedCplanes, setNamedCplanes] = useState<Record<string, CPlaneState>>(() => loadNamedCPlanes());
 
   const [sceneMeshes, setSceneMeshes] = useState<TriMeshData[]>([]);
   const [sceneCurves, setSceneCurves] = useState<CurveData[]>([]);
@@ -364,6 +482,21 @@ export default function App() {
   const turntableRef = useRef(turntable);
   turntableRef.current = turntable;
   const lastCurveRef = useRef<CurveData | null>(null);
+  /* Wave R6-3a: CPlane stack, groups, blocks, RecordHistory parent→child links */
+  const cplaneRef = useRef<CPlaneState>(cplane);
+  cplaneRef.current = cplane;
+  const cplaneStackRef = useRef<{ stack: CPlaneState[]; index: number }>({ stack: [cplane], index: 0 });
+  const groupsRef = useRef<ObjectGroup[]>(groups);
+  groupsRef.current = groups;
+  const blocksRef = useRef<BlockDef[]>(blocks);
+  blocksRef.current = blocks;
+  const namedCplanesRef = useRef<Record<string, CPlaneState>>(namedCplanes);
+  namedCplanesRef.current = namedCplanes;
+  const blockInstancesRef = useRef<BlockInstance[]>([]);
+  const blockObjectMapRef = useRef<Map<string, string>>(new Map());
+  const historyLinksRef = useRef<Map<string, string>>(new Map());
+  const previousSelectionRef = useRef<{ meshes: string[]; curves: string[] }>({ meshes: [], curves: [] });
+  const isolateRestoreRef = useRef<{ hiddenMeshes: string[]; hiddenCurves: string[] } | null>(null);
   /* Timestamp of the last interactive-command geometry commit. A RMB click
      that finishes an interactive command must not immediately relaunch it. */
   const lastInteractiveCommitAtRef = useRef(0);
@@ -2256,14 +2389,57 @@ export default function App() {
           if (mode === "copy") nextCurves.push(transformed);
           newCurveIds.push(transformed.id as string);
         }
+        /* RecordHistory: children of the transformed sources follow live. */
+        const historyLinks = historyLinksRef.current;
+        const sourceIds = new Set([...sources.map((m) => m.id), ...curveSources.map((c) => c.id ?? "")]);
+        const descendantIds = new Set<string>();
+        let frontier = [...sourceIds];
+        while (aidsRef.current.recordHistory && frontier.length > 0) {
+          const nextFrontier: string[] = [];
+          for (const [child, parent] of historyLinks) {
+            if (frontier.includes(parent) && !sourceIds.has(child) && !descendantIds.has(child)) {
+              descendantIds.add(child);
+              nextFrontier.push(child);
+            }
+          }
+          frontier = nextFrontier;
+        }
+        const childSources = allMeshesNow().filter((m) => descendantIds.has(m.id));
+        const childBaked =
+          childSources.length > 0 ? bakeTransformed(childSources, fn, "replace") : null;
+        let finalSceneMeshes = baked.sceneMeshes;
+        let finalHiddenIds = baked.hiddenMeshIds;
+        if (childBaked) {
+          const childById = new Map(childBaked.sceneMeshes.map((m) => [m.id, m] as const));
+          finalSceneMeshes = finalSceneMeshes.map((m) => childById.get(m.id) ?? m);
+          for (const m of childBaked.sceneMeshes) {
+            if (!finalSceneMeshes.some((s) => s.id === m.id)) finalSceneMeshes.push(m);
+          }
+          finalHiddenIds = Array.from(new Set([...finalHiddenIds, ...childBaked.hiddenMeshIds]));
+        }
         commit({
-          sceneMeshes: baked.sceneMeshes,
-          hiddenMeshIds: baked.hiddenMeshIds,
+          sceneMeshes: finalSceneMeshes,
+          hiddenMeshIds: finalHiddenIds,
           selectedMeshIds: baked.newIds,
           sceneCurves: nextCurves,
           selectedCurveIds: newCurveIds,
         });
         lastCreatedIdsRef.current = [...baked.newIds, ...newCurveIds];
+        if (aidsRef.current.recordHistory) {
+          sources.forEach((src, i) => {
+            const newId = baked.newIds[i];
+            if (newId && newId !== src.id) historyLinks.set(newId, src.id);
+          });
+          curveSources.forEach((src, i) => {
+            const newId = newCurveIds[i];
+            if (newId && newId !== src.id) historyLinks.set(newId, src.id as string);
+          });
+          log(
+            "info",
+            `RecordHistory: ${baked.newIds.length + newCurveIds.length} object(s) recorded as children of their source` +
+              `${childSources.length ? `; ${childSources.length} child object(s) updated live` : ""}.`,
+          );
+        }
         log(
           "result",
           `${verb}: ${sources.length + curveSources.length} object(s) ${mode === "copy" ? "copied" : "transformed"}` +
@@ -2497,6 +2673,205 @@ export default function App() {
         return;
       }
 
+      /* ---- Rhino 6 selection filters ---- */
+      const visibleMeshes = (): TriMeshData[] => {
+        const hidden = new Set(hiddenMeshIdsRef.current);
+        const locked = new Set(lockedMeshIdsRef.current);
+        return allMeshesNow().filter((m) => !hidden.has(m.id) && !locked.has(m.id));
+      };
+      const visibleCurves = (): CurveData[] => {
+        const hidden = new Set(hiddenCurveIdsRef.current);
+        const locked = new Set(lockedCurveIdsRef.current);
+        return sceneCurvesRef.current.filter((c) => !!c.id && !hidden.has(c.id) && !locked.has(c.id));
+      };
+      const rememberSelection = () => {
+        previousSelectionRef.current = {
+          meshes: [...selectedMeshIdsRef.current],
+          curves: [...selectedCurveIdsRef.current],
+        };
+      };
+      const applySelection = (meshIds: string[], curveIds: string[], label: string) => {
+        rememberSelection();
+        commit({ selectedMeshIds: meshIds, selectedCurveIds: curveIds });
+        log("result", `${label}: ${meshIds.length + curveIds.length} object(s) selected.`);
+      };
+      const curveLength = (c: CurveData): number => {
+        let len = 0;
+        for (let i = 1; i < c.points.length; i += 1) {
+          const a = c.points[i - 1] as Vec3;
+          const b = c.points[i] as Vec3;
+          len += Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+        }
+        if (c.closed && c.points.length > 1) {
+          const a = c.points[c.points.length - 1] as Vec3;
+          const b = c.points[0] as Vec3;
+          len += Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+        }
+        return len;
+      };
+      if (name === "SelPrev") {
+        const prev = previousSelectionRef.current;
+        const current = { meshes: [...selectedMeshIdsRef.current], curves: [...selectedCurveIdsRef.current] };
+        if (prev.meshes.length + prev.curves.length === 0) {
+          log("info", "SelPrev: no previous selection recorded.");
+          return;
+        }
+        previousSelectionRef.current = current;
+        commit({ selectedMeshIds: prev.meshes, selectedCurveIds: prev.curves });
+        log("result", `SelPrev: restored ${prev.meshes.length + prev.curves.length} previously selected object(s).`);
+        return;
+      }
+      if (name === "SelPt") {
+        const isPoint = (c: CurveData): boolean => {
+          if (c.points.length !== 2) return false;
+          const a = c.points[0] as Vec3;
+          const b = c.points[1] as Vec3;
+          return Math.abs(a.x - b.x) < 1e-9 && Math.abs(a.y - b.y) < 1e-9 && Math.abs(a.z - b.z) < 1e-9;
+        };
+        applySelection([], visibleCurves().filter(isPoint).map((c) => c.id as string), "SelPt");
+        return;
+      }
+      if (
+        name === "SelOpenCrv" ||
+        name === "SelClosedCrv" ||
+        name === "SelLine" ||
+        name === "SelPolyline"
+      ) {
+        const curves = visibleCurves().filter((c) =>
+          name === "SelOpenCrv"
+            ? !c.closed
+            : name === "SelClosedCrv"
+              ? c.closed
+              : name === "SelLine"
+                ? c.kind === "Line"
+                : c.kind === "Polyline",
+        );
+        applySelection([], curves.map((c) => c.id as string), name);
+        return;
+      }
+      if (name === "SelMesh" || name === "SelOpenPolysrf" || name === "SelClosedPolysrf") {
+        const meshes = visibleMeshes().filter((m) =>
+          name === "SelMesh" ? true : name === "SelClosedPolysrf" ? meshIsClosed(m) : !meshIsClosed(m),
+        );
+        applySelection(meshes.map((m) => m.id), [], name);
+        return;
+      }
+      if (name === "SelLayer") {
+        const layer = (findOptString(options, ["Layer", "Name"]) ?? activeLayerRef.current).trim().toLowerCase();
+        const meshes = visibleMeshes().filter((m) => (m.layer || "").toLowerCase() === layer);
+        const curves = visibleCurves().filter((c) => (c.layer || "").toLowerCase() === layer);
+        if (meshes.length + curves.length === 0) {
+          log("info", `SelLayer: no visible objects on layer “${layer}”.`);
+          return;
+        }
+        applySelection(meshes.map((m) => m.id), curves.map((c) => c.id as string), `SelLayer ${layer}`);
+        return;
+      }
+      if (name === "SelColor") {
+        const hex = findOptString(options, ["Color"]);
+        let target: [number, number, number] = [
+          num(["r", "Red"], 170),
+          num(["g", "Green"], 175),
+          num(["b", "Blue"], 182),
+        ];
+        if (hex) {
+          const clean = hex.replace("#", "");
+          if (/^[0-9a-f]{6}$/i.test(clean)) {
+            target = [
+              Number.parseInt(clean.slice(0, 2), 16),
+              Number.parseInt(clean.slice(2, 4), 16),
+              Number.parseInt(clean.slice(4, 6), 16),
+            ];
+          }
+        }
+        const to255 = (c: [number, number, number]): [number, number, number] => {
+          const max = Math.max(c[0], c[1], c[2]);
+          return max <= 1.001 ? [c[0] * 255, c[1] * 255, c[2] * 255] : c;
+        };
+        const near = (c: [number, number, number] | undefined): boolean => {
+          if (!c) return false;
+          const v = to255(c);
+          return (
+            Math.abs(v[0] - target[0]) <= 2 &&
+            Math.abs(v[1] - target[1]) <= 2 &&
+            Math.abs(v[2] - target[2]) <= 2
+          );
+        };
+        const meshes = visibleMeshes().filter((m) => near(m.color));
+        const curves = visibleCurves().filter((c) => near(c.color));
+        if (meshes.length + curves.length === 0) {
+          log("info", `SelColor: no object matches rgb(${target.join(", ")}).`);
+          return;
+        }
+        applySelection(meshes.map((m) => m.id), curves.map((c) => c.id as string), `SelColor rgb(${target.join(",")})`);
+        return;
+      }
+      if (name === "SelName") {
+        const pattern = (findOptString(options, ["Name", "Pattern"]) ?? parsed.rawArgs).trim().toLowerCase();
+        if (!pattern) {
+          const names = [
+            ...allMeshesNow().map((m) => m.name),
+            ...sceneCurvesRef.current.map((c) => c.name ?? ""),
+          ].filter(Boolean);
+          log(
+            "info",
+            `SelName: ${names.length} named object(s) — pass Name=pattern. Some names: ${[...new Set(names)].slice(0, 12).join(", ")}`,
+          );
+          return;
+        }
+        const meshes = allMeshesNow().filter((m) => m.name.toLowerCase().includes(pattern));
+        const curves = sceneCurvesRef.current.filter((c) => (c.name ?? "").toLowerCase().includes(pattern));
+        applySelection(
+          meshes.map((m) => m.id),
+          curves.map((c) => c.id).filter((id): id is string => !!id),
+          `SelName “${pattern}”`,
+        );
+        return;
+      }
+      if (name === "SelDup") {
+        const bySig = new Map<string, string[]>();
+        for (const m of allMeshesNow()) {
+          const sig = meshSignature(m);
+          bySig.set(sig, [...(bySig.get(sig) ?? []), m.id]);
+        }
+        const dupIds = [...bySig.values()].filter((ids) => ids.length > 1).flat();
+        if (dupIds.length === 0) {
+          log("info", "SelDup: no duplicate objects found.");
+          return;
+        }
+        applySelection(dupIds, [], "SelDup");
+        return;
+      }
+      if (name === "SelShortCrv") {
+        const maxLen = num(["Length", "MaxLength"], 5);
+        const curves = visibleCurves().filter((c) => curveLength(c) < maxLen);
+        applySelection([], curves.map((c) => c.id as string), `SelShortCrv < ${fmt2(maxLen)}`);
+        return;
+      }
+      if (name === "SelSmall") {
+        const maxSize = num(["Size", "MaxSize"], 5);
+        const meshes = visibleMeshes().filter((m) => {
+          const s = computeMeshStats(m);
+          return (
+            Math.hypot(
+              (s.max[0] as number) - (s.min[0] as number),
+              (s.max[1] as number) - (s.min[1] as number),
+              (s.max[2] as number) - (s.min[2] as number),
+            ) < maxSize
+          );
+        });
+        applySelection(meshes.map((m) => m.id), [], `SelSmall < ${fmt2(maxSize)}`);
+        return;
+      }
+      if (name === "SelVisible") {
+        applySelection(
+          visibleMeshes().map((m) => m.id),
+          visibleCurves().map((c) => c.id as string),
+          "SelVisible",
+        );
+        return;
+      }
+
       /* ---- Visibility ---- */
       if (name === "Hide") {
         const selected = selectedMeshIdsRef.current;
@@ -2543,6 +2918,10 @@ export default function App() {
         const curveIds = sceneCurvesRef.current
           .filter((c) => !selected.has(c.id ?? ""))
           .map((c) => c.id as string);
+        isolateRestoreRef.current = {
+          hiddenMeshes: [...hiddenMeshIdsRef.current],
+          hiddenCurves: [...hiddenCurveIdsRef.current],
+        };
         commit({
           hiddenMeshIds: Array.from(new Set([...hiddenMeshIdsRef.current, ...ids])),
           hiddenCurveIds: Array.from(new Set([...hiddenCurveIdsRef.current, ...curveIds])),
@@ -2584,6 +2963,531 @@ export default function App() {
           commit({ lockedMeshIds: [], lockedCurveIds: [] });
           log("result", `Unlock: all objects unlocked (${count}).`);
         }
+        return;
+      }
+      if (name === "ShowSelected") {
+        const hidden = new Set(hiddenMeshIdsRef.current);
+        const hiddenCurves = new Set(hiddenCurveIdsRef.current);
+        const meshSel = selectedMeshIdsRef.current.filter((id) => hidden.has(id));
+        const curveSel = selectedCurveIdsRef.current.filter((id) => hiddenCurves.has(id));
+        if (meshSel.length + curveSel.length === 0) {
+          log("info", "ShowSelected: select hidden objects first (Show unhides everything).");
+          return;
+        }
+        commit({
+          hiddenMeshIds: hiddenMeshIdsRef.current.filter((id) => !meshSel.includes(id)),
+          hiddenCurveIds: hiddenCurveIdsRef.current.filter((id) => !curveSel.includes(id)),
+        });
+        log("result", `ShowSelected: ${meshSel.length + curveSel.length} object(s) shown.`);
+        return;
+      }
+      if (name === "Unisolate") {
+        const restore = isolateRestoreRef.current;
+        isolateRestoreRef.current = null;
+        const hiddenCount = hiddenMeshIdsRef.current.length + hiddenCurveIdsRef.current.length;
+        commit({
+          hiddenMeshIds: restore ? restore.hiddenMeshes : [],
+          hiddenCurveIds: restore ? restore.hiddenCurves : [],
+        });
+        log("result", `Unisolate: ${hiddenCount} hidden object(s) restored${restore ? " to their pre-Isolate state" : ""}.`);
+        return;
+      }
+      if (name === "UnlockSelected") {
+        const locked = new Set(lockedMeshIdsRef.current);
+        const lockedCurves = new Set(lockedCurveIdsRef.current);
+        const meshSel = selectedMeshIdsRef.current.filter((id) => locked.has(id));
+        const curveSel = selectedCurveIdsRef.current.filter((id) => lockedCurves.has(id));
+        if (meshSel.length + curveSel.length === 0) {
+          log("info", "UnlockSelected: select locked objects first.");
+          return;
+        }
+        commit({
+          lockedMeshIds: lockedMeshIdsRef.current.filter((id) => !meshSel.includes(id)),
+          lockedCurveIds: lockedCurveIdsRef.current.filter((id) => !curveSel.includes(id)),
+        });
+        log("result", `UnlockSelected: ${meshSel.length + curveSel.length} object(s) unlocked.`);
+        return;
+      }
+      if (name === "HideSwap" || name === "LockSwap") {
+        const allMeshIds = allMeshesNow().map((m) => m.id);
+        const allCurveIds = sceneCurvesRef.current
+          .map((c) => c.id)
+          .filter((id): id is string => !!id);
+        if (name === "HideSwap") {
+          const hidden = new Set(hiddenMeshIdsRef.current);
+          const hiddenCurves = new Set(hiddenCurveIdsRef.current);
+          const nextHidden = allMeshIds.filter((id) => !hidden.has(id));
+          const nextHiddenCurves = allCurveIds.filter((id) => !hiddenCurves.has(id));
+          commit({
+            hiddenMeshIds: nextHidden,
+            hiddenCurveIds: nextHiddenCurves,
+            selectedMeshIds: [],
+            selectedCurveIds: [],
+          });
+          log(
+            "result",
+            `HideSwap: ${hidden.size + hiddenCurves.size} shown, ${nextHidden.length + nextHiddenCurves.length} hidden.`,
+          );
+        } else {
+          const locked = new Set(lockedMeshIdsRef.current);
+          const lockedCurves = new Set(lockedCurveIdsRef.current);
+          const nextLocked = allMeshIds.filter((id) => !locked.has(id));
+          const nextLockedCurves = allCurveIds.filter((id) => !lockedCurves.has(id));
+          commit({
+            lockedMeshIds: nextLocked,
+            lockedCurveIds: nextLockedCurves,
+            selectedMeshIds: [],
+            selectedCurveIds: [],
+          });
+          log(
+            "result",
+            `LockSwap: ${locked.size + lockedCurves.size} unlocked, ${nextLocked.length + nextLockedCurves.length} locked.`,
+          );
+        }
+        return;
+      }
+
+      /* ---- Rhino 6 groups ---- */
+      const setGroupsLive = (next: ObjectGroup[]) => {
+        groupsRef.current = next;
+        setGroups(next);
+      };
+      if (name === "Group") {
+        const selected = [...selectedMeshIdsRef.current, ...selectedCurveIdsRef.current];
+        if (selected.length === 0) {
+          log("error", "Group: nothing selected.");
+          return;
+        }
+        const requested = (findOptString(options, ["Name", "Group"]) ?? "").trim();
+        let gname = requested;
+        if (!gname) {
+          let n = groupsRef.current.length + 1;
+          while (groupsRef.current.some((g) => g.name === `Group ${String(n).padStart(2, "0")}`)) n += 1;
+          gname = `Group ${String(n).padStart(2, "0")}`;
+        }
+        const existing = groupsRef.current.find((g) => g.name.toLowerCase() === gname.toLowerCase());
+        const next = existing
+          ? groupsRef.current.map((g) =>
+              g === existing ? { ...g, ids: Array.from(new Set([...g.ids, ...selected])) } : g,
+            )
+          : [...groupsRef.current, { name: gname, ids: selected }];
+        setGroupsLive(next);
+        log("result", `Group: ${selected.length} object(s) in “${gname}”${existing ? " (merged)" : ""}.`);
+        return;
+      }
+      if (name === "Ungroup") {
+        const selected = new Set([...selectedMeshIdsRef.current, ...selectedCurveIdsRef.current]);
+        if (selected.size === 0) {
+          log("error", "Ungroup: nothing selected.");
+          return;
+        }
+        const before = groupsRef.current.length;
+        const next = groupsRef.current
+          .map((g) => ({ ...g, ids: g.ids.filter((id) => !selected.has(id)) }))
+          .filter((g) => g.ids.length > 0);
+        setGroupsLive(next);
+        log("result", `Ungroup: removed the selection from groups (${before - next.length} empty group(s) dissolved).`);
+        return;
+      }
+      if (name === "AddToGroup" || name === "RemoveFromGroup") {
+        const selected = [...selectedMeshIdsRef.current, ...selectedCurveIdsRef.current];
+        if (selected.length === 0) {
+          log("error", `${name}: nothing selected.`);
+          return;
+        }
+        const requested = (findOptString(options, ["Name", "Group"]) ?? "").trim();
+        if (!requested) {
+          log(
+            "error",
+            `${name}: enter Name=GroupName (${groupsRef.current.map((g) => g.name).join(", ") || "no groups yet"}).`,
+          );
+          return;
+        }
+        const group = groupsRef.current.find((g) => g.name.toLowerCase() === requested.toLowerCase());
+        if (!group) {
+          log("error", `${name}: group “${requested}” not found.`);
+          return;
+        }
+        const selectedSet = new Set(selected);
+        const next = groupsRef.current
+          .map((g) =>
+            g.name !== group.name
+              ? g
+              : name === "AddToGroup"
+                ? { ...g, ids: Array.from(new Set([...g.ids, ...selected])) }
+                : { ...g, ids: g.ids.filter((id) => !selectedSet.has(id)) },
+          )
+          .filter((g) => g.ids.length > 0 || g.name !== group.name);
+        setGroupsLive(next);
+        log(
+          "result",
+          `${name}: ${selected.length} object(s) ${name === "AddToGroup" ? "added to" : "removed from"} “${group.name}”.`,
+        );
+        return;
+      }
+      if (name === "SelGroup") {
+        const requested = (findOptString(options, ["Name", "Group"]) ?? "").trim();
+        const selected = new Set([...selectedMeshIdsRef.current, ...selectedCurveIdsRef.current]);
+        const targets = requested
+          ? groupsRef.current.filter((g) => g.name.toLowerCase() === requested.toLowerCase())
+          : groupsRef.current.filter((g) => g.ids.some((id) => selected.has(id)));
+        if (targets.length === 0) {
+          log(
+            "info",
+            `SelGroup: no matching group${requested ? ` “${requested}”` : " for the selection"} (${groupsRef.current.length} group(s) exist).`,
+          );
+          return;
+        }
+        const ids = Array.from(new Set(targets.flatMap((g) => g.ids)));
+        const meshIds = ids.filter((id) => allMeshesNow().some((m) => m.id === id));
+        const curveIds = ids.filter((id) => sceneCurvesRef.current.some((c) => c.id === id));
+        applySelection(meshIds, curveIds, `SelGroup ${targets.map((g) => g.name).join(", ")}`);
+        return;
+      }
+
+      /* ---- Rhino 6 block instances ---- */
+      const setBlocksLive = (next: BlockDef[]) => {
+        blocksRef.current = next;
+        setBlocks(next);
+      };
+      const blockGeometry = (
+        def: BlockDef,
+        insertion: Pt,
+        scale: number,
+        angleDeg: number,
+      ): { meshes: TriMeshData[]; curves: CurveData[] } => {
+        const offset: Pt = [
+          insertion[0] - def.basePoint[0],
+          insertion[1] - def.basePoint[1],
+          insertion[2] - def.basePoint[2],
+        ];
+        const xformOpts: CurveTransformOptions = {
+          translate: offset,
+          scale: [scale, scale, scale],
+          rotateDeg: [0, 0, angleDeg],
+          pivot: def.basePoint,
+        };
+        return {
+          meshes: def.meshes.map((m) => transformMeshLocal(clone(m), xformOpts)),
+          curves: def.curves.map((c) => curveTransform(c, xformOpts)),
+        };
+      };
+      const insertBlockInstance = (def: BlockDef, insertion: Pt, scale: number, angleDeg: number): number => {
+        const geo = blockGeometry(def, insertion, scale, angleDeg);
+        const merged = mergeMeshList(geo.meshes, `${def.name} <Block>`);
+        const curves = geo.curves.map((c) => {
+          const out = clone(c);
+          out.id = uid("crv");
+          out.name = `${def.name} <Block>`;
+          out.layer = activeLayerRef.current;
+          return out;
+        });
+        const objectIds: string[] = [];
+        if (merged) {
+          merged.id = uid("mesh");
+          merged.name = uniqueMeshName(`${def.name} <Block>`);
+          merged.layer = activeLayerRef.current;
+          objectIds.push(merged.id);
+        }
+        for (const c of curves) objectIds.push(c.id as string);
+        const instance: BlockInstance = {
+          id: uid("blk"),
+          blockName: def.name,
+          insertion,
+          scale,
+          angleDeg,
+          objectIds,
+        };
+        blockInstancesRef.current = [...blockInstancesRef.current, instance];
+        for (const oid of objectIds) blockObjectMapRef.current.set(oid, instance.id);
+        commit({
+          sceneMeshes: merged ? [...sceneMeshesRef.current, merged] : sceneMeshesRef.current,
+          sceneCurves: curves.length ? [...sceneCurvesRef.current, ...curves] : sceneCurvesRef.current,
+          selectedMeshIds: merged ? [merged.id] : [],
+          selectedCurveIds: curves.map((c) => c.id as string),
+        });
+        return objectIds.length;
+      };
+      if (name === "Block") {
+        const sceneSource = resolveSelected().filter((m) =>
+          sceneMeshesRef.current.some((s) => s.id === m.id),
+        );
+        const curveSource = resolveSelectedCurves();
+        if (sceneSource.length === 0 && curveSource.length === 0) {
+          log("error", "Block: select scene mesh/curve objects first (blueprint result objects cannot be blocked).");
+          return;
+        }
+        const basePoint = vec(["BasePoint", "Point", "Base", "Origin"], [0, 0, 0]);
+        const requested = (findOptString(options, ["Name"]) ?? "").trim();
+        const bname = requested || `Block ${String(blocksRef.current.length + 1).padStart(2, "0")}`;
+        const def: BlockDef = {
+          name: bname,
+          basePoint,
+          meshes: sceneSource.map((m) => clone(m)),
+          curves: curveSource.map((c) => clone(c)),
+        };
+        setBlocksLive([
+          ...blocksRef.current.filter((b) => b.name.toLowerCase() !== bname.toLowerCase()),
+          def,
+        ]);
+        const meshIds = new Set(sceneSource.map((m) => m.id));
+        const curveIds = new Set(curveSource.map((c) => c.id ?? ""));
+        commit({
+          sceneMeshes: sceneMeshesRef.current.filter((m) => !meshIds.has(m.id)),
+          sceneCurves: sceneCurvesRef.current.filter((c) => !curveIds.has(c.id ?? "")),
+          selectedMeshIds: [],
+          selectedCurveIds: [],
+        });
+        const inserted = insertBlockInstance(def, basePoint, 1, 0);
+        log(
+          "result",
+          `Block: defined “${bname}” from ${sceneSource.length + curveSource.length} object(s) and inserted ${inserted} instance object(s).`,
+        );
+        return;
+      }
+      if (name === "Insert") {
+        const requested = (findOptString(options, ["Name", "Block"]) ?? "").trim();
+        const def = requested
+          ? blocksRef.current.find((b) => b.name.toLowerCase() === requested.toLowerCase())
+          : blocksRef.current[blocksRef.current.length - 1];
+        if (!def) {
+          log(
+            "error",
+            `Insert: block not found${requested ? ` “${requested}”` : " (no blocks defined)"} — run Block first or BlockManager to list.`,
+          );
+          return;
+        }
+        const point = vec(["Point", "Insertion", "Center", "Origin"], [0, 0, 0]);
+        const inserted = insertBlockInstance(def, point, num(["Scale", "Factor"], 1), num(["Angle", "Rotation"], 0));
+        log("result", `Insert: “${def.name}” at ${fmtVec(point)} (${inserted} object(s)).`);
+        return;
+      }
+      if (name === "ExplodeBlock") {
+        const selected = new Set([...selectedMeshIdsRef.current, ...selectedCurveIdsRef.current]);
+        const instanceIds = new Set(
+          [...selected]
+            .map((id) => blockObjectMapRef.current.get(id))
+            .filter((v): v is string => !!v),
+        );
+        if (instanceIds.size === 0) {
+          log("info", "ExplodeBlock: select block instance objects first (SelBlockInstance).");
+          return;
+        }
+        const removed = new Set<string>();
+        const explodedMeshes: TriMeshData[] = [];
+        const explodedCurves: CurveData[] = [];
+        for (const iid of instanceIds) {
+          const instance = blockInstancesRef.current.find((i) => i.id === iid);
+          if (!instance) continue;
+          for (const oid of instance.objectIds) removed.add(oid);
+          const def = blocksRef.current.find((b) => b.name === instance.blockName);
+          if (!def) continue;
+          const geo = blockGeometry(def, instance.insertion, instance.scale, instance.angleDeg);
+          for (const m of geo.meshes) {
+            m.id = uid("mesh");
+            m.name = uniqueMeshName(`${def.name} Exploded`);
+            m.layer = activeLayerRef.current;
+            explodedMeshes.push(m);
+          }
+          for (const c of geo.curves) {
+            c.id = uid("crv");
+            c.name = `${def.name} Exploded`;
+            c.layer = activeLayerRef.current;
+            explodedCurves.push(c);
+          }
+        }
+        blockInstancesRef.current = blockInstancesRef.current.filter((i) => !instanceIds.has(i.id));
+        for (const oid of removed) blockObjectMapRef.current.delete(oid);
+        commit({
+          sceneMeshes: [...sceneMeshesRef.current.filter((m) => !removed.has(m.id)), ...explodedMeshes],
+          sceneCurves: [...sceneCurvesRef.current.filter((c) => !removed.has(c.id ?? "")), ...explodedCurves],
+          selectedMeshIds: explodedMeshes.map((m) => m.id),
+          selectedCurveIds: explodedCurves.map((c) => c.id as string),
+        });
+        log(
+          "result",
+          `ExplodeBlock: ${instanceIds.size} instance(s) exploded into ${explodedMeshes.length} mesh(es) + ${explodedCurves.length} curve(s).`,
+        );
+        return;
+      }
+      if (name === "BlockManager") {
+        const requested = (findOptString(options, ["Name"]) ?? "").trim();
+        const instances = blockInstancesRef.current;
+        if (requested) {
+          const ids = new Set(
+            instances
+              .filter((i) => i.blockName.toLowerCase() === requested.toLowerCase())
+              .flatMap((i) => i.objectIds),
+          );
+          if (ids.size === 0) {
+            log("info", `BlockManager: no instances of “${requested}”.`);
+            return;
+          }
+          applySelection(
+            [...ids].filter((id) => allMeshesNow().some((m) => m.id === id)),
+            [...ids].filter((id) => sceneCurvesRef.current.some((c) => c.id === id)),
+            `BlockManager ${requested}`,
+          );
+          return;
+        }
+        if (blocksRef.current.length === 0) {
+          log("info", "BlockManager: no block definitions yet — select objects and run Block.");
+          return;
+        }
+        for (const def of blocksRef.current) {
+          const count = instances.filter((i) => i.blockName === def.name).length;
+          log(
+            "info",
+            `Block “${def.name}”: ${def.meshes.length} mesh(es), ${def.curves.length} curve(s), base ${fmtVec(def.basePoint)}, ${count} instance(s).`,
+          );
+        }
+        log(
+          "info",
+          `BlockManager: ${instances.length} instance(s) total — run BlockManager Name=BlockName to select them, ExplodeBlock to explode.`,
+        );
+        return;
+      }
+      if (name === "SelBlockInstance") {
+        const ids = blockInstancesRef.current.flatMap((i) => i.objectIds);
+        if (ids.length === 0) {
+          log("info", "SelBlockInstance: no block instances in the scene.");
+          return;
+        }
+        applySelection(
+          ids.filter((id) => allMeshesNow().some((m) => m.id === id)),
+          ids.filter((id) => sceneCurvesRef.current.some((c) => c.id === id)),
+          "SelBlockInstance",
+        );
+        return;
+      }
+
+      /* ---- Construction plane (CPlane) ---- */
+      const setCPlaneLive = (next: CPlaneState, label: string) => {
+        const normalized = normalizeCPlane(next);
+        cplaneRef.current = normalized;
+        setCplane(normalized);
+        const hist = cplaneStackRef.current;
+        hist.stack = [...hist.stack.slice(0, hist.index + 1), normalized].slice(-40);
+        hist.index = hist.stack.length - 1;
+        log(
+          "result",
+          `CPlane: ${label} — origin ${fmtVec(normalized.origin)}, X ${fmtVec(normalized.xAxis)}, Y ${fmtVec(normalized.yAxis)}.`,
+        );
+      };
+      if (name === "CPlaneWorldTop") {
+        setCPlaneLive({ ...WORLD_TOP_CPLANE }, "World Top");
+        return;
+      }
+      if (name === "CPlaneWorldFront") {
+        setCPlaneLive({ ...WORLD_FRONT_CPLANE }, "World Front");
+        return;
+      }
+      if (name === "CPlaneWorldRight") {
+        setCPlaneLive({ ...WORLD_RIGHT_CPLANE }, "World Right");
+        return;
+      }
+      if (name === "CPlane3Pt") {
+        const origin = vec(["Origin", "Point", "Center", "Base"], [0, 0, 0]);
+        const xPoint = vec(["XPoint", "PointX", "XAxis", "Point1"], [1, 0, 0]);
+        const yPoint = vec(["YPoint", "PointY", "YAxis", "Point2"], [0, 1, 0]);
+        const next = cplaneFromPoints(origin, xPoint, yPoint);
+        if (!next) {
+          log("error", "CPlane3Pt: points are collinear — pick three non-collinear points.");
+          return;
+        }
+        setCPlaneLive(next, "3-Point");
+        return;
+      }
+      if (name === "CPlaneOrigin") {
+        const point = vec(["Point", "Origin", "Center"], [0, 0, 0]);
+        setCPlaneLive({ ...cplaneRef.current, origin: point }, `origin ${fmtVec(point)}`);
+        return;
+      }
+      if (name === "CPlaneObject") {
+        const target = resolveSelected()[0] ?? allMeshesNow().slice(-1)[0];
+        if (!target) {
+          log("error", "CPlaneObject: no mesh in the scene.");
+          return;
+        }
+        const normalVec = planarMeshNormal(target);
+        if (!normalVec) {
+          log("error", `CPlaneObject: ${target.name} is not planar.`);
+          return;
+        }
+        const center = computeMeshStats(target).center;
+        setCPlaneLive(
+          cplaneFromNormal(center, [normalVec.x, normalVec.y, normalVec.z], `Object: ${target.name}`),
+          `object ${target.name}`,
+        );
+        return;
+      }
+      if (name === "CPlanePrevious" || name === "CPlaneNext") {
+        const hist = cplaneStackRef.current;
+        const nextIndex = name === "CPlaneNext" ? hist.index + 1 : hist.index - 1;
+        if (nextIndex < 0 || nextIndex >= hist.stack.length) {
+          log(
+            "info",
+            `CPlane: no ${name === "CPlaneNext" ? "next" : "previous"} CPlane (${hist.index + 1}/${hist.stack.length}).`,
+          );
+          return;
+        }
+        hist.index = nextIndex;
+        const target = hist.stack[nextIndex] as CPlaneState;
+        cplaneRef.current = target;
+        setCplane(target);
+        log(
+          "result",
+          `CPlane: ${name === "CPlaneNext" ? "next" : "previous"} → ${target.name} (${hist.index + 1}/${hist.stack.length}).`,
+        );
+        return;
+      }
+      if (name === "NamedCPlane") {
+        const requested = (findOptString(options, ["Name", "CPlane"]) ?? parsed.rawArgs).trim();
+        const action = (findOptString(options, ["Action", "Mode"]) ?? "").toLowerCase();
+        const map = namedCplanesRef.current;
+        if (!requested) {
+          const keys = Object.keys(map);
+          log(
+            "info",
+            `NamedCPlane: ${keys.length} saved${keys.length ? ` (${keys.join(", ")})` : ""} — NamedCPlane Name=Office saves/restores, Action=delete removes.`,
+          );
+          return;
+        }
+        const key = Object.keys(map).find((k) => k.toLowerCase() === requested.toLowerCase());
+        if (action === "delete" || action === "remove") {
+          if (!key) {
+            log("error", `NamedCPlane: “${requested}” not found.`);
+            return;
+          }
+          const next = { ...map };
+          delete next[key];
+          namedCplanesRef.current = next;
+          setNamedCplanes(next);
+          saveNamedCPlanes(next);
+          log("result", `NamedCPlane: deleted “${key}”.`);
+          return;
+        }
+        if (key && action !== "save") {
+          setCPlaneLive(map[key] as CPlaneState, `named “${key}” restored`);
+          return;
+        }
+        const next = { ...map, [requested]: cplaneRef.current };
+        namedCplanesRef.current = next;
+        setNamedCplanes(next);
+        saveNamedCPlanes(next);
+        log("result", `NamedCPlane: saved current CPlane as “${requested}”.`);
+        return;
+      }
+      if (name === "RecordHistory") {
+        const next = !aidsRef.current.recordHistory;
+        toggleAid("recordHistory");
+        log("result", `RecordHistory: ${next ? "ON — parent edits now update children live" : "OFF"}.`);
+        return;
+      }
+      if (name === "PurgeHistory") {
+        const count = historyLinksRef.current.size;
+        historyLinksRef.current.clear();
+        log("result", `PurgeHistory: cleared ${count} history link(s).`);
         return;
       }
 
@@ -4375,6 +5279,7 @@ export default function App() {
               selectedMeshIds={selectedMeshIds}
               selectedCurveIds={selectedCurveIds}
               aids={aidsWithOsnap}
+              cplane={cplane}
               fitSignal={fitSignal}
               fitSelectedSignal={fitSelectedSignal}
               onDisplayModeChange={setDisplayMode}

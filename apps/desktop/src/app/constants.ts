@@ -93,6 +93,11 @@ export const CAMERA_BY_COMMAND: Record<string, CameraPreset> = {
   Front: "front",
   Right: "right",
   Perspective: "perspective",
+  Bottom: "bottom",
+  Back: "back",
+  Left: "left",
+  Isometric: "isometric",
+  Iso: "isometric",
 };
 
 export const DEFAULT_AIDS: ModelingAids = {

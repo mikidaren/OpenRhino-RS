@@ -8,6 +8,9 @@ export type RhinoCommandCategory =
   | "Boolean"
   | "Select"
   | "Visibility"
+  | "Group"
+  | "Block"
+  | "CPlane"
   | "View"
   | "Display"
   | "Analysis"
@@ -882,6 +885,248 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     summary: "Unlock locked objects",
     prompt: "Unlock — unlock objects",
   }),
+  c({
+    name: "ShowSelected", aliases: [], category: "Visibility",
+    summary: "Show only the selected hidden objects",
+    prompt: "ShowSelected — select hidden objects first",
+  }),
+  c({
+    name: "Unisolate", aliases: [], category: "Visibility",
+    summary: "Undo Isolate and restore previously hidden objects",
+    prompt: "Unisolate — restore the pre-Isolate visibility",
+  }),
+  c({
+    name: "UnlockSelected", aliases: [], category: "Visibility",
+    summary: "Unlock only the selected locked objects",
+    prompt: "UnlockSelected — select locked objects first",
+  }),
+  c({
+    name: "HideSwap", aliases: [], category: "Visibility",
+    summary: "Swap visibility: hide shown objects, show hidden ones",
+    prompt: "HideSwap — invert object visibility",
+  }),
+  c({
+    name: "LockSwap", aliases: [], category: "Visibility",
+    summary: "Swap lock state: lock unlocked objects, unlock locked ones",
+    prompt: "LockSwap — invert object lock state",
+  }),
+
+  // ---- Rhino 6 selection filters ----
+  c({
+    name: "SelPrev", aliases: ["SelPrevious"], category: "Select",
+    summary: "Select the objects that were selected previously",
+    prompt: "SelPrev — restore the previous selection",
+  }),
+  c({
+    name: "SelPt", aliases: ["SelPoint"], category: "Select",
+    summary: "Select point objects",
+    prompt: "SelPt — select every point object",
+  }),
+  c({
+    name: "SelOpenCrv", aliases: ["SelOpenCurve"], category: "Select",
+    summary: "Select open curves",
+    prompt: "SelOpenCrv — select every open curve",
+  }),
+  c({
+    name: "SelClosedCrv", aliases: ["SelClosedCurve"], category: "Select",
+    summary: "Select closed curves",
+    prompt: "SelClosedCrv — select every closed curve",
+  }),
+  c({
+    name: "SelLine", aliases: [], category: "Select",
+    summary: "Select line curves",
+    prompt: "SelLine — select every line",
+  }),
+  c({
+    name: "SelPolyline", aliases: [], category: "Select",
+    summary: "Select polyline curves",
+    prompt: "SelPolyline — select every polyline",
+  }),
+  c({
+    name: "SelOpenPolysrf", aliases: ["SelOpenPsrf"], category: "Select",
+    summary: "Select open meshes/polysurfaces",
+    prompt: "SelOpenPolysrf — select every open polysurface",
+  }),
+  c({
+    name: "SelClosedPolysrf", aliases: ["SelClosedPsrf"], category: "Select",
+    summary: "Select closed meshes/polysurfaces (solids)",
+    prompt: "SelClosedPolysrf — select every closed polysurface",
+  }),
+  c({
+    name: "SelMesh", aliases: [], category: "Select",
+    summary: "Select mesh objects",
+    prompt: "SelMesh — select every mesh",
+  }),
+  c({
+    name: "SelLayer", aliases: [], category: "Select",
+    summary: "Select objects on a layer",
+    prompt: "SelLayer — enter Layer=Name to select its objects",
+    options: [opt("Layer", "string", "Default")],
+  }),
+  c({
+    name: "SelColor", aliases: [], category: "Select",
+    summary: "Select objects by display color",
+    prompt: "SelColor — enter r/g/b (0-255) or Color=#rrggbb",
+    options: [opt("r", "number", "170"), opt("g", "number", "175"), opt("b", "number", "182")],
+  }),
+  c({
+    name: "SelName", aliases: [], category: "Select",
+    summary: "Select objects whose name matches a pattern",
+    prompt: "SelName — enter Name=pattern (case-insensitive substring)",
+    options: [opt("Name", "string", "")],
+  }),
+  c({
+    name: "SelDup", aliases: ["SelDuplicate"], category: "Select",
+    summary: "Select duplicate objects",
+    prompt: "SelDup — select every duplicated object",
+  }),
+  c({
+    name: "SelShortCrv", aliases: ["SelShortCurve"], category: "Select",
+    summary: "Select curves shorter than a length",
+    prompt: "SelShortCrv — enter Length=maximum curve length",
+    options: [opt("Length", "number", "5")],
+  }),
+  c({
+    name: "SelSmall", aliases: [], category: "Select",
+    summary: "Select objects smaller than a size",
+    prompt: "SelSmall — enter Size=maximum bounding-box diagonal",
+    options: [opt("Size", "number", "5")],
+  }),
+  c({
+    name: "SelVisible", aliases: [], category: "Select",
+    summary: "Select all visible objects",
+    prompt: "SelVisible — select every visible object",
+  }),
+
+  // ---- Groups ----
+  c({
+    name: "Group", aliases: [], category: "Group",
+    summary: "Group selected objects",
+    prompt: "Group — enter Name= (optional) to group the selection",
+    options: [opt("Name", "string", "")],
+  }),
+  c({
+    name: "Ungroup", aliases: ["UG"], category: "Group",
+    summary: "Remove selected objects from their groups",
+    prompt: "Ungroup — dissolve the groups of the selected objects",
+  }),
+  c({
+    name: "AddToGroup", aliases: [], category: "Group",
+    summary: "Add selected objects to a group",
+    prompt: "AddToGroup — enter Name=GroupName",
+    options: [opt("Name", "string", "")],
+  }),
+  c({
+    name: "RemoveFromGroup", aliases: [], category: "Group",
+    summary: "Remove selected objects from a group",
+    prompt: "RemoveFromGroup — enter Name=GroupName",
+    options: [opt("Name", "string", "")],
+  }),
+  c({
+    name: "SelGroup", aliases: [], category: "Group",
+    summary: "Select all objects in the groups of the selection",
+    prompt: "SelGroup — select a grouped object, or enter Name=GroupName",
+    options: [opt("Name", "string", "")],
+  }),
+
+  // ---- Block instances ----
+  c({
+    name: "Block", aliases: ["BlockDefine"], category: "Block",
+    summary: "Create a block definition from the selection and insert an instance",
+    prompt: "Block — enter Name= and BasePoint= for the new block",
+    options: [opt("Name", "string", ""), opt("BasePoint", "vec3", "0,0,0")],
+  }),
+  c({
+    name: "Insert", aliases: ["InsertBlock"], category: "Block",
+    summary: "Insert a block instance",
+    prompt: "Insert — enter Name=Block and Point=",
+    options: [
+      opt("Name", "string", ""),
+      opt("Point", "vec3", "0,0,0"),
+      opt("Scale", "number", "1"),
+      opt("Angle", "number", "0"),
+    ],
+  }),
+  c({
+    name: "ExplodeBlock", aliases: [], category: "Block",
+    summary: "Explode selected block instances back into geometry",
+    prompt: "ExplodeBlock — select block instances to explode",
+  }),
+  c({
+    name: "BlockManager", aliases: ["Blocks"], category: "Block",
+    summary: "List block definitions/instances, or select instances by name",
+    prompt: "BlockManager — enter Name= to select instances, or run plain to list",
+    options: [opt("Name", "string", "")],
+  }),
+  c({
+    name: "SelBlockInstance", aliases: ["SelBlock"], category: "Block",
+    summary: "Select all block instances",
+    prompt: "SelBlockInstance — select every inserted block instance",
+  }),
+
+  // ---- Construction plane (CPlane) ----
+  c({
+    name: "CPlaneWorldTop", aliases: ["CPlaneTop"], category: "CPlane",
+    summary: "Set the CPlane to World Top",
+    prompt: "CPlaneWorldTop — construction plane back to World Top",
+  }),
+  c({
+    name: "CPlaneWorldFront", aliases: ["CPlaneFront"], category: "CPlane",
+    summary: "Set the CPlane to World Front",
+    prompt: "CPlaneWorldFront — construction plane to World Front",
+  }),
+  c({
+    name: "CPlaneWorldRight", aliases: ["CPlaneRight"], category: "CPlane",
+    summary: "Set the CPlane to World Right",
+    prompt: "CPlaneWorldRight — construction plane to World Right",
+  }),
+  c({
+    name: "CPlane3Pt", aliases: ["CPlane3Points"], category: "CPlane",
+    summary: "Set the CPlane through three points",
+    prompt: "CPlane3Pt — enter Origin= XPoint= YPoint=",
+    options: [opt("Origin", "vec3", "0,0,0"), opt("XPoint", "vec3", "1,0,0"), opt("YPoint", "vec3", "0,1,0")],
+  }),
+  c({
+    name: "CPlaneOrigin", aliases: [], category: "CPlane",
+    summary: "Move the CPlane origin, keeping its axes",
+    prompt: "CPlaneOrigin — enter Point=",
+    options: [opt("Point", "vec3", "0,0,0")],
+  }),
+  c({
+    name: "CPlaneObject", aliases: [], category: "CPlane",
+    summary: "Set the CPlane to a selected planar object",
+    prompt: "CPlaneObject — select a planar mesh/surface first",
+  }),
+  c({
+    name: "CPlanePrevious", aliases: ["CPlanePrev"], category: "CPlane",
+    summary: "Go to the previous CPlane",
+    prompt: "CPlanePrevious — step back in CPlane history",
+  }),
+  c({
+    name: "CPlaneNext", aliases: [], category: "CPlane",
+    summary: "Go to the next CPlane",
+    prompt: "CPlaneNext — step forward in CPlane history",
+  }),
+  c({
+    name: "NamedCPlane", aliases: ["NCPlane"], category: "CPlane",
+    summary: "Save/restore/delete named CPlanes",
+    prompt: "NamedCPlane — enter Name= (restores or saves), Action=save|restore|delete",
+    options: [opt("Name", "string", ""), opt("Action", "string", "")],
+  }),
+
+  // ---- History ----
+  c({
+    name: "RecordHistory", aliases: ["History"],
+    category: "Edit",
+    summary: "Toggle history recording (parent→child updates)",
+    prompt: "RecordHistory — toggle history recording on/off",
+  }),
+  c({
+    name: "PurgeHistory", aliases: [],
+    category: "Edit",
+    summary: "Delete all recorded history",
+    prompt: "PurgeHistory — clear the history record",
+  }),
 
   // ---- Analysis ----
   c({
@@ -982,6 +1227,26 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     name: "Perspective", aliases: [], category: "View",
     summary: "Switch to the Perspective viewport (single view)",
     prompt: "Perspective — single perspective viewport",
+  }),
+  c({
+    name: "Bottom", aliases: [], category: "View",
+    summary: "Switch to the Bottom viewport",
+    prompt: "Bottom — bottom view",
+  }),
+  c({
+    name: "Back", aliases: [], category: "View",
+    summary: "Switch to the Back viewport",
+    prompt: "Back — back view",
+  }),
+  c({
+    name: "Left", aliases: [], category: "View",
+    summary: "Switch to the Left viewport",
+    prompt: "Left — left side view",
+  }),
+  c({
+    name: "Isometric", aliases: [], category: "View",
+    summary: "Switch to the Isometric viewport",
+    prompt: "Isometric — isometric view",
   }),
   c({
     name: "ClippingPlane", aliases: ["clip", "sectioncut", "section"], category: "View",

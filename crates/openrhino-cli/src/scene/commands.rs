@@ -1,6 +1,6 @@
 //! Rhino text command parsing and execution for `SceneDoc`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use openrhino_geom::{
     beam_between, csg_difference, csg_intersection, csg_union, extract_coplanar_face_region,
@@ -16,7 +16,7 @@ use openrhino_subd::{
 };
 use serde_json::{json, Value};
 
-use super::{CliResult, SceneDoc};
+use super::{BlockDef, BlockInstance, CPlane, CliResult, LayerState, SceneDoc};
 
 impl SceneDoc {
     /// Apply one command string. Several commands may be chained with `;`
@@ -162,6 +162,161 @@ impl SceneDoc {
         Ok(format!(
             "{label}: '{name_a}' and '{name_b}' replaced by '{result_name}'"
         ))
+    }
+
+    /// Every live object reference: mesh ids first, then `curve:<index>`.
+    fn all_refs(&self) -> Vec<String> {
+        let mut refs: Vec<String> = self.meshes.iter().map(|mesh| mesh.id.clone()).collect();
+        refs.extend((0..self.curves.len()).map(|index| format!("curve:{index}")));
+        refs
+    }
+
+    /// Resolve object references to (mesh indices, curve indices).
+    fn resolve_refs(&self, references: &[String]) -> (Vec<usize>, Vec<usize>) {
+        let mut meshes = Vec::new();
+        let mut curves = Vec::new();
+        for reference in references {
+            if let Some(rest) = reference.strip_prefix("curve:") {
+                if let Ok(index) = rest.parse::<usize>() {
+                    if index < self.curves.len() && !curves.contains(&index) {
+                        curves.push(index);
+                    }
+                }
+                continue;
+            }
+            for (index, mesh) in self.meshes.iter().enumerate() {
+                if (mesh.id == *reference || mesh.name == *reference) && !meshes.contains(&index) {
+                    meshes.push(index);
+                }
+            }
+        }
+        (meshes, curves)
+    }
+
+    /// Objects a command acts on: the selection when non-empty, else the
+    /// last mesh, else the last curve. Stale references are dropped.
+    fn target_refs(&self) -> Vec<String> {
+        let raw: Vec<String> = if !self.selection.is_empty() {
+            self.selection.clone()
+        } else if let Some(mesh) = self.meshes.last() {
+            vec![mesh.id.clone()]
+        } else if !self.curves.is_empty() {
+            vec![format!("curve:{}", self.curves.len() - 1)]
+        } else {
+            Vec::new()
+        };
+        let (meshes, curves) = self.resolve_refs(&raw);
+        let mut refs: Vec<String> = meshes
+            .iter()
+            .map(|&index| self.meshes[index].id.clone())
+            .collect();
+        refs.extend(curves.iter().map(|&index| format!("curve:{index}")));
+        refs
+    }
+
+    /// Object references currently on a layer.
+    fn layer_refs(&self, layer: &str) -> Vec<String> {
+        self.meshes
+            .iter()
+            .filter(|mesh| mesh.layer == layer)
+            .map(|mesh| mesh.id.clone())
+            .collect()
+    }
+
+    /// Drop references of removed objects from selection, groups,
+    /// hidden/locked lists and block instances.
+    fn forget_refs(&mut self, references: &[String]) {
+        self.selection
+            .retain(|reference| !references.contains(reference));
+        self.hidden
+            .retain(|reference| !references.contains(reference));
+        self.locked
+            .retain(|reference| !references.contains(reference));
+        let groups = std::mem::take(&mut self.groups);
+        for (name, members) in groups {
+            let kept: Vec<String> = members
+                .into_iter()
+                .filter(|member| !references.contains(member))
+                .collect();
+            if !kept.is_empty() {
+                self.groups.insert(name, kept);
+            }
+        }
+        for instance in &mut self.block_instances {
+            instance
+                .members
+                .retain(|member| !references.contains(member));
+        }
+    }
+
+    /// Remove curves by index and renumber every stored `curve:<n>` reference.
+    fn remove_curves(&mut self, indices: &[usize]) {
+        if indices.is_empty() {
+            return;
+        }
+        let mut sorted = indices.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        for &index in sorted.iter().rev() {
+            if index < self.curves.len() {
+                self.curves.remove(index);
+            }
+        }
+        let remap = |reference: &mut String| {
+            let Some(rest) = reference.strip_prefix("curve:") else {
+                return;
+            };
+            let Ok(index) = rest.parse::<usize>() else {
+                return;
+            };
+            if sorted.contains(&index) {
+                *reference = String::new();
+                return;
+            }
+            let removed_below = sorted.iter().filter(|&&removed| removed < index).count();
+            if removed_below > 0 {
+                *reference = format!("curve:{}", index - removed_below);
+            }
+        };
+        for reference in &mut self.selection {
+            remap(reference);
+        }
+        self.selection.retain(|reference| !reference.is_empty());
+        for reference in &mut self.hidden {
+            remap(reference);
+        }
+        self.hidden.retain(|reference| !reference.is_empty());
+        for reference in &mut self.locked {
+            remap(reference);
+        }
+        self.locked.retain(|reference| !reference.is_empty());
+        let groups = std::mem::take(&mut self.groups);
+        for (name, mut members) in groups {
+            for member in &mut members {
+                remap(member);
+            }
+            members.retain(|member| !member.is_empty());
+            if !members.is_empty() {
+                self.groups.insert(name, members);
+            }
+        }
+        for instance in &mut self.block_instances {
+            for member in &mut instance.members {
+                remap(member);
+            }
+            instance.members.retain(|member| !member.is_empty());
+        }
+    }
+
+    /// Whether a stored reference matches a name pattern.
+    fn ref_matches(&self, reference: &str, pattern: &str) -> bool {
+        if reference.starts_with("curve:") {
+            return wildcard_match(pattern, "curve") || wildcard_match(pattern, reference);
+        }
+        match self.meshes.iter().find(|mesh| mesh.id == reference) {
+            Some(mesh) => wildcard_match(pattern, &mesh.name) || wildcard_match(pattern, &mesh.id),
+            None => false,
+        }
     }
 
     fn apply_one(&mut self, raw: &str) -> CliResult<String> {
@@ -1190,6 +1345,621 @@ impl SceneDoc {
                     mesh.color, mesh.opacity, mesh.roughness, mesh.metalness
                 ))
             }
+            "selall" | "sel_all" | "selectall" | "select_all" => {
+                self.selection = self.all_refs();
+                Ok(format!("Selected {} object(s)", self.selection.len()))
+            }
+            "selcrv" | "sel_crv" | "selcurves" | "sel_curves" => {
+                self.selection = (0..self.curves.len())
+                    .map(|index| format!("curve:{index}"))
+                    .collect();
+                Ok(format!("Selected {} curve(s)", self.selection.len()))
+            }
+            "sellayer" | "sel_layer" => {
+                let layer = parsed
+                    .pos
+                    .first()
+                    .cloned()
+                    .or_else(|| parsed.kv.get("layer").cloned())
+                    .or_else(|| parsed.kv.get("name").cloned())
+                    .ok_or_else(|| "SelLayer usage: SelLayer <layer>".to_string())?;
+                self.selection = self
+                    .meshes
+                    .iter()
+                    .filter(|mesh| mesh.layer.eq_ignore_ascii_case(&layer))
+                    .map(|mesh| mesh.id.clone())
+                    .collect();
+                Ok(format!(
+                    "Selected {} object(s) on layer '{layer}'",
+                    self.selection.len()
+                ))
+            }
+            "selname" | "sel_name" => {
+                let mut patterns: Vec<String> = parsed.pos.clone();
+                if let Some(name) = parsed.kv.get("name").or_else(|| parsed.kv.get("pattern")) {
+                    patterns.push(name.clone());
+                }
+                if patterns.is_empty() {
+                    return Err("SelName usage: SelName <pattern> [pattern...]".to_string());
+                }
+                self.selection = self
+                    .meshes
+                    .iter()
+                    .filter(|mesh| {
+                        patterns.iter().any(|pattern| {
+                            wildcard_match(pattern, &mesh.name)
+                                || id_matches(pattern, &mesh.id)
+                        })
+                    })
+                    .map(|mesh| mesh.id.clone())
+                    .collect();
+                Ok(format!(
+                    "Selected {} object(s) matching {}",
+                    self.selection.len(),
+                    patterns.join(", ")
+                ))
+            }
+            "group" => {
+                let targets = self.target_refs();
+                if targets.is_empty() {
+                    return Err(
+                        "Group needs objects; create or select something first".to_string()
+                    );
+                }
+                let name = parsed
+                    .pos
+                    .first()
+                    .cloned()
+                    .or_else(|| parsed.kv.get("name").cloned())
+                    .unwrap_or_else(|| next_group_name(&self.groups));
+                let entry = self.groups.entry(name.clone()).or_default();
+                for reference in targets {
+                    if !entry.contains(&reference) {
+                        entry.push(reference);
+                    }
+                }
+                let count = self.groups[&name].len();
+                Ok(format!("Group '{name}' has {count} member(s)"))
+            }
+            "ungroup" => {
+                let names: Vec<String> = if let Some(name) = parsed.pos.first() {
+                    vec![name.clone()]
+                } else if !self.selection.is_empty() {
+                    self.groups
+                        .iter()
+                        .filter(|(_, members)| {
+                            members.iter().any(|member| self.selection.contains(member))
+                        })
+                        .map(|(name, _)| name.clone())
+                        .collect()
+                } else {
+                    return Err(
+                        "Ungroup usage: Ungroup <group> (or select group members first)"
+                            .to_string(),
+                    );
+                };
+                if names.is_empty() {
+                    return Err("Ungroup: no group matches the selection".to_string());
+                }
+                let mut removed = Vec::new();
+                for name in names {
+                    let key = self
+                        .groups
+                        .keys()
+                        .find(|key| key.eq_ignore_ascii_case(&name))
+                        .cloned()
+                        .ok_or_else(|| format!("Ungroup: no group named '{name}'"))?;
+                    self.groups.remove(&key);
+                    removed.push(key);
+                }
+                Ok(format!("Ungrouped {}", removed.join(", ")))
+            }
+            "block" => {
+                let name = parsed
+                    .pos
+                    .first()
+                    .cloned()
+                    .or_else(|| parsed.kv.get("name").cloned())
+                    .unwrap_or_else(|| next_block_name(&self.blocks));
+                if self.blocks.contains_key(&name) {
+                    return Err(format!("Block '{name}' already exists; use another name"));
+                }
+                let targets = self.target_refs();
+                if targets.is_empty() {
+                    return Err(
+                        "Block needs objects; create or select something first".to_string()
+                    );
+                }
+                let (mut mesh_indices, curve_indices) = self.resolve_refs(&targets);
+                let mut refs: Vec<String> = mesh_indices
+                    .iter()
+                    .map(|&index| self.meshes[index].id.clone())
+                    .collect();
+                refs.extend(
+                    curve_indices
+                        .iter()
+                        .map(|&index| format!("curve:{index}")),
+                );
+                let definition = BlockDef {
+                    name: name.clone(),
+                    meshes: mesh_indices
+                        .iter()
+                        .map(|&index| self.meshes[index].clone())
+                        .collect(),
+                    curves: curve_indices
+                        .iter()
+                        .map(|&index| self.curves[index].clone())
+                        .collect(),
+                };
+                mesh_indices.sort_unstable();
+                for &index in mesh_indices.iter().rev() {
+                    self.meshes.remove(index);
+                }
+                self.remove_curves(&curve_indices);
+                self.forget_refs(&refs);
+                let count = definition.meshes.len() + definition.curves.len();
+                self.blocks.insert(name.clone(), definition);
+                Ok(format!("Created block '{name}' with {count} object(s)"))
+            }
+            "insert" | "insertblock" | "insert_block" => {
+                let name = parsed
+                    .pos
+                    .first()
+                    .cloned()
+                    .or_else(|| {
+                        parsed
+                            .kv
+                            .get("name")
+                            .or_else(|| parsed.kv.get("block"))
+                            .cloned()
+                    })
+                    .or_else(|| self.blocks.keys().last().cloned())
+                    .ok_or_else(|| "Insert usage: Insert <block> [x,y,z] [scale]".to_string())?;
+                let definition = self.blocks.get(&name).cloned().ok_or_else(|| {
+                    format!("Insert: no block named '{name}' (create one with Block first)")
+                })?;
+                let offset = parsed
+                    .vec_arg(
+                        Some(1),
+                        &["at", "origin", "offset", "position", "base"],
+                    )?
+                    .unwrap_or(Vec3::zero());
+                let mut scale = parsed.num(2, &["scale", "factor", "s"], 1.0)?;
+                if parsed.pos.len() == 2 && !parsed.pos[1].contains(',') {
+                    scale = parse_f64(&parsed.pos[1], "Insert scale")?;
+                }
+                require_positive("Insert scale", scale)?;
+                let instance_index = self.block_instances.len();
+                let mut members = Vec::new();
+                for mesh in definition.meshes.iter().cloned() {
+                    let mut mesh = mesh;
+                    mesh.id = format!("{}-inst{instance_index}", mesh.id);
+                    if offset != Vec3::zero() {
+                        mesh.translate(offset);
+                    }
+                    if scale != 1.0 {
+                        mesh.scale(Vec3::new(scale, scale, scale), Vec3::zero());
+                    }
+                    members.push(mesh.id.clone());
+                    self.meshes.push(mesh);
+                }
+                for curve in definition.curves.iter().cloned() {
+                    let mut curve = curve;
+                    if offset != Vec3::zero() {
+                        curve = curve.translate(offset);
+                    }
+                    if scale != 1.0 {
+                        curve = curve.scale(Vec3::new(scale, scale, scale), Vec3::zero());
+                    }
+                    members.push(format!("curve:{}", self.curves.len()));
+                    self.curves.push(curve);
+                }
+                let count = members.len();
+                self.block_instances.push(BlockInstance {
+                    name: name.clone(),
+                    members,
+                });
+                Ok(format!(
+                    "Inserted block '{name}' as instance {instance_index} ({count} object(s))"
+                ))
+            }
+            "explodeblock" | "explode_block" => {
+                if self.block_instances.is_empty() {
+                    return Err("ExplodeBlock: no inserted block instances".to_string());
+                }
+                let which = match parsed.pos.first() {
+                    Some(token) => {
+                        if let Ok(index) = token.parse::<usize>() {
+                            if index >= self.block_instances.len() {
+                                return Err(format!(
+                                    "ExplodeBlock: instance index {index} out of range ({} instance(s))",
+                                    self.block_instances.len()
+                                ));
+                            }
+                            index
+                        } else {
+                            self.block_instances
+                                .iter()
+                                .rposition(|instance| instance.name.eq_ignore_ascii_case(token))
+                                .ok_or_else(|| {
+                                    format!("ExplodeBlock: no instance of block '{token}'")
+                                })?
+                        }
+                    }
+                    None => self.block_instances.len() - 1,
+                };
+                let instance = self.block_instances.remove(which);
+                Ok(format!(
+                    "Exploded block instance '{}' #{} ({} object(s))",
+                    instance.name,
+                    which,
+                    instance.members.len()
+                ))
+            }
+            "cplane" | "c_plane" => {
+                if parsed.pos.is_empty() && parsed.kv.is_empty() {
+                    let plane = self.cplane;
+                    return Ok(format!(
+                        "CPlane: origin ({}, {}, {}) normal ({}, {}, {})",
+                        plane.origin.x,
+                        plane.origin.y,
+                        plane.origin.z,
+                        plane.normal.x,
+                        plane.normal.y,
+                        plane.normal.z
+                    ));
+                }
+                let mut origin: Option<Vec3> = None;
+                let mut normal: Option<Vec3> = None;
+                if let Some(value) = parsed.vec_arg(None, &["origin", "at", "o"])? {
+                    origin = Some(value);
+                }
+                if let Some(value) = parsed.vec_arg(None, &["normal", "n", "axis"])? {
+                    normal = Some(value);
+                }
+                let mut vectors: Vec<Vec3> = Vec::new();
+                for token in &parsed.pos {
+                    match token.to_ascii_lowercase().as_str() {
+                        "world" | "top" | "xy" => {
+                            origin = Some(Vec3::zero());
+                            normal = Some(Vec3::unit_z());
+                        }
+                        "front" | "xz" => {
+                            origin = Some(Vec3::zero());
+                            normal = Some(Vec3::unit_y());
+                        }
+                        "right" | "yz" => {
+                            origin = Some(Vec3::zero());
+                            normal = Some(Vec3::unit_x());
+                        }
+                        _ => {
+                            if token.contains(',')
+                                || token.starts_with('[')
+                                || token.starts_with('(')
+                            {
+                                vectors.push(parse_vec3(token, "CPlane vector")?);
+                            } else {
+                                return Err(format!(
+                                    "CPlane: expected a vector or world/top/front/right, got '{token}'"
+                                ));
+                            }
+                        }
+                    }
+                }
+                match vectors.len() {
+                    0 => {}
+                    1 => {
+                        if parsed.kv.contains_key("origin")
+                            || parsed.kv.contains_key("at")
+                            || parsed.kv.contains_key("o")
+                        {
+                            normal = Some(vectors[0]);
+                        } else if parsed.kv.contains_key("normal")
+                            || parsed.kv.contains_key("n")
+                            || parsed.kv.contains_key("axis")
+                        {
+                            origin = Some(vectors[0]);
+                        } else {
+                            origin = Some(vectors[0]);
+                        }
+                    }
+                    2 => {
+                        origin = Some(vectors[0]);
+                        normal = Some(vectors[1]);
+                    }
+                    _ => {
+                        return Err(
+                            "CPlane usage: CPlane [origin] [normal] | CPlane world|top|front|right"
+                                .to_string(),
+                        )
+                    }
+                }
+                let origin = origin.unwrap_or(self.cplane.origin);
+                let normal = normal.unwrap_or(self.cplane.normal).normalize();
+                if normal == Vec3::zero() {
+                    return Err("CPlane normal must be a non-zero vector".to_string());
+                }
+                self.cplane = CPlane { origin, normal };
+                Ok(format!(
+                    "CPlane set: origin ({}, {}, {}) normal ({}, {}, {})",
+                    origin.x, origin.y, origin.z, normal.x, normal.y, normal.z
+                ))
+            }
+            "hide" => {
+                let targets = self.target_refs();
+                if targets.is_empty() {
+                    return Err("Hide needs objects; create or select something first".to_string());
+                }
+                let mut count = 0;
+                for reference in targets {
+                    if !self.hidden.contains(&reference) {
+                        self.hidden.push(reference);
+                        count += 1;
+                    }
+                }
+                Ok(format!("Hid {count} object(s)"))
+            }
+            "show" => {
+                let patterns: Vec<String> = parsed.pos.clone();
+                if patterns.is_empty()
+                    || patterns
+                        .iter()
+                        .any(|pattern| pattern.eq_ignore_ascii_case("all"))
+                {
+                    let count = self.hidden.len();
+                    self.hidden.clear();
+                    return Ok(format!("Showed all {count} hidden object(s)"));
+                }
+                let hidden = std::mem::take(&mut self.hidden);
+                self.hidden = hidden
+                    .into_iter()
+                    .filter(|reference| {
+                        !patterns
+                            .iter()
+                            .any(|pattern| self.ref_matches(reference, pattern))
+                    })
+                    .collect();
+                Ok(format!(
+                    "Showed {} object(s)",
+                    self.all_refs().len() - self.hidden.len()
+                ))
+            }
+            "isolate" => {
+                let keep = self.target_refs();
+                if keep.is_empty() {
+                    return Err(
+                        "Isolate needs objects; create or select something first".to_string()
+                    );
+                }
+                self.hidden = self
+                    .all_refs()
+                    .into_iter()
+                    .filter(|reference| !keep.contains(reference))
+                    .collect();
+                Ok(format!(
+                    "Isolated {} object(s); hid {} other(s)",
+                    keep.len(),
+                    self.hidden.len()
+                ))
+            }
+            "lock" => {
+                let targets = self.target_refs();
+                if targets.is_empty() {
+                    return Err("Lock needs objects; create or select something first".to_string());
+                }
+                let mut count = 0;
+                for reference in targets {
+                    if !self.locked.contains(&reference) {
+                        self.locked.push(reference);
+                        count += 1;
+                    }
+                }
+                Ok(format!("Locked {count} object(s)"))
+            }
+            "unlock" => {
+                let patterns: Vec<String> = parsed.pos.clone();
+                if patterns.is_empty()
+                    || patterns
+                        .iter()
+                        .any(|pattern| pattern.eq_ignore_ascii_case("all"))
+                {
+                    let count = self.locked.len();
+                    self.locked.clear();
+                    return Ok(format!("Unlocked all {count} locked object(s)"));
+                }
+                let locked = std::mem::take(&mut self.locked);
+                self.locked = locked
+                    .into_iter()
+                    .filter(|reference| {
+                        !patterns
+                            .iter()
+                            .any(|pattern| self.ref_matches(reference, pattern))
+                    })
+                    .collect();
+                Ok(format!(
+                    "Unlocked {} object(s)",
+                    self.all_refs().len() - self.locked.len()
+                ))
+            }
+            "layer" | "layers" => {
+                if parsed.pos.is_empty() && parsed.kv.is_empty() {
+                    let mut entries: Vec<String> = Vec::new();
+                    for layer in &self.layers {
+                        let count =
+                            self.meshes.iter().filter(|m| m.layer == layer.name).count();
+                        let mut flags = vec![if layer.visible { "visible" } else { "hidden" }];
+                        if layer.locked {
+                            flags.push("locked");
+                        }
+                        let color = layer
+                            .color
+                            .map(|c| format!(", color {},{},{}", c[0], c[1], c[2]))
+                            .unwrap_or_default();
+                        entries.push(format!(
+                            "{} ({} object(s), {}{})",
+                            layer.name,
+                            count,
+                            flags.join(", "),
+                            color
+                        ));
+                    }
+                    let default_count =
+                        self.meshes.iter().filter(|m| m.layer == "Default").count();
+                    if !self.layers.iter().any(|layer| layer.name == "Default") {
+                        entries.insert(
+                            0,
+                            format!("Default ({default_count} object(s), visible)"),
+                        );
+                    }
+                    return Ok(format!("Layers: {}", entries.join("; ")));
+                }
+                let requested = parsed
+                    .pos
+                    .first()
+                    .cloned()
+                    .or_else(|| parsed.kv.get("layer").cloned())
+                    .or_else(|| parsed.kv.get("name").cloned())
+                    .ok_or_else(|| {
+                        "Layer usage: Layer <name> [hide|show|lock|unlock|delete]".to_string()
+                    })?;
+                let canonical = self
+                    .layers
+                    .iter()
+                    .find(|layer| layer.name.eq_ignore_ascii_case(&requested))
+                    .map(|layer| layer.name.clone())
+                    .unwrap_or_else(|| requested.clone());
+                if !self.layers.iter().any(|layer| layer.name == canonical) {
+                    self.layers.push(LayerState::new(canonical.clone()));
+                }
+                let action = parsed.pos.get(1).map(|token| token.to_ascii_lowercase());
+                let mut message;
+                match action.as_deref() {
+                    None => {
+                        let meshes = self.resolve_refs(&self.target_refs()).0;
+                        let (visible, locked) = {
+                            let entry = self
+                                .layers
+                                .iter()
+                                .find(|layer| layer.name == canonical)
+                                .expect("layer entry was just ensured");
+                            (entry.visible, entry.locked)
+                        };
+                        let mut refs = Vec::new();
+                        for &index in &meshes {
+                            self.meshes[index].layer = canonical.clone();
+                            refs.push(self.meshes[index].id.clone());
+                        }
+                        for reference in refs {
+                            if !visible && !self.hidden.contains(&reference) {
+                                self.hidden.push(reference.clone());
+                            }
+                            if locked && !self.locked.contains(&reference) {
+                                self.locked.push(reference);
+                            }
+                        }
+                        message = if meshes.is_empty() {
+                            format!("Layer '{canonical}' ready")
+                        } else {
+                            format!(
+                                "Assigned {} object(s) to layer '{canonical}'",
+                                meshes.len()
+                            )
+                        };
+                    }
+                    Some("hide") | Some("off") => {
+                        if let Some(entry) =
+                            self.layers.iter_mut().find(|layer| layer.name == canonical)
+                        {
+                            entry.visible = false;
+                        }
+                        let refs = self.layer_refs(&canonical);
+                        for reference in refs {
+                            if !self.hidden.contains(&reference) {
+                                self.hidden.push(reference);
+                            }
+                        }
+                        message = format!("Layer '{canonical}' hidden");
+                    }
+                    Some("show") | Some("on") => {
+                        if let Some(entry) =
+                            self.layers.iter_mut().find(|layer| layer.name == canonical)
+                        {
+                            entry.visible = true;
+                        }
+                        let refs = self.layer_refs(&canonical);
+                        self.hidden.retain(|reference| !refs.contains(reference));
+                        message = format!("Layer '{canonical}' shown");
+                    }
+                    Some("lock") => {
+                        if let Some(entry) =
+                            self.layers.iter_mut().find(|layer| layer.name == canonical)
+                        {
+                            entry.locked = true;
+                        }
+                        let refs = self.layer_refs(&canonical);
+                        for reference in refs {
+                            if !self.locked.contains(&reference) {
+                                self.locked.push(reference);
+                            }
+                        }
+                        message = format!("Layer '{canonical}' locked");
+                    }
+                    Some("unlock") => {
+                        if let Some(entry) =
+                            self.layers.iter_mut().find(|layer| layer.name == canonical)
+                        {
+                            entry.locked = false;
+                        }
+                        let refs = self.layer_refs(&canonical);
+                        self.locked.retain(|reference| !refs.contains(reference));
+                        message = format!("Layer '{canonical}' unlocked");
+                    }
+                    Some("delete") | Some("remove") => {
+                        let refs = self.layer_refs(&canonical);
+                        let mut moved = 0;
+                        for mesh in self.meshes.iter_mut() {
+                            if mesh.layer == canonical {
+                                mesh.layer = "Default".to_string();
+                                moved += 1;
+                            }
+                        }
+                        self.hidden.retain(|reference| !refs.contains(reference));
+                        self.locked.retain(|reference| !refs.contains(reference));
+                        self.layers.retain(|layer| layer.name != canonical);
+                        message = format!(
+                            "Deleted layer '{canonical}' ({moved} object(s) moved to Default)"
+                        );
+                    }
+                    Some(other) => {
+                        return Err(format!(
+                            "Layer: unknown action '{other}'; use hide/show/lock/unlock/delete or color=r,g,b"
+                        ))
+                    }
+                }
+                if let Some(value) = parsed.kv.get("color") {
+                    let color = parse_vec3(value, "layer color")?;
+                    let rgb = [
+                        color.x.clamp(0.0, 255.0).round() as u8,
+                        color.y.clamp(0.0, 255.0).round() as u8,
+                        color.z.clamp(0.0, 255.0).round() as u8,
+                    ];
+                    if let Some(entry) =
+                        self.layers.iter_mut().find(|layer| layer.name == canonical)
+                    {
+                        entry.color = Some(rgb);
+                    }
+                    for mesh in self.meshes.iter_mut() {
+                        if mesh.layer == canonical {
+                            mesh.color = rgb;
+                        }
+                    }
+                    message.push_str(&format!(
+                        "; color set to {},{},{}",
+                        rgb[0], rgb[1], rgb[2]
+                    ));
+                }
+                Ok(message)
+            }
             "what" | "info" => Ok(format!(
                 "What: {} mesh(es), {} curve(s), volume {}, surface area {}",
                 self.meshes.len(),
@@ -1204,6 +1974,14 @@ impl SceneDoc {
                 self.nurbs_curves.clear();
                 self.subd_meshes.clear();
                 self.subd_smooth = true;
+                self.selection.clear();
+                self.groups.clear();
+                self.blocks.clear();
+                self.block_instances.clear();
+                self.layers.clear();
+                self.hidden.clear();
+                self.locked.clear();
+                self.cplane = CPlane::default();
                 Ok("Cleared document".to_string())
             }
             other => Err(format!(
@@ -1212,6 +1990,8 @@ impl SceneDoc {
                  ArrayPolar, ArrayLinear, Copy, Move, Rotate, Scale, \
                  Mirror, PushPull, Inset, BooleanUnion, BooleanDifference, BooleanIntersection, \
                  SlicePlane, SetMaterial, What, Clear, \
+                 SelAll, SelCrv, SelLayer, SelName, Group, Ungroup, Block, Insert, ExplodeBlock, \
+                 CPlane, Hide, Show, Isolate, Lock, Unlock, Layer, \
                  SubDBox, SubDSphere, SubDCylinder, SubDTorus, SubDPlane, SubDSubdivide, \
                  SubDExtrude, SubDInset, SubDCrease, SubDRemoveCrease, SubDScaleFace, \
                  SubDDeleteFace, SubDReflect, SubDTab, ToggleSubD, ToNURBS, \
@@ -1464,6 +2244,68 @@ fn require_positive(what: &str, value: f64) -> CliResult<()> {
         return Err(format!("{what} must be a positive number, got {value}"));
     }
     Ok(())
+}
+
+/// Case-insensitive glob matching supporting `*` and `?`. Without a
+/// wildcard the pattern matches an exact value or a substring, so
+/// `SelName box` finds `Box` and `Box 2`.
+fn wildcard_match(pattern: &str, text: &str) -> bool {
+    let pattern: Vec<char> = pattern.to_ascii_lowercase().chars().collect();
+    let text: Vec<char> = text.to_ascii_lowercase().chars().collect();
+    if !pattern.contains(&'*') && !pattern.contains(&'?') {
+        let pattern: String = pattern.iter().collect();
+        let text: String = text.iter().collect();
+        return text == pattern || text.contains(&pattern);
+    }
+    let (n, m) = (pattern.len(), text.len());
+    let mut dp = vec![vec![false; m + 1]; n + 1];
+    dp[0][0] = true;
+    for i in 1..=n {
+        if pattern[i - 1] == '*' {
+            dp[i][0] = dp[i - 1][0];
+        }
+        for j in 1..=m {
+            dp[i][j] = match pattern[i - 1] {
+                '*' => dp[i - 1][j] || dp[i][j - 1],
+                '?' => dp[i - 1][j - 1],
+                c => dp[i - 1][j - 1] && c == text[j - 1],
+            };
+        }
+    }
+    dp[n][m]
+}
+
+/// Id matching: an explicit wildcard matches as a glob, otherwise the id
+/// must match exactly (UUID ids would otherwise match short patterns by
+/// substring by accident).
+fn id_matches(pattern: &str, id: &str) -> bool {
+    if pattern.contains('*') || pattern.contains('?') {
+        wildcard_match(pattern, id)
+    } else {
+        id.eq_ignore_ascii_case(pattern)
+    }
+}
+
+fn next_group_name(groups: &BTreeMap<String, Vec<String>>) -> String {
+    let mut n = groups.len() + 1;
+    loop {
+        let name = format!("Group {n}");
+        if !groups.contains_key(&name) {
+            return name;
+        }
+        n += 1;
+    }
+}
+
+fn next_block_name(blocks: &BTreeMap<String, BlockDef>) -> String {
+    let mut n = blocks.len() + 1;
+    loop {
+        let name = format!("Block {n}");
+        if !blocks.contains_key(&name) {
+            return name;
+        }
+        n += 1;
+    }
 }
 
 fn axis_from_word(word: &str) -> Option<Vec3> {
@@ -2153,5 +2995,208 @@ mod tests {
 
         // A missing mesh is an error.
         assert!(SceneDoc::default().apply_command("MergeCoplanar").is_err());
+    }
+
+    #[test]
+    fn cli_selection_commands() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Box 2 2 2").unwrap();
+        doc.apply_command("Box 1 1 1 5,0,0").unwrap();
+        doc.apply_command("Circle 1").unwrap();
+
+        doc.apply_command("SelAll").unwrap();
+        assert_eq!(doc.selection.len(), 3);
+
+        doc.apply_command("SelCrv").unwrap();
+        assert_eq!(doc.selection, vec!["curve:0".to_string()]);
+
+        doc.meshes[0].name = "Panel A".to_string();
+        doc.meshes[1].name = "Panel B".to_string();
+        doc.apply_command("SelName Panel*").unwrap();
+        assert_eq!(doc.selection.len(), 2);
+        doc.apply_command("SelName box").unwrap();
+        assert!(doc.selection.is_empty());
+
+        doc.meshes[0].layer = "Wood".to_string();
+        doc.apply_command("SelLayer Wood").unwrap();
+        assert_eq!(doc.selection, vec![doc.meshes[0].id.clone()]);
+
+        assert!(doc.apply_command("SelLayer").is_err());
+        assert!(doc.apply_command("SelName").is_err());
+    }
+
+    #[test]
+    fn cli_group_and_ungroup() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Box 2 2 2").unwrap();
+        doc.apply_command("Box 2 2 2 4,0,0").unwrap();
+        doc.apply_command("SelAll").unwrap();
+        doc.apply_command("Group").unwrap();
+        assert_eq!(doc.groups.len(), 1);
+        assert_eq!(doc.groups["Group 1"].len(), 2);
+
+        doc.apply_command("Group Wooden").unwrap();
+        assert_eq!(doc.groups["Wooden"].len(), 2);
+
+        doc.apply_command("Ungroup Wooden").unwrap();
+        assert!(!doc.groups.contains_key("Wooden"));
+
+        // The selection still holds the group members.
+        doc.apply_command("Ungroup").unwrap();
+        assert!(doc.groups.is_empty());
+        assert!(doc.apply_command("Ungroup").is_err());
+        assert!(doc.apply_command("Ungroup Nope").is_err());
+    }
+
+    #[test]
+    fn cli_block_insert_and_explode() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Box 2 2 2").unwrap();
+        doc.apply_command("Block Widget").unwrap();
+        assert!(doc.meshes.is_empty());
+        assert_eq!(doc.blocks.len(), 1);
+        assert_eq!(doc.blocks["Widget"].meshes.len(), 1);
+
+        doc.apply_command("Insert Widget 10,0,0").unwrap();
+        assert_eq!(doc.meshes.len(), 1);
+        assert_eq!(doc.block_instances.len(), 1);
+        approx_tol(doc.bounding_box().unwrap().min.x, 9.0, 1e-6);
+
+        doc.apply_command("Insert Widget").unwrap();
+        assert_eq!(doc.meshes.len(), 2);
+        assert_eq!(doc.block_instances.len(), 2);
+        // Distinct instance ids even though both copy the same definition.
+        assert_ne!(doc.meshes[0].id, doc.meshes[1].id);
+
+        doc.apply_command("ExplodeBlock Widget").unwrap();
+        assert_eq!(doc.block_instances.len(), 1);
+        assert_eq!(doc.meshes.len(), 2);
+        doc.apply_command("ExplodeBlock").unwrap();
+        assert!(doc.block_instances.is_empty());
+
+        assert!(doc.apply_command("ExplodeBlock").is_err());
+        assert!(doc.apply_command("Insert Nope").is_err());
+        assert!(SceneDoc::default().apply_command("Block Empty").is_err());
+
+        // Curves are blocked/inserted too, with references renumbered.
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Circle 2").unwrap();
+        doc.apply_command("Block Ring").unwrap();
+        assert!(doc.curves.is_empty());
+        assert_eq!(doc.blocks["Ring"].curves.len(), 1);
+        doc.apply_command("Insert Ring 5,0,0").unwrap();
+        assert_eq!(doc.curves.len(), 1);
+        approx_tol(doc.curves[0].points[0].x, 7.0, 1e-9);
+        assert_eq!(doc.block_instances[0].members, vec!["curve:0".to_string()]);
+        doc.apply_command("ExplodeBlock Ring").unwrap();
+        assert!(doc.block_instances.is_empty());
+    }
+
+    #[test]
+    fn cli_cplane_sets_and_reports() {
+        let mut doc = SceneDoc::default();
+        assert_eq!(doc.cplane.normal, Vec3::unit_z());
+
+        let message = doc.apply_command("CPlane front").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("CPlane set"), "{message}");
+        assert_eq!(doc.cplane.normal, Vec3::unit_y());
+
+        doc.apply_command("CPlane 1,2,3 0,1,0").unwrap();
+        assert_eq!(doc.cplane.origin, Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(doc.cplane.normal, Vec3::unit_y());
+
+        doc.apply_command("CPlane origin=0,0,0 normal=0,0,2").unwrap();
+        assert_eq!(doc.cplane.origin, Vec3::zero());
+        assert_eq!(doc.cplane.normal, Vec3::unit_z());
+
+        let report = doc.apply_command("CPlane").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(report.contains("origin"), "{report}");
+
+        assert!(doc.apply_command("CPlane 0,0,0 0,0,0").is_err());
+        assert!(doc.apply_command("CPlane sideways").is_err());
+    }
+
+    #[test]
+    fn cli_hide_show_isolate_lock_unlock() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Box 1 1 1").unwrap();
+        doc.apply_command("Box 1 1 1 3,0,0").unwrap();
+        doc.apply_command("Box 1 1 1 6,0,0").unwrap();
+        doc.meshes[0].name = "A".to_string();
+        doc.meshes[1].name = "B".to_string();
+        doc.meshes[2].name = "C".to_string();
+
+        doc.apply_command("SelName A").unwrap();
+        doc.apply_command("Hide").unwrap();
+        assert_eq!(doc.hidden.len(), 1);
+        doc.apply_command("Show").unwrap();
+        assert!(doc.hidden.is_empty());
+
+        doc.apply_command("SelName B").unwrap();
+        doc.apply_command("Isolate").unwrap();
+        assert_eq!(doc.hidden.len(), 2);
+        doc.apply_command("Show all").unwrap();
+        assert!(doc.hidden.is_empty());
+
+        doc.apply_command("SelName C").unwrap();
+        doc.apply_command("Lock").unwrap();
+        assert_eq!(doc.locked.len(), 1);
+        doc.apply_command("Unlock").unwrap();
+        assert!(doc.locked.is_empty());
+
+        assert!(SceneDoc::default().apply_command("Hide").is_err());
+        assert!(SceneDoc::default().apply_command("Lock").is_err());
+        assert!(SceneDoc::default().apply_command("Isolate").is_err());
+    }
+
+    #[test]
+    fn cli_layer_assignment_and_state() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Box 2 2 2").unwrap();
+        doc.apply_command("Box 2 2 2 4,0,0").unwrap();
+        doc.apply_command("SelAll").unwrap();
+
+        doc.apply_command("Layer Wooden").unwrap();
+        assert!(doc.meshes.iter().all(|mesh| mesh.layer == "Wooden"));
+        assert_eq!(doc.layers.len(), 1);
+        assert_eq!(doc.layers[0].name, "Wooden");
+
+        doc.apply_command("Layer Wooden hide").unwrap();
+        assert!(!doc.layers[0].visible);
+        assert_eq!(doc.hidden.len(), 2);
+        doc.apply_command("Layer Wooden show").unwrap();
+        assert!(doc.layers[0].visible);
+        assert!(doc.hidden.is_empty());
+
+        doc.apply_command("Layer Wooden color=255,0,0").unwrap();
+        assert_eq!(doc.layers[0].color, Some([255, 0, 0]));
+        assert!(doc.meshes.iter().all(|mesh| mesh.color == [255, 0, 0]));
+
+        doc.apply_command("Layer Wooden lock").unwrap();
+        assert!(doc.layers[0].locked);
+        assert_eq!(doc.locked.len(), 2);
+        doc.apply_command("Unlock").unwrap();
+        assert!(doc.locked.is_empty());
+
+        let report = doc.apply_command("Layer").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(report.contains("Wooden"), "{report}");
+
+        doc.apply_command("Layer Wooden delete").unwrap();
+        assert!(doc.layers.is_empty());
+        assert!(doc.meshes.iter().all(|mesh| mesh.layer == "Default"));
+
+        // A layer can be created without any object.
+        doc.apply_command("Layer Empty show").unwrap();
+        assert_eq!(doc.layers.len(), 1);
+        assert!(doc.apply_command("Layer Empty sideways").is_err());
     }
 }

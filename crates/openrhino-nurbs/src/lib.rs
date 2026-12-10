@@ -11,6 +11,7 @@ pub mod curve;
 pub mod curve_ops_r6;
 pub mod ops;
 pub mod panel;
+pub mod solid_ops_r6;
 pub mod step_nurbs;
 pub mod surface;
 pub mod surface_ops_r6;
@@ -19,6 +20,7 @@ pub use brep::{project_curve_to_surface_uv, BrepEdge, BrepFace, BrepSolid, TrimL
 pub use curve::{ControlPoint, NurbsCurve};
 pub use curve_ops_r6::*;
 pub use ops::*;
+pub use solid_ops_r6::*;
 pub use ops::{
     nurbs_blend_curves, nurbs_crv_2view, nurbs_perp_frames, nurbs_rebuild_curve, CurveFrame,
 };

@@ -14,6 +14,7 @@ pub use export::{
     parse_section_heights,
 };
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use openrhino_geom::{mesh_volume_and_area, BoundingBox, Curve, TriMesh, Vec3};
@@ -167,6 +168,76 @@ fn nurbs_solids_equal(
         })
 }
 
+/// Construction plane: an origin plus a (stored unit) normal.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CPlane {
+    pub origin: Vec3,
+    pub normal: Vec3,
+}
+
+impl Default for CPlane {
+    fn default() -> Self {
+        Self {
+            origin: Vec3::zero(),
+            normal: Vec3::unit_z(),
+        }
+    }
+}
+
+impl CPlane {
+    /// World Top plane, the default.
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+fn default_visible() -> bool {
+    true
+}
+
+/// Display state of a named layer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LayerState {
+    pub name: String,
+    #[serde(default = "default_visible")]
+    pub visible: bool,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 3]>,
+}
+
+impl LayerState {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            visible: true,
+            locked: false,
+            color: None,
+        }
+    }
+}
+
+/// A named object collection stored for later `Insert`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BlockDef {
+    pub name: String,
+    #[serde(default)]
+    pub meshes: Vec<TriMesh>,
+    #[serde(default)]
+    pub curves: Vec<Curve>,
+}
+
+/// One placed instance of a block definition.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BlockInstance {
+    /// Block definition name.
+    pub name: String,
+    /// Object references belonging to this instance.
+    #[serde(default)]
+    pub members: Vec<String>,
+}
+
 /// A versioned scene: the meshes and curves produced by a blueprint graph,
 /// the `cmd` command language, or a CAD import.
 ///
@@ -196,6 +267,31 @@ pub struct SceneDoc {
     pub subd_meshes: Vec<openrhino_subd::SubDMesh>,
     #[serde(default = "default_subd_smooth")]
     pub subd_smooth: bool,
+    /// Object references selected by `SelAll`/`SelCrv`/`SelLayer`/`SelName`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub selection: Vec<String>,
+    /// Named groups: group name -> member object references.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub groups: BTreeMap<String, Vec<String>>,
+    /// Block definitions created by `Block`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub blocks: BTreeMap<String, BlockDef>,
+    /// Block instances placed by `Insert`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub block_instances: Vec<BlockInstance>,
+    /// Explicit layer table entries (layers also exist implicitly via
+    /// each object's `layer` string).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<LayerState>,
+    /// Object references hidden by `Hide`/`Isolate`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<String>,
+    /// Object references locked by `Lock`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locked: Vec<String>,
+    /// Active construction plane.
+    #[serde(default, skip_serializing_if = "CPlane::is_default")]
+    pub cplane: CPlane,
 }
 
 impl PartialEq for SceneDoc {
@@ -207,6 +303,14 @@ impl PartialEq for SceneDoc {
             && self.nurbs_curves == other.nurbs_curves
             && self.subd_meshes == other.subd_meshes
             && self.subd_smooth == other.subd_smooth
+            && self.selection == other.selection
+            && self.groups == other.groups
+            && self.blocks == other.blocks
+            && self.block_instances == other.block_instances
+            && self.layers == other.layers
+            && self.hidden == other.hidden
+            && self.locked == other.locked
+            && self.cplane == other.cplane
     }
 }
 
@@ -220,6 +324,14 @@ impl Default for SceneDoc {
             nurbs_curves: Vec::new(),
             subd_meshes: Vec::new(),
             subd_smooth: true,
+            selection: Vec::new(),
+            groups: BTreeMap::new(),
+            blocks: BTreeMap::new(),
+            block_instances: Vec::new(),
+            layers: Vec::new(),
+            hidden: Vec::new(),
+            locked: Vec::new(),
+            cplane: CPlane::default(),
         }
     }
 }
@@ -329,6 +441,13 @@ impl SceneDoc {
             "volume": volume,
             "surface_area": surface_area,
             "area": surface_area,
+            "selection_count": self.selection.len(),
+            "hidden_count": self.hidden.len(),
+            "locked_count": self.locked.len(),
+            "group_count": self.groups.len(),
+            "block_count": self.blocks.len(),
+            "block_instance_count": self.block_instances.len(),
+            "layer_count": self.layers.len(),
         })
     }
 
@@ -1022,5 +1141,34 @@ mod tests {
             assert!(error.contains("SubD"), "{command}: {error}");
         }
         assert!(doc.subd_meshes.is_empty() && doc.meshes.is_empty());
+    }
+
+    #[test]
+    fn scene_management_state_round_trips_json() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Box 2 2 2").unwrap();
+        doc.apply_command("Block Widget").unwrap();
+        doc.apply_command("Insert Widget 5,0,0").unwrap();
+        doc.apply_command("Insert Widget 10,0,0").unwrap();
+        doc.apply_command("SelAll").unwrap();
+        doc.apply_command("Group Wooden").unwrap();
+        doc.apply_command("Layer Wooden").unwrap();
+        doc.apply_command("Hide").unwrap();
+        doc.apply_command("Lock").unwrap();
+        doc.apply_command("CPlane front").unwrap();
+
+        let path = temp_path("scene_mgmt", "json");
+        doc.save(&path).unwrap();
+        let loaded = SceneDoc::load(&path).unwrap();
+        assert_eq!(loaded, doc);
+        assert_eq!(loaded.selection.len(), 2);
+        assert_eq!(loaded.groups["Wooden"].len(), 2);
+        assert_eq!(loaded.blocks.len(), 1);
+        assert_eq!(loaded.block_instances.len(), 2);
+        assert_eq!(loaded.layers.len(), 1);
+        assert_eq!(loaded.hidden.len(), 2);
+        assert_eq!(loaded.locked.len(), 2);
+        assert_eq!(loaded.cplane.normal, Vec3::unit_y());
+        let _ = std::fs::remove_file(&path);
     }
 }

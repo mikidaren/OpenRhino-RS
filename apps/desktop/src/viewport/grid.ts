@@ -1,12 +1,27 @@
 import * as THREE from "three";
 import type { RhinoOptionsState } from "../types/blueprint";
 import { finiteOr } from "./constants";
+import type { CPlaneState } from "./cplane";
+import { cplaneZAxis } from "./cplane";
+
+/** Orient a grid/axes group onto a construction plane (origin + X/Y basis). */
+export function orientToCPlane(group: THREE.Group, cplane: CPlaneState): void {
+  const x = new THREE.Vector3(cplane.xAxis[0], cplane.xAxis[1], cplane.xAxis[2]).normalize();
+  const zRaw = cplaneZAxis(cplane);
+  const z = new THREE.Vector3(zRaw[0], zRaw[1], zRaw[2]).normalize();
+  const y = new THREE.Vector3().crossVectors(z, x).normalize();
+  const basis = new THREE.Matrix4().makeBasis(x, y, z);
+  group.quaternion.setFromRotationMatrix(basis);
+  group.position.set(cplane.origin[0], cplane.origin[1], cplane.origin[2]);
+}
 
 /* CPlane grid built from live RhinoOptionsState.grid (count/minorSpacing/majorEvery).
-   size = count * minorSpacing so GridHelper spacing == minorSpacing. */
+   size = count * minorSpacing so GridHelper spacing == minorSpacing. When a
+   CPlane is given the grid is oriented/positioned on that plane. */
 export function buildCPlaneGrid(
   grid: RhinoOptionsState["grid"] | undefined,
   light: boolean,
+  cplane?: CPlaneState,
 ): THREE.Group {
   const group = new THREE.Group();
   group.name = "RhinoCPlaneGrid";
@@ -36,6 +51,7 @@ export function buildCPlaneGrid(
   majorMat.transparent = true;
   majorMat.opacity = light ? 0.8 : 0.95;
   group.add(major);
+  if (cplane) orientToCPlane(group, cplane);
   return group;
 }
 

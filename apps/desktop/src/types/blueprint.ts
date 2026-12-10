@@ -182,7 +182,15 @@ export type DisplayMode =
   | "arctic"
   | "technical"
   | "pen";
-export type CameraPreset = "perspective" | "top" | "front" | "right";
+export type CameraPreset =
+  | "perspective"
+  | "top"
+  | "front"
+  | "right"
+  | "bottom"
+  | "back"
+  | "left"
+  | "isometric";
 export type ViewportLayout = "single" | "4view";
 export type GumballMode = "translate" | "rotate" | "scale";
 export type BooleanOp = "Union" | "Difference" | "Intersection";

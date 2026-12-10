@@ -19,6 +19,10 @@ export const CAMERA_PRESETS: { id: CameraPreset; label: string }[] = [
   { id: "top", label: "Top" },
   { id: "front", label: "Front" },
   { id: "right", label: "Right" },
+  { id: "bottom", label: "Bottom" },
+  { id: "back", label: "Back" },
+  { id: "left", label: "Left" },
+  { id: "isometric", label: "Isometric" },
 ];
 
 /* Classic Rhino 2x2: TL Top, TR Perspective, BL Front, BR Right */
@@ -28,6 +32,10 @@ export const FOUR_POS: Record<CameraPreset, { col: number; row: number }> = {
   perspective: { col: 1, row: 0 },
   front: { col: 0, row: 1 },
   right: { col: 1, row: 1 },
+  bottom: { col: 0, row: 1 },
+  back: { col: 1, row: 1 },
+  left: { col: 0, row: 1 },
+  isometric: { col: 1, row: 0 },
 };
 
 export const PRESET_LABEL: Record<CameraPreset, string> = {
@@ -35,6 +43,10 @@ export const PRESET_LABEL: Record<CameraPreset, string> = {
   top: "Top",
   front: "Front",
   right: "Right",
+  bottom: "Bottom",
+  back: "Back",
+  left: "Left",
+  isometric: "Isometric",
 };
 
 export const SELECTION_YELLOW = 0xffd84d;
@@ -46,19 +58,29 @@ export function presetDirection(preset: CameraPreset): THREE.Vector3 {
   switch (preset) {
     case "top":
       return new THREE.Vector3(0, 0, 1);
+    case "bottom":
+      return new THREE.Vector3(0, 0, -1);
     case "front":
       return new THREE.Vector3(0, -1, 0);
+    case "back":
+      return new THREE.Vector3(0, 1, 0);
     case "right":
       return new THREE.Vector3(1, 0, 0);
+    case "left":
+      return new THREE.Vector3(-1, 0, 0);
+    case "isometric":
+      return new THREE.Vector3(1, -1, 1).normalize();
     default:
       return new THREE.Vector3(1, -1, 0.62).normalize();
   }
 }
 
 export function presetUp(preset: CameraPreset): THREE.Vector3 {
-  /* Top plan view looks straight down -Z, so screen-up is +Y.
+  /* Top/Bottom plan views look along ±Z, so screen-up is +Y.
      Every other view keeps Rhino's Z-up screen-up. */
-  return preset === "top" ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, 1);
+  return preset === "top" || preset === "bottom"
+    ? new THREE.Vector3(0, 1, 0)
+    : new THREE.Vector3(0, 0, 1);
 }
 
 export function meshColor(c: [number, number, number]): THREE.Color {

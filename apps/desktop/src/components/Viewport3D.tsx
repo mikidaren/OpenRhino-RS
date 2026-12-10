@@ -31,6 +31,8 @@ import {
   parseColorSafe,
 } from "../viewport/constants";
 import { buildCPlaneGrid, buildOriginAxes } from "../viewport/grid";
+import { WORLD_TOP_CPLANE, cplaneZAxis } from "../viewport/cplane";
+import type { CPlaneState } from "../viewport/cplane";
 import {
   buildPushPullPreviewGroup,
   buildSubObjectHighlight,
@@ -100,6 +102,8 @@ export interface Viewport3DProps {
   hiddenCurveIds?: string[];
   lockedCurveIds?: string[];
   aids: ModelingAids;
+  /* Active construction plane: grid orientation, cursor picking plane. */
+  cplane?: CPlaneState;
   fitSignal?: number;
   fitSelectedSignal?: number;
   onDisplayModeChange?: (mode: DisplayMode) => void;
@@ -178,6 +182,7 @@ export default function Viewport3D({
   hiddenCurveIds = [],
   lockedCurveIds = [],
   aids,
+  cplane = WORLD_TOP_CPLANE,
   fitSignal = 0,
   fitSelectedSignal = 0,
   onDisplayModeChange,
@@ -306,6 +311,8 @@ export default function Viewport3D({
   /* ---- live mirrors read by native handlers / three loop ---- */
   const aidsRef = useRef(aids);
   aidsRef.current = aids;
+  const cplaneRef = useRef<CPlaneState>(cplane);
+  cplaneRef.current = cplane;
   const sessionRef = useRef<InteractiveSessionState | null>(interactiveSession ?? null);
   sessionRef.current = interactiveSession ?? null;
   const layoutRef = useRef<ViewportLayout>(viewportLayout);
@@ -743,7 +750,13 @@ export default function Viewport3D({
     const ray = new THREE.Raycaster();
     ray.setFromCamera(ndc, pane.camera);
     const hit = new THREE.Vector3();
-    const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0); /* CPlane z = 0 */
+    /* Intersect the pick ray with the active CPlane (not just world Z=0). */
+    const cp = cplaneRef.current;
+    const cpNormal = cplaneZAxis(cp);
+    const plane = new THREE.Plane(
+      new THREE.Vector3(cpNormal[0], cpNormal[1], cpNormal[2]),
+      -(cpNormal[0] * cp.origin[0] + cpNormal[1] * cp.origin[1] + cpNormal[2] * cp.origin[2]),
+    );
     if (!ray.ray.intersectPlane(plane, hit)) return;
     let { x, y, z } = hit;
     const a = aidsRef.current;
@@ -1295,7 +1308,7 @@ export default function Viewport3D({
 
     /* Rhino-style XY construction plane grid (Z = 0), rebuilt live from options.grid */
     const initialOpts = optionsRef.current;
-    const gridGroup = buildCPlaneGrid(initialOpts?.grid, false);
+    const gridGroup = buildCPlaneGrid(initialOpts?.grid, false, cplaneRef.current);
     gridGroup.visible = aidsRef.current.showGrid && (initialOpts?.grid.showGrid ?? true);
     scene.add(gridGroup);
     gridRef.current = gridGroup;
@@ -1810,7 +1823,7 @@ export default function Viewport3D({
     const grid = gridRef.current;
     if (!grid || !grid.parent) return;
     const light = LIGHT_BACKDROP_MODES.has(displayMode);
-    const rebuilt = buildCPlaneGrid(optionsRef.current?.grid, light);
+    const rebuilt = buildCPlaneGrid(optionsRef.current?.grid, light, cplaneRef.current);
     rebuilt.visible = aidsRef.current.showGrid && (gridShowGrid ?? true);
     const parent = grid.parent;
     parent.remove(grid);
@@ -1819,7 +1832,7 @@ export default function Viewport3D({
     gridRef.current = rebuilt;
     if (axesGroupRef.current) axesGroupRef.current.visible = gridShowAxes ?? true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gridCount, gridMinorSpacing, gridMajorEvery, gridShowGrid, gridShowAxes, aids.showGrid, displayMode]);
+  }, [gridCount, gridMinorSpacing, gridMajorEvery, gridShowGrid, gridShowAxes, aids.showGrid, displayMode, cplane]);
 
   /* Live render state: background, ACES exposure, sun position/shadows, catcher. */
   const sunElevationDeg = resolvedOptions.render?.sunElevationDeg;
@@ -2650,6 +2663,10 @@ export default function Viewport3D({
     top: "顶视",
     front: "前视",
     right: "右视",
+    bottom: "底视",
+    back: "后视",
+    left: "左视",
+    isometric: "等轴测",
   };
   const activeTitlePreset = viewportLayout === "4view" ? activePane : cameraPreset;
   const applyTitleMenuPreset = (preset: CameraPreset) => {
