@@ -329,6 +329,21 @@ export function buildSceneLightsGroup(
       obj.renderOrder = 30;
     });
     holder.add(gizmo);
+
+    /* Invisible generous hit-sphere so clicking the light in 3D is effortless. */
+    const hitSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(1.1, 10, 8),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+    );
+    hitSphere.position.set(light.position[0], light.position[1], light.position[2]);
+    hitSphere.userData.lightId = light.id;
+    hitSphere.userData.isHitHelper = true;
+    holder.add(hitSphere);
+
+    /* Every child mesh/line of the gizmo carries the light id for picking. */
+    holder.traverse((obj) => {
+      obj.userData.lightId = light.id;
+    });
     group.add(holder);
   }
   return group;

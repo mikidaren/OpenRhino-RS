@@ -129,6 +129,8 @@ export interface NodeInstance {
   position: [number, number];
   params: Record<string, PinValue>;
   label?: string | null;
+  /** Grasshopper-style live viewport preview flag (default true; false mutes preview). */
+  preview?: boolean;
 }
 
 export interface Wire {

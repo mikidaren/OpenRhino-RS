@@ -1,0 +1,10 @@
+[package]
+name = "tomo-cad"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure-Rust native CAD (DXF R12-R2018+ import/export, ACI-256 layers, DWG header detection) module for TOMO3D"
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }

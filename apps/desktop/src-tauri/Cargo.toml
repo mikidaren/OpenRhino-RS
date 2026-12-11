@@ -20,3 +20,4 @@ openrhino-blueprint.workspace = true
 openrhino-freecad.workspace = true
 openrhino-subd.workspace = true
 openrhino-nurbs.workspace = true
+tomo-cad.workspace = true

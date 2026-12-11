@@ -1,0 +1,676 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { Layers, Upload, CheckSquare, Square, AlertTriangle, Compass, X, FileCode2 } from "lucide-react";
+import type { CadImportOptions, CadParsedDocument, DwgHeaderInfo } from "../cad/tomoCad";
+import { insunitsToMeters } from "../cad/tomoCad";
+
+/*
+ * Wave C-1D — Bilingual CAD Import & Layer Picker Modal.
+ *
+ * Dark architectural-studio themed dialog matching RhinoOptionsModal and
+ * ShowcaseGalleryModal. Two modes:
+ *   1. DWG diagnostic mode — binary .dwg detected, DXF save-as guidance.
+ *   2. DXF layer picker    — header summary, georeference banner, unit scale,
+ *      selectable / searchable AutoCAD layer list, import footer.
+ *
+ * CRITICAL: every React hook (useState / useEffect / useMemo) is declared
+ * strictly BEFORE the `if (!open) return null;` early return. Zero hooks after.
+ */
+
+export interface CadImportModalProps {
+  open: boolean;
+  fileName: string;
+  parsedDoc: CadParsedDocument | null;
+  dwgInfo?: DwgHeaderInfo | null;
+  zh?: boolean;
+  onConfirm: (options: CadImportOptions) => void;
+  onClose: () => void;
+}
+
+/* ------------------------------------------------------------------ */
+/* Static styles                                                      */
+/* ------------------------------------------------------------------ */
+
+const overlayStyle: React.CSSProperties = {
+  position: "fixed",
+  inset: 0,
+  background: "rgba(8,10,14,0.7)",
+  zIndex: 140,
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+};
+
+const panelStyle: React.CSSProperties = {
+  width: "min(920px, 95vw)",
+  maxHeight: "90vh",
+  overflowY: "auto",
+  background: "#161a20",
+  color: "#e6ebf2",
+  border: "1px solid #2c333e",
+  borderRadius: 12,
+  boxShadow: "0 20px 70px rgba(0,0,0,0.6)",
+  fontFamily: "Segoe UI, system-ui, sans-serif",
+};
+
+const iconBadgeStyle: React.CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  width: 36,
+  height: 36,
+  borderRadius: 9,
+  border: "1px solid #3a4553",
+  background: "linear-gradient(160deg,#243040,#1b232d)",
+  color: "#7fb0ff",
+  flexShrink: 0,
+};
+
+const closeButtonStyle: React.CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+  width: 32,
+  height: 32,
+  borderRadius: 8,
+  border: "1px solid #39424f",
+  background: "#20262f",
+  color: "#c6d0dc",
+  cursor: "pointer",
+  flexShrink: 0,
+};
+
+const batchButtonStyle: React.CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 5,
+  padding: "5px 10px",
+  borderRadius: 6,
+  border: "1px solid #39424f",
+  background: "#20262f",
+  color: "#c6d0dc",
+  fontSize: 12,
+  cursor: "pointer",
+};
+
+const badgeBase: React.CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  padding: "1px 6px",
+  borderRadius: 4,
+  fontSize: 10,
+  fontWeight: 700,
+  letterSpacing: 0.4,
+  lineHeight: 1.5,
+};
+
+/* ------------------------------------------------------------------ */
+/* Tiny presentational helper                                         */
+/* ------------------------------------------------------------------ */
+
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
+      <span style={{ fontSize: 10, textTransform: "uppercase", letterSpacing: 0.5, color: "#8290a3" }}>{label}</span>
+      <span style={{ fontSize: 13, fontWeight: 600, color: "#e6ebf2", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+        {value}
+      </span>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Component                                                          */
+/* ------------------------------------------------------------------ */
+
+export function CadImportModal({
+  open,
+  fileName,
+  parsedDoc,
+  dwgInfo,
+  zh = false,
+  onConfirm,
+  onClose,
+}: CadImportModalProps) {
+  // ---- ALL hooks strictly above the `if (!open) return null` early return ----
+
+  const [query, setQuery] = useState("");
+  const [unitScale, setUnitScale] = useState("auto");
+  const [centerToOrigin, setCenterToOrigin] = useState<boolean>(() => !!parsedDoc?.bounds.isGeoreferenced);
+  const [selectedLayerNames, setSelectedLayerNames] = useState<string[]>(() =>
+    (parsedDoc?.layers ?? []).filter((layer) => layer.visible && !layer.frozen).map((layer) => layer.name),
+  );
+
+  // Reset the picker whenever a new document is opened / the modal visibility flips.
+  useEffect(() => {
+    if (!open) return;
+    setCenterToOrigin(!!parsedDoc?.bounds.isGeoreferenced);
+    setSelectedLayerNames(
+      (parsedDoc?.layers ?? []).filter((layer) => layer.visible && !layer.frozen).map((layer) => layer.name),
+    );
+    setUnitScale("auto");
+    setQuery("");
+  }, [open, parsedDoc]);
+
+  // Escape-to-close while the dialog is open.
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
+  const unitScaleOptions = useMemo(
+    () => [
+      {
+        value: "auto",
+        label: parsedDoc
+          ? `Auto (${parsedDoc.unitLabel} → m, ×${insunitsToMeters(parsedDoc.insunits)})`
+          : "Auto",
+      },
+      { value: "0.001", label: "mm → m (×0.001)" },
+      { value: "0.01", label: "cm → m (×0.01)" },
+      { value: "1", label: "m → m (×1.0)" },
+      { value: "0.0254", label: "inch → m (×0.0254)" },
+      { value: "0.3048", label: "feet → m (×0.3048)" },
+    ],
+    [parsedDoc],
+  );
+
+  const unitScaleOverride = useMemo(
+    () => (unitScale === "auto" ? undefined : Number(unitScale)),
+    [unitScale],
+  );
+
+  const filteredLayers = useMemo(() => {
+    const layers = parsedDoc?.layers ?? [];
+    const needle = query.trim().toLowerCase();
+    if (!needle) return layers;
+    return layers.filter((layer) => layer.name.toLowerCase().includes(needle));
+  }, [parsedDoc, query]);
+
+  const selectionStats = useMemo(() => {
+    const layers = parsedDoc?.layers ?? [];
+    const picked = new Set(selectedLayerNames);
+    const selectedLayers = layers.filter((layer) => picked.has(layer.name));
+    return {
+      selected: selectedLayers.length,
+      total: layers.length,
+      entities: selectedLayers.reduce((sum, layer) => sum + layer.entityCount, 0),
+    };
+  }, [parsedDoc, selectedLayerNames]);
+
+  // ---- Early return AFTER every hook ----
+  if (!open) return null;
+
+  // ---- Non-hook helpers below this point ----
+  const isZh = !!zh;
+  const selectedSet = new Set(selectedLayerNames);
+  const dwg = dwgInfo;
+
+  const header = (titleZh: string, titleEn: string, subtitle: string) => (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 12,
+        padding: "16px 20px 14px",
+        borderBottom: "1px solid #2a313b",
+        background: "linear-gradient(120deg,#1b2028,#171b21)",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+        <span style={iconBadgeStyle}>
+          <Layers size={18} />
+        </span>
+        <div style={{ minWidth: 0 }}>
+          <h2 style={{ margin: 0, fontSize: 17, fontWeight: 650, letterSpacing: 0.2 }}>
+            {isZh ? titleZh : titleEn}
+          </h2>
+          <p style={{ margin: "3px 0 0", fontSize: 12, color: "#93a0b1", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+            {subtitle}
+          </p>
+        </div>
+      </div>
+      <button type="button" onClick={onClose} title={isZh ? "关闭 (Esc)" : "Close (Esc)"} aria-label={isZh ? "关闭" : "Close"} style={closeButtonStyle}>
+        <X size={16} />
+      </button>
+    </div>
+  );
+
+  const toggleLayer = (name: string) => {
+    setSelectedLayerNames((prev) => (prev.includes(name) ? prev.filter((n) => n !== name) : [...prev, name]));
+  };
+
+  const filteredNames = filteredLayers.map((layer) => layer.name);
+
+  const selectAll = () => setSelectedLayerNames((prev) => Array.from(new Set([...prev, ...filteredNames])));
+
+  const selectVisible = () => {
+    const names = filteredLayers.filter((layer) => layer.visible && !layer.frozen).map((layer) => layer.name);
+    setSelectedLayerNames((prev) => Array.from(new Set([...prev, ...names])));
+  };
+
+  const selectNone = () => setSelectedLayerNames((prev) => prev.filter((n) => !filteredNames.includes(n)));
+
+  const invertSelection = () =>
+    setSelectedLayerNames((prev) => {
+      const next = new Set(prev);
+      for (const name of filteredNames) {
+        if (next.has(name)) next.delete(name);
+        else next.add(name);
+      }
+      return Array.from(next);
+    });
+
+  const handleConfirm = () => {
+    onConfirm({
+      unitScaleOverride,
+      centerToOrigin,
+      includeLayers: selectedLayerNames,
+      curveSegments: 32,
+    });
+  };
+
+  /* ----- DXF layer-picker mode ----- */
+  if (parsedDoc) {
+    return (
+      <div style={overlayStyle} role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+        <div style={panelStyle} role="dialog" aria-modal="true" aria-label={isZh ? "导入 CAD 图层" : "Import CAD Layers"}>
+          {header(isZh ? "导入 CAD 图层" : "Import CAD Layers", isZh ? "导入 CAD 图层" : "Import CAD Layers", fileName)}
+
+          {/* Header summary strip */}
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit,minmax(110px,1fr))",
+              gap: 12,
+              padding: "14px 20px",
+              borderBottom: "1px solid #2a313b",
+              background: "#171c23",
+            }}
+          >
+            <Stat label={isZh ? "文件" : "File"} value={fileName} />
+            <Stat label="AutoCAD" value={parsedDoc.acadVersion} />
+            <Stat label={isZh ? "单位" : "Units"} value={parsedDoc.unitLabel} />
+            <Stat label={isZh ? "图元" : "Entities"} value={String(parsedDoc.entityCount)} />
+            <Stat label={isZh ? "图层" : "Layers"} value={String(parsedDoc.layers.length)} />
+            <Stat label={isZh ? "块" : "Blocks"} value={String(parsedDoc.blocksCount)} />
+          </div>
+
+          {/* Georeferenced coordinate banner */}
+          {parsedDoc.bounds.isGeoreferenced && (
+            <div
+              style={{
+                display: "flex",
+                alignItems: "flex-start",
+                gap: 9,
+                margin: "14px 20px 0",
+                padding: "10px 12px",
+                borderRadius: 8,
+                border: "1px solid #6b5424",
+                background: "rgba(178,132,32,0.12)",
+                color: "#f0c675",
+                fontSize: 12,
+                lineHeight: 1.5,
+              }}
+            >
+              <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+              <span>
+                {isZh
+                  ? "检测到超大测绘坐标（如市政/规划总图）— 已自动勾选「归零到原点」，避免模型远离视口！"
+                  : "Large georeferenced coordinates detected — 'Center to Origin' auto-enabled."}
+              </span>
+            </div>
+          )}
+
+          {/* Import settings row */}
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: 18,
+              padding: "16px 20px",
+              borderBottom: "1px solid #2a313b",
+            }}
+          >
+            <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, color: "#aeb9c8" }}>
+              <Compass size={15} style={{ color: "#7fb0ff" }} />
+              <span style={{ whiteSpace: "nowrap" }}>{isZh ? "单位比例" : "Unit Scale"}</span>
+              <select
+                value={unitScale}
+                onChange={(e) => setUnitScale(e.target.value)}
+                style={{
+                  padding: "6px 9px",
+                  borderRadius: 7,
+                  border: "1px solid #39424f",
+                  background: "#1e242c",
+                  color: "#e6ebf2",
+                  fontSize: 12,
+                  outline: "none",
+                  cursor: "pointer",
+                }}
+              >
+                {unitScaleOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12, color: "#c6d0dc", cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={centerToOrigin}
+                onChange={(e) => setCenterToOrigin(e.target.checked)}
+                style={{ width: 15, height: 15, accentColor: "#5b8cff", cursor: "pointer" }}
+              />
+              <span>{isZh ? "自动归零到原点" : "Center to Origin"}</span>
+            </label>
+          </div>
+
+          {/* Layer toolbar: search + batch actions */}
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "14px 20px 8px" }}>
+            <div style={{ position: "relative", flex: "1 1 220px", minWidth: 180 }}>
+              <Layers
+                size={14}
+                style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: "#7d8b9c", pointerEvents: "none" }}
+              />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={isZh ? "搜索图层名称…" : "Search layers…"}
+                aria-label={isZh ? "搜索图层" : "Search layers"}
+                style={{
+                  width: "100%",
+                  boxSizing: "border-box",
+                  padding: "7px 11px 7px 30px",
+                  borderRadius: 7,
+                  border: "1px solid #39424f",
+                  background: "#1e242c",
+                  color: "#e6ebf2",
+                  fontSize: 12,
+                  outline: "none",
+                }}
+              />
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              <button type="button" onClick={selectAll} style={batchButtonStyle}>
+                <CheckSquare size={13} /> {isZh ? "全选" : "All"}
+              </button>
+              <button type="button" onClick={selectVisible} style={batchButtonStyle}>
+                {isZh ? "可见" : "Visible"}
+              </button>
+              <button type="button" onClick={selectNone} style={batchButtonStyle}>
+                <Square size={13} /> {isZh ? "无" : "None"}
+              </button>
+              <button type="button" onClick={invertSelection} style={batchButtonStyle}>
+                {isZh ? "反选" : "Invert"}
+              </button>
+            </div>
+          </div>
+
+          {/* Interactive CAD layer list */}
+          <div
+            style={{
+              margin: "0 20px",
+              maxHeight: "min(42vh, 380px)",
+              overflowY: "auto",
+              border: "1px solid #2c333e",
+              borderRadius: 8,
+              background: "#12161b",
+            }}
+          >
+            {filteredLayers.length === 0 && (
+              <div style={{ padding: 20, textAlign: "center", fontSize: 12, color: "#7d8b9c" }}>
+                {isZh ? "无匹配图层" : "No matching layers"}
+              </div>
+            )}
+            {filteredLayers.map((layer) => {
+              const checked = selectedSet.has(layer.name);
+              return (
+                <label
+                  key={layer.name}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 9,
+                    padding: "8px 12px",
+                    borderBottom: "1px solid #1e242c",
+                    cursor: "pointer",
+                    background: checked ? "rgba(91,140,255,0.05)" : "transparent",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleLayer(layer.name)}
+                    style={{ width: 15, height: 15, accentColor: "#5b8cff", cursor: "pointer", flexShrink: 0 }}
+                  />
+                  <span
+                    title={`ACI ${layer.aciColor}`}
+                    style={{
+                      width: 14,
+                      height: 14,
+                      borderRadius: 3,
+                      background: layer.colorHex,
+                      border: "1px solid rgba(255,255,255,0.25)",
+                      flexShrink: 0,
+                    }}
+                  />
+                  <span
+                    style={{
+                      ...badgeBase,
+                      padding: "1px 5px",
+                      border: "1px solid #39424f",
+                      background: "#20262f",
+                      color: "#9aa7b8",
+                      flexShrink: 0,
+                    }}
+                  >
+                    ACI {layer.aciColor}
+                  </span>
+                  <span
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      fontSize: 12,
+                      color: checked ? "#e6ebf2" : "#aeb9c8",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {layer.name}
+                  </span>
+                  {!layer.visible && (
+                    <span style={{ ...badgeBase, border: "1px solid #5a3340", background: "#3a2029", color: "#ef8fa5" }}>OFF</span>
+                  )}
+                  {layer.frozen && (
+                    <span style={{ ...badgeBase, border: "1px solid #2f4a63", background: "#1c2c3a", color: "#7fb7ea" }}>
+                      {isZh ? "冻结" : "FROZEN"}
+                    </span>
+                  )}
+                  {layer.locked && (
+                    <span style={{ ...badgeBase, border: "1px solid #5a4b2b", background: "#332b1a", color: "#e0bd6f" }}>
+                      {isZh ? "锁定" : "LOCKED"}
+                    </span>
+                  )}
+                  <span
+                    style={{
+                      padding: "1px 8px",
+                      borderRadius: 999,
+                      border: "1px solid #39424f",
+                      background: "#20262f",
+                      color: "#aeb9c8",
+                      fontSize: 11,
+                      fontVariantNumeric: "tabular-nums",
+                      whiteSpace: "nowrap",
+                      flexShrink: 0,
+                    }}
+                  >
+                    {layer.entityCount}
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+
+          {/* Footer */}
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: 12,
+              padding: "16px 20px 18px",
+              marginTop: 14,
+              borderTop: "1px solid #2a313b",
+              background: "linear-gradient(120deg,#1b2028,#171b21)",
+            }}
+          >
+            <span style={{ fontSize: 12, color: "#93a0b1" }}>
+              {isZh
+                ? `已选 ${selectionStats.selected} / ${selectionStats.total} 图层 · 约 ${selectionStats.entities} 个图元`
+                : `${selectionStats.selected} / ${selectionStats.total} layers selected`}
+            </span>
+            <div style={{ display: "flex", gap: 9 }}>
+              <button
+                type="button"
+                onClick={onClose}
+                style={{ ...batchButtonStyle, padding: "8px 16px", fontSize: 13 }}
+              >
+                {isZh ? "取消" : "Cancel"}
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirm}
+                disabled={selectionStats.selected === 0}
+                style={{
+                  ...batchButtonStyle,
+                  padding: "8px 16px",
+                  fontSize: 13,
+                  fontWeight: 600,
+                  borderColor: "#3d6fd6",
+                  background: selectionStats.selected === 0 ? "#2a2f38" : "linear-gradient(160deg,#3f6fd6,#2f56ac)",
+                  color: selectionStats.selected === 0 ? "#6b7787" : "#ffffff",
+                  cursor: selectionStats.selected === 0 ? "not-allowed" : "pointer",
+                }}
+              >
+                <Upload size={15} /> {isZh ? "导入 CAD" : "Import CAD"}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  /* ----- Binary DWG diagnostic mode ----- */
+  if (dwg?.isDwg) {
+    return (
+      <div style={overlayStyle} role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+        <div style={{ ...panelStyle, width: "min(640px, 95vw)" }} role="dialog" aria-modal="true" aria-label={isZh ? "DWG 文件诊断" : "DWG Diagnostic"}>
+          {header(isZh ? "无法直接导入 DWG" : "DWG Cannot Be Imported Directly", isZh ? "二进制 DWG 诊断" : "Binary DWG Diagnostic", fileName)}
+
+          <div style={{ padding: "26px 24px 8px", display: "flex", flexDirection: "column", alignItems: "center", gap: 14, textAlign: "center" }}>
+            <span
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                width: 58,
+                height: 58,
+                borderRadius: 14,
+                border: "1px solid #6b5424",
+                background: "rgba(178,132,32,0.12)",
+                color: "#f0c675",
+              }}
+            >
+              <AlertTriangle size={28} />
+            </span>
+
+            <span
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 7,
+                padding: "5px 12px",
+                borderRadius: 999,
+                border: "1px solid #3a4553",
+                background: "#20262f",
+                color: "#c6d0dc",
+                fontSize: 12,
+                fontFamily: "Consolas, Menlo, monospace",
+              }}
+            >
+              <Compass size={14} style={{ color: "#7fb0ff" }} />
+              {dwg.versionCode} · {dwg.releaseName}
+            </span>
+
+            <p style={{ margin: 0, maxWidth: 520, fontSize: 13, lineHeight: 1.7, color: "#c6d0dc" }}>
+              {isZh ? dwg.hintZh : dwg.hintEn}
+            </p>
+
+            <div
+              style={{
+                display: "flex",
+                alignItems: "flex-start",
+                gap: 10,
+                width: "100%",
+                maxWidth: 540,
+                marginTop: 4,
+                padding: "13px 15px",
+                borderRadius: 9,
+                border: "1px solid #2f4a63",
+                background: "rgba(64,128,200,0.09)",
+                textAlign: "left",
+              }}
+            >
+              <FileCode2 size={18} style={{ flexShrink: 0, color: "#7fb7ea", marginTop: 1 }} />
+              <span style={{ fontSize: 12, lineHeight: 1.65, color: "#b8cde3" }}>
+                {isZh
+                  ? "提示：TOMO3D 的纯 Rust CAD 引擎原生支持 .dxf（R12–R2018+），完整保留图层、块、圆弧、样条曲线与 3DFace！请在 AutoCAD 中将此 .dwg 另存为 .dxf 后重试（Desktop 端亦可借助 ODA / LibreDWG 转换）。"
+                  : "Tip: TOMO3D's pure-Rust CAD engine opens .dxf (R12–R2018+) natively with full layers, blocks, arcs, splines and 3DFaces! Save this .dwg as .dxf in AutoCAD and retry (Desktop can also convert via ODA / LibreDWG)."}
+              </span>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "flex-end", padding: "18px 24px" }}>
+            <button type="button" onClick={onClose} style={{ ...batchButtonStyle, padding: "8px 18px", fontSize: 13 }}>
+              {isZh ? "关闭" : "Close"}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  /* ----- Fallback: nothing parsed and no binary-DWG info ----- */
+  return (
+    <div style={overlayStyle} role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div style={{ ...panelStyle, width: "min(520px, 95vw)" }} role="dialog" aria-modal="true" aria-label={isZh ? "导入 CAD" : "Import CAD"}>
+        {header(isZh ? "导入 CAD" : "Import CAD", isZh ? "导入 CAD" : "Import CAD", fileName)}
+        <div style={{ padding: "40px 24px", textAlign: "center", color: "#93a0b1", fontSize: 13, lineHeight: 1.6 }}>
+          <FileCode2 size={30} style={{ color: "#5b6b7d", marginBottom: 12 }} />
+          <div>{isZh ? "尚未解析到可导入的 CAD 文档。" : "No CAD document has been parsed yet."}</div>
+        </div>
+        <div style={{ display: "flex", justifyContent: "flex-end", padding: "16px 24px" }}>
+          <button type="button" onClick={onClose} style={{ ...batchButtonStyle, padding: "8px 18px", fontSize: 13 }}>
+            {isZh ? "关闭" : "Close"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default CadImportModal;

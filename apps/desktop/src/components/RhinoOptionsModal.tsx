@@ -41,6 +41,15 @@ import { formatRhinoAliasText, parseRhinoAliasText } from "../rhino/options";
 import type { RhinoOptionsState, RhinoUnitSystem } from "../types/blueprint";
 import { t } from "../i18n/index";
 import type { AppLanguage } from "../i18n/index";
+import {
+  QUALITY_PRESETS,
+  loadGraphicsQuality,
+  saveGraphicsQuality,
+} from "../viewport/graphicsQuality";
+import type { GraphicsQualityPreset, GraphicsQualitySettings } from "../viewport/graphicsQuality";
+
+/** Fired on `window` whenever graphics quality changes so Viewport3D / App re-apply it live. */
+export const GRAPHICS_QUALITY_EVENT = "tomo:graphics-quality-changed";
 
 export interface RhinoOptionsModalProps {
   open: boolean;
@@ -458,6 +467,15 @@ export default function RhinoOptionsModal({
   const [feedback, setFeedback] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const aliasTxtFileRef = useRef<HTMLInputElement | null>(null);
+  const [gfx, setGfx] = useState<GraphicsQualitySettings>(() => loadGraphicsQuality());
+
+  // Persist + broadcast graphics quality (resolution / LOD / clouds / UI scale)
+  // so Viewport3D and App apply it immediately in real time.
+  const updateGfx = (next: GraphicsQualitySettings) => {
+    setGfx(next);
+    saveGraphicsQuality(next);
+    window.dispatchEvent(new CustomEvent(GRAPHICS_QUALITY_EVENT, { detail: next }));
+  };
 
   // Keep the checkbox in sync with the Arch Inspector's BIM toggle.
   useEffect(() => {
@@ -659,8 +677,126 @@ export default function RhinoOptionsModal({
     </>
   );
 
+  const segStyle = (active: boolean): CSSProperties => ({
+    cursor: "pointer",
+    borderRadius: "6px",
+    padding: "5px 10px",
+    fontSize: "12px",
+    fontWeight: active ? 700 : 500,
+    color: active ? "#ffffff" : "#c3cdd9",
+    background: active ? "#2563eb" : "#141a22",
+    border: active ? "1px solid #4da3ff" : "1px solid #39434f",
+  });
+  const segWrap: CSSProperties = { display: "inline-flex", flexWrap: "wrap", gap: "6px" };
+
+  const GFX_PRESETS: { id: GraphicsQualityPreset; label: string }[] = [
+    { id: "low", label: lang === "zh-CN" ? "Low 省电" : "Low" },
+    { id: "medium", label: lang === "zh-CN" ? "Medium 均衡" : "Medium" },
+    { id: "high", label: lang === "zh-CN" ? "High 建筑精模" : "High" },
+    { id: "ultra", label: lang === "zh-CN" ? "Ultra 影视级" : "Ultra" },
+  ];
+
   const paneRender = (
     <>
+      <div style={S.card}>
+        <div style={S.cardTitle}>{lang === "zh-CN" ? "画质与渲染引擎 / Graphics Quality & LOD" : "Graphics Quality & LOD"}</div>
+        <Row label={lang === "zh-CN" ? "画质预设" : "Quality preset"}>
+          <span style={segWrap}>
+            {GFX_PRESETS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                aria-pressed={gfx.preset === p.id}
+                style={segStyle(gfx.preset === p.id)}
+                onClick={() => updateGfx({ ...QUALITY_PRESETS[p.id], uiScale: gfx.uiScale })}
+              >
+                {p.label}
+              </button>
+            ))}
+          </span>
+        </Row>
+        <Row label={lang === "zh-CN" ? "渲染分辨率缩放" : "Render resolution scale"}>
+          <span style={segWrap}>
+            {[0.5, 0.75, 1, 1.25, 1.5, 2].map((s) => (
+              <button
+                key={s}
+                type="button"
+                aria-pressed={gfx.renderScale === s}
+                style={segStyle(gfx.renderScale === s)}
+                onClick={() => updateGfx({ ...gfx, renderScale: s })}
+              >
+                {Math.round(s * 100)}%
+              </button>
+            ))}
+          </span>
+        </Row>
+        <Row label={lang === "zh-CN" ? "动态降采样（保 60fps）" : "Dynamic resolution (60fps)"}>
+          <Toggle
+            label={lang === "zh-CN" ? "动态降采样" : "Dynamic resolution"}
+            checked={gfx.dynamicResolution}
+            onChange={(v) => updateGfx({ ...gfx, dynamicResolution: v })}
+          />
+        </Row>
+        <Row label={lang === "zh-CN" ? "阴影贴图分辨率" : "Shadow map resolution"}>
+          <span style={segWrap}>
+            {([0, 1024, 2048, 4096] as const).map((s) => (
+              <button
+                key={s}
+                type="button"
+                aria-pressed={gfx.shadowMapSize === s}
+                style={segStyle(gfx.shadowMapSize === s)}
+                onClick={() => updateGfx({ ...gfx, shadowMapSize: s })}
+              >
+                {s === 0 ? (lang === "zh-CN" ? "关闭" : "Off") : s}
+              </button>
+            ))}
+          </span>
+        </Row>
+        <Row label={lang === "zh-CN" ? "自适应 LOD 与小特征剔除" : "Adaptive LOD & small-feature culling"}>
+          <Toggle
+            label={lang === "zh-CN" ? "自适应 LOD" : "Adaptive LOD"}
+            checked={gfx.lodEnabled}
+            onChange={(v) => updateGfx({ ...gfx, lodEnabled: v })}
+          />
+        </Row>
+        <SliderRow
+          label={lang === "zh-CN" ? "LOD 边缘剔除阈值" : "LOD edge cull threshold"}
+          value={gfx.lodEdgeCullPx}
+          min={4}
+          max={64}
+          step={1}
+          unit="px"
+          onChange={(v) => updateGfx({ ...gfx, lodEdgeCullPx: Math.round(v) })}
+        />
+        <Row label={lang === "zh-CN" ? "程序化体积云天空盒" : "Volumetric clouds & atmospheric sky"}>
+          <Toggle
+            label={lang === "zh-CN" ? "体积云" : "Volumetric clouds"}
+            checked={gfx.volumetricClouds}
+            onChange={(v) => updateGfx({ ...gfx, volumetricClouds: v })}
+          />
+        </Row>
+        <SliderRow
+          label={lang === "zh-CN" ? "云量覆盖" : "Cloud coverage"}
+          value={gfx.cloudCoverage}
+          min={0}
+          max={1}
+          step={0.01}
+          onChange={(v) => updateGfx({ ...gfx, cloudCoverage: v })}
+        />
+        <SliderRow
+          label={lang === "zh-CN" ? "云层漂移速度" : "Cloud drift speed"}
+          value={gfx.cloudSpeed}
+          min={0}
+          max={2}
+          step={0.05}
+          onChange={(v) => updateGfx({ ...gfx, cloudSpeed: v })}
+        />
+        <p style={S.hint}>
+          {lang === "zh-CN"
+            ? "画质设置实时应用到视口：分辨率、阴影、远景 LOD、体积云与界面缩放即时生效。"
+            : "Graphics settings apply to the viewport live: resolution, shadows, distance LOD, volumetric clouds and UI scale update immediately."}
+        </p>
+      </div>
       <div style={S.card}>
         <div style={S.cardTitle}>{tr("options.render.title", "Sun Study — Directional Light")}</div>
         <SliderRow label={tr("options.render.elevation", "Sun Elevation")} value={options.render.sunElevationDeg} min={5} max={85} step={1} unit="°"
@@ -747,9 +883,43 @@ export default function RhinoOptionsModal({
     </div>
   );
 
+  const UI_SCALE_OPTIONS: { value: number; label: string }[] = [
+    { value: 0, label: lang === "zh-CN" ? "自动 Auto (2K/4K)" : "Auto (2K/4K)" },
+    { value: 1.0, label: "100%" },
+    { value: 1.15, label: "115%" },
+    { value: 1.25, label: "125%" },
+    { value: 1.4, label: "140%" },
+  ];
+
   const paneAppearance = (
-    <div style={S.card}>
-      <div style={S.cardTitle}>{tr("options.appearance.title", "Appearance")}</div>
+    <>
+      <div style={S.card}>
+        <div style={S.cardTitle}>
+          {lang === "zh-CN" ? "高分屏 UI 缩放 / High-DPI Display Scaling (2K / 4K)" : "High-DPI Display Scaling (2K / 4K)"}
+        </div>
+        <Row label={lang === "zh-CN" ? "界面缩放比例" : "Interface scale"}>
+          <span style={segWrap}>
+            {UI_SCALE_OPTIONS.map((o) => (
+              <button
+                key={o.value}
+                type="button"
+                aria-pressed={gfx.uiScale === o.value}
+                style={segStyle(gfx.uiScale === o.value)}
+                onClick={() => updateGfx({ ...gfx, uiScale: o.value })}
+              >
+                {o.label}
+              </button>
+            ))}
+          </span>
+        </Row>
+        <p style={S.hint}>
+          {lang === "zh-CN"
+            ? "自动会按屏幕宽度适配 2K/4K 与超宽屏；也可手动固定缩放，一键放大整个 TOMO3D 界面。"
+            : "Auto adapts to 2K/4K and ultrawide monitors by viewport width; pick a fixed scale to resize the whole TOMO3D interface in one click."}
+        </p>
+      </div>
+      <div style={S.card}>
+        <div style={S.cardTitle}>{tr("options.appearance.title", "Appearance")}</div>
       <Row label="Language / 语言" hint={tr("options.appearance.languageHint", "Interface language — applies live to the top bar, sidebar flyouts, command bar, inspector and status bar.")}>
         <select value={lang}
           onChange={(e) => patchAppearance({ language: e.target.value as AppLanguage })}
@@ -797,7 +967,8 @@ export default function RhinoOptionsModal({
         onChange={(v) => patchAppearance({ subObjectColor: v })} />
       <ColorRow label={tr("options.appearance.accentColor", "Accent color")} value={options.appearance.accentColor}
         onChange={(v) => patchAppearance({ accentColor: v })} />
-    </div>
+      </div>
+    </>
   );
 
   const paneDisplay = (

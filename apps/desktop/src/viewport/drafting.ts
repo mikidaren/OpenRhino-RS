@@ -1075,13 +1075,57 @@ function dominantPlane(boundary: Vec3[]): { dropAxis: "x" | "y" | "z"; axes: ["x
   return { dropAxis: "x", axes: ["y", "z"] };
 }
 
-export function buildDraftingGroup(annotations: DraftingAnnotation[]): THREE.Group {
+/**
+ * Primary anchor point of an annotation, used for hit helpers and to seat the
+ * Gumball cleanly on a selected Dot/Text/Leader/Dim.
+ */
+export function annotationAnchorPosition(ann: DraftingAnnotation): [number, number, number] {
+  const toTuple = (p: Vec3): [number, number, number] => [p.x, p.y, p.z];
+  switch (ann.kind) {
+    case "dot":
+      return toTuple(ann.position);
+    case "text":
+      return toTuple(ann.insertion);
+    case "leader":
+      return toTuple(ann.points[0] ?? v3(0, 0, 0));
+    case "dim_linear":
+    case "dim_aligned":
+    case "dim_rotated":
+      return toTuple(lerpVec(ann.p1, ann.p2, 0.5));
+    case "dim_angle":
+      return toTuple(ann.vertex);
+    case "dim_radius":
+    case "dim_diameter":
+      return toTuple(ann.center);
+    case "hatch":
+    case "dim_area":
+    case "dim_volume":
+      return toTuple(centroidOrZero(ann.boundary));
+    case "revcloud":
+      return toTuple(centroidOrZero(ann.points));
+    case "centermark":
+      return toTuple(ann.center);
+    default:
+      return [0, 0, 0];
+  }
+}
+
+function centroidOrZero(points: Vec3[]): Vec3 {
+  if (points.length === 0) return v3(0, 0, 0);
+  const sum = points.reduce((s, p) => add(s, p), v3(0, 0, 0));
+  return mul(sum, 1 / points.length);
+}
+
+export function buildDraftingGroup(
+  annotations: DraftingAnnotation[],
+  selectedAnnotationId?: string | null,
+): THREE.Group {
   const root = new THREE.Group();
   root.name = "draftingGroup";
 
   for (const ann of annotations) {
     const b = new DraftingBuilder();
-    const selected = ann.selected === true;
+    const selected = ann.selected === true || (selectedAnnotationId != null && ann.id === selectedAnnotationId);
     const color = selected ? SELECTED_COLOR : DIM_COLOR;
     const textH = 1;
 
@@ -1307,6 +1351,22 @@ export function buildDraftingGroup(annotations: DraftingAnnotation[]): THREE.Gro
     }
 
     b.finish(selected);
+
+    /* Invisible hit-sphere at the annotation's primary anchor point. */
+    const [ax, ay, az] = annotationAnchorPosition(ann);
+    const hitSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(0.9, 10, 8),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+    );
+    hitSphere.position.set(ax, ay, az);
+    hitSphere.userData.annotationId = ann.id;
+    hitSphere.userData.isHitHelper = true;
+    b.group.add(hitSphere);
+
+    b.group.userData.annotationId = ann.id;
+    b.group.traverse((obj) => {
+      obj.userData.annotationId = ann.id;
+    });
     root.add(b.group);
   }
   return root;

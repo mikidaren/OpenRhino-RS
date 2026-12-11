@@ -566,6 +566,14 @@ const en: Record<string, string> = {
   "showcase.kinetic": "Showcase: Kinetic Stadium",
   "showcase.unite": "Showcase: Modernist Slab (Unité)",
   "showcase.som": "Showcase: Fluted Tower (SOM 28&7)",
+
+  // ---- TOMO3D branding / showcase gallery / graphics options ----
+  "app.brand": "TOMO3D",
+  "menu.gallery": "Showcase Gallery",
+  "menu.graphics": "Graphics & LOD",
+  "options.graphics.title": "Graphics Quality, LOD & Volumetric Clouds",
+  "options.uiScale.title": "High-DPI Display Scale (2K / 4K)",
+  "gh.ribbon.bake": "Bake",
 };
 
 const zhCN: Record<string, string> = {
@@ -1123,6 +1131,14 @@ const zhCN: Record<string, string> = {
   "showcase.kinetic": "案例：可动表皮体育场",
   "showcase.unite": "案例：现代主义集合住宅",
   "showcase.som": "案例：槽纹陶土商业塔楼",
+
+  // ---- TOMO3D 品牌 / 案例画廊 / 画质选项 ----
+  "app.brand": "TOMO3D 图谋",
+  "menu.gallery": "案例画廊",
+  "menu.graphics": "画质与光影",
+  "options.graphics.title": "画质预设、LOD 与体积云",
+  "options.uiScale.title": "高分屏界面缩放 (2K / 4K)",
+  "gh.ribbon.bake": "烘焙到场景",
 };
 
 export const TRANSLATIONS: Record<AppLanguage, Record<string, string>> = {

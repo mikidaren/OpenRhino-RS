@@ -25,6 +25,11 @@ export interface RhinoLayerPanelProps {
   onShowAll?: () => void;
   onUnlockAll?: () => void;
   onSelectLayerObjects?: (name: string) => void;
+  /** Wave C-1E: isolate a single layer (LayIso). */
+  onIsolateLayer?: (name: string) => void;
+  /** Wave C-1E: optional CAD quick actions. */
+  onImportCad?: () => void;
+  onExportCad?: () => void;
   /** Q-21B: saved layer states shown as restore/delete chips. */
   layerStates?: readonly SavedLayerState[];
   onSaveLayerState?: (name: string) => void;
@@ -102,6 +107,19 @@ function toolbarButton(disabled: boolean): CSSProperties {
   };
 }
 
+/** Slightly wider toolbar button used for the optional CAD quick actions. */
+function toolbarTextButton(disabled: boolean): CSSProperties {
+  return {
+    ...toolbarButton(disabled),
+    width: "auto",
+    minWidth: 0,
+    height: 22,
+    padding: "0 6px",
+    fontSize: 10,
+    whiteSpace: "nowrap",
+  };
+}
+
 const SEARCH_ROW_STYLE: CSSProperties = {
   display: "flex",
   alignItems: "center",
@@ -133,6 +151,9 @@ export function RhinoLayerPanel({
   onShowAll,
   onUnlockAll,
   onSelectLayerObjects,
+  onIsolateLayer,
+  onImportCad,
+  onExportCad,
   layerStates,
   onSaveLayerState,
   onRestoreLayerState,
@@ -252,6 +273,36 @@ export function RhinoLayerPanel({
         >
           🔓
         </button>
+        {onImportCad && (
+          <button
+            type="button"
+            data-testid="layer-import-cad"
+            style={toolbarTextButton(false)}
+            title={
+              zh
+                ? "导入 AutoCAD DXF/DWG 图层与图元"
+                : "Import AutoCAD DXF/DWG layers & geometry"
+            }
+            aria-label={zh ? "导入 CAD" : "Import DXF"}
+            onClick={() => onImportCad()}
+          >
+            {zh ? "导入 CAD" : "Import DXF"}
+          </button>
+        )}
+        {onExportCad && (
+          <button
+            type="button"
+            data-testid="layer-export-cad"
+            style={toolbarTextButton(false)}
+            title={
+              zh ? "按当前图层导出 AutoCAD DXF" : "Export scene/selection to AutoCAD DXF"
+            }
+            aria-label={zh ? "导出 DXF" : "Export DXF"}
+            onClick={() => onExportCad()}
+          >
+            {zh ? "导出 DXF" : "Export DXF"}
+          </button>
+        )}
       </div>
 
       {/* ── Q-21B: Layer States manager (save / restore / delete) ──── */}
@@ -680,6 +731,7 @@ export function RhinoLayerPanel({
               {/* Object count — click selects every object on the layer */}
               <button
                 type="button"
+                data-testid="layer-select-objects"
                 title={
                   onSelectLayerObjects && count > 0
                     ? zh
@@ -745,6 +797,34 @@ export function RhinoLayerPanel({
               >
                 👁
               </button>
+
+              {/* Wave C-1G: Isolate layer (LayIso) */}
+              {onIsolateLayer && (
+                <button
+                  type="button"
+                  data-testid="layer-isolate"
+                  title={zh ? "仅显示此图层 (LayIso)" : "Isolate this layer (LayIso)"}
+                  aria-label={`${zh ? "隔离图层" : "Isolate layer"} ${layer.name}`}
+                  onClick={(e) => { e.stopPropagation(); onIsolateLayer(layer.name); }}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    width: 22,
+                    height: 20,
+                    padding: 0,
+                    border: "none",
+                    borderRadius: 3,
+                    background: "transparent",
+                    color: "#9fb0c4",
+                    fontSize: 11,
+                    lineHeight: 1,
+                    cursor: "pointer",
+                  }}
+                >
+                  ◎
+                </button>
+              )}
 
               {/* Lock */}
               <button

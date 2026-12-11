@@ -352,6 +352,37 @@ fn install_freecad_macro(custom_macro_dir: Option<String>) -> Result<String, Str
     Ok(installed.to_string_lossy().into_owned())
 }
 
+#[tauri::command]
+fn cad_inspect_dxf(dxf_text: String) -> Result<tomo_cad::CadDocument, String> {
+    tomo_cad::inspect_dxf(&dxf_text).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cad_import_dxf(
+    dxf_text: String,
+    options: Option<tomo_cad::CadImportOptions>,
+) -> Result<tomo_cad::CadScenePayload, String> {
+    let opts = options.unwrap_or_default();
+    tomo_cad::import_dxf_to_scene(&dxf_text, &opts).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cad_export_dxf(
+    curves: Vec<tomo_cad::CadSceneCurve>,
+    meshes: Vec<tomo_cad::CadSceneMesh>,
+    texts: Vec<tomo_cad::CadSceneText>,
+    layers: Vec<tomo_cad::CadSceneLayer>,
+    options: Option<tomo_cad::CadExportOptions>,
+) -> String {
+    let opts = options.unwrap_or_default();
+    tomo_cad::export_scene_to_dxf(&curves, &meshes, &texts, &layers, &opts)
+}
+
+#[tauri::command]
+fn cad_inspect_dwg(bytes: Vec<u8>) -> tomo_cad::DwgHeaderInfo {
+    tomo_cad::inspect_dwg_bytes(&bytes)
+}
+
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -378,7 +409,11 @@ pub fn run() {
             freecad_sync,
             freecad_boolean,
             install_freecad_macro,
-            push_pull_mesh
+            push_pull_mesh,
+            cad_inspect_dxf,
+            cad_import_dxf,
+            cad_export_dxf,
+            cad_inspect_dwg
         ])
         .run(tauri::generate_context!())
         .expect("error while running OpenRhino-RS");

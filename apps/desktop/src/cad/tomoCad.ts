@@ -1,0 +1,1414 @@
+import type { CurveData, TriMeshData, Vec3 } from "../types/blueprint";
+import type { DraftingAnnotation } from "../viewport/drafting";
+
+/* ============================================================
+ * Wave C-1C — Pure-TypeScript Native CAD Engine + Rust Tauri Bridge
+ * Self-contained: ACI palette, DWG header inspection, ASCII DXF
+ * R12..R2018+ parse/export, unit handling, layer helpers.
+ * No Math.random() anywhere — all IDs are deterministic.
+ * ============================================================ */
+
+type P3 = [number, number, number];
+type Token = { code: number; value: string };
+type Rgb = [number, number, number];
+
+/* ------------------------- small math helpers ------------------------- */
+
+const DEG2RAD = Math.PI / 180;
+const RAD2DEG = 180 / Math.PI;
+const TAU = Math.PI * 2;
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function hsvToRgb(h: number, s: number, v: number): Rgb {
+  h = ((h % 1) + 1) % 1;
+  s = clamp01(s);
+  v = clamp01(v);
+  const i = Math.floor(h * 6);
+  const f = h * 6 - i;
+  const p = v * (1 - s);
+  const q = v * (1 - f * s);
+  const t = v * (1 - (1 - f) * s);
+  let r = 0, g = 0, b = 0;
+  switch (i % 6) {
+    case 0: r = v; g = t; b = p; break;
+    case 1: r = q; g = v; b = p; break;
+    case 2: r = p; g = v; b = t; break;
+    case 3: r = p; g = q; b = v; break;
+    case 4: r = t; g = p; b = v; break;
+    default: r = v; g = p; b = q; break;
+  }
+  return [Math.round(r * 255), Math.round(g * 255), Math.round(b * 255)];
+}
+
+function toP3(v: any, zDefault = 0): P3 {
+  if (Array.isArray(v)) {
+    return [num(v[0]), num(v[1]), v.length > 2 ? num(v[2]) : zDefault];
+  }
+  if (v && typeof v === "object") {
+    const x = num(v.x ?? v[0]);
+    const y = num(v.y ?? v[1]);
+    const z = v.z !== undefined ? num(v.z) : v[2] !== undefined ? num(v[2]) : zDefault;
+    return [x, y, z];
+  }
+  return [0, 0, zDefault];
+}
+
+function num(v: any, def = 0): number {
+  const n = typeof v === "number" ? v : parseFloat(String(v ?? ""));
+  return Number.isFinite(n) ? n : def;
+}
+
+function pad4(n: number): string {
+  return String(n).padStart(5, "0");
+}
+
+/* ============================================================
+ * 1. AutoCAD ACI 256-color palette
+ * ============================================================ */
+
+const ACI_STANDARD: Record<number, Rgb> = {
+  1: [255, 0, 0],
+  2: [255, 255, 0],
+  3: [0, 255, 0],
+  4: [0, 255, 255],
+  5: [0, 0, 255],
+  6: [255, 0, 255],
+  7: [230, 234, 240],
+  8: [128, 128, 128],
+  9: [192, 192, 192],
+};
+
+export function aciToRgb(aci: number): Rgb {
+  let a = Math.abs(Math.round(num(aci)));
+  if (a === 7) return [230, 234, 240];
+  if (a === 0) return [0, 0, 0];
+  if (a <= 9) return (ACI_STANDARD[a] ?? [255, 255, 255]).slice() as Rgb;
+  if (a >= 250) {
+    const g = Math.round(((a - 250) * 255) / 5);
+    return [g, g, g];
+  }
+  // 10..249: 24 hue bands x 10 shade levels.
+  const i = a - 10;
+  const band = Math.floor(i / 10);
+  const shade = i % 10;
+  const hue = (band * 15) % 360;
+  const lightLevels = [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.0, 1.0];
+  const satLevels = [1, 1, 1, 1, 1, 1, 1, 1, 0.75, 0.5];
+  return hsvToRgb(hue / 360, satLevels[shade] ?? 1, lightLevels[shade] ?? 1);
+}
+
+export function aciToHex(aci: number): string {
+  const [r, g, b] = aciToRgb(aci);
+  return (
+    "#" +
+    [r, g, b]
+      .map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, "0"))
+      .join("")
+  );
+}
+
+export function rgbToAci(rgb: Rgb | number[]): number {
+  const [r, g, b] = toP3(rgb, 0);
+  let best = 7;
+  let bestDist = Infinity;
+  for (let a = 1; a <= 255; a++) {
+    const c = aciToRgb(a);
+    const d = (c[0] - r) ** 2 + (c[1] - g) ** 2 + (c[2] - b) ** 2;
+    if (d < bestDist) {
+      bestDist = d;
+      best = a;
+    }
+  }
+  return best;
+}
+
+export function trueColorToRgb(code420: number): Rgb {
+  const c = Math.max(0, Math.min(0xffffff, Math.round(num(code420))));
+  return [(c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff];
+}
+
+function hexToRgb(s: string): Rgb | null {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(s ?? "").trim());
+  if (!m) return null;
+  const v = parseInt(m[1], 16);
+  return [(v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff];
+}
+
+function colorToAciAndTrue(color: string | Rgb | number[] | undefined): { aci: number; trueColor?: number } {
+  if (color === undefined || color === null) return { aci: 7 };
+  if (typeof color === "string") {
+    const rgb = hexToRgb(color);
+    if (!rgb) return { aci: 7 };
+    const tc = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
+    return { aci: rgbToAci(rgb), trueColor: tc };
+  }
+  const rgb: Rgb = [num(color[0]), num(color[1]), num(color[2])];
+  const tc = (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
+  return { aci: rgbToAci(rgb), trueColor: tc };
+}
+
+/* ============================================================
+ * 2. DWG header inspector
+ * ============================================================ */
+
+export interface DwgHeaderInfo {
+  isDwg: boolean;
+  versionCode: string;
+  releaseName: string;
+  hintEn: string;
+  hintZh: string;
+}
+
+interface DwgRelease {
+  name: string;
+  en: string;
+  zh: string;
+}
+
+const DWG_VERSIONS: Record<string, DwgRelease> = {
+  AC1006: { name: "AutoCAD R10", en: "AutoCAD Release 10 (1988)", zh: "AutoCAD R10（1988）" },
+  AC1009: { name: "AutoCAD R12", en: "AutoCAD Release 12 (1992)", zh: "AutoCAD R12（1992）" },
+  AC1012: { name: "AutoCAD R13", en: "AutoCAD Release 13 (1994)", zh: "AutoCAD R13（1994）" },
+  AC1014: { name: "AutoCAD R14", en: "AutoCAD Release 14 (1997)", zh: "AutoCAD R14（1997）" },
+  AC1015: { name: "AutoCAD 2000", en: "AutoCAD 2000 / 2000i / 2002", zh: "AutoCAD 2000 / 2000i / 2002" },
+  AC1018: { name: "AutoCAD 2004", en: "AutoCAD 2004 / 2005 / 2006", zh: "AutoCAD 2004 / 2005 / 2006" },
+  AC1021: { name: "AutoCAD 2007", en: "AutoCAD 2007 / 2008 / 2009", zh: "AutoCAD 2007 / 2008 / 2009" },
+  AC1024: { name: "AutoCAD 2010", en: "AutoCAD 2010 / 2011 / 2012", zh: "AutoCAD 2010 / 2011 / 2012" },
+  AC1027: { name: "AutoCAD 2013", en: "AutoCAD 2013 / 2014 / 2015 / 2016", zh: "AutoCAD 2013 / 2014 / 2015 / 2016" },
+  AC1032: { name: "AutoCAD 2018", en: "AutoCAD 2018 / 2019 / 2020 / 2021 / 2022 / 2023 / 2024 / 2025 / 2026", zh: "AutoCAD 2018–2026" },
+};
+
+function dwgSignature(bytes: Uint8Array | ArrayBuffer | number[]): string {
+  const arr: Uint8Array | number[] = bytes instanceof Uint8Array ? bytes : bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes;
+  let s = "";
+  for (let i = 0; i < Math.min(6, arr.length); i++) s += String.fromCharCode(arr[i] & 0xff);
+  return s;
+}
+
+export function inspectDwgBytes(bytes: Uint8Array): DwgHeaderInfo {
+  const sig = dwgSignature(bytes).toUpperCase();
+  const versionCode = DWG_VERSIONS[sig] ? sig : "";
+  const release = versionCode ? DWG_VERSIONS[versionCode] : undefined;
+  return {
+    isDwg: !!versionCode,
+    versionCode,
+    releaseName: release ? release.name : "Unknown DWG",
+    hintEn: release ? release.en : "Unrecognized or non-DWG file signature.",
+    hintZh: release ? release.zh : "无法识别的 DWG 签名或非 DWG 文件。",
+  };
+}
+
+export function isBinaryDwg(bytes: Uint8Array): boolean {
+  return inspectDwgBytes(bytes).isDwg;
+}
+
+/* ============================================================
+ * 3. CAD units & public types
+ * ============================================================ */
+
+export type CadUnitCode = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+
+const INSUNITS_METERS: Record<number, number> = {
+  0: 1, // unitless -> treat as meters (default)
+  1: 0.0254, // inches
+  2: 0.3048, // feet
+  3: 1609.344, // miles
+  4: 0.001, // millimeters
+  5: 0.01, // centimeters
+  6: 1, // meters
+  7: 1000, // kilometers
+  8: 0.0000254, // microinches
+  9: 0.000254, // mils
+  10: 0.9144, // yards
+  11: 1e-10, // angstroms
+  12: 1e-9, // nanometers
+  13: 1e-6, // microns
+  14: 0.1, // decimeters
+  15: 10, // decameters
+  16: 100, // hectometers
+  17: 1e9, // gigameters
+  18: 149597870700, // astronomical units
+  19: 9.4607304725808e15, // light years
+  20: 3.085677581491367e16, // parsecs
+};
+
+export function insunitsToMeters(code: number): number {
+  return INSUNITS_METERS[Math.round(num(code))] ?? 1;
+}
+
+export function insunitsLabel(code: number): string {
+  const labels: Record<number, string> = {
+    0: "Unitless",
+    1: "Inches",
+    2: "Feet",
+    3: "Miles",
+    4: "Millimeters",
+    5: "Centimeters",
+    6: "Meters",
+    7: "Kilometers",
+    8: "Microinches",
+    9: "Mils",
+    10: "Yards",
+    11: "Angstroms",
+    12: "Nanometers",
+    13: "Microns",
+    14: "Decimeters",
+    15: "Decameters",
+    16: "Hectometers",
+    17: "Gigameters",
+    18: "Astronomical units",
+    19: "Light years",
+    20: "Parsecs",
+  };
+  return labels[Math.round(num(code))] ?? "Unitless";
+}
+
+export interface CadLayerSummary {
+  name: string;
+  aciColor: number;
+  rgb: Rgb;
+  colorHex: string;
+  visible: boolean;
+  frozen: boolean;
+  locked: boolean;
+  linetype: string;
+  entityCount: number;
+}
+
+export interface CadBounds {
+  min: P3;
+  max: P3;
+  valid: boolean;
+  isGeoreferenced: boolean;
+}
+
+export interface CadEntity {
+  kind: string;
+  layer: string;
+  aci: number;
+  truecolor?: number;
+  start?: P3;
+  end?: P3;
+  vertices?: Array<{ p: P3; bulge: number }>;
+  closed?: boolean;
+  center?: P3;
+  radius?: number;
+  startAngle?: number;
+  endAngle?: number;
+  majorAxis?: P3;
+  minorRatio?: number;
+  controlPoints?: P3[];
+  fitPoints?: P3[];
+  degree?: number;
+  position?: P3;
+  text?: string;
+  height?: number;
+  rotation?: number;
+  triangles?: Array<[P3, P3, P3]>;
+  blockName?: string;
+  insertion?: P3;
+  scale?: P3;
+  insertRotation?: number;
+}
+
+export interface CadBlock {
+  name: string;
+  basePoint: P3;
+  entities: CadEntity[];
+}
+
+export interface CadParsedDocument {
+  acadVersion: string;
+  insunits: number;
+  unitLabel: string;
+  layers: CadLayerSummary[];
+  blocksCount: number;
+  entityCount: number;
+  entityBreakdown: Record<string, number>;
+  bounds: CadBounds;
+  warnings: string[];
+  entities: CadEntity[];
+  blocks: Record<string, CadBlock>;
+}
+
+export interface CadImportOptions {
+  unitScaleOverride?: number;
+  centerToOrigin?: boolean;
+  includeLayers?: string[];
+  curveSegments?: number;
+}
+
+export interface CadSceneImportResult {
+  curves: CurveData[];
+  meshes: TriMeshData[];
+  annotations: DraftingAnnotation[];
+  layers: CadLayerSummary[];
+  originOffset: P3;
+  stats: {
+    curves: number;
+    meshes: number;
+    annotations: number;
+    layers: number;
+    scaleApplied: number;
+  };
+  warnings: string[];
+}
+
+/* ============================================================
+ * 4. ASCII DXF tokenizer / parser
+ * ============================================================ */
+
+function tokenizeDxf(dxfText: string): Token[] {
+  const lines = String(dxfText ?? "").split(/\r\n|\n|\r/);
+  const tokens: Token[] = [];
+  for (let i = 0; i + 1 < lines.length; i += 2) {
+    const code = parseInt(lines[i].trim(), 10);
+    if (!Number.isFinite(code)) continue;
+    tokens.push({ code, value: lines[i + 1] === undefined ? "" : lines[i + 1].trim() });
+  }
+  return tokens;
+}
+
+function splitSections(tokens: Token[]): Record<string, Token[]> {
+  const sections: Record<string, Token[]> = {};
+  let current = "";
+  let buffer: Token[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.code === 0 && t.value.toUpperCase() === "SECTION") {
+      const nameTok = tokens[i + 1];
+      current = nameTok && nameTok.code === 2 ? nameTok.value.toUpperCase() : "";
+      buffer = [];
+      i++;
+      continue;
+    }
+    if (t.code === 0 && t.value.toUpperCase() === "ENDSEC") {
+      if (current) sections[current] = buffer.slice();
+      current = "";
+      buffer = [];
+      continue;
+    }
+    if (current) buffer.push(t);
+  }
+  return sections;
+}
+
+function codeValues(tokens: Token[], code: number): string[] {
+  const out: string[] = [];
+  for (const t of tokens) if (t.code === code) out.push(t.value);
+  return out;
+}
+
+function firstValue(tokens: Token[], code: number, def = ""): string {
+  const v = codeValues(tokens, code);
+  return v.length ? v[0] : def;
+}
+
+function numValue(tokens: Token[], code: number, def = 0): number {
+  return num(firstValue(tokens, code, ""), def);
+}
+
+/** Value of a HEADER variable (code 9 name followed by its value token). */
+function headerValue(header: Token[], name: string): string {
+  const target = name.toUpperCase();
+  for (let i = 0; i + 1 < header.length; i++) {
+    if (header[i].code === 9 && header[i].value.toUpperCase() === target) {
+      return header[i + 1].value;
+    }
+  }
+  return "";
+}
+
+function splitByCode0(tokens: Token[]): Array<{ name: string; tokens: Token[] }> {
+  const groups: Array<{ name: string; tokens: Token[] }> = [];
+  let cur: { name: string; tokens: Token[] } | null = null;
+  for (const t of tokens) {
+    if (t.code === 0) {
+      cur = { name: t.value.toUpperCase(), tokens: [] };
+      groups.push(cur);
+    } else if (cur) {
+      cur.tokens.push(t);
+    }
+  }
+  return groups;
+}
+
+function baseEntity(kind: string, tokens: Token[]): CadEntity {
+  return {
+    kind,
+    layer: firstValue(tokens, 8, "0") || "0",
+    aci: numValue(tokens, 62, 7),
+    truecolor: codeValues(tokens, 420).length ? numValue(tokens, 420, 0) : undefined,
+  };
+}
+
+/** Remove MTEXT/TEXT formatting codes and translate AutoCAD %% escapes. */
+export function stripMtextFormatting(input: string): string {
+  let s = String(input ?? "");
+  s = s.replace(/\\P/gi, "\n");
+  s = s.replace(/\{\\[Ff][^;]*;([\s\S]*?)\}/g, "$1");
+  s = s.replace(/\{\\[Hh][^;]*;([\s\S]*?)\}/g, "$1");
+  s = s.replace(/\{\\[Cc][^;]*;([\s\S]*?)\}/g, "$1");
+  s = s.replace(/\\[Ff][^;]*;/g, "");
+  s = s.replace(/\\[Hh][^;]*;/g, "");
+  s = s.replace(/\\[Cc][^;]*;/g, "");
+  s = s.replace(/\\Q[^;]*;/g, "");
+  s = s.replace(/\\W[^;]*;/g, "");
+  s = s.replace(/\\A\d?;?/g, "");
+  s = s.replace(/[{}]/g, "");
+  s = s.replace(/%%[cC]/g, "Ø").replace(/%%[dD]/g, "°").replace(/%%[pP]/g, "±");
+  s = s.replace(/\\~/g, " ");
+  return s.trim();
+}
+
+function parseVertexToken(tokens: Token[]): { p: P3; bulge: number } {
+  return {
+    p: [numValue(tokens, 10), numValue(tokens, 20), numValue(tokens, 30)],
+    bulge: numValue(tokens, 42, 0),
+  };
+}
+
+function parseEntity(name: string, tokens: Token[]): CadEntity | null {
+  const e = baseEntity(name, tokens);
+  switch (name) {
+    case "LINE": {
+      e.start = [numValue(tokens, 10), numValue(tokens, 20), numValue(tokens, 30)];
+      e.end = [numValue(tokens, 11), numValue(tokens, 21), numValue(tokens, 31)];
+      return e;
+    }
+    case "LWPOLYLINE": {
+      const xs = codeValues(tokens, 10).map((v) => num(v));
+      const ys = codeValues(tokens, 20).map((v) => num(v));
+      const z = codeValues(tokens, 38).length ? numValue(tokens, 38) : codeValues(tokens, 30).length ? numValue(tokens, 30) : 0;
+      const bulges = codeValues(tokens, 42).map((v) => num(v));
+      e.vertices = xs.map((x, i) => ({ p: [x, ys[i] ?? 0, z] as P3, bulge: bulges[i] ?? 0 }));
+      e.closed = (numValue(tokens, 70, 0) & 1) !== 0;
+      return e;
+    }
+    case "POLYLINE": {
+      e.vertices = [];
+      e.closed = (numValue(tokens, 70, 0) & 1) !== 0;
+      return e;
+    }
+    case "CIRCLE": {
+      e.center = [numValue(tokens, 10), numValue(tokens, 20), numValue(tokens, 30)];
+      e.radius = Math.max(0, numValue(tokens, 40));
+      return e;
+    }
+    case "ARC": {
+      e.center = [numValue(tokens, 10), numValue(tokens, 20), numValue(tokens, 30)];
+      e.radius = Math.max(0, numValue(tokens, 40));
+      e.startAngle = numValue(tokens, 50) * DEG2RAD;
+      e.endAngle = numValue(tokens, 51) * DEG2RAD;
+      return e;
+    }
+    case "ELLIPSE": {
+      e.center = [numValue(tokens, 10), numValue(tokens, 20), numValue(tokens, 30)];
+      e.majorAxis = [numValue(tokens, 11), numValue(tokens, 21), numValue(tokens, 31)];
+      e.minorRatio = numValue(tokens, 40, 1);
+      e.startAngle = numValue(tokens, 41, 0);
+      e.endAngle = numValue(tokens, 42, TAU);
+      e.closed = Math.abs(e.endAngle - e.startAngle) >= TAU - 1e-6;
+      return e;
+    }
+    case "SPLINE": {
+      const cx = codeValues(tokens, 10).map((v) => num(v));
+      const cy = codeValues(tokens, 20).map((v) => num(v));
+      const cz = codeValues(tokens, 30).map((v) => num(v));
+      e.controlPoints = cx.map((x, i) => [x, cy[i] ?? 0, cz[i] ?? 0] as P3);
+      const fx = codeValues(tokens, 11).map((v) => num(v));
+      const fy = codeValues(tokens, 21).map((v) => num(v));
+      const fz = codeValues(tokens, 31).map((v) => num(v));
+      e.fitPoints = fx.map((x, i) => [x, fy[i] ?? 0, fz[i] ?? 0] as P3);
+      e.closed = (numValue(tokens, 70, 0) & 1) !== 0;
+      e.degree = Math.max(1, numValue(tokens, 71, 3));
+      return e;
+    }
+    case "POINT": {
+      e.position = [numValue(tokens, 10), numValue(tokens, 20), numValue(tokens, 30)];
+      return e;
+    }
+    case "TEXT":
+    case "MTEXT": {
+      e.position = [numValue(tokens, 10), numValue(tokens, 20), numValue(tokens, 30)];
+      const parts = codeValues(tokens, 1).concat(codeValues(tokens, 3));
+      e.text = stripMtextFormatting(parts.join(""));
+      e.height = Math.abs(numValue(tokens, 40, 2.5));
+      e.rotation = numValue(tokens, 50, 0);
+      return e;
+    }
+    case "3DFACE":
+    case "SOLID": {
+      const xs = [10, 11, 12, 13].map((c) => numValue(tokens, c));
+      const ys = [20, 21, 22, 23].map((c) => numValue(tokens, c));
+      const zs = [30, 31, 32, 33].map((c) => numValue(tokens, c));
+      const p = [0, 1, 2, 3].map((i) => [xs[i], ys[i], zs[i]] as P3);
+      const tris: Array<[P3, P3, P3]> = [];
+      const eq = (a: P3, b: P3) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+      if (name === "SOLID") {
+        tris.push([p[0], p[1], p[2]]);
+        if (!eq(p[2], p[3])) tris.push([p[0], p[2], p[3]]);
+      } else {
+        tris.push([p[0], p[1], p[2]]);
+        if (!eq(p[2], p[3]) && !eq(p[3], p[0])) tris.push([p[0], p[2], p[3]]);
+      }
+      e.triangles = tris;
+      return e;
+    }
+    case "INSERT": {
+      e.blockName = firstValue(tokens, 2, "");
+      e.insertion = [numValue(tokens, 10), numValue(tokens, 20), numValue(tokens, 30)];
+      e.scale = [numValue(tokens, 41, 1), numValue(tokens, 42, 1), numValue(tokens, 43, 1)];
+      e.insertRotation = numValue(tokens, 50, 0);
+      return e;
+    }
+    default:
+      return null;
+  }
+}
+
+function parseEntitiesFromTokens(tokens: Token[]): CadEntity[] {
+  const groups = splitByCode0(tokens);
+  const out: CadEntity[] = [];
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i];
+    if (g.name === "POLYLINE") {
+      const poly = parseEntity("POLYLINE", g.tokens);
+      if (poly) {
+        poly.vertices = poly.vertices ?? [];
+        while (i + 1 < groups.length && groups[i + 1].name === "VERTEX") {
+          poly.vertices.push(parseVertexToken(groups[i + 1].tokens));
+          i++;
+        }
+        if (i + 1 < groups.length && groups[i + 1].name === "SEQEND") i++;
+        out.push(poly);
+      }
+      continue;
+    }
+    if (g.name === "VERTEX" || g.name === "SEQEND") continue;
+    const e = parseEntity(g.name, g.tokens);
+    if (e) out.push(e);
+  }
+  return out;
+}
+
+function parseLayers(tables: Token[]): CadLayerSummary[] {
+  const layers: CadLayerSummary[] = [];
+  const groups = splitByCode0(tables);
+  let inLayerTable = false;
+  for (const g of groups) {
+    if (g.name === "TABLE") {
+      inLayerTable = firstValue(g.tokens, 2, "").toUpperCase() === "LAYER";
+      continue;
+    }
+    if (g.name === "ENDTAB") {
+      inLayerTable = false;
+      continue;
+    }
+    if (inLayerTable && g.name === "LAYER") {
+      const rawAci = numValue(g.tokens, 62, 7);
+      const flags = numValue(g.tokens, 70, 0);
+      const name = firstValue(g.tokens, 2, "") || "0";
+      const trueColor = codeValues(g.tokens, 420).length ? numValue(g.tokens, 420, 0) : undefined;
+      const rgb = trueColor !== undefined ? trueColorToRgb(trueColor) : aciToRgb(rawAci);
+      layers.push({
+        name,
+        aciColor: rawAci,
+        rgb,
+        colorHex: "#" + rgb.map((v) => v.toString(16).padStart(2, "0")).join(""),
+        visible: rawAci >= 0,
+        frozen: (flags & 1) !== 0,
+        locked: (flags & 4) !== 0,
+        linetype: firstValue(g.tokens, 6, "CONTINUOUS") || "CONTINUOUS",
+        entityCount: 0,
+      });
+    }
+  }
+  return layers;
+}
+
+function parseBlocks(blocksSection: Token[]): Record<string, CadBlock> {
+  const blocks: Record<string, CadBlock> = {};
+  const groups = splitByCode0(blocksSection);
+  let curName = "";
+  let base: P3 = [0, 0, 0];
+  let ents: CadEntity[] = [];
+  const flush = () => {
+    if (curName) blocks[curName] = { name: curName, basePoint: base, entities: ents.slice() };
+    curName = "";
+    ents = [];
+    base = [0, 0, 0];
+  };
+  for (const g of groups) {
+    if (g.name === "BLOCK") {
+      flush();
+      curName = firstValue(g.tokens, 2, "");
+      base = [numValue(g.tokens, 10), numValue(g.tokens, 20), numValue(g.tokens, 30)];
+    } else if (g.name === "ENDBLK") {
+      flush();
+    } else if (curName) {
+      const e = parseEntity(g.name, g.tokens);
+      if (e) ents.push(e);
+    }
+  }
+  flush();
+  return blocks;
+}
+
+function transformEntity(e: CadEntity, fn: (p: P3) => P3): CadEntity {
+  const out: CadEntity = { ...e };
+  const t = (p?: P3) => (p ? fn(p) : p);
+  out.start = t(e.start);
+  out.end = t(e.end);
+  out.center = t(e.center);
+  out.majorAxis = t(e.majorAxis);
+  out.position = t(e.position);
+  out.insertion = t(e.insertion);
+  if (e.vertices) out.vertices = e.vertices.map((v) => ({ p: fn(v.p), bulge: v.bulge }));
+  if (e.controlPoints) out.controlPoints = e.controlPoints.map(fn);
+  if (e.fitPoints) out.fitPoints = e.fitPoints.map(fn);
+  if (e.triangles) out.triangles = e.triangles.map((tri) => [fn(tri[0]), fn(tri[1]), fn(tri[2])] as [P3, P3, P3]);
+  return out;
+}
+
+function xformInsert(p: P3, insertion: P3, scale: P3, rotDeg: number, base: P3): P3 {
+  const dx = (p[0] - base[0]) * scale[0];
+  const dy = (p[1] - base[1]) * scale[1];
+  const dz = (p[2] - base[2]) * scale[2];
+  const a = rotDeg * DEG2RAD;
+  const ca = Math.cos(a);
+  const sa = Math.sin(a);
+  return [insertion[0] + dx * ca - dy * sa, insertion[1] + dx * sa + dy * ca, insertion[2] + dz];
+}
+
+function expandInserts(entities: CadEntity[], blocks: Record<string, CadBlock>, depth: number, warnings: string[]): CadEntity[] {
+  const out: CadEntity[] = [];
+  for (const e of entities) {
+    if (e.kind !== "INSERT") {
+      out.push(e);
+      continue;
+    }
+    if (depth > 8) {
+      warnings.push(`INSERT depth guard (>8) reached for block ${e.blockName ?? "?"}.`);
+      continue;
+    }
+    const block = e.blockName ? blocks[e.blockName] : undefined;
+    if (!block) {
+      warnings.push(`INSERT references missing block ${e.blockName ?? "?"}.`);
+      continue;
+    }
+    const insertion = e.insertion ?? [0, 0, 0];
+    const scale = e.scale ?? [1, 1, 1];
+    const rot = e.insertRotation ?? 0;
+    const transformed = block.entities.map((be) =>
+      transformEntity(be, (p) => xformInsert(p, insertion, scale, rot, block.basePoint)),
+    );
+    out.push(...expandInserts(transformed, blocks, depth + 1, warnings));
+  }
+  return out;
+}
+
+function entityPoints(e: CadEntity): P3[] {
+  const pts: P3[] = [];
+  if (e.start) pts.push(e.start);
+  if (e.end) pts.push(e.end);
+  if (e.vertices) for (const v of e.vertices) pts.push(v.p);
+  if (e.center) {
+    if (e.radius !== undefined) {
+      pts.push([e.center[0] - e.radius, e.center[1] - e.radius, e.center[2]]);
+      pts.push([e.center[0] + e.radius, e.center[1] + e.radius, e.center[2]]);
+    } else {
+      pts.push(e.center);
+    }
+  }
+  if (e.majorAxis) {
+    pts.push([e.center![0] + e.majorAxis[0], e.center![1] + e.majorAxis[1], e.center![2] + (e.majorAxis[2] ?? 0)]);
+    pts.push([e.center![0] - e.majorAxis[0], e.center![1] - e.majorAxis[1], e.center![2] - (e.majorAxis[2] ?? 0)]);
+  }
+  if (e.controlPoints) pts.push(...e.controlPoints);
+  if (e.fitPoints) pts.push(...e.fitPoints);
+  if (e.position) pts.push(e.position);
+  if (e.insertion) pts.push(e.insertion);
+  if (e.triangles) for (const tri of e.triangles) pts.push(...tri);
+  return pts;
+}
+
+function computeBounds(entities: CadEntity[]): CadBounds {
+  let min: P3 = [Infinity, Infinity, Infinity];
+  let max: P3 = [-Infinity, -Infinity, -Infinity];
+  let any = false;
+  for (const e of entities) {
+    for (const p of entityPoints(e)) {
+      any = true;
+      for (let k = 0; k < 3; k++) {
+        if (p[k] < min[k]) min[k] = p[k];
+        if (p[k] > max[k]) max[k] = p[k];
+      }
+    }
+  }
+  if (!any) return { min: [0, 0, 0], max: [0, 0, 0], valid: false, isGeoreferenced: false };
+  const cx = (min[0] + max[0]) / 2;
+  const cy = (min[1] + max[1]) / 2;
+  return { min, max, valid: true, isGeoreferenced: Math.abs(cx) > 10000 || Math.abs(cy) > 10000 };
+}
+
+export function parseDxfText(dxfText: string): CadParsedDocument {
+  const warnings: string[] = [];
+  const tokens = tokenizeDxf(dxfText);
+  const sections = splitSections(tokens);
+  const header = sections.HEADER ?? [];
+  const tables = sections.TABLES ?? [];
+  const blocksSection = sections.BLOCKS ?? [];
+  const entitiesSection = sections.ENTITIES ?? [];
+
+  const acadVersion = headerValue(header, "$ACADVER") || firstValue(header, 1, "");
+  const insunits = Math.round(num(headerValue(header, "$INSUNITS"), 0));
+  const layers = parseLayers(tables);
+  const layerMap = new Map<string, CadLayerSummary>();
+  for (const l of layers) layerMap.set(l.name, l);
+
+  const blocks = parseBlocks(blocksSection);
+  // INSERT entities stay in the document (blockName/insertion/scale/rotation);
+  // block contents are expanded later by cadDocumentToScene.
+  const entities = parseEntitiesFromTokens(entitiesSection);
+
+  const entityBreakdown: Record<string, number> = {};
+  for (const e of entities) {
+    entityBreakdown[e.kind] = (entityBreakdown[e.kind] ?? 0) + 1;
+    let layer = layerMap.get(e.layer);
+    if (!layer) {
+      const rgb = e.truecolor !== undefined ? trueColorToRgb(e.truecolor) : aciToRgb(7);
+      layer = {
+        name: e.layer,
+        aciColor: 7,
+        rgb,
+        colorHex: "#" + rgb.map((v) => v.toString(16).padStart(2, "0")).join(""),
+        visible: true,
+        frozen: false,
+        locked: false,
+        linetype: "CONTINUOUS",
+        entityCount: 0,
+      };
+      layerMap.set(e.layer, layer);
+      warnings.push(`Layer "${e.layer}" was not declared in TABLES; registered with default ACI 7.`);
+    }
+    layer.entityCount++;
+  }
+
+  const bounds = computeBounds(entities);
+  return {
+    acadVersion,
+    insunits,
+    unitLabel: insunitsLabel(insunits),
+    layers: Array.from(layerMap.values()),
+    blocksCount: Object.keys(blocks).length,
+    entityCount: entities.length,
+    entityBreakdown,
+    bounds,
+    warnings,
+    entities,
+    blocks,
+  };
+}
+
+/* ============================================================
+ * 4b. Tessellation helpers
+ * ============================================================ */
+
+function tessellateArc(c: P3, r: number, a0: number, a1: number, segments: number, forceFull: boolean, closed: boolean): P3[] {
+  let sweep = a1 - a0;
+  if (sweep <= 0) sweep += TAU;
+  if (forceFull || closed || Math.abs(sweep - TAU) < 1e-6) sweep = TAU;
+  const n = Math.max(2, Math.round(segments));
+  const out: P3[] = [];
+  for (let i = 0; i <= n; i++) {
+    const a = a0 + (sweep * i) / n;
+    out.push([c[0] + r * Math.cos(a), c[1] + r * Math.sin(a), c[2]]);
+  }
+  return out;
+}
+
+function tessellateEllipse(e: CadEntity, segments: number): P3[] {
+  const c = e.center ?? [0, 0, 0];
+  const ax = e.majorAxis ?? [1, 0, 0];
+  const ratio = Math.abs(e.minorRatio ?? 1);
+  const len = Math.hypot(ax[0], ax[1]) || 1;
+  const ux = ax[0] / len;
+  const uy = ax[1] / len;
+  const vx = -uy;
+  const vy = ux;
+  let a0 = e.startAngle ?? 0;
+  let a1 = e.endAngle ?? TAU;
+  let sweep = a1 - a0;
+  if (sweep <= 0) sweep += TAU;
+  const full = e.closed || Math.abs(sweep - TAU) < 1e-6;
+  if (full) sweep = TAU;
+  const n = Math.max(2, Math.round(segments));
+  const out: P3[] = [];
+  for (let i = 0; i <= n; i++) {
+    const a = a0 + (sweep * i) / n;
+    const ca = Math.cos(a) * len;
+    const sa = Math.sin(a) * len * ratio;
+    out.push([c[0] + ux * ca + vx * sa, c[1] + uy * ca + vy * sa, c[2] + (ax[2] ?? 0) * Math.cos(a)]);
+  }
+  return out;
+}
+
+function catmullRom(p0: P3, p1: P3, p2: P3, p3: P3, t: number): P3 {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  const f = (a: number, b: number, c: number, d: number) =>
+    0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+  return [f(p0[0], p1[0], p2[0], p3[0]), f(p0[1], p1[1], p2[1], p3[1]), f(p0[2], p1[2], p2[2], p3[2])];
+}
+
+function tessellateSpline(e: CadEntity, segments: number): P3[] {
+  const src = e.controlPoints && e.controlPoints.length >= 2 ? e.controlPoints : e.fitPoints ?? [];
+  if (src.length < 2) return src.slice();
+  const closed = !!e.closed;
+  const pts: P3[] = [];
+  const count = closed ? src.length : src.length - 1;
+  const per = Math.max(2, Math.round(segments / count));
+  for (let i = 0; i < count; i++) {
+    const p0 = src[(i - 1 + src.length) % src.length];
+    const p1 = src[i];
+    const p2 = src[(i + 1) % src.length];
+    const p3 = src[(i + 2) % src.length];
+    for (let j = 0; j < per; j++) pts.push(catmullRom(p0, p1, p2, p3, j / per));
+  }
+  if (closed) pts.push(pts[0].slice() as P3);
+  else pts.push(src[src.length - 1].slice() as P3);
+  return pts;
+}
+
+function bulgeArcPoints(p1: P3, p2: P3, bulge: number, segments: number): P3[] {
+  const b = bulge;
+  const dx = p2[0] - p1[0];
+  const dy = p2[1] - p1[1];
+  const chord = Math.hypot(dx, dy);
+  if (chord < 1e-12 || Math.abs(b) < 1e-12) return [];
+  const angle = 4 * Math.atan(b);
+  const radius = chord / (2 * Math.sin(Math.abs(angle) / 2));
+  const mx = (p1[0] + p2[0]) / 2;
+  const my = (p1[1] + p2[1]) / 2;
+  const d = Math.sqrt(Math.max(0, radius * radius - (chord / 2) ** 2));
+  const ux = -dy / chord;
+  const uy = dx / chord;
+  const sign = b >= 0 ? 1 : -1;
+  const cx = mx + sign * ux * d;
+  const cy = my + sign * uy * d;
+  let a1 = Math.atan2(p1[1] - cy, p1[0] - cx);
+  let a2 = Math.atan2(p2[1] - cy, p2[0] - cx);
+  let sweep = a2 - a1;
+  if (b > 0) while (sweep <= 0) sweep += TAU;
+  else while (sweep >= 0) sweep -= TAU;
+  const n = Math.max(2, Math.round(segments));
+  const out: P3[] = [];
+  for (let i = 1; i < n; i++) {
+    const a = a1 + (sweep * i) / n;
+    out.push([cx + radius * Math.cos(a), cy + radius * Math.sin(a), p1[2]]);
+  }
+  return out;
+}
+
+function polylinePoints(e: CadEntity, segments: number): P3[] {
+  const verts = e.vertices ?? [];
+  if (!verts.length) return [];
+  const out: P3[] = [];
+  const n = verts.length;
+  const last = e.closed ? n : n - 1;
+  for (let i = 0; i < last; i++) {
+    const a = verts[i];
+    const b = verts[(i + 1) % n];
+    out.push(a.p.slice() as P3);
+    if (a.bulge) out.push(...bulgeArcPoints(a.p, b.p, a.bulge, segments));
+  }
+  if (!e.closed) out.push(verts[n - 1].p.slice() as P3);
+  else out.push(out[0].slice() as P3);
+  return out;
+}
+
+/* ============================================================
+ * 4c. Document -> Scene conversion
+ * ============================================================ */
+
+export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOptions): CadSceneImportResult {
+  const opts = options ?? {};
+  const warnings: string[] = doc.warnings ? doc.warnings.slice() : [];
+  const segments = Math.max(2, Math.round(opts.curveSegments ?? 32));
+  const scale = opts.unitScaleOverride !== undefined ? num(opts.unitScaleOverride, 1) : insunitsToMeters(doc.insunits);
+  const includeSet = opts.includeLayers ? new Set(opts.includeLayers) : null;
+
+  let originOffset: P3 = [0, 0, 0];
+  if (opts.centerToOrigin && doc.bounds.valid) {
+    originOffset = [(doc.bounds.min[0] + doc.bounds.max[0]) / 2, (doc.bounds.min[1] + doc.bounds.max[1]) / 2, doc.bounds.min[2]];
+  }
+  const ox = originOffset[0], oy = originOffset[1], oz = originOffset[2];
+  const tp = (p: P3): P3 => [(p[0] - ox) * scale, (p[1] - oy) * scale, (p[2] - oz) * scale];
+
+  const curves: CurveData[] = [];
+  const meshes: TriMeshData[] = [];
+  const annotations: DraftingAnnotation[] = [];
+  let crvN = 0, meshN = 0, annN = 0;
+
+  const layerSummary = new Map<string, CadLayerSummary>();
+  for (const l of doc.layers) layerSummary.set(l.name, l);
+  const includedLayers = doc.layers.filter((l) => !includeSet || includeSet.has(l.name));
+
+  // INSERT entities reference blocks; expand them (with rotation/scale/translation)
+  // before tessellating so block geometry reaches the scene.
+  const sceneEntities = expandInserts(doc.entities ?? [], doc.blocks ?? {}, 0, warnings);
+
+  const layerRgb = (layerName: string, e: CadEntity): Rgb => {
+    const l = layerSummary.get(layerName);
+    return l ? l.rgb : e.truecolor !== undefined ? trueColorToRgb(e.truecolor) : aciToRgb(e.aci);
+  };
+
+  const pushCurve = (points: P3[], layerName: string, closed: boolean, e: CadEntity) => {
+    if (!points.length) return;
+    const rgb = layerRgb(layerName, e);
+    const id = `cad-crv-${pad4(++crvN)}`;
+    const transformed = points.map(tp);
+    curves.push({
+      id,
+      points: transformed.map((p) => p.slice()) as unknown as Vec3[],
+      layer: layerName,
+      color: rgb,
+      closed,
+      kind: e.kind,
+      name: id,
+      visible: true,
+    } as unknown as CurveData);
+  };
+
+  const curvePoints = (e: CadEntity): { points: P3[]; closed: boolean } | null => {
+    switch (e.kind) {
+      case "LINE":
+        return e.start && e.end ? { points: [e.start, e.end], closed: false } : null;
+      case "LWPOLYLINE":
+      case "POLYLINE":
+        return { points: polylinePoints(e, segments), closed: !!e.closed };
+      case "CIRCLE":
+        return e.center !== undefined
+          ? { points: tessellateArc(e.center, e.radius ?? 0, 0, TAU, segments * 2, true, true), closed: true }
+          : null;
+      case "ARC":
+        return e.center !== undefined
+          ? { points: tessellateArc(e.center, e.radius ?? 0, e.startAngle ?? 0, e.endAngle ?? TAU, segments, false, false), closed: false }
+          : null;
+      case "ELLIPSE":
+        return { points: tessellateEllipse(e, segments), closed: !!e.closed };
+      case "SPLINE": {
+        const pts = tessellateSpline(e, segments);
+        return { points: pts, closed: !!e.closed };
+      }
+      default:
+        return null;
+    }
+  };
+
+  for (const e of sceneEntities) {
+    if (includeSet && !includeSet.has(e.layer)) continue;
+    const cp = curvePoints(e);
+    if (cp) {
+      pushCurve(cp.points, e.layer, cp.closed, e);
+      continue;
+    }
+    if (e.kind === "TEXT" || e.kind === "MTEXT" || e.kind === "POINT") {
+      const p = e.position ?? [0, 0, 0];
+      const id = `cad-ann-${pad4(++annN)}`;
+      const rgb = layerRgb(e.layer, e);
+      annotations.push({
+        id,
+        type: e.kind === "POINT" ? "dot" : "text",
+        position: tp(p) as unknown as Vec3,
+        text: e.text ?? "",
+        layer: e.layer,
+        color: rgb,
+        height: (e.height ?? 2.5) * scale,
+        rotation: e.rotation ?? 0,
+        name: id,
+        visible: true,
+      } as unknown as DraftingAnnotation);
+    }
+  }
+
+  // Group 3DFACE/SOLID triangles per layer into clean meshes.
+  const triGroups = new Map<string, Array<{ a: P3; b: P3; c: P3 }>>();
+  for (const e of sceneEntities) {
+    if (includeSet && !includeSet.has(e.layer)) continue;
+    if (!e.triangles) continue;
+    if (!triGroups.has(e.layer)) triGroups.set(e.layer, []);
+    for (const tri of e.triangles) triGroups.get(e.layer)!.push({ a: tri[0], b: tri[1], c: tri[2] });
+  }
+  for (const [layerName, tris] of triGroups) {
+    if (!tris.length) continue;
+    const vertices: P3[] = [];
+    const faces: number[][] = [];
+    const edges: Array<[number, number]> = [];
+    const idxOf = (p: P3): number => {
+      const key = `${p[0].toFixed(6)},${p[1].toFixed(6)},${p[2].toFixed(6)}`;
+      let idx = vertexIndex.get(key);
+      if (idx === undefined) {
+        idx = vertices.length;
+        vertexIndex.set(key, idx);
+        vertices.push(tp(p));
+      }
+      return idx;
+    };
+    const vertexIndex = new Map<string, number>();
+    for (const t of tris) {
+      const ia = idxOf(t.a), ib = idxOf(t.b), ic = idxOf(t.c);
+      if (ia === ib || ib === ic || ia === ic) continue;
+      faces.push([ia, ib, ic]);
+      edges.push([ia, ib], [ib, ic], [ic, ia]);
+    }
+    if (!faces.length) continue;
+    const id = `cad-mesh-${pad4(++meshN)}`;
+    const rgb = layerRgb(layerName, sceneEntities.find((e) => e.layer === layerName) ?? ({ kind: "3DFACE", layer: layerName, aci: 7 } as CadEntity));
+    meshes.push({
+      id,
+      vertices: vertices.map((v) => v.slice()) as unknown as Vec3[],
+      faces,
+      edges,
+      layer: layerName,
+      color: rgb,
+      name: id,
+      visible: true,
+    } as unknown as TriMeshData);
+  }
+
+  return {
+    curves,
+    meshes,
+    annotations,
+    layers: includedLayers,
+    originOffset,
+    stats: {
+      curves: curves.length,
+      meshes: meshes.length,
+      annotations: annotations.length,
+      layers: includedLayers.length,
+      scaleApplied: scale,
+    },
+    warnings,
+  };
+}
+
+/* ============================================================
+ * 5. AutoCAD R2000 (AC1015) ASCII DXF exporter
+ * ============================================================ */
+
+export interface CadExportOptions {
+  insunits?: number;
+  unitScale?: number;
+  selectedOnly?: boolean;
+  visibleLayersOnly?: boolean;
+  selectedMeshIds?: ReadonlySet<string>;
+  selectedCurveIds?: ReadonlySet<string>;
+  hiddenLayers?: ReadonlySet<string>;
+  originOffset?: P3;
+  layerColors?: Record<string, string | Rgb | number[]>;
+}
+
+interface DxfWriter {
+  out: string[];
+  p: (code: number, value: string | number) => void;
+}
+
+function createWriter(): DxfWriter {
+  const out: string[] = [];
+  return {
+    out,
+    p(code: number, value: string | number) {
+      out.push(String(code));
+      out.push(String(value));
+    },
+  };
+}
+
+export function exportSceneToDxf(
+  params: {
+    curves: CurveData[];
+    meshes: TriMeshData[];
+    annotations?: DraftingAnnotation[];
+    layers?: Array<{ name: string; color?: string | Rgb | number[]; visible?: boolean; locked?: boolean }>;
+  },
+  options?: CadExportOptions,
+): string {
+  const opts = options ?? {};
+  const w = createWriter();
+  const scale = opts.unitScale ?? 1;
+  const offset: P3 = opts.originOffset ?? [0, 0, 0];
+  const layerColors = opts.layerColors ?? {};
+  const hidden = new Set<string>(opts.hiddenLayers ?? []);
+  const ox = offset[0], oy = offset[1], oz = offset[2];
+  const ep = (p: P3): P3 => [p[0] * scale + ox, p[1] * scale + oy, p[2] * scale + oz];
+  const toIdSet = (ids?: ReadonlySet<string>): Set<string> | undefined => (ids ? new Set<string>(ids) : undefined);
+  const selectedMeshes = toIdSet(opts.selectedMeshIds);
+  const selectedCurves = toIdSet(opts.selectedCurveIds);
+  const selectedOnly = !!opts.selectedOnly;
+
+  const annArr = params.annotations ?? [];
+  const layerArr = params.layers ?? [];
+
+  if (opts.visibleLayersOnly) {
+    for (const l of layerArr) if (l.visible === false) hidden.add(l.name);
+  }
+
+  // selectedOnly exports exactly the selected curves/meshes (and the layers they use).
+  const curveArr = (params.curves ?? []).filter((c) => {
+    const anyC = c as any;
+    if (hidden.has(String(anyC.layer ?? "0"))) return false;
+    return !selectedOnly || !!selectedCurves?.has(String(anyC.id ?? ""));
+  });
+  const meshArr = (params.meshes ?? []).filter((m) => {
+    const anyM = m as any;
+    if (hidden.has(String(anyM.layer ?? "0"))) return false;
+    return !selectedOnly || !!selectedMeshes?.has(String(anyM.id ?? ""));
+  });
+
+  const layerMeta = new Map<string, { color?: string | Rgb | number[]; visible?: boolean; locked?: boolean }>();
+  for (const l of layerArr) layerMeta.set(l.name, l);
+
+  const layerNames = new Set<string>(["0"]);
+  for (const l of layerArr) layerNames.add(l.name);
+  for (const c of curveArr) layerNames.add(String((c as any).layer ?? "0"));
+  for (const m of meshArr) layerNames.add(String((m as any).layer ?? "0"));
+  for (const a of annArr) layerNames.add(String((a as any).layer ?? "0"));
+
+  // HEADER
+  w.p(0, "SECTION");
+  w.p(2, "HEADER");
+  w.p(9, "$ACADVER");
+  w.p(1, "AC1015");
+  w.p(9, "$INSUNITS");
+  w.p(70, Math.round(num(opts.insunits, 0)));
+  w.p(0, "ENDSEC");
+
+  // TABLES
+  w.p(0, "SECTION");
+  w.p(2, "TABLES");
+  w.p(0, "TABLE");
+  w.p(2, "LTYPE");
+  w.p(70, 1);
+  w.p(0, "LTYPE");
+  w.p(2, "CONTINUOUS");
+  w.p(70, 0);
+  w.p(3, "Solid line");
+  w.p(72, 65);
+  w.p(73, 0);
+  w.p(40, 0);
+  w.p(0, "ENDTAB");
+  w.p(0, "TABLE");
+  w.p(2, "LAYER");
+  w.p(70, layerNames.size);
+  for (const name of layerNames) {
+    const meta = layerMeta.get(name) ?? {};
+    let color = layerColors[name] ?? meta.color;
+    let aci = 7;
+    let trueColor: number | undefined;
+    if (color !== undefined) {
+      const r = colorToAciAndTrue(color as any);
+      aci = r.aci;
+      trueColor = r.trueColor;
+    }
+    w.p(0, "LAYER");
+    w.p(2, name);
+    w.p(70, meta.locked ? 4 : 0);
+    w.p(62, hidden.has(name) ? -aci : aci);
+    w.p(6, "CONTINUOUS");
+    if (trueColor !== undefined) w.p(420, trueColor);
+  }
+  w.p(0, "ENDTAB");
+  w.p(0, "ENDSEC");
+
+  // ENTITIES
+  w.p(0, "SECTION");
+  w.p(2, "ENTITIES");
+
+  const emitPoly = (pts: P3[], layer: string, closed: boolean) => {
+    if (pts.length < 2) return;
+    const planar = pts.every((p) => Math.abs(p[2] - pts[0][2]) < 1e-6);
+    if (pts.length === 2) {
+      const a = ep(pts[0]), b = ep(pts[1]);
+      w.p(0, "LINE");
+      w.p(8, layer);
+      w.p(10, a[0]); w.p(20, a[1]); w.p(30, a[2]);
+      w.p(11, b[0]); w.p(21, b[1]); w.p(31, b[2]);
+      return;
+    }
+    if (planar) {
+      w.p(0, "LWPOLYLINE");
+      w.p(8, layer);
+      w.p(100, "AcDbEntity");
+      w.p(100, "AcDbPolyline");
+      w.p(90, pts.length);
+      w.p(70, closed ? 1 : 0);
+      for (const src of pts) {
+        const p = ep(src);
+        w.p(10, p[0]);
+        w.p(20, p[1]);
+      }
+    } else {
+      w.p(0, "POLYLINE");
+      w.p(8, layer);
+      w.p(66, 1);
+      w.p(70, closed ? 1 : 0);
+      for (const src of pts) {
+        const p = ep(src);
+        w.p(0, "VERTEX");
+        w.p(8, layer);
+        w.p(10, p[0]); w.p(20, p[1]); w.p(30, p[2]);
+      }
+      w.p(0, "SEQEND");
+      w.p(8, layer);
+    }
+  };
+
+  for (const c of curveArr) {
+    const anyC = c as any;
+    const layer = String(anyC.layer ?? "0");
+    const raw = anyC.points ?? anyC.polyline ?? anyC.vertices ?? [];
+    const pts: P3[] = Array.isArray(raw)
+      ? raw.map((p: any) => toP3(p))
+      : [];
+    if (pts.length < 2) continue;
+    emitPoly(pts, layer, !!anyC.closed);
+  }
+
+  for (const m of meshArr) {
+    const anyM = m as any;
+    const layer = String(anyM.layer ?? "0");
+    const vertsRaw: any[] = anyM.vertices ?? anyM.positions ?? [];
+    const verts = vertsRaw.map((p: any) => toP3(p));
+    const tris: Array<[P3, P3, P3]> = [];
+    const facesRaw: any[] = anyM.faces ?? anyM.indices ?? [];
+    if (facesRaw.length && facesRaw.every((v: any) => typeof v === "number")) {
+      for (let i = 0; i + 2 < facesRaw.length; i += 3) {
+        const tri = [verts[facesRaw[i]], verts[facesRaw[i + 1]], verts[facesRaw[i + 2]]].filter(Boolean) as P3[];
+        if (tri.length === 3) tris.push([tri[0], tri[1], tri[2]]);
+      }
+    } else {
+      for (const f of facesRaw) {
+        const ids: number[] = Array.isArray(f) ? f.map((v: any) => num(v)) : Array.isArray(f?.indices) ? f.indices.map((v: any) => num(v)) : [];
+        if (ids.length < 3) continue;
+        const tri = ids.slice(0, 3).map((i) => verts[i]).filter(Boolean) as P3[];
+        if (tri.length === 3) tris.push([tri[0], tri[1], tri[2]]);
+      }
+    }
+    const triRaw: any[] = Array.isArray(anyM.triangles) ? anyM.triangles : [];
+    for (const t of triRaw) {
+      if (!Array.isArray(t)) continue;
+      if (t.length >= 9 && t.every((v: any) => typeof v === "number")) {
+        tris.push([[t[0], t[1], t[2]], [t[3], t[4], t[5]], [t[6], t[7], t[8]]]);
+      } else if (t.length >= 3) {
+        tris.push([toP3(t[0]), toP3(t[1]), toP3(t[2])]);
+      }
+    }
+    for (const tri of tris) {
+      w.p(0, "3DFACE");
+      w.p(8, layer);
+      const codes = [10, 11, 12, 13];
+      const codesY = [20, 21, 22, 23];
+      const codesZ = [30, 31, 32, 33];
+      for (let i = 0; i < 3; i++) {
+        const p = ep(tri[i]);
+        w.p(codes[i], p[0]);
+        w.p(codesY[i], p[1]);
+        w.p(codesZ[i], p[2]);
+      }
+      const p2 = ep(tri[2]);
+      w.p(codes[3], p2[0]);
+      w.p(codesY[3], p2[1]);
+      w.p(codesZ[3], p2[2]);
+    }
+  }
+
+  for (const a of annArr) {
+    const anyA = a as any;
+    const layer = String(anyA.layer ?? "0");
+    if (hidden.has(layer)) continue;
+    const type = String(anyA.type ?? "text");
+    const p = ep(toP3(anyA.position ?? anyA.pos ?? [0, 0, 0]));
+    if (type === "text") {
+      w.p(0, "TEXT");
+      w.p(8, layer);
+      w.p(10, p[0]); w.p(20, p[1]); w.p(30, p[2]);
+      w.p(40, num(anyA.height ?? anyA.size ?? 2.5, 2.5));
+      w.p(1, String(anyA.text ?? ""));
+      w.p(50, num(anyA.rotation ?? 0));
+    } else if (type === "dot") {
+      w.p(0, "POINT");
+      w.p(8, layer);
+      w.p(10, p[0]); w.p(20, p[1]); w.p(30, p[2]);
+    } else if (type === "dim_linear" || type === "dim_aligned" || type === "leader") {
+      const end = toP3(anyA.end ?? anyA.endPoint ?? anyA.target ?? [p[0] + 1, p[1], p[2]]);
+      const e2 = ep(end);
+      w.p(0, "LINE");
+      w.p(8, layer);
+      w.p(10, p[0]); w.p(20, p[1]); w.p(30, p[2]);
+      w.p(11, e2[0]); w.p(21, e2[1]); w.p(31, e2[2]);
+    }
+  }
+
+  w.p(0, "ENDSEC");
+  w.p(0, "EOF");
+  return w.out.join("\n") + "\n";
+}
+
+/* ============================================================
+ * 6. Layer selection / isolation helpers
+ * ============================================================ */
+
+export function selectIdsByLayer(
+  layerName: string,
+  meshes: TriMeshData[],
+  curves: CurveData[],
+): { meshIds: string[]; curveIds: string[] } {
+  const meshIds: string[] = [];
+  const curveIds: string[] = [];
+  const target = String(layerName ?? "").toLowerCase();
+  for (const m of meshes ?? []) if (String((m as any).layer ?? "0").toLowerCase() === target) meshIds.push(String((m as any).id ?? ""));
+  for (const c of curves ?? []) if (String((c as any).layer ?? "0").toLowerCase() === target) curveIds.push(String((c as any).id ?? ""));
+  return { meshIds, curveIds };
+}
+
+export function computeLayerIsolation(
+  targetLayers: ReadonlySet<string>,
+  allLayerNames: string[],
+): { visibleLayers: string[]; hiddenLayers: string[] } {
+  const visibleLayers: string[] = [];
+  const hiddenLayers: string[] = [];
+  for (const name of allLayerNames ?? []) {
+    if (targetLayers.has(name)) visibleLayers.push(name);
+    else hiddenLayers.push(name);
+  }
+  return { visibleLayers, hiddenLayers };
+}
+
+/* ============================================================
+ * 6b. Rust Tauri bridge (with pure-TS fallback)
+ * ============================================================ */
+
+export async function resolveTauriCadImport(dxfText: string, options?: CadImportOptions): Promise<CadSceneImportResult> {
+  const g: any = typeof globalThis !== "undefined" ? globalThis : {};
+  const win: any = g.window;
+  const internals = (win && win.__TAURI_INTERNALS__) || g.__TAURI_INTERNALS__;
+  const invoke = internals && (internals.invoke || (internals as any).tauri?.invoke);
+  if (typeof invoke === "function") {
+    try {
+      const result = await invoke("cad_import_dxf", { dxfText, options });
+      if (result && Array.isArray((result as any).curves) && Array.isArray((result as any).meshes)) {
+        return result as CadSceneImportResult;
+      }
+    } catch {
+      // Fall through to pure-TS parser on any IPC error.
+    }
+  }
+  const doc = parseDxfText(dxfText);
+  return cadDocumentToScene(doc, options);
+}

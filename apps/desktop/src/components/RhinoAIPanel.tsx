@@ -1,7 +1,32 @@
-import { useEffect, useRef, useState } from "react";
-import type { CSSProperties } from "react";
-import { ChevronDown, ChevronUp, Play, Sparkles, Wand2, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ChangeEvent, CSSProperties } from "react";
+import {
+  ChevronDown,
+  ChevronUp,
+  KeyRound,
+  Loader2,
+  Play,
+  Plus,
+  Settings2,
+  Sparkles,
+  Trash2,
+  Undo2,
+  Wand2,
+  X,
+} from "lucide-react";
 import type { AppLanguage } from "../i18n/index";
+import {
+  BUILTIN_TOMO_SKILLS,
+  TOMO_AI_PROVIDERS,
+  generateTomoAiPlan,
+  loadCustomTomoSkills,
+  loadTomoAiConfig,
+  parseSkillMarkdown,
+  planTomoAiLocal,
+  saveCustomTomoSkills,
+  saveTomoAiConfig,
+} from "../ai/tomoAiEngine";
+import type { TomoAiProviderConfig, TomoAiProviderId, TomoSkill } from "../ai/tomoAiEngine";
 
 /* ------------------------------------------------------------------ */
 /* Wave R9-1B: Rhino 9 `RhinoAI` natural-language CAD assistant.       */
@@ -74,7 +99,7 @@ function cylinder(r: number, h: number, cx: number, cy: number, cz: number): str
  * an editable OpenRhino command script (one command per line) out.
  * Pure function — same prompt always yields the same script.
  */
-export function generateRhinoAIScript(prompt: string): string[] {
+function generateLegacyRhinoAIScript(prompt: string): string[] {
   const text = (prompt ?? "").trim().toLowerCase();
   if (!text) {
     return [
@@ -215,6 +240,15 @@ export function generateRhinoAIScript(prompt: string): string[] {
   lines.push(box(w, w * 0.8, w * 0.6, 0, 0, (w * 0.6) / 2));
   lines.push("Concept");
   return lines;
+}
+
+/**
+ * Public API kept for full backwards compatibility: TOMO AI plans locally
+ * over the built-in MikiRhino-style skills (deterministic, zero API key).
+ */
+export function generateRhinoAIScript(prompt: string): string[] {
+  const plan = planTomoAiLocal(prompt, BUILTIN_TOMO_SKILLS);
+  return plan.commands.length > 0 ? plan.commands : generateLegacyRhinoAIScript(prompt);
 }
 
 /* ------------------------------------------------------------------ */
@@ -441,17 +475,18 @@ export const RHINO_AI_TEMPLATES: RhinoAITemplate[] = [
 ];
 
 const EXAMPLES: { en: string; zh: string }[] = [
-  { en: "12m twisted glass pavilion", zh: "12m 扭转玻璃亭" },
-  { en: "3-story slab building", zh: "3 层板楼建筑" },
-  { en: "parametric arch bridge", zh: "参数化拱桥" },
-  { en: "glass dome", zh: "玻璃穹顶" },
+  { en: "15-min city TOD district", zh: "15 分钟城市 TOD 街区" },
+  { en: "6-story twisted glass tower", zh: "6 层扭转玻璃塔楼" },
+  { en: "concert hall acoustics", zh: "音乐厅声学分析" },
+  { en: "32m arch bridge", zh: "32m 拱桥" },
+  { en: "transit hub crowd flow", zh: "交通枢纽人流疏散" },
 ];
 
 const panelStyle: CSSProperties = {
   position: "fixed",
   right: 14,
   bottom: 64,
-  width: 340,
+  width: 360,
   maxWidth: "calc(100vw - 28px)",
   zIndex: 80,
   display: "flex",
@@ -491,6 +526,216 @@ const inputStyle: CSSProperties = {
   resize: "vertical",
 };
 
+/* ------------------------------------------------------------------ */
+/* Wave P-4D: TOMO AI · 图谋智能 (BYOK + MikiRhino SKILL.md import).   */
+/* ------------------------------------------------------------------ */
+
+const sectionTitleStyle: CSSProperties = {
+  fontSize: 11,
+  fontWeight: 700,
+  letterSpacing: "0.04em",
+  color: "#9fc4e8",
+  textTransform: "uppercase",
+};
+
+const chipStyle: CSSProperties = {
+  padding: "4px 9px",
+  borderRadius: 999,
+  border: "1px solid rgba(255,255,255,0.16)",
+  background: "#22303f",
+  color: "#bfe3ff",
+  fontSize: 11,
+  cursor: "pointer",
+  fontFamily: "var(--sans)",
+};
+
+const smallBtnStyle: CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 4,
+  padding: "4px 9px",
+  borderRadius: 7,
+  border: "1px solid rgba(143,208,255,0.4)",
+  background: "#22303f",
+  color: "#bfe3ff",
+  fontSize: 11,
+  fontWeight: 600,
+  cursor: "pointer",
+  fontFamily: "var(--sans)",
+};
+
+const skillCardStyle: CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  gap: 6,
+  textAlign: "left",
+  padding: "6px 8px",
+  borderRadius: 8,
+  border: "1px solid rgba(255,255,255,0.13)",
+  background: "#1b2836",
+  color: "#dbeafe",
+  fontSize: 12,
+  cursor: "pointer",
+  fontFamily: "var(--sans)",
+};
+
+const categoryChipStyle: CSSProperties = {
+  flex: "none",
+  padding: "1px 7px",
+  borderRadius: 999,
+  background: "#27384c",
+  color: "#8fd0ff",
+  fontSize: 10,
+  fontWeight: 700,
+};
+
+const iconBtnStyle: CSSProperties = {
+  flex: "none",
+  display: "inline-grid",
+  placeItems: "center",
+  width: 22,
+  height: 22,
+  borderRadius: 6,
+  border: "1px solid transparent",
+  background: "transparent",
+  color: "#9fb0c3",
+  cursor: "pointer",
+};
+
+const iconBtnGreenStyle: CSSProperties = {
+  ...iconBtnStyle,
+  border: "1px solid rgba(126,211,160,0.45)",
+  background: "rgba(31,92,58,0.5)",
+  color: "#a7edc2",
+};
+
+const runBtnStyle: CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 5,
+  padding: "6px 13px",
+  borderRadius: 7,
+  border: "1px solid rgba(126,211,160,0.5)",
+  background: "linear-gradient(180deg, #1f5c3a, #17452c)",
+  color: "#c9f5da",
+  fontSize: 12,
+  fontWeight: 700,
+  cursor: "pointer",
+  fontFamily: "var(--sans)",
+};
+
+const planBtnStyle: CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 5,
+  padding: "6px 11px",
+  borderRadius: 7,
+  border: "1px solid rgba(255,255,255,0.16)",
+  background: "#27384c",
+  color: "#bfe3ff",
+  fontSize: 12,
+  fontWeight: 600,
+  cursor: "pointer",
+  fontFamily: "var(--sans)",
+};
+
+const secondaryBtnStyle: CSSProperties = {
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 5,
+  padding: "6px 10px",
+  borderRadius: 7,
+  border: "1px solid rgba(255,255,255,0.16)",
+  background: "transparent",
+  color: "#c8d6e5",
+  fontSize: 12,
+  cursor: "pointer",
+  fontFamily: "var(--sans)",
+};
+
+const clearBtnStyle: CSSProperties = {
+  padding: "6px 10px",
+  borderRadius: 7,
+  border: "1px solid transparent",
+  background: "transparent",
+  color: "#9fb0c3",
+  fontSize: 12,
+  cursor: "pointer",
+  fontFamily: "var(--sans)",
+};
+
+const fieldLabelStyle: CSSProperties = {
+  display: "flex",
+  flexDirection: "column",
+  gap: 3,
+  fontSize: 10.5,
+  color: "#9fc4e8",
+  fontWeight: 600,
+};
+
+type SkillFilterId = "all" | "architecture" | "urban" | "analysis" | "render";
+
+const SKILL_FILTERS: {
+  id: SkillFilterId;
+  zh: string;
+  en: string;
+  categories: TomoSkill["category"][];
+}[] = [
+  { id: "all", zh: "全部", en: "All", categories: [] },
+  { id: "architecture", zh: "建筑", en: "Architecture", categories: ["architecture", "parametric"] },
+  { id: "urban", zh: "城市", en: "Urban", categories: ["urban"] },
+  { id: "analysis", zh: "科研分析", en: "Research", categories: ["analysis"] },
+  { id: "render", zh: "出图", en: "Drawing", categories: ["render", "drafting"] },
+];
+
+const SKILL_CATEGORY_LABELS: Record<TomoSkill["category"], { zh: string; en: string }> = {
+  architecture: { zh: "建筑", en: "Architecture" },
+  urban: { zh: "城市", en: "Urban" },
+  parametric: { zh: "参数化", en: "Parametric" },
+  analysis: { zh: "科研分析", en: "Analysis" },
+  drafting: { zh: "制图", en: "Drafting" },
+  render: { zh: "出图", en: "Render" },
+  custom: { zh: "自定义", en: "Custom" },
+};
+
+const providerPillStyle = (active: boolean): CSSProperties => ({
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 4,
+  padding: "3px 8px",
+  borderRadius: 999,
+  border: active ? "1px solid rgba(143,208,255,0.8)" : "1px solid rgba(143,208,255,0.35)",
+  background: active ? "#274a66" : "rgba(20,35,50,0.6)",
+  color: "#bfe3ff",
+  fontSize: 10.5,
+  fontWeight: 700,
+  cursor: "pointer",
+  fontFamily: "var(--sans)",
+  whiteSpace: "nowrap",
+});
+
+const tabStyle = (active: boolean): CSSProperties => ({
+  flex: 1,
+  padding: "5px 8px",
+  borderRadius: 7,
+  border: "none",
+  background: active ? "#27384c" : "transparent",
+  color: active ? "#dbeafe" : "#8fa6bc",
+  fontSize: 11.5,
+  fontWeight: active ? 700 : 500,
+  cursor: "pointer",
+  fontFamily: "var(--sans)",
+});
+
+const drawerStyle: CSSProperties = {
+  display: "flex",
+  flexDirection: "column",
+  gap: 6,
+  padding: "8px 10px 10px",
+  borderBottom: "1px solid rgba(0,0,0,0.45)",
+  background: "rgba(10,15,21,0.55)",
+};
+
 export function RhinoAIPanel({
   open,
   onOpen,
@@ -500,14 +745,32 @@ export function RhinoAIPanel({
   promptSignal = null,
 }: RhinoAIPanelProps): JSX.Element {
   const zh = language === "zh-CN";
+
+  /* ---- TOMO AI · 图谋智能 state (BYOK config + MikiRhino skills) ---- */
+  const [config, setConfig] = useState<TomoAiProviderConfig>(() => loadTomoAiConfig());
+  const [customSkills, setCustomSkills] = useState<TomoSkill[]>(() => loadCustomTomoSkills());
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<"skills" | "plan">("skills");
+  const [skillFilter, setSkillFilter] = useState<SkillFilterId>("all");
   const [prompt, setPrompt] = useState("");
-  const [script, setScript] = useState<string[]>(() => generateRhinoAIScript("12m twisted glass pavilion"));
+  const [script, setScript] = useState<string[]>(() => generateRhinoAIScript("6-story twisted glass tower"));
+  const [planSummary, setPlanSummary] = useState<string | null>(null);
+  const [planNotes, setPlanNotes] = useState<string[]>([]);
+  const [loadingPlan, setLoadingPlan] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
-  const [templateCategory, setTemplateCategory] = useState<
-    RhinoAITemplateCategory | "All"
-  >("All");
   const [status, setStatus] = useState<string | null>(null);
   const lastSignalSeqRef = useRef<number | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const allSkills = useMemo(() => [...BUILTIN_TOMO_SKILLS, ...customSkills], [customSkills]);
+  const providerMeta = TOMO_AI_PROVIDERS[config.provider] ?? TOMO_AI_PROVIDERS.local;
+  const providerLabel = zh ? providerMeta.labelZh : providerMeta.labelEn;
+
+  const filteredSkills = allSkills.filter((skill) => {
+    if (skillFilter === "all") return true;
+    const filter = SKILL_FILTERS.find((f) => f.id === skillFilter);
+    return filter ? filter.categories.includes(skill.category) : true;
+  });
 
   /* `RhinoAI Prompt="…"` (command line / aliases AI, OpenRhinoAI). */
   useEffect(() => {
@@ -516,44 +779,155 @@ export function RhinoAIPanel({
     if (promptSignal.prompt.trim()) {
       setPrompt(promptSignal.prompt);
       setScript(generateRhinoAIScript(promptSignal.prompt));
+      setPlanSummary(null);
+      setPlanNotes([]);
       setStatus(zh ? "已按指令生成脚本 — 点击 Run 执行。" : "Script generated from command — press Run to execute.");
     }
   }, [promptSignal, zh]);
 
-  const generate = (text: string) => {
-    const next = generateRhinoAIScript(text);
-    setScript(next);
-    const runnable = next.filter((l) => l.trim() && !l.trim().startsWith("#")).length;
-    setStatus(
-      zh
-        ? `已生成 ${runnable} 条命令（可编辑）— 点击 Run 在当前场景执行。`
-        : `Generated ${runnable} command(s) — edit freely, then Run on the live scene.`,
-    );
-  };
-
-  /** Q-14B: 1-click template — populate prompt + script and run instantly. */
-  const applyTemplate = (template: RhinoAITemplate) => {
-    setPrompt(template.prompt);
-    setScript(template.script);
-    const runnable = template.script
-      .map((l) => l.trim())
-      .filter((l) => l && !l.startsWith("#"));
+  const runLines = (lines: string[]): number => {
+    const runnable = lines.map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
     for (const line of runnable) onRunCommand(line);
-    setStatus(
-      zh
-        ? `已应用模板「${template.title}」并执行 ${runnable.length} 条命令。`
-        : `Applied template “${template.title}” and ran ${runnable.length} command(s).`,
-    );
+    return runnable.length;
   };
 
   const runScript = () => {
-    const runnable = script.map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
-    if (runnable.length === 0) {
-      setStatus(zh ? "脚本为空 — 先描述或粘贴命令。" : "Script is empty — describe a form or paste commands first.");
-      return;
+    const count = runLines(script);
+    setStatus(
+      count > 0
+        ? zh
+          ? `已在当前场景执行 ${count} 条命令。`
+          : `Executed ${count} command(s) on the live scene.`
+        : zh
+          ? "脚本为空 — 先描述或粘贴命令。"
+          : "Script is empty — describe a form or paste commands first.",
+    );
+  };
+
+  const undo = () => {
+    onRunCommand("Undo");
+    setStatus(zh ? "已撤销上一步命令。" : "Undid the last command.");
+  };
+
+  const clearPlan = () => {
+    setScript([]);
+    setPlanSummary(null);
+    setPlanNotes([]);
+    setStatus(null);
+  };
+
+  /** Click a skill card → instantly populate the preview plan + script. */
+  const applySkill = (skill: TomoSkill) => {
+    setPrompt(zh ? skill.titleZh || skill.name : skill.titleEn || skill.name);
+    setScript(skill.commands);
+    setPlanSummary(`${skill.titleZh} · ${skill.titleEn}`);
+    setPlanNotes(skill.instructions ? [skill.instructions.slice(0, 280)] : []);
+    setActiveTab("plan");
+    setStatus(
+      zh
+        ? `已载入技能「${skill.titleZh || skill.name}」的预览计划。`
+        : `Loaded preview plan for “${skill.titleEn || skill.name}”.`,
+    );
+  };
+
+  /** 1-click ▶ run straight from the skill card. */
+  const runSkill = (skill: TomoSkill) => {
+    const count = runLines(skill.commands);
+    setScript(skill.commands);
+    setPlanSummary(`${skill.titleZh} · ${skill.titleEn}`);
+    setStatus(
+      count > 0
+        ? zh
+          ? `已运行技能「${skill.titleZh || skill.name}」：${count} 条命令。`
+          : `Ran “${skill.titleEn || skill.name}”: ${count} command(s).`
+        : zh
+          ? "该技能没有可执行命令。"
+          : "This skill has no executable commands.",
+    );
+  };
+
+  /** BYOK plan generation with local fallback + diagnostics. */
+  const generatePlan = async () => {
+    if (loadingPlan) return;
+    setLoadingPlan(true);
+    setPlanNotes([]);
+    try {
+      const plan = await generateTomoAiPlan(prompt, config, allSkills);
+      setScript(plan.commands);
+      setPlanSummary(plan.summary);
+      setPlanNotes(plan.notes ?? []);
+      const usedMeta = TOMO_AI_PROVIDERS[plan.providerUsed] ?? providerMeta;
+      const usedLabel = zh ? usedMeta.labelZh : usedMeta.labelEn;
+      setStatus(
+        plan.usedFallback
+          ? zh
+            ? `「${usedLabel}」不可用，已回退到本地规划引擎。`
+            : `${usedLabel} unavailable — fell back to the local planner.`
+          : zh
+            ? `已由「${usedLabel}」生成计划。`
+            : `Plan generated with ${usedLabel}.`,
+      );
+    } catch (err) {
+      setStatus(
+        zh
+          ? `规划失败：${err instanceof Error ? err.message : String(err)}`
+          : `Planning failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setLoadingPlan(false);
     }
-    for (const line of runnable) onRunCommand(line);
-    setStatus(zh ? `已执行 ${runnable.length} 条命令。` : `Executed ${runnable.length} command(s) on the live scene.`);
+  };
+
+  /** MikiRhino `SKILL.md` import (parse → persist → add to list). */
+  const importSkillFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const markdown = await file.text();
+      const skill = parseSkillMarkdown(markdown, file.name.replace(/\.(md|txt)$/i, ""));
+      const next = [...customSkills.filter((s) => s.id !== skill.id), skill];
+      setCustomSkills(next);
+      saveCustomTomoSkills(next);
+      setStatus(
+        zh
+          ? `已导入 MikiRhino 技能「${skill.titleZh || skill.name}」。`
+          : `Imported MikiRhino skill “${skill.titleEn || skill.name}”.`,
+      );
+    } catch (err) {
+      setStatus(
+        zh
+          ? `导入失败：${err instanceof Error ? err.message : String(err)}`
+          : `Import failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  };
+
+  const removeCustomSkill = (id: string) => {
+    const next = customSkills.filter((s) => s.id !== id);
+    setCustomSkills(next);
+    saveCustomTomoSkills(next);
+    setStatus(zh ? "已删除导入技能。" : "Imported skill removed.");
+  };
+
+  const selectProvider = (provider: TomoAiProviderId) => {
+    const meta = TOMO_AI_PROVIDERS[provider];
+    setConfig((prev) => ({
+      provider,
+      baseUrl: meta.defaultBaseUrl,
+      model: meta.defaultModel,
+      apiKey: prev.apiKey,
+    }));
+  };
+
+  const persistConfig = () => {
+    saveTomoAiConfig(config);
+    setSettingsOpen(false);
+    setStatus(
+      zh
+        ? "模型设置已保存到本机（BYOK，密钥不上传）。"
+        : "Model settings saved locally (BYOK — keys never leave this machine).",
+    );
   };
 
   if (!open) {
@@ -561,7 +935,7 @@ export function RhinoAIPanel({
       <button
         type="button"
         onClick={onOpen}
-        title={zh ? "打开 RhinoAI 助手 (RhinoAI)" : "Open the RhinoAI assistant (RhinoAI)"}
+        title={zh ? "打开 TOMO AI · 图谋智能" : "Open TOMO AI · Design Copilot"}
         style={{
           position: "fixed",
           right: 14,
@@ -583,31 +957,55 @@ export function RhinoAIPanel({
         }}
       >
         <Sparkles size={15} />
-        RhinoAI
+        TOMO AI
       </button>
     );
   }
 
   return (
-    <div style={panelStyle} role="dialog" aria-label={zh ? "RhinoAI 助手" : "RhinoAI assistant"}>
+    <div style={panelStyle} role="dialog" aria-label={zh ? "TOMO AI · 图谋智能" : "TOMO AI · Design Copilot"}>
+      <style>{"@keyframes tomo-spin{to{transform:rotate(360deg)}}.tomo-spin{animation:tomo-spin 0.9s linear infinite}"}</style>
+
+      {/* Header: TOMO AI · 图谋智能 + provider badge pill */}
       <div
         style={{
           display: "flex",
           alignItems: "center",
-          gap: 7,
+          gap: 6,
           padding: "8px 10px",
           background: "linear-gradient(180deg, #2f4b66, #1d2f44)",
           borderBottom: "1px solid rgba(0,0,0,0.5)",
         }}
       >
         <Sparkles size={15} style={{ color: "#8fd0ff", flex: "none" }} />
-        <span style={{ flex: 1, fontSize: 13, fontWeight: 700, letterSpacing: "0.02em" }}>
-          RhinoAI
+        <span
+          style={{
+            flex: 1,
+            minWidth: 0,
+            fontSize: 13,
+            fontWeight: 700,
+            letterSpacing: "0.02em",
+            whiteSpace: "nowrap",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+          }}
+        >
+          TOMO AI
           <span style={{ fontWeight: 500, fontSize: 11, color: "#9fc4e8" }}>
             {" "}
-            · {zh ? "自然语言建模" : "natural-language CAD"}
+            · {zh ? "图谋智能" : "Design Copilot"}
           </span>
         </span>
+        <button
+          type="button"
+          onClick={() => setSettingsOpen((v) => !v)}
+          aria-expanded={settingsOpen}
+          title={zh ? "BYOK 模型设置" : "BYOK model settings"}
+          style={providerPillStyle(settingsOpen)}
+        >
+          <Settings2 size={11} />
+          {providerLabel}
+        </button>
         <button
           type="button"
           aria-label={collapsed ? (zh ? "展开" : "Expand") : zh ? "折叠" : "Collapse"}
@@ -622,239 +1020,332 @@ export function RhinoAIPanel({
         </button>
       </div>
 
+      {/* BYOK 模型设置抽屉 */}
+      {settingsOpen && (
+        <div style={drawerStyle}>
+          <label style={fieldLabelStyle}>
+            {zh ? "服务商 Provider" : "Provider"}
+            <select
+              value={config.provider}
+              onChange={(e) => selectProvider(e.target.value as TomoAiProviderId)}
+              aria-label={zh ? "服务商" : "Provider"}
+              style={{ ...inputStyle, resize: "none", padding: "6px 8px" }}
+            >
+              {(Object.keys(TOMO_AI_PROVIDERS) as TomoAiProviderId[]).map((id) => (
+                <option key={id} value={id}>
+                  {zh ? TOMO_AI_PROVIDERS[id].labelZh : TOMO_AI_PROVIDERS[id].labelEn}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label style={fieldLabelStyle}>
+            Base URL
+            <input
+              value={config.baseUrl}
+              onChange={(e) => setConfig((prev) => ({ ...prev, baseUrl: e.target.value }))}
+              placeholder={providerMeta.defaultBaseUrl}
+              spellCheck={false}
+              style={{ ...inputStyle, padding: "6px 8px" }}
+            />
+          </label>
+          <label style={fieldLabelStyle}>
+            Model
+            <input
+              value={config.model}
+              onChange={(e) => setConfig((prev) => ({ ...prev, model: e.target.value }))}
+              placeholder={providerMeta.defaultModel}
+              spellCheck={false}
+              style={{ ...inputStyle, padding: "6px 8px" }}
+            />
+          </label>
+          <label style={fieldLabelStyle}>
+            API Key
+            <input
+              type="password"
+              value={config.apiKey}
+              onChange={(e) => setConfig((prev) => ({ ...prev, apiKey: e.target.value }))}
+              placeholder={providerMeta.requiresKey ? "sk-…" : zh ? "无需密钥" : "not required"}
+              autoComplete="off"
+              style={{ ...inputStyle, padding: "6px 8px" }}
+            />
+          </label>
+          <div style={{ fontSize: 10, lineHeight: 1.4, color: "#8fa6bc" }}>
+            {providerMeta.requiresKey
+              ? zh
+                ? "BYOK：密钥仅存于本机 localStorage，绝不写入 URL 或日志。"
+                : "BYOK: the key stays in this browser's localStorage — never in URLs or logs."
+              : zh
+                ? "该服务商无需 API 密钥（本地引擎 / Magpie 网关）。"
+                : "No API key required for this provider (local engine / Magpie gateway)."}
+          </div>
+          <button type="button" onClick={persistConfig} style={{ ...planBtnStyle, justifyContent: "center" }}>
+            <KeyRound size={12} />
+            {zh ? "保存 Save" : "Save"}
+          </button>
+        </div>
+      )}
+
       {!collapsed && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: 10 }}>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
-            {EXAMPLES.map((ex) => (
-              <button
-                key={ex.en}
-                type="button"
-                onClick={() => {
-                  setPrompt(ex.en);
-                  generate(ex.en);
-                }}
-                style={{
-                  padding: "4px 9px",
-                  borderRadius: 999,
-                  border: "1px solid rgba(255,255,255,0.16)",
-                  background: "#22303f",
-                  color: "#bfe3ff",
-                  fontSize: 11,
-                  cursor: "pointer",
-                  fontFamily: "var(--sans)",
-                }}
-              >
-                {zh ? ex.zh : ex.en}
-              </button>
-            ))}
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 8,
+            padding: 10,
+            overflowY: "auto",
+            maxHeight: "min(64vh, 560px)",
+          }}
+        >
+          {/* Bilingual tabs: 技能 Skills / 生成 & 预览 Plan */}
+          <div style={{ display: "flex", gap: 4, background: "#10161d", borderRadius: 9, padding: 3 }} role="tablist">
+            <button type="button" role="tab" aria-selected={activeTab === "skills"} onClick={() => setActiveTab("skills")} style={tabStyle(activeTab === "skills")}>
+              {zh ? "技能 Skills" : "Skills"}
+            </button>
+            <button type="button" role="tab" aria-selected={activeTab === "plan"} onClick={() => setActiveTab("plan")} style={tabStyle(activeTab === "plan")}>
+              {zh ? "生成 & 预览 Plan" : "Plan & Preview"}
+            </button>
           </div>
 
-          {/* Q-14B: architectural template gallery with category filter pills */}
-          <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-            <div
-              style={{
-                fontSize: 11,
-                fontWeight: 700,
-                letterSpacing: "0.04em",
-                color: "#9fc4e8",
-                textTransform: "uppercase",
-              }}
-            >
-              {zh ? "Rhino 9 模板 · 点击即填充并运行" : "Rhino 9 Templates · 1-click populate & run"}
-            </div>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }} role="tablist" aria-label={zh ? "模板分类" : "Template categories"}>
-              {(["All", ...RHINO_AI_TEMPLATE_CATEGORIES] as const).map((cat) => {
-                const active = templateCategory === cat;
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setTemplateCategory(cat)}
-                    style={{
-                      padding: "4px 10px",
-                      borderRadius: 999,
-                      border: active
-                        ? "1px solid rgba(126,211,160,0.7)"
-                        : "1px solid rgba(255,255,255,0.16)",
-                      background: active ? "#1f5c3a" : "#22303f",
-                      color: active ? "#c9f5da" : "#bfe3ff",
-                      fontSize: 11,
-                      fontWeight: active ? 700 : 400,
-                      cursor: "pointer",
-                      fontFamily: "var(--sans)",
-                    }}
-                  >
-                    {cat === "All" ? (zh ? "全部" : "All") : cat}
-                  </button>
-                );
-              })}
-            </div>
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                gap: 4,
-                maxHeight: 168,
-                overflowY: "auto",
-                paddingRight: 2,
-              }}
-            >
-              {RHINO_AI_TEMPLATES.filter(
-                (tpl) => templateCategory === "All" || tpl.category === templateCategory,
-              ).map((tpl) => {
-                const runnable = tpl.script.filter(
-                  (l) => l.trim() && !l.trim().startsWith("#"),
-                ).length;
-                return (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    onClick={() => applyTemplate(tpl)}
-                    title={tpl.prompt}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 7,
-                      textAlign: "left",
-                      padding: "6px 9px",
-                      borderRadius: 8,
-                      border: "1px solid rgba(255,255,255,0.13)",
-                      background: "#1b2836",
-                      color: "#dbeafe",
-                      fontSize: 12,
-                      cursor: "pointer",
-                      fontFamily: "var(--sans)",
-                    }}
-                  >
-                    <span
+          {activeTab === "skills" ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <div style={sectionTitleStyle}>{zh ? "技能 Skills" : "Skills"}</div>
+                <div style={{ flex: 1 }} />
+                <button type="button" onClick={() => fileInputRef.current?.click()} style={smallBtnStyle}>
+                  <Plus size={12} />
+                  {zh ? "导入 SKILL.md" : "Import SKILL.md"}
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".md,.txt"
+                  onChange={(e) => void importSkillFile(e)}
+                  style={{ display: "none" }}
+                  aria-label={zh ? "导入 MikiRhino SKILL.md" : "Import MikiRhino SKILL.md"}
+                />
+              </div>
+              <div style={{ fontSize: 10.5, lineHeight: 1.4, color: "#8fa6bc" }}>
+                {zh
+                  ? "8 套建筑与科研技能 + 自定义 MikiRhino SKILL.md"
+                  : "8 built-in architecture & research skills + custom MikiRhino SKILL.md"}
+              </div>
+
+              {/* Category filter pills: 全部 / 建筑 / 城市 / 科研分析 / 出图 */}
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }} role="tablist" aria-label={zh ? "技能分类" : "Skill categories"}>
+                {SKILL_FILTERS.map((filter) => {
+                  const active = skillFilter === filter.id;
+                  return (
+                    <button
+                      key={filter.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setSkillFilter(filter.id)}
                       style={{
-                        flex: "none",
-                        padding: "1px 7px",
+                        padding: "4px 10px",
                         borderRadius: 999,
-                        background: "#27384c",
-                        color: "#8fd0ff",
-                        fontSize: 10,
-                        fontWeight: 700,
+                        border: active ? "1px solid rgba(126,211,160,0.7)" : "1px solid rgba(255,255,255,0.16)",
+                        background: active ? "#1f5c3a" : "#22303f",
+                        color: active ? "#c9f5da" : "#bfe3ff",
+                        fontSize: 11,
+                        fontWeight: active ? 700 : 400,
+                        cursor: "pointer",
+                        fontFamily: "var(--sans)",
                       }}
                     >
-                      {tpl.category}
-                    </span>
-                    <span style={{ flex: 1, minWidth: 0 }}>{tpl.title}</span>
-                    <span style={{ flex: "none", fontSize: 10.5, color: "#8fa6bc" }}>
-                      {runnable} cmd
-                    </span>
-                    <Play size={12} style={{ flex: "none", color: "#7ed3a0" }} />
-                  </button>
-                );
-              })}
+                      {zh ? filter.zh : filter.en}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, maxHeight: 230, overflowY: "auto", paddingRight: 2 }}>
+                {filteredSkills.map((skill) => {
+                  const catLabel = SKILL_CATEGORY_LABELS[skill.category] ?? { zh: skill.category, en: skill.category };
+                  const runnable = skill.commands.filter((l) => l.trim() && !l.trim().startsWith("#")).length;
+                  const title = zh ? skill.titleZh || skill.name : skill.titleEn || skill.name;
+                  const description = zh
+                    ? skill.descriptionZh || skill.descriptionEn
+                    : skill.descriptionEn || skill.descriptionZh;
+                  return (
+                    <div
+                      key={skill.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => applySkill(skill)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          applySkill(skill);
+                        }
+                      }}
+                      title={description}
+                      style={skillCardStyle}
+                    >
+                      <span style={categoryChipStyle}>{zh ? catLabel.zh : catLabel.en}</span>
+                      <span style={{ flex: 1, minWidth: 0 }}>
+                        <span style={{ display: "block", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                          {title}
+                        </span>
+                        <span
+                          style={{
+                            display: "block",
+                            fontSize: 10.5,
+                            color: "#8fa6bc",
+                            whiteSpace: "nowrap",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                          }}
+                        >
+                          {description}
+                        </span>
+                      </span>
+                      <span style={{ flex: "none", fontSize: 10, color: "#8fa6bc" }}>{runnable} cmd</span>
+                      <button
+                        type="button"
+                        title={zh ? "立即运行" : "Run now"}
+                        aria-label={zh ? `运行技能 ${title}` : `Run skill ${title}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          runSkill(skill);
+                        }}
+                        style={iconBtnGreenStyle}
+                      >
+                        <Play size={12} />
+                      </button>
+                      {skill.source === "imported" && (
+                        <button
+                          type="button"
+                          title={zh ? "删除导入技能" : "Delete imported skill"}
+                          aria-label={zh ? `删除技能 ${title}` : `Delete skill ${title}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeCustomSkill(skill.id);
+                          }}
+                          style={iconBtnStyle}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <div style={sectionTitleStyle}>{zh ? "生成 & 预览 Plan" : "Plan & Preview"}</div>
 
-          <textarea
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                e.preventDefault();
-                generate(prompt);
-                runScript();
-              }
-            }}
-            rows={2}
-            placeholder={
-              zh
-                ? "例如：12m 扭转玻璃亭、3 层板楼、参数化拱桥…"
-                : 'e.g. "12m twisted glass pavilion", "3-story slab building", "parametric arch bridge"'
-            }
-            aria-label={zh ? "CAD 描述" : "CAD prompt"}
-            style={inputStyle}
-          />
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+                {EXAMPLES.map((ex) => (
+                  <button key={ex.en} type="button" onClick={() => setPrompt(zh ? ex.zh : ex.en)} style={chipStyle}>
+                    {zh ? ex.zh : ex.en}
+                  </button>
+                ))}
+              </div>
 
-          <div style={{ display: "flex", gap: 6 }}>
-            <button
-              type="button"
-              onClick={() => generate(prompt)}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 5,
-                padding: "6px 11px",
-                borderRadius: 7,
-                border: "1px solid rgba(255,255,255,0.16)",
-                background: "#27384c",
-                color: "#bfe3ff",
-                fontSize: 12,
-                fontWeight: 600,
-                cursor: "pointer",
-                fontFamily: "var(--sans)",
-              }}
-            >
-              <Wand2 size={13} />
-              {zh ? "生成脚本" : "Generate"}
-            </button>
-            <button
-              type="button"
-              onClick={runScript}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 5,
-                padding: "6px 13px",
-                borderRadius: 7,
-                border: "1px solid rgba(126,211,160,0.5)",
-                background: "linear-gradient(180deg, #1f5c3a, #17452c)",
-                color: "#c9f5da",
-                fontSize: 12,
-                fontWeight: 700,
-                cursor: "pointer",
-                fontFamily: "var(--sans)",
-              }}
-            >
-              <Play size={13} />
-              Run
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setScript([]);
-                setStatus(null);
-              }}
-              style={{
-                padding: "6px 10px",
-                borderRadius: 7,
-                border: "1px solid transparent",
-                background: "transparent",
-                color: "#9fb0c3",
-                fontSize: 12,
-                cursor: "pointer",
-                fontFamily: "var(--sans)",
-              }}
-            >
-              {zh ? "清空" : "Clear"}
-            </button>
-          </div>
+              <textarea
+                value={prompt}
+                onChange={(e) => setPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    void generatePlan();
+                  }
+                }}
+                rows={3}
+                placeholder={
+                  zh
+                    ? "例如：生成 15 分钟城市 TOD 街区、6 层扭转玻璃塔楼、音乐厅声学分析、32m 拱桥..."
+                    : "e.g. 15-min city TOD district, 6-story twisted glass tower, concert-hall acoustics, 32m arch bridge…"
+                }
+                aria-label={zh ? "自然语言规划描述" : "Natural-language plan prompt"}
+                style={inputStyle}
+              />
 
-          <textarea
-            value={script.join("\n")}
-            onChange={(e) => setScript(e.target.value.split("\n"))}
-            rows={9}
-            spellCheck={false}
-            aria-label={zh ? "命令脚本（可编辑）" : "Command script (editable)"}
-            style={{ ...inputStyle, fontFamily: "var(--mono, ui-monospace, Consolas, monospace)", fontSize: 11.5, lineHeight: 1.5 }}
-          />
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <button
+                  type="button"
+                  onClick={() => void generatePlan()}
+                  disabled={loadingPlan}
+                  style={{ ...planBtnStyle, opacity: loadingPlan ? 0.72 : 1, cursor: loadingPlan ? "wait" : "pointer" }}
+                >
+                  {loadingPlan ? <Loader2 size={13} className="tomo-spin" /> : <Wand2 size={13} />}
+                  {loadingPlan ? (zh ? "规划中…" : "Planning…") : zh ? "规划生成 Plan" : "Generate Plan"}
+                </button>
+                {planSummary && (
+                  <span
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      fontSize: 10.5,
+                      color: "#9fc4e8",
+                      whiteSpace: "nowrap",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                    }}
+                    title={planSummary}
+                  >
+                    {planSummary}
+                  </span>
+                )}
+              </div>
+
+              {planNotes.length > 0 && (
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 2,
+                    fontSize: 10.5,
+                    lineHeight: 1.4,
+                    color: "#d8c48a",
+                    background: "rgba(216,196,138,0.08)",
+                    border: "1px solid rgba(216,196,138,0.25)",
+                    borderRadius: 7,
+                    padding: "5px 8px",
+                  }}
+                >
+                  {planNotes.map((note, i) => (
+                    <span key={i}>· {note}</span>
+                  ))}
+                </div>
+              )}
+
+              <textarea
+                value={script.join("\n")}
+                onChange={(e) => setScript(e.target.value.split("\n"))}
+                rows={9}
+                spellCheck={false}
+                aria-label={zh ? "命令脚本（可编辑）" : "Command script (editable)"}
+                style={{ ...inputStyle, fontFamily: "var(--mono, ui-monospace, Consolas, monospace)", fontSize: 11.5, lineHeight: 1.5 }}
+              />
+
+              <div style={{ display: "flex", gap: 6 }}>
+                <button type="button" onClick={runScript} style={runBtnStyle}>
+                  <Play size={13} />
+                  {zh ? "应用到场景 Run" : "Run"}
+                </button>
+                <button type="button" onClick={undo} style={secondaryBtnStyle}>
+                  <Undo2 size={13} />
+                  {zh ? "撤销 Undo" : "Undo"}
+                </button>
+                <button type="button" onClick={clearPlan} style={clearBtnStyle}>
+                  {zh ? "清空" : "Clear"}
+                </button>
+              </div>
+            </div>
+          )}
 
           <div style={{ fontSize: 11, lineHeight: 1.45, color: "#8fa6bc" }}>
             {status ??
               (zh
-                ? "本地规则生成器 — 无需 API 密钥。Run 将逐行在当前场景执行。"
-                : "On-device rule-based generator — no API key required. Run executes each line on the live scene.")}
+                ? "TOMO AI · 图谋智能 — 本地引擎零密钥可用；BYOK 支持 DeepSeek / OpenAI / Gemini / Anthropic / Magpie。"
+                : "TOMO AI · Design Copilot — the local engine needs no key; BYOK supports DeepSeek / OpenAI / Gemini / Anthropic / Magpie.")}
           </div>
         </div>
       )}
     </div>
   );
 }
-
 export default RhinoAIPanel;

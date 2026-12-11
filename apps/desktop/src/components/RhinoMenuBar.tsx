@@ -8,8 +8,13 @@ export interface RhinoMenuBarProps {
   onRunCommand: (cmd: string) => void;
   onLoadShowcase?: (id: ShowcaseId) => void;
   onOpenOptions?: () => void;
+  /** Opens the visual Showcase Gallery. Optional for backward compatibility. */
+  onOpenGallery?: () => void;
   onOpenFreeCad?: () => void;
   onOpenShortcuts?: () => void;
+  /** Wave C-1G: CAD import/export actions for the File menu. */
+  onImportCad?: () => void;
+  onExportCad?: () => void;
   language?: AppLanguage;
   blueprintOpen?: boolean;
   onToggleBlueprint?: () => void;
@@ -18,7 +23,7 @@ export interface RhinoMenuBarProps {
   rightSlot?: ReactNode;
 }
 
-type MenuAction = "options" | "freecad" | "shortcuts" | "blueprint";
+type MenuAction = "options" | "freecad" | "shortcuts" | "blueprint" | "gallery" | "importCad" | "exportCad";
 
 interface MenuItemSpec {
   en: string;
@@ -60,7 +65,10 @@ const MENUS: MenuSpec[] = [
       { en: "Export 3DM", zh: "导出 3DM", command: "Export3DM" },
       { en: "Import DXF", zh: "导入 DXF", command: "ImportDXF" },
       { en: "Import PLY", zh: "导入 PLY", command: "ImportPLY" },
+      { en: "Import CAD (.dxf / .dwg)…", zh: "导入 CAD (.dxf / .dwg)…", action: "importCad" },
+      { en: "Export CAD (.dxf)…", zh: "导出 CAD (.dxf)…", action: "exportCad" },
       { en: "", zh: "", divider: true },
+      { en: "Showcase Gallery", zh: "案例画廊", action: "gallery" },
       { en: "Harbin Opera House (PBR Glass)", zh: "哈尔滨大剧院 (透明玻璃)", showcase: "harbin", command: "ShowcaseHarbin" },
       { en: "Showcase: Kinetic Stadium", zh: "案例：可动表皮体育场", showcase: "kinetic", command: "ShowcaseKinetic" },
       { en: "Showcase: Modernist Slab (Unité)", zh: "案例：现代主义集合住宅", showcase: "unite", command: "ShowcaseUnite" },
@@ -130,6 +138,7 @@ const MENUS: MenuSpec[] = [
       { en: "Turntable (Orbit Presentation)", zh: "转盘展示 (轨道演示)", command: "Turntable" },
       { en: "Make2D", zh: "二维投影", command: "Make2D" },
       { en: "Layout…", zh: "图纸布局…", command: "Layout" },
+      { en: "Graphics & LOD…", zh: "画质与体积云…", action: "options" },
     ],
   },
   {
@@ -391,7 +400,7 @@ const MENUS: MenuSpec[] = [
 ];
 
 export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
-  const { onRunCommand, onLoadShowcase, onOpenOptions, onOpenFreeCad, onOpenShortcuts, language, blueprintOpen, onToggleBlueprint, rightSlot } = props;
+  const { onRunCommand, onLoadShowcase, onOpenOptions, onOpenGallery, onOpenFreeCad, onOpenShortcuts, onImportCad, onExportCad, language, blueprintOpen, onToggleBlueprint, rightSlot } = props;
   const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
   const [openId, setOpenId] = useState<string | null>(null);
   const [menuAnchor, setMenuAnchor] = useState<{ id: string; top: number; left: number } | null>(null);
@@ -435,6 +444,21 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
     if (item.action === "blueprint") {
       if (onToggleBlueprint) onToggleBlueprint();
       else onRunCommand("Grasshopper");
+      return;
+    }
+    if (item.action === "gallery") {
+      if (onOpenGallery) onOpenGallery();
+      else onRunCommand("ShowcaseGallery");
+      return;
+    }
+    if (item.action === "importCad") {
+      if (onImportCad) onImportCad();
+      else onRunCommand("ImportCAD");
+      return;
+    }
+    if (item.action === "exportCad") {
+      if (onExportCad) onExportCad();
+      else onRunCommand("ExportCAD");
       return;
     }
     if (item.showcase) {
@@ -531,8 +555,8 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
       })}
       <span className="rhino-menu-bar__spacer" />
       {rightSlot ? <div className="rhino-menu-bar__right-slot">{rightSlot}</div> : null}
-      <span className="rhino-menu-bar__brand" title={t(lang, "app.title", "OpenRhino-RS")}>
-        OpenRhino-RS
+      <span className="rhino-menu-bar__brand" title={t(lang, "app.brand", "TOMO3D")}>
+        TOMO3D · 图谋
       </span>
     </div>
   );

@@ -2,6 +2,8 @@
 
 Copyright (c) 2026 mikidaren.
 
+TOMO3D (图谋 / formerly OpenRhino-RS) is the product brand of this repository.
+
 ## Dual Licensing (Core Platform)
 
 The core platform (`crates/*`, `apps/desktop`) is available under **GNU AGPL-3.0-only**

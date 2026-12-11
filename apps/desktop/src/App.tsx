@@ -77,6 +77,20 @@ const RhinoLayerPanel = lazy(() =>
 /* Q-24B: Plug-in Manager modal is LAZY-LOADED so it and the plug-in
    engines stay out of the entry chunk (index-*.js < 700 kB). */
 const PluginManagerModal = lazy(() => import("./components/PluginManagerModal"));
+const ShowcaseGalleryModal = lazy(() => import("./components/ShowcaseGalleryModal"));
+/* Wave C-1I: native AutoCAD DXF/DWG import dialog (own lazy chunk). */
+const CadImportModal = lazy(() => import("./components/CadImportModal"));
+import {
+  cadDocumentToScene,
+  computeLayerIsolation,
+  exportSceneToDxf,
+  inspectDwgBytes,
+  isBinaryDwg,
+  parseDxfText,
+  type CadImportOptions,
+  type CadParsedDocument,
+  type DwgHeaderInfo,
+} from "./cad/tomoCad";
 import {
   DEFAULT_ARCH_LEVELS,
   DEFAULT_RHINO_OPTIONS,
@@ -145,6 +159,7 @@ import type { ClippingSectionState } from "./viewport/rhino8";
 import type { AnalysisOverlayState, MeshEditResult } from "./viewport/analysisModes";
 import { createSceneLight } from "./viewport/lights";
 import type { SceneLight, SceneLightKind } from "./viewport/lights";
+import { loadGraphicsQuality, resolveEffectiveUiScale } from "./viewport/graphicsQuality";
 import type { UvMappingMode } from "./viewport/uvMapping";
 import {
   DEFAULT_MMB_COMMANDS,
@@ -172,6 +187,7 @@ import {
   scaleMeshAlongAxis,
   shouldCommitDefaultOnEmptyEnter,
   startInteractiveSession,
+  updateInteractiveSelection,
 } from "./rhino/interactive";
 import type { SessionStepOutcome } from "./rhino/interactive";
 import { t } from "./i18n";
@@ -536,6 +552,15 @@ export default function App() {
   const [selectedLightId, setSelectedLightId] = useState<string | null>(null);
   const [uvMappings, setUvMappings] = useState<Record<string, UvMappingMode>>({});
   const [mappingWidgetVisible, setMappingWidgetVisible] = useState(false);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  /* Wave C-1I: native CAD (.dxf/.dwg) import dialog + hidden file picker. */
+  const [cadImportModalState, setCadImportModalState] = useState<{
+    open: boolean;
+    fileName: string;
+    parsedDoc: CadParsedDocument | null;
+    dwgInfo: DwgHeaderInfo | null;
+  }>({ open: false, fileName: "", parsedDoc: null, dwgInfo: null });
+  const cadFileInputRef = useRef<HTMLInputElement | null>(null);
 
   /* Wave R6-3a: construction plane, groups, block instances, named CPlanes */
   const [cplane, setCplane] = useState<CPlaneState>(WORLD_TOP_CPLANE);
@@ -550,6 +575,7 @@ export default function App() {
   const [sceneMeshes, setSceneMeshes] = useState<TriMeshData[]>([]);
   const [sceneCurves, setSceneCurves] = useState<CurveData[]>([]);
   const [annotations, setAnnotations] = useState<DraftingAnnotation[]>([]);
+  const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
   const [layoutOpen, setLayoutOpen] = useState(false);
   /* Q-25: same values as defaultLayoutSheet() in drafting, inlined so
      App does not statically import the lazy chunk. */
@@ -627,6 +653,23 @@ export default function App() {
     grid: true,
   });
   const [splitRatio, setSplitRatio] = useState(0.68);
+  /* P-4J: auto-DPI UI scale for 2K/4K displays (user override in Options → Graphics). */
+  const [uiScale, setUiScale] = useState<number>(() =>
+    resolveEffectiveUiScale(loadGraphicsQuality(), window.innerWidth, window.devicePixelRatio || 1),
+  );
+  useEffect(() => {
+    const recompute = () => {
+      setUiScale(
+        resolveEffectiveUiScale(loadGraphicsQuality(), window.innerWidth, window.devicePixelRatio || 1),
+      );
+    };
+    window.addEventListener("resize", recompute);
+    window.addEventListener("tomo:graphics-quality-changed", recompute);
+    return () => {
+      window.removeEventListener("resize", recompute);
+      window.removeEventListener("tomo:graphics-quality-changed", recompute);
+    };
+  }, []);
   const [kineticOpen, setKineticOpen] = useState(false);
   const [newLayerName, setNewLayerName] = useState("");
 
@@ -708,6 +751,8 @@ export default function App() {
   sceneLightsRef.current = sceneLights;
   const selectedLightIdRef = useRef<string | null>(selectedLightId);
   selectedLightIdRef.current = selectedLightId;
+  const selectedAnnotationIdRef = useRef<string | null>(selectedAnnotationId);
+  selectedAnnotationIdRef.current = selectedAnnotationId;
   const uvMappingsRef = useRef<Record<string, UvMappingMode>>(uvMappings);
   uvMappingsRef.current = uvMappings;
   const mappingWidgetVisibleRef = useRef(mappingWidgetVisible);
@@ -953,6 +998,9 @@ export default function App() {
       layers: layersRef.current,
       activeLayer: activeLayerRef.current,
       archPropsMap: archPropsMapRef.current,
+      cplane: cplaneRef.current,
+      annotations: annotationsRef.current,
+      sceneLights: sceneLightsRef.current,
     });
   }, []);
 
@@ -963,7 +1011,11 @@ export default function App() {
   }, [takeSnapshot]);
 
   const applySnapshot = useCallback((snap: DocSnapshot) => {
-    const s = clone(snap);
+    const s = clone(snap) as DocSnapshot & {
+      cplane?: CPlaneState;
+      annotations?: DraftingAnnotation[];
+      sceneLights?: SceneLight[];
+    };
     graphRef.current = s.graph;
     setGraph(s.graph);
     sceneMeshesRef.current = s.sceneMeshes;
@@ -990,6 +1042,18 @@ export default function App() {
     setActiveLayer(s.activeLayer);
     archPropsMapRef.current = s.archPropsMap ?? {};
     setArchPropsMap(s.archPropsMap ?? {});
+    if (s.cplane) {
+      cplaneRef.current = s.cplane;
+      setCplane(s.cplane);
+    }
+    if (s.annotations !== undefined) {
+      annotationsRef.current = s.annotations;
+      setAnnotations(s.annotations);
+    }
+    if (s.sceneLights !== undefined) {
+      sceneLightsRef.current = s.sceneLights;
+      setSceneLights(s.sceneLights);
+    }
     setActivePrompt(null);
   }, []);
 
@@ -1050,6 +1114,63 @@ export default function App() {
       }
     },
     [pushHistory],
+  );
+
+  /* P-3.5C: Bake the live Grasshopper preview into real, editable scene
+     geometry. Selected node when given, otherwise every evaluated preview. */
+  const handleBakeBlueprintToScene = useCallback(
+    (nodeId?: string | null) => {
+      const resultMeshes = resultRef.current?.meshes ?? [];
+      const resultCurves = resultRef.current?.curves ?? [];
+      const meshPrefix = nodeId ? `gh-preview::${nodeId}::` : null;
+      const curvePrefix = nodeId ? `gh-preview-crv::${nodeId}::` : null;
+      let sourceMeshes = meshPrefix
+        ? resultMeshes.filter((m) => m.id.startsWith(meshPrefix))
+        : resultMeshes;
+      let sourceCurves = curvePrefix
+        ? resultCurves.filter((c) => (c.id ?? "").startsWith(curvePrefix))
+        : resultCurves;
+      if (nodeId && sourceMeshes.length === 0 && sourceCurves.length === 0) {
+        sourceMeshes = resultMeshes;
+        sourceCurves = resultCurves;
+      }
+      if (sourceMeshes.length === 0 && sourceCurves.length === 0) {
+        log("info", "Bake: no Blueprint geometry to bake yet — drop a geometry component first.");
+        return;
+      }
+      const cleanPreviewName = (name: string): string =>
+        name
+          .replace(/^gh-preview(-crv)?::[^:]*::\d*\s*/, "")
+          .replace(/gh-preview(-crv)?/g, "")
+          .trim();
+      const bakedMeshes = sourceMeshes.map((mesh) => {
+        const isGhCoral =
+          mesh.color[0] === 214 && mesh.color[1] === 92 && mesh.color[2] === 92;
+        const keepColor = mesh.vertexColors?.length || mesh.heatmapMeta || !isGhCoral;
+        return {
+          ...mesh,
+          id: uid("mesh"),
+          name: cleanPreviewName(mesh.name) || "Baked Mesh",
+          layer: activeLayerRef.current,
+          color: (keepColor ? mesh.color : [186, 198, 212]) as [number, number, number],
+        };
+      });
+      const bakedCurves = sourceCurves.map((curve) => ({ ...curve, id: uid("crv") }));
+      commit(
+        {
+          sceneMeshes: [...sceneMeshesRef.current, ...bakedMeshes],
+          sceneCurves: [...sceneCurvesRef.current, ...bakedCurves],
+          selectedMeshIds: bakedMeshes.map((m) => m.id),
+          selectedCurveIds: bakedCurves.map((c) => c.id as string),
+        },
+        true,
+      );
+      log(
+        "result",
+        `Bake: baked ${bakedMeshes.length} mesh(es) and ${bakedCurves.length} curve(s) into the 3D scene (Ctrl+Z to undo).`,
+      );
+    },
+    [commit, log],
   );
 
   /* ---------------- File -> Showcase loader ---------------- */
@@ -3035,7 +3156,80 @@ export default function App() {
         );
         lastCurveRef.current = freshCurves[freshCurves.length - 1] ?? null;
       }
-      if (outcome.transformAction) {
+      const arrayAction = outcome.transformAction;
+      if (
+        arrayAction &&
+        (arrayAction.kind === "array_linear" ||
+          arrayAction.kind === "array_polar" ||
+          arrayAction.kind === "array_rect")
+      ) {
+        const targetSet = new Set(arrayAction.targetIds);
+        const sources = allMeshesNow().filter((m) => targetSet.has(m.id));
+        if (sources.length > 0) {
+          const pivot: Pt = arrayAction.pivot ?? [0, 0, 0];
+          const copies: TriMeshData[] = [];
+          if (arrayAction.kind === "array_linear") {
+            const count = Math.max(2, Math.round(arrayAction.arrayCount ?? 5));
+            const step = arrayAction.arrayVector ?? [10, 0, 0];
+            for (let k = 1; k < count; k += 1) {
+              for (const src of sources) {
+                copies.push(
+                  transformMeshLocal(src, {
+                    translate: [step[0] * k, step[1] * k, step[2] * k],
+                  }),
+                );
+              }
+            }
+          } else if (arrayAction.kind === "array_polar") {
+            const count = Math.max(2, Math.round(arrayAction.arrayCount ?? 6));
+            const totalDeg = arrayAction.rotateDegZ ?? 360;
+            for (let k = 1; k < count; k += 1) {
+              const angle = (totalDeg / count) * k;
+              for (const src of sources) {
+                copies.push(transformMeshLocal(src, { rotateDeg: [0, 0, angle], pivot }));
+              }
+            }
+          } else {
+            const [nx, ny, nz] = arrayAction.arrayCounts ?? [3, 2, 1];
+            const [dx, dy, dz] = arrayAction.arraySpacing ?? [10, 10, 4];
+            for (let ix = 0; ix < nx; ix += 1) {
+              for (let iy = 0; iy < ny; iy += 1) {
+                for (let iz = 0; iz < nz; iz += 1) {
+                  if (ix === 0 && iy === 0 && iz === 0) continue;
+                  for (const src of sources) {
+                    copies.push(
+                      transformMeshLocal(src, {
+                        translate: [ix * dx, iy * dy, iz * dz],
+                      }),
+                    );
+                  }
+                }
+              }
+            }
+          }
+          const fresh = copies.map((m) => {
+            const copy = clone(m);
+            copy.id = uid("mesh");
+            copy.name = uniqueMeshName(copy.name || commandName);
+            copy.layer = activeLayerRef.current;
+            return copy;
+          });
+          commit(
+            {
+              sceneMeshes: [...sceneMeshesRef.current, ...fresh],
+              selectedMeshIds: fresh.map((m) => m.id),
+            },
+            false,
+          );
+          lastCreatedIdsRef.current = fresh.map((m) => m.id);
+        }
+      }
+      if (
+        outcome.transformAction &&
+        outcome.transformAction.kind !== "array_linear" &&
+        outcome.transformAction.kind !== "array_polar" &&
+        outcome.transformAction.kind !== "array_rect"
+      ) {
         const t = outcome.transformAction;
         const targetSet = new Set(t.targetIds);
         const sources = allMeshesNow().filter((m) => targetSet.has(m.id));
@@ -3091,6 +3285,73 @@ export default function App() {
             false,
           );
           lastCreatedIdsRef.current = baked.newIds;
+        }
+      }
+      const createAct = outcome.createAction;
+      if (createAct) {
+        const p = createAct.points[0] ?? [0, 0, 0];
+        const toVec = (pt: [number, number, number]): Vec3 => ({ x: pt[0], y: pt[1], z: pt[2] });
+        pushHistory();
+        const appendAnnotation = (annotation: DraftingAnnotation) => {
+          const next = [...annotationsRef.current, annotation];
+          annotationsRef.current = next;
+          setAnnotations(next);
+          setSelectedAnnotationId(annotation.id);
+        };
+        const appendLight = (light: SceneLight) => {
+          const next = [...sceneLightsRef.current, light];
+          sceneLightsRef.current = next;
+          setSceneLights(next);
+          setSelectedLightId(light.id);
+        };
+        if (createAct.kind === "dot") {
+          appendAnnotation({ id: uid("anno"), kind: "dot", position: toVec(p), radius: 0.45 });
+          if (createAct.text && createAct.text.trim()) {
+            appendAnnotation({
+              id: uid("anno"),
+              kind: "text",
+              value: createAct.text,
+              insertion: { x: p[0], y: p[1] + 0.8, z: p[2] },
+              height: 1.2,
+            });
+          }
+        } else if (createAct.kind === "text") {
+          appendAnnotation({
+            id: uid("anno"),
+            kind: "text",
+            value: createAct.text ?? "Label",
+            insertion: toVec(p),
+            height: 1.2,
+          });
+        } else if (createAct.kind === "leader") {
+          appendAnnotation({
+            id: uid("anno"),
+            kind: "leader",
+            points: createAct.points.map(toVec),
+            text: createAct.text ?? "Note",
+          });
+        } else if (createAct.kind === "dim" || createAct.kind === "dim_aligned") {
+          const p1 = createAct.points[0] ?? [0, 0, 0];
+          const p2 = createAct.points[1] ?? p1;
+          const p3 = createAct.points[2] ?? p2;
+          const mid: Pt = [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2, (p1[2] + p2[2]) / 2];
+          const gap = Math.max(
+            0.5,
+            Math.hypot(p3[0] - mid[0], p3[1] - mid[1], p3[2] - mid[2]),
+          );
+          appendAnnotation({
+            id: uid("anno"),
+            kind: createAct.kind === "dim_aligned" ? "dim_aligned" : "dim_linear",
+            p1: toVec(p1),
+            p2: toVec(p2),
+            gap,
+          });
+        } else if (createAct.kind === "point_light") {
+          appendLight(createSceneLight("PointLight", { position: p }));
+        } else if (createAct.kind === "spotlight") {
+          const target = createAct.points[0] ?? [0, 0, 0];
+          const position = createAct.points[1] ?? [target[0], target[1], target[2] + 15];
+          appendLight(createSceneLight("Spotlight", { target, position }));
         }
       }
       if (outcome.status === "commit" && !outcome.logMessage) {
@@ -3398,6 +3659,128 @@ export default function App() {
     log("info", "ImportGH: choose a Grasshopper .gh or .ghx file.");
   }, [log]);
 
+  /* ---------------- Wave C-1I: native AutoCAD DXF/DWG import/export ---------------- */
+  const openCadFile = useCallback(
+    async (file: File) => {
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        if (isBinaryDwg(bytes)) {
+          const dwgInfo = inspectDwgBytes(bytes);
+          setCadImportModalState({ open: true, fileName: file.name, parsedDoc: null, dwgInfo });
+          log(
+            "info",
+            `ImportCAD: ${file.name} is binary DWG (${dwgInfo.releaseName}) — save as DXF to import.`,
+          );
+          return;
+        }
+        const parsedDoc = parseDxfText(new TextDecoder("utf-8").decode(bytes));
+        setCadImportModalState({ open: true, fileName: file.name, parsedDoc, dwgInfo: null });
+        log(
+          "info",
+          `ImportCAD: parsed ${file.name} — ${parsedDoc.entityCount} entities across ${parsedDoc.layers.length} layer(s).`,
+        );
+      } catch {
+        log("error", `ImportCAD: failed to read ${file.name}.`);
+      }
+    },
+    [log],
+  );
+
+  const handleConfirmCadImport = useCallback(
+    (options: CadImportOptions) => {
+      const parsedDoc = cadImportModalState.parsedDoc;
+      if (!parsedDoc) return;
+      const res = cadDocumentToScene(parsedDoc, options);
+      const wasEmpty = allMeshesNow().length === 0 && sceneCurvesRef.current.length === 0;
+      pushHistory();
+      /* Register every imported CAD layer with its real AutoCAD ACI RGB
+         color, preserving existing layers and avoiding duplicates. */
+      const mergedLayers = [...layersRef.current];
+      for (const cadLayer of res.layers) {
+        const name = cadLayer.name || "0";
+        if (!mergedLayers.some((l) => l.name.toLowerCase() === name.toLowerCase())) {
+          mergedLayers.push({ name, color: cadLayer.rgb });
+        }
+      }
+      const meshIds = res.meshes.map((m) => m.id);
+      const curveIds = res.curves.map((c) => c.id).filter((id): id is string => Boolean(id));
+      const nextAnnotations = [...annotationsRef.current, ...res.annotations];
+      commit(
+        {
+          layers: mergedLayers,
+          sceneMeshes: [...sceneMeshesRef.current, ...res.meshes],
+          sceneCurves: [...sceneCurvesRef.current, ...res.curves],
+          selectedMeshIds: meshIds,
+          selectedCurveIds: curveIds,
+        },
+        false,
+      );
+      annotationsRef.current = nextAnnotations;
+      setAnnotations(nextAnnotations);
+      setCadImportModalState((s) => ({ ...s, open: false }));
+      if (wasEmpty) setFitSignal((s) => s + 1);
+      log(
+        "result",
+        `ImportCAD: imported ${res.stats.curves} curves, ${res.stats.meshes} meshes, ${res.stats.annotations} annotations across ${res.stats.layers} CAD layers.`,
+      );
+    },
+    [allMeshesNow, cadImportModalState.parsedDoc, commit, log, pushHistory],
+  );
+
+  const handleExportCad = useCallback(
+    (selectedOnly = false) => {
+      const dxf = exportSceneToDxf(
+        {
+          curves: [...(resultRef.current?.curves ?? []), ...sceneCurvesRef.current],
+          meshes: allMeshesNow(),
+          annotations: annotationsRef.current,
+          layers: layersRef.current.map((l) => ({ name: l.name, color: l.color })),
+        },
+        {
+          selectedOnly,
+          selectedMeshIds: new Set(selectedMeshIdsRef.current),
+          selectedCurveIds: new Set(selectedCurveIdsRef.current),
+        },
+      );
+      const blob = new Blob([dxf], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "tomo3d-export.dxf";
+      anchor.click();
+      URL.revokeObjectURL(url);
+      log("result", `ExportCAD: exported DXF (${dxf.length} bytes).`);
+    },
+    [allMeshesNow, log],
+  );
+
+  const handleIsolateLayer = useCallback(
+    (layerName: string) => {
+      const allLayerNames = Array.from(
+        new Set([
+          ...layersRef.current.map((l) => l.name),
+          ...allMeshesNow().map((m) => m.layer || "Default"),
+          ...sceneCurvesRef.current.map((c) => c.layer || "Default"),
+        ]),
+      );
+      const canonical =
+        allLayerNames.find((n) => n.toLowerCase() === layerName.toLowerCase()) ?? layerName;
+      const { visibleLayers } = computeLayerIsolation(new Set([canonical]), allLayerNames);
+      const visible = new Set(visibleLayers);
+      commit({
+        hiddenMeshIds: allMeshesNow()
+          .filter((m) => !visible.has(m.layer || "Default"))
+          .map((m) => m.id),
+        hiddenCurveIds: sceneCurvesRef.current
+          .filter((c) => !visible.has(c.layer || "Default"))
+          .map((c) => c.id)
+          .filter((id): id is string => Boolean(id)),
+      });
+      log("result", `LayIso: isolated layer “${canonical}”.`);
+    },
+    [allMeshesNow, commit, log],
+  );
+
   const onImportFile = useCallback(
     async (e: ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
@@ -3428,6 +3811,11 @@ export default function App() {
         } catch {
           /* not a project file — fall through to CAD import */
         }
+      }
+      /* Wave C-1I: native CAD files open the layer picker dialog. */
+      if (/\.(dxf|dwg)$/i.test(file.name)) {
+        await openCadFile(file);
+        return;
       }
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
@@ -3467,7 +3855,7 @@ export default function App() {
     },
     /* Q-16B: applyOpenRhinoProject is declared below (stable useCallback) —
        intentionally omitted here so the deps array is not evaluated before it. */
-    [handleImportedGeometry, importGrasshopperFile, log],
+    [handleImportedGeometry, importGrasshopperFile, log, openCadFile],
   );
 
   /* Q-10B: CAD files dropped onto the 3D viewport — routed through the same
@@ -3488,6 +3876,11 @@ export default function App() {
           /* Q-23B: dropped Grasshopper files load into the Blueprint editor. */
           if (/\.(gh|ghx)$/i.test(file.name)) {
             await importGrasshopperFile(file);
+            continue;
+          }
+          /* Wave C-1I: native CAD files open the layer picker dialog. */
+          if (/\.(dxf|dwg)$/i.test(file.name)) {
+            await openCadFile(file);
             continue;
           }
           /* Q-16B: dropped project files restore the full document. */
@@ -3532,7 +3925,7 @@ export default function App() {
     },
     /* Q-16B: applyOpenRhinoProject declared below (stable useCallback) —
        see the matching note on onImportFile. */
-    [handleImportedGeometry, importGrasshopperFile, log],
+    [handleImportedGeometry, importGrasshopperFile, log, openCadFile],
   );
 
   /* ---------------- Q-16B: .openrhino.json project Save / Open ----------------
@@ -5456,16 +5849,11 @@ export default function App() {
 
       /* ---- Interactive viewport commands (no explicit args → point-picking) ---- */
       if (!parsed.hasExplicitArgs && isInteractiveViewportCommand(name)) {
-        const transformCommandNames = new Set(["Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror"]);
+        const transformCommandNames = new Set(["Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror", "ArrayLinear", "ArrayPolar", "Array"]);
         if (transformCommandNames.has(name)) {
           const targetIds = resolveSelected().map((m) => m.id);
-          if (targetIds.length === 0) {
-            log(
-              "info",
-              `Select objects first, then run ${name} (or click an object now).`,
-            );
-            return;
-          }
+          /* Rhino verb-noun: with nothing preselected, interactive.ts enters
+             post-selection (`__selecting`) instead of aborting. */
           beginInteractiveSession(name, { ...options }, targetIds);
           return;
         }
@@ -5920,8 +6308,28 @@ export default function App() {
       if (name === "Delete") {
         const selected = selectedMeshIdsRef.current;
         const selectedCurves = selectedCurveIdsRef.current;
+        const selectedLight = selectedLightIdRef.current;
+        const selectedAnnotation = selectedAnnotationIdRef.current;
+        if (selectedLight) {
+          pushHistory();
+          const nextLights = sceneLightsRef.current.filter((l) => l.id !== selectedLight);
+          sceneLightsRef.current = nextLights;
+          setSceneLights(nextLights);
+          selectedLightIdRef.current = null;
+          setSelectedLightId(null);
+          log("result", "Delete: removed light. Undo (Ctrl+Z) restores it.");
+        }
+        if (selectedAnnotation) {
+          pushHistory();
+          const nextAnnotations = annotationsRef.current.filter((a) => a.id !== selectedAnnotation);
+          annotationsRef.current = nextAnnotations;
+          setAnnotations(nextAnnotations);
+          selectedAnnotationIdRef.current = null;
+          setSelectedAnnotationId(null);
+          log("result", "Delete: removed annotation. Undo (Ctrl+Z) restores it.");
+        }
         if (selected.length === 0 && selectedCurves.length === 0) {
-          log("error", "Delete: nothing selected.");
+          if (!selectedLight && !selectedAnnotation) log("error", "Delete: nothing selected.");
           return;
         }
         const selSet = new Set(selected);
@@ -6217,6 +6625,51 @@ export default function App() {
           return;
         }
         applySelection(meshes.map((m) => m.id), curves.map((c) => c.id as string), `SelLayer ${layer}`);
+        return;
+      }
+      if (name === "ImportCAD") {
+        cadFileInputRef.current?.click();
+        return;
+      }
+      if (name === "ExportCAD") {
+        handleExportCad(Boolean(options.SelectedOnly === "Yes" || options.SelectedOnly === "true"));
+        return;
+      }
+      if (name === "LayIso") {
+        const selectedMeshes = allMeshesNow().filter((m) =>
+          selectedMeshIdsRef.current.includes(m.id),
+        );
+        const selectedCurves = sceneCurvesRef.current.filter(
+          (c) => c.id && selectedCurveIdsRef.current.includes(c.id),
+        );
+        const targetLayers = new Set<string>();
+        for (const m of selectedMeshes) targetLayers.add(m.layer || "Default");
+        for (const c of selectedCurves) targetLayers.add(c.layer || "Default");
+        if (targetLayers.size === 0) targetLayers.add(activeLayerRef.current);
+        const allLayerNames = Array.from(
+          new Set([
+            ...layersRef.current.map((l) => l.name),
+            ...allMeshesNow().map((m) => m.layer || "Default"),
+            ...sceneCurvesRef.current.map((c) => c.layer || "Default"),
+          ]),
+        );
+        const { visibleLayers } = computeLayerIsolation(targetLayers, allLayerNames);
+        const visible = new Set(visibleLayers);
+        commit({
+          hiddenMeshIds: allMeshesNow()
+            .filter((m) => !visible.has(m.layer || "Default"))
+            .map((m) => m.id),
+          hiddenCurveIds: sceneCurvesRef.current
+            .filter((c) => !visible.has(c.layer || "Default"))
+            .map((c) => c.id)
+            .filter((id): id is string => Boolean(id)),
+        });
+        log("result", `LayIso: isolated layer(s) ${[...targetLayers].join(", ")}.`);
+        return;
+      }
+      if (name === "LayUniso") {
+        commit({ hiddenMeshIds: [], hiddenCurveIds: [] });
+        log("result", "LayUniso: all layers restored.");
         return;
       }
       if (name === "SelColor") {
@@ -6815,6 +7268,7 @@ export default function App() {
 
       /* ---- Construction plane (CPlane) ---- */
       const setCPlaneLive = (next: CPlaneState, label: string) => {
+        pushHistory();
         const normalized = normalizeCPlane(next);
         cplaneRef.current = normalized;
         setCplane(normalized);
@@ -8909,6 +9363,10 @@ export default function App() {
         return;
       }
       const showcaseToken = text.split(/\s+/)[0] ?? "";
+      if (showcaseToken.toLowerCase() === "showcasegallery") {
+        setGalleryOpen(true);
+        return;
+      }
       const showcaseCmd =
         showcaseToken.toLowerCase() === "showcaseharbin"
           ? "ShowcaseHarbin"
@@ -9259,22 +9717,80 @@ export default function App() {
       const valid = expanded.filter(
         (id) => !knownCurveIds.has(id) && !locked.has(id) && !deleted.has(id),
       );
-      setSelectedMeshIds((prev) => {
-        if (mode === "replace") return valid;
-        if (mode === "add") return Array.from(new Set([...prev, ...valid]));
-        if (mode === "toggle") {
-          const set = new Set(prev);
-          for (const id of valid) {
-            if (set.has(id)) set.delete(id);
-            else set.add(id);
-          }
-          return Array.from(set);
+      const prevSelected = selectedMeshIdsRef.current;
+      let nextSelected: string[];
+      if (mode === "replace") nextSelected = valid;
+      else if (mode === "add") nextSelected = Array.from(new Set([...prevSelected, ...valid]));
+      else if (mode === "toggle") {
+        const set = new Set(prevSelected);
+        for (const id of valid) {
+          if (set.has(id)) set.delete(id);
+          else set.add(id);
         }
+        nextSelected = Array.from(set);
+      } else {
         const remove = new Set(valid);
-        return prev.filter((id) => !remove.has(id));
-      });
+        nextSelected = prevSelected.filter((id) => !remove.has(id));
+      }
+      selectedMeshIdsRef.current = nextSelected;
+      setSelectedMeshIds(nextSelected);
+      /* Rhino verb-noun post-selection: keep the active session's targets in sync. */
+      const curSess = interactiveSessionRef.current;
+      if (curSess && curSess.options.__selecting === "Yes") {
+        const updated = updateInteractiveSelection(curSess, nextSelected);
+        interactiveSessionRef.current = updated;
+        setInteractiveSession(updated);
+      }
     },
     [],
+  );
+
+  /* P-4J: movable lights & annotations (gizmo drag / nudge). */
+  const handleMoveLight = useCallback(
+    (lightId: string, [dx, dy, dz]: Pt) => {
+      if (!sceneLightsRef.current.some((l) => l.id === lightId)) return;
+      pushHistory();
+      const shift = (p: [number, number, number]): [number, number, number] => [
+        p[0] + dx,
+        p[1] + dy,
+        p[2] + dz,
+      ];
+      const next = sceneLightsRef.current.map((light) =>
+        light.id === lightId
+          ? { ...light, position: shift(light.position), target: shift(light.target) }
+          : light,
+      );
+      sceneLightsRef.current = next;
+      setSceneLights(next);
+    },
+    [pushHistory],
+  );
+
+  const handleMoveAnnotation = useCallback(
+    (annotationId: string, [dx, dy, dz]: Pt) => {
+      if (!annotationsRef.current.some((a) => a.id === annotationId)) return;
+      pushHistory();
+      const shift = (p: Vec3): Vec3 => ({ x: p.x + dx, y: p.y + dy, z: p.z + dz });
+      const next = annotationsRef.current.map((annotation) => {
+        if (annotation.id !== annotationId) return annotation;
+        const shifted = { ...annotation } as DraftingAnnotation;
+        const record = shifted as unknown as Record<string, unknown>;
+        for (const key of ["position", "insertion", "p1", "p2", "vertex", "center", "point"]) {
+          const value = record[key];
+          if (value && typeof value === "object" && "x" in (value as Vec3)) {
+            record[key] = shift(value as Vec3);
+          }
+        }
+        for (const key of ["points", "boundary"]) {
+          const value = record[key];
+          if (Array.isArray(value)) record[key] = (value as Vec3[]).map(shift);
+        }
+        return shifted;
+      });
+      annotationsRef.current = next;
+      setAnnotations(next);
+    },
+    [pushHistory],
   );
 
   const handleSelectCurves = useCallback(
@@ -10166,8 +10682,21 @@ export default function App() {
   /* ---------------- derived render data ---------------- */
   const allMeshesRender = useMemo(() => {
     const deleted = new Set(deletedMeshIds);
-    return [...(result?.meshes ?? []), ...sceneMeshes].filter((m) => !deleted.has(m.id));
-  }, [result, sceneMeshes, deletedMeshIds]);
+    // P-3.5C: the selected Grasshopper battery's live preview glows iconic
+    // GH neon green in the 3D viewport (heatmap / vertex-colored meshes keep
+    // their scientific palette untouched).
+    const resultMeshes = (result?.meshes ?? []).map((m) => {
+      if (
+        selectedNodeId &&
+        m.id.startsWith(`gh-preview::${selectedNodeId}::`) &&
+        !m.vertexColors?.length
+      ) {
+        return { ...m, color: [46, 213, 115] as [number, number, number], opacity: 0.9 };
+      }
+      return m;
+    });
+    return [...resultMeshes, ...sceneMeshes].filter((m) => !deleted.has(m.id));
+  }, [result, sceneMeshes, deletedMeshIds, selectedNodeId]);
 
   /* Q-22B: meshes dimmed while a group/block edit is active. */
   const dimmedMeshIds = useMemo(
@@ -10534,7 +11063,7 @@ export default function App() {
 
 
   return (
-    <div className="app">
+    <div className="app" style={uiScale !== 1 ? ({ zoom: uiScale } as CSSProperties) : undefined}>
       {/* ======================= Rhino 9 native top stack: Menu → Command → Ribbon ======================= */}
       <RhinoMenuBar
         blueprintOpen={layoutMode !== "viewport"}
@@ -10546,7 +11075,10 @@ export default function App() {
         onOpenFreeCad={() => setFreeCadOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onRunCommand={runCommand}
+        onOpenGallery={() => setGalleryOpen(true)}
         onLoadShowcase={(id) => loadShowcaseById(id)}
+        onImportCad={() => cadFileInputRef.current?.click()}
+        onExportCad={() => handleExportCad(false)}
         language={lang}
         rightSlot={
           <>
@@ -10757,6 +11289,17 @@ export default function App() {
               analysisOverlays={analysisOverlays}
               sceneLights={sceneLights}
               selectedLightId={selectedLightId}
+              selectedAnnotationId={selectedAnnotationId}
+              onSelectLight={(id) => {
+                setSelectedLightId(id);
+                if (id) setSelectedAnnotationId(null);
+              }}
+              onSelectAnnotation={(id) => {
+                setSelectedAnnotationId(id);
+                if (id) setSelectedLightId(null);
+              }}
+              onMoveLight={handleMoveLight}
+              onMoveAnnotation={handleMoveAnnotation}
               uvMappings={uvMappings}
               mappingWidgetVisible={mappingWidgetVisible}
               smartTrackEnabled={aidsWithOsnap.smartTrack}
@@ -10834,6 +11377,7 @@ export default function App() {
                   setSelectedNodeId(id);
                   if (id) blueprintFocusRef.current = true;
                 }}
+                onBakeToScene={handleBakeBlueprintToScene}
                 onGraphChange={(g) => {
                   graphRef.current = g;
                   setGraph(g);
@@ -11042,6 +11586,9 @@ export default function App() {
                   onShowAll={showAllLayers}
                   onUnlockAll={unlockAllLayers}
                   onSelectLayerObjects={selectLayerObjects}
+                  onIsolateLayer={handleIsolateLayer}
+                  onImportCad={() => cadFileInputRef.current?.click()}
+                  onExportCad={() => handleExportCad(false)}
                   layerStates={savedLayerStates}
                   onSaveLayerState={handleSaveLayerState}
                   onRestoreLayerState={handleRestoreLayerState}
@@ -11297,6 +11844,44 @@ export default function App() {
       />
       </Suspense>
 
+      {/* P-4J: visual showcase gallery (menu item / ShowcaseGallery command). */}
+      <Suspense fallback={null}>
+        <ShowcaseGalleryModal
+          open={galleryOpen}
+          language={lang}
+          onLoadShowcase={(id) => {
+            setGalleryOpen(false);
+            loadShowcaseById(id);
+          }}
+          onClose={() => setGalleryOpen(false)}
+        />
+      </Suspense>
+
+      {/* Wave C-1I: native CAD (.dxf/.dwg) picker + layer-picker dialog. */}
+      <input
+        ref={cadFileInputRef}
+        type="file"
+        accept=".dxf,.dwg"
+        aria-label="Import CAD .dxf or .dwg file"
+        style={{ display: "none" }}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void openCadFile(file);
+        }}
+      />
+      <Suspense fallback={null}>
+        <CadImportModal
+          open={cadImportModalState.open}
+          fileName={cadImportModalState.fileName}
+          parsedDoc={cadImportModalState.parsedDoc}
+          dwgInfo={cadImportModalState.dwgInfo}
+          zh={lang === "zh-CN"}
+          onConfirm={handleConfirmCadImport}
+          onClose={() => setCadImportModalState((s) => ({ ...s, open: false }))}
+        />
+      </Suspense>
+
       <Suspense fallback={null}>
       <FreeCADModal
         open={freeCadOpen}
@@ -11321,7 +11906,7 @@ export default function App() {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".dxf,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.json,.openrhino.json,.blueprint.json,.gh,.ghx"
+        accept=".dxf,.dwg,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.json,.openrhino.json,.blueprint.json,.gh,.ghx"
         aria-label="Import CAD file, OpenRhino project, or Grasshopper .gh/.ghx file"
         style={{ display: "none" }}
         onChange={(e) => {

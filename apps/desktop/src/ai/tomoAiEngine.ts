@@ -1,0 +1,982 @@
+/**
+ * TOMO AI Engine (Wave P-4B) — pure TypeScript, no React, no network at import time.
+ *
+ * Deep `MikiRhino` adaptation for OpenRhino-RS:
+ *  - BYOK multi-provider config (local / DeepSeek / OpenAI / Gemini / Anthropic / Magpie)
+ *  - `MikiRhino`-compatible `SKILL.md` parser + custom skill storage
+ *  - 8 built-in TOMO / Miki architectural & research skills
+ *  - deterministic local planner (ZH/EN) with zero `Math.random()`
+ *  - live provider execution via `fetch`, gracefully falling back to the local planner
+ */
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+export type TomoAiProviderId = "local" | "deepseek" | "openai" | "gemini" | "anthropic" | "magpie";
+
+export interface TomoAiProviderConfig {
+  provider: TomoAiProviderId;
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+}
+
+export interface TomoSkill {
+  id: string;
+  name: string;
+  titleEn: string;
+  titleZh: string;
+  category: "architecture" | "urban" | "parametric" | "analysis" | "drafting" | "render" | "custom";
+  descriptionEn: string;
+  descriptionZh: string;
+  triggers: string[];
+  /** Executable CAD/Blueprint command script lines (for instant 1-click preview/run or LLM guidance). */
+  commands: string[];
+  /** Optional natural-language system instructions parsed from Markdown body (MikiRhino SKILL.md compatible). */
+  instructions: string;
+  source: "builtin" | "imported";
+}
+
+export interface TomoAiPlan {
+  summary: string;
+  providerUsed: TomoAiProviderId;
+  skillId?: string;
+  commands: string[];
+  notes: string[];
+  usedFallback?: boolean;
+}
+
+export type TomoAiProviderMeta = {
+  labelEn: string;
+  labelZh: string;
+  defaultBaseUrl: string;
+  defaultModel: string;
+  requiresKey: boolean;
+};
+
+// ---------------------------------------------------------------------------
+// Provider defaults & safe storage
+// ---------------------------------------------------------------------------
+
+export const TOMO_AI_PROVIDERS: Record<TomoAiProviderId, TomoAiProviderMeta> = {
+  local: {
+    labelEn: "Local Offline Engine",
+    labelZh: "本地零密钥引擎",
+    defaultBaseUrl: "",
+    defaultModel: "tomo-local",
+    requiresKey: false,
+  },
+  deepseek: {
+    labelEn: "DeepSeek",
+    labelZh: "深度求索",
+    defaultBaseUrl: "https://api.deepseek.com/v1",
+    defaultModel: "deepseek-chat",
+    requiresKey: true,
+  },
+  openai: {
+    labelEn: "OpenAI",
+    labelZh: "OpenAI",
+    defaultBaseUrl: "https://api.openai.com/v1",
+    defaultModel: "gpt-4o-mini",
+    requiresKey: true,
+  },
+  gemini: {
+    labelEn: "Google Gemini",
+    labelZh: "谷歌 Gemini",
+    defaultBaseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    defaultModel: "gemini-2.5-flash",
+    requiresKey: true,
+  },
+  anthropic: {
+    labelEn: "Anthropic Claude",
+    labelZh: "Anthropic Claude",
+    defaultBaseUrl: "https://api.anthropic.com",
+    defaultModel: "claude-3-5-sonnet-latest",
+    requiresKey: true,
+  },
+  magpie: {
+    labelEn: "Magpie Gateway",
+    labelZh: "Magpie 网关",
+    defaultBaseUrl: "http://127.0.0.1:8787/v1",
+    defaultModel: "magpie/group/miki",
+    requiresKey: false,
+  },
+};
+
+export const TOMO_AI_CONFIG_STORAGE_KEY = "openrhino.tomoAi.providerConfig";
+export const TOMO_AI_SKILLS_STORAGE_KEY = "openrhino.tomoAi.customSkills";
+
+function safeLocalStorage(): Storage | null {
+  try {
+    const ls = (globalThis as { localStorage?: Storage }).localStorage;
+    return ls ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function isProviderId(value: unknown): value is TomoAiProviderId {
+  return typeof value === "string" && value in TOMO_AI_PROVIDERS;
+}
+
+/** Default config for a provider (empty API key). */
+export function defaultTomoAiConfig(provider: TomoAiProviderId = "local"): TomoAiProviderConfig {
+  const meta = TOMO_AI_PROVIDERS[provider];
+  return {
+    provider,
+    baseUrl: meta.defaultBaseUrl,
+    model: meta.defaultModel,
+    apiKey: "",
+  };
+}
+
+/**
+ * Loads the saved BYOK config, or the local default. Keys are kept in
+ * `localStorage` only and are never embedded into URLs or log lines.
+ */
+export function loadTomoAiConfig(): TomoAiProviderConfig {
+  const ls = safeLocalStorage();
+  const fallback = defaultTomoAiConfig("local");
+  if (!ls) return fallback;
+  try {
+    const raw = ls.getItem(TOMO_AI_CONFIG_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<TomoAiProviderConfig> | null;
+    if (!parsed || typeof parsed !== "object") return fallback;
+    const provider = isProviderId(parsed.provider) ? parsed.provider : "local";
+    const meta = TOMO_AI_PROVIDERS[provider];
+    return {
+      provider,
+      baseUrl: typeof parsed.baseUrl === "string" && parsed.baseUrl ? parsed.baseUrl : meta.defaultBaseUrl,
+      model: typeof parsed.model === "string" && parsed.model ? parsed.model : meta.defaultModel,
+      apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : "",
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+/** Saves the BYOK config to `localStorage` when available (silently no-ops in Node). */
+export function saveTomoAiConfig(cfg: TomoAiProviderConfig): void {
+  const ls = safeLocalStorage();
+  if (!ls) return;
+  try {
+    const meta = TOMO_AI_PROVIDERS[cfg.provider];
+    const sanitized: TomoAiProviderConfig = {
+      provider: cfg.provider,
+      baseUrl: (cfg.baseUrl || meta.defaultBaseUrl).trim().replace(/\/+$/, ""),
+      model: (cfg.model || meta.defaultModel).trim(),
+      apiKey: cfg.apiKey.trim(),
+    };
+    ls.setItem(TOMO_AI_CONFIG_STORAGE_KEY, JSON.stringify(sanitized));
+  } catch {
+    /* quota / privacy mode: keep the in-memory value only */
+  }
+}
+
+// ---------------------------------------------------------------------------
+// SKILL.md parsing & custom skill storage
+// ---------------------------------------------------------------------------
+
+const COMMAND_FENCE_LANGS = new Set(["rhino", "tomo", "commands", "command", "text"]);
+
+function slugify(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+}
+
+function splitList(value: string): string[] {
+  const body = value.trim().replace(/^\[/, "").replace(/\]$/, "");
+  if (!body) return [];
+  return body
+    .split(/[,，]/)
+    .map((item) => item.trim().replace(/^["']|["']$/g, ""))
+    .filter(Boolean);
+}
+
+function parseFrontmatter(frontmatter: string): Record<string, string> {
+  const fields: Record<string, string> = {};
+  for (const line of frontmatter.split(/\r?\n/)) {
+    const match = /^([A-Za-z_][\w-]*)\s*:\s*(.*)$/.exec(line.trim());
+    if (!match) continue;
+    const key = match[1]!.toLowerCase();
+    let value = match[2]!.trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    }
+    fields[key] = value;
+  }
+  return fields;
+}
+
+function coerceCategory(value: string | undefined): TomoSkill["category"] {
+  const allowed: TomoSkill["category"][] = [
+    "architecture",
+    "urban",
+    "parametric",
+    "analysis",
+    "drafting",
+    "render",
+    "custom",
+  ];
+  const normalized = (value ?? "").trim().toLowerCase();
+  return (allowed as string[]).includes(normalized) ? (normalized as TomoSkill["category"]) : "custom";
+}
+
+/**
+ * Parses a `MikiRhino`-compatible `SKILL.md`:
+ *  - optional `--- ... ---` YAML-ish frontmatter (`name`, `title`, `title_zh`,
+ *    `description`, `description_zh`, `category`, `triggers`)
+ *  - fenced `rhino` / `tomo` / `commands` / `text` blocks become `commands`
+ *  - the remaining prose becomes `instructions`
+ *
+ * Throws a descriptive `Error` only if the Markdown is completely empty.
+ */
+export function parseSkillMarkdown(rawMarkdown: string, fallbackId?: string): TomoSkill {
+  if (!rawMarkdown || !rawMarkdown.trim()) {
+    throw new Error("parseSkillMarkdown: SKILL.md content is empty — expected Markdown with an optional frontmatter block.");
+  }
+
+  let body = rawMarkdown.replace(/\r\n/g, "\n");
+  let frontmatter: Record<string, string> = {};
+  const fmMatch = /^---\n([\s\S]*?)\n---\n?/.exec(body);
+  if (fmMatch) {
+    frontmatter = parseFrontmatter(fmMatch[1] ?? "");
+    body = body.slice(fmMatch[0].length);
+  }
+
+  const commands: string[] = [];
+  const prose: string[] = [];
+  const fence = /```([^\n`]*)\n([\s\S]*?)```/g;
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = fence.exec(body))) {
+    prose.push(body.slice(cursor, match.index));
+    cursor = fence.lastIndex;
+    const lang = (match[1] ?? "").trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+    if (COMMAND_FENCE_LANGS.has(lang)) {
+      for (const line of (match[2] ?? "").split("\n")) {
+        const cmd = line.trim();
+        if (cmd && !cmd.startsWith("#") && !cmd.startsWith("//")) commands.push(cmd);
+      }
+    } else {
+      // Non-command blocks stay prose so their content survives as instructions.
+      prose.push(match[0]);
+    }
+  }
+  prose.push(body.slice(cursor));
+
+  const instructions = prose
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  const name = (frontmatter.name ?? fallbackId ?? "custom-skill").trim();
+  const titleEn = (frontmatter.title ?? name).trim();
+  const titleZh = (frontmatter.title_zh ?? frontmatter.titlezh ?? titleEn).trim();
+  const descriptionEn = (frontmatter.description ?? "").trim();
+  const descriptionZh = (frontmatter.description_zh ?? frontmatter.descriptionzh ?? descriptionEn).trim();
+  const triggers = splitList(frontmatter.triggers ?? "");
+  const id = slugify(fallbackId ?? frontmatter.id ?? name) || `skill-${Date.now().toString(36)}`;
+
+  return {
+    id,
+    name,
+    titleEn,
+    titleZh,
+    category: coerceCategory(frontmatter.category),
+    descriptionEn,
+    descriptionZh,
+    triggers,
+    commands,
+    instructions,
+    source: "imported",
+  };
+}
+
+function sanitizeSkill(value: unknown): TomoSkill | null {
+  if (!value || typeof value !== "object") return null;
+  const v = value as Record<string, unknown>;
+  if (typeof v.id !== "string" || !v.id) return null;
+  const strings = (input: unknown): string[] =>
+    Array.isArray(input) ? input.filter((item): item is string => typeof item === "string") : [];
+  const text = (input: unknown, fallback = ""): string => (typeof input === "string" ? input : fallback);
+  return {
+    id: v.id,
+    name: text(v.name, v.id),
+    titleEn: text(v.titleEn, text(v.name, v.id)),
+    titleZh: text(v.titleZh, text(v.name, v.id)),
+    category: coerceCategory(text(v.category)),
+    descriptionEn: text(v.descriptionEn),
+    descriptionZh: text(v.descriptionZh),
+    triggers: strings(v.triggers),
+    commands: strings(v.commands),
+    instructions: text(v.instructions),
+    source: v.source === "builtin" ? "builtin" : "imported",
+  };
+}
+
+/** Loads imported custom skills from `localStorage` (empty in Node). */
+export function loadCustomTomoSkills(): TomoSkill[] {
+  const ls = safeLocalStorage();
+  if (!ls) return [];
+  try {
+    const raw = ls.getItem(TOMO_AI_SKILLS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.map(sanitizeSkill).filter((skill): skill is TomoSkill => skill !== null);
+  } catch {
+    return [];
+  }
+}
+
+/** Saves imported custom skills to `localStorage` (silently no-ops in Node). */
+export function saveCustomTomoSkills(skills: TomoSkill[]): void {
+  const ls = safeLocalStorage();
+  if (!ls) return;
+  try {
+    ls.setItem(TOMO_AI_SKILLS_STORAGE_KEY, JSON.stringify(skills.map((skill) => ({ ...skill, source: "imported" as const }))));
+  } catch {
+    /* quota / privacy mode */
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 8 built-in TOMO / Miki skills
+// ---------------------------------------------------------------------------
+
+export const BUILTIN_TOMO_SKILLS: TomoSkill[] = [
+  {
+    id: "site-tod",
+    name: "site-tod",
+    titleEn: "15-Min TOD District",
+    titleZh: "15 分钟 TOD 街区总图",
+    category: "urban",
+    descriptionEn:
+      "Lays out a walkable transit-oriented district with mixed blocks, green corridors and a transit spine. Runs the ShowcaseFifteenMinDistrict blueprint.",
+    descriptionZh:
+      "生成步行可达的公交导向街区：混合功能地块、绿廊与轨道脊线，并直接载入 ShowcaseFifteenMinDistrict 演示蓝图。",
+    triggers: ["tod", "15分钟城市", "15-min city", "15min", "街区", "district", "步行", "transit", "公交", "masterplan", "总图"],
+    commands: ["ShowcaseFifteenMinDistrict", "ZoomExtents"],
+    instructions:
+      "Act as an urban designer. Balance housing, commerce, civic and green space within a 15-minute walk radius, keep block edges active, and anchor the plan on the transit spine before adding detail.",
+    source: "builtin",
+  },
+  {
+    id: "openbim-core",
+    name: "openbim-core",
+    titleEn: "Code-Compliant Tower Core",
+    titleZh: "规范塔楼核心筒与疏散",
+    category: "architecture",
+    descriptionEn:
+      "Plans an elevator core with stairs, service shafts and egress geometry for a tower. Runs the ShowcaseTowerCorePlan blueprint.",
+    descriptionZh: "为塔楼规划电梯核心筒、疏散楼梯、设备井与防火分区几何，并载入 ShowcaseTowerCorePlan 演示蓝图。",
+    triggers: ["核心筒", "core", "疏散", "egress", "openbim", "bim", "塔楼", "tower", "楼梯", "stair", "电梯", "elevator"],
+    commands: ["ShowcaseTowerCorePlan", "ZoomExtents"],
+    instructions:
+      "Act as an architect coordinating code compliance. Keep egress travel distance honest, separate fire compartments, and label shafts by function before drawing walls.",
+    source: "builtin",
+  },
+  {
+    id: "twisted-tower",
+    name: "twisted-tower",
+    titleEn: "Parametric Twisted Glass Tower",
+    titleZh: "参数化扭转玻璃塔",
+    category: "parametric",
+    descriptionEn:
+      "Generates a twisted glass tower with per-floor rotated slabs and glass PBR material in Concept view.",
+    descriptionZh: "生成参数化扭转玻璃塔：逐层旋转楼板、玻璃 PBR 材质，并切换到概念视图。",
+    triggers: ["扭转", "twisted", "扭塔", "twist", "玻璃塔", "glass tower", "参数化", "parametric", "塔"],
+    commands: [
+      "ShowcaseKineticFacadeTower",
+      "SetDisplayMode Concept",
+      "ZoomExtents",
+    ],
+    instructions:
+      "Act as a parametric facade designer. Rotate each floor slab by a constant angular step, keep the glass envelope continuous, and use Concept display while iterating.",
+    source: "builtin",
+  },
+  {
+    id: "courtyard-microclimate",
+    name: "courtyard-microclimate",
+    titleEn: "Microclimate Solar Courtyard",
+    titleZh: "建筑微气候日照庭院",
+    category: "analysis",
+    descriptionEn:
+      "Studies a courtyard's solar access and microclimate with massing, shadow zones and a solar-radiation pass.",
+    descriptionZh: "以体量、阴影区与太阳辐射计算研究庭院日照与微气候，并载入 ShowcaseSolarCourtyard 演示蓝图。",
+    triggers: ["庭院", "courtyard", "微气候", "microclimate", "日照", "solar", "阴影", "shadow", "中庭"],
+    commands: ["ShowcaseSolarCourtyard", "SolarRadiation", "ZoomExtents"],
+    instructions:
+      "Act as a building-physics analyst. Explain orientation trade-offs (winter sun vs summer shade), run the solar pass, and report the courtyard's comfortable hours.",
+    source: "builtin",
+  },
+  {
+    id: "funicular-vault",
+    name: "funicular-vault",
+    titleEn: "Funicular Compression Vault",
+    titleZh: "推力网络拱壳找形",
+    category: "analysis",
+    descriptionEn:
+      "Form-finds a compression-only vault with a funicular thrust network, then checks the shell. Runs ShowcaseFunicularVault.",
+    descriptionZh: "用推力网络做纯受压拱壳找形，并做壳体校核；载入 ShowcaseFunicularVault 演示蓝图。",
+    triggers: ["拱壳", "vault", "拱桥", "bridge", "找形", "form-finding", "funicular", "壳体", "shell", "compression"],
+    commands: ["ShowcaseFunicularVault", "ZoomExtents"],
+    instructions:
+      "Act as a structural designer. Keep the thrust line inside the section everywhere, flatten the funicular for efficiency, and state where compression governs.",
+    source: "builtin",
+  },
+  {
+    id: "concert-acoustics",
+    name: "concert-acoustics",
+    titleEn: "Concert Hall C80 Acoustics",
+    titleZh: "音乐厅声线与清晰度分析",
+    category: "analysis",
+    descriptionEn:
+      "Computes clarity (C80), reverberation and early reflections for a hall, with a ray-traced check. Runs ShowcaseConcertHallAcoustics.",
+    descriptionZh: "计算音乐厅的清晰度 C80、混响时间与早期反射，并做声线追迹校核；载入 ShowcaseConcertHallAcoustics 演示蓝图。",
+    triggers: ["音乐厅", "concert hall", "声学", "acoustics", "c80", "混响", "reverb", "rt60", "声线", "raytrace"],
+    commands: ["ShowcaseConcertHallAcoustics", "SabineRt60", "AuditoriumRaytrace", "ZoomExtents"],
+    instructions:
+      "Act as an architectural acoustician. Prefer diffusive early reflections, keep C80 above ~0 dB for music, and separate direct sound from the reverberant field.",
+    source: "builtin",
+  },
+  {
+    id: "crowd-concourse",
+    name: "crowd-concourse",
+    titleEn: "Transit Hub Crowd Simulation",
+    titleZh: "交通枢纽人流疏散仿真",
+    category: "analysis",
+    descriptionEn:
+      "Simulates pedestrian flow with social-force agents, audits level of service and checks egress for a transit concourse. Runs ShowcaseTransitConcourseCrowd.",
+    descriptionZh: "以社会力模型仿真行人流，审计服务水平 LOS 并校核疏散；载入 ShowcaseTransitConcourseCrowd 演示蓝图。",
+    triggers: ["人流", "crowd", "疏散", "egress", "枢纽", "concourse", "社会力", "social force", "los", "地铁"],
+    commands: ["ShowcaseTransitConcourseCrowd", "SocialForceCrowd", "FruinLosAudit", "ZoomExtents"],
+    instructions:
+      "Act as a pedestrian-flow analyst. Identify bottlenecks, keep Fruin LOS at C or better in normal peak, and target < 6 min egress time.",
+    source: "builtin",
+  },
+  {
+    id: "drafting-make2d",
+    name: "drafting-make2d",
+    titleEn: "Architectural Make2D & Takeoff",
+    titleZh: "三视图与工程量出图",
+    category: "drafting",
+    descriptionEn:
+      "Projects three orthographic views with Make2D, then reports area and volume for a quantity takeoff.",
+    descriptionZh: "用 Make2D 生成三视图正交投影，再统计面积与体积，完成工程量清单。",
+    triggers: ["出图", "make2d", "三视图", "drawing", "工程量", "takeoff", "面积", "area", "体积", "volume", "施工图"],
+    commands: ["Make2D", "Area", "Volume", "ZoomExtents"],
+    instructions:
+      "Act as an architect producing drawings. Pick consistent view directions, hide construction geometry, and cross-check takeoff numbers against the model.",
+    source: "builtin",
+  },
+];
+
+// ---------------------------------------------------------------------------
+// Deterministic local planner
+// ---------------------------------------------------------------------------
+
+type Template = {
+  keywords: string[];
+  skillId: string;
+  label: string;
+  lines: (dims: Dimensions) => string[];
+};
+
+type Dimensions = {
+  width?: number;
+  depth?: number;
+  height?: number;
+  radius?: number;
+  floors?: number;
+};
+
+function toMeters(value: number, unit?: string): number {
+  const u = (unit ?? "m").toLowerCase();
+  if (u === "mm") return value / 1000;
+  if (u === "cm") return value / 100;
+  if (u === "ft") return value * 0.3048;
+  return value;
+}
+
+/** Deterministically extracts dimensions from `12m`, `20米`, `5层`, `6-story`, `radius 8m` … */
+export function parseTomoDimensions(prompt: string): Dimensions {
+  const dims: Dimensions = {};
+  const text = prompt ?? "";
+  const radius = /radius\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(mm|cm|m|米|ft)?/i.exec(text);
+  if (radius) dims.radius = toMeters(parseFloat(radius[1]!), radius[2]);
+  const floors = /(\d+)\s*(?:层|floors?|stor(?:y|ies)|楼层)/i.exec(text);
+  if (floors) dims.floors = Math.max(1, parseInt(floors[1]!, 10));
+  const width = /(?:width|宽)\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(mm|cm|m|米|ft)?/i.exec(text);
+  if (width) dims.width = toMeters(parseFloat(width[1]!), width[2]);
+  const depth = /(?:depth|进深|深)\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(mm|cm|m|米|ft)?/i.exec(text);
+  if (depth) dims.depth = toMeters(parseFloat(depth[1]!), depth[2]);
+  const height = /(?:height|高)\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(mm|cm|m|米|ft)?/i.exec(text);
+  if (height) dims.height = toMeters(parseFloat(height[1]!), height[2]);
+  if (dims.width === undefined || dims.depth === undefined) {
+    // Generic "12m x 20m" / "12米×20米" footprints.
+    const pair = /(\d+(?:\.\d+)?)\s*(?:m|米)\s*[x×*]\s*(\d+(?:\.\d+)?)\s*(?:m|米)/i.exec(text);
+    if (pair) {
+      dims.width = dims.width ?? parseFloat(pair[1]!);
+      dims.depth = dims.depth ?? parseFloat(pair[2]!);
+    }
+  }
+  return dims;
+}
+
+const fmt = (value: number): string => (Math.round(value * 100) / 100).toString();
+
+const TEMPLATES: Template[] = [
+  {
+    keywords: ["扭转塔", "扭转", "twisted tower", "twist tower", "glass tower", "玻璃塔", "扭塔"],
+    skillId: "twisted-tower",
+    label: "Parametric twisted glass tower",
+    lines: (d) => {
+      const floors = d.floors ?? 24;
+      const side = d.width ?? 18;
+      const height = d.height ?? floors * 3.6;
+      return [
+        `Rectangle ${fmt(side)} ${fmt(side)}`,
+        `Extrude ${fmt(height)}`,
+        `// ${floors} floors, rotated slabs, glass PBR (see skill twisted-tower)`,
+        "SetDisplayMode Concept",
+        "ZoomExtents",
+      ];
+    },
+  },
+  {
+    keywords: ["15分钟", "15-min", "15 min", "tod", "街区", "district", "总图", "masterplan", "city"],
+    skillId: "site-tod",
+    label: "15-minute TOD district",
+    lines: (d) => {
+      const radius = d.radius ?? d.width ?? 500;
+      return [
+        `Circle ${fmt(radius)}`,
+        "// mixed blocks + green corridors + transit spine (see skill site-tod)",
+        "ShowcaseFifteenMinDistrict",
+        "ZoomExtents",
+      ];
+    },
+  },
+  {
+    keywords: ["核心筒", "core", "疏散", "egress", "塔楼", "tower", "楼梯", "stair"],
+    skillId: "openbim-core",
+    label: "Code-compliant tower core",
+    lines: (d) => {
+      const side = d.width ?? 14;
+      const floors = d.floors ?? 30;
+      return [
+        `Rectangle ${fmt(side)} ${fmt(side)}`,
+        `Extrude ${fmt(floors * 3.6)}`,
+        "// elevators + 2 stairs + service shafts (see skill openbim-core)",
+        "ShowcaseTowerCorePlan",
+        "ZoomExtents",
+      ];
+    },
+  },
+  {
+    keywords: ["庭院", "courtyard", "微气候", "microclimate", "日照", "solar", "中庭", "玻璃亭", "pavilion", "亭"],
+    skillId: "courtyard-microclimate",
+    label: "Microclimate solar courtyard",
+    lines: (d) => {
+      const side = d.width ?? 24;
+      const height = d.height ?? 9;
+      return [
+        `Rectangle ${fmt(side)} ${fmt(side)}`,
+        `Extrude ${fmt(height)}`,
+        "// courtyard void, solar pass (see skill courtyard-microclimate)",
+        "ShowcaseSolarCourtyard",
+        "ZoomExtents",
+      ];
+    },
+  },
+  {
+    keywords: ["拱壳", "vault", "拱桥", "bridge", "找形", "funicular", "壳体", "shell", "折纸", "origami"],
+    skillId: "funicular-vault",
+    label: "Funicular compression vault",
+    lines: (d) => {
+      const span = d.width ?? 24;
+      const rise = d.height ?? span / 4;
+      return [
+        `Arc ${fmt(span)} ${fmt(rise)}`,
+        "// thrust network form-finding (see skill funicular-vault)",
+        "ShowcaseFunicularVault",
+        "ZoomExtents",
+      ];
+    },
+  },
+  {
+    keywords: ["音乐厅", "concert hall", "声学", "acoustics", "混响", "rt60", "c80", "声线"],
+    skillId: "concert-acoustics",
+    label: "Concert hall acoustics",
+    lines: (d) => {
+      const width = d.width ?? 22;
+      const depth = d.depth ?? 40;
+      return [
+        `Rectangle ${fmt(width)} ${fmt(depth)}`,
+        "Extrude 18",
+        "// shoebox hall; C80 / RT60 pass (see skill concert-acoustics)",
+        "ShowcaseConcertHallAcoustics",
+        "ZoomExtents",
+      ];
+    },
+  },
+  {
+    keywords: ["人流", "crowd", "疏散仿真", "egress", "枢纽", "concourse", "社会力", "social force", "地铁"],
+    skillId: "crowd-concourse",
+    label: "Transit hub crowd simulation",
+    lines: (d) => {
+      const width = d.width ?? 60;
+      const depth = d.depth ?? 30;
+      return [
+        `Rectangle ${fmt(width)} ${fmt(depth)}`,
+        "// gates, stairs, queue lanes; LOS audit (see skill crowd-concourse)",
+        "ShowcaseTransitConcourseCrowd",
+        "ZoomExtents",
+      ];
+    },
+  },
+  {
+    keywords: ["出图", "make2d", "三视图", "drawing", "工程量", "takeoff", "施工图"],
+    skillId: "drafting-make2d",
+    label: "Architectural Make2D & takeoff",
+    lines: () => ["Make2D", "Area", "Volume", "ZoomExtents"],
+  },
+  {
+    keywords: ["板楼", "slab", "住宅", "housing", "住宅楼"],
+    skillId: "openbim-core",
+    label: "Housing slab block",
+    lines: (d) => {
+      const width = d.width ?? 60;
+      const depth = d.depth ?? 12;
+      const floors = d.floors ?? 6;
+      return [
+        `Rectangle ${fmt(width)} ${fmt(depth)}`,
+        `Extrude ${fmt(floors * 3)}`,
+        "// repeated residential bays (see skill openbim-core)",
+        "ZoomExtents",
+      ];
+    },
+  },
+  {
+    keywords: ["商业", "retail", "commercial", "组团", "mall"],
+    skillId: "site-tod",
+    label: "Commercial cluster",
+    lines: (d) => {
+      const side = d.width ?? 40;
+      return [
+        `Rectangle ${fmt(side)} ${fmt(side / 2)}`,
+        "Extrude 12",
+        "// retail podium + active frontage (see skill site-tod)",
+        "ZoomExtents",
+      ];
+    },
+  },
+  {
+    keywords: ["空间句法", "space syntax", "可达性", "accessibility", "integrat"],
+    skillId: "site-tod",
+    label: "Space-syntax accessibility study",
+    lines: () => ["// axial map + integration analysis (see skill site-tod)", "ShowcaseFifteenMinDistrict", "ZoomExtents"],
+  },
+];
+
+function matchTriggers(prompt: string, skills: TomoSkill[]): TomoSkill | undefined {
+  const lower = prompt.toLowerCase();
+  let best: TomoSkill | undefined;
+  let bestScore = 0;
+  for (const skill of skills) {
+    let score = 0;
+    for (const trigger of [...skill.triggers, skill.id, skill.name]) {
+      const t = trigger.trim().toLowerCase();
+      if (t && lower.includes(t)) score += t.length >= 4 ? 2 : 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = skill;
+    }
+  }
+  return best;
+}
+
+/**
+ * Deterministic local planner (no network, no `Math.random()`): matches ZH/EN
+ * prompts and custom `SKILL.md` triggers, parses dimensions, and emits
+ * executable command lines.
+ */
+export function planTomoAiLocal(prompt: string, skills: TomoSkill[] = []): TomoAiPlan {
+  const text = (prompt ?? "").trim();
+  const allSkills = [...BUILTIN_TOMO_SKILLS, ...skills];
+  const dims = parseTomoDimensions(text);
+  const notes: string[] = [];
+  if (dims.width !== undefined) notes.push(`Parsed width: ${fmt(dims.width)} m.`);
+  if (dims.depth !== undefined) notes.push(`Parsed depth: ${fmt(dims.depth)} m.`);
+  if (dims.height !== undefined) notes.push(`Parsed height: ${fmt(dims.height)} m.`);
+  if (dims.radius !== undefined) notes.push(`Parsed radius: ${fmt(dims.radius)} m.`);
+  if (dims.floors !== undefined) notes.push(`Parsed floors: ${dims.floors}.`);
+
+  if (!text) {
+    return {
+      summary: "Empty prompt — describe what to model (ZH or EN) to get a plan.",
+      providerUsed: "local",
+      commands: [],
+      notes: ["No prompt given."],
+    };
+  }
+
+  // Custom imported skills win when their triggers match.
+  const custom = matchTriggers(text, skills.filter((s) => s.source === "imported"));
+  const customPlan = custom ? planFromSkill(custom, dims) : undefined;
+
+  const lower = text.toLowerCase();
+  const template = TEMPLATES.find((t) => t.keywords.some((k) => lower.includes(k.toLowerCase())));
+  if (template) {
+    const skill = allSkills.find((s) => s.id === template.skillId);
+    const plan: TomoAiPlan = {
+      summary: `${template.label}${skill ? ` (${skill.titleZh} / ${skill.titleEn})` : ""}`,
+      providerUsed: "local",
+      skillId: template.skillId,
+      commands: template.lines(dims),
+      notes: [...notes, "Generated by the deterministic local planner."],
+    };
+    return customPlan && customPlan.commands.length > plan.commands.length ? customPlan : plan;
+  }
+
+  if (customPlan) return customPlan;
+
+  // Generic fallback: a block from the prompt's footprint.
+  const width = dims.width ?? 12;
+  const depth = dims.depth ?? width;
+  const height = dims.height ?? 3;
+  return {
+    summary: "Generic massing block",
+    providerUsed: "local",
+    commands: [`Rectangle ${fmt(width)} ${fmt(depth)}`, `Extrude ${fmt(height)}`, "ZoomExtents"],
+    notes: [...notes, "No matching skill template; produced a generic massing block."],
+  };
+}
+
+function planFromSkill(skill: TomoSkill, dims: Dimensions): TomoAiPlan {
+  const commands = skill.commands.length
+    ? skill.commands.map((line) =>
+        line.replace(/\$\{?width\}?/gi, fmt(dims.width ?? 12)).replace(/\$\{?height\}?/gi, fmt(dims.height ?? 3)),
+      )
+    : [`// ${skill.name}: no executable commands in SKILL.md`];
+  return {
+    summary: `${skill.titleZh || skill.titleEn || skill.name}`,
+    providerUsed: "local",
+    skillId: skill.id,
+    commands,
+    notes: [skill.descriptionZh || skill.descriptionEn || "Imported SKILL.md matched by trigger."],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Live BYOK multi-provider execution
+// ---------------------------------------------------------------------------
+
+const SYSTEM_PROMPT = `You are TOMO AI, the CAD copilot inside OpenRhino-RS (a Rhino-like modeler built on TOMO3D/three.js).
+Reply with executable command lines for the Rhino-style command line, one command per line, e.g.:
+Rectangle 12 8
+Extrude 3
+Move 0,0,0 10,0,0
+Sphere 5
+SetDisplayMode Concept
+ZoomExtents
+
+Rules:
+- First token is the command name; arguments follow separated by spaces (width depth height, points as x,y,z).
+- Use ';' to chain a macro on one line only when necessary.
+- Put short comments on their own lines starting with '//'.
+- Available commands include: Rectangle, Circle, Arc, Polygon, Polyline, Extrude, PushPull, Move, Rotate, Scale, Mirror, Copy, Array, BooleanUnion, BooleanDifference, Sphere, Box, Cylinder, Cone, Torus, Make2D, Area, Volume, SetDisplayMode (Wireframe|Shaded|Concept|Rendered|Ghosted), ZoomExtents, and Showcase* demo commands (e.g. ShowcaseFifteenMinDistrict, ShowcaseTowerCorePlan, ShowcaseSolarCourtyard, ShowcaseFunicularVault, ShowcaseConcertHallAcoustics, ShowcaseTransitConcourseCrowd).
+- Keep the plan buildable in under ~15 commands. No prose outside comments.`;
+
+function buildUserMessage(prompt: string, skills: TomoSkill[], sceneSummary?: string): string {
+  const matched = matchTriggers(prompt, skills);
+  const parts = [`User request: ${prompt}`];
+  if (matched) {
+    parts.push(`Matched SKILL.md: ${matched.name} (${matched.titleZh} / ${matched.titleEn})`);
+    if (matched.descriptionZh || matched.descriptionEn) {
+      parts.push(`Description: ${matched.descriptionZh || matched.descriptionEn}`);
+    }
+    if (matched.instructions) parts.push(`Skill instructions:\n${matched.instructions}`);
+    if (matched.commands.length) parts.push(`Skill reference commands:\n${matched.commands.join("\n")}`);
+  }
+  if (sceneSummary) parts.push(`Current scene: ${sceneSummary}`);
+  parts.push("Return the command lines now.");
+  return parts.join("\n\n");
+}
+
+function extractCommands(text: string): string[] {
+  const commands: string[] = [];
+  const fence = /```[^\n`]*\n([\s\S]*?)```/g;
+  let match: RegExpExecArray | null;
+  let sawFence = false;
+  while ((match = fence.exec(text))) {
+    sawFence = true;
+    pushCommandLines(match[1] ?? "", commands);
+  }
+  if (!sawFence) pushCommandLines(text, commands);
+  return commands;
+}
+
+const KNOWN_COMMAND =
+  /^(?:[A-Z][A-Za-z0-9]*|Showcase[A-Za-z0-9]+|Set[A-Z][A-Za-z]+)$/;
+
+function pushCommandLines(block: string, commands: string[]): void {
+  for (const raw of block.split("\n")) {
+    const line = raw.trim().replace(/^[-*]\s+/, "").replace(/^`+|`+$/g, "");
+    if (!line || line.startsWith("#") || line.startsWith("//")) continue;
+    const first = line.split(/\s+/)[0] ?? "";
+    if (!KNOWN_COMMAND.test(first)) continue;
+    if (!commands.includes(line)) commands.push(line);
+  }
+}
+
+async function readErrorMessage(res: Response): Promise<string> {
+  try {
+    const body = await res.text();
+    const trimmed = body.trim().slice(0, 240);
+    return trimmed ? `${res.status} ${res.statusText} — ${trimmed}` : `${res.status} ${res.statusText}`;
+  } catch {
+    return `${res.status} ${res.statusText}`;
+  }
+}
+
+async function callOpenAiCompatible(
+  config: TomoAiProviderConfig,
+  system: string,
+  user: string,
+): Promise<string> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
+  const res = await fetch(`${config.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      model: config.model,
+      temperature: 0.2,
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: user },
+      ],
+    }),
+  });
+  if (!res.ok) throw new Error(await readErrorMessage(res));
+  const data = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string | null } }>;
+  };
+  const content = data.choices?.[0]?.message?.content ?? "";
+  if (!content.trim()) throw new Error("provider returned an empty completion");
+  return content;
+}
+
+async function callGemini(config: TomoAiProviderConfig, system: string, user: string): Promise<string> {
+  const base = config.baseUrl.replace(/\/+$/, "");
+  const model = config.model.replace(/^models\//, "");
+  // The key travels in a header, never in the URL.
+  const res = await fetch(`${base}/models/${encodeURIComponent(model)}:generateContent`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-goog-api-key": config.apiKey,
+    },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: system }] },
+      contents: [{ role: "user", parts: [{ text: user }] }],
+      generationConfig: { temperature: 0.2 },
+    }),
+  });
+  if (!res.ok) throw new Error(await readErrorMessage(res));
+  const data = (await res.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  };
+  const text = (data.candidates?.[0]?.content?.parts ?? []).map((p) => p.text ?? "").join("");
+  if (!text.trim()) throw new Error("provider returned an empty completion");
+  return text;
+}
+
+async function callAnthropic(config: TomoAiProviderConfig, system: string, user: string): Promise<string> {
+  const res = await fetch(`${config.baseUrl.replace(/\/+$/, "")}/v1/messages`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-api-key": config.apiKey,
+      "anthropic-version": "2023-06-01",
+    },
+    body: JSON.stringify({
+      model: config.model,
+      max_tokens: 1024,
+      temperature: 0.2,
+      system,
+      messages: [{ role: "user", content: user }],
+    }),
+  });
+  if (!res.ok) throw new Error(await readErrorMessage(res));
+  const data = (await res.json()) as { content?: Array<{ type?: string; text?: string }> };
+  const text = (data.content ?? [])
+    .filter((block) => block.type === "text")
+    .map((block) => block.text ?? "")
+    .join("");
+  if (!text.trim()) throw new Error("provider returned an empty completion");
+  return text;
+}
+
+/**
+ * Produces a TOMO AI plan. The `local` provider (or a key-requiring provider
+ * without a key) uses the deterministic planner; otherwise the selected
+ * provider's REST API is called, falling back to the local planner on any
+ * network/auth failure with `usedFallback: true` and a diagnostic note.
+ */
+export async function generateTomoAiPlan(
+  prompt: string,
+  config: TomoAiProviderConfig,
+  skills: TomoSkill[] = [],
+  sceneSummary?: string,
+): Promise<TomoAiPlan> {
+  const provider = config.provider;
+  const meta = TOMO_AI_PROVIDERS[provider];
+  const local = planTomoAiLocal(prompt, skills);
+  if (provider === "local") return local;
+  if (meta.requiresKey && !config.apiKey.trim()) {
+    return {
+      ...local,
+      providerUsed: provider,
+      usedFallback: true,
+      notes: [...local.notes, `${meta.labelZh}: missing API key — used the local planner instead.`],
+    };
+  }
+
+  const allSkills = [...BUILTIN_TOMO_SKILLS, ...skills];
+  const user = buildUserMessage(prompt, allSkills, sceneSummary);
+  try {
+    let text: string;
+    if (provider === "gemini") text = await callGemini(config, SYSTEM_PROMPT, user);
+    else if (provider === "anthropic") text = await callAnthropic(config, SYSTEM_PROMPT, user);
+    else text = await callOpenAiCompatible(config, SYSTEM_PROMPT, user);
+
+    const commands = extractCommands(text);
+    if (!commands.length) throw new Error("no executable command lines found in the response");
+    const matched = matchTriggers(prompt, allSkills);
+    return {
+      summary: `${meta.labelEn} plan for: ${prompt.trim().slice(0, 80)}`,
+      providerUsed: provider,
+      skillId: matched?.id,
+      commands,
+      notes: ["Generated by the live provider; review before running."],
+    };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return {
+      ...local,
+      providerUsed: provider,
+      usedFallback: true,
+      notes: [...local.notes, `${meta.labelZh}: ${reason} — fell back to the local planner.`],
+    };
+  }
+}

@@ -77,8 +77,17 @@ import type { CurveRecord, MeshRecord } from "../viewport/materials";
 import { buildSceneLightsGroup } from "../viewport/lights";
 import type { SceneLight } from "../viewport/lights";
 import type { UvMappingMode } from "../viewport/uvMapping";
-import { buildDraftingGroup } from "../viewport/drafting";
+import { annotationAnchorPosition, buildDraftingGroup } from "../viewport/drafting";
 import type { DraftingAnnotation } from "../viewport/drafting";
+import {
+  applySceneLodAndCulling,
+  createVolumetricCloudDome,
+  loadGraphicsQuality,
+} from "../viewport/graphicsQuality";
+import type {
+  GraphicsQualitySettings,
+  VolumetricCloudDome,
+} from "../viewport/graphicsQuality";
 import {
   DEFAULT_ANALYSIS_OVERLAYS,
   buildCurvatureGraphOverlay,
@@ -231,6 +240,11 @@ export interface Viewport3DProps {
   /* Wave R6-6B1: Rhino 6 scene lights + UV texture mapping */
   sceneLights?: SceneLight[];
   selectedLightId?: string | null;
+  selectedAnnotationId?: string | null;
+  onSelectLight?: (lightId: string | null) => void;
+  onSelectAnnotation?: (annotationId: string | null) => void;
+  onMoveLight?: (lightId: string, delta: [number, number, number]) => void;
+  onMoveAnnotation?: (annotationId: string, delta: [number, number, number]) => void;
   uvMappings?: Record<string, UvMappingMode>;
   mappingWidgetVisible?: boolean;
   /** Drafting annotations (dimensions, leaders, text, hatch, ...) rendered over the model. */
@@ -330,6 +344,11 @@ export default function Viewport3D({
   annotations = [],
   sceneLights,
   selectedLightId = null,
+  selectedAnnotationId = null,
+  onSelectLight,
+  onSelectAnnotation,
+  onMoveLight,
+  onMoveAnnotation,
   uvMappings,
   mappingWidgetVisible = false,
   smartTrackEnabled,
@@ -359,6 +378,9 @@ export default function Viewport3D({
   const pickCurvesRef = useRef<THREE.Object3D[]>([]);
   const ambientRef = useRef<THREE.AmbientLight | null>(null);
   const keyLightRef = useRef<THREE.DirectionalLight | null>(null);
+  const lightsGroupRef = useRef<THREE.Group | null>(null);
+  const draftingGroupRef = useRef<THREE.Group | null>(null);
+  const cloudDomeRef = useRef<VolumetricCloudDome | null>(null);
   const syncSizesRef = useRef<(() => void) | null>(null);
   const previewGroupRef = useRef<THREE.Group | null>(null);
   /* Q-9B: dedicated SmartTrack overlay group (survives preview rebuilds). */
@@ -415,6 +437,11 @@ export default function Viewport3D({
   const [marquee, setMarquee] = useState<MarqueeState | null>(null);
   const [gumballDraggingUi, setGumballDraggingUi] = useState(false);
   const [gumballCopyUi, setGumballCopyUi] = useState(false);
+  /* Wave P-4H2: game-style graphics quality (LOD / DRS / clouds / shadows). */
+  const [gfxQuality, setGfxQuality] = useState<GraphicsQualitySettings>(() => loadGraphicsQuality());
+  const gfxQualityRef = useRef<GraphicsQualitySettings>(gfxQuality);
+  gfxQualityRef.current = gfxQuality;
+  const lastDprRef = useRef(0);
   const [hoverSnap, setHoverSnap] = useState<SnapHit | null>(null);
   /* Q-9B: winning SmartTrack snap label for the OSnap HUD badge (cyan). */
   const [smartTrackHud, setSmartTrackHud] = useState<{ label: string } | null>(null);
@@ -480,6 +507,26 @@ export default function Viewport3D({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [interactiveSession]);
 
+  /* Wave P-4H2: live graphics-quality settings pushed from the app shell. */
+  useEffect(() => {
+    const onGfx = (ev: Event) => {
+      const detail = (ev as CustomEvent<GraphicsQualitySettings>).detail;
+      setGfxQuality(detail && typeof detail === "object" ? detail : loadGraphicsQuality());
+    };
+    window.addEventListener("tomo:graphics-quality-changed", onGfx as EventListener);
+    window.addEventListener("storage", onGfx);
+    return () => {
+      window.removeEventListener("tomo:graphics-quality-changed", onGfx as EventListener);
+      window.removeEventListener("storage", onGfx);
+    };
+  }, []);
+
+  /* Re-apply the effective pixel ratio whenever the quality settings change. */
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    if (renderer) applyEffectivePixelRatio(renderer);
+  }, [gfxQuality]);
+
   /* ---- live mirrors read by native handlers / three loop ---- */
   const aidsRef = useRef(aids);
   aidsRef.current = aids;
@@ -501,6 +548,14 @@ export default function Viewport3D({
   selectedCurveRef.current = selectedCurveIds;
   const lockedCurveRef = useRef<string[]>(lockedCurveIds);
   lockedCurveRef.current = lockedCurveIds;
+  const selectedLightIdRef = useRef<string | null>(selectedLightId);
+  selectedLightIdRef.current = selectedLightId;
+  const selectedAnnotationIdRef = useRef<string | null>(selectedAnnotationId);
+  selectedAnnotationIdRef.current = selectedAnnotationId;
+  const sceneLightsRef = useRef<SceneLight[] | undefined>(sceneLights);
+  sceneLightsRef.current = sceneLights;
+  const annotationsRef = useRef<DraftingAnnotation[]>(annotations);
+  annotationsRef.current = annotations;
   const selectionFilterRef = useRef<SelectionFilterState | undefined>(selectionFilter);
   selectionFilterRef.current = selectionFilter;
   /* Scene meshes are tessellated surfaces/solids, so a mesh record
@@ -553,6 +608,10 @@ export default function Viewport3D({
     onChangeClippingPlane,
     onDoubleClickMesh,
     onExitGroupEdit,
+    onSelectLight,
+    onSelectAnnotation,
+    onMoveLight,
+    onMoveAnnotation,
   });
   callbacksRef.current = {
     onDisplayModeChange,
@@ -578,6 +637,10 @@ export default function Viewport3D({
     onChangeClippingPlane,
     onDoubleClickMesh,
     onExitGroupEdit,
+    onSelectLight,
+    onSelectAnnotation,
+    onMoveLight,
+    onMoveAnnotation,
   };
 
   const activePaneRef = useRef<CameraPreset>(cameraPreset);
@@ -585,6 +648,10 @@ export default function Viewport3D({
   const ctrlDollyRef = useRef<{ pane: CameraPreset; lastY: number } | null>(null);
   const gumballDraggingRef = useRef(false);
   const gumballCopyRef = useRef(false);
+  /* Wave P-4H2: camera-orbit flag for dynamic resolution + auxiliary
+     (light / annotation) gumball drag bookkeeping. */
+  const orbitingRef = useRef(false);
+  const auxDragRef = useRef<{ kind: "light" | "annotation"; id: string; startPos: THREE.Vector3 } | null>(null);
   const ctrlKeyHeldRef = useRef(false);
   const altKeyHeldRef = useRef(false);
   const lastComputedPickRef = useRef<{
@@ -670,6 +737,20 @@ export default function Viewport3D({
     panesRef.current.forEach((pane) => {
       pane.controls.enabled = !busy && pane.preset === activePaneRef.current;
     });
+  }
+
+  /* Wave P-4H2: render scale + dynamic resolution (dip while orbiting). */
+  function applyEffectivePixelRatio(renderer: THREE.WebGLRenderer) {
+    const q = gfxQualityRef.current;
+    const baseDpr = (window.devicePixelRatio || 1) * q.renderScale;
+    const effectiveDpr = Math.min(
+      2.5,
+      Math.max(0.5, baseDpr * (orbitingRef.current && q.dynamicResolution ? 0.75 : 1)),
+    );
+    if (Math.abs(effectiveDpr - lastDprRef.current) > 0.02) {
+      renderer.setPixelRatio(effectiveDpr);
+      lastDprRef.current = effectiveDpr;
+    }
   }
 
   function setActivePanePreset(preset: CameraPreset) {
@@ -803,6 +884,38 @@ export default function Viewport3D({
 
   function pickCurveAt(clientX: number, clientY: number, preset: CameraPreset): string | null {
     return pickMeshAndCurveAt(clientX, clientY, preset).curveId;
+  }
+
+  /* Wave P-4H2: pick a light / annotation gizmo (recursive raycast). */
+  function pickLightOrAnnotationAt(
+    clientX: number,
+    clientY: number,
+    preset: CameraPreset,
+  ): { lightId: string | null; annotationId: string | null } {
+    const none = { lightId: null, annotationId: null };
+    const pane = panesRef.current.get(preset);
+    if (!pane) return none;
+    const ndc = ndcForClient(clientX, clientY, preset);
+    if (!ndc) return none;
+    pane.camera.updateMatrixWorld();
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, pane.camera);
+    const targets: THREE.Object3D[] = [];
+    if (lightsGroupRef.current) targets.push(lightsGroupRef.current);
+    if (draftingGroupRef.current) targets.push(draftingGroupRef.current);
+    if (targets.length === 0) return none;
+    const hits = ray.intersectObjects(targets, true);
+    for (const hit of hits) {
+      let obj: THREE.Object3D | null = hit.object;
+      while (obj) {
+        const lightId = obj.userData.lightId as string | undefined;
+        if (lightId) return { lightId, annotationId: null };
+        const annotationId = obj.userData.annotationId as string | undefined;
+        if (annotationId) return { lightId: null, annotationId };
+        obj = obj.parent;
+      }
+    }
+    return none;
   }
 
   /* Wave L3: raycast PointsOn grip meshes (before regular object picking). */
@@ -1462,7 +1575,18 @@ export default function Viewport3D({
     const pickedCurves = curveRecordsRef.current.filter(
       (r) => selectedCurves.has(r.id) && !lockedCurves.has(r.id),
     );
-    if (picked.length === 0 && pickedCurves.length === 0) return;
+    if (picked.length === 0 && pickedCurves.length === 0) {
+      /* Wave P-4H2: gumball drag on a selected light / annotation. */
+      if (selectedLightIdRef.current) {
+        auxDragRef.current = { kind: "light", id: selectedLightIdRef.current, startPos: pivot.position.clone() };
+        return;
+      }
+      if (selectedAnnotationIdRef.current) {
+        auxDragRef.current = { kind: "annotation", id: selectedAnnotationIdRef.current, startPos: pivot.position.clone() };
+        return;
+      }
+      return;
+    }
     gumballSnapshotRef.current = buildGumballSnapshot({
       mode: gumballModeForHandleKind(handle.kind),
       pivot,
@@ -1498,6 +1622,21 @@ export default function Viewport3D({
       if (sub && Math.abs(distance) > 1e-3) {
         const extrudeWalls = (optionsRef.current?.modelingAids.pushPullMode ?? "extrude") === "extrude";
         callbacksRef.current.onSubObjectPushPullDrag?.(sub, distance, extrudeWalls);
+      }
+      return;
+    }
+    if (auxDragRef.current) {
+      const drag = auxDragRef.current;
+      const pivotNow = pivotRef.current;
+      const d = pivotNow ? pivotNow.position.clone().sub(drag.startPos) : null;
+      auxDragRef.current = null;
+      gumballDraggingRef.current = false;
+      setGumballDraggingUi(false);
+      setGumballCopy(false);
+      updateControlsEnabled();
+      if (d && d.lengthSq() > 1e-8) {
+        if (drag.kind === "light") callbacksRef.current.onMoveLight?.(drag.id, [d.x, d.y, d.z]);
+        else callbacksRef.current.onMoveAnnotation?.(drag.id, [d.x, d.y, d.z]);
       }
       return;
     }
@@ -1859,6 +1998,7 @@ export default function Viewport3D({
       preserveDrawingBuffer: true,
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    applyEffectivePixelRatio(renderer);
     renderer.setSize(mount.clientWidth || 1, mount.clientHeight || 1);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.localClippingEnabled = true;
@@ -1936,6 +2076,12 @@ export default function Viewport3D({
     scene.add(shadowCatcher);
     shadowCatcherRef.current = shadowCatcher;
 
+    /* Wave P-4H2: procedural volumetric cloud sky dome (quality-gated). */
+    const cloudDome = createVolumetricCloudDome(2400);
+    cloudDome.mesh.visible = false;
+    scene.add(cloudDome.mesh);
+    cloudDomeRef.current = cloudDome;
+
     /* Sub-object highlight + live PushPull prism groups */
     const subObjectGroup = new THREE.Group();
     subObjectGroup.name = "RhinoSubObjectHighlight";
@@ -2000,6 +2146,13 @@ export default function Viewport3D({
     const panes = createPaneCameras(renderer.domElement, startAspect);
     panesRef.current = panes;
     syncSizesRef.current = syncCameraSizes;
+    /* Wave P-4H2: DRS dips the render resolution while the camera orbits. */
+    const onOrbitStart = () => { orbitingRef.current = true; };
+    const onOrbitEnd = () => { orbitingRef.current = false; };
+    panes.forEach((p) => {
+      p.controls.addEventListener("start", onOrbitStart);
+      p.controls.addEventListener("end", onOrbitEnd);
+    });
 
     syncCameraSizes();
     updateControlsEnabled();
@@ -2017,6 +2170,9 @@ export default function Viewport3D({
     /* --- render loop: ONE renderer, scissor-tested panes --- */
     let raf = 0;
     let lastFrameTime = performance.now();
+    let lastOrbiting = orbitingRef.current;
+    let lodFrame = 0;
+    let lodLastMs = 0;
     const loop = () => {
       raf = requestAnimationFrame(loop);
       const now = performance.now();
@@ -2025,6 +2181,10 @@ export default function Viewport3D({
       const w = mount.clientWidth || 1;
       const h = mount.clientHeight || 1;
       const active = panes.get(activePaneRef.current);
+      if (orbitingRef.current !== lastOrbiting) {
+        lastOrbiting = orbitingRef.current;
+        applyEffectivePixelRatio(renderer);
+      }
       /* Turntable: smooth perspective azimuth orbit (~0.24 rad/s, dt-based),
          paused while the user drags the camera / gumball / a PointsOn grip. */
       if (
@@ -2047,6 +2207,42 @@ export default function Viewport3D({
         }
       }
       if (active && !gumballDraggingRef.current) active.controls.update();
+
+      /* Wave P-4H2: volumetric cloud dome follows the active camera. */
+      const dome = cloudDomeRef.current;
+      if (dome) {
+        const q = gfxQualityRef.current;
+        const mode = displayModeRef.current;
+        const showClouds = q.volumetricClouds && (mode === "rendered" || mode === "concept" || mode === "shaded");
+        dome.mesh.visible = showClouds;
+        if (showClouds && active) {
+          const sunDir = keyLightRef.current
+            ? keyLightRef.current.position.clone().normalize()
+            : new THREE.Vector3(0.45, -0.35, 0.82);
+          dome.update({
+            elapsedSec: (now / 1000) * (q.cloudSpeed || 1),
+            sunDirection: sunDir,
+            coverage: q.cloudCoverage,
+            speed: q.cloudSpeed || 1,
+            cameraPos: active.camera.position,
+            skyStyle: mode === "concept" ? "concept" : "day",
+          });
+        }
+      }
+
+      /* Wave P-4H2: distance/screen-space LOD + small-feature culling,
+         throttled to ~8 frames / 120ms so it costs nothing per frame. */
+      lodFrame += 1;
+      if (modelRef.current && active && (lodFrame % 8 === 0 || now - lodLastMs > 120)) {
+        lodLastMs = now;
+        applySceneLodAndCulling(
+          modelRef.current,
+          active.camera,
+          h,
+          gfxQualityRef.current,
+          new Set(selectedRef.current),
+        );
+      }
 
       if (layoutRef.current !== "4view") {
         const pane = panes.get(cameraPresetRef.current) ?? active;
@@ -2089,7 +2285,11 @@ export default function Viewport3D({
         clipGizmoGroupRef.current = null;
       }
       ro.disconnect();
-      panes.forEach((p) => p.controls.dispose());
+      panes.forEach((p) => {
+        p.controls.removeEventListener("start", onOrbitStart);
+        p.controls.removeEventListener("end", onOrbitEnd);
+        p.controls.dispose();
+      });
       panes.clear();
       panesRef.current = new Map();
       gumball.dispose();
@@ -2102,6 +2302,9 @@ export default function Viewport3D({
       disposeObject(subObjectGroup);
       disposeObject(pushPullGroup);
       disposeObject(shadowCatcher);
+      scene.remove(cloudDome.mesh);
+      cloudDome.dispose();
+      cloudDomeRef.current = null;
       if (studioEnvTextureRef.current) {
         if (scene.environment === studioEnvTextureRef.current) scene.environment = null;
         studioEnvTextureRef.current.dispose();
@@ -2282,10 +2485,12 @@ export default function Viewport3D({
     const scene = sceneRef.current;
     if (!scene || !sceneLights || sceneLights.length === 0) return;
     const group = buildSceneLightsGroup(sceneLights, { selectedLightId });
+    lightsGroupRef.current = group;
     scene.add(group);
     return () => {
       scene.remove(group);
       disposeObject(group);
+      if (lightsGroupRef.current === group) lightsGroupRef.current = null;
     };
   }, [sceneLights, selectedLightId]);
 
@@ -2294,13 +2499,15 @@ export default function Viewport3D({
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene || annotations.length === 0) return;
-    const group = buildDraftingGroup(annotations);
+    const group = buildDraftingGroup(annotations, selectedAnnotationId);
+    draftingGroupRef.current = group;
     scene.add(group);
     return () => {
       scene.remove(group);
       disposeObject(group);
+      if (draftingGroupRef.current === group) draftingGroupRef.current = null;
     };
-  }, [annotations]);
+  }, [annotations, selectedAnnotationId]);
 
   /* Osnap candidates: rebuilt whenever the scene geometry changes. */
   useEffect(() => {
@@ -2703,6 +2910,7 @@ export default function Viewport3D({
     const isShadowMode =
       isRendered || isArctic || displayMode === "concept" || displayMode === "shaded";
     const shadowsEnabled = shadowsEnabledOpt ?? true;
+    const shadowMapSz = gfxQuality.shadowMapSize;
     if (renderer) {
       renderer.shadowMap.enabled = isShadowMode;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -2743,7 +2951,7 @@ export default function Viewport3D({
       );
       key.target.position.set(cx, cy, 0);
       key.target.updateMatrixWorld(true);
-      key.castShadow = isShadowMode && shadowsEnabled;
+      key.castShadow = isShadowMode && shadowsEnabled && shadowMapSz > 0;
       key.shadow.camera.left = -half;
       key.shadow.camera.right = half;
       key.shadow.camera.top = half;
@@ -2752,8 +2960,8 @@ export default function Viewport3D({
       key.shadow.camera.far = r + half * 3.0;
       key.shadow.bias = -0.0004;
       key.shadow.normalBias = Math.max(0.03, half * 0.0009);
-      if (key.shadow.mapSize.x !== 2048 || key.shadow.mapSize.y !== 2048) {
-        key.shadow.mapSize.set(2048, 2048);
+      if (shadowMapSz > 0 && (key.shadow.mapSize.x !== shadowMapSz || key.shadow.mapSize.y !== shadowMapSz)) {
+        key.shadow.mapSize.set(shadowMapSz, shadowMapSz);
         if (key.shadow.map) { key.shadow.map.dispose(); key.shadow.map = null; }
       }
       key.shadow.camera.updateProjectionMatrix();
@@ -2788,7 +2996,7 @@ export default function Viewport3D({
       catcher.scale.set(catcherScale, catcherScale, 1);
       (catcher.material as THREE.ShadowMaterial).opacity =
         displayMode === "shaded" ? 0.16 : displayMode === "concept" ? 0.2 : 0.26;
-      catcher.visible = isShadowMode && shadowsEnabled && (groundShadowOpt ?? true);
+      catcher.visible = isShadowMode && shadowsEnabled && shadowMapSz > 0 && (groundShadowOpt ?? true);
     }
   }, [
     displayMode,
@@ -2804,6 +3012,7 @@ export default function Viewport3D({
     techBgOpt,
     penPaperOpt,
     sceneBounds,
+    gfxQuality,
   ]);
 
   /* Q-10B: attach/detach the baked Studio PMREM env map per display mode
@@ -2929,6 +3138,34 @@ export default function Viewport3D({
         (r) => selectedCurves.has(r.id) && !lockedCurves.has(r.id),
       );
       if (picked.length === 0 && pickedCurves.length === 0) {
+        /* Wave P-4H2: seat the gumball on a selected light or annotation. */
+        const selLightId = selectedLightIdRef.current;
+        const selLight = selLightId
+          ? (sceneLightsRef.current ?? []).find((l) => l.id === selLightId)
+          : undefined;
+        if (selLight) {
+          pivot.position.set(selLight.position[0], selLight.position[1], selLight.position[2]);
+          pivot.quaternion.identity();
+          pivot.scale.set(1, 1, 1);
+          pivot.updateMatrixWorld(true);
+          g.setCanExtrude(false);
+          g.setEnabled(true);
+          return;
+        }
+        const selAnnId = selectedAnnotationIdRef.current;
+        const selAnn = selAnnId
+          ? (annotationsRef.current ?? []).find((a) => a.id === selAnnId)
+          : undefined;
+        if (selAnn) {
+          const p = annotationAnchorPosition(selAnn);
+          pivot.position.set(p[0], p[1], p[2]);
+          pivot.quaternion.identity();
+          pivot.scale.set(1, 1, 1);
+          pivot.updateMatrixWorld(true);
+          g.setCanExtrude(false);
+          g.setEnabled(true);
+          return;
+        }
         g.setEnabled(false);
         return;
       }
@@ -2989,6 +3226,10 @@ export default function Viewport3D({
     subObjectSelection,
     options?.modelingAids.orthoAngleDeg,
     options?.modelingAids.gumballSize,
+    selectedLightId,
+    selectedAnnotationId,
+    sceneLights,
+    annotations,
   ]);
 
   /* Clear transient pick overlays when a session starts / ends. */
@@ -3136,7 +3377,8 @@ export default function Viewport3D({
     const onDown = (e: PointerEvent) => {
       const pane = paneAtClient(e.clientX, e.clientY) ?? activePaneRef.current;
       const rect = wrap.getBoundingClientRect();
-      const interactiveAtDown = sessionRef.current !== null;
+      const interactiveAtDown =
+        sessionRef.current !== null && sessionRef.current.options.__selecting !== "Yes";
       const grabbedGumball = !interactiveAtDown && !!gumballRef.current?.dragging;
       if (grabbedGumball && (e.altKey || e.ctrlKey)) setGumballCopy(true);
       let pickedId: string | null = null;
@@ -3409,6 +3651,11 @@ export default function Viewport3D({
           : down.ctrlKey
             ? "remove"
             : "replace";
+        const hitMeshOrCurve = !!(pickedBoth.meshId || pickedBoth.curveId);
+        if (hitMeshOrCurve) {
+          cb.onSelectLight?.(null);
+          cb.onSelectAnnotation?.(null);
+        }
         if (
           pickedBoth.curveId &&
           (!pickedBoth.meshId || pickedBoth.curveDistance <= pickedBoth.meshDistance)
@@ -3417,8 +3664,24 @@ export default function Viewport3D({
         } else if (pickedBoth.meshId) {
           cb.onSelectMeshes?.([pickedBoth.meshId], mode);
         } else {
-          cb.onSelectMeshes?.([], "replace");
-          cb.onSelectCurves?.([], "replace");
+          /* Wave P-4H2: no mesh/curve hit -> try light / annotation gizmos. */
+          const aux = pickLightOrAnnotationAt(e.clientX, e.clientY, down.pane);
+          if (aux.lightId) {
+            cb.onSelectMeshes?.([], "replace");
+            cb.onSelectCurves?.([], "replace");
+            cb.onSelectAnnotation?.(null);
+            cb.onSelectLight?.(aux.lightId);
+          } else if (aux.annotationId) {
+            cb.onSelectMeshes?.([], "replace");
+            cb.onSelectCurves?.([], "replace");
+            cb.onSelectLight?.(null);
+            cb.onSelectAnnotation?.(aux.annotationId);
+          } else {
+            cb.onSelectMeshes?.([], "replace");
+            cb.onSelectCurves?.([], "replace");
+            cb.onSelectLight?.(null);
+            cb.onSelectAnnotation?.(null);
+          }
         }
         return;
       }

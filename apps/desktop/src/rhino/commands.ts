@@ -757,7 +757,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     interactive: true,
   }),
   c({
-    name: "Scale1D", aliases: ["S1", "sc"], category: "Transform",
+    name: "Scale1D", aliases: ["S1", "sc", "sc1"], category: "Transform",
     summary: "Scale selected objects along a single axis",
     prompt: "Scale1D options — enter factor or press Enter/Space to accept",
     options: [
@@ -786,7 +786,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     interactive: true,
   }),
   c({
-    name: "ArrayLinear", aliases: [], category: "Transform",
+    name: "ArrayLinear", aliases: ["LinearArray", "arrl"], category: "Transform",
     summary: "Array selected objects linearly (count × step)",
     prompt: "ArrayLinear options — enter count/step or press Enter/Space to accept",
     options: [opt("Count", "number", "3"), opt("Step", "vec3", "15,0,0")],
@@ -804,7 +804,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     interactive: true,
   }),
   c({
-    name: "Scale2D", aliases: [], category: "Transform",
+    name: "Scale2D", aliases: ["S2", "sc2"], category: "Transform",
     summary: "Scale in the CPlane plane by two factors (Rhino 6)",
     prompt: "Scale2D options - enter ScaleX/ScaleY or press Enter/Space to accept",
     options: [
@@ -812,6 +812,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
       opt("ScaleY", "number", "2"),
       opt("Center", "vec3", "0,0,0"),
     ],
+    interactive: true,
   }),
   c({
     name: "ScaleNU", aliases: [], category: "Transform",
@@ -974,6 +975,11 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "ExportDXF — choose a .dxf destination",
   }),
   c({
+    name: "ExportCAD", aliases: ["ExportDXF", "CADExport", "DXFExport", "导出CAD"], category: "File",
+    summary: "Export scene or selection to AutoCAD R2000 DXF with exact ACI layer colors",
+    prompt: "ExportCAD — export curves, meshes & annotations to .dxf",
+  }),
+  c({
     name: "ExportGLTF", aliases: ["ExportGltf"], category: "File",
     summary: "Export meshes as glTF JSON (.gltf, embedded binary buffer)",
     prompt: "ExportGLTF — choose a .gltf destination",
@@ -1009,12 +1015,17 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "ImportDXF — choose a .dxf file to import",
   }),
   c({
+    name: "ImportCAD", aliases: ["ImportDXF", "CADImport", "DXFImport", "导入CAD"], category: "File",
+    summary: "Import AutoCAD DXF/DWG layers & geometry (pure-Rust tomo-cad engine)",
+    prompt: "ImportCAD — choose a .dxf or .dwg file to import layers & geometry",
+  }),
+  c({
     name: "ImportPLY", aliases: ["ImportPly"], category: "File",
     summary: "Import mesh geometry from a PLY file",
     prompt: "ImportPLY — choose a .ply file to import",
   }),
   c({
-    name: "Options", aliases: ["Opt", "Preferences", "Settings", "op"], category: "File",
+    name: "Options", aliases: ["Opt", "Preferences", "Settings", "op", "Graphics", "高级显示"], category: "File",
     summary: "Open the Rhino Options dialog",
     prompt: "Options — open Rhino Options (Units, Grid, Display, Modeling Aids, Aliases)",
     shortcut: "Ctrl+,",
@@ -1057,7 +1068,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "SelSrf — select every surface",
   }),
   c({
-    name: "SelPolysrf", aliases: ["SelPsrf"], category: "Select",
+    name: "SelPolysrf", aliases: ["SelPsrf", "选取多重曲面"], category: "Select",
     summary: "Select all polysurfaces (closed solids)",
     prompt: "SelPolysrf — select every polysurface",
   }),
@@ -1095,6 +1106,16 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     name: "Unisolate", aliases: [], category: "Visibility",
     summary: "Undo Isolate and restore previously hidden objects",
     prompt: "Unisolate — restore the pre-Isolate visibility",
+  }),
+  c({
+    name: "LayIso", aliases: ["IsolateLayer", "LayerIsolate", "隔离图层"], category: "Visibility",
+    summary: "Isolate the layer(s) of the selected objects (hide all other layers)",
+    prompt: "LayIso — isolate layer(s) of selected objects",
+  }),
+  c({
+    name: "LayUniso", aliases: ["UnisolateLayer", "LayerUnisolate", "取消隔离"], category: "Visibility",
+    summary: "Restore all hidden layers after LayIso",
+    prompt: "LayUniso — show all layers",
   }),
   c({
     name: "UnlockSelected", aliases: ["unls"], category: "Visibility",
@@ -1159,7 +1180,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "SelMesh — select every mesh",
   }),
   c({
-    name: "SelLayer", aliases: [], category: "Select",
+    name: "SelLayer", aliases: ["选择图层"], category: "Select",
     summary: "Select objects on a layer",
     prompt: "SelLayer — enter Layer=Name to select its objects",
     options: [opt("Layer", "string", "Default")],
@@ -1737,8 +1758,8 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     options: [opt("Prefix", "string", "openrhino"), opt("Scale", "number", "1")],
   }),
   c({
-    name: "RhinoAI", aliases: ["AI", "OpenRhinoAI"], category: "AI",
-    summary: "Open the Rhino 9 RhinoAI natural-language CAD assistant panel (Rhino 9)",
+    name: "RhinoAI", aliases: ["AI", "OpenRhinoAI", "TomoAI", "Tomo", "图谋AI"], category: "AI",
+    summary: "Open TOMO AI · 图谋智能 (MikiRhino BYOK + SKILL.md architectural copilot)",
     prompt: "RhinoAI — describe CAD in words, e.g. RhinoAI Prompt=\"12m twisted glass pavilion\"",
     options: [opt("Prompt", "string", "")],
   }),
@@ -1774,6 +1795,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
       opt("CastShadow", "bool", "false"),
       opt("Name", "string", ""),
     ],
+    interactive: true,
   }),
   c({
     name: "Spotlight", aliases: ["Spot"], category: "Render",
@@ -1790,6 +1812,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
       opt("CastShadow", "bool", "true"),
       opt("Name", "string", ""),
     ],
+    interactive: true,
   }),
   c({
     name: "DirectionalLight", aliases: ["DirLight", "SunLight"], category: "Render",
@@ -1945,12 +1968,14 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     summary: "Create a linear dimension between two points",
     prompt: "Dim options - From/To points and gap, or press Enter/Space to accept",
     options: [opt("From", "vec3", "0,0,0"), opt("To", "vec3", "10,0,0"), opt("Gap", "number", "2")],
+    interactive: true,
   }),
   c({
     name: "DimAligned", aliases: ["DimAli"], category: "Drafting",
     summary: "Create an aligned dimension parallel to two points",
     prompt: "DimAligned options - From/To points and gap",
     options: [opt("From", "vec3", "0,0,0"), opt("To", "vec3", "10,5,0"), opt("Gap", "number", "2")],
+    interactive: true,
   }),
   c({
     name: "DimRotated", aliases: ["DimRot"], category: "Drafting",
@@ -2015,6 +2040,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     summary: "Create a leader line with a text note",
     prompt: "Leader options - Point and Text",
     options: [opt("Point", "vec3", "0,0,0"), opt("Text", "string", "Note")],
+    interactive: true,
   }),
   c({
     name: "Text", aliases: ["Txt"], category: "Drafting",
@@ -2025,12 +2051,14 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
       opt("Text", "string", "Text"),
       opt("Height", "number", "1"),
     ],
+    interactive: true,
   }),
   c({
     name: "Dot", aliases: ["Dt"], category: "Drafting",
     summary: "Create a dot marker",
     prompt: "Dot options - Point and Radius",
     options: [opt("Point", "vec3", "0,0,0"), opt("Radius", "number", "0.25")],
+    interactive: true,
   }),
   c({
     name: "Hatch", aliases: ["Ht"], category: "Drafting",
@@ -2300,7 +2328,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "ModelingAids", aliases: [], category: "Edit", summary: "Toggle modeling aids GridSnap/Ortho/Osnap/SmartTrack (Rhino 6)", prompt: "ModelingAids options - GridSnap/Ortho/Osnap/SmartTrack/Planar/Gumball=true|false, or press Enter to toggle all", options: [opt("GridSnap", "bool", "true"), opt("Ortho", "bool", "false"), opt("Osnap", "bool", "true"), opt("SmartTrack", "bool", "true"), opt("Planar", "bool", "false"), opt("Gumball", "bool", "true")] }),
   c({ name: "InfinitePlane", aliases: [], category: "Edit", summary: "Toggle a large infinite construction plane (Rhino 6)", prompt: "InfinitePlane options - Point/Normal/Size or press Enter/Space to toggle", options: [opt("Enabled", "bool", "true"), opt("Point", "vec3", "0,0,0"), opt("Normal", "vec3", "0,0,1"), opt("Size", "number", "400")] }),
   // UDT & arrays
-  c({ name: "Array", aliases: [], category: "Transform", summary: "Linear array copies of selected objects (UDT)", prompt: "Array options - Count/Step or press Enter/Space (select objects)", options: [opt("Count", "number", "3"), opt("Step", "vec3", "10,0,0")] }),
+  c({ name: "Array", aliases: [], category: "Transform", summary: "Linear array copies of selected objects (UDT)", prompt: "Array options - Count/Step or press Enter/Space (select objects)", options: [opt("Count", "number", "3"), opt("Step", "vec3", "10,0,0")], interactive: true }),
   c({ name: "ArrayCrvOld", aliases: [], category: "Transform", summary: "Legacy array of copies along a curve (UDT)", prompt: "ArrayCrvOld options - Count or press Enter/Space (select curve + object)", options: [opt("Count", "number", "4")] }),
   c({ name: "ArrayCrvOnSrf", aliases: [], category: "Transform", summary: "Array copies along a curve, snapped onto a surface (UDT)", prompt: "ArrayCrvOnSrf options - Count or press Enter/Space (select curve + surface + object)", options: [opt("Count", "number", "4")] }),
   c({ name: "ArraySrf", aliases: [], category: "Transform", summary: "Array a surface along a curve (UDT)", prompt: "ArraySrf options - Count or press Enter/Space (select surface + guide curve)", options: [opt("Count", "number", "4")] }),

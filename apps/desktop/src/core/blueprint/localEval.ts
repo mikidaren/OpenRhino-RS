@@ -3390,6 +3390,8 @@ class BrowserEvaluator {
   private readonly timings: NodeTiming[] = [];
   private readonly meshes: TriMeshData[] = [];
   private readonly curves: CurveData[] = [];
+  /** Output nodes actually executed this run (drives Grasshopper auto-preview routing). */
+  private readonly executedOutputs = new Set<string>();
   private execSteps = 0;
   private execLimitReported = false;
   private freecadSyncRequested = false;
@@ -3416,17 +3418,25 @@ class BrowserEvaluator {
     const events = this.graph.nodes
       .filter((n) => n.kind === "event.on_build")
       .map((n) => n.id);
+    const viewports = this.graph.nodes
+      .filter((n) => n.kind === "output.viewport" || n.kind === "output.nurbs_brep")
+      .map((n) => n.id);
+    const hasExplicitOutputs = events.length > 0 || viewports.length > 0;
     if (events.length > 0) {
       events.forEach((id) => this.execNode(id));
-    } else {
-      const viewports = this.graph.nodes
-        .filter((n) => n.kind === "output.viewport" || n.kind === "output.nurbs_brep")
-        .map((n) => n.id);
-      if (viewports.length > 0) {
-        viewports.forEach((id) => this.execNode(id));
-      } else {
-        this.diagnose(null, "warning", "No 'event.on_build', 'output.viewport' or 'output.nurbs_brep' node found; nothing to execute.");
-      }
+    } else if (viewports.length > 0) {
+      viewports.forEach((id) => this.execNode(id));
+    }
+    // Wave P-3.5A: Grasshopper-style live auto-preview for every renderable
+    // node whose output is not already routed to an explicit output node.
+    this.runAutoPreview();
+    if (
+      !hasExplicitOutputs &&
+      this.meshes.length === 0 &&
+      this.curves.length === 0 &&
+      !this.hasDataflowNodes()
+    ) {
+      this.diagnose(null, "warning", "No 'event.on_build', 'output.viewport' or 'output.nurbs_brep' node found; nothing to execute.");
     }
     return {
       meshes: this.meshes,
@@ -3437,6 +3447,121 @@ class BrowserEvaluator {
       freecad_sync_requested: this.freecadSyncRequested,
       step_export_path: this.stepExportPath,
     };
+  }
+
+  /** True when the graph contains any node that is not event/flow/output/freecad. */
+  private hasDataflowNodes(): boolean {
+    return this.graph.nodes.some(
+      (n) =>
+        !n.kind.startsWith("event.") &&
+        !n.kind.startsWith("flow.") &&
+        !n.kind.startsWith("output.") &&
+        !n.kind.startsWith("freecad."),
+    );
+  }
+
+  /**
+   * Wave P-3.5A: evaluate every renderable dataflow node that is not routed
+   * (directly or through intermediate nodes) to an executed explicit output
+   * node, pushing its Geometry/Curve outputs as live preview meshes/curves.
+   * Returns the number of preview items emitted.
+   */
+  private runAutoPreview(): number {
+    // Backward data-wire adjacency (exec wires excluded: they carry no geometry).
+    const upstream = new Map<string, string[]>();
+    this.graph.wires.forEach((wire) => {
+      if (wire.to_pin === "exec") return;
+      const sources = upstream.get(wire.to_node) ?? [];
+      sources.push(wire.from_node);
+      upstream.set(wire.to_node, sources);
+    });
+    const routedToExplicitOutput = new Set<string>();
+    const queue = [...this.executedOutputs];
+    while (queue.length > 0) {
+      const id = queue.shift() as string;
+      (upstream.get(id) ?? []).forEach((source) => {
+        if (routedToExplicitOutput.has(source)) return;
+        routedToExplicitOutput.add(source);
+        queue.push(source);
+      });
+    }
+
+    let emitted = 0;
+    this.graph.nodes.forEach((n) => {
+      if (
+        n.kind.startsWith("event.") ||
+        n.kind.startsWith("flow.") ||
+        n.kind.startsWith("output.") ||
+        n.kind.startsWith("freecad.")
+      ) {
+        return;
+      }
+      if (n.preview === false) return;
+      if (routedToExplicitOutput.has(n.id)) return;
+      const spec = this.specs.get(n.kind);
+      if (!spec) return;
+      const hasRenderableOutput = spec.outputs.some(
+        (pin) =>
+          pin.pin_type === "Geometry" ||
+          pin.pin_type === "GeometryList" ||
+          pin.pin_type === "Curve" ||
+          pin.pin_type === "CurveList",
+      );
+      if (!hasRenderableOutput) return;
+      const outs = spec.outputs.map((pin) => this.evaluateOutput(n.id, pin.id));
+      let idx = 0;
+      outs.forEach((value) => {
+        if (value.kind === "Geometry") {
+          if (value.value.positions.length === 0) return;
+          this.meshes.push(this.previewMesh(value.value, n, spec, idx));
+          idx += 1;
+          emitted += 1;
+        } else if (value.kind === "GeometryList") {
+          value.value.forEach((source) => {
+            if (source.positions.length === 0) return;
+            this.meshes.push(this.previewMesh(source, n, spec, idx));
+            idx += 1;
+            emitted += 1;
+          });
+        } else if (value.kind === "Curve") {
+          if (value.value.points.length < 2) return;
+          this.curves.push(this.previewCurve(value.value, n, idx));
+          idx += 1;
+          emitted += 1;
+        } else if (value.kind === "CurveList") {
+          value.value.forEach((source) => {
+            if (source.points.length < 2) return;
+            this.curves.push(this.previewCurve(source, n, idx));
+            idx += 1;
+            emitted += 1;
+          });
+        }
+      });
+    });
+    return emitted;
+  }
+
+  private previewMesh(source: TriMeshData, node: NodeInstance, spec: NodeSpec, idx: number): TriMeshData {
+    const mesh = cloneMesh(source);
+    mesh.id = `gh-preview::${node.id}::${idx}`;
+    mesh.name = mesh.name || node.label || spec.title;
+    mesh.layer = mesh.layer || "GH Preview";
+    const isDefaultGray = mesh.color[0] === 190 && mesh.color[1] === 195 && mesh.color[2] === 205;
+    if (!mesh.vertexColors?.length && !mesh.heatmapMeta && isDefaultGray) {
+      // Iconic Grasshopper translucent coral-red preview styling.
+      mesh.color = [214, 92, 92];
+      mesh.opacity = 0.84;
+      mesh.roughness = 0.55;
+      mesh.metalness = 0.05;
+    }
+    return mesh;
+  }
+
+  private previewCurve(source: CurveData, node: NodeInstance, idx: number): CurveData {
+    const curve = cloneCurve(source);
+    curve.id = `gh-preview-crv::${node.id}::${idx}`;
+    curve.color = curve.color ?? [224, 108, 108];
+    return curve;
   }
 
   private diagnose(nodeId: string | null, severity: string, message: string): void {
@@ -5289,10 +5414,12 @@ class BrowserEvaluator {
         this.followExec(node.id, this.bool(node, "condition") ? "true_exec" : "false_exec");
         break;
       case "output.viewport":
+        this.executedOutputs.add(node.id);
         this.executeViewport(node);
         this.followExec(node.id, "exec");
         break;
       case "output.curve_preview": {
+        this.executedOutputs.add(node.id);
         const value = this.resolveInput(node, "curve");
         if (value.kind === "Curve") {
           if (value.value.points.length === 0) {
@@ -5325,6 +5452,7 @@ class BrowserEvaluator {
         this.followExec(node.id, "exec");
         break;
       case "output.nurbs_brep":
+        this.executedOutputs.add(node.id);
         this.executeNurbsBrep(node);
         this.followExec(node.id, "exec");
         break;

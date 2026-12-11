@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Copy,
+  Eye,
+  EyeOff,
+  Flame,
   Hammer,
   LayoutGrid,
   Maximize,
@@ -128,6 +131,95 @@ const PIN_COLORS: Record<PinType, string> = {
 };
 
 const LIST_TYPES: PinType[] = ["FloatList", "CurveList", "GeometryList"];
+
+/* ------------------------------------------------------------------ */
+/* P-3.5B: Grasshopper ribbon + quick search + preview helpers          */
+/* ------------------------------------------------------------------ */
+
+interface GhRibbonTab {
+  id: string;
+  label: string;
+  labelZh: string;
+  categories: NodeCategory[];
+  research?: boolean;
+}
+
+/* Classic Grasshopper ribbon tabs mapped onto the blueprint catalog. */
+const GH_RIBBON_TABS: GhRibbonTab[] = [
+  { id: "Params", label: "Params", labelZh: "参数", categories: ["Input"] },
+  { id: "Maths", label: "Maths", labelZh: "数学", categories: ["Math"] },
+  { id: "Sets", label: "Sets", labelZh: "列表", categories: ["List"] },
+  { id: "Curve", label: "Curve", labelZh: "曲线", categories: ["Curve"] },
+  { id: "Surface", label: "Surface", labelZh: "实体/面", categories: ["Solid"] },
+  { id: "SubD", label: "SubD", labelZh: "细分", categories: ["SubD"] },
+  { id: "Transform", label: "Transform", labelZh: "变换", categories: ["Transform"] },
+  { id: "Research", label: "Research", labelZh: "科研", categories: [], research: true },
+];
+
+/* The 9 official research plugins ship many kinds; match by kind segment. */
+const RESEARCH_PLUGIN_PREFIXES = [
+  "una",
+  "vga",
+  "syntax",
+  "solar",
+  "wind",
+  "svf",
+  "egress",
+  "core_floorplan",
+  "parking",
+  "truss",
+  "funicular",
+  "topo_opt",
+  "sabine",
+  "auditorium",
+  "concert_hall",
+  "walkshed",
+  "tod",
+  "kinetic_origami",
+  "robotic",
+  "social_force",
+  "fruin",
+  "transit_concourse",
+  "stadium",
+];
+
+function isResearchNodeSpec(spec: NodeSpec): boolean {
+  const kind = spec.kind.toLowerCase();
+  return RESEARCH_PLUGIN_PREFIXES.some(
+    (prefix) =>
+      kind === prefix ||
+      kind.startsWith(`${prefix}.`) ||
+      kind.startsWith(`${prefix}_`) ||
+      kind.startsWith(`${prefix}-`) ||
+      kind.includes(`.${prefix}.`) ||
+      kind.includes(`_${prefix}_`),
+  );
+}
+
+function specMatchesRibbonTab(spec: NodeSpec, tab: GhRibbonTab): boolean {
+  if (tab.research) return isResearchNodeSpec(spec);
+  return tab.categories.includes(spec.category);
+}
+
+/** Compact "inputs → outputs" pin summary for ribbon/quick-search tooltips. */
+function specPinSummary(spec: NodeSpec): string {
+  const ins = spec.inputs.map((p) => `${p.name}:${p.pin_type}`).join(", ") || "∅";
+  const outs = spec.outputs.map((p) => `${p.name}:${p.pin_type}`).join(", ") || "∅";
+  return `${ins} → ${outs}`;
+}
+
+const PREVIEW_PIN_TYPES: PinType[] = ["Geometry", "GeometryList", "Curve", "CurveList"];
+
+/** P-3.5B: nodes whose output can preview in the 3D viewport. */
+function supportsViewportPreview(spec: NodeSpec | undefined): boolean {
+  if (!spec) return false;
+  if (spec.kind.startsWith("event.") || spec.kind.startsWith("output.")) return false;
+  return spec.outputs.some((p) => PREVIEW_PIN_TYPES.includes(p.pin_type));
+}
+
+/** node.preview is owned by P-3.5A; read/write it defensively until typed. */
+type PreviewableNode = NodeInstance & { preview?: boolean };
+
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
@@ -946,6 +1038,8 @@ export interface BlueprintCanvasProps {
   result?: EvaluationResult | null;
   selectedNodeId?: string | null;
   onSelectedNodeChange?: (id: string | null) => void;
+  /* P-3.5B: bake the current Blueprint preview into editable 3D geometry. */
+  onBakeToScene?: (nodeId?: string | null) => void;
   onGraphChange: (graph: BlueprintGraph) => void;
   onCompile: () => void | Promise<void>;
   compiling?: boolean;
@@ -1051,13 +1145,34 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [menuSearch, setMenuSearch] = useState("");
   const [menuCategory, setMenuCategory] = useState<NodeCategory | "All">("All");
+  /* P-3.5B: Grasshopper component ribbon + double-click quick search. */
+  const [ribbonTab, setRibbonTab] = useState("Params");
+  const [ribbonCollapsed, setRibbonCollapsed] = useState(false);
+  const [ghQuickSearch, setGhQuickSearch] = useState<{
+    x: number;
+    y: number;
+    wx: number;
+    wy: number;
+    query: string;
+  } | null>(null);
 
   const selectedNodeId =
     props.selectedNodeId !== undefined ? props.selectedNodeId : internalSelected;
+  /* P-3.5B: mirror selection changes upward. Internal gestures already
+     report synchronously below; this effect covers externally-driven
+     selectedNodeId prop changes (and keeps the two paths deduplicated). */
+  const lastReportedSelectionRef = useRef<string | null>(selectedNodeId);
+  useEffect(() => {
+    if (lastReportedSelectionRef.current === selectedNodeId) return;
+    lastReportedSelectionRef.current = selectedNodeId;
+    props.onSelectedNodeChange?.(selectedNodeId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedNodeId, props.onSelectedNodeChange]);
   const setSelected = useCallback(
     (id: string | null) => {
       setInternalSelected(id);
       setSelectedIds(id ? [id] : []);
+      lastReportedSelectionRef.current = id;
       props.onSelectedNodeChange?.(id);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1081,6 +1196,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       const next = cur.includes(nodeId) ? cur.filter((id) => id !== nodeId) : [...cur, nodeId];
       setSelectedIds(next);
       setInternalSelected(nodeId);
+      lastReportedSelectionRef.current = nodeId;
       props.onSelectedNodeChange?.(next[next.length - 1] ?? null);
       return next;
     },
@@ -1196,6 +1312,13 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
 
   const specByKindRef = useRef(specByKind);
   specByKindRef.current = specByKind;
+
+  /* P-3.5B: components shown by the active Grasshopper ribbon tab. */
+  const ribbonSpecs = useMemo(() => {
+    const tab = GH_RIBBON_TABS.find((tb) => tb.id === ribbonTab);
+    if (!tab) return [];
+    return catalog.filter((spec) => specMatchesRibbonTab(spec, tab));
+  }, [catalog, ribbonTab]);
 
   const errorNodeIds = useMemo(() => {
     const s = new Set<string>();
@@ -1369,6 +1492,19 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     [setSelected],
   );
 
+  /* P-3.5B: Grasshopper-style per-node preview eye (node.preview). */
+  const toggleNodePreview = useCallback((nodeId: string) => {
+    const g = graphRef.current;
+    onGraphChangeRef.current({
+      ...g,
+      nodes: g.nodes.map((n) => {
+        if (n.id !== nodeId) return n;
+        const current = (n as PreviewableNode).preview;
+        return { ...n, preview: current === false } as NodeInstance;
+      }),
+    });
+  }, []);
+
   const createWire = useCallback(
     (
       fromNode: string,
@@ -1534,6 +1670,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setMenu(null);
+        setGhQuickSearch(null);
         dragRef.current = null;
         setWireDrag(null);
         setHoverPin(null);
@@ -1656,6 +1793,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const onCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (menu) setMenu(null);
     if (arrangeOpen) setArrangeOpen(false);
+    if (ghQuickSearch) setGhQuickSearch(null);
     const target = e.target as HTMLElement;
     const onNode = target.closest(".bp-node");
     const onMenuEl = target.closest(".bp-menu");
@@ -1681,6 +1819,25 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     // of an unmoved right-click (see window pointerup handler), so that
     // right-dragging to pan does not also pop the menu open.
     e.preventDefault();
+  };
+
+  /* P-3.5B: double-click empty canvas opens the Grasshopper quick search. */
+  const onCanvasDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    if (
+      target.closest(".bp-node") ||
+      target.closest(".bp-menu") ||
+      target.closest(".bp-footer") ||
+      target.closest(".bp-quicksearch")
+    ) {
+      return;
+    }
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const x = Math.min(Math.max(8, e.clientX - rect.left), Math.max(8, rect.width - 338));
+    const y = Math.min(Math.max(8, e.clientY - rect.top), Math.max(8, rect.height - 300));
+    const w = toWorld(e.clientX, e.clientY);
+    setGhQuickSearch({ x, y, wx: w.x, wy: w.y, query: "" });
   };
 
   const openAddNodeMenu = () => {
@@ -1715,6 +1872,109 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     onGraphChange({ ...graphRef.current, nodes: [...graphRef.current.nodes, node] });
     setSelected(node.id);
     setMenu(null);
+  };
+
+  /* P-3.5B: spawn a ribbon component at the visible canvas center, nudged
+     so repeated clicks never stack exactly on top of each other. */
+  const spawnNodeAtViewCenter = (spec: NodeSpec) => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    const cw = rect?.width ?? 800;
+    const ch = rect?.height ?? 600;
+    let wx = (cw / 2 - panRef.current.x) / zoomRef.current - NODE_WIDTH / 2;
+    let wy = (ch / 2 - panRef.current.y) / zoomRef.current - 70;
+    const overlaps = (x: number, y: number) =>
+      graphRef.current.nodes.some(
+        (n) =>
+          Math.abs(n.position[0] - x) < NODE_WIDTH + 16 &&
+          Math.abs(n.position[1] - y) < 110,
+      );
+    let guard = 0;
+    while (overlaps(wx, wy) && guard < 40) {
+      wx += 28;
+      wy += 28;
+      guard += 1;
+    }
+    spawnNode(spec, wx, wy);
+  };
+
+  /* P-3.5B: blank-canvas starters drop a wired source -> target pair. */
+  const spawnStarterPair = (
+    sourceKind: string,
+    sourceParams: Record<string, PinValue>,
+    targetKind: string,
+    targetParams: Record<string, PinValue>,
+    fromPin: string | null,
+    toPin: string,
+  ) => {
+    const sourceSpec = specByKindRef.current.get(sourceKind);
+    const targetSpec = specByKindRef.current.get(targetKind);
+    if (!sourceSpec || !targetSpec) return;
+    const rect = containerRef.current?.getBoundingClientRect();
+    const cw = rect?.width ?? 800;
+    const ch = rect?.height ?? 600;
+    const cx = (cw / 2 - panRef.current.x) / zoomRef.current;
+    const cy = (ch / 2 - panRef.current.y) / zoomRef.current;
+    const buildParams = (spec: NodeSpec, overrides: Record<string, PinValue>) => {
+      const params: Record<string, PinValue> = {};
+      spec.inputs.forEach((p) => {
+        if (p.default_value) params[p.id] = cloneValue(p.default_value);
+      });
+      return { ...params, ...overrides };
+    };
+    const sourceNode: NodeInstance = {
+      id: uid("node"),
+      kind: sourceSpec.kind,
+      position: [Math.round(cx - NODE_WIDTH - 40), Math.round(cy - 70)],
+      params: buildParams(sourceSpec, sourceParams),
+      label: null,
+    };
+    const targetNode: NodeInstance = {
+      id: uid("node"),
+      kind: targetSpec.kind,
+      position: [Math.round(cx + 50), Math.round(cy - 70)],
+      params: buildParams(targetSpec, targetParams),
+      label: null,
+    };
+    const g = graphRef.current;
+    const outPin = fromPin ?? sourceSpec.outputs[0]?.id;
+    const wires =
+      outPin && targetSpec.inputs.some((p) => p.id === toPin)
+        ? [
+            ...g.wires,
+            {
+              id: uid("wire"),
+              from_node: sourceNode.id,
+              from_pin: outPin,
+              to_node: targetNode.id,
+              to_pin: toPin,
+            } as Wire,
+          ]
+        : g.wires;
+    onGraphChange({ ...g, nodes: [...g.nodes, sourceNode, targetNode], wires });
+    setSelected(targetNode.id);
+  };
+
+  const spawnSliderBoxStarter = () => {
+    const sliderKind = specByKindRef.current.has("input.float") ? "input.float" : "input.float_slider";
+    spawnStarterPair(
+      sliderKind,
+      { value: { kind: "Float", value: 12 } },
+      "solid.box",
+      { width: { kind: "Float", value: 12 } },
+      null,
+      "width",
+    );
+  };
+
+  const spawnCircleExtrudeStarter = () => {
+    spawnStarterPair(
+      "curve.circle",
+      { radius: { kind: "Float", value: 6 } },
+      "solid.extrude",
+      { direction: { kind: "Vec3", value: { x: 0, y: 0, z: 15 } } },
+      "curve",
+      "curve",
+    );
   };
 
   const autoLayout = () => {
@@ -2061,6 +2321,23 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     return { menuGroups: groups, menuCategoryCounts: counts, menuMatchTotal: searchMatches.length };
   }, [catalog, menuSearch, menuCategory]);
 
+  /* P-3.5B: live-filtered Grasshopper quick search (top 10 matches). */
+  const ghQuickSearchMatches = useMemo(() => {
+    const q = ghQuickSearch?.query.trim().toLowerCase() ?? "";
+    return catalog
+      .filter((spec) => {
+        if (!q) return true;
+        const readable = getReadableNodeTitle({ kind: spec.kind }, spec, language).toLowerCase();
+        return (
+          spec.kind.toLowerCase().includes(q) ||
+          spec.title.toLowerCase().includes(q) ||
+          readable.includes(q) ||
+          spec.category.toLowerCase().includes(q)
+        );
+      })
+      .slice(0, 10);
+  }, [catalog, ghQuickSearch?.query, language]);
+
   const minor = 24 * zoom;
   const bgStyle: React.CSSProperties = {
     backgroundImage: [
@@ -2103,6 +2380,26 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             <span className="bp-switch__knob" />
           </span>
           Auto-Eval {t(language, "bp.autoEval", "")}
+        </button>
+
+        <button
+          type="button"
+          className="bp-btn"
+          data-testid="bp-bake-btn"
+          style={{
+            padding: "3px 7px",
+            fontSize: 11,
+            background: props.onBakeToScene
+              ? "linear-gradient(180deg, #fbbf24, #d97706)"
+              : undefined,
+            borderColor: props.onBakeToScene ? "rgba(251,191,36,0.65)" : undefined,
+            color: props.onBakeToScene ? "#2b1600" : undefined,
+            opacity: props.onBakeToScene ? 1 : 0.55,
+          }}
+          onClick={() => props.onBakeToScene?.(selectedNodeId)}
+          title="Bake Blueprint preview into editable 3D scene geometry"
+        >
+          <Flame size={14} /> Bake
         </button>
 
         <button
@@ -2277,6 +2574,140 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             if (file) void importGhFile(file);
           }}
         />
+      </div>
+
+      {/* ---------- Grasshopper component ribbon (P-3.5B) ---------- */}
+      <div
+        data-testid="gh-component-ribbon"
+        style={{
+          flex: "none",
+          display: "flex",
+          flexDirection: "column",
+          background: "linear-gradient(180deg, #1c2028, #15181e)",
+          borderBottom: "1px solid rgba(255,255,255,0.12)",
+          fontSize: 11,
+          userSelect: "none",
+        }}
+      >
+        <div
+          role="tablist"
+          aria-label="Grasshopper component ribbon"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 2,
+            padding: "3px 8px 0",
+            overflowX: "auto",
+            minHeight: 24,
+          }}
+        >
+          {GH_RIBBON_TABS.map((tab) => {
+            const active = tab.id === ribbonTab;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setRibbonTab(tab.id)}
+                title={`${tab.label} (${tab.labelZh})`}
+                style={{
+                  padding: "3px 10px",
+                  borderRadius: "6px 6px 0 0",
+                  border: active
+                    ? "1px solid rgba(255,255,255,0.18)"
+                    : "1px solid transparent",
+                  borderBottom: active ? "1px solid #242a34" : "1px solid transparent",
+                  background: active ? "#242a34" : "transparent",
+                  color: active ? "#f8fafc" : "#94a3b8",
+                  fontSize: 11,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                  whiteSpace: "nowrap",
+                  lineHeight: "14px",
+                  flex: "none",
+                }}
+              >
+                {language === "zh-CN" ? tab.labelZh : tab.label}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setRibbonCollapsed((v) => !v)}
+            aria-label={ribbonCollapsed ? "Expand component ribbon" : "Collapse component ribbon"}
+            title={ribbonCollapsed ? "Expand component ribbon" : "Collapse component ribbon"}
+            style={{
+              marginLeft: "auto",
+              flex: "none",
+              padding: "2px 8px",
+              background: "transparent",
+              border: "none",
+              color: "#94a3b8",
+              cursor: "pointer",
+              fontSize: 12,
+              lineHeight: "14px",
+            }}
+          >
+            {ribbonCollapsed ? "▾" : "▴"}
+          </button>
+        </div>
+        {!ribbonCollapsed && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+              padding: "5px 8px 6px",
+              overflowX: "auto",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {ribbonSpecs.map((spec) => (
+              <button
+                key={spec.kind}
+                type="button"
+                onClick={() => spawnNodeAtViewCenter(spec)}
+                title={`${getReadableNodeTitle({ kind: spec.kind }, spec, language)} (${spec.kind})\n${specPinSummary(spec)}`}
+                style={{
+                  flex: "none",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 5,
+                  padding: "3px 7px",
+                  borderRadius: 5,
+                  borderTop: `2px solid ${CATEGORY_COLORS[spec.category]}`,
+                  borderLeft: `2px solid ${CATEGORY_COLORS[spec.category]}`,
+                  borderRight: "1px solid rgba(255,255,255,0.10)",
+                  borderBottom: "1px solid rgba(255,255,255,0.10)",
+                  background: "#20252e",
+                  color: "#dbe4ee",
+                  fontSize: 11,
+                  fontWeight: 600,
+                  cursor: "pointer",
+                  lineHeight: "14px",
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: 99,
+                    background: CATEGORY_COLORS[spec.category],
+                    flex: "none",
+                  }}
+                />
+                {getReadableNodeTitle({ kind: spec.kind }, spec, language)}
+              </button>
+            ))}
+            {ribbonSpecs.length === 0 && (
+              <span style={{ color: "#64748b", fontSize: 11 }}>
+                {language === "zh-CN" ? "此分类暂无组件" : "No components in this tab"}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* ---------- Canvas ---------- */}
@@ -2475,6 +2906,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                   ? "selected"
                   : "other";
             const flowDimmed = dataFlowHighlight.active && !dataFlowHighlight.nodeIds.has(node.id);
+            /* P-3.5B: Grasshopper preview eye (only for geometry-producing nodes). */
+            const canPreviewNode = supportsViewportPreview(spec);
+            const previewOff = canPreviewNode && (node as PreviewableNode).preview === false;
             return (
               <div
                 key={node.id}
@@ -2484,7 +2918,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                   left: node.position[0],
                   top: node.position[1],
                   width: NODE_WIDTH,
-                  opacity: flowDimmed ? 0.45 : 1,
+                  opacity: flowDimmed ? 0.45 : previewOff ? 0.68 : 1,
                   outline: flowDimmed
                     ? undefined
                     : flowState === "upstream"

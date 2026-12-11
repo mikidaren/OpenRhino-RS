@@ -7,6 +7,8 @@ type Pt = [number, number, number];
 export const INTERACTIVE_VIEWPORT_COMMANDS: ReadonlySet<string> = new Set([
   "Rectangle", "Box", "Circle", "Cylinder", "Sphere", "Cone", "Torus", "Plane", "Line", "Polyline",
   "InterpCrv", "Arc", "Polygon", "Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror", "ExtrudeCrv", "Distance",
+  "ArrayLinear", "ArrayPolar", "Array",
+  "Dot", "Text", "Leader", "Dim", "DimAligned", "PointLight", "Spotlight",
 ]);
 const CANON = new Map([...INTERACTIVE_VIEWPORT_COMMANDS].map((n) => [n.toLowerCase(), n]));
 function canonical(name: string): string { return CANON.get(name.trim().toLowerCase()) ?? name.trim(); }
@@ -20,7 +22,7 @@ export interface SessionStepOutcome {
   newMeshes?: TriMeshData[];
   newCurves?: CurveData[];
   transformAction?: {
-    kind: "move" | "copy" | "rotate" | "scale" | "scale1d" | "scale2d" | "mirror";
+    kind: "move" | "copy" | "rotate" | "scale" | "scale1d" | "scale2d" | "mirror" | "array_linear" | "array_polar" | "array_rect";
     targetIds: string[];
     translate?: [number, number, number];
     rotateDegZ?: number;
@@ -32,6 +34,15 @@ export interface SessionStepOutcome {
     pivot?: [number, number, number];
     mirrorOrigin?: [number, number, number];
     mirrorNormal?: [number, number, number];
+    arrayCount?: number;
+    arrayVector?: [number, number, number];
+    arrayCounts?: [number, number, number];
+    arraySpacing?: [number, number, number];
+  };
+  createAction?: {
+    kind: "dot" | "text" | "leader" | "dim" | "dim_aligned" | "point_light" | "spotlight";
+    points: [number, number, number][];
+    text?: string;
   };
   logMessage?: string;
 }
@@ -72,6 +83,18 @@ function sidesOf(s: InteractiveSessionState): number {
   const n = raw ? Math.round(Number.parseFloat(raw)) : 6;
   return Number.isFinite(n) ? Math.min(128, Math.max(3, n)) : 6;
 }
+function intOption(s: InteractiveSessionState, keys: string[], fallback: number, min = 1): number {
+  const raw = optVal(s.options, keys);
+  const n = raw === undefined ? fallback : Math.round(Number.parseFloat(raw));
+  return Number.isFinite(n) ? Math.max(min, n) : fallback;
+}
+function arrayLinearCount(s: InteractiveSessionState): number { return intOption(s, ["Items", "Count"], 5, 2); }
+function arrayPolarCount(s: InteractiveSessionState): number { return intOption(s, ["Items", "Count"], 6, 2); }
+function arrayPolarAngle(s: InteractiveSessionState): number { return optPositiveNum(s, ["Angle"], 360); }
+function arrayRectCounts(s: InteractiveSessionState): [number, number, number] {
+  return [intOption(s, ["XCount"], 3, 1), intOption(s, ["YCount"], 2, 1), intOption(s, ["ZCount"], 1, 1)];
+}
+const SELECTING_COMMANDS: readonly string[] = ["Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror", "ArrayLinear", "ArrayPolar", "Array"];
 function cloneSession(s: InteractiveSessionState, picked?: Pt[]): InteractiveSessionState {
   return { ...s, options: { ...s.options }, pickedPoints: (picked ?? s.pickedPoints).map(copyPt), selectedTargetIds: [...s.selectedTargetIds] };
 }
@@ -80,6 +103,10 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
   const cplane = (): PickConstraint => ({ kind: "cplane" });
   const P = (stepIndex: number, prompt: string, pickConstraint: PickConstraint = cplane(), canFinishWithEnter = false) =>
     ({ stepIndex, prompt, pickConstraint, canFinishWithEnter });
+  if (isYes(s.options.__selecting)) {
+    const base = derive({ ...s, options: { ...s.options, __selecting: "No" } });
+    return P(base.stepIndex, `Select objects for ${cmd} (Shift+click add, Ctrl+click remove), press Enter/Space when done: ${base.prompt}`, cplane(), true);
+  }
   switch (cmd) {
     case "Rectangle": return n === 0 ? P(0, cen ? "Center point of rectangle:" : "First corner of rectangle:", cplane(), true) : P(1, cen ? "Other corner of rectangle:" : "Other corner or length:");
     case "Box":
@@ -130,6 +157,29 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
       return P(0, "Extrusion distance or height:", { kind: "height", basePoint });
     }
     case "Distance": return n === 0 ? P(0, "Start point of distance:") : P(1, "End point of distance:");
+    case "ArrayLinear":
+      return n === 0
+        ? P(0, `First reference point (array direction start) or type Items=${arrayLinearCount(s)}:`)
+        : P(1, "Second reference point (direction & spacing vector), or press Enter/Space:", cplane(), true);
+    case "ArrayPolar":
+      if (n === 0) return P(0, `Center of polar array (Items=${arrayPolarCount(s)}, Angle=${arrayPolarAngle(s)}):`);
+      return P(1, "Pick reference point or press Enter/Space to confirm polar array:", cplane(), true);
+    case "Array": {
+      if (n === 0) {
+        const [nx, ny, nz] = arrayRectCounts(s);
+        return P(0, `Base corner of rectangular array (XCount=${nx}, YCount=${ny}, ZCount=${nz}):`);
+      }
+      return P(1, "Opposite corner of unit spacing cell (dx, dy):");
+    }
+    case "Dot": return P(0, "Pick point to place Dot (type Text=... or click point):");
+    case "Text": return P(0, "Pick point to place Text (type Text=... or click point):");
+    case "Leader": return n === 0 ? P(0, "Leader arrowhead point:") : P(1, "Leader landing point:");
+    case "Dim": case "DimAligned":
+      if (n === 0) return P(0, "First dimension point:");
+      if (n === 1) return P(1, "Second dimension point:");
+      return P(2, "Dimension line location (or Enter):", cplane(), true);
+    case "PointLight": return P(0, "Pick PointLight position (Z height or CPlane point):");
+    case "Spotlight": return n === 0 ? P(0, "Pick Spotlight target point:") : P(1, "Pick Spotlight light position:");
     default: return P(0, `${cmd}:`);
   }
 }
@@ -142,6 +192,20 @@ export function startInteractiveSession(
   const has = (k: string) => Object.keys(merged).some((x) => x.toLowerCase() === k.toLowerCase());
   if (["Rectangle", "Box", "Circle", "Plane"].includes(cmd) && !has("Center")) merged.Center = "No";
   if (COPY_TRANSFORM_COMMANDS.includes(cmd) && !has("Copy")) merged.Copy = "No";
+  if (cmd === "ArrayLinear" && !has("Items")) merged.Items = "5";
+  if (cmd === "ArrayPolar") {
+    if (!has("Items")) merged.Items = "6";
+    if (!has("Angle")) merged.Angle = "360";
+  }
+  if (cmd === "Array") {
+    if (!has("XCount")) merged.XCount = "3";
+    if (!has("YCount")) merged.YCount = "2";
+    if (!has("ZCount")) merged.ZCount = "1";
+  }
+  if (cmd === "Dot" && !has("Text")) merged.Text = "Dot";
+  if (cmd === "Text" && !has("Text")) merged.Text = "Label";
+  if (cmd === "Leader" && !has("Text")) merged.Text = "Note";
+  if (SELECTING_COMMANDS.includes(cmd) && selectedTargetIds.length === 0) merged.__selecting = "Yes";
   if (cmd === "Polygon") {
     if (!has("NumSides") && !has("Sides")) merged.NumSides = "6";
     else if (!has("NumSides")) merged.NumSides = optVal(merged, ["Sides"]) ?? "6";
@@ -153,6 +217,12 @@ export function startInteractiveSession(
     selectedTargetIds: [...selectedTargetIds], sourceCurve: sourceCurve ?? null,
   };
   return withDerived(base);
+}
+/** Update the post-selection target list (Shift+click add, Ctrl+click remove) without mutating the original session. */
+export function updateInteractiveSelection(session: InteractiveSessionState, targetIds: string[]): InteractiveSessionState {
+  const next = cloneSession(session);
+  next.selectedTargetIds = [...targetIds];
+  return withDerived(next);
 }
 function rectCorners(p0: Pt, p1: Pt, cen: boolean): { corners: Pt[]; w: number; d: number; cx: number; cy: number } {
   const cx = cen ? p0[0] : (p0[0] + p1[0]) / 2;
@@ -521,6 +591,23 @@ export const createDefaultPrimitiveOutcome = commitDefaultPrimitive;
 
 export function finishInteractiveSession(session: InteractiveSessionState, activeLayer: string): SessionStepOutcome {
   const cmd = canonical(session.commandName);
+  if (isYes(session.options.__selecting)) {
+    if (session.selectedTargetIds.length === 0) {
+      return continueOut(cloneSession(session), { logMessage: "Select at least one object first (Shift+click to add, Esc to cancel)." });
+    }
+    const next = cloneSession(session);
+    delete next.options.__selecting;
+    return continueOut(next, { logMessage: `${cmd}: ${next.selectedTargetIds.length} object(s) locked \u2014 ${derive(next).prompt}` });
+  }
+  if (cmd === "ArrayPolar" && session.pickedPoints.length >= 1) {
+    const pivot = session.pickedPoints[0] as Pt;
+    const count = arrayPolarCount(session); const angle = arrayPolarAngle(session);
+    return commitOut({ transformAction: { kind: "array_polar", targetIds: [...session.selectedTargetIds], pivot: copyPt(pivot), arrayCount: count, rotateDegZ: angle }, logMessage: `ArrayPolar: ${count} items ${fmt(angle)}\u00b0` });
+  }
+  if ((cmd === "Dim" || cmd === "DimAligned") && session.pickedPoints.length >= 2) {
+    const p0 = session.pickedPoints[0] as Pt; const p1 = session.pickedPoints[1] as Pt;
+    return commitOut({ createAction: { kind: cmd === "DimAligned" ? "dim_aligned" : "dim", points: [copyPt(p0), copyPt(p1), copyPt(p1)] }, logMessage: `${cmd}: ${fmt(dist(p0, p1))}` });
+  }
   if (cmd === "Copy") {
     if (session.pickedPoints.length >= 2) {
       // Each copy drop already returned its transformAction while continuing;
@@ -568,6 +655,40 @@ export function applyInteractivePoint(
         logMessage: `Copy: placed copy ${picked.length - 1} — Enter/RMB to finish.`,
       });
     }
+    case "ArrayLinear": {
+      if (picked.length === 1) return continueOut(cloneSession(session, picked));
+      const p0 = picked[0] as Pt; const p2 = picked[1] as Pt;
+      const count = arrayLinearCount(session);
+      return commitOut({ transformAction: { kind: "array_linear", targetIds: [...session.selectedTargetIds], arrayCount: count, arrayVector: sub(p2, p0), pivot: copyPt(p0) }, logMessage: `ArrayLinear: ${count} items` });
+    }
+    case "ArrayPolar": {
+      if (picked.length === 1) return continueOut(cloneSession(session, picked));
+      const pivot = picked[0] as Pt;
+      const count = arrayPolarCount(session); const angle = arrayPolarAngle(session);
+      return commitOut({ transformAction: { kind: "array_polar", targetIds: [...session.selectedTargetIds], pivot: copyPt(pivot), arrayCount: count, rotateDegZ: angle }, logMessage: `ArrayPolar: ${count} items ${fmt(angle)}\u00b0` });
+    }
+    case "Array": {
+      if (picked.length === 1) return continueOut(cloneSession(session, picked));
+      const p0 = picked[0] as Pt; const p1 = picked[1] as Pt;
+      const [nx, ny, nz] = arrayRectCounts(session);
+      const dx = p1[0] - p0[0]; const dy = p1[1] - p0[1]; const dz = Math.abs(p1[2] - p0[2]) || 4;
+      return commitOut({ transformAction: { kind: "array_rect", targetIds: [...session.selectedTargetIds], pivot: copyPt(p0), arrayCounts: [nx, ny, nz], arraySpacing: [dx, dy, dz] }, logMessage: `Array: ${nx} x ${ny} x ${nz}` });
+    }
+    case "Dot":
+      return commitOut({ createAction: { kind: "dot", points: [pt], text: optVal(session.options, ["Text"]) ?? "Dot" }, logMessage: `Dot: (${fmt2(pt[0])}, ${fmt2(pt[1])}, ${fmt2(pt[2])})` });
+    case "Text":
+      return commitOut({ createAction: { kind: "text", points: [pt], text: optVal(session.options, ["Text"]) ?? "Label" }, logMessage: `Text: ${optVal(session.options, ["Text"]) ?? "Label"}` });
+    case "Leader":
+      if (picked.length < 2) return continueOut(cloneSession(session, picked));
+      return commitOut({ createAction: { kind: "leader", points: picked.slice(0, 2), text: optVal(session.options, ["Text"]) ?? "Note" }, logMessage: "Leader created." });
+    case "Dim": case "DimAligned":
+      if (picked.length < 3) return continueOut(cloneSession(session, picked));
+      return commitOut({ createAction: { kind: cmd === "DimAligned" ? "dim_aligned" : "dim", points: picked.slice(0, 3) }, logMessage: `${cmd}: ${fmt(dist(picked[0] as Pt, picked[1] as Pt))}` });
+    case "PointLight":
+      return commitOut({ createAction: { kind: "point_light", points: [pt] }, logMessage: `PointLight: (${fmt2(pt[0])}, ${fmt2(pt[1])}, ${fmt2(pt[2])})` });
+    case "Spotlight":
+      if (picked.length < 2) return continueOut(cloneSession(session, picked));
+      return commitOut({ createAction: { kind: "spotlight", points: picked.slice(0, 2) }, logMessage: "Spotlight created." });
     case "ExtrudeCrv": {
       if (!session.sourceCurve || session.sourceCurve.points.length === 0) return cancelOut("ExtrudeCrv cancelled: no curve selected.");
       const first = session.sourceCurve.points[0] as Vec3;
@@ -812,6 +933,70 @@ export function computeInteractivePreview(
       labelAt(`L ${fmt(dist(p0, cursor))}`, cursor);
       break;
     }
+    case "ArrayLinear": {
+      if (!p0) break;
+      const count = arrayLinearCount(session); const step = sub(cursor, p0);
+      for (let k = 1; k < count; k += 1) {
+        for (const m of targetMeshes(session, allMeshes)) out.meshes.push(previewGhostMesh(transformMeshLocal(m, { translate: [step[0] * k, step[1] * k, step[2] * k] })));
+      }
+      guide(p0, cursor);
+      labelAt(`ArrayLinear x${count} - step ${fmt(dist(p0, cursor))}`, cursor);
+      break;
+    }
+    case "ArrayPolar": {
+      if (!p0) break;
+      const count = arrayPolarCount(session); const angle = arrayPolarAngle(session); const stepDeg = angle / count;
+      for (let k = 1; k < count; k += 1) {
+        for (const m of targetMeshes(session, allMeshes)) out.meshes.push(previewGhostMesh(transformMeshLocal(m, { rotateDeg: [0, 0, stepDeg * k], pivot: p0 })));
+      }
+      guide(p0, cursor, false);
+      labelAt(`ArrayPolar x${count} - ${fmt(angle)}\u00b0`, cursor);
+      break;
+    }
+    case "Array": {
+      if (!p0) break;
+      const [nx, ny, nz] = arrayRectCounts(session);
+      const dx = cursor[0] - p0[0]; const dy = cursor[1] - p0[1]; const dz = Math.abs(cursor[2] - p0[2]) || 4;
+      for (let i = 0; i < nx; i += 1) for (let j = 0; j < ny; j += 1) for (let k = 0; k < nz; k += 1) {
+        if (i === 0 && j === 0 && k === 0) continue;
+        for (const m of targetMeshes(session, allMeshes)) out.meshes.push(previewGhostMesh(transformMeshLocal(m, { translate: [dx * i, dy * j, dz * k] })));
+      }
+      guide(p0, cursor);
+      labelAt(`Array ${nx} x ${ny} x ${nz}`, cursor);
+      break;
+    }
+    case "Dot": case "Text": {
+      labelAt(optVal(session.options, ["Text"]) ?? (cmd === "Dot" ? "Dot" : "Label"), cursor);
+      break;
+    }
+    case "Leader": {
+      if (!p0) break;
+      guide(p0, cursor, false);
+      labelAt(optVal(session.options, ["Text"]) ?? "Note", cursor);
+      break;
+    }
+    case "Dim": case "DimAligned": {
+      if (!p0) break;
+      if (p1) {
+        guide(p0, cursor); guide(p1, cursor);
+        labelAt(`Dim L ${fmt(dist(p0, p1))}`, cursor);
+      } else {
+        guide(p0, cursor);
+        labelAt(`Dim L ${fmt(dist(p0, cursor))}`, cursor);
+      }
+      break;
+    }
+    case "PointLight": {
+      guide(cursor, [cursor[0], cursor[1], 0], false);
+      labelAt(`PointLight Z ${fmt(cursor[2])}`, cursor);
+      break;
+    }
+    case "Spotlight": {
+      if (!p0) break;
+      guide(cursor, p0, false);
+      labelAt("Spotlight", cursor);
+      break;
+    }
     case "ExtrudeCrv": {
       const src = session.sourceCurve;
       if (!src || src.points.length === 0) break;
@@ -855,12 +1040,20 @@ export function applyInteractiveTextInput(
   const text = rawText.trim();
   const cursor = copyPt(cursorPoint);
   if (!text) {
-    return session.canFinishWithEnter || shouldCommitDefaultOnEmptyEnter(session)
+    return isYes(session.options.__selecting) || session.canFinishWithEnter || shouldCommitDefaultOnEmptyEnter(session)
       ? finishInteractiveSession(session, activeLayer)
       : cancelOut(`${canonical(session.commandName)} cancelled.`);
   }
   const lower = text.toLowerCase();
   const cmd = canonical(session.commandName);
+
+  if (cmd === "ArrayLinear" && session.pickedPoints.length === 0 && NUM_RE.test(text)) {
+    const value = Number.parseFloat(text);
+    if (Number.isFinite(value) && value >= 1) {
+      const next = cloneSession(session); next.options.Items = String(Math.round(value));
+      return continueOut(next, { logMessage: `Items=${Math.round(value)}` });
+    }
+  }
 
   if (lower === "close") {
     if ((cmd === "Polyline" || cmd === "InterpCrv") && session.pickedPoints.length >= 3) {
@@ -975,6 +1168,11 @@ export function applyInteractiveTextInput(
       if (pt) return applyInteractivePoint(session, pt, activeLayer, allMeshes);
     }
     return continueOut(cloneSession(session), { logMessage: "Pick a point first, then enter a distance." });
+  }
+
+  if ((cmd === "Dot" || cmd === "Text" || cmd === "Leader") && session.pickedPoints.length === 0) {
+    const next = cloneSession(session); next.options.Text = text;
+    return continueOut(next, { logMessage: `Text=${text}` });
   }
 
   return continueOut(cloneSession(session), { logMessage: `Unrecognized input "${text}" — type a value, x,y, @dx,dy, Key=Value, close or undo.` });

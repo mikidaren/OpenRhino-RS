@@ -39,6 +39,8 @@ import type { SavedLayerState } from "../rhino/layerStates";
 export const OPENRHINO_PROJECT_SCHEMA_VERSION = 2;
 export const OPENRHINO_PROJECT_APP = "OpenRhino-RS";
 export const OPENRHINO_PROJECT_EXTENSION = ".openrhino.json";
+/** TOMO3D (图谋) brand alias accepted on load; exports stay `.openrhino.json`. */
+export const TOMO3D_PROJECT_EXTENSION = ".tomo3d.json";
 
 /* ------------------------------------------------------------------ */
 /* Structural stand-ins (identical shapes to the UI-owned types, kept */
@@ -935,16 +937,16 @@ export function deserializeOpenRhinoProject(raw: string): OpenRhinoDeserializeRe
 /* filenames                                                           */
 /* ------------------------------------------------------------------ */
 
-/** True for `.openrhino.json` / `.blueprint.json` project files. */
+/** True for `.openrhino.json` / `.tomo3d.json` / `.blueprint.json` project files. */
 export function isOpenRhinoProjectFileName(fileName: string): boolean {
-  return /\.(openrhino|blueprint)\.json$/i.test(fileName);
+  return /\.(openrhino|tomo3d|blueprint)\.json$/i.test(fileName);
 }
 
 /** Safe download filename for a project, e.g. `Tower.openrhino.json`. */
 export function openRhinoProjectFileName(name?: string | null): string {
   const cleaned = (typeof name === "string" ? name : "")
     .trim()
-    .replace(/\.(openrhino|blueprint)\.json$/i, "")
+    .replace(/\.(openrhino|tomo3d|blueprint)\.json$/i, "")
     .replace(/\.json$/i, "")
     .replace(/[\\/:*?"<>|]+/g, "-")
     .replace(/\s+/g, " ")
