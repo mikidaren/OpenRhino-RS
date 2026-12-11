@@ -2950,6 +2950,43 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "ShowcaseTowerCorePlan - press Enter/Space",
     options: [],
   }),
+  // ---- Q-28B2 Structural Topology & Timber Shells plug-in (official plug-in #5) ----
+  c({
+    name: "TrussFEA", aliases: [], category: "Analysis",
+    summary: "Compute 3D truss member forces and utilization with the Structural Karamba plug-in (Turbo utilization heatmap)",
+    prompt: "TrussFEA options - Span/Width/Depth/Bays/LoadKn/MaterialCode or press Enter/Space",
+    options: [opt("Span", "number", "24"), opt("Width", "number", "4"), opt("Depth", "number", "2.4"), opt("Bays", "number", "8"), opt("LoadKn", "number", "120"), opt("MaterialCode", "number", "0")],
+  }),
+  c({
+    name: "FunicularVault", aliases: [], category: "Solid",
+    summary: "Generate a funicular thrust-network vault shell with the Structural Karamba plug-in (Turbo compression heatmap + thrust ribs)",
+    prompt: "FunicularVault options - SpanX/SpanY/Nx/Ny/LoadKnM2/ForceDensity/OculusRatio or press Enter/Space",
+    options: [opt("SpanX", "number", "28"), opt("SpanY", "number", "24"), opt("Nx", "number", "14"), opt("Ny", "number", "12"), opt("LoadKnM2", "number", "6.5"), opt("ForceDensity", "number", "16"), opt("OculusRatio", "number", "0.18")],
+  }),
+  c({
+    name: "TimberGridshell", aliases: [], category: "Solid",
+    summary: "Generate a timber gridshell with the Structural Karamba plug-in (Viridis utilization heatmap + lamella curves)",
+    prompt: "TimberGridshell options - SpanX/SpanY/Rise/GridU/GridV/SectionM or press Enter/Space",
+    options: [opt("SpanX", "number", "32"), opt("SpanY", "number", "22"), opt("Rise", "number", "6.5"), opt("GridU", "number", "10"), opt("GridV", "number", "8"), opt("SectionM", "number", "0.24")],
+  }),
+  c({
+    name: "TopoOptCantilever", aliases: [], category: "Solid",
+    summary: "Run SIMP topology optimization on a cantilever with the Structural Karamba plug-in (Turbo density heatmap)",
+    prompt: "TopoOptCantilever options - Length/Height/Thickness/Nx/Ny/VolumeFraction or press Enter/Space",
+    options: [opt("Length", "number", "18"), opt("Height", "number", "6"), opt("Thickness", "number", "1.2"), opt("Nx", "number", "18"), opt("Ny", "number", "6"), opt("VolumeFraction", "number", "0.45")],
+  }),
+  c({
+    name: "EmbodiedCarbon", aliases: [], category: "Analysis",
+    summary: "Compute embodied carbon LCA with the Structural Karamba plug-in (kgCO2e/m2, RIBA 2030 compliance, system comparison)",
+    prompt: "EmbodiedCarbon options - GfaM2/Floors/SpanM/SystemCode or press Enter/Space",
+    options: [opt("GfaM2", "number", "4800"), opt("Floors", "number", "6"), opt("SpanM", "number", "9"), opt("SystemCode", "number", "0")],
+  }),
+  c({
+    name: "ShowcaseFunicularVault", aliases: [], category: "File",
+    summary: "Load the Funicular Vault research showcase (solid.funicular_vault_shell + Turbo thrust heatmap + thrust rib curves)",
+    prompt: "ShowcaseFunicularVault - press Enter/Space",
+    options: [],
+  }),
 ];
 
 /** 24 most-used Rhino commands for the Middle-Mouse Popup Toolbar. */

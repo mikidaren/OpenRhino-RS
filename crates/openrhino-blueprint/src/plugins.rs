@@ -144,6 +144,7 @@ pub fn builtin_plugins() -> Vec<PluginManifest> {
         ucl_depthmapx_syntax_plugin(),
         urban_microclimate_plugin(),
         building_code_egress_plugin(),
+        structural_karamba_plugin(),
     ]
 }
 
@@ -259,6 +260,39 @@ pub fn building_code_egress_plugin() -> PluginManifest {
     }
 }
 
+/// Built-in Structural Topology & Timber Shells plugin manifest
+/// (Karamba3D-style 3D truss FEA and SIMP topology optimization plus
+/// ETH BRG thrust-network vaults, funicular shells, timber gridshells
+/// and embodied-carbon LCA).
+pub fn structural_karamba_plugin() -> PluginManifest {
+    PluginManifest {
+        id: "structural-karamba".to_string(),
+        name: "Structural Topology & Timber Shells (Karamba3D / ETH BRG)".to_string(),
+        version: "1.0.0".to_string(),
+        author: "OpenRhino Structural Lab (Karamba3D / ETH Zurich BRG)".to_string(),
+        reference_url: "https://block.arch.ethz.ch/brg/research/thrust-network-analysis"
+            .to_string(),
+        category: "Structural Engineering".to_string(),
+        description: "Karamba3D-style 3D space-truss FEA and SIMP topology optimization, ETH BRG thrust-network vaults, funicular compression shells, glulam gridshells and EN 15978 embodied-carbon LCA.".to_string(),
+        node_kinds: vec![
+            "math.truss_fea_3d".to_string(),
+            "math.thrust_network_vault".to_string(),
+            "math.embodied_carbon_lca".to_string(),
+            "solid.funicular_vault_shell".to_string(),
+            "solid.timber_gridshell".to_string(),
+            "solid.topo_opt_cantilever".to_string(),
+        ],
+        commands: vec![
+            "TrussFEA".to_string(),
+            "FunicularVault".to_string(),
+            "TimberGridshell".to_string(),
+            "TopoOptCantilever".to_string(),
+            "EmbodiedCarbon".to_string(),
+        ],
+        enabled_by_default: true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -279,10 +313,10 @@ mod tests {
     }
 
     #[test]
-    fn builtin_registry_has_four_plugins() {
+    fn builtin_registry_has_five_plugins() {
         let registry = PluginRegistry::with_builtin_plugins();
-        assert_eq!(registry.list().len(), 4);
-        assert_eq!(registry.len(), 4);
+        assert_eq!(registry.list().len(), 5);
+        assert_eq!(registry.len(), 5);
         assert!(!registry.is_empty());
     }
 
@@ -361,11 +395,13 @@ mod tests {
         assert!(registry.is_enabled("ucl-depthmapx-syntax"));
         assert!(registry.is_enabled("urban-microclimate"));
         assert!(registry.is_enabled("building-code-egress"));
-        assert_eq!(registry.enabled_count(), 4);
+        assert!(registry.is_enabled("structural-karamba"));
+        assert_eq!(registry.enabled_count(), 5);
         assert!(mit_una_urban_plugin().enabled_by_default);
         assert!(ucl_depthmapx_syntax_plugin().enabled_by_default);
         assert!(urban_microclimate_plugin().enabled_by_default);
         assert!(building_code_egress_plugin().enabled_by_default);
+        assert!(structural_karamba_plugin().enabled_by_default);
     }
 
     #[test]
@@ -453,7 +489,8 @@ mod tests {
         assert!(!registry.register(mit_una_urban_plugin()));
         assert!(!registry.register(urban_microclimate_plugin()));
         assert!(!registry.register(building_code_egress_plugin()));
-        assert_eq!(registry.list().len(), 4);
+        assert!(!registry.register(structural_karamba_plugin()));
+        assert_eq!(registry.list().len(), 5);
     }
 
     #[test]
@@ -604,5 +641,80 @@ mod tests {
             node_catalog().len(),
             "with no plugins every core node stays active"
         );
+    }
+
+    #[test]
+    fn builtin_structural_karamba_identity_and_reference() {
+        let registry = PluginRegistry::with_builtin_plugins();
+        let plugin = registry
+            .get("structural-karamba")
+            .expect("structural karamba plugin");
+        assert_eq!(
+            plugin.name,
+            "Structural Topology & Timber Shells (Karamba3D / ETH BRG)"
+        );
+        assert_eq!(plugin.version, "1.0.0");
+        assert_eq!(
+            plugin.author,
+            "OpenRhino Structural Lab (Karamba3D / ETH Zurich BRG)"
+        );
+        assert_eq!(
+            plugin.reference_url,
+            "https://block.arch.ethz.ch/brg/research/thrust-network-analysis"
+        );
+        assert_eq!(plugin.category, "Structural Engineering");
+        assert!(plugin.enabled_by_default);
+        assert!(registry.is_enabled("structural-karamba"));
+    }
+
+    #[test]
+    fn builtin_structural_karamba_nodes_and_commands_exact() {
+        let plugin = structural_karamba_plugin();
+        assert_eq!(
+            plugin.node_kinds,
+            vec![
+                "math.truss_fea_3d".to_string(),
+                "math.thrust_network_vault".to_string(),
+                "math.embodied_carbon_lca".to_string(),
+                "solid.funicular_vault_shell".to_string(),
+                "solid.timber_gridshell".to_string(),
+                "solid.topo_opt_cantilever".to_string(),
+            ]
+        );
+        assert_eq!(
+            plugin.commands,
+            vec![
+                "TrussFEA".to_string(),
+                "FunicularVault".to_string(),
+                "TimberGridshell".to_string(),
+                "TopoOptCantilever".to_string(),
+                "EmbodiedCarbon".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn structural_karamba_plugin_owns_nodes_and_disables_cleanly() {
+        let mut registry = PluginRegistry::with_builtin_plugins();
+        for kind in [
+            "math.truss_fea_3d",
+            "math.thrust_network_vault",
+            "math.embodied_carbon_lca",
+            "solid.funicular_vault_shell",
+            "solid.timber_gridshell",
+            "solid.topo_opt_cantilever",
+        ] {
+            let owner = registry.plugin_for_node(kind).expect("owner");
+            assert_eq!(owner.id, "structural-karamba", "{kind}");
+        }
+        assert!(registry.set_enabled("structural-karamba", false));
+        let active = registry.active_node_catalog();
+        let kinds: Vec<&str> = active.iter().map(|s| s.kind.as_str()).collect();
+        assert!(!kinds.contains(&"math.truss_fea_3d"));
+        assert!(!kinds.contains(&"solid.topo_opt_cantilever"));
+        assert!(kinds.contains(&"math.egress_dijkstra"));
+        assert_eq!(active.len(), node_catalog().len() - 6);
+        assert!(registry.set_enabled("structural-karamba", true));
+        assert_eq!(registry.active_node_catalog().len(), node_catalog().len());
     }
 }

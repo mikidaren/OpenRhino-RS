@@ -25,6 +25,10 @@ use openrhino_geom::building_code_v9::{
     compute_daylight_depth, compute_egress_dijkstra, generate_core_floorplan,
     generate_parking_layout,
 };
+use openrhino_geom::structural_v9::{
+    compute_embodied_carbon_lca, compute_truss_fea_3d,
+    generate_funicular_vault_shell, generate_timber_gridshell, generate_topo_opt_cantilever,
+};
 use openrhino_geom::solar_and_data_v9::compute_solar_position;
 use openrhino_geom::space_syntax_v9::{compute_vga_analysis, generate_commercial_floorplan};
 use openrhino_geom::una_urban_v9::{
@@ -3508,6 +3512,182 @@ impl SceneDoc {
                 Ok(format!(
                     "Created ParkingLayout width={width} depth={depth} stall_w={stall_w} stall_d={stall_d} aisle_w={aisle_w} stalls={stalls} stall_count={stalls} ada={ada} ada_stall_count={ada} columns={} area_per_stall={area_per_stall:.4} area_per_stall_m2={area_per_stall:.4} aisles={aisle_count} triangles={mesh_tris}",
                     result.column_count
+                ))
+            }
+            "trussfea" | "truss_fea" => {
+                // `TrussFEA [span] [width] [depth] [bays] [load_kn] [material_code]`
+                // — 3D Warren-Pratt space truss FEA with conjugate-gradient
+                // direct stiffness, emitted as a Turbo utilization heatmap.
+                let span = parsed.num(0, &["span"], 24.0)?;
+                let width = parsed.num(1, &["width", "w"], 4.0)?;
+                let depth = parsed.num(2, &["depth", "d"], 2.4)?;
+                let bays = arch_count(&parsed, 3, &["bays"], 8)?.min(24);
+                let load_kn = parsed.num(4, &["load_kn", "load"], 120.0)?;
+                let material_code = parsed.num(5, &["material_code", "material"], 0.0)?;
+                require_positive("TrussFEA span", span)?;
+                require_positive("TrussFEA width", width)?;
+                require_positive("TrussFEA depth", depth)?;
+                require_positive("TrussFEA load_kn", load_kn)?;
+                if !material_code.is_finite() || material_code < 0.0 {
+                    return Err(format!(
+                        "TrussFEA material_code must be a non-negative integer, got {material_code}"
+                    ));
+                }
+                let material_code = material_code as i64;
+                let report =
+                    compute_truss_fea_3d(span, width, depth, bays, load_kn, material_code);
+                let members = report.member_forces_kn.len();
+                let max_deflection_mm = report.max_deflection_mm;
+                let deflection_ratio = report.deflection_ratio;
+                let max_utilization = report.max_utilization;
+                let total_mass_kg = report.total_mass_kg;
+                let embodied_carbon_kg = report.embodied_carbon_kg;
+                let heatmap_tris = report.heatmap_mesh.triangle_count();
+                self.meshes.push(report.heatmap_mesh);
+                Ok(format!(
+                    "Created TrussFEA span={span} width={width} depth={depth} bays={bays} load_kn={load_kn} material_code={material_code} members={members} max_deflection_mm={max_deflection_mm:.4} deflection_ratio={deflection_ratio:.4} max_utilization={max_utilization:.4} total_mass_kg={total_mass_kg:.4} embodied_carbon_kg={embodied_carbon_kg:.4} heatmap_triangles={heatmap_tris}"
+                ))
+            }
+            "funicularvault" | "funicular_vault" => {
+                // `FunicularVault [span_x] [span_y] [nx] [ny] [load_kn_m2]
+                // [force_density] [oculus_ratio]` — funicular compression
+                // vault shell, Turbo heatmap and thrust rib curves.
+                let span_x = parsed.num(0, &["span_x"], 28.0)?;
+                let span_y = parsed.num(1, &["span_y"], 24.0)?;
+                let nx = arch_count(&parsed, 2, &["nx"], 14)?.min(28);
+                let ny = arch_count(&parsed, 3, &["ny"], 12)?.min(28);
+                let load_kn_m2 = parsed.num(4, &["load_kn_m2", "load"], 6.5)?;
+                let force_density = parsed.num(5, &["force_density", "q"], 16.0)?;
+                let oculus_ratio = parsed.num(6, &["oculus_ratio", "oculus"], 0.18)?;
+                require_positive("FunicularVault span_x", span_x)?;
+                require_positive("FunicularVault span_y", span_y)?;
+                require_positive("FunicularVault load_kn_m2", load_kn_m2)?;
+                require_positive("FunicularVault force_density", force_density)?;
+                if !oculus_ratio.is_finite() || !(0.0..=0.35).contains(&oculus_ratio) {
+                    return Err(format!(
+                        "FunicularVault oculus_ratio must be within 0..=0.35, got {oculus_ratio}"
+                    ));
+                }
+                let result = generate_funicular_vault_shell(
+                    span_x,
+                    span_y,
+                    nx,
+                    ny,
+                    load_kn_m2,
+                    force_density,
+                    oculus_ratio,
+                );
+                let crown_height_m = result.crown_height_m;
+                let horizontal_thrust_kn = result.horizontal_thrust_kn;
+                let embodied_carbon_kg = result.embodied_carbon_kg;
+                let shell_volume_m3 = result.shell_volume_m3;
+                let mesh_tris = result.mesh.triangle_count();
+                let heatmap_tris = result.heatmap_mesh.triangle_count();
+                let rib_count = result.rib_curves.len();
+                self.meshes.push(result.mesh);
+                self.meshes.push(result.heatmap_mesh);
+                self.curves.extend(result.rib_curves);
+                Ok(format!(
+                    "Created FunicularVault span_x={span_x} span_y={span_y} nx={nx} ny={ny} load_kn_m2={load_kn_m2} force_density={force_density} oculus_ratio={oculus_ratio} crown_height_m={crown_height_m:.4} horizontal_thrust_kn={horizontal_thrust_kn:.4} embodied_carbon_kg={embodied_carbon_kg:.4} shell_volume_m3={shell_volume_m3:.4} ribs={rib_count} triangles={mesh_tris} heatmap_triangles={heatmap_tris}"
+                ))
+            }
+            "timbergridshell" | "timber_gridshell" => {
+                // `TimberGridshell [span_x] [span_y] [rise] [grid_u]
+                // [grid_v] [section_m]` — glulam diagrid gridshell with a
+                // viridis utilization heatmap and lamella curves.
+                let span_x = parsed.num(0, &["span_x"], 32.0)?;
+                let span_y = parsed.num(1, &["span_y"], 22.0)?;
+                let rise = parsed.num(2, &["rise"], 6.5)?;
+                let grid_u = arch_count(&parsed, 3, &["grid_u", "u"], 10)?.min(28);
+                let grid_v = arch_count(&parsed, 4, &["grid_v", "v"], 8)?.min(28);
+                let section_m = parsed.num(5, &["section_m", "section"], 0.24)?;
+                require_positive("TimberGridshell span_x", span_x)?;
+                require_positive("TimberGridshell span_y", span_y)?;
+                require_positive("TimberGridshell rise", rise)?;
+                require_positive("TimberGridshell section_m", section_m)?;
+                let result = generate_timber_gridshell(
+                    span_x, span_y, rise, grid_u, grid_v, section_m,
+                );
+                let max_deflection_mm = result.max_deflection_mm;
+                let timber_volume_m3 = result.timber_volume_m3;
+                let embodied_carbon_kg = result.embodied_carbon_kg;
+                let mesh_tris = result.mesh.triangle_count();
+                let heatmap_tris = result.heatmap_mesh.triangle_count();
+                let lamella_count = result.lamella_curves.len();
+                self.meshes.push(result.mesh);
+                self.meshes.push(result.heatmap_mesh);
+                self.curves.extend(result.lamella_curves);
+                Ok(format!(
+                    "Created TimberGridshell span_x={span_x} span_y={span_y} rise={rise} grid_u={grid_u} grid_v={grid_v} section_m={section_m} max_deflection_mm={max_deflection_mm:.4} timber_volume_m3={timber_volume_m3:.4} embodied_carbon_kg={embodied_carbon_kg:.4} lamellas={lamella_count} triangles={mesh_tris} heatmap_triangles={heatmap_tris}"
+                ))
+            }
+            "topooptcantilever" | "topo_opt_cantilever" => {
+                // `TopoOptCantilever [length] [height] [thickness] [nx]
+                // [ny] [volume_fraction]` — SIMP topology optimization with
+                // a Turbo density heatmap.
+                let length = parsed.num(0, &["length", "l"], 18.0)?;
+                let height = parsed.num(1, &["height", "h"], 6.0)?;
+                let thickness = parsed.num(2, &["thickness", "t"], 1.2)?;
+                let nx = arch_count(&parsed, 3, &["nx"], 18)?.clamp(6, 28);
+                let ny = arch_count(&parsed, 4, &["ny"], 6)?.clamp(4, 14);
+                let volume_fraction =
+                    parsed.num(5, &["volume_fraction", "vf", "fraction"], 0.45)?;
+                require_positive("TopoOptCantilever length", length)?;
+                require_positive("TopoOptCantilever height", height)?;
+                require_positive("TopoOptCantilever thickness", thickness)?;
+                if !volume_fraction.is_finite() || !(0.20..=0.85).contains(&volume_fraction) {
+                    return Err(format!(
+                        "TopoOptCantilever volume_fraction must be within 0.20..=0.85, got {volume_fraction}"
+                    ));
+                }
+                let result = generate_topo_opt_cantilever(
+                    length,
+                    height,
+                    thickness,
+                    nx,
+                    ny,
+                    volume_fraction,
+                );
+                let compliance_ratio = result.compliance_ratio;
+                let achieved_volume_fraction = result.achieved_volume_fraction;
+                let mass_reduction_pct = result.mass_reduction_pct;
+                let mesh_tris = result.mesh.triangle_count();
+                let heatmap_tris = result.heatmap_mesh.triangle_count();
+                self.meshes.push(result.mesh);
+                self.meshes.push(result.heatmap_mesh);
+                Ok(format!(
+                    "Created TopoOptCantilever length={length} height={height} thickness={thickness} nx={nx} ny={ny} volume_fraction={volume_fraction} compliance_ratio={compliance_ratio:.4} achieved_volume_fraction={achieved_volume_fraction:.4} mass_reduction_pct={mass_reduction_pct:.4} triangles={mesh_tris} heatmap_triangles={heatmap_tris}"
+                ))
+            }
+            "embodiedcarbon" | "embodied_carbon" => {
+                // `EmbodiedCarbon [gfa_m2] [floors] [span_m] [system_code]`
+                // — EN 15978 A1-A3 structural carbon against RIBA 2030.
+                let gfa_m2 = parsed.num(0, &["gfa_m2", "gfa", "area"], 4800.0)?;
+                let floors = arch_count(&parsed, 1, &["floors"], 6)?.min(100);
+                let span_m = parsed.num(2, &["span_m", "span"], 9.0)?;
+                let system_code = parsed.num(3, &["system_code", "system"], 0.0)?;
+                require_positive("EmbodiedCarbon gfa_m2", gfa_m2)?;
+                require_positive("EmbodiedCarbon span_m", span_m)?;
+                if !system_code.is_finite() || !(0.0..=3.0).contains(&system_code) {
+                    return Err(format!(
+                        "EmbodiedCarbon system_code must be within 0..=3, got {system_code}"
+                    ));
+                }
+                let report =
+                    compute_embodied_carbon_lca(gfa_m2, floors, span_m, system_code as i64);
+                let carbon_intensity_kg_m2 = report.carbon_intensity_kg_m2;
+                let total_co2e_tonnes = report.total_co2e_tonnes;
+                let timber_vs_rc_savings_pct = report.timber_vs_rc_savings_pct;
+                let riba_2030_compliant = report.riba_2030_compliant;
+                let comparison = report
+                    .comparison_kg_m2
+                    .iter()
+                    .map(|value| format!("{value:.1}"))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                Ok(format!(
+                    "Created EmbodiedCarbon gfa_m2={gfa_m2} floors={floors} span_m={span_m} system_code={} carbon_intensity_kg_m2={carbon_intensity_kg_m2:.4} total_co2e_tonnes={total_co2e_tonnes:.4} timber_vs_rc_savings_pct={timber_vs_rc_savings_pct:.4} riba_2030_compliant={riba_2030_compliant} comparison_kg_m2=[{comparison}]",
+                    system_code as i64
                 ))
             }
             "diagrid" => {

@@ -16,13 +16,16 @@
 
 use openrhino_geom::{
     attractor_field_weights, clash_detect_meshes, code_stair_run_mesh, compute_axial_analysis,
-    compute_daylight_depth, compute_egress_dijkstra, compute_solar_position,
-    compute_solar_radiation_grid, compute_utci_comfort,
+    compute_daylight_depth, compute_egress_dijkstra, compute_embodied_carbon_lca,
+    compute_solar_position,
+    compute_solar_radiation_grid, compute_thrust_network_vault, compute_truss_fea_3d,
+    compute_utci_comfort,
     compute_vga_analysis, compute_wind_canyon, contour_meshes, convex_hull_3d,
     cross_section_properties_2d, cull_by_pattern, curve_boolean_2d, curve_offset_2d_miter,
     daylight_sky_view_factor, delaunay_triangulation_2d, diagrid_frame_mesh,
     dispatch_by_pattern, generate_commercial_cluster, generate_commercial_floorplan,
-    generate_core_floorplan, generate_parking_layout, generate_solar_courtyard,
+    generate_core_floorplan, generate_funicular_vault_shell, generate_parking_layout,
+    generate_solar_courtyard, generate_timber_gridshell, generate_topo_opt_cantilever,
     generate_wind_streamlines, geodesic_dome_mesh, hex_grid_curves,
     hydrostatics_report, jitter_list,
     kinetic_louvre_facade_mesh, maelstrom_mesh, make_2d_projection, make_box,
@@ -2062,6 +2065,173 @@ impl<'a> Evaluator<'a> {
                     out("area_per_stall", PinValue::Float(result.area_per_stall_m2)),
                 ]
             }
+            "math.truss_fea_3d" => {
+                let span = positive_or(self.in_f64(node, "span"), 24.0);
+                let width = positive_or(self.in_f64(node, "width"), 4.0);
+                let depth = positive_or(self.in_f64(node, "depth"), 2.4);
+                let bays = clamp_usize(self.in_i64(node, "bays"), 2, 24);
+                let load_kn = positive_or(self.in_f64(node, "load_kn"), 120.0);
+                let material_code = self.in_i64(node, "material_code").clamp(0, 2);
+                let report =
+                    compute_truss_fea_3d(span, width, depth, bays, load_kn, material_code);
+                vec![
+                    out(
+                        "member_forces_kn",
+                        PinValue::FloatList(report.member_forces_kn),
+                    ),
+                    out("max_deflection_mm", PinValue::Float(report.max_deflection_mm)),
+                    out("deflection_ratio", PinValue::Float(report.deflection_ratio)),
+                    out("max_utilization", PinValue::Float(report.max_utilization)),
+                    out("total_mass_kg", PinValue::Float(report.total_mass_kg)),
+                    out(
+                        "embodied_carbon_kg",
+                        PinValue::Float(report.embodied_carbon_kg),
+                    ),
+                    out("heatmap", PinValue::Geometry(report.heatmap_mesh)),
+                ]
+            }
+            "math.thrust_network_vault" => {
+                let span_x = positive_or(self.in_f64(node, "span_x"), 24.0);
+                let span_y = positive_or(self.in_f64(node, "span_y"), 24.0);
+                let nx = clamp_usize(self.in_i64(node, "nx"), 4, 28);
+                let ny = clamp_usize(self.in_i64(node, "ny"), 4, 28);
+                let load_kn_m2 = positive_or(self.in_f64(node, "load_kn_m2"), 6.0);
+                let force_density = positive_or(self.in_f64(node, "force_density"), 18.0);
+                let report = compute_thrust_network_vault(
+                    span_x,
+                    span_y,
+                    nx,
+                    ny,
+                    load_kn_m2,
+                    force_density,
+                );
+                vec![
+                    out("heights_m", PinValue::FloatList(report.heights_m)),
+                    out("crown_height_m", PinValue::Float(report.crown_height_m)),
+                    out(
+                        "horizontal_thrust_kn",
+                        PinValue::Float(report.horizontal_thrust_kn),
+                    ),
+                    out(
+                        "max_compression_mpa",
+                        PinValue::Float(report.max_compression_mpa),
+                    ),
+                    out("shell_volume_m3", PinValue::Float(report.shell_volume_m3)),
+                    out("heatmap", PinValue::Geometry(report.heatmap_mesh)),
+                ]
+            }
+            "math.embodied_carbon_lca" => {
+                let gfa_m2 = positive_or(self.in_f64(node, "gfa_m2"), 4800.0);
+                let floors = clamp_usize(self.in_i64(node, "floors"), 1, 100);
+                let span_m = positive_or(self.in_f64(node, "span_m"), 9.0);
+                let system_code = self.in_i64(node, "system_code").clamp(0, 3);
+                let report = compute_embodied_carbon_lca(gfa_m2, floors, span_m, system_code);
+                vec![
+                    out(
+                        "carbon_intensity_kg_m2",
+                        PinValue::Float(report.carbon_intensity_kg_m2),
+                    ),
+                    out(
+                        "total_co2e_tonnes",
+                        PinValue::Float(report.total_co2e_tonnes),
+                    ),
+                    out(
+                        "timber_vs_rc_savings_pct",
+                        PinValue::Float(report.timber_vs_rc_savings_pct),
+                    ),
+                    out(
+                        "riba_2030_compliant",
+                        PinValue::Float(if report.riba_2030_compliant { 1.0 } else { 0.0 }),
+                    ),
+                    out(
+                        "comparison_kg_m2",
+                        PinValue::FloatList(report.comparison_kg_m2),
+                    ),
+                ]
+            }
+            "solid.funicular_vault_shell" => {
+                let span_x = positive_or(self.in_f64(node, "span_x"), 28.0);
+                let span_y = positive_or(self.in_f64(node, "span_y"), 24.0);
+                let nx = clamp_usize(self.in_i64(node, "nx"), 4, 28);
+                let ny = clamp_usize(self.in_i64(node, "ny"), 4, 28);
+                let load_kn_m2 = positive_or(self.in_f64(node, "load_kn_m2"), 6.5);
+                let force_density = positive_or(self.in_f64(node, "force_density"), 16.0);
+                let oculus_ratio = finite_or(self.in_f64(node, "oculus_ratio"), 0.18);
+                let result = generate_funicular_vault_shell(
+                    span_x,
+                    span_y,
+                    nx,
+                    ny,
+                    load_kn_m2,
+                    force_density,
+                    oculus_ratio,
+                );
+                vec![
+                    out("geometry", PinValue::Geometry(result.mesh)),
+                    out("heatmap", PinValue::Geometry(result.heatmap_mesh)),
+                    out("ribs", PinValue::CurveList(result.rib_curves)),
+                    out("crown_height_m", PinValue::Float(result.crown_height_m)),
+                    out(
+                        "horizontal_thrust_kn",
+                        PinValue::Float(result.horizontal_thrust_kn),
+                    ),
+                    out(
+                        "embodied_carbon_kg",
+                        PinValue::Float(result.embodied_carbon_kg),
+                    ),
+                ]
+            }
+            "solid.timber_gridshell" => {
+                let span_x = positive_or(self.in_f64(node, "span_x"), 32.0);
+                let span_y = positive_or(self.in_f64(node, "span_y"), 22.0);
+                let rise = positive_or(self.in_f64(node, "rise"), 6.5);
+                let grid_u = clamp_usize(self.in_i64(node, "grid_u"), 3, 28);
+                let grid_v = clamp_usize(self.in_i64(node, "grid_v"), 3, 28);
+                let section_m = positive_or(self.in_f64(node, "section_m"), 0.24);
+                let result =
+                    generate_timber_gridshell(span_x, span_y, rise, grid_u, grid_v, section_m);
+                vec![
+                    out("geometry", PinValue::Geometry(result.mesh)),
+                    out("heatmap", PinValue::Geometry(result.heatmap_mesh)),
+                    out("lamellas", PinValue::CurveList(result.lamella_curves)),
+                    out(
+                        "max_deflection_mm",
+                        PinValue::Float(result.max_deflection_mm),
+                    ),
+                    out("timber_volume_m3", PinValue::Float(result.timber_volume_m3)),
+                    out(
+                        "embodied_carbon_kg",
+                        PinValue::Float(result.embodied_carbon_kg),
+                    ),
+                ]
+            }
+            "solid.topo_opt_cantilever" => {
+                let length = positive_or(self.in_f64(node, "length"), 18.0);
+                let height = positive_or(self.in_f64(node, "height"), 6.0);
+                let thickness = positive_or(self.in_f64(node, "thickness"), 1.2);
+                let nx = clamp_usize(self.in_i64(node, "nx"), 6, 28);
+                let ny = clamp_usize(self.in_i64(node, "ny"), 4, 14);
+                let volume_fraction =
+                    positive_or(self.in_f64(node, "volume_fraction"), 0.45);
+                let result = generate_topo_opt_cantilever(
+                    length,
+                    height,
+                    thickness,
+                    nx,
+                    ny,
+                    volume_fraction,
+                );
+                vec![
+                    out("geometry", PinValue::Geometry(result.mesh)),
+                    out("heatmap", PinValue::Geometry(result.heatmap_mesh)),
+                    out("compliance_ratio", PinValue::Float(result.compliance_ratio)),
+                    out(
+                        "achieved_volume_fraction",
+                        PinValue::Float(result.achieved_volume_fraction),
+                    ),
+                    out("mass_reduction_pct", PinValue::Float(result.mass_reduction_pct)),
+                ]
+            }
             _ => return None,
         };
         Some(outputs)
@@ -3937,6 +4107,214 @@ mod tests {
             "math.utci_comfort",
             "solid.solar_courtyard",
             "solid.wind_streamlines",
+        ] {
+            assert!(
+                catalog.iter().any(|s| s.kind == kind),
+                "missing catalog node {kind}"
+            );
+        }
+    }
+
+    // ---- Q-28A structural nodes ---------------------------------------
+
+    #[test]
+    fn q28a_truss_fea_3d_evaluates() {
+        let params = vec![
+            ("span", PinValue::Float(24.0)),
+            ("width", PinValue::Float(4.0)),
+            ("depth", PinValue::Float(2.4)),
+            ("bays", PinValue::Int(8)),
+            ("load_kn", PinValue::Float(120.0)),
+            ("material_code", PinValue::Int(0)),
+        ];
+        match eval_pin("math.truss_fea_3d", params.clone(), "member_forces_kn") {
+            PinValue::FloatList(values) => {
+                assert!(!values.is_empty());
+                assert!(values.iter().all(|v| v.is_finite()));
+            }
+            other => panic!("member_forces_kn gave {other:?}"),
+        }
+        let deflection = float_pin("math.truss_fea_3d", params.clone(), "max_deflection_mm");
+        assert!(deflection.is_finite() && deflection > 0.0, "deflection {deflection}");
+        let ratio = float_pin("math.truss_fea_3d", params.clone(), "deflection_ratio");
+        assert!(ratio.is_finite() && ratio > 0.0, "ratio {ratio}");
+        assert!(float_pin("math.truss_fea_3d", params.clone(), "max_utilization") > 0.0);
+        assert!(float_pin("math.truss_fea_3d", params.clone(), "total_mass_kg") > 0.0);
+        assert!(float_pin("math.truss_fea_3d", params.clone(), "embodied_carbon_kg") > 0.0);
+        match eval_pin("math.truss_fea_3d", params, "heatmap") {
+            PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
+            other => panic!("heatmap gave {other:?}"),
+        }
+    }
+
+    #[test]
+    fn q28a_thrust_network_vault_evaluates() {
+        let params = vec![
+            ("span_x", PinValue::Float(24.0)),
+            ("span_y", PinValue::Float(24.0)),
+            ("nx", PinValue::Int(12)),
+            ("ny", PinValue::Int(12)),
+            ("load_kn_m2", PinValue::Float(6.0)),
+            ("force_density", PinValue::Float(18.0)),
+        ];
+        match eval_pin("math.thrust_network_vault", params.clone(), "heights_m") {
+            PinValue::FloatList(values) => {
+                assert_eq!(values.len(), 13 * 13);
+                assert!(values.iter().all(|v| v.is_finite() && *v >= 0.0));
+            }
+            other => panic!("heights_m gave {other:?}"),
+        }
+        assert!(float_pin("math.thrust_network_vault", params.clone(), "crown_height_m") > 0.0);
+        assert!(
+            float_pin("math.thrust_network_vault", params.clone(), "horizontal_thrust_kn") > 0.0
+        );
+        assert!(
+            float_pin("math.thrust_network_vault", params.clone(), "max_compression_mpa") > 0.0
+        );
+        assert!(float_pin("math.thrust_network_vault", params.clone(), "shell_volume_m3") > 0.0);
+        match eval_pin("math.thrust_network_vault", params, "heatmap") {
+            PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
+            other => panic!("heatmap gave {other:?}"),
+        }
+    }
+
+    #[test]
+    fn q28a_embodied_carbon_lca_evaluates() {
+        let params = vec![
+            ("gfa_m2", PinValue::Float(4800.0)),
+            ("floors", PinValue::Int(6)),
+            ("span_m", PinValue::Float(9.0)),
+            ("system_code", PinValue::Int(0)),
+        ];
+        let intensity = float_pin(
+            "math.embodied_carbon_lca",
+            params.clone(),
+            "carbon_intensity_kg_m2",
+        );
+        assert!(intensity > 0.0, "intensity {intensity}");
+        assert!(
+            float_pin("math.embodied_carbon_lca", params.clone(), "total_co2e_tonnes") > 0.0
+        );
+        let savings = float_pin(
+            "math.embodied_carbon_lca",
+            params.clone(),
+            "timber_vs_rc_savings_pct",
+        );
+        assert!((0.0..=100.0).contains(&savings), "savings {savings}");
+        assert_eq!(
+            float_pin("math.embodied_carbon_lca", params.clone(), "riba_2030_compliant"),
+            1.0
+        );
+        match eval_pin("math.embodied_carbon_lca", params, "comparison_kg_m2") {
+            PinValue::FloatList(values) => {
+                assert_eq!(values.len(), 4);
+                assert!(values.windows(2).all(|w| w[0] < w[1]));
+            }
+            other => panic!("comparison gave {other:?}"),
+        }
+    }
+
+    #[test]
+    fn q28a_funicular_vault_shell_evaluates() {
+        let params = vec![
+            ("span_x", PinValue::Float(28.0)),
+            ("span_y", PinValue::Float(24.0)),
+            ("nx", PinValue::Int(14)),
+            ("ny", PinValue::Int(12)),
+            ("load_kn_m2", PinValue::Float(6.5)),
+            ("force_density", PinValue::Float(16.0)),
+            ("oculus_ratio", PinValue::Float(0.18)),
+        ];
+        let geometry = eval_mesh("solid.funicular_vault_shell", params.clone());
+        assert!(geometry.triangle_count() > 0);
+        match eval_pin("solid.funicular_vault_shell", params.clone(), "heatmap") {
+            PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
+            other => panic!("heatmap gave {other:?}"),
+        }
+        match eval_pin("solid.funicular_vault_shell", params.clone(), "ribs") {
+            PinValue::CurveList(curves) => {
+                assert!(!curves.is_empty());
+                assert!(curves.iter().all(|c| c.points.len() >= 2));
+            }
+            other => panic!("ribs gave {other:?}"),
+        }
+        assert!(
+            float_pin("solid.funicular_vault_shell", params.clone(), "crown_height_m") > 0.0
+        );
+        assert!(
+            float_pin("solid.funicular_vault_shell", params.clone(), "horizontal_thrust_kn") > 0.0
+        );
+        assert!(
+            float_pin("solid.funicular_vault_shell", params, "embodied_carbon_kg") > 0.0
+        );
+    }
+
+    #[test]
+    fn q28a_timber_gridshell_evaluates() {
+        let params = vec![
+            ("span_x", PinValue::Float(32.0)),
+            ("span_y", PinValue::Float(22.0)),
+            ("rise", PinValue::Float(6.5)),
+            ("grid_u", PinValue::Int(10)),
+            ("grid_v", PinValue::Int(8)),
+            ("section_m", PinValue::Float(0.24)),
+        ];
+        let geometry = eval_mesh("solid.timber_gridshell", params.clone());
+        assert!(geometry.triangle_count() > 0);
+        match eval_pin("solid.timber_gridshell", params.clone(), "heatmap") {
+            PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
+            other => panic!("heatmap gave {other:?}"),
+        }
+        match eval_pin("solid.timber_gridshell", params.clone(), "lamellas") {
+            PinValue::CurveList(curves) => {
+                assert!(!curves.is_empty());
+                assert!(curves.iter().all(|c| c.points.len() >= 2));
+            }
+            other => panic!("lamellas gave {other:?}"),
+        }
+        assert!(float_pin("solid.timber_gridshell", params.clone(), "max_deflection_mm") > 0.0);
+        assert!(float_pin("solid.timber_gridshell", params.clone(), "timber_volume_m3") > 0.0);
+        assert!(float_pin("solid.timber_gridshell", params, "embodied_carbon_kg") > 0.0);
+    }
+
+    #[test]
+    fn q28a_topo_opt_cantilever_evaluates() {
+        let params = vec![
+            ("length", PinValue::Float(18.0)),
+            ("height", PinValue::Float(6.0)),
+            ("thickness", PinValue::Float(1.2)),
+            ("nx", PinValue::Int(18)),
+            ("ny", PinValue::Int(6)),
+            ("volume_fraction", PinValue::Float(0.45)),
+        ];
+        let geometry = eval_mesh("solid.topo_opt_cantilever", params.clone());
+        assert!(geometry.triangle_count() > 0);
+        match eval_pin("solid.topo_opt_cantilever", params.clone(), "heatmap") {
+            PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
+            other => panic!("heatmap gave {other:?}"),
+        }
+        let compliance = float_pin("solid.topo_opt_cantilever", params.clone(), "compliance_ratio");
+        assert!(compliance > 0.0 && compliance < 1.0, "compliance {compliance}");
+        let achieved = float_pin(
+            "solid.topo_opt_cantilever",
+            params.clone(),
+            "achieved_volume_fraction",
+        );
+        assert!(achieved > 0.0 && achieved <= 1.0, "achieved {achieved}");
+        let reduction = float_pin("solid.topo_opt_cantilever", params, "mass_reduction_pct");
+        assert!((0.0..100.0).contains(&reduction), "reduction {reduction}");
+    }
+
+    #[test]
+    fn q28a_structural_nodes_in_catalog() {
+        let catalog = node_catalog();
+        for kind in [
+            "math.truss_fea_3d",
+            "math.thrust_network_vault",
+            "math.embodied_carbon_lca",
+            "solid.funicular_vault_shell",
+            "solid.timber_gridshell",
+            "solid.topo_opt_cantilever",
         ] {
             assert!(
                 catalog.iter().any(|s| s.kind == kind),

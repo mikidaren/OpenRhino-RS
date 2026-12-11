@@ -99,6 +99,15 @@ import {
   generateParkingLayout,
 } from "../../plugins/buildingCodePlugin";
 
+import {
+  computeTrussFea3d,
+  computeThrustNetworkVault,
+  computeEmbodiedCarbonLca,
+  generateFunicularVaultShell,
+  generateTimberGridshell,
+  generateTopoOptCantilever,
+} from "../../plugins/structuralKarambaPlugin";
+
 /* ===================================================================== */
 /* Pin accessors over a resolved-input record                            */
 /* ===================================================================== */
@@ -3944,6 +3953,118 @@ function parkingLayoutOutputs(inputs: Inputs): Record<string, PinValue> {
   };
 }
 
+function trussFea3dOutputs(inputs: Inputs): Record<string, PinValue> {
+  const r = computeTrussFea3d({
+    span: num(inputs, "span", 24),
+    width: num(inputs, "width", 4),
+    depth: num(inputs, "depth", 2.4),
+    bays: int(inputs, "bays", 8),
+    loadKn: num(inputs, "load_kn", 120),
+    materialCode: int(inputs, "material_code", 0),
+  });
+  return {
+    member_forces_kn: { kind: "FloatList", value: r.memberForcesKn },
+    max_deflection_mm: fv(r.maxDeflectionMm),
+    deflection_ratio: fv(r.deflectionRatio),
+    max_utilization: fv(r.maxUtilization),
+    total_mass_kg: fv(r.totalMassKg),
+    embodied_carbon_kg: fv(r.embodiedCarbonKg),
+    heatmap: { kind: "Geometry", value: r.heatmapMesh },
+  };
+}
+
+function thrustNetworkVaultOutputs(inputs: Inputs): Record<string, PinValue> {
+  const r = computeThrustNetworkVault({
+    spanX: num(inputs, "span_x", 24),
+    spanY: num(inputs, "span_y", 24),
+    nx: int(inputs, "nx", 12),
+    ny: int(inputs, "ny", 12),
+    loadKnM2: num(inputs, "load_kn_m2", 6),
+    forceDensity: num(inputs, "force_density", 18),
+  });
+  return {
+    heights_m: { kind: "FloatList", value: r.heightsM },
+    crown_height_m: fv(r.crownHeightM),
+    horizontal_thrust_kn: fv(r.horizontalThrustKn),
+    max_compression_mpa: fv(r.maxCompressionMpa),
+    shell_volume_m3: fv(r.shellVolumeM3),
+    heatmap: { kind: "Geometry", value: r.heatmapMesh },
+  };
+}
+
+function embodiedCarbonLcaOutputs(inputs: Inputs): Record<string, PinValue> {
+  const r = computeEmbodiedCarbonLca({
+    gfaM2: num(inputs, "gfa_m2", 4800),
+    floors: int(inputs, "floors", 6),
+    spanM: num(inputs, "span_m", 9),
+    systemCode: int(inputs, "system_code", 0),
+  });
+  return {
+    carbon_intensity_kg_m2: fv(r.carbonIntensityKgM2),
+    total_co2e_tonnes: fv(r.totalCo2eTonnes),
+    timber_vs_rc_savings_pct: fv(r.timberVsRcSavingsPct),
+    riba_2030_compliant: fv(r.riba2030Compliant ? 1 : 0),
+    comparison_kg_m2: { kind: "FloatList", value: r.comparisonKgM2 },
+  };
+}
+
+function funicularVaultShellOutputs(inputs: Inputs): Record<string, PinValue> {
+  const r = generateFunicularVaultShell({
+    spanX: num(inputs, "span_x", 28),
+    spanY: num(inputs, "span_y", 24),
+    nx: int(inputs, "nx", 14),
+    ny: int(inputs, "ny", 12),
+    loadKnM2: num(inputs, "load_kn_m2", 6.5),
+    forceDensity: num(inputs, "force_density", 16),
+    oculusRatio: num(inputs, "oculus_ratio", 0.18),
+  });
+  return {
+    geometry: { kind: "Geometry", value: r.mesh },
+    heatmap: { kind: "Geometry", value: r.heatmapMesh },
+    ribs: { kind: "CurveList", value: r.ribCurves },
+    crown_height_m: fv(r.crownHeightM),
+    horizontal_thrust_kn: fv(r.horizontalThrustKn),
+    embodied_carbon_kg: fv(r.embodiedCarbonKg),
+  };
+}
+
+function timberGridshellOutputs(inputs: Inputs): Record<string, PinValue> {
+  const r = generateTimberGridshell({
+    spanX: num(inputs, "span_x", 32),
+    spanY: num(inputs, "span_y", 22),
+    rise: num(inputs, "rise", 6.5),
+    gridU: int(inputs, "grid_u", 10),
+    gridV: int(inputs, "grid_v", 8),
+    sectionM: num(inputs, "section_m", 0.24),
+  });
+  return {
+    geometry: { kind: "Geometry", value: r.mesh },
+    heatmap: { kind: "Geometry", value: r.heatmapMesh },
+    lamellas: { kind: "CurveList", value: r.lamellaCurves },
+    max_deflection_mm: fv(r.maxDeflectionMm),
+    timber_volume_m3: fv(r.timberVolumeM3),
+    embodied_carbon_kg: fv(r.embodiedCarbonKg),
+  };
+}
+
+function topoOptCantileverOutputs(inputs: Inputs): Record<string, PinValue> {
+  const r = generateTopoOptCantilever({
+    length: num(inputs, "length", 18),
+    height: num(inputs, "height", 6),
+    thickness: num(inputs, "thickness", 1.2),
+    nx: int(inputs, "nx", 18),
+    ny: int(inputs, "ny", 6),
+    volumeFraction: num(inputs, "volume_fraction", 0.45),
+  });
+  return {
+    geometry: { kind: "Geometry", value: r.mesh },
+    heatmap: { kind: "Geometry", value: r.heatmapMesh },
+    compliance_ratio: fv(r.complianceRatio),
+    achieved_volume_fraction: fv(r.achievedVolumeFraction),
+    mass_reduction_pct: fv(r.massReductionPct),
+  };
+}
+
 export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "solid.boolean_split", "solid.chamfer_edge", "solid.ellipsoid", "solid.fillet_edge",
   "solid.pyramid", "solid.shell", "solid.tcone", "solid.tube",
@@ -3982,6 +4103,12 @@ export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "math.utci_comfort", "solid.solar_courtyard", "solid.wind_streamlines",
   "math.egress_dijkstra", "math.daylight_depth_check", "solid.core_floorplan",
   "solid.parking_layout",
+  "math.truss_fea_3d",
+  "math.thrust_network_vault",
+  "math.embodied_carbon_lca",
+  "solid.funicular_vault_shell",
+  "solid.timber_gridshell",
+  "solid.topo_opt_cantilever",
 ]);
 
 export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, PinValue> | null {
@@ -4599,6 +4726,18 @@ export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, Pin
       return coreFloorplanOutputs(inputs);
     case "solid.parking_layout":
       return parkingLayoutOutputs(inputs);
+    case "math.truss_fea_3d":
+      return trussFea3dOutputs(inputs);
+    case "math.thrust_network_vault":
+      return thrustNetworkVaultOutputs(inputs);
+    case "math.embodied_carbon_lca":
+      return embodiedCarbonLcaOutputs(inputs);
+    case "solid.funicular_vault_shell":
+      return funicularVaultShellOutputs(inputs);
+    case "solid.timber_gridshell":
+      return timberGridshellOutputs(inputs);
+    case "solid.topo_opt_cantilever":
+      return topoOptCantileverOutputs(inputs);
     default:
       return null;
   }

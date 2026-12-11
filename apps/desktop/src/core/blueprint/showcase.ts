@@ -28,7 +28,8 @@ export type ShowcaseId =
   | "commercial_cluster"
   | "commercial_floorplan"
   | "solar_courtyard"
-  | "tower_core_plan";
+  | "tower_core_plan"
+  | "funicular_vault";
 
 /* ------------------------------------------------------------------ */
 /* Tiny graph builder so the four demos stay terse and wire-safe      */
@@ -1584,6 +1585,52 @@ export function buildTowerCorePlanShowcase(): BlueprintGraph {
   );
 }
 
+/* ===================================================================== */
+/* 14. Q-28B2 Funicular Vault Shell: solid.funicular_vault_shell          */
+/*     (geometry + Turbo thrust heatmap + thrust rib curves)              */
+/*     with output.viewport meshes and output.curve_preview ribs.         */
+/* ===================================================================== */
+
+export function buildFunicularVaultShowcase(): BlueprintGraph {
+  const b = createBuilder();
+  const vps: string[] = [];
+  const addViewport = (id: string, label: string, layer: string, r: number, g: number, bl: number, src: string): void => {
+    vps.push(viewport(b, id, 2400, label, label, layer, r, g, bl));
+    b.wire(src, "geometry", id, "geometry");
+  };
+
+  // Funicular thrust-network vault shell (28 x 24 m, 14 x 12 network, oculus 0.18).
+  b.node("vault", "solid.funicular_vault_shell", 900, null, {
+    span_x: fv(28),
+    span_y: fv(24),
+    nx: iv(14),
+    ny: iv(12),
+    load_kn_m2: fv(6.5),
+    force_density: fv(16),
+    oculus_ratio: fv(0.18),
+  });
+  const vaultCol = coloured(b, "vault_color", 1200, "vault", "geometry", 210, 192, 168, "FunicularVault");
+  const vaultPbr = pbr(b, "vault_pbr", 1350, vaultCol, "geometry", 0.9, 0.6, 0.05, "FunicularVault");
+  addViewport("vp_vault", "FunicularVault", "Structural", 210, 192, 168, vaultPbr);
+
+  // Turbo thrust compression heatmap emitted by the same node.
+  const hmCol = coloured(b, "vault_heatmap_color", 1200, "vault", "heatmap", 239, 68, 68, "VaultThrustHeatmap");
+  const hmPbr = pbr(b, "vault_heatmap_pbr", 1350, hmCol, "geometry", 0.85, 0.5, 0, "VaultThrustHeatmap");
+  addViewport("vp_vault_heatmap", "VaultThrustHeatmap", "Analysis", 239, 68, 68, hmPbr);
+
+  // output.curve: preview the thrust rib curves themselves.
+  b.node("vp_ribs", "output.curve_preview", 2400, "ThrustRibs", {});
+  b.wire("vault", "ribs", "vp_ribs", "curve");
+  vps.push("vp_ribs");
+
+  b.execChain(vps);
+  return toGraph(
+    "showcase_v9_funicular_vault",
+    "Funicular Vault Shell — a Q-28B2 solid.funicular_vault_shell thrust-network vault (28 x 24 m, 14 x 12 network, oculus 0.18) with its Turbo thrust compression heatmap and thrust rib curves previewed alongside.",
+    b,
+  );
+}
+
 export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
   switch (id) {
     case "kinetic":
@@ -1612,5 +1659,7 @@ export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
       return buildSolarCourtyardShowcase();
     case "tower_core_plan":
       return buildTowerCorePlanShowcase();
+    case "funicular_vault":
+      return buildFunicularVaultShowcase();
   }
 }

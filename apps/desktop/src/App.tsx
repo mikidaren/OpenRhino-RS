@@ -571,9 +571,9 @@ export default function App() {
   /* Q-21B: Rhino 9 saved layer states (persisted via rhino/layerStates). */
   const [savedLayerStates, setSavedLayerStates] = useState<SavedLayerState[]>([]);
   /* Q-24B: Plug-in Manager open state + enabled plug-in count for the
-     status-bar Plugins chip (officials default to enabled = 4). */
+     status-bar Plugins chip (officials default to enabled = 5). */
   const [pluginManagerOpen, setPluginManagerOpen] = useState(false);
-  const [enabledPluginCount, setEnabledPluginCount] = useState(4);
+  const [enabledPluginCount, setEnabledPluginCount] = useState(5);
 
   const [logs, setLogs] = useState<CommandLogEntry[]>([]);
   const [activePrompt, setActivePrompt] = useState<ActivePromptState | null>(null);
@@ -1062,7 +1062,9 @@ export default function App() {
                                 ? "solar_courtyard"
                                 : cmd === "ShowcaseTowerCorePlan" || cmd === "tower_core_plan"
                                   ? "tower_core_plan"
-                                  : null;
+                                  : cmd === "ShowcaseFunicularVault" || cmd === "funicular_vault"
+                                    ? "funicular_vault"
+                                    : null;
       if (!id) return false;
       const { getShowcaseBlueprint } = await import("./core/blueprint/showcase");
       const showcaseGraph = getShowcaseBlueprint(id);
@@ -1129,6 +1131,9 @@ export default function App() {
           break;
         case "tower_core_plan":
           void loadShowcase("ShowcaseTowerCorePlan");
+          break;
+        case "funicular_vault":
+          void loadShowcase("ShowcaseFunicularVault");
           break;
       }
     },
@@ -1715,7 +1720,13 @@ export default function App() {
       const isTowerCorePlan = cmd === "towercoreplan";
       const isParkingLayout = cmd === "parkinglayout";
       const isShowcaseTowerCorePlan = cmd === "showcasetowercoreplan";
-      if (!isManager && !isCluster && !isUna && !isOptimize && !isFloorplan && !isVga && !isSolarRadiation && !isWindCanyon && !isSolarCourtyard && !isEgressAnalyze && !isDaylightDepth && !isTowerCorePlan && !isParkingLayout && !isShowcaseTowerCorePlan) return false;
+      const isTrussFea = cmd === "trussfea";
+      const isFunicularVault = cmd === "funicularvault";
+      const isTimberGridshell = cmd === "timbergridshell";
+      const isTopoOptCantilever = cmd === "topooptcantilever";
+      const isEmbodiedCarbon = cmd === "embodiedcarbon";
+      const isShowcaseFunicularVault = cmd === "showcasefunicularvault";
+      if (!isManager && !isCluster && !isUna && !isOptimize && !isFloorplan && !isVga && !isSolarRadiation && !isWindCanyon && !isSolarCourtyard && !isEgressAnalyze && !isDaylightDepth && !isTowerCorePlan && !isParkingLayout && !isShowcaseTowerCorePlan && !isTrussFea && !isFunicularVault && !isTimberGridshell && !isTopoOptCantilever && !isEmbodiedCarbon && !isShowcaseFunicularVault) return false;
       const parsedOpts: Record<string, string> = { ...(options ?? {}) };
       for (const match of rawArgs.matchAll(/([A-Za-z_][\w]*)=([^\s;]+)/g)) {
         const key = match[1] as string;
@@ -1749,6 +1760,10 @@ export default function App() {
         if (!registry.has("building-code-egress")) {
           const bc = await import("./plugins/buildingCodePlugin");
           registry.register(bc.buildingCodePlugin);
+        }
+        if (!registry.has("structural-karamba")) {
+          const sk = await import("./plugins/structuralKarambaPlugin");
+          registry.register(sk.structuralKarambaPlugin);
         }
       };
       if (isManager) {
@@ -1905,6 +1920,104 @@ export default function App() {
           "result",
           `ParkingLayout: stallCount ${parking.stallCount}, adaStallCount ${parking.adaStallCount}, ` +
             `areaPerStallM2 ${parking.areaPerStallM2.toFixed(1)} — parking layout and drive aisle curves added to the scene.`,
+        );
+        return true;
+      }
+      if (isShowcaseFunicularVault) {
+        await loadShowcase("funicular_vault");
+        return true;
+      }
+      if (isTrussFea || isFunicularVault || isTimberGridshell || isTopoOptCantilever || isEmbodiedCarbon) {
+        await registerOfficials();
+        if (!registry.isEnabled("structural-karamba")) {
+          log("error", "Structural Topology & Timber Shells plug-in is disabled — enable it in the Plug-in Manager (PlugInManager).");
+          return true;
+        }
+        const sk = await import("./plugins/structuralKarambaPlugin");
+        if (isTrussFea) {
+          const out = sk.computeTrussFea3d({
+            span: optNum(["Span"], 24),
+            width: optNum(["Width"], 4),
+            depth: optNum(["Depth"], 2.4),
+            bays: Math.trunc(optNum(["Bays"], 8)),
+            loadKn: optNum(["LoadKn", "Load"], 120),
+            materialCode: Math.trunc(optNum(["MaterialCode", "Material"], 0)),
+          });
+          finishCreatedMesh(out.heatmapMesh, "Truss FEA Utilization Heatmap");
+          log(
+            "result",
+            `TrussFEA: maxDeflectionMm ${out.maxDeflectionMm.toFixed(2)}, maxUtilization ${out.maxUtilization.toFixed(3)}, ` +
+              `totalMassKg ${out.totalMassKg.toFixed(0)} — utilization heatmap added to the scene.`,
+          );
+          return true;
+        }
+        if (isFunicularVault) {
+          const out = sk.generateFunicularVaultShell({
+            spanX: optNum(["SpanX", "Span"], 28),
+            spanY: optNum(["SpanY"], 24),
+            nx: Math.trunc(optNum(["Nx", "NX"], 14)),
+            ny: Math.trunc(optNum(["Ny", "NY"], 12)),
+            loadKnM2: optNum(["LoadKnM2", "Load"], 6.5),
+            forceDensity: optNum(["ForceDensity"], 16),
+            oculusRatio: optNum(["OculusRatio", "Oculus"], 0.18),
+          });
+          finishCreatedMesh(out.mesh, "Funicular Vault Shell");
+          finishCreatedMesh(out.heatmapMesh, "Funicular Vault Thrust Heatmap");
+          for (const curve of out.ribCurves) finishCreatedCurve(curve, curve.name || "Thrust Rib");
+          log(
+            "result",
+            `FunicularVault: crownHeightM ${out.crownHeightM.toFixed(2)}, horizontalThrustKn ${out.horizontalThrustKn.toFixed(1)}, ` +
+              `embodiedCarbonKg ${out.embodiedCarbonKg.toFixed(0)} — shell, thrust heatmap and ribs added to the scene.`,
+          );
+          return true;
+        }
+        if (isTimberGridshell) {
+          const out = sk.generateTimberGridshell({
+            spanX: optNum(["SpanX", "Span"], 32),
+            spanY: optNum(["SpanY"], 22),
+            rise: optNum(["Rise"], 6.5),
+            gridU: Math.trunc(optNum(["GridU"], 10)),
+            gridV: Math.trunc(optNum(["GridV"], 8)),
+            sectionM: optNum(["SectionM", "Section"], 0.24),
+          });
+          finishCreatedMesh(out.mesh, "Timber Gridshell");
+          finishCreatedMesh(out.heatmapMesh, "Timber Gridshell Utilization Heatmap");
+          for (const curve of out.lamellaCurves) finishCreatedCurve(curve, curve.name || "Timber Lamella");
+          log(
+            "result",
+            `TimberGridshell: maxDeflectionMm ${out.maxDeflectionMm.toFixed(2)}, timberVolumeM3 ${out.timberVolumeM3.toFixed(2)}, ` +
+              `embodiedCarbonKg ${out.embodiedCarbonKg.toFixed(0)} — gridshell, utilization heatmap and lamellas added to the scene.`,
+          );
+          return true;
+        }
+        if (isTopoOptCantilever) {
+          const out = sk.generateTopoOptCantilever({
+            length: optNum(["Length"], 18),
+            height: optNum(["Height"], 6),
+            thickness: optNum(["Thickness"], 1.2),
+            nx: Math.trunc(optNum(["Nx", "NX"], 18)),
+            ny: Math.trunc(optNum(["Ny", "NY"], 6)),
+            volumeFraction: optNum(["VolumeFraction", "Volume"], 0.45),
+          });
+          finishCreatedMesh(out.mesh, "Topo-Opt Cantilever");
+          finishCreatedMesh(out.heatmapMesh, "Topo-Opt Density Heatmap");
+          log(
+            "result",
+            `TopoOptCantilever: complianceRatio ${out.complianceRatio.toFixed(3)}, achievedVolumeFraction ${out.achievedVolumeFraction.toFixed(3)}, ` +
+              `massReductionPct ${out.massReductionPct.toFixed(1)}% — cantilever and density heatmap added to the scene.`,
+          );
+          return true;
+        }
+        const lca = sk.computeEmbodiedCarbonLca({
+          gfaM2: optNum(["GfaM2", "GFA"], 4800),
+          floors: Math.trunc(optNum(["Floors"], 6)),
+          spanM: optNum(["SpanM", "Span"], 9),
+          systemCode: Math.trunc(optNum(["SystemCode", "System"], 0)),
+        });
+        log(
+          "result",
+          `EmbodiedCarbon: carbonIntensityKgM2 ${lca.carbonIntensityKgM2.toFixed(1)}, totalCo2eTonnes ${lca.totalCo2eTonnes.toFixed(1)}, ` +
+            `timberVsRcSavingsPct ${lca.timberVsRcSavingsPct.toFixed(1)}%, riba2030Compliant ${lca.riba2030Compliant ? "yes" : "no"}.`,
         );
         return true;
       }
@@ -8137,7 +8250,8 @@ export default function App() {
         name === "ShowcaseCommercialCluster" ||
         name === "ShowcaseCommercialFloorplan" ||
         name === "ShowcaseSolarCourtyard" ||
-        name === "ShowcaseTowerCorePlan"
+        name === "ShowcaseTowerCorePlan" ||
+        name === "ShowcaseFunicularVault"
       ) {
         await loadShowcase(name);
         return;
@@ -8291,7 +8405,9 @@ export default function App() {
                                 ? "ShowcaseSolarCourtyard"
                                 : showcaseToken.toLowerCase() === "showcasetowercoreplan"
                                   ? "ShowcaseTowerCorePlan"
-                                  : null;
+                                  : showcaseToken.toLowerCase() === "showcasefunicularvault"
+                                    ? "ShowcaseFunicularVault"
+                                    : null;
       if (showcaseCmd) {
         log("command", text);
         setLastCommand(showcaseCmd);
@@ -8395,7 +8511,13 @@ export default function App() {
           pluginToken === "daylightdepth" ||
           pluginToken === "towercoreplan" ||
           pluginToken === "parkinglayout" ||
-          pluginToken === "showcasetowercoreplan"
+          pluginToken === "showcasetowercoreplan" ||
+          pluginToken === "trussfea" ||
+          pluginToken === "funicularvault" ||
+          pluginToken === "timbergridshell" ||
+          pluginToken === "topooptcantilever" ||
+          pluginToken === "embodiedcarbon" ||
+          pluginToken === "showcasefunicularvault"
         ) {
           log("command", text);
           setLastCommand(showcaseToken);

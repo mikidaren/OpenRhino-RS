@@ -2729,6 +2729,31 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             "Pure node generating an underground parking layout (openrhino_geom::building_code_v9::generate_parking_layout): double-loaded 90-degree modules with ADA bays, an 8.1 m column grid, stall stripes and an entry ramp pad, emitting geometry, drive-aisle curves, stall count and area per stall.",
             vec![input("width", Float, f(72.0)), input("depth", Float, f(54.0)), input("stall_w", Float, f(2.5)), input("stall_d", Float, f(5.2)), input("aisle_w", Float, f(6.0))],
             vec![output("geometry", Geometry, empty_geometry()), output("aisles", CurveList, empty_curve_list()), output("stall_count", Int, i(0)), output("area_per_stall", Float, f(0.0))]),
+        // ---- Structural Topology & Timber Shells Q-28A (pure) --------------
+        spec("math.truss_fea_3d", "3D Truss Linear FEA", NodeCategory::Math, true,
+            "Pure node solving a 3D Warren-Pratt space truss (openrhino_geom::structural_v9::compute_truss_fea_3d) by conjugate-gradient direct stiffness FEA with pinned/roller end supports, emitting member axial forces, max deflection and span ratio, peak utilization, mass, embodied carbon and a Turbo utilization heatmap.",
+            vec![input("span", Float, f(24.0)), input("width", Float, f(4.0)), input("depth", Float, f(2.4)), input("bays", Int, i(8)), input("load_kn", Float, f(120.0)), input("material_code", Int, i(0))],
+            vec![output("member_forces_kn", FloatList, empty_float_list()), output("max_deflection_mm", Float, f(0.0)), output("deflection_ratio", Float, f(0.0)), output("max_utilization", Float, f(0.0)), output("total_mass_kg", Float, f(0.0)), output("embodied_carbon_kg", Float, f(0.0)), output("heatmap", Geometry, empty_geometry())]),
+        spec("math.thrust_network_vault", "ETH Thrust Network Vault", NodeCategory::Math, true,
+            "Pure node running ETH BRG force-density thrust network analysis (openrhino_geom::structural_v9::compute_thrust_network_vault) over a grid with pinned corners and stiff perimeter arches, emitting lifted heights, crown height, horizontal thrust, peak compression, shell volume and a viridis compression heatmap.",
+            vec![input("span_x", Float, f(24.0)), input("span_y", Float, f(24.0)), input("nx", Int, i(12)), input("ny", Int, i(12)), input("load_kn_m2", Float, f(6.0)), input("force_density", Float, f(18.0))],
+            vec![output("heights_m", FloatList, empty_float_list()), output("crown_height_m", Float, f(0.0)), output("horizontal_thrust_kn", Float, f(0.0)), output("max_compression_mpa", Float, f(0.0)), output("shell_volume_m3", Float, f(0.0)), output("heatmap", Geometry, empty_geometry())]),
+        spec("math.embodied_carbon_lca", "Embodied Carbon LCA (A1-A3)", NodeCategory::Math, true,
+            "Pure node assessing EN 15978 A1-A3 upfront structural embodied carbon (openrhino_geom::structural_v9::compute_embodied_carbon_lca) against the RIBA 2030 Climate Challenge for mass-timber, hybrid, steel or concrete systems with span and height penalties, emitting intensity, total tonnes, timber-vs-concrete savings, compliance and the four-system comparison.",
+            vec![input("gfa_m2", Float, f(4800.0)), input("floors", Int, i(6)), input("span_m", Float, f(9.0)), input("system_code", Int, i(0))],
+            vec![output("carbon_intensity_kg_m2", Float, f(0.0)), output("total_co2e_tonnes", Float, f(0.0)), output("timber_vs_rc_savings_pct", Float, f(0.0)), output("riba_2030_compliant", Float, f(0.0)), output("comparison_kg_m2", FloatList, empty_float_list())]),
+        spec("solid.funicular_vault_shell", "Funicular Compression Vault", Solid, true,
+            "Pure node generating a funicular compression vault (openrhino_geom::structural_v9::generate_funicular_vault_shell): variable-thickness extruded shell with a central oculus, masonry corner buttresses and diagonal/perimeter/cross thrust ribs, plus a Turbo compression heatmap floating above the extrados, emitting geometry, heatmap, rib curves, crown height, thrust and embodied carbon.",
+            vec![input("span_x", Float, f(28.0)), input("span_y", Float, f(24.0)), input("nx", Int, i(14)), input("ny", Int, i(12)), input("load_kn_m2", Float, f(6.5)), input("force_density", Float, f(16.0)), input("oculus_ratio", Float, f(0.18))],
+            vec![output("geometry", Geometry, empty_geometry()), output("heatmap", Geometry, empty_geometry()), output("ribs", CurveList, empty_curve_list()), output("crown_height_m", Float, f(0.0)), output("horizontal_thrust_kn", Float, f(0.0)), output("embodied_carbon_kg", Float, f(0.0))]),
+        spec("solid.timber_gridshell", "Parametric Timber Gridshell", Solid, true,
+            "Pure node generating a double-curved glulam diagrid gridshell (openrhino_geom::structural_v9::generate_timber_gridshell) with U/V/diagonal lamellas, edge ring beams and corner pin pedestals, emitting geometry, a viridis utilization heatmap, diagonal lamella curves, max deflection, timber volume and embodied carbon.",
+            vec![input("span_x", Float, f(32.0)), input("span_y", Float, f(22.0)), input("rise", Float, f(6.5)), input("grid_u", Int, i(10)), input("grid_v", Int, i(8)), input("section_m", Float, f(0.24))],
+            vec![output("geometry", Geometry, empty_geometry()), output("heatmap", Geometry, empty_geometry()), output("lamellas", CurveList, empty_curve_list()), output("max_deflection_mm", Float, f(0.0)), output("timber_volume_m3", Float, f(0.0)), output("embodied_carbon_kg", Float, f(0.0))]),
+        spec("solid.topo_opt_cantilever", "SIMP Topology Optimization", Solid, true,
+            "Pure node running SIMP topology optimization (openrhino_geom::structural_v9::generate_topo_opt_cantilever) with Q4 plane-stress FEA, density filtering and optimality-criteria updates on a cantilever, extruding the kept elements into 3D blocks with a Turbo density heatmap, emitting geometry, heatmap, compliance ratio, achieved volume fraction and mass reduction.",
+            vec![input("length", Float, f(18.0)), input("height", Float, f(6.0)), input("thickness", Float, f(1.2)), input("nx", Int, i(18)), input("ny", Int, i(6)), input("volume_fraction", Float, f(0.45))],
+            vec![output("geometry", Geometry, empty_geometry()), output("heatmap", Geometry, empty_geometry()), output("compliance_ratio", Float, f(0.0)), output("achieved_volume_fraction", Float, f(0.0)), output("mass_reduction_pct", Float, f(0.0))]),
     ]
 }
 
@@ -2750,7 +2775,7 @@ mod tests {
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 240);
+        assert_eq!(catalog.len(), 246);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -3866,7 +3891,7 @@ mod tests {
     #[test]
     fn q24a_una_space_syntax_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 240);
+        assert_eq!(catalog.len(), 246);
         for (kind, title, category) in [
             ("math.una_reach_gravity", "UNA Reach & Gravity", NodeCategory::Math),
             ("math.una_betweenness", "UNA Pedestrian Betweenness", NodeCategory::Math),
@@ -4000,7 +4025,7 @@ mod tests {
     #[test]
     fn q26a_microclimate_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 240);
+        assert_eq!(catalog.len(), 246);
         for (kind, title, category) in [
             ("math.tregenza_sky_dome", "Tregenza Sky Dome", NodeCategory::Math),
             ("math.solar_radiation_grid", "Annual Solar Radiation", NodeCategory::Math),
@@ -4104,7 +4129,7 @@ mod tests {
     #[test]
     fn q27a_building_code_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 240);
+        assert_eq!(catalog.len(), 246);
         for (kind, title, category) in [
             ("math.egress_dijkstra", "Fire Egress Travel Distance", NodeCategory::Math),
             ("math.daylight_depth_check", "Perimeter Daylight Zone", NodeCategory::Math),
@@ -4192,6 +4217,152 @@ mod tests {
                 ("aisles", PinType::CurveList),
                 ("stall_count", PinType::Int),
                 ("area_per_stall", PinType::Float),
+            ]
+        );
+    }
+
+    #[test]
+    fn q28a_structural_catalog_specs() {
+        let catalog = node_catalog();
+        assert_eq!(catalog.len(), 246);
+        for (kind, title, category) in [
+            ("math.truss_fea_3d", "3D Truss Linear FEA", NodeCategory::Math),
+            ("math.thrust_network_vault", "ETH Thrust Network Vault", NodeCategory::Math),
+            ("math.embodied_carbon_lca", "Embodied Carbon LCA (A1-A3)", NodeCategory::Math),
+            ("solid.funicular_vault_shell", "Funicular Compression Vault", NodeCategory::Solid),
+            ("solid.timber_gridshell", "Parametric Timber Gridshell", NodeCategory::Solid),
+            ("solid.topo_opt_cantilever", "SIMP Topology Optimization", NodeCategory::Solid),
+        ] {
+            let spec = find(&catalog, kind);
+            assert!(spec.is_pure, "{kind}");
+            assert_eq!(spec.category, category, "{kind}");
+            assert_eq!(spec.title, title, "{kind}");
+        }
+    }
+
+    #[test]
+    fn q28a_structural_pin_shapes_and_defaults() {
+        let catalog = node_catalog();
+
+        let truss = find(&catalog, "math.truss_fea_3d");
+        assert_eq!(
+            truss.inputs.iter().map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone())).collect::<Vec<_>>(),
+            vec![
+                ("span", PinType::Float, Some(PinValue::Float(24.0))),
+                ("width", PinType::Float, Some(PinValue::Float(4.0))),
+                ("depth", PinType::Float, Some(PinValue::Float(2.4))),
+                ("bays", PinType::Int, Some(PinValue::Int(8))),
+                ("load_kn", PinType::Float, Some(PinValue::Float(120.0))),
+                ("material_code", PinType::Int, Some(PinValue::Int(0))),
+            ]
+        );
+        assert_eq!(
+            truss.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("member_forces_kn", PinType::FloatList),
+                ("max_deflection_mm", PinType::Float),
+                ("deflection_ratio", PinType::Float),
+                ("max_utilization", PinType::Float),
+                ("total_mass_kg", PinType::Float),
+                ("embodied_carbon_kg", PinType::Float),
+                ("heatmap", PinType::Geometry),
+            ]
+        );
+
+        let thrust = find(&catalog, "math.thrust_network_vault");
+        assert_eq!(thrust.inputs[2].default_value, Some(PinValue::Int(12)));
+        assert_eq!(thrust.inputs[4].default_value, Some(PinValue::Float(6.0)));
+        assert_eq!(thrust.inputs[5].default_value, Some(PinValue::Float(18.0)));
+        assert_eq!(
+            thrust.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("heights_m", PinType::FloatList),
+                ("crown_height_m", PinType::Float),
+                ("horizontal_thrust_kn", PinType::Float),
+                ("max_compression_mpa", PinType::Float),
+                ("shell_volume_m3", PinType::Float),
+                ("heatmap", PinType::Geometry),
+            ]
+        );
+
+        let carbon = find(&catalog, "math.embodied_carbon_lca");
+        assert_eq!(carbon.inputs[0].default_value, Some(PinValue::Float(4800.0)));
+        assert_eq!(carbon.inputs[1].default_value, Some(PinValue::Int(6)));
+        assert_eq!(carbon.inputs[2].default_value, Some(PinValue::Float(9.0)));
+        assert_eq!(carbon.inputs[3].default_value, Some(PinValue::Int(0)));
+        assert_eq!(
+            carbon.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("carbon_intensity_kg_m2", PinType::Float),
+                ("total_co2e_tonnes", PinType::Float),
+                ("timber_vs_rc_savings_pct", PinType::Float),
+                ("riba_2030_compliant", PinType::Float),
+                ("comparison_kg_m2", PinType::FloatList),
+            ]
+        );
+
+        let vault = find(&catalog, "solid.funicular_vault_shell");
+        assert_eq!(
+            vault.inputs.iter().map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone())).collect::<Vec<_>>(),
+            vec![
+                ("span_x", PinType::Float, Some(PinValue::Float(28.0))),
+                ("span_y", PinType::Float, Some(PinValue::Float(24.0))),
+                ("nx", PinType::Int, Some(PinValue::Int(14))),
+                ("ny", PinType::Int, Some(PinValue::Int(12))),
+                ("load_kn_m2", PinType::Float, Some(PinValue::Float(6.5))),
+                ("force_density", PinType::Float, Some(PinValue::Float(16.0))),
+                ("oculus_ratio", PinType::Float, Some(PinValue::Float(0.18))),
+            ]
+        );
+        assert_eq!(
+            vault.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("geometry", PinType::Geometry),
+                ("heatmap", PinType::Geometry),
+                ("ribs", PinType::CurveList),
+                ("crown_height_m", PinType::Float),
+                ("horizontal_thrust_kn", PinType::Float),
+                ("embodied_carbon_kg", PinType::Float),
+            ]
+        );
+
+        let gridshell = find(&catalog, "solid.timber_gridshell");
+        assert_eq!(gridshell.inputs[2].default_value, Some(PinValue::Float(6.5)));
+        assert_eq!(gridshell.inputs[3].default_value, Some(PinValue::Int(10)));
+        assert_eq!(gridshell.inputs[4].default_value, Some(PinValue::Int(8)));
+        assert_eq!(gridshell.inputs[5].default_value, Some(PinValue::Float(0.24)));
+        assert_eq!(
+            gridshell.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("geometry", PinType::Geometry),
+                ("heatmap", PinType::Geometry),
+                ("lamellas", PinType::CurveList),
+                ("max_deflection_mm", PinType::Float),
+                ("timber_volume_m3", PinType::Float),
+                ("embodied_carbon_kg", PinType::Float),
+            ]
+        );
+
+        let topo = find(&catalog, "solid.topo_opt_cantilever");
+        assert_eq!(
+            topo.inputs.iter().map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone())).collect::<Vec<_>>(),
+            vec![
+                ("length", PinType::Float, Some(PinValue::Float(18.0))),
+                ("height", PinType::Float, Some(PinValue::Float(6.0))),
+                ("thickness", PinType::Float, Some(PinValue::Float(1.2))),
+                ("nx", PinType::Int, Some(PinValue::Int(18))),
+                ("ny", PinType::Int, Some(PinValue::Int(6))),
+                ("volume_fraction", PinType::Float, Some(PinValue::Float(0.45))),
+            ]
+        );
+        assert_eq!(
+            topo.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("geometry", PinType::Geometry),
+                ("heatmap", PinType::Geometry),
+                ("compliance_ratio", PinType::Float),
+                ("achieved_volume_fraction", PinType::Float),
+                ("mass_reduction_pct", PinType::Float),
             ]
         );
     }

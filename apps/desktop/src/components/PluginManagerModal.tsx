@@ -112,6 +112,11 @@ export function PluginManagerModal({
         if (!cancelled) registry.register(mod.buildingCodePlugin);
       })
       .catch(() => undefined);
+    void import("../plugins/structuralKarambaPlugin")
+      .then((mod) => {
+        if (!cancelled) registry.register(mod.structuralKarambaPlugin);
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
       unsubscribe();
@@ -341,6 +346,34 @@ export function PluginManagerModal({
                         style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px solid #39424f", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
                       >
                         Load Research Showcase (Tower Core)
+                      </button>
+                    </div>
+                  ) : null}
+                  {m.id === "structural-karamba" ? (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
+                      <button
+                        type="button"
+                        data-testid="plugin-card-generate-funicular-vault"
+                        onClick={() => { onClose(); onRunCommand?.("FunicularVault"); }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#5b4a2e", color: "#fff", border: "1px solid #8f7548", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
+                      >
+                        <Zap size={14} /> Generate Funicular Vault
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="plugin-card-generate-timber-gridshell"
+                        onClick={() => { onClose(); onRunCommand?.("TimberGridshell"); }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#5b4a2e", color: "#fff", border: "1px solid #8f7548", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
+                      >
+                        <Zap size={14} /> Generate Timber Gridshell
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="plugin-card-load-funicular-vault-showcase"
+                        onClick={() => { onClose(); (onLoadShowcase ? onLoadShowcase("funicular_vault") : onRunCommand?.("ShowcaseFunicularVault")); }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px solid #39424f", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
+                      >
+                        Load Research Showcase (Funicular Vault)
                       </button>
                     </div>
                   ) : null}

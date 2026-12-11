@@ -140,14 +140,22 @@ export function buildSceneMesh(args: {
   const vcols = resolveVertexColors(mesh);
   if (vcols) {
     const colArr = new Float32Array(vcols.length * 3);
+    /* Vertex colors arrive as sRGB bytes; Three.js expects linear working
+       space. Convert explicitly via THREE.Color so heatmaps are not
+       double-gamma washed out. */
+    const tmp = new THREE.Color();
     vcols.forEach((c, i) => {
+      const rgb: [number, number, number] = [0, 0, 0];
       for (let ch = 0; ch < 3; ch++) {
         const raw = c?.[ch];
-        const clamped = Number.isFinite(raw)
-          ? Math.max(0, Math.min(255, raw as number))
+        rgb[ch] = Number.isFinite(raw)
+          ? Math.max(0, Math.min(255, raw as number)) / 255
           : 0;
-        colArr[i * 3 + ch] = clamped / 255;
       }
+      tmp.setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace);
+      colArr[i * 3] = tmp.r;
+      colArr[i * 3 + 1] = tmp.g;
+      colArr[i * 3 + 2] = tmp.b;
     });
     geo.setAttribute("color", new THREE.BufferAttribute(colArr, 3));
   }
@@ -287,6 +295,11 @@ export function buildSceneMesh(args: {
        white BEFORE locked/selected tinting below — otherwise `mesh.color`
        (or an arch preset) would darken the scientific heatmap. */
     color = new THREE.Color(0xffffff);
+    /* Matte response: studio overhead lights bleach scientific heatmaps
+       white and crush colormap mid-tones when roughness/metalness stay
+       glossy. */
+    roughness = 0.9;
+    metalness = 0.0;
   }
   if (displayMode === "xray" && !isLocked) {
     /* keep pre-lift below via lerp after mode colour chosen */

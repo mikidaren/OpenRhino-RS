@@ -204,7 +204,7 @@ export function computeEgressDijkstra(opts: EgressDijkstraOptions = {}): EgressR
   const reachableRatio = reachableCount / Math.max(1, cols * rows);
   const maxAllowedM = sprinklered ? 60 : 30;
   const ibcCompliant = reachableRatio > 0.5 && maxTravelM <= maxAllowedM;
-  const scale = Math.max(maxAllowedM, maxTravelM, 1);
+  const scale = maxTravelM > 1e-6 ? maxTravelM : Math.max(maxAllowedM, 1);
   const heatmapMesh = buildGridHeatmap({
     name: "Egress_Travel_Heatmap", layer: "BuildingCode::Egress", title: "IBC Fire Egress Distance",
     palette: "depthmapx", color: [220, 38, 38], width, depth, cols, rows,

@@ -511,9 +511,13 @@ describe("buildSceneMesh vertexColors wiring", () => {
     const arr = attr.array as Float32Array;
     expect(arr[0]).toBeCloseTo(1, 6);
     expect(arr[1]).toBeCloseTo(0, 6);
-    expect(arr[2]).toBeCloseTo(128 / 255, 6);
+    const expectedMid = new THREE.Color().setRGB(0, 0, 128 / 255, THREE.SRGBColorSpace).b;
+    expect(arr[2]).toBeCloseTo(expectedMid, 5);
     expect(arr[4]).toBeCloseTo(1, 6);
     expect(arr[8]).toBeCloseTo(1, 6);
+    const mat = standardMaterial(threeMesh);
+    expect(mat.roughness).toBeGreaterThanOrEqual(0.85);
+    expect(mat.metalness).toBe(0);
   });
 
   it("handles a mesh without vertexColors gracefully (no attribute, flag off)", () => {
