@@ -18,6 +18,11 @@ use openrhino_geom::arch_engineering_v9::{
     shadow_cast_polygons, CurveBool2DOp,
 };
 use openrhino_geom::solar_and_data_v9::compute_solar_position;
+use openrhino_geom::space_syntax_v9::{compute_vga_analysis, generate_commercial_floorplan};
+use openrhino_geom::una_urban_v9::{
+    generate_commercial_cluster, una_betweenness, una_closeness_and_straightness,
+    una_gravity_all, una_reach_all, UnaNetwork,
+};
 use openrhino_geom::form_finding_v9::{
     daylight_sky_view_factor, space_frame_truss_mesh, tensile_membrane_relax,
     tpms_minimal_surface_mesh, viewshed_isovist_2d, TpmsKind,
@@ -3024,6 +3029,195 @@ impl SceneDoc {
                     "Created ConvexHull with {tris} triangle(s) from {point_count} point(s)"
                 ))
             }
+            "unaanalyze" | "una_analyze" | "una" => {
+                // `UnaAnalyze [width] [depth] [nx] [ny] [radius] [beta]`
+                // builds a diagonal pedestrian grid, reports the MIT
+                // UNA reach/gravity/betweenness leaders, and pushes the
+                // street network curves into the document.
+                let width = parsed.num(0, &["width", "w", "site_width"], 200.0)?;
+                let depth = parsed.num(1, &["depth", "d", "site_depth"], 200.0)?;
+                let nx = arch_count(&parsed, 2, &["nx", "columns", "cols"], 8)?.min(48);
+                let ny = arch_count(&parsed, 3, &["ny", "rows"], 8)?.min(48);
+                let default_radius = width.hypot(depth);
+                let radius = parsed.num(4, &["radius", "r"], default_radius)?;
+                let beta = parsed.num(5, &["beta", "decay"], 1.0)?;
+                require_positive("UnaAnalyze width", width)?;
+                require_positive("UnaAnalyze depth", depth)?;
+                if !radius.is_finite() || radius < 0.0 {
+                    return Err(format!(
+                        "UnaAnalyze radius must be a non-negative number, got {radius}"
+                    ));
+                }
+                if !beta.is_finite() || beta < 0.0 {
+                    return Err(format!(
+                        "UnaAnalyze beta must be a non-negative number, got {beta}"
+                    ));
+                }
+                let network =
+                    UnaNetwork::from_grid(width, depth, nx, ny, true);
+                let reach = una_reach_all(&network, radius);
+                let gravity = una_gravity_all(&network, radius, beta);
+                let betweenness = una_betweenness(&network);
+                let best_of = |values: &[f64]| -> usize {
+                    values
+                        .iter()
+                        .enumerate()
+                        .max_by(|a, b| a.1.total_cmp(b.1))
+                        .map(|(i, _)| i)
+                        .unwrap_or(0)
+                };
+                let reach_node = best_of(&reach);
+                let gravity_node = best_of(&gravity);
+                let betweenness_node = best_of(&betweenness);
+                let (closeness, straightness) =
+                    una_closeness_and_straightness(&network, gravity_node, radius);
+                let mean_betweenness =
+                    betweenness.iter().sum::<f64>() / betweenness.len().max(1) as f64;
+                for edge in &network.edges {
+                    self.curves.push(Curve::line(
+                        network.nodes[edge.from].position,
+                        network.nodes[edge.to].position,
+                    ));
+                }
+                Ok(format!(
+                    "UnaAnalyze width={width} depth={depth} nx={nx} ny={ny} radius={radius} beta={beta} nodes={} edges={} max_reach_node={reach_node} max_reach={} max_gravity_node={gravity_node} max_gravity={:.4} max_betweenness_node={betweenness_node} max_betweenness={:.4} mean_betweenness={mean_betweenness:.4} closeness={closeness:.4} straightness={straightness:.4}",
+                    network.node_count(),
+                    network.edge_count(),
+                    reach[reach_node],
+                    gravity[gravity_node],
+                    betweenness[betweenness_node],
+                ))
+            }
+            "commercialcluster" | "commercial_cluster" => {
+                // `CommercialCluster [site_w] [site_d] [nx] [ny]
+                // [anchors] [target_far] [beta]`
+                let site_w = parsed.num(0, &["width", "w", "site_width"], 240.0)?;
+                let site_d = parsed.num(1, &["depth", "d", "site_depth"], 240.0)?;
+                let nx = arch_count(&parsed, 2, &["nx", "columns", "cols"], 10)?.min(48);
+                let ny = arch_count(&parsed, 3, &["ny", "rows"], 10)?.min(48);
+                let anchors = arch_count(&parsed, 4, &["anchors", "anchor_count"], 4)?;
+                let target_far = parsed.num(5, &["target_far", "far"], 2.5)?;
+                let beta = parsed.num(6, &["beta", "decay"], 1.0)?;
+                require_positive("CommercialCluster width", site_w)?;
+                require_positive("CommercialCluster depth", site_d)?;
+                require_positive("CommercialCluster target_far", target_far)?;
+                if !beta.is_finite() || beta < 0.0 {
+                    return Err(format!(
+                        "CommercialCluster beta must be a non-negative number, got {beta}"
+                    ));
+                }
+                let result = generate_commercial_cluster(
+                    site_w,
+                    site_d,
+                    nx,
+                    ny,
+                    anchors,
+                    target_far,
+                    beta,
+                );
+                let buildings = result.buildings.len();
+                let anchor_count = result.anchor_count();
+                let plazas = result.plazas.len();
+                let achieved_far = result.achieved_far;
+                let far_target = result.target_far;
+                let total_floor_area = result.total_floor_area;
+                let tris = result.mesh.triangle_count();
+                let street_count = result.street_curves.len();
+                self.meshes.push(result.mesh);
+                self.curves.extend(result.street_curves);
+                Ok(format!(
+                    "Created CommercialCluster site={site_w}x{site_d} nx={nx} ny={ny} anchors={anchor_count} plazas={plazas} buildings={buildings} streets={street_count} achieved_far={achieved_far:.4} target_far={far_target:.4} FAR={achieved_far:.4} total_floor_area={total_floor_area:.2} triangles={tris}"
+                ))
+            }
+            "spacesyntaxvga" | "space_syntax_vga" | "spacesyntax" | "vga" => {
+                // `SpaceSyntaxVGA [width] [depth] [cols] [rows]`
+                // analyses the document curves as obstacle walls (an
+                // empty rectangle boundary when the document has no
+                // curves) and reports depthmapX VGA aggregates.
+                let width = parsed.num(0, &["width", "w"], 80.0)?;
+                let depth = parsed.num(1, &["depth", "d"], 60.0)?;
+                let cols = arch_count(&parsed, 2, &["cols", "columns", "count_x"], 24)?.min(64);
+                let rows = arch_count(&parsed, 3, &["rows", "count_y"], 18)?.min(64);
+                require_positive("SpaceSyntaxVGA width", width)?;
+                require_positive("SpaceSyntaxVGA depth", depth)?;
+                let walls: Vec<Curve> = if self.curves.is_empty() {
+                    vec![Curve::rectangle(
+                        Plane::from_origin_normal(
+                            Vec3::new(width * 0.5, depth * 0.5, 0.0),
+                            Vec3::unit_z(),
+                        ),
+                        width,
+                        depth,
+                    )]
+                } else {
+                    self.curves.clone()
+                };
+                let report = compute_vga_analysis(
+                    Vec3::new(0.0, 0.0, 0.0),
+                    Vec3::new(width, depth, 0.0),
+                    cols,
+                    rows,
+                    &walls,
+                );
+                Ok(format!(
+                    "SpaceSyntaxVGA width={width} depth={depth} cols={} rows={} cells={} free_cells={} obstacles={} mean_connectivity={:.4} mean_depth={:.4} mean_integration={:.4} vga_mean_integration={:.4} max_integration={:.4} mean_clustering={:.4} intelligibility_r2={:.4} vga_intelligibility_r2={:.4}",
+                    report.cols,
+                    report.rows,
+                    report.cell_count,
+                    report.free_cell_count,
+                    report.obstacle_count,
+                    report.mean_connectivity,
+                    report.mean_depth,
+                    report.mean_integration,
+                    report.mean_integration,
+                    report.max_integration,
+                    report.mean_clustering_coefficient,
+                    report.intelligibility_r2,
+                    report.intelligibility_r2,
+                ))
+            }
+            "commercialfloorplan" | "commercial_floorplan" => {
+                // `CommercialFloorplan [width] [depth] [anchors]
+                // [atrium_ratio] [shops]`
+                let width = parsed.num(0, &["width", "w"], 100.0)?;
+                let depth = parsed.num(1, &["depth", "d"], 70.0)?;
+                let anchors = arch_count(&parsed, 2, &["anchors", "anchor_count"], 4)?;
+                let atrium_ratio = parsed.num(3, &["atrium_ratio", "atrium"], 0.18)?;
+                let shops = arch_count(
+                    &parsed,
+                    4,
+                    &["shops", "shop_count", "target_shop_count"],
+                    28,
+                )?;
+                require_positive("CommercialFloorplan width", width)?;
+                require_positive("CommercialFloorplan depth", depth)?;
+                if !atrium_ratio.is_finite() || !(0.0..=0.6).contains(&atrium_ratio) {
+                    return Err(format!(
+                        "CommercialFloorplan atrium_ratio must be between 0 and 0.6, got {atrium_ratio}"
+                    ));
+                }
+                let plan = generate_commercial_floorplan(
+                    width,
+                    depth,
+                    anchors,
+                    atrium_ratio,
+                    shops,
+                );
+                let anchor_count = plan.anchor_count;
+                let shop_count = plan.shop_count;
+                let wall_count = plan.wall_curves.len();
+                let walls_tris = plan.walls_mesh.triangle_count();
+                let floor_tris = plan.floor_mesh.triangle_count();
+                let integration = plan.vga_mean_integration;
+                let intelligibility = plan.vga_intelligibility_r2;
+                let actual_ratio = plan.actual_atrium_ratio;
+                self.meshes.push(plan.walls_mesh);
+                self.meshes.push(plan.floor_mesh);
+                self.curves.extend(plan.wall_curves);
+                Ok(format!(
+                    "Created CommercialFloorplan width={width} depth={depth} anchors={anchor_count} shops={shop_count} atrium_ratio={atrium_ratio} actual_atrium_ratio={actual_ratio:.4} vga_mean_integration={integration:.4} mean_integration={integration:.4} vga_intelligibility_r2={intelligibility:.4} intelligibility_r2={intelligibility:.4} wall_curves={wall_count} walls_triangles={walls_tris} floor_triangles={floor_tris}"
+                ))
+            }
             "diagrid" => {
                 // `Diagrid [rb] [rt] [height] [u] [v] [member] [center]`
                 let radius_bottom =
@@ -4225,6 +4419,7 @@ impl SceneDoc {
                  Nest2D, CheckMesh, FillMeshHoles, TaubinSmooth, OffsetMeshSolid, \
                  CurveBoolean2D, OffsetMiter2D, SectionProps2D, ShadowStudy, CodeStairRun, SunPosition, \
                  MinimalSurface, TensileCanopy, SpaceFrame, Isovist, DaylightFactor, \
+                 UnaAnalyze, CommercialCluster, SpaceSyntaxVGA, CommercialFloorplan, \
                  ImportGH, Scale1D, PlanarSrf, SelLast, Undo, Explode, Extend, ArrayCrv, \
                  Rotate3D, SetPt, ZoomExtents"
             )),
@@ -7239,6 +7434,138 @@ mod tests {
         assert!(doc
             .apply_command("ImportGH definitely_missing_openrhino_importgh_test.ghx")
             .is_err());
+    }
+
+    #[test]
+    fn cli_unaanalyze_reports_metrics_and_adds_streets() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "UnaAnalyze");
+        assert!(message.contains("UnaAnalyze"), "{message}");
+        assert!(message.contains("nodes=64"), "{message}");
+        assert!(message.contains("edges="), "{message}");
+        assert!(message.contains("max_reach_node="), "{message}");
+        assert!(message.contains("max_gravity="), "{message}");
+        assert!(message.contains("max_betweenness="), "{message}");
+        assert!(message.contains("closeness="), "{message}");
+        assert!(message.contains("straightness="), "{message}");
+        assert!(!doc.curves.is_empty(), "street curves should be added");
+        assert!(doc.meshes.is_empty());
+    }
+
+    #[test]
+    fn cli_unaanalyze_custom_and_invalid_arguments() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "UnaAnalyze 120 90 5 4 150 1.5");
+        assert!(message.contains("nodes=20"), "{message}");
+        assert!(message.contains("radius=150"), "{message}");
+        assert!(message.contains("beta=1.5"), "{message}");
+        assert!(SceneDoc::default().apply_command("UnaAnalyze 0").is_err());
+        assert!(SceneDoc::default()
+            .apply_command("UnaAnalyze 100 100 8 8 100 -1")
+            .is_err());
+        assert!(SceneDoc::default()
+            .apply_command("UnaAnalyze 100 100 8 8 -5")
+            .is_err());
+    }
+
+    #[test]
+    fn cli_commercialcluster_builds_mesh_and_streets() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(
+            &mut doc,
+            "CommercialCluster 240 200 9 8 4 2.5 1.0",
+        );
+        assert!(message.contains("Created CommercialCluster"), "{message}");
+        assert!(message.contains("anchors=4"), "{message}");
+        assert!(message.contains("buildings="), "{message}");
+        assert!(message.contains("achieved_far="), "{message}");
+        assert!(message.contains("target_far=2.5"), "{message}");
+        assert_eq!(doc.meshes.len(), 1);
+        assert!(doc.meshes[0].triangle_count() > 0);
+        assert!(!doc.curves.is_empty());
+    }
+
+    #[test]
+    fn cli_commercialcluster_invalid_far_errors() {
+        assert!(SceneDoc::default()
+            .apply_command("CommercialCluster 240 200 9 8 4 0")
+            .is_err());
+        assert!(SceneDoc::default()
+            .apply_command("CommercialCluster 0")
+            .is_err());
+        assert!(SceneDoc::default()
+            .apply_command("CommercialCluster 240 200 9 8 4 2.5 -1")
+            .is_err());
+    }
+
+    #[test]
+    fn cli_spacesyntaxvga_reports_empty_plan() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "SpaceSyntaxVGA");
+        assert!(message.contains("SpaceSyntaxVGA"), "{message}");
+        assert!(message.contains("cells=432"), "{message}");
+        assert!(message.contains("free_cells="), "{message}");
+        assert!(message.contains("mean_connectivity="), "{message}");
+        assert!(message.contains("mean_integration="), "{message}");
+        assert!(message.contains("vga_mean_integration="), "{message}");
+        assert!(message.contains("intelligibility_r2="), "{message}");
+        assert!(doc.meshes.is_empty());
+    }
+
+    #[test]
+    fn cli_spacesyntaxvga_uses_document_curves_as_walls() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Rectangle 40 30").unwrap();
+        let curves_before = doc.curves.len();
+        let message = cli_message(&mut doc, "SpaceSyntaxVGA 80 60 20 15");
+        assert!(message.contains("cells=300"), "{message}");
+        assert!(message.contains("obstacles="), "{message}");
+        assert_eq!(doc.curves.len(), curves_before);
+        assert!(SceneDoc::default()
+            .apply_command("SpaceSyntaxVGA 0")
+            .is_err());
+    }
+
+    #[test]
+    fn cli_commercialfloorplan_builds_walls_floor_and_curves() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(
+            &mut doc,
+            "CommercialFloorplan 100 70 3 0.18 24",
+        );
+        assert!(message.contains("Created CommercialFloorplan"), "{message}");
+        assert!(message.contains("anchors=3"), "{message}");
+        assert!(message.contains("shops=24"), "{message}");
+        assert!(message.contains("vga_mean_integration="), "{message}");
+        assert!(message.contains("vga_intelligibility_r2="), "{message}");
+        assert!(message.contains("wall_curves="), "{message}");
+        assert_eq!(doc.meshes.len(), 2);
+        assert!(doc.meshes.iter().all(|m| m.triangle_count() > 0));
+        assert!(!doc.curves.is_empty());
+    }
+
+    #[test]
+    fn cli_commercialfloorplan_invalid_arguments_error() {
+        assert!(SceneDoc::default()
+            .apply_command("CommercialFloorplan 100 70 3 0.9 24")
+            .is_err());
+        assert!(SceneDoc::default()
+            .apply_command("CommercialFloorplan 100 70 3 -0.1 24")
+            .is_err());
+        assert!(SceneDoc::default()
+            .apply_command("CommercialFloorplan 0")
+            .is_err());
+    }
+
+    #[test]
+    fn cli_unknown_command_lists_research_commands() {
+        let err = SceneDoc::default()
+            .apply_command("BogusResearchCommand")
+            .unwrap_err();
+        assert!(err.contains("UnaAnalyze"), "{err}");
+        assert!(err.contains("CommercialCluster"), "{err}");
+        assert!(err.contains("SpaceSyntaxVGA"), "{err}");
+        assert!(err.contains("CommercialFloorplan"), "{err}");
     }
 
 }

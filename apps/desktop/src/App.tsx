@@ -23,6 +23,9 @@ const BlueprintCanvas = lazy(() => import("./components/BlueprintCanvas"));
 /* Q-13B: Rhino 9 floating Selection Filter dock (own lazy chunk). */
 const SelectionFilterBar = lazy(() => import("./components/SelectionFilterBar"));
 import type { SelectionFilterState } from "./components/SelectionFilterBar";
+/* Q-23B: type-only — the runtime Grasshopper importer stays lazy
+   (dynamic import in importGrasshopperFile) out of the entry chunk. */
+import type { BlueprintCommentGroup } from "./components/BlueprintCanvas";
 /* Q-20B: Rhino 9 floating Sun & Shadow Study panel (own lazy chunk, so
    SunStudyPanel-*.js splits out of the entry bundle). The pure solar
    engine in rhino/sunStudy is tiny and dependency-free, so App imports
@@ -451,6 +454,10 @@ export default function App() {
   const [autoEval, setAutoEval] = useState(true);
   const [status, setStatus] = useState("Ready — Ctrl+B compiles the blueprint.");
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  /* Q-23B: Blueprint comment groups owned here so Grasshopper imports and
+     project opens can load them into the editor; BlueprintCanvas reports
+     manual edits back through onCommentGroupsChange. */
+  const [blueprintCommentGroups, setBlueprintCommentGroups] = useState<BlueprintCommentGroup[]>([]);
 
   const [displayMode, setDisplayMode] = useState<DisplayMode>("shaded");
   /* Wave R6-4c: CurvatureGraph / Dir / ShowEdges analysis overlays */
@@ -708,6 +715,8 @@ export default function App() {
   const nameSeqRef = useRef<Record<string, number>>({});
   const blueprintFocusRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  /* Q-23B: dedicated Grasshopper picker for the ImportGH command. */
+  const ghFileInputRef = useRef<HTMLInputElement | null>(null);
   /* Q-16B: .openrhino.json project Save/Open. `projectNameRef` is the
      current document name (Save filename); `pendingCommentGroupsRef`
      holds comment groups restored from a project file — BlueprintCanvas
@@ -1029,6 +1038,9 @@ export default function App() {
       if (!id) return false;
       const { getShowcaseBlueprint } = await import("./core/blueprint/showcase");
       const showcaseGraph = getShowcaseBlueprint(id);
+      /* Q-23B: a showcase graph starts with no comment groups. */
+      setBlueprintCommentGroups([]);
+      pendingCommentGroupsRef.current = undefined;
       commit({ graph: showcaseGraph });
       setLayoutMode((prev) => (prev === "viewport" ? "split" : prev));
       const res = await compileGraph(showcaseGraph);
@@ -2361,11 +2373,79 @@ export default function App() {
     [allMeshesNow, commit, log, uniqueCurveName],
   );
 
+  /* ---------------- Q-23B: Grasshopper .gh/.ghx import ----------------
+     The importer module is lazy-loaded with `import()` so its gzip/MAP
+     tables stay out of the entry chunk. A successful import replaces the
+     blueprint graph, loads its comment groups into the editor, switches
+     to the split layout and compiles immediately. */
+  const applyGhImportResult = useCallback(
+    async (
+      ghResult: Awaited<ReturnType<typeof import("./core/blueprint/ghImport").parseGhFile>>,
+    ): Promise<boolean> => {
+      pendingCommentGroupsRef.current = ghResult.commentGroups;
+      setBlueprintCommentGroups(ghResult.commentGroups);
+      commit({ graph: ghResult.graph });
+      projectNameRef.current = ghResult.graph.name;
+      setSelectedNodeId(null);
+      setActivePrompt(null);
+      setLayoutMode((prev) => (prev === "viewport" ? "split" : prev));
+      const res = await compileGraph(ghResult.graph);
+      if (res) setFitSignal((s) => s + 1);
+      for (const warning of ghResult.warnings.slice(0, 5)) {
+        log("error", `ImportGH warning: ${warning}`);
+      }
+      if (ghResult.warnings.length > 5) {
+        log("error", `ImportGH warning: …and ${ghResult.warnings.length - 5} more warning(s).`);
+      }
+      log(
+        res ? "result" : "error",
+        `ImportGH: loaded “${ghResult.graph.name}”` +
+          `${ghResult.sourceName ? ` (${ghResult.sourceName})` : ""} — ` +
+          `${ghResult.graph.nodes.length} nodes (${ghResult.mappedCount} mapped, ` +
+          `${ghResult.unmappedCount} unmapped preserved), ${ghResult.graph.wires.length} wires, ` +
+          `${ghResult.commentGroups.length} comment group(s).`,
+      );
+      setStatus(`Imported Grasshopper “${ghResult.graph.name}”.`);
+      return true;
+    },
+    [commit, compileGraph, log],
+  );
+
+  const importGrasshopperFile = useCallback(
+    async (file: File): Promise<boolean> => {
+      try {
+        const { parseGhFile } = await import("./core/blueprint/ghImport");
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const ghResult = await parseGhFile(bytes, file.name);
+        return await applyGhImportResult(ghResult);
+      } catch (err) {
+        log(
+          "error",
+          `ImportGH: failed to import ${file.name} — ${err instanceof Error ? err.message : String(err)}`,
+        );
+        setStatus(`ImportGH failed: ${file.name}.`);
+        return false;
+      }
+    },
+    [applyGhImportResult, log],
+  );
+
+  const triggerImportGh = useCallback(() => {
+    ghFileInputRef.current?.click();
+    log("info", "ImportGH: choose a Grasshopper .gh or .ghx file.");
+  }, [log]);
+
   const onImportFile = useCallback(
     async (e: ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
       e.target.value = "";
       if (!file) return;
+      /* Q-23B: Grasshopper files picked through the shared Import picker
+         load into the Blueprint editor instead of the CAD importer. */
+      if (/\.(gh|ghx)$/i.test(file.name)) {
+        await importGrasshopperFile(file);
+        return;
+      }
       /* Q-16B: a project file picked through the shared Import picker
          (File > Open routes here) restores the full document. Plain .json
          that is not a project (e.g. glTF) falls through to CAD import. */
@@ -2424,7 +2504,7 @@ export default function App() {
     },
     /* Q-16B: applyOpenRhinoProject is declared below (stable useCallback) —
        intentionally omitted here so the deps array is not evaluated before it. */
-    [handleImportedGeometry, log],
+    [handleImportedGeometry, importGrasshopperFile, log],
   );
 
   /* Q-10B: CAD files dropped onto the 3D viewport — routed through the same
@@ -2442,6 +2522,11 @@ export default function App() {
       }
       for (const file of dropped) {
         try {
+          /* Q-23B: dropped Grasshopper files load into the Blueprint editor. */
+          if (/\.(gh|ghx)$/i.test(file.name)) {
+            await importGrasshopperFile(file);
+            continue;
+          }
           /* Q-16B: dropped project files restore the full document. */
           if (/\.json$/i.test(file.name)) {
             try {
@@ -2484,7 +2569,7 @@ export default function App() {
     },
     /* Q-16B: applyOpenRhinoProject declared below (stable useCallback) —
        see the matching note on onImportFile. */
-    [handleImportedGeometry, log],
+    [handleImportedGeometry, importGrasshopperFile, log],
   );
 
   /* ---------------- Q-16B: .openrhino.json project Save / Open ----------------
@@ -2640,6 +2725,8 @@ export default function App() {
       groupEditCtxRef.current = null;
       setGroupEditCtx(null);
       pendingCommentGroupsRef.current = p.commentGroups;
+      /* Q-23B: restored groups now render in the editor, not just next save. */
+      setBlueprintCommentGroups(p.commentGroups ?? []);
       projectNameRef.current = p.name;
       setSelectedNodeId(null);
       setActivePrompt(null);
@@ -2667,6 +2754,11 @@ export default function App() {
       const file = e.target.files?.[0];
       e.target.value = "";
       if (!file) return;
+      /* Q-23B: a Grasshopper file picked here loads into the Blueprint editor. */
+      if (/\.(gh|ghx)$/i.test(file.name)) {
+        await importGrasshopperFile(file);
+        return;
+      }
       try {
         const raw = await file.text();
         await applyOpenRhinoProject(raw, file.name);
@@ -2674,7 +2766,7 @@ export default function App() {
         log("error", `Open: failed to read ${file.name}.`);
       }
     },
-    [applyOpenRhinoProject, log],
+    [applyOpenRhinoProject, importGrasshopperFile, log],
   );
 
   /* ---------------- command execution ---------------- */
@@ -2700,6 +2792,12 @@ export default function App() {
       }
       if (name === "Open" || name === "OpenProject") {
         triggerOpenProject();
+        return;
+      }
+      /* Q-23B: ImportGH opens the Grasshopper picker (also intercepted in
+         executeRawSingle, since ImportGH is not a catalog entry). */
+      if (name === "ImportGH") {
+        triggerImportGh();
         return;
       }
 
@@ -4869,7 +4967,7 @@ export default function App() {
               ? ".dxf"
               : name === "ImportPLY"
                 ? ".ply"
-                : ".dxf,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.json";
+                : ".dxf,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.json,.gh,.ghx";
         }
         fileInputRef.current?.click();
         log(
@@ -4878,7 +4976,7 @@ export default function App() {
             ? "ImportDXF: choose a .dxf file."
             : name === "ImportPLY"
               ? "ImportPLY: choose a .ply file."
-              : "Import: choose a .obj/.stl/.ply/.dxf/.gltf/.glb/.svg/.off/.3dm file (STEP/IGES import via the FreeCAD Bridge in the desktop app).",
+              : "Import: choose a .obj/.stl/.ply/.dxf/.gltf/.glb/.svg/.off/.3dm file, or a Grasshopper .gh/.ghx file (loads into the Blueprint editor; STEP/IGES import via the FreeCAD Bridge in the desktop app).",
         );
         return;
       }
@@ -7870,6 +7968,15 @@ export default function App() {
           return;
         }
       }
+      /* Q-23B: `ImportGH` is not a catalog entry, so handle it before
+         catalog resolution (exactly like SunOn/SunOff above) — it opens
+         the Grasshopper .gh/.ghx picker for the Blueprint editor. */
+      if (projectToken === "importgh") {
+        log("command", text);
+        setLastCommand("ImportGH");
+        triggerImportGh();
+        return;
+      }
       const parsed = resolveCommandInput(text, rhinoOptionsRef.current.customAliases);
       if (!parsed) {
         const firstToken = text.split(/\s+/)[0] ?? text;
@@ -9401,6 +9508,14 @@ export default function App() {
                 autoEval={autoEval}
                 onAutoEvalChange={setAutoEval}
                 language={lang}
+                commentGroups={blueprintCommentGroups}
+                onCommentGroupsChange={(groups) => {
+                  setBlueprintCommentGroups(groups);
+                  pendingCommentGroupsRef.current = groups;
+                }}
+                onGrasshopperImported={(ghResult) => {
+                  void applyGhImportResult(ghResult);
+                }}
               />
               </Suspense>
             </div>
@@ -9831,11 +9946,24 @@ export default function App() {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".dxf,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.json,.openrhino.json,.blueprint.json"
-        aria-label="Import CAD file or OpenRhino project"
+        accept=".dxf,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.json,.openrhino.json,.blueprint.json,.gh,.ghx"
+        aria-label="Import CAD file, OpenRhino project, or Grasshopper .gh/.ghx file"
         style={{ display: "none" }}
         onChange={(e) => {
           void onImportFile(e);
+        }}
+      />
+      {/* Q-23B: dedicated Grasshopper picker for the ImportGH command */}
+      <input
+        ref={ghFileInputRef}
+        type="file"
+        accept=".gh,.ghx"
+        aria-label="Import Grasshopper .gh or .ghx file"
+        style={{ display: "none" }}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void importGrasshopperFile(file);
         }}
       />
       {/* Q-16B: dedicated project picker for Open / Ctrl+O */}

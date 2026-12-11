@@ -11,6 +11,7 @@ import {
   Save,
   Search,
   Undo2,
+  Upload,
   X,
   ZoomIn,
   ZoomOut,
@@ -27,6 +28,26 @@ import type {
   Wire,
 } from "../types/blueprint";
 import { t } from "../i18n";
+/* Q-23B: human-readability helpers (bilingual titles, capsule, data-flow,
+   wire tooltips, DAG layout, minimap geometry). Pure TS, no DOM cost. */
+import {
+  CAPSULE_STRIP_H,
+  READABILITY_STRIP_H,
+  SUBTITLE_STRIP_H,
+  computeDataFlowHighlight,
+  computeMinimapTransform,
+  dagHierarchicalLayout,
+  describeWire,
+  getMinimapViewportRect,
+  getReadableNodeTitle,
+  parameterSummary,
+  panForMinimapPoint,
+  semanticSubtitle,
+  worldToMinimapPoint,
+} from "../core/blueprint/blueprintReadability";
+/* Q-23B: type-only — the runtime ghImport module stays lazy (dynamic
+   import in importGhFile below) so it never weighs down this chunk. */
+import type { GhImportResult } from "../core/blueprint/ghImport";
 
 /* ------------------------------------------------------------------ */
 /* Constants                                                           */
@@ -262,7 +283,8 @@ export interface NodePositionLike {
 /** Rough rendered height of a node when no spec/graph height is available. */
 export function estimatedNodeHeight(node: NodePositionLike): number {
   const rows = node.params ? Math.max(2, Object.keys(node.params).length) : 3;
-  return HEADER_H + BODY_PAD_TOP + rows * 41 + BODY_PAD_TOP;
+  /* Q-23B: every node now also renders the subtitle + capsule strip. */
+  return HEADER_H + READABILITY_STRIP_H + BODY_PAD_TOP + rows * 41 + BODY_PAD_TOP;
 }
 
 function heightOfNode(
@@ -508,14 +530,15 @@ function nodeHeight(
   node: NodeInstance,
   graph: BlueprintGraph,
 ): number {
-  if (!spec) return HEADER_H + BODY_PAD_TOP + 44 + BODY_PAD_TOP;
+  /* Q-23B: subtitle + parameter-capsule strip sits between header and body. */
+  if (!spec) return HEADER_H + READABILITY_STRIP_H + BODY_PAD_TOP + 44 + BODY_PAD_TOP;
   const inputSum = spec.inputs.reduce(
     (s, p) => s + inputRowHeight(node, p, isConnectedInput(graph, node.id, p.id)),
     0,
   );
   const sliderExtra = hasSliderBody(node) ? SLIDER_BODY_H : 0;
   const outputSum = spec.outputs.length * ROW_LINE_H;
-  return HEADER_H + BODY_PAD_TOP + Math.max(inputSum + sliderExtra, outputSum, 26) + BODY_PAD_TOP;
+  return HEADER_H + READABILITY_STRIP_H + BODY_PAD_TOP + Math.max(inputSum + sliderExtra, outputSum, 26) + BODY_PAD_TOP;
 }
 
 function inputAnchor(
@@ -524,7 +547,7 @@ function inputAnchor(
   node: NodeInstance,
   pinId: string,
 ): { x: number; y: number } {
-  let y = node.position[1] + HEADER_H + BODY_PAD_TOP + 11;
+  let y = node.position[1] + HEADER_H + READABILITY_STRIP_H + BODY_PAD_TOP + 11;
   if (spec) {
     for (const p of spec.inputs) {
       if (p.id === pinId) break;
@@ -542,7 +565,7 @@ function outputAnchor(
   const idx = spec ? spec.outputs.findIndex((p) => p.id === pinId) : 0;
   return {
     x: node.position[0] + NODE_WIDTH - 11,
-    y: node.position[1] + HEADER_H + BODY_PAD_TOP + Math.max(0, idx) * ROW_LINE_H + 11,
+    y: node.position[1] + HEADER_H + READABILITY_STRIP_H + BODY_PAD_TOP + Math.max(0, idx) * ROW_LINE_H + 11,
   };
 }
 
@@ -930,6 +953,17 @@ export interface BlueprintCanvasProps {
   onAutoEvalChange: (v: boolean) => void;
   onPresetSelect?: (preset: BlueprintGraph) => void;
   language?: "en" | "zh-CN";
+  /* Q-23B: externally-owned comment groups (e.g. restored from a project
+     file or a Grasshopper import). When provided, this prop is the source
+     of truth and every internal change is reported back through
+     onCommentGroupsChange; when omitted, groups stay local UI state. */
+  commentGroups?: BlueprintCommentGroup[];
+  onCommentGroupsChange?: (groups: BlueprintCommentGroup[]) => void;
+  /* Q-23B: a .gh/.ghx file was imported via the toolbar button or by
+     dropping it on the canvas. When provided, the parent owns applying
+     the result (graph + comment groups + immediate compile); otherwise
+     the canvas applies it locally through onGraphChange/onCompile. */
+  onGrasshopperImported?: (result: GhImportResult) => void;
 }
 
 type DragState =
@@ -982,7 +1016,34 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const [internalSelected, setInternalSelected] = useState<string | null>(null);
   /* Q-14B: Shift+click multi-selection + UE comment groups (local UI state). */
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [commentGroups, setCommentGroups] = useState<BlueprintCommentGroup[]>([]);
+  /* Q-23B: comment groups may be externally owned (props.commentGroups) —
+     App restores them from project files and Grasshopper imports. The
+     internal state is only the fallback for uncontrolled use; the wrapper
+     setter below keeps both in sync and reports changes upward. */
+  const [internalCommentGroups, setInternalCommentGroups] = useState<BlueprintCommentGroup[]>([]);
+  const commentGroups = props.commentGroups ?? internalCommentGroups;
+  const commentGroupsRef = useRef(commentGroups);
+  commentGroupsRef.current = commentGroups;
+  const setCommentGroups = useCallback(
+    (
+      updater:
+        | BlueprintCommentGroup[]
+        | ((prev: BlueprintCommentGroup[]) => BlueprintCommentGroup[]),
+    ) => {
+      const next =
+        typeof updater === "function" ? updater(commentGroupsRef.current) : updater;
+      commentGroupsRef.current = next;
+      setInternalCommentGroups(next);
+      props.onCommentGroupsChange?.(next);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [props.onCommentGroupsChange],
+  );
+  const [showMinimap, setShowMinimap] = useState(true);
+  const [minimapDragging, setMinimapDragging] = useState(false);
+  const [ghImportNote, setGhImportNote] = useState<string | null>(null);
+  const [ghDragOver, setGhDragOver] = useState(false);
+  const ghFileInputRef = useRef<HTMLInputElement | null>(null);
   const [wireDrag, setWireDrag] = useState<Extract<DragState, { kind: "wire" }> | null>(null);
   const [hoverPin, setHoverPin] = useState<{ node: string; pin: string } | null>(null);
   const [hoverWire, setHoverWire] = useState<string | null>(null);
@@ -1142,6 +1203,65 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     });
     return s;
   }, [result]);
+
+  /* Q-23B: data-flow highlighting — selecting a node emphasizes its whole
+     upstream/downstream neighbourhood and dims everything else. */
+  const dataFlowHighlight = useMemo(
+    () =>
+      computeDataFlowHighlight(
+        graph,
+        selectedIds.length > 0 ? selectedIds : selectedNodeId ? [selectedNodeId] : [],
+      ),
+    [graph, selectedIds, selectedNodeId],
+  );
+
+  /* Q-23B: wire hover tooltip payload (source/target pin names + type). */
+  const hoverWireInfo = useMemo(() => {
+    if (!hoverWire) return null;
+    const wire = graph.wires.find((w) => w.id === hoverWire);
+    return wire ? describeWire(wire, graph, specByKind, language) : null;
+  }, [graph, hoverWire, specByKind, language]);
+
+  /* Q-23B: interactive minimap geometry (bottom-right, toggleable). */
+  const MINIMAP_W = 184;
+  const MINIMAP_H = 124;
+  const minimapHeightForNode = useCallback(
+    (n: NodeInstance) => nodeHeight(specByKind.get(n.kind), n, graph),
+    [graph, specByKind],
+  );
+  const minimapTransform = useMemo(
+    () =>
+      computeMinimapTransform(graph.nodes, { width: MINIMAP_W, height: MINIMAP_H }, {
+        nodeWidth: NODE_WIDTH,
+        heightForNode: minimapHeightForNode,
+        padding: 8,
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [graph.nodes, minimapHeightForNode],
+  );
+  const minimapViewport = useMemo(() => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    const size = { width: rect?.width ?? 800, height: rect?.height ?? 600 };
+    return getMinimapViewportRect(minimapTransform, pan, zoom, size);
+  }, [minimapTransform, pan, zoom]);
+
+  /** Q-23B: click/drag on the minimap pans the main canvas to that point. */
+  const panFromMinimapPointer = (clientX: number, clientY: number, el: HTMLElement) => {
+    const rect = el.getBoundingClientRect();
+    const containerRect = containerRef.current?.getBoundingClientRect();
+    const size = {
+      width: containerRect?.width ?? 800,
+      height: containerRect?.height ?? 600,
+    };
+    const nextPan = panForMinimapPoint(
+      { x: clientX - rect.left, y: clientY - rect.top },
+      minimapTransform,
+      size,
+      zoomRef.current,
+    );
+    panRef.current = nextPan;
+    setPan(nextPan);
+  };
 
   const toWorld = useCallback((clientX: number, clientY: number) => {
     const rect = containerRef.current?.getBoundingClientRect();
@@ -1596,39 +1716,17 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   };
 
   const autoLayout = () => {
+    /* Q-23B: DAG hierarchical layout — topological columns, left to right,
+       generous spacing (columnGap 80 / rowGap 52 in the shared helper). */
     const g = graphRef.current;
-    const depth = new Map<string, number>();
-    g.nodes.forEach((n) => depth.set(n.id, 0));
-    for (let iter = 0; iter < Math.max(1, g.nodes.length); iter++) {
-      let changed = false;
-      g.wires.forEach((w) => {
-        const from = depth.get(w.from_node) ?? 0;
-        const cur = depth.get(w.to_node) ?? 0;
-        if (from + 1 > cur && depth.has(w.to_node)) {
-          depth.set(w.to_node, from + 1);
-          changed = true;
-        }
-      });
-      if (!changed) break;
-    }
-    const byDepth = new Map<number, NodeInstance[]>();
-    g.nodes.forEach((n) => {
-      const d = depth.get(n.id) ?? 0;
-      const arr = byDepth.get(d) ?? [];
-      arr.push(n);
-      byDepth.set(d, arr);
+    const positions = dagHierarchicalLayout(g.nodes, g.wires, {
+      nodeWidth: NODE_WIDTH,
+      columnGap: 80,
+      rowGap: 52,
+      originX: 48,
+      originY: 36,
+      heightForNode: (n) => nodeHeight(specByKind.get(n.kind), n, g),
     });
-    const positions = new Map<string, [number, number]>();
-    Array.from(byDepth.entries())
-      .sort((a, b) => a[0] - b[0])
-      .forEach(([d, nodes]) => {
-        const sorted = [...nodes].sort((a, b) => a.position[1] - b.position[1]);
-        let y = 36;
-        sorted.forEach((n) => {
-          positions.set(n.id, [48 + d * (NODE_WIDTH + 64), y]);
-          y += nodeHeight(specByKind.get(n.kind), n, g) + 30;
-        });
-      });
     onGraphChange({
       ...g,
       nodes: g.nodes.map((n) => ({ ...n, position: positions.get(n.id) ?? n.position })),
@@ -1647,6 +1745,38 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     a.remove();
     URL.revokeObjectURL(url);
   };
+
+  /* Q-23B: lazy Grasshopper import — the ghImport module (gzinflate +
+     mapping tables) only loads when a file is actually picked/dropped, so
+     it stays out of the entry chunk. The parent (App) owns applying the
+     result when onGrasshopperImported is supplied; otherwise apply it
+     locally and compile immediately (App's onGraphChange syncs its graph
+     ref synchronously, so onCompile sees the imported graph). */
+  const importGhFile = useCallback(
+    async (file: File) => {
+      try {
+        const { parseGhFile } = await import("../core/blueprint/ghImport");
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const ghResult = await parseGhFile(bytes, file.name);
+        setGhImportNote(
+          `${ghResult.graph.name}: ${ghResult.mappedCount} mapped · ${ghResult.unmappedCount} unmapped preserved · ${ghResult.warnings.length} warning(s)`,
+        );
+        if (props.onGrasshopperImported) {
+          props.onGrasshopperImported(ghResult);
+        } else {
+          onGraphChangeRef.current(ghResult.graph);
+          setCommentGroups(ghResult.commentGroups);
+          void onCompile();
+        }
+      } catch (err) {
+        setGhImportNote(
+          `Import .gh/.ghx failed for ${file.name}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [onCompile, setCommentGroups],
+  );
 
   /* ---------------- pin rendering ---------------- */
   const renderPin = (node: NodeInstance, pin: PinDef, direction: "Input" | "Output") => {
@@ -2045,15 +2175,62 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         <button type="button" className="bp-btn" onClick={saveJson} title="Download graph as .orbp JSON">
           <Save size={14} /> {t(language, "blueprint.export", "Save .orbp")}
         </button>
+        <button
+          type="button"
+          className="bp-btn"
+          onClick={() => ghFileInputRef.current?.click()}
+          title="Import a Grasshopper .gh / .ghx file (or drop one onto the canvas)"
+        >
+          <Upload size={14} /> Import .gh/.ghx
+        </button>
+        <button
+          type="button"
+          className={`bp-btn${showMinimap ? " is-on" : ""}`}
+          aria-pressed={showMinimap}
+          onClick={() => setShowMinimap((v) => !v)}
+          title="Toggle the interactive minimap (bottom-right)"
+        >
+          Minimap
+        </button>
+        <input
+          ref={ghFileInputRef}
+          type="file"
+          accept=".gh,.ghx"
+          aria-label="Import Grasshopper .gh or .ghx file"
+          style={{ display: "none" }}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) void importGhFile(file);
+          }}
+        />
       </div>
 
       {/* ---------- Canvas ---------- */}
       <div
         className="bp-canvas"
         ref={containerRef}
-        style={bgStyle}
+        style={{
+          ...bgStyle,
+          outline: ghDragOver ? "2px dashed #38bdf8" : undefined,
+          outlineOffset: ghDragOver ? -6 : undefined,
+        }}
         onPointerDown={onCanvasPointerDown}
         onContextMenu={onCanvasContextMenu}
+        onDragOver={(e) => {
+          if ([...e.dataTransfer.types].includes("Files")) {
+            e.preventDefault();
+            setGhDragOver(true);
+          }
+        }}
+        onDragLeave={() => setGhDragOver(false)}
+        onDrop={(e) => {
+          const ghFile = [...e.dataTransfer.files].find((f) => /\.(gh|ghx)$/i.test(f.name));
+          setGhDragOver(false);
+          if (!ghFile) return;
+          e.preventDefault();
+          void importGhFile(ghFile);
+        }}
       >
         <div
           className="bp-world"
@@ -2142,8 +2319,18 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               const color = PIN_COLORS[pType];
               const isExec = pType === "Exec";
               const isHover = hoverWire === w.id;
+              /* Q-23B: data-flow dimming + hover tooltip text (native <title>
+                 plus the pill rendered below the world layer). */
+              const inFlow = !dataFlowHighlight.active || dataFlowHighlight.wireIds.has(w.id);
+              const toPin = toSpec?.inputs.find((p) => p.id === w.to_pin);
+              const wireTitle = `${getReadableNodeTitle(fromNode, fromSpec, language)} · ${
+                fromPin?.name ?? w.from_pin
+              } (${pType}) → ${getReadableNodeTitle(toNode, toSpec, language)} · ${
+                toPin?.name ?? w.to_pin
+              } (${pType})`;
               return (
                 <g key={w.id}>
+                  <title>{wireTitle}</title>
                   <path
                     d={d}
                     className="bp-wire-hit"
@@ -2163,8 +2350,16 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                     className={`bp-wire${isExec ? " bp-wire--exec" : ""}`}
                     style={{
                       stroke: isExec ? "#f5f7fa" : color,
-                      strokeWidth: isExec ? (isHover ? 5 : 3.5) : isHover ? 4.5 : 3,
-                      opacity: isHover ? 1 : 0.92,
+                      strokeWidth: isExec
+                        ? isHover || inFlow
+                          ? 5
+                          : 3.5
+                        : isHover
+                          ? 4.5
+                          : inFlow && dataFlowHighlight.active
+                            ? 4
+                            : 3,
+                      opacity: isHover ? 1 : inFlow ? 0.92 : 0.15,
                       strokeDasharray: LIST_TYPES.includes(pType) ? "7 4" : undefined,
                     }}
                   />
@@ -2194,11 +2389,38 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             const spec = specByKind.get(node.kind);
             const isSelected = node.id === selectedNodeId || selectedIds.includes(node.id);
             const hasError = errorNodeIds.has(node.id);
+            /* Q-23B readability: bilingual title + semantic subtitle +
+               one-line parameter capsule on every node. */
+            const readableTitle = getReadableNodeTitle(node, spec, language);
+            const subtitle = semanticSubtitle(node, spec, language);
+            const capsule = parameterSummary(node, spec, language);
+            const flowState = dataFlowHighlight.upstreamNodeIds.has(node.id)
+              ? "upstream"
+              : dataFlowHighlight.downstreamNodeIds.has(node.id)
+                ? "downstream"
+                : isSelected
+                  ? "selected"
+                  : "other";
+            const flowDimmed = dataFlowHighlight.active && !dataFlowHighlight.nodeIds.has(node.id);
             return (
               <div
                 key={node.id}
                 className={`bp-node${isSelected ? " is-selected" : ""}${hasError ? " is-error" : ""}`}
-                style={{ left: node.position[0], top: node.position[1], width: NODE_WIDTH }}
+                data-bp-flow={flowState}
+                style={{
+                  left: node.position[0],
+                  top: node.position[1],
+                  width: NODE_WIDTH,
+                  opacity: flowDimmed ? 0.45 : 1,
+                  outline: flowDimmed
+                    ? undefined
+                    : flowState === "upstream"
+                      ? "1.5px solid #38bdf8"
+                      : flowState === "downstream"
+                        ? "1.5px solid #a78bfa"
+                        : undefined,
+                  outlineOffset: 1,
+                }}
                 onPointerDown={(e) => handleNodePointerSelect(e, node)}
               >
                 <div
@@ -2207,10 +2429,49 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                   title={`${node.kind}${spec ? ` — ${spec.description}` : ""}`}
                   onPointerDown={(e) => startNodeDrag(e, node)}
                 >
-                  <span className="bp-node__title">{node.label || spec?.title || node.kind}</span>
+                  <span className="bp-node__title">{readableTitle}</span>
                   {spec?.is_pure && <span className="bp-node__badge">PURE</span>}
                   {!spec?.is_pure && spec && <span className="bp-node__badge bp-node__badge--exec">EXEC</span>}
                   {hasError && <span className="bp-node__badge bp-node__badge--err">ERR</span>}
+                </div>
+                <div
+                  className="bp-node__subtitle"
+                  title={subtitle}
+                  style={{
+                    height: SUBTITLE_STRIP_H,
+                    padding: "2px 10px 0",
+                    fontSize: 10,
+                    lineHeight: "12px",
+                    color: "#cbd5e1",
+                    opacity: 0.85,
+                    whiteSpace: "nowrap",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                  }}
+                >
+                  {subtitle}
+                </div>
+                <div
+                  className="bp-node__capsule"
+                  title={capsule}
+                  style={{
+                    height: CAPSULE_STRIP_H,
+                    margin: "2px 8px 4px",
+                    padding: "3px 8px",
+                    boxSizing: "border-box",
+                    borderRadius: 999,
+                    background: "rgba(255,255,255,0.08)",
+                    border: "1px solid rgba(255,255,255,0.12)",
+                    fontSize: 11,
+                    lineHeight: "14px",
+                    fontFamily: "var(--mono, ui-monospace, monospace)",
+                    textAlign: "center",
+                    whiteSpace: "nowrap",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                  }}
+                >
+                  {capsule}
                 </div>
 
                 <div className="bp-node__body">
@@ -2417,6 +2678,127 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           </div>
         )}
 
+        {/* Q-23B: wire hover tooltip pill (source/target pins + type badge) */}
+        {hoverWireInfo && (
+          <div
+            className="bp-wire-tooltip"
+            role="tooltip"
+            style={{
+              position: "absolute",
+              top: 10,
+              left: "50%",
+              transform: "translateX(-50%)",
+              zIndex: 30,
+              pointerEvents: "none",
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              maxWidth: "min(720px, calc(100% - 24px))",
+              padding: "5px 12px",
+              borderRadius: 999,
+              background: "rgba(13,17,23,0.92)",
+              border: "1px solid rgba(255,255,255,0.18)",
+              color: "#e2e8f0",
+              fontSize: 12,
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+            }}
+          >
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{hoverWireInfo.text}</span>
+            <span
+              style={{
+                flexShrink: 0,
+                padding: "1px 7px",
+                borderRadius: 999,
+                fontSize: 10,
+                fontWeight: 700,
+                color: "#0b0f14",
+                background: PIN_COLORS[hoverWireInfo.pinType],
+              }}
+            >
+              {hoverWireInfo.typeBadge}
+            </span>
+          </div>
+        )}
+
+        {/* Q-23B: interactive minimap, bottom-right (click/drag pans) */}
+        {showMinimap && graph.nodes.length > 0 && (
+          <div
+            className="bp-minimap"
+            data-bp-minimap="1"
+            title="Minimap — click or drag to pan"
+            style={{
+              position: "absolute",
+              right: 12,
+              bottom: 52,
+              width: MINIMAP_W,
+              height: MINIMAP_H,
+              zIndex: 25,
+              borderRadius: 8,
+              background: "rgba(13,17,23,0.88)",
+              border: "1px solid rgba(255,255,255,0.18)",
+              overflow: "hidden",
+              touchAction: "none",
+              cursor: "grab",
+            }}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              if (e.button !== 0) return;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              setMinimapDragging(true);
+              panFromMinimapPointer(e.clientX, e.clientY, e.currentTarget);
+            }}
+            onPointerMove={(e) => {
+              if (minimapDragging) panFromMinimapPointer(e.clientX, e.clientY, e.currentTarget);
+            }}
+            onPointerUp={(e) => {
+              setMinimapDragging(false);
+              try {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              } catch {
+                /* pointer already released */
+              }
+            }}
+            onPointerCancel={() => setMinimapDragging(false)}
+          >
+            <svg width={MINIMAP_W} height={MINIMAP_H} style={{ display: "block", pointerEvents: "none" }}>
+              {graph.nodes.map((n) => {
+                const p = worldToMinimapPoint({ x: n.position[0], y: n.position[1] }, minimapTransform);
+                const h = minimapHeightForNode(n) * minimapTransform.scale;
+                const fill = dataFlowHighlight.active
+                  ? dataFlowHighlight.nodeIds.has(n.id)
+                    ? "#38bdf8"
+                    : "#475569"
+                  : n.id === selectedNodeId
+                    ? "#f8fafc"
+                    : "#94a3b8";
+                return (
+                  <rect
+                    key={n.id}
+                    x={p.x}
+                    y={p.y}
+                    width={Math.max(2, NODE_WIDTH * minimapTransform.scale)}
+                    height={Math.max(2, h)}
+                    rx={1.5}
+                    fill={fill}
+                    opacity={0.9}
+                  />
+                );
+              })}
+              <rect
+                x={minimapViewport.x}
+                y={minimapViewport.y}
+                width={Math.max(4, minimapViewport.width)}
+                height={Math.max(4, minimapViewport.height)}
+                fill="none"
+                stroke="#f0c438"
+                strokeWidth={1.25}
+              />
+            </svg>
+          </div>
+        )}
+
         {/* ---------- Overlay chips ---------- */}
         <div className="bp-footer">
           <div
@@ -2424,6 +2806,21 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             title={`${graph.nodes.length} nodes · ${graph.wires.length} wires · Del: remove · Click wire: cut`}
           >
             <span className="bp-overlay__stats">{graph.nodes.length} nodes · {graph.wires.length} wires{commentGroups.length > 0 ? ` · ${commentGroups.length} comment box(es)` : ""}</span>
+            {ghImportNote && (
+              <span
+                className="bp-overlay__gh"
+                title={ghImportNote}
+                style={{
+                  color: "#fbbf24",
+                  maxWidth: 420,
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                }}
+              >
+                {ghImportNote}
+              </span>
+            )}
             {selectedIds.length > 1 ? (
               <span className="bp-overlay__sel">{selectedIds.length} selected</span>
             ) : selectedNodeId && (

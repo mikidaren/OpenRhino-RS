@@ -19,10 +19,12 @@ pub mod parametric_arch_v9;
 pub mod rhino8_ops;
 pub mod solid;
 pub mod solar_and_data_v9;
+pub mod space_syntax_v9;
 pub mod solid_edit_r6;
 pub mod subobject;
 pub mod sweep;
 pub mod transform_r6;
+pub mod una_urban_v9;
 
 pub use arch::*;
 pub use arch_engineering_v9::*;
@@ -40,10 +42,12 @@ pub use parametric_arch_v9::*;
 pub use rhino8_ops::*;
 pub use solar_and_data_v9::*;
 pub use solid::*;
+pub use space_syntax_v9::*;
 pub use solid_edit_r6::*;
 pub use subobject::*;
 pub use sweep::*;
 pub use transform_r6::*;
+pub use una_urban_v9::*;
 
 #[derive(Debug, thiserror::Error)]
 pub enum GeomError {
