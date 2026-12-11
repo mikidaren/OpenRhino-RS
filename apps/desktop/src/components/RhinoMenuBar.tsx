@@ -67,6 +67,8 @@ const MENUS: MenuSpec[] = [
       { en: "Showcase: Fluted Tower (SOM 28&7)", zh: "案例：槽纹陶土商业塔楼", showcase: "som", command: "ShowcaseSom" },
       { en: "V9 Catenary Pavilion", zh: "V9 悬链线亭", showcase: "catenary_pavilion", command: "ShowcaseCatenaryPavilion" },
       { en: "V9 SubD MultiPipe Canopy", zh: "V9 SubD 多管天棚", showcase: "multipipe_canopy", command: "ShowcaseMultipipeCanopy" },
+      { en: "Voronoi Geodesic Pavilion", zh: "Voronoi 测地线亭", showcase: "voronoi_pavilion", command: "ShowcaseVoronoiPavilion" },
+      { en: "Diagrid Waffle Tower", zh: "斜格华夫塔楼", showcase: "diagrid_tower", command: "ShowcaseDiagridTower" },
       { en: "Options…", zh: "选项…", action: "options", shortcut: "Ctrl+," },
     ],
   },

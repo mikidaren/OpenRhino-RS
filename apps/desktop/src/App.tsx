@@ -890,7 +890,11 @@ export default function App() {
                   ? "catenary_pavilion"
                   : cmd === "ShowcaseMultipipeCanopy"
                     ? "multipipe_canopy"
-                    : null;
+                    : cmd === "ShowcaseVoronoiPavilion"
+                      ? "voronoi_pavilion"
+                      : cmd === "ShowcaseDiagridTower"
+                        ? "diagrid_tower"
+                        : null;
       if (!id) return false;
       const { getShowcaseBlueprint } = await import("./core/blueprint/showcase");
       const showcaseGraph = getShowcaseBlueprint(id);
@@ -933,6 +937,12 @@ export default function App() {
           break;
         case "multipipe_canopy":
           void loadShowcase("ShowcaseMultipipeCanopy");
+          break;
+        case "voronoi_pavilion":
+          void loadShowcase("ShowcaseVoronoiPavilion");
+          break;
+        case "diagrid_tower":
+          void loadShowcase("ShowcaseDiagridTower");
           break;
       }
     },
@@ -6991,7 +7001,9 @@ export default function App() {
         name === "ShowcaseUnite" ||
         name === "ShowcaseSom" ||
         name === "ShowcaseCatenaryPavilion" ||
-        name === "ShowcaseMultipipeCanopy"
+        name === "ShowcaseMultipipeCanopy" ||
+        name === "ShowcaseVoronoiPavilion" ||
+        name === "ShowcaseDiagridTower"
       ) {
         await loadShowcase(name);
         return;
@@ -7129,7 +7141,11 @@ export default function App() {
                   ? "ShowcaseCatenaryPavilion"
                   : showcaseToken.toLowerCase() === "showcasemultipipecanopy"
                     ? "ShowcaseMultipipeCanopy"
-                    : null;
+                    : showcaseToken.toLowerCase() === "showcasevoronoipavilion"
+                      ? "ShowcaseVoronoiPavilion"
+                      : showcaseToken.toLowerCase() === "showcasediagridtower"
+                        ? "ShowcaseDiagridTower"
+                        : null;
       if (showcaseCmd) {
         log("command", text);
         setLastCommand(showcaseCmd);

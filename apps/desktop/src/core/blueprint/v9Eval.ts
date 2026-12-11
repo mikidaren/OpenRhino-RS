@@ -1582,6 +1582,690 @@ function srfCurvatureOutputs(inputs: Inputs): Record<string, PinValue> {
 /* Dispatcher                                                            */
 /* ===================================================================== */
 
+/* ===================================================================== */
+/* Q-15B: parametric architecture (200-node milestone, Spec Q-15A parity) */
+/* ===================================================================== */
+
+function defaultGridPoints2D(minx: number, miny: number, maxx: number, maxy: number, z: number): Pt[] {
+  const pts: Pt[] = [];
+  for (let iy = 0; iy < 3; iy += 1) {
+    for (let ix = 0; ix < 3; ix += 1) {
+      pts.push([
+        minx + (maxx - minx) * ((ix + 0.5) / 3) + (iy % 2 === 0 ? 0.15 : -0.12) * (maxx - minx) * 0.1,
+        miny + (maxy - miny) * ((iy + 0.5) / 3),
+        z,
+      ] as Pt);
+    }
+  }
+  return pts;
+}
+
+function voronoiCurves2D(inputs: Inputs): CurveData[] {
+  const bmin = vec(inputs, "bounds_min", { x: -10, y: -10, z: 0 });
+  const bmax = vec(inputs, "bounds_max", { x: 10, y: 10, z: 0 });
+  const minx = Math.min(bmin.x, bmax.x);
+  const maxx = Math.max(bmin.x, bmax.x);
+  const miny = Math.min(bmin.y, bmax.y);
+  const maxy = Math.max(bmin.y, bmax.y);
+  const z = bmin.z;
+  let sites = vec3ListOf(inputs, "sites").map((p) => ({
+    x: Math.min(maxx, Math.max(minx, p.x)),
+    y: Math.min(maxy, Math.max(miny, p.y)),
+  }));
+  if (sites.length === 0) {
+    sites = defaultGridPoints2D(minx, miny, maxx, maxy, z).map((p) => ({ x: p[0] as number, y: p[1] as number }));
+  }
+  const clipBisector = (poly: Array<[number, number]>, si: { x: number; y: number }, sj: { x: number; y: number }): Array<[number, number]> => {
+    if (poly.length === 0) return poly;
+    const mx = (si.x + sj.x) / 2;
+    const my = (si.y + sj.y) / 2;
+    const dx = sj.x - si.x;
+    const dy = sj.y - si.y;
+    const side = (p: [number, number]): number => (p[0] - mx) * dx + (p[1] - my) * dy;
+    const out: Array<[number, number]> = [];
+    for (let i = 0; i < poly.length; i += 1) {
+      const cur = poly[i] as [number, number];
+      const prev = poly[(i + poly.length - 1) % poly.length] as [number, number];
+      const sc = side(cur);
+      const sp = side(prev);
+      const curIn = sc <= 1e-12;
+      const prevIn = sp <= 1e-12;
+      if (curIn !== prevIn) {
+        const t = Math.abs(sc - sp) > 1e-15 ? sp / (sp - sc) : 0.5;
+        out.push([prev[0] + (cur[0] - prev[0]) * t, prev[1] + (cur[1] - prev[1]) * t]);
+      }
+      if (curIn) out.push(cur);
+    }
+    return out;
+  };
+  const curves: CurveData[] = [];
+  sites.forEach((si) => {
+    let poly: Array<[number, number]> = [[minx, miny], [maxx, miny], [maxx, maxy], [minx, maxy]];
+    for (const sj of sites) {
+      if (sj === si) continue;
+      poly = clipBisector(poly, si, sj);
+      if (poly.length === 0) break;
+    }
+    if (poly.length >= 3) {
+      curves.push({
+        points: poly.map(([x, y]) => ({ x, y, z })),
+        closed: true,
+        kind: "Polyline",
+      });
+    }
+  });
+  return curves;
+}
+
+function circumcircleContains(a: Pt, b: Pt, c: Pt, d: Pt): boolean {
+  const ax = (a[0] as number) - (d[0] as number);
+  const ay = (a[1] as number) - (d[1] as number);
+  const bx = (b[0] as number) - (d[0] as number);
+  const by = (b[1] as number) - (d[1] as number);
+  const cx = (c[0] as number) - (d[0] as number);
+  const cy = (c[1] as number) - (d[1] as number);
+  const det = (ax * ax + ay * ay) * (bx * cy - cx * by)
+    - (bx * bx + by * by) * (ax * cy - cx * ay)
+    + (cx * cx + cy * cy) * (ax * by - bx * ay);
+  const orient = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  if (Math.abs(orient) < 1e-15) return false;
+  return orient > 0 ? det > 1e-12 : det < -1e-12;
+}
+
+function delaunayMesh(inputs: Inputs): TriMeshData {
+  let pts = vec3ListOf(inputs, "points").map(toPt);
+  if (pts.length < 3) {
+    pts = Array.from({ length: 6 }, (_, i) => {
+      const a = (i / 6) * Math.PI * 2;
+      return [5 * Math.cos(a), 5 * Math.sin(a), 0] as Pt;
+    });
+    pts.push([0, 0, 1] as Pt);
+  }
+  const xs = pts.map((p) => p[0] as number);
+  const ys = pts.map((p) => p[1] as number);
+  const minx = Math.min(...xs);
+  const maxx = Math.max(...xs);
+  const miny = Math.min(...ys);
+  const maxy = Math.max(...ys);
+  const span = Math.max(maxx - minx, maxy - miny, 1) * 20;
+  const cx = (minx + maxx) / 2;
+  const cy = (miny + maxy) / 2;
+  const sup: Pt[] = [
+    [cx - span, cy - span, 0] as Pt,
+    [cx + span, cy - span, 0] as Pt,
+    [cx, cy + span, 0] as Pt,
+  ];
+  const all: Pt[] = [...pts, ...sup];
+  const nReal = pts.length;
+  const orient2 = (t: [number, number, number]): [number, number, number] => {
+    const a = all[t[0]] as Pt;
+    const b = all[t[1]] as Pt;
+    const c = all[t[2]] as Pt;
+    const orient = ((b[0] as number) - (a[0] as number)) * ((c[1] as number) - (a[1] as number))
+      - ((b[1] as number) - (a[1] as number)) * ((c[0] as number) - (a[0] as number));
+    return orient < 0 ? [t[0], t[2], t[1]] as [number, number, number] : t;
+  };
+  const area2 = (t: [number, number, number]): number => {
+    const a = all[t[0]] as Pt;
+    const b = all[t[1]] as Pt;
+    const c = all[t[2]] as Pt;
+    return Math.abs(((b[0] as number) - (a[0] as number)) * ((c[1] as number) - (a[1] as number))
+      - ((b[1] as number) - (a[1] as number)) * ((c[0] as number) - (a[0] as number)));
+  };
+  let tris: Array<[number, number, number]> = [orient2([nReal, nReal + 1, nReal + 2])];
+  for (let pi = 0; pi < nReal; pi += 1) {
+    const p = all[pi] as Pt;
+    const badIdx: number[] = [];
+    tris.forEach((t, ti) => {
+      if (circumcircleContains(all[t[0]] as Pt, all[t[1]] as Pt, all[t[2]] as Pt, p)) badIdx.push(ti);
+    });
+    if (badIdx.length === 0) continue;
+    const badSet = new Set(badIdx);
+    const edgeCount = new Map<string, { a: number; b: number; count: number }>();
+    badIdx.forEach((ti) => {
+      const t = tris[ti] as [number, number, number];
+      for (let e = 0; e < 3; e += 1) {
+        const a = t[e] as number;
+        const b = t[(e + 1) % 3] as number;
+        const key = a < b ? `${a}_${b}` : `${b}_${a}`;
+        const entry = edgeCount.get(key);
+        if (entry) entry.count += 1;
+        else edgeCount.set(key, { a, b, count: 1 });
+      }
+    });
+    tris = tris.filter((_, ti) => !badSet.has(ti));
+    for (const entry of edgeCount.values()) {
+      if (entry.count === 1) tris.push([entry.a, entry.b, pi] as [number, number, number]);
+    }
+    tris = tris.map(orient2).filter((t) => area2(t) > 1e-12);
+  }
+  const mesh = emptyMeshData("Delaunay Mesh");
+  for (const t of tris) {
+    if (t.some((i) => i >= nReal)) continue;
+    addTri(mesh, copyPt(all[t[0]] as Pt), copyPt(all[t[1]] as Pt), copyPt(all[t[2]] as Pt));
+  }
+  return mesh;
+}
+
+function convexHull3DMesh(inputs: Inputs): TriMeshData {
+  const seen = new Map<string, Pt>();
+  for (const p of vec3ListOf(inputs, "points").map(toPt)) {
+    seen.set(`${p[0].toFixed(4)},${p[1].toFixed(4)},${p[2].toFixed(4)}`, p);
+  }
+  let pts = [...seen.values()];
+  if (pts.length < 4) {
+    pts = [
+      [0, 0, 0] as Pt, [4, 0, 0] as Pt, [0, 4, 0] as Pt, [0, 0, 4] as Pt,
+    ];
+  }
+  interface PlaneRec { n: Pt; d: number; idx: Set<number> }
+  const planes = new Map<string, PlaneRec>();
+  for (let i = 0; i < pts.length; i += 1) {
+    for (let j = i + 1; j < pts.length; j += 1) {
+      for (let k = j + 1; k < pts.length; k += 1) {
+        const a = pts[i] as Pt;
+        const b = pts[j] as Pt;
+        const c = pts[k] as Pt;
+        let n = crossPt(subPt(b, a), subPt(c, a));
+        const len = lengthPt(n);
+        if (len < 1e-12) continue;
+        n = scalePt(n, 1 / len);
+        const d = dotPt(n, a);
+        let ok = true;
+        const onIdx: number[] = [];
+        pts.forEach((p, idx) => {
+          const v = dotPt(n, p) - d;
+          if (v > 1e-7) ok = false;
+          else if (Math.abs(v) <= 1e-7) onIdx.push(idx);
+        });
+        if (!ok || onIdx.length < 3) continue;
+        const key = `${n[0].toFixed(4)},${n[1].toFixed(4)},${n[2].toFixed(4)}|${d.toFixed(4)}`;
+        const rec = planes.get(key);
+        if (rec) onIdx.forEach((idx) => rec.idx.add(idx));
+        else planes.set(key, { n, d, idx: new Set(onIdx) });
+      }
+    }
+  }
+  const mesh = emptyMeshData("Convex Hull 3D");
+  for (const rec of planes.values()) {
+    const onPts = [...rec.idx].map((i) => pts[i] as Pt);
+    if (onPts.length < 3) continue;
+    const cen = centroidPt(onPts);
+    const u = perpOf(rec.n);
+    const v = normalizePt(crossPt(rec.n, u), [0, 1, 0]);
+    const sorted = [...onPts].sort((p, q) =>
+      Math.atan2(dotPt(subPt(p, cen), v), dotPt(subPt(p, cen), u))
+      - Math.atan2(dotPt(subPt(q, cen), v), dotPt(subPt(q, cen), u)));
+    for (let i = 1; i + 1 < sorted.length; i += 1) {
+      addTri(mesh, sorted[0] as Pt, sorted[i] as Pt, sorted[i + 1] as Pt);
+    }
+  }
+  return mesh;
+}
+
+function addStrut(mesh: TriMeshData, a: Pt, b: Pt, radius: number, segs = 6): void {
+  const axis = normalizePt(subPt(b, a), [0, 0, 1]);
+  const u = perpOf(axis, [0, 0, 1]);
+  const v = normalizePt(crossPt(axis, u), [0, 1, 0]);
+  const ringA: Pt[] = [];
+  const ringB: Pt[] = [];
+  for (let i = 0; i < segs; i += 1) {
+    const th = (i / segs) * Math.PI * 2;
+    const off = addPt(scalePt(u, Math.cos(th) * radius), scalePt(v, Math.sin(th) * radius));
+    ringA.push(addPt(a, off));
+    ringB.push(addPt(b, off));
+  }
+  for (let i = 0; i < segs; i += 1) {
+    const j = (i + 1) % segs;
+    addQuad(mesh, ringA[i] as Pt, ringB[i] as Pt, ringB[j] as Pt, ringA[j] as Pt);
+    addTri(mesh, a, ringA[j] as Pt, ringA[i] as Pt);
+    addTri(mesh, b, ringB[i] as Pt, ringB[j] as Pt);
+  }
+}
+
+function diagridFrameMesh(inputs: Inputs): TriMeshData {
+  const rb = Math.max(0.1, positiveOr(num(inputs, "radius_bottom", 8), 8));
+  const rt = Math.max(0.1, positiveOr(num(inputs, "radius_top", 5), 5));
+  const height = Math.max(0.1, positiveOr(num(inputs, "height", 30), 30));
+  const uDivs = clampInt(int(inputs, "u_divisions", 12), 3, 48);
+  const vDivs = clampInt(int(inputs, "v_divisions", 6), 1, 32);
+  const memberR = Math.max(0.01, positiveOr(num(inputs, "member_radius", 0.25), 0.25));
+  const nodeAt = (row: number, col: number): Pt => {
+    const t = row / vDivs;
+    const r = rb + (rt - rb) * t;
+    const a = (col / uDivs) * Math.PI * 2;
+    return [r * Math.cos(a), r * Math.sin(a), height * t] as Pt;
+  };
+  const mesh = emptyMeshData("Diagrid Frame");
+  for (let row = 0; row < vDivs; row += 1) {
+    for (let col = 0; col < uDivs; col += 1) {
+      const a = nodeAt(row, col);
+      const b = nodeAt(row, col + 1);
+      const c = nodeAt(row + 1, col);
+      const d = nodeAt(row + 1, col + 1);
+      addStrut(mesh, a, c, memberR);
+      addStrut(mesh, a, d, memberR);
+      addStrut(mesh, b, c, memberR);
+      addStrut(mesh, a, b, memberR);
+    }
+  }
+  for (let col = 0; col < uDivs; col += 1) {
+    addStrut(mesh, nodeAt(vDivs, col), nodeAt(vDivs, col + 1), memberR);
+  }
+  return mesh;
+}
+
+function waffleRibsMesh(inputs: Inputs): TriMeshData {
+  let mesh = geomOf(inputs, "geometry");
+  if (mesh.positions.length === 0) mesh = makeBox(10, 10, 1, { x: 0, y: 0, z: 0.5 });
+  const bounds = boundsOf(mesh);
+  const out = emptyMeshData("Waffle Ribs");
+  if (!bounds) return out;
+  const nx = clampInt(int(inputs, "nx", 5), 1, 24);
+  const ny = clampInt(int(inputs, "ny", 5), 1, 24);
+  const thick = Math.max(0.01, positiveOr(num(inputs, "thickness", 0.15), 0.15));
+  const minx = bounds.min[0] as number;
+  const maxx = bounds.max[0] as number;
+  const miny = bounds.min[1] as number;
+  const maxy = bounds.max[1] as number;
+  const minz = bounds.min[2] as number;
+  const topZ = bounds.max[2] as number;
+  const samples = 17;
+  const topAt = (x: number, y: number): Pt => {
+    const hit = rayHitOnMesh(mesh, [x, y, topZ + 1] as Pt, [0, 0, -1] as Pt);
+    if (hit) return hit;
+    return closestPointOnMesh(mesh, [x, y, topZ] as Pt).point;
+  };
+  const addRibWall = (tops: Pt[], axisIsX: boolean): void => {
+    const off: Pt = axisIsX ? [thick / 2, 0, 0] : [0, thick / 2, 0];
+    const negOff = scalePt(off, -1);
+    const topA = tops.map((p) => addPt(p, negOff));
+    const topB = tops.map((p) => addPt(p, off));
+    const botA = topA.map((p) => [p[0] as number, p[1] as number, minz] as Pt);
+    const botB = topB.map((p) => [p[0] as number, p[1] as number, minz] as Pt);
+    for (let i = 0; i + 1 < tops.length; i += 1) {
+      addQuad(out, topA[i] as Pt, topA[i + 1] as Pt, botA[i + 1] as Pt, botA[i] as Pt);
+      addQuad(out, topB[i + 1] as Pt, topB[i] as Pt, botB[i] as Pt, botB[i + 1] as Pt);
+      addQuad(out, topA[i] as Pt, topB[i] as Pt, topB[i + 1] as Pt, topA[i + 1] as Pt);
+      addQuad(out, botA[i + 1] as Pt, botB[i + 1] as Pt, botB[i] as Pt, botA[i] as Pt);
+    }
+    addQuad(out, topA[0] as Pt, botA[0] as Pt, botB[0] as Pt, topB[0] as Pt);
+    const last = tops.length - 1;
+    addQuad(out, botA[last] as Pt, botB[last] as Pt, topB[last] as Pt, topA[last] as Pt);
+  };
+  for (let i = 0; i < nx; i += 1) {
+    const x = minx + ((i + 1) / (nx + 1)) * (maxx - minx);
+    const tops: Pt[] = [];
+    for (let s = 0; s < samples; s += 1) {
+      const y = miny + (s / (samples - 1)) * (maxy - miny);
+      tops.push(topAt(x, y));
+    }
+    addRibWall(tops, true);
+  }
+  for (let j = 0; j < ny; j += 1) {
+    const y = miny + ((j + 1) / (ny + 1)) * (maxy - miny);
+    const tops: Pt[] = [];
+    for (let s = 0; s < samples; s += 1) {
+      const x = minx + (s / (samples - 1)) * (maxx - minx);
+      tops.push(topAt(x, y));
+    }
+    addRibWall(tops, false);
+  }
+  return out;
+}
+
+function attractorFieldOutputs(inputs: Inputs): Record<string, PinValue> {
+  const points = vec3ListOf(inputs, "points");
+  const attractors = vec3ListOf(inputs, "attractors");
+  const radius = Math.max(1e-9, Math.abs(finiteOr(num(inputs, "radius", 10), 10)));
+  const minVal = finiteOr(num(inputs, "min_val", 0), 0);
+  const maxVal = finiteOr(num(inputs, "max_val", 1), 1);
+  const attPts = attractors.map(toPt);
+  const values = points.map((p) => {
+    if (attPts.length === 0) return minVal;
+    let dmin = Infinity;
+    for (const a of attPts) dmin = Math.min(dmin, lengthPt(subPt(toPt(p), a)));
+    const t = Math.min(1, Math.max(0, 1 - dmin / radius));
+    return minVal + (maxVal - minVal) * t;
+  });
+  return { values: { kind: "FloatList", value: values } };
+}
+
+function geodesicDomeMesh(inputs: Inputs): TriMeshData {
+  const center = toPt(vec(inputs, "center"));
+  const radius = Math.max(0.01, positiveOr(num(inputs, "radius", 6), 6));
+  const freq = clampInt(int(inputs, "frequency", 2), 1, 5);
+  const t = (1 + Math.sqrt(5)) / 2;
+  const raw: Pt[] = [
+    [-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0],
+    [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t],
+    [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1],
+  ].map((p) => {
+    const v = normalizePt(p as Pt, [0, 0, 1]);
+    return addPt(center, scalePt(v, radius));
+  });
+  let faces: Array<[Pt, Pt, Pt]> = [
+    [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
+    [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+    [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
+    [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
+  ].map(([a, b, c]) => [raw[a] as Pt, raw[b] as Pt, raw[c] as Pt] as [Pt, Pt, Pt]);
+  const project = (p: Pt): Pt => {
+    const dir = subPt(p, center);
+    const v = normalizePt(dir, [0, 0, 1]);
+    return addPt(center, scalePt(v, radius));
+  };
+  for (let level = 0; level < freq; level += 1) {
+    const next: Array<[Pt, Pt, Pt]> = [];
+    for (const [a, b, c] of faces) {
+      const ab = project(scalePt(addPt(a, b), 0.5));
+      const bc = project(scalePt(addPt(b, c), 0.5));
+      const ca = project(scalePt(addPt(c, a), 0.5));
+      next.push([a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]);
+    }
+    faces = next;
+  }
+  const mesh = emptyMeshData("Geodesic Dome");
+  for (const [a, b, c] of faces) addTri(mesh, a, b, c);
+  return mesh;
+}
+
+function hexGridCurves(inputs: Inputs): CurveData[] {
+  const origin = vec(inputs, "origin");
+  const cols = clampInt(int(inputs, "cols", 4), 1, 64);
+  const rows = clampInt(int(inputs, "rows", 3), 1, 64);
+  const radius = Math.max(0.01, positiveOr(num(inputs, "radius", 1), 1));
+  const curves: CurveData[] = [];
+  for (let r = 0; r < rows; r += 1) {
+    for (let c = 0; c < cols; c += 1) {
+      const cx = origin.x + radius * Math.sqrt(3) * (c + (r % 2 === 1 ? 0.5 : 0));
+      const cy = origin.y + radius * 1.5 * r;
+      const pts: Vec3[] = [];
+      for (let i = 0; i < 6; i += 1) {
+        const a = ((60 * i + 30) * Math.PI) / 180;
+        pts.push({ x: cx + radius * Math.cos(a), y: cy + radius * Math.sin(a), z: origin.z });
+      }
+      curves.push({ points: pts, closed: true, kind: "Polyline" });
+    }
+  }
+  return curves;
+}
+
+function spiralStairMesh(inputs: Inputs): TriMeshData {
+  const center = vec(inputs, "center");
+  const innerR = Math.max(0.01, positiveOr(num(inputs, "inner_radius", 1), 1));
+  const outerR = Math.max(innerR + 0.01, positiveOr(num(inputs, "outer_radius", 4), 4));
+  const height = Math.max(0.01, positiveOr(num(inputs, "height", 6), 6));
+  const turns = Math.abs(finiteOr(num(inputs, "turns", 1), 1)) || 1;
+  const steps = clampInt(int(inputs, "steps", 18), 1, 256);
+  const thick = Math.max(0.03, (height / steps) * 0.55);
+  const totalAngle = turns * Math.PI * 2;
+  const mesh = emptyMeshData("Spiral Stair");
+  const sub = 3;
+  for (let s = 0; s < steps; s += 1) {
+    const a0 = (s / steps) * totalAngle;
+    const a1 = a0 + (totalAngle / steps) * 0.92;
+    const zTop = center.z + height * ((s + 1) / steps);
+    const zBot = zTop - thick;
+    const pt = (r: number, a: number, z: number): Pt =>
+      [center.x + r * Math.cos(a), center.y + r * Math.sin(a), z] as Pt;
+    for (let i = 0; i < sub; i += 1) {
+      const aa = a0 + ((a1 - a0) * i) / sub;
+      const bb = a0 + ((a1 - a0) * (i + 1)) / sub;
+      addQuad(mesh, pt(innerR, aa, zTop), pt(outerR, aa, zTop), pt(outerR, bb, zTop), pt(innerR, bb, zTop));
+      addQuad(mesh, pt(innerR, bb, zBot), pt(outerR, bb, zBot), pt(outerR, aa, zBot), pt(innerR, aa, zBot));
+      addQuad(mesh, pt(outerR, aa, zTop), pt(outerR, aa, zBot), pt(outerR, bb, zBot), pt(outerR, bb, zTop));
+      addQuad(mesh, pt(innerR, bb, zTop), pt(innerR, bb, zBot), pt(innerR, aa, zBot), pt(innerR, aa, zTop));
+    }
+    addQuad(mesh, pt(innerR, a0, zTop), pt(innerR, a0, zBot), pt(outerR, a0, zBot), pt(outerR, a0, zTop));
+    addQuad(mesh, pt(outerR, a1, zTop), pt(outerR, a1, zBot), pt(innerR, a1, zBot), pt(innerR, a1, zTop));
+  }
+  return mesh;
+}
+
+function pointInMesh(mesh: TriMeshData, p: Pt): boolean {
+  const dir: Pt = [1, 0, 0];
+  let crossings = 0;
+  for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
+    const a = mesh.positions[mesh.indices[i] as number];
+    const b = mesh.positions[mesh.indices[i + 1] as number];
+    const c = mesh.positions[mesh.indices[i + 2] as number];
+    if (!a || !b || !c) continue;
+    const e1 = subPt(b, a);
+    const e2 = subPt(c, a);
+    const pvec = crossPt(dir, e2);
+    const det = dotPt(e1, pvec);
+    if (Math.abs(det) < 1e-12) continue;
+    const invDet = 1 / det;
+    const tvec = subPt(p, a);
+    const u = dotPt(tvec, pvec) * invDet;
+    if (u < -1e-9 || u > 1 + 1e-9) continue;
+    const qvec = crossPt(tvec, e1);
+    const v = dotPt(dir, qvec) * invDet;
+    if (v < -1e-9 || u + v > 1 + 1e-9) continue;
+    const tt = dotPt(e2, qvec) * invDet;
+    if (tt > 1e-7) crossings += 1;
+  }
+  return crossings % 2 === 1;
+}
+
+function voxelMassingMesh(inputs: Inputs): TriMeshData {
+  let mesh = geomOf(inputs, "geometry");
+  if (mesh.positions.length === 0) mesh = makeBox(4, 4, 2, { x: 0, y: 0, z: 1 });
+  const bounds = boundsOf(mesh);
+  if (!bounds) return emptyMeshData("Voxel Massing");
+  let voxel = Math.max(0.01, positiveOr(num(inputs, "voxel_size", 1), 1));
+  const sizeX = Math.max(bounds.size[0] as number, 1e-9);
+  const sizeY = Math.max(bounds.size[1] as number, 1e-9);
+  const sizeZ = Math.max(bounds.size[2] as number, 1e-9);
+  let nx = Math.max(1, Math.ceil(sizeX / voxel));
+  let ny = Math.max(1, Math.ceil(sizeY / voxel));
+  let nz = Math.max(1, Math.ceil(sizeZ / voxel));
+  while (nx * ny * nz > 3000) {
+    voxel *= 1.3;
+    nx = Math.max(1, Math.ceil(sizeX / voxel));
+    ny = Math.max(1, Math.ceil(sizeY / voxel));
+    nz = Math.max(1, Math.ceil(sizeZ / voxel));
+  }
+  const minx = bounds.min[0] as number;
+  const miny = bounds.min[1] as number;
+  const minz = bounds.min[2] as number;
+  const boxes: TriMeshData[] = [];
+  for (let iz = 0; iz < nz; iz += 1) {
+    for (let iy = 0; iy < ny; iy += 1) {
+      for (let ix = 0; ix < nx; ix += 1) {
+        const cxp = minx + (ix + 0.5) * voxel;
+        const cyp = miny + (iy + 0.5) * voxel;
+        const czp = minz + (iz + 0.5) * voxel;
+        let inside = pointInMesh(mesh, [cxp, cyp, czp] as Pt);
+        if (!inside) {
+          outer: for (const sx of [-0.5, 0.5]) {
+            for (const sy of [-0.5, 0.5]) {
+              for (const sz of [-0.5, 0.5]) {
+                if (pointInMesh(mesh, [cxp + sx * voxel, cyp + sy * voxel, czp + sz * voxel] as Pt)) {
+                  inside = true;
+                  break outer;
+                }
+              }
+            }
+          }
+        }
+        if (!inside) {
+          inside = mesh.positions.some((p) =>
+            (p[0] as number) >= minx + ix * voxel && (p[0] as number) <= minx + (ix + 1) * voxel
+            && (p[1] as number) >= miny + iy * voxel && (p[1] as number) <= miny + (iy + 1) * voxel
+            && (p[2] as number) >= minz + iz * voxel && (p[2] as number) <= minz + (iz + 1) * voxel);
+        }
+        if (inside) boxes.push(makeBox(voxel * 0.98, voxel * 0.98, voxel * 0.98, { x: cxp, y: cyp, z: czp }));
+      }
+    }
+  }
+  if (boxes.length === 0) return emptyMeshData("Voxel Massing");
+  return mergeMeshes(boxes, "Voxel Massing");
+}
+
+function solarIncidenceOutputs(inputs: Inputs): Record<string, PinValue> {
+  const mesh = geomOf(inputs, "geometry");
+  const sun = normalizePt(toPt(vec(inputs, "sun_dir", { x: 0.5, y: -0.5, z: 1 })), [0, 0, 1]);
+  const vals: number[] = [];
+  for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
+    const a = mesh.positions[mesh.indices[i] as number];
+    const b = mesh.positions[mesh.indices[i + 1] as number];
+    const c = mesh.positions[mesh.indices[i + 2] as number];
+    if (!a || !b || !c) continue;
+    const n = crossPt(subPt(b, a), subPt(c, a));
+    const len = lengthPt(n);
+    if (len < 1e-12) {
+      vals.push(0);
+      continue;
+    }
+    const cos = dotPt(scalePt(n, 1 / len), sun);
+    vals.push(Math.min(1, Math.max(0, cos)));
+  }
+  const avg = vals.length > 0 ? vals.reduce((s, v) => s + v, 0) / vals.length : 0;
+  return {
+    incidences: { kind: "FloatList", value: vals },
+    values: { kind: "FloatList", value: [...vals] },
+    average: fv(avg),
+  };
+}
+
+function meshShortPathCurve(inputs: Inputs): CurveData {
+  const mesh = geomOf(inputs, "geometry");
+  if (mesh.positions.length === 0) return emptyCurveData();
+  const { pts, faces } = weldMesh(mesh);
+  if (pts.length === 0) return emptyCurveData();
+  const adj = new Map<number, Array<[number, number]>>();
+  const addAdj = (a: number, b: number): void => {
+    const w = lengthPt(subPt(pts[a] as Pt, pts[b] as Pt));
+    const la = adj.get(a) ?? [];
+    la.push([b, w]);
+    adj.set(a, la);
+  };
+  for (const [a, b, c] of faces) {
+    addAdj(a, b); addAdj(b, a);
+    addAdj(b, c); addAdj(c, b);
+    addAdj(c, a); addAdj(a, c);
+  }
+  const start = Math.min(pts.length - 1, Math.max(0, Math.trunc(finiteOr(num(inputs, "start_vertex", 0), 0))));
+  const end = Math.min(pts.length - 1, Math.max(0, Math.trunc(finiteOr(num(inputs, "end_vertex", 1), 1))));
+  if (start === end) {
+    return { points: [toVec3(pts[start] as Pt)], closed: false, kind: "Polyline" };
+  }
+  const dist = new Map<number, number>([[start, 0]]);
+  const prev = new Map<number, number>();
+  const done = new Set<number>();
+  while (true) {
+    let cur = -1;
+    let best = Infinity;
+    for (const [v, d] of dist) {
+      if (!done.has(v) && d < best) { best = d; cur = v; }
+    }
+    if (cur < 0 || cur === end) break;
+    done.add(cur);
+    for (const [nb, w] of adj.get(cur) ?? []) {
+      const nd = best + w;
+      if (nd < (dist.get(nb) ?? Infinity)) {
+        dist.set(nb, nd);
+        prev.set(nb, cur);
+      }
+    }
+  }
+  if (!dist.has(end)) {
+    return { points: [toVec3(pts[start] as Pt), toVec3(pts[end] as Pt)], closed: false, kind: "Polyline" };
+  }
+  const path: Pt[] = [];
+  let cur = end;
+  path.push(pts[cur] as Pt);
+  while (cur !== start) {
+    cur = prev.get(cur) as number;
+    path.push(pts[cur] as Pt);
+  }
+  path.reverse();
+  return { points: path.map(toVec3), closed: false, kind: "Polyline" };
+}
+
+function isolines2DCurves(inputs: Inputs): CurveData[] {
+  const cols = clampInt(int(inputs, "cols", 5), 2, 256);
+  const rows = clampInt(int(inputs, "rows", 5), 2, 256);
+  const bmin = vec(inputs, "bounds_min", { x: 0, y: 0, z: 0 });
+  const bmax = vec(inputs, "bounds_max", { x: 10, y: 10, z: 0 });
+  const level = finiteOr(num(inputs, "level", 0.5), 0.5);
+  const rawPin = inputs["values"];
+  const raw = rawPin?.kind === "FloatList" ? rawPin.value : [];
+  const values: number[] = [];
+  for (let i = 0; i < cols * rows; i += 1) {
+    const fallback = Math.exp(-(((i % cols) / Math.max(1, cols - 1) - 0.5) ** 2 + ((Math.floor(i / cols) / Math.max(1, rows - 1) - 0.5) ** 2)) * 6);
+    values.push(i < raw.length ? finiteOr(raw[i] as number, fallback) : fallback);
+  }
+  const at = (c: number, r: number): number => values[r * cols + c] as number;
+  const pos = (c: number, r: number): Pt => [
+    bmin.x + ((bmax.x - bmin.x) * c) / Math.max(1, cols - 1),
+    bmin.y + ((bmax.y - bmin.y) * r) / Math.max(1, rows - 1),
+    bmin.z,
+  ] as Pt;
+  const interp = (p0: Pt, v0: number, p1: Pt, v1: number): Pt => {
+    const t = Math.abs(v1 - v0) > 1e-15 ? (level - v0) / (v1 - v0) : 0.5;
+    return addPt(p0, scalePt(subPt(p1, p0), Math.min(1, Math.max(0, t))));
+  };
+  const segs: Array<[Pt, Pt]> = [];
+  for (let r = 0; r + 1 < rows; r += 1) {
+    for (let c = 0; c + 1 < cols; c += 1) {
+      const bl = pos(c, r);
+      const br = pos(c + 1, r);
+      const tr = pos(c + 1, r + 1);
+      const tl = pos(c, r + 1);
+      const vbl = at(c, r);
+      const vbr = at(c + 1, r);
+      const vtr = at(c + 1, r + 1);
+      const vtl = at(c, r + 1);
+      const edges: Array<[Pt, Pt, number, number]> = [
+        [bl, br, vbl, vbr],
+        [br, tr, vbr, vtr],
+        [tl, tr, vtl, vtr],
+        [bl, tl, vbl, vtl],
+      ];
+      const crossings: Pt[] = [];
+      const crossEdge: Array<number | null> = [null, null, null, null];
+      edges.forEach(([p0, p1, v0, v1], ei) => {
+        if ((v0 >= level) !== (v1 >= level)) {
+          crossEdge[ei] = crossings.length;
+          crossings.push(interp(p0, v0, p1, v1));
+        }
+      });
+      if (crossings.length === 2) {
+        segs.push([crossings[0] as Pt, crossings[1] as Pt]);
+      } else if (crossings.length === 4) {
+        const avg = (vbl + vbr + vtr + vtl) / 4;
+        const b = crossings[crossEdge[0] as number] as Pt;
+        const ri = crossings[crossEdge[1] as number] as Pt;
+        const t = crossings[crossEdge[2] as number] as Pt;
+        const l = crossings[crossEdge[3] as number] as Pt;
+        if (avg >= level) {
+          segs.push([b, ri]);
+          segs.push([t, l]);
+        } else {
+          segs.push([b, l]);
+          segs.push([ri, t]);
+        }
+      }
+    }
+  }
+  const cellX = Math.abs(bmax.x - bmin.x) / Math.max(1, cols - 1);
+  const cellY = Math.abs(bmax.y - bmin.y) / Math.max(1, rows - 1);
+  const tol = Math.max(1e-6, Math.hypot(cellX, cellY) * 0.01);
+  const curves: CurveData[] = [];
+  for (const chain of chainAllSegments(segs, tol)) {
+    let pts = chain;
+    let closed = false;
+    if (pts.length > 2 && lengthPt(subPt(pts[0] as Pt, pts[pts.length - 1] as Pt)) <= tol) {
+      closed = true;
+      pts = pts.slice(0, -1);
+    }
+    if (pts.length >= 2) curves.push({ points: pts.map(toVec3), closed, kind: "Polyline" });
+  }
+  return curves;
+}
 export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "solid.boolean_split", "solid.chamfer_edge", "solid.ellipsoid", "solid.fillet_edge",
   "solid.pyramid", "solid.shell", "solid.tcone", "solid.tube",
@@ -1601,6 +2285,10 @@ export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "curve.project_to_srf", "curve.pull_to_srf", "curve.extract_isocurve",
   "curve.srf_srf_intersect", "solid.unroll_srf", "curve.nurbs_contour",
   "math.brep_mass_props", "solid.brep_split_plane", "math.srf_curvature",
+  "curve.voronoi_2d", "solid.delaunay_mesh", "solid.convex_hull_3d", "solid.diagrid_frame",
+  "solid.waffle_ribs", "math.attractor_field", "solid.geodesic_dome", "curve.hex_grid",
+  "solid.spiral_stair", "solid.voxel_massing", "math.solar_incidence", "curve.mesh_short_path",
+  "curve.isolines_2d",
 ]);
 
 export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, PinValue> | null {
@@ -2099,6 +2787,33 @@ export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, Pin
     }
     case "math.srf_curvature":
       return srfCurvatureOutputs(inputs);
+    /* ---- Q-15B: parametric architecture (200 nodes) ---- */
+    case "curve.voronoi_2d":
+      return { curves: { kind: "CurveList", value: voronoiCurves2D(inputs) } };
+    case "solid.delaunay_mesh":
+      return geomOut(delaunayMesh(inputs));
+    case "solid.convex_hull_3d":
+      return geomOut(convexHull3DMesh(inputs));
+    case "solid.diagrid_frame":
+      return geomOut(diagridFrameMesh(inputs));
+    case "solid.waffle_ribs":
+      return geomOut(waffleRibsMesh(inputs));
+    case "math.attractor_field":
+      return attractorFieldOutputs(inputs);
+    case "solid.geodesic_dome":
+      return geomOut(geodesicDomeMesh(inputs));
+    case "curve.hex_grid":
+      return { curves: { kind: "CurveList", value: hexGridCurves(inputs) } };
+    case "solid.spiral_stair":
+      return geomOut(spiralStairMesh(inputs));
+    case "solid.voxel_massing":
+      return geomOut(voxelMassingMesh(inputs));
+    case "math.solar_incidence":
+      return solarIncidenceOutputs(inputs);
+    case "curve.mesh_short_path":
+      return curveOut(meshShortPathCurve(inputs));
+    case "curve.isolines_2d":
+      return { curves: { kind: "CurveList", value: isolines2DCurves(inputs) } };
     default:
       return null;
   }

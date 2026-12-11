@@ -21,7 +21,9 @@ export type ShowcaseId =
   | "som"
   | "harbin"
   | "catenary_pavilion"
-  | "multipipe_canopy";
+  | "multipipe_canopy"
+  | "voronoi_pavilion"
+  | "diagrid_tower";
 
 /* ------------------------------------------------------------------ */
 /* Tiny graph builder so the four demos stay terse and wire-safe      */
@@ -1008,6 +1010,222 @@ function multipipeCanopyGraph(): BlueprintGraph {
   );
 }
 
+/* ===================================================================== */
+/* 7. Q-15B Voronoi Geodesic Pavilion: Voronoi canopy over a geodesic dome */
+/* ===================================================================== */
+
+function voronoiPavilionGraph(): BlueprintGraph {
+  const b = createBuilder();
+  const vps: string[] = [];
+  const addViewport = (id: string, label: string, layer: string, r: number, g: number, bl: number, src: string): void => {
+    vps.push(viewport(b, id, 2400, label, label, layer, r, g, bl));
+    b.wire(src, "geometry", id, "geometry");
+  };
+
+  // Stone podium deck.
+  b.node("deck", "solid.box", 600, null, {
+    width: fv(26),
+    depth: fv(26),
+    height: fv(0.5),
+    center: vecPin(0, 0, 0.25),
+  });
+  addViewport("vp_deck", "PavilionDeck", "Site", 156, 150, 138, "deck");
+
+  // Glazed drum core glowing through the dome.
+  b.node("drum", "solid.cylinder", 600, null, {
+    radius: fv(5),
+    height: fv(4),
+    segments: iv(36),
+    base: vecPin(0, 0, 0.5),
+  });
+  const drumCol = coloured(b, "drum_color", 900, "drum", "geometry", 110, 176, 204, "PavilionGlass");
+  const drumPbr = pbr(b, "drum_pbr", 1050, drumCol, "geometry", 0.45, 0.08, 0.08, "PavilionGlass");
+  addViewport("vp_drum", "PavilionGlass", "Glazing", 110, 176, 204, drumPbr);
+
+  // Geodesic dome skin (Q-15B solid.geodesic_dome, frequency 2).
+  b.node("dome", "solid.geodesic_dome", 600, null, {
+    center: vecPin(0, 0, 4),
+    radius: fv(6.5),
+    frequency: iv(2),
+  });
+  const domeCol = coloured(b, "dome_color", 900, "dome", "geometry", 168, 182, 194, "GeodesicDome");
+  const domePbr = pbr(b, "dome_pbr", 1050, domeCol, "geometry", 1, 0.32, 0.65, "GeodesicDome");
+  addViewport("vp_dome", "GeodesicDome", "Roof", 168, 182, 194, domePbr);
+
+  // Corner columns carried up to the canopy ring, repeated 4x around Z.
+  b.node("column", "solid.cylinder", 600, null, {
+    radius: fv(0.22),
+    height: fv(10.4),
+    segments: iv(16),
+    base: vecPin(8, 8, 0.5),
+  });
+  const colCol = coloured(b, "column_color", 900, "column", "geometry", 96, 104, 116, "CanopyColumns");
+  const colPbr = pbr(b, "column_pbr", 1050, colCol, "geometry", 1, 0.3, 0.7, "CanopyColumns");
+  b.node("column_array", "transform.polar_array", 1200, null, {
+    count: iv(4),
+    center: vecPin(0, 0, 0),
+    total_angle_deg: fv(360),
+  });
+  b.wire(colPbr, "geometry", "column_array", "geometry");
+  addViewport("vp_columns", "CanopyColumns", "Structure", 96, 104, 116, "column_array");
+
+  // Voronoi canopy frame: 16 jittered site cells clipped to the canopy
+  // square, swept into steel tubes by subd.multipipe (Q-15B curve.voronoi_2d).
+  const sites: Array<{ x: number; y: number; z: number }> = [];
+  for (let iy = 0; iy < 4; iy += 1) {
+    for (let ix = 0; ix < 4; ix += 1) {
+      const jitterX = ((ix * 7 + iy * 13) % 5 - 2) * 0.35;
+      const jitterY = ((ix * 11 + iy * 3) % 5 - 2) * 0.35;
+      sites.push({ x: -6.75 + ix * 4.5 + jitterX, y: -6.75 + iy * 4.5 + jitterY, z: 0 });
+    }
+  }
+  b.node("voronoi", "curve.voronoi_2d", 600, null, {
+    sites: { kind: "Vec3List", value: sites },
+    bounds_min: vecPin(-9, -9, 10.9),
+    bounds_max: vecPin(9, 9, 10.9),
+  });
+  b.node("canopy_frame", "subd.multipipe", 900, null, {
+    radius: fv(0.1),
+    radial_segments: iv(6),
+    level: iv(1),
+    smooth: bv(true),
+  });
+  b.wire("voronoi", "curves", "canopy_frame", "curves");
+  const frameCol = coloured(b, "canopy_color", 1200, "canopy_frame", "geometry", 196, 158, 92, "VoronoiCanopy");
+  const framePbr = pbr(b, "canopy_pbr", 1350, frameCol, "geometry", 1, 0.28, 0.6, "VoronoiCanopy");
+  addViewport("vp_canopy", "VoronoiCanopy", "Roof", 196, 158, 92, framePbr);
+
+  // Hexagonal pavement inlay on the deck (Q-15B curve.hex_grid).
+  b.node("hex", "curve.hex_grid", 600, null, {
+    origin: vecPin(-5.2, -5.2, 0.56),
+    cols: iv(4),
+    rows: iv(4),
+    radius: fv(1.2),
+  });
+  b.node("hex_frame", "subd.multipipe", 900, null, {
+    radius: fv(0.045),
+    radial_segments: iv(6),
+    level: iv(1),
+    smooth: bv(true),
+  });
+  b.wire("hex", "curves", "hex_frame", "curves");
+  const hexCol = coloured(b, "hex_color", 1200, "hex_frame", "geometry", 150, 156, 164, "HexPavement");
+  const hexPbr = pbr(b, "hex_pbr", 1350, hexCol, "geometry", 1, 0.35, 0.65, "HexPavement");
+  addViewport("vp_hex", "HexPavement", "Site", 150, 156, 164, hexPbr);
+
+  // Reflecting pool in front of the drum.
+  b.node("pool", "solid.box", 600, null, {
+    width: fv(10),
+    depth: fv(2),
+    height: fv(0.22),
+    center: vecPin(0, -9.5, 0.61),
+  });
+  const poolCol = coloured(b, "pool_color", 900, "pool", "geometry", 104, 182, 212, "PavilionPool");
+  const poolPbr = pbr(b, "pool_pbr", 1050, poolCol, "geometry", 0.84, 0.06, 0.05, "PavilionPool");
+  addViewport("vp_pool", "PavilionPool", "Water", 104, 182, 212, poolPbr);
+
+  b.execChain(vps);
+  return toGraph(
+    "showcase_voronoi_geodesic_pavilion",
+    "Voronoi Geodesic Pavilion — a Q-15B curve.voronoi_2d canopy frame (subd.multipipe tubes) over a solid.geodesic_dome steel skin and glass drum, with a curve.hex_grid pavement inlay, polar-arrayed corner columns and a reflecting pool.",
+    b,
+  );
+}
+
+/* ===================================================================== */
+/* 8. Q-15B Diagrid Waffle Tower: diagrid exoskeleton over a glass core   */
+/* ===================================================================== */
+
+function diagridTowerGraph(): BlueprintGraph {
+  const b = createBuilder();
+  const vps: string[] = [];
+  const addViewport = (id: string, label: string, layer: string, r: number, g: number, bl: number, src: string): void => {
+    vps.push(viewport(b, id, 2400, label, label, layer, r, g, bl));
+    b.wire(src, "geometry", id, "geometry");
+  };
+
+  b.node("ground", "solid.box", 600, null, {
+    width: fv(46),
+    depth: fv(30),
+    height: fv(0.3),
+    center: vecPin(6, 0, 0.15),
+  });
+  addViewport("vp_ground", "TowerGround", "Site", 148, 146, 138, "ground");
+
+  // Concrete core inside the glass shaft.
+  b.node("core", "solid.cylinder", 600, null, {
+    radius: fv(2.5),
+    height: fv(29),
+    segments: iv(24),
+    base: vecPin(0, 0, 0.3),
+  });
+  const coreCol = coloured(b, "core_color", 900, "core", "geometry", 190, 186, 178, "TowerCore");
+  addViewport("vp_core", "TowerCore", "Architecture", 190, 186, 178, coreCol);
+
+  b.node("glass", "solid.cylinder", 600, null, {
+    radius: fv(4.6),
+    height: fv(28.5),
+    segments: iv(36),
+    base: vecPin(0, 0, 0.4),
+  });
+  const glassCol = coloured(b, "glass_color", 900, "glass", "geometry", 110, 176, 204, "TowerGlass");
+  const glassPbr = pbr(b, "glass_pbr", 1050, glassCol, "geometry", 0.42, 0.08, 0.1, "TowerGlass");
+  addViewport("vp_glass", "TowerGlass", "Glazing", 110, 176, 204, glassPbr);
+
+  // Diamond diagrid exoskeleton tapering from r=8 to r=5 over the 30 m shaft
+  // (Q-15B solid.diagrid_frame).
+  b.node("diagrid", "solid.diagrid_frame", 600, null, {
+    radius_bottom: fv(8),
+    radius_top: fv(5),
+    height: fv(30),
+    u_divisions: iv(12),
+    v_divisions: iv(6),
+    member_radius: fv(0.28),
+  });
+  const diagridCol = coloured(b, "diagrid_color", 900, "diagrid", "geometry", 70, 80, 95, "DiagridFrame");
+  const diagridPbr = pbr(b, "diagrid_pbr", 1050, diagridCol, "geometry", 1, 0.3, 0.65, "DiagridFrame");
+  addViewport("vp_diagrid", "DiagridFrame", "Structure", 70, 80, 95, diagridPbr);
+
+  // Waffle rib slab capping the shaft (Q-15B solid.waffle_ribs under a slab).
+  b.node("roof_slab", "solid.box", 600, null, {
+    width: fv(11),
+    depth: fv(11),
+    height: fv(0.4),
+    center: vecPin(0, 0, 30.2),
+  });
+  b.node("waffle", "solid.waffle_ribs", 900, null, {
+    nx: iv(5),
+    ny: iv(5),
+    thickness: fv(0.18),
+  });
+  b.wire("roof_slab", "geometry", "waffle", "geometry");
+  const waffleCol = coloured(b, "waffle_color", 1200, "waffle", "geometry", 176, 168, 152, "WaffleRibs");
+  const wafflePbr = pbr(b, "waffle_pbr", 1350, waffleCol, "geometry", 1, 0.45, 0.1, "WaffleRibs");
+  addViewport("vp_waffle", "WaffleRibs", "Roof", 176, 168, 152, wafflePbr);
+
+  // Voxel massing study annex beside the tower (Q-15B solid.voxel_massing).
+  b.node("annex", "solid.box", 600, null, {
+    width: fv(6),
+    depth: fv(6),
+    height: fv(3),
+    center: vecPin(17, 0, 1.8),
+  });
+  b.node("annex_voxel", "solid.voxel_massing", 900, null, {
+    voxel_size: fv(1),
+  });
+  b.wire("annex", "geometry", "annex_voxel", "geometry");
+  const annexCol = coloured(b, "annex_color", 1200, "annex_voxel", "geometry", 196, 158, 92, "VoxelMassing");
+  const annexPbr = pbr(b, "annex_pbr", 1350, annexCol, "geometry", 1, 0.4, 0.2, "VoxelMassing");
+  addViewport("vp_annex", "VoxelMassing", "Architecture", 196, 158, 92, annexPbr);
+
+  b.execChain(vps);
+  return toGraph(
+    "showcase_diagrid_waffle_tower",
+    "Diagrid Waffle Tower — a Q-15B solid.diagrid_frame diamond exoskeleton (r 8 -> 5, height 30) around a translucent glass shaft and concrete core, capped by a solid.waffle_ribs roof slab, with a solid.voxel_massing annex study.",
+    b,
+  );
+}
+
 /* ------------------------------------------------------------------ */
 
 export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
@@ -1024,5 +1242,9 @@ export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
       return catenaryPavilionGraph();
     case "multipipe_canopy":
       return multipipeCanopyGraph();
+    case "voronoi_pavilion":
+      return voronoiPavilionGraph();
+    case "diagrid_tower":
+      return diagridTowerGraph();
   }
 }

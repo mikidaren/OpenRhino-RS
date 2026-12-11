@@ -15,9 +15,12 @@
 //! pin's empty default.
 
 use openrhino_geom::{
-    clash_detect_meshes, contour_meshes, hydrostatics_report, maelstrom_mesh, make_2d_projection,
-    make_box, section_meshes, shrink_wrap_meshes, soft_move_mesh, Curve, CurveKind, Make2DView,
-    Plane, TriMesh, Vec3,
+    attractor_field_weights, clash_detect_meshes, contour_meshes, convex_hull_3d,
+    delaunay_triangulation_2d, diagrid_frame_mesh, geodesic_dome_mesh, hex_grid_curves,
+    hydrostatics_report, maelstrom_mesh, make_2d_projection, make_box,
+    marching_squares_isolines, mesh_voxel_remesh, section_meshes, shortest_path_on_mesh,
+    shrink_wrap_meshes, soft_move_mesh, solar_incidence_analysis, spiral_stair_mesh,
+    voronoi_cells_2d, waffle_ribs_from_mesh, Curve, CurveKind, Make2DView, Plane, TriMesh, Vec3,
 };
 use openrhino_nurbs::{
     elmo_rebuild_curve, inflate_curve_2d, nurbs_catenary, nurbs_dev_loft, nurbs_drape_surface,
@@ -90,6 +93,59 @@ fn fallback_profile() -> Curve {
 
 fn fallback_box() -> TriMesh {
     make_box(2.0, 2.0, 2.0, Vec3::zero())
+}
+
+fn vec3_list_value(value: PinValue) -> Vec<Vec3> {
+    match value {
+        PinValue::Vec3List(values) => values,
+        PinValue::Vec3(value) => vec![value],
+        _ => Vec::new(),
+    }
+}
+
+fn float_list_value(value: PinValue) -> Vec<f64> {
+    match value {
+        PinValue::FloatList(values) => values,
+        PinValue::Float(value) => vec![value],
+        PinValue::Int(value) => vec![value as f64],
+        _ => Vec::new(),
+    }
+}
+
+fn fallback_sites() -> Vec<Vec3> {
+    vec![
+        Vec3::new(2.0, 2.0, 0.0),
+        Vec3::new(8.0, 2.0, 0.0),
+        Vec3::new(8.0, 8.0, 0.0),
+        Vec3::new(2.0, 8.0, 0.0),
+        Vec3::new(5.0, 5.0, 0.0),
+    ]
+}
+
+fn fallback_grid_points() -> Vec<Vec3> {
+    let mut pts = Vec::new();
+    for i in 0..4 {
+        for j in 0..4 {
+            pts.push(Vec3::new(
+                -4.5 + i as f64 * 3.0,
+                -4.5 + j as f64 * 3.0,
+                ((i + j) % 3) as f64 * 0.5,
+            ));
+        }
+    }
+    pts
+}
+
+fn fallback_cube_points() -> Vec<Vec3> {
+    let mut pts = Vec::new();
+    for x in [-2.0, 2.0] {
+        for y in [-2.0, 2.0] {
+            for z in [-2.0, 2.0] {
+                pts.push(Vec3::new(x, y, z));
+            }
+        }
+    }
+    pts
 }
 
 fn fallback_nurbs() -> NurbsCurve {
@@ -201,6 +257,14 @@ impl<'a> Evaluator<'a> {
         }
         surface_from_value(&value)
             .unwrap_or_else(|| NurbsSurface::extrude(&fallback_nurbs(), Vec3::unit_z()))
+    }
+
+    fn in_vec3_list_v9(&mut self, node: &NodeInstance, pin_id: &str) -> Vec<Vec3> {
+        vec3_list_value(self.resolve_input(node, pin_id))
+    }
+
+    fn in_float_list_v9(&mut self, node: &NodeInstance, pin_id: &str) -> Vec<f64> {
+        float_list_value(self.resolve_input(node, pin_id))
     }
 
     fn dir_or_z(&mut self, node: &NodeInstance, pin_id: &str) -> Vec3 {
@@ -784,6 +848,158 @@ impl<'a> Evaluator<'a> {
                     out("volume", PinValue::Float(volume)),
                     out("centroid", PinValue::Vec3(centroid)),
                 ]
+            }
+            // ---- Parametric architecture Q-15A ---------------------------
+            "curve.voronoi_2d" => {
+                let mut points = self.in_vec3_list_v9(node, "points");
+                if points.is_empty() {
+                    points = fallback_sites();
+                }
+                let sites: Vec<[f64; 2]> = points.iter().map(|p| [p.x, p.y]).collect();
+                let bounds_min = self.in_vec3(node, "bounds_min");
+                let bounds_max = self.in_vec3(node, "bounds_max");
+                let cells = voronoi_cells_2d(
+                    &sites,
+                    [bounds_min.x, bounds_min.y],
+                    [bounds_max.x, bounds_max.y],
+                );
+                vec![out("curves", PinValue::CurveList(cells))]
+            }
+            "solid.delaunay_mesh" => {
+                let mut points = self.in_vec3_list_v9(node, "points");
+                if points.is_empty() {
+                    points = fallback_grid_points();
+                }
+                let mesh = delaunay_triangulation_2d(&points);
+                vec![out("geometry", PinValue::Geometry(mesh))]
+            }
+            "solid.convex_hull_3d" => {
+                let mut points = self.in_vec3_list_v9(node, "points");
+                if points.is_empty() {
+                    points = fallback_cube_points();
+                }
+                let mesh = convex_hull_3d(&points);
+                vec![out("geometry", PinValue::Geometry(mesh))]
+            }
+            "solid.diagrid_frame" => {
+                let radius_bottom = finite_or(self.in_f64(node, "radius_bottom"), 8.0).abs();
+                let radius_top = finite_or(self.in_f64(node, "radius_top"), 5.0).abs();
+                let height = finite_or(self.in_f64(node, "height"), 20.0).abs();
+                let u_divisions = clamp_usize(self.in_i64(node, "u_divisions"), 3, 128);
+                let v_divisions = clamp_usize(self.in_i64(node, "v_divisions"), 1, 128);
+                let member_radius = positive_or(self.in_f64(node, "member_radius"), 0.18);
+                let mesh = diagrid_frame_mesh(
+                    radius_bottom,
+                    radius_top,
+                    height,
+                    u_divisions,
+                    v_divisions,
+                    member_radius,
+                );
+                vec![out("geometry", PinValue::Geometry(mesh))]
+            }
+            "solid.waffle_ribs" => {
+                let mesh = self.in_geometry_or(node, "geometry", fallback_box());
+                let nx = clamp_usize(self.in_i64(node, "nx"), 0, 128);
+                let ny = clamp_usize(self.in_i64(node, "ny"), 0, 128);
+                let thickness = positive_or(self.in_f64(node, "thickness"), 0.18);
+                let ribs = waffle_ribs_from_mesh(&mesh, nx, ny, thickness);
+                vec![out("geometry", PinValue::Geometry(ribs))]
+            }
+            "math.attractor_field" => {
+                let mut points = self.in_vec3_list_v9(node, "points");
+                if points.is_empty() {
+                    points = vec![
+                        Vec3::zero(),
+                        Vec3::new(3.0, 0.0, 0.0),
+                        Vec3::new(6.0, 0.0, 0.0),
+                    ];
+                }
+                let mut attractors = self.in_vec3_list_v9(node, "attractors");
+                if attractors.is_empty() {
+                    attractors = vec![Vec3::zero()];
+                }
+                let radius = finite_or(self.in_f64(node, "radius"), 6.0);
+                let min_val = finite_or(self.in_f64(node, "min_val"), 0.0);
+                let max_val = finite_or(self.in_f64(node, "max_val"), 1.0);
+                let values = attractor_field_weights(&points, &attractors, radius, min_val, max_val);
+                vec![out("values", PinValue::FloatList(values))]
+            }
+            "solid.geodesic_dome" => {
+                let center = self.in_vec3(node, "center");
+                let radius = positive_or(self.in_f64(node, "radius"), 5.0);
+                let frequency = clamp_usize(self.in_i64(node, "frequency"), 1, 32);
+                let mesh = geodesic_dome_mesh(center, radius, frequency);
+                vec![out("geometry", PinValue::Geometry(mesh))]
+            }
+            "curve.hex_grid" => {
+                let origin = self.in_vec3(node, "origin");
+                let cols = clamp_usize(self.in_i64(node, "cols"), 0, 256);
+                let rows = clamp_usize(self.in_i64(node, "rows"), 0, 256);
+                let radius = positive_or(self.in_f64(node, "radius"), 1.0);
+                let curves = hex_grid_curves(origin, cols, rows, radius);
+                vec![out("curves", PinValue::CurveList(curves))]
+            }
+            "solid.spiral_stair" => {
+                let center = self.in_vec3(node, "center");
+                let inner = finite_or(self.in_f64(node, "inner_radius"), 1.5).abs();
+                let outer = finite_or(self.in_f64(node, "outer_radius"), 4.0).abs();
+                let height = finite_or(self.in_f64(node, "height"), 6.0);
+                let turns = finite_or(self.in_f64(node, "turns"), 1.5);
+                let steps = clamp_usize(self.in_i64(node, "steps"), 1, 4096);
+                let mesh = spiral_stair_mesh(center, inner, outer, height, turns, steps);
+                vec![out("geometry", PinValue::Geometry(mesh))]
+            }
+            "solid.voxel_massing" => {
+                let mesh = self.in_geometry_or(node, "geometry", fallback_box());
+                let voxel_size = positive_or(self.in_f64(node, "voxel_size"), 0.5);
+                let remeshed = mesh_voxel_remesh(&mesh, voxel_size);
+                vec![out("geometry", PinValue::Geometry(remeshed))]
+            }
+            "math.solar_incidence" => {
+                let mesh = self.in_geometry_or(node, "geometry", fallback_box());
+                let mut sun_dir = self.in_vec3(node, "sun_dir");
+                if sun_dir.length() < 1e-12 {
+                    sun_dir = Vec3::new(0.5, 0.5, 1.0);
+                }
+                let values = solar_incidence_analysis(&mesh, sun_dir);
+                vec![out("values", PinValue::FloatList(values))]
+            }
+            "curve.mesh_short_path" => {
+                let mesh = self.in_geometry_or(node, "geometry", fallback_box());
+                let start = clamp_usize(self.in_i64(node, "start_vertex"), 0, usize::MAX);
+                let end = clamp_usize(self.in_i64(node, "end_vertex"), 0, usize::MAX);
+                let curve = shortest_path_on_mesh(&mesh, start, end);
+                vec![out("curve", PinValue::Curve(curve))]
+            }
+            "curve.isolines_2d" => {
+                let cols = clamp_usize(self.in_i64(node, "cols"), 2, 256);
+                let rows = clamp_usize(self.in_i64(node, "rows"), 2, 256);
+                let mut values = self.in_float_list_v9(node, "values");
+                if values.is_empty() {
+                    // Canonical radial bump field over the grid.
+                    values = Vec::with_capacity(cols * rows);
+                    for r in 0..rows {
+                        for c in 0..cols {
+                            let dx = c as f64 - (cols - 1) as f64 * 0.5;
+                            let dy = r as f64 - (rows - 1) as f64 * 0.5;
+                            let sigma = (cols.min(rows) as f64 * 0.3).max(1.0);
+                            values.push((-((dx * dx + dy * dy) / (2.0 * sigma * sigma))).exp());
+                        }
+                    }
+                }
+                let bounds_min = self.in_vec3(node, "bounds_min");
+                let bounds_max = self.in_vec3(node, "bounds_max");
+                let level = finite_or(self.in_f64(node, "level"), 0.5);
+                let curves = marching_squares_isolines(
+                    &values,
+                    cols,
+                    rows,
+                    [bounds_min.x, bounds_min.y],
+                    [bounds_max.x, bounds_max.y],
+                    level,
+                );
+                vec![out("curves", PinValue::CurveList(curves))]
             }
             _ => return None,
         };

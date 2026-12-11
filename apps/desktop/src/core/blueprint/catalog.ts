@@ -2093,6 +2093,144 @@ export function buildCatalog(): NodeSpec[] {
         outp("k2", "Float", fv(0)),
       ],
     ),
+    /* ---- Q-15B (200 nodes): parametric architecture (Spec Q-15A parity) ---- */
+    spec(
+      "curve.voronoi_2d", "Voronoi 2D", "Curve", true,
+      "Pure node computing the 2D Voronoi diagram of `sites` clipped to the bounds rectangle (bounds_min/bounds_max, z taken from bounds_min.z): one closed polygon curve per site, by successive perpendicular-bisector half-plane clipping. Empty sites fall back to a deterministic 3x3 grid inside the bounds.",
+      [
+        inp("sites", "Vec3List", { kind: "Vec3List", value: [] }),
+        inp("bounds_min", "Vec3", vecPin(-10, -10, 0)),
+        inp("bounds_max", "Vec3", vecPin(10, 10, 0)),
+      ],
+      [outp("curves", "CurveList", { kind: "CurveList", value: [] })],
+    ),
+    spec(
+      "solid.delaunay_mesh", "Delaunay Mesh", "Solid", true,
+      "Pure node triangulating `points` with a Bowyer-Watson Delaunay triangulation in XY (z preserved from the input points) into one mesh. Fewer than three points fall back to a default ring of points so the node is never empty.",
+      [inp("points", "Vec3List", { kind: "Vec3List", value: [] })],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.convex_hull_3d", "Convex Hull 3D", "Solid", true,
+      "Pure node building the 3D convex hull of `points`: every supporting plane of the point set is found, its on-plane points are sorted angularly and fan-triangulated into outward-oriented faces. Fewer than four points fall back to a default tetrahedron.",
+      [inp("points", "Vec3List", { kind: "Vec3List", value: [] })],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.diagrid_frame", "Diagrid Frame", "Solid", true,
+      "Pure node building a tapered cylindrical diagrid frame: diamond lattice nodes on rings from radius_bottom at z=0 to radius_top at z=height, connected by cylindrical struts of `member_radius` in both diagonal directions plus ring chords.",
+      [
+        inp("radius_bottom", "Float", fv(8)),
+        inp("radius_top", "Float", fv(5)),
+        inp("height", "Float", fv(30)),
+        inp("u_divisions", "Int", iv(12)),
+        inp("v_divisions", "Int", iv(6)),
+        inp("member_radius", "Float", fv(0.25)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.waffle_ribs", "Waffle Ribs", "Solid", true,
+      "Pure node building a waffle rib grid under a mesh surface: nx ribs follow x-gridlines and ny ribs follow y-gridlines across the mesh bounds, each rib wall hanging from the ray-cast top surface down to the bounding-box bottom with the given `thickness`.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("nx", "Int", iv(5)),
+        inp("ny", "Int", iv(5)),
+        inp("thickness", "Float", fv(0.15)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "math.attractor_field", "Attractor Field", "Math", true,
+      "Pure node evaluating an attractor field: each point gets a weight from its nearest attractor, linearly falling off from max_val at distance 0 to min_val at `radius` (clamped beyond).",
+      [
+        inp("points", "Vec3List", { kind: "Vec3List", value: [] }),
+        inp("attractors", "Vec3List", { kind: "Vec3List", value: [] }),
+        inp("radius", "Float", fv(10)),
+        inp("min_val", "Float", fv(0)),
+        inp("max_val", "Float", fv(1)),
+      ],
+      [outp("values", "FloatList", { kind: "FloatList", value: [] })],
+    ),
+    spec(
+      "solid.geodesic_dome", "Geodesic Dome", "Solid", true,
+      "Pure node creating a geodesic dome: an icosahedron subdivided `frequency` times (1..5, vertex-projected onto the sphere) at a center with the given radius.",
+      [
+        inp("center", "Vec3", vecPin(0, 0, 0)),
+        inp("radius", "Float", fv(6)),
+        inp("frequency", "Int", iv(2)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "curve.hex_grid", "Hex Grid", "Curve", true,
+      "Pure node creating a hexagonal tiling of closed hexagon curves: cols x rows pointy-top hexagons of the given `radius` (center-to-vertex) starting at `origin`, with alternating rows offset by half a cell.",
+      [
+        inp("origin", "Vec3", vecPin(0, 0, 0)),
+        inp("cols", "Int", iv(4)),
+        inp("rows", "Int", iv(3)),
+        inp("radius", "Float", fv(1)),
+      ],
+      [outp("curves", "CurveList", { kind: "CurveList", value: [] })],
+    ),
+    spec(
+      "solid.spiral_stair", "Spiral Stair", "Solid", true,
+      "Pure node creating a spiral stair: `steps` annular tread wedges between inner_radius and outer_radius winding `turns` around `center` while rising `height`, each tread a capped sector prism.",
+      [
+        inp("center", "Vec3", vecPin(0, 0, 0)),
+        inp("inner_radius", "Float", fv(1)),
+        inp("outer_radius", "Float", fv(4)),
+        inp("height", "Float", fv(6)),
+        inp("turns", "Float", fv(1)),
+        inp("steps", "Int", iv(18)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.voxel_massing", "Voxel Massing", "Solid", true,
+      "Pure node voxel-remeshing a mesh into massing cubes of `voxel_size`: every bounding-box cell whose centre or corners lie inside the source solid (ray-parity point-in-mesh test) becomes one cube, merged into a single geometry.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("voxel_size", "Float", fv(1)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "math.solar_incidence", "Solar Incidence", "Math", true,
+      "Pure node analysing solar incidence per face: for each triangle, the cosine between its outward normal and `sun_dir` (direction toward the sun), clamped to [0, 1] along with the mean incidence over all faces.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("sun_dir", "Vec3", vecPin(0.5, -0.5, 1)),
+      ],
+      [
+        outp("incidences", "FloatList", { kind: "FloatList", value: [] }),
+        outp("values", "FloatList", { kind: "FloatList", value: [] }),
+        outp("average", "Float", fv(0)),
+      ],
+    ),
+    spec(
+      "curve.mesh_short_path", "Mesh Shortest Path", "Curve", true,
+      "Pure node finding the shortest path along welded mesh edges (Dijkstra over the face-edge graph, edge weight = 3D length) between welded vertices `start_vertex` and `end_vertex` (indices into the deduplicated vertex list in first-appearance order), emitted as a polyline curve.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("start_vertex", "Int", iv(0)),
+        inp("end_vertex", "Int", iv(1)),
+      ],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "curve.isolines_2d", "Isolines 2D", "Curve", true,
+      "Pure node extracting marching-squares isolines at `level` from a row-major cols x rows field of `values` over the bounds rectangle (bounds_min/bounds_max), chaining the cell segments into curves.",
+      [
+        inp("values", "FloatList", { kind: "FloatList", value: [] }),
+        inp("cols", "Int", iv(5)),
+        inp("rows", "Int", iv(5)),
+        inp("bounds_min", "Vec3", vecPin(0, 0, 0)),
+        inp("bounds_max", "Vec3", vecPin(10, 10, 0)),
+        inp("level", "Float", fv(0.5)),
+      ],
+      [outp("curves", "CurveList", { kind: "CurveList", value: [] })],
+    ),
   ];
 }
 
