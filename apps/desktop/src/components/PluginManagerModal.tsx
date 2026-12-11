@@ -102,6 +102,16 @@ export function PluginManagerModal({
         if (!cancelled) registry.register(mod.uclSpaceSyntaxPlugin);
       })
       .catch(() => undefined);
+    void import("../plugins/urbanMicroclimatePlugin")
+      .then((mod) => {
+        if (!cancelled) registry.register(mod.urbanMicroclimatePlugin);
+      })
+      .catch(() => undefined);
+    void import("../plugins/buildingCodePlugin")
+      .then((mod) => {
+        if (!cancelled) registry.register(mod.buildingCodePlugin);
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
       unsubscribe();
@@ -303,6 +313,34 @@ export function PluginManagerModal({
                         style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px solid #39424f", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
                       >
                         Load Research Showcase (Solar Courtyard)
+                      </button>
+                    </div>
+                  ) : null}
+                  {m.id === "building-code-egress" ? (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
+                      <button
+                        type="button"
+                        data-testid="plugin-card-generate-tower-core-plan"
+                        onClick={() => { onClose(); onRunCommand?.("TowerCorePlan"); }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#334155", color: "#fff", border: "1px solid #64748b", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
+                      >
+                        <Zap size={14} /> Generate Tower Core Floorplan
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="plugin-card-generate-parking-garage"
+                        onClick={() => { onClose(); onRunCommand?.("ParkingLayout"); }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#334155", color: "#fff", border: "1px solid #64748b", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
+                      >
+                        <Zap size={14} /> Generate Parking Garage
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="plugin-card-load-tower-core-showcase"
+                        onClick={() => { onClose(); (onLoadShowcase ? onLoadShowcase("tower_core_plan") : onRunCommand?.("ShowcaseTowerCorePlan")); }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px solid #39424f", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
+                      >
+                        Load Research Showcase (Tower Core)
                       </button>
                     </div>
                   ) : null}

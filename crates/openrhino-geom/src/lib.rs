@@ -6,6 +6,7 @@
 pub mod arch;
 pub mod arch_engineering_v9;
 pub mod boolean;
+pub mod building_code_v9;
 pub mod curve;
 pub mod drafting_r6;
 pub mod fabrication_v9;
@@ -30,6 +31,7 @@ pub mod una_urban_v9;
 pub use arch::*;
 pub use arch_engineering_v9::*;
 pub use boolean::*;
+pub use building_code_v9::*;
 pub use curve::*;
 pub use drafting_r6::*;
 pub use fabrication_v9::*;

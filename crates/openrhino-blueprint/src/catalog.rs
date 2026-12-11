@@ -2713,6 +2713,22 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             "Pure node integrating potential-flow wind streamlines (openrhino_geom::microclimate_v9::generate_wind_streamlines) across a width x depth domain around obstacle meshes, emitting colored ribbon geometry at pedestrian height and the streamline curves.",
             vec![input("width", Float, f(80.0)), input("depth", Float, f(60.0)), input("wind_dir_deg", Float, f(315.0)), input("wind_speed", Float, f(4.5)), input("ribbon_count", Int, i(9)), input("obstacles", GeometryList, empty_geometry_list())],
             vec![output("geometry", Geometry, empty_geometry()), output("curves", CurveList, empty_curve_list())]),
+        spec("math.egress_dijkstra", "Fire Egress Travel Distance", NodeCategory::Math, true,
+            "Pure node computing multi-source Dijkstra fire egress travel distances (openrhino_geom::building_code_v9::compute_egress_dijkstra) over a width x depth grid at cols x rows against obstacle meshes, checking the IBC 60 m sprinklered / 30 m unsprinklered travel limit and emitting per-cell distances, max travel, compliance and a depthmapX heatmap mesh.",
+            vec![input("width", Float, f(48.0)), input("depth", Float, f(36.0)), input("cols", Int, i(16)), input("rows", Int, i(12)), input("sprinklered", Bool, b(true)), input("obstacles", GeometryList, empty_geometry_list())],
+            vec![output("distances_m", FloatList, empty_float_list()), output("max_travel_m", Float, f(0.0)), output("ibc_compliant", Bool, b(false)), output("heatmap", Geometry, empty_geometry())]),
+        spec("math.daylight_depth_check", "Perimeter Daylight Zone", NodeCategory::Math, true,
+            "Pure node computing EN 17037 perimeter daylight depth (openrhino_geom::building_code_v9::compute_daylight_depth) over a width x depth grid at cols x rows against obstacle meshes, emitting per-cell depths, mean depth, the daylit ratio within 2.5 x floor_height and a viridis heatmap mesh.",
+            vec![input("width", Float, f(48.0)), input("depth", Float, f(36.0)), input("cols", Int, i(16)), input("rows", Int, i(12)), input("floor_height", Float, f(4.0)), input("obstacles", GeometryList, empty_geometry_list())],
+            vec![output("depths_m", FloatList, empty_float_list()), output("mean_depth_m", Float, f(0.0)), output("daylit_ratio", Float, f(0.0)), output("heatmap", Geometry, empty_geometry())]),
+        spec("solid.core_floorplan", "High-Rise Core & Leasing Floorplan", Solid, true,
+            "Pure node generating a high-rise core and leasing floorplan (openrhino_geom::building_code_v9::generate_core_floorplan): central structural core, elevator bank, dual egress stairs, perimeter columns and glazing, lease demising walls and a loop corridor, emitting geometry, egress heatmap, corridors, core efficiency, max egress distance and daylit ratio.",
+            vec![input("width", Float, f(48.0)), input("depth", Float, f(36.0)), input("floors", Int, i(24)), input("floor_height", Float, f(4.0)), input("lease_bays", Int, i(8))],
+            vec![output("geometry", Geometry, empty_geometry()), output("heatmap", Geometry, empty_geometry()), output("corridors", CurveList, empty_curve_list()), output("core_efficiency", Float, f(0.0)), output("max_egress_m", Float, f(0.0)), output("daylit_ratio", Float, f(0.0))]),
+        spec("solid.parking_layout", "Automated Underground Parking Layout", Solid, true,
+            "Pure node generating an underground parking layout (openrhino_geom::building_code_v9::generate_parking_layout): double-loaded 90-degree modules with ADA bays, an 8.1 m column grid, stall stripes and an entry ramp pad, emitting geometry, drive-aisle curves, stall count and area per stall.",
+            vec![input("width", Float, f(72.0)), input("depth", Float, f(54.0)), input("stall_w", Float, f(2.5)), input("stall_d", Float, f(5.2)), input("aisle_w", Float, f(6.0))],
+            vec![output("geometry", Geometry, empty_geometry()), output("aisles", CurveList, empty_curve_list()), output("stall_count", Int, i(0)), output("area_per_stall", Float, f(0.0))]),
     ]
 }
 
@@ -2734,7 +2750,7 @@ mod tests {
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 236);
+        assert_eq!(catalog.len(), 240);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -2940,6 +2956,10 @@ mod tests {
             "math.utci_comfort",
             "solid.solar_courtyard",
             "solid.wind_streamlines",
+            "math.egress_dijkstra",
+            "math.daylight_depth_check",
+            "solid.core_floorplan",
+            "solid.parking_layout",
         ] {
             find(&catalog, kind);
         }
@@ -3846,7 +3866,7 @@ mod tests {
     #[test]
     fn q24a_una_space_syntax_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 236);
+        assert_eq!(catalog.len(), 240);
         for (kind, title, category) in [
             ("math.una_reach_gravity", "UNA Reach & Gravity", NodeCategory::Math),
             ("math.una_betweenness", "UNA Pedestrian Betweenness", NodeCategory::Math),
@@ -3980,7 +4000,7 @@ mod tests {
     #[test]
     fn q26a_microclimate_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 236);
+        assert_eq!(catalog.len(), 240);
         for (kind, title, category) in [
             ("math.tregenza_sky_dome", "Tregenza Sky Dome", NodeCategory::Math),
             ("math.solar_radiation_grid", "Annual Solar Radiation", NodeCategory::Math),
@@ -4078,6 +4098,101 @@ mod tests {
         assert_eq!(
             streamlines.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
             vec![("geometry", PinType::Geometry), ("curves", PinType::CurveList)]
+        );
+    }
+
+    #[test]
+    fn q27a_building_code_catalog_specs() {
+        let catalog = node_catalog();
+        assert_eq!(catalog.len(), 240);
+        for (kind, title, category) in [
+            ("math.egress_dijkstra", "Fire Egress Travel Distance", NodeCategory::Math),
+            ("math.daylight_depth_check", "Perimeter Daylight Zone", NodeCategory::Math),
+            ("solid.core_floorplan", "High-Rise Core & Leasing Floorplan", NodeCategory::Solid),
+            ("solid.parking_layout", "Automated Underground Parking Layout", NodeCategory::Solid),
+        ] {
+            let spec = find(&catalog, kind);
+            assert!(spec.is_pure, "{kind}");
+            assert_eq!(spec.category, category, "{kind}");
+            assert_eq!(spec.title, title, "{kind}");
+        }
+    }
+
+    #[test]
+    fn q27a_building_code_pin_shapes_and_defaults() {
+        let catalog = node_catalog();
+
+        let egress = find(&catalog, "math.egress_dijkstra");
+        assert_eq!(
+            egress.inputs.iter().map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone())).collect::<Vec<_>>(),
+            vec![
+                ("width", PinType::Float, Some(PinValue::Float(48.0))),
+                ("depth", PinType::Float, Some(PinValue::Float(36.0))),
+                ("cols", PinType::Int, Some(PinValue::Int(16))),
+                ("rows", PinType::Int, Some(PinValue::Int(12))),
+                ("sprinklered", PinType::Bool, Some(PinValue::Bool(true))),
+                ("obstacles", PinType::GeometryList, Some(PinValue::GeometryList(Vec::new()))),
+            ]
+        );
+        assert_eq!(
+            egress.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("distances_m", PinType::FloatList),
+                ("max_travel_m", PinType::Float),
+                ("ibc_compliant", PinType::Bool),
+                ("heatmap", PinType::Geometry),
+            ]
+        );
+
+        let daylight = find(&catalog, "math.daylight_depth_check");
+        assert_eq!(daylight.inputs[4].default_value, Some(PinValue::Float(4.0)));
+        assert_eq!(daylight.inputs[4].id, "floor_height");
+        assert_eq!(daylight.inputs[5].pin_type, PinType::GeometryList);
+        assert_eq!(
+            daylight.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("depths_m", PinType::FloatList),
+                ("mean_depth_m", PinType::Float),
+                ("daylit_ratio", PinType::Float),
+                ("heatmap", PinType::Geometry),
+            ]
+        );
+
+        let core = find(&catalog, "solid.core_floorplan");
+        assert_eq!(
+            core.inputs.iter().map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone())).collect::<Vec<_>>(),
+            vec![
+                ("width", PinType::Float, Some(PinValue::Float(48.0))),
+                ("depth", PinType::Float, Some(PinValue::Float(36.0))),
+                ("floors", PinType::Int, Some(PinValue::Int(24))),
+                ("floor_height", PinType::Float, Some(PinValue::Float(4.0))),
+                ("lease_bays", PinType::Int, Some(PinValue::Int(8))),
+            ]
+        );
+        assert_eq!(
+            core.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("geometry", PinType::Geometry),
+                ("heatmap", PinType::Geometry),
+                ("corridors", PinType::CurveList),
+                ("core_efficiency", PinType::Float),
+                ("max_egress_m", PinType::Float),
+                ("daylit_ratio", PinType::Float),
+            ]
+        );
+
+        let parking = find(&catalog, "solid.parking_layout");
+        assert_eq!(parking.inputs[0].default_value, Some(PinValue::Float(72.0)));
+        assert_eq!(parking.inputs[1].default_value, Some(PinValue::Float(54.0)));
+        assert_eq!(parking.inputs[4].default_value, Some(PinValue::Float(6.0)));
+        assert_eq!(
+            parking.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("geometry", PinType::Geometry),
+                ("aisles", PinType::CurveList),
+                ("stall_count", PinType::Int),
+                ("area_per_stall", PinType::Float),
+            ]
         );
     }
 }

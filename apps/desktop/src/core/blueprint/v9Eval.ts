@@ -92,6 +92,12 @@ import {
   generateWindStreamlines,
   tregenzaSkyDome,
 } from "../../plugins/urbanMicroclimatePlugin";
+import {
+  computeDaylightDepth,
+  computeEgressDijkstra,
+  generateCoreFloorplan,
+  generateParkingLayout,
+} from "../../plugins/buildingCodePlugin";
 
 /* ===================================================================== */
 /* Pin accessors over a resolved-input record                            */
@@ -3870,6 +3876,74 @@ function windStreamlinesOutputs(inputs: Inputs): Record<string, PinValue> {
   };
 }
 
+function egressDijkstraOutputs(inputs: Inputs): Record<string, PinValue> {
+  const report = computeEgressDijkstra({
+    width: num(inputs, "width", 48),
+    depth: num(inputs, "depth", 36),
+    cols: int(inputs, "cols", 16),
+    rows: int(inputs, "rows", 12),
+    sprinklered: bool(inputs, "sprinklered", true),
+    obstacles: geomsOf(inputs, "obstacles"),
+  });
+  return {
+    distances_m: { kind: "FloatList", value: report.travelDistancesM },
+    max_travel_m: fv(report.maxTravelM),
+    ibc_compliant: bv(report.ibcCompliant),
+    heatmap: { kind: "Geometry", value: report.heatmapMesh },
+  };
+}
+
+function daylightDepthOutputs(inputs: Inputs): Record<string, PinValue> {
+  const report = computeDaylightDepth({
+    width: num(inputs, "width", 48),
+    depth: num(inputs, "depth", 36),
+    cols: int(inputs, "cols", 16),
+    rows: int(inputs, "rows", 12),
+    floorHeight: num(inputs, "floor_height", 4),
+    obstacles: geomsOf(inputs, "obstacles"),
+  });
+  return {
+    depths_m: { kind: "FloatList", value: report.depthsM },
+    mean_depth_m: fv(report.meanDepthM),
+    daylit_ratio: fv(report.daylitRatio),
+    heatmap: { kind: "Geometry", value: report.heatmapMesh },
+  };
+}
+
+function coreFloorplanOutputs(inputs: Inputs): Record<string, PinValue> {
+  const result = generateCoreFloorplan({
+    width: num(inputs, "width", 48),
+    depth: num(inputs, "depth", 36),
+    floors: int(inputs, "floors", 24),
+    floorHeight: num(inputs, "floor_height", 4),
+    leaseBays: int(inputs, "lease_bays", 8),
+  });
+  return {
+    geometry: { kind: "Geometry", value: result.mesh },
+    heatmap: { kind: "Geometry", value: result.heatmapMesh },
+    corridors: { kind: "CurveList", value: result.corridorCurves },
+    core_efficiency: fv(result.coreEfficiency),
+    max_egress_m: fv(result.maxEgressM),
+    daylit_ratio: fv(result.daylitRatio),
+  };
+}
+
+function parkingLayoutOutputs(inputs: Inputs): Record<string, PinValue> {
+  const result = generateParkingLayout({
+    width: num(inputs, "width", 72),
+    depth: num(inputs, "depth", 54),
+    stallW: num(inputs, "stall_w", 2.5),
+    stallD: num(inputs, "stall_d", 5.2),
+    aisleW: num(inputs, "aisle_w", 6),
+  });
+  return {
+    geometry: { kind: "Geometry", value: result.mesh },
+    aisles: { kind: "CurveList", value: result.aisleCurves },
+    stall_count: iv(result.stallCount),
+    area_per_stall: fv(result.areaPerStallM2),
+  };
+}
+
 export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "solid.boolean_split", "solid.chamfer_edge", "solid.ellipsoid", "solid.fillet_edge",
   "solid.pyramid", "solid.shell", "solid.tcone", "solid.tube",
@@ -3906,6 +3980,8 @@ export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "solid.heatmap_grid",
   "math.tregenza_sky_dome", "math.solar_radiation_grid", "math.wind_canyon",
   "math.utci_comfort", "solid.solar_courtyard", "solid.wind_streamlines",
+  "math.egress_dijkstra", "math.daylight_depth_check", "solid.core_floorplan",
+  "solid.parking_layout",
 ]);
 
 export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, PinValue> | null {
@@ -4514,6 +4590,15 @@ export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, Pin
       return solarCourtyardOutputs(inputs);
     case "solid.wind_streamlines":
       return windStreamlinesOutputs(inputs);
+    /* ---- Q-27B1: Building Core & Fire Egress Code (240-node parity) ---- */
+    case "math.egress_dijkstra":
+      return egressDijkstraOutputs(inputs);
+    case "math.daylight_depth_check":
+      return daylightDepthOutputs(inputs);
+    case "solid.core_floorplan":
+      return coreFloorplanOutputs(inputs);
+    case "solid.parking_layout":
+      return parkingLayoutOutputs(inputs);
     default:
       return null;
   }

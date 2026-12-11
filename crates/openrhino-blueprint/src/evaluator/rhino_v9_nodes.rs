@@ -16,12 +16,14 @@
 
 use openrhino_geom::{
     attractor_field_weights, clash_detect_meshes, code_stair_run_mesh, compute_axial_analysis,
-    compute_solar_position, compute_solar_radiation_grid, compute_utci_comfort,
+    compute_daylight_depth, compute_egress_dijkstra, compute_solar_position,
+    compute_solar_radiation_grid, compute_utci_comfort,
     compute_vga_analysis, compute_wind_canyon, contour_meshes, convex_hull_3d,
     cross_section_properties_2d, cull_by_pattern, curve_boolean_2d, curve_offset_2d_miter,
     daylight_sky_view_factor, delaunay_triangulation_2d, diagrid_frame_mesh,
     dispatch_by_pattern, generate_commercial_cluster, generate_commercial_floorplan,
-    generate_solar_courtyard, generate_wind_streamlines, geodesic_dome_mesh, hex_grid_curves,
+    generate_core_floorplan, generate_parking_layout, generate_solar_courtyard,
+    generate_wind_streamlines, geodesic_dome_mesh, hex_grid_curves,
     hydrostatics_report, jitter_list,
     kinetic_louvre_facade_mesh, maelstrom_mesh, make_2d_projection, make_box,
     marching_squares_isolines, medial_axis_skeleton_2d, mesh_voxel_remesh,
@@ -1998,6 +2000,68 @@ impl<'a> Evaluator<'a> {
                     out("curves", PinValue::CurveList(curves)),
                 ]
             }
+            "math.egress_dijkstra" => {
+                let width = positive_or(self.in_f64(node, "width"), 48.0);
+                let depth = positive_or(self.in_f64(node, "depth"), 36.0);
+                let cols = clamp_usize(self.in_i64(node, "cols"), 1, 256);
+                let rows = clamp_usize(self.in_i64(node, "rows"), 1, 256);
+                let sprinklered = self.in_bool(node, "sprinklered");
+                let obstacles = self.in_geometry_list_v9(node, "obstacles");
+                let report =
+                    compute_egress_dijkstra(width, depth, cols, rows, &[], &obstacles, sprinklered);
+                vec![
+                    out("distances_m", PinValue::FloatList(report.travel_distances_m)),
+                    out("max_travel_m", PinValue::Float(report.max_travel_m)),
+                    out("ibc_compliant", PinValue::Bool(report.ibc_compliant)),
+                    out("heatmap", PinValue::Geometry(report.heatmap_mesh)),
+                ]
+            }
+            "math.daylight_depth_check" => {
+                let width = positive_or(self.in_f64(node, "width"), 48.0);
+                let depth = positive_or(self.in_f64(node, "depth"), 36.0);
+                let cols = clamp_usize(self.in_i64(node, "cols"), 1, 256);
+                let rows = clamp_usize(self.in_i64(node, "rows"), 1, 256);
+                let floor_height = finite_or(self.in_f64(node, "floor_height"), 4.0);
+                let obstacles = self.in_geometry_list_v9(node, "obstacles");
+                let report =
+                    compute_daylight_depth(width, depth, cols, rows, floor_height, &obstacles);
+                vec![
+                    out("depths_m", PinValue::FloatList(report.depths_m)),
+                    out("mean_depth_m", PinValue::Float(report.mean_depth_m)),
+                    out("daylit_ratio", PinValue::Float(report.daylit_ratio)),
+                    out("heatmap", PinValue::Geometry(report.heatmap_mesh)),
+                ]
+            }
+            "solid.core_floorplan" => {
+                let width = positive_or(self.in_f64(node, "width"), 48.0);
+                let depth = positive_or(self.in_f64(node, "depth"), 36.0);
+                let floors = clamp_usize(self.in_i64(node, "floors"), 4, 80);
+                let floor_height = finite_or(self.in_f64(node, "floor_height"), 4.0);
+                let lease_bays = clamp_usize(self.in_i64(node, "lease_bays"), 4, 16);
+                let result = generate_core_floorplan(width, depth, floors, floor_height, lease_bays);
+                vec![
+                    out("geometry", PinValue::Geometry(result.mesh)),
+                    out("heatmap", PinValue::Geometry(result.heatmap_mesh)),
+                    out("corridors", PinValue::CurveList(result.corridor_curves)),
+                    out("core_efficiency", PinValue::Float(result.core_efficiency)),
+                    out("max_egress_m", PinValue::Float(result.max_egress_m)),
+                    out("daylit_ratio", PinValue::Float(result.daylit_ratio)),
+                ]
+            }
+            "solid.parking_layout" => {
+                let width = positive_or(self.in_f64(node, "width"), 72.0);
+                let depth = positive_or(self.in_f64(node, "depth"), 54.0);
+                let stall_w = finite_or(self.in_f64(node, "stall_w"), 2.5);
+                let stall_d = finite_or(self.in_f64(node, "stall_d"), 5.2);
+                let aisle_w = finite_or(self.in_f64(node, "aisle_w"), 6.0);
+                let result = generate_parking_layout(width, depth, stall_w, stall_d, aisle_w);
+                vec![
+                    out("geometry", PinValue::Geometry(result.mesh)),
+                    out("aisles", PinValue::CurveList(result.aisle_curves)),
+                    out("stall_count", PinValue::Int(result.stall_count as i64)),
+                    out("area_per_stall", PinValue::Float(result.area_per_stall_m2)),
+                ]
+            }
             _ => return None,
         };
         Some(outputs)
@@ -3733,6 +3797,134 @@ mod tests {
         assert!(curves
             .iter()
             .all(|c| c.points.iter().all(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite())));
+    }
+
+    // ---- Q-27A building code nodes ------------------------------------
+
+    #[test]
+    fn q27a_egress_dijkstra_evaluates() {
+        let params = vec![
+            ("width", PinValue::Float(48.0)),
+            ("depth", PinValue::Float(36.0)),
+            ("cols", PinValue::Int(16)),
+            ("rows", PinValue::Int(12)),
+            ("sprinklered", PinValue::Bool(true)),
+        ];
+        match eval_pin("math.egress_dijkstra", params.clone(), "distances_m") {
+            PinValue::FloatList(values) => {
+                assert_eq!(values.len(), 192);
+                assert!(values.iter().all(|v| v.is_finite() && *v >= 0.0));
+            }
+            other => panic!("distances_m gave {other:?}"),
+        }
+        let max_travel = float_pin("math.egress_dijkstra", params.clone(), "max_travel_m");
+        assert!(max_travel.is_finite() && max_travel > 0.0, "max_travel {max_travel}");
+        match eval_pin("math.egress_dijkstra", params.clone(), "ibc_compliant") {
+            PinValue::Bool(compliant) => assert!(compliant),
+            other => panic!("ibc_compliant gave {other:?}"),
+        }
+        match eval_pin("math.egress_dijkstra", params, "heatmap") {
+            PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
+            other => panic!("heatmap gave {other:?}"),
+        }
+    }
+
+    #[test]
+    fn q27a_daylight_depth_check_evaluates() {
+        let params = vec![
+            ("width", PinValue::Float(48.0)),
+            ("depth", PinValue::Float(36.0)),
+            ("cols", PinValue::Int(16)),
+            ("rows", PinValue::Int(12)),
+            ("floor_height", PinValue::Float(4.0)),
+        ];
+        match eval_pin("math.daylight_depth_check", params.clone(), "depths_m") {
+            PinValue::FloatList(values) => {
+                assert_eq!(values.len(), 192);
+                assert!(values.iter().all(|v| v.is_finite() && *v >= 0.0));
+            }
+            other => panic!("depths_m gave {other:?}"),
+        }
+        assert!(float_pin("math.daylight_depth_check", params.clone(), "mean_depth_m") > 0.0);
+        let ratio = float_pin("math.daylight_depth_check", params.clone(), "daylit_ratio");
+        assert!(ratio > 0.0 && ratio <= 1.0, "daylit_ratio {ratio}");
+        match eval_pin("math.daylight_depth_check", params, "heatmap") {
+            PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
+            other => panic!("heatmap gave {other:?}"),
+        }
+    }
+
+    #[test]
+    fn q27a_core_floorplan_evaluates() {
+        let params = vec![
+            ("width", PinValue::Float(48.0)),
+            ("depth", PinValue::Float(36.0)),
+            ("floors", PinValue::Int(24)),
+            ("floor_height", PinValue::Float(4.0)),
+            ("lease_bays", PinValue::Int(8)),
+        ];
+        let geometry = eval_mesh("solid.core_floorplan", params.clone());
+        assert!(geometry.triangle_count() > 0);
+        match eval_pin("solid.core_floorplan", params.clone(), "heatmap") {
+            PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
+            other => panic!("heatmap gave {other:?}"),
+        }
+        match eval_pin("solid.core_floorplan", params.clone(), "corridors") {
+            PinValue::CurveList(curves) => {
+                assert!(!curves.is_empty());
+                assert!(curves.iter().all(|c| c.points.len() >= 2));
+            }
+            other => panic!("corridors gave {other:?}"),
+        }
+        let efficiency = float_pin("solid.core_floorplan", params.clone(), "core_efficiency");
+        assert!(efficiency >= 0.72 && efficiency <= 0.88, "efficiency {efficiency}");
+        assert!(float_pin("solid.core_floorplan", params.clone(), "max_egress_m") > 0.0);
+        let daylit = float_pin("solid.core_floorplan", params, "daylit_ratio");
+        assert!(daylit > 0.0 && daylit <= 1.0);
+    }
+
+    #[test]
+    fn q27a_parking_layout_evaluates() {
+        let params = vec![
+            ("width", PinValue::Float(72.0)),
+            ("depth", PinValue::Float(54.0)),
+            ("stall_w", PinValue::Float(2.5)),
+            ("stall_d", PinValue::Float(5.2)),
+            ("aisle_w", PinValue::Float(6.0)),
+        ];
+        let geometry = eval_mesh("solid.parking_layout", params.clone());
+        assert!(geometry.triangle_count() > 0);
+        match eval_pin("solid.parking_layout", params.clone(), "aisles") {
+            PinValue::CurveList(curves) => {
+                assert!(curves.len() >= 3);
+                assert!(curves
+                    .iter()
+                    .all(|c| c.points.iter().all(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite())));
+            }
+            other => panic!("aisles gave {other:?}"),
+        }
+        match eval_pin("solid.parking_layout", params.clone(), "stall_count") {
+            PinValue::Int(count) => assert!(count > 50, "stall_count {count}"),
+            other => panic!("stall_count gave {other:?}"),
+        }
+        let area = float_pin("solid.parking_layout", params, "area_per_stall");
+        assert!(area.is_finite() && area > 0.0, "area_per_stall {area}");
+    }
+
+    #[test]
+    fn q27a_building_code_nodes_in_catalog() {
+        let catalog = node_catalog();
+        for kind in [
+            "math.egress_dijkstra",
+            "math.daylight_depth_check",
+            "solid.core_floorplan",
+            "solid.parking_layout",
+        ] {
+            assert!(
+                catalog.iter().any(|s| s.kind == kind),
+                "missing catalog node {kind}"
+            );
+        }
     }
 
     #[test]

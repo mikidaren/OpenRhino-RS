@@ -21,6 +21,10 @@ use openrhino_geom::microclimate_v9::{
     compute_solar_radiation_grid, compute_wind_canyon, generate_solar_courtyard,
     generate_wind_streamlines,
 };
+use openrhino_geom::building_code_v9::{
+    compute_daylight_depth, compute_egress_dijkstra, generate_core_floorplan,
+    generate_parking_layout,
+};
 use openrhino_geom::solar_and_data_v9::compute_solar_position;
 use openrhino_geom::space_syntax_v9::{compute_vga_analysis, generate_commercial_floorplan};
 use openrhino_geom::una_urban_v9::{
@@ -3381,6 +3385,131 @@ impl SceneDoc {
                     "Created SolarCourtyard site_w={site_w} site_d={site_d} target_far={target_far} latitude={latitude} far={far:.4} achieved_far={far:.4} sun_hours={sun_hours:.4} courtyard_sun_hours={sun_hours:.4} pv_mwh={pv_mwh:.4} pv_yield_mwh={pv_mwh:.4} mean_kwh={mean_kwh:.4} triangles={mesh_tris} heatmap_triangles={heatmap_tris}"
                 ))
             }
+            "egressanalyze" | "egress_analyze" => {
+                // `EgressAnalyze [width] [depth] [cols] [rows]
+                // [sprinklered=1]` — multi-source Dijkstra fire
+                // egress over the existing document meshes as
+                // obstacles, emitted as a depthmapX heatmap mesh.
+                let width = parsed.num(0, &["width", "w"], 48.0)?;
+                let depth = parsed.num(1, &["depth", "d"], 36.0)?;
+                let cols = arch_count(&parsed, 2, &["cols", "columns", "count_x"], 16)?;
+                let rows = arch_count(&parsed, 3, &["rows", "count_y"], 12)?;
+                let sprinklered = if parsed.has_token(&["true", "yes"]) {
+                    true
+                } else if parsed.has_token(&["false", "no"]) {
+                    false
+                } else {
+                    parsed.num(4, &["sprinklered", "sprinkler"], 1.0)? != 0.0
+                };
+                require_positive("EgressAnalyze width", width)?;
+                require_positive("EgressAnalyze depth", depth)?;
+                let obstacles = self.meshes.clone();
+                let report =
+                    compute_egress_dijkstra(width, depth, cols, rows, &[], &obstacles, sprinklered);
+                let (cols, rows) = (report.cols, report.rows);
+                let max_travel_m = report.max_travel_m;
+                let mean_travel_m = report.mean_travel_m;
+                let ibc_compliant = report.ibc_compliant;
+                let heatmap_tris = report.heatmap_mesh.triangle_count();
+                self.meshes.push(report.heatmap_mesh);
+                Ok(format!(
+                    "Created EgressAnalyze width={width} depth={depth} cols={cols} rows={rows} sprinklered={} max_travel_m={max_travel_m:.4} mean_travel_m={mean_travel_m:.4} max_allowed_m={:.1} ibc_compliant={} reachable_ratio={:.4} obstacles={} heatmap_triangles={heatmap_tris}",
+                    sprinklered as u8,
+                    report.max_allowed_m,
+                    ibc_compliant,
+                    report.reachable_ratio,
+                    obstacles.len()
+                ))
+            }
+            "daylightdepth" | "daylight_depth" => {
+                // `DaylightDepth [width] [depth] [cols] [rows]
+                // [floor_height]` — EN 17037 perimeter daylight
+                // depth over the existing document meshes as
+                // obstacles, emitted as a viridis heatmap mesh.
+                let width = parsed.num(0, &["width", "w"], 48.0)?;
+                let depth = parsed.num(1, &["depth", "d"], 36.0)?;
+                let cols = arch_count(&parsed, 2, &["cols", "columns", "count_x"], 16)?;
+                let rows = arch_count(&parsed, 3, &["rows", "count_y"], 12)?;
+                let floor_height = parsed.num(4, &["floor_height", "height"], 4.0)?;
+                require_positive("DaylightDepth width", width)?;
+                require_positive("DaylightDepth depth", depth)?;
+                require_positive("DaylightDepth floor_height", floor_height)?;
+                let obstacles = self.meshes.clone();
+                let report =
+                    compute_daylight_depth(width, depth, cols, rows, floor_height, &obstacles);
+                let (cols, rows) = (report.cols, report.rows);
+                let mean_depth_m = report.mean_depth_m;
+                let daylit_ratio = report.daylit_ratio;
+                let heatmap_tris = report.heatmap_mesh.triangle_count();
+                self.meshes.push(report.heatmap_mesh);
+                Ok(format!(
+                    "Created DaylightDepth width={width} depth={depth} cols={cols} rows={rows} floor_height={floor_height} mean_depth_m={mean_depth_m:.4} daylit_ratio={daylit_ratio:.4} daylit_threshold_m={:.4} obstacles={} heatmap_triangles={heatmap_tris}",
+                    report.daylit_threshold_m,
+                    obstacles.len()
+                ))
+            }
+            "towercoreplan" | "tower_core_plan" | "corefloorplan" => {
+                // `TowerCorePlan [width] [depth] [floors]
+                // [floor_height] [lease_bays]` — high-rise core &
+                // leasing floorplan with egress/daylight
+                // certification, emitted as mesh + heatmap +
+                // loop corridor curves.
+                let width = parsed.num(0, &["width", "w"], 48.0)?;
+                let depth = parsed.num(1, &["depth", "d"], 36.0)?;
+                let floors = arch_count(&parsed, 2, &["floors", "floor_count", "levels"], 24)?;
+                let floor_height = parsed.num(3, &["floor_height", "height"], 4.0)?;
+                let lease_bays =
+                    arch_count(&parsed, 4, &["lease_bays", "bays"], 8)?;
+                require_positive("TowerCorePlan width", width)?;
+                require_positive("TowerCorePlan depth", depth)?;
+                require_positive("TowerCorePlan floor_height", floor_height)?;
+                let result = generate_core_floorplan(width, depth, floors, floor_height, lease_bays);
+                let efficiency = result.core_efficiency;
+                let max_egress_m = result.max_egress_m;
+                let daylit_ratio = result.daylit_ratio;
+                let ibc_compliant = result.ibc_compliant;
+                let mesh_tris = result.mesh.triangle_count();
+                let heatmap_tris = result.heatmap_mesh.triangle_count();
+                let corridor_count = result.corridor_curves.len();
+                self.meshes.push(result.mesh);
+                self.meshes.push(result.heatmap_mesh);
+                self.curves.extend(result.corridor_curves);
+                Ok(format!(
+                    "Created TowerCorePlan width={width} depth={depth} floors={} floor_height={floor_height} lease_bays={lease_bays} efficiency={efficiency:.4} core_efficiency={efficiency:.4} max_egress_m={max_egress_m:.4} daylit_ratio={daylit_ratio:.4} ibc_compliant={} elevators={} stair_separation_m={:.4} corridors={corridor_count} triangles={mesh_tris} heatmap_triangles={heatmap_tris}",
+                    result.floors,
+                    ibc_compliant,
+                    result.elevator_count,
+                    result.stair_separation_m
+                ))
+            }
+            "parkinglayout" | "parking_layout" => {
+                // `ParkingLayout [width] [depth] [stall_w]
+                // [stall_d] [aisle_w]` — automated underground
+                // parking layout with ADA bays, column grid and
+                // drive-aisle curves.
+                let width = parsed.num(0, &["width", "w"], 72.0)?;
+                let depth = parsed.num(1, &["depth", "d"], 54.0)?;
+                let stall_w = parsed.num(2, &["stall_w", "stall_width"], 2.5)?;
+                let stall_d = parsed.num(3, &["stall_d", "stall_depth"], 5.2)?;
+                let aisle_w = parsed.num(4, &["aisle_w", "aisle_width", "aisle"], 6.0)?;
+                require_positive("ParkingLayout width", width)?;
+                require_positive("ParkingLayout depth", depth)?;
+                require_positive("ParkingLayout stall_w", stall_w)?;
+                require_positive("ParkingLayout stall_d", stall_d)?;
+                require_positive("ParkingLayout aisle_w", aisle_w)?;
+                let result = generate_parking_layout(width, depth, stall_w, stall_d, aisle_w);
+                let stalls = result.stall_count;
+                let ada = result.ada_stall_count;
+                let area_per_stall = result.area_per_stall_m2;
+                let mesh_tris = result.mesh.triangle_count();
+                let aisle_count = result.aisle_curves.len();
+                self.meshes.push(result.mesh);
+                self.curves.extend(result.aisle_curves);
+                Ok(format!(
+                    "Created ParkingLayout width={width} depth={depth} stall_w={stall_w} stall_d={stall_d} aisle_w={aisle_w} stalls={stalls} stall_count={stalls} ada={ada} ada_stall_count={ada} columns={} area_per_stall={area_per_stall:.4} area_per_stall_m2={area_per_stall:.4} aisles={aisle_count} triangles={mesh_tris}",
+                    result.column_count
+                ))
+            }
             "diagrid" => {
                 // `Diagrid [rb] [rt] [height] [u] [v] [member] [center]`
                 let radius_bottom =
@@ -4584,6 +4713,7 @@ impl SceneDoc {
                  MinimalSurface, TensileCanopy, SpaceFrame, Isovist, DaylightFactor, \
                  UnaAnalyze, CommercialCluster, OptimizeCluster, SpaceSyntaxVGA, \
                  CommercialFloorplan, SolarRadiation, WindCanyon, SolarCourtyard, \
+                 EgressAnalyze, DaylightDepth, TowerCorePlan, ParkingLayout, \
                  ImportGH, Scale1D, PlanarSrf, SelLast, Undo, Explode, Extend, ArrayCrv, \
                  Rotate3D, SetPt, ZoomExtents"
             )),
@@ -7851,6 +7981,101 @@ mod tests {
     }
 
     #[test]
+    fn cli_egressanalyze_builds_heatmap() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "EgressAnalyze");
+        assert!(message.contains("EgressAnalyze"), "{message}");
+        assert!(message.contains("max_travel_m="), "{message}");
+        assert!(message.contains("ibc_compliant="), "{message}");
+        assert_eq!(doc.meshes.len(), 1);
+        assert!(doc.meshes[0].triangle_count() > 0);
+        assert!(doc.meshes[0].heatmap_meta.is_some());
+
+        let mut alias_doc = SceneDoc::default();
+        let alias_message = cli_message(&mut alias_doc, "egress_analyze 44 32 16 12 0");
+        assert!(alias_message.contains("EgressAnalyze"), "{alias_message}");
+        assert!(alias_message.contains("sprinklered=0"), "{alias_message}");
+        assert_eq!(alias_doc.meshes.len(), 1);
+    }
+
+    #[test]
+    fn cli_daylightdepth_builds_heatmap() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "DaylightDepth");
+        assert!(message.contains("DaylightDepth"), "{message}");
+        assert!(message.contains("mean_depth_m="), "{message}");
+        assert!(message.contains("daylit_ratio="), "{message}");
+        assert_eq!(doc.meshes.len(), 1);
+        assert!(doc.meshes[0].triangle_count() > 0);
+        assert!(doc.meshes[0].heatmap_meta.is_some());
+
+        let mut alias_doc = SceneDoc::default();
+        let alias_message = cli_message(&mut alias_doc, "daylight_depth 48 36 16 12 4.0");
+        assert!(alias_message.contains("DaylightDepth"), "{alias_message}");
+        assert_eq!(alias_doc.meshes.len(), 1);
+    }
+
+    #[test]
+    fn cli_towercoreplan_builds_mesh_heatmap_and_corridors() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "TowerCorePlan");
+        assert!(message.contains("TowerCorePlan"), "{message}");
+        assert!(message.contains("efficiency="), "{message}");
+        assert!(message.contains("max_egress_m="), "{message}");
+        assert!(message.contains("daylit_ratio="), "{message}");
+        assert!(message.contains("ibc_compliant="), "{message}");
+        assert_eq!(doc.meshes.len(), 2);
+        assert!(doc.meshes.iter().all(|m| m.triangle_count() > 0));
+        assert!(!doc.curves.is_empty());
+
+        let mut alias_doc = SceneDoc::default();
+        let alias_message = cli_message(&mut alias_doc, "corefloorplan 60 40 30 4.5 10");
+        assert!(alias_message.contains("TowerCorePlan"), "{alias_message}");
+        assert!(alias_message.contains("floors=30"), "{alias_message}");
+        assert_eq!(alias_doc.meshes.len(), 2);
+        assert!(!alias_doc.curves.is_empty());
+    }
+
+    #[test]
+    fn cli_parkinglayout_builds_mesh_and_aisles() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "ParkingLayout");
+        assert!(message.contains("ParkingLayout"), "{message}");
+        assert!(message.contains("stalls="), "{message}");
+        assert!(message.contains("ada="), "{message}");
+        assert!(message.contains("area_per_stall="), "{message}");
+        assert_eq!(doc.meshes.len(), 1);
+        assert!(doc.meshes[0].triangle_count() > 0);
+        assert!(!doc.curves.is_empty());
+
+        let mut alias_doc = SceneDoc::default();
+        let alias_message = cli_message(&mut alias_doc, "parking_layout 96 72 2.5 5.2 6.0");
+        assert!(alias_message.contains("ParkingLayout"), "{alias_message}");
+        assert_eq!(alias_doc.meshes.len(), 1);
+        assert!(!alias_doc.curves.is_empty());
+    }
+
+    #[test]
+    fn cli_building_code_invalid_arguments_error() {
+        for command in [
+            "EgressAnalyze 0",
+            "EgressAnalyze 48 0",
+            "DaylightDepth 0",
+            "DaylightDepth 48 36 16 12 0",
+            "TowerCorePlan 0",
+            "TowerCorePlan 48 36 24 0",
+            "ParkingLayout 0",
+            "ParkingLayout 72 54 0",
+            "ParkingLayout 72 54 2.5 5.2 0",
+        ] {
+            assert!(
+                SceneDoc::default().apply_command(command).is_err(),
+                "expected error for {command}"
+            );
+        }
+    }
+
+    #[test]
     fn cli_unknown_command_lists_research_commands() {
         let err = SceneDoc::default()
             .apply_command("BogusResearchCommand")
@@ -7863,6 +8088,10 @@ mod tests {
         assert!(err.contains("SolarRadiation"), "{err}");
         assert!(err.contains("WindCanyon"), "{err}");
         assert!(err.contains("SolarCourtyard"), "{err}");
+        assert!(err.contains("EgressAnalyze"), "{err}");
+        assert!(err.contains("DaylightDepth"), "{err}");
+        assert!(err.contains("TowerCorePlan"), "{err}");
+        assert!(err.contains("ParkingLayout"), "{err}");
     }
 
 }

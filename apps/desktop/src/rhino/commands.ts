@@ -2919,6 +2919,37 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "ShowcaseSolarCourtyard - press Enter/Space",
     options: [],
   }),
+  // ---- Q-27B2 Building Code & Fire Egress plug-in (official plug-in #4) ----
+  c({
+    name: "EgressAnalyze", aliases: [], category: "Analysis",
+    summary: "Compute multi-source Dijkstra fire egress travel distances with the Building Code plug-in (depthmapX heatmap, IBC 60 m sprinklered / 30 m unsprinklered)",
+    prompt: "EgressAnalyze options - Width/Depth/Cols/Rows/Sprinklered or press Enter/Space (current scene meshes become obstacles)",
+    options: [opt("Width", "number", "48"), opt("Depth", "number", "36"), opt("Cols", "number", "16"), opt("Rows", "number", "12"), opt("Sprinklered", "bool", "true")],
+  }),
+  c({
+    name: "DaylightDepth", aliases: [], category: "Analysis",
+    summary: "Compute perimeter daylight depth with the Building Code plug-in (Viridis heatmap, EN 17037 threshold 2.5 x floor height)",
+    prompt: "DaylightDepth options - Width/Depth/Cols/Rows/FloorHeight or press Enter/Space (current scene meshes become obstacles)",
+    options: [opt("Width", "number", "48"), opt("Depth", "number", "36"), opt("Cols", "number", "16"), opt("Rows", "number", "12"), opt("FloorHeight", "number", "4")],
+  }),
+  c({
+    name: "TowerCorePlan", aliases: [], category: "Solid",
+    summary: "Generate a high-rise central-core leasing floorplan with the Building Code plug-in (core efficiency, IBC egress heatmap, corridor loop)",
+    prompt: "TowerCorePlan options - Width/Depth/Floors/FloorHeight/LeaseBays or press Enter/Space",
+    options: [opt("Width", "number", "48"), opt("Depth", "number", "36"), opt("Floors", "number", "24"), opt("FloorHeight", "number", "4"), opt("LeaseBays", "number", "8")],
+  }),
+  c({
+    name: "ParkingLayout", aliases: [], category: "Solid",
+    summary: "Generate a double-loaded 90-degree underground parking layout with the Building Code plug-in (ADA bays, 8.1 m column grid, drive aisles)",
+    prompt: "ParkingLayout options - Width/Depth/StallWidth/StallDepth/AisleWidth or press Enter/Space",
+    options: [opt("Width", "number", "72"), opt("Depth", "number", "54"), opt("StallWidth", "number", "2.5"), opt("StallDepth", "number", "5.2"), opt("AisleWidth", "number", "6")],
+  }),
+  c({
+    name: "ShowcaseTowerCorePlan", aliases: [], category: "File",
+    summary: "Load the Tower Core research showcase (solid.core_floorplan + depthmapX egress heatmap + corridor curves)",
+    prompt: "ShowcaseTowerCorePlan - press Enter/Space",
+    options: [],
+  }),
 ];
 
 /** 24 most-used Rhino commands for the Middle-Mouse Popup Toolbar. */

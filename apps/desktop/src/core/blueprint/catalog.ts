@@ -2776,6 +2776,78 @@ export function buildCatalog(): NodeSpec[] {
         outp("curves", "CurveList", { kind: "CurveList", value: [] }),
       ],
     ),
+    spec(
+      "math.egress_dijkstra", "Fire Egress Travel Distance", "Math", true,
+      "Pure node computing multi-source Dijkstra fire egress travel distances (openrhino_geom::building_code_v9::compute_egress_dijkstra) over a width x depth walkable grid at cols x rows against obstacle meshes, emitting per-cell distances in metres, the maximum travel distance, IBC compliance (60 m sprinklered / 30 m unsprinklered) and a depthmapX heatmap mesh. Plugin: Building Core & Fire Egress Code.",
+      [
+        inp("width", "Float", fv(48.0)),
+        inp("depth", "Float", fv(36.0)),
+        inp("cols", "Int", iv(16)),
+        inp("rows", "Int", iv(12)),
+        inp("sprinklered", "Bool", bv(true)),
+        inp("obstacles", "GeometryList", { kind: "GeometryList", value: [] }),
+      ],
+      [
+        outp("distances_m", "FloatList", { kind: "FloatList", value: [] }),
+        outp("max_travel_m", "Float", fv(0)),
+        outp("ibc_compliant", "Bool", bv(false)),
+        outp("heatmap", "Geometry", emptyGeometryPin()),
+      ],
+    ),
+    spec(
+      "math.daylight_depth_check", "Perimeter Daylight Zone", "Math", true,
+      "Pure node computing perimeter daylight depth (openrhino_geom::building_code_v9::compute_daylight_depth) over a width x depth grid at cols x rows against obstacle meshes, emitting per-cell depths in metres, the mean depth, the daylit ratio within 2.5 x floor height of a glazed facade (EN 17037 / LEED v4.1) and a viridis heatmap mesh. Plugin: Building Core & Fire Egress Code.",
+      [
+        inp("width", "Float", fv(48.0)),
+        inp("depth", "Float", fv(36.0)),
+        inp("cols", "Int", iv(16)),
+        inp("rows", "Int", iv(12)),
+        inp("floor_height", "Float", fv(4.0)),
+        inp("obstacles", "GeometryList", { kind: "GeometryList", value: [] }),
+      ],
+      [
+        outp("depths_m", "FloatList", { kind: "FloatList", value: [] }),
+        outp("mean_depth_m", "Float", fv(0)),
+        outp("daylit_ratio", "Float", fv(0)),
+        outp("heatmap", "Geometry", emptyGeometryPin()),
+      ],
+    ),
+    spec(
+      "solid.core_floorplan", "High-Rise Core & Leasing Floorplan", "Solid", true,
+      "Pure node generating a high-rise central-core leasing floorplan (openrhino_geom::building_code_v9::generate_core_floorplan) for a width x depth plate over the given floors, with dual egress stairs, elevator bank, corridor loop, perimeter columns and modular tenant bays, certified by egress and daylight runs. Plugin: Building Core & Fire Egress Code.",
+      [
+        inp("width", "Float", fv(48.0)),
+        inp("depth", "Float", fv(36.0)),
+        inp("floors", "Int", iv(24)),
+        inp("floor_height", "Float", fv(4.0)),
+        inp("lease_bays", "Int", iv(8)),
+      ],
+      [
+        outp("geometry", "Geometry", emptyGeometryPin()),
+        outp("heatmap", "Geometry", emptyGeometryPin()),
+        outp("corridors", "CurveList", { kind: "CurveList", value: [] }),
+        outp("core_efficiency", "Float", fv(0)),
+        outp("max_egress_m", "Float", fv(0)),
+        outp("daylit_ratio", "Float", fv(0)),
+      ],
+    ),
+    spec(
+      "solid.parking_layout", "Automated Underground Parking Layout", "Solid", true,
+      "Pure node generating a double-loaded 90-degree underground parking layout (openrhino_geom::building_code_v9::generate_parking_layout) for a width x depth plate with the given stall and aisle dimensions, including an 8.1 m column grid, tire stops, ADA bays and aisle centreline curves. Plugin: Building Core & Fire Egress Code.",
+      [
+        inp("width", "Float", fv(72.0)),
+        inp("depth", "Float", fv(54.0)),
+        inp("stall_w", "Float", fv(2.5)),
+        inp("stall_d", "Float", fv(5.2)),
+        inp("aisle_w", "Float", fv(6.0)),
+      ],
+      [
+        outp("geometry", "Geometry", emptyGeometryPin()),
+        outp("aisles", "CurveList", { kind: "CurveList", value: [] }),
+        outp("stall_count", "Int", iv(0)),
+        outp("area_per_stall", "Float", fv(0)),
+      ],
+    ),
   ];
 }
 

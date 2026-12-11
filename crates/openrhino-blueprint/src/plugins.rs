@@ -143,6 +143,7 @@ pub fn builtin_plugins() -> Vec<PluginManifest> {
         mit_una_urban_plugin(),
         ucl_depthmapx_syntax_plugin(),
         urban_microclimate_plugin(),
+        building_code_egress_plugin(),
     ]
 }
 
@@ -229,6 +230,35 @@ pub fn urban_microclimate_plugin() -> PluginManifest {
     }
 }
 
+/// Built-in Building Core & Fire Egress Code plugin manifest
+/// (multi-source Dijkstra fire egress verification, EN 17037
+/// perimeter daylight depth, high-rise core leasing floorplans and
+/// 90-degree parking layouts).
+pub fn building_code_egress_plugin() -> PluginManifest {
+    PluginManifest {
+        id: "building-code-egress".to_string(),
+        name: "Building Core & Fire Egress Code".to_string(),
+        version: "1.0.0".to_string(),
+        author: "OpenRhino Architecture Lab (IBC / EN 17037)".to_string(),
+        reference_url: "https://codes.iccsafe.org/content/IBC2024".to_string(),
+        category: "Building Code".to_string(),
+        description: "Multi-source Dijkstra fire egress distance verification, EN 17037 perimeter daylight depth, high-rise core leasing floorplans, and 90-degree parking layouts.".to_string(),
+        node_kinds: vec![
+            "math.egress_dijkstra".to_string(),
+            "math.daylight_depth_check".to_string(),
+            "solid.core_floorplan".to_string(),
+            "solid.parking_layout".to_string(),
+        ],
+        commands: vec![
+            "EgressAnalyze".to_string(),
+            "DaylightDepth".to_string(),
+            "TowerCorePlan".to_string(),
+            "ParkingLayout".to_string(),
+        ],
+        enabled_by_default: true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,10 +279,10 @@ mod tests {
     }
 
     #[test]
-    fn builtin_registry_has_three_plugins() {
+    fn builtin_registry_has_four_plugins() {
         let registry = PluginRegistry::with_builtin_plugins();
-        assert_eq!(registry.list().len(), 3);
-        assert_eq!(registry.len(), 3);
+        assert_eq!(registry.list().len(), 4);
+        assert_eq!(registry.len(), 4);
         assert!(!registry.is_empty());
     }
 
@@ -330,10 +360,12 @@ mod tests {
         assert!(registry.is_enabled("mit-una-urban"));
         assert!(registry.is_enabled("ucl-depthmapx-syntax"));
         assert!(registry.is_enabled("urban-microclimate"));
-        assert_eq!(registry.enabled_count(), 3);
+        assert!(registry.is_enabled("building-code-egress"));
+        assert_eq!(registry.enabled_count(), 4);
         assert!(mit_una_urban_plugin().enabled_by_default);
         assert!(ucl_depthmapx_syntax_plugin().enabled_by_default);
         assert!(urban_microclimate_plugin().enabled_by_default);
+        assert!(building_code_egress_plugin().enabled_by_default);
     }
 
     #[test]
@@ -420,7 +452,8 @@ mod tests {
         let mut registry = PluginRegistry::with_builtin_plugins();
         assert!(!registry.register(mit_una_urban_plugin()));
         assert!(!registry.register(urban_microclimate_plugin()));
-        assert_eq!(registry.list().len(), 3);
+        assert!(!registry.register(building_code_egress_plugin()));
+        assert_eq!(registry.list().len(), 4);
     }
 
     #[test]
@@ -493,6 +526,70 @@ mod tests {
         assert!(kinds.contains(&"math.una_reach_gravity"));
         assert_eq!(active.len(), node_catalog().len() - 6);
         assert!(registry.set_enabled("urban-microclimate", true));
+        assert_eq!(registry.active_node_catalog().len(), node_catalog().len());
+    }
+
+    #[test]
+    fn builtin_building_code_identity_and_reference() {
+        let registry = PluginRegistry::with_builtin_plugins();
+        let plugin = registry
+            .get("building-code-egress")
+            .expect("building code plugin");
+        assert_eq!(plugin.name, "Building Core & Fire Egress Code");
+        assert_eq!(plugin.version, "1.0.0");
+        assert_eq!(plugin.author, "OpenRhino Architecture Lab (IBC / EN 17037)");
+        assert_eq!(plugin.reference_url, "https://codes.iccsafe.org/content/IBC2024");
+        assert_eq!(
+            plugin.description,
+            "Multi-source Dijkstra fire egress distance verification, EN 17037 perimeter daylight depth, high-rise core leasing floorplans, and 90-degree parking layouts."
+        );
+        assert!(plugin.enabled_by_default);
+        assert!(registry.is_enabled("building-code-egress"));
+    }
+
+    #[test]
+    fn builtin_building_code_nodes_and_commands_exact() {
+        let plugin = building_code_egress_plugin();
+        assert_eq!(
+            plugin.node_kinds,
+            vec![
+                "math.egress_dijkstra".to_string(),
+                "math.daylight_depth_check".to_string(),
+                "solid.core_floorplan".to_string(),
+                "solid.parking_layout".to_string(),
+            ]
+        );
+        assert_eq!(
+            plugin.commands,
+            vec![
+                "EgressAnalyze".to_string(),
+                "DaylightDepth".to_string(),
+                "TowerCorePlan".to_string(),
+                "ParkingLayout".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn building_code_plugin_owns_nodes_and_disables_cleanly() {
+        let mut registry = PluginRegistry::with_builtin_plugins();
+        for kind in [
+            "math.egress_dijkstra",
+            "math.daylight_depth_check",
+            "solid.core_floorplan",
+            "solid.parking_layout",
+        ] {
+            let owner = registry.plugin_for_node(kind).expect("owner");
+            assert_eq!(owner.id, "building-code-egress", "{kind}");
+        }
+        assert!(registry.set_enabled("building-code-egress", false));
+        let active = registry.active_node_catalog();
+        let kinds: Vec<&str> = active.iter().map(|s| s.kind.as_str()).collect();
+        assert!(!kinds.contains(&"math.egress_dijkstra"));
+        assert!(!kinds.contains(&"solid.parking_layout"));
+        assert!(kinds.contains(&"math.tregenza_sky_dome"));
+        assert_eq!(active.len(), node_catalog().len() - 4);
+        assert!(registry.set_enabled("building-code-egress", true));
         assert_eq!(registry.active_node_catalog().len(), node_catalog().len());
     }
 

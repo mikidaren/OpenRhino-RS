@@ -362,7 +362,7 @@ function buildGridHeatmap(args: {
       const x1 = x0 + cellW;
       const y0 = row * cellD;
       const y1 = y0 + cellD;
-      addColoredQuad(mesh, [x0, y0, 0.08], [x1, y0, 0.08], [x1, y1, 0.08], [x0, y1, 0.08], color);
+      addColoredQuad(mesh, [x0, y0, 0.18], [x1, y0, 0.18], [x1, y1, 0.18], [x0, y1, 0.18], color);
     }
   }
   mesh.heatmapMeta = { title, unit, minValue: minV, maxValue: maxV, palette: turbo ? "turbo" : "viridis" };
@@ -657,7 +657,7 @@ export function generateSolarCourtyard(
   pushTieredWing(parts, 0, t, t, siteD - t, midH, acc);
 
   const achievedFar = acc.floorEquivArea / Math.max(1, siteArea);
-  const ground = makeBox(courtW, courtD, 0.1, { x: siteW * 0.5, y: siteD * 0.5, z: 0.05 });
+  const ground = makeBox(courtW, courtD, 0.1, { x: siteW * 0.5, y: siteD * 0.5, z: -0.05 });
   const mesh = mergeMeshes([...parts, ground], "SolarCourtyardBlock");
   mesh.layer = "Microclimate::Courtyard";
 

@@ -571,9 +571,9 @@ export default function App() {
   /* Q-21B: Rhino 9 saved layer states (persisted via rhino/layerStates). */
   const [savedLayerStates, setSavedLayerStates] = useState<SavedLayerState[]>([]);
   /* Q-24B: Plug-in Manager open state + enabled plug-in count for the
-     status-bar Plugins chip (officials default to enabled = 3). */
+     status-bar Plugins chip (officials default to enabled = 4). */
   const [pluginManagerOpen, setPluginManagerOpen] = useState(false);
-  const [enabledPluginCount, setEnabledPluginCount] = useState(3);
+  const [enabledPluginCount, setEnabledPluginCount] = useState(4);
 
   const [logs, setLogs] = useState<CommandLogEntry[]>([]);
   const [activePrompt, setActivePrompt] = useState<ActivePromptState | null>(null);
@@ -1060,7 +1060,9 @@ export default function App() {
                               ? "commercial_floorplan"
                               : cmd === "ShowcaseSolarCourtyard"
                                 ? "solar_courtyard"
-                                : null;
+                                : cmd === "ShowcaseTowerCorePlan" || cmd === "tower_core_plan"
+                                  ? "tower_core_plan"
+                                  : null;
       if (!id) return false;
       const { getShowcaseBlueprint } = await import("./core/blueprint/showcase");
       const showcaseGraph = getShowcaseBlueprint(id);
@@ -1124,6 +1126,9 @@ export default function App() {
           break;
         case "solar_courtyard":
           void loadShowcase("ShowcaseSolarCourtyard");
+          break;
+        case "tower_core_plan":
+          void loadShowcase("ShowcaseTowerCorePlan");
           break;
       }
     },
@@ -1705,7 +1710,12 @@ export default function App() {
       const isSolarRadiation = cmd === "solarradiation";
       const isWindCanyon = cmd === "windcanyon";
       const isSolarCourtyard = cmd === "solarcourtyard";
-      if (!isManager && !isCluster && !isUna && !isOptimize && !isFloorplan && !isVga && !isSolarRadiation && !isWindCanyon && !isSolarCourtyard) return false;
+      const isEgressAnalyze = cmd === "egressanalyze";
+      const isDaylightDepth = cmd === "daylightdepth";
+      const isTowerCorePlan = cmd === "towercoreplan";
+      const isParkingLayout = cmd === "parkinglayout";
+      const isShowcaseTowerCorePlan = cmd === "showcasetowercoreplan";
+      if (!isManager && !isCluster && !isUna && !isOptimize && !isFloorplan && !isVga && !isSolarRadiation && !isWindCanyon && !isSolarCourtyard && !isEgressAnalyze && !isDaylightDepth && !isTowerCorePlan && !isParkingLayout && !isShowcaseTowerCorePlan) return false;
       const parsedOpts: Record<string, string> = { ...(options ?? {}) };
       for (const match of rawArgs.matchAll(/([A-Za-z_][\w]*)=([^\s;]+)/g)) {
         const key = match[1] as string;
@@ -1715,6 +1725,11 @@ export default function App() {
         const text = findOptString(parsedOpts, aliases);
         const value = text !== undefined ? Number.parseFloat(text) : Number.NaN;
         return Number.isFinite(value) ? value : fallback;
+      };
+      const optBool = (aliases: string[], fallback: boolean): boolean => {
+        const text = findOptString(parsedOpts, aliases)?.trim().toLowerCase();
+        if (text === undefined || text === "") return fallback;
+        return text !== "false" && text !== "0" && text !== "no";
       };
       const sdk = await import("./plugins/sdk");
       const registry = sdk.pluginRegistry;
@@ -1730,6 +1745,10 @@ export default function App() {
         if (!registry.has("urban-microclimate")) {
           const micro = await import("./plugins/urbanMicroclimatePlugin");
           registry.register(micro.urbanMicroclimatePlugin);
+        }
+        if (!registry.has("building-code-egress")) {
+          const bc = await import("./plugins/buildingCodePlugin");
+          registry.register(bc.buildingCodePlugin);
         }
       };
       if (isManager) {
@@ -1810,6 +1829,85 @@ export default function App() {
         );
         return true;
       }
+      if (isShowcaseTowerCorePlan) {
+        await loadShowcase("tower_core_plan");
+        return true;
+      }
+      if (isEgressAnalyze || isDaylightDepth || isTowerCorePlan || isParkingLayout) {
+        await registerOfficials();
+        if (!registry.isEnabled("building-code-egress")) {
+          log("error", "Building Code & Fire Egress plug-in is disabled — enable it in the Plug-in Manager (PlugInManager).");
+          return true;
+        }
+        const bc = await import("./plugins/buildingCodePlugin");
+        if (isEgressAnalyze) {
+          const report = bc.computeEgressDijkstra({
+            width: optNum(["Width"], 48),
+            depth: optNum(["Depth"], 36),
+            cols: Math.trunc(optNum(["Cols"], 16)),
+            rows: Math.trunc(optNum(["Rows"], 12)),
+            sprinklered: optBool(["Sprinklered"], true),
+            obstacles: allMeshesNow(),
+          });
+          finishCreatedMesh(report.heatmapMesh, "Egress Travel Heatmap");
+          log(
+            "result",
+            `EgressAnalyze: maxTravelM ${report.maxTravelM.toFixed(1)} m (mean ${report.meanTravelM.toFixed(1)} m), ` +
+              `ibcCompliant ${report.ibcCompliant} (max allowed ${report.maxAllowedM} m) — depthmapX heatmap added to the scene.`,
+          );
+          return true;
+        }
+        if (isDaylightDepth) {
+          const report = bc.computeDaylightDepth({
+            width: optNum(["Width"], 48),
+            depth: optNum(["Depth"], 36),
+            cols: Math.trunc(optNum(["Cols"], 16)),
+            rows: Math.trunc(optNum(["Rows"], 12)),
+            floorHeight: optNum(["FloorHeight", "Floor"], 4),
+            obstacles: allMeshesNow(),
+          });
+          finishCreatedMesh(report.heatmapMesh, "Daylight Depth Heatmap");
+          log(
+            "result",
+            `DaylightDepth: meanDepthM ${report.meanDepthM.toFixed(1)} m, daylitRatio ${report.daylitRatio.toFixed(3)} ` +
+              `(EN 17037 threshold ${report.daylitThresholdM.toFixed(1)} m) — Viridis heatmap added to the scene.`,
+          );
+          return true;
+        }
+        if (isTowerCorePlan) {
+          const result = bc.generateCoreFloorplan({
+            width: optNum(["Width"], 48),
+            depth: optNum(["Depth"], 36),
+            floors: Math.trunc(optNum(["Floors"], 24)),
+            floorHeight: optNum(["FloorHeight", "Floor"], 4),
+            leaseBays: Math.trunc(optNum(["LeaseBays", "Lease"], 8)),
+          });
+          finishCreatedMesh(result.mesh, "Tower Core Floorplan");
+          finishCreatedMesh(result.heatmapMesh, "Tower Core Egress Heatmap");
+          for (const curve of result.corridorCurves) finishCreatedCurve(curve, curve.name || "Egress Corridor");
+          log(
+            "result",
+            `TowerCorePlan: coreEfficiency ${result.coreEfficiency.toFixed(3)}, maxEgressM ${result.maxEgressM.toFixed(1)} m, ` +
+              `daylitRatio ${result.daylitRatio.toFixed(3)}, ibcCompliant ${result.ibcCompliant} — floorplan, egress heatmap and corridor loop added to the scene.`,
+          );
+          return true;
+        }
+        const parking = bc.generateParkingLayout({
+          width: optNum(["Width"], 72),
+          depth: optNum(["Depth"], 54),
+          stallW: optNum(["StallWidth", "StallW"], 2.5),
+          stallD: optNum(["StallDepth", "StallD"], 5.2),
+          aisleW: optNum(["AisleWidth", "AisleW"], 6),
+        });
+        finishCreatedMesh(parking.mesh, "Parking Garage Layout");
+        for (const curve of parking.aisleCurves) finishCreatedCurve(curve, curve.name || "Drive Aisle");
+        log(
+          "result",
+          `ParkingLayout: stallCount ${parking.stallCount}, adaStallCount ${parking.adaStallCount}, ` +
+            `areaPerStallM2 ${parking.areaPerStallM2.toFixed(1)} — parking layout and drive aisle curves added to the scene.`,
+        );
+        return true;
+      }
       await registerOfficials();
       if (!registry.isEnabled("ucl-space-syntax")) {
         log("error", "UCL Space Syntax plug-in is disabled — enable it in the Plug-in Manager (PlugInManager).");
@@ -1844,7 +1942,7 @@ export default function App() {
       );
       return true;
     },
-    [allMeshesNow, finishCreatedCurve, finishCreatedMesh, log],
+    [allMeshesNow, finishCreatedCurve, finishCreatedMesh, loadShowcase, log],
   );
 
   /* Q-24B: keep the status-bar Plugins chip count in sync with the shared
@@ -8038,7 +8136,8 @@ export default function App() {
         name === "ShowcaseTensilePavilion" ||
         name === "ShowcaseCommercialCluster" ||
         name === "ShowcaseCommercialFloorplan" ||
-        name === "ShowcaseSolarCourtyard"
+        name === "ShowcaseSolarCourtyard" ||
+        name === "ShowcaseTowerCorePlan"
       ) {
         await loadShowcase(name);
         return;
@@ -8190,7 +8289,9 @@ export default function App() {
                               ? "ShowcaseCommercialFloorplan"
                               : showcaseToken.toLowerCase() === "showcasesolarcourtyard"
                                 ? "ShowcaseSolarCourtyard"
-                                : null;
+                                : showcaseToken.toLowerCase() === "showcasetowercoreplan"
+                                  ? "ShowcaseTowerCorePlan"
+                                  : null;
       if (showcaseCmd) {
         log("command", text);
         setLastCommand(showcaseCmd);
@@ -8289,7 +8390,12 @@ export default function App() {
           pluginToken === "spacesyntaxvga" ||
           pluginToken === "solarradiation" ||
           pluginToken === "windcanyon" ||
-          pluginToken === "solarcourtyard"
+          pluginToken === "solarcourtyard" ||
+          pluginToken === "egressanalyze" ||
+          pluginToken === "daylightdepth" ||
+          pluginToken === "towercoreplan" ||
+          pluginToken === "parkinglayout" ||
+          pluginToken === "showcasetowercoreplan"
         ) {
           log("command", text);
           setLastCommand(showcaseToken);
@@ -10282,6 +10388,7 @@ export default function App() {
         open={pluginManagerOpen}
         onClose={() => setPluginManagerOpen(false)}
         onRunCommand={(cmd) => runCommand(cmd)}
+        onLoadShowcase={(showcaseId) => loadShowcaseById(showcaseId as ShowcaseId)}
       />
       </Suspense>
 

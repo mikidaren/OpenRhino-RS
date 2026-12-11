@@ -27,7 +27,8 @@ export type ShowcaseId =
   | "tensile_pavilion"
   | "commercial_cluster"
   | "commercial_floorplan"
-  | "solar_courtyard";
+  | "solar_courtyard"
+  | "tower_core_plan";
 
 /* ------------------------------------------------------------------ */
 /* Tiny graph builder so the four demos stay terse and wire-safe      */
@@ -1539,6 +1540,50 @@ export function buildSolarCourtyardShowcase(): BlueprintGraph {
   );
 }
 
+/* ===================================================================== */
+/* 13. Q-27B2 Building Code Tower Core Plan: solid.core_floorplan          */
+/*     (geometry + depthmapX egress heatmap + corridor loop curves)       */
+/*     with output.viewport meshes and output.curve_preview corridors.    */
+/* ===================================================================== */
+
+export function buildTowerCorePlanShowcase(): BlueprintGraph {
+  const b = createBuilder();
+  const vps: string[] = [];
+  const addViewport = (id: string, label: string, layer: string, r: number, g: number, bl: number, src: string): void => {
+    vps.push(viewport(b, id, 2400, label, label, layer, r, g, bl));
+    b.wire(src, "geometry", id, "geometry");
+  };
+
+  // High-rise central-core leasing floorplan (48 x 36 plate, 24 floors).
+  b.node("core", "solid.core_floorplan", 900, null, {
+    width: fv(48),
+    depth: fv(36),
+    floors: iv(24),
+    floor_height: fv(4),
+    lease_bays: iv(8),
+  });
+  const coreCol = coloured(b, "core_color", 1200, "core", "geometry", 148, 163, 184, "TowerCorePlan");
+  const corePbr = pbr(b, "core_pbr", 1350, coreCol, "geometry", 0.9, 0.55, 0.05, "TowerCorePlan");
+  addViewport("vp_core", "TowerCorePlan", "Building Code", 148, 163, 184, corePbr);
+
+  // depthmapX egress heatmap emitted by the same node.
+  const hmCol = coloured(b, "core_heatmap_color", 1200, "core", "heatmap", 220, 38, 38, "TowerCoreEgressHeatmap");
+  const hmPbr = pbr(b, "core_heatmap_pbr", 1350, hmCol, "geometry", 0.85, 0.5, 0, "TowerCoreEgressHeatmap");
+  addViewport("vp_core_heatmap", "TowerCoreEgressHeatmap", "Analysis", 220, 38, 38, hmPbr);
+
+  // output.curve: preview the egress corridor loop curves themselves.
+  b.node("vp_corridors", "output.curve_preview", 2400, "CorridorLoop", {});
+  b.wire("core", "corridors", "vp_corridors", "curve");
+  vps.push("vp_corridors");
+
+  b.execChain(vps);
+  return toGraph(
+    "showcase_v9_tower_core_plan",
+    "Building Code Tower Core Plan — a Q-27B2 solid.core_floorplan high-rise central-core leasing floorplan (48 x 36 plate, 24 floors) with its depthmapX IBC egress heatmap and corridor loop curves previewed alongside.",
+    b,
+  );
+}
+
 export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
   switch (id) {
     case "kinetic":
@@ -1565,5 +1610,7 @@ export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
       return commercialFloorplanGraph();
     case "solar_courtyard":
       return buildSolarCourtyardShowcase();
+    case "tower_core_plan":
+      return buildTowerCorePlanShowcase();
   }
 }

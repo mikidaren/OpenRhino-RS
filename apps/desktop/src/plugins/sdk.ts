@@ -67,6 +67,7 @@ export interface PluginRegistrySnapshot {
 export type PluginRegistryListener = (snapshot: PluginRegistrySnapshot) => void;
 
 export const PLUGIN_ENABLED_STORAGE_KEY = "openrhino.plugins.enabled.v1";
+export const PLUGIN_DISABLED_STORAGE_KEY = "openrhino.plugins.disabled.v1";
 export const PLUGIN_CUSTOM_STORAGE_KEY = "openrhino.plugins.custom.v1";
 
 function defaultStorage(): PluginStorage | null {
@@ -142,6 +143,7 @@ export function parsePluginManifestJson(text: string): PluginManifest {
 export class PluginRegistry {
   private readonly plugins = new Map<string, OpenRhinoPlugin>();
   private enabled = new Set<string>();
+  private disabled = new Set<string>();
   private readonly listeners = new Set<PluginRegistryListener>();
   private readonly storage: PluginStorage | null;
 
@@ -155,11 +157,16 @@ export class PluginRegistry {
     const manifest = normalizePluginManifest(plugin.manifest);
     const isNew = !this.plugins.has(manifest.id);
     this.plugins.set(manifest.id, { manifest, onEnable: plugin.onEnable, onDisable: plugin.onDisable });
-    if (isNew && !this.restoredEnabledIds) {
-      // No persisted state yet: official + custom plug-ins default to enabled.
-      this.enabled.add(manifest.id);
-    } else if (isNew && this.restoredEnabledIds) {
-      if (this.restoredEnabledIds.has(manifest.id)) this.enabled.add(manifest.id);
+    if (isNew) {
+      if (this.disabled.has(manifest.id)) {
+        // The user explicitly disabled this plug-in: never auto-enable it.
+      } else if (manifest.kind === "official") {
+        // Newly shipped official plug-ins start enabled for returning users.
+        this.enabled.add(manifest.id);
+      } else if (!this.restoredEnabledIds || this.restoredEnabledIds.has(manifest.id)) {
+        // No persisted state yet, or it was enabled before: custom defaults to enabled.
+        this.enabled.add(manifest.id);
+      }
     }
     this.persistEnabled();
     this.notify();
@@ -177,7 +184,9 @@ export class PluginRegistry {
     manifest.kind = "custom";
     const plugin = this.register({ manifest });
     this.enabled.add(manifest.id);
+    this.disabled.delete(manifest.id);
     this.persistEnabled();
+    this.persistDisabled();
     this.persistCustom();
     this.notify();
     return plugin;
@@ -189,7 +198,9 @@ export class PluginRegistry {
     manifest.kind = "custom";
     const plugin = this.register({ manifest });
     this.enabled.add(manifest.id);
+    this.disabled.delete(manifest.id);
     this.persistEnabled();
+    this.persistDisabled();
     this.persistCustom();
     this.notify();
     return plugin;
@@ -202,7 +213,9 @@ export class PluginRegistry {
     if (this.enabled.has(id)) existing.onDisable?.();
     this.plugins.delete(id);
     this.enabled.delete(id);
+    this.disabled.delete(id);
     this.persistEnabled();
+    this.persistDisabled();
     this.persistCustom();
     this.notify();
     return true;
@@ -238,6 +251,8 @@ export class PluginRegistry {
   enable(id: string): boolean {
     const plugin = this.plugins.get(id);
     if (!plugin) return false;
+    this.disabled.delete(id);
+    this.persistDisabled();
     if (!this.enabled.has(id)) {
       this.enabled.add(id);
       plugin.onEnable?.();
@@ -251,6 +266,8 @@ export class PluginRegistry {
   disable(id: string): boolean {
     const plugin = this.plugins.get(id);
     if (!plugin) return false;
+    this.disabled.add(id);
+    this.persistDisabled();
     if (this.enabled.has(id)) {
       this.enabled.delete(id);
       plugin.onDisable?.();
@@ -309,6 +326,17 @@ export class PluginRegistry {
       this.restoredEnabledIds = null;
     }
     try {
+      const disabledRaw = this.storage.getItem(PLUGIN_DISABLED_STORAGE_KEY);
+      if (disabledRaw) {
+        const parsed: unknown = JSON.parse(disabledRaw);
+        if (Array.isArray(parsed)) {
+          this.disabled = new Set(parsed.filter((v): v is string => typeof v === "string"));
+        }
+      }
+    } catch {
+      // Corrupt disabled list: treat every plug-in as not explicitly disabled.
+    }
+    try {
       const customRaw = this.storage.getItem(PLUGIN_CUSTOM_STORAGE_KEY);
       if (customRaw) {
         const parsed: unknown = JSON.parse(customRaw);
@@ -338,6 +366,15 @@ export class PluginRegistry {
       this.storage.setItem(PLUGIN_ENABLED_STORAGE_KEY, JSON.stringify(this.enabledIds()));
     } catch {
       // Storage full/blocked: hot toggling still works in-session.
+    }
+  }
+
+  private persistDisabled(): void {
+    if (!this.storage) return;
+    try {
+      this.storage.setItem(PLUGIN_DISABLED_STORAGE_KEY, JSON.stringify([...this.disabled]));
+    } catch {
+      // See persistEnabled.
     }
   }
 

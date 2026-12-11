@@ -1039,7 +1039,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [props.onCommentGroupsChange],
   );
-  const [showMinimap, setShowMinimap] = useState(true);
+  const [showMinimap, setShowMinimap] = useState(false);
   const [minimapDragging, setMinimapDragging] = useState(false);
   const [ghImportNote, setGhImportNote] = useState<string | null>(null);
   const [ghDragOver, setGhDragOver] = useState(false);
@@ -1223,8 +1223,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   }, [graph, hoverWire, specByKind, language]);
 
   /* Q-23B: interactive minimap geometry (bottom-right, toggleable). */
-  const MINIMAP_W = 184;
-  const MINIMAP_H = 124;
+  const MINIMAP_W = 152;
+  const MINIMAP_H = 96;
   const minimapHeightForNode = useCallback(
     (n: NodeInstance) => nodeHeight(specByKind.get(n.kind), n, graph),
     [graph, specByKind],
