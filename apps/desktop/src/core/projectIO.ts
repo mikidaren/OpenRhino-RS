@@ -33,6 +33,8 @@ import type { LayerState } from "../app/types";
 import type { CPlaneState } from "../viewport/cplane";
 import type { DraftingAnnotation, LayoutSheet } from "../viewport/drafting";
 import type { SceneLight, SceneLightKind } from "../viewport/lights";
+import type { SunStudyState } from "../rhino/sunStudy";
+import type { SavedLayerState } from "../rhino/layerStates";
 
 export const OPENRHINO_PROJECT_SCHEMA_VERSION = 2;
 export const OPENRHINO_PROJECT_APP = "OpenRhino-RS";
@@ -64,6 +66,33 @@ export interface OpenRhinoNamedView {
   createdAt: number;
 }
 
+/** Matches `ObjectGroup` in App.tsx (ids + memberIds alias for compatibility). */
+export interface OpenRhinoObjectGroup {
+  name: string;
+  ids: string[];
+  memberIds?: string[];
+}
+
+/** Matches `BlockDef` in App.tsx. */
+export interface OpenRhinoBlockDef {
+  name: string;
+  basePoint: [number, number, number];
+  meshes: TriMeshData[];
+  curves: CurveData[];
+}
+
+/** Matches `BlockInstance` in App.tsx (id/instanceId both written). */
+export interface OpenRhinoBlockInstance {
+  id: string;
+  instanceId?: string;
+  blockName: string;
+  insertion: [number, number, number];
+  scale: number;
+  angleDeg: number;
+  objectIds: string[];
+  memberIds?: string[];
+}
+
 export interface OpenRhinoProjectFile {
   schemaVersion: 2;
   app: "OpenRhino-RS";
@@ -82,6 +111,11 @@ export interface OpenRhinoProjectFile {
   lights?: SceneLight[];
   displayMode?: DisplayMode;
   options?: RhinoOptionsState;
+  groups?: OpenRhinoObjectGroup[];
+  blocks?: OpenRhinoBlockDef[];
+  blockInstances?: OpenRhinoBlockInstance[];
+  sunStudy?: SunStudyState;
+  layerStates?: SavedLayerState[];
 }
 
 /** Loose input accepted by the serializer (every field optional). */
@@ -101,6 +135,11 @@ export interface OpenRhinoProjectState {
   lights?: SceneLight[];
   displayMode?: DisplayMode;
   options?: RhinoOptionsState;
+  groups?: OpenRhinoObjectGroup[];
+  blocks?: OpenRhinoBlockDef[];
+  blockInstances?: OpenRhinoBlockInstance[];
+  sunStudy?: SunStudyState;
+  layerStates?: SavedLayerState[];
 }
 
 export type OpenRhinoDeserializeResult =
@@ -590,6 +629,90 @@ function sanitizeOptions(value: unknown): RhinoOptionsState | undefined {
   return isRecord(clean) ? (clean as unknown as RhinoOptionsState) : undefined;
 }
 
+function sanitizeVec3Tuple(value: unknown): [number, number, number] {
+  if (Array.isArray(value)) {
+    return [finiteOr(value[0]), finiteOr(value[1]), finiteOr(value[2])];
+  }
+  if (isRecord(value)) {
+    return [finiteOr(value["x"]), finiteOr(value["y"]), finiteOr(value["z"])];
+  }
+  return [0, 0, 0];
+}
+
+function sanitizeStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((v): v is string => typeof v === "string" && v.length > 0))];
+}
+
+function sanitizeGroups(value: unknown): OpenRhinoObjectGroup[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: OpenRhinoObjectGroup[] = [];
+  value.forEach((entry, i) => {
+    if (!isRecord(entry)) return;
+    const ids = sanitizeStringArray(entry["memberIds"] ?? entry["ids"]);
+    const name = nonEmptyString(entry["name"]) ?? `Group ${i + 1}`;
+    out.push({ name, ids, memberIds: ids });
+  });
+  return out;
+}
+
+function sanitizeBlocks(value: unknown, fallbackLayer: string): OpenRhinoBlockDef[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: OpenRhinoBlockDef[] = [];
+  value.forEach((entry, i) => {
+    if (!isRecord(entry)) return;
+    const name = nonEmptyString(entry["name"]) ?? `Block ${i + 1}`;
+    const rawMeshes = Array.isArray(entry["meshes"]) ? (entry["meshes"] as unknown[]) : [];
+    const meshes = rawMeshes.flatMap((m, mi) => {
+      const mesh = sanitizeMesh(m, mi, fallbackLayer);
+      return mesh ? [mesh] : [];
+    });
+    const rawCurves = Array.isArray(entry["curves"]) ? (entry["curves"] as unknown[]) : [];
+    const curves = rawCurves.flatMap((c) => {
+      const curve = sanitizeCurve(c);
+      return curve ? [curve] : [];
+    });
+    out.push({ name, basePoint: sanitizeVec3Tuple(entry["basePoint"]), meshes, curves });
+  });
+  return out;
+}
+
+function sanitizeBlockInstances(value: unknown): OpenRhinoBlockInstance[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: OpenRhinoBlockInstance[] = [];
+  value.forEach((entry, i) => {
+    if (!isRecord(entry)) return;
+    const id = nonEmptyString(entry["id"]) ?? nonEmptyString(entry["instanceId"]) ?? `block-${i + 1}`;
+    const members = sanitizeStringArray(entry["memberIds"] ?? entry["objectIds"]);
+    out.push({
+      id,
+      instanceId: id,
+      blockName: nonEmptyString(entry["blockName"]) ?? "Block",
+      insertion: sanitizeVec3Tuple(entry["insertion"]),
+      scale: finiteOr(entry["scale"], 1),
+      angleDeg: finiteOr(entry["angleDeg"]),
+      objectIds: members,
+      memberIds: members,
+    });
+  });
+  return out;
+}
+
+function sanitizeSunStudy(value: unknown): SunStudyState | undefined {
+  if (!isRecord(value)) return undefined;
+  return sanitizeGeneric(value, new WeakSet()) as SunStudyState;
+}
+
+function sanitizeLayerStates(value: unknown): SavedLayerState[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: SavedLayerState[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry)) continue;
+    out.push(sanitizeGeneric(entry, new WeakSet()) as SavedLayerState);
+  }
+  return out;
+}
+
 function sanitizeSavedAt(value: unknown): string {
   if (typeof value === "string" && value.trim().length > 0) {
     const t = Date.parse(value);
@@ -667,6 +790,16 @@ function buildProjectFrom(
   if (displayMode !== undefined) project.displayMode = displayMode;
   const options = sanitizeOptions(source["options"]);
   if (options !== undefined) project.options = options;
+  const groups = sanitizeGroups(source["groups"]);
+  if (groups !== undefined) project.groups = groups;
+  const blocks = sanitizeBlocks(source["blocks"], firstLayer);
+  if (blocks !== undefined) project.blocks = blocks;
+  const blockInstances = sanitizeBlockInstances(source["blockInstances"]);
+  if (blockInstances !== undefined) project.blockInstances = blockInstances;
+  const sunStudy = sanitizeSunStudy(source["sunStudy"]);
+  if (sunStudy !== undefined) project.sunStudy = sunStudy;
+  const layerStates = sanitizeLayerStates(source["layerStates"]);
+  if (layerStates !== undefined) project.layerStates = layerStates;
 
   return project;
 }

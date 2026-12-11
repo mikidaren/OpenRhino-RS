@@ -89,7 +89,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     interactive: true,
   }),
   c({
-    name: "Circle", aliases: ["C"], category: "Curve",
+    name: "Circle", aliases: ["Ci", "Cir"], category: "Curve",
     summary: "Create a circle by center point and radius",
     prompt: "Circle options — enter radius or press Enter/Space to accept",
     options: [opt("Radius", "number", "5"), opt("Center", "vec3", "0,0,0")],
@@ -213,7 +213,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     options: [opt("Distance", "number", "1")],
   }),
   c({
-    name: "Extend", aliases: ["ExtendCrv"], category: "Curve",
+    name: "Extend", aliases: ["ExtendCrv", "et"], category: "Curve",
     summary: "Extend an open curve by length at one end (Rhino 6)",
     prompt: "Extend options - enter length / end or press Enter/Space to accept",
     options: [opt("Length", "number", "5"), opt("AtEnd", "bool", "true")],
@@ -291,7 +291,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     interactive: true,
   }),
   c({
-    name: "Plane", aliases: ["Srf"], category: "Solid",
+    name: "Plane", aliases: ["sr"], category: "Solid",
     summary: "Create a planar surface by width, height and center",
     prompt: "Plane options — enter dimensions or press Enter/Space to accept",
     options: [
@@ -335,7 +335,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     interactive: true,
   }),
   c({
-    name: "PushPull", aliases: ["PP"], category: "Solid",
+    name: "PushPull", aliases: ["PP", "qq"], category: "Solid",
     summary: "Push or pull a selected solid face along its normal (Rhino 8 Sub-Object PushPull)",
     prompt: "PushPull — Ctrl+Shift+Click a solid face, then drag Gumball or enter Distance:",
     options: [
@@ -543,13 +543,13 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "ToMesh — select an object, press Enter/Space to convert",
   }),
   c({
-    name: "PointsOn", aliases: ["pton", "f10", "controlpoints"], category: "Edit",
+    name: "PointsOn", aliases: ["pton", "f10", "controlpoints", "POn"], category: "Edit",
     summary: "Turn on control points of selected NURBS/SubD objects",
     prompt: "PointsOn — select a curve/surface to show its control points",
     shortcut: "F10",
   }),
   c({
-    name: "PointsOff", aliases: ["ptoff", "f11"], category: "Edit",
+    name: "PointsOff", aliases: ["ptoff", "f11", "POff"], category: "Edit",
     summary: "Turn off control points of selected objects",
     prompt: "PointsOff — hide control points",
     shortcut: "F11",
@@ -732,7 +732,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     interactive: true,
   }),
   c({
-    name: "Copy", aliases: ["CO", "Cp"], category: "Transform",
+    name: "Copy", aliases: ["C", "CO", "Cp"], category: "Transform",
     summary: "Copy selected objects by a delta vector",
     prompt: "Copy options — enter delta or press Enter/Space to accept",
     options: [opt("Delta", "vec3", "10,0,0")],
@@ -750,14 +750,14 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     interactive: true,
   }),
   c({
-    name: "Scale", aliases: ["SC"], category: "Transform",
+    name: "Scale", aliases: ["sc3"], category: "Transform",
     summary: "Scale selected objects uniformly by a factor",
     prompt: "Scale options — enter factor or press Enter/Space to accept",
     options: [opt("Factor", "number", "1.5"), opt("Center", "vec3", "0,0,0")],
     interactive: true,
   }),
   c({
-    name: "Scale1D", aliases: ["S1"], category: "Transform",
+    name: "Scale1D", aliases: ["S1", "sc"], category: "Transform",
     summary: "Scale selected objects along a single axis",
     prompt: "Scale1D options — enter factor or press Enter/Space to accept",
     options: [
@@ -768,7 +768,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     interactive: true,
   }),
   c({
-    name: "Mirror", aliases: ["MI"], category: "Transform",
+    name: "Mirror", aliases: ["MI", "Mi3"], category: "Transform",
     summary: "Mirror selected objects across a plane",
     prompt: "Mirror options — enter plane point/normal or press Enter/Space to accept",
     options: [opt("Point", "vec3", "0,0,0"), opt("Normal", "vec3", "0,0,1")],
@@ -786,7 +786,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     interactive: true,
   }),
   c({
-    name: "ArrayLinear", aliases: ["Arr"], category: "Transform",
+    name: "ArrayLinear", aliases: [], category: "Transform",
     summary: "Array selected objects linearly (count × step)",
     prompt: "ArrayLinear options — enter count/step or press Enter/Space to accept",
     options: [opt("Count", "number", "3"), opt("Step", "vec3", "15,0,0")],
@@ -820,7 +820,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     options: [opt("Factors", "vec3", "2,1,1"), opt("Center", "vec3", "0,0,0")],
   }),
   c({
-    name: "Rotate3D", aliases: [], category: "Transform",
+    name: "Rotate3D", aliases: ["ro3"], category: "Transform",
     summary: "Rotate about an arbitrary 3D axis through a point (Rhino 6)",
     prompt: "Rotate3D options - enter angle/axis or press Enter/Space to accept",
     options: [
@@ -876,7 +876,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     options: [opt("Point", "vec3", "0,0,0"), opt("Normal", "vec3", "0,0,1")],
   }),
   c({
-    name: "SetPt", aliases: [], category: "Transform",
+    name: "SetPt", aliases: ["xyz"], category: "Transform",
     summary: "Set selected coordinates to given values (Rhino 6)",
     prompt: "SetPt options - enter Point and SetX/SetY/SetZ or press Enter/Space",
     options: [
@@ -892,7 +892,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "Join — select objects, press Enter/Space to join",
   }),
   c({
-    name: "Explode", aliases: ["Expl"], category: "Transform",
+    name: "Explode", aliases: ["Expl", "ex"], category: "Transform",
     summary: "Explode selected objects/curves into their component parts",
     prompt: "Explode — select objects, press Enter/Space to explode",
   }),
@@ -1014,13 +1014,13 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "ImportPLY — choose a .ply file to import",
   }),
   c({
-    name: "Options", aliases: ["Opt", "Preferences", "Settings"], category: "File",
+    name: "Options", aliases: ["Opt", "Preferences", "Settings", "op"], category: "File",
     summary: "Open the Rhino Options dialog",
     prompt: "Options — open Rhino Options (Units, Grid, Display, Modeling Aids, Aliases)",
     shortcut: "Ctrl+,",
   }),
   c({
-    name: "ViewCaptureToFile", aliases: ["Capture", "Screenshot", "RenderPNG"], category: "File",
+    name: "ViewCaptureToFile", aliases: ["Capture", "Screenshot", "RenderPNG", "view"], category: "File",
     summary: "Capture current 3D viewport to a high-res PNG image",
     prompt: "ViewCaptureToFile — capture the current viewport to a PNG image",
   }),
@@ -1037,7 +1037,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "SelNone — deselect everything",
   }),
   c({
-    name: "SelLast", aliases: [], category: "Select",
+    name: "SelLast", aliases: ["ss"], category: "Select",
     summary: "Select the last created/modified objects",
     prompt: "SelLast — select the most recent objects",
   }),
@@ -1067,7 +1067,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "Hide — hide selected objects",
   }),
   c({
-    name: "Show", aliases: ["S"], category: "Visibility",
+    name: "Show", aliases: [], category: "Visibility",
     summary: "Show hidden objects (or selected hidden objects)",
     prompt: "Show — unhide objects",
   }),
@@ -1087,7 +1087,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "Unlock — unlock objects",
   }),
   c({
-    name: "ShowSelected", aliases: [], category: "Visibility",
+    name: "ShowSelected", aliases: ["shows"], category: "Visibility",
     summary: "Show only the selected hidden objects",
     prompt: "ShowSelected — select hidden objects first",
   }),
@@ -1097,7 +1097,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "Unisolate — restore the pre-Isolate visibility",
   }),
   c({
-    name: "UnlockSelected", aliases: [], category: "Visibility",
+    name: "UnlockSelected", aliases: ["unls"], category: "Visibility",
     summary: "Unlock only the selected locked objects",
     prompt: "UnlockSelected — select locked objects first",
   }),
@@ -1201,7 +1201,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
 
   // ---- Groups ----
   c({
-    name: "Group", aliases: [], category: "Group",
+    name: "Group", aliases: ["G", "gg"], category: "Group",
     summary: "Group selected objects",
     prompt: "Group — enter Name= (optional) to group the selection",
     options: [opt("Name", "string", "")],
@@ -1405,7 +1405,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     options: [opt("Direction", "vec3", "0,0,1"), opt("MinAngle", "number", "-10"), opt("MaxAngle", "number", "10")],
   }),
   c({
-    name: "CurvatureGraph", aliases: [], category: "Analysis",
+    name: "CurvatureGraph", aliases: ["COn"], category: "Analysis",
     summary: "Curvature comb hairline overlay",
     prompt: "CurvatureGraph options - Scale=<multiplier> or press Enter/Space to toggle",
     options: [opt("Scale", "number", "1")],
@@ -1454,14 +1454,56 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
 
   // ---- View ----
   c({
-    name: "ZoomExtents", aliases: ["ZE"], category: "View",
+    name: "ZoomExtents", aliases: ["ZE", "ZEA"], category: "View",
     summary: "Zoom to fit all visible objects",
     prompt: "ZoomExtents — fit the whole model in view",
   }),
   c({
-    name: "ZoomSelected", aliases: ["ZS"], category: "View",
+    name: "ZoomSelected", aliases: ["ZS", "ZSA", "zz"], category: "View",
     summary: "Zoom to fit the current selection",
     prompt: "ZoomSelected — fit the selection in view",
+  }),
+  c({
+    name: "Zoom",
+    aliases: ["Z"],
+    category: "View",
+    summary: "Zoom the view (drag a window or enter a factor)",
+    prompt: "Zoom — drag a window or enter a zoom factor",
+  }),
+  c({
+    name: "ZoomTarget",
+    aliases: ["ZT"],
+    category: "View",
+    summary: "Zoom centred on the target point under the cursor",
+    prompt: "ZoomTarget — zoom centred on the picked target point",
+  }),
+  c({
+    name: "DisplayModes",
+    aliases: ["DisplayAttrsMgr"],
+    category: "Display",
+    summary: "Open the display modes / display attributes manager",
+    prompt: "DisplayModes — choose or edit the display mode",
+  }),
+  c({
+    name: "Planar",
+    aliases: ["P"],
+    category: "Edit",
+    summary: "Make the selected faces or objects planar",
+    prompt: "Planar — flatten the selection onto a plane",
+  }),
+  c({
+    name: "Snap",
+    aliases: ["S"],
+    category: "Display",
+    summary: "Toggle object snap (Osnap) on or off",
+    prompt: "Snap — toggle object snap",
+  }),
+  c({
+    name: "SelWindow",
+    aliases: ["W"],
+    category: "Select",
+    summary: "Select objects completely inside a window",
+    prompt: "SelWindow — drag a window to select objects inside it",
   }),
   c({
     name: "4View", aliases: ["FourView"], category: "View",
@@ -1866,7 +1908,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     shortcut: "F7",
   }),
   c({
-    name: "Ortho", aliases: [], category: "Display",
+    name: "Ortho", aliases: ["O"], category: "Display",
     summary: "Toggle Ortho mode (F8)",
     prompt: "Ortho — toggle ortho snap",
     shortcut: "F8",
@@ -2113,7 +2155,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     shortcut: "Ctrl+B",
   }),
   c({
-    name: "Grasshopper", aliases: ["Blueprint"], category: "Blueprint",
+    name: "Grasshopper", aliases: ["Blueprint", "gh"], category: "Blueprint",
     summary: "Open the Blueprint/Grasshopper-style visual programming canvas",
     prompt: "Grasshopper — open the Blueprint canvas",
   }),
@@ -2154,7 +2196,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "MakePeriodic", aliases: [], category: "Curve", summary: "Make a curve periodic (seamless closed) (Rhino 6)", prompt: "MakePeriodic - select a curve, press Enter/Space", options: [] }),
   c({ name: "MakeNonPeriodic", aliases: [], category: "Curve", summary: "Make a periodic curve non-periodic (open, shape kept) (Rhino 6)", prompt: "MakeNonPeriodic - select a closed curve, press Enter/Space", options: [] }),
   c({ name: "MatchCrvDir", aliases: ["MatchCurveDir"], category: "Curve", summary: "Match a curve's direction to another curve (Rhino 6)", prompt: "MatchCrvDir - select two curves, press Enter/Space", options: [] }),
-  c({ name: "DeleteSubCrv", aliases: [], category: "Curve", summary: "Delete a sub-range of a curve's points (Rhino 6)", prompt: "DeleteSubCrv options - StartIndex/EndIndex or press Enter/Space (select a curve)", options: [opt("StartIndex", "number", "1"), opt("EndIndex", "number", "2")] }),
+  c({ name: "DeleteSubCrv", aliases: ["Break"], category: "Curve", summary: "Delete a sub-range of a curve's points (Rhino 6)", prompt: "DeleteSubCrv options - StartIndex/EndIndex or press Enter/Space (select a curve)", options: [opt("StartIndex", "number", "1"), opt("EndIndex", "number", "2")] }),
   c({ name: "ExtractSubCrv", aliases: [], category: "Curve", summary: "Extract a sub-curve by parameter range (Rhino 6)", prompt: "ExtractSubCrv options - Parameter0/Parameter1 or press Enter/Space (select a curve)", options: [opt("Parameter0", "number", "0.25"), opt("Parameter1", "number", "0.75"), opt("Segments", "number", "24")] }),
   c({ name: "Ribbon", aliases: [], category: "Solid", summary: "Create a ribbon surface along a curve (Rhino 6)", prompt: "Ribbon options - Width or press Enter/Space (select a curve)", options: [opt("Width", "number", "2"), opt("Segments", "number", "32")] }),
   c({ name: "RibbonOffset", aliases: [], category: "Curve", summary: "Offset a curve sideways (ribbon offset) (Rhino 6)", prompt: "RibbonOffset options - Distance or press Enter/Space (select a curve)", options: [opt("Distance", "number", "2")] }),
@@ -2207,7 +2249,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "ThicknessAnalysisOff", aliases: [], category: "Analysis", summary: "Clear thickness analysis (Rhino 6)", prompt: "ThicknessAnalysisOff - clear thickness readout", options: [] }),
   c({ name: "ShowDir", aliases: [], category: "Analysis", summary: "Show surface direction arrows (Rhino 6)", prompt: "ShowDir options - Flip=true|false or press Enter/Space (select a surface)", options: [opt("Flip", "bool", "false")] }),
   c({ name: "ShowDirOff", aliases: [], category: "Analysis", summary: "Hide surface direction arrows (Rhino 6)", prompt: "ShowDirOff - hide direction arrows", options: [] }),
-  c({ name: "CurvatureGraphOff", aliases: [], category: "Analysis", summary: "Turn the curvature graph off (Rhino 6)", prompt: "CurvatureGraphOff - hide curvature comb hairlines", options: [] }),
+  c({ name: "CurvatureGraphOff", aliases: ["COff"], category: "Analysis", summary: "Turn the curvature graph off (Rhino 6)", prompt: "CurvatureGraphOff - hide curvature comb hairlines", options: [] }),
   c({ name: "GCon", aliases: [], category: "Analysis", summary: "Report geometric continuity (G0/G1/G2) between curves (Rhino 6)", prompt: "GCon options - Tolerance or press Enter/Space (select two curves)", options: [opt("Tolerance", "number", "0.01")] }),
   c({ name: "EvaluatePt", aliases: [], category: "Analysis", summary: "Evaluate a point on a curve/surface (Rhino 6)", prompt: "EvaluatePt options - Parameter or press Enter/Space (select a curve/mesh)", options: [opt("Parameter", "number", "0.5")] }),
   c({ name: "EvaluateUVPt", aliases: [], category: "Analysis", summary: "Evaluate a UV point on a surface (Rhino 6)", prompt: "EvaluateUVPt options - U/V or press Enter/Space (select a mesh)", options: [opt("U", "number", "0.5"), opt("V", "number", "0.5")] }),
@@ -2522,7 +2564,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "Orient", aliases: [], category: "Transform", summary: "Orient a copy of the first mesh onto the second (Rhino 6)", prompt: "Orient options - Point or press Enter/Space (select source + target meshes)", options: [opt("Point", "vec3", "0,0,0")] }),
   c({ name: "Orient3Pt", aliases: [], category: "Transform", summary: "Orient by three points (Rhino 6)", prompt: "Orient3Pt options - Point/To1/To2 or press Enter/Space (select a mesh)", options: [opt("Point", "vec3", "0,0,0"), opt("To2", "vec3", "0,0,0")] }),
   c({ name: "Plan", aliases: [], category: "Edit", summary: "Planarize objects onto their best-fit plane (Rhino 6)", prompt: "Plan - select meshes/curves, press Enter/Space", options: [] }),
-  c({ name: "PlanarSrf", aliases: [], category: "Solid", summary: "Create a planar surface from a curve or bounds (Rhino 6)", prompt: "PlanarSrf options - Width/Height/Center or press Enter/Space (select a closed curve)", options: [opt("Width", "number", "20"), opt("Height", "number", "12"), opt("Center", "vec3", "0,0,0")] }),
+  c({ name: "PlanarSrf", aliases: ["srf"], category: "Solid", summary: "Create a planar surface from a curve or bounds (Rhino 6)", prompt: "PlanarSrf options - Width/Height/Center or press Enter/Space (select a closed curve)", options: [opt("Width", "number", "20"), opt("Height", "number", "12"), opt("Center", "vec3", "0,0,0")] }),
   c({ name: "PointDeviation", aliases: [], category: "Analysis", summary: "Measure curve-point deviation to a surface (Rhino 6)", prompt: "PointDeviation - select a curve and a mesh, press Enter/Space", options: [] }),
   c({ name: "Project", aliases: [], category: "Curve", summary: "Project curves onto a surface or view plane (Rhino 6)", prompt: "Project options - View or press Enter/Space (select curves + optional mesh)", options: [opt("View", "string", "")] }),
   c({ name: "Projection", aliases: [], category: "Drafting", summary: "Create projection outlines/curves (Rhino 6)", prompt: "Projection options - View=Top|Front|Right or press Enter/Space (select objects)", options: [opt("View", "string", "Top")] }),
@@ -2772,7 +2814,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "AddGuide", aliases: [], category: "Curve", summary: "Add a construction guide line (Rhino 9)", prompt: "AddGuide options - From/To or press Enter/Space (uses cursor or selected line)", options: [opt("From", "vec3", "0,0,0"), opt("To", "vec3", "10,0,0")] }),
   c({ name: "Advanced", aliases: [], category: "File", summary: "Open advanced Rhino options (Rhino 9)", prompt: "Advanced - press Enter/Space to open advanced options", options: [] }),
   c({ name: "AlignClippingDrawings", aliases: [], category: "Drafting", summary: "Align clipping drawings in a row along X (Rhino 9)", prompt: "AlignClippingDrawings options - X/Spacing or press Enter/Space", options: [opt("X", "number", "0"), opt("Spacing", "number", "5")] }),
-  c({ name: "ArrayCrv", aliases: [], category: "Transform", summary: "Array copies of objects along a curve (Rhino 9)", prompt: "ArrayCrv options - Count or press Enter/Space (select path curve last)", options: [opt("Count", "number", "4")] }),
+  c({ name: "ArrayCrv", aliases: ["arr"], category: "Transform", summary: "Array copies of objects along a curve (Rhino 9)", prompt: "ArrayCrv options - Count or press Enter/Space (select path curve last)", options: [opt("Count", "number", "4")] }),
   c({ name: "Attach", aliases: [], category: "File", summary: "Attach a reference file to selected objects (Rhino 9)", prompt: "Attach options - File or press Enter/Space", options: [opt("File", "string", "reference.3dm")] }),
   c({ name: "Audit3dmFile", aliases: [], category: "Analysis", summary: "Audit the document for degenerate/zero-normal faces (Rhino 9)", prompt: "Audit3dmFile options - Download or press Enter/Space", options: [opt("Download", "bool", "false")] }),
   c({ name: "BlockContent", aliases: [], category: "Block", summary: "Show block definitions and their content (Rhino 9)", prompt: "BlockContent - press Enter/Space", options: [] }),
@@ -3023,24 +3065,41 @@ export function resolveCommandInput(
   return { spec, rawArgs, options, hasExplicitArgs: rawArgs.length > 0 };
 }
 
-export function suggestCommands(prefix: string, limit: number = 10): RhinoCommandSpec[] {
+export function suggestCommands(
+  prefix: string,
+  limit = 10,
+  customAliases?: Record<string, string>,
+): RhinoCommandSpec[] {
   if (limit <= 0) return [];
-  const p = normalizeToken(prefix).toLowerCase();
+  const p = prefix.trim().toLowerCase();
   if (!p) return RHINO_COMMAND_CATALOG.slice(0, limit);
-
-  const startsWithPrefix = (spec: RhinoCommandSpec): boolean =>
-    spec.name.toLowerCase().startsWith(p) ||
-    spec.aliases.some((alias) => alias.toLowerCase().startsWith(p));
-  const containsPrefix = (spec: RhinoCommandSpec): boolean =>
-    spec.name.toLowerCase().includes(p) ||
-    spec.aliases.some((alias) => alias.toLowerCase().includes(p));
-
-  return [
-    ...RHINO_COMMAND_CATALOG.filter(startsWithPrefix),
-    ...RHINO_COMMAND_CATALOG.filter(
-      (spec) => !startsWithPrefix(spec) && containsPrefix(spec),
-    ),
-  ].slice(0, limit);
+  const out: RhinoCommandSpec[] = [];
+  const seen = new Set<string>();
+  const push = (spec: RhinoCommandSpec | null | undefined) => {
+    if (spec && !seen.has(spec.name)) { seen.add(spec.name); out.push(spec); }
+  };
+  for (const [key, target] of Object.entries(customAliases ?? {})) {
+    if (key.trim().toLowerCase() === p) push(findCommandSpec(target, customAliases));
+  }
+  for (const spec of RHINO_COMMAND_CATALOG) {
+    if (spec.name.toLowerCase() === p || spec.aliases.some((a) => a.toLowerCase() === p)) push(spec);
+  }
+  for (const spec of RHINO_COMMAND_CATALOG) {
+    if (spec.name.toLowerCase().startsWith(p)) push(spec);
+  }
+  for (const [key, target] of Object.entries(customAliases ?? {})) {
+    if (key.trim().toLowerCase().startsWith(p)) push(findCommandSpec(target, customAliases));
+  }
+  for (const spec of RHINO_COMMAND_CATALOG) {
+    if (spec.aliases.some((a) => a.toLowerCase().startsWith(p))) push(spec);
+  }
+  for (const spec of RHINO_COMMAND_CATALOG) {
+    if (spec.name.toLowerCase().includes(p) || spec.aliases.some((a) => a.toLowerCase().includes(p))) push(spec);
+  }
+  for (const [key, target] of Object.entries(customAliases ?? {})) {
+    if (key.trim().toLowerCase().includes(p)) push(findCommandSpec(target, customAliases));
+  }
+  return out.slice(0, limit);
 }
 
 /** Rhino's parenthesized option readout, e.g. `( Width=10  Depth=10  Height=10  Center=0,0,0 )`. */

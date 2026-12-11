@@ -238,6 +238,13 @@ export interface Viewport3DProps {
   /* Q-10B: files dropped on the viewport (9 CAD formats, pre-filtered by
      Viewport3D); App routes them through the lazy cadIoImport importer. */
   onImportDroppedFiles?: (files: File[]) => void | Promise<void>;
+  /* Q-22B: group/block double-click edit — hit id (or null for empty
+     space) on canvas dblclick, meshes dimmed outside the edit context,
+     and the top-center "Editing <label>" pill. */
+  onDoubleClickMesh?: (hitMeshId: string | null) => void;
+  dimmedMeshIds?: string[];
+  editingGroupLabel?: string | null;
+  onExitGroupEdit?: () => void;
 }
 interface DownInfo {
   button: number;
@@ -322,6 +329,10 @@ export default function Viewport3D({
   smartTrackEnabled,
   selectionFilter,
   onImportDroppedFiles,
+  dimmedMeshIds = [],
+  editingGroupLabel = null,
+  onDoubleClickMesh,
+  onExitGroupEdit,
 }: Viewport3DProps) {
   /* Q-9B: explicit prop wins, otherwise fall back to the modeling aid. */
   const smartTrackOn = smartTrackEnabled ?? aids.smartTrack;
@@ -532,6 +543,8 @@ export default function Viewport3D({
     onCapturedImage,
     onMoveControlPoint,
     onChangeClippingPlane,
+    onDoubleClickMesh,
+    onExitGroupEdit,
   });
   callbacksRef.current = {
     onDisplayModeChange,
@@ -555,6 +568,8 @@ export default function Viewport3D({
     onCapturedImage,
     onMoveControlPoint,
     onChangeClippingPlane,
+    onDoubleClickMesh,
+    onExitGroupEdit,
   };
 
   const activePaneRef = useRef<CameraPreset>(cameraPreset);
@@ -2125,6 +2140,7 @@ export default function Viewport3D({
     const hiddenCurves = new Set(hiddenCurveIds);
     const lockedCurves = new Set(lockedCurveIds);
     const selectedCurves = new Set(selectedCurveIds);
+    const dimmed = new Set(dimmedMeshIds);
 
     while (model.children.length > 0) {
       const child = model.children[0];
@@ -2175,6 +2191,29 @@ export default function Viewport3D({
     recordsRef.current = records;
     curveRecordsRef.current = curveRecords;
     pickCurvesRef.current = pickCurves;
+    /* Q-22B: while editing a group/block, dim everything outside it. */
+    if (dimmed.size > 0) {
+      const applyDim = (obj: THREE.Object3D) => {
+        obj.traverse((child) => {
+          const meshChild = child as THREE.Mesh;
+          if (!meshChild.material) return;
+          const mats = Array.isArray(meshChild.material) ? meshChild.material : [meshChild.material];
+          mats.forEach((mat) => {
+            const m = mat as THREE.Material & { opacity?: number; transparent?: boolean };
+            if ("opacity" in m) {
+              m.transparent = true;
+              m.opacity = 0.22;
+            }
+          });
+        });
+      };
+      for (const record of records) {
+        if (!dimmed.has(record.id)) continue;
+        applyDim(record.object);
+        const edges = model.children.find((c) => c.name === `${record.object.name}__edges`);
+        if (edges) applyDim(edges);
+      }
+    }
     /* Fresh materials must inherit the live section cut immediately. */
     applyClippingToModel();
 
@@ -2200,6 +2239,7 @@ export default function Viewport3D({
     options?.displayOverrides.penPaperColor,
     uvMappings,
     mappingWidgetVisible,
+    dimmedMeshIds,
   ]);
 
   /* Analysis overlays (CurvatureGraph / Dir / ShowEdges) live in their own
@@ -2973,6 +3013,21 @@ export default function Viewport3D({
 
     const onContextMenu = (e: Event) => e.preventDefault();
 
+    /* Q-22B: double-click enters/exits group & block edit mode. The
+       closer of the picked mesh/curve wins; an empty-space double-click
+       reports null so App can exit the active edit context. */
+    const onDoubleClick = (e: MouseEvent) => {
+      const pane = paneAtClient(e.clientX, e.clientY) ?? activePaneRef.current;
+      const picked = pickMeshAndCurveAt(e.clientX, e.clientY, pane);
+      const hitId =
+        picked.meshId && picked.curveId
+          ? picked.meshDistance <= picked.curveDistance
+            ? picked.meshId
+            : picked.curveId
+          : (picked.meshId ?? picked.curveId);
+      callbacksRef.current.onDoubleClickMesh?.(hitId);
+    };
+
     /* Middle-click must never start browser autoscroll. */
     const onMouseDownCapture = (e: MouseEvent) => {
       if (e.button === 1) e.preventDefault();
@@ -3373,6 +3428,7 @@ export default function Viewport3D({
     wrap.addEventListener("mousedown", onMouseDownCapture, true);
     wrap.addEventListener("pointerdown", onDownCapture, true);
     wrap.addEventListener("pointerdown", onDown);
+    wrap.addEventListener("dblclick", onDoubleClick);
     wrap.addEventListener("wheel", onWheelCapture, { capture: true, passive: true });
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -3386,6 +3442,7 @@ export default function Viewport3D({
       wrap.removeEventListener("mousedown", onMouseDownCapture, true);
       wrap.removeEventListener("pointerdown", onDownCapture, true);
       wrap.removeEventListener("pointerdown", onDown);
+    wrap.removeEventListener("dblclick", onDoubleClick);
       wrap.removeEventListener("wheel", onWheelCapture, { capture: true });
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
@@ -3697,6 +3754,53 @@ export default function Viewport3D({
         onDragLeave={handleCadDragLeave}
         onDrop={handleCadDrop}
       />
+
+      {/* Q-22B: group/block edit-mode pill */}
+      {editingGroupLabel && (
+        <div
+          style={{
+            position: "absolute",
+            top: 10,
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 35,
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            padding: "4px 6px 4px 12px",
+            borderRadius: 999,
+            background: "rgba(8, 15, 26, 0.78)",
+            color: "#e2e8f0",
+            fontSize: 12,
+            whiteSpace: "nowrap",
+            backdropFilter: "blur(6px)",
+            WebkitBackdropFilter: "blur(6px)",
+            boxShadow: "0 2px 12px rgba(0, 0, 0, 0.35)",
+          }}
+        >
+          <span>
+            Editing {editingGroupLabel} — Double-click empty space or press Esc to exit
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              if (onExitGroupEdit) onExitGroupEdit();
+              else onDoubleClickMesh?.(null);
+            }}
+            style={{
+              border: "1px solid rgba(148, 163, 184, 0.5)",
+              borderRadius: 999,
+              background: "rgba(148, 163, 184, 0.18)",
+              color: "#e2e8f0",
+              fontSize: 11,
+              padding: "2px 9px",
+              cursor: "pointer",
+            }}
+          >
+            Exit
+          </button>
+        </div>
+      )}
 
       {/* Q-10B: frosted drop-zone overlay while a CAD file hovers the viewport */}
       {cadDragOver && (

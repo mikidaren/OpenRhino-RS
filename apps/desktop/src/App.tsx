@@ -191,6 +191,14 @@ import {
 } from "./rhino/commands";
 import type { ParsedCommand, RhinoCommandSpec } from "./rhino/commands";
 import {
+  computeDimmedIdsForEditMode,
+  expandSelectionForGroupsAndBlocks,
+  labelForEditContext,
+  resolveDoubleClickTarget,
+  syncBlockSiblingsDelta,
+} from "./rhino/groupEdit";
+import type { GroupEditContext } from "./rhino/groupEdit";
+import {
   applyInteractivePoint,
   applyInteractiveTextInput,
   computeInteractivePreview,
@@ -520,6 +528,10 @@ export default function App() {
   const [cplane, setCplane] = useState<CPlaneState>(WORLD_TOP_CPLANE);
   const [groups, setGroups] = useState<ObjectGroup[]>([]);
   const [blocks, setBlocks] = useState<BlockDef[]>([]);
+  /* Q-22B: group/block double-click edit context (null = not editing). */
+  const [groupEditCtx, setGroupEditCtx] = useState<GroupEditContext>(null);
+  const groupEditCtxRef = useRef<GroupEditContext>(null);
+  groupEditCtxRef.current = groupEditCtx;
   const [namedCplanes, setNamedCplanes] = useState<Record<string, CPlaneState>>(() => loadNamedCPlanes());
 
   const [sceneMeshes, setSceneMeshes] = useState<TriMeshData[]>([]);
@@ -2505,6 +2517,11 @@ export default function App() {
           lights: sceneLightsRef.current,
           displayMode: displayModeRef.current,
           options: rhinoOptionsRef.current,
+          groups: groupsRef.current,
+          blocks: blocksRef.current,
+          blockInstances: blockInstancesRef.current,
+          sunStudy: sunStudyStateRef.current,
+          layerStates: savedLayerStatesRef.current,
         });
         const filename = openRhinoProjectFileName(projectName);
         try {
@@ -2597,6 +2614,31 @@ export default function App() {
       }
       if (p.displayMode) setDisplayMode(p.displayMode);
       if (p.options) setRhinoOptions(p.options);
+      if (p.groups) {
+        setGroups(p.groups);
+        groupsRef.current = p.groups;
+      }
+      if (p.blocks) {
+        setBlocks(p.blocks);
+        blocksRef.current = p.blocks;
+      }
+      if (p.blockInstances) blockInstancesRef.current = p.blockInstances;
+      if (p.sunStudy) {
+        const canonicalSun = createSunStudyState(p.sunStudy);
+        setSunStudyState(canonicalSun);
+        sunStudyStateRef.current = canonicalSun;
+      }
+      if (p.layerStates) {
+        savedLayerStatesRef.current = p.layerStates;
+        setSavedLayerStates(p.layerStates);
+        void import("./rhino/layerStates")
+          .then((mod) => mod.persistLayerStates(p.layerStates ?? []))
+          .catch(() => {
+            /* layer states stay in memory for this session */
+          });
+      }
+      groupEditCtxRef.current = null;
+      setGroupEditCtx(null);
       pendingCommentGroupsRef.current = p.commentGroups;
       projectNameRef.current = p.name;
       setSelectedNodeId(null);
@@ -7936,12 +7978,50 @@ export default function App() {
   }, [runCommand]);
 
   /* ---------------- viewport callbacks ---------------- */
+  const handleExitGroupEdit = useCallback(() => {
+    groupEditCtxRef.current = null;
+    setGroupEditCtx(null);
+  }, []);
+
+  const handleDoubleClickMesh = useCallback(
+    (hitId: string | null) => {
+      const next = resolveDoubleClickTarget(
+        hitId,
+        groupsRef.current,
+        blockInstancesRef.current,
+        groupEditCtxRef.current,
+      );
+      groupEditCtxRef.current = next;
+      setGroupEditCtx(next);
+      if (next) {
+        const meshIds = new Set(allMeshesNow().map((m) => m.id));
+        const curveIds = new Set(sceneCurvesRef.current.map((c) => c.id ?? ""));
+        setSelectedMeshIds(next.memberIds.filter((id) => meshIds.has(id)));
+        setSelectedCurveIds(next.memberIds.filter((id) => curveIds.has(id)));
+        log(
+          "result",
+          `Editing ${next.kind === "group" ? next.name : next.blockName} - double-click empty space or press Esc to exit.`,
+        );
+      }
+    },
+    [allMeshesNow, log],
+  );
+
   const handleSelectMeshes = useCallback(
     (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => {
       blueprintFocusRef.current = false;
       const locked = new Set(lockedMeshIdsRef.current);
       const deleted = new Set(deletedMeshIdsRef.current);
-      const valid = ids.filter((id) => !locked.has(id) && !deleted.has(id));
+      const expanded = expandSelectionForGroupsAndBlocks(
+        ids,
+        groupsRef.current,
+        blockInstancesRef.current,
+        groupEditCtxRef.current,
+      );
+      const knownCurveIds = new Set(sceneCurvesRef.current.map((c) => c.id ?? ""));
+      const valid = expanded.filter(
+        (id) => !knownCurveIds.has(id) && !locked.has(id) && !deleted.has(id),
+      );
       setSelectedMeshIds((prev) => {
         if (mode === "replace") return valid;
         if (mode === "add") return Array.from(new Set([...prev, ...valid]));
@@ -7965,7 +8045,19 @@ export default function App() {
       blueprintFocusRef.current = false;
       const hidden = new Set(hiddenCurveIdsRef.current);
       const locked = new Set(lockedCurveIdsRef.current);
-      const valid = ids.filter((id) => !hidden.has(id) && !locked.has(id));
+      const expanded = expandSelectionForGroupsAndBlocks(
+        ids,
+        groupsRef.current,
+        blockInstancesRef.current,
+        groupEditCtxRef.current,
+      );
+      const knownMeshIds = new Set([
+        ...(resultRef.current?.meshes ?? []).map((m) => m.id),
+        ...sceneMeshesRef.current.map((m) => m.id),
+      ]);
+      const valid = expanded.filter(
+        (id) => !knownMeshIds.has(id) && !hidden.has(id) && !locked.has(id),
+      );
       setSelectedCurveIds((prev) => {
         if (mode === "replace") return valid;
         if (mode === "add") return Array.from(new Set([...prev, ...valid]));
@@ -8025,12 +8117,26 @@ export default function App() {
         }
         newCurveIds.push(transformed.id as string);
       }
+      /* Q-22B: inside Block edit mode, propagate the same delta to
+         sibling instances of the same block (never on Ctrl+copy). */
+      const syncDelta = {
+        translate: delta.translate,
+        rotateDeg: delta.rotateDeg,
+        scale: delta.scale,
+        pivot: delta.pivot,
+      };
+      const syncedMeshes = copy
+        ? baked.sceneMeshes
+        : syncBlockSiblingsDelta(baked.sceneMeshes, blockInstancesRef.current, groupEditCtxRef.current, syncDelta);
+      const syncedCurves = copy
+        ? nextCurves
+        : syncBlockSiblingsDelta(nextCurves, blockInstancesRef.current, groupEditCtxRef.current, syncDelta);
       commit(
         {
-          sceneMeshes: baked.sceneMeshes,
+          sceneMeshes: syncedMeshes,
           hiddenMeshIds: baked.hiddenMeshIds,
           selectedMeshIds: baked.newIds,
-          sceneCurves: nextCurves,
+          sceneCurves: syncedCurves,
           selectedCurveIds: newCurveIds,
         },
         true,
@@ -8335,6 +8441,11 @@ export default function App() {
     }
     if (freeCadOpen) {
       setFreeCadOpen(false);
+      return;
+    }
+    if (groupEditCtxRef.current) {
+      groupEditCtxRef.current = null;
+      setGroupEditCtx(null);
       return;
     }
     selectedMeshIdsRef.current = [];
@@ -8672,6 +8783,13 @@ export default function App() {
     const deleted = new Set(deletedMeshIds);
     return [...(result?.meshes ?? []), ...sceneMeshes].filter((m) => !deleted.has(m.id));
   }, [result, sceneMeshes, deletedMeshIds]);
+
+  /* Q-22B: meshes dimmed while a group/block edit is active. */
+  const dimmedMeshIds = useMemo(
+    () => computeDimmedIdsForEditMode(allMeshesRender.map((m) => m.id), groupEditCtx),
+    [allMeshesRender, groupEditCtx],
+  );
+  const editingGroupLabel = labelForEditContext(groupEditCtx);
 
   /* Wave L: SubD cage vertices for the PointsOn overlay. Cage edits always
      replace the scene mesh, so `sceneMeshes` is the invalidation tick. */
@@ -9073,6 +9191,7 @@ export default function App() {
         onRepeatLast={() => actionsRef.current.repeatLast()}
         onClearLogs={() => setLogs([])}
         onSubDTabToggle={handleToggleSubDSmooth}
+        customAliases={rhinoOptions.customAliases}
         interactiveSession={interactiveSession}
         onInteractiveText={handleInteractiveText}
         onInteractiveOptionClick={handleInteractiveOptionClick}
@@ -9199,6 +9318,10 @@ export default function App() {
               smartTrackEnabled={aidsWithOsnap.smartTrack}
               selectionFilter={selectionFilter}
               onImportDroppedFiles={onImportDroppedFiles}
+              dimmedMeshIds={dimmedMeshIds}
+              editingGroupLabel={editingGroupLabel}
+              onDoubleClickMesh={handleDoubleClickMesh}
+              onExitGroupEdit={handleExitGroupEdit}
             />
             </Suspense>
             {selectionFilterOpen && (

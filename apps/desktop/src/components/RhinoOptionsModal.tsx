@@ -37,6 +37,7 @@ import {
   saveBimMode,
   saveRhinoOptions,
 } from "../rhino/arch";
+import { formatRhinoAliasText, parseRhinoAliasText } from "../rhino/options";
 import type { RhinoOptionsState, RhinoUnitSystem } from "../types/blueprint";
 import { t } from "../i18n/index";
 import type { AppLanguage } from "../i18n/index";
@@ -564,6 +565,39 @@ export default function RhinoOptionsModal({
     patch({ ...options, customAliases: nextAliases });
   };
 
+  const aliasTxtFileRef = useRef<HTMLInputElement | null>(null);
+
+  const handleExportAliasesTxt = () => {
+    const blob = new Blob([formatRhinoAliasText(options.customAliases)], { type: "text/plain" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "openrhino-aliases.txt";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setFeedback(`${tr("options.exportedPrefix", "Exported")} openrhino-aliases.txt`);
+  };
+
+  const handleImportAliasesTxt = (file: File | undefined) => {
+    if (!file) return;
+    void file.text().then((text) => {
+      const parsed = parseRhinoAliasText(text);
+      const count = Object.keys(parsed).length;
+      if (count === 0) {
+        setFeedback(tr("options.aliases.importTxtFailed", "Import failed: no aliases found in the .txt file."));
+        return;
+      }
+      const merged = { ...options, customAliases: { ...options.customAliases, ...parsed } };
+      patch(merged);
+      saveRhinoOptions(merged);
+      setFeedback(
+        `${tr("options.aliases.importedTxtPrefix", "Imported")} ${count} ${tr("options.aliases.aliasesWord", "aliases")} ${tr("options.importedFromSuffix", "from")} ${file.name}.`,
+      );
+    });
+  };
+
   const aliasEntries = Object.entries(options.customAliases);
 
   /* ----------------------------- panes ----------------------------- */
@@ -874,6 +908,25 @@ export default function RhinoOptionsModal({
           aria-label={tr("options.aliases.macroAria", "Alias macro or command")} spellCheck={false}
           onKeyDown={(e) => { if (e.key === "Enter") addAlias(); }} />
         <button type="button" style={S.btn} onClick={addAlias}>{tr("options.aliases.add", "Add Alias")}</button>
+      </div>
+      <div style={{ display: "flex", gap: "8px", marginTop: "10px", flexWrap: "wrap" }}>
+        <button type="button" style={S.btn} onClick={() => aliasTxtFileRef.current?.click()}>
+          <Upload size={13} /> {tr("options.aliases.importTxt", "Import Rhino .txt")}
+        </button>
+        <button type="button" style={S.btn} onClick={handleExportAliasesTxt}>
+          <Download size={13} /> {tr("options.aliases.exportTxt", "Export .txt")}
+        </button>
+        <input
+          ref={aliasTxtFileRef}
+          type="file"
+          accept=".txt,text/plain"
+          style={{ display: "none" }}
+          aria-label={tr("options.aliases.importTxt", "Import Rhino .txt")}
+          onChange={(e) => {
+            handleImportAliasesTxt(e.target.files?.[0]);
+            e.target.value = "";
+          }}
+        />
       </div>
     </div>
   );

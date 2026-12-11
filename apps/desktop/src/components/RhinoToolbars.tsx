@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import {
   Axis3d,
+  FolderOpen,
   Keyboard,
   LayoutDashboard,
   Monitor,
   MousePointer2,
+  Save,
   Settings,
   SquareDashed,
   X,
@@ -147,6 +149,34 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
         })}
         <span style={{ flex: 1 }} />
         <span className="rhino-top-toolbar__actions rhino-ribbon__actions">
+          <button
+            type="button"
+            className="rhino-ribbon-btn rhino-ribbon-btn--save"
+            title={tr("topbar.saveTitle", "Save project (.openrhino.json)")}
+            aria-label={tr("topbar.save", "Save")}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onRunCommand("Save");
+            }}
+            style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
+          >
+            <Save size={11} />
+            {tr("topbar.save", "Save")}
+          </button>
+          <button
+            type="button"
+            className="rhino-ribbon-btn rhino-ribbon-btn--open"
+            title={tr("topbar.openTitle", "Open project (.openrhino.json)")}
+            aria-label={tr("topbar.open", "Open")}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onRunCommand("Open");
+            }}
+            style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
+          >
+            <FolderOpen size={11} />
+            {tr("topbar.open", "Open")}
+          </button>
           <button
             type="button"
             className="rhino-ribbon-btn rhino-ribbon-btn--freecad"

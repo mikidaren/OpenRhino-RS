@@ -49,6 +49,8 @@ use openrhino_subd::{
 };
 use serde_json::{json, Value};
 
+use openrhino_blueprint::{evaluate_graph, import_gh_file};
+
 use super::{BlockDef, BlockInstance, CPlane, CliResult, LayerState, SceneDoc};
 
 impl SceneDoc {
@@ -737,7 +739,7 @@ impl SceneDoc {
                     delta.x, delta.y, delta.z
                 ))
             }
-            "rotate" | "rot" => {
+            "rotate" | "rot" | "rotate3d" => {
                 let (axis, degrees, center) = parse_rotate(&parsed)?;
                 if !self.meshes.is_empty() {
                     if let Some(mesh) = self.meshes.last_mut() {
@@ -1670,7 +1672,7 @@ impl SceneDoc {
                     "Inserted block '{name}' as instance {instance_index} ({count} object(s))"
                 ))
             }
-            "explodeblock" | "explode_block" => {
+            "explodeblock" | "explode_block" | "explode" => {
                 if self.block_instances.is_empty() {
                     return Err("ExplodeBlock: no inserted block instances".to_string());
                 }
@@ -3848,6 +3850,358 @@ impl SceneDoc {
                     "DaylightFactor point=({point_x},{point_y},{point_z}) sky_rays={sky_rays} context={context_label} meshes={mesh_count} values={values:?} average={average}"
                 ))
             }
+
+            "importgh" | "import_gh" | "ghimport" => {
+                let path_token = parsed
+                    .kv
+                    .get("path")
+                    .or_else(|| parsed.kv.get("file"))
+                    .or_else(|| parsed.kv.get("src"))
+                    .or_else(|| parsed.pos.first())
+                    .cloned()
+                    .ok_or_else(|| {
+                        "ImportGH usage: ImportGH <path.gh|.ghx>".to_string()
+                    })?;
+                let report = import_gh_file(std::path::Path::new(&path_token))?;
+                let slider_count = report
+                    .graph
+                    .nodes
+                    .iter()
+                    .filter(|n| {
+                        n.kind == "input.float_slider" || n.kind == "input.int_slider"
+                    })
+                    .count();
+                let wire_count = report.graph.wires.len();
+                let evaluated = evaluate_graph(&report.graph);
+                let meshes_added = evaluated.meshes.len();
+                let curves_added = evaluated.curves.len();
+                self.meshes.extend(evaluated.meshes);
+                self.curves.extend(evaluated.curves);
+                self.nurbs_solids.extend(evaluated.nurbs_solids);
+                self.nurbs_curves.extend(evaluated.nurbs_curves);
+                Ok(format!(
+                    "ImportGH: imported '{path_token}' format={} components={} mapped={} fallback={} groups={} wires={} sliders={} meshes_added={} curves_added={} warnings={}",
+                    report.source_format,
+                    report.total_components,
+                    report.mapped_components,
+                    report.fallback_components,
+                    report.groups_imported,
+                    wire_count,
+                    slider_count,
+                    meshes_added,
+                    curves_added,
+                    report.warnings.len()
+                ))
+            }
+            "scale1d" | "scale_1d" => {
+                let mut axis = Vec3::unit_x();
+                if let Some(value) = parsed.kv.get("axis") {
+                    axis = axis_from_word(value).ok_or_else(|| {
+                        format!("Scale1D axis must be x/y/z, got '{value}'")
+                    })?;
+                }
+                let mut factor: Option<f64> = None;
+                if let Some(value) = parsed
+                    .kv
+                    .get("factor")
+                    .or_else(|| parsed.kv.get("scale"))
+                {
+                    factor = Some(parse_f64(value, "Scale1D factor")?);
+                }
+                for token in &parsed.pos {
+                    if let Some(found) = axis_from_word(token) {
+                        axis = found;
+                    } else if factor.is_none() {
+                        if let Ok(value) = token.parse::<f64>() {
+                            factor = Some(value);
+                        }
+                    }
+                }
+                let factor = factor.unwrap_or(2.0);
+                let center = parsed.center(usize::MAX)?;
+                let factor_vec = if axis == Vec3::unit_y() {
+                    Vec3::new(1.0, factor, 1.0)
+                } else if axis == Vec3::unit_z() {
+                    Vec3::new(1.0, 1.0, factor)
+                } else {
+                    Vec3::new(factor, 1.0, 1.0)
+                };
+                if !self.meshes.is_empty() {
+                    if let Some(mesh) = self.meshes.last_mut() {
+                        mesh.scale(factor_vec, center);
+                    }
+                    if let Some(solid) = self.nurbs_solids.last_mut() {
+                        let scaled = solid.scale(factor_vec, center);
+                        *solid = scaled;
+                    }
+                    self.map_last_subd_if_display_is_last(|pt| {
+                        let d = pt - center;
+                        center
+                            + Vec3::new(
+                                d.x * factor_vec.x,
+                                d.y * factor_vec.y,
+                                d.z * factor_vec.z,
+                            )
+                    });
+                } else if let Some(curve) = self.curves.last_mut() {
+                    *curve = curve.scale(factor_vec, center);
+                } else {
+                    return Err("Scale1D: nothing to scale (document is empty)".to_string());
+                }
+                Ok(format!(
+                    "Scale1D: scaled last object by ({}, {}, {}) about ({}, {}, {})",
+                    factor_vec.x, factor_vec.y, factor_vec.z, center.x, center.y, center.z
+                ))
+            }
+            "planarsrf" | "planar_srf" => {
+                let width = parsed.num(0, &["width", "w"], 10.0)?;
+                let depth = parsed.num(1, &["depth", "d"], 10.0)?;
+                let center = parsed.center(2)?;
+                require_positive("PlanarSrf width", width)?;
+                require_positive("PlanarSrf depth", depth)?;
+                self.meshes.push(make_plane_surface(width, depth, center));
+                self.nurbs_solids.push(BrepSolid::from_surface(
+                    NurbsSurface::plane(
+                        Plane::from_origin_normal(center, Vec3::unit_z()),
+                        width,
+                        depth,
+                    ),
+                    "PlanarSrf",
+                ));
+                Ok(format!("Created PlanarSrf {width} x {depth}"))
+            }
+            "sellast" | "sel_last" | "selectlast" => {
+                let reference = if let Some(mesh) = self.meshes.last() {
+                    mesh.id.clone()
+                } else if !self.curves.is_empty() {
+                    format!("curve:{}", self.curves.len() - 1)
+                } else {
+                    return Err("SelLast: nothing to select (document is empty)".to_string());
+                };
+                self.selection = vec![reference.clone()];
+                Ok(format!("SelLast: selected '{reference}'"))
+            }
+            "undo" => {
+                if let Some(mesh) = self.meshes.pop() {
+                    let name = mesh.name.clone();
+                    if !self.nurbs_solids.is_empty() {
+                        self.nurbs_solids.pop();
+                    }
+                    Ok(format!("Undo: removed last mesh '{name}'"))
+                } else if self.curves.pop().is_some() {
+                    if !self.nurbs_curves.is_empty() {
+                        self.nurbs_curves.pop();
+                    }
+                    Ok("Undo: removed last curve".to_string())
+                } else if self.subd_meshes.pop().is_some() {
+                    Ok("Undo: removed last SubD cage".to_string())
+                } else {
+                    Ok("Undo: nothing to undo".to_string())
+                }
+            }
+            "extend" | "extendcrv" | "extend_curve" => {
+                let distance = parsed.num(0, &["distance", "dist", "by", "amount"], 1.0)?;
+                let curve = self.curves.last_mut().ok_or_else(|| {
+                    "Extend needs a curve; create one with Line/Circle first".to_string()
+                })?;
+                if curve.points.len() < 2 {
+                    return Err("Extend: last curve has fewer than two points".to_string());
+                }
+                let end = *curve.points.last().unwrap();
+                let prev = curve.points[curve.points.len() - 2];
+                let d = end - prev;
+                let len = (d.x * d.x + d.y * d.y + d.z * d.z).sqrt();
+                if len <= 0.0 || !len.is_finite() {
+                    return Err("Extend: last curve segment has zero length".to_string());
+                }
+                let new_point = end + d * (distance / len);
+                curve.points.push(new_point);
+                Ok(format!(
+                    "Extend: extended last curve by {distance} to ({}, {}, {})",
+                    new_point.x, new_point.y, new_point.z
+                ))
+            }
+            "arraycrv" | "array_crv" | "arraycurve" | "array_curve" => {
+                let count_value = parsed.num(0, &["count", "n"], f64::NAN)?;
+                if !count_value.is_finite() || count_value < 1.0 {
+                    return Err("ArrayCrv usage: ArrayCrv <count> (along the last curve)".to_string());
+                }
+                let count = count_value as usize;
+                let mut points = self
+                    .curves
+                    .last()
+                    .cloned()
+                    .ok_or_else(|| {
+                        "ArrayCrv needs a curve; create one with Line/Circle/Rectangle first"
+                            .to_string()
+                    })?
+                    .points;
+                let curve_closed = self.curves.last().map(|c| c.closed).unwrap_or(false);
+                if curve_closed && points.len() > 1 {
+                    let first = points[0];
+                    let last = points[points.len() - 1];
+                    if (first - last).x.abs() < 1e-9
+                        && (first - last).y.abs() < 1e-9
+                        && (first - last).z.abs() < 1e-9
+                    {
+                        points.pop();
+                    }
+                }
+                if points.len() < 2 {
+                    return Err("ArrayCrv: last curve has fewer than two points".to_string());
+                }
+                let source = self
+                    .meshes
+                    .last()
+                    .cloned()
+                    .ok_or_else(|| "ArrayCrv needs a mesh; create one first".to_string())?;
+                let mut segment_lengths = Vec::with_capacity(points.len() - 1);
+                let mut total_length = 0.0f64;
+                for pair in points.windows(2) {
+                    let d = pair[1] - pair[0];
+                    let len = (d.x * d.x + d.y * d.y + d.z * d.z).sqrt();
+                    segment_lengths.push(len);
+                    total_length += len;
+                }
+                let start_point = points[0];
+                let point_at = |dist: f64| -> Vec3 {
+                    let mut remaining = dist;
+                    for (i, len) in segment_lengths.iter().enumerate() {
+                        if remaining <= *len || i + 1 == segment_lengths.len() {
+                            let t = if *len > 0.0 {
+                                (remaining / len).clamp(0.0, 1.0)
+                            } else {
+                                0.0
+                            };
+                            return points[i] + (points[i + 1] - points[i]) * t;
+                        }
+                        remaining -= len;
+                    }
+                    *points.last().unwrap()
+                };
+                let mut merged = source.clone();
+                for index in 1..count {
+                    let t = if count == 1 {
+                        0.0
+                    } else {
+                        index as f64 / (count - 1) as f64
+                    };
+                    let offset = point_at(total_length * t) - start_point;
+                    let base = merged.positions.len() as u32;
+                    for pos in &source.positions {
+                        merged.positions.push([
+                            pos[0] + offset.x as f32,
+                            pos[1] + offset.y as f32,
+                            pos[2] + offset.z as f32,
+                        ]);
+                    }
+                    merged.normals.extend(source.normals.iter().copied());
+                    if source.edges.is_empty() {
+                        // No wireframe edges to translate.
+                    } else {
+                        for e in &source.edges {
+                            merged.edges.push([
+                                e[0] + offset.x as f32,
+                                e[1] + offset.y as f32,
+                                e[2] + offset.z as f32,
+                            ]);
+                        }
+                    }
+                    merged.indices.extend(source.indices.iter().map(|i| i + base));
+                }
+                if let Some(last) = self.meshes.last_mut() {
+                    *last = merged;
+                }
+                Ok(format!(
+                    "ArrayCrv: created {count} copies along last curve (length {total_length})"
+                ))
+            }
+            "setpt" | "set_pt" => {
+                let mut vecs: Vec<Vec3> = Vec::new();
+                for token in &parsed.pos {
+                    if token.contains(',')
+                        || token.starts_with('[')
+                        || token.starts_with('(')
+                    {
+                        vecs.push(parse_vec3(token, "SetPt point")?);
+                    }
+                }
+                if vecs.is_empty() {
+                    if let (Some(x), Some(y), Some(z)) = (
+                        parsed.kv.get("x"),
+                        parsed.kv.get("y"),
+                        parsed.kv.get("z"),
+                    ) {
+                        vecs.push(Vec3::new(
+                            parse_f64(x, "SetPt x")?,
+                            parse_f64(y, "SetPt y")?,
+                            parse_f64(z, "SetPt z")?,
+                        ));
+                    }
+                }
+                if vecs.is_empty() {
+                    return Err("SetPt usage: SetPt x,y,z [x,y,z ...]".to_string());
+                }
+                if !self.curves.is_empty() {
+                    let curve = self.curves.last_mut().unwrap();
+                    let count = curve.points.len();
+                    for (i, point) in curve.points.iter_mut().enumerate() {
+                        *point = vecs[i.min(vecs.len() - 1)];
+                    }
+                    Ok(format!(
+                        "SetPt: set {count} curve point(s) from {} supplied point(s)",
+                        vecs.len()
+                    ))
+                } else if let Some(mesh) = self.meshes.last_mut() {
+                    let count = mesh.positions.len();
+                    for (i, pos) in mesh.positions.iter_mut().enumerate() {
+                        let v = vecs[if vecs.len() == 1 {
+                            0
+                        } else {
+                            i % vecs.len()
+                        }];
+                        *pos = [v.x as f32, v.y as f32, v.z as f32];
+                    }
+                    Ok(format!(
+                        "SetPt: set {count} mesh vertex(es) from {} supplied point(s)",
+                        vecs.len()
+                    ))
+                } else {
+                    Err("SetPt: nothing to set (document is empty)".to_string())
+                }
+            }
+            "zoomextents"
+            | "zoomextentsall"
+            | "zoomextents_all"
+            | "zoomselectedall"
+            | "zoomselected"
+            | "zoomtarget"
+            | "zoom" => {
+                let label = match parsed.verb.as_str() {
+                    "zoomextentsall" | "zoomextents_all" => "ZoomExtentsAll",
+                    "zoomselectedall" | "zoomselected" => "ZoomSelectedAll",
+                    "zoomtarget" => "ZoomTarget",
+                    "zoom" => "Zoom",
+                    _ => "ZoomExtents",
+                };
+                let objects = self.meshes.len() + self.curves.len();
+                match self.bounding_box() {
+                    Some(bbox) => Ok(format!(
+                        "{label}: bbox min=({},{},{}) max=({},{},{}) objects={objects} selection={}",
+                        bbox.min.x,
+                        bbox.min.y,
+                        bbox.min.z,
+                        bbox.max.x,
+                        bbox.max.y,
+                        bbox.max.z,
+                        self.selection.len()
+                    )),
+                    None => Ok(format!(
+                        "{label}: empty document (nothing to zoom) objects={objects} selection={}",
+                        self.selection.len()
+                    )),
+                }
+            }
             other => Err(format!(
                 "unknown command '{other}'; supported: Box, Cylinder, Sphere, Cone, Torus, \
                  Plane, Rectangle, Circle, Line, ExtrudeCrv, Pipe, Beam, ArcPlane, SweepRect, \
@@ -3870,7 +4224,9 @@ impl SceneDoc {
                  SpiralStair, VoxelMassing, SolarAnalysis, ShortPath, Isolines, AttractorField, \
                  Nest2D, CheckMesh, FillMeshHoles, TaubinSmooth, OffsetMeshSolid, \
                  CurveBoolean2D, OffsetMiter2D, SectionProps2D, ShadowStudy, CodeStairRun, SunPosition, \
-                 MinimalSurface, TensileCanopy, SpaceFrame, Isovist, DaylightFactor"
+                 MinimalSurface, TensileCanopy, SpaceFrame, Isovist, DaylightFactor, \
+                 ImportGH, Scale1D, PlanarSrf, SelLast, Undo, Explode, Extend, ArrayCrv, \
+                 Rotate3D, SetPt, ZoomExtents"
             )),
         }
     }
@@ -3886,13 +4242,47 @@ struct Parsed {
     kv: HashMap<String, String>,
 }
 
+/// Map a user's Rhino command alias to its canonical verb, when one
+/// is registered.  Unknown verbs pass through unchanged.
+pub fn rhino_alias_target(verb: &str) -> Option<&'static str> {
+    match verb.to_ascii_lowercase().as_str() {
+        "m" => Some("move"),
+        "c" => Some("copy"),
+        "g" | "gg" => Some("group"),
+        "qq" => Some("pushpull"),
+        "sc" => Some("scale1d"),
+        "sc3" => Some("scale"),
+        "sr" => Some("plane"),
+        "srf" => Some("planarsrf"),
+        "ss" => Some("sellast"),
+        "u" => Some("undo"),
+        "ex" => Some("explode"),
+        "et" => Some("extend"),
+        "arr" => Some("arraycrv"),
+        "ro3" => Some("rotate3d"),
+        "mi3" => Some("mirror"),
+        "xyz" => Some("setpt"),
+        "ze" => Some("zoomextents"),
+        "zea" => Some("zoomextentsall"),
+        "zsa" => Some("zoomselectedall"),
+        "zt" => Some("zoomtarget"),
+        "zz" => Some("zoom"),
+        _ => None,
+    }
+}
+
+fn expand_rhino_alias(verb: &str) -> String {
+    rhino_alias_target(verb).map_or_else(|| verb.to_string(), str::to_string)
+}
+
 fn parse_command(raw: &str) -> CliResult<Parsed> {
     let mut tokens = raw.split_whitespace();
-    let verb = tokens
+    let raw_verb = tokens
         .next()
         .ok_or_else(|| "empty command".to_string())?
         .trim_matches(|c| c == '"' || c == '\'')
         .to_ascii_lowercase();
+    let verb = expand_rhino_alias(&raw_verb);
     let mut pos = Vec::new();
     let mut kv = HashMap::new();
     for token in tokens {
@@ -6526,4 +6916,329 @@ mod tests {
         assert!(message.contains("context=document"), "{message}");
         assert!(message.contains("average=1"), "{message}");
     }
+
+    #[test]
+    fn rhino_alias_table_expands_all_user_aliases() {
+        let cases = [
+            ("m 1,0,0", "move"),
+            ("c", "copy"),
+            ("g", "group"),
+            ("gg", "group"),
+            ("qq 0 1", "pushpull"),
+            ("sc x 2", "scale1d"),
+            ("sc3 2", "scale"),
+            ("sr 6 4", "plane"),
+            ("srf 6 4", "planarsrf"),
+            ("ss", "sellast"),
+            ("u", "undo"),
+            ("ex", "explode"),
+            ("et 2", "extend"),
+            ("arr 3", "arraycrv"),
+            ("ro3 90", "rotate3d"),
+            ("mi3 x", "mirror"),
+            ("xyz 1,2,3", "setpt"),
+            ("ze", "zoomextents"),
+            ("zea", "zoomextentsall"),
+            ("zsa", "zoomselectedall"),
+            ("zt", "zoomtarget"),
+            ("zz", "zoom"),
+        ];
+        for (raw, expected) in cases {
+            let parsed = parse_command(raw).unwrap();
+            assert_eq!(parsed.verb, expected, "alias for '{raw}'");
+        }
+        // Canonical long forms also land on the same handlers.
+        for (raw, expected) in [
+            ("Scale1D x 2", "scale1d"),
+            ("PlanarSrf", "planarsrf"),
+            ("SelLast", "sellast"),
+            ("ArrayCrv 3", "arraycrv"),
+            ("Rotate3D 90", "rotate3d"),
+            ("SetPt 1,2,3", "setpt"),
+            ("ImportGH x.ghx", "importgh"),
+        ] {
+            assert_eq!(parse_command(raw).unwrap().verb, expected);
+        }
+    }
+
+    #[test]
+    fn alias_m_moves_last_mesh() {
+        let mut doc = SceneDoc::default();
+        cli_message(&mut doc, "Box 10 10 10");
+        let before = doc.bounding_box().unwrap().center();
+        let message = cli_message(&mut doc, "m 5,0,0");
+        assert!(message.contains("Moved"), "{message}");
+        let after = doc.bounding_box().unwrap().center();
+        assert!((after.x - before.x - 5.0).abs() < 1e-6, "{before:?} -> {after:?}");
+    }
+
+    #[test]
+    fn alias_c_copies_last_mesh() {
+        let mut doc = SceneDoc::default();
+        cli_message(&mut doc, "Box 10 10 10");
+        let message = cli_message(&mut doc, "c");
+        assert!(message.contains("Duplicated"), "{message}");
+        assert_eq!(doc.meshes.len(), 2);
+    }
+
+    #[test]
+    fn alias_g_and_gg_group_last_object() {
+        let mut doc = SceneDoc::default();
+        cli_message(&mut doc, "Box 10 10 10");
+        let message = cli_message(&mut doc, "g");
+        assert!(message.contains("Group"), "{message}");
+        assert_eq!(doc.groups.len(), 1);
+        let mut doc = SceneDoc::default();
+        cli_message(&mut doc, "Box 10 10 10");
+        cli_message(&mut doc, "gg");
+        assert_eq!(doc.groups.len(), 1);
+    }
+
+    #[test]
+    fn alias_qq_pushpulls_a_face() {
+        let mut doc = SceneDoc::default();
+        cli_message(&mut doc, "Box 10 10 10");
+        let message = cli_message(&mut doc, "qq 0 2");
+        assert!(message.contains("PushPull"), "{message}");
+    }
+
+    #[test]
+    fn alias_sc_scales_along_one_axis() {
+        let mut doc = SceneDoc::default();
+        cli_message(&mut doc, "Box 10 10 10");
+        let message = cli_message(&mut doc, "sc x 2");
+        assert!(message.contains("Scale1D"), "{message}");
+        let size = doc.bounding_box().unwrap().size();
+        assert!((size.x - 20.0).abs() < 1e-4, "size={size:?}");
+        assert!((size.y - 10.0).abs() < 1e-4, "size={size:?}");
+        assert!((size.z - 10.0).abs() < 1e-4, "size={size:?}");
+    }
+
+    #[test]
+    fn alias_sc3_uniform_scale() {
+        let mut doc = SceneDoc::default();
+        cli_message(&mut doc, "Box 10 10 10");
+        let message = cli_message(&mut doc, "sc3 2");
+        assert!(message.contains("Scaled"), "{message}");
+        let size = doc.bounding_box().unwrap().size();
+        assert!((size.x - 20.0).abs() < 1e-4, "size={size:?}");
+    }
+
+    #[test]
+    fn alias_sr_creates_plane() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "sr 6 4");
+        assert!(message.contains("Created Plane"), "{message}");
+        assert_eq!(doc.meshes.len(), 1);
+    }
+
+    #[test]
+    fn alias_srf_creates_planar_surface() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "srf 6 4");
+        assert!(message.contains("PlanarSrf"), "{message}");
+        assert_eq!(doc.meshes.len(), 1);
+        assert_eq!(doc.nurbs_solids.len(), 1);
+    }
+
+    #[test]
+    fn alias_ss_selects_last_object() {
+        let mut doc = SceneDoc::default();
+        cli_message(&mut doc, "Box 10 10 10");
+        let last_id = doc.meshes.last().unwrap().id.clone();
+        let message = cli_message(&mut doc, "ss");
+        assert!(message.contains("SelLast"), "{message}");
+        assert_eq!(doc.selection, vec![last_id]);
+    }
+
+    #[test]
+    fn alias_u_undoes_last_creation() {
+        let mut doc = SceneDoc::default();
+        cli_message(&mut doc, "Box 10 10 10");
+        assert_eq!(doc.meshes.len(), 1);
+        let message = cli_message(&mut doc, "u");
+        assert!(message.contains("Undo"), "{message}");
+        assert!(doc.meshes.is_empty());
+        // Undo on an empty document is a harmless no-op.
+        let message = cli_message(&mut doc, "u");
+        assert!(message.contains("nothing to undo"), "{message}");
+    }
+
+    #[test]
+    fn alias_ex_explodes_block_instance() {
+        let mut doc = SceneDoc::default();
+        cli_message(&mut doc, "Box 10 10 10");
+        cli_message(&mut doc, "Block Widget");
+        cli_message(&mut doc, "Insert Widget");
+        assert_eq!(doc.block_instances.len(), 1);
+        let message = cli_message(&mut doc, "ex");
+        assert!(message.contains("Exploded"), "{message}");
+        assert!(doc.block_instances.is_empty());
+    }
+
+    #[test]
+    fn alias_et_extends_last_curve() {
+        let mut doc = SceneDoc::default();
+        cli_message(&mut doc, "Line 0,0,0 10,0,0");
+        let message = cli_message(&mut doc, "et 5");
+        assert!(message.contains("Extend"), "{message}");
+        assert_eq!(doc.curves.len(), 1);
+        let pts = &doc.curves[0].points;
+        assert_eq!(pts.len(), 3);
+        assert!((pts[2].x - 15.0).abs() < 1e-9, "end={:?}", pts[2]);
+    }
+
+    #[test]
+    fn alias_arr_arrays_along_curve() {
+        let mut doc = SceneDoc::default();
+        cli_message(&mut doc, "Box 2 2 2");
+        let tris_before = doc.meshes[0].triangle_count();
+        cli_message(&mut doc, "Line 0,0,0 10,0,0");
+        let message = cli_message(&mut doc, "arr 3");
+        assert!(message.contains("ArrayCrv"), "{message}");
+        assert!(message.contains("3 copies"), "{message}");
+        assert_eq!(doc.meshes.len(), 1);
+        assert_eq!(doc.meshes[0].triangle_count(), tris_before * 3);
+    }
+
+    #[test]
+    fn alias_ro3_rotates_in_3d() {
+        let mut doc = SceneDoc::default();
+        cli_message(&mut doc, "Box 10 2 2");
+        let message = cli_message(&mut doc, "ro3 90");
+        assert!(message.contains("Rotated 90"), "{message}");
+        let size = doc.bounding_box().unwrap().size();
+        assert!((size.x - 2.0).abs() < 1e-3, "size={size:?}");
+        assert!((size.y - 10.0).abs() < 1e-3, "size={size:?}");
+    }
+
+    #[test]
+    fn alias_mi3_mirrors_last_object() {
+        let mut doc = SceneDoc::default();
+        cli_message(&mut doc, "Box 10 10 10");
+        let message = cli_message(&mut doc, "mi3 x");
+        assert!(message.contains("Mirrored"), "{message}");
+    }
+
+    #[test]
+    fn alias_xyz_sets_points() {
+        let mut doc = SceneDoc::default();
+        cli_message(&mut doc, "Line 0,0,0 10,0,0");
+        let message = cli_message(&mut doc, "xyz 5,5,5");
+        assert!(message.contains("SetPt"), "{message}");
+        for pt in &doc.curves[0].points {
+            assert!((pt.x - 5.0).abs() < 1e-9 && (pt.y - 5.0).abs() < 1e-9 && (pt.z - 5.0).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn zoom_aliases_report_bbox() {
+        for alias in ["ze", "zea", "zsa", "zt", "zz"] {
+            let mut doc = SceneDoc::default();
+            cli_message(&mut doc, "Box 10 10 10");
+            let message = cli_message(&mut doc, alias);
+            assert!(message.contains("Zoom"), "{alias}: {message}");
+            assert!(message.contains("objects=1"), "{alias}: {message}");
+            assert!(message.contains("bbox"), "{alias}: {message}");
+        }
+        // Empty document zooms are harmless.
+        let mut doc = SceneDoc::default();
+        assert!(cli_message(&mut doc, "ze").contains("empty"));
+    }
+
+    fn importgh_ghx_text() -> String {
+        "<Archive><chunk name=\"Definition\"><chunk name=\"DefinitionObjects\">\
+         <chunk name=\"Object\" index=\"0\">\
+         <item name=\"InstanceGuid\">11111111-1111-1111-1111-111111111111</item>\
+         <chunk name=\"Container\"><item name=\"Name\">Number Slider</item>\
+         <item name=\"NickName\">H</item>\
+         <chunk name=\"Slider\"><item name=\"Value\">8</item>\
+         <item name=\"MinValue\">1</item><item name=\"MaxValue\">20</item>\
+         <item name=\"Decimals\">0</item></chunk></chunk></chunk>\
+         <chunk name=\"Object\" index=\"1\">\
+         <item name=\"InstanceGuid\">22222222-2222-2222-2222-222222222222</item>\
+         <chunk name=\"Container\"><item name=\"Name\">Box</item>\
+         <chunk name=\"Inputs\"><chunk name=\"Param\" index=\"2\">\
+         <item name=\"Name\">Height</item>\
+         <item name=\"Source\" index=\"0\">11111111-1111-1111-1111-111111111111</item>\
+         <item name=\"SourceIndex\" index=\"0\">0</item></chunk></chunk>\
+         <chunk name=\"Outputs\"><chunk name=\"Param\" index=\"0\">\
+         <item name=\"Name\">Geometry</item></chunk></chunk>\
+         </chunk></chunk>\
+         </chunk></chunk></Archive>"
+            .to_string()
+    }
+
+    fn gzip_store_cli(data: &[u8]) -> Vec<u8> {
+        fn crc32(data: &[u8]) -> u32 {
+            let mut crc: u32 = 0xffff_ffff;
+            for &b in data {
+                crc ^= u32::from(b);
+                for _ in 0..8 {
+                    let mask = (crc & 1).wrapping_neg();
+                    crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+                }
+            }
+            !crc
+        }
+        let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255];
+        let mut chunks: Vec<&[u8]> = data.chunks(65535).collect();
+        if chunks.is_empty() {
+            chunks.push(&[]);
+        }
+        let last = chunks.len() - 1;
+        for (i, chunk) in chunks.iter().enumerate() {
+            out.push(if i == last { 1 } else { 0 });
+            let len = chunk.len() as u16;
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(&(!len).to_le_bytes());
+            out.extend_from_slice(chunk);
+        }
+        out.extend_from_slice(&crc32(data).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn importgh_imports_ghx_and_evaluates_geometry() {
+        let path = std::env::temp_dir().join(format!(
+            "openrhino_cli_importgh_test_{}.ghx",
+            std::process::id()
+        ));
+        std::fs::write(&path, importgh_ghx_text()).unwrap();
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, &format!("ImportGH {}", path.display()));
+        let _ = std::fs::remove_file(&path);
+        assert!(message.contains("ImportGH"), "{message}");
+        assert!(message.contains("format=ghx"), "{message}");
+        assert!(message.contains("components=2"), "{message}");
+        assert!(message.contains("sliders=1"), "{message}");
+        assert!(message.contains("wires="), "{message}");
+        assert!(message.contains("meshes_added=1"), "{message}");
+        assert_eq!(doc.meshes.len(), 1);
+    }
+
+    #[test]
+    fn importgh_imports_gzipped_gh() {
+        let path = std::env::temp_dir().join(format!(
+            "openrhino_cli_importgh_test_{}.gh",
+            std::process::id()
+        ));
+        std::fs::write(&path, gzip_store_cli(importgh_ghx_text().as_bytes())).unwrap();
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, &format!("ImportGH {}", path.display()));
+        let _ = std::fs::remove_file(&path);
+        assert!(message.contains("format=gh"), "{message}");
+        assert_eq!(doc.meshes.len(), 1);
+    }
+
+    #[test]
+    fn importgh_missing_argument_or_file_errors() {
+        let mut doc = SceneDoc::default();
+        assert!(doc.apply_command("ImportGH").is_err());
+        assert!(doc
+            .apply_command("ImportGH definitely_missing_openrhino_importgh_test.ghx")
+            .is_err());
+    }
+
 }
