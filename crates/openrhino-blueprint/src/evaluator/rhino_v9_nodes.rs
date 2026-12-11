@@ -15,15 +15,17 @@
 //! pin's empty default.
 
 use openrhino_geom::{
-    attractor_field_weights, clash_detect_meshes, code_stair_run_mesh, compute_axial_analysis,
+    attractor_field_weights, clash_detect_meshes, code_stair_run_mesh,
+    compute_auditorium_raytrace, compute_axial_analysis,
     compute_daylight_depth, compute_egress_dijkstra, compute_embodied_carbon_lca,
-    compute_solar_position,
+    compute_sabine_eyring_rt60, compute_solar_position,
     compute_solar_radiation_grid, compute_thrust_network_vault, compute_truss_fea_3d,
     compute_utci_comfort,
     compute_vga_analysis, compute_wind_canyon, contour_meshes, convex_hull_3d,
     cross_section_properties_2d, cull_by_pattern, curve_boolean_2d, curve_offset_2d_miter,
     daylight_sky_view_factor, delaunay_triangulation_2d, diagrid_frame_mesh,
-    dispatch_by_pattern, generate_commercial_cluster, generate_commercial_floorplan,
+    dispatch_by_pattern, generate_acoustic_canopy_array, generate_commercial_cluster,
+    generate_commercial_floorplan, generate_concert_hall_shell,
     generate_core_floorplan, generate_funicular_vault_shell, generate_parking_layout,
     generate_solar_courtyard, generate_timber_gridshell, generate_topo_opt_cantilever,
     generate_wind_streamlines, geodesic_dome_mesh, hex_grid_curves,
@@ -2232,6 +2234,114 @@ impl<'a> Evaluator<'a> {
                     out("mass_reduction_pct", PinValue::Float(result.mass_reduction_pct)),
                 ]
             }
+            "math.sabine_eyring_rt60" => {
+                let volume_m3 = positive_or(self.in_f64(node, "volume_m3"), 15000.0);
+                let surface_area_m2 = positive_or(self.in_f64(node, "surface_area_m2"), 4200.0);
+                let mean_absorption = finite_or(self.in_f64(node, "mean_absorption"), 0.22);
+                let audience_count = clamp_usize(self.in_i64(node, "audience_count"), 0, 10_000);
+                let hall_type_code = self.in_i64(node, "hall_type_code").clamp(0, 2) as i32;
+                let report = compute_sabine_eyring_rt60(
+                    volume_m3,
+                    surface_area_m2,
+                    mean_absorption,
+                    audience_count,
+                    hall_type_code,
+                );
+                vec![
+                    out("rt60_sabine_s", PinValue::Float(report.rt60_sabine_s)),
+                    out("rt60_eyring_s", PinValue::Float(report.rt60_eyring_s)),
+                    out("band_rt60_s", PinValue::FloatList(report.band_rt60_s)),
+                    out(
+                        "optimal_deviation_s",
+                        PinValue::Float(report.optimal_deviation_s),
+                    ),
+                    out(
+                        "iso3382_compliant",
+                        PinValue::Float(report.iso3382_compliant),
+                    ),
+                ]
+            }
+            "math.auditorium_raytrace" => {
+                let length = positive_or(self.in_f64(node, "length"), 42.0);
+                let width = positive_or(self.in_f64(node, "width"), 26.0);
+                let height = positive_or(self.in_f64(node, "height"), 16.0);
+                let cols = clamp_usize(self.in_i64(node, "cols"), 4, 28);
+                let rows = clamp_usize(self.in_i64(node, "rows"), 4, 20);
+                let canopy_tilt_deg = finite_or(self.in_f64(node, "canopy_tilt_deg"), 12.0);
+                let report = compute_auditorium_raytrace(
+                    length,
+                    width,
+                    height,
+                    cols,
+                    rows,
+                    canopy_tilt_deg,
+                );
+                vec![
+                    out(
+                        "clarity_c80_db",
+                        PinValue::FloatList(report.clarity_c80_db),
+                    ),
+                    out("mean_c80_db", PinValue::Float(report.mean_c80_db)),
+                    out("mean_sti", PinValue::Float(report.mean_sti)),
+                    out(
+                        "early_energy_ratio",
+                        PinValue::Float(report.early_energy_ratio),
+                    ),
+                    out("heatmap", PinValue::Geometry(report.heatmap_mesh)),
+                    out("rays", PinValue::CurveList(report.rays)),
+                ]
+            }
+            "solid.concert_hall_shell" => {
+                let length = positive_or(self.in_f64(node, "length"), 44.0);
+                let width = positive_or(self.in_f64(node, "width"), 26.0);
+                let height = positive_or(self.in_f64(node, "height"), 16.0);
+                let rake_deg = finite_or(self.in_f64(node, "rake_deg"), 10.0);
+                let canopy_panels = clamp_usize(self.in_i64(node, "canopy_panels"), 1, 12);
+                let canopy_tilt_deg = finite_or(self.in_f64(node, "canopy_tilt_deg"), 12.0);
+                let result = generate_concert_hall_shell(
+                    length,
+                    width,
+                    height,
+                    rake_deg,
+                    canopy_panels,
+                    canopy_tilt_deg,
+                );
+                vec![
+                    out("geometry", PinValue::Geometry(result.mesh)),
+                    out("heatmap", PinValue::Geometry(result.heatmap_mesh)),
+                    out("rays", PinValue::CurveList(result.rays)),
+                    out("rt60_eyring_s", PinValue::Float(result.rt60_eyring_s)),
+                    out("mean_c80_db", PinValue::Float(result.mean_c80_db)),
+                    out("mean_sti", PinValue::Float(result.mean_sti)),
+                    out("seat_count", PinValue::Int(result.seat_count)),
+                ]
+            }
+            "solid.acoustic_canopy_array" => {
+                let span_x = positive_or(self.in_f64(node, "span_x"), 22.0);
+                let span_y = positive_or(self.in_f64(node, "span_y"), 18.0);
+                let mount_height = positive_or(self.in_f64(node, "mount_height"), 11.5);
+                let panel_rows = clamp_usize(self.in_i64(node, "panel_rows"), 1, 8);
+                let panel_cols = clamp_usize(self.in_i64(node, "panel_cols"), 1, 8);
+                let target_focus_y = finite_or(self.in_f64(node, "target_focus_y"), 26.0);
+                let result = generate_acoustic_canopy_array(
+                    span_x,
+                    span_y,
+                    mount_height,
+                    panel_rows,
+                    panel_cols,
+                    target_focus_y,
+                );
+                vec![
+                    out("geometry", PinValue::Geometry(result.mesh)),
+                    out("heatmap", PinValue::Geometry(result.heatmap_mesh)),
+                    out("rays", PinValue::CurveList(result.rays)),
+                    out(
+                        "coverage_uniformity",
+                        PinValue::Float(result.coverage_uniformity),
+                    ),
+                    out("mean_gain_db", PinValue::Float(result.mean_gain_db)),
+                ]
+            }
             _ => return None,
         };
         Some(outputs)
@@ -4321,5 +4431,127 @@ mod tests {
                 "missing catalog node {kind}"
             );
         }
+    }
+
+    // ---- Q-29A acoustics nodes -----------------------------------------
+
+    #[test]
+    fn q29a_sabine_eyring_rt60_evaluates() {
+        let params = vec![
+            ("volume_m3", PinValue::Float(15000.0)),
+            ("surface_area_m2", PinValue::Float(4200.0)),
+            ("mean_absorption", PinValue::Float(0.22)),
+            ("audience_count", PinValue::Int(1200)),
+            ("hall_type_code", PinValue::Int(0)),
+        ];
+        let sabine = float_pin("math.sabine_eyring_rt60", params.clone(), "rt60_sabine_s");
+        let eyring = float_pin("math.sabine_eyring_rt60", params.clone(), "rt60_eyring_s");
+        assert!(sabine.is_finite() && sabine > 0.0, "sabine {sabine}");
+        assert!(eyring.is_finite() && eyring > 0.0, "eyring {eyring}");
+        match eval_pin("math.sabine_eyring_rt60", params.clone(), "band_rt60_s") {
+            PinValue::FloatList(bands) => {
+                assert_eq!(bands.len(), 6);
+                assert!(bands.iter().all(|b| b.is_finite() && *b > 0.0));
+            }
+            other => panic!("band_rt60_s gave {other:?}"),
+        }
+        assert!(
+            float_pin("math.sabine_eyring_rt60", params.clone(), "optimal_deviation_s") >= 0.0
+        );
+        let compliant = float_pin("math.sabine_eyring_rt60", params, "iso3382_compliant");
+        assert!(compliant == 0.0 || compliant == 1.0, "compliant {compliant}");
+    }
+
+    #[test]
+    fn q29a_auditorium_raytrace_evaluates() {
+        let params = vec![
+            ("length", PinValue::Float(42.0)),
+            ("width", PinValue::Float(26.0)),
+            ("height", PinValue::Float(16.0)),
+            ("cols", PinValue::Int(14)),
+            ("rows", PinValue::Int(10)),
+            ("canopy_tilt_deg", PinValue::Float(12.0)),
+        ];
+        match eval_pin("math.auditorium_raytrace", params.clone(), "clarity_c80_db") {
+            PinValue::FloatList(values) => {
+                assert_eq!(values.len(), 14 * 10);
+                assert!(values.iter().all(|v| v.is_finite()));
+            }
+            other => panic!("clarity_c80_db gave {other:?}"),
+        }
+        assert!(float_pin("math.auditorium_raytrace", params.clone(), "mean_c80_db").is_finite());
+        assert!(float_pin("math.auditorium_raytrace", params.clone(), "mean_sti") > 0.0);
+        assert!(
+            float_pin("math.auditorium_raytrace", params.clone(), "early_energy_ratio") > 0.0
+        );
+        match eval_pin("math.auditorium_raytrace", params.clone(), "heatmap") {
+            PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
+            other => panic!("heatmap gave {other:?}"),
+        }
+        match eval_pin("math.auditorium_raytrace", params, "rays") {
+            PinValue::CurveList(curves) => {
+                assert!(!curves.is_empty());
+                assert!(curves.iter().all(|c| c.points.len() >= 2));
+            }
+            other => panic!("rays gave {other:?}"),
+        }
+    }
+
+    #[test]
+    fn q29a_concert_hall_shell_evaluates() {
+        let params = vec![
+            ("length", PinValue::Float(44.0)),
+            ("width", PinValue::Float(26.0)),
+            ("height", PinValue::Float(16.0)),
+            ("rake_deg", PinValue::Float(10.0)),
+            ("canopy_panels", PinValue::Int(7)),
+            ("canopy_tilt_deg", PinValue::Float(12.0)),
+        ];
+        let geometry = eval_mesh("solid.concert_hall_shell", params.clone());
+        assert!(geometry.triangle_count() > 0);
+        match eval_pin("solid.concert_hall_shell", params.clone(), "heatmap") {
+            PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
+            other => panic!("heatmap gave {other:?}"),
+        }
+        match eval_pin("solid.concert_hall_shell", params.clone(), "rays") {
+            PinValue::CurveList(curves) => assert!(!curves.is_empty()),
+            other => panic!("rays gave {other:?}"),
+        }
+        assert!(float_pin("solid.concert_hall_shell", params.clone(), "rt60_eyring_s") > 0.0);
+        assert!(float_pin("solid.concert_hall_shell", params.clone(), "mean_c80_db").is_finite());
+        assert!(float_pin("solid.concert_hall_shell", params.clone(), "mean_sti") > 0.0);
+        match eval_pin("solid.concert_hall_shell", params, "seat_count") {
+            PinValue::Int(seats) => assert!(seats > 0, "seats {seats}"),
+            other => panic!("seat_count gave {other:?}"),
+        }
+    }
+
+    #[test]
+    fn q29a_acoustic_canopy_array_evaluates() {
+        let params = vec![
+            ("span_x", PinValue::Float(22.0)),
+            ("span_y", PinValue::Float(18.0)),
+            ("mount_height", PinValue::Float(11.5)),
+            ("panel_rows", PinValue::Int(5)),
+            ("panel_cols", PinValue::Int(4)),
+            ("target_focus_y", PinValue::Float(26.0)),
+        ];
+        let geometry = eval_mesh("solid.acoustic_canopy_array", params.clone());
+        assert!(geometry.triangle_count() > 0);
+        match eval_pin("solid.acoustic_canopy_array", params.clone(), "heatmap") {
+            PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
+            other => panic!("heatmap gave {other:?}"),
+        }
+        match eval_pin("solid.acoustic_canopy_array", params.clone(), "rays") {
+            PinValue::CurveList(curves) => assert!(!curves.is_empty()),
+            other => panic!("rays gave {other:?}"),
+        }
+        let uniformity =
+            float_pin("solid.acoustic_canopy_array", params.clone(), "coverage_uniformity");
+        assert!(
+            (0.0..=1.0).contains(&uniformity),
+            "uniformity {uniformity}"
+        );
+        assert!(float_pin("solid.acoustic_canopy_array", params, "mean_gain_db").is_finite());
     }
 }

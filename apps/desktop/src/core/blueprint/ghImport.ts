@@ -397,6 +397,7 @@ function tagContainsItem(node: XNode, itemNames: string[], depth: number): boole
 function isObjectCandidate(node: XNode): boolean {
   if (node.attrs["data-gh-object"] === "1") return true;
   const tag = node.tag.toLowerCase();
+  if (tag === "chunk" && (getAttrCI(node, ["name"]) ?? "").toLowerCase() === "object") return true;
   if (OBJECT_TAGS.has(tag)) return true;
   if (STRUCTURAL_TAGS.has(tag)) return false;
   const type = getAttrCI(node, ["type", "class", "classname", "componenttype"]);
@@ -421,6 +422,7 @@ function findObjectElements(root: XNode): XNode[] {
 
 function isParamElement(node: XNode): boolean {
   const tag = node.tag.toLowerCase();
+  if (tag === "chunk" && /^param_(input|output)$/i.test(getAttrCI(node, ["name"]) ?? "")) return true;
   if (
     tag === "param" ||
     tag === "parameter" ||
@@ -609,8 +611,10 @@ function directionFromContext(
   if (tag === "outputs" || tag === "output") return "Output";
   const nameAttr = getAttrCI(node, ["name", "group", "id"]) ?? "";
   const nk = normKey(nameAttr);
-  if (nk === "inputs" || nk === "inputparams") return "Input";
-  if (nk === "outputs" || nk === "outputparams") return "Output";
+  if (tag === "chunk" && /^param_?inputs?$/i.test(nameAttr.trim())) return "Input";
+  if (tag === "chunk" && /^param_?outputs?$/i.test(nameAttr.trim())) return "Output";
+  if (nk === "inputs" || nk === "inputparams" || nk === "paraminput" || nk === "paraminputs") return "Input";
+  if (nk === "outputs" || nk === "outputparams" || nk === "paramoutput" || nk === "paramoutputs") return "Output";
   if (/output/.test(tag)) return "Output";
   if (/input/.test(tag)) return "Input";
   return inherited;
@@ -652,8 +656,9 @@ function extractParams(objectElement: XNode): GhParamInfo[] {
       if (isParamElement(child)) {
         const items = collectItems(child, { skipParams: false, skipNestedObjects: true });
         const lookup = itemLookup(items);
+        const attrParamName = getAttrCI(child, ["name", "paramname", "caption"]);
         const name =
-          getAttrCI(child, ["name", "paramname", "caption"]) ??
+          (attrParamName && !/^param_(input|output)$/i.test(attrParamName) ? attrParamName : undefined) ??
           getNamedValue(lookup, ["Name", "ParamName", "Caption"]) ??
           "";
         const nickName =
@@ -778,8 +783,14 @@ function extractObjectInfo(element: XNode, index: number): GhObjectInfo {
       getNamedValue(lookup, ["ID_Guid", "IDGuid", "ComponentGuid", "TypeGuid"]) ??
       "",
   );
+  const attrObjectName = getAttrCI(element, ["name", "Name"]);
   const name =
-    getAttrCI(element, ["name", "Name"]) ?? getNamedValue(lookup, ["Name", "InstanceName"]) ?? "";
+    (attrObjectName &&
+    !(element.tag.toLowerCase() === "chunk" && /^object$/i.test(attrObjectName))
+      ? attrObjectName
+      : undefined) ??
+    getNamedValue(lookup, ["Name", "InstanceName"]) ??
+    "";
   const nickName =
     getAttrCI(element, ["nickname", "NickName"]) ??
     getNamedValue(lookup, ["NickName", "Nickname", "Abbreviation"]) ??

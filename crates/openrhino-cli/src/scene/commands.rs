@@ -29,6 +29,10 @@ use openrhino_geom::structural_v9::{
     compute_embodied_carbon_lca, compute_truss_fea_3d,
     generate_funicular_vault_shell, generate_timber_gridshell, generate_topo_opt_cantilever,
 };
+use openrhino_geom::acoustics_v9::{
+    compute_auditorium_raytrace, compute_sabine_eyring_rt60, generate_acoustic_canopy_array,
+    generate_concert_hall_shell,
+};
 use openrhino_geom::solar_and_data_v9::compute_solar_position;
 use openrhino_geom::space_syntax_v9::{compute_vga_analysis, generate_commercial_floorplan};
 use openrhino_geom::una_urban_v9::{
@@ -3688,6 +3692,170 @@ impl SceneDoc {
                 Ok(format!(
                     "Created EmbodiedCarbon gfa_m2={gfa_m2} floors={floors} span_m={span_m} system_code={} carbon_intensity_kg_m2={carbon_intensity_kg_m2:.4} total_co2e_tonnes={total_co2e_tonnes:.4} timber_vs_rc_savings_pct={timber_vs_rc_savings_pct:.4} riba_2030_compliant={riba_2030_compliant} comparison_kg_m2=[{comparison}]",
                     system_code as i64
+                ))
+            }
+            "sabinert60" | "sabine_rt60" => {
+                // `SabineRT60 [volume_m3] [surface_area_m2] [mean_absorption]
+                // [audience_count] [hall_type_code]` — Sabine and Eyring
+                // RT60 with six octave bands and the ISO 3382 target.
+                let volume_m3 = parsed.num(0, &["volume_m3", "volume"], 15000.0)?;
+                let surface_area_m2 = parsed.num(1, &["surface_area_m2", "surface"], 4200.0)?;
+                let mean_absorption =
+                    parsed.num(2, &["mean_absorption", "absorption", "alpha"], 0.22)?;
+                let audience_count =
+                    arch_count(&parsed, 3, &["audience_count", "audience"], 1200)?.min(10_000);
+                let hall_type_code =
+                    parsed.num(4, &["hall_type_code", "hall_type", "hall"], 0.0)?;
+                require_positive("SabineRT60 volume_m3", volume_m3)?;
+                require_positive("SabineRT60 surface_area_m2", surface_area_m2)?;
+                if !mean_absorption.is_finite() || !(0.0..=1.0).contains(&mean_absorption) {
+                    return Err(format!(
+                        "SabineRT60 mean_absorption must be within 0..=1, got {mean_absorption}"
+                    ));
+                }
+                if !hall_type_code.is_finite() || !(0.0..=2.0).contains(&hall_type_code) {
+                    return Err(format!(
+                        "SabineRT60 hall_type_code must be within 0..=2, got {hall_type_code}"
+                    ));
+                }
+                let report = compute_sabine_eyring_rt60(
+                    volume_m3,
+                    surface_area_m2,
+                    mean_absorption,
+                    audience_count,
+                    hall_type_code as i32,
+                );
+                let bands = report
+                    .band_rt60_s
+                    .iter()
+                    .map(|value| format!("{value:.4}"))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                Ok(format!(
+                    "Created SabineRT60 volume_m3={volume_m3} surface_area_m2={surface_area_m2} mean_absorption={mean_absorption} audience_count={audience_count} hall_type_code={} rt60_sabine_s={:.4} rt60_eyring_s={:.4} band_rt60_s=[{bands}] optimal_deviation_s={:.4} iso3382_compliant={:.0}",
+                    hall_type_code as i32,
+                    report.rt60_sabine_s,
+                    report.rt60_eyring_s,
+                    report.optimal_deviation_s,
+                    report.iso3382_compliant,
+                ))
+            }
+            "auditoriumraytrace" | "auditorium_raytrace" => {
+                // `AuditoriumRaytrace [length] [width] [height] [cols]
+                // [rows] [canopy_tilt_deg]` — image-source C80 clarity,
+                // STI estimate and a Viridis heatmap with reflection rays.
+                let length = parsed.num(0, &["length", "l"], 42.0)?;
+                let width = parsed.num(1, &["width", "w"], 26.0)?;
+                let height = parsed.num(2, &["height", "h"], 16.0)?;
+                let cols = arch_count(&parsed, 3, &["cols"], 14)?.clamp(4, 28);
+                let rows = arch_count(&parsed, 4, &["rows"], 10)?.clamp(4, 20);
+                let canopy_tilt_deg = parsed.num(5, &["canopy_tilt_deg", "tilt"], 12.0)?;
+                require_positive("AuditoriumRaytrace length", length)?;
+                require_positive("AuditoriumRaytrace width", width)?;
+                require_positive("AuditoriumRaytrace height", height)?;
+                if !canopy_tilt_deg.is_finite() || !(-35.0..=35.0).contains(&canopy_tilt_deg) {
+                    return Err(format!(
+                        "AuditoriumRaytrace canopy_tilt_deg must be within -35..=35, got {canopy_tilt_deg}"
+                    ));
+                }
+                let report = compute_auditorium_raytrace(
+                    length,
+                    width,
+                    height,
+                    cols,
+                    rows,
+                    canopy_tilt_deg,
+                );
+                let receivers = report.clarity_c80_db.len();
+                let mean_c80_db = report.mean_c80_db;
+                let mean_sti = report.mean_sti;
+                let early_energy_ratio = report.early_energy_ratio;
+                let heatmap_tris = report.heatmap_mesh.triangle_count();
+                let ray_count = report.rays.len();
+                self.meshes.push(report.heatmap_mesh);
+                self.curves.extend(report.rays);
+                Ok(format!(
+                    "Created AuditoriumRaytrace length={length} width={width} height={height} cols={cols} rows={rows} canopy_tilt_deg={canopy_tilt_deg} receivers={receivers} mean_c80_db={mean_c80_db:.4} mean_sti={mean_sti:.4} early_energy_ratio={early_energy_ratio:.4} rays={ray_count} heatmap_triangles={heatmap_tris}"
+                ))
+            }
+            "concerthall" | "concert_hall" => {
+                // `ConcertHall [length] [width] [height] [rake_deg]
+                // [canopy_panels] [canopy_tilt_deg]` — hall shell, seats,
+                // C80 heatmap, ray paths and Eyring RT60.
+                let length = parsed.num(0, &["length", "l"], 44.0)?;
+                let width = parsed.num(1, &["width", "w"], 26.0)?;
+                let height = parsed.num(2, &["height", "h"], 16.0)?;
+                let rake_deg = parsed.num(3, &["rake_deg", "rake"], 10.0)?;
+                let canopy_panels =
+                    arch_count(&parsed, 4, &["canopy_panels", "panels"], 7)?.clamp(1, 12);
+                let canopy_tilt_deg = parsed.num(5, &["canopy_tilt_deg", "tilt"], 12.0)?;
+                require_positive("ConcertHall length", length)?;
+                require_positive("ConcertHall width", width)?;
+                require_positive("ConcertHall height", height)?;
+                if !rake_deg.is_finite() || !(0.0..=30.0).contains(&rake_deg) {
+                    return Err(format!(
+                        "ConcertHall rake_deg must be within 0..=30, got {rake_deg}"
+                    ));
+                }
+                if !canopy_tilt_deg.is_finite() || !(-35.0..=35.0).contains(&canopy_tilt_deg) {
+                    return Err(format!(
+                        "ConcertHall canopy_tilt_deg must be within -35..=35, got {canopy_tilt_deg}"
+                    ));
+                }
+                let result = generate_concert_hall_shell(
+                    length,
+                    width,
+                    height,
+                    rake_deg,
+                    canopy_panels,
+                    canopy_tilt_deg,
+                );
+                let rt60_eyring_s = result.rt60_eyring_s;
+                let mean_c80_db = result.mean_c80_db;
+                let mean_sti = result.mean_sti;
+                let seat_count = result.seat_count;
+                let mesh_tris = result.mesh.triangle_count();
+                let heatmap_tris = result.heatmap_mesh.triangle_count();
+                let ray_count = result.rays.len();
+                self.meshes.push(result.mesh);
+                self.meshes.push(result.heatmap_mesh);
+                self.curves.extend(result.rays);
+                Ok(format!(
+                    "Created ConcertHall length={length} width={width} height={height} rake_deg={rake_deg} canopy_panels={canopy_panels} canopy_tilt_deg={canopy_tilt_deg} seats={seat_count} rt60_eyring_s={rt60_eyring_s:.4} mean_c80_db={mean_c80_db:.4} mean_sti={mean_sti:.4} rays={ray_count} triangles={mesh_tris} heatmap_triangles={heatmap_tris}"
+                ))
+            }
+            "acousticcanopy" | "acoustic_canopy" => {
+                // `AcousticCanopy [span_x] [span_y] [mount_height]
+                // [panel_rows] [panel_cols] [target_focus_y]` — suspended
+                // reflector panels, coverage heatmap and focus rays.
+                let span_x = parsed.num(0, &["span_x"], 22.0)?;
+                let span_y = parsed.num(1, &["span_y"], 18.0)?;
+                let mount_height = parsed.num(2, &["mount_height", "height", "mount"], 11.5)?;
+                let panel_rows = arch_count(&parsed, 3, &["panel_rows", "rows"], 5)?.clamp(1, 8);
+                let panel_cols = arch_count(&parsed, 4, &["panel_cols", "cols"], 4)?.clamp(1, 8);
+                let target_focus_y =
+                    parsed.num(5, &["target_focus_y", "focus_y", "focus"], 26.0)?;
+                require_positive("AcousticCanopy span_x", span_x)?;
+                require_positive("AcousticCanopy span_y", span_y)?;
+                require_positive("AcousticCanopy mount_height", mount_height)?;
+                let result = generate_acoustic_canopy_array(
+                    span_x,
+                    span_y,
+                    mount_height,
+                    panel_rows,
+                    panel_cols,
+                    target_focus_y,
+                );
+                let coverage_uniformity = result.coverage_uniformity;
+                let mean_gain_db = result.mean_gain_db;
+                let mesh_tris = result.mesh.triangle_count();
+                let heatmap_tris = result.heatmap_mesh.triangle_count();
+                let ray_count = result.rays.len();
+                self.meshes.push(result.mesh);
+                self.meshes.push(result.heatmap_mesh);
+                self.curves.extend(result.rays);
+                Ok(format!(
+                    "Created AcousticCanopy span_x={span_x} span_y={span_y} mount_height={mount_height} panel_rows={panel_rows} panel_cols={panel_cols} target_focus_y={target_focus_y} coverage_uniformity={coverage_uniformity:.4} mean_gain_db={mean_gain_db:.4} rays={ray_count} triangles={mesh_tris} heatmap_triangles={heatmap_tris}"
                 ))
             }
             "diagrid" => {
@@ -8253,6 +8421,105 @@ mod tests {
                 "expected error for {command}"
             );
         }
+    }
+
+    #[test]
+    fn cli_sabinert60_reports_rt60() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "SabineRT60");
+        assert!(message.contains("SabineRT60"), "{message}");
+        assert!(message.contains("rt60_sabine_s="), "{message}");
+        assert!(message.contains("rt60_eyring_s="), "{message}");
+        assert!(message.contains("band_rt60_s=["), "{message}");
+        assert!(message.contains("iso3382_compliant="), "{message}");
+        assert!(doc.meshes.is_empty());
+        assert!(doc.curves.is_empty());
+
+        let mut alias_doc = SceneDoc::default();
+        let alias_message = cli_message(&mut alias_doc, "sabine_rt60 18000 4800 0.18 1500 1");
+        assert!(alias_message.contains("SabineRT60"), "{alias_message}");
+        assert!(alias_message.contains("hall_type_code=1"), "{alias_message}");
+
+        assert!(SceneDoc::default().apply_command("SabineRT60 0").is_err());
+        assert!(SceneDoc::default()
+            .apply_command("SabineRT60 15000 4200 1.5")
+            .is_err());
+        assert!(SceneDoc::default()
+            .apply_command("SabineRT60 15000 4200 0.2 1200 3")
+            .is_err());
+    }
+
+    #[test]
+    fn cli_auditoriumraytrace_builds_heatmap_and_rays() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "AuditoriumRaytrace");
+        assert!(message.contains("AuditoriumRaytrace"), "{message}");
+        assert!(message.contains("mean_c80_db="), "{message}");
+        assert!(message.contains("mean_sti="), "{message}");
+        assert!(message.contains("receivers="), "{message}");
+        assert_eq!(doc.meshes.len(), 1);
+        assert!(doc.meshes[0].triangle_count() > 0);
+        assert!(doc.meshes[0].heatmap_meta.is_some());
+        assert!(!doc.curves.is_empty());
+
+        let mut alias_doc = SceneDoc::default();
+        let alias_message = cli_message(&mut alias_doc, "auditorium_raytrace 48 30 18 10 8 6");
+        assert!(alias_message.contains("AuditoriumRaytrace"), "{alias_message}");
+        assert_eq!(alias_doc.meshes.len(), 1);
+        assert!(!alias_doc.curves.is_empty());
+
+        assert!(SceneDoc::default()
+            .apply_command("AuditoriumRaytrace 0")
+            .is_err());
+        assert!(SceneDoc::default()
+            .apply_command("AuditoriumRaytrace 42 26 16 14 10 40")
+            .is_err());
+    }
+
+    #[test]
+    fn cli_concerthall_builds_shell_and_seats() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "ConcertHall");
+        assert!(message.contains("ConcertHall"), "{message}");
+        assert!(message.contains("seats="), "{message}");
+        assert!(message.contains("rt60_eyring_s="), "{message}");
+        assert_eq!(doc.meshes.len(), 2);
+        assert!(doc.meshes.iter().all(|m| m.triangle_count() > 0));
+        assert!(!doc.curves.is_empty());
+
+        let mut alias_doc = SceneDoc::default();
+        let alias_message = cli_message(&mut alias_doc, "concert_hall 50 30 18 12 5 8");
+        assert!(alias_message.contains("ConcertHall"), "{alias_message}");
+        assert_eq!(alias_doc.meshes.len(), 2);
+        assert!(!alias_doc.curves.is_empty());
+
+        assert!(SceneDoc::default().apply_command("ConcertHall 0").is_err());
+        assert!(SceneDoc::default()
+            .apply_command("ConcertHall 44 26 16 40")
+            .is_err());
+    }
+
+    #[test]
+    fn cli_acousticcanopy_builds_panels() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "AcousticCanopy");
+        assert!(message.contains("AcousticCanopy"), "{message}");
+        assert!(message.contains("coverage_uniformity="), "{message}");
+        assert!(message.contains("mean_gain_db="), "{message}");
+        assert_eq!(doc.meshes.len(), 2);
+        assert!(doc.meshes.iter().all(|m| m.triangle_count() > 0));
+        assert!(!doc.curves.is_empty());
+
+        let mut alias_doc = SceneDoc::default();
+        let alias_message = cli_message(&mut alias_doc, "acoustic_canopy 24 20 12 4 3 8");
+        assert!(alias_message.contains("AcousticCanopy"), "{alias_message}");
+        assert_eq!(alias_doc.meshes.len(), 2);
+        assert!(!alias_doc.curves.is_empty());
+
+        assert!(SceneDoc::default().apply_command("AcousticCanopy 0").is_err());
+        assert!(SceneDoc::default()
+            .apply_command("AcousticCanopy 22 18 0")
+            .is_err());
     }
 
     #[test]

@@ -573,7 +573,7 @@ export default function App() {
   /* Q-24B: Plug-in Manager open state + enabled plug-in count for the
      status-bar Plugins chip (officials default to enabled = 5). */
   const [pluginManagerOpen, setPluginManagerOpen] = useState(false);
-  const [enabledPluginCount, setEnabledPluginCount] = useState(5);
+  const [enabledPluginCount, setEnabledPluginCount] = useState(6);
 
   const [logs, setLogs] = useState<CommandLogEntry[]>([]);
   const [activePrompt, setActivePrompt] = useState<ActivePromptState | null>(null);
@@ -1064,7 +1064,9 @@ export default function App() {
                                   ? "tower_core_plan"
                                   : cmd === "ShowcaseFunicularVault" || cmd === "funicular_vault"
                                     ? "funicular_vault"
-                                    : null;
+                                    : cmd === "ShowcaseConcertHallAcoustics" || cmd === "concert_hall_acoustics"
+                                      ? "concert_hall_acoustics"
+                                      : null;
       if (!id) return false;
       const { getShowcaseBlueprint } = await import("./core/blueprint/showcase");
       const showcaseGraph = getShowcaseBlueprint(id);
@@ -1134,6 +1136,9 @@ export default function App() {
           break;
         case "funicular_vault":
           void loadShowcase("ShowcaseFunicularVault");
+          break;
+        case "concert_hall_acoustics":
+          void loadShowcase("ShowcaseConcertHallAcoustics");
           break;
       }
     },
@@ -1726,7 +1731,12 @@ export default function App() {
       const isTopoOptCantilever = cmd === "topooptcantilever";
       const isEmbodiedCarbon = cmd === "embodiedcarbon";
       const isShowcaseFunicularVault = cmd === "showcasefunicularvault";
-      if (!isManager && !isCluster && !isUna && !isOptimize && !isFloorplan && !isVga && !isSolarRadiation && !isWindCanyon && !isSolarCourtyard && !isEgressAnalyze && !isDaylightDepth && !isTowerCorePlan && !isParkingLayout && !isShowcaseTowerCorePlan && !isTrussFea && !isFunicularVault && !isTimberGridshell && !isTopoOptCantilever && !isEmbodiedCarbon && !isShowcaseFunicularVault) return false;
+      const isSabineRt60 = cmd === "sabinert60";
+      const isAuditoriumRaytrace = cmd === "auditoriumraytrace";
+      const isConcertHall = cmd === "concerthall";
+      const isAcousticCanopy = cmd === "acousticcanopy";
+      const isShowcaseConcertHallAcoustics = cmd === "showcaseconcerthallacoustics";
+      if (!isManager && !isCluster && !isUna && !isOptimize && !isFloorplan && !isVga && !isSolarRadiation && !isWindCanyon && !isSolarCourtyard && !isEgressAnalyze && !isDaylightDepth && !isTowerCorePlan && !isParkingLayout && !isShowcaseTowerCorePlan && !isTrussFea && !isFunicularVault && !isTimberGridshell && !isTopoOptCantilever && !isEmbodiedCarbon && !isShowcaseFunicularVault && !isSabineRt60 && !isAuditoriumRaytrace && !isConcertHall && !isAcousticCanopy && !isShowcaseConcertHallAcoustics) return false;
       const parsedOpts: Record<string, string> = { ...(options ?? {}) };
       for (const match of rawArgs.matchAll(/([A-Za-z_][\w]*)=([^\s;]+)/g)) {
         const key = match[1] as string;
@@ -1764,6 +1774,10 @@ export default function App() {
         if (!registry.has("structural-karamba")) {
           const sk = await import("./plugins/structuralKarambaPlugin");
           registry.register(sk.structuralKarambaPlugin);
+        }
+        if (!registry.has("acoustics-odeon")) {
+          const ao = await import("./plugins/acousticsOdeonPlugin");
+          registry.register(ao.acousticsOdeonPlugin);
         }
       };
       if (isManager) {
@@ -2018,6 +2032,88 @@ export default function App() {
           "result",
           `EmbodiedCarbon: carbonIntensityKgM2 ${lca.carbonIntensityKgM2.toFixed(1)}, totalCo2eTonnes ${lca.totalCo2eTonnes.toFixed(1)}, ` +
             `timberVsRcSavingsPct ${lca.timberVsRcSavingsPct.toFixed(1)}%, riba2030Compliant ${lca.riba2030Compliant ? "yes" : "no"}.`,
+        );
+        return true;
+      }
+      if (isShowcaseConcertHallAcoustics) {
+        await loadShowcase("concert_hall_acoustics");
+        return true;
+      }
+      if (isSabineRt60 || isAuditoriumRaytrace || isConcertHall || isAcousticCanopy) {
+        await registerOfficials();
+        if (!registry.isEnabled("acoustics-odeon")) {
+          log("error", "Concert Hall Acoustics plug-in is disabled — enable it in the Plug-in Manager (PlugInManager).");
+          return true;
+        }
+        const ao = await import("./plugins/acousticsOdeonPlugin");
+        if (isSabineRt60) {
+          const out = ao.computeSabineEyringRt60({
+            volumeM3: optNum(["Volume"], 18000),
+            surfaceAreaM2: optNum(["SurfaceArea", "Area"], 3200),
+            meanAbsorption: optNum(["Absorption"], 0.18),
+            audienceCount: Math.trunc(optNum(["Audience"], 1200)),
+            hallTypeCode: Math.trunc(optNum(["HallType"], 0)),
+          });
+          log(
+            "result",
+            `SabineRT60: rt60SabineS ${out.rt60SabineS.toFixed(2)}, rt60EyringS ${out.rt60EyringS.toFixed(2)}, ` +
+              `optimalDeviationS ${out.optimalDeviationS.toFixed(2)}, iso3382Compliant ${out.iso3382Compliant} ` +
+              `(bands ${out.bandRt60S.map((rt) => rt.toFixed(2)).join(", ")} s).`,
+          );
+          return true;
+        }
+        if (isAuditoriumRaytrace) {
+          const out = ao.computeAuditoriumRaytrace({
+            length: optNum(["Length"], 32),
+            width: optNum(["Width"], 20),
+            height: optNum(["Height"], 12),
+            cols: Math.trunc(optNum(["Cols"], 16)),
+            rows: Math.trunc(optNum(["Rows"], 12)),
+            canopyTiltDeg: optNum(["CanopyTilt"], 18),
+          });
+          finishCreatedMesh(out.heatmapMesh, "Auditorium Raytrace Heatmap");
+          for (const curve of out.rayCurves) finishCreatedCurve(curve, curve.name || "Acoustic Ray");
+          log(
+            "result",
+            `AuditoriumRaytrace: meanC80Db ${out.meanC80Db.toFixed(1)}, meanSti ${out.meanSti.toFixed(3)}, ` +
+              `earlyEnergyRatio ${out.earlyEnergyRatio.toFixed(3)} — raytrace heatmap and rays added to the scene.`,
+          );
+          return true;
+        }
+        if (isConcertHall) {
+          const out = ao.generateConcertHallShell({
+            length: optNum(["Length"], 32),
+            width: optNum(["Width"], 20),
+            height: optNum(["Height"], 12),
+            rakeDeg: optNum(["RakeDeg", "Rake"], 12),
+            canopyPanels: Math.trunc(optNum(["CanopyPanels"], 9)),
+            canopyTiltDeg: optNum(["CanopyTilt"], 18),
+          });
+          finishCreatedMesh(out.mesh, "Concert Hall Shell");
+          finishCreatedMesh(out.heatmapMesh, "Concert Hall Acoustics Heatmap");
+          for (const curve of out.rayCurves) finishCreatedCurve(curve, curve.name || "Acoustic Ray");
+          log(
+            "result",
+            `ConcertHall: seatCount ${out.seatCount}, rt60EyringS ${out.rt60EyringS.toFixed(2)}, ` +
+              `meanC80Db ${out.meanC80Db.toFixed(1)}, meanSti ${out.meanSti.toFixed(3)} — shell, heatmap and rays added to the scene.`,
+          );
+          return true;
+        }
+        const out = ao.generateAcousticCanopyArray({
+          spanX: optNum(["SpanX", "Span"], 18),
+          spanY: optNum(["SpanY"], 14),
+          mountHeight: optNum(["MountHeight"], 9),
+          panelRows: Math.trunc(optNum(["PanelRows"], 4)),
+          panelCols: Math.trunc(optNum(["PanelCols"], 6)),
+          targetFocusY: optNum(["FocusY"], 2),
+        });
+        finishCreatedMesh(out.mesh, "Acoustic Canopy Array");
+        finishCreatedMesh(out.heatmapMesh, "Acoustic Canopy Gain Heatmap");
+        for (const curve of out.rayCurves) finishCreatedCurve(curve, curve.name || "Reflected Ray");
+        log(
+          "result",
+          `AcousticCanopy: coverageUniformity ${out.coverageUniformity.toFixed(3)}, meanGainDb ${out.meanGainDb.toFixed(1)} ` +
+            `— canopy, gain heatmap and rays added to the scene.`,
         );
         return true;
       }
@@ -8251,7 +8347,8 @@ export default function App() {
         name === "ShowcaseCommercialFloorplan" ||
         name === "ShowcaseSolarCourtyard" ||
         name === "ShowcaseTowerCorePlan" ||
-        name === "ShowcaseFunicularVault"
+        name === "ShowcaseFunicularVault" ||
+        name === "ShowcaseConcertHallAcoustics"
       ) {
         await loadShowcase(name);
         return;
@@ -8407,7 +8504,9 @@ export default function App() {
                                   ? "ShowcaseTowerCorePlan"
                                   : showcaseToken.toLowerCase() === "showcasefunicularvault"
                                     ? "ShowcaseFunicularVault"
-                                    : null;
+                                    : showcaseToken.toLowerCase() === "showcaseconcerthallacoustics"
+                                      ? "ShowcaseConcertHallAcoustics"
+                                      : null;
       if (showcaseCmd) {
         log("command", text);
         setLastCommand(showcaseCmd);
@@ -8517,7 +8616,12 @@ export default function App() {
           pluginToken === "timbergridshell" ||
           pluginToken === "topooptcantilever" ||
           pluginToken === "embodiedcarbon" ||
-          pluginToken === "showcasefunicularvault"
+          pluginToken === "showcasefunicularvault" ||
+          pluginToken === "sabinert60" ||
+          pluginToken === "auditoriumraytrace" ||
+          pluginToken === "concerthall" ||
+          pluginToken === "acousticcanopy" ||
+          pluginToken === "showcaseconcerthallacoustics"
         ) {
           log("command", text);
           setLastCommand(showcaseToken);
@@ -8532,6 +8636,20 @@ export default function App() {
         log("command", text);
         setLastCommand("ImportGH");
         triggerImportGh();
+        return;
+      }
+      /* Q-29B2b: `ExportGHX` is not a catalog entry either — export the
+         current Blueprint graph as Grasshopper .ghx XML (lazy ghExport). */
+      if (projectToken === "exportghx") {
+        log("command", text);
+        setLastCommand("ExportGHX");
+        try {
+          const mod = await import("./core/blueprint/ghExport");
+          const res = mod.downloadBlueprintGhx(graphRef.current);
+          log("result", `ExportGHX: exported ${res.filename} (${res.nodeCount} nodes, ${res.wireCount} wires).`);
+        } catch (err) {
+          log("error", `ExportGHX failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
         return;
       }
       const parsed = resolveCommandInput(text, rhinoOptionsRef.current.customAliases);

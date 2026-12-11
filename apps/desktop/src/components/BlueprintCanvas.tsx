@@ -1778,6 +1778,19 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     [onCompile, setCommentGroups],
   );
 
+  /* Q-29B2b: lazy Grasshopper .ghx export — ghExport (mapping tables + XML
+     builder) only loads when the button is pressed, keeping it out of the
+     entry chunk. */
+  const exportGhx = useCallback(async () => {
+    try {
+      const mod = await import("../core/blueprint/ghExport");
+      const res = mod.downloadBlueprintGhx(graph);
+      setGhImportNote(`Exported ${res.filename} (${res.nodeCount} nodes, ${res.wireCount} wires — Grasshopper .ghx)`);
+    } catch (err) {
+      setGhImportNote(`Export .ghx failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, [graph]);
+
   /* ---------------- pin rendering ---------------- */
   const renderPin = (node: NodeInstance, pin: PinDef, direction: "Input" | "Output") => {
     const connected =
@@ -2183,6 +2196,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         >
           <Upload size={14} /> Import .gh/.ghx
         </button>
+        <button type="button" className="bp-btn" data-testid="bp-export-ghx-btn" onClick={exportGhx} title="Export Blueprint as Grasshopper .ghx XML">Export .ghx</button>
         <button
           type="button"
           className={`bp-btn${showMinimap ? " is-on" : ""}`}

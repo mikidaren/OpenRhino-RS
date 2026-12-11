@@ -70,6 +70,7 @@ const MENUS: MenuSpec[] = [
       { en: "Voronoi Geodesic Pavilion", zh: "Voronoi 测地线亭", showcase: "voronoi_pavilion", command: "ShowcaseVoronoiPavilion" },
       { en: "Diagrid Waffle Tower", zh: "斜格华夫塔楼", showcase: "diagrid_tower", command: "ShowcaseDiagridTower" },
       { en: "Research: Funicular Vault (ETH BRG)", zh: "研究案例：ETH 索网穹顶", showcase: "funicular_vault", command: "ShowcaseFunicularVault" },
+      { en: "Research: Concert Hall Acoustics (ODEON)", zh: "研究案例：音乐厅声学射线追踪", showcase: "concert_hall_acoustics", command: "ShowcaseConcertHallAcoustics" },
       { en: "Options…", zh: "选项…", action: "options", shortcut: "Ctrl+," },
     ],
   },

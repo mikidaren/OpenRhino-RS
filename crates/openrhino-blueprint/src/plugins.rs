@@ -145,6 +145,7 @@ pub fn builtin_plugins() -> Vec<PluginManifest> {
         urban_microclimate_plugin(),
         building_code_egress_plugin(),
         structural_karamba_plugin(),
+        acoustics_odeon_plugin(),
     ]
 }
 
@@ -293,6 +294,35 @@ pub fn structural_karamba_plugin() -> PluginManifest {
     }
 }
 
+/// Built-in Architectural Acoustics & Auditorium Raytracing plugin
+/// manifest (ODEON-style Sabine/Eyring RT60 against ISO 3382 targets,
+/// image-source auditorium ray tracing, parametric concert hall shells
+/// and suspended reflector canopy arrays).
+pub fn acoustics_odeon_plugin() -> PluginManifest {
+    PluginManifest {
+        id: "acoustics-odeon".to_string(),
+        name: "Architectural Acoustics & Auditorium Raytracing (ODEON / ISO 3382)".to_string(),
+        version: "1.0.0".to_string(),
+        author: "OpenRhino Acoustics Lab (ODEON / ISO 3382)".to_string(),
+        reference_url: "https://www.iso.org/standard/40979.html".to_string(),
+        category: "Architectural Acoustics".to_string(),
+        description: "ODEON-style room acoustics: Sabine (1922) and Eyring (1930) RT60 against ISO 3382-1:2009 targets, Allen & Berkley (1979) image-source auditorium ray tracing with clarity C80 and STI, parametric concert hall shells and suspended acoustic canopy arrays.".to_string(),
+        node_kinds: vec![
+            "math.sabine_eyring_rt60".to_string(),
+            "math.auditorium_raytrace".to_string(),
+            "solid.concert_hall_shell".to_string(),
+            "solid.acoustic_canopy_array".to_string(),
+        ],
+        commands: vec![
+            "SabineRT60".to_string(),
+            "AuditoriumRaytrace".to_string(),
+            "ConcertHall".to_string(),
+            "AcousticCanopy".to_string(),
+        ],
+        enabled_by_default: true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,10 +343,10 @@ mod tests {
     }
 
     #[test]
-    fn builtin_registry_has_five_plugins() {
+    fn builtin_registry_has_six_plugins() {
         let registry = PluginRegistry::with_builtin_plugins();
-        assert_eq!(registry.list().len(), 5);
-        assert_eq!(registry.len(), 5);
+        assert_eq!(registry.list().len(), 6);
+        assert_eq!(registry.len(), 6);
         assert!(!registry.is_empty());
     }
 
@@ -396,12 +426,14 @@ mod tests {
         assert!(registry.is_enabled("urban-microclimate"));
         assert!(registry.is_enabled("building-code-egress"));
         assert!(registry.is_enabled("structural-karamba"));
-        assert_eq!(registry.enabled_count(), 5);
+        assert!(registry.is_enabled("acoustics-odeon"));
+        assert_eq!(registry.enabled_count(), 6);
         assert!(mit_una_urban_plugin().enabled_by_default);
         assert!(ucl_depthmapx_syntax_plugin().enabled_by_default);
         assert!(urban_microclimate_plugin().enabled_by_default);
         assert!(building_code_egress_plugin().enabled_by_default);
         assert!(structural_karamba_plugin().enabled_by_default);
+        assert!(acoustics_odeon_plugin().enabled_by_default);
     }
 
     #[test]
@@ -490,7 +522,8 @@ mod tests {
         assert!(!registry.register(urban_microclimate_plugin()));
         assert!(!registry.register(building_code_egress_plugin()));
         assert!(!registry.register(structural_karamba_plugin()));
-        assert_eq!(registry.list().len(), 5);
+        assert!(!registry.register(acoustics_odeon_plugin()));
+        assert_eq!(registry.list().len(), 6);
     }
 
     #[test]
@@ -715,6 +748,74 @@ mod tests {
         assert!(kinds.contains(&"math.egress_dijkstra"));
         assert_eq!(active.len(), node_catalog().len() - 6);
         assert!(registry.set_enabled("structural-karamba", true));
+        assert_eq!(registry.active_node_catalog().len(), node_catalog().len());
+    }
+
+    #[test]
+    fn builtin_acoustics_odeon_identity_and_reference() {
+        let registry = PluginRegistry::with_builtin_plugins();
+        let plugin = registry
+            .get("acoustics-odeon")
+            .expect("acoustics odeon plugin");
+        assert_eq!(
+            plugin.name,
+            "Architectural Acoustics & Auditorium Raytracing (ODEON / ISO 3382)"
+        );
+        assert_eq!(plugin.version, "1.0.0");
+        assert_eq!(plugin.author, "OpenRhino Acoustics Lab (ODEON / ISO 3382)");
+        assert_eq!(plugin.reference_url, "https://www.iso.org/standard/40979.html");
+        assert_eq!(plugin.category, "Architectural Acoustics");
+        assert!(plugin.description.contains("ISO 3382-1:2009"));
+        assert!(plugin.description.contains("Sabine"));
+        assert!(plugin.description.contains("Eyring"));
+        assert!(plugin.description.contains("Allen & Berkley"));
+        assert!(plugin.enabled_by_default);
+        assert!(registry.is_enabled("acoustics-odeon"));
+    }
+
+    #[test]
+    fn builtin_acoustics_odeon_nodes_and_commands_exact() {
+        let plugin = acoustics_odeon_plugin();
+        assert_eq!(
+            plugin.node_kinds,
+            vec![
+                "math.sabine_eyring_rt60".to_string(),
+                "math.auditorium_raytrace".to_string(),
+                "solid.concert_hall_shell".to_string(),
+                "solid.acoustic_canopy_array".to_string(),
+            ]
+        );
+        assert_eq!(
+            plugin.commands,
+            vec![
+                "SabineRT60".to_string(),
+                "AuditoriumRaytrace".to_string(),
+                "ConcertHall".to_string(),
+                "AcousticCanopy".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn acoustics_odeon_plugin_owns_nodes_and_disables_cleanly() {
+        let mut registry = PluginRegistry::with_builtin_plugins();
+        for kind in [
+            "math.sabine_eyring_rt60",
+            "math.auditorium_raytrace",
+            "solid.concert_hall_shell",
+            "solid.acoustic_canopy_array",
+        ] {
+            let owner = registry.plugin_for_node(kind).expect("owner");
+            assert_eq!(owner.id, "acoustics-odeon", "{kind}");
+        }
+        assert!(registry.set_enabled("acoustics-odeon", false));
+        let active = registry.active_node_catalog();
+        let kinds: Vec<&str> = active.iter().map(|s| s.kind.as_str()).collect();
+        assert!(!kinds.contains(&"math.sabine_eyring_rt60"));
+        assert!(!kinds.contains(&"solid.acoustic_canopy_array"));
+        assert!(kinds.contains(&"math.truss_fea_3d"));
+        assert_eq!(active.len(), node_catalog().len() - 4);
+        assert!(registry.set_enabled("acoustics-odeon", true));
         assert_eq!(registry.active_node_catalog().len(), node_catalog().len());
     }
 }

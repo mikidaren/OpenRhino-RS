@@ -3,6 +3,7 @@
 //!
 //! Coordinates use the right-handed Z-up CAD convention (Rhino/FreeCAD).
 
+pub mod acoustics_v9;
 pub mod arch;
 pub mod arch_engineering_v9;
 pub mod boolean;
@@ -29,6 +30,7 @@ pub mod sweep;
 pub mod transform_r6;
 pub mod una_urban_v9;
 
+pub use acoustics_v9::*;
 pub use arch::*;
 pub use arch_engineering_v9::*;
 pub use boolean::*;

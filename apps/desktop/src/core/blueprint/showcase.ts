@@ -29,7 +29,8 @@ export type ShowcaseId =
   | "commercial_floorplan"
   | "solar_courtyard"
   | "tower_core_plan"
-  | "funicular_vault";
+  | "funicular_vault"
+  | "concert_hall_acoustics";
 
 /* ------------------------------------------------------------------ */
 /* Tiny graph builder so the four demos stay terse and wire-safe      */
@@ -1631,6 +1632,51 @@ export function buildFunicularVaultShowcase(): BlueprintGraph {
   );
 }
 
+/* ===================================================================== */
+/* 15. Q-29B2 Concert Hall Acoustics: solid.concert_hall_shell           */
+/*     (timber hall geometry + Viridis C80 clarity heatmap + rays)       */
+/*     with output.viewport meshes and output.curve_preview rays.        */
+/* ===================================================================== */
+
+export function buildConcertHallAcousticsShowcase(): BlueprintGraph {
+  const b = createBuilder();
+  const vps: string[] = [];
+  const addViewport = (id: string, label: string, layer: string, r: number, g: number, bl: number, src: string): void => {
+    vps.push(viewport(b, id, 2400, label, label, layer, r, g, bl));
+    b.wire(src, "geometry", id, "geometry");
+  };
+
+  // Parametric concert hall shell (44 x 26 x 16 m, 10 deg rake, 7 canopy panels).
+  b.node("hall", "solid.concert_hall_shell", 900, null, {
+    length: fv(44),
+    width: fv(26),
+    height: fv(16),
+    rake_deg: fv(10),
+    canopy_panels: iv(7),
+    canopy_tilt_deg: fv(12),
+  });
+  const hallCol = coloured(b, "hall_color", 1200, "hall", "geometry", 196, 154, 108, "ConcertHallShell");
+  const hallPbr = pbr(b, "hall_pbr", 1350, hallCol, "geometry", 0.9, 0.6, 0.05, "ConcertHallShell");
+  addViewport("vp_hall", "ConcertHallShell", "Acoustics", 196, 154, 108, hallPbr);
+
+  // Viridis C80 clarity heatmap emitted by the same node.
+  const hmCol = coloured(b, "hall_heatmap_color", 1200, "hall", "heatmap", 34, 197, 94, "ConcertHallC80Heatmap");
+  const hmPbr = pbr(b, "hall_heatmap_pbr", 1350, hmCol, "geometry", 0.85, 0.5, 0, "ConcertHallC80Heatmap");
+  addViewport("vp_hall_heatmap", "ConcertHallC80Heatmap", "Analysis", 34, 197, 94, hmPbr);
+
+  // output.curve: preview the acoustic reflection rays themselves.
+  b.node("vp_rays", "output.curve_preview", 2400, "AcousticRays", {});
+  b.wire("hall", "rays", "vp_rays", "curve");
+  vps.push("vp_rays");
+
+  b.execChain(vps);
+  return toGraph(
+    "showcase_v9_concert_hall_acoustics",
+    "Concert Hall Acoustics — a Q-29B2 solid.concert_hall_shell timber hall (44 x 26 x 16 m, 10 deg rake, 7 canopy panels) with its Viridis C80 clarity heatmap and acoustic reflection ray curves previewed alongside.",
+    b,
+  );
+}
+
 export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
   switch (id) {
     case "kinetic":
@@ -1661,5 +1707,7 @@ export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
       return buildTowerCorePlanShowcase();
     case "funicular_vault":
       return buildFunicularVaultShowcase();
+    case "concert_hall_acoustics":
+      return buildConcertHallAcousticsShowcase();
   }
 }

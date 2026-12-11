@@ -2754,6 +2754,22 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             "Pure node running SIMP topology optimization (openrhino_geom::structural_v9::generate_topo_opt_cantilever) with Q4 plane-stress FEA, density filtering and optimality-criteria updates on a cantilever, extruding the kept elements into 3D blocks with a Turbo density heatmap, emitting geometry, heatmap, compliance ratio, achieved volume fraction and mass reduction.",
             vec![input("length", Float, f(18.0)), input("height", Float, f(6.0)), input("thickness", Float, f(1.2)), input("nx", Int, i(18)), input("ny", Int, i(6)), input("volume_fraction", Float, f(0.45))],
             vec![output("geometry", Geometry, empty_geometry()), output("heatmap", Geometry, empty_geometry()), output("compliance_ratio", Float, f(0.0)), output("achieved_volume_fraction", Float, f(0.0)), output("mass_reduction_pct", Float, f(0.0))]),
+        spec("math.sabine_eyring_rt60", "Sabine & Eyring RT60", NodeCategory::Math, true,
+            "Pure node computing Sabine (1922) and Eyring (1930) reverberation time (openrhino_geom::acoustics_v9::compute_sabine_eyring_rt60) from room volume, surface area, mean absorption and audience occupancy, with six octave-band RT60 values including ISO 9613-1 air absorption, the ISO 3382-1:2009 target deviation and a compliance flag for the hall type.",
+            vec![input("volume_m3", Float, f(15000.0)), input("surface_area_m2", Float, f(4200.0)), input("mean_absorption", Float, f(0.22)), input("audience_count", Int, i(1200)), input("hall_type_code", Int, i(0))],
+            vec![output("rt60_sabine_s", Float, f(0.0)), output("rt60_eyring_s", Float, f(0.0)), output("band_rt60_s", FloatList, empty_float_list()), output("optimal_deviation_s", Float, f(0.0)), output("iso3382_compliant", Float, f(0.0))]),
+        spec("math.auditorium_raytrace", "Auditorium Image-Source Raytrace", NodeCategory::Math, true,
+            "Pure node running Allen & Berkley (1979) image-source ray tracing (openrhino_geom::acoustics_v9::compute_auditorium_raytrace) over a receiver grid with direct sound, ceiling/canopy and wall reflections plus second-order paths, emitting per-receiver clarity C80, mean C80, an STI estimate, early energy ratio, a Viridis C80 heatmap and reflection rays.",
+            vec![input("length", Float, f(42.0)), input("width", Float, f(26.0)), input("height", Float, f(16.0)), input("cols", Int, i(14)), input("rows", Int, i(10)), input("canopy_tilt_deg", Float, f(12.0))],
+            vec![output("clarity_c80_db", FloatList, empty_float_list()), output("mean_c80_db", Float, f(0.0)), output("mean_sti", Float, f(0.0)), output("early_energy_ratio", Float, f(0.0)), output("heatmap", Geometry, empty_geometry()), output("rays", CurveList, empty_curve_list())]),
+        spec("solid.concert_hall_shell", "Parametric Concert Hall Shell", Solid, true,
+            "Pure node generating a parametric concert hall shell (openrhino_geom::acoustics_v9::generate_concert_hall_shell) with a timber stage, raked audience tiers, faceted diffuser ribs, rear balcony and tilted canopy panels, then coupling the Sabine/Eyring and image-source solvers to emit geometry, a C80 heatmap, rays, Eyring RT60, mean C80, mean STI and seat count.",
+            vec![input("length", Float, f(44.0)), input("width", Float, f(26.0)), input("height", Float, f(16.0)), input("rake_deg", Float, f(10.0)), input("canopy_panels", Int, i(7)), input("canopy_tilt_deg", Float, f(12.0))],
+            vec![output("geometry", Geometry, empty_geometry()), output("heatmap", Geometry, empty_geometry()), output("rays", CurveList, empty_curve_list()), output("rt60_eyring_s", Float, f(0.0)), output("mean_c80_db", Float, f(0.0)), output("mean_sti", Float, f(0.0)), output("seat_count", Int, i(0))]),
+        spec("solid.acoustic_canopy_array", "Acoustic Reflector Canopy Array", Solid, true,
+            "Pure node generating a suspended acoustic reflector canopy array (openrhino_geom::acoustics_v9::generate_acoustic_canopy_array) of angled timber panels with hanger rods focused on a target, emitting geometry, a Turbo coverage-gain heatmap, focus reflection rays, coverage uniformity and mean gain.",
+            vec![input("span_x", Float, f(22.0)), input("span_y", Float, f(18.0)), input("mount_height", Float, f(11.5)), input("panel_rows", Int, i(5)), input("panel_cols", Int, i(4)), input("target_focus_y", Float, f(26.0))],
+            vec![output("geometry", Geometry, empty_geometry()), output("heatmap", Geometry, empty_geometry()), output("rays", CurveList, empty_curve_list()), output("coverage_uniformity", Float, f(0.0)), output("mean_gain_db", Float, f(0.0))]),
     ]
 }
 
@@ -2775,7 +2791,7 @@ mod tests {
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 246);
+        assert_eq!(catalog.len(), 250);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -3891,7 +3907,7 @@ mod tests {
     #[test]
     fn q24a_una_space_syntax_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 246);
+        assert_eq!(catalog.len(), 250);
         for (kind, title, category) in [
             ("math.una_reach_gravity", "UNA Reach & Gravity", NodeCategory::Math),
             ("math.una_betweenness", "UNA Pedestrian Betweenness", NodeCategory::Math),
@@ -4025,7 +4041,7 @@ mod tests {
     #[test]
     fn q26a_microclimate_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 246);
+        assert_eq!(catalog.len(), 250);
         for (kind, title, category) in [
             ("math.tregenza_sky_dome", "Tregenza Sky Dome", NodeCategory::Math),
             ("math.solar_radiation_grid", "Annual Solar Radiation", NodeCategory::Math),
@@ -4129,7 +4145,7 @@ mod tests {
     #[test]
     fn q27a_building_code_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 246);
+        assert_eq!(catalog.len(), 250);
         for (kind, title, category) in [
             ("math.egress_dijkstra", "Fire Egress Travel Distance", NodeCategory::Math),
             ("math.daylight_depth_check", "Perimeter Daylight Zone", NodeCategory::Math),
@@ -4224,7 +4240,7 @@ mod tests {
     #[test]
     fn q28a_structural_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 246);
+        assert_eq!(catalog.len(), 250);
         for (kind, title, category) in [
             ("math.truss_fea_3d", "3D Truss Linear FEA", NodeCategory::Math),
             ("math.thrust_network_vault", "ETH Thrust Network Vault", NodeCategory::Math),
@@ -4363,6 +4379,122 @@ mod tests {
                 ("compliance_ratio", PinType::Float),
                 ("achieved_volume_fraction", PinType::Float),
                 ("mass_reduction_pct", PinType::Float),
+            ]
+        );
+    }
+
+    #[test]
+    fn q29a_acoustics_catalog_specs() {
+        let catalog = node_catalog();
+        assert_eq!(catalog.len(), 250);
+        for (kind, title, category) in [
+            ("math.sabine_eyring_rt60", "Sabine & Eyring RT60", NodeCategory::Math),
+            ("math.auditorium_raytrace", "Auditorium Image-Source Raytrace", NodeCategory::Math),
+            ("solid.concert_hall_shell", "Parametric Concert Hall Shell", NodeCategory::Solid),
+            ("solid.acoustic_canopy_array", "Acoustic Reflector Canopy Array", NodeCategory::Solid),
+        ] {
+            let spec = find(&catalog, kind);
+            assert!(spec.is_pure, "{kind}");
+            assert_eq!(spec.category, category, "{kind}");
+            assert_eq!(spec.title, title, "{kind}");
+        }
+    }
+
+    #[test]
+    fn q29a_acoustics_pin_shapes_and_defaults() {
+        let catalog = node_catalog();
+
+        let rt60 = find(&catalog, "math.sabine_eyring_rt60");
+        assert_eq!(
+            rt60.inputs.iter().map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone())).collect::<Vec<_>>(),
+            vec![
+                ("volume_m3", PinType::Float, Some(PinValue::Float(15000.0))),
+                ("surface_area_m2", PinType::Float, Some(PinValue::Float(4200.0))),
+                ("mean_absorption", PinType::Float, Some(PinValue::Float(0.22))),
+                ("audience_count", PinType::Int, Some(PinValue::Int(1200))),
+                ("hall_type_code", PinType::Int, Some(PinValue::Int(0))),
+            ]
+        );
+        assert_eq!(
+            rt60.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("rt60_sabine_s", PinType::Float),
+                ("rt60_eyring_s", PinType::Float),
+                ("band_rt60_s", PinType::FloatList),
+                ("optimal_deviation_s", PinType::Float),
+                ("iso3382_compliant", PinType::Float),
+            ]
+        );
+
+        let raytrace = find(&catalog, "math.auditorium_raytrace");
+        assert_eq!(
+            raytrace.inputs.iter().map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone())).collect::<Vec<_>>(),
+            vec![
+                ("length", PinType::Float, Some(PinValue::Float(42.0))),
+                ("width", PinType::Float, Some(PinValue::Float(26.0))),
+                ("height", PinType::Float, Some(PinValue::Float(16.0))),
+                ("cols", PinType::Int, Some(PinValue::Int(14))),
+                ("rows", PinType::Int, Some(PinValue::Int(10))),
+                ("canopy_tilt_deg", PinType::Float, Some(PinValue::Float(12.0))),
+            ]
+        );
+        assert_eq!(
+            raytrace.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("clarity_c80_db", PinType::FloatList),
+                ("mean_c80_db", PinType::Float),
+                ("mean_sti", PinType::Float),
+                ("early_energy_ratio", PinType::Float),
+                ("heatmap", PinType::Geometry),
+                ("rays", PinType::CurveList),
+            ]
+        );
+
+        let hall = find(&catalog, "solid.concert_hall_shell");
+        assert_eq!(
+            hall.inputs.iter().map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone())).collect::<Vec<_>>(),
+            vec![
+                ("length", PinType::Float, Some(PinValue::Float(44.0))),
+                ("width", PinType::Float, Some(PinValue::Float(26.0))),
+                ("height", PinType::Float, Some(PinValue::Float(16.0))),
+                ("rake_deg", PinType::Float, Some(PinValue::Float(10.0))),
+                ("canopy_panels", PinType::Int, Some(PinValue::Int(7))),
+                ("canopy_tilt_deg", PinType::Float, Some(PinValue::Float(12.0))),
+            ]
+        );
+        assert_eq!(
+            hall.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("geometry", PinType::Geometry),
+                ("heatmap", PinType::Geometry),
+                ("rays", PinType::CurveList),
+                ("rt60_eyring_s", PinType::Float),
+                ("mean_c80_db", PinType::Float),
+                ("mean_sti", PinType::Float),
+                ("seat_count", PinType::Int),
+            ]
+        );
+
+        let canopy = find(&catalog, "solid.acoustic_canopy_array");
+        assert_eq!(
+            canopy.inputs.iter().map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone())).collect::<Vec<_>>(),
+            vec![
+                ("span_x", PinType::Float, Some(PinValue::Float(22.0))),
+                ("span_y", PinType::Float, Some(PinValue::Float(18.0))),
+                ("mount_height", PinType::Float, Some(PinValue::Float(11.5))),
+                ("panel_rows", PinType::Int, Some(PinValue::Int(5))),
+                ("panel_cols", PinType::Int, Some(PinValue::Int(4))),
+                ("target_focus_y", PinType::Float, Some(PinValue::Float(26.0))),
+            ]
+        );
+        assert_eq!(
+            canopy.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("geometry", PinType::Geometry),
+                ("heatmap", PinType::Geometry),
+                ("rays", PinType::CurveList),
+                ("coverage_uniformity", PinType::Float),
+                ("mean_gain_db", PinType::Float),
             ]
         );
     }

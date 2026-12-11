@@ -179,7 +179,7 @@ describe("structural-karamba plugin manifest and registry", () => {
   });
 });
 
-describe("246-node catalog parity and local evaluation", () => {
+describe("250-node catalog parity and local evaluation", () => {
   const catalogKinds = (): string[] =>
     buildCatalog().map((entry) => {
       if (typeof entry === "string") return entry;
@@ -187,12 +187,12 @@ describe("246-node catalog parity and local evaluation", () => {
       return String(record.kind ?? record.id ?? record.type ?? "");
     });
 
-  it("builds a 246-node catalog", () => {
-    expect(buildCatalog()).toHaveLength(246);
+  it("builds a 250-node catalog", () => {
+    expect(buildCatalog()).toHaveLength(250);
   });
 
-  it("has 246 unique node kinds", () => {
-    expect(new Set(catalogKinds()).size).toBe(246);
+  it("has 250 unique node kinds", () => {
+    expect(new Set(catalogKinds()).size).toBe(250);
   });
 
   it("contains all six structural kinds in the catalog", () => {
@@ -271,7 +271,7 @@ describe("UI and command wiring", () => {
   });
 
   it("App.tsx starts with five plugins enabled", () => {
-    expect(rawAppSource).toContain("useState(5)");
+    expect(rawAppSource).toContain("useState(6)");
   });
 
   it("App.tsx wires the structural-karamba plugin", () => {

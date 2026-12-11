@@ -2987,6 +2987,43 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "ShowcaseFunicularVault - press Enter/Space",
     options: [],
   }),
+  // ---- Q-29B2b Concert Hall Acoustics plug-in (official plug-in #6) ----
+  c({
+    name: "SabineRT60", aliases: [], category: "Analysis",
+    summary: "Compute Sabine/Eyring reverberation time with the Acoustics ODEON plug-in (RT60 per octave band, per-band absorption)",
+    prompt: "SabineRT60 options - Volume/SurfaceArea/Absorption/Audience/HallType or press Enter/Space",
+    options: [opt("Volume", "number", "18000"), opt("SurfaceArea", "number", "3200"), opt("Absorption", "number", "0.18"), opt("Audience", "number", "1200"), opt("HallType", "number", "0")],
+  }),
+  c({
+    name: "AuditoriumRaytrace", aliases: [], category: "Analysis",
+    summary: "Trace auditorium specular rays with the Acoustics ODEON plug-in (ray curves, early decay heatmap, C80 / clarity stats)",
+    prompt: "AuditoriumRaytrace options - Length/Width/Height/Cols/Rows/CanopyTilt or press Enter/Space",
+    options: [opt("Length", "number", "32"), opt("Width", "number", "20"), opt("Height", "number", "12"), opt("Cols", "number", "16"), opt("Rows", "number", "12"), opt("CanopyTilt", "number", "18")],
+  }),
+  c({
+    name: "ConcertHall", aliases: [], category: "Solid",
+    summary: "Generate a shoebox concert hall shell with the Acoustics ODEON plug-in (raked seating, canopy panels, RT60 estimate)",
+    prompt: "ConcertHall options - Length/Width/Height/RakeDeg/CanopyPanels/CanopyTilt or press Enter/Space",
+    options: [opt("Length", "number", "32"), opt("Width", "number", "20"), opt("Height", "number", "12"), opt("RakeDeg", "number", "12"), opt("CanopyPanels", "number", "9"), opt("CanopyTilt", "number", "18")],
+  }),
+  c({
+    name: "AcousticCanopy", aliases: [], category: "Solid",
+    summary: "Generate a focused acoustic canopy array with the Acoustics ODEON plug-in (curved reflector panels + focus curves)",
+    prompt: "AcousticCanopy options - SpanX/SpanY/MountHeight/PanelRows/PanelCols/FocusY or press Enter/Space",
+    options: [opt("SpanX", "number", "18"), opt("SpanY", "number", "14"), opt("MountHeight", "number", "9"), opt("PanelRows", "number", "4"), opt("PanelCols", "number", "6"), opt("FocusY", "number", "2")],
+  }),
+  c({
+    name: "ShowcaseConcertHallAcoustics", aliases: [], category: "File",
+    summary: "Load the Concert Hall Acoustics research showcase (solid.concert_hall + ODEON raytrace heatmap + ray curves)",
+    prompt: "ShowcaseConcertHallAcoustics - press Enter/Space",
+    options: [],
+  }),
+  c({
+    name: "ExportGHX", aliases: [], category: "File",
+    summary: "Export current Blueprint graph as Grasshopper .ghx XML file",
+    prompt: "ExportGHX - press Enter/Space",
+    options: [],
+  }),
 ];
 
 /** 24 most-used Rhino commands for the Middle-Mouse Popup Toolbar. */

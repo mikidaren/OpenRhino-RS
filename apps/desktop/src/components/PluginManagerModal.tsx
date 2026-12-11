@@ -117,6 +117,11 @@ export function PluginManagerModal({
         if (!cancelled) registry.register(mod.structuralKarambaPlugin);
       })
       .catch(() => undefined);
+    void import("../plugins/acousticsOdeonPlugin")
+      .then((mod) => {
+        if (!cancelled) registry.register(mod.acousticsOdeonPlugin);
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
       unsubscribe();
@@ -374,6 +379,34 @@ export function PluginManagerModal({
                         style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px solid #39424f", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
                       >
                         Load Research Showcase (Funicular Vault)
+                      </button>
+                    </div>
+                  ) : null}
+                  {m.id === "acoustics-odeon" ? (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
+                      <button
+                        type="button"
+                        data-testid="plugin-card-generate-concert-hall"
+                        onClick={() => { onClose(); onRunCommand?.("ConcertHall"); }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#334155", color: "#fff", border: "1px solid #64748b", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
+                      >
+                        <Zap size={14} /> Generate Concert Hall
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="plugin-card-generate-acoustic-canopy"
+                        onClick={() => { onClose(); onRunCommand?.("AcousticCanopy"); }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#334155", color: "#fff", border: "1px solid #64748b", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
+                      >
+                        <Zap size={14} /> Generate Acoustic Canopy
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="plugin-card-load-concert-hall-showcase"
+                        onClick={() => { onClose(); (onLoadShowcase ? onLoadShowcase("concert_hall_acoustics") : onRunCommand?.("ShowcaseConcertHallAcoustics")); }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px solid #39424f", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
+                      >
+                        Load Research Showcase (Concert Hall)
                       </button>
                     </div>
                   ) : null}

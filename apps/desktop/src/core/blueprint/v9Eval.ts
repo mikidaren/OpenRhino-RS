@@ -107,6 +107,12 @@ import {
   generateTimberGridshell,
   generateTopoOptCantilever,
 } from "../../plugins/structuralKarambaPlugin";
+import {
+  computeAuditoriumRaytrace,
+  computeSabineEyringRt60,
+  generateAcousticCanopyArray,
+  generateConcertHallShell,
+} from "../../plugins/acousticsOdeonPlugin";
 
 /* ===================================================================== */
 /* Pin accessors over a resolved-input record                            */
@@ -4065,6 +4071,80 @@ function topoOptCantileverOutputs(inputs: Inputs): Record<string, PinValue> {
   };
 }
 
+function sabineEyringRt60Outputs(inputs: Inputs): Record<string, PinValue> {
+  const r = computeSabineEyringRt60({
+    volumeM3: num(inputs, "volume_m3", 15000),
+    surfaceAreaM2: num(inputs, "surface_area_m2", 4200),
+    meanAbsorption: num(inputs, "mean_absorption", 0.22),
+    audienceCount: int(inputs, "audience_count", 1200),
+    hallTypeCode: int(inputs, "hall_type_code", 0),
+  });
+  return {
+    rt60_sabine_s: fv(r.rt60SabineS),
+    rt60_eyring_s: fv(r.rt60EyringS),
+    band_rt60_s: { kind: "FloatList", value: r.bandRt60S },
+    optimal_deviation_s: fv(r.optimalDeviationS),
+    iso3382_compliant: fv(r.iso3382Compliant ? 1 : 0),
+  };
+}
+
+function auditoriumRaytraceOutputs(inputs: Inputs): Record<string, PinValue> {
+  const r = computeAuditoriumRaytrace({
+    length: num(inputs, "length", 42),
+    width: num(inputs, "width", 26),
+    height: num(inputs, "height", 16),
+    cols: int(inputs, "cols", 14),
+    rows: int(inputs, "rows", 10),
+    canopyTiltDeg: num(inputs, "canopy_tilt_deg", 12),
+  });
+  return {
+    clarity_c80_db: { kind: "FloatList", value: r.clarityC80Db },
+    mean_c80_db: fv(r.meanC80Db),
+    mean_sti: fv(r.meanSti),
+    early_energy_ratio: fv(r.earlyEnergyRatio),
+    heatmap: { kind: "Geometry", value: r.heatmapMesh },
+    rays: { kind: "CurveList", value: r.rayCurves },
+  };
+}
+
+function concertHallShellOutputs(inputs: Inputs): Record<string, PinValue> {
+  const r = generateConcertHallShell({
+    length: num(inputs, "length", 44),
+    width: num(inputs, "width", 26),
+    height: num(inputs, "height", 16),
+    rakeDeg: num(inputs, "rake_deg", 10),
+    canopyPanels: int(inputs, "canopy_panels", 7),
+    canopyTiltDeg: num(inputs, "canopy_tilt_deg", 12),
+  });
+  return {
+    geometry: { kind: "Geometry", value: r.mesh },
+    heatmap: { kind: "Geometry", value: r.heatmapMesh },
+    rays: { kind: "CurveList", value: r.rayCurves },
+    rt60_eyring_s: fv(r.rt60EyringS),
+    mean_c80_db: fv(r.meanC80Db),
+    mean_sti: fv(r.meanSti),
+    seat_count: iv(r.seatCount),
+  };
+}
+
+function acousticCanopyArrayOutputs(inputs: Inputs): Record<string, PinValue> {
+  const r = generateAcousticCanopyArray({
+    spanX: num(inputs, "span_x", 22),
+    spanY: num(inputs, "span_y", 18),
+    mountHeight: num(inputs, "mount_height", 11.5),
+    panelRows: int(inputs, "panel_rows", 5),
+    panelCols: int(inputs, "panel_cols", 4),
+    targetFocusY: num(inputs, "target_focus_y", 26),
+  });
+  return {
+    geometry: { kind: "Geometry", value: r.mesh },
+    heatmap: { kind: "Geometry", value: r.heatmapMesh },
+    rays: { kind: "CurveList", value: r.rayCurves },
+    coverage_uniformity: fv(r.coverageUniformity),
+    mean_gain_db: fv(r.meanGainDb),
+  };
+}
+
 export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "solid.boolean_split", "solid.chamfer_edge", "solid.ellipsoid", "solid.fillet_edge",
   "solid.pyramid", "solid.shell", "solid.tcone", "solid.tube",
@@ -4109,6 +4189,8 @@ export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "solid.funicular_vault_shell",
   "solid.timber_gridshell",
   "solid.topo_opt_cantilever",
+  "math.sabine_eyring_rt60", "math.auditorium_raytrace",
+  "solid.concert_hall_shell", "solid.acoustic_canopy_array",
 ]);
 
 export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, PinValue> | null {
@@ -4738,6 +4820,14 @@ export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, Pin
       return timberGridshellOutputs(inputs);
     case "solid.topo_opt_cantilever":
       return topoOptCantileverOutputs(inputs);
+    case "math.sabine_eyring_rt60":
+      return sabineEyringRt60Outputs(inputs);
+    case "math.auditorium_raytrace":
+      return auditoriumRaytraceOutputs(inputs);
+    case "solid.concert_hall_shell":
+      return concertHallShellOutputs(inputs);
+    case "solid.acoustic_canopy_array":
+      return acousticCanopyArrayOutputs(inputs);
     default:
       return null;
   }
