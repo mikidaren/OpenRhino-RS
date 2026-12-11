@@ -122,6 +122,11 @@ export function PluginManagerModal({
         if (!cancelled) registry.register(mod.acousticsOdeonPlugin);
       })
       .catch(() => undefined);
+    void import("../plugins/urban15MinCityPlugin")
+      .then((mod) => {
+        if (!cancelled) registry.register(mod.urban15MinPlugin);
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
       unsubscribe();
@@ -407,6 +412,34 @@ export function PluginManagerModal({
                         style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px solid #39424f", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
                       >
                         Load Research Showcase (Concert Hall)
+                      </button>
+                    </div>
+                  ) : null}
+                  {m.id === "urban-15min-city" ? (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
+                      <button
+                        type="button"
+                        data-testid="plugin-card-generate-tod-masterplan"
+                        onClick={() => { onClose(); onRunCommand?.("TodMasterplan"); }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#1d4d66", color: "#fff", border: "1px solid #2f7496", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
+                      >
+                        <Zap size={14} /> Generate TOD 15-Min Masterplan
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="plugin-card-generate-transit-corridor"
+                        onClick={() => { onClose(); onRunCommand?.("TransitCorridor"); }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#1d4d66", color: "#fff", border: "1px solid #2f7496", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
+                      >
+                        <Zap size={14} /> Generate Transit Corridor
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="plugin-card-load-fifteen-min-showcase"
+                        onClick={() => { onClose(); (onLoadShowcase ? onLoadShowcase("fifteen_min_district") : onRunCommand?.("ShowcaseFifteenMinDistrict")); }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px solid #39424f", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
+                      >
+                        Load Research Showcase (15-Min City)
                       </button>
                     </div>
                   ) : null}

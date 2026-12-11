@@ -146,6 +146,7 @@ pub fn builtin_plugins() -> Vec<PluginManifest> {
         building_code_egress_plugin(),
         structural_karamba_plugin(),
         acoustics_odeon_plugin(),
+        urban_15min_city_plugin(),
     ]
 }
 
@@ -323,6 +324,36 @@ pub fn acoustics_odeon_plugin() -> PluginManifest {
     }
 }
 
+/// Built-in 15-Minute City & TOD Morphology plugin manifest
+/// (Moreno et al. 2021 isochrone walksheds and Shannon land-use
+/// entropy, Cervero & Kockelman 1997 transit-oriented development,
+/// and UN-Habitat Compact City district masterplans and transit
+/// corridor blocks).
+pub fn urban_15min_city_plugin() -> PluginManifest {
+    PluginManifest {
+        id: "urban-15min-city".to_string(),
+        name: "15-Minute City & TOD Morphology (Moreno / UN-Habitat)".to_string(),
+        version: "1.0.0".to_string(),
+        author: "OpenRhino Urban Lab (Moreno / UN-Habitat)".to_string(),
+        reference_url: "https://www.mdpi.com/2624-6511/4/2/30".to_string(),
+        category: "Urban Morphology".to_string(),
+        description: "15-minute city analytics after Moreno et al. 2021 (Smart Cities): street-network isochrone walksheds with 5/10/15-minute coverage, Shannon land-use entropy and the weighted city15 score, Cervero & Kockelman 1997 transit-oriented development district masterplans, and UN-Habitat Compact City transit-corridor urban blocks.".to_string(),
+        node_kinds: vec![
+            "math.isochrone_walkshed".to_string(),
+            "math.land_use_entropy".to_string(),
+            "solid.tod_district_masterplan".to_string(),
+            "solid.transit_corridor_blocks".to_string(),
+        ],
+        commands: vec![
+            "WalkshedIsochrone".to_string(),
+            "LandUseEntropy".to_string(),
+            "TodMasterplan".to_string(),
+            "TransitCorridor".to_string(),
+        ],
+        enabled_by_default: true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,10 +374,10 @@ mod tests {
     }
 
     #[test]
-    fn builtin_registry_has_six_plugins() {
+    fn builtin_registry_has_seven_plugins() {
         let registry = PluginRegistry::with_builtin_plugins();
-        assert_eq!(registry.list().len(), 6);
-        assert_eq!(registry.len(), 6);
+        assert_eq!(registry.list().len(), 7);
+        assert_eq!(registry.len(), 7);
         assert!(!registry.is_empty());
     }
 
@@ -427,13 +458,15 @@ mod tests {
         assert!(registry.is_enabled("building-code-egress"));
         assert!(registry.is_enabled("structural-karamba"));
         assert!(registry.is_enabled("acoustics-odeon"));
-        assert_eq!(registry.enabled_count(), 6);
+        assert!(registry.is_enabled("urban-15min-city"));
+        assert_eq!(registry.enabled_count(), 7);
         assert!(mit_una_urban_plugin().enabled_by_default);
         assert!(ucl_depthmapx_syntax_plugin().enabled_by_default);
         assert!(urban_microclimate_plugin().enabled_by_default);
         assert!(building_code_egress_plugin().enabled_by_default);
         assert!(structural_karamba_plugin().enabled_by_default);
         assert!(acoustics_odeon_plugin().enabled_by_default);
+        assert!(urban_15min_city_plugin().enabled_by_default);
     }
 
     #[test]
@@ -523,7 +556,8 @@ mod tests {
         assert!(!registry.register(building_code_egress_plugin()));
         assert!(!registry.register(structural_karamba_plugin()));
         assert!(!registry.register(acoustics_odeon_plugin()));
-        assert_eq!(registry.list().len(), 6);
+        assert!(!registry.register(urban_15min_city_plugin()));
+        assert_eq!(registry.list().len(), 7);
     }
 
     #[test]
@@ -816,6 +850,74 @@ mod tests {
         assert!(kinds.contains(&"math.truss_fea_3d"));
         assert_eq!(active.len(), node_catalog().len() - 4);
         assert!(registry.set_enabled("acoustics-odeon", true));
+        assert_eq!(registry.active_node_catalog().len(), node_catalog().len());
+    }
+
+    #[test]
+    fn builtin_urban_15min_city_identity_and_reference() {
+        let registry = PluginRegistry::with_builtin_plugins();
+        let plugin = registry
+            .get("urban-15min-city")
+            .expect("urban 15min city plugin");
+        assert_eq!(
+            plugin.name,
+            "15-Minute City & TOD Morphology (Moreno / UN-Habitat)"
+        );
+        assert_eq!(plugin.version, "1.0.0");
+        assert_eq!(plugin.author, "OpenRhino Urban Lab (Moreno / UN-Habitat)");
+        assert_eq!(plugin.reference_url, "https://www.mdpi.com/2624-6511/4/2/30");
+        assert_eq!(plugin.category, "Urban Morphology");
+        assert!(plugin.description.contains("Moreno et al. 2021"));
+        assert!(plugin.description.contains("Smart Cities"));
+        assert!(plugin.description.contains("Cervero & Kockelman 1997"));
+        assert!(plugin.description.contains("UN-Habitat Compact City"));
+        assert!(plugin.enabled_by_default);
+        assert!(registry.is_enabled("urban-15min-city"));
+    }
+
+    #[test]
+    fn builtin_urban_15min_city_nodes_and_commands_exact() {
+        let plugin = urban_15min_city_plugin();
+        assert_eq!(
+            plugin.node_kinds,
+            vec![
+                "math.isochrone_walkshed".to_string(),
+                "math.land_use_entropy".to_string(),
+                "solid.tod_district_masterplan".to_string(),
+                "solid.transit_corridor_blocks".to_string(),
+            ]
+        );
+        assert_eq!(
+            plugin.commands,
+            vec![
+                "WalkshedIsochrone".to_string(),
+                "LandUseEntropy".to_string(),
+                "TodMasterplan".to_string(),
+                "TransitCorridor".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn urban_15min_city_plugin_owns_nodes_and_disables_cleanly() {
+        let mut registry = PluginRegistry::with_builtin_plugins();
+        for kind in [
+            "math.isochrone_walkshed",
+            "math.land_use_entropy",
+            "solid.tod_district_masterplan",
+            "solid.transit_corridor_blocks",
+        ] {
+            let owner = registry.plugin_for_node(kind).expect("owner");
+            assert_eq!(owner.id, "urban-15min-city", "{kind}");
+        }
+        assert!(registry.set_enabled("urban-15min-city", false));
+        let active = registry.active_node_catalog();
+        let kinds: Vec<&str> = active.iter().map(|s| s.kind.as_str()).collect();
+        assert!(!kinds.contains(&"math.isochrone_walkshed"));
+        assert!(!kinds.contains(&"solid.transit_corridor_blocks"));
+        assert!(kinds.contains(&"solid.acoustic_canopy_array"));
+        assert_eq!(active.len(), node_catalog().len() - 4);
+        assert!(registry.set_enabled("urban-15min-city", true));
         assert_eq!(registry.active_node_catalog().len(), node_catalog().len());
     }
 }

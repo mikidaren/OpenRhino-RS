@@ -18,7 +18,8 @@ use openrhino_geom::{
     attractor_field_weights, clash_detect_meshes, code_stair_run_mesh,
     compute_auditorium_raytrace, compute_axial_analysis,
     compute_daylight_depth, compute_egress_dijkstra, compute_embodied_carbon_lca,
-    compute_sabine_eyring_rt60, compute_solar_position,
+    compute_isochrone_walkshed, compute_land_use_entropy, compute_sabine_eyring_rt60,
+    compute_solar_position,
     compute_solar_radiation_grid, compute_thrust_network_vault, compute_truss_fea_3d,
     compute_utci_comfort,
     compute_vga_analysis, compute_wind_canyon, contour_meshes, convex_hull_3d,
@@ -27,8 +28,9 @@ use openrhino_geom::{
     dispatch_by_pattern, generate_acoustic_canopy_array, generate_commercial_cluster,
     generate_commercial_floorplan, generate_concert_hall_shell,
     generate_core_floorplan, generate_funicular_vault_shell, generate_parking_layout,
-    generate_solar_courtyard, generate_timber_gridshell, generate_topo_opt_cantilever,
-    generate_wind_streamlines, geodesic_dome_mesh, hex_grid_curves,
+    generate_solar_courtyard, generate_timber_gridshell, generate_tod_district_masterplan,
+    generate_topo_opt_cantilever, generate_transit_corridor_blocks, generate_wind_streamlines,
+    geodesic_dome_mesh, hex_grid_curves,
     hydrostatics_report, jitter_list,
     kinetic_louvre_facade_mesh, maelstrom_mesh, make_2d_projection, make_box,
     marching_squares_isolines, medial_axis_skeleton_2d, mesh_voxel_remesh,
@@ -2342,6 +2344,113 @@ impl<'a> Evaluator<'a> {
                     out("mean_gain_db", PinValue::Float(result.mean_gain_db)),
                 ]
             }
+            "math.isochrone_walkshed" => {
+                let width = positive_or(self.in_f64(node, "width"), 600.0);
+                let depth = positive_or(self.in_f64(node, "depth"), 480.0);
+                let cols = clamp_usize(self.in_i64(node, "cols"), 4, 32);
+                let rows = clamp_usize(self.in_i64(node, "rows"), 4, 24);
+                let walk_speed_mps = finite_or(self.in_f64(node, "walk_speed_mps"), 1.35);
+                let transit_stops = clamp_usize(self.in_i64(node, "transit_stops"), 1, 6);
+                let report = compute_isochrone_walkshed(
+                    width,
+                    depth,
+                    cols,
+                    rows,
+                    walk_speed_mps,
+                    transit_stops,
+                );
+                vec![
+                    out("walk_time_min", PinValue::FloatList(report.walk_time_min)),
+                    out("pct_within_5min", PinValue::Float(report.pct_within_5min)),
+                    out("pct_within_10min", PinValue::Float(report.pct_within_10min)),
+                    out("pct_within_15min", PinValue::Float(report.pct_within_15min)),
+                    out("mean_walk_min", PinValue::Float(report.mean_walk_min)),
+                    out("heatmap", PinValue::Geometry(report.heatmap_mesh)),
+                    out("contours", PinValue::CurveList(report.contours)),
+                ]
+            }
+            "math.land_use_entropy" => {
+                let residential_gfa = finite_or(self.in_f64(node, "residential_gfa"), 45000.0);
+                let commercial_gfa = finite_or(self.in_f64(node, "commercial_gfa"), 18000.0);
+                let office_gfa = finite_or(self.in_f64(node, "office_gfa"), 24000.0);
+                let civic_gfa = finite_or(self.in_f64(node, "civic_gfa"), 9000.0);
+                let park_area_m2 = finite_or(self.in_f64(node, "park_area_m2"), 16000.0);
+                let site_area_m2 = positive_or(self.in_f64(node, "site_area_m2"), 120000.0);
+                let report = compute_land_use_entropy(
+                    residential_gfa,
+                    commercial_gfa,
+                    office_gfa,
+                    civic_gfa,
+                    park_area_m2,
+                    site_area_m2,
+                );
+                vec![
+                    out("shannon_entropy", PinValue::Float(report.shannon_entropy)),
+                    out(
+                        "jobs_housing_ratio",
+                        PinValue::Float(report.jobs_housing_ratio),
+                    ),
+                    out("net_far", PinValue::Float(report.net_far)),
+                    out(
+                        "green_per_capita_m2",
+                        PinValue::Float(report.green_per_capita_m2),
+                    ),
+                    out("city15_score", PinValue::Float(report.city15_score)),
+                ]
+            }
+            "solid.tod_district_masterplan" => {
+                let site_w = positive_or(self.in_f64(node, "site_w"), 360.0);
+                let site_d = positive_or(self.in_f64(node, "site_d"), 280.0);
+                let target_far = positive_or(self.in_f64(node, "target_far"), 3.2);
+                let grid_cols = clamp_usize(self.in_i64(node, "grid_cols"), 4, 32);
+                let grid_rows = clamp_usize(self.in_i64(node, "grid_rows"), 4, 24);
+                let park_ratio = finite_or(self.in_f64(node, "park_ratio"), 0.22);
+                let result = generate_tod_district_masterplan(
+                    site_w,
+                    site_d,
+                    target_far,
+                    grid_cols,
+                    grid_rows,
+                    park_ratio,
+                );
+                vec![
+                    out("geometry", PinValue::Geometry(result.mesh)),
+                    out("heatmap", PinValue::Geometry(result.heatmap_mesh)),
+                    out("greenways", PinValue::CurveList(result.greenways)),
+                    out("achieved_far", PinValue::Float(result.achieved_far)),
+                    out("city15_score", PinValue::Float(result.city15_score)),
+                    out(
+                        "pct_within_10min",
+                        PinValue::Float(result.pct_within_10min),
+                    ),
+                    out("total_gfa_m2", PinValue::Float(result.total_gfa_m2)),
+                ]
+            }
+            "solid.transit_corridor_blocks" => {
+                let corridor_length = positive_or(self.in_f64(node, "corridor_length"), 320.0);
+                let corridor_width = positive_or(self.in_f64(node, "corridor_width"), 140.0);
+                let station_spacing = positive_or(self.in_f64(node, "station_spacing"), 160.0);
+                let max_floors = clamp_usize(self.in_i64(node, "max_floors"), 1, 40);
+                let street_width = positive_or(self.in_f64(node, "street_width"), 24.0);
+                let result = generate_transit_corridor_blocks(
+                    corridor_length,
+                    corridor_width,
+                    station_spacing,
+                    max_floors,
+                    street_width,
+                );
+                vec![
+                    out("geometry", PinValue::Geometry(result.mesh)),
+                    out("heatmap", PinValue::Geometry(result.heatmap_mesh)),
+                    out(
+                        "corridor_axis",
+                        PinValue::CurveList(result.corridor_axis),
+                    ),
+                    out("mean_walk_min", PinValue::Float(result.mean_walk_min)),
+                    out("total_gfa_m2", PinValue::Float(result.total_gfa_m2)),
+                    out("station_count", PinValue::Int(result.station_count)),
+                ]
+            }
             _ => return None,
         };
         Some(outputs)
@@ -4553,5 +4662,122 @@ mod tests {
             "uniformity {uniformity}"
         );
         assert!(float_pin("solid.acoustic_canopy_array", params, "mean_gain_db").is_finite());
+    }
+
+    // ---- Q-30A2 urban 15-minute city nodes --------------------------------
+
+    #[test]
+    fn q30a_isochrone_walkshed_evaluates() {
+        let params = vec![
+            ("width", PinValue::Float(600.0)),
+            ("depth", PinValue::Float(480.0)),
+            ("cols", PinValue::Int(16)),
+            ("rows", PinValue::Int(12)),
+            ("walk_speed_mps", PinValue::Float(1.35)),
+            ("transit_stops", PinValue::Int(2)),
+        ];
+        match eval_pin("math.isochrone_walkshed", params.clone(), "walk_time_min") {
+            PinValue::FloatList(values) => {
+                assert_eq!(values.len(), 16 * 12);
+                assert!(values.iter().all(|v| v.is_finite() && *v >= 0.0));
+            }
+            other => panic!("walk_time_min gave {other:?}"),
+        }
+        let pct5 = float_pin("math.isochrone_walkshed", params.clone(), "pct_within_5min");
+        let pct10 = float_pin("math.isochrone_walkshed", params.clone(), "pct_within_10min");
+        let pct15 = float_pin("math.isochrone_walkshed", params.clone(), "pct_within_15min");
+        assert!((0.0..=100.0).contains(&pct5), "pct5 {pct5}");
+        assert!(pct5 <= pct10 && pct10 <= pct15, "{pct5} {pct10} {pct15}");
+        assert!(float_pin("math.isochrone_walkshed", params.clone(), "mean_walk_min") > 0.0);
+        match eval_pin("math.isochrone_walkshed", params.clone(), "heatmap") {
+            PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
+            other => panic!("heatmap gave {other:?}"),
+        }
+        match eval_pin("math.isochrone_walkshed", params, "contours") {
+            PinValue::CurveList(curves) => {
+                assert_eq!(curves.len(), 6);
+                assert!(curves.iter().all(|c| c.points.len() >= 2));
+            }
+            other => panic!("contours gave {other:?}"),
+        }
+    }
+
+    #[test]
+    fn q30a_land_use_entropy_evaluates() {
+        let params = vec![
+            ("residential_gfa", PinValue::Float(45000.0)),
+            ("commercial_gfa", PinValue::Float(18000.0)),
+            ("office_gfa", PinValue::Float(24000.0)),
+            ("civic_gfa", PinValue::Float(9000.0)),
+            ("park_area_m2", PinValue::Float(16000.0)),
+            ("site_area_m2", PinValue::Float(120000.0)),
+        ];
+        let entropy = float_pin("math.land_use_entropy", params.clone(), "shannon_entropy");
+        assert!((0.0..=1.0).contains(&entropy), "entropy {entropy}");
+        assert!(
+            float_pin("math.land_use_entropy", params.clone(), "jobs_housing_ratio") > 0.0
+        );
+        assert!(float_pin("math.land_use_entropy", params.clone(), "net_far") > 0.0);
+        assert!(float_pin("math.land_use_entropy", params.clone(), "green_per_capita_m2") > 0.0);
+        let score = float_pin("math.land_use_entropy", params, "city15_score");
+        assert!((0.0..=100.0).contains(&score), "score {score}");
+    }
+
+    #[test]
+    fn q30a_tod_district_masterplan_evaluates() {
+        let params = vec![
+            ("site_w", PinValue::Float(360.0)),
+            ("site_d", PinValue::Float(280.0)),
+            ("target_far", PinValue::Float(3.2)),
+            ("grid_cols", PinValue::Int(6)),
+            ("grid_rows", PinValue::Int(4)),
+            ("park_ratio", PinValue::Float(0.22)),
+        ];
+        let geometry = eval_mesh("solid.tod_district_masterplan", params.clone());
+        assert!(geometry.triangle_count() > 0);
+        match eval_pin("solid.tod_district_masterplan", params.clone(), "heatmap") {
+            PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
+            other => panic!("heatmap gave {other:?}"),
+        }
+        match eval_pin("solid.tod_district_masterplan", params.clone(), "greenways") {
+            PinValue::CurveList(curves) => assert!(!curves.is_empty()),
+            other => panic!("greenways gave {other:?}"),
+        }
+        assert!(float_pin("solid.tod_district_masterplan", params.clone(), "achieved_far") > 0.0);
+        let score = float_pin("solid.tod_district_masterplan", params.clone(), "city15_score");
+        assert!((0.0..=100.0).contains(&score), "score {score}");
+        let pct =
+            float_pin("solid.tod_district_masterplan", params.clone(), "pct_within_10min");
+        assert!((0.0..=100.0).contains(&pct), "pct {pct}");
+        assert!(float_pin("solid.tod_district_masterplan", params, "total_gfa_m2") > 0.0);
+    }
+
+    #[test]
+    fn q30a_transit_corridor_blocks_evaluates() {
+        let params = vec![
+            ("corridor_length", PinValue::Float(320.0)),
+            ("corridor_width", PinValue::Float(140.0)),
+            ("station_spacing", PinValue::Float(160.0)),
+            ("max_floors", PinValue::Int(18)),
+            ("street_width", PinValue::Float(24.0)),
+        ];
+        let geometry = eval_mesh("solid.transit_corridor_blocks", params.clone());
+        assert!(geometry.triangle_count() > 0);
+        match eval_pin("solid.transit_corridor_blocks", params.clone(), "heatmap") {
+            PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
+            other => panic!("heatmap gave {other:?}"),
+        }
+        match eval_pin("solid.transit_corridor_blocks", params.clone(), "corridor_axis") {
+            PinValue::CurveList(curves) => assert!(!curves.is_empty()),
+            other => panic!("corridor_axis gave {other:?}"),
+        }
+        assert!(
+            float_pin("solid.transit_corridor_blocks", params.clone(), "mean_walk_min") >= 0.0
+        );
+        assert!(float_pin("solid.transit_corridor_blocks", params.clone(), "total_gfa_m2") > 0.0);
+        match eval_pin("solid.transit_corridor_blocks", params, "station_count") {
+            PinValue::Int(count) => assert!(count > 0, "count {count}"),
+            other => panic!("station_count gave {other:?}"),
+        }
     }
 }

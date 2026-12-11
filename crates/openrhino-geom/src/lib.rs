@@ -29,6 +29,7 @@ pub mod subobject;
 pub mod sweep;
 pub mod transform_r6;
 pub mod una_urban_v9;
+pub mod urban_15min_v9;
 
 pub use acoustics_v9::*;
 pub use arch::*;
@@ -60,6 +61,7 @@ pub use subobject::*;
 pub use sweep::*;
 pub use transform_r6::*;
 pub use una_urban_v9::*;
+pub use urban_15min_v9::*;
 
 // Heatmap / Pareto / .3dm group surface (also covered by the globs
 // above, spelled out so the crate-root API stays discoverable).

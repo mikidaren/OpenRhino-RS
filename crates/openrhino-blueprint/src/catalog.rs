@@ -2770,6 +2770,23 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             "Pure node generating a suspended acoustic reflector canopy array (openrhino_geom::acoustics_v9::generate_acoustic_canopy_array) of angled timber panels with hanger rods focused on a target, emitting geometry, a Turbo coverage-gain heatmap, focus reflection rays, coverage uniformity and mean gain.",
             vec![input("span_x", Float, f(22.0)), input("span_y", Float, f(18.0)), input("mount_height", Float, f(11.5)), input("panel_rows", Int, i(5)), input("panel_cols", Int, i(4)), input("target_focus_y", Float, f(26.0))],
             vec![output("geometry", Geometry, empty_geometry()), output("heatmap", Geometry, empty_geometry()), output("rays", CurveList, empty_curve_list()), output("coverage_uniformity", Float, f(0.0)), output("mean_gain_db", Float, f(0.0))]),
+        // ---- 15-Minute City & TOD Q-30A2 (pure) ---------------------------
+        spec("math.isochrone_walkshed", "15-Min Walkshed Isochrone", NodeCategory::Math, true,
+            "Pure node computing a street-network 15-minute walkshed isochrone (openrhino_geom::urban_15min_v9::compute_isochrone_walkshed) by Dijkstra over a width x depth grid at cols x rows around evenly spaced transit stops at a walking speed, emitting per-cell walk times, percentages within 5/10/15 minutes, mean walk time, a Viridis heatmap and octagonal 5/10/15-minute contours per stop.",
+            vec![input("width", Float, f(600.0)), input("depth", Float, f(480.0)), input("cols", Int, i(16)), input("rows", Int, i(12)), input("walk_speed_mps", Float, f(1.35)), input("transit_stops", Int, i(2))],
+            vec![output("walk_time_min", FloatList, empty_float_list()), output("pct_within_5min", Float, f(0.0)), output("pct_within_10min", Float, f(0.0)), output("pct_within_15min", Float, f(0.0)), output("mean_walk_min", Float, f(0.0)), output("heatmap", Geometry, empty_geometry()), output("contours", CurveList, empty_curve_list())]),
+        spec("math.land_use_entropy", "Shannon Land-Use Diversity & 15-Min Score", NodeCategory::Math, true,
+            "Pure node computing normalised Shannon land-use entropy and the weighted 15-minute-city score (openrhino_geom::urban_15min_v9::compute_land_use_entropy) from residential, commercial, office, civic GFA, park area and site area, emitting entropy, jobs-housing ratio, net FAR, green space per capita and the city15 score.",
+            vec![input("residential_gfa", Float, f(45000.0)), input("commercial_gfa", Float, f(18000.0)), input("office_gfa", Float, f(24000.0)), input("civic_gfa", Float, f(9000.0)), input("park_area_m2", Float, f(16000.0)), input("site_area_m2", Float, f(120000.0))],
+            vec![output("shannon_entropy", Float, f(0.0)), output("jobs_housing_ratio", Float, f(0.0)), output("net_far", Float, f(0.0)), output("green_per_capita_m2", Float, f(0.0)), output("city15_score", Float, f(0.0))]),
+        spec("solid.tod_district_masterplan", "TOD 15-Minute District Masterplan", Solid, true,
+            "Pure node generating a transit-oriented 15-minute district masterplan (openrhino_geom::urban_15min_v9::generate_tod_district_masterplan): a central station canopy plus a grid_cols x grid_rows field of mixed-use blocks with a TOD concentric density gradient and pocket-park parcels carved by park_ratio, emitting geometry, a walk-time heatmap, greenway curves, achieved FAR, city15 score, percentage within 10 minutes and total GFA.",
+            vec![input("site_w", Float, f(360.0)), input("site_d", Float, f(280.0)), input("target_far", Float, f(3.2)), input("grid_cols", Int, i(6)), input("grid_rows", Int, i(4)), input("park_ratio", Float, f(0.22))],
+            vec![output("geometry", Geometry, empty_geometry()), output("heatmap", Geometry, empty_geometry()), output("greenways", CurveList, empty_curve_list()), output("achieved_far", Float, f(0.0)), output("city15_score", Float, f(0.0)), output("pct_within_10min", Float, f(0.0)), output("total_gfa_m2", Float, f(0.0))]),
+        spec("solid.transit_corridor_blocks", "Transit Corridor Urban Blocks", Solid, true,
+            "Pure node generating linear transit-corridor urban blocks (openrhino_geom::urban_15min_v9::generate_transit_corridor_blocks) along a corridor with station pavilions spaced by station_spacing and stepped mixed-use streetwall blocks peaking near stations, emitting geometry, a Turbo catchment walk-time heatmap, corridor-axis curves, mean walk time, total GFA and station count.",
+            vec![input("corridor_length", Float, f(320.0)), input("corridor_width", Float, f(140.0)), input("station_spacing", Float, f(160.0)), input("max_floors", Int, i(18)), input("street_width", Float, f(24.0))],
+            vec![output("geometry", Geometry, empty_geometry()), output("heatmap", Geometry, empty_geometry()), output("corridor_axis", CurveList, empty_curve_list()), output("mean_walk_min", Float, f(0.0)), output("total_gfa_m2", Float, f(0.0)), output("station_count", Int, i(0))]),
     ]
 }
 
@@ -2791,7 +2808,7 @@ mod tests {
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 250);
+        assert_eq!(catalog.len(), 254);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -3907,7 +3924,7 @@ mod tests {
     #[test]
     fn q24a_una_space_syntax_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 250);
+        assert_eq!(catalog.len(), 254);
         for (kind, title, category) in [
             ("math.una_reach_gravity", "UNA Reach & Gravity", NodeCategory::Math),
             ("math.una_betweenness", "UNA Pedestrian Betweenness", NodeCategory::Math),
@@ -4041,7 +4058,7 @@ mod tests {
     #[test]
     fn q26a_microclimate_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 250);
+        assert_eq!(catalog.len(), 254);
         for (kind, title, category) in [
             ("math.tregenza_sky_dome", "Tregenza Sky Dome", NodeCategory::Math),
             ("math.solar_radiation_grid", "Annual Solar Radiation", NodeCategory::Math),
@@ -4145,7 +4162,7 @@ mod tests {
     #[test]
     fn q27a_building_code_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 250);
+        assert_eq!(catalog.len(), 254);
         for (kind, title, category) in [
             ("math.egress_dijkstra", "Fire Egress Travel Distance", NodeCategory::Math),
             ("math.daylight_depth_check", "Perimeter Daylight Zone", NodeCategory::Math),
@@ -4240,7 +4257,7 @@ mod tests {
     #[test]
     fn q28a_structural_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 250);
+        assert_eq!(catalog.len(), 254);
         for (kind, title, category) in [
             ("math.truss_fea_3d", "3D Truss Linear FEA", NodeCategory::Math),
             ("math.thrust_network_vault", "ETH Thrust Network Vault", NodeCategory::Math),
@@ -4386,7 +4403,7 @@ mod tests {
     #[test]
     fn q29a_acoustics_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 250);
+        assert_eq!(catalog.len(), 254);
         for (kind, title, category) in [
             ("math.sabine_eyring_rt60", "Sabine & Eyring RT60", NodeCategory::Math),
             ("math.auditorium_raytrace", "Auditorium Image-Source Raytrace", NodeCategory::Math),
@@ -4495,6 +4512,124 @@ mod tests {
                 ("rays", PinType::CurveList),
                 ("coverage_uniformity", PinType::Float),
                 ("mean_gain_db", PinType::Float),
+            ]
+        );
+    }
+
+    #[test]
+    fn q30a_urban15_catalog_specs() {
+        let catalog = node_catalog();
+        assert_eq!(catalog.len(), 254);
+        for (kind, title, category) in [
+            ("math.isochrone_walkshed", "15-Min Walkshed Isochrone", NodeCategory::Math),
+            ("math.land_use_entropy", "Shannon Land-Use Diversity & 15-Min Score", NodeCategory::Math),
+            ("solid.tod_district_masterplan", "TOD 15-Minute District Masterplan", NodeCategory::Solid),
+            ("solid.transit_corridor_blocks", "Transit Corridor Urban Blocks", NodeCategory::Solid),
+        ] {
+            let spec = find(&catalog, kind);
+            assert!(spec.is_pure, "{kind}");
+            assert_eq!(spec.category, category, "{kind}");
+            assert_eq!(spec.title, title, "{kind}");
+        }
+    }
+
+    #[test]
+    fn q30a_urban15_pin_shapes_and_defaults() {
+        let catalog = node_catalog();
+
+        let walkshed = find(&catalog, "math.isochrone_walkshed");
+        assert_eq!(
+            walkshed.inputs.iter().map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone())).collect::<Vec<_>>(),
+            vec![
+                ("width", PinType::Float, Some(PinValue::Float(600.0))),
+                ("depth", PinType::Float, Some(PinValue::Float(480.0))),
+                ("cols", PinType::Int, Some(PinValue::Int(16))),
+                ("rows", PinType::Int, Some(PinValue::Int(12))),
+                ("walk_speed_mps", PinType::Float, Some(PinValue::Float(1.35))),
+                ("transit_stops", PinType::Int, Some(PinValue::Int(2))),
+            ]
+        );
+        assert_eq!(
+            walkshed.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("walk_time_min", PinType::FloatList),
+                ("pct_within_5min", PinType::Float),
+                ("pct_within_10min", PinType::Float),
+                ("pct_within_15min", PinType::Float),
+                ("mean_walk_min", PinType::Float),
+                ("heatmap", PinType::Geometry),
+                ("contours", PinType::CurveList),
+            ]
+        );
+
+        let entropy = find(&catalog, "math.land_use_entropy");
+        assert_eq!(
+            entropy.inputs.iter().map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone())).collect::<Vec<_>>(),
+            vec![
+                ("residential_gfa", PinType::Float, Some(PinValue::Float(45000.0))),
+                ("commercial_gfa", PinType::Float, Some(PinValue::Float(18000.0))),
+                ("office_gfa", PinType::Float, Some(PinValue::Float(24000.0))),
+                ("civic_gfa", PinType::Float, Some(PinValue::Float(9000.0))),
+                ("park_area_m2", PinType::Float, Some(PinValue::Float(16000.0))),
+                ("site_area_m2", PinType::Float, Some(PinValue::Float(120000.0))),
+            ]
+        );
+        assert_eq!(
+            entropy.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("shannon_entropy", PinType::Float),
+                ("jobs_housing_ratio", PinType::Float),
+                ("net_far", PinType::Float),
+                ("green_per_capita_m2", PinType::Float),
+                ("city15_score", PinType::Float),
+            ]
+        );
+
+        let tod = find(&catalog, "solid.tod_district_masterplan");
+        assert_eq!(
+            tod.inputs.iter().map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone())).collect::<Vec<_>>(),
+            vec![
+                ("site_w", PinType::Float, Some(PinValue::Float(360.0))),
+                ("site_d", PinType::Float, Some(PinValue::Float(280.0))),
+                ("target_far", PinType::Float, Some(PinValue::Float(3.2))),
+                ("grid_cols", PinType::Int, Some(PinValue::Int(6))),
+                ("grid_rows", PinType::Int, Some(PinValue::Int(4))),
+                ("park_ratio", PinType::Float, Some(PinValue::Float(0.22))),
+            ]
+        );
+        assert_eq!(
+            tod.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("geometry", PinType::Geometry),
+                ("heatmap", PinType::Geometry),
+                ("greenways", PinType::CurveList),
+                ("achieved_far", PinType::Float),
+                ("city15_score", PinType::Float),
+                ("pct_within_10min", PinType::Float),
+                ("total_gfa_m2", PinType::Float),
+            ]
+        );
+
+        let corridor = find(&catalog, "solid.transit_corridor_blocks");
+        assert_eq!(
+            corridor.inputs.iter().map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone())).collect::<Vec<_>>(),
+            vec![
+                ("corridor_length", PinType::Float, Some(PinValue::Float(320.0))),
+                ("corridor_width", PinType::Float, Some(PinValue::Float(140.0))),
+                ("station_spacing", PinType::Float, Some(PinValue::Float(160.0))),
+                ("max_floors", PinType::Int, Some(PinValue::Int(18))),
+                ("street_width", PinType::Float, Some(PinValue::Float(24.0))),
+            ]
+        );
+        assert_eq!(
+            corridor.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("geometry", PinType::Geometry),
+                ("heatmap", PinType::Geometry),
+                ("corridor_axis", PinType::CurveList),
+                ("mean_walk_min", PinType::Float),
+                ("total_gfa_m2", PinType::Float),
+                ("station_count", PinType::Int),
             ]
         );
     }

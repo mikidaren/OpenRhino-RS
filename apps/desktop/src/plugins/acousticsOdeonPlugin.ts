@@ -425,8 +425,8 @@ export function generateConcertHallShell(opts: ConcertHallOptions = {}): Concert
 
   const heatmapMesh = raytrace.heatmapMesh;
   heatmapMesh.positions = heatmapMesh.positions.map((point) => {
-    const slope = Math.tan(rakeRad) * Math.max(0, point[0] + length / 2);
-    return [point[0], point[1], point[2] + 0.2 + slope];
+    const slope = Math.tan(rakeRad) * Math.max(0, point[0]);
+    return [point[0] - length / 2, point[1], point[2] + 0.2 + slope];
   });
   heatmapMesh.heatmapMeta = {
     title: raytrace.heatmapMeta?.title ?? "Acoustic Clarity C80",
@@ -436,10 +436,15 @@ export function generateConcertHallShell(opts: ConcertHallOptions = {}): Concert
     palette: "viridis",
   };
 
+  const rayCurves = raytrace.rayCurves.map((curve) => ({
+    ...curve,
+    points: curve.points.map((p) => ({ x: p.x - length / 2, y: p.y, z: p.z })),
+  }));
+
   return {
     mesh,
     heatmapMesh,
-    rayCurves: raytrace.rayCurves,
+    rayCurves,
     rt60EyringS: rt60.rt60EyringS,
     meanC80Db: raytrace.meanC80Db,
     meanSti: raytrace.meanSti,

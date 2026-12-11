@@ -3024,6 +3024,37 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "ExportGHX - press Enter/Space",
     options: [],
   }),
+  // ---- Q-30B2c 15-Minute City & TOD Morphology plug-in (official plug-in #7) ----
+  c({
+    name: "WalkshedIsochrone", aliases: [], category: "Analysis",
+    summary: "Compute 15-minute walkshed isochrones with the 15-Minute City plug-in (Dijkstra street grid, Viridis walk-time heatmap, 5/10/15-min contours)",
+    prompt: "WalkshedIsochrone options - Width/Depth/Cols/Rows/WalkSpeed/TransitStops or press Enter/Space",
+    options: [opt("Width", "number", "600"), opt("Depth", "number", "480"), opt("Cols", "number", "16"), opt("Rows", "number", "12"), opt("WalkSpeed", "number", "1.35"), opt("TransitStops", "number", "2")],
+  }),
+  c({
+    name: "LandUseEntropy", aliases: [], category: "Analysis",
+    summary: "Compute mixed-use Shannon entropy and 15-minute city score with the 15-Minute City plug-in (jobs/housing ratio, net FAR, green per capita)",
+    prompt: "LandUseEntropy options - Residential/Commercial/Office/Civic/Park/SiteArea or press Enter/Space",
+    options: [opt("Residential", "number", "45000"), opt("Commercial", "number", "18000"), opt("Office", "number", "24000"), opt("Civic", "number", "9000"), opt("Park", "number", "16000"), opt("SiteArea", "number", "120000")],
+  }),
+  c({
+    name: "TodMasterplan", aliases: [], category: "Solid",
+    summary: "Generate a transit-oriented 15-minute district masterplan with the 15-Minute City plug-in (mixed-use blocks, parks, walkshed heatmap, greenways)",
+    prompt: "TodMasterplan options - SiteW/SiteD/TargetFar/GridCols/GridRows/ParkRatio or press Enter/Space",
+    options: [opt("SiteW", "number", "360"), opt("SiteD", "number", "280"), opt("TargetFar", "number", "3.2"), opt("GridCols", "number", "6"), opt("GridRows", "number", "4"), opt("ParkRatio", "number", "0.22")],
+  }),
+  c({
+    name: "TransitCorridor", aliases: [], category: "Solid",
+    summary: "Generate a transit corridor with stepped streetwall blocks with the 15-Minute City plug-in (stations, Turbo catchment heatmap, corridor curves)",
+    prompt: "TransitCorridor options - Length/Width/StationSpacing/MaxFloors/StreetWidth or press Enter/Space",
+    options: [opt("Length", "number", "320"), opt("Width", "number", "140"), opt("StationSpacing", "number", "160"), opt("MaxFloors", "number", "18"), opt("StreetWidth", "number", "24")],
+  }),
+  c({
+    name: "ShowcaseFifteenMinDistrict", aliases: [], category: "File",
+    summary: "Load the 15-Minute City & TOD District Masterplan research showcase (16th showcase)",
+    prompt: "ShowcaseFifteenMinDistrict - press Enter/Space",
+    options: [],
+  }),
 ];
 
 /** 24 most-used Rhino commands for the Middle-Mouse Popup Toolbar. */

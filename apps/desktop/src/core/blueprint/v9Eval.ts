@@ -113,6 +113,12 @@ import {
   generateAcousticCanopyArray,
   generateConcertHallShell,
 } from "../../plugins/acousticsOdeonPlugin";
+import {
+  computeIsochroneWalkshed,
+  computeLandUseEntropy,
+  generateTodDistrictMasterplan,
+  generateTransitCorridorBlocks,
+} from "../../plugins/urban15MinCityPlugin";
 
 /* ===================================================================== */
 /* Pin accessors over a resolved-input record                            */
@@ -4145,6 +4151,82 @@ function acousticCanopyArrayOutputs(inputs: Inputs): Record<string, PinValue> {
   };
 }
 
+function isochroneWalkshedOutputs(inputs: Inputs): Record<string, PinValue> {
+  const r = computeIsochroneWalkshed({
+    width: num(inputs, "width", 600),
+    depth: num(inputs, "depth", 480),
+    cols: int(inputs, "cols", 16),
+    rows: int(inputs, "rows", 12),
+    walkSpeedMps: num(inputs, "walk_speed_mps", 1.35),
+    transitStops: int(inputs, "transit_stops", 2),
+  });
+  return {
+    walk_time_min: { kind: "FloatList", value: r.walkTimeMin },
+    pct_within_5min: fv(r.pctWithin5Min),
+    pct_within_10min: fv(r.pctWithin10Min),
+    pct_within_15min: fv(r.pctWithin15Min),
+    mean_walk_min: fv(r.meanWalkMin),
+    heatmap: { kind: "Geometry", value: r.heatmapMesh },
+    contours: { kind: "CurveList", value: r.contourCurves },
+  };
+}
+
+function landUseEntropyOutputs(inputs: Inputs): Record<string, PinValue> {
+  const r = computeLandUseEntropy({
+    residentialGfa: num(inputs, "residential_gfa", 45000),
+    commercialGfa: num(inputs, "commercial_gfa", 18000),
+    officeGfa: num(inputs, "office_gfa", 24000),
+    civicGfa: num(inputs, "civic_gfa", 9000),
+    parkAreaM2: num(inputs, "park_area_m2", 16000),
+    siteAreaM2: num(inputs, "site_area_m2", 120000),
+  });
+  return {
+    shannon_entropy: fv(r.shannonEntropy),
+    jobs_housing_ratio: fv(r.jobsHousingRatio),
+    net_far: fv(r.netFar),
+    green_per_capita_m2: fv(r.greenPerCapitaM2),
+    city15_score: fv(r.city15Score),
+  };
+}
+
+function todDistrictMasterplanOutputs(inputs: Inputs): Record<string, PinValue> {
+  const r = generateTodDistrictMasterplan({
+    siteW: num(inputs, "site_w", 360),
+    siteD: num(inputs, "site_d", 280),
+    targetFar: num(inputs, "target_far", 3.2),
+    gridCols: int(inputs, "grid_cols", 6),
+    gridRows: int(inputs, "grid_rows", 4),
+    parkRatio: num(inputs, "park_ratio", 0.22),
+  });
+  return {
+    geometry: { kind: "Geometry", value: r.mesh },
+    heatmap: { kind: "Geometry", value: r.heatmapMesh },
+    greenways: { kind: "CurveList", value: r.greenwayCurves },
+    achieved_far: fv(r.achievedFar),
+    city15_score: fv(r.city15Score),
+    pct_within_10min: fv(r.pctWithin10Min),
+    total_gfa_m2: fv(r.totalGfaM2),
+  };
+}
+
+function transitCorridorBlocksOutputs(inputs: Inputs): Record<string, PinValue> {
+  const r = generateTransitCorridorBlocks({
+    corridorLength: num(inputs, "corridor_length", 320),
+    corridorWidth: num(inputs, "corridor_width", 140),
+    stationSpacing: num(inputs, "station_spacing", 160),
+    maxFloors: int(inputs, "max_floors", 18),
+    streetWidth: num(inputs, "street_width", 24),
+  });
+  return {
+    geometry: { kind: "Geometry", value: r.mesh },
+    heatmap: { kind: "Geometry", value: r.heatmapMesh },
+    corridor_axis: { kind: "CurveList", value: r.corridorCurves },
+    mean_walk_min: fv(r.meanWalkMin),
+    total_gfa_m2: fv(r.totalGfaM2),
+    station_count: iv(r.stationCount),
+  };
+}
+
 export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "solid.boolean_split", "solid.chamfer_edge", "solid.ellipsoid", "solid.fillet_edge",
   "solid.pyramid", "solid.shell", "solid.tcone", "solid.tube",
@@ -4191,6 +4273,8 @@ export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "solid.topo_opt_cantilever",
   "math.sabine_eyring_rt60", "math.auditorium_raytrace",
   "solid.concert_hall_shell", "solid.acoustic_canopy_array",
+  "math.isochrone_walkshed", "math.land_use_entropy",
+  "solid.tod_district_masterplan", "solid.transit_corridor_blocks",
 ]);
 
 export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, PinValue> | null {
@@ -4828,6 +4912,15 @@ export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, Pin
       return concertHallShellOutputs(inputs);
     case "solid.acoustic_canopy_array":
       return acousticCanopyArrayOutputs(inputs);
+    /* ---- Q-30B-Core: 15-Minute City (254-node parity) ---- */
+    case "math.isochrone_walkshed":
+      return isochroneWalkshedOutputs(inputs);
+    case "math.land_use_entropy":
+      return landUseEntropyOutputs(inputs);
+    case "solid.tod_district_masterplan":
+      return todDistrictMasterplanOutputs(inputs);
+    case "solid.transit_corridor_blocks":
+      return transitCorridorBlocksOutputs(inputs);
     default:
       return null;
   }

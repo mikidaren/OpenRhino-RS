@@ -30,7 +30,8 @@ export type ShowcaseId =
   | "solar_courtyard"
   | "tower_core_plan"
   | "funicular_vault"
-  | "concert_hall_acoustics";
+  | "concert_hall_acoustics"
+  | "fifteen_min_district";
 
 /* ------------------------------------------------------------------ */
 /* Tiny graph builder so the four demos stay terse and wire-safe      */
@@ -1677,6 +1678,49 @@ export function buildConcertHallAcousticsShowcase(): BlueprintGraph {
   );
 }
 
+/* 16. Q-30B-Core 15-Minute District: solid.tod_district_masterplan      */
+/*     (TOD massing + Viridis walkshed heatmap + greenway curves)        */
+/* ===================================================================== */
+
+export function buildFifteenMinDistrictShowcase(): BlueprintGraph {
+  const b = createBuilder();
+  const vps: string[] = [];
+  const addViewport = (id: string, label: string, layer: string, r: number, g: number, bl: number, src: string): void => {
+    vps.push(viewport(b, id, 2400, label, label, layer, r, g, bl));
+    b.wire(src, "geometry", id, "geometry");
+  };
+
+  // Parametric TOD district (360 x 280 m site, target FAR 3.2, 6 x 4 grid, 22% parks).
+  b.node("tod", "solid.tod_district_masterplan", 900, null, {
+    site_w: fv(360),
+    site_d: fv(280),
+    target_far: fv(3.2),
+    grid_cols: iv(6),
+    grid_rows: iv(4),
+    park_ratio: fv(0.22),
+  });
+  const todCol = coloured(b, "tod_color", 1200, "tod", "geometry", 186, 198, 212, "TodDistrictMassing");
+  const todPbr = pbr(b, "tod_pbr", 1350, todCol, "geometry", 0.9, 0.6, 0.05, "TodDistrictMassing");
+  addViewport("vp_tod", "TodDistrictMassing", "Urban 15-Min", 186, 198, 212, todPbr);
+
+  // Viridis walkshed heatmap emitted by the same node.
+  const hmCol = coloured(b, "tod_heatmap_color", 1200, "tod", "heatmap", 34, 197, 94, "WalkshedIsochroneHeatmap");
+  const hmPbr = pbr(b, "tod_heatmap_pbr", 1350, hmCol, "geometry", 0.85, 0.5, 0, "WalkshedIsochroneHeatmap");
+  addViewport("vp_tod_heatmap", "WalkshedIsochroneHeatmap", "Analysis", 34, 197, 94, hmPbr);
+
+  // output.curve: preview the greenway axes themselves.
+  b.node("vp_greenways", "output.curve_preview", 2400, "GreenwayAxes", {});
+  b.wire("tod", "greenways", "vp_greenways", "curve");
+  vps.push("vp_greenways");
+
+  b.execChain(vps);
+  return toGraph(
+    "showcase_v9_fifteen_min_district",
+    "15-Minute District — a Q-30B-Core solid.tod_district_masterplan TOD district (360 x 280 m, target FAR 3.2, 6 x 4 grid, 22% parks) with its Viridis walkshed heatmap and greenway curves previewed alongside.",
+    b,
+  );
+}
+
 export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
   switch (id) {
     case "kinetic":
@@ -1709,5 +1753,7 @@ export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
       return buildFunicularVaultShowcase();
     case "concert_hall_acoustics":
       return buildConcertHallAcousticsShowcase();
+    case "fifteen_min_district":
+      return buildFifteenMinDistrictShowcase();
   }
 }

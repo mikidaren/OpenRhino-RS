@@ -33,6 +33,10 @@ use openrhino_geom::acoustics_v9::{
     compute_auditorium_raytrace, compute_sabine_eyring_rt60, generate_acoustic_canopy_array,
     generate_concert_hall_shell,
 };
+use openrhino_geom::urban_15min_v9::{
+    compute_isochrone_walkshed, compute_land_use_entropy, generate_tod_district_masterplan,
+    generate_transit_corridor_blocks,
+};
 use openrhino_geom::solar_and_data_v9::compute_solar_position;
 use openrhino_geom::space_syntax_v9::{compute_vga_analysis, generate_commercial_floorplan};
 use openrhino_geom::una_urban_v9::{
@@ -3856,6 +3860,162 @@ impl SceneDoc {
                 self.curves.extend(result.rays);
                 Ok(format!(
                     "Created AcousticCanopy span_x={span_x} span_y={span_y} mount_height={mount_height} panel_rows={panel_rows} panel_cols={panel_cols} target_focus_y={target_focus_y} coverage_uniformity={coverage_uniformity:.4} mean_gain_db={mean_gain_db:.4} rays={ray_count} triangles={mesh_tris} heatmap_triangles={heatmap_tris}"
+                ))
+            }
+            "walkshedisochrone" | "walkshed_isochrone" => {
+                // `WalkshedIsochrone [width] [depth] [cols] [rows]
+                // [walk_speed_mps] [transit_stops]` — 15-minute walkshed
+                // heatmap, 5/10/15-minute coverage and contours.
+                let width = parsed.num(0, &["width", "w"], 600.0)?;
+                let depth = parsed.num(1, &["depth", "d"], 480.0)?;
+                let cols = arch_count(&parsed, 2, &["cols"], 16)?.clamp(4, 32);
+                let rows = arch_count(&parsed, 3, &["rows"], 12)?.clamp(4, 24);
+                let walk_speed_mps =
+                    parsed.num(4, &["walk_speed_mps", "walk_speed", "speed"], 1.35)?;
+                let transit_stops =
+                    arch_count(&parsed, 5, &["transit_stops", "stops"], 2)?.clamp(1, 6);
+                require_positive("WalkshedIsochrone width", width)?;
+                require_positive("WalkshedIsochrone depth", depth)?;
+                require_positive("WalkshedIsochrone walk_speed_mps", walk_speed_mps)?;
+                let report = compute_isochrone_walkshed(
+                    width,
+                    depth,
+                    cols,
+                    rows,
+                    walk_speed_mps,
+                    transit_stops,
+                );
+                let pct_within_5min = report.pct_within_5min;
+                let pct_within_10min = report.pct_within_10min;
+                let pct_within_15min = report.pct_within_15min;
+                let mean_walk_min = report.mean_walk_min;
+                let walk_cells = report.walk_time_min.len();
+                let contour_count = report.contours.len();
+                let heatmap_tris = report.heatmap_mesh.triangle_count();
+                self.meshes.push(report.heatmap_mesh);
+                self.curves.extend(report.contours);
+                Ok(format!(
+                    "Created WalkshedIsochrone width={width} depth={depth} cols={cols} rows={rows} walk_speed_mps={walk_speed_mps} transit_stops={transit_stops} cells={walk_cells} pct_within_5min={pct_within_5min:.4} pct_within_10min={pct_within_10min:.4} pct_within_15min={pct_within_15min:.4} mean_walk_min={mean_walk_min:.4} contours={contour_count} heatmap_triangles={heatmap_tris}"
+                ))
+            }
+            "landuseentropy" | "land_use_entropy" => {
+                // `LandUseEntropy [residential_gfa] [commercial_gfa]
+                // [office_gfa] [civic_gfa] [park_area_m2] [site_area_m2]`
+                // — Shannon entropy, jobs-housing balance and city15 score.
+                let residential_gfa =
+                    parsed.num(0, &["residential_gfa", "residential"], 45000.0)?;
+                let commercial_gfa =
+                    parsed.num(1, &["commercial_gfa", "commercial"], 18000.0)?;
+                let office_gfa = parsed.num(2, &["office_gfa", "office"], 24000.0)?;
+                let civic_gfa = parsed.num(3, &["civic_gfa", "civic"], 9000.0)?;
+                let park_area_m2 = parsed.num(4, &["park_area_m2", "park"], 16000.0)?;
+                let site_area_m2 = parsed.num(5, &["site_area_m2", "site_area", "site"], 120000.0)?;
+                require_positive("LandUseEntropy site_area_m2", site_area_m2)?;
+                for (label, value) in [
+                    ("residential_gfa", residential_gfa),
+                    ("commercial_gfa", commercial_gfa),
+                    ("office_gfa", office_gfa),
+                    ("civic_gfa", civic_gfa),
+                    ("park_area_m2", park_area_m2),
+                ] {
+                    if !value.is_finite() || value < 0.0 {
+                        return Err(format!(
+                            "LandUseEntropy {label} must be a non-negative number, got {value}"
+                        ));
+                    }
+                }
+                let report = compute_land_use_entropy(
+                    residential_gfa,
+                    commercial_gfa,
+                    office_gfa,
+                    civic_gfa,
+                    park_area_m2,
+                    site_area_m2,
+                );
+                Ok(format!(
+                    "Created LandUseEntropy residential_gfa={residential_gfa} commercial_gfa={commercial_gfa} office_gfa={office_gfa} civic_gfa={civic_gfa} park_area_m2={park_area_m2} site_area_m2={site_area_m2} shannon_entropy={:.4} jobs_housing_ratio={:.4} net_far={:.4} green_per_capita_m2={:.4} city15_score={:.4}",
+                    report.shannon_entropy,
+                    report.jobs_housing_ratio,
+                    report.net_far,
+                    report.green_per_capita_m2,
+                    report.city15_score,
+                ))
+            }
+            "todmasterplan" | "tod_masterplan" => {
+                // `TodMasterplan [site_w] [site_d] [target_far] [grid_cols]
+                // [grid_rows] [park_ratio]` — TOD district masterplan with
+                // greenways, walk-time heatmap and city15 scoring.
+                let site_w = parsed.num(0, &["site_w", "width", "w"], 360.0)?;
+                let site_d = parsed.num(1, &["site_d", "depth", "d"], 280.0)?;
+                let target_far = parsed.num(2, &["target_far", "far"], 3.2)?;
+                let grid_cols = arch_count(&parsed, 3, &["grid_cols", "cols"], 6)?.clamp(4, 32);
+                let grid_rows = arch_count(&parsed, 4, &["grid_rows", "rows"], 4)?.clamp(4, 24);
+                let park_ratio = parsed.num(5, &["park_ratio", "park"], 0.22)?;
+                require_positive("TodMasterplan site_w", site_w)?;
+                require_positive("TodMasterplan site_d", site_d)?;
+                require_positive("TodMasterplan target_far", target_far)?;
+                if !park_ratio.is_finite() || !(0.0..=0.6).contains(&park_ratio) {
+                    return Err(format!(
+                        "TodMasterplan park_ratio must be within 0..=0.6, got {park_ratio}"
+                    ));
+                }
+                let result = generate_tod_district_masterplan(
+                    site_w,
+                    site_d,
+                    target_far,
+                    grid_cols,
+                    grid_rows,
+                    park_ratio,
+                );
+                let achieved_far = result.achieved_far;
+                let city15_score = result.city15_score;
+                let pct_within_10min = result.pct_within_10min;
+                let total_gfa_m2 = result.total_gfa_m2;
+                let mesh_tris = result.mesh.triangle_count();
+                let heatmap_tris = result.heatmap_mesh.triangle_count();
+                let greenway_count = result.greenways.len();
+                self.meshes.push(result.mesh);
+                self.meshes.push(result.heatmap_mesh);
+                self.curves.extend(result.greenways);
+                Ok(format!(
+                    "Created TodMasterplan site_w={site_w} site_d={site_d} target_far={target_far} grid_cols={grid_cols} grid_rows={grid_rows} park_ratio={park_ratio} achieved_far={achieved_far:.4} city15_score={city15_score:.4} pct_within_10min={pct_within_10min:.4} total_gfa_m2={total_gfa_m2:.4} greenways={greenway_count} triangles={mesh_tris} heatmap_triangles={heatmap_tris}"
+                ))
+            }
+            "transitcorridor" | "transit_corridor" => {
+                // `TransitCorridor [corridor_length] [corridor_width]
+                // [station_spacing] [max_floors] [street_width]` — linear
+                // transit corridor blocks, stations and catchment heatmap.
+                let corridor_length =
+                    parsed.num(0, &["corridor_length", "length"], 320.0)?;
+                let corridor_width = parsed.num(1, &["corridor_width", "width"], 140.0)?;
+                let station_spacing =
+                    parsed.num(2, &["station_spacing", "spacing"], 160.0)?;
+                let max_floors =
+                    arch_count(&parsed, 3, &["max_floors", "floors"], 18)?.clamp(1, 40);
+                let street_width =
+                    parsed.num(4, &["street_width", "street"], 24.0)?;
+                require_positive("TransitCorridor corridor_length", corridor_length)?;
+                require_positive("TransitCorridor corridor_width", corridor_width)?;
+                require_positive("TransitCorridor station_spacing", station_spacing)?;
+                require_positive("TransitCorridor street_width", street_width)?;
+                let result = generate_transit_corridor_blocks(
+                    corridor_length,
+                    corridor_width,
+                    station_spacing,
+                    max_floors,
+                    street_width,
+                );
+                let mean_walk_min = result.mean_walk_min;
+                let total_gfa_m2 = result.total_gfa_m2;
+                let station_count = result.station_count;
+                let mesh_tris = result.mesh.triangle_count();
+                let heatmap_tris = result.heatmap_mesh.triangle_count();
+                let axis_count = result.corridor_axis.len();
+                self.meshes.push(result.mesh);
+                self.meshes.push(result.heatmap_mesh);
+                self.curves.extend(result.corridor_axis);
+                Ok(format!(
+                    "Created TransitCorridor corridor_length={corridor_length} corridor_width={corridor_width} station_spacing={station_spacing} max_floors={max_floors} street_width={street_width} station_count={station_count} mean_walk_min={mean_walk_min:.4} total_gfa_m2={total_gfa_m2:.4} corridor_axis={axis_count} triangles={mesh_tris} heatmap_triangles={heatmap_tris}"
                 ))
             }
             "diagrid" => {
@@ -8519,6 +8679,108 @@ mod tests {
         assert!(SceneDoc::default().apply_command("AcousticCanopy 0").is_err());
         assert!(SceneDoc::default()
             .apply_command("AcousticCanopy 22 18 0")
+            .is_err());
+    }
+
+    #[test]
+    fn cli_walkshedisochrone_builds_heatmap_and_contours() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "WalkshedIsochrone");
+        assert!(message.contains("WalkshedIsochrone"), "{message}");
+        assert!(message.contains("pct_within_5min="), "{message}");
+        assert!(message.contains("pct_within_10min="), "{message}");
+        assert!(message.contains("pct_within_15min="), "{message}");
+        assert!(message.contains("mean_walk_min="), "{message}");
+        assert_eq!(doc.meshes.len(), 1);
+        assert!(doc.meshes[0].triangle_count() > 0);
+        assert!(doc.meshes[0].heatmap_meta.is_some());
+        assert!(!doc.curves.is_empty());
+
+        let mut alias_doc = SceneDoc::default();
+        let alias_message = cli_message(&mut alias_doc, "walkshed_isochrone 800 600 20 16 1.2 3");
+        assert!(alias_message.contains("WalkshedIsochrone"), "{alias_message}");
+        assert_eq!(alias_doc.meshes.len(), 1);
+        assert!(!alias_doc.curves.is_empty());
+
+        assert!(SceneDoc::default().apply_command("WalkshedIsochrone 0").is_err());
+        assert!(SceneDoc::default()
+            .apply_command("WalkshedIsochrone 600 480 16 12 0")
+            .is_err());
+    }
+
+    #[test]
+    fn cli_landuseentropy_reports_city15_score() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "LandUseEntropy");
+        assert!(message.contains("LandUseEntropy"), "{message}");
+        assert!(message.contains("shannon_entropy="), "{message}");
+        assert!(message.contains("jobs_housing_ratio="), "{message}");
+        assert!(message.contains("net_far="), "{message}");
+        assert!(message.contains("green_per_capita_m2="), "{message}");
+        assert!(message.contains("city15_score="), "{message}");
+        assert_eq!(doc.meshes.len(), 0);
+        assert_eq!(doc.curves.len(), 0);
+
+        let mut alias_doc = SceneDoc::default();
+        let alias_message =
+            cli_message(&mut alias_doc, "land_use_entropy 60000 20000 30000 12000 20000 150000");
+        assert!(alias_message.contains("LandUseEntropy"), "{alias_message}");
+        assert_eq!(alias_doc.meshes.len(), 0);
+
+        assert!(SceneDoc::default()
+            .apply_command("LandUseEntropy 45000 18000 24000 9000 16000 0")
+            .is_err());
+        assert!(SceneDoc::default()
+            .apply_command("LandUseEntropy -100")
+            .is_err());
+    }
+
+    #[test]
+    fn cli_todmasterplan_builds_district_and_greenways() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "TodMasterplan");
+        assert!(message.contains("TodMasterplan"), "{message}");
+        assert!(message.contains("achieved_far="), "{message}");
+        assert!(message.contains("city15_score="), "{message}");
+        assert!(message.contains("pct_within_10min="), "{message}");
+        assert!(message.contains("total_gfa_m2="), "{message}");
+        assert_eq!(doc.meshes.len(), 2);
+        assert!(doc.meshes.iter().all(|m| m.triangle_count() > 0));
+        assert!(!doc.curves.is_empty());
+
+        let mut alias_doc = SceneDoc::default();
+        let alias_message = cli_message(&mut alias_doc, "tod_masterplan 480 360 3.5 8 6 0.25");
+        assert!(alias_message.contains("TodMasterplan"), "{alias_message}");
+        assert_eq!(alias_doc.meshes.len(), 2);
+        assert!(!alias_doc.curves.is_empty());
+
+        assert!(SceneDoc::default().apply_command("TodMasterplan 0").is_err());
+        assert!(SceneDoc::default()
+            .apply_command("TodMasterplan 360 280 3.2 6 4 0.9")
+            .is_err());
+    }
+
+    #[test]
+    fn cli_transitcorridor_builds_blocks_and_stations() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "TransitCorridor");
+        assert!(message.contains("TransitCorridor"), "{message}");
+        assert!(message.contains("station_count="), "{message}");
+        assert!(message.contains("mean_walk_min="), "{message}");
+        assert!(message.contains("total_gfa_m2="), "{message}");
+        assert_eq!(doc.meshes.len(), 2);
+        assert!(doc.meshes.iter().all(|m| m.triangle_count() > 0));
+        assert!(!doc.curves.is_empty());
+
+        let mut alias_doc = SceneDoc::default();
+        let alias_message = cli_message(&mut alias_doc, "transit_corridor 480 200 120 22 28");
+        assert!(alias_message.contains("TransitCorridor"), "{alias_message}");
+        assert_eq!(alias_doc.meshes.len(), 2);
+        assert!(!alias_doc.curves.is_empty());
+
+        assert!(SceneDoc::default().apply_command("TransitCorridor 0").is_err());
+        assert!(SceneDoc::default()
+            .apply_command("TransitCorridor 320 140 0")
             .is_err());
     }
 

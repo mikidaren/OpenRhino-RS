@@ -573,7 +573,7 @@ export default function App() {
   /* Q-24B: Plug-in Manager open state + enabled plug-in count for the
      status-bar Plugins chip (officials default to enabled = 5). */
   const [pluginManagerOpen, setPluginManagerOpen] = useState(false);
-  const [enabledPluginCount, setEnabledPluginCount] = useState(6);
+  const [enabledPluginCount, setEnabledPluginCount] = useState(7);
 
   const [logs, setLogs] = useState<CommandLogEntry[]>([]);
   const [activePrompt, setActivePrompt] = useState<ActivePromptState | null>(null);
@@ -1066,7 +1066,9 @@ export default function App() {
                                     ? "funicular_vault"
                                     : cmd === "ShowcaseConcertHallAcoustics" || cmd === "concert_hall_acoustics"
                                       ? "concert_hall_acoustics"
-                                      : null;
+                                      : cmd === "ShowcaseFifteenMinDistrict" || cmd === "fifteen_min_district"
+                                        ? "fifteen_min_district"
+                                        : null;
       if (!id) return false;
       const { getShowcaseBlueprint } = await import("./core/blueprint/showcase");
       const showcaseGraph = getShowcaseBlueprint(id);
@@ -1139,6 +1141,9 @@ export default function App() {
           break;
         case "concert_hall_acoustics":
           void loadShowcase("ShowcaseConcertHallAcoustics");
+          break;
+        case "fifteen_min_district":
+          void loadShowcase("ShowcaseFifteenMinDistrict");
           break;
       }
     },
@@ -1736,7 +1741,12 @@ export default function App() {
       const isConcertHall = cmd === "concerthall";
       const isAcousticCanopy = cmd === "acousticcanopy";
       const isShowcaseConcertHallAcoustics = cmd === "showcaseconcerthallacoustics";
-      if (!isManager && !isCluster && !isUna && !isOptimize && !isFloorplan && !isVga && !isSolarRadiation && !isWindCanyon && !isSolarCourtyard && !isEgressAnalyze && !isDaylightDepth && !isTowerCorePlan && !isParkingLayout && !isShowcaseTowerCorePlan && !isTrussFea && !isFunicularVault && !isTimberGridshell && !isTopoOptCantilever && !isEmbodiedCarbon && !isShowcaseFunicularVault && !isSabineRt60 && !isAuditoriumRaytrace && !isConcertHall && !isAcousticCanopy && !isShowcaseConcertHallAcoustics) return false;
+      const isWalkshedIsochrone = cmd === "walkshedisochrone";
+      const isLandUseEntropy = cmd === "landuseentropy";
+      const isTodMasterplan = cmd === "todmasterplan";
+      const isTransitCorridor = cmd === "transitcorridor";
+      const isShowcaseFifteenMinDistrict = cmd === "showcasefifteenmindistrict";
+      if (!isManager && !isCluster && !isUna && !isOptimize && !isFloorplan && !isVga && !isSolarRadiation && !isWindCanyon && !isSolarCourtyard && !isEgressAnalyze && !isDaylightDepth && !isTowerCorePlan && !isParkingLayout && !isShowcaseTowerCorePlan && !isTrussFea && !isFunicularVault && !isTimberGridshell && !isTopoOptCantilever && !isEmbodiedCarbon && !isShowcaseFunicularVault && !isSabineRt60 && !isAuditoriumRaytrace && !isConcertHall && !isAcousticCanopy && !isShowcaseConcertHallAcoustics && !isWalkshedIsochrone && !isLandUseEntropy && !isTodMasterplan && !isTransitCorridor && !isShowcaseFifteenMinDistrict) return false;
       const parsedOpts: Record<string, string> = { ...(options ?? {}) };
       for (const match of rawArgs.matchAll(/([A-Za-z_][\w]*)=([^\s;]+)/g)) {
         const key = match[1] as string;
@@ -1778,6 +1788,10 @@ export default function App() {
         if (!registry.has("acoustics-odeon")) {
           const ao = await import("./plugins/acousticsOdeonPlugin");
           registry.register(ao.acousticsOdeonPlugin);
+        }
+        if (!registry.has("urban-15min-city")) {
+          const u15 = await import("./plugins/urban15MinCityPlugin");
+          registry.register(u15.urban15MinPlugin);
         }
       };
       if (isManager) {
@@ -2039,6 +2053,10 @@ export default function App() {
         await loadShowcase("concert_hall_acoustics");
         return true;
       }
+      if (isShowcaseFifteenMinDistrict) {
+        await loadShowcase("fifteen_min_district");
+        return true;
+      }
       if (isSabineRt60 || isAuditoriumRaytrace || isConcertHall || isAcousticCanopy) {
         await registerOfficials();
         if (!registry.isEnabled("acoustics-odeon")) {
@@ -2114,6 +2132,85 @@ export default function App() {
           "result",
           `AcousticCanopy: coverageUniformity ${out.coverageUniformity.toFixed(3)}, meanGainDb ${out.meanGainDb.toFixed(1)} ` +
             `— canopy, gain heatmap and rays added to the scene.`,
+        );
+        return true;
+      }
+      if (isWalkshedIsochrone || isLandUseEntropy || isTodMasterplan || isTransitCorridor) {
+        await registerOfficials();
+        if (!registry.isEnabled("urban-15min-city")) {
+          log("error", "15-Minute City & TOD Morphology plug-in is disabled — enable it in the Plug-in Manager (PlugInManager).");
+          return true;
+        }
+        const u15 = await import("./plugins/urban15MinCityPlugin");
+        if (isWalkshedIsochrone) {
+          const r = u15.computeIsochroneWalkshed({
+            width: optNum(["Width"], 600),
+            depth: optNum(["Depth"], 480),
+            cols: Math.trunc(optNum(["Cols"], 16)),
+            rows: Math.trunc(optNum(["Rows"], 12)),
+            walkSpeedMps: optNum(["WalkSpeed"], 1.35),
+            transitStops: Math.trunc(optNum(["TransitStops"], 2)),
+          });
+          finishCreatedMesh(r.heatmapMesh, "15-Min Walkshed Heatmap");
+          for (const curve of r.contourCurves) finishCreatedCurve(curve, curve.name || "Walkshed Isochrone");
+          log(
+            "result",
+            `WalkshedIsochrone: meanWalkMin ${r.meanWalkMin.toFixed(1)}, pctWithin5Min ${r.pctWithin5Min.toFixed(1)}%, ` +
+              `pctWithin10Min ${r.pctWithin10Min.toFixed(1)}%, pctWithin15Min ${r.pctWithin15Min.toFixed(1)}% ` +
+              `(walkTimeMin cells ${r.walkTimeMin.length}) — Viridis walkshed heatmap and 5/10/15-min contours added to the scene.`,
+          );
+          return true;
+        }
+        if (isLandUseEntropy) {
+          const r = u15.computeLandUseEntropy({
+            residentialGfa: optNum(["Residential"], 45000),
+            commercialGfa: optNum(["Commercial"], 18000),
+            officeGfa: optNum(["Office"], 24000),
+            civicGfa: optNum(["Civic"], 9000),
+            parkAreaM2: optNum(["Park"], 16000),
+            siteAreaM2: optNum(["SiteArea"], 120000),
+          });
+          log(
+            "result",
+            `LandUseEntropy: shannonEntropy ${r.shannonEntropy.toFixed(3)}, jobsHousingRatio ${r.jobsHousingRatio.toFixed(2)}, ` +
+              `netFar ${r.netFar.toFixed(2)}, greenPerCapitaM2 ${r.greenPerCapitaM2.toFixed(1)}, city15Score ${r.city15Score.toFixed(1)}/100.`,
+          );
+          return true;
+        }
+        if (isTodMasterplan) {
+          const r = u15.generateTodDistrictMasterplan({
+            siteW: optNum(["SiteW"], 360),
+            siteD: optNum(["SiteD"], 280),
+            targetFar: optNum(["TargetFar", "Far"], 3.2),
+            gridCols: Math.trunc(optNum(["GridCols"], 6)),
+            gridRows: Math.trunc(optNum(["GridRows"], 4)),
+            parkRatio: optNum(["ParkRatio"], 0.22),
+          });
+          finishCreatedMesh(r.mesh, "TOD District Masterplan");
+          finishCreatedMesh(r.heatmapMesh, "TOD Walkshed Heatmap");
+          for (const curve of r.greenwayCurves) finishCreatedCurve(curve, curve.name || "Greenway");
+          log(
+            "result",
+            `TodMasterplan: achievedFar ${r.achievedFar.toFixed(2)}, city15Score ${r.city15Score.toFixed(1)}/100, ` +
+              `pctWithin10Min ${r.pctWithin10Min.toFixed(1)}%, totalGfaM2 ${r.totalGfaM2.toFixed(0)} ` +
+              `— masterplan, walkshed heatmap and greenways added to the scene.`,
+          );
+          return true;
+        }
+        const r = u15.generateTransitCorridorBlocks({
+          corridorLength: optNum(["Length"], 320),
+          corridorWidth: optNum(["Width"], 140),
+          stationSpacing: optNum(["StationSpacing"], 160),
+          maxFloors: Math.trunc(optNum(["MaxFloors"], 18)),
+          streetWidth: optNum(["StreetWidth"], 24),
+        });
+        finishCreatedMesh(r.mesh, "Transit Corridor Blocks");
+        finishCreatedMesh(r.heatmapMesh, "Station Catchment Heatmap");
+        for (const curve of r.corridorCurves) finishCreatedCurve(curve, curve.name || "Transit Corridor");
+        log(
+          "result",
+          `TransitCorridor: stationCount ${r.stationCount}, meanWalkMin ${r.meanWalkMin.toFixed(1)}, totalGfaM2 ${r.totalGfaM2.toFixed(0)} ` +
+            `— corridor, Turbo catchment heatmap and station curves added to the scene.`,
         );
         return true;
       }
@@ -8348,7 +8445,8 @@ export default function App() {
         name === "ShowcaseSolarCourtyard" ||
         name === "ShowcaseTowerCorePlan" ||
         name === "ShowcaseFunicularVault" ||
-        name === "ShowcaseConcertHallAcoustics"
+        name === "ShowcaseConcertHallAcoustics" ||
+        name === "ShowcaseFifteenMinDistrict"
       ) {
         await loadShowcase(name);
         return;
@@ -8506,7 +8604,9 @@ export default function App() {
                                     ? "ShowcaseFunicularVault"
                                     : showcaseToken.toLowerCase() === "showcaseconcerthallacoustics"
                                       ? "ShowcaseConcertHallAcoustics"
-                                      : null;
+                                      : showcaseToken.toLowerCase() === "showcasefifteenmindistrict"
+                                        ? "ShowcaseFifteenMinDistrict"
+                                        : null;
       if (showcaseCmd) {
         log("command", text);
         setLastCommand(showcaseCmd);
@@ -8621,7 +8721,12 @@ export default function App() {
           pluginToken === "auditoriumraytrace" ||
           pluginToken === "concerthall" ||
           pluginToken === "acousticcanopy" ||
-          pluginToken === "showcaseconcerthallacoustics"
+          pluginToken === "showcaseconcerthallacoustics" ||
+          pluginToken === "walkshedisochrone" ||
+          pluginToken === "landuseentropy" ||
+          pluginToken === "todmasterplan" ||
+          pluginToken === "transitcorridor" ||
+          pluginToken === "showcasefifteenmindistrict"
         ) {
           log("command", text);
           setLastCommand(showcaseToken);
