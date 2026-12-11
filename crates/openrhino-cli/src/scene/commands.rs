@@ -19,10 +19,12 @@ use openrhino_geom::solid_edit_r6::*;
 use openrhino_nurbs::{
     elmo_rebuild_curve, global_edge_continuity, inflate_curve_2d, nurbs_catenary, nurbs_dev_loft,
     nurbs_drape_surface, nurbs_extract_isocurve, nurbs_hyperbola, nurbs_parabola, nurbs_paraboloid,
-    nurbs_project_curve_to_surface, nurbs_pull_curve_to_surface, nurbs_truncated_pyramid,
+    nurbs_contour_surface, nurbs_project_curve_to_surface, nurbs_pull_curve_to_surface,
+    nurbs_surface_surface_intersect, nurbs_truncated_pyramid,
     nurbs_tween_surfaces, nurbs_variable_fillet_srf, stretch_curve, BrepFace, BrepSolid,
     ControlPoint, NurbsCurve, NurbsSurface, TweenSurfaces, VariableFilletSrf,
 };
+use openrhino_nurbs::ssi_unroll::nurbs_unroll_developable as nurbs_unroll_developable_ssi;
 use openrhino_subd::{
     crease_edges, delete_face, quad_remesh_trimesh, remove_all_creases, scale_face, subd_ellipsoid,
     subd_knife_cut, subd_multipipe, subd_radiate, subd_soft_transform, subd_sweep2,
@@ -2687,6 +2689,64 @@ impl SceneDoc {
                 self.push_nurbs_surface(surface, "VariableFilletSrf");
                 Ok(format!("Created VariableFilletSrf radius={radius} samples={} edge={}", samples_raw as usize, edge_raw as usize))
             }
+            "intersectsrf" | "intersect_srf" => {
+                // `IntersectSrf [tolerance]` intersects the surface pair
+                // (see `surface_pair`) and pushes the intersection curves.
+                let tol = parsed.num(0, &["tolerance", "tol"], 0.01)?;
+                require_positive("IntersectSrf tolerance", tol)?;
+                let (s1, s2) = self.surface_pair();
+                let curves = nurbs_surface_surface_intersect(&s1, &s2, tol)
+                    .map_err(|e| e.to_string())?;
+                let count = curves.len();
+                for curve in curves {
+                    self.push_sampled_nurbs_curve(curve);
+                }
+                Ok(format!("Created {count} IntersectSrf curve(s) tol={tol}"))
+            }
+            "unrollsrf" | "unroll_srf" => {
+                // `UnrollSrf [samples_u] [samples_v]` unrolls the last
+                // surface into the plane z=0 and pushes the flat surface.
+                let su_raw = parsed.num(0, &["samples_u", "u_samples", "u"], 16.0)?;
+                let sv_raw = parsed.num(1, &["samples_v", "v_samples", "v"], 8.0)?;
+                if !su_raw.is_finite() || su_raw < 1.0 || !sv_raw.is_finite() || sv_raw < 1.0 {
+                    return Err("UnrollSrf usage: UnrollSrf [samples_u>=1] [samples_v>=1]".to_string());
+                }
+                let surface = self.last_surface();
+                let (flat, distortion) =
+                    nurbs_unroll_developable_ssi(&surface, su_raw as usize, sv_raw as usize)
+                        .map_err(|e| e.to_string())?;
+                self.push_nurbs_surface(flat, "UnrollSrf");
+                Ok(format!("Created UnrollSrf distortion={distortion}"))
+            }
+            "contournurbs" | "contour_nurbs" => {
+                // `ContourNurbs [spacing] [origin x,y,z] [normal x,y,z]`
+                // (also `spacing=`/`origin=`/`normal=` keys) contours the
+                // last surface at parallel level planes.
+                let origin = parsed
+                    .vec_arg(None, &["origin", "at", "o"])?
+                    .unwrap_or(Vec3::zero());
+                let normal = parsed
+                    .vec_arg(None, &["normal", "n", "axis"])?
+                    .unwrap_or(Vec3::unit_z());
+                let spacing = match kv_num(&parsed, &["spacing", "distance", "dist"])? {
+                    Some(value) => value,
+                    None => parsed
+                        .pos
+                        .iter()
+                        .filter_map(|token| token.parse::<f64>().ok())
+                        .next()
+                        .unwrap_or(1.0),
+                };
+                require_positive("ContourNurbs spacing", spacing)?;
+                let surface = self.last_surface();
+                let curves = nurbs_contour_surface(&surface, origin, normal, spacing)
+                    .map_err(|e| e.to_string())?;
+                let count = curves.len();
+                for curve in curves {
+                    self.push_sampled_nurbs_curve(curve);
+                }
+                Ok(format!("Created {count} ContourNurbs curve(s) spacing={spacing}"))
+            }
             "clippingdrawing" | "clipping_drawing" => {
                 // `ClippingDrawing [origin] [normal] [depth] [out.svg]`
                 // (also `origin=`/`normal=`/`depth=`/`out=`/`name=` keys).
@@ -2849,7 +2909,7 @@ impl SceneDoc {
                  MeshBooleanUnion, MeshBooleanDifference, MeshBooleanIntersection, ClippingDrawing, \
                  Catenary, Parabola, Hyperbola, Drape, DevLoft, Paraboloid, TruncatedPyramid, \
                  SubDEllipsoid, SubDTruncatedCone, Sweep2SubD, Radiate, TweenSurfaces, VariableFilletSrf, \
-                 Project, Pull, ExtractIsoCurve"
+                 Project, Pull, ExtractIsoCurve, IntersectSrf, UnrollSrf, ContourNurbs"
             )),
         }
     }
@@ -4661,5 +4721,95 @@ mod tests {
         assert_eq!(doc.nurbs_solids.len(), solids_before + 1);
         assert!(doc.meshes.last().unwrap().triangle_count() > 0);
         assert!(box_doc().apply_command("VariableFilletSrf 0").is_err());
+    }
+
+    #[test]
+    fn cli_intersect_srf_creates_intersection_curves() {
+        let mut doc = SceneDoc::default();
+        doc.nurbs_solids.push(BrepSolid::from_surface(
+            NurbsSurface::plane(
+                Plane::from_origin_normal(Vec3::zero(), Vec3::unit_z()),
+                8.0,
+                8.0,
+            ),
+            "PlaneA",
+        ));
+        doc.nurbs_solids.push(BrepSolid::from_surface(
+            NurbsSurface::plane(
+                Plane::from_origin_normal(Vec3::zero(), Vec3::unit_x()),
+                8.0,
+                8.0,
+            ),
+            "PlaneB",
+        ));
+        let curves_before = doc.curves.len();
+        let message = doc.apply_command("IntersectSrf 0.01").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("IntersectSrf"), "{message}");
+        assert!(doc.curves.len() > curves_before, "expected intersection curves");
+        for point in doc.curves[curves_before..]
+            .iter()
+            .flat_map(|curve| curve.points.iter())
+        {
+            assert!(point.z.abs() < 1e-3, "off first plane: {point:?}");
+            assert!(point.x.abs() < 1e-3, "off second plane: {point:?}");
+        }
+        assert!(box_doc().apply_command("IntersectSrf 0").is_err());
+    }
+
+    #[test]
+    fn cli_unroll_srf_flattens_last_surface() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Plane 10 10").unwrap();
+        let solids_before = doc.nurbs_solids.len();
+        let message = doc.apply_command("UnrollSrf 8 8").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("UnrollSrf"), "{message}");
+        assert!(message.contains("distortion"), "{message}");
+        assert_eq!(doc.nurbs_solids.len(), solids_before + 1);
+        let flat = &doc.nurbs_solids.last().unwrap().faces[0].surface;
+        let (u0, u1) = flat.domain_u();
+        let (v0, v1) = flat.domain_v();
+        for i in 0..=4 {
+            for j in 0..=4 {
+                let p = flat.evaluate(
+                    u0 + (u1 - u0) * i as f64 / 4.0,
+                    v0 + (v1 - v0) * j as f64 / 4.0,
+                );
+                assert!(p.z.abs() < 1e-9, "unrolled point off z=0: {p:?}");
+            }
+        }
+        assert!(box_doc().apply_command("UnrollSrf 0 8").is_err());
+    }
+
+    #[test]
+    fn cli_contour_nurbs_creates_level_curves() {
+        let mut doc = SceneDoc::default();
+        let profile = NurbsCurve::line(
+            Vec3::new(2.0, 0.0, -2.0),
+            Vec3::new(2.0, 0.0, 2.0),
+        );
+        let cylinder = NurbsSurface::revolve(&profile, Vec3::zero(), Vec3::unit_z(), 360.0);
+        doc.nurbs_solids
+            .push(BrepSolid::from_surface(cylinder, "CylPatch"));
+        let curves_before = doc.curves.len();
+        let message = doc.apply_command("ContourNurbs 1.0").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("ContourNurbs"), "{message}");
+        assert!(doc.curves.len() > curves_before, "expected contour curves");
+        for point in doc.curves[curves_before..]
+            .iter()
+            .flat_map(|curve| curve.points.iter())
+        {
+            let rho = (point.x * point.x + point.y * point.y).sqrt();
+            assert!((rho - 2.0).abs() < 1e-3, "off cylinder rho={rho}: {point:?}");
+        }
+        assert!(box_doc().apply_command("ContourNurbs 0").is_err());
     }
 }

@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Copy,
   Hammer,
   LayoutGrid,
   Maximize,
   Minus,
   Play,
   Plus,
+  Redo2,
   Save,
   Search,
+  Undo2,
   X,
   ZoomIn,
   ZoomOut,
@@ -119,6 +122,94 @@ function uid(prefix: string): string {
 
 function cloneValue(v: PinValue): PinValue {
   return JSON.parse(JSON.stringify(v)) as PinValue;
+}
+
+/* ------------------------------------------------------------------ */
+/* Undo / redo history (Ctrl+Z / Ctrl+Y) + node duplicate (Ctrl+D)     */
+/* ------------------------------------------------------------------ */
+
+export const BLUEPRINT_HISTORY_LIMIT = 50;
+
+export interface BlueprintHistoryState {
+  past: BlueprintGraph[];
+  future: BlueprintGraph[];
+}
+
+export function createBlueprintHistory(): BlueprintHistoryState {
+  return { past: [], future: [] };
+}
+
+export function cloneBlueprintGraph(graph: BlueprintGraph): BlueprintGraph {
+  return JSON.parse(JSON.stringify(graph)) as BlueprintGraph;
+}
+
+/** Push a pre-change snapshot; clears redo, capped at 50 snapshots. */
+export function pushBlueprintSnapshot(
+  history: BlueprintHistoryState,
+  snapshot: BlueprintGraph,
+): BlueprintHistoryState {
+  const past = [...history.past, cloneBlueprintGraph(snapshot)].slice(
+    -BLUEPRINT_HISTORY_LIMIT,
+  );
+  return { past, future: [] };
+}
+
+/**
+ * Pop the newest past snapshot as the new current graph, pushing the
+ * outgoing graph onto the redo stack. No-op (same history reference)
+ * when there is nothing to undo.
+ */
+export function undoBlueprintSnapshot(
+  history: BlueprintHistoryState,
+  currentGraph: BlueprintGraph,
+): { history: BlueprintHistoryState; graph: BlueprintGraph } {
+  if (history.past.length === 0) return { history, graph: currentGraph };
+  const previous = history.past[history.past.length - 1] as BlueprintGraph;
+  const nextHistory: BlueprintHistoryState = {
+    past: history.past.slice(0, -1),
+    future: [cloneBlueprintGraph(currentGraph), ...history.future].slice(
+      0,
+      BLUEPRINT_HISTORY_LIMIT,
+    ),
+  };
+  return { history: nextHistory, graph: cloneBlueprintGraph(previous) };
+}
+
+/** Mirror of undoBlueprintSnapshot for the redo stack. */
+export function redoBlueprintSnapshot(
+  history: BlueprintHistoryState,
+  currentGraph: BlueprintGraph,
+): { history: BlueprintHistoryState; graph: BlueprintGraph } {
+  if (history.future.length === 0) return { history, graph: currentGraph };
+  const next = history.future[0] as BlueprintGraph;
+  const nextHistory: BlueprintHistoryState = {
+    past: [...history.past, cloneBlueprintGraph(currentGraph)].slice(
+      -BLUEPRINT_HISTORY_LIMIT,
+    ),
+    future: history.future.slice(1),
+  };
+  return { history: nextHistory, graph: cloneBlueprintGraph(next) };
+}
+
+/** Clone a node (deep-copied params) offset by (+28, +28). */
+export function duplicateBlueprintNode(
+  graph: BlueprintGraph,
+  nodeId: string,
+  newNodeId: string = uid("node"),
+): { graph: BlueprintGraph; nodeId: string | null } {
+  const source = graph.nodes.find((n) => n.id === nodeId);
+  if (!source) return { graph, nodeId: null };
+  const copy: NodeInstance = {
+    id: newNodeId,
+    kind: source.kind,
+    position: [source.position[0] + 28, source.position[1] + 28],
+    params: JSON.parse(JSON.stringify(source.params)) as Record<string, PinValue>,
+    label: source.label,
+  };
+  return {
+    graph: { ...graph, nodes: [...graph.nodes, copy] },
+    nodeId: newNodeId,
+  };
 }
 
 function paramNumber(node: NodeInstance, pinId: string): number | null {
@@ -682,6 +773,54 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   zoomRef.current = zoom;
   const onGraphChangeRef = useRef(onGraphChange);
   onGraphChangeRef.current = onGraphChange;
+  const selectedNodeIdRef = useRef(selectedNodeId);
+  selectedNodeIdRef.current = selectedNodeId;
+
+  /* Undo/redo history: snapshots of the graph before each change burst. */
+  const [history, setHistory] = useState<BlueprintHistoryState>(() => createBlueprintHistory());
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  const applyingHistoryRef = useRef(false);
+  const lastGraphRef = useRef(graph);
+  const lastHistoryPushAtRef = useRef(0);
+
+  const undoBlueprint = useCallback(() => {
+    const { history: nextHistory, graph: previous } = undoBlueprintSnapshot(
+      historyRef.current,
+      graphRef.current,
+    );
+    if (nextHistory === historyRef.current) return;
+    applyingHistoryRef.current = true;
+    lastGraphRef.current = previous;
+    setHistory(nextHistory);
+    onGraphChangeRef.current(cloneBlueprintGraph(previous));
+    setSelected(null);
+  }, [setSelected]);
+
+  const redoBlueprint = useCallback(() => {
+    const { history: nextHistory, graph: next } = redoBlueprintSnapshot(
+      historyRef.current,
+      graphRef.current,
+    );
+    if (nextHistory === historyRef.current) return;
+    applyingHistoryRef.current = true;
+    lastGraphRef.current = next;
+    setHistory(nextHistory);
+    onGraphChangeRef.current(cloneBlueprintGraph(next));
+    setSelected(null);
+  }, [setSelected]);
+
+  const duplicateNode = useCallback(
+    (nodeId?: string | null) => {
+      const id = nodeId ?? selectedNodeIdRef.current;
+      if (!id) return;
+      const result = duplicateBlueprintNode(graphRef.current, id);
+      if (!result.nodeId || result.graph === graphRef.current) return;
+      onGraphChangeRef.current(result.graph);
+      setSelected(result.nodeId);
+    },
+    [setSelected],
+  );
 
   const specByKind = useMemo(() => {
     const m = new Map<string, NodeSpec>();
@@ -774,6 +913,25 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     raf = requestAnimationFrame(run);
     return () => cancelAnimationFrame(raf);
   }, [graphFitKey, fitView]);
+
+  /* Snapshot the pre-change graph on every edit. Rapid bursts (node
+     drags, slider scrubs, typing) coalesce into one step per 500ms so
+     a single Undo returns to the state before the gesture, not to an
+     intermediate keystroke. Undo/redo-applied graphs are skipped. */
+  useEffect(() => {
+    const previous = lastGraphRef.current;
+    if (applyingHistoryRef.current) {
+      applyingHistoryRef.current = false;
+      lastGraphRef.current = graph;
+      return;
+    }
+    lastGraphRef.current = graph;
+    if (previous === graph) return;
+    const now = Date.now();
+    if (now - lastHistoryPushAtRef.current < 500) return;
+    lastHistoryPushAtRef.current = now;
+    setHistory((h) => pushBlueprintSnapshot(h, previous));
+  }, [graph]);
 
   const updateNodeParam = useCallback((nodeId: string, pinId: string, value: PinValue) => {
     const g = graphRef.current;
@@ -967,11 +1125,27 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       if ((e.key === "Delete" || e.key === "Backspace") && selectedNodeId && !isEditableTarget(e)) {
         e.preventDefault();
         deleteNode(selectedNodeId);
+        return;
+      }
+      /* Undo / redo / duplicate — never hijack typing in a field. */
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !isEditableTarget(e)) {
+        const key = e.key.toLowerCase();
+        if (key === "z") {
+          e.preventDefault();
+          if (e.shiftKey) redoBlueprint();
+          else undoBlueprint();
+        } else if (key === "y") {
+          e.preventDefault();
+          redoBlueprint();
+        } else if (key === "d") {
+          e.preventDefault();
+          duplicateNode();
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedNodeId, deleteNode]);
+  }, [selectedNodeId, deleteNode, undoBlueprint, redoBlueprint, duplicateNode]);
 
   /* ---------------- pointer starters ---------------- */
   const startNodeDrag = (e: React.PointerEvent, node: NodeInstance) => {
@@ -1435,6 +1609,37 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             <span className="bp-switch__knob" />
           </span>
           Auto-Eval {t(language, "bp.autoEval", "")}
+        </button>
+
+        <button
+          type="button"
+          className="bp-btn"
+          onClick={undoBlueprint}
+          disabled={history.past.length === 0}
+          title="Undo (Ctrl+Z)"
+          aria-label="Undo"
+        >
+          <Undo2 size={14} />
+        </button>
+        <button
+          type="button"
+          className="bp-btn"
+          onClick={redoBlueprint}
+          disabled={history.future.length === 0}
+          title="Redo (Ctrl+Y)"
+          aria-label="Redo"
+        >
+          <Redo2 size={14} />
+        </button>
+        <button
+          type="button"
+          className="bp-btn"
+          onClick={() => duplicateNode()}
+          disabled={!selectedNodeId}
+          title="Duplicate selected node (Ctrl+D)"
+          aria-label="Duplicate node"
+        >
+          <Copy size={14} />
         </button>
 
         <span className="bp-toolbar__spacer" />

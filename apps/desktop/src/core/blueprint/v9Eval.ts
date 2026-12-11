@@ -1070,6 +1070,230 @@ function extractIsoCurveFromMesh(inputs: Inputs): CurveData {
 }
 
 /* ===================================================================== */
+/* Q-13A: NURBS SSI / developable unroll / NURBS contour                   */
+/* ===================================================================== */
+
+/** Greedily chain ALL segments into polylines (closed loops get flagged). */
+function chainAllSegments(segs: Array<[Pt, Pt]>, tol: number): Pt[][] {
+  const chains: Pt[][] = [];
+  if (segs.length === 0) return chains;
+  const near = (a: Pt, b: Pt): boolean => lengthPt(subPt(a, b)) <= tol;
+  const unused = new Set(segs.map((_, i) => i));
+  while (unused.size > 0) {
+    const first = unused.values().next().value as number;
+    unused.delete(first);
+    const chain: Pt[] = [copyPt(segs[first][0]), copyPt(segs[first][1])];
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const idx of [...unused]) {
+        const [a, b] = segs[idx] as [Pt, Pt];
+        const end = chain[chain.length - 1] as Pt;
+        const start = chain[0] as Pt;
+        if (near(a, end)) { chain.push(copyPt(b)); unused.delete(idx); grew = true; }
+        else if (near(b, end)) { chain.push(copyPt(a)); unused.delete(idx); grew = true; }
+        else if (near(b, start)) { chain.unshift(copyPt(a)); unused.delete(idx); grew = true; }
+        else if (near(a, start)) { chain.unshift(copyPt(b)); unused.delete(idx); grew = true; }
+      }
+    }
+    if (chain.length >= 2) chains.push(chain);
+  }
+  return chains;
+}
+
+function surfaceSurfaceIntersectCurves(inputs: Inputs): CurveData[] {
+  const aMesh = geomOf(inputs, "geometry_a");
+  const bMesh = geomOf(inputs, "geometry_b");
+  if (aMesh.positions.length === 0 || bMesh.positions.length === 0) return [];
+  const tolIn = num(inputs, "tolerance", 0.01);
+  const tol = Number.isFinite(tolIn) && tolIn > 0 ? tolIn : 0.01;
+  let segs: Array<[Pt, Pt]> = [];
+  try {
+    segs = triTriIntersectionSegments(meshTriPts(aMesh), meshTriPts(bMesh));
+  } catch {
+    segs = [];
+  }
+  const chainTol = Math.max(1e-4, Math.min(tol, 0.05));
+  const curves: CurveData[] = [];
+  for (const chain of chainAllSegments(segs, chainTol)) {
+    let pts: Pt[] = chain;
+    let closed = false;
+    if (pts.length > 2 && lengthPt(subPt(pts[0] as Pt, pts[pts.length - 1] as Pt)) <= chainTol) {
+      closed = true;
+      pts = pts.slice(0, -1);
+    }
+    if (pts.length >= 2) {
+      curves.push({ points: pts.map(toVec3), closed, kind: "Nurbs" });
+    }
+  }
+  return curves;
+}
+
+function meshSurfaceArea(mesh: TriMeshData): number {
+  let total = 0;
+  for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
+    const a = mesh.positions[mesh.indices[i] as number];
+    const b = mesh.positions[mesh.indices[i + 1] as number];
+    const c = mesh.positions[mesh.indices[i + 2] as number];
+    if (!a || !b || !c) continue;
+    total += 0.5 * lengthPt(crossPt(subPt(b, a), subPt(c, a)));
+  }
+  return total;
+}
+
+type Pt2 = [number, number];
+
+/**
+ * Isometric per-triangle unfolding onto z = 0: BFS over welded triangle
+ * adjacency, placing each neighbour rigidly (by its 3D edge lengths) on
+ * the opposite side of the shared edge from its parent triangle.
+ * Every output triangle is congruent to its input triangle, so total
+ * area is preserved exactly (distortion ~ 0) for developable and
+ * non-developable inputs alike; developable surfaces (cylinder, cone,
+ * plane) additionally unfold without cracks along tree adjacencies.
+ */
+function unrollSurface(inputs: Inputs): { geometry: TriMeshData; distortion: number } {
+  const mesh = geomOf(inputs, "geometry");
+  // samples_u / samples_v accepted for Q-13A pin parity; the TS mesh is
+  // already tessellated, so unfolding works directly on its triangles.
+  void clampInt(int(inputs, "samples_u", 16), 2, 256);
+  void clampInt(int(inputs, "samples_v", 8), 2, 256);
+  if (mesh.positions.length === 0 || mesh.indices.length === 0) {
+    return { geometry: copyMeta(mesh, emptyMeshData(mesh.name || "Unrolled Surface")), distortion: 0 };
+  }
+  const { pts, faces } = weldMesh(mesh);
+  const areaIn = meshSurfaceArea(mesh);
+  if (faces.length === 0) {
+    return { geometry: copyMeta(mesh, emptyMeshData(mesh.name || "Unrolled Surface")), distortion: 0 };
+  }
+  const dist3 = (i: number, j: number): number => lengthPt(subPt(pts[i] as Pt, pts[j] as Pt));
+  // Edge map: welded edge key -> incident faces with their opposite vertex.
+  interface EdgeHit { face: number; opp: number; a: number; b: number }
+  const edgeMap = new Map<string, EdgeHit[]>();
+  faces.forEach((face, fi) => {
+    for (let e = 0; e < 3; e += 1) {
+      const a = face[e] as number;
+      const b = face[(e + 1) % 3] as number;
+      const opp = face[(e + 2) % 3] as number;
+      const key = a < b ? `${a}_${b}` : `${b}_${a}`;
+      const arr = edgeMap.get(key) ?? [];
+      arr.push({ face: fi, opp, a, b });
+      edgeMap.set(key, arr);
+    }
+  });
+  const placements: Array<Array<Pt2> | null> = faces.map(() => null);
+  let maxX = 0;
+  const placeOnEdge = (
+    pa: Pt2, pb: Pt2, dac: number, dbc: number, third: Pt2,
+  ): Pt2 => {
+    const ex = pb[0] - pa[0];
+    const ey = pb[1] - pa[1];
+    const dab = Math.hypot(ex, ey);
+    if (!(dab > 1e-12)) return [pa[0], pa[1] + dac];
+    const ux = ex / dab;
+    const uy = ey / dab;
+    const along = (dac * dac - dbc * dbc + dab * dab) / (2 * dab);
+    const h = Math.sqrt(Math.max(0, dac * dac - along * along));
+    const bx = pa[0] + ux * along;
+    const by = pa[1] + uy * along;
+    // Perp (-uy, ux); pick the side opposite the parent triangle's 3rd point.
+    const crossThird = ex * (third[1] - pa[1]) - ey * (third[0] - pa[0]);
+    const s = crossThird >= 0 ? -1 : 1;
+    return [bx + s * -uy * h, by + s * ux * h];
+  };
+  for (let root = 0; root < faces.length; root += 1) {
+    if (placements[root]) continue;
+    const offsetX = maxX > 0 ? maxX + 1 : 0;
+    const rf = faces[root] as [number, number, number];
+    const dab = dist3(rf[0], rf[1]);
+    const dac = dist3(rf[0], rf[2]);
+    const dbc = dist3(rf[1], rf[2]);
+    const x2 = dab > 1e-12 ? (dab * dab + dac * dac - dbc * dbc) / (2 * dab) : 0;
+    const y2 = Math.sqrt(Math.max(0, dac * dac - x2 * x2));
+    const rootPlace: Array<Pt2> = [
+      [offsetX, 0],
+      [offsetX + dab, 0],
+      [offsetX + x2, y2],
+    ];
+    placements[root] = rootPlace;
+    maxX = Math.max(maxX, offsetX + dab, offsetX + x2);
+    const queue: number[] = [root];
+    while (queue.length > 0) {
+      const fi = queue.shift() as number;
+      const face = faces[fi] as [number, number, number];
+      const place = placements[fi] as Array<Pt2>;
+      for (let e = 0; e < 3; e += 1) {
+        const a = face[e] as number;
+        const b = face[(e + 1) % 3] as number;
+        const thirdIdx = (e + 2) % 3;
+        const key = a < b ? `${a}_${b}` : `${b}_${a}`;
+        const hits = edgeMap.get(key) ?? [];
+        for (const hit of hits) {
+          if (hit.face === fi || placements[hit.face]) continue;
+          const nface = faces[hit.face] as [number, number, number];
+          const pa = place[face.indexOf(a)] as Pt2;
+          const pb = place[face.indexOf(b)] as Pt2;
+          const third = place[thirdIdx] as Pt2;
+          const pc = placeOnEdge(pa, pb, dist3(a, hit.opp), dist3(b, hit.opp), third);
+          const nplace: Array<Pt2> = nface.map((v) => {
+            if (v === a) return [pa[0], pa[1]];
+            if (v === b) return [pb[0], pb[1]];
+            return [pc[0], pc[1]];
+          });
+          placements[hit.face] = nplace;
+          for (const p of nplace) maxX = Math.max(maxX, p[0]);
+          queue.push(hit.face);
+        }
+      }
+    }
+  }
+  const out = copyMeta(mesh, emptyMeshData(mesh.name || "Unrolled Surface"));
+  out.id = mesh.id;
+  faces.forEach((face, fi) => {
+    const place = placements[fi];
+    if (!place) return;
+    addTri(
+      out,
+      [place[0][0], place[0][1], 0] as Pt,
+      [place[1][0], place[1][1], 0] as Pt,
+      [place[2][0], place[2][1], 0] as Pt,
+    );
+  });
+  const areaOut = meshSurfaceArea(out);
+  const distortion = areaIn > 0 ? Math.abs(areaOut - areaIn) / areaIn : 0;
+  return { geometry: out, distortion };
+}
+
+function nurbsContourCurves(inputs: Inputs): CurveData[] {
+  const mesh = geomOf(inputs, "geometry");
+  if (mesh.positions.length === 0 || mesh.indices.length === 0) return [];
+  const spacing = positiveOr(num(inputs, "spacing", 1), 1);
+  const nPt = normalizePt(toPt(vec(inputs, "normal", { x: 0, y: 0, z: 1 })), [0, 0, 1]);
+  const originPt = toPt(vec(inputs, "origin"));
+  const sOrigin = dotPt(originPt, nPt);
+  let minS = Infinity;
+  let maxS = -Infinity;
+  for (const p of mesh.positions) {
+    const s = dotPt(p, nPt);
+    if (s < minS) minS = s;
+    if (s > maxS) maxS = s;
+  }
+  if (!Number.isFinite(minS) || !Number.isFinite(maxS) || maxS <= minS) return [];
+  const kMin = Math.ceil((minS - sOrigin) / spacing - 1e-9);
+  const kMax = Math.floor((maxS - sOrigin) / spacing + 1e-9);
+  const curves: CurveData[] = [];
+  const maxLevels = 512;
+  for (let k = kMin, level = 0; k <= kMax && level < maxLevels; k += 1, level += 1) {
+    const planePoint = addPt(originPt, scalePt(nPt, k * spacing));
+    const section = computeSectionCurves([mesh], toVec3(planePoint), toVec3(nPt));
+    for (const c of section) {
+      if (c.points.length >= 2) curves.push({ ...c, kind: "Nurbs" });
+    }
+  }
+  return curves;
+}
+
+/* ===================================================================== */
 /* Dispatcher                                                            */
 /* ===================================================================== */
 
@@ -1090,6 +1314,7 @@ export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "transform.maelstrom", "transform.soft_move", "math.clash_detect",
   "math.hydrostatics",
   "curve.project_to_srf", "curve.pull_to_srf", "curve.extract_isocurve",
+  "curve.srf_srf_intersect", "solid.unroll_srf", "curve.nurbs_contour",
 ]);
 
 export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, PinValue> | null {
@@ -1564,6 +1789,18 @@ export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, Pin
       return curveOut(pullCurveToSurface(inputs));
     case "curve.extract_isocurve":
       return curveOut(extractIsoCurveFromMesh(inputs));
+    /* ---- Q-13A: SSI / unroll / contour ---- */
+    case "curve.srf_srf_intersect":
+      return { curves: { kind: "CurveList", value: surfaceSurfaceIntersectCurves(inputs) } };
+    case "solid.unroll_srf": {
+      const { geometry, distortion } = unrollSurface(inputs);
+      return {
+        geometry: { kind: "Geometry", value: geometry },
+        distortion: fv(distortion),
+      };
+    }
+    case "curve.nurbs_contour":
+      return { curves: { kind: "CurveList", value: nurbsContourCurves(inputs) } };
     default:
       return null;
   }

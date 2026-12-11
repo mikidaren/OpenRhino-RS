@@ -2486,6 +2486,19 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             "Pure node reporting displaced volume below waterline height and its centroid for a mesh (openrhino_geom::hydrostatics_report).",
             vec![input("geometry", Geometry, empty_geometry()), input("height", Float, f(0.0))],
             vec![output("volume", Float, f(0.0)), output("centroid", Vec3, v(0.0, 0.0, 0.0))]),
+        // ---- NURBS SSI / unroll / contour nodes (pure) --------------------
+        spec("curve.srf_srf_intersect", "Surface-Surface Intersect", NodeCategory::Curve, true,
+            "Pure node computing the intersection curves of two NURBS surfaces (openrhino_nurbs::nurbs_surface_surface_intersect) within tolerance. Accepts exact NURBS surfaces/B-Rep faces or display meshes (their dominant plane is used).",
+            vec![input("geometry_a", Geometry, empty_geometry()), input("geometry_b", Geometry, empty_geometry()), input("tolerance", Float, f(0.01))],
+            vec![output("curves", CurveList, empty_curve_list())]),
+        spec("solid.unroll_srf", "Unroll Surface", Solid, true,
+            "Pure node unrolling a developable NURBS surface into the plane z=0 (openrhino_nurbs::nurbs_unroll_developable) at samples_u x samples_v grid steps, also reporting the relative area distortion. Accepts an exact NURBS surface/B-Rep face or a display mesh (its dominant plane is used).",
+            vec![input("geometry", Geometry, empty_geometry()), input("samples_u", Int, i(16)), input("samples_v", Int, i(8))],
+            vec![output("geometry", Geometry, empty_geometry()), output("distortion", Float, f(0.0))]),
+        spec("curve.nurbs_contour", "NURBS Contour", NodeCategory::Curve, true,
+            "Pure node cutting contour curves through a NURBS surface at parallel planes through origin normal to normal every spacing (openrhino_nurbs::nurbs_contour_surface). Accepts an exact NURBS surface/B-Rep face or a display mesh (its dominant plane is used).",
+            vec![input("geometry", Geometry, empty_geometry()), input("origin", Vec3, v(0.0, 0.0, 0.0)), input("normal", Vec3, v(0.0, 0.0, 1.0)), input("spacing", Float, f(1.0))],
+            vec![output("curves", CurveList, empty_curve_list())]),
     ]
 }
 
@@ -2507,7 +2520,7 @@ mod tests {
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 181);
+        assert_eq!(catalog.len(), 184);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -2658,6 +2671,9 @@ mod tests {
             "arch.sweep_profile",
             "arch.glass_curtain",
             "block.instance_array",
+            "curve.srf_srf_intersect",
+            "solid.unroll_srf",
+            "curve.nurbs_contour",
         ] {
             find(&catalog, kind);
         }

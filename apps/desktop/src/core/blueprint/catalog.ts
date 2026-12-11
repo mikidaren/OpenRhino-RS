@@ -2010,6 +2010,38 @@ export function buildCatalog(): NodeSpec[] {
       ],
       [outp("exec", "Exec")],
     ),
+    /* ---- Q-13A (184 nodes): NURBS surface-surface intersect / unroll / contour ---- */
+    spec(
+      "curve.srf_srf_intersect", "Surface-Surface Intersect", "Curve", true,
+      "Pure node computing the intersection curves between two surfaces (openrhino_nurbs::nurbs_surface_surface_intersect): triangle-triangle intersection segments chained into curves lying on both surfaces, within `tolerance`.",
+      [
+        inp("geometry_a", "Geometry", emptyGeometryPin()),
+        inp("geometry_b", "Geometry", emptyGeometryPin()),
+        inp("tolerance", "Float", fv(0.01)),
+      ],
+      [outp("curves", "CurveList", { kind: "CurveList", value: [] })],
+    ),
+    spec(
+      "solid.unroll_srf", "Unroll Surface", "Solid", true,
+      "Pure node unrolling a developable surface onto the z = 0 plane (openrhino_nurbs::nurbs_unroll_developable): isometric per-triangle unfolding preserving area, with a relative `distortion` measure. `samples_u`/`samples_v` accepted for parity with the exact-kernel node.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("samples_u", "Int", iv(16)),
+        inp("samples_v", "Int", iv(8)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin()), outp("distortion", "Float", fv(0))],
+    ),
+    spec(
+      "curve.nurbs_contour", "NURBS Contour", "Curve", true,
+      "Pure node contouring a surface with parallel planes through `origin` along `normal` every `spacing` (openrhino_nurbs::nurbs_contour_surface), producing curves lying on the surface.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("origin", "Vec3", vecPin(0, 0, 0)),
+        inp("normal", "Vec3", vecPin(0, 0, 1)),
+        inp("spacing", "Float", fv(1)),
+      ],
+      [outp("curves", "CurveList", { kind: "CurveList", value: [] })],
+    ),
   ];
 }
 

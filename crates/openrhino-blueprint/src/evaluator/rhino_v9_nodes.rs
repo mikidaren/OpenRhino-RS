@@ -23,10 +23,12 @@ use openrhino_nurbs::{
     elmo_rebuild_curve, inflate_curve_2d, nurbs_catenary, nurbs_dev_loft, nurbs_drape_surface,
     nurbs_extract_isocurve, nurbs_extrude_srf, nurbs_fillet_corners, nurbs_gcon, nurbs_hyperbola,
     nurbs_offset_normal, nurbs_parabola, nurbs_paraboloid, nurbs_project_curve_to_surface,
-    nurbs_pull_curve_to_surface, nurbs_ribbon_offset, nurbs_sub_crv, nurbs_truncated_pyramid,
+    nurbs_contour_surface, nurbs_pull_curve_to_surface, nurbs_ribbon_offset, nurbs_sub_crv,
+    nurbs_surface_surface_intersect, nurbs_truncated_pyramid,
     nurbs_tween_surfaces, nurbs_variable_offset_srf, stretch_curve, FilletCorners, NurbsCurve,
     NurbsSurface, OffsetNormal, SubCrv, TweenSurfaces, VariableOffsetSrf,
 };
+use openrhino_nurbs::ssi_unroll::nurbs_unroll_developable as nurbs_unroll_developable_ssi;
 use openrhino_subd::{
     quad_remesh_trimesh, subd_loft, subd_multipipe, subd_radiate, subd_sweep1, subd_sweep2,
     SubDMesh,
@@ -381,6 +383,65 @@ impl<'a> Evaluator<'a> {
                     Err(_) => {
                         self.warn_v9(node, "isocurve kernel rejected its inputs");
                         vec![out("curve", empty_curve_value())]
+                    }
+                }
+            }
+            "curve.srf_srf_intersect" => {
+                let surface_a = self.in_surface_from_geometry(node, "geometry_a");
+                let surface_b = self.in_surface_from_geometry(node, "geometry_b");
+                let tolerance = positive_or(self.in_f64(node, "tolerance"), 0.01);
+                match nurbs_surface_surface_intersect(&surface_a, &surface_b, tolerance) {
+                    Ok(curves) => vec![out(
+                        "curves",
+                        PinValue::CurveList(
+                            curves
+                                .iter()
+                                .map(|curve| nurbs_curve_to_curve(curve, 48))
+                                .collect(),
+                        ),
+                    )],
+                    Err(_) => {
+                        self.warn_v9(node, "surface-surface intersect kernel rejected its inputs");
+                        vec![out("curves", PinValue::CurveList(Vec::new()))]
+                    }
+                }
+            }
+            "curve.nurbs_contour" => {
+                let surface = self.in_surface_from_geometry(node, "geometry");
+                let origin = self.in_vec3(node, "origin");
+                let normal = self.dir_or_z(node, "normal");
+                let spacing = positive_or(self.in_f64(node, "spacing"), 1.0);
+                match nurbs_contour_surface(&surface, origin, normal, spacing) {
+                    Ok(curves) => vec![out(
+                        "curves",
+                        PinValue::CurveList(
+                            curves
+                                .iter()
+                                .map(|curve| nurbs_curve_to_curve(curve, 48))
+                                .collect(),
+                        ),
+                    )],
+                    Err(_) => {
+                        self.warn_v9(node, "contour kernel rejected its inputs");
+                        vec![out("curves", PinValue::CurveList(Vec::new()))]
+                    }
+                }
+            }
+            "solid.unroll_srf" => {
+                let surface = self.in_surface_from_geometry(node, "geometry");
+                let samples_u = clamp_usize(self.in_i64(node, "samples_u"), 1, 512);
+                let samples_v = clamp_usize(self.in_i64(node, "samples_v"), 1, 512);
+                match nurbs_unroll_developable_ssi(&surface, samples_u, samples_v) {
+                    Ok((flat, distortion)) => vec![
+                        out("geometry", PinValue::Geometry(surface_geometry(&flat))),
+                        out("distortion", PinValue::Float(distortion)),
+                    ],
+                    Err(_) => {
+                        self.warn_v9(node, "unroll kernel rejected its inputs");
+                        vec![
+                            out("geometry", empty_geometry_value()),
+                            out("distortion", PinValue::Float(0.0)),
+                        ]
                     }
                 }
             }
@@ -840,7 +901,7 @@ mod tests {
     #[test]
     fn catalog_has_new_nodes_uniquely() {
         let catalog = node_catalog();
-        assert!(catalog.len() >= 181, "catalog len {}", catalog.len());
+        assert!(catalog.len() >= 184, "catalog len {}", catalog.len());
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
         for (kind, category) in [
@@ -879,6 +940,9 @@ mod tests {
             ("transform.soft_move", NodeCategory::Transform),
             ("math.clash_detect", NodeCategory::Math),
             ("math.hydrostatics", NodeCategory::Math),
+            ("curve.srf_srf_intersect", NodeCategory::Curve),
+            ("solid.unroll_srf", NodeCategory::Solid),
+            ("curve.nurbs_contour", NodeCategory::Curve),
         ] {
             let spec = catalog
                 .iter()
@@ -1107,6 +1171,89 @@ mod tests {
             ],
         );
         assert!(iso_box.points.len() >= 2);
+    }
+
+    fn cylinder_surface_value(radius: f64, z0: f64, z1: f64) -> PinValue {
+        let profile = NurbsCurve::line(
+            Vec3::new(radius, 0.0, z0),
+            Vec3::new(radius, 0.0, z1),
+        );
+        PinValue::NurbsSurface(NurbsSurface::revolve(
+            &profile,
+            Vec3::zero(),
+            Vec3::unit_z(),
+            360.0,
+        ))
+    }
+
+    #[test]
+    fn srf_srf_intersect_crossing_planes_on_both() {
+        let vertical = PinValue::NurbsSurface(NurbsSurface::plane(
+            Plane::from_origin_normal(Vec3::zero(), Vec3::unit_x()),
+            8.0,
+            8.0,
+        ));
+        let curves = eval_curves(
+            "curve.srf_srf_intersect",
+            vec![
+                ("geometry_a", plane_value(4.0, 0.0)),
+                ("geometry_b", vertical),
+                ("tolerance", PinValue::Float(0.01)),
+            ],
+        );
+        for point in curves.iter().flat_map(|c| c.points.iter()) {
+            assert!(point.z.abs() < 1e-3, "off plane a: {point:?}");
+            assert!(point.x.abs() < 1e-3, "off plane b: {point:?}");
+        }
+    }
+
+    #[test]
+    fn nurbs_contour_cylinder_rings_on_surface() {
+        let curves = eval_curves(
+            "curve.nurbs_contour",
+            vec![
+                ("geometry", cylinder_surface_value(2.0, -2.0, 2.0)),
+                ("origin", PinValue::Vec3(Vec3::zero())),
+                ("normal", PinValue::Vec3(Vec3::unit_z())),
+                ("spacing", PinValue::Float(1.0)),
+            ],
+        );
+        assert!(curves.len() >= 2, "expected contour rings, got {}", curves.len());
+        for point in curves.iter().flat_map(|c| c.points.iter()) {
+            let rho = (point.x * point.x + point.y * point.y).sqrt();
+            assert!((rho - 2.0).abs() < 1e-3, "off cylinder rho={rho}: {point:?}");
+            assert!((point.z - point.z.round()).abs() < 1e-3, "off level plane: {point:?}");
+        }
+    }
+
+    #[test]
+    fn unroll_srf_cylinder_flat_with_low_distortion() {
+        let mesh = eval_mesh(
+            "solid.unroll_srf",
+            vec![
+                ("geometry", cylinder_surface_value(2.0, 0.0, 3.0)),
+                ("samples_u", PinValue::Int(16)),
+                ("samples_v", PinValue::Int(32)),
+            ],
+        );
+        assert!(
+            mesh.positions.iter().all(|p| (p[2] as f64).abs() < 1e-9),
+            "unrolled mesh must lie on z=0"
+        );
+        match eval_pin(
+            "solid.unroll_srf",
+            vec![
+                ("geometry", cylinder_surface_value(2.0, 0.0, 3.0)),
+                ("samples_u", PinValue::Int(16)),
+                ("samples_v", PinValue::Int(32)),
+            ],
+            "distortion",
+        ) {
+            PinValue::Float(distortion) => {
+                assert!(distortion < 0.01, "cylinder unroll distortion {distortion}");
+            }
+            other => panic!("distortion pin gave {other:?}"),
+        }
     }
 
     // ---- Solid / surface group -------------------------------------------

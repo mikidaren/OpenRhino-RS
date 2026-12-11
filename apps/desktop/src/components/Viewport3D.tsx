@@ -121,6 +121,41 @@ import {
   filterSupportedCadFiles,
   shouldUseStudioEnvironment,
 } from "../viewport/studioEnv";
+import type { SelectionFilterState } from "./SelectionFilterBar";
+
+/*
+ * Canonical `passesSelectionFilter` lives in `./SelectionFilterBar`
+ * (which App lazy-loads); it is mirrored here function-for-function so
+ * this always-loaded chunk does not statically import the dock module
+ * (that would defeat the lazy chunk and trip a Vite warning).
+ */
+export function passesSelectionFilter(
+  kind: string,
+  filter: SelectionFilterState | null | undefined,
+): boolean {
+  if (!filter || !filter.enabled) return true;
+  const k = kind.trim().toLowerCase().replace(/[\s_]+/g, "-");
+  if (k === "curve" || k === "curves") return filter.curves !== false;
+  if (k === "surface" || k === "surfaces" || k === "srf" || k === "solid" || k === "brep" || k === "nurbs") {
+    return filter.surfaces !== false;
+  }
+  if (k === "subd") return filter.subd !== false;
+  if (k === "mesh" || k === "meshes") return filter.meshes !== false;
+  if (
+    k === "annotation" || k === "annotations" || k === "dimension" ||
+    k === "dimensions" || k === "text" || k === "leader" || k === "hatch"
+  ) {
+    return filter.annotations !== false;
+  }
+  if (k === "light" || k === "lights") return filter.lights !== false;
+  if (
+    k === "subobject" || k === "subobjects" || k === "sub-object" ||
+    k === "sub-objects" || k === "point" || k === "grip" || k === "face"
+  ) {
+    return filter.subObjects !== false;
+  }
+  return true;
+}
 export { isSupportedCadFilename } from "../viewport/studioEnv";
 
 /* ------------------------------------------------------------------ */
@@ -197,6 +232,9 @@ export interface Viewport3DProps {
   /* Q-9B: live Rhino 9 SmartTrack 3D guides. Defaults to `aids.smartTrack`
      when omitted; App passes the status-bar toggle state explicitly. */
   smartTrackEnabled?: boolean;
+  /* Q-13B: Rhino 9 Selection Filter — when enabled, click/marquee picking
+     only returns object kinds whose toggle is on. Omitted = unrestricted. */
+  selectionFilter?: SelectionFilterState;
   /* Q-10B: files dropped on the viewport (9 CAD formats, pre-filtered by
      Viewport3D); App routes them through the lazy cadIoImport importer. */
   onImportDroppedFiles?: (files: File[]) => void | Promise<void>;
@@ -282,6 +320,7 @@ export default function Viewport3D({
   uvMappings,
   mappingWidgetVisible = false,
   smartTrackEnabled,
+  selectionFilter,
   onImportDroppedFiles,
 }: Viewport3DProps) {
   /* Q-9B: explicit prop wins, otherwise fall back to the modeling aid. */
@@ -443,6 +482,22 @@ export default function Viewport3D({
   selectedCurveRef.current = selectedCurveIds;
   const lockedCurveRef = useRef<string[]>(lockedCurveIds);
   lockedCurveRef.current = lockedCurveIds;
+  const selectionFilterRef = useRef<SelectionFilterState | undefined>(selectionFilter);
+  selectionFilterRef.current = selectionFilter;
+  /* Scene meshes are tessellated surfaces/solids, so a mesh record
+     passes when either the Surfaces or the Meshes toggle allows it;
+     SubD-named meshes are governed by the SubD toggle alone. */
+  const passesMeshSelectionFilter = (id: string): boolean => {
+    const filter = selectionFilterRef.current;
+    if (!filter || !filter.enabled) return true;
+    const data = meshesDataRef.current.get(id);
+    const label = `${data?.name ?? ""} ${id}`.toLowerCase();
+    if (label.includes("subd")) return passesSelectionFilter("subd", filter);
+    return (
+      passesSelectionFilter("surface", filter) ||
+      passesSelectionFilter("mesh", filter)
+    );
+  };
   const resolvedOptions: RhinoOptionsState = options ?? DEFAULT_RHINO_OPTIONS;
   const optionsRef = useRef<RhinoOptionsState>(resolvedOptions);
   optionsRef.current = resolvedOptions;
@@ -683,13 +738,13 @@ export default function Viewport3D({
     let meshId: string | null = null;
     let meshDistance = Infinity;
     const objects = recordsRef.current
-      .filter((r) => !locked.has(r.id))
+      .filter((r) => !locked.has(r.id) && passesMeshSelectionFilter(r.id))
       .map((r) => r.object);
     if (objects.length > 0) {
       const hits = ray.intersectObjects(objects, false);
       for (const hit of hits) {
         const id = hit.object.userData.meshId as string | undefined;
-        if (id && !locked.has(id)) {
+        if (id && !locked.has(id) && passesMeshSelectionFilter(id)) {
           meshId = id;
           meshDistance = hit.distance;
           break;
@@ -700,7 +755,9 @@ export default function Viewport3D({
     let curveId: string | null = null;
     let curveDistance = Infinity;
     const curves = pickCurvesRef.current.filter(
-      (obj) => !lockedCurves.has(obj.userData.curveId as string),
+      (obj) =>
+        !lockedCurves.has(obj.userData.curveId as string) &&
+        passesSelectionFilter("curve", selectionFilterRef.current),
     );
     if (curves.length > 0) {
       const hits = ray.intersectObjects(curves, false);
@@ -839,6 +896,7 @@ export default function Viewport3D({
 
   /* Ctrl+Shift+Click: raycast -> hit.faceIndex -> coplanar face region. */
   function pickSubObjectAt(clientX: number, clientY: number, preset: CameraPreset): SubObjectSelection | null {
+    if (!passesSelectionFilter("subObject", selectionFilterRef.current)) return null;
     const pane = panesRef.current.get(preset);
     if (!pane) return null;
     const ndc = ndcForClient(clientX, clientY, preset);
@@ -873,7 +931,7 @@ export default function Viewport3D({
     const rect = paneRectForPreset(preset, w, h);
     return computeMarqueeMeshSelection(
       recordsRef.current, m, pane.camera, rect, new Set(lockedRef.current),
-    );
+    ).filter((id) => passesMeshSelectionFilter(id));
   }
 
   function computeMarqueeCurveSelection(m: MarqueeState, preset: CameraPreset): string[] {
@@ -881,6 +939,7 @@ export default function Viewport3D({
     if (!pane) return [];
     const { w, h } = containerSize();
     const rect = paneRectForPreset(preset, w, h);
+    if (!passesSelectionFilter("curve", selectionFilterRef.current)) return [];
     return computeMarqueeCurveSelectionCore(
       curveRecordsRef.current, m, pane.camera, rect, new Set(lockedCurveRef.current),
     );

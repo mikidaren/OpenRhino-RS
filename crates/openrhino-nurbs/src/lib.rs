@@ -17,6 +17,7 @@ pub mod panel;
 pub mod project_pull;
 pub mod rhino9_ops;
 pub mod solid_ops_r6;
+pub mod ssi_unroll;
 pub mod step_nurbs;
 pub mod surface;
 pub mod surface_ops_r6;
@@ -35,6 +36,11 @@ pub use solid_ops_r6::*;
 // `gap_fill_r6_7` (which keeps its own `nurbs_merge_srf` / `nurbs_match_srf`
 // under its module path), resolving the ambiguous glob re-exports.
 pub use solid_ops_r6::{nurbs_match_srf, nurbs_merge_srf};
+pub use ssi_unroll::*;
+// Explicit re-export shadows the same name glob-exported from
+// `surface_ops_r6` (whose mesh-returning `nurbs_unroll_developable`
+// stays available under its module path).
+pub use ssi_unroll::nurbs_unroll_developable;
 pub use ops::{
     nurbs_blend_curves, nurbs_crv_2view, nurbs_perp_frames, nurbs_rebuild_curve, CurveFrame,
 };

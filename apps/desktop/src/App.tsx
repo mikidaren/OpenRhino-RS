@@ -20,6 +20,9 @@ import {
    code) is its own lazy chunk instead of weighing down the entry chunk. */
 const Viewport3D = lazy(() => import("./components/Viewport3D"));
 const BlueprintCanvas = lazy(() => import("./components/BlueprintCanvas"));
+/* Q-13B: Rhino 9 floating Selection Filter dock (own lazy chunk). */
+const SelectionFilterBar = lazy(() => import("./components/SelectionFilterBar"));
+import type { SelectionFilterState } from "./components/SelectionFilterBar";
 import CommandBar from "./components/CommandBar";
 import type { ActivePromptState } from "./components/CommandBar";
 const MiddleMousePopup = lazy(() => import("./components/MiddleMousePopup"));
@@ -435,6 +438,22 @@ export default function App() {
   const [fitSelectedSignal, setFitSelectedSignal] = useState(0);
 
   const [aids, setAids] = useState<ModelState>(DEFAULT_AIDS);
+  /* Q-13B: Rhino 9 Selection Filter state + floating dock visibility. */
+  /* Same value as DEFAULT_SELECTION_FILTER in SelectionFilterBar;
+     inlined so App does not statically import the lazy dock chunk. */
+  const [selectionFilter, setSelectionFilter] = useState<SelectionFilterState>({
+    enabled: true,
+    curves: true,
+    surfaces: true,
+    subd: true,
+    meshes: true,
+    annotations: true,
+    lights: true,
+    subObjects: true,
+  });
+  const [selectionFilterOpen, setSelectionFilterOpen] = useState(false);
+  const selectionFilterRef = useRef(selectionFilter);
+  selectionFilterRef.current = selectionFilter;
   const {
     rhinoOptions,
     setRhinoOptions,
@@ -6555,6 +6574,25 @@ export default function App() {
         return;
       }
 
+      /* ---- Q-13B: Selection Filter dock toggle (`SelectionFilter`) ---- */
+      if (name === "SelectionFilter" || name === "SelectionFilterBar") {
+        const opt = (findOptString(options, ["State", "Enabled", "OnOff", "Mode"]) ?? "").toLowerCase();
+        const current = selectionFilterRef.current;
+        let enabled = current.enabled;
+        if (/(^|\b)(off|false|no|disable|disabled)(\b|$)/.test(opt)) enabled = false;
+        else if (/(^|\b)(on|true|yes|enable|enabled)(\b|$)/.test(opt)) enabled = true;
+        else if (!opt) {
+          /* Bare command toggles the floating dock (Rhino behaviour). */
+          setSelectionFilterOpen((open) => !open);
+          log("result", `SelectionFilter dock ${selectionFilterOpen ? "closed" : "opened"}.`);
+          return;
+        }
+        setSelectionFilterOpen(true);
+        setSelectionFilter({ ...current, enabled });
+        log("result", `SelectionFilter: ${enabled ? "ON" : "OFF"}.`);
+        return;
+      }
+
       /* ---- Modeling aids ---- */
       if (name === "Grid" || name === "Ortho" || name === "Osnap" || name === "Gumball") {
         const key: AidKey =
@@ -8308,6 +8346,7 @@ export default function App() {
             ref={viewportPaneRef}
             className="pane pane--viewport"
             style={{
+              position: "relative",
               flex:
                 layoutMode === "split"
                   ? `0 0 ${(splitRatio * 100).toFixed(2)}%`
@@ -8381,9 +8420,19 @@ export default function App() {
               uvMappings={uvMappings}
               mappingWidgetVisible={mappingWidgetVisible}
               smartTrackEnabled={aidsWithOsnap.smartTrack}
+              selectionFilter={selectionFilter}
               onImportDroppedFiles={onImportDroppedFiles}
             />
             </Suspense>
+            {selectionFilterOpen && (
+              <Suspense fallback={null}>
+                <SelectionFilterBar
+                  filter={selectionFilter}
+                  onChange={setSelectionFilter}
+                  onClose={() => setSelectionFilterOpen(false)}
+                />
+              </Suspense>
+            )}
           </section>
         )}
 
