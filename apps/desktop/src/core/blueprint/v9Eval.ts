@@ -1294,6 +1294,291 @@ function nurbsContourCurves(inputs: Inputs): CurveData[] {
 }
 
 /* ===================================================================== */
+/* Q-14B: B-Rep mass props / plane split / surface curvature             */
+/* ===================================================================== */
+
+/** First non-empty geometry among alias pin ids (geometry/brep/surface/…). */
+function geomAny(inputs: Inputs, ids: string[]): TriMeshData {
+  for (const id of ids) {
+    const m = geomOf(inputs, id);
+    if (m.positions.length > 0) return m;
+  }
+  return geomOf(inputs, ids[0] as string);
+}
+
+function brepMassPropsOutputs(inputs: Inputs): Record<string, PinValue> {
+  const mesh = geomAny(inputs, ["geometry", "brep", "surface", "solid", "a"]);
+  const density = finiteOr(num(inputs, "density", 1), 1);
+  let signedVolume = 0;
+  let area = 0;
+  const centroidAcc: Pt = [0, 0, 0];
+  for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
+    const a = mesh.positions[mesh.indices[i] as number];
+    const b = mesh.positions[mesh.indices[i + 1] as number];
+    const c = mesh.positions[mesh.indices[i + 2] as number];
+    if (!a || !b || !c) continue;
+    const v = signedTetraVolume(a, b, c);
+    signedVolume += v;
+    area += triArea(a, b, c);
+    const tetCentroid = scalePt(addPt(addPt(a, b), c), 0.25);
+    centroidAcc[0] = (centroidAcc[0] as number) + tetCentroid[0] * v;
+    centroidAcc[1] = (centroidAcc[1] as number) + tetCentroid[1] * v;
+    centroidAcc[2] = (centroidAcc[2] as number) + tetCentroid[2] * v;
+  }
+  const bounds = boundsOf(mesh);
+  let centroid: Pt;
+  if (Math.abs(signedVolume) > 1e-12) {
+    centroid = scalePt(centroidAcc, 1 / signedVolume);
+  } else if (bounds) {
+    centroid = copyPt(bounds.center);
+  } else {
+    centroid = [0, 0, 0];
+  }
+  const volume = Math.abs(signedVolume);
+  const centroidVec = toVec3(centroid);
+  return {
+    volume: fv(volume),
+    surface_area: fv(area),
+    area: fv(area),
+    centroid: { kind: "Vec3", value: centroidVec },
+    center_of_mass: { kind: "Vec3", value: { ...centroidVec } },
+    center: { kind: "Vec3", value: { ...centroidVec } },
+    mass: fv(volume * density),
+  };
+}
+
+function clipPolygonByPlane(poly: Pt[], origin: Pt, normal: Pt, keepPositive: boolean): Pt[] {
+  if (poly.length === 0) return [];
+  const dist = (p: Pt): number => dotPt(subPt(p, origin), normal);
+  const inside = (p: Pt): boolean => (keepPositive ? dist(p) >= -1e-12 : dist(p) <= 1e-12);
+  const out: Pt[] = [];
+  for (let i = 0; i < poly.length; i += 1) {
+    const cur = poly[i] as Pt;
+    const prev = poly[(i + poly.length - 1) % poly.length] as Pt;
+    const curIn = inside(cur);
+    const prevIn = inside(prev);
+    if (curIn !== prevIn) {
+      const dCur = dist(cur);
+      const dPrev = dist(prev);
+      const denom = dPrev - dCur;
+      const t = Math.abs(denom) > 1e-15 ? dPrev / denom : 0.5;
+      out.push(addPt(prev, scalePt(subPt(cur, prev), Math.min(1, Math.max(0, t)))));
+    }
+    if (curIn) out.push(copyPt(cur));
+  }
+  return out;
+}
+
+function brepSplitPlaneMeshes(inputs: Inputs): { front: TriMeshData; back: TriMeshData } {
+  const mesh = geomAny(inputs, ["geometry", "brep", "surface", "solid", "a"]);
+  const origin = toPt(vec(inputs, "origin"));
+  const normal = normalizePt(toPt(vec(inputs, "normal", { x: 0, y: 0, z: 1 })), [0, 0, 1]);
+  const cap = bool(inputs, "cap", true);
+  const front = copyMeta(mesh, emptyMeshData(mesh.name || "Split Front"));
+  const back = copyMeta(mesh, emptyMeshData(mesh.name || "Split Back"));
+  front.name = mesh.name ? `${mesh.name} Front` : "Split Front";
+  back.name = mesh.name ? `${mesh.name} Back` : "Split Back";
+  const capPoints = new Map<string, Pt>();
+  const planeDist = (p: Pt): number => dotPt(subPt(p, origin), normal);
+  for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
+    const tri = [
+      mesh.positions[mesh.indices[i] as number],
+      mesh.positions[mesh.indices[i + 1] as number],
+      mesh.positions[mesh.indices[i + 2] as number],
+    ] as Pt[];
+    if (tri.some((p) => !p)) continue;
+    const frontPoly = clipPolygonByPlane(tri, origin, normal, true);
+    for (let k = 1; k + 1 < frontPoly.length; k += 1) {
+      addTri(front, frontPoly[0] as Pt, frontPoly[k] as Pt, frontPoly[k + 1] as Pt);
+    }
+    const backPoly = clipPolygonByPlane(tri, origin, normal, false);
+    for (let k = 1; k + 1 < backPoly.length; k += 1) {
+      addTri(back, backPoly[0] as Pt, backPoly[k] as Pt, backPoly[k + 1] as Pt);
+    }
+    for (let e = 0; e < 3; e += 1) {
+      const p = tri[e] as Pt;
+      const q = tri[(e + 1) % 3] as Pt;
+      const dp = planeDist(p);
+      const dq = planeDist(q);
+      if ((dp <= 0 && dq > 0) || (dq <= 0 && dp > 0)) {
+        const denom = dp - dq;
+        const t = Math.abs(denom) > 1e-15 ? dp / denom : 0.5;
+        const hit = addPt(p, scalePt(subPt(q, p), Math.min(1, Math.max(0, t))));
+        capPoints.set(`${hit[0].toFixed(4)},${hit[1].toFixed(4)},${hit[2].toFixed(4)}`, hit);
+      }
+    }
+  }
+  if (cap && capPoints.size >= 3) {
+    const pts = [...capPoints.values()];
+    const cen = centroidPt(pts);
+    const uAxis = perpOf(normal, [0, 0, 1]);
+    const vAxis = crossPt(normal, uAxis);
+    const sorted = [...pts].sort((a, b) =>
+      Math.atan2(dotPt(subPt(a, cen), vAxis), dotPt(subPt(a, cen), uAxis))
+      - Math.atan2(dotPt(subPt(b, cen), vAxis), dotPt(subPt(b, cen), uAxis)));
+    for (let i = 0; i < sorted.length; i += 1) {
+      const p = sorted[i] as Pt;
+      const q = sorted[(i + 1) % sorted.length] as Pt;
+      addTri(front, cen, q, p);
+      addTri(back, cen, p, q);
+    }
+  }
+  return { front, back };
+}
+
+/** Solve a 3x3 linear system by Gaussian elimination; null when singular. */
+function solve3(m: number[][], rhs: number[]): [number, number, number] | null {
+  const a = m.map((row, i) => [...row, rhs[i] as number]);
+  for (let col = 0; col < 3; col += 1) {
+    let pivot = col;
+    for (let r = col + 1; r < 3; r += 1) {
+      if (Math.abs(a[r]?.[col] as number) > Math.abs(a[pivot]?.[col] as number)) pivot = r;
+    }
+    if (Math.abs(a[pivot]?.[col] as number) < 1e-14) return null;
+    if (pivot !== col) {
+      const tmp = a[col] as number[];
+      a[col] = a[pivot] as number[];
+      a[pivot] = tmp;
+    }
+    const div = a[col]?.[col] as number;
+    for (let r = 0; r < 3; r += 1) {
+      if (r === col) continue;
+      const factor = (a[r]?.[col] as number) / div;
+      for (let cc = col; cc < 4; cc += 1) {
+        const rowR = a[r] as number[];
+        const rowC = a[col] as number[];
+        rowR[cc] = (rowR[cc] as number) - factor * (rowC[cc] as number);
+      }
+    }
+  }
+  return [
+    (a[0]?.[3] as number) / (a[0]?.[0] as number),
+    (a[1]?.[3] as number) / (a[1]?.[1] as number),
+    (a[2]?.[3] as number) / (a[2]?.[2] as number),
+  ];
+}
+
+function srfCurvatureOutputs(inputs: Inputs): Record<string, PinValue> {
+  const zero = (): Record<string, PinValue> => ({
+    point: { kind: "Vec3", value: { x: 0, y: 0, z: 0 } },
+    normal: { kind: "Vec3", value: { x: 0, y: 0, z: 1 } },
+    gaussian: fv(0),
+    mean: fv(0),
+    gaussian_curvature: fv(0),
+    mean_curvature: fv(0),
+    k1: fv(0),
+    k2: fv(0),
+  });
+  let mesh = geomAny(inputs, ["geometry", "surface", "brep", "srf", "a"]);
+  if ((mesh.positions.length === 0)) {
+    const curves = curvesOf(inputs, "curves").filter((c) => c.points.length > 0);
+    if (curves.length >= 2) {
+      const count = Math.max(...curves.map((c) => c.points.length));
+      const rows = curves.map((c) => resampled(c, Math.max(2, count)));
+      mesh = gridSurfaceMesh(rows, "Surface Curvature");
+    }
+  }
+  if (mesh.positions.length === 0) return zero();
+  const u = Math.min(1, Math.max(0, finiteOr(num(inputs, "u", 0.5), 0.5)));
+  const v = Math.min(1, Math.max(0, finiteOr(num(inputs, "v", 0.5), 0.5)));
+  const bounds = boundsOf(mesh);
+  if (!bounds) return zero();
+  // Dedupe positions (rounded) accumulating vertex normals when available.
+  const keyOf = (p: Pt): string => `${p[0].toFixed(4)},${p[1].toFixed(4)},${p[2].toFixed(4)}`;
+  interface Up { p: Pt; n: Pt }
+  const uniq = new Map<string, Up>();
+  const hasVertexNormals = mesh.normals.length === mesh.positions.length;
+  mesh.positions.forEach((p, i) => {
+    const key = keyOf(p);
+    let entry = uniq.get(key);
+    if (!entry) {
+      entry = { p: copyPt(p), n: [0, 0, 0] };
+      uniq.set(key, entry);
+    }
+    if (hasVertexNormals) {
+      const n = mesh.normals[i] as Pt;
+      entry.n = addPt(entry.n, n);
+    }
+  });
+  if (!hasVertexNormals) {
+    for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
+      const a = mesh.positions[mesh.indices[i] as number];
+      const b = mesh.positions[mesh.indices[i + 1] as number];
+      const c = mesh.positions[mesh.indices[i + 2] as number];
+      if (!a || !b || !c) continue;
+      const fn = crossPt(subPt(b, a), subPt(c, a));
+      for (const p of [a, b, c]) {
+        const entry = uniq.get(keyOf(p));
+        if (entry) entry.n = addPt(entry.n, fn);
+      }
+    }
+  }
+  const points = [...uniq.values()];
+  const order = [0, 1, 2].sort((x, y) => (bounds.size[y] as number) - (bounds.size[x] as number));
+  const uAxis = order[0] as number;
+  const vAxis = order[1] as number;
+  const normCoord = (p: Pt, axis: number): number => {
+    const size = bounds.size[axis] as number;
+    return size > 1e-12 ? ((p[axis] as number) - (bounds.min[axis] as number)) / size : 0.5;
+  };
+  let best: Up | null = null;
+  let bestDist = Infinity;
+  for (const entry of points) {
+    const du = normCoord(entry.p, uAxis) - u;
+    const dv = normCoord(entry.p, vAxis) - v;
+    const d = du * du + dv * dv;
+    if (d < bestDist) { bestDist = d; best = entry; }
+  }
+  if (!best) return zero();
+  const point: Pt = copyPt(best.p);
+  const normal = normalizePt(lengthPt(best.n) > 1e-12 ? best.n : [0, 0, 1], [0, 0, 1]);
+  const neighbours = points
+    .filter((e) => lengthPt(subPt(e.p, point)) > 1e-9)
+    .sort((x, y) => lengthPt(subPt(x.p, point)) - lengthPt(subPt(y.p, point)))
+    .slice(0, 40);
+  const result = (gaussian: number, mean: number, k1: number, k2: number): Record<string, PinValue> => ({
+    point: { kind: "Vec3", value: toVec3(point) },
+    normal: { kind: "Vec3", value: toVec3(normal) },
+    gaussian: fv(gaussian),
+    mean: fv(mean),
+    gaussian_curvature: fv(gaussian),
+    mean_curvature: fv(mean),
+    k1: fv(k1),
+    k2: fv(k2),
+  });
+  if (neighbours.length < 6) return result(0, 0, 0, 0);
+  const t1 = perpOf(normal, [0, 0, 1]);
+  const t2 = normalizePt(crossPt(normal, t1), [0, 1, 0]);
+  // Least-squares quadratic height fit h ~= 0.5*alpha*a^2 + beta*a*b + 0.5*gamma*b^2
+  // in the tangent frame at the sample point; alpha/beta/gamma are the second
+  // fundamental form coefficients, so mean=(alpha+gamma)/2, gaussian=alpha*gamma-beta^2.
+  const mtx: number[][] = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  const rhs: number[] = [0, 0, 0];
+  for (const e of neighbours) {
+    const d = subPt(e.p, point);
+    const a = dotPt(d, t1);
+    const b = dotPt(d, t2);
+    const h = dotPt(d, normal);
+    const f = [0.5 * a * a, a * b, 0.5 * b * b];
+    for (let r = 0; r < 3; r += 1) {
+      rhs[r] = (rhs[r] as number) + (f[r] as number) * h;
+      for (let cc = 0; cc < 3; cc += 1) {
+        const row = mtx[r] as number[];
+        row[cc] = (row[cc] as number) + (f[r] as number) * (f[cc] as number);
+      }
+    }
+  }
+  const sol = solve3(mtx, rhs);
+  if (!sol) return result(0, 0, 0, 0);
+  const [alpha, beta, gamma] = sol;
+  const mean = (alpha + gamma) / 2;
+  const gaussian = alpha * gamma - beta * beta;
+  const disc = Math.sqrt(Math.max(0, ((alpha - gamma) / 2) ** 2 + beta * beta));
+  const safe = (n: number): number => (Number.isFinite(n) ? n : 0);
+  return result(safe(gaussian), safe(mean), safe(mean + disc), safe(mean - disc));
+}
+
+/* ===================================================================== */
 /* Dispatcher                                                            */
 /* ===================================================================== */
 
@@ -1315,6 +1600,7 @@ export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "math.hydrostatics",
   "curve.project_to_srf", "curve.pull_to_srf", "curve.extract_isocurve",
   "curve.srf_srf_intersect", "solid.unroll_srf", "curve.nurbs_contour",
+  "math.brep_mass_props", "solid.brep_split_plane", "math.srf_curvature",
 ]);
 
 export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, PinValue> | null {
@@ -1801,6 +2087,18 @@ export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, Pin
     }
     case "curve.nurbs_contour":
       return { curves: { kind: "CurveList", value: nurbsContourCurves(inputs) } };
+    /* ---- Q-14B: B-Rep mass props / plane split / surface curvature ---- */
+    case "math.brep_mass_props":
+      return brepMassPropsOutputs(inputs);
+    case "solid.brep_split_plane": {
+      const { front, back } = brepSplitPlaneMeshes(inputs);
+      return {
+        front: { kind: "Geometry", value: front },
+        back: { kind: "Geometry", value: back },
+      };
+    }
+    case "math.srf_curvature":
+      return srfCurvatureOutputs(inputs);
     default:
       return null;
   }

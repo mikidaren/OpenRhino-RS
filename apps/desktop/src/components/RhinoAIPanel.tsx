@@ -217,6 +217,229 @@ export function generateRhinoAIScript(prompt: string): string[] {
   return lines;
 }
 
+/* ------------------------------------------------------------------ */
+/* Q-14B: 12 Rhino 9 architectural templates (3 per category).         */
+/* One click populates the prompt + editable script and runs it.      */
+/* ------------------------------------------------------------------ */
+
+export const RHINO_AI_TEMPLATE_CATEGORIES = [
+  "Architecture",
+  "SubD",
+  "Drafting",
+  "Analysis",
+] as const;
+
+export type RhinoAITemplateCategory = (typeof RHINO_AI_TEMPLATE_CATEGORIES)[number];
+
+export interface RhinoAITemplate {
+  id: string;
+  title: string;
+  category: RhinoAITemplateCategory;
+  prompt: string;
+  script: string[];
+}
+
+export const RHINO_AI_TEMPLATES: RhinoAITemplate[] = [
+  /* ---- Architecture ---- */
+  {
+    id: "arch-twisted-tower",
+    title: "Twisted Tower",
+    category: "Architecture",
+    prompt: "12m twisted glass tower, 8 floors",
+    script: [
+      "# Twisted tower — stacked slabs rotating 10° per floor",
+      box(12, 9.6, 3.2, 0, 0, 1.6),
+      "SetMaterial r=0.65 g=0.82 b=0.94 opacity=0.45 roughness=0.12 metalness=0",
+      box(12, 9.6, 3.2, 0, 0, 5.2),
+      "Rotate Angle=10 Center=0,0,5.2 Axis=0,0,1",
+      box(12, 9.6, 3.2, 0, 0, 8.8),
+      "Rotate Angle=20 Center=0,0,8.8 Axis=0,0,1",
+      cylinder(1.2, 4, 0, 0, 13),
+      "Concept",
+    ],
+  },
+  {
+    id: "arch-courtyard-house",
+    title: "Courtyard House",
+    category: "Architecture",
+    prompt: "courtyard house 16m with flat roof slabs",
+    script: [
+      "# Courtyard house — four wings around an open court",
+      box(16, 4, 3.4, 0, -6, 1.7),
+      box(16, 4, 3.4, 0, 6, 1.7),
+      box(4, 16, 3.4, -6, 0, 1.7),
+      box(4, 16, 3.4, 6, 0, 1.7),
+      box(17, 5, 0.4, 0, -6, 3.6),
+      box(17, 5, 0.4, 0, 6, 3.6),
+      "Concept",
+    ],
+  },
+  {
+    id: "arch-ribbed-pavilion",
+    title: "Ribbed Pavilion",
+    category: "Architecture",
+    prompt: "ribbed pavilion 18m span with arched ribs",
+    script: [
+      "# Ribbed pavilion — deck, columns and stepped arch ribs",
+      box(20, 12, 0.5, 0, 0, 0.25),
+      cylinder(0.4, 4, -8, -4, 2.5),
+      cylinder(0.4, 4, 8, -4, 2.5),
+      cylinder(0.4, 4, -8, 4, 2.5),
+      cylinder(0.4, 4, 8, 4, 2.5),
+      box(3.4, 0.5, 0.5, -6, 0, 5.2),
+      box(3.4, 0.5, 0.5, 0, 0, 6.4),
+      box(3.4, 0.5, 0.5, 6, 0, 5.2),
+      "Concept",
+    ],
+  },
+  /* ---- SubD ---- */
+  {
+    id: "subd-organic-lounger",
+    title: "SubD Organic Lounger",
+    category: "SubD",
+    prompt: "smooth SubD lounger form from a subdivided box",
+    script: [
+      "# SubD organic lounger — cage, smooth toggle, NURBS conversion",
+      "SubDBox Width=6 Depth=2.4 Height=1.2 Center=0,0,1.2",
+      "SubDTab",
+      "SoftEdit",
+      "SubDReflect",
+      "ToNURBS",
+      "Concept",
+    ],
+  },
+  {
+    id: "subd-sphere-knot",
+    title: "SubD Sphere Cluster",
+    category: "SubD",
+    prompt: "three smooth SubD spheres as a canopy cluster",
+    script: [
+      "# SubD sphere cluster — overlapping smooth canopy masses",
+      "SubDSphere Radius=2.5 Center=-3,0,3",
+      "SubDSphere Radius=2 Center=2.5,1,4",
+      "SubDSphere Radius=1.6 Center=0.5,-2,5.5",
+      "SubDTab",
+      "Concept",
+    ],
+  },
+  {
+    id: "subd-torus-ring",
+    title: "SubD Torus Ring",
+    category: "SubD",
+    prompt: "SubD torus ring pavilion canopy",
+    script: [
+      "# SubD torus ring — smooth canopy over a cylindrical drum",
+      "SubDTorus MajorRadius=6 MinorRadius=1.4 Center=0,0,5",
+      cylinder(4.5, 5, 0, 0, 2.5),
+      "SubDCylinder Radius=1 Height=3 Center=8,0,1.5",
+      "SubDTab",
+      "Concept",
+    ],
+  },
+  /* ---- Drafting ---- */
+  {
+    id: "draft-plan-elevation",
+    title: "Plan + Elevation Set",
+    category: "Drafting",
+    prompt: "drafting set: building massing with Make2D projections",
+    script: [
+      "# Drafting set — massing, then 2D projections",
+      box(14, 9, 6.4, 0, 0, 3.2),
+      box(15, 10, 0.4, 0, 0, 6.6),
+      cylinder(0.45, 6.4, -6.2, -3.7, 3.2),
+      cylinder(0.45, 6.4, 6.2, 3.7, 3.2),
+      "Make2D View=Top",
+      "Make2D View=Front",
+      "Concept",
+    ],
+  },
+  {
+    id: "draft-section-pier",
+    title: "Section Through Pier",
+    category: "Drafting",
+    prompt: "sectioned pier hall with contour drafting lines",
+    script: [
+      "# Section study — pier bay cut by drafting projections",
+      box(3, 3, 10, 0, 0, 5),
+      box(12, 8, 0.6, 0, 0, 10.3),
+      cylinder(0.5, 10, -5, -3, 5),
+      cylinder(0.5, 10, 5, 3, 5),
+      "Make2D View=Right",
+      "Make2D View=Perspective",
+      "Concept",
+    ],
+  },
+  {
+    id: "draft-facade-grid",
+    title: "Facade Grid Drawing",
+    category: "Drafting",
+    prompt: "curtain-wall facade grid ready for Make2D linework",
+    script: [
+      "# Facade grid — slab stack with column rhythm for drawings",
+      box(18, 0.6, 10, 0, 0, 5),
+      box(19, 2, 0.4, 0, 0, 10.2),
+      cylinder(0.35, 10, -8, 0, 5),
+      cylinder(0.35, 10, -4, 0, 5),
+      cylinder(0.35, 10, 0, 0, 5),
+      cylinder(0.35, 10, 4, 0, 5),
+      cylinder(0.35, 10, 8, 0, 5),
+      "Make2D View=Front",
+      "Concept",
+    ],
+  },
+  /* ---- Analysis ---- */
+  {
+    id: "analysis-tower-massing",
+    title: "Tower Massing Audit",
+    category: "Analysis",
+    prompt: "analyze a tower massing volume and footprint area",
+    script: [
+      "# Analysis — tower massing with volume/area/BBox audit",
+      box(14, 10, 24, 0, 0, 12),
+      box(16, 12, 1, 0, 0, 24.5),
+      "Volume",
+      "Area",
+      "BoundingBox",
+      "Concept",
+    ],
+  },
+  {
+    id: "analysis-dome-shell",
+    title: "Dome Shell Check",
+    category: "Analysis",
+    prompt: "glass dome shell with area and volume checks",
+    script: [
+      "# Analysis — dome shell quantities",
+      cylinder(9, 1.2, 0, 0, 0.6),
+      `Sphere Radius=8 Center=0,0,9`,
+      "SetMaterial r=0.65 g=0.82 b=0.94 opacity=0.45 roughness=0.12 metalness=0",
+      "Area",
+      "Volume",
+      "BoundingBox",
+      "Concept",
+    ],
+  },
+  {
+    id: "analysis-bridge-span",
+    title: "Bridge Span Audit",
+    category: "Analysis",
+    prompt: "parametric arch bridge with span audit commands",
+    script: [
+      "# Analysis — bridge deck/piers quantity takeoff",
+      box(32, 5, 1, 0, 0, 7),
+      cylinder(1, 7, -12, 0, 3.5),
+      cylinder(1, 7, 0, 0, 3.5),
+      cylinder(1, 7, 12, 0, 3.5),
+      box(4, 0.6, 0.6, -8, -2.2, 12),
+      box(4, 0.6, 0.6, 0, 2.2, 14),
+      box(4, 0.6, 0.6, 8, -2.2, 12),
+      "Volume",
+      "Area",
+      "Concept",
+    ],
+  },
+];
+
 const EXAMPLES: { en: string; zh: string }[] = [
   { en: "12m twisted glass pavilion", zh: "12m 扭转玻璃亭" },
   { en: "3-story slab building", zh: "3 层板楼建筑" },
@@ -280,6 +503,9 @@ export function RhinoAIPanel({
   const [prompt, setPrompt] = useState("");
   const [script, setScript] = useState<string[]>(() => generateRhinoAIScript("12m twisted glass pavilion"));
   const [collapsed, setCollapsed] = useState(false);
+  const [templateCategory, setTemplateCategory] = useState<
+    RhinoAITemplateCategory | "All"
+  >("All");
   const [status, setStatus] = useState<string | null>(null);
   const lastSignalSeqRef = useRef<number | null>(null);
 
@@ -302,6 +528,21 @@ export function RhinoAIPanel({
       zh
         ? `已生成 ${runnable} 条命令（可编辑）— 点击 Run 在当前场景执行。`
         : `Generated ${runnable} command(s) — edit freely, then Run on the live scene.`,
+    );
+  };
+
+  /** Q-14B: 1-click template — populate prompt + script and run instantly. */
+  const applyTemplate = (template: RhinoAITemplate) => {
+    setPrompt(template.prompt);
+    setScript(template.script);
+    const runnable = template.script
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith("#"));
+    for (const line of runnable) onRunCommand(line);
+    setStatus(
+      zh
+        ? `已应用模板「${template.title}」并执行 ${runnable.length} 条命令。`
+        : `Applied template “${template.title}” and ran ${runnable.length} command(s).`,
     );
   };
 
@@ -406,6 +647,109 @@ export function RhinoAIPanel({
                 {zh ? ex.zh : ex.en}
               </button>
             ))}
+          </div>
+
+          {/* Q-14B: architectural template gallery with category filter pills */}
+          <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+            <div
+              style={{
+                fontSize: 11,
+                fontWeight: 700,
+                letterSpacing: "0.04em",
+                color: "#9fc4e8",
+                textTransform: "uppercase",
+              }}
+            >
+              {zh ? "Rhino 9 模板 · 点击即填充并运行" : "Rhino 9 Templates · 1-click populate & run"}
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }} role="tablist" aria-label={zh ? "模板分类" : "Template categories"}>
+              {(["All", ...RHINO_AI_TEMPLATE_CATEGORIES] as const).map((cat) => {
+                const active = templateCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setTemplateCategory(cat)}
+                    style={{
+                      padding: "4px 10px",
+                      borderRadius: 999,
+                      border: active
+                        ? "1px solid rgba(126,211,160,0.7)"
+                        : "1px solid rgba(255,255,255,0.16)",
+                      background: active ? "#1f5c3a" : "#22303f",
+                      color: active ? "#c9f5da" : "#bfe3ff",
+                      fontSize: 11,
+                      fontWeight: active ? 700 : 400,
+                      cursor: "pointer",
+                      fontFamily: "var(--sans)",
+                    }}
+                  >
+                    {cat === "All" ? (zh ? "全部" : "All") : cat}
+                  </button>
+                );
+              })}
+            </div>
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: 4,
+                maxHeight: 168,
+                overflowY: "auto",
+                paddingRight: 2,
+              }}
+            >
+              {RHINO_AI_TEMPLATES.filter(
+                (tpl) => templateCategory === "All" || tpl.category === templateCategory,
+              ).map((tpl) => {
+                const runnable = tpl.script.filter(
+                  (l) => l.trim() && !l.trim().startsWith("#"),
+                ).length;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => applyTemplate(tpl)}
+                    title={tpl.prompt}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 7,
+                      textAlign: "left",
+                      padding: "6px 9px",
+                      borderRadius: 8,
+                      border: "1px solid rgba(255,255,255,0.13)",
+                      background: "#1b2836",
+                      color: "#dbeafe",
+                      fontSize: 12,
+                      cursor: "pointer",
+                      fontFamily: "var(--sans)",
+                    }}
+                  >
+                    <span
+                      style={{
+                        flex: "none",
+                        padding: "1px 7px",
+                        borderRadius: 999,
+                        background: "#27384c",
+                        color: "#8fd0ff",
+                        fontSize: 10,
+                        fontWeight: 700,
+                      }}
+                    >
+                      {tpl.category}
+                    </span>
+                    <span style={{ flex: 1, minWidth: 0 }}>{tpl.title}</span>
+                    <span style={{ flex: "none", fontSize: 10.5, color: "#8fa6bc" }}>
+                      {runnable} cmd
+                    </span>
+                    <Play size={12} style={{ flex: "none", color: "#7ed3a0" }} />
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           <textarea

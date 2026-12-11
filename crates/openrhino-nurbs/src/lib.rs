@@ -8,6 +8,7 @@
 pub mod analysis_r6;
 pub mod basis;
 pub mod brep;
+pub mod brep_analysis;
 pub mod curve;
 pub mod curve_ops_r6;
 pub mod gap_fill_r6_7;
@@ -24,6 +25,7 @@ pub mod surface_ops_r6;
 
 pub use analysis_r6::*;
 pub use brep::{project_curve_to_surface_uv, BrepEdge, BrepFace, BrepSolid, TrimLoop};
+pub use brep_analysis::*;
 pub use curve::{ControlPoint, NurbsCurve};
 pub use curve_ops_r6::*;
 pub use gap_fill_r6_7::*;

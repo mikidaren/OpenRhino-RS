@@ -2042,6 +2042,57 @@ export function buildCatalog(): NodeSpec[] {
       ],
       [outp("curves", "CurveList", { kind: "CurveList", value: [] })],
     ),
+    /* ---- Q-14B (187 nodes): B-Rep mass props / plane split / surface curvature ---- */
+    spec(
+      "math.brep_mass_props", "BRep Mass Properties", "Math", true,
+      "Pure node computing B-Rep mass properties of a solid geometry in pure TS: signed-tetrahedron volume, surface area, volume centroid (centre of mass) and mass = volume * density. An empty geometry reports zeroes.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("density", "Float", fv(1)),
+      ],
+      [
+        outp("volume", "Float", fv(0)),
+        outp("surface_area", "Float", fv(0)),
+        outp("area", "Float", fv(0)),
+        outp("centroid", "Vec3", vecPin(0, 0, 0)),
+        outp("center_of_mass", "Vec3", vecPin(0, 0, 0)),
+        outp("center", "Vec3", vecPin(0, 0, 0)),
+        outp("mass", "Float", fv(0)),
+      ],
+    ),
+    spec(
+      "solid.brep_split_plane", "BRep Split by Plane", "Solid", true,
+      "Pure node splitting a solid by a plane (origin + normal) into front (normal side) and back meshes by exact triangle clipping, with an optional planar cap fan closing the cut. Both pieces keep the input color and PBR properties.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("origin", "Vec3", vecPin(0, 0, 0)),
+        inp("normal", "Vec3", vecPin(0, 0, 1)),
+        inp("cap", "Bool", bv(true)),
+      ],
+      [
+        outp("front", "Geometry", emptyGeometryPin()),
+        outp("back", "Geometry", emptyGeometryPin()),
+      ],
+    ),
+    spec(
+      "math.srf_curvature", "Surface Curvature", "Math", true,
+      "Pure node sampling point, unit normal, Gaussian and mean curvature (plus principal curvatures k1/k2) of a surface geometry at normalized (u, v), estimated by a local quadratic fit to the nearest mesh vertices.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("u", "Float", fv(0.5)),
+        inp("v", "Float", fv(0.5)),
+      ],
+      [
+        outp("point", "Vec3", vecPin(0, 0, 0)),
+        outp("normal", "Vec3", vecPin(0, 0, 1)),
+        outp("gaussian", "Float", fv(0)),
+        outp("mean", "Float", fv(0)),
+        outp("gaussian_curvature", "Float", fv(0)),
+        outp("mean_curvature", "Float", fv(0)),
+        outp("k1", "Float", fv(0)),
+        outp("k2", "Float", fv(0)),
+      ],
+    ),
   ];
 }
 

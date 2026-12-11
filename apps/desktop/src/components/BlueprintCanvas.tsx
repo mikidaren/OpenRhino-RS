@@ -212,6 +212,233 @@ export function duplicateBlueprintNode(
   };
 }
 
+/* ------------------------------------------------------------------ */
+/* Q-14B: UE comment groups, multi-node align + fit transforms (pure)  */
+/* ------------------------------------------------------------------ */
+
+export interface BlueprintCommentGroup {
+  id: string;
+  label: string;
+  nodeIds: string[];
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color: string;
+}
+
+export type BlueprintAlignMode =
+  | "left"
+  | "top"
+  | "right"
+  | "bottom"
+  | "center-h"
+  | "center-v"
+  | "distribute"
+  | "distribute-h"
+  | "distribute-v"
+  | "distribute-horizontal"
+  | "distribute-vertical";
+
+export type AlignMode = BlueprintAlignMode;
+
+export type NodeHeightMap = ReadonlyMap<string, number> | Record<string, number>;
+
+export interface BlueprintFitTransform {
+  x: number;
+  y: number;
+  panX: number;
+  panY: number;
+  zoom: number;
+  scale: number;
+}
+
+export interface NodePositionLike {
+  id: string;
+  position: [number, number];
+  params?: Record<string, PinValue>;
+}
+
+/** Rough rendered height of a node when no spec/graph height is available. */
+export function estimatedNodeHeight(node: NodePositionLike): number {
+  const rows = node.params ? Math.max(2, Object.keys(node.params).length) : 3;
+  return HEADER_H + BODY_PAD_TOP + rows * 41 + BODY_PAD_TOP;
+}
+
+function heightOfNode(
+  node: NodePositionLike,
+  heights?: NodeHeightMap,
+  nodeWidth = NODE_WIDTH,
+): number {
+  void nodeWidth;
+  if (heights) {
+    const v = heights instanceof Map
+      ? heights.get(node.id)
+      : (heights as Record<string, number>)[node.id];
+    if (typeof v === "number" && Number.isFinite(v) && v > 0) return v;
+  }
+  return estimatedNodeHeight(node);
+}
+
+function normalizeAlignMode(mode: string): string {
+  const m = mode.trim().toLowerCase().replace(/_/g, "-");
+  if (m === "align-left" || m === "left-align") return "left";
+  if (m === "align-top" || m === "top-align") return "top";
+  if (m === "align-right" || m === "right-align") return "right";
+  if (m === "align-bottom" || m === "bottom-align") return "bottom";
+  if (m === "distribute" || m === "distribute-h" || m === "distribute-horizontal" || m === "horizontal") return "distribute-h";
+  if (m === "distribute-v" || m === "distribute-vertical" || m === "vertical") return "distribute-v";
+  if (m === "center-h" || m === "center-horizontal" || m === "centre-h") return "center-h";
+  if (m === "center-v" || m === "center-vertical" || m === "centre-v") return "center-v";
+  return m;
+}
+
+/**
+ * Wrap the selected nodes in a UE-style comment-box frame. Bounds pad the
+ * member nodes by `padding` px with a label header band above them.
+ * Returns null when none of `ids` matches a node.
+ */
+export function createCommentGroupFromNodes<T extends NodePositionLike>(
+  nodes: readonly T[],
+  ids: Iterable<string>,
+  labelOrOptions?: string | { label?: string; id?: string; color?: string; padding?: number; heights?: NodeHeightMap; nodeWidth?: number },
+  maybeOptions?: { id?: string; color?: string; padding?: number; heights?: NodeHeightMap; nodeWidth?: number },
+): BlueprintCommentGroup | null {
+  const options = (typeof labelOrOptions === "object" && labelOrOptions !== null ? labelOrOptions : maybeOptions) ?? {};
+  const label =
+    (typeof labelOrOptions === "string" ? labelOrOptions : labelOrOptions?.label) ?? "Comment";
+  const idSet = new Set(ids);
+  const members = nodes.filter((n) => idSet.has(n.id));
+  if (members.length === 0) return null;
+  const nodeWidth = options.nodeWidth ?? NODE_WIDTH;
+  const padding = options.padding ?? 16;
+  const header = 28;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const n of members) {
+    minX = Math.min(minX, n.position[0]);
+    minY = Math.min(minY, n.position[1]);
+    maxX = Math.max(maxX, n.position[0] + nodeWidth);
+    maxY = Math.max(maxY, n.position[1] + heightOfNode(n, options.heights, nodeWidth));
+  }
+  if (![minX, minY, maxX, maxY].every(Number.isFinite)) return null;
+  const x = minX - padding;
+  const y = minY - padding - header;
+  return {
+    id: options.id ?? uid("group"),
+    label: label.trim() || "Comment",
+    nodeIds: members.map((n) => n.id),
+    x,
+    y,
+    width: maxX - x + padding,
+    height: maxY - y + padding,
+    color: options.color ?? "#f0c438",
+  };
+}
+
+/**
+ * Return a copy of `nodes` with the selected nodes aligned/distributed.
+ * Modes: "left" | "top" | "right" | "bottom" | "center-h" | "center-v" |
+ * "distribute" (horizontal) | "distribute-h" | "distribute-v"
+ * (aliases such as "align-left" / "distribute-horizontal" also accepted).
+ * Distribution needs >= 3 selected nodes and keeps the endpoints fixed.
+ * Unselected nodes and unknown ids/modes are left untouched.
+ */
+export function alignNodesPositions<T extends NodePositionLike>(
+  nodes: readonly T[],
+  ids: Iterable<string>,
+  mode: BlueprintAlignMode | string,
+): T[] {
+  const result = nodes.slice();
+  const idSet = new Set(ids);
+  const selected = nodes.filter((n) => idSet.has(n.id));
+  if (selected.length < 2) return result;
+  const positions = new Map<string, [number, number]>(selected.map((n) => [n.id, [n.position[0], n.position[1]]]));
+  const setPos = (id: string, x: number, y: number) => positions.set(id, [x, y]);
+  const m = normalizeAlignMode(mode);
+  if (m === "left") {
+    const tx = Math.min(...selected.map((n) => n.position[0]));
+    for (const n of selected) setPos(n.id, tx, n.position[1]);
+  } else if (m === "top") {
+    const ty = Math.min(...selected.map((n) => n.position[1]));
+    for (const n of selected) setPos(n.id, n.position[0], ty);
+  } else if (m === "right") {
+    const tx = Math.max(...selected.map((n) => n.position[0] + NODE_WIDTH)) - NODE_WIDTH;
+    for (const n of selected) setPos(n.id, tx, n.position[1]);
+  } else if (m === "bottom") {
+    const tb = Math.max(...selected.map((n) => n.position[1] + estimatedNodeHeight(n)));
+    for (const n of selected) setPos(n.id, n.position[0], tb - estimatedNodeHeight(n));
+  } else if (m === "center-h") {
+    const c = (Math.min(...selected.map((n) => n.position[0])) + Math.max(...selected.map((n) => n.position[0] + NODE_WIDTH))) / 2;
+    for (const n of selected) setPos(n.id, c - NODE_WIDTH / 2, n.position[1]);
+  } else if (m === "center-v") {
+    const c = (Math.min(...selected.map((n) => n.position[1])) + Math.max(...selected.map((n) => n.position[1] + estimatedNodeHeight(n)))) / 2;
+    for (const n of selected) setPos(n.id, n.position[0], c - estimatedNodeHeight(n) / 2);
+  } else if (m === "distribute-h" || m === "distribute-v") {
+    if (selected.length >= 3) {
+      const horizontal = m === "distribute-h";
+      const sorted = [...selected].sort((a, b) =>
+        horizontal ? a.position[0] - b.position[0] || a.position[1] - b.position[1] : a.position[1] - b.position[1] || a.position[0] - b.position[0]);
+      const first = sorted[0] as T;
+      const last = sorted[sorted.length - 1] as T;
+      const start = horizontal ? first.position[0] : first.position[1];
+      const end = horizontal ? last.position[0] : last.position[1];
+      sorted.forEach((n, i) => {
+        const v = start + ((end - start) * i) / (sorted.length - 1);
+        if (horizontal) setPos(n.id, v, n.position[1]);
+        else setPos(n.id, n.position[0], v);
+      });
+    }
+  } else {
+    return result;
+  }
+  return result.map((n) => {
+    const p = positions.get(n.id);
+    return p ? { ...n, position: p } : n;
+  });
+}
+
+/**
+ * Pure fit-view transform centering all nodes in a viewport of
+ * `viewportW` x `viewportH` with `padding` px margin, zoom clamped to
+ * [minZoom, maxZoom] (defaults mirror the canvas Fit button).
+ */
+export function computeFitTransform<T extends NodePositionLike>(
+  nodes: readonly T[],
+  viewportW: number,
+  viewportH: number,
+  options?: { padding?: number; minZoom?: number; maxZoom?: number; nodeWidth?: number; heights?: NodeHeightMap },
+): BlueprintFitTransform {
+  const fallback: BlueprintFitTransform = { x: 42, y: 34, panX: 42, panY: 34, zoom: 0.92, scale: 0.92 };
+  if (nodes.length === 0) return fallback;
+  if (!Number.isFinite(viewportW) || !Number.isFinite(viewportH) || viewportW <= 0 || viewportH <= 0) return fallback;
+  const nodeWidth = options?.nodeWidth ?? NODE_WIDTH;
+  const pad = options?.padding ?? 40;
+  const minZoom = options?.minZoom ?? 0.22;
+  const maxZoom = options?.maxZoom ?? 1.05;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const n of nodes) {
+    minX = Math.min(minX, n.position[0]);
+    minY = Math.min(minY, n.position[1]);
+    maxX = Math.max(maxX, n.position[0] + nodeWidth);
+    maxY = Math.max(maxY, n.position[1] + heightOfNode(n, options?.heights, nodeWidth));
+  }
+  if (![minX, minY, maxX, maxY].every(Number.isFinite)) return fallback;
+  const bw = Math.max(1, maxX - minX);
+  const bh = Math.max(1, maxY - minY);
+  const availW = Math.max(1, viewportW - pad * 2);
+  const availH = Math.max(1, viewportH - pad * 2);
+  const zoom = Math.min(maxZoom, Math.max(minZoom, Math.min(availW / bw, availH / bh)));
+  const x = pad + (availW - bw * zoom) / 2 - minX * zoom;
+  const y = pad + (availH - bh * zoom) / 2 - minY * zoom;
+  return { x, y, panX: x, panY: y, zoom, scale: zoom };
+}
+
 function paramNumber(node: NodeInstance, pinId: string): number | null {
   const v = node.params[pinId];
   if (!v) return null;
@@ -707,7 +934,14 @@ export interface BlueprintCanvasProps {
 
 type DragState =
   | { kind: "pan"; startX: number; startY: number; panX: number; panY: number; button: number; moved: boolean }
-  | { kind: "node"; id: string; startX: number; startY: number; orig: [number, number] }
+  | {
+      kind: "node";
+      id: string;
+      startX: number;
+      startY: number;
+      orig: [number, number];
+      members?: Array<{ id: string; orig: [number, number] }>;
+    }
   | {
       kind: "wire";
       fromNode: string;
@@ -746,6 +980,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const [pan, setPan] = useState({ x: 42, y: 34 });
   const [zoom, setZoom] = useState(0.92);
   const [internalSelected, setInternalSelected] = useState<string | null>(null);
+  /* Q-14B: Shift+click multi-selection + UE comment groups (local UI state). */
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [commentGroups, setCommentGroups] = useState<BlueprintCommentGroup[]>([]);
   const [wireDrag, setWireDrag] = useState<Extract<DragState, { kind: "wire" }> | null>(null);
   const [hoverPin, setHoverPin] = useState<{ node: string; pin: string } | null>(null);
   const [hoverWire, setHoverWire] = useState<string | null>(null);
@@ -758,10 +995,35 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const setSelected = useCallback(
     (id: string | null) => {
       setInternalSelected(id);
+      setSelectedIds(id ? [id] : []);
       props.onSelectedNodeChange?.(id);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [props.onSelectedNodeChange],
+  );
+
+  const selectedIdsRef = useRef(selectedIds);
+  selectedIdsRef.current = selectedIds;
+
+  const effectiveSelectedIds = useCallback((): string[] => {
+    if (selectedIdsRef.current.length > 0) return [...selectedIdsRef.current];
+    const single = selectedNodeIdRef.current;
+    return single ? [single] : [];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** Shift+click toggle; returns the new multi-selection. */
+  const toggleSelection = useCallback(
+    (nodeId: string): string[] => {
+      const cur = effectiveSelectedIds();
+      const next = cur.includes(nodeId) ? cur.filter((id) => id !== nodeId) : [...cur, nodeId];
+      setSelectedIds(next);
+      setInternalSelected(nodeId);
+      props.onSelectedNodeChange?.(next[next.length - 1] ?? null);
+      return next;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [effectiveSelectedIds, props.onSelectedNodeChange],
   );
 
   const dragRef = useRef<DragState | null>(null);
@@ -822,6 +1084,48 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     [setSelected],
   );
 
+  /** Q-14B: wrap the effective selection in a UE comment-box frame. */
+  const wrapSelectedInCommentGroup = useCallback((): BlueprintCommentGroup | null => {
+    const g = graphRef.current;
+    const ids = effectiveSelectedIds();
+    if (ids.length === 0) return null;
+    const heights = new Map<string, number>(
+      g.nodes.map((n) => [n.id, nodeHeight(specByKindRef.current.get(n.kind), n, g)]),
+    );
+    const group = createCommentGroupFromNodes(g.nodes, ids, `Group ${commentGroups.length + 1}`, {
+      heights,
+    });
+    if (!group) return null;
+    setCommentGroups((prev) => [...prev, group]);
+    return group;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveSelectedIds, commentGroups.length]);
+
+  /** Q-14B: align/distribute the effective selection in place. */
+  const applyAlign = useCallback(
+    (mode: BlueprintAlignMode) => {
+      const ids = effectiveSelectedIds();
+      if (ids.length < 2) return;
+      const g = graphRef.current;
+      const nextNodes = alignNodesPositions(g.nodes, ids, mode);
+      onGraphChangeRef.current({ ...g, nodes: nextNodes });
+    },
+    [effectiveSelectedIds],
+  );
+
+  /** Delete every node in the effective (multi-)selection. */
+  const deleteSelectedNodes = useCallback(() => {
+    const ids = new Set(effectiveSelectedIds());
+    if (ids.size === 0) return;
+    const g = graphRef.current;
+    onGraphChangeRef.current({
+      ...g,
+      nodes: g.nodes.filter((n) => !ids.has(n.id)),
+      wires: g.wires.filter((w) => !ids.has(w.from_node) && !ids.has(w.to_node)),
+    });
+    setSelected(null);
+  }, [effectiveSelectedIds, setSelected]);
+
   const specByKind = useMemo(() => {
     const m = new Map<string, NodeSpec>();
     catalog.forEach((s) => m.set(s.kind, s));
@@ -864,30 +1168,17 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const cw = rect.width;
     const ch = rect.height;
     if (!Number.isFinite(cw) || !Number.isFinite(ch) || cw <= 0 || ch <= 0) return;
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    for (const n of g.nodes) {
-      minX = Math.min(minX, n.position[0]);
-      minY = Math.min(minY, n.position[1]);
-      maxX = Math.max(maxX, n.position[0] + NODE_WIDTH);
-      maxY = Math.max(
-        maxY,
-        n.position[1] + nodeHeight(specByKindRef.current.get(n.kind), n, g),
-      );
-    }
-    if (![minX, minY, maxX, maxY].every(Number.isFinite)) return;
-    const bw = Math.max(1, maxX - minX);
-    const bh = Math.max(1, maxY - minY);
-    const pad = 40;
-    const availW = Math.max(1, cw - pad * 2);
-    const availH = Math.max(1, ch - pad * 2);
-    const nextZoom = Math.min(1.05, Math.max(0.45, Math.min(availW / bw, availH / bh)));
-    const nextPan = {
-      x: pad + (availW - bw * nextZoom) / 2 - minX * nextZoom,
-      y: pad + (availH - bh * nextZoom) / 2 - minY * nextZoom,
-    };
+    const heights = new Map<string, number>(
+      g.nodes.map((n) => [n.id, nodeHeight(specByKindRef.current.get(n.kind), n, g)]),
+    );
+    const fit = computeFitTransform(g.nodes, cw, ch, {
+      padding: 40,
+      minZoom: 0.45,
+      maxZoom: 1.05,
+      heights,
+    });
+    const nextZoom = fit.zoom;
+    const nextPan = { x: fit.x, y: fit.y };
     zoomRef.current = nextZoom;
     panRef.current = nextPan;
     setZoom(nextZoom);
@@ -1015,13 +1306,18 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         const dx = (e.clientX - drag.startX) / zoomRef.current;
         const dy = (e.clientY - drag.startY) / zoomRef.current;
         const g = graphRef.current;
+        const members = drag.members && drag.members.length > 0
+          ? drag.members
+          : [{ id: drag.id, orig: drag.orig }];
+        const origById = new Map(members.map((mm) => [mm.id, mm.orig]));
         onGraphChangeRef.current({
           ...g,
-          nodes: g.nodes.map((n) =>
-            n.id === drag.id
-              ? { ...n, position: [drag.orig[0] + dx, drag.orig[1] + dy] as [number, number] }
-              : n,
-          ),
+          nodes: g.nodes.map((n) => {
+            const orig = origById.get(n.id);
+            return orig
+              ? { ...n, position: [orig[0] + dx, orig[1] + dy] as [number, number] }
+              : n;
+          }),
         });
       } else if (drag.kind === "wire") {
         const rect = containerRef.current?.getBoundingClientRect();
@@ -1120,14 +1416,28 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         dragRef.current = null;
         setWireDrag(null);
         setHoverPin(null);
+        setSelected(null);
         return;
       }
-      if ((e.key === "Delete" || e.key === "Backspace") && selectedNodeId && !isEditableTarget(e)) {
+      if ((e.key === "Delete" || e.key === "Backspace") && !isEditableTarget(e)) {
+        const ids = effectiveSelectedIds();
+        if (ids.length > 0) {
+          e.preventDefault();
+          if (ids.length === 1 && ids[0]) deleteNode(ids[0]);
+          else deleteSelectedNodes();
+          return;
+        }
+      }
+      /* F = Fit View — never hijack typing in a field. */
+      if (
+        (e.key === "f" || e.key === "F")
+        && !e.ctrlKey && !e.metaKey && !e.altKey && !isEditableTarget(e)
+      ) {
         e.preventDefault();
-        deleteNode(selectedNodeId);
+        fitView();
         return;
       }
-      /* Undo / redo / duplicate — never hijack typing in a field. */
+      /* Undo / redo / duplicate / comment group — never hijack typing. */
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !isEditableTarget(e)) {
         const key = e.key.toLowerCase();
         if (key === "z") {
@@ -1140,26 +1450,63 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         } else if (key === "d") {
           e.preventDefault();
           duplicateNode();
+        } else if (key === "g") {
+          e.preventDefault();
+          wrapSelectedInCommentGroup();
         }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selectedNodeId, deleteNode, undoBlueprint, redoBlueprint, duplicateNode]);
+  }, [selectedNodeId, deleteNode, deleteSelectedNodes, undoBlueprint, redoBlueprint, duplicateNode, effectiveSelectedIds, fitView, wrapSelectedInCommentGroup, setSelected]);
 
   /* ---------------- pointer starters ---------------- */
   const startNodeDrag = (e: React.PointerEvent, node: NodeInstance) => {
     if (e.button !== 0) return;
     e.stopPropagation();
     e.preventDefault();
-    setSelected(node.id);
+    const prevIds = effectiveSelectedIds();
+    let memberIds: string[];
+    if (e.shiftKey) {
+      /* Shift+click toggles this node in the multi-selection, then drags the group. */
+      const toggled = toggleSelection(node.id);
+      memberIds = toggled.includes(node.id) ? toggled : [node.id];
+    } else if (prevIds.includes(node.id) && prevIds.length > 1) {
+      /* Dragging an existing multi-selection member moves the whole group. */
+      setInternalSelected(node.id);
+      props.onSelectedNodeChange?.(node.id);
+      memberIds = prevIds;
+    } else {
+      setSelected(node.id);
+      memberIds = [node.id];
+    }
+    const byId = new Map(graphRef.current.nodes.map((n) => [n.id, n]));
     dragRef.current = {
       kind: "node",
       id: node.id,
       startX: e.clientX,
       startY: e.clientY,
       orig: [node.position[0], node.position[1]],
+      members: memberIds.map((id) => {
+        const m = byId.get(id);
+        return { id, orig: m ? ([m.position[0], m.position[1]] as [number, number]) : ([node.position[0], node.position[1]] as [number, number]) };
+      }),
     };
+  };
+
+  /** Body click selection: Shift toggles, plain click selects (keeps group drags). */
+  const handleNodePointerSelect = (e: React.PointerEvent, node: NodeInstance) => {
+    if (e.shiftKey) {
+      toggleSelection(node.id);
+      return;
+    }
+    const ids = effectiveSelectedIds();
+    if (ids.includes(node.id) && ids.length > 1) {
+      setInternalSelected(node.id);
+      props.onSelectedNodeChange?.(node.id);
+    } else {
+      setSelected(node.id);
+    }
   };
 
   const startPinDrag = (
@@ -1642,6 +1989,51 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           <Copy size={14} />
         </button>
 
+        <button
+          type="button"
+          className="bp-btn"
+          onClick={() => wrapSelectedInCommentGroup()}
+          disabled={selectedIds.length === 0 && !selectedNodeId}
+          title="Wrap selected nodes in a UE comment box (Ctrl+G)"
+        >
+          Comment Box
+        </button>
+        <button
+          type="button"
+          className="bp-btn"
+          onClick={() => applyAlign("left")}
+          disabled={(selectedIds.length > 0 ? selectedIds.length : selectedNodeId ? 1 : 0) < 2}
+          title="Align selected nodes to the leftmost X (Shift+click to multi-select)"
+        >
+          Align Left
+        </button>
+        <button
+          type="button"
+          className="bp-btn"
+          onClick={() => applyAlign("top")}
+          disabled={(selectedIds.length > 0 ? selectedIds.length : selectedNodeId ? 1 : 0) < 2}
+          title="Align selected nodes to the topmost Y (Shift+click to multi-select)"
+        >
+          Align Top
+        </button>
+        <button
+          type="button"
+          className="bp-btn"
+          onClick={() => applyAlign("distribute")}
+          disabled={(selectedIds.length > 0 ? selectedIds.length : selectedNodeId ? 1 : 0) < 3}
+          title="Distribute selected nodes evenly horizontally (needs 3+)"
+        >
+          Distribute
+        </button>
+        <button
+          type="button"
+          className="bp-btn"
+          onClick={fitView}
+          title="Fit whole graph in view (F)"
+        >
+          Fit View
+        </button>
+
         <span className="bp-toolbar__spacer" />
 
         <button type="button" className="bp-btn" onClick={openAddNodeMenu} title="Add a node (or right-click the canvas)">
@@ -1667,6 +2059,74 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           className="bp-world"
           style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
         >
+          {commentGroups.map((group) => (
+            <div
+              key={group.id}
+              data-bp-comment-group={group.id}
+              style={{
+                position: "absolute",
+                left: group.x,
+                top: group.y,
+                width: group.width,
+                height: group.height,
+                border: `1.5px solid ${group.color}cc`,
+                background: "rgba(240, 196, 56, 0.10)",
+                borderRadius: 10,
+                pointerEvents: "none",
+                zIndex: 0,
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  padding: "3px 8px",
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: "#ffe9a8",
+                  pointerEvents: "auto",
+                  cursor: "pointer",
+                }}
+                title={`${group.label} · ${group.nodeIds.length} node(s) — click to select group`}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  if (e.button === 0) {
+                    setSelectedIds([...group.nodeIds]);
+                    const first = group.nodeIds[0];
+                    if (first) {
+                      setInternalSelected(first);
+                      props.onSelectedNodeChange?.(first);
+                    }
+                  }
+                }}
+              >
+                <span>{group.label}</span>
+                <span style={{ opacity: 0.75, fontWeight: 400 }}>({group.nodeIds.length})</span>
+                <button
+                  type="button"
+                  aria-label={`Remove comment group ${group.label}`}
+                  title="Remove comment box"
+                  style={{
+                    marginLeft: "auto",
+                    border: "none",
+                    background: "transparent",
+                    color: "#ffe9a8",
+                    cursor: "pointer",
+                    padding: 0,
+                    lineHeight: 1,
+                  }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCommentGroups((prev) => prev.filter((g) => g.id !== group.id));
+                  }}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            </div>
+          ))}
           <svg className="bp-wires" aria-hidden="true">
             {graph.wires.map((w) => {
               const fromNode = graph.nodes.find((n) => n.id === w.from_node);
@@ -1732,14 +2192,14 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
 
           {graph.nodes.map((node) => {
             const spec = specByKind.get(node.kind);
-            const isSelected = node.id === selectedNodeId;
+            const isSelected = node.id === selectedNodeId || selectedIds.includes(node.id);
             const hasError = errorNodeIds.has(node.id);
             return (
               <div
                 key={node.id}
                 className={`bp-node${isSelected ? " is-selected" : ""}${hasError ? " is-error" : ""}`}
                 style={{ left: node.position[0], top: node.position[1], width: NODE_WIDTH }}
-                onPointerDown={() => setSelected(node.id)}
+                onPointerDown={(e) => handleNodePointerSelect(e, node)}
               >
                 <div
                   className="bp-node__header"
@@ -1963,13 +2423,15 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             className="bp-overlay bp-overlay--bl"
             title={`${graph.nodes.length} nodes · ${graph.wires.length} wires · Del: remove · Click wire: cut`}
           >
-            <span className="bp-overlay__stats">{graph.nodes.length} nodes · {graph.wires.length} wires</span>
-            {selectedNodeId && (
+            <span className="bp-overlay__stats">{graph.nodes.length} nodes · {graph.wires.length} wires{commentGroups.length > 0 ? ` · ${commentGroups.length} comment box(es)` : ""}</span>
+            {selectedIds.length > 1 ? (
+              <span className="bp-overlay__sel">{selectedIds.length} selected</span>
+            ) : selectedNodeId && (
               <span className="bp-overlay__sel">
                 {graph.nodes.find((n) => n.id === selectedNodeId)?.kind ?? selectedNodeId}
               </span>
             )}
-            <span className="bp-overlay__dim">Del: remove · Click wire: cut</span>
+            <span className="bp-overlay__dim">Shift+click: multi-select · Ctrl+G: comment box · F: fit · Del: remove · Click wire: cut</span>
           </div>
 
           <div className="bp-overlay bp-overlay--br">
@@ -1985,7 +2447,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               type="button"
               className="bp-zoom-btn bp-zoom-btn--label"
               onClick={fitView}
-              title="Fit whole graph in view"
+              title="Fit whole graph in view (F)"
             >
               <Maximize size={12} /> {Math.round(zoom * 100)}%
             </button>

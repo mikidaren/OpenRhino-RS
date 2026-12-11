@@ -24,9 +24,9 @@ use openrhino_nurbs::{
     nurbs_extract_isocurve, nurbs_extrude_srf, nurbs_fillet_corners, nurbs_gcon, nurbs_hyperbola,
     nurbs_offset_normal, nurbs_parabola, nurbs_paraboloid, nurbs_project_curve_to_surface,
     nurbs_contour_surface, nurbs_pull_curve_to_surface, nurbs_ribbon_offset, nurbs_sub_crv,
-    nurbs_surface_surface_intersect, nurbs_truncated_pyramid,
-    nurbs_tween_surfaces, nurbs_variable_offset_srf, stretch_curve, FilletCorners, NurbsCurve,
-    NurbsSurface, OffsetNormal, SubCrv, TweenSurfaces, VariableOffsetSrf,
+    nurbs_surface_surface_intersect, nurbs_truncated_pyramid, nurbs_tween_surfaces,
+    nurbs_variable_offset_srf, stretch_curve, FilletCorners, NurbsCurve, NurbsSurface,
+    OffsetNormal, SubCrv, TweenSurfaces, VariableOffsetSrf,
 };
 use openrhino_nurbs::ssi_unroll::nurbs_unroll_developable as nurbs_unroll_developable_ssi;
 use openrhino_subd::{

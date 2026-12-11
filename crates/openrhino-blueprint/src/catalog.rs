@@ -2499,6 +2499,19 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             "Pure node cutting contour curves through a NURBS surface at parallel planes through origin normal to normal every spacing (openrhino_nurbs::nurbs_contour_surface). Accepts an exact NURBS surface/B-Rep face or a display mesh (its dominant plane is used).",
             vec![input("geometry", Geometry, empty_geometry()), input("origin", Vec3, v(0.0, 0.0, 0.0)), input("normal", Vec3, v(0.0, 0.0, 1.0)), input("spacing", Float, f(1.0))],
             vec![output("curves", CurveList, empty_curve_list())]),
+        // ---- B-Rep mass / curvature / plane split nodes (pure) -------
+        spec("math.brep_mass_props", "B-Rep Mass Properties", Math, true,
+            "Pure node reporting area, enclosed volume and centroid of a B-Rep solid or mesh (openrhino_nurbs::brep_mass_properties), tessellated at 16x16 per face. Accepts an exact B-Rep or a display mesh; empty inputs fall back to a 2x2x2 box.",
+            vec![input("geometry", Geometry, empty_geometry())],
+            vec![output("area", Float, f(0.0)), output("volume", Float, f(0.0)), output("centroid", Vec3, v(0.0, 0.0, 0.0))]),
+        spec("solid.brep_split_plane", "B-Rep Split by Plane", Solid, true,
+            "Pure node splitting a B-Rep solid or mesh by the plane through origin with the given normal (openrhino_nurbs::brep_split_with_plane); front is the positive side of the normal and back the negative side, each capped on the plane and tessellated to geometry. Empty inputs fall back to a 2x2x2 box.",
+            vec![input("geometry", Geometry, empty_geometry()), input("origin", Vec3, v(0.0, 0.0, 0.0)), input("normal", Vec3, v(0.0, 0.0, 1.0))],
+            vec![output("front", Geometry, empty_geometry()), output("back", Geometry, empty_geometry())]),
+        spec("math.srf_curvature", "Surface Curvature", Math, true,
+            "Pure node reporting Gaussian curvature K and mean curvature H of a NURBS surface at fractions u and v of its parameter domains (openrhino_nurbs::nurbs_surface_gaussian_mean_curvature). Accepts exact NURBS surfaces/B-Rep faces or display meshes (their dominant plane is used).",
+            vec![input("geometry", Geometry, empty_geometry()), input("u", Float, f(0.5)), input("v", Float, f(0.5))],
+            vec![output("gaussian", Float, f(0.0)), output("mean", Float, f(0.0))]),
     ]
 }
 
@@ -2520,7 +2533,7 @@ mod tests {
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 184);
+        assert_eq!(catalog.len(), 187);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -2674,6 +2687,9 @@ mod tests {
             "curve.srf_srf_intersect",
             "solid.unroll_srf",
             "curve.nurbs_contour",
+            "math.brep_mass_props",
+            "solid.brep_split_plane",
+            "math.srf_curvature",
         ] {
             find(&catalog, kind);
         }
