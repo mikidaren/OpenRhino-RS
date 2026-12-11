@@ -99,6 +99,19 @@ import {
 import type { ClippingPlaneConfig, ControlPointHandle } from "../viewport/controlPoints";
 import { clippingSectionFrameCorners } from "../viewport/rhino8";
 import type { ClippingSectionState } from "../viewport/rhino8";
+import {
+  MAX_SMART_POINTS,
+  SMART_TRACK_CYAN_HEX,
+  SMART_TRACK_DWELL_MS,
+  SMART_TRACK_WHITE_HEX,
+  SmartPointDwellTracker,
+  registerSmartPoint,
+  resolveSmartTrackPoint,
+  smartPointKeyFor,
+  smartTrackGuideSegmentPositions,
+  smartTrackHudLabel,
+} from "../viewport/smartTrack";
+import type { SmartPoint, SmartTrackSnapResult } from "../viewport/smartTrack";
 
 /* ------------------------------------------------------------------ */
 /* Contract props (rhino-ui-contract.md section 6)                     */
@@ -171,6 +184,9 @@ export interface Viewport3DProps {
   mappingWidgetVisible?: boolean;
   /** Drafting annotations (dimensions, leaders, text, hatch, ...) rendered over the model. */
   annotations?: DraftingAnnotation[];
+  /* Q-9B: live Rhino 9 SmartTrack 3D guides. Defaults to `aids.smartTrack`
+     when omitted; App passes the status-bar toggle state explicitly. */
+  smartTrackEnabled?: boolean;
 }
 interface DownInfo {
   button: number;
@@ -252,7 +268,10 @@ export default function Viewport3D({
   selectedLightId = null,
   uvMappings,
   mappingWidgetVisible = false,
+  smartTrackEnabled,
 }: Viewport3DProps) {
+  /* Q-9B: explicit prop wins, otherwise fall back to the modeling aid. */
+  const smartTrackOn = smartTrackEnabled ?? aids.smartTrack;
   const mountRef = useRef<HTMLDivElement | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -269,6 +288,8 @@ export default function Viewport3D({
   const keyLightRef = useRef<THREE.DirectionalLight | null>(null);
   const syncSizesRef = useRef<(() => void) | null>(null);
   const previewGroupRef = useRef<THREE.Group | null>(null);
+  /* Q-9B: dedicated SmartTrack overlay group (survives preview rebuilds). */
+  const smartTrackGroupRef = useRef<THREE.Group | null>(null);
   const snapCandidatesRef = useRef<SnapCandidate[]>([]);
   const snapSegmentsRef = useRef<SnapSegment[]>([]);
   const subObjectGroupRef = useRef<THREE.Group | null>(null);
@@ -320,6 +341,8 @@ export default function Viewport3D({
   const [gumballDraggingUi, setGumballDraggingUi] = useState(false);
   const [gumballCopyUi, setGumballCopyUi] = useState(false);
   const [hoverSnap, setHoverSnap] = useState<SnapHit | null>(null);
+  /* Q-9B: winning SmartTrack snap label for the OSnap HUD badge (cyan). */
+  const [smartTrackHud, setSmartTrackHud] = useState<{ label: string } | null>(null);
   const [hoverScreen, setHoverScreen] = useState<{ x: number; y: number } | null>(null);
   const [pushPullUi, setPushPullUi] = useState<{ distance: number; x: number; y: number; label?: string } | null>(null);
   /* Rhino 9 viewport title dropdown: anchored at the top-left title pill
@@ -345,6 +368,16 @@ export default function Viewport3D({
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [titleMenuAnchor]);
+
+  /* Q-9B: toggling SmartTrack off or ending the command clears points. */
+  useEffect(() => {
+    if (!smartTrackOn) clearSmartTrackPoints();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [smartTrackOn]);
+  useEffect(() => {
+    if (!interactiveSession) clearSmartTrackPoints();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [interactiveSession]);
 
   /* ---- live mirrors read by native handlers / three loop ---- */
   const aidsRef = useRef(aids);
@@ -447,6 +480,17 @@ export default function Viewport3D({
     setGumballCopyUi(value);
   }
   const lastCursorRef = useRef<{ time: number; key: string }>({ time: 0, key: "" });
+  /* Q-9B: live SmartTrack state (points, dwell tracker, dwell timer). */
+  const smartTrackEnabledRef = useRef(smartTrackOn);
+  smartTrackEnabledRef.current = smartTrackOn;
+  const smartPointsRef = useRef<SmartPoint[]>([]);
+  const smartTrackDwellRef = useRef<SmartPointDwellTracker | null>(null);
+  if (smartTrackDwellRef.current === null) {
+    smartTrackDwellRef.current = new SmartPointDwellTracker(SMART_TRACK_DWELL_MS);
+  }
+  const smartTrackTimerRef = useRef<number | null>(null);
+  const smartTrackWinRef = useRef<SmartTrackSnapResult | null>(null);
+  const smartTrackSeqRef = useRef(0);
   const prevFitSignalRef = useRef(0);
   const prevFitSelectedSignalRef = useRef(0);
   /* Wave P: last applied NamedView restore seq (-1 = none applied yet). */
@@ -847,13 +891,192 @@ export default function Viewport3D({
     });
   }
 
+  /* ---------------------------------------------------------------- */
+  /* Q-9B: live SmartTrack points, dwell/Ctrl registration, 3D guides  */
+  /* ---------------------------------------------------------------- */
+  function clearSmartTrackTimer() {
+    if (smartTrackTimerRef.current !== null) {
+      window.clearTimeout(smartTrackTimerRef.current);
+      smartTrackTimerRef.current = null;
+    }
+  }
+
+  /* Esc / command end / toggle-off: drop every SmartPoint + overlay. */
+  function clearSmartTrackPoints() {
+    clearSmartTrackTimer();
+    smartTrackDwellRef.current?.reset();
+    smartPointsRef.current = [];
+    smartTrackWinRef.current = null;
+    const group = smartTrackGroupRef.current;
+    if (group) {
+      while (group.children.length > 0) {
+        const child = group.children[0];
+        group.remove(child);
+        disposeObject(child);
+      }
+    }
+    setSmartTrackHud(null);
+  }
+
+  function smartPointKindForSnap(kind: SnapHit["kind"]): SmartPoint["kind"] {
+    switch (kind) {
+      case "End":
+        return "end";
+      case "Mid":
+        return "mid";
+      case "Cen":
+        return "center";
+      case "Quad":
+        return "quad";
+      case "Near":
+        return "near";
+      default:
+        return "point";
+    }
+  }
+
+  function registerSmartPointLocal(
+    point: [number, number, number],
+    kind?: SmartPoint["kind"],
+  ): SmartPoint[] {
+    smartTrackSeqRef.current += 1;
+    const sp: SmartPoint = {
+      id: `st-${smartPointKeyFor(point)}-${kind ?? "point"}`,
+      point: [point[0], point[1], point[2]],
+      kind,
+    };
+    smartPointsRef.current = registerSmartPoint(smartPointsRef.current, sp, MAX_SMART_POINTS);
+    return smartPointsRef.current;
+  }
+
+  /* Hovered OSnap candidate: register after ~350ms of continuous dwell.
+     The timer re-checks the cached hover pick so a stationary cursor
+     registers even when no further pointermove events arrive. */
+  function noteSmartTrackCandidate(snap: SnapHit) {
+    const tracker = smartTrackDwellRef.current;
+    if (!tracker) return;
+    const kind = smartPointKindForSnap(snap.kind);
+    const candidate: SmartPoint = {
+      id: `st-${smartPointKeyFor(snap.point)}-${kind}`,
+      point: [snap.point[0], snap.point[1], snap.point[2]],
+      kind,
+    };
+    const now = performance.now();
+    const registered = tracker.consider(candidate, now);
+    if (registered) {
+      clearSmartTrackTimer();
+      registerSmartPointLocal([registered.point[0], registered.point[1], registered.point[2]], registered.kind);
+      renderSmartTrackOverlay(smartTrackWinRef.current, activePaneRef.current);
+      return;
+    }
+    clearSmartTrackTimer();
+    const since = tracker.pendingSince;
+    if (since === null) return;
+    const delay = Math.max(0, SMART_TRACK_DWELL_MS - (now - since)) + 1;
+    smartTrackTimerRef.current = window.setTimeout(() => {
+      smartTrackTimerRef.current = null;
+      if (!smartTrackEnabledRef.current || !sessionRef.current) return;
+      const last = lastHoverPickRef.current;
+      if (!last?.snap) return;
+      const lastKind = smartPointKindForSnap(last.snap.kind);
+      const reg = tracker.consider(
+        {
+          id: `st-${smartPointKeyFor(last.snap.point)}-${lastKind}`,
+          point: [last.snap.point[0], last.snap.point[1], last.snap.point[2]],
+          kind: lastKind,
+        },
+        performance.now(),
+      );
+      if (reg) {
+        registerSmartPointLocal([reg.point[0], reg.point[1], reg.point[2]], reg.kind);
+        renderSmartTrackOverlay(smartTrackWinRef.current, activePaneRef.current);
+      }
+    }, delay);
+  }
+
+  function renderSmartTrackOverlay(win: SmartTrackSnapResult | null, preset: CameraPreset) {
+    const group = smartTrackGroupRef.current;
+    if (!group) return;
+    while (group.children.length > 0) {
+      const child = group.children[0];
+      group.remove(child);
+      disposeObject(child);
+    }
+    if (!smartTrackEnabledRef.current) return;
+    const points = smartPointsRef.current;
+    if (points.length === 0 && !win?.snapped) return;
+    const pane = panesRef.current.get(preset);
+    const camPos = pane?.camera.position ?? null;
+    /* Glowing white/cyan ring markers at the active SmartPoints. */
+    points.forEach((sp, idx) => {
+      const center = new THREE.Vector3(sp.point[0], sp.point[1], sp.point[2]);
+      const dist = camPos ? camPos.distanceTo(center) : 100;
+      const radius = THREE.MathUtils.clamp(dist * 0.02, 0.15, 2.5);
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(radius * 0.72, radius, 40),
+        new THREE.MeshBasicMaterial({
+          color: idx % 2 === 0 ? SMART_TRACK_CYAN_HEX : SMART_TRACK_WHITE_HEX,
+          transparent: true,
+          opacity: 0.95,
+          depthTest: false,
+          side: THREE.DoubleSide,
+        }),
+      );
+      ring.name = `smarttrack_ring_${idx}`;
+      ring.position.copy(center);
+      if (camPos) ring.lookAt(camPos);
+      ring.renderOrder = 999;
+      group.add(ring);
+      const dot = new THREE.Mesh(
+        new THREE.SphereGeometry(radius * 0.2, 14, 10),
+        new THREE.MeshBasicMaterial({ color: SMART_TRACK_WHITE_HEX, transparent: true, opacity: 0.98, depthTest: false }),
+      );
+      dot.name = `smarttrack_dot_${idx}`;
+      dot.position.copy(center);
+      dot.renderOrder = 999;
+      group.add(dot);
+    });
+    /* Crisp dashed guide rays for the winning snap (cyan + white). */
+    const guides = win?.snapped ? win.guides : [];
+    guides.forEach((guide, gi) => {
+      const positions = smartTrackGuideSegmentPositions([guide]);
+      if (positions.length < 6) return;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(positions), 3));
+      const sampleDist = camPos ? camPos.distanceTo(new THREE.Vector3(guide.start[0], guide.start[1], guide.start[2])) : 100;
+      const dash = THREE.MathUtils.clamp(sampleDist * 0.03, 0.25, 2);
+      const line = new THREE.LineSegments(
+        geo,
+        new THREE.LineDashedMaterial({
+          color: gi === 0 ? SMART_TRACK_CYAN_HEX : SMART_TRACK_WHITE_HEX,
+          dashSize: dash,
+          gapSize: dash * 0.62,
+          transparent: true,
+          opacity: 0.95,
+          depthTest: false,
+        }),
+      );
+      line.name = `smarttrack_guide_${gi}`;
+      line.renderOrder = 999;
+      line.computeLineDistances();
+      group.add(line);
+    });
+  }
+
+  function smartTrackToleranceFor(preset: CameraPreset, point: [number, number, number]): number {
+    const pane = panesRef.current.get(preset);
+    if (!pane) return 1;
+    const dist = pane.camera.position.distanceTo(new THREE.Vector3(point[0], point[1], point[2]));
+    return THREE.MathUtils.clamp(dist * 0.012, 0.25, 2.5);
+  }
+
   function computeInteractivePoint(
     clientX: number,
     clientY: number,
     preset: CameraPreset,
     shiftKey: boolean,
   ): { point: [number, number, number]; snap: SnapHit | null } | null {
-    return computeInteractivePointCore(clientX, clientY, preset, shiftKey, {
+    const core = computeInteractivePointCore(clientX, clientY, preset, shiftKey, {
       session: sessionRef.current,
       panes: panesRef.current,
       aids: aidsRef.current,
@@ -863,6 +1086,43 @@ export default function Viewport3D({
       ndcForClient,
       findOsnapHit,
     });
+    if (!core) {
+      smartTrackWinRef.current = null;
+      setSmartTrackHud(null);
+      smartTrackDwellRef.current?.clearCandidate();
+      clearSmartTrackTimer();
+      renderSmartTrackOverlay(null, preset);
+      return null;
+    }
+    if (smartTrackEnabledRef.current && sessionRef.current) {
+      if (core.snap) noteSmartTrackCandidate(core.snap);
+      else {
+        smartTrackDwellRef.current?.clearCandidate();
+        clearSmartTrackTimer();
+      }
+      const n = cplaneZAxis(cplaneRef.current);
+      const resolved = resolveSmartTrackPoint({
+        cursor: core.point,
+        osnapPoint: core.snap?.point ?? null,
+        smartPoints: smartPointsRef.current,
+        enabled: true,
+        language,
+        snapTolerance: smartTrackToleranceFor(preset, core.point),
+        planeNormal: [n[0], n[1], n[2]],
+      });
+      smartTrackWinRef.current = resolved.smartTrack;
+      if (resolved.smartTrack) {
+        setSmartTrackHud({ label: smartTrackHudLabel(resolved.smartTrack) });
+        renderSmartTrackOverlay(resolved.smartTrack, preset);
+        return { point: resolved.point, snap: core.snap };
+      }
+      setSmartTrackHud(null);
+      renderSmartTrackOverlay(null, preset);
+    } else {
+      smartTrackWinRef.current = null;
+      setSmartTrackHud(null);
+    }
+    return core;
   }
   /* ---------------------------------------------------------------- */
   /* 3D pick-point marker (dot + drop-line to z = 0) + zero-drift cache */
@@ -1408,6 +1668,13 @@ export default function Viewport3D({
     scene.add(previewGroup);
     previewGroupRef.current = previewGroup;
 
+    /* Q-9B: SmartTrack guide rays + SmartPoint ring markers (dedicated
+       group so preview rebuilds never wipe the live guides). */
+    const smartTrackGroup = new THREE.Group();
+    smartTrackGroup.name = "RhinoSmartTrack";
+    scene.add(smartTrackGroup);
+    smartTrackGroupRef.current = smartTrackGroup;
+
     /* Gumball pivot: the Rhino Gumball manipulates this identity object. */
     const pivot = new THREE.Object3D();
     pivot.name = "RhinoGumballPivot";
@@ -1538,6 +1805,7 @@ export default function Viewport3D({
       gumballRef.current = null;
       disposeObject(model);
       disposeObject(previewGroup);
+      disposeObject(smartTrackGroup);
       disposeObject(gridGroup);
       disposeObject(axesGroup);
       disposeObject(subObjectGroup);
@@ -1555,6 +1823,7 @@ export default function Viewport3D({
       sceneRef.current = null;
       modelRef.current = null;
       previewGroupRef.current = null;
+      smartTrackGroupRef.current = null;
       gridRef.current = null;
       axesGroupRef.current = null;
       shadowCatcherRef.current = null;
@@ -2626,6 +2895,7 @@ export default function Viewport3D({
         } else if (sessionRef.current) {
           setHoverScreen(null);
           setHoverSnap(null);
+          setSmartTrackHud(null);
           clearPickMarker();
         }
       }
@@ -2761,6 +3031,11 @@ export default function Viewport3D({
     const onLeave = () => {
       setHoverSnap(null);
       setHoverScreen(null);
+      setSmartTrackHud(null);
+      smartTrackWinRef.current = null;
+      smartTrackDwellRef.current?.clearCandidate();
+      clearSmartTrackTimer();
+      renderSmartTrackOverlay(null, activePaneRef.current);
       clearPickMarker();
       if (hoverGripMeshRef.current) {
         hoverGripMeshRef.current = null;
@@ -2773,8 +3048,26 @@ export default function Viewport3D({
        keyup never clears a tapped-on Copy — only another tap, drag end,
        or finishGumballDrag resets it. */
     const onKeyDownGumballCopy = (e: KeyboardEvent) => {
+      /* Q-9B: Esc clears temporary SmartPoints. */
+      if (e.key === "Escape") {
+        clearSmartTrackPoints();
+        return;
+      }
       if (e.key !== "Control" && e.code !== "ControlLeft" && e.code !== "ControlRight") return;
       ctrlKeyHeldRef.current = true;
+      /* Q-9B: pressing Ctrl registers a temporary SmartPoint immediately
+         (max 8, duplicates suppressed) at the current hovered pick. */
+      if (smartTrackEnabledRef.current && sessionRef.current && !e.repeat) {
+        const last = lastHoverPickRef.current;
+        const pt = last?.snap?.point ?? last?.point;
+        if (pt) {
+          registerSmartPointLocal(
+            [pt[0], pt[1], pt[2]],
+            last?.snap ? smartPointKindForSnap(last.snap.kind) : "point",
+          );
+          renderSmartTrackOverlay(smartTrackWinRef.current, activePaneRef.current);
+        }
+      }
       if (gumballDraggingRef.current && !e.repeat) {
         setGumballCopy(!gumballCopyRef.current);
       }
@@ -3033,14 +3326,20 @@ export default function Viewport3D({
     }
     return hoverScreen;
   })();
-  const osnapBadgeColor =
-    hoverSnap?.kind === "End"
+  /* Q-9B: SmartTrack snaps take the cyan (#22d3ee) HUD accent. */
+  const osnapBadgeColor = smartTrackHud
+    ? "#22d3ee"
+    : hoverSnap?.kind === "End"
       ? "#f5b93d"
       : hoverSnap?.kind === "Mid"
         ? "#38bdf8"
         : hoverSnap?.kind === "Cen"
           ? "#34d399"
           : "#e2e8f0";
+  const osnapBadgePos =
+    hoverSnap?.screenX != null && hoverSnap?.screenY != null
+      ? { x: hoverSnap.screenX, y: hoverSnap.screenY }
+      : hoverScreen;
 
   /* Clipping Plane HUD: slider bounded to the live model bbox on the cut
      axis (fallback -20..80), always expanded to include the cut position. */
@@ -3205,14 +3504,16 @@ export default function Viewport3D({
         </div>
       )}
 
-      {/* Osnap marker: crisp hollow square + End/Mid/Cen/Grid tag */}
-      {isInteractive && hoverSnap && hoverSnap.screenX != null && hoverSnap.screenY != null && (
+      {/* Osnap marker: crisp hollow square + End/Mid/Cen/Grid tag.
+          Q-9B: a winning SmartTrack snap reuses this badge with the cyan
+          accent and its SmartTrack Ortho/Polar/Ext/Int label. */}
+      {isInteractive && osnapBadgePos && (hoverSnap || smartTrackHud) && (
         <div
           aria-hidden
           style={{
             position: "absolute",
-            left: hoverSnap.screenX,
-            top: hoverSnap.screenY,
+            left: osnapBadgePos.x,
+            top: osnapBadgePos.y,
             transform: "translate(-50%, -50%)",
             zIndex: 9,
             pointerEvents: "none",
@@ -3244,7 +3545,7 @@ export default function Viewport3D({
               whiteSpace: "nowrap",
             }}
           >
-            {hoverSnap.kind}
+            {smartTrackHud?.label ?? hoverSnap?.kind}
           </span>
         </div>
       )}

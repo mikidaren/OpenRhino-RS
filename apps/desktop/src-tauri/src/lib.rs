@@ -246,6 +246,31 @@ fn import_cad(path: String, custom_freecad_path: Option<String>) -> Result<Vec<T
                 .map_err(|e| e.to_string());
         }
         "step" | "stp" => {
+            // Prefer the exact NURBS importer: it recovers B-Rep solids
+            // and B-spline surfaces that the faceted reader cannot.
+            if let Ok(imported) = openrhino_nurbs::import_step_nurbs(Path::new(trimmed)) {
+                if !imported.solids.is_empty() || !imported.surfaces.is_empty() {
+                    let mut meshes: Vec<TriMesh> = Vec::new();
+                    for solid in &imported.solids {
+                        let mesh = solid.tessellate(16, 16);
+                        if mesh.triangle_count() > 0 {
+                            meshes.push(mesh);
+                        }
+                    }
+                    if meshes.is_empty() {
+                        let mut mesh = TriMesh::new("STEP NURBS");
+                        for surface in &imported.surfaces {
+                            mesh.merge(&surface.tessellate(16, 16, "STEP NURBS"));
+                        }
+                        if mesh.triangle_count() > 0 {
+                            meshes.push(mesh);
+                        }
+                    }
+                    if !meshes.is_empty() {
+                        return Ok(meshes);
+                    }
+                }
+            }
             if let Ok((meshes, _curves)) = io::import_step_basic(file_path) {
                 if !meshes.is_empty() {
                     return Ok(meshes);
@@ -263,6 +288,22 @@ fn import_cad(path: String, custom_freecad_path: Option<String>) -> Result<Vec<T
     }
     let custom = optional_str(custom_freecad_path);
     import_via_freecad(file_path, custom.as_deref()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn import_step_nurbs_summary(path: String) -> Result<String, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Import path is empty.".to_string());
+    }
+    let imported =
+        openrhino_nurbs::import_step_nurbs(Path::new(trimmed)).map_err(|e| e.to_string())?;
+    let summary = serde_json::json!({
+        "solids": imported.solids.len(),
+        "surfaces": imported.surfaces.len(),
+        "curves": imported.curves.len(),
+    });
+    serde_json::to_string(&summary).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -332,6 +373,7 @@ pub fn run() {
             quad_remesh,
             make2d_svg,
             import_cad,
+            import_step_nurbs_summary,
             freecad_status,
             freecad_sync,
             freecad_boolean,

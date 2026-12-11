@@ -8340,6 +8340,7 @@ export default function App() {
               selectedLightId={selectedLightId}
               uvMappings={uvMappings}
               mappingWidgetVisible={mappingWidgetVisible}
+              smartTrackEnabled={aidsWithOsnap.smartTrack}
             />
             </Suspense>
           </section>

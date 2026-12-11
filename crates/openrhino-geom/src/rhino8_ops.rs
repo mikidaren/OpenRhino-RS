@@ -130,24 +130,102 @@ fn closest_point_on_triangle(p: Vec3, tri: &[Vec3; 3]) -> Vec3 {
     a + ab.scale(v) + ac.scale(w)
 }
 
-/// Generalized winding number of `p` w.r.t. `tris`: about `1` inside
-/// a closed outward-oriented mesh, `0` outside (sign follows the
-/// mesh orientation, so callers compare absolute values).
-fn winding_number(p: Vec3, tris: &[[Vec3; 3]]) -> f64 {
-    let mut sum = 0.0f64;
+/// Interior classification of every voxel node for a closed input
+/// mesh, by parity of `+Z` ray crossings.
+///
+/// Every triangle is rasterized over the `(x, y)` grid columns of its
+/// projected bounding box: when the perturbed column sample lies
+/// inside the projected triangle, the exact barycentric height is
+/// appended to that column as a crossing.  A crossing at height `z`
+/// toggles the parity of every node above it, so a per-column
+/// difference array plus one prefix scan yields the whole solid
+/// classification in `O(columns + crossings)`.
+fn interior_parity(
+    tris: &[[Vec3; 3]],
+    origin: Vec3,
+    cell: f64,
+    nx: usize,
+    ny: usize,
+    nz: usize,
+) -> Vec<bool> {
+    let stride = nz + 1;
+    let mut crossings = vec![0u32; nx * ny * stride];
+    // Incommensurate offsets so rays never hit a shared edge or
+    // vertex exactly (equal offsets would sit on 45-degree face
+    // diagonals, double-counting both triangles); parity is constant
+    // between crossings so the shifted sample classifies the same
+    // column.
+    const SAMPLE_EPS_X: f64 = 1e-7;
+    const SAMPLE_EPS_Y: f64 = 3.141_592_653_589_793e-7;
     for tri in tris {
-        let va = tri[0] - p;
-        let vb = tri[1] - p;
-        let vc = tri[2] - p;
-        let (la, lb, lc) = (va.length(), vb.length(), vc.length());
-        if la < 1e-12 || lb < 1e-12 || lc < 1e-12 {
+        let gx = [
+            (tri[0].x - origin.x) / cell,
+            (tri[1].x - origin.x) / cell,
+            (tri[2].x - origin.x) / cell,
+        ];
+        let gy = [
+            (tri[0].y - origin.y) / cell,
+            (tri[1].y - origin.y) / cell,
+            (tri[2].y - origin.y) / cell,
+        ];
+        let gz = [
+            (tri[0].z - origin.z) / cell,
+            (tri[1].z - origin.z) / cell,
+            (tri[2].z - origin.z) / cell,
+        ];
+        let min_x = gx.iter().cloned().fold(f64::INFINITY, f64::min);
+        let max_x = gx.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        let min_y = gy.iter().cloned().fold(f64::INFINITY, f64::min);
+        let max_y = gy.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+        if !(min_x.is_finite() && max_x.is_finite() && min_y.is_finite() && max_y.is_finite()) {
             continue;
         }
-        let numerator = va.dot(vb.cross(vc));
-        let denominator = la * lb * lc + va.dot(vb) * lc + vb.dot(vc) * la + vc.dot(va) * lb;
-        sum += 2.0 * numerator.atan2(denominator);
+        let i0 = min_x.floor().max(0.0) as usize;
+        let i1 = (max_x.ceil().max(0.0) as usize).min(nx - 1);
+        let j0 = min_y.floor().max(0.0) as usize;
+        let j1 = (max_y.ceil().max(0.0) as usize).min(ny - 1);
+        if i0 > i1 || j0 > j1 {
+            continue;
+        }
+        let (x0, y0) = (gx[0], gy[0]);
+        let (x1, y1) = (gx[1], gy[1]);
+        let (x2, y2) = (gx[2], gy[2]);
+        let denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
+        if denom.abs() < 1e-30 {
+            continue;
+        }
+        for j in j0..=j1 {
+            let py = j as f64 + SAMPLE_EPS_Y;
+            for i in i0..=i1 {
+                let px = i as f64 + SAMPLE_EPS_X;
+                let l0 = ((y1 - y2) * (px - x2) + (x2 - x1) * (py - y2)) / denom;
+                let l1 = ((y2 - y0) * (px - x2) + (x0 - x2) * (py - y2)) / denom;
+                let l2 = 1.0 - l0 - l1;
+                if l0 < 0.0 || l1 < 0.0 || l2 < 0.0 {
+                    continue;
+                }
+                let z = l0 * gz[0] + l1 * gz[1] + l2 * gz[2];
+                if !z.is_finite() {
+                    continue;
+                }
+                let first_above = if z <= 0.0 {
+                    0
+                } else {
+                    ((z.floor() as usize) + 1).min(nz)
+                };
+                crossings[(j * nx + i) * stride + first_above] += 1;
+            }
+        }
     }
-    sum / (4.0 * std::f64::consts::PI)
+    let mut inside = vec![false; nx * ny * nz];
+    for col in 0..(nx * ny) {
+        let mut count = 0u32;
+        for k in 0..nz {
+            count += crossings[col * stride + k];
+            inside[k * nx * ny + col] = count % 2 == 1;
+        }
+    }
+    inside
 }
 
 /// True when every welded (quantized-position) undirected triangle
@@ -342,31 +420,70 @@ pub fn shrink_wrap_meshes(
     };
     let node_index = |i: usize, j: usize, k: usize| (k * ny + j) * nx + i;
 
-    // Signed-distance field at every grid node.
+    // Narrow-band radius: the isosurface sits at `|offset|` from the
+    // input, a cell interpolates across `sqrt(3) * cell`, and the
+    // parity classification needs one more cell of margin.
+    let band = (offset.abs() + 2.5 * cell).max(3.0 * cell);
+
+    // 3D narrow-band triangle rasterizer: each triangle writes its
+    // exact point distance only into the voxels of its inflated AABB,
+    // so the cost is O(triangles * band volume) instead of
+    // O(nodes * triangles).
+    let mut dist = vec![f64::INFINITY; nx * ny * nz];
+    for tri in &tris {
+        let mut tmin = tri[0];
+        let mut tmax = tri[0];
+        for p in &tri[1..] {
+            tmin = Vec3::new(tmin.x.min(p.x), tmin.y.min(p.y), tmin.z.min(p.z));
+            tmax = Vec3::new(tmax.x.max(p.x), tmax.y.max(p.y), tmax.z.max(p.z));
+        }
+        let lo = tmin - Vec3::new(band, band, band);
+        let hi = tmax + Vec3::new(band, band, band);
+        let i0 = ((lo.x - origin.x) / cell).floor().clamp(0.0, (nx - 1) as f64) as usize;
+        let i1 = ((hi.x - origin.x) / cell).ceil().clamp(0.0, (nx - 1) as f64) as usize;
+        let j0 = ((lo.y - origin.y) / cell).floor().clamp(0.0, (ny - 1) as f64) as usize;
+        let j1 = ((hi.y - origin.y) / cell).ceil().clamp(0.0, (ny - 1) as f64) as usize;
+        let k0 = ((lo.z - origin.z) / cell).floor().clamp(0.0, (nz - 1) as f64) as usize;
+        let k1 = ((hi.z - origin.z) / cell).ceil().clamp(0.0, (nz - 1) as f64) as usize;
+        for k in k0..=k1 {
+            for j in j0..=j1 {
+                for i in i0..=i1 {
+                    let p = node_pos(i, j, k);
+                    let d = p.distance(closest_point_on_triangle(p, tri));
+                    let slot = &mut dist[node_index(i, j, k)];
+                    if d < *slot {
+                        *slot = d;
+                    }
+                }
+            }
+        }
+    }
+
+    // Interior classification: parity of +Z ray crossings for closed
+    // inputs (orientation independent), unused for open sheets.
+    let inside = if closed {
+        interior_parity(&tris, origin, cell, nx, ny, nz)
+    } else {
+        Vec::new()
+    };
+
+    // Signed-distance field: exact inside the narrow band, clamped to
+    // the band outside it.  The clamp is safe because every node
+    // adjacent to a far node is farther from the surface than
+    // `|offset|`, so it never creates a spurious isosurface crossing.
     let mut sdf = vec![0.0f64; nx * ny * nz];
     for k in 0..nz {
         for j in 0..ny {
             for i in 0..nx {
-                let p = node_pos(i, j, k);
-                let mut best = f64::INFINITY;
-                for tri in &tris {
-                    let d = p.distance(closest_point_on_triangle(p, tri));
-                    if d < best {
-                        best = d;
-                    }
-                }
-                let value = if closed {
-                    if best < 1e-12 {
-                        0.0
-                    } else if winding_number(p, &tris).abs() >= 0.5 {
-                        -best
-                    } else {
-                        best
-                    }
+                let idx = node_index(i, j, k);
+                let d = dist[idx];
+                if d < 1e-12 {
+                    sdf[idx] = 0.0;
+                } else if closed && inside[idx] {
+                    sdf[idx] = -d.min(band);
                 } else {
-                    best
-                };
-                sdf[node_index(i, j, k)] = value;
+                    sdf[idx] = d.min(band);
+                }
             }
         }
     }
@@ -1124,6 +1241,42 @@ mod tests {
             depth,
             hatch_pattern: pattern,
             show_fill,
+        }
+    }
+
+    #[test]
+    fn interior_parity_matches_box_interior() {
+        let input = make_box(2.0, 2.0, 2.0, Vec3::zero());
+        let tris = collect_triangles(&[input]);
+        let cell = 0.5;
+        let pad = 1.5;
+        let origin = Vec3::new(-1.0 - pad, -1.0 - pad, -1.0 - pad);
+        let n = (((2.0 + 2.0 * pad) / cell).ceil() as usize).max(3) + 1;
+        let inside = interior_parity(&tris, origin, cell, n, n, n);
+        for k in 0..n {
+            for j in 0..n {
+                for i in 0..n {
+                    let p = Vec3::new(
+                        origin.x + i as f64 * cell,
+                        origin.y + j as f64 * cell,
+                        origin.z + k as f64 * cell,
+                    );
+                    let analytic = p.x > -1.0 + 1e-9
+                        && p.x < 1.0 - 1e-9
+                        && p.y > -1.0 + 1e-9
+                        && p.y < 1.0 - 1e-9
+                        && p.z > -1.0 + 1e-9
+                        && p.z < 1.0 - 1e-9;
+                    let got = inside[(k * n + j) * n + i];
+                    let d = tris
+                        .iter()
+                        .map(|t| p.distance(closest_point_on_triangle(p, t)))
+                        .fold(f64::INFINITY, f64::min);
+                    if d > 1e-9 && analytic != got {
+                        panic!("mismatch at {i},{j},{k} p={p:?} d={d} analytic={analytic} got={got}");
+                    }
+                }
+            }
         }
     }
 

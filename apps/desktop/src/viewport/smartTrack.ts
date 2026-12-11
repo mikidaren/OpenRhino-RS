@@ -738,3 +738,193 @@ export function computeSmartTrackSnap(
     label,
   };
 }
+
+/* ------------------------------------------------------------------ */
+/* Live viewport helpers (dwell registration, HUD labels, 3D segments) */
+/* ------------------------------------------------------------------ */
+
+/** Hover dwell (ms) over an OSnap hit before it becomes a SmartPoint. */
+export const SMART_TRACK_DWELL_MS = 350;
+
+/** Crisp guide colours used by the live Three.js overlay. */
+export const SMART_TRACK_CYAN_HEX = "#22d3ee";
+export const SMART_TRACK_WHITE_HEX = "#f8fafc";
+
+/** Canonical short HUD labels shown in the OSnap floating badge. */
+export function smartTrackHudLabel(
+  resultOrKind: Pick<SmartTrackSnapResult, "snapped" | "kind"> | SmartTrackSnapKind,
+): string {
+  const kind: SmartTrackSnapKind =
+    typeof resultOrKind === "string" ? resultOrKind : resultOrKind.snapped ? resultOrKind.kind : "none";
+  switch (kind) {
+    case "orthogonal-x":
+    case "orthogonal-y":
+    case "orthogonal-z":
+      return "SmartTrack Ortho";
+    case "polar":
+      return "SmartTrack Polar";
+    case "extension":
+      return "SmartTrack Ext";
+    case "intersection":
+      return "SmartTrack Int";
+    default:
+      return "";
+  }
+}
+
+function proximityEq(a: Pt, b: Pt, epsilon: number): boolean {
+  return dist(a, b) <= Math.max(0, epsilon);
+}
+
+/**
+ * Register a SmartPoint with duplicate suppression and FIFO cap:
+ * a point already tracked within `epsilon` is not added twice, and the
+ * list keeps at most `maxSmartPoints` entries (default 8, oldest evicted).
+ */
+export function registerSmartPoint(
+  points: readonly SmartPoint[],
+  candidate: SmartPoint,
+  maxSmartPoints: number = MAX_SMART_POINTS,
+  epsilon: number = 1e-4,
+): SmartPoint[] {
+  if (!isFinitePt(candidate.point)) return [...points];
+  if (points.some((p) => isFinitePt(p.point) && proximityEq(p.point, candidate.point, epsilon))) {
+    return [...points];
+  }
+  return addSmartPoint(points, candidate, maxSmartPoints);
+}
+
+/** Quantized key for a world point (dwell tracking / generated ids). */
+export function smartPointKeyFor(point: Pt, quantum: number = 1e-3): string {
+  const q = quantum > 0 ? quantum : 1e-3;
+  return `${Math.round(point[0] / q)},${Math.round(point[1] / q)},${Math.round(point[2] / q)}`;
+}
+
+/**
+ * Dwell tracker: a candidate SmartPoint must be hovered continuously for
+ * `dwellMs` (default 350ms) before `consider` registers it. Moving to a
+ * different point resets the timer; the registered point is returned once.
+ */
+export class SmartPointDwellTracker {
+  readonly dwellMs: number;
+  private pending: { key: string; candidate: SmartPoint; startedAt: number } | null = null;
+  private registeredKey: string | null = null;
+
+  constructor(dwellMs: number = SMART_TRACK_DWELL_MS) {
+    this.dwellMs = Number.isFinite(dwellMs) && dwellMs >= 0 ? dwellMs : SMART_TRACK_DWELL_MS;
+  }
+
+  get pendingSince(): number | null {
+    return this.pending ? this.pending.startedAt : null;
+  }
+
+  get pendingKey(): string | null {
+    return this.pending ? this.pending.key : null;
+  }
+
+  reset(): void {
+    this.pending = null;
+    this.registeredKey = null;
+  }
+
+  /** Drop the pending candidate (cursor left / command ended). */
+  clearCandidate(): void {
+    this.pending = null;
+  }
+
+  /**
+   * Feed a hovered candidate at time `now` (ms). Returns the candidate once
+   * it has been hovered for the full dwell, otherwise null.
+   */
+  consider(candidate: SmartPoint, now: number): SmartPoint | null {
+    if (!isFinitePt(candidate.point) || !Number.isFinite(now)) return null;
+    const key = smartPointKeyFor(candidate.point);
+    if (this.registeredKey === key) return null;
+    if (!this.pending || this.pending.key !== key) {
+      this.pending = { key, candidate, startedAt: now };
+      if (this.dwellMs <= 0) {
+        this.registeredKey = key;
+        this.pending = null;
+        return candidate;
+      }
+      return null;
+    }
+    if (now - this.pending.startedAt >= this.dwellMs) {
+      this.registeredKey = key;
+      const out = this.pending.candidate;
+      this.pending = null;
+      return out;
+    }
+    return null;
+  }
+}
+
+/** Flatten winning guides to renderable pairs (start/end kept verbatim). */
+export function buildSmartTrackGuideSegments(
+  guides: readonly SmartTrackGuide[] | null | undefined,
+): Array<{ start: Pt; end: Pt; kind: SmartTrackGuideKind; label: string }> {
+  if (!guides) return [];
+  const out: Array<{ start: Pt; end: Pt; kind: SmartTrackGuideKind; label: string }> = [];
+  for (const g of guides) {
+    if (!isFinitePt(g.start) || !isFinitePt(g.end)) continue;
+    out.push({ start: clonePt(g.start), end: clonePt(g.end), kind: g.kind, label: g.label });
+  }
+  return out;
+}
+
+/** Flat xyz positions for a THREE.LineSegments geometry (6 numbers/segment). */
+export function smartTrackGuideSegmentPositions(
+  guides: readonly SmartTrackGuide[] | null | undefined,
+): number[] {
+  const positions: number[] = [];
+  for (const seg of buildSmartTrackGuideSegments(guides)) {
+    positions.push(seg.start[0], seg.start[1], seg.start[2], seg.end[0], seg.end[1], seg.end[2]);
+  }
+  return positions;
+}
+
+export interface ResolveSmartTrackPointArgs {
+  /** Raw interactive cursor point (before any SmartTrack snap). */
+  cursor: Pt;
+  /** Exact OSnap hit point, if any — always wins over SmartTrack guides. */
+  osnapPoint?: Pt | null;
+  smartPoints: readonly SmartPoint[];
+  enabled?: boolean;
+  language?: AppLanguage;
+  snapTolerance?: number;
+  polarStepDeg?: number;
+  planeNormal?: Pt;
+}
+
+export interface ResolveSmartTrackPointResult {
+  point: Pt;
+  /** Non-null only when a SmartTrack guide snap actually won. */
+  smartTrack: SmartTrackSnapResult | null;
+  snapped: boolean;
+}
+
+/**
+ * Priority resolution for the live hover loop: an exact OSnap hit beats
+ * SmartTrack; otherwise `computeSmartTrackSnap` resolves its own internal
+ * priority (intersection > extension > polar > orthogonal on ties), and
+ * when SmartTrack is toggled off the raw/osnap point passes through.
+ */
+export function resolveSmartTrackPoint(args: ResolveSmartTrackPointArgs): ResolveSmartTrackPointResult {
+  if (args.osnapPoint && isFinitePt(args.osnapPoint)) {
+    return { point: clonePt(args.osnapPoint), smartTrack: null, snapped: false };
+  }
+  const cursor = isFinitePt(args.cursor) ? args.cursor : ([0, 0, 0] as Pt);
+  if (args.enabled === false || args.smartPoints.length === 0) {
+    return { point: clonePt(cursor), smartTrack: null, snapped: false };
+  }
+  const r = computeSmartTrackSnap(cursor, args.smartPoints, {
+    enabled: true,
+    language: args.language,
+    snapTolerance: args.snapTolerance,
+    polarStepDeg: args.polarStepDeg,
+    planeNormal: args.planeNormal,
+  });
+  return r.snapped
+    ? { point: clonePt(r.point), smartTrack: r, snapped: true }
+    : { point: clonePt(cursor), smartTrack: null, snapped: false };
+}
