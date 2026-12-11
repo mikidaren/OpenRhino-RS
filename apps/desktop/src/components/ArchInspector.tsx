@@ -22,6 +22,7 @@ import {
   Crosshair,
   Eye,
   FlipHorizontal2,
+  Layers,
   Lock,
   Move,
   Plus,
@@ -70,6 +71,17 @@ export interface ArchInspectorProps {
   onClearSubObject: () => void;
   onRunCommand: (cmd: string) => void;
   language?: AppLanguage;
+  /** Currently selected Group summary (optional; null/undefined hides the card). */
+  selectedGroup?: { name: string; memberCount: number } | null;
+  /** Currently selected Block summary (optional; null/undefined hides the card). */
+  selectedBlock?: { name: string; instanceId: string; instanceCount: number; memberCount: number } | null;
+  /** Active Group/Block edit context (optional; shows the edit banner). */
+  groupEditCtx?:
+    | { kind: "group"; name: string; memberIds: string[] }
+    | { kind: "block"; instanceId: string; blockName: string; memberIds: string[] }
+    | null;
+  onEnterGroupEdit?: () => void;
+  onExitGroupEdit?: () => void;
 }
 
 /* ------------------------------- styles ------------------------------- */
@@ -343,6 +355,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
     onUpdateArchProps, onUpdateMeshPbr, onRenameMesh, onResizeMesh, onAssignLayer,
     onSubObjectPushPull, onSubObjectInset, onSubObjectDelete,
     onClearSubObject, onRunCommand, language,
+    selectedGroup, selectedBlock, groupEditCtx, onEnterGroupEdit, onExitGroupEdit,
   } = props;
   const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
   const tr = (key: string, fallback?: string): string => t(lang, key, fallback);
@@ -643,6 +656,87 @@ export default function ArchInspector(props: ArchInspectorProps) {
           >
             {tr("arch.clearSub", "Clear Sub-Select (Esc)")}
           </button>
+        </section>
+      )}
+
+      {/* ----------------- Group / Block context banners ----------------- */}
+      {groupEditCtx && (
+        <section
+          data-testid="inspector-edit-banner"
+          style={{
+            display: "flex", alignItems: "center", gap: "8px",
+            background: groupEditCtx.kind === "block" ? "#12222f" : "#2a2210",
+            border: `1px solid ${groupEditCtx.kind === "block" ? "#3b82f6" : "#ffb020"}`,
+            borderRadius: "8px", padding: "8px 10px",
+          }}
+        >
+          <Layers size={14} style={{ color: groupEditCtx.kind === "block" ? "#7dd3fc" : "#ffd166", flexShrink: 0 }} />
+          <span style={{ flex: 1, fontWeight: 700, fontSize: "12px", color: groupEditCtx.kind === "block" ? "#bae6fd" : "#ffd166" }}>
+            {groupEditCtx.kind === "group"
+              ? `${L("Editing Group", "正在编辑编组")}: ${groupEditCtx.name}`
+              : `${L("Editing Block", "正在编辑图块")}: ${groupEditCtx.blockName}`}
+          </span>
+          <button type="button" style={S.btn} onClick={() => onExitGroupEdit?.()}>
+            {L("Exit Edit (Esc)", "退出编辑 (Esc)")}
+          </button>
+        </section>
+      )}
+
+      {!groupEditCtx && selectedGroup && (
+        <section data-testid="inspector-group-header" style={{ ...S.section, borderColor: "#3f6ea8" }}>
+          <div style={{ ...S.sectionBody, paddingBottom: "8px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
+              <span style={{
+                background: "#1d3a5c", border: "1px solid #3f6ea8", borderRadius: "999px",
+                padding: "1px 8px", fontSize: "11px", fontWeight: 700, color: "#9cc9ff",
+              }}>
+                {L("Group", "编组 · Group")}
+              </span>
+              <strong style={{ flex: 1, color: "#e6edf5", fontSize: "13px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {selectedGroup.name}
+              </strong>
+              <span style={{ color: "#8fa0b5", fontSize: "11px", flexShrink: 0 }}>
+                {selectedGroup.memberCount} {L("objects", "个对象")}
+              </span>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
+              <button type="button" style={S.btnGold} onClick={() => onEnterGroupEdit?.()}>
+                {L("Enter Group", "进入编组")}
+              </button>
+              <button type="button" style={S.btn} onClick={() => onRunCommand("Ungroup")}>
+                {L("Ungroup", "取消编组")}
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {!groupEditCtx && selectedBlock && (
+        <section data-testid="inspector-block-header" style={{ ...S.section, borderColor: "#8a6a1f" }}>
+          <div style={{ ...S.sectionBody, paddingBottom: "8px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
+              <span style={{
+                background: "#38290c", border: "1px solid #8a6a1f", borderRadius: "999px",
+                padding: "1px 8px", fontSize: "11px", fontWeight: 700, color: "#ffd166",
+              }}>
+                {L("Block", "图块 · Block")}
+              </span>
+              <strong style={{ flex: 1, color: "#e6edf5", fontSize: "13px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {selectedBlock.name}
+              </strong>
+              <span style={{ color: "#8fa0b5", fontSize: "11px", flexShrink: 0 }}>
+                {selectedBlock.instanceCount} {L("linked instance(s)", "个关联实例")}
+              </span>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
+              <button type="button" style={S.btnGold} onClick={() => onEnterGroupEdit?.()}>
+                {L("Edit Block", "编辑图块")}
+              </button>
+              <button type="button" style={S.btn} onClick={() => onRunCommand("ExplodeBlock")}>
+                {L("Explode", "炸开")}
+              </button>
+            </div>
+          </div>
         </section>
       )}
 

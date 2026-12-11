@@ -6,7 +6,7 @@ type Pt = [number, number, number];
 
 export const INTERACTIVE_VIEWPORT_COMMANDS: ReadonlySet<string> = new Set([
   "Rectangle", "Box", "Circle", "Cylinder", "Sphere", "Cone", "Torus", "Plane", "Line", "Polyline",
-  "InterpCrv", "Arc", "Polygon", "Move", "Copy", "Rotate", "Scale", "Mirror", "ExtrudeCrv", "Distance",
+  "InterpCrv", "Arc", "Polygon", "Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror", "ExtrudeCrv", "Distance",
 ]);
 const CANON = new Map([...INTERACTIVE_VIEWPORT_COMMANDS].map((n) => [n.toLowerCase(), n]));
 function canonical(name: string): string { return CANON.get(name.trim().toLowerCase()) ?? name.trim(); }
@@ -20,11 +20,15 @@ export interface SessionStepOutcome {
   newMeshes?: TriMeshData[];
   newCurves?: CurveData[];
   transformAction?: {
-    kind: "move" | "copy" | "rotate" | "scale" | "mirror";
+    kind: "move" | "copy" | "rotate" | "scale" | "scale1d" | "scale2d" | "mirror";
     targetIds: string[];
     translate?: [number, number, number];
     rotateDegZ?: number;
     scaleFactor?: number;
+    /** Unit direction vector for a true arbitrary-axis 1D scale. */
+    scaleAxis?: [number, number, number];
+    /** True when the transform ran with the Copy=Yes option. */
+    copy?: boolean;
     pivot?: [number, number, number];
     mirrorOrigin?: [number, number, number];
     mirrorNormal?: [number, number, number];
@@ -38,6 +42,7 @@ const sub = (a: Pt, b: Pt): Pt => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const add = (a: Pt, b: Pt): Pt => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const dist = (a: Pt, b: Pt): number => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const distXY = (a: Pt, b: Pt): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const dot = (a: Pt, b: Pt): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const fmt = (n: number): string => (Number.isFinite(n) ? n.toFixed(1) : "0.0");
 const fmt2 = (n: number): string => (Number.isFinite(n) ? n.toFixed(2) : "0.00");
 const angleDeg = (d: Pt): number => (Math.atan2(d[1], d[0]) * 180) / Math.PI;
@@ -55,6 +60,13 @@ function optVal(options: Record<string, string>, keys: string[]): string | undef
 }
 function isYes(v: string | undefined): boolean { return ["yes", "true", "1", "on"].includes((v ?? "").trim().toLowerCase()); }
 function centerYes(s: InteractiveSessionState): boolean { return isYes(optVal(s.options, ["Center"])); }
+const COPY_TRANSFORM_COMMANDS: readonly string[] = ["Scale1D", "Scale2D", "Scale", "Rotate", "Mirror"];
+function copyYes(s: InteractiveSessionState): boolean { return isYes(optVal(s.options, ["Copy"])); }
+function clampScaleFactor(f: number): number {
+  if (!Number.isFinite(f)) return 1;
+  if (Math.abs(f) < 0.01) return f < 0 ? -0.01 : 0.01;
+  return f;
+}
 function sidesOf(s: InteractiveSessionState): number {
   const raw = optVal(s.options, ["NumSides", "Sides"]);
   const n = raw ? Math.round(Number.parseFloat(raw)) : 6;
@@ -95,8 +107,22 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
     case "Polygon": return n === 0 ? P(0, "Center point of polygon:") : P(1, "Vertex point or radius:");
     case "Move": return n === 0 ? P(0, "Point to move from:") : P(1, "Point to move to:");
     case "Copy": return n === 0 ? P(0, "Point to move from:") : P(1, "Point to move to:", cplane(), n >= 2);
-    case "Rotate": return n === 0 ? P(0, "Center point of rotation:") : P(1, "Angle endpoint or angle:");
-    case "Scale": return n === 0 ? P(0, "Origin point of scale:") : P(1, "Scale point or factor:");
+    case "Rotate":
+      if (n === 0) return P(0, "Center of rotation:");
+      if (n === 1) return P(1, "Angle or first reference point:");
+      return P(2, "Second reference point:");
+    case "Scale":
+      if (n === 0) return P(0, "Base point (origin of scale):");
+      if (n === 1) return P(1, "Scale factor or first reference point:");
+      return P(2, "Second reference point:");
+    case "Scale1D":
+      if (n === 0) return P(0, "Base point (origin of 1D scale):");
+      if (n === 1) return P(1, "Scale factor or first reference point (axis direction):");
+      return P(2, "Second reference point (target length or factor):");
+    case "Scale2D":
+      if (n === 0) return P(0, "Base point (origin of 2D scale):");
+      if (n === 1) return P(1, "Scale factor or first reference point:");
+      return P(2, "Second reference point:");
     case "Mirror": return n === 0 ? P(0, "Mirror plane origin point:") : P(1, "Second point on mirror plane:");
     case "ExtrudeCrv": {
       const src = s.sourceCurve?.points[0];
@@ -115,6 +141,7 @@ export function startInteractiveSession(
   const merged: Record<string, string> = { ...options };
   const has = (k: string) => Object.keys(merged).some((x) => x.toLowerCase() === k.toLowerCase());
   if (["Rectangle", "Box", "Circle", "Plane"].includes(cmd) && !has("Center")) merged.Center = "No";
+  if (COPY_TRANSFORM_COMMANDS.includes(cmd) && !has("Copy")) merged.Copy = "No";
   if (cmd === "Polygon") {
     if (!has("NumSides") && !has("Sides")) merged.NumSides = "6";
     else if (!has("NumSides")) merged.NumSides = optVal(merged, ["Sides"]) ?? "6";
@@ -215,6 +242,48 @@ function mirrorNormalFrom(p0: Pt, p1: Pt): Pt {
   if (Math.hypot(dx, dy) < 1e-12) return [1, 0, 0];
   return normPt([-dy, dx, 0], [1, 0, 0]);
 }
+
+function scalePointAlongAxis(p: readonly number[], pivot: Pt, u: Pt, factor: number): Pt {
+  const d: Pt = [(p[0] ?? 0) - pivot[0], (p[1] ?? 0) - pivot[1], (p[2] ?? 0) - pivot[2]];
+  const k = (factor - 1) * dot(d, u);
+  return [pivot[0] + d[0] + k * u[0], pivot[1] + d[1] + k * u[1], pivot[2] + d[2] + k * u[2]];
+}
+
+/**
+ * Pure arbitrary-axis 1D scale of a mesh about `pivot` (axis normalized
+ * internally, input never mutated). Shared by the interactive preview
+ * and by App's commit path so both use the exact same math.
+ */
+export function scaleMeshAlongAxis(
+  mesh: TriMeshData,
+  pivot: [number, number, number],
+  axis: [number, number, number],
+  factor: number,
+): TriMeshData {
+  const u = normPt(axis, [1, 0, 0]);
+  return {
+    ...mesh,
+    positions: mesh.positions.map((p) => scalePointAlongAxis(p, pivot, u, factor)),
+    edges: mesh.edges.map((p) => scalePointAlongAxis(p, pivot, u, factor)),
+  };
+}
+
+/** Curve counterpart of `scaleMeshAlongAxis` (points `{x, y, z}`). */
+export function scaleCurveAlongAxis(
+  curve: CurveData,
+  pivot: [number, number, number],
+  axis: [number, number, number],
+  factor: number,
+): CurveData {
+  const u = normPt(axis, [1, 0, 0]);
+  return {
+    ...curve,
+    points: curve.points.map((p) => {
+      const q = scalePointAlongAxis([p.x, p.y, p.z], pivot, u, factor);
+      return { x: q[0], y: q[1], z: q[2] };
+    }),
+  };
+}
 function cancelOut(logMessage: string): SessionStepOutcome { return { status: "cancel", session: null, logMessage }; }
 function commitOut(partial: Omit<SessionStepOutcome, "status" | "session">): SessionStepOutcome { return { status: "commit", session: null, ...partial }; }
 function continueOut(session: InteractiveSessionState, partial: Omit<SessionStepOutcome, "status" | "session"> = {}): SessionStepOutcome { return { status: "continue", session: withDerived(session), ...partial }; }
@@ -307,18 +376,32 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string):
     }
     case "Rotate": {
       if (!p1) break;
-      const deg = angleDeg(sub(p1, p0));
-      return commitOut({ transformAction: { kind: "rotate", targetIds: [...s.selectedTargetIds], rotateDegZ: deg, pivot: copyPt(p0) }, logMessage: `Rotate: ${fmt(deg)}° about (${fmt2(p0[0])}, ${fmt2(p0[1])}, ${fmt2(p0[2])})` });
+      const deg = p2 ? angleDeg(sub(p2, p0)) - angleDeg(sub(p1, p0)) : angleDeg(sub(p1, p0));
+      return commitOut({ transformAction: { kind: "rotate", targetIds: [...s.selectedTargetIds], rotateDegZ: deg, pivot: copyPt(p0), copy: copyYes(s) }, logMessage: `Rotate: ${fmt(deg)}° about (${fmt2(p0[0])}, ${fmt2(p0[1])}, ${fmt2(p0[2])})` });
     }
     case "Scale": {
       if (!p1) break;
-      const f = dist(p0, p1);
+      const f = p2 ? dist(p0, p2) / Math.max(dist(p0, p1), 1e-12) : dist(p0, p1);
       if (f <= 1e-12) return cancelOut("Scale cancelled: zero scale factor.");
-      return commitOut({ transformAction: { kind: "scale", targetIds: [...s.selectedTargetIds], scaleFactor: f, pivot: copyPt(p0) }, logMessage: `Scale: ×${fmt2(f)} about (${fmt2(p0[0])}, ${fmt2(p0[1])}, ${fmt2(p0[2])})` });
+      return commitOut({ transformAction: { kind: "scale", targetIds: [...s.selectedTargetIds], scaleFactor: f, pivot: copyPt(p0), copy: copyYes(s) }, logMessage: `Scale: ×${fmt2(f)} about (${fmt2(p0[0])}, ${fmt2(p0[1])}, ${fmt2(p0[2])})` });
+    }
+    case "Scale1D": {
+      if (!p1) break;
+      const u = normPt(sub(p1, p0), [1, 0, 0]);
+      const l1 = dist(p0, p1);
+      const proj = p2 ? dot(sub(p2, p0), u) : l1;
+      const f = clampScaleFactor(l1 > 1e-9 ? proj / l1 : 1);
+      return commitOut({ transformAction: { kind: "scale1d", targetIds: [...s.selectedTargetIds], pivot: copyPt(p0), scaleAxis: u, scaleFactor: f, copy: copyYes(s) }, logMessage: `Scale1D: ×${fmt2(f)} along (${fmt2(u[0])}, ${fmt2(u[1])}, ${fmt2(u[2])})` });
+    }
+    case "Scale2D": {
+      if (!p1) break;
+      const l1 = distXY(p0, p1);
+      const f = p2 ? (l1 > 1e-9 ? distXY(p0, p2) / l1 : 1) : 1;
+      return commitOut({ transformAction: { kind: "scale2d", targetIds: [...s.selectedTargetIds], pivot: copyPt(p0), scaleFactor: f, copy: copyYes(s) }, logMessage: `Scale2D: ×${fmt2(f)} about (${fmt2(p0[0])}, ${fmt2(p0[1])}, ${fmt2(p0[2])})` });
     }
     case "Mirror": {
       if (!p1) break;
-      return commitOut({ transformAction: { kind: "mirror", targetIds: [...s.selectedTargetIds], mirrorOrigin: copyPt(p0), mirrorNormal: mirrorNormalFrom(p0, p1) }, logMessage: "Mirror plane defined." });
+      return commitOut({ transformAction: { kind: "mirror", targetIds: [...s.selectedTargetIds], mirrorOrigin: copyPt(p0), mirrorNormal: mirrorNormalFrom(p0, p1), copy: copyYes(s) }, logMessage: "Mirror plane defined." });
     }
     case "Distance": {
       if (!p1) break;
@@ -469,8 +552,10 @@ export function applyInteractivePoint(
   const picked = [...session.pickedPoints.map(copyPt), pt];
   switch (cmd) {
     case "Rectangle": case "Plane": case "Line": case "Circle": case "Sphere": case "Torus": case "Polygon":
-    case "Move": case "Rotate": case "Scale": case "Mirror": case "Distance":
+    case "Move": case "Mirror": case "Distance":
       return picked.length === 1 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
+    case "Rotate": case "Scale": case "Scale1D": case "Scale2D":
+      return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
     case "Box": case "Cylinder": case "Cone": case "Arc":
       return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
     case "Polyline": case "InterpCrv":
@@ -644,20 +729,72 @@ export function computeInteractivePreview(
     }
     case "Rotate": {
       if (!p0) break;
-      const deg = angleDeg(sub(cursor, p0));
+      if (picked.length === 1) {
+        guide(p0, cursor);
+        labelAt(`∠ ${fmt(angleDeg(sub(cursor, p0)))}°`, cursor);
+        break;
+      }
+      const deg = angleDeg(sub(cursor, p0)) - angleDeg(sub(p1 as Pt, p0));
       for (const m of targetMeshes(session, allMeshes)) {
         out.meshes.push(previewGhostMesh(transformMeshLocal(m, { rotateDeg: [0, 0, deg], pivot: p0 })));
       }
-      guide(p0, cursor); labelAt(`∠ ${fmt(deg)}°`, cursor);
+      guide(p0, p1 as Pt);
+      guide(p0, cursor);
+      labelAt(`∠ ${fmt(deg)}°`, cursor);
       break;
     }
     case "Scale": {
       if (!p0) break;
-      const f = dist(p0, cursor);
+      if (picked.length === 1) {
+        guide(p0, cursor);
+        labelAt(`L ${fmt(dist(p0, cursor))}`, cursor);
+        break;
+      }
+      const l1 = dist(p0, p1 as Pt);
+      const f = l1 > 1e-9 ? dist(p0, cursor) / l1 : 1;
       for (const m of targetMeshes(session, allMeshes)) {
         out.meshes.push(previewGhostMesh(transformMeshLocal(m, { scale: [f, f, f], pivot: p0 })));
       }
-      guide(p0, cursor); labelAt(`Scale ×${fmt2(f)}`, cursor);
+      guide(p0, p1 as Pt);
+      guide(p0, cursor);
+      labelAt(`Scale ×${fmt2(f)}`, cursor);
+      break;
+    }
+    case "Scale1D": {
+      if (!p0) break;
+      if (picked.length === 1) {
+        guide(p0, cursor);
+        labelAt(`L ${fmt(dist(p0, cursor))}`, cursor);
+        break;
+      }
+      const ref = p1 as Pt;
+      const u = normPt(sub(ref, p0), [1, 0, 0]);
+      const l1 = dist(p0, ref);
+      const proj = dot(sub(cursor, p0), u);
+      const f = clampScaleFactor(l1 > 1e-9 ? proj / l1 : 1);
+      for (const m of targetMeshes(session, allMeshes)) {
+        out.meshes.push(previewGhostMesh(scaleMeshAlongAxis(m, p0, u, f)));
+      }
+      guide(p0, ref);
+      guide(p0, cursor);
+      labelAt(`Scale1D ×${fmt2(f)} (L ${fmt(Math.abs(proj))})`, cursor);
+      break;
+    }
+    case "Scale2D": {
+      if (!p0) break;
+      if (picked.length === 1) {
+        guide(p0, cursor);
+        labelAt(`L ${fmt(distXY(p0, cursor))}`, cursor);
+        break;
+      }
+      const l1 = distXY(p0, p1 as Pt);
+      const f = l1 > 1e-9 ? distXY(p0, cursor) / l1 : 1;
+      for (const m of targetMeshes(session, allMeshes)) {
+        out.meshes.push(previewGhostMesh(transformMeshLocal(m, { scale: [f, f, 1], pivot: p0 })));
+      }
+      guide(p0, p1 as Pt);
+      guide(p0, cursor);
+      labelAt(`Scale2D ×${fmt2(f)}`, cursor);
       break;
     }
     case "Mirror": {
@@ -737,6 +874,12 @@ export function applyInteractiveTextInput(
     const picked = session.pickedPoints.slice(0, -1).map(copyPt);
     return continueOut(cloneSession(session, picked), { logMessage: "Undo: last point removed." });
   }
+  if ((lower === "c" || lower === "copy") && COPY_TRANSFORM_COMMANDS.includes(cmd)) {
+    const next = cloneSession(session);
+    const key = Object.keys(next.options).find((k) => k.toLowerCase() === "copy") ?? "Copy";
+    next.options[key] = isYes(next.options[key]) ? "No" : "Yes";
+    return continueOut(next, { logMessage: `Copy=${next.options[key]}` });
+  }
   if (lower === "c" || lower === "center") {
     const supports = ["Rectangle", "Circle", "Box", "Plane"].includes(cmd) || optVal(session.options, ["Center"]) !== undefined;
     if (!supports) return continueOut(cloneSession(session), { logMessage: "Center option is not available for this command." });
@@ -797,12 +940,27 @@ export function applyInteractiveTextInput(
     }
     if (cmd === "Rotate" && session.pickedPoints.length >= 1) {
       const pivot = session.pickedPoints[0] as Pt;
-      return commitOut({ transformAction: { kind: "rotate", targetIds: [...session.selectedTargetIds], rotateDegZ: value, pivot: copyPt(pivot) }, logMessage: `Rotate: ${fmt(value)}° about (${fmt2(pivot[0])}, ${fmt2(pivot[1])}, ${fmt2(pivot[2])})` });
+      return commitOut({ transformAction: { kind: "rotate", targetIds: [...session.selectedTargetIds], rotateDegZ: value, pivot: copyPt(pivot), copy: copyYes(session) }, logMessage: `Rotate: ${fmt(value)}° about (${fmt2(pivot[0])}, ${fmt2(pivot[1])}, ${fmt2(pivot[2])})` });
     }
     if (cmd === "Scale" && session.pickedPoints.length >= 1) {
       if (value <= 0) return continueOut(cloneSession(session), { logMessage: "Scale factor must be positive." });
       const pivot = session.pickedPoints[0] as Pt;
-      return commitOut({ transformAction: { kind: "scale", targetIds: [...session.selectedTargetIds], scaleFactor: value, pivot: copyPt(pivot) }, logMessage: `Scale: ×${fmt2(value)} about (${fmt2(pivot[0])}, ${fmt2(pivot[1])}, ${fmt2(pivot[2])})` });
+      return commitOut({ transformAction: { kind: "scale", targetIds: [...session.selectedTargetIds], scaleFactor: value, pivot: copyPt(pivot), copy: copyYes(session) }, logMessage: `Scale: ×${fmt2(value)} about (${fmt2(pivot[0])}, ${fmt2(pivot[1])}, ${fmt2(pivot[2])})` });
+    }
+    if (cmd === "Scale1D" && session.pickedPoints.length >= 1) {
+      const pivot = session.pickedPoints[0] as Pt;
+      if (session.pickedPoints.length >= 2) {
+        const ref = session.pickedPoints[1] as Pt;
+        const u = normPt(sub(ref, pivot), [1, 0, 0]);
+        const l1 = dist(pivot, ref);
+        const f = value > 0 ? (l1 > 1e-9 ? value / l1 : value) : value;
+        return commitOut({ transformAction: { kind: "scale1d", targetIds: [...session.selectedTargetIds], pivot: copyPt(pivot), scaleAxis: u, scaleFactor: f, copy: copyYes(session) }, logMessage: `Scale1D: ×${fmt2(f)} along (${fmt2(u[0])}, ${fmt2(u[1])}, ${fmt2(u[2])})` });
+      }
+      return commitOut({ transformAction: { kind: "scale1d", targetIds: [...session.selectedTargetIds], pivot: copyPt(pivot), scaleAxis: [1, 0, 0], scaleFactor: value, copy: copyYes(session) }, logMessage: `Scale1D: ×${fmt2(value)} along X` });
+    }
+    if (cmd === "Scale2D" && session.pickedPoints.length >= 1) {
+      const pivot = session.pickedPoints[0] as Pt;
+      return commitOut({ transformAction: { kind: "scale2d", targetIds: [...session.selectedTargetIds], pivot: copyPt(pivot), scaleFactor: value, copy: copyYes(session) }, logMessage: `Scale2D: ×${fmt2(value)} about (${fmt2(pivot[0])}, ${fmt2(pivot[1])}, ${fmt2(pivot[2])})` });
     }
     const radiusStep = ["Circle", "Sphere", "Cylinder", "Cone", "Torus", "Polygon"].includes(cmd) && session.pickedPoints.length === 1;
     if (radiusStep) {

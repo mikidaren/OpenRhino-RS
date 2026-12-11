@@ -158,6 +158,7 @@ import {
   computeDimmedIdsForEditMode,
   expandSelectionForGroupsAndBlocks,
   labelForEditContext,
+  propagateBlockAddition,
   resolveDoubleClickTarget,
   syncBlockSiblingsDelta,
 } from "./rhino/groupEdit";
@@ -168,6 +169,7 @@ import {
   computeInteractivePreview,
   finishInteractiveSession,
   isInteractiveViewportCommand,
+  scaleMeshAlongAxis,
   shouldCommitDefaultOnEmptyEnter,
   startInteractiveSession,
 } from "./rhino/interactive";
@@ -735,6 +737,18 @@ export default function App() {
   const repeatingRef = useRef(false);
   /* Ctrl+C / Ctrl+V clipboard (cloned scene geometry). */
   const clipboardRef = useRef<{ meshes: TriMeshData[]; curves: CurveData[] }>({ meshes: [], curves: [] });
+  /* P-3D: block-instance membership captured with the clipboard so a paste
+     re-links the pasted objects as new linked BlockInstances. */
+  const clipboardBlockLinksRef = useRef<
+    {
+      blockName: string;
+      insertion: Pt;
+      scale: number;
+      angleDeg: number;
+      meshIds: string[];
+      curveIds: string[];
+    }[]
+  >([]);
   const nameSeqRef = useRef<Record<string, number>>({});
   const blueprintFocusRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1677,14 +1691,119 @@ export default function App() {
     [],
   );
 
+  /* P-3D: objects created inside Block edit mode belong to every linked
+     sibling instance of the same block. Appends the fresh ids to the edited
+     instance + edit context, mirrors the geometry to each sibling (through
+     the edited instance's world transform), keeps the BlockDef current for
+     future Insert commands, and returns the mirrored copies so the caller
+     can commit them together with the originals. */
+  const attachAndSyncNewBlockObjects = useCallback(
+    (
+      freshMeshes: TriMeshData[],
+      freshCurves: CurveData[],
+    ): { extraMeshes: TriMeshData[]; extraCurves: CurveData[] } => {
+      const ctx = groupEditCtxRef.current;
+      if (!ctx || ctx.kind !== "block") return { extraMeshes: [], extraCurves: [] };
+      const edited = blockInstancesRef.current.find((b) => b.id === ctx.instanceId);
+      if (!edited) return { extraMeshes: [], extraCurves: [] };
+
+      const freshMeshIds = freshMeshes.map((m) => m.id);
+      const freshCurveIds = freshCurves.map((c) => c.id).filter((id): id is string => Boolean(id));
+      const freshIds = [...freshMeshIds, ...freshCurveIds];
+
+      /* 1. The new objects are members of the edited instance. */
+      edited.objectIds = Array.from(new Set([...edited.objectIds, ...freshIds]));
+      for (const oid of freshIds) blockObjectMapRef.current.set(oid, edited.id);
+      const nextCtx: GroupEditContext = {
+        ...ctx,
+        memberIds: Array.from(new Set([...ctx.memberIds, ...freshIds])),
+      };
+      groupEditCtxRef.current = nextCtx;
+      setGroupEditCtx(nextCtx);
+
+      /* 2. Block-local copies keep the definition current for Insert. */
+      const def = blocksRef.current.find((b) => b.name === edited.blockName);
+      const basePoint: Pt = def ? [...def.basePoint] : [0, 0, 0];
+      const invScale = 1 / (edited.scale || 1);
+      const localOffset: Pt = [
+        basePoint[0] - edited.insertion[0],
+        basePoint[1] - edited.insertion[1],
+        basePoint[2] - edited.insertion[2],
+      ];
+      const toLocalMesh = (m: TriMeshData): TriMeshData =>
+        transformMeshLocal(m, {
+          scale: [invScale, invScale, invScale],
+          rotateDeg: [0, 0, -edited.angleDeg],
+          pivot: edited.insertion,
+          translate: localOffset,
+        });
+      const toLocalCurve = (c: CurveData): CurveData =>
+        curveTransform(c, {
+          scale: [invScale, invScale, invScale],
+          rotateDeg: [0, 0, -edited.angleDeg],
+          pivot: edited.insertion,
+          translate: localOffset,
+        });
+
+      /* 3. Mirror to sibling instances of the same block. */
+      const propagated = propagateBlockAddition(
+        freshMeshes,
+        freshCurves,
+        blockInstancesRef.current,
+        ctx,
+        (p) => uid(p),
+      );
+      for (const [siblingId, siblingIds] of Object.entries(propagated.siblingNewIds)) {
+        const sibling = blockInstancesRef.current.find((b) => b.id === siblingId);
+        if (!sibling) continue;
+        sibling.objectIds = Array.from(new Set([...sibling.objectIds, ...siblingIds]));
+        for (const oid of siblingIds) blockObjectMapRef.current.set(oid, sibling.id);
+      }
+      const extraMeshes = propagated.addedMeshes;
+      const extraCurves = propagated.addedCurves;
+
+      if (def) {
+        const nextDefs = blocksRef.current.map((b) =>
+          b === def
+            ? {
+                ...b,
+                meshes: [
+                  ...b.meshes,
+                  ...freshMeshes.map((m) => {
+                    const copy = toLocalMesh(m);
+                    copy.id = uid("mesh");
+                    return copy;
+                  }),
+                ],
+                curves: [
+                  ...b.curves,
+                  ...freshCurves.map((c) => {
+                    const copy = toLocalCurve(c);
+                    copy.id = uid("crv");
+                    return copy;
+                  }),
+                ],
+              }
+            : b,
+        );
+        blocksRef.current = nextDefs;
+        setBlocks(nextDefs);
+      }
+
+      return { extraMeshes, extraCurves };
+    },
+    [setBlocks, setGroupEditCtx],
+  );
+
   const finishCreatedMesh = useCallback(
     (mesh: TriMeshData, label: string, color?: [number, number, number]) => {
       mesh.id = uid("mesh");
       mesh.layer = activeLayerRef.current;
       mesh.name = uniqueMeshName(mesh.name || label);
       if (color) mesh.color = [...color] as [number, number, number];
+      const synced = attachAndSyncNewBlockObjects([mesh], []);
       commit({
-        sceneMeshes: [...sceneMeshesRef.current, mesh],
+        sceneMeshes: [...sceneMeshesRef.current, mesh, ...synced.extraMeshes],
         selectedMeshIds: [mesh.id],
         archPropsMap: { ...archPropsMapRef.current, [mesh.id]: defaultArchProps(mesh) },
       });
@@ -1697,7 +1816,7 @@ export default function App() {
       );
       return mesh;
     },
-    [commit, log, uniqueMeshName],
+    [attachAndSyncNewBlockObjects, commit, log, uniqueMeshName],
   );
 
   const finishCreatedCurve = useCallback(
@@ -1707,8 +1826,9 @@ export default function App() {
       stored.name = uniqueCurveName(stored.name || label);
       stored.layer = activeLayerRef.current;
       stored.color = stored.color || [61, 211, 245];
+      const synced = attachAndSyncNewBlockObjects([], [stored]);
       commit({
-        sceneCurves: [...sceneCurvesRef.current, stored],
+        sceneCurves: [...sceneCurvesRef.current, stored, ...synced.extraCurves],
         selectedCurveIds: [stored.id as string],
       });
       lastCurveRef.current = stored;
@@ -1719,7 +1839,7 @@ export default function App() {
       );
       return stored;
     },
-    [commit, log, uniqueCurveName],
+    [attachAndSyncNewBlockObjects, commit, log, uniqueCurveName],
   );
 
   /* Q-24B: Rhino 9 Plug-in Manager + MIT UNA / UCL Space Syntax official
@@ -2884,9 +3004,10 @@ export default function App() {
         /* The source curve has been consumed into a solid: drop it from the
            selection so a repeated ExtrudeCrv cannot stack a duplicate solid
            onto the same old profile. */
+        const syncedMeshes = attachAndSyncNewBlockObjects(fresh, []);
         commit(
           {
-            sceneMeshes: [...sceneMeshesRef.current, ...fresh],
+            sceneMeshes: [...sceneMeshesRef.current, ...fresh, ...syncedMeshes.extraMeshes],
             selectedMeshIds: fresh.map((m) => m.id),
             selectedCurveIds: [],
           },
@@ -2904,9 +3025,10 @@ export default function App() {
           stored.color = stored.color || [61, 211, 245];
           return stored;
         });
+        const syncedCurves = attachAndSyncNewBlockObjects([], freshCurves);
         commit(
           {
-            sceneCurves: [...sceneCurvesRef.current, ...freshCurves],
+            sceneCurves: [...sceneCurvesRef.current, ...freshCurves, ...syncedCurves.extraCurves],
             selectedCurveIds: freshCurves.map((c) => c.id as string),
           },
           false,
@@ -2931,6 +3053,17 @@ export default function App() {
               fn = (m) => transformMeshLocal(m, { scale: [factor, factor, factor], pivot });
               break;
             }
+            case "scale1d": {
+              const factor = t.scaleFactor ?? 1;
+              const axis: Pt = t.scaleAxis ?? [1, 0, 0];
+              fn = (m) => scaleMeshAlongAxis(m, pivot, axis, factor);
+              break;
+            }
+            case "scale2d": {
+              const factor = t.scaleFactor ?? 1;
+              fn = (m) => transformMeshLocal(m, { scale: [factor, factor, 1], pivot });
+              break;
+            }
             case "mirror": {
               const mirrorOrigin: Pt = t.mirrorOrigin ?? pivot;
               const mirrorNormal: Pt = t.mirrorNormal ?? [0, 0, 1];
@@ -2944,7 +3077,11 @@ export default function App() {
               break;
             }
           }
-          const baked = bakeTransformed(sources, fn, t.kind === "copy" ? "copy" : "replace");
+          const baked = bakeTransformed(
+            sources,
+            fn,
+            t.kind === "copy" || t.copy === true ? "copy" : "replace",
+          );
           commit(
             {
               sceneMeshes: baked.sceneMeshes,
@@ -2960,7 +3097,7 @@ export default function App() {
         log("result", `${commandName} complete.`);
       }
     },
-    [allMeshesNow, bakeTransformed, commit, log, pushHistory, uniqueMeshName],
+    [allMeshesNow, attachAndSyncNewBlockObjects, bakeTransformed, commit, log, pushHistory, uniqueMeshName],
   );
 
   const beginInteractiveSession = useCallback(
@@ -4120,6 +4257,7 @@ export default function App() {
           },
           setClipboard: (clip) => {
             clipboardRef.current = clip;
+            clipboardBlockLinksRef.current = [];
           },
           setCplane: (cp) => {
             cplaneRef.current = cp;
@@ -4730,6 +4868,7 @@ export default function App() {
           setPointsOn: (on) => setPointsOn(on),
           setClipboard: (clip) => {
             clipboardRef.current = clip;
+            clipboardBlockLinksRef.current = [];
           },
           addSubDCage: (cage) => {
             createSubDObject(cage);
@@ -5317,7 +5456,7 @@ export default function App() {
 
       /* ---- Interactive viewport commands (no explicit args → point-picking) ---- */
       if (!parsed.hasExplicitArgs && isInteractiveViewportCommand(name)) {
-        const transformCommandNames = new Set(["Move", "Copy", "Rotate", "Scale", "Mirror"]);
+        const transformCommandNames = new Set(["Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror"]);
         if (transformCommandNames.has(name)) {
           const targetIds = resolveSelected().map((m) => m.id);
           if (targetIds.length === 0) {
@@ -9215,6 +9354,90 @@ export default function App() {
         }
         newCurveIds.push(transformed.id as string);
       }
+      /* P-3D: keep linked BlockInstances (and Groups) consistent with the
+         transformed geometry. Block instances carry a world placement, so
+         copies register as new linked instances and in-place transforms
+         update the placement of every instance that owns a target id. */
+      const scaleAvg = (delta.scale[0] + delta.scale[1] + delta.scale[2]) / 3;
+      const uniformScale = Math.abs(scaleAvg) > 1e-9 ? scaleAvg : 1;
+      if (copy) {
+        /* Map every copied source id to its freshly baked copy id. */
+        const copyIdMap = new Map<string, string>();
+        sources.forEach((source, index) => {
+          const newId = baked.newIds[index];
+          if (newId) copyIdMap.set(source.id, newId);
+        });
+        curves.forEach((curve, index) => {
+          const newId = newCurveIds[index];
+          if (newId && curve.id) copyIdMap.set(curve.id, newId);
+        });
+
+        /* Alt-drag a Block instance → a new linked instance. */
+        const copiedByBlock = new Map<string, string[]>();
+        for (const [sourceId, newId] of copyIdMap) {
+          const instanceId = blockObjectMapRef.current.get(sourceId);
+          if (!instanceId) continue;
+          const list = copiedByBlock.get(instanceId) ?? [];
+          list.push(newId);
+          copiedByBlock.set(instanceId, list);
+        }
+        for (const [sourceInstanceId, linkedIds] of copiedByBlock) {
+          const sourceInst = blockInstancesRef.current.find((b) => b.id === sourceInstanceId);
+          if (!sourceInst) continue;
+          const linked: BlockInstance = {
+            id: uid("blk"),
+            blockName: sourceInst.blockName,
+            insertion: [
+              sourceInst.insertion[0] + delta.translate[0],
+              sourceInst.insertion[1] + delta.translate[1],
+              sourceInst.insertion[2] + delta.translate[2],
+            ],
+            scale: sourceInst.scale * uniformScale,
+            angleDeg: sourceInst.angleDeg + delta.rotateDeg[2],
+            objectIds: linkedIds,
+          };
+          blockInstancesRef.current = [...blockInstancesRef.current, linked];
+          for (const oid of linkedIds) blockObjectMapRef.current.set(oid, linked.id);
+        }
+
+        /* Alt-drag a Group (outside edit mode) → a clean grouped copy. */
+        if (!groupEditCtxRef.current) {
+          const copiedSources = new Set(copyIdMap.keys());
+          let nextGroups = [...groupsRef.current];
+          for (const group of groupsRef.current) {
+            if (group.ids.length === 0 || !group.ids.every((id) => copiedSources.has(id))) continue;
+            const copiedIds = group.ids.map((id) => copyIdMap.get(id) as string);
+            let n = nextGroups.length + 1;
+            while (nextGroups.some((g) => g.name === `Group ${String(n).padStart(2, "0")}`)) n += 1;
+            nextGroups = [
+              ...nextGroups,
+              { name: `Group ${String(n).padStart(2, "0")}`, ids: copiedIds },
+            ];
+          }
+          if (nextGroups.length !== groupsRef.current.length) {
+            groupsRef.current = nextGroups;
+            setGroups(nextGroups);
+          }
+        }
+      } else if (!groupEditCtxRef.current) {
+        /* Transforming a whole Block instance in place: move/scale/rotate
+           its world placement so sibling propagation stays accurate. */
+        const moving = new Set(ids);
+        blockInstancesRef.current = blockInstancesRef.current.map((inst) =>
+          inst.objectIds.some((oid) => moving.has(oid))
+            ? {
+                ...inst,
+                insertion: [
+                  inst.insertion[0] + delta.translate[0],
+                  inst.insertion[1] + delta.translate[1],
+                  inst.insertion[2] + delta.translate[2],
+                ] as [number, number, number],
+                scale: inst.scale * uniformScale,
+                angleDeg: inst.angleDeg + delta.rotateDeg[2],
+              }
+            : inst,
+        );
+      }
       /* Q-22B: inside Block edit mode, propagate the same delta to
          sibling instances of the same block (never on Ctrl+copy). */
       const syncDelta = {
@@ -9244,11 +9467,11 @@ export default function App() {
       log(
         "result",
         copy
-          ? `Copied ${total} object(s) via Ctrl+Gumball.`
+          ? `Copied ${total} object(s) via Alt+Gumball.`
           : `Gumball ${delta.mode}: transformed ${total} object(s) (Ctrl+Z to undo).`,
       );
     },
-    [allMeshesNow, bakeTransformed, commit, curveTransform, log],
+    [allMeshesNow, bakeTransformed, commit, curveTransform, log, setGroups],
   );
 
   const handleGumballTransform = useCallback(
@@ -9452,6 +9675,38 @@ export default function App() {
       return;
     }
     clipboardRef.current = { meshes: meshes.map((m) => clone(m)), curves: curves.map((c) => clone(c)) };
+    /* P-3D: remember which copied objects belong to a linked BlockInstance. */
+    const links = new Map<
+      string,
+      {
+        blockName: string;
+        insertion: Pt;
+        scale: number;
+        angleDeg: number;
+        meshIds: string[];
+        curveIds: string[];
+      }
+    >();
+    const noteBlockLink = (id: string, kind: "mesh" | "curve"): void => {
+      const instanceId = blockObjectMapRef.current.get(id);
+      if (!instanceId) return;
+      const inst = blockInstancesRef.current.find((b) => b.id === instanceId);
+      if (!inst) return;
+      const entry = links.get(inst.id) ?? {
+        blockName: inst.blockName,
+        insertion: [...inst.insertion] as Pt,
+        scale: inst.scale,
+        angleDeg: inst.angleDeg,
+        meshIds: [],
+        curveIds: [],
+      };
+      if (kind === "mesh") entry.meshIds.push(id);
+      else entry.curveIds.push(id);
+      links.set(inst.id, entry);
+    };
+    for (const m of meshes) noteBlockLink(m.id, "mesh");
+    for (const c of curves) if (c.id) noteBlockLink(c.id, "curve");
+    clipboardBlockLinksRef.current = [...links.values()];
     log(
       "result",
       `Copy: ${meshes.length} object(s) / ${curves.length} curve(s) copied — Ctrl+V pastes an offset copy.`,
@@ -9467,6 +9722,7 @@ export default function App() {
     const delta: Pt = [10, 0, 0];
     let nextScene = [...sceneMeshesRef.current];
     const newIds: string[] = [];
+    const meshIdMap = new Map<string, string>();
     for (const source of meshes) {
       const copy = clone(source);
       copy.id = uid("mesh");
@@ -9481,9 +9737,11 @@ export default function App() {
       ]);
       nextScene = [...nextScene, copy];
       newIds.push(copy.id);
+      meshIdMap.set(source.id, copy.id);
     }
     let nextCurves = [...sceneCurvesRef.current];
     const newCurveIds: string[] = [];
+    const curveIdMap = new Map<string, string>();
     for (const source of curves) {
       const moved = curveTransform(source, { translate: delta });
       moved.id = uid("crv");
@@ -9491,6 +9749,35 @@ export default function App() {
       moved.layer = source.layer || activeLayerRef.current;
       nextCurves = [...nextCurves, moved];
       newCurveIds.push(moved.id as string);
+      if (source.id) curveIdMap.set(source.id, moved.id as string);
+    }
+    /* P-3D: re-link pasted block members as new BlockInstances. */
+    if (clipboardBlockLinksRef.current.length > 0) {
+      const linkedInstances: BlockInstance[] = [];
+      for (const link of clipboardBlockLinksRef.current) {
+        const linkedIds = [
+          ...link.meshIds.map((id) => meshIdMap.get(id)).filter((id): id is string => Boolean(id)),
+          ...link.curveIds.map((id) => curveIdMap.get(id)).filter((id): id is string => Boolean(id)),
+        ];
+        if (linkedIds.length === 0) continue;
+        const instance: BlockInstance = {
+          id: uid("blk"),
+          blockName: link.blockName,
+          insertion: [
+            link.insertion[0] + delta[0],
+            link.insertion[1] + delta[1],
+            link.insertion[2] + delta[2],
+          ],
+          scale: link.scale,
+          angleDeg: link.angleDeg,
+          objectIds: linkedIds,
+        };
+        linkedInstances.push(instance);
+        for (const oid of linkedIds) blockObjectMapRef.current.set(oid, instance.id);
+      }
+      if (linkedInstances.length > 0) {
+        blockInstancesRef.current = [...blockInstancesRef.current, ...linkedInstances];
+      }
     }
     const nextArch = { ...archPropsMapRef.current };
     for (const id of newIds) nextArch[id] = defaultArchProps(nextScene.find((m) => m.id === id));
@@ -9975,6 +10262,65 @@ export default function App() {
     () => allMeshesRender.filter((m) => selectedMeshIds.includes(m.id)),
     [allMeshesRender, selectedMeshIds],
   );
+
+  /* P-3D: Group/Block summaries for the ArchInspector cards. */
+  const selectedGroupForInspector = useMemo(() => {
+    const ids = [...selectedMeshIds, ...selectedCurveIds];
+    if (ids.length === 0) return null;
+    const primary =
+      groups.find((g) => ids.every((id) => g.ids.includes(id))) ??
+      groups.find((g) => g.ids.includes(ids[0]));
+    return primary ? { name: primary.name, memberCount: primary.ids.length } : null;
+  }, [groups, selectedCurveIds, selectedMeshIds]);
+
+  const selectedBlockForInspector = useMemo(() => {
+    const ids = [...selectedMeshIds, ...selectedCurveIds];
+    if (ids.length === 0) return null;
+    const instanceOf = (id: string): string | null => blockObjectMapRef.current.get(id) ?? null;
+    const mapped = ids.map(instanceOf).filter((id): id is string => Boolean(id));
+    if (mapped.length === 0) return null;
+    const primaryId = mapped.every((id) => id === mapped[0]) ? mapped[0] : instanceOf(ids[0]);
+    if (!primaryId) return null;
+    const inst = blockInstancesRef.current.find((b) => b.id === primaryId);
+    if (!inst) return null;
+    return {
+      name: inst.blockName,
+      instanceId: inst.id,
+      instanceCount: blockInstancesRef.current.filter((b) => b.blockName === inst.blockName).length,
+      memberCount: inst.objectIds.length,
+    };
+  }, [selectedCurveIds, selectedMeshIds]);
+
+  const handleEnterGroupEditFromInspector = () => {
+    if (selectedGroupForInspector) {
+      const group = groupsRef.current.find((g) => g.name === selectedGroupForInspector.name);
+      if (group) {
+        const next: GroupEditContext = { kind: "group", name: group.name, memberIds: [...group.ids] };
+        groupEditCtxRef.current = next;
+        setGroupEditCtx(next);
+        setSelectedMeshIds(group.ids.filter((id) => allMeshesRender.some((m) => m.id === id)));
+        setSelectedCurveIds(group.ids.filter((id) => sceneCurves.some((c) => c.id === id)));
+        log("result", `Editing ${group.name} - double-click empty space or press Esc to exit.`);
+        return;
+      }
+    }
+    if (selectedBlockForInspector) {
+      const inst = blockInstancesRef.current.find((b) => b.id === selectedBlockForInspector.instanceId);
+      if (inst) {
+        const next: GroupEditContext = {
+          kind: "block",
+          instanceId: inst.id,
+          blockName: inst.blockName,
+          memberIds: [...inst.objectIds],
+        };
+        groupEditCtxRef.current = next;
+        setGroupEditCtx(next);
+        setSelectedMeshIds(inst.objectIds.filter((id) => allMeshesRender.some((m) => m.id === id)));
+        setSelectedCurveIds(inst.objectIds.filter((id) => sceneCurves.some((c) => c.id === id)));
+        log("result", `Editing ${inst.blockName} - double-click empty space or press Esc to exit.`);
+      }
+    }
+  };
 
   const viewportHiddenIds = useMemo(
     () => Array.from(new Set([...hiddenMeshIds, ...deletedMeshIds])),
@@ -10520,7 +10866,14 @@ export default function App() {
                     data-testid="diagnostics-toggle"
                     aria-expanded={diagnosticsExpanded}
                     onClick={() => setDiagnosticsExpanded((v) => !v)}
-                    style={{ padding: "1px 5px", fontSize: 11 }}
+                    style={{
+                      padding: "1px 6px",
+                      fontSize: 11,
+                      background: "transparent",
+                      border: "none",
+                      color: "inherit",
+                      cursor: "pointer",
+                    }}
                   >
                     {diagnosticsExpanded ? "▾" : "▸"}
                   </button>
@@ -10664,6 +11017,11 @@ export default function App() {
                   onSubObjectDelete={handleSubObjectDelete}
                   onClearSubObject={handleClearSubObject}
                   onRunCommand={runCommand}
+                  selectedGroup={selectedGroupForInspector}
+                  selectedBlock={selectedBlockForInspector}
+                  groupEditCtx={groupEditCtx}
+                  onEnterGroupEdit={handleEnterGroupEditFromInspector}
+                  onExitGroupEdit={handleExitGroupEdit}
                 />
                 </Suspense>
               )}

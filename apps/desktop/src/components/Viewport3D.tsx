@@ -586,6 +586,7 @@ export default function Viewport3D({
   const gumballDraggingRef = useRef(false);
   const gumballCopyRef = useRef(false);
   const ctrlKeyHeldRef = useRef(false);
+  const altKeyHeldRef = useRef(false);
   const lastComputedPickRef = useRef<{
     point: [number, number, number];
     snap: SnapHit | null;
@@ -1468,8 +1469,8 @@ export default function Viewport3D({
       pickedMeshes: picked,
       pickedCurves,
     });
-    /* Ctrl already held on pointer-down starts this drag in Copy mode. */
-    setGumballCopy(ctrlDown || ctrlKeyHeldRef.current);
+    /* Ctrl or Alt already held on pointer-down starts this drag in Copy mode. */
+    setGumballCopy(ctrlDown || altKeyHeldRef.current || ctrlKeyHeldRef.current);
   }
   function finishGumballDrag() {
     /* Sub-object PushPull commit */
@@ -3137,7 +3138,7 @@ export default function Viewport3D({
       const rect = wrap.getBoundingClientRect();
       const interactiveAtDown = sessionRef.current !== null;
       const grabbedGumball = !interactiveAtDown && !!gumballRef.current?.dragging;
-      if (grabbedGumball && e.ctrlKey) setGumballCopy(true);
+      if (grabbedGumball && (e.altKey || e.ctrlKey)) setGumballCopy(true);
       let pickedId: string | null = null;
       let pickedCurveId: string | null = null;
       let startedOnGrip = false;
@@ -3470,13 +3471,25 @@ export default function Viewport3D({
     };
 
     /* Tap Ctrl mid-Gumball-drag toggles Copy (Rhino tap-to-copy, on Ctrl).
-       The held flag also seeds Copy when Ctrl was down at drag start;
-       keyup never clears a tapped-on Copy — only another tap, drag end,
-       or finishGumballDrag resets it. */
+       Alt works like native Rhino too: holding/tapping Alt during a drag
+       turns Copy on (and keeps it on until pointerup). The held flags also
+       seed Copy when Ctrl/Alt was down at drag start; keyup never clears a
+       tapped-on Copy — only another Ctrl tap, drag end, or
+       finishGumballDrag resets it. */
     const onKeyDownGumballCopy = (e: KeyboardEvent) => {
       /* Q-9B: Esc clears temporary SmartPoints. */
       if (e.key === "Escape") {
         clearSmartTrackPoints();
+        return;
+      }
+      const isAlt = e.key === "Alt" || e.code === "AltLeft" || e.code === "AltRight";
+      if (isAlt) {
+        altKeyHeldRef.current = true;
+        if (gumballDraggingRef.current) {
+          /* Keep Windows from handing focus to the browser menu bar mid-drag. */
+          e.preventDefault();
+          setGumballCopy(true);
+        }
         return;
       }
       if (e.key !== "Control" && e.code !== "ControlLeft" && e.code !== "ControlRight") return;
@@ -3499,6 +3512,10 @@ export default function Viewport3D({
       }
     };
     const onKeyUpGumballCopy = (e: KeyboardEvent) => {
+      if (e.key === "Alt" || e.code === "AltLeft" || e.code === "AltRight") {
+        altKeyHeldRef.current = false;
+        return;
+      }
       if (e.key !== "Control" && e.code !== "ControlLeft" && e.code !== "ControlRight") return;
       ctrlKeyHeldRef.current = false;
     };
@@ -4468,7 +4485,7 @@ export default function Viewport3D({
         </div>
       )}
 
-      {/* Ctrl tap/hold Copy while dragging the Gumball */}
+      {/* Alt/Ctrl tap/hold Copy while dragging the Gumball */}
       {gumballCopyUi && (
         <div
           aria-hidden
@@ -4490,7 +4507,7 @@ export default function Viewport3D({
             boxShadow: "0 4px 14px rgba(0,0,0,0.4)",
           }}
         >
-          {language === "zh-CN" ? "+ Copy (Ctrl) 复制" : "+ Copy (Ctrl)"}
+          {language === "zh-CN" ? "+ 复制 (Alt)" : "+ Copy (Alt)"}
         </div>
       )}
 

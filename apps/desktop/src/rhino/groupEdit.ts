@@ -32,6 +32,12 @@ export interface BlockInstanceLike {
   blockName: string;
   memberIds?: string[];
   objectIds?: string[];
+  /** World-space insertion point of the instance (defaults to the origin). */
+  insertion?: Vec3Tuple;
+  /** Uniform instance scale (defaults to 1). */
+  scale?: number;
+  /** Rotation about Z in degrees (defaults to 0). */
+  angleDeg?: number;
 }
 
 /** Active group/block edit context, or `null` when not editing. */
@@ -263,4 +269,113 @@ export function syncBlockSiblingsDelta<T extends { id?: string }>(
     }
     return touched ? (next as T) : entry;
   });
+}
+
+/** Result of propagating an addition made inside a block edit. */
+export interface BlockAdditionResult<TMesh extends { id: string }, TCurve extends { id?: string }> {
+  addedMeshes: TMesh[];
+  addedCurves: TCurve[];
+  /** Map from sibling instanceId -> newly generated object IDs appended to that instance. */
+  siblingNewIds: Record<string, string[]>;
+}
+
+function rotateXY(x: number, y: number, angleDeg: number): [number, number] {
+  if (!angleDeg) return [x, y];
+  const rad = (angleDeg * Math.PI) / 180;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  return [x * c - y * s, x * s + y * c];
+}
+
+/**
+ * Propagate objects added while editing one block instance to every
+ * sibling instance of the same block.
+ *
+ * Each added object is cloned per sibling and mapped from the edited
+ * instance's world space into the sibling's world space through block
+ * local space: subtract the source insertion, rotate by -source angle,
+ * divide by source scale, then multiply by the sibling scale, rotate by
+ * the sibling angle, and add the sibling insertion.
+ *
+ * Returns the freshly generated meshes/curves plus the new ids per
+ * sibling instance. Outside block edit mode (or with no siblings) the
+ * result is empty.
+ */
+export function propagateBlockAddition<
+  TMesh extends { id: string; name?: string; positions: Vec3Tuple[]; edges?: Vec3Tuple[] },
+  TCurve extends { id?: string; name?: string; points: { x: number; y: number; z: number }[] },
+>(
+  addedMeshes: readonly TMesh[],
+  addedCurves: readonly TCurve[],
+  blockInstances: readonly BlockInstanceLike[],
+  editCtx: GroupEditContext,
+  makeId: (prefix: "mesh" | "crv") => string,
+): BlockAdditionResult<TMesh, TCurve> {
+  const empty: BlockAdditionResult<TMesh, TCurve> = { addedMeshes: [], addedCurves: [], siblingNewIds: {} };
+  if (!editCtx || editCtx.kind !== "block") return empty;
+
+  const sourceInst = blockInstances.find((i) => blockInstanceId(i) === editCtx.instanceId);
+  const srcIns: Vec3Tuple = sourceInst?.insertion ?? [0, 0, 0];
+  const srcScale = sourceInst?.scale ?? 1;
+  const srcAngle = sourceInst?.angleDeg ?? 0;
+
+  const addedMeshesOut: TMesh[] = [];
+  const addedCurvesOut: TCurve[] = [];
+  const siblingNewIds: Record<string, string[]> = {};
+
+  for (const sib of blockInstances) {
+    if (sib.blockName !== editCtx.blockName) continue;
+    const sibId = blockInstanceId(sib);
+    if (sibId === editCtx.instanceId) continue;
+    const sibIns: Vec3Tuple = sib.insertion ?? [0, 0, 0];
+    const sibScale = sib.scale ?? 1;
+    const sibAngle = sib.angleDeg ?? 0;
+    const scaleIn = Math.abs(srcScale) > 1e-12 ? srcScale : 1;
+
+    const toSibling = (p: Vec3Tuple): Vec3Tuple => {
+      // world -> source-instance space
+      let x = p[0] - srcIns[0];
+      let y = p[1] - srcIns[1];
+      let z = p[2] - srcIns[2];
+      [x, y] = rotateXY(x, y, -srcAngle);
+      x /= scaleIn;
+      y /= scaleIn;
+      z /= scaleIn;
+      // block-local -> sibling world
+      x *= sibScale;
+      y *= sibScale;
+      z *= sibScale;
+      [x, y] = rotateXY(x, y, sibAngle);
+      return [x + sibIns[0], y + sibIns[1], z + sibIns[2]];
+    };
+
+    const ids: string[] = [];
+    for (const mesh of addedMeshes) {
+      const id = makeId("mesh");
+      const cloned: TMesh = {
+        ...mesh,
+        id,
+        positions: mesh.positions.map(toSibling),
+        ...(mesh.edges ? { edges: mesh.edges.map(toSibling) } : {}),
+      };
+      addedMeshesOut.push(cloned);
+      ids.push(id);
+    }
+    for (const curve of addedCurves) {
+      const id = makeId("crv");
+      const cloned: TCurve = {
+        ...curve,
+        id,
+        points: curve.points.map((p) => {
+          const q = toSibling([p.x, p.y, p.z]);
+          return { x: q[0], y: q[1], z: q[2] };
+        }),
+      };
+      addedCurvesOut.push(cloned);
+      ids.push(id);
+    }
+    if (ids.length > 0) siblingNewIds[sibId] = ids;
+  }
+
+  return { addedMeshes: addedMeshesOut, addedCurves: addedCurvesOut, siblingNewIds };
 }

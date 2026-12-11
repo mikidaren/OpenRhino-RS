@@ -1293,8 +1293,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       g.nodes.map((n) => [n.id, nodeHeight(specByKindRef.current.get(n.kind), n, g)]),
     );
     const fit = computeFitTransform(g.nodes, cw, ch, {
-      padding: 24,
-      minZoom: 0.16,
+      padding: 20,
+      minZoom: 0.10,
       maxZoom: 1.05,
       heights,
     });
@@ -2908,7 +2908,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             <button
               type="button"
               className="bp-zoom-btn"
-              onClick={() => setZoom((z) => Math.max(0.15, z * 0.85))}
+              onClick={() => setZoom((z) => Math.max(0.10, z * 0.85))}
               aria-label="Zoom out"
             >
               <Minus size={13} />

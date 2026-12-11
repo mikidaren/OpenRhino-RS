@@ -457,6 +457,7 @@ export default function RhinoOptionsModal({
   const [newMacro, setNewMacro] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const aliasTxtFileRef = useRef<HTMLInputElement | null>(null);
 
   // Keep the checkbox in sync with the Arch Inspector's BIM toggle.
   useEffect(() => {
@@ -564,8 +565,6 @@ export default function RhinoOptionsModal({
     delete nextAliases[alias];
     patch({ ...options, customAliases: nextAliases });
   };
-
-  const aliasTxtFileRef = useRef<HTMLInputElement | null>(null);
 
   const handleExportAliasesTxt = () => {
     const blob = new Blob([formatRhinoAliasText(options.customAliases)], { type: "text/plain" });

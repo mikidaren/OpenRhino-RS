@@ -851,7 +851,7 @@ export class RhinoGumball {
     window.addEventListener("pointermove", this.onDragPointerMove);
     window.addEventListener("pointerup", this.onDragPointerUp);
     window.addEventListener("pointercancel", this.onDragPointerUp);
-    this.opts.onDragStart?.(handle, e.ctrlKey);
+    this.opts.onDragStart?.(handle, e.altKey || e.ctrlKey);
   };
 
   private onHoverPointerMove = (e: PointerEvent): void => {
