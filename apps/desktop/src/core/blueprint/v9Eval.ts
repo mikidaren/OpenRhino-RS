@@ -84,6 +84,14 @@ import {
   simulateSpaceSyntaxAgents,
 } from "../../plugins/uclSpaceSyntaxPlugin";
 import type { AxialLineInput, VgaReport } from "../../plugins/uclSpaceSyntaxPlugin";
+import {
+  computeSolarRadiationGrid,
+  computeUtciComfort,
+  computeWindCanyon,
+  generateSolarCourtyard,
+  generateWindStreamlines,
+  tregenzaSkyDome,
+} from "../../plugins/urbanMicroclimatePlugin";
 
 /* ===================================================================== */
 /* Pin accessors over a resolved-input record                            */
@@ -129,6 +137,12 @@ function geomOf(inputs: Inputs, id: string): TriMeshData {
   if (v?.kind === "Geometry") return v.value;
   if (v?.kind === "GeometryList") return mergeMeshes(v.value);
   return emptyMeshData("");
+}
+function geomsOf(inputs: Inputs, id: string): TriMeshData[] {
+  const v = inputs[id];
+  if (v?.kind === "GeometryList") return [...v.value];
+  if (v?.kind === "Geometry") return [v.value];
+  return [];
 }
 function vec3ListOf(inputs: Inputs, id: string): Vec3[] {
   const v = inputs[id];
@@ -3760,6 +3774,102 @@ function heatmapGridMesh(inputs: Inputs): TriMeshData {
   return mesh;
 }
 
+function tregenzaSkyDomeOutputs(inputs: Inputs): Record<string, PinValue> {
+  const report = tregenzaSkyDome({
+    latitude: num(inputs, "latitude", 39.9),
+    albedo: num(inputs, "albedo", 0.2),
+    cloudCover: num(inputs, "cloud_cover", 0.25),
+  });
+  return {
+    patch_radiation: { kind: "FloatList", value: report.patches.map((p) => p.annualKwhM2) },
+    annual_ghi: fv(report.annualGhiKwhM2),
+    direct_fraction: fv(report.directFraction),
+  };
+}
+
+function solarRadiationGridOutputs(inputs: Inputs): Record<string, PinValue> {
+  const report = computeSolarRadiationGrid({
+    width: num(inputs, "width", 80),
+    depth: num(inputs, "depth", 60),
+    cols: int(inputs, "cols", 12),
+    rows: int(inputs, "rows", 10),
+    latitude: num(inputs, "latitude", 39.9),
+    obstacles: geomsOf(inputs, "obstacles"),
+  });
+  return {
+    radiation_kwh: { kind: "FloatList", value: report.cellKwhM2 },
+    mean_kwh: fv(report.meanKwhM2),
+    max_kwh: fv(report.maxKwhM2),
+    shaded_ratio: fv(report.shadedRatio),
+    heatmap: { kind: "Geometry", value: report.heatmapMesh },
+  };
+}
+
+function windCanyonOutputs(inputs: Inputs): Record<string, PinValue> {
+  const report = computeWindCanyon({
+    width: num(inputs, "width", 80),
+    depth: num(inputs, "depth", 60),
+    cols: int(inputs, "cols", 12),
+    rows: int(inputs, "rows", 10),
+    windSpeed: num(inputs, "wind_speed", 4.5),
+    windDirDeg: num(inputs, "wind_dir_deg", 315),
+    obstacles: geomsOf(inputs, "obstacles"),
+  });
+  return {
+    wind_speeds: { kind: "FloatList", value: report.windSpeedsMs },
+    mean_speed: fv(report.meanSpeedMs),
+    venturi_peak: fv(report.venturiPeakMs),
+    comfort_ratio: fv(report.comfortRatio),
+    heatmap: { kind: "Geometry", value: report.heatmapMesh },
+  };
+}
+
+function utciComfortOutputs(inputs: Inputs): Record<string, PinValue> {
+  const report = computeUtciComfort({
+    airTempC: num(inputs, "air_temp_c", 28),
+    relHumidity: num(inputs, "rel_humidity", 55),
+    windSpeeds: floatListOf(inputs, "wind_speeds"),
+    radiationKwh: floatListOf(inputs, "radiation_kwh"),
+  });
+  return {
+    utci_values: { kind: "FloatList", value: report.utciValues },
+    mean_utci: fv(report.meanUtci),
+    comfortable_ratio: fv(report.comfortableRatio),
+  };
+}
+
+function solarCourtyardOutputs(inputs: Inputs): Record<string, PinValue> {
+  const result = generateSolarCourtyard({
+    siteW: num(inputs, "site_w", 100),
+    siteD: num(inputs, "site_d", 80),
+    targetFar: num(inputs, "target_far", 2.6),
+    latitude: num(inputs, "latitude", 39.9),
+    southStepRatio: num(inputs, "south_step_ratio", 0.45),
+  });
+  return {
+    geometry: { kind: "Geometry", value: result.mesh },
+    heatmap: { kind: "Geometry", value: result.heatmapMesh },
+    achieved_far: fv(result.achievedFar),
+    courtyard_sun_hours: fv(result.courtyardSunHours),
+    pv_yield_mwh: fv(result.pvYieldMwh),
+  };
+}
+
+function windStreamlinesOutputs(inputs: Inputs): Record<string, PinValue> {
+  const result = generateWindStreamlines({
+    width: num(inputs, "width", 80),
+    depth: num(inputs, "depth", 60),
+    windDirDeg: num(inputs, "wind_dir_deg", 315),
+    windSpeed: num(inputs, "wind_speed", 4.5),
+    ribbonCount: int(inputs, "ribbon_count", 9),
+    obstacles: geomsOf(inputs, "obstacles"),
+  });
+  return {
+    geometry: { kind: "Geometry", value: result.mesh },
+    curves: { kind: "CurveList", value: result.curves },
+  };
+}
+
 export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "solid.boolean_split", "solid.chamfer_edge", "solid.ellipsoid", "solid.fillet_edge",
   "solid.pyramid", "solid.shell", "solid.tcone", "solid.tube",
@@ -3794,6 +3904,8 @@ export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "math.una_huff_patronage", "solid.commercial_cluster", "math.vga_analysis",
   "math.axial_analysis", "curve.syntax_agents", "solid.commercial_floorplan",
   "solid.heatmap_grid",
+  "math.tregenza_sky_dome", "math.solar_radiation_grid", "math.wind_canyon",
+  "math.utci_comfort", "solid.solar_courtyard", "solid.wind_streamlines",
 ]);
 
 export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, PinValue> | null {
@@ -4389,6 +4501,19 @@ export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, Pin
       return commercialFloorplanOutputs(inputs);
     case "solid.heatmap_grid":
       return geomOut(heatmapGridMesh(inputs));
+    /* ---- Q-26B1: Urban Microclimate & Solar (236-node parity) ---- */
+    case "math.tregenza_sky_dome":
+      return tregenzaSkyDomeOutputs(inputs);
+    case "math.solar_radiation_grid":
+      return solarRadiationGridOutputs(inputs);
+    case "math.wind_canyon":
+      return windCanyonOutputs(inputs);
+    case "math.utci_comfort":
+      return utciComfortOutputs(inputs);
+    case "solid.solar_courtyard":
+      return solarCourtyardOutputs(inputs);
+    case "solid.wind_streamlines":
+      return windStreamlinesOutputs(inputs);
     default:
       return null;
   }

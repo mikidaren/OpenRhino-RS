@@ -15,6 +15,7 @@ pub mod io;
 pub mod math;
 pub mod mesh;
 pub mod mesh_ops_r6;
+pub mod microclimate_v9;
 pub mod parametric_arch_v9;
 pub mod rhino8_ops;
 pub mod solid;
@@ -38,6 +39,11 @@ pub use io::*;
 pub use math::*;
 pub use mesh::*;
 pub use mesh_ops_r6::*;
+pub use microclimate_v9::{
+    compute_solar_radiation_grid, compute_utci_comfort, compute_wind_canyon,
+    generate_solar_courtyard, generate_wind_streamlines, tregenza_sky_dome, SolarCourtyardResult,
+    SolarGridReport, TregenzaSkyDomeReport, TregenzaSkyPatch, UtciComfortReport, WindCanyonReport,
+};
 pub use parametric_arch_v9::*;
 pub use rhino8_ops::*;
 pub use solar_and_data_v9::*;

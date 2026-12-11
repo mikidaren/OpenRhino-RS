@@ -139,7 +139,11 @@ impl PluginRegistry {
 
 /// The built-in official plugin manifests, in registration order.
 pub fn builtin_plugins() -> Vec<PluginManifest> {
-    vec![mit_una_urban_plugin(), ucl_depthmapx_syntax_plugin()]
+    vec![
+        mit_una_urban_plugin(),
+        ucl_depthmapx_syntax_plugin(),
+        urban_microclimate_plugin(),
+    ]
 }
 
 /// Built-in MIT City Form Lab UNA Toolbox plugin manifest.
@@ -196,6 +200,35 @@ pub fn ucl_depthmapx_syntax_plugin() -> PluginManifest {
     }
 }
 
+/// Built-in Urban Microclimate & Solar plugin manifest (Tregenza sky
+/// dome, solar radiation, wind canyon, UTCI and courtyard synthesis).
+pub fn urban_microclimate_plugin() -> PluginManifest {
+    PluginManifest {
+        id: "urban-microclimate".to_string(),
+        name: "Urban Microclimate & Solar".to_string(),
+        version: "1.0.0".to_string(),
+        author: "OpenRhino Environmental Lab (Ladybug / Tregenza)".to_string(),
+        reference_url: "https://www.ladybug.tools/".to_string(),
+        category: "Environmental Microclimate".to_string(),
+        description: "145-patch Tregenza sky dome, annual solar radiation, urban wind canyon, UTCI thermal comfort, and solar-envelope courtyard synthesis."
+            .to_string(),
+        node_kinds: vec![
+            "math.tregenza_sky_dome".to_string(),
+            "math.solar_radiation_grid".to_string(),
+            "math.wind_canyon".to_string(),
+            "math.utci_comfort".to_string(),
+            "solid.solar_courtyard".to_string(),
+            "solid.wind_streamlines".to_string(),
+        ],
+        commands: vec![
+            "SolarRadiation".to_string(),
+            "WindCanyon".to_string(),
+            "SolarCourtyard".to_string(),
+        ],
+        enabled_by_default: true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,10 +249,10 @@ mod tests {
     }
 
     #[test]
-    fn builtin_registry_has_two_plugins() {
+    fn builtin_registry_has_three_plugins() {
         let registry = PluginRegistry::with_builtin_plugins();
-        assert_eq!(registry.list().len(), 2);
-        assert_eq!(registry.len(), 2);
+        assert_eq!(registry.list().len(), 3);
+        assert_eq!(registry.len(), 3);
         assert!(!registry.is_empty());
     }
 
@@ -296,9 +329,11 @@ mod tests {
         let registry = PluginRegistry::with_builtin_plugins();
         assert!(registry.is_enabled("mit-una-urban"));
         assert!(registry.is_enabled("ucl-depthmapx-syntax"));
-        assert_eq!(registry.enabled_count(), 2);
+        assert!(registry.is_enabled("urban-microclimate"));
+        assert_eq!(registry.enabled_count(), 3);
         assert!(mit_una_urban_plugin().enabled_by_default);
         assert!(ucl_depthmapx_syntax_plugin().enabled_by_default);
+        assert!(urban_microclimate_plugin().enabled_by_default);
     }
 
     #[test]
@@ -384,7 +419,8 @@ mod tests {
     fn duplicate_register_is_rejected() {
         let mut registry = PluginRegistry::with_builtin_plugins();
         assert!(!registry.register(mit_una_urban_plugin()));
-        assert_eq!(registry.list().len(), 2);
+        assert!(!registry.register(urban_microclimate_plugin()));
+        assert_eq!(registry.list().len(), 3);
     }
 
     #[test]
@@ -394,6 +430,70 @@ mod tests {
         assert!(!registry.set_enabled("no-such-plugin", false));
         assert!(!registry.is_enabled("no-such-plugin"));
         assert!(registry.get("no-such-plugin").is_none());
+    }
+
+    #[test]
+    fn builtin_microclimate_identity_and_reference() {
+        let registry = PluginRegistry::with_builtin_plugins();
+        let plugin = registry.get("urban-microclimate").expect("microclimate plugin");
+        assert_eq!(plugin.name, "Urban Microclimate & Solar");
+        assert_eq!(plugin.version, "1.0.0");
+        assert_eq!(plugin.author, "OpenRhino Environmental Lab (Ladybug / Tregenza)");
+        assert_eq!(plugin.reference_url, "https://www.ladybug.tools/");
+        assert_eq!(
+            plugin.description,
+            "145-patch Tregenza sky dome, annual solar radiation, urban wind canyon, UTCI thermal comfort, and solar-envelope courtyard synthesis."
+        );
+        assert!(plugin.enabled_by_default);
+    }
+
+    #[test]
+    fn builtin_microclimate_nodes_and_commands_exact() {
+        let plugin = urban_microclimate_plugin();
+        assert_eq!(
+            plugin.node_kinds,
+            vec![
+                "math.tregenza_sky_dome".to_string(),
+                "math.solar_radiation_grid".to_string(),
+                "math.wind_canyon".to_string(),
+                "math.utci_comfort".to_string(),
+                "solid.solar_courtyard".to_string(),
+                "solid.wind_streamlines".to_string(),
+            ]
+        );
+        assert_eq!(
+            plugin.commands,
+            vec![
+                "SolarRadiation".to_string(),
+                "WindCanyon".to_string(),
+                "SolarCourtyard".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn microclimate_plugin_owns_nodes_and_disables_cleanly() {
+        let mut registry = PluginRegistry::with_builtin_plugins();
+        for kind in [
+            "math.tregenza_sky_dome",
+            "math.solar_radiation_grid",
+            "math.wind_canyon",
+            "math.utci_comfort",
+            "solid.solar_courtyard",
+            "solid.wind_streamlines",
+        ] {
+            let owner = registry.plugin_for_node(kind).expect("owner");
+            assert_eq!(owner.id, "urban-microclimate", "{kind}");
+        }
+        assert!(registry.set_enabled("urban-microclimate", false));
+        let active = registry.active_node_catalog();
+        let kinds: Vec<&str> = active.iter().map(|s| s.kind.as_str()).collect();
+        assert!(!kinds.contains(&"math.tregenza_sky_dome"));
+        assert!(!kinds.contains(&"solid.wind_streamlines"));
+        assert!(kinds.contains(&"math.una_reach_gravity"));
+        assert_eq!(active.len(), node_catalog().len() - 6);
+        assert!(registry.set_enabled("urban-microclimate", true));
+        assert_eq!(registry.active_node_catalog().len(), node_catalog().len());
     }
 
     #[test]

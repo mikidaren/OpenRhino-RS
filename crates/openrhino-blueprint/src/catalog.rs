@@ -2689,6 +2689,30 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             "Pure node building a spatial heatmap mesh over a cols x rows grid between bounds_min and bounds_max: each grid vertex rises to elevation + normalized(values) * height_scale (values padded/extended deterministically when short).",
             vec![input("bounds_min", Vec3, v(0.0, 0.0, 0.0)), input("bounds_max", Vec3, v(40.0, 30.0, 0.0)), input("cols", Int, i(10)), input("rows", Int, i(8)), input("values", FloatList, empty_float_list()), input("elevation", Float, f(0.1)), input("height_scale", Float, f(2.5))],
             vec![output("geometry", Geometry, empty_geometry()), output("min_val", Float, f(0.0)), output("max_val", Float, f(0.0))]),
+        spec("math.tregenza_sky_dome", "Tregenza Sky Dome", NodeCategory::Math, true,
+            "Pure node computing the 145-patch Tregenza sky dome (openrhino_geom::microclimate_v9::tregenza_sky_dome) at a latitude with ground albedo and cloud cover, emitting per-patch annual radiation plus total GHI and direct fraction.",
+            vec![input("latitude", Float, f(39.9)), input("albedo", Float, f(0.2)), input("cloud_cover", Float, f(0.25))],
+            vec![output("patch_radiation", FloatList, empty_float_list()), output("annual_ghi", Float, f(0.0)), output("direct_fraction", Float, f(0.0))]),
+        spec("math.solar_radiation_grid", "Annual Solar Radiation", NodeCategory::Math, true,
+            "Pure node computing annual solar radiation (openrhino_geom::microclimate_v9::compute_solar_radiation_grid) over a width x depth grid at cols x rows against obstacle meshes, emitting per-cell kWh/m2, mean/max values, shaded ratio and a Turbo heatmap mesh.",
+            vec![input("width", Float, f(80.0)), input("depth", Float, f(60.0)), input("cols", Int, i(12)), input("rows", Int, i(10)), input("latitude", Float, f(39.9)), input("obstacles", GeometryList, empty_geometry_list())],
+            vec![output("radiation_kwh", FloatList, empty_float_list()), output("mean_kwh", Float, f(0.0)), output("max_kwh", Float, f(0.0)), output("shaded_ratio", Float, f(0.0)), output("heatmap", Geometry, empty_geometry())]),
+        spec("math.wind_canyon", "Urban Wind Canyon", NodeCategory::Math, true,
+            "Pure node computing pedestrian wind speeds (openrhino_geom::microclimate_v9::compute_wind_canyon) over a width x depth grid at cols x rows for a freestream speed and direction against obstacle meshes, emitting per-cell speeds, mean/venturi peak, Lawson comfort ratio and a viridis heatmap mesh.",
+            vec![input("width", Float, f(80.0)), input("depth", Float, f(60.0)), input("cols", Int, i(12)), input("rows", Int, i(10)), input("wind_speed", Float, f(4.5)), input("wind_dir_deg", Float, f(315.0)), input("obstacles", GeometryList, empty_geometry_list())],
+            vec![output("wind_speeds", FloatList, empty_float_list()), output("mean_speed", Float, f(0.0)), output("venturi_peak", Float, f(0.0)), output("comfort_ratio", Float, f(0.0)), output("heatmap", Geometry, empty_geometry())]),
+        spec("math.utci_comfort", "UTCI Thermal Comfort", NodeCategory::Math, true,
+            "Pure node computing the UTCI thermal comfort index (openrhino_geom::microclimate_v9::compute_utci_comfort) from air temperature, relative humidity, per-cell wind speeds and solar radiation, emitting UTCI values, mean UTCI and the comfortable (9..26 C) ratio.",
+            vec![input("air_temp_c", Float, f(28.0)), input("rel_humidity", Float, f(55.0)), input("wind_speeds", FloatList, empty_float_list()), input("radiation_kwh", FloatList, empty_float_list())],
+            vec![output("utci_values", FloatList, empty_float_list()), output("mean_utci", Float, f(0.0)), output("comfortable_ratio", Float, f(0.0))]),
+        spec("solid.solar_courtyard", "Solar-Optimized Courtyard Block", Solid, true,
+            "Pure node generating a solar-optimized courtyard block (openrhino_geom::microclimate_v9::generate_solar_courtyard): a stepped 4-wing perimeter block with terraced setbacks and roof PV canopies targeting a floor-area ratio, emitting geometry, solar heatmap, achieved FAR, courtyard sun hours and PV yield.",
+            vec![input("site_w", Float, f(100.0)), input("site_d", Float, f(80.0)), input("target_far", Float, f(2.6)), input("latitude", Float, f(39.9)), input("south_step_ratio", Float, f(0.45))],
+            vec![output("geometry", Geometry, empty_geometry()), output("heatmap", Geometry, empty_geometry()), output("achieved_far", Float, f(0.0)), output("courtyard_sun_hours", Float, f(0.0)), output("pv_yield_mwh", Float, f(0.0))]),
+        spec("solid.wind_streamlines", "Urban Wind Streamline Ribbons", Solid, true,
+            "Pure node integrating potential-flow wind streamlines (openrhino_geom::microclimate_v9::generate_wind_streamlines) across a width x depth domain around obstacle meshes, emitting colored ribbon geometry at pedestrian height and the streamline curves.",
+            vec![input("width", Float, f(80.0)), input("depth", Float, f(60.0)), input("wind_dir_deg", Float, f(315.0)), input("wind_speed", Float, f(4.5)), input("ribbon_count", Int, i(9)), input("obstacles", GeometryList, empty_geometry_list())],
+            vec![output("geometry", Geometry, empty_geometry()), output("curves", CurveList, empty_curve_list())]),
     ]
 }
 
@@ -2710,7 +2734,7 @@ mod tests {
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 230);
+        assert_eq!(catalog.len(), 236);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -2910,6 +2934,12 @@ mod tests {
             "curve.syntax_agents",
             "solid.commercial_floorplan",
             "solid.heatmap_grid",
+            "math.tregenza_sky_dome",
+            "math.solar_radiation_grid",
+            "math.wind_canyon",
+            "math.utci_comfort",
+            "solid.solar_courtyard",
+            "solid.wind_streamlines",
         ] {
             find(&catalog, kind);
         }
@@ -3816,7 +3846,7 @@ mod tests {
     #[test]
     fn q24a_una_space_syntax_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 230);
+        assert_eq!(catalog.len(), 236);
         for (kind, title, category) in [
             ("math.una_reach_gravity", "UNA Reach & Gravity", NodeCategory::Math),
             ("math.una_betweenness", "UNA Pedestrian Betweenness", NodeCategory::Math),
@@ -3944,6 +3974,110 @@ mod tests {
                 ("min_val", PinType::Float),
                 ("max_val", PinType::Float),
             ]
+        );
+    }
+
+    #[test]
+    fn q26a_microclimate_catalog_specs() {
+        let catalog = node_catalog();
+        assert_eq!(catalog.len(), 236);
+        for (kind, title, category) in [
+            ("math.tregenza_sky_dome", "Tregenza Sky Dome", NodeCategory::Math),
+            ("math.solar_radiation_grid", "Annual Solar Radiation", NodeCategory::Math),
+            ("math.wind_canyon", "Urban Wind Canyon", NodeCategory::Math),
+            ("math.utci_comfort", "UTCI Thermal Comfort", NodeCategory::Math),
+            ("solid.solar_courtyard", "Solar-Optimized Courtyard Block", NodeCategory::Solid),
+            ("solid.wind_streamlines", "Urban Wind Streamline Ribbons", NodeCategory::Solid),
+        ] {
+            let spec = find(&catalog, kind);
+            assert!(spec.is_pure, "{kind}");
+            assert_eq!(spec.category, category, "{kind}");
+            assert_eq!(spec.title, title, "{kind}");
+        }
+    }
+
+    #[test]
+    fn q26a_microclimate_pin_shapes_and_defaults() {
+        let catalog = node_catalog();
+
+        let dome = find(&catalog, "math.tregenza_sky_dome");
+        assert_eq!(
+            dome.inputs.iter().map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone())).collect::<Vec<_>>(),
+            vec![
+                ("latitude", PinType::Float, Some(PinValue::Float(39.9))),
+                ("albedo", PinType::Float, Some(PinValue::Float(0.2))),
+                ("cloud_cover", PinType::Float, Some(PinValue::Float(0.25))),
+            ]
+        );
+        assert_eq!(
+            dome.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![("patch_radiation", PinType::FloatList), ("annual_ghi", PinType::Float), ("direct_fraction", PinType::Float)]
+        );
+
+        let solar = find(&catalog, "math.solar_radiation_grid");
+        assert_eq!(solar.inputs[2].default_value, Some(PinValue::Int(12)));
+        assert_eq!(solar.inputs[5].pin_type, PinType::GeometryList);
+        assert_eq!(
+            solar.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("radiation_kwh", PinType::FloatList),
+                ("mean_kwh", PinType::Float),
+                ("max_kwh", PinType::Float),
+                ("shaded_ratio", PinType::Float),
+                ("heatmap", PinType::Geometry),
+            ]
+        );
+
+        let wind = find(&catalog, "math.wind_canyon");
+        assert_eq!(wind.inputs[4].default_value, Some(PinValue::Float(4.5)));
+        assert_eq!(wind.inputs[5].default_value, Some(PinValue::Float(315.0)));
+        assert_eq!(wind.inputs[6].pin_type, PinType::GeometryList);
+        assert_eq!(
+            wind.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("wind_speeds", PinType::FloatList),
+                ("mean_speed", PinType::Float),
+                ("venturi_peak", PinType::Float),
+                ("comfort_ratio", PinType::Float),
+                ("heatmap", PinType::Geometry),
+            ]
+        );
+
+        let utci = find(&catalog, "math.utci_comfort");
+        assert_eq!(
+            utci.inputs.iter().map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone())).collect::<Vec<_>>(),
+            vec![
+                ("air_temp_c", PinType::Float, Some(PinValue::Float(28.0))),
+                ("rel_humidity", PinType::Float, Some(PinValue::Float(55.0))),
+                ("wind_speeds", PinType::FloatList, Some(PinValue::FloatList(Vec::new()))),
+                ("radiation_kwh", PinType::FloatList, Some(PinValue::FloatList(Vec::new()))),
+            ]
+        );
+        assert_eq!(
+            utci.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![("utci_values", PinType::FloatList), ("mean_utci", PinType::Float), ("comfortable_ratio", PinType::Float)]
+        );
+
+        let courtyard = find(&catalog, "solid.solar_courtyard");
+        assert_eq!(courtyard.inputs[2].default_value, Some(PinValue::Float(2.6)));
+        assert_eq!(courtyard.inputs[4].default_value, Some(PinValue::Float(0.45)));
+        assert_eq!(
+            courtyard.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("geometry", PinType::Geometry),
+                ("heatmap", PinType::Geometry),
+                ("achieved_far", PinType::Float),
+                ("courtyard_sun_hours", PinType::Float),
+                ("pv_yield_mwh", PinType::Float),
+            ]
+        );
+
+        let streamlines = find(&catalog, "solid.wind_streamlines");
+        assert_eq!(streamlines.inputs[4].default_value, Some(PinValue::Int(9)));
+        assert_eq!(streamlines.inputs[5].pin_type, PinType::GeometryList);
+        assert_eq!(
+            streamlines.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![("geometry", PinType::Geometry), ("curves", PinType::CurveList)]
         );
     }
 }

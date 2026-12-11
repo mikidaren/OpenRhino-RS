@@ -26,7 +26,8 @@ export type ShowcaseId =
   | "diagrid_tower"
   | "tensile_pavilion"
   | "commercial_cluster"
-  | "commercial_floorplan";
+  | "commercial_floorplan"
+  | "solar_courtyard";
 
 /* ------------------------------------------------------------------ */
 /* Tiny graph builder so the four demos stay terse and wire-safe      */
@@ -1471,6 +1472,73 @@ function commercialFloorplanGraph(): BlueprintGraph {
 
 /* ------------------------------------------------------------------ */
 
+/* ===================================================================== */
+/* 12. Q-26B2 Urban Microclimate Solar Courtyard: stepped 4-wing block    */
+/*     (solid.solar_courtyard) with Turbo solar heatmap, plus pedestrian */
+/*     wind streamline ribbons (solid.wind_streamlines). Meshes leave    */
+/*     via output.mesh = output.viewport; curves via output.curve =      */
+/*     output.curve_preview (the catalog's actual output node kinds).    */
+/* ===================================================================== */
+
+export function buildSolarCourtyardShowcase(): BlueprintGraph {
+  const b = createBuilder();
+  const vps: string[] = [];
+  const addViewport = (id: string, label: string, layer: string, r: number, g: number, bl: number, src: string): void => {
+    vps.push(viewport(b, id, 2400, label, label, layer, r, g, bl));
+    b.wire(src, "geometry", id, "geometry");
+  };
+
+  // Site slab under the 100 x 80 courtyard site.
+  b.node("slab", "solid.box", 600, null, {
+    width: fv(112),
+    depth: fv(92),
+    height: fv(0.5),
+    center: vecPin(50, 40, -0.25),
+  });
+  addViewport("vp_slab", "CourtyardSlab", "Site", 156, 150, 138, "slab");
+
+  // Solar-optimized stepped courtyard block (target FAR 2.6).
+  b.node("courtyard", "solid.solar_courtyard", 900, null, {
+    site_w: fv(100),
+    site_d: fv(80),
+    target_far: fv(2.6),
+    latitude: fv(39.9),
+    south_step_ratio: fv(0.45),
+  });
+  const cyCol = coloured(b, "courtyard_color", 1200, "courtyard", "geometry", 232, 164, 74, "SolarCourtyard");
+  const cyPbr = pbr(b, "courtyard_pbr", 1350, cyCol, "geometry", 1, 0.55, 0.05, "SolarCourtyard");
+  addViewport("vp_courtyard", "SolarCourtyard", "Solar Courtyard", 232, 164, 74, cyPbr);
+
+  // Turbo solar heatmap emitted by the same node.
+  const hmCol = coloured(b, "solar_heatmap_color", 1200, "courtyard", "heatmap", 251, 126, 33, "SolarCourtyardHeatmap");
+  const hmPbr = pbr(b, "solar_heatmap_pbr", 1350, hmCol, "geometry", 0.85, 0.5, 0, "SolarCourtyardHeatmap");
+  addViewport("vp_solar_heatmap", "SolarCourtyardHeatmap", "Analysis", 251, 126, 33, hmPbr);
+
+  // Pedestrian wind streamline ribbons + curves over the same site.
+  b.node("wind", "solid.wind_streamlines", 900, "WindStreamlines", {
+    width: fv(100),
+    depth: fv(80),
+    wind_dir_deg: fv(315),
+    wind_speed: fv(4.5),
+    ribbon_count: iv(9),
+  });
+  const wdCol = coloured(b, "wind_color", 1200, "wind", "geometry", 33, 145, 140, "WindStreamlines");
+  const wdPbr = pbr(b, "wind_pbr", 1350, wdCol, "geometry", 0.85, 0.5, 0, "WindStreamlines");
+  addViewport("vp_wind", "WindStreamlines", "Wind", 33, 145, 140, wdPbr);
+
+  // output.curve: preview the streamline curves themselves.
+  b.node("vp_wind_curves", "output.curve_preview", 2400, "WindCurves", {});
+  b.wire("wind", "curves", "vp_wind_curves", "curve");
+  vps.push("vp_wind_curves");
+
+  b.execChain(vps);
+  return toGraph(
+    "showcase_v9_solar_courtyard",
+    "Urban Microclimate Solar Courtyard — a Q-26B2 solid.solar_courtyard stepped 4-wing block targeting FAR 2.6 on a 100 x 80 site with its Turbo solar heatmap, plus solid.wind_streamlines pedestrian wind ribbons and curves (Viridis) previewed alongside.",
+    b,
+  );
+}
+
 export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
   switch (id) {
     case "kinetic":
@@ -1495,5 +1563,7 @@ export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
       return commercialClusterGraph();
     case "commercial_floorplan":
       return commercialFloorplanGraph();
+    case "solar_courtyard":
+      return buildSolarCourtyardShowcase();
   }
 }

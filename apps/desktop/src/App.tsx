@@ -571,9 +571,9 @@ export default function App() {
   /* Q-21B: Rhino 9 saved layer states (persisted via rhino/layerStates). */
   const [savedLayerStates, setSavedLayerStates] = useState<SavedLayerState[]>([]);
   /* Q-24B: Plug-in Manager open state + enabled plug-in count for the
-     status-bar Plugins chip (officials default to enabled = 2). */
+     status-bar Plugins chip (officials default to enabled = 3). */
   const [pluginManagerOpen, setPluginManagerOpen] = useState(false);
-  const [enabledPluginCount, setEnabledPluginCount] = useState(2);
+  const [enabledPluginCount, setEnabledPluginCount] = useState(3);
 
   const [logs, setLogs] = useState<CommandLogEntry[]>([]);
   const [activePrompt, setActivePrompt] = useState<ActivePromptState | null>(null);
@@ -1058,7 +1058,9 @@ export default function App() {
                             ? "commercial_cluster"
                             : cmd === "ShowcaseCommercialFloorplan"
                               ? "commercial_floorplan"
-                              : null;
+                              : cmd === "ShowcaseSolarCourtyard"
+                                ? "solar_courtyard"
+                                : null;
       if (!id) return false;
       const { getShowcaseBlueprint } = await import("./core/blueprint/showcase");
       const showcaseGraph = getShowcaseBlueprint(id);
@@ -1119,6 +1121,9 @@ export default function App() {
           break;
         case "commercial_floorplan":
           void loadShowcase("ShowcaseCommercialFloorplan");
+          break;
+        case "solar_courtyard":
+          void loadShowcase("ShowcaseSolarCourtyard");
           break;
       }
     },
@@ -1697,7 +1702,10 @@ export default function App() {
       const isOptimize = cmd === "optimizecluster";
       const isFloorplan = cmd === "commercialfloorplan";
       const isVga = cmd === "spacesyntaxvga";
-      if (!isManager && !isCluster && !isUna && !isOptimize && !isFloorplan && !isVga) return false;
+      const isSolarRadiation = cmd === "solarradiation";
+      const isWindCanyon = cmd === "windcanyon";
+      const isSolarCourtyard = cmd === "solarcourtyard";
+      if (!isManager && !isCluster && !isUna && !isOptimize && !isFloorplan && !isVga && !isSolarRadiation && !isWindCanyon && !isSolarCourtyard) return false;
       const parsedOpts: Record<string, string> = { ...(options ?? {}) };
       for (const match of rawArgs.matchAll(/([A-Za-z_][\w]*)=([^\s;]+)/g)) {
         const key = match[1] as string;
@@ -1718,6 +1726,10 @@ export default function App() {
         if (!registry.has("ucl-space-syntax")) {
           const ucl = await import("./plugins/uclSpaceSyntaxPlugin");
           registry.register(ucl.uclSpaceSyntaxPlugin);
+        }
+        if (!registry.has("urban-microclimate")) {
+          const micro = await import("./plugins/urbanMicroclimatePlugin");
+          registry.register(micro.urbanMicroclimatePlugin);
         }
       };
       if (isManager) {
@@ -1832,7 +1844,7 @@ export default function App() {
       );
       return true;
     },
-    [finishCreatedMesh, log],
+    [allMeshesNow, finishCreatedCurve, finishCreatedMesh, log],
   );
 
   /* Q-24B: keep the status-bar Plugins chip count in sync with the shared
@@ -8025,7 +8037,8 @@ export default function App() {
         name === "ShowcaseDiagridTower" ||
         name === "ShowcaseTensilePavilion" ||
         name === "ShowcaseCommercialCluster" ||
-        name === "ShowcaseCommercialFloorplan"
+        name === "ShowcaseCommercialFloorplan" ||
+        name === "ShowcaseSolarCourtyard"
       ) {
         await loadShowcase(name);
         return;
@@ -8175,7 +8188,9 @@ export default function App() {
                             ? "ShowcaseCommercialCluster"
                             : showcaseToken.toLowerCase() === "showcasecommercialfloorplan"
                               ? "ShowcaseCommercialFloorplan"
-                              : null;
+                              : showcaseToken.toLowerCase() === "showcasesolarcourtyard"
+                                ? "ShowcaseSolarCourtyard"
+                                : null;
       if (showcaseCmd) {
         log("command", text);
         setLastCommand(showcaseCmd);
@@ -8271,7 +8286,10 @@ export default function App() {
           pluginToken === "unaanalyze" ||
           pluginToken === "optimizecluster" ||
           pluginToken === "commercialfloorplan" ||
-          pluginToken === "spacesyntaxvga"
+          pluginToken === "spacesyntaxvga" ||
+          pluginToken === "solarradiation" ||
+          pluginToken === "windcanyon" ||
+          pluginToken === "solarcourtyard"
         ) {
           log("command", text);
           setLastCommand(showcaseToken);

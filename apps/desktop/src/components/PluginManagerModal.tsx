@@ -186,6 +186,22 @@ export function PluginManagerModal({
           </button>
           <button
             type="button"
+            data-testid="plugin-generate-solar-courtyard"
+            onClick={() => run("SolarCourtyard")}
+            style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#7a4a12", color: "#fff", border: "1px solid #b07d35", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
+          >
+            <Zap size={14} /> Generate Solar Courtyard
+          </button>
+          <button
+            type="button"
+            data-testid="plugin-load-solar-courtyard-showcase"
+            onClick={() => (onLoadShowcase ? (onClose(), onLoadShowcase("solar_courtyard")) : run("ShowcaseSolarCourtyard"))}
+            style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px solid #39424f", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
+          >
+            Load Research Showcase (Solar Courtyard)
+          </button>
+          <button
+            type="button"
             data-testid="plugin-import-custom"
             onClick={() => fileInputRef.current?.click()}
             style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px dashed #4a5566", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
@@ -268,6 +284,26 @@ export function PluginManagerModal({
                       <a href={m.homepage} target="_blank" rel="noreferrer" style={{ color: "#8fb8dd", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 4 }}>
                         Homepage <ExternalLink size={11} />
                       </a>
+                    </div>
+                  ) : null}
+                  {m.id === "urban-microclimate" ? (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
+                      <button
+                        type="button"
+                        data-testid="plugin-card-generate-solar-courtyard"
+                        onClick={() => { onClose(); onRunCommand?.("SolarCourtyard"); }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#7a4a12", color: "#fff", border: "1px solid #b07d35", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
+                      >
+                        <Zap size={14} /> Generate Solar Courtyard
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="plugin-card-load-solar-courtyard-showcase"
+                        onClick={() => { onClose(); (onLoadShowcase ? onLoadShowcase("solar_courtyard") : onRunCommand?.("ShowcaseSolarCourtyard")); }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px solid #39424f", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
+                      >
+                        Load Research Showcase (Solar Courtyard)
+                      </button>
                     </div>
                   ) : null}
                 </div>

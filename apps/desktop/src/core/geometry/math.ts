@@ -98,7 +98,7 @@ export function planeFromOriginNormal(origin: Vec3, normal: Vec3): Plane {
 }
 
 export function cloneMesh(mesh: TriMeshData): TriMeshData {
-  return {
+  const cloned: TriMeshData = {
     id: mesh.id,
     name: mesh.name,
     layer: mesh.layer,
@@ -108,12 +108,26 @@ export function cloneMesh(mesh: TriMeshData): TriMeshData {
     indices: [...mesh.indices],
     edges: mesh.edges.map(copyPt),
   };
+  // Preserve authored material / scientific-colour fields (PBR + heatmap):
+  // a clone that dropped vertexColors/heatmapMeta silently broke every
+  // heatmap mesh routed through set_color / pbr / output.viewport.
+  if (mesh.opacity !== undefined) cloned.opacity = mesh.opacity;
+  if (mesh.roughness !== undefined) cloned.roughness = mesh.roughness;
+  if (mesh.metalness !== undefined) cloned.metalness = mesh.metalness;
+  if (mesh.vertexColors !== undefined) cloned.vertexColors = mesh.vertexColors.map(copyPt);
+  if (mesh.heatmapMeta !== undefined) cloned.heatmapMeta = { ...mesh.heatmapMeta };
+  return cloned;
 }
 
 export function cloneCurve(curve: CurveData): CurveData {
-  return {
+  const cloned: CurveData = {
     points: curve.points.map((p) => ({ x: p.x, y: p.y, z: p.z })),
     closed: curve.closed,
     kind: curve.kind,
   };
+  if (curve.id !== undefined) cloned.id = curve.id;
+  if (curve.name !== undefined) cloned.name = curve.name;
+  if (curve.layer !== undefined) cloned.layer = curve.layer;
+  if (curve.color !== undefined) cloned.color = [...curve.color] as [number, number, number];
+  return cloned;
 }

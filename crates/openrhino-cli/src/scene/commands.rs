@@ -17,6 +17,10 @@ use openrhino_geom::arch_engineering_v9::{
     code_stair_run_mesh, cross_section_properties_2d, curve_boolean_2d, curve_offset_2d_miter,
     shadow_cast_polygons, CurveBool2DOp,
 };
+use openrhino_geom::microclimate_v9::{
+    compute_solar_radiation_grid, compute_wind_canyon, generate_solar_courtyard,
+    generate_wind_streamlines,
+};
 use openrhino_geom::solar_and_data_v9::compute_solar_position;
 use openrhino_geom::space_syntax_v9::{compute_vga_analysis, generate_commercial_floorplan};
 use openrhino_geom::una_urban_v9::{
@@ -3268,6 +3272,115 @@ impl SceneDoc {
                     "Created CommercialFloorplan width={width} depth={depth} anchors={anchor_count} shops={shop_count} atrium_ratio={atrium_ratio} actual_atrium_ratio={actual_ratio:.4} vga_mean_integration={integration:.4} mean_integration={integration:.4} vga_intelligibility_r2={intelligibility:.4} intelligibility_r2={intelligibility:.4} wall_curves={wall_count} walls_triangles={walls_tris} floor_triangles={floor_tris}"
                 ))
             }
+            "solarradiation" | "solar_radiation" => {
+                // `SolarRadiation [width] [depth] [cols] [rows] [latitude]`
+                // — annual solar radiation over the existing document
+                // meshes as obstacles, as a heatmap mesh.
+                let width = parsed.num(0, &["width", "w"], 80.0)?;
+                let depth = parsed.num(1, &["depth", "d"], 60.0)?;
+                let cols = arch_count(&parsed, 2, &["cols", "columns", "count_x"], 12)?.min(256);
+                let rows = arch_count(&parsed, 3, &["rows", "count_y"], 10)?.min(256);
+                let latitude = parsed.num(4, &["latitude", "lat"], 39.9)?;
+                require_positive("SolarRadiation width", width)?;
+                require_positive("SolarRadiation depth", depth)?;
+                let obstacles = self.meshes.clone();
+                let report =
+                    compute_solar_radiation_grid(width, depth, cols, rows, latitude, &obstacles);
+                let (cols, rows) = (report.cols, report.rows);
+                let mean_kwh = report.mean_kwh_m2;
+                let max_kwh = report.max_kwh_m2;
+                let shaded_ratio = report.shaded_ratio;
+                let tris = report.heatmap_mesh.triangle_count();
+                self.meshes.push(report.heatmap_mesh);
+                Ok(format!(
+                    "Created SolarRadiation width={width} depth={depth} cols={cols} rows={rows} latitude={latitude} mean_kwh={mean_kwh:.4} mean_kwh_m2={mean_kwh:.4} max_kwh={max_kwh:.4} max_kwh_m2={max_kwh:.4} shaded_ratio={shaded_ratio:.4} obstacles={} triangles={tris}",
+                    obstacles.len()
+                ))
+            }
+            "windcanyon" | "wind_canyon" => {
+                // `WindCanyon [width] [depth] [cols] [rows] [wind_speed]
+                // [wind_dir_deg] [ribbon_count]` — pedestrian wind over
+                // the existing document meshes as obstacles, as a
+                // heatmap plus streamline ribbons and curves.
+                let width = parsed.num(0, &["width", "w"], 80.0)?;
+                let depth = parsed.num(1, &["depth", "d"], 60.0)?;
+                let cols = arch_count(&parsed, 2, &["cols", "columns", "count_x"], 12)?.min(256);
+                let rows = arch_count(&parsed, 3, &["rows", "count_y"], 10)?.min(256);
+                let wind_speed = parsed.num(4, &["wind_speed", "speed"], 4.5)?;
+                let wind_dir_deg =
+                    parsed.num(5, &["wind_dir_deg", "wind_dir", "direction"], 315.0)?;
+                let ribbon_count = arch_count(
+                    &parsed,
+                    6,
+                    &["ribbon_count", "ribbons", "streamline_count"],
+                    9,
+                )?;
+                require_positive("WindCanyon width", width)?;
+                require_positive("WindCanyon depth", depth)?;
+                if !wind_speed.is_finite() || wind_speed < 0.0 {
+                    return Err(format!(
+                        "WindCanyon wind_speed must be a non-negative number, got {wind_speed}"
+                    ));
+                }
+                let obstacles = self.meshes.clone();
+                let report = compute_wind_canyon(
+                    width,
+                    depth,
+                    cols,
+                    rows,
+                    wind_speed,
+                    wind_dir_deg,
+                    &obstacles,
+                );
+                let (cols, rows) = (report.cols, report.rows);
+                let mean_speed = report.mean_speed_ms;
+                let venturi_peak = report.venturi_peak_ms;
+                let comfort_ratio = report.comfort_ratio;
+                let (ribbon_mesh, streamline_curves) = generate_wind_streamlines(
+                    width,
+                    depth,
+                    wind_dir_deg,
+                    wind_speed,
+                    ribbon_count,
+                    &obstacles,
+                );
+                let streamline_count = streamline_curves.len();
+                let heatmap_tris = report.heatmap_mesh.triangle_count();
+                let ribbon_tris = ribbon_mesh.triangle_count();
+                self.meshes.push(report.heatmap_mesh);
+                self.meshes.push(ribbon_mesh);
+                self.curves.extend(streamline_curves);
+                Ok(format!(
+                    "Created WindCanyon width={width} depth={depth} cols={cols} rows={rows} wind_speed={wind_speed} wind_dir_deg={wind_dir_deg} mean_speed={mean_speed:.4} mean_speed_ms={mean_speed:.4} venturi_peak={venturi_peak:.4} venturi_peak_ms={venturi_peak:.4} comfort_ratio={comfort_ratio:.4} streamlines={streamline_count} obstacles={} heatmap_triangles={heatmap_tris} ribbon_triangles={ribbon_tris}",
+                    obstacles.len()
+                ))
+            }
+            "solarcourtyard" | "solar_courtyard" => {
+                // `SolarCourtyard [site_w] [site_d] [target_far]
+                // [latitude] [south_step_ratio]`
+                let site_w = parsed.num(0, &["site_w", "width", "w"], 100.0)?;
+                let site_d = parsed.num(1, &["site_d", "depth", "d"], 80.0)?;
+                let target_far = parsed.num(2, &["target_far", "far"], 2.6)?;
+                let latitude = parsed.num(3, &["latitude", "lat"], 39.9)?;
+                let south_step_ratio =
+                    parsed.num(4, &["south_step_ratio", "step_ratio"], 0.45)?;
+                require_positive("SolarCourtyard site_w", site_w)?;
+                require_positive("SolarCourtyard site_d", site_d)?;
+                require_positive("SolarCourtyard target_far", target_far)?;
+                let result =
+                    generate_solar_courtyard(site_w, site_d, target_far, latitude, south_step_ratio);
+                let far = result.achieved_far;
+                let sun_hours = result.courtyard_sun_hours;
+                let pv_mwh = result.annual_pv_yield_mwh;
+                let mean_kwh = result.mean_solar_kwh_m2;
+                let mesh_tris = result.mesh.triangle_count();
+                let heatmap_tris = result.heatmap_mesh.triangle_count();
+                self.meshes.push(result.mesh);
+                self.meshes.push(result.heatmap_mesh);
+                Ok(format!(
+                    "Created SolarCourtyard site_w={site_w} site_d={site_d} target_far={target_far} latitude={latitude} far={far:.4} achieved_far={far:.4} sun_hours={sun_hours:.4} courtyard_sun_hours={sun_hours:.4} pv_mwh={pv_mwh:.4} pv_yield_mwh={pv_mwh:.4} mean_kwh={mean_kwh:.4} triangles={mesh_tris} heatmap_triangles={heatmap_tris}"
+                ))
+            }
             "diagrid" => {
                 // `Diagrid [rb] [rt] [height] [u] [v] [member] [center]`
                 let radius_bottom =
@@ -4470,7 +4583,7 @@ impl SceneDoc {
                  CurveBoolean2D, OffsetMiter2D, SectionProps2D, ShadowStudy, CodeStairRun, SunPosition, \
                  MinimalSurface, TensileCanopy, SpaceFrame, Isovist, DaylightFactor, \
                  UnaAnalyze, CommercialCluster, OptimizeCluster, SpaceSyntaxVGA, \
-                 CommercialFloorplan, \
+                 CommercialFloorplan, SolarRadiation, WindCanyon, SolarCourtyard, \
                  ImportGH, Scale1D, PlanarSrf, SelLast, Undo, Explode, Extend, ArrayCrv, \
                  Rotate3D, SetPt, ZoomExtents"
             )),
@@ -7658,6 +7771,86 @@ mod tests {
     }
 
     #[test]
+    fn cli_solarradiation_defaults_and_alias_add_heatmap() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "SolarRadiation");
+        assert!(message.contains("SolarRadiation"), "{message}");
+        assert!(message.contains("mean_kwh="), "{message}");
+        assert!(message.contains("max_kwh="), "{message}");
+        assert!(message.contains("shaded_ratio="), "{message}");
+        assert_eq!(doc.meshes.len(), 1);
+        assert!(doc.meshes[0].triangle_count() > 0);
+        assert!(doc.meshes[0].heatmap_meta.is_some());
+
+        let mut alias_doc = SceneDoc::default();
+        let alias_message = cli_message(&mut alias_doc, "solar_radiation 60 40 8 6 30");
+        assert!(alias_message.contains("SolarRadiation"), "{alias_message}");
+        assert!(alias_message.contains("cols=8"), "{alias_message}");
+        assert_eq!(alias_doc.meshes.len(), 1);
+    }
+
+    #[test]
+    fn cli_windcanyon_defaults_and_custom_add_heatmap_ribbons_and_curves() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "WindCanyon");
+        assert!(message.contains("WindCanyon"), "{message}");
+        assert!(message.contains("mean_speed="), "{message}");
+        assert!(message.contains("venturi_peak="), "{message}");
+        assert!(message.contains("comfort_ratio="), "{message}");
+        assert_eq!(doc.meshes.len(), 2);
+        assert!(doc.meshes.iter().all(|m| m.triangle_count() > 0));
+        assert!(!doc.curves.is_empty());
+
+        let mut alias_doc = SceneDoc::default();
+        let alias_message = cli_message(&mut alias_doc, "wind_canyon 60 40 8 6 3.5 90");
+        assert!(alias_message.contains("WindCanyon"), "{alias_message}");
+        assert!(alias_message.contains("cols=8"), "{alias_message}");
+        assert_eq!(alias_doc.meshes.len(), 2);
+        assert!(!alias_doc.curves.is_empty());
+    }
+
+    #[test]
+    fn cli_solarcourtyard_builds_mesh_and_heatmap() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "SolarCourtyard");
+        assert!(message.contains("SolarCourtyard"), "{message}");
+        assert!(message.contains("far="), "{message}");
+        assert!(message.contains("sun_hours="), "{message}");
+        assert!(message.contains("pv_mwh="), "{message}");
+        assert_eq!(doc.meshes.len(), 2);
+        assert!(doc.meshes.iter().all(|m| m.triangle_count() > 0));
+        assert!(doc.meshes[1].heatmap_meta.is_some());
+
+        let mut alias_doc = SceneDoc::default();
+        let alias_message = cli_message(&mut alias_doc, "solar_courtyard 80 60 2.0 39.9 0.4");
+        assert!(alias_message.contains("SolarCourtyard"), "{alias_message}");
+        assert!(alias_message.contains("target_far=2"), "{alias_message}");
+        assert_eq!(alias_doc.meshes.len(), 2);
+    }
+
+    #[test]
+    fn cli_microclimate_invalid_arguments_error() {
+        assert!(SceneDoc::default()
+            .apply_command("SolarRadiation 0")
+            .is_err());
+        assert!(SceneDoc::default()
+            .apply_command("SolarRadiation 80 0")
+            .is_err());
+        assert!(SceneDoc::default()
+            .apply_command("WindCanyon 0")
+            .is_err());
+        assert!(SceneDoc::default()
+            .apply_command("WindCanyon 80 60 12 10 -1")
+            .is_err());
+        assert!(SceneDoc::default()
+            .apply_command("SolarCourtyard 0")
+            .is_err());
+        assert!(SceneDoc::default()
+            .apply_command("SolarCourtyard 100 80 0")
+            .is_err());
+    }
+
+    #[test]
     fn cli_unknown_command_lists_research_commands() {
         let err = SceneDoc::default()
             .apply_command("BogusResearchCommand")
@@ -7667,6 +7860,9 @@ mod tests {
         assert!(err.contains("OptimizeCluster"), "{err}");
         assert!(err.contains("SpaceSyntaxVGA"), "{err}");
         assert!(err.contains("CommercialFloorplan"), "{err}");
+        assert!(err.contains("SolarRadiation"), "{err}");
+        assert!(err.contains("WindCanyon"), "{err}");
+        assert!(err.contains("SolarCourtyard"), "{err}");
     }
 
 }

@@ -2674,6 +2674,108 @@ export function buildCatalog(): NodeSpec[] {
       ],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
+    spec(
+      "math.tregenza_sky_dome", "Tregenza Sky Dome", "Math", true,
+      "Pure node computing the 145-patch Tregenza sky dome (openrhino_geom::microclimate_v9::tregenza_sky_dome) at a latitude with ground albedo and cloud cover, emitting per-patch annual radiation plus total GHI and direct fraction. Plugin: Urban Microclimate & Solar.",
+      [
+        inp("latitude", "Float", fv(39.9)),
+        inp("albedo", "Float", fv(0.2)),
+        inp("cloud_cover", "Float", fv(0.25)),
+      ],
+      [
+        outp("patch_radiation", "FloatList", { kind: "FloatList", value: [] }),
+        outp("annual_ghi", "Float", fv(0)),
+        outp("direct_fraction", "Float", fv(0)),
+      ],
+    ),
+    spec(
+      "math.solar_radiation_grid", "Annual Solar Radiation", "Math", true,
+      "Pure node computing annual solar radiation (openrhino_geom::microclimate_v9::compute_solar_radiation_grid) over a width x depth grid at cols x rows against obstacle meshes, emitting per-cell kWh/m2, mean/max values, shaded ratio and a Turbo heatmap mesh. Plugin: Urban Microclimate & Solar.",
+      [
+        inp("width", "Float", fv(80.0)),
+        inp("depth", "Float", fv(60.0)),
+        inp("cols", "Int", iv(12)),
+        inp("rows", "Int", iv(10)),
+        inp("latitude", "Float", fv(39.9)),
+        inp("obstacles", "GeometryList", { kind: "GeometryList", value: [] }),
+      ],
+      [
+        outp("radiation_kwh", "FloatList", { kind: "FloatList", value: [] }),
+        outp("mean_kwh", "Float", fv(0)),
+        outp("max_kwh", "Float", fv(0)),
+        outp("shaded_ratio", "Float", fv(0)),
+        outp("heatmap", "Geometry", emptyGeometryPin()),
+      ],
+    ),
+    spec(
+      "math.wind_canyon", "Urban Wind Canyon", "Math", true,
+      "Pure node computing pedestrian wind speeds (openrhino_geom::microclimate_v9::compute_wind_canyon) over a width x depth grid at cols x rows for a freestream speed and direction against obstacle meshes, emitting per-cell speeds, mean/venturi peak, Lawson comfort ratio and a viridis heatmap mesh. Plugin: Urban Microclimate & Solar.",
+      [
+        inp("width", "Float", fv(80.0)),
+        inp("depth", "Float", fv(60.0)),
+        inp("cols", "Int", iv(12)),
+        inp("rows", "Int", iv(10)),
+        inp("wind_speed", "Float", fv(4.5)),
+        inp("wind_dir_deg", "Float", fv(315.0)),
+        inp("obstacles", "GeometryList", { kind: "GeometryList", value: [] }),
+      ],
+      [
+        outp("wind_speeds", "FloatList", { kind: "FloatList", value: [] }),
+        outp("mean_speed", "Float", fv(0)),
+        outp("venturi_peak", "Float", fv(0)),
+        outp("comfort_ratio", "Float", fv(0)),
+        outp("heatmap", "Geometry", emptyGeometryPin()),
+      ],
+    ),
+    spec(
+      "math.utci_comfort", "UTCI Thermal Comfort", "Math", true,
+      "Pure node computing the UTCI thermal comfort index (openrhino_geom::microclimate_v9::compute_utci_comfort) from air temperature, relative humidity, per-cell wind speeds and solar radiation, emitting UTCI values, mean UTCI and the comfortable (9..26 C) ratio. Plugin: Urban Microclimate & Solar.",
+      [
+        inp("air_temp_c", "Float", fv(28.0)),
+        inp("rel_humidity", "Float", fv(55.0)),
+        inp("wind_speeds", "FloatList", { kind: "FloatList", value: [] }),
+        inp("radiation_kwh", "FloatList", { kind: "FloatList", value: [] }),
+      ],
+      [
+        outp("utci_values", "FloatList", { kind: "FloatList", value: [] }),
+        outp("mean_utci", "Float", fv(0)),
+        outp("comfortable_ratio", "Float", fv(0)),
+      ],
+    ),
+    spec(
+      "solid.solar_courtyard", "Solar-Optimized Courtyard Block", "Solid", true,
+      "Pure node generating a solar-optimized courtyard block (openrhino_geom::microclimate_v9::generate_solar_courtyard): a stepped 4-wing perimeter block with terraced setbacks and roof PV canopies targeting a floor-area ratio, emitting geometry, solar heatmap, achieved FAR, courtyard sun hours and PV yield. Plugin: Urban Microclimate & Solar.",
+      [
+        inp("site_w", "Float", fv(100.0)),
+        inp("site_d", "Float", fv(80.0)),
+        inp("target_far", "Float", fv(2.6)),
+        inp("latitude", "Float", fv(39.9)),
+        inp("south_step_ratio", "Float", fv(0.45)),
+      ],
+      [
+        outp("geometry", "Geometry", emptyGeometryPin()),
+        outp("heatmap", "Geometry", emptyGeometryPin()),
+        outp("achieved_far", "Float", fv(0)),
+        outp("courtyard_sun_hours", "Float", fv(0)),
+        outp("pv_yield_mwh", "Float", fv(0)),
+      ],
+    ),
+    spec(
+      "solid.wind_streamlines", "Urban Wind Streamline Ribbons", "Solid", true,
+      "Pure node integrating potential-flow wind streamlines (openrhino_geom::microclimate_v9::generate_wind_streamlines) across a width x depth domain around obstacle meshes, emitting colored ribbon geometry at pedestrian height and the streamline curves. Plugin: Urban Microclimate & Solar.",
+      [
+        inp("width", "Float", fv(80.0)),
+        inp("depth", "Float", fv(60.0)),
+        inp("wind_dir_deg", "Float", fv(315.0)),
+        inp("wind_speed", "Float", fv(4.5)),
+        inp("ribbon_count", "Int", iv(9)),
+        inp("obstacles", "GeometryList", { kind: "GeometryList", value: [] }),
+      ],
+      [
+        outp("geometry", "Geometry", emptyGeometryPin()),
+        outp("curves", "CurveList", { kind: "CurveList", value: [] }),
+      ],
+    ),
   ];
 }
 

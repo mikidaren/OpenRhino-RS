@@ -16,17 +16,20 @@
 
 use openrhino_geom::{
     attractor_field_weights, clash_detect_meshes, code_stair_run_mesh, compute_axial_analysis,
-    compute_solar_position, compute_vga_analysis, contour_meshes, convex_hull_3d,
+    compute_solar_position, compute_solar_radiation_grid, compute_utci_comfort,
+    compute_vga_analysis, compute_wind_canyon, contour_meshes, convex_hull_3d,
     cross_section_properties_2d, cull_by_pattern, curve_boolean_2d, curve_offset_2d_miter,
     daylight_sky_view_factor, delaunay_triangulation_2d, diagrid_frame_mesh,
     dispatch_by_pattern, generate_commercial_cluster, generate_commercial_floorplan,
-    geodesic_dome_mesh, hex_grid_curves, hydrostatics_report, jitter_list,
+    generate_solar_courtyard, generate_wind_streamlines, geodesic_dome_mesh, hex_grid_curves,
+    hydrostatics_report, jitter_list,
     kinetic_louvre_facade_mesh, maelstrom_mesh, make_2d_projection, make_box,
     marching_squares_isolines, medial_axis_skeleton_2d, mesh_voxel_remesh,
     parse_bool_pattern, section_meshes, shadow_cast_polygons, shift_list,
     shortest_path_on_mesh, shrink_wrap_meshes, simulate_space_syntax_agents, soft_move_mesh,
     solar_incidence_analysis, space_frame_truss_mesh, spiral_stair_mesh, sub_list,
-    tensile_membrane_relax, tpms_minimal_surface_mesh, una_betweenness_within_radius,
+    tensile_membrane_relax, tpms_minimal_surface_mesh, tregenza_sky_dome,
+    una_betweenness_within_radius,
     una_closeness_and_straightness, una_gravity_all, una_huff_expected_visits, una_reach_all,
     vector_field_streamlines_2d, viewshed_isovist_2d, voronoi_cells_2d,
     waffle_ribs_from_mesh, weave_lists, Curve, CurveBool2DOp, CurveKind, Make2DView, Plane,
@@ -415,6 +418,23 @@ impl<'a> Evaluator<'a> {
 
     fn in_float_list_v9(&mut self, node: &NodeInstance, pin_id: &str) -> Vec<f64> {
         float_list_value(self.resolve_input(node, pin_id))
+    }
+
+    fn in_geometry_list_v9(&mut self, node: &NodeInstance, pin_id: &str) -> Vec<TriMesh> {
+        match self.resolve_input(node, pin_id) {
+            PinValue::GeometryList(list) => list,
+            PinValue::Geometry(mesh) => {
+                if mesh.positions.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![mesh]
+                }
+            }
+            PinValue::Brep(brep) => vec![brep_tessellation(&brep)],
+            PinValue::BrepList(list) => list.iter().map(brep_tessellation).collect(),
+            PinValue::NurbsSurface(surface) => vec![surface_geometry(&surface)],
+            _ => Vec::new(),
+        }
     }
 
     fn dir_or_z(&mut self, node: &NodeInstance, pin_id: &str) -> Vec3 {
@@ -1858,6 +1878,124 @@ impl<'a> Evaluator<'a> {
                     out("geometry", PinValue::Geometry(mesh)),
                     out("min_val", PinValue::Float(min_val)),
                     out("max_val", PinValue::Float(max_val)),
+                ]
+            }
+            "math.tregenza_sky_dome" => {
+                let latitude = finite_or(self.in_f64(node, "latitude"), 39.9);
+                let albedo = finite_or(self.in_f64(node, "albedo"), 0.2);
+                let cloud_cover = finite_or(self.in_f64(node, "cloud_cover"), 0.25);
+                let report = tregenza_sky_dome(latitude, albedo, cloud_cover);
+                vec![
+                    out(
+                        "patch_radiation",
+                        PinValue::FloatList(
+                            report.patches.iter().map(|p| p.annual_kwh_m2).collect(),
+                        ),
+                    ),
+                    out("annual_ghi", PinValue::Float(report.annual_ghi_kwh_m2)),
+                    out("direct_fraction", PinValue::Float(report.direct_fraction)),
+                ]
+            }
+            "math.solar_radiation_grid" => {
+                let width = positive_or(self.in_f64(node, "width"), 80.0);
+                let depth = positive_or(self.in_f64(node, "depth"), 60.0);
+                let cols = clamp_usize(self.in_i64(node, "cols"), 1, 256);
+                let rows = clamp_usize(self.in_i64(node, "rows"), 1, 256);
+                let latitude = finite_or(self.in_f64(node, "latitude"), 39.9);
+                let obstacles = self.in_geometry_list_v9(node, "obstacles");
+                let report =
+                    compute_solar_radiation_grid(width, depth, cols, rows, latitude, &obstacles);
+                vec![
+                    out("radiation_kwh", PinValue::FloatList(report.cell_kwh_m2)),
+                    out("mean_kwh", PinValue::Float(report.mean_kwh_m2)),
+                    out("max_kwh", PinValue::Float(report.max_kwh_m2)),
+                    out("shaded_ratio", PinValue::Float(report.shaded_ratio)),
+                    out("heatmap", PinValue::Geometry(report.heatmap_mesh)),
+                ]
+            }
+            "math.wind_canyon" => {
+                let width = positive_or(self.in_f64(node, "width"), 80.0);
+                let depth = positive_or(self.in_f64(node, "depth"), 60.0);
+                let cols = clamp_usize(self.in_i64(node, "cols"), 1, 256);
+                let rows = clamp_usize(self.in_i64(node, "rows"), 1, 256);
+                let wind_speed = finite_or(self.in_f64(node, "wind_speed"), 4.5).max(0.0);
+                let wind_dir_deg = finite_or(self.in_f64(node, "wind_dir_deg"), 315.0);
+                let obstacles = self.in_geometry_list_v9(node, "obstacles");
+                let report = compute_wind_canyon(
+                    width,
+                    depth,
+                    cols,
+                    rows,
+                    wind_speed,
+                    wind_dir_deg,
+                    &obstacles,
+                );
+                vec![
+                    out("wind_speeds", PinValue::FloatList(report.wind_speeds_ms)),
+                    out("mean_speed", PinValue::Float(report.mean_speed_ms)),
+                    out("venturi_peak", PinValue::Float(report.venturi_peak_ms)),
+                    out("comfort_ratio", PinValue::Float(report.comfort_ratio)),
+                    out("heatmap", PinValue::Geometry(report.heatmap_mesh)),
+                ]
+            }
+            "math.utci_comfort" => {
+                let air_temp_c = finite_or(self.in_f64(node, "air_temp_c"), 28.0);
+                let rel_humidity = finite_or(self.in_f64(node, "rel_humidity"), 55.0);
+                let mut wind_speeds = self.in_float_list_v9(node, "wind_speeds");
+                let radiation_kwh = self.in_float_list_v9(node, "radiation_kwh");
+                // Chain-friendly padding: a radiation list wired without a
+                // wind list evaluates at a mild pedestrian reference wind.
+                if wind_speeds.len() < radiation_kwh.len() {
+                    let pad = wind_speeds.last().copied().unwrap_or(1.5);
+                    wind_speeds.resize(radiation_kwh.len(), pad);
+                }
+                let report =
+                    compute_utci_comfort(air_temp_c, rel_humidity, &wind_speeds, &radiation_kwh);
+                vec![
+                    out("utci_values", PinValue::FloatList(report.utci_c)),
+                    out("mean_utci", PinValue::Float(report.mean_utci_c)),
+                    out("comfortable_ratio", PinValue::Float(report.comfortable_ratio)),
+                ]
+            }
+            "solid.solar_courtyard" => {
+                let site_w = positive_or(self.in_f64(node, "site_w"), 100.0);
+                let site_d = positive_or(self.in_f64(node, "site_d"), 80.0);
+                let target_far = finite_or(self.in_f64(node, "target_far"), 2.6);
+                let latitude = finite_or(self.in_f64(node, "latitude"), 39.9);
+                let south_step_ratio = finite_or(self.in_f64(node, "south_step_ratio"), 0.45);
+                let result = generate_solar_courtyard(
+                    site_w,
+                    site_d,
+                    target_far,
+                    latitude,
+                    south_step_ratio,
+                );
+                vec![
+                    out("geometry", PinValue::Geometry(result.mesh)),
+                    out("heatmap", PinValue::Geometry(result.heatmap_mesh)),
+                    out("achieved_far", PinValue::Float(result.achieved_far)),
+                    out("courtyard_sun_hours", PinValue::Float(result.courtyard_sun_hours)),
+                    out("pv_yield_mwh", PinValue::Float(result.annual_pv_yield_mwh)),
+                ]
+            }
+            "solid.wind_streamlines" => {
+                let width = positive_or(self.in_f64(node, "width"), 80.0);
+                let depth = positive_or(self.in_f64(node, "depth"), 60.0);
+                let wind_dir_deg = finite_or(self.in_f64(node, "wind_dir_deg"), 315.0);
+                let wind_speed = finite_or(self.in_f64(node, "wind_speed"), 4.5).max(0.0);
+                let ribbon_count = clamp_usize(self.in_i64(node, "ribbon_count"), 3, 24);
+                let obstacles = self.in_geometry_list_v9(node, "obstacles");
+                let (mesh, curves) = generate_wind_streamlines(
+                    width,
+                    depth,
+                    wind_dir_deg,
+                    wind_speed,
+                    ribbon_count,
+                    &obstacles,
+                );
+                vec![
+                    out("geometry", PinValue::Geometry(mesh)),
+                    out("curves", PinValue::CurveList(curves)),
                 ]
             }
             _ => return None,
@@ -3452,5 +3590,166 @@ mod tests {
             .map(|p| p[2])
             .fold(f32::INFINITY, f32::min);
         assert!((min_z - 0.5).abs() < 1e-5, "min z {min_z}");
+    }
+
+    // ---- Q-26A microclimate nodes ---------------------------------------
+
+    #[test]
+    fn q26a_tregenza_sky_dome_evaluates() {
+        let params = vec![
+            ("latitude", PinValue::Float(39.9)),
+            ("albedo", PinValue::Float(0.2)),
+            ("cloud_cover", PinValue::Float(0.25)),
+        ];
+        match eval_pin("math.tregenza_sky_dome", params.clone(), "patch_radiation") {
+            PinValue::FloatList(values) => {
+                assert_eq!(values.len(), 145);
+                assert!(values.iter().all(|v| v.is_finite() && *v >= 0.0));
+            }
+            other => panic!("patch_radiation gave {other:?}"),
+        }
+        let ghi = float_pin("math.tregenza_sky_dome", params.clone(), "annual_ghi");
+        assert!(ghi.is_finite() && ghi > 0.0, "annual_ghi {ghi}");
+        let direct = float_pin("math.tregenza_sky_dome", params, "direct_fraction");
+        assert!(direct.is_finite() && (0.0..=1.0).contains(&direct));
+    }
+
+    #[test]
+    fn q26a_solar_radiation_grid_evaluates() {
+        let obstacle = PinValue::Geometry(make_box(
+            20.0,
+            16.0,
+            18.0,
+            Vec3::new(40.0, 30.0, 9.0),
+        ));
+        let params = vec![
+            ("width", PinValue::Float(80.0)),
+            ("depth", PinValue::Float(60.0)),
+            ("cols", PinValue::Int(8)),
+            ("rows", PinValue::Int(6)),
+            ("latitude", PinValue::Float(39.9)),
+            ("obstacles", PinValue::GeometryList(vec![match obstacle {
+                PinValue::Geometry(m) => m,
+                other => panic!("obstacle gave {other:?}"),
+            }])),
+        ];
+        match eval_pin("math.solar_radiation_grid", params.clone(), "radiation_kwh") {
+            PinValue::FloatList(values) => {
+                assert_eq!(values.len(), 48);
+                assert!(values.iter().all(|v| v.is_finite() && *v >= 0.0));
+            }
+            other => panic!("radiation_kwh gave {other:?}"),
+        }
+        assert!(float_pin("math.solar_radiation_grid", params.clone(), "mean_kwh") > 0.0);
+        assert!(float_pin("math.solar_radiation_grid", params.clone(), "max_kwh") > 0.0);
+        let shaded = float_pin("math.solar_radiation_grid", params.clone(), "shaded_ratio");
+        assert!((0.0..=1.0).contains(&shaded));
+        match eval_pin("math.solar_radiation_grid", params, "heatmap") {
+            PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
+            other => panic!("heatmap gave {other:?}"),
+        }
+    }
+
+    #[test]
+    fn q26a_wind_canyon_and_utci_comfort_evaluate() {
+        let params = vec![
+            ("width", PinValue::Float(80.0)),
+            ("depth", PinValue::Float(60.0)),
+            ("cols", PinValue::Int(8)),
+            ("rows", PinValue::Int(6)),
+            ("wind_speed", PinValue::Float(4.5)),
+            ("wind_dir_deg", PinValue::Float(315.0)),
+        ];
+        match eval_pin("math.wind_canyon", params.clone(), "wind_speeds") {
+            PinValue::FloatList(values) => {
+                assert_eq!(values.len(), 48);
+                assert!(values.iter().all(|v| v.is_finite() && *v >= 0.0));
+            }
+            other => panic!("wind_speeds gave {other:?}"),
+        }
+        assert!(float_pin("math.wind_canyon", params.clone(), "mean_speed").is_finite());
+        assert!(float_pin("math.wind_canyon", params.clone(), "venturi_peak").is_finite());
+        let comfort = float_pin("math.wind_canyon", params, "comfort_ratio");
+        assert!((0.0..=1.0).contains(&comfort));
+
+        let utci_params = vec![
+            ("air_temp_c", PinValue::Float(28.0)),
+            ("rel_humidity", PinValue::Float(55.0)),
+            ("wind_speeds", PinValue::FloatList(vec![1.0, 2.0, 4.0, 6.0])),
+            (
+                "radiation_kwh",
+                PinValue::FloatList(vec![1200.0, 900.0, 1400.0, 600.0]),
+            ),
+        ];
+        match eval_pin("math.utci_comfort", utci_params.clone(), "utci_values") {
+            PinValue::FloatList(values) => {
+                assert_eq!(values.len(), 4);
+                assert!(values.iter().all(|v| v.is_finite()));
+            }
+            other => panic!("utci_values gave {other:?}"),
+        }
+        assert!(float_pin("math.utci_comfort", utci_params.clone(), "mean_utci").is_finite());
+        let ratio = float_pin("math.utci_comfort", utci_params, "comfortable_ratio");
+        assert!((0.0..=1.0).contains(&ratio));
+    }
+
+    #[test]
+    fn q26a_solar_courtyard_evaluates() {
+        let params = vec![
+            ("site_w", PinValue::Float(100.0)),
+            ("site_d", PinValue::Float(80.0)),
+            ("target_far", PinValue::Float(2.6)),
+            ("latitude", PinValue::Float(39.9)),
+            ("south_step_ratio", PinValue::Float(0.45)),
+        ];
+        let geometry = eval_mesh("solid.solar_courtyard", params.clone());
+        assert!(geometry.triangle_count() > 0);
+        match eval_pin("solid.solar_courtyard", params.clone(), "heatmap") {
+            PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
+            other => panic!("heatmap gave {other:?}"),
+        }
+        let far = float_pin("solid.solar_courtyard", params.clone(), "achieved_far");
+        assert!(far.is_finite() && far > 0.0, "achieved_far {far}");
+        let sun_hours =
+            float_pin("solid.solar_courtyard", params.clone(), "courtyard_sun_hours");
+        assert!(sun_hours.is_finite() && sun_hours >= 0.0);
+        let pv = float_pin("solid.solar_courtyard", params, "pv_yield_mwh");
+        assert!(pv.is_finite() && pv >= 0.0);
+    }
+
+    #[test]
+    fn q26a_wind_streamlines_evaluate() {
+        let params = vec![
+            ("width", PinValue::Float(80.0)),
+            ("depth", PinValue::Float(60.0)),
+            ("wind_dir_deg", PinValue::Float(315.0)),
+            ("wind_speed", PinValue::Float(4.5)),
+            ("ribbon_count", PinValue::Int(5)),
+        ];
+        let mesh = eval_mesh("solid.wind_streamlines", params.clone());
+        assert!(mesh.triangle_count() > 0);
+        let curves = eval_curves("solid.wind_streamlines", params);
+        assert!(curves.len() >= 3);
+        assert!(curves
+            .iter()
+            .all(|c| c.points.iter().all(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite())));
+    }
+
+    #[test]
+    fn q26a_microclimate_nodes_in_catalog() {
+        let catalog = node_catalog();
+        for kind in [
+            "math.tregenza_sky_dome",
+            "math.solar_radiation_grid",
+            "math.wind_canyon",
+            "math.utci_comfort",
+            "solid.solar_courtyard",
+            "solid.wind_streamlines",
+        ] {
+            assert!(
+                catalog.iter().any(|s| s.kind == kind),
+                "missing catalog node {kind}"
+            );
+        }
     }
 }

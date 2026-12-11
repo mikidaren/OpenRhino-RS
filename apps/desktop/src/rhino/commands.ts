@@ -2894,6 +2894,31 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "UnisolateInViewports", aliases: [], category: "Visibility", summary: "Undo a viewport isolation (Rhino 9)", prompt: "UnisolateInViewports options - Viewport or press Enter/Space", options: [opt("Viewport", "string", "Perspective")] }),
   c({ name: "Visible", aliases: [], category: "Visibility", summary: "Make selected objects visible (Rhino 9)", prompt: "Visible - select objects, press Enter/Space", options: [] }),
   c({ name: "ZoomClippingDrawings", aliases: [], category: "View", summary: "Zoom to the clipping drawings (Rhino 9)", prompt: "ZoomClippingDrawings - press Enter/Space", options: [] }),
+  // ---- Q-26B2 Urban Microclimate & Solar plug-in (official plug-in #3) ----
+  c({
+    name: "SolarRadiation", aliases: [], category: "Analysis",
+    summary: "Compute the annual solar radiation grid heatmap with the Urban Microclimate plug-in (Turbo, kWh/m2)",
+    prompt: "SolarRadiation options - Width/Depth/Cols/Rows/Latitude or press Enter/Space (current scene meshes become obstacles)",
+    options: [opt("Width", "number", "100"), opt("Depth", "number", "80"), opt("Cols", "number", "20"), opt("Rows", "number", "16"), opt("Latitude", "number", "39.9")],
+  }),
+  c({
+    name: "WindCanyon", aliases: [], category: "Analysis",
+    summary: "Compute pedestrian wind speeds in the urban wind canyon with the Urban Microclimate plug-in (Viridis heatmap + streamlines)",
+    prompt: "WindCanyon options - Width/Depth/WindSpeed/WindDir or press Enter/Space (current scene meshes become obstacles)",
+    options: [opt("Width", "number", "100"), opt("Depth", "number", "80"), opt("Cols", "number", "20"), opt("Rows", "number", "16"), opt("WindSpeed", "number", "4.5"), opt("WindDir", "number", "315")],
+  }),
+  c({
+    name: "SolarCourtyard", aliases: [], category: "Solid",
+    summary: "Generate a solar-optimized stepped courtyard block with the Urban Microclimate plug-in (achieved FAR, courtyard sun hours, PV yield)",
+    prompt: "SolarCourtyard options - Width/Depth/Far/Latitude or press Enter/Space",
+    options: [opt("Width", "number", "100"), opt("Depth", "number", "80"), opt("Far", "number", "2.6"), opt("Latitude", "number", "39.9"), opt("SouthStepRatio", "number", "0.45")],
+  }),
+  c({
+    name: "ShowcaseSolarCourtyard", aliases: [], category: "File",
+    summary: "Load the Solar Courtyard research showcase (solid.solar_courtyard + solid.wind_streamlines)",
+    prompt: "ShowcaseSolarCourtyard - press Enter/Space",
+    options: [],
+  }),
 ];
 
 /** 24 most-used Rhino commands for the Middle-Mouse Popup Toolbar. */
