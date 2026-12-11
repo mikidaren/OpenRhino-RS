@@ -21,8 +21,9 @@ use openrhino_geom::{
 };
 use openrhino_nurbs::{
     elmo_rebuild_curve, inflate_curve_2d, nurbs_catenary, nurbs_dev_loft, nurbs_drape_surface,
-    nurbs_extrude_srf, nurbs_fillet_corners, nurbs_gcon, nurbs_hyperbola, nurbs_offset_normal,
-    nurbs_parabola, nurbs_paraboloid, nurbs_ribbon_offset, nurbs_sub_crv, nurbs_truncated_pyramid,
+    nurbs_extract_isocurve, nurbs_extrude_srf, nurbs_fillet_corners, nurbs_gcon, nurbs_hyperbola,
+    nurbs_offset_normal, nurbs_parabola, nurbs_paraboloid, nurbs_project_curve_to_surface,
+    nurbs_pull_curve_to_surface, nurbs_ribbon_offset, nurbs_sub_crv, nurbs_truncated_pyramid,
     nurbs_tween_surfaces, nurbs_variable_offset_srf, stretch_curve, FilletCorners, NurbsCurve,
     NurbsSurface, OffsetNormal, SubCrv, TweenSurfaces, VariableOffsetSrf,
 };
@@ -127,6 +128,35 @@ fn surface_from_value(value: &PinValue) -> Option<NurbsSurface> {
     }
 }
 
+/// Dominant plane through a display mesh: the bounding-box axis with the
+/// smallest extent becomes the plane normal and the other two extents
+/// size the plane. Keeps `Geometry` inputs (planes, boxes) usable by the
+/// surface-only kernels.
+fn surface_from_mesh(mesh: &TriMesh) -> Option<NurbsSurface> {
+    if mesh.positions.is_empty() {
+        return None;
+    }
+    let bounds = mesh.bounding_box();
+    if !(bounds.max.x >= bounds.min.x && bounds.max.y >= bounds.min.y && bounds.max.z >= bounds.min.z)
+    {
+        return None;
+    }
+    let size = bounds.max - bounds.min;
+    let center = (bounds.max + bounds.min).scale(0.5);
+    let (normal, width, height) = if size.z <= size.x && size.z <= size.y {
+        (Vec3::unit_z(), size.x, size.y)
+    } else if size.y <= size.x {
+        (Vec3::unit_y(), size.x, size.z)
+    } else {
+        (Vec3::unit_x(), size.y, size.z)
+    };
+    Some(NurbsSurface::plane(
+        Plane::from_origin_normal(center, normal),
+        width.max(1e-6),
+        height.max(1e-6),
+    ))
+}
+
 impl<'a> Evaluator<'a> {
     fn warn_v9(&mut self, node: &NodeInstance, message: &str) {
         self.diagnose(
@@ -154,6 +184,21 @@ impl<'a> Evaluator<'a> {
         } else {
             mesh
         }
+    }
+
+    /// Surface for the `geometry` pin of the project/pull/isocurve
+    /// nodes: exact NURBS surfaces and B-Rep faces pass through,
+    /// display meshes use their dominant plane, and an empty input
+    /// falls back to a canonical extruded strip.
+    fn in_surface_from_geometry(&mut self, node: &NodeInstance, pin_id: &str) -> NurbsSurface {
+        let value = self.resolve_input(node, pin_id);
+        if let PinValue::Geometry(mesh) = &value {
+            if let Some(surface) = surface_from_mesh(mesh) {
+                return surface;
+            }
+        }
+        surface_from_value(&value)
+            .unwrap_or_else(|| NurbsSurface::extrude(&fallback_nurbs(), Vec3::unit_z()))
     }
 
     fn dir_or_z(&mut self, node: &NodeInstance, pin_id: &str) -> Vec3 {
@@ -290,6 +335,54 @@ impl<'a> Evaluator<'a> {
                     out("gap", PinValue::Float(gap)),
                     out("curvature", PinValue::Float(curvature)),
                 ]
+            }
+            "curve.project_to_srf" => {
+                let curve = self.in_nurbs(node, "curve");
+                let surface = self.in_surface_from_geometry(node, "geometry");
+                let mut direction = self.in_vec3(node, "direction");
+                if direction.length() < 1e-12 {
+                    direction = Vec3::new(0.0, 0.0, -1.0);
+                }
+                let samples = clamp_usize(self.in_i64(node, "samples"), 2, 4096);
+                match nurbs_project_curve_to_surface(&curve, &surface, direction, samples) {
+                    Ok(projected) => vec![out(
+                        "curves",
+                        PinValue::CurveList(
+                            projected
+                                .iter()
+                                .map(|curve| nurbs_curve_to_curve(curve, 48))
+                                .collect(),
+                        ),
+                    )],
+                    Err(_) => {
+                        self.warn_v9(node, "project kernel rejected its inputs");
+                        vec![out("curves", PinValue::CurveList(Vec::new()))]
+                    }
+                }
+            }
+            "curve.pull_to_srf" => {
+                let curve = self.in_nurbs(node, "curve");
+                let surface = self.in_surface_from_geometry(node, "geometry");
+                let samples = clamp_usize(self.in_i64(node, "samples"), 2, 4096);
+                match nurbs_pull_curve_to_surface(&curve, &surface, samples) {
+                    Ok(pulled) => vec![out("curve", curve_geometry(&pulled, 48))],
+                    Err(_) => {
+                        self.warn_v9(node, "pull kernel rejected its inputs");
+                        vec![out("curve", empty_curve_value())]
+                    }
+                }
+            }
+            "curve.extract_isocurve" => {
+                let surface = self.in_surface_from_geometry(node, "geometry");
+                let is_u = self.in_bool(node, "is_u");
+                let param = finite_or(self.in_f64(node, "param"), 0.5);
+                match nurbs_extract_isocurve(&surface, is_u, param) {
+                    Ok(curve) => vec![out("curve", curve_geometry(&curve, 48))],
+                    Err(_) => {
+                        self.warn_v9(node, "isocurve kernel rejected its inputs");
+                        vec![out("curve", empty_curve_value())]
+                    }
+                }
             }
             // ---- Solid / surface ---------------------------------------
             "solid.dev_loft" => {
@@ -747,7 +840,7 @@ mod tests {
     #[test]
     fn catalog_has_new_nodes_uniquely() {
         let catalog = node_catalog();
-        assert!(catalog.len() >= 178, "catalog len {}", catalog.len());
+        assert!(catalog.len() >= 181, "catalog len {}", catalog.len());
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
         for (kind, category) in [
@@ -761,6 +854,9 @@ mod tests {
             ("curve.sub_curve", NodeCategory::Curve),
             ("curve.offset_normal", NodeCategory::Curve),
             ("curve.gcon", NodeCategory::Curve),
+            ("curve.project_to_srf", NodeCategory::Curve),
+            ("curve.pull_to_srf", NodeCategory::Curve),
+            ("curve.extract_isocurve", NodeCategory::Curve),
             ("solid.dev_loft", NodeCategory::Solid),
             ("solid.drape", NodeCategory::Solid),
             ("solid.paraboloid", NodeCategory::Solid),
@@ -942,6 +1038,75 @@ mod tests {
             }
             other => panic!("gcon pins gave {other:?}"),
         }
+    }
+
+    // ---- Project / Pull / IsoCurve --------------------------------------
+
+    fn plane_value(half: f64, z: f64) -> PinValue {
+        PinValue::NurbsSurface(NurbsSurface::plane(
+            Plane::from_origin_normal(Vec3::new(0.0, 0.0, z), Vec3::unit_z()),
+            half * 2.0,
+            half * 2.0,
+        ))
+    }
+
+    #[test]
+    fn project_curve_to_surface_lands_on_plane() {
+        let curves = eval_curves(
+            "curve.project_to_srf",
+            vec![
+                (
+                    "curve",
+                    PinValue::Curve(line(Vec3::new(-1.0, 0.0, 2.0), Vec3::new(1.0, 0.0, 2.0))),
+                ),
+                ("geometry", plane_value(2.0, 0.0)),
+                ("direction", PinValue::Vec3(Vec3::new(0.0, 0.0, -1.0))),
+                ("samples", PinValue::Int(24)),
+            ],
+        );
+        assert!(curves
+            .iter()
+            .flat_map(|curve| curve.points.iter())
+            .all(|point| point.z.abs() < 1e-6));
+    }
+
+    #[test]
+    fn pull_curve_to_surface_stays_on_plane() {
+        let curve = eval_curve(
+            "curve.pull_to_srf",
+            vec![
+                (
+                    "curve",
+                    PinValue::Curve(line(Vec3::new(-1.0, 0.5, 2.0), Vec3::new(1.0, -0.5, 2.0))),
+                ),
+                ("geometry", plane_value(2.0, 0.0)),
+                ("samples", PinValue::Int(24)),
+            ],
+        );
+        assert!(curve.points.iter().all(|point| point.z.abs() < 1e-6));
+    }
+
+    #[test]
+    fn extract_isocurve_from_surface_and_box_geometry() {
+        let iso_u = eval_curve(
+            "curve.extract_isocurve",
+            vec![
+                ("geometry", plane_value(2.0, 0.0)),
+                ("is_u", PinValue::Bool(true)),
+                ("param", PinValue::Float(0.5)),
+            ],
+        );
+        assert!(iso_u.points.iter().all(|point| point.z.abs() < 1e-6));
+        // A box display mesh falls back to its dominant plane.
+        let iso_box = eval_curve(
+            "curve.extract_isocurve",
+            vec![
+                ("geometry", box_mesh(Vec3::zero())),
+                ("is_u", PinValue::Bool(false)),
+                ("param", PinValue::Float(0.25)),
+            ],
+        );
+        assert!(iso_box.points.len() >= 2);
     }
 
     // ---- Solid / surface group -------------------------------------------

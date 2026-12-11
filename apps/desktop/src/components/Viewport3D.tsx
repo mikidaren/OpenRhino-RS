@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type MutableRefObject } from "react";
 import * as THREE from "three";
-import { ChevronDown, Crosshair, Maximize2, MousePointer2 } from "lucide-react";
+import { ChevronDown, Crosshair, FileUp, Maximize2, MousePointer2 } from "lucide-react";
 import type {
   ArchObjectProps,
   CameraPreset,
@@ -112,6 +112,12 @@ import {
   smartTrackHudLabel,
 } from "../viewport/smartTrack";
 import type { SmartPoint, SmartTrackSnapResult } from "../viewport/smartTrack";
+import {
+  bakeProceduralStudioEnvironment,
+  filterSupportedCadFiles,
+  shouldUseStudioEnvironment,
+} from "../viewport/studioEnv";
+export { isSupportedCadFilename } from "../viewport/studioEnv";
 
 /* ------------------------------------------------------------------ */
 /* Contract props (rhino-ui-contract.md section 6)                     */
@@ -187,6 +193,9 @@ export interface Viewport3DProps {
   /* Q-9B: live Rhino 9 SmartTrack 3D guides. Defaults to `aids.smartTrack`
      when omitted; App passes the status-bar toggle state explicitly. */
   smartTrackEnabled?: boolean;
+  /* Q-10B: files dropped on the viewport (9 CAD formats, pre-filtered by
+     Viewport3D); App routes them through the lazy cadIoImport importer. */
+  onImportDroppedFiles?: (files: File[]) => void | Promise<void>;
 }
 interface DownInfo {
   button: number;
@@ -269,6 +278,7 @@ export default function Viewport3D({
   uvMappings,
   mappingWidgetVisible = false,
   smartTrackEnabled,
+  onImportDroppedFiles,
 }: Viewport3DProps) {
   /* Q-9B: explicit prop wins, otherwise fall back to the modeling aid. */
   const smartTrackOn = smartTrackEnabled ?? aids.smartTrack;
@@ -276,6 +286,9 @@ export default function Viewport3D({
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
+  /* Q-10B: baked procedural Studio PMREM texture (disposed on unmount). */
+  const studioEnvTextureRef = useRef<THREE.Texture | null>(null);
+  const cadDragCounterRef = useRef(0);
   const modelRef = useRef<THREE.Group | null>(null);
   const gridRef = useRef<THREE.Group | null>(null);
   const pivotRef = useRef<THREE.Object3D | null>(null);
@@ -336,6 +349,8 @@ export default function Viewport3D({
   const clippingSectionsRef = useRef<ClippingSectionState[] | undefined>(clippingSections);
   clippingSectionsRef.current = clippingSections;
 
+  /* Q-10B: frosted CAD drop-zone overlay visibility while dragging files. */
+  const [cadDragOver, setCadDragOver] = useState(false);
   const [activePane, setActivePane] = useState<CameraPreset>(cameraPreset);
   const [marquee, setMarquee] = useState<MarqueeState | null>(null);
   const [gumballDraggingUi, setGumballDraggingUi] = useState(false);
@@ -390,6 +405,8 @@ export default function Viewport3D({
   layoutRef.current = viewportLayout;
   const cameraPresetRef = useRef<CameraPreset>(cameraPreset);
   cameraPresetRef.current = cameraPreset;
+  const displayModeRef = useRef<DisplayMode>(displayMode);
+  displayModeRef.current = displayMode;
   const selectedRef = useRef<string[]>(selectedMeshIds);
   selectedRef.current = selectedMeshIds;
   const lockedRef = useRef<string[]>(lockedMeshIds);
@@ -1593,6 +1610,16 @@ export default function Viewport3D({
     scene.background = new THREE.Color(0x191c22);
     sceneRef.current = scene;
 
+    /* Q-10B: procedural Studio PBR environment (PMREM-baked, no HDRI URLs).
+       Graceful fallback: bake returns null when PMREM is unsupported. */
+    if (shouldUseStudioEnvironment(displayModeRef.current)) {
+      const studioTex = bakeProceduralStudioEnvironment(renderer);
+      if (studioTex) {
+        studioEnvTextureRef.current = studioTex;
+        scene.environment = studioTex;
+      }
+    }
+
     /* Lights: hemisphere + warm key + cool rim + fill (+ ambient for Rendered) */
     const hemi = new THREE.HemisphereLight(0xdfe9ff, 0x33291d, 1.05);
     scene.add(hemi);
@@ -1811,6 +1838,11 @@ export default function Viewport3D({
       disposeObject(subObjectGroup);
       disposeObject(pushPullGroup);
       disposeObject(shadowCatcher);
+      if (studioEnvTextureRef.current) {
+        if (scene.environment === studioEnvTextureRef.current) scene.environment = null;
+        studioEnvTextureRef.current.dispose();
+        studioEnvTextureRef.current = null;
+      }
       scene.traverse((obj) => {
         const m = obj as THREE.Mesh;
         if (m.geometry) m.geometry.dispose();
@@ -2412,6 +2444,25 @@ export default function Viewport3D({
     techBgOpt,
     penPaperOpt,
   ]);
+
+  /* Q-10B: attach/detach the baked Studio PMREM env map per display mode
+     (Rendered / Concept / Shaded); texture is baked once and reused. */
+  useEffect(() => {
+    const scene = sceneRef.current;
+    const renderer = rendererRef.current;
+    if (!scene || !renderer) return;
+    if (!shouldUseStudioEnvironment(displayMode)) {
+      if (studioEnvTextureRef.current && scene.environment === studioEnvTextureRef.current) {
+        scene.environment = null;
+      }
+      return;
+    }
+    if (!studioEnvTextureRef.current) {
+      const studioTex = bakeProceduralStudioEnvironment(renderer);
+      if (studioTex) studioEnvTextureRef.current = studioTex;
+    }
+    if (studioEnvTextureRef.current) scene.environment = studioEnvTextureRef.current;
+  }, [displayMode]);
 
   /* ViewCaptureToFile: captureSignal increment -> synchronous render -> PNG dataURL. */
   useEffect(() => {
@@ -3365,13 +3416,88 @@ export default function Viewport3D({
     return { min, max };
   })();
 
+  /* Q-10B: 9-format CAD drag-and-drop onto the viewport canvas container. */
+  function handleCadDragEnter(event: ReactDragEvent<HTMLDivElement>) {
+    if (!event.dataTransfer || !Array.from(event.dataTransfer.types).includes("Files")) return;
+    event.preventDefault();
+    cadDragCounterRef.current += 1;
+    setCadDragOver(true);
+  }
+  function handleCadDragOver(event: ReactDragEvent<HTMLDivElement>) {
+    if (!event.dataTransfer || !Array.from(event.dataTransfer.types).includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    if (!cadDragOver) setCadDragOver(true);
+  }
+  function handleCadDragLeave(event: ReactDragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    cadDragCounterRef.current = Math.max(0, cadDragCounterRef.current - 1);
+    if (cadDragCounterRef.current === 0) setCadDragOver(false);
+  }
+  function handleCadDrop(event: ReactDragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    cadDragCounterRef.current = 0;
+    setCadDragOver(false);
+    const files = filterSupportedCadFiles(Array.from(event.dataTransfer?.files ?? []));
+    if (files.length === 0 || !onImportDroppedFiles) return;
+    const maybe = onImportDroppedFiles(files);
+    if (maybe && typeof (maybe as Promise<void>).catch === "function") {
+      void (maybe as Promise<void>).catch(() => undefined);
+    }
+  }
+
   return (
     <div className={`viewport3d${isLightBackdrop ? " is-light-mode" : ""}`} ref={mountRef}>
       <div
         className="viewport3d-canvas"
         ref={canvasWrapRef}
         style={isInteractive ? { cursor: "crosshair" } : undefined}
+        onDragEnter={handleCadDragEnter}
+        onDragOver={handleCadDragOver}
+        onDragLeave={handleCadDragLeave}
+        onDrop={handleCadDrop}
       />
+
+      {/* Q-10B: frosted drop-zone overlay while a CAD file hovers the viewport */}
+      {cadDragOver && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: "absolute",
+            inset: 12,
+            zIndex: 40,
+            pointerEvents: "none",
+            display: "grid",
+            placeItems: "center",
+            borderRadius: 16,
+            border: "2px dashed rgba(125, 211, 252, 0.92)",
+            background: "rgba(8, 15, 26, 0.38)",
+            backdropFilter: "blur(6px) saturate(140%)",
+            WebkitBackdropFilter: "blur(6px) saturate(140%)",
+            boxShadow: "inset 0 0 0 1px rgba(255, 255, 255, 0.14), 0 18px 50px rgba(0, 0, 0, 0.35)",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              gap: 8,
+              color: "#e0f2fe",
+              textAlign: "center",
+              padding: 16,
+            }}
+          >
+            <FileUp size={34} strokeWidth={1.75} />
+            <div style={{ fontSize: 16, fontWeight: 700 }}>
+              {isZh ? "拖放 CAD 文件以导入" : "Drop CAD files to import"}
+            </div>
+            <div style={{ fontSize: 12, opacity: 0.85 }}>
+              OBJ · STL · PLY · DXF · glTF / GLB · 3DM · SVG · OFF
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 4View viewport title tabs */}
       {viewportLayout === "4view" &&

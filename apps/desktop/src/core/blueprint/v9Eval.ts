@@ -916,6 +916,160 @@ function hydrostaticsOutputs(inputs: Inputs): Record<string, PinValue> {
 }
 
 /* ===================================================================== */
+/* Wave Q-10: project / pull / extract iso curve onto a mesh surface     */
+/* ===================================================================== */
+
+/** Nearest point along `origin + t * dir` (t > eps) hitting any mesh triangle. */
+function rayHitOnMesh(mesh: TriMeshData, origin: Pt, dir: Pt): Pt | null {
+  let bestT = Infinity;
+  let best: Pt | null = null;
+  for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
+    const a = mesh.positions[mesh.indices[i] as number];
+    const b = mesh.positions[mesh.indices[i + 1] as number];
+    const c = mesh.positions[mesh.indices[i + 2] as number];
+    if (!a || !b || !c) continue;
+    const e1 = subPt(b, a);
+    const e2 = subPt(c, a);
+    const pvec = crossPt(dir, e2);
+    const det = dotPt(e1, pvec);
+    if (Math.abs(det) < 1e-12) continue;
+    const invDet = 1 / det;
+    const tvec = subPt(origin, a);
+    const u = dotPt(tvec, pvec) * invDet;
+    if (u < -1e-9 || u > 1 + 1e-9) continue;
+    const qvec = crossPt(tvec, e1);
+    const v = dotPt(dir, qvec) * invDet;
+    if (v < -1e-9 || u + v > 1 + 1e-9) continue;
+    const t = dotPt(e2, qvec) * invDet;
+    if (t > 1e-7 && t < bestT) {
+      bestT = t;
+      best = addPt(origin, scalePt(dir, t));
+    }
+  }
+  return best;
+}
+
+function projectCurveToSurface(inputs: Inputs): CurveData {
+  const curve = curveOf(inputs, "curve");
+  const mesh = geomOf(inputs, "geometry");
+  const samples = clampInt(int(inputs, "samples", 32), 2, 512);
+  const dir = normalizePt(toPt(vec(inputs, "direction", { x: 0, y: 0, z: -1 })), [0, 0, -1]);
+  const pts = resampled(curve, samples);
+  if (pts.length === 0 || mesh.positions.length === 0) return emptyCurveData();
+  const out = pts.map((p) => rayHitOnMesh(mesh, p, dir) ?? closestPointOnMesh(mesh, p).point);
+  return { points: out.map(toVec3), closed: curve.closed, kind: "Nurbs" };
+}
+
+function pullCurveToSurface(inputs: Inputs): CurveData {
+  const curve = curveOf(inputs, "curve");
+  const mesh = geomOf(inputs, "geometry");
+  const samples = clampInt(int(inputs, "samples", 32), 2, 512);
+  const pts = resampled(curve, samples);
+  if (pts.length === 0 || mesh.positions.length === 0) return emptyCurveData();
+  const out = pts.map((p) => closestPointOnMesh(mesh, p).point);
+  return { points: out.map(toVec3), closed: curve.closed, kind: "Nurbs" };
+}
+
+/** Intersect a mesh with the plane coord[axis] == value; returns segments. */
+function planeCutSegments(mesh: TriMeshData, axis: number, value: number): Array<[Pt, Pt]> {
+  const segs: Array<[Pt, Pt]> = [];
+  const at = (p: Pt, q: Pt): Pt => {
+    const dp = (p[axis] as number) - value;
+    const dq = (q[axis] as number) - value;
+    const t = Math.abs(dp - dq) > 1e-15 ? dp / (dp - dq) : 0.5;
+    return addPt(p, scalePt(subPt(q, p), Math.min(1, Math.max(0, t))));
+  };
+  for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
+    const tri = [
+      mesh.positions[mesh.indices[i] as number],
+      mesh.positions[mesh.indices[i + 1] as number],
+      mesh.positions[mesh.indices[i + 2] as number],
+    ];
+    if (tri.some((p) => !p)) continue;
+    const hits: Pt[] = [];
+    for (let e = 0; e < 3; e += 1) {
+      const p = tri[e] as Pt;
+      const q = tri[(e + 1) % 3] as Pt;
+      const dp = (p[axis] as number) - value;
+      const dq = (q[axis] as number) - value;
+      if ((dp <= 0 && dq > 0) || (dq <= 0 && dp > 0)) hits.push(at(p, q));
+      else if (Math.abs(dp) < 1e-12 && Math.abs(dq) >= 1e-12) hits.push(copyPt(p));
+    }
+    if (hits.length >= 2) segs.push([hits[0] as Pt, hits[1] as Pt]);
+  }
+  return segs;
+}
+
+/** Greedily chain plane-cut segments into the longest ordered polyline. */
+function chainSegments(segs: Array<[Pt, Pt]>): Pt[] {
+  if (segs.length === 0) return [];
+  const tol = 1e-4;
+  const near = (a: Pt, b: Pt): boolean => lengthPt(subPt(a, b)) <= tol;
+  const unused = new Set(segs.map((_, i) => i));
+  let best: Pt[] = [];
+  let bestLen = -1;
+  while (unused.size > 0) {
+    const first = unused.values().next().value as number;
+    unused.delete(first);
+    const chain: Pt[] = [copyPt(segs[first][0]), copyPt(segs[first][1])];
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const idx of [...unused]) {
+        const [a, b] = segs[idx] as [Pt, Pt];
+        const end = chain[chain.length - 1] as Pt;
+        if (near(a, end)) { chain.push(copyPt(b)); unused.delete(idx); grew = true; }
+        else if (near(b, end)) { chain.push(copyPt(a)); unused.delete(idx); grew = true; }
+      }
+    }
+    grew = true;
+    while (grew) {
+      grew = false;
+      for (const idx of [...unused]) {
+        const [a, b] = segs[idx] as [Pt, Pt];
+        const start = chain[0] as Pt;
+        if (near(b, start)) { chain.unshift(copyPt(a)); unused.delete(idx); grew = true; }
+        else if (near(a, start)) { chain.unshift(copyPt(b)); unused.delete(idx); grew = true; }
+      }
+    }
+    const len = polylineLength(chain);
+    if (len > bestLen) { bestLen = len; best = chain; }
+  }
+  return best;
+}
+
+function extractIsoCurveFromMesh(inputs: Inputs): CurveData {
+  const mesh = geomOf(inputs, "geometry");
+  const bounds = boundsOf(mesh);
+  if (!bounds || mesh.positions.length === 0) return emptyCurveData();
+  const isU = bool(inputs, "is_u", true);
+  const param = Math.min(1, Math.max(0, finiteOr(num(inputs, "param", 0.5), 0.5)));
+  // Surface axes ranked by extent: widest axis is u, next is v (world-aligned
+  // fallback parameterization for a tessellated surface without UVs).
+  const order = [0, 1, 2].sort((a, b) => (bounds.size[b] as number) - (bounds.size[a] as number));
+  const uAxis = order[0] as number;
+  const vAxis = order[1] as number;
+  const varyAxis = isU ? uAxis : vAxis;
+  const fixedAxis = isU ? vAxis : uAxis;
+  const fixedValue = (bounds.min[fixedAxis] as number) + param * (bounds.size[fixedAxis] as number);
+  const chained = chainSegments(planeCutSegments(mesh, fixedAxis, fixedValue));
+  if (chained.length >= 2) {
+    return { points: chained.map(toVec3), closed: false, kind: "Nurbs" };
+  }
+  // Fallback: march along u/v and snap each probe to the closest surface point.
+  const samples = 33;
+  const pts: Pt[] = [];
+  for (let i = 0; i < samples; i += 1) {
+    const t = i / (samples - 1);
+    const probe: Pt = copyPt(bounds.center);
+    probe[varyAxis] = (bounds.min[varyAxis] as number) + t * (bounds.size[varyAxis] as number);
+    probe[fixedAxis] = fixedValue;
+    pts.push(closestPointOnMesh(mesh, probe).point);
+  }
+  return { points: pts.map(toVec3), closed: false, kind: "Nurbs" };
+}
+
+/* ===================================================================== */
 /* Dispatcher                                                            */
 /* ===================================================================== */
 
@@ -935,6 +1089,7 @@ export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "solid.shrink_wrap", "curve.make2d", "curve.section", "curve.contour",
   "transform.maelstrom", "transform.soft_move", "math.clash_detect",
   "math.hydrostatics",
+  "curve.project_to_srf", "curve.pull_to_srf", "curve.extract_isocurve",
 ]);
 
 export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, PinValue> | null {
@@ -1402,6 +1557,13 @@ export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, Pin
       return clashOutputs(inputs);
     case "math.hydrostatics":
       return hydrostaticsOutputs(inputs);
+    /* ---- Wave Q-10: project / pull / extract iso curve ---- */
+    case "curve.project_to_srf":
+      return { curves: { kind: "CurveList", value: [projectCurveToSurface(inputs)] } };
+    case "curve.pull_to_srf":
+      return curveOut(pullCurveToSurface(inputs));
+    case "curve.extract_isocurve":
+      return curveOut(extractIsoCurveFromMesh(inputs));
     default:
       return null;
   }

@@ -1293,6 +1293,46 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             vec![output("curve", Curve, empty_curve())],
         ),
         spec(
+            "curve.project_to_srf",
+            "Project Curve to Surface",
+            NodeCategory::Curve,
+            true,
+            "Pure node projecting a curve onto a surface along a direction (openrhino_nurbs::nurbs_project_curve_to_surface): each curve sample casts a ray and contiguous surface hits become curves. Accepts an exact NURBS surface or a planar/box display mesh (its dominant plane is used).",
+            vec![
+                input("curve", Curve, empty_curve()),
+                input("geometry", Geometry, empty_geometry()),
+                input("direction", Vec3, v(0.0, 0.0, -1.0)),
+                input("samples", Int, i(32)),
+            ],
+            vec![output("curves", CurveList, empty_curve_list())],
+        ),
+        spec(
+            "curve.pull_to_srf",
+            "Pull Curve to Surface",
+            NodeCategory::Curve,
+            true,
+            "Pure node pulling a curve onto a surface by closest point (openrhino_nurbs::nurbs_pull_curve_to_surface), interpolating the on-surface samples into a NURBS curve. Accepts an exact NURBS surface or a planar/box display mesh (its dominant plane is used).",
+            vec![
+                input("curve", Curve, empty_curve()),
+                input("geometry", Geometry, empty_geometry()),
+                input("samples", Int, i(32)),
+            ],
+            vec![output("curve", Curve, empty_curve())],
+        ),
+        spec(
+            "curve.extract_isocurve",
+            "Extract Iso Curve",
+            NodeCategory::Curve,
+            true,
+            "Pure node extracting an exact isoparametric curve from a surface (openrhino_nurbs::nurbs_extract_isocurve): u = param when is_u is true, else v = param. Accepts an exact NURBS surface or a planar/box display mesh (its dominant plane is used).",
+            vec![
+                input("geometry", Geometry, empty_geometry()),
+                input("is_u", Bool, b(true)),
+                input("param", Float, f(0.5)),
+            ],
+            vec![output("curve", Curve, empty_curve())],
+        ),
+        spec(
             "nurbs.curvature_sample",
             "NURBS Curvature Sample",
             NodeCategory::Math,
@@ -2467,7 +2507,7 @@ mod tests {
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 178);
+        assert_eq!(catalog.len(), 181);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -2537,6 +2577,9 @@ mod tests {
             "nurbs.fillet_corner",
             "nurbs.offset_curve",
             "nurbs.iso_curve",
+            "curve.project_to_srf",
+            "curve.pull_to_srf",
+            "curve.extract_isocurve",
             "nurbs.curvature_sample",
             "subd.box",
             "subd.sphere",

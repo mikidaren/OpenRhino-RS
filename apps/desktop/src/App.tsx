@@ -2000,6 +2000,46 @@ export default function App() {
     [handleImportedGeometry, log],
   );
 
+  /* Q-10B: CAD files dropped onto the 3D viewport — routed through the same
+     lazy cadIoImport parser as the file-upload handler above. */
+  const onImportDroppedFiles = useCallback(
+    async (files: File[]) => {
+      const dropped = files ?? [];
+      if (dropped.length === 0) return;
+      let importCadFileBytes: typeof import("./core/geometry/cadIoImport").importCadFileBytes;
+      try {
+        ({ importCadFileBytes } = await import("./core/geometry/cadIoImport"));
+      } catch {
+        log("error", "Import: CAD importer failed to load.");
+        return;
+      }
+      for (const file of dropped) {
+        try {
+          const bytes = new Uint8Array(await file.arrayBuffer());
+          const result = importCadFileBytes(file.name, bytes);
+          if (result.meshes.length === 0 && result.curves.length === 0) {
+            log(
+              "error",
+              `Import: no geometry found in dropped file ${file.name}. Supported formats: .obj/.stl/.ply/.dxf/.gltf/.glb/.svg/.off/.3dm.`,
+            );
+            continue;
+          }
+          const stem = file.name.replace(/\.[^.]*$/, "");
+          for (const mesh of result.meshes) {
+            if (!mesh.name) mesh.name = stem || "imported";
+          }
+          handleImportedGeometry(result);
+        } catch (err) {
+          log(
+            "error",
+            `Import: ${err instanceof Error ? err.message : `failed to parse dropped file ${file.name}.`}`,
+          );
+        }
+      }
+    },
+    [handleImportedGeometry, log],
+  );
+
   /* ---------------- command execution ---------------- */
   const executeParsed = useCallback(
     async (parsed: ParsedCommand): Promise<void> => {
@@ -8341,6 +8381,7 @@ export default function App() {
               uvMappings={uvMappings}
               mappingWidgetVisible={mappingWidgetVisible}
               smartTrackEnabled={aidsWithOsnap.smartTrack}
+              onImportDroppedFiles={onImportDroppedFiles}
             />
             </Suspense>
           </section>

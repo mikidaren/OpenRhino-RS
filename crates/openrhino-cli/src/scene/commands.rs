@@ -18,10 +18,10 @@ use openrhino_geom::drafting_r6::{
 use openrhino_geom::solid_edit_r6::*;
 use openrhino_nurbs::{
     elmo_rebuild_curve, global_edge_continuity, inflate_curve_2d, nurbs_catenary, nurbs_dev_loft,
-    nurbs_drape_surface, nurbs_hyperbola, nurbs_parabola, nurbs_paraboloid,
-    nurbs_truncated_pyramid, nurbs_tween_surfaces, nurbs_variable_fillet_srf, stretch_curve,
-    BrepFace, BrepSolid, ControlPoint, NurbsCurve, NurbsSurface, TweenSurfaces,
-    VariableFilletSrf,
+    nurbs_drape_surface, nurbs_extract_isocurve, nurbs_hyperbola, nurbs_parabola, nurbs_paraboloid,
+    nurbs_project_curve_to_surface, nurbs_pull_curve_to_surface, nurbs_truncated_pyramid,
+    nurbs_tween_surfaces, nurbs_variable_fillet_srf, stretch_curve, BrepFace, BrepSolid,
+    ControlPoint, NurbsCurve, NurbsSurface, TweenSurfaces, VariableFilletSrf,
 };
 use openrhino_subd::{
     crease_edges, delete_face, quad_remesh_trimesh, remove_all_creases, scale_face, subd_ellipsoid,
@@ -138,6 +138,17 @@ impl SceneDoc {
                 (first, second)
             }
         }
+    }
+
+    /// The last exact surface in the document: the first face of the
+    /// last NURBS solid, else a canonical XY plane, so surface commands
+    /// still run on an empty document.
+    fn last_surface(&self) -> NurbsSurface {
+        self.nurbs_solids
+            .iter()
+            .rev()
+            .find_map(|solid| solid.faces.first().map(|face| face.surface.clone()))
+            .unwrap_or_else(|| NurbsSurface::plane(Plane::xy(), 10.0, 10.0))
     }
 
     /// Rebuild the display mesh of the last SubD cage in place (found by
@@ -2287,6 +2298,65 @@ impl SceneDoc {
                 }
                 Ok(format!("StretchCrv stretched last NURBS curve to length {target_len} from {}", if from_end { "end" } else { "start" }))
             }
+            "project" | "projecttosrf" | "project_to_srf" => {
+                // `Project [direction x,y,z] [samples]` projects the last
+                // NURBS curve onto the last surface along a direction.
+                let curve = self.nurbs_curves.last().cloned().ok_or_else(|| {
+                    "Project needs a NURBS curve; create one with Line/Circle/Rectangle first".to_string()
+                })?;
+                let surface = self.last_surface();
+                let direction_arg = parsed.vec_arg(Some(0), &["direction", "dir", "d"])?;
+                let direction = direction_arg.unwrap_or(Vec3::new(0.0, 0.0, -1.0));
+                let samples_index = if direction_arg.is_some() { 1 } else { 0 };
+                let samples = parsed.segments(samples_index, &["samples", "sample_count"], 32);
+                let projected = nurbs_project_curve_to_surface(&curve, &surface, direction, samples)
+                    .map_err(|e| e.to_string())?;
+                let count = projected.len();
+                for projected_curve in projected {
+                    self.push_sampled_nurbs_curve(projected_curve);
+                }
+                Ok(format!("Project created {count} curve(s) on the last surface along ({}, {}, {})", direction.x, direction.y, direction.z))
+            }
+            "pull" | "pulltosrf" | "pull_to_srf" => {
+                // `Pull [samples]` pulls the last NURBS curve onto the
+                // last surface by closest point.
+                let curve = self.nurbs_curves.last().cloned().ok_or_else(|| {
+                    "Pull needs a NURBS curve; create one with Line/Circle/Rectangle first".to_string()
+                })?;
+                let surface = self.last_surface();
+                let samples = parsed.segments(0, &["samples", "sample_count"], 32);
+                let pulled = nurbs_pull_curve_to_surface(&curve, &surface, samples)
+                    .map_err(|e| e.to_string())?;
+                let points = self.push_sampled_nurbs_curve(pulled);
+                Ok(format!("Pull created a curve on the last surface ({points} points)"))
+            }
+            "extractisocurve" | "extract_isocurve" | "isocurve" => {
+                // `ExtractIsoCurve [u|v] [param]` extracts an exact
+                // isoparametric curve from the last surface.
+                let surface = self.last_surface();
+                let mut is_u = true;
+                let mut param_index = 0usize;
+                if let Some(first) = parsed.pos.first() {
+                    if first.eq_ignore_ascii_case("u") {
+                        is_u = true;
+                        param_index = 1;
+                    } else if first.eq_ignore_ascii_case("v") {
+                        is_u = false;
+                        param_index = 1;
+                    }
+                }
+                if let Some(value) = parsed.kv.get("is_u") {
+                    is_u = !matches!(value.to_ascii_lowercase().as_str(), "false" | "0" | "no" | "off");
+                }
+                let param = match parsed.kv.get(if is_u { "u" } else { "v" }) {
+                    Some(value) => parse_f64(value, "param")?,
+                    None => parsed.num(param_index, &["param", "t"], 0.5)?,
+                };
+                let curve = nurbs_extract_isocurve(&surface, is_u, param)
+                    .map_err(|e| e.to_string())?;
+                let points = self.push_sampled_nurbs_curve(curve);
+                Ok(format!("ExtractIsoCurve {}={param} ({points} points)", if is_u { "u" } else { "v" }))
+            }
             "globaledgecontinuity" | "global_edge_continuity" => {
                 // `GlobalEdgeContinuity [g0_tol] [g1_tol_deg] [samples]`
                 // audits shared edges of every NURBS solid (read-only).
@@ -2778,7 +2848,8 @@ impl SceneDoc {
                  StretchCrv, GlobalEdgeContinuity, Clash, Hydrostatics, Maelstrom, \
                  MeshBooleanUnion, MeshBooleanDifference, MeshBooleanIntersection, ClippingDrawing, \
                  Catenary, Parabola, Hyperbola, Drape, DevLoft, Paraboloid, TruncatedPyramid, \
-                 SubDEllipsoid, SubDTruncatedCone, Sweep2SubD, Radiate, TweenSurfaces, VariableFilletSrf"
+                 SubDEllipsoid, SubDTruncatedCone, Sweep2SubD, Radiate, TweenSurfaces, VariableFilletSrf, \
+                 Project, Pull, ExtractIsoCurve"
             )),
         }
     }
@@ -4225,6 +4296,40 @@ mod tests {
         let mut doc = SceneDoc::default();
         doc.apply_command("Circle 2").unwrap();
         assert!(doc.apply_command("StretchCrv 20").is_err());
+    }
+
+    #[test]
+    fn cli_project_pull_and_isocurve_add_curves() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Plane 10 10").unwrap();
+        doc.apply_command("Line -2,0,2 2,0,2").unwrap();
+
+        let before = doc.curves.len();
+        let message = doc.apply_command("Project 0,0,-1 24").unwrap()["message"]
+            .as_str().unwrap().to_string();
+        assert!(message.contains("Project created"), "{message}");
+        assert!(doc.curves.len() > before);
+        let projected = doc.curves.last().unwrap();
+        assert!(
+            projected.points.iter().all(|p| p.z.abs() < 1e-6),
+            "projected curve must land on the z=0 plane"
+        );
+
+        let message = doc.apply_command("Pull 24").unwrap()["message"]
+            .as_str().unwrap().to_string();
+        assert!(message.contains("Pull created"), "{message}");
+        let pulled = doc.curves.last().unwrap();
+        assert!(pulled.points.iter().all(|p| p.z.abs() < 1e-6));
+
+        let message = doc.apply_command("ExtractIsoCurve u 0.5").unwrap()["message"]
+            .as_str().unwrap().to_string();
+        assert!(message.contains("ExtractIsoCurve u=0.5"), "{message}");
+        assert!(doc.curves.last().unwrap().points.len() >= 2);
+        doc.apply_command("ExtractIsoCurve v 0.25").unwrap();
+
+        // Project/Pull need a curve first.
+        assert!(SceneDoc::default().apply_command("Project").is_err());
+        assert!(SceneDoc::default().apply_command("Pull").is_err());
     }
 
     #[test]

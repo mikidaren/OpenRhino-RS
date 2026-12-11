@@ -1007,6 +1007,38 @@ export function buildCatalog(): NodeSpec[] {
       ],
       [outp("curve", "Curve", emptyCurvePin())],
     ),
+    /* ---- Wave Q-10: NURBS project / pull / extract iso curve ---- */
+    spec(
+      "curve.project_to_srf", "Project Curve to Surface", "Curve", true,
+      "Pure node projecting a curve onto a surface along `direction` (default -Z): each resampled curve point is ray-cast onto the geometry mesh, falling back to the closest surface point when the ray misses (openrhino_nurbs::nurbs_project_curve_to_surface).",
+      [
+        inp("curve", "Curve", emptyCurvePin()),
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("direction", "Vec3", vecPin(0, 0, -1)),
+        inp("samples", "Int", iv(32)),
+      ],
+      [outp("curves", "CurveList", { kind: "CurveList", value: [] })],
+    ),
+    spec(
+      "curve.pull_to_srf", "Pull Curve to Surface", "Curve", true,
+      "Pure node pulling a curve onto a surface: every resampled curve point is replaced by its closest point on the geometry mesh (openrhino_nurbs::nurbs_pull_curve_to_surface).",
+      [
+        inp("curve", "Curve", emptyCurvePin()),
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("samples", "Int", iv(32)),
+      ],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "curve.extract_isocurve", "Extract Iso Curve", "Curve", true,
+      "Pure node extracting an isoparametric curve from a surface mesh: along u at fixed v when `is_u` is true, otherwise along v at fixed u, at normalized `param` (openrhino_nurbs::nurbs_extract_isocurve).",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("is_u", "Bool", bv(true)),
+        inp("param", "Float", fv(0.5)),
+      ],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
     /* ---- Solid ---- */
     spec(
       "nurbs.offset_shell", "NURBS Offset Shell", "Solid", true,

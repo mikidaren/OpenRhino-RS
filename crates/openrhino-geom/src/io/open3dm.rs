@@ -28,12 +28,22 @@ use std::path::Path;
 pub const HEADER_3DM: &str = "3D Geometry File Format       60";
 
 const TCODE_LAYER: u32 = u32::from_le_bytes(*b"LAYR");
+const TCODE_META: u32 = u32::from_le_bytes(*b"META");
 const TCODE_MESH: u32 = u32::from_le_bytes(*b"MESH");
 const TCODE_CURVE: u32 = u32::from_le_bytes(*b"CURV");
 const TCODE_TABLE: u32 = u32::from_le_bytes(*b"TTBL");
 
 const CHUNK_HEADER_LEN: usize = 16;
 const FILE_PREAMBLE_LEN: usize = 40; // header (32) + version (4) + reserved (4)
+
+/// Document metadata carried by an OpenNURBS chunk: unit system, layer
+/// table (name + RGB color) and the layer of each object in file order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ThreeDmMetadata {
+    pub unit_system: String,
+    pub layers: Vec<(String, [u8; 3])>,
+    pub object_layers: Vec<String>,
+}
 
 // ---------------------------------------------------------------- CRC32
 
@@ -131,6 +141,28 @@ fn curve_kind_from_code(code: u8) -> Result<CurveKind, GeomError> {
 /// Exports meshes and curves to a Rhino `.3dm` file (see module docs
 /// for the exact chunk layout).
 pub fn export_3dm(meshes: &[TriMesh], curves: &[Curve], path: &Path) -> Result<(), GeomError> {
+    write_3dm(meshes, curves, None, path)
+}
+
+/// Exports meshes, curves and [`ThreeDmMetadata`] (unit system, layer
+/// RGB colors and object layers). The file stays readable by
+/// [`import_3dm`], which ignores the metadata chunk.
+#[allow(dead_code)] // Public API: exercised by the module tests and external callers.
+pub fn export_3dm_with_metadata(
+    meshes: &[TriMesh],
+    curves: &[Curve],
+    metadata: &ThreeDmMetadata,
+    path: &Path,
+) -> Result<(), GeomError> {
+    write_3dm(meshes, curves, Some(metadata), path)
+}
+
+fn write_3dm(
+    meshes: &[TriMesh],
+    curves: &[Curve],
+    metadata: Option<&ThreeDmMetadata>,
+    path: &Path,
+) -> Result<(), GeomError> {
     let mut out: Vec<u8> = Vec::new();
     out.extend_from_slice(HEADER_3DM.as_bytes());
     put_u32(&mut out, 6); // OpenNURBS version 6
@@ -138,8 +170,17 @@ pub fn export_3dm(meshes: &[TriMesh], curves: &[Curve], path: &Path) -> Result<(
 
     let mut records: Vec<ChunkRecord> = Vec::new();
 
-    // LAYR: distinct layer names, first-appearance order.
+    // LAYR: distinct layer names, first-appearance order. Metadata
+    // layer names come first so their colors survive even when no
+    // object uses the layer.
     let mut layers: Vec<&str> = Vec::new();
+    if let Some(meta) = metadata {
+        for (name, _) in &meta.layers {
+            if !layers.contains(&name.as_str()) {
+                layers.push(name.as_str());
+            }
+        }
+    }
     for mesh in meshes {
         if !layers.contains(&mesh.layer.as_str()) {
             layers.push(mesh.layer.as_str());
@@ -151,6 +192,22 @@ pub fn export_3dm(meshes: &[TriMesh], curves: &[Curve], path: &Path) -> Result<(
         put_str(&mut payload, layer);
     }
     write_chunk(&mut out, &mut records, TCODE_LAYER, &payload);
+
+    // META: unit system, layer colors and per-object layers.
+    if let Some(meta) = metadata {
+        let mut p: Vec<u8> = Vec::new();
+        put_str(&mut p, &meta.unit_system);
+        put_u32(&mut p, meta.layers.len() as u32);
+        for (name, color) in &meta.layers {
+            put_str(&mut p, name);
+            p.extend_from_slice(color);
+        }
+        put_u32(&mut p, meta.object_layers.len() as u32);
+        for layer in &meta.object_layers {
+            put_str(&mut p, layer);
+        }
+        write_chunk(&mut out, &mut records, TCODE_META, &p);
+    }
 
     // MESH: one chunk per mesh.
     for mesh in meshes {
@@ -351,6 +408,39 @@ fn parse_curve(payload: &[u8]) -> Result<Curve, GeomError> {
 /// [`export_3dm`]. Layer table chunks are validated for shape;
 /// mesh layers come from each mesh payload.
 pub fn import_3dm(path: &Path) -> Result<(Vec<TriMesh>, Vec<Curve>), GeomError> {
+    let (meshes, curves, _, _) = read_3dm(path)?;
+    Ok((meshes, curves))
+}
+
+/// Imports meshes, curves and [`ThreeDmMetadata`] from a `.3dm` file.
+/// Files written by [`export_3dm`] carry no metadata chunk, so their
+/// layer table is returned with a zero RGB color and an empty unit
+/// system.
+#[allow(dead_code)] // Public API: exercised by the module tests and external callers.
+pub fn import_3dm_with_metadata(
+    path: &Path,
+) -> Result<(Vec<TriMesh>, Vec<Curve>, ThreeDmMetadata), GeomError> {
+    let (mut meshes, curves, metadata, layer_names) = read_3dm(path)?;
+    let mut metadata = metadata.unwrap_or_default();
+    if metadata.layers.is_empty() {
+        metadata.layers = layer_names
+            .into_iter()
+            .map(|name| (name, [0u8; 3]))
+            .collect();
+    }
+    if metadata.object_layers.len() == meshes.len() {
+        for (mesh, layer) in meshes.iter_mut().zip(metadata.object_layers.iter()) {
+            if !layer.is_empty() {
+                mesh.layer = layer.clone();
+            }
+        }
+    }
+    Ok((meshes, curves, metadata))
+}
+
+fn read_3dm(
+    path: &Path,
+) -> Result<(Vec<TriMesh>, Vec<Curve>, Option<ThreeDmMetadata>, Vec<String>), GeomError> {
     let bytes = std::fs::read(path)?;
     if bytes.len() < FILE_PREAMBLE_LEN {
         return Err(parse_err("file too short for a 3dm header"));
@@ -367,6 +457,8 @@ pub fn import_3dm(path: &Path) -> Result<(Vec<TriMesh>, Vec<Curve>), GeomError> 
     let mut curves: Vec<Curve> = Vec::new();
     let mut records: Vec<ChunkRecord> = Vec::new();
     let mut table: Vec<(u32, u64, u32, u32)> = Vec::new();
+    let mut layer_names: Vec<String> = Vec::new();
+    let mut metadata: Option<ThreeDmMetadata> = None;
 
     let mut offset = FILE_PREAMBLE_LEN;
     while offset < bytes.len() {
@@ -391,9 +483,32 @@ pub fn import_3dm(path: &Path) -> Result<(Vec<TriMesh>, Vec<Curve>), GeomError> 
             TCODE_LAYER => {
                 let mut cur = Cursor::new(payload);
                 let count = count_to_usize(u64::from(cur.u32()?))?;
+                layer_names.clear();
                 for _ in 0..count {
-                    let _ = cur.string()?;
+                    layer_names.push(cur.string()?);
                 }
+            }
+            TCODE_META => {
+                let mut cur = Cursor::new(payload);
+                let unit_system = cur.string()?;
+                let layer_count = count_to_usize(u64::from(cur.u32()?))?;
+                let mut layers = Vec::with_capacity(layer_count);
+                for _ in 0..layer_count {
+                    let name = cur.string()?;
+                    let mut color = [0u8; 3];
+                    color.copy_from_slice(cur.take(3)?);
+                    layers.push((name, color));
+                }
+                let object_count = count_to_usize(u64::from(cur.u32()?))?;
+                let mut object_layers = Vec::with_capacity(object_count);
+                for _ in 0..object_count {
+                    object_layers.push(cur.string()?);
+                }
+                metadata = Some(ThreeDmMetadata {
+                    unit_system,
+                    layers,
+                    object_layers,
+                });
             }
             TCODE_MESH => meshes.push(parse_mesh(payload)?),
             TCODE_CURVE => curves.push(parse_curve(payload)?),
@@ -435,7 +550,7 @@ pub fn import_3dm(path: &Path) -> Result<(Vec<TriMesh>, Vec<Curve>), GeomError> 
             }
         }
     }
-    Ok((meshes, curves))
+    Ok((meshes, curves, metadata, layer_names))
 }
 
 #[cfg(test)]
@@ -580,5 +695,101 @@ mod tests {
         std::fs::write(&path, b"not a rhino file at all........").unwrap();
         assert!(import_3dm(&path).is_err());
         let _ = std::fs::remove_file(&path);
+    }
+
+    fn sample_metadata() -> ThreeDmMetadata {
+        ThreeDmMetadata {
+            unit_system: "millimeters".to_string(),
+            layers: vec![
+                ("Metals".to_string(), [184, 115, 51]),
+                ("Stone".to_string(), [112, 128, 144]),
+            ],
+            object_layers: vec!["Metals".to_string(), "Stone".to_string()],
+        }
+    }
+
+    #[test]
+    fn metadata_round_trip_preserves_units_layers_colors_objects() {
+        let (meshes, curves) = sample();
+        let metadata = sample_metadata();
+        let path = temp_path("metadata");
+        export_3dm_with_metadata(&meshes, &curves, &metadata, &path).unwrap();
+        let (got_meshes, got_curves, got_metadata) = import_3dm_with_metadata(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(got_metadata, metadata);
+        assert_eq!(got_meshes.len(), meshes.len());
+        assert_eq!(got_meshes[0].name, "Bronze Box");
+        assert_eq!(got_meshes[0].layer, "Metals");
+        assert_eq!(got_meshes[1].layer, "Stone");
+        assert_eq!(got_curves, curves);
+    }
+
+    #[test]
+    fn metadata_export_stays_readable_by_legacy_import() {
+        let (meshes, curves) = sample();
+        let path = temp_path("metadata_legacy");
+        export_3dm_with_metadata(&meshes, &curves, &sample_metadata(), &path).unwrap();
+        let (got_meshes, got_curves) = import_3dm(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(got_meshes.len(), meshes.len());
+        assert_eq!(got_meshes[1].layer, "Stone");
+        assert_eq!(got_curves, curves);
+    }
+
+    #[test]
+    fn legacy_export_imports_with_empty_metadata() {
+        let (meshes, curves) = sample();
+        let path = temp_path("legacy_metadata");
+        export_3dm(&meshes, &curves, &path).unwrap();
+        let (got_meshes, got_curves, metadata) = import_3dm_with_metadata(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(got_meshes.len(), meshes.len());
+        assert_eq!(got_curves, curves);
+        assert_eq!(metadata.unit_system, "");
+        assert!(metadata.object_layers.is_empty());
+        assert_eq!(
+            metadata.layers,
+            vec![
+                ("Metals".to_string(), [0, 0, 0]),
+                ("Stone".to_string(), [0, 0, 0]),
+            ]
+        );
+    }
+
+    #[test]
+    fn metadata_chunk_is_listed_in_chunk_table() {
+        let (meshes, curves) = sample();
+        let path = temp_path("metadata_table");
+        export_3dm_with_metadata(&meshes, &curves, &sample_metadata(), &path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let meta = bytes
+            .windows(4)
+            .position(|window| window == b"META")
+            .expect("META chunk header");
+        let tcode = u32::from_le_bytes(bytes[meta..meta + 4].try_into().unwrap());
+        assert_eq!(tcode, TCODE_META);
+        let length = u32::from_le_bytes(bytes[meta + 4..meta + 8].try_into().unwrap()) as usize;
+        let crc = u32::from_le_bytes(bytes[meta + 8..meta + 12].try_into().unwrap());
+        let payload = &bytes[meta + CHUNK_HEADER_LEN..meta + CHUNK_HEADER_LEN + length];
+        assert_eq!(crc32(payload), crc);
+
+        let table_tcode = bytes
+            .windows(4)
+            .rposition(|window| window == b"TTBL")
+            .expect("TTBL chunk header");
+        let table_len =
+            u32::from_le_bytes(bytes[table_tcode + 4..table_tcode + 8].try_into().unwrap()) as usize;
+        let table = &bytes[table_tcode + CHUNK_HEADER_LEN..table_tcode + CHUNK_HEADER_LEN + table_len];
+        let count = u32::from_le_bytes(table[0..4].try_into().unwrap()) as usize;
+        let mut listed_meta = false;
+        for index in 0..count {
+            let base = 4 + index * 20; // tcode(4) + offset(8) + length(4) + crc(4)
+            let listed = u32::from_le_bytes(table[base..base + 4].try_into().unwrap());
+            if listed == TCODE_META {
+                listed_meta = true;
+            }
+        }
+        assert!(listed_meta, "TTBL must list the META chunk");
     }
 }
