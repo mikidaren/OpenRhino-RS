@@ -2387,6 +2387,110 @@ export function buildCatalog(): NodeSpec[] {
         outp("daylight_hours", "Float", fv(0)),
       ],
     ),
+    /* ---- Q-21B (220 nodes): form-finding & spatial analysis (Spec Q-21A parity) ---- */
+    spec(
+      "solid.minimal_surface", "TPMS Minimal Surface", "Solid", true,
+      "Pure node creating a TPMS minimal-surface isosurface (gyroid / Schwarz-P / Schwarz-D, `kind`) inside a cube of `size` centred on the origin via marching tetrahedra over a `resolution` grid at `iso_level`. Unknown kinds fall back to gyroid.",
+      [
+        inp("kind", "String", sv("gyroid")),
+        inp("size", "Float", fv(8.0)),
+        inp("periods", "Float", fv(1.5)),
+        inp("resolution", "Int", iv(10)),
+        inp("iso_level", "Float", fv(0.0)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.tensile_membrane", "Tensile Membrane", "Solid", true,
+      "Pure node form-finding a tensile membrane: an nx x ny spring grid pinned at its four corners (alternating `high_z`/`low_z`) and relaxed by Laplacian force-density iterations under `load_z` into an anticlastic canopy surface.",
+      [
+        inp("width", "Float", fv(12.0)),
+        inp("depth", "Float", fv(10.0)),
+        inp("nx", "Int", iv(12)),
+        inp("ny", "Int", iv(10)),
+        inp("high_z", "Float", fv(5.0)),
+        inp("low_z", "Float", fv(1.0)),
+        inp("load_z", "Float", fv(-0.08)),
+        inp("iterations", "Int", iv(40)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.space_frame", "Space Frame Truss", "Solid", true,
+      "Pure node creating a double-layer space-frame truss: `width` x `depth` top grid and offset bottom grid separated by `depth_z`, joined by pyramidal diagonal struts of `member_radius` over an nx x ny layout.",
+      [
+        inp("width", "Float", fv(16.0)),
+        inp("depth", "Float", fv(12.0)),
+        inp("depth_z", "Float", fv(1.8)),
+        inp("nx", "Int", iv(6)),
+        inp("ny", "Int", iv(4)),
+        inp("member_radius", "Float", fv(0.1)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "solid.louvre_facade", "Kinetic Louvre Facade", "Solid", true,
+      "Pure node creating a `width` x `height` kinetic louver facade of `count` thin blades (`blade_depth` chord) whose tilt tracks `sun_dir` (direction toward the sun): horizontal blades stack in Z spanning X, vertical blades stack in X spanning Z.",
+      [
+        inp("width", "Float", fv(14.0)),
+        inp("height", "Float", fv(6.0)),
+        inp("count", "Int", iv(14)),
+        inp("blade_depth", "Float", fv(0.45)),
+        inp("sun_dir", "Vec3", vecPin(0.5, -0.5, 1.0)),
+        inp("horizontal", "Bool", bv(true)),
+      ],
+      [outp("geometry", "Geometry", emptyGeometryPin())],
+    ),
+    spec(
+      "curve.streamlines_2d", "2D Field Streamlines", "Curve", true,
+      "Pure node integrating 2D streamlines by RK2 midpoint through a radial + vortex vector field around `attractors` from every seed in `seeds` (`step_size` per step, `steps` steps, vortex strength `vortex`). With no attractors the field is a pure vortex about the origin (uniform +X when vortex is 0).",
+      [
+        inp("attractors", "Vec3List", { kind: "Vec3List", value: [] }),
+        inp("seeds", "Vec3List", { kind: "Vec3List", value: [] }),
+        inp("step_size", "Float", fv(0.4)),
+        inp("steps", "Int", iv(24)),
+        inp("vortex", "Float", fv(0.5)),
+      ],
+      [outp("curves", "CurveList", { kind: "CurveList", value: [] })],
+    ),
+    spec(
+      "curve.medial_axis_2d", "2D Medial Axis Spine", "Curve", true,
+      "Pure node extracting the medial-axis spine of a closed 2D polygon `curve` (XY): distance-to-boundary ridge cells on a `resolution` grid inside the polygon, chained into spine curves. An empty/short curve yields no curves.",
+      [
+        inp("curve", "Curve", emptyCurvePin()),
+        inp("resolution", "Int", iv(14)),
+      ],
+      [outp("curves", "CurveList", { kind: "CurveList", value: [] })],
+    ),
+    spec(
+      "math.viewshed_isovist", "2D Viewshed Isovist", "Math", true,
+      "Pure node casting `rays` radial rays 360 degrees around `observer` in XY against `obstacles` polylines up to `max_radius`: emits the closed visibility polygon plus its `area`, `perimeter` and `compactness` (4*pi*area/perimeter^2).",
+      [
+        inp("observer", "Vec3", vecPin(0, 0, 0)),
+        inp("obstacles", "CurveList", { kind: "CurveList", value: [] }),
+        inp("max_radius", "Float", fv(15.0)),
+        inp("rays", "Int", iv(72)),
+      ],
+      [
+        outp("curve", "Curve", emptyCurvePin()),
+        outp("area", "Float", fv(0)),
+        outp("perimeter", "Float", fv(0)),
+        outp("compactness", "Float", fv(0)),
+      ],
+    ),
+    spec(
+      "math.daylight_factor", "Daylight Sky View Factor", "Math", true,
+      "Pure node computing the sky view factor of each point in `points`: `sky_rays` Fibonacci upper-hemisphere rays are cast against `context` triangles and the unblocked fraction in [0,1] is returned per point, plus the `average`.",
+      [
+        inp("points", "Vec3List", { kind: "Vec3List", value: [] }),
+        inp("context", "Geometry", emptyGeometryPin()),
+        inp("sky_rays", "Int", iv(32)),
+      ],
+      [
+        outp("values", "FloatList", { kind: "FloatList", value: [] }),
+        outp("average", "Float", fv(0)),
+      ],
+    ),
   ];
 }
 

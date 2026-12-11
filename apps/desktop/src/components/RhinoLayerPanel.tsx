@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
 import type { CSSProperties, FormEvent, KeyboardEvent } from "react";
 import type { AppLanguage } from "../i18n/index";
+import type { SavedLayerState } from "../rhino/layerStates";
+import { BUILT_IN_LAYER_STATE_NAMES } from "../rhino/layerStates";
 
 export interface LayerEntry {
   name: string;
@@ -23,6 +25,11 @@ export interface RhinoLayerPanelProps {
   onShowAll?: () => void;
   onUnlockAll?: () => void;
   onSelectLayerObjects?: (name: string) => void;
+  /** Q-21B: saved layer states shown as restore/delete chips. */
+  layerStates?: readonly SavedLayerState[];
+  onSaveLayerState?: (name: string) => void;
+  onRestoreLayerState?: (name: string) => void;
+  onDeleteLayerState?: (name: string) => void;
 }
 
 /** Native `<input type="color">` requires `#rrggbb`; App colors may arrive as
@@ -126,11 +133,17 @@ export function RhinoLayerPanel({
   onShowAll,
   onUnlockAll,
   onSelectLayerObjects,
+  layerStates,
+  onSaveLayerState,
+  onRestoreLayerState,
+  onDeleteLayerState,
 }: RhinoLayerPanelProps) {
   const zh = language === "zh-CN";
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
   const [newLayerName, setNewLayerName] = useState("");
+  const [statesOpen, setStatesOpen] = useState(true);
+  const [stateName, setStateName] = useState("");
 
   const queryNorm = query.trim().toLowerCase();
   const filtered = useMemo(
@@ -171,6 +184,14 @@ export function RhinoLayerPanel({
 
   const onSearchKeyDown = (e: KeyboardEvent<HTMLInputElement>): void => {
     if (e.key === "Escape") setQuery("");
+  };
+
+  const submitLayerState = (e: FormEvent<HTMLFormElement>): void => {
+    e.preventDefault();
+    const name = stateName.trim();
+    if (!name || !onSaveLayerState) return;
+    onSaveLayerState(name);
+    setStateName("");
   };
 
   const footerSummary = zh
@@ -231,6 +252,167 @@ export function RhinoLayerPanel({
         >
           🔓
         </button>
+      </div>
+
+      {/* ── Q-21B: Layer States manager (save / restore / delete) ──── */}
+      <div style={{ borderBottom: "1px solid #232b36", background: "#171d26", flex: "none" }}>
+        <button
+          type="button"
+          aria-expanded={statesOpen}
+          aria-label={zh ? "图层状态" : "Layer States"}
+          title={zh ? "图层状态" : "Layer States"}
+          onClick={() => setStatesOpen((open) => !open)}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 5,
+            width: "100%",
+            padding: "5px 8px",
+            border: "none",
+            background: "transparent",
+            color: "#c7d2e0",
+            fontSize: 11,
+            fontWeight: 600,
+            textAlign: "left",
+            cursor: "pointer",
+          }}
+        >
+          <span aria-hidden="true" style={{ fontSize: 9, lineHeight: 1, color: "#8b98a9" }}>
+            {statesOpen ? "▾" : "▸"}
+          </span>
+          <span>{zh ? "图层状态" : "Layer States"}</span>
+          <span style={{ flex: 1 }} />
+          <span style={{ color: "#7d8b9d", fontSize: 10, fontWeight: 400 }}>
+            {layerStates?.length ?? 0}
+          </span>
+        </button>
+        {statesOpen && (
+          <div style={{ padding: "0 6px 6px", display: "flex", flexDirection: "column", gap: 5 }}>
+            <form onSubmit={submitLayerState} style={{ display: "flex", alignItems: "center", gap: 4 }}>
+              <input
+                value={stateName}
+                onChange={(e) => setStateName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setStateName("");
+                  }
+                }}
+                placeholder={zh ? "状态名称…" : "State name…"}
+                aria-label={zh ? "图层状态名称" : "Layer state name"}
+                spellCheck={false}
+                autoComplete="off"
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  height: 22,
+                  padding: "0 5px",
+                  border: "1px solid #2c3644",
+                  borderRadius: 3,
+                  background: "#0b0f16",
+                  color: "#e6edf5",
+                  fontSize: 11,
+                  outline: "none",
+                }}
+              />
+              <button
+                type="submit"
+                disabled={!stateName.trim() || !onSaveLayerState}
+                title={zh ? "保存当前图层状态" : "Save current layer state"}
+                aria-label={zh ? "保存状态" : "Save State"}
+                style={{
+                  ...toolbarButton(!stateName.trim() || !onSaveLayerState),
+                  width: "auto",
+                  padding: "0 8px",
+                  fontSize: 11,
+                }}
+              >
+                {zh ? "保存状态" : "Save State"}
+              </button>
+            </form>
+            {onRestoreLayerState && (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                {BUILT_IN_LAYER_STATE_NAMES.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    title={`${zh ? "恢复" : "Restore"} ${preset}`}
+                    aria-label={`${zh ? "恢复图层状态" : "Restore layer state"} ${preset}`}
+                    onClick={() => onRestoreLayerState(preset)}
+                    style={{
+                      padding: "2px 7px",
+                      border: "1px dashed #35507a",
+                      borderRadius: 999,
+                      background: "transparent",
+                      color: "#9fc3e8",
+                      fontSize: 10,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            )}
+            {(layerStates ?? []).length === 0 ? (
+              <div style={{ color: "#77859a", fontSize: 10, padding: "1px 2px" }}>
+                {zh ? "暂无已保存状态" : "No saved states"}
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                {(layerStates ?? []).map((saved) => (
+                  <span
+                    key={saved.name}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      border: "1px solid #2c3644",
+                      borderRadius: 999,
+                      background: "#0f141c",
+                      overflow: "hidden",
+                    }}
+                  >
+                    <button
+                      type="button"
+                      title={`${zh ? "恢复" : "Restore"} ${saved.name}`}
+                      aria-label={`${zh ? "恢复图层状态" : "Restore layer state"} ${saved.name}`}
+                      disabled={!onRestoreLayerState}
+                      onClick={() => onRestoreLayerState?.(saved.name)}
+                      style={{
+                        padding: "2px 4px 2px 8px",
+                        border: "none",
+                        background: "transparent",
+                        color: "#d7dee8",
+                        fontSize: 10,
+                        cursor: onRestoreLayerState ? "pointer" : "default",
+                      }}
+                    >
+                      {saved.name}
+                    </button>
+                    <button
+                      type="button"
+                      title={`${zh ? "删除" : "Delete"} ${saved.name}`}
+                      aria-label={`${zh ? "删除图层状态" : "Delete layer state"} ${saved.name}`}
+                      disabled={!onDeleteLayerState}
+                      onClick={() => onDeleteLayerState?.(saved.name)}
+                      style={{
+                        padding: "2px 7px 2px 2px",
+                        border: "none",
+                        background: "transparent",
+                        color: "#9fb0c3",
+                        fontSize: 11,
+                        lineHeight: 1,
+                        cursor: onDeleteLayerState ? "pointer" : "default",
+                      }}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* ── Inline new-layer editor ────────────────────────────────── */}

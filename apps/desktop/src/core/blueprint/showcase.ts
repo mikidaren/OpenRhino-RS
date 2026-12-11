@@ -23,7 +23,8 @@ export type ShowcaseId =
   | "catenary_pavilion"
   | "multipipe_canopy"
   | "voronoi_pavilion"
-  | "diagrid_tower";
+  | "diagrid_tower"
+  | "tensile_pavilion";
 
 /* ------------------------------------------------------------------ */
 /* Tiny graph builder so the four demos stay terse and wire-safe      */
@@ -1226,6 +1227,123 @@ function diagridTowerGraph(): BlueprintGraph {
   );
 }
 
+/* ===================================================================== */
+/* 9. Q-21B V9 Tensile Space-Frame Pavilion: form-found membrane canopy   */
+/*    under a double-layer space frame, sun-tracked louvre facade         */
+/* ===================================================================== */
+
+function tensilePavilionGraph(): BlueprintGraph {
+  const b = createBuilder();
+  const vps: string[] = [];
+  const addViewport = (id: string, label: string, layer: string, r: number, g: number, bl: number, src: string): void => {
+    vps.push(viewport(b, id, 2400, label, label, layer, r, g, bl));
+    b.wire(src, "geometry", id, "geometry");
+  };
+
+  // Podium deck.
+  b.node("deck", "solid.box", 600, null, {
+    width: fv(26),
+    depth: fv(20),
+    height: fv(0.5),
+    center: vecPin(0, 0, 0.25),
+  });
+  addViewport("vp_deck", "PavilionDeck", "Site", 156, 150, 138, "deck");
+
+  // Glazed core under the membrane.
+  b.node("core", "solid.box", 600, null, {
+    width: fv(8),
+    depth: fv(5),
+    height: fv(3),
+    center: vecPin(0, 0, 2),
+  });
+  const coreCol = coloured(b, "core_color", 900, "core", "geometry", 110, 176, 204, "PavilionCoreGlass");
+  const corePbr = pbr(b, "core_pbr", 1050, coreCol, "geometry", 0.45, 0.08, 0.08, "PavilionCoreGlass");
+  addViewport("vp_core", "PavilionCoreGlass", "Glazing", 110, 176, 204, corePbr);
+
+  // Four slim columns carrying the space frame above the membrane.
+  const column = (id: string, x: number, y: number): void => {
+    b.node(id, "solid.cylinder", 600, null, {
+      radius: fv(0.18),
+      height: fv(7),
+      segments: iv(16),
+      base: vecPin(x, y, 0.5),
+    });
+    const col = coloured(b, `${id}_color`, 900, id, "geometry", 150, 156, 164, "CanopyColumns");
+    const pbrId = pbr(b, `${id}_pbr`, 1050, col, "geometry", 1, 0.32, 0.7, "CanopyColumns");
+    addViewport(`vp_${id}`, `CanopyColumns${id.slice(-2).toUpperCase()}`, "Structure", 150, 156, 164, pbrId);
+  };
+  column("col_sw", -7, -5);
+  column("col_se", 7, -5);
+  column("col_nw", -7, 5);
+  column("col_ne", 7, 5);
+
+  // Anticlastic tensile membrane (Q-21B solid.tensile_membrane): alternating
+  // high/low corners relaxed into a saddle canopy over the core.
+  b.node("membrane", "solid.tensile_membrane", 600, null, {
+    width: fv(15),
+    depth: fv(11),
+    nx: iv(12),
+    ny: iv(10),
+    high_z: fv(6.2),
+    low_z: fv(4.2),
+    load_z: fv(-0.08),
+    iterations: iv(40),
+  });
+  const memCol = coloured(b, "membrane_color", 900, "membrane", "geometry", 238, 232, 218, "TensileMembrane");
+  const memPbr = pbr(b, "membrane_pbr", 1050, memCol, "geometry", 0.92, 0.55, 0.05, "TensileMembrane");
+  addViewport("vp_membrane", "TensileMembrane", "Roof", 238, 232, 218, memPbr);
+
+  // Double-layer space frame (Q-21B solid.space_frame) floating above the
+  // membrane on the four columns.
+  b.node("space_frame", "solid.space_frame", 600, null, {
+    width: fv(16),
+    depth: fv(12),
+    depth_z: fv(1.8),
+    nx: iv(6),
+    ny: iv(4),
+    member_radius: fv(0.1),
+  });
+  b.node("space_frame_move", "transform.move", 900, null, {
+    offset: vecPin(0, 0, 7.5),
+  });
+  b.wire("space_frame", "geometry", "space_frame_move", "geometry");
+  const sfCol = coloured(b, "space_frame_color", 1200, "space_frame_move", "geometry", 168, 182, 194, "SpaceFrameRoof");
+  const sfPbr = pbr(b, "space_frame_pbr", 1350, sfCol, "geometry", 1, 0.3, 0.72, "SpaceFrameRoof");
+  addViewport("vp_space_frame", "SpaceFrameRoof", "Structure", 168, 182, 194, sfPbr);
+
+  // Solar position (Q-20B math.sun_position, Beijing summer-solstice noon)
+  // drives the kinetic louvre facade tilt on the south frontage.
+  b.node("sun", "math.sun_position", 600, "SunPosition", {
+    latitude: fv(39.9),
+    month: iv(6),
+    day: iv(21),
+    hour: fv(12.0),
+    north_angle: fv(0.0),
+  });
+  b.node("louvres", "solid.louvre_facade", 900, null, {
+    width: fv(14),
+    height: fv(6),
+    count: iv(14),
+    blade_depth: fv(0.45),
+    horizontal: bv(true),
+  });
+  b.wire("sun", "sun_dir", "louvres", "sun_dir");
+  b.node("louvres_move", "transform.move", 1200, null, {
+    offset: vecPin(0, -5.5, 0.5),
+  });
+  b.wire("louvres", "geometry", "louvres_move", "geometry");
+  const lvCol = coloured(b, "louvres_color", 1500, "louvres_move", "geometry", 196, 158, 92, "KineticLouvres");
+  const lvPbr = pbr(b, "louvres_pbr", 1650, lvCol, "geometry", 1, 0.28, 0.6, "KineticLouvres");
+  addViewport("vp_louvres", "KineticLouvres", "Facade", 196, 158, 92, lvPbr);
+
+  b.execChain(vps);
+  return toGraph(
+    "showcase_v9_tensile_pavilion",
+    "V9 Tensile Space-Frame Pavilion — a Q-21B solid.tensile_membrane anticlastic canopy (alternating high/low corners) under a solid.space_frame double-layer truss roof on four columns, with a solid.louvre_facade sun-tracked facade driven by math.sun_position (Beijing, Jun 21 noon) over a glazed core.",
+    b,
+  );
+}
+
 /* ------------------------------------------------------------------ */
 
 export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
@@ -1246,5 +1364,7 @@ export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
       return voronoiPavilionGraph();
     case "diagrid_tower":
       return diagridTowerGraph();
+    case "tensile_pavilion":
+      return tensilePavilionGraph();
   }
 }

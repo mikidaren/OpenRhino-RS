@@ -789,7 +789,15 @@ impl<'a> Evaluator<'a> {
             | "list.weave"
             | "list.jitter"
             | "list.sub_list"
-            | "math.sun_position" => {
+            | "math.sun_position"
+            | "solid.minimal_surface"
+            | "solid.tensile_membrane"
+            | "solid.space_frame"
+            | "solid.louvre_facade"
+            | "curve.streamlines_2d"
+            | "curve.medial_axis_2d"
+            | "math.viewshed_isovist"
+            | "math.daylight_factor" => {
                 self.diagnose(
                     Some(&node.id),
                     "warning",

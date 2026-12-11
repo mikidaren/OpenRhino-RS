@@ -17,14 +17,16 @@
 use openrhino_geom::{
     attractor_field_weights, clash_detect_meshes, code_stair_run_mesh, compute_solar_position,
     contour_meshes, convex_hull_3d, cross_section_properties_2d, cull_by_pattern,
-    curve_boolean_2d, curve_offset_2d_miter, delaunay_triangulation_2d, diagrid_frame_mesh,
-    dispatch_by_pattern, geodesic_dome_mesh, hex_grid_curves, hydrostatics_report,
-    jitter_list, maelstrom_mesh, make_2d_projection, make_box, marching_squares_isolines,
-    mesh_voxel_remesh, parse_bool_pattern, section_meshes, shadow_cast_polygons,
-    shift_list, shortest_path_on_mesh, shrink_wrap_meshes, soft_move_mesh,
-    solar_incidence_analysis, spiral_stair_mesh, sub_list, voronoi_cells_2d,
-    waffle_ribs_from_mesh, weave_lists, Curve, CurveBool2DOp, CurveKind, Make2DView, Plane,
-    TriMesh, Vec3,
+    curve_boolean_2d, curve_offset_2d_miter, daylight_sky_view_factor,
+    delaunay_triangulation_2d, diagrid_frame_mesh, dispatch_by_pattern, geodesic_dome_mesh,
+    hex_grid_curves, hydrostatics_report, jitter_list, kinetic_louvre_facade_mesh,
+    maelstrom_mesh, make_2d_projection, make_box, marching_squares_isolines,
+    medial_axis_skeleton_2d, mesh_voxel_remesh, parse_bool_pattern, section_meshes,
+    shadow_cast_polygons, shift_list, shortest_path_on_mesh, shrink_wrap_meshes,
+    soft_move_mesh, solar_incidence_analysis, space_frame_truss_mesh, spiral_stair_mesh,
+    sub_list, tensile_membrane_relax, tpms_minimal_surface_mesh, vector_field_streamlines_2d,
+    viewshed_isovist_2d, voronoi_cells_2d, waffle_ribs_from_mesh, weave_lists, Curve,
+    CurveBool2DOp, CurveKind, Make2DView, Plane, TpmsKind, TriMesh, Vec3,
 };
 use openrhino_nurbs::{
     elmo_rebuild_curve, inflate_curve_2d, nurbs_catenary, nurbs_dev_loft, nurbs_drape_surface,
@@ -1230,6 +1232,148 @@ impl<'a> Evaluator<'a> {
                     out("daylight_hours", PinValue::Float(pos.daylight_hours)),
                 ]
             }
+            // ---- Form finding & spatial analysis Q-21A ----------------------
+            "solid.minimal_surface" => {
+                let kind_text = self.in_string(node, "kind").to_ascii_lowercase();
+                let kind = if kind_text.contains("schwarz") && kind_text.contains('d')
+                    || kind_text.contains("diamond")
+                {
+                    TpmsKind::SchwarzD
+                } else if kind_text.contains("schwarz") {
+                    TpmsKind::SchwarzP
+                } else {
+                    TpmsKind::Gyroid
+                };
+                let size = positive_or(self.in_f64(node, "size"), 8.0);
+                let periods = positive_or(self.in_f64(node, "periods"), 1.5);
+                let resolution = clamp_usize(self.in_i64(node, "resolution"), 6, 24);
+                let iso_level = finite_or(self.in_f64(node, "iso_level"), 0.0);
+                let mesh =
+                    tpms_minimal_surface_mesh(kind, size, periods, resolution, iso_level);
+                vec![out("geometry", PinValue::Geometry(mesh))]
+            }
+            "solid.tensile_membrane" => {
+                let width = positive_or(self.in_f64(node, "width"), 12.0);
+                let depth = positive_or(self.in_f64(node, "depth"), 10.0);
+                let nx = clamp_usize(self.in_i64(node, "nx"), 4, 32);
+                let ny = clamp_usize(self.in_i64(node, "ny"), 4, 32);
+                let high_z = finite_or(self.in_f64(node, "high_z"), 5.0);
+                let low_z = finite_or(self.in_f64(node, "low_z"), 1.0);
+                let load_z = finite_or(self.in_f64(node, "load_z"), -0.08);
+                let iterations = clamp_usize(self.in_i64(node, "iterations"), 1, 200);
+                let mesh = tensile_membrane_relax(
+                    width,
+                    depth,
+                    nx,
+                    ny,
+                    [high_z, high_z, low_z, low_z],
+                    load_z,
+                    iterations,
+                );
+                vec![out("geometry", PinValue::Geometry(mesh))]
+            }
+            "solid.space_frame" => {
+                let width = positive_or(self.in_f64(node, "width"), 16.0);
+                let depth = positive_or(self.in_f64(node, "depth"), 12.0);
+                let depth_z = positive_or(self.in_f64(node, "depth_z"), 1.8);
+                let nx = clamp_usize(self.in_i64(node, "nx"), 1, 32);
+                let ny = clamp_usize(self.in_i64(node, "ny"), 1, 32);
+                let member_radius = positive_or(self.in_f64(node, "member_radius"), 0.1);
+                let mesh =
+                    space_frame_truss_mesh(width, depth, depth_z, nx, ny, member_radius);
+                vec![out("geometry", PinValue::Geometry(mesh))]
+            }
+            "solid.louvre_facade" => {
+                let width = positive_or(self.in_f64(node, "width"), 14.0);
+                let height = positive_or(self.in_f64(node, "height"), 6.0);
+                let count = clamp_usize(self.in_i64(node, "count"), 1, 64);
+                let blade_depth = positive_or(self.in_f64(node, "blade_depth"), 0.45);
+                let sun_dir = self.dir_or_z(node, "sun_dir");
+                let horizontal = self.in_bool(node, "horizontal");
+                let mesh = kinetic_louvre_facade_mesh(
+                    width,
+                    height,
+                    count,
+                    blade_depth,
+                    sun_dir,
+                    horizontal,
+                );
+                vec![out("geometry", PinValue::Geometry(mesh))]
+            }
+            "curve.streamlines_2d" => {
+                let mut attractors = self.in_vec3_list_v9(node, "attractors");
+                let mut seeds = self.in_vec3_list_v9(node, "seeds");
+                let step_size = positive_or(self.in_f64(node, "step_size"), 0.4);
+                let steps = clamp_usize(self.in_i64(node, "steps"), 0, 512);
+                let vortex = finite_or(self.in_f64(node, "vortex"), 0.5);
+                if attractors.is_empty() && seeds.is_empty() {
+                    attractors = vec![Vec3::zero()];
+                    seeds = vec![
+                        Vec3::new(2.0, 0.0, 0.0),
+                        Vec3::new(0.0, 2.0, 0.0),
+                        Vec3::new(-2.0, 0.0, 0.0),
+                        Vec3::new(0.0, -2.0, 0.0),
+                    ];
+                } else if seeds.is_empty() {
+                    seeds = attractors
+                        .iter()
+                        .map(|a| *a + Vec3::new(2.0, 0.0, 0.0))
+                        .collect();
+                }
+                let curves =
+                    vector_field_streamlines_2d(&attractors, &seeds, step_size, steps, vortex);
+                vec![out("curves", PinValue::CurveList(curves))]
+            }
+            "curve.medial_axis_2d" => {
+                let mut curve = self.in_curve(node, "curve");
+                if curve.points.is_empty() {
+                    curve = rect_curve(0.0, 0.0, 8.0, 4.0);
+                }
+                let resolution = clamp_usize(self.in_i64(node, "resolution"), 8, 32);
+                let curves = medial_axis_skeleton_2d(&curve, resolution);
+                vec![out("curves", PinValue::CurveList(curves))]
+            }
+            "math.viewshed_isovist" => {
+                let observer = self.in_vec3(node, "observer");
+                let obstacles = self.in_curve_list(node, "obstacles");
+                let max_radius = positive_or(self.in_f64(node, "max_radius"), 15.0);
+                let rays = clamp_usize(self.in_i64(node, "rays"), 16, 360);
+                let result =
+                    viewshed_isovist_2d(observer, &obstacles, max_radius, rays);
+                vec![
+                    out("curve", PinValue::Curve(result.polygon)),
+                    out("area", PinValue::Float(result.area)),
+                    out("perimeter", PinValue::Float(result.perimeter)),
+                    out("compactness", PinValue::Float(result.compactness)),
+                ]
+            }
+            "math.daylight_factor" => {
+                let mut points = self.in_vec3_list_v9(node, "points");
+                if points.is_empty() {
+                    points = vec![
+                        Vec3::zero(),
+                        Vec3::new(3.0, 0.0, 0.0),
+                        Vec3::new(0.0, 3.0, 0.0),
+                    ];
+                }
+                let context = self.in_geometry(node, "context");
+                let meshes = if context.positions.is_empty() || context.triangle_count() == 0 {
+                    vec![make_box(4000.0, 4000.0, 0.5, Vec3::new(0.0, 0.0, 4.0))]
+                } else {
+                    vec![context]
+                };
+                let sky_rays = clamp_usize(self.in_i64(node, "sky_rays"), 8, 128);
+                let values = daylight_sky_view_factor(&points, &meshes, sky_rays);
+                let average = if values.is_empty() {
+                    0.0
+                } else {
+                    values.iter().sum::<f64>() / values.len() as f64
+                };
+                vec![
+                    out("values", PinValue::FloatList(values)),
+                    out("average", PinValue::Float(average)),
+                ]
+            }
             _ => return None,
         };
         Some(outputs)
@@ -2413,5 +2557,134 @@ mod tests {
             other => panic!("sun_dir gave {other:?}"),
         };
         assert!(sun_dir.x < -0.25, "rotated sun_dir {sun_dir:?}");
+    }
+
+    #[test]
+    fn q21a_minimal_surface_kinds() {
+        let gyroid = eval_mesh("solid.minimal_surface", vec![]);
+        assert_eq!(gyroid.name, "TPMS Gyroid");
+        let p = eval_mesh(
+            "solid.minimal_surface",
+            vec![("kind", PinValue::String("schwarz_p".to_string()))],
+        );
+        assert_eq!(p.name, "TPMS SchwarzP");
+        let d = eval_mesh(
+            "solid.minimal_surface",
+            vec![("kind", PinValue::String("schwarz_d".to_string()))],
+        );
+        assert_eq!(d.name, "TPMS SchwarzD");
+    }
+
+    #[test]
+    fn q21a_tensile_space_frame_louvre_meshes() {
+        fn z_span(mesh: &TriMesh) -> (f32, f32) {
+            let mut lo = f32::INFINITY;
+            let mut hi = f32::NEG_INFINITY;
+            for p in &mesh.positions {
+                lo = lo.min(p[2]);
+                hi = hi.max(p[2]);
+            }
+            (lo, hi)
+        }
+
+        let membrane = eval_mesh(
+            "solid.tensile_membrane",
+            vec![
+                ("high_z", PinValue::Float(5.0)),
+                ("low_z", PinValue::Float(1.0)),
+            ],
+        );
+        let (lo, hi) = z_span(&membrane);
+        assert!((hi - 5.0).abs() < 0.02, "pinned high corner {hi}");
+        assert!(lo > 0.5 && lo < 3.0, "sagged low edge {lo}");
+
+        let frame = eval_mesh("solid.space_frame", vec![]);
+        let (_, top) = z_span(&frame);
+        assert!(top > 1.85 && top < 2.0, "space frame top {top}");
+
+        let louvre = eval_mesh("solid.louvre_facade", vec![]);
+        // 14 blades x 12 triangles each.
+        assert_eq!(louvre.triangle_count(), 168);
+    }
+
+    #[test]
+    fn q21a_streamlines_and_medial_axis_curves() {
+        let curves = eval_curves(
+            "curve.streamlines_2d",
+            vec![
+                (
+                    "attractors",
+                    PinValue::Vec3List(vec![Vec3::zero()]),
+                ),
+                (
+                    "seeds",
+                    PinValue::Vec3List(vec![Vec3::new(2.0, 0.0, 0.0)]),
+                ),
+                ("steps", PinValue::Int(24)),
+            ],
+        );
+        assert_eq!(curves.len(), 1);
+        assert_eq!(curves[0].points.len(), 25);
+        // Vortex curls the streamline off the x-axis.
+        assert!(curves[0].points[24].y.abs() > 0.05);
+
+        let spines = eval_curves("curve.medial_axis_2d", vec![]);
+        let pts = spines.iter().map(|c| c.points.len()).sum::<usize>();
+        assert!(pts >= 6, "medial spine points {pts}");
+        // Fallback rectangle is 8x4 centred on y=2.
+        let mean_y = spines
+            .iter()
+            .flat_map(|c| c.points.iter())
+            .map(|p| (p.y - 2.0).abs())
+            .sum::<f64>()
+            / pts as f64;
+        assert!(mean_y < 0.8, "spine drift {mean_y}");
+    }
+
+    #[test]
+    fn q21a_viewshed_isovist_pins() {
+        let curve = eval_curve("math.viewshed_isovist", vec![]);
+        assert!(curve.closed);
+        let area = float_pin("math.viewshed_isovist", vec![], "area");
+        assert!(area > 600.0 && area < 800.0, "open disc area {area}");
+        let compactness = float_pin("math.viewshed_isovist", vec![], "compactness");
+        assert!(compactness > 0.9 && compactness <= 1.0, "{compactness}");
+
+        // A wall east of the observer cuts the visible polygon.
+        let wall = poly(
+            vec![Vec3::new(3.0, -5.0, 0.0), Vec3::new(3.0, 5.0, 0.0)],
+            false,
+        );
+        let blocked = float_pin(
+            "math.viewshed_isovist",
+            vec![
+                ("obstacles", PinValue::CurveList(vec![wall])),
+                ("rays", PinValue::Int(72)),
+            ],
+            "area",
+        );
+        assert!(blocked < area * 0.9, "blocked {blocked} vs open {area}");
+    }
+
+    #[test]
+    fn q21a_daylight_factor_pins() {
+        // Default context is a canopy slab overhead: sky fully blocked.
+        let average = float_pin("math.daylight_factor", vec![], "average");
+        assert!(average < 0.05, "canopy average {average}");
+        let values = match eval_pin("math.daylight_factor", vec![], "values") {
+            PinValue::FloatList(v) => v,
+            other => panic!("values gave {other:?}"),
+        };
+        assert_eq!(values.len(), 3);
+        assert!(values.iter().all(|v| *v >= 0.0 && *v <= 1.0));
+
+        // Context below the points never blocks the upper hemisphere.
+        let below = make_box(12.0, 12.0, 0.5, Vec3::new(0.0, 0.0, -5.0));
+        let open_average = float_pin(
+            "math.daylight_factor",
+            vec![("context", PinValue::Geometry(below))],
+            "average",
+        );
+        assert!((open_average - 1.0).abs() < 1e-9, "open {open_average}");
     }
 }

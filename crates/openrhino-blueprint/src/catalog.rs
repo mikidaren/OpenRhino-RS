@@ -2615,6 +2615,39 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             "Pure node computing the solar position (openrhino_geom::compute_solar_position) for latitude, month, day and solar hour: unit sun_dir toward the sun (north rotated by north_angle), azimuth clockwise from north, altitude and daylight hours.",
             vec![input("latitude", Float, f(39.9)), input("month", Int, i(6)), input("day", Int, i(21)), input("hour", Float, f(12.0)), input("north_angle", Float, f(0.0))],
             vec![output("sun_dir", Vec3, v(0.0, 0.0, 1.0)), output("azimuth", Float, f(0.0)), output("altitude", Float, f(0.0)), output("daylight_hours", Float, f(0.0))]),
+        // ---- Form finding & spatial analysis Q-21A (pure) ------------------
+        spec("solid.minimal_surface", "TPMS Minimal Surface", Solid, true,
+            "Pure node extracting a TPMS minimal surface (openrhino_geom::tpms_minimal_surface_mesh) of kind gyroid/schwarz_p/schwarz_d by marching tetrahedra over a size cube with periods, resolution (6..=24) and iso_level.",
+            vec![input("kind", String, s("gyroid")), input("size", Float, f(8.0)), input("periods", Float, f(1.5)), input("resolution", Int, i(10)), input("iso_level", Float, f(0.0))],
+            vec![output("geometry", Geometry, empty_geometry())]),
+        spec("solid.tensile_membrane", "Tensile Membrane", Solid, true,
+            "Pure node relaxing a Kangaroo-style tensile membrane (openrhino_geom::tensile_membrane_relax) on an nx x ny grid (4..=32) with pinned corners [high_z, high_z, low_z, low_z], load_z sag and iterations (1..=200).",
+            vec![input("width", Float, f(12.0)), input("depth", Float, f(10.0)), input("nx", Int, i(12)), input("ny", Int, i(10)), input("high_z", Float, f(5.0)), input("low_z", Float, f(1.0)), input("load_z", Float, f(-0.08)), input("iterations", Int, i(40))],
+            vec![output("geometry", Geometry, empty_geometry())]),
+        spec("solid.space_frame", "Space Frame Truss", Solid, true,
+            "Pure node building a double-layer octahedral space frame (openrhino_geom::space_frame_truss_mesh): top chords at depth_z, offset bottom chords at z=0 and diagonal struts of member_radius, merged into one mesh.",
+            vec![input("width", Float, f(16.0)), input("depth", Float, f(12.0)), input("depth_z", Float, f(1.8)), input("nx", Int, i(6)), input("ny", Int, i(4)), input("member_radius", Float, f(0.1))],
+            vec![output("geometry", Geometry, empty_geometry())]),
+        spec("solid.louvre_facade", "Kinetic Louvre Facade", Solid, true,
+            "Pure node generating count sun-tracking louvre blades (openrhino_geom::kinetic_louvre_facade_mesh) over width x height: horizontal blades stack in Z, vertical in X, each tilted with its normal toward sun_dir.",
+            vec![input("width", Float, f(14.0)), input("height", Float, f(6.0)), input("count", Int, i(14)), input("blade_depth", Float, f(0.45)), input("sun_dir", Vec3, v(0.5, -0.5, 1.0)), input("horizontal", Bool, b(true))],
+            vec![output("geometry", Geometry, empty_geometry())]),
+        spec("curve.streamlines_2d", "2D Field Streamlines", NodeCategory::Curve, true,
+            "Pure node integrating 2D radial+vortex field streamlines (openrhino_geom::vector_field_streamlines_2d, RK2 midpoint) from seeds around attractors with step_size, steps and vortex strength. Empty lists fall back to four seeds spiralling into the origin.",
+            vec![input("attractors", Vec3List, empty_vec3_list()), input("seeds", Vec3List, empty_vec3_list()), input("step_size", Float, f(0.4)), input("steps", Int, i(24)), input("vortex", Float, f(0.5))],
+            vec![output("curves", CurveList, empty_curve_list())]),
+        spec("curve.medial_axis_2d", "2D Medial Axis Spine", NodeCategory::Curve, true,
+            "Pure node extracting the medial-axis skeleton (openrhino_geom::medial_axis_skeleton_2d) of a closed 2D polygon from a distance-to-boundary ridge grid (resolution 8..=32), chained into spine curves. Empty curves fall back to an 8x4 rectangle.",
+            vec![input("curve", Curve, empty_curve()), input("resolution", Int, i(14))],
+            vec![output("curves", CurveList, empty_curve_list())]),
+        spec("math.viewshed_isovist", "2D Viewshed Isovist", NodeCategory::Math, true,
+            "Pure node casting radial viewshed rays (openrhino_geom::viewshed_isovist_2d, 16..=360) from observer against obstacle curves out to max_radius, emitting the closed visibility polygon with area, perimeter and compactness = 4*pi*area/perimeter^2.",
+            vec![input("observer", Vec3, v(0.0, 0.0, 0.0)), input("obstacles", CurveList, empty_curve_list()), input("max_radius", Float, f(15.0)), input("rays", Int, i(72))],
+            vec![output("curve", Curve, empty_curve()), output("area", Float, f(0.0)), output("perimeter", Float, f(0.0)), output("compactness", Float, f(0.0))]),
+        spec("math.daylight_factor", "Daylight Sky View Factor", NodeCategory::Math, true,
+            "Pure node computing per-point sky view factors (openrhino_geom::daylight_sky_view_factor) by Fibonacci upper-hemisphere ray casting (8..=128 rays) against context geometry, plus their average. Empty points/context fall back to three points under a canopy slab.",
+            vec![input("points", Vec3List, empty_vec3_list()), input("context", Geometry, empty_geometry()), input("sky_rays", Int, i(32))],
+            vec![output("values", FloatList, empty_float_list()), output("average", Float, f(0.0))]),
     ]
 }
 
@@ -2636,7 +2669,7 @@ mod tests {
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 212);
+        assert_eq!(catalog.len(), 220);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -2818,6 +2851,14 @@ mod tests {
             "list.jitter",
             "list.sub_list",
             "math.sun_position",
+            "solid.minimal_surface",
+            "solid.tensile_membrane",
+            "solid.space_frame",
+            "solid.louvre_facade",
+            "curve.streamlines_2d",
+            "curve.medial_axis_2d",
+            "math.viewshed_isovist",
+            "math.daylight_factor",
         ] {
             find(&catalog, kind);
         }
@@ -3643,6 +3684,81 @@ mod tests {
                 .map(|p| (p.id.as_str(), p.pin_type))
                 .collect::<Vec<_>>(),
             vec![("points", PinType::Vec3List), ("count", PinType::Int)]
+        );
+    }
+
+    #[test]
+    fn q21a_form_finding_catalog_specs() {
+        let catalog = node_catalog();
+        for (kind, title, category) in [
+            ("solid.minimal_surface", "TPMS Minimal Surface", NodeCategory::Solid),
+            ("solid.tensile_membrane", "Tensile Membrane", NodeCategory::Solid),
+            ("solid.space_frame", "Space Frame Truss", NodeCategory::Solid),
+            ("solid.louvre_facade", "Kinetic Louvre Facade", NodeCategory::Solid),
+            ("curve.streamlines_2d", "2D Field Streamlines", NodeCategory::Curve),
+            ("curve.medial_axis_2d", "2D Medial Axis Spine", NodeCategory::Curve),
+            ("math.viewshed_isovist", "2D Viewshed Isovist", NodeCategory::Math),
+            ("math.daylight_factor", "Daylight Sky View Factor", NodeCategory::Math),
+        ] {
+            let spec = find(&catalog, kind);
+            assert!(spec.is_pure, "{kind}");
+            assert_eq!(spec.category, category, "{kind}");
+            assert_eq!(spec.title, title, "{kind}");
+        }
+
+        let tpms = find(&catalog, "solid.minimal_surface");
+        assert_eq!(
+            tpms.inputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("kind", PinType::String, Some(PinValue::String("gyroid".to_string()))),
+                ("size", PinType::Float, Some(PinValue::Float(8.0))),
+                ("periods", PinType::Float, Some(PinValue::Float(1.5))),
+                ("resolution", PinType::Int, Some(PinValue::Int(10))),
+                ("iso_level", PinType::Float, Some(PinValue::Float(0.0))),
+            ]
+        );
+        assert_eq!(
+            tpms.outputs.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            vec!["geometry"]
+        );
+
+        let membrane = find(&catalog, "solid.tensile_membrane");
+        assert_eq!(membrane.inputs.len(), 8);
+        assert_eq!(membrane.inputs[4].default_value, Some(PinValue::Float(5.0)));
+        assert_eq!(membrane.inputs[6].default_value, Some(PinValue::Float(-0.08)));
+        assert_eq!(membrane.inputs[7].default_value, Some(PinValue::Int(40)));
+
+        let louvre = find(&catalog, "solid.louvre_facade");
+        assert_eq!(
+            louvre.inputs[4].default_value,
+            Some(PinValue::Vec3(Vec3::new(0.5, -0.5, 1.0)))
+        );
+        assert_eq!(louvre.inputs[5].default_value, Some(PinValue::Bool(true)));
+
+        let iso = find(&catalog, "math.viewshed_isovist");
+        assert_eq!(
+            iso.outputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type))
+                .collect::<Vec<_>>(),
+            vec![
+                ("curve", PinType::Curve),
+                ("area", PinType::Float),
+                ("perimeter", PinType::Float),
+                ("compactness", PinType::Float),
+            ]
+        );
+
+        let daylight = find(&catalog, "math.daylight_factor");
+        assert_eq!(
+            daylight.outputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type))
+                .collect::<Vec<_>>(),
+            vec![("values", PinType::FloatList), ("average", PinType::Float)]
         );
     }
 }

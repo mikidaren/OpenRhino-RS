@@ -18,6 +18,10 @@ use openrhino_geom::arch_engineering_v9::{
     shadow_cast_polygons, CurveBool2DOp,
 };
 use openrhino_geom::solar_and_data_v9::compute_solar_position;
+use openrhino_geom::form_finding_v9::{
+    daylight_sky_view_factor, space_frame_truss_mesh, tensile_membrane_relax,
+    tpms_minimal_surface_mesh, viewshed_isovist_2d, TpmsKind,
+};
 use openrhino_geom::parametric_arch_v9::{
     attractor_field_weights, convex_hull_3d, delaunay_triangulation_2d, diagrid_frame_mesh,
     geodesic_dome_mesh, hex_grid_curves, marching_squares_isolines, mesh_voxel_remesh,
@@ -3672,6 +3676,178 @@ impl SceneDoc {
                     pos.sun_dir.z
                 ))
             }
+            "minimalsurface" | "minimal_surface" | "tpms" => {
+                // `MinimalSurface [kind] [size] [periods] [resolution] [iso_level]`
+                // (kind may also be `Kind=gyroid|schwarz_p|schwarz_d`).
+                let mut kind_text = parsed
+                    .kv
+                    .get("kind")
+                    .cloned()
+                    .unwrap_or_else(|| "gyroid".to_string());
+                let mut base = 0usize;
+                if !parsed.kv.contains_key("kind") {
+                    if let Some(first) = parsed.pos.get(0) {
+                        if first.chars().any(|c| c.is_ascii_alphabetic())
+                            && !first.contains(',')
+                        {
+                            kind_text = first.clone();
+                            base = 1;
+                        }
+                    }
+                }
+                let kind_lower = kind_text.to_ascii_lowercase();
+                let kind = if kind_lower.contains("schwarz") && kind_lower.contains('d')
+                    || kind_lower.contains("diamond")
+                {
+                    TpmsKind::SchwarzD
+                } else if kind_lower.contains("schwarz") {
+                    TpmsKind::SchwarzP
+                } else {
+                    TpmsKind::Gyroid
+                };
+                let size = parsed.num(base, &["size", "s"], 8.0)?;
+                let periods = parsed.num(base + 1, &["periods", "period"], 1.5)?;
+                let resolution =
+                    arch_count(&parsed, base + 2, &["resolution", "res"], 10)?;
+                let iso_level = parsed.num(base + 3, &["iso", "iso_level", "level"], 0.0)?;
+                require_positive("MinimalSurface size", size)?;
+                require_positive("MinimalSurface periods", periods)?;
+                if !iso_level.is_finite() {
+                    return Err(format!(
+                        "MinimalSurface iso_level must be a finite number, got {iso_level}"
+                    ));
+                }
+                let mesh =
+                    tpms_minimal_surface_mesh(kind, size, periods, resolution, iso_level);
+                let tris = mesh.triangle_count();
+                let mesh_name = mesh.name.clone();
+                self.meshes.push(mesh);
+                Ok(format!(
+                    "Created MinimalSurface kind={kind_lower} mesh={mesh_name} size={size} periods={periods} resolution={resolution} iso_level={iso_level} with {tris} triangle(s)"
+                ))
+            }
+            "tensilecanopy" | "tensile_canopy" | "tensilemembrane" => {
+                // `TensileCanopy [width] [depth] [nx] [ny] [high_z] [low_z] [load_z] [iterations]`
+                let finite_or = |v: f64, fallback: f64| if v.is_finite() { v } else { fallback };
+                let width = parsed.num(0, &["width", "w"], 12.0)?;
+                let depth = parsed.num(1, &["depth", "d"], 10.0)?;
+                let nx = arch_count(&parsed, 2, &["nx"], 12)?;
+                let ny = arch_count(&parsed, 3, &["ny"], 10)?;
+                let high_z = finite_or(parsed.num(4, &["high_z", "high"], 5.0)?, 5.0);
+                let low_z = finite_or(parsed.num(5, &["low_z", "low"], 1.0)?, 1.0);
+                let load_z = finite_or(parsed.num(6, &["load_z", "load"], -0.08)?, -0.08);
+                let iterations =
+                    arch_count(&parsed, 7, &["iterations", "iters"], 40)?;
+                require_positive("TensileCanopy width", width)?;
+                require_positive("TensileCanopy depth", depth)?;
+                let mesh = tensile_membrane_relax(
+                    width,
+                    depth,
+                    nx,
+                    ny,
+                    [high_z, high_z, low_z, low_z],
+                    load_z,
+                    iterations,
+                );
+                let tris = mesh.triangle_count();
+                self.meshes.push(mesh);
+                Ok(format!(
+                    "Created TensileCanopy width={width} depth={depth} nx={nx} ny={ny} high_z={high_z} low_z={low_z} load_z={load_z} iterations={iterations} with {tris} triangle(s)"
+                ))
+            }
+            "spaceframe" | "space_frame" => {
+                // `SpaceFrame [width] [depth] [depth_z] [nx] [ny] [member_radius]`
+                let width = parsed.num(0, &["width", "w"], 16.0)?;
+                let depth = parsed.num(1, &["depth", "d"], 12.0)?;
+                let depth_z = parsed.num(2, &["depth_z", "height"], 1.8)?;
+                let nx = arch_count(&parsed, 3, &["nx"], 6)?;
+                let ny = arch_count(&parsed, 4, &["ny"], 4)?;
+                let member_radius =
+                    parsed.num(5, &["member_radius", "radius", "r"], 0.1)?;
+                require_positive("SpaceFrame width", width)?;
+                require_positive("SpaceFrame depth", depth)?;
+                require_positive("SpaceFrame depth_z", depth_z)?;
+                require_positive("SpaceFrame member_radius", member_radius)?;
+                let mesh =
+                    space_frame_truss_mesh(width, depth, depth_z, nx, ny, member_radius);
+                let tris = mesh.triangle_count();
+                self.meshes.push(mesh);
+                Ok(format!(
+                    "Created SpaceFrame width={width} depth={depth} depth_z={depth_z} nx={nx} ny={ny} member_radius={member_radius} with {tris} triangle(s)"
+                ))
+            }
+            "isovist" | "viewshed" => {
+                // `Isovist [x,y,z] [max_radius] [rays]` — existing document
+                // curves act as obstacles; the visibility polygon is appended.
+                let first_is_vec = parsed
+                    .pos
+                    .get(0)
+                    .map(|t| t.contains(',') || t.starts_with('[') || t.starts_with('('))
+                    .unwrap_or(false);
+                let observer = parsed
+                    .vec_arg(Some(0), &["observer", "at", "center", "point"])?
+                    .unwrap_or(Vec3::zero());
+                let radius_index = if first_is_vec { 1 } else { 0 };
+                let max_radius =
+                    parsed.num(radius_index, &["max_radius", "radius", "r"], 15.0)?;
+                let rays = arch_count(
+                    &parsed,
+                    radius_index + 1,
+                    &["rays", "ray_count"],
+                    72,
+                )?;
+                require_positive("Isovist max_radius", max_radius)?;
+                let obstacles = self.curves.clone();
+                let obstacle_count = obstacles.len();
+                let result =
+                    viewshed_isovist_2d(observer, &obstacles, max_radius, rays);
+                self.curves.push(result.polygon);
+                Ok(format!(
+                    "Created Isovist observer=({},{},{}) max_radius={max_radius} rays={rays} obstacles={obstacle_count} area={} perimeter={} compactness={}",
+                    observer.x,
+                    observer.y,
+                    observer.z,
+                    result.area,
+                    result.perimeter,
+                    result.compactness
+                ))
+            }
+            "daylightfactor" | "daylight_factor" | "skyviewfactor" => {
+                // `DaylightFactor [x,y,z] [sky_rays]` — evaluates the point
+                // (default origin) against existing meshes, or a default
+                // canopy slab when the document has no meshes.
+                let first_is_vec = parsed
+                    .pos
+                    .get(0)
+                    .map(|t| t.contains(',') || t.starts_with('[') || t.starts_with('('))
+                    .unwrap_or(false);
+                let point = parsed
+                    .vec_arg(Some(0), &["point", "at", "center", "observer"])?
+                    .unwrap_or(Vec3::zero());
+                let rays_index = if first_is_vec { 1 } else { 0 };
+                let sky_rays =
+                    arch_count(&parsed, rays_index, &["sky_rays", "rays"], 32)?;
+                let (meshes, context_label) = if self.meshes.is_empty() {
+                    (
+                        vec![make_box(4000.0, 4000.0, 0.5, Vec3::new(0.0, 0.0, 4.0))],
+                        "canopy",
+                    )
+                } else {
+                    (self.meshes.clone(), "document")
+                };
+                let mesh_count = meshes.len();
+                let values =
+                    daylight_sky_view_factor(&[point], &meshes, sky_rays);
+                let average = if values.is_empty() {
+                    0.0
+                } else {
+                    values.iter().sum::<f64>() / values.len() as f64
+                };
+                let (point_x, point_y, point_z) = (point.x, point.y, point.z);
+                Ok(format!(
+                    "DaylightFactor point=({point_x},{point_y},{point_z}) sky_rays={sky_rays} context={context_label} meshes={mesh_count} values={values:?} average={average}"
+                ))
+            }
             other => Err(format!(
                 "unknown command '{other}'; supported: Box, Cylinder, Sphere, Cone, Torus, \
                  Plane, Rectangle, Circle, Line, ExtrudeCrv, Pipe, Beam, ArcPlane, SweepRect, \
@@ -3693,7 +3869,8 @@ impl SceneDoc {
                  Voronoi2D, DelaunayMesh, ConvexHull, Diagrid, Waffle, GeodesicDome, HexGrid, \
                  SpiralStair, VoxelMassing, SolarAnalysis, ShortPath, Isolines, AttractorField, \
                  Nest2D, CheckMesh, FillMeshHoles, TaubinSmooth, OffsetMeshSolid, \
-                 CurveBoolean2D, OffsetMiter2D, SectionProps2D, ShadowStudy, CodeStairRun, SunPosition"
+                 CurveBoolean2D, OffsetMiter2D, SectionProps2D, ShadowStudy, CodeStairRun, SunPosition, \
+                 MinimalSurface, TensileCanopy, SpaceFrame, Isovist, DaylightFactor"
             )),
         }
     }
@@ -6265,5 +6442,88 @@ mod tests {
         assert!(SceneDoc::default()
             .apply_command("SunPosition Lat=abc")
             .is_err());
+    }
+
+    #[test]
+    fn cli_minimalsurface_defaults_and_kinds() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "MinimalSurface");
+        assert!(message.contains("kind=gyroid"), "{message}");
+        assert!(message.contains("mesh=TPMS Gyroid"), "{message}");
+        assert_eq!(doc.meshes.len(), 1);
+        assert!(doc.meshes[0].triangle_count() > 0);
+
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "MinimalSurface schwarz_p 8 1.5 8 0");
+        assert!(message.contains("kind=schwarz_p"), "{message}");
+        assert_eq!(doc.meshes[0].name, "TPMS SchwarzP");
+
+        let mut doc = SceneDoc::default();
+        cli_message(&mut doc, "MinimalSurface Kind=diamond Size=8 Resolution=8");
+        assert_eq!(doc.meshes[0].name, "TPMS SchwarzD");
+
+        assert!(SceneDoc::default()
+            .apply_command("MinimalSurface 0")
+            .is_err());
+    }
+
+    #[test]
+    fn cli_tensilecanopy_and_spaceframe_build_meshes() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "TensileCanopy");
+        assert!(message.contains("nx=12"), "{message}");
+        // 12 x 10 grid cells, two triangles each.
+        assert!(message.contains("198"), "{message}");
+        assert_eq!(doc.meshes[0].triangle_count(), 198);
+
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "TensileCanopy 12 10 4 4 5 1 -0.08 1");
+        assert!(message.contains("iterations=1"), "{message}");
+        assert_eq!(doc.meshes[0].triangle_count(), 18);
+
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "SpaceFrame");
+        assert!(message.contains("nx=6"), "{message}");
+        assert!(message.contains("triangle"), "{message}");
+        assert!(doc.meshes[0].triangle_count() > 0);
+
+        assert!(SceneDoc::default().apply_command("SpaceFrame 0").is_err());
+        assert!(SceneDoc::default()
+            .apply_command("TensileCanopy Width=abc")
+            .is_err());
+    }
+
+    #[test]
+    fn cli_isovist_and_daylightfactor_report() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "Isovist 0,0,0 15 72");
+        assert!(message.contains("rays=72"), "{message}");
+        assert!(message.contains("obstacles=0"), "{message}");
+        assert_eq!(doc.curves.len(), 1);
+        assert!(doc.curves[0].closed);
+        assert_eq!(doc.curves[0].points.len(), 72);
+        // Open-disc area is pi * 15^2 = 706.858...
+        assert!(message.contains("area=705.9") || message.contains("area=706."), "{message}");
+
+        // A line east of the observer becomes an obstacle on the next cast.
+        let mut doc = SceneDoc::default();
+        cli_message(&mut doc, "Line 3,-5,0 3,5,0");
+        let message = cli_message(&mut doc, "Isovist");
+        assert!(message.contains("obstacles=1"), "{message}");
+        assert!(!message.contains("area=705.9") && !message.contains("area=706."), "{message}");
+
+        // Fresh document: default canopy blocks the whole sky.
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "DaylightFactor");
+        assert!(message.contains("context=canopy"), "{message}");
+        assert!(message.contains("average=0"), "{message}");
+
+        // Context below the ground point leaves the sky fully open.
+        let mut doc = SceneDoc::default();
+        doc.meshes
+            .push(make_box(12.0, 12.0, 0.5, Vec3::new(0.0, 0.0, -5.0)));
+        let message = cli_message(&mut doc, "DaylightFactor SkyRays=32");
+        assert!(message.contains("context=document"), "{message}");
+        assert!(message.contains("average=1"), "{message}");
     }
 }

@@ -3009,6 +3009,506 @@ function sunPositionOutputs(inputs: Inputs): Record<string, PinValue> {
   };
 }
 
+/* ===================================================================== */
+/* Q-21B: TPMS minimal surface / tensile membrane / space frame / louvre  */
+/* facade / 2D streamlines / medial axis / viewshed isovist / daylight    */
+/* ===================================================================== */
+
+function tpmsFieldValue(kind: string, gx: number, gy: number, gz: number): number {
+  const k = kind.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (k === "schwarzp" || k === "schwarz_p" || k === "schwarzprimitive" || k === "primitive" || k === "p") {
+    return Math.cos(gx) + Math.cos(gy) + Math.cos(gz);
+  }
+  if (k === "schwarzd" || k === "schwarz_d" || k === "diamond" || k === "d") {
+    return (
+      Math.sin(gx) * Math.sin(gy) * Math.sin(gz)
+      + Math.sin(gx) * Math.cos(gy) * Math.cos(gz)
+      + Math.cos(gx) * Math.sin(gy) * Math.cos(gz)
+      + Math.cos(gx) * Math.cos(gy) * Math.sin(gz)
+    );
+  }
+  // Gyroid (and unknown-kind fallback).
+  return Math.sin(gx) * Math.cos(gy) + Math.sin(gy) * Math.cos(gz) + Math.sin(gz) * Math.cos(gx);
+}
+
+function minimalSurfaceMesh(inputs: Inputs): TriMeshData {
+  const kind = str(inputs, "kind", "gyroid");
+  const size = Math.max(0.01, positiveOr(num(inputs, "size", 8), 8));
+  const periods = finiteOr(num(inputs, "periods", 1.5), 1.5);
+  const res = clampInt(int(inputs, "resolution", 10), 6, 24);
+  const iso = finiteOr(num(inputs, "iso_level", 0), 0);
+  const half = size / 2;
+  const stepLen = size / res;
+  const kPhase = (2 * Math.PI * periods) / size;
+  const fieldAt = (p: Pt): number =>
+    tpmsFieldValue(kind, kPhase * (p[0] as number), kPhase * (p[1] as number), kPhase * (p[2] as number));
+  const n = res + 1;
+  const values: number[] = new Array<number>(n * n * n).fill(0);
+  const idxOf = (i: number, j: number, kk: number): number => (kk * n + j) * n + i;
+  const ptAt = (i: number, j: number, kk: number): Pt =>
+    [-half + i * stepLen, -half + j * stepLen, -half + kk * stepLen] as Pt;
+  for (let kk = 0; kk < n; kk += 1) {
+    for (let j = 0; j < n; j += 1) {
+      for (let i = 0; i < n; i += 1) {
+        values[idxOf(i, j, kk)] = fieldAt(ptAt(i, j, kk));
+      }
+    }
+  }
+  const mesh = emptyMeshData("TPMS Minimal Surface");
+  const eps = Math.max(stepLen * 0.01, 1e-6);
+  const addIsoTri = (a: Pt, b: Pt, c: Pt): void => {
+    const cen = scalePt(addPt(addPt(a, b), c), 1 / 3);
+    const grad: Pt = [
+      fieldAt(addPt(cen, [eps, 0, 0])) - fieldAt(subPt(cen, [eps, 0, 0])),
+      fieldAt(addPt(cen, [0, eps, 0])) - fieldAt(subPt(cen, [0, eps, 0])),
+      fieldAt(addPt(cen, [0, 0, eps])) - fieldAt(subPt(cen, [0, 0, eps])),
+    ];
+    const normal = crossPt(subPt(b, a), subPt(c, a));
+    if (dotPt(normal, grad) < 0) addTri(mesh, a, c, b);
+    else addTri(mesh, a, b, c);
+  };
+  const polygonizeTet = (corners: Pt[], vals: number[]): void => {
+    const inside: number[] = [];
+    const outside: number[] = [];
+    vals.forEach((v, i) => ((v <= iso ? inside : outside).push(i)));
+    if (inside.length === 0 || inside.length === 4) return;
+    const crossCache = new Map<string, Pt>();
+    const crossPtEdge = (i0: number, i1: number): Pt => {
+      const key = i0 < i1 ? `${i0}_${i1}` : `${i1}_${i0}`;
+      const hit = crossCache.get(key);
+      if (hit) return copyPt(hit);
+      const v0 = vals[i0] as number;
+      const v1 = vals[i1] as number;
+      const t = Math.abs(v1 - v0) > 1e-15 ? Math.min(1, Math.max(0, (iso - v0) / (v1 - v0))) : 0.5;
+      const p = addPt(corners[i0] as Pt, scalePt(subPt(corners[i1] as Pt, corners[i0] as Pt), t));
+      crossCache.set(key, copyPt(p));
+      return p;
+    };
+    if (inside.length === 1 || inside.length === 3) {
+      const lone = (inside.length === 1 ? inside[0] : outside[0]) as number;
+      const others = (inside.length === 1 ? outside : inside).slice().sort((a, b) => a - b);
+      addIsoTri(
+        crossPtEdge(lone, others[0] as number),
+        crossPtEdge(lone, others[1] as number),
+        crossPtEdge(lone, others[2] as number),
+      );
+      return;
+    }
+    const [i0, i1] = inside as [number, number];
+    const [o0, o1] = outside as [number, number];
+    const p00 = crossPtEdge(i0, o0);
+    const p01 = crossPtEdge(i0, o1);
+    const p11 = crossPtEdge(i1, o1);
+    const p10 = crossPtEdge(i1, o0);
+    addIsoTri(p00, p01, p11);
+    addIsoTri(p00, p11, p10);
+  };
+  for (let kk = 0; kk < res; kk += 1) {
+    for (let j = 0; j < res; j += 1) {
+      for (let i = 0; i < res; i += 1) {
+        const c000 = ptAt(i, j, kk);
+        const c100 = ptAt(i + 1, j, kk);
+        const c010 = ptAt(i, j + 1, kk);
+        const c001 = ptAt(i, j, kk + 1);
+        const c110 = ptAt(i + 1, j + 1, kk);
+        const c101 = ptAt(i + 1, j, kk + 1);
+        const c011 = ptAt(i, j + 1, kk + 1);
+        const c111 = ptAt(i + 1, j + 1, kk + 1);
+        const v000 = values[idxOf(i, j, kk)] as number;
+        const v100 = values[idxOf(i + 1, j, kk)] as number;
+        const v010 = values[idxOf(i, j + 1, kk)] as number;
+        const v001 = values[idxOf(i, j, kk + 1)] as number;
+        const v110 = values[idxOf(i + 1, j + 1, kk)] as number;
+        const v101 = values[idxOf(i + 1, j, kk + 1)] as number;
+        const v011 = values[idxOf(i, j + 1, kk + 1)] as number;
+        const v111 = values[idxOf(i + 1, j + 1, kk + 1)] as number;
+        const tets: Array<[Pt[], number[]]> = [
+          [[c000, c100, c110, c111], [v000, v100, v110, v111]],
+          [[c000, c110, c010, c111], [v000, v110, v010, v111]],
+          [[c000, c010, c011, c111], [v000, v010, v011, v111]],
+          [[c000, c011, c001, c111], [v000, v011, v001, v111]],
+          [[c000, c001, c101, c111], [v000, v001, v101, v111]],
+          [[c000, c101, c100, c111], [v000, v101, v100, v111]],
+        ];
+        for (const [corners, vals] of tets) polygonizeTet(corners, vals);
+      }
+    }
+  }
+  mesh.name = "TPMS Minimal Surface";
+  return mesh;
+}
+
+function tensileMembraneMesh(inputs: Inputs): TriMeshData {
+  const width = Math.max(0.01, positiveOr(num(inputs, "width", 12), 12));
+  const depth = Math.max(0.01, positiveOr(num(inputs, "depth", 10), 10));
+  const nx = clampInt(int(inputs, "nx", 12), 4, 32);
+  const ny = clampInt(int(inputs, "ny", 10), 4, 32);
+  const highZ = finiteOr(num(inputs, "high_z", 5), 5);
+  const lowZ = finiteOr(num(inputs, "low_z", 1), 1);
+  const loadZ = finiteOr(num(inputs, "load_z", -0.08), -0.08);
+  const iterations = clampInt(int(inputs, "iterations", 40), 1, 200);
+  // Alternating corners: (-,-) and (+,+) high, the other diagonal low.
+  const bilinearZ = (u: number, v: number): number =>
+    (1 - u) * (1 - v) * highZ + u * (1 - v) * lowZ + u * v * highZ + (1 - u) * v * lowZ;
+  let z: number[][] = Array.from({ length: ny }, (_, iy) =>
+    Array.from({ length: nx }, (_, ix) => bilinearZ(nx > 1 ? ix / (nx - 1) : 0, ny > 1 ? iy / (ny - 1) : 0)));
+  for (let iter = 0; iter < iterations; iter += 1) {
+    const next = z.map((row) => [...row]);
+    for (let iy = 1; iy + 1 < ny; iy += 1) {
+      for (let ix = 1; ix + 1 < nx; ix += 1) {
+        const cur = (z[iy] as number[])[ix] as number;
+        const avg = (
+          (z[iy - 1] as number[])[ix] + (z[iy + 1] as number[])[ix]
+          + (z[iy] as number[])[ix - 1] + (z[iy] as number[])[ix + 1]
+        ) / 4;
+        (next[iy] as number[])[ix] = cur + 0.45 * (avg - cur) + loadZ * 0.05;
+      }
+    }
+    z = next;
+  }
+  const mesh = emptyMeshData("Tensile Membrane");
+  const rows: Pt[][] = Array.from({ length: ny }, (_, iy) =>
+    Array.from({ length: nx }, (_, ix) =>
+      [-width / 2 + (ix / Math.max(1, nx - 1)) * width, -depth / 2 + (iy / Math.max(1, ny - 1)) * depth, (z[iy] as number[])[ix] as number] as Pt));
+  for (let iy = 0; iy + 1 < ny; iy += 1) {
+    for (let ix = 0; ix + 1 < nx; ix += 1) {
+      addQuad(
+        mesh,
+        (rows[iy] as Pt[])[ix] as Pt,
+        (rows[iy] as Pt[])[ix + 1] as Pt,
+        (rows[iy + 1] as Pt[])[ix + 1] as Pt,
+        (rows[iy + 1] as Pt[])[ix] as Pt,
+      );
+    }
+  }
+  return mesh;
+}
+
+function spaceFrameMesh(inputs: Inputs): TriMeshData {
+  const width = Math.max(0.01, positiveOr(num(inputs, "width", 16), 16));
+  const depth = Math.max(0.01, positiveOr(num(inputs, "depth", 12), 12));
+  const depthZ = Math.max(0.01, positiveOr(num(inputs, "depth_z", 1.8), 1.8));
+  const nx = clampInt(int(inputs, "nx", 6), 1, 32);
+  const ny = clampInt(int(inputs, "ny", 4), 1, 32);
+  const radius = Math.max(0.005, positiveOr(num(inputs, "member_radius", 0.1), 0.1));
+  const topZ = depthZ / 2;
+  const botZ = -depthZ / 2;
+  const topAt = (ix: number, iy: number): Pt =>
+    [-width / 2 + (ix / nx) * width, -depth / 2 + (iy / ny) * depth, topZ] as Pt;
+  const botAt = (ix: number, iy: number): Pt =>
+    [-width / 2 + ((ix + 0.5) / nx) * width, -depth / 2 + ((iy + 0.5) / ny) * depth, botZ] as Pt;
+  const mesh = emptyMeshData("Space Frame Truss");
+  for (let iy = 0; iy <= ny; iy += 1) {
+    for (let ix = 0; ix < nx; ix += 1) addStrut(mesh, topAt(ix, iy), topAt(ix + 1, iy), radius);
+  }
+  for (let ix = 0; ix <= nx; ix += 1) {
+    for (let iy = 0; iy < ny; iy += 1) addStrut(mesh, topAt(ix, iy), topAt(ix, iy + 1), radius);
+  }
+  for (let iy = 0; iy < ny; iy += 1) {
+    for (let ix = 0; ix + 1 < nx; ix += 1) addStrut(mesh, botAt(ix, iy), botAt(ix + 1, iy), radius);
+  }
+  for (let ix = 0; ix < nx; ix += 1) {
+    for (let iy = 0; iy + 1 < ny; iy += 1) addStrut(mesh, botAt(ix, iy), botAt(ix, iy + 1), radius);
+  }
+  for (let iy = 0; iy < ny; iy += 1) {
+    for (let ix = 0; ix < nx; ix += 1) {
+      const b = botAt(ix, iy);
+      addStrut(mesh, b, topAt(ix, iy), radius);
+      addStrut(mesh, b, topAt(ix + 1, iy), radius);
+      addStrut(mesh, b, topAt(ix, iy + 1), radius);
+      addStrut(mesh, b, topAt(ix + 1, iy + 1), radius);
+    }
+  }
+  return mesh;
+}
+
+function addPlateMesh(
+  mesh: TriMeshData, center: Pt, spanDir: Pt, spanLen: number, chordDir: Pt, chordLen: number, thick: number,
+): void {
+  const span = normalizePt(spanDir, [1, 0, 0]);
+  const chord = normalizePt(chordDir, [0, 1, 0]);
+  const normal = normalizePt(crossPt(span, chord), [0, 0, 1]);
+  const hs = spanLen / 2;
+  const hc = chordLen / 2;
+  const ht = thick / 2;
+  const p = (s: number, c: number, n: number): Pt =>
+    addPt(addPt(center, scalePt(span, s * hs)), addPt(scalePt(chord, c * hc), scalePt(normal, n * ht)));
+  const faces: Array<[Pt, Pt, Pt, Pt]> = [
+    [p(1, 1, 1), p(-1, 1, 1), p(-1, -1, 1), p(1, -1, 1)],
+    [p(1, -1, -1), p(-1, -1, -1), p(-1, 1, -1), p(1, 1, -1)],
+    [p(1, 1, 1), p(1, -1, 1), p(1, -1, -1), p(1, 1, -1)],
+    [p(-1, -1, 1), p(-1, 1, 1), p(-1, 1, -1), p(-1, -1, -1)],
+    [p(1, 1, 1), p(1, 1, -1), p(-1, 1, -1), p(-1, 1, 1)],
+    [p(1, -1, 1), p(-1, -1, 1), p(-1, -1, -1), p(1, -1, -1)],
+  ];
+  for (const [a, b, c, d] of faces) addQuadOriented(mesh, a, b, c, d, center);
+}
+
+function louvreFacadeMesh(inputs: Inputs): TriMeshData {
+  const width = Math.max(0.01, positiveOr(num(inputs, "width", 14), 14));
+  const height = Math.max(0.01, positiveOr(num(inputs, "height", 6), 6));
+  const count = clampInt(int(inputs, "count", 14), 1, 64);
+  const bladeDepth = Math.max(0.01, positiveOr(num(inputs, "blade_depth", 0.45), 0.45));
+  const sun = normalizePt(toPt(vec(inputs, "sun_dir", { x: 0.5, y: -0.5, z: 1 })), [0, 0, 1]);
+  const horizontal = bool(inputs, "horizontal", true);
+  const thick = Math.max(0.02, bladeDepth * 0.09);
+  const mesh = emptyMeshData("Kinetic Louvre Facade");
+  if (horizontal) {
+    const tilt = Math.min(Math.PI / 2, Math.max(0, Math.atan2(Math.abs(sun[1] as number), sun[2] as number)));
+    const chordDir: Pt = [0, Math.cos(tilt), Math.sin(tilt)];
+    for (let i = 0; i < count; i += 1) {
+      const z = count === 1 ? height / 2 : ((i + 0.5) / count) * height;
+      addPlateMesh(mesh, [0, 0, z] as Pt, [1, 0, 0] as Pt, width, chordDir, bladeDepth, thick);
+    }
+  } else {
+    const tilt = Math.min(Math.PI / 2, Math.max(0, Math.atan2(Math.abs(sun[0] as number), Math.abs(sun[1] as number))));
+    const chordDir: Pt = [Math.sin(tilt), Math.cos(tilt), 0];
+    for (let i = 0; i < count; i += 1) {
+      const x = -width / 2 + ((i + 0.5) / count) * width;
+      addPlateMesh(mesh, [x, 0, height / 2] as Pt, [0, 0, 1] as Pt, height, chordDir, bladeDepth, thick);
+    }
+  }
+  return mesh;
+}
+
+function streamlineField2D(p: [number, number], attractors: Array<[number, number]>, vortex: number): [number, number] {
+  let dx = 0;
+  let dy = 0;
+  const addAround = (ax: number, ay: number, radial: boolean): void => {
+    const ex = ax - p[0];
+    const ey = ay - p[1];
+    const dist = Math.hypot(ex, ey);
+    if (!(dist > 1e-12)) return;
+    const wgt = 1 / (1 + dist);
+    if (radial) {
+      dx += (ex / dist) * wgt;
+      dy += (ey / dist) * wgt;
+    }
+    dx += (-ey / dist) * wgt * vortex;
+    dy += (ex / dist) * wgt * vortex;
+  };
+  if (attractors.length > 0) {
+    for (const [ax, ay] of attractors) addAround(ax, ay, true);
+  } else if (vortex !== 0) {
+    addAround(0, 0, false);
+  } else {
+    return [1, 0];
+  }
+  return [dx, dy];
+}
+
+function streamlines2DCurves(inputs: Inputs): CurveData[] {
+  const attractors = vec3ListOf(inputs, "attractors").map((v): [number, number] => [v.x, v.y]);
+  const seedInputs = vec3ListOf(inputs, "seeds");
+  const seeds: Vec3[] = seedInputs.length > 0
+    ? seedInputs
+    : [{ x: -2, y: -2, z: 0 }, { x: 0, y: 2, z: 0 }, { x: 2, y: -1, z: 0 }];
+  const stepRaw = num(inputs, "step_size", 0.4);
+  const step = stepRaw > 0 && Number.isFinite(stepRaw) ? Math.min(stepRaw, 10) : 0.4;
+  const steps = clampInt(int(inputs, "steps", 24), 1, 512);
+  const vortex = finiteOr(num(inputs, "vortex", 0.5), 0.5);
+  const curves: CurveData[] = [];
+  for (const seed of seeds) {
+    let px = seed.x;
+    let py = seed.y;
+    const pts: Pt[] = [[px, py, seed.z] as Pt];
+    for (let s = 0; s < steps; s += 1) {
+      const [k1x, k1y] = streamlineField2D([px, py], attractors, vortex);
+      if (!(Math.hypot(k1x, k1y) > 1e-12)) break;
+      const mx = px + (k1x * step) / 2;
+      const my = py + (k1y * step) / 2;
+      const [k2x, k2y] = streamlineField2D([mx, my], attractors, vortex);
+      if (!(Math.hypot(k2x, k2y) > 1e-12)) break;
+      px += k2x * step;
+      py += k2y * step;
+      pts.push([px, py, seed.z] as Pt);
+    }
+    if (pts.length >= 2) curves.push({ points: pts.map(toVec3), closed: false, kind: "Polyline" });
+  }
+  return curves;
+}
+
+function distToSegment2D(p: Pt2, a: Pt2, b: Pt2): number {
+  const abx = b[0] - a[0];
+  const aby = b[1] - a[1];
+  const len2 = abx * abx + aby * aby;
+  const t = len2 > 1e-24 ? Math.min(1, Math.max(0, ((p[0] - a[0]) * abx + (p[1] - a[1]) * aby) / len2)) : 0;
+  return Math.hypot(p[0] - (a[0] + t * abx), p[1] - (a[1] + t * aby));
+}
+
+function medialAxis2DCurves(inputs: Inputs): CurveData[] {
+  const curve = curveOf(inputs, "curve");
+  const ring = ring2DOfCurve(curve);
+  if (ring.length < 3) return [];
+  const xs = ring.map((p) => p[0]);
+  const ys = ring.map((p) => p[1]);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+  if (!(spanX > 1e-12) || !(spanY > 1e-12)) return [];
+  const res = clampInt(int(inputs, "resolution", 14), 8, 32);
+  const cell = Math.max(spanX, spanY) / res;
+  const divX = Math.max(2, Math.round(spanX / cell));
+  const divY = Math.max(2, Math.round(spanY / cell));
+  const nx = divX + 1;
+  const ny = divY + 1;
+  const cellX = spanX / divX;
+  const cellY = spanY / divY;
+  const gridPt = (ix: number, iy: number): Pt2 =>
+    [minX + (ix / divX) * spanX, minY + (iy / divY) * spanY] as Pt2;
+  const distGrid: number[][] = [];
+  const insideGrid: boolean[][] = [];
+  for (let iy = 0; iy < ny; iy += 1) {
+    const distRow: number[] = [];
+    const insideRow: boolean[] = [];
+    for (let ix = 0; ix < nx; ix += 1) {
+      const p = gridPt(ix, iy);
+      insideRow.push(pointInRing2(p, ring));
+      let dMin = Infinity;
+      for (let e = 0; e < ring.length; e += 1) {
+        dMin = Math.min(dMin, distToSegment2D(p, ring[e] as Pt2, ring[(e + 1) % ring.length] as Pt2));
+      }
+      distRow.push(dMin);
+    }
+    distGrid.push(distRow);
+    insideGrid.push(insideRow);
+  }
+  // Maximal-disk criterion: a grid point is on the medial axis when its
+  // inscribed circle is not contained in any other interior point's
+  // inscribed circle (dist(q) < dist(p) + |p - q| for every other q).
+  // This recovers diagonal branches of a square, which a strict
+  // 8-neighbour local-maximum test (centre point only) would miss.
+  const insidePts: Array<{ ix: number; iy: number; p: Pt2; d: number }> = [];
+  for (let iy = 0; iy < ny; iy += 1) {
+    for (let ix = 0; ix < nx; ix += 1) {
+      if ((insideGrid[iy] as boolean[])[ix]) {
+        insidePts.push({ ix, iy, p: gridPt(ix, iy), d: (distGrid[iy] as number[])[ix] as number });
+      }
+    }
+  }
+  const isRidge = (ix: number, iy: number): boolean => {
+    if (!((insideGrid[iy] as boolean[])[ix])) return false;
+    const d = (distGrid[iy] as number[])[ix] as number;
+    if (!(d > Math.max(cellX, cellY) * 0.5)) return false;
+    const p = gridPt(ix, iy);
+    for (const q of insidePts) {
+      if (q.ix === ix && q.iy === iy) continue;
+      const reach = d + Math.hypot(p[0] - q.p[0], p[1] - q.p[1]);
+      if (q.d >= reach - 1e-9) return false;
+    }
+    return true;
+  };
+  const ridge: boolean[][] = Array.from({ length: ny }, (_, iy) =>
+    Array.from({ length: nx }, (_, ix) => isRidge(ix, iy)));
+  const segs: Array<[Pt, Pt]> = [];
+  const dirs: Array<[number, number]> = [[1, 0], [0, 1], [1, 1], [1, -1]];
+  for (let iy = 0; iy < ny; iy += 1) {
+    for (let ix = 0; ix < nx; ix += 1) {
+      if (!((ridge[iy] as boolean[])[ix])) continue;
+      const p = gridPt(ix, iy);
+      for (const [dx, dy] of dirs) {
+        const jx = ix + dx;
+        const jy = iy + dy;
+        if (jx < 0 || jy < 0 || jx >= nx || jy >= ny) continue;
+        if ((ridge[jy] as boolean[])[jx]) {
+          const q = gridPt(jx, jy);
+          segs.push([[p[0], p[1], 0] as Pt, [q[0], q[1], 0] as Pt]);
+        }
+      }
+    }
+  }
+  const tol = Math.max(cellX, cellY) * 0.75;
+  const z = curve.points[0] ? finiteOr(curve.points[0].z, 0) : 0;
+  const curves: CurveData[] = [];
+  for (const chain of chainAllSegments(segs, tol)) {
+    let pts: Pt[] = chain.map((p) => [p[0] as number, p[1] as number, z] as Pt);
+    let closed = false;
+    if (pts.length > 2 && lengthPt(subPt(pts[0] as Pt, pts[pts.length - 1] as Pt)) <= tol) {
+      closed = true;
+      pts = pts.slice(0, -1);
+    }
+    if (pts.length >= 2) curves.push({ points: pts.map(toVec3), closed, kind: "Polyline" });
+  }
+  return curves;
+}
+
+function viewshedIsovistOutputs(inputs: Inputs): Record<string, PinValue> {
+  const observer = vec(inputs, "observer", { x: 0, y: 0, z: 0 });
+  const maxRadius = Math.max(0.01, positiveOr(num(inputs, "max_radius", 15), 15));
+  const rays = clampInt(int(inputs, "rays", 72), 16, 360);
+  const segments: Array<[Pt2, Pt2]> = [];
+  for (const obstacle of curvesOf(inputs, "obstacles")) {
+    const pts: Pt2[] = obstacle.points.map((p) => [finiteOr(p.x, 0), finiteOr(p.y, 0)] as Pt2);
+    const edgeCount = obstacle.closed && pts.length > 2 ? pts.length : Math.max(0, pts.length - 1);
+    for (let i = 0; i < edgeCount; i += 1) {
+      segments.push([pts[i] as Pt2, pts[(i + 1) % pts.length] as Pt2]);
+    }
+  }
+  const origin: Pt2 = [observer.x, observer.y];
+  const polygon: Pt2[] = [];
+  for (let i = 0; i < rays; i += 1) {
+    const angle = (i / rays) * Math.PI * 2;
+    const dir: Pt2 = [Math.cos(angle), Math.sin(angle)];
+    let best = maxRadius;
+    for (const [a, b] of segments) {
+      const ex = b[0] - a[0];
+      const ey = b[1] - a[1];
+      const denom = dir[0] * ey - dir[1] * ex;
+      if (Math.abs(denom) < 1e-15) continue;
+      const aox = a[0] - origin[0];
+      const aoy = a[1] - origin[1];
+      const t = (aox * ey - aoy * ex) / denom;
+      const u = (aox * dir[1] - aoy * dir[0]) / denom;
+      if (t > 1e-9 && u >= -1e-9 && u <= 1 + 1e-9 && t < best) best = t;
+    }
+    polygon.push([origin[0] + dir[0] * best, origin[1] + dir[1] * best] as Pt2);
+  }
+  const area = Math.abs(signedArea2(polygon));
+  const pts3: Pt[] = polygon.map((p) => [p[0], p[1], observer.z] as Pt);
+  const perimeter = polylineLength(pts3, true);
+  const compactness = perimeter > 0 ? (4 * Math.PI * area) / (perimeter * perimeter) : 0;
+  return {
+    curve: {
+      kind: "Curve",
+      value: { points: pts3.map(toVec3), closed: true, kind: "Polyline" as CurveData["kind"] },
+    },
+    area: fv(area),
+    perimeter: fv(perimeter),
+    compactness: fv(compactness),
+  };
+}
+
+function daylightFactorOutputs(inputs: Inputs): Record<string, PinValue> {
+  const points = vec3ListOf(inputs, "points").map(toPt);
+  let context = geomOf(inputs, "context");
+  if (context.positions.length === 0) context = geomOf(inputs, "geometry");
+  const skyRays = clampInt(int(inputs, "sky_rays", 32), 8, 128);
+  if (points.length === 0) {
+    return { values: { kind: "FloatList", value: [] }, average: fv(0) };
+  }
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  const dirs: Pt[] = [];
+  for (let i = 0; i < skyRays; i += 1) {
+    const z = (i + 0.5) / skyRays;
+    const r = Math.sqrt(Math.max(0, 1 - z * z));
+    const th = golden * i;
+    dirs.push([r * Math.cos(th), r * Math.sin(th), z] as Pt);
+  }
+  const values = points.map((p) => {
+    if (context.positions.length === 0) return 1;
+    let blocked = 0;
+    for (const dir of dirs) {
+      if (rayHitOnMesh(context, p, dir)) blocked += 1;
+    }
+    return 1 - blocked / dirs.length;
+  });
+  const average = values.reduce((sum, v) => sum + v, 0) / values.length;
+  return { values: { kind: "FloatList", value: values }, average: fv(average) };
+}
+
 export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "solid.boolean_split", "solid.chamfer_edge", "solid.ellipsoid", "solid.fillet_edge",
   "solid.pyramid", "solid.shell", "solid.tcone", "solid.tube",
@@ -3036,6 +3536,9 @@ export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "curve.shadow_footprint", "solid.code_stair_run",
   "list.cull_pattern", "list.dispatch", "list.shift", "list.weave",
   "list.jitter", "list.sub_list", "math.sun_position",
+  "solid.minimal_surface", "solid.tensile_membrane", "solid.space_frame",
+  "solid.louvre_facade", "curve.streamlines_2d", "curve.medial_axis_2d",
+  "math.viewshed_isovist", "math.daylight_factor",
 ]);
 
 export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, PinValue> | null {
@@ -3593,6 +4096,23 @@ export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, Pin
       return subListOutputs(inputs);
     case "math.sun_position":
       return sunPositionOutputs(inputs);
+    /* ---- Q-21B: form-finding & spatial analysis (220-node parity) ---- */
+    case "solid.minimal_surface":
+      return geomOut(minimalSurfaceMesh(inputs));
+    case "solid.tensile_membrane":
+      return geomOut(tensileMembraneMesh(inputs));
+    case "solid.space_frame":
+      return geomOut(spaceFrameMesh(inputs));
+    case "solid.louvre_facade":
+      return geomOut(louvreFacadeMesh(inputs));
+    case "curve.streamlines_2d":
+      return { curves: { kind: "CurveList", value: streamlines2DCurves(inputs) } };
+    case "curve.medial_axis_2d":
+      return { curves: { kind: "CurveList", value: medialAxis2DCurves(inputs) } };
+    case "math.viewshed_isovist":
+      return viewshedIsovistOutputs(inputs);
+    case "math.daylight_factor":
+      return daylightFactorOutputs(inputs);
     default:
       return null;
   }

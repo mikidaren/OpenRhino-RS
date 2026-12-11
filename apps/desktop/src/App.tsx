@@ -118,6 +118,9 @@ import {
   preloadGapFillPacks,
 } from "./rhino/lazyGapFillLoader";
 import type { ShowcaseId } from "./core/blueprint/showcase";
+/* Q-21B: type-only import (erased at build) — the runtime layer-state
+   manager is lazy-loaded via dynamic import() below. */
+import type { LayerStateEntry, SavedLayerState } from "./rhino/layerStates";
 /* Q-16B: type-only import (erased at build) — the runtime serializer is
    lazy-loaded via dynamic import() below so the entry chunk stays small. */
 import type { OpenRhinoCommentGroup } from "./core/projectIO";
@@ -533,6 +536,8 @@ export default function App() {
   const [deletedMeshIds, setDeletedMeshIds] = useState<string[]>([]);
   const [layers, setLayers] = useState<LayerState[]>(DEFAULT_LAYERS);
   const [activeLayer, setActiveLayer] = useState("Default");
+  /* Q-21B: Rhino 9 saved layer states (persisted via rhino/layerStates). */
+  const [savedLayerStates, setSavedLayerStates] = useState<SavedLayerState[]>([]);
 
   const [logs, setLogs] = useState<CommandLogEntry[]>([]);
   const [activePrompt, setActivePrompt] = useState<ActivePromptState | null>(null);
@@ -606,6 +611,8 @@ export default function App() {
   deletedMeshIdsRef.current = deletedMeshIds;
   const layersRef = useRef(layers);
   layersRef.current = layers;
+  const savedLayerStatesRef = useRef<SavedLayerState[]>([]);
+  savedLayerStatesRef.current = savedLayerStates;
   const activeLayerRef = useRef(activeLayer);
   activeLayerRef.current = activeLayer;
   const pastRef = useRef(past);
@@ -1004,7 +1011,9 @@ export default function App() {
                       ? "voronoi_pavilion"
                       : cmd === "ShowcaseDiagridTower"
                         ? "diagrid_tower"
-                        : null;
+                        : cmd === "ShowcaseTensilePavilion"
+                          ? "tensile_pavilion"
+                          : null;
       if (!id) return false;
       const { getShowcaseBlueprint } = await import("./core/blueprint/showcase");
       const showcaseGraph = getShowcaseBlueprint(id);
@@ -1053,6 +1062,9 @@ export default function App() {
           break;
         case "diagrid_tower":
           void loadShowcase("ShowcaseDiagridTower");
+          break;
+        case "tensile_pavilion":
+          void loadShowcase("ShowcaseTensilePavilion");
           break;
       }
     },
@@ -1148,6 +1160,248 @@ export default function App() {
     return sceneCurvesRef.current.filter(
       (c) => selected.has(c.id ?? "") && !hidden.has(c.id ?? "") && !locked.has(c.id ?? ""),
     );
+  }, []);
+
+  /* ---------------- Q-21B: Rhino 9 Layer State Manager ---------------- */
+  const layerStateEntriesNow = useCallback((): LayerStateEntry[] => {
+    const meshIdsByLayer = new Map<string, string[]>();
+    const curveIdsByLayer = new Map<string, string[]>();
+    const bucket = (map: Map<string, string[]>, name: string): string[] => {
+      const existing = map.get(name);
+      if (existing) return existing;
+      const created: string[] = [];
+      map.set(name, created);
+      return created;
+    };
+    for (const m of allMeshesNow()) bucket(meshIdsByLayer, m.layer || "Default").push(m.id);
+    for (const c of sceneCurvesRef.current) {
+      if (c.id) bucket(curveIdsByLayer, c.layer || "Default").push(c.id);
+    }
+    const names: string[] = [];
+    const seen = new Set<string>();
+    const note = (name: string): void => {
+      if (!seen.has(name)) {
+        seen.add(name);
+        names.push(name);
+      }
+    };
+    layersRef.current.forEach((l) => note(l.name));
+    meshIdsByLayer.forEach((_, name) => note(name));
+    curveIdsByLayer.forEach((_, name) => note(name));
+    const hiddenMeshes = new Set(hiddenMeshIdsRef.current);
+    const hiddenCurves = new Set(hiddenCurveIdsRef.current);
+    const lockedMeshes = new Set(lockedMeshIdsRef.current);
+    const lockedCurves = new Set(lockedCurveIdsRef.current);
+    return names.map((name) => {
+      const meshIds = meshIdsByLayer.get(name) ?? [];
+      const curveIds = curveIdsByLayer.get(name) ?? [];
+      const ids = [...meshIds, ...curveIds];
+      const known = layersRef.current.find((l) => l.name === name);
+      return {
+        name,
+        visible:
+          ids.length === 0
+            ? true
+            : meshIds.some((id) => !hiddenMeshes.has(id)) || curveIds.some((id) => !hiddenCurves.has(id)),
+        locked:
+          ids.length > 0
+            && meshIds.every((id) => lockedMeshes.has(id))
+            && curveIds.every((id) => lockedCurves.has(id)),
+        color: rgbCss(known?.color ?? ([170, 182, 194] as [number, number, number])),
+      };
+    });
+  }, [allMeshesNow]);
+
+  const applyLayerStateEntries = useCallback(
+    (entries: readonly LayerStateEntry[]) => {
+      if (entries.length === 0) return;
+      const parseHex = (hex: string): [number, number, number] | null => {
+        const m = hex.trim().match(/^#([0-9a-f]{6})$/i);
+        if (!m) return null;
+        const n = Number.parseInt(m[1] as string, 16);
+        return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+      };
+      const meshes = allMeshesNow();
+      const curves = sceneCurvesRef.current;
+      const nextLayers = layersRef.current.map((l) => ({ ...l }));
+      const hiddenMeshes = new Set(hiddenMeshIdsRef.current);
+      const hiddenCurves = new Set(hiddenCurveIdsRef.current);
+      const lockedMeshes = new Set(lockedMeshIdsRef.current);
+      const lockedCurves = new Set(lockedCurveIdsRef.current);
+      for (const entry of entries) {
+        const color = parseHex(entry.color);
+        const idx = nextLayers.findIndex((l) => l.name === entry.name);
+        if (idx >= 0) {
+          if (color) nextLayers[idx] = { name: nextLayers[idx]?.name as string, color };
+        } else {
+          nextLayers.push({ name: entry.name, color: color ?? ([170, 182, 194] as [number, number, number]) });
+        }
+        const meshIds = meshes.filter((m) => (m.layer || "Default") === entry.name).map((m) => m.id);
+        const curveIds = curves
+          .filter((c) => (c.layer || "Default") === entry.name && c.id)
+          .map((c) => c.id as string);
+        for (const id of meshIds) {
+          if (entry.visible) hiddenMeshes.delete(id);
+          else hiddenMeshes.add(id);
+          if (entry.locked) lockedMeshes.add(id);
+          else lockedMeshes.delete(id);
+        }
+        for (const id of curveIds) {
+          if (entry.visible) hiddenCurves.delete(id);
+          else hiddenCurves.add(id);
+          if (entry.locked) lockedCurves.add(id);
+          else lockedCurves.delete(id);
+        }
+      }
+      commit({
+        layers: nextLayers,
+        hiddenMeshIds: [...hiddenMeshes],
+        hiddenCurveIds: [...hiddenCurves],
+        lockedMeshIds: [...lockedMeshes],
+        lockedCurveIds: [...lockedCurves],
+        selectedMeshIds: selectedMeshIdsRef.current.filter((id) => !lockedMeshes.has(id)),
+        selectedCurveIds: selectedCurveIdsRef.current.filter((id) => !lockedCurves.has(id)),
+      });
+    },
+    [allMeshesNow, commit],
+  );
+
+  /**
+   * `LayerStateManager` / `SaveLayerState` / `RestoreLayerState`, handled
+   * in App BEFORE every lazy gap-fill pack via a dynamic import of
+   * ./rhino/layerStates (keeps the manager out of the entry chunk).
+   * Bare LayerStateManager opens the Layers dock; with a state name it
+   * restores that state (saved or built-in preset). Options: Action=
+   * Save|Restore|Delete|Rename, Name=/State=, NewName= (rename).
+   */
+  const handleLayerStateCommand = useCallback(
+    async (
+      rawName: string,
+      rawArgs: string,
+      options?: Record<string, string>,
+    ): Promise<boolean> => {
+      const cmd = rawName.trim().toLowerCase().replace(/^_+/, "");
+      if (cmd !== "layerstatemanager" && cmd !== "savelayerstate" && cmd !== "restorelayerstate") {
+        return false;
+      }
+      const mod = await import("./rhino/layerStates");
+      const opt = (aliases: string[]): string =>
+        (options ? findOptString(options, aliases) : "") ?? "";
+      let argName = opt(["Name", "State", "LayerState", "LayerStateName"]);
+      if (!argName) {
+        let rest = (rawArgs ?? "").trim();
+        rest = rest.replace(new RegExp(`^!?${cmd}\\s+`, "i"), "").trim();
+        const named = /\b(?:name|state)\s*=\s*("[^"]+"|'[^']+'|\S+)/i.exec(rest);
+        if (named?.[1]) {
+          argName = named[1].replace(/^["']|["']$/g, "");
+        } else {
+          const bare = rest.replace(/\s+\w+=\S+$/, "").trim();
+          argName = bare.replace(/^["']|["']$/g, "").trim();
+        }
+      }
+      const actionOpt = opt(["Action", "Mode"]).trim().toLowerCase();
+      const canonical: Record<string, string> = {
+        layerstatemanager: "LayerStateManager",
+        savelayerstate: "SaveLayerState",
+        restorelayerstate: "RestoreLayerState",
+      };
+      const displayName = canonical[cmd] as string;
+      const persistStates = (next: SavedLayerState[]): SavedLayerState[] => {
+        savedLayerStatesRef.current = next;
+        setSavedLayerStates(next);
+        mod.persistLayerStates(next);
+        return next;
+      };
+      const openManager = (): void => {
+        setDockTab("layers");
+        setRightDockOpen(true);
+        const known = savedLayerStatesRef.current.map((s) => s.name);
+        log(
+          "result",
+          `Layer State Manager: ${known.length} saved state(s) (${known.join(", ") || "none"}) ` +
+            `plus presets ${mod.BUILT_IN_LAYER_STATE_NAMES.join(", ")}. ` +
+            "Use SaveLayerState <name> / RestoreLayerState <name> or the Layers dock.",
+        );
+      };
+      const action =
+        actionOpt ||
+        (cmd === "savelayerstate" ? "save" : cmd === "restorelayerstate" ? "restore" : argName ? "restore" : "open");
+      if (action === "save") {
+        let name = argName;
+        if (!name) {
+          let n = savedLayerStatesRef.current.length + 1;
+          const taken = new Set(savedLayerStatesRef.current.map((s) => s.name.toLowerCase()));
+          while (taken.has(`layer state ${n}`)) n += 1;
+          name = `Layer State ${n}`;
+        }
+        const created = mod.createLayerState(name, layerStateEntriesNow());
+        persistStates(mod.saveLayerState(savedLayerStatesRef.current, created));
+        log("result", `${displayName}: saved layer state "${created.name}" (${created.layers.length} layer(s)).`);
+        return true;
+      }
+      if (action === "delete") {
+        if (!argName) {
+          log("error", `${displayName}: no layer state name given (Name=<name> or a bare name argument).`);
+          return true;
+        }
+        persistStates(mod.deleteLayerState(savedLayerStatesRef.current, argName));
+        log("result", `${displayName}: deleted layer state "${argName}".`);
+        return true;
+      }
+      if (action === "rename") {
+        const newName = opt(["NewName", "NewStateName", "To"]);
+        if (!argName || !newName) {
+          log("error", `${displayName}: rename needs the current name and NewName=<new name>.`);
+          return true;
+        }
+        persistStates(mod.renameLayerState(savedLayerStatesRef.current, argName, newName));
+        log("result", `${displayName}: renamed layer state "${argName}" to "${newName}".`);
+        return true;
+      }
+      if (action === "restore") {
+        if (!argName) {
+          openManager();
+          return true;
+        }
+        const entries = layerStateEntriesNow();
+        const state =
+          mod.getLayerState(savedLayerStatesRef.current, argName) ??
+          mod.builtInLayerState(argName, entries);
+        if (!state) {
+          log(
+            "error",
+            `${displayName}: layer state "${argName}" not found. Saved: ` +
+              `${savedLayerStatesRef.current.map((s) => s.name).join(", ") || "(none)"}; ` +
+              `presets: ${mod.BUILT_IN_LAYER_STATE_NAMES.join(", ")}.`,
+          );
+          return true;
+        }
+        applyLayerStateEntries(mod.restoreLayerState(state, entries));
+        log("result", `${displayName}: restored layer state "${state.name}" (${state.layers.length} layer(s)).`);
+        return true;
+      }
+      openManager();
+      return true;
+    },
+    [applyLayerStateEntries, layerStateEntriesNow, log],
+  );
+
+  /* Q-21B: reload persisted layer states once (dynamic import). */
+  useEffect(() => {
+    let cancelled = false;
+    void import("./rhino/layerStates")
+      .then((m) => {
+        if (cancelled) return;
+        const loaded = m.loadLayerStates();
+        if (loaded.length > 0) {
+          savedLayerStatesRef.current = loaded;
+          setSavedLayerStates(loaded);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const resolveSelectedCurve = useCallback((): CurveData | null => {
@@ -2435,6 +2689,13 @@ export default function App() {
          `SunOff` closes it — none of this may be delegated to a lazy pack
          that can only log. ----*/
       if (applySunStudyCommand(name)) {
+        return;
+      }
+
+      /*---- Q-21B: Rhino 9 Layer State Manager commands, handled in App
+         BEFORE every lazy gap-fill pack via dynamic import of
+         ./rhino/layerStates so the entry chunk stays small. ----*/
+      if (await handleLayerStateCommand(name, parsed.rawArgs, options)) {
         return;
       }
 
@@ -7341,7 +7602,8 @@ export default function App() {
         name === "ShowcaseCatenaryPavilion" ||
         name === "ShowcaseMultipipeCanopy" ||
         name === "ShowcaseVoronoiPavilion" ||
-        name === "ShowcaseDiagridTower"
+        name === "ShowcaseDiagridTower" ||
+        name === "ShowcaseTensilePavilion"
       ) {
         await loadShowcase(name);
         return;
@@ -7484,7 +7746,9 @@ export default function App() {
                       ? "ShowcaseVoronoiPavilion"
                       : showcaseToken.toLowerCase() === "showcasediagridtower"
                         ? "ShowcaseDiagridTower"
-                        : null;
+                        : showcaseToken.toLowerCase() === "showcasetensilepavilion"
+                          ? "ShowcaseTensilePavilion"
+                          : null;
       if (showcaseCmd) {
         log("command", text);
         setLastCommand(showcaseCmd);
@@ -7542,6 +7806,28 @@ export default function App() {
         setLastCommand("Sun");
         return;
       }
+      /* Q-21B: LayerStateManager / SaveLayerState / RestoreLayerState are
+         not catalog entries, so intercept them before catalog resolution
+         (exactly like SunOn/SunOff above). */
+      {
+        const layerToken = showcaseToken.toLowerCase().replace(/^_+/, "").replace(/^!/, "");
+        if (
+          layerToken === "layerstatemanager" ||
+          layerToken === "savelayerstate" ||
+          layerToken === "restorelayerstate"
+        ) {
+          log("command", text);
+          setLastCommand(
+            layerToken === "layerstatemanager"
+              ? "LayerStateManager"
+              : layerToken === "savelayerstate"
+                ? "SaveLayerState"
+                : "RestoreLayerState",
+          );
+          await handleLayerStateCommand(showcaseToken, text.slice(showcaseToken.length).trim());
+          return;
+        }
+      }
       const parsed = resolveCommandInput(text, rhinoOptionsRef.current.customAliases);
       if (!parsed) {
         const firstToken = text.split(/\s+/)[0] ?? text;
@@ -7572,7 +7858,7 @@ export default function App() {
       setLastCommand(parsed.spec.name);
       await executeParsed(toExecute);
     },
-    [allMeshesNow, applySunStudyCommand, executeParsed, loadShowcase, log, repeatLast],
+    [allMeshesNow, applySunStudyCommand, executeParsed, handleLayerStateCommand, loadShowcase, log, repeatLast],
   );
 
   /* Q-18B: Rhino macro entry point. A submitted line may be a whole
@@ -8615,6 +8901,46 @@ export default function App() {
     log("result", "All layers unlocked.");
   };
 
+  /* Q-21B: RhinoLayerPanel layer-state callbacks (dynamic import keeps
+     the manager out of the entry chunk). */
+  const handleSaveLayerState = (name: string) => {
+    void (async () => {
+      const mod = await import("./rhino/layerStates");
+      const created = mod.createLayerState(name, layerStateEntriesNow());
+      const next = mod.saveLayerState(savedLayerStatesRef.current, created);
+      savedLayerStatesRef.current = next;
+      setSavedLayerStates(next);
+      mod.persistLayerStates(next);
+      log("result", `Saved layer state "${created.name}" (${created.layers.length} layer(s)).`);
+    })();
+  };
+
+  const handleRestoreLayerState = (name: string) => {
+    void (async () => {
+      const mod = await import("./rhino/layerStates");
+      const entries = layerStateEntriesNow();
+      const state =
+        mod.getLayerState(savedLayerStatesRef.current, name) ?? mod.builtInLayerState(name, entries);
+      if (!state) {
+        log("error", `Layer state "${name}" not found.`);
+        return;
+      }
+      applyLayerStateEntries(mod.restoreLayerState(state, entries));
+      log("result", `Restored layer state "${state.name}" (${state.layers.length} layer(s)).`);
+    })();
+  };
+
+  const handleDeleteLayerState = (name: string) => {
+    void (async () => {
+      const mod = await import("./rhino/layerStates");
+      const next = mod.deleteLayerState(savedLayerStatesRef.current, name);
+      savedLayerStatesRef.current = next;
+      setSavedLayerStates(next);
+      mod.persistLayerStates(next);
+      log("result", `Deleted layer state "${name}".`);
+    })();
+  };
+
   const selectLayerObjects = (name: string) => {
     const info = layerInfos.find((l) => l.name === name);
     if (!info) return;
@@ -9117,6 +9443,10 @@ export default function App() {
                   onShowAll={showAllLayers}
                   onUnlockAll={unlockAllLayers}
                   onSelectLayerObjects={selectLayerObjects}
+                  layerStates={savedLayerStates}
+                  onSaveLayerState={handleSaveLayerState}
+                  onRestoreLayerState={handleRestoreLayerState}
+                  onDeleteLayerState={handleDeleteLayerState}
                 />
                 </Suspense>
               )}
