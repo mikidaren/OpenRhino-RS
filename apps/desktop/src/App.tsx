@@ -573,7 +573,7 @@ export default function App() {
   /* Q-24B: Plug-in Manager open state + enabled plug-in count for the
      status-bar Plugins chip (officials default to enabled = 5). */
   const [pluginManagerOpen, setPluginManagerOpen] = useState(false);
-  const [enabledPluginCount, setEnabledPluginCount] = useState(7);
+  const [enabledPluginCount, setEnabledPluginCount] = useState(8);
 
   const [logs, setLogs] = useState<CommandLogEntry[]>([]);
   const [activePrompt, setActivePrompt] = useState<ActivePromptState | null>(null);
@@ -1068,7 +1068,9 @@ export default function App() {
                                       ? "concert_hall_acoustics"
                                       : cmd === "ShowcaseFifteenMinDistrict" || cmd === "fifteen_min_district"
                                         ? "fifteen_min_district"
-                                        : null;
+                                        : cmd === "ShowcaseKineticFacadeTower" || cmd === "kinetic_facade_tower"
+                                          ? "kinetic_facade_tower"
+                                          : null;
       if (!id) return false;
       const { getShowcaseBlueprint } = await import("./core/blueprint/showcase");
       const showcaseGraph = getShowcaseBlueprint(id);
@@ -1144,6 +1146,9 @@ export default function App() {
           break;
         case "fifteen_min_district":
           void loadShowcase("ShowcaseFifteenMinDistrict");
+          break;
+        case "kinetic_facade_tower":
+          void loadShowcase("ShowcaseKineticFacadeTower");
           break;
       }
     },
@@ -1746,7 +1751,12 @@ export default function App() {
       const isTodMasterplan = cmd === "todmasterplan";
       const isTransitCorridor = cmd === "transitcorridor";
       const isShowcaseFifteenMinDistrict = cmd === "showcasefifteenmindistrict";
-      if (!isManager && !isCluster && !isUna && !isOptimize && !isFloorplan && !isVga && !isSolarRadiation && !isWindCanyon && !isSolarCourtyard && !isEgressAnalyze && !isDaylightDepth && !isTowerCorePlan && !isParkingLayout && !isShowcaseTowerCorePlan && !isTrussFea && !isFunicularVault && !isTimberGridshell && !isTopoOptCantilever && !isEmbodiedCarbon && !isShowcaseFunicularVault && !isSabineRt60 && !isAuditoriumRaytrace && !isConcertHall && !isAcousticCanopy && !isShowcaseConcertHallAcoustics && !isWalkshedIsochrone && !isLandUseEntropy && !isTodMasterplan && !isTransitCorridor && !isShowcaseFifteenMinDistrict) return false;
+      const isAdaptiveShading = cmd === "adaptiveshading";
+      const isRoboticToolpath = cmd === "robotictoolpath";
+      const isKineticOrigamiFacade = cmd === "kineticorigamifacade";
+      const isRoboticTimberPavilion = cmd === "robotictimberpavilion";
+      const isShowcaseKineticFacadeTower = cmd === "showcasekineticfacadetower";
+      if (!isManager && !isCluster && !isUna && !isOptimize && !isFloorplan && !isVga && !isSolarRadiation && !isWindCanyon && !isSolarCourtyard && !isEgressAnalyze && !isDaylightDepth && !isTowerCorePlan && !isParkingLayout && !isShowcaseTowerCorePlan && !isTrussFea && !isFunicularVault && !isTimberGridshell && !isTopoOptCantilever && !isEmbodiedCarbon && !isShowcaseFunicularVault && !isSabineRt60 && !isAuditoriumRaytrace && !isConcertHall && !isAcousticCanopy && !isShowcaseConcertHallAcoustics && !isWalkshedIsochrone && !isLandUseEntropy && !isTodMasterplan && !isTransitCorridor && !isShowcaseFifteenMinDistrict && !isAdaptiveShading && !isRoboticToolpath && !isKineticOrigamiFacade && !isRoboticTimberPavilion && !isShowcaseKineticFacadeTower) return false;
       const parsedOpts: Record<string, string> = { ...(options ?? {}) };
       for (const match of rawArgs.matchAll(/([A-Za-z_][\w]*)=([^\s;]+)/g)) {
         const key = match[1] as string;
@@ -1792,6 +1802,10 @@ export default function App() {
         if (!registry.has("urban-15min-city")) {
           const u15 = await import("./plugins/urban15MinCityPlugin");
           registry.register(u15.urban15MinPlugin);
+        }
+        if (!registry.has("adaptive-facade-robotics")) {
+          const afr = await import("./plugins/adaptiveFacadeRoboticsPlugin");
+          registry.register(afr.adaptiveFacadeRoboticsPlugin);
         }
       };
       if (isManager) {
@@ -2055,6 +2069,88 @@ export default function App() {
       }
       if (isShowcaseFifteenMinDistrict) {
         await loadShowcase("fifteen_min_district");
+        return true;
+      }
+      if (isShowcaseKineticFacadeTower) {
+        await loadShowcase("kinetic_facade_tower");
+        return true;
+      }
+      if (isAdaptiveShading || isRoboticToolpath || isKineticOrigamiFacade || isRoboticTimberPavilion) {
+        await registerOfficials();
+        if (!registry.isEnabled("adaptive-facade-robotics")) {
+          log("error", "Adaptive Facade & Robotics plug-in is disabled — enable it in the Plug-in Manager (PlugInManager).");
+          return true;
+        }
+        const afr = await import("./plugins/adaptiveFacadeRoboticsPlugin");
+        if (isAdaptiveShading) {
+          const r = afr.computeAdaptiveShadingSolar({
+            facadeW: optNum(["Width"], 24),
+            facadeH: optNum(["Height"], 18),
+            cols: Math.trunc(optNum(["Cols"], 16)),
+            rows: Math.trunc(optNum(["Rows"], 12)),
+            sunAltDeg: optNum(["SunAlt"], 42),
+            sunAzDeg: optNum(["SunAz"], 180),
+            targetLux: optNum(["TargetLux"], 450),
+          });
+          finishCreatedMesh(r.heatmapMesh, "Adaptive Shading Lux Heatmap");
+          log(
+            "result",
+            `AdaptiveShading: unshadedShgcKw ${r.unshadedShgcKw.toFixed(2)}, shadedShgcKw ${r.shadedShgcKw.toFixed(2)}, ` +
+              `coolingSavingsPct ${r.coolingSavingsPct.toFixed(1)}%, daylightAutonomyPct ${r.daylightAutonomyPct.toFixed(1)}% ` +
+              `(target ${optNum(["TargetLux"], 450)} lux) — lux heatmap added to the scene.`,
+          );
+          return true;
+        }
+        if (isRoboticToolpath) {
+          const r = afr.computeRoboticTimberToolpath({
+            spanM: optNum(["Span"], 8),
+            bayCount: Math.trunc(optNum(["Bays"], 10)),
+            beamDepth: optNum(["Depth"], 2.4),
+            kerfMm: optNum(["KerfMm", "Kerf"], 3),
+            feedRateMmS: optNum(["FeedRate"], 1200),
+          });
+          for (const curve of r.toolpaths) finishCreatedCurve(curve, curve.name || "Robot Toolpath");
+          log(
+            "result",
+            `RoboticToolpath: totalCutLengthM ${r.totalCutLengthM.toFixed(2)}, jointCount ${r.jointCount}, ` +
+              `cycleTimeMin ${r.cycleTimeMin.toFixed(1)}, wasteRatioPct ${r.wasteRatioPct.toFixed(1)} — toolpath curves added to the scene.`,
+          );
+          return true;
+        }
+        if (isKineticOrigamiFacade) {
+          const r = afr.generateKineticOrigamiFacade({
+            facadeW: optNum(["Width"], 24),
+            facadeH: optNum(["Height"], 18),
+            cols: Math.trunc(optNum(["Cols"], 14)),
+            rows: Math.trunc(optNum(["Rows"], 10)),
+            sunAltDeg: optNum(["SunAlt"], 42),
+            sunAzDeg: optNum(["SunAz"], 180),
+          });
+          finishCreatedMesh(r.mesh, "Kinetic Origami Facade");
+          finishCreatedMesh(r.heatmapMesh, "Kinetic Facade Shading Heatmap");
+          for (const ray of r.sunRays) finishCreatedCurve(ray, ray.name || "Sun Ray");
+          log(
+            "result",
+            `KineticOrigamiFacade: panelCount ${r.panelCount}, coolingSavingsPct ${r.coolingSavingsPct.toFixed(1)}%, ` +
+              `meanApertureRatio ${r.meanApertureRatio.toFixed(3)} — facade, shading heatmap and sun rays added to the scene.`,
+          );
+          return true;
+        }
+        const r = afr.generateRoboticTimberPavilion({
+          spanX: optNum(["SpanX"], 16),
+          spanY: optNum(["SpanY"], 16),
+          rise: optNum(["Rise"], 5.5),
+          rings: Math.trunc(optNum(["Rings"], 6)),
+          sectors: Math.trunc(optNum(["Sectors"], 16)),
+        });
+        finishCreatedMesh(r.mesh, "Robotic Timber Pavilion");
+        finishCreatedMesh(r.heatmapMesh, "Timber Pavilion Utilization Heatmap");
+        for (const curve of r.toolpaths) finishCreatedCurve(curve, curve.name || "Timber Toolpath");
+        log(
+          "result",
+          `RoboticTimberPavilion: cassetteCount ${r.cassetteCount}, totalCutLengthM ${r.totalCutLengthM.toFixed(2)}, ` +
+            `timberVolumeM3 ${r.timberVolumeM3.toFixed(2)} — pavilion, utilization heatmap and toolpaths added to the scene.`,
+        );
         return true;
       }
       if (isSabineRt60 || isAuditoriumRaytrace || isConcertHall || isAcousticCanopy) {
@@ -8446,7 +8542,8 @@ export default function App() {
         name === "ShowcaseTowerCorePlan" ||
         name === "ShowcaseFunicularVault" ||
         name === "ShowcaseConcertHallAcoustics" ||
-        name === "ShowcaseFifteenMinDistrict"
+        name === "ShowcaseFifteenMinDistrict" ||
+        name === "ShowcaseKineticFacadeTower"
       ) {
         await loadShowcase(name);
         return;
@@ -8606,7 +8703,9 @@ export default function App() {
                                       ? "ShowcaseConcertHallAcoustics"
                                       : showcaseToken.toLowerCase() === "showcasefifteenmindistrict"
                                         ? "ShowcaseFifteenMinDistrict"
-                                        : null;
+                                        : showcaseToken.toLowerCase() === "showcasekineticfacadetower"
+                                          ? "ShowcaseKineticFacadeTower"
+                                          : null;
       if (showcaseCmd) {
         log("command", text);
         setLastCommand(showcaseCmd);
@@ -8726,7 +8825,12 @@ export default function App() {
           pluginToken === "landuseentropy" ||
           pluginToken === "todmasterplan" ||
           pluginToken === "transitcorridor" ||
-          pluginToken === "showcasefifteenmindistrict"
+          pluginToken === "showcasefifteenmindistrict" ||
+          pluginToken === "adaptiveshading" ||
+          pluginToken === "robotictoolpath" ||
+          pluginToken === "kineticorigamifacade" ||
+          pluginToken === "robotictimberpavilion" ||
+          pluginToken === "showcasekineticfacadetower"
         ) {
           log("command", text);
           setLastCommand(showcaseToken);

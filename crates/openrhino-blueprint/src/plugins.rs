@@ -147,6 +147,7 @@ pub fn builtin_plugins() -> Vec<PluginManifest> {
         structural_karamba_plugin(),
         acoustics_odeon_plugin(),
         urban_15min_city_plugin(),
+        adaptive_facade_robotics_plugin(),
     ]
 }
 
@@ -354,6 +355,36 @@ pub fn urban_15min_city_plugin() -> PluginManifest {
     }
 }
 
+/// Built-in Adaptive Kinetic Facade & Robotic Timber plugin manifest
+/// (ETH Zurich Gramazio Kohler Research adaptive solar shading,
+/// ICD Stuttgart BUGA Wood Pavilion robotic timber fabrication, and
+/// ASHRAE 90.1 Adaptive Solar Shading kinetic origami facades and
+/// segmented robotic timber pavilions).
+pub fn adaptive_facade_robotics_plugin() -> PluginManifest {
+    PluginManifest {
+        id: "adaptive-facade-robotics".to_string(),
+        name: "Adaptive Kinetic Facade & Robotic Timber (ETH / ICD Stuttgart)".to_string(),
+        version: "1.0.0".to_string(),
+        author: "OpenRhino Adaptive Facade Lab (ETH Gramazio Kohler / ICD Stuttgart)".to_string(),
+        reference_url: "https://gkr.arch.ethz.ch/".to_string(),
+        category: "Adaptive Facade & Robotic Fabrication".to_string(),
+        description: "Adaptive kinetic facade and robotic timber fabrication after ETH Zurich Gramazio Kohler Research and the ICD Stuttgart BUGA Wood Pavilion: ASHRAE 90.1 Adaptive Solar Shading louver solar-load and cooling analysis, 6-axis robotic timber CNC finger-joint toolpaths, responsive kinetic origami facades and segmented robotic timber pavilions.".to_string(),
+        node_kinds: vec![
+            "math.adaptive_shading_solar".to_string(),
+            "math.robotic_timber_toolpath".to_string(),
+            "solid.kinetic_origami_facade".to_string(),
+            "solid.robotic_timber_pavilion".to_string(),
+        ],
+        commands: vec![
+            "AdaptiveShading".to_string(),
+            "RoboticToolpath".to_string(),
+            "KineticOrigamiFacade".to_string(),
+            "RoboticTimberPavilion".to_string(),
+        ],
+        enabled_by_default: true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,10 +405,10 @@ mod tests {
     }
 
     #[test]
-    fn builtin_registry_has_seven_plugins() {
+    fn builtin_registry_has_eight_plugins() {
         let registry = PluginRegistry::with_builtin_plugins();
-        assert_eq!(registry.list().len(), 7);
-        assert_eq!(registry.len(), 7);
+        assert_eq!(registry.list().len(), 8);
+        assert_eq!(registry.len(), 8);
         assert!(!registry.is_empty());
     }
 
@@ -459,7 +490,8 @@ mod tests {
         assert!(registry.is_enabled("structural-karamba"));
         assert!(registry.is_enabled("acoustics-odeon"));
         assert!(registry.is_enabled("urban-15min-city"));
-        assert_eq!(registry.enabled_count(), 7);
+        assert!(registry.is_enabled("adaptive-facade-robotics"));
+        assert_eq!(registry.enabled_count(), 8);
         assert!(mit_una_urban_plugin().enabled_by_default);
         assert!(ucl_depthmapx_syntax_plugin().enabled_by_default);
         assert!(urban_microclimate_plugin().enabled_by_default);
@@ -467,6 +499,7 @@ mod tests {
         assert!(structural_karamba_plugin().enabled_by_default);
         assert!(acoustics_odeon_plugin().enabled_by_default);
         assert!(urban_15min_city_plugin().enabled_by_default);
+        assert!(adaptive_facade_robotics_plugin().enabled_by_default);
     }
 
     #[test]
@@ -557,7 +590,8 @@ mod tests {
         assert!(!registry.register(structural_karamba_plugin()));
         assert!(!registry.register(acoustics_odeon_plugin()));
         assert!(!registry.register(urban_15min_city_plugin()));
-        assert_eq!(registry.list().len(), 7);
+        assert!(!registry.register(adaptive_facade_robotics_plugin()));
+        assert_eq!(registry.list().len(), 8);
     }
 
     #[test]
@@ -918,6 +952,76 @@ mod tests {
         assert!(kinds.contains(&"solid.acoustic_canopy_array"));
         assert_eq!(active.len(), node_catalog().len() - 4);
         assert!(registry.set_enabled("urban-15min-city", true));
+        assert_eq!(registry.active_node_catalog().len(), node_catalog().len());
+    }
+
+    #[test]
+    fn builtin_adaptive_facade_robotics_identity_and_reference() {
+        let registry = PluginRegistry::with_builtin_plugins();
+        let plugin = registry
+            .get("adaptive-facade-robotics")
+            .expect("adaptive facade robotics plugin");
+        assert_eq!(
+            plugin.name,
+            "Adaptive Kinetic Facade & Robotic Timber (ETH / ICD Stuttgart)"
+        );
+        assert_eq!(plugin.version, "1.0.0");
+        assert_eq!(
+            plugin.author,
+            "OpenRhino Adaptive Facade Lab (ETH Gramazio Kohler / ICD Stuttgart)"
+        );
+        assert_eq!(plugin.reference_url, "https://gkr.arch.ethz.ch/");
+        assert_eq!(plugin.category, "Adaptive Facade & Robotic Fabrication");
+        assert!(plugin.description.contains("ETH Zurich Gramazio Kohler Research"));
+        assert!(plugin.description.contains("ICD Stuttgart BUGA Wood Pavilion"));
+        assert!(plugin.description.contains("ASHRAE 90.1 Adaptive Solar Shading"));
+        assert!(plugin.enabled_by_default);
+        assert!(registry.is_enabled("adaptive-facade-robotics"));
+    }
+
+    #[test]
+    fn builtin_adaptive_facade_robotics_nodes_and_commands_exact() {
+        let plugin = adaptive_facade_robotics_plugin();
+        assert_eq!(
+            plugin.node_kinds,
+            vec![
+                "math.adaptive_shading_solar".to_string(),
+                "math.robotic_timber_toolpath".to_string(),
+                "solid.kinetic_origami_facade".to_string(),
+                "solid.robotic_timber_pavilion".to_string(),
+            ]
+        );
+        assert_eq!(
+            plugin.commands,
+            vec![
+                "AdaptiveShading".to_string(),
+                "RoboticToolpath".to_string(),
+                "KineticOrigamiFacade".to_string(),
+                "RoboticTimberPavilion".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn adaptive_facade_robotics_plugin_owns_nodes_and_disables_cleanly() {
+        let mut registry = PluginRegistry::with_builtin_plugins();
+        for kind in [
+            "math.adaptive_shading_solar",
+            "math.robotic_timber_toolpath",
+            "solid.kinetic_origami_facade",
+            "solid.robotic_timber_pavilion",
+        ] {
+            let owner = registry.plugin_for_node(kind).expect("owner");
+            assert_eq!(owner.id, "adaptive-facade-robotics", "{kind}");
+        }
+        assert!(registry.set_enabled("adaptive-facade-robotics", false));
+        let active = registry.active_node_catalog();
+        let kinds: Vec<&str> = active.iter().map(|s| s.kind.as_str()).collect();
+        assert!(!kinds.contains(&"math.adaptive_shading_solar"));
+        assert!(!kinds.contains(&"solid.robotic_timber_pavilion"));
+        assert!(kinds.contains(&"solid.transit_corridor_blocks"));
+        assert_eq!(active.len(), node_catalog().len() - 4);
+        assert!(registry.set_enabled("adaptive-facade-robotics", true));
         assert_eq!(registry.active_node_catalog().len(), node_catalog().len());
     }
 }

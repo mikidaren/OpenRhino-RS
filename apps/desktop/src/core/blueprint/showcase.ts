@@ -31,7 +31,8 @@ export type ShowcaseId =
   | "tower_core_plan"
   | "funicular_vault"
   | "concert_hall_acoustics"
-  | "fifteen_min_district";
+  | "fifteen_min_district"
+  | "kinetic_facade_tower";
 
 /* ------------------------------------------------------------------ */
 /* Tiny graph builder so the four demos stay terse and wire-safe      */
@@ -1721,6 +1722,50 @@ export function buildFifteenMinDistrictShowcase(): BlueprintGraph {
   );
 }
 
+/* ===================================================================== */
+/* 17. Q-31B-Core Kinetic Facade Tower: solid.kinetic_origami_facade      */
+/*     (adaptive facade geometry + Turbo solar heatmap + sun rays)       */
+/* ===================================================================== */
+
+export function buildKineticFacadeTowerShowcase(): BlueprintGraph {
+  const b = createBuilder();
+  const vps: string[] = [];
+  const addViewport = (id: string, label: string, layer: string, r: number, g: number, bl: number, src: string): void => {
+    vps.push(viewport(b, id, 2400, label, label, layer, r, g, bl));
+    b.wire(src, "geometry", id, "geometry");
+  };
+
+  // Kinetic origami facade tower skin (42 x 28 m, 10 x 7 panels, sun 38 deg / 145 deg).
+  b.node("facade", "solid.kinetic_origami_facade", 900, null, {
+    facade_w: fv(42),
+    facade_h: fv(28),
+    cols: iv(10),
+    rows: iv(7),
+    sun_alt_deg: fv(38),
+    sun_az_deg: fv(145),
+  });
+  const facadeCol = coloured(b, "facade_color", 1200, "facade", "geometry", 192, 206, 218, "KineticOrigamiFacade");
+  const facadePbr = pbr(b, "facade_pbr", 1350, facadeCol, "geometry", 0.9, 0.6, 0.05, "KineticOrigamiFacade");
+  addViewport("vp_facade", "KineticOrigamiFacade", "Adaptive Facade", 192, 206, 218, facadePbr);
+
+  // Turbo solar shading heatmap emitted by the same node.
+  const hmCol = coloured(b, "facade_heatmap_color", 1200, "facade", "heatmap", 249, 115, 22, "FacadeSolarLoadHeatmap");
+  const hmPbr = pbr(b, "facade_heatmap_pbr", 1350, hmCol, "geometry", 0.85, 0.5, 0, "FacadeSolarLoadHeatmap");
+  addViewport("vp_facade_heatmap", "FacadeSolarLoadHeatmap", "Analysis", 249, 115, 22, hmPbr);
+
+  // output.curve: preview the solar incidence rays themselves.
+  b.node("vp_sun_rays", "output.curve_preview", 2400, "SolarIncidenceRays", {});
+  b.wire("facade", "sun_rays", "vp_sun_rays", "curve");
+  vps.push("vp_sun_rays");
+
+  b.execChain(vps);
+  return toGraph(
+    "showcase_v9_kinetic_facade_tower",
+    "Kinetic Facade Tower — a Q-31B-Core solid.kinetic_origami_facade adaptive tower skin (42 x 28 m, 10 x 7 panels, sun 38 deg / 145 deg) with its Turbo solar-load heatmap and 3D solar incidence rays previewed alongside.",
+    b,
+  );
+}
+
 export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
   switch (id) {
     case "kinetic":
@@ -1755,5 +1800,7 @@ export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
       return buildConcertHallAcousticsShowcase();
     case "fifteen_min_district":
       return buildFifteenMinDistrictShowcase();
+    case "kinetic_facade_tower":
+      return buildKineticFacadeTowerShowcase();
   }
 }

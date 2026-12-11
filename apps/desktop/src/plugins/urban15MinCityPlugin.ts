@@ -217,14 +217,14 @@ export function generateTodDistrictMasterplan(opts: TodDistrictOptions = {}): To
   const coverage = 0.62;
   const builtFraction = built.length / Math.max(1, cells.length);
   const avgFloors = targetFar / Math.max(0.05, coverage * builtFraction);
-  const parts: TriMeshData[] = [bx(siteW, siteD, 0.3, cx, cy, 0.15)]; // ground plate
+  const parts: TriMeshData[] = [bx(siteW, siteD, 0.3, cx, cy, -0.15)]; // ground plate (top z=0, below heatmap z=0.25)
   let totalGfaM2 = 0;
   for (let i = 0; i < cells.length; i += 1) {
     const c = cells[i] as Cell;
-    if (parkSet.has(i)) { parts.push(bx(cellW * 0.8, cellD * 0.8, 0.5, c.x, c.y, 0.55)); continue; }
+    if (parkSet.has(i)) { parts.push(bx(cellW * 0.8, cellD * 0.8, 0.15, c.x, c.y, 0.075)); continue; }
     const floors = clamp(Math.round(avgFloors * weight(c.dNorm) / Math.max(1e-9, meanWeight)), 1, 36);
     const fw = cellW * coverage, fd = cellD * coverage;
-    parts.push(bx(fw, fd, floors * FLOOR_H, c.x, c.y, floors * FLOOR_H * 0.5 + 0.3));
+    parts.push(bx(fw, fd, floors * FLOOR_H, c.x, c.y, floors * FLOOR_H * 0.5 + 0.0));
     totalGfaM2 += fw * fd * floors;
   }
   // Central transit canopy: slab on four columns over the station plaza.
@@ -237,7 +237,7 @@ export function generateTodDistrictMasterplan(opts: TodDistrictOptions = {}): To
   const mesh = mergeMeshes(parts, "TodDistrictMasterplan");
   mesh.layer = "Urban 15-Min"; mesh.color = [186, 198, 212];
   const heatmapMesh = buildGridHeatmap({
-    name: "TodWalkshedHeatmap", layer: "Analysis", title: "TOD Walk Time", unit: "min", palette: "viridis",
+    name: "TodWalkshedHeatmap", layer: "Analysis", title: "15-Min City Walkshed", unit: "min", palette: "viridis",
     width: siteW, depth: siteD, cols, rows, values: cells.map((c) => c.walk), colorFor: (t) => colormapViridis(t),
   });
   const pctWithin10Min = (cells.filter((c) => c.walk <= 10).length / Math.max(1, cells.length)) * 100;
@@ -284,7 +284,7 @@ export function generateTransitCorridorBlocks(opts: TransitCorridorOptions = {})
   const segCount = Math.max(2, Math.ceil(L / clamp(spacing * 0.5, 20, 90)));
   const segLen = L / segCount;
   const falloff = Math.max(40, spacing * 0.75);
-  const parts: TriMeshData[] = [bx(L, streetWidth, 0.3, L * 0.5, cy, 0.15)]; // boulevard
+  const parts: TriMeshData[] = [bx(L, streetWidth, 0.3, L * 0.5, cy, -0.15)]; // boulevard (top z=0, below heatmap z=0.25)
   let totalGfaM2 = 0;
   for (const side of [-1, 1] as const) {
     const yC = cy + side * (streetWidth * 0.5 + bandDepth * 0.5);

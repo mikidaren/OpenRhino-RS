@@ -16,9 +16,10 @@
 
 use openrhino_geom::{
     attractor_field_weights, clash_detect_meshes, code_stair_run_mesh,
-    compute_auditorium_raytrace, compute_axial_analysis,
+    compute_adaptive_shading_solar, compute_auditorium_raytrace, compute_axial_analysis,
     compute_daylight_depth, compute_egress_dijkstra, compute_embodied_carbon_lca,
-    compute_isochrone_walkshed, compute_land_use_entropy, compute_sabine_eyring_rt60,
+    compute_isochrone_walkshed, compute_land_use_entropy, compute_robotic_timber_toolpath,
+    compute_sabine_eyring_rt60,
     compute_solar_position,
     compute_solar_radiation_grid, compute_thrust_network_vault, compute_truss_fea_3d,
     compute_utci_comfort,
@@ -27,7 +28,8 @@ use openrhino_geom::{
     daylight_sky_view_factor, delaunay_triangulation_2d, diagrid_frame_mesh,
     dispatch_by_pattern, generate_acoustic_canopy_array, generate_commercial_cluster,
     generate_commercial_floorplan, generate_concert_hall_shell,
-    generate_core_floorplan, generate_funicular_vault_shell, generate_parking_layout,
+    generate_core_floorplan, generate_funicular_vault_shell, generate_kinetic_origami_facade,
+    generate_parking_layout, generate_robotic_timber_pavilion,
     generate_solar_courtyard, generate_timber_gridshell, generate_tod_district_masterplan,
     generate_topo_opt_cantilever, generate_transit_corridor_blocks, generate_wind_streamlines,
     geodesic_dome_mesh, hex_grid_curves,
@@ -2451,6 +2453,117 @@ impl<'a> Evaluator<'a> {
                     out("station_count", PinValue::Int(result.station_count)),
                 ]
             }
+            "math.adaptive_shading_solar" => {
+                let facade_w = positive_or(self.in_f64(node, "facade_w"), 48.0);
+                let facade_h = positive_or(self.in_f64(node, "facade_h"), 36.0);
+                let cols = clamp_usize(self.in_i64(node, "cols"), 3, 24);
+                let rows = clamp_usize(self.in_i64(node, "rows"), 2, 18);
+                let sun_alt_deg = finite_or(self.in_f64(node, "sun_alt_deg"), 42.0);
+                let sun_az_deg = finite_or(self.in_f64(node, "sun_az_deg"), 150.0);
+                let target_lux = finite_or(self.in_f64(node, "target_lux"), 500.0);
+                let report = compute_adaptive_shading_solar(
+                    facade_w,
+                    facade_h,
+                    cols,
+                    rows,
+                    sun_alt_deg,
+                    sun_az_deg,
+                    target_lux,
+                );
+                vec![
+                    out(
+                        "louver_angles_deg",
+                        PinValue::FloatList(report.louver_angles_deg),
+                    ),
+                    out("unshaded_shgc_kw", PinValue::Float(report.unshaded_shgc_kw)),
+                    out("shaded_shgc_kw", PinValue::Float(report.shaded_shgc_kw)),
+                    out(
+                        "cooling_savings_pct",
+                        PinValue::Float(report.cooling_savings_pct),
+                    ),
+                    out(
+                        "daylight_autonomy_pct",
+                        PinValue::Float(report.daylight_autonomy_pct),
+                    ),
+                    out("heatmap", PinValue::Geometry(report.heatmap_mesh)),
+                ]
+            }
+            "math.robotic_timber_toolpath" => {
+                let span_m = positive_or(self.in_f64(node, "span_m"), 18.0);
+                let bay_count = clamp_usize(self.in_i64(node, "bay_count"), 2, 24);
+                let beam_depth = positive_or(self.in_f64(node, "beam_depth"), 0.32);
+                let kerf_mm = finite_or(self.in_f64(node, "kerf_mm"), 4.5);
+                let feed_rate_mm_s = positive_or(self.in_f64(node, "feed_rate_mm_s"), 65.0);
+                let report = compute_robotic_timber_toolpath(
+                    span_m,
+                    bay_count,
+                    beam_depth,
+                    kerf_mm,
+                    feed_rate_mm_s,
+                );
+                vec![
+                    out("joint_count", PinValue::Int(report.joint_count)),
+                    out(
+                        "total_cut_length_m",
+                        PinValue::Float(report.total_cut_length_m),
+                    ),
+                    out("cycle_time_min", PinValue::Float(report.cycle_time_min)),
+                    out("waste_ratio_pct", PinValue::Float(report.waste_ratio_pct)),
+                    out("toolpaths", PinValue::CurveList(report.toolpaths)),
+                ]
+            }
+            "solid.kinetic_origami_facade" => {
+                let facade_w = positive_or(self.in_f64(node, "facade_w"), 42.0);
+                let facade_h = positive_or(self.in_f64(node, "facade_h"), 28.0);
+                let cols = clamp_usize(self.in_i64(node, "cols"), 3, 24);
+                let rows = clamp_usize(self.in_i64(node, "rows"), 2, 18);
+                let sun_alt_deg = finite_or(self.in_f64(node, "sun_alt_deg"), 38.0);
+                let sun_az_deg = finite_or(self.in_f64(node, "sun_az_deg"), 145.0);
+                let result = generate_kinetic_origami_facade(
+                    facade_w,
+                    facade_h,
+                    cols,
+                    rows,
+                    sun_alt_deg,
+                    sun_az_deg,
+                );
+                vec![
+                    out("geometry", PinValue::Geometry(result.mesh)),
+                    out("heatmap", PinValue::Geometry(result.heatmap_mesh)),
+                    out("sun_rays", PinValue::CurveList(result.sun_rays)),
+                    out(
+                        "cooling_savings_pct",
+                        PinValue::Float(result.cooling_savings_pct),
+                    ),
+                    out(
+                        "mean_aperture_ratio",
+                        PinValue::Float(result.mean_aperture_ratio),
+                    ),
+                    out("panel_count", PinValue::Int(result.panel_count)),
+                ]
+            }
+            "solid.robotic_timber_pavilion" => {
+                let span_x = positive_or(self.in_f64(node, "span_x"), 22.0);
+                let span_y = positive_or(self.in_f64(node, "span_y"), 16.0);
+                let rise = positive_or(self.in_f64(node, "rise"), 5.8);
+                let rings = clamp_usize(self.in_i64(node, "rings"), 2, 8);
+                let sectors = clamp_usize(self.in_i64(node, "sectors"), 6, 24);
+                let result = generate_robotic_timber_pavilion(span_x, span_y, rise, rings, sectors);
+                vec![
+                    out("geometry", PinValue::Geometry(result.mesh)),
+                    out("heatmap", PinValue::Geometry(result.heatmap_mesh)),
+                    out("toolpaths", PinValue::CurveList(result.toolpaths)),
+                    out("cassette_count", PinValue::Int(result.cassette_count)),
+                    out(
+                        "total_cut_length_m",
+                        PinValue::Float(result.total_cut_length_m),
+                    ),
+                    out(
+                        "timber_volume_m3",
+                        PinValue::Float(result.timber_volume_m3),
+                    ),
+                ]
+            }
             _ => return None,
         };
         Some(outputs)
@@ -4779,5 +4892,122 @@ mod tests {
             PinValue::Int(count) => assert!(count > 0, "count {count}"),
             other => panic!("station_count gave {other:?}"),
         }
+    }
+
+    #[test]
+    fn q31a_adaptive_shading_solar_evaluates() {
+        let params = vec![
+            ("facade_w", PinValue::Float(48.0)),
+            ("facade_h", PinValue::Float(36.0)),
+            ("cols", PinValue::Int(12)),
+            ("rows", PinValue::Int(9)),
+            ("sun_alt_deg", PinValue::Float(42.0)),
+            ("sun_az_deg", PinValue::Float(150.0)),
+            ("target_lux", PinValue::Float(500.0)),
+        ];
+        match eval_pin("math.adaptive_shading_solar", params.clone(), "louver_angles_deg") {
+            PinValue::FloatList(values) => {
+                assert_eq!(values.len(), 12 * 9);
+                assert!(values.iter().all(|v| v.is_finite() && (10.0..=82.0).contains(v)));
+            }
+            other => panic!("louver_angles_deg gave {other:?}"),
+        }
+        let unshaded = float_pin("math.adaptive_shading_solar", params.clone(), "unshaded_shgc_kw");
+        let shaded = float_pin("math.adaptive_shading_solar", params.clone(), "shaded_shgc_kw");
+        assert!(unshaded > shaded && shaded > 0.0, "{unshaded} {shaded}");
+        let cooling =
+            float_pin("math.adaptive_shading_solar", params.clone(), "cooling_savings_pct");
+        assert!((0.0..=85.0).contains(&cooling), "cooling {cooling}");
+        let daylight =
+            float_pin("math.adaptive_shading_solar", params.clone(), "daylight_autonomy_pct");
+        assert!((0.0..=100.0).contains(&daylight), "daylight {daylight}");
+        match eval_pin("math.adaptive_shading_solar", params, "heatmap") {
+            PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
+            other => panic!("heatmap gave {other:?}"),
+        }
+    }
+
+    #[test]
+    fn q31a_robotic_timber_toolpath_evaluates() {
+        let params = vec![
+            ("span_m", PinValue::Float(18.0)),
+            ("bay_count", PinValue::Int(8)),
+            ("beam_depth", PinValue::Float(0.32)),
+            ("kerf_mm", PinValue::Float(4.5)),
+            ("feed_rate_mm_s", PinValue::Float(65.0)),
+        ];
+        match eval_pin("math.robotic_timber_toolpath", params.clone(), "joint_count") {
+            PinValue::Int(count) => assert_eq!(count, 8 * 12),
+            other => panic!("joint_count gave {other:?}"),
+        }
+        assert!(float_pin("math.robotic_timber_toolpath", params.clone(), "total_cut_length_m") > 0.0);
+        assert!(float_pin("math.robotic_timber_toolpath", params.clone(), "cycle_time_min") > 0.0);
+        let waste = float_pin("math.robotic_timber_toolpath", params.clone(), "waste_ratio_pct");
+        assert!((0.0..=45.0).contains(&waste), "waste {waste}");
+        match eval_pin("math.robotic_timber_toolpath", params, "toolpaths") {
+            PinValue::CurveList(curves) => {
+                assert_eq!(curves.len(), 16);
+                assert!(curves.iter().all(|c| c.points.len() >= 2));
+            }
+            other => panic!("toolpaths gave {other:?}"),
+        }
+    }
+
+    #[test]
+    fn q31a_kinetic_origami_facade_evaluates() {
+        let params = vec![
+            ("facade_w", PinValue::Float(42.0)),
+            ("facade_h", PinValue::Float(28.0)),
+            ("cols", PinValue::Int(10)),
+            ("rows", PinValue::Int(7)),
+            ("sun_alt_deg", PinValue::Float(38.0)),
+            ("sun_az_deg", PinValue::Float(145.0)),
+        ];
+        let geometry = eval_mesh("solid.kinetic_origami_facade", params.clone());
+        assert!(geometry.triangle_count() > 0);
+        match eval_pin("solid.kinetic_origami_facade", params.clone(), "heatmap") {
+            PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
+            other => panic!("heatmap gave {other:?}"),
+        }
+        match eval_pin("solid.kinetic_origami_facade", params.clone(), "sun_rays") {
+            PinValue::CurveList(curves) => assert!(!curves.is_empty()),
+            other => panic!("sun_rays gave {other:?}"),
+        }
+        let cooling = float_pin("solid.kinetic_origami_facade", params.clone(), "cooling_savings_pct");
+        assert!((0.0..=85.0).contains(&cooling), "cooling {cooling}");
+        let aperture =
+            float_pin("solid.kinetic_origami_facade", params.clone(), "mean_aperture_ratio");
+        assert!((0.0..=1.0).contains(&aperture), "aperture {aperture}");
+        match eval_pin("solid.kinetic_origami_facade", params, "panel_count") {
+            PinValue::Int(count) => assert_eq!(count, 70),
+            other => panic!("panel_count gave {other:?}"),
+        }
+    }
+
+    #[test]
+    fn q31a_robotic_timber_pavilion_evaluates() {
+        let params = vec![
+            ("span_x", PinValue::Float(22.0)),
+            ("span_y", PinValue::Float(16.0)),
+            ("rise", PinValue::Float(5.8)),
+            ("rings", PinValue::Int(4)),
+            ("sectors", PinValue::Int(12)),
+        ];
+        let geometry = eval_mesh("solid.robotic_timber_pavilion", params.clone());
+        assert!(geometry.triangle_count() > 0);
+        match eval_pin("solid.robotic_timber_pavilion", params.clone(), "heatmap") {
+            PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
+            other => panic!("heatmap gave {other:?}"),
+        }
+        match eval_pin("solid.robotic_timber_pavilion", params.clone(), "toolpaths") {
+            PinValue::CurveList(curves) => assert_eq!(curves.len(), 48),
+            other => panic!("toolpaths gave {other:?}"),
+        }
+        match eval_pin("solid.robotic_timber_pavilion", params.clone(), "cassette_count") {
+            PinValue::Int(count) => assert_eq!(count, 48),
+            other => panic!("cassette_count gave {other:?}"),
+        }
+        assert!(float_pin("solid.robotic_timber_pavilion", params.clone(), "total_cut_length_m") > 0.0);
+        assert!(float_pin("solid.robotic_timber_pavilion", params, "timber_volume_m3") > 0.0);
     }
 }

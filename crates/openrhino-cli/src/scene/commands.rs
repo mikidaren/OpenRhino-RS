@@ -37,6 +37,10 @@ use openrhino_geom::urban_15min_v9::{
     compute_isochrone_walkshed, compute_land_use_entropy, generate_tod_district_masterplan,
     generate_transit_corridor_blocks,
 };
+use openrhino_geom::adaptive_facade_v9::{
+    compute_adaptive_shading_solar, compute_robotic_timber_toolpath, generate_kinetic_origami_facade,
+    generate_robotic_timber_pavilion,
+};
 use openrhino_geom::solar_and_data_v9::compute_solar_position;
 use openrhino_geom::space_syntax_v9::{compute_vga_analysis, generate_commercial_floorplan};
 use openrhino_geom::una_urban_v9::{
@@ -4018,6 +4022,138 @@ impl SceneDoc {
                     "Created TransitCorridor corridor_length={corridor_length} corridor_width={corridor_width} station_spacing={station_spacing} max_floors={max_floors} street_width={street_width} station_count={station_count} mean_walk_min={mean_walk_min:.4} total_gfa_m2={total_gfa_m2:.4} corridor_axis={axis_count} triangles={mesh_tris} heatmap_triangles={heatmap_tris}"
                 ))
             }
+            "adaptiveshading" | "adaptive_shading" => {
+                // `AdaptiveShading [facade_w] [facade_h] [cols] [rows]
+                // [sun_alt_deg] [sun_az_deg] [target_lux]` — adaptive
+                // louver solar shading, SHGC savings and heatmap.
+                let facade_w = parsed.num(0, &["facade_w", "width", "w"], 48.0)?;
+                let facade_h = parsed.num(1, &["facade_h", "height", "h"], 36.0)?;
+                let cols = arch_count(&parsed, 2, &["cols"], 12)?.clamp(3, 24);
+                let rows = arch_count(&parsed, 3, &["rows"], 9)?.clamp(2, 18);
+                let sun_alt_deg = parsed.num(4, &["sun_alt_deg", "sun_alt", "altitude"], 42.0)?;
+                let sun_az_deg = parsed.num(5, &["sun_az_deg", "sun_az", "azimuth"], 150.0)?;
+                let target_lux = parsed.num(6, &["target_lux", "lux"], 500.0)?;
+                require_positive("AdaptiveShading facade_w", facade_w)?;
+                require_positive("AdaptiveShading facade_h", facade_h)?;
+                require_positive("AdaptiveShading sun_alt_deg", sun_alt_deg)?;
+                require_positive("AdaptiveShading target_lux", target_lux)?;
+                let report = compute_adaptive_shading_solar(
+                    facade_w,
+                    facade_h,
+                    cols,
+                    rows,
+                    sun_alt_deg,
+                    sun_az_deg,
+                    target_lux,
+                );
+                let louver_count = report.louver_angles_deg.len();
+                let unshaded_shgc_kw = report.unshaded_shgc_kw;
+                let shaded_shgc_kw = report.shaded_shgc_kw;
+                let cooling_savings_pct = report.cooling_savings_pct;
+                let daylight_autonomy_pct = report.daylight_autonomy_pct;
+                let heatmap_tris = report.heatmap_mesh.triangle_count();
+                self.meshes.push(report.heatmap_mesh);
+                Ok(format!(
+                    "Created AdaptiveShading facade_w={facade_w} facade_h={facade_h} cols={cols} rows={rows} sun_alt_deg={sun_alt_deg} sun_az_deg={sun_az_deg} target_lux={target_lux} louvers={louver_count} unshaded_shgc_kw={unshaded_shgc_kw:.4} shaded_shgc_kw={shaded_shgc_kw:.4} cooling_savings_pct={cooling_savings_pct:.4} daylight_autonomy_pct={daylight_autonomy_pct:.4} heatmap_triangles={heatmap_tris}"
+                ))
+            }
+            "robotictoolpath" | "robotic_toolpath" => {
+                // `RoboticToolpath [span_m] [bay_count] [beam_depth]
+                // [kerf_mm] [feed_rate_mm_s]` — robotic timber CNC
+                // finger-joint toolpaths, cut length and cycle time.
+                let span_m = parsed.num(0, &["span_m", "span"], 18.0)?;
+                let bay_count =
+                    arch_count(&parsed, 1, &["bay_count", "bays"], 8)?.clamp(2, 24);
+                let beam_depth = parsed.num(2, &["beam_depth", "depth"], 0.32)?;
+                let kerf_mm = parsed.num(3, &["kerf_mm", "kerf"], 4.5)?;
+                let feed_rate_mm_s =
+                    parsed.num(4, &["feed_rate_mm_s", "feed_rate", "feed"], 65.0)?;
+                require_positive("RoboticToolpath span_m", span_m)?;
+                require_positive("RoboticToolpath beam_depth", beam_depth)?;
+                require_positive("RoboticToolpath feed_rate_mm_s", feed_rate_mm_s)?;
+                if !kerf_mm.is_finite() || kerf_mm < 0.0 {
+                    return Err(format!(
+                        "RoboticToolpath kerf_mm must be a non-negative number, got {kerf_mm}"
+                    ));
+                }
+                let report = compute_robotic_timber_toolpath(
+                    span_m,
+                    bay_count,
+                    beam_depth,
+                    kerf_mm,
+                    feed_rate_mm_s,
+                );
+                let joint_count = report.joint_count;
+                let total_cut_length_m = report.total_cut_length_m;
+                let cycle_time_min = report.cycle_time_min;
+                let waste_ratio_pct = report.waste_ratio_pct;
+                let toolpath_count = report.toolpaths.len();
+                self.curves.extend(report.toolpaths);
+                Ok(format!(
+                    "Created RoboticToolpath span_m={span_m} bay_count={bay_count} beam_depth={beam_depth} kerf_mm={kerf_mm} feed_rate_mm_s={feed_rate_mm_s} joint_count={joint_count} total_cut_length_m={total_cut_length_m:.4} cycle_time_min={cycle_time_min:.4} waste_ratio_pct={waste_ratio_pct:.4} toolpaths={toolpath_count}"
+                ))
+            }
+            "kineticorigamifacade" | "kinetic_origami_facade" => {
+                // `KineticOrigamiFacade [facade_w] [facade_h] [cols]
+                // [rows] [sun_alt_deg] [sun_az_deg]` — responsive
+                // kinetic origami facade, sun rays and heatmap.
+                let facade_w = parsed.num(0, &["facade_w", "width", "w"], 42.0)?;
+                let facade_h = parsed.num(1, &["facade_h", "height", "h"], 28.0)?;
+                let cols = arch_count(&parsed, 2, &["cols"], 10)?.clamp(3, 24);
+                let rows = arch_count(&parsed, 3, &["rows"], 7)?.clamp(2, 18);
+                let sun_alt_deg = parsed.num(4, &["sun_alt_deg", "sun_alt", "altitude"], 38.0)?;
+                let sun_az_deg = parsed.num(5, &["sun_az_deg", "sun_az", "azimuth"], 145.0)?;
+                require_positive("KineticOrigamiFacade facade_w", facade_w)?;
+                require_positive("KineticOrigamiFacade facade_h", facade_h)?;
+                require_positive("KineticOrigamiFacade sun_alt_deg", sun_alt_deg)?;
+                let result = generate_kinetic_origami_facade(
+                    facade_w,
+                    facade_h,
+                    cols,
+                    rows,
+                    sun_alt_deg,
+                    sun_az_deg,
+                );
+                let cooling_savings_pct = result.cooling_savings_pct;
+                let mean_aperture_ratio = result.mean_aperture_ratio;
+                let panel_count = result.panel_count;
+                let mesh_tris = result.mesh.triangle_count();
+                let heatmap_tris = result.heatmap_mesh.triangle_count();
+                let ray_count = result.sun_rays.len();
+                self.meshes.push(result.mesh);
+                self.meshes.push(result.heatmap_mesh);
+                self.curves.extend(result.sun_rays);
+                Ok(format!(
+                    "Created KineticOrigamiFacade facade_w={facade_w} facade_h={facade_h} cols={cols} rows={rows} sun_alt_deg={sun_alt_deg} sun_az_deg={sun_az_deg} panel_count={panel_count} cooling_savings_pct={cooling_savings_pct:.4} mean_aperture_ratio={mean_aperture_ratio:.4} sun_rays={ray_count} triangles={mesh_tris} heatmap_triangles={heatmap_tris}"
+                ))
+            }
+            "robotictimberpavilion" | "robotic_timber_pavilion" => {
+                // `RoboticTimberPavilion [span_x] [span_y] [rise]
+                // [rings] [sectors]` — segmented robotic timber
+                // pavilion shell, heatmap and CNC kerf toolpaths.
+                let span_x = parsed.num(0, &["span_x", "span", "width"], 22.0)?;
+                let span_y = parsed.num(1, &["span_y", "depth"], 16.0)?;
+                let rise = parsed.num(2, &["rise", "height"], 5.8)?;
+                let rings = arch_count(&parsed, 3, &["rings"], 4)?.clamp(2, 8);
+                let sectors = arch_count(&parsed, 4, &["sectors"], 12)?.clamp(6, 24);
+                require_positive("RoboticTimberPavilion span_x", span_x)?;
+                require_positive("RoboticTimberPavilion span_y", span_y)?;
+                require_positive("RoboticTimberPavilion rise", rise)?;
+                let result =
+                    generate_robotic_timber_pavilion(span_x, span_y, rise, rings, sectors);
+                let cassette_count = result.cassette_count;
+                let total_cut_length_m = result.total_cut_length_m;
+                let timber_volume_m3 = result.timber_volume_m3;
+                let mesh_tris = result.mesh.triangle_count();
+                let heatmap_tris = result.heatmap_mesh.triangle_count();
+                let toolpath_count = result.toolpaths.len();
+                self.meshes.push(result.mesh);
+                self.meshes.push(result.heatmap_mesh);
+                self.curves.extend(result.toolpaths);
+                Ok(format!(
+                    "Created RoboticTimberPavilion span_x={span_x} span_y={span_y} rise={rise} rings={rings} sectors={sectors} cassette_count={cassette_count} total_cut_length_m={total_cut_length_m:.4} timber_volume_m3={timber_volume_m3:.4} toolpaths={toolpath_count} triangles={mesh_tris} heatmap_triangles={heatmap_tris}"
+                ))
+            }
             "diagrid" => {
                 // `Diagrid [rb] [rt] [height] [u] [v] [member] [center]`
                 let radius_bottom =
@@ -5222,6 +5358,7 @@ impl SceneDoc {
                  UnaAnalyze, CommercialCluster, OptimizeCluster, SpaceSyntaxVGA, \
                  CommercialFloorplan, SolarRadiation, WindCanyon, SolarCourtyard, \
                  EgressAnalyze, DaylightDepth, TowerCorePlan, ParkingLayout, \
+                 AdaptiveShading, RoboticToolpath, KineticOrigamiFacade, RoboticTimberPavilion, \
                  ImportGH, Scale1D, PlanarSrf, SelLast, Undo, Explode, Extend, ArrayCrv, \
                  Rotate3D, SetPt, ZoomExtents"
             )),
@@ -8785,6 +8922,109 @@ mod tests {
     }
 
     #[test]
+    fn cli_adaptiveshading_builds_heatmap() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "AdaptiveShading");
+        assert!(message.contains("AdaptiveShading"), "{message}");
+        assert!(message.contains("louvers="), "{message}");
+        assert!(message.contains("unshaded_shgc_kw="), "{message}");
+        assert!(message.contains("shaded_shgc_kw="), "{message}");
+        assert!(message.contains("cooling_savings_pct="), "{message}");
+        assert!(message.contains("daylight_autonomy_pct="), "{message}");
+        assert_eq!(doc.meshes.len(), 1);
+        assert!(doc.meshes[0].triangle_count() > 0);
+        assert!(doc.meshes[0].heatmap_meta.is_some());
+        assert_eq!(doc.curves.len(), 0);
+
+        let mut alias_doc = SceneDoc::default();
+        let alias_message = cli_message(&mut alias_doc, "adaptive_shading 60 40 14 10 45 160 600");
+        assert!(alias_message.contains("AdaptiveShading"), "{alias_message}");
+        assert_eq!(alias_doc.meshes.len(), 1);
+
+        assert!(SceneDoc::default().apply_command("AdaptiveShading 0").is_err());
+        assert!(SceneDoc::default()
+            .apply_command("AdaptiveShading 48 36 12 9 0")
+            .is_err());
+    }
+
+    #[test]
+    fn cli_robotictoolpath_builds_toolpaths() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "RoboticToolpath");
+        assert!(message.contains("RoboticToolpath"), "{message}");
+        assert!(message.contains("joint_count="), "{message}");
+        assert!(message.contains("total_cut_length_m="), "{message}");
+        assert!(message.contains("cycle_time_min="), "{message}");
+        assert!(message.contains("waste_ratio_pct="), "{message}");
+        assert!(message.contains("toolpaths="), "{message}");
+        assert_eq!(doc.meshes.len(), 0);
+        assert_eq!(doc.curves.len(), 16);
+        assert!(doc.curves.iter().all(|c| c.points.len() >= 2));
+
+        let mut alias_doc = SceneDoc::default();
+        let alias_message = cli_message(&mut alias_doc, "robotic_toolpath 24 10 0.4 5 80");
+        assert!(alias_message.contains("RoboticToolpath"), "{alias_message}");
+        assert_eq!(alias_doc.curves.len(), 20);
+
+        assert!(SceneDoc::default().apply_command("RoboticToolpath 0").is_err());
+        assert!(SceneDoc::default()
+            .apply_command("RoboticToolpath 18 8 0.32 4.5 0")
+            .is_err());
+    }
+
+    #[test]
+    fn cli_kineticorigamifacade_builds_facade_and_rays() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "KineticOrigamiFacade");
+        assert!(message.contains("KineticOrigamiFacade"), "{message}");
+        assert!(message.contains("panel_count="), "{message}");
+        assert!(message.contains("cooling_savings_pct="), "{message}");
+        assert!(message.contains("mean_aperture_ratio="), "{message}");
+        assert!(message.contains("sun_rays="), "{message}");
+        assert_eq!(doc.meshes.len(), 2);
+        assert!(doc.meshes.iter().all(|m| m.triangle_count() > 0));
+        assert!(!doc.curves.is_empty());
+
+        let mut alias_doc = SceneDoc::default();
+        let alias_message =
+            cli_message(&mut alias_doc, "kinetic_origami_facade 50 32 12 8 40 160");
+        assert!(alias_message.contains("KineticOrigamiFacade"), "{alias_message}");
+        assert_eq!(alias_doc.meshes.len(), 2);
+        assert!(!alias_doc.curves.is_empty());
+
+        assert!(SceneDoc::default().apply_command("KineticOrigamiFacade 0").is_err());
+        assert!(SceneDoc::default()
+            .apply_command("KineticOrigamiFacade 42 28 10 7 0")
+            .is_err());
+    }
+
+    #[test]
+    fn cli_robotictimberpavilion_builds_shell_and_toolpaths() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "RoboticTimberPavilion");
+        assert!(message.contains("RoboticTimberPavilion"), "{message}");
+        assert!(message.contains("cassette_count="), "{message}");
+        assert!(message.contains("total_cut_length_m="), "{message}");
+        assert!(message.contains("timber_volume_m3="), "{message}");
+        assert!(message.contains("toolpaths="), "{message}");
+        assert_eq!(doc.meshes.len(), 2);
+        assert!(doc.meshes.iter().all(|m| m.triangle_count() > 0));
+        assert_eq!(doc.curves.len(), 48);
+
+        let mut alias_doc = SceneDoc::default();
+        let alias_message =
+            cli_message(&mut alias_doc, "robotic_timber_pavilion 26 18 6.5 5 14");
+        assert!(alias_message.contains("RoboticTimberPavilion"), "{alias_message}");
+        assert_eq!(alias_doc.meshes.len(), 2);
+        assert_eq!(alias_doc.curves.len(), 70);
+
+        assert!(SceneDoc::default().apply_command("RoboticTimberPavilion 0").is_err());
+        assert!(SceneDoc::default()
+            .apply_command("RoboticTimberPavilion 22 16 0")
+            .is_err());
+    }
+
+    #[test]
     fn cli_unknown_command_lists_research_commands() {
         let err = SceneDoc::default()
             .apply_command("BogusResearchCommand")
@@ -8801,6 +9041,10 @@ mod tests {
         assert!(err.contains("DaylightDepth"), "{err}");
         assert!(err.contains("TowerCorePlan"), "{err}");
         assert!(err.contains("ParkingLayout"), "{err}");
+        assert!(err.contains("AdaptiveShading"), "{err}");
+        assert!(err.contains("RoboticToolpath"), "{err}");
+        assert!(err.contains("KineticOrigamiFacade"), "{err}");
+        assert!(err.contains("RoboticTimberPavilion"), "{err}");
     }
 
 }

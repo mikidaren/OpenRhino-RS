@@ -2787,6 +2787,23 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             "Pure node generating linear transit-corridor urban blocks (openrhino_geom::urban_15min_v9::generate_transit_corridor_blocks) along a corridor with station pavilions spaced by station_spacing and stepped mixed-use streetwall blocks peaking near stations, emitting geometry, a Turbo catchment walk-time heatmap, corridor-axis curves, mean walk time, total GFA and station count.",
             vec![input("corridor_length", Float, f(320.0)), input("corridor_width", Float, f(140.0)), input("station_spacing", Float, f(160.0)), input("max_floors", Int, i(18)), input("street_width", Float, f(24.0))],
             vec![output("geometry", Geometry, empty_geometry()), output("heatmap", Geometry, empty_geometry()), output("corridor_axis", CurveList, empty_curve_list()), output("mean_walk_min", Float, f(0.0)), output("total_gfa_m2", Float, f(0.0)), output("station_count", Int, i(0))]),
+        // ---- Adaptive Facade & Robotic Timber Q-31A2 (pure) ----------------
+        spec("math.adaptive_shading_solar", "Adaptive Facade Solar Shading", NodeCategory::Math, true,
+            "Pure node computing adaptive solar shading (openrhino_geom::adaptive_facade_v9::compute_adaptive_shading_solar) over a cols x rows facade grid at a given sun altitude/azimuth and target lux, emitting per-panel louver angles, unshaded and shaded SHGC kilowatts, cooling savings and daylight autonomy percentages, and a Turbo solar-load heatmap.",
+            vec![input("facade_w", Float, f(48.0)), input("facade_h", Float, f(36.0)), input("cols", Int, i(12)), input("rows", Int, i(9)), input("sun_alt_deg", Float, f(42.0)), input("sun_az_deg", Float, f(150.0)), input("target_lux", Float, f(500.0))],
+            vec![output("louver_angles_deg", FloatList, empty_float_list()), output("unshaded_shgc_kw", Float, f(0.0)), output("shaded_shgc_kw", Float, f(0.0)), output("cooling_savings_pct", Float, f(0.0)), output("daylight_autonomy_pct", Float, f(0.0)), output("heatmap", Geometry, empty_geometry())]),
+        spec("math.robotic_timber_toolpath", "6-Axis Robotic Timber CNC Toolpath", NodeCategory::Math, true,
+            "Pure node computing a 6-axis robotic timber CNC toolpath (openrhino_geom::adaptive_facade_v9::compute_robotic_timber_toolpath) of finger-joint/dovetail beam profiles across bay_count bays of span_m with beam depth, kerf and feed rate, emitting joint count, total cut length, cycle time, waste ratio and closed toolpath curves.",
+            vec![input("span_m", Float, f(18.0)), input("bay_count", Int, i(8)), input("beam_depth", Float, f(0.32)), input("kerf_mm", Float, f(4.5)), input("feed_rate_mm_s", Float, f(65.0))],
+            vec![output("joint_count", Int, i(0)), output("total_cut_length_m", Float, f(0.0)), output("cycle_time_min", Float, f(0.0)), output("waste_ratio_pct", Float, f(0.0)), output("toolpaths", CurveList, empty_curve_list())]),
+        spec("solid.kinetic_origami_facade", "Responsive Kinetic Origami Facade", Solid, true,
+            "Pure node generating a responsive kinetic origami facade (openrhino_geom::adaptive_facade_v9::generate_kinetic_origami_facade): a glazed curtain wall with folded origami blades and mullions driven by the adaptive shading solver at a given sun position, emitting geometry, a Turbo solar-load heatmap, sun rays, cooling savings, mean aperture ratio and panel count.",
+            vec![input("facade_w", Float, f(42.0)), input("facade_h", Float, f(28.0)), input("cols", Int, i(10)), input("rows", Int, i(7)), input("sun_alt_deg", Float, f(38.0)), input("sun_az_deg", Float, f(145.0))],
+            vec![output("geometry", Geometry, empty_geometry()), output("heatmap", Geometry, empty_geometry()), output("sun_rays", CurveList, empty_curve_list()), output("cooling_savings_pct", Float, f(0.0)), output("mean_aperture_ratio", Float, f(0.0)), output("panel_count", Int, i(0))]),
+        spec("solid.robotic_timber_pavilion", "Robotic Segmented Timber Pavilion", Solid, true,
+            "Pure node generating a robotic segmented timber pavilion (openrhino_geom::adaptive_facade_v9::generate_robotic_timber_pavilion): a double-curved cassette shell of rings x sectors timber cassettes with perimeter ribs and base pedestals, emitting geometry, a Viridis mitre-complexity heatmap, inset CNC kerf toolpaths, cassette count, total cut length and timber volume.",
+            vec![input("span_x", Float, f(22.0)), input("span_y", Float, f(16.0)), input("rise", Float, f(5.8)), input("rings", Int, i(4)), input("sectors", Int, i(12))],
+            vec![output("geometry", Geometry, empty_geometry()), output("heatmap", Geometry, empty_geometry()), output("toolpaths", CurveList, empty_curve_list()), output("cassette_count", Int, i(0)), output("total_cut_length_m", Float, f(0.0)), output("timber_volume_m3", Float, f(0.0))]),
     ]
 }
 
@@ -2808,7 +2825,7 @@ mod tests {
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 254);
+        assert_eq!(catalog.len(), 258);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -3924,7 +3941,7 @@ mod tests {
     #[test]
     fn q24a_una_space_syntax_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 254);
+        assert_eq!(catalog.len(), 258);
         for (kind, title, category) in [
             ("math.una_reach_gravity", "UNA Reach & Gravity", NodeCategory::Math),
             ("math.una_betweenness", "UNA Pedestrian Betweenness", NodeCategory::Math),
@@ -4058,7 +4075,7 @@ mod tests {
     #[test]
     fn q26a_microclimate_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 254);
+        assert_eq!(catalog.len(), 258);
         for (kind, title, category) in [
             ("math.tregenza_sky_dome", "Tregenza Sky Dome", NodeCategory::Math),
             ("math.solar_radiation_grid", "Annual Solar Radiation", NodeCategory::Math),
@@ -4162,7 +4179,7 @@ mod tests {
     #[test]
     fn q27a_building_code_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 254);
+        assert_eq!(catalog.len(), 258);
         for (kind, title, category) in [
             ("math.egress_dijkstra", "Fire Egress Travel Distance", NodeCategory::Math),
             ("math.daylight_depth_check", "Perimeter Daylight Zone", NodeCategory::Math),
@@ -4257,7 +4274,7 @@ mod tests {
     #[test]
     fn q28a_structural_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 254);
+        assert_eq!(catalog.len(), 258);
         for (kind, title, category) in [
             ("math.truss_fea_3d", "3D Truss Linear FEA", NodeCategory::Math),
             ("math.thrust_network_vault", "ETH Thrust Network Vault", NodeCategory::Math),
@@ -4403,7 +4420,7 @@ mod tests {
     #[test]
     fn q29a_acoustics_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 254);
+        assert_eq!(catalog.len(), 258);
         for (kind, title, category) in [
             ("math.sabine_eyring_rt60", "Sabine & Eyring RT60", NodeCategory::Math),
             ("math.auditorium_raytrace", "Auditorium Image-Source Raytrace", NodeCategory::Math),
@@ -4519,7 +4536,7 @@ mod tests {
     #[test]
     fn q30a_urban15_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 254);
+        assert_eq!(catalog.len(), 258);
         for (kind, title, category) in [
             ("math.isochrone_walkshed", "15-Min Walkshed Isochrone", NodeCategory::Math),
             ("math.land_use_entropy", "Shannon Land-Use Diversity & 15-Min Score", NodeCategory::Math),
@@ -4630,6 +4647,122 @@ mod tests {
                 ("mean_walk_min", PinType::Float),
                 ("total_gfa_m2", PinType::Float),
                 ("station_count", PinType::Int),
+            ]
+        );
+    }
+
+    #[test]
+    fn q31a_adaptive_facade_catalog_specs() {
+        let catalog = node_catalog();
+        assert_eq!(catalog.len(), 258);
+        for (kind, title, category) in [
+            ("math.adaptive_shading_solar", "Adaptive Facade Solar Shading", NodeCategory::Math),
+            ("math.robotic_timber_toolpath", "6-Axis Robotic Timber CNC Toolpath", NodeCategory::Math),
+            ("solid.kinetic_origami_facade", "Responsive Kinetic Origami Facade", NodeCategory::Solid),
+            ("solid.robotic_timber_pavilion", "Robotic Segmented Timber Pavilion", NodeCategory::Solid),
+        ] {
+            let spec = find(&catalog, kind);
+            assert!(spec.is_pure, "{kind}");
+            assert_eq!(spec.category, category, "{kind}");
+            assert_eq!(spec.title, title, "{kind}");
+        }
+    }
+
+    #[test]
+    fn q31a_adaptive_facade_pin_shapes_and_defaults() {
+        let catalog = node_catalog();
+
+        let shading = find(&catalog, "math.adaptive_shading_solar");
+        assert_eq!(
+            shading.inputs.iter().map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone())).collect::<Vec<_>>(),
+            vec![
+                ("facade_w", PinType::Float, Some(PinValue::Float(48.0))),
+                ("facade_h", PinType::Float, Some(PinValue::Float(36.0))),
+                ("cols", PinType::Int, Some(PinValue::Int(12))),
+                ("rows", PinType::Int, Some(PinValue::Int(9))),
+                ("sun_alt_deg", PinType::Float, Some(PinValue::Float(42.0))),
+                ("sun_az_deg", PinType::Float, Some(PinValue::Float(150.0))),
+                ("target_lux", PinType::Float, Some(PinValue::Float(500.0))),
+            ]
+        );
+        assert_eq!(
+            shading.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("louver_angles_deg", PinType::FloatList),
+                ("unshaded_shgc_kw", PinType::Float),
+                ("shaded_shgc_kw", PinType::Float),
+                ("cooling_savings_pct", PinType::Float),
+                ("daylight_autonomy_pct", PinType::Float),
+                ("heatmap", PinType::Geometry),
+            ]
+        );
+
+        let toolpath = find(&catalog, "math.robotic_timber_toolpath");
+        assert_eq!(
+            toolpath.inputs.iter().map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone())).collect::<Vec<_>>(),
+            vec![
+                ("span_m", PinType::Float, Some(PinValue::Float(18.0))),
+                ("bay_count", PinType::Int, Some(PinValue::Int(8))),
+                ("beam_depth", PinType::Float, Some(PinValue::Float(0.32))),
+                ("kerf_mm", PinType::Float, Some(PinValue::Float(4.5))),
+                ("feed_rate_mm_s", PinType::Float, Some(PinValue::Float(65.0))),
+            ]
+        );
+        assert_eq!(
+            toolpath.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("joint_count", PinType::Int),
+                ("total_cut_length_m", PinType::Float),
+                ("cycle_time_min", PinType::Float),
+                ("waste_ratio_pct", PinType::Float),
+                ("toolpaths", PinType::CurveList),
+            ]
+        );
+
+        let kinetic = find(&catalog, "solid.kinetic_origami_facade");
+        assert_eq!(
+            kinetic.inputs.iter().map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone())).collect::<Vec<_>>(),
+            vec![
+                ("facade_w", PinType::Float, Some(PinValue::Float(42.0))),
+                ("facade_h", PinType::Float, Some(PinValue::Float(28.0))),
+                ("cols", PinType::Int, Some(PinValue::Int(10))),
+                ("rows", PinType::Int, Some(PinValue::Int(7))),
+                ("sun_alt_deg", PinType::Float, Some(PinValue::Float(38.0))),
+                ("sun_az_deg", PinType::Float, Some(PinValue::Float(145.0))),
+            ]
+        );
+        assert_eq!(
+            kinetic.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("geometry", PinType::Geometry),
+                ("heatmap", PinType::Geometry),
+                ("sun_rays", PinType::CurveList),
+                ("cooling_savings_pct", PinType::Float),
+                ("mean_aperture_ratio", PinType::Float),
+                ("panel_count", PinType::Int),
+            ]
+        );
+
+        let pavilion = find(&catalog, "solid.robotic_timber_pavilion");
+        assert_eq!(
+            pavilion.inputs.iter().map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone())).collect::<Vec<_>>(),
+            vec![
+                ("span_x", PinType::Float, Some(PinValue::Float(22.0))),
+                ("span_y", PinType::Float, Some(PinValue::Float(16.0))),
+                ("rise", PinType::Float, Some(PinValue::Float(5.8))),
+                ("rings", PinType::Int, Some(PinValue::Int(4))),
+                ("sectors", PinType::Int, Some(PinValue::Int(12))),
+            ]
+        );
+        assert_eq!(
+            pavilion.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("geometry", PinType::Geometry),
+                ("heatmap", PinType::Geometry),
+                ("toolpaths", PinType::CurveList),
+                ("cassette_count", PinType::Int),
+                ("total_cut_length_m", PinType::Float),
+                ("timber_volume_m3", PinType::Float),
             ]
         );
     }

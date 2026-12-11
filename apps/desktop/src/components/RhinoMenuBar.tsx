@@ -72,6 +72,7 @@ const MENUS: MenuSpec[] = [
       { en: "Research: Funicular Vault (ETH BRG)", zh: "研究案例：ETH 索网穹顶", showcase: "funicular_vault", command: "ShowcaseFunicularVault" },
       { en: "Research: Concert Hall Acoustics (ODEON)", zh: "研究案例：音乐厅声学射线追踪", showcase: "concert_hall_acoustics", command: "ShowcaseConcertHallAcoustics" },
       { en: "Research: 15-Min TOD District (Moreno)", zh: "研究案例：15分钟生活圈 TOD 城区", showcase: "fifteen_min_district", command: "ShowcaseFifteenMinDistrict" },
+      { en: "Research: Kinetic Origami Facade (ETH/ICD)", zh: "研究案例：自适应折纸幕墙与木构机器人", showcase: "kinetic_facade_tower", command: "ShowcaseKineticFacadeTower" },
       { en: "Options…", zh: "选项…", action: "options", shortcut: "Ctrl+," },
     ],
   },

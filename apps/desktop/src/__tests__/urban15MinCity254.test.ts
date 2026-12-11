@@ -227,9 +227,9 @@ describe("7 Official Plugins & PluginRegistry", () => {
   });
 });
 
-describe("254 == 254 Catalog Parity & evaluateV9Node / evaluateGraphLocal", () => {
-  it("buildCatalog().length === 254", () => expect(buildCatalog().length).toBe(254));
-  it("unique catalog kinds === 254", () => expect(new Set(buildCatalog().map((s) => s.kind)).size).toBe(254));
+describe("258 == 258 Catalog Parity & evaluateV9Node / evaluateGraphLocal", () => {
+  it("buildCatalog().length === 258", () => expect(buildCatalog().length).toBe(258));
+  it("unique catalog kinds === 258", () => expect(new Set(buildCatalog().map((s) => s.kind)).size).toBe(258));
   it("all 4 kinds are in the catalog", () => {
     const kinds = new Set(buildCatalog().map((s) => s.kind));
     for (const k of KINDS) expect(kinds.has(k), k).toBe(true);
@@ -298,7 +298,7 @@ describe("16th Showcase ShowcaseFifteenMinDistrict & UI Wiring", () => {
   it("commands source wires TodMasterplan", () => expect(String(rawCommandsSource)).toContain("TodMasterplan"));
   it("commands source wires TransitCorridor", () => expect(String(rawCommandsSource)).toContain("TransitCorridor"));
   it("commands source wires ShowcaseFifteenMinDistrict", () => expect(String(rawCommandsSource)).toContain("ShowcaseFifteenMinDistrict"));
-  it("App source initialises enabled-plugin count with useState(7)", () => expect(String(rawAppSource)).toContain("useState(7)"));
+  it("App source initialises enabled-plugin count with useState(8)", () => expect(String(rawAppSource)).toContain("useState(8)"));
   it("App source references urban-15min-city", () => expect(String(rawAppSource)).toContain("urban-15min-city"));
   it("App source references ShowcaseFifteenMinDistrict / fifteen_min_district", () => {
     expect(String(rawAppSource)).toContain("ShowcaseFifteenMinDistrict");

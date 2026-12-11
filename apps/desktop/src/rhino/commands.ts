@@ -3055,6 +3055,37 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "ShowcaseFifteenMinDistrict - press Enter/Space",
     options: [],
   }),
+  // ---- Q-31B Adaptive Facade & Robotics plug-in (official plug-in #8) ----
+  c({
+    name: "AdaptiveShading", aliases: [], category: "Analysis",
+    summary: "Compute adaptive solar shading with the Adaptive Facade & Robotics plug-in (sun-altitude/azimuth driven lux heatmap, target lux compliance)",
+    prompt: "AdaptiveShading options - Width/Height/Cols/Rows/SunAlt/SunAz/TargetLux or press Enter/Space",
+    options: [opt("Width", "number", "24"), opt("Height", "number", "18"), opt("Cols", "number", "16"), opt("Rows", "number", "12"), opt("SunAlt", "number", "42"), opt("SunAz", "number", "180"), opt("TargetLux", "number", "450")],
+  }),
+  c({
+    name: "RoboticToolpath", aliases: [], category: "Analysis",
+    summary: "Compute a robotic fabrication toolpath with the Adaptive Facade & Robotics plug-in (bays, kerf compensation, feed-rate stats)",
+    prompt: "RoboticToolpath options - Span/Bays/Depth/KerfMm/FeedRate or press Enter/Space",
+    options: [opt("Span", "number", "8"), opt("Bays", "number", "10"), opt("Depth", "number", "2.4"), opt("KerfMm", "number", "3"), opt("FeedRate", "number", "1200")],
+  }),
+  c({
+    name: "KineticOrigamiFacade", aliases: [], category: "Solid",
+    summary: "Generate a kinetic origami facade with the Adaptive Facade & Robotics plug-in (folded panels, solar shading response)",
+    prompt: "KineticOrigamiFacade options - Width/Height/Cols/Rows/SunAlt/SunAz or press Enter/Space",
+    options: [opt("Width", "number", "24"), opt("Height", "number", "18"), opt("Cols", "number", "14"), opt("Rows", "number", "10"), opt("SunAlt", "number", "42"), opt("SunAz", "number", "180")],
+  }),
+  c({
+    name: "RoboticTimberPavilion", aliases: [], category: "Solid",
+    summary: "Generate a robotic timber pavilion with the Adaptive Facade & Robotics plug-in (rings, sectors, rise)",
+    prompt: "RoboticTimberPavilion options - SpanX/SpanY/Rise/Rings/Sectors or press Enter/Space",
+    options: [opt("SpanX", "number", "16"), opt("SpanY", "number", "16"), opt("Rise", "number", "5.5"), opt("Rings", "number", "6"), opt("Sectors", "number", "16")],
+  }),
+  c({
+    name: "ShowcaseKineticFacadeTower", aliases: [], category: "File",
+    summary: "Load the Adaptive Kinetic Origami Facade & Solar Shading research showcase (17th showcase)",
+    prompt: "ShowcaseKineticFacadeTower - press Enter/Space",
+    options: [],
+  }),
 ];
 
 /** 24 most-used Rhino commands for the Middle-Mouse Popup Toolbar. */

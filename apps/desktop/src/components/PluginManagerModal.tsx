@@ -127,6 +127,11 @@ export function PluginManagerModal({
         if (!cancelled) registry.register(mod.urban15MinPlugin);
       })
       .catch(() => undefined);
+    void import("../plugins/adaptiveFacadeRoboticsPlugin")
+      .then((mod) => {
+        if (!cancelled) registry.register(mod.adaptiveFacadeRoboticsPlugin);
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
       unsubscribe();
@@ -440,6 +445,34 @@ export function PluginManagerModal({
                         style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px solid #39424f", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
                       >
                         Load Research Showcase (15-Min City)
+                      </button>
+                    </div>
+                  ) : null}
+                  {m.id === "adaptive-facade-robotics" ? (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
+                      <button
+                        type="button"
+                        data-testid="plugin-card-generate-kinetic-facade"
+                        onClick={() => { onClose(); onRunCommand?.("KineticOrigamiFacade"); }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#1d4d66", color: "#fff", border: "1px solid #2f7496", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
+                      >
+                        <Zap size={14} /> Generate Kinetic Origami Facade
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="plugin-card-generate-timber-pavilion"
+                        onClick={() => { onClose(); onRunCommand?.("RoboticTimberPavilion"); }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#1d4d66", color: "#fff", border: "1px solid #2f7496", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
+                      >
+                        <Zap size={14} /> Generate Robotic Timber Pavilion
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="plugin-card-load-kinetic-facade-showcase"
+                        onClick={() => { onClose(); (onLoadShowcase ? onLoadShowcase("kinetic_facade_tower") : onRunCommand?.("ShowcaseKineticFacadeTower")); }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px solid #39424f", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
+                      >
+                        Load Research Showcase (Kinetic Facade)
                       </button>
                     </div>
                   ) : null}

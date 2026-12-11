@@ -119,6 +119,12 @@ import {
   generateTodDistrictMasterplan,
   generateTransitCorridorBlocks,
 } from "../../plugins/urban15MinCityPlugin";
+import {
+  computeAdaptiveShadingSolar,
+  computeRoboticTimberToolpath,
+  generateKineticOrigamiFacade,
+  generateRoboticTimberPavilion,
+} from "../../plugins/adaptiveFacadeRoboticsPlugin";
 
 /* ===================================================================== */
 /* Pin accessors over a resolved-input record                            */
@@ -4227,6 +4233,80 @@ function transitCorridorBlocksOutputs(inputs: Inputs): Record<string, PinValue> 
   };
 }
 
+function adaptiveShadingSolarOutputs(inputs: Inputs): Record<string, PinValue> {
+  const r = computeAdaptiveShadingSolar({
+    facadeW: num(inputs, "facade_w", 48),
+    facadeH: num(inputs, "facade_h", 36),
+    cols: int(inputs, "cols", 12),
+    rows: int(inputs, "rows", 9),
+    sunAltDeg: num(inputs, "sun_alt_deg", 42),
+    sunAzDeg: num(inputs, "sun_az_deg", 150),
+    targetLux: num(inputs, "target_lux", 500),
+  });
+  return {
+    louver_angles_deg: { kind: "FloatList", value: r.louverAnglesDeg },
+    unshaded_shgc_kw: fv(r.unshadedShgcKw),
+    shaded_shgc_kw: fv(r.shadedShgcKw),
+    cooling_savings_pct: fv(r.coolingSavingsPct),
+    daylight_autonomy_pct: fv(r.daylightAutonomyPct),
+    heatmap: { kind: "Geometry", value: r.heatmapMesh },
+  };
+}
+
+function roboticTimberToolpathOutputs(inputs: Inputs): Record<string, PinValue> {
+  const r = computeRoboticTimberToolpath({
+    spanM: num(inputs, "span_m", 18),
+    bayCount: int(inputs, "bay_count", 8),
+    beamDepth: num(inputs, "beam_depth", 0.32),
+    kerfMm: num(inputs, "kerf_mm", 4.5),
+    feedRateMmS: num(inputs, "feed_rate_mm_s", 65),
+  });
+  return {
+    joint_count: iv(r.jointCount),
+    total_cut_length_m: fv(r.totalCutLengthM),
+    cycle_time_min: fv(r.cycleTimeMin),
+    waste_ratio_pct: fv(r.wasteRatioPct),
+    toolpaths: { kind: "CurveList", value: r.toolpaths },
+  };
+}
+
+function kineticOrigamiFacadeOutputs(inputs: Inputs): Record<string, PinValue> {
+  const r = generateKineticOrigamiFacade({
+    facadeW: num(inputs, "facade_w", 42),
+    facadeH: num(inputs, "facade_h", 28),
+    cols: int(inputs, "cols", 10),
+    rows: int(inputs, "rows", 7),
+    sunAltDeg: num(inputs, "sun_alt_deg", 38),
+    sunAzDeg: num(inputs, "sun_az_deg", 145),
+  });
+  return {
+    geometry: { kind: "Geometry", value: r.mesh },
+    heatmap: { kind: "Geometry", value: r.heatmapMesh },
+    sun_rays: { kind: "CurveList", value: r.sunRays },
+    cooling_savings_pct: fv(r.coolingSavingsPct),
+    mean_aperture_ratio: fv(r.meanApertureRatio),
+    panel_count: iv(r.panelCount),
+  };
+}
+
+function roboticTimberPavilionOutputs(inputs: Inputs): Record<string, PinValue> {
+  const r = generateRoboticTimberPavilion({
+    spanX: num(inputs, "span_x", 22),
+    spanY: num(inputs, "span_y", 16),
+    rise: num(inputs, "rise", 5.8),
+    rings: int(inputs, "rings", 4),
+    sectors: int(inputs, "sectors", 12),
+  });
+  return {
+    geometry: { kind: "Geometry", value: r.mesh },
+    heatmap: { kind: "Geometry", value: r.heatmapMesh },
+    toolpaths: { kind: "CurveList", value: r.toolpaths },
+    cassette_count: iv(r.cassetteCount),
+    total_cut_length_m: fv(r.totalCutLengthM),
+    timber_volume_m3: fv(r.timberVolumeM3),
+  };
+}
+
 export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "solid.boolean_split", "solid.chamfer_edge", "solid.ellipsoid", "solid.fillet_edge",
   "solid.pyramid", "solid.shell", "solid.tcone", "solid.tube",
@@ -4275,6 +4355,8 @@ export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "solid.concert_hall_shell", "solid.acoustic_canopy_array",
   "math.isochrone_walkshed", "math.land_use_entropy",
   "solid.tod_district_masterplan", "solid.transit_corridor_blocks",
+  "math.adaptive_shading_solar", "math.robotic_timber_toolpath",
+  "solid.kinetic_origami_facade", "solid.robotic_timber_pavilion",
 ]);
 
 export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, PinValue> | null {
@@ -4921,6 +5003,14 @@ export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, Pin
       return todDistrictMasterplanOutputs(inputs);
     case "solid.transit_corridor_blocks":
       return transitCorridorBlocksOutputs(inputs);
+    case "math.adaptive_shading_solar":
+      return adaptiveShadingSolarOutputs(inputs);
+    case "math.robotic_timber_toolpath":
+      return roboticTimberToolpathOutputs(inputs);
+    case "solid.kinetic_origami_facade":
+      return kineticOrigamiFacadeOutputs(inputs);
+    case "solid.robotic_timber_pavilion":
+      return roboticTimberPavilionOutputs(inputs);
     default:
       return null;
   }
