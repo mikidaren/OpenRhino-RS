@@ -547,6 +547,60 @@ function networkDiagonal(network: UnaNetworkData): number {
 /* Heatmap mesh                                                           */
 /* ===================================================================== */
 
+/* Scientific colormaps (Wave Q-25B): 5-stop ramps sampled per-vertex.
+   All functions clamp input to [0,1], map NaN to 0, and return integer
+   RGB channels in [0,255]. */
+type RgbStop = readonly [number, number, number];
+
+function sampleColormapRamp(t: number, stops: readonly RgbStop[]): [number, number, number] {
+  const x = Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : 0;
+  const scaled = x * (stops.length - 1);
+  const idx = Math.min(stops.length - 2, Math.floor(scaled));
+  const frac = scaled - idx;
+  const a = stops[idx] as RgbStop;
+  const b = stops[idx + 1] as RgbStop;
+  const chan = (i: number): number =>
+    Math.round(Math.min(255, Math.max(0, a[i] + (b[i] - a[i]) * frac)));
+  return [chan(0), chan(1), chan(2)];
+}
+
+const DEPTHMAPX_STOPS: readonly RgbStop[] = [
+  [29, 78, 216],
+  [6, 182, 212],
+  [34, 197, 94],
+  [234, 179, 8],
+  [220, 38, 38],
+];
+const TURBO_STOPS: readonly RgbStop[] = [
+  [48, 18, 59],
+  [40, 188, 235],
+  [164, 252, 60],
+  [251, 126, 33],
+  [122, 4, 3],
+];
+const VIRIDIS_STOPS: readonly RgbStop[] = [
+  [68, 1, 84],
+  [59, 82, 139],
+  [33, 145, 140],
+  [94, 201, 98],
+  [253, 231, 37],
+];
+
+/** depthmapX blue → cyan → green → yellow → red ramp. */
+export function colormapSpaceSyntax(t: number): [number, number, number] {
+  return sampleColormapRamp(t, DEPTHMAPX_STOPS);
+}
+
+/** Turbo ramp (dark violet → blue → green-yellow → orange → dark red). */
+export function colormapTurbo(t: number): [number, number, number] {
+  return sampleColormapRamp(t, TURBO_STOPS);
+}
+
+/** Viridis ramp (dark purple → blue → teal → green → yellow). */
+export function colormapViridis(t: number): [number, number, number] {
+  return sampleColormapRamp(t, VIRIDIS_STOPS);
+}
+
 function normalized(values: readonly number[]): number[] {
   const finite = values.map((v) => finiteOr(v, 0));
   const max = Math.max(0, ...finite);
@@ -561,7 +615,16 @@ function normalized(values: readonly number[]): number[] {
 export function unaHeatmapMesh(
   network: UnaNetworkData,
   values: readonly number[],
-  options: { nx?: number; ny?: number; height?: number; name?: string; minZ?: number } = {},
+  options: {
+    nx?: number;
+    ny?: number;
+    height?: number;
+    name?: string;
+    minZ?: number;
+    title?: string;
+    unit?: string;
+    palette?: "depthmapx" | "turbo" | "viridis" | string;
+  } = {},
 ): TriMeshData {
   const mesh = emptyMeshData(options.name ?? "UNA Heatmap");
   mesh.layer = "Analysis";
@@ -584,6 +647,29 @@ export function unaHeatmapMesh(
       addQuad(mesh, point(col, row), point(col + 1, row), point(col + 1, row + 1), point(col, row + 1));
     }
   }
+  /* Per-vertex scientific colors: each grid vertex height encodes its
+     normalised value (`z = minZ + v * heightScale`), so recovering `v`
+     from `z` colours every duplicated quad vertex consistently. */
+  if (mesh.positions.length > 0) {
+    const palette = options.palette ?? "depthmapx";
+    const colorOf =
+      palette === "turbo"
+        ? colormapTurbo
+        : palette === "viridis"
+          ? colormapViridis
+          : colormapSpaceSyntax;
+    mesh.vertexColors = mesh.positions.map((p) =>
+      colorOf(heightScale > 0 ? (p[2] - minZ) / heightScale : 0),
+    );
+  }
+  const finiteValues = values.map((v) => finiteOr(v, 0));
+  mesh.heatmapMeta = {
+    title: options.title ?? options.name ?? "UNA Heatmap",
+    unit: options.unit ?? "idx",
+    minValue: finiteValues.length > 0 ? Math.min(...finiteValues) : 0,
+    maxValue: finiteValues.length > 0 ? Math.max(...finiteValues) : 0,
+    palette: options.palette ?? "depthmapx",
+  };
   return mesh;
 }
 
@@ -794,6 +880,9 @@ export function generateCommercialCluster(options: CommercialClusterOptions = {}
     ny,
     height: Math.max(2, Math.min(14, width * 0.03)),
     name: "Commercial Cluster Heatmap",
+    title: "UNA Gravity Accessibility",
+    unit: "idx",
+    palette: "depthmapx",
   });
 
   return {
@@ -832,6 +921,213 @@ export function commercialClusterHeatmapMesh(result: CommercialClusterResult): T
 }
 
 /* ===================================================================== */
+/* Pareto commercial masterplan optimizer (Wave Q-25B)                    */
+/* ===================================================================== */
+
+export interface CommercialClusterCandidate {
+  index: number;
+  options: CommercialClusterOptions;
+  result: CommercialClusterResult;
+  /** Alias for `result` (the full generated cluster). */
+  cluster: CommercialClusterResult;
+  /** Objective 1: mean UNA gravity accessibility over the street network. */
+  meanGravity: number;
+  /** Objective 2: FAR fidelity, `1 / (1 + |achievedFar - targetFar|)`. */
+  farAccuracy: number;
+  achievedFar: number;
+  /** Objective 3: mean daylight sky-view factor, clamped to `0.05..1.0`. */
+  meanDaylightSvf: number;
+  /** The three objectives as `[meanGravity, farAccuracy, meanDaylightSvf]`. */
+  objectives: [number, number, number];
+}
+
+export interface CommercialClusterParetoResult {
+  candidates: CommercialClusterCandidate[];
+  paretoIndices: number[];
+  recommendedIndex: number;
+  bestCluster: CommercialClusterResult;
+}
+
+/** Deterministic mulberry32 PRNG for reproducible candidate sweeps. */
+export function mulberry32(seed: number): () => number {
+  let a = (Number.isFinite(seed) ? Math.trunc(seed) : 42) >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Mean daylight sky-view factor for a generated cluster: from a coarse grid
+ * of street-level sample points, cast 8 horizon rays; each ray's sky
+ * fraction is `cos(max obstruction elevation)` over all buildings taller
+ * than the eye point. Averaged over rays and points, clamped to `0.05..1.0`.
+ */
+export function meanDaylightSvfForCluster(
+  result: CommercialClusterResult,
+  sampleGrid = 5,
+): number {
+  const eyeZ = 1.5;
+  const grid = Math.min(9, Math.max(2, Math.trunc(finiteOr(sampleGrid, 5))));
+  const w = result.width;
+  const d = result.depth;
+  if (!(w > 0) || !(d > 0) || result.buildings.length === 0) return 1;
+  const tall = result.buildings.filter((b) => b.height > eyeZ);
+  const rayBoxDistance = (sx: number, sy: number, dx: number, dy: number, b: UnaBuilding): number => {
+    const minX = b.center.x - b.width / 2;
+    const maxX = b.center.x + b.width / 2;
+    const minY = b.center.y - b.depth / 2;
+    const maxY = b.center.y + b.depth / 2;
+    let tNear = Number.NEGATIVE_INFINITY;
+    let tFar = Number.POSITIVE_INFINITY;
+    if (Math.abs(dx) < 1e-12) {
+      if (sx < minX || sx > maxX) return Number.POSITIVE_INFINITY;
+    } else {
+      let t1 = (minX - sx) / dx;
+      let t2 = (maxX - sx) / dx;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      tNear = Math.max(tNear, t1);
+      tFar = Math.min(tFar, t2);
+    }
+    if (Math.abs(dy) < 1e-12) {
+      if (sy < minY || sy > maxY) return Number.POSITIVE_INFINITY;
+    } else {
+      let t1 = (minY - sy) / dy;
+      let t2 = (maxY - sy) / dy;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      tNear = Math.max(tNear, t1);
+      tFar = Math.min(tFar, t2);
+    }
+    if (tFar < Math.max(tNear, 0)) return Number.POSITIVE_INFINITY;
+    return Math.max(0, tNear);
+  };
+  let sum = 0;
+  let count = 0;
+  for (let gy = 0; gy < grid; gy++) {
+    for (let gx = 0; gx < grid; gx++) {
+      const sx = ((gx + 0.5) / grid) * w;
+      const sy = ((gy + 0.5) / grid) * d;
+      for (let k = 0; k < 8; k++) {
+        const ang = (k * Math.PI) / 4;
+        const dx = Math.cos(ang);
+        const dy = Math.sin(ang);
+        let maxElev = 0;
+        for (const b of tall) {
+          const dist = rayBoxDistance(sx, sy, dx, dy, b);
+          if (!Number.isFinite(dist)) continue;
+          const elev = Math.atan2(b.height - eyeZ, Math.max(dist, 1e-6));
+          if (elev > maxElev) maxElev = elev;
+        }
+        sum += Math.cos(Math.min(Math.PI / 2, maxElev));
+        count++;
+      }
+    }
+  }
+  const mean = count > 0 ? sum / count : 1;
+  return Math.min(1, Math.max(0.05, Number.isFinite(mean) ? mean : 1));
+}
+
+/**
+ * Sweep street-spacing / seed configurations of `generateCommercialCluster`,
+ * score each on (meanGravity, farAccuracy, meanDaylightSvf), extract the
+ * exact non-dominated Pareto frontier, and pick the balanced knee (closest
+ * to the ideal point in range-normalised objective space) as the
+ * recommendation. Pure and deterministic for a given `seed`.
+ */
+export function optimizeCommercialClusterPareto(
+  siteW: number,
+  siteD: number,
+  targetFar: number,
+  numCandidates = 8,
+  seed = 42,
+): CommercialClusterParetoResult {
+  const width = Math.max(10, positiveOr(siteW, 240));
+  const depth = Math.max(10, positiveOr(siteD, 200));
+  const far = Math.min(20, Math.max(0.05, positiveOr(targetFar, 2.5)));
+  const count = Math.min(24, Math.max(3, Math.trunc(finiteOr(numCandidates, 8))));
+  const rand = mulberry32(seed);
+  const candidates: CommercialClusterCandidate[] = [];
+  for (let i = 0; i < count; i++) {
+    const t = count > 1 ? i / (count - 1) : 0.5;
+    /* Street spacing sweep: finer grids (more intersections) at low `t`,
+       coarser at high `t`, with seeded jitter on anchors/beta/radius. */
+    const nx = Math.min(20, Math.max(3, Math.round(5 + t * 11 + rand() * 2)));
+    const ny = Math.min(20, Math.max(3, Math.round(4 + t * 9 + rand() * 2)));
+    const options: CommercialClusterOptions = {
+      width,
+      depth,
+      siteWidth: width,
+      siteDepth: depth,
+      nx,
+      ny,
+      anchorCount: 2 + Math.floor(rand() * 6),
+      targetFar: far,
+      beta: 0.7 + rand() * 0.9,
+      radius: Math.hypot(width, depth) * (0.7 + rand() * 0.3),
+      centerX: width / 2,
+      centerY: depth / 2,
+    };
+    const result = generateCommercialCluster(options);
+    const meanGravity = meanOf(result.gravity);
+    const farAccuracy = 1 / (1 + Math.abs(result.achievedFar - far));
+    const meanDaylightSvf = meanDaylightSvfForCluster(result);
+    candidates.push({
+      index: i,
+      options,
+      result,
+      cluster: result,
+      meanGravity,
+      farAccuracy,
+      achievedFar: result.achievedFar,
+      meanDaylightSvf,
+      objectives: [meanGravity, farAccuracy, meanDaylightSvf],
+    });
+  }
+  const dominates = (a: CommercialClusterCandidate, b: CommercialClusterCandidate): boolean =>
+    a.meanGravity >= b.meanGravity &&
+    a.farAccuracy >= b.farAccuracy &&
+    a.meanDaylightSvf >= b.meanDaylightSvf &&
+    (a.meanGravity > b.meanGravity ||
+      a.farAccuracy > b.farAccuracy ||
+      a.meanDaylightSvf > b.meanDaylightSvf);
+  const paretoIndices: number[] = [];
+  for (let i = 0; i < candidates.length; i++) {
+    const cand = candidates[i] as CommercialClusterCandidate;
+    if (!candidates.some((other, j) => j !== i && dominates(other, cand))) {
+      paretoIndices.push(i);
+    }
+  }
+  const ideal = [
+    Math.max(...candidates.map((c) => c.meanGravity)),
+    Math.max(...candidates.map((c) => c.farAccuracy)),
+    Math.max(...candidates.map((c) => c.meanDaylightSvf)),
+  ];
+  const ranges = ideal.map((best, k) => {
+    const worst = Math.min(...candidates.map((c) => c.objectives[k] as number));
+    return best - worst > 1e-12 ? best - worst : 1;
+  });
+  let recommendedIndex = paretoIndices[0] ?? 0;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (const idx of paretoIndices) {
+    const c = candidates[idx] as CommercialClusterCandidate;
+    const dist = Math.sqrt(
+      ((ideal[0] - c.meanGravity) / (ranges[0] as number)) ** 2 +
+        ((ideal[1] - c.farAccuracy) / (ranges[1] as number)) ** 2 +
+        ((ideal[2] - c.meanDaylightSvf) / (ranges[2] as number)) ** 2,
+    );
+    if (dist < bestDist - 1e-12) {
+      bestDist = dist;
+      recommendedIndex = idx;
+    }
+  }
+  const bestCluster = (candidates[recommendedIndex] as CommercialClusterCandidate).result;
+  return { candidates, paretoIndices, recommendedIndex, bestCluster };
+}
+
+/* ===================================================================== */
 /* Plug-in manifest                                                       */
 /* ===================================================================== */
 
@@ -845,7 +1141,7 @@ export const mitUnaManifest: PluginManifest = {
   description:
     "Urban Network Analysis toolbox: Dijkstra reach, gravity, betweenness, closeness/straightness and Huff patronage on pedestrian networks, plus the automatic gravity+betweenness commercial-cluster 3D generator with heatmap mesh.",
   kind: "official",
-  commands: ["CommercialCluster", "UnaAnalyze"],
+  commands: ["CommercialCluster", "UnaAnalyze", "OptimizeCluster"],
   nodes: [
     "math.una_reach_gravity",
     "math.una_betweenness",

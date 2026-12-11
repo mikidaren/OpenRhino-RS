@@ -31,8 +31,7 @@ import {
   toVec3,
 } from "./math";
 import type { Pt } from "./math";
-import { addEdge, addQuad, addTri, pipeCurveMesh } from "./meshBuilders";
-import { meshTriangles } from "./cadIo";
+import { addEdge, addQuad, addTri, meshTriangles, pipeCurveMesh } from "./meshBuilders";
 
 /* ===================================================================== */
 /* Context (supplied by App.tsx)                                          */

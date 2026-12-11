@@ -17,7 +17,10 @@ pub use extra_formats::{export_dae, export_off, export_x3d, import_off};
 pub use gltf::{export_glb, export_gltf, import_gltf_or_glb, to_gltf_json};
 pub use iges::{export_iges, import_iges, to_iges_string};
 pub use obj::{export_obj, import_obj};
-pub use open3dm::{export_3dm, import_3dm};
+pub use open3dm::{
+    export_3dm, export_3dm_with_metadata, import_3dm, import_3dm_with_metadata, ThreeDmGroup,
+    ThreeDmMetadata,
+};
 pub use ply::{export_ply, import_ply, to_ply_ascii};
 pub use step::{export_step_ap214, import_step_basic, to_step_ap214_string};
 pub use stl::{export_stl_ascii, export_stl_binary, import_stl};

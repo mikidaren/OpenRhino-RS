@@ -1163,6 +1163,29 @@ export function meshesAndCurvesTo3dmBytes(meshes: TriMeshData[], curves: CurveDa
   const parts: Uint8Array[] = [encodeUtf8(header), u32le(60), u32le(6)];
 
   const bounds = sceneBounds2D(meshes, curves);
+  /* v2 (Wave Q-25B): deduplicated layer table + per-mesh material props in
+     META so color/opacity/roughness/metalness survive a .3dm round-trip. */
+  const layerByName = new Map<string, { name: string; color: [number, number, number] }>();
+  const noteLayer = (layer: string, color: unknown): void => {
+    if (!layer || layerByName.has(layer)) return;
+    const c = Array.isArray(color) && color.length >= 3 ? color : [255, 255, 255];
+    layerByName.set(layer, {
+      name: layer,
+      color: [0, 1, 2].map((i) => {
+        const v = Number((c as unknown[])[i]);
+        return Number.isFinite(v) ? Math.min(255, Math.max(0, Math.round(v))) : 255;
+      }) as [number, number, number],
+    });
+  };
+  meshes.forEach((m) => noteLayer(m.layer || "Default", m.color));
+  curves.forEach((c) => noteLayer(c.layer || "Default", (c as { color?: unknown }).color));
+  const rgb3 = (c: unknown): [number, number, number] => {
+    const arr = Array.isArray(c) ? c : [];
+    return [0, 1, 2].map((i) => {
+      const v = Number(arr[i]);
+      return Number.isFinite(v) ? Math.min(255, Math.max(0, Math.round(v))) : 0;
+    }) as [number, number, number];
+  };
   const meta = {
     format: "OpenNURBS v6",
     generator: "OpenRhino-RS",
@@ -1170,6 +1193,13 @@ export function meshesAndCurvesTo3dmBytes(meshes: TriMeshData[], curves: CurveDa
     meshCount: meshes.length,
     curveCount: curves.length,
     bounds2d: bounds,
+    layers: [...layerByName.values()],
+    meshProps: meshes.map((m) => ({
+      color: rgb3(m.color),
+      opacity: Number.isFinite(m.opacity) ? (m.opacity as number) : 1,
+      roughness: Number.isFinite(m.roughness) ? (m.roughness as number) : 0.72,
+      metalness: Number.isFinite(m.metalness) ? (m.metalness as number) : 0.06,
+    })),
   };
   parts.push(chunkBytes("META", encodeUtf8(JSON.stringify(meta))));
 
@@ -1198,6 +1228,40 @@ export function meshesAndCurvesTo3dmBytes(meshes: TriMeshData[], curves: CurveDa
       f32leArray(normFlat),
     ]);
     parts.push(chunkBytes("MESH", payload));
+    /* v2 VCOL chunk immediately after its MESH: per-vertex heatmap colors
+       plus the heatmap metadata JSON. Emitted whenever the mesh carries
+       valid vertex colors or heatmap metadata. */
+    const vcols =
+      Array.isArray(mesh.vertexColors) &&
+      mesh.vertexColors.length === mesh.positions.length &&
+      mesh.vertexColors.length > 0
+        ? mesh.vertexColors
+        : null;
+    const heatmapMeta =
+      mesh.heatmapMeta ??
+      (mesh as { heatmap_meta?: TriMeshData["heatmapMeta"] }).heatmap_meta;
+    if (vcols || heatmapMeta) {
+      const count = vcols ? vcols.length : 0;
+      const rgbBytes = new Uint8Array(count * 3);
+      if (vcols) {
+        vcols.forEach((c, i) => {
+          for (let ch = 0; ch < 3; ch++) {
+            const v = Number(c?.[ch]);
+            rgbBytes[i * 3 + ch] = Number.isFinite(v)
+              ? Math.min(255, Math.max(0, Math.round(v)))
+              : 0;
+          }
+        });
+      }
+      const metaBytes = heatmapMeta ? encodeUtf8(JSON.stringify(heatmapMeta)) : new Uint8Array(0);
+      const vcolPayload = concatBytes([
+        u32le(count),
+        rgbBytes,
+        u32le(metaBytes.byteLength),
+        metaBytes,
+      ]);
+      parts.push(chunkBytes("VCOL", vcolPayload));
+    }
   });
 
   curves.forEach((curve) => {

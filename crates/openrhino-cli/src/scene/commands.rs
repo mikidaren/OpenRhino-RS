@@ -20,8 +20,8 @@ use openrhino_geom::arch_engineering_v9::{
 use openrhino_geom::solar_and_data_v9::compute_solar_position;
 use openrhino_geom::space_syntax_v9::{compute_vga_analysis, generate_commercial_floorplan};
 use openrhino_geom::una_urban_v9::{
-    generate_commercial_cluster, una_betweenness, una_closeness_and_straightness,
-    una_gravity_all, una_reach_all, UnaNetwork,
+    generate_commercial_cluster, optimize_commercial_cluster_pareto, una_betweenness,
+    una_closeness_and_straightness, una_gravity_all, una_reach_all, UnaNetwork,
 };
 use openrhino_geom::form_finding_v9::{
     daylight_sky_view_factor, space_frame_truss_mesh, tensile_membrane_relax,
@@ -3129,6 +3129,56 @@ impl SceneDoc {
                     "Created CommercialCluster site={site_w}x{site_d} nx={nx} ny={ny} anchors={anchor_count} plazas={plazas} buildings={buildings} streets={street_count} achieved_far={achieved_far:.4} target_far={far_target:.4} FAR={achieved_far:.4} total_floor_area={total_floor_area:.2} triangles={tris}"
                 ))
             }
+            "optimizecluster" | "optimize_cluster" => {
+                // `OptimizeCluster [site_w] [site_d] [target_far]
+                // [candidates] [beta]` — Pareto sweep over
+                // CommercialCluster configurations.
+                let site_w = parsed.num(0, &["width", "w", "site_width"], 180.0)?;
+                let site_d = parsed.num(1, &["depth", "d", "site_depth"], 140.0)?;
+                let target_far = parsed.num(2, &["target_far", "far"], 3.0)?;
+                let candidates =
+                    arch_count(&parsed, 3, &["candidates", "num_candidates", "count"], 8)?
+                        .clamp(3, 16);
+                let beta = parsed.num(4, &["beta", "decay"], 1.0)?;
+                require_positive("OptimizeCluster width", site_w)?;
+                require_positive("OptimizeCluster depth", site_d)?;
+                require_positive("OptimizeCluster target_far", target_far)?;
+                if !beta.is_finite() || beta < 0.0 {
+                    return Err(format!(
+                        "OptimizeCluster beta must be a non-negative number, got {beta}"
+                    ));
+                }
+                let report = optimize_commercial_cluster_pareto(
+                    site_w,
+                    site_d,
+                    target_far,
+                    candidates,
+                    beta,
+                );
+                let candidate_count = report.candidates.len();
+                let pareto_count = report.pareto_indices.len();
+                let pareto_indices = report.pareto_indices.clone();
+                let recommended = report.recommended_index;
+                let best_candidate = &report.candidates[recommended];
+                let (nx, ny, anchors) = (best_candidate.nx, best_candidate.ny, best_candidate.anchor_count);
+                let achieved_far = best_candidate.achieved_far;
+                let far_target = best_candidate.target_far;
+                let far_accuracy = best_candidate.far_accuracy;
+                let mean_gravity = best_candidate.mean_gravity;
+                let daylight_svf = best_candidate.mean_daylight_svf;
+                let best = report.best_cluster;
+                let buildings = best.buildings.len();
+                let plazas = best.plazas.len();
+                let tris = best.mesh.triangle_count();
+                let street_count = best.street_curves.len();
+                self.meshes.push(best.mesh);
+                self.meshes.push(best.heatmap_mesh);
+                self.curves.extend(best.street_curves);
+                Ok(format!(
+                    "Created OptimizeCluster site={site_w}x{site_d} candidates={candidate_count} pareto={pareto_count} pareto_indices={pareto_indices:?} recommended={recommended} nx={nx} ny={ny} anchors={anchors} buildings={buildings} plazas={plazas} streets={street_count} target_far={far_target:.4} far={achieved:.4} FAR={achieved:.4} far_accuracy={far_accuracy:.4} gravity={mean_gravity:.4} svf={daylight_svf:.4} triangles={tris}",
+                    achieved = achieved_far,
+                ))
+            }
             "spacesyntaxvga" | "space_syntax_vga" | "spacesyntax" | "vga" => {
                 // `SpaceSyntaxVGA [width] [depth] [cols] [rows]`
                 // analyses the document curves as obstacle walls (an
@@ -4419,7 +4469,8 @@ impl SceneDoc {
                  Nest2D, CheckMesh, FillMeshHoles, TaubinSmooth, OffsetMeshSolid, \
                  CurveBoolean2D, OffsetMiter2D, SectionProps2D, ShadowStudy, CodeStairRun, SunPosition, \
                  MinimalSurface, TensileCanopy, SpaceFrame, Isovist, DaylightFactor, \
-                 UnaAnalyze, CommercialCluster, SpaceSyntaxVGA, CommercialFloorplan, \
+                 UnaAnalyze, CommercialCluster, OptimizeCluster, SpaceSyntaxVGA, \
+                 CommercialFloorplan, \
                  ImportGH, Scale1D, PlanarSrf, SelLast, Undo, Explode, Extend, ArrayCrv, \
                  Rotate3D, SetPt, ZoomExtents"
             )),
@@ -7499,6 +7550,55 @@ mod tests {
     }
 
     #[test]
+    fn cli_optimizecluster_defaults_build_best_cluster_and_heatmap() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "OptimizeCluster");
+        assert!(message.contains("OptimizeCluster"), "{message}");
+        assert!(message.contains("candidates=8"), "{message}");
+        assert!(message.contains("pareto="), "{message}");
+        assert!(message.contains("recommended="), "{message}");
+        assert!(message.contains("far="), "{message}");
+        assert!(message.contains("gravity="), "{message}");
+        assert!(message.contains("svf="), "{message}");
+        assert_eq!(doc.meshes.len(), 2);
+        assert!(doc.meshes.iter().all(|m| m.triangle_count() > 0));
+        assert!(doc.meshes[1].heatmap_meta.is_some());
+        assert_eq!(doc.meshes[1].vertex_colors.len(), doc.meshes[1].positions.len());
+        assert!(!doc.curves.is_empty());
+    }
+
+    #[test]
+    fn cli_optimizecluster_custom_arguments_and_alias() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "OptimizeCluster 120 100 2.0 4 1.2");
+        assert!(message.contains("Created OptimizeCluster"), "{message}");
+        assert!(message.contains("candidates=4"), "{message}");
+        assert!(message.contains("target_far=2"), "{message}");
+        assert_eq!(doc.meshes.len(), 2);
+        assert!(!doc.curves.is_empty());
+        let mut alias_doc = SceneDoc::default();
+        let alias_message = cli_message(&mut alias_doc, "optimize_cluster 120 100 2.0 3 1.0");
+        assert!(alias_message.contains("candidates=3"), "{alias_message}");
+        assert_eq!(alias_doc.meshes.len(), 2);
+    }
+
+    #[test]
+    fn cli_optimizecluster_invalid_arguments_error() {
+        assert!(SceneDoc::default()
+            .apply_command("OptimizeCluster 0")
+            .is_err());
+        assert!(SceneDoc::default()
+            .apply_command("OptimizeCluster 120 100 0")
+            .is_err());
+        assert!(SceneDoc::default()
+            .apply_command("OptimizeCluster 120 100 2.0 4 -1")
+            .is_err());
+        assert!(SceneDoc::default()
+            .apply_command("OptimizeCluster 120 100 2.0 0")
+            .is_err());
+    }
+
+    #[test]
     fn cli_spacesyntaxvga_reports_empty_plan() {
         let mut doc = SceneDoc::default();
         let message = cli_message(&mut doc, "SpaceSyntaxVGA");
@@ -7564,6 +7664,7 @@ mod tests {
             .unwrap_err();
         assert!(err.contains("UnaAnalyze"), "{err}");
         assert!(err.contains("CommercialCluster"), "{err}");
+        assert!(err.contains("OptimizeCluster"), "{err}");
         assert!(err.contains("SpaceSyntaxVGA"), "{err}");
         assert!(err.contains("CommercialFloorplan"), "{err}");
     }

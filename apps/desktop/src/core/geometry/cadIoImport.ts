@@ -994,7 +994,10 @@ export function parse3dmBytes(bytes: Uint8Array, name?: string): CadImportResult
   let offset = hasBanner ? 40 : 0;
 
   const isKnownType = (t: string): boolean =>
-    t === "META" || t === "MESH" || t === "CURV" || t === "END ";
+    t === "META" || t === "MESH" || t === "CURV" || t === "END " || t === "VCOL";
+
+  /* v2 META material props, applied to meshes (by order) after parsing. */
+  let metaMeshProps: unknown[] | null = null;
 
   while (offset + 8 <= bytes.byteLength) {
     const type = readString(offset, 4);
@@ -1073,9 +1076,71 @@ export function parse3dmBytes(bytes: Uint8Array, name?: string): CadImportResult
           kind: closedByte !== 0 ? "Polygon" : "Polyline",
         }));
       }
+    } else if (type === "META") {
+      /* v2: capture meshProps for material restoration below; legacy META
+         without them simply leaves the defaults untouched. */
+      try {
+        const parsed = JSON.parse(readString(start, end - start)) as { meshProps?: unknown };
+        if (Array.isArray(parsed.meshProps)) metaMeshProps = parsed.meshProps;
+      } catch {
+        /* malformed META: ignore, geometry chunks still parse */
+      }
+    } else if (type === "VCOL") {
+      /* v2 heatmap chunk for the most recent MESH: u32 colorCount, RGB
+         bytes, u32 metaJsonLen, UTF-8 heatmapMeta JSON. */
+      const target = meshes[meshes.length - 1];
+      if (target) {
+        let p = start;
+        if (p + 4 <= end) {
+          const colorCount = readU32(p);
+          p += 4;
+          const byteCount = Math.min(colorCount * 3, Math.max(0, end - p));
+          if (colorCount > 0 && colorCount === target.positions.length && byteCount >= colorCount * 3) {
+            const cols: [number, number, number][] = [];
+            for (let i = 0; i < colorCount; i += 1) {
+              cols.push([bytes[p + i * 3] ?? 0, bytes[p + i * 3 + 1] ?? 0, bytes[p + i * 3 + 2] ?? 0]);
+            }
+            target.vertexColors = cols;
+          }
+          p += colorCount * 3;
+          if (p + 4 <= end) {
+            const metaLen = readU32(p);
+            p += 4;
+            if (metaLen > 0 && p + metaLen <= end + 0) {
+              try {
+                const metaJson = JSON.parse(readString(p, Math.min(metaLen, Math.max(0, end - p)))) as TriMeshData["heatmapMeta"];
+                if (metaJson && typeof metaJson === "object") target.heatmapMeta = metaJson;
+              } catch {
+                /* malformed heatmap JSON: keep vertex colors, drop meta */
+              }
+            }
+          }
+        }
+      }
     }
-    // META and unknown payloads are skipped by length.
+    // META handled above; unknown payloads are skipped by length.
     offset = start + payloadLength;
+  }
+
+  /* Restore v2 per-mesh material props (META order == MESH order). */
+  if (metaMeshProps) {
+    metaMeshProps.forEach((entry, i) => {
+      const mesh = meshes[i];
+      if (!mesh || !entry || typeof entry !== "object") return;
+      const props = entry as { color?: unknown; opacity?: unknown; roughness?: unknown; metalness?: unknown };
+      if (Array.isArray(props.color) && props.color.length >= 3) {
+        mesh.color = [0, 1, 2].map((ch) => {
+          const v = Number((props.color as unknown[])[ch]);
+          return Number.isFinite(v) ? Math.min(255, Math.max(0, Math.round(v))) : 0;
+        }) as [number, number, number];
+      }
+      const opacity = Number(props.opacity);
+      if (Number.isFinite(opacity)) mesh.opacity = opacity;
+      const roughness = Number(props.roughness);
+      if (Number.isFinite(roughness)) mesh.roughness = roughness;
+      const metalness = Number(props.metalness);
+      if (Number.isFinite(metalness)) mesh.metalness = metalness;
+    });
   }
 
   meshes.forEach((m, i) => {

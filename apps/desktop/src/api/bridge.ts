@@ -30,27 +30,29 @@ import type {
   SyncReport,
   TriMeshData,
 } from "../types/blueprint";
-import {
-  downloadText,
-  ensureExtension,
-  meshesToIges,
-  meshesToObj,
-  meshesToStep,
-  meshesToStl,
-  parseObjText,
-} from "../core/geometry/cadIo";
-import {
-  downloadBytes,
-  meshesAndCurvesTo3dmBytes,
-  meshesAndCurvesToDxf,
-  meshesToGlbBytes,
-  meshesToGltfJson,
-  meshesToPly,
-  parseDxf,
-  parsePly,
-  sceneToPdf2DBytes,
-  sceneToSvg2D,
-} from "../core/geometry/cadIoR6";
+/*
+ * Wave Q-25B bundle slimming: `cadIo` / `cadIoR6` (STEP/IGES/DXF/glTF/PLY/
+ * SVG/PDF/.3dm serializers) are only needed on explicit export/import, so
+ * they are dynamic-imported and cached via `loadCadIo()` / `loadCadIoR6()`
+ * instead of weighing down `index-*.js`. The unused `parseDxf`/`parsePly`
+ * re-export is dropped (callers use `cadIoImport` / `cadIoR6` directly).
+ */
+let cadIoPromise: Promise<typeof import("../core/geometry/cadIo")> | null = null;
+let cadIoR6Promise: Promise<typeof import("../core/geometry/cadIoR6")> | null = null;
+
+function loadCadIo(): Promise<typeof import("../core/geometry/cadIo")> {
+  if (!cadIoPromise) {
+    cadIoPromise = import("../core/geometry/cadIo");
+  }
+  return cadIoPromise;
+}
+
+function loadCadIoR6(): Promise<typeof import("../core/geometry/cadIoR6")> {
+  if (!cadIoR6Promise) {
+    cadIoR6Promise = import("../core/geometry/cadIoR6");
+  }
+  return cadIoR6Promise;
+}
 /*
  * Q-6B: `localEval` (the pure-TS blueprint evaluator) is large and pulls
  * `v9Eval` → `gapFillR67/R68` with it, so it must not sit in the entry
@@ -70,10 +72,9 @@ function loadLocalEval(): Promise<typeof import("../core/blueprint/localEval")> 
  * Q-6B follow-up: the blueprint catalog is only needed for browser-fallback
  * work (the Tauri runtime answers via Rust), so it is dynamic-imported on
  * first use instead of weighing down `index-*.js`. The cadIo / cadIoR6
- * serializers above are statically imported — `cadIo` is never also
- * dynamic-imported here, which removes the Vite reporter warning
- * ("cadIo.ts is dynamically imported by bridge.ts but also statically
- * imported ... dynamic import will not move module into another chunk").
+ * serializers are likewise dynamic-only (above), so no module is both
+ * statically and dynamically imported — keeping Vite free of the
+ * "dynamically imported by bridge.ts but also statically imported" warning.
  */
 let catalogPromise: Promise<typeof import("../core/blueprint/catalog")> | null = null;
 
@@ -84,7 +85,6 @@ function loadCatalog(): Promise<typeof import("../core/blueprint/catalog")> {
   return catalogPromise;
 }
 
-export { parseDxf, parsePly };
 import { mergeMeshes } from "../core/geometry/meshBuilders";
 
 export {
@@ -139,6 +139,7 @@ export async function exportStep(
   if (isTauriRuntime()) {
     return invoke<string>("export_step", { meshes, curves, path });
   }
+  const { downloadText, ensureExtension, meshesToStep } = await loadCadIo();
   return downloadText(
     ensureExtension(path, ".step"),
     meshesToStep(meshes, curves),
@@ -154,6 +155,7 @@ export async function exportIges(
   if (isTauriRuntime()) {
     return invoke<string>("export_iges", { meshes, curves, path });
   }
+  const { downloadText, ensureExtension, meshesToIges } = await loadCadIo();
   return downloadText(
     ensureExtension(path, ".iges"),
     meshesToIges(meshes, curves),
@@ -165,6 +167,7 @@ export async function exportObj(meshes: TriMeshData[], path: string): Promise<st
   if (isTauriRuntime()) {
     return invoke<string>("export_obj", { meshes, path });
   }
+  const { downloadText, ensureExtension, meshesToObj } = await loadCadIo();
   return downloadText(ensureExtension(path, ".obj"), meshesToObj(meshes), "text/plain");
 }
 
@@ -184,6 +187,8 @@ export async function exportDxf(
       /* fall through to the browser download */
     }
   }
+  const { downloadText, ensureExtension } = await loadCadIo();
+  const { meshesAndCurvesToDxf } = await loadCadIoR6();
   return downloadText(
     ensureExtension(path, ".dxf"),
     meshesAndCurvesToDxf(meshes, curves),
@@ -199,6 +204,8 @@ export async function exportGltf(meshes: TriMeshData[], path: string): Promise<s
       /* fall through to the browser download */
     }
   }
+  const { downloadText, ensureExtension } = await loadCadIo();
+  const { meshesToGltfJson } = await loadCadIoR6();
   return downloadText(
     ensureExtension(path, ".gltf"),
     meshesToGltfJson(meshes),
@@ -214,6 +221,8 @@ export async function exportGlb(meshes: TriMeshData[], path: string): Promise<st
       /* fall through to the browser download */
     }
   }
+  const { ensureExtension } = await loadCadIo();
+  const { downloadBytes, meshesToGlbBytes } = await loadCadIoR6();
   return downloadBytes(ensureExtension(path, ".glb"), meshesToGlbBytes(meshes), "model/gltf-binary");
 }
 
@@ -225,6 +234,8 @@ export async function exportPly(meshes: TriMeshData[], path: string): Promise<st
       /* fall through to the browser download */
     }
   }
+  const { downloadText, ensureExtension } = await loadCadIo();
+  const { meshesToPly } = await loadCadIoR6();
   return downloadText(ensureExtension(path, ".ply"), meshesToPly(meshes), "text/plain");
 }
 
@@ -240,6 +251,8 @@ export async function exportSvg(
       /* fall through to the browser download */
     }
   }
+  const { downloadText, ensureExtension } = await loadCadIo();
+  const { sceneToSvg2D } = await loadCadIoR6();
   return downloadText(
     ensureExtension(path, ".svg"),
     sceneToSvg2D(meshes, curves),
@@ -259,6 +272,8 @@ export async function exportPdf(
       /* fall through to the browser download */
     }
   }
+  const { ensureExtension } = await loadCadIo();
+  const { downloadBytes, sceneToPdf2DBytes } = await loadCadIoR6();
   return downloadBytes(
     ensureExtension(path, ".pdf"),
     sceneToPdf2DBytes(meshes, curves),
@@ -278,6 +293,8 @@ export async function export3dm(
       /* fall through to the browser download */
     }
   }
+  const { ensureExtension } = await loadCadIo();
+  const { downloadBytes, meshesAndCurvesTo3dmBytes } = await loadCadIoR6();
   return downloadBytes(
     ensureExtension(path, ".3dm"),
     meshesAndCurvesTo3dmBytes(meshes, curves),
@@ -307,6 +324,7 @@ export async function importCad(
     const text = await response.text();
     const lower = path.trim().toLowerCase();
     if (lower.endsWith(".dxf")) {
+      const { parseDxf } = await loadCadIoR6();
       const meshes = parseDxf(text).meshes;
       if (meshes.length === 0) {
         throw new Error(`No DXF geometry found at ${path}.`);
@@ -314,12 +332,14 @@ export async function importCad(
       return meshes;
     }
     if (lower.endsWith(".ply")) {
+      const { parsePly } = await loadCadIoR6();
       const meshes = parsePly(text);
       if (meshes.length === 0) {
         throw new Error(`No PLY geometry found at ${path}.`);
       }
       return meshes;
     }
+    const { parseObjText } = await loadCadIo();
     const meshes = parseObjText(text, path.trim().split(/[\\/]/).pop() ?? "imported.obj");
     if (meshes.length === 0) {
       throw new Error(`No OBJ geometry found at ${path}.`);
@@ -366,6 +386,7 @@ export async function syncToFreeCad(
   void launchGui;
   // Browser fallback: hand the STEP file to the user as a download, which
   // they can open in FreeCAD manually.
+  const { downloadText, meshesToStep } = await loadCadIo();
   const stepPath = downloadText("live_sync.step", meshesToStep(meshes, curves), "model/step");
   return {
     ok: true,
@@ -396,6 +417,7 @@ export async function exportStl(meshes: TriMeshData[], path: string): Promise<st
   if (isTauriRuntime()) {
     return invoke<string>("export_stl", { meshes, path });
   }
+  const { downloadText, ensureExtension, meshesToStl } = await loadCadIo();
   return downloadText(ensureExtension(path, ".stl"), meshesToStl(meshes), "model/stl");
 }
 

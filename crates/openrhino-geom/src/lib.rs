@@ -49,6 +49,14 @@ pub use sweep::*;
 pub use transform_r6::*;
 pub use una_urban_v9::*;
 
+// Heatmap / Pareto / .3dm group surface (also covered by the globs
+// above, spelled out so the crate-root API stays discoverable).
+pub use io::{export_3dm_with_metadata, import_3dm_with_metadata, ThreeDmGroup, ThreeDmMetadata};
+pub use mesh::{colormap_space_syntax, colormap_turbo, colormap_viridis, HeatmapMetadata};
+pub use una_urban_v9::{
+    optimize_commercial_cluster_pareto, CommercialParetoReport, ParetoCandidate,
+};
+
 #[derive(Debug, thiserror::Error)]
 pub enum GeomError {
     #[error(transparent)]

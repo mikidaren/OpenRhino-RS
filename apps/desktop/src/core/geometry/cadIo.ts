@@ -28,6 +28,8 @@ export {
   sceneToPdf2DBytes,
   sceneToSvg2D,
 } from "./cadIoR6";
+import { meshTriangles } from "./meshBuilders";
+export { meshTriangles };
 
 export function ensureExtension(name: string, ext: string): string {
   const base = displayName(name, `openrhino_export${ext}`);
@@ -66,20 +68,6 @@ export function formatNumber(value: number): string {
 /* ===================================================================== */
 /* Browser exporters (OBJ genuine; STEP/IGES lightweight fallbacks)       */
 /* ===================================================================== */
-
-export function meshTriangles(mesh: TriMeshData): [number, number, number][] {
-  const triangles: [number, number, number][] = [];
-  if (mesh.indices.length >= 3) {
-    for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
-      triangles.push([mesh.indices[i], mesh.indices[i + 1], mesh.indices[i + 2]]);
-    }
-  } else {
-    for (let i = 0; i + 2 < mesh.positions.length; i += 3) {
-      triangles.push([i, i + 1, i + 2]);
-    }
-  }
-  return triangles;
-}
 
 export function meshesToStl(meshes: TriMeshData[]): string {
   const lines: string[] = ["solid OpenRhinoRS"];

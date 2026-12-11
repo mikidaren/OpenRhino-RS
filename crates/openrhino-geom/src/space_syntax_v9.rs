@@ -22,6 +22,7 @@
 
 use std::collections::VecDeque;
 
+use crate::mesh::{colormap_space_syntax, HeatmapMetadata};
 use crate::{Curve, CurveKind, TriMesh, Vec3};
 
 /// Integration values are capped at this level (a cell that sees
@@ -1051,6 +1052,9 @@ pub struct CommercialFloorplanResult {
     pub floor_mesh: TriMesh,
     /// Walls and floors merged into one mesh.
     pub mesh: TriMesh,
+    /// Per-free-cell VGA integration heatmap, slightly elevated
+    /// above the floor plane and colored with the depthmapX ramp.
+    pub heatmap_mesh: TriMesh,
     pub vga_report: VgaReport,
     pub vga_mean_integration: f64,
     /// Alias of `vga_mean_integration`.
@@ -1578,6 +1582,59 @@ pub fn generate_commercial_floorplan(
         &wall_curves,
     );
 
+    // VGA integration heatmap: one slightly elevated quad per free
+    // cell, colored by min-max normalised integration.
+    let free_integrations: Vec<f64> = vga_report
+        .free_cells()
+        .map(|cell| finite_or(cell.integration, 0.0))
+        .collect();
+    let min_value = free_integrations.iter().copied().fold(f64::INFINITY, f64::min);
+    let max_value = free_integrations.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let (min_value, max_value) = if free_integrations.is_empty() {
+        (0.0, 0.0)
+    } else {
+        (min_value, max_value)
+    };
+    let int_range = max_value - min_value;
+    let cell_w = if vga_cols > 0 {
+        width / vga_cols as f64
+    } else {
+        1.0
+    };
+    let cell_h = if vga_rows > 0 {
+        depth / vga_rows as f64
+    } else {
+        1.0
+    };
+    let half_w = (cell_w * 0.42).max(0.01);
+    let half_h = (cell_h * 0.42).max(0.01);
+    let mut heatmap_mesh = TriMesh::new("VGA_Integration_Heatmap").with_layer("SpaceSyntax::Heatmap");
+    for cell in vga_report.free_cells() {
+        let value = finite_or(cell.integration, 0.0);
+        let norm_int = if int_range > EPS {
+            ((value - min_value) / int_range).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let color = colormap_space_syntax(norm_int);
+        let (cx, cy) = (cell.position.x, cell.position.y);
+        heatmap_mesh.add_colored_quad(
+            Vec3::new(cx - half_w, cy - half_h, 0.06),
+            Vec3::new(cx + half_w, cy - half_h, 0.06),
+            Vec3::new(cx + half_w, cy + half_h, 0.06),
+            Vec3::new(cx - half_w, cy + half_h, 0.06),
+            color,
+        );
+    }
+    heatmap_mesh.compute_flat_normals();
+    let heatmap_mesh = heatmap_mesh.with_heatmap_meta(HeatmapMetadata {
+        title: "VGA Integration [HH]".into(),
+        unit: "HH".into(),
+        min_value,
+        max_value,
+        palette: "depthmapx".into(),
+    });
+
     CommercialFloorplanResult {
         width,
         depth,
@@ -1614,6 +1671,7 @@ pub fn generate_commercial_floorplan(
         walls_mesh,
         floor_mesh,
         mesh,
+        heatmap_mesh,
         vga_mean_integration: vga_report.mean_integration,
         mean_integration: vga_report.mean_integration,
         vga_intelligibility_r2: vga_report.intelligibility_r2,
@@ -2130,5 +2188,49 @@ mod tests {
                 assert!(p.x >= 0.0 && p.x <= 80.0 && p.y >= 0.0 && p.y <= 60.0);
             }
         }
+    }
+
+    #[test]
+    fn floorplan_heatmap_mesh_has_colors_and_metadata() {
+        let plan = generate_commercial_floorplan(100.0, 70.0, 3, 0.18, 24);
+        let heatmap = &plan.heatmap_mesh;
+        assert_eq!(heatmap.name, "VGA_Integration_Heatmap");
+        assert_eq!(heatmap.layer, "SpaceSyntax::Heatmap");
+        assert!(!heatmap.positions.is_empty());
+        assert_eq!(heatmap.vertex_colors.len(), heatmap.positions.len());
+        assert!(heatmap.positions.iter().all(|p| ((p[2] as f64) - 0.06).abs() < 1e-6));
+        let meta = heatmap.heatmap_meta.as_ref().expect("heatmap metadata");
+        assert_eq!(meta.title, "VGA Integration [HH]");
+        assert_eq!(meta.unit, "HH");
+        assert_eq!(meta.palette, "depthmapx");
+        assert!(meta.min_value.is_finite() && meta.max_value.is_finite());
+        assert!(meta.min_value <= meta.max_value);
+    }
+
+    #[test]
+    fn floorplan_heatmap_quad_per_free_cell_with_varied_colors() {
+        let plan = generate_commercial_floorplan(100.0, 70.0, 3, 0.18, 24);
+        let free_cells = plan.vga_report.free_cells().count();
+        assert!(free_cells > 0);
+        assert_eq!(plan.heatmap_mesh.positions.len(), free_cells * 4);
+        assert!(plan.heatmap_mesh.vertex_colors.len() > 1);
+        let distinct: std::collections::HashSet<[u8; 3]> =
+            plan.heatmap_mesh.vertex_colors.iter().copied().collect();
+        assert!(distinct.len() > 1, "integration heatmap should vary: {distinct:?}");
+    }
+
+    #[test]
+    fn floorplan_heatmap_meta_range_matches_free_cell_integration() {
+        let plan = generate_commercial_floorplan(90.0, 64.0, 2, 0.15, 20);
+        let mut min = f64::INFINITY;
+        let mut max = f64::NEG_INFINITY;
+        for cell in plan.vga_report.free_cells() {
+            min = min.min(cell.integration);
+            max = max.max(cell.integration);
+        }
+        let meta = plan.heatmap_mesh.heatmap_meta.as_ref().expect("heatmap metadata");
+        assert_eq!(meta.palette, "depthmapx");
+        approx(meta.min_value, min);
+        approx(meta.max_value, max);
     }
 }

@@ -14,14 +14,16 @@
 //! ```
 //!
 //! TCODEs: `LAYR` layer-name table, `MESH` one mesh object,
-//! `CURV` one curve object, `TTBL` a structured chunk table with
+//! `VCOL` optional per-mesh vertex colors / heatmap legend,
+//! `CURV` one curve object, `GRPS` optional object groups,
+//! `TTBL` a structured chunk table with
 //! `(tcode, offset, length, crc32)` for every preceding chunk.
 //! Mesh payloads preserve name, layer, id, color, opacity,
 //! roughness, metalness, positions, normals, indices and edges;
 //! curve payloads preserve kind, closed flag and points.
 
 use crate::math::Vec3;
-use crate::{Curve, CurveKind, GeomError, TriMesh};
+use crate::{Curve, CurveKind, GeomError, HeatmapMetadata, TriMesh};
 use std::path::Path;
 
 /// OpenNURBS v6 file header text (exactly 32 bytes).
@@ -32,17 +34,28 @@ const TCODE_META: u32 = u32::from_le_bytes(*b"META");
 const TCODE_MESH: u32 = u32::from_le_bytes(*b"MESH");
 const TCODE_CURVE: u32 = u32::from_le_bytes(*b"CURV");
 const TCODE_TABLE: u32 = u32::from_le_bytes(*b"TTBL");
+const TCODE_VCOL: u32 = u32::from_le_bytes(*b"VCOL");
+const TCODE_GRPS: u32 = u32::from_le_bytes(*b"GRPS");
 
 const CHUNK_HEADER_LEN: usize = 16;
 const FILE_PREAMBLE_LEN: usize = 40; // header (32) + version (4) + reserved (4)
 
 /// Document metadata carried by an OpenNURBS chunk: unit system, layer
 /// table (name + RGB color) and the layer of each object in file order.
+/// A named object group carried by a `.3dm` file: a group name plus
+/// the indices (in file order) of the mesh objects it contains.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ThreeDmGroup {
+    pub name: String,
+    pub object_indices: Vec<usize>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ThreeDmMetadata {
     pub unit_system: String,
     pub layers: Vec<(String, [u8; 3])>,
     pub object_layers: Vec<String>,
+    pub groups: Vec<ThreeDmGroup>,
 }
 
 // ---------------------------------------------------------------- CRC32
@@ -243,6 +256,32 @@ fn write_3dm(
             }
         }
         write_chunk(&mut out, &mut records, TCODE_MESH, &p);
+
+        // VCOL: optional per-vertex colors / heatmap legend for the
+        // mesh just written. Emitted only when the mesh carries
+        // colors or metadata, so uncolored meshes stay byte-identical
+        // to the legacy layout.
+        if !mesh.vertex_colors.is_empty() || mesh.heatmap_meta.is_some() {
+            let mut p: Vec<u8> = Vec::new();
+            put_u32(&mut p, mesh.vertex_colors.len() as u32);
+            for &[r, g, b] in &mesh.vertex_colors {
+                p.push(r);
+                p.push(g);
+                p.push(b);
+            }
+            match &mesh.heatmap_meta {
+                Some(meta) => {
+                    p.push(1);
+                    put_str(&mut p, &meta.title);
+                    put_str(&mut p, &meta.unit);
+                    put_f64(&mut p, meta.min_value);
+                    put_f64(&mut p, meta.max_value);
+                    put_str(&mut p, &meta.palette);
+                }
+                None => p.push(0),
+            }
+            write_chunk(&mut out, &mut records, TCODE_VCOL, &p);
+        }
     }
 
     // CURV: one chunk per curve.
@@ -258,6 +297,23 @@ fn write_3dm(
             put_f64(&mut p, pt.z);
         }
         write_chunk(&mut out, &mut records, TCODE_CURVE, &p);
+    }
+
+    // GRPS: optional named object groups, after the curves and
+    // before the chunk table. Emitted only when groups exist.
+    if let Some(meta) = metadata {
+        if !meta.groups.is_empty() {
+            let mut p: Vec<u8> = Vec::new();
+            put_u32(&mut p, meta.groups.len() as u32);
+            for group in &meta.groups {
+                put_str(&mut p, &group.name);
+                put_u32(&mut p, group.object_indices.len() as u32);
+                for &idx in &group.object_indices {
+                    put_u32(&mut p, idx as u32);
+                }
+            }
+            write_chunk(&mut out, &mut records, TCODE_GRPS, &p);
+        }
     }
 
     // TTBL: structured table of every preceding chunk.
@@ -508,10 +564,62 @@ fn read_3dm(
                     unit_system,
                     layers,
                     object_layers,
+                    groups: Vec::new(),
                 });
             }
             TCODE_MESH => meshes.push(parse_mesh(payload)?),
+            TCODE_VCOL => {
+                let mut cur = Cursor::new(payload);
+                let count = count_to_usize(u64::from(cur.u32()?))?;
+                if cur.remaining() < count.saturating_mul(3) {
+                    return Err(parse_err("unexpected end of VCOL chunk payload"));
+                }
+                let mut vertex_colors = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let raw = cur.take(3)?;
+                    vertex_colors.push([raw[0], raw[1], raw[2]]);
+                }
+                let has_meta = cur.u8()? != 0;
+                let heatmap_meta = if has_meta {
+                    let title = cur.string()?;
+                    let unit = cur.string()?;
+                    let min_value = cur.f64()?;
+                    let max_value = cur.f64()?;
+                    let palette = cur.string()?;
+                    Some(HeatmapMetadata {
+                        title,
+                        unit,
+                        min_value,
+                        max_value,
+                        palette,
+                    })
+                } else {
+                    None
+                };
+                if let Some(mesh) = meshes.last_mut() {
+                    mesh.vertex_colors = vertex_colors;
+                    mesh.heatmap_meta = heatmap_meta;
+                }
+            }
             TCODE_CURVE => curves.push(parse_curve(payload)?),
+            TCODE_GRPS => {
+                let mut cur = Cursor::new(payload);
+                let group_count = count_to_usize(u64::from(cur.u32()?))?;
+                let mut groups = Vec::with_capacity(group_count);
+                for _ in 0..group_count {
+                    let name = cur.string()?;
+                    let index_count = count_to_usize(u64::from(cur.u32()?))?;
+                    let mut object_indices = Vec::with_capacity(index_count);
+                    for _ in 0..index_count {
+                        object_indices.push(count_to_usize(u64::from(cur.u32()?))?);
+                    }
+                    groups.push(ThreeDmGroup {
+                        name,
+                        object_indices,
+                    });
+                }
+                metadata.get_or_insert_with(ThreeDmMetadata::default).groups = groups;
+            }
             TCODE_TABLE => {
                 let mut cur = Cursor::new(payload);
                 let count = count_to_usize(u64::from(cur.u32()?))?;
@@ -705,6 +813,7 @@ mod tests {
                 ("Stone".to_string(), [112, 128, 144]),
             ],
             object_layers: vec!["Metals".to_string(), "Stone".to_string()],
+            groups: Vec::new(),
         }
     }
 
@@ -791,5 +900,128 @@ mod tests {
             }
         }
         assert!(listed_meta, "TTBL must list the META chunk");
+    }
+
+    fn sample_heatmap_meta() -> HeatmapMetadata {
+        HeatmapMetadata {
+            title: "UNA Gravity Accessibility".to_string(),
+            unit: "idx".to_string(),
+            min_value: 0.25,
+            max_value: 9.5,
+            palette: "depthmapx".to_string(),
+        }
+    }
+
+    #[test]
+    fn vertex_colors_and_heatmap_meta_round_trip() {
+        let (mut meshes, curves) = sample();
+        meshes[0].vertex_colors = vec![[12, 34, 56]; meshes[0].positions.len()];
+        meshes[0].heatmap_meta = Some(sample_heatmap_meta());
+        let path = temp_path("vcol_roundtrip");
+        export_3dm_with_metadata(&meshes, &curves, &sample_metadata(), &path).unwrap();
+        let (got_meshes, got_curves, _) = import_3dm_with_metadata(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(got_meshes[0].vertex_colors, meshes[0].vertex_colors);
+        assert_eq!(got_meshes[0].heatmap_meta, Some(sample_heatmap_meta()));
+        // The uncolored second mesh gains no colors.
+        assert!(got_meshes[1].vertex_colors.is_empty());
+        assert!(got_meshes[1].heatmap_meta.is_none());
+        assert_eq!(got_curves, curves);
+    }
+
+    #[test]
+    fn heatmap_meta_without_vertex_colors_round_trip() {
+        let (mut meshes, curves) = sample();
+        meshes[1].heatmap_meta = Some(sample_heatmap_meta());
+        let path = temp_path("vcol_meta_only");
+        export_3dm_with_metadata(&meshes, &curves, &sample_metadata(), &path).unwrap();
+        let (got_meshes, _, _) = import_3dm_with_metadata(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(got_meshes[1].vertex_colors.is_empty());
+        assert_eq!(got_meshes[1].heatmap_meta, Some(sample_heatmap_meta()));
+    }
+
+    #[test]
+    fn groups_round_trip_preserves_names_and_object_indices() {
+        let (meshes, curves) = sample();
+        let mut metadata = sample_metadata();
+        metadata.groups = vec![
+            ThreeDmGroup {
+                name: "BronzeWorks".to_string(),
+                object_indices: vec![0],
+            },
+            ThreeDmGroup {
+                name: "AllObjects".to_string(),
+                object_indices: vec![0, 1],
+            },
+            ThreeDmGroup::default(),
+        ];
+        let path = temp_path("groups_roundtrip");
+        export_3dm_with_metadata(&meshes, &curves, &metadata, &path).unwrap();
+        let (got_meshes, got_curves, got_metadata) = import_3dm_with_metadata(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(got_metadata, metadata);
+        assert_eq!(got_metadata.groups.len(), 3);
+        assert_eq!(got_meshes.len(), meshes.len());
+        assert_eq!(got_curves, curves);
+    }
+
+    #[test]
+    fn uncolored_legacy_export_has_no_vcol_or_grps_chunks() {
+        let (meshes, curves) = sample();
+        let path = temp_path("vcol_absent");
+        export_3dm(&meshes, &curves, &path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let (got_meshes, _, metadata) = import_3dm_with_metadata(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(
+            bytes.windows(4).all(|w| w != b"VCOL"),
+            "uncolored meshes must not emit a VCOL chunk"
+        );
+        assert!(
+            bytes.windows(4).all(|w| w != b"GRPS"),
+            "empty groups must not emit a GRPS chunk"
+        );
+        assert!(got_meshes.iter().all(|m| m.vertex_colors.is_empty()));
+        assert!(got_meshes.iter().all(|m| m.heatmap_meta.is_none()));
+        assert!(metadata.groups.is_empty());
+    }
+
+    #[test]
+    fn vcol_and_grps_chunks_are_listed_in_chunk_table() {
+        let (mut meshes, curves) = sample();
+        meshes[0].vertex_colors = vec![[1, 2, 3]; meshes[0].positions.len()];
+        meshes[0].heatmap_meta = Some(sample_heatmap_meta());
+        let mut metadata = sample_metadata();
+        metadata.groups = vec![ThreeDmGroup {
+            name: "Pair".to_string(),
+            object_indices: vec![0, 1],
+        }];
+        let path = temp_path("vcol_grps_table");
+        export_3dm_with_metadata(&meshes, &curves, &metadata, &path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let table_tcode = bytes
+            .windows(4)
+            .rposition(|window| window == b"TTBL")
+            .expect("TTBL chunk header");
+        let table_len =
+            u32::from_le_bytes(bytes[table_tcode + 4..table_tcode + 8].try_into().unwrap()) as usize;
+        let table = &bytes[table_tcode + CHUNK_HEADER_LEN..table_tcode + CHUNK_HEADER_LEN + table_len];
+        let count = u32::from_le_bytes(table[0..4].try_into().unwrap()) as usize;
+        let mut listed_vcol = false;
+        let mut listed_grps = false;
+        for index in 0..count {
+            let base = 4 + index * 20;
+            let listed = u32::from_le_bytes(table[base..base + 4].try_into().unwrap());
+            if listed == TCODE_VCOL {
+                listed_vcol = true;
+            }
+            if listed == TCODE_GRPS {
+                listed_grps = true;
+            }
+        }
+        assert!(listed_vcol, "TTBL must list the VCOL chunk");
+        assert!(listed_grps, "TTBL must list the GRPS chunk");
     }
 }

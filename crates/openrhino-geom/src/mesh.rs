@@ -11,6 +11,90 @@ fn default_roughness() -> f32 {
     0.55
 }
 
+/// Scientific heatmap legend metadata attached to a [`TriMesh`] for
+/// viewport rendering (title, unit, value range and palette name).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HeatmapMetadata {
+    pub title: String,
+    pub unit: String,
+    pub min_value: f64,
+    pub max_value: f64,
+    pub palette: String,
+}
+
+fn sanitize_colormap_t(t: f64) -> f64 {
+    if t.is_finite() {
+        t.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+fn interpolate_colormap(stops: &[(f64, [u8; 3]); 5], t: f64) -> [u8; 3] {
+    let t = sanitize_colormap_t(t);
+    for window in stops.windows(2) {
+        let (t0, c0) = window[0];
+        let (t1, c1) = window[1];
+        if t <= t1 || t1 == stops[stops.len() - 1].0 {
+            let span = t1 - t0;
+            let u = if span > 0.0 {
+                ((t - t0) / span).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let mut out = [0u8; 3];
+            for i in 0..3 {
+                let v = f64::from(c0[i]) + (f64::from(c1[i]) - f64::from(c0[i])) * u;
+                out[i] = v.round().clamp(0.0, 255.0) as u8;
+            }
+            return out;
+        }
+    }
+    stops[stops.len() - 1].1
+}
+
+/// 5-stop UCL depthmapX-style ramp (blue -> cyan -> green -> yellow -> red).
+pub fn colormap_space_syntax(t: f64) -> [u8; 3] {
+    interpolate_colormap(
+        &[
+            (0.00, [29, 78, 216]),
+            (0.25, [6, 182, 212]),
+            (0.50, [34, 197, 94]),
+            (0.75, [234, 179, 8]),
+            (1.00, [220, 38, 38]),
+        ],
+        t,
+    )
+}
+
+/// 5-stop Turbo ramp.
+pub fn colormap_turbo(t: f64) -> [u8; 3] {
+    interpolate_colormap(
+        &[
+            (0.00, [48, 18, 59]),
+            (0.25, [40, 188, 235]),
+            (0.50, [164, 252, 60]),
+            (0.75, [251, 126, 33]),
+            (1.00, [122, 4, 3]),
+        ],
+        t,
+    )
+}
+
+/// 5-stop Viridis ramp.
+pub fn colormap_viridis(t: f64) -> [u8; 3] {
+    interpolate_colormap(
+        &[
+            (0.00, [68, 1, 84]),
+            (0.25, [59, 82, 139]),
+            (0.50, [33, 145, 140]),
+            (0.75, [94, 201, 98]),
+            (1.00, [253, 231, 37]),
+        ],
+        t,
+    )
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TriMesh {
     pub id: String,
@@ -31,6 +115,12 @@ pub struct TriMesh {
     pub indices: Vec<u32>,
     /// Wireframe / isocurve segments as point pairs, drawn as lines.
     pub edges: Vec<[f32; 3]>,
+    /// Optional per-vertex RGB colors (when non-empty, length matches `positions.len()`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vertex_colors: Vec<[u8; 3]>,
+    /// Optional scientific heatmap legend metadata for viewport rendering.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub heatmap_meta: Option<HeatmapMetadata>,
 }
 
 fn map_points(points: &mut [[f32; 3]], transform: impl Fn(Vec3) -> Vec3) {
@@ -53,7 +143,19 @@ impl TriMesh {
             normals: Vec::new(),
             indices: Vec::new(),
             edges: Vec::new(),
+            vertex_colors: Vec::new(),
+            heatmap_meta: None,
         }
+    }
+
+    pub fn with_vertex_colors(mut self, colors: Vec<[u8; 3]>) -> Self {
+        self.vertex_colors = colors;
+        self
+    }
+
+    pub fn with_heatmap_meta(mut self, meta: HeatmapMetadata) -> Self {
+        self.heatmap_meta = Some(meta);
+        self
     }
 
     pub fn with_name(mut self, name: impl Into<String>) -> Self {
@@ -122,6 +224,24 @@ impl TriMesh {
         let ib = self.add_vertex(b);
         let ic = self.add_vertex(c);
         let id = self.add_vertex(d);
+        self.add_triangle_indices(ia, ib, ic);
+        self.add_triangle_indices(ia, ic, id);
+    }
+
+    /// Adds a quad `a -> b -> c -> d` with a uniform per-vertex color
+    /// `rgb`. Existing vertices are backfilled with `self.color` first
+    /// when `vertex_colors` is shorter than `positions`, so the
+    /// invariant `vertex_colors.len() == positions.len()` is preserved
+    /// for meshes built through this method.
+    pub fn add_colored_quad(&mut self, a: Vec3, b: Vec3, c: Vec3, d: Vec3, rgb: [u8; 3]) {
+        if self.vertex_colors.len() < self.positions.len() {
+            self.vertex_colors.resize(self.positions.len(), self.color);
+        }
+        let ia = self.add_vertex(a);
+        let ib = self.add_vertex(b);
+        let ic = self.add_vertex(c);
+        let id = self.add_vertex(d);
+        self.vertex_colors.extend_from_slice(&[rgb, rgb, rgb, rgb]);
         self.add_triangle_indices(ia, ib, ic);
         self.add_triangle_indices(ia, ic, id);
     }
@@ -200,6 +320,21 @@ impl TriMesh {
             self.metalness = other.metalness;
         }
         let offset = self.positions.len() as u32;
+        if !self.vertex_colors.is_empty() || !other.vertex_colors.is_empty() {
+            if self.vertex_colors.len() < self.positions.len() {
+                let color = self.color;
+                self.vertex_colors.resize(self.positions.len(), color);
+            }
+            if other.vertex_colors.len() == other.positions.len() {
+                self.vertex_colors.extend_from_slice(&other.vertex_colors);
+            } else {
+                let filler = vec![other.color; other.positions.len()];
+                self.vertex_colors.extend_from_slice(&filler);
+            }
+        }
+        if self.heatmap_meta.is_none() && other.heatmap_meta.is_some() {
+            self.heatmap_meta.clone_from(&other.heatmap_meta);
+        }
         self.positions.extend_from_slice(&other.positions);
         self.normals.extend_from_slice(&other.normals);
         self.indices
@@ -294,5 +429,159 @@ impl TriMesh {
 
     pub fn is_empty(&self) -> bool {
         self.positions.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_meta() -> HeatmapMetadata {
+        HeatmapMetadata {
+            title: "Test".to_string(),
+            unit: "m".to_string(),
+            min_value: 0.0,
+            max_value: 1.0,
+            palette: "depthmapx".to_string(),
+        }
+    }
+
+    #[test]
+    fn colormap_space_syntax_endpoints_and_stops() {
+        assert_eq!(colormap_space_syntax(0.0), [29, 78, 216]);
+        assert_eq!(colormap_space_syntax(0.25), [6, 182, 212]);
+        assert_eq!(colormap_space_syntax(0.5), [34, 197, 94]);
+        assert_eq!(colormap_space_syntax(0.75), [234, 179, 8]);
+        assert_eq!(colormap_space_syntax(1.0), [220, 38, 38]);
+        // Midpoint of first segment is the average of its stops.
+        let mid = colormap_space_syntax(0.125);
+        assert_eq!(mid[0], ((29.0_f64 + 6.0) / 2.0).round() as u8);
+    }
+
+    #[test]
+    fn colormap_turbo_endpoints_and_stops() {
+        assert_eq!(colormap_turbo(0.0), [48, 18, 59]);
+        assert_eq!(colormap_turbo(0.25), [40, 188, 235]);
+        assert_eq!(colormap_turbo(0.5), [164, 252, 60]);
+        assert_eq!(colormap_turbo(0.75), [251, 126, 33]);
+        assert_eq!(colormap_turbo(1.0), [122, 4, 3]);
+    }
+
+    #[test]
+    fn colormap_viridis_endpoints_and_stops() {
+        assert_eq!(colormap_viridis(0.0), [68, 1, 84]);
+        assert_eq!(colormap_viridis(0.25), [59, 82, 139]);
+        assert_eq!(colormap_viridis(0.5), [33, 145, 140]);
+        assert_eq!(colormap_viridis(0.75), [94, 201, 98]);
+        assert_eq!(colormap_viridis(1.0), [253, 231, 37]);
+    }
+
+    #[test]
+    fn colormaps_clamp_and_treat_nonfinite_as_zero() {
+        for f in [colormap_space_syntax, colormap_turbo, colormap_viridis] {
+            assert_eq!(f(-3.0), f(0.0));
+            assert_eq!(f(2.5), f(1.0));
+            assert_eq!(f(f64::NAN), f(0.0));
+            assert_eq!(f(f64::INFINITY), f(0.0));
+            assert_eq!(f(f64::NEG_INFINITY), f(0.0));
+        }
+    }
+
+    #[test]
+    fn add_colored_quad_backfills_existing_vertices_with_mesh_color() {
+        let mut mesh = TriMesh::new("Quad").with_color([10, 20, 30]);
+        mesh.add_triangle(
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        );
+        assert!(mesh.vertex_colors.is_empty());
+        mesh.add_colored_quad(
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            [200, 1, 2],
+        );
+        assert_eq!(mesh.vertex_colors.len(), mesh.positions.len());
+        assert_eq!(mesh.vertex_colors.len(), 7);
+        assert_eq!(&mesh.vertex_colors[..3], &[[10, 20, 30]; 3]);
+        assert_eq!(&mesh.vertex_colors[3..], &[[200, 1, 2]; 4]);
+        assert_eq!(mesh.triangle_count(), 3);
+    }
+
+    #[test]
+    fn merge_mixed_colored_and_uncolored_backfills_and_propagates_meta() {
+        let mut colored = TriMesh::new("Colored")
+            .with_color([1, 2, 3])
+            .with_heatmap_meta(sample_meta());
+        colored.add_colored_quad(
+            Vec3::zero(),
+            Vec3::unit_x(),
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::unit_y(),
+            [9, 9, 9],
+        );
+        let mut plain = TriMesh::new("Plain").with_color([7, 8, 9]);
+        plain.add_triangle(
+            Vec3::zero(),
+            Vec3::unit_x(),
+            Vec3::unit_y(),
+        );
+        // Uncolored target merging colored source adopts colors + meta.
+        let mut target = plain.clone();
+        target.merge(&colored);
+        assert_eq!(target.vertex_colors.len(), target.positions.len());
+        assert_eq!(&target.vertex_colors[..3], &[[7, 8, 9]; 3]);
+        assert_eq!(&target.vertex_colors[3..], &[[9, 9, 9]; 4]);
+        assert_eq!(target.heatmap_meta, Some(sample_meta()));
+        // Colored target merging uncolored source backfills with source color.
+        let mut rev = colored.clone();
+        rev.merge(&plain);
+        assert_eq!(rev.vertex_colors.len(), rev.positions.len());
+        assert_eq!(&rev.vertex_colors[4..], &[[7, 8, 9]; 3]);
+        // Both uncolored stays uncolored (backward compatibility).
+        let mut a = TriMesh::new("A");
+        a.add_triangle(Vec3::zero(), Vec3::unit_x(), Vec3::unit_y());
+        let mut b = TriMesh::new("B");
+        b.add_triangle(Vec3::zero(), Vec3::unit_x(), Vec3::unit_y());
+        a.merge(&b);
+        assert!(a.vertex_colors.is_empty());
+        assert!(a.heatmap_meta.is_none());
+    }
+
+    #[test]
+    fn with_vertex_colors_and_heatmap_meta_builders() {
+        let mesh = TriMesh::new("B")
+            .with_vertex_colors(vec![[1, 1, 1]])
+            .with_heatmap_meta(sample_meta());
+        assert_eq!(mesh.vertex_colors, vec![[1, 1, 1]]);
+        assert_eq!(mesh.heatmap_meta, Some(sample_meta()));
+    }
+
+    #[test]
+    fn serde_backward_compat_and_colored_round_trip() {
+        // Legacy JSON without the new fields deserializes to empty/None.
+        let legacy = r#"{"id":"id1","name":"Legacy","layer":"Default","color":[1,2,3],"opacity":1.0,"roughness":0.55,"metalness":0.0,"positions":[[0.0,0.0,0.0]],"normals":[],"indices":[],"edges":[]}"#;
+        let decoded: TriMesh = serde_json::from_str(legacy).expect("legacy TriMesh JSON");
+        assert!(decoded.vertex_colors.is_empty());
+        assert!(decoded.heatmap_meta.is_none());
+        // Empty fields are skipped on serialization.
+        let encoded = serde_json::to_string(&decoded).unwrap();
+        assert!(!encoded.contains("vertex_colors"), "{encoded}");
+        assert!(!encoded.contains("heatmap_meta"), "{encoded}");
+        // Colored meshes round-trip.
+        let mut colored = TriMesh::new("Colored").with_heatmap_meta(sample_meta());
+        colored.add_colored_quad(
+            Vec3::zero(),
+            Vec3::unit_x(),
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::unit_y(),
+            [3, 4, 5],
+        );
+        let encoded = serde_json::to_string(&colored).unwrap();
+        let back: TriMesh = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(back.vertex_colors, colored.vertex_colors);
+        assert_eq!(back.heatmap_meta, colored.heatmap_meta);
     }
 }

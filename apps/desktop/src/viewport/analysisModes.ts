@@ -13,7 +13,7 @@
  */
 import * as THREE from "three";
 import type { DisplayMode, TriMeshData } from "../types/blueprint";
-import { meshTriangles } from "../core/geometry/cadIo";
+import { meshTriangles } from "../core/geometry/meshBuilders";
 
 type Pt = [number, number, number];
 

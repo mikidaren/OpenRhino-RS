@@ -439,6 +439,60 @@ export function computeVgaAnalysisFromCurves(
   return computeVgaAnalysis({ ...options, walls: curvesToSegments(curves) });
 }
 
+/* Scientific colormaps (Wave Q-25B): 5-stop ramps sampled per-vertex.
+   All functions clamp input to [0,1], map NaN to 0, and return integer
+   RGB channels in [0,255]. Mirrors the MIT/UNA plugin copies. */
+type RgbStop = readonly [number, number, number];
+
+function sampleColormapRamp(t: number, stops: readonly RgbStop[]): [number, number, number] {
+  const x = Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : 0;
+  const scaled = x * (stops.length - 1);
+  const idx = Math.min(stops.length - 2, Math.floor(scaled));
+  const frac = scaled - idx;
+  const a = stops[idx] as RgbStop;
+  const b = stops[idx + 1] as RgbStop;
+  const chan = (i: number): number =>
+    Math.round(Math.min(255, Math.max(0, a[i] + (b[i] - a[i]) * frac)));
+  return [chan(0), chan(1), chan(2)];
+}
+
+const DEPTHMAPX_STOPS: readonly RgbStop[] = [
+  [29, 78, 216],
+  [6, 182, 212],
+  [34, 197, 94],
+  [234, 179, 8],
+  [220, 38, 38],
+];
+const TURBO_STOPS: readonly RgbStop[] = [
+  [48, 18, 59],
+  [40, 188, 235],
+  [164, 252, 60],
+  [251, 126, 33],
+  [122, 4, 3],
+];
+const VIRIDIS_STOPS: readonly RgbStop[] = [
+  [68, 1, 84],
+  [59, 82, 139],
+  [33, 145, 140],
+  [94, 201, 98],
+  [253, 231, 37],
+];
+
+/** depthmapX blue → cyan → green → yellow → red ramp. */
+export function colormapSpaceSyntax(t: number): [number, number, number] {
+  return sampleColormapRamp(t, DEPTHMAPX_STOPS);
+}
+
+/** Turbo ramp (dark violet → blue → green-yellow → orange → dark red). */
+export function colormapTurbo(t: number): [number, number, number] {
+  return sampleColormapRamp(t, TURBO_STOPS);
+}
+
+/** Viridis ramp (dark purple → blue → teal → green → yellow). */
+export function colormapViridis(t: number): [number, number, number] {
+  return sampleColormapRamp(t, VIRIDIS_STOPS);
+}
+
 /** Integration heatmap over a VGA report (raised grid surface). */
 export function vgaHeatmapMesh(
   report: VgaReport,
@@ -462,6 +516,21 @@ export function vgaHeatmapMesh(
       addQuad(mesh, point(col, row), point(col + 1, row), point(col + 1, row + 1), point(col, row + 1));
     }
   }
+  /* Per-vertex scientific colors: each grid vertex height encodes its
+     normalised integration (`z = minZ + v * heightScale`), so recovering
+     `v` from `z` colours every duplicated quad vertex consistently. */
+  if (mesh.positions.length > 0) {
+    mesh.vertexColors = mesh.positions.map((p) =>
+      colormapSpaceSyntax(heightScale > 0 ? (p[2] - minZ) / heightScale : 0),
+    );
+  }
+  mesh.heatmapMeta = {
+    title: "VGA Integration [HH]",
+    unit: "HH",
+    minValue: Number.isFinite(report.minIntegration) ? report.minIntegration : 0,
+    maxValue: Number.isFinite(report.maxIntegration) ? report.maxIntegration : 0,
+    palette: "depthmapx",
+  };
   return mesh;
 }
 

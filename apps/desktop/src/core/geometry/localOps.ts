@@ -32,9 +32,9 @@ import {
   makeTorus,
   nurbsWaveCurve,
   pipeCurveMesh,
+  meshTriangles,
   polarArrayMesh,
 } from "./meshBuilders";
-import { meshTriangles } from "./cadIo";
 
 /* ===================================================================== */
 /* Pure local geometry helpers (Rhino commands, browser + Tauri)          */

@@ -31,6 +31,14 @@ export interface CurveData {
   kind: CurveKind;
 }
 
+export interface HeatmapMetadata {
+  title: string;
+  unit: string;
+  minValue: number;
+  maxValue: number;
+  palette?: "depthmapx" | "turbo" | "viridis" | string;
+}
+
 export interface TriMeshData {
   id: string;
   name: string;
@@ -46,6 +54,10 @@ export interface TriMeshData {
   roughness?: number;
   /** PBR metalness authored by the Rust `TriMesh` (`0..1`, default `0.0`). */
   metalness?: number;
+  /** Optional per-vertex RGB colors [0..255] matching `positions.length`. */
+  vertexColors?: [number, number, number][];
+  /** Optional scientific heatmap metadata (drives the Viewport3D legend). */
+  heatmapMeta?: HeatmapMetadata;
 }
 
 export type PinType =

@@ -26,6 +26,7 @@
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
+use crate::mesh::{colormap_space_syntax, HeatmapMetadata};
 use crate::{Curve, TriMesh, Vec3};
 
 const FLOOR_HEIGHT: f64 = 4.0;
@@ -881,6 +882,9 @@ pub struct CommercialClusterResult {
     pub street_curves: Vec<Curve>,
     /// Combined building / plaza-slab mesh.
     pub mesh: TriMesh,
+    /// Per-node UNA gravity heatmap, slightly elevated above the
+    /// street plane and colored with the depthmapX ramp.
+    pub heatmap_mesh: TriMesh,
     pub site_area: f64,
     pub target_far: f64,
     pub achieved_far: f64,
@@ -1251,6 +1255,51 @@ pub fn generate_commercial_cluster(
     }
     mesh.compute_flat_normals();
 
+    // UNA gravity heatmap: one slightly elevated quad per street
+    // node, colored by min-max normalised gravity.
+    let gravity_min = gravity
+        .iter()
+        .map(|&v| finite_or(v, 0.0))
+        .fold(f64::INFINITY, f64::min);
+    let gravity_max = gravity
+        .iter()
+        .map(|&v| finite_or(v, 0.0))
+        .fold(f64::NEG_INFINITY, f64::max);
+    let (gravity_min, gravity_max) = if gravity.is_empty() {
+        (0.0, 0.0)
+    } else {
+        (gravity_min, gravity_max)
+    };
+    let gravity_range = gravity_max - gravity_min;
+    let half_w = (cell_w * 0.35).max(0.01);
+    let half_h = (cell_d * 0.35).max(0.01);
+    let mut heatmap_mesh = TriMesh::new("UNA_Gravity_Heatmap").with_layer("UNA::Heatmap");
+    for (i, node) in network.nodes.iter().enumerate() {
+        let value = gravity.get(i).copied().map(|v| finite_or(v, 0.0)).unwrap_or(0.0);
+        let norm_g = if gravity_range > 1e-12 {
+            ((value - gravity_min) / gravity_range).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let color = colormap_space_syntax(norm_g);
+        let (cx, cy) = (node.position.x, node.position.y);
+        heatmap_mesh.add_colored_quad(
+            Vec3::new(cx - half_w, cy - half_h, 0.08),
+            Vec3::new(cx + half_w, cy - half_h, 0.08),
+            Vec3::new(cx + half_w, cy + half_h, 0.08),
+            Vec3::new(cx - half_w, cy + half_h, 0.08),
+            color,
+        );
+    }
+    heatmap_mesh.compute_flat_normals();
+    let heatmap_mesh = heatmap_mesh.with_heatmap_meta(HeatmapMetadata {
+        title: "UNA Gravity Accessibility".into(),
+        unit: "idx".into(),
+        min_value: gravity_min,
+        max_value: gravity_max,
+        palette: "depthmapx".into(),
+    });
+
     network.buildings.clone_from(&buildings);
     let anchor_node_ids: Vec<usize> = anchor_blocks.iter().map(|&i| block_nodes[i]).collect();
     let plaza_node_ids: Vec<usize> = plaza_blocks.iter().map(|&i| block_nodes[i]).collect();
@@ -1263,6 +1312,7 @@ pub fn generate_commercial_cluster(
         plaza_node_ids,
         street_curves,
         mesh,
+        heatmap_mesh,
         site_area,
         target_far,
         achieved_far,
@@ -1270,6 +1320,219 @@ pub fn generate_commercial_cluster(
         gravity,
         betweenness,
         reach,
+    }
+}
+
+/// One evaluated candidate in a Pareto sweep over commercial
+/// cluster configurations. Higher is better for all three
+/// objectives: `mean_gravity`, `far_accuracy` and
+/// `mean_daylight_svf`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParetoCandidate {
+    pub index: usize,
+    pub nx: usize,
+    pub ny: usize,
+    pub anchor_count: usize,
+    pub target_far: f64,
+    pub achieved_far: f64,
+    pub far_accuracy: f64,
+    pub mean_gravity: f64,
+    pub mean_daylight_svf: f64,
+    pub building_count: usize,
+    pub plaza_count: usize,
+    pub is_pareto_optimal: bool,
+}
+
+/// Result of [`optimize_commercial_cluster_pareto`]: every swept
+/// candidate, the non-dominated (Pareto-optimal) subset, the
+/// recommended trade-off and its full cluster.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommercialParetoReport {
+    pub candidates: Vec<ParetoCandidate>,
+    pub pareto_indices: Vec<usize>,
+    pub recommended_index: usize,
+    pub best_cluster: CommercialClusterResult,
+}
+
+fn pareto_dominates(a: &ParetoCandidate, b: &ParetoCandidate) -> bool {
+    a.mean_gravity >= b.mean_gravity
+        && a.far_accuracy >= b.far_accuracy
+        && a.mean_daylight_svf >= b.mean_daylight_svf
+        && (a.mean_gravity > b.mean_gravity + 1e-9
+            || a.far_accuracy > b.far_accuracy + 1e-9
+            || a.mean_daylight_svf > b.mean_daylight_svf + 1e-9)
+}
+
+/// Mean sky-view factor sampled at plaza centres (or street nodes
+/// when the cluster has no plazas). For each of eight azimuths the
+/// horizon elevation is the maximum `atan2` over buildings roughly
+/// along that azimuth, and `svf = 1 - mean(sin(elevation))`.
+fn mean_daylight_svf(cluster: &CommercialClusterResult) -> f64 {
+    let sample_points: Vec<Vec3> = if !cluster.plazas.is_empty() {
+        cluster.plazas.iter().map(|plaza| plaza.center).collect()
+    } else {
+        cluster
+            .network
+            .nodes
+            .iter()
+            .map(|node| node.position)
+            .collect()
+    };
+    if sample_points.is_empty() || cluster.buildings.is_empty() {
+        return 1.0;
+    }
+    let cos_half_sector = std::f64::consts::FRAC_PI_8.cos();
+    let mut total_svf = 0.0;
+    for point in &sample_points {
+        let mut mean_sin_elev = 0.0;
+        for step in 0..8 {
+            let angle = step as f64 * std::f64::consts::FRAC_PI_4;
+            let (dir_x, dir_y) = (angle.cos(), angle.sin());
+            let mut max_sin_elev = 0.0f64;
+            for building in &cluster.buildings {
+                let dx = building.center.x - point.x;
+                let dy = building.center.y - point.y;
+                let dist_center = dx.hypot(dy);
+                if dist_center < 1e-9 {
+                    continue;
+                }
+                let along = (dx * dir_x + dy * dir_y) / dist_center;
+                if along < cos_half_sector {
+                    continue;
+                }
+                let projected_half =
+                    0.5 * (building.width.abs() * dir_x.abs() + building.depth.abs() * dir_y.abs());
+                let horizon = (dist_center - projected_half).max(1.0);
+                let sin_elev = building.height.max(0.0).atan2(horizon).sin();
+                if sin_elev > max_sin_elev {
+                    max_sin_elev = sin_elev;
+                }
+            }
+            mean_sin_elev += max_sin_elev / 8.0;
+        }
+        total_svf += (1.0 - mean_sin_elev).clamp(0.05, 1.0);
+    }
+    (total_svf / sample_points.len() as f64).clamp(0.05, 1.0)
+}
+
+/// Sweeps `num_candidates` distinct `(nx, ny, anchor_count)`
+/// configurations through [`generate_commercial_cluster`], scores
+/// each by mean gravity, FAR accuracy and mean daylight SVF, and
+/// returns the Pareto frontier (maximising all three objectives).
+/// `recommended_index` is the frontier candidate with the highest
+/// sum of min-max normalised objectives; ties keep the lowest
+/// index. Inputs are sanitised: the site is at least 40 x 40,
+/// `target_far` clamps to `0.5..=12.0`, `num_candidates` to
+/// `3..=16`, and a non-positive or non-finite `beta` falls back
+/// to `1.0`.
+pub fn optimize_commercial_cluster_pareto(
+    site_w: f64,
+    site_d: f64,
+    target_far: f64,
+    num_candidates: usize,
+    beta: f64,
+) -> CommercialParetoReport {
+    let site_w = positive_or(site_w, 100.0).max(40.0);
+    let site_d = positive_or(site_d, 100.0).max(40.0);
+    let target_far = finite_or(target_far, 1.0).clamp(0.5, 12.0);
+    let num_candidates = num_candidates.clamp(3, 16);
+    let beta = if beta.is_finite() && beta > 0.0 {
+        beta
+    } else {
+        1.0
+    };
+
+    let mut clusters: Vec<CommercialClusterResult> = Vec::with_capacity(num_candidates);
+    let mut candidates: Vec<ParetoCandidate> = Vec::with_capacity(num_candidates);
+    for i in 0..num_candidates {
+        let nx = 4 + (i % 6);
+        let ny = 4 + ((i / 2) % 5);
+        let anchor_count = 2 + ((i * 2) % 5);
+        let cluster =
+            generate_commercial_cluster(site_w, site_d, nx, ny, anchor_count, target_far, beta);
+        let mean_gravity = if cluster.gravity.is_empty() {
+            0.0
+        } else {
+            cluster.gravity.iter().map(|&v| finite_or(v, 0.0)).sum::<f64>()
+                / cluster.gravity.len() as f64
+        };
+        let achieved_far = finite_or(cluster.achieved_far, 0.0);
+        let far_accuracy = 1.0 / (1.0 + (achieved_far - target_far).abs());
+        let daylight_svf = mean_daylight_svf(&cluster);
+        candidates.push(ParetoCandidate {
+            index: i,
+            nx,
+            ny,
+            anchor_count,
+            target_far,
+            achieved_far,
+            far_accuracy,
+            mean_gravity,
+            mean_daylight_svf: daylight_svf,
+            building_count: cluster.buildings.len(),
+            plaza_count: cluster.plazas.len(),
+            is_pareto_optimal: false,
+        });
+        clusters.push(cluster);
+    }
+
+    let pareto_indices: Vec<usize> = (0..candidates.len())
+        .filter(|&i| {
+            !(0..candidates.len()).any(|j| {
+                j != i && pareto_dominates(&candidates[j], &candidates[i])
+            })
+        })
+        .collect();
+    for &i in &pareto_indices {
+        candidates[i].is_pareto_optimal = true;
+    }
+
+    let objective_range = |values: &[f64]| -> (f64, f64) {
+        let min = values.iter().copied().fold(f64::INFINITY, f64::min);
+        let max = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        (min, max)
+    };
+    let gravities: Vec<f64> = candidates.iter().map(|c| c.mean_gravity).collect();
+    let far_accuracies: Vec<f64> = candidates.iter().map(|c| c.far_accuracy).collect();
+    let svfs: Vec<f64> = candidates.iter().map(|c| c.mean_daylight_svf).collect();
+    let (g_min, g_max) = objective_range(&gravities);
+    let (f_min, f_max) = objective_range(&far_accuracies);
+    let (s_min, s_max) = objective_range(&svfs);
+    let normalized_objective = |value: f64, min: f64, max: f64| -> f64 {
+        let range = max - min;
+        if range > 1e-12 {
+            ((value - min) / range).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+    let mut recommended_index = pareto_indices.first().copied().unwrap_or(0);
+    let mut best_score: Option<f64> = None;
+    for &i in &pareto_indices {
+        let candidate = &candidates[i];
+        let score = normalized_objective(candidate.mean_gravity, g_min, g_max)
+            + normalized_objective(candidate.far_accuracy, f_min, f_max)
+            + normalized_objective(candidate.mean_daylight_svf, s_min, s_max);
+        let better = match best_score {
+            None => true,
+            Some(b) => score.total_cmp(&b) == Ordering::Greater,
+        };
+        if better {
+            best_score = Some(score);
+            recommended_index = i;
+        }
+    }
+
+    let best_cluster = clusters
+        .into_iter()
+        .nth(recommended_index)
+        .expect("recommended candidate has a cluster");
+
+    CommercialParetoReport {
+        candidates,
+        pareto_indices,
+        recommended_index,
+        best_cluster,
     }
 }
 
@@ -1566,5 +1829,116 @@ mod tests {
         assert_eq!(result.anchor_count(), 0);
         assert!(!result.buildings.is_empty());
         assert!(result.mesh.triangle_count() > 0);
+    }
+
+    #[test]
+    fn cluster_heatmap_mesh_has_vertex_colors_and_metadata() {
+        let result = generate_commercial_cluster(120.0, 120.0, 6, 5, 2, 2.0, 1.0);
+        let heatmap = &result.heatmap_mesh;
+        assert_eq!(heatmap.name, "UNA_Gravity_Heatmap");
+        assert_eq!(heatmap.layer, "UNA::Heatmap");
+        assert_eq!(heatmap.positions.len(), result.network.nodes.len() * 4);
+        assert_eq!(heatmap.vertex_colors.len(), heatmap.positions.len());
+        assert!(heatmap.positions.iter().all(|p| ((p[2] as f64) - 0.08).abs() < 1e-6));
+        let meta = heatmap.heatmap_meta.as_ref().expect("heatmap metadata");
+        assert_eq!(meta.title, "UNA Gravity Accessibility");
+        assert_eq!(meta.unit, "idx");
+        assert_eq!(meta.palette, "depthmapx");
+        assert!(meta.min_value <= meta.max_value);
+        let expected_min = result.gravity.iter().copied().fold(f64::INFINITY, f64::min);
+        let expected_max = result.gravity.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        approx(meta.min_value, expected_min);
+        approx(meta.max_value, expected_max);
+        let distinct: HashSet<[u8; 3]> = heatmap.vertex_colors.iter().copied().collect();
+        assert!(distinct.len() > 1, "gravity heatmap should vary: {distinct:?}");
+    }
+
+    fn candidate_dominates(a: &ParetoCandidate, b: &ParetoCandidate) -> bool {
+        a.mean_gravity >= b.mean_gravity
+            && a.far_accuracy >= b.far_accuracy
+            && a.mean_daylight_svf >= b.mean_daylight_svf
+            && (a.mean_gravity > b.mean_gravity + 1e-9
+                || a.far_accuracy > b.far_accuracy + 1e-9
+                || a.mean_daylight_svf > b.mean_daylight_svf + 1e-9)
+    }
+
+    #[test]
+    fn pareto_optimization_is_deterministic() {
+        let a = optimize_commercial_cluster_pareto(120.0, 100.0, 2.5, 5, 1.0);
+        let b = optimize_commercial_cluster_pareto(120.0, 100.0, 2.5, 5, 1.0);
+        assert_eq!(a.candidates.len(), 5);
+        assert_eq!(a.pareto_indices, b.pareto_indices);
+        assert_eq!(a.recommended_index, b.recommended_index);
+        for (x, y) in a.candidates.iter().zip(&b.candidates) {
+            assert_eq!(x.index, y.index);
+            assert_eq!(x.nx, y.nx);
+            assert_eq!(x.ny, y.ny);
+            assert_eq!(x.anchor_count, y.anchor_count);
+            assert_eq!(x.achieved_far, y.achieved_far);
+            assert_eq!(x.mean_gravity, y.mean_gravity);
+            assert_eq!(x.mean_daylight_svf, y.mean_daylight_svf);
+            assert_eq!(x.building_count, y.building_count);
+        }
+        assert_eq!(a.best_cluster.achieved_far, b.best_cluster.achieved_far);
+        assert_eq!(a.best_cluster.buildings.len(), b.best_cluster.buildings.len());
+    }
+
+    #[test]
+    fn pareto_frontier_is_non_dominated_and_recommendation_is_valid() {
+        let report = optimize_commercial_cluster_pareto(140.0, 110.0, 3.0, 6, 1.0);
+        assert!(!report.pareto_indices.is_empty());
+        assert!(report.candidates.iter().all(|c| c.index < report.candidates.len()));
+        for &i in &report.pareto_indices {
+            assert!(report.candidates[i].is_pareto_optimal);
+            for other in &report.candidates {
+                if other.index != i {
+                    assert!(
+                        !candidate_dominates(other, &report.candidates[i]),
+                        "candidate {} dominates pareto candidate {i}: {other:?}",
+                        other.index
+                    );
+                }
+            }
+        }
+        assert!(report.pareto_indices.contains(&report.recommended_index));
+        assert!(report.candidates[report.recommended_index].is_pareto_optimal);
+        let recommended = &report.candidates[report.recommended_index];
+        assert_eq!(report.best_cluster.achieved_far, recommended.achieved_far);
+        assert_eq!(report.best_cluster.buildings.len(), recommended.building_count);
+        assert_eq!(report.best_cluster.plazas.len(), recommended.plaza_count);
+    }
+
+    #[test]
+    fn pareto_svf_bounds_and_input_sanitization() {
+        let report = optimize_commercial_cluster_pareto(10.0, 10.0, 999.0, 999, -2.0);
+        assert_eq!(report.candidates.len(), 16);
+        let mut configs = HashSet::new();
+        for candidate in &report.candidates {
+            assert!((4..=9).contains(&candidate.nx), "{candidate:?}");
+            assert!((4..=8).contains(&candidate.ny), "{candidate:?}");
+            assert!((2..=6).contains(&candidate.anchor_count), "{candidate:?}");
+            approx(candidate.target_far, 12.0);
+            assert!(
+                candidate.mean_daylight_svf >= 0.05 && candidate.mean_daylight_svf <= 1.0,
+                "{candidate:?}"
+            );
+            assert!(candidate.far_accuracy > 0.0 && candidate.far_accuracy <= 1.0);
+            assert!(configs.insert((candidate.nx, candidate.ny, candidate.anchor_count)));
+        }
+        assert!(report.best_cluster.site_area >= 40.0 * 40.0);
+        assert!(report.recommended_index < report.candidates.len());
+    }
+
+    #[test]
+    fn pareto_far_accuracy_rewards_target_match() {
+        let report = optimize_commercial_cluster_pareto(100.0, 90.0, 2.0, 4, 1.0);
+        assert_eq!(report.candidates.len(), 4);
+        for candidate in &report.candidates {
+            let expected = 1.0 / (1.0 + (candidate.achieved_far - candidate.target_far).abs());
+            approx(candidate.far_accuracy, expected);
+            assert!(candidate.mean_gravity.is_finite() && candidate.mean_gravity >= 0.0);
+            assert!(candidate.building_count > 0);
+        }
+        assert!(!report.best_cluster.plazas.is_empty() || !report.best_cluster.buildings.is_empty());
     }
 }

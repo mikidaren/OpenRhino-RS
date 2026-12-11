@@ -3,6 +3,7 @@ import type {
   ArchObjectProps,
   CurveData,
   DisplayMode,
+  HeatmapMetadata,
   RhinoOptionsState,
   TriMeshData,
 } from "../types/blueprint";
@@ -41,6 +42,50 @@ export interface CurveRecord {
   box: THREE.Box3;
   closed: boolean;
 }
+
+/**
+ * Resolve per-vertex RGB colors from camelCase (`vertexColors`, browser
+ * plugins) or snake_case (`vertex_colors`, Rust wire payloads). Returns the
+ * array only when it is a non-empty array matching `positions.length`.
+ */
+export function resolveVertexColors(
+  mesh: TriMeshData,
+): [number, number, number][] | null {
+  const vc =
+    mesh.vertexColors ??
+    (mesh as { vertex_colors?: [number, number, number][] }).vertex_colors;
+  if (Array.isArray(vc) && vc.length === mesh.positions.length && vc.length > 0) {
+    return vc;
+  }
+  return null;
+}
+
+/** Resolve heatmap metadata from camelCase or snake_case wire fields. */
+export function resolveHeatmapMeta(mesh: TriMeshData): HeatmapMetadata | null {
+  const raw =
+    mesh.heatmapMeta ??
+    (mesh as { heatmap_meta?: HeatmapMetadata }).heatmap_meta;
+  if (!raw || typeof raw !== "object") return null;
+  const minValue = Number(raw.minValue);
+  const maxValue = Number(raw.maxValue);
+  if (!Number.isFinite(minValue) || !Number.isFinite(maxValue)) return null;
+  return {
+    title: typeof raw.title === "string" && raw.title ? raw.title : mesh.name || "Heatmap",
+    unit: typeof raw.unit === "string" ? raw.unit : "",
+    minValue,
+    maxValue,
+    palette: typeof raw.palette === "string" && raw.palette ? raw.palette : "depthmapx",
+  };
+}
+
+const VERTEX_COLOR_MODES: ReadonlySet<DisplayMode> = new Set([
+  "shaded",
+  "rendered",
+  "ghosted",
+  "xray",
+  "concept",
+  "wireframe",
+]);
 
 /* Build one scene mesh (geometry + per-display-mode material + edge overlay)
    and add it (plus its optional edge lines) to the model group. */
@@ -87,6 +132,26 @@ export function buildSceneMesh(args: {
   if (args.uvMapping) {
     applyUvMapping(geo, args.uvMapping);
   }
+
+  /* Scientific per-vertex heatmap colors (Wave Q-25B): attach a Three.js
+     `color` attribute whenever the mesh carries valid vertex colors. The
+     material only *uses* them in color modes (below); clay/ink modes keep
+     `vertexColors: false` so maquettes stay crisp and uniform. */
+  const vcols = resolveVertexColors(mesh);
+  if (vcols) {
+    const colArr = new Float32Array(vcols.length * 3);
+    vcols.forEach((c, i) => {
+      for (let ch = 0; ch < 3; ch++) {
+        const raw = c?.[ch];
+        const clamped = Number.isFinite(raw)
+          ? Math.max(0, Math.min(255, raw as number))
+          : 0;
+        colArr[i * 3 + ch] = clamped / 255;
+      }
+    });
+    geo.setAttribute("color", new THREE.BufferAttribute(colArr, 3));
+  }
+  const useVertexColors = vcols !== null && VERTEX_COLOR_MODES.has(displayMode);
 
   const baseColor = meshColor(mesh.color);
 
@@ -217,6 +282,12 @@ export function buildSceneMesh(args: {
     receiveShadow = displayMode === "concept";
   }
 
+  if (useVertexColors) {
+    /* Three.js multiplies vertex colors by the material color, so reset to
+       white BEFORE locked/selected tinting below — otherwise `mesh.color`
+       (or an arch preset) would darken the scientific heatmap. */
+    color = new THREE.Color(0xffffff);
+  }
   if (displayMode === "xray" && !isLocked) {
     /* keep pre-lift below via lerp after mode colour chosen */
   }
@@ -239,6 +310,7 @@ export function buildSceneMesh(args: {
         transparent,
         opacity,
         depthWrite,
+        vertexColors: useVertexColors,
         emissive: isSelected ? new THREE.Color(SELECTION_YELLOW) : new THREE.Color(0x000000),
         emissiveIntensity: isSelected ? 0.22 : 0,
       });

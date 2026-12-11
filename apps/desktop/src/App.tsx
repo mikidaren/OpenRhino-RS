@@ -62,13 +62,11 @@ const RhinoAIPanel = lazy(() => import("./components/RhinoAIPanel"));
 import type { RhinoAIPromptSignal } from "./components/RhinoAIPanel";
 import type { NamedViewBookmark } from "./components/NamedViewsPopover";
 const LayoutSheetView = lazy(() => import("./components/LayoutSheetView"));
-import {
-  computeContourCurves,
-  computeMake2D,
-  computeSectionCurves,
-  computeSilhouetteCurves,
-  defaultLayoutSheet,
-} from "./viewport/drafting";
+/* Q-25B/Q-25: Make2D/Contour/Section/Silhouette engines are lazy-loaded
+   via the cached dynamic import of ./viewport/lazyViewportOps inside
+   executeParsed. Only the erased type import remains static; the sync
+   layout-sheet initializer value is inlined below (same values as
+   defaultLayoutSheet) so App never statically imports drafting. */
 import type { DraftingAnnotation, LayoutSheet, Make2DView } from "./viewport/drafting";
 const FreeCADModal = lazy(() => import("./components/FreeCADModal"));
 const RhinoOptionsModal = lazy(() => import("./components/RhinoOptionsModal"));
@@ -130,60 +128,20 @@ import type { LayerStateEntry, SavedLayerState } from "./rhino/layerStates";
 /* Q-16B: type-only import (erased at build) — the runtime serializer is
    lazy-loaded via dynamic import() below so the entry chunk stays small. */
 import type { OpenRhinoCommentGroup } from "./core/projectIO";
-import {
-  bevelSubDFace,
-  cloneSubDCage,
-  createSubDBoxCage,
-  createSubDConeCage,
-  createSubDCylinderCage,
-  createSubDLoftCage,
-  createSubDSweep1Cage,
-  createMultiPipeCage,
-  createSubDPlaneCage,
-  createSubDSphereCage,
-  createSubDTorusCage,
-  /* Rhino 7 SubD suite (subdR7.ts, re-exported via subd.ts) */
-  Bevel as bevelSubDR7,
-  Bridge as bridgeSubDR7,
-  InsertEdge as insertSubDEdgeR7,
-  Knife as knifeSubDR7,
-  MatchSubD as matchSubDR7,
-  OffsetSubD as offsetSubDR7,
-  QuadRemesh as quadRemeshR7,
-  Reflect as reflectSubDR7,
-  RemoveCrease as removeCreaseR7,
-  Slide as slideSubDR7,
-  SoftTransform as softTransformR7,
-  Stitch as stitchSubDR7,
-  SubDCrease as creaseSubDR7,
-  SubDDisplayToggle as toggleSubDDisplayR7,
-  ToSubD as toSubDR7,
-  extrudeSubDFace,
-  insetSubDFace,
-  reflectSubDCage,
-  subdCageToMesh,
-} from "./core/geometry/subd";
+/* Q-25B: the SubD runtime (Catmull-Clark engine + Rhino 7 suite re-exported
+   via `./core/geometry/subd`) is lazy-loaded through the cached dynamic
+   `loadSubdModule()` helper below so it stays out of the entry chunk
+   (`index-*.js` < 600 kB). Only the erased type import remains static. */
 import type { SubDCage } from "./core/geometry/subd";
 import type { ClippingPlaneConfig } from "./viewport/controlPoints";
-import {
-  clippingSectionPlane,
-  computeAutoCPlane,
-  createClippingSection,
-  createClippingSectionFromAxis,
-  extractClippingSliceMeshes,
-  planeToCPlaneState,
-  shrinkWrapMeshes,
-  updateClippingSectionDrawing,
-} from "./viewport/rhino8";
+/* Q-25B: rhino8 clipping/CPlane engines are lazy-loaded via a cached
+   dynamic import inside executeParsed (all uses are command branches). */
 import type { ClippingSectionState } from "./viewport/rhino8";
-import {
-  DEFAULT_ANALYSIS_OVERLAYS,
-  fillMeshHoles,
-  reduceMesh,
-  repairMesh,
-  unweldMesh,
-  weldMesh,
-} from "./viewport/analysisModes";
+/* Q-25B/Q-25: mesh-repair/reduce engines are lazy-loaded via the cached
+   dynamic import of ./viewport/lazyViewportOps inside executeParsed.
+   Only the erased type import remains static; the sync overlay
+   initializer value is inlined below (same values as
+   DEFAULT_ANALYSIS_OVERLAYS) so App never statically imports it. */
 import type { AnalysisOverlayState, MeshEditResult } from "./viewport/analysisModes";
 import { createSceneLight } from "./viewport/lights";
 import type { SceneLight, SceneLightKind } from "./viewport/lights";
@@ -446,6 +404,42 @@ function loadNamedViews(): NamedViewBookmark[] {
 }
 
 /* ------------------------------------------------------------------ */
+/* Q-25B: cached lazy loader for the SubD engine chunk. The module is
+   fetched on first SubD command (and warmed on mount below); the sync
+   control-point callback reads `subdModuleCache` once it has landed. */
+/* ------------------------------------------------------------------ */
+
+type SubdModule = typeof import("./core/geometry/subd");
+let subdModulePromise: Promise<SubdModule> | null = null;
+let subdModuleCache: SubdModule | null = null;
+
+function loadSubdModule(): Promise<SubdModule> {
+  if (!subdModulePromise) {
+    subdModulePromise = import("./core/geometry/subd").then((mod) => {
+      subdModuleCache = mod;
+      return mod;
+    });
+  }
+  return subdModulePromise;
+}
+
+/* Q-25B: generic cached lazy loaders for the remaining heavy engines whose
+   only App uses live inside the async executeParsed command executor. */
+function makeCachedLoader<T>(factory: () => Promise<T>): () => Promise<T> {
+  let cached: Promise<T> | null = null;
+  return () => {
+    cached ??= factory();
+    return cached;
+  };
+}
+
+/* Q-25: single lazy barrel (never statically imported) so drafting.ts and
+   analysisModes.ts stay out of the entry chunk with no Vite
+   static+dynamic import warnings. */
+const loadLazyViewportOps = makeCachedLoader(() => import("./viewport/lazyViewportOps"));
+const loadRhino8Module = makeCachedLoader(() => import("./viewport/rhino8"));
+
+/* ------------------------------------------------------------------ */
 /* App                                                                 */
 /* ------------------------------------------------------------------ */
 
@@ -464,7 +458,14 @@ export default function App() {
 
   const [displayMode, setDisplayMode] = useState<DisplayMode>("shaded");
   /* Wave R6-4c: CurvatureGraph / Dir / ShowEdges analysis overlays */
-  const [analysisOverlays, setAnalysisOverlays] = useState<AnalysisOverlayState>(DEFAULT_ANALYSIS_OVERLAYS);
+  /* Q-25: same values as DEFAULT_ANALYSIS_OVERLAYS in analysisModes,
+     inlined so App does not statically import the lazy chunk. */
+  const [analysisOverlays, setAnalysisOverlays] = useState<AnalysisOverlayState>({
+    curvatureGraph: false,
+    dir: false,
+    dirFlip: false,
+    nakedEdges: false,
+  });
   const analysisOverlaysRef = useRef(analysisOverlays);
   analysisOverlaysRef.current = analysisOverlays;
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>("perspective");
@@ -548,7 +549,16 @@ export default function App() {
   const [sceneCurves, setSceneCurves] = useState<CurveData[]>([]);
   const [annotations, setAnnotations] = useState<DraftingAnnotation[]>([]);
   const [layoutOpen, setLayoutOpen] = useState(false);
-  const [layoutSheet, setLayoutSheet] = useState<LayoutSheet>(() => defaultLayoutSheet());
+  /* Q-25: same values as defaultLayoutSheet() in drafting, inlined so
+     App does not statically import the lazy chunk. */
+  const [layoutSheet, setLayoutSheet] = useState<LayoutSheet>(() => ({
+    paperSize: "A4",
+    project: "OpenRhino Project",
+    scale: "1:100",
+    date: new Date().toISOString().slice(0, 10),
+    drawingNo: "A-101",
+    details: [{ id: "detail-1", name: "Detail 1", view: "top", scale: 100 }],
+  }));
   const [hiddenMeshIds, setHiddenMeshIds] = useState<string[]>([]);
   const [lockedMeshIds, setLockedMeshIds] = useState<string[]>([]);
   const [selectedMeshIds, setSelectedMeshIds] = useState<string[]>([]);
@@ -757,6 +767,9 @@ export default function App() {
      command dispatch usually hits the loader's synchronous fast path. */
   useEffect(() => {
     preloadGapFillPacks();
+    /* Q-25B: warm the lazy SubD engine chunk so SubD commands and the
+       synchronous control-point callback hit the cached module. */
+    void loadSubdModule();
   }, []);
 
   /* ---------------- Rhino aids sync (options state, persistence & theme sync live in useRhinoOptions) ---------------- */
@@ -1681,9 +1694,10 @@ export default function App() {
       const isManager = cmd === "pluginmanager" || cmd === "plugins" || cmd === "插件管理器";
       const isCluster = cmd === "commercialcluster";
       const isUna = cmd === "unaanalyze";
+      const isOptimize = cmd === "optimizecluster";
       const isFloorplan = cmd === "commercialfloorplan";
       const isVga = cmd === "spacesyntaxvga";
-      if (!isManager && !isCluster && !isUna && !isFloorplan && !isVga) return false;
+      if (!isManager && !isCluster && !isUna && !isOptimize && !isFloorplan && !isVga) return false;
       const parsedOpts: Record<string, string> = { ...(options ?? {}) };
       for (const match of rawArgs.matchAll(/([A-Za-z_][\w]*)=([^\s;]+)/g)) {
         const key = match[1] as string;
@@ -1716,7 +1730,7 @@ export default function App() {
         );
         return true;
       }
-      if (isCluster || isUna) {
+      if (isCluster || isUna || isOptimize) {
         await registerOfficials();
         if (!registry.isEnabled("mit-una")) {
           log("error", "MIT Urban Network Analysis plug-in is disabled — enable it in the Plug-in Manager (PlugInManager).");
@@ -1741,6 +1755,28 @@ export default function App() {
             "result",
             `UnaAnalyze: mean reach ${summary.meanReach.toFixed(1)}, mean gravity ${summary.meanGravity.toFixed(3)}, ` +
               `mean betweenness ${summary.meanBetweenness.toFixed(3)} — gravity heatmap added to the scene.`,
+          );
+          return true;
+        }
+        if (isOptimize) {
+          /* Q-25B: Pareto sweep over street-spacing configurations; the
+             balanced knee candidate's cluster + heatmap enter the scene. */
+          const pareto = mit.optimizeCommercialClusterPareto(
+            width,
+            depth,
+            optNum(["Far", "TargetFar", "TargetFAR"], 2.5),
+            Math.trunc(optNum(["Candidates", "NumCandidates"], 8)),
+            Math.trunc(optNum(["Seed"], 42)),
+          );
+          const recommended = pareto.candidates[pareto.recommendedIndex];
+          finishCreatedMesh(pareto.bestCluster.mesh, "Optimized Commercial Cluster");
+          finishCreatedMesh(pareto.bestCluster.heatmapMesh, "Optimized Cluster Heatmap");
+          log(
+            "result",
+            `OptimizeCluster: ${pareto.candidates.length} candidates, ${pareto.paretoIndices.length} on the Pareto frontier; ` +
+              `recommended #${pareto.recommendedIndex} (mean gravity ${recommended?.meanGravity.toFixed(3) ?? "—"}, ` +
+              `FAR accuracy ${recommended?.farAccuracy.toFixed(3) ?? "—"}, daylight SVF ${recommended?.meanDaylightSvf.toFixed(3) ?? "—"}) — ` +
+              `achieved FAR ${pareto.bestCluster.achievedFar.toFixed(2)}.`,
           );
           return true;
         }
@@ -2103,10 +2139,18 @@ export default function App() {
       if (targetKind === "subd") {
         const cage = subdCagesRef.current.get(targetId);
         if (!cage || pointIndex >= cage.vertices.length) return;
-        const next = cloneSubDCage(cage);
+        /* Q-25B: SubD engine is a lazy chunk; it is warmed on mount and by
+           every SubD command, so the cache is populated before a cage can
+           be dragged. If it somehow is not, kick off the load and skip. */
+        const subdApi = subdModuleCache;
+        if (!subdApi) {
+          void loadSubdModule();
+          return;
+        }
+        const next = subdApi.cloneSubDCage(cage);
         next.vertices[pointIndex] = [pos[0], pos[1], pos[2]] as [number, number, number];
         subdCagesRef.current.set(targetId, next);
-        const regenerated = subdCageToMesh(next, targetId);
+        const regenerated = subdApi.subdCageToMesh(next, targetId);
         const prev = sceneMeshesRef.current.find((m) => m.id === targetId);
         const mesh: TriMeshData = prev
           ? {
@@ -2951,6 +2995,63 @@ export default function App() {
       const vec = (aliases: string[], fallback: Pt) => parseVecOpt(options, aliases, fallback);
       const centerVec = (fallback: Pt = [0, 0, 0]) =>
         vec(["Center", "Centre", "Point", "Base", "Origin"], fallback);
+
+      /* Q-25B: lazy SubD engine (cached dynamic import; see loadSubdModule). */
+      const {
+        bevelSubDFace,
+        cloneSubDCage,
+        createSubDBoxCage,
+        createSubDConeCage,
+        createSubDCylinderCage,
+        createSubDLoftCage,
+        createSubDSweep1Cage,
+        createMultiPipeCage,
+        createSubDPlaneCage,
+        createSubDSphereCage,
+        createSubDTorusCage,
+        Bevel: bevelSubDR7,
+        Bridge: bridgeSubDR7,
+        InsertEdge: insertSubDEdgeR7,
+        Knife: knifeSubDR7,
+        MatchSubD: matchSubDR7,
+        OffsetSubD: offsetSubDR7,
+        QuadRemesh: quadRemeshR7,
+        Reflect: reflectSubDR7,
+        RemoveCrease: removeCreaseR7,
+        Slide: slideSubDR7,
+        SoftTransform: softTransformR7,
+        Stitch: stitchSubDR7,
+        SubDCrease: creaseSubDR7,
+        SubDDisplayToggle: toggleSubDDisplayR7,
+        ToSubD: toSubDR7,
+        extrudeSubDFace,
+        insetSubDFace,
+        reflectSubDCage,
+        subdCageToMesh,
+      } = await loadSubdModule();
+
+      /* Q-25B/Q-25: lazy drafting / mesh-analysis / clipping engines (cached). */
+      const {
+        computeContourCurves,
+        computeMake2D,
+        computeSectionCurves,
+        computeSilhouetteCurves,
+        fillMeshHoles,
+        reduceMesh,
+        repairMesh,
+        unweldMesh,
+        weldMesh,
+      } = await loadLazyViewportOps();
+      const {
+        clippingSectionPlane,
+        computeAutoCPlane,
+        createClippingSection,
+        createClippingSectionFromAxis,
+        extractClippingSliceMeshes,
+        planeToCPlaneState,
+        shrinkWrapMeshes,
+        updateClippingSectionDrawing,
+      } = await loadRhino8Module();
 
       /* ---- Q-16B: .openrhino.json project Save / SaveAs / Open ----
          Intercepted before every gap-fill pack (R6-11B also lists SaveAs)
@@ -8168,6 +8269,7 @@ export default function App() {
           pluginToken === "插件管理器" ||
           pluginToken === "commercialcluster" ||
           pluginToken === "unaanalyze" ||
+          pluginToken === "optimizecluster" ||
           pluginToken === "commercialfloorplan" ||
           pluginToken === "spacesyntaxvga"
         ) {

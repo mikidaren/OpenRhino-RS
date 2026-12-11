@@ -27,6 +27,20 @@ import type { Pt } from "./math";
 /* Mesh building primitives (flat-shaded triangle soup, indexed)          */
 /* ===================================================================== */
 
+export function meshTriangles(mesh: TriMeshData): [number, number, number][] {
+  const triangles: [number, number, number][] = [];
+  if (mesh.indices.length >= 3) {
+    for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
+      triangles.push([mesh.indices[i], mesh.indices[i + 1], mesh.indices[i + 2]]);
+    }
+  } else {
+    for (let i = 0; i + 2 < mesh.positions.length; i += 3) {
+      triangles.push([i, i + 1, i + 2]);
+    }
+  }
+  return triangles;
+}
+
 export function addEdge(mesh: TriMeshData, a: Pt, b: Pt): void {
   mesh.edges.push(copyPt(a), copyPt(b));
 }
