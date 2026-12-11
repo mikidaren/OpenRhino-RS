@@ -63,9 +63,275 @@ export interface RhinoGumballOptions {
   onDragStart?: (handle: RhinoGumballHandleInfo, ctrlDown: boolean) => void;
   onPreview?: (handle: RhinoGumballHandleInfo) => void;
   onCommit?: (result: RhinoGumballDragResult) => void;
+  /**
+   * Click-without-drag (`pointerdown` → `pointerup` with
+   * `< GUMBALL_NUMERIC_CLICK_MAX_PX` movement) on a move arrow, rotate
+   * arc, scale square, or extrude dot. The pivot is restored exactly to
+   * the drag-start transform before this fires (and `onCommit` does NOT),
+   * so the host can open the Rhino-style click-to-type numeric input and
+   * apply the typed value against the preserved drag-start snapshot.
+   */
+  onClick?: (
+    handle: RhinoGumballHandleInfo,
+    axisWorld: THREE.Vector3,
+    clientX: number,
+    clientY: number,
+  ) => void;
   /** Live extrusion ghost preview (active=false fires once on drag end, before onCommit). */
   onExtrudePreview?: (distance: number, axisWorld: THREE.Vector3, active: boolean) => void;
   onHoverChange?: (handle: RhinoGumballHandleInfo | null) => void;
+}
+
+/* ================================================================== */
+/*  Rhino 9 Gumball click-to-type numeric input (pure helpers)         */
+/* ================================================================== */
+
+/** Max pointer travel (px) for a click vs. a drag. Strictly less-than. */
+export const GUMBALL_NUMERIC_CLICK_MAX_PX = 4;
+
+export function isGumballClickMovement(dx: number, dy: number): boolean {
+  return Number.isFinite(dx) && Number.isFinite(dy) && Math.hypot(dx, dy) < GUMBALL_NUMERIC_CLICK_MAX_PX;
+}
+
+type GumballNumericToken =
+  | { type: "num"; value: number }
+  | { type: "op"; op: "+" | "-" | "*" | "/" }
+  | { type: "lparen" }
+  | { type: "rparen" };
+
+/**
+ * Parse a Rhino calculator-style numeric expression without `eval`:
+ * signed floats (`-5.5`, `+3`, `.5`, `5.`), scientific notation, and
+ * simple `+ - * /` expressions with parentheses (`2*3`, `10/4`,
+ * `(2+3)*2`), `*` > `+` precedence, left-associative. Returns `null`
+ * for empty/invalid input, trailing garbage, or division by zero.
+ */
+export function parseGumballNumericExpression(input: string): number | null {
+  if (typeof input !== "string") return null;
+  const text = input.trim();
+  if (!text) return null;
+  const tokens: GumballNumericToken[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
+      i += 1;
+      continue;
+    }
+    if ((ch >= "0" && ch <= "9") || ch === ".") {
+      const m = /^(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/.exec(text.slice(i));
+      if (!m) return null;
+      const value = Number(m[0]);
+      if (!Number.isFinite(value)) return null; /* e.g. 1e999 */
+      tokens.push({ type: "num", value });
+      i += m[0].length;
+      continue;
+    }
+    if (ch === "+" || ch === "-") {
+      tokens.push({ type: "op", op: ch });
+      i += 1;
+      continue;
+    }
+    if (ch === "*" || ch === "/" || ch === "x" || ch === "X" || ch === "×" || ch === "÷") {
+      tokens.push({ type: "op", op: ch === "*" || ch === "x" || ch === "X" || ch === "×" ? "*" : "/" });
+      i += 1;
+      continue;
+    }
+    if (ch === "(") {
+      tokens.push({ type: "lparen" });
+      i += 1;
+      continue;
+    }
+    if (ch === ")") {
+      tokens.push({ type: "rparen" });
+      i += 1;
+      continue;
+    }
+    return null;
+  }
+  if (tokens.length === 0) return null;
+
+  let pos = 0;
+  function parseAtom(): number | null {
+    const tok = tokens[pos];
+    if (!tok) return null;
+    if (tok.type === "op" && (tok.op === "+" || tok.op === "-")) {
+      pos += 1;
+      const inner = parseAtom();
+      if (inner === null) return null;
+      return tok.op === "-" ? -inner : inner;
+    }
+    if (tok.type === "lparen") {
+      pos += 1;
+      const inner = parseExpr();
+      if (inner === null) return null;
+      if (tokens[pos]?.type !== "rparen") return null;
+      pos += 1;
+      return inner;
+    }
+    if (tok.type === "num") {
+      pos += 1;
+      return tok.value;
+    }
+    return null;
+  }
+  function parseTerm(): number | null {
+    let value = parseAtom();
+    if (value === null) return null;
+    for (;;) {
+      const tok = tokens[pos];
+      if (!tok || tok.type !== "op" || (tok.op !== "*" && tok.op !== "/")) return value;
+      pos += 1;
+      const rhs = parseAtom();
+      if (rhs === null) return null;
+      if (tok.op === "/" && rhs === 0) return null;
+      value = tok.op === "*" ? value * rhs : value / rhs;
+      if (!Number.isFinite(value)) return null;
+    }
+  }
+  function parseExpr(): number | null {
+    let value = parseTerm();
+    if (value === null) return null;
+    for (;;) {
+      const tok = tokens[pos];
+      if (!tok || tok.type !== "op" || (tok.op !== "+" && tok.op !== "-")) return value;
+      pos += 1;
+      const rhs = parseTerm();
+      if (rhs === null) return null;
+      value = tok.op === "+" ? value + rhs : value - rhs;
+      if (!Number.isFinite(value)) return null;
+    }
+  }
+
+  const result = parseExpr();
+  if (result === null || pos !== tokens.length || !Number.isFinite(result)) return null;
+  return result;
+}
+
+export type GumballNumericMode = "translate" | "rotate" | "scale" | "extrude";
+
+export interface GumballNumericTransform {
+  kind: RhinoGumballHandleKind;
+  mode: GumballNumericMode;
+  handle: RhinoGumballHandleInfo;
+  /** Parsed value: distance (move/extrude), degrees (rotate), factor (scale). */
+  value: number;
+  /** Exact world-space translation: move/extrude `axisWorld * value`, else `[0,0,0]`. */
+  translate: [number, number, number];
+  /** One-hot axis component in degrees for rotate (mirrors GumballTransformDelta), else `[0,0,0]`. */
+  rotateDeg: [number, number, number];
+  /** Exact rotation angle in degrees (`value` for rotate, else 0); pair with `axisWorld`. */
+  angleDeg: number;
+  /** Exact world rotation/extrusion axis (normalized). */
+  axisWorld: [number, number, number];
+  /** Per-axis factors: `value` on the handle axis for scale, else `[1,1,1]`. */
+  scale: [number, number, number];
+  /** Signed extrude (or move) distance along `axisWorld`; 0 for rotate/scale. */
+  distance: number;
+}
+
+export interface GumballNumericTransformOptions {
+  /** World-space handle axis; defaults to the handle's local axis. */
+  axisWorld?: THREE.Vector3 | [number, number, number];
+}
+
+/**
+ * Build the exact numeric transform for a clicked handle and a parsed
+ * value. Move/extrude translate along the (world) handle axis by
+ * `value`; rotate is `value` degrees about that axis (also exposed as a
+ * one-hot `rotateDeg` like `GumballTransformDelta`); scale multiplies
+ * the handle axis by `value` (must be `> 0`). Returns `null` for
+ * non-finite values, a non-positive scale factor, an out-of-range axis,
+ * or handles with no single numeric value (`plane` / `center`).
+ */
+export function buildGumballNumericTransform(
+  handle: RhinoGumballHandleInfo,
+  value: number,
+  options: GumballNumericTransformOptions = {},
+): GumballNumericTransform | null {
+  if (!handle || !Number.isFinite(value)) return null;
+  if (handle.kind === "plane" || handle.kind === "center") return null;
+  let axis: THREE.Vector3;
+  if (options.axisWorld) {
+    axis = Array.isArray(options.axisWorld)
+      ? new THREE.Vector3(options.axisWorld[0], options.axisWorld[1], options.axisWorld[2])
+      : options.axisWorld.clone();
+  } else if (handle.axisLocal) {
+    axis = handle.axisLocal.clone();
+  } else {
+    return null;
+  }
+  if (!Number.isFinite(axis.x) || !Number.isFinite(axis.y) || !Number.isFinite(axis.z)) return null;
+  if (axis.lengthSq() < 1e-12) return null;
+  axis.normalize();
+  const axisWorld: [number, number, number] = [axis.x, axis.y, axis.z];
+  const cz = (n: number): number => (n === 0 ? 0 : n); /* normalize -0 → 0 */
+  const scaled: [number, number, number] = [cz(axis.x * value), cz(axis.y * value), cz(axis.z * value)];
+  const axisIndex = handle.axisIndex;
+  const validAxis = axisIndex >= 0 && axisIndex <= 2;
+
+  if (handle.kind === "move") {
+    if (!validAxis) return null;
+    return {
+      kind: "move",
+      mode: "translate",
+      handle,
+      value,
+      translate: scaled,
+      rotateDeg: [0, 0, 0],
+      angleDeg: 0,
+      axisWorld,
+      scale: [1, 1, 1],
+      distance: value,
+    };
+  }
+  if (handle.kind === "rotate") {
+    if (!validAxis) return null;
+    const rotateDeg: [number, number, number] = [0, 0, 0];
+    rotateDeg[axisIndex] = value;
+    return {
+      kind: "rotate",
+      mode: "rotate",
+      handle,
+      value,
+      translate: [0, 0, 0],
+      rotateDeg,
+      angleDeg: value,
+      axisWorld,
+      scale: [1, 1, 1],
+      distance: 0,
+    };
+  }
+  if (handle.kind === "scale") {
+    if (!validAxis || value <= 0) return null;
+    const scale: [number, number, number] = [1, 1, 1];
+    scale[axisIndex] = value;
+    return {
+      kind: "scale",
+      mode: "scale",
+      handle,
+      value,
+      translate: [0, 0, 0],
+      rotateDeg: [0, 0, 0],
+      angleDeg: 0,
+      axisWorld,
+      scale,
+      distance: 0,
+    };
+  }
+  /* extrude */
+  return {
+    kind: "extrude",
+    mode: "extrude",
+    handle,
+    value,
+    translate: scaled,
+    rotateDeg: [0, 0, 0],
+    angleDeg: 0,
+    axisWorld,
+    scale: [1, 1, 1],
+    distance: value,
+  };
 }
 
 /* ---- visual constants (unit gumball; root is scaled per frame) ---- */
@@ -119,6 +385,8 @@ interface DragState {
   refLen: number;
   distance: number;
   pointerId: number;
+  startClientX: number;
+  startClientY: number;
 }
 
 interface HandleVisual {
@@ -528,6 +796,8 @@ export class RhinoGumball {
       refLen: 0,
       distance: 0,
       pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
     };
     if (handle.kind === "rotate" || handle.kind === "plane") {
       drag.plane.setFromNormalAndCoplanarPoint(axisWorld, startPos);
@@ -664,10 +934,13 @@ export class RhinoGumball {
     const drag = this.drag;
     if (!drag) return;
     if (e.pointerId !== drag.pointerId) return;
-    this.endDrag();
+    const isClick =
+      e.type === "pointerup" &&
+      isGumballClickMovement(e.clientX - drag.startClientX, e.clientY - drag.startClientY);
+    this.endDrag(isClick, e.clientX, e.clientY);
   };
 
-  private endDrag(): void {
+  private endDrag(isClick = false, clientX = 0, clientY = 0): void {
     const drag = this.drag;
     if (!drag) return;
     this.drag = null;
@@ -677,6 +950,25 @@ export class RhinoGumball {
     this.opts.domElement.style.cursor = "";
     this.hoverKey = "";
     this.setHover(null);
+    /* Click-without-drag on a numeric-capable handle: restore the pivot
+       exactly, skip the drag commit, and let the host open the inline
+       numeric input against the preserved drag-start snapshot. */
+    if (
+      isClick &&
+      (drag.handle.kind === "move" ||
+        drag.handle.kind === "rotate" ||
+        drag.handle.kind === "scale" ||
+        drag.handle.kind === "extrude")
+    ) {
+      this.opts.pivot.position.copy(drag.startPos);
+      this.opts.pivot.quaternion.copy(drag.startQuat);
+      this.opts.pivot.scale.copy(drag.startScale);
+      if (drag.handle.kind === "extrude") {
+        this.opts.onExtrudePreview?.(0, drag.axisWorld, false);
+      }
+      this.opts.onClick?.(drag.handle, drag.axisWorld.clone(), clientX, clientY);
+      return;
+    }
     const copy = this.opts.isCopy();
     if (drag.handle.kind === "extrude") {
       this.opts.onExtrudePreview?.(drag.distance, drag.axisWorld, false);

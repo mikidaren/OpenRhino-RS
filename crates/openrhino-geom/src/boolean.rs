@@ -10,7 +10,7 @@
 //! Recursion is depth-guarded so pathological inputs cannot overflow
 //! the stack.
 
-use crate::math::{Plane, Vec3};
+use crate::math::{BoundingBox, Plane, Vec3};
 use crate::mesh::TriMesh;
 
 /// Classification tolerance for BSP plane splitting, matching CSG.js.
@@ -671,36 +671,106 @@ fn polygons_to_mesh(template: &TriMesh, polygons: &[Polygon]) -> TriMesh {
     mesh
 }
 
-fn bounding_boxes_overlap(a: &TriMesh, b: &TriMesh) -> bool {
-    let (box_a, box_b) = (a.bounding_box(), b.bounding_box());
-    if !box_a.is_valid() || !box_b.is_valid() {
+/// Tolerance for AABB overlap tests: boxes closer than this are
+/// treated as overlapping so touching solids stay on the exact path.
+const AABB_EPS: f64 = EPS;
+
+/// True when the two boxes overlap or touch within `tolerance`.
+fn boxes_overlap_within(a: &BoundingBox, b: &BoundingBox, tolerance: f64) -> bool {
+    if !a.is_valid() || !b.is_valid() {
         return false;
     }
-    box_a.min.x < box_b.max.x
-        && box_a.max.x > box_b.min.x
-        && box_a.min.y < box_b.max.y
-        && box_a.max.y > box_b.min.y
-        && box_a.min.z < box_b.max.z
-        && box_a.max.z > box_b.min.z
+    a.min.x - b.max.x <= tolerance
+        && b.min.x - a.max.x <= tolerance
+        && a.min.y - b.max.y <= tolerance
+        && b.min.y - a.max.y <= tolerance
+        && a.min.z - b.max.z <= tolerance
+        && b.min.z - a.max.z <= tolerance
+}
+
+/// Exact AABB intersection (component-wise max of the minimums, min of
+/// the maximums). Only meaningful when the boxes overlap.
+fn intersection_box(a: &BoundingBox, b: &BoundingBox) -> BoundingBox {
+    BoundingBox::new(
+        Vec3::new(
+            a.min.x.max(b.min.x),
+            a.min.y.max(b.min.y),
+            a.min.z.max(b.min.z),
+        ),
+        Vec3::new(
+            a.max.x.min(b.max.x),
+            a.max.y.min(b.max.y),
+            a.max.z.min(b.max.z),
+        ),
+    )
+}
+
+/// Grows `bounds` by `padding` on every side.
+fn padded_box(bounds: &BoundingBox, padding: f64) -> BoundingBox {
+    let pad = Vec3::new(padding, padding, padding);
+    BoundingBox::new(bounds.min - pad, bounds.max + pad)
+}
+
+/// Splits `mesh` into triangles touching `region` and untouched
+/// exterior triangles. Both halves keep the source metadata.
+fn partition_mesh(mesh: &TriMesh, region: &BoundingBox) -> (TriMesh, TriMesh) {
+    let mut near = empty_like(mesh);
+    let mut exterior = empty_like(mesh);
+    for tri in mesh.indices.chunks_exact(3) {
+        let Some(points) = triangle_points(mesh, tri) else {
+            continue;
+        };
+        let mut bounds = BoundingBox::empty();
+        for point in points {
+            bounds.expand(point);
+        }
+        let target = if boxes_overlap_within(&bounds, region, 0.0) {
+            &mut near
+        } else {
+            &mut exterior
+        };
+        let base = target.positions.len() as u32;
+        for point in points {
+            target.positions.push(point.to_f32());
+        }
+        target
+            .indices
+            .extend_from_slice(&[base, base + 1, base + 2]);
+    }
+    (near, exterior)
+}
+
+/// Appends `source` geometry to `target` without touching the target's
+/// metadata (unlike [`TriMesh::merge`], which adopts the source's
+/// material when the target is empty).
+fn append_mesh(target: &mut TriMesh, source: &TriMesh) {
+    let offset = target.positions.len() as u32;
+    target.positions.extend_from_slice(&source.positions);
+    target.normals.extend_from_slice(&source.normals);
+    target
+        .indices
+        .extend(source.indices.iter().map(|index| index + offset));
+    target.edges.extend_from_slice(&source.edges);
+}
+
+/// Disjoint union fast path: concatenate both meshes in one pass,
+/// keeping `a`'s metadata.
+fn merged_solids(a: &TriMesh, b: &TriMesh) -> TriMesh {
+    let mut merged = a.clone();
+    merged.merge(b);
+    if merged.normals.len() != merged.positions.len() {
+        merged.compute_flat_normals();
+    }
+    merged
 }
 
 /// BSP union of two solids (`a + b`), preserving `a`'s metadata.
-/// Disjoint bounding boxes merge directly; an empty operand returns
-/// the other mesh unchanged.
-pub fn csg_union(a: &TriMesh, b: &TriMesh) -> TriMesh {
+fn bsp_union(a: &TriMesh, b: &TriMesh) -> TriMesh {
     if a.triangle_count() == 0 {
         return b.clone();
     }
     if b.triangle_count() == 0 {
         return a.clone();
-    }
-    if !bounding_boxes_overlap(a, b) {
-        let mut merged = a.clone();
-        merged.merge(b);
-        if merged.normals.len() != merged.positions.len() {
-            merged.compute_flat_normals();
-        }
-        return merged;
     }
 
     let mut a_node = Node::from_polygons(mesh_to_polygons(a));
@@ -719,16 +789,48 @@ pub fn csg_union(a: &TriMesh, b: &TriMesh) -> TriMesh {
     polygons_to_mesh(a, &polygons)
 }
 
-/// BSP difference (`a - b`, e.g. carving openings out of a solid),
-/// preserving `a`'s metadata. Disjoint bounding boxes return `a`.
-pub fn csg_difference(a: &TriMesh, b: &TriMesh) -> TriMesh {
+/// BSP union of two solids (`a + b`), preserving `a`'s metadata.
+/// Disjoint AABBs merge directly in `O(N)` without building any BSP
+/// tree; overlapping AABBs only send the triangles inside the shared
+/// AABB band through the BSP, passing exterior triangles straight
+/// through. An empty operand returns the other mesh unchanged.
+pub fn csg_union(a: &TriMesh, b: &TriMesh) -> TriMesh {
     if a.triangle_count() == 0 {
-        return empty_like(a);
+        return b.clone();
     }
     if b.triangle_count() == 0 {
         return a.clone();
     }
-    if !bounding_boxes_overlap(a, b) {
+    let box_a = a.bounding_box();
+    let box_b = b.bounding_box();
+    if !boxes_overlap_within(&box_a, &box_b, AABB_EPS) {
+        return merged_solids(a, b);
+    }
+
+    let overlap = padded_box(&intersection_box(&box_a, &box_b), 2.0 * AABB_EPS);
+    let (a_near, a_exterior) = partition_mesh(a, &overlap);
+    let (b_near, b_exterior) = partition_mesh(b, &overlap);
+    if a_near.triangle_count() == 0 || b_near.triangle_count() == 0 {
+        // Containment (or a sliver): one shell has no faces in the
+        // overlap band, so the filtered BSP would miss the enclosed
+        // solid. Fall back to the exact full-mesh path.
+        return bsp_union(a, b);
+    }
+
+    let mut result = empty_like(a);
+    append_mesh(&mut result, &a_exterior);
+    append_mesh(&mut result, &b_exterior);
+    append_mesh(&mut result, &bsp_union(&a_near, &b_near));
+    result.compute_flat_normals();
+    result
+}
+
+/// BSP difference (`a - b`), preserving `a`'s metadata.
+fn bsp_difference(a: &TriMesh, b: &TriMesh) -> TriMesh {
+    if a.triangle_count() == 0 {
+        return empty_like(a);
+    }
+    if b.triangle_count() == 0 {
         return a.clone();
     }
 
@@ -740,6 +842,61 @@ pub fn csg_difference(a: &TriMesh, b: &TriMesh) -> TriMesh {
     b_node.invert(0);
     b_node.clip_to(&a_node, 0);
     b_node.invert(0);
+    let mut b_polygons: Vec<Polygon> = Vec::new();
+    b_node.all_polygons(0, &mut b_polygons);
+    a_node.build(b_polygons, 0);
+    a_node.invert(0);
+
+    let mut polygons: Vec<Polygon> = Vec::new();
+    a_node.all_polygons(0, &mut polygons);
+    polygons_to_mesh(a, &polygons)
+}
+
+/// BSP difference (`a - b`, e.g. carving openings out of a solid),
+/// preserving `a`'s metadata. Disjoint AABBs return `a` directly;
+/// overlapping AABBs keep exterior `a` faces, discard exterior `b`
+/// faces and run the BSP only on the shared AABB band.
+pub fn csg_difference(a: &TriMesh, b: &TriMesh) -> TriMesh {
+    if a.triangle_count() == 0 {
+        return empty_like(a);
+    }
+    if b.triangle_count() == 0 {
+        return a.clone();
+    }
+    let box_a = a.bounding_box();
+    let box_b = b.bounding_box();
+    if !boxes_overlap_within(&box_a, &box_b, AABB_EPS) {
+        return a.clone();
+    }
+
+    let overlap = padded_box(&intersection_box(&box_a, &box_b), 2.0 * AABB_EPS);
+    let (a_near, a_exterior) = partition_mesh(a, &overlap);
+    let (b_near, _b_exterior) = partition_mesh(b, &overlap);
+    if a_near.triangle_count() == 0 || b_near.triangle_count() == 0 {
+        // Containment or a sliver: keep the exact full-mesh path.
+        return bsp_difference(a, b);
+    }
+
+    let mut result = empty_like(a);
+    append_mesh(&mut result, &a_exterior);
+    append_mesh(&mut result, &bsp_difference(&a_near, &b_near));
+    result.compute_flat_normals();
+    result
+}
+
+/// BSP intersection of two solids, preserving `a`'s metadata.
+fn bsp_intersection(a: &TriMesh, b: &TriMesh) -> TriMesh {
+    if a.triangle_count() == 0 || b.triangle_count() == 0 {
+        return empty_like(a);
+    }
+
+    let mut a_node = Node::from_polygons(mesh_to_polygons(a));
+    let mut b_node = Node::from_polygons(mesh_to_polygons(b));
+    a_node.invert(0);
+    b_node.clip_to(&a_node, 0);
+    b_node.invert(0);
+    a_node.clip_to(&b_node, 0);
+    b_node.clip_to(&a_node, 0);
     let mut b_polygons: Vec<Polygon> = Vec::new();
     b_node.all_polygons(0, &mut b_polygons);
     a_node.build(b_polygons, 0);
@@ -751,30 +908,30 @@ pub fn csg_difference(a: &TriMesh, b: &TriMesh) -> TriMesh {
 }
 
 /// BSP intersection of two solids, preserving `a`'s metadata.
-/// Disjoint bounding boxes return an empty mesh.
+/// Disjoint AABBs return an empty mesh; overlapping AABBs discard all
+/// exterior faces and run the BSP only on the shared AABB band.
 pub fn csg_intersection(a: &TriMesh, b: &TriMesh) -> TriMesh {
     if a.triangle_count() == 0 || b.triangle_count() == 0 {
         return empty_like(a);
     }
-    if !bounding_boxes_overlap(a, b) {
+    let box_a = a.bounding_box();
+    let box_b = b.bounding_box();
+    if !boxes_overlap_within(&box_a, &box_b, AABB_EPS) {
         return empty_like(a);
     }
 
-    let mut a_node = Node::from_polygons(mesh_to_polygons(a));
-    let mut b_node = Node::from_polygons(mesh_to_polygons(b));
-    a_node.invert(0);
-    b_node.clip_to(&a_node, 0);
-    b_node.invert(0);
-    a_node.clip_to(&b_node, 0);
-    b_node.clip_to(&a_node, 0);
-    let mut b_polygons: Vec<Polygon> = Vec::new();
-    b_node.all_polygons(0, &mut b_polygons);
-    a_node.build(b_polygons, 0);
-    a_node.invert(0);
+    let overlap = padded_box(&intersection_box(&box_a, &box_b), 2.0 * AABB_EPS);
+    let (a_near, _a_exterior) = partition_mesh(a, &overlap);
+    let (b_near, _b_exterior) = partition_mesh(b, &overlap);
+    if a_near.triangle_count() == 0 || b_near.triangle_count() == 0 {
+        // Containment or a sliver: keep the exact full-mesh path.
+        return bsp_intersection(a, b);
+    }
 
-    let mut polygons: Vec<Polygon> = Vec::new();
-    a_node.all_polygons(0, &mut polygons);
-    polygons_to_mesh(a, &polygons)
+    let mut result = empty_like(a);
+    append_mesh(&mut result, &bsp_intersection(&a_near, &b_near));
+    result.compute_flat_normals();
+    result
 }
 
 #[cfg(test)]
@@ -912,5 +1069,146 @@ mod tests {
         let result = csg_difference(&slab, &cylinder);
         let expected = 32.0 - std::f64::consts::PI * 2.0;
         approx(signed_volume(&result), expected, 0.3);
+    }
+
+    #[test]
+    fn csg_union_disjoint_fast_path_merges_geometry_and_metadata() {
+        let mut a = make_box(2.0, 2.0, 2.0, Vec3::new(-5.0, 0.0, 0.0));
+        a.name = "Left".to_string();
+        a.layer = "Solids".to_string();
+        a.color = [1, 2, 3];
+        let b = make_box(2.0, 2.0, 2.0, Vec3::new(5.0, 0.0, 0.0));
+
+        let result = csg_union(&a, &b);
+        // No BSP: the merged result is exactly both triangle sets.
+        assert_eq!(
+            result.triangle_count(),
+            a.triangle_count() + b.triangle_count()
+        );
+        assert_eq!(result.vertex_count(), a.vertex_count() + b.vertex_count());
+        approx(signed_volume(&result), 16.0, 0.1);
+        // Metadata comes from `a`, geometry spans both boxes.
+        assert_eq!(result.name, "Left");
+        assert_eq!(result.layer, "Solids");
+        assert_eq!(result.color, [1, 2, 3]);
+        let bbox = result.bounding_box();
+        approx(bbox.min.x, -6.0, 1e-6);
+        approx(bbox.max.x, 6.0, 1e-6);
+    }
+
+    #[test]
+    fn csg_difference_disjoint_fast_path_returns_a() {
+        let a = make_box(2.0, 2.0, 2.0, Vec3::new(-5.0, 0.0, 0.0));
+        let b = make_box(2.0, 2.0, 2.0, Vec3::new(5.0, 0.0, 0.0));
+
+        let result = csg_difference(&a, &b);
+        assert_eq!(result.positions, a.positions);
+        assert_eq!(result.indices, a.indices);
+        assert_eq!(result.triangle_count(), a.triangle_count());
+        assert_eq!(result.name, a.name);
+        approx(signed_volume(&result), 8.0, 0.1);
+    }
+
+    #[test]
+    fn csg_intersection_disjoint_fast_path_is_empty() {
+        let mut a = make_box(2.0, 2.0, 2.0, Vec3::new(-5.0, 0.0, 0.0));
+        a.name = "KeptMeta".to_string();
+        let b = make_box(2.0, 2.0, 2.0, Vec3::new(5.0, 0.0, 0.0));
+
+        let result = csg_intersection(&a, &b);
+        assert_eq!(result.triangle_count(), 0);
+        assert!(result.positions.is_empty());
+        assert_eq!(result.name, "KeptMeta");
+    }
+
+    #[test]
+    fn csg_union_partially_overlapping_boxes_volume_and_bounds() {
+        let a = make_box(2.0, 2.0, 2.0, Vec3::new(-0.5, 0.0, 0.0));
+        let b = make_box(2.0, 2.0, 2.0, Vec3::new(0.5, 0.0, 0.0));
+
+        let result = csg_union(&a, &b);
+        approx(signed_volume(&result), 12.0, 0.1);
+        let bbox = result.bounding_box();
+        approx(bbox.min.x, -1.5, 1e-5);
+        approx(bbox.max.x, 1.5, 1e-5);
+        approx(bbox.min.y, -1.0, 1e-5);
+        approx(bbox.max.y, 1.0, 1e-5);
+    }
+
+    #[test]
+    fn csg_difference_partially_overlapping_boxes_volume() {
+        // a is 2x2x2 at x = -0.5, b the same at x = +0.5: the carved
+        // overlap is 1x2x2 = 4, leaving 8 - 4 = 4.
+        let a = make_box(2.0, 2.0, 2.0, Vec3::new(-0.5, 0.0, 0.0));
+        let b = make_box(2.0, 2.0, 2.0, Vec3::new(0.5, 0.0, 0.0));
+
+        let result = csg_difference(&a, &b);
+        approx(signed_volume(&result), 4.0, 0.1);
+        // Only the shared slab is removed: the result stays on a's
+        // negative-x side of the overlap.
+        let bbox = result.bounding_box();
+        approx(bbox.min.x, -1.5, 1e-5);
+        approx(bbox.max.x, -0.5, 1e-5);
+    }
+
+    #[test]
+    fn csg_intersection_partially_overlapping_boxes_volume_and_bounds() {
+        let a = make_box(2.0, 2.0, 2.0, Vec3::new(-0.5, 0.0, 0.0));
+        let b = make_box(2.0, 2.0, 2.0, Vec3::new(0.5, 0.0, 0.0));
+
+        let result = csg_intersection(&a, &b);
+        approx(signed_volume(&result), 4.0, 0.1);
+        let bbox = result.bounding_box();
+        approx(bbox.min.x, -0.5, 1e-5);
+        approx(bbox.max.x, 0.5, 1e-5);
+        approx(bbox.min.z, -1.0, 1e-5);
+        approx(bbox.max.z, 1.0, 1e-5);
+    }
+
+    #[test]
+    fn csg_union_nested_box_keeps_outer_volume() {
+        // A small box fully inside a large one: the union is the large
+        // box (the exact full-mesh fallback handles the containment).
+        let outer = make_box(4.0, 4.0, 4.0, Vec3::zero());
+        let inner = make_box(2.0, 2.0, 2.0, Vec3::zero());
+
+        let result = csg_union(&outer, &inner);
+        approx(signed_volume(&result), 64.0, 0.2);
+    }
+
+    #[test]
+    fn csg_difference_box_minus_nested_box_creates_cavity() {
+        let outer = make_box(4.0, 4.0, 4.0, Vec3::zero());
+        let inner = make_box(2.0, 2.0, 2.0, Vec3::zero());
+
+        let result = csg_difference(&outer, &inner);
+        approx(signed_volume(&result), 56.0, 0.2);
+    }
+
+    #[test]
+    fn csg_touching_boxes_are_treated_as_overlapping() {
+        // Face-to-face boxes (gap exactly zero) must not take the
+        // disjoint fast path: union keeps 16, intersection is empty.
+        let a = make_box(2.0, 2.0, 2.0, Vec3::new(-1.0, 0.0, 0.0));
+        let b = make_box(2.0, 2.0, 2.0, Vec3::new(1.0, 0.0, 0.0));
+
+        let union = csg_union(&a, &b);
+        approx(signed_volume(&union), 16.0, 0.2);
+
+        let intersection = csg_intersection(&a, &b);
+        approx(signed_volume(&intersection), 0.0, 0.2);
+    }
+
+    #[test]
+    fn csg_operations_with_empty_operands() {
+        let a = make_box(2.0, 2.0, 2.0, Vec3::zero());
+        let empty = TriMesh::new("Empty");
+
+        let union = csg_union(&a, &empty);
+        approx(signed_volume(&union), 8.0, 0.1);
+        let difference = csg_difference(&a, &empty);
+        approx(signed_volume(&difference), 8.0, 0.1);
+        let intersection = csg_intersection(&a, &empty);
+        assert_eq!(intersection.triangle_count(), 0);
     }
 }

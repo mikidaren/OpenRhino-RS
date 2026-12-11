@@ -56,7 +56,11 @@ import {
   planarMeshNormal,
 } from "../viewport/gumball";
 import type { GumballSnapshot } from "../viewport/gumball";
-import { RhinoGumball } from "../viewport/rhinoGumball";
+import {
+  RhinoGumball,
+  buildGumballNumericTransform,
+  parseGumballNumericExpression,
+} from "../viewport/rhinoGumball";
 import type {
   RhinoGumballDragResult,
   RhinoGumballHandleInfo,
@@ -360,6 +364,30 @@ export default function Viewport3D({
   const [smartTrackHud, setSmartTrackHud] = useState<{ label: string } | null>(null);
   const [hoverScreen, setHoverScreen] = useState<{ x: number; y: number } | null>(null);
   const [pushPullUi, setPushPullUi] = useState<{ distance: number; x: number; y: number; label?: string } | null>(null);
+  /* Q-11B: Rhino 9 Gumball click-to-type inline numeric input popover,
+     opened by a <4px click on a move/rotate/scale/extrude handle. */
+  const [gumballNumeric, setGumballNumeric] = useState<{
+    handle: RhinoGumballHandleInfo;
+    axisWorld: [number, number, number];
+    x: number;
+    y: number;
+  } | null>(null);
+  const [gumballNumericText, setGumballNumericText] = useState("");
+  const gumballNumericInputRef = useRef<HTMLInputElement | null>(null);
+  const gumballNumericRef = useRef<{
+    handle: RhinoGumballHandleInfo;
+    axisWorld: [number, number, number];
+    x: number;
+    y: number;
+  } | null>(null);
+  useEffect(() => {
+    if (!gumballNumeric) return;
+    const el = gumballNumericInputRef.current;
+    if (el) {
+      el.focus();
+      el.select();
+    }
+  }, [gumballNumeric]);
   /* Rhino 9 viewport title dropdown: anchored at the top-left title pill
      ("title") or above the bottom-left active-mode badge ("badge"). */
   const [titleMenuAnchor, setTitleMenuAnchor] = useState<"title" | "badge" | null>(null);
@@ -1420,6 +1448,157 @@ export default function Viewport3D({
     applyGumballDeltaToOriginals(pivot, snap);
   }
   /* ---------------------------------------------------------------- */
+  /* Q-11B: Gumball click-to-type numeric input (pointerdown→pointerup */
+  /* with <4px travel, detected in RhinoGumball; the drag-start         */
+  /* snapshot taken on pointerdown is preserved here)                    */
+  /* ---------------------------------------------------------------- */
+  function openGumballNumericInput(
+    handle: RhinoGumballHandleInfo,
+    axisWorldVec: THREE.Vector3,
+    clientX: number,
+    clientY: number,
+  ) {
+    if (sessionRef.current) return;
+    if (
+      handle.kind !== "move" &&
+      handle.kind !== "rotate" &&
+      handle.kind !== "scale" &&
+      handle.kind !== "extrude"
+    ) {
+      return;
+    }
+    const subActive = subObjectDragRef.current.active;
+    /* Whole-object transforms apply against the pointerdown snapshot;
+       extrude-dot keeps no snapshot (distance-only commit). */
+    if (handle.kind !== "extrude" && !subActive && !gumballSnapshotRef.current) return;
+    /* Drop any tiny-move preview artifacts; RhinoGumball already restored
+       the pivot exactly to the drag-start transform. */
+    clearPushPullPreview();
+    clearGumballExtrudeGhost();
+    if (subActive) subObjectDragRef.current.distance = 0;
+    gumballDraggingRef.current = false;
+    setGumballDraggingUi(false);
+    updateControlsEnabled();
+    const rect = (mountRef.current ?? canvasWrapRef.current)?.getBoundingClientRect();
+    const rawX = rect ? clientX - rect.left : 12;
+    const rawY = rect ? clientY - rect.top : 12;
+    const entry = {
+      handle: { ...handle, axisLocal: handle.axisLocal.clone() },
+      axisWorld: [axisWorldVec.x, axisWorldVec.y, axisWorldVec.z] as [number, number, number],
+      x: rect ? Math.min(Math.max(rawX, 8), Math.max(8, rect.width - 184)) : rawX,
+      y: rect ? Math.min(Math.max(rawY, 24), Math.max(24, rect.height - 24)) : rawY,
+    };
+    gumballNumericRef.current = entry;
+    setGumballNumericText(handle.kind === "scale" ? "1" : "0");
+    setGumballNumeric(entry);
+  }
+
+  function cancelGumballNumericInput() {
+    if (!gumballNumericRef.current) return; /* blur after Enter-apply: no-op */
+    gumballNumericRef.current = null;
+    const pivot = pivotRef.current;
+    const snap = gumballSnapshotRef.current;
+    if (pivot && snap) {
+      pivot.position.copy(snap.startPos);
+      pivot.quaternion.copy(snap.startQuat);
+      pivot.scale.copy(snap.startScale);
+    }
+    if (subObjectDragRef.current.active) {
+      subObjectDragRef.current = { active: false, startCentroid: new THREE.Vector3(), distance: 0 };
+    }
+    gumballSnapshotRef.current = null;
+    gumballDraggingRef.current = false;
+    setGumballDraggingUi(false);
+    setGumballCopy(false);
+    clearPushPullPreview();
+    clearGumballExtrudeGhost();
+    setPushPullUi(null);
+    setGumballNumeric(null);
+    updateControlsEnabled();
+  }
+
+  function applyGumballNumericInput() {
+    const entry = gumballNumericRef.current;
+    if (!entry) return;
+    const value = parseGumballNumericExpression(gumballNumericText);
+    if (value === null) {
+      gumballNumericInputRef.current?.select();
+      return;
+    }
+    const transform = buildGumballNumericTransform(entry.handle, value, { axisWorld: entry.axisWorld });
+    if (!transform) {
+      gumballNumericInputRef.current?.select();
+      return;
+    }
+    /* Close first so the input blur that follows is a no-op. */
+    gumballNumericRef.current = null;
+    setGumballNumeric(null);
+    const pivot = pivotRef.current;
+    /* Sub-object PushPull: move arrows translate along their axis (the
+       face distance is derived from the pivot displacement, exactly as
+       in a drag); the extrude dot carries an explicit distance. */
+    if (subObjectDragRef.current.active) {
+      if (entry.handle.kind === "extrude") {
+        subObjectDragRef.current.distance = transform.distance;
+      } else if (pivot) {
+        pivot.position
+          .copy(subObjectDragRef.current.startCentroid)
+          .add(new THREE.Vector3(...transform.translate));
+        applySubObjectPushPullPreview();
+      }
+      clearGumballExtrudeGhost();
+      finishGumballDrag();
+      return;
+    }
+    if (entry.handle.kind === "extrude") {
+      gumballSnapshotRef.current = null;
+      gumballDraggingRef.current = false;
+      setGumballDraggingUi(false);
+      setGumballCopy(false);
+      clearGumballExtrudeGhost();
+      setPushPullUi(null);
+      updateControlsEnabled();
+      if (Math.abs(transform.distance) > 1e-4) {
+        callbacksRef.current.onGumballExtrude?.(transform.distance, entry.axisWorld);
+      }
+      return;
+    }
+    const snap = gumballSnapshotRef.current;
+    if (!pivot || !snap) {
+      gumballDraggingRef.current = false;
+      setGumballDraggingUi(false);
+      setGumballCopy(false);
+      updateControlsEnabled();
+      return;
+    }
+    /* Mutate the pivot exactly as the drag would, then reuse the normal
+       preview + commit path (which pushes undo upstream). */
+    if (transform.mode === "translate") {
+      pivot.position.copy(snap.startPos).add(new THREE.Vector3(...transform.translate));
+      pivot.quaternion.copy(snap.startQuat);
+      pivot.scale.copy(snap.startScale);
+    } else if (transform.mode === "rotate") {
+      pivot.position.copy(snap.startPos);
+      pivot.quaternion
+        .setFromAxisAngle(
+          new THREE.Vector3(...transform.axisWorld),
+          THREE.MathUtils.degToRad(transform.angleDeg),
+        )
+        .multiply(snap.startQuat);
+      pivot.scale.copy(snap.startScale);
+    } else {
+      pivot.position.copy(snap.startPos);
+      pivot.quaternion.copy(snap.startQuat);
+      pivot.scale.copy(snap.startScale);
+      const i = entry.handle.axisIndex;
+      if (i >= 0 && i <= 2) {
+        pivot.scale.setComponent(i, snap.startScale.getComponent(i) * transform.value);
+      }
+    }
+    applyGumballPreview();
+    finishGumballDrag();
+  }
+  /* ---------------------------------------------------------------- */
   /* Rhino Gumball extrude-dot drag: live ghost + commit               */
   /* ---------------------------------------------------------------- */
   function clearGumballExtrudeGhost() {
@@ -1726,6 +1905,8 @@ export default function Viewport3D({
         applyGumballPreview();
       },
       onCommit: (res) => commitRhinoGumballDrag(res),
+      onClick: (handle, axisWorld, clientX, clientY) =>
+        openGumballNumericInput(handle, axisWorld, clientX, clientY),
       onExtrudePreview: (distance, axisWorld, active) =>
         previewGumballExtrude(distance, axisWorld, active),
     });
@@ -3729,6 +3910,85 @@ export default function Viewport3D({
         >
           {pushPullUi.label ?? "PushPull"} {pushPullUi.distance >= 0 ? "+" : ""}
           {pushPullUi.distance.toFixed(2)}
+        </div>
+      )}
+
+      {/* Q-11B: Rhino 9 Gumball click-to-type numeric input (Enter applies
+          the exact transform + undo, Escape/blur closes cleanly) */}
+      {gumballNumeric && (
+        <div
+          role="group"
+          aria-label="Gumball numeric input"
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            position: "absolute",
+            left: gumballNumeric.x,
+            top: gumballNumeric.y,
+            transform: "translate(12px, -50%)",
+            zIndex: 30,
+            display: "flex",
+            alignItems: "center",
+            gap: 5,
+            background: "rgba(10, 14, 20, 0.92)",
+            border: "1px solid rgba(94, 234, 212, 0.55)",
+            borderRadius: 6,
+            padding: "3px 7px",
+            color: "#e6fff8",
+            boxShadow: "0 4px 14px rgba(0,0,0,0.35)",
+          }}
+        >
+          <span
+            style={{
+              fontSize: 10,
+              fontWeight: 700,
+              letterSpacing: 0.2,
+              color: "#5eead4",
+              fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {gumballNumeric.handle.kind === "rotate"
+              ? "Rotate"
+              : gumballNumeric.handle.kind === "scale"
+                ? "Scale"
+                : gumballNumeric.handle.kind === "extrude"
+                  ? "Extrude"
+                  : "Move"}
+            {gumballNumeric.handle.axisIndex >= 0
+              ? ` ${["X", "Y", "Z"][gumballNumeric.handle.axisIndex] ?? ""}`
+              : ""}
+          </span>
+          <input
+            ref={gumballNumericInputRef}
+            value={gumballNumericText}
+            aria-label="Gumball numeric value"
+            autoComplete="off"
+            onChange={(e) => setGumballNumericText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                applyGumballNumericInput();
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                cancelGumballNumericInput();
+              }
+            }}
+            onBlur={() => cancelGumballNumericInput()}
+            style={{
+              width: 72,
+              background: "transparent",
+              border: "none",
+              outline: "none",
+              color: "#e6fff8",
+              fontSize: 12,
+              fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          />
+          <span style={{ fontSize: 10, color: "#5eead4" }}>
+            {gumballNumeric.handle.kind === "rotate" ? "°" : gumballNumeric.handle.kind === "scale" ? "×" : ""}
+          </span>
         </div>
       )}
 
