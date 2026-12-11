@@ -29,6 +29,16 @@ export interface RhinoStatusBarProps {
   osnapFilters?: OsnapFilters;
   onToggleOsnapFilter?: (key: keyof OsnapFilters) => void;
   language?: AppLanguage;
+  /**
+   * Optional Rhino 9 selection-filter chip (all optional for full
+   * compatibility): `selectionFilterActive` mirrors the filter master
+   * switch, `selectionFilterOpen` whether the floating dock is showing,
+   * and `onToggleSelectionFilter` toggles the dock (falls back to
+   * running the `SelectionFilter` command when omitted).
+   */
+  onToggleSelectionFilter?: () => void;
+  selectionFilterActive?: boolean;
+  selectionFilterOpen?: boolean;
   /** Optional Rhino 9 viewport tabs (all optional for full compatibility). */
   activeViewport?: CameraPreset;
   onViewportTabSelect?: (preset: CameraPreset) => void;
@@ -116,6 +126,9 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
     onRunCommand,
     osnapFilters,
     onToggleOsnapFilter,
+    onToggleSelectionFilter,
+    selectionFilterActive,
+    selectionFilterOpen,
     language,
     activeViewport,
     onViewportTabSelect,
@@ -284,6 +297,23 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
             );
           })}
         </span>
+
+        {/* Rhino 9 Filter chip: toggles the floating Selection Filter dock,
+            lit while the filter master switch is on. */}
+        <button
+          type="button"
+          className={`rhino-aid-toggle${selectionFilterActive ? " is-active" : ""}`}
+          aria-pressed={selectionFilterActive ?? false}
+          data-testid="status-selection-filter"
+          data-selection-filter-open={selectionFilterOpen ? "true" : "false"}
+          title={`${tr("status.selectionFilterTitle", "Toggle the Selection Filter dock (SelectionFilter)")} — ${selectionFilterActive ? tr("status.on", "on") : tr("status.off", "off")}`}
+          onClick={() => {
+            if (onToggleSelectionFilter) onToggleSelectionFilter();
+            else onRunCommand("SelectionFilter");
+          }}
+        >
+          {tr("status.selectionFilter", "Filter")}
+        </button>
 
         <button
           type="button"

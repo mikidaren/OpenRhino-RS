@@ -6,10 +6,12 @@ use openrhino_geom::{
     beam_between, clash_detect_meshes, csg_difference, csg_intersection, csg_union,
     export_clipping_drawing_svg, extract_clipping_drawing, extract_coplanar_face_region,
     extrude_curve, hydrostatics_report, inset_face_region, linear_array, maelstrom_mesh,
-    make_box, make_cone, make_cylinder, make_plane_surface, make_sphere, make_torus, mirror_mesh,
-    pipe_curve, polar_array, push_pull_face_region, shrink_wrap_meshes, split_mesh_by_plane,
-    sweep_rect_along_curve, ClippingSectionPlane, Curve, CurveKind, HatchPattern, Plane, TriMesh,
-    Vec3,
+    make_box, make_cone, make_cylinder, make_plane_surface, make_sphere, make_torus,
+    mesh_close_planar_holes, mesh_laplacian_taubin_smooth, mesh_offset_solid,
+    mesh_volume_and_area, mesh_watertight_diagnostics, mirror_mesh,
+    nest_2d_polygons_sheet, pipe_curve, polar_array, push_pull_face_region,
+    shrink_wrap_meshes, split_mesh_by_plane, sweep_rect_along_curve, ClippingSectionPlane,
+    Curve, CurveKind, HatchPattern, Plane, TriMesh, Vec3,
 };
 use openrhino_geom::parametric_arch_v9::{
     attractor_field_weights, convex_hull_3d, delaunay_triangulation_2d, diagrid_frame_mesh,
@@ -3148,6 +3150,137 @@ impl SceneDoc {
                     "Created SpiralStair inner={inner} outer={outer} h={height} turns={turns} steps={steps} with {tris} triangle(s)"
                 ))
             }
+            "nest2d" | "nest_2d" | "nest" => {
+                // `Nest2D [sheet_width sheet_height margin]` nests the
+                // closed-curve outlines (or, failing those, each mesh's
+                // XY hull; a default 10x10 part on an empty document)
+                // onto one sheet and reports the exact utilization.
+                let sheet_width = parsed.num(0, &["sheet_width", "width", "w"], 100.0)?;
+                let sheet_height =
+                    parsed.num(1, &["sheet_height", "height", "h", "depth", "d"], 100.0)?;
+                let margin = parsed.num(2, &["margin", "m"], 0.0)?;
+                require_positive("Nest2D sheet_width", sheet_width)?;
+                require_positive("Nest2D sheet_height", sheet_height)?;
+                if !margin.is_finite() || margin < 0.0 {
+                    return Err(format!(
+                        "Nest2D margin must be a non-negative number, got {margin}"
+                    ));
+                }
+                if 2.0 * margin >= sheet_width.min(sheet_height) {
+                    return Err("Nest2D margin leaves no usable sheet area".to_string());
+                }
+                let polygons = fab_nest_polygons(self);
+                let total = polygons.len();
+                let result =
+                    nest_2d_polygons_sheet(&polygons, sheet_width, sheet_height, margin);
+                Ok(format!(
+                    "Nest2D placed {}/{} utilization={} usable_utilization={} unplaced={} sheet={}x{} margin={}",
+                    result.placed_count,
+                    total,
+                    result.utilization,
+                    result.usable_utilization,
+                    result.unplaced_count,
+                    sheet_width,
+                    sheet_height,
+                    margin
+                ))
+            }
+            "checkmesh" | "check_mesh" => {
+                // `CheckMesh` audits the last mesh's topological health.
+                let mesh = self.meshes.last().ok_or_else(|| {
+                    "CheckMesh needs a mesh; create one first".to_string()
+                })?;
+                let report = mesh_watertight_diagnostics(mesh);
+                Ok(format!(
+                    "CheckMesh '{}' watertight={} is_watertight={} vertices={} triangles={} edges={} boundary_edges={} nonmanifold_edges={} degenerate_triangles={} holes={} components={} volume={} area={}",
+                    mesh.name,
+                    report.is_watertight,
+                    report.is_watertight,
+                    report.vertex_count,
+                    report.triangle_count,
+                    report.edge_count,
+                    report.boundary_edges,
+                    report.nonmanifold_edges,
+                    report.degenerate_triangles,
+                    report.holes,
+                    report.connected_components,
+                    report.volume,
+                    report.surface_area
+                ))
+            }
+            "fillmeshholes" | "fill_mesh_holes" | "fillholes" | "fill_holes" => {
+                // `FillMeshHoles` closes every boundary loop of the last
+                // mesh with a consistent fan triangulation.
+                let mesh = self.meshes.last_mut().ok_or_else(|| {
+                    "FillMeshHoles needs a mesh; create one first".to_string()
+                })?;
+                let name = mesh.name.clone();
+                let before = mesh_watertight_diagnostics(mesh);
+                let before_tris = mesh.triangle_count();
+                let result = mesh_close_planar_holes(mesh);
+                let after = mesh_watertight_diagnostics(&result);
+                let after_tris = result.triangle_count();
+                *mesh = result;
+                Ok(format!(
+                    "FillMeshHoles '{name}': holes {} -> {}, boundary_edges {} -> {}, triangles {} -> {}, watertight={}",
+                    before.holes, after.holes, before.boundary_edges, after.boundary_edges,
+                    before_tris, after_tris, after.is_watertight
+                ))
+            }
+            "taubinsmooth" | "taubin_smooth" | "taubin" => {
+                // `TaubinSmooth [iterations lambda mu]` volume-preserving
+                // smoothing of the last mesh (defaults 10 / 0.5 / -0.53).
+                let iter_raw = parsed.num(0, &["iterations", "iteration", "iter", "iters"], 10.0)?;
+                let lambda = parsed.num(1, &["lambda", "lam"], 0.5)?;
+                let mu = parsed.num(2, &["mu"], -0.53)?;
+                if !iter_raw.is_finite() || iter_raw < 0.0 || !lambda.is_finite() || !mu.is_finite()
+                {
+                    return Err(
+                        "TaubinSmooth usage: TaubinSmooth [iterations>=0] [lambda] [mu]"
+                            .to_string(),
+                    );
+                }
+                let iterations = (iter_raw as usize).min(1000);
+                let mesh = self.meshes.last_mut().ok_or_else(|| {
+                    "TaubinSmooth needs a mesh; create one first".to_string()
+                })?;
+                let name = mesh.name.clone();
+                let (volume_before, _) = mesh_volume_and_area(mesh);
+                let result = mesh_laplacian_taubin_smooth(mesh, iterations, lambda, mu);
+                let (volume_after, _) = mesh_volume_and_area(&result);
+                let tris = result.triangle_count();
+                *mesh = result;
+                Ok(format!(
+                    "TaubinSmooth '{name}' iterations={iterations} lambda={lambda} mu={mu} volume {volume_before} -> {volume_after} triangles={tris}"
+                ))
+            }
+            "offsetmeshsolid" | "offset_mesh_solid" | "offsetmesh" | "offset_mesh" => {
+                // `OffsetMeshSolid [thickness]` turns the last mesh into
+                // a watertight printable solid: outer shell offset along
+                // averaged vertex normals, reversed inner shell, and a
+                // boundary skirt (a sheet becomes a slab).
+                let thickness = parsed
+                    .num(0, &["thickness", "t", "distance", "amount", "offset"], 0.5)?;
+                if !thickness.is_finite() || thickness == 0.0 {
+                    return Err(format!(
+                        "OffsetMeshSolid thickness must be a nonzero number, got {thickness}"
+                    ));
+                }
+                let mesh = self.meshes.last_mut().ok_or_else(|| {
+                    "OffsetMeshSolid needs a mesh; create one first".to_string()
+                })?;
+                let name = mesh.name.clone();
+                let before_tris = mesh.triangle_count();
+                let result = mesh_offset_solid(mesh, thickness);
+                let after = mesh_watertight_diagnostics(&result);
+                let after_tris = result.triangle_count();
+                *mesh = result;
+                Ok(format!(
+                    "OffsetMeshSolid '{name}' thickness={} triangles {} -> {} watertight={} is_watertight={} volume={}",
+                    thickness, before_tris, after_tris, after.is_watertight,
+                    after.is_watertight, after.volume
+                ))
+            }
             "voxelmassing" | "voxel_massing" | "voxelremesh" | "voxel_remesh" => {
                 // `VoxelMassing [voxel_size]` over the last mesh
                 // (a default 10x10x10 box when the document is empty).
@@ -3352,7 +3485,8 @@ impl SceneDoc {
                  SubDEllipsoid, SubDTruncatedCone, Sweep2SubD, Radiate, TweenSurfaces, VariableFilletSrf, \
                  Project, Pull, ExtractIsoCurve, IntersectSrf, UnrollSrf, ContourNurbs, \
                  Voronoi2D, DelaunayMesh, ConvexHull, Diagrid, Waffle, GeodesicDome, HexGrid, \
-                 SpiralStair, VoxelMassing, SolarAnalysis, ShortPath, Isolines, AttractorField"
+                 SpiralStair, VoxelMassing, SolarAnalysis, ShortPath, Isolines, AttractorField, \
+                 Nest2D, CheckMesh, FillMeshHoles, TaubinSmooth, OffsetMeshSolid"
             )),
         }
     }
@@ -3869,6 +4003,76 @@ fn require_positive(what: &str, value: f64) -> CliResult<()> {
         return Err(format!("{what} must be a positive number, got {value}"));
     }
     Ok(())
+}
+
+/// Polygons `Nest2D` nests: the XY outlines of closed curves when the
+/// document has any, else each mesh's XY convex hull, else one default
+/// 10x10 part so the command still reports on an empty document.
+fn fab_nest_polygons(doc: &SceneDoc) -> Vec<Vec<[f64; 2]>> {
+    let mut polygons: Vec<Vec<[f64; 2]>> = doc
+        .curves
+        .iter()
+        .filter(|curve| curve.closed && curve.points.len() >= 3)
+        .map(|curve| curve.points.iter().map(|p| [p.x, p.y]).collect())
+        .collect();
+    if !polygons.is_empty() {
+        return polygons;
+    }
+    for mesh in &doc.meshes {
+        let hull = fab_convex_hull_xy(mesh);
+        if hull.len() >= 3 {
+            polygons.push(hull);
+        }
+    }
+    if !polygons.is_empty() {
+        return polygons;
+    }
+    vec![vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]]
+}
+
+/// XY convex hull (monotone chain, counter-clockwise, no repeated
+/// closing point) of a mesh's vertices; empty for degenerate inputs.
+fn fab_convex_hull_xy(mesh: &TriMesh) -> Vec<[f64; 2]> {
+    let mut points: Vec<[f64; 2]> = mesh
+        .positions
+        .iter()
+        .map(|p| [f64::from(p[0]), f64::from(p[1])])
+        .filter(|p| p[0].is_finite() && p[1].is_finite())
+        .collect();
+    points.sort_by(|a, b| {
+        a[0].partial_cmp(&b[0])
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a[1].partial_cmp(&b[1]).unwrap_or(std::cmp::Ordering::Equal))
+    });
+    points.dedup();
+    if points.len() < 3 {
+        return Vec::new();
+    }
+    let cross = |o: [f64; 2], a: [f64; 2], b: [f64; 2]| {
+        (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    };
+    let mut lower: Vec<[f64; 2]> = Vec::new();
+    for &point in &points {
+        while lower.len() >= 2
+            && cross(lower[lower.len() - 2], lower[lower.len() - 1], point) <= 0.0
+        {
+            lower.pop();
+        }
+        lower.push(point);
+    }
+    let mut upper: Vec<[f64; 2]> = Vec::new();
+    for &point in points.iter().rev() {
+        while upper.len() >= 2
+            && cross(upper[upper.len() - 2], upper[upper.len() - 1], point) <= 0.0
+        {
+            upper.pop();
+        }
+        upper.push(point);
+    }
+    lower.pop();
+    upper.pop();
+    lower.extend(upper);
+    lower
 }
 
 /// Case-insensitive glob matching supporting `*` and `?`. Without a
@@ -5522,5 +5726,175 @@ mod tests {
             assert!((rho - 2.0).abs() < 1e-3, "off cylinder rho={rho}: {point:?}");
         }
         assert!(box_doc().apply_command("ContourNurbs 0").is_err());
+    }
+
+    #[test]
+    fn cli_nest2d_nests_rectangle_curves() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Rectangle 4 4").unwrap();
+        doc.apply_command("Rectangle 4 4").unwrap();
+        let message = doc.apply_command("Nest2D 10 10 0").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("Nest2D placed 2/2"), "{message}");
+        assert!(message.contains("utilization=0.32"), "{message}");
+        assert!(message.contains("unplaced=0"), "{message}");
+
+        // Empty document: one default part on the requested sheet.
+        let mut empty = SceneDoc::default();
+        let message = empty.apply_command("Nest2D 20 20 1").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("Nest2D placed 1/1"), "{message}");
+
+        // A part larger than the usable sheet stays unplaced.
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Rectangle 20 20").unwrap();
+        let message = doc.apply_command("Nest2D 10 10").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("placed 0/1"), "{message}");
+        assert!(message.contains("unplaced=1"), "{message}");
+
+        assert!(box_doc().apply_command("Nest2D 0 10").is_err());
+        assert!(box_doc().apply_command("Nest2D 10 10 -1").is_err());
+        assert!(box_doc().apply_command("Nest2D 10 10 5").is_err());
+    }
+
+    #[test]
+    fn cli_nest2d_uses_mesh_hulls_without_curves() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Box 4 4 4").unwrap();
+        let message = doc.apply_command("Nest2D 10 20 0").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("Nest2D placed 1/1"), "{message}");
+        assert!(message.contains("utilization=0.08"), "{message}");
+    }
+
+    #[test]
+    fn cli_checkmesh_reports_watertight_box_and_open_plane() {
+        let mut doc = box_doc();
+        let message = doc.apply_command("CheckMesh").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("CheckMesh"), "{message}");
+        assert!(message.contains("watertight=true"), "{message}");
+        assert!(message.contains("boundary_edges=0"), "{message}");
+        assert!(message.contains("triangles=12"), "{message}");
+
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Plane 10 10").unwrap();
+        let message = doc.apply_command("CheckMesh").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("watertight=false"), "{message}");
+        assert!(message.contains("boundary_edges=4"), "{message}");
+        assert!(message.contains("holes=1"), "{message}");
+
+        assert!(SceneDoc::default().apply_command("CheckMesh").is_err());
+    }
+
+    #[test]
+    fn cli_fillmesholes_closes_open_box() {
+        let mut doc = box_doc();
+        let open = delete_coplanar_top(&doc.meshes[0]);
+        let before = open.triangle_count();
+        doc.meshes[0] = open;
+        let message = doc.apply_command("FillMeshHoles").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("FillMeshHoles"), "{message}");
+        assert!(message.contains("holes 1 -> 0"), "{message}");
+        assert!(message.contains("watertight=true"), "{message}");
+        assert!(doc.meshes[0].triangle_count() > before);
+        approx_tol(doc.volume(), 64.0, 1e-2);
+
+        // Already closed stays closed; empty document is an error.
+        doc.apply_command("FillMeshHoles").unwrap();
+        approx_tol(doc.volume(), 64.0, 1e-2);
+        assert!(SceneDoc::default().apply_command("FillMeshHoles").is_err());
+    }
+
+    #[test]
+    fn cli_taubinsmooth_smooths_last_mesh_in_place() {
+        let mut doc = box_doc();
+        let before: Vec<Vec3> = doc.meshes[0]
+            .positions
+            .iter()
+            .map(|p| Vec3::from_f32(*p))
+            .collect();
+        let message = doc.apply_command("TaubinSmooth 1 0.5 -0.53").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("TaubinSmooth"), "{message}");
+        assert!(message.contains("iterations=1"), "{message}");
+        assert_eq!(doc.meshes.len(), 1);
+        assert_eq!(doc.meshes[0].triangle_count(), 12);
+        let moved = doc.meshes[0]
+            .positions
+            .iter()
+            .map(|p| Vec3::from_f32(*p))
+            .zip(&before)
+            .any(|(a, b)| a.distance(*b) > 1e-4);
+        assert!(moved, "taubin should move vertices: {message}");
+        // The mu inflation pass retains far more volume than a plain
+        // Laplacian step with the same lambda would (a sharp cube's
+        // corners still pull inward on every iteration).
+        assert!(doc.volume() > 25.0 && doc.volume() <= 64.0 + 1e-2,
+            "taubin volume {}", doc.volume());
+
+        // Defaults work; invalid parameters and empty docs are errors.
+        let mut doc = box_doc();
+        doc.apply_command("TaubinSmooth").unwrap();
+        assert!(box_doc().apply_command("TaubinSmooth -1").is_err());
+        assert!(box_doc().apply_command("TaubinSmooth 1 nan").is_err());
+        assert!(SceneDoc::default().apply_command("TaubinSmooth").is_err());
+    }
+
+    #[test]
+    fn cli_offsetmeshsolid_turns_plane_into_slab() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Plane 10 10").unwrap();
+        let message = doc.apply_command("OffsetMeshSolid 0.5").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("OffsetMeshSolid"), "{message}");
+        assert!(message.contains("watertight=true"), "{message}");
+        assert_eq!(doc.meshes.len(), 1);
+        approx_tol(doc.volume(), 50.0, 0.5);
+
+        let report = doc.apply_command("CheckMesh").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(report.contains("watertight=true"), "{report}");
+
+        assert!(box_doc().apply_command("OffsetMeshSolid 0").is_err());
+        assert!(SceneDoc::default().apply_command("OffsetMeshSolid 0.5").is_err());
+    }
+
+    #[test]
+    fn cli_offsetmeshsolid_box_becomes_watertight_shell() {
+        let mut doc = box_doc();
+        let message = doc.apply_command("OffsetMeshSolid 0.25").unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(message.contains("OffsetMeshSolid"), "{message}");
+        assert!(message.contains("triangles 12 -> 24"), "{message}");
+        assert!(message.contains("watertight=true"), "{message}");
+        assert_eq!(doc.meshes.len(), 1);
+        assert_eq!(doc.meshes[0].triangle_count(), 24);
+        assert!(doc.volume() > 0.0);
     }
 }

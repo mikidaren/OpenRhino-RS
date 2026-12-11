@@ -95,6 +95,7 @@ import {
   pipeCurveLocal,
   transformMeshLocal,
 } from "./api/bridge";
+import { applySelectionFilterCommand, parseRhinoMacro } from "./rhino/macroRunner";
 import {
   executeGapFillR67CommandLazy,
   executeGapFillR68CommandLazy,
@@ -457,6 +458,8 @@ export default function App() {
   const [selectionFilterOpen, setSelectionFilterOpen] = useState(false);
   const selectionFilterRef = useRef(selectionFilter);
   selectionFilterRef.current = selectionFilter;
+  const selectionFilterOpenRef = useRef(selectionFilterOpen);
+  selectionFilterOpenRef.current = selectionFilterOpen;
   const {
     rhinoOptions,
     setRhinoOptions,
@@ -2305,6 +2308,28 @@ export default function App() {
       }
       if (name === "Open" || name === "OpenProject") {
         triggerOpenProject();
+        return;
+      }
+
+      /* ---- Q-18B: Live Selection Filter commands, handled in App BEFORE
+         every lazy gap-fill pack. Bare `SelectionFilter` toggles the
+         floating dock; the sub-object forms (Edges/Faces/Vertices/None)
+         update the live filter state (and PointsOn grips) and show the
+         dock — none of this may be delegated to a lazy pack that can
+         only log. ---- */
+      const selectionFilterResult = applySelectionFilterCommand(
+        selectionFilterRef.current,
+        name,
+        selectionFilterOpenRef.current,
+        parsed.rawArgs,
+      );
+      if (selectionFilterResult) {
+        selectionFilterRef.current = selectionFilterResult.filter;
+        setSelectionFilter(selectionFilterResult.filter);
+        selectionFilterOpenRef.current = selectionFilterResult.open;
+        setSelectionFilterOpen(selectionFilterResult.open);
+        if (selectionFilterResult.pointsOn !== null) setPointsOn(selectionFilterResult.pointsOn);
+        log("result", selectionFilterResult.message);
         return;
       }
 
@@ -6811,24 +6836,8 @@ export default function App() {
         return;
       }
 
-      /* ---- Q-13B: Selection Filter dock toggle (`SelectionFilter`) ---- */
-      if (name === "SelectionFilter" || name === "SelectionFilterBar") {
-        const opt = (findOptString(options, ["State", "Enabled", "OnOff", "Mode"]) ?? "").toLowerCase();
-        const current = selectionFilterRef.current;
-        let enabled = current.enabled;
-        if (/(^|\b)(off|false|no|disable|disabled)(\b|$)/.test(opt)) enabled = false;
-        else if (/(^|\b)(on|true|yes|enable|enabled)(\b|$)/.test(opt)) enabled = true;
-        else if (!opt) {
-          /* Bare command toggles the floating dock (Rhino behaviour). */
-          setSelectionFilterOpen((open) => !open);
-          log("result", `SelectionFilter dock ${selectionFilterOpen ? "closed" : "opened"}.`);
-          return;
-        }
-        setSelectionFilterOpen(true);
-        setSelectionFilter({ ...current, enabled });
-        log("result", `SelectionFilter: ${enabled ? "ON" : "OFF"}.`);
-        return;
-      }
+      /* SelectionFilter family: handled at the top of executeParsed
+         (Q-18B, before the lazy gap-fill packs) — see above. */
 
       /* ---- Modeling aids ---- */
       if (name === "Grid" || name === "Ortho" || name === "Osnap" || name === "Gumball") {
@@ -7347,7 +7356,8 @@ export default function App() {
   }, []);
 
   /* ---------------- raw command entry / interactive prompt ---------------- */
-  const executeRaw = useCallback(
+  /* Single-command core: `executeRaw` below owns macro splitting. */
+  const executeRawSingle = useCallback(
     async (raw: string): Promise<void> => {
       const text = raw.trim();
       if (!text) {
@@ -7426,6 +7436,29 @@ export default function App() {
       await executeParsed(parsed);
     },
     [executeParsed, loadShowcase, log, repeatLast],
+  );
+
+  /* Q-18B: Rhino macro entry point. A submitted line may be a whole
+     multi-line macro (`;`-separated and/or newline-separated commands,
+     `!`/`_` prefixes, `#`/`//` comments, quoted arguments) — split it
+     with parseRhinoMacro and run every segment in order. An empty
+     submission still repeats the last command (Enter/Space repeat).
+     This is the CommandBar submit handler path (onExecuteRaw). */
+  const executeRaw = useCallback(
+    async (raw: string): Promise<void> => {
+      const segments = parseRhinoMacro(raw);
+      if (segments.length === 0) {
+        if (!raw.trim()) repeatLast();
+        return;
+      }
+      if (segments.length > 1) {
+        log("info", `Macro: running ${segments.length} commands.`);
+      }
+      for (const segment of segments) {
+        await executeRawSingle(segment);
+      }
+    },
+    [executeRawSingle, log, repeatLast],
   );
 
   const acceptPrompt = useCallback(() => {
@@ -9020,6 +9053,9 @@ export default function App() {
         isTauri={isTauri}
         onToggleAid={toggleAid}
         onGumballModeChange={handleGumballModeChange}
+        onToggleSelectionFilter={() => runCommand("SelectionFilter")}
+        selectionFilterActive={selectionFilter.enabled}
+        selectionFilterOpen={selectionFilterOpen}
         onRunCommand={runCommand}
         activeViewport={cameraPreset}
         onViewportTabSelect={(preset) => {
