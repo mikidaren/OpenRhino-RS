@@ -11,6 +11,12 @@ use openrhino_geom::{
     sweep_rect_along_curve, ClippingSectionPlane, Curve, CurveKind, HatchPattern, Plane, TriMesh,
     Vec3,
 };
+use openrhino_geom::parametric_arch_v9::{
+    attractor_field_weights, convex_hull_3d, delaunay_triangulation_2d, diagrid_frame_mesh,
+    geodesic_dome_mesh, hex_grid_curves, marching_squares_isolines, mesh_voxel_remesh,
+    shortest_path_on_mesh, solar_incidence_analysis, spiral_stair_mesh, voronoi_cells_2d,
+    waffle_ribs_from_mesh,
+};
 use openrhino_geom::drafting_r6::{
     contour_meshes, export_make2d_dxf, export_make2d_svg, make_2d_projection, section_meshes,
     silhouette_edges, Make2DView,
@@ -2892,6 +2898,441 @@ impl SceneDoc {
                 }
                 Ok(message)
             }
+            "voronoi2d" | "voronoi_2d" | "voronoi-2d" | "voronoi" => {
+                // `Voronoi2D [width] [height] [site x,y ...]`
+                // (also `width=`/`height=`/`min=`/`max=`/`bounds=`/`sites=` keys;
+                // sites fall back to the last mesh's XY points, then a seed grid).
+                let mut site_points = arch_site_points(&parsed)?;
+                if site_points.is_empty() {
+                    if let Some(mesh) = self.meshes.last() {
+                        site_points = arch_mesh_points(mesh);
+                    }
+                }
+                let numbers = arch_number_tokens(&parsed);
+                let width = match kv_num(&parsed, &["width", "w"])? {
+                    Some(v) => Some(v),
+                    None => numbers.first().copied(),
+                };
+                let height = match kv_num(&parsed, &["height", "h"])? {
+                    Some(v) => Some(v),
+                    None => numbers.get(1).copied(),
+                };
+                if let Some(w) = width {
+                    require_positive("Voronoi2D width", w)?;
+                }
+                if let Some(h) = height {
+                    require_positive("Voronoi2D height", h)?;
+                }
+                let (bounds_min, bounds_max) = if let Some(bounds) = arch_bounds(&parsed)? {
+                    bounds
+                } else if width.is_some() || height.is_some() {
+                    (
+                        [0.0, 0.0],
+                        [width.unwrap_or(10.0), height.unwrap_or(10.0)],
+                    )
+                } else if !site_points.is_empty() {
+                    arch_padded_bounds(&site_points)
+                } else {
+                    ([0.0, 0.0], [10.0, 10.0])
+                };
+                let mut sites: Vec<[f64; 2]> =
+                    site_points.iter().map(|p| [p.x, p.y]).collect();
+                if sites.is_empty() {
+                    let (x0, x1) = (bounds_min[0], bounds_max[0]);
+                    let (y0, y1) = (bounds_min[1], bounds_max[1]);
+                    for fy in [0.25, 0.5, 0.75] {
+                        for fx in [0.25, 0.5, 0.75] {
+                            sites.push([x0 + (x1 - x0) * fx, y0 + (y1 - y0) * fy]);
+                        }
+                    }
+                }
+                let cells = voronoi_cells_2d(&sites, bounds_min, bounds_max);
+                let cell_count = cells.len();
+                let point_count = sites.len();
+                self.curves.extend(cells);
+                Ok(format!(
+                    "Created Voronoi2D with {cell_count} cell(s) from {point_count} site(s) bounds {:?}..{:?}",
+                    bounds_min, bounds_max
+                ))
+            }
+            "delaunaymesh" | "delaunay_mesh" | "delaunay" => {
+                // `DelaunayMesh [point x,y,z ...]` (else last mesh, else defaults).
+                let mut points = arch_site_points(&parsed)?;
+                if points.len() < 3 {
+                    if let Some(mesh) = self.meshes.last() {
+                        points = arch_mesh_points(mesh);
+                    }
+                }
+                if points.len() < 3 {
+                    points = vec![
+                        Vec3::new(0.0, 0.0, 0.0),
+                        Vec3::new(10.0, 0.0, 0.0),
+                        Vec3::new(10.0, 10.0, 0.0),
+                        Vec3::new(0.0, 10.0, 0.0),
+                        Vec3::new(5.0, 5.0, 1.0),
+                    ];
+                }
+                let mesh = delaunay_triangulation_2d(&points);
+                let tris = mesh.triangle_count();
+                let point_count = points.len();
+                self.meshes.push(mesh);
+                Ok(format!(
+                    "Created DelaunayMesh with {tris} triangle(s) from {point_count} point(s)"
+                ))
+            }
+            "convexhull" | "convex_hull" | "convexhull3d" | "convex_hull_3d" => {
+                // `ConvexHull [point x,y,z ...]` (else last mesh, else a cube).
+                let mut points = arch_site_points(&parsed)?;
+                if points.len() < 4 {
+                    if let Some(mesh) = self.meshes.last() {
+                        let mesh_points = arch_mesh_points(mesh);
+                        if mesh_points.len() >= 4 {
+                            points = mesh_points;
+                        }
+                    }
+                }
+                if points.len() < 4 {
+                    points = vec![
+                        Vec3::new(-5.0, -5.0, -5.0),
+                        Vec3::new(5.0, -5.0, -5.0),
+                        Vec3::new(5.0, 5.0, -5.0),
+                        Vec3::new(-5.0, 5.0, -5.0),
+                        Vec3::new(-5.0, -5.0, 5.0),
+                        Vec3::new(5.0, -5.0, 5.0),
+                        Vec3::new(5.0, 5.0, 5.0),
+                        Vec3::new(-5.0, 5.0, 5.0),
+                    ];
+                }
+                let mesh = convex_hull_3d(&points);
+                let tris = mesh.triangle_count();
+                let point_count = points.len();
+                self.meshes.push(mesh);
+                Ok(format!(
+                    "Created ConvexHull with {tris} triangle(s) from {point_count} point(s)"
+                ))
+            }
+            "diagrid" => {
+                // `Diagrid [rb] [rt] [height] [u] [v] [member] [center]`
+                let radius_bottom =
+                    parsed.num(0, &["radius_bottom", "bottom_radius", "rb", "radius"], 10.0)?;
+                let radius_top =
+                    parsed.num(1, &["radius_top", "top_radius", "rt"], 8.0)?;
+                let height = parsed.num(2, &["height", "h"], 30.0)?;
+                let u = arch_count(
+                    &parsed,
+                    3,
+                    &["u_divisions", "divisions_u", "count_u", "u"],
+                    12,
+                )?;
+                let v = arch_count(
+                    &parsed,
+                    4,
+                    &["v_divisions", "divisions_v", "count_v", "v"],
+                    6,
+                )?;
+                let member =
+                    parsed.num(5, &["member_radius", "member", "tube_radius"], 0.25)?;
+                let center = parsed.center(6)?;
+                require_positive("Diagrid radius_bottom", radius_bottom)?;
+                require_positive("Diagrid radius_top", radius_top)?;
+                require_positive("Diagrid height", height)?;
+                if !member.is_finite() || member < 0.0 {
+                    return Err(format!(
+                        "Diagrid member_radius must be a non-negative number, got {member}"
+                    ));
+                }
+                let mut mesh =
+                    diagrid_frame_mesh(radius_bottom, radius_top, height, u, v, member);
+                if center != Vec3::zero() {
+                    mesh.translate(center);
+                }
+                let tris = mesh.triangle_count();
+                self.meshes.push(mesh);
+                Ok(format!(
+                    "Created Diagrid frame {u} x {v} rb={radius_bottom} rt={radius_top} h={height} with {tris} triangle(s)"
+                ))
+            }
+            "waffle" => {
+                // `Waffle [nx] [ny] [thickness]` ribs inside the last mesh
+                // (a default 10x10x10 box when the document is empty).
+                let nx = arch_count(&parsed, 0, &["nx", "cells_x", "divisions_x", "cols"], 4)?;
+                let ny = arch_count(&parsed, 1, &["ny", "cells_y", "divisions_y", "rows"], 4)?;
+                let thickness = parsed.num(2, &["thickness", "t"], 0.2)?;
+                if !thickness.is_finite() || thickness < 0.0 {
+                    return Err(format!(
+                        "Waffle thickness must be a non-negative number, got {thickness}"
+                    ));
+                }
+                let source = self
+                    .meshes
+                    .last()
+                    .cloned()
+                    .unwrap_or_else(|| make_box(10.0, 10.0, 10.0, Vec3::zero()));
+                let mesh = waffle_ribs_from_mesh(&source, nx.min(256), ny.min(256), thickness);
+                let tris = mesh.triangle_count();
+                self.meshes.push(mesh);
+                Ok(format!(
+                    "Created Waffle ribs {nx} x {ny} thickness={thickness} with {tris} triangle(s)"
+                ))
+            }
+            "geodesicdome" | "geodesic_dome" => {
+                // `GeodesicDome [radius] [frequency] [center]`
+                let radius = parsed.num(0, &["radius", "r"], 10.0)?;
+                let frequency =
+                    arch_count(&parsed, 1, &["frequency", "freq", "detail"], 3)?;
+                let center = parsed.center(2)?;
+                require_positive("GeodesicDome radius", radius)?;
+                let mesh = geodesic_dome_mesh(center, radius, frequency);
+                let tris = mesh.triangle_count();
+                self.meshes.push(mesh);
+                Ok(format!(
+                    "Created GeodesicDome r={radius} frequency={frequency} with {tris} triangle(s)"
+                ))
+            }
+            "hexgrid" | "hex_grid" => {
+                // `HexGrid [cols] [rows] [radius] [origin]`
+                let cols = arch_count(&parsed, 0, &["cols", "columns", "count_x"], 4)?;
+                let rows = arch_count(&parsed, 1, &["rows", "count_y"], 3)?;
+                let radius = parsed.num(2, &["radius", "r"], 1.0)?;
+                let origin = parsed.center(3)?;
+                require_positive("HexGrid radius", radius)?;
+                let curves =
+                    hex_grid_curves(origin, cols.min(256), rows.min(256), radius);
+                let count = curves.len();
+                self.curves.extend(curves);
+                Ok(format!(
+                    "Created HexGrid with {count} hexagon(s) {cols} x {rows} r={radius}"
+                ))
+            }
+            "spiralstair" | "spiral_stair" => {
+                // `SpiralStair [inner] [outer] [height] [turns] [steps] [center]`
+                let inner = parsed.num(
+                    0,
+                    &["inner_radius", "inner", "r_inner", "inner_r"],
+                    1.0,
+                )?;
+                let outer = parsed.num(
+                    1,
+                    &["outer_radius", "outer", "r_outer", "outer_r"],
+                    4.0,
+                )?;
+                let height = parsed.num(2, &["height", "h"], 3.0)?;
+                let turns = parsed.num(3, &["turns", "revolutions", "turn"], 1.0)?;
+                let steps =
+                    arch_count(&parsed, 4, &["steps", "step_count", "count"], 16)?;
+                let center = parsed.center(5)?;
+                if !inner.is_finite() || inner < 0.0 {
+                    return Err(format!(
+                        "SpiralStair inner radius must be a non-negative number, got {inner}"
+                    ));
+                }
+                if !outer.is_finite() || outer <= inner {
+                    return Err(format!(
+                        "SpiralStair outer radius must exceed inner radius {inner}, got {outer}"
+                    ));
+                }
+                if !height.is_finite() || height == 0.0 {
+                    return Err(format!(
+                        "SpiralStair height must be a non-zero number, got {height}"
+                    ));
+                }
+                if !turns.is_finite() {
+                    return Err(format!(
+                        "SpiralStair turns must be a finite number, got {turns}"
+                    ));
+                }
+                let mesh = spiral_stair_mesh(center, inner, outer, height, turns, steps);
+                let tris = mesh.triangle_count();
+                self.meshes.push(mesh);
+                Ok(format!(
+                    "Created SpiralStair inner={inner} outer={outer} h={height} turns={turns} steps={steps} with {tris} triangle(s)"
+                ))
+            }
+            "voxelmassing" | "voxel_massing" | "voxelremesh" | "voxel_remesh" => {
+                // `VoxelMassing [voxel_size]` over the last mesh
+                // (a default 10x10x10 box when the document is empty).
+                let voxel = parsed.num(0, &["voxel_size", "voxel", "size", "cell"], 1.0)?;
+                if !voxel.is_finite() || voxel < 0.0 {
+                    return Err(format!(
+                        "VoxelMassing voxel size must be a non-negative number, got {voxel}"
+                    ));
+                }
+                let source = self
+                    .meshes
+                    .last()
+                    .cloned()
+                    .unwrap_or_else(|| make_box(10.0, 10.0, 10.0, Vec3::zero()));
+                let mesh = mesh_voxel_remesh(&source, voxel);
+                let tris = mesh.triangle_count();
+                self.meshes.push(mesh);
+                Ok(format!(
+                    "Created VoxelMassing voxel_size={voxel} with {tris} triangle(s)"
+                ))
+            }
+            "solaranalysis" | "solar_analysis" | "solar" => {
+                // `SolarAnalysis [sun x,y,z]` (also `sun=`/`azimuth=`+`elevation=`)
+                // over the last mesh (default box when empty); prints metrics.
+                let sun = arch_sun_dir(&parsed)?;
+                let source = self
+                    .meshes
+                    .last()
+                    .cloned()
+                    .unwrap_or_else(|| make_box(10.0, 10.0, 10.0, Vec3::zero()));
+                let values = solar_incidence_analysis(&source, sun);
+                let (mean, min_value, max_value) = arch_metrics(&values);
+                let lit = values.iter().filter(|v| **v > 0.0).count();
+                Ok(format!(
+                    "SolarAnalysis triangles={} mean={} min={} max={} lit={} sun=({},{},{})",
+                    values.len(),
+                    mean,
+                    min_value,
+                    max_value,
+                    lit,
+                    sun.x,
+                    sun.y,
+                    sun.z
+                ))
+            }
+            "shortpath" | "short_path" | "shortestpath" | "shortest_path" => {
+                // `ShortPath [start_vertex] [end_vertex]` along last-mesh edges
+                // (default box, vertices 0 and last, when empty).
+                let source = self
+                    .meshes
+                    .last()
+                    .cloned()
+                    .unwrap_or_else(|| make_box(10.0, 10.0, 10.0, Vec3::zero()));
+                let vertex_count = source.positions.len();
+                let start = arch_index(
+                    &parsed,
+                    0,
+                    &["start", "from", "v0", "start_vertex"],
+                    0,
+                )?;
+                let end = arch_index(
+                    &parsed,
+                    1,
+                    &["end", "to", "v1", "end_vertex"],
+                    vertex_count.saturating_sub(1),
+                )?;
+                if vertex_count == 0 || start >= vertex_count || end >= vertex_count {
+                    return Err(format!(
+                        "ShortPath vertex indices {start}..{end} out of range for {vertex_count} vertices"
+                    ));
+                }
+                let curve = shortest_path_on_mesh(&source, start, end);
+                if curve.points.is_empty() {
+                    return Err(format!(
+                        "ShortPath: no mesh path from vertex {start} to {end}"
+                    ));
+                }
+                let length: f64 = curve
+                    .points
+                    .windows(2)
+                    .map(|pair| pair[0].distance(pair[1]))
+                    .sum();
+                let point_count = curve.points.len();
+                self.curves.push(curve);
+                Ok(format!(
+                    "Created ShortPath with {point_count} point(s) from vertex {start} to {end} length={length}"
+                ))
+            }
+            "isolines" | "isoline" | "marching_squares" | "marchingsquares" => {
+                // `Isolines [level] [cols] [rows] [width] [height] [origin]`
+                // (also `level=`/`cols=`/`rows=`/`field=`/`values=a|b|...` keys).
+                let level = parsed.num(0, &["level", "iso", "value"], 0.5)?;
+                let cols = arch_count(&parsed, 1, &["cols", "columns"], 16)?;
+                let rows = arch_count(&parsed, 2, &["rows"], 16)?;
+                let width = parsed.num(3, &["width", "w"], 10.0)?;
+                let height = parsed.num(4, &["height", "h"], 10.0)?;
+                let origin = parsed.center(5)?;
+                if !level.is_finite() {
+                    return Err(format!(
+                        "Isolines level must be a finite number, got {level}"
+                    ));
+                }
+                if cols < 2 || rows < 2 {
+                    return Err("Isolines usage: Isolines [level] [cols>=2] [rows>=2] [width] [height] [origin]".to_string());
+                }
+                require_positive("Isolines width", width)?;
+                require_positive("Isolines height", height)?;
+                let explicit_values = arch_kv_values(&parsed)?;
+                let values = match explicit_values {
+                    Some(values) if !values.is_empty() => values,
+                    _ => {
+                        let kind = parsed
+                            .kv
+                            .get("field")
+                            .or_else(|| parsed.kv.get("kind"))
+                            .map(|s| s.as_str())
+                            .unwrap_or("gaussian");
+                        arch_isoline_field(kind, cols, rows)
+                    }
+                };
+                let bounds_min = [origin.x, origin.y];
+                let bounds_max = [origin.x + width, origin.y + height];
+                let curves = marching_squares_isolines(
+                    &values,
+                    cols,
+                    rows,
+                    bounds_min,
+                    bounds_max,
+                    level,
+                );
+                let count = curves.len();
+                self.curves.extend(curves);
+                Ok(format!(
+                    "Created Isolines with {count} segment(s) level={level} grid={cols}x{rows}"
+                ))
+            }
+            "attractorfield" | "attractor_field" => {
+                // `AttractorField [radius] [min] [max] [attractor x,y,z ...]`
+                // over the last mesh's vertices (5x5 grid when empty); prints metrics.
+                let radius = parsed.num(0, &["radius", "influence", "falloff"], 10.0)?;
+                let min_val = parsed.num(1, &["min", "min_val", "minimum"], 0.0)?;
+                let max_val = parsed.num(2, &["max", "max_val", "maximum"], 1.0)?;
+                if !radius.is_finite() || radius < 0.0 {
+                    return Err(format!(
+                        "AttractorField radius must be a non-negative number, got {radius}"
+                    ));
+                }
+                if !min_val.is_finite() || !max_val.is_finite() {
+                    return Err("AttractorField min/max must be finite numbers".to_string());
+                }
+                let mut attractors = arch_site_points(&parsed)?;
+                let points: Vec<Vec3> = match self.meshes.last() {
+                    Some(mesh) => arch_mesh_points(mesh),
+                    None => (0..5)
+                        .flat_map(|iy| {
+                            (0..5).map(move |ix| {
+                                Vec3::new(ix as f64 * 2.5, iy as f64 * 2.5, 0.0)
+                            })
+                        })
+                        .collect(),
+                };
+                if attractors.is_empty() {
+                    let centroid = if points.is_empty() {
+                        Vec3::new(5.0, 5.0, 0.0)
+                    } else {
+                        points
+                            .iter()
+                            .fold(Vec3::zero(), |acc, p| acc + *p)
+                            .scale(1.0 / points.len() as f64)
+                    };
+                    attractors.push(centroid);
+                }
+                let weights =
+                    attractor_field_weights(&points, &attractors, radius, min_val, max_val);
+                let (mean, min_weight, max_weight) = arch_metrics(&weights);
+                Ok(format!(
+                    "AttractorField points={} attractors={} mean_weight={} min_weight={} max_weight={} radius={}",
+                    points.len(),
+                    attractors.len(),
+                    mean,
+                    min_weight,
+                    max_weight,
+                    radius
+                ))
+            }
             other => Err(format!(
                 "unknown command '{other}'; supported: Box, Cylinder, Sphere, Cone, Torus, \
                  Plane, Rectangle, Circle, Line, ExtrudeCrv, Pipe, Beam, ArcPlane, SweepRect, \
@@ -2909,7 +3350,9 @@ impl SceneDoc {
                  MeshBooleanUnion, MeshBooleanDifference, MeshBooleanIntersection, ClippingDrawing, \
                  Catenary, Parabola, Hyperbola, Drape, DevLoft, Paraboloid, TruncatedPyramid, \
                  SubDEllipsoid, SubDTruncatedCone, Sweep2SubD, Radiate, TweenSurfaces, VariableFilletSrf, \
-                 Project, Pull, ExtractIsoCurve, IntersectSrf, UnrollSrf, ContourNurbs"
+                 Project, Pull, ExtractIsoCurve, IntersectSrf, UnrollSrf, ContourNurbs, \
+                 Voronoi2D, DelaunayMesh, ConvexHull, Diagrid, Waffle, GeodesicDome, HexGrid, \
+                 SpiralStair, VoxelMassing, SolarAnalysis, ShortPath, Isolines, AttractorField"
             )),
         }
     }
@@ -3108,6 +3551,274 @@ fn kv_num(parsed: &Parsed, aliases: &[&str]) -> CliResult<Option<f64>> {
         }
     }
     Ok(None)
+}
+
+/// One `x,y` or `x,y,z` point token; `None` when malformed or non-finite.
+fn parse_point_token(token: &str) -> Option<Vec3> {
+    let cleaned = token
+        .trim()
+        .trim_matches(|c| c == '[' || c == ']' || c == '(' || c == ')');
+    if cleaned.is_empty() || cleaned.contains('=') {
+        return None;
+    }
+    let parts: Vec<&str> = cleaned.split(',').collect();
+    if parts.len() != 2 && parts.len() != 3 {
+        return None;
+    }
+    let x = parts[0].trim().parse::<f64>().ok()?;
+    let y = parts[1].trim().parse::<f64>().ok()?;
+    let z = if parts.len() == 3 {
+        parts[2].trim().parse::<f64>().ok()?
+    } else {
+        0.0
+    };
+    if x.is_finite() && y.is_finite() && z.is_finite() {
+        Some(Vec3::new(x, y, z))
+    } else {
+        None
+    }
+}
+
+/// Explicit point list for the computational-architecture commands:
+/// `sites=`/`points=`/`vertices=`/`attractors=` key values (`a|b|c` items)
+/// plus every positional `x,y[,z]` token, in order.
+fn arch_site_points(parsed: &Parsed) -> CliResult<Vec<Vec3>> {
+    let mut points = Vec::new();
+    for key in ["sites", "site", "points", "point", "vertices", "attractors", "attractor"] {
+        if let Some(value) = parsed.kv.get(key) {
+            for part in value.split(['|', ';']) {
+                let part = part.trim();
+                if part.is_empty() {
+                    continue;
+                }
+                match parse_point_token(part) {
+                    Some(point) => points.push(point),
+                    None => {
+                        return Err(format!(
+                            "expected a point 'x,y[,z]' for {key}, got '{part}'"
+                        ))
+                    }
+                }
+            }
+        }
+    }
+    for token in &parsed.pos {
+        if token.contains(',') {
+            if let Some(point) = parse_point_token(token) {
+                points.push(point);
+            }
+        }
+    }
+    Ok(points)
+}
+
+/// Finite positional tokens that are plain numbers, in order.
+fn arch_number_tokens(parsed: &Parsed) -> Vec<f64> {
+    parsed
+        .pos
+        .iter()
+        .filter_map(|token| token.parse::<f64>().ok())
+        .filter(|value| value.is_finite())
+        .collect()
+}
+
+/// Finite vertices of a mesh as `Vec3`s.
+fn arch_mesh_points(mesh: &TriMesh) -> Vec<Vec3> {
+    mesh.positions
+        .iter()
+        .map(|p| Vec3::from_f32(*p))
+        .filter(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite())
+        .collect()
+}
+
+/// `[x,y]` bounds from `bounds=x0,y0,x1,y1`, `bounds_min=`+`bounds_max=`,
+/// or `min=`+`max=` keys, when present.
+fn arch_bounds(parsed: &Parsed) -> CliResult<Option<([f64; 2], [f64; 2])>> {
+    if let Some(value) = parsed.kv.get("bounds") {
+        let parts: Vec<&str> = value.split(',').collect();
+        if parts.len() != 4 {
+            return Err(format!(
+                "expected bounds 'x0,y0,x1,y1' for bounds, got '{value}'"
+            ));
+        }
+        let mut nums = [0.0; 4];
+        for (index, part) in parts.iter().enumerate() {
+            nums[index] = parse_f64(part.trim(), "bounds")?;
+        }
+        return Ok(Some(([nums[0], nums[1]], [nums[2], nums[3]])));
+    }
+    let kv_point = |aliases: &[&str]| -> CliResult<Option<Vec3>> {
+        for alias in aliases {
+            if let Some(value) = parsed.kv.get(*alias) {
+                return match parse_point_token(value) {
+                    Some(point) => Ok(Some(point)),
+                    None => Err(format!(
+                        "expected a point 'x,y[,z]' for {alias}, got '{value}'"
+                    )),
+                };
+            }
+        }
+        Ok(None)
+    };
+    let min = kv_point(&["bounds_min", "boundsmin", "min", "minimum", "lo"])?;
+    let max = kv_point(&["bounds_max", "boundsmax", "max", "maximum", "hi"])?;
+    match (min, max) {
+        (Some(min), Some(max)) => Ok(Some(([min.x, min.y], [max.x, max.y]))),
+        _ => Ok(None),
+    }
+}
+
+/// Padded XY bounds around a point set (at least 1 unit of padding).
+fn arch_padded_bounds(points: &[Vec3]) -> ([f64; 2], [f64; 2]) {
+    let (mut x0, mut x1, mut y0, mut y1) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+    for point in points {
+        x0 = x0.min(point.x);
+        x1 = x1.max(point.x);
+        y0 = y0.min(point.y);
+        y1 = y1.max(point.y);
+    }
+    if !x0.is_finite() {
+        return ([0.0, 0.0], [10.0, 10.0]);
+    }
+    let pad_x = ((x1 - x0) * 0.25).max(1.0);
+    let pad_y = ((y1 - y0) * 0.25).max(1.0);
+    ([x0 - pad_x, y0 - pad_y], [x1 + pad_x, y1 + pad_y])
+}
+
+/// Count argument for the computational-architecture commands: an explicit
+/// value must be a finite number >= 1 (clamped to 4096); absent means default.
+fn arch_count(
+    parsed: &Parsed,
+    index: usize,
+    aliases: &[&str],
+    default: usize,
+) -> CliResult<usize> {
+    let value = parsed.num(index, aliases, default as f64)?;
+    if !value.is_finite() || value < 1.0 {
+        return Err(format!(
+            "count must be a positive number >= 1, got {value}"
+        ));
+    }
+    Ok((value as usize).clamp(1, 4096))
+}
+
+/// Non-negative vertex-index argument (`ShortPath` endpoints).
+fn arch_index(
+    parsed: &Parsed,
+    index: usize,
+    aliases: &[&str],
+    default: usize,
+) -> CliResult<usize> {
+    let value = parsed.num(index, aliases, default as f64)?;
+    if !value.is_finite() || value < 0.0 {
+        return Err(format!(
+            "vertex index must be a non-negative number, got {value}"
+        ));
+    }
+    Ok(value as usize)
+}
+
+/// `(mean, min, max)` of finite metric values; `(0, 0, 0)` when empty.
+fn arch_metrics(values: &[f64]) -> (f64, f64, f64) {
+    let mut mean = 0.0;
+    let mut min_value = f64::INFINITY;
+    let mut max_value = f64::NEG_INFINITY;
+    let mut count = 0usize;
+    for value in values {
+        if value.is_finite() {
+            mean += *value;
+            min_value = min_value.min(*value);
+            max_value = max_value.max(*value);
+            count += 1;
+        }
+    }
+    if count == 0 {
+        (0.0, 0.0, 0.0)
+    } else {
+        (mean / count as f64, min_value, max_value)
+    }
+}
+
+/// Sun direction for `SolarAnalysis`: `sun=`/`direction=` key, azimuth +
+/// elevation keys, the first 3-component positional vector, three plain
+/// numbers, two plain numbers as azimuth/elevation degrees, else a default.
+fn arch_sun_dir(parsed: &Parsed) -> CliResult<Vec3> {
+    if let Some(value) = parsed.vec_arg(None, &["sun", "sun_dir", "sun_direction", "direction", "dir"])? {
+        return Ok(value);
+    }
+    let azimuth = kv_num(parsed, &["azimuth", "azimuth_deg", "az"])?;
+    let elevation = kv_num(parsed, &["elevation", "elevation_deg", "el"])?;
+    let az_el = |az_deg: f64, el_deg: f64| {
+        let az = az_deg.to_radians();
+        let el = el_deg.to_radians();
+        Vec3::new(el.cos() * az.sin(), el.cos() * az.cos(), el.sin())
+    };
+    if azimuth.is_some() || elevation.is_some() {
+        return Ok(az_el(azimuth.unwrap_or(45.0), elevation.unwrap_or(45.0)));
+    }
+    for token in &parsed.pos {
+        if token.contains(',') {
+            if let Some(point) = parse_point_token(token) {
+                if token.trim().trim_matches(|c| c == '[' || c == ']' || c == '(' || c == ')').split(',').count() == 3 {
+                    return Ok(point);
+                }
+            }
+        }
+    }
+    let numbers = arch_number_tokens(parsed);
+    if numbers.len() >= 3 {
+        return Ok(Vec3::new(numbers[0], numbers[1], numbers[2]));
+    }
+    if numbers.len() == 2 {
+        return Ok(az_el(numbers[0], numbers[1]));
+    }
+    Ok(Vec3::new(0.5, -0.5, 1.0))
+}
+
+/// `values=a|b|c` scalar-field key for `Isolines`, when present.
+fn arch_kv_values(parsed: &Parsed) -> CliResult<Option<Vec<f64>>> {
+    for key in ["values", "field_values", "data"] {
+        if let Some(value) = parsed.kv.get(key) {
+            let mut values = Vec::new();
+            for part in value.split(['|', ';']) {
+                let part = part.trim();
+                if part.is_empty() {
+                    continue;
+                }
+                values.push(parse_f64(part, key)?);
+            }
+            return Ok(Some(values));
+        }
+    }
+    Ok(None)
+}
+
+/// Deterministic demo scalar fields for `Isolines` (row-major, row 0 at ymin).
+fn arch_isoline_field(kind: &str, cols: usize, rows: usize) -> Vec<f64> {
+    let kind = kind.to_ascii_lowercase();
+    let mut values = Vec::with_capacity(cols * rows);
+    for row in 0..rows {
+        for col in 0..cols {
+            let u = if cols > 1 { col as f64 / (cols - 1) as f64 } else { 0.0 };
+            let v = if rows > 1 { row as f64 / (rows - 1) as f64 } else { 0.0 };
+            let value = match kind.as_str() {
+                "sine" | "sin" | "wave" => {
+                    0.5 + 0.5 * (2.0 * std::f64::consts::PI * u).sin() * (2.0 * std::f64::consts::PI * v).cos()
+                }
+                "radial" | "distance" | "cone" => {
+                    let d = ((u - 0.5) * (u - 0.5) + (v - 0.5) * (v - 0.5)).sqrt();
+                    (1.0 - d / std::f64::consts::FRAC_1_SQRT_2).clamp(0.0, 1.0)
+                }
+                _ => {
+                    let d2 = (u - 0.5) * (u - 0.5) + (v - 0.5) * (v - 0.5);
+                    let bump2 = (u - 0.8) * (u - 0.8) + (v - 0.2) * (v - 0.2);
+                    (-d2 / 0.08).exp() + 0.5 * (-bump2 / 0.02).exp()
+                }
+            };
+            values.push(value);
+        }
+    }
+    values
 }
 
 /// A validated non-negative SubD vertex/face index parsed from a number.

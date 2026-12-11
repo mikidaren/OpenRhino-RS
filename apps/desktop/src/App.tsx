@@ -105,6 +105,9 @@ import {
   preloadGapFillPacks,
 } from "./rhino/lazyGapFillLoader";
 import type { ShowcaseId } from "./core/blueprint/showcase";
+/* Q-16B: type-only import (erased at build) — the runtime serializer is
+   lazy-loaded via dynamic import() below so the entry chunk stays small. */
+import type { OpenRhinoCommentGroup } from "./core/projectIO";
 import {
   bevelSubDFace,
   cloneSubDCage,
@@ -662,6 +665,14 @@ export default function App() {
   const nameSeqRef = useRef<Record<string, number>>({});
   const blueprintFocusRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  /* Q-16B: .openrhino.json project Save/Open. `projectNameRef` is the
+     current document name (Save filename); `pendingCommentGroupsRef`
+     holds comment groups restored from a project file — BlueprintCanvas
+     owns that UI state, so App cannot render them, but it preserves
+     them across the next save instead of dropping them. */
+  const projectFileInputRef = useRef<HTMLInputElement | null>(null);
+  const projectNameRef = useRef("Untitled");
+  const pendingCommentGroupsRef = useRef<OpenRhinoCommentGroup[] | undefined>(undefined);
 
   const actionsRef = useRef<KeyboardActions>({
     undo: () => undefined,
@@ -1990,6 +2001,26 @@ export default function App() {
       const file = e.target.files?.[0];
       e.target.value = "";
       if (!file) return;
+      /* Q-16B: a project file picked through the shared Import picker
+         (File > Open routes here) restores the full document. Plain .json
+         that is not a project (e.g. glTF) falls through to CAD import. */
+      if (/\.json$/i.test(file.name)) {
+        try {
+          const projectRaw = await file.text();
+          const { deserializeOpenRhinoProject } = await import("./core/projectIO");
+          const probe = deserializeOpenRhinoProject(projectRaw);
+          if (probe.ok) {
+            await applyOpenRhinoProject(projectRaw, file.name);
+            return;
+          }
+          if (/\.(openrhino|blueprint)\.json$/i.test(file.name)) {
+            log("error", `Open: ${probe.error}`);
+            return;
+          }
+        } catch {
+          /* not a project file — fall through to CAD import */
+        }
+      }
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
         let result: { meshes: TriMeshData[]; curves: CurveData[] };
@@ -2026,6 +2057,8 @@ export default function App() {
         log("error", `Import: failed to read ${file.name}.`);
       }
     },
+    /* Q-16B: applyOpenRhinoProject is declared below (stable useCallback) —
+       intentionally omitted here so the deps array is not evaluated before it. */
     [handleImportedGeometry, log],
   );
 
@@ -2044,6 +2077,24 @@ export default function App() {
       }
       for (const file of dropped) {
         try {
+          /* Q-16B: dropped project files restore the full document. */
+          if (/\.json$/i.test(file.name)) {
+            try {
+              const rawText = await file.text();
+              const { deserializeOpenRhinoProject } = await import("./core/projectIO");
+              const probe = deserializeOpenRhinoProject(rawText);
+              if (probe.ok) {
+                await applyOpenRhinoProject(rawText, file.name);
+                continue;
+              }
+              if (/\.(openrhino|blueprint)\.json$/i.test(file.name)) {
+                log("error", `Open: ${probe.error}`);
+                continue;
+              }
+            } catch {
+              /* not a project file — fall through to CAD import */
+            }
+          }
           const bytes = new Uint8Array(await file.arrayBuffer());
           const result = importCadFileBytes(file.name, bytes);
           if (result.meshes.length === 0 && result.curves.length === 0) {
@@ -2066,7 +2117,169 @@ export default function App() {
         }
       }
     },
+    /* Q-16B: applyOpenRhinoProject declared below (stable useCallback) —
+       see the matching note on onImportFile. */
     [handleImportedGeometry, log],
+  );
+
+  /* ---------------- Q-16B: .openrhino.json project Save / Open ----------------
+     The serializer/deserializer module is lazy-loaded with `import()` here
+     (and in the file-picker intercepts below) so its code stays out of the
+     entry chunk. Save writes the full document — scene meshes/curves
+     (Blueprint results are derived from the graph on open, so they are not
+     duplicated into the file), layers, graph, annotations, layout sheet,
+     named views, CPlane, lights, display mode and options — as a v2
+     `.openrhino.json` download (web mode; also works in the Tauri webview). */
+  const saveOpenRhinoProject = useCallback(
+    async (asName?: string): Promise<boolean> => {
+      try {
+        const { serializeOpenRhinoProject, openRhinoProjectFileName } =
+          await import("./core/projectIO");
+        const projectName =
+          asName?.trim() || graphRef.current.name?.trim() || projectNameRef.current || "Untitled";
+        const text = serializeOpenRhinoProject({
+          name: projectName,
+          meshes: sceneMeshesRef.current,
+          curves: sceneCurvesRef.current,
+          layers: layersRef.current,
+          activeLayer: activeLayerRef.current,
+          blueprint: graphRef.current,
+          commentGroups: pendingCommentGroupsRef.current,
+          annotations: annotationsRef.current,
+          layoutSheet: layoutSheetRef.current,
+          namedViews: namedViewsRef.current,
+          cplane: cplaneRef.current,
+          lights: sceneLightsRef.current,
+          displayMode: displayModeRef.current,
+          options: rhinoOptionsRef.current,
+        });
+        const filename = openRhinoProjectFileName(projectName);
+        try {
+          const blob = new Blob([text], { type: "application/json" });
+          const url = URL.createObjectURL(blob);
+          const anchor = document.createElement("a");
+          anchor.href = url;
+          anchor.download = filename;
+          document.body.appendChild(anchor);
+          anchor.click();
+          anchor.remove();
+          URL.revokeObjectURL(url);
+        } catch {
+          log("error", `Save: browser download failed for ${filename}.`);
+          return false;
+        }
+        projectNameRef.current = projectName;
+        log(
+          "result",
+          `Saved project “${projectName}” (${filename}) — ${sceneMeshesRef.current.length} scene meshes, ` +
+            `${sceneCurvesRef.current.length} curves, ${graphRef.current.nodes.length} blueprint nodes.`,
+        );
+        setStatus(`Saved project “${projectName}” (${filename}).`);
+        return true;
+      } catch (e) {
+        log("error", `Save: ${e instanceof Error ? e.message : String(e)}`);
+        return false;
+      }
+    },
+    [log],
+  );
+
+  /** Restore a deserialized v2 (or migrated v1) project into the document. */
+  const applyOpenRhinoProject = useCallback(
+    async (raw: string, sourceName?: string): Promise<boolean> => {
+      let res: Awaited<ReturnType<typeof import("./core/projectIO").deserializeOpenRhinoProject>>;
+      try {
+        const { deserializeOpenRhinoProject } = await import("./core/projectIO");
+        res = deserializeOpenRhinoProject(raw);
+      } catch (e) {
+        log("error", `Open: project module failed to load (${e instanceof Error ? e.message : String(e)}).`);
+        return false;
+      }
+      if (!res.ok) {
+        log("error", `Open: ${res.error}`);
+        setStatus(`Open failed: ${res.error}`);
+        return false;
+      }
+      const p = res.project;
+      commit({
+        graph: p.blueprint,
+        sceneMeshes: p.meshes,
+        sceneCurves: p.curves,
+        layers: p.layers,
+        activeLayer: p.activeLayer,
+        hiddenMeshIds: [],
+        lockedMeshIds: [],
+        selectedMeshIds: [],
+        selectedCurveIds: [],
+        hiddenCurveIds: [],
+        lockedCurveIds: [],
+        deletedMeshIds: [],
+        archPropsMap: {},
+      });
+      if (p.annotations) setAnnotations(p.annotations);
+      if (p.layoutSheet) setLayoutSheet(p.layoutSheet);
+      if (p.cplane) {
+        setCplane(p.cplane);
+        cplaneRef.current = p.cplane;
+        cplaneStackRef.current = { stack: [p.cplane], index: 0 };
+      }
+      if (p.namedViews) {
+        setNamedViews(p.namedViews);
+        namedViewsRef.current = p.namedViews;
+        try {
+          window.localStorage.setItem(NAMED_VIEWS_STORAGE_KEY, JSON.stringify(p.namedViews));
+        } catch {
+          /* bookmarks stay in memory */
+        }
+      }
+      if (p.lights) {
+        setSceneLights(p.lights);
+        sceneLightsRef.current = p.lights;
+        if (
+          selectedLightIdRef.current &&
+          !p.lights.some((l) => l.id === selectedLightIdRef.current)
+        ) {
+          setSelectedLightId(null);
+        }
+      }
+      if (p.displayMode) setDisplayMode(p.displayMode);
+      if (p.options) setRhinoOptions(p.options);
+      pendingCommentGroupsRef.current = p.commentGroups;
+      projectNameRef.current = p.name;
+      setSelectedNodeId(null);
+      setActivePrompt(null);
+      const compileRes = await compileGraph(p.blueprint);
+      if (compileRes) setFitSignal((s) => s + 1);
+      const migratedNote = res.migratedFromV1 ? " (migrated from v1 .blueprint.json)" : "";
+      log(
+        "result",
+        `Opened project “${p.name}”${sourceName ? ` (${sourceName})` : ""}${migratedNote} — ` +
+          `${p.meshes.length} meshes, ${p.curves.length} curves, ${p.blueprint.nodes.length} blueprint nodes.`,
+      );
+      setStatus(`Opened project “${p.name}”.`);
+      return true;
+    },
+    [commit, compileGraph, log, setRhinoOptions],
+  );
+
+  const triggerOpenProject = useCallback(() => {
+    projectFileInputRef.current?.click();
+    log("info", "Open: choose a .openrhino.json or .blueprint.json project file.");
+  }, [log]);
+
+  const onOpenProjectFile = useCallback(
+    async (e: ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = "";
+      if (!file) return;
+      try {
+        const raw = await file.text();
+        await applyOpenRhinoProject(raw, file.name);
+      } catch {
+        log("error", `Open: failed to read ${file.name}.`);
+      }
+    },
+    [applyOpenRhinoProject, log],
   );
 
   /* ---------------- command execution ---------------- */
@@ -2080,6 +2293,20 @@ export default function App() {
       const vec = (aliases: string[], fallback: Pt) => parseVecOpt(options, aliases, fallback);
       const centerVec = (fallback: Pt = [0, 0, 0]) =>
         vec(["Center", "Centre", "Point", "Base", "Origin"], fallback);
+
+      /* ---- Q-16B: .openrhino.json project Save / SaveAs / Open ----
+         Intercepted before every gap-fill pack (R6-11B also lists SaveAs)
+         so Save/SaveAs always write the v2 project file and Open always
+         opens the project picker. */
+      if (name === "Save" || name === "SaveAs" || name === "SaveProject" || name === "SaveACopy") {
+        const fileOpt = findOptString(options, ["File", "Filename", "Name", "Path"]);
+        await saveOpenRhinoProject(fileOpt || undefined);
+        return;
+      }
+      if (name === "Open" || name === "OpenProject") {
+        triggerOpenProject();
+        return;
+      }
 
       /* ---- Wave R6-7B: Rhino 6 Curves, Surfaces & Holes (gapFillR67.ts) ---- */
       if (
@@ -7152,6 +7379,26 @@ export default function App() {
         await loadShowcase(showcaseCmd);
         return;
       }
+      /* Q-16B: Save/Open are not guaranteed catalog entries on every path
+         (File menu Save, Ctrl+S and Ctrl+O route through executeRaw), so
+         handle project commands before catalog resolution. */
+      const projectToken = showcaseToken.toLowerCase();
+      if (
+        projectToken === "save" ||
+        projectToken === "saveas" ||
+        projectToken === "saveproject" ||
+        projectToken === "saveacopy"
+      ) {
+        const fileMatch = /\b(?:file|filename|name|path)\s*=\s*(\S+)/i.exec(text);
+        log("command", text);
+        await saveOpenRhinoProject(fileMatch?.[1]?.replace(/^"|"$/g, "") || undefined);
+        return;
+      }
+      if (projectToken === "open" || projectToken === "openproject") {
+        log("command", text);
+        triggerOpenProject();
+        return;
+      }
       const parsed = resolveCommandInput(text, rhinoOptionsRef.current.customAliases);
       if (!parsed) {
         const firstToken = text.split(/\s+/)[0] ?? text;
@@ -7840,6 +8087,18 @@ export default function App() {
         if (letter === "B") {
           e.preventDefault();
           void a.executeRaw("Build");
+          return;
+        }
+        /* Q-16B: Ctrl+S saves the .openrhino.json project, Ctrl+O opens the
+           project picker (plain, no Shift/Alt — Ctrl+Shift+S stays ZoomSelected). */
+        if (letter === "S" && !e.shiftKey && !e.altKey) {
+          e.preventDefault();
+          void a.executeRaw("Save");
+          return;
+        }
+        if (letter === "O" && !e.shiftKey && !e.altKey) {
+          e.preventDefault();
+          void a.executeRaw("Open");
           return;
         }
         if (isComma) {
@@ -8927,11 +9186,22 @@ export default function App() {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".dxf,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.json"
-        aria-label="Import CAD file"
+        accept=".dxf,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.json,.openrhino.json,.blueprint.json"
+        aria-label="Import CAD file or OpenRhino project"
         style={{ display: "none" }}
         onChange={(e) => {
           void onImportFile(e);
+        }}
+      />
+      {/* Q-16B: dedicated project picker for Open / Ctrl+O */}
+      <input
+        ref={projectFileInputRef}
+        type="file"
+        accept=".openrhino.json,.blueprint.json,.json"
+        aria-label="Open OpenRhino project"
+        style={{ display: "none" }}
+        onChange={(e) => {
+          void onOpenProjectFile(e);
         }}
       />
     </div>

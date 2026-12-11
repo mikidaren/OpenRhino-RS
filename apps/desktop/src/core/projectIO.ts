@@ -1,0 +1,821 @@
+/*
+ * Q-16B: Full `.openrhino.json` v2 project save/load.
+ *
+ * A project file is a versioned, self-contained snapshot of the whole
+ * OpenRhino-RS document: scene meshes/curves, layers, the Blueprint
+ * graph, drafting annotations, the layout sheet, named views, the
+ * construction plane, scene lights, display mode and Rhino options.
+ *
+ * `serializeOpenRhinoProject` sanitizes every number (NaN/Infinity
+ * become 0) and fills defaults so the output is always a valid v2
+ * file. `deserializeOpenRhinoProject` never throws: it accepts both
+ * v2 project files and legacy v1 `.blueprint.json` files (a bare
+ * BlueprintGraph, or a `{ schemaVersion: 1, blueprint, ... }`
+ * wrapper), migrating the latter to the v2 shape, and reports
+ * `{ ok: false, error }` for anything else.
+ *
+ * This module is loaded lazily (`import("./core/projectIO")`) from
+ * App.tsx so the entry chunk stays small, and it only uses
+ * `import type` for app types — it has no runtime imports.
+ */
+import type {
+  BlueprintGraph,
+  CurveData,
+  CurveKind,
+  DisplayMode,
+  NodeInstance,
+  RhinoOptionsState,
+  TriMeshData,
+  Vec3,
+  Wire,
+} from "../types/blueprint";
+import type { LayerState } from "../app/types";
+import type { CPlaneState } from "../viewport/cplane";
+import type { DraftingAnnotation, LayoutSheet } from "../viewport/drafting";
+import type { SceneLight, SceneLightKind } from "../viewport/lights";
+
+export const OPENRHINO_PROJECT_SCHEMA_VERSION = 2;
+export const OPENRHINO_PROJECT_APP = "OpenRhino-RS";
+export const OPENRHINO_PROJECT_EXTENSION = ".openrhino.json";
+
+/* ------------------------------------------------------------------ */
+/* Structural stand-ins (identical shapes to the UI-owned types, kept */
+/* local so this module needs no runtime imports at all).             */
+/* ------------------------------------------------------------------ */
+
+/** Matches `BlueprintCommentGroup` in components/BlueprintCanvas. */
+export interface OpenRhinoCommentGroup {
+  id: string;
+  label: string;
+  nodeIds: string[];
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color: string;
+}
+
+/** Matches `NamedViewBookmark` in components/NamedViewsPopover. */
+export interface OpenRhinoNamedView {
+  id: string;
+  name: string;
+  position: [number, number, number];
+  target: [number, number, number];
+  createdAt: number;
+}
+
+export interface OpenRhinoProjectFile {
+  schemaVersion: 2;
+  app: "OpenRhino-RS";
+  savedAt: string;
+  name: string;
+  meshes: TriMeshData[];
+  curves: CurveData[];
+  layers: LayerState[];
+  activeLayer: string;
+  blueprint: BlueprintGraph;
+  commentGroups?: OpenRhinoCommentGroup[];
+  annotations?: DraftingAnnotation[];
+  layoutSheet?: LayoutSheet;
+  namedViews?: OpenRhinoNamedView[];
+  cplane?: CPlaneState;
+  lights?: SceneLight[];
+  displayMode?: DisplayMode;
+  options?: RhinoOptionsState;
+}
+
+/** Loose input accepted by the serializer (every field optional). */
+export interface OpenRhinoProjectState {
+  name?: string;
+  savedAt?: string;
+  meshes?: TriMeshData[];
+  curves?: CurveData[];
+  layers?: LayerState[];
+  activeLayer?: string;
+  blueprint?: BlueprintGraph;
+  commentGroups?: OpenRhinoCommentGroup[];
+  annotations?: DraftingAnnotation[];
+  layoutSheet?: LayoutSheet;
+  namedViews?: OpenRhinoNamedView[];
+  cplane?: CPlaneState;
+  lights?: SceneLight[];
+  displayMode?: DisplayMode;
+  options?: RhinoOptionsState;
+}
+
+export type OpenRhinoDeserializeResult =
+  | { ok: true; project: OpenRhinoProjectFile; migratedFromV1: boolean }
+  | { ok: false; error: string };
+
+/* ------------------------------------------------------------------ */
+/* small helpers                                                       */
+/* ------------------------------------------------------------------ */
+
+type Vec3Tuple = [number, number, number];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function finiteOr(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function sanitizeString(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === "string" && value.trim().length > 0 ? value : null;
+}
+
+/** Numbers that are NaN/Infinity become 0; cycles become null. */
+function sanitizeGeneric(value: unknown, seen: WeakSet<object>): unknown {
+  if (typeof value === "number") return Number.isFinite(value) ? value : 0;
+  if (typeof value === "string" || typeof value === "boolean" || value === null) return value;
+  if (typeof value === "bigint") {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : 0;
+  }
+  if (value === undefined) return undefined;
+  if (typeof value !== "object") return undefined;
+  if (value instanceof Date) {
+    const t = value.getTime();
+    return Number.isFinite(t) ? value.toISOString() : null;
+  }
+  if (seen.has(value)) return null;
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      return value.map((item) => {
+        const clean = sanitizeGeneric(item, seen);
+        return clean === undefined ? null : clean;
+      });
+    }
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      const clean = sanitizeGeneric(entry, seen);
+      if (clean !== undefined) out[key] = clean;
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+function toVec3Tuple(value: unknown, fallback: Vec3Tuple): Vec3Tuple {
+  if (Array.isArray(value)) {
+    return [
+      finiteOr(value[0], fallback[0]),
+      finiteOr(value[1], fallback[1]),
+      finiteOr(value[2], fallback[2]),
+    ];
+  }
+  if (isRecord(value)) {
+    return [
+      finiteOr(value["x"], fallback[0]),
+      finiteOr(value["y"], fallback[1]),
+      finiteOr(value["z"], fallback[2]),
+    ];
+  }
+  return [...fallback];
+}
+
+function toVec3Object(value: unknown): Vec3 {
+  const [x, y, z] = toVec3Tuple(value, [0, 0, 0]);
+  return { x, y, z };
+}
+
+function normalizeVec(v: Vec3Tuple, fallback: Vec3Tuple): Vec3Tuple {
+  const len = Math.hypot(v[0], v[1], v[2]);
+  if (!Number.isFinite(len) || len < 1e-12) return [...fallback];
+  return [v[0] / len, v[1] / len, v[2] / len];
+}
+
+const crossTuple = (a: Vec3Tuple, b: Vec3Tuple): Vec3Tuple => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+
+/* ------------------------------------------------------------------ */
+/* per-section sanitizers                                              */
+/* ------------------------------------------------------------------ */
+
+const DEFAULT_LAYER: LayerState = { name: "Default", color: [150, 160, 175] };
+
+function sanitizeLayers(value: unknown): LayerState[] {
+  if (!Array.isArray(value)) return [{ ...DEFAULT_LAYER, color: [...DEFAULT_LAYER.color] as Vec3Tuple }];
+  const seen = new Set<string>();
+  const layers: LayerState[] = [];
+  value.forEach((entry, i) => {
+    if (!isRecord(entry)) return;
+    const name = nonEmptyString(entry["name"]) ?? `Layer ${i + 1}`;
+    if (seen.has(name)) return;
+    seen.add(name);
+    layers.push({ name, color: toVec3Tuple(entry["color"], DEFAULT_LAYER.color) });
+  });
+  return layers.length > 0 ? layers : [{ ...DEFAULT_LAYER, color: [...DEFAULT_LAYER.color] as Vec3Tuple }];
+}
+
+function sanitizeMesh(value: unknown, index: number, fallbackLayer: string): TriMeshData | null {
+  if (!isRecord(value)) return null;
+  const positions = Array.isArray(value["positions"])
+    ? (value["positions"] as unknown[]).map((p) => toVec3Tuple(p, [0, 0, 0]))
+    : [];
+  const normals = Array.isArray(value["normals"])
+    ? (value["normals"] as unknown[]).map((p) => toVec3Tuple(p, [0, 0, 0]))
+    : [];
+  const indices = Array.isArray(value["indices"])
+    ? (value["indices"] as unknown[]).map((n) => Math.trunc(finiteOr(n, 0)))
+    : [];
+  const edges = Array.isArray(value["edges"])
+    ? (value["edges"] as unknown[]).map((e) => toVec3Tuple(e, [0, 0, 0]))
+    : [];
+  const mesh: TriMeshData = {
+    id: nonEmptyString(value["id"]) ?? `mesh_${index + 1}`,
+    name: nonEmptyString(value["name"]) ?? `Mesh ${index + 1}`,
+    layer: nonEmptyString(value["layer"]) ?? fallbackLayer,
+    color: toVec3Tuple(value["color"], [180, 180, 180]),
+    positions,
+    normals,
+    indices,
+    edges,
+  };
+  for (const key of ["opacity", "roughness", "metalness"] as const) {
+    const v = value[key];
+    if (typeof v === "number" && Number.isFinite(v)) mesh[key] = v;
+  }
+  return mesh;
+}
+
+const CURVE_KINDS: readonly CurveKind[] = [
+  "Polyline",
+  "Line",
+  "Circle",
+  "Arc",
+  "Rectangle",
+  "Polygon",
+  "Nurbs",
+  "Helix",
+];
+
+function sanitizeCurve(value: unknown): CurveData | null {
+  if (!isRecord(value)) return null;
+  const points = Array.isArray(value["points"])
+    ? (value["points"] as unknown[]).map(toVec3Object)
+    : [];
+  const kindRaw = value["kind"];
+  const kind: CurveKind =
+    typeof kindRaw === "string" && (CURVE_KINDS as readonly string[]).includes(kindRaw)
+      ? (kindRaw as CurveKind)
+      : "Polyline";
+  const curve: CurveData = { points, closed: value["closed"] === true, kind };
+  const id = nonEmptyString(value["id"]);
+  if (id) curve.id = id;
+  const name = nonEmptyString(value["name"]);
+  if (name) curve.name = name;
+  const layer = nonEmptyString(value["layer"]);
+  if (layer) curve.layer = layer;
+  if (Array.isArray(value["color"])) curve.color = toVec3Tuple(value["color"], [61, 211, 245]);
+  return curve;
+}
+
+function defaultBlueprintGraph(name: string): BlueprintGraph {
+  return {
+    version: "1.0",
+    name: name || "Untitled Blueprint",
+    description: "",
+    nodes: [
+      {
+        id: "event_begin_build",
+        kind: "event.on_build",
+        position: [120, 160],
+        params: {},
+        label: "Event BeginBuild",
+      },
+    ],
+    wires: [],
+  };
+}
+
+function sanitizeGraph(value: unknown, fallbackName: string): BlueprintGraph {
+  if (!isRecord(value)) return defaultBlueprintGraph(fallbackName);
+  const nodes: NodeInstance[] = Array.isArray(value["nodes"])
+    ? (value["nodes"] as unknown[]).flatMap((entry, i) => {
+        if (!isRecord(entry)) return [];
+        const position = Array.isArray(entry["position"]) ? entry["position"] : [];
+        const cleanParams = sanitizeGeneric(entry["params"], new WeakSet());
+        const node: NodeInstance = {
+          id: nonEmptyString(entry["id"]) ?? `node_${i + 1}`,
+          kind: nonEmptyString(entry["kind"]) ?? "unknown",
+          position: [finiteOr(position[0], 0), finiteOr(position[1], 0)],
+          params: isRecord(cleanParams) ? (cleanParams as NodeInstance["params"]) : {},
+        };
+        if (typeof entry["label"] === "string") node.label = entry["label"];
+        else if (entry["label"] === null) node.label = null;
+        return [node];
+      })
+    : [];
+  const wires: Wire[] = Array.isArray(value["wires"])
+    ? (value["wires"] as unknown[]).flatMap((entry, i) => {
+        if (!isRecord(entry)) return [];
+        return [
+          {
+            id: nonEmptyString(entry["id"]) ?? `wire_${i + 1}`,
+            from_node: sanitizeString(entry["from_node"]),
+            from_pin: sanitizeString(entry["from_pin"]),
+            to_node: sanitizeString(entry["to_node"]),
+            to_pin: sanitizeString(entry["to_pin"]),
+          },
+        ];
+      })
+    : [];
+  return {
+    version: nonEmptyString(value["version"]) ?? "1.0",
+    name: nonEmptyString(value["name"]) ?? fallbackName,
+    description: sanitizeString(value["description"]),
+    nodes,
+    wires,
+  };
+}
+
+function sanitizeCommentGroups(value: unknown): OpenRhinoCommentGroup[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return (value as unknown[]).flatMap((entry, i) => {
+    if (!isRecord(entry)) return [];
+    return [
+      {
+        id: nonEmptyString(entry["id"]) ?? `group_${i + 1}`,
+        label: sanitizeString(entry["label"]),
+        nodeIds: Array.isArray(entry["nodeIds"])
+          ? (entry["nodeIds"] as unknown[]).filter((n): n is string => typeof n === "string")
+          : [],
+        x: finiteOr(entry["x"]),
+        y: finiteOr(entry["y"]),
+        width: finiteOr(entry["width"]),
+        height: finiteOr(entry["height"]),
+        color: nonEmptyString(entry["color"]) ?? "#888888",
+      },
+    ];
+  });
+}
+
+const ANNOTATION_KINDS: ReadonlySet<string> = new Set([
+  "dim_linear",
+  "dim_aligned",
+  "dim_rotated",
+  "dim_angle",
+  "dim_radius",
+  "dim_diameter",
+  "dim_ordinate",
+  "dim_area",
+  "dim_volume",
+  "dim_curve_length",
+  "leader",
+  "text",
+  "dot",
+  "hatch",
+  "centermark",
+  "revcloud",
+]);
+
+function sanitizeAnnotations(value: unknown): DraftingAnnotation[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return (value as unknown[]).flatMap((entry) => {
+    if (!isRecord(entry)) return [];
+    const id = nonEmptyString(entry["id"]);
+    const kind = entry["kind"];
+    if (!id || typeof kind !== "string" || !ANNOTATION_KINDS.has(kind)) return [];
+    const clean = sanitizeGeneric(entry, new WeakSet());
+    return isRecord(clean) ? [clean as unknown as DraftingAnnotation] : [];
+  });
+}
+
+const PAPER_SIZES: ReadonlySet<string> = new Set(["A4", "A3", "A1"]);
+const DETAIL_VIEWS: ReadonlySet<string> = new Set(["top", "front", "right", "perspective"]);
+
+function sanitizeLayoutSheet(value: unknown): LayoutSheet | undefined {
+  if (!isRecord(value)) return undefined;
+  const paperRaw = value["paperSize"];
+  const details = Array.isArray(value["details"])
+    ? (value["details"] as unknown[]).flatMap((entry, i) => {
+        if (!isRecord(entry)) return [];
+        const viewRaw = entry["view"];
+        const scale = finiteOr(entry["scale"], 100);
+        return [
+          {
+            id: nonEmptyString(entry["id"]) ?? `detail_${i + 1}`,
+            name: nonEmptyString(entry["name"]) ?? `Detail ${i + 1}`,
+            view:
+              typeof viewRaw === "string" && DETAIL_VIEWS.has(viewRaw)
+                ? (viewRaw as LayoutSheet["details"][number]["view"])
+                : ("top" as const),
+            scale: scale > 0 ? scale : 100,
+          },
+        ];
+      })
+    : [];
+  return {
+    paperSize:
+      typeof paperRaw === "string" && PAPER_SIZES.has(paperRaw)
+        ? (paperRaw as LayoutSheet["paperSize"])
+        : "A4",
+    project: nonEmptyString(value["project"]) ?? "OpenRhino Project",
+    scale: nonEmptyString(value["scale"]) ?? "1:100",
+    date: nonEmptyString(value["date"]) ?? new Date().toISOString().slice(0, 10),
+    drawingNo: nonEmptyString(value["drawingNo"]) ?? "A-101",
+    details:
+      details.length > 0
+        ? details
+        : [{ id: "detail_1", name: "Detail 1", view: "top" as const, scale: 100 }],
+  };
+}
+
+function sanitizeNamedViews(value: unknown): OpenRhinoNamedView[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return (value as unknown[]).flatMap((entry, i) => {
+    if (!isRecord(entry)) return [];
+    return [
+      {
+        id: nonEmptyString(entry["id"]) ?? `view_${i + 1}`,
+        name: nonEmptyString(entry["name"]) ?? `View ${i + 1}`,
+        position: toVec3Tuple(entry["position"], [0, 0, 0]),
+        target: toVec3Tuple(entry["target"], [0, 0, 0]),
+        createdAt: finiteOr(entry["createdAt"], 0),
+      },
+    ];
+  });
+}
+
+function sanitizeCPlane(value: unknown): CPlaneState | undefined {
+  if (!isRecord(value)) return undefined;
+  const origin = toVec3Tuple(value["origin"], [0, 0, 0]);
+  const xAxisRaw = toVec3Tuple(value["xAxis"], [1, 0, 0]);
+  const yAxisRaw = toVec3Tuple(value["yAxis"], [0, 1, 0]);
+  const xAxis = normalizeVec(xAxisRaw, [1, 0, 0]);
+  const zRaw = crossTuple(xAxis, yAxisRaw);
+  const zLen = Math.hypot(zRaw[0], zRaw[1], zRaw[2]);
+  const yAxis =
+    Number.isFinite(zLen) && zLen > 1e-12
+      ? normalizeVec(crossTuple(normalizeVec(zRaw, [0, 0, 1]), xAxis), [0, 1, 0])
+      : normalizeVec(crossTuple([0, 0, 1], xAxis), [0, 1, 0]);
+  return {
+    name: nonEmptyString(value["name"]) ?? "Custom",
+    origin,
+    xAxis,
+    yAxis,
+  };
+}
+
+const LIGHT_DEFAULTS: Record<SceneLightKind, Omit<SceneLight, "id" | "name">> = {
+  PointLight: {
+    kind: "PointLight",
+    position: [0, 0, 30],
+    target: [0, 0, 0],
+    color: "#ffffff",
+    intensity: 1.2,
+    distance: 0,
+    angleDeg: 45,
+    enabled: true,
+    castShadow: false,
+  },
+  Spotlight: {
+    kind: "Spotlight",
+    position: [0, -20, 40],
+    target: [0, 0, 0],
+    color: "#fff2df",
+    intensity: 2,
+    distance: 0,
+    angleDeg: 35,
+    enabled: true,
+    castShadow: true,
+  },
+  DirectionalLight: {
+    kind: "DirectionalLight",
+    position: [40, -30, 60],
+    target: [0, 0, 0],
+    color: "#ffffff",
+    intensity: 2.2,
+    distance: 0,
+    angleDeg: 45,
+    enabled: true,
+    castShadow: true,
+  },
+  LinearLight: {
+    kind: "LinearLight",
+    position: [0, -15, 35],
+    target: [0, 0, 0],
+    color: "#ffffff",
+    intensity: 2,
+    distance: 24,
+    angleDeg: 45,
+    enabled: true,
+    castShadow: false,
+  },
+  RectangularLight: {
+    kind: "RectangularLight",
+    position: [0, -15, 35],
+    target: [0, 0, 0],
+    color: "#ffffff",
+    intensity: 2,
+    distance: 24,
+    angleDeg: 45,
+    enabled: true,
+    castShadow: false,
+  },
+};
+
+function sanitizeLights(value: unknown): SceneLight[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return (value as unknown[]).flatMap((entry, i) => {
+    if (!isRecord(entry)) return [];
+    const kindRaw = entry["kind"];
+    const kind: SceneLightKind =
+      typeof kindRaw === "string" && kindRaw in LIGHT_DEFAULTS
+        ? (kindRaw as SceneLightKind)
+        : "PointLight";
+    const defaults = LIGHT_DEFAULTS[kind];
+    const intensity = finiteOr(entry["intensity"], defaults.intensity);
+    const distance = finiteOr(entry["distance"], defaults.distance);
+    const angleDeg = Math.min(
+      179,
+      Math.max(1, finiteOr(entry["angleDeg"], defaults.angleDeg)),
+    );
+    return [
+      {
+        id: nonEmptyString(entry["id"]) ?? `light_${i + 1}`,
+        name: nonEmptyString(entry["name"]) ?? `${kind} ${i + 1}`,
+        kind,
+        position: toVec3Tuple(entry["position"], defaults.position),
+        target: toVec3Tuple(entry["target"], defaults.target),
+        color: nonEmptyString(entry["color"]) ?? defaults.color,
+        intensity: intensity >= 0 ? intensity : defaults.intensity,
+        distance: distance >= 0 ? distance : defaults.distance,
+        angleDeg,
+        enabled: typeof entry["enabled"] === "boolean" ? entry["enabled"] : defaults.enabled,
+        castShadow:
+          typeof entry["castShadow"] === "boolean" ? entry["castShadow"] : defaults.castShadow,
+      },
+    ];
+  });
+}
+
+const DISPLAY_MODES: ReadonlySet<string> = new Set([
+  "shaded",
+  "wireframe",
+  "ghosted",
+  "xray",
+  "rendered",
+  "arctic",
+  "technical",
+  "pen",
+  "zebra",
+  "emap",
+  "draftangle",
+  "artistic",
+  "monochrome",
+  "concept",
+]);
+
+function sanitizeDisplayMode(value: unknown): DisplayMode | undefined {
+  return typeof value === "string" && DISPLAY_MODES.has(value)
+    ? (value as DisplayMode)
+    : undefined;
+}
+
+function sanitizeOptions(value: unknown): RhinoOptionsState | undefined {
+  if (!isRecord(value)) return undefined;
+  const clean = sanitizeGeneric(value, new WeakSet());
+  return isRecord(clean) ? (clean as unknown as RhinoOptionsState) : undefined;
+}
+
+function sanitizeSavedAt(value: unknown): string {
+  if (typeof value === "string" && value.trim().length > 0) {
+    const t = Date.parse(value);
+    if (Number.isFinite(t)) return new Date(t).toISOString();
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    try {
+      return new Date(value).toISOString();
+    } catch {
+      /* fall through to now */
+    }
+  }
+  return new Date().toISOString();
+}
+
+/* ------------------------------------------------------------------ */
+/* build / serialize                                                   */
+/* ------------------------------------------------------------------ */
+
+function buildProjectFrom(
+  source: Record<string, unknown>,
+  graphOverride?: unknown,
+): OpenRhinoProjectFile {
+  const layers = sanitizeLayers(source["layers"]);
+  const firstLayer = layers[0]?.name ?? "Default";
+  const blueprint = sanitizeGraph(
+    graphOverride ?? source["blueprint"] ?? source["graph"],
+    nonEmptyString(source["name"]) ?? "Untitled",
+  );
+  const name =
+    nonEmptyString(source["name"]) ??
+    nonEmptyString(blueprint.name) ??
+    "Untitled";
+  const activeRaw = nonEmptyString(source["activeLayer"]);
+  const activeLayer =
+    activeRaw && layers.some((l) => l.name === activeRaw) ? activeRaw : firstLayer;
+  const meshes = Array.isArray(source["meshes"])
+    ? (source["meshes"] as unknown[]).flatMap((entry, i) => {
+        const mesh = sanitizeMesh(entry, i, firstLayer);
+        return mesh ? [mesh] : [];
+      })
+    : [];
+  const curves = Array.isArray(source["curves"])
+    ? (source["curves"] as unknown[]).flatMap((entry) => {
+        const curve = sanitizeCurve(entry);
+        return curve ? [curve] : [];
+      })
+    : [];
+
+  const project: OpenRhinoProjectFile = {
+    schemaVersion: OPENRHINO_PROJECT_SCHEMA_VERSION,
+    app: OPENRHINO_PROJECT_APP,
+    savedAt: sanitizeSavedAt(source["savedAt"]),
+    name,
+    meshes,
+    curves,
+    layers,
+    activeLayer,
+    blueprint,
+  };
+
+  const commentGroups = sanitizeCommentGroups(source["commentGroups"]);
+  if (commentGroups !== undefined) project.commentGroups = commentGroups;
+  const annotations = sanitizeAnnotations(source["annotations"]);
+  if (annotations !== undefined) project.annotations = annotations;
+  const layoutSheet = sanitizeLayoutSheet(source["layoutSheet"]);
+  if (layoutSheet !== undefined) project.layoutSheet = layoutSheet;
+  const namedViews = sanitizeNamedViews(source["namedViews"]);
+  if (namedViews !== undefined) project.namedViews = namedViews;
+  const cplane = sanitizeCPlane(source["cplane"]);
+  if (cplane !== undefined) project.cplane = cplane;
+  const lights = sanitizeLights(source["lights"]);
+  if (lights !== undefined) project.lights = lights;
+  const displayMode = sanitizeDisplayMode(source["displayMode"]);
+  if (displayMode !== undefined) project.displayMode = displayMode;
+  const options = sanitizeOptions(source["options"]);
+  if (options !== undefined) project.options = options;
+
+  return project;
+}
+
+/** Build a sanitized v2 project object from loose document state. */
+export function buildOpenRhinoProject(
+  state?: OpenRhinoProjectState | Partial<OpenRhinoProjectFile> | null,
+): OpenRhinoProjectFile {
+  const source: Record<string, unknown> = isRecord(state)
+    ? (state as unknown as Record<string, unknown>)
+    : {};
+  return buildProjectFrom(source);
+}
+
+/**
+ * Serialize document state to a `.openrhino.json` v2 string.
+ * Never throws; non-finite numbers are sanitized to 0.
+ */
+export function serializeOpenRhinoProject(
+  state?: OpenRhinoProjectState | Partial<OpenRhinoProjectFile> | null,
+): string {
+  try {
+    return `${JSON.stringify(buildOpenRhinoProject(state), null, 2)}\n`;
+  } catch {
+    try {
+      return `${JSON.stringify(buildProjectFrom({}), null, 2)}\n`;
+    } catch {
+      return "{\"schemaVersion\":2,\"app\":\"OpenRhino-RS\"}\n";
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* deserialize / migrate                                               */
+/* ------------------------------------------------------------------ */
+
+function schemaVersionNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim().length > 0) {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+function looksLikeBlueprintGraph(value: Record<string, unknown>): boolean {
+  return Array.isArray(value["nodes"]) && Array.isArray(value["wires"]);
+}
+
+/**
+ * Parse a `.openrhino.json` v2 file — or migrate a legacy v1
+ * `.blueprint.json` file (bare BlueprintGraph, or a
+ * `{ schemaVersion: 1, blueprint, ... }` wrapper) — into a v2
+ * project. Never throws.
+ */
+export function deserializeOpenRhinoProject(raw: string): OpenRhinoDeserializeResult {
+  try {
+    if (typeof raw !== "string") {
+      return { ok: false, error: "Project data must be a string." };
+    }
+    if (raw.trim().length === 0) {
+      return { ok: false, error: "Project data is empty." };
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (e) {
+      return {
+        ok: false,
+        error: `Invalid JSON: ${e instanceof Error ? e.message : String(e)}`,
+      };
+    }
+    if (!isRecord(parsed)) {
+      return { ok: false, error: "Project file must contain a JSON object." };
+    }
+
+    const app = parsed["app"];
+    const schemaVersion = schemaVersionNumber(parsed["schemaVersion"]);
+
+    if (schemaVersion === OPENRHINO_PROJECT_SCHEMA_VERSION) {
+      if (typeof app === "string" && app.length > 0 && app !== OPENRHINO_PROJECT_APP) {
+        return {
+          ok: false,
+          error: `Unrecognized project app "${app}" (expected "${OPENRHINO_PROJECT_APP}").`,
+        };
+      }
+      return { ok: true, migratedFromV1: false, project: buildProjectFrom(parsed) };
+    }
+
+    if (schemaVersion === null || schemaVersion === 1) {
+      const graphOverride = isRecord(parsed["blueprint"])
+        ? parsed["blueprint"]
+        : isRecord(parsed["graph"])
+          ? parsed["graph"]
+          : looksLikeBlueprintGraph(parsed)
+            ? parsed
+            : undefined;
+      const hasProjectFields =
+        graphOverride !== undefined ||
+        "meshes" in parsed ||
+        "curves" in parsed ||
+        "layers" in parsed ||
+        "blueprint" in parsed;
+      if (!hasProjectFields) {
+        return {
+          ok: false,
+          error:
+            "Unrecognized project format: expected a v2 .openrhino.json project or a v1 .blueprint.json graph.",
+        };
+      }
+      return {
+        ok: true,
+        migratedFromV1: true,
+        project: buildProjectFrom(parsed, graphOverride),
+      };
+    }
+
+    return {
+      ok: false,
+      error: `Unsupported OpenRhino project schemaVersion ${String(
+        parsed["schemaVersion"],
+      )} (supported: 1 and 2).`,
+    };
+  } catch (e) {
+    return {
+      ok: false,
+      error: `Failed to read project: ${e instanceof Error ? e.message : String(e)}`,
+    };
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* filenames                                                           */
+/* ------------------------------------------------------------------ */
+
+/** True for `.openrhino.json` / `.blueprint.json` project files. */
+export function isOpenRhinoProjectFileName(fileName: string): boolean {
+  return /\.(openrhino|blueprint)\.json$/i.test(fileName);
+}
+
+/** Safe download filename for a project, e.g. `Tower.openrhino.json`. */
+export function openRhinoProjectFileName(name?: string | null): string {
+  const cleaned = (typeof name === "string" ? name : "")
+    .trim()
+    .replace(/\.(openrhino|blueprint)\.json$/i, "")
+    .replace(/\.json$/i, "")
+    .replace(/[\\/:*?"<>|]+/g, "-")
+    .replace(/\s+/g, " ")
+    .replace(/^[.\s]+|[.\s]+$/g, "")
+    .trim();
+  return `${cleaned.length > 0 ? cleaned : "Untitled"}${OPENRHINO_PROJECT_EXTENSION}`;
+}
