@@ -148,6 +148,7 @@ pub fn builtin_plugins() -> Vec<PluginManifest> {
         acoustics_odeon_plugin(),
         urban_15min_city_plugin(),
         adaptive_facade_robotics_plugin(),
+        crowd_pedsim_plugin(),
     ]
 }
 
@@ -385,6 +386,35 @@ pub fn adaptive_facade_robotics_plugin() -> PluginManifest {
     }
 }
 
+/// Built-in Pedestrian Crowd Dynamics & Evacuation plugin manifest
+/// (Helbing & Molnar 1995 Social Force Model, Fruin 1971 Pedestrian
+/// Level of Service, and NFPA 130 fixed-guideway transit egress).
+pub fn crowd_pedsim_plugin() -> PluginManifest {
+    PluginManifest {
+        id: "crowd-pedsim".to_string(),
+        name: "Pedestrian Crowd Dynamics & Evacuation (Helbing / Fruin / NFPA 130)".to_string(),
+        version: "1.0.0".to_string(),
+        author: "OpenRhino Crowd Dynamics Lab (Helbing / Fruin / NFPA 130)".to_string(),
+        reference_url: "https://www.nfpa.org/codes-and-standards/nfpa-130-standard-development/130"
+            .to_string(),
+        category: "Crowd Dynamics & Evacuation".to_string(),
+        description: "Pedestrian crowd dynamics and evacuation after Helbing & Molnar 1995 Social Force Model, Fruin 1971 Pedestrian Level of Service (LOS) and NFPA 130: deterministic Helbing social-force crowd simulation with Fruin LOS grading, NFPA 130 egress audits, transit concourse crowd hubs and stadium vomitory egress bowls.".to_string(),
+        node_kinds: vec![
+            "math.social_force_crowd".to_string(),
+            "math.fruin_los_audit".to_string(),
+            "solid.transit_concourse_hub".to_string(),
+            "solid.stadium_vomitory_bowl".to_string(),
+        ],
+        commands: vec![
+            "SocialForceCrowd".to_string(),
+            "FruinLosAudit".to_string(),
+            "TransitConcourse".to_string(),
+            "StadiumVomitory".to_string(),
+        ],
+        enabled_by_default: true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,10 +435,10 @@ mod tests {
     }
 
     #[test]
-    fn builtin_registry_has_eight_plugins() {
+    fn builtin_registry_has_nine_plugins() {
         let registry = PluginRegistry::with_builtin_plugins();
-        assert_eq!(registry.list().len(), 8);
-        assert_eq!(registry.len(), 8);
+        assert_eq!(registry.list().len(), 9);
+        assert_eq!(registry.len(), 9);
         assert!(!registry.is_empty());
     }
 
@@ -491,7 +521,8 @@ mod tests {
         assert!(registry.is_enabled("acoustics-odeon"));
         assert!(registry.is_enabled("urban-15min-city"));
         assert!(registry.is_enabled("adaptive-facade-robotics"));
-        assert_eq!(registry.enabled_count(), 8);
+        assert!(registry.is_enabled("crowd-pedsim"));
+        assert_eq!(registry.enabled_count(), 9);
         assert!(mit_una_urban_plugin().enabled_by_default);
         assert!(ucl_depthmapx_syntax_plugin().enabled_by_default);
         assert!(urban_microclimate_plugin().enabled_by_default);
@@ -500,6 +531,7 @@ mod tests {
         assert!(acoustics_odeon_plugin().enabled_by_default);
         assert!(urban_15min_city_plugin().enabled_by_default);
         assert!(adaptive_facade_robotics_plugin().enabled_by_default);
+        assert!(crowd_pedsim_plugin().enabled_by_default);
     }
 
     #[test]
@@ -591,7 +623,8 @@ mod tests {
         assert!(!registry.register(acoustics_odeon_plugin()));
         assert!(!registry.register(urban_15min_city_plugin()));
         assert!(!registry.register(adaptive_facade_robotics_plugin()));
-        assert_eq!(registry.list().len(), 8);
+        assert!(!registry.register(crowd_pedsim_plugin()));
+        assert_eq!(registry.list().len(), 9);
     }
 
     #[test]
@@ -1022,6 +1055,77 @@ mod tests {
         assert!(kinds.contains(&"solid.transit_corridor_blocks"));
         assert_eq!(active.len(), node_catalog().len() - 4);
         assert!(registry.set_enabled("adaptive-facade-robotics", true));
+        assert_eq!(registry.active_node_catalog().len(), node_catalog().len());
+    }
+
+    #[test]
+    fn builtin_crowd_pedsim_identity_and_reference() {
+        let registry = PluginRegistry::with_builtin_plugins();
+        let plugin = registry.get("crowd-pedsim").expect("crowd pedsim plugin");
+        assert_eq!(
+            plugin.name,
+            "Pedestrian Crowd Dynamics & Evacuation (Helbing / Fruin / NFPA 130)"
+        );
+        assert_eq!(plugin.version, "1.0.0");
+        assert_eq!(
+            plugin.author,
+            "OpenRhino Crowd Dynamics Lab (Helbing / Fruin / NFPA 130)"
+        );
+        assert_eq!(
+            plugin.reference_url,
+            "https://www.nfpa.org/codes-and-standards/nfpa-130-standard-development/130"
+        );
+        assert_eq!(plugin.category, "Crowd Dynamics & Evacuation");
+        assert!(plugin.description.contains("Helbing & Molnar 1995 Social Force Model"));
+        assert!(plugin.description.contains("Fruin 1971 Pedestrian Level of Service"));
+        assert!(plugin.description.contains("NFPA 130"));
+        assert!(plugin.enabled_by_default);
+        assert!(registry.is_enabled("crowd-pedsim"));
+    }
+
+    #[test]
+    fn builtin_crowd_pedsim_nodes_and_commands_exact() {
+        let plugin = crowd_pedsim_plugin();
+        assert_eq!(
+            plugin.node_kinds,
+            vec![
+                "math.social_force_crowd".to_string(),
+                "math.fruin_los_audit".to_string(),
+                "solid.transit_concourse_hub".to_string(),
+                "solid.stadium_vomitory_bowl".to_string(),
+            ]
+        );
+        assert_eq!(
+            plugin.commands,
+            vec![
+                "SocialForceCrowd".to_string(),
+                "FruinLosAudit".to_string(),
+                "TransitConcourse".to_string(),
+                "StadiumVomitory".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn crowd_pedsim_plugin_owns_nodes_and_disables_cleanly() {
+        let mut registry = PluginRegistry::with_builtin_plugins();
+        for kind in [
+            "math.social_force_crowd",
+            "math.fruin_los_audit",
+            "solid.transit_concourse_hub",
+            "solid.stadium_vomitory_bowl",
+        ] {
+            let owner = registry.plugin_for_node(kind).expect("owner");
+            assert_eq!(owner.id, "crowd-pedsim", "{kind}");
+        }
+        assert!(registry.set_enabled("crowd-pedsim", false));
+        let active = registry.active_node_catalog();
+        let kinds: Vec<&str> = active.iter().map(|s| s.kind.as_str()).collect();
+        assert!(!kinds.contains(&"math.social_force_crowd"));
+        assert!(!kinds.contains(&"solid.stadium_vomitory_bowl"));
+        assert!(kinds.contains(&"solid.robotic_timber_pavilion"));
+        assert_eq!(active.len(), node_catalog().len() - 4);
+        assert!(registry.set_enabled("crowd-pedsim", true));
         assert_eq!(registry.active_node_catalog().len(), node_catalog().len());
     }
 }

@@ -41,6 +41,10 @@ use openrhino_geom::adaptive_facade_v9::{
     compute_adaptive_shading_solar, compute_robotic_timber_toolpath, generate_kinetic_origami_facade,
     generate_robotic_timber_pavilion,
 };
+use openrhino_geom::crowd_pedsim_v9::{
+    compute_fruin_los_audit, compute_social_force_crowd, generate_stadium_vomitory_bowl,
+    generate_transit_concourse_hub,
+};
 use openrhino_geom::solar_and_data_v9::compute_solar_position;
 use openrhino_geom::space_syntax_v9::{compute_vga_analysis, generate_commercial_floorplan};
 use openrhino_geom::una_urban_v9::{
@@ -4154,6 +4158,133 @@ impl SceneDoc {
                     "Created RoboticTimberPavilion span_x={span_x} span_y={span_y} rise={rise} rings={rings} sectors={sectors} cassette_count={cassette_count} total_cut_length_m={total_cut_length_m:.4} timber_volume_m3={timber_volume_m3:.4} toolpaths={toolpath_count} triangles={mesh_tris} heatmap_triangles={heatmap_tris}"
                 ))
             }
+            "socialforcecrowd" | "social_force_crowd" => {
+                // `SocialForceCrowd [hall_w] [hall_d] [agent_count]
+                // [exit_width] [steps]` — Helbing social-force crowd
+                // evacuation, Fruin LOS grade, heatmap and trajectories.
+                let hall_w = parsed.num(0, &["hall_w", "width", "w"], 40.0)?;
+                let hall_d = parsed.num(1, &["hall_d", "depth", "d"], 24.0)?;
+                let agent_count =
+                    arch_count(&parsed, 2, &["agent_count", "agents"], 60)?.clamp(8, 200);
+                let exit_width = parsed.num(3, &["exit_width"], 4.0)?;
+                let steps = arch_count(&parsed, 4, &["steps"], 50)?.clamp(10, 120);
+                require_positive("SocialForceCrowd hall_w", hall_w)?;
+                require_positive("SocialForceCrowd hall_d", hall_d)?;
+                require_positive("SocialForceCrowd exit_width", exit_width)?;
+                let report =
+                    compute_social_force_crowd(hall_w, hall_d, agent_count, exit_width, steps);
+                let peak_density_p_m2 = report.peak_density_p_m2;
+                let mean_speed_mps = report.mean_speed_mps;
+                let evacuation_time_s = report.evacuation_time_s;
+                let fruin_los_grade = report.fruin_los_grade;
+                let heatmap_tris = report.heatmap_mesh.triangle_count();
+                let trajectory_count = report.trajectories.len();
+                self.meshes.push(report.heatmap_mesh);
+                self.curves.extend(report.trajectories);
+                Ok(format!(
+                    "Created SocialForceCrowd hall_w={hall_w} hall_d={hall_d} agent_count={agent_count} exit_width={exit_width} steps={steps} peak_density_p_m2={peak_density_p_m2:.4} mean_speed_mps={mean_speed_mps:.4} evacuation_time_s={evacuation_time_s:.4} fruin_los_grade={fruin_los_grade} trajectories={trajectory_count} heatmap_triangles={heatmap_tris}"
+                ))
+            }
+            "fruinlosaudit" | "fruin_los_audit" => {
+                // `FruinLosAudit [occupants] [corridor_width_m]
+                // [exit_count] [exit_width_m] [concourse_area_m2]` —
+                // Fruin LOS & NFPA 130 egress audit.
+                let occupants_f =
+                    parsed.num(0, &["occupants", "occupant_count", "people"], 1800.0)?;
+                let corridor_width_m =
+                    parsed.num(1, &["corridor_width_m", "corridor_width", "corridor"], 6.0)?;
+                let exit_count =
+                    arch_count(&parsed, 2, &["exit_count", "exits"], 4)?.clamp(1, 64);
+                let exit_width_m = parsed.num(3, &["exit_width_m", "exit_width"], 2.2)?;
+                let concourse_area_m2 =
+                    parsed.num(4, &["concourse_area_m2", "concourse_area", "area"], 2400.0)?;
+                require_positive("FruinLosAudit occupants", occupants_f)?;
+                require_positive("FruinLosAudit corridor_width_m", corridor_width_m)?;
+                require_positive("FruinLosAudit exit_width_m", exit_width_m)?;
+                require_positive("FruinLosAudit concourse_area_m2", concourse_area_m2)?;
+                let occupants = occupants_f as usize;
+                let report = compute_fruin_los_audit(
+                    occupants,
+                    corridor_width_m,
+                    exit_count,
+                    exit_width_m,
+                    concourse_area_m2,
+                );
+                let density_p_m2 = report.density_p_m2;
+                let specific_flow_p_m_min = report.specific_flow_p_m_min;
+                let clearance_time_min = report.clearance_time_min;
+                let fruin_los_code = report.fruin_los_code;
+                let nfpa130_compliant = report.nfpa130_compliant;
+                Ok(format!(
+                    "Created FruinLosAudit occupants={occupants} corridor_width_m={corridor_width_m} exit_count={exit_count} exit_width_m={exit_width_m} concourse_area_m2={concourse_area_m2} density_p_m2={density_p_m2:.4} specific_flow_p_m_min={specific_flow_p_m_min:.4} clearance_time_min={clearance_time_min:.4} fruin_los_code={fruin_los_code} nfpa130_compliant={nfpa130_compliant:.4}"
+                ))
+            }
+            "transitconcourse" | "transit_concourse" | "transitconcoursehub"
+            | "transit_concourse_hub" => {
+                // `TransitConcourse [length] [width] [height]
+                // [gate_count] [agent_count]` — transit concourse
+                // crowd hub, heatmap and trajectories.
+                let length = parsed.num(0, &["length", "span_x", "x"], 64.0)?;
+                let width = parsed.num(1, &["width", "span_y", "y"], 32.0)?;
+                let height = parsed.num(2, &["height", "h"], 12.0)?;
+                let gate_count =
+                    arch_count(&parsed, 3, &["gate_count", "gates"], 6)?.clamp(1, 12);
+                let agent_count =
+                    arch_count(&parsed, 4, &["agent_count", "agents"], 72)?.clamp(8, 200);
+                require_positive("TransitConcourse length", length)?;
+                require_positive("TransitConcourse width", width)?;
+                require_positive("TransitConcourse height", height)?;
+                let result =
+                    generate_transit_concourse_hub(length, width, height, gate_count, agent_count);
+                let peak_density_p_m2 = result.peak_density_p_m2;
+                let evacuation_time_s = result.evacuation_time_s;
+                let fruin_los_grade = result.fruin_los_grade;
+                let mesh_tris = result.mesh.triangle_count();
+                let heatmap_tris = result.heatmap_mesh.triangle_count();
+                let trajectory_count = result.trajectories.len();
+                self.meshes.push(result.mesh);
+                self.meshes.push(result.heatmap_mesh);
+                self.curves.extend(result.trajectories);
+                Ok(format!(
+                    "Created TransitConcourse length={length} width={width} height={height} gate_count={gate_count} agent_count={agent_count} peak_density_p_m2={peak_density_p_m2:.4} evacuation_time_s={evacuation_time_s:.4} fruin_los_grade={fruin_los_grade} trajectories={trajectory_count} triangles={mesh_tris} heatmap_triangles={heatmap_tris}"
+                ))
+            }
+            "stadiumvomitory" | "stadium_vomitory" | "stadiumvomitorybowl"
+            | "stadium_vomitory_bowl" => {
+                // `StadiumVomitory [outer_radius] [inner_radius]
+                // [tiers] [vomitories] [occupants]` — stadium
+                // vomitory egress bowl, heatmap and flow paths.
+                let outer_radius =
+                    parsed.num(0, &["outer_radius", "outer", "radius"], 48.0)?;
+                let inner_radius = parsed.num(1, &["inner_radius", "inner"], 24.0)?;
+                let tiers = arch_count(&parsed, 2, &["tiers"], 10)?.clamp(1, 16);
+                let vomitories =
+                    arch_count(&parsed, 3, &["vomitories", "vomitory_count"], 8)?.clamp(1, 16);
+                let occupants_f = parsed.num(4, &["occupants", "occupant_count", "people"], 6000.0)?;
+                require_positive("StadiumVomitory outer_radius", outer_radius)?;
+                require_positive("StadiumVomitory inner_radius", inner_radius)?;
+                require_positive("StadiumVomitory occupants", occupants_f)?;
+                let occupants = occupants_f as usize;
+                let result = generate_stadium_vomitory_bowl(
+                    outer_radius,
+                    inner_radius,
+                    tiers,
+                    vomitories,
+                    occupants,
+                );
+                let clearance_time_min = result.clearance_time_min;
+                let peak_density_p_m2 = result.peak_density_p_m2;
+                let seat_count = result.seat_count;
+                let mesh_tris = result.mesh.triangle_count();
+                let heatmap_tris = result.heatmap_mesh.triangle_count();
+                let flow_path_count = result.flow_paths.len();
+                self.meshes.push(result.mesh);
+                self.meshes.push(result.heatmap_mesh);
+                self.curves.extend(result.flow_paths);
+                Ok(format!(
+                    "Created StadiumVomitory outer_radius={outer_radius} inner_radius={inner_radius} tiers={tiers} vomitories={vomitories} occupants={occupants} clearance_time_min={clearance_time_min:.4} peak_density_p_m2={peak_density_p_m2:.4} seat_count={seat_count} flow_paths={flow_path_count} triangles={mesh_tris} heatmap_triangles={heatmap_tris}"
+                ))
+            }
             "diagrid" => {
                 // `Diagrid [rb] [rt] [height] [u] [v] [member] [center]`
                 let radius_bottom =
@@ -5359,6 +5490,7 @@ impl SceneDoc {
                  CommercialFloorplan, SolarRadiation, WindCanyon, SolarCourtyard, \
                  EgressAnalyze, DaylightDepth, TowerCorePlan, ParkingLayout, \
                  AdaptiveShading, RoboticToolpath, KineticOrigamiFacade, RoboticTimberPavilion, \
+                 SocialForceCrowd, FruinLosAudit, TransitConcourse, StadiumVomitory, \
                  ImportGH, Scale1D, PlanarSrf, SelLast, Undo, Explode, Extend, ArrayCrv, \
                  Rotate3D, SetPt, ZoomExtents"
             )),
@@ -9045,6 +9177,114 @@ mod tests {
         assert!(err.contains("RoboticToolpath"), "{err}");
         assert!(err.contains("KineticOrigamiFacade"), "{err}");
         assert!(err.contains("RoboticTimberPavilion"), "{err}");
+        assert!(err.contains("SocialForceCrowd"), "{err}");
+        assert!(err.contains("FruinLosAudit"), "{err}");
+        assert!(err.contains("TransitConcourse"), "{err}");
+        assert!(err.contains("StadiumVomitory"), "{err}");
+    }
+
+    #[test]
+    fn cli_socialforcecrowd_builds_heatmap_and_trajectories() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "SocialForceCrowd");
+        assert!(message.contains("SocialForceCrowd"), "{message}");
+        assert!(message.contains("peak_density_p_m2="), "{message}");
+        assert!(message.contains("mean_speed_mps="), "{message}");
+        assert!(message.contains("evacuation_time_s="), "{message}");
+        assert!(message.contains("fruin_los_grade="), "{message}");
+        assert!(message.contains("trajectories="), "{message}");
+        assert_eq!(doc.meshes.len(), 1);
+        assert!(doc.meshes.iter().all(|m| m.triangle_count() > 0));
+        assert_eq!(doc.curves.len(), 12);
+
+        let mut alias_doc = SceneDoc::default();
+        let alias_message =
+            cli_message(&mut alias_doc, "social_force_crowd 48 30 80 5 60");
+        assert!(alias_message.contains("SocialForceCrowd"), "{alias_message}");
+        assert_eq!(alias_doc.meshes.len(), 1);
+        assert_eq!(alias_doc.curves.len(), 12);
+
+        assert!(SceneDoc::default().apply_command("SocialForceCrowd 0").is_err());
+        assert!(SceneDoc::default()
+            .apply_command("SocialForceCrowd 40 24 60 4 0")
+            .is_err());
+    }
+
+    #[test]
+    fn cli_fruinlosaudit_reports_density_and_clearance() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "FruinLosAudit");
+        assert!(message.contains("FruinLosAudit"), "{message}");
+        assert!(message.contains("density_p_m2="), "{message}");
+        assert!(message.contains("specific_flow_p_m_min="), "{message}");
+        assert!(message.contains("clearance_time_min="), "{message}");
+        assert!(message.contains("fruin_los_code="), "{message}");
+        assert!(message.contains("nfpa130_compliant="), "{message}");
+        assert_eq!(doc.meshes.len(), 0);
+        assert_eq!(doc.curves.len(), 0);
+
+        let mut alias_doc = SceneDoc::default();
+        let alias_message =
+            cli_message(&mut alias_doc, "fruin_los_audit 2000 8 5 2.4 3000");
+        assert!(alias_message.contains("FruinLosAudit"), "{alias_message}");
+        assert!(alias_message.contains("occupants=2000"), "{alias_message}");
+
+        assert!(SceneDoc::default().apply_command("FruinLosAudit 0").is_err());
+        assert!(SceneDoc::default()
+            .apply_command("FruinLosAudit 1800 0")
+            .is_err());
+    }
+
+    #[test]
+    fn cli_transitconcourse_builds_hub_and_trajectories() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "TransitConcourse");
+        assert!(message.contains("TransitConcourse"), "{message}");
+        assert!(message.contains("peak_density_p_m2="), "{message}");
+        assert!(message.contains("evacuation_time_s="), "{message}");
+        assert!(message.contains("fruin_los_grade="), "{message}");
+        assert!(message.contains("trajectories="), "{message}");
+        assert_eq!(doc.meshes.len(), 2);
+        assert!(doc.meshes.iter().all(|m| m.triangle_count() > 0));
+        assert_eq!(doc.curves.len(), 12);
+
+        let mut alias_doc = SceneDoc::default();
+        let alias_message =
+            cli_message(&mut alias_doc, "transit_concourse 80 40 14 8 90");
+        assert!(alias_message.contains("TransitConcourse"), "{alias_message}");
+        assert_eq!(alias_doc.meshes.len(), 2);
+        assert_eq!(alias_doc.curves.len(), 12);
+
+        assert!(SceneDoc::default().apply_command("TransitConcourse 0").is_err());
+        assert!(SceneDoc::default()
+            .apply_command("TransitConcourse 64 32 0")
+            .is_err());
+    }
+
+    #[test]
+    fn cli_stadiumvomitory_builds_bowl_and_flow_paths() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "StadiumVomitory");
+        assert!(message.contains("StadiumVomitory"), "{message}");
+        assert!(message.contains("clearance_time_min="), "{message}");
+        assert!(message.contains("peak_density_p_m2="), "{message}");
+        assert!(message.contains("seat_count="), "{message}");
+        assert!(message.contains("flow_paths="), "{message}");
+        assert_eq!(doc.meshes.len(), 2);
+        assert!(doc.meshes.iter().all(|m| m.triangle_count() > 0));
+        assert_eq!(doc.curves.len(), 8);
+
+        let mut alias_doc = SceneDoc::default();
+        let alias_message =
+            cli_message(&mut alias_doc, "stadium_vomitory 60 30 6 10 8000");
+        assert!(alias_message.contains("StadiumVomitory"), "{alias_message}");
+        assert_eq!(alias_doc.meshes.len(), 2);
+        assert_eq!(alias_doc.curves.len(), 10);
+
+        assert!(SceneDoc::default().apply_command("StadiumVomitory 0").is_err());
+        assert!(SceneDoc::default()
+            .apply_command("StadiumVomitory 48 24 10 8 0")
+            .is_err());
     }
 
 }

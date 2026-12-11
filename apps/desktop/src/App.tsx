@@ -573,7 +573,7 @@ export default function App() {
   /* Q-24B: Plug-in Manager open state + enabled plug-in count for the
      status-bar Plugins chip (officials default to enabled = 5). */
   const [pluginManagerOpen, setPluginManagerOpen] = useState(false);
-  const [enabledPluginCount, setEnabledPluginCount] = useState(8);
+  const [enabledPluginCount, setEnabledPluginCount] = useState(9);
 
   const [logs, setLogs] = useState<CommandLogEntry[]>([]);
   const [activePrompt, setActivePrompt] = useState<ActivePromptState | null>(null);
@@ -1070,7 +1070,9 @@ export default function App() {
                                         ? "fifteen_min_district"
                                         : cmd === "ShowcaseKineticFacadeTower" || cmd === "kinetic_facade_tower"
                                           ? "kinetic_facade_tower"
-                                          : null;
+                                          : cmd === "ShowcaseTransitConcourseCrowd" || cmd === "transit_concourse_crowd"
+                                            ? "transit_concourse_crowd"
+                                            : null;
       if (!id) return false;
       const { getShowcaseBlueprint } = await import("./core/blueprint/showcase");
       const showcaseGraph = getShowcaseBlueprint(id);
@@ -1149,6 +1151,9 @@ export default function App() {
           break;
         case "kinetic_facade_tower":
           void loadShowcase("ShowcaseKineticFacadeTower");
+          break;
+        case "transit_concourse_crowd":
+          void loadShowcase("ShowcaseTransitConcourseCrowd");
           break;
       }
     },
@@ -1756,7 +1761,12 @@ export default function App() {
       const isKineticOrigamiFacade = cmd === "kineticorigamifacade";
       const isRoboticTimberPavilion = cmd === "robotictimberpavilion";
       const isShowcaseKineticFacadeTower = cmd === "showcasekineticfacadetower";
-      if (!isManager && !isCluster && !isUna && !isOptimize && !isFloorplan && !isVga && !isSolarRadiation && !isWindCanyon && !isSolarCourtyard && !isEgressAnalyze && !isDaylightDepth && !isTowerCorePlan && !isParkingLayout && !isShowcaseTowerCorePlan && !isTrussFea && !isFunicularVault && !isTimberGridshell && !isTopoOptCantilever && !isEmbodiedCarbon && !isShowcaseFunicularVault && !isSabineRt60 && !isAuditoriumRaytrace && !isConcertHall && !isAcousticCanopy && !isShowcaseConcertHallAcoustics && !isWalkshedIsochrone && !isLandUseEntropy && !isTodMasterplan && !isTransitCorridor && !isShowcaseFifteenMinDistrict && !isAdaptiveShading && !isRoboticToolpath && !isKineticOrigamiFacade && !isRoboticTimberPavilion && !isShowcaseKineticFacadeTower) return false;
+      const isSocialForceCrowd = cmd === "socialforcecrowd";
+      const isFruinLosAudit = cmd === "fruinlosaudit";
+      const isTransitConcourse = cmd === "transitconcourse";
+      const isStadiumVomitory = cmd === "stadiumvomitory";
+      const isShowcaseTransitConcourseCrowd = cmd === "showcasetransitconcoursecrowd";
+      if (!isManager && !isCluster && !isUna && !isOptimize && !isFloorplan && !isVga && !isSolarRadiation && !isWindCanyon && !isSolarCourtyard && !isEgressAnalyze && !isDaylightDepth && !isTowerCorePlan && !isParkingLayout && !isShowcaseTowerCorePlan && !isTrussFea && !isFunicularVault && !isTimberGridshell && !isTopoOptCantilever && !isEmbodiedCarbon && !isShowcaseFunicularVault && !isSabineRt60 && !isAuditoriumRaytrace && !isConcertHall && !isAcousticCanopy && !isShowcaseConcertHallAcoustics && !isWalkshedIsochrone && !isLandUseEntropy && !isTodMasterplan && !isTransitCorridor && !isShowcaseFifteenMinDistrict && !isAdaptiveShading && !isRoboticToolpath && !isKineticOrigamiFacade && !isRoboticTimberPavilion && !isShowcaseKineticFacadeTower && !isSocialForceCrowd && !isFruinLosAudit && !isTransitConcourse && !isStadiumVomitory && !isShowcaseTransitConcourseCrowd) return false;
       const parsedOpts: Record<string, string> = { ...(options ?? {}) };
       for (const match of rawArgs.matchAll(/([A-Za-z_][\w]*)=([^\s;]+)/g)) {
         const key = match[1] as string;
@@ -1806,6 +1816,10 @@ export default function App() {
         if (!registry.has("adaptive-facade-robotics")) {
           const afr = await import("./plugins/adaptiveFacadeRoboticsPlugin");
           registry.register(afr.adaptiveFacadeRoboticsPlugin);
+        }
+        if (!registry.has("crowd-pedsim")) {
+          const cps = await import("./plugins/crowdPedsimPlugin");
+          registry.register(cps.crowdPedsimPlugin);
         }
       };
       if (isManager) {
@@ -2075,6 +2089,10 @@ export default function App() {
         await loadShowcase("kinetic_facade_tower");
         return true;
       }
+      if (isShowcaseTransitConcourseCrowd) {
+        await loadShowcase("transit_concourse_crowd");
+        return true;
+      }
       if (isAdaptiveShading || isRoboticToolpath || isKineticOrigamiFacade || isRoboticTimberPavilion) {
         await registerOfficials();
         if (!registry.isEnabled("adaptive-facade-robotics")) {
@@ -2150,6 +2168,81 @@ export default function App() {
           "result",
           `RoboticTimberPavilion: cassetteCount ${r.cassetteCount}, totalCutLengthM ${r.totalCutLengthM.toFixed(2)}, ` +
             `timberVolumeM3 ${r.timberVolumeM3.toFixed(2)} — pavilion, utilization heatmap and toolpaths added to the scene.`,
+        );
+        return true;
+      }
+      if (isSocialForceCrowd || isFruinLosAudit || isTransitConcourse || isStadiumVomitory) {
+        await registerOfficials();
+        if (!registry.isEnabled("crowd-pedsim")) {
+          log("error", "Crowd & Pedestrian Simulation plug-in is disabled — enable it in the Plug-in Manager (PlugInManager).");
+          return true;
+        }
+        const cps = await import("./plugins/crowdPedsimPlugin");
+        if (isSocialForceCrowd) {
+          const r = cps.computeSocialForceCrowd({
+            hallW: optNum(["HallW", "Width"], 42),
+            hallD: optNum(["HallD", "Depth"], 30),
+            agentCount: Math.trunc(optNum(["Agents", "AgentCount"], 600)),
+            exitWidth: optNum(["ExitWidth"], 3.2),
+            steps: Math.trunc(optNum(["Steps"], 480)),
+          });
+          finishCreatedMesh(r.heatmapMesh, "Social Force Crowd Density Heatmap");
+          for (const curve of r.trajectories) finishCreatedCurve(curve, curve.name || "Agent Trajectory");
+          log(
+            "result",
+            `SocialForceCrowd: peakDensityPM2 ${r.peakDensityPM2.toFixed(2)}, meanSpeedMps ${r.meanSpeedMps.toFixed(2)}, ` +
+              `evacuationTimeS ${r.evacuationTimeS.toFixed(1)}, Fruin LOS ${r.fruinLosGrade} ` +
+              `— density heatmap and agent trajectories added to the scene.`,
+          );
+          return true;
+        }
+        if (isFruinLosAudit) {
+          const r = cps.computeFruinLosAudit({
+            occupants: Math.trunc(optNum(["Occupants"], 2400)),
+            corridorWidthM: optNum(["CorridorWidth", "CorridorWidthM"], 4.2),
+            exitCount: Math.trunc(optNum(["ExitCount", "Exits"], 6)),
+            exitWidthM: optNum(["ExitWidth", "ExitWidthM"], 1.8),
+            concourseAreaM2: optNum(["ConcourseArea", "ConcourseAreaM2"], 3600),
+          });
+          log(
+            "result",
+            `FruinLosAudit: densityPM2 ${r.densityPM2.toFixed(2)}, specificFlowPMMin ${r.specificFlowPMMin.toFixed(1)}, ` +
+              `clearanceTimeMin ${r.clearanceTimeMin.toFixed(1)}, Fruin LOS ${r.fruinLosCode}, NFPA 130 compliant ${r.nfpa130Compliant}.`,
+          );
+          return true;
+        }
+        if (isTransitConcourse) {
+          const r = cps.generateTransitConcourseHub({
+            length: optNum(["Length"], 120),
+            width: optNum(["Width"], 48),
+            height: optNum(["Height"], 9),
+            gateCount: Math.trunc(optNum(["Gates", "GateCount"], 12)),
+            agentCount: Math.trunc(optNum(["Agents", "AgentCount"], 900)),
+          });
+          finishCreatedMesh(r.mesh, "Transit Concourse Hub");
+          finishCreatedMesh(r.heatmapMesh, "Transit Concourse Density Heatmap");
+          for (const curve of r.trajectories) finishCreatedCurve(curve, curve.name || "Passenger Trajectory");
+          log(
+            "result",
+            `TransitConcourse: peakDensityPM2 ${r.peakDensityPM2.toFixed(2)}, evacuationTimeS ${r.evacuationTimeS.toFixed(1)}, ` +
+              `Fruin LOS ${r.fruinLosGrade} — concourse, heatmap and trajectories added to the scene.`,
+          );
+          return true;
+        }
+        const r = cps.generateStadiumVomitoryBowl({
+          outerRadius: optNum(["OuterRadius"], 90),
+          innerRadius: optNum(["InnerRadius"], 42),
+          tiers: Math.trunc(optNum(["Tiers"], 3)),
+          vomitories: Math.trunc(optNum(["Vomitories"], 16)),
+          occupants: Math.trunc(optNum(["Occupants"], 6000)),
+        });
+        finishCreatedMesh(r.mesh, "Stadium Vomitory Bowl");
+        finishCreatedMesh(r.heatmapMesh, "Stadium Egress Heatmap");
+        for (const curve of r.flowPaths) finishCreatedCurve(curve, curve.name || "Egress Flow Path");
+        log(
+          "result",
+          `StadiumVomitory: seatCount ${r.seatCount}, peakDensityPM2 ${r.peakDensityPM2.toFixed(2)}, ` +
+            `clearanceTimeMin ${r.clearanceTimeMin.toFixed(1)} — bowl, egress heatmap and flow paths added to the scene.`,
         );
         return true;
       }
@@ -8543,7 +8636,8 @@ export default function App() {
         name === "ShowcaseFunicularVault" ||
         name === "ShowcaseConcertHallAcoustics" ||
         name === "ShowcaseFifteenMinDistrict" ||
-        name === "ShowcaseKineticFacadeTower"
+        name === "ShowcaseKineticFacadeTower" ||
+        name === "ShowcaseTransitConcourseCrowd"
       ) {
         await loadShowcase(name);
         return;
@@ -8705,7 +8799,9 @@ export default function App() {
                                         ? "ShowcaseFifteenMinDistrict"
                                         : showcaseToken.toLowerCase() === "showcasekineticfacadetower"
                                           ? "ShowcaseKineticFacadeTower"
-                                          : null;
+                                          : showcaseToken.toLowerCase() === "showcasetransitconcoursecrowd"
+                                            ? "ShowcaseTransitConcourseCrowd"
+                                            : null;
       if (showcaseCmd) {
         log("command", text);
         setLastCommand(showcaseCmd);
@@ -8830,7 +8926,12 @@ export default function App() {
           pluginToken === "robotictoolpath" ||
           pluginToken === "kineticorigamifacade" ||
           pluginToken === "robotictimberpavilion" ||
-          pluginToken === "showcasekineticfacadetower"
+          pluginToken === "showcasekineticfacadetower" ||
+          pluginToken === "socialforcecrowd" ||
+          pluginToken === "fruinlosaudit" ||
+          pluginToken === "transitconcourse" ||
+          pluginToken === "stadiumvomitory" ||
+          pluginToken === "showcasetransitconcoursecrowd"
         ) {
           log("command", text);
           setLastCommand(showcaseToken);

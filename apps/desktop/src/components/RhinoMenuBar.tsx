@@ -73,6 +73,7 @@ const MENUS: MenuSpec[] = [
       { en: "Research: Concert Hall Acoustics (ODEON)", zh: "研究案例：音乐厅声学射线追踪", showcase: "concert_hall_acoustics", command: "ShowcaseConcertHallAcoustics" },
       { en: "Research: 15-Min TOD District (Moreno)", zh: "研究案例：15分钟生活圈 TOD 城区", showcase: "fifteen_min_district", command: "ShowcaseFifteenMinDistrict" },
       { en: "Research: Kinetic Origami Facade (ETH/ICD)", zh: "研究案例：自适应折纸幕墙与木构机器人", showcase: "kinetic_facade_tower", command: "ShowcaseKineticFacadeTower" },
+      { en: "Research: Transit Concourse Crowd (Helbing)", zh: "研究案例：交通枢纽社会力人群仿真", showcase: "transit_concourse_crowd", command: "ShowcaseTransitConcourseCrowd" },
       { en: "Options…", zh: "选项…", action: "options", shortcut: "Ctrl+," },
     ],
   },

@@ -267,9 +267,9 @@ describe("6 Official Plugins & PluginRegistry", () => {
   it("returning-user upgrade keeps acoustics-odeon enabled", () => { const r1 = freshRegistry(); const mit = pluginId(mitUnaPlugin); if (mit) setEnabledIn(r1, mit, false); try { (r1 as any).save?.() ?? (r1 as any).persist?.(); } catch { /* simulated upgrade below */ } const r2 = freshRegistry(); try { (r2 as any).load?.() ?? (r2 as any).restore?.(); } catch { /* ignore */ } expect(isEnabledIn(r2, ACOUSTICS_ODEON_PLUGIN_ID)).toBe(true); expect(ACOUSTICS_ODEON_PLUGIN_ID).toBe("acoustics-odeon"); });
 });
 
-describe("258==258 Catalog Parity & evaluateV9Node / evaluateGraphLocal", () => {
-  it("catalog has exactly 258 entries", () => { expect((buildCatalog() as any).length).toBe(258); });
-  it("catalog kinds are unique (258 unique)", () => { expect(new Set(catalogKinds()).size).toBe(258); });
+describe("262==262 Catalog Parity & evaluateV9Node / evaluateGraphLocal", () => {
+  it("catalog has exactly 262 entries", () => { expect((buildCatalog() as any).length).toBe(262); });
+  it("catalog kinds are unique (262 unique)", () => { expect(new Set(catalogKinds()).size).toBe(262); });
   it("all acoustics-odeon node kinds are in the catalog", () => { const cat = new Set(catalogKinds()); [...ACOUSTICS_ODEON_NODE_KINDS].forEach((k) => expect(cat.has(String(k))).toBe(true)); });
   it("all acoustics-odeon node kinds are in V9_NODE_KINDS", () => { [...ACOUSTICS_ODEON_NODE_KINDS].forEach((k) => expect(includesKind(V9_NODE_KINDS, String(k))).toBe(true)); });
   it("acoustics-odeon plugin defines exactly 4 node kinds", () => { expect((ACOUSTICS_ODEON_NODE_KINDS as any).length).toBe(4); });
@@ -293,7 +293,7 @@ describe("Frontend Wiring via ?raw", () => {
     expect(ACOUSTICS_ODEON_COMMANDS.length).toBe(4);
     ["SabineRT60", "AuditoriumRaytrace", "ConcertHall", "AcousticCanopy", "ShowcaseConcertHallAcoustics", "ExportGHX"].forEach((cmd) => expect(String(rawCommandsSource)).toContain(cmd));
   });
-  it("App source initialises enabled-plugin state with useState(8)", () => { expect(String(rawAppSource)).toContain("useState(8)"); });
+  it("App source initialises enabled-plugin state with useState(9)", () => { expect(String(rawAppSource)).toContain("useState(9)"); });
   it("App source references acoustics-odeon", () => { expect(String(rawAppSource)).toContain("acoustics-odeon"); });
   it("App source references ShowcaseConcertHallAcoustics", () => { expect(String(rawAppSource)).toContain("ShowcaseConcertHallAcoustics"); });
   it("App source references ExportGHX", () => { expect(String(rawAppSource)).toContain("ExportGHX"); });

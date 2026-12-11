@@ -132,6 +132,11 @@ export function PluginManagerModal({
         if (!cancelled) registry.register(mod.adaptiveFacadeRoboticsPlugin);
       })
       .catch(() => undefined);
+    void import("../plugins/crowdPedsimPlugin")
+      .then((mod) => {
+        if (!cancelled) registry.register(mod.crowdPedsimPlugin);
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
       unsubscribe();
@@ -473,6 +478,34 @@ export function PluginManagerModal({
                         style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px solid #39424f", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
                       >
                         Load Research Showcase (Kinetic Facade)
+                      </button>
+                    </div>
+                  ) : null}
+                  {m.id === "crowd-pedsim" ? (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
+                      <button
+                        type="button"
+                        data-testid="plugin-card-generate-transit-concourse"
+                        onClick={() => { onClose(); onRunCommand?.("TransitConcourse"); }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#1d4d66", color: "#fff", border: "1px solid #2f7496", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
+                      >
+                        <Zap size={14} /> Generate Transit Concourse Hub
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="plugin-card-generate-stadium-bowl"
+                        onClick={() => { onClose(); onRunCommand?.("StadiumVomitory"); }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#1d4d66", color: "#fff", border: "1px solid #2f7496", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
+                      >
+                        <Zap size={14} /> Generate Stadium Vomitory Bowl
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="plugin-card-load-concourse-crowd-showcase"
+                        onClick={() => { onClose(); (onLoadShowcase ? onLoadShowcase("transit_concourse_crowd") : onRunCommand?.("ShowcaseTransitConcourseCrowd")); }}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px solid #39424f", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
+                      >
+                        Load Research Showcase (Transit Crowd)
                       </button>
                     </div>
                   ) : null}

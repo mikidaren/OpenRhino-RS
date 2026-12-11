@@ -32,7 +32,8 @@ export type ShowcaseId =
   | "funicular_vault"
   | "concert_hall_acoustics"
   | "fifteen_min_district"
-  | "kinetic_facade_tower";
+  | "kinetic_facade_tower"
+  | "transit_concourse_crowd";
 
 /* ------------------------------------------------------------------ */
 /* Tiny graph builder so the four demos stay terse and wire-safe      */
@@ -1701,12 +1702,12 @@ export function buildFifteenMinDistrictShowcase(): BlueprintGraph {
     park_ratio: fv(0.22),
   });
   const todCol = coloured(b, "tod_color", 1200, "tod", "geometry", 186, 198, 212, "TodDistrictMassing");
-  const todPbr = pbr(b, "tod_pbr", 1350, todCol, "geometry", 0.9, 0.6, 0.05, "TodDistrictMassing");
+  const todPbr = pbr(b, "tod_pbr", 1350, todCol, "geometry", 1.0, 0.6, 0.05, "TodDistrictMassing");
   addViewport("vp_tod", "TodDistrictMassing", "Urban 15-Min", 186, 198, 212, todPbr);
 
   // Viridis walkshed heatmap emitted by the same node.
   const hmCol = coloured(b, "tod_heatmap_color", 1200, "tod", "heatmap", 34, 197, 94, "WalkshedIsochroneHeatmap");
-  const hmPbr = pbr(b, "tod_heatmap_pbr", 1350, hmCol, "geometry", 0.85, 0.5, 0, "WalkshedIsochroneHeatmap");
+  const hmPbr = pbr(b, "tod_heatmap_pbr", 1350, hmCol, "geometry", 1.0, 0.5, 0, "WalkshedIsochroneHeatmap");
   addViewport("vp_tod_heatmap", "WalkshedIsochroneHeatmap", "Analysis", 34, 197, 94, hmPbr);
 
   // output.curve: preview the greenway axes themselves.
@@ -1766,6 +1767,49 @@ export function buildKineticFacadeTowerShowcase(): BlueprintGraph {
   );
 }
 
+/* ===================================================================== */
+/* 18. Q-32B-Core Transit Concourse Crowd: solid.transit_concourse_hub    */
+/*     (concourse massing + Turbo crowd heatmap + pedestrian flows)       */
+/* ===================================================================== */
+
+export function buildTransitConcourseCrowdShowcase(): BlueprintGraph {
+  const b = createBuilder();
+  const vps: string[] = [];
+  const addViewport = (id: string, label: string, layer: string, r: number, g: number, bl: number, src: string): void => {
+    vps.push(viewport(b, id, 2400, label, label, layer, r, g, bl));
+    b.wire(src, "geometry", id, "geometry");
+  };
+
+  // Transit concourse hub (64 x 32 m, 12 m high, 6 gates, 72 agents).
+  b.node("concourse", "solid.transit_concourse_hub", 900, null, {
+    length: fv(64),
+    width: fv(32),
+    height: fv(12),
+    gate_count: iv(6),
+    agent_count: iv(72),
+  });
+  const concourseCol = coloured(b, "concourse_color", 1200, "concourse", "geometry", 120, 140, 160, "TransitConcourseHub");
+  const concoursePbr = pbr(b, "concourse_pbr", 1350, concourseCol, "geometry", 1.0, 0.58, 0.08, "TransitConcourseHub");
+  addViewport("vp_concourse", "TransitConcourseHub", "Crowd PedSim", 120, 140, 160, concoursePbr);
+
+  // Turbo crowd-density heatmap emitted by the same node.
+  const hmCol = coloured(b, "concourse_heatmap_color", 1200, "concourse", "heatmap", 200, 60, 30, "ConcourseCrowdHeatmap");
+  const hmPbr = pbr(b, "concourse_heatmap_pbr", 1350, hmCol, "geometry", 1.0, 0.9, 0, "ConcourseCrowdHeatmap");
+  addViewport("vp_concourse_heatmap", "ConcourseCrowdHeatmap", "Analysis", 200, 60, 30, hmPbr);
+
+  // output.curve: preview the pedestrian trajectories themselves.
+  b.node("vp_trajectories", "output.curve_preview", 2400, "CrowdTrajectories", {});
+  b.wire("concourse", "trajectories", "vp_trajectories", "curve");
+  vps.push("vp_trajectories");
+
+  b.execChain(vps);
+  return toGraph(
+    "showcase_v9_transit_concourse_crowd",
+    "Transit Concourse Crowd — a Q-32B-Core solid.transit_concourse_hub vaulted concourse (64 x 32 m, 6 gates, 72 agents) with its Turbo pedestrian-density heatmap and Helbing crowd trajectories previewed alongside.",
+    b,
+  );
+}
+
 export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
   switch (id) {
     case "kinetic":
@@ -1802,5 +1846,7 @@ export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
       return buildFifteenMinDistrictShowcase();
     case "kinetic_facade_tower":
       return buildKineticFacadeTowerShowcase();
+    case "transit_concourse_crowd":
+      return buildTransitConcourseCrowdShowcase();
   }
 }

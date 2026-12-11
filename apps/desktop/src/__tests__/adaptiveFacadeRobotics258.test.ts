@@ -261,12 +261,12 @@ describe("8 Official Plugins & PluginRegistry", () => {
   });
 });
 
-describe("258 == 258 Catalog Parity & evaluateV9Node / evaluateGraphLocal", () => {
-  it("builds a catalog of exactly 258 entries", () => {
-    expect(catalog().length).toBe(258);
+describe("262 == 262 Catalog Parity & evaluateV9Node / evaluateGraphLocal", () => {
+  it("builds a catalog of exactly 262 entries", () => {
+    expect(catalog().length).toBe(262);
   });
-  it("keeps all 258 catalog kinds unique", () => {
-    expect(new Set(catalog().map((entry: any) => entry.kind)).size).toBe(258);
+  it("keeps all 262 catalog kinds unique", () => {
+    expect(new Set(catalog().map((entry: any) => entry.kind)).size).toBe(262);
   });
   it("includes all four adaptive facade kinds in the catalog", () => {
     expect(NODE_KINDS.every((kind) => catalog().some((entry: any) => entry.kind === kind))).toBe(true);
@@ -336,8 +336,8 @@ describe("17th Showcase ShowcaseKineticFacadeTower & UI Wiring", () => {
   it("references the plugin id from the command layer", () => {
     expect(rawAppSource).toContain("adaptive-facade-robotics");
   });
-  it("initializes the plugin manager with useState(8)", () => {
-    expect(rawAppSource).toContain("useState(8)");
+  it("initializes the plugin manager with useState(9)", () => {
+    expect(rawAppSource).toContain("useState(9)");
   });
   it("lists ShowcaseKineticFacadeTower in the Rhino menu bar", () => {
     expect(rawMenuSource).toContain("ShowcaseKineticFacadeTower");

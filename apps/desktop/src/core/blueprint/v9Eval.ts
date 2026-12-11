@@ -125,6 +125,12 @@ import {
   generateKineticOrigamiFacade,
   generateRoboticTimberPavilion,
 } from "../../plugins/adaptiveFacadeRoboticsPlugin";
+import {
+  computeSocialForceCrowd,
+  computeFruinLosAudit,
+  generateTransitConcourseHub,
+  generateStadiumVomitoryBowl,
+} from "../../plugins/crowdPedsimPlugin";
 
 /* ===================================================================== */
 /* Pin accessors over a resolved-input record                            */
@@ -4307,6 +4313,77 @@ function roboticTimberPavilionOutputs(inputs: Inputs): Record<string, PinValue> 
   };
 }
 
+function socialForceCrowdOutputs(inputs: Inputs): Record<string, PinValue> {
+  const r = computeSocialForceCrowd({
+    hallW: num(inputs, "hall_w", 40),
+    hallD: num(inputs, "hall_d", 24),
+    agentCount: int(inputs, "agent_count", 60),
+    exitWidth: num(inputs, "exit_width", 4),
+    steps: int(inputs, "steps", 50),
+  });
+  return {
+    peak_density_p_m2: fv(r.peakDensityPM2),
+    mean_speed_mps: fv(r.meanSpeedMps),
+    evacuation_time_s: fv(r.evacuationTimeS),
+    fruin_los_grade: iv(r.fruinLosGrade),
+    heatmap: { kind: "Geometry", value: r.heatmapMesh },
+    trajectories: { kind: "CurveList", value: r.trajectories },
+  };
+}
+
+function fruinLosAuditOutputs(inputs: Inputs): Record<string, PinValue> {
+  const r = computeFruinLosAudit({
+    occupants: int(inputs, "occupants", 1800),
+    corridorWidthM: num(inputs, "corridor_width_m", 6),
+    exitCount: int(inputs, "exit_count", 4),
+    exitWidthM: num(inputs, "exit_width_m", 2.2),
+    concourseAreaM2: num(inputs, "concourse_area_m2", 2400),
+  });
+  return {
+    density_p_m2: fv(r.densityPM2),
+    specific_flow_p_m_min: fv(r.specificFlowPMMin),
+    clearance_time_min: fv(r.clearanceTimeMin),
+    fruin_los_code: iv(r.fruinLosCode),
+    nfpa130_compliant: fv(r.nfpa130Compliant),
+  };
+}
+
+function transitConcourseHubOutputs(inputs: Inputs): Record<string, PinValue> {
+  const r = generateTransitConcourseHub({
+    length: num(inputs, "length", 64),
+    width: num(inputs, "width", 32),
+    height: num(inputs, "height", 12),
+    gateCount: int(inputs, "gate_count", 6),
+    agentCount: int(inputs, "agent_count", 72),
+  });
+  return {
+    geometry: { kind: "Geometry", value: r.mesh },
+    heatmap: { kind: "Geometry", value: r.heatmapMesh },
+    trajectories: { kind: "CurveList", value: r.trajectories },
+    peak_density_p_m2: fv(r.peakDensityPM2),
+    evacuation_time_s: fv(r.evacuationTimeS),
+    fruin_los_grade: iv(r.fruinLosGrade),
+  };
+}
+
+function stadiumVomitoryBowlOutputs(inputs: Inputs): Record<string, PinValue> {
+  const r = generateStadiumVomitoryBowl({
+    outerRadius: num(inputs, "outer_radius", 48),
+    innerRadius: num(inputs, "inner_radius", 24),
+    tiers: int(inputs, "tiers", 10),
+    vomitories: int(inputs, "vomitories", 8),
+    occupants: int(inputs, "occupants", 6000),
+  });
+  return {
+    geometry: { kind: "Geometry", value: r.mesh },
+    heatmap: { kind: "Geometry", value: r.heatmapMesh },
+    flow_paths: { kind: "CurveList", value: r.flowPaths },
+    clearance_time_min: fv(r.clearanceTimeMin),
+    peak_density_p_m2: fv(r.peakDensityPM2),
+    seat_count: iv(r.seatCount),
+  };
+}
+
 export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "solid.boolean_split", "solid.chamfer_edge", "solid.ellipsoid", "solid.fillet_edge",
   "solid.pyramid", "solid.shell", "solid.tcone", "solid.tube",
@@ -4357,9 +4434,12 @@ export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "solid.tod_district_masterplan", "solid.transit_corridor_blocks",
   "math.adaptive_shading_solar", "math.robotic_timber_toolpath",
   "solid.kinetic_origami_facade", "solid.robotic_timber_pavilion",
+  "math.social_force_crowd", "math.fruin_los_audit",
+  "solid.transit_concourse_hub", "solid.stadium_vomitory_bowl",
 ]);
 
 export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, PinValue> | null {
+  inputs ??= {};
   if (!V9_NODE_KINDS.has(kind)) return null;
   switch (kind) {
     /* ---- 13 synced R6 nodes ---- */
@@ -5011,6 +5091,15 @@ export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, Pin
       return kineticOrigamiFacadeOutputs(inputs);
     case "solid.robotic_timber_pavilion":
       return roboticTimberPavilionOutputs(inputs);
+    /* ---- Q-32B-Core: Crowd PedSim (262-node parity) ---- */
+    case "math.social_force_crowd":
+      return socialForceCrowdOutputs(inputs);
+    case "math.fruin_los_audit":
+      return fruinLosAuditOutputs(inputs);
+    case "solid.transit_concourse_hub":
+      return transitConcourseHubOutputs(inputs);
+    case "solid.stadium_vomitory_bowl":
+      return stadiumVomitoryBowlOutputs(inputs);
     default:
       return null;
   }

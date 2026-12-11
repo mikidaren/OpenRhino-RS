@@ -3202,6 +3202,81 @@ export function buildCatalog(): NodeSpec[] {
         outp("timber_volume_m3", "Float", fv(0)),
       ],
     ),
+    spec(
+      "math.social_force_crowd", "Helbing Social Force Crowd", "Math", true,
+      "Deterministic Helbing & Molnar 1995 social-force crowd simulation of pedestrians evacuating a hall through an exit, emitting peak density, mean speed, evacuation time, the Fruin LOS grade, a Turbo density heatmap and representative trajectories.",
+      [
+        inp("hall_w", "Float", fv(40)),
+        inp("hall_d", "Float", fv(24)),
+        inp("agent_count", "Int", iv(60)),
+        inp("exit_width", "Float", fv(4)),
+        inp("steps", "Int", iv(50)),
+      ],
+      [
+        outp("peak_density_p_m2", "Float", fv(0)),
+        outp("mean_speed_mps", "Float", fv(0)),
+        outp("evacuation_time_s", "Float", fv(0)),
+        outp("fruin_los_grade", "Int", iv(0)),
+        outp("heatmap", "Geometry", emptyGeometryPin()),
+        outp("trajectories", "CurveList", { kind: "CurveList", value: [] }),
+      ],
+    ),
+    spec(
+      "math.fruin_los_audit", "Fruin LOS & NFPA 130 Audit", "Math", true,
+      "Fruin 1971 pedestrian LOS and NFPA 130 egress audit for occupants in a concourse served by exits along a corridor, emitting density, specific flow, clearance time, the Fruin LOS code and NFPA 130 compliance (1 = compliant within 4 min).",
+      [
+        inp("occupants", "Int", iv(1800)),
+        inp("corridor_width_m", "Float", fv(6)),
+        inp("exit_count", "Int", iv(4)),
+        inp("exit_width_m", "Float", fv(2.2)),
+        inp("concourse_area_m2", "Float", fv(2400)),
+      ],
+      [
+        outp("density_p_m2", "Float", fv(0)),
+        outp("specific_flow_p_m_min", "Float", fv(0)),
+        outp("clearance_time_min", "Float", fv(0)),
+        outp("fruin_los_code", "Int", iv(0)),
+        outp("nfpa130_compliant", "Float", fv(0)),
+      ],
+    ),
+    spec(
+      "solid.transit_concourse_hub", "Transit Concourse Crowd Hub", "Solid", true,
+      "Vaulted transit concourse hall with kiosks, escalator piers and gate portals dressed with the Helbing social-force crowd simulation, emitting geometry, a Turbo density heatmap, trajectories, peak density, evacuation time and the Fruin LOS grade.",
+      [
+        inp("length", "Float", fv(64)),
+        inp("width", "Float", fv(32)),
+        inp("height", "Float", fv(12)),
+        inp("gate_count", "Int", iv(6)),
+        inp("agent_count", "Int", iv(72)),
+      ],
+      [
+        outp("geometry", "Geometry", emptyGeometryPin()),
+        outp("heatmap", "Geometry", emptyGeometryPin()),
+        outp("trajectories", "CurveList", { kind: "CurveList", value: [] }),
+        outp("peak_density_p_m2", "Float", fv(0)),
+        outp("evacuation_time_s", "Float", fv(0)),
+        outp("fruin_los_grade", "Int", iv(0)),
+      ],
+    ),
+    spec(
+      "solid.stadium_vomitory_bowl", "Stadium Vomitory Egress Bowl", "Solid", true,
+      "Tiered radial stadium seating bowl with vomitory portals, driven by the Fruin/NFPA audit for occupants, emitting geometry, a Viridis clearance heatmap, radial flow paths, clearance time, peak density and seat count.",
+      [
+        inp("outer_radius", "Float", fv(48)),
+        inp("inner_radius", "Float", fv(24)),
+        inp("tiers", "Int", iv(10)),
+        inp("vomitories", "Int", iv(8)),
+        inp("occupants", "Int", iv(6000)),
+      ],
+      [
+        outp("geometry", "Geometry", emptyGeometryPin()),
+        outp("heatmap", "Geometry", emptyGeometryPin()),
+        outp("flow_paths", "CurveList", { kind: "CurveList", value: [] }),
+        outp("clearance_time_min", "Float", fv(0)),
+        outp("peak_density_p_m2", "Float", fv(0)),
+        outp("seat_count", "Int", iv(0)),
+      ],
+    ),
   ];
 }
 

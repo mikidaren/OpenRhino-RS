@@ -184,6 +184,9 @@ export function buildSceneMesh(args: {
   let transparent = false;
   let opacity = 1;
   let depthWrite = true;
+  let polygonOffset = false;
+  let polygonOffsetFactor = 0;
+  let polygonOffsetUnits = 0;
   let wireframe = false;
   let castShadow = false;
   let receiveShadow = false;
@@ -300,6 +303,18 @@ export function buildSceneMesh(args: {
        glossy. */
     roughness = 0.9;
     metalness = 0.0;
+    /* Keep scientific heatmaps opaque in normal modes (shaded / rendered /
+       concept / wireframe) with negative polygonOffset so they never enter
+       Three.js's transparent sort queue or get overpainted by taller
+       semi-transparent architectural meshes. Ghosted/X-Ray stay translucent. */
+    if (displayMode !== "ghosted" && displayMode !== "xray") {
+      transparent = false;
+      opacity = 1;
+      depthWrite = true;
+      polygonOffset = true;
+      polygonOffsetFactor = -2;
+      polygonOffsetUnits = -2;
+    }
   }
   if (displayMode === "xray" && !isLocked) {
     /* keep pre-lift below via lerp after mode colour chosen */
@@ -323,6 +338,9 @@ export function buildSceneMesh(args: {
         transparent,
         opacity,
         depthWrite,
+        polygonOffset,
+        polygonOffsetFactor,
+        polygonOffsetUnits,
         vertexColors: useVertexColors,
         emissive: isSelected ? new THREE.Color(SELECTION_YELLOW) : new THREE.Color(0x000000),
         emissiveIntensity: isSelected ? 0.22 : 0,

@@ -18,8 +18,8 @@ use openrhino_geom::{
     attractor_field_weights, clash_detect_meshes, code_stair_run_mesh,
     compute_adaptive_shading_solar, compute_auditorium_raytrace, compute_axial_analysis,
     compute_daylight_depth, compute_egress_dijkstra, compute_embodied_carbon_lca,
-    compute_isochrone_walkshed, compute_land_use_entropy, compute_robotic_timber_toolpath,
-    compute_sabine_eyring_rt60,
+    compute_fruin_los_audit, compute_isochrone_walkshed, compute_land_use_entropy,
+    compute_robotic_timber_toolpath, compute_sabine_eyring_rt60, compute_social_force_crowd,
     compute_solar_position,
     compute_solar_radiation_grid, compute_thrust_network_vault, compute_truss_fea_3d,
     compute_utci_comfort,
@@ -29,9 +29,10 @@ use openrhino_geom::{
     dispatch_by_pattern, generate_acoustic_canopy_array, generate_commercial_cluster,
     generate_commercial_floorplan, generate_concert_hall_shell,
     generate_core_floorplan, generate_funicular_vault_shell, generate_kinetic_origami_facade,
-    generate_parking_layout, generate_robotic_timber_pavilion,
-    generate_solar_courtyard, generate_timber_gridshell, generate_tod_district_masterplan,
-    generate_topo_opt_cantilever, generate_transit_corridor_blocks, generate_wind_streamlines,
+    generate_parking_layout, generate_robotic_timber_pavilion, generate_solar_courtyard,
+    generate_stadium_vomitory_bowl, generate_timber_gridshell, generate_tod_district_masterplan,
+    generate_topo_opt_cantilever, generate_transit_concourse_hub, generate_transit_corridor_blocks,
+    generate_wind_streamlines,
     geodesic_dome_mesh, hex_grid_curves,
     hydrostatics_report, jitter_list,
     kinetic_louvre_facade_mesh, maelstrom_mesh, make_2d_projection, make_box,
@@ -2564,6 +2565,111 @@ impl<'a> Evaluator<'a> {
                     ),
                 ]
             }
+            "math.social_force_crowd" => {
+                let hall_w = positive_or(self.in_f64(node, "hall_w"), 40.0);
+                let hall_d = positive_or(self.in_f64(node, "hall_d"), 24.0);
+                let agent_count = clamp_usize(self.in_i64(node, "agent_count"), 8, 200);
+                let exit_width = positive_or(self.in_f64(node, "exit_width"), 4.0);
+                let steps = clamp_usize(self.in_i64(node, "steps"), 10, 120);
+                let report =
+                    compute_social_force_crowd(hall_w, hall_d, agent_count, exit_width, steps);
+                vec![
+                    out(
+                        "peak_density_p_m2",
+                        PinValue::Float(report.peak_density_p_m2),
+                    ),
+                    out("mean_speed_mps", PinValue::Float(report.mean_speed_mps)),
+                    out(
+                        "evacuation_time_s",
+                        PinValue::Float(report.evacuation_time_s),
+                    ),
+                    out("fruin_los_grade", PinValue::Int(report.fruin_los_grade)),
+                    out("heatmap", PinValue::Geometry(report.heatmap_mesh)),
+                    out("trajectories", PinValue::CurveList(report.trajectories)),
+                ]
+            }
+            "math.fruin_los_audit" => {
+                let occupants = clamp_usize(self.in_i64(node, "occupants"), 0, 1_000_000);
+                let corridor_width_m = positive_or(self.in_f64(node, "corridor_width_m"), 6.0);
+                let exit_count = clamp_usize(self.in_i64(node, "exit_count"), 1, 64);
+                let exit_width_m = positive_or(self.in_f64(node, "exit_width_m"), 2.2);
+                let concourse_area_m2 =
+                    positive_or(self.in_f64(node, "concourse_area_m2"), 2400.0);
+                let report = compute_fruin_los_audit(
+                    occupants,
+                    corridor_width_m,
+                    exit_count,
+                    exit_width_m,
+                    concourse_area_m2,
+                );
+                vec![
+                    out("density_p_m2", PinValue::Float(report.density_p_m2)),
+                    out(
+                        "specific_flow_p_m_min",
+                        PinValue::Float(report.specific_flow_p_m_min),
+                    ),
+                    out(
+                        "clearance_time_min",
+                        PinValue::Float(report.clearance_time_min),
+                    ),
+                    out("fruin_los_code", PinValue::Int(report.fruin_los_code)),
+                    out(
+                        "nfpa130_compliant",
+                        PinValue::Float(report.nfpa130_compliant),
+                    ),
+                ]
+            }
+            "solid.transit_concourse_hub" => {
+                let length = positive_or(self.in_f64(node, "length"), 64.0);
+                let width = positive_or(self.in_f64(node, "width"), 32.0);
+                let height = positive_or(self.in_f64(node, "height"), 12.0);
+                let gate_count = clamp_usize(self.in_i64(node, "gate_count"), 1, 12);
+                let agent_count = clamp_usize(self.in_i64(node, "agent_count"), 8, 200);
+                let result =
+                    generate_transit_concourse_hub(length, width, height, gate_count, agent_count);
+                vec![
+                    out("geometry", PinValue::Geometry(result.mesh)),
+                    out("heatmap", PinValue::Geometry(result.heatmap_mesh)),
+                    out("trajectories", PinValue::CurveList(result.trajectories)),
+                    out(
+                        "peak_density_p_m2",
+                        PinValue::Float(result.peak_density_p_m2),
+                    ),
+                    out(
+                        "evacuation_time_s",
+                        PinValue::Float(result.evacuation_time_s),
+                    ),
+                    out("fruin_los_grade", PinValue::Int(result.fruin_los_grade)),
+                ]
+            }
+            "solid.stadium_vomitory_bowl" => {
+                let outer_radius = positive_or(self.in_f64(node, "outer_radius"), 48.0);
+                let inner_radius = positive_or(self.in_f64(node, "inner_radius"), 24.0);
+                let tiers = clamp_usize(self.in_i64(node, "tiers"), 1, 16);
+                let vomitories = clamp_usize(self.in_i64(node, "vomitories"), 1, 16);
+                let occupants = clamp_usize(self.in_i64(node, "occupants"), 0, 1_000_000);
+                let result = generate_stadium_vomitory_bowl(
+                    outer_radius,
+                    inner_radius,
+                    tiers,
+                    vomitories,
+                    occupants,
+                );
+                vec![
+                    out("geometry", PinValue::Geometry(result.mesh)),
+                    out("heatmap", PinValue::Geometry(result.heatmap_mesh)),
+                    out("flow_paths", PinValue::CurveList(result.flow_paths)),
+                    out(
+                        "clearance_time_min",
+                        PinValue::Float(result.clearance_time_min),
+                    ),
+                    out(
+                        "peak_density_p_m2",
+                        PinValue::Float(result.peak_density_p_m2),
+                    ),
+                    out("seat_count", PinValue::Int(result.seat_count)),
+                ]
+            }
             _ => return None,
         };
         Some(outputs)
@@ -5009,5 +5115,118 @@ mod tests {
         }
         assert!(float_pin("solid.robotic_timber_pavilion", params.clone(), "total_cut_length_m") > 0.0);
         assert!(float_pin("solid.robotic_timber_pavilion", params, "timber_volume_m3") > 0.0);
+    }
+
+    #[test]
+    fn q32a_social_force_crowd_evaluates() {
+        let params = vec![
+            ("hall_w", PinValue::Float(40.0)),
+            ("hall_d", PinValue::Float(24.0)),
+            ("agent_count", PinValue::Int(60)),
+            ("exit_width", PinValue::Float(4.0)),
+            ("steps", PinValue::Int(50)),
+        ];
+        assert!(float_pin("math.social_force_crowd", params.clone(), "peak_density_p_m2") > 0.0);
+        let mean_speed = float_pin("math.social_force_crowd", params.clone(), "mean_speed_mps");
+        assert!(mean_speed > 0.0 && mean_speed <= 2.2, "mean_speed {mean_speed}");
+        assert!(float_pin("math.social_force_crowd", params.clone(), "evacuation_time_s") > 0.0);
+        match eval_pin("math.social_force_crowd", params.clone(), "fruin_los_grade") {
+            PinValue::Int(grade) => assert!((1..=6).contains(&grade), "grade {grade}"),
+            other => panic!("fruin_los_grade gave {other:?}"),
+        }
+        match eval_pin("math.social_force_crowd", params.clone(), "heatmap") {
+            PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
+            other => panic!("heatmap gave {other:?}"),
+        }
+        match eval_pin("math.social_force_crowd", params, "trajectories") {
+            PinValue::CurveList(curves) => {
+                assert_eq!(curves.len(), 12);
+                assert!(curves.iter().all(|c| c.points.len() >= 2));
+            }
+            other => panic!("trajectories gave {other:?}"),
+        }
+    }
+
+    #[test]
+    fn q32a_fruin_los_audit_evaluates() {
+        let params = vec![
+            ("occupants", PinValue::Int(1800)),
+            ("corridor_width_m", PinValue::Float(6.0)),
+            ("exit_count", PinValue::Int(4)),
+            ("exit_width_m", PinValue::Float(2.2)),
+            ("concourse_area_m2", PinValue::Float(2400.0)),
+        ];
+        let density = float_pin("math.fruin_los_audit", params.clone(), "density_p_m2");
+        assert!((density - 0.75).abs() < 1e-9, "density {density}");
+        let specific_flow =
+            float_pin("math.fruin_los_audit", params.clone(), "specific_flow_p_m_min");
+        assert!(specific_flow > 0.0 && specific_flow <= 82.0, "specific_flow {specific_flow}");
+        assert!(float_pin("math.fruin_los_audit", params.clone(), "clearance_time_min") > 0.0);
+        match eval_pin("math.fruin_los_audit", params.clone(), "fruin_los_code") {
+            PinValue::Int(code) => assert!((1..=6).contains(&code), "code {code}"),
+            other => panic!("fruin_los_code gave {other:?}"),
+        }
+        let compliant = float_pin("math.fruin_los_audit", params, "nfpa130_compliant");
+        assert!(compliant == 0.0 || compliant == 1.0, "nfpa130_compliant {compliant}");
+    }
+
+    #[test]
+    fn q32a_transit_concourse_hub_evaluates() {
+        let params = vec![
+            ("length", PinValue::Float(64.0)),
+            ("width", PinValue::Float(32.0)),
+            ("height", PinValue::Float(12.0)),
+            ("gate_count", PinValue::Int(6)),
+            ("agent_count", PinValue::Int(72)),
+        ];
+        let geometry = eval_mesh("solid.transit_concourse_hub", params.clone());
+        assert!(geometry.triangle_count() > 0);
+        match eval_pin("solid.transit_concourse_hub", params.clone(), "heatmap") {
+            PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
+            other => panic!("heatmap gave {other:?}"),
+        }
+        match eval_pin("solid.transit_concourse_hub", params.clone(), "trajectories") {
+            PinValue::CurveList(curves) => {
+                assert_eq!(curves.len(), 12);
+                assert!(curves.iter().all(|c| c.points.len() >= 2));
+            }
+            other => panic!("trajectories gave {other:?}"),
+        }
+        assert!(float_pin("solid.transit_concourse_hub", params.clone(), "peak_density_p_m2") > 0.0);
+        assert!(float_pin("solid.transit_concourse_hub", params.clone(), "evacuation_time_s") > 0.0);
+        match eval_pin("solid.transit_concourse_hub", params, "fruin_los_grade") {
+            PinValue::Int(grade) => assert!((1..=6).contains(&grade), "grade {grade}"),
+            other => panic!("fruin_los_grade gave {other:?}"),
+        }
+    }
+
+    #[test]
+    fn q32a_stadium_vomitory_bowl_evaluates() {
+        let params = vec![
+            ("outer_radius", PinValue::Float(48.0)),
+            ("inner_radius", PinValue::Float(24.0)),
+            ("tiers", PinValue::Int(10)),
+            ("vomitories", PinValue::Int(8)),
+            ("occupants", PinValue::Int(6000)),
+        ];
+        let geometry = eval_mesh("solid.stadium_vomitory_bowl", params.clone());
+        assert!(geometry.triangle_count() > 0);
+        match eval_pin("solid.stadium_vomitory_bowl", params.clone(), "heatmap") {
+            PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
+            other => panic!("heatmap gave {other:?}"),
+        }
+        match eval_pin("solid.stadium_vomitory_bowl", params.clone(), "flow_paths") {
+            PinValue::CurveList(curves) => {
+                assert_eq!(curves.len(), 8);
+                assert!(curves.iter().all(|c| c.points.len() >= 2));
+            }
+            other => panic!("flow_paths gave {other:?}"),
+        }
+        assert!(float_pin("solid.stadium_vomitory_bowl", params.clone(), "clearance_time_min") > 0.0);
+        assert!(float_pin("solid.stadium_vomitory_bowl", params.clone(), "peak_density_p_m2") > 0.0);
+        match eval_pin("solid.stadium_vomitory_bowl", params, "seat_count") {
+            PinValue::Int(count) => assert!(count > 0, "seat_count {count}"),
+            other => panic!("seat_count gave {other:?}"),
+        }
     }
 }

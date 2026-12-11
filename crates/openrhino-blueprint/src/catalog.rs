@@ -2804,6 +2804,23 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             "Pure node generating a robotic segmented timber pavilion (openrhino_geom::adaptive_facade_v9::generate_robotic_timber_pavilion): a double-curved cassette shell of rings x sectors timber cassettes with perimeter ribs and base pedestals, emitting geometry, a Viridis mitre-complexity heatmap, inset CNC kerf toolpaths, cassette count, total cut length and timber volume.",
             vec![input("span_x", Float, f(22.0)), input("span_y", Float, f(16.0)), input("rise", Float, f(5.8)), input("rings", Int, i(4)), input("sectors", Int, i(12))],
             vec![output("geometry", Geometry, empty_geometry()), output("heatmap", Geometry, empty_geometry()), output("toolpaths", CurveList, empty_curve_list()), output("cassette_count", Int, i(0)), output("total_cut_length_m", Float, f(0.0)), output("timber_volume_m3", Float, f(0.0))]),
+        // ---- Crowd Dynamics & Evacuation Q-32A2 (pure) ----------------------
+        spec("math.social_force_crowd", "Helbing Social Force Crowd", NodeCategory::Math, true,
+            "Pure node computing a deterministic Helbing & Molnar 1995 social-force crowd simulation (openrhino_geom::crowd_pedsim_v9::compute_social_force_crowd) of agent_count pedestrians evacuating a hall_w x hall_d hall through an exit_width exit over steps timesteps, emitting peak density, mean speed, evacuation time, the Fruin LOS grade, a Turbo density heatmap and representative trajectories.",
+            vec![input("hall_w", Float, f(40.0)), input("hall_d", Float, f(24.0)), input("agent_count", Int, i(60)), input("exit_width", Float, f(4.0)), input("steps", Int, i(50))],
+            vec![output("peak_density_p_m2", Float, f(0.0)), output("mean_speed_mps", Float, f(0.0)), output("evacuation_time_s", Float, f(0.0)), output("fruin_los_grade", Int, i(0)), output("heatmap", Geometry, empty_geometry()), output("trajectories", CurveList, empty_curve_list())]),
+        spec("math.fruin_los_audit", "Fruin LOS & NFPA 130 Audit", NodeCategory::Math, true,
+            "Pure node computing a Fruin 1971 pedestrian LOS and NFPA 130 egress audit (openrhino_geom::crowd_pedsim_v9::compute_fruin_los_audit) for occupants in a concourse_area_m2 concourse served by exit_count exits of exit_width_m along a corridor_width_m corridor, emitting density, specific flow, clearance time, the Fruin LOS code and NFPA 130 compliance (1 = compliant within 4 min).",
+            vec![input("occupants", Int, i(1800)), input("corridor_width_m", Float, f(6.0)), input("exit_count", Int, i(4)), input("exit_width_m", Float, f(2.2)), input("concourse_area_m2", Float, f(2400.0))],
+            vec![output("density_p_m2", Float, f(0.0)), output("specific_flow_p_m_min", Float, f(0.0)), output("clearance_time_min", Float, f(0.0)), output("fruin_los_code", Int, i(0)), output("nfpa130_compliant", Float, f(0.0))]),
+        spec("solid.transit_concourse_hub", "Transit Concourse Crowd Hub", Solid, true,
+            "Pure node generating a transit concourse crowd hub (openrhino_geom::crowd_pedsim_v9::generate_transit_concourse_hub): a vaulted concourse hall with kiosks, escalator piers and gate portals dressed with the Helbing social-force crowd simulation, emitting geometry, a Turbo density heatmap, trajectories, peak density, evacuation time and the Fruin LOS grade.",
+            vec![input("length", Float, f(64.0)), input("width", Float, f(32.0)), input("height", Float, f(12.0)), input("gate_count", Int, i(6)), input("agent_count", Int, i(72))],
+            vec![output("geometry", Geometry, empty_geometry()), output("heatmap", Geometry, empty_geometry()), output("trajectories", CurveList, empty_curve_list()), output("peak_density_p_m2", Float, f(0.0)), output("evacuation_time_s", Float, f(0.0)), output("fruin_los_grade", Int, i(0))]),
+        spec("solid.stadium_vomitory_bowl", "Stadium Vomitory Egress Bowl", Solid, true,
+            "Pure node generating a stadium vomitory egress bowl (openrhino_geom::crowd_pedsim_v9::generate_stadium_vomitory_bowl): a tiered radial seating bowl between inner_radius and outer_radius with vomitory portals, driven by the Fruin/NFPA audit for occupants, emitting geometry, a Viridis clearance heatmap, radial flow paths, clearance time, peak density and seat count.",
+            vec![input("outer_radius", Float, f(48.0)), input("inner_radius", Float, f(24.0)), input("tiers", Int, i(10)), input("vomitories", Int, i(8)), input("occupants", Int, i(6000))],
+            vec![output("geometry", Geometry, empty_geometry()), output("heatmap", Geometry, empty_geometry()), output("flow_paths", CurveList, empty_curve_list()), output("clearance_time_min", Float, f(0.0)), output("peak_density_p_m2", Float, f(0.0)), output("seat_count", Int, i(0))]),
     ]
 }
 
@@ -2825,7 +2842,7 @@ mod tests {
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 258);
+        assert_eq!(catalog.len(), 262);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -3941,7 +3958,7 @@ mod tests {
     #[test]
     fn q24a_una_space_syntax_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 258);
+        assert_eq!(catalog.len(), 262);
         for (kind, title, category) in [
             ("math.una_reach_gravity", "UNA Reach & Gravity", NodeCategory::Math),
             ("math.una_betweenness", "UNA Pedestrian Betweenness", NodeCategory::Math),
@@ -4075,7 +4092,7 @@ mod tests {
     #[test]
     fn q26a_microclimate_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 258);
+        assert_eq!(catalog.len(), 262);
         for (kind, title, category) in [
             ("math.tregenza_sky_dome", "Tregenza Sky Dome", NodeCategory::Math),
             ("math.solar_radiation_grid", "Annual Solar Radiation", NodeCategory::Math),
@@ -4179,7 +4196,7 @@ mod tests {
     #[test]
     fn q27a_building_code_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 258);
+        assert_eq!(catalog.len(), 262);
         for (kind, title, category) in [
             ("math.egress_dijkstra", "Fire Egress Travel Distance", NodeCategory::Math),
             ("math.daylight_depth_check", "Perimeter Daylight Zone", NodeCategory::Math),
@@ -4274,7 +4291,7 @@ mod tests {
     #[test]
     fn q28a_structural_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 258);
+        assert_eq!(catalog.len(), 262);
         for (kind, title, category) in [
             ("math.truss_fea_3d", "3D Truss Linear FEA", NodeCategory::Math),
             ("math.thrust_network_vault", "ETH Thrust Network Vault", NodeCategory::Math),
@@ -4420,7 +4437,7 @@ mod tests {
     #[test]
     fn q29a_acoustics_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 258);
+        assert_eq!(catalog.len(), 262);
         for (kind, title, category) in [
             ("math.sabine_eyring_rt60", "Sabine & Eyring RT60", NodeCategory::Math),
             ("math.auditorium_raytrace", "Auditorium Image-Source Raytrace", NodeCategory::Math),
@@ -4536,7 +4553,7 @@ mod tests {
     #[test]
     fn q30a_urban15_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 258);
+        assert_eq!(catalog.len(), 262);
         for (kind, title, category) in [
             ("math.isochrone_walkshed", "15-Min Walkshed Isochrone", NodeCategory::Math),
             ("math.land_use_entropy", "Shannon Land-Use Diversity & 15-Min Score", NodeCategory::Math),
@@ -4654,7 +4671,7 @@ mod tests {
     #[test]
     fn q31a_adaptive_facade_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 258);
+        assert_eq!(catalog.len(), 262);
         for (kind, title, category) in [
             ("math.adaptive_shading_solar", "Adaptive Facade Solar Shading", NodeCategory::Math),
             ("math.robotic_timber_toolpath", "6-Axis Robotic Timber CNC Toolpath", NodeCategory::Math),
@@ -4763,6 +4780,119 @@ mod tests {
                 ("cassette_count", PinType::Int),
                 ("total_cut_length_m", PinType::Float),
                 ("timber_volume_m3", PinType::Float),
+            ]
+        );
+    }
+
+    #[test]
+    fn q32a_crowd_pedsim_catalog_specs() {
+        let catalog = node_catalog();
+        assert_eq!(catalog.len(), 262);
+        for (kind, title, category) in [
+            ("math.social_force_crowd", "Helbing Social Force Crowd", NodeCategory::Math),
+            ("math.fruin_los_audit", "Fruin LOS & NFPA 130 Audit", NodeCategory::Math),
+            ("solid.transit_concourse_hub", "Transit Concourse Crowd Hub", NodeCategory::Solid),
+            ("solid.stadium_vomitory_bowl", "Stadium Vomitory Egress Bowl", NodeCategory::Solid),
+        ] {
+            let spec = find(&catalog, kind);
+            assert!(spec.is_pure, "{kind}");
+            assert_eq!(spec.category, category, "{kind}");
+            assert_eq!(spec.title, title, "{kind}");
+        }
+    }
+
+    #[test]
+    fn q32a_crowd_pedsim_pin_shapes_and_defaults() {
+        let catalog = node_catalog();
+
+        let crowd = find(&catalog, "math.social_force_crowd");
+        assert_eq!(
+            crowd.inputs.iter().map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone())).collect::<Vec<_>>(),
+            vec![
+                ("hall_w", PinType::Float, Some(PinValue::Float(40.0))),
+                ("hall_d", PinType::Float, Some(PinValue::Float(24.0))),
+                ("agent_count", PinType::Int, Some(PinValue::Int(60))),
+                ("exit_width", PinType::Float, Some(PinValue::Float(4.0))),
+                ("steps", PinType::Int, Some(PinValue::Int(50))),
+            ]
+        );
+        assert_eq!(
+            crowd.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("peak_density_p_m2", PinType::Float),
+                ("mean_speed_mps", PinType::Float),
+                ("evacuation_time_s", PinType::Float),
+                ("fruin_los_grade", PinType::Int),
+                ("heatmap", PinType::Geometry),
+                ("trajectories", PinType::CurveList),
+            ]
+        );
+
+        let fruin = find(&catalog, "math.fruin_los_audit");
+        assert_eq!(
+            fruin.inputs.iter().map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone())).collect::<Vec<_>>(),
+            vec![
+                ("occupants", PinType::Int, Some(PinValue::Int(1800))),
+                ("corridor_width_m", PinType::Float, Some(PinValue::Float(6.0))),
+                ("exit_count", PinType::Int, Some(PinValue::Int(4))),
+                ("exit_width_m", PinType::Float, Some(PinValue::Float(2.2))),
+                ("concourse_area_m2", PinType::Float, Some(PinValue::Float(2400.0))),
+            ]
+        );
+        assert_eq!(
+            fruin.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("density_p_m2", PinType::Float),
+                ("specific_flow_p_m_min", PinType::Float),
+                ("clearance_time_min", PinType::Float),
+                ("fruin_los_code", PinType::Int),
+                ("nfpa130_compliant", PinType::Float),
+            ]
+        );
+
+        let concourse = find(&catalog, "solid.transit_concourse_hub");
+        assert_eq!(
+            concourse.inputs.iter().map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone())).collect::<Vec<_>>(),
+            vec![
+                ("length", PinType::Float, Some(PinValue::Float(64.0))),
+                ("width", PinType::Float, Some(PinValue::Float(32.0))),
+                ("height", PinType::Float, Some(PinValue::Float(12.0))),
+                ("gate_count", PinType::Int, Some(PinValue::Int(6))),
+                ("agent_count", PinType::Int, Some(PinValue::Int(72))),
+            ]
+        );
+        assert_eq!(
+            concourse.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("geometry", PinType::Geometry),
+                ("heatmap", PinType::Geometry),
+                ("trajectories", PinType::CurveList),
+                ("peak_density_p_m2", PinType::Float),
+                ("evacuation_time_s", PinType::Float),
+                ("fruin_los_grade", PinType::Int),
+            ]
+        );
+
+        let stadium = find(&catalog, "solid.stadium_vomitory_bowl");
+        assert_eq!(
+            stadium.inputs.iter().map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone())).collect::<Vec<_>>(),
+            vec![
+                ("outer_radius", PinType::Float, Some(PinValue::Float(48.0))),
+                ("inner_radius", PinType::Float, Some(PinValue::Float(24.0))),
+                ("tiers", PinType::Int, Some(PinValue::Int(10))),
+                ("vomitories", PinType::Int, Some(PinValue::Int(8))),
+                ("occupants", PinType::Int, Some(PinValue::Int(6000))),
+            ]
+        );
+        assert_eq!(
+            stadium.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("geometry", PinType::Geometry),
+                ("heatmap", PinType::Geometry),
+                ("flow_paths", PinType::CurveList),
+                ("clearance_time_min", PinType::Float),
+                ("peak_density_p_m2", PinType::Float),
+                ("seat_count", PinType::Int),
             ]
         );
     }

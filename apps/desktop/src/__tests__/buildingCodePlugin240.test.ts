@@ -568,8 +568,8 @@ describe("Q-27B2 240-node catalog <-> v9Eval parity", () => {
   const byKind = new Map(catalog.map((s) => [s.kind, s]));
 
   it("keeps the built-in catalog at exactly 240 nodes", () => {
-    expect(catalog.length).toBe(258);
-    expect(new Set(catalog.map((s) => s.kind)).size).toBe(258);
+    expect(catalog.length).toBe(262);
+    expect(new Set(catalog.map((s) => s.kind)).size).toBe(262);
   });
 
   it("contains each building-code node exactly once with a full spec", () => {
@@ -951,7 +951,7 @@ describe("frontend wiring (commands + App + plug-in manager + canvas)", () => {
   });
 
   it("defaults the status-bar plug-in count to the 4 official plug-ins", () => {
-    expect(appSource).toContain("useState(8)");
+    expect(appSource).toContain("useState(9)");
     expect(appSource).toContain("enabledPluginCount={enabledPluginCount}");
   });
 

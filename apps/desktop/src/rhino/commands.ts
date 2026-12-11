@@ -3086,6 +3086,37 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "ShowcaseKineticFacadeTower - press Enter/Space",
     options: [],
   }),
+  // ---- Q-32B Crowd Pedestrian Simulation plug-in (official plug-in #9) ----
+  c({
+    name: "SocialForceCrowd", aliases: [], category: "Analysis",
+    summary: "Simulate a crowd with the Crowd Pedestrian Simulation plug-in (Helbing social force model, density heatmap, evacuation time, Fruin LOS grade)",
+    prompt: "SocialForceCrowd options - Width/Depth/Agents/ExitWidth/Steps or press Enter/Space",
+    options: [opt("Width", "number", "40"), opt("Depth", "number", "24"), opt("Agents", "number", "320"), opt("ExitWidth", "number", "2.4"), opt("Steps", "number", "600")],
+  }),
+  c({
+    name: "FruinLosAudit", aliases: [], category: "Analysis",
+    summary: "Audit pedestrian level of service with the Crowd Pedestrian Simulation plug-in (Fruin LOS, specific flow, NFPA 130 compliance)",
+    prompt: "FruinLosAudit options - Occupants/CorridorWidth/Exits/ExitWidth/Area or press Enter/Space",
+    options: [opt("Occupants", "number", "1200"), opt("CorridorWidth", "number", "4.2"), opt("Exits", "number", "4"), opt("ExitWidth", "number", "1.8"), opt("Area", "number", "850")],
+  }),
+  c({
+    name: "TransitConcourse", aliases: [], category: "Solid",
+    summary: "Generate a transit concourse hub with the Crowd Pedestrian Simulation plug-in (gate rows, platform slabs, crowd heatmap, evacuation stats)",
+    prompt: "TransitConcourse options - Length/Width/Height/Gates/Agents or press Enter/Space",
+    options: [opt("Length", "number", "60"), opt("Width", "number", "32"), opt("Height", "number", "7.5"), opt("Gates", "number", "6"), opt("Agents", "number", "480")],
+  }),
+  c({
+    name: "StadiumVomitory", aliases: [], category: "Solid",
+    summary: "Generate a stadium vomitory bowl with the Crowd Pedestrian Simulation plug-in (tiers, seat bowls, flow paths, clearance time)",
+    prompt: "StadiumVomitory options - OuterRadius/InnerRadius/Tiers/Vomitories/Occupants or press Enter/Space",
+    options: [opt("OuterRadius", "number", "42"), opt("InnerRadius", "number", "22"), opt("Tiers", "number", "18"), opt("Vomitories", "number", "8"), opt("Occupants", "number", "6000")],
+  }),
+  c({
+    name: "ShowcaseTransitConcourseCrowd", aliases: [], category: "File",
+    summary: "Load the Helbing Social Force Transit Concourse Crowd & Evacuation research showcase (18th showcase)",
+    prompt: "ShowcaseTransitConcourseCrowd - press Enter/Space",
+    options: [],
+  }),
 ];
 
 /** 24 most-used Rhino commands for the Middle-Mouse Popup Toolbar. */
