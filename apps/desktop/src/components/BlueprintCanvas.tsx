@@ -1040,6 +1040,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     [props.onCommentGroupsChange],
   );
   const [showMinimap, setShowMinimap] = useState(false);
+  const [arrangeOpen, setArrangeOpen] = useState(false);
   const [minimapDragging, setMinimapDragging] = useState(false);
   const [ghImportNote, setGhImportNote] = useState<string | null>(null);
   const [ghDragOver, setGhDragOver] = useState(false);
@@ -1292,8 +1293,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       g.nodes.map((n) => [n.id, nodeHeight(specByKindRef.current.get(n.kind), n, g)]),
     );
     const fit = computeFitTransform(g.nodes, cw, ch, {
-      padding: 40,
-      minZoom: 0.45,
+      padding: 24,
+      minZoom: 0.16,
       maxZoom: 1.05,
       heights,
     });
@@ -1654,6 +1655,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
 
   const onCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (menu) setMenu(null);
+    if (arrangeOpen) setArrangeOpen(false);
     const target = e.target as HTMLElement;
     const onNode = target.closest(".bp-node");
     const onMenuEl = target.closest(".bp-menu");
@@ -2079,6 +2081,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         <button
           type="button"
           className="bp-btn bp-btn--compile"
+          style={{ padding: "3px 7px", fontSize: 11 }}
           onClick={() => void onCompile()}
           disabled={compiling}
           title="Compile / Build blueprint (Ctrl+B)"
@@ -2089,6 +2092,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
 
         <button
           type="button"
+          style={{ padding: "3px 7px", fontSize: 11 }}
           className={`bp-switch${autoEval ? " is-on" : ""}`}
           role="switch"
           aria-checked={autoEval}
@@ -2104,6 +2108,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         <button
           type="button"
           className="bp-btn"
+          style={{ padding: "3px 7px", fontSize: 11 }}
           onClick={undoBlueprint}
           disabled={history.past.length === 0}
           title="Undo (Ctrl+Z)"
@@ -2114,6 +2119,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         <button
           type="button"
           className="bp-btn"
+          style={{ padding: "3px 7px", fontSize: 11 }}
           onClick={redoBlueprint}
           disabled={history.future.length === 0}
           title="Redo (Ctrl+Y)"
@@ -2121,56 +2127,110 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         >
           <Redo2 size={14} />
         </button>
+        <div style={{ position: "relative", display: "inline-flex" }}>
+          <button
+            type="button"
+            className="bp-btn"
+            style={{ padding: "3px 7px", fontSize: 11 }}
+            aria-haspopup="menu"
+            aria-expanded={arrangeOpen}
+            onClick={() => setArrangeOpen((v) => !v)}
+            title="Arrange actions"
+          >
+            Arrange ▾
+          </button>
+          {arrangeOpen && (
+            <div
+              role="menu"
+              style={{
+                position: "absolute",
+                top: "calc(100% + 4px)",
+                left: 0,
+                zIndex: 50,
+                minWidth: 160,
+                display: "flex",
+                flexDirection: "column",
+                gap: 2,
+                padding: 4,
+                background: "#1e293b",
+                border: "1px solid rgba(255,255,255,0.14)",
+                borderRadius: 6,
+                boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
+              }}
+            >
+              <button
+                type="button"
+                role="menuitem"
+                className="bp-btn"
+                style={{ padding: "3px 7px", fontSize: 11, textAlign: "left" }}
+                onClick={() => { duplicateNode(); setArrangeOpen(false); }}
+                disabled={!selectedNodeId}
+                title="Duplicate selected node (Ctrl+D)"
+                aria-label="Duplicate node"
+              >
+                <Copy size={14} /> Duplicate
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="bp-btn"
+                style={{ padding: "3px 7px", fontSize: 11, textAlign: "left" }}
+                onClick={() => { wrapSelectedInCommentGroup(); setArrangeOpen(false); }}
+                disabled={selectedIds.length === 0 && !selectedNodeId}
+                title="Wrap selected nodes in a UE comment box (Ctrl+G)"
+              >
+                Comment Box
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="bp-btn"
+                style={{ padding: "3px 7px", fontSize: 11, textAlign: "left" }}
+                onClick={() => { applyAlign("left"); setArrangeOpen(false); }}
+                disabled={(selectedIds.length > 0 ? selectedIds.length : selectedNodeId ? 1 : 0) < 2}
+                title="Align selected nodes to the leftmost X (Shift+click to multi-select)"
+              >
+                Align Left
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="bp-btn"
+                style={{ padding: "3px 7px", fontSize: 11, textAlign: "left" }}
+                onClick={() => { applyAlign("top"); setArrangeOpen(false); }}
+                disabled={(selectedIds.length > 0 ? selectedIds.length : selectedNodeId ? 1 : 0) < 2}
+                title="Align selected nodes to the topmost Y (Shift+click to multi-select)"
+              >
+                Align Top
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="bp-btn"
+                style={{ padding: "3px 7px", fontSize: 11, textAlign: "left" }}
+                onClick={() => { applyAlign("distribute"); setArrangeOpen(false); }}
+                disabled={(selectedIds.length > 0 ? selectedIds.length : selectedNodeId ? 1 : 0) < 3}
+                title="Distribute selected nodes evenly horizontally (needs 3+)"
+              >
+                Distribute
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="bp-btn"
+                style={{ padding: "3px 7px", fontSize: 11, textAlign: "left" }}
+                onClick={() => { saveJson(); setArrangeOpen(false); }}
+                title="Download graph as .orbp JSON"
+              >
+                <Save size={14} /> {t(language, "blueprint.export", "Save .orbp")}
+              </button>
+            </div>
+          )}
+        </div>
         <button
           type="button"
           className="bp-btn"
-          onClick={() => duplicateNode()}
-          disabled={!selectedNodeId}
-          title="Duplicate selected node (Ctrl+D)"
-          aria-label="Duplicate node"
-        >
-          <Copy size={14} />
-        </button>
-
-        <button
-          type="button"
-          className="bp-btn"
-          onClick={() => wrapSelectedInCommentGroup()}
-          disabled={selectedIds.length === 0 && !selectedNodeId}
-          title="Wrap selected nodes in a UE comment box (Ctrl+G)"
-        >
-          Comment Box
-        </button>
-        <button
-          type="button"
-          className="bp-btn"
-          onClick={() => applyAlign("left")}
-          disabled={(selectedIds.length > 0 ? selectedIds.length : selectedNodeId ? 1 : 0) < 2}
-          title="Align selected nodes to the leftmost X (Shift+click to multi-select)"
-        >
-          Align Left
-        </button>
-        <button
-          type="button"
-          className="bp-btn"
-          onClick={() => applyAlign("top")}
-          disabled={(selectedIds.length > 0 ? selectedIds.length : selectedNodeId ? 1 : 0) < 2}
-          title="Align selected nodes to the topmost Y (Shift+click to multi-select)"
-        >
-          Align Top
-        </button>
-        <button
-          type="button"
-          className="bp-btn"
-          onClick={() => applyAlign("distribute")}
-          disabled={(selectedIds.length > 0 ? selectedIds.length : selectedNodeId ? 1 : 0) < 3}
-          title="Distribute selected nodes evenly horizontally (needs 3+)"
-        >
-          Distribute
-        </button>
-        <button
-          type="button"
-          className="bp-btn"
+          style={{ padding: "3px 7px", fontSize: 11 }}
           onClick={fitView}
           title="Fit whole graph in view (F)"
         >
@@ -2179,26 +2239,25 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
 
         <span className="bp-toolbar__spacer" />
 
-        <button type="button" className="bp-btn" onClick={openAddNodeMenu} title="Add a node (or right-click the canvas)">
+        <button type="button" className="bp-btn" style={{ padding: "3px 7px", fontSize: 11 }} onClick={openAddNodeMenu} title="Add a node (or right-click the canvas)">
           <Plus size={14} /> {t(language, "blueprint.addNode", "Add Node")}
         </button>
-        <button type="button" className="bp-btn" onClick={autoLayout} title="Arrange nodes left-to-right by wire depth">
+        <button type="button" className="bp-btn" style={{ padding: "3px 7px", fontSize: 11 }} onClick={autoLayout} title="Arrange nodes left-to-right by wire depth">
           <LayoutGrid size={14} /> {t(language, "bp.autoLayout", "Auto-Layout")}
-        </button>
-        <button type="button" className="bp-btn" onClick={saveJson} title="Download graph as .orbp JSON">
-          <Save size={14} /> {t(language, "blueprint.export", "Save .orbp")}
         </button>
         <button
           type="button"
           className="bp-btn"
+          style={{ padding: "3px 7px", fontSize: 11 }}
           onClick={() => ghFileInputRef.current?.click()}
           title="Import a Grasshopper .gh / .ghx file (or drop one onto the canvas)"
         >
           <Upload size={14} /> Import .gh/.ghx
         </button>
-        <button type="button" className="bp-btn" data-testid="bp-export-ghx-btn" onClick={exportGhx} title="Export Blueprint as Grasshopper .ghx XML">Export .ghx</button>
+        <button type="button" className="bp-btn" style={{ padding: "3px 7px", fontSize: 11 }} data-testid="bp-export-ghx-btn" onClick={exportGhx} title="Export Blueprint as Grasshopper .ghx XML">Export .ghx</button>
         <button
           type="button"
+          style={{ padding: "3px 7px", fontSize: 11 }}
           className={`bp-btn${showMinimap ? " is-on" : ""}`}
           aria-pressed={showMinimap}
           onClick={() => setShowMinimap((v) => !v)}
@@ -2849,7 +2908,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             <button
               type="button"
               className="bp-zoom-btn"
-              onClick={() => setZoom((z) => Math.max(0.22, z * 0.85))}
+              onClick={() => setZoom((z) => Math.max(0.15, z * 0.85))}
               aria-label="Zoom out"
             >
               <Minus size={13} />

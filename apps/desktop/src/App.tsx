@@ -602,6 +602,12 @@ export default function App() {
 
   const [freeCadOpen, setFreeCadOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [diagnosticsExpanded, setDiagnosticsExpanded] = useState(false);
+  useEffect(() => {
+    if (result?.diagnostics.some((d) => /error|fatal/i.test(d.severity))) {
+      setDiagnosticsExpanded(true);
+    }
+  }, [result]);
   const [rightDockOpen, setRightDockOpen] = useState(false);
   const [dockTab, setDockTab] = useState<DockTab>("properties");
   const [interactiveSession, setInteractiveSession] = useState<InteractiveSessionState | null>(null);
@@ -10509,8 +10515,18 @@ export default function App() {
             <div className="diagnostics-bar" style={{ flex: "none" }}>
               <div className="diagnostics-bar__head">
                 <span>
+                  <button
+                    type="button"
+                    data-testid="diagnostics-toggle"
+                    aria-expanded={diagnosticsExpanded}
+                    onClick={() => setDiagnosticsExpanded((v) => !v)}
+                    style={{ padding: "1px 5px", fontSize: 11 }}
+                  >
+                    {diagnosticsExpanded ? "▾" : "▸"}
+                  </button>
                   <Activity size={13} /> Diagnostics / Timings
                 </span>
+                {result && result.diagnostics.length === 0 && <span className="diag-chip">✓ Clean</span>}
                 {result ? (
                   <>
                     <span className="diag-chip">
@@ -10529,6 +10545,7 @@ export default function App() {
                   <span className="diag-chip">not compiled yet — Ctrl+B</span>
                 )}
               </div>
+              {diagnosticsExpanded && (
               <div className="diagnostics-bar__body">
                 <div className="diagnostics-list">
                   {!result && <p className="diag-empty">Press Compile (or Ctrl+B) to evaluate the blueprint.</p>}
@@ -10570,6 +10587,7 @@ export default function App() {
                   ))}
                 </div>
               </div>
+              )}
             </div>
           </section>
         )}

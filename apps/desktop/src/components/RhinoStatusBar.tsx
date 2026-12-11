@@ -207,6 +207,7 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
     <button
       key={toggle.key}
       type="button"
+      style={{ padding: "1px 5px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
       className={`rhino-aid-toggle${toggle.active ? " is-active" : ""}`}
       aria-pressed={toggle.active}
       title={toggle.title}
@@ -262,7 +263,7 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
       )}
 
       {/* Row 1 — CPlane coords, units, layer, modeling aids */}
-      <div className="rhino-status-bar__row rhino-status-bar__row--1">
+      <div className="rhino-status-bar__row rhino-status-bar__row--1" style={{ overflowX: "auto", scrollbarWidth: "none" }}>
         <span className="rhino-status-bar__coords" title={`${tr("status.cplane", "CPlane")} x y z (mm)`} style={{ whiteSpace: "nowrap", flexShrink: 0 }}>
           <span className="rhino-status-bar__cplane-label">{tr("status.cplane", "CPlane")}</span>
           <CoordBox label="X" value={cursorPos[0]} colorClass="rhino-coord-box__label--x" language={lang} />
@@ -299,6 +300,7 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
         <span className={`rhino-gumball-controls${aids.gumball ? " is-on" : " is-off"}`}>
           <button
             type="button"
+            style={{ padding: "1px 5px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
             className={`rhino-aid-toggle${aids.gumball ? " is-active" : ""}`}
             aria-pressed={aids.gumball}
             title={`${tr("status.gumballTitle", "Toggle Gumball widget (F10)")} — ${aids.gumball ? tr("status.on", "on") : tr("status.off", "off")}; ${tr("status.gumballModeHint", "M/R/S pick its mode")}`}
@@ -312,6 +314,7 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
               <button
                 key={mode}
                 type="button"
+                style={{ padding: "1px 5px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
                 className={`rhino-gumball-pill${active ? " is-active" : ""}`}
                 aria-pressed={active}
                 title={`${label} (${pill})`}
@@ -327,6 +330,7 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
             lit while the filter master switch is on. */}
         <button
           type="button"
+          style={{ padding: "1px 5px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
           className={`rhino-aid-toggle${selectionFilterActive ? " is-active" : ""}`}
           aria-pressed={selectionFilterActive ?? false}
           data-testid="status-selection-filter"
@@ -350,7 +354,7 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
           aria-pressed={sunStudyOpen ?? sunStudyActive ?? false}
           data-testid="status-sun-study"
           data-sun-study-open={sunStudyOpen ? "true" : "false"}
-          style={{ whiteSpace: "nowrap", flexShrink: 0 }}
+          style={{ padding: "1px 5px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
           title={
             lang === "zh-CN"
               ? "切换太阳与阴影研究面板（Sun）"
@@ -374,7 +378,7 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
           data-testid="status-plugins"
           data-plugins-open={pluginsOpen ? "true" : "false"}
           data-enabled-plugins={enabledPluginCount ?? ""}
-          style={{ whiteSpace: "nowrap", flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 4 }}
+          style={{ padding: "1px 5px", fontSize: 11, whiteSpace: "nowrap", flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 4 }}
           title={
             lang === "zh-CN"
               ? "打开插件管理器（PlugInManager）"
@@ -396,6 +400,7 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
 
         <button
           type="button"
+          style={{ padding: "1px 5px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
           className={`rhino-aid-toggle${autoCPlane ? " is-active" : ""}`}
           aria-pressed={autoCPlane}
           title={lang === "zh-CN" ? "切换 AutoCPlane（本地切换）" : "Toggle AutoCPlane"}

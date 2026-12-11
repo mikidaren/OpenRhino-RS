@@ -5,15 +5,19 @@
 // `components/RhinoToolbars.tsx` stays a thin renderer consuming them.
 
 import {
+  Activity,
+  AlignJustify,
   ArrowUpDown,
   Axis3d,
   Ban,
+  Bookmark,
   Box,
   Bug,
   Camera,
   Circle,
   CircleDot,
   Command,
+  Compass,
   Cone,
   Contrast,
   Copy,
@@ -26,6 +30,7 @@ import {
   EyeOff,
   FlipHorizontal2,
   Ghost,
+  Globe,
   Hammer,
   Hexagon,
   History,
@@ -45,6 +50,8 @@ import {
   MousePointer2,
   Move,
   Orbit,
+  Package,
+  Palette,
   Pentagon,
   PenTool,
   Plus,
@@ -60,18 +67,22 @@ import {
   Settings,
   Shuffle,
   Snowflake,
+  Sparkles,
   SquareDashed,
   Spline,
   Sun,
   Torus,
   Trash2,
+  Triangle,
   Undo2,
   Upload,
+  Wand2,
   Waypoints,
   Zap,
   ZoomIn,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import type { AppLanguage } from "../i18n/index";
 import type { DisplayMode } from "../types/blueprint";
 
 // Authentic Rhino 9 ribbon: the 14 workspace tabs, in Rhino order.
@@ -325,9 +336,467 @@ export function iconForCommand(name: string): LucideIcon {
       return RectangleHorizontal;
     case "Explode":
       return Scissors;
-    default:
-      return Command;
+    // Rhino 9 / AI & Lab
+    case "RhinoAI":
+      return Sparkles;
+    case "Concept":
+      return Palette;
+    case "Turntable":
+      return Orbit;
+    case "NamedView":
+      return Bookmark;
+    case "BatchRenderNamedViews":
+      return Camera;
+    case "Elmo":
+      return Wand2;
+    case "QuadRemesh":
+      return LayoutGrid;
+    case "ShrinkWrap":
+      return Package;
+    case "AutoCPlane":
+      return Compass;
+    case "GlobalEdgeContinuity":
+      return Link;
+    case "Zebra":
+      return AlignJustify;
+    case "EMap":
+      return Globe;
+    case "DraftAngle":
+      return Triangle;
+    case "CurvatureGraph":
+      return Activity;
+    case "Make2D":
+      return DraftingCompass;
+    // Research Lab quick buttons
+    case "SolarCourtyard":
+      return Sun;
+    case "TowerCorePlan":
+      return Box;
+    case "FunicularVault":
+      return Spline;
+    case "ConcertHall":
+      return Activity;
+    case "TodMasterplan":
+      return LayoutGrid;
+    case "KineticOrigamiFacade":
+      return FlipHorizontal2;
+    case "TransitConcourse":
+      return Waypoints;
+    // Core geometry
+    case "Ellipse":
+      return Circle;
+    case "Ellipsoid":
+      return Circle;
+    case "Spiral":
+      return Dna;
+    case "Catenary":
+    case "Parabola":
+    case "Hyperbola":
+    case "Conic":
+      return Spline;
+    case "Rebuild":
+      return RefreshCw;
+    case "Sweep1":
+    case "Sweep2":
+    case "NetworkSrf":
+    case "Patch":
+      return SquareDashed;
+    case "UnrollSrf":
+      return Layers;
+    case "Shell":
+      return Box;
+    case "WireCut":
+      return Scissors;
+    case "Tube":
+      return Donut;
+    case "Pyramid":
+    case "TruncatedPyramid":
+    case "Paraboloid":
+      return Cone;
+    case "Align":
+    case "Stretch":
+      return Move;
+    case "Distribute":
+      return LayoutGrid;
+    case "SetPt":
+      return CircleDot;
+    case "Bend":
+      return Rotate3d;
+    case "Taper":
+      return Triangle;
+    case "FlowAlongSrf":
+      return Spline;
+    case "Group":
+    case "Ungroup":
+      return Layers;
+    case "Block":
+    case "Insert":
+      return Package;
+    case "Trim":
+    case "Split":
+      return Scissors;
+    // Sidebar flyout extras
+    case "Lasso":
+      return MousePointer2;
+    case "Divide":
+      return LayoutGrid;
+    case "ClosestPt":
+    case "MarkFoci":
+      return CircleDot;
+    case "CrvStart":
+    case "CrvEnd":
+      return Waypoints;
+    case "AreaCentroid":
+    case "VolumeCentroid":
+      return CircleDot;
+    case "Lines":
+      return Minus;
+    case "PolylineOnMesh":
+      return Waypoints;
+    case "InsertLineIntoCrv":
+    case "ContinueCurve":
+    case "ContinueInterpCrv":
+      return Minus;
+    case "SubCrv":
+      return Spline;
+    case "Connect":
+      return Link;
+    case "Fair":
+      return Wand2;
+    case "SimplifyCrv":
+    case "CrvSeam":
+      return Spline;
+    case "DupFaceBorder":
+    case "ExtractWireframe":
+      return Layers;
+    case "CreateSolid":
+      return Box;
+    case "MergeAllCoplanarFaces":
+    case "MergeFaces":
+      return Layers;
+    case "RoundHole":
+    case "MakeHole":
+      return CircleDot;
+    case "MultiPipe":
+      return Donut;
+    case "Bridge":
+      return Link;
+    case "InsertEdge":
+      return Plus;
+    case "Knife":
+    case "SlicePlane":
+    case "CutPlane":
+    case "ClippingPlane":
+      return Scissors;
+    case "JoinCopy":
+      return Link;
+    case "AddToGroup":
+    case "RemoveFromGroup":
+      return Layers;
+    case "ExplodeBlock":
+    case "BlockEdit":
+      return Package;
+    case "BoxEdit":
+      return Box;
+    case "Maelstrom":
+      return RefreshCw;
+    case "SoftMove":
+    case "SoftEditCrv":
+    case "SoftEditSrf":
+      return Spline;
+    case "CageEdit":
+      return Box;
+    case "Symmetry":
+      return FlipHorizontal2;
+    case "ShowSelected":
+    case "Unisolate":
+      return Eye;
+    case "HideSwap":
+      return EyeOff;
+    case "UnlockSelected":
+      return LockOpen;
+    case "LockSwap":
+      return Lock;
+    case "LayerStateManager":
+    case "ChangeLayer":
+      return Layers;
+    case "ZoomTarget":
+      return ZoomIn;
+    case "Radius":
+    case "Diameter":
+      return CircleDot;
+    case "GCon":
+      return Link;
+    case "ShowEdges":
+      return SquareDashed;
   }
+
+  // Category-aware fallbacks: every toolbar button stays on a meaningful
+  // icon, so no command ever falls back to the generic Command glyph.
+  if (name.startsWith("Sel")) return MousePointer2;
+  if (name.startsWith("Dim")) return Ruler;
+  if (name.startsWith("Array")) return LayoutGrid;
+  if (name.startsWith("Scale")) return Scaling;
+  if (name.startsWith("Extrude")) return ArrowUpDown;
+  if (name.startsWith("Boolean") || name.startsWith("MeshBoolean") || name.startsWith("Planar")) return Plus;
+  if (name.startsWith("Apply")) return Layers;
+  if (name.startsWith("SubD")) return Box;
+  if (name.startsWith("Mesh")) return LayoutGrid;
+  if (name.startsWith("Clipping") || name.startsWith("ExtractClipping")) return Scissors;
+  if (name.includes("Light")) return Sun;
+  if (name.startsWith("Orient")) return Compass;
+  if (name.startsWith("Fillet") || name.startsWith("Blend")) return Spline;
+  if (name.startsWith("Chamfer")) return Hexagon;
+  if (name.startsWith("Offset")) return Copy;
+  if (name.startsWith("Dup") || name.startsWith("Extract")) return Layers;
+  if (name.startsWith("Hide") || name.startsWith("Show") || name.startsWith("Isolate") || name.startsWith("Unisolate")) return Eye;
+  if (name.startsWith("Lock") || name.startsWith("Unlock")) return Lock;
+  if (name.startsWith("Block") || name.includes("Block")) return Package;
+  if (name.includes("Group")) return Layers;
+  if (name.startsWith("Point")) return CircleDot;
+  if (name.endsWith("Centroid")) return CircleDot;
+  if (name.startsWith("Crv")) return Spline;
+  if (name.includes("Crv") || name.includes("Curve")) return Spline;
+  if (name.startsWith("Continue")) return Minus;
+  if (name.includes("Line")) return Minus;
+  if (name.startsWith("Poly")) return Waypoints;
+  if (name.startsWith("Arc")) return DraftingCompass;
+  if (name.startsWith("Circle")) return Circle;
+  if (name.startsWith("Zoom")) return ZoomIn;
+  if (name.startsWith("To")) return RefreshCw;
+  if (name.startsWith("Soft")) return Spline;
+  if (name.includes("Srf") || name.endsWith("Surfaces")) return SquareDashed;
+  if (name.endsWith("Pyramid") || name === "Paraboloid") return Cone;
+  return SquareDashed;
+}
+
+// Crisp, non-ambiguous short labels for ribbon buttons and sidebar flyouts.
+const SHORT_LABELS_EN: Record<string, string> = {
+  RhinoAI: "AI",
+  Concept: "Concept",
+  BatchRenderNamedViews: "Batch",
+  Turntable: "Turntable",
+  NamedView: "Views",
+  Elmo: "Elmo",
+  InflateCrv: "Inflate",
+  StretchCrv: "Stretch",
+  FillSubD: "FillSubD",
+  SoftTransformSrf: "SoftMove",
+  QuadRemesh: "QuadMesh",
+  ShrinkWrap: "Wrap",
+  GlobalEdgeContinuity: "EdgeGCon",
+  AutoCPlane: "AutoCP",
+  ClippingSections: "ClipSec",
+  ClippingDrawings: "Clip2D",
+  ExtractClippingSections: "ExtSec",
+  ExtractClippingSlices: "ExtSlice",
+};
+
+const SHORT_LABELS_ZH: Record<string, string> = {
+  // AI & Lab
+  RhinoAI: "AI助手",
+  Concept: "概念模式",
+  BatchRenderNamedViews: "批量渲染",
+  Turntable: "转盘",
+  NamedView: "命名视图",
+  Elmo: "曲线重建",
+  InflateCrv: "曲线膨胀",
+  StretchCrv: "曲线拉伸",
+  FillSubD: "SubD补洞",
+  SoftTransformSrf: "曲面软变",
+  QuadRemesh: "四边重构",
+  ShrinkWrap: "网格裹覆",
+  GlobalEdgeContinuity: "边缘连续",
+  AutoCPlane: "自动平面",
+  ClippingSections: "剖切面",
+  ClippingDrawings: "剖切图",
+  ExtractClippingSections: "提剖面",
+  ExtractClippingSlices: "提切片",
+  // Research Lab
+  SolarCourtyard: "微气候",
+  TowerCorePlan: "规范核",
+  FunicularVault: "推力拱",
+  ConcertHall: "音乐厅",
+  TodMasterplan: "15分城",
+  KineticOrigamiFacade: "折纸幕",
+  TransitConcourse: "人流站",
+  // Primitives
+  Box: "方体",
+  Cylinder: "圆柱",
+  Sphere: "球体",
+  Cone: "圆锥",
+  Torus: "圆环",
+  Plane: "平面",
+  Ellipsoid: "椭球",
+  Pyramid: "棱锥",
+  TCone: "圆台",
+  Tube: "圆管",
+  Pipe: "圆管扫掠",
+  Slab: "厚板",
+  Boss: "凸台",
+  Rib: "加强筋",
+  // Lines
+  Line: "直线",
+  Lines: "连续线",
+  Polyline: "多段线",
+  LineThroughPt: "拟合线",
+  Catenary: "悬链线",
+  ContinueCurve: "续画线",
+  SubCrv: "子曲线",
+  // Curves
+  InterpCrv: "插值线",
+  CurveThroughPt: "过点线",
+  HandleCurve: "贝塞尔",
+  Conic: "圆锥线",
+  Parabola: "抛物线",
+  Hyperbola: "双曲线",
+  Helix: "螺旋线",
+  Spiral: "涡线",
+  TweenCurves: "过渡线",
+  BlendCrv: "混接",
+  Rebuild: "重建",
+  Fair: "光顺",
+  FitCrv: "拟合",
+  // Circles & arcs
+  Circle: "圆",
+  Circle3Pt: "三点圆",
+  CircleDiameter: "直径圆",
+  Ellipse: "椭圆",
+  Arc: "圆弧",
+  ArcBlend: "弧混接",
+  Rectangle: "矩形",
+  RectCenter: "中心矩",
+  Polygon: "多边形",
+  // Curve editing
+  Offset: "偏移",
+  Fillet: "圆角",
+  Chamfer: "斜角",
+  FilletCorners: "全圆角",
+  Extend: "延伸",
+  Divide: "等分",
+  CloseCrv: "闭合",
+  Project: "投影",
+  Pull: "拉回",
+  DupEdge: "复制边",
+  DupBorder: "复制框",
+  ExtractIsoCurve: "等参线",
+  // Surfaces
+  SrfPt: "点成面",
+  EdgeSrf: "边成面",
+  PlanarSrf: "平面洞",
+  Loft: "放样",
+  Sweep1: "单轨",
+  Sweep2: "双轨",
+  NetworkSrf: "网面",
+  Patch: "嵌面",
+  Revolve: "旋转面",
+  ExtrudeCrv: "挤出",
+  ExtrudeSrf: "面挤出",
+  OffsetSrf: "偏移面",
+  FilletSrf: "面圆角",
+  BlendSrf: "混接面",
+  MatchSrf: "衔接面",
+  MergeSrf: "合并面",
+  UnrollSrf: "展开面",
+  Cap: "加盖",
+  Shell: "抽壳",
+  FilletEdge: "边圆角",
+  ChamferEdge: "边斜角",
+  BlendEdge: "边混接",
+  // Booleans
+  BooleanUnion: "并集",
+  BooleanDifference: "差集",
+  BooleanIntersection: "交集",
+  BooleanSplit: "布尔切",
+  Boolean2Objects: "双体布尔",
+  CurveBoolean: "曲线布尔",
+  WireCut: "线切割",
+  // Transforms
+  Move: "移动",
+  Copy: "复制",
+  Rotate: "旋转",
+  Rotate3D: "3D旋转",
+  Scale: "缩放",
+  Scale1D: "单轴缩",
+  Scale2D: "二维缩",
+  ScaleNU: "非均缩",
+  Mirror: "镜像",
+  Orient: "定位",
+  Orient3Pt: "三点定",
+  Align: "对齐",
+  Distribute: "分布",
+  SetPt: "设坐标",
+  Twist: "扭转",
+  Bend: "弯曲",
+  Taper: "锥化",
+  Stretch: "拉伸",
+  Shear: "倾斜",
+  Flow: "流动",
+  FlowAlongSrf: "沿面流",
+  CageEdit: "变形框",
+  // Arrays
+  Array: "阵列",
+  ArrayLinear: "线性阵",
+  ArrayPolar: "环形阵",
+  ArrayCrv: "曲线阵",
+  ArraySrf: "曲面阵",
+  // Edit
+  Join: "组合",
+  Explode: "炸开",
+  Trim: "修剪",
+  Split: "分割",
+  Group: "编组",
+  Ungroup: "解组",
+  Block: "成块",
+  Insert: "插块",
+  BlockManager: "块管理",
+  Undo: "撤销",
+  Redo: "重做",
+  Delete: "删除",
+  // Select
+  SelAll: "全选",
+  SelNone: "取消",
+  SelLast: "选上次",
+  Invert: "反选",
+  SelWindow: "窗选",
+  Lasso: "套索",
+  SelCrv: "选曲线",
+  SelSrf: "选曲面",
+  SelPolysrf: "选实体",
+  SelMesh: "选网格",
+  SelSubD: "选细分",
+  SelGroup: "选编组",
+  SelBlockInstance: "选图块",
+  // Visibility
+  Hide: "隐藏",
+  Show: "显示",
+  Isolate: "孤立",
+  Lock: "锁定",
+  Unlock: "解锁",
+  // Analyze & file
+  What: "详情",
+  Distance: "距离",
+  Length: "长度",
+  Angle: "角度",
+  Area: "面积",
+  Volume: "体积",
+  BoundingBox: "包围盒",
+  Make2D: "转2D",
+  ViewCaptureToFile: "截图",
+  Options: "选项",
+  Import: "导入",
+  ExportSTEP: "导STEP",
+  Help: "帮助",
+};
+
+/**
+ * Short button label for a Rhino command, localized for the given UI language.
+ * Falls back to the command name (trimmed to 9 characters when long).
+ */
+export function shortLabelForCommand(name: string, lang: AppLanguage = "en"): string {
+  const localized = lang === "zh-CN" ? SHORT_LABELS_ZH[name] : SHORT_LABELS_EN[name];
+  if (localized) return localized;
+  return name.length > 10 ? name.slice(0, 9) : name;
 }
 
 export const RIBBON_TABS: RibbonTabSpec[] = [
@@ -360,20 +829,21 @@ export const RIBBON_GROUPS: Record<RibbonTabId, RibbonGroup[]> = {
   ],
   Curve: [
     { label: "Draw", commands: ["Line", "Polyline", "InterpCrv", "Circle", "Arc", "Rectangle", "Polygon"] },
-    { label: "More", commands: ["Helix", "Ellipse", "Spiral", "InflateCrv", "StretchCrv"] },
+    { label: "More", commands: ["Helix", "Ellipse", "Spiral", "Parabola", "Catenary", "BlendCrv", "Rebuild", "InflateCrv", "StretchCrv"] },
+    { label: "Curve Edit", commands: ["Offset", "Fillet", "Chamfer", "Extend", "Divide", "Project", "Pull", "DupEdge", "DupBorder"] },
     { label: "Solid From Curve", commands: ["ExtrudeCrv", "Pipe", "Revolve", "Loft"] },
   ],
   Surface: [
-    { label: "Create", commands: ["Plane", "SrfPt", "SrfPtGrid", "ExtrudeSrf"] },
-    { label: "Build", commands: ["Loft", "ExtrudeCrv", "Revolve", "Pipe", "DevLoft"] },
-    { label: "Edit Surface", commands: ["MatchSrf", "FitSrf", "FlattenSrf", "MergeSrf", "CreateSolid", "Cap"] },
+    { label: "Create", commands: ["Plane", "SrfPt", "SrfPtGrid", "PlanarSrf", "ExtrudeSrf"] },
+    { label: "Build", commands: ["Loft", "ExtrudeCrv", "Revolve", "Pipe", "DevLoft", "Sweep1", "Sweep2", "NetworkSrf", "Patch"] },
+    { label: "Edit Surface", commands: ["MatchSrf", "FitSrf", "FlattenSrf", "MergeSrf", "OffsetSrf", "FilletSrf", "BlendSrf", "UnrollSrf", "CreateSolid", "Cap"] },
     { label: "Edge", commands: ["FilletEdge", "ChamferEdge", "BlendEdge", "Shell"] },
   ],
   Solid: [
-    { label: "Primitives", commands: ["Box", "Cylinder", "Sphere", "Cone", "Torus", "Plane"] },
+    { label: "Primitives", commands: ["Box", "Cylinder", "Sphere", "Ellipsoid", "Cone", "Torus", "Pyramid", "Tube", "Plane"] },
     { label: "Build", commands: ["ExtrudeCrv", "Revolve", "Loft", "Pipe"] },
-    { label: "Sub-Object", commands: ["PushPull", "Inset"] },
-    { label: "Boolean", commands: ["BooleanUnion", "BooleanDifference", "BooleanIntersection"] },
+    { label: "Sub-Object", commands: ["PushPull", "Inset", "FilletEdge", "ChamferEdge", "Shell", "WireCut"] },
+    { label: "Boolean", commands: ["BooleanUnion", "BooleanDifference", "BooleanIntersection", "BooleanSplit"] },
     { label: "ShrinkWrap", commands: ["ShrinkWrap"] },
   ],
   SubD: [
@@ -389,9 +859,9 @@ export const RIBBON_GROUPS: Record<RibbonTabId, RibbonGroup[]> = {
     { label: "Export", commands: ["ExportOBJ", "ExportSTL", "ExportPLY"] },
   ],
   Transform: [
-    { label: "Transform", commands: ["Move", "Copy", "Rotate", "Scale", "Scale1D", "Mirror", "Twist"] },
-    { label: "Array", commands: ["ArrayLinear", "ArrayPolar"] },
-    { label: "Edit", commands: ["Join", "Delete", "Undo", "Redo"] },
+    { label: "Transform", commands: ["Move", "Copy", "Rotate", "Rotate3D", "Scale", "Scale1D", "Scale2D", "ScaleNU", "Mirror", "Orient", "Align", "Distribute", "SetPt", "Twist", "Bend", "Taper", "Stretch", "FlowAlongSrf"] },
+    { label: "Array", commands: ["Array", "ArrayLinear", "ArrayPolar", "ArrayCrv"] },
+    { label: "Edit", commands: ["Join", "Trim", "Split", "Group", "Ungroup", "Block", "Insert", "Delete", "Undo", "Redo"] },
   ],
   Drafting: [
     { label: "Dimension", commands: ["Dim", "DimAligned", "DimRotated", "DimAngle", "DimRadius", "DimDiameter", "DimOrdinate", "DimCurveLength"] },
@@ -419,6 +889,7 @@ export const RIBBON_GROUPS: Record<RibbonTabId, RibbonGroup[]> = {
     { label: "RhinoAI", commands: ["RhinoAI", "Concept", "BatchRenderNamedViews", "Turntable", "NamedView"] },
     { label: "Modeling", commands: ["Elmo", "InflateCrv", "StretchCrv", "FillSubD", "SoftTransformSrf", "QuadRemesh", "ShrinkWrap"] },
     { label: "Analysis & Drafting", commands: ["GlobalEdgeContinuity", "AutoCPlane", "ClippingSections", "ClippingDrawings"] },
+    { label: "Research Lab", commands: ["SolarCourtyard", "TowerCorePlan", "FunicularVault", "ConcertHall", "TodMasterplan", "KineticOrigamiFacade", "TransitConcourse"] },
   ],
   FreeCAD: [
     { label: "FreeCAD Bridge", commands: ["SyncFreeCAD", "Import", "ExportSTEP", "ExportIGES", "ExportOBJ", "ExportSTL"] },
@@ -442,22 +913,22 @@ export const DISPLAY_MODES: DisplayModeSpec[] = [
 ];
 
 export const SIDEBAR_SLOTS: SidebarSlot[] = [
-  { id: "select", primary: "SelAll", labelKey: "sidebar.select", fallback: "Select", icon: MousePointer2, subcommands: ["SelAll", "SelNone", "SelLast", "Invert", "SelCrv", "SelSrf", "SelPolysrf"] },
-  { id: "point", primary: "Point", labelKey: "sidebar.point", fallback: "Point", icon: Waypoints, subcommands: ["Point", "Points", "BoundingBox"] },
-  { id: "line", primary: "Line", labelKey: "sidebar.line", fallback: "Line", icon: Minus, subcommands: ["Line", "Polyline", "Rectangle"] },
-  { id: "curve", primary: "InterpCrv", labelKey: "sidebar.curve", fallback: "Curve", icon: Spline, subcommands: ["InterpCrv", "Helix"] },
-  { id: "circle", primary: "Circle", labelKey: "sidebar.circle", fallback: "Circle", icon: Circle, subcommands: ["Circle", "Circle3Pt", "CircleDiameter"] },
-  { id: "arc", primary: "Arc", labelKey: "sidebar.arc", fallback: "Arc", icon: DraftingCompass, subcommands: ["Arc"] },
-  { id: "rectangle", primary: "Rectangle", labelKey: "sidebar.rectangle", fallback: "Rectangle", icon: RectangleHorizontal, subcommands: ["Rectangle", "RectCenter"] },
-  { id: "polygon", primary: "Polygon", labelKey: "sidebar.polygon", fallback: "Polygon", icon: Pentagon, subcommands: ["Polygon"] },
-  { id: "surface", primary: "Plane", labelKey: "sidebar.surface", fallback: "Surface", icon: Layers, subcommands: ["Plane", "Loft", "ExtrudeCrv", "Revolve"] },
-  { id: "solid", primary: "Box", labelKey: "sidebar.solid", fallback: "Solid", icon: Box, subcommands: ["Box", "Cylinder", "Sphere", "Cone", "Torus", "Pipe", "PushPull", "Inset", "SubDBox", "SubDSphere", "SubDCylinder", "SubDTorus", "SubDPlane", "SubDExtrude", "SubDInset", "SubDBevel", "SubDReflect", "SubDTab", "ToNURBS", "PointsOn", "PointsOff", "NurbsSphere", "NurbsTorus", "Elmo", "QuadRemesh", "ShrinkWrap"] },
-  { id: "boolean", primary: "BooleanUnion", labelKey: "sidebar.boolean", fallback: "Boolean", icon: Plus, subcommands: ["BooleanUnion", "BooleanDifference", "BooleanIntersection", "PushPull", "Inset"] },
-  { id: "editJoin", primary: "Join", labelKey: "sidebar.editJoin", fallback: "Edit/Join", icon: Link, subcommands: ["Join", "Explode", "Delete"] },
-  { id: "move", primary: "Move", labelKey: "sidebar.move", fallback: "Move", icon: Move, subcommands: ["Move", "Copy"] },
-  { id: "rotate", primary: "Rotate", labelKey: "sidebar.rotate", fallback: "Rotate", icon: RotateCw, subcommands: ["Rotate", "Twist"] },
-  { id: "scale", primary: "Scale", labelKey: "sidebar.scale", fallback: "Scale", icon: Scaling, subcommands: ["Scale", "Scale1D"] },
-  { id: "mirrorArray", primary: "Mirror", labelKey: "sidebar.mirrorArray", fallback: "Mirror/Array", icon: FlipHorizontal2, subcommands: ["Mirror", "ArrayLinear", "ArrayPolar"] },
-  { id: "visibility", primary: "Hide", labelKey: "sidebar.visibility", fallback: "Visibility", icon: Eye, subcommands: ["Hide", "Show", "Isolate", "Lock", "Unlock"] },
-  { id: "viewAnalyze", primary: "ZoomExtents", labelKey: "sidebar.viewAnalyze", fallback: "View/Analyze", icon: Scan, subcommands: ["ZoomExtents", "ZoomSelected", "4View", "Distance", "Area", "Volume", "What", "ViewCaptureToFile"] },
+  { id: "select", primary: "SelAll", labelKey: "sidebar.select", fallback: "Select", icon: MousePointer2, subcommands: ["SelAll", "SelNone", "SelLast", "SelPrev", "Invert", "SelWindow", "Lasso", "SelPt", "SelCrv", "SelLine", "SelPolyline", "SelOpenCrv", "SelClosedCrv", "SelSrf", "SelPolysrf", "SelOpenPolysrf", "SelClosedPolysrf", "SelMesh", "SelSubD", "SelGroup", "SelBlockInstance", "SelLayer", "SelColor", "SelDup", "SelBadObjects"] },
+  { id: "point", primary: "Point", labelKey: "sidebar.point", fallback: "Point", icon: Waypoints, subcommands: ["Point", "Points", "PointGrid", "PointCloud", "Divide", "ClosestPt", "ExtractPt", "PointsOn", "PointsOff", "CrvStart", "CrvEnd", "AreaCentroid", "VolumeCentroid", "BoundingBox"] },
+  { id: "line", primary: "Line", labelKey: "sidebar.line", fallback: "Line", icon: Minus, subcommands: ["Line", "Lines", "Polyline", "PolylineOnMesh", "LineThroughPt", "InsertLineIntoCrv", "ContinueCurve", "ContinueInterpCrv", "Catenary", "SubCrv"] },
+  { id: "curve", primary: "InterpCrv", labelKey: "sidebar.curve", fallback: "Curve", icon: Spline, subcommands: ["InterpCrv", "CurveThroughPt", "CurveThroughPolyline", "HandleCurve", "InterpcrvOnSrf", "Conic", "Parabola", "Parabola3Pt", "Hyperbola", "Helix", "Spiral", "TweenCurves", "BlendCrv", "Connect", "Fair", "FitCrv", "Rebuild", "SimplifyCrv", "Elmo", "InflateCrv", "StretchCrv", "Offset", "Fillet", "Chamfer", "FilletCorners", "Extend", "CloseCrv", "CrvSeam", "Project", "Pull", "DupEdge", "DupBorder", "DupFaceBorder", "ExtractIsoCurve", "ExtractWireframe"] },
+  { id: "circle", primary: "Circle", labelKey: "sidebar.circle", fallback: "Circle", icon: Circle, subcommands: ["Circle", "CircleDiameter", "Circle3Pt", "Ellipse", "MarkFoci"] },
+  { id: "arc", primary: "Arc", labelKey: "sidebar.arc", fallback: "Arc", icon: DraftingCompass, subcommands: ["Arc", "ArcBlend", "Connect", "Fillet", "Chamfer"] },
+  { id: "rectangle", primary: "Rectangle", labelKey: "sidebar.rectangle", fallback: "Rectangle", icon: RectangleHorizontal, subcommands: ["Rectangle", "RectCenter", "FilletCorners", "Offset"] },
+  { id: "polygon", primary: "Polygon", labelKey: "sidebar.polygon", fallback: "Polygon", icon: Pentagon, subcommands: ["Polygon", "Offset", "FilletCorners", "CloseCrv"] },
+  { id: "surface", primary: "Plane", labelKey: "sidebar.surface", fallback: "Surface", icon: Layers, subcommands: ["Plane", "SrfPt", "SrfPtGrid", "SrfControlPtGrid", "EdgeSrf", "PlanarSrf", "Loft", "DevLoft", "Sweep1", "Sweep2", "NetworkSrf", "Patch", "Revolve", "RailRevolve", "ExtrudeCrv", "ExtrudeCrvTapered", "ExtrudeCrvToPoint", "ExtrudeCrvAlongCrv", "Drape", "Ribbon", "OffsetSrf", "FilletSrf", "ChamferSrf", "BlendSrf", "MatchSrf", "MergeSrf", "FitSrf", "FlattenSrf", "ExtendSrf", "UnrollSrf", "Untrim", "ShrinkTrimmedSrf", "TweenSurfaces", "Cap"] },
+  { id: "solid", primary: "Box", labelKey: "sidebar.solid", fallback: "Solid", icon: Box, subcommands: ["Box", "Cylinder", "Sphere", "Ellipsoid", "Cone", "TCone", "Pyramid", "TruncatedPyramid", "Paraboloid", "Torus", "Tube", "Pipe", "ExtrudeSrf", "Slab", "Boss", "Rib", "CreateSolid", "PushPull", "Inset", "FilletEdge", "ChamferEdge", "BlendEdge", "Shell", "WireCut", "Cap", "MergeAllCoplanarFaces", "RoundHole", "MakeHole", "SubDBox", "SubDSphere", "SubDCylinder", "SubDTorus", "SubDPlane", "SubDCone", "SubDLoft", "SubDSweep1", "MultiPipe", "SubDExtrude", "SubDInset", "SubDBevel", "SubDReflect", "SubDCrease", "FillSubD", "Bridge", "InsertEdge", "Knife", "ToSubD", "ToNURBS", "ToMesh", "QuadRemesh", "ShrinkWrap"] },
+  { id: "boolean", primary: "BooleanUnion", labelKey: "sidebar.boolean", fallback: "Boolean", icon: Plus, subcommands: ["BooleanUnion", "BooleanDifference", "BooleanIntersection", "BooleanSplit", "Boolean2Objects", "CurveBoolean", "PlanarUnion", "PlanarDifference", "PlanarIntersection", "MeshBooleanUnion", "MeshBooleanDifference", "MeshBooleanIntersection", "MeshBooleanSplit", "SlicePlane", "CutPlane", "WireCut"] },
+  { id: "editJoin", primary: "Join", labelKey: "sidebar.editJoin", fallback: "Edit/Join", icon: Link, subcommands: ["Join", "JoinCopy", "Explode", "Trim", "Split", "Group", "Ungroup", "AddToGroup", "RemoveFromGroup", "Block", "Insert", "BlockManager", "ExplodeBlock", "BlockEdit", "Offset", "Fillet", "Chamfer", "Extend", "Delete"] },
+  { id: "move", primary: "Move", labelKey: "sidebar.move", fallback: "Move", icon: Move, subcommands: ["Move", "Copy", "Orient", "Orient3Pt", "OrientOnSrf", "OrientOncrv", "OrientCrvToEdge", "Align", "Distribute", "SetPt", "ProjectToCPlane", "RemapCPlane", "BoxEdit"] },
+  { id: "rotate", primary: "Rotate", labelKey: "sidebar.rotate", fallback: "Rotate", icon: RotateCw, subcommands: ["Rotate", "Rotate3D", "Twist", "Bend", "Taper", "Stretch", "Shear", "Flow", "FlowAlongSrf", "Maelstrom", "SoftMove", "SoftEditCrv", "SoftEditSrf", "SoftTransformSrf", "CageEdit"] },
+  { id: "scale", primary: "Scale", labelKey: "sidebar.scale", fallback: "Scale", icon: Scaling, subcommands: ["Scale", "Scale1D", "Scale2D", "ScaleNU", "ScaleByPlane", "ScalePositions", "ScaleEach"] },
+  { id: "mirrorArray", primary: "Mirror", labelKey: "sidebar.mirrorArray", fallback: "Mirror/Array", icon: FlipHorizontal2, subcommands: ["Mirror", "Symmetry", "Array", "ArrayLinear", "ArrayPolar", "ArrayCrv", "ArraySrf", "ArrayCrvOnSrf", "ArrayHole", "ArrayHolePolar"] },
+  { id: "visibility", primary: "Hide", labelKey: "sidebar.visibility", fallback: "Visibility", icon: Eye, subcommands: ["Hide", "Show", "ShowSelected", "Isolate", "Unisolate", "HideSwap", "Lock", "Unlock", "UnlockSelected", "LockSwap", "LayerStateManager", "ChangeLayer"] },
+  { id: "viewAnalyze", primary: "ZoomExtents", labelKey: "sidebar.viewAnalyze", fallback: "View/Analyze", icon: Scan, subcommands: ["ZoomExtents", "ZoomSelected", "ZoomTarget", "4View", "NamedView", "Turntable", "ClippingPlane", "ClippingSections", "ClippingDrawings", "Make2D", "Distance", "Length", "Angle", "Area", "Volume", "Radius", "Diameter", "What", "Zebra", "EMap", "DraftAngle", "CurvatureGraph", "GCon", "GlobalEdgeContinuity", "ShowEdges", "ViewCaptureToFile"] },
 ];
