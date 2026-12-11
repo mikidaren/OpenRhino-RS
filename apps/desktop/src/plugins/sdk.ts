@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MIT — Public Plugin SDK interface layer remains MIT-licensed under the Open-Core Plugin SDK Exception; core platform is AGPL-3.0-only / Commercial Dual-Licensed (see LICENSE & LICENSE-COMMERCIAL.md). */
 /*
  * OpenRhino Plugin SDK (Wave Q-24B).
  *

@@ -163,4 +163,12 @@ Architecture, module boundaries and governance: **[ARCHITECTURE.md](ARCHITECTURE
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+**Open-Core:** the core platform is licensed under **AGPL-3.0-only**, with a **Commercial Dual License** available, and an **MIT Plugin SDK Exception** for independent plugins.
+
+- [`AGPL-3.0-only`](LICENSE) - core platform (`crates/*`, `apps/desktop`)
+- [`LICENSE-COMMERCIAL.md`](LICENSE-COMMERCIAL.md) - commercial licensing, open-core architecture, MIT plugin SDK exception and CLA
+
+**开源核心:** 核心平台采用 **AGPL-3.0-only**, 同时提供 **商业双授权**, 并对独立插件提供 **MIT 插件 SDK 例外**.
+
+- [`AGPL-3.0-only`](LICENSE) - 核心平台 (`crates/*`, `apps/desktop`)
+- [`LICENSE-COMMERCIAL.md`](LICENSE-COMMERCIAL.md) - 商业授权、开源核心架构、MIT 插件 SDK 例外与 CLA
