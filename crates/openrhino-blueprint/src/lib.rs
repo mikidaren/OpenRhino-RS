@@ -9,6 +9,7 @@ pub mod catalog;
 pub mod evaluator;
 pub mod gh_import;
 pub mod graph;
+pub mod plugins;
 pub mod presets;
 pub mod types;
 
@@ -16,5 +17,6 @@ pub use catalog::node_catalog;
 pub use evaluator::evaluate_graph;
 pub use gh_import::*;
 pub use graph::*;
+pub use plugins::*;
 pub use presets::preset_blueprints;
 pub use types::*;

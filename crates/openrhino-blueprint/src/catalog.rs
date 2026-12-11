@@ -2648,6 +2648,47 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             "Pure node computing per-point sky view factors (openrhino_geom::daylight_sky_view_factor) by Fibonacci upper-hemisphere ray casting (8..=128 rays) against context geometry, plus their average. Empty points/context fall back to three points under a canopy slab.",
             vec![input("points", Vec3List, empty_vec3_list()), input("context", Geometry, empty_geometry()), input("sky_rays", Int, i(32))],
             vec![output("values", FloatList, empty_float_list()), output("average", Float, f(0.0))]),
+        // ---- MIT UNA & UCL Space Syntax Q-24A (pure) ---------------------
+        spec("math.una_reach_gravity", "UNA Reach & Gravity", NodeCategory::Math, true,
+            "Pure node computing MIT UNA reach and gravity scores (openrhino_geom::una_urban_v9::una_reach_all / una_gravity_all) for every node of an nx x ny pedestrian street grid within radius with distance-decay beta.",
+            vec![input("width", Float, f(120.0)), input("depth", Float, f(100.0)), input("nx", Int, i(4)), input("ny", Int, i(4)), input("radius", Float, f(80.0)), input("beta", Float, f(0.01)), input("diagonals", Bool, b(true))],
+            vec![output("reach", FloatList, empty_float_list()), output("gravity", FloatList, empty_float_list()), output("mean_gravity", Float, f(0.0)), output("max_reach", Float, f(0.0))]),
+        spec("math.una_betweenness", "UNA Pedestrian Betweenness", NodeCategory::Math, true,
+            "Pure node computing MIT UNA pedestrian betweenness (openrhino_geom::una_urban_v9::una_betweenness_within_radius) for every node of an nx x ny street grid within radius, plus the peak value and the street-network curves.",
+            vec![input("width", Float, f(120.0)), input("depth", Float, f(100.0)), input("nx", Int, i(4)), input("ny", Int, i(4)), input("radius", Float, f(100.0)), input("diagonals", Bool, b(true))],
+            vec![output("values", FloatList, empty_float_list()), output("peak", Float, f(0.0)), output("curves", CurveList, empty_curve_list())]),
+        spec("math.una_closeness_straightness", "UNA Closeness & Straightness", NodeCategory::Math, true,
+            "Pure node computing MIT UNA closeness and straightness (openrhino_geom::una_urban_v9::una_closeness_and_straightness) for every node of an nx x ny street grid within radius, plus the mean straightness.",
+            vec![input("width", Float, f(120.0)), input("depth", Float, f(100.0)), input("nx", Int, i(4)), input("ny", Int, i(4)), input("radius", Float, f(120.0)), input("diagonals", Bool, b(true))],
+            vec![output("closeness", FloatList, empty_float_list()), output("straightness", FloatList, empty_float_list()), output("mean_straightness", Float, f(0.0))]),
+        spec("math.una_huff_patronage", "UNA Huff Retail Patronage", NodeCategory::Math, true,
+            "Pure node placing anchor_count retail anchors on the highest-gravity nodes of an nx x ny street grid and summing Huff expected visits (openrhino_geom::una_urban_v9::una_huff_expected_visits) per anchor over every origin node with distance-decay beta.",
+            vec![input("width", Float, f(120.0)), input("depth", Float, f(100.0)), input("nx", Int, i(4)), input("ny", Int, i(4)), input("anchor_count", Int, i(3)), input("radius", Float, f(120.0)), input("beta", Float, f(0.015))],
+            vec![output("patronage", FloatList, empty_float_list()), output("anchor_positions", Vec3List, empty_vec3_list()), output("total_visits", Float, f(0.0))]),
+        spec("solid.commercial_cluster", "UNA Commercial Cluster", Solid, true,
+            "Pure node generating a UNA commercial cluster (openrhino_geom::una_urban_v9::generate_commercial_cluster): gravity/betweenness place anchor hubs and plazas on an nx x ny street grid, floors scale to target_far, emitting buildings mesh, plaza slabs, street curves and achieved FAR.",
+            vec![input("site_width", Float, f(120.0)), input("site_depth", Float, f(90.0)), input("nx", Int, i(4)), input("ny", Int, i(3)), input("anchor_count", Int, i(3)), input("target_far", Float, f(2.2)), input("beta", Float, f(0.012))],
+            vec![output("geometry", Geometry, empty_geometry()), output("plazas", Geometry, empty_geometry()), output("streets", CurveList, empty_curve_list()), output("mean_gravity", Float, f(0.0)), output("peak_betweenness", Float, f(0.0)), output("achieved_far", Float, f(0.0))]),
+        spec("math.vga_analysis", "Space Syntax VGA", NodeCategory::Math, true,
+            "Pure node running depthmapX-style Visibility Graph Analysis (openrhino_geom::space_syntax_v9::compute_vga_analysis) over a cols x rows grid between bounds_min and bounds_max against obstacle curves, emitting per-cell integration, connectivity and mean depth plus intelligibility R^2.",
+            vec![input("bounds_min", Vec3, v(0.0, 0.0, 0.0)), input("bounds_max", Vec3, v(40.0, 30.0, 0.0)), input("cols", Int, i(10)), input("rows", Int, i(8)), input("obstacles", CurveList, empty_curve_list())],
+            vec![output("integration", FloatList, empty_float_list()), output("connectivity", FloatList, empty_float_list()), output("mean_depth", FloatList, empty_float_list()), output("intelligibility_r2", Float, f(0.0)), output("mean_integration", Float, f(0.0))]),
+        spec("math.axial_analysis", "Space Syntax Axial Analysis", NodeCategory::Math, true,
+            "Pure node running axial analysis (openrhino_geom::space_syntax_v9::compute_axial_analysis) over axial_lines curves: per-line integration, normalized shortest-path choice on the intersection graph, connectivity and intelligibility R^2.",
+            vec![input("axial_lines", CurveList, empty_curve_list())],
+            vec![output("integration", FloatList, empty_float_list()), output("choice", FloatList, empty_float_list()), output("connectivity", FloatList, empty_float_list()), output("intelligibility_r2", Float, f(0.0))]),
+        spec("curve.syntax_agents", "Space Syntax Vision Agents", NodeCategory::Curve, true,
+            "Pure node simulating vision agents (openrhino_geom::space_syntax_v9::simulate_space_syntax_agents) wandering the VGA visibility graph of bounds_min..bounds_max (cols x rows, obstacles) for steps with a deterministic seed.",
+            vec![input("bounds_min", Vec3, v(0.0, 0.0, 0.0)), input("bounds_max", Vec3, v(40.0, 30.0, 0.0)), input("cols", Int, i(10)), input("rows", Int, i(8)), input("obstacles", CurveList, empty_curve_list()), input("agent_count", Int, i(8)), input("steps", Int, i(20)), input("seed", Int, i(42))],
+            vec![output("curves", CurveList, empty_curve_list())]),
+        spec("solid.commercial_floorplan", "Space Syntax Commercial Floorplan", Solid, true,
+            "Pure node generating a depthmapX-certified commercial floorplan (openrhino_geom::space_syntax_v9::generate_commercial_floorplan): anchor and inline shops around a central atrium, emitting merged and floor meshes, wall/corridor curves, shop count and VGA integration.",
+            vec![input("width", Float, f(60.0)), input("depth", Float, f(40.0)), input("anchor_count", Int, i(2)), input("atrium_ratio", Float, f(0.22)), input("target_shops", Int, i(12))],
+            vec![output("geometry", Geometry, empty_geometry()), output("floor", Geometry, empty_geometry()), output("walls", CurveList, empty_curve_list()), output("corridors", CurveList, empty_curve_list()), output("shop_count", Int, i(0)), output("mean_integration", Float, f(0.0)), output("intelligibility_r2", Float, f(0.0))]),
+        spec("solid.heatmap_grid", "Spatial Heatmap Mesh", Solid, true,
+            "Pure node building a spatial heatmap mesh over a cols x rows grid between bounds_min and bounds_max: each grid vertex rises to elevation + normalized(values) * height_scale (values padded/extended deterministically when short).",
+            vec![input("bounds_min", Vec3, v(0.0, 0.0, 0.0)), input("bounds_max", Vec3, v(40.0, 30.0, 0.0)), input("cols", Int, i(10)), input("rows", Int, i(8)), input("values", FloatList, empty_float_list()), input("elevation", Float, f(0.1)), input("height_scale", Float, f(2.5))],
+            vec![output("geometry", Geometry, empty_geometry()), output("min_val", Float, f(0.0)), output("max_val", Float, f(0.0))]),
     ]
 }
 
@@ -2669,7 +2710,7 @@ mod tests {
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 220);
+        assert_eq!(catalog.len(), 230);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -2859,6 +2900,16 @@ mod tests {
             "curve.medial_axis_2d",
             "math.viewshed_isovist",
             "math.daylight_factor",
+            "math.una_reach_gravity",
+            "math.una_betweenness",
+            "math.una_closeness_straightness",
+            "math.una_huff_patronage",
+            "solid.commercial_cluster",
+            "math.vga_analysis",
+            "math.axial_analysis",
+            "curve.syntax_agents",
+            "solid.commercial_floorplan",
+            "solid.heatmap_grid",
         ] {
             find(&catalog, kind);
         }
@@ -3759,6 +3810,140 @@ mod tests {
                 .map(|p| (p.id.as_str(), p.pin_type))
                 .collect::<Vec<_>>(),
             vec![("values", PinType::FloatList), ("average", PinType::Float)]
+        );
+    }
+
+    #[test]
+    fn q24a_una_space_syntax_catalog_specs() {
+        let catalog = node_catalog();
+        assert_eq!(catalog.len(), 230);
+        for (kind, title, category) in [
+            ("math.una_reach_gravity", "UNA Reach & Gravity", NodeCategory::Math),
+            ("math.una_betweenness", "UNA Pedestrian Betweenness", NodeCategory::Math),
+            ("math.una_closeness_straightness", "UNA Closeness & Straightness", NodeCategory::Math),
+            ("math.una_huff_patronage", "UNA Huff Retail Patronage", NodeCategory::Math),
+            ("solid.commercial_cluster", "UNA Commercial Cluster", NodeCategory::Solid),
+            ("math.vga_analysis", "Space Syntax VGA", NodeCategory::Math),
+            ("math.axial_analysis", "Space Syntax Axial Analysis", NodeCategory::Math),
+            ("curve.syntax_agents", "Space Syntax Vision Agents", NodeCategory::Curve),
+            ("solid.commercial_floorplan", "Space Syntax Commercial Floorplan", NodeCategory::Solid),
+            ("solid.heatmap_grid", "Spatial Heatmap Mesh", NodeCategory::Solid),
+        ] {
+            let spec = find(&catalog, kind);
+            assert!(spec.is_pure, "{kind}");
+            assert_eq!(spec.category, category, "{kind}");
+            assert_eq!(spec.title, title, "{kind}");
+        }
+    }
+
+    #[test]
+    fn q24a_una_space_syntax_pin_shapes_and_defaults() {
+        let catalog = node_catalog();
+        let reach = find(&catalog, "math.una_reach_gravity");
+        assert_eq!(
+            reach
+                .inputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type, p.default_value.clone()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("width", PinType::Float, Some(PinValue::Float(120.0))),
+                ("depth", PinType::Float, Some(PinValue::Float(100.0))),
+                ("nx", PinType::Int, Some(PinValue::Int(4))),
+                ("ny", PinType::Int, Some(PinValue::Int(4))),
+                ("radius", PinType::Float, Some(PinValue::Float(80.0))),
+                ("beta", PinType::Float, Some(PinValue::Float(0.01))),
+                ("diagonals", PinType::Bool, Some(PinValue::Bool(true))),
+            ]
+        );
+        assert_eq!(
+            reach.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("reach", PinType::FloatList),
+                ("gravity", PinType::FloatList),
+                ("mean_gravity", PinType::Float),
+                ("max_reach", PinType::Float),
+            ]
+        );
+
+        let huff = find(&catalog, "math.una_huff_patronage");
+        assert_eq!(huff.inputs[4].id, "anchor_count");
+        assert_eq!(huff.inputs[4].default_value, Some(PinValue::Int(3)));
+        assert_eq!(
+            huff.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("patronage", PinType::FloatList),
+                ("anchor_positions", PinType::Vec3List),
+                ("total_visits", PinType::Float),
+            ]
+        );
+
+        let cluster = find(&catalog, "solid.commercial_cluster");
+        assert_eq!(cluster.inputs[0].default_value, Some(PinValue::Float(120.0)));
+        assert_eq!(cluster.inputs[5].default_value, Some(PinValue::Float(2.2)));
+        assert_eq!(
+            cluster.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("geometry", PinType::Geometry),
+                ("plazas", PinType::Geometry),
+                ("streets", PinType::CurveList),
+                ("mean_gravity", PinType::Float),
+                ("peak_betweenness", PinType::Float),
+                ("achieved_far", PinType::Float),
+            ]
+        );
+
+        let vga = find(&catalog, "math.vga_analysis");
+        assert_eq!(
+            vga.inputs[0].default_value,
+            Some(PinValue::Vec3(Vec3::new(0.0, 0.0, 0.0)))
+        );
+        assert_eq!(
+            vga.inputs[1].default_value,
+            Some(PinValue::Vec3(Vec3::new(40.0, 30.0, 0.0)))
+        );
+        assert_eq!(
+            vga.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("integration", PinType::FloatList),
+                ("connectivity", PinType::FloatList),
+                ("mean_depth", PinType::FloatList),
+                ("intelligibility_r2", PinType::Float),
+                ("mean_integration", PinType::Float),
+            ]
+        );
+
+        let agents = find(&catalog, "curve.syntax_agents");
+        assert_eq!(agents.inputs.len(), 8);
+        assert_eq!(agents.inputs[5].default_value, Some(PinValue::Int(8)));
+        assert_eq!(agents.inputs[6].default_value, Some(PinValue::Int(20)));
+        assert_eq!(agents.inputs[7].default_value, Some(PinValue::Int(42)));
+
+        let floorplan = find(&catalog, "solid.commercial_floorplan");
+        assert_eq!(floorplan.inputs[3].default_value, Some(PinValue::Float(0.22)));
+        assert_eq!(
+            floorplan.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("geometry", PinType::Geometry),
+                ("floor", PinType::Geometry),
+                ("walls", PinType::CurveList),
+                ("corridors", PinType::CurveList),
+                ("shop_count", PinType::Int),
+                ("mean_integration", PinType::Float),
+                ("intelligibility_r2", PinType::Float),
+            ]
+        );
+
+        let heatmap = find(&catalog, "solid.heatmap_grid");
+        assert_eq!(heatmap.inputs[5].default_value, Some(PinValue::Float(0.1)));
+        assert_eq!(heatmap.inputs[6].default_value, Some(PinValue::Float(2.5)));
+        assert_eq!(
+            heatmap.outputs.iter().map(|p| (p.id.as_str(), p.pin_type)).collect::<Vec<_>>(),
+            vec![
+                ("geometry", PinType::Geometry),
+                ("min_val", PinType::Float),
+                ("max_val", PinType::Float),
+            ]
         );
     }
 }

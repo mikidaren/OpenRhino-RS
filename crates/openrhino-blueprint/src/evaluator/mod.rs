@@ -797,7 +797,17 @@ impl<'a> Evaluator<'a> {
             | "curve.streamlines_2d"
             | "curve.medial_axis_2d"
             | "math.viewshed_isovist"
-            | "math.daylight_factor" => {
+            | "math.daylight_factor"
+            | "math.una_reach_gravity"
+            | "math.una_betweenness"
+            | "math.una_closeness_straightness"
+            | "math.una_huff_patronage"
+            | "solid.commercial_cluster"
+            | "math.vga_analysis"
+            | "math.axial_analysis"
+            | "curve.syntax_agents"
+            | "solid.commercial_floorplan"
+            | "solid.heatmap_grid" => {
                 self.diagnose(
                     Some(&node.id),
                     "warning",

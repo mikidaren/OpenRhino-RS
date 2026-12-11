@@ -15,18 +15,22 @@
 //! pin's empty default.
 
 use openrhino_geom::{
-    attractor_field_weights, clash_detect_meshes, code_stair_run_mesh, compute_solar_position,
-    contour_meshes, convex_hull_3d, cross_section_properties_2d, cull_by_pattern,
-    curve_boolean_2d, curve_offset_2d_miter, daylight_sky_view_factor,
-    delaunay_triangulation_2d, diagrid_frame_mesh, dispatch_by_pattern, geodesic_dome_mesh,
-    hex_grid_curves, hydrostatics_report, jitter_list, kinetic_louvre_facade_mesh,
-    maelstrom_mesh, make_2d_projection, make_box, marching_squares_isolines,
-    medial_axis_skeleton_2d, mesh_voxel_remesh, parse_bool_pattern, section_meshes,
-    shadow_cast_polygons, shift_list, shortest_path_on_mesh, shrink_wrap_meshes,
-    soft_move_mesh, solar_incidence_analysis, space_frame_truss_mesh, spiral_stair_mesh,
-    sub_list, tensile_membrane_relax, tpms_minimal_surface_mesh, vector_field_streamlines_2d,
-    viewshed_isovist_2d, voronoi_cells_2d, waffle_ribs_from_mesh, weave_lists, Curve,
-    CurveBool2DOp, CurveKind, Make2DView, Plane, TpmsKind, TriMesh, Vec3,
+    attractor_field_weights, clash_detect_meshes, code_stair_run_mesh, compute_axial_analysis,
+    compute_solar_position, compute_vga_analysis, contour_meshes, convex_hull_3d,
+    cross_section_properties_2d, cull_by_pattern, curve_boolean_2d, curve_offset_2d_miter,
+    daylight_sky_view_factor, delaunay_triangulation_2d, diagrid_frame_mesh,
+    dispatch_by_pattern, generate_commercial_cluster, generate_commercial_floorplan,
+    geodesic_dome_mesh, hex_grid_curves, hydrostatics_report, jitter_list,
+    kinetic_louvre_facade_mesh, maelstrom_mesh, make_2d_projection, make_box,
+    marching_squares_isolines, medial_axis_skeleton_2d, mesh_voxel_remesh,
+    parse_bool_pattern, section_meshes, shadow_cast_polygons, shift_list,
+    shortest_path_on_mesh, shrink_wrap_meshes, simulate_space_syntax_agents, soft_move_mesh,
+    solar_incidence_analysis, space_frame_truss_mesh, spiral_stair_mesh, sub_list,
+    tensile_membrane_relax, tpms_minimal_surface_mesh, una_betweenness_within_radius,
+    una_closeness_and_straightness, una_gravity_all, una_huff_expected_visits, una_reach_all,
+    vector_field_streamlines_2d, viewshed_isovist_2d, voronoi_cells_2d,
+    waffle_ribs_from_mesh, weave_lists, Curve, CurveBool2DOp, CurveKind, Make2DView, Plane,
+    TpmsKind, TriMesh, UnaNetwork, Vec3,
 };
 use openrhino_nurbs::{
     elmo_rebuild_curve, inflate_curve_2d, nurbs_catenary, nurbs_dev_loft, nurbs_drape_surface,
@@ -151,6 +155,110 @@ fn float_list_value(value: PinValue) -> Vec<f64> {
         PinValue::Float(value) => vec![value],
         PinValue::Int(value) => vec![value as f64],
         _ => Vec::new(),
+    }
+}
+
+fn seg2d_intersect(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> bool {
+    fn cross(o: Vec3, p: Vec3, q: Vec3) -> f64 {
+        (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x)
+    }
+    fn on_segment(o: Vec3, p: Vec3, q: Vec3) -> bool {
+        p.x >= o.x.min(q.x) - 1e-9
+            && p.x <= o.x.max(q.x) + 1e-9
+            && p.y >= o.y.min(q.y) - 1e-9
+            && p.y <= o.y.max(q.y) + 1e-9
+    }
+    let d1 = cross(c, d, a);
+    let d2 = cross(c, d, b);
+    let d3 = cross(a, b, c);
+    let d4 = cross(a, b, d);
+    if ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0))
+        && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))
+    {
+        return true;
+    }
+    (d1.abs() <= 1e-9 && on_segment(c, a, d))
+        || (d2.abs() <= 1e-9 && on_segment(c, b, d))
+        || (d3.abs() <= 1e-9 && on_segment(a, c, b))
+        || (d4.abs() <= 1e-9 && on_segment(a, d, b))
+}
+
+/// Normalized axial "choice" (through-movement): for every pair of
+/// lines, one canonical shortest path on the intersection graph
+/// credits each intermediate line, then values are scaled to peak 1.
+/// The geom kernel reports connectivity/integration but no choice, so
+/// the blueprint layer derives it here.
+fn axial_choice(lines: &[Curve]) -> Vec<f64> {
+    use std::collections::VecDeque;
+    let n = lines.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let mut segments: Vec<Vec<(Vec3, Vec3)>> = Vec::with_capacity(n);
+    for line in lines {
+        let mut segs = Vec::new();
+        if line.points.len() >= 2 {
+            for pair in line.points.windows(2) {
+                segs.push((pair[0], pair[1]));
+            }
+            if line.closed {
+                segs.push((*line.points.last().unwrap(), line.points[0]));
+            }
+        }
+        segments.push(segs);
+    }
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let hit = segments[i]
+                .iter()
+                .any(|(a, b)| segments[j].iter().any(|(c, d)| seg2d_intersect(*a, *b, *c, *d)));
+            if hit {
+                adj[i].push(j);
+                adj[j].push(i);
+            }
+        }
+    }
+    let mut choice = vec![0.0f64; n];
+    for src in 0..n {
+        let mut dist = vec![usize::MAX; n];
+        let mut queue = VecDeque::from([src]);
+        dist[src] = 0;
+        while let Some(v) = queue.pop_front() {
+            for &w in &adj[v] {
+                if dist[w] == usize::MAX {
+                    dist[w] = dist[v] + 1;
+                    queue.push_back(w);
+                }
+            }
+        }
+        for target in (src + 1)..n {
+            if dist[target] == usize::MAX || dist[target] < 2 {
+                continue;
+            }
+            let mut cur = target;
+            while cur != src {
+                let step = dist[cur];
+                let Some(prev) = adj[cur]
+                    .iter()
+                    .copied()
+                    .filter(|&p| dist[p] + 1 == step)
+                    .min()
+                else {
+                    break;
+                };
+                if prev != src {
+                    choice[prev] += 1.0;
+                }
+                cur = prev;
+            }
+        }
+    }
+    let peak = choice.iter().copied().fold(0.0f64, f64::max);
+    if peak > 0.0 && peak.is_finite() {
+        choice.iter().map(|v| finite_or(v / peak, 0.0)).collect()
+    } else {
+        vec![0.0; n]
     }
 }
 
@@ -1372,6 +1480,384 @@ impl<'a> Evaluator<'a> {
                 vec![
                     out("values", PinValue::FloatList(values)),
                     out("average", PinValue::Float(average)),
+                ]
+            }
+            // ---- MIT UNA & UCL Space Syntax (Q-24A) ----------------------
+            "math.una_reach_gravity" => {
+                let width = positive_or(self.in_f64(node, "width"), 120.0);
+                let depth = positive_or(self.in_f64(node, "depth"), 100.0);
+                let nx = clamp_usize(self.in_i64(node, "nx"), 1, 256);
+                let ny = clamp_usize(self.in_i64(node, "ny"), 1, 256);
+                let radius = positive_or(self.in_f64(node, "radius"), 80.0);
+                let beta = finite_or(self.in_f64(node, "beta"), 0.01);
+                let diagonals = self.in_bool(node, "diagonals");
+                let network = UnaNetwork::from_grid(width, depth, nx, ny, diagonals);
+                let reach = una_reach_all(&network, radius);
+                let gravity = una_gravity_all(&network, radius, beta);
+                let mean_gravity = if gravity.is_empty() {
+                    0.0
+                } else {
+                    finite_or(gravity.iter().sum::<f64>() / gravity.len() as f64, 0.0)
+                };
+                let max_reach = reach
+                    .iter()
+                    .copied()
+                    .map(|v| finite_or(v, 0.0))
+                    .fold(0.0f64, f64::max);
+                vec![
+                    out("reach", PinValue::FloatList(reach)),
+                    out("gravity", PinValue::FloatList(gravity)),
+                    out("mean_gravity", PinValue::Float(mean_gravity)),
+                    out("max_reach", PinValue::Float(max_reach)),
+                ]
+            }
+            "math.una_betweenness" => {
+                let width = positive_or(self.in_f64(node, "width"), 120.0);
+                let depth = positive_or(self.in_f64(node, "depth"), 100.0);
+                let nx = clamp_usize(self.in_i64(node, "nx"), 1, 256);
+                let ny = clamp_usize(self.in_i64(node, "ny"), 1, 256);
+                let radius = positive_or(self.in_f64(node, "radius"), 100.0);
+                let diagonals = self.in_bool(node, "diagonals");
+                let network = UnaNetwork::from_grid(width, depth, nx, ny, diagonals);
+                let values = una_betweenness_within_radius(&network, radius);
+                let peak = values
+                    .iter()
+                    .copied()
+                    .map(|v| finite_or(v, 0.0))
+                    .fold(0.0f64, f64::max);
+                let curves: Vec<Curve> = network
+                    .edges
+                    .iter()
+                    .filter(|e| e.from < network.nodes.len() && e.to < network.nodes.len())
+                    .map(|e| Curve {
+                        points: vec![
+                            network.nodes[e.from].position,
+                            network.nodes[e.to].position,
+                        ],
+                        closed: false,
+                        kind: CurveKind::Polyline,
+                    })
+                    .collect();
+                vec![
+                    out("values", PinValue::FloatList(values)),
+                    out("peak", PinValue::Float(peak)),
+                    out("curves", PinValue::CurveList(curves)),
+                ]
+            }
+            "math.una_closeness_straightness" => {
+                let width = positive_or(self.in_f64(node, "width"), 120.0);
+                let depth = positive_or(self.in_f64(node, "depth"), 100.0);
+                let nx = clamp_usize(self.in_i64(node, "nx"), 1, 256);
+                let ny = clamp_usize(self.in_i64(node, "ny"), 1, 256);
+                let radius = positive_or(self.in_f64(node, "radius"), 120.0);
+                let diagonals = self.in_bool(node, "diagonals");
+                let network = UnaNetwork::from_grid(width, depth, nx, ny, diagonals);
+                let mut closeness = Vec::with_capacity(network.nodes.len());
+                let mut straightness = Vec::with_capacity(network.nodes.len());
+                for src in 0..network.nodes.len() {
+                    let (c, s) =
+                        una_closeness_and_straightness(&network, src, radius);
+                    closeness.push(finite_or(c, 0.0));
+                    straightness.push(finite_or(s, 0.0));
+                }
+                let mean_straightness = if straightness.is_empty() {
+                    0.0
+                } else {
+                    finite_or(
+                        straightness.iter().sum::<f64>() / straightness.len() as f64,
+                        0.0,
+                    )
+                };
+                vec![
+                    out("closeness", PinValue::FloatList(closeness)),
+                    out("straightness", PinValue::FloatList(straightness)),
+                    out("mean_straightness", PinValue::Float(mean_straightness)),
+                ]
+            }
+            "math.una_huff_patronage" => {
+                let width = positive_or(self.in_f64(node, "width"), 120.0);
+                let depth = positive_or(self.in_f64(node, "depth"), 100.0);
+                let nx = clamp_usize(self.in_i64(node, "nx"), 1, 256);
+                let ny = clamp_usize(self.in_i64(node, "ny"), 1, 256);
+                let anchor_count = clamp_usize(self.in_i64(node, "anchor_count"), 1, 256);
+                let radius = positive_or(self.in_f64(node, "radius"), 120.0);
+                let beta = finite_or(self.in_f64(node, "beta"), 0.015);
+                let network = UnaNetwork::from_grid(width, depth, nx, ny, true);
+                let gravity = una_gravity_all(&network, radius, beta);
+                let mut ranked: Vec<usize> = (0..network.nodes.len()).collect();
+                ranked.sort_by(|&a, &b| {
+                    let ga = gravity.get(a).copied().map(|v| finite_or(v, 0.0)).unwrap_or(0.0);
+                    let gb = gravity.get(b).copied().map(|v| finite_or(v, 0.0)).unwrap_or(0.0);
+                    gb.partial_cmp(&ga).unwrap_or(std::cmp::Ordering::Equal)
+                });
+                let anchors: Vec<usize> = ranked
+                    .into_iter()
+                    .take(anchor_count.min(network.nodes.len()))
+                    .collect();
+                let anchor_positions: Vec<Vec3> = anchors
+                    .iter()
+                    .filter_map(|&id| network.nodes.get(id))
+                    .map(|n| n.position)
+                    .collect();
+                let mut patronage = vec![0.0f64; anchors.len()];
+                for origin in 0..network.nodes.len() {
+                    let visits =
+                        una_huff_expected_visits(&network, origin, &anchors, beta);
+                    for (i, v) in visits.iter().enumerate() {
+                        if let Some(slot) = patronage.get_mut(i) {
+                            *slot += finite_or(*v, 0.0);
+                        }
+                    }
+                }
+                let patronage: Vec<f64> =
+                    patronage.iter().map(|v| finite_or(*v, 0.0)).collect();
+                let total_visits = patronage.iter().sum::<f64>();
+                vec![
+                    out("patronage", PinValue::FloatList(patronage)),
+                    out("anchor_positions", PinValue::Vec3List(anchor_positions)),
+                    out("total_visits", PinValue::Float(finite_or(total_visits, 0.0))),
+                ]
+            }
+            "solid.commercial_cluster" => {
+                let site_width = positive_or(self.in_f64(node, "site_width"), 120.0);
+                let site_depth = positive_or(self.in_f64(node, "site_depth"), 90.0);
+                let nx = clamp_usize(self.in_i64(node, "nx"), 2, 48);
+                let ny = clamp_usize(self.in_i64(node, "ny"), 2, 48);
+                let anchor_count = clamp_usize(self.in_i64(node, "anchor_count"), 1, 64);
+                let target_far = finite_or(self.in_f64(node, "target_far"), 2.2);
+                let beta = finite_or(self.in_f64(node, "beta"), 0.012);
+                let result = generate_commercial_cluster(
+                    site_width,
+                    site_depth,
+                    nx,
+                    ny,
+                    anchor_count,
+                    target_far,
+                    beta,
+                );
+                let mean_gravity = if result.gravity.is_empty() {
+                    0.0
+                } else {
+                    finite_or(
+                        result.gravity.iter().sum::<f64>() / result.gravity.len() as f64,
+                        0.0,
+                    )
+                };
+                let peak_betweenness = result
+                    .betweenness
+                    .iter()
+                    .copied()
+                    .map(|v| finite_or(v, 0.0))
+                    .fold(0.0f64, f64::max);
+                let achieved_far = finite_or(result.achieved_far, 0.0);
+                let streets = result.street_curves.clone();
+                let mut plazas = TriMesh::new("commercial_cluster_plazas");
+                for plaza in &result.plazas {
+                    let slab = make_box(
+                        plaza.width.max(1.0),
+                        plaza.depth.max(1.0),
+                        0.5,
+                        Vec3::new(plaza.center.x, plaza.center.y, 0.25),
+                    );
+                    plazas = merge_two(plazas, slab);
+                }
+                vec![
+                    out("geometry", PinValue::Geometry(result.mesh)),
+                    out("plazas", PinValue::Geometry(plazas)),
+                    out("streets", PinValue::CurveList(streets)),
+                    out("mean_gravity", PinValue::Float(mean_gravity)),
+                    out("peak_betweenness", PinValue::Float(peak_betweenness)),
+                    out("achieved_far", PinValue::Float(achieved_far)),
+                ]
+            }
+            "math.vga_analysis" => {
+                let bounds_min = self.in_vec3(node, "bounds_min");
+                let bounds_max = self.in_vec3(node, "bounds_max");
+                let cols = clamp_usize(self.in_i64(node, "cols"), 1, 256);
+                let rows = clamp_usize(self.in_i64(node, "rows"), 1, 256);
+                let obstacles = self.in_curve_list(node, "obstacles");
+                let report =
+                    compute_vga_analysis(bounds_min, bounds_max, cols, rows, &obstacles);
+                let integration: Vec<f64> = report
+                    .cells
+                    .iter()
+                    .map(|c| finite_or(c.integration, 0.0))
+                    .collect();
+                let connectivity: Vec<f64> =
+                    report.cells.iter().map(|c| c.connectivity as f64).collect();
+                let mean_depth: Vec<f64> = report
+                    .cells
+                    .iter()
+                    .map(|c| finite_or(c.mean_depth, 0.0))
+                    .collect();
+                vec![
+                    out("integration", PinValue::FloatList(integration)),
+                    out("connectivity", PinValue::FloatList(connectivity)),
+                    out("mean_depth", PinValue::FloatList(mean_depth)),
+                    out(
+                        "intelligibility_r2",
+                        PinValue::Float(finite_or(report.intelligibility_r2, 0.0)),
+                    ),
+                    out(
+                        "mean_integration",
+                        PinValue::Float(finite_or(report.mean_integration, 0.0)),
+                    ),
+                ]
+            }
+            "math.axial_analysis" => {
+                let mut lines = self.in_curve_list(node, "axial_lines");
+                if lines.is_empty() {
+                    lines = vec![
+                        Curve {
+                            points: vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0)],
+                            closed: false,
+                            kind: CurveKind::Polyline,
+                        },
+                        Curve {
+                            points: vec![Vec3::new(5.0, -5.0, 0.0), Vec3::new(5.0, 5.0, 0.0)],
+                            closed: false,
+                            kind: CurveKind::Polyline,
+                        },
+                    ];
+                }
+                let report = compute_axial_analysis(&lines);
+                let integration: Vec<f64> = report
+                    .lines
+                    .iter()
+                    .map(|l| finite_or(l.integration, 0.0))
+                    .collect();
+                let connectivity: Vec<f64> =
+                    report.lines.iter().map(|l| l.connectivity as f64).collect();
+                let choice = axial_choice(&lines);
+                vec![
+                    out("integration", PinValue::FloatList(integration)),
+                    out("choice", PinValue::FloatList(choice)),
+                    out("connectivity", PinValue::FloatList(connectivity)),
+                    out(
+                        "intelligibility_r2",
+                        PinValue::Float(finite_or(report.intelligibility_r2, 0.0)),
+                    ),
+                ]
+            }
+            "curve.syntax_agents" => {
+                let bounds_min = self.in_vec3(node, "bounds_min");
+                let bounds_max = self.in_vec3(node, "bounds_max");
+                let cols = clamp_usize(self.in_i64(node, "cols"), 1, 256);
+                let rows = clamp_usize(self.in_i64(node, "rows"), 1, 256);
+                let obstacles = self.in_curve_list(node, "obstacles");
+                let agent_count = clamp_usize(self.in_i64(node, "agent_count"), 0, 1024);
+                let steps = clamp_usize(self.in_i64(node, "steps"), 0, 512);
+                let seed = self.in_i64(node, "seed") as u64;
+                let report =
+                    compute_vga_analysis(bounds_min, bounds_max, cols, rows, &obstacles);
+                let curves = simulate_space_syntax_agents(&report, steps, agent_count, seed);
+                vec![out("curves", PinValue::CurveList(curves))]
+            }
+            "solid.commercial_floorplan" => {
+                let width = positive_or(self.in_f64(node, "width"), 60.0);
+                let depth = positive_or(self.in_f64(node, "depth"), 40.0);
+                let anchor_count = clamp_usize(self.in_i64(node, "anchor_count"), 0, 32);
+                let atrium_ratio = finite_or(self.in_f64(node, "atrium_ratio"), 0.22);
+                let target_shops = clamp_usize(self.in_i64(node, "target_shops"), 1, 128);
+                let result = generate_commercial_floorplan(
+                    width,
+                    depth,
+                    anchor_count,
+                    atrium_ratio,
+                    target_shops,
+                );
+                let shop_count = result.shop_count as i64;
+                let mean_integration = finite_or(result.mean_integration, 0.0);
+                let intelligibility_r2 = finite_or(result.intelligibility_r2, 0.0);
+                let walls = result.wall_curves.clone();
+                let corridors = result.corridor_curves.clone();
+                let floor = result.floor_mesh.clone();
+                vec![
+                    out("geometry", PinValue::Geometry(result.mesh)),
+                    out("floor", PinValue::Geometry(floor)),
+                    out("walls", PinValue::CurveList(walls)),
+                    out("corridors", PinValue::CurveList(corridors)),
+                    out("shop_count", PinValue::Int(shop_count)),
+                    out("mean_integration", PinValue::Float(mean_integration)),
+                    out("intelligibility_r2", PinValue::Float(intelligibility_r2)),
+                ]
+            }
+            "solid.heatmap_grid" => {
+                let bounds_min = self.in_vec3(node, "bounds_min");
+                let bounds_max = self.in_vec3(node, "bounds_max");
+                let cols = clamp_usize(self.in_i64(node, "cols"), 1, 256);
+                let rows = clamp_usize(self.in_i64(node, "rows"), 1, 256);
+                let elevation = finite_or(self.in_f64(node, "elevation"), 0.1);
+                let height_scale = finite_or(self.in_f64(node, "height_scale"), 2.5);
+                let supplied = self.in_float_list_v9(node, "values");
+                let cell_count = cols.saturating_mul(rows).max(1);
+                let mut values: Vec<f64> = Vec::with_capacity(cell_count);
+                for idx in 0..cell_count {
+                    let col = idx % cols.max(1);
+                    let row = idx / cols.max(1);
+                    let v = if supplied.is_empty() {
+                        (((col * 7 + row * 13) % 17) as f64) / 16.0
+                    } else {
+                        finite_or(supplied[idx % supplied.len()], 0.0)
+                    };
+                    values.push(v);
+                }
+                let min_val = values.iter().copied().fold(f64::INFINITY, f64::min);
+                let max_val = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                let min_val = finite_or(min_val, 0.0);
+                let max_val = finite_or(max_val, min_val);
+                let span_x_raw = finite_or(bounds_max.x - bounds_min.x, 0.0);
+                let span_y_raw = finite_or(bounds_max.y - bounds_min.y, 0.0);
+                let span_x = if span_x_raw > 0.0 { span_x_raw } else { cols as f64 };
+                let span_y = if span_y_raw > 0.0 { span_y_raw } else { rows as f64 };
+                let range = max_val - min_val;
+                let mut mesh = TriMesh::new("spatial_heatmap");
+                let mut ids: Vec<u32> = Vec::with_capacity(cell_count);
+                for row in 0..rows {
+                    for col in 0..cols {
+                        let idx = row * cols + col;
+                        let v = values.get(idx).copied().unwrap_or(min_val);
+                        let normalized = if range > 0.0 {
+                            ((v - min_val) / range).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        let fx = if cols > 1 {
+                            col as f64 / (cols - 1) as f64
+                        } else {
+                            0.0
+                        };
+                        let fy = if rows > 1 {
+                            row as f64 / (rows - 1) as f64
+                        } else {
+                            0.0
+                        };
+                        let point = Vec3::new(
+                            bounds_min.x + fx * span_x,
+                            bounds_min.y + fy * span_y,
+                            elevation + normalized * height_scale,
+                        );
+                        ids.push(mesh.add_vertex(point));
+                    }
+                }
+                for row in 0..rows.saturating_sub(1) {
+                    for col in 0..cols.saturating_sub(1) {
+                        let a = ids[row * cols + col];
+                        let b = ids[row * cols + col + 1];
+                        let c = ids[(row + 1) * cols + col];
+                        let d = ids[(row + 1) * cols + col + 1];
+                        mesh.add_triangle_indices(a, b, c);
+                        mesh.add_triangle_indices(b, d, c);
+                    }
+                }
+                if cols == 1 && rows == 1 {
+                    mesh.add_triangle_indices(0, 0, 0);
+                }
+                mesh.compute_flat_normals();
+                vec![
+                    out("geometry", PinValue::Geometry(mesh)),
+                    out("min_val", PinValue::Float(min_val)),
+                    out("max_val", PinValue::Float(max_val)),
                 ]
             }
             _ => return None,
@@ -2686,5 +3172,285 @@ mod tests {
             "average",
         );
         assert!((open_average - 1.0).abs() < 1e-9, "open {open_average}");
+    }
+
+    #[test]
+    fn q24a_una_reach_gravity_defaults_and_custom_grid() {
+        let reach = match eval_pin("math.una_reach_gravity", vec![], "reach") {
+            PinValue::FloatList(v) => v,
+            other => panic!("reach gave {other:?}"),
+        };
+        let gravity = match eval_pin("math.una_reach_gravity", vec![], "gravity") {
+            PinValue::FloatList(v) => v,
+            other => panic!("gravity gave {other:?}"),
+        };
+        assert_eq!(reach.len(), 16);
+        assert_eq!(gravity.len(), 16);
+        assert!(reach.iter().all(|v| v.is_finite() && *v > 0.0 && *v <= 16.0));
+        assert!(gravity.iter().all(|v| v.is_finite() && *v >= 0.0));
+        let mean = float_pin("math.una_reach_gravity", vec![], "mean_gravity");
+        let expect = gravity.iter().sum::<f64>() / gravity.len() as f64;
+        assert!((mean - expect).abs() < 1e-9, "{mean} vs {expect}");
+        let max_reach = float_pin("math.una_reach_gravity", vec![], "max_reach");
+        assert!(max_reach > 0.0 && max_reach <= 16.0, "{max_reach}");
+
+        let small = match eval_pin(
+            "math.una_reach_gravity",
+            vec![
+                ("nx", PinValue::Int(2)),
+                ("ny", PinValue::Int(2)),
+                ("diagonals", PinValue::Bool(false)),
+            ],
+            "gravity",
+        ) {
+            PinValue::FloatList(v) => v,
+            other => panic!("small gravity gave {other:?}"),
+        };
+        assert_eq!(small.len(), 4);
+    }
+
+    #[test]
+    fn q24a_una_betweenness_values_peak_and_street_curves() {
+        let values = match eval_pin("math.una_betweenness", vec![], "values") {
+            PinValue::FloatList(v) => v,
+            other => panic!("values gave {other:?}"),
+        };
+        assert_eq!(values.len(), 16);
+        assert!(values.iter().all(|v| v.is_finite() && *v >= 0.0 && *v <= 1.0));
+        let peak = float_pin("math.una_betweenness", vec![], "peak");
+        assert!(peak > 0.0 && peak <= 1.0, "peak {peak}");
+        assert!((peak - values.iter().copied().fold(0.0, f64::max)).abs() < 1e-12);
+        let curves = match eval_pin("math.una_betweenness", vec![], "curves") {
+            PinValue::CurveList(c) => c,
+            other => panic!("curves gave {other:?}"),
+        };
+        // 4x4 grid with diagonals: 12 horizontal + 12 vertical + 18 diagonal.
+        assert_eq!(curves.len(), 42);
+        assert!(curves.iter().all(|c| c.points.len() == 2));
+    }
+
+    #[test]
+    fn q24a_una_closeness_straightness_ranges_and_mean() {
+        let closeness = match eval_pin("math.una_closeness_straightness", vec![], "closeness") {
+            PinValue::FloatList(v) => v,
+            other => panic!("closeness gave {other:?}"),
+        };
+        let straightness =
+            match eval_pin("math.una_closeness_straightness", vec![], "straightness") {
+                PinValue::FloatList(v) => v,
+                other => panic!("straightness gave {other:?}"),
+            };
+        assert_eq!(closeness.len(), 16);
+        assert_eq!(straightness.len(), 16);
+        assert!(straightness.iter().all(|v| *v >= 0.0 && *v <= 1.0));
+        assert!(closeness.iter().all(|v| v.is_finite() && *v > 0.0));
+        let mean = float_pin(
+            "math.una_closeness_straightness",
+            vec![],
+            "mean_straightness",
+        );
+        let expect = straightness.iter().sum::<f64>() / straightness.len() as f64;
+        assert!((mean - expect).abs() < 1e-9, "{mean} vs {expect}");
+        assert!(mean > 0.0 && mean <= 1.0);
+    }
+
+    #[test]
+    fn q24a_una_huff_patronage_anchors_and_totals() {
+        let patronage = match eval_pin("math.una_huff_patronage", vec![], "patronage") {
+            PinValue::FloatList(v) => v,
+            other => panic!("patronage gave {other:?}"),
+        };
+        let positions =
+            match eval_pin("math.una_huff_patronage", vec![], "anchor_positions") {
+                PinValue::Vec3List(v) => v,
+                other => panic!("anchor_positions gave {other:?}"),
+            };
+        assert_eq!(patronage.len(), 3);
+        assert_eq!(positions.len(), 3);
+        assert!(patronage.iter().all(|v| v.is_finite() && *v >= 0.0));
+        assert!(positions
+            .iter()
+            .all(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite()));
+        let total = float_pin("math.una_huff_patronage", vec![], "total_visits");
+        assert!(total > 0.0 && total.is_finite());
+        assert!((total - patronage.iter().sum::<f64>()).abs() < 1e-9);
+    }
+
+    #[test]
+    fn q24a_commercial_cluster_mesh_plazas_streets_far() {
+        let geometry = eval_mesh("solid.commercial_cluster", vec![]);
+        assert!(geometry.triangle_count() > 0);
+        match eval_pin("solid.commercial_cluster", vec![], "plazas") {
+            PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
+            other => panic!("plazas gave {other:?}"),
+        }
+        let streets = match eval_pin("solid.commercial_cluster", vec![], "streets") {
+            PinValue::CurveList(c) => c,
+            other => panic!("streets gave {other:?}"),
+        };
+        assert!(!streets.is_empty());
+        let far = float_pin("solid.commercial_cluster", vec![], "achieved_far");
+        assert!(far > 0.0 && far.is_finite(), "far {far}");
+        let mean_gravity =
+            float_pin("solid.commercial_cluster", vec![], "mean_gravity");
+        assert!(mean_gravity > 0.0 && mean_gravity.is_finite());
+        let peak = float_pin("solid.commercial_cluster", vec![], "peak_betweenness");
+        assert!(peak >= 0.0 && peak <= 1.0, "peak {peak}");
+    }
+
+    #[test]
+    fn q24a_vga_analysis_lists_and_obstacle() {
+        let integration = match eval_pin("math.vga_analysis", vec![], "integration") {
+            PinValue::FloatList(v) => v,
+            other => panic!("integration gave {other:?}"),
+        };
+        let connectivity =
+            match eval_pin("math.vga_analysis", vec![], "connectivity") {
+                PinValue::FloatList(v) => v,
+                other => panic!("connectivity gave {other:?}"),
+            };
+        let mean_depth = match eval_pin("math.vga_analysis", vec![], "mean_depth") {
+            PinValue::FloatList(v) => v,
+            other => panic!("mean_depth gave {other:?}"),
+        };
+        assert_eq!(integration.len(), 80);
+        assert_eq!(connectivity.len(), 80);
+        assert_eq!(mean_depth.len(), 80);
+        assert!(integration.iter().all(|v| v.is_finite() && *v >= 0.0));
+        let mean = float_pin("math.vga_analysis", vec![], "mean_integration");
+        let expect = integration.iter().sum::<f64>() / integration.len() as f64;
+        assert!((mean - expect).abs() < 1e-9, "{mean} vs {expect}");
+        let r2 = float_pin("math.vga_analysis", vec![], "intelligibility_r2");
+        assert!(r2.is_finite() && r2 >= 0.0 && r2 <= 1.0, "r2 {r2}");
+
+        let wall = line(Vec3::new(20.0, 0.0, 0.0), Vec3::new(20.0, 30.0, 0.0));
+        let blocked = match eval_pin(
+            "math.vga_analysis",
+            vec![("obstacles", PinValue::CurveList(vec![wall]))],
+            "connectivity",
+        ) {
+            PinValue::FloatList(v) => v,
+            other => panic!("blocked connectivity gave {other:?}"),
+        };
+        assert_eq!(blocked.len(), 80);
+        let open_mean = connectivity.iter().sum::<f64>() / connectivity.len() as f64;
+        let blocked_mean = blocked.iter().sum::<f64>() / blocked.len() as f64;
+        assert!(blocked_mean < open_mean, "{blocked_mean} vs {open_mean}");
+    }
+
+    #[test]
+    fn q24a_axial_analysis_choice_chain_and_fallback() {
+        let lines = vec![
+            line(Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0)),
+            line(Vec3::new(5.0, -5.0, 0.0), Vec3::new(5.0, 5.0, 0.0)),
+            line(Vec3::new(0.0, 5.0, 0.0), Vec3::new(10.0, 5.0, 0.0)),
+        ];
+        let params = vec![("axial_lines", PinValue::CurveList(lines))];
+        let integration = match eval_pin("math.axial_analysis", params.clone(), "integration") {
+            PinValue::FloatList(v) => v,
+            other => panic!("integration gave {other:?}"),
+        };
+        let connectivity =
+            match eval_pin("math.axial_analysis", params.clone(), "connectivity") {
+                PinValue::FloatList(v) => v,
+                other => panic!("connectivity gave {other:?}"),
+            };
+        let choice = match eval_pin("math.axial_analysis", params, "choice") {
+            PinValue::FloatList(v) => v,
+            other => panic!("choice gave {other:?}"),
+        };
+        assert_eq!(integration.len(), 3);
+        assert_eq!(connectivity.len(), 3);
+        assert_eq!(choice.len(), 3);
+        assert!(integration.iter().all(|v| v.is_finite()));
+        // Middle line carries the only shortest path between lines 0 and 2.
+        assert!(choice[1] > 0.0, "choice {choice:?}");
+        assert!((choice.iter().copied().fold(0.0, f64::max) - 1.0).abs() < 1e-9);
+        let r2 = float_pin("math.axial_analysis", vec![], "intelligibility_r2");
+        assert!(r2.is_finite());
+    }
+
+    #[test]
+    fn q24a_syntax_agents_counts_points_and_seed_determinism() {
+        let curves = eval_curves("curve.syntax_agents", vec![]);
+        assert_eq!(curves.len(), 8);
+        assert!(curves.iter().all(|c| c.points.len() == 21));
+        let again = eval_curves("curve.syntax_agents", vec![]);
+        assert_eq!(curves[0].points, again[0].points);
+
+        let small = eval_curves(
+            "curve.syntax_agents",
+            vec![
+                ("agent_count", PinValue::Int(2)),
+                ("steps", PinValue::Int(5)),
+                ("seed", PinValue::Int(7)),
+            ],
+        );
+        assert_eq!(small.len(), 2);
+        assert!(small.iter().all(|c| c.points.len() == 6));
+    }
+
+    #[test]
+    fn q24a_commercial_floorplan_mesh_curves_and_counts() {
+        let geometry = eval_mesh("solid.commercial_floorplan", vec![]);
+        assert!(geometry.triangle_count() > 0);
+        match eval_pin("solid.commercial_floorplan", vec![], "floor") {
+            PinValue::Geometry(mesh) => assert_mesh_valid(&mesh),
+            other => panic!("floor gave {other:?}"),
+        }
+        for pin in ["walls", "corridors"] {
+            match eval_pin("solid.commercial_floorplan", vec![], pin) {
+                PinValue::CurveList(c) => assert!(!c.is_empty(), "{pin} empty"),
+                other => panic!("{pin} gave {other:?}"),
+            }
+        }
+        let shop_count = match eval_pin("solid.commercial_floorplan", vec![], "shop_count") {
+            PinValue::Int(v) => v,
+            other => panic!("shop_count gave {other:?}"),
+        };
+        assert!(shop_count >= 4 && shop_count <= 128, "shops {shop_count}");
+        let mean = float_pin("solid.commercial_floorplan", vec![], "mean_integration");
+        assert!(mean.is_finite() && mean >= 0.0);
+        let r2 = float_pin("solid.commercial_floorplan", vec![], "intelligibility_r2");
+        assert!(r2.is_finite());
+    }
+
+    #[test]
+    fn q24a_heatmap_grid_defaults_values_and_elevation() {
+        let mesh = eval_mesh("solid.heatmap_grid", vec![]);
+        assert_eq!(mesh.positions.len(), 80);
+        // 9 x 7 quads = 63 quads = 126 triangles.
+        assert_eq!(mesh.triangle_count(), 126);
+        let min_val = float_pin("solid.heatmap_grid", vec![], "min_val");
+        let max_val = float_pin("solid.heatmap_grid", vec![], "max_val");
+        assert!(max_val > min_val, "{min_val}..{max_val}");
+
+        let params = vec![
+            ("cols", PinValue::Int(3)),
+            ("rows", PinValue::Int(3)),
+            (
+                "values",
+                PinValue::FloatList(vec![0.0, 5.0, 10.0, 2.0, 4.0, 6.0, 8.0, 1.0, 3.0]),
+            ),
+            ("elevation", PinValue::Float(0.5)),
+            ("height_scale", PinValue::Float(2.0)),
+        ];
+        let mesh = eval_mesh("solid.heatmap_grid", params.clone());
+        assert_eq!(mesh.positions.len(), 9);
+        assert_eq!(mesh.triangle_count(), 8);
+        assert_eq!(float_pin("solid.heatmap_grid", params.clone(), "min_val"), 0.0);
+        assert_eq!(float_pin("solid.heatmap_grid", params.clone(), "max_val"), 10.0);
+        let max_z = mesh
+            .positions
+            .iter()
+            .map(|p| p[2])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!((max_z - 2.5).abs() < 1e-5, "max z {max_z}");
+        let min_z = mesh
+            .positions
+            .iter()
+            .map(|p| p[2])
+            .fold(f32::INFINITY, f32::min);
+        assert!((min_z - 0.5).abs() < 1e-5, "min z {min_z}");
     }
 }

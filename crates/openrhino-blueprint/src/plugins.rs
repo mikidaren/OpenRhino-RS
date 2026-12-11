@@ -1,0 +1,411 @@
+//! Modular plugin registry for blueprint node packs.
+//!
+//! A [`PluginManifest`] describes one installable pack: the node kinds
+//! and CLI commands it contributes plus descriptive metadata (author,
+//! reference URL, category). The [`PluginRegistry`] tracks which packs
+//! are enabled; [`PluginRegistry::active_node_catalog`] returns the
+//! full node catalog filtered down to core (unowned) nodes plus the
+//! nodes of every enabled plugin.
+
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::catalog::node_catalog;
+use crate::types::NodeSpec;
+
+/// Descriptive manifest for one plugin pack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginManifest {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub author: String,
+    pub reference_url: String,
+    pub category: String,
+    pub description: String,
+    pub node_kinds: Vec<String>,
+    pub commands: Vec<String>,
+    pub enabled_by_default: bool,
+}
+
+/// Registry of plugin manifests and their enabled state.
+#[derive(Default)]
+pub struct PluginRegistry {
+    manifests: Vec<PluginManifest>,
+    enabled: HashMap<String, bool>,
+}
+
+impl PluginRegistry {
+    /// An empty registry (no plugins registered).
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registry pre-loaded with the built-in official plugins
+    /// (MIT UNA Toolbox and UCL depthmapX Space Syntax), each in its
+    /// `enabled_by_default` state.
+    pub fn with_builtin_plugins() -> Self {
+        let mut registry = Self::new();
+        for manifest in builtin_plugins() {
+            registry.register(manifest);
+        }
+        registry
+    }
+
+    /// Registers a plugin manifest. Returns `false` (and keeps the
+    /// existing registration) when a plugin with the same id is
+    /// already registered; otherwise stores the manifest in its
+    /// `enabled_by_default` state and returns `true`.
+    pub fn register(&mut self, manifest: PluginManifest) -> bool {
+        if self.manifests.iter().any(|m| m.id == manifest.id) {
+            return false;
+        }
+        self.enabled
+            .insert(manifest.id.clone(), manifest.enabled_by_default);
+        self.manifests.push(manifest);
+        true
+    }
+
+    /// Sets the enabled state of the plugin with `id`. Returns
+    /// `false` when no plugin with that id is registered.
+    pub fn set_enabled(&mut self, id: &str, enabled: bool) -> bool {
+        if self.manifests.iter().any(|m| m.id == id) {
+            self.enabled.insert(id.to_string(), enabled);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Whether the plugin with `id` is registered and enabled.
+    /// Unknown ids report `false`.
+    pub fn is_enabled(&self, id: &str) -> bool {
+        self.enabled.get(id).copied().unwrap_or(false)
+    }
+
+    /// The manifest for the plugin with `id`, when registered.
+    pub fn get(&self, id: &str) -> Option<&PluginManifest> {
+        self.manifests.iter().find(|m| m.id == id)
+    }
+
+    /// All registered manifests, in registration order.
+    pub fn list(&self) -> &[PluginManifest] {
+        &self.manifests
+    }
+
+    /// Number of registered plugins.
+    pub fn len(&self) -> usize {
+        self.manifests.len()
+    }
+
+    /// Whether no plugins are registered.
+    pub fn is_empty(&self) -> bool {
+        self.manifests.is_empty()
+    }
+
+    /// Number of currently enabled plugins.
+    pub fn enabled_count(&self) -> usize {
+        self.manifests
+            .iter()
+            .filter(|m| self.is_enabled(&m.id))
+            .count()
+    }
+
+    /// The plugin that owns node kind `kind`, when one is registered.
+    pub fn plugin_for_node(&self, kind: &str) -> Option<&PluginManifest> {
+        self.manifests
+            .iter()
+            .find(|m| m.node_kinds.iter().any(|k| k == kind))
+    }
+
+    /// The full node catalog filtered to nodes that are either core
+    /// (not owned by any registered plugin) or owned by an enabled
+    /// plugin. Disabling a plugin therefore hides exactly its nodes.
+    pub fn active_node_catalog(&self) -> Vec<NodeSpec> {
+        let mut owner_enabled: HashMap<String, bool> = HashMap::new();
+        for manifest in &self.manifests {
+            let enabled = self.is_enabled(&manifest.id);
+            for kind in &manifest.node_kinds {
+                owner_enabled.insert(kind.clone(), enabled);
+            }
+        }
+        node_catalog()
+            .into_iter()
+            .filter(|spec| owner_enabled.get(&spec.kind).copied().unwrap_or(true))
+            .collect()
+    }
+}
+
+/// The built-in official plugin manifests, in registration order.
+pub fn builtin_plugins() -> Vec<PluginManifest> {
+    vec![mit_una_urban_plugin(), ucl_depthmapx_syntax_plugin()]
+}
+
+/// Built-in MIT City Form Lab UNA Toolbox plugin manifest.
+pub fn mit_una_urban_plugin() -> PluginManifest {
+    PluginManifest {
+        id: "mit-una-urban".to_string(),
+        name: "MIT City Form Lab · UNA Toolbox".to_string(),
+        version: "1.0.0".to_string(),
+        author: "MIT City Form Lab".to_string(),
+        reference_url: "https://cityform.mit.edu/projects/una-rhino-toolbox".to_string(),
+        category: "Urban Analysis".to_string(),
+        description: "Urban Network Analysis (UNA) pedestrian reach, gravity, \
+                      betweenness, closeness/straightness and Huff retail \
+                      patronage over street networks, plus gravity-led \
+                      commercial cluster generation."
+            .to_string(),
+        node_kinds: vec![
+            "math.una_reach_gravity".to_string(),
+            "math.una_betweenness".to_string(),
+            "math.una_closeness_straightness".to_string(),
+            "math.una_huff_patronage".to_string(),
+            "solid.commercial_cluster".to_string(),
+        ],
+        commands: vec!["UnaAnalyze".to_string(), "CommercialCluster".to_string()],
+        enabled_by_default: true,
+    }
+}
+
+/// Built-in UCL Bartlett depthmapX Space Syntax plugin manifest.
+pub fn ucl_depthmapx_syntax_plugin() -> PluginManifest {
+    PluginManifest {
+        id: "ucl-depthmapx-syntax".to_string(),
+        name: "UCL Bartlett · depthmapX Space Syntax".to_string(),
+        version: "1.0.0".to_string(),
+        author: "UCL Bartlett School of Architecture".to_string(),
+        reference_url: "https://www.ucl.ac.uk/bartlett/research-projects/2016/dec/depthmapx-visual-and-spatial-network-analysis-software".to_string(),
+        category: "Space Syntax".to_string(),
+        description: "depthmapX-style Visibility Graph Analysis (VGA), axial \
+                      line analysis, vision agents, commercial floorplan \
+                      generation and spatial heatmap grids."
+            .to_string(),
+        node_kinds: vec![
+            "math.vga_analysis".to_string(),
+            "math.axial_analysis".to_string(),
+            "curve.syntax_agents".to_string(),
+            "solid.commercial_floorplan".to_string(),
+            "solid.heatmap_grid".to_string(),
+        ],
+        commands: vec![
+            "SpaceSyntaxVGA".to_string(),
+            "CommercialFloorplan".to_string(),
+        ],
+        enabled_by_default: true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn custom_manifest(id: &str, enabled_by_default: bool) -> PluginManifest {
+        PluginManifest {
+            id: id.to_string(),
+            name: format!("Custom {id}"),
+            version: "0.1.0".to_string(),
+            author: "Test Author".to_string(),
+            reference_url: "https://example.invalid/plugin".to_string(),
+            category: "Test".to_string(),
+            description: "Synthetic test plugin.".to_string(),
+            node_kinds: vec!["math.add".to_string()],
+            commands: vec!["CustomCmd".to_string()],
+            enabled_by_default,
+        }
+    }
+
+    #[test]
+    fn builtin_registry_has_two_plugins() {
+        let registry = PluginRegistry::with_builtin_plugins();
+        assert_eq!(registry.list().len(), 2);
+        assert_eq!(registry.len(), 2);
+        assert!(!registry.is_empty());
+    }
+
+    #[test]
+    fn builtin_mit_identity_and_reference() {
+        let registry = PluginRegistry::with_builtin_plugins();
+        let mit = registry.get("mit-una-urban").expect("mit plugin");
+        assert_eq!(mit.name, "MIT City Form Lab · UNA Toolbox");
+        assert_eq!(
+            mit.reference_url,
+            "https://cityform.mit.edu/projects/una-rhino-toolbox"
+        );
+        assert!(!mit.author.is_empty());
+        assert!(!mit.version.is_empty());
+        assert!(!mit.category.is_empty());
+        assert!(!mit.description.is_empty());
+    }
+
+    #[test]
+    fn builtin_ucl_identity_and_reference() {
+        let registry = PluginRegistry::with_builtin_plugins();
+        let ucl = registry.get("ucl-depthmapx-syntax").expect("ucl plugin");
+        assert_eq!(ucl.name, "UCL Bartlett · depthmapX Space Syntax");
+        assert_eq!(
+            ucl.reference_url,
+            "https://www.ucl.ac.uk/bartlett/research-projects/2016/dec/depthmapx-visual-and-spatial-network-analysis-software"
+        );
+        assert!(!ucl.author.is_empty());
+    }
+
+    #[test]
+    fn builtin_mit_nodes_and_commands_exact() {
+        let mit = mit_una_urban_plugin();
+        assert_eq!(
+            mit.node_kinds,
+            vec![
+                "math.una_reach_gravity".to_string(),
+                "math.una_betweenness".to_string(),
+                "math.una_closeness_straightness".to_string(),
+                "math.una_huff_patronage".to_string(),
+                "solid.commercial_cluster".to_string(),
+            ]
+        );
+        assert_eq!(
+            mit.commands,
+            vec!["UnaAnalyze".to_string(), "CommercialCluster".to_string()]
+        );
+    }
+
+    #[test]
+    fn builtin_ucl_nodes_and_commands_exact() {
+        let ucl = ucl_depthmapx_syntax_plugin();
+        assert_eq!(
+            ucl.node_kinds,
+            vec![
+                "math.vga_analysis".to_string(),
+                "math.axial_analysis".to_string(),
+                "curve.syntax_agents".to_string(),
+                "solid.commercial_floorplan".to_string(),
+                "solid.heatmap_grid".to_string(),
+            ]
+        );
+        assert_eq!(
+            ucl.commands,
+            vec![
+                "SpaceSyntaxVGA".to_string(),
+                "CommercialFloorplan".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn builtin_plugins_enabled_by_default() {
+        let registry = PluginRegistry::with_builtin_plugins();
+        assert!(registry.is_enabled("mit-una-urban"));
+        assert!(registry.is_enabled("ucl-depthmapx-syntax"));
+        assert_eq!(registry.enabled_count(), 2);
+        assert!(mit_una_urban_plugin().enabled_by_default);
+        assert!(ucl_depthmapx_syntax_plugin().enabled_by_default);
+    }
+
+    #[test]
+    fn plugin_for_node_resolves_owner() {
+        let registry = PluginRegistry::with_builtin_plugins();
+        let owner = registry
+            .plugin_for_node("math.una_huff_patronage")
+            .expect("owner");
+        assert_eq!(owner.id, "mit-una-urban");
+        let owner = registry
+            .plugin_for_node("solid.heatmap_grid")
+            .expect("owner");
+        assert_eq!(owner.id, "ucl-depthmapx-syntax");
+        assert!(registry.plugin_for_node("math.no_such_node").is_none());
+        assert!(registry.plugin_for_node("math.add").is_none());
+    }
+
+    #[test]
+    fn active_catalog_includes_plugin_nodes_when_enabled() {
+        let registry = PluginRegistry::with_builtin_plugins();
+        let active = registry.active_node_catalog();
+        let kinds: Vec<&str> = active.iter().map(|s| s.kind.as_str()).collect();
+        for kind in [
+            "math.una_reach_gravity",
+            "solid.commercial_cluster",
+            "math.vga_analysis",
+            "solid.heatmap_grid",
+            "math.add",
+        ] {
+            assert!(kinds.contains(&kind), "missing {kind}");
+        }
+        assert_eq!(active.len(), node_catalog().len());
+    }
+
+    #[test]
+    fn disabling_plugin_removes_only_its_nodes() {
+        let mut registry = PluginRegistry::with_builtin_plugins();
+        assert!(registry.set_enabled("mit-una-urban", false));
+        assert!(!registry.is_enabled("mit-una-urban"));
+        assert!(registry.is_enabled("ucl-depthmapx-syntax"));
+        let active = registry.active_node_catalog();
+        let kinds: Vec<&str> = active.iter().map(|s| s.kind.as_str()).collect();
+        assert!(!kinds.contains(&"math.una_betweenness"));
+        assert!(!kinds.contains(&"solid.commercial_cluster"));
+        assert!(kinds.contains(&"math.vga_analysis"));
+        assert!(kinds.contains(&"math.add"), "core nodes stay active");
+        assert_eq!(active.len(), node_catalog().len() - 5);
+    }
+
+    #[test]
+    fn reenabling_plugin_restores_its_nodes() {
+        let mut registry = PluginRegistry::with_builtin_plugins();
+        assert!(registry.set_enabled("ucl-depthmapx-syntax", false));
+        assert_eq!(
+            registry.active_node_catalog().len(),
+            node_catalog().len() - 5
+        );
+        assert!(registry.set_enabled("ucl-depthmapx-syntax", true));
+        assert!(registry.is_enabled("ucl-depthmapx-syntax"));
+        assert_eq!(registry.active_node_catalog().len(), node_catalog().len());
+    }
+
+    #[test]
+    fn register_custom_plugin_and_toggle() {
+        let mut registry = PluginRegistry::new();
+        assert!(registry.register(custom_manifest("acme-test", true)));
+        assert!(registry.is_enabled("acme-test"));
+        assert_eq!(registry.list().len(), 1);
+        assert_eq!(registry.list()[0].id, "acme-test");
+        assert!(registry.set_enabled("acme-test", false));
+        assert!(!registry.is_enabled("acme-test"));
+    }
+
+    #[test]
+    fn register_disabled_by_default_plugin() {
+        let mut registry = PluginRegistry::new();
+        assert!(registry.register(custom_manifest("acme-off", false)));
+        assert!(!registry.is_enabled("acme-off"));
+        assert_eq!(registry.enabled_count(), 0);
+    }
+
+    #[test]
+    fn duplicate_register_is_rejected() {
+        let mut registry = PluginRegistry::with_builtin_plugins();
+        assert!(!registry.register(mit_una_urban_plugin()));
+        assert_eq!(registry.list().len(), 2);
+    }
+
+    #[test]
+    fn set_enabled_unknown_id_is_false_and_safe() {
+        let mut registry = PluginRegistry::with_builtin_plugins();
+        assert!(!registry.set_enabled("no-such-plugin", true));
+        assert!(!registry.set_enabled("no-such-plugin", false));
+        assert!(!registry.is_enabled("no-such-plugin"));
+        assert!(registry.get("no-such-plugin").is_none());
+    }
+
+    #[test]
+    fn empty_registry_has_no_plugins() {
+        let registry = PluginRegistry::new();
+        assert!(registry.is_empty());
+        assert_eq!(registry.list().len(), 0);
+        assert_eq!(registry.enabled_count(), 0);
+        assert_eq!(
+            registry.active_node_catalog().len(),
+            node_catalog().len(),
+            "with no plugins every core node stays active"
+        );
+    }
+}

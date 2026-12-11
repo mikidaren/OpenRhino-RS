@@ -64,6 +64,26 @@ import {
 import type { Make2DView } from "../../viewport/drafting";
 import { shrinkWrapMeshes } from "../../viewport/rhino8";
 import { computeSolarPosition } from "../../rhino/sunStudy";
+import {
+  createUnaNetwork,
+  generateCommercialCluster,
+  unaBetweenness,
+  unaBetweennessWithinRadius,
+  unaClosenessAndStraightness,
+  unaGravityAll,
+  unaGridNetwork,
+  unaHeatmapMesh,
+  unaHuffPatronage,
+  unaReachAll,
+} from "../../plugins/mitUnaPlugin";
+import type { UnaNetworkData } from "../../plugins/mitUnaPlugin";
+import {
+  computeAxialAnalysis,
+  computeVgaAnalysisFromCurves,
+  generateCommercialFloorplan,
+  simulateSpaceSyntaxAgents,
+} from "../../plugins/uclSpaceSyntaxPlugin";
+import type { AxialLineInput, VgaReport } from "../../plugins/uclSpaceSyntaxPlugin";
 
 /* ===================================================================== */
 /* Pin accessors over a resolved-input record                            */
@@ -3509,6 +3529,237 @@ function daylightFactorOutputs(inputs: Inputs): Record<string, PinValue> {
   return { values: { kind: "FloatList", value: values }, average: fv(average) };
 }
 
+/* ===================================================================== */
+/* Q-24B: MIT UNA & UCL Space Syntax plugin evaluators (230-node parity)  */
+/* ===================================================================== */
+
+function meanList(values: readonly number[]): number {
+  return values.length === 0 ? 0 : values.reduce((s, v) => s + finiteOr(v, 0), 0) / values.length;
+}
+
+function argMaxList(values: readonly number[]): number {
+  let best = 0;
+  let bestValue = Number.NEGATIVE_INFINITY;
+  values.forEach((v, i) => {
+    if (v > bestValue) { bestValue = v; best = i; }
+  });
+  return best;
+}
+
+/** UNA network from `points` (k-nearest wired) or an nx x ny spacing grid fallback. */
+function unaNetworkFromInputs(inputs: Inputs): UnaNetworkData {
+  const pts = vec3ListOf(inputs, "points");
+  if (pts.length >= 2) {
+    const nodes = pts.map((p) => ({ x: p.x, y: p.y, z: p.z }));
+    const edges: Array<[number, number]> = [];
+    const seenEdges = new Set<string>();
+    for (let i = 0; i < pts.length; i++) {
+      const ranked = pts
+        .map((p, j) => ({ j, d: Math.hypot(p.x - (pts[i] as Vec3).x, p.y - (pts[i] as Vec3).y) }))
+        .filter((e) => e.j !== i)
+        .sort((a, b) => a.d - b.d)
+        .slice(0, 4);
+      for (const { j } of ranked) {
+        const key = i < j ? `${i}:${j}` : `${j}:${i}`;
+        if (!seenEdges.has(key)) { seenEdges.add(key); edges.push([i, j]); }
+      }
+    }
+    return createUnaNetwork(nodes, edges);
+  }
+  const nx = clampInt(int(inputs, "nx", 9), 2, 48);
+  const ny = clampInt(int(inputs, "ny", 8), 2, 48);
+  const spacing = positiveOr(num(inputs, "spacing", 30), 30);
+  return unaGridNetwork(nx, ny, { spacingX: spacing, spacingY: spacing });
+}
+
+function unaReachGravityOutputs(inputs: Inputs): Record<string, PinValue> {
+  const network = unaNetworkFromInputs(inputs);
+  const radius = num(inputs, "radius", 600);
+  const beta = num(inputs, "beta", 2);
+  const reach = unaReachAll(network, radius);
+  const gravity = unaGravityAll(network, radius, beta);
+  return {
+    reach: { kind: "FloatList", value: reach },
+    gravity: { kind: "FloatList", value: gravity },
+    mean_reach: fv(meanList(reach)),
+    mean_gravity: fv(meanList(gravity)),
+    max_gravity: fv(gravity.length ? Math.max(...gravity) : 0),
+    max_gravity_index: iv(argMaxList(gravity)),
+  };
+}
+
+function unaBetweennessOutputs(inputs: Inputs): Record<string, PinValue> {
+  const network = unaNetworkFromInputs(inputs);
+  const radius = num(inputs, "radius", 0);
+  const values = radius > 0 ? unaBetweennessWithinRadius(network, radius) : unaBetweenness(network);
+  return {
+    values: { kind: "FloatList", value: values },
+    max: fv(values.length ? Math.max(...values) : 0),
+    mean: fv(meanList(values)),
+    max_index: iv(argMaxList(values)),
+  };
+}
+
+function unaClosenessStraightnessOutputs(inputs: Inputs): Record<string, PinValue> {
+  const network = unaNetworkFromInputs(inputs);
+  const radius = num(inputs, "radius", 600);
+  const closeness: number[] = [];
+  const straightness: number[] = [];
+  for (let i = 0; i < network.nodes.length; i++) {
+    const pair = unaClosenessAndStraightness(network, i, radius);
+    closeness.push(pair.closeness);
+    straightness.push(pair.straightness);
+  }
+  return {
+    closeness: { kind: "FloatList", value: closeness },
+    straightness: { kind: "FloatList", value: straightness },
+    mean_closeness: fv(meanList(closeness)),
+    mean_straightness: fv(meanList(straightness)),
+  };
+}
+
+function unaHuffOutputs(inputs: Inputs): Record<string, PinValue> {
+  const network = unaNetworkFromInputs(inputs);
+  const origin = vec(inputs, "origin", { x: 0, y: 0, z: 0 });
+  let originId = 0;
+  let bestDist = Number.POSITIVE_INFINITY;
+  network.nodes.forEach((node, i) => {
+    const d = Math.hypot(node.x - origin.x, node.y - origin.y);
+    if (d < bestDist) { bestDist = d; originId = i; }
+  });
+  const facilityIds = network.nodes.map((_, i) => i).filter((i) => i !== originId);
+  const beta = num(inputs, "beta", 2);
+  const probabilities = unaHuffPatronage(network, originId, facilityIds, beta);
+  const population = positiveOr(num(inputs, "origin_population", 1000), 1000);
+  return {
+    probabilities: { kind: "FloatList", value: probabilities },
+    expected_visits: { kind: "FloatList", value: probabilities.map((p) => p * population) },
+    best_facility: iv(argMaxList(probabilities)),
+  };
+}
+
+function commercialClusterOutputs(inputs: Inputs): Record<string, PinValue> {
+  const result = generateCommercialCluster({
+    width: num(inputs, "width", 240),
+    depth: num(inputs, "depth", 200),
+    nx: int(inputs, "nx", 9),
+    ny: int(inputs, "ny", 8),
+    anchorCount: int(inputs, "anchor_count", 4),
+    targetFar: num(inputs, "target_far", 2.5),
+    beta: num(inputs, "beta", 1),
+  });
+  return {
+    geometry: { kind: "Geometry", value: result.mesh },
+    heatmap: { kind: "Geometry", value: result.heatmapMesh },
+    achieved_far: fv(result.achievedFar),
+    anchor_count: iv(result.anchorCount),
+    building_count: iv(result.buildings.length),
+    total_floor_area: fv(result.totalFloorArea),
+  };
+}
+
+function vgaReportFromInputs(inputs: Inputs): VgaReport {
+  const center = vec(inputs, "bounds_center", { x: 0, y: 0, z: 0 });
+  const width = positiveOr(num(inputs, "width", 40), 40);
+  const depth = positiveOr(num(inputs, "depth", 30), 30);
+  return computeVgaAnalysisFromCurves(curvesOf(inputs, "walls"), {
+    minX: center.x - width / 2,
+    minY: center.y - depth / 2,
+    maxX: center.x + width / 2,
+    maxY: center.y + depth / 2,
+    cols: clampInt(int(inputs, "cols", 24), 1, 256),
+    rows: clampInt(int(inputs, "rows", 18), 1, 256),
+  });
+}
+
+function vgaAnalysisOutputs(inputs: Inputs): Record<string, PinValue> {
+  const report = vgaReportFromInputs(inputs);
+  return {
+    mean_connectivity: fv(report.meanConnectivity),
+    mean_depth: fv(report.meanDepth),
+    mean_integration: fv(report.meanIntegration),
+    min_integration: fv(report.minIntegration),
+    max_integration: fv(report.maxIntegration),
+    intelligibility_r2: fv(report.intelligibilityR2),
+    free_cells: iv(report.freeCellCount),
+    integration: { kind: "FloatList", value: report.cells.map((c) => c.integration) },
+  };
+}
+
+function axialAnalysisOutputs(inputs: Inputs): Record<string, PinValue> {
+  const report = computeAxialAnalysis(curvesOf(inputs, "lines") as unknown as AxialLineInput[]);
+  return {
+    integration: { kind: "FloatList", value: report.lines.map((l) => l.integration) },
+    connectivity: { kind: "FloatList", value: report.lines.map((l) => l.connectivity) },
+    mean_depth: { kind: "FloatList", value: report.lines.map((l) => l.meanDepth) },
+    mean_integration: fv(report.meanIntegration),
+    intelligibility_r2: fv(report.intelligibilityR2),
+    line_count: iv(report.lineCount),
+  };
+}
+
+function syntaxAgentsOutputs(inputs: Inputs): Record<string, PinValue> {
+  const report = vgaReportFromInputs(inputs);
+  const result = simulateSpaceSyntaxAgents(
+    report,
+    int(inputs, "agent_count", 24),
+    int(inputs, "steps", 40),
+    int(inputs, "seed", 42),
+  );
+  const curves: CurveData[] = result.walks
+    .filter((w) => w.positions.length >= 2)
+    .map((walk) => {
+      const curve = emptyCurveData();
+      curve.name = `Agent ${walk.agentId}`;
+      curve.layer = "SyntaxAgents";
+      curve.kind = "Polyline";
+      curve.closed = false;
+      curve.points = walk.positions.map((p) => ({ x: p.x, y: p.y, z: 0.5 }));
+      return curve;
+    });
+  return {
+    curves: { kind: "CurveList", value: curves },
+    visits: { kind: "FloatList", value: result.visitCounts },
+    mean_integration: fv(report.meanIntegration),
+    agent_count: iv(result.walks.length),
+  };
+}
+
+function commercialFloorplanOutputs(inputs: Inputs): Record<string, PinValue> {
+  const result = generateCommercialFloorplan({
+    width: num(inputs, "width", 120),
+    depth: num(inputs, "depth", 80),
+    anchorCount: int(inputs, "anchor_count", 4),
+    atriumRatio: num(inputs, "atrium_ratio", 0.18),
+    shopCount: int(inputs, "shop_count", 24),
+  });
+  return {
+    geometry: { kind: "Geometry", value: result.mesh },
+    wall_curves: { kind: "CurveList", value: result.wallCurves },
+    vga_mean_integration: fv(result.vgaMeanIntegration),
+    intelligibility_r2: fv(result.intelligibilityR2),
+    shop_count: iv(result.shopCount),
+    atrium_ratio: fv(result.actualAtriumRatio),
+  };
+}
+
+function heatmapGridMesh(inputs: Inputs): TriMeshData {
+  const nx = clampInt(int(inputs, "nx", 9), 2, 48);
+  const ny = clampInt(int(inputs, "ny", 8), 2, 48);
+  const width = positiveOr(num(inputs, "width", 240), 240);
+  const depth = positiveOr(num(inputs, "depth", 200), 200);
+  const network = unaGridNetwork(nx, ny, { width, depth });
+  const values = floatListOf(inputs, "values");
+  const mesh = unaHeatmapMesh(network, values, {
+    nx,
+    ny,
+    height: positiveOr(num(inputs, "height", 6), 6),
+    name: "Analysis Heatmap",
+  });
+  mesh.name = "Analysis Heatmap";
+  return mesh;
+}
+
 export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "solid.boolean_split", "solid.chamfer_edge", "solid.ellipsoid", "solid.fillet_edge",
   "solid.pyramid", "solid.shell", "solid.tcone", "solid.tube",
@@ -3539,6 +3790,10 @@ export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "solid.minimal_surface", "solid.tensile_membrane", "solid.space_frame",
   "solid.louvre_facade", "curve.streamlines_2d", "curve.medial_axis_2d",
   "math.viewshed_isovist", "math.daylight_factor",
+  "math.una_reach_gravity", "math.una_betweenness", "math.una_closeness_straightness",
+  "math.una_huff_patronage", "solid.commercial_cluster", "math.vga_analysis",
+  "math.axial_analysis", "curve.syntax_agents", "solid.commercial_floorplan",
+  "solid.heatmap_grid",
 ]);
 
 export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, PinValue> | null {
@@ -4113,6 +4368,27 @@ export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, Pin
       return viewshedIsovistOutputs(inputs);
     case "math.daylight_factor":
       return daylightFactorOutputs(inputs);
+    /* ---- Q-24B: MIT UNA & UCL Space Syntax official plugins (230-node parity) ---- */
+    case "math.una_reach_gravity":
+      return unaReachGravityOutputs(inputs);
+    case "math.una_betweenness":
+      return unaBetweennessOutputs(inputs);
+    case "math.una_closeness_straightness":
+      return unaClosenessStraightnessOutputs(inputs);
+    case "math.una_huff_patronage":
+      return unaHuffOutputs(inputs);
+    case "solid.commercial_cluster":
+      return commercialClusterOutputs(inputs);
+    case "math.vga_analysis":
+      return vgaAnalysisOutputs(inputs);
+    case "math.axial_analysis":
+      return axialAnalysisOutputs(inputs);
+    case "curve.syntax_agents":
+      return syntaxAgentsOutputs(inputs);
+    case "solid.commercial_floorplan":
+      return commercialFloorplanOutputs(inputs);
+    case "solid.heatmap_grid":
+      return geomOut(heatmapGridMesh(inputs));
     default:
       return null;
   }

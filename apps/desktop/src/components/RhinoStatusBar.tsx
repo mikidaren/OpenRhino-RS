@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
-import { LayoutGrid, Layers } from "lucide-react";
+import { LayoutGrid, Layers, Puzzle } from "lucide-react";
 import type { CameraPreset, GumballMode, ModelingAids, OsnapFilters, ViewportLayout } from "../types/blueprint";
 import { t } from "../i18n/index";
 import type { AppLanguage } from "../i18n/index";
@@ -48,6 +48,16 @@ export interface RhinoStatusBarProps {
   onToggleSunStudy?: () => void;
   sunStudyActive?: boolean;
   sunStudyOpen?: boolean;
+  /**
+   * Optional Q-24B Plugins chip (all optional for compatibility):
+   * `pluginsOpen` whether the Plug-in Manager modal is showing,
+   * `enabledPluginCount` how many plug-ins are currently enabled, and
+   * `onTogglePlugins` opens the manager (falls back to running the
+   * `PlugInManager` command when omitted).
+   */
+  onTogglePlugins?: () => void;
+  pluginsOpen?: boolean;
+  enabledPluginCount?: number;
   /** Optional Rhino 9 viewport tabs (all optional for full compatibility). */
   activeViewport?: CameraPreset;
   onViewportTabSelect?: (preset: CameraPreset) => void;
@@ -141,6 +151,9 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
     onToggleSunStudy,
     sunStudyActive,
     sunStudyOpen,
+    onTogglePlugins,
+    pluginsOpen,
+    enabledPluginCount,
     language,
     activeViewport,
     onViewportTabSelect,
@@ -349,6 +362,36 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
           }}
         >
           {lang === "zh-CN" ? "太阳 Sun" : "Sun"}
+        </button>
+
+        {/* Q-24B Plugins chip: opens the Rhino 9 Plug-in Manager (lazy),
+            showing how many plug-ins are currently enabled. Compact
+            fixed-footprint chip (nowrap + no shrink). */}
+        <button
+          type="button"
+          className={`rhino-aid-toggle${pluginsOpen ? " is-active" : ""}`}
+          aria-pressed={pluginsOpen ?? false}
+          data-testid="status-plugins"
+          data-plugins-open={pluginsOpen ? "true" : "false"}
+          data-enabled-plugins={enabledPluginCount ?? ""}
+          style={{ whiteSpace: "nowrap", flexShrink: 0, display: "inline-flex", alignItems: "center", gap: 4 }}
+          title={
+            lang === "zh-CN"
+              ? "打开插件管理器（PlugInManager）"
+              : "Open the Plug-in Manager (PlugInManager)"
+          }
+          onClick={() => {
+            if (onTogglePlugins) onTogglePlugins();
+            else onRunCommand("PlugInManager");
+          }}
+        >
+          <Puzzle size={11} aria-hidden="true" />
+          {lang === "zh-CN" ? "插件 Plugins" : "Plugins"}
+          {typeof enabledPluginCount === "number" ? (
+            <span className="rhino-aid-toggle__suffix" aria-label={`${enabledPluginCount} enabled`}>
+              {enabledPluginCount}
+            </span>
+          ) : null}
         </button>
 
         <button

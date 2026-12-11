@@ -76,6 +76,9 @@ const ArchInspector = lazy(() => import("./components/ArchInspector"));
 const RhinoLayerPanel = lazy(() =>
   import("./components/RhinoLayerPanel").then((m) => ({ default: m.RhinoLayerPanel })),
 );
+/* Q-24B: Plug-in Manager modal is LAZY-LOADED so it and the plug-in
+   engines stay out of the entry chunk (index-*.js < 700 kB). */
+const PluginManagerModal = lazy(() => import("./components/PluginManagerModal"));
 import {
   DEFAULT_ARCH_LEVELS,
   DEFAULT_RHINO_OPTIONS,
@@ -557,6 +560,10 @@ export default function App() {
   const [activeLayer, setActiveLayer] = useState("Default");
   /* Q-21B: Rhino 9 saved layer states (persisted via rhino/layerStates). */
   const [savedLayerStates, setSavedLayerStates] = useState<SavedLayerState[]>([]);
+  /* Q-24B: Plug-in Manager open state + enabled plug-in count for the
+     status-bar Plugins chip (officials default to enabled = 2). */
+  const [pluginManagerOpen, setPluginManagerOpen] = useState(false);
+  const [enabledPluginCount, setEnabledPluginCount] = useState(2);
 
   const [logs, setLogs] = useState<CommandLogEntry[]>([]);
   const [activePrompt, setActivePrompt] = useState<ActivePromptState | null>(null);
@@ -1034,7 +1041,11 @@ export default function App() {
                         ? "diagrid_tower"
                         : cmd === "ShowcaseTensilePavilion"
                           ? "tensile_pavilion"
-                          : null;
+                          : cmd === "ShowcaseCommercialCluster"
+                            ? "commercial_cluster"
+                            : cmd === "ShowcaseCommercialFloorplan"
+                              ? "commercial_floorplan"
+                              : null;
       if (!id) return false;
       const { getShowcaseBlueprint } = await import("./core/blueprint/showcase");
       const showcaseGraph = getShowcaseBlueprint(id);
@@ -1089,6 +1100,12 @@ export default function App() {
           break;
         case "tensile_pavilion":
           void loadShowcase("ShowcaseTensilePavilion");
+          break;
+        case "commercial_cluster":
+          void loadShowcase("ShowcaseCommercialCluster");
+          break;
+        case "commercial_floorplan":
+          void loadShowcase("ShowcaseCommercialFloorplan");
           break;
       }
     },
@@ -1650,6 +1667,160 @@ export default function App() {
     },
     [commit, log, uniqueCurveName],
   );
+
+  /* Q-24B: Rhino 9 Plug-in Manager + MIT UNA / UCL Space Syntax official
+     plug-in commands (PlugInManager, CommercialCluster, UnaAnalyze,
+     CommercialFloorplan, SpaceSyntaxVGA). Handled in App BEFORE every
+     lazy gap-fill pack via dynamic import of ./plugins/sdk,
+     ./plugins/mitUnaPlugin and ./plugins/uclSpaceSyntaxPlugin so the
+     entry chunk stays small; the engines themselves live in the lazy
+     chunks and are shared with the blueprint evaluators. */
+  const handlePluginCommand = useCallback(
+    async (rawName: string, rawArgs = "", options?: Record<string, string>): Promise<boolean> => {
+      const cmd = rawName.trim().toLowerCase().replace(/^_+/, "").replace(/^!/, "");
+      const isManager = cmd === "pluginmanager" || cmd === "plugins" || cmd === "插件管理器";
+      const isCluster = cmd === "commercialcluster";
+      const isUna = cmd === "unaanalyze";
+      const isFloorplan = cmd === "commercialfloorplan";
+      const isVga = cmd === "spacesyntaxvga";
+      if (!isManager && !isCluster && !isUna && !isFloorplan && !isVga) return false;
+      const parsedOpts: Record<string, string> = { ...(options ?? {}) };
+      for (const match of rawArgs.matchAll(/([A-Za-z_][\w]*)=([^\s;]+)/g)) {
+        const key = match[1] as string;
+        if (!(key in parsedOpts)) parsedOpts[key] = (match[2] as string).replace(/^"|"$/g, "");
+      }
+      const optNum = (aliases: string[], fallback: number): number => {
+        const text = findOptString(parsedOpts, aliases);
+        const value = text !== undefined ? Number.parseFloat(text) : Number.NaN;
+        return Number.isFinite(value) ? value : fallback;
+      };
+      const sdk = await import("./plugins/sdk");
+      const registry = sdk.pluginRegistry;
+      const registerOfficials = async (): Promise<void> => {
+        if (!registry.has("mit-una")) {
+          const mit = await import("./plugins/mitUnaPlugin");
+          registry.register(mit.mitUnaPlugin);
+        }
+        if (!registry.has("ucl-space-syntax")) {
+          const ucl = await import("./plugins/uclSpaceSyntaxPlugin");
+          registry.register(ucl.uclSpaceSyntaxPlugin);
+        }
+      };
+      if (isManager) {
+        await registerOfficials();
+        setEnabledPluginCount(registry.enabledIds().length);
+        setPluginManagerOpen(true);
+        log(
+          "result",
+          `PlugInManager: ${registry.enabledIds().length} plug-in(s) enabled (${registry.enabledIds().join(", ") || "none"}) — toggles are hot and persisted.`,
+        );
+        return true;
+      }
+      if (isCluster || isUna) {
+        await registerOfficials();
+        if (!registry.isEnabled("mit-una")) {
+          log("error", "MIT Urban Network Analysis plug-in is disabled — enable it in the Plug-in Manager (PlugInManager).");
+          return true;
+        }
+        const mit = await import("./plugins/mitUnaPlugin");
+        const width = optNum(["Width"], 240);
+        const depth = optNum(["Depth"], 200);
+        const nx = Math.trunc(optNum(["Nx", "NX"], 9));
+        const ny = Math.trunc(optNum(["Ny", "NY"], 8));
+        if (isUna) {
+          const network = mit.unaGridNetwork(nx, ny, { width, depth });
+          const summary = mit.analyzeUnaNetwork(network, {
+            radius: optNum(["Radius"], Math.hypot(width, depth)),
+            beta: optNum(["Beta"], 2),
+          });
+          finishCreatedMesh(
+            mit.unaHeatmapMesh(network, summary.gravity, { nx, ny, name: "UNA Gravity Heatmap" }),
+            "UNA Gravity Heatmap",
+          );
+          log(
+            "result",
+            `UnaAnalyze: mean reach ${summary.meanReach.toFixed(1)}, mean gravity ${summary.meanGravity.toFixed(3)}, ` +
+              `mean betweenness ${summary.meanBetweenness.toFixed(3)} — gravity heatmap added to the scene.`,
+          );
+          return true;
+        }
+        const result = mit.generateCommercialCluster({
+          width,
+          depth,
+          nx,
+          ny,
+          anchorCount: Math.trunc(optNum(["Anchors", "AnchorCount"], 4)),
+          targetFar: optNum(["Far", "TargetFar", "TargetFAR"], 2.5),
+          beta: optNum(["Beta"], 1),
+        });
+        finishCreatedMesh(result.mesh, "Commercial Cluster");
+        finishCreatedMesh(result.heatmapMesh, "Commercial Cluster Heatmap");
+        log(
+          "result",
+          `CommercialCluster: ${result.anchorCount} anchor hub(s), ${result.plazaCount} plaza(s), ${result.buildings.length} buildings — ` +
+            `achieved FAR ${result.achievedFar.toFixed(2)} (target ${result.targetFar.toFixed(2)}).`,
+        );
+        return true;
+      }
+      await registerOfficials();
+      if (!registry.isEnabled("ucl-space-syntax")) {
+        log("error", "UCL Space Syntax plug-in is disabled — enable it in the Plug-in Manager (PlugInManager).");
+        return true;
+      }
+      const ucl = await import("./plugins/uclSpaceSyntaxPlugin");
+      const width = optNum(["Width"], 120);
+      const depth = optNum(["Depth"], 80);
+      const floorplanOptions = {
+        width,
+        depth,
+        anchorCount: Math.trunc(optNum(["Anchors", "AnchorCount"], 4)),
+        atriumRatio: optNum(["AtriumRatio", "Atrium"], 0.18),
+        shopCount: Math.trunc(optNum(["Shops", "ShopCount"], 24)),
+      };
+      if (isVga) {
+        const plan = ucl.generateCommercialFloorplan(floorplanOptions);
+        finishCreatedMesh(ucl.commercialFloorplanHeatmapMesh(plan), "SpaceSyntax VGA Heatmap");
+        log(
+          "result",
+          `SpaceSyntaxVGA: mean integration ${plan.vgaMeanIntegration.toFixed(2)}, intelligibility R^2 ${plan.vgaIntelligibilityR2.toFixed(3)} ` +
+            `over ${plan.vgaReport.freeCellCount} free cells — integration heatmap added to the scene.`,
+        );
+        return true;
+      }
+      const result = ucl.generateCommercialFloorplan(floorplanOptions);
+      finishCreatedMesh(result.mesh, "Commercial Floorplan");
+      log(
+        "result",
+        `CommercialFloorplan: ${result.shopCount} shops (${result.actualAnchorCount} anchors), atrium ratio ${result.actualAtriumRatio.toFixed(2)}, ` +
+          `VGA mean integration ${result.vgaMeanIntegration.toFixed(2)}.`,
+      );
+      return true;
+    },
+    [finishCreatedMesh, log],
+  );
+
+  /* Q-24B: keep the status-bar Plugins chip count in sync with the shared
+     registry (the sdk chunk is tiny and stays lazy/dynamic). */
+  useEffect(() => {
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
+    void import("./plugins/sdk")
+      .then((sdk) => {
+        if (cancelled) return;
+        const sync = (): void => {
+          const count = sdk.pluginRegistry.enabledIds().length;
+          if (count > 0) setEnabledPluginCount(count);
+        };
+        sync();
+        unsubscribe = sdk.pluginRegistry.subscribe(sync);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, []);
+
   const applySubObjectTransform = useCallback(
     (sub: SubObjectSelection, transform: (m: TriMeshData) => TriMeshData, label: string): boolean => {
       const source = allMeshesNow().find((m) => m.id === sub.meshId);
@@ -2836,6 +3007,14 @@ export default function App() {
          BEFORE every lazy gap-fill pack via dynamic import of
          ./rhino/layerStates so the entry chunk stays small. ----*/
       if (await handleLayerStateCommand(name, parsed.rawArgs, options)) {
+        return;
+      }
+
+      /*---- Q-24B: Plug-in Manager + MIT UNA / UCL Space Syntax official
+         plug-in commands, handled in App BEFORE every lazy gap-fill pack
+         via dynamic import of ./plugins/sdk, ./plugins/mitUnaPlugin and
+         ./plugins/uclSpaceSyntaxPlugin so the entry chunk stays small. ----*/
+      if (await handlePluginCommand(name, parsed.rawArgs, options)) {
         return;
       }
 
@@ -7743,7 +7922,9 @@ export default function App() {
         name === "ShowcaseMultipipeCanopy" ||
         name === "ShowcaseVoronoiPavilion" ||
         name === "ShowcaseDiagridTower" ||
-        name === "ShowcaseTensilePavilion"
+        name === "ShowcaseTensilePavilion" ||
+        name === "ShowcaseCommercialCluster" ||
+        name === "ShowcaseCommercialFloorplan"
       ) {
         await loadShowcase(name);
         return;
@@ -7801,6 +7982,7 @@ export default function App() {
       allMeshesNow,
       uniqueCurveName,
       loadShowcase,
+      handlePluginCommand,
     ],
   );
 
@@ -7888,7 +8070,11 @@ export default function App() {
                         ? "ShowcaseDiagridTower"
                         : showcaseToken.toLowerCase() === "showcasetensilepavilion"
                           ? "ShowcaseTensilePavilion"
-                          : null;
+                          : showcaseToken.toLowerCase() === "showcasecommercialcluster"
+                            ? "ShowcaseCommercialCluster"
+                            : showcaseToken.toLowerCase() === "showcasecommercialfloorplan"
+                              ? "ShowcaseCommercialFloorplan"
+                              : null;
       if (showcaseCmd) {
         log("command", text);
         setLastCommand(showcaseCmd);
@@ -7968,6 +8154,29 @@ export default function App() {
           return;
         }
       }
+      /* Q-24B: PlugInManager / Plugins / 插件管理器， CommercialCluster,
+         UnaAnalyze, CommercialFloorplan and SpaceSyntaxVGA are plug-in
+         commands, not catalog entries, so intercept them before catalog
+         resolution (exactly like LayerStateManager above) — the handler
+         dynamic-imports ./plugins/sdk, ./plugins/mitUnaPlugin and
+         ./plugins/uclSpaceSyntaxPlugin so they stay out of the entry chunk. */
+      {
+        const pluginToken = showcaseToken.toLowerCase().replace(/^_+/, "").replace(/^!/, "");
+        if (
+          pluginToken === "pluginmanager" ||
+          pluginToken === "plugins" ||
+          pluginToken === "插件管理器" ||
+          pluginToken === "commercialcluster" ||
+          pluginToken === "unaanalyze" ||
+          pluginToken === "commercialfloorplan" ||
+          pluginToken === "spacesyntaxvga"
+        ) {
+          log("command", text);
+          setLastCommand(showcaseToken);
+          await handlePluginCommand(showcaseToken, text.slice(showcaseToken.length).trim());
+          return;
+        }
+      }
       /* Q-23B: `ImportGH` is not a catalog entry, so handle it before
          catalog resolution (exactly like SunOn/SunOff above) — it opens
          the Grasshopper .gh/.ghx picker for the Blueprint editor. */
@@ -8007,7 +8216,7 @@ export default function App() {
       setLastCommand(parsed.spec.name);
       await executeParsed(toExecute);
     },
-    [allMeshesNow, applySunStudyCommand, executeParsed, handleLayerStateCommand, loadShowcase, log, repeatLast],
+    [allMeshesNow, applySunStudyCommand, executeParsed, handleLayerStateCommand, handlePluginCommand, loadShowcase, log, repeatLast],
   );
 
   /* Q-18B: Rhino macro entry point. A submitted line may be a whole
@@ -9780,6 +9989,9 @@ export default function App() {
         onToggleSunStudy={() => runCommand("Sun")}
         sunStudyActive={sunStudyState.shadows}
         sunStudyOpen={sunStudyOpen}
+        onTogglePlugins={() => setPluginManagerOpen((v) => !v)}
+        pluginsOpen={pluginManagerOpen}
+        enabledPluginCount={enabledPluginCount}
         onRunCommand={runCommand}
         activeViewport={cameraPreset}
         onViewportTabSelect={(preset) => {
@@ -9940,6 +10152,16 @@ export default function App() {
         curves={[...(result?.curves ?? []), ...sceneCurves]}
         onClose={() => setFreeCadOpen(false)}
         onImportMeshes={handleImportMeshes}
+      />
+      </Suspense>
+
+      {/* Q-24B: Plug-in Manager (lazy-loaded; PlugInManager command,
+          Plugins status-bar chip, or 插件管理器）. */}
+      <Suspense fallback={null}>
+      <PluginManagerModal
+        open={pluginManagerOpen}
+        onClose={() => setPluginManagerOpen(false)}
+        onRunCommand={(cmd) => runCommand(cmd)}
       />
       </Suspense>
 
