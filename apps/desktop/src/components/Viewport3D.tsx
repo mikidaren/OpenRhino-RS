@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent as ReactDragEvent, type MutableRefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MutableRefObject } from "react";
 import * as THREE from "three";
 import { ChevronDown, Crosshair, FileUp, Maximize2, MousePointer2 } from "lucide-react";
 import type {
@@ -33,7 +33,7 @@ import {
   parseColorSafe,
 } from "../viewport/constants";
 import { buildCPlaneGrid, buildOriginAxes } from "../viewport/grid";
-import { WORLD_TOP_CPLANE, cplaneZAxis } from "../viewport/cplane";
+import { WORLD_TOP_CPLANE, cplaneZAxis, sameCPlane } from "../viewport/cplane";
 import type { CPlaneState } from "../viewport/cplane";
 import {
   buildPushPullPreviewGroup,
@@ -2609,6 +2609,44 @@ export default function Viewport3D({
   const gridMajorEvery = resolvedOptions.grid?.majorEvery;
   const gridShowAxes = resolvedOptions.grid?.showAxes;
   const gridShowGrid = resolvedOptions.grid?.showGrid;
+
+  /* Scene bounds (XY centre, lowest Z, bounding-circle radius) drive the
+     dynamic shadow frustum and the adaptive construction grid. Iterates raw
+     mesh positions defensively; falls back to a 45-unit studio scene. */
+  const sceneBounds = useMemo(() => {
+    const fallback = { cx: 0, cy: 0, minZ: 0, radius: 45 };
+    let minX = Infinity;
+    let minY = Infinity;
+    let minZ = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const mesh of [...(result?.meshes ?? []), ...extraMeshes]) {
+      for (const p of mesh.positions ?? []) {
+        if (!p || p.length < 3) continue;
+        const [x, y, z] = p;
+        if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        if (z < minZ) minZ = z;
+      }
+    }
+    if (
+      !Number.isFinite(minX) ||
+      !Number.isFinite(maxX) ||
+      !Number.isFinite(minY) ||
+      !Number.isFinite(maxY) ||
+      !Number.isFinite(minZ)
+    ) {
+      return fallback;
+    }
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    const radius = Math.max(30, Math.min(800, Math.hypot(maxX - cx, maxY - cy)));
+    return { cx, cy, minZ, radius };
+  }, [result, extraMeshes]);
+
   useEffect(() => {
     const grid = gridRef.current;
     if (!grid || !grid.parent) return;
@@ -2620,9 +2658,28 @@ export default function Viewport3D({
     disposeObject(grid);
     parent.add(rebuilt);
     gridRef.current = rebuilt;
+    /* Adaptive construction grid: grow in clean 1/2/5/10/20/50 steps so
+       360 m urban masterplans never outgrow the default grid span, while
+       small models keep the stock 1× grid (zero visual disruption). */
+    const defaultHalf = (gridCount ?? 20) * (gridMinorSpacing ?? 1);
+    if (sceneBounds.radius > defaultHalf) {
+      const factor =
+        [1, 2, 5, 10, 20, 50].find((f) => defaultHalf * f >= sceneBounds.radius * 1.15) ?? 50;
+      rebuilt.scale.set(factor, factor, 1);
+      if (sameCPlane(cplaneRef.current, WORLD_TOP_CPLANE)) {
+        rebuilt.position.set(
+          Math.round(sceneBounds.cx / (10 * factor)) * 10 * factor,
+          Math.round(sceneBounds.cy / (10 * factor)) * 10 * factor,
+          0,
+        );
+      }
+    } else {
+      rebuilt.scale.set(1, 1, 1);
+      if (sameCPlane(cplaneRef.current, WORLD_TOP_CPLANE)) rebuilt.position.set(0, 0, 0);
+    }
     if (axesGroupRef.current) axesGroupRef.current.visible = gridShowAxes ?? true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gridCount, gridMinorSpacing, gridMajorEvery, gridShowGrid, gridShowAxes, aids.showGrid, displayMode, cplane]);
+  }, [gridCount, gridMinorSpacing, gridMajorEvery, gridShowGrid, gridShowAxes, aids.showGrid, displayMode, cplane, sceneBounds]);
 
   /* Live render state: background, ACES exposure, sun position/shadows, catcher. */
   const sunElevationDeg = resolvedOptions.render?.sunElevationDeg;
@@ -2642,7 +2699,8 @@ export default function Viewport3D({
     const opts = optionsRef.current;
     const isRendered = displayMode === "rendered";
     const isArctic = displayMode === "arctic";
-    const isShadowMode = isRendered || isArctic;
+    const isShadowMode =
+      isRendered || isArctic || displayMode === "concept" || displayMode === "shaded";
     const shadowsEnabled = shadowsEnabledOpt ?? true;
     if (renderer) {
       renderer.shadowMap.enabled = isShadowMode;
@@ -2671,21 +2729,28 @@ export default function Viewport3D({
       }
     }
     const key = keyLightRef.current;
+    const { cx, cy, minZ, radius } = sceneBounds;
+    const half = Math.max(45, radius * 1.25);
     if (key) {
       const el = THREE.MathUtils.degToRad(finiteOr(sunElevationDeg, 50));
       const az = THREE.MathUtils.degToRad(finiteOr(sunAzimuthDeg, -35));
-      const r = 120;
-      key.position.set(r * Math.cos(el) * Math.cos(az), r * Math.cos(el) * Math.sin(az), r * Math.sin(el));
-      key.target.position.set(0, 0, 0);
+      const r = Math.max(100, radius * 2.2);
+      key.position.set(
+        cx + r * Math.cos(el) * Math.cos(az),
+        cy + r * Math.cos(el) * Math.sin(az),
+        r * Math.sin(el),
+      );
+      key.target.position.set(cx, cy, 0);
       key.target.updateMatrixWorld(true);
       key.castShadow = isShadowMode && shadowsEnabled;
-      key.shadow.camera.left = -90;
-      key.shadow.camera.right = 90;
-      key.shadow.camera.top = 90;
-      key.shadow.camera.bottom = -90;
-      key.shadow.camera.near = 1;
-      key.shadow.camera.far = 400;
-      key.shadow.bias = -0.0005;
+      key.shadow.camera.left = -half;
+      key.shadow.camera.right = half;
+      key.shadow.camera.top = half;
+      key.shadow.camera.bottom = -half;
+      key.shadow.camera.near = Math.max(1, r - half * 2.2);
+      key.shadow.camera.far = r + half * 3.0;
+      key.shadow.bias = -0.0004;
+      key.shadow.normalBias = Math.max(0.03, half * 0.0009);
       if (key.shadow.mapSize.x !== 2048 || key.shadow.mapSize.y !== 2048) {
         key.shadow.mapSize.set(2048, 2048);
         if (key.shadow.map) { key.shadow.map.dispose(); key.shadow.map = null; }
@@ -2716,7 +2781,13 @@ export default function Viewport3D({
                 : 1.05;
     }
     if (shadowCatcherRef.current) {
-      shadowCatcherRef.current.visible = isShadowMode && (groundShadowOpt ?? true);
+      const catcher = shadowCatcherRef.current;
+      catcher.position.set(cx, cy, Math.min(-0.01, minZ - 0.02));
+      const catcherScale = Math.max(1, (half * 4) / 600);
+      catcher.scale.set(catcherScale, catcherScale, 1);
+      (catcher.material as THREE.ShadowMaterial).opacity =
+        displayMode === "shaded" ? 0.16 : displayMode === "concept" ? 0.2 : 0.26;
+      catcher.visible = isShadowMode && shadowsEnabled && (groundShadowOpt ?? true);
     }
   }, [
     displayMode,
@@ -2731,6 +2802,7 @@ export default function Viewport3D({
     bgTopOpt,
     techBgOpt,
     penPaperOpt,
+    sceneBounds,
   ]);
 
   /* Q-10B: attach/detach the baked Studio PMREM env map per display mode

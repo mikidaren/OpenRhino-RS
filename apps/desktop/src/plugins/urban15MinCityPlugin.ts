@@ -32,16 +32,17 @@ function planCurve(name: string, layer: string, color: Rgb, points: Vec3[], clos
 function buildGridHeatmap(args: {
   name: string; layer: string; title: string; unit: string; palette: HeatmapMetadata["palette"];
   width: number; depth: number; cols: number; rows: number; values: readonly number[];
-  colorFor: (v: number) => Rgb;
+  colorFor: (v: number) => Rgb; originX?: number; originY?: number;
 }): TriMeshData {
   const { name, layer, title, unit, palette, width, depth, cols, rows, values, colorFor } = args;
+  const originX = args.originX ?? 0, originY = args.originY ?? 0;
   const cellW = width / Math.max(1, cols), cellD = depth / Math.max(1, rows);
   const mesh = emptyMeshData(name);
   mesh.layer = layer; mesh.color = [34, 197, 94]; mesh.vertexColors = [];
   let maxValue = 0;
   for (const v of values) maxValue = Math.max(maxValue, finiteOr(v, 0));
   for (let row = 0; row < rows; row += 1) for (let col = 0; col < cols; col += 1) {
-    const x0 = col * cellW, x1 = x0 + cellW, y0 = row * cellD, y1 = y0 + cellD;
+    const x0 = originX + col * cellW, x1 = x0 + cellW, y0 = originY + row * cellD, y1 = y0 + cellD;
     const color = colorFor(finiteOr(values[row * cols + col] ?? 0, 0) / Math.max(1e-9, maxValue));
     const quad: [number, number, number][] = [[x0, y0, 0.25], [x1, y0, 0.25], [x1, y1, 0.25], [x0, y0, 0.25], [x1, y1, 0.25], [x0, y1, 0.25]];
     const base = mesh.positions.length;
@@ -217,28 +218,40 @@ export function generateTodDistrictMasterplan(opts: TodDistrictOptions = {}): To
   const coverage = 0.62;
   const builtFraction = built.length / Math.max(1, cells.length);
   const avgFloors = targetFar / Math.max(0.05, coverage * builtFraction);
-  const parts: TriMeshData[] = [bx(siteW, siteD, 0.3, cx, cy, -0.15)]; // ground plate (top z=0, below heatmap z=0.25)
+  const ox = -siteW * 0.5, oy = -siteD * 0.5; // centre the whole district on the world origin
+  const parts: TriMeshData[] = [bx(siteW, siteD, 0.3, ox + cx, oy + cy, -0.15)]; // ground plate (top z=0, below heatmap z=0.25)
   let totalGfaM2 = 0;
   for (let i = 0; i < cells.length; i += 1) {
     const c = cells[i] as Cell;
-    if (parkSet.has(i)) { parts.push(bx(cellW * 0.8, cellD * 0.8, 0.15, c.x, c.y, 0.075)); continue; }
+    const px = c.x + ox, py = c.y + oy;
+    if (parkSet.has(i)) { parts.push(bx(cellW * 0.8, cellD * 0.8, 0.15, px, py, 0.075)); continue; }
     const floors = clamp(Math.round(avgFloors * weight(c.dNorm) / Math.max(1e-9, meanWeight)), 1, 36);
     const fw = cellW * coverage, fd = cellD * coverage;
-    parts.push(bx(fw, fd, floors * FLOOR_H, c.x, c.y, floors * FLOOR_H * 0.5 + 0.0));
+    const h = floors * FLOOR_H;
+    // Stepped podium (full parcel) + slim tower shaft (82%) + recessed crown on tall blocks.
+    const podiumH = Math.min(6, h * 0.3);
+    parts.push(bx(fw, fd, podiumH, px, py, podiumH * 0.5));
+    const shaftH = h - podiumH;
+    if (shaftH > 1e-9) parts.push(bx(fw * 0.82, fd * 0.82, shaftH, px, py, podiumH + shaftH * 0.5));
+    if (h > 20) parts.push(bx(fw * 0.48, fd * 0.48, 2.4, px, py, h + 1.2));
     totalGfaM2 += fw * fd * floors;
   }
-  // Central transit canopy: slab on four columns over the station plaza.
+  // Central transit hub at (0, 0): columns + stepped/vaulted canopy over the station plaza.
   const canopyW = Math.min(siteW * 0.24, cellW * 1.5), canopyD = Math.min(siteD * 0.18, cellD * 1.5);
-  parts.push(bx(canopyW, canopyD, 0.7, cx, cy, 6.2));
   for (const sx of [-1, 1] as const) for (const sy of [-1, 1] as const) {
-    parts.push(bx(0.9, 0.9, 6, cx + sx * (canopyW * 0.5 - 1.2), cy + sy * (canopyD * 0.5 - 1.2), 3.3));
+    parts.push(bx(0.9, 0.9, 5.8, sx * (canopyW * 0.5 - 1.2), sy * (canopyD * 0.5 - 1.2), 2.9)); // corner columns
+    parts.push(bx(0.5, 0.5, 6.3, sx * canopyW * 0.18, sy * canopyD * 0.18, 3.15)); // inner vault columns
   }
-  parts.push(bx(canopyW * 0.7, canopyD * 0.6, 3.2, cx, cy, 1.9)); // station pavilion
+  parts.push(bx(canopyW, canopyD, 0.5, 0, 0, 6.05)); // lower canopy slab
+  parts.push(bx(canopyW * 0.7, canopyD * 0.72, 0.4, 0, 0, 6.5)); // stepped mid vault
+  parts.push(bx(canopyW * 0.42, canopyD * 0.44, 0.35, 0, 0, 6.875)); // crown skylight cap
+  parts.push(bx(canopyW * 0.7, canopyD * 0.6, 3.2, 0, 0, 1.9)); // station pavilion
   const mesh = mergeMeshes(parts, "TodDistrictMasterplan");
   mesh.layer = "Urban 15-Min"; mesh.color = [186, 198, 212];
   const heatmapMesh = buildGridHeatmap({
     name: "TodWalkshedHeatmap", layer: "Analysis", title: "15-Min City Walkshed", unit: "min", palette: "viridis",
     width: siteW, depth: siteD, cols, rows, values: cells.map((c) => c.walk), colorFor: (t) => colormapViridis(t),
+    originX: ox, originY: oy,
   });
   const pctWithin10Min = (cells.filter((c) => c.walk <= 10).length / Math.max(1, cells.length)) * 100;
   const achievedFar = totalGfaM2 / Math.max(1, siteW * siteD);
@@ -247,12 +260,12 @@ export function generateTodDistrictMasterplan(opts: TodDistrictOptions = {}): To
   const inset = 5;
   const greenwayCurves = [
     planCurve("TOD Greenway EW", "Urban 15-Min::Greenway", [34, 197, 94],
-      [{ x: 2, y: cy, z: 0.45 }, { x: siteW - 2, y: cy, z: 0.45 }], false),
+      [{ x: ox + 2, y: oy + cy, z: 0.45 }, { x: ox + siteW - 2, y: oy + cy, z: 0.45 }], false),
     planCurve("TOD Greenway NS", "Urban 15-Min::Greenway", [34, 197, 94],
-      [{ x: cx, y: 2, z: 0.45 }, { x: cx, y: siteD - 2, z: 0.45 }], false),
+      [{ x: ox + cx, y: oy + 2, z: 0.45 }, { x: ox + cx, y: oy + siteD - 2, z: 0.45 }], false),
     planCurve("TOD Perimeter Greenway", "Urban 15-Min::Greenway", [34, 197, 94], [
-      { x: inset, y: inset, z: 0.45 }, { x: siteW - inset, y: inset, z: 0.45 },
-      { x: siteW - inset, y: siteD - inset, z: 0.45 }, { x: inset, y: siteD - inset, z: 0.45 },
+      { x: ox + inset, y: oy + inset, z: 0.45 }, { x: ox + siteW - inset, y: oy + inset, z: 0.45 },
+      { x: ox + siteW - inset, y: oy + siteD - inset, z: 0.45 }, { x: ox + inset, y: oy + siteD - inset, z: 0.45 },
     ], true),
   ];
   return { mesh, heatmapMesh, greenwayCurves, achievedFar, city15Score, pctWithin10Min, totalGfaM2 };

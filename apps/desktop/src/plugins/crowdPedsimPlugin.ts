@@ -242,8 +242,10 @@ export function generateTransitConcourseHub(opts?: {
     const cx = x0 + (r + 0.5) * length / 9;
     addBox(parts, cx - 0.3, cx + 0.3, y0, y1, height - 0.3, height);
   }
-  for (let s = 0; s < 7; s += 1) { // stepped canopy strips on a shallow arc
-    const sy0 = y0 + s * width / 7, sy1 = sy0 + width / 7, ym = (sy0 + sy1) / 2;
+  const strips = 7;
+  for (let s = 0; s < strips; s += 1) { // side eave strips only — wide glazed central skylight opening
+    if (s !== 0 && s !== strips - 1) continue;
+    const sy0 = y0 + s * width / strips, sy1 = sy0 + width / strips, ym = (sy0 + sy1) / 2;
     const zc = height + 0.4 * Math.max(0, 1 - (ym / (width / 2)) ** 2);
     addBox(parts, x0, x1, sy0, sy1, zc, zc + 0.18);
   }
@@ -270,8 +272,10 @@ export function generateTransitConcourseHub(opts?: {
   mesh.layer = "Crowd PedSim"; mesh.color = [120, 140, 160];
   const exitWidth = clamp(gateCount * 1.6, 1.2, width * 0.8);
   const crowd = computeSocialForceCrowd({ hallW: length, hallD: width, agentCount, exitWidth, steps: 50 });
+  // Bright cyan/white evacuation trajectories at z = 1.1 m pop against the Turbo floor heatmap.
+  const trajectories = crowd.trajectories.map((t) => ({ ...t, color: [56, 224, 255] as Rgb }));
   return {
-    mesh, heatmapMesh: crowd.heatmapMesh, trajectories: crowd.trajectories,
+    mesh, heatmapMesh: crowd.heatmapMesh, trajectories,
     peakDensityPM2: crowd.peakDensityPM2, evacuationTimeS: crowd.evacuationTimeS,
     fruinLosGrade: crowd.fruinLosGrade,
   };

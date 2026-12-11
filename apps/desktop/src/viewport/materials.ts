@@ -220,6 +220,11 @@ export function buildSceneMesh(args: {
     } else if (meshOpacity !== undefined) {
       opacity = meshOpacity;
     }
+    /* Architectural soft shadows: solid shaded geometry casts crisp sun
+       shadows onto ground plazas, while scientific heatmaps (vertex colors)
+       only receive shadows so their colormap never self-shadows. */
+    castShadow = !useVertexColors;
+    receiveShadow = true;
   } else if (displayMode === "rendered") {
     /* PBR Architectural Render: per-object arch material + real sun shadows. */
     let archDef: ReturnType<typeof getArchMaterial> | undefined;
