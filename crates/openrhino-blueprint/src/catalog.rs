@@ -2586,6 +2586,35 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             "Pure node building a code-checked straight stair flight (openrhino_geom::code_stair_run_mesh) of solid treads/risers over a sloped waist slab plus top landing, with Blondel comfort and compliance outputs.",
             vec![input("width", Float, f(1.2)), input("rise", Float, f(0.17)), input("tread", Float, f(0.29)), input("steps", Int, i(12)), input("landing_depth", Float, f(1.5))],
             vec![output("geometry", Geometry, empty_geometry()), output("blondel", Float, f(0.0)), output("compliant", Bool, b(false))]),
+        // ---- Solar + Grasshopper list operators Q-20A (pure) -------------
+        spec("list.cull_pattern", "Cull Pattern", NodeCategory::List, true,
+            "Pure node keeping the points (and paired values) whose cycling bool pattern entry parsed from pattern (e.g. \"1,0\") is true (openrhino_geom::cull_by_pattern).",
+            vec![input("points", Vec3List, empty_vec3_list()), input("values", FloatList, empty_float_list()), input("pattern", String, s("1,0"))],
+            vec![output("points", Vec3List, empty_vec3_list()), output("values", FloatList, empty_float_list()), output("count", Int, i(0))]),
+        spec("list.dispatch", "Dispatch List", NodeCategory::List, true,
+            "Pure node splitting points into the true-pattern and false-pattern sublists (openrhino_geom::dispatch_by_pattern) for the cycling bool pattern parsed from pattern (e.g. \"1,0\").",
+            vec![input("points", Vec3List, empty_vec3_list()), input("pattern", String, s("1,0"))],
+            vec![output("list_a", Vec3List, empty_vec3_list()), output("list_b", Vec3List, empty_vec3_list())]),
+        spec("list.shift", "Shift List", NodeCategory::List, true,
+            "Pure node shifting points by offset (openrhino_geom::shift_list): a positive offset moves the head of the list to the tail; wrap cycles instead of dropping items.",
+            vec![input("points", Vec3List, empty_vec3_list()), input("offset", Int, i(1)), input("wrap", Bool, b(true))],
+            vec![output("points", Vec3List, empty_vec3_list())]),
+        spec("list.weave", "Weave Lists", NodeCategory::List, true,
+            "Pure node weaving list_a and list_b (openrhino_geom::weave_lists) by the cycling 0/1 pattern parsed from pattern (e.g. \"0,1\"); every item of both lists appears once.",
+            vec![input("list_a", Vec3List, empty_vec3_list()), input("list_b", Vec3List, empty_vec3_list()), input("pattern", String, s("0,1"))],
+            vec![output("points", Vec3List, empty_vec3_list())]),
+        spec("list.jitter", "Jitter List", NodeCategory::List, true,
+            "Pure node deterministically shuffling points and their paired values with the same permutation (openrhino_geom::jitter_list, key i + strength * N * rand(-0.5..0.5) from seed). Strength 0 is the identity.",
+            vec![input("points", Vec3List, empty_vec3_list()), input("values", FloatList, empty_float_list()), input("strength", Float, f(0.5)), input("seed", Int, i(42))],
+            vec![output("points", Vec3List, empty_vec3_list()), output("values", FloatList, empty_float_list())]),
+        spec("list.sub_list", "SubList / Reverse", NodeCategory::List, true,
+            "Pure node taking points[start..end] (end exclusive, clamped) and optionally reversing it (openrhino_geom::sub_list).",
+            vec![input("points", Vec3List, empty_vec3_list()), input("start", Int, i(0)), input("end", Int, i(4)), input("reverse", Bool, b(false))],
+            vec![output("points", Vec3List, empty_vec3_list()), output("count", Int, i(0))]),
+        spec("math.sun_position", "Solar Position", NodeCategory::Math, true,
+            "Pure node computing the solar position (openrhino_geom::compute_solar_position) for latitude, month, day and solar hour: unit sun_dir toward the sun (north rotated by north_angle), azimuth clockwise from north, altitude and daylight hours.",
+            vec![input("latitude", Float, f(39.9)), input("month", Int, i(6)), input("day", Int, i(21)), input("hour", Float, f(12.0)), input("north_angle", Float, f(0.0))],
+            vec![output("sun_dir", Vec3, v(0.0, 0.0, 1.0)), output("azimuth", Float, f(0.0)), output("altitude", Float, f(0.0)), output("daylight_hours", Float, f(0.0))]),
     ]
 }
 
@@ -2607,7 +2636,7 @@ mod tests {
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 205);
+        assert_eq!(catalog.len(), 212);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -2782,6 +2811,13 @@ mod tests {
             "math.section_props_2d",
             "curve.shadow_footprint",
             "solid.code_stair_run",
+            "list.cull_pattern",
+            "list.dispatch",
+            "list.shift",
+            "list.weave",
+            "list.jitter",
+            "list.sub_list",
+            "math.sun_position",
         ] {
             find(&catalog, kind);
         }
@@ -3524,6 +3560,89 @@ mod tests {
                 ("blondel", PinType::Float),
                 ("compliant", PinType::Bool),
             ]
+        );
+
+        // ---- Q-20A solar + list operators ----
+        let cull = find(&catalog, "list.cull_pattern");
+        assert!(cull.is_pure);
+        assert_eq!(cull.category, crate::types::NodeCategory::List);
+        assert_eq!(
+            cull.inputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type))
+                .collect::<Vec<_>>(),
+            vec![
+                ("points", PinType::Vec3List),
+                ("values", PinType::FloatList),
+                ("pattern", PinType::String),
+            ]
+        );
+        assert_eq!(cull.inputs[2].default_value, Some(PinValue::String("1,0".to_string())));
+        assert_eq!(
+            cull.outputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type))
+                .collect::<Vec<_>>(),
+            vec![
+                ("points", PinType::Vec3List),
+                ("values", PinType::FloatList),
+                ("count", PinType::Int),
+            ]
+        );
+
+        let sun = find(&catalog, "math.sun_position");
+        assert!(sun.is_pure);
+        assert_eq!(sun.category, crate::types::NodeCategory::Math);
+        assert_eq!(
+            sun.inputs
+                .iter()
+                .map(|p| p.default_value.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                Some(PinValue::Float(39.9)),
+                Some(PinValue::Int(6)),
+                Some(PinValue::Int(21)),
+                Some(PinValue::Float(12.0)),
+                Some(PinValue::Float(0.0)),
+            ]
+        );
+        assert_eq!(
+            sun.outputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type))
+                .collect::<Vec<_>>(),
+            vec![
+                ("sun_dir", PinType::Vec3),
+                ("azimuth", PinType::Float),
+                ("altitude", PinType::Float),
+                ("daylight_hours", PinType::Float),
+            ]
+        );
+
+        for (kind, title) in [
+            ("list.dispatch", "Dispatch List"),
+            ("list.shift", "Shift List"),
+            ("list.weave", "Weave Lists"),
+            ("list.jitter", "Jitter List"),
+            ("list.sub_list", "SubList / Reverse"),
+        ] {
+            let spec = find(&catalog, kind);
+            assert!(spec.is_pure, "{kind}");
+            assert_eq!(spec.category, crate::types::NodeCategory::List, "{kind}");
+            assert_eq!(spec.title, title, "{kind}");
+        }
+        let weave = find(&catalog, "list.weave");
+        assert_eq!(weave.inputs[2].default_value, Some(PinValue::String("0,1".to_string())));
+        let jitter = find(&catalog, "list.jitter");
+        assert_eq!(jitter.inputs[2].default_value, Some(PinValue::Float(0.5)));
+        assert_eq!(jitter.inputs[3].default_value, Some(PinValue::Int(42)));
+        let sub = find(&catalog, "list.sub_list");
+        assert_eq!(
+            sub.outputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type))
+                .collect::<Vec<_>>(),
+            vec![("points", PinType::Vec3List), ("count", PinType::Int)]
         );
     }
 }

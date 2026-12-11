@@ -15,14 +15,16 @@
 //! pin's empty default.
 
 use openrhino_geom::{
-    attractor_field_weights, clash_detect_meshes, code_stair_run_mesh, contour_meshes,
-    convex_hull_3d, cross_section_properties_2d, curve_boolean_2d, curve_offset_2d_miter,
-    delaunay_triangulation_2d, diagrid_frame_mesh, geodesic_dome_mesh, hex_grid_curves,
-    hydrostatics_report, maelstrom_mesh, make_2d_projection, make_box,
-    marching_squares_isolines, mesh_voxel_remesh, section_meshes, shadow_cast_polygons,
-    shortest_path_on_mesh, shrink_wrap_meshes, soft_move_mesh, solar_incidence_analysis,
-    spiral_stair_mesh, voronoi_cells_2d, waffle_ribs_from_mesh, Curve, CurveBool2DOp, CurveKind,
-    Make2DView, Plane, TriMesh, Vec3,
+    attractor_field_weights, clash_detect_meshes, code_stair_run_mesh, compute_solar_position,
+    contour_meshes, convex_hull_3d, cross_section_properties_2d, cull_by_pattern,
+    curve_boolean_2d, curve_offset_2d_miter, delaunay_triangulation_2d, diagrid_frame_mesh,
+    dispatch_by_pattern, geodesic_dome_mesh, hex_grid_curves, hydrostatics_report,
+    jitter_list, maelstrom_mesh, make_2d_projection, make_box, marching_squares_isolines,
+    mesh_voxel_remesh, parse_bool_pattern, section_meshes, shadow_cast_polygons,
+    shift_list, shortest_path_on_mesh, shrink_wrap_meshes, soft_move_mesh,
+    solar_incidence_analysis, spiral_stair_mesh, sub_list, voronoi_cells_2d,
+    waffle_ribs_from_mesh, weave_lists, Curve, CurveBool2DOp, CurveKind, Make2DView, Plane,
+    TriMesh, Vec3,
 };
 use openrhino_nurbs::{
     elmo_rebuild_curve, inflate_curve_2d, nurbs_catenary, nurbs_dev_loft, nurbs_drape_surface,
@@ -115,6 +117,29 @@ fn vec3_list_value(value: PinValue) -> Vec<Vec3> {
         PinValue::Vec3List(values) => values,
         PinValue::Vec3(value) => vec![value],
         _ => Vec::new(),
+    }
+}
+
+/// Parse a weave pattern such as `"0,1"` into `0`/`1` entries
+/// (comma/semicolon/whitespace separated, any non-zero as `1`).
+/// Empty or all-invalid patterns default to alternating `[0, 1]`.
+fn parse_usize_pattern(pattern: &str) -> Vec<usize> {
+    let mut values = Vec::new();
+    for token in pattern.split(|c: char| c == ',' || c == ';' || c.is_whitespace()) {
+        let token = token.trim();
+        if token.is_empty() {
+            continue;
+        }
+        if let Ok(v) = token.parse::<f64>() {
+            if v.is_finite() {
+                values.push(if v == 0.0 { 0 } else { 1 });
+            }
+        }
+    }
+    if values.is_empty() {
+        vec![0, 1]
+    } else {
+        values
     }
 }
 
@@ -1105,6 +1130,106 @@ impl<'a> Evaluator<'a> {
                     out("compliant", PinValue::Bool(result.compliant)),
                 ]
             }
+            // ---- Solar + Grasshopper list operators Q-20A -------------------
+            "list.cull_pattern" => {
+                let points = self.in_vec3_list_v9(node, "points");
+                let values = self.in_float_list_v9(node, "values");
+                let pattern = parse_bool_pattern(&self.in_string(node, "pattern"));
+                let culled_points = cull_by_pattern(&points, &pattern);
+                // Values stay paired with their point by index.
+                let culled_values: Vec<f64> = if values.is_empty() {
+                    Vec::new()
+                } else {
+                    points
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| pattern[*i % pattern.len()])
+                        .filter_map(|(i, _)| values.get(i).copied())
+                        .collect()
+                };
+                vec![
+                    out("points", PinValue::Vec3List(culled_points.clone())),
+                    out("values", PinValue::FloatList(culled_values)),
+                    out("count", PinValue::Int(culled_points.len() as i64)),
+                ]
+            }
+            "list.dispatch" => {
+                let points = self.in_vec3_list_v9(node, "points");
+                let pattern = parse_bool_pattern(&self.in_string(node, "pattern"));
+                let (list_a, list_b) = dispatch_by_pattern(&points, &pattern);
+                vec![
+                    out("list_a", PinValue::Vec3List(list_a)),
+                    out("list_b", PinValue::Vec3List(list_b)),
+                ]
+            }
+            "list.shift" => {
+                let points = self.in_vec3_list_v9(node, "points");
+                let offset = self.in_i64(node, "offset") as isize;
+                let wrap = self.in_bool(node, "wrap");
+                let shifted = shift_list(&points, offset, wrap);
+                vec![out("points", PinValue::Vec3List(shifted))]
+            }
+            "list.weave" => {
+                let list_a = self.in_vec3_list_v9(node, "list_a");
+                let list_b = self.in_vec3_list_v9(node, "list_b");
+                let pattern = parse_usize_pattern(&self.in_string(node, "pattern"));
+                let woven = weave_lists(&list_a, &list_b, &pattern);
+                vec![out("points", PinValue::Vec3List(woven))]
+            }
+            "list.jitter" => {
+                let points = self.in_vec3_list_v9(node, "points");
+                let values = self.in_float_list_v9(node, "values");
+                let strength = finite_or(self.in_f64(node, "strength"), 0.5);
+                let seed = self.in_i64(node, "seed") as u64;
+                if points.is_empty() {
+                    let jittered_values = jitter_list(&values, strength, seed);
+                    vec![
+                        out("points", PinValue::Vec3List(Vec::new())),
+                        out("values", PinValue::FloatList(jittered_values)),
+                    ]
+                } else {
+                    // One permutation applied to both lists keeps each
+                    // value paired with its point.
+                    let indices: Vec<usize> = (0..points.len()).collect();
+                    let perm = jitter_list(&indices, strength, seed);
+                    let jittered_points: Vec<Vec3> =
+                        perm.iter().map(|&i| points[i]).collect();
+                    let jittered_values: Vec<f64> = perm
+                        .iter()
+                        .filter_map(|&i| values.get(i).copied())
+                        .collect();
+                    vec![
+                        out("points", PinValue::Vec3List(jittered_points)),
+                        out("values", PinValue::FloatList(jittered_values)),
+                    ]
+                }
+            }
+            "list.sub_list" => {
+                let points = self.in_vec3_list_v9(node, "points");
+                let start = self.in_i64(node, "start").max(0) as usize;
+                let end = self.in_i64(node, "end").max(0) as usize;
+                let reverse = self.in_bool(node, "reverse");
+                let sub = sub_list(&points, start, end, reverse);
+                vec![
+                    out("points", PinValue::Vec3List(sub.clone())),
+                    out("count", PinValue::Int(sub.len() as i64)),
+                ]
+            }
+            "math.sun_position" => {
+                let latitude = finite_or(self.in_f64(node, "latitude"), 39.9);
+                let month = self.in_i64(node, "month").clamp(1, 12) as u32;
+                let day = self.in_i64(node, "day").clamp(1, 31) as u32;
+                let hour = finite_or(self.in_f64(node, "hour"), 12.0);
+                let north_angle = finite_or(self.in_f64(node, "north_angle"), 0.0);
+                let pos =
+                    compute_solar_position(latitude, month, day, hour, north_angle);
+                vec![
+                    out("sun_dir", PinValue::Vec3(pos.sun_dir)),
+                    out("azimuth", PinValue::Float(pos.azimuth_deg)),
+                    out("altitude", PinValue::Float(pos.altitude_deg)),
+                    out("daylight_hours", PinValue::Float(pos.daylight_hours)),
+                ]
+            }
             _ => return None,
         };
         Some(outputs)
@@ -2044,5 +2169,249 @@ mod tests {
             other => panic!("compliant gave {other:?}"),
         };
         assert!(!steep);
+    }
+
+    // ---- Q-20A solar + Grasshopper list operators -------------------------
+
+    fn q20_points(count: i64) -> PinValue {
+        PinValue::Vec3List(
+            (0..count).map(|i| Vec3::new(i as f64, 0.0, 0.0)).collect(),
+        )
+    }
+
+    fn q20_values(count: i64) -> PinValue {
+        PinValue::FloatList((0..count).map(|i| i as f64).collect())
+    }
+
+    fn q20_vec3_list(kind: &str, params: Vec<(&str, PinValue)>, pin: &str) -> Vec<Vec3> {
+        match eval_pin(kind, params, pin) {
+            PinValue::Vec3List(values) => values,
+            other => panic!("{kind} {pin} gave {other:?}"),
+        }
+    }
+
+    fn q20_xs(points: &[Vec3]) -> Vec<f64> {
+        points.iter().map(|p| p.x).collect()
+    }
+
+    #[test]
+    fn q20a_cull_pattern_pairs_values_and_counts() {
+        let params = vec![
+            ("points", q20_points(5)),
+            ("values", q20_values(5)),
+            ("pattern", PinValue::String("1,0".to_string())),
+        ];
+        let points = q20_vec3_list("list.cull_pattern", params.clone(), "points");
+        assert_eq!(q20_xs(&points), vec![0.0, 2.0, 4.0]);
+        let values = match eval_pin("list.cull_pattern", params.clone(), "values") {
+            PinValue::FloatList(values) => values,
+            other => panic!("values gave {other:?}"),
+        };
+        assert_eq!(values, vec![0.0, 2.0, 4.0]);
+        let count = match eval_pin("list.cull_pattern", params, "count") {
+            PinValue::Int(count) => count,
+            other => panic!("count gave {other:?}"),
+        };
+        assert_eq!(count, 3);
+        // Word pattern and default-wired empty input.
+        let words = q20_vec3_list(
+            "list.cull_pattern",
+            vec![
+                ("points", q20_points(3)),
+                ("pattern", PinValue::String("true,false,true".to_string())),
+            ],
+            "points",
+        );
+        assert_eq!(q20_xs(&words), vec![0.0, 2.0]);
+        assert!(q20_vec3_list("list.cull_pattern", vec![], "points").is_empty());
+    }
+
+    #[test]
+    fn q20a_dispatch_splits_points() {
+        let params = vec![
+            ("points", q20_points(4)),
+            ("pattern", PinValue::String("1,0".to_string())),
+        ];
+        let a = q20_vec3_list("list.dispatch", params.clone(), "list_a");
+        let b = q20_vec3_list("list.dispatch", params, "list_b");
+        assert_eq!(q20_xs(&a), vec![0.0, 2.0]);
+        assert_eq!(q20_xs(&b), vec![1.0, 3.0]);
+    }
+
+    #[test]
+    fn q20a_shift_wrap_and_no_wrap() {
+        let wrapped = q20_vec3_list(
+            "list.shift",
+            vec![
+                ("points", q20_points(4)),
+                ("offset", PinValue::Int(1)),
+                ("wrap", PinValue::Bool(true)),
+            ],
+            "points",
+        );
+        assert_eq!(q20_xs(&wrapped), vec![1.0, 2.0, 3.0, 0.0]);
+        let dropped = q20_vec3_list(
+            "list.shift",
+            vec![
+                ("points", q20_points(4)),
+                ("offset", PinValue::Int(-1)),
+                ("wrap", PinValue::Bool(false)),
+            ],
+            "points",
+        );
+        assert_eq!(q20_xs(&dropped), vec![0.0, 1.0, 2.0]);
+        // Catalog defaults: offset 1, wrap true.
+        let defaulted = q20_vec3_list(
+            "list.shift",
+            vec![("points", q20_points(3))],
+            "points",
+        );
+        assert_eq!(q20_xs(&defaulted), vec![1.0, 2.0, 0.0]);
+    }
+
+    #[test]
+    fn q20a_weave_alternates_lists() {
+        let params = vec![
+            (
+                "list_a",
+                PinValue::Vec3List(vec![
+                    Vec3::new(1.0, 0.0, 0.0),
+                    Vec3::new(3.0, 0.0, 0.0),
+                ]),
+            ),
+            (
+                "list_b",
+                PinValue::Vec3List(vec![
+                    Vec3::new(2.0, 0.0, 0.0),
+                    Vec3::new(4.0, 0.0, 0.0),
+                ]),
+            ),
+            ("pattern", PinValue::String("0,1".to_string())),
+        ];
+        let woven = q20_vec3_list("list.weave", params, "points");
+        assert_eq!(q20_xs(&woven), vec![1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(parse_usize_pattern(""), vec![0, 1]);
+        assert_eq!(parse_usize_pattern("0;1 0"), vec![0, 1, 0]);
+    }
+
+    #[test]
+    fn q20a_jitter_is_deterministic_and_paired() {
+        let params = vec![
+            ("points", q20_points(10)),
+            ("values", q20_values(10)),
+            ("strength", PinValue::Float(0.5)),
+            ("seed", PinValue::Int(42)),
+        ];
+        let points = q20_vec3_list("list.jitter", params.clone(), "points");
+        let values = match eval_pin("list.jitter", params.clone(), "values") {
+            PinValue::FloatList(values) => values,
+            other => panic!("values gave {other:?}"),
+        };
+        assert_eq!(points.len(), 10);
+        // Each value still equals its point's x coordinate (paired move).
+        for (point, value) in points.iter().zip(&values) {
+            assert_eq!(point.x, *value);
+        }
+        let mut sorted: Vec<f64> = points.iter().map(|p| p.x).collect();
+        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert_eq!(sorted, (0..10).map(|i| i as f64).collect::<Vec<_>>());
+        // Same seed, same order; strength 0 is the identity.
+        let again = q20_vec3_list("list.jitter", params, "points");
+        assert_eq!(q20_xs(&points), q20_xs(&again));
+        let identity = q20_vec3_list(
+            "list.jitter",
+            vec![
+                ("points", q20_points(5)),
+                ("strength", PinValue::Float(0.0)),
+                ("seed", PinValue::Int(7)),
+            ],
+            "points",
+        );
+        assert_eq!(q20_xs(&identity), vec![0.0, 1.0, 2.0, 3.0, 4.0]);
+    }
+
+    #[test]
+    fn q20a_sub_list_slices_reverses_and_counts() {
+        let params = vec![
+            ("points", q20_points(6)),
+            ("start", PinValue::Int(1)),
+            ("end", PinValue::Int(4)),
+            ("reverse", PinValue::Bool(false)),
+        ];
+        let sub = q20_vec3_list("list.sub_list", params.clone(), "points");
+        assert_eq!(q20_xs(&sub), vec![1.0, 2.0, 3.0]);
+        let count = match eval_pin("list.sub_list", params, "count") {
+            PinValue::Int(count) => count,
+            other => panic!("count gave {other:?}"),
+        };
+        assert_eq!(count, 3);
+
+        let reversed = q20_vec3_list(
+            "list.sub_list",
+            vec![
+                ("points", q20_points(5)),
+                ("start", PinValue::Int(0)),
+                ("end", PinValue::Int(5)),
+                ("reverse", PinValue::Bool(true)),
+            ],
+            "points",
+        );
+        assert_eq!(q20_xs(&reversed), vec![4.0, 3.0, 2.0, 1.0, 0.0]);
+        // Negative start clamps to 0.
+        let clamped = q20_vec3_list(
+            "list.sub_list",
+            vec![
+                ("points", q20_points(4)),
+                ("start", PinValue::Int(-3)),
+                ("end", PinValue::Int(2)),
+            ],
+            "points",
+        );
+        assert_eq!(q20_xs(&clamped), vec![0.0, 1.0]);
+    }
+
+    #[test]
+    fn q20a_sun_position_defaults_are_beijing_summer_noon() {
+        let azimuth = float_pin("math.sun_position", vec![], "azimuth");
+        assert!((azimuth - 180.0).abs() < 1e-6, "azimuth {azimuth}");
+        let altitude = float_pin("math.sun_position", vec![], "altitude");
+        assert!(altitude > 70.0 && altitude < 75.0, "altitude {altitude}");
+        let daylight = float_pin("math.sun_position", vec![], "daylight_hours");
+        assert!(daylight > 14.0 && daylight < 15.5, "daylight {daylight}");
+        let sun_dir = match eval_pin("math.sun_position", vec![], "sun_dir") {
+            PinValue::Vec3(v) => v,
+            other => panic!("sun_dir gave {other:?}"),
+        };
+        assert!((sun_dir.length() - 1.0).abs() < 1e-9);
+        assert!(sun_dir.y < 0.0 && sun_dir.z > 0.9, "sun_dir {sun_dir:?}");
+    }
+
+    #[test]
+    fn q20a_sun_position_equator_equinox_and_north_angle() {
+        let params = vec![
+            ("latitude", PinValue::Float(0.0)),
+            ("month", PinValue::Int(3)),
+            ("day", PinValue::Int(22)),
+            ("hour", PinValue::Float(12.0)),
+            ("north_angle", PinValue::Float(0.0)),
+        ];
+        let altitude = float_pin("math.sun_position", params.clone(), "altitude");
+        assert!((altitude - 90.0).abs() < 1e-6, "altitude {altitude}");
+        let daylight = float_pin("math.sun_position", params.clone(), "daylight_hours");
+        assert!((daylight - 12.0).abs() < 1e-9, "daylight {daylight}");
+
+        // Rotating north by 90 degrees rotates sun_dir but not azimuth.
+        let rotated_params = vec![
+            ("latitude", PinValue::Float(39.9)),
+            ("month", PinValue::Int(6)),
+            ("day", PinValue::Int(21)),
+            ("hour", PinValue::Float(12.0)),
+            ("north_angle", PinValue::Float(90.0)),
+        ];
+        let sun_dir = match eval_pin("math.sun_position", rotated_params, "sun_dir") {
+            PinValue::Vec3(v) => v,
+            other => panic!("sun_dir gave {other:?}"),
+        };
+        assert!(sun_dir.x < -0.25, "rotated sun_dir {sun_dir:?}");
     }
 }

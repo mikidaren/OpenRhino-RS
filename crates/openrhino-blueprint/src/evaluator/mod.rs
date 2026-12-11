@@ -782,7 +782,14 @@ impl<'a> Evaluator<'a> {
             | "curve.offset_2d_miter"
             | "math.section_props_2d"
             | "curve.shadow_footprint"
-            | "solid.code_stair_run" => {
+            | "solid.code_stair_run"
+            | "list.cull_pattern"
+            | "list.dispatch"
+            | "list.shift"
+            | "list.weave"
+            | "list.jitter"
+            | "list.sub_list"
+            | "math.sun_position" => {
                 self.diagnose(
                     Some(&node.id),
                     "warning",

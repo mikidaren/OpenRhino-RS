@@ -39,6 +39,15 @@ export interface RhinoStatusBarProps {
   onToggleSelectionFilter?: () => void;
   selectionFilterActive?: boolean;
   selectionFilterOpen?: boolean;
+  /**
+   * Optional Rhino 9 Sun Study chip (all optional for compatibility):
+   * `sunStudyActive` mirrors shadows/sun being on, `sunStudyOpen` whether
+   * the floating SunStudyPanel dock is showing, and `onToggleSunStudy`
+   * toggles it (falls back to running the `Sun` command when omitted).
+   */
+  onToggleSunStudy?: () => void;
+  sunStudyActive?: boolean;
+  sunStudyOpen?: boolean;
   /** Optional Rhino 9 viewport tabs (all optional for full compatibility). */
   activeViewport?: CameraPreset;
   onViewportTabSelect?: (preset: CameraPreset) => void;
@@ -129,6 +138,9 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
     onToggleSelectionFilter,
     selectionFilterActive,
     selectionFilterOpen,
+    onToggleSunStudy,
+    sunStudyActive,
+    sunStudyOpen,
     language,
     activeViewport,
     onViewportTabSelect,
@@ -313,6 +325,30 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
           }}
         >
           {tr("status.selectionFilter", "Filter")}
+        </button>
+
+        {/* Rhino 9 Sun chip: toggles the floating Sun & Shadow Study panel,
+            lit while the panel is open / the sun study is active. Compact
+            fixed-footprint chip (nowrap + no shrink) so narrow-desktop
+            overflow safety is preserved. */}
+        <button
+          type="button"
+          className={`rhino-aid-toggle${(sunStudyOpen ?? sunStudyActive) ? " is-active" : ""}`}
+          aria-pressed={sunStudyOpen ?? sunStudyActive ?? false}
+          data-testid="status-sun-study"
+          data-sun-study-open={sunStudyOpen ? "true" : "false"}
+          style={{ whiteSpace: "nowrap", flexShrink: 0 }}
+          title={
+            lang === "zh-CN"
+              ? "切换太阳与阴影研究面板（Sun）"
+              : "Toggle the Sun & Shadow Study panel (Sun)"
+          }
+          onClick={() => {
+            if (onToggleSunStudy) onToggleSunStudy();
+            else onRunCommand("Sun");
+          }}
+        >
+          {lang === "zh-CN" ? "太阳 Sun" : "Sun"}
         </button>
 
         <button

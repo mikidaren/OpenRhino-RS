@@ -63,6 +63,7 @@ import {
 } from "../../viewport/drafting";
 import type { Make2DView } from "../../viewport/drafting";
 import { shrinkWrapMeshes } from "../../viewport/rhino8";
+import { computeSolarPosition } from "../../rhino/sunStudy";
 
 /* ===================================================================== */
 /* Pin accessors over a resolved-input record                            */
@@ -2741,6 +2742,273 @@ function codeStairRunOutputs(inputs: Inputs): Record<string, PinValue> {
   };
 }
 
+/* ===================================================================== */
+/* Q-20B: Grasshopper list operators + solar position (212-node parity)  */
+/* ===================================================================== */
+
+function floatListOf(inputs: Inputs, id: string): number[] {
+  const v = inputs[id];
+  if (v?.kind === "FloatList") return v.value.filter((n) => Number.isFinite(n));
+  if (v?.kind === "Float" || v?.kind === "Int") return [v.value];
+  return [];
+}
+
+const vec3ListOut = (values: Vec3[]): PinValue => ({
+  kind: "Vec3List",
+  value: values.map((p) => ({ x: p.x, y: p.y, z: p.z })),
+});
+const floatListOut = (values: number[]): PinValue => ({ kind: "FloatList", value: [...values] });
+
+/**
+ * Parse a boolean pattern string exactly as Rust `parse_bool_pattern`:
+ * comma/semicolon/whitespace separated tokens `1`/`0`, `true`/`false`,
+ * `t`/`f`, `yes`/`no`; any other numeric token is true when non-zero and
+ * unrecognised tokens are skipped. Empty result defaults to `[true]`.
+ */
+export function parseBoolPattern(pattern: string | readonly boolean[] | null | undefined): boolean[] {
+  if (Array.isArray(pattern)) return pattern.length > 0 ? pattern.map(Boolean) : [true];
+  const text = typeof pattern === "string" ? pattern : "";
+  const tokens = text
+    .split(/[\s,;]+/)
+    .map((tok) => tok.replace(/^[\[\](){}"']+|[\[\](){}"']+$/g, ""))
+    .filter((tok) => tok.length > 0);
+  const out: boolean[] = [];
+  for (const token of tokens) {
+    const lower = token.toLowerCase();
+    if (["1", "true", "t", "yes", "y"].includes(lower)) {
+      out.push(true);
+    } else if (["0", "false", "f", "no", "n"].includes(lower)) {
+      out.push(false);
+    } else {
+      const asNum = Number(token);
+      if (Number.isFinite(asNum)) out.push(asNum !== 0);
+      // Unrecognised tokens are skipped, as in Rust.
+    }
+  }
+  return out.length > 0 ? out : [true];
+}
+
+/**
+ * Parse a weave index pattern exactly as Rust `parse_usize_pattern`:
+ * comma/semicolon/whitespace separated finite numbers (0 -> list_a turn,
+ * any non-zero -> list_b turn); invalid tokens skipped, empty -> [0, 1].
+ */
+export function parseWeavePattern(pattern: string | readonly number[] | null | undefined): number[] {
+  if (Array.isArray(pattern)) {
+    const arr = pattern.map((n) => (n === 1 ? 1 : 0));
+    return arr.length > 0 ? arr : [0, 1];
+  }
+  const text = typeof pattern === "string" ? pattern : "";
+  const tokens = text.split(/[\s,;]+/).filter((tok) => tok.length > 0);
+  const out: number[] = [];
+  for (const token of tokens) {
+    const n = Number(token);
+    if (Number.isFinite(n)) out.push(n === 0 ? 0 : 1);
+  }
+  return out.length > 0 ? out : [0, 1];
+}
+
+export function cullByPattern<T>(items: readonly T[], pattern: readonly boolean[]): T[] {
+  const pat = pattern.length > 0 ? pattern : [true];
+  return items.filter((_, i) => pat[i % pat.length]);
+}
+
+export function dispatchByPattern<T>(items: readonly T[], pattern: readonly boolean[]): [T[], T[]] {
+  const pat = pattern.length > 0 ? pattern : [true];
+  const a: T[] = [];
+  const b: T[] = [];
+  items.forEach((item, i) => {
+    if (pat[i % pat.length]) a.push(item);
+    else b.push(item);
+  });
+  return [a, b];
+}
+
+/**
+ * Shift by `offset` positions: the result window starts `offset` items
+ * along the list (positive rotates left, negative rotates right). With
+ * `wrap` the list rotates cyclically; otherwise shifted-out items drop.
+ */
+export function shiftList<T>(items: readonly T[], offset: number, wrap: boolean): T[] {
+  const n = items.length;
+  if (n === 0) return [];
+  const off = Math.trunc(Number.isFinite(offset) ? offset : 0);
+  if (wrap) {
+    const k = ((off % n) + n) % n;
+    return items.map((_, i) => items[(i + k) % n] as T);
+  }
+  if (off > 0) return items.slice(Math.min(off, n));
+  if (off < 0) return items.slice(0, Math.max(0, n + off));
+  return [...items];
+}
+
+export function weaveLists<T>(
+  a: readonly T[],
+  b: readonly T[],
+  pattern: readonly number[],
+): T[] {
+  const pat = pattern.length > 0 ? pattern.map((n) => (n === 1 ? 1 : 0)) : [0, 1];
+  const out: T[] = [];
+  let ia = 0;
+  let ib = 0;
+  let turn = 0;
+  // Mirrors Rust `weave_lists`: when one list is exhausted its slots take
+  // the other list's next item, so every item appears exactly once. Each
+  // turn consumes one item while either list has items, so this ends.
+  while (ia < a.length || ib < b.length) {
+    const which = pat[turn % pat.length] as number;
+    turn += 1;
+    if (which === 0) {
+      if (ia < a.length) out.push(a[ia++] as T);
+      else out.push(b[ib++] as T);
+    } else if (ib < b.length) {
+      out.push(b[ib++] as T);
+    } else {
+      out.push(a[ia++] as T);
+    }
+  }
+  return out;
+}
+
+/** xorshift64* stream of uniform values in [-0.5, 0.5), seeded deterministically. */
+function jitterRandoms(count: number, seed: number): number[] {
+  const MASK64 = (1n << 64n) - 1n;
+  let state = BigInt(Math.trunc(Number.isFinite(seed) ? seed : 0)) & MASK64;
+  if (state === 0n) state = 0x9e3779b97f4a7c15n;
+  const out: number[] = [];
+  for (let i = 0; i < count; i += 1) {
+    state ^= (state >> 12n) & MASK64;
+    state ^= (state << 25n) & MASK64;
+    state ^= state >> 27n;
+    state &= MASK64;
+    const scrambled = (state * 0x2545f4914f6cdd1dn) & MASK64;
+    const unit = Number(scrambled >> 11n) / 9007199254740992; // 2^53
+    out.push(unit - 0.5);
+  }
+  return out;
+}
+
+/**
+ * Deterministic weighted-index permutation: sort indices by
+ * `i + strength * N * rand_i` (ties keep the original order). Strength 0
+ * is the identity permutation.
+ */
+export function jitterIndices(count: number, strength: number, seed: number): number[] {
+  const n = Math.max(0, Math.trunc(count));
+  if (n === 0) return [];
+  const s = Number.isFinite(strength) ? strength : 0;
+  const rand = jitterRandoms(n, seed);
+  return Array.from({ length: n }, (_, i) => i).sort((x, y) => {
+    const kx = x + s * n * (rand[x] as number);
+    const ky = y + s * n * (rand[y] as number);
+    return kx - ky || x - y;
+  });
+}
+
+export function jitterList<T>(items: readonly T[], strength: number, seed: number): T[] {
+  return jitterIndices(items.length, strength, seed).map((i) => items[i] as T);
+}
+
+export function subList<T>(
+  items: readonly T[],
+  start: number,
+  end: number,
+  reverse: boolean,
+): T[] {
+  const n = items.length;
+  const s = Math.min(n, Math.max(0, Math.trunc(Number.isFinite(start) ? start : 0)));
+  const e = Math.min(n, Math.max(0, Math.trunc(Number.isFinite(end) ? end : 0)));
+  if (e <= s) return [];
+  const slice = items.slice(s, e);
+  return reverse ? slice.reverse() : slice;
+}
+
+function cullPatternOutputs(inputs: Inputs): Record<string, PinValue> {
+  const points = vec3ListOf(inputs, "points");
+  const values = floatListOf(inputs, "values");
+  const pattern = parseBoolPattern(str(inputs, "pattern", "1,0"));
+  const keptPoints = cullByPattern(points, pattern);
+  // Values stay paired with their point by index (Rust `list.cull_pattern`):
+  // iterate the points' indices, keep values that exist at kept indices.
+  const keptValues =
+    values.length === 0
+      ? []
+      : points
+          .map((_, i) => i)
+          .filter((i) => pattern[i % pattern.length] as boolean)
+          .filter((i) => i < values.length)
+          .map((i) => values[i] as number);
+  return {
+    points: vec3ListOut(keptPoints),
+    values: floatListOut(keptValues),
+    count: iv(keptPoints.length),
+  };
+}
+
+function dispatchOutputs(inputs: Inputs): Record<string, PinValue> {
+  const points = vec3ListOf(inputs, "points");
+  const pattern = parseBoolPattern(str(inputs, "pattern", "1,0"));
+  const [listA, listB] = dispatchByPattern(points, pattern);
+  return { list_a: vec3ListOut(listA), list_b: vec3ListOut(listB) };
+}
+
+function shiftOutputs(inputs: Inputs): Record<string, PinValue> {
+  const points = vec3ListOf(inputs, "points");
+  const offset = int(inputs, "offset", 1);
+  const wrap = bool(inputs, "wrap", true);
+  return { points: vec3ListOut(shiftList(points, offset, wrap)) };
+}
+
+function weaveOutputs(inputs: Inputs): Record<string, PinValue> {
+  const listA = vec3ListOf(inputs, "list_a");
+  const listB = vec3ListOf(inputs, "list_b");
+  const pattern = parseWeavePattern(str(inputs, "pattern", "0,1"));
+  return { points: vec3ListOut(weaveLists(listA, listB, pattern)) };
+}
+
+function jitterOutputs(inputs: Inputs): Record<string, PinValue> {
+  const points = vec3ListOf(inputs, "points");
+  const values = floatListOf(inputs, "values");
+  const strength = finiteOr(num(inputs, "strength", 0.5), 0.5);
+  const seed = int(inputs, "seed", 42);
+  const primary = points.length > 0 ? points : values;
+  const order = jitterIndices(primary.length, strength, seed);
+  const isPointsPrimary = points.length > 0;
+  const outPoints = isPointsPrimary ? order.map((i) => points[i] as Vec3) : [];
+  const sourceValues = isPointsPrimary ? values : values;
+  const outValues = order
+    .filter((i) => i < sourceValues.length)
+    .map((i) => sourceValues[i] as number);
+  return { points: vec3ListOut(outPoints), values: floatListOut(outValues) };
+}
+
+function subListOutputs(inputs: Inputs): Record<string, PinValue> {
+  const points = vec3ListOf(inputs, "points");
+  const sliced = subList(
+    points,
+    int(inputs, "start", 0),
+    int(inputs, "end", 4),
+    bool(inputs, "reverse", false),
+  );
+  return { points: vec3ListOut(sliced), count: iv(sliced.length) };
+}
+
+function sunPositionOutputs(inputs: Inputs): Record<string, PinValue> {
+  const pos = computeSolarPosition(
+    num(inputs, "latitude", 39.9),
+    int(inputs, "month", 6),
+    int(inputs, "day", 21),
+    num(inputs, "hour", 12.0),
+    num(inputs, "north_angle", 0.0),
+  );
+  return {
+    sun_dir: { kind: "Vec3", value: { ...pos.sunDir } },
+    azimuth: fv(pos.azimuthDeg),
+    altitude: fv(pos.altitudeDeg),
+    daylight_hours: fv(pos.daylightHours),
+  };
+}
+
 export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "solid.boolean_split", "solid.chamfer_edge", "solid.ellipsoid", "solid.fillet_edge",
   "solid.pyramid", "solid.shell", "solid.tcone", "solid.tube",
@@ -2766,6 +3034,8 @@ export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "curve.isolines_2d",
   "curve.boolean_2d", "curve.offset_2d_miter", "math.section_props_2d",
   "curve.shadow_footprint", "solid.code_stair_run",
+  "list.cull_pattern", "list.dispatch", "list.shift", "list.weave",
+  "list.jitter", "list.sub_list", "math.sun_position",
 ]);
 
 export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, PinValue> | null {
@@ -3308,6 +3578,21 @@ export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, Pin
       return shadowFootprintOutputs(inputs);
     case "solid.code_stair_run":
       return codeStairRunOutputs(inputs);
+    /* ---- Q-20B: Grasshopper list operators + solar position ---- */
+    case "list.cull_pattern":
+      return cullPatternOutputs(inputs);
+    case "list.dispatch":
+      return dispatchOutputs(inputs);
+    case "list.shift":
+      return shiftOutputs(inputs);
+    case "list.weave":
+      return weaveOutputs(inputs);
+    case "list.jitter":
+      return jitterOutputs(inputs);
+    case "list.sub_list":
+      return subListOutputs(inputs);
+    case "math.sun_position":
+      return sunPositionOutputs(inputs);
     default:
       return null;
   }

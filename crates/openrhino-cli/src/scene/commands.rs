@@ -17,6 +17,7 @@ use openrhino_geom::arch_engineering_v9::{
     code_stair_run_mesh, cross_section_properties_2d, curve_boolean_2d, curve_offset_2d_miter,
     shadow_cast_polygons, CurveBool2DOp,
 };
+use openrhino_geom::solar_and_data_v9::compute_solar_position;
 use openrhino_geom::parametric_arch_v9::{
     attractor_field_weights, convex_hull_3d, delaunay_triangulation_2d, diagrid_frame_mesh,
     geodesic_dome_mesh, hex_grid_curves, marching_squares_isolines, mesh_voxel_remesh,
@@ -3640,6 +3641,37 @@ impl SceneDoc {
                     result.blondel, result.compliant, result.total_rise, result.total_run
                 ))
             }
+            "sunposition" | "sun_position" => {
+                // `SunPosition [Lat=.. Month=.. Day=.. Hour=.. North=..]`
+                // (positional lat month day hour north also accepted);
+                // defaults are Beijing summer-solstice noon.
+                let finite_or = |v: f64, fallback: f64| if v.is_finite() { v } else { fallback };
+                let latitude =
+                    finite_or(parsed.num(0, &["lat", "latitude"], 39.9)?, 39.9);
+                let month_raw =
+                    finite_or(parsed.num(1, &["month"], 6.0)?, 6.0);
+                let month = month_raw.round().clamp(1.0, 12.0) as u32;
+                let day_raw = finite_or(parsed.num(2, &["day"], 21.0)?, 21.0);
+                let day = day_raw.round().clamp(1.0, 31.0) as u32;
+                let hour = finite_or(parsed.num(3, &["hour"], 12.0)?, 12.0);
+                let north_angle = finite_or(
+                    parsed.num(4, &["north", "north_angle", "northangle"], 0.0)?,
+                    0.0,
+                );
+                let pos =
+                    compute_solar_position(latitude, month, day, hour, north_angle);
+                Ok(format!(
+                    "SunPosition lat={latitude} month={month} day={day} hour={hour} north={north_angle} azimuth={} altitude={} daylight_hours={} sunrise={} sunset={} sun_dir=({},{},{})",
+                    pos.azimuth_deg,
+                    pos.altitude_deg,
+                    pos.daylight_hours,
+                    pos.sunrise_hour,
+                    pos.sunset_hour,
+                    pos.sun_dir.x,
+                    pos.sun_dir.y,
+                    pos.sun_dir.z
+                ))
+            }
             other => Err(format!(
                 "unknown command '{other}'; supported: Box, Cylinder, Sphere, Cone, Torus, \
                  Plane, Rectangle, Circle, Line, ExtrudeCrv, Pipe, Beam, ArcPlane, SweepRect, \
@@ -3661,7 +3693,7 @@ impl SceneDoc {
                  Voronoi2D, DelaunayMesh, ConvexHull, Diagrid, Waffle, GeodesicDome, HexGrid, \
                  SpiralStair, VoxelMassing, SolarAnalysis, ShortPath, Isolines, AttractorField, \
                  Nest2D, CheckMesh, FillMeshHoles, TaubinSmooth, OffsetMeshSolid, \
-                 CurveBoolean2D, OffsetMiter2D, SectionProps2D, ShadowStudy, CodeStairRun"
+                 CurveBoolean2D, OffsetMiter2D, SectionProps2D, ShadowStudy, CodeStairRun, SunPosition"
             )),
         }
     }
@@ -6195,5 +6227,43 @@ mod tests {
 
         assert!(SceneDoc::default().apply_command("CodeStairRun 0").is_err());
         assert!(SceneDoc::default().apply_command("CodeStairRun 1 0.17 0.29 12 -1").is_err());
+    }
+
+    #[test]
+    fn cli_sunposition_defaults_to_beijing_summer_noon() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "SunPosition");
+        assert!(message.contains("lat=39.9"), "{message}");
+        assert!(message.contains("month=6"), "{message}");
+        assert!(message.contains("day=21"), "{message}");
+        assert!(message.contains("azimuth=180"), "{message}");
+        assert!(message.contains("daylight_hours=14."), "{message}");
+        assert!(message.contains("sun_dir="), "{message}");
+        assert!(doc.meshes.is_empty() && doc.curves.is_empty(), "report-only command");
+    }
+
+    #[test]
+    fn cli_sunposition_key_value_and_positional_forms() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(
+            &mut doc,
+            "SunPosition Lat=0 Month=3 Day=22 Hour=12 North=0",
+        );
+        assert!(message.contains("lat=0"), "{message}");
+        assert!(message.contains("altitude=90"), "{message}");
+        assert!(message.contains("daylight_hours=12"), "{message}");
+        assert!(message.contains("sunrise=6"), "{message}");
+        assert!(message.contains("sunset=18"), "{message}");
+
+        // Positional form and a north rotation change sun_dir only.
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "SunPosition 39.9 6 21 12 90");
+        assert!(message.contains("north=90"), "{message}");
+        assert!(message.contains("azimuth=180"), "{message}");
+        assert!(message.contains("sun_dir=(-0."), "{message}");
+
+        assert!(SceneDoc::default()
+            .apply_command("SunPosition Lat=abc")
+            .is_err());
     }
 }

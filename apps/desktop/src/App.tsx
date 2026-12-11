@@ -23,6 +23,18 @@ const BlueprintCanvas = lazy(() => import("./components/BlueprintCanvas"));
 /* Q-13B: Rhino 9 floating Selection Filter dock (own lazy chunk). */
 const SelectionFilterBar = lazy(() => import("./components/SelectionFilterBar"));
 import type { SelectionFilterState } from "./components/SelectionFilterBar";
+/* Q-20B: Rhino 9 floating Sun & Shadow Study panel (own lazy chunk, so
+   SunStudyPanel-*.js splits out of the entry bundle). The pure solar
+   engine in rhino/sunStudy is tiny and dependency-free, so App imports
+   it statically for the live render sync. */
+const SunStudyPanel = lazy(() => import("./components/SunStudyPanel"));
+import {
+  DEFAULT_SUN_STUDY_STATE,
+  computeSolarPosition,
+  createSunStudyState,
+  formatSolarTime,
+} from "./rhino/sunStudy";
+import type { SunStudyState } from "./rhino/sunStudy";
 import CommandBar from "./components/CommandBar";
 import type { ActivePromptState } from "./components/CommandBar";
 const MiddleMousePopup = lazy(() => import("./components/MiddleMousePopup"));
@@ -460,6 +472,15 @@ export default function App() {
   selectionFilterRef.current = selectionFilter;
   const selectionFilterOpenRef = useRef(selectionFilterOpen);
   selectionFilterOpenRef.current = selectionFilterOpen;
+  /* Q-20B: Rhino 9 Sun & Shadow Study state + floating panel visibility. */
+  const [sunStudyState, setSunStudyState] = useState<SunStudyState>(() => ({
+    ...DEFAULT_SUN_STUDY_STATE,
+  }));
+  const [sunStudyOpen, setSunStudyOpen] = useState(false);
+  const sunStudyStateRef = useRef(sunStudyState);
+  sunStudyStateRef.current = sunStudyState;
+  const sunStudyOpenRef = useRef(sunStudyOpen);
+  sunStudyOpenRef.current = sunStudyOpen;
   const {
     rhinoOptions,
     setRhinoOptions,
@@ -724,6 +745,81 @@ export default function App() {
     const time = new Date().toLocaleTimeString([], { hour12: false });
     setLogs((prev) => [...prev.slice(-299), { id: uid("log"), time, kind, text }]);
   }, []);
+
+  /* ---------------- Q-20B: Sun & Shadow Study sync + commands ---------------- */
+  /* Panel changes sync straight into rhinoOptions.render: elevation from the
+     astronomical altitude, azimuth including the north rotation, and the
+     shadows toggle (shadowsEnabled — true while the study shadows are on). */
+  const handleSunStudyChange = useCallback(
+    (next: SunStudyState) => {
+      const canonical = createSunStudyState(next);
+      sunStudyStateRef.current = canonical;
+      setSunStudyState(canonical);
+      const pos = computeSolarPosition(
+        canonical.latitudeDeg,
+        canonical.month,
+        canonical.day,
+        canonical.solarHour,
+        canonical.northAngleDeg,
+      );
+      const sunAzimuthDeg =
+        (((pos.azimuthDeg + canonical.northAngleDeg) % 360) + 360) % 360;
+      setRhinoOptions((prev) =>
+        prev.render.sunElevationDeg === pos.altitudeDeg &&
+        prev.render.sunAzimuthDeg === sunAzimuthDeg &&
+        prev.render.shadowsEnabled === canonical.shadows
+          ? prev
+          : {
+              ...prev,
+              render: {
+                ...prev.render,
+                sunElevationDeg: pos.altitudeDeg,
+                sunAzimuthDeg,
+                shadowsEnabled: canonical.shadows,
+              },
+            },
+      );
+    },
+    [setRhinoOptions],
+  );
+
+  /**
+   * `Sun`/`SunStudy` toggle the floating SunStudyPanel; `SunOn` opens it (and
+   * syncs the study into the render options), `SunOff` closes it. Returns
+   * false for any other command so callers can fall through.
+   */
+  const applySunStudyCommand = useCallback(
+    (command: string): boolean => {
+      const cmd = command.trim().toLowerCase().replace(/^_+/, "");
+      if (cmd !== "sun" && cmd !== "sunstudy" && cmd !== "sunon" && cmd !== "sunoff") {
+        return false;
+      }
+      const open =
+        cmd === "sunoff" ? false : cmd === "sunon" ? true : !sunStudyOpenRef.current;
+      sunStudyOpenRef.current = open;
+      setSunStudyOpen(open);
+      const s = createSunStudyState(sunStudyStateRef.current);
+      const pos = computeSolarPosition(
+        s.latitudeDeg,
+        s.month,
+        s.day,
+        s.solarHour,
+        s.northAngleDeg,
+      );
+      const sunAzimuthDeg = (((pos.azimuthDeg + s.northAngleDeg) % 360) + 360) % 360;
+      if (open) {
+        handleSunStudyChange(s);
+      }
+      log(
+        "result",
+        `Sun Study ${open ? "on" : "off"} — altitude ${pos.altitudeDeg.toFixed(1)}°, ` +
+          `azimuth ${sunAzimuthDeg.toFixed(1)}° at ${formatSolarTime(s.solarHour)} ` +
+          `(lat ${s.latitudeDeg.toFixed(2)}°, ${s.month}/${s.day}).`,
+      );
+      return true;
+    },
+    [handleSunStudyChange, log],
+  );
 
   /* ---------------- compile / evaluate ---------------- */
   const compileGraph = useCallback(async (g: BlueprintGraph): Promise<EvaluationResult | null> => {
@@ -2330,6 +2426,15 @@ export default function App() {
         setSelectionFilterOpen(selectionFilterResult.open);
         if (selectionFilterResult.pointsOn !== null) setPointsOn(selectionFilterResult.pointsOn);
         log("result", selectionFilterResult.message);
+        return;
+      }
+
+      /*---- Q-20B: Live Sun & Shadow Study commands, handled in App BEFORE
+         every lazy gap-fill pack. Bare `Sun`/`SunStudy` (catalog alias)
+         toggles the floating SunStudyPanel, `SunOn` opens + syncs it and
+         `SunOff` closes it — none of this may be delegated to a lazy pack
+         that can only log. ----*/
+      if (applySunStudyCommand(name)) {
         return;
       }
 
@@ -5657,12 +5762,9 @@ export default function App() {
         log("result", "Options: Rhino Options dialog opened (Ctrl+,).");
         return;
       }
-      if (name === "Sun") {
-        setOptionsSection("Render & Sun");
-        setOptionsOpen(true);
-        log("result", "Sun: Render & Sun settings opened in Rhino Options.");
-        return;
-      }
+      /* `Sun`/`SunStudy` are handled earlier (Q-20B intercept before the
+         lazy gap-fill packs toggles the floating SunStudyPanel); the deep
+         Render & Sun settings remain available via Options. */
       if (name === "ViewCaptureToFile") {
         setCaptureSignal((s) => s + 1);
         log("info", "ViewCaptureToFile: capturing viewport to PNG…");
@@ -7432,6 +7534,14 @@ export default function App() {
         );
         return;
       }
+      /* Q-20B: `SunOn`/`SunOff` are not catalog entries, so handle the Sun
+         Study family before catalog resolution (bare `Sun`/`SunStudy`
+         toggle the panel too, exactly as in executeParsed). */
+      if (applySunStudyCommand(showcaseToken)) {
+        log("command", text);
+        setLastCommand("Sun");
+        return;
+      }
       const parsed = resolveCommandInput(text, rhinoOptionsRef.current.customAliases);
       if (!parsed) {
         const firstToken = text.split(/\s+/)[0] ?? text;
@@ -7462,7 +7572,7 @@ export default function App() {
       setLastCommand(parsed.spec.name);
       await executeParsed(toExecute);
     },
-    [allMeshesNow, executeParsed, loadShowcase, log, repeatLast],
+    [allMeshesNow, applySunStudyCommand, executeParsed, loadShowcase, log, repeatLast],
   );
 
   /* Q-18B: Rhino macro entry point. A submitted line may be a whole
@@ -8774,6 +8884,16 @@ export default function App() {
                 />
               </Suspense>
             )}
+            {sunStudyOpen && (
+              <Suspense fallback={null}>
+                <SunStudyPanel
+                  state={sunStudyState}
+                  onChange={handleSunStudyChange}
+                  onClose={() => applySunStudyCommand("SunOff")}
+                  language={lang}
+                />
+              </Suspense>
+            )}
           </section>
         )}
 
@@ -9089,6 +9209,9 @@ export default function App() {
         onToggleSelectionFilter={() => runCommand("SelectionFilter")}
         selectionFilterActive={selectionFilter.enabled}
         selectionFilterOpen={selectionFilterOpen}
+        onToggleSunStudy={() => runCommand("Sun")}
+        sunStudyActive={sunStudyState.shadows}
+        sunStudyOpen={sunStudyOpen}
         onRunCommand={runCommand}
         activeViewport={cameraPreset}
         onViewportTabSelect={(preset) => {

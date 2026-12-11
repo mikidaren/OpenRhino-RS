@@ -2295,6 +2295,98 @@ export function buildCatalog(): NodeSpec[] {
         outp("compliant", "Bool", bv(false)),
       ],
     ),
+    /* ---- Q-20B (212 nodes): Grasshopper list operators + solar position ---- */
+    spec(
+      "list.cull_pattern", "Cull Pattern", "List", true,
+      "Pure node keeping the points (and any parallel values at the same indices) whose repeating boolean `pattern` entry is true (`1,0` keeps indices 0, 2, 4, ...). Also outputs the kept `count`.",
+      [
+        inp("points", "Vec3List", { kind: "Vec3List", value: [] }),
+        inp("values", "FloatList", { kind: "FloatList", value: [] }),
+        inp("pattern", "String", sv("1,0")),
+      ],
+      [
+        outp("points", "Vec3List", { kind: "Vec3List", value: [] }),
+        outp("values", "FloatList", { kind: "FloatList", value: [] }),
+        outp("count", "Int", iv(0)),
+      ],
+    ),
+    spec(
+      "list.dispatch", "Dispatch List", "List", true,
+      "Pure node splitting `points` into `list_a` (repeating boolean `pattern` entry true) and `list_b` (entry false), preserving order within each list.",
+      [
+        inp("points", "Vec3List", { kind: "Vec3List", value: [] }),
+        inp("pattern", "String", sv("1,0")),
+      ],
+      [
+        outp("list_a", "Vec3List", { kind: "Vec3List", value: [] }),
+        outp("list_b", "Vec3List", { kind: "Vec3List", value: [] }),
+      ],
+    ),
+    spec(
+      "list.shift", "Shift List", "List", true,
+      "Pure node shifting `points` by `offset` positions (the window starts `offset` items along the list): positive offsets rotate left, negative offsets rotate right. With `wrap` the list rotates cyclically; without it the shifted-out items are dropped.",
+      [
+        inp("points", "Vec3List", { kind: "Vec3List", value: [] }),
+        inp("offset", "Int", iv(1)),
+        inp("wrap", "Bool", bv(true)),
+      ],
+      [outp("points", "Vec3List", { kind: "Vec3List", value: [] })],
+    ),
+    spec(
+      "list.weave", "Weave Lists", "List", true,
+      "Pure node weaving `list_a` and `list_b` following the repeating index `pattern` (`0` takes the next list_a item, any non-zero the next list_b item; an exhausted list's slots take the other list's next item, so every item appears once).",
+      [
+        inp("list_a", "Vec3List", { kind: "Vec3List", value: [] }),
+        inp("list_b", "Vec3List", { kind: "Vec3List", value: [] }),
+        inp("pattern", "String", sv("0,1")),
+      ],
+      [outp("points", "Vec3List", { kind: "Vec3List", value: [] })],
+    ),
+    spec(
+      "list.jitter", "Jitter List", "List", true,
+      "Pure node deterministically reordering `points` (and any parallel `values`) by the key i + strength * N * rand_i, with rand_i in [-0.5, 0.5) from a seeded xorshift64 stream: strength 0 keeps the order, larger strengths shuffle more. Same seed always reproduces the same order.",
+      [
+        inp("points", "Vec3List", { kind: "Vec3List", value: [] }),
+        inp("values", "FloatList", { kind: "FloatList", value: [] }),
+        inp("strength", "Float", fv(0.5)),
+        inp("seed", "Int", iv(42)),
+      ],
+      [
+        outp("points", "Vec3List", { kind: "Vec3List", value: [] }),
+        outp("values", "FloatList", { kind: "FloatList", value: [] }),
+      ],
+    ),
+    spec(
+      "list.sub_list", "SubList / Reverse", "List", true,
+      "Pure node taking the half-open slice points[start..end] (indices clamped to the list) and reversing it when `reverse` is true. Also outputs the resulting `count`.",
+      [
+        inp("points", "Vec3List", { kind: "Vec3List", value: [] }),
+        inp("start", "Int", iv(0)),
+        inp("end", "Int", iv(4)),
+        inp("reverse", "Bool", bv(false)),
+      ],
+      [
+        outp("points", "Vec3List", { kind: "Vec3List", value: [] }),
+        outp("count", "Int", iv(0)),
+      ],
+    ),
+    spec(
+      "math.sun_position", "Solar Position", "Math", true,
+      "Pure node computing the astronomical solar position (openrhino_geom::compute_solar_position): declination 23.44*sin((360/365)*(dayOfYear-81)), altitude from sin(phi)sin(delta)+cos(phi)cos(delta)cos(H), azimuth clockwise from North. `sun_dir` points toward the sun (+Y=North, +X=East, +Z=Up) rotated by `north_angle`; `daylight_hours` comes from cos(H0) = -tan(phi)tan(delta).",
+      [
+        inp("latitude", "Float", fv(39.9)),
+        inp("month", "Int", iv(6)),
+        inp("day", "Int", iv(21)),
+        inp("hour", "Float", fv(12.0)),
+        inp("north_angle", "Float", fv(0.0)),
+      ],
+      [
+        outp("sun_dir", "Vec3", vecPin(0, 0, 1)),
+        outp("azimuth", "Float", fv(0)),
+        outp("altitude", "Float", fv(0)),
+        outp("daylight_hours", "Float", fv(0)),
+      ],
+    ),
   ];
 }
 
