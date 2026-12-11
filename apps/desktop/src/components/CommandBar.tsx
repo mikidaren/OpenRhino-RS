@@ -7,6 +7,11 @@ import {
   suggestCommands,
 } from "../rhino/commands";
 import type { RhinoCommandSpec } from "../rhino/commands";
+import {
+  isInsideUnclosedQuote,
+  normalizePastedCommandText,
+  sanitizeCommandInput,
+} from "../rhino/commandInputSanitize";
 import { t } from "../i18n/index";
 import type { AppLanguage } from "../i18n/index";
 
@@ -41,12 +46,8 @@ function parseKeyValue(text: string): { key: string; value: string } | null {
   return { key: match[1] ?? "", value: match[2] ?? "" };
 }
 
-/** Rhino-style English-only command input: printable ASCII, never spaces. */
-const COMMAND_INPUT_FILTER = /[^A-Za-z0-9_.,=@:\-+/*?()]/g;
-
-function sanitizeCommandInput(raw: string): string {
-  return raw.replace(COMMAND_INPUT_FILTER, "");
-}
+/* English-only command sanitizing lives in ../rhino/commandInputSanitize
+   (shared with the macro paste/quote helpers; allows `;`, quotes, spaces). */
 
 /** Bold the matched prefix of a command name inside the autocomplete list. */
 function highlightedName(name: string, prefix: string): ReactNode {
@@ -189,6 +190,9 @@ export default function CommandBar({
     if (activePrompt || hasInteractive) return [];
     const text = value.trim();
     if (!text || /\s/.test(text)) return [];
+    // Macro input (`_Box; _SelAll`, `Box Width=10`) is submitted verbatim:
+    // never let autocomplete hijack the first token.
+    if (value.includes(";") || /\s/.test(value.trim())) return [];
     return suggestCommands(firstToken, 8);
   }, [activePrompt, hasInteractive, value, firstToken]);
 
@@ -200,6 +204,7 @@ export default function CommandBar({
   // Inline ghost autocomplete: muted suffix of the top match (rec -> tangle).
   const ghostSuffix = useMemo(() => {
     if (hasInteractive || activePrompt || dismissed) return "";
+    if (value.includes(";") || /\s/.test(value.trim())) return "";
     const text = value.trim();
     if (!text || /\s/.test(text) || text.length < 1) return "";
     const top = suggestions[0];
@@ -301,10 +306,35 @@ export default function CommandBar({
     }
   };
 
-  // SPACEBAR = CONFIRM / EXECUTE — NEVER insert a literal space.
+  // SPACEBAR = CONFIRM / EXECUTE for a normal single command. A literal
+  // space is inserted ONLY inside an unclosed quote (quoted text) or right
+  // after a macro separator `;` (starting the next macro segment).
   const handleSpace = (e: React.KeyboardEvent<HTMLInputElement>) => {
     e.preventDefault();
     if (disabled) return;
+    const caretPos =
+      e.currentTarget?.selectionStart ?? inputRef.current?.selectionStart ?? value.length;
+    if (
+      isInsideUnclosedQuote(value, caretPos ?? undefined) ||
+      value.trimEnd().endsWith(";")
+    ) {
+      const el = e.currentTarget ?? inputRef.current;
+      const start = typeof caretPos === "number" ? caretPos : value.length;
+      const end = el?.selectionEnd ?? start;
+      setValue(sanitizeCommandInput(value.slice(0, start) + " " + value.slice(end)));
+      setHighlight(-1);
+      setDismissed(false);
+      setHistoryIndex(null);
+      queueMicrotask(() => {
+        try {
+          el?.focus();
+          el?.setSelectionRange(start + 1, start + 1);
+        } catch {
+          el?.focus();
+        }
+      });
+      return;
+    }
     if (interactiveSession) {
       if (value.trim() !== "") {
         if (onInteractiveText) submitInteractive(value);
@@ -464,6 +494,8 @@ export default function CommandBar({
     if (/^Key[A-Z]$/.test(code)) {
       const letter = code.slice(3);
       ch = e.shiftKey ? letter : letter.toLowerCase();
+    } else if (code === "Digit1" && e.shiftKey) {
+      ch = "!";
     } else if (/^Digit[0-9]$/.test(code)) {
       ch = code.slice(5);
     } else if (code === "Minus") ch = "-";
@@ -471,6 +503,8 @@ export default function CommandBar({
     else if (code === "Comma") ch = ",";
     else if (code === "Period") ch = ".";
     else if (code === "Slash") ch = "/";
+    else if (code === "Semicolon") ch = e.shiftKey ? ":" : ";";
+    else if (code === "Quote") ch = e.shiftKey ? '"' : "'";
     if (ch) {
       e.preventDefault();
       appendAsciiAtCaret(ch);
@@ -871,6 +905,27 @@ export default function CommandBar({
               setHighlight(-1);
               setDismissed(false);
               setHistoryIndex(null);
+            }}
+            onPaste={(e) => {
+              const pasted = e.clipboardData.getData("text");
+              if (!/[\r\n]/.test(pasted)) return;
+              e.preventDefault();
+              const normalized = normalizePastedCommandText(pasted);
+              const el = e.currentTarget;
+              const start = el.selectionStart ?? value.length;
+              const end = el.selectionEnd ?? start;
+              setValue(sanitizeCommandInput(value.slice(0, start) + normalized + value.slice(end)));
+              setHighlight(-1);
+              setDismissed(false);
+              setHistoryIndex(null);
+              queueMicrotask(() => {
+                try {
+                  el.focus();
+                  el.setSelectionRange(start + normalized.length, start + normalized.length);
+                } catch {
+                  el.focus();
+                }
+              });
             }}
             onCompositionStart={(e) => {
               const cleaned = sanitizeCommandInput(e.currentTarget.value);

@@ -2231,6 +2231,70 @@ export function buildCatalog(): NodeSpec[] {
       ],
       [outp("curves", "CurveList", { kind: "CurveList", value: [] })],
     ),
+    /* ---- Q-19B (205 nodes): 2D curve booleans / miter offset / section props / shadow / code stair ---- */
+    spec(
+      "curve.boolean_2d", "Curve Boolean 2D", "Curve", true,
+      "Pure node computing a 2D polygon boolean (`union`, `intersection` or `difference`) of the XY projections of `curve_a` and `curve_b` (Greiner-Hormann over the closed rings), emitted as a CurveList.",
+      [
+        inp("curve_a", "Curve", emptyCurvePin()),
+        inp("curve_b", "Curve", emptyCurvePin()),
+        inp("operation", "String", sv("union")),
+      ],
+      [outp("curves", "CurveList", { kind: "CurveList", value: [] })],
+    ),
+    spec(
+      "curve.offset_2d_miter", "Offset 2D Miter", "Curve", true,
+      "Pure node offsetting a planar curve by `distance` along its left-hand 2D normals, joining offset segments at each vertex with a miter point clamped by `miter_limit` (times |distance|); longer miters fall back to a bevel join.",
+      [
+        inp("curve", "Curve", emptyCurvePin()),
+        inp("distance", "Float", fv(0.5)),
+        inp("miter_limit", "Float", fv(4.0)),
+      ],
+      [outp("curve", "Curve", emptyCurvePin())],
+    ),
+    spec(
+      "math.section_props_2d", "2D Section Properties", "Math", true,
+      "Pure node computing 2D section properties of the polygon enclosed by `curve` (XY): shoelace area and perimeter, polygon centroid, centroidal second moments ixx/iyy and section moduli about the X and Y centroidal axes.",
+      [inp("curve", "Curve", emptyCurvePin())],
+      [
+        outp("area", "Float", fv(0)),
+        outp("perimeter", "Float", fv(0)),
+        outp("centroid", "Vec3", vecPin(0, 0, 0)),
+        outp("ixx", "Float", fv(0)),
+        outp("iyy", "Float", fv(0)),
+        outp("section_modulus_x", "Float", fv(0)),
+        outp("section_modulus_y", "Float", fv(0)),
+      ],
+    ),
+    spec(
+      "curve.shadow_footprint", "Shadow Footprint", "Curve", true,
+      "Pure node projecting a `geometry` along `-sun_dir` onto the ground plane z = `ground_z`: emits the convex-hull footprint outline curve(s) on the ground and the footprint `area`.",
+      [
+        inp("geometry", "Geometry", emptyGeometryPin()),
+        inp("sun_dir", "Vec3", vecPin(0.5, -0.5, 1.0)),
+        inp("ground_z", "Float", fv(0.0)),
+      ],
+      [
+        outp("curves", "CurveList", { kind: "CurveList", value: [] }),
+        outp("area", "Float", fv(0)),
+      ],
+    ),
+    spec(
+      "solid.code_stair_run", "Code-Checked Stair Run", "Solid", true,
+      "Pure node building a straight code-checked stair run: `steps` solid treads of `rise` each with `tread` going and a final `landing_depth` landing, `width` wide. Also outputs the Blondel value (2*rise + tread) and whether the run passes common residential code limits (rise, tread, Blondel, width).",
+      [
+        inp("width", "Float", fv(1.2)),
+        inp("rise", "Float", fv(0.17)),
+        inp("tread", "Float", fv(0.29)),
+        inp("steps", "Int", iv(12)),
+        inp("landing_depth", "Float", fv(1.5)),
+      ],
+      [
+        outp("geometry", "Geometry", emptyGeometryPin()),
+        outp("blondel", "Float", fv(0)),
+        outp("compliant", "Bool", bv(false)),
+      ],
+    ),
   ];
 }
 

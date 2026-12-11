@@ -15,12 +15,14 @@
 //! pin's empty default.
 
 use openrhino_geom::{
-    attractor_field_weights, clash_detect_meshes, contour_meshes, convex_hull_3d,
+    attractor_field_weights, clash_detect_meshes, code_stair_run_mesh, contour_meshes,
+    convex_hull_3d, cross_section_properties_2d, curve_boolean_2d, curve_offset_2d_miter,
     delaunay_triangulation_2d, diagrid_frame_mesh, geodesic_dome_mesh, hex_grid_curves,
     hydrostatics_report, maelstrom_mesh, make_2d_projection, make_box,
-    marching_squares_isolines, mesh_voxel_remesh, section_meshes, shortest_path_on_mesh,
-    shrink_wrap_meshes, soft_move_mesh, solar_incidence_analysis, spiral_stair_mesh,
-    voronoi_cells_2d, waffle_ribs_from_mesh, Curve, CurveKind, Make2DView, Plane, TriMesh, Vec3,
+    marching_squares_isolines, mesh_voxel_remesh, section_meshes, shadow_cast_polygons,
+    shortest_path_on_mesh, shrink_wrap_meshes, soft_move_mesh, solar_incidence_analysis,
+    spiral_stair_mesh, voronoi_cells_2d, waffle_ribs_from_mesh, Curve, CurveBool2DOp, CurveKind,
+    Make2DView, Plane, TriMesh, Vec3,
 };
 use openrhino_nurbs::{
     elmo_rebuild_curve, inflate_curve_2d, nurbs_catenary, nurbs_dev_loft, nurbs_drape_surface,
@@ -93,6 +95,19 @@ fn fallback_profile() -> Curve {
 
 fn fallback_box() -> TriMesh {
     make_box(2.0, 2.0, 2.0, Vec3::zero())
+}
+
+fn rect_curve(x0: f64, y0: f64, x1: f64, y1: f64) -> Curve {
+    Curve {
+        points: vec![
+            Vec3::new(x0, y0, 0.0),
+            Vec3::new(x1, y0, 0.0),
+            Vec3::new(x1, y1, 0.0),
+            Vec3::new(x0, y1, 0.0),
+        ],
+        closed: true,
+        kind: CurveKind::Polyline,
+    }
 }
 
 fn vec3_list_value(value: PinValue) -> Vec<Vec3> {
@@ -1001,6 +1016,95 @@ impl<'a> Evaluator<'a> {
                 );
                 vec![out("curves", PinValue::CurveList(curves))]
             }
+            // ---- Architectural engineering Q-19A ---------------------------
+            "curve.boolean_2d" => {
+                let mut curve_a = self.in_curve(node, "curve_a");
+                let mut curve_b = self.in_curve(node, "curve_b");
+                if curve_a.points.is_empty() || curve_b.points.is_empty() {
+                    curve_a = rect_curve(0.0, 0.0, 4.0, 4.0);
+                    curve_b = rect_curve(2.0, 2.0, 6.0, 6.0);
+                }
+                let op = match self.in_string(node, "operation").to_ascii_lowercase().as_str() {
+                    "difference" | "diff" | "subtract" | "minus" => CurveBool2DOp::Difference,
+                    "intersection" | "intersect" | "and" => CurveBool2DOp::Intersection,
+                    "xor" | "symmetric_difference" | "symmetricdifference" => CurveBool2DOp::Xor,
+                    _ => CurveBool2DOp::Union,
+                };
+                let curves = curve_boolean_2d(&curve_a, &curve_b, op);
+                vec![out("curves", PinValue::CurveList(curves))]
+            }
+            "curve.offset_2d_miter" => {
+                let mut curve = self.in_curve(node, "curve");
+                if curve.points.is_empty() {
+                    curve = rect_curve(0.0, 0.0, 4.0, 4.0);
+                }
+                let distance = finite_or(self.in_f64(node, "distance"), 0.5);
+                let miter_limit = finite_or(self.in_f64(node, "miter_limit"), 4.0);
+                let offset = curve_offset_2d_miter(&curve, distance, miter_limit);
+                vec![out("curve", PinValue::Curve(offset))]
+            }
+            "math.section_props_2d" => {
+                let mut curve = self.in_curve(node, "curve");
+                if curve.points.is_empty() {
+                    curve = rect_curve(0.0, 0.0, 2.0, 4.0);
+                }
+                let pts: Vec<[f64; 2]> = curve.points.iter().map(|p| [p.x, p.y]).collect();
+                let props = cross_section_properties_2d(&pts);
+                let z_mean = {
+                    let zs: Vec<f64> = curve
+                        .points
+                        .iter()
+                        .map(|p| p.z)
+                        .filter(|z| z.is_finite())
+                        .collect();
+                    if zs.is_empty() {
+                        0.0
+                    } else {
+                        zs.iter().sum::<f64>() / zs.len() as f64
+                    }
+                };
+                vec![
+                    out("area", PinValue::Float(props.area)),
+                    out("perimeter", PinValue::Float(props.perimeter)),
+                    out(
+                        "centroid",
+                        PinValue::Vec3(Vec3::new(props.centroid[0], props.centroid[1], z_mean)),
+                    ),
+                    out("ixx", PinValue::Float(props.ixx)),
+                    out("iyy", PinValue::Float(props.iyy)),
+                    out("section_modulus_x", PinValue::Float(props.section_modulus_x)),
+                    out("section_modulus_y", PinValue::Float(props.section_modulus_y)),
+                ]
+            }
+            "curve.shadow_footprint" => {
+                let mesh = self.in_geometry(node, "geometry");
+                let meshes = if mesh.positions.is_empty() || mesh.triangle_count() == 0 {
+                    vec![make_box(2.0, 2.0, 4.0, Vec3::new(0.0, 0.0, 2.0))]
+                } else {
+                    vec![mesh]
+                };
+                let sun_dir = self.in_vec3(node, "sun_dir");
+                let ground_z = finite_or(self.in_f64(node, "ground_z"), 0.0);
+                let result = shadow_cast_polygons(&meshes, sun_dir, ground_z);
+                vec![
+                    out("curves", PinValue::CurveList(result.curves)),
+                    out("area", PinValue::Float(result.total_area)),
+                ]
+            }
+            "solid.code_stair_run" => {
+                let width = positive_or(self.in_f64(node, "width"), 1.2);
+                let rise = positive_or(self.in_f64(node, "rise"), 0.17);
+                let tread = positive_or(self.in_f64(node, "tread"), 0.29);
+                let steps = clamp_usize(self.in_i64(node, "steps"), 1, 4096);
+                let landing_depth =
+                    finite_or(self.in_f64(node, "landing_depth"), 1.5).max(0.0);
+                let result = code_stair_run_mesh(width, rise, tread, steps, landing_depth);
+                vec![
+                    out("geometry", PinValue::Geometry(result.mesh)),
+                    out("blondel", PinValue::Float(result.blondel)),
+                    out("compliant", PinValue::Bool(result.compliant)),
+                ]
+            }
             _ => return None,
         };
         Some(outputs)
@@ -1780,5 +1884,165 @@ mod tests {
         eval_mesh("subd.quad_remesh", vec![]);
         eval_curve("curve.catenary", vec![]);
         eval_curves("curve.section", vec![]);
+    }
+
+    // ---- Q-19A architectural engineering --------------------------------
+
+    fn rect_pin(x0: f64, y0: f64, x1: f64, y1: f64) -> PinValue {
+        PinValue::Curve(poly(
+            vec![
+                Vec3::new(x0, y0, 0.0),
+                Vec3::new(x1, y0, 0.0),
+                Vec3::new(x1, y1, 0.0),
+                Vec3::new(x0, y1, 0.0),
+            ],
+            true,
+        ))
+    }
+
+    fn float_pin(kind: &str, params: Vec<(&str, PinValue)>, pin: &str) -> f64 {
+        match eval_pin(kind, params, pin) {
+            PinValue::Float(v) => v,
+            other => panic!("{kind} {pin} gave {other:?}"),
+        }
+    }
+
+    fn signed_area_of(curve: &Curve) -> f64 {
+        let mut s = 0.0;
+        for i in 0..curve.points.len() {
+            let a = curve.points[i];
+            let b = curve.points[(i + 1) % curve.points.len()];
+            s += a.x * b.y - b.x * a.y;
+        }
+        0.5 * s
+    }
+
+    #[test]
+    fn q19a_boolean_2d_operations_and_fallback() {
+        let params = |op: &str| {
+            vec![
+                ("curve_a", rect_pin(0.0, 0.0, 4.0, 4.0)),
+                ("curve_b", rect_pin(2.0, 2.0, 6.0, 6.0)),
+                ("operation", PinValue::String(op.to_string())),
+            ]
+        };
+        let union = eval_curves("curve.boolean_2d", params("union"));
+        assert_eq!(union.len(), 1);
+        assert!((signed_area_of(&union[0]).abs() - 28.0).abs() < 1e-6);
+        let inter = eval_curves("curve.boolean_2d", params("intersection"));
+        assert!((signed_area_of(&inter[0]).abs() - 4.0).abs() < 1e-6);
+        let diff = eval_curves("curve.boolean_2d", params("difference"));
+        assert!((signed_area_of(&diff[0]).abs() - 12.0).abs() < 1e-6);
+        let xor = eval_curves("curve.boolean_2d", params("xor"));
+        let xor_area: f64 = xor.iter().map(|c| signed_area_of(c).abs()).sum();
+        assert!((xor_area - 24.0).abs() < 1e-6);
+        // Default-wired fallback: overlapping 4x4 squares, union = 28.
+        let fallback = eval_curves("curve.boolean_2d", vec![]);
+        let fb_area: f64 = fallback.iter().map(|c| signed_area_of(c).abs()).sum();
+        assert!((fb_area - 28.0).abs() < 1e-6, "fallback area {fb_area}");
+    }
+
+    #[test]
+    fn q19a_offset_2d_miter_grows_square_and_fallback() {
+        let curve = eval_curve(
+            "curve.offset_2d_miter",
+            vec![
+                ("curve", rect_pin(0.0, 0.0, 4.0, 4.0)),
+                ("distance", PinValue::Float(0.5)),
+                ("miter_limit", PinValue::Float(4.0)),
+            ],
+        );
+        assert!(curve.closed);
+        let xs: Vec<f64> = curve.points.iter().map(|p| p.x).collect();
+        assert!((xs.iter().copied().fold(f64::INFINITY, f64::min) + 0.5).abs() < 1e-9);
+        assert!((signed_area_of(&curve).abs() - 25.0).abs() < 1e-6);
+        // Fallback 4x4 square at the default 0.5 offset.
+        let fb = eval_curve("curve.offset_2d_miter", vec![]);
+        assert!((signed_area_of(&fb).abs() - 25.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn q19a_section_props_values_and_fallback() {
+        let area = float_pin(
+            "math.section_props_2d",
+            vec![("curve", rect_pin(0.0, 0.0, 2.0, 4.0))],
+            "area",
+        );
+        assert!((area - 8.0).abs() < 1e-9);
+        let ixx = float_pin(
+            "math.section_props_2d",
+            vec![("curve", rect_pin(0.0, 0.0, 2.0, 4.0))],
+            "ixx",
+        );
+        assert!((ixx - 32.0 / 3.0).abs() < 1e-6, "ixx {ixx}");
+        let centroid = match eval_pin(
+            "math.section_props_2d",
+            vec![("curve", rect_pin(0.0, 0.0, 2.0, 4.0))],
+            "centroid",
+        ) {
+            PinValue::Vec3(v) => v,
+            other => panic!("centroid gave {other:?}"),
+        };
+        assert!((centroid.x - 1.0).abs() < 1e-9 && (centroid.y - 2.0).abs() < 1e-9);
+        // Fallback 2x4 rectangle gives the same area.
+        let fb_area = float_pin("math.section_props_2d", vec![], "area");
+        assert!((fb_area - 8.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn q19a_shadow_footprint_and_fallback() {
+        let area = float_pin(
+            "curve.shadow_footprint",
+            vec![
+                ("geometry", box_mesh(Vec3::new(0.0, 0.0, 1.0))),
+                ("sun_dir", PinValue::Vec3(Vec3::unit_z())),
+                ("ground_z", PinValue::Float(0.0)),
+            ],
+            "area",
+        );
+        // 2x2 top face shadow straight down has area 4.
+        assert!((area - 4.0).abs() < 1e-6, "shadow area {area}");
+        let curves = eval_curves(
+            "curve.shadow_footprint",
+            vec![
+                ("geometry", box_mesh(Vec3::new(0.0, 0.0, 1.0))),
+                ("sun_dir", PinValue::Vec3(Vec3::unit_z())),
+            ],
+        );
+        assert!(curves[0].points.iter().all(|p| p.z.abs() < 1e-9));
+        // Default-wired fallback box still casts a footprint.
+        let fb = eval_curves("curve.shadow_footprint", vec![]);
+        assert!((signed_area_of(&fb[0]).abs() - 4.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn q19a_code_stair_run_outputs() {
+        let mesh = eval_mesh("solid.code_stair_run", vec![]);
+        let bbox = mesh.bounding_box();
+        assert!((bbox.max.x - 4.98).abs() < 1e-4, "max x {}", bbox.max.x);
+        assert!((bbox.max.z - 2.04).abs() < 1e-4, "max z {}", bbox.max.z);
+        let blondel = float_pin("solid.code_stair_run", vec![], "blondel");
+        assert!((blondel - 0.63).abs() < 1e-9, "blondel {blondel}");
+        let compliant = match eval_pin("solid.code_stair_run", vec![], "compliant") {
+            PinValue::Bool(b) => b,
+            other => panic!("compliant gave {other:?}"),
+        };
+        assert!(compliant);
+        // Steep, short-tread input is non-compliant.
+        let steep = match eval_pin(
+            "solid.code_stair_run",
+            vec![
+                ("width", PinValue::Float(1.0)),
+                ("rise", PinValue::Float(0.25)),
+                ("tread", PinValue::Float(0.2)),
+                ("steps", PinValue::Int(5)),
+                ("landing_depth", PinValue::Float(0.0)),
+            ],
+            "compliant",
+        ) {
+            PinValue::Bool(b) => b,
+            other => panic!("compliant gave {other:?}"),
+        };
+        assert!(!steep);
     }
 }

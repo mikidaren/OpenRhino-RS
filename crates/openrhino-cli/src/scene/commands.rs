@@ -13,6 +13,10 @@ use openrhino_geom::{
     shrink_wrap_meshes, split_mesh_by_plane, sweep_rect_along_curve, ClippingSectionPlane,
     Curve, CurveKind, HatchPattern, Plane, TriMesh, Vec3,
 };
+use openrhino_geom::arch_engineering_v9::{
+    code_stair_run_mesh, cross_section_properties_2d, curve_boolean_2d, curve_offset_2d_miter,
+    shadow_cast_polygons, CurveBool2DOp,
+};
 use openrhino_geom::parametric_arch_v9::{
     attractor_field_weights, convex_hull_3d, delaunay_triangulation_2d, diagrid_frame_mesh,
     geodesic_dome_mesh, hex_grid_curves, marching_squares_isolines, mesh_voxel_remesh,
@@ -3466,6 +3470,176 @@ impl SceneDoc {
                     radius
                 ))
             }
+            "curveboolean2d" | "curve_boolean_2d" | "curveboolean" => {
+                // `CurveBoolean2D [union|difference|intersection|xor]`
+                // (also `operation=`/`op=`) over the last two curves;
+                // falls back to overlapping 4x4 squares when fewer exist.
+                let rect = |x0: f64, y0: f64, x1: f64, y1: f64| Curve {
+                    points: vec![
+                        Vec3::new(x0, y0, 0.0),
+                        Vec3::new(x1, y0, 0.0),
+                        Vec3::new(x1, y1, 0.0),
+                        Vec3::new(x0, y1, 0.0),
+                    ],
+                    closed: true,
+                    kind: CurveKind::Polyline,
+                };
+                let op_word = parsed
+                    .kv
+                    .get("operation")
+                    .or_else(|| parsed.kv.get("op"))
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        parsed
+                            .pos
+                            .first()
+                            .map(|t| t.to_ascii_lowercase())
+                            .unwrap_or_else(|| "union".to_string())
+                    });
+                let (op, op_name) = match op_word.as_str() {
+                    "difference" | "diff" | "subtract" | "minus" => {
+                        (CurveBool2DOp::Difference, "difference")
+                    }
+                    "intersection" | "intersect" | "and" => {
+                        (CurveBool2DOp::Intersection, "intersection")
+                    }
+                    "xor" | "symmetric_difference" => (CurveBool2DOp::Xor, "xor"),
+                    _ => (CurveBool2DOp::Union, "union"),
+                };
+                let usable: Vec<Curve> = self
+                    .curves
+                    .iter()
+                    .filter(|c| c.points.len() >= 3)
+                    .cloned()
+                    .collect();
+                let (curve_a, curve_b) = if usable.len() >= 2 {
+                    (
+                        usable[usable.len() - 2].clone(),
+                        usable[usable.len() - 1].clone(),
+                    )
+                } else if usable.len() == 1 {
+                    (usable[0].clone(), rect(2.0, 2.0, 6.0, 6.0))
+                } else {
+                    (rect(0.0, 0.0, 4.0, 4.0), rect(2.0, 2.0, 6.0, 6.0))
+                };
+                let result = curve_boolean_2d(&curve_a, &curve_b, op);
+                let area: f64 = result
+                    .iter()
+                    .map(|c| {
+                        let mut s = 0.0;
+                        for i in 0..c.points.len() {
+                            let p = c.points[i];
+                            let q = c.points[(i + 1) % c.points.len()];
+                            s += p.x * q.y - q.x * p.y;
+                        }
+                        (0.5 * s).abs()
+                    })
+                    .sum();
+                let count = result.len();
+                self.curves.extend(result);
+                Ok(format!(
+                    "Created CurveBoolean2D operation={op_name} with {count} curve(s) area={area}"
+                ))
+            }
+            "offsetmiter2d" | "offset_miter_2d" | "offset2dmiter" => {
+                // `OffsetMiter2D [distance] [miter_limit]` over the last
+                // curve (a 4x4 square fallback on an empty document).
+                let distance = parsed.num(0, &["distance", "dist", "d"], 0.5)?;
+                let miter_limit = parsed.num(1, &["miter_limit", "limit", "miter"], 4.0)?;
+                let source = self.curves.last().cloned().unwrap_or_else(|| Curve {
+                    points: vec![
+                        Vec3::new(0.0, 0.0, 0.0),
+                        Vec3::new(4.0, 0.0, 0.0),
+                        Vec3::new(4.0, 4.0, 0.0),
+                        Vec3::new(0.0, 4.0, 0.0),
+                    ],
+                    closed: true,
+                    kind: CurveKind::Polyline,
+                });
+                let offset = curve_offset_2d_miter(&source, distance, miter_limit);
+                self.curves.push(offset);
+                Ok(format!(
+                    "Created OffsetMiter2D distance={distance} miter_limit={miter_limit}"
+                ))
+            }
+            "sectionprops2d" | "section_props_2d" | "sectionprops" => {
+                // `SectionProps2D` reports exact section properties of
+                // the last curve (a 2x4 rectangle fallback when empty).
+                let source = self.curves.last().cloned().unwrap_or_else(|| Curve {
+                    points: vec![
+                        Vec3::new(0.0, 0.0, 0.0),
+                        Vec3::new(2.0, 0.0, 0.0),
+                        Vec3::new(2.0, 4.0, 0.0),
+                        Vec3::new(0.0, 4.0, 0.0),
+                    ],
+                    closed: true,
+                    kind: CurveKind::Polyline,
+                });
+                let pts: Vec<[f64; 2]> = source.points.iter().map(|p| [p.x, p.y]).collect();
+                let props = cross_section_properties_2d(&pts);
+                Ok(format!(
+                    "SectionProps2D area={} perimeter={} centroid=({},{}) ixx={} iyy={} ixy={} section_modulus_x={} section_modulus_y={} rx={} ry={}",
+                    props.area,
+                    props.perimeter,
+                    props.centroid[0],
+                    props.centroid[1],
+                    props.ixx,
+                    props.iyy,
+                    props.ixy,
+                    props.section_modulus_x,
+                    props.section_modulus_y,
+                    props.rx,
+                    props.ry
+                ))
+            }
+            "shadowstudy" | "shadow_study" => {
+                // `ShadowStudy [sun x,y,z] [ground_z]` (also `sun=` and
+                // `ground_z=` keys) over all meshes; a 2x2x4 box on
+                // z=0..4 is the empty-document fallback.
+                let sun = parsed
+                    .vec_arg(Some(0), &["sun", "sun_dir", "direction"])?
+                    .unwrap_or(Vec3::new(0.5, -0.5, 1.0));
+                let ground_z = parsed.num(1, &["ground_z", "ground", "z"], 0.0)?;
+                let meshes: Vec<TriMesh> = if self.meshes.is_empty() {
+                    vec![make_box(2.0, 2.0, 4.0, Vec3::new(0.0, 0.0, 2.0))]
+                } else {
+                    self.meshes.clone()
+                };
+                let result = shadow_cast_polygons(&meshes, sun, ground_z);
+                let count = result.curves.len();
+                let area = result.total_area;
+                self.curves.extend(result.curves);
+                Ok(format!(
+                    "Created ShadowStudy with {count} footprint curve(s) area={area} ground_z={ground_z} sun=({},{},{})",
+                    sun.x, sun.y, sun.z
+                ))
+            }
+            "codestairrun" | "code_stair_run" | "codestair" => {
+                // `CodeStairRun [width] [rise] [tread] [steps] [landing_depth]`
+                let width = parsed.num(0, &["width", "w"], 1.2)?;
+                let rise = parsed.num(1, &["rise", "r"], 0.17)?;
+                let tread = parsed.num(2, &["tread", "t"], 0.29)?;
+                let steps =
+                    arch_count(&parsed, 3, &["steps", "step_count", "count"], 12)?;
+                let landing_depth =
+                    parsed.num(4, &["landing_depth", "landing"], 1.5)?;
+                require_positive("CodeStairRun width", width)?;
+                require_positive("CodeStairRun rise", rise)?;
+                require_positive("CodeStairRun tread", tread)?;
+                if !landing_depth.is_finite() || landing_depth < 0.0 {
+                    return Err(format!(
+                        "CodeStairRun landing_depth must be a non-negative number, got {landing_depth}"
+                    ));
+                }
+                let result =
+                    code_stair_run_mesh(width, rise, tread, steps, landing_depth);
+                let tris = result.mesh.triangle_count();
+                self.meshes.push(result.mesh);
+                Ok(format!(
+                    "Created CodeStairRun width={width} rise={rise} tread={tread} steps={steps} landing={landing_depth} blondel={} compliant={} total_rise={} total_run={} with {tris} triangle(s)",
+                    result.blondel, result.compliant, result.total_rise, result.total_run
+                ))
+            }
             other => Err(format!(
                 "unknown command '{other}'; supported: Box, Cylinder, Sphere, Cone, Torus, \
                  Plane, Rectangle, Circle, Line, ExtrudeCrv, Pipe, Beam, ArcPlane, SweepRect, \
@@ -3486,7 +3660,8 @@ impl SceneDoc {
                  Project, Pull, ExtractIsoCurve, IntersectSrf, UnrollSrf, ContourNurbs, \
                  Voronoi2D, DelaunayMesh, ConvexHull, Diagrid, Waffle, GeodesicDome, HexGrid, \
                  SpiralStair, VoxelMassing, SolarAnalysis, ShortPath, Isolines, AttractorField, \
-                 Nest2D, CheckMesh, FillMeshHoles, TaubinSmooth, OffsetMeshSolid"
+                 Nest2D, CheckMesh, FillMeshHoles, TaubinSmooth, OffsetMeshSolid, \
+                 CurveBoolean2D, OffsetMiter2D, SectionProps2D, ShadowStudy, CodeStairRun"
             )),
         }
     }
@@ -5896,5 +6071,129 @@ mod tests {
         assert_eq!(doc.meshes.len(), 1);
         assert_eq!(doc.meshes[0].triangle_count(), 24);
         assert!(doc.volume() > 0.0);
+    }
+
+    // ---- Q-19A architectural engineering commands -----------------------
+
+    fn cli_message(doc: &mut SceneDoc, command: &str) -> String {
+        doc.apply_command(command).unwrap()["message"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    fn rect_doc() -> SceneDoc {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Rectangle 4 4").unwrap();
+        doc.apply_command("Rectangle 4 4 2,2,0").unwrap();
+        doc
+    }
+
+    #[test]
+    fn cli_curveboolean2d_union_intersection_difference() {
+        let mut doc = rect_doc();
+        let message = cli_message(&mut doc, "CurveBoolean2D union");
+        assert!(message.contains("operation=union"), "{message}");
+        assert!(message.contains("area=28"), "{message}");
+        assert_eq!(doc.curves.len(), 3);
+        assert!(doc.curves[2].closed);
+
+        let mut doc = rect_doc();
+        let message = cli_message(&mut doc, "CurveBoolean2D intersection");
+        assert!(message.contains("area=4"), "{message}");
+
+        let mut doc = rect_doc();
+        let message = cli_message(&mut doc, "CurveBoolean2D operation=difference");
+        assert!(message.contains("operation=difference"), "{message}");
+        assert!(message.contains("area=12"), "{message}");
+
+        // Empty document falls back to the overlapping 4x4 squares.
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "CurveBoolean2D");
+        assert!(message.contains("area=28"), "{message}");
+        assert_eq!(doc.curves.len(), 1);
+    }
+
+    #[test]
+    fn cli_offsetmiter2d_expands_last_curve() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Rectangle 4 4").unwrap();
+        let message = cli_message(&mut doc, "OffsetMiter2D 0.5");
+        assert!(message.contains("distance=0.5"), "{message}");
+        assert_eq!(doc.curves.len(), 2);
+        let last = doc.curves.last().unwrap();
+        let min_x = last.points.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+        let max_x = last.points.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
+        approx_tol(min_x, -2.5, 1e-9);
+        approx_tol(max_x, 2.5, 1e-9);
+
+        // Empty document offsets the fallback 4x4 square at the origin.
+        let mut doc = SceneDoc::default();
+        cli_message(&mut doc, "OffsetMiter2D -0.5 4");
+        let last = doc.curves.last().unwrap();
+        let min_x = last.points.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+        approx_tol(min_x, 0.5, 1e-9);
+    }
+
+    #[test]
+    fn cli_sectionprops2d_reports_rectangle_properties() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Rectangle 2 4").unwrap();
+        let message = cli_message(&mut doc, "SectionProps2D");
+        assert!(message.contains("area=8"), "{message}");
+        assert!(message.contains("perimeter=12"), "{message}");
+        assert!(message.contains("ixx=10.666"), "{message}");
+        assert_eq!(doc.curves.len(), 1, "report-only command adds no curves");
+
+        // Empty document falls back to a 2x4 rectangle.
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "SectionProps2D");
+        assert!(message.contains("area=8"), "{message}");
+    }
+
+    #[test]
+    fn cli_shadowstudy_casts_box_footprint() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Box 2 2 4 0,0,2").unwrap();
+        let message = cli_message(&mut doc, "ShadowStudy 0,0,1 0");
+        assert!(message.contains("area=4"), "{message}");
+        assert!(message.contains("ground_z=0"), "{message}");
+        assert_eq!(doc.curves.len(), 1);
+        assert!(doc.curves[0].closed);
+        assert!(doc.curves[0].points.iter().all(|p| p.z.abs() < 1e-9));
+
+        // Key-value form with a raised ground plane.
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Box 2 2 4 0,0,2").unwrap();
+        let message = cli_message(&mut doc, "ShadowStudy sun=0,0,1 ground_z=1");
+        assert!(message.contains("area=4"), "{message}");
+        assert!(doc.curves[0].points.iter().all(|p| (p.z - 1.0).abs() < 1e-9));
+
+        // Empty document still produces the fallback box footprint.
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "ShadowStudy");
+        assert!(message.contains("area=4"), "{message}");
+    }
+
+    #[test]
+    fn cli_codestairrun_builds_compliant_stair() {
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "CodeStairRun");
+        assert!(message.contains("blondel=0.63"), "{message}");
+        assert!(message.contains("compliant=true"), "{message}");
+        assert_eq!(doc.meshes.len(), 1);
+        let bbox = doc.meshes[0].bounding_box();
+        approx_tol(bbox.max.x, 4.98, 1e-4);
+        approx_tol(bbox.max.z, 2.04, 1e-4);
+        assert!(doc.volume() > 0.0);
+
+        let mut doc = SceneDoc::default();
+        let message = cli_message(&mut doc, "CodeStairRun 1 0.25 0.2 5 0");
+        assert!(message.contains("compliant=false"), "{message}");
+        assert!(message.contains("total_run=1"), "{message}");
+        approx_tol(doc.meshes[0].bounding_box().max.x, 1.0, 1e-9);
+
+        assert!(SceneDoc::default().apply_command("CodeStairRun 0").is_err());
+        assert!(SceneDoc::default().apply_command("CodeStairRun 1 0.17 0.29 12 -1").is_err());
     }
 }

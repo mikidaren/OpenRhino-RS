@@ -7358,7 +7358,7 @@ export default function App() {
   /* ---------------- raw command entry / interactive prompt ---------------- */
   /* Single-command core: `executeRaw` below owns macro splitting. */
   const executeRawSingle = useCallback(
-    async (raw: string): Promise<void> => {
+    async (raw: string, inMacro = false): Promise<void> => {
       const text = raw.trim();
       if (!text) {
         repeatLast();
@@ -7409,6 +7409,29 @@ export default function App() {
         triggerOpenProject();
         return;
       }
+      /* Q-19B: architectural quantity takeoff CSV. Intercepted before
+         catalog resolution; the takeoff module is dynamic-imported so it
+         code-splits out of the entry chunk. */
+      if (
+        projectToken === "exporttakeoffcsv" ||
+        projectToken === "quantitytakeoff" ||
+        projectToken === "schedulecsv"
+      ) {
+        log("command", text);
+        const { computeQuantityTakeoff, downloadTakeoffCsv } = await import("./core/takeoffCsv");
+        const summary = computeQuantityTakeoff(
+          allMeshesNow(),
+          archPropsMapRef.current,
+          rhinoOptionsRef.current.units,
+        );
+        downloadTakeoffCsv(summary);
+        log(
+          "result",
+          `Quantity takeoff exported: ${summary.objectCount} object(s), ` +
+            `${summary.totalTriangles} triangles, volume ${fmt2(summary.totalVolume)} ${rhinoOptionsRef.current.units}^3.`,
+        );
+        return;
+      }
       const parsed = resolveCommandInput(text, rhinoOptionsRef.current.customAliases);
       if (!parsed) {
         const firstToken = text.split(/\s+/)[0] ?? text;
@@ -7421,6 +7444,7 @@ export default function App() {
       }
       log("command", text);
       if (
+        !inMacro &&
         parsed.spec.interactive &&
         parsed.spec.name !== "PushPull" &&
         !parsed.hasExplicitArgs &&
@@ -7431,11 +7455,14 @@ export default function App() {
         log("info", `${parsed.spec.prompt} ${formatCommandOptions(parsed.spec, parsed.options)}`);
         return;
       }
-      lastExecutedRef.current = { ...parsed, options: { ...parsed.options } };
+      /* Q-19B: inside a macro (`_Box; _SelAll`) no segment may stall on the
+         interactive prompt — run it with explicit (default) args instead. */
+      const toExecute = inMacro ? { ...parsed, hasExplicitArgs: true } : parsed;
+      lastExecutedRef.current = { ...toExecute, options: { ...toExecute.options } };
       setLastCommand(parsed.spec.name);
-      await executeParsed(parsed);
+      await executeParsed(toExecute);
     },
-    [executeParsed, loadShowcase, log, repeatLast],
+    [allMeshesNow, executeParsed, loadShowcase, log, repeatLast],
   );
 
   /* Q-18B: Rhino macro entry point. A submitted line may be a whole
@@ -7453,9 +7480,15 @@ export default function App() {
       }
       if (segments.length > 1) {
         log("info", `Macro: running ${segments.length} commands.`);
-      }
-      for (const segment of segments) {
-        await executeRawSingle(segment);
+        // Q-19B: inMacro = segments.length > 1 — every macro segment runs
+        // with explicit (default) args so none stalls on the prompt.
+        for (const segment of segments) {
+          await executeRawSingle(segment, true);
+        }
+      } else {
+        for (const segment of segments) {
+          await executeRawSingle(segment);
+        }
       }
     },
     [executeRawSingle, log, repeatLast],

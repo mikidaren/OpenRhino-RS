@@ -1038,6 +1038,13 @@ export default function ArchInspector(props: ArchInspectorProps) {
           defaultOpen={false}
           badge={`${allMeshes.length} ${tr("arch.objectsSuffix", "objects")}`}
         >
+          <button
+            type="button"
+            style={{ ...S.btn, width: "100%", marginBottom: "10px" }}
+            onClick={() => onRunCommand("ExportTakeoffCSV")}
+          >
+            {tr("arch.exportTakeoffCsv", "Export Takeoff CSV")}
+          </button>
           {allMeshes.length === 0 ? (
             <p style={S.hint}>{tr("arch.scheduleEmpty", "No architectural objects in the document yet.")}</p>
           ) : (

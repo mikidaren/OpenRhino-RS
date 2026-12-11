@@ -2266,6 +2266,481 @@ function isolines2DCurves(inputs: Inputs): CurveData[] {
   }
   return curves;
 }
+/* ===================================================================== */
+/* Q-19B: Curve Boolean 2D / Offset 2D Miter / Section Properties 2D /    */
+/* Shadow Footprint / Code-Checked Stair Run                             */
+/* ===================================================================== */
+
+function ring2DOfCurve(curve: CurveData): Pt2[] {
+  const raw: Pt2[] = curve.points.map((p) => [finiteOr(p.x, 0), finiteOr(p.y, 0)] as Pt2);
+  const pts: Pt2[] = [];
+  for (const p of raw) {
+    const last = pts[pts.length - 1];
+    if (!last || Math.abs(p[0] - last[0]) > 1e-12 || Math.abs(p[1] - last[1]) > 1e-12) pts.push(p);
+  }
+  if (curve.closed && pts.length > 1) {
+    const first = pts[0] as Pt2;
+    const last = pts[pts.length - 1] as Pt2;
+    if (Math.abs(first[0] - last[0]) <= 1e-12 && Math.abs(first[1] - last[1]) <= 1e-12) pts.pop();
+  }
+  return pts;
+}
+
+function signedArea2(pts: Pt2[]): number {
+  let total = 0;
+  for (let i = 0; i < pts.length; i += 1) {
+    const a = pts[i] as Pt2;
+    const b = pts[(i + 1) % pts.length] as Pt2;
+    total += a[0] * b[1] - b[0] * a[1];
+  }
+  return total / 2;
+}
+
+function ensureCcw2(pts: Pt2[]): Pt2[] {
+  return signedArea2(pts) < 0 ? [...pts].reverse() : [...pts];
+}
+
+function pointOnSegment2(p: Pt2, a: Pt2, b: Pt2, eps = 1e-9): boolean {
+  const cross = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+  if (Math.abs(cross) > eps) return false;
+  const dot = (p[0] - a[0]) * (p[0] - b[0]) + (p[1] - a[1]) * (p[1] - b[1]);
+  return dot <= eps;
+}
+
+function pointInRing2(p: Pt2, ring: Pt2[]): boolean {
+  if (ring.length < 3) return false;
+  for (let i = 0; i < ring.length; i += 1) {
+    if (pointOnSegment2(p, ring[i] as Pt2, ring[(i + 1) % ring.length] as Pt2)) return true;
+  }
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i] as Pt2;
+    const b = ring[j] as Pt2;
+    if (
+      (a[1] > p[1]) !== (b[1] > p[1])
+      && p[0] < ((b[0] - a[0]) * (p[1] - a[1])) / (b[1] - a[1]) + a[0]
+    ) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+interface BooleanHit { id: number; p: Pt2; aEdge: number; bEdge: number; aT: number; bT: number }
+interface BooleanNode { p: Pt2; hitId: number | null }
+interface BooleanArc { pts: Pt2[]; from: number; to: number }
+
+function expandRingWithHits(ring: Pt2[], hits: BooleanHit[], isA: boolean): BooleanNode[] {
+  const nodes: BooleanNode[] = [];
+  for (let i = 0; i < ring.length; i += 1) {
+    nodes.push({ p: ring[i] as Pt2, hitId: null });
+    const onEdge = hits
+      .filter((h) => (isA ? h.aEdge === i : h.bEdge === i))
+      .sort((x, y) => (isA ? x.aT - y.aT : x.bT - y.bT));
+    for (const h of onEdge) nodes.push({ p: h.p, hitId: h.id });
+  }
+  return nodes;
+}
+
+function arcsOfRing(nodes: BooleanNode[], other: Pt2[]): Array<BooleanArc & { insideOther: boolean }> {
+  const arcs: Array<BooleanArc & { insideOther: boolean }> = [];
+  const hitIdx = nodes.flatMap((n, i) => (n.hitId !== null ? [i] : []));
+  if (hitIdx.length < 2) return arcs;
+  for (let k = 0; k < hitIdx.length; k += 1) {
+    const start = hitIdx[k] as number;
+    const end = hitIdx[(k + 1) % hitIdx.length] as number;
+    const pts: Pt2[] = [];
+    for (let i = start; ; i = (i + 1) % nodes.length) {
+      pts.push((nodes[i] as BooleanNode).p);
+      if (i === end) break;
+    }
+    const firstEdgeMid: Pt2 = pts.length >= 2
+      ? [
+        ((pts[0] as Pt2)[0] + (pts[1] as Pt2)[0]) / 2,
+        ((pts[0] as Pt2)[1] + (pts[1] as Pt2)[1]) / 2,
+      ]
+      : (pts[0] as Pt2);
+    arcs.push({
+      pts,
+      from: (nodes[start] as BooleanNode).hitId as number,
+      to: (nodes[end] as BooleanNode).hitId as number,
+      insideOther: pointInRing2(firstEdgeMid, other),
+    });
+  }
+  return arcs;
+}
+
+function chainBooleanArcs(selected: BooleanArc[]): Pt2[][] {
+  const byStart = new Map<number, number[]>();
+  selected.forEach((arc, i) => {
+    const list = byStart.get(arc.from) ?? [];
+    list.push(i);
+    byStart.set(arc.from, list);
+  });
+  const used = new Array<boolean>(selected.length).fill(false);
+  const loops: Pt2[][] = [];
+  for (let s = 0; s < selected.length; s += 1) {
+    if (used[s]) continue;
+    used[s] = true;
+    const first = selected[s] as BooleanArc;
+    const pts: Pt2[] = [...first.pts];
+    let current: BooleanArc = first;
+    let guard = 0;
+    while (current.to !== first.from && guard <= selected.length + 1) {
+      guard += 1;
+      const candidates = (byStart.get(current.to) ?? []).filter((i) => !used[i]);
+      if (candidates.length === 0) break;
+      const nextIdx = candidates[0] as number;
+      used[nextIdx] = true;
+      current = selected[nextIdx] as BooleanArc;
+      pts.push(...current.pts.slice(1));
+    }
+    if (current.to !== first.from) continue; // open chain (degenerate touch): drop it
+    if (pts.length > 1) {
+      const a = pts[0] as Pt2;
+      const b = pts[pts.length - 1] as Pt2;
+      if (Math.abs(a[0] - b[0]) <= 1e-12 && Math.abs(a[1] - b[1]) <= 1e-12) pts.pop();
+    }
+    const cleaned: Pt2[] = [];
+    for (const p of pts) {
+      const last = cleaned[cleaned.length - 1];
+      if (!last || Math.abs(p[0] - last[0]) > 1e-12 || Math.abs(p[1] - last[1]) > 1e-12) cleaned.push(p);
+    }
+    if (cleaned.length >= 3 && Math.abs(signedArea2(cleaned)) > 1e-12) {
+      loops.push(ensureCcw2(cleaned));
+    }
+  }
+  return loops;
+}
+
+function boolean2DLoops(aIn: Pt2[], bIn: Pt2[], op: string): Pt2[][] {
+  const a = ensureCcw2(aIn);
+  const b = ensureCcw2(bIn);
+  if (a.length < 3 || b.length < 3) return [];
+  const opNorm = op.trim().toLowerCase();
+  const mode = opNorm === "intersection" || opNorm === "inter"
+    ? "intersection"
+    : opNorm === "difference" || opNorm === "subtract" || opNorm === "sub" || opNorm === "minus"
+      ? "difference"
+      : opNorm === "xor" || opNorm === "symmetric_difference" || opNorm === "symmetricdifference"
+        ? "xor"
+        : "union";
+
+  const hits: BooleanHit[] = [];
+  let hitSeq = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    const a0 = a[i] as Pt2;
+    const a1 = a[(i + 1) % a.length] as Pt2;
+    const ra: Pt2 = [a1[0] - a0[0], a1[1] - a0[1]];
+    for (let j = 0; j < b.length; j += 1) {
+      const b0 = b[j] as Pt2;
+      const b1 = b[(j + 1) % b.length] as Pt2;
+      const rb: Pt2 = [b1[0] - b0[0], b1[1] - b0[1]];
+      const denom = ra[0] * rb[1] - ra[1] * rb[0];
+      if (Math.abs(denom) < 1e-15) continue;
+      const qp: Pt2 = [b0[0] - a0[0], b0[1] - a0[1]];
+      const t = (qp[0] * rb[1] - qp[1] * rb[0]) / denom;
+      const u = (qp[0] * ra[1] - qp[1] * ra[0]) / denom;
+      if (t <= 1e-9 || t >= 1 - 1e-9 || u <= 1e-9 || u >= 1 - 1e-9) continue;
+      hits.push({
+        id: hitSeq,
+        p: [a0[0] + ra[0] * t, a0[1] + ra[1] * t],
+        aEdge: i,
+        bEdge: j,
+        aT: t,
+        bT: u,
+      });
+      hitSeq += 1;
+    }
+  }
+
+  if (hits.length === 0) {
+    const aInB = pointInRing2(a[0] as Pt2, b);
+    const bInA = pointInRing2(b[0] as Pt2, a);
+    switch (mode) {
+      case "intersection":
+        return aInB ? [a] : bInA ? [b] : [];
+      case "difference":
+        if (aInB) return [];
+        if (bInA) return [a, [...b].reverse()];
+        return [a];
+      case "xor":
+        if (aInB) return [[...b].reverse(), a];
+        if (bInA) return [a, [...b].reverse()];
+        return [a, b];
+      default:
+        return aInB ? [b] : bInA ? [a] : [a, b];
+    }
+  }
+
+  const nodesA = expandRingWithHits(a, hits, true);
+  const nodesB = expandRingWithHits(b, hits, false);
+  const arcsA = arcsOfRing(nodesA, b);
+  const arcsB = arcsOfRing(nodesB, a);
+  const aOut: BooleanArc[] = arcsA.filter((x) => !x.insideOther).map(({ pts, from, to }) => ({ pts, from, to }));
+  const aInArcs: BooleanArc[] = arcsA.filter((x) => x.insideOther).map(({ pts, from, to }) => ({ pts, from, to }));
+  const bOut: BooleanArc[] = arcsB.filter((x) => !x.insideOther).map(({ pts, from, to }) => ({ pts, from, to }));
+  const bInArcs: BooleanArc[] = arcsB.filter((x) => x.insideOther).map(({ pts, from, to }) => ({ pts, from, to }));
+  const reversed = (arc: BooleanArc): BooleanArc => ({
+    pts: [...arc.pts].reverse(),
+    from: arc.to,
+    to: arc.from,
+  });
+
+  switch (mode) {
+    case "intersection":
+      return chainBooleanArcs([...aInArcs, ...bInArcs]);
+    case "difference":
+      return chainBooleanArcs([...aOut, ...bInArcs.map(reversed)]);
+    case "xor":
+      return [
+        ...chainBooleanArcs([...aOut, ...bInArcs.map(reversed)]),
+        ...chainBooleanArcs([...bOut, ...aInArcs.map(reversed)]),
+      ];
+    default:
+      return chainBooleanArcs([...aOut, ...bOut]);
+  }
+}
+
+function boolean2DCurves(inputs: Inputs): CurveData[] {
+  const curveA = curveOf(inputs, "curve_a");
+  const curveB = curveOf(inputs, "curve_b");
+  const a = ring2DOfCurve(curveA);
+  const b = ring2DOfCurve(curveB);
+  const z = curveA.points[0] ? finiteOr(curveA.points[0].z, 0) : 0;
+  const opRaw = inputs["operation"];
+  const op = opRaw?.kind === "String" ? opRaw.value : "union";
+  return boolean2DLoops(a, b, op).map((loop) => ({
+    points: loop.map(([x, y]) => ({ x, y, z })),
+    closed: true,
+    kind: "Polyline" as CurveData["kind"],
+  }));
+}
+
+function offset2DMiterCurve(curve: CurveData, distanceIn: number, miterLimitIn: number): CurveData {
+  let pts = curvePts(curve);
+  pts = pts.filter((p, i) => i === 0 || lengthPt(subPt(p, pts[i - 1] as Pt)) > 1e-12);
+  if (curve.closed && pts.length > 1 && lengthPt(subPt(pts[0] as Pt, pts[pts.length - 1] as Pt)) <= 1e-12) {
+    pts = pts.slice(0, -1);
+  }
+  if (pts.length < 2) return cloneCurve(curve);
+  const distance = finiteOr(distanceIn, 0);
+  const limitRatio = Math.max(0, finiteOr(miterLimitIn, 4));
+  // Closed rings offset outward for a positive distance (independent of winding).
+  let effective = distance;
+  if (curve.closed) {
+    const signed = signedArea2(pts.map((p) => [p[0] as number, p[1] as number] as Pt2));
+    if (signed > 0) effective = -distance;
+  }
+  const normal2 = (e: Pt): Pt => [-(e[1] as number), e[0] as number, 0];
+  const out: Pt[] = [];
+  const pushPt = (p: Pt): void => {
+    const last = out[out.length - 1];
+    if (!last || lengthPt(subPt(p, last)) > 1e-12) out.push(copyPt(p));
+  };
+  const n = pts.length;
+  const vertexAt = (i: number): Pt => pts[(((i % n) + n) % n)] as Pt;
+  const joinAt = (i: number): void => {
+    const p = vertexAt(i);
+    const prev = curve.closed ? vertexAt(i - 1) : vertexAt(Math.max(0, i - 1));
+    const next = curve.closed ? vertexAt(i + 1) : vertexAt(Math.min(n - 1, i + 1));
+    const e1 = normalizePt(subPt(p, prev), [1, 0, 0]);
+    const e2 = normalizePt(subPt(next, p), [1, 0, 0]);
+    const n1 = normal2(e1);
+    const n2 = normal2(e2);
+    const p1: Pt = addPt(p, scalePt(n1, effective));
+    const p2: Pt = addPt(p, scalePt(n2, effective));
+    const denom = (e1[0] as number) * (e2[1] as number) - (e1[1] as number) * (e2[0] as number);
+    if (Math.abs(denom) < 1e-12 || effective === 0) {
+      pushPt(p1);
+      return;
+    }
+    // Intersection of the two offset lines (2D, z held at the vertex z).
+    const dx = (p2[0] as number) - (p1[0] as number);
+    const dy = (p2[1] as number) - (p1[1] as number);
+    const s = (dx * (e2[1] as number) - dy * (e2[0] as number)) / denom;
+    const miter: Pt = [p1[0] as number + (e1[0] as number) * s, p1[1] as number + (e1[1] as number) * s, p[2] as number];
+    const miterLen = Math.hypot((miter[0] as number) - (p[0] as number), (miter[1] as number) - (p[1] as number));
+    if (miterLen <= limitRatio * Math.abs(effective) + 1e-12) {
+      pushPt(miter);
+    } else {
+      // Bevel join: both edge-offset points at this vertex.
+      pushPt(p1);
+      pushPt(p2);
+    }
+  };
+  if (curve.closed) {
+    for (let i = 0; i < n; i += 1) joinAt(i);
+  } else {
+    joinAt(0);
+    for (let i = 1; i < n - 1; i += 1) joinAt(i);
+    joinAt(n - 1);
+  }
+  return { points: out.map(toVec3), closed: curve.closed, kind: "Polyline" };
+}
+
+function sectionProps2DOutputs(inputs: Inputs): Record<string, PinValue> {
+  const curve = curveOf(inputs, "curve");
+  const ring = ring2DOfCurve(curve);
+  const pts3 = curve.points;
+  const zeroCentroid: Vec3 = pts3.length > 0
+    ? {
+      x: pts3.reduce((s, p) => s + finiteOr(p.x, 0), 0) / pts3.length,
+      y: pts3.reduce((s, p) => s + finiteOr(p.y, 0), 0) / pts3.length,
+      z: pts3.reduce((s, p) => s + finiteOr(p.z, 0), 0) / pts3.length,
+    }
+    : { x: 0, y: 0, z: 0 };
+  if (ring.length < 3) {
+    let perimeter = 0;
+    const pts = curvePts(curve);
+    for (let i = 0; i + 1 < pts.length; i += 1) perimeter += lengthPt(subPt(pts[i + 1] as Pt, pts[i] as Pt));
+    return {
+      area: fv(0),
+      perimeter: fv(perimeter),
+      centroid: { kind: "Vec3", value: zeroCentroid },
+      ixx: fv(0),
+      iyy: fv(0),
+      section_modulus_x: fv(0),
+      section_modulus_y: fv(0),
+    };
+  }
+  let crossSum = 0;
+  let cxSum = 0;
+  let cySum = 0;
+  let ixxOriginCrossSum = 0;
+  let iyyOriginCrossSum = 0;
+  let perimeter = 0;
+  for (let i = 0; i < ring.length; i += 1) {
+    const a = ring[i] as Pt2;
+    const b = ring[(i + 1) % ring.length] as Pt2;
+    const cross = a[0] * b[1] - b[0] * a[1];
+    crossSum += cross;
+    cxSum += cross * (a[0] + b[0]);
+    cySum += cross * (a[1] + b[1]);
+    ixxOriginCrossSum += cross * (a[1] * a[1] + a[1] * b[1] + b[1] * b[1]);
+    iyyOriginCrossSum += cross * (a[0] * a[0] + a[0] * b[0] + b[0] * b[0]);
+    perimeter += Math.hypot(b[0] - a[0], b[1] - a[1]);
+  }
+  if (!curve.closed) {
+    // Perimeter of an open chain excludes the implicit closing segment.
+    const last = ring[ring.length - 1] as Pt2;
+    const first = ring[0] as Pt2;
+    perimeter -= Math.hypot(first[0] - last[0], first[1] - last[1]);
+  }
+  const signedArea = crossSum / 2;
+  const area = Math.abs(signedArea);
+  const centroid: Vec3 = Math.abs(signedArea) > 1e-15
+    ? { x: cxSum / (6 * signedArea), y: cySum / (6 * signedArea), z: zeroCentroid.z }
+    : zeroCentroid;
+  const ixxOrigin = ixxOriginCrossSum / 12;
+  const iyyOrigin = iyyOriginCrossSum / 12;
+  const ixx = Math.abs(ixxOrigin - signedArea * centroid.y * centroid.y);
+  const iyy = Math.abs(iyyOrigin - signedArea * centroid.x * centroid.x);
+  let dyMax = 0;
+  let dxMax = 0;
+  for (const p of ring) {
+    dyMax = Math.max(dyMax, Math.abs(p[1] - centroid.y));
+    dxMax = Math.max(dxMax, Math.abs(p[0] - centroid.x));
+  }
+  return {
+    area: fv(area),
+    perimeter: fv(perimeter),
+    centroid: { kind: "Vec3", value: centroid },
+    ixx: fv(ixx),
+    iyy: fv(iyy),
+    section_modulus_x: fv(dyMax > 1e-15 ? ixx / dyMax : 0),
+    section_modulus_y: fv(dxMax > 1e-15 ? iyy / dxMax : 0),
+  };
+}
+
+function convexHull2D(points: Pt2[]): Pt2[] {
+  const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const uniq: Pt2[] = [];
+  for (const p of sorted) {
+    const last = uniq[uniq.length - 1];
+    if (!last || Math.abs(p[0] - last[0]) > 1e-12 || Math.abs(p[1] - last[1]) > 1e-12) uniq.push(p);
+  }
+  if (uniq.length <= 1) return uniq;
+  const cross = (o: Pt2, a: Pt2, b: Pt2): number =>
+    (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower: Pt2[] = [];
+  for (const p of uniq) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2] as Pt2, lower[lower.length - 1] as Pt2, p) <= 1e-15) lower.pop();
+    lower.push(p);
+  }
+  const upper: Pt2[] = [];
+  for (let i = uniq.length - 1; i >= 0; i -= 1) {
+    const p = uniq[i] as Pt2;
+    while (upper.length >= 2 && cross(upper[upper.length - 2] as Pt2, upper[upper.length - 1] as Pt2, p) <= 1e-15) upper.pop();
+    upper.push(p);
+  }
+  lower.pop();
+  upper.pop();
+  return [...lower, ...upper];
+}
+
+function shadowFootprintOutputs(inputs: Inputs): Record<string, PinValue> {
+  const mesh = geomOf(inputs, "geometry");
+  const sunDir = vec(inputs, "sun_dir", { x: 0.5, y: -0.5, z: 1 });
+  const groundZ = finiteOr(num(inputs, "ground_z", 0), 0);
+  if (mesh.positions.length === 0) {
+    return { curves: { kind: "CurveList", value: [] }, area: fv(0) };
+  }
+  const projected: Pt2[] = mesh.positions.map((p) => {
+    const pz = p[2] as number;
+    if (Math.abs(sunDir.z) > 1e-12) {
+      const t = (pz - groundZ) / sunDir.z;
+      return [(p[0] as number) - sunDir.x * t, (p[1] as number) - sunDir.y * t] as Pt2;
+    }
+    return [p[0] as number, p[1] as number] as Pt2;
+  });
+  const hull = convexHull2D(projected);
+  if (hull.length < 3) {
+    return { curves: { kind: "CurveList", value: [] }, area: fv(0) };
+  }
+  const area = Math.abs(signedArea2(hull));
+  const curve: CurveData = {
+    points: hull.map(([x, y]) => ({ x, y, z: groundZ })),
+    closed: true,
+    kind: "Polyline",
+  };
+  return { curves: { kind: "CurveList", value: [curve] }, area: fv(area) };
+}
+
+function codeStairRunOutputs(inputs: Inputs): Record<string, PinValue> {
+  const width = Math.max(0.01, positiveOr(num(inputs, "width", 1.2), 1.2));
+  const rise = Math.max(0.001, positiveOr(num(inputs, "rise", 0.17), 0.17));
+  const tread = Math.max(0.001, positiveOr(num(inputs, "tread", 0.29), 0.29));
+  const steps = clampInt(int(inputs, "steps", 12), 1, 512);
+  const landingDepth = Math.max(0, finiteOr(num(inputs, "landing_depth", 1.5), 1.5));
+  const blondel = 2 * rise + tread;
+  const compliant = width >= 0.9
+    && rise >= 0.1
+    && rise <= 0.18
+    && tread >= 0.25
+    && blondel >= 0.58
+    && blondel <= 0.68;
+  const boxes: TriMeshData[] = [];
+  for (let i = 0; i < steps; i += 1) {
+    const h = (i + 1) * rise;
+    boxes.push(makeBox(tread, width, h, { x: i * tread + tread / 2, y: 0, z: h / 2 }));
+  }
+  if (landingDepth > 0) {
+    const totalH = steps * rise;
+    boxes.push(makeBox(landingDepth, width, totalH, {
+      x: steps * tread + landingDepth / 2,
+      y: 0,
+      z: totalH / 2,
+    }));
+  }
+  const geometry = boxes.length > 0 ? mergeMeshes(boxes, "Code-Checked Stair Run") : emptyMeshData("Code-Checked Stair Run");
+  return {
+    geometry: { kind: "Geometry", value: geometry },
+    blondel: fv(blondel),
+    compliant: bv(compliant),
+  };
+}
+
 export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "solid.boolean_split", "solid.chamfer_edge", "solid.ellipsoid", "solid.fillet_edge",
   "solid.pyramid", "solid.shell", "solid.tcone", "solid.tube",
@@ -2289,6 +2764,8 @@ export const V9_NODE_KINDS: ReadonlySet<string> = new Set([
   "solid.waffle_ribs", "math.attractor_field", "solid.geodesic_dome", "curve.hex_grid",
   "solid.spiral_stair", "solid.voxel_massing", "math.solar_incidence", "curve.mesh_short_path",
   "curve.isolines_2d",
+  "curve.boolean_2d", "curve.offset_2d_miter", "math.section_props_2d",
+  "curve.shadow_footprint", "solid.code_stair_run",
 ]);
 
 export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, PinValue> | null {
@@ -2814,6 +3291,23 @@ export function evaluateV9Node(kind: string, inputs: Inputs): Record<string, Pin
       return curveOut(meshShortPathCurve(inputs));
     case "curve.isolines_2d":
       return { curves: { kind: "CurveList", value: isolines2DCurves(inputs) } };
+    /* ---- Q-19B: 205-node parity ---- */
+    case "curve.boolean_2d":
+      return { curves: { kind: "CurveList", value: boolean2DCurves(inputs) } };
+    case "curve.offset_2d_miter": {
+      const curve = curveOf(inputs, "curve");
+      return curveOut(offset2DMiterCurve(
+        curve,
+        num(inputs, "distance", 0.5),
+        num(inputs, "miter_limit", 4.0),
+      ));
+    }
+    case "math.section_props_2d":
+      return sectionProps2DOutputs(inputs);
+    case "curve.shadow_footprint":
+      return shadowFootprintOutputs(inputs);
+    case "solid.code_stair_run":
+      return codeStairRunOutputs(inputs);
     default:
       return null;
   }

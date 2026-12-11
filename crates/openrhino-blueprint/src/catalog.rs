@@ -2565,6 +2565,27 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             "Pure node extracting marching-squares isolines (openrhino_geom::marching_squares_isolines) of the row-major values field (cols x rows) at level, mapped into bounds_min..bounds_max. Empty values fall back to a radial field over the grid.",
             vec![input("values", FloatList, empty_float_list()), input("cols", Int, i(16)), input("rows", Int, i(16)), input("bounds_min", Vec3, v(0.0, 0.0, 0.0)), input("bounds_max", Vec3, v(10.0, 10.0, 0.0)), input("level", Float, f(0.5))],
             vec![output("curves", CurveList, empty_curve_list())]),
+        // ---- Architectural engineering Q-19A (pure) ----------------------
+        spec("curve.boolean_2d", "Curve Boolean 2D", NodeCategory::Curve, true,
+            "Pure node computing an exact planar boolean (openrhino_geom::curve_boolean_2d) of two closed XY polylines: union, difference, intersection or xor. Empty curves fall back to two overlapping 4x4 squares.",
+            vec![input("curve_a", Curve, empty_curve()), input("curve_b", Curve, empty_curve()), input("operation", String, s("union"))],
+            vec![output("curves", CurveList, empty_curve_list())]),
+        spec("curve.offset_2d_miter", "Offset 2D Miter", NodeCategory::Curve, true,
+            "Pure node offsetting a planar curve (openrhino_geom::curve_offset_2d_miter) along its edge normals with miter joins, beveling corners whose miter ratio exceeds miter_limit. Empty curves fall back to a 4x4 square.",
+            vec![input("curve", Curve, empty_curve()), input("distance", Float, f(0.5)), input("miter_limit", Float, f(4.0))],
+            vec![output("curve", Curve, empty_curve())]),
+        spec("math.section_props_2d", "2D Section Properties", NodeCategory::Math, true,
+            "Pure node computing exact Green's-theorem section properties (openrhino_geom::cross_section_properties_2d) of a planar curve polygon: area, perimeter, centroid, centroidal moments and section moduli. Empty curves fall back to a 2x4 rectangle.",
+            vec![input("curve", Curve, empty_curve())],
+            vec![output("area", Float, f(0.0)), output("perimeter", Float, f(0.0)), output("centroid", Vec3, v(0.0, 0.0, 0.0)), output("ixx", Float, f(0.0)), output("iyy", Float, f(0.0)), output("section_modulus_x", Float, f(0.0)), output("section_modulus_y", Float, f(0.0))]),
+        spec("curve.shadow_footprint", "Shadow Footprint", NodeCategory::Curve, true,
+            "Pure node casting shadow footprint hulls (openrhino_geom::shadow_cast_polygons) of geometry onto ground_z along -sun_dir (sun_dir points toward the sun). Empty geometry falls back to a 2x2x4 box on z=0..4.",
+            vec![input("geometry", Geometry, empty_geometry()), input("sun_dir", Vec3, v(0.5, -0.5, 1.0)), input("ground_z", Float, f(0.0))],
+            vec![output("curves", CurveList, empty_curve_list()), output("area", Float, f(0.0))]),
+        spec("solid.code_stair_run", "Code-Checked Stair Run", Solid, true,
+            "Pure node building a code-checked straight stair flight (openrhino_geom::code_stair_run_mesh) of solid treads/risers over a sloped waist slab plus top landing, with Blondel comfort and compliance outputs.",
+            vec![input("width", Float, f(1.2)), input("rise", Float, f(0.17)), input("tread", Float, f(0.29)), input("steps", Int, i(12)), input("landing_depth", Float, f(1.5))],
+            vec![output("geometry", Geometry, empty_geometry()), output("blondel", Float, f(0.0)), output("compliant", Bool, b(false))]),
     ]
 }
 
@@ -2586,7 +2607,7 @@ mod tests {
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 200);
+        assert_eq!(catalog.len(), 205);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -2756,6 +2777,11 @@ mod tests {
             "math.solar_incidence",
             "curve.mesh_short_path",
             "curve.isolines_2d",
+            "curve.boolean_2d",
+            "curve.offset_2d_miter",
+            "math.section_props_2d",
+            "curve.shadow_footprint",
+            "solid.code_stair_run",
         ] {
             find(&catalog, kind);
         }
@@ -3389,5 +3415,115 @@ mod tests {
         let text = serde_json::to_string(&catalog).unwrap();
         let back: Vec<NodeSpec> = serde_json::from_str(&text).unwrap();
         assert_eq!(catalog, back);
+    }
+
+    #[test]
+    fn q19a_arch_engineering_pin_shapes() {
+        let catalog = node_catalog();
+
+        let boolean = find(&catalog, "curve.boolean_2d");
+        assert!(boolean.is_pure);
+        assert_eq!(boolean.category, crate::types::NodeCategory::Curve);
+        assert_eq!(
+            boolean
+                .inputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type))
+                .collect::<Vec<_>>(),
+            vec![
+                ("curve_a", PinType::Curve),
+                ("curve_b", PinType::Curve),
+                ("operation", PinType::String),
+            ]
+        );
+        assert_eq!(
+            boolean.inputs[2].default_value,
+            Some(PinValue::String("union".to_string()))
+        );
+        assert_eq!(boolean.outputs.len(), 1);
+        assert_eq!(boolean.outputs[0].pin_type, PinType::CurveList);
+
+        let offset = find(&catalog, "curve.offset_2d_miter");
+        assert!(offset.is_pure);
+        assert_eq!(offset.category, crate::types::NodeCategory::Curve);
+        assert_eq!(
+            offset
+                .inputs
+                .iter()
+                .map(|p| p.default_value.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                offset.inputs[0].default_value.clone(),
+                Some(PinValue::Float(0.5)),
+                Some(PinValue::Float(4.0)),
+            ]
+        );
+
+        let section = find(&catalog, "math.section_props_2d");
+        assert!(section.is_pure);
+        assert_eq!(section.category, crate::types::NodeCategory::Math);
+        assert_eq!(
+            section
+                .outputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type))
+                .collect::<Vec<_>>(),
+            vec![
+                ("area", PinType::Float),
+                ("perimeter", PinType::Float),
+                ("centroid", PinType::Vec3),
+                ("ixx", PinType::Float),
+                ("iyy", PinType::Float),
+                ("section_modulus_x", PinType::Float),
+                ("section_modulus_y", PinType::Float),
+            ]
+        );
+
+        let shadow = find(&catalog, "curve.shadow_footprint");
+        assert!(shadow.is_pure);
+        assert_eq!(shadow.category, crate::types::NodeCategory::Curve);
+        assert_eq!(
+            shadow.inputs[1].default_value,
+            Some(PinValue::Vec3(Vec3::new(0.5, -0.5, 1.0)))
+        );
+        assert_eq!(shadow.inputs[2].default_value, Some(PinValue::Float(0.0)));
+        assert_eq!(
+            shadow
+                .outputs
+                .iter()
+                .map(|p| p.pin_type)
+                .collect::<Vec<_>>(),
+            vec![PinType::CurveList, PinType::Float]
+        );
+
+        let stair = find(&catalog, "solid.code_stair_run");
+        assert!(stair.is_pure);
+        assert_eq!(stair.category, crate::types::NodeCategory::Solid);
+        assert_eq!(
+            stair
+                .inputs
+                .iter()
+                .map(|p| p.default_value.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                Some(PinValue::Float(1.2)),
+                Some(PinValue::Float(0.17)),
+                Some(PinValue::Float(0.29)),
+                Some(PinValue::Int(12)),
+                Some(PinValue::Float(1.5)),
+            ]
+        );
+        assert_eq!(
+            stair
+                .outputs
+                .iter()
+                .map(|p| (p.id.as_str(), p.pin_type))
+                .collect::<Vec<_>>(),
+            vec![
+                ("geometry", PinType::Geometry),
+                ("blondel", PinType::Float),
+                ("compliant", PinType::Bool),
+            ]
+        );
     }
 }

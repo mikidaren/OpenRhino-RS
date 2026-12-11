@@ -777,7 +777,12 @@ impl<'a> Evaluator<'a> {
             | "nurbs.offset_curve"
             | "nurbs.iso_curve"
             | "nurbs.curvature_sample"
-            | "transform.orient" => {
+            | "transform.orient"
+            | "curve.boolean_2d"
+            | "curve.offset_2d_miter"
+            | "math.section_props_2d"
+            | "curve.shadow_footprint"
+            | "solid.code_stair_run" => {
                 self.diagnose(
                     Some(&node.id),
                     "warning",
