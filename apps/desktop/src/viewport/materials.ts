@@ -25,6 +25,7 @@ import {
 } from "./constants";
 import { applyUvMapping, buildMappingWidget } from "./uvMapping";
 import type { UvMappingMode } from "./uvMapping";
+import { attachSurfaceFinish } from "./surfaceFinish";
 
 export type { UvMappingMode } from "./uvMapping";
 
@@ -178,6 +179,23 @@ export function buildSceneMesh(args: {
       ? clamp01(mesh.metalness)
       : undefined;
 
+  /* Shaded/Rendered share one surface resolution: clamped finite custom
+     override > authored mesh PBR > a real (non-default) authored preset >
+     matte (.8 / 0 / 1). `getArchMaterial` is total — an unknown or missing id
+     falls back to the synthetic "default" placeholder, which is not a real
+     preset: it supplies no PBR and never overrides the authored mesh colour.
+     Other display modes skip this resolution entirely. */
+  const surfaceMode = displayMode === "shaded" || displayMode === "rendered";
+  const archDef = surfaceMode ? getArchMaterial(archProps?.materialId) : undefined;
+  const preset = archDef !== undefined && archDef.id !== "default" ? archDef : undefined;
+  const finiteOrUndefined = (value: number | undefined): number | undefined =>
+    typeof value === "number" && Number.isFinite(value) ? clamp01(value) : undefined;
+  const customRoughness = surfaceMode ? finiteOrUndefined(archProps?.customRoughness) : undefined;
+  const customMetalness = surfaceMode ? finiteOrUndefined(archProps?.customMetalness) : undefined;
+  const customOpacity = surfaceMode ? finiteOrUndefined(archProps?.customOpacity) : undefined;
+  const customColor =
+    surfaceMode && archProps?.customColor ? parseColorSafe(archProps.customColor, 0xffffff) : undefined;
+
   let color = baseColor.clone();
   let roughness = 0.52;
   let metalness = 0.22;
@@ -208,17 +226,20 @@ export function buildSceneMesh(args: {
     roughness = 0.4;
     metalness = 0.05;
   } else if (displayMode === "shaded") {
-    /* Real-time shaded view honours mesh-authored PBR (arch presets are a
-       Rendered-mode concept). Translucent meshes (curtain-wall glass,
-       skylights, railings) render transparent in WebGL. */
-    if (meshRoughness !== undefined) roughness = meshRoughness;
-    if (meshMetalness !== undefined) metalness = meshMetalness;
-    if (typeof mesh.opacity === "number" && mesh.opacity < 0.99) {
+    /* Fast architectural shading: unassigned/opaque meshes read as matte
+       massing (0.8 / 0). Finite authored mesh PBR wins over a meaningful
+       (non-default) arch preset; the authored mesh colour is kept unless a
+       custom colour is set. Transparency follows the effective opacity. */
+    roughness = customRoughness ?? meshRoughness ?? preset?.roughness ?? 0.8;
+    metalness = customMetalness ?? meshMetalness ?? preset?.metalness ?? 0;
+    opacity = customOpacity ?? meshOpacity ?? preset?.opacity ?? 1;
+    if (customColor) color = customColor;
+    if (opacity < 1) {
       transparent = true;
-      opacity = Math.max(0.08, Math.min(0.98, mesh.opacity));
+      opacity = Math.max(0.08, Math.min(0.98, opacity));
       depthWrite = false;
-    } else if (meshOpacity !== undefined) {
-      opacity = meshOpacity;
+    } else {
+      opacity = 1;
     }
     /* Architectural soft shadows: solid shaded geometry casts crisp sun
        shadows onto ground plazas, while scientific heatmaps (vertex colors)
@@ -226,32 +247,33 @@ export function buildSceneMesh(args: {
     castShadow = !useVertexColors;
     receiveShadow = true;
   } else if (displayMode === "rendered") {
-    /* PBR Architectural Render: per-object arch material + real sun shadows. */
-    let archDef: ReturnType<typeof getArchMaterial> | undefined;
-    try {
-      archDef = getArchMaterial(archProps?.materialId);
-    } catch {
-      archDef = undefined;
-    }
-    /* Precedence: explicit archProps custom overrides win, then mesh-authored
-       PBR (Rust glass/metal), then the arch material preset, then defaults.
-       (archProps is auto-populated for every mesh, so letting the generic
-       preset beat mesh PBR would make mesh.opacity/roughness/metalness dead.) */
-    roughness = archProps?.customRoughness ?? meshRoughness ?? archDef?.roughness ?? 0.34;
-    metalness = archProps?.customMetalness ?? meshMetalness ?? archDef?.metalness ?? 0.04;
-    opacity = archProps?.customOpacity ?? meshOpacity ?? archDef?.opacity ?? 1;
-    transparent = Boolean(archDef?.transparent) || opacity < 1;
-    if (opacity < 1) {
-      transparent = true;
+    /* PBR Architectural Render. Precedence: explicit custom settings, then
+       finite authored mesh PBR, then a meaningful arch preset, then matte
+       architectural defaults. Transparency derives from the effective
+       opacity, never from a preset's `transparent` flag (so an explicit
+       opaque override stays opaque). */
+    roughness = customRoughness ?? meshRoughness ?? preset?.roughness ?? 0.8;
+    metalness = customMetalness ?? meshMetalness ?? preset?.metalness ?? 0;
+    opacity = customOpacity ?? meshOpacity ?? preset?.opacity ?? 1;
+    transparent = opacity < 1;
+    if (transparent) {
       opacity = Math.max(0.08, Math.min(0.98, opacity));
       depthWrite = false;
+    } else {
+      opacity = 1;
     }
-    if (archProps?.customColor) {
-      color = parseColorSafe(archProps.customColor, 0xffffff);
-    } else if (archProps && archDef) {
-      color = parseColorSafe(archDef.color, 0xffffff);
+    const hasAuthoredMeshPbr =
+      meshRoughness !== undefined || meshMetalness !== undefined || meshOpacity !== undefined;
+    const [red, green, blue] = mesh.color;
+    const meshRgb = (red << 16) | (green << 8) | blue;
+    const presetRgb = preset ? Number.parseInt(preset.color.slice(1), 16) : undefined;
+    if (customColor) {
+      color = customColor;
+    } else if (preset && (!hasAuthoredMeshPbr || meshRgb === presetRgb)) {
+      color = parseColorSafe(preset.color, 0xffffff);
     }
-    /* Without arch props, keep the mesh/layer colour but take PBR response. */
+    /* Default/generic placeholder presets keep the authored mesh colour.
+       Without arch props the mesh/layer colour also supplies the tint. */
     castShadow = true;
     receiveShadow = true;
   } else if (displayMode === "arctic") {
@@ -347,9 +369,27 @@ export function buildSceneMesh(args: {
         polygonOffsetFactor,
         polygonOffsetUnits,
         vertexColors: useVertexColors,
+        /* Vertex heatmaps use a white color multiplier (set above) and must
+           not be tone-mapped, so ACES shading can't shift analysis colors. */
+        toneMapped: !useVertexColors,
         emissive: isSelected ? new THREE.Color(SELECTION_YELLOW) : new THREE.Color(0x000000),
         emissiveIntensity: isSelected ? 0.22 : 0,
       });
+  /* Rendered-only surface finish: never on selection/lock feedback, scientific
+     heatmaps, translucent glass, or the generic placeholder arch material. */
+  if (
+    displayMode === "rendered" &&
+    mat instanceof THREE.MeshStandardMaterial &&
+    preset !== undefined &&
+    vcols === null &&
+    !useVertexColors &&
+    !isSelected &&
+    !isLocked &&
+    !transparent &&
+    opacity >= 1
+  ) {
+    attachSurfaceFinish(mat, preset.id);
+  }
   const threeMesh = new THREE.Mesh(geo, mat);
   threeMesh.name = mesh.name || mesh.id;
   threeMesh.userData.meshId = mesh.id;

@@ -482,10 +482,10 @@ interface SkyPalette {
 
 const SKY_PALETTES: Record<"day" | "concept" | "dusk", SkyPalette> = {
   day: {
-    zenith: [0.20, 0.42, 0.78],
-    horizon: [0.62, 0.78, 0.92],
-    ground: [0.30, 0.33, 0.36],
-    sun: [1.0, 0.95, 0.82],
+    zenith: [0.47, 0.64, 0.80],
+    horizon: [0.90, 0.93, 0.95],
+    ground: [0.75, 0.77, 0.78],
+    sun: [1.0, 0.96, 0.89],
   },
   concept: {
     zenith: [0.30, 0.40, 0.52],

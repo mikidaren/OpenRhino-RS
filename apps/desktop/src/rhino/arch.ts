@@ -264,18 +264,30 @@ function inferCategory(haystack: string): ArchCategory {
   return "Generic";
 }
 
-function inferMaterialId(category: ArchCategory, haystack: string): ArchMaterialId {
-  const s = haystack.toLowerCase();
-  if (category === "CurtainWall" || /(glass|玻璃)/.test(s)) return "glass";
-  if (/(timber|wood|木)/.test(s)) return "timber";
-  if (/(brick|砖)/.test(s)) return "brick";
-  if (/(water|pool|水)/.test(s)) return "water";
-  if (/(corten|耐候)/.test(s)) return "corten";
-  if (/(aluminum|aluminium|铝|metal|steel|钢)/.test(s)) return "aluminum";
-  if (/(travertine|洞石|stone|石材)/.test(s)) return "travertine";
-  if (/(concrete|混凝土)/.test(s)) return "concrete";
-  if (/(plaster|paint|涂料|白色)/.test(s)) return "plaster";
-  return "default";
+function materialFromText(s: string): ArchMaterialId | undefined {
+  if (!s) return undefined;
+  const text = s.toLowerCase();
+  if (/(glass|玻璃)/.test(text)) return "glass";
+  if (/(concrete|混凝土)/.test(text)) return "concrete";
+  if (/(timber|wood|glulam|胶合木|木)/.test(text)) return "timber";
+  if (/(brick|砖)/.test(text)) return "brick";
+  if (/(corten|耐候)/.test(text)) return "corten";
+  if (/(travertine|洞石|stone|石材)/.test(text)) return "travertine";
+  if (/(aluminum|aluminium|铝|metal|steel|钢|mullion|竖梃|竖框|横梃|transom|muntin)/.test(text)) return "aluminum";
+  if (/(water|pool|pond|fountain|basin|水池|水体|水面|水景|喷泉)/.test(text) || /^水$/.test(text.trim())) return "water";
+  if (/(plaster|paint|涂料|白色)/.test(text)) return "plaster";
+  return undefined;
+}
+
+function inferMaterialId(category: ArchCategory, name: string, layer: string): ArchMaterialId {
+  // The object/material name is authored explicitly; only fall back to the
+  // inherited layer, then the category, when it does not identify a material.
+  const explicit = materialFromText(name);
+  if (explicit) return explicit;
+  if (/^(default|默认|默认材质)$/.test(name.trim().toLowerCase())) return "default";
+  const inherited = materialFromText(layer);
+  if (inherited) return inherited;
+  return category === "CurtainWall" ? "glass" : "default";
 }
 
 export function defaultArchProps(mesh?: TriMeshData): ArchObjectProps {
@@ -293,8 +305,9 @@ export function defaultArchProps(mesh?: TriMeshData): ArchObjectProps {
     if (Number.isFinite(minZ)) baseOffset = minZ;
     if (Number.isFinite(maxZ)) topOffset = maxZ;
   }
-  const haystack = mesh ? `${mesh.name} ${mesh.layer}` : "";
-  const category = inferCategory(haystack);
+  const name = mesh?.name ?? "";
+  const layer = mesh?.layer ?? "";
+  const category = inferCategory(`${name} ${layer}`);
   return {
     category,
     level: "",
@@ -303,7 +316,7 @@ export function defaultArchProps(mesh?: TriMeshData): ArchObjectProps {
     mark: "",
     phase: "New Construction",
     comments: "",
-    materialId: inferMaterialId(category, haystack),
+    materialId: inferMaterialId(category, name, layer),
   };
 }
 
