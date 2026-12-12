@@ -997,12 +997,26 @@ export default function ArchInspector(props: ArchInspectorProps) {
 
           {/* --------------------------- Quick Actions --------------------------- */}
           <Section title={tr("arch.quickActions", "Quick Actions")}>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "6px" }}>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 84px), 1fr))",
+                gap: "6px",
+              }}
+            >
               {quickActions.map((action) => (
                 <button
                   key={action.label}
                   type="button"
-                  style={S.btn}
+                  style={{
+                    ...S.btn,
+                    minWidth: 0,
+                    padding: "5px 4px",
+                    whiteSpace: "normal",
+                    overflowWrap: "break-word",
+                    textAlign: "center",
+                    lineHeight: 1.25,
+                  }}
                   onClick={() => onRunCommand(action.command)}
                   aria-label={action.label}
                 >

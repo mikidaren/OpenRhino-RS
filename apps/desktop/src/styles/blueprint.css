@@ -308,6 +308,7 @@ body.bp-scrubbing * { cursor: ew-resize !important; user-select: none !important
   border-radius: 10px;
   box-shadow: var(--shadow-pop), var(--ring);
   overflow: hidden;
+  overscroll-behavior: contain;
   z-index: 60;
 }
 .bp-menu__search {
@@ -332,6 +333,7 @@ body.bp-scrubbing * { cursor: ew-resize !important; user-select: none !important
 .bp-palette__chips,
 .bp-palette-chips {
   display: flex !important;
+  flex: none !important;
   flex-wrap: wrap !important;
   gap: 4px !important;
   padding: 6px 8px !important;
@@ -389,7 +391,7 @@ body.bp-scrubbing * { cursor: ew-resize !important; user-select: none !important
   border: none; background: transparent; color: var(--text-2);
 }
 .bp-menu__close:hover, .fc-icon-btn:hover { background: var(--bg-4); color: var(--text-0); }
-.bp-menu__list { overflow-y: auto; min-height: 0; }
+.bp-menu__list { flex: 1 1 auto; overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
 .bp-menu__group { display: block; }
 .bp-menu__group-title {
   position: sticky; top: 0; z-index: 1;

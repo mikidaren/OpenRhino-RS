@@ -631,3 +631,11 @@ body.split-dragging { user-select: none; }
   max-width: 100%;
 }
 
+.app > .command-bar,
+.app > .rhino-top-toolbar,
+.app > .rhino-status-bar,
+.workspace > .right-dock,
+.workspace > .right-rail {
+  zoom: var(--tomo-ui-scale, 1);
+}
+

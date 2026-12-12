@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import {
   Axis3d,
   FolderOpen,
@@ -113,15 +114,42 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
   const tr = (key: string, fallback?: string): string => t(lang, key, fallback);
 
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
+  const [modeMenuPos, setModeMenuPos] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
   const modeMenuRef = useRef<HTMLDivElement | null>(null);
+  const modeMenuPortalRef = useRef<HTMLDivElement | null>(null);
   const activeModeSpec = DISPLAY_MODES.find((m) => m.mode === displayMode) ?? DISPLAY_MODES[0];
   const ActiveModeIcon = activeModeSpec.icon;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!modeMenuOpen) return;
+    const reposition = () => {
+      const anchor = modeMenuRef.current;
+      if (!anchor) return;
+      const rect = anchor.getBoundingClientRect();
+      const menu = modeMenuPortalRef.current;
+      const width = menu?.offsetWidth ?? 136;
+      const estimatedHeight = Math.min(320, DISPLAY_MODES.length * 22 + 8);
+      const height = Math.min(320, menu?.offsetHeight ?? estimatedHeight);
+      const clamp = (v: number, max: number) => Math.max(8, Math.min(v, max));
+      const left = clamp(rect.right - width, window.innerWidth - width - 8);
+      const spaceBelow = window.innerHeight - rect.bottom - 3 - 8;
+      const spaceAbove = rect.top - 3 - 8;
+      const below = height <= spaceBelow || spaceBelow >= spaceAbove;
+      const top = below ? rect.bottom + 3 : Math.max(8, rect.top - height - 3);
+      setModeMenuPos({
+        left,
+        top,
+        maxHeight: Math.max(80, Math.min(320, window.innerHeight - top - 8)),
+      });
+    };
+    reposition();
+    const raf = requestAnimationFrame(reposition);
+    window.addEventListener("resize", reposition);
+    window.addEventListener("scroll", reposition, true);
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
-      if (target && modeMenuRef.current?.contains(target)) return;
+      if (!target) return;
+      if (modeMenuRef.current?.contains(target) || modeMenuPortalRef.current?.contains(target)) return;
       setModeMenuOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
@@ -130,6 +158,9 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKey, true);
     return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("resize", reposition);
+      window.removeEventListener("scroll", reposition, true);
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKey, true);
     };
@@ -274,13 +305,16 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
               {activeModeSpec.command}
               <span aria-hidden="true" style={{ fontSize: 8, opacity: 0.7 }}>▾</span>
             </button>
-            {modeMenuOpen && (
+            {modeMenuOpen && createPortal(
               <div
+                ref={modeMenuPortalRef}
                 role="menu"
                 aria-label={tr("ribbon.displayModeAria", "Display mode")}
                 style={{
-                  position: "absolute", right: 0, top: "100%", zIndex: 90, minWidth: 136,
-                  marginTop: 3, padding: 3,
+                  position: "fixed", left: modeMenuPos?.left ?? 8, top: modeMenuPos?.top ?? 8,
+                  zIndex: 1000, minWidth: 136,
+                  maxHeight: modeMenuPos?.maxHeight ?? 320, overflowY: "auto",
+                  padding: 3,
                   background: "#141922", border: "1px solid #2e3744", borderRadius: 6,
                   boxShadow: "0 10px 28px rgba(0, 0, 0, 0.55)",
                 }}
@@ -312,7 +346,8 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                     </button>
                   );
                 })}
-              </div>
+              </div>,
+              document.body,
             )}
           </div>
           <div style={{ display: "flex", gap: 3 }}>

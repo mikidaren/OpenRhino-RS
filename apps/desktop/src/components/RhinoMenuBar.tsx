@@ -28,6 +28,8 @@ interface MenuItemSpec {
   action?: MenuAction;
   shortcut?: string;
   divider?: boolean;
+  /** Inline disclosure drawer grouping (File menu only). */
+  group?: "import" | "export";
 }
 
 interface MenuSpec {
@@ -45,23 +47,23 @@ const MENUS: MenuSpec[] = [
     items: [
       { en: "New", zh: "新建", command: "New", shortcut: "Ctrl+N" },
       { en: "Open", zh: "打开", command: "Import", shortcut: "Ctrl+O" },
-      { en: "Import", zh: "导入", command: "Import" },
+      { en: "Import", zh: "导入", command: "Import", group: "import" },
       { en: "Save", zh: "保存", command: "Save", shortcut: "Ctrl+S" },
-      { en: "Export STEP", zh: "导出 STEP", command: "ExportSTEP" },
-      { en: "Export OBJ", zh: "导出 OBJ", command: "ExportOBJ" },
-      { en: "Export STL", zh: "导出 STL", command: "ExportSTL" },
-      { en: "Export IGES", zh: "导出 IGES", command: "ExportIGES" },
-      { en: "Export DXF", zh: "导出 DXF", command: "ExportDXF" },
-      { en: "Export glTF", zh: "导出 glTF", command: "ExportGLTF" },
-      { en: "Export GLB", zh: "导出 GLB", command: "ExportGLB" },
-      { en: "Export PLY", zh: "导出 PLY", command: "ExportPLY" },
-      { en: "Export SVG", zh: "导出 SVG", command: "ExportSVG" },
-      { en: "Export PDF", zh: "导出 PDF", command: "ExportPDF" },
-      { en: "Export 3DM", zh: "导出 3DM", command: "Export3DM" },
-      { en: "Import DXF", zh: "导入 DXF", command: "ImportDXF" },
-      { en: "Import PLY", zh: "导入 PLY", command: "ImportPLY" },
-      { en: "Import CAD (.dxf / .dwg)…", zh: "导入 CAD (.dxf / .dwg)…", action: "importCad" },
-      { en: "Export CAD (.dxf)…", zh: "导出 CAD (.dxf)…", action: "exportCad" },
+      { en: "Export STEP", zh: "导出 STEP", command: "ExportSTEP", group: "export" },
+      { en: "Export OBJ", zh: "导出 OBJ", command: "ExportOBJ", group: "export" },
+      { en: "Export STL", zh: "导出 STL", command: "ExportSTL", group: "export" },
+      { en: "Export IGES", zh: "导出 IGES", command: "ExportIGES", group: "export" },
+      { en: "Export DXF", zh: "导出 DXF", command: "ExportDXF", group: "export" },
+      { en: "Export glTF", zh: "导出 glTF", command: "ExportGLTF", group: "export" },
+      { en: "Export GLB", zh: "导出 GLB", command: "ExportGLB", group: "export" },
+      { en: "Export PLY", zh: "导出 PLY", command: "ExportPLY", group: "export" },
+      { en: "Export SVG", zh: "导出 SVG", command: "ExportSVG", group: "export" },
+      { en: "Export PDF", zh: "导出 PDF", command: "ExportPDF", group: "export" },
+      { en: "Export 3DM", zh: "导出 3DM", command: "Export3DM", group: "export" },
+      { en: "Import DXF", zh: "导入 DXF", command: "ImportDXF", group: "import" },
+      { en: "Import PLY", zh: "导入 PLY", command: "ImportPLY", group: "import" },
+      { en: "Import CAD (.dxf / .dwg)…", zh: "导入 CAD (.dxf / .dwg)…", action: "importCad", group: "import" },
+      { en: "Export CAD (.dxf)…", zh: "导出 CAD (.dxf)…", action: "exportCad", group: "export" },
       { en: "", zh: "", divider: true },
       { en: "Options…", zh: "选项…", action: "options", shortcut: "Ctrl+," },
     ],
@@ -379,13 +381,54 @@ const MENUS: MenuSpec[] = [
   },
 ];
 
+type MenuGroup = NonNullable<MenuItemSpec["group"]>;
+
+type MenuEntry =
+  | { kind: "divider"; key: string }
+  | { kind: "group"; group: MenuGroup; members: MenuItemSpec[] }
+  | { kind: "item"; item: MenuItemSpec };
+
+const GROUP_LABELS: Record<MenuGroup, { en: string; zh: string }> = {
+  import: { en: "Import", zh: "导入" },
+  export: { en: "Export", zh: "导出" },
+};
+
+function buildMenuEntries(menu: MenuSpec): MenuEntry[] {
+  const grouped = new Map<MenuGroup, MenuItemSpec[]>();
+  menu.items.forEach((item) => {
+    if (item.group) grouped.set(item.group, [...(grouped.get(item.group) ?? []), item]);
+  });
+  const seen = new Set<MenuGroup>();
+  const entries: MenuEntry[] = [];
+  menu.items.forEach((item, index) => {
+    if (item.divider) {
+      entries.push({ kind: "divider", key: `divider-${menu.id}-${index}` });
+      return;
+    }
+    if (item.group) {
+      if (seen.has(item.group)) return;
+      seen.add(item.group);
+      entries.push({ kind: "group", group: item.group, members: grouped.get(item.group) ?? [] });
+      return;
+    }
+    entries.push({ kind: "item", item });
+  });
+  return entries;
+}
+
 export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
   const { onRunCommand, onOpenOptions, onOpenShortcuts, onImportCad, onExportCad, language, blueprintOpen, onToggleBlueprint, rightSlot } = props;
   const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
   const [openId, setOpenId] = useState<string | null>(null);
   const [productUpdatesOpenRequest, setProductUpdatesOpenRequest] = useState(0);
   const [menuAnchor, setMenuAnchor] = useState<{ id: string; top: number; left: number } | null>(null);
+  const [openGroup, setOpenGroup] = useState<"import" | "export" | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
+
+  // Reset any open disclosure drawer whenever the menu changes or closes.
+  useEffect(() => {
+    setOpenGroup(null);
+  }, [openId]);
 
   useEffect(() => {
     if (!openId) return;
@@ -443,6 +486,50 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
 
   const isChecked = (item: MenuItemSpec): boolean => item.action === "blueprint" && Boolean(blueprintOpen);
 
+  const renderItem = (item: MenuItemSpec, indented = false): JSX.Element => (
+    <button
+      key={`${item.en}-${item.command ?? item.action ?? ""}`}
+      type="button"
+      role="menuitem"
+      className="rhino-menu__item"
+      style={indented ? { paddingLeft: 26 } : undefined}
+      onClick={() => activate(item)}
+    >
+      <span className="rhino-menu__item-check" aria-hidden="true">
+        {isChecked(item) ? "✓" : ""}
+      </span>
+      <span className="rhino-menu__item-label">{lang === "zh-CN" ? item.zh : item.en}</span>
+      {item.shortcut && <span className="rhino-menu__item-shortcut">{item.shortcut}</span>}
+    </button>
+  );
+
+  const renderGroup = (group: MenuGroup, members: MenuItemSpec[], menuId: string): JSX.Element[] => {
+    const isOpen = openGroup === group;
+    const label = GROUP_LABELS[group][lang === "zh-CN" ? "zh" : "en"];
+    return [
+      <button
+        key={`group-${menuId}-${group}`}
+        type="button"
+        role="menuitem"
+        aria-haspopup="menu"
+        aria-expanded={isOpen}
+        className={`rhino-menu__item rhino-menu__item--group${isOpen ? " is-open" : ""}`}
+        onClick={() => setOpenGroup(isOpen ? null : group)}
+      >
+        <span className="rhino-menu__item-check" aria-hidden="true" />
+        <span className="rhino-menu__item-label">{label}</span>
+        <span
+          className="rhino-menu__item-shortcut"
+          aria-hidden="true"
+          style={{ display: "inline-block", transform: isOpen ? "rotate(90deg)" : "none" }}
+        >
+          ▸
+        </span>
+      </button>,
+      ...(isOpen ? members.map((member) => renderItem(member, true)) : []),
+    ];
+  };
+
   const anchorFor = (id: string, el: HTMLElement): { id: string; top: number; left: number } => {
     const rect = el.getBoundingClientRect();
     const vw = window.innerWidth || rect.left + 216;
@@ -459,6 +546,7 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
       {MENUS.map((menu) => {
         const open = openId === menu.id;
         const label = lang === "zh-CN" ? menu.zh : menu.en;
+        const entries = open ? buildMenuEntries(menu) : [];
         return (
           <div key={menu.id} className="rhino-menu">
             <button
@@ -490,36 +578,30 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
                 className="rhino-menu__dropdown"
                 role="menu"
                 aria-label={label}
-                style={
-                  menuAnchor?.id === menu.id
+                style={{
+                  ...(menuAnchor?.id === menu.id
                     ? { position: "fixed" as const, top: menuAnchor.top, left: menuAnchor.left }
-                    : undefined
-                }
+                    : null),
+                  maxHeight: "min(70vh, 560px)",
+                  overflowY: "auto" as const,
+                }}
               >
-                {menu.items.map((item, itemIndex) =>
-                  item.divider ? (
-                    <div
-                      key={`divider-${menu.id}-${itemIndex}`}
-                      role="separator"
-                      aria-hidden="true"
-                      style={{ height: 1, background: "rgba(255,255,255,0.16)", margin: "5px 8px" }}
-                    />
-                  ) : (
-                  <button
-                    key={`${item.en}-${item.command ?? item.action ?? ""}`}
-                    type="button"
-                    role="menuitem"
-                    className="rhino-menu__item"
-                    onClick={() => activate(item)}
-                  >
-                    <span className="rhino-menu__item-check" aria-hidden="true">
-                      {isChecked(item) ? "✓" : ""}
-                    </span>
-                    <span className="rhino-menu__item-label">{lang === "zh-CN" ? item.zh : item.en}</span>
-                    {item.shortcut && <span className="rhino-menu__item-shortcut">{item.shortcut}</span>}
-                  </button>
-                  ),
-                )}
+                {entries.map((entry) => {
+                  if (entry.kind === "divider") {
+                    return (
+                      <div
+                        key={entry.key}
+                        role="separator"
+                        aria-hidden="true"
+                        style={{ height: 1, background: "rgba(255,255,255,0.16)", margin: "5px 8px" }}
+                      />
+                    );
+                  }
+                  if (entry.kind === "group") {
+                    return renderGroup(entry.group, entry.members, menu.id);
+                  }
+                  return renderItem(entry.item);
+                })}
               </div>
             )}
           </div>

@@ -1961,6 +1961,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const el = containerRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
+      if (e.target instanceof Element && e.target.closest(".bp-menu")) return;
       e.preventDefault();
       const rect = el.getBoundingClientRect();
       const next = computeWheelZoom(
