@@ -19,7 +19,11 @@
 | [![潮汐大厅](apps/desktop/public/gallery/tidal_hall.webp)](apps/desktop/public/gallery/tidal_hall.blueprint.json) | [![云阶双塔](apps/desktop/public/gallery/sky_terraces.webp)](apps/desktop/public/gallery/sky_terraces.blueprint.json) |
 | 起伏的木构屋盖 · [Blueprint](apps/desktop/public/gallery/tidal_hall.blueprint.json) | 退台与空中连桥 · [Blueprint](apps/desktop/public/gallery/sky_terraces.blueprint.json) |
 
-[早期案例存档](examples) · [Rhino 6 对齐记录](docs/RHINO6_CORE_ALIGNMENT_MATRIX.md) · [Rhino 9 对齐记录](docs/RHINO9_FULL_ALIGNMENT_MATRIX.md)
+| Voronoi 展亭 | 塔楼核心筒平面 | 交通枢纽大厅人流 |
+|:---|:---|:---|
+| ![Voronoi 展亭](apps/desktop/public/gallery/voronoi_pavilion.webp) | ![塔楼核心筒平面](apps/desktop/public/gallery/tower_core_plan.webp) | ![交通枢纽大厅人流](apps/desktop/public/gallery/transit_concourse_crowd.webp) |
+
+[在网页查看全部 20 个案例](https://mikidaren.github.io/OpenRhino-RS/) · [早期案例存档](examples) · [Rhino 6 对齐记录](docs/RHINO6_CORE_ALIGNMENT_MATRIX.md) · [Rhino 9 对齐记录](docs/RHINO9_FULL_ALIGNMENT_MATRIX.md)
 
 ## 运行项目 · Quickstart
 
