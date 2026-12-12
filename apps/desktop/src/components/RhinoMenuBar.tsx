@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import type { AppLanguage } from "../i18n/index";
 import { t } from "../i18n/index";
 import type { ShowcaseId } from "../core/blueprint/showcase";
+import { ProductUpdates } from "./ProductUpdates";
 
 export interface RhinoMenuBarProps {
   onRunCommand: (cmd: string) => void;
@@ -23,7 +24,7 @@ export interface RhinoMenuBarProps {
   rightSlot?: ReactNode;
 }
 
-type MenuAction = "options" | "freecad" | "shortcuts" | "blueprint" | "gallery" | "importCad" | "exportCad";
+type MenuAction = "options" | "freecad" | "shortcuts" | "blueprint" | "gallery" | "importCad" | "exportCad" | "productUpdates";
 
 interface MenuItemSpec {
   en: string;
@@ -69,6 +70,8 @@ const MENUS: MenuSpec[] = [
       { en: "Export CAD (.dxf)…", zh: "导出 CAD (.dxf)…", action: "exportCad" },
       { en: "", zh: "", divider: true },
       { en: "Showcase Gallery", zh: "案例画廊", action: "gallery" },
+      { en: "Tidal Hall", zh: "潮汐大厅", showcase: "tidal_hall" },
+      { en: "Sky Terraces", zh: "云阶双塔", showcase: "sky_terraces" },
       { en: "Harbin Opera House (PBR Glass)", zh: "哈尔滨大剧院 (透明玻璃)", showcase: "harbin", command: "ShowcaseHarbin" },
       { en: "Showcase: Kinetic Stadium", zh: "案例：可动表皮体育场", showcase: "kinetic", command: "ShowcaseKinetic" },
       { en: "Showcase: Modernist Slab (Unité)", zh: "案例：现代主义集合住宅", showcase: "unite", command: "ShowcaseUnite" },
@@ -393,6 +396,7 @@ const MENUS: MenuSpec[] = [
     zh: "帮助",
     items: [
       { en: "Rhino Help", zh: "Rhino 帮助", command: "Help", shortcut: "F1" },
+      { en: "TOMO3D updates & progress", zh: "TOMO3D 更新日志与进度", action: "productUpdates" },
       { en: "Keyboard Shortcuts", zh: "键盘快捷键", action: "shortcuts" },
       { en: "Rhino Options…", zh: "Rhino 选项…", action: "options", shortcut: "Ctrl+," },
     ],
@@ -403,6 +407,7 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
   const { onRunCommand, onLoadShowcase, onOpenOptions, onOpenGallery, onOpenFreeCad, onOpenShortcuts, onImportCad, onExportCad, language, blueprintOpen, onToggleBlueprint, rightSlot } = props;
   const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
   const [openId, setOpenId] = useState<string | null>(null);
+  const [productUpdatesOpenRequest, setProductUpdatesOpenRequest] = useState(0);
   const [menuAnchor, setMenuAnchor] = useState<{ id: string; top: number; left: number } | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
 
@@ -459,6 +464,12 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
     if (item.action === "exportCad") {
       if (onExportCad) onExportCad();
       else onRunCommand("ExportCAD");
+      return;
+    }
+    if (item.action === "productUpdates") {
+      // Same dialog as the brand button, reachable at any width (the brand
+      // is CSS-hidden under 920px). Counter bump = open request.
+      setProductUpdatesOpenRequest((n) => n + 1);
       return;
     }
     if (item.showcase) {
@@ -555,9 +566,7 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
       })}
       <span className="rhino-menu-bar__spacer" />
       {rightSlot ? <div className="rhino-menu-bar__right-slot">{rightSlot}</div> : null}
-      <span className="rhino-menu-bar__brand" title={t(lang, "app.brand", "TOMO3D")}>
-        TOMO3D · 图谋
-      </span>
+      <ProductUpdates language={lang} openRequest={productUpdatesOpenRequest} />
     </div>
   );
 }

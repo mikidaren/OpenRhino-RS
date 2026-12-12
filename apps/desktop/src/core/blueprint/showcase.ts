@@ -33,7 +33,9 @@ export type ShowcaseId =
   | "concert_hall_acoustics"
   | "fifteen_min_district"
   | "kinetic_facade_tower"
-  | "transit_concourse_crowd";
+  | "transit_concourse_crowd"
+  | "tidal_hall"
+  | "sky_terraces";
 
 /* ------------------------------------------------------------------ */
 /* Tiny graph builder so the four demos stay terse and wire-safe      */
@@ -1810,6 +1812,225 @@ export function buildTransitConcourseCrowdShowcase(): BlueprintGraph {
   );
 }
 
+/* ===================================================================== */
+/* 19. Tidal Hall / 潮汐大厅: waterfront concert pavilion                 */
+/*     (double-wave timber portal ribs over a glazed hall on stepped     */
+/*      pale-stone plinth with water edge; RibDepth_m -> rib beams)      */
+/* ===================================================================== */
+
+export function buildTidalHallShowcase(): BlueprintGraph {
+  const b = createBuilder();
+  const vps: string[] = [];
+  const box = (
+    id: string, label: string, layer: string, rgb: [number, number, number],
+    w: number, d: number, h: number, x: number, y: number, z: number,
+  ): string => {
+    b.node(id, "solid.box", 600, null, {
+      width: fv(w), depth: fv(d), height: fv(h), center: vecPin(x, y, z),
+    });
+    const vp = `vp_${id}`;
+    vps.push(viewport(b, vp, 1800, label, label, layer, rgb[0], rgb[1], rgb[2]));
+    b.wire(id, "geometry", vp, "geometry");
+    return id;
+  };
+
+  // Slider wired DIRECTLY to every rib beam's depth (its Y span): the
+  // portal overhang past the glazed volume grows/shrinks with RibDepth_m.
+  b.node("rib_depth", "input.float_slider", 300, "RibDepth_m", {
+    value: fv(17.5), min: fv(14.5), max: fv(20),
+  });
+
+  const floor = 1.8; // top of the upper plinth tier
+  const timber: [number, number, number] = [172, 118, 74];
+
+  // Site, teal water edge, and three stepped pale-stone plinth tiers.
+  box("ground", "WaterfrontGround", "Site", [168, 175, 160], 76, 38, 0.3, 0, 0, -0.15);
+  box("water_edge", "WaterEdge", "Waterfront", [62, 148, 168], 70, 4, 0.22, 0, -16.5, 0.11);
+  box("plinth_low", "PlinthLow", "Plinth", [205, 198, 182], 64, 28, 0.7, 0, 0, 0.35);
+  box("plinth_mid", "PlinthMid", "Plinth", [213, 206, 190], 60, 22, 0.6, 0, 0, 1.0);
+  box("plinth_up", "PlinthUpper", "Plinth", [220, 213, 197], 56, 18.5, 0.5, 0, 0, 1.55);
+  box("front_deck", "TimberDeckTerrace", "Landscape", [150, 105, 70], 52, 2.2, 0.12, 0, -8, floor + 0.06);
+  // Warm inner hall core, seen through the gaps between glass panes.
+  box("inner_core", "InnerHallCore", "Architecture", [146, 102, 68], 46, 10.6, 4, 0, 0, floor + 2);
+
+  // Glazed volume: 12 alternating front/back panes per side + end walls.
+  for (let i = 0; i < 12; i += 1) {
+    const x = -22 + i * 4;
+    const pane: [number, number, number] = i % 2 ? [110, 170, 190] : [128, 186, 202];
+    box(`glass_f${i}`, `GlassFront${i + 1}`, "Glazing", pane, 3.8, 0.18, 4.4, x, -6.4, floor + 2.2);
+    box(`glass_b${i}`, `GlassBack${i + 1}`, "Glazing", pane, 3.8, 0.18, 4.4, x, 6.4, floor + 2.2);
+  }
+  box("glass_west", "GlassWestEnd", "Glazing", [120, 178, 196], 0.18, 12.8, 4.4, -23.9, 0, floor + 2.2);
+  box("glass_east", "GlassEastEnd", "Glazing", [120, 178, 196], 0.18, 12.8, 4.4, 23.9, 0, floor + 2.2);
+
+  // Entrance: dark door panel under a slim canopy on posts (centre rib
+  // post at x=0 divides the doorway behind it).
+  box("entrance_door", "EntranceDoor", "Entrance", [72, 58, 46], 3.8, 0.3, 3.4, 0, -6.55, floor + 1.7);
+  box("entrance_canopy", "EntranceCanopy", "Entrance", [196, 150, 104], 7, 3, 0.18, 0, -8.2, floor + 3.2);
+  box("canopy_post_l", "CanopyPostL", "Entrance", timber, 0.22, 0.22, 3.11, -3.2, -9.3, floor + 1.555);
+  box("canopy_post_r", "CanopyPostR", "Entrance", timber, 0.22, 0.22, 3.11, 3.2, -9.3, floor + 1.555);
+
+  // 13 timber portal ribs: paired posts + spanning beam. Heights follow a
+  // double wave (two humps, valleys at both ends and centre) in builder code.
+  const wave = (i: number): number => 7.4 - 1.55 * Math.cos(4 * Math.PI * (i / 12));
+  for (let i = 0; i < 13; i += 1) {
+    const x = -27 + i * 4.5;
+    const h = wave(i);
+    box(`rib_post_s${i}`, `RibPostS${i + 1}`, "TimberRibs", timber, 0.55, 0.55, h, x, -7, floor + h / 2);
+    box(`rib_post_n${i}`, `RibPostN${i + 1}`, "TimberRibs", timber, 0.55, 0.55, h, x, 7, floor + h / 2);
+    const beam = box(`rib_beam${i}`, `RibBeam${i + 1}`, "TimberRibs", timber, 0.55, 17.5, 0.55, x, 0, floor + h + 0.275);
+    b.wire("rib_depth", "value", beam, "depth");
+  }
+
+  // Stepped double-wave roof segments sit in the bays between ribs, levelled
+  // to the lower neighbouring beam so exposed rib beams read in the joints.
+  for (let i = 0; i < 12; i += 1) {
+    const bottom = floor + Math.min(wave(i), wave(i + 1)) + 0.55;
+    box(`wave_roof${i}`, `WaveRoof${i + 1}`, "Roof", [210, 184, 140], 3.9, 17.8, 0.32, -24.75 + i * 4.5, 0, bottom + 0.16);
+  }
+
+  b.execChain(vps);
+  return toGraph(
+    "showcase_tidal_hall",
+    "Tidal Hall / 潮汐大厅 — long waterfront concert pavilion: 13 warm-timber portal ribs step in a double-wave profile over a glazed hall and warm inner core, on a stepped pale-stone plinth with teal water edge. RibDepth_m (14.5..20 m) is wired directly to every rib beam depth.",
+    b,
+  );
+}
+
+/* ===================================================================== */
+/* 20. Sky Terraces / 云阶双塔: twin staggered terraced towers            */
+/*     (dark glass cores, light cantilever slabs, planted balconies,     */
+/*      skybridge, shared podium; BalconyWidth_m -> balcony widths)      */
+/* ===================================================================== */
+
+export function buildSkyTerracesShowcase(): BlueprintGraph {
+  const b = createBuilder();
+  const vps: string[] = [];
+  const box = (
+    id: string, label: string, layer: string, rgb: [number, number, number],
+    w: number, d: number, h: number, x: number, y: number, z: number,
+  ): string => {
+    b.node(id, "solid.box", 600, null, {
+      width: fv(w), depth: fv(d), height: fv(h), center: vecPin(x, y, z),
+    });
+    const vp = `vp_${id}`;
+    vps.push(viewport(b, vp, 1800, label, label, layer, rgb[0], rgb[1], rgb[2]));
+    b.wire(id, "geometry", vp, "geometry");
+    return id;
+  };
+
+  // Slider wired DIRECTLY to every balcony width (and its planter, which
+  // sits on the balcony front edge and follows the same span).
+  b.node("balcony_width", "input.float_slider", 300, "BalconyWidth_m", {
+    value: fv(8), min: fv(5), max: fv(11),
+  });
+
+  const base = 2.2; // top of the shared upper podium
+
+  // Site, two-tier shared podium, dark lobby band, entrance canopy + step.
+  box("ground", "SiteGround", "Site", [176, 182, 170], 80, 56, 0.3, 0, 0, -0.15);
+  box("podium_low", "PodiumLow", "Podium", [203, 198, 186], 62, 34, 1.2, 0, 0, 0.6);
+  box("podium_up", "PodiumUpper", "Podium", [214, 209, 197], 54, 28, 1.0, 0, 0, 1.7);
+  box("lobby", "PodiumLobbyGlass", "Glazing", [52, 78, 94], 38, 19, 2.7, 0, 0, base + 1.35);
+  box("entrance_step", "EntranceStep", "Podium", [210, 205, 193], 14, 1.6, 0.6, 0, -17.8, 0.3);
+  box("entrance_canopy", "EntranceCanopy", "Entrance", [232, 230, 220], 16, 5, 0.25, 0, -12, 5.2);
+  box("canopy_post_l", "CanopyPostL", "Entrance", [70, 80, 90], 0.25, 0.25, 2.875, -6.5, -13.8, base + 1.4375);
+  box("canopy_post_r", "CanopyPostR", "Entrance", [70, 80, 90], 0.25, 0.25, 2.875, 6.5, -13.8, base + 1.4375);
+
+  // Podium roof gardens: perimeter green strips with small trees.
+  const greenA: [number, number, number] = [72, 138, 80];
+  const greenB: [number, number, number] = [92, 158, 88];
+  box("garden_s", "GardenSouth", "Landscape", greenA, 46, 2, 0.25, 0, -12.5, base + 0.125);
+  box("garden_n", "GardenNorth", "Landscape", greenB, 46, 2, 0.25, 0, 12.5, base + 0.125);
+  box("garden_w", "GardenWest", "Landscape", greenB, 2, 20, 0.25, -25.5, 0, base + 0.125);
+  box("garden_e", "GardenEast", "Landscape", greenA, 2, 20, 0.25, 25.5, 0, base + 0.125);
+  [-15, 15].forEach((x, xi) => {
+    [-12.5, 12.5].forEach((y, yi) => {
+      box(`tree_trunk_${xi}${yi}`, `TreeTrunk${xi}${yi}`, "Landscape", [110, 84, 60], 0.18, 0.18, 1.1, x, y, base + 0.8);
+      box(`tree_top_${xi}${yi}`, `TreeCanopy${xi}${yi}`, "Landscape", yi ? greenB : greenA, 1.5, 1.5, 1.1, x, y, base + 1.9);
+    });
+  });
+
+  // Dark glass cores in three setback tiers per tower (B starts lower/shorter
+  // and sits south-east of A). Light fins flank the two lower tiers.
+  const cores = [
+    { id: "A1", x: -16, y: 2, w: 12, d: 10, h: 14, z: base },
+    { id: "A2", x: -16.5, y: 2, w: 10, d: 8.5, h: 12, z: 16.2 },
+    { id: "A3", x: -17, y: 2.5, w: 8, d: 7, h: 10, z: 28.2 },
+    { id: "B1", x: 16, y: -2, w: 11, d: 9, h: 11, z: base },
+    { id: "B2", x: 16.5, y: -2, w: 9, d: 7.5, h: 10, z: 13.2 },
+    { id: "B3", x: 17, y: -1.5, w: 7.5, d: 6.5, h: 7, z: 23.2 },
+  ];
+  cores.forEach((c, idx) => {
+    box(`core_${c.id}`, `Tower${c.id}Core`, "TowerCores", [43, 63, 80], c.w, c.d, c.h, c.x, c.y, c.z + c.h / 2);
+    if (idx % 3 !== 2) {
+      box(`fin_${c.id}_l`, `CoreFin${c.id}L`, "FacadeFins", [198, 205, 210], 0.35, 0.2, c.h, c.x - c.w / 2 + 0.45, c.y - c.d / 2 - 0.08, c.z + c.h / 2);
+      box(`fin_${c.id}_r`, `CoreFin${c.id}R`, "FacadeFins", [198, 205, 210], 0.35, 0.2, c.h, c.x + c.w / 2 - 0.45, c.y - c.d / 2 - 0.08, c.z + c.h / 2);
+    }
+  });
+
+  // Light cantilever terrace slabs: plan size shrinks/shifts at each setback.
+  const slabGroups = [
+    { t: "A", cx: -16, cy: 2, w: 13.6, d: 11.6, levels: [5, 8, 11, 14] },
+    { t: "A", cx: -16.5, cy: 2, w: 11.6, d: 10.1, levels: [19, 22, 25] },
+    { t: "A", cx: -17, cy: 2.5, w: 9.6, d: 8.6, levels: [31, 34, 37] },
+    { t: "B", cx: 16, cy: -2, w: 12.6, d: 10.6, levels: [5, 8, 11] },
+    { t: "B", cx: 16.5, cy: -2, w: 10.6, d: 9.1, levels: [16, 19, 22] },
+    { t: "B", cx: 17, cy: -1.5, w: 9.1, d: 8.1, levels: [25, 28] },
+  ];
+  slabGroups.forEach((g, gi) => {
+    g.levels.forEach((z, li) => {
+      box(`slab_${g.t}${gi}_${li}`, `TerraceSlab${g.t}${gi + 1}L${li + 1}`, "TerraceSlabs", [232, 230, 220], g.w, g.d, 0.35, g.cx, g.cy, z);
+    });
+  });
+  // Crown slabs + dark mechanical penthouses.
+  box("crown_a", "CrownSlabA", "TerraceSlabs", [232, 230, 220], 9.6, 8.6, 0.5, -17, 2.5, 38.4);
+  box("mech_a", "PenthouseA", "TowerCores", [70, 62, 54], 5, 4, 1.4, -17, 2.5, 39.35);
+  box("crown_b", "CrownSlabB", "TerraceSlabs", [232, 230, 220], 9.1, 8.1, 0.5, 17, -1.5, 30.45);
+  box("mech_b", "PenthouseB", "TowerCores", [70, 62, 54], 4.5, 3.5, 1.2, 17, -1.5, 31.3);
+
+  // South balconies cantilevered from selected slabs, each with a planted
+  // front-edge planter. Both widths follow the BalconyWidth_m slider.
+  const balconies = [
+    { id: "Alo", x: -16, south: -3.8, z: 8 },
+    { id: "Amid", x: -16, south: -3.8, z: 14 },
+    { id: "Aup", x: -16.5, south: -3.05, z: 22 },
+    { id: "Atop", x: -17, south: -1.8, z: 34 },
+    { id: "Blo", x: 16, south: -7.3, z: 8 },
+    { id: "Bmid", x: 16.5, south: -6.55, z: 19 },
+    { id: "Btop", x: 17, south: -5.55, z: 28 },
+  ];
+  balconies.forEach((bal, i) => {
+    const id = box(`balcony_${bal.id}`, `Balcony${bal.id}`, "Balconies", [228, 220, 202], 8, 2, 0.3, bal.x, bal.south - 0.95, bal.z);
+    b.wire("balcony_width", "value", id, "width");
+    const planter = box(`planter_${bal.id}`, `BalconyPlanter${bal.id}`, "Greenery", i % 2 ? greenB : greenA, 7.6, 0.55, 0.38, bal.x, bal.south - 1.675, bal.z + 0.34);
+    b.wire("balcony_width", "value", planter, "width");
+  });
+
+  // Planted strips on every setback ledge (lower core roof, south face).
+  box("ledge_a1", "SetbackPlanterA1", "Greenery", greenA, 9, 0.6, 0.35, -16.25, -2.62, 16.375);
+  box("ledge_a2", "SetbackPlanterA2", "Greenery", greenB, 7.5, 0.9, 0.35, -16.75, -1.65, 28.375);
+  box("ledge_b1", "SetbackPlanterB1", "Greenery", greenB, 8.5, 0.6, 0.35, 16.25, -6.12, 13.375);
+  box("ledge_b2", "SetbackPlanterB2", "Greenery", greenA, 7, 0.7, 0.35, 16.75, -5.25, 23.375);
+
+  // Skybridge at z=20 (both towers' second tiers): floor, glazed sides with
+  // steel fins, and a light roof slab, bearing on the two cores.
+  box("bridge_floor", "SkybridgeFloor", "Skybridge", [232, 230, 220], 24, 3.2, 0.4, 0.5, 0, 20.2);
+  box("bridge_glass_s", "SkybridgeGlassS", "Skybridge", [125, 185, 205], 24, 0.18, 2.3, 0.5, -1.6, 21.55);
+  box("bridge_glass_n", "SkybridgeGlassN", "Skybridge", [125, 185, 205], 24, 0.18, 2.3, 0.5, 1.6, 21.55);
+  box("bridge_roof", "SkybridgeRoof", "Skybridge", [232, 230, 220], 24, 3.6, 0.3, 0.5, 0, 22.85);
+  [-8, -2.7, 2.7, 8].forEach((x, i) => {
+    box(`bridge_fin${i}`, `SkybridgeFin${i + 1}`, "Skybridge", [70, 80, 90], 0.22, 0.24, 2.3, x, -1.72, 21.55);
+  });
+
+  b.execChain(vps);
+  return toGraph(
+    "showcase_sky_terraces",
+    "Sky Terraces / 云阶双塔 — two asymmetric staggered terraced towers with dark glass cores, light cantilever slabs shrinking at each setback, planted balconies and setback greenery, a glazed skybridge, and a shared stepped podium. BalconyWidth_m (5..11 m) is wired directly to every balcony and planter width.",
+    b,
+  );
+}
+
 export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
   switch (id) {
     case "kinetic":
@@ -1848,5 +2069,9 @@ export function getShowcaseBlueprint(id: ShowcaseId): BlueprintGraph {
       return buildKineticFacadeTowerShowcase();
     case "transit_concourse_crowd":
       return buildTransitConcourseCrowdShowcase();
+    case "tidal_hall":
+      return buildTidalHallShowcase();
+    case "sky_terraces":
+      return buildSkyTerracesShowcase();
   }
 }

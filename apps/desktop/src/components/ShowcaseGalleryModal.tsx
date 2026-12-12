@@ -8,9 +8,10 @@ import type { ShowcaseId } from "../core/blueprint/showcase";
 /*
  * Wave P-4E — TOMO3D bilingual showcase gallery (LAZY-LOADED).
  *
- * One standalone modal cataloguing all 18 built-in showcases in four crisp
+ * One standalone modal cataloguing all 20 built-in showcases in four crisp
  * categories, with live ZH/EN search, offline-only geometric gradient badges
- * (no external image URLs) and one-click loading. Every React hook lives
+ * plus local static 16:10 renders for the two featured showcases (no remote
+ * requests) and one-click loading. Every React hook lives
  * ABOVE the `if (!open) return null` early return.
  */
 
@@ -25,6 +26,10 @@ export interface ShowcaseGalleryItem {
   descZh: string;
   descEn: string;
   tags: string[];
+  /** Refined featured treatment (16:10 render) for the flagship showcases. */
+  featured?: boolean;
+  /** Local static render URL (BASE_URL-relative, never remote). */
+  image?: string;
 }
 
 export interface ShowcaseGalleryModalProps {
@@ -35,11 +40,33 @@ export interface ShowcaseGalleryModalProps {
 }
 
 /* ------------------------------------------------------------------ */
-/* Curated catalog — all 18 built-in showcases                        */
+/* Curated catalog — all 20 built-in showcases                        */
 /* ------------------------------------------------------------------ */
 
 export const SHOWCASE_GALLERY_ITEMS: ShowcaseGalleryItem[] = [
-  // ---- 经典建筑 / Architecture (4) ----
+  // ---- 经典建筑 / Architecture (6) — featured flagships first ----
+  {
+    id: "tidal_hall",
+    category: "architecture",
+    featured: true,
+    image: `${import.meta.env.BASE_URL}gallery/tidal_hall.webp`,
+    titleZh: "潮汐大厅",
+    titleEn: "Tidal Hall",
+    descZh: "临水玻璃音乐厅覆以起伏的木肋，屋脊如潮汐般涨落，与堤岸景观相衔接。",
+    descEn: "A waterfront glass concert pavilion wrapped in undulating timber ribs whose roofline rises and falls like the tide.",
+    tags: ["Timber Ribs", "Glass", "Waterfront"],
+  },
+  {
+    id: "sky_terraces",
+    category: "architecture",
+    featured: true,
+    image: `${import.meta.env.BASE_URL}gallery/sky_terraces.webp`,
+    titleZh: "云阶双塔",
+    titleEn: "Sky Terraces",
+    descZh: "两座阶梯退台塔楼以空中连廊相连，层层种植露台向城市展开。",
+    descEn: "Two planted stepped towers linked by a skybridge, their green terraces stepping back toward the city.",
+    tags: ["Skybridge", "Terraced", "Planted"],
+  },
   {
     id: "kinetic",
     category: "architecture",
@@ -221,8 +248,8 @@ interface CategoryMeta {
 }
 
 const CATEGORY_META: Record<ShowcaseGalleryCategory, CategoryMeta> = {
-  all: { zh: "全部 18", en: "All 18", count: 18, color: "#8aa0b6", gradient: "linear-gradient(135deg,#5b7085,#2b3440)" },
-  architecture: { zh: "经典建筑", en: "Architecture", count: 4, color: "#4fc3f7", gradient: "linear-gradient(135deg,#1e6f92,#123047)" },
+  all: { zh: "全部 20", en: "All 20", count: 20, color: "#8aa0b6", gradient: "linear-gradient(135deg,#5b7085,#2b3440)" },
+  architecture: { zh: "经典建筑", en: "Architecture", count: 6, color: "#4fc3f7", gradient: "linear-gradient(135deg,#1e6f92,#123047)" },
   parametric: { zh: "参数化结构", en: "Parametric", count: 5, color: "#b388ff", gradient: "linear-gradient(135deg,#6a4bb5,#2a1c47)" },
   research: { zh: "前沿科研 9", en: "Research Lab 9", count: 9, color: "#ffb74d", gradient: "linear-gradient(135deg,#b5761b,#4a2f0c)" },
 };
@@ -303,6 +330,7 @@ export function ShowcaseGalleryModal({
       if (category !== "all" && item.category !== category) return false;
       if (!needle) return true;
       return (
+        item.id.toLowerCase().includes(needle) ||
         item.titleZh.toLowerCase().includes(needle) ||
         item.titleEn.toLowerCase().includes(needle) ||
         item.descZh.toLowerCase().includes(needle) ||
@@ -338,8 +366,8 @@ export function ShowcaseGalleryModal({
             </h2>
             <p style={{ margin: "4px 0 0", fontSize: 12, color: "#93a0b1" }}>
               {isZh
-                ? "浏览全部 18 个内置建筑与科研案例，一键加载到蓝图。"
-                : "Browse all 18 built-in architecture and research showcases — load any with one click."}
+                ? "浏览全部 20 个内置建筑与科研案例，一键加载到蓝图。"
+                : "Browse all 20 built-in architecture and research showcases — load any with one click."}
             </p>
           </div>
           <button
@@ -433,9 +461,11 @@ export function ShowcaseGalleryModal({
           {filteredItems.map((item) => {
             const meta = CATEGORY_META[item.category];
             const Icon = CATEGORY_ICON[item.category];
+            const isFeatured = Boolean(item.featured && item.image);
             return (
               <article
                 key={item.id}
+                data-featured={isFeatured ? "true" : undefined}
                 style={{
                   position: "relative",
                   display: "flex",
@@ -443,12 +473,55 @@ export function ShowcaseGalleryModal({
                   gap: 8,
                   padding: 14,
                   borderRadius: 10,
-                  border: "1px solid #303844",
+                  border: isFeatured ? `1px solid ${meta.color}90` : "1px solid #303844",
                   borderLeft: `3px solid ${meta.color}`,
-                  background: "linear-gradient(160deg,#1d232b,#191e25)",
+                  background: isFeatured
+                    ? "linear-gradient(160deg,#212a35,#191e25)"
+                    : "linear-gradient(160deg,#1d232b,#191e25)",
                   overflow: "hidden",
                 }}
               >
+                {isFeatured && item.image ? (
+                  <div
+                    style={{
+                      position: "relative",
+                      aspectRatio: "16 / 10",
+                      borderRadius: 8,
+                      overflow: "hidden",
+                      background: meta.gradient,
+                      border: `1px solid ${meta.color}55`,
+                    }}
+                  >
+                    <img
+                      src={item.image}
+                      alt={isZh ? item.titleZh : item.titleEn}
+                      width={1600}
+                      height={1000}
+                      style={{ display: "block", width: "100%", height: "100%", objectFit: "cover" }}
+                      onError={(e) => {
+                        e.currentTarget.style.display = "none";
+                      }}
+                    />
+                    <span
+                      style={{
+                        position: "absolute",
+                        top: 8,
+                        left: 8,
+                        padding: "2px 8px",
+                        borderRadius: 999,
+                        border: `1px solid ${meta.color}`,
+                        background: "rgba(10,14,20,0.72)",
+                        color: meta.color,
+                        fontSize: 11,
+                        fontWeight: 650,
+                        letterSpacing: 0.4,
+                      }}
+                    >
+                      {isZh ? "精选" : "Featured"}
+                    </span>
+                  </div>
+                ) : null}
+
                 <div style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
                   {/* Offline geometric gradient badge */}
                   <div

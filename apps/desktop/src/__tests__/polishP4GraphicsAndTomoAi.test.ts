@@ -287,10 +287,10 @@ describe("Wave P4G — TOMO AI (MikiRhino)", () => {
 /* ------------------------------------------------------------------ */
 
 describe("Wave P4G — showcase, branding & hooks safety", () => {
-  it("exposes 18 unique showcase items with complete bilingual metadata", () => {
-    expect(SHOWCASE_GALLERY_ITEMS).toHaveLength(18);
+  it("exposes 20 unique showcase items with complete bilingual metadata", () => {
+    expect(SHOWCASE_GALLERY_ITEMS).toHaveLength(20);
     const ids = SHOWCASE_GALLERY_ITEMS.map((item) => item.id);
-    expect(new Set(ids).size).toBe(18);
+    expect(new Set(ids).size).toBe(20);
     for (const item of SHOWCASE_GALLERY_ITEMS) {
       expect(item.titleZh, item.id).toBeTruthy();
       expect(item.titleEn, item.id).toBeTruthy();

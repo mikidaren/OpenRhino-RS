@@ -1,6 +1,6 @@
 # OpenRhino-RS Architecture & Modular Governance
 
-**[产品方向与决策 · Codex](strategy/README.md) · [核心架构](strategy/architecture.md) · [能力与验证](strategy/first-release.md)**
+**[当前重点](strategy/README.md) · [核心架构](strategy/architecture.md) · [版本更新](strategy/first-release.md)**
 
 > 本页保留早期工程约定和里程碑记录。涉及当前模块写入权、文件兼容、单位、计算后端与插件边界的决定以当前核心架构为准。下文中的测试数字、发布状态和技术目标均为历史记录。
 >

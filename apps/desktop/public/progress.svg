@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="32" viewBox="0 0 400 32" role="img" aria-labelledby="progress-title">
+  <title id="progress-title">Roadmap progress: 6 of 20 milestones complete (30%)</title>
+  <rect x="0" y="11" width="250" height="10" rx="5" fill="#334155"/>
+  <rect x="0" y="11" width="75" height="10" rx="5" fill="#2dd4bf"/>
+  <rect x="254" y="3" width="146" height="26" rx="8" fill="#0f172a"/>
+  <text x="262" y="21" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#e2e8f0">6 / 20</text>
+  <text x="392" y="21" text-anchor="end" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#5eead4">30%</text>
+</svg>

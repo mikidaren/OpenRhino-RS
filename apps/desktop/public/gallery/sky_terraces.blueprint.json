@@ -1,0 +1,6389 @@
+{
+  "version": "1.0",
+  "name": "showcase_sky_terraces",
+  "description": "Sky Terraces / 云阶双塔 — two asymmetric staggered terraced towers with dark glass cores, light cantilever slabs shrinking at each setback, planted balconies and setback greenery, a glazed skybridge, and a shared stepped podium. BalconyWidth_m (5..11 m) is wired directly to every balcony and planter width.",
+  "nodes": [
+    {
+      "id": "balcony_width",
+      "kind": "input.float_slider",
+      "position": [
+        300,
+        120
+      ],
+      "label": "BalconyWidth_m",
+      "params": {
+        "value": {
+          "kind": "Float",
+          "value": 8
+        },
+        "min": {
+          "kind": "Float",
+          "value": 5
+        },
+        "max": {
+          "kind": "Float",
+          "value": 11
+        }
+      }
+    },
+    {
+      "id": "ground",
+      "kind": "solid.box",
+      "position": [
+        600,
+        270
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 80
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 56
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.3
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": 0,
+            "z": -0.15
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_ground",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        420
+      ],
+      "label": "SiteGround",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "SiteGround"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Site"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 176
+        },
+        "g": {
+          "kind": "Int",
+          "value": 182
+        },
+        "b": {
+          "kind": "Int",
+          "value": 170
+        }
+      }
+    },
+    {
+      "id": "podium_low",
+      "kind": "solid.box",
+      "position": [
+        600,
+        570
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 62
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 34
+        },
+        "height": {
+          "kind": "Float",
+          "value": 1.2
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": 0,
+            "z": 0.6
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_podium_low",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        720
+      ],
+      "label": "PodiumLow",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "PodiumLow"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Podium"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 203
+        },
+        "g": {
+          "kind": "Int",
+          "value": 198
+        },
+        "b": {
+          "kind": "Int",
+          "value": 186
+        }
+      }
+    },
+    {
+      "id": "podium_up",
+      "kind": "solid.box",
+      "position": [
+        600,
+        870
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 54
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 28
+        },
+        "height": {
+          "kind": "Float",
+          "value": 1
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": 0,
+            "z": 1.7
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_podium_up",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        1020
+      ],
+      "label": "PodiumUpper",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "PodiumUpper"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Podium"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 214
+        },
+        "g": {
+          "kind": "Int",
+          "value": 209
+        },
+        "b": {
+          "kind": "Int",
+          "value": 197
+        }
+      }
+    },
+    {
+      "id": "lobby",
+      "kind": "solid.box",
+      "position": [
+        600,
+        1170
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 38
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 19
+        },
+        "height": {
+          "kind": "Float",
+          "value": 2.7
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": 0,
+            "z": 3.5500000000000003
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_lobby",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        1320
+      ],
+      "label": "PodiumLobbyGlass",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "PodiumLobbyGlass"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 52
+        },
+        "g": {
+          "kind": "Int",
+          "value": 78
+        },
+        "b": {
+          "kind": "Int",
+          "value": 94
+        }
+      }
+    },
+    {
+      "id": "entrance_step",
+      "kind": "solid.box",
+      "position": [
+        600,
+        1470
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 14
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 1.6
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.6
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": -17.8,
+            "z": 0.3
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_entrance_step",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        1620
+      ],
+      "label": "EntranceStep",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "EntranceStep"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Podium"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 210
+        },
+        "g": {
+          "kind": "Int",
+          "value": 205
+        },
+        "b": {
+          "kind": "Int",
+          "value": 193
+        }
+      }
+    },
+    {
+      "id": "entrance_canopy",
+      "kind": "solid.box",
+      "position": [
+        600,
+        1770
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 16
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 5
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.25
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": -12,
+            "z": 5.2
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_entrance_canopy",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        1920
+      ],
+      "label": "EntranceCanopy",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "EntranceCanopy"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Entrance"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 232
+        },
+        "g": {
+          "kind": "Int",
+          "value": 230
+        },
+        "b": {
+          "kind": "Int",
+          "value": 220
+        }
+      }
+    },
+    {
+      "id": "canopy_post_l",
+      "kind": "solid.box",
+      "position": [
+        600,
+        2070
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.25
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.25
+        },
+        "height": {
+          "kind": "Float",
+          "value": 2.875
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -6.5,
+            "y": -13.8,
+            "z": 3.6375
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_canopy_post_l",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        2220
+      ],
+      "label": "CanopyPostL",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "CanopyPostL"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Entrance"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 70
+        },
+        "g": {
+          "kind": "Int",
+          "value": 80
+        },
+        "b": {
+          "kind": "Int",
+          "value": 90
+        }
+      }
+    },
+    {
+      "id": "canopy_post_r",
+      "kind": "solid.box",
+      "position": [
+        600,
+        2370
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.25
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.25
+        },
+        "height": {
+          "kind": "Float",
+          "value": 2.875
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 6.5,
+            "y": -13.8,
+            "z": 3.6375
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_canopy_post_r",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        2520
+      ],
+      "label": "CanopyPostR",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "CanopyPostR"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Entrance"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 70
+        },
+        "g": {
+          "kind": "Int",
+          "value": 80
+        },
+        "b": {
+          "kind": "Int",
+          "value": 90
+        }
+      }
+    },
+    {
+      "id": "garden_s",
+      "kind": "solid.box",
+      "position": [
+        600,
+        2670
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 46
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 2
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.25
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": -12.5,
+            "z": 2.325
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_garden_s",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        2820
+      ],
+      "label": "GardenSouth",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GardenSouth"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Landscape"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 72
+        },
+        "g": {
+          "kind": "Int",
+          "value": 138
+        },
+        "b": {
+          "kind": "Int",
+          "value": 80
+        }
+      }
+    },
+    {
+      "id": "garden_n",
+      "kind": "solid.box",
+      "position": [
+        600,
+        2970
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 46
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 2
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.25
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": 12.5,
+            "z": 2.325
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_garden_n",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        3120
+      ],
+      "label": "GardenNorth",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GardenNorth"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Landscape"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 92
+        },
+        "g": {
+          "kind": "Int",
+          "value": 158
+        },
+        "b": {
+          "kind": "Int",
+          "value": 88
+        }
+      }
+    },
+    {
+      "id": "garden_w",
+      "kind": "solid.box",
+      "position": [
+        600,
+        3270
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 2
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 20
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.25
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -25.5,
+            "y": 0,
+            "z": 2.325
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_garden_w",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        3420
+      ],
+      "label": "GardenWest",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GardenWest"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Landscape"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 92
+        },
+        "g": {
+          "kind": "Int",
+          "value": 158
+        },
+        "b": {
+          "kind": "Int",
+          "value": 88
+        }
+      }
+    },
+    {
+      "id": "garden_e",
+      "kind": "solid.box",
+      "position": [
+        600,
+        3570
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 2
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 20
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.25
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 25.5,
+            "y": 0,
+            "z": 2.325
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_garden_e",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        3720
+      ],
+      "label": "GardenEast",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GardenEast"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Landscape"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 72
+        },
+        "g": {
+          "kind": "Int",
+          "value": 138
+        },
+        "b": {
+          "kind": "Int",
+          "value": 80
+        }
+      }
+    },
+    {
+      "id": "tree_trunk_00",
+      "kind": "solid.box",
+      "position": [
+        600,
+        3870
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 1.1
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -15,
+            "y": -12.5,
+            "z": 3
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_tree_trunk_00",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        4020
+      ],
+      "label": "TreeTrunk00",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TreeTrunk00"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Landscape"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 110
+        },
+        "g": {
+          "kind": "Int",
+          "value": 84
+        },
+        "b": {
+          "kind": "Int",
+          "value": 60
+        }
+      }
+    },
+    {
+      "id": "tree_top_00",
+      "kind": "solid.box",
+      "position": [
+        600,
+        4170
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 1.5
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 1.5
+        },
+        "height": {
+          "kind": "Float",
+          "value": 1.1
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -15,
+            "y": -12.5,
+            "z": 4.1
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_tree_top_00",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        4320
+      ],
+      "label": "TreeCanopy00",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TreeCanopy00"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Landscape"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 72
+        },
+        "g": {
+          "kind": "Int",
+          "value": 138
+        },
+        "b": {
+          "kind": "Int",
+          "value": 80
+        }
+      }
+    },
+    {
+      "id": "tree_trunk_01",
+      "kind": "solid.box",
+      "position": [
+        600,
+        4470
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 1.1
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -15,
+            "y": 12.5,
+            "z": 3
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_tree_trunk_01",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        4620
+      ],
+      "label": "TreeTrunk01",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TreeTrunk01"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Landscape"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 110
+        },
+        "g": {
+          "kind": "Int",
+          "value": 84
+        },
+        "b": {
+          "kind": "Int",
+          "value": 60
+        }
+      }
+    },
+    {
+      "id": "tree_top_01",
+      "kind": "solid.box",
+      "position": [
+        600,
+        4770
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 1.5
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 1.5
+        },
+        "height": {
+          "kind": "Float",
+          "value": 1.1
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -15,
+            "y": 12.5,
+            "z": 4.1
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_tree_top_01",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        4920
+      ],
+      "label": "TreeCanopy01",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TreeCanopy01"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Landscape"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 92
+        },
+        "g": {
+          "kind": "Int",
+          "value": 158
+        },
+        "b": {
+          "kind": "Int",
+          "value": 88
+        }
+      }
+    },
+    {
+      "id": "tree_trunk_10",
+      "kind": "solid.box",
+      "position": [
+        600,
+        5070
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 1.1
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 15,
+            "y": -12.5,
+            "z": 3
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_tree_trunk_10",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        5220
+      ],
+      "label": "TreeTrunk10",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TreeTrunk10"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Landscape"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 110
+        },
+        "g": {
+          "kind": "Int",
+          "value": 84
+        },
+        "b": {
+          "kind": "Int",
+          "value": 60
+        }
+      }
+    },
+    {
+      "id": "tree_top_10",
+      "kind": "solid.box",
+      "position": [
+        600,
+        5370
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 1.5
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 1.5
+        },
+        "height": {
+          "kind": "Float",
+          "value": 1.1
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 15,
+            "y": -12.5,
+            "z": 4.1
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_tree_top_10",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        5520
+      ],
+      "label": "TreeCanopy10",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TreeCanopy10"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Landscape"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 72
+        },
+        "g": {
+          "kind": "Int",
+          "value": 138
+        },
+        "b": {
+          "kind": "Int",
+          "value": 80
+        }
+      }
+    },
+    {
+      "id": "tree_trunk_11",
+      "kind": "solid.box",
+      "position": [
+        600,
+        5670
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 1.1
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 15,
+            "y": 12.5,
+            "z": 3
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_tree_trunk_11",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        5820
+      ],
+      "label": "TreeTrunk11",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TreeTrunk11"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Landscape"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 110
+        },
+        "g": {
+          "kind": "Int",
+          "value": 84
+        },
+        "b": {
+          "kind": "Int",
+          "value": 60
+        }
+      }
+    },
+    {
+      "id": "tree_top_11",
+      "kind": "solid.box",
+      "position": [
+        600,
+        5970
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 1.5
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 1.5
+        },
+        "height": {
+          "kind": "Float",
+          "value": 1.1
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 15,
+            "y": 12.5,
+            "z": 4.1
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_tree_top_11",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        6120
+      ],
+      "label": "TreeCanopy11",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TreeCanopy11"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Landscape"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 92
+        },
+        "g": {
+          "kind": "Int",
+          "value": 158
+        },
+        "b": {
+          "kind": "Int",
+          "value": 88
+        }
+      }
+    },
+    {
+      "id": "core_A1",
+      "kind": "solid.box",
+      "position": [
+        600,
+        6270
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 12
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 10
+        },
+        "height": {
+          "kind": "Float",
+          "value": 14
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -16,
+            "y": 2,
+            "z": 9.2
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_core_A1",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        6420
+      ],
+      "label": "TowerA1Core",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TowerA1Core"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TowerCores"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 43
+        },
+        "g": {
+          "kind": "Int",
+          "value": 63
+        },
+        "b": {
+          "kind": "Int",
+          "value": 80
+        }
+      }
+    },
+    {
+      "id": "fin_A1_l",
+      "kind": "solid.box",
+      "position": [
+        600,
+        6570
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.2
+        },
+        "height": {
+          "kind": "Float",
+          "value": 14
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -21.55,
+            "y": -3.08,
+            "z": 9.2
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_fin_A1_l",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        6720
+      ],
+      "label": "CoreFinA1L",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "CoreFinA1L"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "FacadeFins"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 198
+        },
+        "g": {
+          "kind": "Int",
+          "value": 205
+        },
+        "b": {
+          "kind": "Int",
+          "value": 210
+        }
+      }
+    },
+    {
+      "id": "fin_A1_r",
+      "kind": "solid.box",
+      "position": [
+        600,
+        6870
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.2
+        },
+        "height": {
+          "kind": "Float",
+          "value": 14
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -10.45,
+            "y": -3.08,
+            "z": 9.2
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_fin_A1_r",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        7020
+      ],
+      "label": "CoreFinA1R",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "CoreFinA1R"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "FacadeFins"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 198
+        },
+        "g": {
+          "kind": "Int",
+          "value": 205
+        },
+        "b": {
+          "kind": "Int",
+          "value": 210
+        }
+      }
+    },
+    {
+      "id": "core_A2",
+      "kind": "solid.box",
+      "position": [
+        600,
+        7170
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 10
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 8.5
+        },
+        "height": {
+          "kind": "Float",
+          "value": 12
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -16.5,
+            "y": 2,
+            "z": 22.2
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_core_A2",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        7320
+      ],
+      "label": "TowerA2Core",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TowerA2Core"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TowerCores"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 43
+        },
+        "g": {
+          "kind": "Int",
+          "value": 63
+        },
+        "b": {
+          "kind": "Int",
+          "value": 80
+        }
+      }
+    },
+    {
+      "id": "fin_A2_l",
+      "kind": "solid.box",
+      "position": [
+        600,
+        7470
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.2
+        },
+        "height": {
+          "kind": "Float",
+          "value": 12
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -21.05,
+            "y": -2.33,
+            "z": 22.2
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_fin_A2_l",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        7620
+      ],
+      "label": "CoreFinA2L",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "CoreFinA2L"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "FacadeFins"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 198
+        },
+        "g": {
+          "kind": "Int",
+          "value": 205
+        },
+        "b": {
+          "kind": "Int",
+          "value": 210
+        }
+      }
+    },
+    {
+      "id": "fin_A2_r",
+      "kind": "solid.box",
+      "position": [
+        600,
+        7770
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.2
+        },
+        "height": {
+          "kind": "Float",
+          "value": 12
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -11.95,
+            "y": -2.33,
+            "z": 22.2
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_fin_A2_r",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        7920
+      ],
+      "label": "CoreFinA2R",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "CoreFinA2R"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "FacadeFins"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 198
+        },
+        "g": {
+          "kind": "Int",
+          "value": 205
+        },
+        "b": {
+          "kind": "Int",
+          "value": 210
+        }
+      }
+    },
+    {
+      "id": "core_A3",
+      "kind": "solid.box",
+      "position": [
+        600,
+        8070
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 7
+        },
+        "height": {
+          "kind": "Float",
+          "value": 10
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -17,
+            "y": 2.5,
+            "z": 33.2
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_core_A3",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        8220
+      ],
+      "label": "TowerA3Core",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TowerA3Core"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TowerCores"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 43
+        },
+        "g": {
+          "kind": "Int",
+          "value": 63
+        },
+        "b": {
+          "kind": "Int",
+          "value": 80
+        }
+      }
+    },
+    {
+      "id": "core_B1",
+      "kind": "solid.box",
+      "position": [
+        600,
+        8370
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 11
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 9
+        },
+        "height": {
+          "kind": "Float",
+          "value": 11
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 16,
+            "y": -2,
+            "z": 7.7
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_core_B1",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        8520
+      ],
+      "label": "TowerB1Core",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TowerB1Core"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TowerCores"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 43
+        },
+        "g": {
+          "kind": "Int",
+          "value": 63
+        },
+        "b": {
+          "kind": "Int",
+          "value": 80
+        }
+      }
+    },
+    {
+      "id": "fin_B1_l",
+      "kind": "solid.box",
+      "position": [
+        600,
+        8670
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.2
+        },
+        "height": {
+          "kind": "Float",
+          "value": 11
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 10.95,
+            "y": -6.58,
+            "z": 7.7
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_fin_B1_l",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        8820
+      ],
+      "label": "CoreFinB1L",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "CoreFinB1L"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "FacadeFins"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 198
+        },
+        "g": {
+          "kind": "Int",
+          "value": 205
+        },
+        "b": {
+          "kind": "Int",
+          "value": 210
+        }
+      }
+    },
+    {
+      "id": "fin_B1_r",
+      "kind": "solid.box",
+      "position": [
+        600,
+        8970
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.2
+        },
+        "height": {
+          "kind": "Float",
+          "value": 11
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 21.05,
+            "y": -6.58,
+            "z": 7.7
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_fin_B1_r",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        9120
+      ],
+      "label": "CoreFinB1R",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "CoreFinB1R"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "FacadeFins"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 198
+        },
+        "g": {
+          "kind": "Int",
+          "value": 205
+        },
+        "b": {
+          "kind": "Int",
+          "value": 210
+        }
+      }
+    },
+    {
+      "id": "core_B2",
+      "kind": "solid.box",
+      "position": [
+        600,
+        9270
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 9
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 7.5
+        },
+        "height": {
+          "kind": "Float",
+          "value": 10
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 16.5,
+            "y": -2,
+            "z": 18.2
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_core_B2",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        9420
+      ],
+      "label": "TowerB2Core",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TowerB2Core"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TowerCores"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 43
+        },
+        "g": {
+          "kind": "Int",
+          "value": 63
+        },
+        "b": {
+          "kind": "Int",
+          "value": 80
+        }
+      }
+    },
+    {
+      "id": "fin_B2_l",
+      "kind": "solid.box",
+      "position": [
+        600,
+        9570
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.2
+        },
+        "height": {
+          "kind": "Float",
+          "value": 10
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 12.45,
+            "y": -5.83,
+            "z": 18.2
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_fin_B2_l",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        9720
+      ],
+      "label": "CoreFinB2L",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "CoreFinB2L"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "FacadeFins"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 198
+        },
+        "g": {
+          "kind": "Int",
+          "value": 205
+        },
+        "b": {
+          "kind": "Int",
+          "value": 210
+        }
+      }
+    },
+    {
+      "id": "fin_B2_r",
+      "kind": "solid.box",
+      "position": [
+        600,
+        9870
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.2
+        },
+        "height": {
+          "kind": "Float",
+          "value": 10
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 20.55,
+            "y": -5.83,
+            "z": 18.2
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_fin_B2_r",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        10020
+      ],
+      "label": "CoreFinB2R",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "CoreFinB2R"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "FacadeFins"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 198
+        },
+        "g": {
+          "kind": "Int",
+          "value": 205
+        },
+        "b": {
+          "kind": "Int",
+          "value": 210
+        }
+      }
+    },
+    {
+      "id": "core_B3",
+      "kind": "solid.box",
+      "position": [
+        600,
+        10170
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 7.5
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 6.5
+        },
+        "height": {
+          "kind": "Float",
+          "value": 7
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 17,
+            "y": -1.5,
+            "z": 26.7
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_core_B3",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        10320
+      ],
+      "label": "TowerB3Core",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TowerB3Core"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TowerCores"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 43
+        },
+        "g": {
+          "kind": "Int",
+          "value": 63
+        },
+        "b": {
+          "kind": "Int",
+          "value": 80
+        }
+      }
+    },
+    {
+      "id": "slab_A0_0",
+      "kind": "solid.box",
+      "position": [
+        600,
+        10470
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 13.6
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 11.6
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -16,
+            "y": 2,
+            "z": 5
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_slab_A0_0",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        10620
+      ],
+      "label": "TerraceSlabA1L1",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TerraceSlabA1L1"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TerraceSlabs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 232
+        },
+        "g": {
+          "kind": "Int",
+          "value": 230
+        },
+        "b": {
+          "kind": "Int",
+          "value": 220
+        }
+      }
+    },
+    {
+      "id": "slab_A0_1",
+      "kind": "solid.box",
+      "position": [
+        600,
+        10770
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 13.6
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 11.6
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -16,
+            "y": 2,
+            "z": 8
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_slab_A0_1",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        10920
+      ],
+      "label": "TerraceSlabA1L2",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TerraceSlabA1L2"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TerraceSlabs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 232
+        },
+        "g": {
+          "kind": "Int",
+          "value": 230
+        },
+        "b": {
+          "kind": "Int",
+          "value": 220
+        }
+      }
+    },
+    {
+      "id": "slab_A0_2",
+      "kind": "solid.box",
+      "position": [
+        600,
+        11070
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 13.6
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 11.6
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -16,
+            "y": 2,
+            "z": 11
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_slab_A0_2",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        11220
+      ],
+      "label": "TerraceSlabA1L3",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TerraceSlabA1L3"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TerraceSlabs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 232
+        },
+        "g": {
+          "kind": "Int",
+          "value": 230
+        },
+        "b": {
+          "kind": "Int",
+          "value": 220
+        }
+      }
+    },
+    {
+      "id": "slab_A0_3",
+      "kind": "solid.box",
+      "position": [
+        600,
+        11370
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 13.6
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 11.6
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -16,
+            "y": 2,
+            "z": 14
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_slab_A0_3",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        11520
+      ],
+      "label": "TerraceSlabA1L4",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TerraceSlabA1L4"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TerraceSlabs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 232
+        },
+        "g": {
+          "kind": "Int",
+          "value": 230
+        },
+        "b": {
+          "kind": "Int",
+          "value": 220
+        }
+      }
+    },
+    {
+      "id": "slab_A1_0",
+      "kind": "solid.box",
+      "position": [
+        600,
+        11670
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 11.6
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 10.1
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -16.5,
+            "y": 2,
+            "z": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_slab_A1_0",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        11820
+      ],
+      "label": "TerraceSlabA2L1",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TerraceSlabA2L1"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TerraceSlabs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 232
+        },
+        "g": {
+          "kind": "Int",
+          "value": 230
+        },
+        "b": {
+          "kind": "Int",
+          "value": 220
+        }
+      }
+    },
+    {
+      "id": "slab_A1_1",
+      "kind": "solid.box",
+      "position": [
+        600,
+        11970
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 11.6
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 10.1
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -16.5,
+            "y": 2,
+            "z": 22
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_slab_A1_1",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        12120
+      ],
+      "label": "TerraceSlabA2L2",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TerraceSlabA2L2"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TerraceSlabs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 232
+        },
+        "g": {
+          "kind": "Int",
+          "value": 230
+        },
+        "b": {
+          "kind": "Int",
+          "value": 220
+        }
+      }
+    },
+    {
+      "id": "slab_A1_2",
+      "kind": "solid.box",
+      "position": [
+        600,
+        12270
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 11.6
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 10.1
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -16.5,
+            "y": 2,
+            "z": 25
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_slab_A1_2",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        12420
+      ],
+      "label": "TerraceSlabA2L3",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TerraceSlabA2L3"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TerraceSlabs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 232
+        },
+        "g": {
+          "kind": "Int",
+          "value": 230
+        },
+        "b": {
+          "kind": "Int",
+          "value": 220
+        }
+      }
+    },
+    {
+      "id": "slab_A2_0",
+      "kind": "solid.box",
+      "position": [
+        600,
+        12570
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 9.6
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 8.6
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -17,
+            "y": 2.5,
+            "z": 31
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_slab_A2_0",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        12720
+      ],
+      "label": "TerraceSlabA3L1",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TerraceSlabA3L1"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TerraceSlabs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 232
+        },
+        "g": {
+          "kind": "Int",
+          "value": 230
+        },
+        "b": {
+          "kind": "Int",
+          "value": 220
+        }
+      }
+    },
+    {
+      "id": "slab_A2_1",
+      "kind": "solid.box",
+      "position": [
+        600,
+        12870
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 9.6
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 8.6
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -17,
+            "y": 2.5,
+            "z": 34
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_slab_A2_1",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        13020
+      ],
+      "label": "TerraceSlabA3L2",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TerraceSlabA3L2"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TerraceSlabs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 232
+        },
+        "g": {
+          "kind": "Int",
+          "value": 230
+        },
+        "b": {
+          "kind": "Int",
+          "value": 220
+        }
+      }
+    },
+    {
+      "id": "slab_A2_2",
+      "kind": "solid.box",
+      "position": [
+        600,
+        13170
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 9.6
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 8.6
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -17,
+            "y": 2.5,
+            "z": 37
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_slab_A2_2",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        13320
+      ],
+      "label": "TerraceSlabA3L3",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TerraceSlabA3L3"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TerraceSlabs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 232
+        },
+        "g": {
+          "kind": "Int",
+          "value": 230
+        },
+        "b": {
+          "kind": "Int",
+          "value": 220
+        }
+      }
+    },
+    {
+      "id": "slab_B3_0",
+      "kind": "solid.box",
+      "position": [
+        600,
+        13470
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 12.6
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 10.6
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 16,
+            "y": -2,
+            "z": 5
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_slab_B3_0",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        13620
+      ],
+      "label": "TerraceSlabB4L1",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TerraceSlabB4L1"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TerraceSlabs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 232
+        },
+        "g": {
+          "kind": "Int",
+          "value": 230
+        },
+        "b": {
+          "kind": "Int",
+          "value": 220
+        }
+      }
+    },
+    {
+      "id": "slab_B3_1",
+      "kind": "solid.box",
+      "position": [
+        600,
+        13770
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 12.6
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 10.6
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 16,
+            "y": -2,
+            "z": 8
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_slab_B3_1",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        13920
+      ],
+      "label": "TerraceSlabB4L2",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TerraceSlabB4L2"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TerraceSlabs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 232
+        },
+        "g": {
+          "kind": "Int",
+          "value": 230
+        },
+        "b": {
+          "kind": "Int",
+          "value": 220
+        }
+      }
+    },
+    {
+      "id": "slab_B3_2",
+      "kind": "solid.box",
+      "position": [
+        600,
+        14070
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 12.6
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 10.6
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 16,
+            "y": -2,
+            "z": 11
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_slab_B3_2",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        14220
+      ],
+      "label": "TerraceSlabB4L3",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TerraceSlabB4L3"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TerraceSlabs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 232
+        },
+        "g": {
+          "kind": "Int",
+          "value": 230
+        },
+        "b": {
+          "kind": "Int",
+          "value": 220
+        }
+      }
+    },
+    {
+      "id": "slab_B4_0",
+      "kind": "solid.box",
+      "position": [
+        600,
+        14370
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 10.6
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 9.1
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 16.5,
+            "y": -2,
+            "z": 16
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_slab_B4_0",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        14520
+      ],
+      "label": "TerraceSlabB5L1",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TerraceSlabB5L1"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TerraceSlabs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 232
+        },
+        "g": {
+          "kind": "Int",
+          "value": 230
+        },
+        "b": {
+          "kind": "Int",
+          "value": 220
+        }
+      }
+    },
+    {
+      "id": "slab_B4_1",
+      "kind": "solid.box",
+      "position": [
+        600,
+        14670
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 10.6
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 9.1
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 16.5,
+            "y": -2,
+            "z": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_slab_B4_1",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        14820
+      ],
+      "label": "TerraceSlabB5L2",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TerraceSlabB5L2"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TerraceSlabs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 232
+        },
+        "g": {
+          "kind": "Int",
+          "value": 230
+        },
+        "b": {
+          "kind": "Int",
+          "value": 220
+        }
+      }
+    },
+    {
+      "id": "slab_B4_2",
+      "kind": "solid.box",
+      "position": [
+        600,
+        14970
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 10.6
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 9.1
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 16.5,
+            "y": -2,
+            "z": 22
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_slab_B4_2",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        15120
+      ],
+      "label": "TerraceSlabB5L3",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TerraceSlabB5L3"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TerraceSlabs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 232
+        },
+        "g": {
+          "kind": "Int",
+          "value": 230
+        },
+        "b": {
+          "kind": "Int",
+          "value": 220
+        }
+      }
+    },
+    {
+      "id": "slab_B5_0",
+      "kind": "solid.box",
+      "position": [
+        600,
+        15270
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 9.1
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 8.1
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 17,
+            "y": -1.5,
+            "z": 25
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_slab_B5_0",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        15420
+      ],
+      "label": "TerraceSlabB6L1",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TerraceSlabB6L1"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TerraceSlabs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 232
+        },
+        "g": {
+          "kind": "Int",
+          "value": 230
+        },
+        "b": {
+          "kind": "Int",
+          "value": 220
+        }
+      }
+    },
+    {
+      "id": "slab_B5_1",
+      "kind": "solid.box",
+      "position": [
+        600,
+        15570
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 9.1
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 8.1
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 17,
+            "y": -1.5,
+            "z": 28
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_slab_B5_1",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        15720
+      ],
+      "label": "TerraceSlabB6L2",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TerraceSlabB6L2"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TerraceSlabs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 232
+        },
+        "g": {
+          "kind": "Int",
+          "value": 230
+        },
+        "b": {
+          "kind": "Int",
+          "value": 220
+        }
+      }
+    },
+    {
+      "id": "crown_a",
+      "kind": "solid.box",
+      "position": [
+        600,
+        15870
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 9.6
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 8.6
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.5
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -17,
+            "y": 2.5,
+            "z": 38.4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_crown_a",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        16020
+      ],
+      "label": "CrownSlabA",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "CrownSlabA"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TerraceSlabs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 232
+        },
+        "g": {
+          "kind": "Int",
+          "value": 230
+        },
+        "b": {
+          "kind": "Int",
+          "value": 220
+        }
+      }
+    },
+    {
+      "id": "mech_a",
+      "kind": "solid.box",
+      "position": [
+        600,
+        16170
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 5
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 4
+        },
+        "height": {
+          "kind": "Float",
+          "value": 1.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -17,
+            "y": 2.5,
+            "z": 39.35
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_mech_a",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        16320
+      ],
+      "label": "PenthouseA",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "PenthouseA"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TowerCores"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 70
+        },
+        "g": {
+          "kind": "Int",
+          "value": 62
+        },
+        "b": {
+          "kind": "Int",
+          "value": 54
+        }
+      }
+    },
+    {
+      "id": "crown_b",
+      "kind": "solid.box",
+      "position": [
+        600,
+        16470
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 9.1
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 8.1
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.5
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 17,
+            "y": -1.5,
+            "z": 30.45
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_crown_b",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        16620
+      ],
+      "label": "CrownSlabB",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "CrownSlabB"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TerraceSlabs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 232
+        },
+        "g": {
+          "kind": "Int",
+          "value": 230
+        },
+        "b": {
+          "kind": "Int",
+          "value": 220
+        }
+      }
+    },
+    {
+      "id": "mech_b",
+      "kind": "solid.box",
+      "position": [
+        600,
+        16770
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 4.5
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 3.5
+        },
+        "height": {
+          "kind": "Float",
+          "value": 1.2
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 17,
+            "y": -1.5,
+            "z": 31.3
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_mech_b",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        16920
+      ],
+      "label": "PenthouseB",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "PenthouseB"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TowerCores"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 70
+        },
+        "g": {
+          "kind": "Int",
+          "value": 62
+        },
+        "b": {
+          "kind": "Int",
+          "value": 54
+        }
+      }
+    },
+    {
+      "id": "balcony_Alo",
+      "kind": "solid.box",
+      "position": [
+        600,
+        17070
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 2
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.3
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -16,
+            "y": -4.75,
+            "z": 8
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_balcony_Alo",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        17220
+      ],
+      "label": "BalconyAlo",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "BalconyAlo"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Balconies"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 228
+        },
+        "g": {
+          "kind": "Int",
+          "value": 220
+        },
+        "b": {
+          "kind": "Int",
+          "value": 202
+        }
+      }
+    },
+    {
+      "id": "planter_Alo",
+      "kind": "solid.box",
+      "position": [
+        600,
+        17370
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 7.6
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.38
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -16,
+            "y": -5.475,
+            "z": 8.34
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_planter_Alo",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        17520
+      ],
+      "label": "BalconyPlanterAlo",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "BalconyPlanterAlo"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Greenery"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 72
+        },
+        "g": {
+          "kind": "Int",
+          "value": 138
+        },
+        "b": {
+          "kind": "Int",
+          "value": 80
+        }
+      }
+    },
+    {
+      "id": "balcony_Amid",
+      "kind": "solid.box",
+      "position": [
+        600,
+        17670
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 2
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.3
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -16,
+            "y": -4.75,
+            "z": 14
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_balcony_Amid",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        17820
+      ],
+      "label": "BalconyAmid",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "BalconyAmid"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Balconies"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 228
+        },
+        "g": {
+          "kind": "Int",
+          "value": 220
+        },
+        "b": {
+          "kind": "Int",
+          "value": 202
+        }
+      }
+    },
+    {
+      "id": "planter_Amid",
+      "kind": "solid.box",
+      "position": [
+        600,
+        17970
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 7.6
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.38
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -16,
+            "y": -5.475,
+            "z": 14.34
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_planter_Amid",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        18120
+      ],
+      "label": "BalconyPlanterAmid",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "BalconyPlanterAmid"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Greenery"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 92
+        },
+        "g": {
+          "kind": "Int",
+          "value": 158
+        },
+        "b": {
+          "kind": "Int",
+          "value": 88
+        }
+      }
+    },
+    {
+      "id": "balcony_Aup",
+      "kind": "solid.box",
+      "position": [
+        600,
+        18270
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 2
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.3
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -16.5,
+            "y": -4,
+            "z": 22
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_balcony_Aup",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        18420
+      ],
+      "label": "BalconyAup",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "BalconyAup"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Balconies"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 228
+        },
+        "g": {
+          "kind": "Int",
+          "value": 220
+        },
+        "b": {
+          "kind": "Int",
+          "value": 202
+        }
+      }
+    },
+    {
+      "id": "planter_Aup",
+      "kind": "solid.box",
+      "position": [
+        600,
+        18570
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 7.6
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.38
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -16.5,
+            "y": -4.725,
+            "z": 22.34
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_planter_Aup",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        18720
+      ],
+      "label": "BalconyPlanterAup",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "BalconyPlanterAup"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Greenery"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 72
+        },
+        "g": {
+          "kind": "Int",
+          "value": 138
+        },
+        "b": {
+          "kind": "Int",
+          "value": 80
+        }
+      }
+    },
+    {
+      "id": "balcony_Atop",
+      "kind": "solid.box",
+      "position": [
+        600,
+        18870
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 2
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.3
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -17,
+            "y": -2.75,
+            "z": 34
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_balcony_Atop",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        19020
+      ],
+      "label": "BalconyAtop",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "BalconyAtop"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Balconies"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 228
+        },
+        "g": {
+          "kind": "Int",
+          "value": 220
+        },
+        "b": {
+          "kind": "Int",
+          "value": 202
+        }
+      }
+    },
+    {
+      "id": "planter_Atop",
+      "kind": "solid.box",
+      "position": [
+        600,
+        19170
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 7.6
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.38
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -17,
+            "y": -3.475,
+            "z": 34.34
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_planter_Atop",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        19320
+      ],
+      "label": "BalconyPlanterAtop",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "BalconyPlanterAtop"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Greenery"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 92
+        },
+        "g": {
+          "kind": "Int",
+          "value": 158
+        },
+        "b": {
+          "kind": "Int",
+          "value": 88
+        }
+      }
+    },
+    {
+      "id": "balcony_Blo",
+      "kind": "solid.box",
+      "position": [
+        600,
+        19470
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 2
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.3
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 16,
+            "y": -8.25,
+            "z": 8
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_balcony_Blo",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        19620
+      ],
+      "label": "BalconyBlo",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "BalconyBlo"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Balconies"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 228
+        },
+        "g": {
+          "kind": "Int",
+          "value": 220
+        },
+        "b": {
+          "kind": "Int",
+          "value": 202
+        }
+      }
+    },
+    {
+      "id": "planter_Blo",
+      "kind": "solid.box",
+      "position": [
+        600,
+        19770
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 7.6
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.38
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 16,
+            "y": -8.975,
+            "z": 8.34
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_planter_Blo",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        19920
+      ],
+      "label": "BalconyPlanterBlo",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "BalconyPlanterBlo"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Greenery"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 72
+        },
+        "g": {
+          "kind": "Int",
+          "value": 138
+        },
+        "b": {
+          "kind": "Int",
+          "value": 80
+        }
+      }
+    },
+    {
+      "id": "balcony_Bmid",
+      "kind": "solid.box",
+      "position": [
+        600,
+        20070
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 2
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.3
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 16.5,
+            "y": -7.5,
+            "z": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_balcony_Bmid",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        20220
+      ],
+      "label": "BalconyBmid",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "BalconyBmid"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Balconies"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 228
+        },
+        "g": {
+          "kind": "Int",
+          "value": 220
+        },
+        "b": {
+          "kind": "Int",
+          "value": 202
+        }
+      }
+    },
+    {
+      "id": "planter_Bmid",
+      "kind": "solid.box",
+      "position": [
+        600,
+        20370
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 7.6
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.38
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 16.5,
+            "y": -8.225,
+            "z": 19.34
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_planter_Bmid",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        20520
+      ],
+      "label": "BalconyPlanterBmid",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "BalconyPlanterBmid"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Greenery"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 92
+        },
+        "g": {
+          "kind": "Int",
+          "value": 158
+        },
+        "b": {
+          "kind": "Int",
+          "value": 88
+        }
+      }
+    },
+    {
+      "id": "balcony_Btop",
+      "kind": "solid.box",
+      "position": [
+        600,
+        20670
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 2
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.3
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 17,
+            "y": -6.5,
+            "z": 28
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_balcony_Btop",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        20820
+      ],
+      "label": "BalconyBtop",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "BalconyBtop"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Balconies"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 228
+        },
+        "g": {
+          "kind": "Int",
+          "value": 220
+        },
+        "b": {
+          "kind": "Int",
+          "value": 202
+        }
+      }
+    },
+    {
+      "id": "planter_Btop",
+      "kind": "solid.box",
+      "position": [
+        600,
+        20970
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 7.6
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.38
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 17,
+            "y": -7.225,
+            "z": 28.34
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_planter_Btop",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        21120
+      ],
+      "label": "BalconyPlanterBtop",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "BalconyPlanterBtop"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Greenery"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 72
+        },
+        "g": {
+          "kind": "Int",
+          "value": 138
+        },
+        "b": {
+          "kind": "Int",
+          "value": 80
+        }
+      }
+    },
+    {
+      "id": "ledge_a1",
+      "kind": "solid.box",
+      "position": [
+        600,
+        21270
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 9
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.6
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -16.25,
+            "y": -2.62,
+            "z": 16.375
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_ledge_a1",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        21420
+      ],
+      "label": "SetbackPlanterA1",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "SetbackPlanterA1"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Greenery"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 72
+        },
+        "g": {
+          "kind": "Int",
+          "value": 138
+        },
+        "b": {
+          "kind": "Int",
+          "value": 80
+        }
+      }
+    },
+    {
+      "id": "ledge_a2",
+      "kind": "solid.box",
+      "position": [
+        600,
+        21570
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 7.5
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.9
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -16.75,
+            "y": -1.65,
+            "z": 28.375
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_ledge_a2",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        21720
+      ],
+      "label": "SetbackPlanterA2",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "SetbackPlanterA2"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Greenery"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 92
+        },
+        "g": {
+          "kind": "Int",
+          "value": 158
+        },
+        "b": {
+          "kind": "Int",
+          "value": 88
+        }
+      }
+    },
+    {
+      "id": "ledge_b1",
+      "kind": "solid.box",
+      "position": [
+        600,
+        21870
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 8.5
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.6
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 16.25,
+            "y": -6.12,
+            "z": 13.375
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_ledge_b1",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        22020
+      ],
+      "label": "SetbackPlanterB1",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "SetbackPlanterB1"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Greenery"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 92
+        },
+        "g": {
+          "kind": "Int",
+          "value": 158
+        },
+        "b": {
+          "kind": "Int",
+          "value": 88
+        }
+      }
+    },
+    {
+      "id": "ledge_b2",
+      "kind": "solid.box",
+      "position": [
+        600,
+        22170
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 7
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.7
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.35
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 16.75,
+            "y": -5.25,
+            "z": 23.375
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_ledge_b2",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        22320
+      ],
+      "label": "SetbackPlanterB2",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "SetbackPlanterB2"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Greenery"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 72
+        },
+        "g": {
+          "kind": "Int",
+          "value": 138
+        },
+        "b": {
+          "kind": "Int",
+          "value": 80
+        }
+      }
+    },
+    {
+      "id": "bridge_floor",
+      "kind": "solid.box",
+      "position": [
+        600,
+        22470
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 24
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 3.2
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0.5,
+            "y": 0,
+            "z": 20.2
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_bridge_floor",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        22620
+      ],
+      "label": "SkybridgeFloor",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "SkybridgeFloor"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Skybridge"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 232
+        },
+        "g": {
+          "kind": "Int",
+          "value": 230
+        },
+        "b": {
+          "kind": "Int",
+          "value": 220
+        }
+      }
+    },
+    {
+      "id": "bridge_glass_s",
+      "kind": "solid.box",
+      "position": [
+        600,
+        22770
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 24
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 2.3
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0.5,
+            "y": -1.6,
+            "z": 21.55
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_bridge_glass_s",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        22920
+      ],
+      "label": "SkybridgeGlassS",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "SkybridgeGlassS"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Skybridge"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 125
+        },
+        "g": {
+          "kind": "Int",
+          "value": 185
+        },
+        "b": {
+          "kind": "Int",
+          "value": 205
+        }
+      }
+    },
+    {
+      "id": "bridge_glass_n",
+      "kind": "solid.box",
+      "position": [
+        600,
+        23070
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 24
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 2.3
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0.5,
+            "y": 1.6,
+            "z": 21.55
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_bridge_glass_n",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        23220
+      ],
+      "label": "SkybridgeGlassN",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "SkybridgeGlassN"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Skybridge"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 125
+        },
+        "g": {
+          "kind": "Int",
+          "value": 185
+        },
+        "b": {
+          "kind": "Int",
+          "value": 205
+        }
+      }
+    },
+    {
+      "id": "bridge_roof",
+      "kind": "solid.box",
+      "position": [
+        600,
+        23370
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 24
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 3.6
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.3
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0.5,
+            "y": 0,
+            "z": 22.85
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_bridge_roof",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        23520
+      ],
+      "label": "SkybridgeRoof",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "SkybridgeRoof"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Skybridge"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 232
+        },
+        "g": {
+          "kind": "Int",
+          "value": 230
+        },
+        "b": {
+          "kind": "Int",
+          "value": 220
+        }
+      }
+    },
+    {
+      "id": "bridge_fin0",
+      "kind": "solid.box",
+      "position": [
+        600,
+        23670
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.22
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.24
+        },
+        "height": {
+          "kind": "Float",
+          "value": 2.3
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -8,
+            "y": -1.72,
+            "z": 21.55
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_bridge_fin0",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        23820
+      ],
+      "label": "SkybridgeFin1",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "SkybridgeFin1"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Skybridge"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 70
+        },
+        "g": {
+          "kind": "Int",
+          "value": 80
+        },
+        "b": {
+          "kind": "Int",
+          "value": 90
+        }
+      }
+    },
+    {
+      "id": "bridge_fin1",
+      "kind": "solid.box",
+      "position": [
+        600,
+        23970
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.22
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.24
+        },
+        "height": {
+          "kind": "Float",
+          "value": 2.3
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -2.7,
+            "y": -1.72,
+            "z": 21.55
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_bridge_fin1",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        24120
+      ],
+      "label": "SkybridgeFin2",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "SkybridgeFin2"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Skybridge"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 70
+        },
+        "g": {
+          "kind": "Int",
+          "value": 80
+        },
+        "b": {
+          "kind": "Int",
+          "value": 90
+        }
+      }
+    },
+    {
+      "id": "bridge_fin2",
+      "kind": "solid.box",
+      "position": [
+        600,
+        24270
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.22
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.24
+        },
+        "height": {
+          "kind": "Float",
+          "value": 2.3
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 2.7,
+            "y": -1.72,
+            "z": 21.55
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_bridge_fin2",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        24420
+      ],
+      "label": "SkybridgeFin3",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "SkybridgeFin3"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Skybridge"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 70
+        },
+        "g": {
+          "kind": "Int",
+          "value": 80
+        },
+        "b": {
+          "kind": "Int",
+          "value": 90
+        }
+      }
+    },
+    {
+      "id": "bridge_fin3",
+      "kind": "solid.box",
+      "position": [
+        600,
+        24570
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.22
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.24
+        },
+        "height": {
+          "kind": "Float",
+          "value": 2.3
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 8,
+            "y": -1.72,
+            "z": 21.55
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_bridge_fin3",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        24720
+      ],
+      "label": "SkybridgeFin4",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "SkybridgeFin4"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Skybridge"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 70
+        },
+        "g": {
+          "kind": "Int",
+          "value": 80
+        },
+        "b": {
+          "kind": "Int",
+          "value": 90
+        }
+      }
+    },
+    {
+      "id": "event",
+      "kind": "event.on_build",
+      "position": [
+        0,
+        24870
+      ],
+      "label": null,
+      "params": {}
+    },
+    {
+      "id": "sequence",
+      "kind": "flow.sequence",
+      "position": [
+        300,
+        25020
+      ],
+      "label": null,
+      "params": {}
+    }
+  ],
+  "wires": [
+    {
+      "id": "w1",
+      "from_node": "ground",
+      "from_pin": "geometry",
+      "to_node": "vp_ground",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w2",
+      "from_node": "podium_low",
+      "from_pin": "geometry",
+      "to_node": "vp_podium_low",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w3",
+      "from_node": "podium_up",
+      "from_pin": "geometry",
+      "to_node": "vp_podium_up",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w4",
+      "from_node": "lobby",
+      "from_pin": "geometry",
+      "to_node": "vp_lobby",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w5",
+      "from_node": "entrance_step",
+      "from_pin": "geometry",
+      "to_node": "vp_entrance_step",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w6",
+      "from_node": "entrance_canopy",
+      "from_pin": "geometry",
+      "to_node": "vp_entrance_canopy",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w7",
+      "from_node": "canopy_post_l",
+      "from_pin": "geometry",
+      "to_node": "vp_canopy_post_l",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w8",
+      "from_node": "canopy_post_r",
+      "from_pin": "geometry",
+      "to_node": "vp_canopy_post_r",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w9",
+      "from_node": "garden_s",
+      "from_pin": "geometry",
+      "to_node": "vp_garden_s",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w10",
+      "from_node": "garden_n",
+      "from_pin": "geometry",
+      "to_node": "vp_garden_n",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w11",
+      "from_node": "garden_w",
+      "from_pin": "geometry",
+      "to_node": "vp_garden_w",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w12",
+      "from_node": "garden_e",
+      "from_pin": "geometry",
+      "to_node": "vp_garden_e",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w13",
+      "from_node": "tree_trunk_00",
+      "from_pin": "geometry",
+      "to_node": "vp_tree_trunk_00",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w14",
+      "from_node": "tree_top_00",
+      "from_pin": "geometry",
+      "to_node": "vp_tree_top_00",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w15",
+      "from_node": "tree_trunk_01",
+      "from_pin": "geometry",
+      "to_node": "vp_tree_trunk_01",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w16",
+      "from_node": "tree_top_01",
+      "from_pin": "geometry",
+      "to_node": "vp_tree_top_01",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w17",
+      "from_node": "tree_trunk_10",
+      "from_pin": "geometry",
+      "to_node": "vp_tree_trunk_10",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w18",
+      "from_node": "tree_top_10",
+      "from_pin": "geometry",
+      "to_node": "vp_tree_top_10",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w19",
+      "from_node": "tree_trunk_11",
+      "from_pin": "geometry",
+      "to_node": "vp_tree_trunk_11",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w20",
+      "from_node": "tree_top_11",
+      "from_pin": "geometry",
+      "to_node": "vp_tree_top_11",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w21",
+      "from_node": "core_A1",
+      "from_pin": "geometry",
+      "to_node": "vp_core_A1",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w22",
+      "from_node": "fin_A1_l",
+      "from_pin": "geometry",
+      "to_node": "vp_fin_A1_l",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w23",
+      "from_node": "fin_A1_r",
+      "from_pin": "geometry",
+      "to_node": "vp_fin_A1_r",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w24",
+      "from_node": "core_A2",
+      "from_pin": "geometry",
+      "to_node": "vp_core_A2",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w25",
+      "from_node": "fin_A2_l",
+      "from_pin": "geometry",
+      "to_node": "vp_fin_A2_l",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w26",
+      "from_node": "fin_A2_r",
+      "from_pin": "geometry",
+      "to_node": "vp_fin_A2_r",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w27",
+      "from_node": "core_A3",
+      "from_pin": "geometry",
+      "to_node": "vp_core_A3",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w28",
+      "from_node": "core_B1",
+      "from_pin": "geometry",
+      "to_node": "vp_core_B1",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w29",
+      "from_node": "fin_B1_l",
+      "from_pin": "geometry",
+      "to_node": "vp_fin_B1_l",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w30",
+      "from_node": "fin_B1_r",
+      "from_pin": "geometry",
+      "to_node": "vp_fin_B1_r",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w31",
+      "from_node": "core_B2",
+      "from_pin": "geometry",
+      "to_node": "vp_core_B2",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w32",
+      "from_node": "fin_B2_l",
+      "from_pin": "geometry",
+      "to_node": "vp_fin_B2_l",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w33",
+      "from_node": "fin_B2_r",
+      "from_pin": "geometry",
+      "to_node": "vp_fin_B2_r",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w34",
+      "from_node": "core_B3",
+      "from_pin": "geometry",
+      "to_node": "vp_core_B3",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w35",
+      "from_node": "slab_A0_0",
+      "from_pin": "geometry",
+      "to_node": "vp_slab_A0_0",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w36",
+      "from_node": "slab_A0_1",
+      "from_pin": "geometry",
+      "to_node": "vp_slab_A0_1",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w37",
+      "from_node": "slab_A0_2",
+      "from_pin": "geometry",
+      "to_node": "vp_slab_A0_2",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w38",
+      "from_node": "slab_A0_3",
+      "from_pin": "geometry",
+      "to_node": "vp_slab_A0_3",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w39",
+      "from_node": "slab_A1_0",
+      "from_pin": "geometry",
+      "to_node": "vp_slab_A1_0",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w40",
+      "from_node": "slab_A1_1",
+      "from_pin": "geometry",
+      "to_node": "vp_slab_A1_1",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w41",
+      "from_node": "slab_A1_2",
+      "from_pin": "geometry",
+      "to_node": "vp_slab_A1_2",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w42",
+      "from_node": "slab_A2_0",
+      "from_pin": "geometry",
+      "to_node": "vp_slab_A2_0",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w43",
+      "from_node": "slab_A2_1",
+      "from_pin": "geometry",
+      "to_node": "vp_slab_A2_1",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w44",
+      "from_node": "slab_A2_2",
+      "from_pin": "geometry",
+      "to_node": "vp_slab_A2_2",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w45",
+      "from_node": "slab_B3_0",
+      "from_pin": "geometry",
+      "to_node": "vp_slab_B3_0",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w46",
+      "from_node": "slab_B3_1",
+      "from_pin": "geometry",
+      "to_node": "vp_slab_B3_1",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w47",
+      "from_node": "slab_B3_2",
+      "from_pin": "geometry",
+      "to_node": "vp_slab_B3_2",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w48",
+      "from_node": "slab_B4_0",
+      "from_pin": "geometry",
+      "to_node": "vp_slab_B4_0",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w49",
+      "from_node": "slab_B4_1",
+      "from_pin": "geometry",
+      "to_node": "vp_slab_B4_1",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w50",
+      "from_node": "slab_B4_2",
+      "from_pin": "geometry",
+      "to_node": "vp_slab_B4_2",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w51",
+      "from_node": "slab_B5_0",
+      "from_pin": "geometry",
+      "to_node": "vp_slab_B5_0",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w52",
+      "from_node": "slab_B5_1",
+      "from_pin": "geometry",
+      "to_node": "vp_slab_B5_1",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w53",
+      "from_node": "crown_a",
+      "from_pin": "geometry",
+      "to_node": "vp_crown_a",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w54",
+      "from_node": "mech_a",
+      "from_pin": "geometry",
+      "to_node": "vp_mech_a",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w55",
+      "from_node": "crown_b",
+      "from_pin": "geometry",
+      "to_node": "vp_crown_b",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w56",
+      "from_node": "mech_b",
+      "from_pin": "geometry",
+      "to_node": "vp_mech_b",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w57",
+      "from_node": "balcony_Alo",
+      "from_pin": "geometry",
+      "to_node": "vp_balcony_Alo",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w58",
+      "from_node": "balcony_width",
+      "from_pin": "value",
+      "to_node": "balcony_Alo",
+      "to_pin": "width"
+    },
+    {
+      "id": "w59",
+      "from_node": "planter_Alo",
+      "from_pin": "geometry",
+      "to_node": "vp_planter_Alo",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w60",
+      "from_node": "balcony_width",
+      "from_pin": "value",
+      "to_node": "planter_Alo",
+      "to_pin": "width"
+    },
+    {
+      "id": "w61",
+      "from_node": "balcony_Amid",
+      "from_pin": "geometry",
+      "to_node": "vp_balcony_Amid",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w62",
+      "from_node": "balcony_width",
+      "from_pin": "value",
+      "to_node": "balcony_Amid",
+      "to_pin": "width"
+    },
+    {
+      "id": "w63",
+      "from_node": "planter_Amid",
+      "from_pin": "geometry",
+      "to_node": "vp_planter_Amid",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w64",
+      "from_node": "balcony_width",
+      "from_pin": "value",
+      "to_node": "planter_Amid",
+      "to_pin": "width"
+    },
+    {
+      "id": "w65",
+      "from_node": "balcony_Aup",
+      "from_pin": "geometry",
+      "to_node": "vp_balcony_Aup",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w66",
+      "from_node": "balcony_width",
+      "from_pin": "value",
+      "to_node": "balcony_Aup",
+      "to_pin": "width"
+    },
+    {
+      "id": "w67",
+      "from_node": "planter_Aup",
+      "from_pin": "geometry",
+      "to_node": "vp_planter_Aup",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w68",
+      "from_node": "balcony_width",
+      "from_pin": "value",
+      "to_node": "planter_Aup",
+      "to_pin": "width"
+    },
+    {
+      "id": "w69",
+      "from_node": "balcony_Atop",
+      "from_pin": "geometry",
+      "to_node": "vp_balcony_Atop",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w70",
+      "from_node": "balcony_width",
+      "from_pin": "value",
+      "to_node": "balcony_Atop",
+      "to_pin": "width"
+    },
+    {
+      "id": "w71",
+      "from_node": "planter_Atop",
+      "from_pin": "geometry",
+      "to_node": "vp_planter_Atop",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w72",
+      "from_node": "balcony_width",
+      "from_pin": "value",
+      "to_node": "planter_Atop",
+      "to_pin": "width"
+    },
+    {
+      "id": "w73",
+      "from_node": "balcony_Blo",
+      "from_pin": "geometry",
+      "to_node": "vp_balcony_Blo",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w74",
+      "from_node": "balcony_width",
+      "from_pin": "value",
+      "to_node": "balcony_Blo",
+      "to_pin": "width"
+    },
+    {
+      "id": "w75",
+      "from_node": "planter_Blo",
+      "from_pin": "geometry",
+      "to_node": "vp_planter_Blo",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w76",
+      "from_node": "balcony_width",
+      "from_pin": "value",
+      "to_node": "planter_Blo",
+      "to_pin": "width"
+    },
+    {
+      "id": "w77",
+      "from_node": "balcony_Bmid",
+      "from_pin": "geometry",
+      "to_node": "vp_balcony_Bmid",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w78",
+      "from_node": "balcony_width",
+      "from_pin": "value",
+      "to_node": "balcony_Bmid",
+      "to_pin": "width"
+    },
+    {
+      "id": "w79",
+      "from_node": "planter_Bmid",
+      "from_pin": "geometry",
+      "to_node": "vp_planter_Bmid",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w80",
+      "from_node": "balcony_width",
+      "from_pin": "value",
+      "to_node": "planter_Bmid",
+      "to_pin": "width"
+    },
+    {
+      "id": "w81",
+      "from_node": "balcony_Btop",
+      "from_pin": "geometry",
+      "to_node": "vp_balcony_Btop",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w82",
+      "from_node": "balcony_width",
+      "from_pin": "value",
+      "to_node": "balcony_Btop",
+      "to_pin": "width"
+    },
+    {
+      "id": "w83",
+      "from_node": "planter_Btop",
+      "from_pin": "geometry",
+      "to_node": "vp_planter_Btop",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w84",
+      "from_node": "balcony_width",
+      "from_pin": "value",
+      "to_node": "planter_Btop",
+      "to_pin": "width"
+    },
+    {
+      "id": "w85",
+      "from_node": "ledge_a1",
+      "from_pin": "geometry",
+      "to_node": "vp_ledge_a1",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w86",
+      "from_node": "ledge_a2",
+      "from_pin": "geometry",
+      "to_node": "vp_ledge_a2",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w87",
+      "from_node": "ledge_b1",
+      "from_pin": "geometry",
+      "to_node": "vp_ledge_b1",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w88",
+      "from_node": "ledge_b2",
+      "from_pin": "geometry",
+      "to_node": "vp_ledge_b2",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w89",
+      "from_node": "bridge_floor",
+      "from_pin": "geometry",
+      "to_node": "vp_bridge_floor",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w90",
+      "from_node": "bridge_glass_s",
+      "from_pin": "geometry",
+      "to_node": "vp_bridge_glass_s",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w91",
+      "from_node": "bridge_glass_n",
+      "from_pin": "geometry",
+      "to_node": "vp_bridge_glass_n",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w92",
+      "from_node": "bridge_roof",
+      "from_pin": "geometry",
+      "to_node": "vp_bridge_roof",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w93",
+      "from_node": "bridge_fin0",
+      "from_pin": "geometry",
+      "to_node": "vp_bridge_fin0",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w94",
+      "from_node": "bridge_fin1",
+      "from_pin": "geometry",
+      "to_node": "vp_bridge_fin1",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w95",
+      "from_node": "bridge_fin2",
+      "from_pin": "geometry",
+      "to_node": "vp_bridge_fin2",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w96",
+      "from_node": "bridge_fin3",
+      "from_pin": "geometry",
+      "to_node": "vp_bridge_fin3",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w97",
+      "from_node": "event",
+      "from_pin": "exec",
+      "to_node": "sequence",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w98",
+      "from_node": "sequence",
+      "from_pin": "then_0",
+      "to_node": "vp_ground",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w99",
+      "from_node": "vp_ground",
+      "from_pin": "exec",
+      "to_node": "vp_podium_low",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w100",
+      "from_node": "vp_podium_low",
+      "from_pin": "exec",
+      "to_node": "vp_podium_up",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w101",
+      "from_node": "vp_podium_up",
+      "from_pin": "exec",
+      "to_node": "vp_lobby",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w102",
+      "from_node": "vp_lobby",
+      "from_pin": "exec",
+      "to_node": "vp_entrance_step",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w103",
+      "from_node": "vp_entrance_step",
+      "from_pin": "exec",
+      "to_node": "vp_entrance_canopy",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w104",
+      "from_node": "vp_entrance_canopy",
+      "from_pin": "exec",
+      "to_node": "vp_canopy_post_l",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w105",
+      "from_node": "vp_canopy_post_l",
+      "from_pin": "exec",
+      "to_node": "vp_canopy_post_r",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w106",
+      "from_node": "vp_canopy_post_r",
+      "from_pin": "exec",
+      "to_node": "vp_garden_s",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w107",
+      "from_node": "vp_garden_s",
+      "from_pin": "exec",
+      "to_node": "vp_garden_n",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w108",
+      "from_node": "vp_garden_n",
+      "from_pin": "exec",
+      "to_node": "vp_garden_w",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w109",
+      "from_node": "vp_garden_w",
+      "from_pin": "exec",
+      "to_node": "vp_garden_e",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w110",
+      "from_node": "vp_garden_e",
+      "from_pin": "exec",
+      "to_node": "vp_tree_trunk_00",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w111",
+      "from_node": "vp_tree_trunk_00",
+      "from_pin": "exec",
+      "to_node": "vp_tree_top_00",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w112",
+      "from_node": "vp_tree_top_00",
+      "from_pin": "exec",
+      "to_node": "vp_tree_trunk_01",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w113",
+      "from_node": "vp_tree_trunk_01",
+      "from_pin": "exec",
+      "to_node": "vp_tree_top_01",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w114",
+      "from_node": "vp_tree_top_01",
+      "from_pin": "exec",
+      "to_node": "vp_tree_trunk_10",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w115",
+      "from_node": "vp_tree_trunk_10",
+      "from_pin": "exec",
+      "to_node": "vp_tree_top_10",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w116",
+      "from_node": "vp_tree_top_10",
+      "from_pin": "exec",
+      "to_node": "vp_tree_trunk_11",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w117",
+      "from_node": "vp_tree_trunk_11",
+      "from_pin": "exec",
+      "to_node": "vp_tree_top_11",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w118",
+      "from_node": "vp_tree_top_11",
+      "from_pin": "exec",
+      "to_node": "vp_core_A1",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w119",
+      "from_node": "vp_core_A1",
+      "from_pin": "exec",
+      "to_node": "vp_fin_A1_l",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w120",
+      "from_node": "vp_fin_A1_l",
+      "from_pin": "exec",
+      "to_node": "vp_fin_A1_r",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w121",
+      "from_node": "vp_fin_A1_r",
+      "from_pin": "exec",
+      "to_node": "vp_core_A2",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w122",
+      "from_node": "vp_core_A2",
+      "from_pin": "exec",
+      "to_node": "vp_fin_A2_l",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w123",
+      "from_node": "vp_fin_A2_l",
+      "from_pin": "exec",
+      "to_node": "vp_fin_A2_r",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w124",
+      "from_node": "vp_fin_A2_r",
+      "from_pin": "exec",
+      "to_node": "vp_core_A3",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w125",
+      "from_node": "vp_core_A3",
+      "from_pin": "exec",
+      "to_node": "vp_core_B1",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w126",
+      "from_node": "vp_core_B1",
+      "from_pin": "exec",
+      "to_node": "vp_fin_B1_l",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w127",
+      "from_node": "vp_fin_B1_l",
+      "from_pin": "exec",
+      "to_node": "vp_fin_B1_r",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w128",
+      "from_node": "vp_fin_B1_r",
+      "from_pin": "exec",
+      "to_node": "vp_core_B2",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w129",
+      "from_node": "vp_core_B2",
+      "from_pin": "exec",
+      "to_node": "vp_fin_B2_l",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w130",
+      "from_node": "vp_fin_B2_l",
+      "from_pin": "exec",
+      "to_node": "vp_fin_B2_r",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w131",
+      "from_node": "vp_fin_B2_r",
+      "from_pin": "exec",
+      "to_node": "vp_core_B3",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w132",
+      "from_node": "vp_core_B3",
+      "from_pin": "exec",
+      "to_node": "vp_slab_A0_0",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w133",
+      "from_node": "vp_slab_A0_0",
+      "from_pin": "exec",
+      "to_node": "vp_slab_A0_1",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w134",
+      "from_node": "vp_slab_A0_1",
+      "from_pin": "exec",
+      "to_node": "vp_slab_A0_2",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w135",
+      "from_node": "vp_slab_A0_2",
+      "from_pin": "exec",
+      "to_node": "vp_slab_A0_3",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w136",
+      "from_node": "vp_slab_A0_3",
+      "from_pin": "exec",
+      "to_node": "vp_slab_A1_0",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w137",
+      "from_node": "vp_slab_A1_0",
+      "from_pin": "exec",
+      "to_node": "vp_slab_A1_1",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w138",
+      "from_node": "vp_slab_A1_1",
+      "from_pin": "exec",
+      "to_node": "vp_slab_A1_2",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w139",
+      "from_node": "vp_slab_A1_2",
+      "from_pin": "exec",
+      "to_node": "vp_slab_A2_0",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w140",
+      "from_node": "vp_slab_A2_0",
+      "from_pin": "exec",
+      "to_node": "vp_slab_A2_1",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w141",
+      "from_node": "vp_slab_A2_1",
+      "from_pin": "exec",
+      "to_node": "vp_slab_A2_2",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w142",
+      "from_node": "vp_slab_A2_2",
+      "from_pin": "exec",
+      "to_node": "vp_slab_B3_0",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w143",
+      "from_node": "vp_slab_B3_0",
+      "from_pin": "exec",
+      "to_node": "vp_slab_B3_1",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w144",
+      "from_node": "vp_slab_B3_1",
+      "from_pin": "exec",
+      "to_node": "vp_slab_B3_2",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w145",
+      "from_node": "vp_slab_B3_2",
+      "from_pin": "exec",
+      "to_node": "vp_slab_B4_0",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w146",
+      "from_node": "vp_slab_B4_0",
+      "from_pin": "exec",
+      "to_node": "vp_slab_B4_1",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w147",
+      "from_node": "vp_slab_B4_1",
+      "from_pin": "exec",
+      "to_node": "vp_slab_B4_2",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w148",
+      "from_node": "vp_slab_B4_2",
+      "from_pin": "exec",
+      "to_node": "vp_slab_B5_0",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w149",
+      "from_node": "vp_slab_B5_0",
+      "from_pin": "exec",
+      "to_node": "vp_slab_B5_1",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w150",
+      "from_node": "vp_slab_B5_1",
+      "from_pin": "exec",
+      "to_node": "vp_crown_a",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w151",
+      "from_node": "vp_crown_a",
+      "from_pin": "exec",
+      "to_node": "vp_mech_a",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w152",
+      "from_node": "vp_mech_a",
+      "from_pin": "exec",
+      "to_node": "vp_crown_b",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w153",
+      "from_node": "vp_crown_b",
+      "from_pin": "exec",
+      "to_node": "vp_mech_b",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w154",
+      "from_node": "vp_mech_b",
+      "from_pin": "exec",
+      "to_node": "vp_balcony_Alo",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w155",
+      "from_node": "vp_balcony_Alo",
+      "from_pin": "exec",
+      "to_node": "vp_planter_Alo",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w156",
+      "from_node": "vp_planter_Alo",
+      "from_pin": "exec",
+      "to_node": "vp_balcony_Amid",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w157",
+      "from_node": "vp_balcony_Amid",
+      "from_pin": "exec",
+      "to_node": "vp_planter_Amid",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w158",
+      "from_node": "vp_planter_Amid",
+      "from_pin": "exec",
+      "to_node": "vp_balcony_Aup",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w159",
+      "from_node": "vp_balcony_Aup",
+      "from_pin": "exec",
+      "to_node": "vp_planter_Aup",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w160",
+      "from_node": "vp_planter_Aup",
+      "from_pin": "exec",
+      "to_node": "vp_balcony_Atop",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w161",
+      "from_node": "vp_balcony_Atop",
+      "from_pin": "exec",
+      "to_node": "vp_planter_Atop",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w162",
+      "from_node": "vp_planter_Atop",
+      "from_pin": "exec",
+      "to_node": "vp_balcony_Blo",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w163",
+      "from_node": "vp_balcony_Blo",
+      "from_pin": "exec",
+      "to_node": "vp_planter_Blo",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w164",
+      "from_node": "vp_planter_Blo",
+      "from_pin": "exec",
+      "to_node": "vp_balcony_Bmid",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w165",
+      "from_node": "vp_balcony_Bmid",
+      "from_pin": "exec",
+      "to_node": "vp_planter_Bmid",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w166",
+      "from_node": "vp_planter_Bmid",
+      "from_pin": "exec",
+      "to_node": "vp_balcony_Btop",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w167",
+      "from_node": "vp_balcony_Btop",
+      "from_pin": "exec",
+      "to_node": "vp_planter_Btop",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w168",
+      "from_node": "vp_planter_Btop",
+      "from_pin": "exec",
+      "to_node": "vp_ledge_a1",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w169",
+      "from_node": "vp_ledge_a1",
+      "from_pin": "exec",
+      "to_node": "vp_ledge_a2",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w170",
+      "from_node": "vp_ledge_a2",
+      "from_pin": "exec",
+      "to_node": "vp_ledge_b1",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w171",
+      "from_node": "vp_ledge_b1",
+      "from_pin": "exec",
+      "to_node": "vp_ledge_b2",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w172",
+      "from_node": "vp_ledge_b2",
+      "from_pin": "exec",
+      "to_node": "vp_bridge_floor",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w173",
+      "from_node": "vp_bridge_floor",
+      "from_pin": "exec",
+      "to_node": "vp_bridge_glass_s",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w174",
+      "from_node": "vp_bridge_glass_s",
+      "from_pin": "exec",
+      "to_node": "vp_bridge_glass_n",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w175",
+      "from_node": "vp_bridge_glass_n",
+      "from_pin": "exec",
+      "to_node": "vp_bridge_roof",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w176",
+      "from_node": "vp_bridge_roof",
+      "from_pin": "exec",
+      "to_node": "vp_bridge_fin0",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w177",
+      "from_node": "vp_bridge_fin0",
+      "from_pin": "exec",
+      "to_node": "vp_bridge_fin1",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w178",
+      "from_node": "vp_bridge_fin1",
+      "from_pin": "exec",
+      "to_node": "vp_bridge_fin2",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w179",
+      "from_node": "vp_bridge_fin2",
+      "from_pin": "exec",
+      "to_node": "vp_bridge_fin3",
+      "to_pin": "exec"
+    }
+  ]
+}

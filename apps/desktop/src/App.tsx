@@ -1213,6 +1213,10 @@ export default function App() {
                                           ? "kinetic_facade_tower"
                                           : cmd === "ShowcaseTransitConcourseCrowd" || cmd === "transit_concourse_crowd"
                                             ? "transit_concourse_crowd"
+                                            : cmd === "tidal_hall"
+                                              ? "tidal_hall"
+                                            : cmd === "sky_terraces"
+                                              ? "sky_terraces"
                                             : null;
       if (!id) return false;
       const { getShowcaseBlueprint } = await import("./core/blueprint/showcase");
@@ -1242,6 +1246,13 @@ export default function App() {
   const loadShowcaseById = useCallback(
     (id: ShowcaseId) => {
       switch (id) {
+        /* Direct ShowcaseId handling for the featured flagships: no extra
+           command registration — `loadShowcase` resolves the raw id, then
+           compiles the graph and fits the camera (ZoomExtents). */
+        case "tidal_hall":
+        case "sky_terraces":
+          void loadShowcase(id);
+          break;
         case "harbin":
           void loadShowcase("ShowcaseHarbin");
           break;

@@ -1,0 +1,6838 @@
+{
+  "version": "1.0",
+  "name": "showcase_tidal_hall",
+  "description": "Tidal Hall / 潮汐大厅 — long waterfront concert pavilion: 13 warm-timber portal ribs step in a double-wave profile over a glazed hall and warm inner core, on a stepped pale-stone plinth with teal water edge. RibDepth_m (14.5..20 m) is wired directly to every rib beam depth.",
+  "nodes": [
+    {
+      "id": "rib_depth",
+      "kind": "input.float_slider",
+      "position": [
+        300,
+        120
+      ],
+      "label": "RibDepth_m",
+      "params": {
+        "value": {
+          "kind": "Float",
+          "value": 17.5
+        },
+        "min": {
+          "kind": "Float",
+          "value": 14.5
+        },
+        "max": {
+          "kind": "Float",
+          "value": 20
+        }
+      }
+    },
+    {
+      "id": "ground",
+      "kind": "solid.box",
+      "position": [
+        600,
+        270
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 76
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 38
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.3
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": 0,
+            "z": -0.15
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_ground",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        420
+      ],
+      "label": "WaterfrontGround",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "WaterfrontGround"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Site"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 168
+        },
+        "g": {
+          "kind": "Int",
+          "value": 175
+        },
+        "b": {
+          "kind": "Int",
+          "value": 160
+        }
+      }
+    },
+    {
+      "id": "water_edge",
+      "kind": "solid.box",
+      "position": [
+        600,
+        570
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 70
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 4
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.22
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": -16.5,
+            "z": 0.11
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_water_edge",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        720
+      ],
+      "label": "WaterEdge",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "WaterEdge"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Waterfront"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 62
+        },
+        "g": {
+          "kind": "Int",
+          "value": 148
+        },
+        "b": {
+          "kind": "Int",
+          "value": 168
+        }
+      }
+    },
+    {
+      "id": "plinth_low",
+      "kind": "solid.box",
+      "position": [
+        600,
+        870
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 64
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 28
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.7
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": 0,
+            "z": 0.35
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_plinth_low",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        1020
+      ],
+      "label": "PlinthLow",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "PlinthLow"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Plinth"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 205
+        },
+        "g": {
+          "kind": "Int",
+          "value": 198
+        },
+        "b": {
+          "kind": "Int",
+          "value": 182
+        }
+      }
+    },
+    {
+      "id": "plinth_mid",
+      "kind": "solid.box",
+      "position": [
+        600,
+        1170
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 60
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 22
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.6
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": 0,
+            "z": 1
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_plinth_mid",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        1320
+      ],
+      "label": "PlinthMid",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "PlinthMid"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Plinth"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 213
+        },
+        "g": {
+          "kind": "Int",
+          "value": 206
+        },
+        "b": {
+          "kind": "Int",
+          "value": 190
+        }
+      }
+    },
+    {
+      "id": "plinth_up",
+      "kind": "solid.box",
+      "position": [
+        600,
+        1470
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 56
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 18.5
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.5
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": 0,
+            "z": 1.55
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_plinth_up",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        1620
+      ],
+      "label": "PlinthUpper",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "PlinthUpper"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Plinth"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 220
+        },
+        "g": {
+          "kind": "Int",
+          "value": 213
+        },
+        "b": {
+          "kind": "Int",
+          "value": 197
+        }
+      }
+    },
+    {
+      "id": "front_deck",
+      "kind": "solid.box",
+      "position": [
+        600,
+        1770
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 52
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 2.2
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.12
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": -8,
+            "z": 1.86
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_front_deck",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        1920
+      ],
+      "label": "TimberDeckTerrace",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "TimberDeckTerrace"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Landscape"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 150
+        },
+        "g": {
+          "kind": "Int",
+          "value": 105
+        },
+        "b": {
+          "kind": "Int",
+          "value": 70
+        }
+      }
+    },
+    {
+      "id": "inner_core",
+      "kind": "solid.box",
+      "position": [
+        600,
+        2070
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 46
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 10.6
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": 0,
+            "z": 3.8
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_inner_core",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        2220
+      ],
+      "label": "InnerHallCore",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "InnerHallCore"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Architecture"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 146
+        },
+        "g": {
+          "kind": "Int",
+          "value": 102
+        },
+        "b": {
+          "kind": "Int",
+          "value": 68
+        }
+      }
+    },
+    {
+      "id": "glass_f0",
+      "kind": "solid.box",
+      "position": [
+        600,
+        2370
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -22,
+            "y": -6.4,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_f0",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        2520
+      ],
+      "label": "GlassFront1",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassFront1"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 128
+        },
+        "g": {
+          "kind": "Int",
+          "value": 186
+        },
+        "b": {
+          "kind": "Int",
+          "value": 202
+        }
+      }
+    },
+    {
+      "id": "glass_b0",
+      "kind": "solid.box",
+      "position": [
+        600,
+        2670
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -22,
+            "y": 6.4,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_b0",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        2820
+      ],
+      "label": "GlassBack1",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassBack1"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 128
+        },
+        "g": {
+          "kind": "Int",
+          "value": 186
+        },
+        "b": {
+          "kind": "Int",
+          "value": 202
+        }
+      }
+    },
+    {
+      "id": "glass_f1",
+      "kind": "solid.box",
+      "position": [
+        600,
+        2970
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -18,
+            "y": -6.4,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_f1",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        3120
+      ],
+      "label": "GlassFront2",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassFront2"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 110
+        },
+        "g": {
+          "kind": "Int",
+          "value": 170
+        },
+        "b": {
+          "kind": "Int",
+          "value": 190
+        }
+      }
+    },
+    {
+      "id": "glass_b1",
+      "kind": "solid.box",
+      "position": [
+        600,
+        3270
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -18,
+            "y": 6.4,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_b1",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        3420
+      ],
+      "label": "GlassBack2",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassBack2"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 110
+        },
+        "g": {
+          "kind": "Int",
+          "value": 170
+        },
+        "b": {
+          "kind": "Int",
+          "value": 190
+        }
+      }
+    },
+    {
+      "id": "glass_f2",
+      "kind": "solid.box",
+      "position": [
+        600,
+        3570
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -14,
+            "y": -6.4,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_f2",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        3720
+      ],
+      "label": "GlassFront3",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassFront3"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 128
+        },
+        "g": {
+          "kind": "Int",
+          "value": 186
+        },
+        "b": {
+          "kind": "Int",
+          "value": 202
+        }
+      }
+    },
+    {
+      "id": "glass_b2",
+      "kind": "solid.box",
+      "position": [
+        600,
+        3870
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -14,
+            "y": 6.4,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_b2",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        4020
+      ],
+      "label": "GlassBack3",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassBack3"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 128
+        },
+        "g": {
+          "kind": "Int",
+          "value": 186
+        },
+        "b": {
+          "kind": "Int",
+          "value": 202
+        }
+      }
+    },
+    {
+      "id": "glass_f3",
+      "kind": "solid.box",
+      "position": [
+        600,
+        4170
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -10,
+            "y": -6.4,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_f3",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        4320
+      ],
+      "label": "GlassFront4",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassFront4"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 110
+        },
+        "g": {
+          "kind": "Int",
+          "value": 170
+        },
+        "b": {
+          "kind": "Int",
+          "value": 190
+        }
+      }
+    },
+    {
+      "id": "glass_b3",
+      "kind": "solid.box",
+      "position": [
+        600,
+        4470
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -10,
+            "y": 6.4,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_b3",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        4620
+      ],
+      "label": "GlassBack4",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassBack4"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 110
+        },
+        "g": {
+          "kind": "Int",
+          "value": 170
+        },
+        "b": {
+          "kind": "Int",
+          "value": 190
+        }
+      }
+    },
+    {
+      "id": "glass_f4",
+      "kind": "solid.box",
+      "position": [
+        600,
+        4770
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -6,
+            "y": -6.4,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_f4",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        4920
+      ],
+      "label": "GlassFront5",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassFront5"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 128
+        },
+        "g": {
+          "kind": "Int",
+          "value": 186
+        },
+        "b": {
+          "kind": "Int",
+          "value": 202
+        }
+      }
+    },
+    {
+      "id": "glass_b4",
+      "kind": "solid.box",
+      "position": [
+        600,
+        5070
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -6,
+            "y": 6.4,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_b4",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        5220
+      ],
+      "label": "GlassBack5",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassBack5"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 128
+        },
+        "g": {
+          "kind": "Int",
+          "value": 186
+        },
+        "b": {
+          "kind": "Int",
+          "value": 202
+        }
+      }
+    },
+    {
+      "id": "glass_f5",
+      "kind": "solid.box",
+      "position": [
+        600,
+        5370
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -2,
+            "y": -6.4,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_f5",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        5520
+      ],
+      "label": "GlassFront6",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassFront6"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 110
+        },
+        "g": {
+          "kind": "Int",
+          "value": 170
+        },
+        "b": {
+          "kind": "Int",
+          "value": 190
+        }
+      }
+    },
+    {
+      "id": "glass_b5",
+      "kind": "solid.box",
+      "position": [
+        600,
+        5670
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -2,
+            "y": 6.4,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_b5",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        5820
+      ],
+      "label": "GlassBack6",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassBack6"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 110
+        },
+        "g": {
+          "kind": "Int",
+          "value": 170
+        },
+        "b": {
+          "kind": "Int",
+          "value": 190
+        }
+      }
+    },
+    {
+      "id": "glass_f6",
+      "kind": "solid.box",
+      "position": [
+        600,
+        5970
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 2,
+            "y": -6.4,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_f6",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        6120
+      ],
+      "label": "GlassFront7",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassFront7"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 128
+        },
+        "g": {
+          "kind": "Int",
+          "value": 186
+        },
+        "b": {
+          "kind": "Int",
+          "value": 202
+        }
+      }
+    },
+    {
+      "id": "glass_b6",
+      "kind": "solid.box",
+      "position": [
+        600,
+        6270
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 2,
+            "y": 6.4,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_b6",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        6420
+      ],
+      "label": "GlassBack7",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassBack7"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 128
+        },
+        "g": {
+          "kind": "Int",
+          "value": 186
+        },
+        "b": {
+          "kind": "Int",
+          "value": 202
+        }
+      }
+    },
+    {
+      "id": "glass_f7",
+      "kind": "solid.box",
+      "position": [
+        600,
+        6570
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 6,
+            "y": -6.4,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_f7",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        6720
+      ],
+      "label": "GlassFront8",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassFront8"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 110
+        },
+        "g": {
+          "kind": "Int",
+          "value": 170
+        },
+        "b": {
+          "kind": "Int",
+          "value": 190
+        }
+      }
+    },
+    {
+      "id": "glass_b7",
+      "kind": "solid.box",
+      "position": [
+        600,
+        6870
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 6,
+            "y": 6.4,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_b7",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        7020
+      ],
+      "label": "GlassBack8",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassBack8"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 110
+        },
+        "g": {
+          "kind": "Int",
+          "value": 170
+        },
+        "b": {
+          "kind": "Int",
+          "value": 190
+        }
+      }
+    },
+    {
+      "id": "glass_f8",
+      "kind": "solid.box",
+      "position": [
+        600,
+        7170
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 10,
+            "y": -6.4,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_f8",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        7320
+      ],
+      "label": "GlassFront9",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassFront9"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 128
+        },
+        "g": {
+          "kind": "Int",
+          "value": 186
+        },
+        "b": {
+          "kind": "Int",
+          "value": 202
+        }
+      }
+    },
+    {
+      "id": "glass_b8",
+      "kind": "solid.box",
+      "position": [
+        600,
+        7470
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 10,
+            "y": 6.4,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_b8",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        7620
+      ],
+      "label": "GlassBack9",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassBack9"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 128
+        },
+        "g": {
+          "kind": "Int",
+          "value": 186
+        },
+        "b": {
+          "kind": "Int",
+          "value": 202
+        }
+      }
+    },
+    {
+      "id": "glass_f9",
+      "kind": "solid.box",
+      "position": [
+        600,
+        7770
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 14,
+            "y": -6.4,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_f9",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        7920
+      ],
+      "label": "GlassFront10",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassFront10"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 110
+        },
+        "g": {
+          "kind": "Int",
+          "value": 170
+        },
+        "b": {
+          "kind": "Int",
+          "value": 190
+        }
+      }
+    },
+    {
+      "id": "glass_b9",
+      "kind": "solid.box",
+      "position": [
+        600,
+        8070
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 14,
+            "y": 6.4,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_b9",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        8220
+      ],
+      "label": "GlassBack10",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassBack10"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 110
+        },
+        "g": {
+          "kind": "Int",
+          "value": 170
+        },
+        "b": {
+          "kind": "Int",
+          "value": 190
+        }
+      }
+    },
+    {
+      "id": "glass_f10",
+      "kind": "solid.box",
+      "position": [
+        600,
+        8370
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 18,
+            "y": -6.4,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_f10",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        8520
+      ],
+      "label": "GlassFront11",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassFront11"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 128
+        },
+        "g": {
+          "kind": "Int",
+          "value": 186
+        },
+        "b": {
+          "kind": "Int",
+          "value": 202
+        }
+      }
+    },
+    {
+      "id": "glass_b10",
+      "kind": "solid.box",
+      "position": [
+        600,
+        8670
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 18,
+            "y": 6.4,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_b10",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        8820
+      ],
+      "label": "GlassBack11",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassBack11"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 128
+        },
+        "g": {
+          "kind": "Int",
+          "value": 186
+        },
+        "b": {
+          "kind": "Int",
+          "value": 202
+        }
+      }
+    },
+    {
+      "id": "glass_f11",
+      "kind": "solid.box",
+      "position": [
+        600,
+        8970
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 22,
+            "y": -6.4,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_f11",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        9120
+      ],
+      "label": "GlassFront12",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassFront12"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 110
+        },
+        "g": {
+          "kind": "Int",
+          "value": 170
+        },
+        "b": {
+          "kind": "Int",
+          "value": 190
+        }
+      }
+    },
+    {
+      "id": "glass_b11",
+      "kind": "solid.box",
+      "position": [
+        600,
+        9270
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 22,
+            "y": 6.4,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_b11",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        9420
+      ],
+      "label": "GlassBack12",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassBack12"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 110
+        },
+        "g": {
+          "kind": "Int",
+          "value": 170
+        },
+        "b": {
+          "kind": "Int",
+          "value": 190
+        }
+      }
+    },
+    {
+      "id": "glass_west",
+      "kind": "solid.box",
+      "position": [
+        600,
+        9570
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 12.8
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -23.9,
+            "y": 0,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_west",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        9720
+      ],
+      "label": "GlassWestEnd",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassWestEnd"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 120
+        },
+        "g": {
+          "kind": "Int",
+          "value": 178
+        },
+        "b": {
+          "kind": "Int",
+          "value": 196
+        }
+      }
+    },
+    {
+      "id": "glass_east",
+      "kind": "solid.box",
+      "position": [
+        600,
+        9870
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 12.8
+        },
+        "height": {
+          "kind": "Float",
+          "value": 4.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 23.9,
+            "y": 0,
+            "z": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_glass_east",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        10020
+      ],
+      "label": "GlassEastEnd",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "GlassEastEnd"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Glazing"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 120
+        },
+        "g": {
+          "kind": "Int",
+          "value": 178
+        },
+        "b": {
+          "kind": "Int",
+          "value": 196
+        }
+      }
+    },
+    {
+      "id": "entrance_door",
+      "kind": "solid.box",
+      "position": [
+        600,
+        10170
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.8
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.3
+        },
+        "height": {
+          "kind": "Float",
+          "value": 3.4
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": -6.55,
+            "z": 3.5
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_entrance_door",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        10320
+      ],
+      "label": "EntranceDoor",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "EntranceDoor"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Entrance"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 72
+        },
+        "g": {
+          "kind": "Int",
+          "value": 58
+        },
+        "b": {
+          "kind": "Int",
+          "value": 46
+        }
+      }
+    },
+    {
+      "id": "entrance_canopy",
+      "kind": "solid.box",
+      "position": [
+        600,
+        10470
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 7
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 3
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.18
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": -8.2,
+            "z": 5
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_entrance_canopy",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        10620
+      ],
+      "label": "EntranceCanopy",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "EntranceCanopy"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Entrance"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 196
+        },
+        "g": {
+          "kind": "Int",
+          "value": 150
+        },
+        "b": {
+          "kind": "Int",
+          "value": 104
+        }
+      }
+    },
+    {
+      "id": "canopy_post_l",
+      "kind": "solid.box",
+      "position": [
+        600,
+        10770
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.22
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.22
+        },
+        "height": {
+          "kind": "Float",
+          "value": 3.11
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -3.2,
+            "y": -9.3,
+            "z": 3.355
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_canopy_post_l",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        10920
+      ],
+      "label": "CanopyPostL",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "CanopyPostL"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Entrance"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "canopy_post_r",
+      "kind": "solid.box",
+      "position": [
+        600,
+        11070
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.22
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.22
+        },
+        "height": {
+          "kind": "Float",
+          "value": 3.11
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 3.2,
+            "y": -9.3,
+            "z": 3.355
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_canopy_post_r",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        11220
+      ],
+      "label": "CanopyPostR",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "CanopyPostR"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Entrance"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_s0",
+      "kind": "solid.box",
+      "position": [
+        600,
+        11370
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 5.8500000000000005
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -27,
+            "y": -7,
+            "z": 4.7250000000000005
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_s0",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        11520
+      ],
+      "label": "RibPostS1",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostS1"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_n0",
+      "kind": "solid.box",
+      "position": [
+        600,
+        11670
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 5.8500000000000005
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -27,
+            "y": 7,
+            "z": 4.7250000000000005
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_n0",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        11820
+      ],
+      "label": "RibPostN1",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostN1"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_beam0",
+      "kind": "solid.box",
+      "position": [
+        600,
+        11970
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.5
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -27,
+            "y": 0,
+            "z": 7.925000000000001
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_beam0",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        12120
+      ],
+      "label": "RibBeam1",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibBeam1"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_s1",
+      "kind": "solid.box",
+      "position": [
+        600,
+        12270
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 6.625
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -22.5,
+            "y": -7,
+            "z": 5.1125
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_s1",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        12420
+      ],
+      "label": "RibPostS2",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostS2"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_n1",
+      "kind": "solid.box",
+      "position": [
+        600,
+        12570
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 6.625
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -22.5,
+            "y": 7,
+            "z": 5.1125
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_n1",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        12720
+      ],
+      "label": "RibPostN2",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostN2"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_beam1",
+      "kind": "solid.box",
+      "position": [
+        600,
+        12870
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.5
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -22.5,
+            "y": 0,
+            "z": 8.700000000000001
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_beam1",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        13020
+      ],
+      "label": "RibBeam2",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibBeam2"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_s2",
+      "kind": "solid.box",
+      "position": [
+        600,
+        13170
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 8.175
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -18,
+            "y": -7,
+            "z": 5.8875
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_s2",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        13320
+      ],
+      "label": "RibPostS3",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostS3"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_n2",
+      "kind": "solid.box",
+      "position": [
+        600,
+        13470
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 8.175
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -18,
+            "y": 7,
+            "z": 5.8875
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_n2",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        13620
+      ],
+      "label": "RibPostN3",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostN3"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_beam2",
+      "kind": "solid.box",
+      "position": [
+        600,
+        13770
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.5
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -18,
+            "y": 0,
+            "z": 10.250000000000002
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_beam2",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        13920
+      ],
+      "label": "RibBeam3",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibBeam3"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_s3",
+      "kind": "solid.box",
+      "position": [
+        600,
+        14070
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 8.950000000000001
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -13.5,
+            "y": -7,
+            "z": 6.275
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_s3",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        14220
+      ],
+      "label": "RibPostS4",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostS4"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_n3",
+      "kind": "solid.box",
+      "position": [
+        600,
+        14370
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 8.950000000000001
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -13.5,
+            "y": 7,
+            "z": 6.275
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_n3",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        14520
+      ],
+      "label": "RibPostN4",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostN4"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_beam3",
+      "kind": "solid.box",
+      "position": [
+        600,
+        14670
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.5
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -13.5,
+            "y": 0,
+            "z": 11.025000000000002
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_beam3",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        14820
+      ],
+      "label": "RibBeam4",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibBeam4"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_s4",
+      "kind": "solid.box",
+      "position": [
+        600,
+        14970
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 8.175
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -9,
+            "y": -7,
+            "z": 5.8875
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_s4",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        15120
+      ],
+      "label": "RibPostS5",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostS5"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_n4",
+      "kind": "solid.box",
+      "position": [
+        600,
+        15270
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 8.175
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -9,
+            "y": 7,
+            "z": 5.8875
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_n4",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        15420
+      ],
+      "label": "RibPostN5",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostN5"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_beam4",
+      "kind": "solid.box",
+      "position": [
+        600,
+        15570
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.5
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -9,
+            "y": 0,
+            "z": 10.250000000000002
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_beam4",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        15720
+      ],
+      "label": "RibBeam5",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibBeam5"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_s5",
+      "kind": "solid.box",
+      "position": [
+        600,
+        15870
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 6.625
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -4.5,
+            "y": -7,
+            "z": 5.1125
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_s5",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        16020
+      ],
+      "label": "RibPostS6",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostS6"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_n5",
+      "kind": "solid.box",
+      "position": [
+        600,
+        16170
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 6.625
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -4.5,
+            "y": 7,
+            "z": 5.1125
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_n5",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        16320
+      ],
+      "label": "RibPostN6",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostN6"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_beam5",
+      "kind": "solid.box",
+      "position": [
+        600,
+        16470
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.5
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -4.5,
+            "y": 0,
+            "z": 8.700000000000001
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_beam5",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        16620
+      ],
+      "label": "RibBeam6",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibBeam6"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_s6",
+      "kind": "solid.box",
+      "position": [
+        600,
+        16770
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 5.8500000000000005
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": -7,
+            "z": 4.7250000000000005
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_s6",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        16920
+      ],
+      "label": "RibPostS7",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostS7"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_n6",
+      "kind": "solid.box",
+      "position": [
+        600,
+        17070
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 5.8500000000000005
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": 7,
+            "z": 4.7250000000000005
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_n6",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        17220
+      ],
+      "label": "RibPostN7",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostN7"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_beam6",
+      "kind": "solid.box",
+      "position": [
+        600,
+        17370
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.5
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 0,
+            "y": 0,
+            "z": 7.925000000000001
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_beam6",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        17520
+      ],
+      "label": "RibBeam7",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibBeam7"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_s7",
+      "kind": "solid.box",
+      "position": [
+        600,
+        17670
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 6.625000000000001
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 4.5,
+            "y": -7,
+            "z": 5.112500000000001
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_s7",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        17820
+      ],
+      "label": "RibPostS8",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostS8"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_n7",
+      "kind": "solid.box",
+      "position": [
+        600,
+        17970
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 6.625000000000001
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 4.5,
+            "y": 7,
+            "z": 5.112500000000001
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_n7",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        18120
+      ],
+      "label": "RibPostN8",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostN8"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_beam7",
+      "kind": "solid.box",
+      "position": [
+        600,
+        18270
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.5
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 4.5,
+            "y": 0,
+            "z": 8.700000000000001
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_beam7",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        18420
+      ],
+      "label": "RibBeam8",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibBeam8"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_s8",
+      "kind": "solid.box",
+      "position": [
+        600,
+        18570
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 8.174999999999999
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 9,
+            "y": -7,
+            "z": 5.887499999999999
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_s8",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        18720
+      ],
+      "label": "RibPostS9",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostS9"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_n8",
+      "kind": "solid.box",
+      "position": [
+        600,
+        18870
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 8.174999999999999
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 9,
+            "y": 7,
+            "z": 5.887499999999999
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_n8",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        19020
+      ],
+      "label": "RibPostN9",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostN9"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_beam8",
+      "kind": "solid.box",
+      "position": [
+        600,
+        19170
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.5
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 9,
+            "y": 0,
+            "z": 10.25
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_beam8",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        19320
+      ],
+      "label": "RibBeam9",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibBeam9"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_s9",
+      "kind": "solid.box",
+      "position": [
+        600,
+        19470
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 8.950000000000001
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 13.5,
+            "y": -7,
+            "z": 6.275
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_s9",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        19620
+      ],
+      "label": "RibPostS10",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostS10"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_n9",
+      "kind": "solid.box",
+      "position": [
+        600,
+        19770
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 8.950000000000001
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 13.5,
+            "y": 7,
+            "z": 6.275
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_n9",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        19920
+      ],
+      "label": "RibPostN10",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostN10"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_beam9",
+      "kind": "solid.box",
+      "position": [
+        600,
+        20070
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.5
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 13.5,
+            "y": 0,
+            "z": 11.025000000000002
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_beam9",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        20220
+      ],
+      "label": "RibBeam10",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibBeam10"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_s10",
+      "kind": "solid.box",
+      "position": [
+        600,
+        20370
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 8.175
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 18,
+            "y": -7,
+            "z": 5.8875
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_s10",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        20520
+      ],
+      "label": "RibPostS11",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostS11"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_n10",
+      "kind": "solid.box",
+      "position": [
+        600,
+        20670
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 8.175
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 18,
+            "y": 7,
+            "z": 5.8875
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_n10",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        20820
+      ],
+      "label": "RibPostN11",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostN11"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_beam10",
+      "kind": "solid.box",
+      "position": [
+        600,
+        20970
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.5
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 18,
+            "y": 0,
+            "z": 10.250000000000002
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_beam10",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        21120
+      ],
+      "label": "RibBeam11",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibBeam11"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_s11",
+      "kind": "solid.box",
+      "position": [
+        600,
+        21270
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 6.625000000000002
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 22.5,
+            "y": -7,
+            "z": 5.112500000000001
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_s11",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        21420
+      ],
+      "label": "RibPostS12",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostS12"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_n11",
+      "kind": "solid.box",
+      "position": [
+        600,
+        21570
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 6.625000000000002
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 22.5,
+            "y": 7,
+            "z": 5.112500000000001
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_n11",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        21720
+      ],
+      "label": "RibPostN12",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostN12"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_beam11",
+      "kind": "solid.box",
+      "position": [
+        600,
+        21870
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.5
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 22.5,
+            "y": 0,
+            "z": 8.700000000000003
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_beam11",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        22020
+      ],
+      "label": "RibBeam12",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibBeam12"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_s12",
+      "kind": "solid.box",
+      "position": [
+        600,
+        22170
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 5.8500000000000005
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 27,
+            "y": -7,
+            "z": 4.7250000000000005
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_s12",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        22320
+      ],
+      "label": "RibPostS13",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostS13"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_post_n12",
+      "kind": "solid.box",
+      "position": [
+        600,
+        22470
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "height": {
+          "kind": "Float",
+          "value": 5.8500000000000005
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 27,
+            "y": 7,
+            "z": 4.7250000000000005
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_post_n12",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        22620
+      ],
+      "label": "RibPostN13",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibPostN13"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "rib_beam12",
+      "kind": "solid.box",
+      "position": [
+        600,
+        22770
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.5
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.55
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 27,
+            "y": 0,
+            "z": 7.925000000000001
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_rib_beam12",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        22920
+      ],
+      "label": "RibBeam13",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "RibBeam13"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "TimberRibs"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 172
+        },
+        "g": {
+          "kind": "Int",
+          "value": 118
+        },
+        "b": {
+          "kind": "Int",
+          "value": 74
+        }
+      }
+    },
+    {
+      "id": "wave_roof0",
+      "kind": "solid.box",
+      "position": [
+        600,
+        23070
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.9
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.8
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.32
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -24.75,
+            "y": 0,
+            "z": 8.360000000000001
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_wave_roof0",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        23220
+      ],
+      "label": "WaveRoof1",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "WaveRoof1"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Roof"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 210
+        },
+        "g": {
+          "kind": "Int",
+          "value": 184
+        },
+        "b": {
+          "kind": "Int",
+          "value": 140
+        }
+      }
+    },
+    {
+      "id": "wave_roof1",
+      "kind": "solid.box",
+      "position": [
+        600,
+        23370
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.9
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.8
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.32
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -20.25,
+            "y": 0,
+            "z": 9.135000000000002
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_wave_roof1",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        23520
+      ],
+      "label": "WaveRoof2",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "WaveRoof2"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Roof"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 210
+        },
+        "g": {
+          "kind": "Int",
+          "value": 184
+        },
+        "b": {
+          "kind": "Int",
+          "value": 140
+        }
+      }
+    },
+    {
+      "id": "wave_roof2",
+      "kind": "solid.box",
+      "position": [
+        600,
+        23670
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.9
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.8
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.32
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -15.75,
+            "y": 0,
+            "z": 10.685000000000002
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_wave_roof2",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        23820
+      ],
+      "label": "WaveRoof3",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "WaveRoof3"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Roof"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 210
+        },
+        "g": {
+          "kind": "Int",
+          "value": 184
+        },
+        "b": {
+          "kind": "Int",
+          "value": 140
+        }
+      }
+    },
+    {
+      "id": "wave_roof3",
+      "kind": "solid.box",
+      "position": [
+        600,
+        23970
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.9
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.8
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.32
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -11.25,
+            "y": 0,
+            "z": 10.685000000000002
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_wave_roof3",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        24120
+      ],
+      "label": "WaveRoof4",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "WaveRoof4"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Roof"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 210
+        },
+        "g": {
+          "kind": "Int",
+          "value": 184
+        },
+        "b": {
+          "kind": "Int",
+          "value": 140
+        }
+      }
+    },
+    {
+      "id": "wave_roof4",
+      "kind": "solid.box",
+      "position": [
+        600,
+        24270
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.9
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.8
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.32
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -6.75,
+            "y": 0,
+            "z": 9.135000000000002
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_wave_roof4",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        24420
+      ],
+      "label": "WaveRoof5",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "WaveRoof5"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Roof"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 210
+        },
+        "g": {
+          "kind": "Int",
+          "value": 184
+        },
+        "b": {
+          "kind": "Int",
+          "value": 140
+        }
+      }
+    },
+    {
+      "id": "wave_roof5",
+      "kind": "solid.box",
+      "position": [
+        600,
+        24570
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.9
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.8
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.32
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": -2.25,
+            "y": 0,
+            "z": 8.360000000000001
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_wave_roof5",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        24720
+      ],
+      "label": "WaveRoof6",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "WaveRoof6"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Roof"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 210
+        },
+        "g": {
+          "kind": "Int",
+          "value": 184
+        },
+        "b": {
+          "kind": "Int",
+          "value": 140
+        }
+      }
+    },
+    {
+      "id": "wave_roof6",
+      "kind": "solid.box",
+      "position": [
+        600,
+        24870
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.9
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.8
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.32
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 2.25,
+            "y": 0,
+            "z": 8.360000000000001
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_wave_roof6",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        25020
+      ],
+      "label": "WaveRoof7",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "WaveRoof7"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Roof"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 210
+        },
+        "g": {
+          "kind": "Int",
+          "value": 184
+        },
+        "b": {
+          "kind": "Int",
+          "value": 140
+        }
+      }
+    },
+    {
+      "id": "wave_roof7",
+      "kind": "solid.box",
+      "position": [
+        600,
+        25170
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.9
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.8
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.32
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 6.75,
+            "y": 0,
+            "z": 9.135000000000002
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_wave_roof7",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        25320
+      ],
+      "label": "WaveRoof8",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "WaveRoof8"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Roof"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 210
+        },
+        "g": {
+          "kind": "Int",
+          "value": 184
+        },
+        "b": {
+          "kind": "Int",
+          "value": 140
+        }
+      }
+    },
+    {
+      "id": "wave_roof8",
+      "kind": "solid.box",
+      "position": [
+        600,
+        25470
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.9
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.8
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.32
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 11.25,
+            "y": 0,
+            "z": 10.685
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_wave_roof8",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        25620
+      ],
+      "label": "WaveRoof9",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "WaveRoof9"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Roof"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 210
+        },
+        "g": {
+          "kind": "Int",
+          "value": 184
+        },
+        "b": {
+          "kind": "Int",
+          "value": 140
+        }
+      }
+    },
+    {
+      "id": "wave_roof9",
+      "kind": "solid.box",
+      "position": [
+        600,
+        25770
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.9
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.8
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.32
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 15.75,
+            "y": 0,
+            "z": 10.685000000000002
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_wave_roof9",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        25920
+      ],
+      "label": "WaveRoof10",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "WaveRoof10"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Roof"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 210
+        },
+        "g": {
+          "kind": "Int",
+          "value": 184
+        },
+        "b": {
+          "kind": "Int",
+          "value": 140
+        }
+      }
+    },
+    {
+      "id": "wave_roof10",
+      "kind": "solid.box",
+      "position": [
+        600,
+        26070
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.9
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.8
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.32
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 20.25,
+            "y": 0,
+            "z": 9.135000000000003
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_wave_roof10",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        26220
+      ],
+      "label": "WaveRoof11",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "WaveRoof11"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Roof"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 210
+        },
+        "g": {
+          "kind": "Int",
+          "value": 184
+        },
+        "b": {
+          "kind": "Int",
+          "value": 140
+        }
+      }
+    },
+    {
+      "id": "wave_roof11",
+      "kind": "solid.box",
+      "position": [
+        600,
+        26370
+      ],
+      "label": null,
+      "params": {
+        "width": {
+          "kind": "Float",
+          "value": 3.9
+        },
+        "depth": {
+          "kind": "Float",
+          "value": 17.8
+        },
+        "height": {
+          "kind": "Float",
+          "value": 0.32
+        },
+        "center": {
+          "kind": "Vec3",
+          "value": {
+            "x": 24.75,
+            "y": 0,
+            "z": 8.360000000000001
+          }
+        }
+      }
+    },
+    {
+      "id": "vp_wave_roof11",
+      "kind": "output.viewport",
+      "position": [
+        1800,
+        26520
+      ],
+      "label": "WaveRoof12",
+      "params": {
+        "name": {
+          "kind": "String",
+          "value": "WaveRoof12"
+        },
+        "layer": {
+          "kind": "String",
+          "value": "Roof"
+        },
+        "r": {
+          "kind": "Int",
+          "value": 210
+        },
+        "g": {
+          "kind": "Int",
+          "value": 184
+        },
+        "b": {
+          "kind": "Int",
+          "value": 140
+        }
+      }
+    },
+    {
+      "id": "event",
+      "kind": "event.on_build",
+      "position": [
+        0,
+        26670
+      ],
+      "label": null,
+      "params": {}
+    },
+    {
+      "id": "sequence",
+      "kind": "flow.sequence",
+      "position": [
+        300,
+        26820
+      ],
+      "label": null,
+      "params": {}
+    }
+  ],
+  "wires": [
+    {
+      "id": "w1",
+      "from_node": "ground",
+      "from_pin": "geometry",
+      "to_node": "vp_ground",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w2",
+      "from_node": "water_edge",
+      "from_pin": "geometry",
+      "to_node": "vp_water_edge",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w3",
+      "from_node": "plinth_low",
+      "from_pin": "geometry",
+      "to_node": "vp_plinth_low",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w4",
+      "from_node": "plinth_mid",
+      "from_pin": "geometry",
+      "to_node": "vp_plinth_mid",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w5",
+      "from_node": "plinth_up",
+      "from_pin": "geometry",
+      "to_node": "vp_plinth_up",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w6",
+      "from_node": "front_deck",
+      "from_pin": "geometry",
+      "to_node": "vp_front_deck",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w7",
+      "from_node": "inner_core",
+      "from_pin": "geometry",
+      "to_node": "vp_inner_core",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w8",
+      "from_node": "glass_f0",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_f0",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w9",
+      "from_node": "glass_b0",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_b0",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w10",
+      "from_node": "glass_f1",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_f1",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w11",
+      "from_node": "glass_b1",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_b1",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w12",
+      "from_node": "glass_f2",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_f2",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w13",
+      "from_node": "glass_b2",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_b2",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w14",
+      "from_node": "glass_f3",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_f3",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w15",
+      "from_node": "glass_b3",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_b3",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w16",
+      "from_node": "glass_f4",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_f4",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w17",
+      "from_node": "glass_b4",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_b4",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w18",
+      "from_node": "glass_f5",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_f5",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w19",
+      "from_node": "glass_b5",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_b5",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w20",
+      "from_node": "glass_f6",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_f6",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w21",
+      "from_node": "glass_b6",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_b6",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w22",
+      "from_node": "glass_f7",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_f7",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w23",
+      "from_node": "glass_b7",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_b7",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w24",
+      "from_node": "glass_f8",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_f8",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w25",
+      "from_node": "glass_b8",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_b8",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w26",
+      "from_node": "glass_f9",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_f9",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w27",
+      "from_node": "glass_b9",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_b9",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w28",
+      "from_node": "glass_f10",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_f10",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w29",
+      "from_node": "glass_b10",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_b10",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w30",
+      "from_node": "glass_f11",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_f11",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w31",
+      "from_node": "glass_b11",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_b11",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w32",
+      "from_node": "glass_west",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_west",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w33",
+      "from_node": "glass_east",
+      "from_pin": "geometry",
+      "to_node": "vp_glass_east",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w34",
+      "from_node": "entrance_door",
+      "from_pin": "geometry",
+      "to_node": "vp_entrance_door",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w35",
+      "from_node": "entrance_canopy",
+      "from_pin": "geometry",
+      "to_node": "vp_entrance_canopy",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w36",
+      "from_node": "canopy_post_l",
+      "from_pin": "geometry",
+      "to_node": "vp_canopy_post_l",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w37",
+      "from_node": "canopy_post_r",
+      "from_pin": "geometry",
+      "to_node": "vp_canopy_post_r",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w38",
+      "from_node": "rib_post_s0",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_s0",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w39",
+      "from_node": "rib_post_n0",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_n0",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w40",
+      "from_node": "rib_beam0",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_beam0",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w41",
+      "from_node": "rib_depth",
+      "from_pin": "value",
+      "to_node": "rib_beam0",
+      "to_pin": "depth"
+    },
+    {
+      "id": "w42",
+      "from_node": "rib_post_s1",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_s1",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w43",
+      "from_node": "rib_post_n1",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_n1",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w44",
+      "from_node": "rib_beam1",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_beam1",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w45",
+      "from_node": "rib_depth",
+      "from_pin": "value",
+      "to_node": "rib_beam1",
+      "to_pin": "depth"
+    },
+    {
+      "id": "w46",
+      "from_node": "rib_post_s2",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_s2",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w47",
+      "from_node": "rib_post_n2",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_n2",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w48",
+      "from_node": "rib_beam2",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_beam2",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w49",
+      "from_node": "rib_depth",
+      "from_pin": "value",
+      "to_node": "rib_beam2",
+      "to_pin": "depth"
+    },
+    {
+      "id": "w50",
+      "from_node": "rib_post_s3",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_s3",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w51",
+      "from_node": "rib_post_n3",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_n3",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w52",
+      "from_node": "rib_beam3",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_beam3",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w53",
+      "from_node": "rib_depth",
+      "from_pin": "value",
+      "to_node": "rib_beam3",
+      "to_pin": "depth"
+    },
+    {
+      "id": "w54",
+      "from_node": "rib_post_s4",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_s4",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w55",
+      "from_node": "rib_post_n4",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_n4",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w56",
+      "from_node": "rib_beam4",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_beam4",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w57",
+      "from_node": "rib_depth",
+      "from_pin": "value",
+      "to_node": "rib_beam4",
+      "to_pin": "depth"
+    },
+    {
+      "id": "w58",
+      "from_node": "rib_post_s5",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_s5",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w59",
+      "from_node": "rib_post_n5",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_n5",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w60",
+      "from_node": "rib_beam5",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_beam5",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w61",
+      "from_node": "rib_depth",
+      "from_pin": "value",
+      "to_node": "rib_beam5",
+      "to_pin": "depth"
+    },
+    {
+      "id": "w62",
+      "from_node": "rib_post_s6",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_s6",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w63",
+      "from_node": "rib_post_n6",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_n6",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w64",
+      "from_node": "rib_beam6",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_beam6",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w65",
+      "from_node": "rib_depth",
+      "from_pin": "value",
+      "to_node": "rib_beam6",
+      "to_pin": "depth"
+    },
+    {
+      "id": "w66",
+      "from_node": "rib_post_s7",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_s7",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w67",
+      "from_node": "rib_post_n7",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_n7",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w68",
+      "from_node": "rib_beam7",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_beam7",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w69",
+      "from_node": "rib_depth",
+      "from_pin": "value",
+      "to_node": "rib_beam7",
+      "to_pin": "depth"
+    },
+    {
+      "id": "w70",
+      "from_node": "rib_post_s8",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_s8",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w71",
+      "from_node": "rib_post_n8",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_n8",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w72",
+      "from_node": "rib_beam8",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_beam8",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w73",
+      "from_node": "rib_depth",
+      "from_pin": "value",
+      "to_node": "rib_beam8",
+      "to_pin": "depth"
+    },
+    {
+      "id": "w74",
+      "from_node": "rib_post_s9",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_s9",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w75",
+      "from_node": "rib_post_n9",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_n9",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w76",
+      "from_node": "rib_beam9",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_beam9",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w77",
+      "from_node": "rib_depth",
+      "from_pin": "value",
+      "to_node": "rib_beam9",
+      "to_pin": "depth"
+    },
+    {
+      "id": "w78",
+      "from_node": "rib_post_s10",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_s10",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w79",
+      "from_node": "rib_post_n10",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_n10",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w80",
+      "from_node": "rib_beam10",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_beam10",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w81",
+      "from_node": "rib_depth",
+      "from_pin": "value",
+      "to_node": "rib_beam10",
+      "to_pin": "depth"
+    },
+    {
+      "id": "w82",
+      "from_node": "rib_post_s11",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_s11",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w83",
+      "from_node": "rib_post_n11",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_n11",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w84",
+      "from_node": "rib_beam11",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_beam11",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w85",
+      "from_node": "rib_depth",
+      "from_pin": "value",
+      "to_node": "rib_beam11",
+      "to_pin": "depth"
+    },
+    {
+      "id": "w86",
+      "from_node": "rib_post_s12",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_s12",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w87",
+      "from_node": "rib_post_n12",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_post_n12",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w88",
+      "from_node": "rib_beam12",
+      "from_pin": "geometry",
+      "to_node": "vp_rib_beam12",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w89",
+      "from_node": "rib_depth",
+      "from_pin": "value",
+      "to_node": "rib_beam12",
+      "to_pin": "depth"
+    },
+    {
+      "id": "w90",
+      "from_node": "wave_roof0",
+      "from_pin": "geometry",
+      "to_node": "vp_wave_roof0",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w91",
+      "from_node": "wave_roof1",
+      "from_pin": "geometry",
+      "to_node": "vp_wave_roof1",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w92",
+      "from_node": "wave_roof2",
+      "from_pin": "geometry",
+      "to_node": "vp_wave_roof2",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w93",
+      "from_node": "wave_roof3",
+      "from_pin": "geometry",
+      "to_node": "vp_wave_roof3",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w94",
+      "from_node": "wave_roof4",
+      "from_pin": "geometry",
+      "to_node": "vp_wave_roof4",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w95",
+      "from_node": "wave_roof5",
+      "from_pin": "geometry",
+      "to_node": "vp_wave_roof5",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w96",
+      "from_node": "wave_roof6",
+      "from_pin": "geometry",
+      "to_node": "vp_wave_roof6",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w97",
+      "from_node": "wave_roof7",
+      "from_pin": "geometry",
+      "to_node": "vp_wave_roof7",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w98",
+      "from_node": "wave_roof8",
+      "from_pin": "geometry",
+      "to_node": "vp_wave_roof8",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w99",
+      "from_node": "wave_roof9",
+      "from_pin": "geometry",
+      "to_node": "vp_wave_roof9",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w100",
+      "from_node": "wave_roof10",
+      "from_pin": "geometry",
+      "to_node": "vp_wave_roof10",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w101",
+      "from_node": "wave_roof11",
+      "from_pin": "geometry",
+      "to_node": "vp_wave_roof11",
+      "to_pin": "geometry"
+    },
+    {
+      "id": "w102",
+      "from_node": "event",
+      "from_pin": "exec",
+      "to_node": "sequence",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w103",
+      "from_node": "sequence",
+      "from_pin": "then_0",
+      "to_node": "vp_ground",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w104",
+      "from_node": "vp_ground",
+      "from_pin": "exec",
+      "to_node": "vp_water_edge",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w105",
+      "from_node": "vp_water_edge",
+      "from_pin": "exec",
+      "to_node": "vp_plinth_low",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w106",
+      "from_node": "vp_plinth_low",
+      "from_pin": "exec",
+      "to_node": "vp_plinth_mid",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w107",
+      "from_node": "vp_plinth_mid",
+      "from_pin": "exec",
+      "to_node": "vp_plinth_up",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w108",
+      "from_node": "vp_plinth_up",
+      "from_pin": "exec",
+      "to_node": "vp_front_deck",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w109",
+      "from_node": "vp_front_deck",
+      "from_pin": "exec",
+      "to_node": "vp_inner_core",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w110",
+      "from_node": "vp_inner_core",
+      "from_pin": "exec",
+      "to_node": "vp_glass_f0",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w111",
+      "from_node": "vp_glass_f0",
+      "from_pin": "exec",
+      "to_node": "vp_glass_b0",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w112",
+      "from_node": "vp_glass_b0",
+      "from_pin": "exec",
+      "to_node": "vp_glass_f1",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w113",
+      "from_node": "vp_glass_f1",
+      "from_pin": "exec",
+      "to_node": "vp_glass_b1",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w114",
+      "from_node": "vp_glass_b1",
+      "from_pin": "exec",
+      "to_node": "vp_glass_f2",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w115",
+      "from_node": "vp_glass_f2",
+      "from_pin": "exec",
+      "to_node": "vp_glass_b2",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w116",
+      "from_node": "vp_glass_b2",
+      "from_pin": "exec",
+      "to_node": "vp_glass_f3",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w117",
+      "from_node": "vp_glass_f3",
+      "from_pin": "exec",
+      "to_node": "vp_glass_b3",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w118",
+      "from_node": "vp_glass_b3",
+      "from_pin": "exec",
+      "to_node": "vp_glass_f4",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w119",
+      "from_node": "vp_glass_f4",
+      "from_pin": "exec",
+      "to_node": "vp_glass_b4",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w120",
+      "from_node": "vp_glass_b4",
+      "from_pin": "exec",
+      "to_node": "vp_glass_f5",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w121",
+      "from_node": "vp_glass_f5",
+      "from_pin": "exec",
+      "to_node": "vp_glass_b5",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w122",
+      "from_node": "vp_glass_b5",
+      "from_pin": "exec",
+      "to_node": "vp_glass_f6",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w123",
+      "from_node": "vp_glass_f6",
+      "from_pin": "exec",
+      "to_node": "vp_glass_b6",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w124",
+      "from_node": "vp_glass_b6",
+      "from_pin": "exec",
+      "to_node": "vp_glass_f7",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w125",
+      "from_node": "vp_glass_f7",
+      "from_pin": "exec",
+      "to_node": "vp_glass_b7",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w126",
+      "from_node": "vp_glass_b7",
+      "from_pin": "exec",
+      "to_node": "vp_glass_f8",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w127",
+      "from_node": "vp_glass_f8",
+      "from_pin": "exec",
+      "to_node": "vp_glass_b8",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w128",
+      "from_node": "vp_glass_b8",
+      "from_pin": "exec",
+      "to_node": "vp_glass_f9",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w129",
+      "from_node": "vp_glass_f9",
+      "from_pin": "exec",
+      "to_node": "vp_glass_b9",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w130",
+      "from_node": "vp_glass_b9",
+      "from_pin": "exec",
+      "to_node": "vp_glass_f10",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w131",
+      "from_node": "vp_glass_f10",
+      "from_pin": "exec",
+      "to_node": "vp_glass_b10",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w132",
+      "from_node": "vp_glass_b10",
+      "from_pin": "exec",
+      "to_node": "vp_glass_f11",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w133",
+      "from_node": "vp_glass_f11",
+      "from_pin": "exec",
+      "to_node": "vp_glass_b11",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w134",
+      "from_node": "vp_glass_b11",
+      "from_pin": "exec",
+      "to_node": "vp_glass_west",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w135",
+      "from_node": "vp_glass_west",
+      "from_pin": "exec",
+      "to_node": "vp_glass_east",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w136",
+      "from_node": "vp_glass_east",
+      "from_pin": "exec",
+      "to_node": "vp_entrance_door",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w137",
+      "from_node": "vp_entrance_door",
+      "from_pin": "exec",
+      "to_node": "vp_entrance_canopy",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w138",
+      "from_node": "vp_entrance_canopy",
+      "from_pin": "exec",
+      "to_node": "vp_canopy_post_l",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w139",
+      "from_node": "vp_canopy_post_l",
+      "from_pin": "exec",
+      "to_node": "vp_canopy_post_r",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w140",
+      "from_node": "vp_canopy_post_r",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_s0",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w141",
+      "from_node": "vp_rib_post_s0",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_n0",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w142",
+      "from_node": "vp_rib_post_n0",
+      "from_pin": "exec",
+      "to_node": "vp_rib_beam0",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w143",
+      "from_node": "vp_rib_beam0",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_s1",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w144",
+      "from_node": "vp_rib_post_s1",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_n1",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w145",
+      "from_node": "vp_rib_post_n1",
+      "from_pin": "exec",
+      "to_node": "vp_rib_beam1",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w146",
+      "from_node": "vp_rib_beam1",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_s2",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w147",
+      "from_node": "vp_rib_post_s2",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_n2",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w148",
+      "from_node": "vp_rib_post_n2",
+      "from_pin": "exec",
+      "to_node": "vp_rib_beam2",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w149",
+      "from_node": "vp_rib_beam2",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_s3",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w150",
+      "from_node": "vp_rib_post_s3",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_n3",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w151",
+      "from_node": "vp_rib_post_n3",
+      "from_pin": "exec",
+      "to_node": "vp_rib_beam3",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w152",
+      "from_node": "vp_rib_beam3",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_s4",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w153",
+      "from_node": "vp_rib_post_s4",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_n4",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w154",
+      "from_node": "vp_rib_post_n4",
+      "from_pin": "exec",
+      "to_node": "vp_rib_beam4",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w155",
+      "from_node": "vp_rib_beam4",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_s5",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w156",
+      "from_node": "vp_rib_post_s5",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_n5",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w157",
+      "from_node": "vp_rib_post_n5",
+      "from_pin": "exec",
+      "to_node": "vp_rib_beam5",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w158",
+      "from_node": "vp_rib_beam5",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_s6",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w159",
+      "from_node": "vp_rib_post_s6",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_n6",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w160",
+      "from_node": "vp_rib_post_n6",
+      "from_pin": "exec",
+      "to_node": "vp_rib_beam6",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w161",
+      "from_node": "vp_rib_beam6",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_s7",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w162",
+      "from_node": "vp_rib_post_s7",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_n7",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w163",
+      "from_node": "vp_rib_post_n7",
+      "from_pin": "exec",
+      "to_node": "vp_rib_beam7",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w164",
+      "from_node": "vp_rib_beam7",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_s8",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w165",
+      "from_node": "vp_rib_post_s8",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_n8",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w166",
+      "from_node": "vp_rib_post_n8",
+      "from_pin": "exec",
+      "to_node": "vp_rib_beam8",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w167",
+      "from_node": "vp_rib_beam8",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_s9",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w168",
+      "from_node": "vp_rib_post_s9",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_n9",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w169",
+      "from_node": "vp_rib_post_n9",
+      "from_pin": "exec",
+      "to_node": "vp_rib_beam9",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w170",
+      "from_node": "vp_rib_beam9",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_s10",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w171",
+      "from_node": "vp_rib_post_s10",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_n10",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w172",
+      "from_node": "vp_rib_post_n10",
+      "from_pin": "exec",
+      "to_node": "vp_rib_beam10",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w173",
+      "from_node": "vp_rib_beam10",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_s11",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w174",
+      "from_node": "vp_rib_post_s11",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_n11",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w175",
+      "from_node": "vp_rib_post_n11",
+      "from_pin": "exec",
+      "to_node": "vp_rib_beam11",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w176",
+      "from_node": "vp_rib_beam11",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_s12",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w177",
+      "from_node": "vp_rib_post_s12",
+      "from_pin": "exec",
+      "to_node": "vp_rib_post_n12",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w178",
+      "from_node": "vp_rib_post_n12",
+      "from_pin": "exec",
+      "to_node": "vp_rib_beam12",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w179",
+      "from_node": "vp_rib_beam12",
+      "from_pin": "exec",
+      "to_node": "vp_wave_roof0",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w180",
+      "from_node": "vp_wave_roof0",
+      "from_pin": "exec",
+      "to_node": "vp_wave_roof1",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w181",
+      "from_node": "vp_wave_roof1",
+      "from_pin": "exec",
+      "to_node": "vp_wave_roof2",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w182",
+      "from_node": "vp_wave_roof2",
+      "from_pin": "exec",
+      "to_node": "vp_wave_roof3",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w183",
+      "from_node": "vp_wave_roof3",
+      "from_pin": "exec",
+      "to_node": "vp_wave_roof4",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w184",
+      "from_node": "vp_wave_roof4",
+      "from_pin": "exec",
+      "to_node": "vp_wave_roof5",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w185",
+      "from_node": "vp_wave_roof5",
+      "from_pin": "exec",
+      "to_node": "vp_wave_roof6",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w186",
+      "from_node": "vp_wave_roof6",
+      "from_pin": "exec",
+      "to_node": "vp_wave_roof7",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w187",
+      "from_node": "vp_wave_roof7",
+      "from_pin": "exec",
+      "to_node": "vp_wave_roof8",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w188",
+      "from_node": "vp_wave_roof8",
+      "from_pin": "exec",
+      "to_node": "vp_wave_roof9",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w189",
+      "from_node": "vp_wave_roof9",
+      "from_pin": "exec",
+      "to_node": "vp_wave_roof10",
+      "to_pin": "exec"
+    },
+    {
+      "id": "w190",
+      "from_node": "vp_wave_roof10",
+      "from_pin": "exec",
+      "to_node": "vp_wave_roof11",
+      "to_pin": "exec"
+    }
+  ]
+}
