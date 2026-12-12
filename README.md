@@ -1,20 +1,27 @@
 # TOMO3D（图谋）
 
-**[产品方向与决策 · Codex](strategy/README.md)** · [核心架构](strategy/architecture.md) · [首版任务与放行条件](strategy/first-release.md) · [在线体验](https://mikidaren.github.io/OpenRhino-RS/)
+**[产品方向与决策 · Codex](strategy/README.md)** · [核心架构](strategy/architecture.md) · [能力与验证](strategy/first-release.md) · [在线体验](https://mikidaren.github.io/OpenRhino-RS/)
 
-图谋是一款面向建筑方案推敲的开源三维 CAD。我们的目标是让建筑师从一张底图出发，保留原案，改出第二版，说清差异，再把可编辑的工程交给同事。
+**TOMO3D 的目标是替代 Rhino，成为建筑师从任务书到施工全程使用的轻量化 AI 设计工作台。**
 
-*Open-core 3D CAD for architectural design. Our focus is the second iteration, from a revised model to a comparison another designer can verify and continue editing.*
+以 Rust 为核心，让建筑师在同一个工作台里自由建模、参数化设计、调用 AI 和完成专业工作。任务书、规划、建筑、景观、施工模块按需加载，各专业沿用同一套项目模型，减少切换软件、重建模型和反复录入。
 
-## 现在可以体验什么
+*TOMO3D aims to replace Rhino in architects’ daily work. One lightweight, Rust-based workspace brings AI and on-demand design tools to a shared project model, from the brief through construction.*
 
-在[浏览器](https://mikidaren.github.io/OpenRhino-RS/)里试用三维建模、命令行、Blueprint 参数化画布和建筑研究工具。仓库还包括 Windows 桌面端、Rust 命令行工具、MCP 和 CAD 文件交换模块。不同平台的计算路径有所不同，研究插件的近似结果须结合方法和输入复核。
+**协作目标**　各专业在分支分别提交，合并预览，会议逐项决议。已通过且依赖完整的变更才能进入项目主线。
 
-## 下一版要回答的问题
+## 当前可体验
 
-**把内院拉长 10 米，四层楼板面积不变，要多做多少立面？** 在[等面积庭院设计题](strategy/first-release.md)里，答案是 **120 m²**。下一版要让用户点开这个数字，找到墙面，改动方案，再由另一位建筑师打开工程复算。这是当前交付目标，完整流程仍待验证。
+在[浏览器](https://mikidaren.github.io/OpenRhino-RS/)试用三维建模、命令行、Blueprint 参数化画布和建筑研究工具。仓库包含 Rust 几何库、Web 应用、Tauri 桌面开发工程、CLI、MCP 和 CAD 文件交换模块。完整替代 Rhino 和全专业贯通是产品目标，现有能力仍需按实际工作验证。
 
-开发优先解决单位、保存重开、命令错派和旧分析失效。新工作从[产品方向与决策](strategy/README.md)开始。历史能力清单保留在[功能矩阵与模块说明](FEATURES.md)，旧版命令对齐矩阵见 [Rhino 6](docs/RHINO6_CORE_ALIGNMENT_MATRIX.md) 和 [Rhino 9](docs/RHINO9_FULL_ALIGNMENT_MATRIX.md)。
+Web 和未来可能发布的桌面端面向同一套工作方式。目标是让用户在云端和本地都能继续同一份设计。现有浏览器演示含本地 TypeScript 计算，完整云端服务及独立桌面版的发布安排尚未确定。
+
+## 项目导航
+
+- [产品方向与决策](strategy/README.md)说明工作台定位、专业分工和决策范围。
+- [核心架构](strategy/architecture.md)说明共用模型、Rust 内核和各入口的边界。
+- [能力与验证](strategy/first-release.md)说明如何判断能否替代 Rhino、是否还要重复建模。
+- [历史功能矩阵](FEATURES.md)及 [Rhino 6](docs/RHINO6_CORE_ALIGNMENT_MATRIX.md)、[Rhino 9](docs/RHINO9_FULL_ALIGNMENT_MATRIX.md) 对齐记录供逐项查阅。
 
 ## 运行项目 · Quickstart
 
@@ -59,7 +66,7 @@ cargo build -p openrhino-cli --release
 | [Blueprint](crates/openrhino-blueprint) · [CLI](crates/openrhino-cli) | 参数图求值、批处理、渲染与 MCP |
 | [tomo-cad](crates/tomo-cad) · [FreeCAD](crates/openrhino-freecad) | CAD 文件交换与外部工具衔接 |
 
-新设计参见[核心架构与迁移顺序](strategy/architecture.md)。[历史架构说明](ARCHITECTURE.md)保留旧模块约定和里程碑记录。
+新设计参见[核心架构](strategy/architecture.md)。[历史架构说明](ARCHITECTURE.md)保留旧模块约定和里程碑记录。
 
 ## 建筑案例 · Gallery
 

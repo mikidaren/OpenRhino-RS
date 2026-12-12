@@ -2,7 +2,7 @@
 
 [产品方向与决策 · Codex](strategy/README.md) · [核心架构](strategy/architecture.md) · [项目首页](README.md)
 
-以下保留自[旧版首页](https://github.com/mikidaren/OpenRhino-RS/blob/ae763e3688c4e6b84316ac33895aa15c5cd68b4e/README.md)，用于查找已有工具、操作方式和示例。节点数、测试数、平台一致性和集成程度均为当时的描述，未经本轮重新认证。当前工作区成员见 [Cargo.toml](Cargo.toml)，包含后续加入的 [tomo-cad](crates/tomo-cad)。新版本范围以[首版任务](strategy/first-release.md)为准。
+以下保留自[旧版首页](https://github.com/mikidaren/OpenRhino-RS/blob/ae763e3688c4e6b84316ac33895aa15c5cd68b4e/README.md)，用于查找已有工具、操作方式和示例。节点数、测试数、平台一致性和集成程度均为当时的描述，未经本轮重新认证。当前工作区成员见 [Cargo.toml](Cargo.toml)，包含后续加入的 [tomo-cad](crates/tomo-cad)。见[能力与验证](strategy/first-release.md)了解工作流验证方式。
 
 ## 🧬 Feature Matrix · 核心功能矩阵
 
