@@ -1,6 +1,12 @@
 # OpenRhino-RS Architecture & Modular Governance
 
-> **Status**: Active Engineering Standard (enforced from Sprint 6 onward) — **v2.0 Final Overnight Milestone**: **325+ Rust unit tests (zero compiler warnings)** across 6 crates (geom 67 · nurbs 77 · subd 27 · blueprint 63 · cli 68 · freecad 23), **116 parametric UE-Blueprint nodes**, Wave K R2/R3 PBR translucent-glass renders (`harbin_r3_persp.png`, `som_r2_persp.png`, `unite_r2_persp.png`, `hazza_r3_kinetic.gif` + `hazza_r3_closed.png`/`hazza_r3_open.png`), live on **GitHub Pages + Vercel** (5 fast parallel Vite chunks).  
+**[产品方向与决策 · Codex](strategy/README.md) · [当前核心架构与迁移顺序](strategy/architecture.md) · [首版任务](strategy/first-release.md)**
+
+> 本页保留早期工程约定和里程碑记录。涉及当前模块写入权、文件兼容、单位、计算后端与插件边界的决定以当前核心架构为准。下文中的测试数字、发布状态和技术目标均为历史记录。
+>
+> Historical engineering reference. Follow the [current architecture decisions](strategy/architecture.md) for new work.
+
+> **v2.0 Final Overnight Milestone**: **325+ Rust unit tests (zero compiler warnings)** across 6 crates (geom 67 · nurbs 77 · subd 27 · blueprint 63 · cli 68 · freecad 23), **116 parametric UE-Blueprint nodes**, Wave K R2/R3 PBR translucent-glass renders (`harbin_r3_persp.png`, `som_r2_persp.png`, `unite_r2_persp.png`, `hazza_r3_kinetic.gif` + `hazza_r3_closed.png`/`hazza_r3_open.png`), live on **GitHub Pages + Vercel** (5 fast parallel Vite chunks).
 > **Target Platform**: Windows Desktop (Tauri v2 + Rust 2021 + React 18 / TypeScript / Three.js) + Headless CLI / stdio MCP Server + Lightweight Static Web App (same bundle, GitHub Pages auto-deploy from `main` + 1-click Vercel)
 
 ---
