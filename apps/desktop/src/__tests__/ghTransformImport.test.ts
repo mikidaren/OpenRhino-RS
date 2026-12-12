@@ -666,3 +666,112 @@ describe("missing components in real GHX", () => {
     );
   });
 });
+
+describe("wired Plane/Axis inputs on Rotate/RotateZ/Mirror are rejected, not silently defaulted", () => {
+  const SOURCE_NODE = gid(2001);
+  const SOURCE_OUT = gid(2002);
+  const BOX_OUT = gid(2004);
+
+  function transformGhx(
+    component: "Rotate" | "Mirror" | "RotateZ",
+    port: "Plane" | "Axis",
+    wired = true,
+  ): { id: string; ghx: string } {
+    const id = gid(component === "Rotate" ? 61 : component === "Mirror" ? 62 : 63);
+    const isPlane = port === "Plane";
+    const componentName =
+      component === "Rotate" && !isPlane ? "Rotate Axis" : component;
+    return {
+      id,
+      ghx: realGhx([
+        boxChunk(0, gid(2003), BOX_OUT),
+        objectChunk(1, {
+          instanceGuid: SOURCE_NODE,
+          name: isPlane ? "Plane" : "Line",
+          nick: isPlane ? "Plane" : "Line",
+          outputs: [
+            {
+              name: isPlane ? "Plane" : "Line",
+              nick: isPlane ? "P" : "L",
+              guid: SOURCE_OUT,
+            },
+          ],
+        }),
+        objectChunk(2, {
+          instanceGuid: id,
+          name: componentName,
+          nick: componentName,
+          inputs: [
+            { name: "Geometry", nick: "G", guid: gid(2101), sources: [BOX_OUT] },
+            isPlane
+              ? {
+                  name: "Plane",
+                  nick: "P",
+                  guid: gid(2102),
+                  ...(wired
+                    ? { sources: [SOURCE_OUT] }
+                    : { valueXml: planeItem([1, 2, 3], [0, 1, 0]) }),
+                }
+              : { name: "Axis", nick: "Ax", guid: gid(2102), sources: [SOURCE_OUT] },
+            ...(component !== "Mirror"
+              ? [
+                  {
+                    name: "Angle",
+                    nick: "A",
+                    guid: gid(2103),
+                    valueXml: doubleItem("Value", 1),
+                  },
+                ]
+              : []),
+          ],
+          outputs: [{ name: "Geometry", nick: "G", guid: gid(2104) }],
+        }),
+      ]),
+    };
+  }
+
+  for (const testCase of [
+    { component: "Rotate", port: "Plane", bannedKind: "transform.rotate_axis" },
+    { component: "Rotate", port: "Axis", bannedKind: "transform.rotate_axis" },
+    // Regression: RotateZ with a Plane/Axis port used to short-circuit to
+    // rotate_axis, bypassing the wired-input guard below.
+    { component: "RotateZ", port: "Plane", bannedKind: "transform.rotate_axis" },
+    { component: "RotateZ", port: "Axis", bannedKind: "transform.rotate_axis" },
+    { component: "Mirror", port: "Plane", bannedKind: "transform.mirror" },
+    { component: "Mirror", port: "Axis", bannedKind: "transform.mirror" },
+  ] as const) {
+    it(`rejects ${testCase.component} with a wired ${testCase.port} input instead of using the default axis/plane`, () => {
+      const { id, ghx } = transformGhx(testCase.component, testCase.port);
+      const result = parseGhxString(ghx);
+      expect(byId(result, id)?.kind).toBe(GH_UNMAPPED_KIND);
+      expect(result.graph.nodes.map((n) => n.kind)).not.toContain(testCase.bannedKind);
+      expect(
+        result.warnings.some(
+          (w) =>
+            w.includes(testCase.component) &&
+            w.includes(id) &&
+            w.includes(testCase.port) &&
+            /wired/i.test(w) &&
+            /default/i.test(w),
+        ),
+      ).toBe(true);
+    });
+  }
+
+  it("still maps unwired (baked) Plane inputs on Rotate, RotateZ and Mirror", () => {
+    for (const [component, pin] of [
+      ["Rotate", "axis"],
+      ["RotateZ", "axis"],
+      ["Mirror", "normal"],
+    ] as const) {
+      const { id, ghx } = transformGhx(component, "Plane", false);
+      const result = parseGhxString(ghx);
+      const node = byId(result, id);
+      expect(node?.kind).toBe(
+        component === "Mirror" ? "transform.mirror" : "transform.rotate_axis",
+      );
+      expect(node?.params.origin).toEqual(vecPin(1, 2, 3));
+      expect(node?.params[pin]).toEqual(vecPin(0, 1, 0));
+    }
+  });
+});

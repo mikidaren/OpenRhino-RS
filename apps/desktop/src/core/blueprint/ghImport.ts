@@ -968,15 +968,36 @@ function gateTransformKind(
         );
       }
       return { kind: intendedKind };
-    case "transform.rotate_axis":
+    case "transform.rotate_axis": {
+      // A wired Plane/Axis cannot be decomposed into literal origin+axis
+      // here, so mapping would silently substitute the catalog default
+      // axis instead of the user's wired input. Reject it outright.
+      for (const spec of [
+        { label: "Plane", names: ["Plane", "P"] },
+        { label: "Axis", names: ["Axis", "Ax", "Line"] },
+      ]) {
+        const param = findInputParam(...spec.names);
+        if (param && param.sources.length > 0) {
+          const wiredName = param.name?.trim() || param.nickName?.trim() || spec.label;
+          return unsupported(
+            `Grasshopper ${label} ${spec.label} input (${wiredName}) is wired, but transform.rotate_axis cannot represent a wired ${spec.label}; mapping it would silently use the default axis/plane`,
+          );
+        }
+      }
       if (hasParam("Count", "Step", "Factor", "Start", "End", "Vector", "T")) {
         return unsupported(
           `Grasshopper ${label} serialized ports do not match transform.rotate_axis (Geometry + Plane/Axis + Angle)`,
         );
       }
       return { kind: intendedKind };
+    }
     case "transform.rotate_z":
-      if (hasParam("Plane", "Axis")) return { kind: "transform.rotate_axis" };
+      if (hasParam("Plane", "Axis")) {
+        // Delegate to the rotate_axis gate so a wired Plane/Axis is
+        // rejected (gh.unmapped) instead of silently defaulted, while an
+        // unwired/baked Plane/Axis still maps to rotate_axis.
+        return gateTransformKind(obj, "transform.rotate_axis", upstream);
+      }
       if (hasParam("Count", "Step", "Factor", "Start", "End", "Vector", "T")) {
         return unsupported(
           `Grasshopper ${label} serialized ports do not match transform.rotate_z (Geometry + Angle + Center)`,
@@ -1022,13 +1043,29 @@ function gateTransformKind(
       }
       return { kind: intendedKind };
     }
-    case "transform.mirror":
+    case "transform.mirror": {
+      // A wired Plane/Axis cannot be decomposed into literal origin+normal
+      // here, so mapping would silently substitute the catalog default
+      // plane instead of the user's wired input. Reject it outright.
+      for (const spec of [
+        { label: "Plane", names: ["Plane", "P"] },
+        { label: "Axis", names: ["Axis", "Ax", "Line"] },
+      ]) {
+        const param = findInputParam(...spec.names);
+        if (param && param.sources.length > 0) {
+          const wiredName = param.name?.trim() || param.nickName?.trim() || spec.label;
+          return unsupported(
+            `Grasshopper ${label} ${spec.label} input (${wiredName}) is wired, but transform.mirror cannot represent a wired ${spec.label}; mapping it would silently use the default axis/plane`,
+          );
+        }
+      }
       if (hasParam("Angle", "Axis", "Count", "Factor", "Start", "End", "Vector", "Step")) {
         return unsupported(
           `Grasshopper ${label} serialized ports do not match transform.mirror (Geometry + Plane)`,
         );
       }
       return { kind: intendedKind };
+    }
     case "transform.linear_array":
       if (hasParam("VectorX", "VectorY", "CountX", "CountY", "Plane", "Axis", "Angle", "Center", "Point", "Factor")) {
         return unsupported(
