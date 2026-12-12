@@ -140,7 +140,7 @@ import { formatCoordinateTriple, formatMeasurement } from "./core/measurement";
 import type { LayerStateEntry, SavedLayerState } from "./rhino/layerStates";
 /* Q-16B: type-only import (erased at build) — the runtime serializer is
    lazy-loaded via dynamic import() below so the entry chunk stays small. */
-import type { OpenRhinoCommentGroup } from "./core/projectIO";
+import type { OpenRhinoCommentGroup, OpenRhinoProjectFile } from "./core/projectIO";
 /* Q-25B: the SubD runtime (Catmull-Clark engine + Rhino 7 suite re-exported
    via `./core/geometry/subd`) is lazy-loaded through the cached dynamic
    `loadSubdModule()` helper below so it stays out of the entry chunk
@@ -966,7 +966,7 @@ export default function App() {
         const cat = await getCatalog();
         if (cancelled) return;
         setCatalog(cat);
-        log("info", `Catalog loaded (${cat.length} node types). Blank workspace ready — type Help or press F1.`);
+        if (graphRef.current === EMPTY_GRAPH) log("info", `Catalog loaded (${cat.length} node types). Blank workspace ready — type Help or press F1.`);
       } catch (e) {
         if (!cancelled) log("error", `Backend load failed: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -3849,11 +3849,13 @@ export default function App() {
 
   /** Restore a deserialized v2 (or migrated v1) project into the document. */
   const applyOpenRhinoProject = useCallback(
-    async (raw: string, sourceName?: string): Promise<boolean> => {
+    async (raw: string | OpenRhinoProjectFile, sourceName?: string): Promise<boolean> => {
       let res: Awaited<ReturnType<typeof import("./core/projectIO").deserializeOpenRhinoProject>>;
       try {
-        const { deserializeOpenRhinoProject } = await import("./core/projectIO");
-        res = deserializeOpenRhinoProject(raw);
+        // Only the built-in factory supplies a typed object. External files always go through projectIO.
+        res = typeof raw === "string"
+          ? (await import("./core/projectIO")).deserializeOpenRhinoProject(raw)
+          : { ok: true, project: raw, migratedFromV1: false };
       } catch (e) {
         log("error", `Open: project module failed to load (${e instanceof Error ? e.message : String(e)}).`);
         return false;
@@ -3864,17 +3866,20 @@ export default function App() {
         return false;
       }
       const p = res.project;
+      const example = typeof raw !== "string";
+      const cutaway = example ? p.layerStates?.find(s => s.name === "Cutaway") : undefined;
+      const off = new Set(cutaway?.layers.filter(l => !l.visible).map(l => l.name));
       commit({
         graph: p.blueprint,
         sceneMeshes: p.meshes,
         sceneCurves: p.curves,
         layers: p.layers,
         activeLayer: p.activeLayer,
-        hiddenMeshIds: [],
+        hiddenMeshIds: cutaway ? p.meshes.filter(m => off.has(m.layer)).map(m => m.id) : [],
         lockedMeshIds: [],
         selectedMeshIds: [],
         selectedCurveIds: [],
-        hiddenCurveIds: [],
+        hiddenCurveIds: cutaway ? p.curves.flatMap(c => c.id && off.has(c.layer ?? "") ? [c.id] : []) : [],
         lockedCurveIds: [],
         deletedMeshIds: [],
         archPropsMap: {},
@@ -3905,7 +3910,7 @@ export default function App() {
       const nextNamedViews = p.namedViews ?? [];
       setNamedViews(nextNamedViews);
       namedViewsRef.current = nextNamedViews;
-      if (p.namedViews) {
+      if (!example && p.namedViews) {
         try {
           window.localStorage.setItem(NAMED_VIEWS_STORAGE_KEY, JSON.stringify(p.namedViews));
         } catch {
@@ -3930,13 +3935,16 @@ export default function App() {
       blocksRef.current = nextBlocks;
       const nextBlockInstances = p.blockInstances ?? [];
       blockInstancesRef.current = nextBlockInstances;
+      // A reopened column must resolve to the same instance as a newly inserted one.
+      blockObjectMapRef.current = new Map(nextBlockInstances.flatMap(instance =>
+        instance.objectIds.map(id => [id, instance.id] as const)));
       const canonicalSun = createSunStudyState(p.sunStudy ?? DEFAULT_SUN_STUDY_STATE);
       setSunStudyState(canonicalSun);
       sunStudyStateRef.current = canonicalSun;
       const nextLayerStates = p.layerStates ?? [];
       savedLayerStatesRef.current = nextLayerStates;
       setSavedLayerStates(nextLayerStates);
-      if (p.layerStates) {
+      if (!example && p.layerStates) {
         void import("./rhino/layerStates")
           .then((mod) => mod.persistLayerStates(p.layerStates ?? []))
           .catch(() => {
@@ -3957,8 +3965,19 @@ export default function App() {
       setResult(null);
       setSelectedNodeId(null);
       setActivePrompt(null);
-      const compileRes = await compileGraph(p.blueprint);
-      if (compileRes) setFitSignal((s) => s + 1);
+      const view = example && nextNamedViews[0];
+      if (view) {
+        setLayoutMode("viewport");
+        setViewportLayout("single");
+        setCameraPreset("perspective");
+        setAids(prev => ({ ...prev, showGrid: false }));
+        setRestoreCameraSignal({ seq: ++namedViewSeqRef.current, position: view.position, target: view.target });
+        setRightDockOpen(true);
+        setDockTab("layers");
+      } else {
+        const compileRes = await compileGraph(p.blueprint);
+        if (compileRes) setFitSignal((s) => s + 1);
+      }
       const migratedNote = res.migratedFromV1 ? " (migrated from v1 .blueprint.json)" : "";
       log(
         "result",
@@ -3970,6 +3989,46 @@ export default function App() {
     },
     [commit, compileGraph, log, setRhinoOptions],
   );
+
+  // Load into a pristine workspace only. An existing web project keeps its own tab and undo stack.
+  const loadingIceHall = useRef(false);
+  const openIceHall = useCallback(async (allowNewTab = true) => {
+    if (loadingIceHall.current) return;
+    const occupied = () => graphRef.current !== EMPTY_GRAPH || layersRef.current !== DEFAULT_LAYERS ||
+      sceneMeshesRef.current.length || sceneCurvesRef.current.length || pastRef.current.length ||
+      futureRef.current.length || annotationsRef.current.length || sceneLightsRef.current.length ||
+      blocksRef.current.length || interactiveSessionRef.current;
+    if (occupied() && !isTauri && allowNewTab) {
+      const url = new URL(window.location.href);
+      url.hash = "songhua";
+      window.open(url.href, "_blank", "noopener");
+      return;
+    }
+    loadingIceHall.current = true;
+    try {
+      const { createIceHall } = await import("./examples/songhuaIceHall");
+      // Recheck after loading so edits made while the chunk was in flight are preserved.
+      if (occupied()) {
+        log("info", lang === "zh-CN" ? "已保留当前工程，请在空白窗口打开案例。" : "Open the example in a blank window. Your project has been kept.");
+        return;
+      }
+      await applyOpenRhinoProject(createIceHall());
+      log("info", lang === "zh-CN"
+        ? "雪汀冰场 · Full 全馆，Frame 结构，Coord + 命名视图 06 查风管碰撞。视图 04 改导向板。"
+        : "Ice Hall · Full for envelope, Frame for structure. Coord + named view 06 for duct clash, view 04 for signs.");
+    } catch (error) {
+      log("error", error instanceof Error ? error.message : "Songhua Ice Hall could not open.");
+    } finally {
+      loadingIceHall.current = false;
+    }
+  }, [applyOpenRhinoProject, isTauri, lang, log]);
+
+  const initialExample = useRef(window.location.hash === "#songhua");
+  useEffect(() => {
+    if (!initialExample.current) return;
+    initialExample.current = false;
+    void openIceHall(false);
+  }, [openIceHall]);
 
   const triggerOpenProject = useCallback(() => {
     projectFileInputRef.current?.click();
@@ -10859,6 +10918,7 @@ export default function App() {
           setOptionsOpen(true);
         }}
         onOpenShortcuts={() => setShortcutsOpen(true)}
+        onOpenIceHall={openIceHall}
         onRunCommand={runCommand}
         onImportCad={() => cadFileInputRef.current?.click()}
         onExportCad={() => handleExportCad(false)}

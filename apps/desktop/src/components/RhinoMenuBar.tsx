@@ -8,6 +8,7 @@ export interface RhinoMenuBarProps {
   onRunCommand: (cmd: string) => void;
   onOpenOptions?: () => void;
   onOpenShortcuts?: () => void;
+  onOpenIceHall?: () => void;
   /** Wave C-1G: CAD import/export actions for the File menu. */
   onImportCad?: () => void;
   onExportCad?: () => void;
@@ -19,7 +20,7 @@ export interface RhinoMenuBarProps {
   rightSlot?: ReactNode;
 }
 
-type MenuAction = "options" | "shortcuts" | "blueprint" | "importCad" | "exportCad" | "productUpdates";
+type MenuAction = "options" | "shortcuts" | "blueprint" | "importCad" | "exportCad" | "productUpdates" | "iceHall";
 
 interface MenuItemSpec {
   en: string;
@@ -45,6 +46,7 @@ const MENUS: MenuSpec[] = [
     items: [
       { en: "New", zh: "新建", command: "New", shortcut: "Ctrl+N" },
       { en: "Open", zh: "打开", command: "Import", shortcut: "Ctrl+O" },
+      { en: "Example · Songhua Ice Hall", zh: "工程案例 · 雪汀冰场", action: "iceHall" },
       { en: "Import", zh: "导入", command: "Import" },
       { en: "Save", zh: "保存", command: "Save", shortcut: "Ctrl+S" },
       { en: "Export STEP", zh: "导出 STEP", command: "ExportSTEP" },
@@ -407,6 +409,10 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
 
   const activate = (item: MenuItemSpec) => {
     setOpenId(null);
+    if (item.action === "iceHall") {
+      props.onOpenIceHall?.();
+      return;
+    }
     if (item.action === "options") {
       if (onOpenOptions) onOpenOptions();
       else onRunCommand("Options");
