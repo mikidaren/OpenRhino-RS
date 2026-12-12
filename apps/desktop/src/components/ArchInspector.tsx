@@ -231,17 +231,18 @@ function inferObjectType(mesh: TriMeshData | undefined, triangleCount: number): 
 /** One-click Architectural PBR presets (Quick Architectural PBR Bar). */
 const ARCH_PBR_PRESETS: {
   name: string;
+  materialId: ArchObjectProps["materialId"];
   color: [number, number, number];
   opacity: number;
   roughness: number;
   metalness: number;
 }[] = [
-  { name: "Low-E Glass", color: [128, 176, 204], opacity: 0.42, roughness: 0.08, metalness: 0.12 },
-  { name: "Brushed Steel", color: [220, 225, 232], opacity: 1, roughness: 0.24, metalness: 0.72 },
-  { name: "Bronze", color: [138, 104, 64], opacity: 1, roughness: 0.26, metalness: 0.72 },
-  { name: "Concrete", color: [196, 193, 186], opacity: 1, roughness: 0.85, metalness: 0 },
-  { name: "Terracotta", color: [34, 36, 42], opacity: 1, roughness: 0.22, metalness: 0.14 },
-  { name: "Ash Wood", color: [188, 122, 62], opacity: 1, roughness: 0.45, metalness: 0 },
+  { name: "Low-E Glass", materialId: "glass", color: [128, 176, 204], opacity: 0.42, roughness: 0.08, metalness: 0.12 },
+  { name: "Brushed Steel", materialId: "default", color: [220, 225, 232], opacity: 1, roughness: 0.24, metalness: 0.72 },
+  { name: "Bronze", materialId: "default", color: [138, 104, 64], opacity: 1, roughness: 0.26, metalness: 0.72 },
+  { name: "Concrete", materialId: "concrete", color: [196, 193, 186], opacity: 1, roughness: 0.85, metalness: 0 },
+  { name: "Terracotta", materialId: "default", color: [174, 92, 62], opacity: 1, roughness: 0.82, metalness: 0 },
+  { name: "Ash Wood", materialId: "timber", color: [188, 122, 62], opacity: 1, roughness: 0.45, metalness: 0 },
 ];
 
 function Section(props: {
@@ -414,9 +415,12 @@ export default function ArchInspector(props: ArchInspectorProps) {
   // shows its true opacity (0.42) / roughness (0.08) / metalness.
   const effectiveColor =
     primaryProps?.customColor ?? (selectedMesh ? rgbTupleToHex(selectedMesh.color) : material.color);
-  const effectiveRoughness = primaryProps?.customRoughness ?? selectedMesh?.roughness ?? 0.55;
-  const effectiveMetalness = primaryProps?.customMetalness ?? selectedMesh?.metalness ?? 0.0;
-  const effectiveOpacity = primaryProps?.customOpacity ?? selectedMesh?.opacity ?? 1.0;
+  const effectiveRoughness =
+    primaryProps?.customRoughness ??
+    selectedMesh?.roughness ??
+    (material.id !== "default" ? material.roughness : 0.8);
+  const effectiveMetalness = primaryProps?.customMetalness ?? selectedMesh?.metalness ?? material.metalness;
+  const effectiveOpacity = primaryProps?.customOpacity ?? selectedMesh?.opacity ?? material.opacity;
   const hasCustomMaterialOverrides = Boolean(
     primaryProps?.customColor !== undefined ||
     primaryProps?.customRoughness !== undefined ||
@@ -444,7 +448,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
     pbrPatch: { color?: [number, number, number]; opacity?: number; roughness?: number; metalness?: number },
   ) => {
     patchSelected(archPatch);
-    if (selectedMesh) onUpdateMeshPbr?.(selectedMesh.id, pbrPatch);
+    if (onUpdateMeshPbr) for (const id of meshIds) onUpdateMeshPbr(id, pbrPatch);
   };
 
   const parsePushDistance = (): number => {
@@ -853,6 +857,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
                       onClick={() =>
                         patchMaterial(
                           {
+                            materialId: preset.materialId,
                             customColor: presetHex,
                             customRoughness: preset.roughness,
                             customMetalness: preset.metalness,
@@ -907,7 +912,13 @@ export default function ArchInspector(props: ArchInspectorProps) {
                       aria-pressed={active}
                       onClick={() =>
                         patchMaterial(
-                          { materialId: mat.id },
+                          {
+                            materialId: mat.id,
+                            customColor: undefined,
+                            customOpacity: undefined,
+                            customRoughness: undefined,
+                            customMetalness: undefined,
+                          },
                           {
                             color: hexToRgbTuple(mat.color),
                             opacity: mat.opacity,

@@ -2074,7 +2074,7 @@ export default function Viewport3D({
 
     /* Rhino-style XY construction plane grid (Z = 0), rebuilt live from options.grid */
     const initialOpts = optionsRef.current;
-    const gridGroup = buildCPlaneGrid(initialOpts?.grid, false, cplaneRef.current);
+    const gridGroup = buildCPlaneGrid(initialOpts?.grid, false, cplaneRef.current, displayMode);
     gridGroup.visible = aidsRef.current.showGrid && (initialOpts?.grid.showGrid ?? true);
     scene.add(gridGroup);
     gridRef.current = gridGroup;
@@ -2939,7 +2939,7 @@ export default function Viewport3D({
     const grid = gridRef.current;
     if (!grid || !grid.parent) return;
     const light = LIGHT_BACKDROP_MODES.has(displayMode);
-    const rebuilt = buildCPlaneGrid(optionsRef.current?.grid, light, cplaneRef.current);
+    const rebuilt = buildCPlaneGrid(optionsRef.current?.grid, light, cplaneRef.current, displayMode);
     rebuilt.visible = aidsRef.current.showGrid && (gridShowGrid ?? true);
     const parent = grid.parent;
     parent.remove(grid);
@@ -2994,10 +2994,13 @@ export default function Viewport3D({
     if (renderer) {
       renderer.shadowMap.enabled = isShadowMode;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      renderer.toneMapping = isRendered ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+      /* Gentle highlight roll-off for Rendered and Shaded only (analysis/vertex modes keep NoToneMapping) */
+      renderer.toneMapping = isRendered || displayMode === "shaded" ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
       renderer.toneMappingExposure = finiteOr(exposureOpt, 1) > 0 ? finiteOr(exposureOpt, 1) : 1;
     }
     if (scene) {
+      /* Q-10B: restrained, neutral PMREM balance so additive env + lights don't blow out */
+      scene.environmentIntensity = displayMode === "rendered" ? 0.7 : displayMode === "shaded" ? 0.55 : 1;
       if (displayMode === "arctic") {
         scene.background = parseColorSafe("#e8ecf1", 0xe8ecf1);
       } else if (displayMode === "technical") {
@@ -3052,7 +3055,7 @@ export default function Viewport3D({
     }
     if (ambientRef.current) {
       ambientRef.current.intensity = isShadowMode
-        ? finiteOr(ambientIntensityOpt, displayMode === "rendered" ? 0.75 : 0.5)
+        ? finiteOr(ambientIntensityOpt, displayMode === "rendered" ? 0.5 : 0.35)
         : 0.35;
     }
     if (hemiRef.current) {
@@ -3067,7 +3070,9 @@ export default function Viewport3D({
               ? 0.95
               : displayMode === "technical" || displayMode === "pen"
                 ? 0.9
-                : 1.05;
+                : displayMode === "shaded"
+                  ? 0.85
+                  : 1.05;
     }
     if (shadowCatcherRef.current) {
       const catcher = shadowCatcherRef.current;
