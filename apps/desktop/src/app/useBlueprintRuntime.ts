@@ -1,0 +1,63 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createEvaluationBackend } from "../api/bridge";
+import { EvaluationRuntime } from "../core/blueprint/evaluationRuntime";
+import type { BlueprintGraph, EvaluationResult } from "../types/blueprint";
+import { EMPTY_GRAPH } from "./constants";
+
+export function useBlueprintRuntime(setStatus: (text: string) => void) {
+  const [graph, renderGraph] = useState(EMPTY_GRAPH);
+  const [result, renderResult] = useState<EvaluationResult | null>(null);
+  const resultRef = useRef(result);
+  const [compiling, setCompiling] = useState(false);
+  const [autoEval, renderAutoEval] = useState(true);
+
+  const [runtime] = useState(() => new EvaluationRuntime(
+    EMPTY_GRAPH,
+    createEvaluationBackend(),
+    (outcome, snapshot) => {
+      if (outcome.state === "failed") {
+        const e = outcome.error;
+        setStatus(`Build failed: ${e instanceof Error ? e.message : String(e)}`);
+      } else if (outcome.state === "ready") {
+        const res = outcome.result;
+        resultRef.current = res;
+        renderResult(res);
+        const errors = res.diagnostics.filter((d) => d.severity.toLowerCase().includes("error")).length;
+        setStatus(
+          `Build “${snapshot.name}”: ${res.meshes.length} meshes · ${res.curves.length} curves · ` +
+          `${res.total_duration_ms.toFixed(1)} ms${errors ? ` · ${errors} error(s)` : " · no errors"}`,
+        );
+      }
+    },
+    setCompiling,
+  ));
+
+  useEffect(() => {
+    runtime.setAutomatic(true);
+    return () => runtime.dispose();
+  }, [runtime]);
+
+  const setAutoEval = useCallback((enabled: boolean) => {
+    runtime.setAutomatic(enabled);
+    renderAutoEval(enabled);
+  }, [runtime]);
+
+  const changeGraph = useCallback((next: BlueprintGraph, kinetic = false) => {
+    runtime.change(next, kinetic);
+    renderGraph(next);
+  }, [runtime]);
+
+  // Direct material/grip edits and project replacement own the preview now.
+  const replaceResult = useCallback((next: EvaluationResult | null) => {
+    runtime.invalidate();
+    resultRef.current = next;
+    renderResult(next);
+  }, [runtime]);
+
+  const compileGraph = useCallback(() => runtime.build(), [runtime]);
+
+  return {
+    graph, graphRef: runtime, changeGraph, result, resultRef, replaceResult,
+    autoEval, setAutoEval, compiling, compileGraph,
+  };
+}
