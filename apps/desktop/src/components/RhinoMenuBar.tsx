@@ -46,8 +46,8 @@ const MENUS: MenuSpec[] = [
     zh: "文件",
     items: [
       { en: "New", zh: "新建", command: "New", shortcut: "Ctrl+N" },
-      { en: "Open", zh: "打开", command: "Import", shortcut: "Ctrl+O" },
-      { en: "Import", zh: "导入", command: "Import", group: "import" },
+      { en: "Open", zh: "打开", command: "Open", shortcut: "Ctrl+O" },
+      { en: "Import file…", zh: "导入文件…", command: "Import", group: "import" },
       { en: "Save", zh: "保存", command: "Save", shortcut: "Ctrl+S" },
       { en: "Export STEP", zh: "导出 STEP", command: "ExportSTEP", group: "export" },
       { en: "Export OBJ", zh: "导出 OBJ", command: "ExportOBJ", group: "export" },
