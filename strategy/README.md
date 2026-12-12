@@ -6,6 +6,8 @@
 - AI 生成的操作要作用于正确对象，执行结果可继续手改，失败能恢复。
 - Codex 与 Neon 平级协作。Codex 负责核心架构，双方直接按任务分工。
 
+[Neon 接手与派工](handoff/README.md) · [本轮决策日志](handoff/2026-12-12.md)
+
 日常任务直接看相关代码和复现步骤。跨模块改动可查[架构](architecture.md)。
 
 [项目首页](../README.md) · [目标进度](../ROADMAP.md) · [更新日志](../CHANGELOG.md)
