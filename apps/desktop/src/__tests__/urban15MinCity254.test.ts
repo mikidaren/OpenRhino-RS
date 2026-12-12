@@ -298,7 +298,7 @@ describe("16th Showcase ShowcaseFifteenMinDistrict & UI Wiring", () => {
   it("commands source wires TodMasterplan", () => expect(String(rawCommandsSource)).toContain("TodMasterplan"));
   it("commands source wires TransitCorridor", () => expect(String(rawCommandsSource)).toContain("TransitCorridor"));
   it("commands source wires ShowcaseFifteenMinDistrict", () => expect(String(rawCommandsSource)).toContain("ShowcaseFifteenMinDistrict"));
-  it("App source initialises enabled-plugin count with useState(9)", () => expect(String(rawAppSource)).toContain("useState(9)"));
+  it("App source initialises enabled-plugin count with OFFICIAL_PLUGIN_IDS", () => expect(String(rawAppSource)).toContain("OFFICIAL_PLUGIN_IDS"));
   it("App source references urban-15min-city", () => expect(String(rawAppSource)).toContain("urban-15min-city"));
   it("App source references ShowcaseFifteenMinDistrict / fifteen_min_district", () => {
     expect(String(rawAppSource)).toContain("ShowcaseFifteenMinDistrict");

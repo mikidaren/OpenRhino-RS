@@ -92,49 +92,13 @@ export function PluginManagerModal({
     });
     // Make sure the official packages are registered so their badges show.
     let cancelled = false;
-    void import("../plugins/mitUnaPlugin")
-      .then((mod) => {
-        if (!cancelled) registry.register(mod.mitUnaPlugin);
-      })
-      .catch(() => undefined);
-    void import("../plugins/uclSpaceSyntaxPlugin")
-      .then((mod) => {
-        if (!cancelled) registry.register(mod.uclSpaceSyntaxPlugin);
-      })
-      .catch(() => undefined);
-    void import("../plugins/urbanMicroclimatePlugin")
-      .then((mod) => {
-        if (!cancelled) registry.register(mod.urbanMicroclimatePlugin);
-      })
-      .catch(() => undefined);
-    void import("../plugins/buildingCodePlugin")
-      .then((mod) => {
-        if (!cancelled) registry.register(mod.buildingCodePlugin);
-      })
-      .catch(() => undefined);
-    void import("../plugins/structuralKarambaPlugin")
-      .then((mod) => {
-        if (!cancelled) registry.register(mod.structuralKarambaPlugin);
-      })
-      .catch(() => undefined);
-    void import("../plugins/acousticsOdeonPlugin")
-      .then((mod) => {
-        if (!cancelled) registry.register(mod.acousticsOdeonPlugin);
-      })
-      .catch(() => undefined);
-    void import("../plugins/urban15MinCityPlugin")
-      .then((mod) => {
-        if (!cancelled) registry.register(mod.urban15MinPlugin);
-      })
-      .catch(() => undefined);
-    void import("../plugins/adaptiveFacadeRoboticsPlugin")
-      .then((mod) => {
-        if (!cancelled) registry.register(mod.adaptiveFacadeRoboticsPlugin);
-      })
-      .catch(() => undefined);
-    void import("../plugins/crowdPedsimPlugin")
-      .then((mod) => {
-        if (!cancelled) registry.register(mod.crowdPedsimPlugin);
+    void import("../plugins/officialPlugins")
+      .then(async ({ ensureOfficialPlugins }) => {
+        if (cancelled) return;
+        const { failedIds } = await ensureOfficialPlugins(registry);
+        if (!cancelled && failedIds.length > 0) {
+          setErrorText(`Failed to load official plugins: ${failedIds.join(", ")}`);
+        }
       })
       .catch(() => undefined);
     return () => {

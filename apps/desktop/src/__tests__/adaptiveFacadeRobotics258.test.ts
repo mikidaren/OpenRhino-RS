@@ -336,8 +336,8 @@ describe("17th Showcase ShowcaseKineticFacadeTower & UI Wiring", () => {
   it("references the plugin id from the command layer", () => {
     expect(rawAppSource).toContain("adaptive-facade-robotics");
   });
-  it("initializes the plugin manager with useState(9)", () => {
-    expect(rawAppSource).toContain("useState(9)");
+  it("initializes the plugin manager with OFFICIAL_PLUGIN_IDS", () => {
+    expect(rawAppSource).toContain("OFFICIAL_PLUGIN_IDS");
   });
   it("lists ShowcaseKineticFacadeTower in the Rhino menu bar", () => {
     expect(rawMenuSource).toContain("ShowcaseKineticFacadeTower");

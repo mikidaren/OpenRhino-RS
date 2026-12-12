@@ -1,0 +1,86 @@
+import type { CurveData, TriMeshData } from "../types/blueprint";
+import {
+  computeSolarRadiationGrid,
+  computeWindCanyon,
+  generateSolarCourtyard,
+  generateWindStreamlines,
+} from "./urbanMicroclimatePlugin";
+
+const fmt = (value: number, digits = 2): string => Number(value).toFixed(digits);
+
+export function runMicroclimateCommand(
+  cmd: string,
+  enabled: boolean,
+  optNum: (aliases: string[], fallback: number) => number,
+  obstacles: TriMeshData[] = [],
+): { meshes: TriMeshData[]; curves: CurveData[]; message: string; disabled: boolean } | null {
+  const key = cmd.trim().toLowerCase();
+  if (key !== "solarradiation" && key !== "windcanyon" && key !== "solarcourtyard") return null;
+
+  const canonical =
+    key === "solarradiation" ? "SolarRadiation" : key === "windcanyon" ? "WindCanyon" : "SolarCourtyard";
+
+  if (!enabled) {
+    return {
+      meshes: [],
+      curves: [],
+      message: `${canonical} is disabled; no geometry generated.`,
+      disabled: true,
+    };
+  }
+
+  if (key === "solarradiation") {
+    const report = computeSolarRadiationGrid({
+      width: optNum(["Width", "width"], 100),
+      depth: optNum(["Depth", "depth"], 80),
+      cols: Math.round(optNum(["Cols", "cols"], 20)),
+      rows: Math.round(optNum(["Rows", "rows"], 16)),
+      latitude: optNum(["Latitude", "latitude"], 39.9),
+      obstacles,
+    });
+    return {
+      meshes: [report.heatmapMesh],
+      curves: [],
+      message: `SolarRadiation: ${report.cols}x${report.rows} grid, mean ${fmt(report.meanKwhM2)} kWh/m2/year, max ${fmt(report.maxKwhM2)} kWh/m2/year, shaded ${fmt(report.shadedRatio * 100, 1)}%.`,
+      disabled: false,
+    };
+  }
+
+  if (key === "windcanyon") {
+    const width = optNum(["Width", "width"], 100);
+    const depth = optNum(["Depth", "depth"], 80);
+    const windSpeed = optNum(["WindSpeed", "windSpeed", "windspeed"], 4.5);
+    const windDirDeg = optNum(["WindDir", "windDir", "windDirDeg", "winddir"], 315);
+    const report = computeWindCanyon({
+      width,
+      depth,
+      cols: Math.round(optNum(["Cols", "cols"], 20)),
+      rows: Math.round(optNum(["Rows", "rows"], 16)),
+      windSpeed,
+      windDirDeg,
+      obstacles,
+    });
+    const streamlines = generateWindStreamlines({ width, depth, windDirDeg, windSpeed, obstacles });
+    return {
+      meshes: [report.heatmapMesh, streamlines.mesh],
+      curves: streamlines.curves,
+      message: `WindCanyon: ${report.cols}x${report.rows} grid, mean wind ${fmt(report.meanSpeedMs)} m/s, venturi peak ${fmt(report.venturiPeakMs)} m/s, comfort ${fmt(report.comfortRatio * 100, 1)}%.`,
+      disabled: false,
+    };
+  }
+
+  const result = generateSolarCourtyard({
+    siteW: optNum(["Width", "width", "siteW"], 100),
+    siteD: optNum(["Depth", "depth", "siteD"], 80),
+    targetFar: optNum(["Far", "far", "targetFar", "FAR"], 2.6),
+    latitude: optNum(["Latitude", "latitude"], 39.9),
+    southStepRatio: optNum(["SouthStepRatio", "southStepRatio"], 0.45),
+  });
+  const pvYieldMwh = result.annualPvYieldMwh ?? result.pvYieldMwh;
+  return {
+    meshes: [result.mesh, result.heatmapMesh],
+    curves: [],
+    message: `SolarCourtyard: achieved FAR ${fmt(result.achievedFar)}, courtyard sun ${fmt(result.courtyardSunHours, 1)} h, PV yield ${fmt(pvYieldMwh)} MWh/year, mean solar ${fmt(result.meanSolarKwhM2)} kWh/m2/year.`,
+    disabled: false,
+  };
+}

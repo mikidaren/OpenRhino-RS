@@ -601,7 +601,7 @@ export default function App() {
   /* Q-24B: Plug-in Manager open state + enabled plug-in count for the
      status-bar Plugins chip (officials default to enabled = 5). */
   const [pluginManagerOpen, setPluginManagerOpen] = useState(false);
-  const [enabledPluginCount, setEnabledPluginCount] = useState(9);
+  const [enabledPluginCount, setEnabledPluginCount] = useState<number | undefined>(undefined);
 
   const [logs, setLogs] = useState<CommandLogEntry[]>([]);
   const [activePrompt, setActivePrompt] = useState<ActivePromptState | null>(null);
@@ -2032,41 +2032,10 @@ export default function App() {
       const sdk = await import("./plugins/sdk");
       const registry = sdk.pluginRegistry;
       const registerOfficials = async (): Promise<void> => {
-        if (!registry.has("mit-una")) {
-          const mit = await import("./plugins/mitUnaPlugin");
-          registry.register(mit.mitUnaPlugin);
-        }
-        if (!registry.has("ucl-space-syntax")) {
-          const ucl = await import("./plugins/uclSpaceSyntaxPlugin");
-          registry.register(ucl.uclSpaceSyntaxPlugin);
-        }
-        if (!registry.has("urban-microclimate")) {
-          const micro = await import("./plugins/urbanMicroclimatePlugin");
-          registry.register(micro.urbanMicroclimatePlugin);
-        }
-        if (!registry.has("building-code-egress")) {
-          const bc = await import("./plugins/buildingCodePlugin");
-          registry.register(bc.buildingCodePlugin);
-        }
-        if (!registry.has("structural-karamba")) {
-          const sk = await import("./plugins/structuralKarambaPlugin");
-          registry.register(sk.structuralKarambaPlugin);
-        }
-        if (!registry.has("acoustics-odeon")) {
-          const ao = await import("./plugins/acousticsOdeonPlugin");
-          registry.register(ao.acousticsOdeonPlugin);
-        }
-        if (!registry.has("urban-15min-city")) {
-          const u15 = await import("./plugins/urban15MinCityPlugin");
-          registry.register(u15.urban15MinPlugin);
-        }
-        if (!registry.has("adaptive-facade-robotics")) {
-          const afr = await import("./plugins/adaptiveFacadeRoboticsPlugin");
-          registry.register(afr.adaptiveFacadeRoboticsPlugin);
-        }
-        if (!registry.has("crowd-pedsim")) {
-          const cps = await import("./plugins/crowdPedsimPlugin");
-          registry.register(cps.crowdPedsimPlugin);
+        const { ensureOfficialPlugins } = await import("./plugins/officialPlugins");
+        const { failedIds } = await ensureOfficialPlugins(registry);
+        if (failedIds.length > 0) {
+          log("error", `Failed to register official plugins: ${failedIds.join(", ")}`);
         }
       };
       if (isManager) {
@@ -2650,6 +2619,49 @@ export default function App() {
         );
         return true;
       }
+      if (isSolarRadiation || isWindCanyon || isSolarCourtyard) {
+        await registerOfficials();
+        const { runMicroclimateCommand } = await import("./plugins/microclimateCommands");
+        const result = runMicroclimateCommand(cmd, registry.isEnabled("urban-microclimate"), optNum, allMeshesNow());
+        if (!result) return false;
+        if (result.disabled) {
+          log("error", `${result.message} Enable the urban-microclimate plug-in in the Plug-in Manager (PlugInManager).`);
+          return true;
+        }
+        const label = isSolarRadiation ? "SolarRadiation" : isWindCanyon ? "WindCanyon" : "SolarCourtyard";
+        const preparedMeshes = result.meshes.map((mesh) => {
+          mesh.id = uid("mesh");
+          mesh.layer = activeLayerRef.current;
+          mesh.name = uniqueMeshName(mesh.name || label);
+          return mesh;
+        });
+        const preparedCurves = result.curves.map((curve) => {
+          const stored = clone(curve);
+          stored.id = uid("crv");
+          stored.name = uniqueCurveName(stored.name || label);
+          stored.layer = activeLayerRef.current;
+          stored.color = stored.color || [61, 211, 245];
+          return stored;
+        });
+        const synced = attachAndSyncNewBlockObjects(preparedMeshes, preparedCurves);
+        const archPropsMap = { ...archPropsMapRef.current };
+        for (const mesh of [...preparedMeshes, ...synced.extraMeshes]) {
+          archPropsMap[mesh.id] = defaultArchProps(mesh);
+        }
+        commit({
+          sceneMeshes: [...sceneMeshesRef.current, ...preparedMeshes, ...synced.extraMeshes],
+          sceneCurves: [...sceneCurvesRef.current, ...preparedCurves, ...synced.extraCurves],
+          selectedMeshIds: preparedMeshes.map((mesh) => mesh.id),
+          selectedCurveIds: preparedCurves.map((curve) => curve.id as string),
+          archPropsMap,
+        });
+        if (preparedMeshes.length > 0) lastCreatedIdsRef.current = preparedMeshes.map((mesh) => mesh.id);
+        const lastCurve = preparedCurves[preparedCurves.length - 1];
+        if (lastCurve) lastCurveRef.current = lastCurve;
+        log("result", result.message);
+        return true;
+      }
+      if (!isFloorplan && !isVga) return false;
       await registerOfficials();
       if (!registry.isEnabled("ucl-space-syntax")) {
         log("error", "UCL Space Syntax plug-in is disabled — enable it in the Plug-in Manager (PlugInManager).");
@@ -2688,19 +2700,35 @@ export default function App() {
   );
 
   /* Q-24B: keep the status-bar Plugins chip count in sync with the shared
-     registry (the sdk chunk is tiny and stays lazy/dynamic). */
+     registry (the sdk and officialPlugins chunks stay lazy/dynamic). */
   useEffect(() => {
     let cancelled = false;
     let unsubscribe: (() => void) | undefined;
-    void import("./plugins/sdk")
-      .then((sdk) => {
+    void Promise.all([import("./plugins/sdk"), import("./plugins/officialPlugins")])
+      .then(([sdk, officialPlugins]) => {
         if (cancelled) return;
-        const sync = (): void => {
-          const count = sdk.pluginRegistry.enabledIds().length;
-          if (count > 0) setEnabledPluginCount(count);
+        const syncEnabledPluginCount = () => {
+          if (cancelled) return;
+          const enabledIds = sdk.pluginRegistry.enabledIds();
+          const enabledSet = new Set(enabledIds);
+          let disabledIds = new Set<string>();
+          try {
+            const raw = localStorage.getItem(sdk.PLUGIN_DISABLED_STORAGE_KEY);
+            const parsed: unknown = raw ? JSON.parse(raw) : [];
+            if (Array.isArray(parsed)) {
+              disabledIds = new Set(parsed.filter((id): id is string => typeof id === "string"));
+            }
+          } catch {
+            disabledIds = new Set<string>();
+          }
+          const unregisteredEnabledCount = officialPlugins.OFFICIAL_PLUGIN_IDS.filter(
+            (id) => !enabledSet.has(id) && !sdk.pluginRegistry.has(id) && !disabledIds.has(id),
+          ).length;
+          setEnabledPluginCount(enabledIds.length + unregisteredEnabledCount);
         };
-        sync();
-        unsubscribe = sdk.pluginRegistry.subscribe(sync);
+        syncEnabledPluginCount();
+        if (cancelled) return;
+        unsubscribe = sdk.pluginRegistry.subscribe(syncEnabledPluginCount);
       })
       .catch(() => undefined);
     return () => {
@@ -2708,7 +2736,6 @@ export default function App() {
       unsubscribe?.();
     };
   }, []);
-
   const applySubObjectTransform = useCallback(
     (sub: SubObjectSelection, transform: (m: TriMeshData) => TriMeshData, label: string): boolean => {
       const source = allMeshesNow().find((m) => m.id === sub.meshId);
@@ -4026,52 +4053,65 @@ export default function App() {
         lockedCurveIds: [],
         deletedMeshIds: [],
         archPropsMap: {},
-      });
-      if (p.annotations) setAnnotations(p.annotations);
-      if (p.layoutSheet) setLayoutSheet(p.layoutSheet);
-      if (p.cplane) {
-        setCplane(p.cplane);
-        cplaneRef.current = p.cplane;
-        cplaneStackRef.current = { stack: [p.cplane], index: 0 };
-      }
+      }, false);
+      pastRef.current = [];
+      futureRef.current = [];
+      setPast([]);
+      setFuture([]);
+      historyLinksRef.current.clear();
+      const nextAnnotations = p.annotations ?? [];
+      setAnnotations(nextAnnotations);
+      annotationsRef.current = nextAnnotations;
+      setSelectedAnnotationId(null);
+      const nextLayoutSheet: LayoutSheet = p.layoutSheet ?? {
+        paperSize: "A4",
+        project: "OpenRhino Project",
+        scale: "1:100",
+        date: new Date().toISOString().slice(0, 10),
+        drawingNo: "A-101",
+        details: [{ id: "detail-1", name: "Detail 1", view: "top", scale: 100 }],
+      };
+      setLayoutSheet(nextLayoutSheet);
+      layoutSheetRef.current = nextLayoutSheet;
+      const nextCplane = p.cplane ?? WORLD_TOP_CPLANE;
+      setCplane(nextCplane);
+      cplaneRef.current = nextCplane;
+      cplaneStackRef.current = { stack: [nextCplane], index: 0 };
+      const nextNamedViews = p.namedViews ?? [];
+      setNamedViews(nextNamedViews);
+      namedViewsRef.current = nextNamedViews;
       if (p.namedViews) {
-        setNamedViews(p.namedViews);
-        namedViewsRef.current = p.namedViews;
         try {
           window.localStorage.setItem(NAMED_VIEWS_STORAGE_KEY, JSON.stringify(p.namedViews));
         } catch {
           /* bookmarks stay in memory */
         }
       }
-      if (p.lights) {
-        setSceneLights(p.lights);
-        sceneLightsRef.current = p.lights;
-        if (
-          selectedLightIdRef.current &&
-          !p.lights.some((l) => l.id === selectedLightIdRef.current)
-        ) {
-          setSelectedLightId(null);
-        }
+      const nextLights = p.lights ?? [];
+      setSceneLights(nextLights);
+      sceneLightsRef.current = nextLights;
+      selectedLightIdRef.current = null;
+      setSelectedLightId(null);
+      if (p.displayMode) {
+        setDisplayMode(p.displayMode);
+        displayModeRef.current = p.displayMode;
       }
-      if (p.displayMode) setDisplayMode(p.displayMode);
       if (p.options) setRhinoOptions(p.options);
-      if (p.groups) {
-        setGroups(p.groups);
-        groupsRef.current = p.groups;
-      }
-      if (p.blocks) {
-        setBlocks(p.blocks);
-        blocksRef.current = p.blocks;
-      }
-      if (p.blockInstances) blockInstancesRef.current = p.blockInstances;
-      if (p.sunStudy) {
-        const canonicalSun = createSunStudyState(p.sunStudy);
-        setSunStudyState(canonicalSun);
-        sunStudyStateRef.current = canonicalSun;
-      }
+      const nextGroups = p.groups ?? [];
+      setGroups(nextGroups);
+      groupsRef.current = nextGroups;
+      const nextBlocks = p.blocks ?? [];
+      setBlocks(nextBlocks);
+      blocksRef.current = nextBlocks;
+      const nextBlockInstances = p.blockInstances ?? [];
+      blockInstancesRef.current = nextBlockInstances;
+      const canonicalSun = createSunStudyState(p.sunStudy ?? DEFAULT_SUN_STUDY_STATE);
+      setSunStudyState(canonicalSun);
+      sunStudyStateRef.current = canonicalSun;
+      const nextLayerStates = p.layerStates ?? [];
+      savedLayerStatesRef.current = nextLayerStates;
+      setSavedLayerStates(nextLayerStates);
       if (p.layerStates) {
-        savedLayerStatesRef.current = p.layerStates;
-        setSavedLayerStates(p.layerStates);
         void import("./rhino/layerStates")
           .then((mod) => mod.persistLayerStates(p.layerStates ?? []))
           .catch(() => {
@@ -4080,10 +4120,16 @@ export default function App() {
       }
       groupEditCtxRef.current = null;
       setGroupEditCtx(null);
-      pendingCommentGroupsRef.current = p.commentGroups;
+      pendingCommentGroupsRef.current = p.commentGroups ?? [];
       /* Q-23B: restored groups now render in the editor, not just next save. */
       setBlueprintCommentGroups(p.commentGroups ?? []);
       projectNameRef.current = p.name;
+      subObjectRef.current = null;
+      setSubObjectSelection(null);
+      lastCurveRef.current = null;
+      lastCreatedIdsRef.current = [];
+      resultRef.current = null;
+      setResult(null);
       setSelectedNodeId(null);
       setActivePrompt(null);
       const compileRes = await compileGraph(p.blueprint);

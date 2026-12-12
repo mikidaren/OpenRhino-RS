@@ -293,11 +293,11 @@ describe("Frontend Wiring via ?raw", () => {
     expect(ACOUSTICS_ODEON_COMMANDS.length).toBe(4);
     ["SabineRT60", "AuditoriumRaytrace", "ConcertHall", "AcousticCanopy", "ShowcaseConcertHallAcoustics", "ExportGHX"].forEach((cmd) => expect(String(rawCommandsSource)).toContain(cmd));
   });
-  it("App source initialises enabled-plugin state with useState(9)", () => { expect(String(rawAppSource)).toContain("useState(9)"); });
+  it("App source initialises enabled-plugin state with OFFICIAL_PLUGIN_IDS", () => { expect(String(rawAppSource)).toContain("OFFICIAL_PLUGIN_IDS"); });
   it("App source references acoustics-odeon", () => { expect(String(rawAppSource)).toContain("acoustics-odeon"); });
   it("App source references ShowcaseConcertHallAcoustics", () => { expect(String(rawAppSource)).toContain("ShowcaseConcertHallAcoustics"); });
   it("App source references ExportGHX", () => { expect(String(rawAppSource)).toContain("ExportGHX"); });
-  it("Plugin manager wires acousticsOdeonPlugin and its showcase card", () => { expect(String(rawModalSource)).toContain("acousticsOdeonPlugin"); expect(String(rawModalSource)).toContain("plugin-card-load-concert-hall-showcase"); });
+  it("Plugin manager wires official plugin catalog and its showcase card", () => { expect(String(rawModalSource)).toContain('import("../plugins/officialPlugins")'); expect(String(rawModalSource)).toContain("ensureOfficialPlugins"); expect(String(rawModalSource)).toContain("plugin-card-load-concert-hall-showcase"); });
   it("Blueprint canvas wires the .ghx export button", () => { expect(String(rawCanvasSource)).toContain("bp-export-ghx-btn"); expect(String(rawCanvasSource)).toContain("Export .ghx"); });
   it("Rhino menu references concert_hall_acoustics showcase", () => { expect(String(rawMenuSource)).toContain("concert_hall_acoustics"); });
 });

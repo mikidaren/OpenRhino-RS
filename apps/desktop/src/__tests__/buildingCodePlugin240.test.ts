@@ -951,14 +951,13 @@ describe("frontend wiring (commands + App + plug-in manager + canvas)", () => {
   });
 
   it("defaults the status-bar plug-in count to the 4 official plug-ins", () => {
-    expect(appSource).toContain("useState(9)");
+    expect(appSource).toContain("OFFICIAL_PLUGIN_IDS");
     expect(appSource).toContain("enabledPluginCount={enabledPluginCount}");
   });
 
   it("lazy-registers building-code-egress in the App command runner", () => {
-    expect(appSource).toContain('registry.has("building-code-egress")');
-    expect(appSource).toContain('import("./plugins/buildingCodePlugin")');
-    expect(appSource).toContain("registry.register(bc.buildingCodePlugin)");
+    expect(appSource).toContain('import("./plugins/officialPlugins")');
+    expect(appSource).toContain("ensureOfficialPlugins");
     // The engine must stay lazy: no static import into the entry chunk.
     expect(appSource).not.toContain('from "./plugins/buildingCodePlugin"');
   });
@@ -981,8 +980,8 @@ describe("frontend wiring (commands + App + plug-in manager + canvas)", () => {
   });
 
   it("lazy-registers buildingCodePlugin in the plug-in manager modal", () => {
-    expect(modalSource).toContain('import("../plugins/buildingCodePlugin")');
-    expect(modalSource).toContain("registry.register(mod.buildingCodePlugin)");
+    expect(modalSource).toContain('import("../plugins/officialPlugins")');
+    expect(modalSource).toContain("ensureOfficialPlugins");
     expect(modalSource).not.toContain('from "../plugins/buildingCodePlugin"');
   });
 

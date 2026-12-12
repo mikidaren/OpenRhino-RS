@@ -776,8 +776,8 @@ describe("Q-24B App, status-bar and lazy modal wiring", () => {
 
   it("dynamically imports the plug-in modules from App commands", () => {
     expect(appSource).toContain('await import("./plugins/sdk")');
-    expect(appSource).toContain('await import("./plugins/mitUnaPlugin")');
-    expect(appSource).toContain('await import("./plugins/uclSpaceSyntaxPlugin")');
+    expect(appSource).toContain('import("./plugins/officialPlugins")');
+    expect(appSource).toContain("ensureOfficialPlugins");
     expect(appSource).toContain("sdk.pluginRegistry");
   });
 
@@ -837,7 +837,7 @@ describe("Q-24B App, status-bar and lazy modal wiring", () => {
     expect(modalSource).toContain("ExternalLink");
     expect(modalSource).toContain("node:");
     expect(modalSource).toContain("cmd:");
-    expect(modalSource).toContain('import("../plugins/mitUnaPlugin")');
-    expect(modalSource).toContain('import("../plugins/uclSpaceSyntaxPlugin")');
+    expect(modalSource).toContain('import("../plugins/officialPlugins")');
+    expect(modalSource).toContain("ensureOfficialPlugins");
   });
 });

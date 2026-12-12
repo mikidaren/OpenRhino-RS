@@ -511,7 +511,7 @@ describe("UI and command wiring", () => {
   });
 
   it("bumps the plugin count state to nine", () => {
-    expect(rawAppSource).toContain("useState(9)");
+    expect(rawAppSource).toContain("OFFICIAL_PLUGIN_IDS");
   });
 
   it("wires the crowd-pedsim plugin into the app", () => {
@@ -523,7 +523,8 @@ describe("UI and command wiring", () => {
   });
 
   it("imports the plugin into the plugin manager modal", () => {
-    expect(rawModalSource).toContain("crowdPedsimPlugin");
+    expect(rawModalSource).toContain('import("../plugins/officialPlugins")');
+    expect(rawModalSource).toContain("ensureOfficialPlugins");
   });
 
   it("adds the showcase card loader", () => {

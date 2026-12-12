@@ -271,7 +271,7 @@ describe("UI and command wiring", () => {
   });
 
   it("App.tsx starts with five plugins enabled", () => {
-    expect(rawAppSource).toContain("useState(9)");
+    expect(rawAppSource).toContain("OFFICIAL_PLUGIN_IDS");
   });
 
   it("App.tsx wires the structural-karamba plugin", () => {
@@ -283,7 +283,8 @@ describe("UI and command wiring", () => {
   });
 
   it("PluginManagerModal renders the structural karamba plugin", () => {
-    expect(rawModalSource).toContain("structuralKarambaPlugin");
+    expect(rawModalSource).toContain('import("../plugins/officialPlugins")');
+    expect(rawModalSource).toContain("ensureOfficialPlugins");
   });
 
   it("PluginManagerModal offers the funicular vault showcase card", () => {
