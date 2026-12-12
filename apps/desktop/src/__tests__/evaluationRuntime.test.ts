@@ -1,0 +1,191 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EvaluationRuntime, sameEvaluationInputs } from "../core/blueprint/evaluationRuntime";
+import { workerBackend } from "../core/blueprint/workerBackend";
+import type { BlueprintGraph, EvaluationResult } from "../types/blueprint";
+
+function graph(value = 1): BlueprintGraph {
+  return {
+    name: "test", version: "1.0", description: "", wires: [],
+    nodes: [{
+      id: "slider", kind: "input.float_slider", position: [0, 0],
+      params: { value: { kind: "Float", value } },
+    }],
+  };
+}
+
+const output: EvaluationResult = {
+  meshes: [], curves: [], diagnostics: [], timings: [],
+  total_duration_ms: 1, freecad_sync_requested: false,
+};
+
+function fixture() {
+  const pending: Array<{ resolve: (result: EvaluationResult) => void; reject: (e: Error) => void }> = [];
+  const evaluate = vi.fn((_graph: BlueprintGraph) =>
+    new Promise<EvaluationResult>((resolve, reject) => pending.push({ resolve, reject })));
+  const publish = vi.fn(), busy = vi.fn(), dispose = vi.fn();
+  const runtime = new EvaluationRuntime(graph(), { evaluate, dispose }, publish, busy);
+  return { runtime, evaluate, publish, busy, dispose, pending };
+}
+
+describe("Blueprint runtime", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("keeps a build valid across node drags without scheduling another", async () => {
+    const { runtime, evaluate, pending, publish } = fixture();
+    const done = runtime.build();
+    for (let x = 1; x <= 100; ++x) {
+      const previous = runtime.current;
+      runtime.change({ ...previous, nodes: [{ ...previous.nodes[0], position: [x, 0] }] });
+    }
+    pending[0].resolve(output);
+    await done;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(evaluate).toHaveBeenCalledTimes(1);
+    expect(publish).toHaveBeenCalledOnce();
+    expect(runtime.current.nodes[0].position).toEqual([100, 0]);
+  });
+
+  it("invalidates parameters, topology, labels and preview toggles", () => {
+    const a = graph();
+    for (const patch of [{ params: {} }, { kind: "input.int_slider" },
+      { id: "different" }, { label: "renamed" }, { preview: false }]) {
+      expect(sameEvaluationInputs(a, { ...a, nodes: [{ ...a.nodes[0], ...patch }] })).toBe(false);
+    }
+    expect(sameEvaluationInputs(a, { ...a, wires: [...a.wires] })).toBe(false);
+  });
+
+  it("discards an old result even during the debounce window", async () => {
+    const { runtime, pending, publish, evaluate } = fixture();
+    const old = runtime.build();
+    runtime.change(graph(2));
+    pending[0].resolve(output);
+    expect(await old).toEqual({ state: "superseded" });
+    await vi.advanceTimersByTimeAsync(219);
+    expect(publish).not.toHaveBeenCalled();
+    expect(evaluate).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(evaluate).toHaveBeenLastCalledWith(runtime.current);
+    expect(evaluate).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps at most one pending snapshot and never publishes stale errors", async () => {
+    const { runtime, evaluate, busy, publish, pending } = fixture();
+    void runtime.build();
+    for (let i = 2; i <= 100; ++i) {
+      runtime.change(graph(i));
+      void runtime.build();
+    }
+    expect(evaluate).toHaveBeenCalledOnce();
+    pending[0].reject(new Error("old project"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(busy).toHaveBeenLastCalledWith(true);
+    expect(evaluate).toHaveBeenCalledTimes(2);
+    expect(evaluate).toHaveBeenLastCalledWith(graph(100));
+    pending[1].resolve(output);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(publish).toHaveBeenCalledOnce();
+    expect(publish).toHaveBeenCalledWith({ state: "ready", result: output }, graph(100));
+    expect(busy).toHaveBeenLastCalledWith(false);
+  });
+
+  it("shares a manual build and cancels the automatic duplicate on open", async () => {
+    const { runtime, evaluate, pending } = fixture();
+    runtime.change(graph(2));
+    const done = runtime.build();
+    expect(runtime.build()).toBe(done);
+    pending[0].resolve(output);
+    await done;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(evaluate).toHaveBeenCalledOnce();
+  });
+
+  it("allows a manual retry after failure while auto-build is disabled", async () => {
+    const { runtime, pending, evaluate } = fixture();
+    runtime.change(graph(2));
+    runtime.setAutomatic(false);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(evaluate).not.toHaveBeenCalled();
+    const first = runtime.build();
+    pending[0].reject(new Error("invalid"));
+    expect((await first).state).toBe("failed");
+    const retry = runtime.build();
+    pending[1].resolve(output);
+    expect((await retry).state).toBe("ready");
+  });
+
+  it("samples continuous motion and resolves the final frame on idle", async () => {
+    const { runtime, evaluate, pending, publish } = fixture();
+    runtime.change(graph(2), true);
+    runtime.change(graph(3), true);
+    pending[0].resolve(output);
+    await vi.advanceTimersByTimeAsync(220);
+    expect(publish).toHaveBeenCalledOnce();
+    expect(evaluate).toHaveBeenLastCalledWith(graph(3));
+    pending[1].resolve(output);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(publish).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not overwrite a direct preview edit or a remounted workspace", async () => {
+    const { runtime, pending, publish, dispose } = fixture();
+    runtime.change(graph(2), true);
+    runtime.invalidate();
+    pending[0].resolve(output);
+    await vi.advanceTimersByTimeAsync(500);
+    void runtime.build();
+    runtime.dispose();
+    runtime.setAutomatic(true);
+    const current = runtime.build();
+    pending[1].resolve(output);
+    pending[2].resolve(output);
+    await current;
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(publish).toHaveBeenCalledOnce();
+  });
+});
+
+describe("browser evaluation transport", () => {
+  function setup() {
+    const port = { postMessage: vi.fn(), terminate: vi.fn() } as unknown as Worker;
+    const fallback = vi.fn(async () => output);
+    const spawn = vi.fn(() => port);
+    return { backend: workerBackend(fallback, spawn), fallback, spawn, port };
+  }
+
+  it("reuses its worker and reports evaluator errors without rerunning locally", async () => {
+    const { backend, fallback, spawn, port } = setup();
+    const first = backend.evaluate(graph());
+    port.onmessage!(new MessageEvent("message", { data: { error: "bad graph" } }));
+    await expect(first).rejects.toThrow("bad graph");
+    const second = backend.evaluate(graph(2));
+    port.onmessage!(new MessageEvent("message", { data: { result: output } }));
+    await expect(second).resolves.toEqual(output);
+    expect(spawn).toHaveBeenCalledOnce();
+    expect(fallback).not.toHaveBeenCalled();
+    backend.dispose();
+    expect(port.terminate).toHaveBeenCalledOnce();
+  });
+
+  it("falls back when workers are blocked or fail to load", async () => {
+    const { backend, fallback, spawn, port } = setup();
+    const first = backend.evaluate(graph());
+    port.onmessageerror!(new MessageEvent("messageerror"));
+    await expect(first).resolves.toEqual(output);
+    await backend.evaluate(graph(2));
+    expect(spawn).toHaveBeenCalledOnce();
+    expect(fallback).toHaveBeenCalledTimes(2);
+    expect(port.terminate).toHaveBeenCalledOnce();
+    const blocked = workerBackend(fallback, () => { throw new Error("CSP"); });
+    await expect(blocked.evaluate(graph())).resolves.toEqual(output);
+  });
+
+  it("terminates an outstanding request without replaying it", async () => {
+    const { backend, fallback, port } = setup();
+    const pending = backend.evaluate(graph());
+    backend.dispose();
+    await expect(pending).rejects.toThrow("disposed");
+    expect(port.terminate).toHaveBeenCalledOnce();
+    expect(fallback).not.toHaveBeenCalled();
+  });
+});

@@ -16,6 +16,8 @@
  *   - browser file downloads for STEP / IGES / OBJ exports,
  *   - OBJ import from http(s) URLs.
  */
+import type { EvaluationBackend } from "../core/blueprint/evaluationRuntime";
+import { workerBackend } from "../core/blueprint/workerBackend";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   BlueprintGraph,
@@ -121,6 +123,12 @@ export async function evaluateBlueprint(graph: BlueprintGraph): Promise<Evaluati
   }
   const { evaluateGraphLocal } = await loadLocalEval();
   return evaluateGraphLocal(graph);
+}
+
+/** App builds use an isolated browser worker. Tauri keeps its native IPC path. */
+export function createEvaluationBackend(): EvaluationBackend {
+  if (isTauriRuntime()) return { evaluate: evaluateBlueprint, dispose() {} };
+  return workerBackend(evaluateBlueprint);
 }
 
 export async function exportStep(

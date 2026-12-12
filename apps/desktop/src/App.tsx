@@ -105,7 +105,6 @@ import {
   computeMeshStats,
   createCurvePrimitive,
   createPrimitiveMesh,
-  evaluateBlueprint,
   export3dm,
   exportDxf,
   exportGlb,
@@ -231,7 +230,6 @@ import {
   DEFAULT_AIDS,
   DEFAULT_LAYERS,
   DISPLAY_BY_COMMAND,
-  EMPTY_GRAPH,
   LAYER_PALETTE,
   MESH_COLORS,
   PRIMITIVE_KINDS,
@@ -250,6 +248,7 @@ import {
   uid,
 } from "./app/sceneHelpers";
 const ShortcutsPanel = lazy(() => import("./app/ShortcutsPanel"));
+import { useBlueprintRuntime } from "./app/useBlueprintRuntime";
 import { useRhinoOptions } from "./app/useRhinoOptions";
 
 /* ------------------------------------------------------------------ */
@@ -471,11 +470,11 @@ const loadRhino8Module = makeCachedLoader(() => import("./viewport/rhino8"));
 
 export default function App() {
   const [catalog, setCatalog] = useState<NodeSpec[]>([]);
-  const [graph, setGraph] = useState<BlueprintGraph>(EMPTY_GRAPH);
-  const [result, setResult] = useState<EvaluationResult | null>(null);
-  const [compiling, setCompiling] = useState(false);
-  const [autoEval, setAutoEval] = useState(true);
   const [status, setStatus] = useState("Ready — Ctrl+B compiles the blueprint.");
+  const {
+    graph, graphRef, changeGraph, result, resultRef, replaceResult,
+    compiling, autoEval, setAutoEval, compileGraph,
+  } = useBlueprintRuntime(setStatus);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   /* Q-23B: Blueprint comment groups owned here so Grasshopper imports and
      project opens can load them into the editor; BlueprintCanvas reports
@@ -681,10 +680,6 @@ export default function App() {
   const [newLayerName, setNewLayerName] = useState("");
 
   /* ---- refs mirrored for use inside command handlers ---- */
-  const graphRef = useRef(graph);
-  graphRef.current = graph;
-  const resultRef = useRef(result);
-  resultRef.current = result;
   const sceneMeshesRef = useRef(sceneMeshes);
   sceneMeshesRef.current = sceneMeshes;
   const sceneCurvesRef = useRef(sceneCurves);
@@ -937,27 +932,6 @@ export default function App() {
     [handleSunStudyChange, log],
   );
 
-  /* ---------------- compile / evaluate ---------------- */
-  const compileGraph = useCallback(async (g: BlueprintGraph): Promise<EvaluationResult | null> => {
-    setCompiling(true);
-    try {
-      const res = await evaluateBlueprint(clone(g));
-      resultRef.current = res;
-      setResult(res);
-      const errors = res.diagnostics.filter((d) => d.severity.toLowerCase().includes("error")).length;
-      setStatus(
-        `Build “${g.name}”: ${res.meshes.length} meshes · ${res.curves.length} curves · ` +
-          `${res.total_duration_ms.toFixed(1)} ms${errors ? ` · ${errors} error(s)` : " · no errors"}`,
-      );
-      return res;
-    } catch (e) {
-      setStatus(`Build failed: ${e instanceof Error ? e.message : String(e)}`);
-      return null;
-    } finally {
-      setCompiling(false);
-    }
-  }, []);
-
   /* ---------------- initial load ---------------- */
   useEffect(() => {
     let cancelled = false;
@@ -975,15 +949,6 @@ export default function App() {
       cancelled = true;
     };
   }, [log]);
-
-  /* ---------------- auto-eval (debounced) ---------------- */
-  useEffect(() => {
-    if (!autoEval) return;
-    const t = window.setTimeout(() => {
-      void compileGraph(graphRef.current);
-    }, 220);
-    return () => window.clearTimeout(t);
-  }, [graph, autoEval, compileGraph]);
 
   /* ---------------- undo / redo stack ---------------- */
   const takeSnapshot = useCallback((): DocSnapshot => {
@@ -1019,8 +984,7 @@ export default function App() {
       annotations?: DraftingAnnotation[];
       sceneLights?: SceneLight[];
     };
-    graphRef.current = s.graph;
-    setGraph(s.graph);
+    changeGraph(s.graph);
     sceneMeshesRef.current = s.sceneMeshes;
     setSceneMeshes(s.sceneMeshes);
     sceneCurvesRef.current = s.sceneCurves;
@@ -1058,14 +1022,13 @@ export default function App() {
       setSceneLights(s.sceneLights);
     }
     setActivePrompt(null);
-  }, []);
+  }, [changeGraph]);
 
   const commit = useCallback(
     (patch: Partial<DocSnapshot>, record = true) => {
       if (record) pushHistory();
       if (patch.graph !== undefined) {
-        graphRef.current = patch.graph;
-        setGraph(patch.graph);
+        changeGraph(patch.graph);
       }
       if (patch.sceneMeshes !== undefined) {
         sceneMeshesRef.current = patch.sceneMeshes;
@@ -1116,7 +1079,7 @@ export default function App() {
         setArchPropsMap(patch.archPropsMap);
       }
     },
-    [pushHistory],
+    [changeGraph, pushHistory],
   );
 
   /* P-3.5C: Bake the live Grasshopper preview into real, editable scene
@@ -1206,8 +1169,6 @@ export default function App() {
   }, [applySnapshot, log, takeSnapshot]);
 
   /* ---------------- kinetic timeline ---------------- */
-  const kineticEvalAtRef = useRef(0);
-  const kineticEvalBusyRef = useRef(false);
   const handleKineticSliderUpdate = useCallback(
     (nodeId: string, value: number) => {
       if (!Number.isFinite(value)) return;
@@ -1225,22 +1186,10 @@ export default function App() {
           i === index ? { ...n, params: { ...n.params, value: pin } } : n,
         ),
       };
-      graphRef.current = nextGraph;
-      setGraph(nextGraph);
-      // No pushHistory()/commit(): animation frames must not flood the undo stack.
-      // The 220ms auto-eval debounce would starve while frames arrive at ~28Hz,
-      // so compile directly at a throttled ~3Hz while animating instead.
-      if (!autoEval || kineticEvalBusyRef.current) return;
-      const now = performance.now();
-      if (now - kineticEvalAtRef.current < 300) return;
-      kineticEvalAtRef.current = now;
-      kineticEvalBusyRef.current = true;
-      void compileGraph(nextGraph).finally(() => {
-        kineticEvalBusyRef.current = false;
-        kineticEvalAtRef.current = performance.now();
-      });
+      // Animation frames bypass document history. The runtime samples motion.
+      changeGraph(nextGraph, true);
     },
-    [autoEval, compileGraph],
+    [changeGraph],
   );
 
   const lang: AppLanguage = rhinoOptions.appearance.language === "zh-CN" ? "zh-CN" : "en";
@@ -2834,8 +2783,7 @@ export default function App() {
           ...currentResult,
           meshes: currentResult.meshes.map((m) => (m.id === meshId ? apply(m) : m)),
         };
-        resultRef.current = nextResult;
-        setResult(nextResult);
+        replaceResult(nextResult);
       }
       if (color) {
         const cage = subdCagesRef.current.get(meshId);
@@ -2843,7 +2791,7 @@ export default function App() {
       }
       return found;
     },
-    [],
+    [replaceResult],
   );
 
   /**
@@ -2949,10 +2897,9 @@ export default function App() {
         ...currentResult,
         curves: currentResult.curves.map((c, i) => (i === resultIndex ? nextCurve : c)),
       };
-      resultRef.current = nextResult;
-      setResult(nextResult);
+      replaceResult(nextResult);
     },
-    [],
+    [replaceResult],
   );
 
   /* ---------------- interactive Rhino viewport commands ---------------- */
@@ -3465,7 +3412,10 @@ export default function App() {
       setSelectedNodeId(null);
       setActivePrompt(null);
       setLayoutMode((prev) => (prev === "viewport" ? "split" : prev));
-      const res = await compileGraph(ghResult.graph);
+      replaceResult(null);
+      const build = await compileGraph();
+      if (build.state === "superseded") return true;
+      const res = build.state === "ready";
       if (res) setFitSignal((s) => s + 1);
       for (const warning of ghResult.warnings.slice(0, 5)) {
         log("error", `ImportGH warning: ${warning}`);
@@ -3481,10 +3431,10 @@ export default function App() {
           `${ghResult.unmappedCount} unmapped preserved), ${ghResult.graph.wires.length} wires, ` +
           `${ghResult.commentGroups.length} comment group(s).`,
       );
-      setStatus(`Imported Grasshopper “${ghResult.graph.name}”.`);
+      if (res) setStatus(`Imported Grasshopper “${ghResult.graph.name}”.`);
       return true;
     },
-    [commit, compileGraph, log],
+    [commit, compileGraph, log, replaceResult],
   );
 
   const importGrasshopperFile = useCallback(
@@ -3953,22 +3903,22 @@ export default function App() {
       setSubObjectSelection(null);
       lastCurveRef.current = null;
       lastCreatedIdsRef.current = [];
-      resultRef.current = null;
-      setResult(null);
+      replaceResult(null);
       setSelectedNodeId(null);
       setActivePrompt(null);
-      const compileRes = await compileGraph(p.blueprint);
-      if (compileRes) setFitSignal((s) => s + 1);
+      const compileRes = await compileGraph();
+      if (compileRes.state === "superseded") return true;
+      if (compileRes.state === "ready") setFitSignal((s) => s + 1);
       const migratedNote = res.migratedFromV1 ? " (migrated from v1 .blueprint.json)" : "";
       log(
         "result",
         `Opened project “${p.name}”${sourceName ? ` (${sourceName})` : ""}${migratedNote} — ` +
           `${p.meshes.length} meshes, ${p.curves.length} curves, ${p.blueprint.nodes.length} blueprint nodes.`,
       );
-      setStatus(`Opened project “${p.name}”.`);
+      if (compileRes.state === "ready") setStatus(`Opened project “${p.name}”.`);
       return true;
     },
-    [commit, compileGraph, log, setRhinoOptions],
+    [commit, compileGraph, log, replaceResult, setRhinoOptions],
   );
 
   const triggerOpenProject = useCallback(() => {
@@ -9086,8 +9036,10 @@ export default function App() {
 
       /* ---- Blueprint ---- */
       if (name === "Build") {
-        const res = await compileGraph(graphRef.current);
-        if (res) {
+        const build = await compileGraph();
+        if (build.state === "superseded") return;
+        if (build.state === "ready") {
+          const res = build.result;
           const errors = res.diagnostics.filter((d) => d.severity.toLowerCase().includes("error")).length;
           log(
             errors > 0 ? "error" : "result",
@@ -10148,14 +10100,13 @@ export default function App() {
         nodes: g.nodes.filter((n) => n.id !== selectedNodeId),
         wires: g.wires.filter((w) => w.from_node !== selectedNodeId && w.to_node !== selectedNodeId),
       };
-      graphRef.current = next;
-      setGraph(next);
+      changeGraph(next);
       setSelectedNodeId(null);
       log("result", `Deleted Blueprint node ${selectedNodeId}.`);
       return;
     }
     void executeRaw("Delete");
-  }, [executeRaw, log, pushHistory, selectedNodeId]);
+  }, [changeGraph, executeRaw, log, pushHistory, selectedNodeId]);
 
   /* Keep the one-shot keyboard listener pointed at the latest closures. */
   actionsRef.current = {
@@ -11152,12 +11103,9 @@ export default function App() {
                   if (id) blueprintFocusRef.current = true;
                 }}
                 onBakeToScene={handleBakeBlueprintToScene}
-                onGraphChange={(g) => {
-                  graphRef.current = g;
-                  setGraph(g);
-                }}
+                onGraphChange={changeGraph}
                 onCompile={() => {
-                  void compileGraph(graphRef.current);
+                  void compileGraph();
                 }}
                 compiling={compiling}
                 autoEval={autoEval}
