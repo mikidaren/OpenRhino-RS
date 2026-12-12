@@ -10849,7 +10849,7 @@ export default function App() {
 
 
   return (
-    <div className="app" style={uiScale !== 1 ? ({ zoom: uiScale } as CSSProperties) : undefined}>
+    <div className="app" style={uiScale !== 1 ? ({ "--tomo-ui-scale": uiScale } as CSSProperties) : undefined}>
       {/* ======================= Rhino 9 native top stack: Menu → Command → Ribbon ======================= */}
       <RhinoMenuBar
         blueprintOpen={layoutMode !== "viewport"}
@@ -11308,7 +11308,7 @@ export default function App() {
               </button>
             </div>
 
-            <div style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", padding: "10px 12px 14px" }}>
+            <div className="tomo-dock-scroll" style={{ flex: "1 1 0%", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", padding: "10px 12px 32px" }}>
               {dockTab === "properties" && (
                 <Suspense fallback={null}>
                 <ArchInspector
@@ -11495,11 +11495,11 @@ export default function App() {
       <Suspense fallback={null}>
       <RhinoAIPanel
         open={rhinoAIOpen}
-        onOpen={() => setRhinoAIOpen(true)}
         onClose={() => setRhinoAIOpen(false)}
         onRunCommand={runCommand}
         language={lang}
         promptSignal={rhinoAISignal}
+        selectedCount={selectedRender.length + selectedCurveIds.length}
       />
       </Suspense>
 

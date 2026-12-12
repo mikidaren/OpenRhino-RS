@@ -44,12 +44,13 @@ export interface RhinoAIPromptSignal {
 
 export interface RhinoAIPanelProps {
   open: boolean;
-  onOpen: () => void;
   onClose: () => void;
   onRunCommand: (cmd: string) => void;
   language?: AppLanguage;
   /** `RhinoAI Prompt="…"` from the command line lands here (seq-gated). */
   promptSignal?: RhinoAIPromptSignal | null;
+  /** Current Rhino selection size, used by local Plan shortcuts. */
+  selectedCount?: number;
 }
 
 const WORD_NUMBERS: Record<string, number> = {
@@ -739,19 +740,19 @@ const drawerStyle: CSSProperties = {
 
 export function RhinoAIPanel({
   open,
-  onOpen,
   onClose,
   onRunCommand,
   language = "en",
   promptSignal = null,
-}: RhinoAIPanelProps): JSX.Element {
+  selectedCount = 0,
+}: RhinoAIPanelProps): JSX.Element | null {
   const zh = language === "zh-CN";
 
   /* ---- TOMO AI · 图谋智能 state (BYOK config + MikiRhino skills) ---- */
   const [config, setConfig] = useState<TomoAiProviderConfig>(() => loadTomoAiConfig());
   const [customSkills, setCustomSkills] = useState<TomoSkill[]>(() => loadCustomTomoSkills());
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<"skills" | "plan">("skills");
+  const [activeTab, setActiveTab] = useState<"skills" | "plan">("plan");
   const [skillFilter, setSkillFilter] = useState<SkillFilterId>("all");
   const [prompt, setPrompt] = useState("");
   const [script, setScript] = useState<string[]>([]);
@@ -799,6 +800,10 @@ export function RhinoAIPanel({
       setPlanNotes([]);
       setStatus(zh ? "已按指令生成脚本 — 点击 Run 执行。" : "Script generated from command — press Run to execute.");
     }
+    // Surface the generated preview for a new AI command invocation.
+    setActiveTab("plan");
+    setCollapsed(false);
+    setSettingsOpen(false);
   }, [promptSignal, zh, planRequestGate]);
 
   /* Panel close abandons in-flight work so a delayed result cannot
@@ -976,45 +981,35 @@ export function RhinoAIPanel({
     onClose();
   };
 
-  const handleOpen = () => {
+  /* Local-only shortcuts: prepare an editable script; existing Run executes it. */
+  const LOCAL_SHORTCUT_PROMPTS: Record<string, { en: string; zh: string }> = {
+    ZoomSelected: { en: "Zoom to selection", zh: "放大所选" },
+    Isolate: { en: "Isolate selection", zh: "隔离选择" },
+    Unisolate: { en: "Unisolate", zh: "取消隔离" },
+    ZoomExtents: { en: "Zoom extents", zh: "缩放到全部" },
+  };
+  const prepareLocalScript = (commands: string[]) => {
     invalidatePendingPlan();
-    onOpen();
+    for (const command of commands) {
+      const text = LOCAL_SHORTCUT_PROMPTS[command];
+      if (text) {
+        setPrompt(zh ? text.zh : text.en);
+      }
+    }
+    setScript(commands);
+    setPlanSummary(null);
+    setPlanNotes([]);
+    setStatus(zh ? "本地脚本已准备 — 点击 Run 执行。" : "Local script ready — press Run to execute.");
   };
 
-  if (!open) {
-    return (
-      <button
-        type="button"
-        onClick={handleOpen}
-        title={zh ? "打开 TOMO AI · 图谋智能" : "Open TOMO AI · Design Copilot"}
-        style={{
-          position: "fixed",
-          right: 14,
-          bottom: 64,
-          zIndex: 80,
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 7,
-          padding: "8px 13px",
-          borderRadius: 999,
-          border: "1px solid rgba(120,190,255,0.45)",
-          background: "linear-gradient(180deg, #2b4a68, #1b324b)",
-          color: "#cfe9ff",
-          fontSize: 12.5,
-          fontWeight: 700,
-          cursor: "pointer",
-          boxShadow: "0 12px 30px rgba(0,0,0,0.45)",
-          fontFamily: "var(--sans)",
-        }}
-      >
-        <Sparkles size={15} />
-        TOMO AI
-      </button>
-    );
-  }
+  if (!open) return null;
 
   return (
-    <div style={panelStyle} role="dialog" aria-label={zh ? "TOMO AI · 图谋智能" : "TOMO AI · Design Copilot"}>
+    <div
+      style={{ ...panelStyle, maxHeight: "calc(100dvh - 76px)", overflowY: "auto" }}
+      role="dialog"
+      aria-label={zh ? "TOMO AI · 图谋智能" : "TOMO AI · Design Copilot"}
+    >
       <style>{"@keyframes tomo-spin{to{transform:rotate(360deg)}}.tomo-spin{animation:tomo-spin 0.9s linear infinite}"}</style>
 
       {/* Header: TOMO AI · 图谋智能 + provider badge pill */}
@@ -1295,6 +1290,29 @@ export function RhinoAIPanel({
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               <div style={sectionTitleStyle}>{zh ? "生成 & 预览 Plan" : "Plan & Preview"}</div>
+
+              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 5 }}>
+                <span style={{ fontSize: 11.5, opacity: 0.8 }}>
+                  {zh ? `已选择 ${selectedCount} 个对象` : `${selectedCount} selected`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => prepareLocalScript([selectedCount > 0 ? "ZoomSelected" : "ZoomExtents"])}
+                  style={chipStyle}
+                >
+                  {selectedCount > 0
+                    ? zh ? "缩放到选择" : "Zoom to selection"
+                    : zh ? "缩放到全部" : "Zoom extents"}
+                </button>
+                {selectedCount > 0 && (
+                  <button type="button" onClick={() => prepareLocalScript(["Isolate"])} style={chipStyle}>
+                    {zh ? "隔离选择" : "Isolate selection"}
+                  </button>
+                )}
+                <button type="button" onClick={() => prepareLocalScript(["Unisolate"])} style={chipStyle}>
+                  {zh ? "取消隔离" : "Unisolate"}
+                </button>
+              </div>
 
               <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
                 {EXAMPLES.map((ex) => (

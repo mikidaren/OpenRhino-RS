@@ -705,6 +705,16 @@ function matchTriggers(prompt: string, skills: TomoSkill[]): TomoSkill | undefin
   return best;
 }
 
+/** Exact normalized bilingual intent mapping to a single native command. */
+const INTENTS: ReadonlyArray<readonly [readonly string[], string]> = [
+  [["放大所选", "缩放至选中", "缩放到选择", "zoomselected", "zoomtoselection"], "ZoomSelected"],
+  [["只显示选中", "隔离所选", "隔离选择", "isolateselection"], "Isolate"],
+  [["取消隔离", "unisolate"], "Unisolate"],
+  [["显示全部", "showall"], "Show"],
+  [["缩放到全部", "zoomextents"], "ZoomExtents"],
+  [["查看所选信息", "what"], "What"],
+];
+
 /**
  * Deterministic local planner (no network, no `Math.random()`): matches ZH/EN
  * prompts and custom `SKILL.md` triggers, parses dimensions, and emits
@@ -733,6 +743,23 @@ export function planTomoAiLocal(prompt: string, skills: TomoSkill[] = []): TomoA
   // Custom imported skills win when their triggers match.
   const custom = matchTriggers(text, skills.filter((s) => s.source === "imported"));
   const customPlan = custom ? planFromSkill(custom, dims) : undefined;
+
+  // Exact normalized bilingual intent mapping to a single native command.
+  const intent = text
+    .replace(/^请\s*/, "")
+    .replace(/\s+/g, "")
+    .replace(/[。！？!?.,，、；;：:]+$/, "")
+    .toLowerCase();
+  for (const [keys, command] of INTENTS) {
+    if (keys.some((k) => k === intent)) {
+      return customPlan ?? {
+        providerUsed: "local",
+        commands: [command],
+        summary: text,
+        notes: [],
+      };
+    }
+  }
 
   const lower = text.toLowerCase();
   const template = TEMPLATES.find((t) => t.keywords.some((k) => lower.includes(k.toLowerCase())));
