@@ -2040,8 +2040,30 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         const { parseGhFile } = await import("../core/blueprint/ghImport");
         const bytes = new Uint8Array(await file.arrayBuffer());
         const ghResult = await parseGhFile(bytes, file.name);
+        /* Keep ghResult graph nodes and warnings untouched; only expand the
+           visible note so a partial import is never shown as complete. */
+        const ghWarnings = ghResult.warnings ?? [];
+        const warningText = (w: unknown) =>
+          typeof w === "string"
+            ? w
+            : (((w as { message?: unknown } | null)?.message ?? String(w ?? "")) as string);
+        const skippedWireWarnings = ghWarnings.filter((w) =>
+          /wire|connect|skip|drop|unconnect|missing|lost/i.test(warningText(w)),
+        ).length;
+        const ghExtra = ghResult as unknown as Record<string, unknown>;
+        const skippedWiresRaw =
+          ghExtra.skippedWireCount ?? ghExtra.skippedWires ?? ghExtra.droppedWireCount ?? ghExtra.droppedWires;
+        const skippedWireCount =
+          typeof skippedWiresRaw === "number"
+            ? skippedWiresRaw
+            : Array.isArray(skippedWiresRaw)
+              ? skippedWiresRaw.length
+              : skippedWireWarnings;
+        const isPartialImport = ghResult.unmappedCount > 0 || skippedWireCount > 0;
         setGhImportNote(
-          `${ghResult.graph.name}: ${ghResult.mappedCount} mapped · ${ghResult.unmappedCount} unmapped preserved · ${ghResult.warnings.length} warning(s)`,
+          isPartialImport
+            ? `⚠ Partial import — not all functions available: ${ghResult.mappedCount} mapped · ${ghResult.unmappedCount} unmapped component(s) preserved · ${skippedWireCount} skipped wire(s) · ${ghWarnings.length} warning(s) · 部分导入（不完整）：并非所有功能可用 — ${ghResult.unmappedCount} 个未映射组件、${skippedWireCount} 条已跳过连线、${ghWarnings.length} 条警告`
+            : `${ghResult.graph.name}: ${ghResult.mappedCount} mapped · ${ghResult.unmappedCount} unmapped preserved · ${ghWarnings.length} warning(s)`,
         );
         if (props.onGrasshopperImported) {
           props.onGrasshopperImported(ghResult);
@@ -3490,12 +3512,14 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               <span
                 className="bp-overlay__gh"
                 title={ghImportNote}
+                aria-live="polite"
                 style={{
                   color: "#fbbf24",
-                  maxWidth: 420,
-                  whiteSpace: "nowrap",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
+                  maxWidth: 560,
+                  whiteSpace: "normal",
+                  overflowWrap: "anywhere",
+                  lineHeight: 1.35,
+                  fontWeight: 600,
                 }}
               >
                 {ghImportNote}

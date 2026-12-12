@@ -952,6 +952,109 @@ describe("ghImport binary GH_Archive chunks", () => {
   });
 });
 
+/* --- native GH binary (raw DEFLATE) fixture ----------------------- */
+
+// Native .gh files are a binary chunk tree compressed as a raw DEFLATE
+// stream (no gzip/zlib header). This payload was generated once offline
+// with node zlib `deflateRawSync` from the chunk tree built by
+// `nativeGhChunkBytes()` below (Root/ArchiveVersion type 80 >
+// DefinitionObjects > Object slider, native codes string=10, guid=9,
+// f64=6); it is hardcoded here so the test needs no node import or file.
+const NATIVE_GH_DEFLATE_B64 =
+  "ZY3dCsIwDIUzmZuK+PMOPsgEYXqxKVN2K1sXMbq20rWiT18pG4p6IIR8OTnxMym1tdZ6AOBqslTsTHfMUTUkhVvtoFWv6/MVnkiQJim25QWZbpwLuoCgZW4MuwP/8Lyh84wAYBqvj6nhJap9TRWq8UY0uhAMY0OVMw3dix/5acHfCV42SIldv1GYkCBuuCMBfBQmxeOfL6J+XtQGv+ksegE=";
+
+function nativeGhDeflateBytes(): Uint8Array {
+  return Uint8Array.from(atob(NATIVE_GH_DEFLATE_B64), (c) => c.charCodeAt(0));
+}
+
+function encodeF64(out: number[], value: number): void {
+  const buf = new ArrayBuffer(8);
+  new DataView(buf).setFloat64(0, value, true);
+  out.push(...new Uint8Array(buf));
+}
+
+/** Native-code chunk tree; `valueType` overrides the Value item type. */
+function nativeGhChunkBytes(valueType = 6): Uint8Array {
+  const out: number[] = [];
+  const header = (name: string, index: number, itemCount: number, chunkCount: number) => {
+    encodeString7(out, name);
+    encodeI32(out, index);
+    encodeI32(out, itemCount);
+    encodeI32(out, chunkCount);
+  };
+  const stringItem = (name: string, value: string) => {
+    encodeString7(out, name);
+    encodeI32(out, -1);
+    encodeI32(out, 10); // native GH_IO string
+    encodeString7(out, value);
+  };
+  const f64Item = (name: string, value: number, type = 6) => {
+    encodeString7(out, name);
+    encodeI32(out, -1);
+    encodeI32(out, type); // native GH_IO float64
+    encodeF64(out, value);
+  };
+
+  header("Root", -1, 1, 1);
+  encodeString7(out, "ArchiveVersion");
+  encodeI32(out, -1);
+  encodeI32(out, 80); // native GH_IO version (3 x i32)
+  encodeI32(out, 0);
+  encodeI32(out, 2);
+  encodeI32(out, 0);
+  header("DefinitionObjects", -1, 0, 1);
+  header("Object", 0, 7, 0);
+  stringItem("Type", "GH_NumberSlider");
+  encodeString7(out, "InstanceGuid");
+  encodeI32(out, -1);
+  encodeI32(out, 9); // native GH_IO guid
+  out.push(...new Array<number>(16).fill(0x11));
+  stringItem("Name", "R");
+  stringItem("NickName", "R");
+  f64Item("Minimum", 0);
+  f64Item("Maximum", 10);
+  f64Item("Value", 4, valueType);
+  return Uint8Array.from(out);
+}
+
+/** Wrap bytes in a single stored (uncompressed) DEFLATE block. */
+function storedDeflate(bytes: Uint8Array): Uint8Array {
+  const out = new Uint8Array(bytes.length + 5);
+  out[0] = 0x01; // BFINAL=1, BTYPE=00 (stored); remaining bits are padding
+  out[1] = bytes.length & 0xff;
+  out[2] = (bytes.length >>> 8) & 0xff;
+  const nlen = ~bytes.length & 0xffff;
+  out[3] = nlen & 0xff;
+  out[4] = (nlen >>> 8) & 0xff;
+  out.set(bytes, 5);
+  return out;
+}
+
+describe("ghImport native raw-DEFLATE GH binary", () => {
+  it("detectGhFormat reports gh-binary for native deflate bytes", () => {
+    expect(detectGhFormat(nativeGhDeflateBytes())).toBe("gh-binary");
+  });
+
+  it("parseGhBytesSync raw-inflates native GH binary and reads the slider", () => {
+    const result = parseGhBytesSync(nativeGhDeflateBytes());
+    expect(result.format).toBe("gh-binary");
+    expect(result.mappedCount).toBe(1);
+    const slider = nodeByKind(result.graph, "input.float_slider");
+    expect(slider?.id).toBe(G_SLIDER);
+    expect(floatParam(slider, "value")).toBe(4);
+    expect(floatParam(slider, "max")).toBe(10);
+  });
+
+  it("rejects unsupported native item types", () => {
+    expect(() => parseGhBytesSync(storedDeflate(nativeGhChunkBytes(999)))).toThrow(
+      /Unsupported GH chunk item type 999/,
+    );
+    expect(() => parseGhBytesSync(storedDeflate(nativeGhChunkBytes(0)))).toThrow(
+      /Unsupported GH chunk item type 0/,
+    );
+  });
+});
+
 /* ------------------------------------------------------------------ */
 /* blueprintReadability: titles, subtitles, constants                  */
 /* ------------------------------------------------------------------ */

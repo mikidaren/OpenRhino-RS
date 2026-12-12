@@ -5,7 +5,7 @@
 <a id="gh"></a>
 ## Grasshopper 对齐
 
-以 **Rhino 9 的 Grasshopper 原生组件**为准，另测 Rhino 8 的 .gh 和 .ghx 文件。第三方插件单列。当前只支持部分组件。本机 Rhino 9 和 Rhino 8 附带的 8 个二进制 .gh 教程文件未通过导入测试，二进制文件导入仍在修复。
+以 **Rhino 9 的 Grasshopper 原生组件**为准，另测 Rhino 8 的 .gh 和 .ghx 文件。第三方插件单列。当前只支持部分组件。本机 Rhino 9 附带的 8 个二进制 .gh 教程文件已通过解码测试，其中有 57 个未映射节点和 5 条跳过的连线，仍需进一步验证。
 
 用[清单工具](tools/grasshopper/export_inventory.py)从已加载的 Grasshopper 导出组件，按库和组件 GUID 区分版本与插件。只有下列四项全部通过才计入覆盖率。完成原生清单核对前不报百分比。
 

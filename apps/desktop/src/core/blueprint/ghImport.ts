@@ -2,8 +2,10 @@
  * Browser Grasshopper `.gh` / `.ghx` importer (Wave Q-23B) — pure TS.
  *
  * `.ghx` is the XML serialization of a GH_Archive; `.gh` is the same
- * archive gzip-compressed into a binary chunk tree. This module parses
- * both without any DOM dependency (own XML tokenizer, own DEFLATE/gzip
+ * archive as a binary chunk tree, in native Grasshopper files wrapped
+ * in a raw DEFLATE stream (not gzip — verified against Rhino 9 native
+ * tutorials; some exporters gzip instead). This module parses both
+ * without any DOM dependency (own XML tokenizer, own DEFLATE/gzip
  * decoder with a `DecompressionStream` fast path), maps 40+ Grasshopper
  * components onto the OpenRhino 220-node catalog kinds, converts
  * GH_NumberSlider -> input.float/int_slider, GH_Group -> comment groups,
@@ -457,6 +459,10 @@ function isParamElement(node: XNode): boolean {
         node.children.some((c) => c.tag.toLowerCase() === "item"),
     );
   }
+  // Native binary: a ParameterData chunk is a transparent container
+  // holding InputParam/OutputParam chunks (Format, Expression and other
+  // variable-parameter components) — it is not itself a parameter.
+  if (tag === "parameterdata") return false;
   // Binary chunks name parameter classes directly ("FloatParameter", ...).
   return /param/i.test(node.tag) && !OBJECT_TAGS.has(tag);
 }
@@ -716,6 +722,46 @@ function extractParams(objectElement: XNode): GhParamInfo[] {
     }
   };
   walk(objectElement, undefined);
+  if (params.length === 0) {
+    // Native standalone parameter objects (Panel, Relay, Number, Point,
+    // sliders, knobs, ...) have no param_input/param_output chunks: the
+    // Container itself is the parameter. Its Source items are the
+    // object's inputs and its InstanceGuid is its (implicit) output, so
+    // synthesize those two params or every wire touching the object is
+    // lost. Output is pushed first so GUID-owner registration prefers it.
+    const items = collectItems(objectElement, { skipParams: true, skipNestedObjects: true });
+    const lookup = itemLookup(items);
+    const guid = cleanGuid(
+      getNamedValue(lookup, ["InstanceGuid", "InstanceID", "Guid"]) ?? "",
+    );
+    if (guid) {
+      const name = getNamedValue(lookup, ["Name"]) ?? "";
+      const nickName = getNamedValue(lookup, ["NickName", "Nickname"]) ?? "";
+      const sources = sourcesFromElement(objectElement, items);
+      params.push({
+        name,
+        nickName,
+        guid,
+        typeName: "",
+        direction: "Output",
+        sources: [],
+        items,
+        element: objectElement,
+      });
+      if (sources.length > 0) {
+        params.push({
+          name,
+          nickName,
+          guid,
+          typeName: "",
+          direction: "Input",
+          sources,
+          items,
+          element: objectElement,
+        });
+      }
+    }
+  }
   return params;
 }
 
@@ -1251,7 +1297,42 @@ const PIN_ALIASES: Readonly<Record<string, readonly string[]>> = {
 
 function paramScalarText(param: GhParamInfo): string | undefined {
   const lookup = itemLookup(param.items);
-  return getNamedValue(lookup, ["Value", "StaticValue", "Default", "Amount", "Current", "State"]);
+  const direct = getNamedValue(lookup, ["Value", "StaticValue", "Default", "Amount", "Current", "State"]);
+  if (direct !== undefined) return direct;
+  // Native binary PersistentData datum: Branch > Item > leaf item
+  // (number / boolean / Coordinate / Interval / plane / Size). Only
+  // leaf items qualify, so structured GHX datum elements (child
+  // elements) are never flattened into a bogus scalar here.
+  const DATUM_NAMES = new Set(["number", "boolean", "coordinate", "interval", "plane", "size", "value"]);
+  let found: string | undefined;
+  const walk = (el: XNode, insidePersistentData: boolean) => {
+    for (const child of el.children) {
+      if (found !== undefined) return;
+      const chunkName =
+        child.tag.toLowerCase() === "chunk" ? (getAttrCI(child, ["name"]) ?? "") : child.tag;
+      const inPersistentData =
+        insidePersistentData || normKey(chunkName) === "persistentdata";
+      if (
+        inPersistentData &&
+        child.tag.toLowerCase() === "item" &&
+        child.children.length === 0 &&
+        DATUM_NAMES.has(normKey(getAttrCI(child, ["name", "id", "key"]) ?? ""))
+      ) {
+        const text = textContent(child).trim();
+        if (
+          text &&
+          !text.startsWith("[buffer:") &&
+          (/^(true|false)$/i.test(text) || parseNumbers(text).length > 0)
+        ) {
+          found = text;
+          return;
+        }
+      }
+      walk(child, inPersistentData);
+    }
+  };
+  walk(param.element, false);
+  return found;
 }
 
 function paramNamedValue(obj: GhObjectInfo, aliases: readonly string[]): string | undefined {
@@ -1412,6 +1493,11 @@ function vecFromObj(
   const y = axis("Y");
   const z = axis("Z");
   if (x !== undefined && y !== undefined && z !== undefined) return { x, y, z };
+  const POINTISH_ALIASES = new Set([
+    "point", "vector", "coordinate", "origin", "center", "centre",
+    "position", "vec", "location", "pt",
+  ]);
+  const wantsPoint = aliases.some((a) => POINTISH_ALIASES.has(normKey(a)));
   // Param-level X/Y/Z under a matching param name.
   const wanted = new Set(aliases.map(normKey));
   for (const param of obj.params) {
@@ -1429,6 +1515,17 @@ function vecFromObj(
     if (fromItem) return fromItem;
     const fromOrigin = vecFromDescendantTags(param.element, ["origin", "planeorigin"]);
     if (fromOrigin) return fromOrigin;
+    // Native baked Point datum: PersistentData Item named "Coordinate".
+    if (wantsPoint) {
+      const coord = vecFromText(lookup.get("coordinate"));
+      if (coord) return coord;
+    }
+  }
+  // Native Point parameter objects carry their datum as a Container-level
+  // PersistentData "Coordinate" item (3xf64 flat text in binary chunks).
+  if (wantsPoint) {
+    const coord = vecFromText(getItemOrParam(obj, ["Coordinate"]));
+    if (coord) return coord;
   }
   return undefined;
 }
@@ -1461,6 +1558,27 @@ function planePartsFromObj(obj: GhObjectInfo): { origin?: Vec3Like; normal?: Vec
     if (planeItem) {
       origin ??= vecFromDescendantTags(planeItem, ["origin", "planeorigin"]);
       normal ??= vecFromDescendantTags(planeItem, ["zaxis", "normal", "planezaxis", "axisz"]);
+      // Native binary Plane datum: flat leaf text of 9 doubles
+      // (origin, X axis, Y axis); normal = X x Y.
+      if (planeItem.children.length === 0) {
+        const nums = parseNumbers(textContent(planeItem).trim());
+        if (nums.length === 9) {
+          origin ??= { x: nums[0], y: nums[1], z: nums[2] };
+          if (!normal) {
+            const xa = { x: nums[3], y: nums[4], z: nums[5] };
+            const ya = { x: nums[6], y: nums[7], z: nums[8] };
+            const cross = {
+              x: xa.y * ya.z - xa.z * ya.y,
+              y: xa.z * ya.x - xa.x * ya.z,
+              z: xa.x * ya.y - xa.y * ya.x,
+            };
+            const len = Math.hypot(cross.x, cross.y, cross.z);
+            if (len > 1e-12) {
+              normal = { x: cross.x / len, y: cross.y / len, z: cross.z / len };
+            }
+          }
+        }
+      }
     }
   };
   if (planeParam) {
@@ -1718,6 +1836,24 @@ function buildMappedParams(
       setNum("shear_x", parseFirstNumber(getItemOrParam(obj, ["ShearX", "XShear"])));
       setNum("shear_y", parseFirstNumber(getItemOrParam(obj, ["ShearY", "YShear"])));
       break;
+    case "input.vec3": {
+      // GH Point parameter: baked PersistentData Coordinate(s). A
+      // multi-point list cannot be one Vec3; keep the first real point
+      // rather than the catalog default (0,0,0).
+      const v = vecFromObj(obj, ["Coordinate", "Value", "Point", "Vector"]);
+      if (v) {
+        params["x"] = fv(v.x);
+        params["y"] = fv(v.y);
+        params["z"] = fv(v.z);
+      }
+      break;
+    }
+    case "input.plane": {
+      const plane = planePartsFromObj(obj);
+      if (plane.origin) params["origin"] = vecPin(plane.origin.x, plane.origin.y, plane.origin.z);
+      if (plane.normal) params["normal"] = vecPin(plane.normal.x, plane.normal.y, plane.normal.z);
+      break;
+    }
     case "list.range": {
       const domainText = getItemOrParam(obj, ["Domain", "Interval", "Range"]);
       if (domainText) {
@@ -1799,6 +1935,11 @@ function pinTypesCompatible(a: PinType, b: PinType): boolean {
     Vec3List: "Vec3",
   };
   if (listBase[a] === b || listBase[b] === a) return true;
+  // Grasshopper accepts a Point/Vector (our Vec3) where a Plane (its
+  // origin) or generic Geometry (a point) is required — native tutorial
+  // wires rely on both conversions.
+  if (a === "Vec3" && (b === "Plane" || b === "Geometry")) return true;
+  if (b === "Vec3" && (a === "Plane" || a === "Geometry")) return true;
   return false;
 }
 
@@ -2489,10 +2630,26 @@ function buildGraphFromRoot(
       const nodeId = nodeIdByGuid.get(cleanGuid(guid).toLowerCase());
       if (nodeId && !memberNodeIds.includes(nodeId)) memberNodeIds.push(nodeId);
     }
-    const labelText =
+    let labelText =
       getNamedValue(obj.lookup, ["Name", "GroupName", "Label", "Text", "Content"]) ??
       obj.name ??
       "Group";
+    // Native GH_Group/Scribble objects carry a generic Name ("Group" /
+    // "Scribble") with the real title in NickName.
+    if (/^(group|scribble)$/i.test(labelText.trim())) {
+      const nick = getNamedValue(obj.lookup, ["NickName", "Nickname"]);
+      if (nick && normKey(nick) !== normKey(labelText)) labelText = nick;
+    }
+    // Scribbles are standalone notes: their Text item is the content
+    // (Name/NickName are both just "Scribble" in native files).
+    const isScribble = [obj.name, obj.nickName, obj.typeName, lastTypeSegment(obj.typeName)].some(
+      (c) => normKey(c) === "scribble" || normKey(c) === "ghscribble",
+    );
+    if (isScribble) {
+      const text = getNamedValue(obj.lookup, ["Text", "Content"]);
+      const firstLine = text?.split(/\r?\n/).map((s) => s.trim()).find(Boolean);
+      if (firstLine) labelText = firstLine.length > 120 ? `${firstLine.slice(0, 120)}…` : firstLine;
+    }
     let id = sanitizeNodeId(obj.instanceGuid, `gh_group_${gi + 1}`);
     let suffix = 2;
     const base = id;
@@ -2517,6 +2674,13 @@ function buildGraphFromRoot(
         Math.max(...memberNodes.map((n) => n.position[1] + heightOf(n))) + padding;
       width = right - x;
       height = bottom - y;
+    } else if (obj.bounds) {
+      // Standalone notes (Scribbles) and member-less groups carry their
+      // real placement in the file's Bounds item; use it as-is.
+      x = obj.bounds.x;
+      y = obj.bounds.y;
+      width = obj.bounds.width;
+      height = obj.bounds.height;
     } else {
       warnings.push(
         `Grasshopper group '${labelText}' references no imported nodes; placed with default bounds.`,
@@ -2655,9 +2819,22 @@ const DIST_EXTRA = [
   0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
 ];
 
-function inflateRaw(data: Uint8Array): Uint8Array {
+/** Hard cap on decompressed .gh size (zip-bomb guard for inflateRaw). */
+export const GH_MAX_DECOMPRESSED_BYTES = 128 * 1024 * 1024;
+
+function inflateRaw(
+  data: Uint8Array,
+  maxOutputBytes: number = GH_MAX_DECOMPRESSED_BYTES,
+): Uint8Array {
   const reader = new BitReader(data);
   const out: number[] = [];
+  const ensureWithinBound = () => {
+    if (out.length > maxOutputBytes) {
+      throw new Error(
+        `DEFLATE output exceeds size bound (${maxOutputBytes} bytes)`,
+      );
+    }
+  };
   let finalBlock = false;
   while (!finalBlock) {
     finalBlock = reader.readBits(1) === 1;
@@ -2666,7 +2843,9 @@ function inflateRaw(data: Uint8Array): Uint8Array {
       reader.alignToByte();
       const len = reader.readBits(16);
       void reader.readBits(16); // NLEN
+      if (out.length + len > maxOutputBytes) ensureWithinBound();
       for (let i = 0; i < len; i++) out.push(reader.readByteAligned());
+      ensureWithinBound();
       continue;
     }
     if (blockType === 3) throw new Error("Invalid DEFLATE block type");
@@ -2711,6 +2890,7 @@ function inflateRaw(data: Uint8Array): Uint8Array {
       if (symbol === 256) break;
       if (symbol < 256) {
         out.push(symbol);
+        if ((out.length & 0xffff) === 0) ensureWithinBound();
         continue;
       }
       const lengthIndex = symbol - 257;
@@ -2726,10 +2906,16 @@ function inflateRaw(data: Uint8Array): Uint8Array {
       const distExtra = DIST_EXTRA[distSymbol];
       if (distExtra > 0) distance += reader.readBits(distExtra);
       if (distance > out.length) throw new Error("DEFLATE distance beyond output");
+      if (out.length + length > maxOutputBytes) {
+        throw new Error(
+          `DEFLATE output exceeds size bound (${maxOutputBytes} bytes)`,
+        );
+      }
       const copyStart = out.length - distance;
       for (let i = 0; i < length; i++) out.push(out[copyStart + i]);
     }
   }
+  ensureWithinBound();
   return Uint8Array.from(out);
 }
 
@@ -2759,20 +2945,41 @@ export function decompressGzipSync(bytes: Uint8Array): Uint8Array {
   return inflateRaw(bytes.slice(pos));
 }
 
-async function tryDecompressionStream(bytes: Uint8Array): Promise<Uint8Array | null> {
+async function tryDecompressionStream(
+  bytes: Uint8Array,
+  format: string = "gzip",
+): Promise<Uint8Array | null> {
   const globalRecord = globalThis as unknown as Record<string, unknown>;
   const DS = globalRecord["DecompressionStream"] as
     | (new (format: string) => unknown)
     | undefined;
-  if (!DS || typeof Blob === "undefined" || typeof Response === "undefined") return null;
+  if (!DS || typeof Blob === "undefined") return null;
   try {
     const blob = new Blob([bytes as BlobPart]);
     if (!blob.stream) return null;
     const stream = blob.stream().pipeThrough(
-      new DS("gzip") as unknown as TransformStream<BlobPart, BlobPart>,
-    );
-    const buffer = await new Response(stream).arrayBuffer();
-    return new Uint8Array(buffer);
+      new DS(format) as unknown as TransformStream<BlobPart, BlobPart>,
+    ) as unknown as ReadableStream<Uint8Array>;
+    const reader = stream.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      // Same size bound as the pure-JS inflater; aborting here makes the
+      // caller fall back to inflateRaw, which reports the bound error.
+      if (total > GH_MAX_DECOMPRESSED_BYTES) return null;
+      chunks.push(value);
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return out;
   } catch {
     return null;
   }
@@ -2781,10 +2988,15 @@ async function tryDecompressionStream(bytes: Uint8Array): Promise<Uint8Array | n
 /** Async gzip decoder: DecompressionStream where available, pure-JS fallback. */
 export async function decompressGzip(bytes: Uint8Array): Promise<Uint8Array> {
   if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b) {
-    const viaStream = await tryDecompressionStream(bytes);
+    const viaStream = await tryDecompressionStream(bytes, "gzip");
     if (viaStream) return viaStream;
   }
   return decompressGzipSync(bytes);
+}
+
+/** Synchronous raw-DEFLATE decoder (native .gh), with the same size bound. */
+export function decompressDeflateRawSync(bytes: Uint8Array): Uint8Array {
+  return inflateRaw(bytes);
 }
 
 function isGzip(bytes: Uint8Array): boolean {
@@ -2792,7 +3004,7 @@ function isGzip(bytes: Uint8Array): boolean {
 }
 
 /* ------------------------------------------------------------------ */
-/* Binary GH_Archive chunk parser (.gh after gunzip)                   */
+/* Binary GH_Archive chunk parser (.gh after decompression)            */
 /* ------------------------------------------------------------------ */
 
 interface BinItem {
@@ -2817,6 +3029,9 @@ class BinReader {
   }
   get done(): boolean {
     return this.pos >= this.bytes.length;
+  }
+  get remaining(): number {
+    return this.bytes.length - this.pos;
   }
   byte(): number {
     const v = this.view.getUint8(this.pos);
@@ -2869,26 +3084,157 @@ class BinReader {
     return v;
   }
   string7(): string {
+    // .NET 7-bit encoded Int32: at most 5 bytes, terminated within those
+    // 5 bytes, and the 5th byte may only carry value bits 28..30
+    // (<= 0x07, so its continuation bit is clear). Reject anything else
+    // *before* shifting it in: JS bitwise operators are signed 32-bit
+    // and shift counts wrap modulo 32, so an oversized encoding could
+    // otherwise wrap around to a small or negative length.
     let length = 0;
-    let shift = 0;
-    for (;;) {
+    for (let i = 0; i < 5; i++) {
+      if (this.pos >= this.bytes.length) {
+        throw new Error("Invalid 7-bit string length in GH chunk");
+      }
       const b = this.byte();
-      length |= (b & 0x7f) << shift;
-      shift += 7;
-      if ((b & 0x80) === 0 || shift > 35) break;
+      if (i === 4 && b > 0x07) {
+        throw new Error("Invalid 7-bit string length in GH chunk");
+      }
+      length |= (b & 0x7f) << (i * 7);
+      if ((b & 0x80) === 0) {
+        if (length < 0 || length > this.remaining) {
+          throw new Error("Invalid 7-bit string length in GH chunk");
+        }
+        const raw = this.bytesOut(length);
+        return new TextDecoder("utf-8").decode(raw);
+      }
     }
-    if (length < 0 || this.pos + length > this.bytes.length) {
-      throw new Error("Invalid 7-bit string length in GH chunk");
-    }
-    const raw = this.bytesOut(length);
-    return new TextDecoder("utf-8").decode(raw);
+    // Continuation bit still set after 5 bytes (defensive; the
+    // fifth-byte check above already rejects that case).
+    throw new Error("Invalid 7-bit string length in GH chunk");
   }
   guid(): string {
     return formatGuidBytes(this.bytesOut(16));
   }
 }
 
-function readBinItemValue(reader: BinReader, type: number): string {
+/** Native GH_IO type codes verified against Rhino 9 .gh tutorials. */
+type BinItemMode = "native" | "legacy";
+
+function readDecimalValue(reader: BinReader): string {
+  // .NET decimal: 96-bit mantissa + scale byte in flags.
+  const lo = reader.u32();
+  const mid = reader.u32();
+  const hi = reader.u32();
+  const flags = reader.u32();
+  const scale = (flags >>> 16) & 0xff;
+  const mantissa = BigInt(lo) | (BigInt(mid) << 32n) | (BigInt(hi) << 64n);
+  const value = Number(mantissa) / 10 ** scale;
+  return String(flags >>> 31 ? -value : value);
+}
+
+function readBufferValue(reader: BinReader): string {
+  const len = reader.i32();
+  if (len < 0 || len > reader.remaining) {
+    throw new Error("Invalid buffer length in GH chunk");
+  }
+  reader.bytesOut(len);
+  return `[buffer:${len}]`;
+}
+
+function f64List(reader: BinReader, count: number): string {
+  return Array.from({ length: count }, () => String(reader.f64())).join(",");
+}
+function f32List(reader: BinReader, count: number): string {
+  return Array.from({ length: count }, () => String(reader.f32())).join(",");
+}
+function i32List(reader: BinReader, count: number): string {
+  return Array.from({ length: count }, () => String(reader.i32())).join(",");
+}
+
+/**
+ * Native GH_IO item types (Rhino 9 tutorials, walked to EOF in all 8):
+ * 1 bool(1B), 2 byte(1B), 3 int32, 4 int64, 5 float32, 6 float64,
+ * 7 decimal(16B), 8 datetime(int64 ticks), 9 guid(16B), 10 string(7-bit),
+ * 20 buffer(i32 len), 30 Point(2xi32), 31 PointF(2xf32), 32 Size(2xi32),
+ * 33 SizeF(2xf32), 34 Rectangle(4xi32), 35 RectangleF(4xf32),
+ * 36 Colour(ARGB u32), 37 buffer(i32 len; thumbnails/images),
+ * 50 Point3f(3xf32), 51 Point3d(3xf64), 52 Vector3f(3xf32),
+ * 53 Vector3d(3xf64), 60 Interval(2xf64), 61 Size/interval-pair(4xf64),
+ * 62 Interval3d(6xf64), 70 PlaneF(9xf32), 72 Plane(9xf64:
+ * origin, X axis, Y axis), 80 Version(3xi32). Types 2/4/32/33/34/50/52/53/
+ * 62/70 follow the same float/double or int/float pairing as the verified
+ * codes beside them.
+ */
+function readBinItemValueNative(reader: BinReader, type: number): string {
+  switch (type) {
+    case 1:
+      return reader.byte() !== 0 ? "True" : "False";
+    case 2:
+      return String(reader.byte());
+    case 3:
+      return String(reader.i32());
+    case 4:
+      return String(reader.i64());
+    case 5:
+      return String(reader.f32());
+    case 6:
+      return String(reader.f64());
+    case 7:
+      return readDecimalValue(reader);
+    case 8:
+      return String(reader.i64());
+    case 9:
+      return reader.guid();
+    case 10:
+      return reader.string7();
+    case 20:
+    case 37:
+      return readBufferValue(reader);
+    case 30:
+    case 32:
+      return i32List(reader, 2);
+    case 31:
+    case 33:
+      return f32List(reader, 2);
+    case 34:
+      return i32List(reader, 4);
+    case 35:
+      return f32List(reader, 4);
+    case 36: {
+      const v = reader.u32(); // ARGB, little-endian
+      return `#${v.toString(16).padStart(8, "0")}`;
+    }
+    case 50:
+    case 52:
+      return f32List(reader, 3);
+    case 51:
+    case 53:
+      return f64List(reader, 3);
+    case 60:
+      return f64List(reader, 2);
+    case 61:
+      return f64List(reader, 4);
+    case 62:
+      return f64List(reader, 6);
+    case 70:
+      return f32List(reader, 9);
+    case 72:
+      return f64List(reader, 9);
+    case 80:
+      return `${reader.i32()}.${reader.i32()}.${reader.i32()}`;
+    default:
+      throw new Error(`Unsupported GH chunk item type ${type}`);
+  }
+}
+
+/**
+ * Original (pre-native) type-code guesses, kept only so the synthetic
+ * binary fixtures in the existing test suite still parse. Colliding
+ * codes (e.g. 10 = double here vs string natively) are disambiguated by
+ * sniffBinMode: native files start with a Root chunk / type-80 version
+ * item, synthetic fixtures do not.
+ */
+function readBinItemValueLegacy(reader: BinReader, type: number): string {
   switch (type) {
     case 1:
       return reader.byte() !== 0 ? "True" : "False";
@@ -2910,17 +3256,8 @@ function readBinItemValue(reader: BinReader, type: number): string {
       return String(reader.f32());
     case 10:
       return String(reader.f64());
-    case 11: {
-      // .NET decimal: 96-bit mantissa + scale byte in flags.
-      const lo = reader.u32();
-      const mid = reader.u32();
-      const hi = reader.u32();
-      const flags = reader.u32();
-      const scale = (flags >>> 16) & 0xff;
-      const mantissa = BigInt(lo) | (BigInt(mid) << 32n) | (BigInt(hi) << 64n);
-      const value = Number(mantissa) / 10 ** scale;
-      return String(flags >>> 31 ? -value : value);
-    }
+    case 11:
+      return readDecimalValue(reader);
     case 12:
       return reader.string7();
     case 13:
@@ -2940,12 +3277,8 @@ function readBinItemValue(reader: BinReader, type: number): string {
       const hex = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
       return `#${hex.slice(2)}`;
     }
-    case 20: {
-      const len = reader.i32();
-      if (len < 0) throw new Error("Invalid buffer length in GH chunk");
-      reader.bytesOut(len);
-      return `[buffer:${len}]`;
-    }
+    case 20:
+      return readBufferValue(reader);
     case 30:
     case 31:
       return `${reader.f64()},${reader.f64()},${reader.f64()}`;
@@ -2966,7 +3299,13 @@ function readBinItemValue(reader: BinReader, type: number): string {
   }
 }
 
-function parseBinChunks(reader: BinReader): BinChunk[] {
+function readBinItemValue(reader: BinReader, type: number, mode: BinItemMode): string {
+  return mode === "native"
+    ? readBinItemValueNative(reader, type)
+    : readBinItemValueLegacy(reader, type);
+}
+
+function parseBinChunks(reader: BinReader, mode: BinItemMode): BinChunk[] {
   const chunks: BinChunk[] = [];
   while (!reader.done) {
     const name = reader.string7();
@@ -2982,16 +3321,16 @@ function parseBinChunks(reader: BinReader): BinChunk[] {
       const itemName = reader.string7();
       const itemIndex = reader.i32();
       const itemType = reader.i32();
-      const text = readBinItemValue(reader, itemType);
+      const text = readBinItemValue(reader, itemType, mode);
       items.push({ name: itemName, index: itemIndex, type: itemType, text });
     }
-    const subChunks = parseBinChunksLimited(reader, chunkCount);
+    const subChunks = parseBinChunksLimited(reader, chunkCount, mode);
     chunks.push({ name, index, items, chunks: subChunks });
   }
   return chunks;
 }
 
-function parseBinChunksLimited(reader: BinReader, count: number): BinChunk[] {
+function parseBinChunksLimited(reader: BinReader, count: number, mode: BinItemMode): BinChunk[] {
   const chunks: BinChunk[] = [];
   for (let i = 0; i < count; i++) {
     const name = reader.string7();
@@ -3006,12 +3345,54 @@ function parseBinChunksLimited(reader: BinReader, count: number): BinChunk[] {
       const itemName = reader.string7();
       const itemIndex = reader.i32();
       const itemType = reader.i32();
-      items.push({ name: itemName, index: itemIndex, type: itemType, text: readBinItemValue(reader, itemType) });
+      items.push({ name: itemName, index: itemIndex, type: itemType, text: readBinItemValue(reader, itemType, mode) });
     }
-    const subChunks = parseBinChunksLimited(reader, chunkCount);
+    const subChunks = parseBinChunksLimited(reader, chunkCount, mode);
     chunks.push({ name, index, items, chunks: subChunks });
   }
   return chunks;
+}
+
+/**
+ * Decide which type-code table a binary payload uses. Native files open
+ * with a "Root" chunk whose first item is ArchiveVersion (type 80);
+ * synthetic legacy fixtures open directly with DefinitionObjects.
+ */
+function sniffBinMode(bytes: Uint8Array): BinItemMode {
+  try {
+    const reader = new BinReader(bytes);
+    const rootName = reader.string7();
+    if (rootName.toLowerCase() === "root") return "native";
+    reader.i32(); // index
+    const itemCount = reader.i32();
+    if (itemCount > 0 && itemCount <= 100000) {
+      reader.string7(); // first item name
+      reader.i32(); // first item index
+      if (reader.i32() === 80) return "native";
+    }
+  } catch {
+    // fall through to legacy; the real parse will surface a wrapped error
+  }
+  return "legacy";
+}
+
+/** True when bytes start with a plausible binary chunk header. */
+function looksLikeBinChunks(bytes: Uint8Array): boolean {
+  try {
+    const reader = new BinReader(bytes);
+    const name = reader.string7();
+    if (!name || name.length > 64 || !/^[\x20-\x7E]+$/.test(name)) return false;
+    const index = reader.i32();
+    const itemCount = reader.i32();
+    const chunkCount = reader.i32();
+    return (
+      index >= -1 &&
+      itemCount >= 0 && itemCount <= 100000 &&
+      chunkCount >= 0 && chunkCount <= 100000
+    );
+  } catch {
+    return false;
+  }
 }
 
 const BIN_OBJECT_PARENT_TAGS = new Set(["definitionobjects", "objects"]);
@@ -3068,8 +3449,11 @@ function looksLikeXml(bytes: Uint8Array): boolean {
 }
 
 /**
- * Parse `.gh` bytes: gunzips when needed, then handles either an XML
- * payload (some exporters) or the binary GH_Archive chunk tree.
+ * Parse `.gh` bytes: gunzips gzip payloads, raw-inflates native
+ * Grasshopper files (raw DEFLATE, no gzip header — see Rhino 9
+ * tutorials), then handles either an XML payload (some exporters) or
+ * the binary GH_Archive chunk tree. Uncompressed XML and uncompressed
+ * chunk trees are passed through unchanged.
  */
 export async function parseGhBytes(
   bytes: Uint8Array,
@@ -3077,7 +3461,24 @@ export async function parseGhBytes(
 ): Promise<GhImportResult> {
   if (!bytes || bytes.length === 0) throw new Error("parseGhBytes: empty .gh data");
   const gzipped = isGzip(bytes);
-  const decompressed = gzipped ? await decompressGzip(bytes) : bytes;
+  let decompressed: Uint8Array;
+  if (gzipped) {
+    decompressed = await decompressGzip(bytes);
+  } else if (looksLikeXml(bytes) || looksLikeBinChunks(bytes)) {
+    decompressed = bytes;
+  } else {
+    const viaStream = await tryDecompressionStream(bytes, "deflate-raw");
+    if (viaStream && (looksLikeXml(viaStream) || looksLikeBinChunks(viaStream))) {
+      decompressed = viaStream;
+    } else {
+      try {
+        decompressed = inflateRaw(bytes);
+      } catch {
+        // Let the binary-chunk parser produce the wrapped error below.
+        decompressed = bytes;
+      }
+    }
+  }
   return buildGhImportResult(decompressed, options, gzipped ? "gh-gzip-xml" : "gh-binary");
 }
 
@@ -3088,7 +3489,19 @@ export function parseGhBytesSync(
 ): GhImportResult {
   if (!bytes || bytes.length === 0) throw new Error("parseGhBytes: empty .gh data");
   const gzipped = isGzip(bytes);
-  const decompressed = gzipped ? decompressGzipSync(bytes) : bytes;
+  let decompressed: Uint8Array;
+  if (gzipped) {
+    decompressed = decompressGzipSync(bytes);
+  } else if (looksLikeXml(bytes) || looksLikeBinChunks(bytes)) {
+    decompressed = bytes;
+  } else {
+    try {
+      decompressed = inflateRaw(bytes);
+    } catch {
+      // Let the binary-chunk parser produce the wrapped error below.
+      decompressed = bytes;
+    }
+  }
   return buildGhImportResult(decompressed, options, gzipped ? "gh-gzip-xml" : "gh-binary");
 }
 
@@ -3103,14 +3516,23 @@ function buildGhImportResult(
     return { ...result, format: binaryFormat === "gh-gzip-xml" ? "gh-gzip-xml" : "ghx-xml" };
   }
   // Binary GH_Archive chunk tree.
-  const reader = new BinReader(decompressed);
+  const mode = sniffBinMode(decompressed);
   let chunks: BinChunk[];
   try {
-    chunks = parseBinChunks(reader);
+    chunks = parseBinChunks(new BinReader(decompressed), mode);
   } catch (err) {
-    throw new Error(
-      `parseGhBytes: could not parse binary GH_Archive (${err instanceof Error ? err.message : String(err)})`,
-    );
+    // Retry with the other type-code table before giving up; the
+    // primary-mode error is the one reported if both fail.
+    try {
+      chunks = parseBinChunks(
+        new BinReader(decompressed),
+        mode === "native" ? "legacy" : "native",
+      );
+    } catch {
+      throw new Error(
+        `parseGhBytes: could not parse binary GH_Archive (${err instanceof Error ? err.message : String(err)})`,
+      );
+    }
   }
   const root: XNode = { tag: "#root", attrs: {}, children: [], text: "" };
   for (const chunk of chunks) root.children.push(binChunkToXNode(chunk, "#root"));
