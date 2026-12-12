@@ -10,18 +10,29 @@ export interface GumballSnapshot {
   startQuat: THREE.Quaternion;
   startScale: THREE.Vector3;
   startMatrix: THREE.Matrix4;
-  originals: { object: THREE.Object3D; matrix: THREE.Matrix4 }[];
+  originals: { object: THREE.Object3D; matrix: THREE.Matrix4; matrixAutoUpdate?: boolean }[];
 }
 
 /* Apply the live pivot delta (vs. drag start) to every original object. */
-export function applyGumballDeltaToOriginals(pivot: THREE.Object3D, snap: GumballSnapshot): void {
+export function applyGumballDeltaToOriginals(pivot: THREE.Object3D, snap: GumballSnapshot, finishing = false): void {
   pivot.updateMatrixWorld(true);
   const delta = pivot.matrixWorld.clone().multiply(new THREE.Matrix4().copy(snap.startMatrix).invert());
   const pos = new THREE.Vector3();
   const quat = new THREE.Quaternion();
   const scale = new THREE.Vector3();
+  const preview = new THREE.Matrix4();
+  const rotatedScale = snap.mode === "scale" && Math.abs(snap.startQuat.w) < 0.999999999;
   for (const orig of snap.originals) {
-    const preview = delta.clone().multiply(orig.matrix);
+    preview.multiplyMatrices(delta, orig.matrix);
+    if (rotatedScale) {
+      orig.object.matrix.copy(preview);
+      orig.object.matrixAutoUpdate = false;
+      orig.object.matrixWorldNeedsUpdate = true;
+      if (finishing) {
+        orig.object.matrixAutoUpdate = orig.matrixAutoUpdate ?? true;
+      }
+      continue;
+    }
     preview.decompose(pos, quat, scale);
     orig.object.position.copy(pos);
     orig.object.quaternion.copy(quat);
@@ -39,7 +50,7 @@ export function buildGumballTransformDelta(
   const deltaQuat = pivot.quaternion
     .clone()
     .multiply(snap.startQuat.clone().invert());
-  const euler = new THREE.Euler().setFromQuaternion(deltaQuat, "XYZ");
+  const euler = new THREE.Euler().setFromQuaternion(deltaQuat, "ZYX");
   const rotateDeg: [number, number, number] = [
     THREE.MathUtils.radToDeg(euler.x),
     THREE.MathUtils.radToDeg(euler.y),
@@ -68,6 +79,18 @@ export function buildGumballTransformDelta(
     pivot: [snap.startPos.x, snap.startPos.y, snap.startPos.z],
     copy,
   };
+  const nonuniform =
+    Math.abs(scale[0] - scale[1]) > 1e-9 ||
+    Math.abs(scale[1] - scale[2]) > 1e-9 ||
+    Math.abs(scale[0] - scale[2]) > 1e-9;
+  const rotatedStart = 1 - Math.abs(snap.startQuat.w) > 1e-9;
+  if (nonuniform && rotatedStart) {
+    const r = new THREE.Matrix4().makeRotationFromQuaternion(snap.startQuat);
+    const s = new THREE.Matrix4().makeScale(scale[0], scale[1], scale[2]);
+    const m = r.clone().multiply(s).multiply(r.clone().transpose());
+    const e = m.elements;
+    delta.scaleMatrix = [e[0], e[4], e[8], e[1], e[5], e[9], e[2], e[6], e[10]];
+  }
   return delta;
 }
 
@@ -137,11 +160,11 @@ export function buildGumballSnapshot(args: {
   const originals = [
     ...pickedMeshes.map((r) => {
       r.object.updateMatrix();
-      return { object: r.object as THREE.Object3D, matrix: r.object.matrix.clone() };
+      return { object: r.object as THREE.Object3D, matrix: r.object.matrix.clone(), matrixAutoUpdate: r.object.matrixAutoUpdate };
     }),
     ...pickedCurves.map((r) => {
       r.object.updateMatrix();
-      return { object: r.object as THREE.Object3D, matrix: r.object.matrix.clone() };
+      return { object: r.object as THREE.Object3D, matrix: r.object.matrix.clone(), matrixAutoUpdate: r.object.matrixAutoUpdate };
     }),
   ];
   return {

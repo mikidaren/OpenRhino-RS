@@ -4,6 +4,7 @@ import { LayoutGrid, Layers, Puzzle } from "lucide-react";
 import type { CameraPreset, GumballMode, ModelingAids, OsnapFilters, ViewportLayout } from "../types/blueprint";
 import { t } from "../i18n/index";
 import type { AppLanguage } from "../i18n/index";
+import { useGumballSettings, setGumballSettings, resetGumballPivot } from "../viewport/gumballSettings";
 
 export interface RhinoStatusBarProps {
   cursorPos: [number, number, number];
@@ -167,6 +168,10 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
   // AutoCPlane has no ModelingAids field; local toggle only.
   const [autoCPlane, setAutoCPlane] = useState(false);
 
+  // Shared Gumball settings (space, 45° snap, pivot reset), kept in a small
+  // external store so the viewport and status bar stay in sync.
+  const gumballSettings = useGumballSettings();
+
   const showViewportTabs = Boolean(onViewportTabSelect || activeViewport || onToggle4View || viewportLayout);
   const is4View = viewportLayout === "4view";
 
@@ -198,9 +203,9 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
   ];
 
   const gumballModes: { mode: GumballMode; pill: string; label: string }[] = [
-    { mode: "translate", pill: "M", label: tr("status.gumballMove", "Gumball Move") },
-    { mode: "rotate", pill: "R", label: tr("status.gumballRotate", "Gumball Rotate") },
-    { mode: "scale", pill: "S", label: tr("status.gumballScale", "Gumball Scale") },
+    { mode: "translate", pill: lang === "zh-CN" ? "移动" : "Move", label: tr("status.gumballMove", "Gumball Move") },
+    { mode: "rotate", pill: lang === "zh-CN" ? "旋转" : "Rotate", label: tr("status.gumballRotate", "Gumball Rotate") },
+    { mode: "scale", pill: lang === "zh-CN" ? "缩放" : "Scale", label: tr("status.gumballScale", "Gumball Scale") },
   ];
 
   const aidBtn = (toggle: (typeof aidToggles)[number]) => (
@@ -303,7 +308,7 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
             style={{ padding: "1px 5px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
             className={`rhino-aid-toggle${aids.gumball ? " is-active" : ""}`}
             aria-pressed={aids.gumball}
-            title={`${tr("status.gumballTitle", "Toggle Gumball widget (F10)")} — ${aids.gumball ? tr("status.on", "on") : tr("status.off", "off")}; ${tr("status.gumballModeHint", "M/R/S pick its mode")}`}
+            title={`${tr("status.gumballTitle", "Toggle Gumball widget (F10)")} — ${aids.gumball ? tr("status.on", "on") : tr("status.off", "off")}; ${lang === "zh-CN" ? "拖动箭头移动（运动）、圆弧旋转、手柄缩放；拖动中心移动轴心" : "Drag arrows to move (movement), arcs to rotate (rotation), handles to scale (scaling); drag center to move pivot"}`}
             onClick={() => onToggleAid("gumball")}
           >
             {tr("status.gumball", "Gumball")}
@@ -324,6 +329,50 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
               </button>
             );
           })}
+          <button
+            type="button"
+            style={{ padding: "1px 5px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
+            className={`rhino-gumball-pill${gumballSettings.space === "object" ? " is-active" : ""}`}
+            aria-pressed={gumballSettings.space === "object"}
+            aria-label={lang === "zh-CN" ? "切换世界坐标与对象坐标" : "Toggle world and object coordinates"}
+            data-testid="status-gumball-space"
+            data-space={gumballSettings.space}
+            title={
+              lang === "zh-CN"
+                ? `世界轴/物体轴 — 当前：${gumballSettings.space === "world" ? "世界轴" : "物体轴"}。世界轴始终与 XYZ 对齐；物体轴跟随首个选中几何体的边与法线`
+                : `World/Object axes — current: ${gumballSettings.space === "world" ? "World" : "Object"}. World stays aligned to XYZ; Object follows first selected geometry's edge and normal`
+            }
+            onClick={() => setGumballSettings({ space: gumballSettings.space === "world" ? "object" : "world" })}
+          >
+            {gumballSettings.space === "world" ? (lang === "zh-CN" ? "世界轴" : "World") : (lang === "zh-CN" ? "物体轴" : "Object")}
+          </button>
+          <button
+            type="button"
+            style={{ padding: "1px 5px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
+            className={`rhino-gumball-pill${gumballSettings.angleSnap ? " is-active" : ""}`}
+            aria-pressed={gumballSettings.angleSnap}
+            aria-label={lang === "zh-CN" ? "切换 45° 角度捕捉" : "Toggle 45° angle snap"}
+            data-testid="status-gumball-angle-snap"
+            title={lang === "zh-CN" ? "角度捕捉 45° — 在 45° 倍数的 3° 内捕捉" : "Angle snap 45° — Snap within 3° of 45° multiples"}
+            onClick={() => setGumballSettings({ angleSnap: !gumballSettings.angleSnap })}
+          >
+            45°
+          </button>
+          <button
+            type="button"
+            style={{ padding: "1px 5px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
+            className="rhino-gumball-pill"
+            aria-label={lang === "zh-CN" ? "重置轴心到选择中心" : "Reset pivot to selection center"}
+            data-testid="status-gumball-reset"
+            title={
+              lang === "zh-CN"
+                ? "拖动中心移动轴心；点击复位到选择中心"
+                : "Drag center to move pivot; click to reset to selection center"
+            }
+            onClick={() => resetGumballPivot()}
+          >
+            {lang === "zh-CN" ? "复位" : "Reset"}
+          </button>
         </span>
 
         {/* Rhino 9 Filter chip: toggles the floating Selection Filter dock,

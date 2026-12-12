@@ -28,8 +28,19 @@ interface MenuItemSpec {
   action?: MenuAction;
   shortcut?: string;
   divider?: boolean;
-  /** Inline disclosure drawer grouping (File menu only). */
-  group?: "import" | "export";
+  /** Inline disclosure drawer grouping (File, Drafting, Render). */
+  group?:
+    | "import"
+    | "export"
+    | "dimensions"
+    | "annotations"
+    | "projection"
+    | "layout"
+    | "selection"
+    | "display"
+    | "lights"
+    | "mapping"
+    | "output";
 }
 
 interface MenuSpec {
@@ -271,42 +282,40 @@ const MENUS: MenuSpec[] = [
     zh: "草绘",
     items: [
       { en: "Line", zh: "直线", command: "Line" },
-      { en: "Dim", zh: "线性标注", command: "Dim" },
-      { en: "DimAligned", zh: "对齐标注", command: "DimAligned" },
-      { en: "DimRotated", zh: "旋转标注", command: "DimRotated" },
-      { en: "DimAngle", zh: "角度标注", command: "DimAngle" },
-      { en: "DimRadius", zh: "半径标注", command: "DimRadius" },
-      { en: "DimDiameter", zh: "直径标注", command: "DimDiameter" },
-      { en: "DimOrdinate", zh: "坐标标注", command: "DimOrdinate" },
-      { en: "DimArea", zh: "面积标注", command: "DimArea" },
-      { en: "DimVolume", zh: "体积标注", command: "DimVolume" },
-      { en: "DimCurveLength", zh: "曲线长度标注", command: "DimCurveLength" },
-      { en: "Leader", zh: "领线", command: "Leader" },
-      { en: "Text", zh: "文字", command: "Text" },
-      { en: "Dot", zh: "标记点", command: "Dot" },
-      { en: "Hatch", zh: "图案填充", command: "Hatch" },
-      { en: "HatchScale", zh: "图案比例", command: "HatchScale" },
-      { en: "Centermark", zh: "中心标记", command: "Centermark" },
-      { en: "RevCloud", zh: "修订云", command: "RevCloud" },
-      { en: "Make2D", zh: "二维投影", command: "Make2D" },
-      { en: "Contour", zh: "等高线", command: "Contour" },
-      { en: "Section", zh: "剖面", command: "Section" },
-      { en: "Silhouette", zh: "轮廓", command: "Silhouette" },
-      { en: "Extract Clipping Sections", zh: "提取剖切截面", command: "ExtractClippingSections" },
-      { en: "Extract Clipping Slices", zh: "提取剖切切片", command: "ExtractClippingSlices" },
-      { en: "Clipping Drawings (Rhino 8)", zh: "剖切图纸 (Rhino 8)", command: "ClippingDrawings" },
-      { en: "", zh: "", divider: true },
-      { en: "Layout…", zh: "图纸布局…", command: "Layout" },
-      { en: "Detail", zh: "细节视口", command: "Detail" },
-      { en: "Layout Properties", zh: "布局属性", command: "LayoutProperties" },
-      { en: "Print Preview", zh: "打印预览", command: "PrintPreview" },
-      { en: "", zh: "", divider: true },
-      { en: "Select Dimensions", zh: "选择标注", command: "SelDim" },
-      { en: "Select Text", zh: "选择文字", command: "SelText" },
-      { en: "Select Dot", zh: "选择标记点", command: "SelDot" },
-      { en: "Select Hatch", zh: "选择填充", command: "SelHatch" },
-      { en: "Select Leader", zh: "选择引线", command: "SelLeader" },
-      { en: "Clear Annotations", zh: "清除标注", command: "ClearAnnotations" },
+      { en: "Dim", zh: "线性标注", command: "Dim", group: "dimensions" },
+      { en: "DimAligned", zh: "对齐标注", command: "DimAligned", group: "dimensions" },
+      { en: "DimRotated", zh: "旋转标注", command: "DimRotated", group: "dimensions" },
+      { en: "DimAngle", zh: "角度标注", command: "DimAngle", group: "dimensions" },
+      { en: "DimRadius", zh: "半径标注", command: "DimRadius", group: "dimensions" },
+      { en: "DimDiameter", zh: "直径标注", command: "DimDiameter", group: "dimensions" },
+      { en: "DimOrdinate", zh: "坐标标注", command: "DimOrdinate", group: "dimensions" },
+      { en: "DimArea", zh: "面积标注", command: "DimArea", group: "dimensions" },
+      { en: "DimVolume", zh: "体积标注", command: "DimVolume", group: "dimensions" },
+      { en: "DimCurveLength", zh: "曲线长度标注", command: "DimCurveLength", group: "dimensions" },
+      { en: "Leader", zh: "领线", command: "Leader", group: "annotations" },
+      { en: "Text", zh: "文字", command: "Text", group: "annotations" },
+      { en: "Dot", zh: "标记点", command: "Dot", group: "annotations" },
+      { en: "Hatch", zh: "图案填充", command: "Hatch", group: "annotations" },
+      { en: "HatchScale", zh: "图案比例", command: "HatchScale", group: "annotations" },
+      { en: "Centermark", zh: "中心标记", command: "Centermark", group: "annotations" },
+      { en: "RevCloud", zh: "修订云", command: "RevCloud", group: "annotations" },
+      { en: "Make2D", zh: "二维投影", command: "Make2D", group: "projection" },
+      { en: "Contour", zh: "等高线", command: "Contour", group: "projection" },
+      { en: "Section", zh: "剖面", command: "Section", group: "projection" },
+      { en: "Silhouette", zh: "轮廓", command: "Silhouette", group: "projection" },
+      { en: "Extract Clipping Sections", zh: "提取剖切截面", command: "ExtractClippingSections", group: "projection" },
+      { en: "Extract Clipping Slices", zh: "提取剖切切片", command: "ExtractClippingSlices", group: "projection" },
+      { en: "Clipping Drawings (Rhino 8)", zh: "剖切图纸 (Rhino 8)", command: "ClippingDrawings", group: "projection" },
+      { en: "Layout…", zh: "图纸布局…", command: "Layout", group: "layout" },
+      { en: "Detail", zh: "细节视口", command: "Detail", group: "layout" },
+      { en: "Layout Properties", zh: "布局属性", command: "LayoutProperties", group: "layout" },
+      { en: "Print Preview", zh: "打印预览", command: "PrintPreview", group: "layout" },
+      { en: "Select Dimensions", zh: "选择标注", command: "SelDim", group: "selection" },
+      { en: "Select Text", zh: "选择文字", command: "SelText", group: "selection" },
+      { en: "Select Dot", zh: "选择标记点", command: "SelDot", group: "selection" },
+      { en: "Select Hatch", zh: "选择填充", command: "SelHatch", group: "selection" },
+      { en: "Select Leader", zh: "选择引线", command: "SelLeader", group: "selection" },
+      { en: "Clear Annotations", zh: "清除标注", command: "ClearAnnotations", group: "selection" },
     ],
   },
   {
@@ -328,34 +337,34 @@ const MENUS: MenuSpec[] = [
     zh: "渲染",
     items: [
       { en: "Shaded", zh: "着色", command: "Shaded" },
-      { en: "Wireframe", zh: "线框图", command: "Wireframe" },
       { en: "Rendered", zh: "渲染", command: "Rendered" },
-      { en: "Arctic", zh: "Arctic", command: "Arctic" },
-      { en: "Pen", zh: "Pen", command: "Pen" },
-      { en: "Artistic", zh: "艺术模式", command: "Artistic" },
-      { en: "Monochrome", zh: "单色模式", command: "Monochrome" },
-      { en: "Concept (Rhino 9)", zh: "概念模式 (Rhino 9)", command: "Concept" },
-      { en: "Batch Render Named Views", zh: "批量渲染命名视图", command: "BatchRenderNamedViews" },
+      { en: "Wireframe", zh: "线框图", command: "Wireframe" },
       { en: "RhinoAI Assistant", zh: "RhinoAI 助手", command: "RhinoAI" },
-      { en: "Point Light", zh: "点光源", command: "PointLight" },
-      { en: "Spot Light", zh: "聚光灯", command: "Spotlight" },
-      { en: "Directional Light", zh: "方向光", command: "DirectionalLight" },
-      { en: "Linear Light", zh: "线光源", command: "LinearLight" },
-      { en: "Rectangular Light", zh: "矩形面光源", command: "RectangularLight" },
-      { en: "Lights…", zh: "光源列表…", command: "Lights" },
-      { en: "Select Light", zh: "选择光源", command: "SelLight" },
-      { en: "Clear Lights", zh: "清除光源", command: "ClearLights" },
-      { en: "Apply Box Mapping", zh: "应用盒映射", command: "ApplyBoxMapping" },
-      { en: "Apply Planar Mapping", zh: "应用平面映射", command: "ApplyPlanarMapping" },
-      { en: "Apply Cylindrical Mapping", zh: "应用柱面映射", command: "ApplyCylindricalMapping" },
-      { en: "Apply Spherical Mapping", zh: "应用球面映射", command: "ApplySphericalMapping" },
-      { en: "Apply Surface Mapping", zh: "应用曲面映射", command: "ApplySurfaceMapping" },
-      { en: "Mapping Widget", zh: "映射控件", command: "MappingWidget" },
-      { en: "Mapping Widget Off", zh: "关闭映射控件", command: "MappingWidgetOff" },
-      { en: "Clear Mapping", zh: "清除映射", command: "ClearMapping" },
-      { en: "Sun Study", zh: "太阳研究", command: "Sun" },
-      { en: "Capture View", zh: "捕捉视图", command: "ViewCaptureToFile" },
-      { en: "Set Material (PBR)", zh: "设置材质 (PBR)", command: "SetMaterial" },
+      { en: "Arctic", zh: "Arctic", command: "Arctic", group: "display" },
+      { en: "Pen", zh: "Pen", command: "Pen", group: "display" },
+      { en: "Artistic", zh: "艺术模式", command: "Artistic", group: "display" },
+      { en: "Monochrome", zh: "单色模式", command: "Monochrome", group: "display" },
+      { en: "Concept (Rhino 9)", zh: "概念模式 (Rhino 9)", command: "Concept", group: "display" },
+      { en: "Point Light", zh: "点光源", command: "PointLight", group: "lights" },
+      { en: "Spot Light", zh: "聚光灯", command: "Spotlight", group: "lights" },
+      { en: "Directional Light", zh: "方向光", command: "DirectionalLight", group: "lights" },
+      { en: "Linear Light", zh: "线光源", command: "LinearLight", group: "lights" },
+      { en: "Rectangular Light", zh: "矩形面光源", command: "RectangularLight", group: "lights" },
+      { en: "Lights…", zh: "光源列表…", command: "Lights", group: "lights" },
+      { en: "Select Light", zh: "选择光源", command: "SelLight", group: "lights" },
+      { en: "Clear Lights", zh: "清除光源", command: "ClearLights", group: "lights" },
+      { en: "Apply Box Mapping", zh: "应用盒映射", command: "ApplyBoxMapping", group: "mapping" },
+      { en: "Apply Planar Mapping", zh: "应用平面映射", command: "ApplyPlanarMapping", group: "mapping" },
+      { en: "Apply Cylindrical Mapping", zh: "应用柱面映射", command: "ApplyCylindricalMapping", group: "mapping" },
+      { en: "Apply Spherical Mapping", zh: "应用球面映射", command: "ApplySphericalMapping", group: "mapping" },
+      { en: "Apply Surface Mapping", zh: "应用曲面映射", command: "ApplySurfaceMapping", group: "mapping" },
+      { en: "Mapping Widget", zh: "映射控件", command: "MappingWidget", group: "mapping" },
+      { en: "Mapping Widget Off", zh: "关闭映射控件", command: "MappingWidgetOff", group: "mapping" },
+      { en: "Clear Mapping", zh: "清除映射", command: "ClearMapping", group: "mapping" },
+      { en: "Batch Render Named Views", zh: "批量渲染命名视图", command: "BatchRenderNamedViews", group: "output" },
+      { en: "Sun Study", zh: "太阳研究", command: "Sun", group: "output" },
+      { en: "Capture View", zh: "捕捉视图", command: "ViewCaptureToFile", group: "output" },
+      { en: "Set Material (PBR)", zh: "设置材质 (PBR)", command: "SetMaterial", group: "output" },
     ],
   },
   {
@@ -391,6 +400,15 @@ type MenuEntry =
 const GROUP_LABELS: Record<MenuGroup, { en: string; zh: string }> = {
   import: { en: "Import", zh: "导入" },
   export: { en: "Export", zh: "导出" },
+  dimensions: { en: "Dimensions", zh: "标注" },
+  annotations: { en: "Annotation", zh: "注释" },
+  projection: { en: "Projection & Sections", zh: "投影与剖切" },
+  layout: { en: "Layout & Print", zh: "图纸布局与打印" },
+  selection: { en: "Selection", zh: "选择" },
+  display: { en: "Display Modes", zh: "显示模式" },
+  lights: { en: "Lights", zh: "灯光" },
+  mapping: { en: "Texture Mapping", zh: "贴图映射" },
+  output: { en: "Render Output", zh: "渲染输出" },
 };
 
 function buildMenuEntries(menu: MenuSpec): MenuEntry[] {
@@ -422,7 +440,7 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
   const [openId, setOpenId] = useState<string | null>(null);
   const [productUpdatesOpenRequest, setProductUpdatesOpenRequest] = useState(0);
   const [menuAnchor, setMenuAnchor] = useState<{ id: string; top: number; left: number } | null>(null);
-  const [openGroup, setOpenGroup] = useState<"import" | "export" | null>(null);
+  const [openGroup, setOpenGroup] = useState<MenuGroup | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
 
   // Reset any open disclosure drawer whenever the menu changes or closes.

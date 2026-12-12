@@ -415,6 +415,8 @@ export interface GumballTransformDelta {
   translate: [number, number, number];
   rotateDeg: [number, number, number];
   scale: [number, number, number];
+  /** Row-major 3x3 R*diag(scale)*R^T (R = start orientation); replaces simple scale when present. */
+  scaleMatrix?: number[];
   pivot: [number, number, number];
   copy?: boolean;
 }

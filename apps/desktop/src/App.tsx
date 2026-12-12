@@ -1554,7 +1554,15 @@ export default function App() {
       let x = p.x;
       let y = p.y;
       let z = p.z;
-      if (opts.scale) {
+      if (opts.scaleMatrix && opts.scaleMatrix.length >= 9) {
+        const m = opts.scaleMatrix;
+        const dx = x - pivot[0];
+        const dy = y - pivot[1];
+        const dz = z - pivot[2];
+        x = pivot[0] + m[0]! * dx + m[1]! * dy + m[2]! * dz;
+        y = pivot[1] + m[3]! * dx + m[4]! * dy + m[5]! * dz;
+        z = pivot[2] + m[6]! * dx + m[7]! * dy + m[8]! * dz;
+      } else if (opts.scale) {
         x = pivot[0] + (x - pivot[0]) * opts.scale[0];
         y = pivot[1] + (y - pivot[1]) * opts.scale[1];
         z = pivot[2] + (z - pivot[2]) * opts.scale[2];
@@ -9634,12 +9642,14 @@ export default function App() {
           translate: delta.translate,
           rotateDeg: delta.rotateDeg,
           scale: delta.scale,
+          scaleMatrix: delta.scaleMatrix,
           pivot: delta.pivot,
         });
       const curveOpts: CurveTransformOptions = {
         translate: delta.translate,
         rotateDeg: delta.rotateDeg,
         scale: delta.scale,
+        scaleMatrix: delta.scaleMatrix,
         pivot: delta.pivot,
       };
       const baked = bakeTransformed(sources, meshTransform, copy ? "copy" : "replace");

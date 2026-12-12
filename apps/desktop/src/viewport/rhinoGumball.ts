@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { snapGumballAngle } from "./gumballFrame";
+import { getGumballSettings } from "./gumballSettings";
 
 /* ================================================================== */
 /*  Rhino 9 Gumball — all-in-one Move / Rotate / Scale / Planar /      */
@@ -346,20 +348,20 @@ const COLOR_EXTRUDE = 0xffd84d;
 const COLOR_PLANE = 0xe2e8f0;
 const SHAFT_START = 0.3;
 const SHAFT_LEN = 0.55;
-const SHAFT_R = 0.013;
-const CONE_R = 0.055;
+const SHAFT_R = 0.011;
+const CONE_R = 0.048;
 const CONE_LEN = 0.18;
 const ARC_R = 0.66;
-const ARC_TUBE = 0.013;
+const ARC_TUBE = 0.011;
 const STEM_START = 0.34;
 const STEM_END = 0.8;
 const SCALE_SQ_AT = 0.92;
 const SCALE_SQ_HALF = 0.085;
 const PLANE_AT = 0.38;
 const PLANE_HALF = 0.105;
-const CENTER_RING_IN = 0.105;
-const CENTER_RING_OUT = 0.175;
-const CENTER_DOT_R = 0.06;
+const CENTER_RING_IN = 0.078;
+const CENTER_RING_OUT = 0.115;
+const CENTER_DOT_R = 0.035;
 const EXTRUDE_AT = 0.55;
 const EXTRUDE_RING_R = 0.075;
 const EXTRUDE_RING_TUBE = 0.018;
@@ -516,22 +518,31 @@ export class RhinoGumball {
 
   /* ---- picking ---- */
 
-  pick(clientX: number, clientY: number): RhinoGumballHandleInfo | null {
+  pick(clientX: number, clientY: number, targets?: Array<THREE.Object3D>): RhinoGumballHandleInfo | null {
     if (this.drag || !this.enabled || !this.root.visible) return null;
     const camera = this.opts.getCamera();
     const ndc = this.opts.toNdc(clientX, clientY);
     if (!camera || !ndc) return null;
     this.root.updateMatrixWorld(true);
     this.raycaster.setFromCamera(ndc, camera);
-    const hits = this.raycaster.intersectObjects(this.hitTargets, false);
-    for (const hit of hits) {
-      const info = hit.object.userData.rhinoHandle as RhinoGumballHandleInfo | undefined;
+    this.pickHits.length = 0;
+    const hits = this.raycaster.intersectObjects(targets ?? this.hitTargets, false, this.pickHits);
+    if (!hits.length) return null;
+    const tol = Math.max(this.root.scale.x, 0) * 0.09;
+    let best: RhinoGumballHandleInfo | null = null;
+    let bestPri = 5;
+    for (let i = 0; i < hits.length; i++) {
+      if (hits[i].distance > hits[0].distance + tol) break;
+      const info = hits[i].object.userData.rhinoHandle as RhinoGumballHandleInfo | undefined;
       if (!info) continue;
       if (info.kind === "extrude" && !this.canExtrude) continue;
-      return info;
+      const pri = info.kind === "center" || info.kind === "extrude" ? 0 : info.kind === "scale" ? 1 : info.kind === "move" ? 2 : info.kind === "plane" ? 3 : 4;
+      if (pri < bestPri) { bestPri = pri; best = info; if (pri === 0) break; }
     }
-    return null;
+    return best;
   }
+
+  private pickHits: Array<THREE.Intersection> = [];
 
   /* ---- handle construction ---- */
 
@@ -552,20 +563,20 @@ export class RhinoGumball {
     this.buildArrow(GB_Z.clone(), COLOR_Z, 2);
     /* Rotate quarter arcs: red rotates about X (YZ plane), green about Y
        (XZ plane), blue about Z (XY plane) — each spanning its two axes. */
-    this.buildRotateArc(GB_X, GB_Y, GB_Z, COLOR_X, 0);
-    this.buildRotateArc(GB_Y, GB_X, GB_Z, COLOR_Y, 1);
-    this.buildRotateArc(GB_Z, GB_X, GB_Y, COLOR_Z, 2);
-    this.buildScaleHandle(GB_X, COLOR_X, 0);
-    this.buildScaleHandle(GB_Y, COLOR_Y, 1);
-    this.buildScaleHandle(GB_Z, COLOR_Z, 2);
+    this.buildRotateArc(GB_X.clone(), GB_Y.clone(), GB_Z.clone(), COLOR_X, 0);
+    this.buildRotateArc(GB_Y.clone(), GB_Z.clone(), GB_X.clone(), COLOR_Y, 1); /* Z->X: positive about +Y (right-handed) */
+    this.buildRotateArc(GB_Z.clone(), GB_X.clone(), GB_Y.clone(), COLOR_Z, 2);
+    this.buildScaleHandle(GB_X.clone(), COLOR_X, 0);
+    this.buildScaleHandle(GB_Y.clone(), COLOR_Y, 1);
+    this.buildScaleHandle(GB_Z.clone(), COLOR_Z, 2);
     /* Planar move 2x2 grid squares (Rhino shows all three quadrants). */
-    this.buildPlaneHandle(GB_Z, GB_X, GB_Y, COLOR_PLANE, 2);
-    this.buildPlaneHandle(GB_X, GB_Y, GB_Z, COLOR_PLANE, 0);
-    this.buildPlaneHandle(GB_Y, GB_Z, GB_X, COLOR_PLANE, 1);
+    this.buildPlaneHandle(GB_Z.clone(), GB_X.clone(), GB_Y.clone(), COLOR_PLANE, 2);
+    this.buildPlaneHandle(GB_X.clone(), GB_Y.clone(), GB_Z.clone(), COLOR_PLANE, 0);
+    this.buildPlaneHandle(GB_Y.clone(), GB_Z.clone(), GB_X.clone(), COLOR_PLANE, 1);
     this.buildCenterDot();
     this.buildExtrudeBall();
     this.root.traverse((obj) => {
-      obj.renderOrder = 999;
+      if (obj.renderOrder === 0) obj.renderOrder = 999;
     });
   }
 
@@ -573,12 +584,14 @@ export class RhinoGumball {
     const g = new THREE.Group();
     g.quaternion.setFromUnitVectors(GB_Y, axisLocal);
     const mat = matBasic(color);
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(SHAFT_R, SHAFT_R, SHAFT_LEN, 10), mat);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(SHAFT_R + 0.004, SHAFT_R + 0.004, SHAFT_LEN, 12), mat);
     shaft.position.y = SHAFT_START + SHAFT_LEN / 2;
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(CONE_R, CONE_LEN, 12), mat);
+    shaft.renderOrder = 1000;
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(CONE_R + 0.005, CONE_LEN, 16), mat);
     cone.position.y = SHAFT_START + SHAFT_LEN + CONE_LEN / 2;
+    cone.renderOrder = 1000;
     g.add(shaft, cone);
-    const proxy = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.07, 0.76, 8), matProxy());
+    const proxy = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.055, 0.72, 8), matProxy());
     proxy.position.y = SHAFT_START + 0.38;
     const info: RhinoGumballHandleInfo = { kind: "move", axisLocal: axisLocal.clone(), axisIndex };
     proxy.userData.rhinoHandle = info;
@@ -597,13 +610,16 @@ export class RhinoGumball {
   ): void {
     /* TorusGeometry sweeps in the XY plane from +X toward +Y: map the
        torus basis onto (inPlaneA, inPlaneB, axis). */
-    const quat = new THREE.Quaternion().setFromRotationMatrix(
-      new THREE.Matrix4().makeBasis(inPlaneA, inPlaneB, axis),
-    );
+    let a = inPlaneA.clone();
+    let b = inPlaneB.clone();
+    const ax = axis.clone();
+    if (new THREE.Vector3().crossVectors(a, b).dot(ax) < 0) { const t = a; a = b; b = t; }
+    const quat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(a, b, ax));
     const mat = matBasic(color);
-    const arc = new THREE.Mesh(new THREE.TorusGeometry(ARC_R, ARC_TUBE, 8, 40, Math.PI / 2), mat);
+    const arc = new THREE.Mesh(new THREE.TorusGeometry(ARC_R, ARC_TUBE + 0.003, 10, 48, Math.PI / 2), mat);
     arc.quaternion.copy(quat);
-    const proxy = new THREE.Mesh(new THREE.TorusGeometry(ARC_R, 0.065, 6, 24, Math.PI / 2), matProxy());
+    arc.renderOrder = 1000;
+    const proxy = new THREE.Mesh(new THREE.TorusGeometry(ARC_R, 0.045, 6, 20, Math.PI / 2), matProxy());
     proxy.quaternion.copy(quat);
     const info: RhinoGumballHandleInfo = { kind: "rotate", axisLocal: axis.clone(), axisIndex };
     proxy.userData.rhinoHandle = info;
@@ -647,7 +663,14 @@ export class RhinoGumball {
       ]),
       sqMat,
     );
-    g.add(stem, sq);
+    stem.renderOrder = 1000;
+    sq.renderOrder = 1000;
+    const fillMat = matBasic(color, 0.3);
+    const fill = new THREE.Mesh(new THREE.PlaneGeometry(SCALE_SQ_HALF * 2, SCALE_SQ_HALF * 2), fillMat);
+    fill.rotation.x = -Math.PI / 2;
+    fill.position.y = SCALE_SQ_AT - 0.003;
+    fill.renderOrder = 998;
+    g.add(stem, sq, fill);
     const proxy = new THREE.Mesh(new THREE.BoxGeometry(SCALE_SQ_HALF * 3, 0.12, SCALE_SQ_HALF * 3), matProxy());
     proxy.position.y = SCALE_SQ_AT;
     const info: RhinoGumballHandleInfo = { kind: "scale", axisLocal: neg.clone(), axisIndex };
@@ -655,7 +678,7 @@ export class RhinoGumball {
     g.add(proxy);
     this.hitTargets.push(proxy);
     this.root.add(g);
-    this.registerHandleVisuals(`scale:${axisIndex}`, [stemMat, sqMat]);
+    this.registerHandleVisuals(`scale:${axisIndex}`, [stemMat, sqMat, fillMat]);
   }
 
   private buildPlaneHandle(
@@ -688,11 +711,13 @@ export class RhinoGumball {
       ]),
       lineMat,
     );
+    lines.renderOrder = 999;
     const fillMat = matBasic(color, 0.12);
     const fill = new THREE.Mesh(new THREE.PlaneGeometry(hl * 2, hl * 2), fillMat);
-    fill.position.copy(c);
+    fill.position.copy(c).addScaledVector(normal, -0.004);
     fill.quaternion.setFromUnitVectors(GB_Z, normal);
-    const proxy = new THREE.Mesh(new THREE.PlaneGeometry(hl * 2.7, hl * 2.7), matProxy());
+    fill.renderOrder = 997;
+    const proxy = new THREE.Mesh(new THREE.PlaneGeometry(hl * 2.2, hl * 2.2), matProxy());
     proxy.position.copy(c);
     proxy.quaternion.copy(fill.quaternion);
     const info: RhinoGumballHandleInfo = {
@@ -711,16 +736,24 @@ export class RhinoGumball {
   private buildCenterDot(): void {
     const ringMat = matBasic(COLOR_CENTER, 0.98);
     const ring = new THREE.Mesh(new THREE.RingGeometry(CENTER_RING_IN, CENTER_RING_OUT, 40), ringMat);
-    const dotMat = matBasic(COLOR_CENTER, 1);
+    ring.position.z = 0.003;
+    ring.renderOrder = 1001;
+    const backMat = matBasic(0x1e293b, 0.9);
+    const back = new THREE.Mesh(new THREE.RingGeometry(CENTER_RING_OUT - 0.007, CENTER_RING_OUT + 0.02, 40), backMat);
+    back.position.z = -0.002;
+    back.renderOrder = 1000;
+    const dotMat = matBasic(0x1e293b, 1);
     const dot = new THREE.Mesh(new THREE.CircleGeometry(CENTER_DOT_R, 24), dotMat);
-    this.centerBillboard.add(ring, dot);
+    dot.position.z = -0.001;
+    dot.renderOrder = 1000;
+    this.centerBillboard.add(back, ring, dot);
     this.root.add(this.centerBillboard);
     const proxy = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), matProxy());
     const info: RhinoGumballHandleInfo = { kind: "center", axisLocal: GB_Z.clone(), axisIndex: -1 };
     proxy.userData.rhinoHandle = info;
     this.hitTargets.push(proxy);
     this.root.add(proxy);
-    this.registerHandleVisuals("center:-1", [ringMat, dotMat]);
+    this.registerHandleVisuals("center:-1", [ringMat, backMat, dotMat]);
   }
 
   private buildExtrudeBall(): void {
@@ -902,7 +935,12 @@ export class RhinoGumball {
       if (d > Math.PI) d -= 2 * Math.PI;
       else if (d < -Math.PI) d += 2 * Math.PI;
       drag.angleAccum += d;
-      const snapped = this.snapValue(drag.angleAccum, this.rotateSnap);
+      const snapped =
+        this.rotateSnap !== null
+          ? this.snapValue(drag.angleAccum, this.rotateSnap)
+          : getGumballSettings().angleSnap
+            ? snapGumballAngle(drag.angleAccum)
+            : drag.angleAccum;
       this._q1.setFromAxisAngle(drag.axisWorld, snapped);
       this.opts.pivot.quaternion.copy(this._q1).multiply(drag.startQuat);
       this.opts.onPreview?.(drag.handle);
@@ -958,7 +996,8 @@ export class RhinoGumball {
       (drag.handle.kind === "move" ||
         drag.handle.kind === "rotate" ||
         drag.handle.kind === "scale" ||
-        drag.handle.kind === "extrude")
+        drag.handle.kind === "extrude" ||
+        drag.handle.kind === "center")
     ) {
       this.opts.pivot.position.copy(drag.startPos);
       this.opts.pivot.quaternion.copy(drag.startQuat);

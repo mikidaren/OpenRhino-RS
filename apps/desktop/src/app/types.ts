@@ -17,6 +17,7 @@ export type CurveTransformOptions = {
   translate?: Pt;
   rotateDeg?: Pt;
   scale?: Pt;
+  scaleMatrix?: number[];
   pivot?: Pt;
   mirrorNormal?: Pt;
 };

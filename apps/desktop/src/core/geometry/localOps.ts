@@ -91,6 +91,7 @@ export interface TransformMeshLocalOptions {
   translate?: [number, number, number];
   rotateDeg?: [number, number, number];
   scale?: [number, number, number];
+  scaleMatrix?: number[];
   pivot?: [number, number, number];
   mirrorNormal?: [number, number, number];
   twistDeg?: number;
@@ -104,7 +105,17 @@ export function transformMeshLocal(
   const pivot: Pt = opts.pivot ? copyPt(opts.pivot) : [0, 0, 0];
   const applyToPoint = (p: Pt): Pt => {
     let q = copyPt(p);
-    if (opts.scale) {
+    if (opts.scaleMatrix && opts.scaleMatrix.length >= 9) {
+      const m = opts.scaleMatrix;
+      const dx = q[0] - pivot[0];
+      const dy = q[1] - pivot[1];
+      const dz = q[2] - pivot[2];
+      q = [
+        pivot[0] + m[0]! * dx + m[1]! * dy + m[2]! * dz,
+        pivot[1] + m[3]! * dx + m[4]! * dy + m[5]! * dz,
+        pivot[2] + m[6]! * dx + m[7]! * dy + m[8]! * dz,
+      ];
+    } else if (opts.scale) {
       q = [
         pivot[0] + (q[0] - pivot[0]) * opts.scale[0],
         pivot[1] + (q[1] - pivot[1]) * opts.scale[1],
