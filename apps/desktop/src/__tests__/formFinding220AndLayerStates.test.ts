@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { buildCatalog, bv, fv, iv, sv, vecPin } from "../core/blueprint/catalog";
 import { evaluateV9Node } from "../core/blueprint/v9Eval";
 import { evaluateGraphLocal } from "../core/blueprint/localEval";
-import { getShowcaseBlueprint } from "../core/blueprint/showcase";
+import { getShowcaseBlueprint } from "./fixtures/legacyGraphs";
 import {
   ALL_VISIBLE_STATE_NAME,
   BUILT_IN_LAYER_STATE_NAMES,
@@ -1015,7 +1015,7 @@ describe("App layer-state wiring", () => {
     expect(appSource).toContain('"layerstatemanager"');
     expect(appSource).toContain('"savelayerstate"');
     expect(appSource).toContain('"restorelayerstate"');
-    expect(appSource).toContain("await handleLayerStateCommand(showcaseToken");
+    expect(appSource).toContain("await handleLayerStateCommand(commandToken");
   });
 
   it("passes layer states and callbacks into RhinoLayerPanel", () => {
@@ -1025,9 +1025,10 @@ describe("App layer-state wiring", () => {
     expect(appSource).toContain("onDeleteLayerState={handleDeleteLayerState}");
   });
 
-  it("routes ShowcaseTensilePavilion through every showcase entry point", () => {
+  it("does not route ShowcaseTensilePavilion through any entry point", () => {
     const count = appSource.split("ShowcaseTensilePavilion").length - 1;
-    expect(count).toBeGreaterThanOrEqual(4);
-    expect(appSource).toContain('"tensile_pavilion"');
+    expect(count).toBe(0);
+    expect(appSource).not.toContain("ShowcaseTensilePavilion");
+    expect(appSource).not.toContain('"tensile_pavilion"');
   });
 });

@@ -343,8 +343,7 @@ describe("Source wiring (?raw guards)", () => {
     expect(region).toContain("sceneLights");
   });
 
-  it("App wires ShowcaseGalleryModal and resolveEffectiveUiScale", () => {
-    expect(rawApp).toContain("ShowcaseGalleryModal");
+  it("App wires resolveEffectiveUiScale", () => {
     expect(rawApp).toContain("resolveEffectiveUiScale");
   });
 
@@ -366,8 +365,7 @@ describe("Source wiring (?raw guards)", () => {
     expect(rawViewport).toContain("tomo:graphics-quality-changed");
   });
 
-  it("RhinoMenuBar shows TOMO3D branding and wires onOpenGallery", () => {
+  it("RhinoMenuBar shows TOMO3D branding", () => {
     expect(rawMenuBar).toContain("TOMO3D");
-    expect(rawMenuBar).toContain("onOpenGallery");
   });
 });

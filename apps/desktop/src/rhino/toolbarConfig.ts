@@ -85,7 +85,7 @@ import type { LucideIcon } from "lucide-react";
 import type { AppLanguage } from "../i18n/index";
 import type { DisplayMode } from "../types/blueprint";
 
-// Authentic Rhino 9 ribbon: the 14 workspace tabs, in Rhino order.
+// Authentic Rhino 9 ribbon: the 13 workspace tabs, in Rhino order.
 export type RibbonTabId =
   | "Standard"
   | "Curve"
@@ -99,7 +99,6 @@ export type RibbonTabId =
   | "Render"
   | "Display"
   | "New in V9"
-  | "FreeCAD"
   | "Blueprint";
 
 export interface RibbonTabSpec {
@@ -240,8 +239,6 @@ export function iconForCommand(name: string): LucideIcon {
       return Scissors;
     case "BooleanIntersection":
       return CircleDot;
-    case "SyncFreeCAD":
-      return RefreshCw;
     case "Import":
       return Download;
     case "ExportSTEP":
@@ -812,7 +809,6 @@ export const RIBBON_TABS: RibbonTabSpec[] = [
   { id: "Render", icon: Camera },
   { id: "Display", icon: Eye },
   { id: "New in V9", icon: Zap },
-  { id: "FreeCAD", icon: SquareDashed },
   { id: "Blueprint", icon: DraftingCompass },
 ];
 
@@ -891,12 +887,8 @@ export const RIBBON_GROUPS: Record<RibbonTabId, RibbonGroup[]> = {
     { label: "Analysis & Drafting", commands: ["GlobalEdgeContinuity", "AutoCPlane", "ClippingSections", "ClippingDrawings"] },
     { label: "Research Lab", commands: ["SolarCourtyard", "TowerCorePlan", "FunicularVault", "ConcertHall", "TodMasterplan", "KineticOrigamiFacade", "TransitConcourse"] },
   ],
-  FreeCAD: [
-    { label: "FreeCAD Bridge", commands: ["SyncFreeCAD", "Import", "ExportSTEP", "ExportIGES", "ExportOBJ", "ExportSTL"] },
-    { label: "Exact Boolean", commands: ["BooleanUnion", "BooleanDifference", "BooleanIntersection"] },
-  ],
   Blueprint: [
-    { label: "Graph", commands: ["Build", "Grasshopper", "SyncFreeCAD", "ExportSTEP"] },
+    { label: "Graph", commands: ["Build", "Grasshopper", "ExportSTEP"] },
     { label: "Analyze", commands: ["What", "Distance", "BoundingBox", "Volume", "Area"] },
   ],
 };

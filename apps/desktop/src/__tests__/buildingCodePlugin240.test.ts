@@ -20,7 +20,7 @@ import rawModalSource from "../components/PluginManagerModal.tsx?raw";
 import rawCanvasSource from "../components/BlueprintCanvas.tsx?raw";
 import { buildCatalog, bv, fv, iv } from "../core/blueprint/catalog";
 import { evaluateV9Node, V9_NODE_KINDS } from "../core/blueprint/v9Eval";
-import { buildTowerCorePlanShowcase, getShowcaseBlueprint } from "../core/blueprint/showcase";
+import { buildTowerCorePlanShowcase, getShowcaseBlueprint } from "./fixtures/legacyGraphs";
 import { evaluateGraphLocal } from "../core/blueprint/localEval";
 import { cloneMesh } from "../core/geometry/math";
 import { makeBox } from "../core/geometry/meshBuilders";
@@ -496,14 +496,14 @@ describe("BUILDING_CODE_MANIFEST & plugin identity", () => {
     expect(BUILDING_CODE_MANIFEST.description).toContain("Dijkstra");
   });
 
-  it("declares the five commands and all four node kinds", () => {
+  it("declares the four commands and all four node kinds (showcase command removed)", () => {
     expect(BUILDING_CODE_MANIFEST.commands).toEqual([
       "EgressAnalyze",
       "DaylightDepth",
       "TowerCorePlan",
       "ParkingLayout",
-      "ShowcaseTowerCorePlan",
     ]);
+    expect(BUILDING_CODE_MANIFEST.commands).not.toContain("ShowcaseTowerCorePlan");
     expect(BC_KINDS).toEqual([
       "math.egress_dijkstra",
       "math.daylight_depth_check",
@@ -568,8 +568,9 @@ describe("Q-27B2 240-node catalog <-> v9Eval parity", () => {
   const byKind = new Map(catalog.map((s) => [s.kind, s]));
 
   it("keeps the built-in catalog at exactly 240 nodes", () => {
-    expect(catalog.length).toBe(262);
-    expect(new Set(catalog.map((s) => s.kind)).size).toBe(262);
+    expect(catalog.length).toBe(261);
+    expect(new Set(catalog.map((s) => s.kind)).size).toBe(261);
+    expect(catalog.map((s) => s.kind)).not.toContain("freecad.sync");
   });
 
   it("contains each building-code node exactly once with a full spec", () => {
@@ -925,19 +926,19 @@ describe("frontend wiring (commands + App + plug-in manager + canvas)", () => {
   const modalSource: string = rawModalSource;
   const canvasSource: string = rawCanvasSource;
 
-  it("registers the five building-code Rhino commands exactly once", () => {
+  it("registers the four building-code Rhino commands exactly once (showcase command removed)", () => {
     const expected: Array<[string, string]> = [
       ["EgressAnalyze", "Analysis"],
       ["DaylightDepth", "Analysis"],
       ["TowerCorePlan", "Solid"],
       ["ParkingLayout", "Solid"],
-      ["ShowcaseTowerCorePlan", "File"],
     ];
     for (const [name, category] of expected) {
       const matches = RHINO_COMMAND_CATALOG.filter((s) => s.name === name);
       expect(matches.length, name).toBe(1);
       expect(matches[0]?.category).toBe(category);
     }
+    expect(RHINO_COMMAND_CATALOG.some((s) => s.name === "ShowcaseTowerCorePlan")).toBe(false);
   });
 
   it("exposes option prompts for the building-code commands", () => {
@@ -951,14 +952,13 @@ describe("frontend wiring (commands + App + plug-in manager + canvas)", () => {
   });
 
   it("defaults the status-bar plug-in count to the 4 official plug-ins", () => {
-    expect(appSource).toContain("useState(9)");
+    expect(appSource).toContain("OFFICIAL_PLUGIN_IDS");
     expect(appSource).toContain("enabledPluginCount={enabledPluginCount}");
   });
 
   it("lazy-registers building-code-egress in the App command runner", () => {
-    expect(appSource).toContain('registry.has("building-code-egress")');
-    expect(appSource).toContain('import("./plugins/buildingCodePlugin")');
-    expect(appSource).toContain("registry.register(bc.buildingCodePlugin)");
+    expect(appSource).toContain('import("./plugins/officialPlugins")');
+    expect(appSource).toContain("ensureOfficialPlugins");
     // The engine must stay lazy: no static import into the entry chunk.
     expect(appSource).not.toContain('from "./plugins/buildingCodePlugin"');
   });
@@ -974,26 +974,26 @@ describe("frontend wiring (commands + App + plug-in manager + canvas)", () => {
     expect(appSource).toContain("heatmapMesh");
   });
 
-  it("routes ShowcaseTowerCorePlan to the tower_core_plan showcase in App", () => {
-    expect(appSource).toContain("ShowcaseTowerCorePlan");
-    expect(appSource).toContain('"tower_core_plan"');
-    expect(appSource).toContain('loadShowcase("tower_core_plan")');
+  it("does not route ShowcaseTowerCorePlan to the tower_core_plan showcase in App (removed)", () => {
+    expect(appSource).not.toContain("ShowcaseTowerCorePlan");
+    expect(appSource).not.toContain('"tower_core_plan"');
+    expect(appSource).not.toContain('loadShowcase("tower_core_plan")');
   });
 
   it("lazy-registers buildingCodePlugin in the plug-in manager modal", () => {
-    expect(modalSource).toContain('import("../plugins/buildingCodePlugin")');
-    expect(modalSource).toContain("registry.register(mod.buildingCodePlugin)");
+    expect(modalSource).toContain('import("../plugins/officialPlugins")');
+    expect(modalSource).toContain("ensureOfficialPlugins");
     expect(modalSource).not.toContain('from "../plugins/buildingCodePlugin"');
   });
 
-  it("renders the building-code quick actions on its plug-in card", () => {
+  it("renders the building-code quick actions on its plug-in card but no Tower Core showcase loader", () => {
     expect(modalSource).toContain('"building-code-egress"');
     expect(modalSource).toContain("Generate Tower Core Floorplan");
     expect(modalSource).toContain('onRunCommand?.("TowerCorePlan")');
     expect(modalSource).toContain("Generate Parking Garage");
     expect(modalSource).toContain('onRunCommand?.("ParkingLayout")');
-    expect(modalSource).toContain("Load Research Showcase (Tower Core)");
-    expect(modalSource).toContain('onLoadShowcase("tower_core_plan")');
+    expect(modalSource).not.toContain("Load Research Showcase (Tower Core)");
+    expect(modalSource).not.toContain('onLoadShowcase("tower_core_plan")');
   });
 
   it("keeps the minimap off by default at 152x96 so split panes stay clear", () => {

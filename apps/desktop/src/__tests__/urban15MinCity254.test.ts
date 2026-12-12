@@ -9,7 +9,7 @@ import rawModalSource from "../components/PluginManagerModal.tsx?raw";
 import rawMenuSource from "../components/RhinoMenuBar.tsx?raw";
 import { buildCatalog } from "../core/blueprint/catalog";
 import { evaluateGraphLocal } from "../core/blueprint/localEval";
-import { buildFifteenMinDistrictShowcase, getShowcaseBlueprint } from "../core/blueprint/showcase";
+import { buildFifteenMinDistrictShowcase, getShowcaseBlueprint } from "./fixtures/legacyGraphs";
 import { evaluateV9Node, V9_NODE_KINDS } from "../core/blueprint/v9Eval";
 import { acousticsOdeonPlugin, generateConcertHallShell } from "../plugins/acousticsOdeonPlugin";
 import { buildingCodePlugin } from "../plugins/buildingCodePlugin";
@@ -227,9 +227,10 @@ describe("7 Official Plugins & PluginRegistry", () => {
   });
 });
 
-describe("262 == 262 Catalog Parity & evaluateV9Node / evaluateGraphLocal", () => {
-  it("buildCatalog().length === 262", () => expect(buildCatalog().length).toBe(262));
-  it("unique catalog kinds === 262", () => expect(new Set(buildCatalog().map((s) => s.kind)).size).toBe(262));
+describe("261 == 261 Catalog Parity & evaluateV9Node / evaluateGraphLocal", () => {
+  it("buildCatalog().length === 261", () => expect(buildCatalog().length).toBe(261));
+  it("unique catalog kinds === 261", () => expect(new Set(buildCatalog().map((s) => s.kind)).size).toBe(261));
+  it("does not include the removed freecad.sync node", () => expect(buildCatalog().map((s) => s.kind)).not.toContain("freecad.sync"));
   it("all 4 kinds are in the catalog", () => {
     const kinds = new Set(buildCatalog().map((s) => s.kind));
     for (const k of KINDS) expect(kinds.has(k), k).toBe(true);
@@ -261,7 +262,7 @@ describe("262 == 262 Catalog Parity & evaluateV9Node / evaluateGraphLocal", () =
   });
 });
 
-describe("16th Showcase ShowcaseFifteenMinDistrict & UI Wiring", () => {
+describe("16th Showcase ShowcaseFifteenMinDistrict & removed UI wiring", () => {
   it("getShowcaseBlueprint(fifteen_min_district) has name showcase_v9_fifteen_min_district", () => expect(getShowcaseBlueprint("fifteen_min_district").name).toBe("showcase_v9_fifteen_min_district"));
   it("buildFifteenMinDistrictShowcase matches the routed blueprint and carries the TOD node", () => {
     const direct = buildFifteenMinDistrictShowcase();
@@ -297,20 +298,20 @@ describe("16th Showcase ShowcaseFifteenMinDistrict & UI Wiring", () => {
   it("commands source wires LandUseEntropy", () => expect(String(rawCommandsSource)).toContain("LandUseEntropy"));
   it("commands source wires TodMasterplan", () => expect(String(rawCommandsSource)).toContain("TodMasterplan"));
   it("commands source wires TransitCorridor", () => expect(String(rawCommandsSource)).toContain("TransitCorridor"));
-  it("commands source wires ShowcaseFifteenMinDistrict", () => expect(String(rawCommandsSource)).toContain("ShowcaseFifteenMinDistrict"));
-  it("App source initialises enabled-plugin count with useState(9)", () => expect(String(rawAppSource)).toContain("useState(9)"));
+  it("commands source does not wire removed ShowcaseFifteenMinDistrict", () => expect(String(rawCommandsSource)).not.toContain("ShowcaseFifteenMinDistrict"));
+  it("App source initialises enabled-plugin count with OFFICIAL_PLUGIN_IDS", () => expect(String(rawAppSource)).toContain("OFFICIAL_PLUGIN_IDS"));
   it("App source references urban-15min-city", () => expect(String(rawAppSource)).toContain("urban-15min-city"));
-  it("App source references ShowcaseFifteenMinDistrict / fifteen_min_district", () => {
-    expect(String(rawAppSource)).toContain("ShowcaseFifteenMinDistrict");
-    expect(String(rawAppSource)).toContain("fifteen_min_district");
+  it("App source no longer references ShowcaseFifteenMinDistrict / fifteen_min_district (removed)", () => {
+    expect(String(rawAppSource)).not.toContain("ShowcaseFifteenMinDistrict");
+    expect(String(rawAppSource)).not.toContain("fifteen_min_district");
   });
-  it("PluginManagerModal wires the fifteen-min showcase card for urban-15min-city", () => {
+  it("PluginManagerModal wires urban-15min-city but not the removed fifteen-min showcase card", () => {
     expect(String(rawModalSource)).toContain("urban-15min-city");
-    expect(String(rawModalSource)).toContain("plugin-card-load-fifteen-min-showcase");
-    expect(String(rawModalSource)).toContain("fifteen_min_district");
+    expect(String(rawModalSource)).not.toContain("plugin-card-load-fifteen-min-showcase");
+    expect(String(rawModalSource)).not.toContain("fifteen_min_district");
   });
-  it("RhinoMenuBar references the fifteen_min_district showcase command", () => {
-    expect(String(rawMenuSource)).toContain("fifteen_min_district");
-    expect(String(rawMenuSource)).toContain("ShowcaseFifteenMinDistrict");
+  it("RhinoMenuBar no longer references the fifteen_min_district showcase command (removed)", () => {
+    expect(String(rawMenuSource)).not.toContain("fifteen_min_district");
+    expect(String(rawMenuSource)).not.toContain("ShowcaseFifteenMinDistrict");
   });
 });

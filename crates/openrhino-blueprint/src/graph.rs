@@ -63,6 +63,10 @@ pub struct EvaluationResult {
     pub diagnostics: Vec<EvalDiagnostic>,
     pub timings: Vec<NodeTiming>,
     pub total_duration_ms: f64,
+    /// Legacy field retained for serialized-result compatibility. The
+    /// retired `freecad.sync` node is now a no-op passthrough, so this
+    /// is always `false` and no sync is ever requested.
+    #[serde(default)]
     pub freecad_sync_requested: bool,
     #[serde(default)]
     pub step_export_path: Option<String>,

@@ -267,6 +267,8 @@ pub enum NodeCategory {
     Transform,
     List,
     Output,
+    /// Legacy variant retained so old serialized `NodeSpec` JSON that
+    /// mentions `"FreeCAD"` still deserializes. No catalog node uses it.
     FreeCAD,
 }
 

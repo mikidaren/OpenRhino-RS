@@ -79,7 +79,6 @@ const CATEGORY_ORDER: NodeCategory[] = [
   "Solid",
   "Transform",
   "Output",
-  "FreeCAD",
   "List",
   "SubD",
 ];
@@ -94,7 +93,6 @@ const CATEGORY_COLORS: Record<NodeCategory, string> = {
   Solid: "#047857",
   Transform: "#6d28d9",
   Output: "#b45309",
-  FreeCAD: "#c2410c",
   List: "#9333ea",
   SubD: "#0d9488",
 };
@@ -109,7 +107,6 @@ const CATEGORY_GRADIENTS: Record<NodeCategory, string> = {
   Solid: "linear-gradient(90deg,#047857 0%,#065f46 62%,#022c22 100%)",
   Transform: "linear-gradient(90deg,#6d28d9 0%,#5b21b6 62%,#2e1065 100%)",
   Output: "linear-gradient(90deg,#b45309 0%,#92400e 62%,#451a03 100%)",
-  FreeCAD: "linear-gradient(90deg,#c2410c 0%,#9a3412 62%,#431407 100%)",
   List: "linear-gradient(90deg,#9333ea 0%,#6b21a8 62%,#3b0764 100%)",
   SubD: "linear-gradient(90deg,#0d9488 0%,#115e59 62%,#042f2e 100%)",
 };
@@ -638,12 +635,16 @@ function inputAnchor(
   spec: NodeSpec | undefined,
   node: NodeInstance,
   pinId: string,
+  connectedInputsByNodeId?: Map<string, Set<string>>,
 ): { x: number; y: number } {
   let y = node.position[1] + HEADER_H + READABILITY_STRIP_H + BODY_PAD_TOP + 11;
   if (spec) {
     for (const p of spec.inputs) {
       if (p.id === pinId) break;
-      y += inputRowHeight(node, p, isConnectedInput(graph, node.id, p.id));
+      const connected = connectedInputsByNodeId
+        ? (connectedInputsByNodeId.get(node.id)?.has(p.id) ?? false)
+        : isConnectedInput(graph, node.id, p.id);
+      y += inputRowHeight(node, p, connected);
     }
   }
   return { x: node.position[0] + 11, y };
@@ -1309,6 +1310,25 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     catalog.forEach((s) => m.set(s.kind, s));
     return m;
   }, [catalog]);
+
+  const nodeById = useMemo(() => {
+    const m = new Map<string, NodeInstance>();
+    graph.nodes.forEach((n) => m.set(n.id, n));
+    return m;
+  }, [graph.nodes]);
+
+  const connectedInputsByNodeId = useMemo(() => {
+    const m = new Map<string, Set<string>>();
+    graph.wires.forEach((w) => {
+      let pins = m.get(w.to_node);
+      if (!pins) {
+        pins = new Set<string>();
+        m.set(w.to_node, pins);
+      }
+      pins.add(w.to_pin);
+    });
+    return m;
+  }, [graph.wires]);
 
   const specByKindRef = useRef(specByKind);
   specByKindRef.current = specByKind;
@@ -2656,51 +2676,204 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           <div
             style={{
               display: "flex",
-              alignItems: "center",
-              gap: 6,
+              flexWrap: "wrap",
+              alignItems: "flex-start",
+              alignContent: "flex-start",
+              gap: "8px 14px",
               padding: "5px 8px 6px",
-              overflowX: "auto",
-              whiteSpace: "nowrap",
+              maxHeight: 148,
+              overflowY: "auto",
+              overflowX: "hidden",
             }}
           >
-            {ribbonSpecs.map((spec) => (
-              <button
-                key={spec.kind}
-                type="button"
-                onClick={() => spawnNodeAtViewCenter(spec)}
-                title={`${getReadableNodeTitle({ kind: spec.kind }, spec, language)} (${spec.kind})\n${specPinSummary(spec)}`}
-                style={{
-                  flex: "none",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 5,
-                  padding: "3px 7px",
-                  borderRadius: 5,
-                  borderTop: `2px solid ${CATEGORY_COLORS[spec.category]}`,
-                  borderLeft: `2px solid ${CATEGORY_COLORS[spec.category]}`,
-                  borderRight: "1px solid rgba(255,255,255,0.10)",
-                  borderBottom: "1px solid rgba(255,255,255,0.10)",
-                  background: "#20252e",
-                  color: "#dbe4ee",
-                  fontSize: 11,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                  lineHeight: "14px",
-                }}
-              >
-                <span
-                  aria-hidden="true"
-                  style={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: 99,
-                    background: CATEGORY_COLORS[spec.category],
-                    flex: "none",
-                  }}
-                />
-                {getReadableNodeTitle({ kind: spec.kind }, spec, language)}
-              </button>
-            ))}
+            {(() => {
+              const groupDefs: Array<{
+                id: string;
+                en: string;
+                zh: string;
+                icon: string;
+                tokens: string[];
+                specs: typeof ribbonSpecs;
+              }> = [
+                {
+                  id: "affine",
+                  en: "Affine",
+                  zh: "仿射变换",
+                  icon: "⧉",
+                  tokens: ["scale", "scale_xyz", "shear"],
+                  specs: [],
+                },
+                {
+                  id: "array",
+                  en: "Array",
+                  zh: "阵列",
+                  icon: "▦",
+                  tokens: ["linear_array", "polar_array"],
+                  specs: [],
+                },
+                {
+                  id: "euclidean",
+                  en: "Euclidean",
+                  zh: "欧氏变换",
+                  icon: "✥",
+                  tokens: ["move", "rotate_z", "rotate_axis", "mirror", "orient"],
+                  specs: [],
+                },
+                {
+                  id: "morph",
+                  en: "Morph",
+                  zh: "变形",
+                  icon: "∿",
+                  tokens: ["twist", "taper", "bend", "stretch"],
+                  specs: [],
+                },
+                {
+                  id: "util",
+                  en: "Util",
+                  zh: "工具",
+                  icon: "•",
+                  tokens: [],
+                  specs: [],
+                },
+              ];
+              const utilGroup = groupDefs[groupDefs.length - 1]!;
+              const namespaceGroups = new Map<string, (typeof groupDefs)[number]>();
+              for (const spec of ribbonSpecs) {
+                const kind = spec.kind.toLowerCase();
+                const dotIndex = kind.indexOf(".");
+                const first = dotIndex === -1 ? kind : kind.slice(0, dotIndex);
+                const second =
+                  dotIndex === -1 ? undefined : kind.slice(dotIndex + 1).split(".")[0];
+                // transform.*: classify only by the exact second segment
+                // (e.g. scale_xyz of transform.scale_xyz); the "transform"
+                // prefix itself must never match a group. Bare (undotted)
+                // kinds are matched by their whole kind.
+                if (first === "transform" || dotIndex === -1) {
+                  const segment = first === "transform" ? (second ?? "") : kind;
+                  const group =
+                    groupDefs.find(
+                      (def) => def.tokens.length > 0 && def.tokens.includes(segment),
+                    ) ?? utilGroup;
+                  group.specs.push(spec);
+                  continue;
+                }
+                if (ribbonTab === "Transform") {
+                  utilGroup.specs.push(spec);
+                  continue;
+                }
+                // Other tabs: subgroup by the first dotted namespace
+                // (solid, curve, nurbs, input, …) instead of dumping
+                // everything into Util; unmatched/undotted kinds above
+                // still fall through to the Util catch-all.
+                let namespaceGroup = namespaceGroups.get(first);
+                if (!namespaceGroup) {
+                  const label = `${first.charAt(0).toUpperCase()}${first.slice(1)}`.replace(
+                    /_/g,
+                    " ",
+                  );
+                  namespaceGroup = {
+                    id: first,
+                    en: label,
+                    zh: label,
+                    icon: "•",
+                    tokens: [],
+                    specs: [],
+                  };
+                  namespaceGroups.set(first, namespaceGroup);
+                  groupDefs.splice(groupDefs.length - 1, 0, namespaceGroup);
+                }
+                namespaceGroup.specs.push(spec);
+              }
+              return groupDefs
+                .filter((group) => group.specs.length > 0)
+                .map((group) => (
+                  <div
+                    key={group.id}
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 3,
+                      flex: "1 1 150px",
+                      minWidth: 0,
+                      maxWidth: 280,
+                    }}
+                  >
+                    <span
+                      style={{
+                        color: "#64748b",
+                        fontSize: 9,
+                        fontWeight: 700,
+                        letterSpacing: 0.6,
+                        lineHeight: "12px",
+                        textTransform: "uppercase",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {language === "zh-CN" ? group.zh : group.en}
+                    </span>
+                    <div
+                      style={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        alignItems: "center",
+                        gap: 4,
+                        minWidth: 0,
+                      }}
+                    >
+                      {group.specs.map((spec) => (
+                        <button
+                          key={`${group.id}:${spec.kind}`}
+                          type="button"
+                          onClick={() => spawnNodeAtViewCenter(spec)}
+                          title={`${getReadableNodeTitle({ kind: spec.kind }, spec, language)} (${spec.kind})\n${specPinSummary(spec)}`}
+                          style={{
+                            flex: "0 1 auto",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 4,
+                            maxWidth: "100%",
+                            minWidth: 0,
+                            padding: "2px 6px",
+                            borderRadius: 5,
+                            borderTop: `2px solid ${CATEGORY_COLORS[spec.category]}`,
+                            borderLeft: `2px solid ${CATEGORY_COLORS[spec.category]}`,
+                            borderRight: "1px solid rgba(255,255,255,0.10)",
+                            borderBottom: "1px solid rgba(255,255,255,0.10)",
+                            background: "#20252e",
+                            color: "#dbe4ee",
+                            fontSize: 11,
+                            fontWeight: 600,
+                            cursor: "pointer",
+                            lineHeight: "14px",
+                          }}
+                        >
+                          <span
+                            aria-hidden="true"
+                            style={{
+                              color: CATEGORY_COLORS[spec.category],
+                              fontSize: 11,
+                              lineHeight: 1,
+                              flex: "none",
+                            }}
+                          >
+                            {group.icon}
+                          </span>
+                          <span
+                            style={{
+                              minWidth: 0,
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {getReadableNodeTitle({ kind: spec.kind }, spec, language)}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ));
+            })()}
             {ribbonSpecs.length === 0 && (
               <span style={{ color: "#64748b", fontSize: 11 }}>
                 {language === "zh-CN" ? "此分类暂无组件" : "No components in this tab"}
@@ -2810,13 +2983,13 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           ))}
           <svg className="bp-wires" aria-hidden="true">
             {graph.wires.map((w) => {
-              const fromNode = graph.nodes.find((n) => n.id === w.from_node);
-              const toNode = graph.nodes.find((n) => n.id === w.to_node);
+              const fromNode = nodeById.get(w.from_node);
+              const toNode = nodeById.get(w.to_node);
               if (!fromNode || !toNode) return null;
               const fromSpec = specByKind.get(fromNode.kind);
               const toSpec = specByKind.get(toNode.kind);
               const a = outputAnchor(fromSpec, fromNode, w.from_pin);
-              const b = inputAnchor(graph, toSpec, toNode, w.to_pin);
+              const b = inputAnchor(graph, toSpec, toNode, w.to_pin, connectedInputsByNodeId);
               const d = bezierPath(a.x, a.y, b.x, b.y);
               const fromPin = fromSpec?.outputs.find((p) => p.id === w.from_pin);
               const pType: PinType = fromPin?.pin_type ?? "Geometry";

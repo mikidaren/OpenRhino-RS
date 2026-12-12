@@ -5,14 +5,13 @@ members = [
     "crates/openrhino-nurbs",
     "crates/openrhino-subd",
     "crates/openrhino-blueprint",
-    "crates/openrhino-freecad",
     "crates/openrhino-cli",
     "crates/tomo-cad",
     "apps/desktop/src-tauri",
 ]
 
 [workspace.package]
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 license = "AGPL-3.0-only"
 
@@ -25,5 +24,4 @@ openrhino-geom = { path = "crates/openrhino-geom" }
 openrhino-nurbs = { path = "crates/openrhino-nurbs" }
 openrhino-subd = { path = "crates/openrhino-subd" }
 openrhino-blueprint = { path = "crates/openrhino-blueprint" }
-openrhino-freecad = { path = "crates/openrhino-freecad" }
 tomo-cad = { path = "crates/tomo-cad" }

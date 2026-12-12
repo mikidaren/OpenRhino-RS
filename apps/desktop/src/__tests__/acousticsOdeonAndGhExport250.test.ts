@@ -13,7 +13,7 @@ import { buildCatalog } from "../core/blueprint/catalog";
 import { downloadBlueprintGhx, exportBlueprintToGhx, OPENRHINO_TO_GH_COMPONENT } from "../core/blueprint/ghExport";
 import { parseGhxString } from "../core/blueprint/ghImport";
 import { evaluateGraphLocal } from "../core/blueprint/localEval";
-import { buildConcertHallAcousticsShowcase, getShowcaseBlueprint } from "../core/blueprint/showcase";
+import { buildConcertHallAcousticsShowcase, getShowcaseBlueprint } from "./fixtures/legacyGraphs";
 import { evaluateV9Node, V9_NODE_KINDS } from "../core/blueprint/v9Eval";
 import {
   ACOUSTICS_ODEON_COMMANDS, ACOUSTICS_ODEON_NODE_KINDS, ACOUSTICS_ODEON_PLUGIN_ID,
@@ -267,9 +267,10 @@ describe("6 Official Plugins & PluginRegistry", () => {
   it("returning-user upgrade keeps acoustics-odeon enabled", () => { const r1 = freshRegistry(); const mit = pluginId(mitUnaPlugin); if (mit) setEnabledIn(r1, mit, false); try { (r1 as any).save?.() ?? (r1 as any).persist?.(); } catch { /* simulated upgrade below */ } const r2 = freshRegistry(); try { (r2 as any).load?.() ?? (r2 as any).restore?.(); } catch { /* ignore */ } expect(isEnabledIn(r2, ACOUSTICS_ODEON_PLUGIN_ID)).toBe(true); expect(ACOUSTICS_ODEON_PLUGIN_ID).toBe("acoustics-odeon"); });
 });
 
-describe("262==262 Catalog Parity & evaluateV9Node / evaluateGraphLocal", () => {
-  it("catalog has exactly 262 entries", () => { expect((buildCatalog() as any).length).toBe(262); });
-  it("catalog kinds are unique (262 unique)", () => { expect(new Set(catalogKinds()).size).toBe(262); });
+describe("261==261 Catalog Parity & evaluateV9Node / evaluateGraphLocal", () => {
+  it("catalog has exactly 261 entries", () => { expect((buildCatalog() as any).length).toBe(261); });
+  it("catalog kinds are unique (261 unique)", () => { expect(new Set(catalogKinds()).size).toBe(261); });
+  it("does not include the removed freecad.sync node", () => { expect(catalogKinds()).not.toContain("freecad.sync"); });
   it("all acoustics-odeon node kinds are in the catalog", () => { const cat = new Set(catalogKinds()); [...ACOUSTICS_ODEON_NODE_KINDS].forEach((k) => expect(cat.has(String(k))).toBe(true)); });
   it("all acoustics-odeon node kinds are in V9_NODE_KINDS", () => { [...ACOUSTICS_ODEON_NODE_KINDS].forEach((k) => expect(includesKind(V9_NODE_KINDS, String(k))).toBe(true)); });
   it("acoustics-odeon plugin defines exactly 4 node kinds", () => { expect((ACOUSTICS_ODEON_NODE_KINDS as any).length).toBe(4); });
@@ -289,15 +290,16 @@ describe("15th Showcase ShowcaseConcertHallAcoustics", () => {
 });
 
 describe("Frontend Wiring via ?raw", () => {
-  it("commands source wires all 6 acoustics-odeon commands", () => {
+  it("commands source wires acoustics-odeon commands but not the removed showcase command", () => {
     expect(ACOUSTICS_ODEON_COMMANDS.length).toBe(4);
-    ["SabineRT60", "AuditoriumRaytrace", "ConcertHall", "AcousticCanopy", "ShowcaseConcertHallAcoustics", "ExportGHX"].forEach((cmd) => expect(String(rawCommandsSource)).toContain(cmd));
+    ["SabineRT60", "AuditoriumRaytrace", "ConcertHall", "AcousticCanopy", "ExportGHX"].forEach((cmd) => expect(String(rawCommandsSource)).toContain(cmd));
+    expect(String(rawCommandsSource)).not.toContain("ShowcaseConcertHallAcoustics");
   });
-  it("App source initialises enabled-plugin state with useState(9)", () => { expect(String(rawAppSource)).toContain("useState(9)"); });
+  it("App source initialises enabled-plugin state with OFFICIAL_PLUGIN_IDS", () => { expect(String(rawAppSource)).toContain("OFFICIAL_PLUGIN_IDS"); });
   it("App source references acoustics-odeon", () => { expect(String(rawAppSource)).toContain("acoustics-odeon"); });
-  it("App source references ShowcaseConcertHallAcoustics", () => { expect(String(rawAppSource)).toContain("ShowcaseConcertHallAcoustics"); });
+  it("App source no longer references ShowcaseConcertHallAcoustics", () => { expect(String(rawAppSource)).not.toContain("ShowcaseConcertHallAcoustics"); });
   it("App source references ExportGHX", () => { expect(String(rawAppSource)).toContain("ExportGHX"); });
-  it("Plugin manager wires acousticsOdeonPlugin and its showcase card", () => { expect(String(rawModalSource)).toContain("acousticsOdeonPlugin"); expect(String(rawModalSource)).toContain("plugin-card-load-concert-hall-showcase"); });
+  it("Plugin manager wires official plugin catalog but not the removed showcase card", () => { expect(String(rawModalSource)).toContain('import("../plugins/officialPlugins")'); expect(String(rawModalSource)).toContain("ensureOfficialPlugins"); expect(String(rawModalSource)).not.toContain("plugin-card-load-concert-hall-showcase"); });
   it("Blueprint canvas wires the .ghx export button", () => { expect(String(rawCanvasSource)).toContain("bp-export-ghx-btn"); expect(String(rawCanvasSource)).toContain("Export .ghx"); });
-  it("Rhino menu references concert_hall_acoustics showcase", () => { expect(String(rawMenuSource)).toContain("concert_hall_acoustics"); });
+  it("Rhino menu no longer references concert_hall_acoustics showcase", () => { expect(String(rawMenuSource)).not.toContain("concert_hall_acoustics"); });
 });

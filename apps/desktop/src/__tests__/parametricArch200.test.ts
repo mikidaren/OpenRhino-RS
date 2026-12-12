@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildCatalog, fv, iv, vecPin } from "../core/blueprint/catalog";
 import { evaluateV9Node } from "../core/blueprint/v9Eval";
-import { getShowcaseBlueprint } from "../core/blueprint/showcase";
+import { getShowcaseBlueprint } from "./fixtures/legacyGraphs";
 import { evaluateGraphLocal } from "../core/blueprint/localEval";
 import { makeBox } from "../core/geometry/meshBuilders";
 import type { CurveData, PinValue, TriMeshData, Vec3 } from "../types/blueprint";

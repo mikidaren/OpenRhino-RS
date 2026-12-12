@@ -10,21 +10,6 @@
 
 [逐项查看](ROADMAP.md) · 按里程碑计数，不代表工时比例。当前优先改善建模手感、AI 协同和稳定性。
 
-## 建筑案例 · Gallery
-
-在网页的「文件 → 案例画廊」中打开模型，修改 Blueprint 参数查看变化。下图直接从案例几何生成。
-
-| 潮汐大厅 · Tidal Hall | 云阶双塔 · Sky Terraces |
-|:---|:---|
-| [![潮汐大厅](apps/desktop/public/gallery/tidal_hall.webp)](apps/desktop/public/gallery/tidal_hall.blueprint.json) | [![云阶双塔](apps/desktop/public/gallery/sky_terraces.webp)](apps/desktop/public/gallery/sky_terraces.blueprint.json) |
-| 起伏的木构屋盖 · [Blueprint](apps/desktop/public/gallery/tidal_hall.blueprint.json) | 退台与空中连桥 · [Blueprint](apps/desktop/public/gallery/sky_terraces.blueprint.json) |
-
-| Voronoi 展亭 | 塔楼核心筒平面 | 交通枢纽大厅人流 |
-|:---|:---|:---|
-| ![Voronoi 展亭](apps/desktop/public/gallery/voronoi_pavilion.webp) | ![塔楼核心筒平面](apps/desktop/public/gallery/tower_core_plan.webp) | ![交通枢纽大厅人流](apps/desktop/public/gallery/transit_concourse_crowd.webp) |
-
-[在网页查看全部 20 个案例](https://mikidaren.github.io/OpenRhino-RS/) · [早期案例存档](examples) · [Rhino 6 对齐记录](docs/RHINO6_CORE_ALIGNMENT_MATRIX.md) · [Rhino 9 对齐记录](docs/RHINO9_FULL_ALIGNMENT_MATRIX.md)
-
 ## 运行项目 · Quickstart
 
 ### Windows · 桌面与浏览器
@@ -66,9 +51,9 @@ cargo build -p openrhino-cli --release
 | [Web 与桌面前端](apps/desktop) · [Tauri](apps/desktop/src-tauri) | React、TypeScript、Three.js 和 Windows 桌面壳 |
 | [几何](crates/openrhino-geom) · [NURBS](crates/openrhino-nurbs) · [SubD](crates/openrhino-subd) | 几何运算、曲面与细分建模 |
 | [Blueprint](crates/openrhino-blueprint) · [CLI](crates/openrhino-cli) | 参数图求值、批处理、渲染与 MCP |
-| [tomo-cad](crates/tomo-cad) · [FreeCAD](crates/openrhino-freecad) | CAD 文件交换与外部工具衔接 |
+| [tomo-cad](crates/tomo-cad) | 自研 CAD 文件交换 |
 
-新设计参见[核心架构](strategy/architecture.md)。[历史架构说明](ARCHITECTURE.md)保留旧模块约定和里程碑记录。
+[核心架构](strategy/architecture.md) · [模块索引](ARCHITECTURE.md) · [Grasshopper 对齐](FEATURES.md#gh)
 
 ## License
 

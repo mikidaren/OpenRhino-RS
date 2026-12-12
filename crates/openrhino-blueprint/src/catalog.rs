@@ -2341,19 +2341,6 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             ],
             vec![output("exec", Exec, None)],
         ),
-        // ---- FreeCAD (exec) --------------------------------------------
-        spec(
-            "freecad.sync",
-            "FreeCAD Sync",
-            FreeCAD,
-            false,
-            "Executes: requests a live sync of the built geometry to FreeCAD.",
-            vec![
-                input("exec", Exec, None),
-                input("enabled", Bool, b(true)),
-            ],
-            vec![output("exec", Exec, None)],
-        ),
         // ---- Rhino V9 curve nodes (pure) --------------------------------
         spec("curve.catenary", "Catenary Curve", NodeCategory::Curve, true,
             "Pure node building a catenary curve between origin and end with the given arc length (openrhino_nurbs::nurbs_catenary).",
@@ -2842,7 +2829,7 @@ mod tests {
         let catalog = node_catalog();
         let kinds: HashSet<&str> = catalog.iter().map(|s| s.kind.as_str()).collect();
         assert_eq!(kinds.len(), catalog.len(), "duplicate node kinds");
-        assert_eq!(catalog.len(), 262);
+        assert_eq!(catalog.len(), 261);
         for kind in [
             "event.on_build",
             "flow.branch",
@@ -2953,7 +2940,6 @@ mod tests {
             "output.curve_preview",
             "output.nurbs_brep",
             "output.export_step",
-            "freecad.sync",
             "transform.set_color",
             "panel.shell",
             "panel.quad_grid",
@@ -3958,7 +3944,7 @@ mod tests {
     #[test]
     fn q24a_una_space_syntax_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 262);
+        assert_eq!(catalog.len(), 261);
         for (kind, title, category) in [
             ("math.una_reach_gravity", "UNA Reach & Gravity", NodeCategory::Math),
             ("math.una_betweenness", "UNA Pedestrian Betweenness", NodeCategory::Math),
@@ -4092,7 +4078,7 @@ mod tests {
     #[test]
     fn q26a_microclimate_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 262);
+        assert_eq!(catalog.len(), 261);
         for (kind, title, category) in [
             ("math.tregenza_sky_dome", "Tregenza Sky Dome", NodeCategory::Math),
             ("math.solar_radiation_grid", "Annual Solar Radiation", NodeCategory::Math),
@@ -4196,7 +4182,7 @@ mod tests {
     #[test]
     fn q27a_building_code_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 262);
+        assert_eq!(catalog.len(), 261);
         for (kind, title, category) in [
             ("math.egress_dijkstra", "Fire Egress Travel Distance", NodeCategory::Math),
             ("math.daylight_depth_check", "Perimeter Daylight Zone", NodeCategory::Math),
@@ -4291,7 +4277,7 @@ mod tests {
     #[test]
     fn q28a_structural_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 262);
+        assert_eq!(catalog.len(), 261);
         for (kind, title, category) in [
             ("math.truss_fea_3d", "3D Truss Linear FEA", NodeCategory::Math),
             ("math.thrust_network_vault", "ETH Thrust Network Vault", NodeCategory::Math),
@@ -4437,7 +4423,7 @@ mod tests {
     #[test]
     fn q29a_acoustics_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 262);
+        assert_eq!(catalog.len(), 261);
         for (kind, title, category) in [
             ("math.sabine_eyring_rt60", "Sabine & Eyring RT60", NodeCategory::Math),
             ("math.auditorium_raytrace", "Auditorium Image-Source Raytrace", NodeCategory::Math),
@@ -4553,7 +4539,7 @@ mod tests {
     #[test]
     fn q30a_urban15_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 262);
+        assert_eq!(catalog.len(), 261);
         for (kind, title, category) in [
             ("math.isochrone_walkshed", "15-Min Walkshed Isochrone", NodeCategory::Math),
             ("math.land_use_entropy", "Shannon Land-Use Diversity & 15-Min Score", NodeCategory::Math),
@@ -4671,7 +4657,7 @@ mod tests {
     #[test]
     fn q31a_adaptive_facade_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 262);
+        assert_eq!(catalog.len(), 261);
         for (kind, title, category) in [
             ("math.adaptive_shading_solar", "Adaptive Facade Solar Shading", NodeCategory::Math),
             ("math.robotic_timber_toolpath", "6-Axis Robotic Timber CNC Toolpath", NodeCategory::Math),
@@ -4787,7 +4773,7 @@ mod tests {
     #[test]
     fn q32a_crowd_pedsim_catalog_specs() {
         let catalog = node_catalog();
-        assert_eq!(catalog.len(), 262);
+        assert_eq!(catalog.len(), 261);
         for (kind, title, category) in [
             ("math.social_force_crowd", "Helbing Social Force Crowd", NodeCategory::Math),
             ("math.fruin_los_audit", "Fruin LOS & NFPA 130 Audit", NodeCategory::Math),

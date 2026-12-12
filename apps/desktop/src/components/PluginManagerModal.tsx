@@ -9,18 +9,17 @@ import type { OpenRhinoPlugin, PluginRegistry } from "../plugins/sdk";
  * stays out of the entry chunk):
  *   - enable/disable toggles (hot — take effect immediately, persisted)
  *   - academic citation links, contributed node & command badges
- *   - 1-click generators and research showcases
+ *   - 1-click generators
  *   - Import Custom Plugin (.json)
  */
 
 export interface PluginManagerModalProps {
   open: boolean;
   onClose: () => void;
-  /** Run a Rhino command by name (generators / showcases). */
+  /** Run a Rhino command by name (generators). */
   onRunCommand?: (command: string) => void;
   onGenerateCommercialCluster?: () => void;
   onGenerateCommercialFloorplan?: () => void;
-  onLoadShowcase?: (showcaseId: string) => void;
   registry?: PluginRegistry;
 }
 
@@ -73,7 +72,6 @@ export function PluginManagerModal({
   onRunCommand,
   onGenerateCommercialCluster,
   onGenerateCommercialFloorplan,
-  onLoadShowcase,
   registry = pluginRegistry,
 }: PluginManagerModalProps) {
   const [plugins, setPlugins] = useState<OpenRhinoPlugin[]>(registry.list());
@@ -92,49 +90,13 @@ export function PluginManagerModal({
     });
     // Make sure the official packages are registered so their badges show.
     let cancelled = false;
-    void import("../plugins/mitUnaPlugin")
-      .then((mod) => {
-        if (!cancelled) registry.register(mod.mitUnaPlugin);
-      })
-      .catch(() => undefined);
-    void import("../plugins/uclSpaceSyntaxPlugin")
-      .then((mod) => {
-        if (!cancelled) registry.register(mod.uclSpaceSyntaxPlugin);
-      })
-      .catch(() => undefined);
-    void import("../plugins/urbanMicroclimatePlugin")
-      .then((mod) => {
-        if (!cancelled) registry.register(mod.urbanMicroclimatePlugin);
-      })
-      .catch(() => undefined);
-    void import("../plugins/buildingCodePlugin")
-      .then((mod) => {
-        if (!cancelled) registry.register(mod.buildingCodePlugin);
-      })
-      .catch(() => undefined);
-    void import("../plugins/structuralKarambaPlugin")
-      .then((mod) => {
-        if (!cancelled) registry.register(mod.structuralKarambaPlugin);
-      })
-      .catch(() => undefined);
-    void import("../plugins/acousticsOdeonPlugin")
-      .then((mod) => {
-        if (!cancelled) registry.register(mod.acousticsOdeonPlugin);
-      })
-      .catch(() => undefined);
-    void import("../plugins/urban15MinCityPlugin")
-      .then((mod) => {
-        if (!cancelled) registry.register(mod.urban15MinPlugin);
-      })
-      .catch(() => undefined);
-    void import("../plugins/adaptiveFacadeRoboticsPlugin")
-      .then((mod) => {
-        if (!cancelled) registry.register(mod.adaptiveFacadeRoboticsPlugin);
-      })
-      .catch(() => undefined);
-    void import("../plugins/crowdPedsimPlugin")
-      .then((mod) => {
-        if (!cancelled) registry.register(mod.crowdPedsimPlugin);
+    void import("../plugins/officialPlugins")
+      .then(async ({ ensureOfficialPlugins }) => {
+        if (cancelled) return;
+        const { failedIds } = await ensureOfficialPlugins(registry);
+        if (!cancelled && failedIds.length > 0) {
+          setErrorText(`Failed to load official plugins: ${failedIds.join(", ")}`);
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -205,35 +167,11 @@ export function PluginManagerModal({
           </button>
           <button
             type="button"
-            data-testid="plugin-load-research-showcase"
-            onClick={() => (onLoadShowcase ? (onClose(), onLoadShowcase("commercial_cluster")) : run("ShowcaseCommercialCluster"))}
-            style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px solid #39424f", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-          >
-            Load Research Showcase
-          </button>
-          <button
-            type="button"
-            data-testid="plugin-load-floorplan-showcase"
-            onClick={() => (onLoadShowcase ? (onClose(), onLoadShowcase("commercial_floorplan")) : run("ShowcaseCommercialFloorplan"))}
-            style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px solid #39424f", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-          >
-            Load Research Showcase (Mall Floorplan)
-          </button>
-          <button
-            type="button"
             data-testid="plugin-generate-solar-courtyard"
             onClick={() => run("SolarCourtyard")}
             style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#7a4a12", color: "#fff", border: "1px solid #b07d35", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
           >
             <Zap size={14} /> Generate Solar Courtyard
-          </button>
-          <button
-            type="button"
-            data-testid="plugin-load-solar-courtyard-showcase"
-            onClick={() => (onLoadShowcase ? (onClose(), onLoadShowcase("solar_courtyard")) : run("ShowcaseSolarCourtyard"))}
-            style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px solid #39424f", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-          >
-            Load Research Showcase (Solar Courtyard)
           </button>
           <button
             type="button"
@@ -331,14 +269,6 @@ export function PluginManagerModal({
                       >
                         <Zap size={14} /> Generate Solar Courtyard
                       </button>
-                      <button
-                        type="button"
-                        data-testid="plugin-card-load-solar-courtyard-showcase"
-                        onClick={() => { onClose(); (onLoadShowcase ? onLoadShowcase("solar_courtyard") : onRunCommand?.("ShowcaseSolarCourtyard")); }}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px solid #39424f", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-                      >
-                        Load Research Showcase (Solar Courtyard)
-                      </button>
                     </div>
                   ) : null}
                   {m.id === "building-code-egress" ? (
@@ -358,14 +288,6 @@ export function PluginManagerModal({
                         style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#334155", color: "#fff", border: "1px solid #64748b", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
                       >
                         <Zap size={14} /> Generate Parking Garage
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="plugin-card-load-tower-core-showcase"
-                        onClick={() => { onClose(); (onLoadShowcase ? onLoadShowcase("tower_core_plan") : onRunCommand?.("ShowcaseTowerCorePlan")); }}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px solid #39424f", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-                      >
-                        Load Research Showcase (Tower Core)
                       </button>
                     </div>
                   ) : null}
@@ -387,14 +309,6 @@ export function PluginManagerModal({
                       >
                         <Zap size={14} /> Generate Timber Gridshell
                       </button>
-                      <button
-                        type="button"
-                        data-testid="plugin-card-load-funicular-vault-showcase"
-                        onClick={() => { onClose(); (onLoadShowcase ? onLoadShowcase("funicular_vault") : onRunCommand?.("ShowcaseFunicularVault")); }}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px solid #39424f", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-                      >
-                        Load Research Showcase (Funicular Vault)
-                      </button>
                     </div>
                   ) : null}
                   {m.id === "acoustics-odeon" ? (
@@ -414,14 +328,6 @@ export function PluginManagerModal({
                         style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#334155", color: "#fff", border: "1px solid #64748b", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
                       >
                         <Zap size={14} /> Generate Acoustic Canopy
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="plugin-card-load-concert-hall-showcase"
-                        onClick={() => { onClose(); (onLoadShowcase ? onLoadShowcase("concert_hall_acoustics") : onRunCommand?.("ShowcaseConcertHallAcoustics")); }}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px solid #39424f", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-                      >
-                        Load Research Showcase (Concert Hall)
                       </button>
                     </div>
                   ) : null}
@@ -443,14 +349,6 @@ export function PluginManagerModal({
                       >
                         <Zap size={14} /> Generate Transit Corridor
                       </button>
-                      <button
-                        type="button"
-                        data-testid="plugin-card-load-fifteen-min-showcase"
-                        onClick={() => { onClose(); (onLoadShowcase ? onLoadShowcase("fifteen_min_district") : onRunCommand?.("ShowcaseFifteenMinDistrict")); }}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px solid #39424f", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-                      >
-                        Load Research Showcase (15-Min City)
-                      </button>
                     </div>
                   ) : null}
                   {m.id === "adaptive-facade-robotics" ? (
@@ -471,14 +369,6 @@ export function PluginManagerModal({
                       >
                         <Zap size={14} /> Generate Robotic Timber Pavilion
                       </button>
-                      <button
-                        type="button"
-                        data-testid="plugin-card-load-kinetic-facade-showcase"
-                        onClick={() => { onClose(); (onLoadShowcase ? onLoadShowcase("kinetic_facade_tower") : onRunCommand?.("ShowcaseKineticFacadeTower")); }}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px solid #39424f", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-                      >
-                        Load Research Showcase (Kinetic Facade)
-                      </button>
                     </div>
                   ) : null}
                   {m.id === "crowd-pedsim" ? (
@@ -498,14 +388,6 @@ export function PluginManagerModal({
                         style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#1d4d66", color: "#fff", border: "1px solid #2f7496", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
                       >
                         <Zap size={14} /> Generate Stadium Vomitory Bowl
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="plugin-card-load-concourse-crowd-showcase"
-                        onClick={() => { onClose(); (onLoadShowcase ? onLoadShowcase("transit_concourse_crowd") : onRunCommand?.("ShowcaseTransitConcourseCrowd")); }}
-                        style={{ display: "inline-flex", alignItems: "center", gap: 6, background: "#20262f", color: "#e6ebf2", border: "1px solid #39424f", borderRadius: 6, padding: "7px 12px", fontSize: 13, cursor: "pointer" }}
-                      >
-                        Load Research Showcase (Transit Crowd)
                       </button>
                     </div>
                   ) : null}

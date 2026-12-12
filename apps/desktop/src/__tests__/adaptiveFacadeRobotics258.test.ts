@@ -9,7 +9,7 @@ import rawModalSource from "../components/PluginManagerModal.tsx?raw";
 import rawMenuSource from "../components/RhinoMenuBar.tsx?raw";
 import { buildCatalog } from "../core/blueprint/catalog";
 import { evaluateGraphLocal } from "../core/blueprint/localEval";
-import { buildKineticFacadeTowerShowcase, getShowcaseBlueprint } from "../core/blueprint/showcase";
+import { buildKineticFacadeTowerShowcase, getShowcaseBlueprint } from "./fixtures/legacyGraphs";
 import { evaluateV9Node, V9_NODE_KINDS } from "../core/blueprint/v9Eval";
 import { acousticsOdeonPlugin } from "../plugins/acousticsOdeonPlugin";
 import {
@@ -261,12 +261,15 @@ describe("8 Official Plugins & PluginRegistry", () => {
   });
 });
 
-describe("262 == 262 Catalog Parity & evaluateV9Node / evaluateGraphLocal", () => {
-  it("builds a catalog of exactly 262 entries", () => {
-    expect(catalog().length).toBe(262);
+describe("261 == 261 Catalog Parity & evaluateV9Node / evaluateGraphLocal", () => {
+  it("builds a catalog of exactly 261 entries", () => {
+    expect(catalog().length).toBe(261);
   });
-  it("keeps all 262 catalog kinds unique", () => {
-    expect(new Set(catalog().map((entry: any) => entry.kind)).size).toBe(262);
+  it("keeps all 261 catalog kinds unique", () => {
+    expect(new Set(catalog().map((entry: any) => entry.kind)).size).toBe(261);
+  });
+  it("does not include the removed freecad.sync node", () => {
+    expect(catalog().map((entry: any) => entry.kind)).not.toContain("freecad.sync");
   });
   it("includes all four adaptive facade kinds in the catalog", () => {
     expect(NODE_KINDS.every((kind) => catalog().some((entry: any) => entry.kind === kind))).toBe(true);
@@ -292,7 +295,7 @@ describe("262 == 262 Catalog Parity & evaluateV9Node / evaluateGraphLocal", () =
   });
 });
 
-describe("17th Showcase ShowcaseKineticFacadeTower & UI Wiring", () => {
+describe("17th Showcase ShowcaseKineticFacadeTower & removed UI wiring", () => {
   it("resolves the kinetic facade tower showcase blueprint", () => {
     expect(towerBp()).toBeTruthy();
   });
@@ -330,22 +333,22 @@ describe("17th Showcase ShowcaseKineticFacadeTower & UI Wiring", () => {
   it("wires the RoboticTimberPavilion command", () => {
     expect(rawCommandsSource).toContain("RoboticTimberPavilion");
   });
-  it("wires the ShowcaseKineticFacadeTower command", () => {
-    expect(rawCommandsSource).toContain("ShowcaseKineticFacadeTower");
+  it("does not wire the removed ShowcaseKineticFacadeTower command", () => {
+    expect(rawCommandsSource).not.toContain("ShowcaseKineticFacadeTower");
   });
   it("references the plugin id from the command layer", () => {
     expect(rawAppSource).toContain("adaptive-facade-robotics");
   });
-  it("initializes the plugin manager with useState(9)", () => {
-    expect(rawAppSource).toContain("useState(9)");
+  it("initializes the plugin manager with OFFICIAL_PLUGIN_IDS", () => {
+    expect(rawAppSource).toContain("OFFICIAL_PLUGIN_IDS");
   });
-  it("lists ShowcaseKineticFacadeTower in the Rhino menu bar", () => {
-    expect(rawMenuSource).toContain("ShowcaseKineticFacadeTower");
+  it("does not list the removed ShowcaseKineticFacadeTower in the Rhino menu bar", () => {
+    expect(rawMenuSource).not.toContain("ShowcaseKineticFacadeTower");
   });
-  it("exposes the showcase card in the plugin manager modal", () => {
-    expect(rawModalSource).toContain("plugin-card-load-kinetic-facade-showcase");
+  it("does not expose the removed showcase card in the plugin manager modal", () => {
+    expect(rawModalSource).not.toContain("plugin-card-load-kinetic-facade-showcase");
   });
-  it("loads the kinetic_facade_tower showcase from the modal", () => {
-    expect(rawModalSource).toContain("kinetic_facade_tower");
+  it("does not load the removed kinetic_facade_tower showcase from the modal", () => {
+    expect(rawModalSource).not.toContain("kinetic_facade_tower");
   });
 });

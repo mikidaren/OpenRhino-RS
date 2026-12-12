@@ -410,8 +410,8 @@ export default function ArchInspector(props: ArchInspectorProps) {
   const material = primaryProps ? getArchMaterial(primaryProps.materialId) : getArchMaterial(undefined);
   const selectedMesh = primary;
   // Live mesh-authored PBR (Rust `TriMesh`) is the display fallback when
-  // `archProps` has no custom override yet, so selecting a Showcase glass
-  // dome shows its true opacity (0.42) / roughness (0.08) / metalness.
+  // `archProps` has no custom override yet, so selecting a glass dome
+  // shows its true opacity (0.42) / roughness (0.08) / metalness.
   const effectiveColor =
     primaryProps?.customColor ?? (selectedMesh ? rgbTupleToHex(selectedMesh.color) : material.color);
   const effectiveRoughness = primaryProps?.customRoughness ?? selectedMesh?.roughness ?? 0.55;

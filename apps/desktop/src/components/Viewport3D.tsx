@@ -283,6 +283,20 @@ interface DownInfo {
   marquee: boolean;
   interactive: boolean;
   startedOnGrip?: boolean;
+  pickedMeshDistance?: number;
+  pickedCurveDistance?: number;
+  /* Snapshot of every input pickMeshAndCurveAt reads, so the pointerup
+     click pick may reuse the pointerdown result only when nothing that
+     could change the hit has changed (exact pixel + camera + records). */
+  pickReuse?: {
+    records: MeshRecord[];
+    pickCurves: THREE.Object3D[];
+    locked: string[];
+    lockedCurves: string[];
+    filter: SelectionFilterState | undefined;
+    meshesData: Map<string, TriMeshData>;
+    cameraKey: string;
+  };
 }
 
 /* ================================================================== */
@@ -878,12 +892,15 @@ export default function Viewport3D({
     return { meshId, curveId, meshDistance, curveDistance };
   }
 
-  function pickAt(clientX: number, clientY: number, preset: CameraPreset): string | null {
-    return pickMeshAndCurveAt(clientX, clientY, preset).meshId;
-  }
-
-  function pickCurveAt(clientX: number, clientY: number, preset: CameraPreset): string | null {
-    return pickMeshAndCurveAt(clientX, clientY, preset).curveId;
+  /* Fingerprint of everything about the pick ray except the pixel itself
+     (pane camera pose + viewport size); compared by reference/value at
+     pointerup to validate reuse of the pointerdown pick. */
+  function pickCameraKey(preset: CameraPreset): string {
+    const pane = panesRef.current.get(preset);
+    const rect = canvasWrapRef.current?.getBoundingClientRect();
+    const cam = pane?.camera.position;
+    const tgt = pane?.target;
+    return `${rect?.width ?? 0}x${rect?.height ?? 0}|${cam?.x},${cam?.y},${cam?.z}|${tgt?.x},${tgt?.y},${tgt?.z}`;
   }
 
   /* Wave P-4H2: pick a light / annotation gizmo (recursive raycast). */
@@ -3404,9 +3421,13 @@ export default function Viewport3D({
           updateControlsEnabled();
         }
       }
+      /* One combined pick (was pickAt + pickCurveAt = two full-scene
+         mesh+curve raycasts). Kept for validated reuse at pointerup. */
+      let downPick: ReturnType<typeof pickMeshAndCurveAt> | null = null;
       if (e.button === 0 && !grabbedGumball && !interactiveAtDown && !startedOnGrip) {
-        pickedId = pickAt(e.clientX, e.clientY, pane);
-        pickedCurveId = pickCurveAt(e.clientX, e.clientY, pane);
+        downPick = pickMeshAndCurveAt(e.clientX, e.clientY, pane);
+        pickedId = downPick.meshId;
+        pickedCurveId = downPick.curveId;
       }
       const ctrlShiftSub = e.button === 0 && e.ctrlKey && e.shiftKey && !interactiveAtDown && !grabbedGumball;
       downInfoRef.current = {
@@ -3433,6 +3454,19 @@ export default function Viewport3D({
         marquee: false,
         interactive: interactiveAtDown,
         startedOnGrip,
+        pickedMeshDistance: downPick?.meshDistance,
+        pickedCurveDistance: downPick?.curveDistance,
+        pickReuse: downPick
+          ? {
+              records: recordsRef.current,
+              pickCurves: pickCurvesRef.current,
+              locked: lockedRef.current,
+              lockedCurves: lockedCurveRef.current,
+              filter: selectionFilterRef.current,
+              meshesData: meshesDataRef.current,
+              cameraKey: pickCameraKey(pane),
+            }
+          : undefined,
       };
     };
 
@@ -3644,8 +3678,30 @@ export default function Viewport3D({
       }
 
       if (dist < 5) {
-        /* Left click pick: meshes AND curves; a closer curve hit wins. */
-        const pickedBoth = pickMeshAndCurveAt(e.clientX, e.clientY, down.pane);
+        /* Left click pick: meshes AND curves; a closer curve hit wins.
+           Reuse the pointerdown pick only for a stationary click at the
+           exact same pixel with camera/records/locks/filter unchanged;
+           any doubt falls back to a fresh raycast at the up position. */
+        const reuse = down.pickReuse;
+        const canReuseDownPick =
+          !!reuse &&
+          e.clientX === down.startX &&
+          e.clientY === down.startY &&
+          reuse.records === recordsRef.current &&
+          reuse.pickCurves === pickCurvesRef.current &&
+          reuse.locked === lockedRef.current &&
+          reuse.lockedCurves === lockedCurveRef.current &&
+          reuse.filter === selectionFilterRef.current &&
+          reuse.meshesData === meshesDataRef.current &&
+          reuse.cameraKey === pickCameraKey(down.pane);
+        const pickedBoth = canReuseDownPick
+          ? {
+              meshId: down.startedOnMeshId,
+              curveId: down.startedOnCurveId,
+              meshDistance: down.pickedMeshDistance ?? Infinity,
+              curveDistance: down.pickedCurveDistance ?? Infinity,
+            }
+          : pickMeshAndCurveAt(e.clientX, e.clientY, down.pane);
         const mode: "replace" | "add" | "toggle" | "remove" = down.shiftKey
           ? "toggle"
           : down.ctrlKey
@@ -4897,9 +4953,6 @@ export default function Viewport3D({
           <span>
             eval <strong>{result ? `${result.total_duration_ms.toFixed(1)} ms` : "—"}</strong>
           </span>
-          {result?.freecad_sync_requested && (
-            <span className="vp-stats__sync">FreeCAD sync requested</span>
-          )}
           {gumballActive && (
             <span style={gumballDraggingUi ? { color: "#ffd84d" } : undefined}>
               Gumball

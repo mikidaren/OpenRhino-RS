@@ -13,7 +13,7 @@
 import { describe, expect, it } from "vitest";
 import { buildCatalog, fv, iv } from "../core/blueprint/catalog";
 import { evaluateV9Node, V9_NODE_KINDS } from "../core/blueprint/v9Eval";
-import { buildSolarCourtyardShowcase, getShowcaseBlueprint } from "../core/blueprint/showcase";
+import { buildSolarCourtyardShowcase, getShowcaseBlueprint } from "./fixtures/legacyGraphs";
 import { evaluateGraphLocal } from "../core/blueprint/localEval";
 import { cloneMesh } from "../core/geometry/math";
 import { makeBox } from "../core/geometry/meshBuilders";
@@ -638,13 +638,13 @@ describe("URBAN_MICROCLIMATE_MANIFEST & plugin identity", () => {
     expect(URBAN_MICROCLIMATE_MANIFEST.description).toContain("Tregenza");
   });
 
-  it("declares the four commands and all six node kinds", () => {
+  it("declares the three commands and all six node kinds (showcase command removed)", () => {
     expect(URBAN_MICROCLIMATE_MANIFEST.commands).toEqual([
       "SolarRadiation",
       "WindCanyon",
       "SolarCourtyard",
-      "ShowcaseSolarCourtyard",
     ]);
+    expect(URBAN_MICROCLIMATE_MANIFEST.commands).not.toContain("ShowcaseSolarCourtyard");
     expect(MICRO_KINDS).toEqual([
       "math.tregenza_sky_dome",
       "math.solar_radiation_grid",

@@ -358,11 +358,11 @@ export const BUILTIN_TOMO_SKILLS: TomoSkill[] = [
     titleZh: "15 分钟 TOD 街区总图",
     category: "urban",
     descriptionEn:
-      "Lays out a walkable transit-oriented district with mixed blocks, green corridors and a transit spine. Runs the ShowcaseFifteenMinDistrict blueprint.",
+      "Lays out a walkable transit-oriented district with mixed blocks, green corridors and a transit spine.",
     descriptionZh:
-      "生成步行可达的公交导向街区：混合功能地块、绿廊与轨道脊线，并直接载入 ShowcaseFifteenMinDistrict 演示蓝图。",
+      "生成步行可达的公交导向街区：混合功能地块、绿廊与轨道脊线。",
     triggers: ["tod", "15分钟城市", "15-min city", "15min", "街区", "district", "步行", "transit", "公交", "masterplan", "总图"],
-    commands: ["ShowcaseFifteenMinDistrict", "ZoomExtents"],
+    commands: ["TodMasterplan", "ZoomExtents"],
     instructions:
       "Act as an urban designer. Balance housing, commerce, civic and green space within a 15-minute walk radius, keep block edges active, and anchor the plan on the transit spine before adding detail.",
     source: "builtin",
@@ -374,10 +374,10 @@ export const BUILTIN_TOMO_SKILLS: TomoSkill[] = [
     titleZh: "规范塔楼核心筒与疏散",
     category: "architecture",
     descriptionEn:
-      "Plans an elevator core with stairs, service shafts and egress geometry for a tower. Runs the ShowcaseTowerCorePlan blueprint.",
-    descriptionZh: "为塔楼规划电梯核心筒、疏散楼梯、设备井与防火分区几何，并载入 ShowcaseTowerCorePlan 演示蓝图。",
+      "Plans an elevator core with stairs, service shafts and egress geometry for a tower.",
+    descriptionZh: "为塔楼规划电梯核心筒、疏散楼梯、设备井与防火分区几何。",
     triggers: ["核心筒", "core", "疏散", "egress", "openbim", "bim", "塔楼", "tower", "楼梯", "stair", "电梯", "elevator"],
-    commands: ["ShowcaseTowerCorePlan", "ZoomExtents"],
+    commands: ["TowerCorePlan", "ZoomExtents"],
     instructions:
       "Act as an architect coordinating code compliance. Keep egress travel distance honest, separate fire compartments, and label shafts by function before drawing walls.",
     source: "builtin",
@@ -393,7 +393,7 @@ export const BUILTIN_TOMO_SKILLS: TomoSkill[] = [
     descriptionZh: "生成参数化扭转玻璃塔：逐层旋转楼板、玻璃 PBR 材质，并切换到概念视图。",
     triggers: ["扭转", "twisted", "扭塔", "twist", "玻璃塔", "glass tower", "参数化", "parametric", "塔"],
     commands: [
-      "ShowcaseKineticFacadeTower",
+      "KineticOrigamiFacade",
       "SetDisplayMode Concept",
       "ZoomExtents",
     ],
@@ -409,9 +409,9 @@ export const BUILTIN_TOMO_SKILLS: TomoSkill[] = [
     category: "analysis",
     descriptionEn:
       "Studies a courtyard's solar access and microclimate with massing, shadow zones and a solar-radiation pass.",
-    descriptionZh: "以体量、阴影区与太阳辐射计算研究庭院日照与微气候，并载入 ShowcaseSolarCourtyard 演示蓝图。",
+    descriptionZh: "以体量、阴影区与太阳辐射计算研究庭院日照与微气候。",
     triggers: ["庭院", "courtyard", "微气候", "microclimate", "日照", "solar", "阴影", "shadow", "中庭"],
-    commands: ["ShowcaseSolarCourtyard", "SolarRadiation", "ZoomExtents"],
+    commands: ["SolarCourtyard", "SolarRadiation", "ZoomExtents"],
     instructions:
       "Act as a building-physics analyst. Explain orientation trade-offs (winter sun vs summer shade), run the solar pass, and report the courtyard's comfortable hours.",
     source: "builtin",
@@ -423,10 +423,10 @@ export const BUILTIN_TOMO_SKILLS: TomoSkill[] = [
     titleZh: "推力网络拱壳找形",
     category: "analysis",
     descriptionEn:
-      "Form-finds a compression-only vault with a funicular thrust network, then checks the shell. Runs ShowcaseFunicularVault.",
-    descriptionZh: "用推力网络做纯受压拱壳找形，并做壳体校核；载入 ShowcaseFunicularVault 演示蓝图。",
+      "Form-finds a compression-only vault with a funicular thrust network, then checks the shell.",
+    descriptionZh: "用推力网络做纯受压拱壳找形，并做壳体校核。",
     triggers: ["拱壳", "vault", "拱桥", "bridge", "找形", "form-finding", "funicular", "壳体", "shell", "compression"],
-    commands: ["ShowcaseFunicularVault", "ZoomExtents"],
+    commands: ["FunicularVault", "ZoomExtents"],
     instructions:
       "Act as a structural designer. Keep the thrust line inside the section everywhere, flatten the funicular for efficiency, and state where compression governs.",
     source: "builtin",
@@ -438,10 +438,10 @@ export const BUILTIN_TOMO_SKILLS: TomoSkill[] = [
     titleZh: "音乐厅声线与清晰度分析",
     category: "analysis",
     descriptionEn:
-      "Computes clarity (C80), reverberation and early reflections for a hall, with a ray-traced check. Runs ShowcaseConcertHallAcoustics.",
-    descriptionZh: "计算音乐厅的清晰度 C80、混响时间与早期反射，并做声线追迹校核；载入 ShowcaseConcertHallAcoustics 演示蓝图。",
+      "Computes clarity (C80), reverberation and early reflections for a hall, with a ray-traced check.",
+    descriptionZh: "计算音乐厅的清晰度 C80、混响时间与早期反射，并做声线追迹校核。",
     triggers: ["音乐厅", "concert hall", "声学", "acoustics", "c80", "混响", "reverb", "rt60", "声线", "raytrace"],
-    commands: ["ShowcaseConcertHallAcoustics", "SabineRt60", "AuditoriumRaytrace", "ZoomExtents"],
+    commands: ["ConcertHall", "SabineRt60", "AuditoriumRaytrace", "ZoomExtents"],
     instructions:
       "Act as an architectural acoustician. Prefer diffusive early reflections, keep C80 above ~0 dB for music, and separate direct sound from the reverberant field.",
     source: "builtin",
@@ -453,10 +453,10 @@ export const BUILTIN_TOMO_SKILLS: TomoSkill[] = [
     titleZh: "交通枢纽人流疏散仿真",
     category: "analysis",
     descriptionEn:
-      "Simulates pedestrian flow with social-force agents, audits level of service and checks egress for a transit concourse. Runs ShowcaseTransitConcourseCrowd.",
-    descriptionZh: "以社会力模型仿真行人流，审计服务水平 LOS 并校核疏散；载入 ShowcaseTransitConcourseCrowd 演示蓝图。",
+      "Simulates pedestrian flow with social-force agents, audits level of service and checks egress for a transit concourse.",
+    descriptionZh: "以社会力模型仿真行人流，审计服务水平 LOS 并校核疏散。",
     triggers: ["人流", "crowd", "疏散", "egress", "枢纽", "concourse", "社会力", "social force", "los", "地铁"],
-    commands: ["ShowcaseTransitConcourseCrowd", "SocialForceCrowd", "FruinLosAudit", "ZoomExtents"],
+    commands: ["TransitConcourse", "SocialForceCrowd", "FruinLosAudit", "ZoomExtents"],
     instructions:
       "Act as a pedestrian-flow analyst. Identify bottlenecks, keep Fruin LOS at C or better in normal peak, and target < 6 min egress time.",
     source: "builtin",
@@ -545,6 +545,7 @@ const TEMPLATES: Template[] = [
         `Rectangle ${fmt(side)} ${fmt(side)}`,
         `Extrude ${fmt(height)}`,
         `// ${floors} floors, rotated slabs, glass PBR (see skill twisted-tower)`,
+        "KineticOrigamiFacade",
         "SetDisplayMode Concept",
         "ZoomExtents",
       ];
@@ -559,7 +560,7 @@ const TEMPLATES: Template[] = [
       return [
         `Circle ${fmt(radius)}`,
         "// mixed blocks + green corridors + transit spine (see skill site-tod)",
-        "ShowcaseFifteenMinDistrict",
+        "TodMasterplan",
         "ZoomExtents",
       ];
     },
@@ -575,7 +576,7 @@ const TEMPLATES: Template[] = [
         `Rectangle ${fmt(side)} ${fmt(side)}`,
         `Extrude ${fmt(floors * 3.6)}`,
         "// elevators + 2 stairs + service shafts (see skill openbim-core)",
-        "ShowcaseTowerCorePlan",
+        "TowerCorePlan",
         "ZoomExtents",
       ];
     },
@@ -591,7 +592,7 @@ const TEMPLATES: Template[] = [
         `Rectangle ${fmt(side)} ${fmt(side)}`,
         `Extrude ${fmt(height)}`,
         "// courtyard void, solar pass (see skill courtyard-microclimate)",
-        "ShowcaseSolarCourtyard",
+        "SolarCourtyard",
         "ZoomExtents",
       ];
     },
@@ -606,7 +607,7 @@ const TEMPLATES: Template[] = [
       return [
         `Arc ${fmt(span)} ${fmt(rise)}`,
         "// thrust network form-finding (see skill funicular-vault)",
-        "ShowcaseFunicularVault",
+        "FunicularVault",
         "ZoomExtents",
       ];
     },
@@ -622,7 +623,7 @@ const TEMPLATES: Template[] = [
         `Rectangle ${fmt(width)} ${fmt(depth)}`,
         "Extrude 18",
         "// shoebox hall; C80 / RT60 pass (see skill concert-acoustics)",
-        "ShowcaseConcertHallAcoustics",
+        "ConcertHall",
         "ZoomExtents",
       ];
     },
@@ -637,7 +638,7 @@ const TEMPLATES: Template[] = [
       return [
         `Rectangle ${fmt(width)} ${fmt(depth)}`,
         "// gates, stairs, queue lanes; LOS audit (see skill crowd-concourse)",
-        "ShowcaseTransitConcourseCrowd",
+        "TransitConcourse",
         "ZoomExtents",
       ];
     },
@@ -682,7 +683,7 @@ const TEMPLATES: Template[] = [
     keywords: ["空间句法", "space syntax", "可达性", "accessibility", "integrat"],
     skillId: "site-tod",
     label: "Space-syntax accessibility study",
-    lines: () => ["// axial map + integration analysis (see skill site-tod)", "ShowcaseFifteenMinDistrict", "ZoomExtents"],
+    lines: () => ["// axial map + integration analysis (see skill site-tod)", "TodMasterplan", "ZoomExtents"],
   },
 ];
 
@@ -793,7 +794,7 @@ Rules:
 - First token is the command name; arguments follow separated by spaces (width depth height, points as x,y,z).
 - Use ';' to chain a macro on one line only when necessary.
 - Put short comments on their own lines starting with '//'.
-- Available commands include: Rectangle, Circle, Arc, Polygon, Polyline, Extrude, PushPull, Move, Rotate, Scale, Mirror, Copy, Array, BooleanUnion, BooleanDifference, Sphere, Box, Cylinder, Cone, Torus, Make2D, Area, Volume, SetDisplayMode (Wireframe|Shaded|Concept|Rendered|Ghosted), ZoomExtents, and Showcase* demo commands (e.g. ShowcaseFifteenMinDistrict, ShowcaseTowerCorePlan, ShowcaseSolarCourtyard, ShowcaseFunicularVault, ShowcaseConcertHallAcoustics, ShowcaseTransitConcourseCrowd).
+- Available commands include: Rectangle, Circle, Arc, Polygon, Polyline, Extrude, PushPull, Move, Rotate, Scale, Mirror, Copy, Array, BooleanUnion, BooleanDifference, Sphere, Box, Cylinder, Cone, Torus, Make2D, Area, Volume, SetDisplayMode (Wireframe|Shaded|Concept|Rendered|Ghosted), ZoomExtents, and built-in commands TodMasterplan, TowerCorePlan, KineticOrigamiFacade, SolarCourtyard, FunicularVault, ConcertHall, TransitConcourse.
 - Keep the plan buildable in under ~15 commands. No prose outside comments.`;
 
 function buildUserMessage(prompt: string, skills: TomoSkill[], sceneSummary?: string): string {
@@ -826,7 +827,7 @@ function extractCommands(text: string): string[] {
 }
 
 const KNOWN_COMMAND =
-  /^(?:[A-Z][A-Za-z0-9]*|Showcase[A-Za-z0-9]+|Set[A-Z][A-Za-z]+)$/;
+  /^(?:[A-Z][A-Za-z0-9]*|Set[A-Z][A-Za-z]+)$/;
 
 function pushCommandLines(block: string, commands: string[]): void {
   for (const raw of block.split("\n")) {

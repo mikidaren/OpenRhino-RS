@@ -680,7 +680,7 @@ describe("App Sun Study wiring", () => {
   it("handles SunOn/SunOff before catalog resolution in the raw entry point", () => {
     expect(appSource).toContain('cmd !== "sunon"');
     expect(appSource).toContain('cmd !== "sunoff"');
-    expect(appSource).toContain("if (applySunStudyCommand(showcaseToken))");
+    expect(appSource).toContain("if (applySunStudyCommand(commandToken))");
   });
 
   it("syncs panel changes into rhinoOptions.render elevation/azimuth/shadows", () => {

@@ -2,8 +2,8 @@
 //!
 //! A [`SceneDoc`] is the CLI/MCP interchange format: a versioned list of
 //! triangle meshes and sampled curves serialised as plain JSON. Blueprint
-//! graphs can be evaluated into a `SceneDoc`, and CAD files (STEP/OBJ, and
-//! IGES through FreeCAD) can be imported into one.
+//! graphs can be evaluated into a `SceneDoc`, and native CAD files
+//! (STEP/OBJ/IGES and other supported formats) can be imported into one.
 
 mod commands;
 mod export;

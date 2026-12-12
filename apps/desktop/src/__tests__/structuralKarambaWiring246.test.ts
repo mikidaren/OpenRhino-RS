@@ -9,7 +9,7 @@ import rawModalSource from "../components/PluginManagerModal.tsx?raw";
 import rawMenuSource from "../components/RhinoMenuBar.tsx?raw";
 import { buildCatalog } from "../core/blueprint/catalog";
 import { evaluateGraphLocal } from "../core/blueprint/localEval";
-import { getShowcaseBlueprint } from "../core/blueprint/showcase";
+import { getShowcaseBlueprint } from "./fixtures/legacyGraphs";
 import { evaluateV9Node, V9_NODE_KINDS } from "../core/blueprint/v9Eval";
 import { buildingCodePlugin } from "../plugins/buildingCodePlugin";
 import { mitUnaPlugin } from "../plugins/mitUnaPlugin";
@@ -179,7 +179,7 @@ describe("structural-karamba plugin manifest and registry", () => {
   });
 });
 
-describe("262-node catalog parity and local evaluation", () => {
+describe("261-node catalog parity and local evaluation", () => {
   const catalogKinds = (): string[] =>
     buildCatalog().map((entry) => {
       if (typeof entry === "string") return entry;
@@ -187,12 +187,16 @@ describe("262-node catalog parity and local evaluation", () => {
       return String(record.kind ?? record.id ?? record.type ?? "");
     });
 
-  it("builds a 262-node catalog", () => {
-    expect(buildCatalog()).toHaveLength(262);
+  it("builds a 261-node catalog", () => {
+    expect(buildCatalog()).toHaveLength(261);
   });
 
-  it("has 262 unique node kinds", () => {
-    expect(new Set(catalogKinds()).size).toBe(262);
+  it("has 261 unique node kinds", () => {
+    expect(new Set(catalogKinds()).size).toBe(261);
+  });
+
+  it("does not include the removed freecad.sync node", () => {
+    expect(catalogKinds()).not.toContain("freecad.sync");
   });
 
   it("contains all six structural kinds in the catalog", () => {
@@ -266,31 +270,32 @@ describe("UI and command wiring", () => {
     }
   });
 
-  it("rhino/commands.ts exposes the funicular vault showcase command", () => {
-    expect(rawCommandsSource).toContain("ShowcaseFunicularVault");
+  it("rhino/commands.ts does not expose the removed funicular vault showcase command", () => {
+    expect(rawCommandsSource).not.toContain("ShowcaseFunicularVault");
   });
 
   it("App.tsx starts with five plugins enabled", () => {
-    expect(rawAppSource).toContain("useState(9)");
+    expect(rawAppSource).toContain("OFFICIAL_PLUGIN_IDS");
   });
 
   it("App.tsx wires the structural-karamba plugin", () => {
     expect(rawAppSource).toContain("structural-karamba");
   });
 
-  it("App.tsx wires the funicular vault showcase", () => {
-    expect(rawAppSource).toContain("ShowcaseFunicularVault");
+  it("App.tsx does not wire the removed funicular vault showcase", () => {
+    expect(rawAppSource).not.toContain("ShowcaseFunicularVault");
   });
 
   it("PluginManagerModal renders the structural karamba plugin", () => {
-    expect(rawModalSource).toContain("structuralKarambaPlugin");
+    expect(rawModalSource).toContain('import("../plugins/officialPlugins")');
+    expect(rawModalSource).toContain("ensureOfficialPlugins");
   });
 
-  it("PluginManagerModal offers the funicular vault showcase card", () => {
-    expect(rawModalSource).toContain("plugin-card-load-funicular-vault-showcase");
+  it("PluginManagerModal does not offer the removed funicular vault showcase card", () => {
+    expect(rawModalSource).not.toContain("plugin-card-load-funicular-vault-showcase");
   });
 
-  it("RhinoMenuBar links the funicular_vault showcase", () => {
-    expect(rawMenuSource).toContain("funicular_vault");
+  it("RhinoMenuBar does not link the removed funicular_vault showcase", () => {
+    expect(rawMenuSource).not.toContain("funicular_vault");
   });
 });

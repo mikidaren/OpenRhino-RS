@@ -201,7 +201,6 @@ const CATEGORY_ZH: Record<NodeCategory, string> = {
   Solid: "实体",
   Transform: "变换",
   Output: "输出",
-  FreeCAD: "FreeCAD",
   List: "列表",
   SubD: "SubD",
 };
@@ -772,27 +771,74 @@ export const estimateNodeHeight = estimateNodeHeightForLayout;
 
 /**
  * Longest-path topological depth per node (0 = source column).
- * Cycles are capped so layout always terminates.
+ *
+ * One Kahn pass over the adjacency lists — O(V + E) instead of rescanning
+ * every edge up to V times (the old relaxation was O(V·E), worst on a
+ * reversed chain). On a DAG this yields exactly the same longest-path
+ * depths as the relaxation. Disconnected nodes stay at depth 0, and
+ * self-loops / wires to unknown nodes are ignored as before. On a cycle
+ * no topological order exists, so the earliest remaining node (in input
+ * order) is forced next — its already-processed predecessors have set
+ * its depth, and edges back into processed nodes are skipped — which
+ * keeps depths finite and layout terminating in a single pass per edge.
  */
 export function computeNodeDepths(
   nodes: readonly Pick<NodeInstance, "id">[],
   wires: readonly Pick<Wire, "from_node" | "to_node">[],
 ): Map<string, number> {
-  const depth = new Map<string, number>(nodes.map((n) => [n.id, 0]));
-  const ids = new Set(depth.keys());
-  const edges = wires.filter((w) => ids.has(w.from_node) && ids.has(w.to_node) && w.from_node !== w.to_node);
-  const maxIter = Math.max(1, nodes.length);
-  for (let iter = 0; iter < maxIter; iter++) {
-    let changed = false;
-    for (const w of edges) {
-      const next = (depth.get(w.from_node) ?? 0) + 1;
-      if (next > (depth.get(w.to_node) ?? 0)) {
-        depth.set(w.to_node, next);
-        changed = true;
-      }
-    }
-    if (!changed) break;
+  // Unique ids in first-seen order (duplicate ids collapse, as a Map did).
+  const indexById = new Map<string, number>();
+  for (const node of nodes) {
+    if (!indexById.has(node.id)) indexById.set(node.id, indexById.size);
   }
+  const count = indexById.size;
+  const depthByIndex = new Array<number>(count).fill(0);
+  const outgoing: number[][] = Array.from({ length: count }, () => []);
+  const indegree = new Array<number>(count).fill(0);
+  for (const w of wires) {
+    if (w.from_node === w.to_node) continue;
+    const from = indexById.get(w.from_node);
+    const to = indexById.get(w.to_node);
+    if (from === undefined || to === undefined) continue;
+    outgoing[from].push(to);
+    indegree[to] += 1;
+  }
+
+  const processed = new Uint8Array(count);
+  const queue: number[] = [];
+  for (let i = 0; i < count; i++) {
+    if (indegree[i] === 0) queue.push(i);
+  }
+  let head = 0; // index pointer — shift() would make dequeue O(V) each
+  let processedCount = 0;
+  let nextUnprocessed = 0;
+  while (processedCount < count) {
+    if (head >= queue.length) {
+      // Cycle remainder: break it at the earliest unprocessed node.
+      while (nextUnprocessed < count && processed[nextUnprocessed] === 1) {
+        nextUnprocessed += 1;
+      }
+      if (nextUnprocessed >= count) break;
+      queue.push(nextUnprocessed);
+    }
+    const cur = queue[head];
+    head += 1;
+    if (processed[cur] === 1) continue;
+    processed[cur] = 1;
+    processedCount += 1;
+    const nextDepth = depthByIndex[cur] + 1;
+    for (const to of outgoing[cur]) {
+      // Back/cycle edge into a finished node: its depth is already final
+      // for this pass, so skipping it is what guarantees termination.
+      if (processed[to] === 1) continue;
+      if (nextDepth > depthByIndex[to]) depthByIndex[to] = nextDepth;
+      indegree[to] -= 1;
+      if (indegree[to] === 0) queue.push(to);
+    }
+  }
+
+  const depth = new Map<string, number>();
+  for (const [id, index] of indexById) depth.set(id, depthByIndex[index]);
   return depth;
 }
 
@@ -819,18 +865,21 @@ export function dagHierarchicalLayout(
 
   const depths = computeNodeDepths(nodes, wires);
   const byDepth = new Map<number, NodeInstance[]>();
-  nodes.forEach((node, index) => {
+  for (const node of nodes) {
     const d = depths.get(node.id) ?? 0;
-    const arr = byDepth.get(d) ?? [];
+    let arr = byDepth.get(d);
+    if (!arr) {
+      arr = [];
+      byDepth.set(d, arr);
+    }
     arr.push(node);
-    byDepth.set(d, arr);
-    void index;
-  });
+  }
 
   const positions = new Map<string, [number, number]>();
   const sortedDepths = [...byDepth.keys()].sort((a, b) => a - b);
   for (const d of sortedDepths) {
-    const column = [...(byDepth.get(d) ?? [])].sort((a, b) => {
+    // byDepth is local, so sorting the column in place needs no copy.
+    const column = (byDepth.get(d) ?? []).sort((a, b) => {
       const dy = a.position[1] - b.position[1];
       if (dy !== 0) return dy;
       const dx = a.position[0] - b.position[0];

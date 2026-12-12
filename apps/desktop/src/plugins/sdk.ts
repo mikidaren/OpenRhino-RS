@@ -155,8 +155,17 @@ export class PluginRegistry {
 
   /** Register (or replace) a plug-in. New plug-ins start enabled unless persisted state says otherwise. */
   register(plugin: OpenRhinoPlugin): OpenRhinoPlugin {
+    return this.registerInternal(plugin, true);
+  }
+
+  private registerInternal(plugin: OpenRhinoPlugin, notifyAfter: boolean): OpenRhinoPlugin {
     const manifest = normalizePluginManifest(plugin.manifest);
-    const isNew = !this.plugins.has(manifest.id);
+    const existing = this.plugins.get(manifest.id);
+    if (existing?.manifest.kind === "official" && manifest.kind === "custom") {
+      // A user-imported custom manifest must never replace a registered official plug-in.
+      return existing;
+    }
+    const isNew = !existing;
     this.plugins.set(manifest.id, { manifest, onEnable: plugin.onEnable, onDisable: plugin.onDisable });
     if (isNew) {
       if (this.disabled.has(manifest.id)) {
@@ -168,9 +177,16 @@ export class PluginRegistry {
         // No persisted state yet, or it was enabled before: custom defaults to enabled.
         this.enabled.add(manifest.id);
       }
+    } else if (existing && existing.manifest.kind === "custom" && manifest.kind === "official" && !this.disabled.has(manifest.id)) {
+      // An official package taking over a restored custom id starts enabled unless explicitly disabled.
+      this.enabled.add(manifest.id);
     }
     this.persistEnabled();
-    this.notify();
+    if (!isNew && existing && (existing.manifest.kind === "custom" || manifest.kind === "custom")) {
+      // Keep persisted custom manifests in sync (e.g. drop a stale custom shadowed by an official id).
+      this.persistCustom();
+    }
+    if (notifyAfter) this.notify();
     return this.plugins.get(manifest.id) as OpenRhinoPlugin;
   }
 
@@ -181,23 +197,25 @@ export class PluginRegistry {
 
   /** Import + register a custom plug-in from JSON text (a `.json` file). Persisted across sessions. */
   importManifestJson(text: string): OpenRhinoPlugin {
-    const manifest = parsePluginManifestJson(text);
-    manifest.kind = "custom";
-    const plugin = this.register({ manifest });
-    this.enabled.add(manifest.id);
-    this.disabled.delete(manifest.id);
-    this.persistEnabled();
-    this.persistDisabled();
-    this.persistCustom();
-    this.notify();
-    return plugin;
+    return this.importCustomManifest(parsePluginManifestJson(text));
   }
 
   /** Import + register a custom plug-in from an already-parsed object. */
   importManifest(raw: unknown): OpenRhinoPlugin {
-    const manifest = normalizePluginManifest(raw);
+    return this.importCustomManifest(normalizePluginManifest(raw));
+  }
+
+  private importCustomManifest(manifest: PluginManifest): OpenRhinoPlugin {
+    const existing = this.plugins.get(manifest.id);
+    if (existing?.manifest.kind === "official") {
+      // A custom import must never shadow a bundled official plug-in. Fail loudly instead of
+      // silently returning the official one, which would make the UI report a false success.
+      throw new Error(
+        `Cannot import plug-in "${manifest.id}": the id is already used by the official plug-in "${existing.manifest.name}".`,
+      );
+    }
     manifest.kind = "custom";
-    const plugin = this.register({ manifest });
+    const plugin = this.registerInternal({ manifest }, false);
     this.enabled.add(manifest.id);
     this.disabled.delete(manifest.id);
     this.persistEnabled();
@@ -211,7 +229,7 @@ export class PluginRegistry {
   unregister(id: string): boolean {
     const existing = this.plugins.get(id);
     if (!existing || existing.manifest.kind === "official") return false;
-    if (this.enabled.has(id)) existing.onDisable?.();
+    if (this.enabled.has(id)) this.invokeHook(existing.onDisable);
     this.plugins.delete(id);
     this.enabled.delete(id);
     this.disabled.delete(id);
@@ -256,7 +274,7 @@ export class PluginRegistry {
     this.persistDisabled();
     if (!this.enabled.has(id)) {
       this.enabled.add(id);
-      plugin.onEnable?.();
+      this.invokeHook(plugin.onEnable);
       this.persistEnabled();
       this.notify();
     }
@@ -271,15 +289,16 @@ export class PluginRegistry {
     this.persistDisabled();
     if (this.enabled.has(id)) {
       this.enabled.delete(id);
-      plugin.onDisable?.();
+      this.invokeHook(plugin.onDisable);
       this.persistEnabled();
       this.notify();
     }
     return true;
   }
 
-  /** Hot-toggle a plug-in; returns the new enabled state. */
+  /** Hot-toggle a plug-in; returns the new enabled state (false for unknown ids). */
   toggle(id: string): boolean {
+    if (!this.plugins.has(id)) return false;
     if (this.isEnabled(id)) {
       this.disable(id);
       return false;
@@ -304,9 +323,24 @@ export class PluginRegistry {
     return { plugins: this.list(), enabledIds: this.enabledIds() };
   }
 
+  private invokeHook(hook?: () => void): void {
+    if (!hook) return;
+    try {
+      hook();
+    } catch {
+      // Lifecycle hooks must not corrupt registry state or persistence.
+    }
+  }
+
   private notify(): void {
     const snap = this.snapshot();
-    for (const listener of [...this.listeners]) listener(snap);
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(snap);
+      } catch {
+        // One misbehaving subscriber must not stop the others or break the toggle.
+      }
+    }
   }
 
   // -- persistence -------------------------------------------------------
@@ -347,7 +381,11 @@ export class PluginRegistry {
               const manifest = normalizePluginManifest(item);
               manifest.kind = "custom";
               this.plugins.set(manifest.id, { manifest });
-              if (!this.restoredEnabledIds || this.restoredEnabledIds.has(manifest.id)) {
+              if (
+                !this.disabled.has(manifest.id) &&
+                (!this.restoredEnabledIds || this.restoredEnabledIds.has(manifest.id))
+              ) {
+                // An explicit disable always wins over a stale enabled entry.
                 this.enabled.add(manifest.id);
               }
             } catch {

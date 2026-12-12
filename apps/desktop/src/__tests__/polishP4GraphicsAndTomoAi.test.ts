@@ -22,12 +22,8 @@ import {
 } from "../ai/tomoAiEngine";
 import type { TomoAiPlan, TomoSkill } from "../ai/tomoAiEngine";
 
-import { SHOWCASE_GALLERY_ITEMS } from "../components/ShowcaseGalleryModal";
-
 // @ts-expect-error -- Vite ?raw import
 import rawOptionsModal from "../components/RhinoOptionsModal.tsx?raw";
-// @ts-expect-error -- Vite ?raw import
-import rawGalleryModal from "../components/ShowcaseGalleryModal.tsx?raw";
 // @ts-expect-error -- Vite ?raw import
 import rawAiPanel from "../components/RhinoAIPanel.tsx?raw";
 
@@ -244,7 +240,7 @@ describe("Wave P4G — TOMO AI (MikiRhino)", () => {
 
   it("plans the 15-minute city showcase from Chinese text", () => {
     const text = planText(planTomoAiLocal("15分钟城市"));
-    expect(text).toMatch(/ShowcaseFifteenMinDistrict|District|城市|urban|City/i);
+    expect(text).toMatch(/TodMasterplan|District|城市|urban|City/i);
   });
 
   it("generates 6+ box/rotate commands for a 6-storey twisted tower", () => {
@@ -283,29 +279,12 @@ describe("Wave P4G — TOMO AI (MikiRhino)", () => {
 });
 
 /* ------------------------------------------------------------------ */
-/* 3. Showcase gallery, branding & React hooks safety                  */
+/* 3. Branding & React hooks safety                                    */
 /* ------------------------------------------------------------------ */
 
-describe("Wave P4G — showcase, branding & hooks safety", () => {
-  it("exposes 20 unique showcase items with complete bilingual metadata", () => {
-    expect(SHOWCASE_GALLERY_ITEMS).toHaveLength(20);
-    const ids = SHOWCASE_GALLERY_ITEMS.map((item) => item.id);
-    expect(new Set(ids).size).toBe(20);
-    for (const item of SHOWCASE_GALLERY_ITEMS) {
-      expect(item.titleZh, item.id).toBeTruthy();
-      expect(item.titleEn, item.id).toBeTruthy();
-      expect(item.descZh, item.id).toBeTruthy();
-      expect(item.descEn, item.id).toBeTruthy();
-      expect(item.category, item.id).toBeTruthy();
-    }
-  });
-
+describe("Wave P4G — branding & hooks safety", () => {
   it("uses no React hooks after the early return in RhinoOptionsModal", () => {
     expect(hooksAfterEarlyReturn(rawOptionsModal)).toEqual([]);
-  });
-
-  it("uses no React hooks after the early return in ShowcaseGalleryModal", () => {
-    expect(hooksAfterEarlyReturn(rawGalleryModal)).toEqual([]);
   });
 
   it("exposes graphics quality presets, LOD, clouds and UI scale controls", () => {

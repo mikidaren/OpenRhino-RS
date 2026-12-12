@@ -2,8 +2,7 @@
  * Flagship showcases (new built-in ids: `tidal_hall`, `sky_terraces`).
  *
  * Runtime regression tests only: both graphs are evaluated with the real
- * browser evaluator (`evaluateGraphLocal`), gallery registration is checked
- * through the exported `SHOWCASE_GALLERY_ITEMS`, and slider behaviour is
+ * browser evaluator (`evaluateGraphLocal`), and slider behaviour is
  * proven by mutating graph parameters and re-evaluating — no source-text
  * assertions. Slider nodes are discovered from the graph wires at runtime,
  * so the tests do not depend on internal node ids or labels.
@@ -11,9 +10,8 @@
 import { describe, expect, it } from "vitest";
 import { fv } from "../core/blueprint/catalog";
 import { evaluateGraphLocal } from "../core/blueprint/localEval";
-import { getShowcaseBlueprint } from "../core/blueprint/showcase";
-import type { ShowcaseId } from "../core/blueprint/showcase";
-import { SHOWCASE_GALLERY_ITEMS } from "../components/ShowcaseGalleryModal";
+import { getShowcaseBlueprint } from "./fixtures/legacyGraphs";
+import type { ShowcaseId } from "./fixtures/legacyGraphs";
 import type {
   BlueprintGraph,
   EvaluationResult,
@@ -263,36 +261,10 @@ function graphWithSliderValue(graph: BlueprintGraph, sliderId: string, value: nu
 }
 
 /* ------------------------------------------------------------------ */
-/* Registry: new ids added, originals untouched                        */
+/* Blueprint registry: new ids added, originals untouched              */
 /* ------------------------------------------------------------------ */
 
-describe("flagship showcases — gallery registry", () => {
-  it("exposes exactly 20 unique gallery items: the 18 originals plus tidal_hall and sky_terraces", () => {
-    expect(SHOWCASE_GALLERY_ITEMS).toHaveLength(20);
-    const ids = SHOWCASE_GALLERY_ITEMS.map((item) => item.id);
-    expect(new Set(ids).size).toBe(20);
-    for (const original of ORIGINAL_SHOWCASE_IDS) {
-      expect(ids, `original showcase "${original}" must remain in the gallery`).toContain(original);
-    }
-    for (const flagship of NEW_SHOWCASE_IDS) {
-      expect(ids, `new showcase "${flagship}" must be registered in the gallery`).toContain(flagship);
-    }
-  });
-
-  it("gives both flagship gallery items complete bilingual metadata", () => {
-    for (const id of NEW_SHOWCASE_IDS) {
-      const item = SHOWCASE_GALLERY_ITEMS.find((candidate) => candidate.id === id);
-      expect(item, `gallery item "${id}"`).toBeDefined();
-      expect(item!.titleZh, id).toBeTruthy();
-      expect(item!.titleEn, id).toBeTruthy();
-      expect(item!.descZh, id).toBeTruthy();
-      expect(item!.descEn, id).toBeTruthy();
-      expect(item!.category, id).toBeTruthy();
-      expect(item!.tags.length, id).toBeGreaterThan(0);
-      expect(item!.tags.every((tag) => tag.trim().length > 0), id).toBe(true);
-    }
-  });
-
+describe("flagship showcases — blueprint registry", () => {
   it("keeps every original showcase blueprint resolvable via getShowcaseBlueprint", () => {
     expect(ORIGINAL_SHOWCASE_IDS).toHaveLength(18);
     for (const id of ORIGINAL_SHOWCASE_IDS) {

@@ -11,8 +11,8 @@ import {
   toggleSmartPoint,
 } from "../viewport/smartTrack";
 import type { Pt, SmartPoint } from "../viewport/smartTrack";
-import { getShowcaseBlueprint } from "../core/blueprint/showcase";
-import type { ShowcaseId } from "../core/blueprint/showcase";
+import { getShowcaseBlueprint } from "./fixtures/legacyGraphs";
+import type { ShowcaseId } from "./fixtures/legacyGraphs";
 import { evaluateGraphLocal } from "../core/blueprint/localEval";
 
 /** Spec name for the pure-TS evaluator entry point. */

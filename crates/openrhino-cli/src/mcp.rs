@@ -10,7 +10,7 @@ use std::io::{self, BufRead, Write};
 use serde_json::{json, Map, Value};
 
 use crate::run;
-use crate::scene::{convert_file, inspect_path_with_sections, load_any, SceneDoc};
+use crate::scene::{convert_file, inspect_path_with_sections, SceneDoc};
 
 const SERVER_NAME: &str = "openrhino";
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -81,7 +81,6 @@ pub fn tools() -> Vec<Value> {
             "Inspect a scene, blueprint, STEP, IGES or OBJ file: counts, bbox, volume, area.",
             json!({
                 "path": {"type": "string"},
-                "freecad_cmd": {"type": "string"},
                 "sections": {"type": "array", "items": {"type": "number"}, "description": "Optional Z heights for cross-section silhouettes."},
             }),
             &["path"],
@@ -92,26 +91,8 @@ pub fn tools() -> Vec<Value> {
             json!({
                 "input_path": {"type": "string"},
                 "output_path": {"type": "string"},
-                "freecad_cmd": {"type": "string"},
             }),
             &["input_path", "output_path"],
-        ),
-        tool(
-            "openrhino_freecad_status",
-            "Detect whether FreeCAD is installed and where its executables live.",
-            json!({"freecad_cmd": {"type": "string"}}),
-            &[],
-        ),
-        tool(
-            "openrhino_freecad_sync",
-            "Write a scene to the FreeCAD live-sync STEP file and optionally launch the GUI.",
-            json!({
-                "path": {"type": "string", "description": "Scene .json (or CAD) file to sync."},
-                "freecad_cmd": {"type": "string"},
-                "launch": {"type": "boolean"},
-                "command": {"type": "string", "description": "Optional inline command string; uses the current scene when absent."},
-            }),
-            &["path"],
         ),
         tool(
             "openrhino_render",
@@ -126,7 +107,6 @@ pub fn tools() -> Vec<Value> {
                 "params": {"type": "object", "description": "Optional blueprint param overrides mapping param name (node id/label or node.param) to a number, e.g. {\"Width\": 5}. Blueprint .json inputs only."},
                 "bg": {"type": "string", "description": "dark (default) | light."},
                 "mode": {"type": "string", "description": "Rhino 9 display mode: shaded (default) | arctic | technical."},
-                "freecad_cmd": {"type": "string"},
             }),
             &["input_path", "output_path"],
         ),
@@ -149,7 +129,6 @@ pub fn tools() -> Vec<Value> {
                 "views": {"type": "string", "description": "perspective (default) | 4view | front | top | right."},
                 "bg": {"type": "string", "description": "dark (default) | light."},
                 "save_keyframes": {"type": "string", "description": "Optional directory for frame_start.png / frame_mid.png / frame_end.png."},
-                "freecad_cmd": {"type": "string"},
             }),
             &["input", "out"],
         ),
@@ -475,7 +454,7 @@ fn run_tool(name: &str, arguments: &Map<String, Value>) -> Value {
             };
             match inspect_path_with_sections(
                 std::path::Path::new(path),
-                arg(arguments, "freecad_cmd"),
+                None,
                 sections.as_deref(),
             ) {
                 Ok(value) => tool_ok(&value),
@@ -494,50 +473,10 @@ fn run_tool(name: &str, arguments: &Map<String, Value>) -> Value {
             match convert_file(
                 std::path::Path::new(input),
                 std::path::Path::new(output),
-                arg(arguments, "freecad_cmd"),
+                None,
             ) {
                 Ok(value) => tool_ok(&value),
                 Err(err) => tool_error(&err),
-            }
-        }
-        "openrhino_freecad_status" => {
-            let mut cli = vec!["freecad".to_string(), "status".to_string(), "--json".to_string()];
-            if let Some(cmd) = arg(arguments, "freecad_cmd") {
-                cli.push("--freecad-cmd".to_string());
-                cli.push(cmd.to_string());
-            }
-            match run(&cli) {
-                Ok(value) => tool_ok(&value),
-                Err(err) => tool_error(&err),
-            }
-        }
-        "openrhino_freecad_sync" => {
-            let path = match arg(arguments, "path") {
-                Some(path) => path,
-                None => return tool_error("openrhino_freecad_sync needs a 'path'"),
-            };
-            let custom = arg(arguments, "freecad_cmd");
-            let mut doc = match load_any(std::path::Path::new(path), custom) {
-                Ok(doc) => doc,
-                Err(err) => return tool_error(&err),
-            };
-            if let Some(command) = arg(arguments, "command") {
-                if let Err(err) = doc.apply_command(command) {
-                    return tool_error(&err);
-                }
-            }
-            let report = openrhino_freecad::sync_to_freecad(
-                &doc.meshes,
-                &doc.curves,
-                custom,
-                arguments
-                    .get("launch")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
-            );
-            match serde_json::to_value(report) {
-                Ok(value) => tool_ok(&value),
-                Err(err) => tool_error(&err.to_string()),
             }
         }
         "openrhino_render" => {
@@ -591,11 +530,7 @@ fn run_tool(name: &str, arguments: &Map<String, Value>) -> Value {
                 cli.push("--views".to_string());
                 cli.push(crate::normalize_view_alias(text));
             }
-            for (key, flag) in [
-                ("bg", "--bg"),
-                ("mode", "--mode"),
-                ("freecad_cmd", "--freecad-cmd"),
-            ] {
+            for (key, flag) in [("bg", "--bg"), ("mode", "--mode")] {
                 if let Some(text) = arg(arguments, key) {
                     cli.push(flag.to_string());
                     cli.push(text.to_string());
@@ -677,7 +612,7 @@ fn run_tool(name: &str, arguments: &Map<String, Value>) -> Value {
                 bg,
                 std::path::Path::new(&out),
                 save_keyframes.as_deref().map(std::path::Path::new),
-                arg(arguments, "freecad_cmd"),
+                None,
             ) {
                 Ok(value) => tool_ok(&value),
                 Err(err) => tool_error(&err),
@@ -843,7 +778,7 @@ mod tests {
     }
 
     #[test]
-    fn tools_list_exposes_all_nine_tools() {
+    fn tools_list_exposes_all_seven_tools() {
         let id = json!(2);
         let response = call(id.clone(), "tools/list", json!({}));
         let result = assert_valid(&response, &id);
@@ -861,8 +796,6 @@ mod tests {
                 "openrhino_cmd",
                 "openrhino_inspect",
                 "openrhino_convert",
-                "openrhino_freecad_status",
-                "openrhino_freecad_sync",
                 "openrhino_render",
                 "openrhino_animate",
             ]

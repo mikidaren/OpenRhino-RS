@@ -9,7 +9,6 @@ import {
   MousePointer2,
   Save,
   Settings,
-  SquareDashed,
   X,
 } from "lucide-react";
 import type { DisplayMode, ViewportLayout } from "../types/blueprint";
@@ -35,7 +34,6 @@ export interface RhinoTopToolbarProps {
   viewportLayout: ViewportLayout;
   gumballEnabled: boolean;
   onRunCommand: (cmd: string) => void;
-  onOpenFreeCad: () => void;
   onOpenShortcuts: () => void;
   /** Opens the Rhino Options dialog (Ctrl+,). Falls back to running
       the `Options` command when omitted. */
@@ -107,7 +105,6 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
     viewportLayout,
     gumballEnabled,
     onRunCommand,
-    onOpenFreeCad,
     onOpenShortcuts,
     onOpenOptions,
     language,
@@ -200,19 +197,6 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
           >
             <FolderOpen size={11} />
             {tr("topbar.open", "Open")}
-          </button>
-          <button
-            type="button"
-            className="rhino-ribbon-btn rhino-ribbon-btn--freecad"
-            title={tr("topbar.freecadBridgeTitle", "Open the FreeCAD Live Bridge")}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onOpenFreeCad();
-            }}
-            style={{ padding: "2px 7px", fontSize: 11, flexShrink: 0, whiteSpace: "nowrap" }}
-          >
-            <SquareDashed size={11} />
-            {tr("topbar.freecadBridge", "FreeCAD Bridge")}
           </button>
           <button
             type="button"

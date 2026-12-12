@@ -756,12 +756,6 @@ export function buildCatalog(): NodeSpec[] {
       [inp("exec", "Exec"), inp("path", "String", sv(""))],
       [outp("exec", "Exec")],
     ),
-    spec(
-      "freecad.sync", "FreeCAD Sync", "FreeCAD", false,
-      "Executes: requests a live sync of the built geometry to FreeCAD.",
-      [inp("exec", "Exec"), inp("enabled", "Bool", bv(true))],
-      [outp("exec", "Exec")],
-    ),
     /* ================================================================= */
     /* R6-1e: the remaining Rust catalog nodes (exact-kernel-only pins   */
     /* such as NurbsCurve/NurbsSurface/Brep outputs are omitted; Brep    */
@@ -3310,7 +3304,7 @@ function presetGraph(
 export function buildPresets(): BlueprintGraph[] {
   const tower = presetGraph(
     "Twisted Parametric Tower",
-    "Parametric twisted loft tower with a structural core and plinth, synced to FreeCAD.",
+    "Parametric twisted loft tower with a structural core and plinth.",
     [
       presetNode("event", "event.on_build", [0, 120], null, {}),
       presetNode("sequence", "flow.sequence", [260, 120], null, {}),
@@ -3348,14 +3342,12 @@ export function buildPresets(): BlueprintGraph[] {
       presetNode("vp_plinth", "output.viewport", [860, 760], "Plinth", {
         name: sv("Plinth"), layer: sv("Architecture"), r: iv(160), g: iv(160), b: iv(155),
       }),
-      presetNode("freecad_sync", "freecad.sync", [1120, 760], null, { enabled: bv(true) }),
     ],
     [
       presetWire("w1", "event", "exec", "sequence", "exec"),
       presetWire("w2", "sequence", "then_0", "vp_tower", "exec"),
       presetWire("w3", "sequence", "then_1", "vp_core", "exec"),
       presetWire("w4", "sequence", "then_2", "vp_plinth", "exec"),
-      presetWire("w5", "vp_plinth", "exec", "freecad_sync", "exec"),
       presetWire("w6", "tower_height", "value", "tower", "height"),
       presetWire("w7", "twist_deg", "value", "tower", "twist_deg"),
       presetWire("w8", "floors", "value", "tower", "floors"),
@@ -3409,8 +3401,8 @@ export function buildPresets(): BlueprintGraph[] {
   );
 
   const flange = presetGraph(
-    "Mechanical Flange (FreeCAD Ready)",
-    "Flange body with a polar bolt pattern, ready to sync to FreeCAD.",
+    "Mechanical Flange",
+    "Flange body with a polar bolt pattern.",
     [
       presetNode("event", "event.on_build", [0, 120], null, {}),
       presetNode("sequence", "flow.sequence", [260, 120], null, {}),
@@ -3436,13 +3428,11 @@ export function buildPresets(): BlueprintGraph[] {
       presetNode("vp_bolts", "output.viewport", [1400, 640], "BoltPattern", {
         name: sv("BoltPattern"), layer: sv("Mechanical"), r: iv(185), g: iv(150), b: iv(70),
       }),
-      presetNode("freecad_sync", "freecad.sync", [1660, 640], null, { enabled: bv(true) }),
     ],
     [
       presetWire("w1", "event", "exec", "sequence", "exec"),
       presetWire("w2", "sequence", "then_0", "vp_body", "exec"),
       presetWire("w3", "sequence", "then_1", "vp_bolts", "exec"),
-      presetWire("w4", "vp_bolts", "exec", "freecad_sync", "exec"),
       presetWire("w5", "flange", "geometry", "merge_body", "a"),
       presetWire("w6", "hub", "geometry", "merge_body", "b"),
       presetWire("w7", "merge_body", "geometry", "vp_body", "geometry"),

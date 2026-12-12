@@ -66,6 +66,7 @@ import {
   twistMesh,
 } from "../geometry/meshBuilders";
 import { transformMeshLocal } from "../geometry/localOps";
+import { meshCsg } from "../geometry/meshCsg";
 import {
   cloneSubDCage,
   createSubDBoxCage,
@@ -1447,33 +1448,8 @@ function filterTrianglesByBBoxLocal(
 function booleanFallbackLocal(
   a: TriMeshData, b: TriMeshData, op: "union" | "difference" | "intersection",
 ): TriMeshData {
-  if (op === "union") {
-    const merged = mergeMeshes([a, b]);
-    merged.color = [...a.color] as [number, number, number];
-    if (a.name) merged.name = a.name;
-    copyPbrLocal(a, merged);
-    return merged;
-  }
-  const bboxA = meshBBoxLocal(a);
-  const bboxB = meshBBoxLocal(b);
-  if (op === "difference") {
-    if (!bboxB) return cloneMesh(a);
-    return filterTrianglesByBBoxLocal(a, bboxB, false);
-  }
-  if (!bboxA || !bboxB) {
-    const mesh = emptyMeshData(a.name);
-    mesh.color = [...a.color] as [number, number, number];
-    copyPbrLocal(a, mesh);
-    return mesh;
-  }
-  const merged = mergeMeshes([
-    filterTrianglesByBBoxLocal(a, bboxB, true),
-    filterTrianglesByBBoxLocal(b, bboxA, true),
-  ]);
-  merged.color = [...a.color] as [number, number, number];
-  if (a.name) merged.name = a.name;
-  copyPbrLocal(a, merged);
-  return merged;
+  const meshOp = op === "union" ? "Union" : op === "difference" ? "Difference" : "Intersection";
+  return meshCsg(meshOp, a, b);
 }
 
 function clipPolygonByPlaneLocal(
@@ -5448,7 +5424,10 @@ class BrowserEvaluator {
         break;
       }
       case "freecad.sync":
-        if (this.bool(node, "enabled")) this.freecadSyncRequested = true;
+        this.diagnose(
+          node.id, "warning",
+          "Node 'freecad.sync' is retired and has been removed from the catalog; FreeCAD sync is no longer supported and will not run. Remove this node from legacy graphs.",
+        );
         this.followExec(node.id, "exec");
         break;
       case "output.nurbs_brep":

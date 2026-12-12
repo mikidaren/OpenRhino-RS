@@ -2,28 +2,19 @@
 //!
 //! Thin command layer over the pure-Rust crates: `openrhino-blueprint`
 //! (catalog / presets / graph evaluation), `openrhino-geom` (STEP / IGES /
-//! OBJ IO) and `openrhino-freecad` (FreeCAD detection, live sync, CAD import
-//! and macro installation). All geometry work stays in those crates; this
-//! module only marshals arguments, resolves export paths and maps errors to
-//! strings the TypeScript bridge can display.
+//! OBJ IO) and the other native Rust CAD crates. All geometry work stays in
+//! those crates; this module only marshals arguments, resolves export paths
+//! and maps errors to strings the TypeScript bridge can display. There is
+//! no external CAD application integration or fallback: formats without a
+//! native Rust importer are rejected with an error.
 
 use std::path::{Path, PathBuf};
 
 use openrhino_blueprint::{
     evaluate_graph, node_catalog, preset_blueprints, BlueprintGraph, EvaluationResult, NodeSpec,
 };
-use openrhino_freecad::{
-    detect_freecad, import_via_freecad, install_live_sync_macro, sync_to_freecad, FreeCadInstall,
-    SyncReport,
-};
 use openrhino_geom::drafting_r6::{export_make2d_svg, make_2d_projection, Make2DView};
 use openrhino_geom::{io, push_pull_face_region, shrink_wrap_meshes, Curve, TriMesh};
-
-/// Normalize an optional string argument from the frontend: blank or
-/// whitespace-only values become `None`.
-fn optional_str(value: Option<String>) -> Option<String> {
-    value.filter(|s| !s.trim().is_empty())
-}
 
 /// Resolve an export destination requested by the frontend.
 ///
@@ -216,6 +207,9 @@ fn make2d_svg(
 
 #[tauri::command]
 fn import_cad(path: String, custom_freecad_path: Option<String>) -> Result<Vec<TriMesh>, String> {
+    // Legacy argument retained only for frontend compatibility; ignored.
+    // Import is native Rust only, with no external fallback.
+    let _ = custom_freecad_path;
     let trimmed = path.trim();
     if trimmed.is_empty() {
         return Err("Import path is empty.".to_string());
@@ -225,8 +219,8 @@ fn import_cad(path: String, custom_freecad_path: Option<String>) -> Result<Vec<T
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
-    // Native pure-Rust importers first; FreeCAD is the fallback for
-    // formats (or files) the native readers cannot handle.
+    // Native pure-Rust importers only. Unsupported formats, and files the
+    // native readers cannot handle, are rejected below with an error.
     match extension.as_str() {
         "obj" => return io::import_obj(file_path).map_err(|e| e.to_string()),
         "stl" => return io::import_stl(file_path).map_err(|e| e.to_string()),
@@ -276,6 +270,9 @@ fn import_cad(path: String, custom_freecad_path: Option<String>) -> Result<Vec<T
                     return Ok(meshes);
                 }
             }
+            return Err(format!(
+                "Failed to import STEP file '{trimmed}' with the native Rust importers: no geometry could be read."
+            ));
         }
         "iges" | "igs" => {
             if let Ok((meshes, _curves)) = io::import_iges(file_path) {
@@ -283,11 +280,20 @@ fn import_cad(path: String, custom_freecad_path: Option<String>) -> Result<Vec<T
                     return Ok(meshes);
                 }
             }
+            return Err(format!(
+                "Failed to import IGES file '{trimmed}' with the native Rust importer: no geometry could be read."
+            ));
         }
         _ => {}
     }
-    let custom = optional_str(custom_freecad_path);
-    import_via_freecad(file_path, custom.as_deref()).map_err(|e| e.to_string())
+    let extension_display = if extension.is_empty() {
+        "<none>".to_string()
+    } else {
+        format!(".{extension}")
+    };
+    Err(format!(
+        "Unsupported CAD import format '{extension_display}' for '{trimmed}': no native Rust importer is available and no external fallback is used."
+    ))
 }
 
 #[tauri::command]
@@ -307,35 +313,6 @@ fn import_step_nurbs_summary(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn freecad_status(custom_path: Option<String>) -> FreeCadInstall {
-    let custom = optional_str(custom_path);
-    detect_freecad(custom.as_deref())
-}
-
-#[tauri::command]
-fn freecad_sync(
-    meshes: Vec<TriMesh>,
-    curves: Vec<Curve>,
-    custom_path: Option<String>,
-    launch_gui: bool,
-) -> SyncReport {
-    let custom = optional_str(custom_path);
-    sync_to_freecad(&meshes, &curves, custom.as_deref(), launch_gui)
-}
-
-#[tauri::command]
-fn freecad_boolean(
-    op: openrhino_freecad::BooleanOp,
-    a: TriMesh,
-    b: TriMesh,
-    custom_path: Option<String>,
-) -> Result<TriMesh, String> {
-    let custom = optional_str(custom_path);
-    openrhino_freecad::boolean_via_freecad(op, &a, &b, custom.as_deref())
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 fn push_pull_mesh(
     mesh: TriMesh,
     triangle_indices: Vec<usize>,
@@ -343,13 +320,6 @@ fn push_pull_mesh(
     extrude_walls: bool,
 ) -> TriMesh {
     push_pull_face_region(&mesh, &triangle_indices, distance, extrude_walls)
-}
-
-#[tauri::command]
-fn install_freecad_macro(custom_macro_dir: Option<String>) -> Result<String, String> {
-    let custom = optional_str(custom_macro_dir);
-    let installed = install_live_sync_macro(custom.as_deref()).map_err(|e| e.to_string())?;
-    Ok(installed.to_string_lossy().into_owned())
 }
 
 #[tauri::command]
@@ -405,10 +375,6 @@ pub fn run() {
             make2d_svg,
             import_cad,
             import_step_nurbs_summary,
-            freecad_status,
-            freecad_sync,
-            freecad_boolean,
-            install_freecad_macro,
             push_pull_mesh,
             cad_inspect_dxf,
             cad_import_dxf,

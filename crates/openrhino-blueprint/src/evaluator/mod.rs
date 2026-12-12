@@ -283,7 +283,6 @@ struct Evaluator<'a> {
     nurbs_curves: Vec<NurbsCurve>,
     exec_steps: usize,
     exec_limit_reported: bool,
-    freecad_sync_requested: bool,
     step_export_path: Option<String>,
 }
 
@@ -330,7 +329,6 @@ impl<'a> Evaluator<'a> {
             nurbs_curves: Vec::new(),
             exec_steps: 0,
             exec_limit_reported: false,
-            freecad_sync_requested: false,
             step_export_path: None,
         }
     }
@@ -440,6 +438,15 @@ impl<'a> Evaluator<'a> {
                 return PinValue::Float(0.0);
             }
         };
+        // Retired legacy node: old graphs may still contain it. Treat it
+        // as a no-op passthrough (no diagnostic, no sync request) rather
+        // than an unknown kind, so such graphs keep loading/evaluating.
+        if node.kind == "freecad.sync" {
+            if let Some(value) = node.params.get(pin_id) {
+                return value.clone();
+            }
+            return PinValue::Exec;
+        }
         let spec = match self.spec_clone(&node.kind) {
             Some(s) => s,
             None => {
@@ -634,10 +641,10 @@ impl<'a> Evaluator<'a> {
                 }
                 self.follow_exec(&node.id, "exec");
             }
+            // Retired legacy node (removed from the visible catalog):
+            // no-op passthrough for old graphs — downstream exec still
+            // runs, but no sync is ever requested.
             "freecad.sync" => {
-                if self.in_bool(&node, "enabled") {
-                    self.freecad_sync_requested = true;
-                }
                 self.follow_exec(&node.id, "exec");
             }
             "input.float_slider"
@@ -1243,7 +1250,8 @@ pub fn evaluate_graph(graph: &BlueprintGraph) -> EvaluationResult {
         diagnostics: evaluator.diagnostics,
         timings: evaluator.timings,
         total_duration_ms: started.elapsed().as_secs_f64() * 1000.0,
-        freecad_sync_requested: evaluator.freecad_sync_requested,
+        // Legacy field: the retired `freecad.sync` node never requests a sync.
+        freecad_sync_requested: false,
         step_export_path: evaluator.step_export_path,
         nurbs_solids: evaluator.nurbs_solids,
         nurbs_curves: evaluator.nurbs_curves,
@@ -1327,7 +1335,7 @@ mod tests {
         assert!(has_mesh(&result, "TowerFacade"));
         assert!(has_mesh(&result, "StructuralCore"));
         assert!(has_mesh(&result, "Plinth"));
-        assert!(result.freecad_sync_requested);
+        assert!(!result.freecad_sync_requested);
     }
 
     #[test]
@@ -1346,12 +1354,54 @@ mod tests {
     fn flange_preset_contents() {
         let graph = preset_blueprints()
             .into_iter()
-            .find(|g| g.name == "Mechanical Flange (FreeCAD Ready)")
+            .find(|g| g.name == "Mechanical Flange")
             .expect("flange preset");
         let result = assert_preset_ok(&graph);
         assert!(has_mesh(&result, "FlangeBody"));
         assert!(has_mesh(&result, "BoltPattern"));
-        assert!(result.freecad_sync_requested);
+        assert!(!result.freecad_sync_requested);
+    }
+
+    #[test]
+    fn legacy_freecad_sync_node_is_noop_passthrough() {
+        // Old graphs may still contain the retired `freecad.sync` node:
+        // it must load, pass exec through to downstream nodes, produce
+        // no error, and never request a sync.
+        let graph = BlueprintGraph {
+            version: "1.0".to_string(),
+            name: "Legacy FreeCAD Test".to_string(),
+            description: "Legacy retired node passthrough".to_string(),
+            nodes: vec![
+                node("event", "event.on_build", vec![]),
+                node(
+                    "legacy_sync",
+                    "freecad.sync",
+                    vec![("enabled", PinValue::Bool(true))],
+                ),
+                node(
+                    "vp_after",
+                    "output.viewport",
+                    vec![
+                        (
+                            "geometry",
+                            PinValue::Geometry(make_box(2.0, 2.0, 2.0, Vec3::zero())),
+                        ),
+                        ("name", PinValue::String("AfterLegacy".to_string())),
+                    ],
+                ),
+            ],
+            wires: vec![
+                wire("w1", "event", "exec", "legacy_sync", "exec"),
+                wire("w2", "legacy_sync", "exec", "vp_after", "exec"),
+            ],
+        };
+        // Legacy graph load: JSON round-trip parses the retired kind.
+        let text = serde_json::to_string(&graph).unwrap();
+        let loaded: BlueprintGraph = serde_json::from_str(&text).unwrap();
+        let result = evaluate_graph(&loaded);
+        assert_no_errors(&result);
+        assert!(has_mesh(&result, "AfterLegacy"));
+        assert!(!result.freecad_sync_requested);
     }
 
     fn node(id: &str, kind: &str, params: Vec<(&str, PinValue)>) -> NodeInstance {

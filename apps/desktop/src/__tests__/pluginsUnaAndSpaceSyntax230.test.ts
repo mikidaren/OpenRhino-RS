@@ -19,7 +19,7 @@ import rawStatusBarSource from "../components/RhinoStatusBar.tsx?raw";
 import rawModalSource from "../components/PluginManagerModal.tsx?raw";
 import { buildCatalog, fv, iv } from "../core/blueprint/catalog";
 import { evaluateV9Node, V9_NODE_KINDS } from "../core/blueprint/v9Eval";
-import { getShowcaseBlueprint } from "../core/blueprint/showcase";
+import { getShowcaseBlueprint } from "./fixtures/legacyGraphs";
 import { evaluateGraphLocal } from "../core/blueprint/localEval";
 import type { CurveData, PinValue, TriMeshData } from "../types/blueprint";
 import {
@@ -776,8 +776,8 @@ describe("Q-24B App, status-bar and lazy modal wiring", () => {
 
   it("dynamically imports the plug-in modules from App commands", () => {
     expect(appSource).toContain('await import("./plugins/sdk")');
-    expect(appSource).toContain('await import("./plugins/mitUnaPlugin")');
-    expect(appSource).toContain('await import("./plugins/uclSpaceSyntaxPlugin")');
+    expect(appSource).toContain('import("./plugins/officialPlugins")');
+    expect(appSource).toContain("ensureOfficialPlugins");
     expect(appSource).toContain("sdk.pluginRegistry");
   });
 
@@ -789,15 +789,17 @@ describe("Q-24B App, status-bar and lazy modal wiring", () => {
     expect(handlerIdx).toBeLessThan(lazyIdx);
   });
 
-  it("routes every Q-24B command token in App (incl. showcases >= 4x)", () => {
+  it("routes every Q-24B command token in App but no showcase tokens (removed)", () => {
     for (const token of ["PlugInManager", "CommercialCluster", "UnaAnalyze", "CommercialFloorplan", "SpaceSyntaxVGA"]) {
       expect(appSource).toContain(token);
     }
-    expect(appSource.split("ShowcaseCommercialCluster").length - 1).toBeGreaterThanOrEqual(4);
-    expect(appSource.split("ShowcaseCommercialFloorplan").length - 1).toBeGreaterThanOrEqual(4);
+    expect(appSource.split("ShowcaseCommercialCluster").length - 1).toBe(0);
+    expect(appSource.split("ShowcaseCommercialFloorplan").length - 1).toBe(0);
+    expect(appSource).not.toContain("ShowcaseCommercialCluster");
+    expect(appSource).not.toContain("ShowcaseCommercialFloorplan");
     expect(appSource).toContain("插件管理器");
-    expect(appSource).toContain('"commercial_cluster"');
-    expect(appSource).toContain('"commercial_floorplan"');
+    expect(appSource).not.toContain('"commercial_cluster"');
+    expect(appSource).not.toContain('"commercial_floorplan"');
   });
 
   it("intercepts raw plug-in commands before catalog resolution", () => {
@@ -822,10 +824,10 @@ describe("Q-24B App, status-bar and lazy modal wiring", () => {
     expect(appSource).toContain("enabledPluginCount={enabledPluginCount}");
   });
 
-  it("modal offers generators, showcases and custom JSON import", () => {
+  it("modal offers generators and custom JSON import but no research showcase loader (removed)", () => {
     expect(modalSource).toContain("Generate Commercial Cluster");
     expect(modalSource).toContain("Generate Commercial Floorplan");
-    expect(modalSource).toContain("Load Research Showcase");
+    expect(modalSource).not.toContain("Load Research Showcase");
     expect(modalSource).toContain("Import Custom Plugin (.json)");
     expect(modalSource).toContain('accept=".json,application/json"');
     expect(modalSource).toContain("importManifestJson");
@@ -837,7 +839,7 @@ describe("Q-24B App, status-bar and lazy modal wiring", () => {
     expect(modalSource).toContain("ExternalLink");
     expect(modalSource).toContain("node:");
     expect(modalSource).toContain("cmd:");
-    expect(modalSource).toContain('import("../plugins/mitUnaPlugin")');
-    expect(modalSource).toContain('import("../plugins/uclSpaceSyntaxPlugin")');
+    expect(modalSource).toContain('import("../plugins/officialPlugins")');
+    expect(modalSource).toContain("ensureOfficialPlugins");
   });
 });

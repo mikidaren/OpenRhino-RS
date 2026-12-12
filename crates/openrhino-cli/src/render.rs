@@ -1306,7 +1306,7 @@ pub fn render_file(
     height: u32,
     views: &str,
     bg_raw: &str,
-    freecad_cmd: Option<&str>,
+    _legacy: Option<&str>,
 ) -> CliResult<Value> {
     render_file_with_mode(
         input,
@@ -1316,7 +1316,7 @@ pub fn render_file(
         views,
         bg_raw,
         RenderMode::Shaded,
-        freecad_cmd,
+        None,
     )
 }
 
@@ -1331,7 +1331,7 @@ pub fn render_file_with_mode(
     views: &str,
     bg_raw: &str,
     display_mode: RenderMode,
-    freecad_cmd: Option<&str>,
+    _legacy: Option<&str>,
 ) -> CliResult<Value> {
     render_file_with_mode_and_camera(
         input,
@@ -1341,7 +1341,7 @@ pub fn render_file_with_mode(
         views,
         bg_raw,
         display_mode,
-        freecad_cmd,
+        None,
         None,
         None,
     )
@@ -1360,7 +1360,7 @@ pub fn render_file_with_mode_and_camera(
     views: &str,
     bg_raw: &str,
     display_mode: RenderMode,
-    freecad_cmd: Option<&str>,
+    _legacy: Option<&str>,
     azimuth_deg: Option<f64>,
     elevation_deg: Option<f64>,
 ) -> CliResult<Value> {
@@ -1381,7 +1381,7 @@ pub fn render_file_with_mode_and_camera(
             "invalid render size {width}x{height}; expected 8..=8192 per side"
         ));
     }
-    let doc = load_any(input, freecad_cmd)?;
+    let doc = load_any(input, None)?;
     let triangle_count: usize = doc.meshes.iter().map(|m| m.indices.len() / 3).sum();
     let frame = render_image_with_camera(
         &doc.meshes,

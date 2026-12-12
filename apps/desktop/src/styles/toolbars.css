@@ -244,8 +244,6 @@
   border: 1px solid var(--line-strong); background: var(--bg-3); color: var(--text-1);
 }
 .rhino-ribbon-btn:hover { border-color: var(--accent); color: var(--text-0); }
-.rhino-ribbon-btn--freecad { border-color: rgba(234, 106, 60, 0.5); color: #ffb37a; background: rgba(234, 106, 60, 0.12); }
-.rhino-ribbon-btn--freecad:hover { border-color: var(--coral); color: #ffc9a8; }
 .rhino-ribbon-btn--shortcuts:hover { color: var(--gold); border-color: rgba(245, 200, 66, 0.5); }
 
 .rhino-top-toolbar__body, .rhino-ribbon__body {
@@ -895,7 +893,7 @@
 
 /* ==========================================================================
    Q-5B narrow-desktop overflow (1024px): menubar labels and ribbon
-   right-side actions (FreeCAD Bridge / Shortcuts / Options, display-mode
+   right-side actions (Shortcuts / Options, display-mode
    + layout + Gumball quick controls) must never shrink, truncate, or
    hard-clip offscreen. Both top bars are single-line horizontal scroll
    containers; every item is flex-shrink: 0 + white-space: nowrap, so
@@ -937,4 +935,38 @@
 .rhino-top-toolbar__quick-controls, .rhino-ribbon__quick-controls {
   flex-shrink: 0; white-space: nowrap;
 }
+
+/* ==========================================================================
+   Page horizontal-overflow containment: every top/bottom bar is capped at
+   the shell width (`min-width: 0`, never its min-content) and each strip
+   scrolls horizontally inside itself, so all controls stay reachable by
+   scrolling the bar instead of widening the document to ~1596px.
+   ========================================================================== */
+.command-bar, .rhino-menu-bar, .rhino-ribbon, .rhino-top-toolbar,
+.rhino-status-bar, .topbar, .app-header {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+.topbar, .app-header, .rhino-menu-bar,
+.app .bp-toolbar,
+.command-bar__row, .command-bar__chips,
+.rhino-top-toolbar__tab-strip, .rhino-ribbon__tab-strip,
+.rhino-top-toolbar__body, .rhino-ribbon__body, .rhino-ribbon__content,
+.rhino-status-bar__viewport-tabs,
+.rhino-status-bar__row, .rhino-status-bar__row--1, .rhino-status-bar__row--2 {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+/* The ribbon content is a flex item of the scrolling body: it must be
+   allowed to shrink to the body width (its own overflow then scrolls
+   the groups), despite the shrink-proof `> *` rule above. */
+.rhino-ribbon__body > .rhino-ribbon__content {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* Command input absorbs narrowing instead of forcing the row wider. */
+.command-bar__form { min-width: 0; }
 

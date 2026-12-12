@@ -15,19 +15,13 @@
  *     viewport immediately,
  *   - browser file downloads for STEP / IGES / OBJ exports,
  *   - OBJ import from http(s) URLs.
- * FreeCAD operations cannot work from a browser sandbox; they report that
- * honestly (status reports "not found", sync downloads the STEP file,
- * macro installation throws a descriptive error).
  */
 import { invoke } from "@tauri-apps/api/core";
 import type {
   BlueprintGraph,
-  BooleanOp,
   CurveData,
   EvaluationResult,
-  FreeCadInstall,
   NodeSpec,
-  SyncReport,
   TriMeshData,
 } from "../types/blueprint";
 /*
@@ -84,8 +78,6 @@ function loadCatalog(): Promise<typeof import("../core/blueprint/catalog")> {
   }
   return catalogPromise;
 }
-
-import { mergeMeshes } from "../core/geometry/meshBuilders";
 
 export {
   arrayMeshLinearLocal,
@@ -306,12 +298,10 @@ export const export3DM = export3dm;
 
 export async function importCad(
   path: string,
-  customFreecadPath?: string,
 ): Promise<TriMeshData[]> {
   if (isTauriRuntime()) {
     return invoke<TriMeshData[]>("import_cad", {
       path,
-      customFreecadPath: customFreecadPath ?? null,
     });
   }
   // Browser preview cannot read local files. It can, however, fetch an OBJ,
@@ -352,98 +342,10 @@ export async function importCad(
   );
 }
 
-export async function getFreeCadStatus(customPath?: string): Promise<FreeCadInstall> {
-  if (isTauriRuntime()) {
-    return invoke<FreeCadInstall>("freecad_status", {
-      customPath: customPath ?? null,
-    });
-  }
-  void customPath; // a browser cannot probe a local FreeCAD installation
-  return {
-    found: false,
-    freecad_cmd: null,
-    freecad_gui: null,
-    version: null,
-    macro_dir: null,
-  };
-}
-
-export async function syncToFreeCad(
-  meshes: TriMeshData[],
-  curves: CurveData[],
-  customPath?: string,
-  launchGui?: boolean,
-): Promise<SyncReport> {
-  if (isTauriRuntime()) {
-    return invoke<SyncReport>("freecad_sync", {
-      meshes,
-      curves,
-      customPath: customPath ?? null,
-      launchGui: launchGui ?? false,
-    });
-  }
-  void customPath;
-  void launchGui;
-  // Browser fallback: hand the STEP file to the user as a download, which
-  // they can open in FreeCAD manually.
-  const { downloadText, meshesToStep } = await loadCadIo();
-  const stepPath = downloadText("live_sync.step", meshesToStep(meshes, curves), "model/step");
-  return {
-    ok: true,
-    method: "browser_download",
-    step_path: stepPath,
-    message:
-      "Browser preview cannot drive a local FreeCAD session; " +
-      `downloaded "${stepPath}" instead — open it in FreeCAD manually, or use the desktop app for live sync.`,
-    stdout: "",
-    stderr: "",
-  };
-}
-
-export async function installFreeCadMacro(customMacroDir?: string): Promise<string> {
-  if (isTauriRuntime()) {
-    return invoke<string>("install_freecad_macro", {
-      customMacroDir: customMacroDir ?? null,
-    });
-  }
-  void customMacroDir;
-  throw new Error(
-    "Installing the OpenRhinoLiveSync.FCMacro requires the Tauri desktop app " +
-      "(a browser cannot write to the FreeCAD macro folder).",
-  );
-}
-
 export async function exportStl(meshes: TriMeshData[], path: string): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("export_stl", { meshes, path });
   }
   const { downloadText, ensureExtension, meshesToStl } = await loadCadIo();
   return downloadText(ensureExtension(path, ".stl"), meshesToStl(meshes), "model/stl");
-}
-
-export async function freecadBoolean(
-  op: BooleanOp,
-  a: TriMeshData,
-  b: TriMeshData,
-  customPath?: string,
-): Promise<TriMeshData> {
-  if (isTauriRuntime()) {
-    return invoke<TriMeshData>("freecad_boolean", {
-      op,
-      a,
-      b,
-      customPath: customPath ?? null,
-    });
-  }
-  void customPath;
-  if (op === "Union") {
-    const merged = mergeMeshes([a, b], a.name || b.name || "BooleanUnion");
-    merged.name = a.name && b.name ? `${a.name} ∪ ${b.name}` : merged.name;
-    return merged;
-  }
-  throw new Error(
-    `Boolean ${op} needs the FreeCAD kernel: run the Tauri desktop app (FreeCAD Live Bridge) — ` +
-      "the browser preview can only merge meshes for Union and cannot compute a true " +
-      `${op} solid.`,
-  );
 }

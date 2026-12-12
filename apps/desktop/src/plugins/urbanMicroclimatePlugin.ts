@@ -879,7 +879,7 @@ export const URBAN_MICROCLIMATE_MANIFEST: UrbanMicroclimateManifest = {
   description:
     "145-patch Tregenza sky dome, annual solar radiation, urban wind canyon, UTCI thermal comfort, and solar-envelope courtyard synthesis.",
   kind: "official",
-  commands: ["SolarRadiation", "WindCanyon", "SolarCourtyard", "ShowcaseSolarCourtyard"],
+  commands: ["SolarRadiation", "WindCanyon", "SolarCourtyard"],
   nodes: [...URBAN_MICROCLIMATE_NODE_KINDS],
   nodeKinds: [...URBAN_MICROCLIMATE_NODE_KINDS],
   referenceUrl: "https://www.ladybug.tools/",

@@ -341,7 +341,7 @@ pub fn animate_blueprint(
     bg: Bg,
     out: &Path,
     save_keyframes: Option<&Path>,
-    freecad_cmd: Option<&str>,
+    _legacy: Option<&str>,
 ) -> CliResult<Value> {
     let frame_count = frames.clamp(2, 180);
     let fps = fps.clamp(1, 50);
@@ -371,7 +371,7 @@ pub fn animate_blueprint(
     }
 
     let source = if param_ramps.is_empty() {
-        AnimSource::Static(load_any(input, freecad_cmd)?.meshes)
+        AnimSource::Static(load_any(input, None)?.meshes)
     } else {
         AnimSource::Blueprint(load_blueprint_graph(input)?)
     };

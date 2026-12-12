@@ -19,8 +19,6 @@ const en: Record<string, string> = {
   "common.close": "Close",
   "common.delete": "Delete",
   "language": "Language",
-  "topbar.freecadBridge": "FreeCAD Bridge",
-  "topbar.freecadBridgeTitle": "Open the FreeCAD Live Bridge",
   "topbar.shortcuts": "Shortcuts",
   "topbar.shortcutsTitle": "Keyboard shortcuts cheat sheet",
   "topbar.options": "Options",
@@ -77,7 +75,6 @@ const en: Record<string, string> = {
   "ribbon.tab.Render": "Render",
   "ribbon.tab.Display": "Display",
   "ribbon.tab.New in V9": "AI & Lab",
-  "ribbon.tab.FreeCAD": "FreeCAD",
   "ribbon.tab.Blueprint": "Blueprint",
   "ribbon.tabTitleSuffix": "tab",
   "ribbon.group.create": "Create",
@@ -99,8 +96,6 @@ const en: Record<string, string> = {
   "ribbon.group.displaymode": "Display Mode",
   "ribbon.group.rendercapture": "Render & Capture",
   "ribbon.group.aids": "Aids",
-  "ribbon.group.freecadbridge": "FreeCAD Bridge",
-  "ribbon.group.exactboolean": "Exact Boolean",
   "ribbon.group.graph": "Graph",
   "ribbon.group.editsurface": "Edit Surface",
   "ribbon.group.edge": "Edge",
@@ -249,7 +244,6 @@ const en: Record<string, string> = {
   "options.section.modeling": "Modeling Aids",
   "options.section.aliases": "Aliases",
   "options.section.keyboard": "Keyboard",
-  "options.section.freecad": "FreeCAD Bridge",
   // units
   "options.units.title": "Document Units",
   "options.units.system": "Unit system",
@@ -378,11 +372,6 @@ const en: Record<string, string> = {
   "options.keyboard.desc.aliasesMirror": "Mirror · Scale · Scale1D (aliases)",
   "options.keyboard.desc.arrays": "Linear / polar arrays",
   "options.keyboard.desc.gumballDrag": "Move / rotate / scale selection (F10 on)",
-  // freecad
-  "options.freecad.title": "FreeCAD Bridge",
-  "options.freecad.path": "FreeCADCmd.exe path",
-  "options.freecad.autoSync": "Auto-sync on Blueprint compile",
-  "options.freecad.hint": "Override path is used by the FreeCAD Live Bridge probe and sync. Leave empty to auto-detect FreeCADCmd.exe on PATH / standard install locations.",
 
   // ---- ArchInspector ----
   "arch.identity": "Identity Data",
@@ -508,22 +497,10 @@ const en: Record<string, string> = {
   "status.repeatTitlePrefix": "Repeat",
   "status.noCommand": "No command run yet",
 
-  // ---- middle-mouse popup / FreeCAD modal / blueprint canvas ----
+  // ---- middle-mouse popup / blueprint canvas ----
   "middleMouse.title": "Rhino Commands",
   "middleMouse.aria": "Middle-mouse command toolbar",
   "middleMouse.hint": "Release to run · Esc to close",
-  "freecad.title": "FreeCAD Live Bridge",
-  "freecad.status": "FreeCAD Status",
-  "freecad.sync": "Sync to FreeCAD",
-  "freecad.syncNow": "Sync Now",
-  "freecad.installMacro": "Install Macro",
-  "freecad.launch": "Launch FreeCAD",
-  "freecad.found": "FreeCAD found",
-  "freecad.notFound": "FreeCADCmd not found",
-  "freecad.path": "FreeCADCmd path",
-  "freecad.autoSync": "Auto-sync on build",
-  "freecad.close": "Close",
-  "freecad.refresh": "Refresh Status",
   "blueprint.title": "Blueprint",
   "blueprint.build": "Build",
   "blueprint.clear": "Clear",
@@ -534,7 +511,7 @@ const en: Record<string, string> = {
   "blueprint.canvasAria": "Blueprint canvas",
   "blueprint.emptyHint": "Blank graph — add a node to start building geometry.",
 
-  // ---- Wave I–O: Layers panel / Clipping Plane & viewport / Quick PBR presets / Showcases ----
+  // ---- Wave I–O: Layers panel / Clipping Plane & viewport / Quick PBR presets ----
   "layers.search": "Search layers",
   "layers.new": "New Layer",
   "layers.delete": "Delete Layer",
@@ -562,14 +539,9 @@ const en: Record<string, string> = {
   "pbr.concrete": "Concrete",
   "pbr.terracotta": "Terracotta",
   "pbr.ashWood": "Ash Wood",
-  "showcase.harbin": "Harbin Opera House (PBR Glass)",
-  "showcase.kinetic": "Showcase: Kinetic Stadium",
-  "showcase.unite": "Showcase: Modernist Slab (Unité)",
-  "showcase.som": "Showcase: Fluted Tower (SOM 28&7)",
 
-  // ---- TOMO3D branding / showcase gallery / graphics options ----
+  // ---- TOMO3D branding / graphics options ----
   "app.brand": "TOMO3D",
-  "menu.gallery": "Showcase Gallery",
   "menu.graphics": "Graphics & LOD",
   "options.graphics.title": "Graphics Quality, LOD & Volumetric Clouds",
   "options.uiScale.title": "High-DPI Display Scale (2K / 4K)",
@@ -584,8 +556,6 @@ const zhCN: Record<string, string> = {
   "common.close": "关闭",
   "common.delete": "删除",
   "language": "语言",
-  "topbar.freecadBridge": "FreeCAD 桥接",
-  "topbar.freecadBridgeTitle": "打开 FreeCAD Live Bridge",
   "topbar.shortcuts": "快捷键",
   "topbar.shortcutsTitle": "键盘快捷键速查表",
   "topbar.options": "选项",
@@ -642,7 +612,6 @@ const zhCN: Record<string, string> = {
   "ribbon.tab.Render": "渲染",
   "ribbon.tab.Display": "显示",
   "ribbon.tab.New in V9": "AI 与高级",
-  "ribbon.tab.FreeCAD": "FreeCAD",
   "ribbon.tab.Blueprint": "蓝图",
   "ribbon.tabTitleSuffix": "选项卡",
   "ribbon.group.create": "创建",
@@ -664,8 +633,6 @@ const zhCN: Record<string, string> = {
   "ribbon.group.displaymode": "显示模式",
   "ribbon.group.rendercapture": "渲染与捕捉",
   "ribbon.group.aids": "辅助工具",
-  "ribbon.group.freecadbridge": "FreeCAD 桥接",
-  "ribbon.group.exactboolean": "精确布尔",
   "ribbon.group.graph": "图形",
   "ribbon.group.editsurface": "编辑曲面",
   "ribbon.group.edge": "边缘",
@@ -814,7 +781,6 @@ const zhCN: Record<string, string> = {
   "options.section.modeling": "建模辅助",
   "options.section.aliases": "别名",
   "options.section.keyboard": "键盘",
-  "options.section.freecad": "FreeCAD 桥接",
   // units
   "options.units.title": "文档单位",
   "options.units.system": "单位制",
@@ -943,11 +909,6 @@ const zhCN: Record<string, string> = {
   "options.keyboard.desc.aliasesMirror": "Mirror · Scale · Scale1D（别名）",
   "options.keyboard.desc.arrays": "线性 / 极坐标阵列",
   "options.keyboard.desc.gumballDrag": "移动 / 旋转 / 缩放所选（需开启 F10）",
-  // freecad
-  "options.freecad.title": "FreeCAD 桥接",
-  "options.freecad.path": "FreeCADCmd.exe 路径",
-  "options.freecad.autoSync": "蓝图编译时自动同步",
-  "options.freecad.hint": "覆盖路径供 FreeCAD Live Bridge 探测与同步使用。留空则按 PATH / 标准安装位置自动检测 FreeCADCmd.exe。",
 
   // ---- ArchInspector ----
   "arch.identity": "身份数据",
@@ -1073,22 +1034,10 @@ const zhCN: Record<string, string> = {
   "status.repeatTitlePrefix": "重复",
   "status.noCommand": "尚未运行命令",
 
-  // ---- middle-mouse popup / FreeCAD modal / blueprint canvas ----
+  // ---- middle-mouse popup / blueprint canvas ----
   "middleMouse.title": "Rhino 命令",
   "middleMouse.aria": "鼠标中键命令工具栏",
   "middleMouse.hint": "松开执行 · Esc 关闭",
-  "freecad.title": "FreeCAD Live Bridge",
-  "freecad.status": "FreeCAD 状态",
-  "freecad.sync": "同步到 FreeCAD",
-  "freecad.syncNow": "立即同步",
-  "freecad.installMacro": "安装宏",
-  "freecad.launch": "启动 FreeCAD",
-  "freecad.found": "已找到 FreeCAD",
-  "freecad.notFound": "未找到 FreeCADCmd",
-  "freecad.path": "FreeCADCmd 路径",
-  "freecad.autoSync": "编译时自动同步",
-  "freecad.close": "关闭",
-  "freecad.refresh": "刷新状态",
   "blueprint.title": "蓝图",
   "blueprint.build": "编译",
   "blueprint.clear": "清空",
@@ -1099,7 +1048,7 @@ const zhCN: Record<string, string> = {
   "blueprint.canvasAria": "蓝图画布",
   "blueprint.emptyHint": "空白图形 — 添加节点开始构建几何。",
 
-  // ---- Wave I–O：图层面板 / 剖切平面与视口 / 快速 PBR 预设 / 案例展示 ----
+  // ---- Wave I–O：图层面板 / 剖切平面与视口 / 快速 PBR 预设 ----
   "layers.search": "搜索图层",
   "layers.new": "新建图层",
   "layers.delete": "删除图层",
@@ -1127,14 +1076,9 @@ const zhCN: Record<string, string> = {
   "pbr.concrete": "混凝土",
   "pbr.terracotta": "陶土",
   "pbr.ashWood": "白蜡木",
-  "showcase.harbin": "哈尔滨大剧院 (透明玻璃)",
-  "showcase.kinetic": "案例：可动表皮体育场",
-  "showcase.unite": "案例：现代主义集合住宅",
-  "showcase.som": "案例：槽纹陶土商业塔楼",
 
-  // ---- TOMO3D 品牌 / 案例画廊 / 画质选项 ----
+  // ---- TOMO3D 品牌 / 画质选项 ----
   "app.brand": "TOMO3D 图谋",
-  "menu.gallery": "案例画廊",
   "menu.graphics": "画质与光影",
   "options.graphics.title": "画质预设、LOD 与体积云",
   "options.uiScale.title": "高分屏界面缩放 (2K / 4K)",

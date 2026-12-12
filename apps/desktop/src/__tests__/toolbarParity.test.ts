@@ -18,7 +18,6 @@ const EXPECTED_TABS = [
   "Render",
   "Display",
   "New in V9",
-  "FreeCAD",
   "Blueprint",
 ] as const;
 
@@ -31,10 +30,11 @@ function resolvableNames(): Set<string> {
   return names;
 }
 
-describe("Rhino 9 ribbon parity (14 tabs, zero dead buttons)", () => {
-  it("all 14 authentic Rhino 9 ribbon tabs exist, in order", () => {
+describe("Rhino 9 ribbon parity (13 tabs, zero dead buttons)", () => {
+  it("all 13 authentic Rhino 9 ribbon tabs exist, in order", () => {
     expect(RIBBON_TABS.map((tab) => tab.id)).toEqual([...EXPECTED_TABS]);
-    expect(RIBBON_TABS).toHaveLength(14);
+    expect(RIBBON_TABS).toHaveLength(13);
+    expect(RIBBON_TABS.map((tab) => tab.id)).not.toContain("FreeCAD");
   });
 
   it("every tab has a non-empty ribbon group set", () => {

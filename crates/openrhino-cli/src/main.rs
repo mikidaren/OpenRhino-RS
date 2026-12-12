@@ -16,11 +16,10 @@ use std::process::ExitCode;
 
 use crate::scene::{
     apply_param_overrides, convert_file, doc_from_json_value_with_params, eval_blueprint_graph,
-    inspect_path_with_sections, load_any, load_blueprint, parse_section_heights, CliResult,
+    inspect_path_with_sections, load_blueprint, parse_section_heights, CliResult,
     SceneDoc,
 };
 use openrhino_blueprint::{node_catalog, NodeSpec};
-use openrhino_freecad::{detect_freecad, install_live_sync_macro, sync_to_freecad};
 use serde_json::{json, Value};
 
 fn main() -> ExitCode {
@@ -64,12 +63,11 @@ fn help_text() -> &'static str {
        openrhino catalog [--category <cat>] [--search <query>] [--compact] [--json]\n\
        openrhino eval <blueprint.json> [--param key=value ...] [--out-step <p>] [--out-iges <p>] [--out-obj <p>] [--out-stl <p>] [--out-dxf <p>] [--out-gltf <p>] [--out-glb <p>] [--out-ply <p>] [--out-svg <p>] [--out-pdf <p>] [--out-3dm <p>] [--json]\n\
        openrhino cmd <command-string> | --script <file> [--doc <scene.json>] [--out-doc <scene.json>] [--out-step <p>] [--out-obj <p>] [--out-stl <p>] [--out-dxf <p>] [--out-gltf <p>] [--out-glb <p>] [--out-ply <p>] [--out-svg <p>] [--out-pdf <p>] [--out-3dm <p>] [--json]\n\
-       openrhino inspect <path> [--sections z1,z2,...] [--freecad-cmd <path>] [--json]\n\
+       openrhino inspect <path> [--sections z1,z2,...] [--json]\n\
        openrhino render <input> --out <preview.png> [-o <preview.png>] [--param key=value ...] [--width 1200] [--height 600] [--views 4view|perspective|front|top] [--view quad|persp] [--azimuth <deg>] [--elevation <deg>] [--bg dark|light] [--mode shaded|arctic|technical] [--json]\n\
        openrhino animate <input> --out <demo.gif> [--param key=start..end ...] [--orbit a0..a1] [--elevation 26] [--frames 24] [--fps 12] [--ping-pong] [--width 640] [--height 480] [--views perspective|4view] [--bg dark|light] [--save-keyframes <dir>] [--json]\n\
        openrhino make2d <input> --out <out.svg|out.dxf> [--views 4view|top|front|right|perspective] [--hidden] [--width-mm 297] [--height-mm 210] [--param key=value ...] [--json]\n\
-       openrhino convert <input> <output> [--freecad-cmd <path>] [--json]\n\
-       openrhino freecad status | sync <path> | install-macro [--freecad-cmd <path>] [--launch] [--json]\n\
+       openrhino convert <input> <output> [--json]\n\
        openrhino mcp\n\
      \n\
      Geometry commands for `cmd` (chain with `;`):\n\
@@ -116,7 +114,6 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
         "animate" => run_animate(rest),
         "make2d" => make2d::run_make2d(rest),
         "convert" => run_convert(rest),
-        "freecad" => run_freecad(rest),
         "mcp" => {
             let requests = mcp::serve_stdio()?;
             Ok(json!({
@@ -126,7 +123,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<Value> {
             }))
         }
         other => Err(format!(
-            "unknown command '{other}'; expected help, catalog, eval, cmd, inspect, render, animate, convert, freecad or mcp"
+            "unknown command '{other}'; expected help, catalog, eval, cmd, inspect, render, animate, convert or mcp"
         )),
     }
 }
@@ -151,7 +148,6 @@ const VALUE_FLAGS: &[&str] = &[
     "out-3dm",
     "doc",
     "out-doc",
-    "freecad-cmd",
     "script",
     "sections",
     "out",
@@ -168,7 +164,7 @@ const VALUE_FLAGS: &[&str] = &[
     "fps",
     "save-keyframes",
 ];
-const BOOL_FLAGS: &[&str] = &["json", "launch", "compact", "ping-pong"];
+const BOOL_FLAGS: &[&str] = &["json", "compact", "ping-pong"];
 /// Repeatable value flags collected into `Args::multi` instead of `kv`.
 const REPEATABLE_FLAGS: &[&str] = &["param"];
 
@@ -465,7 +461,7 @@ fn run_inspect(rest: &[String]) -> CliResult<Value> {
         .transpose()?;
     let value = inspect_path_with_sections(
         Path::new(&path),
-        args.value("freecad-cmd"),
+        None,
         sections.as_deref(),
     )?;
     Ok(with_field(value, "command", json!("inspect")))
@@ -478,7 +474,7 @@ fn run_convert(rest: &[String]) -> CliResult<Value> {
     let value = convert_file(
         Path::new(&input),
         Path::new(&output),
-        args.value("freecad-cmd"),
+        None,
     )?;
     Ok(with_field(value, "command", json!("convert")))
 }
@@ -539,7 +535,7 @@ fn run_render(rest: &[String]) -> CliResult<Value> {
             &views,
             args.value("bg").unwrap_or("dark"),
             display_mode,
-            args.value("freecad-cmd"),
+            None,
             azimuth,
             elevation,
         );
@@ -652,74 +648,8 @@ fn run_animate(rest: &[String]) -> CliResult<Value> {
         bg,
         Path::new(&out),
         save_keyframes,
-        args.value("freecad-cmd"),
+        None,
     )
-}
-
-fn run_freecad(rest: &[String]) -> CliResult<Value> {
-    let args = parse_args(rest)?;
-    let action = args
-        .pos
-        .first()
-        .map(String::as_str)
-        .ok_or_else(|| "missing FreeCAD action".to_string())?
-        .to_string();
-    let custom = args.value("freecad-cmd");
-    match action.as_str() {
-        "status" => Ok(json!({
-            "ok": true,
-            "command": "freecad",
-            "action": "status",
-            "install": detect_freecad(custom),
-        })),
-        "sync" => {
-            let path = args.positional(1, "scene path")?.to_string();
-            let doc = load_any(Path::new(&path), custom)?;
-            let report = sync_to_freecad(
-                &doc.meshes,
-                &doc.curves,
-                custom,
-                args.flag("launch"),
-            );
-            let value = with_field(doc.summary(), "command", json!("freecad"));
-            let value = with_field(value, "action", json!("sync"));
-            Ok(with_field(value, "report", serde_json::to_value(report).map_err(|e| e.to_string())?))
-        }
-        "install-macro" | "install_macro" => {
-            let install = detect_freecad(custom);
-            let written = install_live_sync_macro(install.macro_dir.as_deref())
-                .map_err(|e| e.to_string())?;
-            let path = written.to_string_lossy().into_owned();
-            let mut value = json!({
-                "ok": true,
-                "command": "freecad",
-                "action": "install-macro",
-                "path": path,
-            });
-            if args.flag("launch") {
-                match install.freecad_gui.as_deref() {
-                    Some(gui) => {
-                        std::process::Command::new(gui)
-                            .arg(&written)
-                            .spawn()
-                            .map_err(|e| format!("failed to launch FreeCAD GUI: {e}"))?;
-                        value = with_field(value, "launched_gui", json!(gui));
-                    }
-                    None => {
-                        value = with_field(
-                            value,
-                            "message",
-                            json!("macro installed; no FreeCAD GUI was detected to launch"),
-                        );
-                    }
-                }
-            }
-            Ok(value)
-        }
-        other => Err(format!(
-            "unknown FreeCAD action '{other}'; expected status, sync or install-macro"
-        )),
-    }
 }
 
 #[cfg(test)]
@@ -1235,13 +1165,6 @@ mod tests {
         approx(inline["volume"].as_f64().unwrap(), 32.0);
 
         let _ = std::fs::remove_file(&script_path);
-    }
-
-    #[test]
-    fn freecad_status_reports_install() {
-        let value = run(&args(&["freecad", "status", "--json"])).unwrap();
-        assert_eq!(value["action"], json!("status"));
-        assert!(value["install"]["found"].is_boolean());
     }
 
     #[test]

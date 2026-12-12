@@ -442,7 +442,7 @@ export const BUILDING_CODE_MANIFEST: BuildingCodeManifest = {
   author: "OpenRhino Architecture Lab (IBC / EN 17037)",
   description: "Multi-source Dijkstra fire egress distance verification, EN 17037 perimeter daylight depth, high-rise core leasing floorplans, and 90-degree parking layouts.",
   kind: "official",
-  commands: ["EgressAnalyze", "DaylightDepth", "TowerCorePlan", "ParkingLayout", "ShowcaseTowerCorePlan"],
+  commands: ["EgressAnalyze", "DaylightDepth", "TowerCorePlan", "ParkingLayout"],
   nodes: [...BUILDING_CODE_NODE_KINDS],
   nodeKinds: [...BUILDING_CODE_NODE_KINDS],
   referenceUrl: "https://codes.iccsafe.org/content/IBC2024",

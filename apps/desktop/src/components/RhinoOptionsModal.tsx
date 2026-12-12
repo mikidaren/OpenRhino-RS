@@ -21,7 +21,6 @@ import {
   LayoutGrid,
   Monitor,
   Palette,
-  Plug,
   RotateCcw,
   Ruler,
   Sun,
@@ -69,8 +68,7 @@ type SectionId =
   | "display"
   | "modeling"
   | "aliases"
-  | "keyboard"
-  | "freecad";
+  | "keyboard";
 
 interface SectionDef {
   id: SectionId;
@@ -97,7 +95,6 @@ const TREE: { group: string; groupKey: string; items: (SectionDef & { labelKey: 
       { id: "modeling", label: "Modeling Aids", labelKey: "options.section.modeling" },
       { id: "aliases", label: "Aliases", labelKey: "options.section.aliases" },
       { id: "keyboard", label: "Keyboard", labelKey: "options.section.keyboard" },
-      { id: "freecad", label: "FreeCAD Bridge", labelKey: "options.section.freecad" },
     ],
   },
 ];
@@ -112,7 +109,6 @@ const SECTION_ICONS: Record<SectionId, ReactNode> = {
   modeling: <Compass size={14} />,
   aliases: <Terminal size={14} />,
   keyboard: <Keyboard size={14} />,
-  freecad: <Plug size={14} />,
 };
 
 const SECTION_ALIASES: Record<string, SectionId> = {
@@ -140,8 +136,6 @@ const SECTION_ALIASES: Record<string, SectionId> = {
   alias: "aliases",
   keyboard: "keyboard",
   shortcuts: "keyboard",
-  freecad: "freecad",
-  freecadbridge: "freecad",
 };
 
 function normalizeSection(raw: string | undefined): SectionId {
@@ -522,8 +516,6 @@ export default function RhinoOptionsModal({
     patch({ ...options, displayOverrides: { ...options.displayOverrides, ...displayOverrides } });
   const patchAids = (modelingAids: Partial<RhinoOptionsState["modelingAids"]>) =>
     patch({ ...options, modelingAids: { ...options.modelingAids, ...modelingAids } });
-  const patchFreecad = (freecad: Partial<RhinoOptionsState["freecad"]>) =>
-    patch({ ...options, freecad: { ...options.freecad, ...freecad } });
 
   const applySunPreset = (elevation: number, azimuth: number) =>
     patchRender({ sunElevationDeg: elevation, sunAzimuthDeg: azimuth });
@@ -1144,25 +1136,6 @@ export default function RhinoOptionsModal({
     </div>
   );
 
-  const paneFreecad = (
-    <div style={S.card}>
-      <div style={S.cardTitle}>{tr("options.freecad.title", "FreeCAD Bridge")}</div>
-      <Row label={tr("options.freecad.path", "FreeCADCmd.exe path")}>
-        <input value={options.freecad.customPath}
-          onChange={(e) => patchFreecad({ customPath: e.target.value })}
-          placeholder="C:\\Program Files\\FreeCAD 1.0\\bin\\FreeCADCmd.exe"
-          style={{ ...S.input, width: "320px" }} spellCheck={false} aria-label={tr("options.freecad.path", "FreeCADCmd.exe path")} />
-      </Row>
-      <Row label={tr("options.freecad.autoSync", "Auto-sync on Blueprint compile")}>
-        <Toggle label={tr("options.freecad.autoSync", "Auto-sync on Blueprint compile")} checked={options.freecad.autoSyncOnBuild}
-          onChange={(v) => patchFreecad({ autoSyncOnBuild: v })} />
-      </Row>
-      <p style={S.hint}>
-        {tr("options.freecad.hint", "Override path is used by the FreeCAD Live Bridge probe and sync. Leave empty to auto-detect FreeCADCmd.exe on PATH / standard install locations.")}
-      </p>
-    </div>
-  );
-
   const panes: Record<SectionId, ReactNode> = {
     units: paneUnits,
     grid: paneGrid,
@@ -1173,7 +1146,6 @@ export default function RhinoOptionsModal({
     modeling: paneModeling,
     aliases: paneAliases,
     keyboard: paneKeyboard,
-    freecad: paneFreecad,
   };
   const activeItem = TREE.flatMap((g) => g.items).find((i) => i.id === section);
 

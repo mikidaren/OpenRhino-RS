@@ -139,20 +139,28 @@ export const GH_COMPONENT_MAP: Readonly<Record<string, string>> = {
   Sweep2: "nurbs.sweep2",
   Loft: "list.loft_curve_list",
   LoftCurveList: "list.loft_curve_list",
-  // Transforms
+  // Transforms. Every entry below is only a *candidate*: chooseKind()
+  // re-checks the component's serialized input ports against the catalog
+  // pins (see gateTransformKind) and downgrades to gh.unmapped with a
+  // named reason when they do not match exactly. Notably absent:
+  //   Orient — GH Orient maps a geometry from a source plane to a target
+  //     plane, while catalog transform.orient expects origin + tilt_deg +
+  //     facing_deg; sharing the name does not make them the same node.
+  //   Array — the Grasshopper 2-D array (Geometry, Vector X, Vector Y,
+  //     Count X, Count Y) is not a linear array.
   Move: "transform.move",
   Rotate: "transform.rotate_axis",
+  RotateAxis: "transform.rotate_axis",
   RotateZ: "transform.rotate_z",
   Scale: "transform.scale",
+  ScaleNU: "transform.scale",
   Mirror: "transform.mirror",
-  Orient: "transform.orient",
   Twist: "transform.twist",
   Taper: "transform.taper",
   Bend: "transform.bend",
   Shear: "transform.shear",
   LinearArray: "transform.linear_array",
   PolarArray: "transform.polar_array",
-  Array: "transform.linear_array",
   // Booleans
   BooleanUnion: "solid.boolean_union",
   Union: "solid.boolean_union",
@@ -422,7 +430,16 @@ function findObjectElements(root: XNode): XNode[] {
 
 function isParamElement(node: XNode): boolean {
   const tag = node.tag.toLowerCase();
-  if (tag === "chunk" && /^param_(input|output)$/i.test(getAttrCI(node, ["name"]) ?? "")) return true;
+  // Real GHX (GH_IO) serializes every parameter of a component as a
+  // `<chunk name="Param" index="i">` inside the component's Container
+  // chunk (inputs first, then outputs); our own exporter writes
+  // param_input / param_output chunks instead. Accept both spellings.
+  if (
+    tag === "chunk" &&
+    /^(param|parameter)(_(input|output))?$/i.test((getAttrCI(node, ["name"]) ?? "").trim())
+  ) {
+    return true;
+  }
   if (
     tag === "param" ||
     tag === "parameter" ||
@@ -658,7 +675,7 @@ function extractParams(objectElement: XNode): GhParamInfo[] {
         const lookup = itemLookup(items);
         const attrParamName = getAttrCI(child, ["name", "paramname", "caption"]);
         const name =
-          (attrParamName && !/^param_(input|output)$/i.test(attrParamName) ? attrParamName : undefined) ??
+          (attrParamName && !/^(param|parameter)(_(input|output))?$/i.test(attrParamName) ? attrParamName : undefined) ??
           getNamedValue(lookup, ["Name", "ParamName", "Caption"]) ??
           "";
         const nickName =
@@ -737,6 +754,35 @@ function extractBounds(objectElement: XNode, lookup: Map<string, string>): GhObj
     for (const child of el.children) {
       if (isGroupElementTag(child.tag) || isParamElement(child)) continue;
       const tag = child.tag.toLowerCase();
+      // Real GHX writes rectangles/points as items with child elements,
+      // e.g. <item name="Bounds"><X>100</X><Y>200</Y><Width>248</Width>...</item>
+      if (tag === "item") {
+        const itemName = normKey(getAttrCI(child, ["name", "id"]) ?? "");
+        if (["bounds", "boundingbox", "pivot", "position", "rectangle", "location"].includes(itemName)) {
+          const num = (el2: XNode, names: string[]): number | undefined => {
+            const attr = parseFirstNumber(getAttrCI(el2, names));
+            if (attr !== undefined) return attr;
+            for (const c of el2.children) {
+              if (names.some((n) => n.toLowerCase() === c.tag.toLowerCase())) {
+                const v = parseFirstNumber(textContent(c).trim());
+                if (v !== undefined) return v;
+              }
+            }
+            return undefined;
+          };
+          const bx = num(child, ["x", "left"]);
+          const by = num(child, ["y", "top"]);
+          if (bx !== undefined && by !== undefined) {
+            found = {
+              x: bx,
+              y: by,
+              width: num(child, ["width", "w"]) ?? GH_NODE_WIDTH,
+              height: num(child, ["height", "h"]) ?? 180,
+            };
+            return;
+          }
+        }
+      }
       if (["bounds", "position", "location", "rectangle", "boundingbox"].includes(tag)) {
         const x = parseFirstNumber(getAttrCI(child, ["x", "X", "left"]));
         const y = parseFirstNumber(getAttrCI(child, ["y", "Y", "top"]));
@@ -859,7 +905,199 @@ function sliderKindFor(obj: GhObjectInfo): string {
   return "input.float_slider";
 }
 
-function chooseKind(obj: GhObjectInfo): { kind: string; mapped: boolean } {
+/** Resolves a wired GH param to a literal scalar/vector when its source is a baked parameter. */
+export interface GhUpstreamLiteralResolver {
+  scalarOf(param: GhParamInfo): number | undefined;
+  vecOf(param: GhParamInfo): { x: number; y: number; z: number } | undefined;
+}
+
+type TransformGateResult = { kind: string } | { unsupported: string };
+
+function isPositiveZDirection(v: { x: number; y: number; z: number }): boolean {
+  const len = Math.hypot(v.x, v.y, v.z);
+  if (!Number.isFinite(len) || len < 1e-12) return true; // no usable literal; treat as GH default axis
+  return Math.abs(v.x / len) < 1e-4 && Math.abs(v.y / len) < 1e-4 && v.z / len > 0.9999;
+}
+
+/**
+ * Exact port-semantics gate for Transform components. The name-based map
+ * in GH_COMPONENT_MAP is only a candidate: a Grasshopper component is
+ * mapped to a catalog kind here only when its serialized input ports are
+ * compatible with that kind's pins (catalog.ts):
+ *   transform.move        Geometry + Vector
+ *   transform.rotate_axis Geometry + Plane|Axis + Angle, or Geometry + Angle
+ *   transform.rotate_z    Geometry + Angle (+ optional Center), no Plane/Axis
+ *   transform.scale       Geometry + Center/Point + uniform Factor, or a
+ *                         Vector Factor for Scale NU
+ *   transform.twist       Geometry + Angle + optional Start/End at the GH
+ *                         defaults (0 and 1, the full-height range the
+ *                         catalog node twists over)
+ *   transform.mirror      Geometry + Plane
+ *   transform.linear_array Geometry + Vector + Count
+ *   transform.polar_array Geometry + Center + Axis + Angle + Count, where
+ *                         the catalog node rotates about Z only, so Axis
+ *                         must be (or resolve to) the +Z direction
+ *   transform.bend        Geometry + Angle only (catalog bends in XY)
+ *   transform.taper       Geometry + TopScale only (catalog tapers along Z)
+ *   transform.shear       Geometry + ShearX/ShearY only
+ * Anything else is reported unsupported by the caller instead of being
+ * silently substituted with a look-alike node.
+ */
+function gateTransformKind(
+  obj: GhObjectInfo,
+  intendedKind: string,
+  upstream?: GhUpstreamLiteralResolver,
+): TransformGateResult {
+  const inputs = obj.params.filter((p) => p.direction !== "Output");
+  const hasParam = (...aliases: string[]): boolean => {
+    const wanted = new Set(aliases.map(normKey));
+    return inputs.some((p) => wanted.has(normKey(p.name)) || wanted.has(normKey(p.nickName)));
+  };
+  const findInputParam = (...aliases: string[]): GhParamInfo | undefined => {
+    const wanted = new Set(aliases.map(normKey));
+    return inputs.find((p) => wanted.has(normKey(p.name)) || wanted.has(normKey(p.nickName)));
+  };
+  const unsupported = (detail: string): TransformGateResult => ({ unsupported: detail });
+  const label = readableGhLabel(obj);
+
+  switch (intendedKind) {
+    case "transform.move":
+      if (hasParam("Plane", "Axis", "Angle", "Count", "Factor", "Center", "Point", "Start", "End", "VectorX", "VectorY")) {
+        return unsupported(
+          `Grasshopper ${label} serialized ports do not match transform.move (Geometry + Vector)`,
+        );
+      }
+      return { kind: intendedKind };
+    case "transform.rotate_axis":
+      if (hasParam("Count", "Step", "Factor", "Start", "End", "Vector", "T")) {
+        return unsupported(
+          `Grasshopper ${label} serialized ports do not match transform.rotate_axis (Geometry + Plane/Axis + Angle)`,
+        );
+      }
+      return { kind: intendedKind };
+    case "transform.rotate_z":
+      if (hasParam("Plane", "Axis")) return { kind: "transform.rotate_axis" };
+      if (hasParam("Count", "Step", "Factor", "Start", "End", "Vector", "T")) {
+        return unsupported(
+          `Grasshopper ${label} serialized ports do not match transform.rotate_z (Geometry + Angle + Center)`,
+        );
+      }
+      return { kind: intendedKind };
+    case "transform.scale":
+      if (hasParam("Angle", "Plane", "Axis", "Count", "Vector", "T", "Step", "Start", "End")) {
+        return unsupported(
+          `Grasshopper ${label} serialized ports do not match transform.scale (Geometry + Center + Factor)`,
+        );
+      }
+      return { kind: intendedKind };
+    case "transform.twist": {
+      if (hasParam("Plane", "Axis", "Count", "Vector", "Step", "Factor", "Center", "Point")) {
+        return unsupported(
+          `Grasshopper ${label} serialized ports do not match transform.twist (Geometry + Angle + Start + End)`,
+        );
+      }
+      for (const spec of [
+        { label: "Start", names: ["Start", "S"], fallback: 0 },
+        { label: "End", names: ["End", "E"], fallback: 1 },
+      ]) {
+        const param = findInputParam(...spec.names);
+        let value: number | undefined;
+        if (param && param.sources.length > 0) {
+          value = upstream?.scalarOf(param);
+          if (value === undefined) {
+            return unsupported(
+              `Grasshopper ${label} ${spec.label} input is wired, but transform.twist has no ${spec.label} pin to represent it`,
+            );
+          }
+        } else {
+          value = param
+            ? parseFirstNumber(paramScalarText(param))
+            : parseFirstNumber(getNamedValue(obj.lookup, [spec.label]));
+        }
+        if (value !== undefined && Math.abs(value - spec.fallback) > 1e-9) {
+          return unsupported(
+            `Grasshopper ${label} ${spec.label}=${value} cannot be represented by transform.twist, which twists over the full 0..1 range`,
+          );
+        }
+      }
+      return { kind: intendedKind };
+    }
+    case "transform.mirror":
+      if (hasParam("Angle", "Axis", "Count", "Factor", "Start", "End", "Vector", "Step")) {
+        return unsupported(
+          `Grasshopper ${label} serialized ports do not match transform.mirror (Geometry + Plane)`,
+        );
+      }
+      return { kind: intendedKind };
+    case "transform.linear_array":
+      if (hasParam("VectorX", "VectorY", "CountX", "CountY", "Plane", "Axis", "Angle", "Center", "Point", "Factor")) {
+        return unsupported(
+          `Grasshopper ${label} serialized ports do not match transform.linear_array (Geometry + Vector + Count); a 2-D X/Y array is not a linear array`,
+        );
+      }
+      return { kind: intendedKind };
+    case "transform.polar_array": {
+      if (hasParam("Vector", "T", "Step", "Factor", "Plane", "VectorX", "VectorY")) {
+        return unsupported(
+          `Grasshopper ${label} serialized ports do not match transform.polar_array (Geometry + Center + Axis + Angle + Count)`,
+        );
+      }
+      const axisParam = inputs.find((p) => normKey(p.name) === "axis");
+      if (axisParam) {
+        if (axisParam.sources.length > 0) {
+          const resolved = upstream?.vecOf(axisParam);
+          if (!resolved || !isPositiveZDirection(resolved)) {
+            return unsupported(
+              `Grasshopper ${label} Axis input is not the +Z axis that transform.polar_array rotates around`,
+            );
+          }
+        } else {
+          const literal = vecFromObj(obj, ["Axis"]);
+          if (literal && !isPositiveZDirection(literal)) {
+            return unsupported(
+              `Grasshopper ${label} Axis (${literal.x},${literal.y},${literal.z}) is not the +Z axis that transform.polar_array rotates around`,
+            );
+          }
+        }
+      }
+      return { kind: intendedKind };
+    }
+    case "transform.bend":
+      if (hasParam("Plane", "Axis", "Vector", "Count", "Center", "Point", "Factor", "Start", "End", "Step")) {
+        return unsupported(
+          `Grasshopper ${label} serialized ports do not match transform.bend (Geometry + Angle in the XY plane)`,
+        );
+      }
+      return { kind: intendedKind };
+    case "transform.taper":
+      if (hasParam("Plane", "PlaneA", "PlaneB", "Axis", "Angle", "Count", "Vector", "Step", "Start", "End")) {
+        return unsupported(
+          `Grasshopper ${label} serialized ports do not match transform.taper (Geometry + TopScale along Z); Grasshopper tapers between two planes`,
+        );
+      }
+      return { kind: intendedKind };
+    case "transform.shear": {
+      if (hasParam("Plane", "Axis", "Angle", "Count", "Vector", "Factor", "Step", "Start", "End")) {
+        return unsupported(
+          `Grasshopper ${label} serialized ports do not match transform.shear (Geometry + ShearX + ShearY)`,
+        );
+      }
+      if (!hasParam("ShearX", "ShearY", "XShear", "YShear")) {
+        return unsupported(
+          `Grasshopper ${label} has no ShearX/ShearY ports for transform.shear (its Amount/Plane form cannot be represented exactly)`,
+        );
+      }
+      return { kind: intendedKind };
+    }
+    default:
+      return { kind: intendedKind };
+  }
+}
+
+function chooseKind(
+  obj: GhObjectInfo,
+  upstream?: GhUpstreamLiteralResolver,
+): { kind: string; mapped: boolean; reason?: string } {
   const nick = obj.nickName.trim();
   if (nick && GH_NICKNAME_MAP[nick]) return { kind: GH_NICKNAME_MAP[nick], mapped: true };
   const typeLast = lastTypeSegment(obj.typeName);
@@ -890,6 +1128,13 @@ function chooseKind(obj: GhObjectInfo): { kind: string; mapped: boolean } {
       if (mapped === "curve.circle" && hasPlaneParam(obj)) return { kind: "curve.circle_plane", mapped: true };
       if (mapped === "curve.rectangle" && hasPlaneParam(obj)) return { kind: "curve.rectangle_plane", mapped: true };
       if (mapped === "curve.arc" && hasPlaneParam(obj)) return { kind: "curve.arc_plane", mapped: true };
+      if (mapped.startsWith("transform.")) {
+        const gate = gateTransformKind(obj, mapped, upstream);
+        if ("unsupported" in gate) {
+          return { kind: GH_UNMAPPED_KIND, mapped: false, reason: gate.unsupported };
+        }
+        return { kind: gate.kind, mapped: true };
+      }
       return { kind: mapped, mapped: true };
     }
   }
@@ -936,7 +1181,7 @@ const PIN_ALIASES: Readonly<Record<string, readonly string[]>> = {
   count: ["Count", "Steps", "Number", "Amount"],
   start: ["Start", "Point0", "A", "P0", "From"],
   end: ["End", "Point1", "B", "P1", "To"],
-  center: ["Center", "Centre", "PlaneOrigin", "Origin"],
+  center: ["Center", "Centre", "PlaneOrigin", "Origin", "Point"],
   base: ["Base", "Origin", "PlaneOrigin"],
   origin: ["Origin", "PlaneOrigin", "Base"],
   offset: ["Offset", "Vector", "Displacement", "Translation"],
@@ -961,6 +1206,10 @@ const PIN_ALIASES: Readonly<Record<string, readonly string[]>> = {
   sides: ["Sides", "SideCount"],
   tolerance: ["Tolerance", "Tol"],
   samples: ["Samples", "SampleCount"],
+  total_angle_deg: ["TotalAngleDeg", "Angle", "Radians", "TotalAngle"],
+  top_scale: ["TopScale", "Scale", "Factor"],
+  shear_x: ["ShearX", "XShear"],
+  shear_y: ["ShearY", "YShear"],
 };
 
 function paramScalarText(param: GhParamInfo): string | undefined {
@@ -990,6 +1239,115 @@ function vecFromText(text: string | undefined): { x: number; y: number; z: numbe
   return undefined;
 }
 
+// Real GH_IO XML writes Point3d / Vector3d / Plane values as items with
+// nested child elements, e.g.
+//   <item name="Value"><X>1</X><Y>2</Y><Z>3</Z></item>
+//   <item name="Plane"><Origin><X>..</X>..</Origin><ZAxis><X>..</X>..</ZAxis></item>
+// Flattening those to text ("123") loses the structure, so the GHX
+// readers below look at the element tree directly.
+function vecFromChildElements(el: XNode): { x: number; y: number; z: number } | undefined {
+  const axisValue = (names: readonly string[]): number | undefined => {
+    const attr = parseFirstNumber(getAttrCI(el, [...names]));
+    if (attr !== undefined) return attr;
+    for (const child of el.children) {
+      if (names.some((n) => n.toLowerCase() === child.tag.toLowerCase())) {
+        const v = parseFirstNumber(textContent(child).trim());
+        if (v !== undefined) return v;
+      }
+    }
+    return undefined;
+  };
+  const x = axisValue(["x"]);
+  const y = axisValue(["y"]);
+  const z = axisValue(["z"]);
+  return x !== undefined && y !== undefined && z !== undefined ? { x, y, z } : undefined;
+}
+
+function findDescendantElement(
+  root: XNode,
+  tagNames: readonly string[],
+  options: { skipParams?: boolean; skipNestedObjects?: boolean } = {},
+): XNode | undefined {
+  const wanted = new Set(tagNames.map((t) => t.toLowerCase()));
+  let found: XNode | undefined;
+  const walk = (el: XNode) => {
+    for (const child of el.children) {
+      if (found) return;
+      if (options.skipParams && isParamElement(child)) continue;
+      if (
+        options.skipNestedObjects &&
+        (isGroupElementTag(child.tag) ||
+          (child.tag.toLowerCase() === "chunk" &&
+            normKey(getAttrCI(child, ["name"]) ?? "") === "object"))
+      ) {
+        continue;
+      }
+      if (wanted.has(child.tag.toLowerCase())) {
+        found = child;
+        return;
+      }
+      walk(child);
+      if (found) return;
+    }
+  };
+  walk(root);
+  return found;
+}
+
+function findItemElement(
+  root: XNode,
+  itemNames: readonly string[],
+  options: { skipParams?: boolean; skipNestedObjects?: boolean } = {},
+): XNode | undefined {
+  const wanted = new Set(itemNames.map(normKey));
+  let found: XNode | undefined;
+  const walk = (el: XNode) => {
+    for (const child of el.children) {
+      if (found) return;
+      if (options.skipParams && isParamElement(child)) continue;
+      if (
+        options.skipNestedObjects &&
+        (isGroupElementTag(child.tag) ||
+          (child.tag.toLowerCase() === "chunk" &&
+            normKey(getAttrCI(child, ["name"]) ?? "") === "object"))
+      ) {
+        continue;
+      }
+      if (child.tag.toLowerCase() === "item") {
+        const name = getAttrCI(child, ["name", "id", "key"]);
+        if (name && wanted.has(normKey(name))) {
+          found = child;
+          return;
+        }
+      }
+      walk(child);
+      if (found) return;
+    }
+  };
+  walk(root);
+  return found;
+}
+
+function vecFromItemElement(itemEl: XNode | undefined): { x: number; y: number; z: number } | undefined {
+  if (!itemEl) return undefined;
+  return vecFromChildElements(itemEl) ?? vecFromText(textContent(itemEl).trim());
+}
+
+function vecFromDescendantTags(
+  root: XNode,
+  tagNames: readonly string[],
+): { x: number; y: number; z: number } | undefined {
+  const el = findDescendantElement(root, tagNames);
+  return el ? vecFromChildElements(el) : undefined;
+}
+
+function findParamByNames(obj: GhObjectInfo, aliases: readonly string[]): GhParamInfo | undefined {
+  const wanted = new Set(aliases.map(normKey));
+  return obj.params.find(
+    (p) => wanted.has(normKey(p.name)) || wanted.has(normKey(p.nickName)),
+  );
+}
+
 function vecFromObj(
   obj: GhObjectInfo,
   aliases: readonly string[],
@@ -997,6 +1355,13 @@ function vecFromObj(
   for (const alias of aliases) {
     const direct = vecFromText(getItemOrParam(obj, [alias]));
     if (direct) return direct;
+  }
+  // Nested GH_IO item elements at object level, e.g. <Item name="Vector"><X/>..</Item>.
+  for (const alias of aliases) {
+    const v = vecFromItemElement(
+      findItemElement(obj.element, [alias], { skipParams: true, skipNestedObjects: true }),
+    );
+    if (v) return v;
   }
   // Split X/Y/Z items under the alias (or bare X/Y/Z at object level).
   const axis = (suffix: string): number | undefined => {
@@ -1019,12 +1384,88 @@ function vecFromObj(
     const py = parseFirstNumber(lookup.get("y"));
     const pz = parseFirstNumber(lookup.get("z"));
     if (px !== undefined && py !== undefined && pz !== undefined) return { x: px, y: py, z: pz };
+    // Nested GH_IO values inside the matching param, e.g. a baked Vector
+    // <Item name="Value"><X/>..</Item>, or a Plane's <Origin>/<ZAxis>.
+    const fromItem = vecFromItemElement(
+      findItemElement(param.element, [...aliases, "Value"]),
+    );
+    if (fromItem) return fromItem;
+    const fromOrigin = vecFromDescendantTags(param.element, ["origin", "planeorigin"]);
+    if (fromOrigin) return fromOrigin;
   }
   return undefined;
 }
 
 function planeOriginOf(obj: GhObjectInfo): { x: number; y: number; z: number } | undefined {
   return vecFromObj(obj, ["Plane", "PlaneOrigin"]);
+}
+
+type Vec3Like = { x: number; y: number; z: number };
+
+/**
+ * Decompose a Grasshopper Plane input (as serialized on the component)
+ * into origin + normal. Catalog transform.rotate_axis / transform.mirror
+ * take origin/axis Vec3 pins rather than a Plane pin, so this is the
+ * exact bridge: axis = plane normal, origin = plane origin. Returns
+ * undefined parts when no literal plane data is present (e.g. the Plane
+ * input is wired) — callers must not invent a plane in that case.
+ */
+function planePartsFromObj(obj: GhObjectInfo): { origin?: Vec3Like; normal?: Vec3Like } {
+  let origin = planeOriginOf(obj) ?? vecFromObj(obj, ["Origin"]);
+  let normal = vecFromObj(obj, ["PlaneNormal", "Normal", "ZAxis", "PlaneZAxis"]);
+  const planeParam =
+    findParamByNames(obj, ["Plane", "P"]) ??
+    obj.params.find((p) => normKey(lastTypeSegment(p.typeName)).includes("plane"));
+  const scanElement = (el: XNode | undefined) => {
+    if (!el) return;
+    origin ??= vecFromDescendantTags(el, ["origin", "planeorigin"]);
+    normal ??= vecFromDescendantTags(el, ["zaxis", "normal", "planezaxis", "axisz"]);
+    const planeItem = findItemElement(el, ["Plane"]);
+    if (planeItem) {
+      origin ??= vecFromDescendantTags(planeItem, ["origin", "planeorigin"]);
+      normal ??= vecFromDescendantTags(planeItem, ["zaxis", "normal", "planezaxis", "axisz"]);
+    }
+  };
+  if (planeParam) {
+    const lookup = itemLookup(planeParam.items);
+    origin ??=
+      vecFromText(getNamedValue(lookup, ["Origin", "PlaneOrigin", "Location"])) ??
+      vecFromText(getNamedValue(lookup, ["Value"]));
+    normal ??= vecFromText(
+      getNamedValue(lookup, ["Normal", "PlaneNormal", "ZAxis", "PlaneZAxis"]),
+    );
+    scanElement(planeParam.element);
+  }
+  scanElement(obj.element);
+  return { origin, normal };
+}
+
+/** Decompose a GH Axis/Line input into start point + direction, if literal. */
+function linePartsFromObj(obj: GhObjectInfo): { start?: Vec3Like; direction?: Vec3Like } {
+  const axisParam = findParamByNames(obj, ["Axis", "Line"]);
+  if (axisParam) {
+    const lookup = itemLookup(axisParam.items);
+    let start =
+      vecFromText(getNamedValue(lookup, ["Start", "From", "Point0", "A", "Origin"])) ??
+      vecFromDescendantTags(axisParam.element, ["from", "start", "pointatstart", "origin"]);
+    let end =
+      vecFromText(getNamedValue(lookup, ["End", "To", "Point1", "B"])) ??
+      vecFromDescendantTags(axisParam.element, ["to", "end", "pointatend"]);
+    const direct = vecFromText(paramScalarText(axisParam));
+    if (!start) {
+      const itemEl = findItemElement(axisParam.element, ["Axis", "Line", "Value"]);
+      if (itemEl) {
+        start ??= vecFromDescendantTags(itemEl, ["from", "start", "pointatstart", "origin"]);
+        end ??= vecFromDescendantTags(itemEl, ["to", "end", "pointatend"]);
+      }
+    }
+    if (start && end) {
+      return { start, direction: { x: end.x - start.x, y: end.y - start.y, z: end.z - start.z } };
+    }
+    void direct;
+    if (start) return { start };
+  }
+  return {};
 }
 
 const RAD_TO_DEG = 180 / Math.PI;
@@ -1160,17 +1601,34 @@ function buildMappedParams(
       }
       break;
     case "transform.move":
-      setVec("offset", vecFromObj(obj, ["Vector", "Offset", "Displacement", "Translation"]));
+      setVec("offset", vecFromObj(obj, ["Vector", "T", "Offset", "Displacement", "Translation"]));
       break;
     case "transform.rotate_axis": {
+      // GH Rotate rotates about its Plane: origin = plane origin,
+      // axis = plane normal. GH Rotate Axis rotates about a Line:
+      // origin = line start, axis = line direction. Angle is radians.
       setNum("angle_deg", (parseFirstNumber(angleText()) ?? 0) * RAD_TO_DEG || undefined);
-      setVec("origin", planeOrigin ?? vecFromObj(obj, ["AxisStart", "Start", "Origin"]));
-      setVec("axis", vecFromObj(obj, ["Axis", "Direction"]) ?? { x: 0, y: 0, z: 1 });
+      const plane = planePartsFromObj(obj);
+      const line = linePartsFromObj(obj);
+      setVec(
+        "origin",
+        plane.origin ??
+          line.start ??
+          vecFromObj(obj, ["AxisStart", "Start", "Origin", "Center", "Point"]) ??
+          planeOrigin,
+      );
+      setVec(
+        "axis",
+        plane.normal ??
+          line.direction ??
+          vecFromObj(obj, ["Axis", "Direction", "AxisVector"]) ??
+          { x: 0, y: 0, z: 1 },
+      );
       break;
     }
     case "transform.rotate_z":
       setNum("angle_deg", (parseFirstNumber(angleText()) ?? 0) * RAD_TO_DEG || undefined);
-      setVec("center", planeOrigin);
+      setVec("center", vecFromObj(obj, ["Center", "Point", "C", "Origin"]) ?? planeOrigin);
       break;
     case "transform.twist":
     case "transform.bend":
@@ -1179,24 +1637,49 @@ function buildMappedParams(
     case "math.sin_cos":
       setNum("angle_deg", (parseFirstNumber(angleText()) ?? 0) * RAD_TO_DEG || undefined);
       break;
-    case "transform.polar_array":
+    case "transform.polar_array": {
       if (angleText() !== undefined) {
         setNum("total_angle_deg", (parseFirstNumber(angleText()) ?? 0) * RAD_TO_DEG);
       }
-      setVec("center", planeOrigin);
-      break;
-    case "transform.scale": {
-      const factor = parseFirstNumber(getItemOrParam(obj, ["Factor", "Scale"]));
-      if (factor !== undefined) params["factor"] = vecPin(factor, factor, factor);
-      setVec("center", planeOrigin);
+      setVec("center", vecFromObj(obj, ["Center", "Point", "C", "Origin"]) ?? planeOrigin);
+      const count = parseFirstNumber(getItemOrParam(obj, ["Count", "N"]));
+      if (count !== undefined) params["count"] = iv(Math.round(count));
       break;
     }
-    case "transform.mirror":
-      setVec("origin", planeOrigin);
-      setVec("normal", vecFromObj(obj, ["Normal", "PlaneNormal"]) ?? { x: 0, y: 0, z: 1 });
+    case "transform.scale": {
+      // GH Scale has a uniform numeric Factor; GH Scale NU has a Vector
+      // factor. Both land on the catalog Vec3 factor pin exactly.
+      const factorVec = vecFromObj(obj, ["Factor", "Scale"]);
+      if (factorVec) {
+        params["factor"] = vecPin(factorVec.x, factorVec.y, factorVec.z);
+      } else {
+        const factor = parseFirstNumber(getItemOrParam(obj, ["Factor", "Scale"]));
+        if (factor !== undefined) params["factor"] = vecPin(factor, factor, factor);
+      }
+      setVec("center", vecFromObj(obj, ["Center", "Point", "C", "Origin"]) ?? planeOrigin);
       break;
-    case "transform.linear_array":
+    }
+    case "transform.mirror": {
+      const plane = planePartsFromObj(obj);
+      setVec("origin", plane.origin ?? planeOrigin ?? { x: 0, y: 0, z: 0 });
+      setVec("normal", plane.normal ?? { x: 0, y: 0, z: 1 });
+      break;
+    }
+    case "transform.linear_array": {
       setVec("step", vecFromObj(obj, ["Vector", "Step", "Offset", "Displacement"]));
+      const count = parseFirstNumber(getItemOrParam(obj, ["Count", "N"]));
+      if (count !== undefined) params["count"] = iv(Math.round(count));
+      break;
+    }
+    case "transform.taper":
+      setNum(
+        "top_scale",
+        parseFirstNumber(getItemOrParam(obj, ["TopScale", "TopScaleFactor", "Scale", "Factor"])),
+      );
+      break;
+    case "transform.shear":
+      setNum("shear_x", parseFirstNumber(getItemOrParam(obj, ["ShearX", "XShear"])));
+      setNum("shear_y", parseFirstNumber(getItemOrParam(obj, ["ShearY", "YShear"])));
       break;
     case "list.range": {
       const domainText = getItemOrParam(obj, ["Domain", "Interval", "Range"]);
@@ -1304,14 +1787,76 @@ function uniquePinId(base: string, used: Set<string>, fallback: string): string 
   return candidate;
 }
 
-function matchPinByName<T extends { id: string; name: string }>(
+/**
+ * Match a GH parameter to a catalog pin by the parameter's Name/NickName,
+ * falling back to the pin's known GH aliases (PIN_ALIASES — e.g. GH
+ * "Vector" feeds catalog "offset"/"step", GH "Angle" feeds "angle_deg").
+ * This is name-based only; callers must not fall back to pin position for
+ * transform components, whose GH port order differs from catalog order.
+ */
+function matchPinByParam<T extends { id: string; name: string }>(
   pins: readonly T[],
-  paramName: string,
+  param: GhParamInfo,
 ): T | undefined {
-  const wanted = normKey(paramName);
-  if (!wanted) return undefined;
-  return pins.find((p) => normKey(p.id) === wanted || normKey(p.name) === wanted);
+  const wanted = [normKey(param.name), normKey(param.nickName)].filter(Boolean);
+  if (wanted.length === 0) return undefined;
+  return pins.find((pin) => {
+    const pinNames = new Set([
+      normKey(pin.id),
+      normKey(pin.name),
+      ...(PIN_ALIASES[pin.id] ?? []).map(normKey),
+    ]);
+    return wanted.some((w) => pinNames.has(w));
+  });
 }
+
+/**
+ * GH input-port name -> catalog pin id for transform kinds whose GH port
+ * order/names differ from the catalog's. A null entry means the GH port
+ * has no catalog pin at all (e.g. Rotate's Plane, PolarArray's Axis,
+ * Twist's Start/End): the wire is then dropped with a warning instead of
+ * being misrouted to whichever pin happens to share its index.
+ */
+const TRANSFORM_TARGET_PINS: Readonly<Record<string, Readonly<Record<string, string | null>>>> = {
+  "transform.move": {
+    geometry: "geometry", g: "geometry", vector: "offset", t: "offset",
+    offset: "offset", translation: "offset", displacement: "offset",
+  },
+  "transform.rotate_axis": {
+    geometry: "geometry", g: "geometry", angle: "angle_deg", a: "angle_deg",
+    axis: "axis", plane: null, p: null, origin: "origin", center: "origin", point: "origin",
+  },
+  "transform.rotate_z": {
+    geometry: "geometry", g: "geometry", angle: "angle_deg", a: "angle_deg",
+    center: "center", point: "center", c: "center", plane: null, p: null, axis: null,
+  },
+  "transform.scale": {
+    geometry: "geometry", g: "geometry", center: "center", point: "center",
+    c: "center", origin: "center", factor: "factor", scale: "factor", f: "factor",
+  },
+  "transform.twist": {
+    geometry: "geometry", g: "geometry", angle: "angle_deg", a: "angle_deg",
+    start: null, end: null, s: null, e: null,
+  },
+  "transform.mirror": {
+    geometry: "geometry", g: "geometry", plane: null, p: null,
+    origin: "origin", normal: "normal",
+  },
+  "transform.linear_array": {
+    geometry: "geometry", g: "geometry", vector: "step", t: "step", step: "step", count: "count", n: "count",
+  },
+  "transform.polar_array": {
+    geometry: "geometry", g: "geometry", center: "center", point: "center", c: "center",
+    axis: null, angle: "total_angle_deg", a: "total_angle_deg", count: "count", n: "count",
+  },
+  "transform.bend": { geometry: "geometry", g: "geometry", angle: "angle_deg", a: "angle_deg" },
+  "transform.taper": {
+    geometry: "geometry", g: "geometry", topscale: "top_scale", scale: "top_scale", factor: "top_scale",
+  },
+  "transform.shear": {
+    geometry: "geometry", g: "geometry", shearx: "shear_x", sheary: "shear_y", xshear: "shear_x", yshear: "shear_y",
+  },
+};
 
 /* ------------------------------------------------------------------ */
 /* Graph builder                                                       */
@@ -1393,6 +1938,36 @@ function buildGraphFromRoot(
     }
   }
 
+  // Literal-value resolver for wired params whose source is a baked
+  // Grasshopper parameter (slider / number / vector / plane object).
+  // Used by the transform port gate to tell whether a wired Axis or
+  // Twist Start/End actually holds the catalog-compatible value.
+  const upstreamLiterals: GhUpstreamLiteralResolver = {
+    scalarOf(param) {
+      for (const sourceGuid of param.sources) {
+        const owner = paramOwnerByGuid.get(cleanGuid(sourceGuid).toLowerCase());
+        if (!owner) continue;
+        const text =
+          getItemOrParam(owner.obj, ["Value", "Amount", "Current", "State"]) ??
+          paramScalarText(owner.param);
+        const value = parseFirstNumber(text);
+        if (value !== undefined) return value;
+      }
+      return undefined;
+    },
+    vecOf(param) {
+      for (const sourceGuid of param.sources) {
+        const owner = paramOwnerByGuid.get(cleanGuid(sourceGuid).toLowerCase());
+        if (!owner) continue;
+        const v =
+          vecFromObj(owner.obj, ["Value", "Vector", "Point", "Center", "Origin"]) ??
+          vecFromObj(owner.obj, ["Plane", "PlaneOrigin"]);
+        if (v) return v;
+      }
+      return undefined;
+    },
+  };
+
   // Create nodes.
   const nodes: NodeInstance[] = [];
   const nodeIdByGuid = new Map<string, string>();
@@ -1404,7 +1979,7 @@ function buildGraphFromRoot(
   let unmappedCount = 0;
 
   for (const obj of componentObjects) {
-    const { kind, mapped } = chooseKind(obj);
+    const { kind, mapped, reason } = chooseKind(obj, upstreamLiterals);
     const guidKey = cleanGuid(obj.instanceGuid).toLowerCase();
     let nodeId = sanitizeNodeId(obj.instanceGuid, `gh_obj_${obj.index + 1}`);
     if (guidKey && nodeIdByGuid.has(guidKey)) {
@@ -1426,9 +2001,18 @@ function buildGraphFromRoot(
       label = sliderLabel(obj);
     } else if (!mapped) {
       label = readableGhLabel(obj);
-      const typeRef = obj.componentGuid || lastTypeSegment(obj.typeName);
+      // Report the component's own identity from the file (never an
+      // invented GUID) plus the port-gate reason when one applies.
+      const identity = [
+        obj.componentGuid ? `ID_Guid=${obj.componentGuid}` : "",
+        obj.typeName ? `Type=${obj.typeName}` : "",
+        obj.name ? `Name=${obj.name}` : "",
+        obj.nickName ? `NickName=${obj.nickName}` : "",
+        obj.instanceGuid ? `InstanceGuid=${obj.instanceGuid}` : "",
+      ].filter(Boolean);
+      const typeRef = identity.length > 0 ? identity.join(", ") : lastTypeSegment(obj.typeName);
       warnings.push(
-        `Unmapped Grasshopper component '${readableGhLabel(obj)}' (${typeRef}) preserved as '${GH_UNMAPPED_KIND}'.`,
+        `Unmapped Grasshopper component '${readableGhLabel(obj)}' (${typeRef}) preserved as '${GH_UNMAPPED_KIND}'${reason ? `: ${reason}` : ""}.`,
       );
     } else {
       label = readableGhLabel(obj);
@@ -1542,12 +2126,18 @@ function buildGraphFromRoot(
     const lists = pinListsByNodeId.get(sourceNodeId);
     if (spec) {
       const outputs = spec.outputs.filter((p) => p.pin_type !== "Exec");
-      let pin = sourceParam ? matchPinByName(outputs, sourceParam.name || sourceParam.nickName) : undefined;
+      let pin = sourceParam ? matchPinByParam(outputs, sourceParam) : undefined;
       if (!pin && sourceParam && lists) {
         const idx = lists.outputs.indexOf(sourceParam);
         if (idx >= 0) pin = outputs[idx];
       }
       if (!pin && sourceIndex !== undefined) pin = outputs[Math.trunc(sourceIndex)];
+      // Single-output components (e.g. a GH Box whose output param is
+      // named "Box") can only feed their one output pin.
+      if (!pin && outputs.length === 1) pin = outputs[0];
+      // A named source param that matches no output pin must not silently
+      // fall back to the first output; only param-less candidates may.
+      if (!pin && sourceParam) return undefined;
       return (pin ?? outputs[0])?.id;
     }
     const unmapped = unmappedPinsByNodeId.get(sourceNodeId);
@@ -1577,12 +2167,32 @@ function buildGraphFromRoot(
     const lists = pinListsByNodeId.get(targetNodeId);
     if (spec) {
       const inputs = spec.inputs.filter((p) => p.pin_type !== "Exec");
-      let pin = targetParam ? matchPinByName(inputs, targetParam.name || targetParam.nickName) : undefined;
-      if (!pin && targetParam && lists) {
-        const idx = lists.inputs.indexOf(targetParam);
-        if (idx >= 0) pin = inputs[idx];
+      if (targetParam) {
+        // Transform kinds remap GH ports by name first (see
+        // TRANSFORM_TARGET_PINS); a null entry means "no catalog pin".
+        const remap = TRANSFORM_TARGET_PINS[kind];
+        if (remap) {
+          for (const key of [normKey(targetParam.name), normKey(targetParam.nickName)]) {
+            if (key && key in remap) {
+              const pinId = remap[key];
+              return pinId ? inputs.find((p) => p.id === pinId)?.id : undefined;
+            }
+          }
+        }
+        const pin = matchPinByParam(inputs, targetParam);
+        if (pin) return pin.id;
+        // GH port order != catalog pin order for transforms: never guess
+        // by index there. For other kinds keep the legacy index fallback.
+        if (kind.startsWith("transform.")) return undefined;
+        if (inputs.length === 1) return inputs[0].id;
+        if (lists) {
+          const idx = lists.inputs.indexOf(targetParam);
+          if (idx >= 0 && inputs[idx]) return inputs[idx].id;
+        }
+        return undefined;
       }
-      if (!pin && targetIndex !== undefined) pin = inputs[Math.trunc(targetIndex)];
+      let pin: (typeof inputs)[number] | undefined;
+      if (targetIndex !== undefined) pin = inputs[Math.trunc(targetIndex)];
       return (pin ?? inputs[0])?.id;
     }
     const unmapped = unmappedPinsByNodeId.get(targetNodeId);
@@ -1643,7 +2253,10 @@ function buildGraphFromRoot(
       : undefined;
     const toPin = resolveTargetPin(targetNodeId, targetParam, candidate.targetIndex);
     if (!fromPin || !toPin) {
-      warnings.push(`Skipped Grasshopper wire ${sourceNodeId} -> ${targetNodeId}: no mappable pins.`);
+      const paramLabel = targetParam?.name || targetParam?.nickName || "";
+      warnings.push(
+        `Skipped Grasshopper wire ${sourceNodeId} -> ${targetNodeId}${paramLabel ? ` (param '${paramLabel}')` : ""}: no mappable pins.`,
+      );
       continue;
     }
     // Type compatibility for mapped endpoints.

@@ -10,7 +10,7 @@ import rawModalSource from "../components/PluginManagerModal.tsx?raw";
 import rawMenuSource from "../components/RhinoMenuBar.tsx?raw";
 import { buildCatalog } from "../core/blueprint/catalog";
 import { evaluateGraphLocal } from "../core/blueprint/localEval";
-import { buildTransitConcourseCrowdShowcase, getShowcaseBlueprint } from "../core/blueprint/showcase";
+import { buildTransitConcourseCrowdShowcase, getShowcaseBlueprint } from "./fixtures/legacyGraphs";
 import { evaluateV9Node, V9_NODE_KINDS } from "../core/blueprint/v9Eval";
 import { acousticsOdeonPlugin } from "../plugins/acousticsOdeonPlugin";
 import { adaptiveFacadeRoboticsPlugin } from "../plugins/adaptiveFacadeRoboticsPlugin";
@@ -425,13 +425,17 @@ describe("official plugins and PluginRegistry", () => {
   });
 });
 
-describe("262-node catalog parity and V9 evaluation", () => {
-  it("keeps the 262-node catalog parity", () => {
-    expect(catalogEntries.length).toBe(262);
+describe("261-node catalog parity and V9 evaluation", () => {
+  it("keeps the 261-node catalog parity", () => {
+    expect(catalogEntries.length).toBe(261);
   });
 
-  it("has 262 unique node kinds", () => {
-    expect(new Set(catalogKinds).size).toBe(262);
+  it("has 261 unique node kinds", () => {
+    expect(new Set(catalogKinds).size).toBe(261);
+  });
+
+  it("does not include the removed freecad.sync node", () => {
+    expect(catalogKinds).not.toContain("freecad.sync");
   });
 
   it("registers all four crowd-pedsim kinds in the catalog", () => {
@@ -506,32 +510,33 @@ describe("UI and command wiring", () => {
     expect(rawCommandsSource).toContain("StadiumVomitory");
   });
 
-  it("wires the ShowcaseTransitConcourseCrowd command", () => {
-    expect(rawCommandsSource).toContain("ShowcaseTransitConcourseCrowd");
+  it("does not wire the removed ShowcaseTransitConcourseCrowd command", () => {
+    expect(rawCommandsSource).not.toContain("ShowcaseTransitConcourseCrowd");
   });
 
   it("bumps the plugin count state to nine", () => {
-    expect(rawAppSource).toContain("useState(9)");
+    expect(rawAppSource).toContain("OFFICIAL_PLUGIN_IDS");
   });
 
   it("wires the crowd-pedsim plugin into the app", () => {
     expect(rawAppSource).toContain('"crowd-pedsim"');
   });
 
-  it("wires the showcase command into the app", () => {
-    expect(rawAppSource).toContain('"ShowcaseTransitConcourseCrowd"');
+  it("does not wire the removed showcase command into the app", () => {
+    expect(rawAppSource).not.toContain('"ShowcaseTransitConcourseCrowd"');
   });
 
   it("imports the plugin into the plugin manager modal", () => {
-    expect(rawModalSource).toContain("crowdPedsimPlugin");
+    expect(rawModalSource).toContain('import("../plugins/officialPlugins")');
+    expect(rawModalSource).toContain("ensureOfficialPlugins");
   });
 
-  it("adds the showcase card loader", () => {
-    expect(rawModalSource).toContain("plugin-card-load-concourse-crowd-showcase");
+  it("does not add the removed showcase card loader", () => {
+    expect(rawModalSource).not.toContain("plugin-card-load-concourse-crowd-showcase");
   });
 
-  it("adds the showcase to the Rhino menu", () => {
-    expect(rawMenuSource).toContain('"transit_concourse_crowd"');
+  it("does not add the removed showcase to the Rhino menu", () => {
+    expect(rawMenuSource).not.toContain('"transit_concourse_crowd"');
   });
 
   it("keeps the command source non-empty", () => {

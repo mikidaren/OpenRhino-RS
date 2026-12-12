@@ -3,6 +3,9 @@
 .app {
   display: flex;
   flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   height: 100dvh;
   background: var(--bg-0);
 }
@@ -73,12 +76,6 @@
   transition: border-color 0.12s, background 0.12s;
 }
 .topbar-btn:hover { border-color: var(--accent); background: var(--bg-4); }
-.topbar-btn--freecad {
-  background: linear-gradient(180deg, #e97e3a, #c15424);
-  border-color: rgba(234, 106, 60, 0.55); color: #fff;
-  box-shadow: 0 2px 10px rgba(234, 106, 60, 0.28);
-}
-.topbar-btn--freecad:hover { background: linear-gradient(180deg, #f28d4e, #cf5f2b); border-color: var(--coral); }
 
 .layout-seg {
   display: flex; gap: 2px; padding: 2px; border-radius: 7px;
@@ -377,7 +374,7 @@ body.split-dragging { user-select: none; }
 }
 .topbar::-webkit-scrollbar, .app-header::-webkit-scrollbar { display: none; }
 .topbar__brand, .topbar__titles, .runtime-badge,
-.topbar-btn, .topbar-btn--freecad, .layout-seg, .layout-seg button,
+.topbar-btn, .layout-seg, .layout-seg button,
 .sun-quick-slider, .topbar__preset {
   flex-shrink: 0; white-space: nowrap;
 }
@@ -404,7 +401,7 @@ body.split-dragging { user-select: none; }
    Wave I4 — Rhino 9 3-bar chrome: MenuBar right-slot controls
    The old 4th `.topbar` row is gone; its controls now live compactly at the
    right end of the 24px RhinoMenuBar (`.rhino-menu-bar__right-slot`):
-   runtime pill · Split/3D/Blueprint seg · STEP · FreeCAD · Sun (rendered/
+   runtime pill · Split/3D/Blueprint seg · STEP · Sun (rendered/
    arctic only). Import order is layout -> toolbars -> viewport, so every
    rule below is scoped one class deeper than the sheet it overrides
    (`.app > .rhino-menu-bar ...`, `.rhino-menu-bar__right-slot ...`) to win
@@ -532,7 +529,7 @@ body.split-dragging { user-select: none; }
   box-shadow: none;
 }
 
-/* Compact action buttons (STEP export / FreeCAD bridge) */
+/* Compact action buttons (STEP export) */
 .rhino-menu-bar__right-slot .menu-right-btn {
   display: inline-flex;
   align-items: center;
@@ -552,16 +549,6 @@ body.split-dragging { user-select: none; }
   border-color: var(--text-3);
 }
 .rhino-menu-bar__right-slot .menu-right-btn:active { background: var(--bg-2); }
-.rhino-menu-bar__right-slot .menu-right-btn--freecad {
-  background: linear-gradient(180deg, #cf6128, #a84a1c);
-  border-color: rgba(234, 106, 60, 0.5);
-  color: #fff;
-}
-.rhino-menu-bar__right-slot .menu-right-btn--freecad:hover {
-  background: linear-gradient(180deg, #dd6f33, #b95120);
-  border-color: var(--coral);
-  color: #fff;
-}
 .rhino-menu-bar__right-slot .menu-right-btn__dot {
   width: 6px;
   height: 6px;
@@ -617,5 +604,30 @@ body.split-dragging { user-select: none; }
 @media (max-width: 760px) {
   .app > .rhino-menu-bar .rhino-menu__top { padding: 0 6px; }
   .rhino-menu-bar__right-slot { gap: 4px; padding-left: 8px; }
+}
+
+/* ==========================================================================
+   Page horizontal-overflow containment (document scrollWidth @1440/1100)
+   The app shell must never size to a toolbar's min-content (~1596px):
+   pin it to the viewport width and let each bar scroll locally instead
+   (the bars' own overflow-x rules live in toolbars.css). `clip` on the
+   shell only clips page-level spill; fixed-position popovers escape it,
+   and no bar uses clip as a substitute for its local scrolling.
+   ========================================================================== */
+.app {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: clip;
+}
+.app > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.topbar, .app-header,
+.pane-header,
+.workspace, .split-panes, .pane {
+  min-width: 0;
+  max-width: 100%;
 }
 

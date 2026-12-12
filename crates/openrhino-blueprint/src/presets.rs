@@ -74,7 +74,7 @@ fn graph(
 fn twisted_parametric_tower() -> BlueprintGraph {
     graph(
         "Twisted Parametric Tower",
-        "Parametric twisted loft tower with a structural core and plinth, synced to FreeCAD.",
+        "Parametric twisted loft tower with a structural core and plinth.",
         vec![
             node("event", "event.on_build", [0.0, 120.0], None, vec![]),
             node("sequence", "flow.sequence", [260.0, 120.0], None, vec![]),
@@ -183,20 +183,12 @@ fn twisted_parametric_tower() -> BlueprintGraph {
                     ("b", i(155)),
                 ],
             ),
-            node(
-                "freecad_sync",
-                "freecad.sync",
-                [1120.0, 760.0],
-                None,
-                vec![("enabled", b(true))],
-            ),
         ],
         vec![
             wire("w1", "event", "exec", "sequence", "exec"),
             wire("w2", "sequence", "then_0", "vp_tower", "exec"),
             wire("w3", "sequence", "then_1", "vp_core", "exec"),
             wire("w4", "sequence", "then_2", "vp_plinth", "exec"),
-            wire("w5", "vp_plinth", "exec", "freecad_sync", "exec"),
             wire("w6", "tower_height", "value", "tower", "height"),
             wire("w7", "twist_deg", "value", "tower", "twist_deg"),
             wire("w8", "floors", "value", "tower", "floors"),
@@ -306,8 +298,8 @@ fn ribbed_parametric_pavilion() -> BlueprintGraph {
 
 fn mechanical_flange() -> BlueprintGraph {
     graph(
-        "Mechanical Flange (FreeCAD Ready)",
-        "Flange body with a polar bolt pattern, ready to sync to FreeCAD.",
+        "Mechanical Flange",
+        "Flange body with a polar bolt pattern.",
         vec![
             node("event", "event.on_build", [0.0, 120.0], None, vec![]),
             node("sequence", "flow.sequence", [260.0, 120.0], None, vec![]),
@@ -398,19 +390,11 @@ fn mechanical_flange() -> BlueprintGraph {
                     ("b", i(70)),
                 ],
             ),
-            node(
-                "freecad_sync",
-                "freecad.sync",
-                [1660.0, 640.0],
-                None,
-                vec![("enabled", b(true))],
-            ),
         ],
         vec![
             wire("w1", "event", "exec", "sequence", "exec"),
             wire("w2", "sequence", "then_0", "vp_body", "exec"),
             wire("w3", "sequence", "then_1", "vp_bolts", "exec"),
-            wire("w4", "vp_bolts", "exec", "freecad_sync", "exec"),
             wire("w5", "flange", "geometry", "merge_body", "a"),
             wire("w6", "hub", "geometry", "merge_body", "b"),
             wire("w7", "merge_body", "geometry", "vp_body", "geometry"),
@@ -608,7 +592,7 @@ mod tests {
             vec![
                 "Twisted Parametric Tower",
                 "Ribbed Parametric Pavilion",
-                "Mechanical Flange (FreeCAD Ready)",
+                "Mechanical Flange",
                 "V9 Catenary Pavilion",
                 "V9 SubD MultiPipe Canopy",
             ]

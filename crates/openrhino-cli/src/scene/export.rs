@@ -476,10 +476,11 @@ pub fn load_any_json(path: &Path) -> CliResult<SceneDoc> {
 
 /// Load a scene from any supported input: `.json` (scene or blueprint),
 /// `.step`/`.stp`, `.obj`, `.stl`, `.off`, `.dxf`, `.gltf`/`.glb`,
-/// `.ply`, `.3dm`, `.svg` (curves), `.iges`/`.igs` (native IGES,
-/// FreeCAD fallback when it yields nothing).
-/// When `freecad_cmd` is `Some`, STEP import also goes through FreeCAD.
-pub fn load_any(path: &Path, freecad_cmd: Option<&str>) -> CliResult<SceneDoc> {
+/// `.ply`, `.3dm`, `.svg` (curves), `.iges`/`.igs` (native IGES).
+///
+/// The `_legacy` parameter is retained for call-site arity compatibility
+/// and is ignored; all import/export here is native.
+pub fn load_any(path: &Path, _legacy: Option<&str>) -> CliResult<SceneDoc> {
     match extension(path).as_str() {
         "json" => load_any_json(path),
         "obj" => {
@@ -488,80 +489,57 @@ pub fn load_any(path: &Path, freecad_cmd: Option<&str>) -> CliResult<SceneDoc> {
             Ok(SceneDoc::from_parts(meshes, Vec::new()))
         }
         "step" | "stp" => {
-            if freecad_cmd.is_some() {
-                let meshes = openrhino_freecad::import_via_freecad(path, freecad_cmd)
-                    .map_err(|e| format!("failed to import STEP {}: {e}", path.display()))?;
-                Ok(SceneDoc::from_parts(meshes, Vec::new()))
-            } else {
-                // Prefer the exact NURBS importer: it recovers B-Rep
-                // solids, surfaces and curves from B-spline entities.
-                if let Ok(imported) = openrhino_nurbs::import_step_nurbs(path) {
-                    if !imported.solids.is_empty()
-                        || !imported.surfaces.is_empty()
-                        || !imported.curves.is_empty()
-                    {
-                        let mut meshes: Vec<TriMesh> = Vec::new();
-                        for solid in &imported.solids {
-                            let mesh = solid.tessellate(16, 16);
-                            if mesh.triangle_count() > 0 {
-                                meshes.push(mesh);
-                            }
+            // Prefer the exact NURBS importer: it recovers B-Rep
+            // solids, surfaces and curves from B-spline entities.
+            if let Ok(imported) = openrhino_nurbs::import_step_nurbs(path) {
+                if !imported.solids.is_empty()
+                    || !imported.surfaces.is_empty()
+                    || !imported.curves.is_empty()
+                {
+                    let mut meshes: Vec<TriMesh> = Vec::new();
+                    for solid in &imported.solids {
+                        let mesh = solid.tessellate(16, 16);
+                        if mesh.triangle_count() > 0 {
+                            meshes.push(mesh);
                         }
-                        if meshes.is_empty() {
-                            let mut mesh = TriMesh::new("STEP NURBS");
-                            for surface in &imported.surfaces {
-                                mesh.merge(&surface.tessellate(16, 16, "STEP NURBS"));
-                            }
-                            if mesh.triangle_count() > 0 {
-                                meshes.push(mesh);
-                            }
+                    }
+                    if meshes.is_empty() {
+                        let mut mesh = TriMesh::new("STEP NURBS");
+                        for surface in &imported.surfaces {
+                            mesh.merge(&surface.tessellate(16, 16, "STEP NURBS"));
                         }
-                        let curves: Vec<openrhino_geom::Curve> = imported
-                            .curves
-                            .iter()
-                            .map(|curve| curve.to_polyline_curve(64))
-                            .collect();
-                        let mut doc = SceneDoc::from_parts(meshes, curves);
-                        doc.nurbs_solids = imported.solids;
-                        doc.nurbs_curves = imported.curves;
-                        return Ok(doc);
+                        if mesh.triangle_count() > 0 {
+                            meshes.push(mesh);
+                        }
                     }
+                    let curves: Vec<openrhino_geom::Curve> = imported
+                        .curves
+                        .iter()
+                        .map(|curve| curve.to_polyline_curve(64))
+                        .collect();
+                    let mut doc = SceneDoc::from_parts(meshes, curves);
+                    doc.nurbs_solids = imported.solids;
+                    doc.nurbs_curves = imported.curves;
+                    return Ok(doc);
                 }
-                // No NURBS entities: fall back to the faceted reader.
-                let (mut meshes, curves) = io::import_step_basic(path)
-                    .map_err(|e| format!("failed to import STEP {}: {e}", path.display()))?;
-                if meshes.is_empty() {
-                    // The faceted reader cannot tessellate the true NURBS
-                    // STEP written from B-Rep solids; fall back to parsing
-                    // its B-spline surfaces directly.
-                    let nurbs_meshes = nurbs_step_meshes(path);
-                    if !nurbs_meshes.is_empty() {
-                        meshes = nurbs_meshes;
-                    }
-                }
-                Ok(SceneDoc::from_parts(meshes, curves))
             }
+            // No NURBS entities: fall back to the faceted reader.
+            let (mut meshes, curves) = io::import_step_basic(path)
+                .map_err(|e| format!("failed to import STEP {}: {e}", path.display()))?;
+            if meshes.is_empty() {
+                // The faceted reader cannot tessellate the true NURBS
+                // STEP written from B-Rep solids; fall back to parsing
+                // its B-spline surfaces directly.
+                let nurbs_meshes = nurbs_step_meshes(path);
+                if !nurbs_meshes.is_empty() {
+                    meshes = nurbs_meshes;
+                }
+            }
+            Ok(SceneDoc::from_parts(meshes, curves))
         }
-        "iges" | "igs" => match io::import_iges(path) {
-            Ok((meshes, curves)) if !meshes.is_empty() || !curves.is_empty() => {
-                Ok(SceneDoc::from_parts(meshes, curves))
-            }
-            Err(e) if freecad_cmd.is_none() => Err(format!(
-                "failed to import IGES {}: {e}",
-                path.display()
-            )),
-            Ok(_) if freecad_cmd.is_some() => {
-                let meshes = openrhino_freecad::import_via_freecad(path, freecad_cmd)
-                    .map_err(|e| format!("failed to import IGES {}: {e}", path.display()))?;
-                Ok(SceneDoc::from_parts(meshes, Vec::new()))
-            }
-            Ok((meshes, curves)) => Ok(SceneDoc::from_parts(meshes, curves)),
-            Err(_) => {
-                let meshes = openrhino_freecad::import_via_freecad(path, freecad_cmd)
-                    .map_err(|e| format!("failed to import IGES {}: {e}", path.display()))?;
-                Ok(SceneDoc::from_parts(meshes, Vec::new()))
-            }
-        },
+        "iges" | "igs" => io::import_iges(path)
+            .map(|(meshes, curves)| SceneDoc::from_parts(meshes, curves))
+            .map_err(|e| format!("failed to import IGES {}: {e}", path.display())),
         "dxf" => {
             let (meshes, curves) = io::import_dxf(path)
                 .map_err(|e| format!("failed to import DXF {}: {e}", path.display()))?;
@@ -606,18 +584,18 @@ pub fn load_any(path: &Path, freecad_cmd: Option<&str>) -> CliResult<SceneDoc> {
 
 /// Detailed inspection of a file: top-level summary plus per-object rows.
 #[cfg(test)]
-pub fn inspect_path(path: &Path, freecad_cmd: Option<&str>) -> CliResult<Value> {
-    inspect_path_with_sections(path, freecad_cmd, None)
+pub fn inspect_path(path: &Path, _legacy: Option<&str>) -> CliResult<Value> {
+    inspect_path_with_sections(path, None, None)
 }
 
 /// Like [`inspect_path`], additionally reporting cross-section
 /// silhouettes (`"sections"`) when Z heights are supplied.
 pub fn inspect_path_with_sections(
     path: &Path,
-    freecad_cmd: Option<&str>,
+    _legacy: Option<&str>,
     sections: Option<&[f64]>,
 ) -> CliResult<Value> {
-    let doc = load_any(path, freecad_cmd)?;
+    let doc = load_any(path, None)?;
     let mut objects: Vec<Value> = Vec::new();
     for (index, mesh) in doc.meshes.iter().enumerate() {
         let (volume, area) = mesh_volume_and_area(mesh);
@@ -668,9 +646,9 @@ pub fn inspect_path_with_sections(
 pub fn convert_file(
     input: &Path,
     output: &Path,
-    freecad_cmd: Option<&str>,
+    _legacy: Option<&str>,
 ) -> CliResult<Value> {
-    let doc = load_any(input, freecad_cmd)?;
+    let doc = load_any(input, None)?;
     doc.export_to(output)?;
     let mut value = doc.summary();
     if let Value::Object(map) = &mut value {
@@ -1350,7 +1328,7 @@ mod tests {
         assert!(loaded.meshes.is_empty());
         assert!(!loaded.curves.is_empty(), "SVG lines should import as curves");
 
-        // Native IGES read (no FreeCAD): triangles + edge lines.
+        // Native IGES read: triangles + edge lines.
         let iges_path = r66c_temp_path("q6a", "iges");
         doc.export_to(&iges_path).unwrap();
         let loaded = load_any(&iges_path, None).unwrap();

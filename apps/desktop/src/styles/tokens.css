@@ -5,7 +5,6 @@
      base      #121418   elevated  #181b21   panel  #1d2129   hover #252a34
      hairline  rgba(255,255,255,.075)        strong rgba(255,255,255,.13)
      accent    Cerulean #3b9eff · selection Gold #f5c842 · Osnap Mint #34d399
-     FreeCAD   Coral #ea6a3c (FreeCAD badge/buttons only)
    ========================================================================== */
 
 :root {
@@ -29,7 +28,6 @@
   --mint: #34d399;
   --green: #34d399;
   --orange: #ea6a3c;
-  --coral: #ea6a3c;
   --red: #f26d6d;
   --cyan: #5eead4;
   --mono: "JetBrains Mono", "Cascadia Code", Consolas, "SFMono-Regular", monospace;

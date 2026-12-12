@@ -10,7 +10,7 @@ import {
   GripVertical,
   Keyboard,
   Layers,
-  Rocket,
+
   SlidersHorizontal,
   Sun,
   Timer,
@@ -68,7 +68,7 @@ const LayoutSheetView = lazy(() => import("./components/LayoutSheetView"));
    layout-sheet initializer value is inlined below (same values as
    defaultLayoutSheet) so App never statically imports drafting. */
 import type { DraftingAnnotation, LayoutSheet, Make2DView } from "./viewport/drafting";
-const FreeCADModal = lazy(() => import("./components/FreeCADModal"));
+
 const RhinoOptionsModal = lazy(() => import("./components/RhinoOptionsModal"));
 const ArchInspector = lazy(() => import("./components/ArchInspector"));
 const RhinoLayerPanel = lazy(() =>
@@ -77,7 +77,6 @@ const RhinoLayerPanel = lazy(() =>
 /* Q-24B: Plug-in Manager modal is LAZY-LOADED so it and the plug-in
    engines stay out of the entry chunk (index-*.js < 700 kB). */
 const PluginManagerModal = lazy(() => import("./components/PluginManagerModal"));
-const ShowcaseGalleryModal = lazy(() => import("./components/ShowcaseGalleryModal"));
 /* Wave C-1I: native AutoCAD DXF/DWG import dialog (own lazy chunk). */
 const CadImportModal = lazy(() => import("./components/CadImportModal"));
 import {
@@ -119,7 +118,7 @@ import {
   exportStl,
   exportSvg,
   extrudeCurveLocal,
-  freecadBoolean,
+
   getCatalog,
   isTauriRuntime,
   pipeCurveLocal,
@@ -135,7 +134,7 @@ import {
   executeGapFillR92CommandLazy,
   preloadGapFillPacks,
 } from "./rhino/lazyGapFillLoader";
-import type { ShowcaseId } from "./core/blueprint/showcase";
+import { formatCoordinateTriple, formatMeasurement } from "./core/measurement";
 /* Q-21B: type-only import (erased at build) — the runtime layer-state
    manager is lazy-loaded via dynamic import() below. */
 import type { LayerStateEntry, SavedLayerState } from "./rhino/layerStates";
@@ -387,6 +386,15 @@ function mergeMeshList(meshes: TriMeshData[], name: string): TriMeshData | null 
   return out;
 }
 
+async function nativeMeshBoolean(
+  op: "Union" | "Difference" | "Intersection",
+  a: TriMeshData,
+  b: TriMeshData,
+): Promise<TriMeshData> {
+  const { meshCsg } = await import("./core/geometry/meshCsg");
+  return meshCsg(op, a, b);
+}
+
 function isFiniteVec3(value: unknown): value is [number, number, number] {
   return (
     Array.isArray(value) &&
@@ -552,7 +560,6 @@ export default function App() {
   const [selectedLightId, setSelectedLightId] = useState<string | null>(null);
   const [uvMappings, setUvMappings] = useState<Record<string, UvMappingMode>>({});
   const [mappingWidgetVisible, setMappingWidgetVisible] = useState(false);
-  const [galleryOpen, setGalleryOpen] = useState(false);
   /* Wave C-1I: native CAD (.dxf/.dwg) import dialog + hidden file picker. */
   const [cadImportModalState, setCadImportModalState] = useState<{
     open: boolean;
@@ -601,7 +608,7 @@ export default function App() {
   /* Q-24B: Plug-in Manager open state + enabled plug-in count for the
      status-bar Plugins chip (officials default to enabled = 5). */
   const [pluginManagerOpen, setPluginManagerOpen] = useState(false);
-  const [enabledPluginCount, setEnabledPluginCount] = useState(9);
+  const [enabledPluginCount, setEnabledPluginCount] = useState<number | undefined>(undefined);
 
   const [logs, setLogs] = useState<CommandLogEntry[]>([]);
   const [activePrompt, setActivePrompt] = useState<ActivePromptState | null>(null);
@@ -628,7 +635,7 @@ export default function App() {
   const namedViewsOpenRef = useRef(false);
   const namedViewsRef = useRef<NamedViewBookmark[]>([]);
 
-  const [freeCadOpen, setFreeCadOpen] = useState(false);
+
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [diagnosticsExpanded, setDiagnosticsExpanded] = useState(false);
   useEffect(() => {
@@ -848,10 +855,6 @@ export default function App() {
     );
   }, [rhinoOptions.grid.showGrid, rhinoOptions.modelingAids.gridSnapStep]);
 
-  // Note: `rhinoOptions.freecad.customPath` is the persisted source of truth
-  // (edited in Options -> FreeCAD Bridge, saved via saveRhinoOptions in useRhinoOptions).
-  // FreeCADModal keeps its own transient path field; App intentionally does
-  // not pass an unsupported prop to it.
 
   /* ---------------- logging ---------------- */
   const log = useCallback((kind: CommandLogEntry["kind"], text: string) => {
@@ -1173,144 +1176,6 @@ export default function App() {
     [commit, log],
   );
 
-  /* ---------------- File -> Showcase loader ---------------- */
-  const loadShowcase = useCallback(
-    async (cmd: string): Promise<boolean> => {
-      const id: ShowcaseId | null =
-        cmd === "ShowcaseHarbin"
-          ? "harbin"
-          : cmd === "ShowcaseKinetic"
-            ? "kinetic"
-            : cmd === "ShowcaseUnite"
-              ? "unite"
-              : cmd === "ShowcaseSom"
-                ? "som"
-                : cmd === "ShowcaseCatenaryPavilion"
-                  ? "catenary_pavilion"
-                  : cmd === "ShowcaseMultipipeCanopy"
-                    ? "multipipe_canopy"
-                    : cmd === "ShowcaseVoronoiPavilion"
-                      ? "voronoi_pavilion"
-                      : cmd === "ShowcaseDiagridTower"
-                        ? "diagrid_tower"
-                        : cmd === "ShowcaseTensilePavilion"
-                          ? "tensile_pavilion"
-                          : cmd === "ShowcaseCommercialCluster"
-                            ? "commercial_cluster"
-                            : cmd === "ShowcaseCommercialFloorplan"
-                              ? "commercial_floorplan"
-                              : cmd === "ShowcaseSolarCourtyard"
-                                ? "solar_courtyard"
-                                : cmd === "ShowcaseTowerCorePlan" || cmd === "tower_core_plan"
-                                  ? "tower_core_plan"
-                                  : cmd === "ShowcaseFunicularVault" || cmd === "funicular_vault"
-                                    ? "funicular_vault"
-                                    : cmd === "ShowcaseConcertHallAcoustics" || cmd === "concert_hall_acoustics"
-                                      ? "concert_hall_acoustics"
-                                      : cmd === "ShowcaseFifteenMinDistrict" || cmd === "fifteen_min_district"
-                                        ? "fifteen_min_district"
-                                        : cmd === "ShowcaseKineticFacadeTower" || cmd === "kinetic_facade_tower"
-                                          ? "kinetic_facade_tower"
-                                          : cmd === "ShowcaseTransitConcourseCrowd" || cmd === "transit_concourse_crowd"
-                                            ? "transit_concourse_crowd"
-                                            : cmd === "tidal_hall"
-                                              ? "tidal_hall"
-                                            : cmd === "sky_terraces"
-                                              ? "sky_terraces"
-                                            : null;
-      if (!id) return false;
-      const { getShowcaseBlueprint } = await import("./core/blueprint/showcase");
-      const showcaseGraph = getShowcaseBlueprint(id);
-      /* Q-23B: a showcase graph starts with no comment groups. */
-      setBlueprintCommentGroups([]);
-      pendingCommentGroupsRef.current = undefined;
-      commit({ graph: showcaseGraph });
-      setLayoutMode((prev) => (prev === "viewport" ? "split" : prev));
-      const res = await compileGraph(showcaseGraph);
-      setFitSignal((s) => s + 1); // ZoomExtents
-      if (cmd === "ShowcaseKinetic") {
-        setKineticOpen(true);
-      }
-      log(
-        res ? "result" : "error",
-        res
-          ? `Showcase loaded: ${showcaseGraph.name} — ${res.meshes.length} meshes, camera fitted (ZoomExtents).`
-          : `Showcase loaded: ${showcaseGraph.name} — evaluation failed, see Diagnostics.`,
-      );
-      return true;
-    },
-    [commit, compileGraph, log],
-  );
-
-  /** Menu-bar entry point: `RhinoMenuBar` passes a `ShowcaseId`. */
-  const loadShowcaseById = useCallback(
-    (id: ShowcaseId) => {
-      switch (id) {
-        /* Direct ShowcaseId handling for the featured flagships: no extra
-           command registration — `loadShowcase` resolves the raw id, then
-           compiles the graph and fits the camera (ZoomExtents). */
-        case "tidal_hall":
-        case "sky_terraces":
-          void loadShowcase(id);
-          break;
-        case "harbin":
-          void loadShowcase("ShowcaseHarbin");
-          break;
-        case "kinetic":
-          void loadShowcase("ShowcaseKinetic");
-          break;
-        case "unite":
-          void loadShowcase("ShowcaseUnite");
-          break;
-        case "som":
-          void loadShowcase("ShowcaseSom");
-          break;
-        case "catenary_pavilion":
-          void loadShowcase("ShowcaseCatenaryPavilion");
-          break;
-        case "multipipe_canopy":
-          void loadShowcase("ShowcaseMultipipeCanopy");
-          break;
-        case "voronoi_pavilion":
-          void loadShowcase("ShowcaseVoronoiPavilion");
-          break;
-        case "diagrid_tower":
-          void loadShowcase("ShowcaseDiagridTower");
-          break;
-        case "tensile_pavilion":
-          void loadShowcase("ShowcaseTensilePavilion");
-          break;
-        case "commercial_cluster":
-          void loadShowcase("ShowcaseCommercialCluster");
-          break;
-        case "commercial_floorplan":
-          void loadShowcase("ShowcaseCommercialFloorplan");
-          break;
-        case "solar_courtyard":
-          void loadShowcase("ShowcaseSolarCourtyard");
-          break;
-        case "tower_core_plan":
-          void loadShowcase("ShowcaseTowerCorePlan");
-          break;
-        case "funicular_vault":
-          void loadShowcase("ShowcaseFunicularVault");
-          break;
-        case "concert_hall_acoustics":
-          void loadShowcase("ShowcaseConcertHallAcoustics");
-          break;
-        case "fifteen_min_district":
-          void loadShowcase("ShowcaseFifteenMinDistrict");
-          break;
-        case "kinetic_facade_tower":
-          void loadShowcase("ShowcaseKineticFacadeTower");
-          break;
-        case "transit_concourse_crowd":
-          void loadShowcase("ShowcaseTransitConcourseCrowd");
-          break;
-      }
-    },
-    [loadShowcase],
-  );
 
   const doUndo = useCallback(() => {
     const stack = pastRef.current;
@@ -1997,34 +1862,28 @@ export default function App() {
       const isDaylightDepth = cmd === "daylightdepth";
       const isTowerCorePlan = cmd === "towercoreplan";
       const isParkingLayout = cmd === "parkinglayout";
-      const isShowcaseTowerCorePlan = cmd === "showcasetowercoreplan";
       const isTrussFea = cmd === "trussfea";
       const isFunicularVault = cmd === "funicularvault";
       const isTimberGridshell = cmd === "timbergridshell";
       const isTopoOptCantilever = cmd === "topooptcantilever";
       const isEmbodiedCarbon = cmd === "embodiedcarbon";
-      const isShowcaseFunicularVault = cmd === "showcasefunicularvault";
       const isSabineRt60 = cmd === "sabinert60";
       const isAuditoriumRaytrace = cmd === "auditoriumraytrace";
       const isConcertHall = cmd === "concerthall";
       const isAcousticCanopy = cmd === "acousticcanopy";
-      const isShowcaseConcertHallAcoustics = cmd === "showcaseconcerthallacoustics";
       const isWalkshedIsochrone = cmd === "walkshedisochrone";
       const isLandUseEntropy = cmd === "landuseentropy";
       const isTodMasterplan = cmd === "todmasterplan";
       const isTransitCorridor = cmd === "transitcorridor";
-      const isShowcaseFifteenMinDistrict = cmd === "showcasefifteenmindistrict";
       const isAdaptiveShading = cmd === "adaptiveshading";
       const isRoboticToolpath = cmd === "robotictoolpath";
       const isKineticOrigamiFacade = cmd === "kineticorigamifacade";
       const isRoboticTimberPavilion = cmd === "robotictimberpavilion";
-      const isShowcaseKineticFacadeTower = cmd === "showcasekineticfacadetower";
       const isSocialForceCrowd = cmd === "socialforcecrowd";
       const isFruinLosAudit = cmd === "fruinlosaudit";
       const isTransitConcourse = cmd === "transitconcourse";
       const isStadiumVomitory = cmd === "stadiumvomitory";
-      const isShowcaseTransitConcourseCrowd = cmd === "showcasetransitconcoursecrowd";
-      if (!isManager && !isCluster && !isUna && !isOptimize && !isFloorplan && !isVga && !isSolarRadiation && !isWindCanyon && !isSolarCourtyard && !isEgressAnalyze && !isDaylightDepth && !isTowerCorePlan && !isParkingLayout && !isShowcaseTowerCorePlan && !isTrussFea && !isFunicularVault && !isTimberGridshell && !isTopoOptCantilever && !isEmbodiedCarbon && !isShowcaseFunicularVault && !isSabineRt60 && !isAuditoriumRaytrace && !isConcertHall && !isAcousticCanopy && !isShowcaseConcertHallAcoustics && !isWalkshedIsochrone && !isLandUseEntropy && !isTodMasterplan && !isTransitCorridor && !isShowcaseFifteenMinDistrict && !isAdaptiveShading && !isRoboticToolpath && !isKineticOrigamiFacade && !isRoboticTimberPavilion && !isShowcaseKineticFacadeTower && !isSocialForceCrowd && !isFruinLosAudit && !isTransitConcourse && !isStadiumVomitory && !isShowcaseTransitConcourseCrowd) return false;
+      if (!isManager && !isCluster && !isUna && !isOptimize && !isFloorplan && !isVga && !isSolarRadiation && !isWindCanyon && !isSolarCourtyard && !isEgressAnalyze && !isDaylightDepth && !isTowerCorePlan && !isParkingLayout && !isTrussFea && !isFunicularVault && !isTimberGridshell && !isTopoOptCantilever && !isEmbodiedCarbon && !isSabineRt60 && !isAuditoriumRaytrace && !isConcertHall && !isAcousticCanopy && !isWalkshedIsochrone && !isLandUseEntropy && !isTodMasterplan && !isTransitCorridor && !isAdaptiveShading && !isRoboticToolpath && !isKineticOrigamiFacade && !isRoboticTimberPavilion && !isSocialForceCrowd && !isFruinLosAudit && !isTransitConcourse && !isStadiumVomitory) return false;
       const parsedOpts: Record<string, string> = { ...(options ?? {}) };
       for (const match of rawArgs.matchAll(/([A-Za-z_][\w]*)=([^\s;]+)/g)) {
         const key = match[1] as string;
@@ -2043,41 +1902,10 @@ export default function App() {
       const sdk = await import("./plugins/sdk");
       const registry = sdk.pluginRegistry;
       const registerOfficials = async (): Promise<void> => {
-        if (!registry.has("mit-una")) {
-          const mit = await import("./plugins/mitUnaPlugin");
-          registry.register(mit.mitUnaPlugin);
-        }
-        if (!registry.has("ucl-space-syntax")) {
-          const ucl = await import("./plugins/uclSpaceSyntaxPlugin");
-          registry.register(ucl.uclSpaceSyntaxPlugin);
-        }
-        if (!registry.has("urban-microclimate")) {
-          const micro = await import("./plugins/urbanMicroclimatePlugin");
-          registry.register(micro.urbanMicroclimatePlugin);
-        }
-        if (!registry.has("building-code-egress")) {
-          const bc = await import("./plugins/buildingCodePlugin");
-          registry.register(bc.buildingCodePlugin);
-        }
-        if (!registry.has("structural-karamba")) {
-          const sk = await import("./plugins/structuralKarambaPlugin");
-          registry.register(sk.structuralKarambaPlugin);
-        }
-        if (!registry.has("acoustics-odeon")) {
-          const ao = await import("./plugins/acousticsOdeonPlugin");
-          registry.register(ao.acousticsOdeonPlugin);
-        }
-        if (!registry.has("urban-15min-city")) {
-          const u15 = await import("./plugins/urban15MinCityPlugin");
-          registry.register(u15.urban15MinPlugin);
-        }
-        if (!registry.has("adaptive-facade-robotics")) {
-          const afr = await import("./plugins/adaptiveFacadeRoboticsPlugin");
-          registry.register(afr.adaptiveFacadeRoboticsPlugin);
-        }
-        if (!registry.has("crowd-pedsim")) {
-          const cps = await import("./plugins/crowdPedsimPlugin");
-          registry.register(cps.crowdPedsimPlugin);
+        const { ensureOfficialPlugins } = await import("./plugins/officialPlugins");
+        const { failedIds } = await ensureOfficialPlugins(registry);
+        if (failedIds.length > 0) {
+          log("error", `Failed to register official plugins: ${failedIds.join(", ")}`);
         }
       };
       if (isManager) {
@@ -2158,10 +1986,6 @@ export default function App() {
         );
         return true;
       }
-      if (isShowcaseTowerCorePlan) {
-        await loadShowcase("tower_core_plan");
-        return true;
-      }
       if (isEgressAnalyze || isDaylightDepth || isTowerCorePlan || isParkingLayout) {
         await registerOfficials();
         if (!registry.isEnabled("building-code-egress")) {
@@ -2235,10 +2059,6 @@ export default function App() {
           `ParkingLayout: stallCount ${parking.stallCount}, adaStallCount ${parking.adaStallCount}, ` +
             `areaPerStallM2 ${parking.areaPerStallM2.toFixed(1)} — parking layout and drive aisle curves added to the scene.`,
         );
-        return true;
-      }
-      if (isShowcaseFunicularVault) {
-        await loadShowcase("funicular_vault");
         return true;
       }
       if (isTrussFea || isFunicularVault || isTimberGridshell || isTopoOptCantilever || isEmbodiedCarbon) {
@@ -2333,22 +2153,6 @@ export default function App() {
           `EmbodiedCarbon: carbonIntensityKgM2 ${lca.carbonIntensityKgM2.toFixed(1)}, totalCo2eTonnes ${lca.totalCo2eTonnes.toFixed(1)}, ` +
             `timberVsRcSavingsPct ${lca.timberVsRcSavingsPct.toFixed(1)}%, riba2030Compliant ${lca.riba2030Compliant ? "yes" : "no"}.`,
         );
-        return true;
-      }
-      if (isShowcaseConcertHallAcoustics) {
-        await loadShowcase("concert_hall_acoustics");
-        return true;
-      }
-      if (isShowcaseFifteenMinDistrict) {
-        await loadShowcase("fifteen_min_district");
-        return true;
-      }
-      if (isShowcaseKineticFacadeTower) {
-        await loadShowcase("kinetic_facade_tower");
-        return true;
-      }
-      if (isShowcaseTransitConcourseCrowd) {
-        await loadShowcase("transit_concourse_crowd");
         return true;
       }
       if (isAdaptiveShading || isRoboticToolpath || isKineticOrigamiFacade || isRoboticTimberPavilion) {
@@ -2661,6 +2465,49 @@ export default function App() {
         );
         return true;
       }
+      if (isSolarRadiation || isWindCanyon || isSolarCourtyard) {
+        await registerOfficials();
+        const { runMicroclimateCommand } = await import("./plugins/microclimateCommands");
+        const result = runMicroclimateCommand(cmd, registry.isEnabled("urban-microclimate"), optNum, allMeshesNow());
+        if (!result) return false;
+        if (result.disabled) {
+          log("error", `${result.message} Enable the urban-microclimate plug-in in the Plug-in Manager (PlugInManager).`);
+          return true;
+        }
+        const label = isSolarRadiation ? "SolarRadiation" : isWindCanyon ? "WindCanyon" : "SolarCourtyard";
+        const preparedMeshes = result.meshes.map((mesh) => {
+          mesh.id = uid("mesh");
+          mesh.layer = activeLayerRef.current;
+          mesh.name = uniqueMeshName(mesh.name || label);
+          return mesh;
+        });
+        const preparedCurves = result.curves.map((curve) => {
+          const stored = clone(curve);
+          stored.id = uid("crv");
+          stored.name = uniqueCurveName(stored.name || label);
+          stored.layer = activeLayerRef.current;
+          stored.color = stored.color || [61, 211, 245];
+          return stored;
+        });
+        const synced = attachAndSyncNewBlockObjects(preparedMeshes, preparedCurves);
+        const archPropsMap = { ...archPropsMapRef.current };
+        for (const mesh of [...preparedMeshes, ...synced.extraMeshes]) {
+          archPropsMap[mesh.id] = defaultArchProps(mesh);
+        }
+        commit({
+          sceneMeshes: [...sceneMeshesRef.current, ...preparedMeshes, ...synced.extraMeshes],
+          sceneCurves: [...sceneCurvesRef.current, ...preparedCurves, ...synced.extraCurves],
+          selectedMeshIds: preparedMeshes.map((mesh) => mesh.id),
+          selectedCurveIds: preparedCurves.map((curve) => curve.id as string),
+          archPropsMap,
+        });
+        if (preparedMeshes.length > 0) lastCreatedIdsRef.current = preparedMeshes.map((mesh) => mesh.id);
+        const lastCurve = preparedCurves[preparedCurves.length - 1];
+        if (lastCurve) lastCurveRef.current = lastCurve;
+        log("result", result.message);
+        return true;
+      }
+      if (!isFloorplan && !isVga) return false;
       await registerOfficials();
       if (!registry.isEnabled("ucl-space-syntax")) {
         log("error", "UCL Space Syntax plug-in is disabled — enable it in the Plug-in Manager (PlugInManager).");
@@ -2695,23 +2542,39 @@ export default function App() {
       );
       return true;
     },
-    [allMeshesNow, finishCreatedCurve, finishCreatedMesh, loadShowcase, log],
+    [allMeshesNow, finishCreatedCurve, finishCreatedMesh, log],
   );
 
   /* Q-24B: keep the status-bar Plugins chip count in sync with the shared
-     registry (the sdk chunk is tiny and stays lazy/dynamic). */
+     registry (the sdk and officialPlugins chunks stay lazy/dynamic). */
   useEffect(() => {
     let cancelled = false;
     let unsubscribe: (() => void) | undefined;
-    void import("./plugins/sdk")
-      .then((sdk) => {
+    void Promise.all([import("./plugins/sdk"), import("./plugins/officialPlugins")])
+      .then(([sdk, officialPlugins]) => {
         if (cancelled) return;
-        const sync = (): void => {
-          const count = sdk.pluginRegistry.enabledIds().length;
-          if (count > 0) setEnabledPluginCount(count);
+        const syncEnabledPluginCount = () => {
+          if (cancelled) return;
+          const enabledIds = sdk.pluginRegistry.enabledIds();
+          const enabledSet = new Set(enabledIds);
+          let disabledIds = new Set<string>();
+          try {
+            const raw = localStorage.getItem(sdk.PLUGIN_DISABLED_STORAGE_KEY);
+            const parsed: unknown = raw ? JSON.parse(raw) : [];
+            if (Array.isArray(parsed)) {
+              disabledIds = new Set(parsed.filter((id): id is string => typeof id === "string"));
+            }
+          } catch {
+            disabledIds = new Set<string>();
+          }
+          const unregisteredEnabledCount = officialPlugins.OFFICIAL_PLUGIN_IDS.filter(
+            (id) => !enabledSet.has(id) && !sdk.pluginRegistry.has(id) && !disabledIds.has(id),
+          ).length;
+          setEnabledPluginCount(enabledIds.length + unregisteredEnabledCount);
         };
-        sync();
-        unsubscribe = sdk.pluginRegistry.subscribe(sync);
+        syncEnabledPluginCount();
+        if (cancelled) return;
+        unsubscribe = sdk.pluginRegistry.subscribe(syncEnabledPluginCount);
       })
       .catch(() => undefined);
     return () => {
@@ -2719,7 +2582,6 @@ export default function App() {
       unsubscribe?.();
     };
   }, []);
-
   const applySubObjectTransform = useCallback(
     (sub: SubObjectSelection, transform: (m: TriMeshData) => TriMeshData, label: string): boolean => {
       const source = allMeshesNow().find((m) => m.id === sub.meshId);
@@ -3544,28 +3406,7 @@ export default function App() {
   );
 
   /* ---------------- imports ---------------- */
-  const handleImportMeshes = useCallback(
-    (imported: TriMeshData[]) => {
-      if (imported.length === 0) return;
-      const existing = new Set(allMeshesNow().map((m) => m.id));
-      const fresh = imported.map((m, i) => {
-        const copy = clone(m);
-        if (existing.has(copy.id) || !copy.id) copy.id = `${copy.id || "imported"}_import_${i}_${uid("m").slice(-4)}`;
-        if (!copy.layer) copy.layer = activeLayerRef.current;
-        return copy;
-      });
-      commit({
-        sceneMeshes: [...sceneMeshesRef.current, ...fresh],
-        selectedMeshIds: fresh.map((m) => m.id),
-      });
-      lastCreatedIdsRef.current = fresh.map((m) => m.id);
-      log("result", `Imported ${fresh.length} mesh(es) into the scene on layer ${activeLayerRef.current}.`);
-    },
-    [allMeshesNow, commit, log],
-  );
-
-  /** Commit browser-imported meshes + curves (meshes keep the same
-      id-deduping as `handleImportMeshes`; curves get fresh ids/names). */
+  /** Commit browser-imported meshes + curves (fresh ids/names). */
   const handleImportedGeometry = useCallback(
     (imported: { meshes: TriMeshData[]; curves: CurveData[] }) => {
       if (imported.meshes.length === 0 && imported.curves.length === 0) return;
@@ -3838,7 +3679,7 @@ export default function App() {
           if (/\.(step|stp|iges|igs)$/i.test(file.name)) {
             log(
               "error",
-              `Import: could not parse ${file.name} in the browser preview. STEP/IGES import needs the Tauri desktop app / FreeCAD bridge.`,
+              `Import: could not parse ${file.name} in the browser preview. STEP/IGES import needs the Tauri desktop app.`,
             );
           } else {
             log(
@@ -4037,52 +3878,65 @@ export default function App() {
         lockedCurveIds: [],
         deletedMeshIds: [],
         archPropsMap: {},
-      });
-      if (p.annotations) setAnnotations(p.annotations);
-      if (p.layoutSheet) setLayoutSheet(p.layoutSheet);
-      if (p.cplane) {
-        setCplane(p.cplane);
-        cplaneRef.current = p.cplane;
-        cplaneStackRef.current = { stack: [p.cplane], index: 0 };
-      }
+      }, false);
+      pastRef.current = [];
+      futureRef.current = [];
+      setPast([]);
+      setFuture([]);
+      historyLinksRef.current.clear();
+      const nextAnnotations = p.annotations ?? [];
+      setAnnotations(nextAnnotations);
+      annotationsRef.current = nextAnnotations;
+      setSelectedAnnotationId(null);
+      const nextLayoutSheet: LayoutSheet = p.layoutSheet ?? {
+        paperSize: "A4",
+        project: "OpenRhino Project",
+        scale: "1:100",
+        date: new Date().toISOString().slice(0, 10),
+        drawingNo: "A-101",
+        details: [{ id: "detail-1", name: "Detail 1", view: "top", scale: 100 }],
+      };
+      setLayoutSheet(nextLayoutSheet);
+      layoutSheetRef.current = nextLayoutSheet;
+      const nextCplane = p.cplane ?? WORLD_TOP_CPLANE;
+      setCplane(nextCplane);
+      cplaneRef.current = nextCplane;
+      cplaneStackRef.current = { stack: [nextCplane], index: 0 };
+      const nextNamedViews = p.namedViews ?? [];
+      setNamedViews(nextNamedViews);
+      namedViewsRef.current = nextNamedViews;
       if (p.namedViews) {
-        setNamedViews(p.namedViews);
-        namedViewsRef.current = p.namedViews;
         try {
           window.localStorage.setItem(NAMED_VIEWS_STORAGE_KEY, JSON.stringify(p.namedViews));
         } catch {
           /* bookmarks stay in memory */
         }
       }
-      if (p.lights) {
-        setSceneLights(p.lights);
-        sceneLightsRef.current = p.lights;
-        if (
-          selectedLightIdRef.current &&
-          !p.lights.some((l) => l.id === selectedLightIdRef.current)
-        ) {
-          setSelectedLightId(null);
-        }
+      const nextLights = p.lights ?? [];
+      setSceneLights(nextLights);
+      sceneLightsRef.current = nextLights;
+      selectedLightIdRef.current = null;
+      setSelectedLightId(null);
+      if (p.displayMode) {
+        setDisplayMode(p.displayMode);
+        displayModeRef.current = p.displayMode;
       }
-      if (p.displayMode) setDisplayMode(p.displayMode);
       if (p.options) setRhinoOptions(p.options);
-      if (p.groups) {
-        setGroups(p.groups);
-        groupsRef.current = p.groups;
-      }
-      if (p.blocks) {
-        setBlocks(p.blocks);
-        blocksRef.current = p.blocks;
-      }
-      if (p.blockInstances) blockInstancesRef.current = p.blockInstances;
-      if (p.sunStudy) {
-        const canonicalSun = createSunStudyState(p.sunStudy);
-        setSunStudyState(canonicalSun);
-        sunStudyStateRef.current = canonicalSun;
-      }
+      const nextGroups = p.groups ?? [];
+      setGroups(nextGroups);
+      groupsRef.current = nextGroups;
+      const nextBlocks = p.blocks ?? [];
+      setBlocks(nextBlocks);
+      blocksRef.current = nextBlocks;
+      const nextBlockInstances = p.blockInstances ?? [];
+      blockInstancesRef.current = nextBlockInstances;
+      const canonicalSun = createSunStudyState(p.sunStudy ?? DEFAULT_SUN_STUDY_STATE);
+      setSunStudyState(canonicalSun);
+      sunStudyStateRef.current = canonicalSun;
+      const nextLayerStates = p.layerStates ?? [];
+      savedLayerStatesRef.current = nextLayerStates;
+      setSavedLayerStates(nextLayerStates);
       if (p.layerStates) {
-        savedLayerStatesRef.current = p.layerStates;
-        setSavedLayerStates(p.layerStates);
         void import("./rhino/layerStates")
           .then((mod) => mod.persistLayerStates(p.layerStates ?? []))
           .catch(() => {
@@ -4091,10 +3945,16 @@ export default function App() {
       }
       groupEditCtxRef.current = null;
       setGroupEditCtx(null);
-      pendingCommentGroupsRef.current = p.commentGroups;
+      pendingCommentGroupsRef.current = p.commentGroups ?? [];
       /* Q-23B: restored groups now render in the editor, not just next save. */
       setBlueprintCommentGroups(p.commentGroups ?? []);
       projectNameRef.current = p.name;
+      subObjectRef.current = null;
+      setSubObjectSelection(null);
+      lastCurveRef.current = null;
+      lastCreatedIdsRef.current = [];
+      resultRef.current = null;
+      setResult(null);
       setSelectedNodeId(null);
       setActivePrompt(null);
       const compileRes = await compileGraph(p.blueprint);
@@ -6273,7 +6133,7 @@ export default function App() {
           try {
             let acc = sources[0] as TriMeshData;
             for (let i = 1; i < sources.length; i += 1) {
-              acc = await freecadBoolean("Union", acc, sources[i] as TriMeshData);
+              acc = await nativeMeshBoolean("Union", acc, sources[i] as TriMeshData);
             }
             acc.id = uid("mesh");
             acc.name = `${sources[0]?.name ?? "Joined"} Join`;
@@ -6358,7 +6218,7 @@ export default function App() {
         return;
       }
 
-      /* ---- Booleans (FreeCAD kernel in Tauri; Union-merge fallback in browser) ---- */
+      /* ---- Booleans (native TS mesh boolean; errors instead of fake merges) ---- */
       const boolOp = BOOLEAN_OPS[name];
       if (boolOp) {
         const sources = resolveSelected();
@@ -6372,7 +6232,7 @@ export default function App() {
         const a = sources[0] as TriMeshData;
         const b = sources[1] as TriMeshData;
         try {
-          const resultMesh = await freecadBoolean(boolOp, clone(a), clone(b));
+          const resultMesh = await nativeMeshBoolean(boolOp, clone(a), clone(b));
           resultMesh.id = uid("mesh");
           resultMesh.name = `${a.name} ${boolOp}`;
           resultMesh.layer = a.layer || activeLayerRef.current;
@@ -6403,12 +6263,7 @@ export default function App() {
         return;
       }
 
-      /* ---- File / FreeCAD ---- */
-      if (name === "SyncFreeCAD") {
-        setFreeCadOpen(true);
-        log("result", "SyncFreeCAD: FreeCAD Live Bridge opened — sync writes STEP and drives FreeCADCmd.");
-        return;
-      }
+      /* ---- File / Import & export ---- */
       if (name === "Import" || name === "ImportDXF" || name === "ImportPLY") {
         if (fileInputRef.current) {
           fileInputRef.current.accept =
@@ -6425,7 +6280,7 @@ export default function App() {
             ? "ImportDXF: choose a .dxf file."
             : name === "ImportPLY"
               ? "ImportPLY: choose a .ply file."
-              : "Import: choose a .obj/.stl/.ply/.dxf/.gltf/.glb/.svg/.off/.3dm file, or a Grasshopper .gh/.ghx file (loads into the Blueprint editor; STEP/IGES import via the FreeCAD Bridge in the desktop app).",
+              : "Import: choose a .obj/.stl/.ply/.dxf/.gltf/.glb/.svg/.off/.3dm file, or a Grasshopper .gh/.ghx file (loads into the Blueprint editor; STEP/IGES import needs the desktop app).",
         );
         return;
       }
@@ -7409,6 +7264,7 @@ export default function App() {
       }
 
       /* ---- Analysis ---- */
+      /* Stored values are metres; display in rhinoOptionsRef.current.units. */
       if (name === "What" || name === "Volume" || name === "Area" || name === "BoundingBox") {
         const targets = resolveSelected();
         const curves = resolveSelectedCurves();
@@ -7430,7 +7286,7 @@ export default function App() {
               const b = c.points[0] as Vec3;
               length += Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
             }
-            log("result", `What ${c.name || c.kind} [${c.layer || activeLayerRef.current}]: ${c.kind} curve · ${c.points.length} points · ${c.closed ? "closed" : "open"} · length ${fmt2(length)} mm`);
+            log("result", `What ${c.name || c.kind} [${c.layer || activeLayerRef.current}]: ${c.kind} curve · ${c.points.length} points · ${c.closed ? "closed" : "open"} · length ${formatMeasurement(length, 1, rhinoOptionsRef.current.units)}`);
           }
         }
         if (meshes.length === 0) return;
@@ -7458,19 +7314,19 @@ export default function App() {
             log(
               "result",
               `What ${mesh.name} [${mesh.layer}]: ${stats.vertices} verts · ${stats.triangles} tris · ` +
-                `volume ${fmt2(Math.abs(stats.volume))} · area ${fmt2(stats.area)} · ` +
-                `bbox ${fmtVec(stats.min)} → ${fmtVec(stats.max)} (center ${fmtVec(stats.center)})`,
+                `volume ${formatMeasurement(Math.abs(stats.volume), 3, rhinoOptionsRef.current.units)} · area ${formatMeasurement(stats.area, 2, rhinoOptionsRef.current.units)} · ` +
+                `bbox ${formatCoordinateTriple(stats.min, rhinoOptionsRef.current.units)} → ${formatCoordinateTriple(stats.max, rhinoOptionsRef.current.units)} (center ${formatCoordinateTriple(stats.center, rhinoOptionsRef.current.units)})`,
             );
           } else if (name === "Volume") {
-            log("result", `Volume ${mesh.name}: ${fmt2(Math.abs(stats.volume))} mm³ (signed ${fmt2(stats.volume)})`);
+            log("result", `Volume ${mesh.name}: ${formatMeasurement(Math.abs(stats.volume), 3, rhinoOptionsRef.current.units)} (signed ${formatMeasurement(stats.volume, 3, rhinoOptionsRef.current.units)})`);
           } else if (name === "Area") {
-            log("result", `Area ${mesh.name}: ${fmt2(stats.area)} mm²`);
+            log("result", `Area ${mesh.name}: ${formatMeasurement(stats.area, 2, rhinoOptionsRef.current.units)}`);
           }
         }
         if (name === "Volume") {
-          log("result", `Volume total: ${fmt2(totalVolume)} mm³ across ${meshes.length} object(s).`);
+          log("result", `Volume total: ${formatMeasurement(totalVolume, 3, rhinoOptionsRef.current.units)} across ${meshes.length} object(s).`);
         } else if (name === "Area") {
-          log("result", `Area total: ${fmt2(totalArea)} mm² across ${meshes.length} object(s).`);
+          log("result", `Area total: ${formatMeasurement(totalArea, 2, rhinoOptionsRef.current.units)} across ${meshes.length} object(s).`);
         } else if (name === "BoundingBox") {
           const size: Pt = [
             (unionMax[0] as number) - (unionMin[0] as number),
@@ -7479,7 +7335,7 @@ export default function App() {
           ];
           log(
             "result",
-            `BoundingBox (${meshes.length} object(s)): min ${fmtVec(unionMin)} · max ${fmtVec(unionMax)} · size ${fmtVec(size)}`,
+            `BoundingBox (${meshes.length} object(s)): min ${formatCoordinateTriple(unionMin, rhinoOptionsRef.current.units)} · max ${formatCoordinateTriple(unionMax, rhinoOptionsRef.current.units)} · size ${formatCoordinateTriple(size, rhinoOptionsRef.current.units)}`,
           );
         }
         return;
@@ -7502,7 +7358,7 @@ export default function App() {
           label = "origin ↔ cursor (CPlane)";
         }
         const dist = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-        log("result", `Distance ${label}: ${fmt2(dist)} mm — ${fmtVec(a)} → ${fmtVec(b)}`);
+        log("result", `Distance ${label}: ${formatMeasurement(dist, 1, rhinoOptionsRef.current.units)} — ${formatCoordinateTriple(a, rhinoOptionsRef.current.units)} → ${formatCoordinateTriple(b, rhinoOptionsRef.current.units)}`);
         return;
       }
 
@@ -9229,29 +9085,6 @@ export default function App() {
       }
 
       /* ---- Blueprint ---- */
-      if (
-        name === "ShowcaseHarbin" ||
-        name === "ShowcaseKinetic" ||
-        name === "ShowcaseUnite" ||
-        name === "ShowcaseSom" ||
-        name === "ShowcaseCatenaryPavilion" ||
-        name === "ShowcaseMultipipeCanopy" ||
-        name === "ShowcaseVoronoiPavilion" ||
-        name === "ShowcaseDiagridTower" ||
-        name === "ShowcaseTensilePavilion" ||
-        name === "ShowcaseCommercialCluster" ||
-        name === "ShowcaseCommercialFloorplan" ||
-        name === "ShowcaseSolarCourtyard" ||
-        name === "ShowcaseTowerCorePlan" ||
-        name === "ShowcaseFunicularVault" ||
-        name === "ShowcaseConcertHallAcoustics" ||
-        name === "ShowcaseFifteenMinDistrict" ||
-        name === "ShowcaseKineticFacadeTower" ||
-        name === "ShowcaseTransitConcourseCrowd"
-      ) {
-        await loadShowcase(name);
-        return;
-      }
       if (name === "Build") {
         const res = await compileGraph(graphRef.current);
         if (res) {
@@ -9304,7 +9137,6 @@ export default function App() {
       resolveProfileCurve,
       allMeshesNow,
       uniqueCurveName,
-      loadShowcase,
       handlePluginCommand,
     ],
   );
@@ -9373,59 +9205,11 @@ export default function App() {
         repeatLast();
         return;
       }
-      const showcaseToken = text.split(/\s+/)[0] ?? "";
-      if (showcaseToken.toLowerCase() === "showcasegallery") {
-        setGalleryOpen(true);
-        return;
-      }
-      const showcaseCmd =
-        showcaseToken.toLowerCase() === "showcaseharbin"
-          ? "ShowcaseHarbin"
-          : showcaseToken.toLowerCase() === "showcasekinetic"
-            ? "ShowcaseKinetic"
-            : showcaseToken.toLowerCase() === "showcaseunite"
-              ? "ShowcaseUnite"
-              : showcaseToken.toLowerCase() === "showcasesom"
-                ? "ShowcaseSom"
-                : showcaseToken.toLowerCase() === "showcasecatenarypavilion"
-                  ? "ShowcaseCatenaryPavilion"
-                  : showcaseToken.toLowerCase() === "showcasemultipipecanopy"
-                    ? "ShowcaseMultipipeCanopy"
-                    : showcaseToken.toLowerCase() === "showcasevoronoipavilion"
-                      ? "ShowcaseVoronoiPavilion"
-                      : showcaseToken.toLowerCase() === "showcasediagridtower"
-                        ? "ShowcaseDiagridTower"
-                        : showcaseToken.toLowerCase() === "showcasetensilepavilion"
-                          ? "ShowcaseTensilePavilion"
-                          : showcaseToken.toLowerCase() === "showcasecommercialcluster"
-                            ? "ShowcaseCommercialCluster"
-                            : showcaseToken.toLowerCase() === "showcasecommercialfloorplan"
-                              ? "ShowcaseCommercialFloorplan"
-                              : showcaseToken.toLowerCase() === "showcasesolarcourtyard"
-                                ? "ShowcaseSolarCourtyard"
-                                : showcaseToken.toLowerCase() === "showcasetowercoreplan"
-                                  ? "ShowcaseTowerCorePlan"
-                                  : showcaseToken.toLowerCase() === "showcasefunicularvault"
-                                    ? "ShowcaseFunicularVault"
-                                    : showcaseToken.toLowerCase() === "showcaseconcerthallacoustics"
-                                      ? "ShowcaseConcertHallAcoustics"
-                                      : showcaseToken.toLowerCase() === "showcasefifteenmindistrict"
-                                        ? "ShowcaseFifteenMinDistrict"
-                                        : showcaseToken.toLowerCase() === "showcasekineticfacadetower"
-                                          ? "ShowcaseKineticFacadeTower"
-                                          : showcaseToken.toLowerCase() === "showcasetransitconcoursecrowd"
-                                            ? "ShowcaseTransitConcourseCrowd"
-                                            : null;
-      if (showcaseCmd) {
-        log("command", text);
-        setLastCommand(showcaseCmd);
-        await loadShowcase(showcaseCmd);
-        return;
-      }
+      const commandToken = text.split(/\s+/)[0] ?? "";
       /* Q-16B: Save/Open are not guaranteed catalog entries on every path
          (File menu Save, Ctrl+S and Ctrl+O route through executeRaw), so
          handle project commands before catalog resolution. */
-      const projectToken = showcaseToken.toLowerCase();
+      const projectToken = commandToken.toLowerCase();
       if (
         projectToken === "save" ||
         projectToken === "saveas" ||
@@ -9468,7 +9252,7 @@ export default function App() {
       /* Q-20B: `SunOn`/`SunOff` are not catalog entries, so handle the Sun
          Study family before catalog resolution (bare `Sun`/`SunStudy`
          toggle the panel too, exactly as in executeParsed). */
-      if (applySunStudyCommand(showcaseToken)) {
+      if (applySunStudyCommand(commandToken)) {
         log("command", text);
         setLastCommand("Sun");
         return;
@@ -9477,7 +9261,7 @@ export default function App() {
          not catalog entries, so intercept them before catalog resolution
          (exactly like SunOn/SunOff above). */
       {
-        const layerToken = showcaseToken.toLowerCase().replace(/^_+/, "").replace(/^!/, "");
+        const layerToken = commandToken.toLowerCase().replace(/^_+/, "").replace(/^!/, "");
         if (
           layerToken === "layerstatemanager" ||
           layerToken === "savelayerstate" ||
@@ -9491,7 +9275,7 @@ export default function App() {
                 ? "SaveLayerState"
                 : "RestoreLayerState",
           );
-          await handleLayerStateCommand(showcaseToken, text.slice(showcaseToken.length).trim());
+          await handleLayerStateCommand(commandToken, text.slice(commandToken.length).trim());
           return;
         }
       }
@@ -9502,7 +9286,7 @@ export default function App() {
          dynamic-imports ./plugins/sdk, ./plugins/mitUnaPlugin and
          ./plugins/uclSpaceSyntaxPlugin so they stay out of the entry chunk. */
       {
-        const pluginToken = showcaseToken.toLowerCase().replace(/^_+/, "").replace(/^!/, "");
+        const pluginToken = commandToken.toLowerCase().replace(/^_+/, "").replace(/^!/, "");
         if (
           pluginToken === "pluginmanager" ||
           pluginToken === "plugins" ||
@@ -9519,37 +9303,31 @@ export default function App() {
           pluginToken === "daylightdepth" ||
           pluginToken === "towercoreplan" ||
           pluginToken === "parkinglayout" ||
-          pluginToken === "showcasetowercoreplan" ||
           pluginToken === "trussfea" ||
           pluginToken === "funicularvault" ||
           pluginToken === "timbergridshell" ||
           pluginToken === "topooptcantilever" ||
           pluginToken === "embodiedcarbon" ||
-          pluginToken === "showcasefunicularvault" ||
           pluginToken === "sabinert60" ||
           pluginToken === "auditoriumraytrace" ||
           pluginToken === "concerthall" ||
           pluginToken === "acousticcanopy" ||
-          pluginToken === "showcaseconcerthallacoustics" ||
           pluginToken === "walkshedisochrone" ||
           pluginToken === "landuseentropy" ||
           pluginToken === "todmasterplan" ||
           pluginToken === "transitcorridor" ||
-          pluginToken === "showcasefifteenmindistrict" ||
           pluginToken === "adaptiveshading" ||
           pluginToken === "robotictoolpath" ||
           pluginToken === "kineticorigamifacade" ||
           pluginToken === "robotictimberpavilion" ||
-          pluginToken === "showcasekineticfacadetower" ||
           pluginToken === "socialforcecrowd" ||
           pluginToken === "fruinlosaudit" ||
           pluginToken === "transitconcourse" ||
-          pluginToken === "stadiumvomitory" ||
-          pluginToken === "showcasetransitconcoursecrowd"
+          pluginToken === "stadiumvomitory"
         ) {
           log("command", text);
-          setLastCommand(showcaseToken);
-          await handlePluginCommand(showcaseToken, text.slice(showcaseToken.length).trim());
+          setLastCommand(commandToken);
+          await handlePluginCommand(commandToken, text.slice(commandToken.length).trim());
           return;
         }
       }
@@ -9606,7 +9384,7 @@ export default function App() {
       setLastCommand(parsed.spec.name);
       await executeParsed(toExecute);
     },
-    [allMeshesNow, applySunStudyCommand, executeParsed, handleLayerStateCommand, handlePluginCommand, loadShowcase, log, repeatLast],
+    [allMeshesNow, applySunStudyCommand, executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast],
   );
 
   /* Q-18B: Rhino macro entry point. A submitted line may be a whole
@@ -10351,10 +10129,7 @@ export default function App() {
       setNamedViewsOpen(false);
       return;
     }
-    if (freeCadOpen) {
-      setFreeCadOpen(false);
-      return;
-    }
+
     if (groupEditCtxRef.current) {
       groupEditCtxRef.current = null;
       setGroupEditCtx(null);
@@ -10362,7 +10137,7 @@ export default function App() {
     }
     selectedMeshIdsRef.current = [];
     setSelectedMeshIds([]);
-  }, [activePrompt, cancelInteractiveSession, cancelPrompt, closeMmb, freeCadOpen, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen]);
+  }, [activePrompt, cancelInteractiveSession, cancelPrompt, closeMmb, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen]);
 
   const handleDeleteSmart = useCallback(() => {
     if (blueprintFocusRef.current && selectedNodeId) {
@@ -11083,11 +10858,8 @@ export default function App() {
           setOptionsSection(undefined);
           setOptionsOpen(true);
         }}
-        onOpenFreeCad={() => setFreeCadOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onRunCommand={runCommand}
-        onOpenGallery={() => setGalleryOpen(true)}
-        onLoadShowcase={(id) => loadShowcaseById(id)}
         onImportCad={() => cadFileInputRef.current?.click()}
         onExportCad={() => handleExportCad(false)}
         language={lang}
@@ -11126,15 +10898,7 @@ export default function App() {
             >
               <Download size={12} /> STEP
             </button>
-            <button
-              type="button"
-              className="menu-right-btn menu-right-btn--freecad"
-              onClick={() => setFreeCadOpen(true)}
-              title="FreeCAD Live Bridge — open for status & sync"
-            >
-              <span className="menu-right-btn__dot" aria-hidden="true" />
-              <Rocket size={12} /> FreeCAD
-            </button>
+
             {(displayMode === "rendered" || displayMode === "arctic") && (
               <label
                 className="sun-quick-slider sun-quick-slider--mini"
@@ -11194,7 +10958,6 @@ export default function App() {
         viewportLayout={viewportLayout}
         gumballEnabled={aids.gumball}
         onRunCommand={runCommand}
-        onOpenFreeCad={() => setFreeCadOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onOpenOptions={() => {
           setOptionsSection(undefined);
@@ -11440,9 +11203,7 @@ export default function App() {
                     <span className="diag-chip">
                       <Timer size={11} /> {result.total_duration_ms.toFixed(2)} ms total
                     </span>
-                    {result.freecad_sync_requested && (
-                      <span className="diag-chip diag-chip--freecad">freecad.sync requested</span>
-                    )}
+
                     {result.step_export_path && (
                       <span className="diag-chip diag-chip--path" title={result.step_export_path}>
                         STEP: {result.step_export_path}
@@ -11855,19 +11616,6 @@ export default function App() {
       />
       </Suspense>
 
-      {/* P-4J: visual showcase gallery (menu item / ShowcaseGallery command). */}
-      <Suspense fallback={null}>
-        <ShowcaseGalleryModal
-          open={galleryOpen}
-          language={lang}
-          onLoadShowcase={(id) => {
-            setGalleryOpen(false);
-            loadShowcaseById(id);
-          }}
-          onClose={() => setGalleryOpen(false)}
-        />
-      </Suspense>
-
       {/* Wave C-1I: native CAD (.dxf/.dwg) picker + layer-picker dialog. */}
       <input
         ref={cadFileInputRef}
@@ -11893,15 +11641,6 @@ export default function App() {
         />
       </Suspense>
 
-      <Suspense fallback={null}>
-      <FreeCADModal
-        open={freeCadOpen}
-        meshes={allMeshesRender}
-        curves={[...(result?.curves ?? []), ...sceneCurves]}
-        onClose={() => setFreeCadOpen(false)}
-        onImportMeshes={handleImportMeshes}
-      />
-      </Suspense>
 
       {/* Q-24B: Plug-in Manager (lazy-loaded; PlugInManager command,
           Plugins status-bar chip, or 插件管理器）. */}
@@ -11910,7 +11649,6 @@ export default function App() {
         open={pluginManagerOpen}
         onClose={() => setPluginManagerOpen(false)}
         onRunCommand={(cmd) => runCommand(cmd)}
-        onLoadShowcase={(showcaseId) => loadShowcaseById(showcaseId as ShowcaseId)}
       />
       </Suspense>
 

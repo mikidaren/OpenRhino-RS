@@ -14,6 +14,5 @@ serde_json.workspace = true
 uuid.workspace = true
 openrhino-geom.workspace = true
 openrhino-blueprint.workspace = true
-openrhino-freecad.workspace = true
 openrhino-nurbs.workspace = true
 openrhino-subd.workspace = true

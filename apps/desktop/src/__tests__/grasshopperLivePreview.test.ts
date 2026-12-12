@@ -12,7 +12,7 @@ import { evaluateGraphLocal } from "../core/blueprint/localEval";
 import {
   buildFifteenMinDistrictShowcase,
   buildTransitConcourseCrowdShowcase,
-} from "../core/blueprint/showcase";
+} from "./fixtures/legacyGraphs";
 import type {
   BlueprintGraph,
   EvaluationResult,

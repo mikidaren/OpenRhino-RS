@@ -124,10 +124,6 @@ export const DEFAULT_RHINO_OPTIONS: RhinoOptionsState = {
     pushPullMode: "extrude",
   },
   customAliases: {},
-  freecad: {
-    customPath: "",
-    autoSyncOnBuild: false,
-  },
 };
 
 const RHINO_OPTIONS_STORAGE_KEY = "openrhino.rhinoOptions.v1";

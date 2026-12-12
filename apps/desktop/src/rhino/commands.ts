@@ -938,12 +938,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     options: [opt("Point", "vec3", "0,0,0"), opt("Normal", "vec3", "0,0,1")],
   }),
 
-  // ---- File / FreeCAD ----
-  c({
-    name: "SyncFreeCAD", aliases: ["FreeCAD", "Sync"], category: "Blueprint",
-    summary: "Sync the current model to FreeCAD via the Live Bridge",
-    prompt: "SyncFreeCAD — send geometry to FreeCAD",
-  }),
+  // ---- File ----
   c({
     name: "Import", aliases: ["Imp"], category: "File",
     summary: "Import geometry from a file (DXF/PLY/OBJ/STL/STEP/IGES/JSON)",
@@ -2941,12 +2936,6 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "SolarCourtyard options - Width/Depth/Far/Latitude or press Enter/Space",
     options: [opt("Width", "number", "100"), opt("Depth", "number", "80"), opt("Far", "number", "2.6"), opt("Latitude", "number", "39.9"), opt("SouthStepRatio", "number", "0.45")],
   }),
-  c({
-    name: "ShowcaseSolarCourtyard", aliases: [], category: "File",
-    summary: "Load the Solar Courtyard research showcase (solid.solar_courtyard + solid.wind_streamlines)",
-    prompt: "ShowcaseSolarCourtyard - press Enter/Space",
-    options: [],
-  }),
   // ---- Q-27B2 Building Code & Fire Egress plug-in (official plug-in #4) ----
   c({
     name: "EgressAnalyze", aliases: [], category: "Analysis",
@@ -2971,12 +2960,6 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     summary: "Generate a double-loaded 90-degree underground parking layout with the Building Code plug-in (ADA bays, 8.1 m column grid, drive aisles)",
     prompt: "ParkingLayout options - Width/Depth/StallWidth/StallDepth/AisleWidth or press Enter/Space",
     options: [opt("Width", "number", "72"), opt("Depth", "number", "54"), opt("StallWidth", "number", "2.5"), opt("StallDepth", "number", "5.2"), opt("AisleWidth", "number", "6")],
-  }),
-  c({
-    name: "ShowcaseTowerCorePlan", aliases: [], category: "File",
-    summary: "Load the Tower Core research showcase (solid.core_floorplan + depthmapX egress heatmap + corridor curves)",
-    prompt: "ShowcaseTowerCorePlan - press Enter/Space",
-    options: [],
   }),
   // ---- Q-28B2 Structural Topology & Timber Shells plug-in (official plug-in #5) ----
   c({
@@ -3009,12 +2992,6 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "EmbodiedCarbon options - GfaM2/Floors/SpanM/SystemCode or press Enter/Space",
     options: [opt("GfaM2", "number", "4800"), opt("Floors", "number", "6"), opt("SpanM", "number", "9"), opt("SystemCode", "number", "0")],
   }),
-  c({
-    name: "ShowcaseFunicularVault", aliases: [], category: "File",
-    summary: "Load the Funicular Vault research showcase (solid.funicular_vault_shell + Turbo thrust heatmap + thrust rib curves)",
-    prompt: "ShowcaseFunicularVault - press Enter/Space",
-    options: [],
-  }),
   // ---- Q-29B2b Concert Hall Acoustics plug-in (official plug-in #6) ----
   c({
     name: "SabineRT60", aliases: [], category: "Analysis",
@@ -3039,12 +3016,6 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     summary: "Generate a focused acoustic canopy array with the Acoustics ODEON plug-in (curved reflector panels + focus curves)",
     prompt: "AcousticCanopy options - SpanX/SpanY/MountHeight/PanelRows/PanelCols/FocusY or press Enter/Space",
     options: [opt("SpanX", "number", "18"), opt("SpanY", "number", "14"), opt("MountHeight", "number", "9"), opt("PanelRows", "number", "4"), opt("PanelCols", "number", "6"), opt("FocusY", "number", "2")],
-  }),
-  c({
-    name: "ShowcaseConcertHallAcoustics", aliases: [], category: "File",
-    summary: "Load the Concert Hall Acoustics research showcase (solid.concert_hall + ODEON raytrace heatmap + ray curves)",
-    prompt: "ShowcaseConcertHallAcoustics - press Enter/Space",
-    options: [],
   }),
   c({
     name: "ExportGHX", aliases: [], category: "File",
@@ -3077,12 +3048,6 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "TransitCorridor options - Length/Width/StationSpacing/MaxFloors/StreetWidth or press Enter/Space",
     options: [opt("Length", "number", "320"), opt("Width", "number", "140"), opt("StationSpacing", "number", "160"), opt("MaxFloors", "number", "18"), opt("StreetWidth", "number", "24")],
   }),
-  c({
-    name: "ShowcaseFifteenMinDistrict", aliases: [], category: "File",
-    summary: "Load the 15-Minute City & TOD District Masterplan research showcase (16th showcase)",
-    prompt: "ShowcaseFifteenMinDistrict - press Enter/Space",
-    options: [],
-  }),
   // ---- Q-31B Adaptive Facade & Robotics plug-in (official plug-in #8) ----
   c({
     name: "AdaptiveShading", aliases: [], category: "Analysis",
@@ -3108,12 +3073,6 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "RoboticTimberPavilion options - SpanX/SpanY/Rise/Rings/Sectors or press Enter/Space",
     options: [opt("SpanX", "number", "16"), opt("SpanY", "number", "16"), opt("Rise", "number", "5.5"), opt("Rings", "number", "6"), opt("Sectors", "number", "16")],
   }),
-  c({
-    name: "ShowcaseKineticFacadeTower", aliases: [], category: "File",
-    summary: "Load the Adaptive Kinetic Origami Facade & Solar Shading research showcase (17th showcase)",
-    prompt: "ShowcaseKineticFacadeTower - press Enter/Space",
-    options: [],
-  }),
   // ---- Q-32B Crowd Pedestrian Simulation plug-in (official plug-in #9) ----
   c({
     name: "SocialForceCrowd", aliases: [], category: "Analysis",
@@ -3138,12 +3097,6 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     summary: "Generate a stadium vomitory bowl with the Crowd Pedestrian Simulation plug-in (tiers, seat bowls, flow paths, clearance time)",
     prompt: "StadiumVomitory options - OuterRadius/InnerRadius/Tiers/Vomitories/Occupants or press Enter/Space",
     options: [opt("OuterRadius", "number", "42"), opt("InnerRadius", "number", "22"), opt("Tiers", "number", "18"), opt("Vomitories", "number", "8"), opt("Occupants", "number", "6000")],
-  }),
-  c({
-    name: "ShowcaseTransitConcourseCrowd", aliases: [], category: "File",
-    summary: "Load the Helbing Social Force Transit Concourse Crowd & Evacuation research showcase (18th showcase)",
-    prompt: "ShowcaseTransitConcourseCrowd - press Enter/Space",
-    options: [],
   }),
 ];
 

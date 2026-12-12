@@ -2,16 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { AppLanguage } from "../i18n/index";
 import { t } from "../i18n/index";
-import type { ShowcaseId } from "../core/blueprint/showcase";
 import { ProductUpdates } from "./ProductUpdates";
 
 export interface RhinoMenuBarProps {
   onRunCommand: (cmd: string) => void;
-  onLoadShowcase?: (id: ShowcaseId) => void;
   onOpenOptions?: () => void;
-  /** Opens the visual Showcase Gallery. Optional for backward compatibility. */
-  onOpenGallery?: () => void;
-  onOpenFreeCad?: () => void;
   onOpenShortcuts?: () => void;
   /** Wave C-1G: CAD import/export actions for the File menu. */
   onImportCad?: () => void;
@@ -24,13 +19,12 @@ export interface RhinoMenuBarProps {
   rightSlot?: ReactNode;
 }
 
-type MenuAction = "options" | "freecad" | "shortcuts" | "blueprint" | "gallery" | "importCad" | "exportCad" | "productUpdates";
+type MenuAction = "options" | "shortcuts" | "blueprint" | "importCad" | "exportCad" | "productUpdates";
 
 interface MenuItemSpec {
   en: string;
   zh: string;
   command?: string;
-  showcase?: ShowcaseId;
   action?: MenuAction;
   shortcut?: string;
   divider?: boolean;
@@ -69,22 +63,6 @@ const MENUS: MenuSpec[] = [
       { en: "Import CAD (.dxf / .dwg)…", zh: "导入 CAD (.dxf / .dwg)…", action: "importCad" },
       { en: "Export CAD (.dxf)…", zh: "导出 CAD (.dxf)…", action: "exportCad" },
       { en: "", zh: "", divider: true },
-      { en: "Showcase Gallery", zh: "案例画廊", action: "gallery" },
-      { en: "Tidal Hall", zh: "潮汐大厅", showcase: "tidal_hall" },
-      { en: "Sky Terraces", zh: "云阶双塔", showcase: "sky_terraces" },
-      { en: "Harbin Opera House (PBR Glass)", zh: "哈尔滨大剧院 (透明玻璃)", showcase: "harbin", command: "ShowcaseHarbin" },
-      { en: "Showcase: Kinetic Stadium", zh: "案例：可动表皮体育场", showcase: "kinetic", command: "ShowcaseKinetic" },
-      { en: "Showcase: Modernist Slab (Unité)", zh: "案例：现代主义集合住宅", showcase: "unite", command: "ShowcaseUnite" },
-      { en: "Showcase: Fluted Tower (SOM 28&7)", zh: "案例：槽纹陶土商业塔楼", showcase: "som", command: "ShowcaseSom" },
-      { en: "V9 Catenary Pavilion", zh: "V9 悬链线亭", showcase: "catenary_pavilion", command: "ShowcaseCatenaryPavilion" },
-      { en: "V9 SubD MultiPipe Canopy", zh: "V9 SubD 多管天棚", showcase: "multipipe_canopy", command: "ShowcaseMultipipeCanopy" },
-      { en: "Voronoi Geodesic Pavilion", zh: "Voronoi 测地线亭", showcase: "voronoi_pavilion", command: "ShowcaseVoronoiPavilion" },
-      { en: "Diagrid Waffle Tower", zh: "斜格华夫塔楼", showcase: "diagrid_tower", command: "ShowcaseDiagridTower" },
-      { en: "Research: Funicular Vault (ETH BRG)", zh: "研究案例：ETH 索网穹顶", showcase: "funicular_vault", command: "ShowcaseFunicularVault" },
-      { en: "Research: Concert Hall Acoustics (ODEON)", zh: "研究案例：音乐厅声学射线追踪", showcase: "concert_hall_acoustics", command: "ShowcaseConcertHallAcoustics" },
-      { en: "Research: 15-Min TOD District (Moreno)", zh: "研究案例：15分钟生活圈 TOD 城区", showcase: "fifteen_min_district", command: "ShowcaseFifteenMinDistrict" },
-      { en: "Research: Kinetic Origami Facade (ETH/ICD)", zh: "研究案例：自适应折纸幕墙与木构机器人", showcase: "kinetic_facade_tower", command: "ShowcaseKineticFacadeTower" },
-      { en: "Research: Transit Concourse Crowd (Helbing)", zh: "研究案例：交通枢纽社会力人群仿真", showcase: "transit_concourse_crowd", command: "ShowcaseTransitConcourseCrowd" },
       { en: "Options…", zh: "选项…", action: "options", shortcut: "Ctrl+," },
     ],
   },
@@ -281,7 +259,6 @@ const MENUS: MenuSpec[] = [
       { en: "Ortho", zh: "正交", command: "Ortho", shortcut: "F8" },
       { en: "Osnap", zh: "对象捕捉", command: "Osnap", shortcut: "F3" },
       { en: "Toggle Blueprint Panel", zh: "切换蓝图面板", action: "blueprint" },
-      { en: "FreeCAD Bridge", zh: "FreeCAD 桥接", action: "freecad" },
       { en: "Keyboard Shortcuts", zh: "键盘快捷键", action: "shortcuts" },
       { en: "Options…", zh: "选项…", action: "options", shortcut: "Ctrl+," },
     ],
@@ -386,7 +363,6 @@ const MENUS: MenuSpec[] = [
     items: [
       { en: "Open Grasshopper", zh: "打开 Grasshopper", command: "Grasshopper" },
       { en: "Build Blueprint", zh: "编译蓝图", command: "Build" },
-      { en: "Sync to FreeCAD", zh: "同步到 FreeCAD", command: "SyncFreeCAD" },
       { en: "Toggle Blueprint Panel", zh: "切换蓝图面板", action: "blueprint" },
     ],
   },
@@ -404,7 +380,7 @@ const MENUS: MenuSpec[] = [
 ];
 
 export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
-  const { onRunCommand, onLoadShowcase, onOpenOptions, onOpenGallery, onOpenFreeCad, onOpenShortcuts, onImportCad, onExportCad, language, blueprintOpen, onToggleBlueprint, rightSlot } = props;
+  const { onRunCommand, onOpenOptions, onOpenShortcuts, onImportCad, onExportCad, language, blueprintOpen, onToggleBlueprint, rightSlot } = props;
   const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
   const [openId, setOpenId] = useState<string | null>(null);
   const [productUpdatesOpenRequest, setProductUpdatesOpenRequest] = useState(0);
@@ -436,11 +412,6 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
       else onRunCommand("Options");
       return;
     }
-    if (item.action === "freecad") {
-      if (onOpenFreeCad) onOpenFreeCad();
-      else onRunCommand("SyncFreeCAD");
-      return;
-    }
     if (item.action === "shortcuts") {
       if (onOpenShortcuts) onOpenShortcuts();
       else onRunCommand("Help");
@@ -449,11 +420,6 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
     if (item.action === "blueprint") {
       if (onToggleBlueprint) onToggleBlueprint();
       else onRunCommand("Grasshopper");
-      return;
-    }
-    if (item.action === "gallery") {
-      if (onOpenGallery) onOpenGallery();
-      else onRunCommand("ShowcaseGallery");
       return;
     }
     if (item.action === "importCad") {
@@ -470,11 +436,6 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
       // Same dialog as the brand button, reachable at any width (the brand
       // is CSS-hidden under 920px). Counter bump = open request.
       setProductUpdatesOpenRequest((n) => n + 1);
-      return;
-    }
-    if (item.showcase) {
-      onLoadShowcase?.(item.showcase);
-      if (!onLoadShowcase && item.command) onRunCommand(item.command);
       return;
     }
     if (item.command) onRunCommand(item.command);

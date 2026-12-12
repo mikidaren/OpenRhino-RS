@@ -109,7 +109,6 @@ export type NodeCategory =
   | "Solid"
   | "Transform"
   | "Output"
-  | "FreeCAD"
   | "List"
   | "SubD";
 
@@ -168,23 +167,6 @@ export interface EvaluationResult {
   total_duration_ms: number;
   freecad_sync_requested: boolean;
   step_export_path?: string | null;
-}
-
-export interface FreeCadInstall {
-  found: boolean;
-  freecad_cmd?: string | null;
-  freecad_gui?: string | null;
-  version?: string | null;
-  macro_dir?: string | null;
-}
-
-export interface SyncReport {
-  ok: boolean;
-  method: string;
-  step_path: string;
-  message: string;
-  stdout: string;
-  stderr: string;
 }
 
 export type DisplayMode =
@@ -335,10 +317,6 @@ export interface RhinoOptionsState {
     pushPullMode: "extrude" | "extend";
   };
   customAliases: Record<string, string>;
-  freecad: {
-    customPath: string;
-    autoSyncOnBuild: boolean;
-  };
 }
 
 export type OsnapKind =

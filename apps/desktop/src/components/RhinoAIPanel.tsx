@@ -27,6 +27,7 @@ import {
   saveTomoAiConfig,
 } from "../ai/tomoAiEngine";
 import type { TomoAiProviderConfig, TomoAiProviderId, TomoSkill } from "../ai/tomoAiEngine";
+import { createPlanRequestGate } from "../ai/planRequest";
 
 /* ------------------------------------------------------------------ */
 /* Wave R9-1B: Rhino 9 `RhinoAI` natural-language CAD assistant.       */
@@ -753,7 +754,7 @@ export function RhinoAIPanel({
   const [activeTab, setActiveTab] = useState<"skills" | "plan">("skills");
   const [skillFilter, setSkillFilter] = useState<SkillFilterId>("all");
   const [prompt, setPrompt] = useState("");
-  const [script, setScript] = useState<string[]>(() => generateRhinoAIScript("6-story twisted glass tower"));
+  const [script, setScript] = useState<string[]>([]);
   const [planSummary, setPlanSummary] = useState<string | null>(null);
   const [planNotes, setPlanNotes] = useState<string[]>([]);
   const [loadingPlan, setLoadingPlan] = useState(false);
@@ -761,6 +762,19 @@ export function RhinoAIPanel({
   const [status, setStatus] = useState<string | null>(null);
   const lastSignalSeqRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const planRequestGateRef = useRef(createPlanRequestGate());
+  const planRequestGate = planRequestGateRef.current;
+  /** Abandon any in-flight plan so a late provider result cannot overwrite
+   *  newer user intent; clearing loading here lets a new generation start. */
+  const invalidatePendingPlan = () => {
+    planRequestGate.invalidate();
+    setLoadingPlan(false);
+  };
+  const hasRunnableScript = script.some((line) => {
+    const trimmed = line.trim();
+    return trimmed.length > 0 && !trimmed.startsWith("#");
+  });
+  const canGeneratePlan = prompt.trim().length > 0;
 
   const allSkills = useMemo(() => [...BUILTIN_TOMO_SKILLS, ...customSkills], [customSkills]);
   const providerMeta = TOMO_AI_PROVIDERS[config.provider] ?? TOMO_AI_PROVIDERS.local;
@@ -776,6 +790,8 @@ export function RhinoAIPanel({
   useEffect(() => {
     if (!promptSignal || promptSignal.seq === lastSignalSeqRef.current) return;
     lastSignalSeqRef.current = promptSignal.seq;
+    planRequestGate.invalidate();
+    setLoadingPlan(false);
     if (promptSignal.prompt.trim()) {
       setPrompt(promptSignal.prompt);
       setScript(generateRhinoAIScript(promptSignal.prompt));
@@ -783,7 +799,18 @@ export function RhinoAIPanel({
       setPlanNotes([]);
       setStatus(zh ? "已按指令生成脚本 — 点击 Run 执行。" : "Script generated from command — press Run to execute.");
     }
-  }, [promptSignal, zh]);
+  }, [promptSignal, zh, planRequestGate]);
+
+  /* Panel close abandons in-flight work so a delayed result cannot
+     overwrite edits made after reopening. */
+  useEffect(() => {
+    if (!open) {
+      planRequestGate.invalidate();
+      setLoadingPlan(false);
+    }
+  }, [open, planRequestGate]);
+
+  useEffect(() => () => planRequestGate.invalidate(), [planRequestGate]);
 
   const runLines = (lines: string[]): number => {
     const runnable = lines.map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
@@ -792,6 +819,7 @@ export function RhinoAIPanel({
   };
 
   const runScript = () => {
+    invalidatePendingPlan();
     const count = runLines(script);
     setStatus(
       count > 0
@@ -805,11 +833,13 @@ export function RhinoAIPanel({
   };
 
   const undo = () => {
+    invalidatePendingPlan();
     onRunCommand("Undo");
     setStatus(zh ? "已撤销上一步命令。" : "Undid the last command.");
   };
 
   const clearPlan = () => {
+    invalidatePendingPlan();
     setScript([]);
     setPlanSummary(null);
     setPlanNotes([]);
@@ -818,6 +848,7 @@ export function RhinoAIPanel({
 
   /** Click a skill card → instantly populate the preview plan + script. */
   const applySkill = (skill: TomoSkill) => {
+    invalidatePendingPlan();
     setPrompt(zh ? skill.titleZh || skill.name : skill.titleEn || skill.name);
     setScript(skill.commands);
     setPlanSummary(`${skill.titleZh} · ${skill.titleEn}`);
@@ -832,6 +863,7 @@ export function RhinoAIPanel({
 
   /** 1-click ▶ run straight from the skill card. */
   const runSkill = (skill: TomoSkill) => {
+    invalidatePendingPlan();
     const count = runLines(skill.commands);
     setScript(skill.commands);
     setPlanSummary(`${skill.titleZh} · ${skill.titleEn}`);
@@ -848,11 +880,13 @@ export function RhinoAIPanel({
 
   /** BYOK plan generation with local fallback + diagnostics. */
   const generatePlan = async () => {
-    if (loadingPlan) return;
+    if (loadingPlan || !prompt.trim()) return;
+    const requestId = planRequestGate.begin();
     setLoadingPlan(true);
     setPlanNotes([]);
     try {
       const plan = await generateTomoAiPlan(prompt, config, allSkills);
+      if (!planRequestGate.isCurrent(requestId)) return;
       setScript(plan.commands);
       setPlanSummary(plan.summary);
       setPlanNotes(plan.notes ?? []);
@@ -868,13 +902,16 @@ export function RhinoAIPanel({
             : `Plan generated with ${usedLabel}.`,
       );
     } catch (err) {
+      if (!planRequestGate.isCurrent(requestId)) return;
       setStatus(
         zh
           ? `规划失败：${err instanceof Error ? err.message : String(err)}`
           : `Planning failed: ${err instanceof Error ? err.message : String(err)}`,
       );
     } finally {
-      setLoadingPlan(false);
+      if (planRequestGate.isCurrent(requestId)) {
+        setLoadingPlan(false);
+      }
     }
   };
 
@@ -883,6 +920,7 @@ export function RhinoAIPanel({
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
+    invalidatePendingPlan();
     try {
       const markdown = await file.text();
       const skill = parseSkillMarkdown(markdown, file.name.replace(/\.(md|txt)$/i, ""));
@@ -904,6 +942,7 @@ export function RhinoAIPanel({
   };
 
   const removeCustomSkill = (id: string) => {
+    invalidatePendingPlan();
     const next = customSkills.filter((s) => s.id !== id);
     setCustomSkills(next);
     saveCustomTomoSkills(next);
@@ -911,6 +950,7 @@ export function RhinoAIPanel({
   };
 
   const selectProvider = (provider: TomoAiProviderId) => {
+    invalidatePendingPlan();
     const meta = TOMO_AI_PROVIDERS[provider];
     setConfig((prev) => ({
       provider,
@@ -921,6 +961,7 @@ export function RhinoAIPanel({
   };
 
   const persistConfig = () => {
+    invalidatePendingPlan();
     saveTomoAiConfig(config);
     setSettingsOpen(false);
     setStatus(
@@ -930,11 +971,21 @@ export function RhinoAIPanel({
     );
   };
 
+  const handleClose = () => {
+    invalidatePendingPlan();
+    onClose();
+  };
+
+  const handleOpen = () => {
+    invalidatePendingPlan();
+    onOpen();
+  };
+
   if (!open) {
     return (
       <button
         type="button"
-        onClick={onOpen}
+        onClick={handleOpen}
         title={zh ? "打开 TOMO AI · 图谋智能" : "Open TOMO AI · Design Copilot"}
         style={{
           position: "fixed",
@@ -1015,7 +1066,7 @@ export function RhinoAIPanel({
         >
           {collapsed ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
         </button>
-        <button type="button" aria-label={zh ? "关闭" : "Close"} title={zh ? "关闭" : "Close"} onClick={onClose} style={headerBtnStyle}>
+        <button type="button" aria-label={zh ? "关闭" : "Close"} title={zh ? "关闭" : "Close"} onClick={handleClose} style={headerBtnStyle}>
           <X size={15} />
         </button>
       </div>
@@ -1042,7 +1093,10 @@ export function RhinoAIPanel({
             Base URL
             <input
               value={config.baseUrl}
-              onChange={(e) => setConfig((prev) => ({ ...prev, baseUrl: e.target.value }))}
+              onChange={(e) => {
+                invalidatePendingPlan();
+                setConfig((prev) => ({ ...prev, baseUrl: e.target.value }));
+              }}
               placeholder={providerMeta.defaultBaseUrl}
               spellCheck={false}
               style={{ ...inputStyle, padding: "6px 8px" }}
@@ -1052,7 +1106,10 @@ export function RhinoAIPanel({
             Model
             <input
               value={config.model}
-              onChange={(e) => setConfig((prev) => ({ ...prev, model: e.target.value }))}
+              onChange={(e) => {
+                invalidatePendingPlan();
+                setConfig((prev) => ({ ...prev, model: e.target.value }));
+              }}
               placeholder={providerMeta.defaultModel}
               spellCheck={false}
               style={{ ...inputStyle, padding: "6px 8px" }}
@@ -1063,7 +1120,10 @@ export function RhinoAIPanel({
             <input
               type="password"
               value={config.apiKey}
-              onChange={(e) => setConfig((prev) => ({ ...prev, apiKey: e.target.value }))}
+              onChange={(e) => {
+                invalidatePendingPlan();
+                setConfig((prev) => ({ ...prev, apiKey: e.target.value }));
+              }}
               placeholder={providerMeta.requiresKey ? "sk-…" : zh ? "无需密钥" : "not required"}
               autoComplete="off"
               style={{ ...inputStyle, padding: "6px 8px" }}
@@ -1238,7 +1298,15 @@ export function RhinoAIPanel({
 
               <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
                 {EXAMPLES.map((ex) => (
-                  <button key={ex.en} type="button" onClick={() => setPrompt(zh ? ex.zh : ex.en)} style={chipStyle}>
+                  <button
+                    key={ex.en}
+                    type="button"
+                    onClick={() => {
+                      invalidatePendingPlan();
+                      setPrompt(zh ? ex.zh : ex.en);
+                    }}
+                    style={chipStyle}
+                  >
                     {zh ? ex.zh : ex.en}
                   </button>
                 ))}
@@ -1246,7 +1314,10 @@ export function RhinoAIPanel({
 
               <textarea
                 value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
+                onChange={(e) => {
+                  invalidatePendingPlan();
+                  setPrompt(e.target.value);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                     e.preventDefault();
@@ -1267,8 +1338,12 @@ export function RhinoAIPanel({
                 <button
                   type="button"
                   onClick={() => void generatePlan()}
-                  disabled={loadingPlan}
-                  style={{ ...planBtnStyle, opacity: loadingPlan ? 0.72 : 1, cursor: loadingPlan ? "wait" : "pointer" }}
+                  disabled={loadingPlan || !canGeneratePlan}
+                  style={{
+                    ...planBtnStyle,
+                    opacity: loadingPlan ? 0.72 : !canGeneratePlan ? 0.55 : 1,
+                    cursor: loadingPlan ? "wait" : !canGeneratePlan ? "not-allowed" : "pointer",
+                  }}
                 >
                   {loadingPlan ? <Loader2 size={13} className="tomo-spin" /> : <Wand2 size={13} />}
                   {loadingPlan ? (zh ? "规划中…" : "Planning…") : zh ? "规划生成 Plan" : "Generate Plan"}
@@ -1314,7 +1389,10 @@ export function RhinoAIPanel({
 
               <textarea
                 value={script.join("\n")}
-                onChange={(e) => setScript(e.target.value.split("\n"))}
+                onChange={(e) => {
+                  invalidatePendingPlan();
+                  setScript(e.target.value.split("\n"));
+                }}
                 rows={9}
                 spellCheck={false}
                 aria-label={zh ? "命令脚本（可编辑）" : "Command script (editable)"}
@@ -1322,7 +1400,12 @@ export function RhinoAIPanel({
               />
 
               <div style={{ display: "flex", gap: 6 }}>
-                <button type="button" onClick={runScript} style={runBtnStyle}>
+                <button
+                  type="button"
+                  onClick={runScript}
+                  disabled={!hasRunnableScript}
+                  style={{ ...runBtnStyle, opacity: hasRunnableScript ? 1 : 0.55, cursor: hasRunnableScript ? "pointer" : "not-allowed" }}
+                >
                   <Play size={13} />
                   {zh ? "应用到场景 Run" : "Run"}
                 </button>
