@@ -4004,8 +4004,25 @@ class BrowserEvaluator {
         return { geometry: { kind: "Geometry", value: mesh } };
       }
       case "solid.extrude": {
+        const input = this.resolveInput(node, "curve");
+        if (input.kind === "Geometry" || input.kind === "GeometryList") {
+          this.diagnose(
+            node.id,
+            "error",
+            `solid.extrude: expected a Curve input but received ${input.kind} (mesh Geometry) — e.g. transform.move applied to a solid outputs Geometry, not a Curve. Connect a Curve (or a Move of a Curve) instead; no geometry was produced.`,
+          );
+          return { geometry: emptyGeometryPin() };
+        }
+        if (input.kind === "CurveList") {
+          this.diagnose(
+            node.id,
+            "warning",
+            "solid.extrude: CurveList input is not supported (expected a single Curve); refusing to silently use the first curve. Connect a single Curve instead; no geometry was produced.",
+          );
+          return { geometry: emptyGeometryPin() };
+        }
         const mesh = extrudeCurveMesh(
-          this.curve(node, "curve"),
+          pinCurve(input),
           this.vec(node, "direction"),
           this.bool(node, "cap"),
         );
@@ -4088,8 +4105,27 @@ class BrowserEvaluator {
         return { geometry: { kind: "Geometry", value: built.mesh } };
       }
       /* ---- Transform ---- */
-      case "transform.move":
-        return { geometry: { kind: "Geometry", value: translateMesh(this.geometry(node, "geometry"), this.vec(node, "offset")) } };
+      case "transform.move": {
+        const input = this.resolveInput(node, "geometry");
+        const offset = this.vec(node, "offset");
+        if (input.kind === "Curve") {
+          const curve = cloneCurve(input.value);
+          return {
+            geometry: {
+              kind: "Curve",
+              value: {
+                ...curve,
+                points: curve.points.map((p) => ({
+                  x: p.x + offset.x,
+                  y: p.y + offset.y,
+                  z: p.z + offset.z,
+                })),
+              },
+            },
+          };
+        }
+        return { geometry: { kind: "Geometry", value: translateMesh(this.geometry(node, "geometry"), offset) } };
+      }
       case "transform.rotate_z":
         return { geometry: { kind: "Geometry", value: rotateZMesh(this.geometry(node, "geometry"), finiteOr(this.num(node, "angle_deg"), 0), this.vec(node, "center")) } };
       case "transform.rotate_axis":

@@ -2854,6 +2854,119 @@ mod tests {
     }
 
     #[test]
+    fn move_polymorphic_curve_rectangle_to_extrude_and_geometry_preserved() {
+        // Curve case: Rectangle -> Move -> Extrude. The Move input pin is
+        // catalogued as Geometry, but the wired value is a Curve, so Move
+        // must return the translated Curve (closed/kind intact) instead of
+        // an empty mesh — otherwise Extrude would receive no profile.
+        let graph = BlueprintGraph {
+            version: "1.0".to_string(),
+            name: "Polymorphic Move Curve Test".to_string(),
+            description: "curve.rectangle -> transform.move -> solid.extrude".to_string(),
+            nodes: vec![
+                node("event", "event.on_build", vec![]),
+                node(
+                    "rect",
+                    "curve.rectangle",
+                    vec![
+                        ("center", PinValue::Vec3(Vec3::zero())),
+                        ("width", PinValue::Float(4.0)),
+                        ("depth", PinValue::Float(2.0)),
+                    ],
+                ),
+                node(
+                    "move",
+                    "transform.move",
+                    vec![("offset", PinValue::Vec3(Vec3::new(1.0, 2.0, 5.0)))],
+                ),
+                node(
+                    "extrude",
+                    "solid.extrude",
+                    vec![
+                        ("direction", PinValue::Vec3(Vec3::new(0.0, 0.0, 3.0))),
+                        ("cap", PinValue::Bool(true)),
+                    ],
+                ),
+                node("cp", "output.curve_preview", vec![]),
+                node(
+                    "vp",
+                    "output.viewport",
+                    vec![("name", PinValue::String("MovedExtrude".to_string()))],
+                ),
+            ],
+            wires: vec![
+                wire("w1", "event", "exec", "vp", "exec"),
+                wire("w2", "event", "exec", "cp", "exec"),
+                wire("w3", "rect", "curve", "move", "geometry"),
+                wire("w4", "move", "geometry", "extrude", "curve"),
+                wire("w5", "move", "geometry", "cp", "curve"),
+                wire("w6", "extrude", "geometry", "vp", "geometry"),
+            ],
+        };
+        let result = evaluate_graph(&graph);
+        assert_no_errors(&result);
+        // The moved curve preview proves Move returned a translated Curve
+        // with its properties intact, not a flattened/empty mesh.
+        assert_eq!(result.curves.len(), 1);
+        let moved = &result.curves[0];
+        assert_eq!(moved.kind, CurveKind::Rectangle);
+        assert!(moved.closed);
+        assert_eq!(moved.points.len(), 4);
+        assert_vec_approx(moved.points[0], Vec3::new(-1.0, 1.0, 5.0), 1e-9);
+        assert_vec_approx(moved.points[2], Vec3::new(3.0, 3.0, 5.0), 1e-9);
+        // Extrude consumed that curve: a capped solid from z=5 to z=8 over
+        // the translated rectangle footprint (x -1..3, y 1..3).
+        assert_eq!(result.meshes.len(), 1);
+        assert!(has_mesh(&result, "MovedExtrude"));
+        let mesh = &result.meshes[0];
+        assert!(mesh_is_valid(mesh));
+        let bbox = mesh.bounding_box();
+        assert!((bbox.min.x + 1.0).abs() < 1e-6, "min.x {}", bbox.min.x);
+        assert!((bbox.max.x - 3.0).abs() < 1e-6, "max.x {}", bbox.max.x);
+        assert!((bbox.min.y - 1.0).abs() < 1e-6, "min.y {}", bbox.min.y);
+        assert!((bbox.max.y - 3.0).abs() < 1e-6, "max.y {}", bbox.max.y);
+        assert!((bbox.min.z - 5.0).abs() < 1e-6, "min.z {}", bbox.min.z);
+        assert!((bbox.max.z - 8.0).abs() < 1e-6, "max.z {}", bbox.max.z);
+
+        // Geometry case preserved: a mesh input still moves as Geometry,
+        // with normals and mesh properties untouched by the translation.
+        let mut source = make_box(2.0, 2.0, 2.0, Vec3::zero());
+        source.name = "KeepMe".to_string();
+        source.layer = "KeepLayer".to_string();
+        source.color = [10, 20, 30];
+        let source_normals = source.normals.clone();
+        let graph = BlueprintGraph {
+            version: "1.0".to_string(),
+            name: "Polymorphic Move Geometry Test".to_string(),
+            description: "transform.move on a Geometry mesh".to_string(),
+            nodes: vec![
+                node(
+                    "move",
+                    "transform.move",
+                    vec![
+                        ("geometry", PinValue::Geometry(source)),
+                        ("offset", PinValue::Vec3(Vec3::new(0.0, 0.0, 7.0))),
+                    ],
+                ),
+                node("vp", "output.viewport", vec![]),
+            ],
+            wires: vec![wire("w1", "move", "geometry", "vp", "geometry")],
+        };
+        let result = evaluate_graph(&graph);
+        assert_no_errors(&result);
+        assert_eq!(result.meshes.len(), 1);
+        let mesh = &result.meshes[0];
+        assert!(mesh_is_valid(mesh));
+        assert_eq!(mesh.name, "KeepMe");
+        assert_eq!(mesh.layer, "KeepLayer");
+        assert_eq!(mesh.color, [10, 20, 30]);
+        assert_eq!(mesh.normals, source_normals, "translation must not touch normals");
+        let bbox = mesh.bounding_box();
+        assert!((bbox.min.z - 6.0).abs() < 1e-6, "min.z {}", bbox.min.z);
+        assert!((bbox.max.z - 8.0).abs() < 1e-6, "max.z {}", bbox.max.z);
+    }
+
+    #[test]
     fn viewport_without_brep_input_keeps_legacy_mesh_path() {
         // A viewport with no exact geometry must behave exactly as
         // before: the legacy geometry path runs, nothing lands in

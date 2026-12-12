@@ -1077,3 +1077,245 @@ export function panForMinimapPoint(
 }
 
 export const minimapPanForPoint = panForMinimapPoint;
+
+/* ------------------------------------------------------------------ */
+/* Wheel zoom + viewport culling (large-graph render perf)             */
+/*                                                                     */
+/* Pure helpers used by BlueprintCanvas: cursor-anchored wheel zoom    */
+/* math, the world-space rect currently under the container, and      */
+/* node/wire visibility tests against it. The canvas only renders      */
+/* nodes/wires intersecting this rect (plus an overscan margin and a   */
+/* small forced-visible set: selection, drag source, hovered wire),   */
+/* so wheel/pan commits cost O(visible) DOM instead of O(all nodes).  */
+/* Every helper is conservative: unknown size/zoom or non-finite       */
+/* geometry yields "visible" (render it) rather than dropping it.     */
+/* ------------------------------------------------------------------ */
+
+export interface WorldRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface Point2D {
+  x: number;
+  y: number;
+}
+
+export interface WheelZoomOptions {
+  minZoom?: number;
+  maxZoom?: number;
+}
+
+export interface WheelZoomResult {
+  pan: Point2D;
+  zoom: number;
+}
+
+/**
+ * Cursor-anchored wheel zoom: the world point under `cursor` (container-
+ * relative px) stays under the cursor after zooming. Same exponential
+ * factor and clamps [0.22, 2.6] the canvas wheel handler always used,
+ * extracted as a pure function so consecutive events can accumulate in
+ * refs between animation frames (the world point under a stationary
+ * cursor is invariant across any number of accumulated events).
+ * Non-finite input returns the input transform unchanged.
+ */
+export function computeWheelZoom(
+  pan: Point2D,
+  zoom: number,
+  cursor: Point2D,
+  deltaY: number,
+  options?: WheelZoomOptions,
+): WheelZoomResult {
+  const unchanged: WheelZoomResult = { pan: { x: pan.x, y: pan.y }, zoom };
+  if (!Number.isFinite(deltaY)) return unchanged;
+  if (!Number.isFinite(pan.x) || !Number.isFinite(pan.y)) return unchanged;
+  if (!Number.isFinite(cursor.x) || !Number.isFinite(cursor.y)) return unchanged;
+  if (!Number.isFinite(zoom) || zoom <= 0) return unchanged;
+  const rawMin = options?.minZoom ?? 0.22;
+  const rawMax = options?.maxZoom ?? 2.6;
+  const minZoom = Number.isFinite(rawMin) && rawMin > 0 ? rawMin : 0.22;
+  const maxZoom = Number.isFinite(rawMax) && rawMax > 0 ? Math.max(minZoom, rawMax) : 2.6;
+  const wx = (cursor.x - pan.x) / zoom;
+  const wy = (cursor.y - pan.y) / zoom;
+  const factor = Math.exp(-deltaY * 0.0012);
+  const z1 = Math.min(maxZoom, Math.max(minZoom, zoom * factor));
+  return { zoom: z1, pan: { x: cursor.x - wx * z1, y: cursor.y - wy * z1 } };
+}
+
+export const wheelZoomTransform = computeWheelZoom;
+
+/**
+ * World-space rect visible inside a container of `containerSize` px at
+ * (pan, zoom), expanded on every side by `overscanPx` screen px
+ * (converted to world units). Returns null when the viewport is
+ * unknown (non-positive/non-finite size, invalid zoom or pan) — callers
+ * must then render everything.
+ */
+export function visibleWorldRect(
+  pan: Point2D,
+  zoom: number,
+  containerSize: MinimapSize,
+  overscanPx = 0,
+): WorldRect | null {
+  if (!Number.isFinite(zoom) || zoom <= 0) return null;
+  if (!Number.isFinite(pan.x) || !Number.isFinite(pan.y)) return null;
+  if (!Number.isFinite(containerSize.width) || !Number.isFinite(containerSize.height)) return null;
+  if (containerSize.width <= 0 || containerSize.height <= 0) return null;
+  const margin =
+    Number.isFinite(overscanPx) && overscanPx > 0 ? overscanPx / zoom : 0;
+  return {
+    x: -pan.x / zoom - margin,
+    y: -pan.y / zoom - margin,
+    width: containerSize.width / zoom + margin * 2,
+    height: containerSize.height / zoom + margin * 2,
+  };
+}
+
+export const getVisibleWorldRect = visibleWorldRect;
+
+/**
+ * Axis-aligned rect intersection; touching edges count as intersecting.
+ * Non-finite geometry on either side is treated as intersecting so a
+ * malformed node/wire is never silently culled.
+ */
+export function rectsIntersect(a: WorldRect, b: WorldRect): boolean {
+  const aRight = a.x + Math.max(0, a.width);
+  const aBottom = a.y + Math.max(0, a.height);
+  const bRight = b.x + Math.max(0, b.width);
+  const bBottom = b.y + Math.max(0, b.height);
+  if (
+    !Number.isFinite(a.x) || !Number.isFinite(aRight) ||
+    !Number.isFinite(a.y) || !Number.isFinite(aBottom) ||
+    !Number.isFinite(b.x) || !Number.isFinite(bRight) ||
+    !Number.isFinite(b.y) || !Number.isFinite(bBottom)
+  ) {
+    return true;
+  }
+  return a.x <= bRight && aRight >= b.x && a.y <= bBottom && aBottom >= b.y;
+}
+
+export const isRectInViewport = rectsIntersect;
+
+/** World rect occupied by a node at `node.position` (top-left origin). */
+export function nodeWorldRect(
+  node: Pick<NodeInstance, "position">,
+  heightPx: number,
+  nodeWidth: number = READABILITY_NODE_WIDTH,
+): WorldRect {
+  return {
+    x: node.position[0],
+    y: node.position[1],
+    width: Number.isFinite(nodeWidth) && nodeWidth > 0 ? nodeWidth : READABILITY_NODE_WIDTH,
+    height: Number.isFinite(heightPx) && heightPx > 0 ? heightPx : 0,
+  };
+}
+
+/**
+ * Conservative bounding box of the cubic bezier drawn between anchors
+ * `a` and `b` (mirrors the canvas bezierPath: control points offset by
+ * dx = max(48, |b.x-a.x| * 0.45) horizontally from each anchor). A cubic
+ * curve lies inside the convex hull of its control points, so this box
+ * contains the whole stroke — a wire whose endpoints are both offscreen
+ * but which crosses the viewport is still reported visible.
+ */
+export function wireWorldRect(a: Point2D, b: Point2D): WorldRect {
+  const dx = Math.max(48, Math.abs(b.x - a.x) * 0.45);
+  const minX = Math.min(a.x, b.x, a.x + dx, b.x - dx);
+  const maxX = Math.max(a.x, b.x, a.x + dx, b.x - dx);
+  const minY = Math.min(a.y, b.y);
+  const maxY = Math.max(a.y, b.y);
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+}
+
+/**
+ * True when the node rect intersects `viewport` (null viewport = all).
+ * Allocation-free arithmetic on the same rect nodeWorldRect builds —
+ * this runs per node per frame on large graphs.
+ */
+export function isNodeInViewport(
+  node: Pick<NodeInstance, "position">,
+  heightPx: number,
+  viewport: WorldRect | null,
+  nodeWidth: number = READABILITY_NODE_WIDTH,
+): boolean {
+  if (!viewport) return true;
+  if (!Number.isFinite(heightPx) || heightPx <= 0) return true;
+  const x = node.position[0];
+  const y = node.position[1];
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return true;
+  const w = Number.isFinite(nodeWidth) && nodeWidth > 0 ? nodeWidth : READABILITY_NODE_WIDTH;
+  const vRight = viewport.x + Math.max(0, viewport.width);
+  const vBottom = viewport.y + Math.max(0, viewport.height);
+  if (
+    !Number.isFinite(viewport.x) || !Number.isFinite(vRight) ||
+    !Number.isFinite(viewport.y) || !Number.isFinite(vBottom)
+  ) {
+    return true;
+  }
+  return x <= vRight && x + w >= viewport.x && y <= vBottom && y + heightPx >= viewport.y;
+}
+
+/** True when the bezier between anchors `a`/`b` intersects `viewport`. */
+export function isWireInViewport(
+  a: Point2D,
+  b: Point2D,
+  viewport: WorldRect | null,
+): boolean {
+  if (!viewport) return true;
+  if (
+    !Number.isFinite(a.x) || !Number.isFinite(a.y) ||
+    !Number.isFinite(b.x) || !Number.isFinite(b.y)
+  ) {
+    return true;
+  }
+  const dx = Math.max(48, Math.abs(b.x - a.x) * 0.45);
+  const minX = Math.min(a.x, b.x, a.x + dx, b.x - dx);
+  const maxX = Math.max(a.x, b.x, a.x + dx, b.x - dx);
+  const minY = Math.min(a.y, b.y);
+  const maxY = Math.max(a.y, b.y);
+  const vRight = viewport.x + Math.max(0, viewport.width);
+  const vBottom = viewport.y + Math.max(0, viewport.height);
+  if (
+    !Number.isFinite(minX) || !Number.isFinite(maxX) ||
+    !Number.isFinite(viewport.x) || !Number.isFinite(vRight) ||
+    !Number.isFinite(viewport.y) || !Number.isFinite(vBottom)
+  ) {
+    return true;
+  }
+  return minX <= vRight && maxX >= viewport.x && minY <= vBottom && maxY >= viewport.y;
+}
+
+export interface ConnectedPinIndex {
+  inputsByNodeId: Map<string, Set<string>>;
+  outputsByNodeId: Map<string, Set<string>>;
+}
+
+/**
+ * One-pass pin-connectivity index over all wires — O(nodes + wires)
+ * instead of rescanning every wire for every pin of every node
+ * (O(nodes x pins x wires)) on each render.
+ */
+export function buildConnectedPinIndex(
+  wires: readonly Pick<Wire, "from_node" | "to_node" | "from_pin" | "to_pin">[],
+): ConnectedPinIndex {
+  const inputsByNodeId = new Map<string, Set<string>>();
+  const outputsByNodeId = new Map<string, Set<string>>();
+  for (const w of wires) {
+    let ins = inputsByNodeId.get(w.to_node);
+    if (!ins) {
+      ins = new Set<string>();
+      inputsByNodeId.set(w.to_node, ins);
+    }
+    ins.add(w.to_pin);
+    let outs = outputsByNodeId.get(w.from_node);
+    if (!outs) {
+      outs = new Set<string>();
+      outputsByNodeId.set(w.from_node, outs);
+    }
+    outs.add(w.from_pin);
+  }
+  return { inputsByNodeId, outputsByNodeId };
+}

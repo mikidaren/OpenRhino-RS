@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   Copy,
   Eye,
@@ -37,15 +38,21 @@ import {
   CAPSULE_STRIP_H,
   READABILITY_STRIP_H,
   SUBTITLE_STRIP_H,
+  buildConnectedPinIndex,
   computeDataFlowHighlight,
   computeMinimapTransform,
+  computeWheelZoom,
   dagHierarchicalLayout,
   describeWire,
   getMinimapViewportRect,
   getReadableNodeTitle,
+  isNodeInViewport,
+  isWireInViewport,
   parameterSummary,
   panForMinimapPoint,
+  rectsIntersect,
   semanticSubtitle,
+  visibleWorldRect,
   worldToMinimapPoint,
 } from "../core/blueprint/blueprintReadability";
 /* Q-23B: type-only — the runtime ghImport module stays lazy (dynamic
@@ -574,12 +581,14 @@ function numberValue(
   return paramNumber(node, pin.id) ?? pinDefaultNumber(spec, pin.id) ?? fallback;
 }
 
-function isConnectedInput(graph: BlueprintGraph, nodeId: string, pinId: string): boolean {
-  return graph.wires.some((w) => w.to_node === nodeId && w.to_pin === pinId);
-}
-
-function isConnectedOutput(graph: BlueprintGraph, nodeId: string, pinId: string): boolean {
-  return graph.wires.some((w) => w.from_node === nodeId && w.from_pin === pinId);
+/* Connectivity lookups are O(1) against the memoized pin index
+   (buildConnectedPinIndex) — never rescan graph.wires per pin. */
+function pinConnected(
+  byNodeId: ReadonlyMap<string, ReadonlySet<string>> | undefined,
+  nodeId: string,
+  pinId: string,
+): boolean {
+  return byNodeId?.get(nodeId)?.has(pinId) ?? false;
 }
 
 const SLIDER_BODY_H = 70;
@@ -617,12 +626,12 @@ function hasInlineControl(node: NodeInstance, pin: PinDef, connected: boolean): 
 function nodeHeight(
   spec: NodeSpec | undefined,
   node: NodeInstance,
-  graph: BlueprintGraph,
+  connectedInputsByNodeId?: ReadonlyMap<string, ReadonlySet<string>>,
 ): number {
   /* Q-23B: subtitle + parameter-capsule strip sits between header and body. */
   if (!spec) return HEADER_H + READABILITY_STRIP_H + BODY_PAD_TOP + 44 + BODY_PAD_TOP;
   const inputSum = spec.inputs.reduce(
-    (s, p) => s + inputRowHeight(node, p, isConnectedInput(graph, node.id, p.id)),
+    (s, p) => s + inputRowHeight(node, p, pinConnected(connectedInputsByNodeId, node.id, p.id)),
     0,
   );
   const sliderExtra = hasSliderBody(node) ? SLIDER_BODY_H : 0;
@@ -631,20 +640,16 @@ function nodeHeight(
 }
 
 function inputAnchor(
-  graph: BlueprintGraph,
   spec: NodeSpec | undefined,
   node: NodeInstance,
   pinId: string,
-  connectedInputsByNodeId?: Map<string, Set<string>>,
+  connectedInputsByNodeId?: ReadonlyMap<string, ReadonlySet<string>>,
 ): { x: number; y: number } {
   let y = node.position[1] + HEADER_H + READABILITY_STRIP_H + BODY_PAD_TOP + 11;
   if (spec) {
     for (const p of spec.inputs) {
       if (p.id === pinId) break;
-      const connected = connectedInputsByNodeId
-        ? (connectedInputsByNodeId.get(node.id)?.has(p.id) ?? false)
-        : isConnectedInput(graph, node.id, p.id);
-      y += inputRowHeight(node, p, connected);
+      y += inputRowHeight(node, p, pinConnected(connectedInputsByNodeId, node.id, p.id));
     }
   }
   return { x: node.position[0] + 11, y };
@@ -662,10 +667,87 @@ function outputAnchor(
   };
 }
 
+/* ------------------------------------------------------------------ */
+/* Per-graph pin anchor cache (wheel-render perf)                      */
+/*                                                                     */
+/* inputAnchor/outputAnchor walk a node's pins; called per wire per    */
+/* render that made large graphs O(wires x pins). The cache precomputes */
+/* every node's input/output anchors in one O(nodes x pins) pass per    */
+/* graph/spec change and wire rendering becomes an O(1) map lookup.     */
+/* Pan/zoom do not change nodes, specs or connectivity, so the memo     */
+/* survives wheel commits untouched. Pin ids missing from a node's      */
+/* spec are absent from the cache — callers fall back to the direct     */
+/* inputAnchor/outputAnchor formulas above (identical geometry).        */
+/* ------------------------------------------------------------------ */
+
+export interface PinAnchorCache {
+  inputs: Map<string, { x: number; y: number }>;
+  outputs: Map<string, { x: number; y: number }>;
+}
+
+export function anchorCacheKey(nodeId: string, pinId: string): string {
+  return JSON.stringify([nodeId,pinId]);
+}
+
+export function buildPinAnchorCache(
+  nodes: readonly NodeInstance[],
+  specByKind: ReadonlyMap<string, NodeSpec>,
+  connectedInputsByNodeId?: ReadonlyMap<string, ReadonlySet<string>>,
+): PinAnchorCache {
+  const inputs = new Map<string, { x: number; y: number }>();
+  const outputs = new Map<string, { x: number; y: number }>();
+  for (const node of nodes) {
+    const spec = specByKind.get(node.kind);
+    if (!spec) continue;
+    let y = node.position[1] + HEADER_H + READABILITY_STRIP_H + BODY_PAD_TOP + 11;
+    for (const p of spec.inputs) {
+      inputs.set(anchorCacheKey(node.id, p.id), { x: node.position[0] + 11, y });
+      y += inputRowHeight(node, p, pinConnected(connectedInputsByNodeId, node.id, p.id));
+    }
+    spec.outputs.forEach((p, idx) => {
+      outputs.set(anchorCacheKey(node.id, p.id), {
+        x: node.position[0] + NODE_WIDTH - 11,
+        y:
+          node.position[1] +
+          HEADER_H +
+          READABILITY_STRIP_H +
+          BODY_PAD_TOP +
+          idx * ROW_LINE_H +
+          11,
+      });
+    });
+  }
+  return { inputs, outputs };
+}
+
 function bezierPath(x1: number, y1: number, x2: number, y2: number): string {
   const dx = Math.max(48, Math.abs(x2 - x1) * 0.45);
   return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
 }
+
+/* Grid background shared by the React style and the direct-DOM viewport
+   writes during wheel/pan bursts (identical values either way). */
+const GRID_BACKGROUND_IMAGE = [
+  "radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.4px)",
+  "linear-gradient(to right, rgba(255,255,255,0.045) 1px, transparent 1px)",
+  "linear-gradient(to bottom, rgba(255,255,255,0.045) 1px, transparent 1px)",
+  "linear-gradient(to right, rgba(255,255,255,0.10) 1px, transparent 1px)",
+  "linear-gradient(to bottom, rgba(255,255,255,0.10) 1px, transparent 1px)",
+].join(",");
+
+function gridBackground(pan: { x: number; y: number }, zoom: number): React.CSSProperties {
+  const minor = 24 * zoom;
+  return {
+    backgroundImage: GRID_BACKGROUND_IMAGE,
+    backgroundSize: `${minor}px ${minor}px, ${minor}px ${minor}px, ${minor}px ${minor}px, ${minor * 5}px ${minor * 5}px, ${minor * 5}px ${minor * 5}px`,
+    backgroundPosition: `${pan.x}px ${pan.y}px`,
+  };
+}
+
+/* Screen-px margin kept rendered beyond the viewport edges so nodes and
+   wires scrolling into view during a wheel/pan burst are already in the
+   DOM (and hit-testable) when they arrive. */
+const VIEWPORT_OVERSCAN_PX = 360;
 
 function pinsCompatible(a: PinType, b: PinType): boolean {
   if (a === "Exec" || b === "Exec") return a === b;
@@ -676,6 +758,40 @@ function pinsCompatible(a: PinType, b: PinType): boolean {
     t === "FloatList" ? "Float" : t === "CurveList" ? "Curve" : t === "GeometryList" ? "Geometry" : null;
   if (baseOf(a) === b || baseOf(b) === a) return true;
   return false;
+}
+
+/**
+ * One wire endpoint for compatibility checks: declared pin type plus the
+ * owning node's pin id / kind (needed for the transform.move exception
+ * below; omitted kinds simply never qualify for it).
+ */
+export interface WirePinEndpoint {
+  pinType: PinType;
+  pinId: string;
+  nodeKind?: string | null;
+}
+
+/**
+ * transform.move declares its geometry pins (id "geometry", in and out) as
+ * Geometry, but at runtime it preserves the actual payload kind: a Curve
+ * fed into Move (e.g. from Rectangle) stays a Curve on its output (e.g. to
+ * Extrude). So Curve <-> Geometry is compatible only when the Geometry side
+ * is exactly that Move geometry pin. Generic Geometry <-> Curve (and list
+ * variants) stay incompatible, and every other pair defers to
+ * pinsCompatible unchanged. Symmetric in a/b, so dragging from either pin
+ * (Curve pin or Move geometry pin) validates the same way.
+ */
+export function pinsCompatibleForWire(a: WirePinEndpoint, b: WirePinEndpoint): boolean {
+  if (pinsCompatible(a.pinType, b.pinType)) return true;
+  const curveGeometryPair =
+    (a.pinType === "Curve" && b.pinType === "Geometry") ||
+    (a.pinType === "Geometry" && b.pinType === "Curve");
+  if (!curveGeometryPair) return false;
+  const geometryEndpoint = a.pinType === "Geometry" ? a : b;
+  return (
+    geometryEndpoint.pinId === "geometry" &&
+    geometryEndpoint.nodeKind === "transform.move"
+  );
 }
 
 function isEditableTarget(e: KeyboardEvent): boolean {
@@ -1106,8 +1222,11 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   } = props;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const worldRef = useRef<HTMLDivElement | null>(null);
   const [pan, setPan] = useState({ x: 42, y: 34 });
   const [zoom, setZoom] = useState(0.92);
+  /* Container size for viewport culling; 0x0 (unknown) renders everything. */
+  const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
   const [internalSelected, setInternalSelected] = useState<string | null>(null);
   /* Q-14B: Shift+click multi-selection + UE comment groups (local UI state). */
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -1208,14 +1327,118 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const dragRef = useRef<DragState | null>(null);
   const graphRef = useRef(graph);
   graphRef.current = graph;
+  /* panRef/zoomRef are the source of truth for the viewport during a
+     wheel/pan burst: events accumulate into them and into the DOM
+     transform immediately, and React state (pan/zoom) catches up once
+     per animation frame. They are therefore only written by the
+     viewport helpers below — never derive them from committed state
+     during render, or a render landing mid-burst would rewind the
+     accumulated burst to the last committed frame. */
   const panRef = useRef(pan);
-  panRef.current = pan;
   const zoomRef = useRef(zoom);
-  zoomRef.current = zoom;
+  const wheelRafRef = useRef<number | null>(null);
   const onGraphChangeRef = useRef(onGraphChange);
   onGraphChangeRef.current = onGraphChange;
   const selectedNodeIdRef = useRef(selectedNodeId);
   selectedNodeIdRef.current = selectedNodeId;
+
+  const applyViewportToDom = useCallback((nextPan: { x: number; y: number }, nextZoom: number) => {
+    const world = worldRef.current;
+    if (world) {
+      world.style.transform = `translate(${nextPan.x}px, ${nextPan.y}px) scale(${nextZoom})`;
+    }
+    const el = containerRef.current;
+    if (el) {
+      const bg = gridBackground(nextPan, nextZoom);
+      el.style.backgroundImage = bg.backgroundImage as string;
+      el.style.backgroundSize = bg.backgroundSize as string;
+      el.style.backgroundPosition = bg.backgroundPosition as string;
+    }
+  }, []);
+
+  const cancelPendingViewportCommit = useCallback(() => {
+    if (wheelRafRef.current !== null) {
+      cancelAnimationFrame(wheelRafRef.current);
+      wheelRafRef.current = null;
+    }
+  }, []);
+
+  /** Commit the live ref viewport to React state (once per frame). */
+  const scheduleViewportCommit = useCallback(() => {
+    if (wheelRafRef.current !== null) return;
+    if (typeof requestAnimationFrame !== "function") {
+      setZoom(zoomRef.current);
+      setPan(panRef.current);
+      return;
+    }
+    wheelRafRef.current = requestAnimationFrame(() => {
+      wheelRafRef.current = null;
+      setZoom(zoomRef.current);
+      setPan(panRef.current);
+    });
+  }, []);
+
+  /** Live viewport update: refs + DOM now, React state this frame. */
+  const setViewportLive = useCallback(
+    (nextPan: { x: number; y: number }, nextZoom: number) => {
+      panRef.current = nextPan;
+      zoomRef.current = nextZoom;
+      applyViewportToDom(nextPan, nextZoom);
+      scheduleViewportCommit();
+    },
+    [applyViewportToDom, scheduleViewportCommit],
+  );
+
+  /** Immediate viewport update (fit, zoom buttons, discrete pans). */
+  const commitViewport = useCallback(
+    (nextPan: { x: number; y: number }, nextZoom: number) => {
+      cancelPendingViewportCommit();
+      panRef.current = nextPan;
+      zoomRef.current = nextZoom;
+      applyViewportToDom(nextPan, nextZoom);
+      setZoom(nextZoom);
+      setPan(nextPan);
+    },
+    [applyViewportToDom, cancelPendingViewportCommit],
+  );
+
+  /**
+   * Flush a pending wheel/pan commit synchronously before any DOM hit
+   * test (elementFromPoint): the culled node/wire set and pin positions
+   * must reflect the live viewport, not the last committed frame.
+   * No-op when nothing is pending.
+   */
+  const flushPendingViewport = useCallback(() => {
+    if (wheelRafRef.current === null) return;
+    cancelPendingViewportCommit();
+    flushSync(() => {
+      setZoom(zoomRef.current);
+      setPan(panRef.current);
+    });
+  }, [cancelPendingViewportCommit]);
+
+  /* Track the container size so viewport culling stays correct across
+     resizes (unknown size renders the whole graph). */
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      setContainerSize((prev) =>
+        Math.abs(prev.width - rect.width) < 0.5 && Math.abs(prev.height - rect.height) < 0.5
+          ? prev
+          : { width: rect.width, height: rect.height },
+      );
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  /* Drop a pending viewport commit on unmount. */
+  useEffect(() => cancelPendingViewportCommit, [cancelPendingViewportCommit]);
 
   /* Undo/redo history: snapshots of the graph before each change burst. */
   const [history, setHistory] = useState<BlueprintHistoryState>(() => createBlueprintHistory());
@@ -1269,7 +1492,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const ids = effectiveSelectedIds();
     if (ids.length === 0) return null;
     const heights = new Map<string, number>(
-      g.nodes.map((n) => [n.id, nodeHeight(specByKindRef.current.get(n.kind), n, g)]),
+      g.nodes.map((n) => [
+        n.id,
+        nodeHeight(specByKindRef.current.get(n.kind), n, connectedInputsRef.current),
+      ]),
     );
     const group = createCommentGroupFromNodes(g.nodes, ids, `Group ${commentGroups.length + 1}`, {
       heights,
@@ -1317,21 +1543,60 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     return m;
   }, [graph.nodes]);
 
-  const connectedInputsByNodeId = useMemo(() => {
-    const m = new Map<string, Set<string>>();
-    graph.wires.forEach((w) => {
-      let pins = m.get(w.to_node);
-      if (!pins) {
-        pins = new Set<string>();
-        m.set(w.to_node, pins);
-      }
-      pins.add(w.to_pin);
-    });
+  /* One-pass connectivity index (inputs + outputs) shared by height,
+     anchor, pin-connected and inline-control lookups. */
+  const connectedPinIndex = useMemo(
+    () => buildConnectedPinIndex(graph.wires),
+    [graph.wires],
+  );
+  const connectedInputsByNodeId = connectedPinIndex.inputsByNodeId;
+  const connectedOutputsByNodeId = connectedPinIndex.outputsByNodeId;
+
+  const wireById = useMemo(() => {
+    const m = new Map<string, Wire>();
+    graph.wires.forEach((w) => m.set(w.id, w));
     return m;
   }, [graph.wires]);
 
+  /* Per-kind pin lookup for wire type/title resolution (was a
+     spec.inputs/outputs.find per wire per render). */
+  const pinLookupByKind = useMemo(() => {
+    const m = new Map<
+      string,
+      { inputs: Map<string, PinDef>; outputs: Map<string, PinDef> }
+    >();
+    for (const spec of catalog) {
+      m.set(spec.kind, {
+        inputs: new Map(spec.inputs.map((p) => [p.id, p] as const)),
+        outputs: new Map(spec.outputs.map((p) => [p.id, p] as const)),
+      });
+    }
+    return m;
+  }, [catalog]);
+
+  /* Cached node heights: one O(nodes x pins) pass per graph/spec/
+     connectivity change, reused by culling, fit, minimap and layout
+     instead of recomputing (with wire scans) on demand. */
+  const nodeHeightById = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const n of graph.nodes) {
+      m.set(n.id, nodeHeight(specByKind.get(n.kind), n, connectedInputsByNodeId));
+    }
+    return m;
+  }, [graph.nodes, specByKind, connectedInputsByNodeId]);
+
+  /* Cached pin anchors for wire endpoints (see buildPinAnchorCache). */
+  const pinAnchorCache = useMemo(
+    () => buildPinAnchorCache(graph.nodes, specByKind, connectedInputsByNodeId),
+    [graph.nodes, specByKind, connectedInputsByNodeId],
+  );
+
   const specByKindRef = useRef(specByKind);
   specByKindRef.current = specByKind;
+  const connectedInputsRef = useRef<ReadonlyMap<string, ReadonlySet<string>>>(
+    connectedInputsByNodeId,
+  );
+  connectedInputsRef.current = connectedInputsByNodeId;
 
   /* P-3.5B: components shown by the active Grasshopper ribbon tab. */
   const ribbonSpecs = useMemo(() => {
@@ -1362,16 +1627,18 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   /* Q-23B: wire hover tooltip payload (source/target pin names + type). */
   const hoverWireInfo = useMemo(() => {
     if (!hoverWire) return null;
-    const wire = graph.wires.find((w) => w.id === hoverWire);
+    const wire = wireById.get(hoverWire);
     return wire ? describeWire(wire, graph, specByKind, language) : null;
-  }, [graph, hoverWire, specByKind, language]);
+  }, [graph, hoverWire, specByKind, language, wireById]);
 
   /* Q-23B: interactive minimap geometry (bottom-right, toggleable). */
   const MINIMAP_W = 152;
   const MINIMAP_H = 96;
   const minimapHeightForNode = useCallback(
-    (n: NodeInstance) => nodeHeight(specByKind.get(n.kind), n, graph),
-    [graph, specByKind],
+    (n: NodeInstance) =>
+      nodeHeightById.get(n.id) ??
+      nodeHeight(specByKind.get(n.kind), n, connectedInputsByNodeId),
+    [nodeHeightById, specByKind, connectedInputsByNodeId],
   );
   const minimapTransform = useMemo(
     () =>
@@ -1384,10 +1651,12 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     [graph.nodes, minimapHeightForNode],
   );
   const minimapViewport = useMemo(() => {
-    const rect = containerRef.current?.getBoundingClientRect();
-    const size = { width: rect?.width ?? 800, height: rect?.height ?? 600 };
+    const size = {
+      width: containerSize.width > 0 ? containerSize.width : 800,
+      height: containerSize.height > 0 ? containerSize.height : 600,
+    };
     return getMinimapViewportRect(minimapTransform, pan, zoom, size);
-  }, [minimapTransform, pan, zoom]);
+  }, [minimapTransform, pan, zoom, containerSize]);
 
   /** Q-23B: click/drag on the minimap pans the main canvas to that point. */
   const panFromMinimapPointer = (clientX: number, clientY: number, el: HTMLElement) => {
@@ -1403,8 +1672,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       size,
       zoomRef.current,
     );
-    panRef.current = nextPan;
-    setPan(nextPan);
+    setViewportLive(nextPan, zoomRef.current);
   };
 
   const toWorld = useCallback((clientX: number, clientY: number) => {
@@ -1421,11 +1689,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const container = containerRef.current;
     const g = graphRef.current;
     if (!container || g.nodes.length === 0) {
-      const np = { x: 42, y: 34 };
-      panRef.current = np;
-      zoomRef.current = 0.92;
-      setPan(np);
-      setZoom(0.92);
+      commitViewport({ x: 42, y: 34 }, 0.92);
       return;
     }
     const rect = container.getBoundingClientRect();
@@ -1433,7 +1697,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const ch = rect.height;
     if (!Number.isFinite(cw) || !Number.isFinite(ch) || cw <= 0 || ch <= 0) return;
     const heights = new Map<string, number>(
-      g.nodes.map((n) => [n.id, nodeHeight(specByKindRef.current.get(n.kind), n, g)]),
+      g.nodes.map((n) => [
+        n.id,
+        nodeHeight(specByKindRef.current.get(n.kind), n, connectedInputsRef.current),
+      ]),
     );
     const fit = computeFitTransform(g.nodes, cw, ch, {
       padding: 20,
@@ -1441,13 +1708,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       maxZoom: 1.05,
       heights,
     });
-    const nextZoom = fit.zoom;
-    const nextPan = { x: fit.x, y: fit.y };
-    zoomRef.current = nextZoom;
-    panRef.current = nextPan;
-    setZoom(nextZoom);
-    setPan(nextPan);
-  }, []);
+    commitViewport({ x: fit.x, y: fit.y }, fit.zoom);
+  }, [commitViewport]);
 
   // Auto-fit when a new graph loads (e.g. File -> Showcase). Keyed by
   // name + first node id so ordinary edits / drags / auto-layout do not
@@ -1535,8 +1797,23 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       toType: PinType,
     ) => {
       if (fromNode === toNode && fromPin === toPin) return;
-      if (!pinsCompatible(fromType, toType)) return;
       const g = graphRef.current;
+      if (
+        !pinsCompatibleForWire(
+          {
+            pinType: fromType,
+            pinId: fromPin,
+            nodeKind: g.nodes.find((n) => n.id === fromNode)?.kind,
+          },
+          {
+            pinType: toType,
+            pinId: toPin,
+            nodeKind: g.nodes.find((n) => n.id === toNode)?.kind,
+          },
+        )
+      ) {
+        return;
+      }
       if (g.wires.some((w) => w.from_node === fromNode && w.from_pin === fromPin && w.to_node === toNode && w.to_pin === toPin)) {
         return;
       }
@@ -1561,6 +1838,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   /* ---------------- window pointer handling ---------------- */
   useEffect(() => {
     const pinFromPoint = (x: number, y: number) => {
+      /* A wheel/pan burst may have moved the DOM transform without yet
+         committing React state (culled set); flush it first so this hit
+         test never runs against stale pin positions. */
+      flushPendingViewport();
       const el = document.elementFromPoint(x, y)?.closest("[data-bp-pin]") as HTMLElement | null;
       if (!el) return null;
       return {
@@ -1578,7 +1859,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         const dx = e.clientX - drag.startX;
         const dy = e.clientY - drag.startY;
         if (Math.hypot(dx, dy) > 3) drag.moved = true;
-        setPan({ x: drag.panX + dx, y: drag.panY + dy });
+        setViewportLive({ x: drag.panX + dx, y: drag.panY + dy }, zoomRef.current);
       } else if (drag.kind === "node") {
         const dx = (e.clientX - drag.startX) / zoomRef.current;
         const dy = (e.clientY - drag.startY) / zoomRef.current;
@@ -1605,11 +1886,20 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         dragRef.current = next;
         setWireDrag(next);
         const hit = pinFromPoint(e.clientX, e.clientY);
+        const dragNodeKind = hit
+          ? graphRef.current.nodes.find((n) => n.id === drag.fromNode)?.kind
+          : undefined;
+        const hitNodeKind = hit
+          ? graphRef.current.nodes.find((n) => n.id === hit.nodeId)?.kind
+          : undefined;
         const compat =
           hit &&
           hit.direction !== drag.fromDirection &&
           !(hit.nodeId === drag.fromNode && hit.pinId === drag.fromPin) &&
-          pinsCompatible(drag.fromType, hit.pinType);
+          pinsCompatibleForWire(
+            { pinType: drag.fromType, pinId: drag.fromPin, nodeKind: dragNodeKind },
+            { pinType: hit.pinType, pinId: hit.pinId, nodeKind: hitNodeKind },
+          );
         const hov = compat ? { node: hit.nodeId, pin: hit.pinId } : null;
         setHoverPin((prev) =>
           prev?.node === hov?.node && prev?.pin === hov?.pin ? prev : hov,
@@ -1658,32 +1948,32 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
     };
-  }, [createWire]);
+  }, [createWire, flushPendingViewport, setViewportLive]);
 
   /* ---------------- wheel zoom (around cursor) ---------------- */
+  /* Wheel events (notably trackpads) arrive far more often than the
+     screen refreshes. Each event used to setZoom+setPan, re-rendering
+     the whole canvas per event. Now events only accumulate into the
+     viewport refs and paint the transform/grid directly; React state
+     commits at most once per animation frame (see setViewportLive),
+     and pointer hit tests flush that commit first (pinFromPoint). */
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const rect = el.getBoundingClientRect();
-      const mx = e.clientX - rect.left;
-      const my = e.clientY - rect.top;
-      const p = panRef.current;
-      const z0 = zoomRef.current;
-      const wx = (mx - p.x) / z0;
-      const wy = (my - p.y) / z0;
-      const factor = Math.exp(-e.deltaY * 0.0012);
-      const z1 = Math.min(2.6, Math.max(0.22, z0 * factor));
-      zoomRef.current = z1;
-      const np = { x: mx - wx * z1, y: my - wy * z1 };
-      panRef.current = np;
-      setZoom(z1);
-      setPan(np);
+      const next = computeWheelZoom(
+        panRef.current,
+        zoomRef.current,
+        { x: e.clientX - rect.left, y: e.clientY - rect.top },
+        e.deltaY,
+      );
+      setViewportLive(next.pan, next.zoom);
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, []);
+  }, [setViewportLive]);
 
   /* ---------------- keyboard ---------------- */
   useEffect(() => {
@@ -1824,8 +2114,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         kind: "pan",
         startX: e.clientX,
         startY: e.clientY,
-        panX: pan.x,
-        panY: pan.y,
+        panX: panRef.current.x,
+        panY: panRef.current.y,
         button: e.button,
         moved: false,
       };
@@ -1864,8 +2154,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const rect = containerRef.current?.getBoundingClientRect();
     const cx = rect ? rect.width / 2 : 320;
     const cy = rect ? rect.height / 2 : 200;
-    const wx = (cx - pan.x) / zoom;
-    const wy = (cy - pan.y) / zoom;
+    const wx = (cx - panRef.current.x) / zoomRef.current;
+    const wy = (cy - panRef.current.y) / zoomRef.current;
     const pos = clampMenuPosition(
       cx - 170,
       cy - 120,
@@ -2007,7 +2297,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       rowGap: 52,
       originX: 48,
       originY: 36,
-      heightForNode: (n) => nodeHeight(specByKind.get(n.kind), n, g),
+      heightForNode: (n) =>
+        nodeHeightById.get(n.id) ??
+        nodeHeight(specByKind.get(n.kind), n, connectedInputsByNodeId),
     });
     onGraphChange({
       ...g,
@@ -2099,8 +2391,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const renderPin = (node: NodeInstance, pin: PinDef, direction: "Input" | "Output") => {
     const connected =
       direction === "Input"
-        ? isConnectedInput(graph, node.id, pin.id)
-        : isConnectedOutput(graph, node.id, pin.id);
+        ? pinConnected(connectedInputsByNodeId, node.id, pin.id)
+        : pinConnected(connectedOutputsByNodeId, node.id, pin.id);
     const isHover = hoverPin?.node === node.id && hoverPin?.pin === pin.id;
     const color = PIN_COLORS[pin.pin_type];
     const common = {
@@ -2380,18 +2672,54 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       .slice(0, 10);
   }, [catalog, ghQuickSearch?.query, language]);
 
-  const minor = 24 * zoom;
-  const bgStyle: React.CSSProperties = {
-    backgroundImage: [
-      "radial-gradient(circle, rgba(255,255,255,0.07) 1px, transparent 1.4px)",
-      "linear-gradient(to right, rgba(255,255,255,0.045) 1px, transparent 1px)",
-      "linear-gradient(to bottom, rgba(255,255,255,0.045) 1px, transparent 1px)",
-      "linear-gradient(to right, rgba(255,255,255,0.10) 1px, transparent 1px)",
-      "linear-gradient(to bottom, rgba(255,255,255,0.10) 1px, transparent 1px)",
-    ].join(","),
-    backgroundSize: `${minor}px ${minor}px, ${minor}px ${minor}px, ${minor}px ${minor}px, ${minor * 5}px ${minor * 5}px, ${minor * 5}px ${minor * 5}px`,
-    backgroundPosition: `${pan.x}px ${pan.y}px`,
-  };
+  const bgStyle: React.CSSProperties = gridBackground(pan, zoom);
+
+  /* ---------------- viewport culling ---------------- */
+  /* Only nodes/wires intersecting the (overscanned) viewport are put in
+     the DOM; everything else is skipped with an O(1) rect test against
+     cached heights/anchors. Forced-visible: the selection, the hovered
+     pin/wire endpoints, an in-progress wire source and any node being
+     dragged — these must never vanish mid-gesture. A null viewport
+     (container size not measured yet) renders the whole graph. */
+  const viewportRect = visibleWorldRect(pan, zoom, containerSize, VIEWPORT_OVERSCAN_PX);
+  const forcedVisibleNodeIds = new Set<string>();
+  if (selectedNodeId) forcedVisibleNodeIds.add(selectedNodeId);
+  for (const id of selectedIds) forcedVisibleNodeIds.add(id);
+  if (hoverPin) forcedVisibleNodeIds.add(hoverPin.node);
+  if (wireDrag) forcedVisibleNodeIds.add(wireDrag.fromNode);
+  if (hoverWire) {
+    const hw = wireById.get(hoverWire);
+    if (hw) {
+      forcedVisibleNodeIds.add(hw.from_node);
+      forcedVisibleNodeIds.add(hw.to_node);
+    }
+  }
+  const activeDrag = dragRef.current;
+  if (activeDrag?.kind === "node") {
+    forcedVisibleNodeIds.add(activeDrag.id);
+    for (const m of activeDrag.members ?? []) forcedVisibleNodeIds.add(m.id);
+  }
+  const visibleNodeIds = new Set<string>();
+  for (const node of graph.nodes) {
+    if (
+      forcedVisibleNodeIds.has(node.id) ||
+      isNodeInViewport(
+        node,
+        nodeHeightById.get(node.id) ?? estimatedNodeHeight(node),
+        viewportRect,
+        NODE_WIDTH,
+      )
+    ) {
+      visibleNodeIds.add(node.id);
+    }
+  }
+
+  const getInputAnchor = (node: NodeInstance, pinId: string) =>
+    pinAnchorCache.inputs.get(anchorCacheKey(node.id, pinId)) ??
+    inputAnchor(specByKind.get(node.kind), node, pinId, connectedInputsByNodeId);
+  const getOutputAnchor = (node: NodeInstance, pinId: string) =>
+    pinAnchorCache.outputs.get(anchorCacheKey(node.id, pinId)) ??
+    outputAnchor(specByKind.get(node.kind), node, pinId);
 
   return (
     <div className="bp-root">
@@ -2933,9 +3261,20 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       >
         <div
           className="bp-world"
+          ref={worldRef}
           style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}
         >
-          {commentGroups.map((group) => (
+          {commentGroups.map((group) => {
+            if (
+              viewportRect &&
+              !rectsIntersect(
+                { x: group.x, y: group.y, width: group.width, height: group.height },
+                viewportRect,
+              )
+            ) {
+              return null;
+            }
+            return (
             <div
               key={group.id}
               data-bp-comment-group={group.id}
@@ -3002,18 +3341,23 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 </button>
               </div>
             </div>
-          ))}
+            );
+          })}
           <svg className="bp-wires" aria-hidden="true">
             {graph.wires.map((w) => {
               const fromNode = nodeById.get(w.from_node);
               const toNode = nodeById.get(w.to_node);
               if (!fromNode || !toNode) return null;
+              const a = getOutputAnchor(fromNode, w.from_pin);
+              const b = getInputAnchor(toNode, w.to_pin);
+              /* Cull by the bezier control-box: a wire crossing the
+                 viewport with both endpoints offscreen stays visible,
+                 a wholly offscreen wire costs one O(1) test. */
+              if (hoverWire !== w.id && !isWireInViewport(a, b, viewportRect)) return null;
               const fromSpec = specByKind.get(fromNode.kind);
               const toSpec = specByKind.get(toNode.kind);
-              const a = outputAnchor(fromSpec, fromNode, w.from_pin);
-              const b = inputAnchor(graph, toSpec, toNode, w.to_pin, connectedInputsByNodeId);
               const d = bezierPath(a.x, a.y, b.x, b.y);
-              const fromPin = fromSpec?.outputs.find((p) => p.id === w.from_pin);
+              const fromPin = pinLookupByKind.get(fromNode.kind)?.outputs.get(w.from_pin);
               const pType: PinType = fromPin?.pin_type ?? "Geometry";
               const color = PIN_COLORS[pType];
               const isExec = pType === "Exec";
@@ -3021,7 +3365,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               /* Q-23B: data-flow dimming + hover tooltip text (native <title>
                  plus the pill rendered below the world layer). */
               const inFlow = !dataFlowHighlight.active || dataFlowHighlight.wireIds.has(w.id);
-              const toPin = toSpec?.inputs.find((p) => p.id === w.to_pin);
+              const toPin = pinLookupByKind.get(toNode.kind)?.inputs.get(w.to_pin);
               const wireTitle = `${getReadableNodeTitle(fromNode, fromSpec, language)} · ${
                 fromPin?.name ?? w.from_pin
               } (${pType}) → ${getReadableNodeTitle(toNode, toSpec, language)} · ${
@@ -3067,13 +3411,12 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             })}
 
             {wireDrag && (() => {
-              const node = graph.nodes.find((n) => n.id === wireDrag.fromNode);
+              const node = nodeById.get(wireDrag.fromNode);
               if (!node) return null;
-              const spec = specByKind.get(node.kind);
               const a =
                 wireDrag.fromDirection === "Output"
-                  ? outputAnchor(spec, node, wireDrag.fromPin)
-                  : inputAnchor(graph, spec, node, wireDrag.fromPin);
+                  ? getOutputAnchor(node, wireDrag.fromPin)
+                  : getInputAnchor(node, wireDrag.fromPin);
               return (
                 <path
                   d={bezierPath(a.x, a.y, wireDrag.x, wireDrag.y)}
@@ -3085,6 +3428,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           </svg>
 
           {graph.nodes.map((node) => {
+            if (!visibleNodeIds.has(node.id)) return null;
             const spec = specByKind.get(node.kind);
             const isSelected = node.id === selectedNodeId || selectedIds.includes(node.id);
             const hasError = errorNodeIds.has(node.id);
@@ -3182,7 +3526,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                     <div className="bp-node__inputs">
                       {hasSliderBody(node) && renderSliderBody(node)}
                       {(spec?.inputs ?? []).map((pin) => {
-                        const connected = isConnectedInput(graph, node.id, pin.id);
+                        const connected = pinConnected(connectedInputsByNodeId, node.id, pin.id);
                         const showControl = hasInlineControl(node, pin, connected);
                         return (
                           <div
@@ -3529,7 +3873,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               <span className="bp-overlay__sel">{selectedIds.length} selected</span>
             ) : selectedNodeId && (
               <span className="bp-overlay__sel">
-                {graph.nodes.find((n) => n.id === selectedNodeId)?.kind ?? selectedNodeId}
+                {nodeById.get(selectedNodeId)?.kind ?? selectedNodeId}
               </span>
             )}
             <span className="bp-overlay__dim">Shift+click: multi-select · Ctrl+G: comment box · F: fit · Del: remove · Click wire: cut</span>
@@ -3539,7 +3883,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             <button
               type="button"
               className="bp-zoom-btn"
-              onClick={() => setZoom((z) => Math.max(0.10, z * 0.85))}
+              onClick={() =>
+                commitViewport(panRef.current, Math.max(0.10, zoomRef.current * 0.85))
+              }
               aria-label="Zoom out"
             >
               <Minus size={13} />
@@ -3555,7 +3901,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             <button
               type="button"
               className="bp-zoom-btn"
-              onClick={() => setZoom((z) => Math.min(2.6, z * 1.18))}
+              onClick={() =>
+                commitViewport(panRef.current, Math.min(2.6, zoomRef.current * 1.18))
+              }
               aria-label="Zoom in"
             >
               <ZoomIn size={13} />

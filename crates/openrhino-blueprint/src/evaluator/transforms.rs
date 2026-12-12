@@ -6,7 +6,7 @@ use openrhino_geom::{
     taper_mesh, twist_mesh, GeomError, TriMesh, Vec3,
 };
 
-use super::{clamp_u8, clamp_usize, finite_or, merge_two, Evaluator};
+use super::{clamp_u8, clamp_usize, finite_or, merge_two, pin_as_mesh, Evaluator};
 use crate::graph::NodeInstance;
 use crate::types::PinValue;
 
@@ -18,10 +18,29 @@ impl<'a> Evaluator<'a> {
         let outputs = match node.kind.as_str() {
             // ---- Transform ----------------------------------------------
             "transform.move" => {
-                let mut mesh = self.in_geometry(node, "geometry");
+                // Polymorphic (TS parity): dispatch on the resolved pin
+                // value, not the catalog pin type. A `Curve` input (e.g.
+                // from `curve.rectangle`, wired into the `geometry` pin)
+                // stays a `Curve` — translated points with `closed`/`kind`
+                // intact — so a downstream Curve consumer such as
+                // `solid.extrude` can still consume it. Every other input
+                // keeps the legacy geometry path below (`TriMesh::translate`
+                // touches only positions/edges, leaving normals and all
+                // mesh properties untouched).
+                let input = self.resolve_input(node, "geometry");
                 let offset = self.in_vec3(node, "offset");
-                mesh.translate(offset);
-                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+                match input {
+                    PinValue::Curve(curve) => vec![(
+                        "geometry".to_string(),
+                        PinValue::Curve(curve.translate(offset)),
+                    )],
+                    value => {
+                        let mut mesh =
+                            pin_as_mesh(&value).unwrap_or_else(|| TriMesh::new(""));
+                        mesh.translate(offset);
+                        vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+                    }
+                }
             }
             "transform.rotate_z" => {
                 let mut mesh = self.in_geometry(node, "geometry");

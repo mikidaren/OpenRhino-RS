@@ -768,8 +768,12 @@ export default function Viewport3D({
   }
 
   function setActivePanePreset(preset: CameraPreset) {
-    activePaneRef.current = preset;
-    setActivePane((prev) => (prev === preset ? prev : preset));
+    /* Skip the React commit entirely when the pane is already active (the
+       common pointerdown/hover case); the ref mirrors the state exactly. */
+    if (activePaneRef.current !== preset) {
+      activePaneRef.current = preset;
+      setActivePane(preset);
+    }
     updateControlsEnabled();
   }
 
@@ -2190,6 +2194,46 @@ export default function Viewport3D({
     let lastOrbiting = orbitingRef.current;
     let lodFrame = 0;
     let lodLastMs = 0;
+    /* Orbit-perf guard: while the camera orbits, the full-model LOD walk
+       (below) is deferred — a transient dip like dynamic resolution —
+       and runs on the first post-orbit frame, so the settled view
+       matches the eager path. */
+    let lodPendingAfterOrbit = false;
+    /* Focus-loss recovery for a lost OrbitControls "end": that event is
+       dispatched only from OrbitControls' pointerup/pointercancel path, so
+       Alt-Tab / hiding the tab mid-orbit can swallow it and strand
+       orbitingRef=true — the LOD walk below would stay deferred forever
+       and dynamic resolution would stay dipped. Window blur and tab-hidden
+       are window-level interruptions, unlike a per-pointer pointercancel:
+       OrbitControls ends a pinch only when its last tracked pointer goes,
+       so one finger cancelling must not end the gesture here, and neither
+       event can fire mid-gesture in a focused, visible window. Resetting
+       here therefore cannot race a normal multi-touch orbit, while the
+       explicit pending flag also covers a blur landing before the loop
+       below has seen the orbit-start transition. The guard keeps the
+       blur + visibilitychange pair (both may fire) idempotent. */
+    const endOrbitOnFocusLoss = () => {
+      if (!orbitingRef.current) return;
+      orbitingRef.current = false;
+      lodPendingAfterOrbit = true;
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") endOrbitOnFocusLoss();
+    };
+    window.addEventListener("blur", endOrbitOnFocusLoss);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    /* Reused scratch objects for the turntable / cloud-dome math below. */
+    const turntableOffset = new THREE.Vector3();
+    const turntableSpherical = new THREE.Spherical();
+    const turntablePos = new THREE.Vector3();
+    const cloudSunDir = new THREE.Vector3();
+    /* Per-pane gumball refresh: update() rebases scale/billboards for
+       the given camera, so it must run for every rendered pane. */
+    const updateGumballForCamera = (camera: THREE.PerspectiveCamera | THREE.OrthographicCamera) => {
+      const gumball = gumballRef.current;
+      if (!gumball) return;
+      gumball.update(camera);
+    };
     const loop = () => {
       raf = requestAnimationFrame(loop);
       const now = performance.now();
@@ -2201,6 +2245,12 @@ export default function Viewport3D({
       if (orbitingRef.current !== lastOrbiting) {
         lastOrbiting = orbitingRef.current;
         applyEffectivePixelRatio(renderer);
+        if (lastOrbiting) {
+          /* Orbit start: defer the LOD walk until the first post-orbit
+             frame (below). Shadow-map behavior is untouched, so there
+             is no frozen state to restore if an orbit-end is missed. */
+          lodPendingAfterOrbit = true;
+        }
       }
       /* Turntable: smooth perspective azimuth orbit (~0.24 rad/s, dt-based),
          paused while the user drags the camera / gumball / a PointsOn grip. */
@@ -2213,11 +2263,11 @@ export default function Viewport3D({
       ) {
         const persp = panes.get("perspective");
         if (persp && persp.camera instanceof THREE.PerspectiveCamera) {
-          const offset = persp.camera.position.clone().sub(persp.target);
+          const offset = turntableOffset.copy(persp.camera.position).sub(persp.target);
           if (offset.lengthSq() > 1e-12) {
-            const spherical = new THREE.Spherical().setFromVector3(offset);
+            const spherical = turntableSpherical.setFromVector3(offset);
             spherical.theta += 0.24 * dt;
-            persp.camera.position.copy(persp.target).add(new THREE.Vector3().setFromSpherical(spherical));
+            persp.camera.position.copy(persp.target).add(turntablePos.setFromSpherical(spherical));
             persp.camera.lookAt(persp.target);
             persp.controls.target.copy(persp.target);
           }
@@ -2234,8 +2284,8 @@ export default function Viewport3D({
         dome.mesh.visible = showClouds;
         if (showClouds && active) {
           const sunDir = keyLightRef.current
-            ? keyLightRef.current.position.clone().normalize()
-            : new THREE.Vector3(0.45, -0.35, 0.82);
+            ? cloudSunDir.copy(keyLightRef.current.position).normalize()
+            : cloudSunDir.set(0.45, -0.35, 0.82);
           dome.update({
             elapsedSec: (now / 1000) * (q.cloudSpeed || 1),
             sunDirection: sunDir,
@@ -2248,23 +2298,34 @@ export default function Viewport3D({
       }
 
       /* Wave P-4H2: distance/screen-space LOD + small-feature culling,
-         throttled to ~8 frames / 120ms so it costs nothing per frame. */
+         throttled to ~8 frames / 120ms so it costs nothing per frame.
+         Orbit-perf: that pass traverses every model object and forces a
+         matrix-world update, so while the user is orbiting it is deferred
+         wholesale (pending flag) and runs once on the first post-orbit
+         frame at the settled camera — same function, same camera, and a
+         fresh selection set from the live selection ref, hence identical
+         final visibility and shadows. */
       lodFrame += 1;
-      if (modelRef.current && active && (lodFrame % 8 === 0 || now - lodLastMs > 120)) {
-        lodLastMs = now;
-        applySceneLodAndCulling(
-          modelRef.current,
-          active.camera,
-          h,
-          gfxQualityRef.current,
-          new Set(selectedRef.current),
-        );
+      if (modelRef.current && active && (lodPendingAfterOrbit || lodFrame % 8 === 0 || now - lodLastMs > 120)) {
+        if (orbitingRef.current) {
+          lodPendingAfterOrbit = true;
+        } else {
+          lodPendingAfterOrbit = false;
+          lodLastMs = now;
+          applySceneLodAndCulling(
+            modelRef.current,
+            active.camera,
+            h,
+            gfxQualityRef.current,
+            new Set(selectedRef.current),
+          );
+        }
       }
 
       if (layoutRef.current !== "4view") {
         const pane = panes.get(cameraPresetRef.current) ?? active;
         if (!pane) return;
-        gumballRef.current?.update(pane.camera);
+        updateGumballForCamera(pane.camera);
         renderer.setScissorTest(false);
         renderer.setViewport(0, 0, w, h);
         renderer.render(scene, pane.camera);
@@ -2277,7 +2338,7 @@ export default function Viewport3D({
           const yBottom = h - (rect.top + rect.height); /* WebGL origin is bottom-left */
           renderer.setViewport(rect.left, yBottom, rect.width, rect.height);
           renderer.setScissor(rect.left, yBottom, rect.width, rect.height);
-          gumballRef.current?.update(pane.camera);
+          updateGumballForCamera(pane.camera);
           renderer.render(scene, pane.camera);
         }
         renderer.setScissorTest(false);
@@ -2302,6 +2363,8 @@ export default function Viewport3D({
         clipGizmoGroupRef.current = null;
       }
       ro.disconnect();
+      window.removeEventListener("blur", endOrbitOnFocusLoss);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       panes.forEach((p) => {
         p.controls.removeEventListener("start", onOrbitStart);
         p.controls.removeEventListener("end", onOrbitEnd);
@@ -3481,6 +3544,12 @@ export default function Viewport3D({
 
     const onMove = (e: PointerEvent) => {
       const down = downInfoRef.current;
+
+      /* Camera orbit/pan drag (RMB/MMB): OrbitControls owns this gesture.
+         The branches below would all no-op for it (marquee/grip need LMB,
+         hover needs no active down), so bail before any pick or React
+         state work. Ctrl+RMB dolly is intercepted just below. */
+      if (down && down.button !== 0 && !ctrlDollyRef.current) return;
 
       /* Ctrl + RMB vertical dolly (smooth zoom) */
       if (ctrlDollyRef.current && down && down.button === 2) {
