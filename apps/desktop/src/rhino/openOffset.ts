@@ -34,32 +34,84 @@ function validate(pts: Vec3[]) {
   }
 }
 
+// Every non-incident vertex must lie strictly inside each supporting
+// half-plane. Unlike signed turns alone, this also rules out star polygons.
+function convexWinding(pts: Vec3[]) {
+  const n=pts.length;
+  if(n<3) throw Error("A closed polyline needs at least three corners.");
+  const winding=Math.sign(side(pts[0]!,pts[1]!,pts[2]!));
+  for(let i=0;i<n;i++){
+    const next=(i+1)%n;
+    const a=pts[i]!, b=pts[next]!, c=pts[(i+2)%n]!;
+    const cosine=((b.x-a.x)*(c.x-b.x)+(b.y-a.y)*(c.y-b.y))/(length(a,b)*length(b,c));
+    if(!(cosine> -0.875)) throw Error("Corner too sharp for a single miter.");
+    for(let j=0;j<n;j++){
+      if(j!==i && j!==next && !(winding*side(a,b,pts[j]!)>eps)){
+        throw Error("Only strictly convex closed polylines are supported.");
+      }
+    }
+  }
+  return winding;
+}
+
+function checkRing(pts: Vec3[], out: Vec3[], winding: number, distance: number) {
+  const inward=winding*distance>0;
+  if(convexWinding(out)!==winding) throw Error("Offset collapsed or changed winding.");
+  const outer=inward ? pts : out, inner=inward ? out : pts;
+  for(let i=0;i<pts.length;i++){
+    const j=(i+1)%pts.length;
+    const a=pts[i]!, b=pts[j]!, p=out[i]!, q=out[j]!;
+    if(!((b.x-a.x)*(q.x-p.x)+(b.y-a.y)*(q.y-p.y)>0 &&
+         Math.abs(side(a,b,p)-distance)<=eps && Math.abs(side(a,b,q)-distance)<=eps)){
+      throw Error("Offset reversed a segment or lost precision.");
+    }
+    if(!inner.every(point=>winding*side(outer[i]!,outer[j]!,point)>eps)){
+      throw Error("Offset rings must be strictly nested.");
+    }
+  }
+  return (winding>0 ? "CCW" : "CW") + (inward ? ", inward" : ", outward");
+}
+
+export function openOffset(curve: CurveData, raw: string) {
+  if(curve.closed) throw Error("Expected an open polyline.");
+  return planarOffset(curve,raw);
+}
+
 /** Signed planar offset; R610 does not expose document units. Never interpret
  * a unitless value as metres. Retain only one-to-one, non-folding miters. */
-export function openOffset(curve: CurveData, raw: string) {
+export function planarOffset(curve: CurveData, raw: string) {
   const value=/^(?:Distance\s*=\s*)?(.+(?:mm|cm|m|ft|in))$/i.exec(raw.trim())?.[1];
   const distance=value ? parseModelLength(value) : null;
   if (distance===null || Math.abs(distance)<=eps) {
     throw Error("Specify a nonzero distance with units, e.g. Distance=250mm (left) or -250mm (right).");
   }
-  const pts=curve.points;
-  if(curve.kind!=="Polyline" || curve.closed || pts.length<2 || pts.length>512 ||
+  let pts=curve.points;
+  if(curve.closed && pts.length>3){
+    const a=pts[0]!,b=pts[pts.length-1]!;
+    if(a.x===b.x && a.y===b.y && a.z===b.z) pts=pts.slice(0,-1);
+  }
+  if(curve.kind!=="Polyline" || pts.length<2 || pts.length>512 ||
      length(pts[0]!,pts[pts.length-1]!)<=eps) {
-    throw Error("Select one open polyline (2–512 vertices).");
+    throw Error("Select one open or strictly convex closed polyline (up to 512 vertices).");
   }
   validate(pts);
   const x=pts.map(p=>p.x),y=pts.map(p=>p.y);
   if(Math.abs(distance)>Math.hypot(Math.max(...x)-Math.min(...x),Math.max(...y)-Math.min(...y))) {
     throw Error("Distance exceeds the curve's XY diagonal.");
   }
+  const winding=curve.closed ? convexWinding(pts) : 0;
+  // The node uses positive outward for closed rings. The CAD command
+  // always uses positive left and negative right in the input direction.
+  const signed=curve.closed ? -winding*distance : distance;
   const pin=evaluateV9Node("curve.offset_2d_miter",{
-    curve:{kind:"Curve",value:curve},distance:{kind:"Float",value:distance},miter_limit:{kind:"Float",value:4},
+    curve:{kind:"Curve",value:curve},distance:{kind:"Float",value:signed},miter_limit:{kind:"Float",value:4},
   })?.curve;
-  if(pin?.kind!=="Curve" || pin.value.closed || pin.value.points.length!==pts.length) {
+  if(pin?.kind!=="Curve" || pin.value.closed!==curve.closed || pin.value.points.length!==pts.length) {
     throw Error("Offset collapsed or requires a bevel.");
   }
   const out=pin.value.points;
   validate(out);
+  if(curve.closed) return {curve:pin.value,distance,ring:checkRing(pts,out,winding,distance)};
   for(let i=1;i<pts.length;i++){
     const a=pts[i-1]!,b=pts[i]!,p=out[i-1]!,q=out[i]!;
     if((b.x-a.x)*(q.x-p.x)+(b.y-a.y)*(q.y-p.y)<=0 ||
@@ -70,5 +122,5 @@ export function openOffset(curve: CurveData, raw: string) {
       if(crosses(p,q,pts[j-1]!,pts[j]!)) throw Error("Offset crosses or touches the source.");
     }
   }
-  return {curve:pin.value,distance};
+  return {curve:pin.value,distance,ring:""};
 }

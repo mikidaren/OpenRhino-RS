@@ -11,7 +11,7 @@
  * selection, curve weights, UV cell, calibration, ...) lives in module state
  * exported via getGapFillR610State().
  */
-import { openOffset } from "./openOffset";
+import { planarOffset } from "./openOffset";
 import { pullPlanar } from "./pullPlanar";
 import { projectFrame } from "./projectFrame";
 import { projectMeshPolyline } from "../core/geometry/projectMeshPolyline";
@@ -3353,16 +3353,16 @@ export function executeGapFillR610Command(cmdLower: string, rawArgs: string, ctx
       if (!source || sources.length !== 1 || c.selectedMeshes().length || c.selectedMeshIds().length ||
           c.selectedCurveIds().some(id => id !== source.id) ||
           c.hiddenCurveIds().includes(source.id ?? "") || c.lockedCurveIds().includes(source.id ?? "")) {
-        return done(c, "error", "Offset: preselect exactly one visible, unlocked open XY polyline.");
+        return done(c, "error", "Offset: preselect exactly one visible, unlocked XY polyline (open or strictly convex closed).");
       }
-      let result: ReturnType<typeof openOffset>;
+      let result: ReturnType<typeof planarOffset>;
       try {
-        result = openOffset(source, c.raw);
+        result = planarOffset(source, c.raw);
       } catch (error) {
         return done(c, "error", "Offset: " + (error instanceof Error ? error.message : "invalid geometry."));
       }
       c.addCurves([{ ...result.curve, name: (source.name ?? "Polyline") + " (offset)" }], "Offset");
-      return done(c, "result", `Offset: ${Math.abs(result.distance)} m ${result.distance>0 ? "left" : "right"} along the polyline direction. Original kept.`);
+      return done(c, "result", `Offset: ${Math.abs(result.distance)} m ${result.distance>0 ? "left" : "right"} along the polyline direction${result.ring ? " (" + result.ring + ")" : ""}. Original kept.`);
     }
     case "offsetmesh": return offsetHandler(c, "OffsetMesh");
     case "offsetsrf": return offsetHandler(c, "OffsetSrf");
