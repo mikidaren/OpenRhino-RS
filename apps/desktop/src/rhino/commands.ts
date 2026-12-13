@@ -704,7 +704,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({
     name: "Stitch", aliases: ["SubDStitch"], category: "SubD",
     summary: "Join two SubDs along equal open boundaries",
-    prompt: "Stitch — pick equal open chains of 1–4 naked edges per SubD; Location=Average, First or Second",
+    prompt: "Stitch — pick equal open chains of 1–4 naked edges per SubD; Location=Average, First or Second. TOMO Mode=ExactLoop SeamA=i:j SeamB=k:l: select shell then single planar cap (zero-based vertex IDs); consumes cap",
     options: [opt("Location", "string", "Average")],
   }),
   c({
