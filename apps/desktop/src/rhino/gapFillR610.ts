@@ -11,6 +11,7 @@
  * selection, curve weights, UV cell, calibration, ...) lives in module state
  * exported via getGapFillR610State().
  */
+import { projectMeshPolyline } from "../core/geometry/projectMeshPolyline";
 import { circularSamples } from "./circularSamples";
 import { curveChain } from "./selChain";
 import type { CameraPreset, CurveData, DisplayMode, TriMeshData, Vec3, ViewportLayout } from "../types/blueprint";
@@ -2286,6 +2287,48 @@ function handlePointDeviation(c: NormCtx): true {
   if (markers.length > 0) c.addCurves(markers, "PointDeviation");
   return done(c, "result", `PointDeviation: “${cv.name ?? "curve"}” points to “${m.name}” — mean ${fmt(mean)}, max ${fmt(max)} (${pts.length} points marked).`);
 }
+function handleProject(c: NormCtx, ctx: GapFillR610Ctx): true {
+  // An empty live resolver is authoritative, never fall through to stale ids.
+  const targets = ctx.selectedMeshes ? asArray(ctx.selectedMeshes) : c.selectedMeshes();
+  const sources = ctx.selectedCurves ? asArray(ctx.selectedCurves) : c.selectedCurves();
+  const target = targets[0];
+  const fail = (why: string) => done(c, "error", "Project: " + why);
+  if (!target || targets.length !== 1 || !sources.length ||
+      c.hiddenMeshIds().includes(target.id) || c.lockedMeshIds().includes(target.id) ||
+      sources.some(s => c.hiddenCurveIds().includes(s.id ?? "") || c.lockedCurveIds().includes(s.id ?? ""))) {
+    return fail("select line(s) or polyline(s) and exactly one visible, unlocked mesh or SubD. View=Top|Front|Right.");
+  }
+  const options = Object.entries(c.options).filter(([, value]) => value);
+  const view = (["Top", "Front", "Right"] as const).find(v =>
+    v.toLowerCase() === (optStr(c, ["View", "Direction"]) ?? "Top").toLowerCase());
+  if (!view || options.length > 1 || options.some(([key]) => !/^(view|direction)$/i.test(key))) {
+    return fail("use View=Top (Z), Front (Y) or Right (X).");
+  }
+  const output: CurveData[] = [];
+  let budget = 2_000_000;
+  for (const source of sources) {
+    if (source.kind !== "Line" && source.kind !== "Polyline") return fail("only Line and Polyline are supported.");
+    const points = curvePts(source);
+    if (points.length < 2 || (source.kind === "Line" && (source.closed || points.length !== 2))) {
+      return fail("invalid source line or polyline.");
+    }
+    if (source.closed && dist(points[0]!, points[points.length-1]!) > 1e-9) points.push(points[0]!);
+    budget -= (points.length - 1) * target.indices.length / 3;
+    if (budget < 0) return fail("projection too large; reduce segments or target resolution.");
+    try {
+      const hits = projectMeshPolyline(points, target, view);
+      if (source.closed) {
+        hits.pop();
+        if (hits.length < 3) return fail("collapsed closed projection.");
+      }
+      output.push(makeCurve(hits, (source.name ?? "Curve") + " (project)", "Polyline", source.closed));
+    } catch (error) {
+      return fail((source.name ?? "Curve") + ": " + (error instanceof Error ? error.message : "projection failed"));
+    }
+  }
+  c.addCurves(output, "Project");
+  return done(c, "result", `Project: projected ${output.length} polyline(s) onto “${target.name}” (display mesh, View=${view}).`);
+}
 function handleProjectLike(c: NormCtx, verb: string): true {
   const curves = targetCurves(c);
   const meshes = targetMeshes(c);
@@ -3266,7 +3309,7 @@ export function executeGapFillR610Command(cmdLower: string, rawArgs: string, ctx
     case "plan": return handlePlan(c);
     case "planarsrf": return handlePlanarSrf(c);
     case "pointdeviation": return handlePointDeviation(c);
-    case "project": return handleProjectLike(c, "Project");
+    case "project": return handleProject(c, ctx);
     case "projection": return handleProjectLike(c, "Projection");
     case "pull": return handleProjectLike(c, "Pull");
     case "railrevolve": return handleRailRevolve(c);
