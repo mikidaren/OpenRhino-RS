@@ -208,6 +208,8 @@ import type {
   NodeSpec,
   PinValue,
   SubObjectSelection,
+  SubObjectKind,
+  SubDSelectionMode,
   TriMeshData,
   Vec3,
   ViewportLayout,
@@ -554,6 +556,18 @@ export default function App() {
   const [archPropsMap, setArchPropsMap] = useState<Record<string, ArchObjectProps>>({});
   const [levels] = useState<ArchLevelDef[]>(() => clone(DEFAULT_ARCH_LEVELS));
   const [subObjectSelection, setSubObjectSelection] = useState<SubObjectSelection | null>(null);
+  const [nativeSubDSelection, setNativeSubDSelection] = useState<SubObjectSelection[]>([]);
+  const [subDSelectionMode, setSubDSelectionMode] = useState<SubDSelectionMode>("auto");
+  const [subDPostSelectKind, setSubDPostSelectKind] = useState<SubObjectKind | null>(null);
+  const nativeSubDSelectionRef = useRef<SubObjectSelection[]>([]);
+  const subDPostSelectRef = useRef<ParsedCommand | null>(null);
+  const syncNativeSubDSelection = useCallback((items:SubObjectSelection[])=>{
+    nativeSubDSelectionRef.current=items;setNativeSubDSelection(items);
+  },[]);
+  const stopSubDPostSelect = useCallback(()=>{
+    subDPostSelectRef.current=null;setSubDPostSelectKind(null);
+  },[]);
+
   const [captureSignal, setCaptureSignal] = useState(0);
   const [cursorPos, setCursorPos] = useState<[number, number, number]>([0, 0, 0]);
   /* Wave L: PointsOn grips (F10/F11), ClippingPlane section cut, Turntable orbit */
@@ -1001,6 +1015,8 @@ export default function App() {
     };
     changeGraph(s.graph);
     subdCagesRef.current = new Map(s.subdCages ?? []);
+    syncNativeSubDSelection([]);
+    stopSubDPostSelect();
     sceneMeshesRef.current = s.sceneMeshes;
     setSceneMeshes(s.sceneMeshes);
     sceneCurvesRef.current = s.sceneCurves;
@@ -2618,10 +2634,21 @@ export default function App() {
   const handleClearSubObject = useCallback(() => {
     subObjectRef.current = null;
     setSubObjectSelection(null);
-  }, []);
+    syncNativeSubDSelection([]);
+  }, [syncNativeSubDSelection]);
 
   const handleSelectSubObject = useCallback(
-    (sub: SubObjectSelection | null) => {
+    (sub: SubObjectSelection | null, subtract = false) => {
+      if (sub?.controlComponent) {
+        const k = (v:SubObjectSelection) => JSON.stringify([v.meshId,v.controlComponent]);
+        const entries=nativeSubDSelectionRef.current;
+        const next = subtract ? entries.filter(v=>k(v)!==k(sub)) : entries.some(v=>k(v)===k(sub)) ? entries : [...entries,sub];
+        syncNativeSubDSelection(next);
+        subObjectRef.current=null;setSubObjectSelection(null);
+        return;
+      }
+      if (subDPostSelectRef.current || (subtract && !sub)) return;
+      if (sub) syncNativeSubDSelection([]);
       subObjectRef.current = sub;
       setSubObjectSelection(sub);
       if (!sub) {
@@ -2638,7 +2665,7 @@ export default function App() {
         `Sub-object selected: ${kindLabel} (Area ${fmt2(sub.area)} m²) — drag Gumball normal or run PushPull / Inset / Delete.`,
       );
     },
-    [log],
+    [log, syncNativeSubDSelection],
   );
 
   const handleCapturedImage = useCallback(
@@ -3897,6 +3924,8 @@ export default function App() {
       referenceEpochRef.current += 1;
       replaceReferenceImages(p.referenceImages ?? []);
       subdCagesRef.current = new Map((p.subdCages ?? []).map(({ meshId, cage }) => [meshId, cage]));
+      syncNativeSubDSelection([]);
+      stopSubDPostSelect();
       setActiveReferenceId(p.referenceImages?.[0]?.id ?? null);
       setFocusReference(undefined);
       setReferencesOpen(false);
@@ -4120,6 +4149,7 @@ export default function App() {
         createSubDCylinderCage,
         createSubDLoftCage,
         createExactOpenSubDLoftCage,
+        setSubDControlEdgeCrease,
         createSubDSweep1Cage,
         createMultiPipeCage,
         createSubDPlaneCage,
@@ -4145,6 +4175,167 @@ export default function App() {
         reflectSubDCage,
         subdCageToMesh,
       } = await loadSubdModule();
+
+      // Route native SubD operations before generic mesh compatibility packs.
+      if (name === "ToggleSubDFaceEdgeVertex") {
+        const old = subDSelectionMode;
+        const next = old === "face" ? "edge" : old === "edge" ? "vertex" : "face";
+        setSubDSelectionMode(next);
+        log("result", `SubD component filter: ${next}.`);
+        return;
+      }
+      if (name === "ToggleSubDDisplay" || name === "SubDDisplayToggle" || name === "SubDTab") {
+        const entries = [...subdCagesRef.current.entries()];
+        if (!entries.length) return;
+        const smooth = entries.every(([, cage]) => !cage.smooth);
+        const map = new Map(entries.map(([id,cage])=>[id,{...cage,smooth}]));
+        const next = sceneMeshesRef.current.map(m=>{
+          const cage = map.get(m.id);
+          return cage ? {...m,...subdCageToMesh(cage,m.id)} : m;
+        });
+        subdCagesRef.current=map;
+        syncNativeSubDSelection([]);
+        commit({sceneMeshes:next}, false);
+        log("result", `SubD display: ${smooth?"Smooth":"Box"}.`);
+        return;
+      }
+      if (name === "ExtractControlPolygon" || name === "ExtractRenderMesh") {
+        const inputs = selectedMeshIdsRef.current.flatMap(id=>{
+          const cage=subdCagesRef.current.get(id);
+          return cage ? [{id,cage}] : [];
+        });
+        if (inputs.length || name === "ExtractControlPolygon") {
+          if(!inputs.length){log("info",`${name}: select one or more SubD objects.`);return;}
+          const { extractSubDControlPolygon, extractSubDRenderMesh } = await import("./core/geometry/subdExtract");
+          const faces=inputs.map(({id,cage})=>{
+            const source=sceneMeshesRef.current.find(x=>x.id===id);
+            const f=name==="ExtractControlPolygon"?extractSubDControlPolygon:extractSubDRenderMesh;
+            const extracted=f(cage,uid("subd-mesh"));
+            if(name==="ExtractRenderMesh"&&source) return {...extracted,opacity:source.opacity,roughness:source.roughness,metalness:source.metalness};
+            return extracted;
+          });
+          commit({sceneMeshes:[...sceneMeshesRef.current,...faces],selectedMeshIds:faces.map(x=>x.id)});
+          log("result", `${name}: ${faces.length} mesh(es); original SubD kept.`);
+          return;
+        }
+      }
+      const hasNativeSelection=nativeSubDSelectionRef.current.length>0;
+      const selectedAnyCage=selectedMeshIdsRef.current.some(id=>subdCagesRef.current.has(id));
+      if (name === "CreaseSubDEdge" || name === "SubDCrease") {
+        log("info", "CreaseSubDEdge (soft weights) is not implemented yet. Use Crease for a hard edge.");
+        return;
+      }
+      if (name === "ToNURBS" || name === "Knife" || name === "MatchSubD") {
+        log("info", `${name}: the native SubD workflow is not implemented yet; geometry was not changed.`);
+        return;
+      }
+      if (hasNativeSelection && ["Move","Copy","Rotate","Scale","Mirror","PushPull","Inset","ExtrudeSubD","Slide","Stitch"].includes(name)) {
+        log("info", `${name}: this SubD component workflow is not wired yet. No geometry changed.`);
+        return;
+      }
+      const nativeEdit = name === "Crease" || name === "RemoveCrease" || name === "InsertEdge" || name === "Bridge" ||
+        ((name === "DeleteFaces" || name === "Fill") && (hasNativeSelection || selectedAnyCage || !resolveSelected().length)) ||
+        (name === "Delete" && hasNativeSelection);
+      if (nativeEdit) {
+        const deleting=name==="DeleteFaces" || name==="Delete";
+        const need: SubObjectKind = deleting?"face":"edge";
+        const live=new Set(sceneMeshesRef.current.map(m=>m.id));
+        const forbidden=new Set([...lockedMeshIdsRef.current,...hiddenMeshIdsRef.current,...deletedMeshIdsRef.current]);
+        const entries=nativeSubDSelectionRef.current.filter(p=>p.controlComponent?.kind===need &&
+          live.has(p.meshId) && !forbidden.has(p.meshId) && subdCagesRef.current.has(p.meshId));
+        if(!entries.length) {
+          if(name==="Delete") {log("info","Delete: select SubD faces. Edge/vertex deletion is not implemented.");return;}
+          subDPostSelectRef.current=parsed;setSubDPostSelectKind(need);
+          log("info", `${name}: select SubD ${need==="face"?"faces":"edges"}, then press Enter. Esc cancels.`);
+          return;
+        }
+        stopSubDPostSelect();
+        if(name==="Fill" && (findOptString(options,["Mode","FaceType"])??"SingleFace").toLowerCase()!=="singleface") {
+          log("info","Fill: only SingleFace on a complete naked SubD loop is implemented.");
+          return;
+        }
+        if(name==="InsertEdge") {
+          const properType=(findOptString(options,["Type"]) ?? "Ring").toLowerCase()==="ring";
+          const properMode=(findOptString(options,["Mode"]) ?? "Full").toLowerCase()==="full";
+          const proportional=(findOptString(options,["OffsetMode"]) ?? "Proportional").toLowerCase()==="proportional";
+          if(entries.length!==1 || !properType || !properMode || !proportional){
+            log("info","InsertEdge: select one seed edge. This implementation supports Ring / Full / Proportional only.");
+            return;
+          }
+        }
+        if(name==="Bridge" && (new Set(entries.map(p=>p.meshId)).size!==1 || num(["Segments"],1)!==1 ||
+            !["yes","true","1"].includes((findOptString(options,["Join"])??"Yes").toLowerCase()) ||
+            ["Distance","Straightness","Crease"].some(key=>findOptString(options,[key]) !== undefined))) {
+          log("info","Bridge: only two naked chains on the same SubD, Segments=1 and Join=Yes, are implemented.");
+          return;
+        }
+        const grouped=new Map<string,SubObjectSelection[]>();
+        for(const entry of entries)grouped.set(entry.meshId,[...(grouped.get(entry.meshId)??[]),entry]);
+        try {
+          const nextCages=new Map(subdCagesRef.current);
+          let changed=0;
+          const touched=new Set<string>();
+          for(const [id, selected] of grouped){
+            const cage=nextCages.get(id)!;
+            const picked=selected.flatMap(s=>s.controlComponent?[s.controlComponent]:[]);
+            if(deleting) {
+              const {deleteSubDFaces}=await import("./core/geometry/subdDeleteFaces");
+              const faces=picked.flatMap(c=>c.kind==="face"?[c.index]:[]);
+              const result=deleteSubDFaces(cage,faces);
+              if(result.cage.faces.length)nextCages.set(id,result.cage);else nextCages.delete(id);
+              changed+=faces.length;
+            } else if(name==="Bridge") {
+              const {bridgeSubDChains}=await import("./core/geometry/subdBridge");
+              const edges=picked.flatMap(c=>c.kind==="edge"?[c.vertices]:[]);
+              const rest=new Set(edges.map((_,i)=>i));
+              const chains: Array<[number,number][]>=[];
+              while(rest.size){
+                const seed=rest.values().next().value!;
+                const connected=new Set([seed]);rest.delete(seed);
+                for(const j of connected)for(const i of rest){
+                  if(edges[i]!.some(v=>edges[j]!.includes(v))){connected.add(i);rest.delete(i);}
+                }
+                chains.push(edges.filter((_,i)=>connected.has(i)));
+              }
+              if(chains.length!==2)throw Error("Select two disjoint naked chains, following each chain in order.");
+              const result=bridgeSubDChains(cage,chains[0]!,chains[1]!,{segments:1,join:true});
+              nextCages.set(id,result.cage);changed+=result.faceIds.length;
+            } else if(name==="Fill") {
+              const {fillSubDBoundary}=await import("./core/geometry/subdFill");
+              const edges=picked.flatMap(c=>c.kind==="edge"?[c.vertices]:[]);
+              const result=fillSubDBoundary(cage,edges);
+              if(!result.ok)throw Error(result.error);
+              nextCages.set(id,result.cage);changed+=1;
+            } else if(name==="InsertEdge") {
+              const {insertSubDEdgeRing}=await import("./core/geometry/subdInsertEdge");
+              const hit=picked[0]!;
+              if(hit.kind!=="edge")continue;
+              const result=insertSubDEdgeRing(cage,hit.vertices,num(["Offset","Ratio"],.5));
+              if(!result.ok)throw Error(result.error);
+              nextCages.set(id,result.cage);changed+=result.insertedEdges.length;
+            } else {
+              const edges=picked.flatMap(c=>c.kind==="edge"?[c.vertices]:[]);
+              const result=setSubDControlEdgeCrease(cage,edges,name==="Crease");
+              if(!result.ok)throw Error(result.error);
+              nextCages.set(id,result.cage);changed+=result.changed;
+            }
+            touched.add(id);
+          }
+          if(!changed){log("info",`${name}: no change.`);return;}
+          const next=sceneMeshesRef.current.flatMap(m=>{
+            if(!touched.has(m.id))return [m];
+            const c=nextCages.get(m.id);
+            return c?[{...m,...subdCageToMesh(c,m.id)}]:[];
+          });
+          pushHistory();subdCagesRef.current=nextCages;
+          commit({sceneMeshes:next,selectedMeshIds:selectedMeshIdsRef.current.filter(id=>!touched.has(id)||nextCages.has(id))},false);
+          syncNativeSubDSelection([]);
+          log("result", `${name}: updated ${changed} SubD component(s).`);
+        } catch(error) {
+          log("error", `${name}: ${error instanceof Error?error.message:String(error)}`);
+        }
+        return;
+      }
 
       /* Q-25B/Q-25: lazy drafting / mesh-analysis / clipping engines (cached). */
       const {
@@ -9268,7 +9459,7 @@ export default function App() {
           (suggestion ? ` Did you mean ${suggestion.name}?` : ""),
       );
     },
-    [
+    [subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
       aids,
       bakeTransformed,
       commit,
@@ -9324,6 +9515,8 @@ export default function App() {
   }
 
   const repeatLast = useCallback(() => {
+    const pending = subDPostSelectRef.current;
+    if (pending) { void executeParsed(pending); return; }
     if (interactiveSession) {
       if (interactiveSession.canFinishWithEnter || shouldCommitDefaultOnEmptyEnter(interactiveSession)) finishInteractive();
       return;
@@ -9588,10 +9781,13 @@ export default function App() {
   }, [activePrompt, executeParsed, log]);
 
   const cancelPrompt = useCallback(() => {
+    if (subDPostSelectRef.current) {
+      stopSubDPostSelect();syncNativeSubDSelection([]);return;
+    }
     if (!activePrompt) return;
     log("info", `${activePrompt.spec.name}: cancelled.`);
     setActivePrompt(null);
-  }, [activePrompt, log]);
+  }, [activePrompt, log, stopSubDPostSelect, syncNativeSubDSelection]);
 
   const updatePromptOption = useCallback(
     (key: string, value: string) => {
@@ -9650,6 +9846,7 @@ export default function App() {
   const handleSelectMeshes = useCallback(
     (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => {
       blueprintFocusRef.current = false;
+      if (mode === "replace" && !subDPostSelectRef.current) syncNativeSubDSelection([]);
       const locked = new Set(lockedMeshIdsRef.current);
       const deleted = new Set(deletedMeshIdsRef.current);
       const expanded = expandSelectionForGroupsAndBlocks(
@@ -9687,7 +9884,7 @@ export default function App() {
         setInteractiveSession(updated);
       }
     },
-    [],
+    [syncNativeSubDSelection],
   );
 
   /* P-4J: movable lights & annotations (gizmo drag / nudge). */
@@ -10263,6 +10460,9 @@ export default function App() {
   }, []);
 
   const handleEscape = useCallback(() => {
+    if (subDPostSelectRef.current || nativeSubDSelectionRef.current.length) {
+      stopSubDPostSelect();syncNativeSubDSelection([]);return;
+    }
     if (interactiveSessionRef.current) {
       cancelInteractiveSession();
       return;
@@ -10295,7 +10495,7 @@ export default function App() {
     }
     selectedMeshIdsRef.current = [];
     setSelectedMeshIds([]);
-  }, [activePrompt, cancelInteractiveSession, cancelPrompt, closeMmb, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen]);
+  }, [activePrompt, cancelInteractiveSession, cancelPrompt, closeMmb, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, stopSubDPostSelect, syncNativeSubDSelection]);
 
   const handleDeleteSmart = useCallback(() => {
     if (blueprintFocusRef.current && selectedNodeId) {
@@ -11208,6 +11408,10 @@ export default function App() {
               archPropsMap={archPropsMapComplete}
               options={rhinoOptions}
               subObjectSelection={subObjectSelection}
+              subdCages={subdCagesRef.current}
+              nativeSubDSelection={nativeSubDSelection}
+              subdSelectionMode={subDSelectionMode}
+              subdPostSelectKind={subDPostSelectKind}
               onSelectSubObject={handleSelectSubObject}
               onSubObjectPushPullDrag={handleSubObjectPushPull}
               captureSignal={captureSignal}

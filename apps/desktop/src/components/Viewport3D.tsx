@@ -1,3 +1,5 @@
+import { subdPickTopology } from "../core/geometry/subdPickTopology";
+import type { SubDCage } from "../core/geometry/subd";
 import { createReferencePlanes, referenceBox } from "../viewport/referencePlanes";
 import type { ReferenceImage } from "../core/referenceImage";
 import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MutableRefObject } from "react";
@@ -18,6 +20,8 @@ import type {
   RhinoOptionsState,
   SnapHit,
   SubObjectSelection,
+  SubDSelectionMode,
+  SubObjectKind,
   TriMeshData,
   ViewportLayout,
 } from "../types/blueprint";
@@ -225,7 +229,11 @@ export interface Viewport3DProps {
   archPropsMap?: Record<string, ArchObjectProps>;
   options?: RhinoOptionsState;
   subObjectSelection?: SubObjectSelection | null;
-  onSelectSubObject?: (sub: SubObjectSelection | null) => void;
+  subdCages?: ReadonlyMap<string, SubDCage>;
+  nativeSubDSelection?: readonly SubObjectSelection[];
+  subdSelectionMode?: SubDSelectionMode;
+  subdPostSelectKind?: SubObjectKind | null;
+  onSelectSubObject?: (sub: SubObjectSelection | null, subtract?: boolean) => void;
   onSubObjectPushPullDrag?: (sub: SubObjectSelection, distance: number, extrudeWalls: boolean) => void;
   captureSignal?: number;
   onCapturedImage?: (dataUrl: string) => void;
@@ -350,6 +358,10 @@ export default function Viewport3D({
   archPropsMap = {},
   options,
   subObjectSelection = null,
+  subdCages,
+  nativeSubDSelection,
+  subdSelectionMode = "auto",
+  subdPostSelectKind = null,
   onSelectSubObject,
   onSubObjectPushPullDrag,
   captureSignal = 0,
@@ -607,6 +619,9 @@ export default function Viewport3D({
   archPropsMapRef.current = archPropsMap;
   const subObjectRef = useRef<SubObjectSelection | null>(subObjectSelection ?? null);
   subObjectRef.current = subObjectSelection ?? null;
+  const nativeSubDRef = useRef({ cages: subdCages, mode: subdSelectionMode, postSelect: subdPostSelectKind });
+  nativeSubDRef.current = { cages: subdCages, mode: subdSelectionMode, postSelect: subdPostSelectKind };
+
   const meshesDataLive: TriMeshData[] = [...(result?.meshes ?? []), ...extraMeshes];
   meshesDataRef.current = new Map(meshesDataLive.map((m) => [m.id, m]));
   /* Live curve-data mirror (extrude ghost preview reads this through refs). */
@@ -1070,9 +1085,64 @@ export default function Viewport3D({
     });
   }
 
-  /* Ctrl+Shift+Click: raycast -> hit.faceIndex -> coplanar face region. */
+  function pickSubDControl(cage: SubDCage, mesh: TriMeshData, hit: THREE.Intersection, pane: PaneState, ndc: THREE.Vector2, preset: CameraPreset): SubObjectSelection | null {
+    const topo = subdPickTopology(cage);
+    const hitTri = hit.faceIndex;
+    if (hitTri === undefined || hitTri === null || topo.triangleFaces.length !== mesh.indices.length / 3) return null;
+    const face = topo.triangleFaces[hitTri];
+    if (face === undefined) return null;
+    const authored = cage.faces[face] ?? [];
+    const {w,h} = containerSize();
+    const view = paneRectForPreset(preset,w,h);
+    const projected = (pt: [number, number, number]) => {
+      const s = new THREE.Vector3(...pt).applyMatrix4(hit.object.matrixWorld).project(pane.camera);
+      return new THREE.Vector2((s.x-ndc.x)*view.width/2, (s.y-ndc.y)*view.height/2);
+    };
+    const mode = nativeSubDRef.current.postSelect ?? nativeSubDRef.current.mode;
+    const fallbackPoint = mesh.positions[mesh.indices[3*hitTri]!] ?? [0,0,0];
+    const normal = hit.face?.normal.toArray() as [number,number,number] | undefined;
+    const common = { meshId:mesh.id, area:0, normal:normal ?? [0,0,1] as [number,number,number],
+      centroid:fallbackPoint, triangleIndices:[], vertexIndices:[] };
+    if (mode === "auto" || mode === "vertex") {
+      let index: number | undefined, dist = 9;
+      for (const vi of authored) {
+        const p = topo.points[vi];
+        if (!p) continue;
+        const d = projected(p).length();
+        if (d < dist) { index=vi; dist=d; }
+      }
+      if (index !== undefined) {
+        const p=topo.points[index]!;
+        return {...common,kind:"vertex",centroid:p,controlPath:[p],controlComponent:{kind:"vertex",index}};
+      }
+      if (mode === "vertex") return null;
+    }
+    if (mode === "auto" || mode === "edge") {
+      let picked: {edge:readonly[number,number];path:[number,number,number][]} | undefined;
+      let dist = 8;
+      for (let i=0;i<authored.length;i++) {
+        const a=authored[i]!, b=authored[(i+1)%authored.length]!;
+        const item = topo.edges.get(a<b?`${a}:${b}`:`${b}:${a}`);
+        if (!item) continue;
+        for (let j=1;j<item.path.length;j++) {
+          const A=projected(item.path[j-1]!), B=projected(item.path[j]!);
+          const ab=B.clone().sub(A);
+          const divisor=ab.lengthSq();
+          const t=divisor>0 ? Math.max(0,Math.min(1,-A.dot(ab)/divisor)) : 0;
+          const d=A.addScaledVector(ab,t).length();
+          if (d<dist) { dist=d; picked=item; }
+        }
+      }
+      if(picked) return {...common,kind:"edge",centroid:picked.path[Math.floor(picked.path.length/2)]!,controlPath:picked.path,
+        controlComponent:{kind:"edge",vertices:[...picked.edge]}};
+      if(mode==="edge")return null;
+    }
+    const tris=topo.faceTriangles[face] ?? [];
+    return {...common,kind:"face",triangleIndices:tris,controlComponent:{kind:"face",index:face}};
+  }
+  /* Ctrl+Shift+Click: true SubD control identity or ordinary solid face. */
   function pickSubObjectAt(clientX: number, clientY: number, preset: CameraPreset): SubObjectSelection | null {
-    if (!passesSelectionFilter("subObject", selectionFilterRef.current)) return null;
+    if (!nativeSubDRef.current.postSelect && !passesSelectionFilter("subObject", selectionFilterRef.current)) return null;
     const pane = panesRef.current.get(preset);
     if (!pane) return null;
     const ndc = ndcForClient(clientX, clientY, preset);
@@ -1088,7 +1158,11 @@ export default function Viewport3D({
       if (!meshId || locked.has(meshId)) continue;
       const mesh = meshesDataRef.current.get(meshId);
       if (!mesh) continue;
-      const faceIndex = typeof hit.faceIndex === "number" ? hit.faceIndex : 0;
+      const cage = nativeSubDRef.current.cages?.get(meshId);
+      if (cage) return pickSubDControl(cage,mesh,hit,pane,ndc,preset);
+      if (nativeSubDRef.current.postSelect) return null;
+      if (typeof hit.faceIndex !== "number") continue;
+      const faceIndex = hit.faceIndex;
       let sub: SubObjectSelection | null = null;
       try {
         sub = extractCoplanarFaceRegion(mesh, faceIndex ?? 0);
@@ -3276,17 +3350,22 @@ export default function Viewport3D({
       group.remove(child);
       disposeObject(child);
     }
-    const sub = subObjectSelection ?? null;
-    if (!sub) return;
-    const mesh = meshesDataRef.current.get(sub.meshId);
-    if (!mesh) return;
-    buildSubObjectHighlight(
-      group,
-      mesh,
-      sub,
-      subObjectColorOpt || optionsRef.current?.appearance.subObjectColor || "#ffae00",
-    );
-  }, [subObjectSelection, result, extraMeshes, subObjectColorOpt]);
+    const color = subObjectColorOpt || optionsRef.current?.appearance.subObjectColor || "#ffae00";
+    for (const sub of [subObjectSelection, ...(nativeSubDSelection ?? [])]) {
+      if (!sub) continue;
+      const mesh = meshesDataRef.current.get(sub.meshId);
+      if (!mesh) continue;
+      const points = sub.controlPath?.map(p => new THREE.Vector3(...p)) ?? [];
+      if (sub.kind === "edge" && points.length > 1) {
+        const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), new THREE.LineBasicMaterial({ color, depthTest:false }));
+        line.renderOrder=35;group.add(line);
+      } else if (sub.kind === "vertex" && points.length) {
+        const dot=new THREE.Points(new THREE.BufferGeometry().setFromPoints(points),
+          new THREE.PointsMaterial({color,size:8,sizeAttenuation:false,depthTest:false}));
+        dot.renderOrder=35;group.add(dot);
+      } else buildSubObjectHighlight(group,mesh,sub,color);
+    }
+  }, [subObjectSelection, nativeSubDSelection, result, extraMeshes, subObjectColorOpt]);
 
   /* ================================================================== */
   /* Gumball sync: seat pivot at selection centroid, snaps + canExtrude */
@@ -3644,7 +3723,7 @@ export default function Viewport3D({
         pickedId = downPick.meshId;
         pickedCurveId = downPick.curveId;
       }
-      const ctrlShiftSub = e.button === 0 && e.ctrlKey && e.shiftKey && !interactiveAtDown && !grabbedGumball;
+      const ctrlShiftSub = e.button === 0 && ((e.ctrlKey || e.metaKey) && e.shiftKey || !!nativeSubDRef.current.postSelect) && !interactiveAtDown && !grabbedGumball;
       downInfoRef.current = {
         button: e.button,
         navigationDragged: false,
@@ -3899,9 +3978,9 @@ export default function Viewport3D({
       if (down.startedOnGumball) return;
 
       /* Ctrl+Shift+Left-Click: Rhino sub-object face selection (exact shortcut). */
-      if ((down as DownInfo).ctrlShift && dist < 5) {
+      if (((down as DownInfo).ctrlShift || nativeSubDRef.current.postSelect) && dist < 5) {
         const sub = pickSubObjectAt(e.clientX, e.clientY, down.pane);
-        cb.onSelectSubObject?.(sub);
+        cb.onSelectSubObject?.(sub, e.altKey);
         return;
       }
 

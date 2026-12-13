@@ -1248,6 +1248,58 @@ export function Reflect(
 
 export const reflectSubDPlane = Reflect;
 
+export type SubDControlEdge = readonly [number, number];
+
+/** Undirected cage edges, not diagonals of the triangulated display mesh. */
+export function listSubDControlEdges(cage: SubDCage): [number, number][] {
+  const byKey = new Map<string, [number, number]>();
+  const valid = (index: number) =>
+    Number.isInteger(index) && index >= 0 && index < cage.vertices.length;
+  for (const face of cage.faces) {
+    for (let i = 0; i < face.length; i++) {
+      const a = face[i]!, b = face[(i + 1) % face.length]!;
+      if (a === b || !valid(a) || !valid(b)) continue;
+      byKey.set(edgeKey(a, b), [Math.min(a, b), Math.max(a, b)]);
+    }
+  }
+  return [...byKey.values()];
+}
+
+export type SubDEdgeCreaseResult =
+  | { ok: true; cage: SubDCage; changed: number }
+  | { ok: false; error: string };
+
+/**
+ * Adds or removes hard crease tags on explicitly identified control-net edges.
+ * Rejects all input on an invalid edge; never falls back to a face or all edges.
+ * Tag removal does not change the natural boundary behavior of a one-face edge.
+ * Returns the existing cage unchanged when none of the requested tags changed.
+ */
+export function setSubDControlEdgeCrease(
+  cage: SubDCage, edges: readonly SubDControlEdge[], hard: boolean,
+): SubDEdgeCreaseResult {
+  if (!edges.length) return { ok: false, error: "Select one or more SubD control edges." };
+  const valid = new Set(listSubDControlEdges(cage).map(([a, b]) => edgeKey(a, b)));
+  const requested = new Map<string, [number, number]>();
+  for (const edge of edges) {
+    const [a, b] = edge;
+    if (edge.length !== 2 || !Number.isInteger(a) || !Number.isInteger(b) || !valid.has(edgeKey(a, b))) {
+      return { ok: false, error: `Invalid SubD control edge ${a}–${b}; select a cage edge, not a mesh diagonal.` };
+    }
+    requested.set(edgeKey(a, b), [Math.min(a, b), Math.max(a, b)]);
+  }
+  const original = cage.creases ?? [];
+  const existing = new Set(original.map(([a, b]) => edgeKey(a, b)));
+  const changes = [...requested].filter(([key]) => hard ? !existing.has(key) : existing.has(key));
+  if (!changes.length) return { ok: true, cage, changed: 0 };
+  const out = cloneCageR7(cage);
+  const copied = out.creases ?? [];
+  out.creases = hard
+    ? [...copied, ...changes.map(([, edge]) => edge)]
+    : copied.filter(([a, b]) => !requested.has(edgeKey(a, b)));
+  return { ok: true, cage: out, changed: changes.length };
+}
+
 function normalizeEdges(
   cage: SubDCage,
   edges?: Array<[number, number]> | number,

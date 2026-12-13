@@ -131,6 +131,7 @@ function collectEdges(cage: SubDCage): Map<string, EdgeInfo> {
 export function subdivideOnce(
   cage: SubDCage,
   edgePointIndices = new Map<string, number>(),
+  childFaceParents?: number[],
 ): SubDCage {
   const vertexCount = cage.vertices.length;
   const facePoints: Pt[] = cage.faces.map((face) =>
@@ -217,7 +218,10 @@ export function subdivideOnce(
       if (eCurr === undefined || ePrev === undefined) continue;
       const sector = [curr, eCurr, fp, ePrev];
       const clean = sector.filter((v, idx) => idx === 0 || v !== sector[idx - 1]);
-      if (clean.length >= 3) newFaces.push(clean);
+      if (clean.length >= 3) {
+        newFaces.push(clean);
+        childFaceParents?.push(fi);
+      }
     }
   });
 

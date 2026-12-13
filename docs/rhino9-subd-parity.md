@@ -1,0 +1,30 @@
+# Rhino 9 native SubD parity, Windows
+
+This checklist supersedes catalog presence as the acceptance criterion for SubD. It compares documented behavior, not source code. Do not treat a Rhino-style alias, a baked mesh, a platform-specific backend command, or an automatic fallback as native parity. External Grasshopper plug-ins are outside scope. Where a release is relevant, verify Rhino 8 separately rather than assuming all Rhino 9 options exist there.
+
+References: [SubD Tools toolbar](https://docs.mcneel.com/rhino/9/help/en-us/toolbarmap/subd_tools_toolbar.htm), [Rhino 8 toolbar](https://docs.mcneel.com/rhino/8/help/en-us/toolbarmap/subd_tools_toolbar.htm), [What's new in Rhino 9](https://docs.mcneel.com/rhino/9/help/en-us/commandlist/newinrhino9.htm), [Sub-object selection](https://docs.mcneel.com/rhino/9/help/en-us/popup_actions/select_objects.htm).
+
+## Workflow gate
+
+For each row: exercise the documented preselection and post-selection, distinguish a selected edge/face/point from a rendered triangle, check preview/confirm/cancel and option values, and compare the output and undo/reopen state. Test on simple geometry before resuming a building. The Harbin Opera House acceptance issue is separate and remains open.
+
+| Workflow / native commands | Implemented scope in the first pass | Not yet verified or implemented |
+|---|---|---|
+| Ctrl+Shift picks; `ToggleSubDFaceEdgeVertex` | Visible cage point, edge and face identity in box/smooth display; click accumulation; Ctrl+Shift+Alt single-click removal is a temporary TOMO gesture, not a Rhino parity claim; explicit face/edge/point filter cycle | Window/crossing of components, native deselection gestures, double-click chain picks, occlusion-choice menu and soft-selection overlays |
+| `Crease`, `RemoveCrease` | Hard crease on picked actual cage edges across SubD objects; object-safe post-selection and Enter; does not guess a default face | Hard vertex creases, mesh unweld/weld, Rhino 9 `CreaseSubDEdge` continuous soft weights and labels |
+| `DeleteFaces`, Delete key | Removes the picked cage faces and preserves surviving creases; Delete does not delete the whole object when cage faces are picked | Mesh/solid parity, multi-face loop shortcuts, Blender/native Rhino comparisons |
+| `InsertEdge` | One picked seed edge, full quad ring, proportional offset, preserves creases | Loop, BothSides, Range, Absolute, interactive offset preview and click |
+| `Fill` | SingleFace on one fully picked convex naked SubD boundary loop, leaves other holes alone | Double-click to pick loop; concave, Automatic, TriangleFan, Triangulated, ordinary mesh workflow |
+| `ToggleSubDDisplay`, Tab, `ExtractControlPolygon`, `ExtractRenderMesh` | Global smooth/box operation; extracts separate cage-based or smooth triangle meshes without replacing the SubD | Direction-lock during interactive picks; quad control-mesh interchange and full render-mesh density/options parity |
+| Single SubD face, append; SubDBox / Plane / Cone / Cylinder / Sphere / Ellipsoid / TruncatedCone / Torus | Existing selected primitives, not one-to-one evidence | Native append selection, primitive pick order/options, BothSides, missing primitives and version differences |
+| `LoftSubD`, `Revolve`, `Sweep1SubD`, `Sweep2SubD`, `MultiPipe` | Existing ordered profile loft, sweep helper and pipe helper; not parity | Pick sequence, closed seam alignment, surface/material parity, ordered dual rails, previews and options |
+| `SelEdgeLoop`, `SelEdgeRing`, `SelFaceLoop`, `SelSubDEdges`, `SelFacesToBoundary`, `InvertSubObjects`, filters/brush/named selections | Shared cage identity is the prerequisite | Native loop/ring shortcuts, boundary and edge-kind filters, face packing selection, Rhino 9 inversion behavior |
+| `Bridge` | Two explicitly selected naked chains on the same SubD, equal edge count, one segment and Join=Yes | Across objects, face groups, seam/direction preview, Segments > 1, Straightness and Crease options |
+| `MatchSubD`, `Knife`, `ToNURBS` | These names no longer fall back to unrelated canned geometry edits | Match edge mapping/tangents; Knife view-polyline topological split; actual NURBS output |
+| `ExpandSubDEdges`, `Bevel`, `InsertPoint`, `Inset`, `Stitch`, `Subdivide`, `SpinSubDEdge`, `Slide` | Existing approximations in some paths are not accepted | Native selection scope, ordered options and geometries, component previews, edge rewiring vs. mere point moves |
+| `ExtrudeSubD`, `OffsetSubD`, Gumball and transforms | Core exists in some paths; not accepted | Native component motion/direction and copy, display cage synchronization after whole-object transforms, history, locked and mixed selections |
+| `Reflect`, `Radiate`, `RadiateFind`, `RemoveSymmetry` | Not accepted | Persistent symmetry and synchronized editing, rather than creating only independent copies |
+| `PackSubDFaces`, `SetPerFaceColorByFacePack`, `RemovePerFaceColors`, `MergeFaces`, `MergeCoplanarFace`, `MergeAllCoplanarFaces` | Not accepted | Actual topology and material grouping; no centroid shrinking or dummy strips |
+| `InflateCrv`, `QuadRemesh`, `RepairSubD`, `ToSubD`, `SubDFromMesh`, `ToSubDCrv`, `ToNurbsCrv`, `SelSubDCrv` | Existing conversions vary; not accepted | True native output and shape/options, repair scope, import policy distinct from mesh conversion, compatible curve type and controls |
+
+TOMO3D's `SubDSeams` and `RecessedSite` are useful TOMO3D extensions and do not count toward Rhino native parity.

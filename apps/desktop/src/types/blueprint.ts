@@ -259,6 +259,8 @@ export interface ArchLevelDef {
 
 export type SubObjectKind = "face" | "edge" | "vertex";
 
+export type SubDComponent = { kind: "face" | "vertex"; index: number } | { kind: "edge"; vertices: [number, number] };
+export type SubDSelectionMode = SubObjectKind | "auto";
 export interface SubObjectSelection {
   meshId: string;
   kind: SubObjectKind;
@@ -268,6 +270,8 @@ export interface SubObjectSelection {
   centroid: [number, number, number];
   area: number;
   edgeSegment?: [[number, number, number], [number, number, number]];
+  controlComponent?: SubDComponent;
+  controlPath?: [number, number, number][];
 }
 
 export type RhinoUnitSystem = "mm" | "cm" | "m" | "ft" | "in";
