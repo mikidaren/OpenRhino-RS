@@ -1552,18 +1552,7 @@ export function selectIdsByLayer(
   return { meshIds, curveIds };
 }
 
-export function computeLayerIsolation(
-  targetLayers: ReadonlySet<string>,
-  allLayerNames: string[],
-): { visibleLayers: string[]; hiddenLayers: string[] } {
-  const visibleLayers: string[] = [];
-  const hiddenLayers: string[] = [];
-  for (const name of allLayerNames ?? []) {
-    if (targetLayers.has(name)) visibleLayers.push(name);
-    else hiddenLayers.push(name);
-  }
-  return { visibleLayers, hiddenLayers };
-}
+export { computeLayerIsolation } from "./layerIsolation";
 
 /* ============================================================
  * 6b. Rust Tauri bridge (with pure-TS fallback)
