@@ -215,6 +215,7 @@ import { polarTransforms } from "./rhino/polarCopies";
 import type { SessionStepOutcome } from "./rhino/interactive";
 import { includesCurveTargets, scaleCurves, translateCurves, unsupportedScale2D } from "./rhino/translateCurves";
 import { explicitExtrusionHeight } from "./rhino/extrusionDistance";
+import { whatCurveLabel } from "./rhino/circularSamples";
 import { explicitScale1D } from "./rhino/scale1dExplicit";
 import { t } from "./i18n";
 import type { AppLanguage } from "./i18n";
@@ -8227,7 +8228,8 @@ export default function App() {
               const b = c.points[0] as Vec3;
               length += Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
             }
-            log("result", `What ${c.name || c.kind} [${c.layer || activeLayerRef.current}]: ${c.kind} curve · ${c.points.length} points · ${c.closed ? "closed" : "open"} · length ${formatMeasurement(length, 1, rhinoOptionsRef.current.units)}`);
+            const label = whatCurveLabel(c, rhinoOptionsRef.current.appearance.language === "zh-CN");
+            log("result", `What ${label.name} [${c.layer || activeLayerRef.current}]: ${label.type} · ${c.points.length} points · ${c.closed ? "closed" : "open"} · length ${formatMeasurement(length, 1, rhinoOptionsRef.current.units)}`);
           }
         }
         if (meshes.length === 0) return;
