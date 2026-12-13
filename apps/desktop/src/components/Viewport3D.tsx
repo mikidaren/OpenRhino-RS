@@ -82,6 +82,7 @@ import { extrudeCurveLocal } from "../core/geometry/localOps";
 import {
   buildSceneCurve,
   buildSceneMesh,
+  selectionUpdater,
   resolveHeatmapMeta,
   resolveVertexColors,
 } from "../viewport/materials";
@@ -322,19 +323,21 @@ interface DownInfo {
 /* ================================================================== */
 /* Viewport3D                                                          */
 /* ================================================================== */
+const EMPTY: never[] = [];
+
 export default function Viewport3D({
   result,
-  extraMeshes = [],
-  extraCurves = [],
+  extraMeshes = EMPTY,
+  extraCurves = EMPTY,
   displayMode,
   cameraPreset,
   viewportLayout,
-  hiddenMeshIds = [],
-  lockedMeshIds = [],
-  selectedMeshIds = [],
-  selectedCurveIds = [],
-  hiddenCurveIds = [],
-  lockedCurveIds = [],
+  hiddenMeshIds = EMPTY,
+  lockedMeshIds = EMPTY,
+  selectedMeshIds = EMPTY,
+  selectedCurveIds = EMPTY,
+  hiddenCurveIds = EMPTY,
+  lockedCurveIds = EMPTY,
   aids,
   cplane = WORLD_TOP_CPLANE,
   fitSignal = 0,
@@ -394,7 +397,7 @@ export default function Viewport3D({
   smartTrackEnabled,
   selectionFilter,
   onImportDroppedFiles,
-  dimmedMeshIds = [],
+  dimmedMeshIds = EMPTY,
   editingGroupLabel = null,
   onDoubleClickMesh,
   onExitGroupEdit,
@@ -415,6 +418,8 @@ export default function Viewport3D({
   const pivotRef = useRef<THREE.Object3D | null>(null);
   const gumballRef = useRef<RhinoGumball | null>(null);
   const panesRef = useRef<Map<CameraPreset, PaneState>>(new Map());
+  const updateMeshSelection = useRef<ReturnType<typeof selectionUpdater>>(() => {});
+  const updateCurveSelection = useRef<ReturnType<typeof selectionUpdater>>(() => {});
   const recordsRef = useRef<MeshRecord[]>([]);
   const curveRecordsRef = useRef<CurveRecord[]>([]);
   const pickCurvesRef = useRef<THREE.Object3D[]>([]);
@@ -2626,7 +2631,7 @@ export default function Viewport3D({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   /* ================================================================== */
-  /* Rebuild model geometry on data / display / selection changes       */
+  /* Rebuild model geometry on data / display changes                   */
   /* ================================================================== */
   useEffect(() => { referencePlanesRef.current?.update(referenceImages ?? []); }, [referenceImages]);
 
@@ -2635,10 +2640,8 @@ export default function Viewport3D({
     if (!model) return;
     const hidden = new Set(hiddenMeshIds);
     const locked = new Set(lockedMeshIds);
-    const selected = new Set(selectedMeshIds);
     const hiddenCurves = new Set(hiddenCurveIds);
     const lockedCurves = new Set(lockedCurveIds);
-    const selectedCurves = new Set(selectedCurveIds);
     const dimmed = new Set(dimmedMeshIds);
 
     while (model.children.length > 0) {
@@ -2661,7 +2664,8 @@ export default function Viewport3D({
           meshIndex,
           displayMode,
           isLocked: locked.has(mesh.id),
-          isSelected: selected.has(mesh.id) && !locked.has(mesh.id),
+          isSelected: false,
+          dimmed: dimmed.has(mesh.id),
           archProps: archPropsMapRef.current?.[mesh.id],
           displayOverrides: optionsRef.current?.displayOverrides,
           uvMapping: uvMappings?.[mesh.id],
@@ -2680,7 +2684,7 @@ export default function Viewport3D({
         curve,
         curveIndex: ci,
         isLockedCurve,
-        isSelectedCurve: selectedCurves.has(curveId) && !isLockedCurve,
+        isSelectedCurve: false,
       });
       if (!record) return;
       curveRecords.push(record);
@@ -2690,29 +2694,10 @@ export default function Viewport3D({
     recordsRef.current = records;
     curveRecordsRef.current = curveRecords;
     pickCurvesRef.current = pickCurves;
-    /* Q-22B: while editing a group/block, dim everything outside it. */
-    if (dimmed.size > 0) {
-      const applyDim = (obj: THREE.Object3D) => {
-        obj.traverse((child) => {
-          const meshChild = child as THREE.Mesh;
-          if (!meshChild.material) return;
-          const mats = Array.isArray(meshChild.material) ? meshChild.material : [meshChild.material];
-          mats.forEach((mat) => {
-            const m = mat as THREE.Material & { opacity?: number; transparent?: boolean };
-            if ("opacity" in m) {
-              m.transparent = true;
-              m.opacity = 0.22;
-            }
-          });
-        });
-      };
-      for (const record of records) {
-        if (!dimmed.has(record.id)) continue;
-        applyDim(record.object);
-        const edges = model.children.find((c) => c.name === `${record.object.name}__edges`);
-        if (edges) applyDim(edges);
-      }
-    }
+    updateMeshSelection.current = selectionUpdater(records);
+    updateCurveSelection.current = selectionUpdater(curveRecords);
+    updateMeshSelection.current(selectedRef.current);
+    updateCurveSelection.current(selectedCurveRef.current);
     /* Fresh materials must inherit the live section cut immediately. */
     applyClippingToModel();
 
@@ -2727,10 +2712,8 @@ export default function Viewport3D({
     displayMode,
     hiddenMeshIds,
     lockedMeshIds,
-    selectedMeshIds,
     hiddenCurveIds,
     lockedCurveIds,
-    selectedCurveIds,
     archPropsMap,
     options?.displayOverrides.showEdges,
     options?.displayOverrides.edgeOpacity,
@@ -2740,6 +2723,10 @@ export default function Viewport3D({
     mappingWidgetVisible,
     dimmedMeshIds,
   ]);
+
+  // Selection feedback is a material-only delta. Never dispose or regenerate the model here.
+  useEffect(() => { updateMeshSelection.current(selectedMeshIds); }, [selectedMeshIds]);
+  useEffect(() => { updateCurveSelection.current(selectedCurveIds); }, [selectedCurveIds]);
 
   /* Analysis overlays (CurvatureGraph / Dir / ShowEdges) live in their own
      scene group, so display-mode and model rebuilds never wipe them. */
