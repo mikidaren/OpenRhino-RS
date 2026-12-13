@@ -1,7 +1,46 @@
-import type { CurveData } from "../../types/blueprint";
+import type { CurveData, SubObjectSelection } from "../../types/blueprint";
 import { subdivisionEdgeKey, subdivideOnce, type SubDCage } from "./subd";
 
 export type SubDSeamEdge = readonly [number, number];
+
+/** Resolve the user's actual component picks before evaluating any geometry. */
+export function resolveSeamInputs(
+  cages: ReadonlyMap<string, SubDCage>,
+  wholeIds: readonly string[],
+  picked: readonly Pick<SubObjectSelection, "meshId" | "controlComponent">[],
+  isEditable: (id: string) => unknown,
+  boundaryOnly: boolean,
+): Array<{ cage: SubDCage; edges?: readonly SubDSeamEdge[] }> {
+  const edgePicks = new Map<string, SubDSeamEdge[]>();
+  for (const item of picked) {
+    const component = item.controlComponent;
+    if (component?.kind !== "edge") continue;
+    const current = edgePicks.get(item.meshId);
+    if (current) current.push(component.vertices);
+    else edgePicks.set(item.meshId, [component.vertices]);
+  }
+  const ids = new Set([...wholeIds, ...edgePicks.keys()]);
+  return [...ids].flatMap((id) => {
+    const cage = cages.get(id);
+    if (!cage || !isEditable(id)) return [];
+    const selected = edgePicks.get(id);
+    if (!boundaryOnly) return [{ cage, edges: selected }];
+    const incidents = new Map<string, { count: number; pair: SubDSeamEdge }>();
+    for (const face of cage.faces) {
+      for (let i = 0; i < face.length; i += 1) {
+        const a = face[i]!, b = face[(i + 1) % face.length]!;
+        const key = subdivisionEdgeKey(a, b);
+        const record = incidents.get(key);
+        if (record) record.count += 1;
+        else incidents.set(key, { count: 1, pair: [a, b] });
+      }
+    }
+    const edges = selected
+      ? selected.filter(([a, b]) => incidents.get(subdivisionEdgeKey(a, b))?.count === 1)
+      : [...incidents.values()].filter((edge) => edge.count === 1).map(({ pair }) => pair);
+    return [{ cage, edges }];
+  });
+}
 
 /** Editable polyline traces of selected cage-edge descendants on the displayed
  * mesh. An omitted selection traces all original cage edges; this does not
