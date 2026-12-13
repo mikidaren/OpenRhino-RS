@@ -116,6 +116,7 @@ import {
   syncPaneCameraSizes,
 } from "../viewport/cameraController";
 import type { PaneState } from "../viewport/cameraController";
+import { selectionMode } from "../viewport/selectionGesture";
 import { orthoCurvePickRadius } from "../viewport/curvePickRadius";
 import {
   computeMarqueeCurveSelection as computeMarqueeCurveSelectionCore,
@@ -912,7 +913,7 @@ export default function Viewport3D({
     let meshId: string | null = null;
     let meshDistance = Infinity;
     const objects = recordsRef.current
-      .filter((r) => !locked.has(r.id) && passesMeshSelectionFilter(r.id))
+      .filter((r) => r.object.visible && !locked.has(r.id) && passesMeshSelectionFilter(r.id))
       .map((r) => r.object);
     if (objects.length > 0) {
       const hits = ray.intersectObjects(objects, false);
@@ -930,7 +931,7 @@ export default function Viewport3D({
     let curveDistance = Infinity;
     const curves = pickCurvesRef.current.filter(
       (obj) =>
-        !lockedCurves.has(obj.userData.curveId as string) &&
+        obj.visible && !lockedCurves.has(obj.userData.curveId as string) &&
         passesSelectionFilter("curve", selectionFilterRef.current),
     );
     if (curves.length > 0) {
@@ -3744,7 +3745,7 @@ export default function Viewport3D({
         relY: e.clientY - rect.top,
         pane,
         shiftKey: e.shiftKey,
-        ctrlKey: e.ctrlKey,
+        ctrlKey: e.ctrlKey || e.metaKey,
         ctrlShift: ctrlShiftSub,
         startedOnGumball: grabbedGumball,
         startedOnMeshId: pickedId,
@@ -4020,12 +4021,9 @@ export default function Viewport3D({
               curveDistance: down.pickedCurveDistance ?? Infinity,
             }
           : pickMeshAndCurveAt(e.clientX, e.clientY, down.pane);
-        const mode: "replace" | "add" | "toggle" | "remove" = down.shiftKey
-          ? "toggle"
-          : down.ctrlKey
-            ? "remove"
-            : "replace";
         const hitMeshOrCurve = !!(pickedBoth.meshId || pickedBoth.curveId);
+        const mode = selectionMode(down, hitMeshOrCurve);
+        if (!mode) return; // a modified miss must not clear the rest of the selection
         if (hitMeshOrCurve) {
           cb.onSelectLight?.(null);
           cb.onSelectAnnotation?.(null);
@@ -4071,11 +4069,6 @@ export default function Viewport3D({
           },
           down.pane,
         );
-        const mode: "replace" | "add" | "remove" = e.shiftKey
-          ? "add"
-          : e.ctrlKey
-            ? "remove"
-            : "replace";
         const curveIds = computeMarqueeCurveSelection(
           {
             startX: down.relX,
@@ -4085,6 +4078,8 @@ export default function Viewport3D({
           },
           down.pane,
         );
+        const mode = selectionMode(down,ids.length+curveIds.length>0);
+        if (!mode) return;
         cb.onSelectMeshes?.(ids, mode);
         cb.onSelectCurves?.(curveIds, mode);
       }

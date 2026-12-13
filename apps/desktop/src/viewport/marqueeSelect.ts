@@ -7,6 +7,7 @@
  * Records are structural (`{id, object, box}` / `{id, object, points}`)
  * so `MeshRecord`/`CurveRecord` from `./materials` satisfy them.
  */
+import { meshMarqueeTest } from "./marqueeMesh";
 import * as THREE from "three";
 import { projectToContainer } from "./osnap";
 import type { PaneRect } from "./osnap";
@@ -72,16 +73,7 @@ export function bboxCornersWorld(rec: MarqueeMeshLike): THREE.Vector3[] {
   return corners;
 }
 
-interface ProjectedSet {
-  points: { x: number; y: number }[];
-  behind: boolean;
-}
-
-/**
- * Mesh marquee: Window requires ALL 8 projected bbox corners inside
- * (and none behind the camera); Crossing requires the projected bbox
- * to intersect the rectangle.
- */
+/** Cull boxes first; resolve partial overlaps against the actual faces. */
 export function computeMarqueeMeshSelection(
   records: readonly MarqueeMeshLike[],
   m: MarqueeState,
@@ -89,39 +81,8 @@ export function computeMarqueeMeshSelection(
   paneRect: PaneRect,
   lockedIds: ReadonlySet<string>,
 ): string[] {
-  const rect = marqueeRectFromState(m);
-  const ids: string[] = [];
-  for (const rec of records) {
-    if (lockedIds.has(rec.id)) continue;
-    const projected: ProjectedSet = { points: [], behind: false };
-    for (const corner of bboxCornersWorld(rec)) {
-      const p = projectToContainer(corner, camera, paneRect);
-      if (!p) projected.behind = true;
-      else projected.points.push(p);
-    }
-    if (projected.points.length === 0) continue;
-    if (rect.windowSelect) {
-      /* Window: ALL 8 projected bbox corners must lie inside. */
-      if (projected.behind) continue;
-      if (projected.points.every((p) => pointInMarqueeRect(p, rect))) ids.push(rec.id);
-    } else {
-      /* Crossing: projected bbox intersects the rectangle. */
-      let minX = Infinity;
-      let maxX = -Infinity;
-      let minY = Infinity;
-      let maxY = -Infinity;
-      for (const p of projected.points) {
-        if (p.x < minX) minX = p.x;
-        if (p.x > maxX) maxX = p.x;
-        if (p.y < minY) minY = p.y;
-        if (p.y > maxY) maxY = p.y;
-      }
-      if (minX <= rect.right && maxX >= rect.left && minY <= rect.bottom && maxY >= rect.top) {
-        ids.push(rec.id);
-      }
-    }
-  }
-  return ids;
+  const hit = meshMarqueeTest(camera,paneRect,marqueeRectFromState(m));
+  return records.filter(rec=>!lockedIds.has(rec.id) && hit(rec)).map(rec=>rec.id);
 }
 
 function segmentIntersectsMarquee(
@@ -160,7 +121,7 @@ export function computeMarqueeCurveSelection(
   const rect = marqueeRectFromState(m);
   const ids: string[] = [];
   for (const rec of records) {
-    if (lockedIds.has(rec.id)) continue;
+    if (!rec.object.visible || lockedIds.has(rec.id)) continue;
     rec.object.updateWorldMatrix(true, false);
     const points = rec.points.map(([x, y, z]) => {
       const world = new THREE.Vector3(x, y, z).applyMatrix4(rec.object.matrixWorld);
