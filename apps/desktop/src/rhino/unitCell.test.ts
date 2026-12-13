@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import type { CurveData, InteractiveSessionState as Session } from "../types/blueprint";
 import { WORLD_FRONT_CPLANE } from "../viewport/cplane";
 import { beginCell } from "./unitCell";
-import { applyInteractivePoint, applyInteractiveTextInput, computeInteractivePreview, finishInteractiveSession } from "./interactive";
+import { startInteractiveSession, updateInteractiveSelection, applyInteractivePoint, applyInteractiveTextInput, computeInteractivePreview, finishInteractiveSession } from "./interactive";
 
 const line:CurveData = {id:"a",points:[{x:1,y:2,z:3},{x:0,y:0,z:0}],kind:"Line",closed:false};
 const start = ()=>beginCell({...WORLD_FRONT_CPLANE,origin:[40,-6,9]},[],[line]).session!;
@@ -80,4 +80,21 @@ it("constrains a Top viewport ray to the Front CPlane normal instead of world Z"
   const pick=computeInteractivePoint(0,0,"top",false,ctx)!;
   expect(pick.point).toEqual([40,-8.5,9]);
   expect(applyInteractivePoint(session,pick.point,"Default",[]).session?.unitCell?.height).toBe(2.5);
+});
+
+it("postselection never consumes counts, point input or Empty Enter as a legacy array",()=>{
+  const initial = startInteractiveSession("Array",{},[]);
+  const empty = updateInteractiveSelection({...initial,cellPostSelect:true},[]);
+  expect(empty.prompt).toContain("0 selected");
+  expect(text(empty,"3")).toBe(empty);
+  expect(applyInteractivePoint(empty,[0,0,0],"Default",[]).session).toBe(empty);
+  const mixed=updateInteractiveSelection(empty,["roof","line"]);
+  expect(mixed.prompt).toContain("2 selected");
+  const accepted=finishInteractiveSession(mixed,"Default");
+  expect(accepted.acceptCellSelection).toBe(true);
+  expect(accepted.status).toBe("continue");
+  expect(accepted.transformAction).toBeUndefined();
+  const counts = {...start(),cellPostSelect:true};
+  expect(text(counts,"2").unitCell!.counts).toEqual([2]);
+  expect(initial.cellPostSelect).toBeUndefined();
 });
