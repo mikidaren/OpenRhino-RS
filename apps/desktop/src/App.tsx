@@ -3607,6 +3607,7 @@ export default function App() {
         | "pdf"
         | "3dm",
       dxfMode: "auto"|"selected"|"all" = "auto",
+      sheetView: import("./core/geometry/cadIoR6").SheetView = "top",
     ) => {
       // Mesh-only writers must never fall back from a curve/preview selection
       // to the entire scene. Keep all DXF handling below unchanged.
@@ -3671,10 +3672,10 @@ export default function App() {
             path = await exportPly(meshes, "openrhino_export.ply");
             break;
           case "svg":
-            path = await exportSvg(meshes, curves, "openrhino_export.svg");
+            path = await exportSvg(meshes, curves, "openrhino_export.svg", sheetView);
             break;
           case "pdf":
-            path = await exportPdf(meshes, curves, "openrhino_export.pdf");
+            path = await exportPdf(meshes, curves, "openrhino_export.pdf", sheetView);
             break;
           case "3dm":
             path = await export3dm(meshes, curves, "openrhino_export.3dm");
@@ -7282,12 +7283,13 @@ export default function App() {
         await doExport("ply");
         return;
       }
-      if (name === "ExportSVG") {
-        await doExport("svg");
-        return;
-      }
-      if (name === "ExportPDF") {
-        await doExport("pdf");
+      if (name === "ExportSVG" || name === "ExportPDF") {
+        const view = (findOptString(options, ["View"]) ?? "top").trim().toLowerCase();
+        if (view !== "top" && view !== "front" && view !== "right") {
+          log("error", `${name}: use View=Top, View=Front or View=Right.`);
+          return;
+        }
+        await doExport(name === "ExportSVG" ? "svg" : "pdf", "auto", view);
         return;
       }
       if (name === "Export3DM") {
