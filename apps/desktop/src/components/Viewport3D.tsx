@@ -232,7 +232,7 @@ export interface Viewport3DProps {
   /* Wave L3: Rhino 9 `PointsOn` grips, live `ClippingPlane` cut, `Turntable` */
   pointsOn?: boolean;
   subdControlPoints?: Record<string, [number, number, number][]>;
-  onMoveControlPoint?: (targetKind: "curve" | "subd", targetId: string, pointIndex: number, pos: [number, number, number]) => void;
+  onMoveControlPoint?: (targetKind: "curve" | "subd", targetId: string, pointIndex: number, pos: [number, number, number], firstMove?: boolean) => void;
   clippingPlane?: ClippingPlaneConfig;
   onChangeClippingPlane?: (next: ClippingPlaneConfig) => void;
   /* Wave R8-1B: Rhino 8 named clipping sections (+ live linked drawings) */
@@ -437,6 +437,7 @@ export default function Viewport3D({
   const gripHandlesRef = useRef<ControlPointHandle[]>([]);
   const gripDragRef = useRef<{
     handle: ControlPointHandle;
+    moved?: boolean;
     plane: THREE.Plane;
     pane: CameraPreset;
     pointerId: number;
@@ -3744,11 +3745,13 @@ export default function Viewport3D({
               refreshGripColors();
             }
             syncControlPolygon(drag.handle, hit);
+            const firstMove = !drag.moved;
+            drag.moved = true;
             callbacksRef.current.onMoveControlPoint?.(drag.handle.targetKind, drag.handle.targetId, drag.handle.pointIndex, [
               hit.x,
               hit.y,
               hit.z,
-            ]);
+            ], firstMove);
           }
         }
         return;

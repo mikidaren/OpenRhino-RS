@@ -203,6 +203,7 @@ const MENUS: MenuSpec[] = [
       { en: "SubD Plane", zh: "SubD 平面", command: "SubDPlane" },
       { en: "SubD Cone", zh: "SubD 圆锥", command: "SubDCone" },
       { en: "SubD Loft", zh: "SubD 放样", command: "SubDLoft" },
+      { en: "Extract SubD edges and joints", zh: "提取 SubD 边线与分缝", command: "SubDSeams" },
       { en: "SubD Sweep1", zh: "SubD 单轨扫掠", command: "SubDSweep1" },
       { en: "MultiPipe", zh: "多重管道", command: "MultiPipe" },
       { en: "", zh: "", divider: true },
@@ -238,6 +239,7 @@ const MENUS: MenuSpec[] = [
     en: "Mesh",
     zh: "网格",
     items: [
+      { en: "Recessed plaza and terrain", zh: "下沉广场与场地", command: "RecessedSite" },
       { en: "Mesh from Box", zh: "由长方体建网格", command: "Box" },
       { en: "ShrinkWrap (Rhino 8)", zh: "收缩包裹 (Rhino 8)", command: "ShrinkWrap" },
       { en: "QuadRemesh", zh: "四边重网格", command: "QuadRemesh" },

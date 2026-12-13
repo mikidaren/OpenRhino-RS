@@ -463,6 +463,58 @@ export function SubDLoft(...args: unknown[]): SubDCage {
 
 export const createSubDLoft = createSubDLoftCage;
 
+type LongitudinalLoftRail = "start" | "end";
+export interface ExactOpenSubDLoftOptions {
+  name?: string;
+  color?: Tup;
+  creaseRails?: readonly LongitudinalLoftRail[];
+}
+/** Skin corresponding authored profile knots without caps or invented profiles. */
+export function createExactOpenSubDLoftCage(
+  profiles: readonly (readonly Pt[])[],
+  options: ExactOpenSubDLoftOptions = {},
+): { cage: SubDCage; rails: Record<LongitudinalLoftRail, number[]> } | null {
+  const columns = profiles[0]?.length ?? 0;
+  if (profiles.length < 2 || columns < 2 || profiles.length * columns > 16_384) return null;
+  const distinct = (a: Pt, b: Pt) => lengthPt(subPt(a, b)) > 1e-9;
+  for (let row = 0; row < profiles.length; row++) {
+    const profile = profiles[row]!;
+    if (profile.length !== columns || profile.some((point) => point.length !== 3 || !point.every(Number.isFinite))) return null;
+    for (let col = 0; col < columns; col++) {
+      const point = profile[col]!;
+      if (col > 0 && !distinct(point, profile[col - 1]!)) return null;
+      if (row > 0 && !distinct(point, profiles[row - 1]![col]!)) return null;
+    }
+    if (columns > 2 && !distinct(profile[0]!, profile[columns - 1]!)) return null;
+  }
+  let area = 0;
+  // An all-collinear strip creates no surface at all.
+  for (let row = 1; row < profiles.length && !area; row++) {
+    for (let col = 1; col < columns && !area; col++) {
+      const a = profiles[row - 1]![col - 1]!, b = profiles[row - 1]![col]!;
+      const c = profiles[row]![col]!, d = profiles[row]![col - 1]!;
+      area = Math.max(lengthPt(crossPt(subPt(b, a), subPt(c, a))), lengthPt(crossPt(subPt(c, a), subPt(d, a))));
+      if (area < 1e-12) area = 0;
+    }
+  }
+  if (!area) return null;
+  const cage = cageFromRings(profiles.map((row) => row.map(copyPt)), {
+    closedRing: false, capped: false, name: options.name ?? "SubD Loft", color: options.color,
+  });
+  const rails = {
+    start: profiles.map((_, row) => row * columns),
+    end: profiles.map((_, row) => row * columns + columns - 1),
+  };
+  const creases: [number, number][] = [];
+  for (const name of new Set(options.creaseRails ?? [])) {
+    const rail = rails[name];
+    for (let i = 1; i < rail.length; i++) creases.push([rail[i - 1]!, rail[i]!]);
+  }
+  if (creases.length > 0) cage.creases = creases;
+  return { cage, rails };
+}
+
+
 export interface SubDSweep1Options {
   closedProfile?: boolean;
   capped?: boolean;
