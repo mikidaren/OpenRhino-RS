@@ -4305,7 +4305,7 @@ export default function App() {
                 if (softCreaseAbort.current === controller) softCreaseAbort.current = null;
               }
             })()
-            : await stageNativeSubDEdit(name, options, entries, source);
+            : await stageNativeSubDEdit(name, options, entries, source, snapshot);
           if (!edit || controller?.signal.aborted) return;
           if (controller && (snapshot !== sceneMeshesRef.current || source.size !== original.size ||
               [...original].some(([id,cage]) => source.get(id) !== cage) ||

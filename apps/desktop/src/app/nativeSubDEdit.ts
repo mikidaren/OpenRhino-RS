@@ -1,5 +1,5 @@
 import type { SubDCage } from "../core/geometry/subd";
-import type { SubDComponent, SubObjectSelection } from "../types/blueprint";
+import type { SubDComponent, SubObjectSelection, TriMeshData } from "../types/blueprint";
 import { findOptString, parseNumOpt } from "./sceneHelpers";
 
 type Edit = "CreaseSubDEdge" | "SubDCrease" | "Crease" | "RemoveCrease" | "InsertEdge" | "Bridge" | "DeleteFaces" | "Delete" | "Fill";
@@ -73,6 +73,7 @@ export async function stageNativeSubDEdit(
   options: Record<string, string>,
   entries: readonly ComponentPick[],
   cages: ReadonlyMap<string, SubDCage>,
+  sceneMeshes?: readonly TriMeshData[],
 ): Promise<EditResult> {
   const option = (keys: string[], fallback: string) =>
     (findOptString(options, keys) ?? fallback).toLowerCase();
@@ -95,10 +96,46 @@ export async function stageNativeSubDEdit(
     if (!grouped.has(meshId)) grouped.set(meshId, []);
     grouped.get(meshId)!.push(controlComponent);
   }
-  if (name === "Bridge" && (grouped.size !== 1 || parseNumOpt(options, ["Segments"], 1) !== 1 ||
-      !["yes", "true", "1"].includes(option(["Join"], "Yes")) ||
-      ["Distance", "Straightness", "Crease"].some(key => findOptString(options, [key]) !== undefined))) {
-    return { ok: false, message: "Bridge: only two naked chains on the same SubD, Segments=1 and Join=Yes, are implemented." };
+  if (name === "Bridge") {
+    if (!["yes", "true", "1"].includes(option(["Join"], "Yes"))) {
+      return { ok:false, message:"Bridge: stand-alone output (Join=No) is not available here. Use Join=Yes." };
+    }
+    const crease = option(["Crease"], "");
+    if (grouped.size < 1 || grouped.size > 2 || !/^1(?:\.0+)?$/.test(option(["Segments"], "1")) ||
+        Object.keys(options).some(k => !/^(segments|join|crease)$/i.test(k)) ||
+        (findOptString(options, ["Crease"]) !== undefined &&
+          (grouped.size !== 2 || !["yes","true","1","no","false","0"].includes(crease)))) {
+      return { ok:false, message:"Bridge: select two equal naked chains on one or two SubDs. Segments=1, Join=Yes. Crease=Yes/No is supported between objects only." };
+    }
+    if (grouped.size === 2) {
+      if (sceneMeshes) {
+        const [firstId, secondId] = [...grouped.keys()];
+        const firstMesh = sceneMeshes.find(m => m.id === firstId);
+        const secondMesh = sceneMeshes.find(m => m.id === secondId);
+        if (!firstMesh || !secondMesh || firstMesh.layer !== secondMesh.layer ||
+            firstMesh.color.some((value, i) => value !== secondMesh.color[i]) ||
+            (["opacity", "roughness", "metalness"] as const).some(key => firstMesh[key] !== secondMesh[key]) ||
+            firstMesh.vertexColors?.length || secondMesh.vertexColors?.length || firstMesh.heatmapMeta || secondMesh.heatmapMeta) {
+          return { ok:false, message:"Bridge: the joined cages must have matching object materials and layers." };
+        }
+      }
+      // Map insertion order is pick order, not scene order. Never partition
+      // different cages by bare vertex ID: their local numbers may coincide.
+      const [first,second] = [...grouped].map(([id, components]) => {
+        const cage = cages.get(id);
+        if (!cage) throw Error("The selected SubD no longer exists.");
+        return { id, cage, edges: components.flatMap(c => c.kind === "edge" ? [c.vertices] : []) };
+      });
+      const { bridgeSubDCages } = await import("../core/geometry/subdBridgeCages");
+      const result = bridgeSubDCages(first,second,{
+        segments:1, join:true, crease:crease ? ["yes","true","1"].includes(crease) : undefined,
+      });
+      if (result.replaceId === null) throw Error("Bridge requires an existing replacement ID.");
+      const nextCages = new Map(cages);
+      nextCages.set(result.replaceId, result.cage);
+      for (const id of result.removeIds) nextCages.delete(id);
+      return { ok:true, nextCages, touched:new Set(grouped.keys()), changed:result.faceIds.length };
+    }
   }
 
   const nextCages = new Map(cages);
