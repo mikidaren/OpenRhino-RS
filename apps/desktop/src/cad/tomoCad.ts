@@ -743,6 +743,12 @@ function xformInsert(p: P3, insertion: P3, scale: P3, rotDeg: number, base: P3):
   return [insertion[0] + dx * ca - dy * sa, insertion[1] + dx * sa + dy * ca, insertion[2] + dz];
 }
 
+// Layer 0 inside a block inherits the nearest named INSERT. Never mutate
+// a shared definition: two references can resolve to different layers.
+function onInsertLayer(member: CadEntity, layer: string): CadEntity {
+  return member.layer === "0" ? { ...member, layer } : member;
+}
+
 const MAX_INSERT_DEPTH = 8;
 
 function expandInserts(entities: CadEntity[], blocks: Record<string, CadBlock>, depth: number, warnings: string[]): CadEntity[] {
@@ -765,7 +771,7 @@ function expandInserts(entities: CadEntity[], blocks: Record<string, CadBlock>, 
     const scale = e.scale ?? [1, 1, 1];
     const rot = e.insertRotation ?? 0;
     const transformed = block.entities.map((be) =>
-      transformEntity(be,
+      transformEntity(onInsertLayer(be, e.layer),
         p => xformInsert(p, insertion, scale, rot, block.basePoint),
         v => xformInsert(v, [0,0,0], scale, rot, [0,0,0]),
       ),
@@ -876,9 +882,13 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
 
   // The picker filters expanded leaf layers, not INSERT names. Count references
   // per depth without building transformed geometry or visiting unused blocks.
-  let refs = new Map<string, number>();
-  function countReference(target: Map<string, number>, e: CadEntity, copies: number) {
-    if (e.blockName) target.set(e.blockName, (target.get(e.blockName) ?? 0) + copies);
+  type References = Map<string, Map<string, number>>;
+  let refs: References = new Map();
+  function countReference(target: References, e: CadEntity, copies: number) {
+    if (!e.blockName) return;
+    const byLayer = target.get(e.blockName) ?? new Map<string, number>();
+    byLayer.set(e.layer, (byLayer.get(e.layer) ?? 0) + copies);
+    target.set(e.blockName, byLayer);
   }
   for (const e of entities) {
     entityBreakdown[e.kind] = (entityBreakdown[e.kind] ?? 0) + 1;
@@ -886,11 +896,14 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
     if (e.kind === "INSERT") countReference(refs, e, 1);
   }
   for (let depth = 0; refs.size && depth <= MAX_INSERT_DEPTH; depth++) {
-    const next = new Map<string, number>();
-    for (const [name, copies] of refs) {
-      for (const e of blocks[name]?.entities ?? []) {
-        if (e.kind === "INSERT") countReference(next, e, copies);
-        else registerLayer(e, copies);
+    const next: References = new Map();
+    for (const [name, byLayer] of refs) {
+      for (const [layer, copies] of byLayer) {
+        for (const member of blocks[name]?.entities ?? []) {
+          const e = onInsertLayer(member, layer);
+          if (e.kind === "INSERT") countReference(next, e, copies);
+          else registerLayer(e, copies);
+        }
       }
     }
     refs = next;
