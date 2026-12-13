@@ -96,26 +96,8 @@ export interface GapFillR92Ctx {
   log?: (kind: GapFillR92LogKind, text: string) => void;
 }
 
-export const GAP_FILL_R92_COMMAND_NAMES: string[] = [
-  "AddGuide", "Advanced", "AlignClippingDrawings", "ArrayCrv", "Attach", "Audit3dmFile",
-  "BlockContent", "CameraTarget", "ClearUndoSelection", "CopyToClipboardAt", "CreaseSubDEdge",
-  "CreateClippingDrawingTemplate", "CutAt", "DigCalibrate", "DigClick", "DigDisconnect",
-  "Digitize", "DigLine", "DigPause", "DigScale", "DigSection", "DigSketch", "DimUserText",
-  "EditClippingDrawings", "ExpandSubDEdges", "ExportBlockAttributes", "ExportLayout", "Fill",
-  "GeometricTolerance", "GH2", "HatchPattern", "HideInViewports", "ImportGuides",
-  "InterpcrvOnSrf", "IsolateInViewports", "Layerbook", "Layouts", "Markup", "Next",
-  "NextDetail", "OptionsExport", "OptionsImport", "OptionsMigrate", "Overlap", "PackSubDFaces",
-  "PasteAsBlock", "PasteAt", "Patch", "PrevDetail", "Previous", "PurgeOrphanDrawings",
-  "Radiate", "RadiateFind", "RedoSelection", "RemoveSymmetry", "RepairSubD", "RotateCamera",
-  "ScaleEach", "SelectionFilterEdges", "SelectionFilterFaces", "SelectionFilterNone",
-  "SelectionFilterVertices", "SelFacesToBoundary", "SelOrphanDrawings", "SelSubDCrv",
-  "SelSubDEdges", "SetDetailBorder", "ShowInViewports", "SnapToSubDObject", "SpinSubDEdge",
-  "SplitPointCloud", "SubDEllipsoid", "Subdivide", "SubDTruncatedCone", "Sweep1SubD",
-  "Sweep2SubD", "ToggleSubDFaceEdgeVertex", "ToNurbsCrv", "ToSubDCrv", "UndoSelection",
-  "UnisolateInViewports", "Visible", "ZoomClippingDrawings",
-];
-
-const R92_SET = new Set(GAP_FILL_R92_COMMAND_NAMES.map((n) => n.toLowerCase()));
+import { isR92Command } from "./r92Names";
+export { GAP_FILL_R92_COMMAND_NAMES } from "./r92Names";
 
 /* ===================================================================== */
 /* Module state                                                          */
@@ -2699,7 +2681,7 @@ function handleToNurbsCrv(c: NormCtx): boolean {
 
 export function executeGapFillR92Command(cmdLower: string, rawArgs: string, ctx: GapFillR92Ctx = {}): boolean {
   const cmd = (cmdLower ?? "").trim().toLowerCase();
-  if (!R92_SET.has(cmd)) return false;
+  if (!isR92Command(cmd)) return false;
   const c = normalizeCtx(ctx, rawArgs);
   const st = gapFillR92State;
   st.commandsExecuted += 1;

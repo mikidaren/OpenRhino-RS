@@ -16,7 +16,7 @@
  *    the idle preload, or after any earlier command already loaded it).
  *  - `execute…Lazy` awaits the cached Promise when needed, then calls
  *    the real dispatcher with the caller's context object unchanged.
- *  - `preloadGapFillPacks()` warms every pack during browser idle time
+ *  - `preloadGapFillPacks()` warms R6 packs during browser idle time
  *    (`requestIdleCallback` where available) so interactive commands
  *    normally hit the synchronous path. It is a no-op in non-DOM hosts.
  *
@@ -24,6 +24,7 @@
  * never pulls a dispatcher into the entry chunk at type-check or
  * runtime.
  */
+import { isR92Command } from "./r92Names";
 import type { GapFillR67Ctx } from "../core/geometry/gapFillR67";
 import type { GapFillR68Ctx } from "../core/geometry/gapFillR68";
 import type { WorkflowR69Ctx } from "./workflowCommandsR69";
@@ -311,10 +312,18 @@ export async function executeGapFillR92CommandLazy(
   cmdLower: string,
   rawArgs: string,
   ctx: GapFillR92Ctx,
+  captureValidity?: () => () => boolean,
 ): Promise<boolean> {
+  // The App tries every pack before ordinary commands such as Polyline.
+  if (!isR92Command(cmdLower ?? "")) return false;
   const fast = tryExecuteGapFillR92CommandSync(cmdLower, rawArgs, ctx);
   if (fast !== null) return fast;
+  const stillCurrent = captureValidity?.();
   const m = await loadGapFillR92();
+  if (stillCurrent && !stillCurrent()) {
+    ctx.log?.("error", "Command stopped: document or selection changed while loading.");
+    return true;
+  }
   return m.executeGapFillR92Command(cmdLower, rawArgs, ctx);
 }
 
@@ -362,7 +371,7 @@ interface IdleWindow {
 }
 
 /**
- * Warm all six packs during idle time so the first real command can use
+ * Warm R6 packs during idle time so the first real command can use
  * the synchronous fast path. Idempotent; safe to call from a mount
  * effect. Falls back to a macrotask timer outside browsers that lack
  * `requestIdleCallback`, and does nothing when no timer exists (SSR).
@@ -371,7 +380,7 @@ export function preloadGapFillPacks(): void {
   if (preloadScheduled) return;
   preloadScheduled = true;
   const run = (): void => {
-    void loadAllGapFillPacks().catch(() => undefined);
+    void Promise.all(GAP_FILL_PACK_IDS.filter(id => id !== "r92").map(loadGapFillPack)).catch(() => undefined);
   };
   const host = globalThis as IdleWindow & typeof globalThis;
   if (typeof host.requestIdleCallback === "function") {
