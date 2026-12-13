@@ -31,7 +31,7 @@ it("admits only the supported single Curve ↔ Rotate Axis geometry pin",()=>{
     expect(pinsCompatibleForWire(geometry,curve)).toBe(true);
     expect(pinsCompatibleForWire({...curve,pinType:"CurveList"},geometry)).toBe(false);
     expect(pinsCompatibleForWire({...geometry,pinId:"axis"},curve)).toBe(false);
-    for (const kind of ["transform.scale","transform.twist","solid.box"]) {
+    for (const kind of ["transform.scale_xyz","transform.twist","solid.box"]) {
       expect(pinsCompatibleForWire({...geometry,nodeKind:kind},curve)).toBe(false);
     }
   }

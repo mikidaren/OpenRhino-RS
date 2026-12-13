@@ -65,14 +65,40 @@ impl<'a> Evaluator<'a> {
                 vec![("geometry".to_string(), rotated)]
             }
             "transform.scale" => {
-                let mut mesh = self.in_geometry(node, "geometry");
-                let factor = self.in_vec3(node, "factor");
+                let input = self.resolve_input(node, "geometry");
+                let factor = self.resolve_input(node, "factor");
                 let center = self.in_vec3(node, "center");
-                mesh.scale(factor, center);
-                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+                let scaled = match input {
+                    PinValue::Curve(curve) => {
+                        // A wired GH Scale may send a scalar; Scale NU uses a vector.
+                        // Nonuniform factors can turn a Circle into an ellipse.
+                        let f = factor.as_f64().or_else(|| {
+                            factor.as_vec3().filter(|v| v.x == v.y && v.y == v.z).map(|v| v.x)
+                        });
+                        if let Some(k) = f.filter(|k| k.is_finite() && *k != 0.0) {
+                            PinValue::Curve(curve.scale(Vec3::new(k, k, k), center))
+                        } else {
+                            self.diagnose(Some(&node.id), "error",
+                                "transform.scale.factor: a Curve requires a finite, nonzero uniform scale (X = Y = Z).".to_string());
+                            PinValue::Geometry(super::empty_mesh())
+                        }
+                    }
+                    value => {
+                        let mut mesh = pin_as_mesh(&value).unwrap_or_else(super::empty_mesh);
+                        mesh.scale(factor.as_vec3().unwrap_or_else(Vec3::zero), center);
+                        PinValue::Geometry(mesh)
+                    }
+                };
+                vec![("geometry".to_string(), scaled)]
             }
             "transform.twist" => {
-                let mesh = self.in_geometry(node, "geometry");
+                let input = self.resolve_input(node, "geometry");
+                if matches!(input, PinValue::Curve(_)) {
+                    self.diagnose(Some(&node.id), "error",
+                        "transform.twist.geometry: Twist cannot preserve a Curve. Extrude first, then twist the mesh.".to_string());
+                    return Some(vec![("geometry".to_string(), PinValue::Geometry(super::empty_mesh()))]);
+                }
+                let mesh = pin_as_mesh(&input).unwrap_or_else(super::empty_mesh);
                 let angle = finite_or(self.in_f64(node, "angle_deg"), 0.0);
                 vec![(
                     "geometry".to_string(),

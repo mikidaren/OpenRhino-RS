@@ -2883,6 +2883,55 @@ mod tests {
     }
 
     #[test]
+    fn scale_curve_similarity_and_nonlinear_refusal() {
+        let mut graph = BlueprintGraph {
+            version: "1.0".to_string(),
+            name: "Scale profile".to_string(),
+            description: String::new(),
+            nodes: vec![
+                node("event", "event.on_build", vec![]),
+                node("rect", "curve.rectangle", vec![
+                    ("width", PinValue::Float(4.0)),
+                    ("depth", PinValue::Float(2.0)),
+                    ("center", PinValue::Vec3(Vec3::zero())),
+                ]),
+                node("s", "transform.scale", vec![
+                    ("factor", PinValue::Vec3(Vec3::new(2.0, 2.0, 2.0))),
+                    ("center", PinValue::Vec3(Vec3::new(1.0, 2.0, 0.0))),
+                ]),
+                node("wall", "solid.extrude", vec![
+                    ("direction", PinValue::Vec3(Vec3::new(0.0, 0.0, 3.0))),
+                    ("cap", PinValue::Bool(true)),
+                ]),
+                node("cp", "output.curve_preview", vec![]),
+                node("vp", "output.viewport", vec![]),
+            ],
+            wires: vec![
+                wire("a", "event", "exec", "vp", "exec"),
+                wire("b", "event", "exec", "cp", "exec"),
+                wire("c", "rect", "curve", "s", "geometry"),
+                wire("d", "s", "geometry", "wall", "curve"),
+                wire("e", "s", "geometry", "cp", "curve"),
+                wire("f", "wall", "geometry", "vp", "geometry"),
+            ],
+        };
+        let out = evaluate_graph(&graph);
+        assert_no_errors(&out);
+        assert_eq!(out.curves[0].kind, CurveKind::Rectangle);
+        assert!(out.curves[0].closed);
+        assert_eq!(out.meshes.len(), 1);
+        let bounds = out.meshes[0].bounding_box();
+        assert_vec_approx(bounds.min, Vec3::new(-5.0, -4.0, 0.0), 1e-6);
+        assert_vec_approx(bounds.max, Vec3::new(3.0, 0.0, 3.0), 1e-6);
+        for (kind, message) in [("transform.scale", "uniform"), ("transform.twist", "Extrude first")] {
+            graph.nodes[2] = node("s", kind, vec![("factor", PinValue::Vec3(Vec3::new(1.0, 2.0, 1.0)))]);
+            let rejected = evaluate_graph(&graph);
+            assert!(rejected.meshes.iter().all(|m| m.positions.is_empty()));
+            assert!(rejected.diagnostics.iter().any(|d| d.message.contains(message)));
+        }
+    }
+
+    #[test]
     fn rotate_axis_preserves_rectangle_for_extrude() {
         let graph = BlueprintGraph {
             version: "1.0".to_string(),
