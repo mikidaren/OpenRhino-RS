@@ -8,6 +8,7 @@ import { applyCornerEdit } from "./rhino/cornerEdit";
 import { beginFillet, pickFilletLine } from "./rhino/filletCommand";
 import { useKnifeStrip } from "./rhino/useKnifeStrip";
 import { useMatchSubD } from "./rhino/useMatchSubD";
+import { stageLegacyArray } from "./app/legacyArray";
 import { stageAffineSubDCages } from "./app/affineSubDCages";
 import { useLoftSubD } from "./rhino/useLoftSubD";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -4769,6 +4770,28 @@ export default function App() {
           log: (kind, text) => log(kind, text),
         })
       ) {
+        return;
+      }
+
+      // R68's mesh soup path duplicates originals and cannot preserve cage ownership.
+      if (name === "Array") {
+        const meshes = resolveSelected(), curves = resolveSelectedCurves();
+        const targets = new Set([...meshes,...curves].map(o=>o.id));
+        if (groupEditCtxRef.current || blockInstancesRef.current.some(b=>b.objectIds.some(id=>targets.has(id)))) {
+          log("error","Array: use standalone objects outside block and group editing.");
+          return;
+        }
+        const existing = new Set([...allMeshesNow(),...sceneCurvesRef.current].flatMap(o=>o.id ? [o.id] : []));
+        const result = stageLegacyArray(options,meshes,curves,subdCagesRef.current,archPropsMapRef.current,existing);
+        if (!result.ok) { log("error","Array: "+result.error); return; }
+        const selectedMeshIds = result.addedMeshes.map(m=>m.id);
+        const selectedCurveIds = result.addedCurves.map(c=>c.id!);
+        commit({sceneMeshes:[...sceneMeshesRef.current,...result.addedMeshes],
+          sceneCurves:[...sceneCurvesRef.current,...result.addedCurves],
+          subdCages:result.subdCages, archPropsMap:result.archPropsMap, selectedMeshIds, selectedCurveIds});
+        lastCreatedIdsRef.current = [...selectedMeshIds,...selectedCurveIds];
+        setLastCommand(name);
+        log("result","Array: "+result.count+" linear items per source, including originals.");
         return;
       }
 
