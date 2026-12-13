@@ -1,3 +1,4 @@
+import { isLengthField, parseLengthDraft } from "../core/blueprint/lengthDraft";
 import { isEmptyCurveSlot } from "../core/blueprint/fillCurveSlot";
 import { connectSingleInput } from "../core/blueprint/connectSingleInput";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -868,6 +869,7 @@ function axisScrubRange(value: number): { min: number; max: number } {
 }
 
 interface NumericDraftInputProps {
+  lengthNotice?: (cancelled: boolean) => void;
   value: number;
   isInt?: boolean;
   ariaLabel?: string;
@@ -882,12 +884,13 @@ interface NumericDraftInputProps {
  * Holds its own string draft while editing, so typing `-`, `5.`, clearing
  * every digit or holding Backspace never snaps the value to `0` mid-edit (a
  * `type="number"` DOM would sanitise `-` away before any handler could see
- * it). Valid keystrokes commit live, so the geometry updates as you type;
+ * it). Ordinary numbers commit live; lengths wait for the full unit suffix;
  * Enter and blur finalise, Escape discards. Pointer/mouse/key events never
  * bubble, so canvas pan, node delete and global shortcuts cannot hijack
  * typing.
  */
 function NumericDraftInput({
+  lengthNotice,
   value,
   isInt = false,
   ariaLabel,
@@ -929,7 +932,7 @@ function NumericDraftInput({
   return (
     <input
       type="text"
-      inputMode="decimal"
+      inputMode={lengthNotice ? "text" : "decimal"}
       autoComplete="off"
       spellCheck={false}
       value={draft ?? formatNumber(value, isInt)}
@@ -943,11 +946,19 @@ function NumericDraftInput({
       onChange={(e) => {
         const raw = e.currentTarget.value;
         setDraft(raw);
-        commitDraft(raw);
+        if (!lengthNotice) commitDraft(raw);
       }}
       onKeyDown={(e) => {
         // Never let Delete/Backspace/Enter/arrows reach the canvas shortcuts.
         e.stopPropagation();
+        if (lengthNotice && (e.key === "Enter" || e.key === "Escape")) {
+          // Blur is the only write path, including Enter. Never publish a
+          // numeric prefix while a suffix (450mm) is still being typed.
+          e.preventDefault();
+          discardRef.current = e.key === "Escape";
+          e.currentTarget.blur();
+          return;
+        }
         if (e.key === "Enter") {
           const el = e.currentTarget;
           const next = commitDraft(el.value);
@@ -968,10 +979,24 @@ function NumericDraftInput({
           e.preventDefault();
           const unit = e.shiftKey ? 10 : e.altKey ? 0.1 : 1;
           const delta = isInt ? Math.max(1, Math.round(unit)) : unit;
-          step(e.key === "ArrowUp" ? delta : -delta);
+          const change = e.key === "ArrowUp" ? delta : -delta;
+          if (lengthNotice) {
+            const base = parseLengthDraft(e.currentTarget.value);
+            if (base !== null) setDraft(formatNumber(base + change, false));
+          } else step(change);
         }
       }}
       onBlur={(e) => {
+        if (lengthNotice) {
+          const cancelled = discardRef.current;
+          discardRef.current = false;
+          setDraft(null);
+          if (draft === null) return;
+          const next = parseLengthDraft(e.currentTarget.value);
+          if (cancelled || next === null) lengthNotice(cancelled);
+          else if (next !== valueRef.current) onCommit(next);
+          return;
+        }
         if (discardRef.current) {
           discardRef.current = false;
           setDraft(null);
@@ -2521,7 +2546,21 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     );
   };
 
+  const [lengthMessage, setLengthMessage] = useState<{ text: string } | null>(null);
+  useEffect(() => {
+    if (!lengthMessage) return;
+    const timer = window.setTimeout(() => setLengthMessage(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [lengthMessage]);
+
   const renderControl = (node: NodeInstance, pin: PinDef) => {
+    const lengthNotice = isLengthField(node.kind, pin.id) ? (cancelled: boolean) => {
+      const zh = language === "zh-CN";
+      setLengthMessage({ text: cancelled
+        ? (zh ? "已取消，保留原长度。" : "Cancelled. Length unchanged.")
+        : (zh ? "长度无效，已保留原值。请输入米数或带单位的长度，如 0.45 或 450mm。"
+          : "Invalid length. Original kept. Enter metres or a length with units, e.g. 0.45 or 450mm.") });
+    } : undefined;
     const spec = specByKind.get(node.kind);
     const stop = (e: React.PointerEvent) => e.stopPropagation();
 
@@ -2536,6 +2575,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             <NumericDraftInput
               value={val}
               isInt={isInt}
+              lengthNotice={lengthNotice}
               ariaLabel={pin.name}
               onCommit={(v) =>
                 updateNodeParam(node.id, pin.id, {
@@ -2618,6 +2658,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               <NumericDraftInput
                 value={v}
                 className="bp-vec-input"
+                lengthNotice={lengthNotice}
                 ariaLabel={`${pin.name} ${key}`}
                 title={`${pin.name} ${key.toUpperCase()} — drag ${key.toUpperCase()} to scrub`}
                 onCommit={(nv) => setAxis(key, nv)}
@@ -3314,6 +3355,13 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           void importGhFile(ghFile);
         }}
       >
+        {lengthMessage && (
+          <div role="status" style={{
+            position: "absolute", top: 8, left: 8, right: 8, zIndex: 20,
+            pointerEvents: "none", padding: "6px 10px", fontSize: 12,
+            background: "var(--bg-3)", color: "var(--text-1)",
+          }}>{lengthMessage.text}</div>
+        )}
         <div
           className="bp-world"
           ref={worldRef}
