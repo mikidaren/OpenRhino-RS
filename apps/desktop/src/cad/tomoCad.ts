@@ -974,14 +974,14 @@ export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOp
     const transformed = points.map(tp);
     curves.push({
       id,
-      points: transformed.map((p) => p.slice()) as unknown as Vec3[],
+      points: transformed.map(([x,y,z]) => ({ x, y, z })),
       layer: layerName,
       color: rgb,
       closed,
-      kind: e.kind,
+      kind: e.kind === "LINE" ? "Line" : e.kind === "CIRCLE" ? "Circle" :
+        e.kind === "ARC" ? "Arc" : "Polyline",
       name: id,
-      visible: true,
-    } as unknown as CurveData);
+    });
   };
 
   const curvePoints = (e: CadEntity): { points: P3[]; closed: boolean } | null => {
