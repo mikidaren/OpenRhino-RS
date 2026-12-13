@@ -222,6 +222,7 @@ export interface Viewport3DProps {
   onRepeatLastCommand?: () => void;
   onOpenMmbPopup?: (pos: { x: number; y: number }) => void;
   onCursorMove?: (pos: [number, number, number]) => void;
+  blockAxisDeg?: number;
   onBeginBlockGumball?: (id:string)=>((delta:GumballTransformDelta)=>boolean|undefined)|undefined;
   onGumballTransform?: (ids: string[], delta: GumballTransformDelta) => void;
   onGumballTransformCurves?: (ids: string[], delta: GumballTransformDelta) => void;
@@ -357,6 +358,7 @@ export default function Viewport3D({
   onRepeatLastCommand,
   onOpenMmbPopup,
   onCursorMove,
+  blockAxisDeg,
   onBeginBlockGumball,
   onGumballTransform,
   onGumballTransformCurves,
@@ -3564,7 +3566,9 @@ export default function Viewport3D({
            so planar extrusion keeps working via objectFrame. */
         pivot.quaternion.identity();
         const firstRec = picked[0] ?? pickedCurves[0];
-        if (firstRec) {
+        if (blockAxisDeg !== undefined) {
+          pivot.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), THREE.MathUtils.degToRad(blockAxisDeg));
+        } else if (firstRec) {
           firstRec.object.updateWorldMatrix(true, false);
           pivot.quaternion.copy(objectFrame(firstRec.object));
         }
@@ -3599,6 +3603,7 @@ export default function Viewport3D({
     selectedAnnotationId,
     sceneLights,
     annotations,
+    blockAxisDeg,
     gumballSettings.space,
     gumballSettings.angleSnap,
     gumballSettings.resetVersion,

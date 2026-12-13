@@ -1,4 +1,5 @@
 import { captureCadSelection } from "./app/captureCadSelection";
+import { blockObjectAxis } from "./viewport/blockObjectAxis";
 import { beginBlockGumball } from "./app/blockGumball";
 import { useSubDEdgeFilter } from "./app/useSubDEdgeFilter";
 import { useRevolveSubD, revolveFields } from "./rhino/useRevolveSubD";
@@ -11721,6 +11722,7 @@ export default function App() {
               onOpenMmbPopup={handleOpenMmb}
               onCursorMove={setCursorPos}
               onBeginBlockGumball={startBlockGumball}
+              blockAxisDeg={groupEditCtx || edgeFilter.session ? undefined : blockObjectAxis(blockInstancesRef.current, selectedMeshIds, selectedCurveIds)}
               onGumballTransform={handleGumballTransform}
               onGumballTransformCurves={handleGumballTransformCurves}
               onGumballModeChange={handleGumballModeChange}

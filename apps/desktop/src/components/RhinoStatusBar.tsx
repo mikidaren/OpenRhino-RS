@@ -338,8 +338,8 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
             data-space={gumballSettings.space}
             title={
               lang === "zh-CN"
-                ? `世界轴/物体轴 — 当前：${gumballSettings.space === "world" ? "世界轴" : "物体轴"}。世界轴始终与 XYZ 对齐；物体轴跟随首个选中几何体的边与法线`
-                : `World/Object axes — current: ${gumballSettings.space === "world" ? "World" : "Object"}. World stays aligned to XYZ; Object follows first selected geometry's edge and normal`
+                ? `世界轴/物体轴 — 当前：${gumballSettings.space === "world" ? "世界轴" : "物体轴"}。世界轴始终与 XYZ 对齐；单网格块实例使用插入轴，其余几何体按首个对象的边与法线定向`
+                : `World/Object axes — current: ${gumballSettings.space === "world" ? "World" : "Object"}. World stays aligned to XYZ; Object uses the insertion frame for single-mesh blocks, otherwise the first geometry's edge and normal`
             }
             onClick={() => setGumballSettings({ space: gumballSettings.space === "world" ? "object" : "world" })}
           >
