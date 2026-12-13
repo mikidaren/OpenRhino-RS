@@ -246,7 +246,9 @@ export async function exportSvg(
   view: import("../core/geometry/cadIoR6").SheetView = "top",
 ): Promise<string> {
   if (isTauriRuntime()) {
-    if (view !== "top") throw new Error("Desktop export supports View=Top only. Use the web app for Front or Right.");
+    if (view !== "top") {
+      return invoke<string>("export_sheet_view", { meshes, curves, path, view, format: "svg" });
+    }
     try {
       return await invoke<string>("export_svg", { meshes, curves, path });
     } catch {
@@ -269,7 +271,9 @@ export async function exportPdf(
   view: import("../core/geometry/cadIoR6").SheetView = "top",
 ): Promise<string> {
   if (isTauriRuntime()) {
-    if (view !== "top") throw new Error("Desktop export supports View=Top only. Use the web app for Front or Right.");
+    if (view !== "top") {
+      return invoke<string>("export_sheet_view", { meshes, curves, path, view, format: "pdf" });
+    }
     try {
       return await invoke<string>("export_pdf", { meshes, curves, path });
     } catch {

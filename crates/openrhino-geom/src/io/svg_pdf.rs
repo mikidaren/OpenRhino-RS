@@ -74,6 +74,14 @@ fn build_svg(
         1.0
     };
 
+    // World +Z goes up in elevations; SVG y increases downwards.
+    // Reflect about the bounds midpoint, preserving the original viewBox.
+    // Keep historical Top and pictorial drawing coordinates unchanged.
+    let svg_y = |v: f64| match view {
+        Make2DView::Front | Make2DView::Right => min_y + (result.bounds_max[1] - v),
+        _ => v,
+    };
+
     let mut svg = String::new();
     svg.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     svg.push_str(&format!(
@@ -94,9 +102,9 @@ fn build_svg(
         svg.push_str(&format!(
             "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"black\"/>\n",
             fmt_num(segment.start[0]),
-            fmt_num(segment.start[1]),
+            fmt_num(svg_y(segment.start[1])),
             fmt_num(segment.end[0]),
-            fmt_num(segment.end[1])
+            fmt_num(svg_y(segment.end[1]))
         ));
     }
     svg.push_str("</g>\n");
@@ -107,9 +115,9 @@ fn build_svg(
             svg.push_str(&format!(
                 "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"black\" stroke-dasharray=\"4 3\"/>\n",
                 fmt_num(segment.start[0]),
-                fmt_num(segment.start[1]),
+                fmt_num(svg_y(segment.start[1])),
                 fmt_num(segment.end[0]),
-                fmt_num(segment.end[1])
+                fmt_num(svg_y(segment.end[1]))
             ));
         }
         svg.push_str("</g>\n");
@@ -814,6 +822,18 @@ mod tests {
 
     fn box_scene() -> Vec<TriMesh> {
         vec![make_box(2.0, 3.0, 4.0, Vec3::zero())]
+    }
+
+    #[test]
+    fn elevation_svg_places_high_z_above_low_z_at_nonzero_elevation() {
+        let line = Curve::line(Vec3::new(1., 2., 10.), Vec3::new(4., 5., 12.));
+        for view in [Make2DView::Front, Make2DView::Right] {
+            let svg = build_svg(&[], std::slice::from_ref(&line), view, false);
+            assert!(svg.contains(&format!("<title>Make2D {} view</title>", view.as_str())));
+            let first = svg.lines().find(|l| l.starts_with("<line ")).unwrap();
+            let last = svg.lines().rfind(|l| l.starts_with("<line ")).unwrap();
+            assert!(first.contains(r#"y1="12""#) && last.contains(r#"y2="10""#));
+        }
     }
 
     #[test]

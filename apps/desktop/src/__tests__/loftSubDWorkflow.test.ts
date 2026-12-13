@@ -27,6 +27,19 @@ describe("LoftSubD interaction", () => {
     expect(q.draft.sections[1]).toMatchObject({ seam: 0, flipped: true });
     expect(step(q, { type: "options", patch: { corners: true } })).toBe(q);
   });
+  it("returns to closed seams without losing order, flip, or options, and invalidates the old preview", () => {
+    const back = { type: "backToSeams" } as const;
+    const open = preview();
+    expect(step(open, back)).toBe(open);
+    const p = run(beginLoftSubD(), pick("b", true), pick("a", true), enter,
+      { type: "flip", id: "b" }, { type: "seam", id: "a", parameter: 0.25 }, enter,
+      { type: "options", patch: { divisions: 3, shapeSegments: 12 } });
+    const s = run(p, { type: "rendered", draft: p.draft }, back);
+    expect(s.stage).toBe("seams");
+    expect(s.ready).toBe(false);
+    expect(s.draft).toEqual(p.draft);
+    expect(run(s, enter, { type: "rendered", draft: p.draft }, enter).stage).toBe("preview");
+  });
   it("rejects invalid options and stale geometry; requires separate confirmation", () => {
     const p = preview();
     for (const patch of [{ closed: true }, { divisions: 0 }, { shapeSegments: 1.2 }])

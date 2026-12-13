@@ -31,7 +31,7 @@ export type LoftAction =
   | { type: "snap"; enabled: boolean }
   | { type: "options"; patch: Partial<LoftOptions> }
   | { type: "rendered"; draft: LoftDraft }
-  | { type: "enter" | "natural" | "cancel" | "invalidate" };
+  | { type: "enter" | "backToSeams" | "natural" | "cancel" | "invalidate" };
 
 export function beginLoftSubD(): LoftSession {
   return { stage: "select", ready: false, draft: {
@@ -52,6 +52,10 @@ export function reduceLoftSubD(state: LoftSession, action: LoftAction): LoftSess
   const edit = (patch: Partial<LoftDraft>) => ({ ...state, ready: false, draft: { ...draft, ...patch } });
   switch (action.type) {
     case "cancel": return { ...beginLoftSubD(), stage: "cancelled" };
+    case "backToSeams":
+      // Change draft identity to invalidate a render from the previous preview.
+      return stage === "preview" && sections[0]?.closed
+        ? { ...edit({}), stage: "seams" } : state;
     case "enter":
       if (stage === "select") return sections.length < 2 ? state :
         { ...state, stage: sections[0].closed ? "seams" : "preview" };
