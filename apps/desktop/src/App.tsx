@@ -10,6 +10,7 @@ import { useKnifeStrip } from "./rhino/useKnifeStrip";
 import { useMatchSubD } from "./rhino/useMatchSubD";
 import { beginCell } from "./rhino/unitCell";
 import { stageArrayOffsets, stageLegacyArray } from "./app/legacyArray";
+import { hasClosedSubDCage } from "./app/subDClosure";
 import { stageAffineSubDCages } from "./app/affineSubDCages";
 import { useLoftSubD } from "./rhino/useLoftSubD";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -1867,7 +1868,7 @@ export default function App() {
   );
 
   const finishCreatedMesh = useCallback(
-    (mesh: TriMeshData, label: string, color?: [number, number, number]) => {
+    (mesh: TriMeshData, label: string, color?: [number, number, number], subD?: SubDCage) => {
       mesh.id = uid("mesh");
       mesh.layer = activeLayerRef.current;
       mesh.name = uniqueMeshName(mesh.name || label);
@@ -1880,11 +1881,19 @@ export default function App() {
       });
       lastCreatedIdsRef.current = [mesh.id];
       const stats = computeMeshStats(mesh);
-      log(
-        "result",
-        `Created ${mesh.name} on layer ${mesh.layer} — ${stats.triangles} triangles, ` +
-          `volume ${fmt2(Math.abs(stats.volume))}, area ${fmt2(stats.area)}.`,
-      );
+      const estimated = subD && hasClosedSubDCage(subD) && Number.isFinite(stats.volume);
+      if (subD && rhinoOptionsRef.current.appearance.language === "zh-CN") {
+        const units = rhinoOptionsRef.current.units;
+        const summary = estimated
+          ? `网格估算体积 ${formatMeasurement(Math.abs(stats.volume), 3, units)}`
+          : "未封闭或无法确认闭合";
+        log("result", `已在图层 ${mesh.layer} 创建 ${mesh.name}，${stats.triangles} 个三角面，${summary}，面积 ${formatMeasurement(stats.area, 2, units)}。`);
+      } else {
+        const quantity = !subD ? `volume ${fmt2(Math.abs(stats.volume))}`
+          : estimated ? `mesh volume estimate ${fmt2(Math.abs(stats.volume))}`
+          : "open or unverified SubD";
+        log("result", `Created ${mesh.name} on layer ${mesh.layer} — ${stats.triangles} triangles, ${quantity}, area ${fmt2(stats.area)}.`);
+      }
       return mesh;
     },
     [attachAndSyncNewBlockObjects, commit, log, uniqueMeshName],
@@ -5674,7 +5683,7 @@ export default function App() {
         return meshesById;
       };
       const createSubDObject = (cage: SubDCage): TriMeshData => {
-        const created = finishCreatedMesh(subdCageToMesh(cage, ""), cage.name, cage.color);
+        const created = finishCreatedMesh(subdCageToMesh(cage, ""), cage.name, cage.color, cage);
         cage.layer = created.layer;
         cage.name = created.name;
         subdCagesRef.current.set(created.id, cage);
