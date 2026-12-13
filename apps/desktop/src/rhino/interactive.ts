@@ -1,4 +1,5 @@
 import { translateCurve } from "./translateCurves";
+import { changeChamfer, finishChamfer, previewChamfer, type ChamferEdit } from "./chamferCommand";
 import { changeFillet, finishFillet, previewFillet, type FilletEdit } from "./filletCommand";
 import { polarCopyAngles, polarInput, validPolarAngle, validPolarCount } from "./arrayPolarInput";
 // Authentic Rhino 3D point-picking interactive command state machine.
@@ -18,7 +19,7 @@ export const INTERACTIVE_VIEWPORT_COMMANDS: ReadonlySet<string> = new Set([
 const CANON = new Map([...INTERACTIVE_VIEWPORT_COMMANDS].map((n) => [n.toLowerCase(), n]));
 function canonical(name: string): string { return CANON.get(name.trim().toLowerCase()) ?? name.trim(); }
 export function isInteractiveViewportCommand(commandName: string): boolean {
-  return commandName.toLowerCase() === "fillet" || CANON.has(commandName.trim().toLowerCase());
+  return /^(fillet|chamfer)$/i.test(commandName) || CANON.has(commandName.trim().toLowerCase());
 }
 
 export interface SessionStepOutcome {
@@ -27,6 +28,7 @@ export interface SessionStepOutcome {
   newMeshes?: TriMeshData[];
   newCurves?: CurveData[];
   fillet?: FilletEdit;
+  chamfer?: ChamferEdit;
   transformAction?: {
     kind: "move" | "copy" | "rotate" | "scale" | "scale1d" | "scale2d" | "mirror" | "array_linear" | "array_polar" | "array_rect";
     targetIds: string[];
@@ -618,6 +620,8 @@ export function commitDefaultPrimitive(
 export const createDefaultPrimitiveOutcome = commitDefaultPrimitive;
 
 export function finishInteractiveSession(session: InteractiveSessionState, activeLayer: string): SessionStepOutcome {
+  if (session.chamferPick) return { status:"continue",session,logMessage:session.prompt };
+  if (session.chamferCorner) return finishChamfer(session);
   if (session.filletLines) return finishFillet(session);
   const cmd = canonical(session.commandName);
   if (isYes(session.options.__selecting)) {
@@ -664,6 +668,7 @@ export function applyInteractivePoint(
 ): SessionStepOutcome {
   void allMeshes;
   const cmd = canonical(session.commandName);
+  if (session.chamferPick || session.chamferCorner) return { status:"continue",session,logMessage:session.prompt };
   if (session.filletLines) return finishFillet(session);
   if (!isInteractiveViewportCommand(cmd)) return cancelOut(`${cmd} is not an interactive viewport command.`);
   const pt = copyPt(point);
@@ -757,6 +762,17 @@ export function computeInteractivePreview(
   const labelAt = (text: string, anchor: Pt) => { out.dimensionLabel = text; out.dimensionAnchor = copyPt(anchor); };
   const cen = centerYes(session);
 
+  if (session.chamferPick) return out;
+  if (session.chamferCorner) {
+    const result = previewChamfer(session);
+    if (result.ok) {
+      out.curves.push(result.chamfer);
+      if (session.chamferCorner.values.trim) out.curves.push(...result.lines);
+      const p = result.intersection;
+      labelAt(`A ${session.options.DistanceA} / B ${session.options.DistanceB}`, [p.x,p.y,p.z]);
+    } else labelAt(result.error,cursor);
+    return out;
+  }
   if (session.filletLines) {
     const result = previewFillet(session);
     if (result.ok) {
@@ -1108,6 +1124,7 @@ export function applyInteractiveTextInput(
       ? finishInteractiveSession(session, activeLayer)
       : cancelOut(`${canonical(session.commandName)} cancelled.`);
   }
+  if (session.chamferPick || session.chamferCorner) return changeChamfer(session, text, units);
   if (session.filletLines) return changeFillet(session, text, units);
   const lower = text.toLowerCase();
   const cmd = canonical(session.commandName);
