@@ -473,6 +473,25 @@ function parseVertexToken(tokens: Token[]): { p: P3; bulge: number } {
   };
 }
 
+// DXF TEXT stores group 10 in the object's coordinate system. Resolve the
+// arbitrary axes before scaling or expanding INSERTs. POINT and MTEXT use WCS.
+function textAnchor(tokens: Token[], point: P3): P3 {
+  const nx = numValue(tokens, 210), ny = numValue(tokens, 220), nz = numValue(tokens, 230, 1);
+  if (nx === 0 && ny === 0 && nz >= 0) return point;
+  const length = Math.hypot(nx, ny, nz);
+  const x = nx / length, y = ny / length, z = nz / length;
+  // X = world Y × normal near either pole, otherwise world Z × normal.
+  const axis = Math.abs(x) < 1/64 && Math.abs(y) < 1/64 ? [z,0,-x] : [-y,x,0];
+  const size = Math.hypot(...axis);
+  const [a,b,c] = axis.map(v => v / size);
+  const [u,v,w] = point;
+  return [
+    u*a + v*(y*c - z*b) + w*x,
+    u*b + v*(z*a - x*c) + w*y,
+    u*c + v*(x*b - y*a) + w*z,
+  ];
+}
+
 function parseEntity(name: string, tokens: Token[]): CadEntity | null {
   const e = baseEntity(name, tokens);
   switch (name) {
@@ -536,6 +555,7 @@ function parseEntity(name: string, tokens: Token[]): CadEntity | null {
     case "TEXT":
     case "MTEXT": {
       e.position = [numValue(tokens, 10), numValue(tokens, 20), numValue(tokens, 30)];
+      if (name === "TEXT") e.position = textAnchor(tokens, e.position);
       const parts = codeValues(tokens, 1).concat(codeValues(tokens, 3));
       e.text = stripMtextFormatting(parts.join(""));
       e.height = Math.abs(numValue(tokens, 40, 2.5));
