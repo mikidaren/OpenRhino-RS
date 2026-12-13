@@ -2651,7 +2651,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "SelEdgeLoop", aliases: [], category: "Select", summary: "Select a SubD control edge loop", prompt: "SelEdgeLoop - pick SubD edges, Ctrl-click a seed to remove, Enter accepts", options: [] }),
   c({ name: "SelEdgeRing", aliases: [], category: "Select", summary: "Select a SubD control edge ring", prompt: "SelEdgeRing - pick SubD edges, Ctrl-click a seed to remove, Enter accepts", options: [] }),
   c({ name: "SelExtrusion", aliases: [], category: "Select", summary: "Select extruded solids (Rhino 6)", prompt: "SelExtrusion - press Enter/Space", options: [] }),
-  c({ name: "SelFaceLoop", aliases: [], category: "Select", summary: "Select a face loop (parent mesh) (Rhino 6)", prompt: "SelFaceLoop - select a mesh, press Enter/Space", options: [] }),
+  c({ name: "SelFaceLoop", aliases: [], category: "Select", summary: "Select a SubD quad face strip", prompt: "SelFaceLoop - pick an edge shared by two SubD quads, Enter accepts", options: [] }),
   c({ name: "SelFence", aliases: [], category: "Select", summary: "Fence-select objects crossing a fence (Rhino 6)", prompt: "SelFence options - Width/Height/Center or press Enter/Space (cursor)", options: [opt("Width", "number", "24"), opt("Height", "number", "24")] }),
   c({ name: "SelFontUse", aliases: [], category: "Select", summary: "Select text by font use (Rhino 6)", prompt: "SelFontUse options - Font or press Enter/Space", options: [opt("Font", "string", "")] }),
   c({ name: "SelID", aliases: [], category: "Select", summary: "Select an object by id or name (Rhino 6)", prompt: "SelID options - Id or press Enter/Space", options: [opt("Id", "string", "")] }),

@@ -2667,10 +2667,11 @@ export default function App() {
     const items = session.selection(stage,liveChainCage);
     chainRef.current=null;
     syncNativeSubDSelection(items);
-    setSubDPostSelectKind(subDPostSelectRef.current ? "edge" : null);
-    log("info",stage==="cancel" ? "Edge selection cancelled." :
-      subDPostSelectRef.current ? "Selection accepted. Enter to continue the edge command." :
-      "Selected SubD edges: " + items.filter(p=>p.kind==="edge").length);
+    setSubDPostSelectKind(subDPostSelectRef.current ? session.kind : null);
+    const label = session.kind==="face" ? "Face" : "Edge";
+    log("info",stage==="cancel" ? label+" selection cancelled." :
+      subDPostSelectRef.current ? "Selection accepted. Enter to continue the "+session.kind+" command." :
+      "Selected SubD "+session.kind+"s: " + items.filter(p=>p.kind===session.kind).length);
     return true;
   },[liveChainCage,log,syncNativeSubDSelection]);
   const handleSelectSubObject = useCallback(
@@ -4236,21 +4237,24 @@ export default function App() {
       const name = spec.name;
       if (!/^(?:save|saveas)$/i.test(name)) softCreaseAbort.current?.abort();
       if (name.toLowerCase() !== "enter") lastNonEnterCommandRef.current = parsed;
+      const pendingKind = chainRef.current?.kind ?? subDPostSelectKind;
       if (chainRef.current && !/^(?:save|saveas)$/i.test(name)) {
         if (name.toLowerCase()==="enter") { finishChain("accept"); return; }
         finishChain("cancel");
       }
-      if (name==="SelEdgeLoop" || name==="SelEdgeRing") {
-        if (subDPostSelectRef.current && subDPostSelectKind!=="edge") {
-          log("info","Finish the current face selection first."); return;
+      if (name==="SelEdgeLoop" || name==="SelEdgeRing" || name==="SelFaceLoop") {
+        const mode = name==="SelFaceLoop" ? "face" : name==="SelEdgeLoop" ? "loop" : "ring";
+        if (subDPostSelectRef.current && pendingKind!==(mode==="face" ? "face" : "edge")) {
+          log("info","Finish the current component selection first."); return;
         }
         if (![...subdCagesRef.current.keys()].some(liveChainCage)) {
           log("info",name + ": no visible unlocked SubD control cage."); return;
         }
-        chainRef.current = new SubDChainSession(name==="SelEdgeLoop" ? "loop" : "ring",
+        chainRef.current = new SubDChainSession(mode,
           nativeSubDSelectionRef.current,subdCagesRef.current);
         setSubDPostSelectKind("edge");
-        log("info",name + ": pick SubD edges. Ctrl-click a bright seed to remove its group. Enter accepts; Esc cancels.");
+        const target = mode==="face" ? "an edge between two SubD quads" : "SubD edges";
+        log("info",name + ": pick "+target+". Ctrl-click a bright seed to remove its group. Enter accepts; Esc cancels.");
         return;
       }
       const options = parsed.options;

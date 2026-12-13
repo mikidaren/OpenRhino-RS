@@ -40,3 +40,27 @@ it("restores existing picks, ignores stale/locked cages, rejects diagonals", () 
   expect(s.selection("accept",()=>({...cage}))).toEqual([]);
   expect(s.selection("accept",()=>undefined)).toEqual([]);
 });
+
+it("face-loop highlights one shared seed but accepts only authored face IDs",()=>{
+  const s = new SubDChainSession("face",[],new Map([["m",cage]]));
+  expect(s.pick("m",edge(),false,current)).toBeUndefined();
+  const preview=s.selection("preview",current);
+  expect(preview.filter(p=>p.chainSeed)).toHaveLength(1);
+  const faces=s.selection("accept",current);
+  expect(faces).toHaveLength(4);
+  expect(faces.every(p=>p.controlComponent?.kind==="face" && p.triangleIndices.length===32)).toBe(true);
+  expect(new Set(faces.flatMap(p=>p.triangleIndices)).size).toBe(128);
+  expect(s.selection("cancel",current)).toEqual([]);
+  s.pick("m",edge(),true,current);
+  expect(s.selection("preview",current)).toEqual([]);
+});
+it("overlapping face strips dedupe by parent and authored face, not display triangle",()=>{
+  const s = new SubDChainSession("face",[],new Map([["m",cage],["other",cage]]));
+  s.pick("m",edge(),false,current);
+  s.pick("m",edge(first[1],first[2]),false,current);
+  s.pick("other",edge(),false,current);
+  expect(s.selection("accept",current)).toHaveLength(10);
+  s.pick("m",edge(),true,current);
+  expect(s.selection("accept",current)).toHaveLength(8);
+  expect(s.selection("accept",id=>id==="other"?cage:undefined)).toHaveLength(4);
+});
