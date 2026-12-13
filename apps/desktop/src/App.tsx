@@ -161,6 +161,7 @@ import {
   executeGapFillR92CommandLazy,
   preloadGapFillPacks,
 } from "./rhino/lazyGapFillLoader";
+import { joinMeshes } from "./app/rhino/joinMeshes";
 import { joinOpenLines } from "./app/rhino/joinOpenLines";
 import { formatCoordinateTriple, formatMeasurement } from "./core/measurement";
 /* Q-21B: type-only import (erased at build) — the runtime layer-state
@@ -7218,31 +7219,28 @@ export default function App() {
           log("error", zh ? "Join：请勿混选曲线和网格。" : "Join: do not mix curves and meshes.");
           return;
         }
-        const sources = resolveSelected();
-        if (sources.length >= 2) {
+        if (selectedMeshIdsRef.current.length) {
           try {
-            let acc = sources[0] as TriMeshData;
-            for (let i = 1; i < sources.length; i += 1) {
-              acc = await nativeMeshBoolean("Union", acc, sources[i] as TriMeshData);
+            const result = await joinMeshes(()=>({
+              session:blockSession.current, revision:blockRevision.current,
+              selectedMeshIds:selectedMeshIdsRef.current, sceneMeshes:sceneMeshesRef.current,
+              layers:layersRef.current, activeLayer:activeLayerRef.current, archPropsMap:archPropsMapRef.current,
+              mixed:Boolean(groupEditCtxRef.current || selectedCurveIdsRef.current.length || subObjectRef.current ||
+                nativeSubDSelectionRef.current.length || selectedLightIdRef.current || selectedAnnotationIdRef.current),
+              blocked:new Set([...hiddenMeshIdsRef.current,...deletedMeshIdsRef.current,...lockedMeshIdsRef.current,
+                ...subdCagesRef.current.keys()]),
+              groups:groupsRef.current, instances:blockInstancesRef.current,
+              history:historyLinksRef.current, previews:resultRef.current?.meshes ?? [],
+            }), (a,b)=>nativeMeshBoolean("Union",a,b), ()=>uid("mesh"), commit);
+            if (result.status==="ok") {
+              lastCreatedIdsRef.current = [result.id];
+              log("result", `Join: merged ${result.count} objects into ${result.name}.`);
+            } else if (result.status==="stale") {
+              log("error", zh ? "Join：文档或选择已改变，请重新选择。" : "Join: document or selection changed. Select again.");
+            } else {
+              log("error", zh ? "Join：请选择至少两个独立、可见、未锁定的普通网格，不含图块、组或历史关联。"
+                : "Join: select at least two independent visible, unlocked meshes without block, group or history links.");
             }
-            acc.id = uid("mesh");
-            acc.name = `${sources[0]?.name ?? "Joined"} Join`;
-            acc.layer = sources[0]?.layer || activeLayerRef.current;
-            const sourceIds = new Set(sources.map((m) => m.id));
-            const nextScene = sceneMeshesRef.current.filter((m) => !sourceIds.has(m.id));
-            const nextHidden = Array.from(
-              new Set([
-                ...hiddenMeshIdsRef.current,
-                ...sources.filter((m) => !sceneMeshesRef.current.some((s) => s.id === m.id)).map((m) => m.id),
-              ]),
-            );
-            commit({
-              sceneMeshes: [...nextScene, acc],
-              hiddenMeshIds: nextHidden,
-              selectedMeshIds: [acc.id],
-            });
-            lastCreatedIdsRef.current = [acc.id];
-            log("result", `Join: merged ${sources.length} objects into ${acc.name}.`);
           } catch (e) {
             log("error", `Join failed: ${e instanceof Error ? e.message : String(e)}`);
           }
