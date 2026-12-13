@@ -143,7 +143,7 @@ function ReferenceEditor({ image, zh, onChange, onRemove, onTrace }: {
       <label>{tx("放大预览", "Preview zoom")} <input type="range" min="1" max="6" step="1" value={zoom} onChange={e => setZoom(Number(e.target.value))} /> {zoom}×</label>
       <div className="ref-preview-scroll">
       <div className="ref-preview" style={{ width: zoom * 100 + "%" }}>
-        <img src={image.dataUrl} alt={tx("定标图片预览", "Calibration image preview")} draggable={false} style={image.flipHorizontal ? { transform: "scaleX(-1)" } : undefined} onClick={e => {
+        <img src={image.dataUrl} alt={tx("定标图片预览", "Calibration image preview")} draggable={false} style={{ aspectRatio: `${image.width} / ${image.height}`, transform: image.flipHorizontal ? "scaleX(-1)" : undefined }} onClick={e => {
           const rect = e.currentTarget.getBoundingClientRect();
           const u = (e.clientX - rect.left) / rect.width;
           const mark = { u: image.flipHorizontal ? 1 - u : u, v: (e.clientY - rect.top) / rect.height };
