@@ -202,9 +202,9 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "Fillet", aliases: ["FilletCrv"], category: "Curve",
-    summary: "Fillet curve corners with an arc, or between two curves (Rhino 6)",
-    prompt: "Fillet - select one curve (its corners) or two curves, then enter radius",
-    options: [opt("Radius", "number", "2")],
+    summary: "Round the shared corner of two preselected line segments",
+    prompt: "Fillet - preselect two joined lines, enter radius, Enter to confirm",
+    options: [opt("Radius", "number", "2m"), opt("Trim", "bool", "Yes")],
   }),
   c({
     name: "Offset", aliases: ["OffsetCrv"], category: "Curve",

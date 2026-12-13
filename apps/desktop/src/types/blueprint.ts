@@ -397,6 +397,7 @@ export type ComponentDelta =
   | { scalePoint: (point: ControlPoint) => ControlPoint; copy?: boolean };
 
 export interface InteractiveSessionState {
+  filletLines?: [CurveData, CurveData];
   /** Session-only adapter: the command owns points, the cage owns geometry. */
   componentTransform?: {
     preview: (delta: ComponentDelta) => TriMeshData[];

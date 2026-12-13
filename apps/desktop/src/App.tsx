@@ -1,3 +1,4 @@
+import { applyFilletEdit, beginFillet } from "./rhino/filletCommand";
 import { useKnifeStrip } from "./rhino/useKnifeStrip";
 import { useMatchSubD } from "./rhino/useMatchSubD";
 import { stageAffineSubDCages } from "./app/affineSubDCages";
@@ -3021,6 +3022,20 @@ export default function App() {
         if (action.kind === "scale1d" && action.pivot && action.scaleAxis && action.scaleFactor !== undefined) {
           componentTransform.finish(componentScale1D(action.pivot, action.scaleAxis, action.scaleFactor, action.copy));
         }
+        return;
+      }
+      if (outcome.fillet) {
+        const edit = outcome.fillet;
+        const arc = { ...edit.arc, id: uid("crv"), layer: activeLayerRef.current, name: uniqueCurveName("Fillet") };
+        const curves = applyFilletEdit(sceneCurvesRef.current, edit, arc);
+        if (!curves || !edit.original.every(c => resolveSelectedCurves().includes(c))) {
+          log("error", "Fillet: source lines changed. Reselect both lines.");
+          return;
+        }
+        commit({ sceneCurves: curves, selectedCurveIds: [arc.id], selectedMeshIds: [] });
+        lastCurveRef.current = arc;
+        lastInteractiveCommitAtRef.current = performance.now();
+        log("result", outcome.logMessage!);
         return;
       }
       if (outcome.logMessage) {
@@ -6166,6 +6181,18 @@ export default function App() {
         if (nid) subdCagesRef.current.delete(nid);
         lastCreatedIdsRef.current = baked.newIds;
         log("result", `${name}: converted ${target.name} → Mesh (triangulated preview).`);
+        return;
+      }
+
+      if (name === "Fillet") {
+        const lines = resolveSelectedCurves();
+        if (groupEditCtxRef.current || blockInstancesRef.current.some(b => lines.some(c => b.objectIds.includes(c.id!)))) {
+          log("error", "Fillet: use standalone lines outside block and group editing.");
+          return;
+        }
+        setActivePrompt(null);
+        setLastCommand(name);
+        applyInteractiveOutcome(beginFillet(lines, options, rhinoOptionsRef.current.units, parsed.hasExplicitArgs));
         return;
       }
 
