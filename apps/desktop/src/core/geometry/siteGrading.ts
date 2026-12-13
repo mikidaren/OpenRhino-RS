@@ -1,11 +1,28 @@
 import { ShapeUtils, Vector2 } from "three";
-import type { TriMeshData } from "../../types/blueprint";
+import { parseModelLength } from "../measurement";
+import type { RhinoUnitSystem, TriMeshData } from "../../types/blueprint";
 import type { Pt } from "./math";
 import { addEdge, addTri } from "./meshBuilders";
 
 type Ring = readonly (readonly [number, number, number])[];
 type PlazaGrade = { depth: number } | { floorZ: number };
 const EPS = 1e-9;
+
+/** Read the original argument: parsed options always inject Depth=1, even
+ * for explicit FloorZ. The no-argument legacy drop is one model metre. */
+export function parseSiteGrade(raw: string, units: RhinoUnitSystem): PlazaGrade {
+  const text = raw.trim();
+  if (!text) return { depth: 1 };
+  if (/depth\s*=/i.test(text) && /floorz\s*=/i.test(text)) {
+    throw new Error("Specify either Depth or FloorZ, not both");
+  }
+  const key = /^(depth|floorz)\s*=/i.exec(text);
+  const value = parseModelLength(text.slice(key?.[0].length ?? 0), units);
+  if (value === null) throw new Error("Expected one length: Depth=450mm or FloorZ=1.5m");
+  if (key?.[1]?.toLowerCase() === "floorz") return { floorZ: value };
+  if (value <= 0) throw new Error("Depth must be positive");
+  return { depth: value };
+}
 
 const crossXY = (a: Pt, b: Pt, c: Pt) =>
   (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);

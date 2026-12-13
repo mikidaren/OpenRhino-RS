@@ -5810,12 +5810,11 @@ export default function App() {
           return;
         }
         try {
-          const [{ buildRecessedSite }, [outer, plaza]] = await Promise.all([
+          const [{ buildRecessedSite, parseSiteGrade }, [outer, plaza]] = await Promise.all([
             import("./core/geometry/siteGrading"),
             Promise.resolve(selected.map(c => c.points.map(v => [v.x, v.y, v.z] as Pt))),
           ]);
-          const floor = findOptString(options, ["FloorZ"]);
-          const grade = floor?.trim() ? { floorZ: num(["FloorZ"], NaN) } : { depth: num(["Depth"], 1) };
+          const grade = parseSiteGrade(parsed.rawArgs, rhinoOptionsRef.current.units);
           const result = buildRecessedSite(outer!, plaza!, grade);
           const next = [result.terrain,result.plaza,result.curb].map(m=>({...m,id:uid("site"),layer:activeLayerRef.current}));
           commit({sceneMeshes:[...sceneMeshesRef.current,...next],selectedMeshIds:next.map(m=>m.id),selectedCurveIds:[]});
