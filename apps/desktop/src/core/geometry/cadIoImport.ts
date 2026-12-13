@@ -81,7 +81,7 @@ function computeNormals(positions: Pt[], indices: number[]): Pt[] {
 }
 
 /** Build a finished mesh: valid indices only, smooth normals, deduped edges. */
-function makeMesh(
+export function makeMesh(
   name: string,
   layer: string,
   positions: Pt[],
