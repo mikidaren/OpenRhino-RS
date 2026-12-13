@@ -270,6 +270,7 @@ import {
 } from "./app/sceneHelpers";
 import { updateMeshIds } from "./viewport/selectionGesture";
 import { SubDRegionSession } from "./app/subdRegionSession";
+import { blockMemberIndex } from "./core/projectRelations";
 import { SubDChainSession } from "./app/subdChainSession";
 import { hasNativeFillOptions, isNativeSubDEdit, isSoftCreaseEdit, stageNativeSubDEdit } from "./app/nativeSubDEdit";
 const ShortcutsPanel = lazy(() => import("./app/ShortcutsPanel"));
@@ -1009,6 +1010,9 @@ export default function App() {
   const takeSnapshot = useCallback((): DocSnapshot => {
     return clone({
       graph: graphRef.current,
+      groups: groupsRef.current,
+      blocks: blocksRef.current,
+      blockInstances: blockInstancesRef.current,
       sceneMeshes: sceneMeshesRef.current,
       subdCages: [...subdCagesRef.current],
       sceneCurves: sceneCurvesRef.current,
@@ -1040,7 +1044,16 @@ export default function App() {
       annotations?: DraftingAnnotation[];
       sceneLights?: SceneLight[];
     };
+    const owners = blockMemberIndex(s.blockInstances ?? []);
     changeGraph(s.graph);
+    groupsRef.current = s.groups ?? [];
+    setGroups(groupsRef.current);
+    blocksRef.current = s.blocks ?? [];
+    setBlocks(blocksRef.current);
+    blockInstancesRef.current = s.blockInstances ?? [];
+    blockObjectMapRef.current = owners;
+    groupEditCtxRef.current = null;
+    setGroupEditCtx(null);
     subdCagesRef.current = new Map(s.subdCages ?? []);
     syncNativeSubDSelection([]);
     stopSubDPostSelect();
@@ -2758,10 +2771,9 @@ export default function App() {
         const base = next[id] ?? defaultArchProps(mesh);
         next[id] = { ...base, ...patch };
       }
-      archPropsMapRef.current = next;
-      setArchPropsMap(next);
+      commit({archPropsMap:next});
     },
-    [allMeshesNow],
+    [allMeshesNow,commit],
   );
 
   const handleRenameMesh = useCallback(
@@ -3993,6 +4005,7 @@ export default function App() {
           subdCages: Array.from(subdCagesRef.current, ([meshId, cage]) => ({ meshId, cage })),
           hiddenMeshIds: hiddenMeshIdsRef.current,
           hiddenCurveIds: hiddenCurveIdsRef.current,
+          archPropsMap: archPropsMapRef.current,
           groups: groupsRef.current,
           blocks: blocksRef.current,
           blockInstances: blockInstancesRef.current,
@@ -4049,6 +4062,24 @@ export default function App() {
         return false;
       }
       const p = res.project;
+      // Validate and rebuild before touching the live document. Strip file-only
+      // aliases so future changes cannot be shadowed by an old memberIds array.
+      const nextBlockInstances = (p.blockInstances ?? []).map(({id,blockName,insertion,scale,angleDeg,objectIds}) =>
+        ({id,blockName,insertion,scale,angleDeg,objectIds}));
+      let owners: Map<string,string>;
+      try { owners = blockMemberIndex(nextBlockInstances); }
+      catch (error) {
+        log("error","Open: " + (error instanceof Error ? error.message : String(error)));
+        return false;
+      }
+      interactiveSessionRef.current = null;
+      setInteractiveSession(null);
+      previousSelectionRef.current = {meshes:[],curves:[]};
+      isolateRestoreRef.current = null;
+      lastExecutedRef.current = null;
+      lastNonEnterCommandRef.current = null;
+      clipboardBlockLinksRef.current = [];
+      softCreaseAbort.current?.abort();
       referenceEpochRef.current += 1;
       replaceReferenceImages(p.referenceImages ?? []);
       subdCagesRef.current = new Map((p.subdCages ?? []).map(({ meshId, cage }) => [meshId, cage]));
@@ -4073,7 +4104,7 @@ export default function App() {
         hiddenCurveIds: cutaway ? p.curves.flatMap(c => c.id && off.has(c.layer ?? "") ? [c.id] : []) : (p.hiddenCurveIds ?? []),
         lockedCurveIds: [],
         deletedMeshIds: [],
-        archPropsMap: {},
+        archPropsMap: p.archPropsMap ?? {},
       }, false);
       pastRef.current = [];
       futureRef.current = [];
@@ -4122,17 +4153,14 @@ export default function App() {
         displayModeRef.current = p.displayMode;
       }
       if (p.options) setRhinoOptions(p.options);
-      const nextGroups = p.groups ?? [];
+      const nextGroups = (p.groups ?? []).map(({name,ids})=>({name,ids}));
       setGroups(nextGroups);
       groupsRef.current = nextGroups;
       const nextBlocks = p.blocks ?? [];
       setBlocks(nextBlocks);
       blocksRef.current = nextBlocks;
-      const nextBlockInstances = p.blockInstances ?? [];
       blockInstancesRef.current = nextBlockInstances;
-      // A reopened column must resolve to the same instance as a newly inserted one.
-      blockObjectMapRef.current = new Map(nextBlockInstances.flatMap(instance =>
-        instance.objectIds.map(id => [id, instance.id] as const)));
+      blockObjectMapRef.current = owners;
       const canonicalSun = createSunStudyState(p.sunStudy ?? DEFAULT_SUN_STUDY_STATE);
       setSunStudyState(canonicalSun);
       sunStudyStateRef.current = canonicalSun;
@@ -7418,6 +7446,7 @@ export default function App() {
 
       /* ---- Rhino 6 groups ---- */
       const setGroupsLive = (next: ObjectGroup[]) => {
+        pushHistory();
         groupsRef.current = next;
         setGroups(next);
       };
@@ -7574,7 +7603,7 @@ export default function App() {
           sceneCurves: curves.length ? [...sceneCurvesRef.current, ...curves] : sceneCurvesRef.current,
           selectedMeshIds: merged ? [merged.id] : [],
           selectedCurveIds: curves.map((c) => c.id as string),
-        });
+        },false);
         return objectIds.length;
       };
       if (name === "Block") {
@@ -7595,6 +7624,7 @@ export default function App() {
           meshes: sceneSource.map((m) => clone(m)),
           curves: curveSource.map((c) => clone(c)),
         };
+        pushHistory();
         setBlocksLive([
           ...blocksRef.current.filter((b) => b.name.toLowerCase() !== bname.toLowerCase()),
           def,
@@ -7606,7 +7636,7 @@ export default function App() {
           sceneCurves: sceneCurvesRef.current.filter((c) => !curveIds.has(c.id ?? "")),
           selectedMeshIds: [],
           selectedCurveIds: [],
-        });
+        },false);
         const inserted = insertBlockInstance(def, basePoint, 1, 0);
         log(
           "result",
@@ -7627,6 +7657,7 @@ export default function App() {
           return;
         }
         const point = vec(["Point", "Insertion", "Center", "Origin"], [0, 0, 0]);
+        pushHistory();
         const inserted = insertBlockInstance(def, point, num(["Scale", "Factor"], 1), num(["Angle", "Rotation"], 0));
         log("result", `Insert: “${def.name}” at ${fmtVec(point)} (${inserted} object(s)).`);
         return;
@@ -7665,6 +7696,7 @@ export default function App() {
             explodedCurves.push(c);
           }
         }
+        pushHistory();
         blockInstancesRef.current = blockInstancesRef.current.filter((i) => !instanceIds.has(i.id));
         for (const oid of removed) blockObjectMapRef.current.delete(oid);
         commit({
@@ -7672,7 +7704,7 @@ export default function App() {
           sceneCurves: [...sceneCurvesRef.current.filter((c) => !removed.has(c.id ?? "")), ...explodedCurves],
           selectedMeshIds: explodedMeshes.map((m) => m.id),
           selectedCurveIds: explodedCurves.map((c) => c.id as string),
-        });
+        },false);
         log(
           "result",
           `ExplodeBlock: ${instanceIds.size} instance(s) exploded into ${explodedMeshes.length} mesh(es) + ${explodedCurves.length} curve(s).`,
@@ -10266,6 +10298,7 @@ export default function App() {
          transformed geometry. Block instances carry a world placement, so
          copies register as new linked instances and in-place transforms
          update the placement of every instance that owns a target id. */
+      pushHistory();
       const scaleAvg = (delta.scale[0] + delta.scale[1] + delta.scale[2]) / 3;
       const uniformScale = Math.abs(scaleAvg) > 1e-9 ? scaleAvg : 1;
       if (copy) {
@@ -10369,7 +10402,7 @@ export default function App() {
           sceneCurves: syncedCurves,
           selectedCurveIds: newCurveIds,
         },
-        true,
+        false,
       );
       const total = sources.length + curves.length;
       lastCreatedIdsRef.current = [...baked.newIds, ...newCurveIds];
@@ -10380,7 +10413,7 @@ export default function App() {
           : `Gumball ${delta.mode}: transformed ${total} object(s) (Ctrl+Z to undo).`,
       );
     },
-    [allMeshesNow, bakeTransformed, commit, curveTransform, log, setGroups],
+    [allMeshesNow, bakeTransformed, commit, curveTransform, log, setGroups, pushHistory],
   );
 
   const handleGumballTransform = useCallback(
@@ -10662,6 +10695,7 @@ export default function App() {
       if (source.id) curveIdMap.set(source.id, moved.id as string);
     }
     /* P-3D: re-link pasted block members as new BlockInstances. */
+    pushHistory();
     if (clipboardBlockLinksRef.current.length > 0) {
       const linkedInstances: BlockInstance[] = [];
       for (const link of clipboardBlockLinksRef.current) {
@@ -10697,13 +10731,13 @@ export default function App() {
       selectedMeshIds: newIds,
       selectedCurveIds: newCurveIds,
       archPropsMap: nextArch,
-    });
+    },false);
     lastCreatedIdsRef.current = [...newIds, ...newCurveIds];
     log(
       "result",
       `Paste: ${meshes.length} object(s) / ${curves.length} curve(s) pasted with a ${fmtVec(delta)} offset.`,
     );
-  }, [commit, curveTransform, log, uniqueCurveName, uniqueMeshName]);
+  }, [commit, curveTransform, log, uniqueCurveName, uniqueMeshName, pushHistory]);
 
   const focusCommandBar = useCallback((seed: string) => {
     // Complete the first-key handoff before the next physical key arrives.
