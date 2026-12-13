@@ -606,7 +606,7 @@ describe("takeoffCsv", () => {
     expect(summary.grandTotal.count).toBe(2);
     expect(summary.grandTotal.volume).toBeCloseTo(208, 9);
     expect(summary.grandTotal.footprintArea).toBeCloseTo(104, 9);
-    expect(summary.totalVolume).toBeCloseTo(summary.grandTotal.volume, 9);
+    expect(summary.totalVolume).toBeCloseTo(summary.grandTotal.volume!, 9);
     expect(summary.totals).toBe(summary.grandTotal);
   });
 
