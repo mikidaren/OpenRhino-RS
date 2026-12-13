@@ -1,4 +1,4 @@
-//! Pure-Rust Rhino `.3dm` interchange (OpenNURBS v6 style).
+//! TOMO private `.3dm` exchange. The banner is shared with Rhino, not the payload.
 //!
 //! File layout, all integers little-endian:
 //!
@@ -40,7 +40,7 @@ const TCODE_GRPS: u32 = u32::from_le_bytes(*b"GRPS");
 const CHUNK_HEADER_LEN: usize = 16;
 const FILE_PREAMBLE_LEN: usize = 40; // header (32) + version (4) + reserved (4)
 
-/// Document metadata carried by an OpenNURBS chunk: unit system, layer
+/// Document metadata carried by a TOMO exchange chunk: unit system, layer
 /// table (name + RGB color) and the layer of each object in file order.
 /// A named object group carried by a `.3dm` file: a group name plus
 /// the indices (in file order) of the mesh objects it contains.
@@ -151,7 +151,7 @@ fn curve_kind_from_code(code: u8) -> Result<CurveKind, GeomError> {
     })
 }
 
-/// Exports meshes and curves to a Rhino `.3dm` file (see module docs
+/// Exports meshes and curves to a TOMO exchange `.3dm` file (see module docs
 /// for the exact chunk layout).
 pub fn export_3dm(meshes: &[TriMesh], curves: &[Curve], path: &Path) -> Result<(), GeomError> {
     write_3dm(meshes, curves, None, path)
@@ -178,7 +178,7 @@ fn write_3dm(
 ) -> Result<(), GeomError> {
     let mut out: Vec<u8> = Vec::new();
     out.extend_from_slice(HEADER_3DM.as_bytes());
-    put_u32(&mut out, 6); // OpenNURBS version 6
+    put_u32(&mut out, 6); // TOMO exchange version 6
     put_u32(&mut out, 0); // reserved
 
     let mut records: Vec<ChunkRecord> = Vec::new();
@@ -460,7 +460,7 @@ fn parse_curve(payload: &[u8]) -> Result<Curve, GeomError> {
     })
 }
 
-/// Imports meshes and curves from a Rhino `.3dm` file written by
+/// Imports meshes and curves from a TOMO exchange `.3dm` file written by
 /// [`export_3dm`]. Layer table chunks are validated for shape;
 /// mesh layers come from each mesh payload.
 pub fn import_3dm(path: &Path) -> Result<(Vec<TriMesh>, Vec<Curve>), GeomError> {
@@ -500,6 +500,13 @@ fn read_3dm(
     let bytes = std::fs::read(path)?;
     if bytes.len() < FILE_PREAMBLE_LEN {
         return Err(parse_err("file too short for a 3dm header"));
+    }
+    // openNURBS archives start with TCODE_COMMENTBLOCK (1) after the
+    // 32-byte banner. That word is not the TOMO payload version.
+    if bytes.starts_with(b"3D Geometry File Format ") && bytes[32..36] == 1u32.to_le_bytes() {
+        return Err(parse_err(
+            "Native Rhino 3DM (openNURBS) is unsupported. Export DXF for basic geometry or OBJ for meshes.",
+        ));
     }
     if &bytes[0..HEADER_3DM.len()] != HEADER_3DM.as_bytes() {
         return Err(parse_err("missing OpenNURBS v6 header"));
@@ -795,6 +802,17 @@ mod tests {
         let result = import_3dm(&path);
         let _ = std::fs::remove_file(&path);
         assert!(result.is_err(), "corrupted 3dm must fail CRC check");
+    }
+
+    #[test]
+    fn native_rhino_start_chunk_is_not_a_tomo_version() {
+        // First 44 bytes of a rhino3dm v6 archive (one triangle and one line).
+        let path = temp_path("native_v6");
+        let prefix = b"3D Geometry File Format       60\x01\0\0\0\x7e\0\0\0\0\0\0\0";
+        std::fs::write(&path, prefix).unwrap();
+        let error = import_3dm(&path).unwrap_err().to_string();
+        let _ = std::fs::remove_file(&path);
+        assert!(error.contains("Native Rhino 3DM (openNURBS)"), "{error}");
     }
 
     #[test]
