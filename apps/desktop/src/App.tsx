@@ -3277,6 +3277,11 @@ export default function App() {
       sourceCurve?: CurveData | null,
     ) => {
       const session = startInteractiveSession(commandName, options, targetIds, sourceCurve ?? null);
+      // Never inherit the previous command's hover direction on an elevated floor.
+      if (session.commandName === "ExtrudeCrv" && session.pickConstraint.kind === "height") {
+        hoverPointRef.current = [...session.pickConstraint.basePoint];
+        setHoverPoint(hoverPointRef.current);
+      }
       interactiveSessionRef.current = session;
       setInteractiveSession(session);
       setActivePrompt(null);
