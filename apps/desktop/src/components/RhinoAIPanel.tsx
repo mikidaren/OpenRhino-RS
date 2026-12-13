@@ -1,4 +1,4 @@
-import { asksToMove, moveHelp } from "../ai/selectedMove";
+import { asksToMove, moveHelp, moveHelpFor } from "../ai/selectedMove";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, CSSProperties } from "react";
 import {
@@ -812,8 +812,8 @@ export function RhinoAIPanel({
       setPrompt(promptSignal.prompt);
       setScript(generateRhinoAIScript(promptSignal.prompt));
       setPlanSummary(null);
-      setPlanNotes(asksToMove(promptSignal.prompt) ? [moveHelp] : []);
-      setStatus(asksToMove(promptSignal.prompt) ? moveHelp : zh ? "已按指令生成脚本 — 点击 Run 执行。" : "Script generated from command — press Run to execute.");
+      setPlanNotes([]);
+      setStatus(asksToMove(promptSignal.prompt) ? moveHelpFor(promptSignal.prompt) : zh ? "已按指令生成脚本 — 点击 Run 执行。" : "Script generated from command — press Run to execute.");
     }
     // Surface the generated preview for a new AI command invocation.
     setActiveTab("plan");
@@ -909,7 +909,8 @@ export function RhinoAIPanel({
       setMove(receipt);
       setScript([]);
       setPlanSummary(null);
-      setPlanNotes(receipt ? [] : [zh
+      const moveNote = moveHelpFor(prompt);
+      setPlanNotes(receipt ? [] : [moveNote !== moveHelp ? moveNote : zh
         ? "本地移动仅支持一个可编辑的单网格图块。例：将选中图块沿 X 轴移动 5 米。多网格图块请完整选中后用 Move。"
         : "Local Move supports one editable single-mesh block. Example: Move the selected block 5 m along X. For a multi-mesh block, select all its members and use Move."]);
       setStatus(null);

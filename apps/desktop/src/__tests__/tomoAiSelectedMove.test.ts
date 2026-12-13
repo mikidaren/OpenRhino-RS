@@ -19,3 +19,10 @@ it("does not swallow unrelated preview or visibility commands",()=>{
   expect(planTomoAiLocal("设计移动餐车").commands.length).toBeGreaterThan(0);
   expect(planTomoAiLocal("放大所选").commands).toEqual(["ZoomSelected"]);
 });
+
+it.each(["Move selected block 2 ft along X", "将选中对象沿 X 轴移动 2 英寸"])("explains unsupported imperial units without scripting: %s", prompt=>{
+  const plan=planTomoAiLocal(prompt);
+  expect(plan.commands).toEqual([]);
+  expect(plan.summary).toContain("m, mm or cm");
+  expect(plan.summary).not.toContain("cannot bind");
+});

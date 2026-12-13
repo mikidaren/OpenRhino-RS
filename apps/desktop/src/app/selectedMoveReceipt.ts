@@ -1,3 +1,4 @@
+import { formatCoordinateTriple } from "../core/measurement";
 import { prepareBlockEdit, type BlockEditContext } from "./blockTransaction";
 
 type Delta = [number, number, number];
@@ -44,10 +45,13 @@ export function prepareSelectedMove(prompt:string, read:()=>Context|null, publis
     mode:"translate",translate:delta,scale:[1,1,1],rotateDeg:[0,0,0],pivot:[0,0,0],
   });
   if (!draft.ok) return null;
+  const from = owner.insertion;
+  const to = from.map((value, i) => value + delta[i]!);
   let used = false;
   return {
     name:start.scene.sceneMeshes.find(m=>m.id===id)?.name || owner.blockName,
-    preview:["X","Y","Z"][delta.findIndex(v=>v!==0)] + " " + delta.find(v=>v!==0) + " m",
+    preview:["X","Y","Z"][delta.findIndex(v=>v!==0)] + " " + delta.find(v=>v!==0) + " m · " +
+      formatCoordinateTriple(from) + " → " + formatCoordinateTriple(to),
     cancel(){used=true;draft.cancel();},
     run(){
       if (used) return false;

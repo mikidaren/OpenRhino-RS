@@ -48,3 +48,10 @@ it.each(["change","session","lock","revision","history","cancel","curve"])("reje
   if(kind==="curve")state.curveIds=["x"];
   expect(draft?.run()).toBe(false);
 });
+
+it("disambiguates same-name blocks using the insertion, without exposing IDs",()=>{
+  const state=context();
+  const receipt=prepareSelectedMove(prompt,()=>state,()=>{throw Error("published")});
+  expect(receipt?.preview).toBe("X 5 m · (6 m, 0 m, 0 m) → (11 m, 0 m, 0 m)");
+  expect(prepareSelectedMove("Move selected block 2 ft along X",()=>state,()=>{})).toBeNull();
+});
