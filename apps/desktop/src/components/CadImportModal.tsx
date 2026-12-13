@@ -211,6 +211,9 @@ export function CadImportModal({
   const isZh = !!zh;
   const selectedSet = new Set(selectedLayerNames);
   const dwg = dwgInfo;
+  const blockNotice = isZh
+    ? "块参照会展开为独立对象，不保留共享块定义。修改一处不会同步到其他位置。"
+    : "Block references become independent objects. The shared definition is not retained, so edits affect only one instance.";
 
   const header = (titleZh: string, titleEn: string, subtitle: string) => (
     <div
@@ -282,6 +285,7 @@ export function CadImportModal({
 
   /* ----- DXF layer-picker mode ----- */
   if (parsedDoc) {
+    const hasInserts = parsedDoc.entityBreakdown.INSERT > 0;
     const assumesMeters = !needsUnit && unitScale === "auto" && parsedDoc.unitLabel === "Unitless";
     return (
       <div style={overlayStyle} role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -308,11 +312,11 @@ export function CadImportModal({
             <Stat label={isZh ? "单位" : "Units"} value={parsedDoc.unitLabel} />
             <Stat label={isZh ? "图元" : "Entities"} value={String(parsedDoc.entityCount)} />
             <Stat label={isZh ? "图层" : "Layers"} value={String(parsedDoc.layers.length)} />
-            <Stat label={isZh ? "块" : "Blocks"} value={String(parsedDoc.blocksCount)} />
+            <Stat label={isZh ? "源文件块定义" : "Source blocks"} value={String(parsedDoc.blocksCount)} />
           </div>
 
           {/* Show current settings, not just the initial suggestions. */}
-          {(parsedDoc.bounds.isGeoreferenced || needsUnit || assumesMeters) && (
+          {(parsedDoc.bounds.isGeoreferenced || needsUnit || assumesMeters || hasInserts) && (
             <div
               style={{
                 display: "flex",
@@ -335,6 +339,7 @@ export function CadImportModal({
                     ? (isZh ? "坐标较大，导入时将归零到原点。" : "Large coordinates. Center to Origin is on.")
                     : (isZh ? "坐标较大，已关闭归零，图形可能远离原点。" : "Center to Origin is off. Objects may be far from the origin.")}</div>
                 )}
+                {hasInserts && <div>{blockNotice}</div>}
                 {needsUnit && (
                   <div>{isZh
                     ? "文件没有单位。请先选择原图单位：毫米选 mm → m，米选 m → m。"
@@ -673,8 +678,9 @@ export function CadImportModal({
               <FileCode2 size={18} style={{ flexShrink: 0, color: "#7fb7ea", marginTop: 1 }} />
               <span style={{ fontSize: 12, lineHeight: 1.65, color: "#b8cde3" }}>
                 {isZh
-                  ? "提示：TOMO3D 的纯 Rust CAD 引擎原生支持 .dxf（R12–R2018+），完整保留图层、块、圆弧、样条曲线与 3DFace！请在 AutoCAD 中将此 .dwg 另存为 .dxf 后重试（Desktop 端亦可借助 ODA / LibreDWG 转换）。"
-                  : "Tip: TOMO3D's pure-Rust CAD engine opens .dxf (R12–R2018+) natively with full layers, blocks, arcs, splines and 3DFaces! Save this .dwg as .dxf in AutoCAD and retry (Desktop can also convert via ODA / LibreDWG)."}
+                  ? "请将 DWG 另存为 ASCII DXF，再导入并核对原图单位。"
+                  : "Save the DWG as an ASCII DXF, then check the source units on import. "}
+                {blockNotice}
               </span>
             </div>
           </div>
