@@ -16,8 +16,12 @@ type Props = {
   onTrace: (image: ReferenceImage) => void;
 };
 
+function referenceSpan(image: ReferenceImage, a: Pixel, b: Pixel): number {
+  return Math.hypot((b.u - a.u) * image.width, (b.v - a.v) * image.height);
+}
+
 export function calibrateReference(image: ReferenceImage, a: Pixel, b: Pixel, distance: number, anchor?: readonly [number, number]): ReferenceImage | null {
-  const span = Math.hypot((b.u - a.u) * image.width, (b.v - a.v) * image.height);
+  const span = referenceSpan(image, a, b);
   const scale = distance / span;
   const width = image.width * scale;
   const height = image.height * scale;
@@ -132,6 +136,11 @@ function ReferenceEditor({ image, zh, onChange, onRemove, onTrace }: {
         {marks.map((mark, i) => <span key={i} style={{ left: (image.flipHorizontal ? 1 - mark.u : mark.u) * 100 + "%", top: mark.v * 100 + "%" }}>{i + 1}</span>)}
       </div>
       </div>
+      {marks.length === 2 && <p role="status">
+        <strong>{tx("当前两点距离（米）", "Current distance (m)")}: {Number(referenceSpan(image, marks[0], marks[1]).toPrecision(7))}</strong><br/>
+        {tx("按当前底图尺寸量取图面直线距离。仅取点不会改图，点击应用才会定标。",
+          "Straight-line distance at the current sheet size. Picking does not change the image. Apply to calibrate.")}
+      </p>}
       <label><input type="checkbox" checked={register} onChange={e => { setRegister(e.target.checked); setError(false); }} />
         {tx("将第 1 点对齐到指定坐标", "Align mark 1 to drawing coordinates")}</label>
       {register && <fieldset>
