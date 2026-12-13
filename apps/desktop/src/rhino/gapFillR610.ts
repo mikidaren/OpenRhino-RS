@@ -17,7 +17,7 @@ import { projectFrame } from "./projectFrame";
 import { projectMeshPolyline } from "../core/geometry/projectMeshPolyline";
 import { circularSamples } from "./circularSamples";
 import { curveChain } from "./selChain";
-import type { CameraPreset, CurveData, DisplayMode, TriMeshData, Vec3, ViewportLayout } from "../types/blueprint";
+import type { CameraPreset, RhinoUnitSystem, CurveData, DisplayMode, TriMeshData, Vec3, ViewportLayout } from "../types/blueprint";
 import type { LayerState, Pt } from "../app/types";
 import type { DraftingAnnotation } from "../viewport/drafting";
 import type { SceneLight } from "../viewport/lights";
@@ -39,6 +39,7 @@ type CurveSource = CurveData[] | (() => CurveData[]);
 type StringListSource = string[] | (() => string[]);
 
 export interface GapFillR610Ctx {
+  getModelUnits?: () => RhinoUnitSystem | undefined;
   options?: Record<string, string>;
   meshes?: MeshSource;
   selectedMeshes?: MeshSource;
@@ -3357,7 +3358,7 @@ export function executeGapFillR610Command(cmdLower: string, rawArgs: string, ctx
       }
       let result: ReturnType<typeof planarOffset>;
       try {
-        result = planarOffset(source, c.raw);
+        result = planarOffset(source, c.raw, ctx.getModelUnits?.());
       } catch (error) {
         return done(c, "error", "Offset: " + (error instanceof Error ? error.message : "invalid geometry."));
       }

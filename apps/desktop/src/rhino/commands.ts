@@ -209,7 +209,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({
     name: "Offset", aliases: ["OffsetCrv"], category: "Curve",
     summary: "Offset one open or strictly convex closed horizontal polyline",
-    prompt: "Open or strictly convex closed XY polyline. Distance=250mm left (CCW inward, CW outward); negative right. Units required.",
+    prompt: "Open or strictly convex closed XY polyline. Distance=250mm left (CCW inward, CW outward); negative right. Bare distances use document units.",
     options: [opt("Distance", "string", "")],
   }),
   c({

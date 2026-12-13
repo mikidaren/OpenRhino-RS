@@ -1,6 +1,6 @@
 import { evaluateV9Node } from "../core/blueprint/v9Eval";
 import { parseModelLength } from "../core/measurement";
-import type { CurveData, Vec3 } from "../types/blueprint";
+import type { CurveData, RhinoUnitSystem, Vec3 } from "../types/blueprint";
 
 const eps = 1e-9; // metres
 const length = (a: Vec3,b: Vec3) => Math.hypot(b.x-a.x,b.y-a.y);
@@ -77,13 +77,17 @@ export function openOffset(curve: CurveData, raw: string) {
   return planarOffset(curve,raw);
 }
 
-/** Signed planar offset; R610 does not expose document units. Never interpret
- * a unitless value as metres. Retain only one-to-one, non-folding miters. */
-export function planarOffset(curve: CurveData, raw: string) {
-  const value=/^(?:Distance\s*=\s*)?(.+(?:mm|cm|m|ft|in))$/i.exec(raw.trim())?.[1];
-  const distance=value ? parseModelLength(value) : null;
+/** Signed planar offset. A caller without a validated document unit must
+ * provide a suffix rather than silently interpreting a bare value as metres. */
+export function planarOffset(curve: CurveData, raw: string, units?: RhinoUnitSystem) {
+  const value=raw.trim().replace(/^Distance\s*=\s*/i,"");
+  const validUnit=units==="m" || units==="mm" || units==="cm" || units==="ft" || units==="in";
+  if (!validUnit && !/(?:mm|cm|m|ft|in)$/i.test(value)) {
+    throw Error("Specify a distance with units, e.g. Distance=250mm (left) or -250mm (right).");
+  }
+  const distance=parseModelLength(value, units);
   if (distance===null || Math.abs(distance)<=eps) {
-    throw Error("Specify a nonzero distance with units, e.g. Distance=250mm (left) or -250mm (right).");
+    throw Error("Specify a nonzero distance with units or in document units.");
   }
   let pts=curve.points;
   if(curve.closed && pts.length>3){
