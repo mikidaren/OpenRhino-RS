@@ -672,11 +672,11 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "InsertEdge", aliases: ["InsertSubDEdge"], category: "SubD",
-    summary: "Insert a full proportional ring across picked SubD quad edges",
-    prompt: "InsertEdge — select one SubD seed edge; Ring / Full / Proportional",
+    summary: "Insert edges across one complete SubD quad ring",
+    prompt: "InsertEdge — select one seed or full ring; Offset=.5 or OffsetMode=Absolute Offset=100mm",
     options: [
       opt("Type", "string", "Ring"), opt("Mode", "string", "Full"),
-      opt("OffsetMode", "string", "Proportional"), opt("Offset", "number", "0.5"),
+      opt("OffsetMode", "string", "Proportional"), opt("Offset", "number", ""),
     ],
   }),
   c({
