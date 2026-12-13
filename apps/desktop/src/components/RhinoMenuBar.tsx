@@ -30,6 +30,7 @@ interface MenuItemSpec {
   command?: string;
   action?: MenuAction;
   shortcut?: string;
+  hint?: { en: string; zh: string };
   divider?: boolean;
   /** Inline disclosure drawer grouping (File, Drafting, Render). */
   group?:
@@ -69,7 +70,13 @@ const MENUS: MenuSpec[] = [
       { en: "Export OBJ", zh: "导出 OBJ", command: "ExportOBJ", group: "export" },
       { en: "Export STL", zh: "导出 STL", command: "ExportSTL", group: "export" },
       { en: "Export IGES", zh: "导出 IGES", command: "ExportIGES", group: "export" },
-      { en: "Export DXF", zh: "导出 DXF", command: "ExportDXF", group: "export" },
+      {
+        en: "DXF R12 · Selection first", zh: "DXF R12 · 优先导出选中几何", command: "ExportDXF", group: "export",
+        hint: {
+          en: "Export selected geometry, or document geometry if none is selected. Curves become polylines. No text.",
+          zh: "有选中几何时仅导出选中部分，否则导出文档几何。曲线转为折线，不含文字。",
+        },
+      },
       { en: "Export glTF", zh: "导出 glTF", command: "ExportGLTF", group: "export" },
       { en: "Export GLB", zh: "导出 GLB", command: "ExportGLB", group: "export" },
       { en: "Export PLY", zh: "导出 PLY", command: "ExportPLY", group: "export" },
@@ -79,7 +86,13 @@ const MENUS: MenuSpec[] = [
       { en: "Import DXF", zh: "导入 DXF", command: "ImportDXF", group: "import" },
       { en: "Import PLY", zh: "导入 PLY", command: "ImportPLY", group: "import" },
       { en: "Import CAD (.dxf / .dwg)…", zh: "导入 CAD (.dxf / .dwg)…", action: "importCad", group: "import" },
-      { en: "Export CAD (.dxf)…", zh: "导出 CAD (.dxf)…", action: "exportCad", group: "export" },
+      {
+        en: "DXF · Full drawing + text", zh: "DXF · 导出全图（含文字）", action: "exportCad", group: "export",
+        hint: {
+          en: "Export the whole drawing, including text, regardless of selection. For selection only, run ExportCAD SelectedOnly=Yes.",
+          zh: "无论是否选中对象，均导出全图及文字。只导出选中几何可用 ExportCAD SelectedOnly=Yes。",
+        },
+      },
       { en: "", zh: "", divider: true },
       { en: "Options…", zh: "选项…", action: "options", shortcut: "Ctrl+," },
     ],
@@ -564,6 +577,7 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
       key={`${item.en}-${item.command ?? item.action ?? ""}`}
       type="button"
       role={itemRole(item)}
+      title={item.hint?.[lang === "zh-CN" ? "zh" : "en"]}
       aria-checked={itemRole(item) === "menuitem" ? undefined : isChecked(item)}
       className="rhino-menu__item"
       aria-label={compact ? (lang === "zh-CN" ? item.zh : item.en) : undefined}
