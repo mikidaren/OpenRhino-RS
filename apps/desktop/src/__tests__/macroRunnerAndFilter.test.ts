@@ -385,3 +385,21 @@ describe("App wiring", () => {
     expect(appSource).toContain("<SelectionFilterBar");
   });
 });
+
+describe("RhinoStatusBar document unit display", () => {
+  it("converts the same metre coordinate and grid step to the chosen doc unit", () => {
+    const p = statusBarProps({
+      cursorPos: [3.9, -0.002, 0],
+      aids: { ...DEFAULT_AIDS, gridSnap: true, gridSnapStep: 0.3 },
+    });
+    const mm = renderToStaticMarkup(createElement(RhinoStatusBar, { ...p, units: "mm" }));
+    const metres = renderToStaticMarkup(createElement(RhinoStatusBar, { ...p, units: "m" }));
+    expect(mm).toContain("3900.00 mm");
+    expect(mm).toContain("-2.00 mm");
+    expect(mm).toContain("300 mm");
+    expect(metres).toContain("3.90 m");
+    expect(metres).toContain("0.3 m");
+    expect(metres).toContain('title="Model units: m">m</span>');
+    expect(p.cursorPos).toEqual([3.9, -0.002, 0]);
+  });
+});
