@@ -4088,7 +4088,13 @@ export default function App() {
               const layers = [...layersRef.current];
               for (const name of names) {
                 const current = layers.find(l=>l.name===name);
-                if (current?.layerHidden || current?.layerLocked) throw Error("Destination layer unavailable");
+                if (current?.layerHidden || current?.layerLocked) {
+                  const both = current.layerHidden && current.layerLocked;
+                  const state = both ? "已隐藏且已锁定" : current.layerHidden ? "已隐藏" : "已锁定";
+                  const action = both ? "显示并解锁" : current.layerHidden ? "显示" : "解锁";
+                  const remedy = both ? "Show and unlock" : current.layerHidden ? "Show" : "Unlock";
+                  throw Error(`目标图层「${name}」${state}，请${action}后重试。 / ${remedy} destination layer “${name}” and retry.`);
+                }
                 if (!current) layers.push({name,color:[170,175,182]});
               }
               if (!window.confirm("Rhino 3DM · Line, Polyline and Mesh only / 仅导入直线、折线、网格与图层名称。"+
