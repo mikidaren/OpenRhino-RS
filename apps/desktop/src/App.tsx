@@ -4559,6 +4559,7 @@ export default function App() {
           const snapshot = sceneMeshesRef.current;
           const picks = nativeSubDSelectionRef.current;
           const original = isSoftCreaseEdit(name) ? new Map(source) : source;
+          const archSnapshot = archPropsMapRef.current;
           const controller = isSoftCreaseEdit(name) ? new AbortController() : null;
           const edit = controller
             ? await (async () => {
@@ -4572,7 +4573,7 @@ export default function App() {
                 if (softCreaseAbort.current === controller) softCreaseAbort.current = null;
               }
             })()
-            : await stageNativeSubDEdit(name, options, entries, source, snapshot, rhinoOptionsRef.current.units);
+            : await stageNativeSubDEdit(name, options, entries, source, snapshot, rhinoOptionsRef.current.units, archSnapshot);
           if (!edit || controller?.signal.aborted) return;
           if (controller && (snapshot !== sceneMeshesRef.current || source.size !== original.size ||
               [...original].some(([id,cage]) => source.get(id) !== cage) ||
@@ -4584,7 +4585,7 @@ export default function App() {
           }
           if (!edit.ok) { log("info", edit.message); return; }
           if ((name==="Slide" || name==="InsertEdge" || name==="Stitch") && (picks!==nativeSubDSelectionRef.current || snapshot!==sceneMeshesRef.current ||
-              entries.some(p=>!liveChainCage(p.meshId)))) {
+              (name==="Stitch" && archSnapshot!==archPropsMapRef.current) || entries.some(p=>!liveChainCage(p.meshId)))) {
             log("info",name+": selection or scene changed. Select again."); return;
           }
           if (source !== subdCagesRef.current) {
