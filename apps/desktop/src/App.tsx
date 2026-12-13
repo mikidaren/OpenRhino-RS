@@ -264,6 +264,7 @@ import {
   rgbCss,
   uid,
 } from "./app/sceneHelpers";
+import { updateMeshIds } from "./viewport/selectionGesture";
 import { SubDChainSession } from "./app/subdChainSession";
 import { hasNativeFillOptions, isNativeSubDEdit, isSoftCreaseEdit, stageNativeSubDEdit } from "./app/nativeSubDEdit";
 const ShortcutsPanel = lazy(() => import("./app/ShortcutsPanel"));
@@ -10041,24 +10042,8 @@ export default function App() {
         groupEditCtxRef.current,
       );
       const knownCurveIds = new Set(sceneCurvesRef.current.map((c) => c.id ?? ""));
-      const valid = expanded.filter(
-        (id) => !knownCurveIds.has(id) && !locked.has(id) && !deleted.has(id),
-      );
-      const prevSelected = selectedMeshIdsRef.current;
-      let nextSelected: string[];
-      if (mode === "replace") nextSelected = valid;
-      else if (mode === "add") nextSelected = Array.from(new Set([...prevSelected, ...valid]));
-      else if (mode === "toggle") {
-        const set = new Set(prevSelected);
-        for (const id of valid) {
-          if (set.has(id)) set.delete(id);
-          else set.add(id);
-        }
-        nextSelected = Array.from(set);
-      } else {
-        const remove = new Set(valid);
-        nextSelected = prevSelected.filter((id) => !remove.has(id));
-      }
+      const nextSelected = updateMeshIds(selectedMeshIdsRef.current, expanded, mode,
+        locked, new Set(hiddenMeshIdsRef.current), deleted, knownCurveIds);
       selectedMeshIdsRef.current = nextSelected;
       setSelectedMeshIds(nextSelected);
       /* Rhino verb-noun post-selection: keep the active session's targets in sync. */

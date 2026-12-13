@@ -1,0 +1,66 @@
+import * as THREE from "three";
+import type { MarqueeMeshLike,MarqueeRect } from "./marqueeSelect";
+import type { PaneRect } from "./osnap";
+
+/** Clip only ambiguous crossing triangles. This also detects a small marquee
+ * entirely inside a large glass pane, or one straddling the camera near plane. */
+function crosses(a:THREE.Vector3,b:THREE.Vector3,c:THREE.Vector3,planes:THREE.Plane[]) {
+  let points=[a,b,c];
+  for (const plane of planes) {
+    if (points.every(p=>plane.distanceToPoint(p)>=0)) continue;
+    const clipped:THREE.Vector3[]=[];
+    let prev=points[points.length-1]!,d0=plane.distanceToPoint(prev);
+    for (const next of points) {
+      const d1=plane.distanceToPoint(next);
+      if ((d0<0)!==(d1<0)) clipped.push(prev.clone().lerp(next,d0/(d0-d1)));
+      if (d1>=0) clipped.push(next);
+      prev=next; d0=d1;
+    }
+    if (!clipped.length) return false;
+    points=clipped;
+  }
+  return true;
+}
+
+/** Construct a cropped camera frustum once per release. Its planes are
+ * transformed into object coordinates; the existing scene buffers stay intact. */
+export function meshMarqueeTest(camera:THREE.Camera,pane:PaneRect,r:MarqueeRect) {
+  const w=r.right-r.left,h=r.bottom-r.top;
+  if (w<=0 || h<=0 || pane.width<=0 || pane.height<=0) return ()=>false;
+  const view=new THREE.Matrix4().set(
+    pane.width/w,0,0,(pane.width+2*pane.left-r.left-r.right)/w,
+    0,pane.height/h,0,(r.top+r.bottom-pane.height-2*pane.top)/h,
+    0,0,1,0, 0,0,0,1,
+  ).multiply(camera.projectionMatrix).multiply(camera.matrixWorldInverse);
+  const matrix=new THREE.Matrix4(),frustum=new THREE.Frustum();
+  const a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3();
+  return ({object,box}:MarqueeMeshLike)=>{
+    if (!object.visible || box.isEmpty()) return false;
+    object.updateWorldMatrix(true,false);
+    frustum.setFromProjectionMatrix(matrix.multiplyMatrices(view,object.matrixWorld));
+    if (!frustum.intersectsBox(box)) return false;
+    const inside=frustum.planes.every(p=>p.distanceToPoint(a.set(
+      p.normal.x>=0 ? box.min.x : box.max.x,
+      p.normal.y>=0 ? box.min.y : box.max.y,
+      p.normal.z>=0 ? box.min.z : box.max.z,
+    ))>=0);
+    if (inside) return true;
+    if (!(object instanceof THREE.Mesh)) return !r.windowSelect;
+    const geo=object.geometry as THREE.BufferGeometry;
+    const pos=geo.getAttribute("position"),index=geo.index;
+    if (!pos) return false;
+    const length=index?.count ?? pos.count;
+    const load=(out:THREE.Vector3,i:number)=>out.fromBufferAttribute(pos,index?index.getX(i):i);
+    for (let i=0;i+2<length;i+=3) {
+      load(a,i); load(b,i+1); load(c,i+2);
+      if (r.windowSelect) {
+        if (!frustum.containsPoint(a) || !frustum.containsPoint(b) || !frustum.containsPoint(c)) return false;
+      } else {
+        if (frustum.containsPoint(a) || frustum.containsPoint(b) || frustum.containsPoint(c)) return true;
+        if (frustum.planes.some(p=>p.distanceToPoint(a)<0 && p.distanceToPoint(b)<0 && p.distanceToPoint(c)<0)) continue;
+        if (crosses(a,b,c,frustum.planes)) return true;
+      }
+    }
+    return r.windowSelect && length>=3;
+  };
+}
