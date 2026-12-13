@@ -455,6 +455,7 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
   const [openId, setOpenId] = useState<string | null>(null);
   const [productUpdatesOpenRequest, setProductUpdatesOpenRequest] = useState(0);
   const [menuAnchor, setMenuAnchor] = useState<{ id: string; top: number; left: number } | null>(null);
+  const [drawerTop, setDrawerTop] = useState(0);
   const [openGroup, setOpenGroup] = useState<MenuGroup | null>(null);
   const barRef = useRef<HTMLDivElement | null>(null);
 
@@ -558,20 +559,21 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
     return action === "blueprint" && Boolean(blueprintOpen);
   };
 
-  const renderItem = (item: MenuItemSpec, indented = false): JSX.Element => (
+  const renderItem = (item: MenuItemSpec, indented = false, compact = false): JSX.Element => (
     <button
       key={`${item.en}-${item.command ?? item.action ?? ""}`}
       type="button"
       role={itemRole(item)}
       aria-checked={itemRole(item) === "menuitem" ? undefined : isChecked(item)}
       className="rhino-menu__item"
-      style={indented ? { paddingLeft: 26 } : undefined}
+      aria-label={compact ? (lang === "zh-CN" ? item.zh : item.en) : undefined}
+      style={compact ? { paddingInline: 4, minWidth: 0, justifyContent: "center" } : indented ? { paddingLeft: 26 } : undefined}
       onClick={() => activate(item)}
     >
-      <span className="rhino-menu__item-check" aria-hidden="true">
+      {!compact && <span className="rhino-menu__item-check" aria-hidden="true">
         {isChecked(item) ? "✓" : ""}
-      </span>
-      <span className="rhino-menu__item-label">{lang === "zh-CN" ? item.zh : item.en}</span>
+      </span>}
+      <span className="rhino-menu__item-label">{compact ? item.en.slice("Export ".length) : lang === "zh-CN" ? item.zh : item.en}</span>
       {item.shortcut && <span className="rhino-menu__item-shortcut">{item.shortcut}</span>}
     </button>
   );
@@ -579,6 +581,7 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
   const renderGroup = (group: MenuGroup, members: MenuItemSpec[], menuId: string): JSX.Element[] => {
     const isOpen = openGroup === group;
     const label = GROUP_LABELS[group][lang === "zh-CN" ? "zh" : "en"];
+    const back = isOpen && menuId === "File";
     return [
       <button
         key={`group-${menuId}-${group}`}
@@ -587,19 +590,32 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
         aria-haspopup="menu"
         aria-expanded={isOpen}
         className={`rhino-menu__item rhino-menu__item--group${isOpen ? " is-open" : ""}`}
-        onClick={() => setOpenGroup(isOpen ? null : group)}
+        onClick={() => {
+          if (!isOpen && menuId === "File") {
+            const bottom = document.querySelector(".command-bar__row")?.getBoundingClientRect().bottom ?? 0;
+            setDrawerTop(bottom > 0 && bottom < window.innerHeight / 2 ? bottom + 2 : 0);
+          }
+          setOpenGroup(isOpen ? null : group);
+        }}
       >
-        <span className="rhino-menu__item-check" aria-hidden="true" />
+        <span className="rhino-menu__item-check" aria-hidden="true">{back ? "‹" : ""}</span>
         <span className="rhino-menu__item-label">{label}</span>
         <span
           className="rhino-menu__item-shortcut"
           aria-hidden="true"
-          style={{ display: "inline-block", transform: isOpen ? "rotate(90deg)" : "none" }}
+          style={{ display: "inline-block", transform: isOpen && !back ? "rotate(90deg)" : "none" }}
         >
-          ▸
+          {back ? (lang === "zh-CN" ? "返回" : "Back") : "▸"}
         </span>
       </button>,
-      ...(isOpen ? members.map((member) => renderItem(member, true)) : []),
+      ...(isOpen && menuId === "File" && group === "export" ? [
+        <div key="export-formats" role="group" aria-label={label}
+          style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", paddingLeft: 16 }}>
+          {members.map(member => /^Export [a-zA-Z0-9]+$/.test(member.en) && member.command
+            ? renderItem(member, false, true)
+            : <div key={member.en} style={{ gridColumn: "1 / -1" }}>{renderItem(member)}</div>)}
+        </div>,
+      ] : isOpen ? members.map((member) => renderItem(member, true)) : []),
     ];
   };
 
@@ -620,6 +636,7 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
         const open = openId === menu.id;
         const label = lang === "zh-CN" ? menu.zh : menu.en;
         const entries = open ? buildMenuEntries(menu) : [];
+        const drawer = menu.id === "File" && (openGroup === "import" || openGroup === "export");
         return (
           <div key={menu.id} className="rhino-menu"
             onKeyDown={(e) => {
@@ -660,13 +677,14 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
                 aria-label={label}
                 style={{
                   ...(menuAnchor?.id === menu.id
-                    ? { position: "fixed" as const, top: menuAnchor.top, left: menuAnchor.left }
+                    ? { position: "fixed" as const, top: drawer ? Math.max(drawerTop, menuAnchor.top) : menuAnchor.top, left: menuAnchor.left }
                     : null),
                   maxHeight: "min(70vh, 560px)",
                   overflowY: "auto" as const,
                 }}
               >
                 {entries.map((entry) => {
+                  if (drawer && (entry.kind !== "group" || entry.group !== openGroup)) return null;
                   if (entry.kind === "divider") {
                     return (
                       <div
