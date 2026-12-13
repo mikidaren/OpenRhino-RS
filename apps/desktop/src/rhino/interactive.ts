@@ -1,6 +1,6 @@
 import { scaledOrientation } from "./scale1dNormals";
 import { cellOffsets, finishCell, pickCell, textCell, type UnitCell } from "./unitCell";
-import { rotateCurve, scaleCurve, translateCurve, unsupportedScale2D } from "./translateCurves";
+import { mirrorCurve, rotateCurve, scaleCurve, translateCurve, unsupportedScale2D } from "./translateCurves";
 import { changeChamfer, finishChamfer, previewChamfer, type ChamferEdit } from "./chamferCommand";
 import { changeFillet, finishFillet, previewFillet, type FilletEdit } from "./filletCommand";
 import { polarCurve, polarTransforms } from "./polarCopies";
@@ -1036,6 +1036,10 @@ export function computeInteractivePreview(
     case "Mirror": {
       if (!p0) break;
       const nrm = mirrorNormalFrom(p0, cursor);
+      const ids = new Set(session.selectedTargetIds);
+      for (const curve of allCurves) {
+        if (curve.id && ids.has(curve.id)) out.curves.push(mirrorCurve(curve,p0,nrm));
+      }
       for (const m of targetMeshes(session, allMeshes)) {
         out.meshes.push(previewGhostMesh(transformMeshLocal(m, { mirrorNormal: nrm, pivot: p0 })));
       }
