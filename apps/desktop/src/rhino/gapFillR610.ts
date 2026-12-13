@@ -2570,23 +2570,11 @@ function planeFromOpts(c: NormCtx): { point: P3; normal: P3 } {
   return { point, normal };
 }
 function handleSplitCmd(c: NormCtx): true {
-  const meshes = targetMeshes(c);
-  const m = meshes[0] ?? firstTargetMesh(c);
-  if (!m) return done(c, "error", "Split: select a mesh to split with a plane.");
-  const { point, normal } = planeFromOpts(c);
-  const posSide: Array<[P3, P3, P3]> = [];
-  const negSide: Array<[P3, P3, P3]> = [];
-  for (const t of triList(m)) {
-    if (dot(sub(triCentroid(t), point), normal) >= 0) posSide.push(t);
-    else negSide.push(t);
-  }
-  const made: TriMeshData[] = [];
-  if (posSide.length > 0) made.push(soupMesh(`${m.name} Part A`, posSide, m.layer, m.color));
-  if (negSide.length > 0) made.push(soupMesh(`${m.name} Part B`, negSide, m.layer, m.color));
-  if (made.length < 2) return done(c, "error", `Split: the plane misses “${m.name}” (all faces on one side) — move the cursor/Point onto the mesh.`);
-  c.removeMeshes([m.id]);
-  c.addMeshes(made, "Split");
-  return done(c, "result", `Split: “${m.name}” split by the plane through (${fmt(point[0])}, ${fmt(point[1])}, ${fmt(point[2])}) into ${made.length} meshes (${posSide.length} + ${negSide.length} faces).`);
+  // This compatibility adapter cannot verify document ownership or atomically
+  // replace one mesh with two. Never delete a mesh or classify whole triangles here.
+  if (c.selectedMeshIds().length !== 1 || c.selectedCurveIds().length)
+    return done(c, "error", "Split: select exactly one standalone document mesh. No objects changed.");
+  return done(c, "error", "Split: safe plane splitting is unavailable in this command adapter. No objects changed.");
 }
 function handleSplitDisjoint(c: NormCtx): true {
   const m = needMesh(c, "SplitDisjointMesh");
