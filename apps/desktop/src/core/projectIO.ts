@@ -1093,6 +1093,15 @@ export function deserializeOpenRhinoProject(raw: string): OpenRhinoDeserializeRe
       return { ok: false, error: "Project file must contain a JSON object." };
     }
 
+    // Missing units are legacy-compatible. An explicit unknown unit must not
+    // display as metres and then be saved again as the unsupported value.
+    const options = parsed["options"];
+    if (isRecord(options) && "units" in options) {
+      const units: Record<RhinoOptionsState["units"], true> = { mm: true, cm: true, m: true, ft: true, in: true };
+      if (typeof options.units !== "string" || !Object.prototype.hasOwnProperty.call(units, options.units)) {
+        return { ok: false, error: "Invalid options.units: expected mm, cm, m, ft or in." };
+      }
+    }
     const app = parsed["app"];
     const schemaVersion = schemaVersionNumber(parsed["schemaVersion"]);
 
