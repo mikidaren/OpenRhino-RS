@@ -71,10 +71,10 @@ function ReferenceEditor({ image, zh, onChange, onRemove, onTrace }: {
   const [register, setRegister] = useState(false);
   const [datum, setDatum] = useState(["0", "0"]);
   const axes = image.plane === "top" ? ["X", "Y"] : image.plane === "front" ? ["X", "Z"] : ["Y", "Z"];
-  const begin = () => { setRegister(false); setDatum(["0", "0"]); setPicking(!picking); setMarks([]); setError(false); };
+  const begin = () => { setRegister(false); setDatum(["0", "0"]); setPicking(!picking); setMarks([]); setDistance(""); setError(false); };
   return <>
     <div className="ref-row">
-      <label>{tx("平面", "Plane")} <select value={image.plane} onChange={e => { setRegister(false); setDatum(["0", "0"]); setMarks([]); onChange({ ...image, plane: e.target.value as ReferenceImagePlane }); }}>
+      <label>{tx("平面", "Plane")} <select value={image.plane} onChange={e => { setRegister(false); setDatum(["0", "0"]); setMarks([]); setDistance(""); onChange({ ...image, plane: e.target.value as ReferenceImagePlane }); }}>
         <option value="top">{tx("顶视 XY", "Top XY")}</option>
         <option value="front">{tx("前视 XZ", "Front XZ")}</option>
         <option value="right">{tx("右视 YZ", "Right YZ")}</option>
@@ -85,7 +85,7 @@ function ReferenceEditor({ image, zh, onChange, onRemove, onTrace }: {
       <label><input type="checkbox" checked={image.visible} onChange={e => onChange({ ...image, visible: e.target.checked })} /> {tx("显示", "Visible")}</label>
       <label>{tx("不透明度", "Opacity")} <input type="range" min="0" max="1" step="0.05" value={image.opacity} onChange={e => onChange({ ...image, opacity: Number(e.target.value) })} /></label>
     </div>
-    <label><input type="checkbox" checked={Boolean(image.flipHorizontal)} onChange={e => { onChange({ ...image, flipHorizontal: e.target.checked }); setMarks([]); }} /> {tx("水平翻转", "Flip horizontally")}</label>
+    <label><input type="checkbox" checked={Boolean(image.flipHorizontal)} onChange={e => { onChange({ ...image, flipHorizontal: e.target.checked }); setMarks([]); setDistance(""); }} /> {tx("水平翻转", "Flip horizontally")}</label>
     <fieldset>
       <legend>{tx("底图中心坐标（米）", "Reference center (m)")}</legend>
       {(["x", "y", "z"] as const).map(axis => <label key={axis}>{axis.toUpperCase()}
@@ -99,7 +99,7 @@ function ReferenceEditor({ image, zh, onChange, onRemove, onTrace }: {
       <button type="button" onClick={begin}>{picking ? tx("取消定标", "Cancel calibration") : tx("两点定标", "Calibrate from two points")}</button>
     </div>
     {picking && <div className="ref-calibrate">
-      <p>{tx("在预览中点选同一段已知长度的两端（例如比例尺）。", "Click both ends of a known length on the preview, such as the scale bar.")}</p>
+      <p>{tx("点选已知长度的两端。没有标尺或已知尺寸？取消定标，保留当前坐标和尺寸。", "Pick both ends of a known length. No scale or known dimension? Cancel to keep current coordinates and size.")}</p>
       <label>{tx("放大预览", "Preview zoom")} <input type="range" min="1" max="6" step="1" value={zoom} onChange={e => setZoom(Number(e.target.value))} /> {zoom}×</label>
       <div className="ref-preview-scroll">
       <div className="ref-preview" style={{ width: zoom * 100 + "%" }}>
@@ -107,6 +107,7 @@ function ReferenceEditor({ image, zh, onChange, onRemove, onTrace }: {
           const rect = e.currentTarget.getBoundingClientRect();
           const u = (e.clientX - rect.left) / rect.width;
           const mark = { u: image.flipHorizontal ? 1 - u : u, v: (e.clientY - rect.top) / rect.height };
+          if (marks.length >= 2) setDistance("");
           setMarks(m => m.length >= 2 ? [mark] : [...m, mark]);
           setError(false);
         }} />
