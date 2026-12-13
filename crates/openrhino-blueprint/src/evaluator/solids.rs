@@ -102,12 +102,26 @@ impl<'a> Evaluator<'a> {
             }
             "solid.extrude" => {
                 let input = self.resolve_input(node, "curve");
-                let mesh_kind = match &input {
-                    PinValue::Geometry(_) => Some("Geometry"),
-                    PinValue::GeometryList(_) => Some("GeometryList"),
+                // Do not use curve_from_pin's permissive first-item coercion
+                // here: this command accepts exactly one Curve, as on Web.
+                let rejection = match &input {
+                    PinValue::CurveList(_) => Some((
+                        "warning",
+                        "CurveList input is not supported (expected a single Curve). Connect the desired source curve directly before collecting, or use a separate Extrude for each profile; no geometry was produced.".to_string(),
+                    )),
+                    PinValue::Geometry(_) | PinValue::GeometryList(_) => {
+                        let kind = if matches!(&input, PinValue::Geometry(_)) {
+                            "Geometry"
+                        } else {
+                            "GeometryList"
+                        };
+                        Some(("error", format!(
+                            "expected a Curve input but received {kind} (mesh Geometry). Connect a Curve (or a Move of a Curve) instead; no geometry was produced."
+                        )))
+                    }
                     _ => None,
                 };
-                if let Some(kind) = mesh_kind {
+                if let Some((severity, reason)) = rejection {
                     let route = match self.incoming.get(&(node.id.clone(), "curve".into())) {
                         Some(wire) => format!(
                             "Wire {}: {}.{} → {}.curve",
@@ -117,10 +131,8 @@ impl<'a> Evaluator<'a> {
                     };
                     self.diagnose(
                         Some(node.id.as_str()),
-                        "error",
-                        format!(
-                            "{route}. solid.extrude: expected a Curve input but received {kind} (mesh Geometry). Connect a Curve (or a Move of a Curve) instead; no geometry was produced."
-                        ),
+                        severity,
+                        format!("{route}. solid.extrude: {reason}"),
                     );
                     return Some(vec![("geometry".to_string(), PinValue::Geometry(TriMesh::new("")))]);
                 }
