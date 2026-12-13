@@ -44,7 +44,10 @@ export interface RhinoAIPromptSignal {
   prompt: string;
 }
 
+type MoveReceipt = { name:string; preview:string; cancel:()=>void; run:()=>boolean };
+
 export interface RhinoAIPanelProps {
+  prepareMove?: (prompt:string)=>MoveReceipt|null;
   open: boolean;
   onClose: () => void;
   onRunCommand: (cmd: string) => void;
@@ -748,6 +751,7 @@ export function RhinoAIPanel({
   language = "en",
   promptSignal = null,
   selectedCount = 0,
+  prepareMove,
 }: RhinoAIPanelProps): JSX.Element | null {
   const zh = language === "zh-CN";
 
@@ -758,6 +762,13 @@ export function RhinoAIPanel({
   const [activeTab, setActiveTab] = useState<"skills" | "plan">("plan");
   const [skillFilter, setSkillFilter] = useState<SkillFilterId>("all");
   const [prompt, setPrompt] = useState("");
+  const [move,setMove] = useState<MoveReceipt|null>(null);
+  // Cancel on same-count reselection, project changes, provider changes
+  // and close. No script text can grant or execute this capability.
+  useEffect(() => {
+    setMove(null);
+  }, [prepareMove,open,config.provider,promptSignal]);
+  useEffect(() => () => move?.cancel(),[move]);
   const [script, setScript] = useState<string[]>([]);
   const [planSummary, setPlanSummary] = useState<string | null>(null);
   const [planNotes, setPlanNotes] = useState<string[]>([]);
@@ -771,6 +782,7 @@ export function RhinoAIPanel({
   /** Abandon any in-flight plan so a late provider result cannot overwrite
    *  newer user intent; clearing loading here lets a new generation start. */
   const invalidatePendingPlan = () => {
+    setMove(null);
     planRequestGate.invalidate();
     setLoadingPlan(false);
   };
@@ -827,6 +839,7 @@ export function RhinoAIPanel({
   };
 
   const runScript = () => {
+    if (move) return;
     invalidatePendingPlan();
     const count = runLines(script);
     setStatus(
@@ -889,6 +902,17 @@ export function RhinoAIPanel({
   /** BYOK plan generation with local fallback + diagnostics. */
   const generatePlan = async () => {
     if (loadingPlan || !prompt.trim()) return;
+    setMove(null);
+    if (config.provider==="local" && prepareMove && asksToMove(prompt)) {
+      invalidatePendingPlan();
+      const receipt=prepareMove(prompt);
+      setMove(receipt);
+      setScript([]);
+      setPlanSummary(null);
+      setPlanNotes(receipt ? [] : [moveHelp]);
+      setStatus(receipt ? null : moveHelp);
+      return;
+    }
     const requestId = planRequestGate.begin();
     setLoadingPlan(true);
     setPlanNotes([]);
@@ -1405,7 +1429,22 @@ export function RhinoAIPanel({
                 </div>
               )}
 
+              {move && (
+                <div role="group" aria-label={zh ? "确认移动" : "Confirm move"}>
+                  <div>{move.name} · {move.preview}</div>
+                  <button type="button" style={runBtnStyle} onClick={()=>{
+                    const ok=move.run();
+                    setMove(null);
+                    setStatus(ok ? (zh ? "已移动所选实例。" : "Moved selected instance.") :
+                      (zh ? "选择或工程已变化，请重新规划。" : "Selection or document changed. Plan again."));
+                  }}>{zh ? "确认移动" : "Confirm Move"}</button>
+                  <button type="button" style={secondaryBtnStyle} onClick={()=>setMove(null)}>
+                    {zh ? "取消" : "Cancel"}
+                  </button>
+                </div>
+              )}
               <textarea
+                readOnly={!!move}
                 value={script.join("\n")}
                 onChange={(e) => {
                   invalidatePendingPlan();
