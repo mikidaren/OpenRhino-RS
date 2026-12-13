@@ -36,6 +36,7 @@ import type { SunStudyState } from "../rhino/sunStudy";
 import type { SavedLayerState } from "../rhino/layerStates";
 import { sanitizeReferenceImages } from "./referenceImage";
 import type { ReferenceImage } from "./referenceImage";
+import type { SubDCage } from "./geometry/subd";
 
 export const OPENRHINO_PROJECT_SCHEMA_VERSION = 2;
 export const OPENRHINO_PROJECT_APP = "OpenRhino-RS";
@@ -96,6 +97,9 @@ export interface OpenRhinoBlockInstance {
   memberIds?: string[];
 }
 
+/** Saved edit cage keyed by the retained scene mesh ID. */
+export interface OpenRhinoSubDCage { meshId: string; cage: SubDCage }
+
 export interface OpenRhinoProjectFile {
   schemaVersion: 2;
   app: "OpenRhino-RS";
@@ -122,6 +126,7 @@ export interface OpenRhinoProjectFile {
   referenceImages?: ReferenceImage[];
   hiddenMeshIds?: string[];
   hiddenCurveIds?: string[];
+  subdCages?: OpenRhinoSubDCage[];
 }
 
 /** Loose input accepted by the serializer (every field optional). */
@@ -149,6 +154,7 @@ export interface OpenRhinoProjectState {
   referenceImages?: ReferenceImage[];
   hiddenMeshIds?: string[];
   hiddenCurveIds?: string[];
+  subdCages?: OpenRhinoSubDCage[];
 }
 
 export type OpenRhinoDeserializeResult =
@@ -722,6 +728,78 @@ function sanitizeLayerStates(value: unknown): SavedLayerState[] | undefined {
   return out;
 }
 
+function sanitizeSubDCages(
+  value: unknown,
+  meshes: TriMeshData[],
+): OpenRhinoSubDCage[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const sceneById = new Map(meshes.map((mesh) => [mesh.id, mesh] as const));
+  const seen = new Set<string>();
+  const cages: OpenRhinoSubDCage[] = [];
+  const asIndex = (index: unknown, vertexCount: number): index is number =>
+    typeof index === "number" && Number.isInteger(index) && index >= 0 && index < vertexCount;
+
+  for (const entry of value) {
+    if (!isRecord(entry) || typeof entry["meshId"] !== "string") continue;
+    const meshId = entry["meshId"], mesh = sceneById.get(meshId), raw = entry["cage"];
+    if (!mesh || seen.has(meshId) || !isRecord(raw)) continue;
+    const { vertices, faces, creases, smooth, level } = raw;
+    if (!Array.isArray(vertices) || vertices.length < 3 || vertices.length > 100_000
+      || !Array.isArray(faces) || faces.length === 0 || faces.length > 100_000
+      || typeof smooth !== "boolean" || typeof level !== "number"
+      || !Number.isInteger(level) || level < 0 || level > 4) continue;
+    const vertexCount = vertices.length;
+    const cleanVertices: SubDCage["vertices"] = [];
+    let valid = true;
+    for (const point of vertices) {
+      if (!Array.isArray(point) || point.length !== 3
+        || ![...point].every((coord) => typeof coord === "number" && Number.isFinite(coord))) {
+        valid = false; break;
+      }
+      cleanVertices.push([point[0], point[1], point[2]]);
+    }
+    if (!valid) continue;
+    const cleanFaces: SubDCage["faces"] = [];
+    let corners = 0;
+    for (const face of faces) {
+      if (!Array.isArray(face) || face.length < 3
+        || ![...face].every((i) => asIndex(i, vertexCount))
+        || new Set(face).size !== face.length) {
+        valid = false; break;
+      }
+      corners += face.length;
+      if (corners > 400_000) { valid = false; break; }
+      cleanFaces.push([...face]);
+    }
+    if (!valid) continue;
+    // Retain the baked mesh if a malformed or excessive cage cannot be safely edited.
+    // After the first quad subdivision, each additional level quadruples face count.
+    if (level > 0 && corners * 4 ** (level - 1) > 1_000_000) continue;
+    const cleanCreases: NonNullable<SubDCage["creases"]> = [];
+    if (creases !== undefined) {
+      if (!Array.isArray(creases) || creases.length > corners) continue;
+      for (const edge of creases) {
+        if (!Array.isArray(edge) || edge.length !== 2 || edge[0] === edge[1]
+          || ![...edge].every((i) => asIndex(i, vertexCount))) {
+          valid = false; break;
+        }
+        cleanCreases.push([edge[0], edge[1]]);
+      }
+    }
+    if (!valid) continue;
+    seen.add(meshId);
+    cages.push({
+      meshId,
+      cage: {
+        vertices: cleanVertices, faces: cleanFaces, smooth, level,
+        name: mesh.name, color: [...mesh.color], layer: mesh.layer,
+        ...(creases === undefined ? {} : { creases: cleanCreases }),
+      },
+    });
+  }
+  return cages;
+}
+
 function sanitizeSavedAt(value: unknown): string {
   if (typeof value === "string" && value.trim().length > 0) {
     const t = Date.parse(value);
@@ -811,6 +889,8 @@ function buildProjectFrom(
   if (layerStates !== undefined) project.layerStates = layerStates;
   const referenceImages = sanitizeReferenceImages(source["referenceImages"]);
   if (referenceImages !== undefined) project.referenceImages = referenceImages;
+  const subdCages = sanitizeSubDCages(source["subdCages"], meshes);
+  if (subdCages !== undefined) project.subdCages = subdCages;
   if (Array.isArray(source["hiddenMeshIds"])) {
     const meshIds = new Set(meshes.map((m) => m.id));
     project.hiddenMeshIds = sanitizeStringArray(source["hiddenMeshIds"]).filter((id) => meshIds.has(id));

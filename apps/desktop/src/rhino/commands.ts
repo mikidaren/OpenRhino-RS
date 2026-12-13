@@ -586,13 +586,25 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "SubDLoft", aliases: ["LoftSubD"], category: "SubD",
-    summary: "Loft a SubD cage through selected profile curves",
-    prompt: "SubDLoft — select profile curves (or press Enter/Space for a default loft)",
+    summary: "Loft a SubD cage through selected profiles in selection order",
+    prompt: "SubDLoft — preselect corresponding profiles in order, optional Resample or CreaseRails",
     options: [
-      opt("Closed", "bool", "true"),
       opt("Capped", "bool", "true"),
-      opt("Center", "vec3", "0,0,0"),
+      opt("Resample", "bool", "false"),
+      opt("CreaseRails", "bool", "false"),
     ],
+  }),
+  c({
+    name: "SubDSeams", aliases: [], category: "SubD",
+    summary: "Extract editable geometric curves along evaluated SubD edges",
+    prompt: "SubDSeams — select editable SubD cages; BoundaryOnly keeps just open edges",
+    options: [opt("BoundaryOnly", "bool", "false")],
+  }),
+  c({
+    name: "RecessedSite", aliases: [], category: "Solid",
+    summary: "Create terrain, plaza floor and curb from two closed boundary curves",
+    prompt: "RecessedSite — select outer boundary then plaza boundary; enter Depth or FloorZ",
+    options: [opt("Depth", "number", "1"), opt("FloorZ", "number", "")],
   }),
   c({
     name: "SubDSweep1", aliases: ["SweepSubD", "SubDSweep"], category: "SubD",

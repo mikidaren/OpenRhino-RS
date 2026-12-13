@@ -969,6 +969,7 @@ export default function App() {
     return clone({
       graph: graphRef.current,
       sceneMeshes: sceneMeshesRef.current,
+      subdCages: [...subdCagesRef.current],
       sceneCurves: sceneCurvesRef.current,
       hiddenMeshIds: hiddenMeshIdsRef.current,
       lockedMeshIds: lockedMeshIdsRef.current,
@@ -999,6 +1000,7 @@ export default function App() {
       sceneLights?: SceneLight[];
     };
     changeGraph(s.graph);
+    subdCagesRef.current = new Map(s.subdCages ?? []);
     sceneMeshesRef.current = s.sceneMeshes;
     setSceneMeshes(s.sceneMeshes);
     sceneCurvesRef.current = s.sceneCurves;
@@ -2820,8 +2822,8 @@ export default function App() {
    * Live control-point deformation (`PointsOn` grip drag): curve points are
    * patched in scene/eval curves; SubD cage vertices are cloned, re-meshed
    * via `subdCageToMesh` (cage.smooth/level carry the display mode) and the
-   * scene mesh is replaced under the same id. Direct state writes (no
-   * undo-history push) — grip drags fire continuously.
+   * scene mesh is replaced under the same id. A SubD grip drag records one
+   * undo snapshot, before its first move.
    */
   const handleMoveControlPoint = useCallback(
     (
@@ -2829,6 +2831,7 @@ export default function App() {
       targetId: string,
       pointIndex: number,
       pos: [number, number, number],
+      firstMove?: boolean,
     ) => {
       if (pointIndex < 0 || !pos.every((v) => Number.isFinite(v))) return;
       if (targetKind === "subd") {
@@ -2842,6 +2845,7 @@ export default function App() {
           void loadSubdModule();
           return;
         }
+        if (firstMove) pushHistory();
         const next = subdApi.cloneSubDCage(cage);
         next.vertices[pointIndex] = [pos[0], pos[1], pos[2]] as [number, number, number];
         subdCagesRef.current.set(targetId, next);
@@ -2921,7 +2925,7 @@ export default function App() {
       };
       replaceResult(nextResult);
     },
-    [replaceResult],
+    [pushHistory, replaceResult],
   );
 
   /* ---------------- interactive Rhino viewport commands ---------------- */
@@ -3831,6 +3835,7 @@ export default function App() {
           displayMode: displayModeRef.current,
           options: rhinoOptionsRef.current,
           referenceImages: referenceImagesRef.current,
+          subdCages: Array.from(subdCagesRef.current, ([meshId, cage]) => ({ meshId, cage })),
           hiddenMeshIds: hiddenMeshIdsRef.current,
           hiddenCurveIds: hiddenCurveIdsRef.current,
           groups: groupsRef.current,
@@ -3891,6 +3896,7 @@ export default function App() {
       const p = res.project;
       referenceEpochRef.current += 1;
       replaceReferenceImages(p.referenceImages ?? []);
+      subdCagesRef.current = new Map((p.subdCages ?? []).map(({ meshId, cage }) => [meshId, cage]));
       setActiveReferenceId(p.referenceImages?.[0]?.id ?? null);
       setFocusReference(undefined);
       setReferencesOpen(false);
@@ -4113,6 +4119,7 @@ export default function App() {
         createSubDConeCage,
         createSubDCylinderCage,
         createSubDLoftCage,
+        createExactOpenSubDLoftCage,
         createSubDSweep1Cage,
         createMultiPipeCage,
         createSubDPlaneCage,
@@ -5033,7 +5040,9 @@ export default function App() {
       };
       const commitSubDEntries = (
         entries: Array<{ id: string; cage: SubDCage }>,
+        record = true,
       ): Map<string, TriMeshData> => {
+        if (record) pushHistory();
         const meshesById = new Map(
           entries.map((e) => [e.id, subdCageToMesh(e.cage, e.id)] as const),
         );
@@ -5053,7 +5062,7 @@ export default function App() {
           sceneMeshes: nextScene,
           hiddenMeshIds: nextHidden,
           selectedMeshIds: entries.map((e) => e.id),
-        });
+        }, false);
         lastCreatedIdsRef.current = entries.map((e) => e.id);
         return meshesById;
       };
@@ -5333,35 +5342,80 @@ export default function App() {
         return raw === undefined ? fallback : raw.toLowerCase() === "true" || raw === "1";
       };
       if (name === "SubDLoft") {
-        const closed = subdOptBool("Closed", true);
-        const capped = subdOptBool("Capped", true);
-        const selectedCurves = resolveSelectedCurves();
-        const profiles =
-          selectedCurves.length >= 2
-            ? selectedCurves
-            : selectedCurves.length === 1
-              ? [
-                  selectedCurves[0] as CurveData,
-                  {
-                    ...(selectedCurves[0] as CurveData),
-                    points: (selectedCurves[0] as CurveData).points.map((p) => ({
-                      x: p.x,
-                      y: p.y,
-                      z: p.z + 5,
-                    })),
-                  },
-                ]
-              : sceneCurvesRef.current.length >= 2
-                ? [...sceneCurvesRef.current]
-                : [];
-        const cage =
-          profiles.length >= 2
-            ? createSubDLoftCage(profiles, { closed, capped })
-            : createSubDLoftCage([], { closed, capped });
+        const order = new Map(selectedCurveIdsRef.current.map((id, i) => [id, i]));
+        const selected = resolveSelectedCurves().sort((a,b) => (order.get(a.id ?? "") ?? 0) - (order.get(b.id ?? "") ?? 0));
+        const first = selected[0];
+        const sameKind = first && selected.every(c => c.closed === first.closed);
+        const valid = selected.every(c => {
+          const points = c.points;
+          const unique = new Set(points.map(v => `${v.x}:${v.y}:${v.z}`));
+          return unique.size >= (c.closed ? 3 : 2) && points.every(v => [v.x,v.y,v.z].every(Number.isFinite));
+        });
+        if (selected.length < 2 || !sameKind || !valid) {
+          log("info", lang === "zh-CN" ? "SubDLoft：按顺序选择至少两条有效截线，不要混用开放和闭合曲线。" : "SubDLoft: select at least two valid profiles in order; do not mix open and closed curves.");
+          return;
+        }
+        const cage = first.closed || subdOptBool("Resample", false)
+          ? createSubDLoftCage(selected, { closed: first.closed, capped: first.closed && subdOptBool("Capped", true) })
+          : createExactOpenSubDLoftCage(selected.map(c => c.points.map(v => [v.x, v.y, v.z] as Pt)), {
+              creaseRails: subdOptBool("CreaseRails", false) ? ["start", "end"] : undefined,
+            })?.cage;
+        if (!cage) {
+          log("info", lang === "zh-CN" ? "SubDLoft：精确放样需要对应、同点数的开放截线。可显式使用 Resample=true 重采样。" : "SubDLoft: exact loft needs corresponding open profiles with the same point count. Specify Resample=true to resample.");
+          return;
+        }
         cage.layer = activeLayerRef.current;
         createSubDObject(cage);
-        if (profiles.length < 2) {
-          log("info", "SubDLoft: no profile curves selected — created a default two-profile loft.");
+        return;
+      }
+      if (name === "SubDSeams") {
+        const entries = selectedSubDEntries();
+        if (!entries.length) {
+          log("info", lang === "zh-CN" ? "SubDSeams：请先选中一个细分曲面。" : "SubDSeams: select an editable SubD surface first.");
+          return;
+        }
+        try {
+          const { seamCurves } = await import("./core/geometry/subdSeams");
+          const boundaryOnly = subdOptBool("BoundaryOnly", false);
+          const curves = entries.flatMap(({cage}) => {
+            const edges = new Map<string,{ count: number; pair: [number,number] }>();
+            if (boundaryOnly) for (const face of cage.faces) for (let i=0;i<face.length;i++) {
+              const a = face[i]!, b = face[(i+1)%face.length]!;
+              const k = a < b ? `${a}:${b}` : `${b}:${a}`;
+              const record = edges.get(k);
+              if (record) record.count += 1; else edges.set(k,{count:1,pair:[a,b]});
+            }
+            return seamCurves(cage,boundaryOnly ? [...edges.values()].filter(e => e.count === 1).map(e => e.pair) : undefined)
+              .map(curve => ({ ...curve, id: uid("subd-seam"), layer: activeLayerRef.current }));
+          });
+          if (!curves.length) { log("info", "SubDSeams: no matching edges."); return; }
+          commit({sceneCurves:[...sceneCurvesRef.current,...curves], selectedCurveIds:curves.map(c=>c.id),selectedMeshIds:[]});
+          log("result", `SubDSeams: ${curves.length} editable curve(s). Re-extract after editing the cage.`);
+        } catch (error) {
+          log("error", `SubDSeams: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        return;
+      }
+      if (name === "RecessedSite") {
+        const order = new Map(selectedCurveIdsRef.current.map((id, i) => [id, i]));
+        const selected = resolveSelectedCurves().sort((a,b) => (order.get(a.id ?? "") ?? 0) - (order.get(b.id ?? "") ?? 0));
+        if (selected.length !== 2 || selected.some(c => !c.closed)) {
+          log("info", lang === "zh-CN" ? "RecessedSite：先选场地外边界，再选下沉广场边界，两条都需要闭合。" : "RecessedSite: select the closed outside boundary first, then the closed plaza boundary.");
+          return;
+        }
+        try {
+          const [{ buildRecessedSite }, [outer, plaza]] = await Promise.all([
+            import("./core/geometry/siteGrading"),
+            Promise.resolve(selected.map(c => c.points.map(v => [v.x, v.y, v.z] as Pt))),
+          ]);
+          const floor = findOptString(options, ["FloorZ"]);
+          const grade = floor?.trim() ? { floorZ: num(["FloorZ"], NaN) } : { depth: num(["Depth"], 1) };
+          const result = buildRecessedSite(outer!, plaza!, grade);
+          const next = [result.terrain,result.plaza,result.curb].map(m=>({...m,id:uid("site"),layer:activeLayerRef.current}));
+          commit({sceneMeshes:[...sceneMeshesRef.current,...next],selectedMeshIds:next.map(m=>m.id),selectedCurveIds:[]});
+          log("result","RecessedSite: created terrain, plaza floor and curb.");
+        } catch (error) {
+          log("error", `RecessedSite: ${error instanceof Error ? error.message : String(error)}`);
         }
         return;
       }
@@ -5403,12 +5457,13 @@ export default function App() {
           const bridged = bridgeSubDR7(cloneSubDCage(first.cage), cloneSubDCage(second.cage));
           bridged.name = first.cage.name;
           bridged.layer = first.cage.layer;
+          pushHistory();
           subdCagesRef.current.delete(second.id);
-          commitSubDEntries([{ id: first.id, cage: bridged }]);
+          commitSubDEntries([{ id: first.id, cage: bridged }], false);
           commit({
             sceneMeshes: sceneMeshesRef.current.filter((m) => m.id !== second.id),
             selectedMeshIds: [first.id],
-          });
+          }, false);
           log("result", `Bridge: connected ${first.cage.name} to ${second.cage.name} (${bridged.faces.length} faces).`);
         } else {
           applyToSubD(
@@ -5460,12 +5515,13 @@ export default function App() {
           const stitched = stitchSubDR7(selected.map((e) => cloneSubDCage(e.cage)), tol);
           stitched.name = first.cage.name;
           stitched.layer = first.cage.layer;
+          pushHistory();
           for (const entry of rest) subdCagesRef.current.delete(entry.id);
-          commitSubDEntries([{ id: first.id, cage: stitched }]);
+          commitSubDEntries([{ id: first.id, cage: stitched }], false);
           commit({
             sceneMeshes: sceneMeshesRef.current.filter((m) => !rest.some((e) => e.id === m.id)),
             selectedMeshIds: [first.id],
-          });
+          }, false);
           log("result", `Stitch: welded ${selected.length} SubD objects into ${first.cage.name} (tolerance ${tol}).`);
         } else {
           applyToSubD(

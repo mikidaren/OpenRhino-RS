@@ -98,6 +98,8 @@ function edgeKey(a: number, b: number): string {
   return a < b ? `${a}_${b}` : `${b}_${a}`;
 }
 
+export const subdivisionEdgeKey = edgeKey;
+
 function collectEdges(cage: SubDCage): Map<string, EdgeInfo> {
   const edges = new Map<string, EdgeInfo>();
   cage.faces.forEach((face, fi) => {
@@ -126,7 +128,10 @@ function collectEdges(cage: SubDCage): Map<string, EdgeInfo> {
  * Returns a new cage; the input cage is not mutated. The refined cage
  * stays editable and keeps the display settings of the source cage.
  */
-export function subdivideOnce(cage: SubDCage): SubDCage {
+export function subdivideOnce(
+  cage: SubDCage,
+  edgePointIndices = new Map<string, number>(),
+): SubDCage {
   const vertexCount = cage.vertices.length;
   const facePoints: Pt[] = cage.faces.map((face) =>
     centroidPt(face.map((vi) => vert(cage, vi))),
@@ -147,7 +152,8 @@ export function subdivideOnce(cage: SubDCage): SubDCage {
     );
     return scalePt(sum, 1 / (2 + e.faces.length));
   });
-  const edgeIndex = new Map<string, number>();
+  const edgeIndex = edgePointIndices;
+  edgeIndex.clear();
   edgeList.forEach((e, i) => edgeIndex.set(edgeKey(e.a, e.b), vertexCount + i));
 
   // Vertex adjacency, for the boundary rule and the R term below.

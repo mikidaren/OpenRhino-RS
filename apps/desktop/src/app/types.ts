@@ -1,3 +1,4 @@
+import type { SubDCage } from "../core/geometry/subd";
 import type { ArchObjectProps, BlueprintGraph, CurveData, ModelingAids, TriMeshData } from "../types/blueprint";
 
 export type LayoutMode = "split" | "viewport" | "blueprint";
@@ -30,6 +31,7 @@ export interface LayerState {
 export interface DocSnapshot {
   graph: BlueprintGraph;
   sceneMeshes: TriMeshData[];
+  subdCages?: [string, SubDCage][];
   sceneCurves: CurveData[];
   hiddenMeshIds: string[];
   lockedMeshIds: string[];
