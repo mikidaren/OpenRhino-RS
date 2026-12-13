@@ -2829,6 +2829,23 @@ export default function App() {
     [log],
   );
 
+  const canUpdateArchProps = useCallback((ids: readonly string[]) => {
+    const ctx = groupEditCtxRef.current;
+    if (ctx?.kind !== "block") return true;
+    const owner = blockInstancesRef.current.find(b=>b.id === ctx.instanceId);
+    const selected = new Set(selectedMeshIdsRef.current);
+    const unavailable = new Set([...lockedMeshIdsRef.current, ...hiddenMeshIdsRef.current, ...deletedMeshIdsRef.current]);
+    const valid = owner && owner.blockName === ctx.blockName && !selectedCurveIdsRef.current.length &&
+      ids.length === selected.size && new Set(ids).size === ids.length &&
+      ids.every(id=>selected.has(id) && ctx.memberIds.includes(id) && owner.objectIds.includes(id) &&
+        blockObjectMapRef.current.get(id) === owner.id && !unavailable.has(id) &&
+        sceneMeshesRef.current.some(mesh=>mesh.id === id));
+    if (!valid) log("error", lang === "zh-CN"
+      ? "属性未修改。请仅选择当前图块中可见、未锁定的成员。"
+      : "No changes. Select only visible, unlocked members of the block being edited.");
+    return Boolean(valid);
+  }, [lang, log]);
+
   const handleUpdateArchProps = useCallback(
     (meshIds: string[], patch: Partial<ArchObjectProps>) => {
       const next = { ...archPropsMapRef.current };
@@ -12370,6 +12387,7 @@ export default function App() {
                   levels={levels}
                   layers={layersForInspector}
                   units={rhinoOptions.units}
+                  canUpdateArchProps={canUpdateArchProps}
                   onUpdateArchProps={handleUpdateArchProps}
                   onUpdateMeshPbr={handleUpdateMeshPbr}
                   onRenameMesh={handleRenameMesh}
