@@ -1,3 +1,4 @@
+import { useKnifeStrip } from "./rhino/useKnifeStrip";
 import { useMatchSubD } from "./rhino/useMatchSubD";
 import { stageAffineSubDCages } from "./app/affineSubDCages";
 import { useLoftSubD } from "./rhino/useLoftSubD";
@@ -1245,6 +1246,8 @@ export default function App() {
   const loft = useLoftSubD(sceneCurves, lang === "zh-CN");
   const beginLoft = loft.begin;
   const cancelLoft = loft.cancel;
+  const knifeUI = useKnifeStrip(sceneMeshes, subdCagesRef.current, lang === "zh-CN");
+  const beginKnife = knifeUI.begin, cancelKnife = knifeUI.cancel;
   const matchUI = useMatchSubD(sceneMeshes, lang === "zh-CN");
   const beginMatch = matchUI.begin, cancelMatch = matchUI.cancel;
 
@@ -4254,7 +4257,6 @@ export default function App() {
         Bevel: bevelSubDR7,
         Bridge: bridgeSubDR7,
         InsertEdge: insertSubDEdgeR7,
-        Knife: knifeSubDR7,
         OffsetSubD: offsetSubDR7,
         QuadRemesh: quadRemeshR7,
         Reflect: reflectSubDR7,
@@ -4336,7 +4338,7 @@ export default function App() {
       }
       const hasNativeSelection=nativeSubDSelectionRef.current.length>0;
       const selectedAnyCage=selectedMeshIdsRef.current.some(id=>subdCagesRef.current.has(id));
-      if (name === "ToNURBS" || name === "Knife") {
+      if (name === "ToNURBS") {
         log("info", `${name}: the native SubD workflow is not implemented yet; geometry was not changed.`);
         return;
       }
@@ -5838,14 +5840,24 @@ export default function App() {
         return;
       }
       if (name === "Knife") {
-        const point = vec(["Point", "Center", "Origin"], [0, 0, 0]);
-        const normal = vec(["Normal", "Direction"], [0, 0, 1]);
-        const keepNegative = subdOptBool("KeepNegative", false);
-        applyToSubD(
-          name,
-          (c) => knifeSubDR7(c, { point, normal, keepSide: keepNegative ? "negative" : "positive" }),
-          (c) => `Knife: cut ${c.name} with the plane at ${fmtVec(point)} — kept the ${keepNegative ? "negative" : "positive"} side (${c.faces.length} faces).`,
-        );
+        const ids = selectedMeshIdsRef.current;
+        const id = ids[0];
+        const resolve = () => id && sceneMeshesRef.current.some(m => m.id===id) &&
+          ![...hiddenMeshIdsRef.current,...lockedMeshIdsRef.current,...deletedMeshIdsRef.current].includes(id)
+            ? subdCagesRef.current.get(id) : undefined;
+        const source = resolve();
+        if (parsed.hasExplicitArgs || !id || ids.length!==1 || !source || nativeSubDSelectionRef.current.length) {
+          log("info","Knife: select one editable SubD object. Only opposite-edge quad strips; no arguments or through-cut.");
+          return;
+        }
+        const { knifeSubDStrip } = await import("./core/geometry/subdKnifeStrip");
+        if (source!==resolve()) return;
+        cancelInteractiveSession();
+        stopSubDPostSelect();
+        beginKnife({id,source,resolve,knife:knifeSubDStrip,render:subdCageToMesh,commit: cage => {
+          commitSubDEntries([{id,cage}]);
+          log("result", "Knife: split "+(cage.faces.length-source.faces.length)+" quad(s), both sides retained.");
+        }});
         return;
       }
       if (name === "MatchSubD") {
@@ -9532,7 +9544,7 @@ export default function App() {
           (suggestion ? ` Did you mean ${suggestion.name}?` : ""),
       );
     },
-    [finishChain, liveChainCage, subDPostSelectKind, beginMatch, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
+    [finishChain, liveChainCage, subDPostSelectKind, beginKnife, beginMatch, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
       applyInteractiveOutcome,
       aids,
       bakeTransformed,
@@ -9825,7 +9837,7 @@ export default function App() {
     async (raw: string): Promise<void> => {
       const segments = parseRhinoMacro(raw);
       const singleCommand = segments.length === 1 ? segments[0]!.split(/\s+/, 1)[0]?.toLowerCase() : "";
-      if (singleCommand !== "save" && singleCommand !== "saveas") { cancelLoft(); cancelMatch(); }
+      if (singleCommand !== "save" && singleCommand !== "saveas") { cancelKnife(); cancelLoft(); cancelMatch(); }
       if (segments.length === 0) {
         if (!raw.trim()) repeatLast();
         return;
@@ -9843,7 +9855,7 @@ export default function App() {
         }
       }
     },
-    [cancelMatch, cancelLoft, executeRawSingle, log, repeatLast],
+    [cancelKnife, cancelMatch, cancelLoft, executeRawSingle, log, repeatLast],
   );
 
   const acceptPrompt = useCallback(() => {
@@ -10885,8 +10897,8 @@ export default function App() {
   );
 
   const viewportAids = useMemo(
-    () => loft.active || matchUI.active ? { ...aidsWithOsnap, gumball: false } : aidsWithOsnap,
-    [loft.active, matchUI.active, aidsWithOsnap],
+    () => knifeUI.active || loft.active || matchUI.active ? { ...aidsWithOsnap, gumball: false } : aidsWithOsnap,
+    [knifeUI.active, loft.active, matchUI.active, aidsWithOsnap],
   );
 
   /* Live rubber-band preview for the active interactive session. */
@@ -11385,11 +11397,12 @@ export default function App() {
             }}
           >
             {loft.panel}
+            {knifeUI.panel}
             {matchUI.panel}
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <Viewport3D
               result={result}
-              extraMeshes={matchUI.preview ?? softCreasePreview ?? (loft.mesh ? [...sceneMeshes, loft.mesh] : sceneMeshes)}
+              extraMeshes={knifeUI.preview ?? matchUI.preview ?? softCreasePreview ?? (loft.mesh ? [...sceneMeshes, loft.mesh] : sceneMeshes)}
               extraCurves={sceneCurves}
               referenceImages={referenceImages}
               focusReference={focusReference}
@@ -11414,7 +11427,7 @@ export default function App() {
               onSelectCurves={loft.active ? (ids, mode) => loft.select(
                 ids.filter(id => !hiddenCurveIds.includes(id) && !lockedCurveIds.includes(id)), mode,
               ) : handleSelectCurves}
-              onRepeatLastCommand={matchUI.active ? matchUI.advance : handleRepeatLastFromViewport}
+              onRepeatLastCommand={knifeUI.active ? knifeUI.advance : matchUI.active ? matchUI.advance : handleRepeatLastFromViewport}
               onOpenMmbPopup={handleOpenMmb}
               onCursorMove={setCursorPos}
               onGumballTransform={handleGumballTransform}
@@ -11431,11 +11444,11 @@ export default function App() {
               archPropsMap={archPropsMapComplete}
               options={rhinoOptions}
               subObjectSelection={subObjectSelection}
-              subdCages={subdCagesRef.current}
-              nativeSubDSelection={matchUI.active ? matchUI.picks ?? [] : nativeSubDSelection}
+              subdCages={knifeUI.active ? knifeUI.boxCages : subdCagesRef.current}
+              nativeSubDSelection={knifeUI.active ? knifeUI.marks : matchUI.active ? matchUI.picks ?? [] : nativeSubDSelection}
               subdSelectionMode={subDSelectionMode}
-              subdPostSelectKind={matchUI.active ? "edge" : subDPostSelectKind}
-              onSelectSubObject={matchUI.active ? matchUI.select : handleSelectSubObject}
+              subdPostSelectKind={knifeUI.active || matchUI.active ? "edge" : subDPostSelectKind}
+              onSelectSubObject={knifeUI.active ? knifeUI.select : matchUI.active ? matchUI.select : handleSelectSubObject}
               onSubObjectPushPullDrag={handleSubObjectPushPull}
               captureSignal={captureSignal}
               onCapturedImage={handleCapturedImage}
