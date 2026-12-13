@@ -11,6 +11,7 @@
  * selection, curve weights, UV cell, calibration, ...) lives in module state
  * exported via getGapFillR610State().
  */
+import { curveChain } from "./selChain";
 import type { CameraPreset, CurveData, DisplayMode, TriMeshData, Vec3, ViewportLayout } from "../types/blueprint";
 import type { LayerState, Pt } from "../app/types";
 import type { DraftingAnnotation } from "../viewport/drafting";
@@ -2712,29 +2713,18 @@ function handleSel(c: NormCtx, cmdLower: string): true {
       return doneSel([], hitC, `SelBrushPoints (R=${fmt(radius)})`);
     }
     case "selchain": {
-      const seeds = selCurves.length > 0 ? selCurves : curves.slice(0, 1);
-      if (seeds.length === 0) return done(c, "error", "SelChain: no curve to start the chain from — draw or select a curve first.");
-      const tol = optNum(c, ["Tolerance"], 0.05);
-      const chosen = new Set<string>(seeds.map((cv) => cv.id ?? ""));
-      const endpoints = (cv: CurveData): P3[] => {
-        const pts = curvePts(cv);
-        return [pts[0] as P3, pts[pts.length - 1] as P3];
-      };
-      let grew = true;
-      while (grew) {
-        grew = false;
-        const chosenCurves = curves.filter((cv) => chosen.has(cv.id ?? ""));
-        const ends = chosenCurves.flatMap(endpoints);
-        for (const cv of curves) {
-          if (chosen.has(cv.id ?? "")) continue;
-          if (endpoints(cv).some((e) => ends.some((x) => dist(e, x) <= tol))) {
-            chosen.add(cv.id ?? "");
-            grew = true;
-          }
-        }
+      const ids = dedupe([...c.selectedCurveIds(), ...curveIds(selCurves)]);
+      if (ids.length !== 1 || c.selectedMeshIds().length || selMeshes.length) {
+        return done(c, "error", "SelChain: preselect one open curve. Surface and SubD edge chains are not supported.");
       }
-      const hitC = curves.filter((cv) => chosen.has(cv.id ?? ""));
-      return doneSel([], hitC, "SelChain", `end-to-end connected chain of ${hitC.length} curve(s)`);
+      if ((optStr(c, ["Continuity","ChainContinuity"]) ?? "Position").toLowerCase() !== "position" ||
+          optStr(c, ["AngleTolerance"]) !== undefined) {
+        return done(c, "error", "SelChain: only Position continuity is supported.");
+      }
+      const result = curveChain(curves, ids[0], optStr(c, ["Direction"]) ?? "Both",
+        Number(optStr(c, ["Tolerance","GapTolerance"]) ?? "0.05"));
+      if ("error" in result) return done(c, "error", "SelChain: " + result.error);
+      return applySelection(c, [], result.ids, "SelChain", result.branched ? "stopped at ambiguous junction" : "Position continuity");
     }
     case "selchildren": {
       const links = c.historyLinks(); // [child,parent]
