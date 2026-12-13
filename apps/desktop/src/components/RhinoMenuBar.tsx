@@ -73,7 +73,7 @@ const MENUS: MenuSpec[] = [
       { en: "New", zh: "新建", command: "New", shortcut: "Ctrl+N" },
       { en: "Open", zh: "打开", command: "Open", shortcut: "Ctrl+O" },
       { en: "Example · Songhua Ice Hall", zh: "工程案例 · 雪汀冰场", action: "iceHall" },
-      { en: "Import file…", zh: "导入文件…", command: "Import", group: "import" },
+      { en: "Import file…", zh: "导入文件…", command: "Import", group: "import", hint: { en: "Rhino 3DM import: lines, polylines and meshes only", zh: "导入 Rhino 3DM 的直线、折线与网格" } },
       { en: "Save", zh: "保存", command: "Save", shortcut: "Ctrl+S" },
       { en: "Reference images…", zh: "图片底图…", action: "referenceImages" },
       { en: "Export STEP", zh: "导出 STEP", command: "ExportSTEP", group: "export" },
