@@ -47,6 +47,7 @@ const Viewport3D = lazy(() => import("./components/Viewport3D"));
 const BlueprintCanvas = lazy(() => import("./components/BlueprintCanvas"));
 /* Q-13B: Rhino 9 floating Selection Filter dock (own lazy chunk). */
 const SelectionFilterBar = lazy(() => import("./components/SelectionFilterBar"));
+import { stopViewportToolKeys } from "./components/stopViewportToolKeys";
 import type { SelectionFilterState } from "./components/SelectionFilterBar";
 /* Q-23B: type-only — the runtime Grasshopper importer stays lazy
    (dynamic import in importGrasshopperFile) out of the entry chunk. */
@@ -260,6 +261,7 @@ import type {
   ModelState,
   Pt,
 } from "./app/types";
+import { readLayoutPreference, rememberLayoutPreference } from "./app/layoutPreference";
 import {
   BOOLEAN_OPS,
   CAMERA_BY_COMMAND,
@@ -558,7 +560,12 @@ export default function App() {
     setReferenceImages(images);
   }, []);
   const [viewportLayout, setViewportLayout] = useState<ViewportLayout>("single");
-  const [layoutMode, setLayoutMode] = useState<LayoutMode>("split");
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>(readLayoutPreference);
+  // Only explicit workspace choices persist, never automatic reveals (GH, references, projects).
+  const chooseLayout = (mode: LayoutMode) => {
+    setLayoutMode(mode);
+    rememberLayoutPreference(mode);
+  };
   const [ribbonTab, setRibbonTab] = useState<RibbonTabId>("Standard");
   const [fitSignal, setFitSignal] = useState(0);
   const [fitSelectedSignal, setFitSelectedSignal] = useState(0);
@@ -11449,7 +11456,7 @@ export default function App() {
     deleteSmart: handleDeleteSmart,
     focusCommand: focusCommandBar,
     toggleBlueprintLayout: () =>
-      setLayoutMode((prev) => (prev === "blueprint" ? "split" : "blueprint")),
+      chooseLayout(layoutMode === "blueprint" ? "split" : "blueprint"),
     toggleGridSnap: () => toggleAid("gridSnap"),
     help: () => {
       void executeRaw("Help");
@@ -12049,7 +12056,7 @@ export default function App() {
       {ribbonTab === "Standard" && !interactiveSession && !activePrompt && <SkipToStandard lang={lang} />}
       <RhinoMenuBar
         blueprintOpen={layoutMode !== "viewport"}
-        onToggleBlueprint={() => setLayoutMode((m) => (m === "viewport" ? "split" : "viewport"))}
+        onToggleBlueprint={() => chooseLayout(layoutMode === "viewport" ? "split" : "viewport")}
         onOpenOptions={() => {
           setOptionsSection(undefined);
           setOptionsOpen(true);
@@ -12083,7 +12090,7 @@ export default function App() {
                   key={m.id}
                   type="button"
                   className={layoutMode === m.id ? "is-active" : ""}
-                  onClick={() => setLayoutMode(m.id)}
+                  onClick={() => chooseLayout(m.id)}
                 >
                   {m.label}
                 </button>
@@ -12634,9 +12641,7 @@ export default function App() {
           </aside>
         ) : (
           <nav className="right-rail" aria-label={lang === "zh-CN" ? "检查器侧栏" : "Rhino inspector rail"}
-            onKeyDown={e => {
-              if (e.key === "Enter" || e.key === " ") e.stopPropagation();
-            }}
+            onKeyDown={stopViewportToolKeys}
           >
             <button
               type="button"
