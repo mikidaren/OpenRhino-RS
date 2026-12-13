@@ -698,9 +698,9 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "Stitch", aliases: ["SubDStitch"], category: "SubD",
-    summary: "Stitch SubD objects together, welding coincident vertices (Rhino 7)",
-    prompt: "Stitch options — enter Tolerance or press Enter/Space to accept",
-    options: [opt("Tolerance", "number", "0.0001")],
+    summary: "Join two SubDs at a picked pair of naked control edges",
+    prompt: "Stitch — pick one naked edge per SubD; Location=Average, First or Second",
+    options: [opt("Location", "string", "Average")],
   }),
   c({
     name: "Reflect", aliases: ["SubDReflectFace"], category: "SubD",
