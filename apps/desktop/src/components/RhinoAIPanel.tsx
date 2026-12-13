@@ -19,6 +19,7 @@ import {
   BUILTIN_TOMO_SKILLS,
   TOMO_AI_PROVIDERS,
   generateTomoAiPlan,
+  changeTomoAiConfig,
   loadCustomTomoSkills,
   loadTomoAiConfig,
   parseSkillMarkdown,
@@ -890,7 +891,10 @@ export function RhinoAIPanel({
     setLoadingPlan(true);
     setPlanNotes([]);
     try {
-      const plan = await generateTomoAiPlan(prompt, config, allSkills);
+      const plan = await generateTomoAiPlan(prompt, config, allSkills, undefined, target =>
+        window.confirm(zh
+          ? `向 ${target} 发送本次输入、模型、通用指令和生成参数，用于生成建模命令？如已填密钥，将用于验证。不会附带工程、场景或技能。取消则使用本地引擎。`
+          : `Send this prompt, model, system instructions and generation settings to ${target} for command planning? Any entered key is used for authentication. No project, scene or skills are attached. Cancel to plan locally.`));
       if (!planRequestGate.isCurrent(requestId)) return;
       setScript(plan.commands);
       setPlanSummary(plan.summary);
@@ -906,12 +910,12 @@ export function RhinoAIPanel({
             ? `已由「${usedLabel}」生成计划。`
             : `Plan generated with ${usedLabel}.`,
       );
-    } catch (err) {
+    } catch {
       if (!planRequestGate.isCurrent(requestId)) return;
       setStatus(
         zh
-          ? `规划失败：${err instanceof Error ? err.message : String(err)}`
-          : `Planning failed: ${err instanceof Error ? err.message : String(err)}`,
+          ? "规划失败，可继续本地建模。"
+          : "Planning failed. Local modeling is still available.",
       );
     } finally {
       if (planRequestGate.isCurrent(requestId)) {
@@ -956,13 +960,7 @@ export function RhinoAIPanel({
 
   const selectProvider = (provider: TomoAiProviderId) => {
     invalidatePendingPlan();
-    const meta = TOMO_AI_PROVIDERS[provider];
-    setConfig((prev) => ({
-      provider,
-      baseUrl: meta.defaultBaseUrl,
-      model: meta.defaultModel,
-      apiKey: prev.apiKey,
-    }));
+    setConfig(changeTomoAiConfig(config,{provider}));
   };
 
   const persistConfig = () => {
@@ -971,8 +969,8 @@ export function RhinoAIPanel({
     setSettingsOpen(false);
     setStatus(
       zh
-        ? "模型设置已保存到本机（BYOK，密钥不上传）。"
-        : "Model settings saved locally (BYOK — keys never leave this machine).",
+        ? "仅保存服务、地址和模型，不保存密钥。"
+        : "Only provider, address and model are saved, not the key.",
     );
   };
 
@@ -1090,7 +1088,7 @@ export function RhinoAIPanel({
               value={config.baseUrl}
               onChange={(e) => {
                 invalidatePendingPlan();
-                setConfig((prev) => ({ ...prev, baseUrl: e.target.value }));
+                setConfig(changeTomoAiConfig(config,{baseUrl:e.target.value}));
               }}
               placeholder={providerMeta.defaultBaseUrl}
               spellCheck={false}
@@ -1103,7 +1101,7 @@ export function RhinoAIPanel({
               value={config.model}
               onChange={(e) => {
                 invalidatePendingPlan();
-                setConfig((prev) => ({ ...prev, model: e.target.value }));
+                setConfig(changeTomoAiConfig(config,{model:e.target.value}));
               }}
               placeholder={providerMeta.defaultModel}
               spellCheck={false}
@@ -1117,7 +1115,7 @@ export function RhinoAIPanel({
               value={config.apiKey}
               onChange={(e) => {
                 invalidatePendingPlan();
-                setConfig((prev) => ({ ...prev, apiKey: e.target.value }));
+                setConfig(changeTomoAiConfig(config,{apiKey:e.target.value}));
               }}
               placeholder={providerMeta.requiresKey ? "sk-…" : zh ? "无需密钥" : "not required"}
               autoComplete="off"
@@ -1127,8 +1125,8 @@ export function RhinoAIPanel({
           <div style={{ fontSize: 10, lineHeight: 1.4, color: "#8fa6bc" }}>
             {providerMeta.requiresKey
               ? zh
-                ? "BYOK：密钥仅存于本机 localStorage，绝不写入 URL 或日志。"
-                : "BYOK: the key stays in this browser's localStorage — never in URLs or logs."
+                ? "密钥仅在本次会话使用。更换服务或地址后需重新输入。"
+                : "Session key only. Re-enter after changing provider or address."
               : zh
                 ? "该服务商无需 API 密钥（本地引擎 / Magpie 网关）。"
                 : "No API key required for this provider (local engine / Magpie gateway)."}

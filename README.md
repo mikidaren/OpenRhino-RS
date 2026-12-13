@@ -4,6 +4,8 @@
 
 **[在线建模](https://mikidaren.github.io/OpenRhino-RS/)** · [更新日志](CHANGELOG.md) · [当前重点](strategy/README.md) · [架构](strategy/architecture.md) · [功能索引](FEATURES.md)
 
+工程优化从 [GitHub #4](https://github.com/mikidaren/OpenRhino-RS/issues/4) 的[任务书](https://github.com/mikidaren/OpenRhino-RS/blob/722a33f1c6de2f13e42b9566fc66687615d73b39/strategy/handoff/README.md)领卡；实施以当前主线为准，历史链接只作验收依据。[可选浏览器验收](tools/cad-smoke/README.md)使用合成模型，不替代建筑师独立操作验证。
+
 ## 产品目标进度
 
 [![查看里程碑达成进度](apps/desktop/public/progress.svg)](ROADMAP.md)

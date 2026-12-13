@@ -1,13 +1,15 @@
 import { useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { LayoutGrid, Layers, Puzzle } from "lucide-react";
-import type { CameraPreset, GumballMode, ModelingAids, OsnapFilters, ViewportLayout } from "../types/blueprint";
+import type { CameraPreset, GumballMode, ModelingAids, OsnapFilters, RhinoUnitSystem, ViewportLayout } from "../types/blueprint";
 import { t } from "../i18n/index";
 import type { AppLanguage } from "../i18n/index";
+import { formatMeasurement, formatStatusCoordinate } from "../core/measurement";
 import { useGumballSettings, setGumballSettings, resetGumballPivot } from "../viewport/gumballSettings";
 
 export interface RhinoStatusBarProps {
   cursorPos: [number, number, number];
+  units?: RhinoUnitSystem;
   activeLayer: string;
   aids: ModelingAids;
   selectedCount: number;
@@ -66,12 +68,6 @@ export interface RhinoStatusBarProps {
   onToggle4View?: () => void;
 }
 
-function formatCoord(value: number): string {
-  if (!Number.isFinite(value)) return "0.00";
-  const rounded = value.toFixed(2);
-  return rounded === "-0.00" ? "0.00" : rounded;
-}
-
 const DEFAULT_OSNAP_FILTERS: OsnapFilters = {
   end: true,
   near: true,
@@ -123,11 +119,12 @@ const VIEWPORT_TABS: { preset: CameraPreset; en: string; zh: string; command: st
   { preset: "isometric", en: "Isometric", zh: "等轴测", command: "Isometric" },
 ];
 
-function CoordBox({ label, value, colorClass, language = "en" }: { label: string; value: number; colorClass: string; language?: AppLanguage }) {
+function CoordBox({ label, value, colorClass, units, language = "en" }: { label: string; value: number; colorClass: string; units: RhinoUnitSystem; language?: AppLanguage }) {
+  const coordinate = formatStatusCoordinate(value, units);
   return (
-    <span className="rhino-coord-box" title={`${t(language, "status.cplane", "CPlane")} ${label}: ${formatCoord(value)} mm`}>
+    <span className="rhino-coord-box" title={`${t(language, "status.cplane", "CPlane")} ${label}: ${coordinate} ${units}`}>
       <span className={`rhino-coord-box__label ${colorClass}`}>{label}</span>
-      <span className="rhino-coord-box__value">{formatCoord(value)}</span>
+      <span className="rhino-coord-box__value">{coordinate}</span>
     </span>
   );
 }
@@ -135,6 +132,7 @@ function CoordBox({ label, value, colorClass, language = "en" }: { label: string
 export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element {
   const {
     cursorPos,
+    units = "m",
     activeLayer,
     aids,
     selectedCount,
@@ -163,6 +161,7 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
   } = props;
   const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
   const tr = (key: string, fallback?: string): string => t(lang, key, fallback);
+  const snapStep = formatMeasurement(aids.gridSnapStep, 1, units);
   const filters: OsnapFilters = osnapFilters ?? aids.osnapFilters ?? DEFAULT_OSNAP_FILTERS;
 
   // AutoCPlane has no ModelingAids field; local toggle only.
@@ -186,8 +185,8 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
       key: "gridSnap",
       label: tr("status.gridSnap", "Grid Snap"),
       active: aids.gridSnap,
-      title: `${tr("status.gridSnapTitle", "Toggle grid snap")}${aids.gridSnap ? ` (${tr("status.gridSnapStep", "step")} ${aids.gridSnapStep} mm)` : ""}`,
-      suffix: aids.gridSnap ? <span className="rhino-aid-toggle__suffix"> {aids.gridSnapStep}</span> : null,
+      title: `${tr("status.gridSnapTitle", "Toggle grid snap")}${aids.gridSnap ? ` (${tr("status.gridSnapStep", "step")} ${snapStep})` : ""}`,
+      suffix: aids.gridSnap ? <span className="rhino-aid-toggle__suffix"> {snapStep.split(" ")[0]}</span> : null,
     },
     { key: "ortho", label: tr("status.ortho", "Ortho"), active: aids.ortho, title: tr("status.orthoTitle", "Toggle Ortho (F8)") },
     { key: "planar", label: tr("status.planar", "Planar"), active: aids.planar, title: tr("status.planarTitle", "Toggle Planar mode") },
@@ -269,15 +268,15 @@ export default function RhinoStatusBar(props: RhinoStatusBarProps): JSX.Element 
 
       {/* Row 1 — CPlane coords, units, layer, modeling aids */}
       <div className="rhino-status-bar__row rhino-status-bar__row--1" style={{ overflowX: "auto", scrollbarWidth: "none" }}>
-        <span className="rhino-status-bar__coords" title={`${tr("status.cplane", "CPlane")} x y z (mm)`} style={{ whiteSpace: "nowrap", flexShrink: 0 }}>
+        <span className="rhino-status-bar__coords" title={`${tr("status.cplane", "CPlane")} x y z (${units})`} style={{ whiteSpace: "nowrap", flexShrink: 0 }}>
           <span className="rhino-status-bar__cplane-label">{tr("status.cplane", "CPlane")}</span>
-          <CoordBox label="X" value={cursorPos[0]} colorClass="rhino-coord-box__label--x" language={lang} />
-          <CoordBox label="Y" value={cursorPos[1]} colorClass="rhino-coord-box__label--y" language={lang} />
-          <CoordBox label="Z" value={cursorPos[2]} colorClass="rhino-coord-box__label--z" language={lang} />
+          <CoordBox label="X" value={cursorPos[0]} units={units} colorClass="rhino-coord-box__label--x" language={lang} />
+          <CoordBox label="Y" value={cursorPos[1]} units={units} colorClass="rhino-coord-box__label--y" language={lang} />
+          <CoordBox label="Z" value={cursorPos[2]} units={units} colorClass="rhino-coord-box__label--z" language={lang} />
         </span>
 
-        <span className="rhino-status-bar__units" title={tr("status.unitsTitle", "Model units: Millimeters")}>
-          mm
+        <span className="rhino-status-bar__units" title={`${tr("status.unitsTitle", "Model units")}: ${units}`}>
+          {units}
         </span>
 
         <span className="rhino-status-bar__divider" />

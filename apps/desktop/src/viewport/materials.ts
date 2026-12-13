@@ -29,15 +29,47 @@ import { attachSurfaceFinish } from "./surfaceFinish";
 
 export type { UvMappingMode } from "./uvMapping";
 
-export interface MeshRecord {
+const ink: Partial<Record<DisplayMode, THREE.ColorRepresentation>> = {
+  technical: "#1a202c", pen: "#231f1a", artistic: ARTISTIC_EDGE,
+  monochrome: MONOCHROME_EDGE, concept: CONCEPT_EDGE,
+};
+const inkOpacity: Partial<Record<DisplayMode, number>> = {
+  technical: 0.92, pen: 0.95, artistic: 0.85, monochrome: 0.9, concept: 0.95,
+};
+
+interface SelectionRecord {
   id: string;
+  setSelected: (selected: boolean) => void;
+}
+
+/** Build once per model generation. Selection changes visit only added/removed IDs. */
+export function selectionUpdater(records: readonly SelectionRecord[]) {
+  const byId = new Map<string, SelectionRecord[]>();
+  for (const record of records) {
+    const rows = byId.get(record.id);
+    if (rows) rows.push(record);
+    else byId.set(record.id, [record]);
+  }
+  let previous = new Set<string>();
+  return (ids: readonly string[]) => {
+    const next = new Set(ids);
+    for (const id of previous) {
+      if (!next.has(id)) byId.get(id)?.forEach(record => record.setSelected(false));
+    }
+    for (const id of next) {
+      if (!previous.has(id)) byId.get(id)?.forEach(record => record.setSelected(true));
+    }
+    previous = next;
+  };
+}
+
+export interface MeshRecord extends SelectionRecord {
   object: THREE.Mesh;
   /** Geometry bounding box in local (== world, identity) coordinates. */
   box: THREE.Box3;
 }
 
-export interface CurveRecord {
-  id: string;
+export interface CurveRecord extends SelectionRecord {
   object: THREE.Object3D;
   points: [number, number, number][];
   box: THREE.Box3;
@@ -97,6 +129,7 @@ export function buildSceneMesh(args: {
   displayMode: DisplayMode;
   isLocked: boolean;
   isSelected: boolean;
+  dimmed?: boolean;
   archProps: ArchObjectProps | undefined;
   displayOverrides: RhinoOptionsState["displayOverrides"];
   /** Rhino 6 UV mapping for this mesh (resolved from App `uvMappings`). */
@@ -104,7 +137,7 @@ export function buildSceneMesh(args: {
   /** Show the wireframe mapping-widget gizmo for this mesh. */
   mappingWidgetVisible?: boolean;
 }): MeshRecord {
-  const { model, mesh, meshIndex, displayMode, isLocked, isSelected, archProps } = args;
+  const { model, mesh, meshIndex, displayMode, isLocked, archProps, dimmed } = args;
   const overrides = args.displayOverrides;
   const geo = new THREE.BufferGeometry();
   const pos = new Float32Array(mesh.positions.length * 3);
@@ -343,16 +376,16 @@ export function buildSceneMesh(args: {
       polygonOffsetUnits = -2;
     }
   }
-  if (displayMode === "xray" && !isLocked) {
-    /* keep pre-lift below via lerp after mode colour chosen */
-  }
   if (isLocked) {
     color.lerp(new THREE.Color(LOCKED_GRAY), 0.55);
     roughness = 0.9;
     metalness = 0.02;
   }
-  if (isSelected) color.lerp(new THREE.Color(SELECTION_YELLOW), 0.32);
-  if (displayMode === "xray" && !isLocked) color.lerp(new THREE.Color(0xffffff), 0.2);
+  const highlight = color.clone().lerp(new THREE.Color(SELECTION_YELLOW), 0.32);
+  if (displayMode === "xray" && !isLocked) {
+    color.lerp(new THREE.Color(0xffffff), 0.2);
+    highlight.lerp(new THREE.Color(0xffffff), 0.2);
+  }
 
   const mat: THREE.Material = isAnalysisShaderMode(displayMode)
     ? createAnalysisMaterial(displayMode)
@@ -372,9 +405,10 @@ export function buildSceneMesh(args: {
         /* Vertex heatmaps use a white color multiplier (set above) and must
            not be tone-mapped, so ACES shading can't shift analysis colors. */
         toneMapped: !useVertexColors,
-        emissive: isSelected ? new THREE.Color(SELECTION_YELLOW) : new THREE.Color(0x000000),
-        emissiveIntensity: isSelected ? 0.22 : 0,
+        emissiveIntensity: 0,
       });
+  const plainShader = mat.onBeforeCompile;
+  const plainKey = mat.customProgramCacheKey;
   /* Rendered-only surface finish: never on selection/lock feedback, scientific
      heatmaps, translucent glass, or the generic placeholder arch material. */
   if (
@@ -383,12 +417,17 @@ export function buildSceneMesh(args: {
     preset !== undefined &&
     vcols === null &&
     !useVertexColors &&
-    !isSelected &&
     !isLocked &&
     !transparent &&
     opacity >= 1
   ) {
     attachSurfaceFinish(mat, preset.id);
+  }
+  const finishShader = mat.onBeforeCompile;
+  const finishKey = mat.customProgramCacheKey;
+  if (dimmed) {
+    mat.transparent = true;
+    mat.opacity = 0.22;
   }
   const threeMesh = new THREE.Mesh(geo, mat);
   threeMesh.name = mesh.name || mesh.id;
@@ -397,69 +436,21 @@ export function buildSceneMesh(args: {
   threeMesh.castShadow = castShadow;
   threeMesh.receiveShadow = receiveShadow;
   model.add(threeMesh);
-  const record: MeshRecord = {
-    id: mesh.id,
-    object: threeMesh,
-    box: geo.boundingBox ? geo.boundingBox.clone() : new THREE.Box3(),
-  };
-
   /* Edge overlay per mode, honouring displayOverrides.showEdges/edgeOpacity.
      Rendered & Arctic hide edges except the selection highlight. */
   const edgeOpacityOverride = overrides && typeof overrides.edgeOpacity === "number" && Number.isFinite(overrides.edgeOpacity) ? overrides.edgeOpacity : undefined;
-  let showEdges: boolean;
-  let edgeColor: THREE.Color;
-  let edgeOpacity: number;
-  if (displayMode === "rendered" || displayMode === "arctic" || isAnalysisShaderMode(displayMode)) {
-    showEdges = isSelected;
-    edgeColor = new THREE.Color(SELECTION_YELLOW);
-    edgeOpacity = 1;
-  } else if (displayMode === "technical") {
-    showEdges = overrides?.showEdges !== false;
-    edgeColor = isSelected ? new THREE.Color(SELECTION_YELLOW) : new THREE.Color("#1a202c");
-    edgeOpacity = isSelected ? 1 : (edgeOpacityOverride ?? 0.92);
-  } else if (displayMode === "pen") {
-    showEdges = overrides?.showEdges !== false;
-    edgeColor = isSelected ? new THREE.Color(SELECTION_YELLOW) : new THREE.Color("#231f1a");
-    edgeOpacity = isSelected ? 1 : (edgeOpacityOverride ?? 0.95);
-  } else if (displayMode === "artistic") {
-    showEdges = overrides?.showEdges !== false;
-    edgeColor = isSelected ? new THREE.Color(SELECTION_YELLOW) : new THREE.Color(ARTISTIC_EDGE);
-    edgeOpacity = isSelected ? 1 : (edgeOpacityOverride ?? 0.85);
-  } else if (displayMode === "monochrome") {
-    showEdges = overrides?.showEdges !== false;
-    edgeColor = isSelected ? new THREE.Color(SELECTION_YELLOW) : new THREE.Color(MONOCHROME_EDGE);
-    edgeOpacity = isSelected ? 1 : (edgeOpacityOverride ?? 0.9);
-  } else if (displayMode === "concept") {
-    /* Bold crisp charcoal crease & silhouette outlines (Rhino 9 Concept). */
-    showEdges = overrides?.showEdges !== false;
-    edgeColor = isSelected ? new THREE.Color(SELECTION_YELLOW) : new THREE.Color(CONCEPT_EDGE);
-    edgeOpacity = isSelected ? 1 : (edgeOpacityOverride ?? 0.95);
-  } else {
-    showEdges = overrides?.showEdges !== false;
-    edgeColor = isSelected
-      ? new THREE.Color(SELECTION_YELLOW)
-      : isLocked
-        ? new THREE.Color(0x77828d)
-        : baseColor.clone().multiplyScalar(0.42);
-    const modeOpacity = isLocked
-      ? 0.55
-      : displayMode === "xray"
-        ? 0.95
-        : displayMode === "ghosted"
-          ? 0.85
-          : displayMode === "wireframe"
-            ? 0.95
-            : isSelected
-              ? 1
-              : 0.6;
-    edgeOpacity = edgeOpacityOverride !== undefined && !isSelected ? edgeOpacityOverride : modeOpacity;
-  }
-  if (showEdges) {
+  const selectionOnly = (useVertexColors && overrides?.showEdges === false) || displayMode === "rendered" || displayMode === "arctic" || isAnalysisShaderMode(displayMode);
+  const inkColor = ink[displayMode];
+  const edgeColor = inkColor !== undefined ? new THREE.Color(inkColor)
+    : isLocked ? new THREE.Color(0x77828d) : baseColor.clone().multiplyScalar(0.42);
+  const selectedOpacity = displayMode === "ghosted" ? 0.85
+    : displayMode === "xray" || displayMode === "wireframe" ? 0.95 : 1;
+  const edgeOpacity = edgeOpacityOverride ?? inkOpacity[displayMode] ??
+    (isLocked ? 0.55 : selectedOpacity === 1 ? 0.6 : selectedOpacity);
+  let edge: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial> | undefined;
+  if (selectionOnly || overrides?.showEdges !== false) {
     const eMat = new THREE.LineBasicMaterial({
-      color: edgeColor,
-      transparent: true,
-      opacity: edgeOpacity,
-      depthTest: true,
+      color: edgeColor, transparent: true, opacity: dimmed ? 0.22 : edgeOpacity, depthTest: true,
     });
     if (mesh.edges && mesh.edges.length >= 2) {
       const ePos = new Float32Array(mesh.edges.length * 3);
@@ -470,15 +461,15 @@ export function buildSceneMesh(args: {
       });
       const eGeo = new THREE.BufferGeometry();
       eGeo.setAttribute("position", new THREE.BufferAttribute(ePos, 3));
-      const lines = new THREE.LineSegments(eGeo, eMat);
-      lines.name = `${threeMesh.name}__edges`;
-      model.add(lines);
+      edge = new THREE.LineSegments(eGeo, eMat);
     } else {
       const eGeo = new THREE.EdgesGeometry(geo, 35);
-      const lines = new THREE.LineSegments(eGeo, eMat);
-      lines.name = `${threeMesh.name}__edges`;
-      model.add(lines);
+      edge = new THREE.LineSegments(eGeo, eMat);
     }
+    edge.name = `${threeMesh.name}__edges`;
+    // Keep the buffer resident in edge-less modes, but submit no primitives until selected.
+    if (selectionOnly) edge.geometry.setDrawRange(0, 0);
+    model.add(edge);
   }
   /* Mapping widget gizmo (Rhino `MappingWidget`): wireframe projection
      volume sized to this mesh, only when a UV mapping is assigned. */
@@ -486,12 +477,36 @@ export function buildSceneMesh(args: {
     const widget = buildMappingWidget(
       geo.boundingBox,
       args.uvMapping,
-      isSelected ? SELECTION_YELLOW : 0xffd84d,
+      SELECTION_YELLOW,
     );
     widget.name = `${threeMesh.name}__mappingWidget`;
     model.add(widget);
   }
-  return record;
+  const setSelected = (selected: boolean) => {
+    if (isLocked) return;
+    // Heatmaps keep their exact RGB multiplier; only the perimeter is highlighted.
+    if (mat instanceof THREE.MeshStandardMaterial && !useVertexColors) {
+      mat.color.copy(selected ? highlight : color);
+      mat.emissive.setHex(selected ? SELECTION_YELLOW : 0);
+      mat.emissiveIntensity = selected ? 0.22 : 0;
+      if (finishShader !== plainShader) {
+        mat.onBeforeCompile = selected ? plainShader : finishShader;
+        mat.customProgramCacheKey = selected ? plainKey : finishKey;
+        mat.needsUpdate = true;
+      }
+    }
+    if (edge) {
+      if (selected) edge.material.color.setHex(SELECTION_YELLOW);
+      else edge.material.color.copy(edgeColor);
+      edge.material.opacity = dimmed ? 0.22 : selected ? selectedOpacity : edgeOpacity;
+      if (selectionOnly) edge.geometry.setDrawRange(0, selected ? Infinity : 0);
+    }
+  };
+  if (args.isSelected) setSelected(true);
+  return {
+    id: mesh.id, object: threeMesh, setSelected,
+    box: geo.boundingBox ? geo.boundingBox.clone() : new THREE.Box3(),
+  };
 }
 
 /* Build one scene curve (line/loop + selection/lock colouring) and add it
@@ -509,21 +524,30 @@ export function buildSceneCurve(args: {
   const pts = curve.points.map((p) => new THREE.Vector3(p.x, p.y, p.z));
   const geo = new THREE.BufferGeometry().setFromPoints(pts);
   geo.computeBoundingBox();
+  const originalColor = isLockedCurve ? 0x64748b : ci % 2 === 0 ? CYAN : AMBER;
   const mat = new THREE.LineBasicMaterial({
-    color: isSelectedCurve ? SELECTION_YELLOW : isLockedCurve ? 0x64748b : ci % 2 === 0 ? CYAN : AMBER,
+    color: originalColor,
     transparent: true,
-    opacity: isLockedCurve ? 0.55 : isSelectedCurve ? 1 : 0.95,
+    opacity: isLockedCurve ? 0.55 : 0.95,
   });
   const line =
     curve.closed && pts.length > 2 ? new THREE.LineLoop(geo, mat) : new THREE.Line(geo, mat);
   line.name = `curve_${ci}_${curve.kind}`;
   line.userData.curveId = curve.id || "curve_" + ci;
   line.userData.curveIndex = ci;
-  line.renderOrder = isSelectedCurve ? 6 : 1;
+  const setSelected = (selected: boolean) => {
+    if (isLockedCurve) return;
+    mat.color.setHex(selected ? SELECTION_YELLOW : originalColor);
+    mat.opacity = selected ? 1 : 0.95;
+    line.renderOrder = selected ? 6 : 1;
+  };
+  line.renderOrder = 1;
+  if (isSelectedCurve) setSelected(true);
   model.add(line);
   return {
     id: curveId,
     object: line,
+    setSelected,
     points: curve.points.map((p): [number, number, number] => [p.x, p.y, p.z]),
     box: geo.boundingBox ? geo.boundingBox.clone() : new THREE.Box3().setFromPoints(pts),
     closed: curve.closed,

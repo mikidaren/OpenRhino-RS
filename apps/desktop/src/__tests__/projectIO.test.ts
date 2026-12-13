@@ -6,7 +6,7 @@
  * CPlane, named views, lights, display mode, options), v1
  * `.blueprint.json` auto-migration, and never-throw error handling.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   OPENRHINO_PROJECT_SCHEMA_VERSION,
   buildOpenRhinoProject,
@@ -14,6 +14,7 @@ import {
   isOpenRhinoProjectFileName,
   openRhinoProjectFileName,
   serializeOpenRhinoProject,
+  serializeOpenRhinoProjectStrict,
   type OpenRhinoProjectState,
 } from "../core/projectIO";
 import type { BlueprintGraph, CurveData, TriMeshData } from "../types/blueprint";
@@ -580,5 +581,44 @@ describe("projectIO filenames", () => {
     expect(isOpenRhinoProjectFileName("X.OPENRHINO.JSON")).toBe(true);
     expect(isOpenRhinoProjectFileName("model.obj")).toBe(false);
     expect(isOpenRhinoProjectFileName("scene.json")).toBe(false);
+  });
+});
+
+describe("S1 strict project save", () => {
+  const windowScene = () => ({ meshes:[{...sampleMesh(),name:"Window"}], curves:[sampleCurve()] });
+  it("preserves window and profile IDs, layers and geometry; permits intentional empty projects", () => {
+    for (const state of [windowScene(), {meshes:[],curves:[]}]) {
+      const reopened = deserializeOpenRhinoProject(serializeOpenRhinoProjectStrict(state));
+      expect(reopened).toMatchObject({ok:true,project:state});
+    }
+  });
+  it("pinpoints invalid coordinates before sanitization", () => {
+    const state = windowScene();
+    state.meshes[0].positions[2][1] = NaN;
+    expect(()=>serializeOpenRhinoProjectStrict(state)).toThrow(/mesh-1.*positions\[2\]\[1\]/);
+    expect(state.meshes[0].positions[2][1]).toBeNaN();
+    state.meshes[0].positions[2][1] = 10;
+    state.curves[0].points[0].x = Infinity;
+    expect(()=>serializeOpenRhinoProjectStrict(state)).toThrow(/crv-1.*points\[0\].x/);
+  });
+  it("rejects invalid indices, same-kind duplicate IDs and dangling required references", () => {
+    const s = windowScene();
+    for (const n of [3,-1,1.5,NaN]) {
+      const mesh = {...sampleMesh(),indices:[0,1,n]};
+      expect(()=>serializeOpenRhinoProjectStrict({meshes:[mesh]})).toThrow(/indices\[2\]/);
+    }
+    expect(()=>serializeOpenRhinoProjectStrict({meshes:[...s.meshes,sampleMesh()]})).toThrow(/meshes\[1\].id/);
+    expect(()=>serializeOpenRhinoProjectStrict({curves:[...s.curves,sampleCurve()]})).toThrow(/curves\[1\].id/);
+    expect(()=>serializeOpenRhinoProjectStrict({ ...s,subdCages:[{meshId:"missing",cage:null!}] })).toThrow(/meshId/);
+    s.curves[0].id=s.meshes[0].id;
+    expect(()=>serializeOpenRhinoProjectStrict(s)).not.toThrow();
+  });
+  it("does not return a blank project on a serializer exception", () => {
+    const state = windowScene();
+    const spy = vi.spyOn(JSON,"stringify").mockImplementationOnce(()=>{throw Error("injected failure")});
+    try {
+      expect(()=>serializeOpenRhinoProjectStrict(state)).toThrow(/project serialization: injected failure/);
+    } finally { spy.mockRestore(); }
+    expect(state).toEqual(windowScene());
   });
 });

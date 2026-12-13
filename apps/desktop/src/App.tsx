@@ -265,6 +265,7 @@ import {
   uid,
 } from "./app/sceneHelpers";
 import { updateMeshIds } from "./viewport/selectionGesture";
+import { SubDRegionSession } from "./app/subdRegionSession";
 import { SubDChainSession } from "./app/subdChainSession";
 import { hasNativeFillOptions, isNativeSubDEdit, isSoftCreaseEdit, stageNativeSubDEdit } from "./app/nativeSubDEdit";
 const ShortcutsPanel = lazy(() => import("./app/ShortcutsPanel"));
@@ -577,7 +578,7 @@ export default function App() {
   const nativeSubDSelectionRef = useRef<SubObjectSelection[]>([]);
   const [softCreasePreview,setSoftCreasePreview] = useState<TriMeshData[] | null>(null);
   const softCreaseAbort = useRef<AbortController | null>(null);
-  const chainRef = useRef<SubDChainSession | null>(null);
+  const chainRef = useRef<SubDChainSession | SubDRegionSession | null>(null);
   const subDPostSelectRef = useRef<ParsedCommand | null>(null);
   const syncNativeSubDSelection = useCallback((items:SubObjectSelection[])=>{
     nativeSubDSelectionRef.current=items;setNativeSubDSelection(items);
@@ -2682,6 +2683,13 @@ export default function App() {
   const handleSelectSubObject = useCallback(
     (sub: SubObjectSelection | null, subtract = false, ctrl = false) => {
       const chain = chainRef.current;
+      if (chain instanceof SubDRegionSession) {
+        if (sub?.controlComponent?.kind!=="face") return;
+        const error = chain.pick(sub,liveChainCage);
+        if (error) { log("info",error); return; }
+        syncNativeSubDSelection(chain.selection("preview",liveChainCage));
+        return;
+      }
       if (chain) {
         if (sub?.controlComponent?.kind!=="edge") return;
         const error = chain.pick(sub.meshId,sub.controlComponent.vertices,subtract || ctrl,liveChainCage);
@@ -3949,11 +3957,11 @@ export default function App() {
   const saveOpenRhinoProject = useCallback(
     async (asName?: string): Promise<boolean> => {
       try {
-        const { serializeOpenRhinoProject, openRhinoProjectFileName } =
+        const { serializeOpenRhinoProjectStrict, openRhinoProjectFileName } =
           await import("./core/projectIO");
         const projectName =
           asName?.trim() || graphRef.current.name?.trim() || projectNameRef.current || "Untitled";
-        const text = serializeOpenRhinoProject({
+        const text = serializeOpenRhinoProjectStrict({
           name: projectName,
           meshes: sceneMeshesRef.current,
           curves: sceneCurvesRef.current,
@@ -3996,10 +4004,10 @@ export default function App() {
         projectNameRef.current = projectName;
         log(
           "result",
-          `Saved project “${projectName}” (${filename}) — ${sceneMeshesRef.current.length} scene meshes, ` +
+          `Download started for “${projectName}” (${filename}) — ${sceneMeshesRef.current.length} scene meshes, ` +
             `${sceneCurvesRef.current.length} curves, ${graphRef.current.nodes.length} blueprint nodes.`,
         );
-        setStatus(`Saved project “${projectName}” (${filename}).`);
+        setStatus(`Download started for “${projectName}” (${filename}).`);
         return true;
       } catch (e) {
         log("error", `Save: ${e instanceof Error ? e.message : String(e)}`);
@@ -4247,6 +4255,17 @@ export default function App() {
         if (name.toLowerCase()==="enter") { finishChain("accept"); return; }
         finishChain("cancel");
       }
+      if (name==="SelFacesToBoundary") {
+        if (subDPostSelectRef.current && pendingKind!=="face") {
+          log("info","Finish the current component selection first."); return;
+        }
+        const region=SubDRegionSession.start(nativeSubDSelectionRef.current,liveChainCage);
+        if (typeof region==="string") { log("info",name+": "+region); return; }
+        chainRef.current=region;
+        setSubDPostSelectKind("face");
+        log("info",name+": pick faces inside regions to add. Enter accepts; Esc restores the boundary.");
+        return;
+      }
       if (name==="SelEdgeLoop" || name==="SelEdgeRing" || name==="SelFaceLoop") {
         const mode = name==="SelFaceLoop" ? "face" : name==="SelEdgeLoop" ? "loop" : "ring";
         if (subDPostSelectRef.current && pendingKind!==(mode==="face" ? "face" : "edge")) {
@@ -4285,7 +4304,6 @@ export default function App() {
         Bevel: bevelSubDR7,
         Bridge: bridgeSubDR7,
         InsertEdge: insertSubDEdgeR7,
-        OffsetSubD: offsetSubDR7,
         QuadRemesh: quadRemeshR7,
         Reflect: reflectSubDR7,
         RemoveCrease: removeCreaseR7,
@@ -5867,12 +5885,41 @@ export default function App() {
         return;
       }
       if (name === "OffsetSubD") {
-        const dist = num(["Distance"], 1);
-        applyToSubD(
-          name,
-          (c) => offsetSubDR7(c, dist),
-          (c) => `OffsetSubD: offset ${c.name} by ${fmt2(dist)} along its vertex normals.`,
-        );
+        try {
+          const [{parseSubDOffset}, {offsetSubDControlPoints}] = await Promise.all([
+            import("./core/geometry/subdOffsetCommand"), import("./core/geometry/subdOffset"),
+          ]);
+          const opts = parseSubDOffset(parsed.rawArgs, rhinoOptionsRef.current.units);
+          const snapshot = sceneMeshesRef.current;
+          const selected = new Set(selectedMeshIdsRef.current);
+          const sources = snapshot.filter(m => selected.has(m.id));
+          if (!sources.length || sources.length !== selected.size || selectedCurveIdsRef.current.length ||
+              nativeSubDSelectionRef.current.length || sources.some(m => !subdCagesRef.current.has(m.id) ||
+                hiddenMeshIdsRef.current.includes(m.id) || lockedMeshIdsRef.current.includes(m.id) ||
+                deletedMeshIdsRef.current.includes(m.id))) {
+            throw Error("OffsetSubD: select only visible, unlocked whole SubDs.");
+          }
+          const outputs = sources.flatMap(source =>
+            offsetSubDControlPoints(subdCagesRef.current.get(source.id)!, opts).map(cage => ({source,cage})));
+          const nextCages = new Map(subdCagesRef.current);
+          const existing = new Set(allMeshesNow().map(m => m.id));
+          const copies = outputs.map(({source,cage}) => {
+            const id = uid("mesh");
+            if (existing.has(id) || nextCages.has(id)) throw Error("OffsetSubD: object ID collision.");
+            cage.name = uniqueMeshName(cage.name);
+            nextCages.set(id,cage);
+            const {opacity,roughness,metalness,layer,color} = source;
+            return {...subdCageToMesh(cage,id),opacity,roughness,metalness,layer,color};
+          });
+          const ids = copies.map(m => m.id);
+          pushHistory();
+          subdCagesRef.current = nextCages;
+          commit({sceneMeshes:[...snapshot,...copies],selectedMeshIds:ids,selectedCurveIds:[]},false);
+          lastCreatedIdsRef.current = ids;
+          log("result", `OffsetSubD: created ${ids.length} independent ControlPoints copies. Smooth surface distance is approximate.`);
+        } catch (error) {
+          log("error", error instanceof Error ? error.message : String(error));
+        }
         return;
       }
       if (name === "SubDDisplayToggle") {
@@ -11939,6 +11986,7 @@ export default function App() {
       <RhinoStatusBar
         language={lang}
         cursorPos={cursorPos}
+        units={rhinoOptions.units}
         activeLayer={activeLayer}
         aids={aidsWithOsnap}
         osnapFilters={osnapFilters}

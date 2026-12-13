@@ -156,10 +156,20 @@ pub fn tri_mesh_mass_properties(mesh: &TriMesh) -> BrepMassProperties {
 }
 
 /// Mass properties of `solid`, tessellated at `u_steps x v_steps` per
-/// face (each clamped to at least 1).
+/// face (each clamped to at least 1). Nonempty open joins and invalid
+/// shells retain area and bounds but have no volume-dependent properties.
+/// For quantity takeoff use BrepSolid::check_shell, not this mesh estimate.
 pub fn brep_mass_properties(solid: &BrepSolid, u_steps: usize, v_steps: usize) -> BrepMassProperties {
     let mesh = solid.tessellate(u_steps.max(1), v_steps.max(1));
-    tri_mesh_mass_properties(&mesh)
+    let mut props = tri_mesh_mass_properties(&mesh);
+    if !solid.faces.is_empty()
+        && (!solid.closed || matches!(solid.check_shell(1e-9), crate::brep::ShellCheck::Invalid { .. }))
+    {
+        props.volume = f64::NAN;
+        props.centroid = Vec3::new(f64::NAN, f64::NAN, f64::NAN);
+        props.inertia_diagonal = props.centroid;
+    }
+    props
 }
 
 // ---------------------------------------------------------------------------

@@ -919,6 +919,96 @@ export function buildOpenRhinoProject(
   return buildProjectFrom(source);
 }
 
+/** Formal save only. Validate before legacy normalization can replace invalid
+ * coordinates, truncate indices or silently discard an authored cage. */
+export function serializeOpenRhinoProjectStrict(state: OpenRhinoProjectState): string {
+  if (!state || typeof state !== "object" || Array.isArray(state)) throw Error("project: missing document snapshot");
+  function list<T>(items: T[], path: string): T[] {
+    if (!Array.isArray(items)) throw Error(path + ": expected array");
+    return items;
+  }
+  function point(p: Vec3Tuple, path: string) {
+    if (!Array.isArray(p) || p.length !== 3) throw Error(path + ": expected XYZ");
+    for (let i = 0; i < 3; i++) {
+      if (!Number.isFinite(p[i])) throw Error(path + "[" + i + "]: non-finite coordinate");
+    }
+  }
+  function index(n: number, count: number, path: string) {
+    if (!Number.isInteger(n) || n < 0 || n >= count) throw Error(path + ": invalid vertex index " + n);
+  }
+  function add(ids: Set<string>, id: string, path: string) {
+    if (!nonEmptyString(id)) throw Error(path + ": missing ID");
+    if (ids.has(id)) throw Error(path + ": duplicate ID " + id);
+    ids.add(id);
+  }
+  function objects(meshes: TriMeshData[], curves: CurveData[], prefix: string) {
+    const meshIds = new Set<string>(), curveIds = new Set<string>();
+    for (const [i,m] of list(meshes,prefix+"meshes").entries()) {
+      const path = prefix + "meshes[" + i + "]";
+      add(meshIds,m?.id,path+".id");
+      const label = path+" ("+m.id+").";
+      for (const key of ["positions","normals","edges"] as const) {
+        for (const [j,p] of list(m[key],label+key).entries()) point(p,label+key+"["+j+"]");
+      }
+      for (const [j,n] of list(m.indices,label+"indices").entries()) index(n,m.positions.length,label+"indices["+j+"]");
+      if (m.indices.length % 3) throw Error(label+"indices: incomplete triangle");
+    }
+    for (const [i,c] of list(curves,prefix+"curves").entries()) {
+      const path = prefix + "curves[" + i + "]";
+      if (c?.id !== undefined) add(curveIds,c.id,path+".id");
+      for (const [j,p] of list(c?.points,path+".points").entries()) {
+        for (const axis of ["x","y","z"] as const) {
+          if (!Number.isFinite(p?.[axis])) throw Error(path+" ("+(c.id ?? c.name ?? "curve")+").points["+j+"]."+axis+": non-finite coordinate");
+        }
+      }
+    }
+    return {meshIds,curveIds};
+  }
+
+  const {meshes = [], curves = [], blocks = [], blockInstances = [], subdCages = []} = state;
+  const {meshIds,curveIds} = objects(meshes,curves,"");
+  const names = new Set<string>(), instances = new Set<string>(), bound = new Set<string>();
+  for (const [i,b] of list(blocks,"blocks").entries()) {
+    const path = "blocks["+i+"].";
+    add(names,b?.name,path+"name");
+    point(b.basePoint,path+"basePoint");
+    objects(b.meshes,b.curves,path);
+  }
+  for (const [i,b] of list(blockInstances,"blockInstances").entries()) {
+    const path = "blockInstances["+i+"].";
+    add(instances,b?.id,path+"id");
+    if (!names.has(b.blockName)) throw Error(path+"blockName: unknown definition "+b.blockName);
+    point(b.insertion,path+"insertion");
+    for (const [j,id] of list(b.memberIds ?? b.objectIds,path+"objectIds").entries()) {
+      if (!meshIds.has(id) && !curveIds.has(id)) throw Error(path+"objectIds["+j+"]: unknown object "+id);
+    }
+  }
+  for (const [i,entry] of list(subdCages,"subdCages").entries()) {
+    const path = "subdCages["+i+"].";
+    add(bound,entry?.meshId,path+"meshId");
+    if (!meshIds.has(entry.meshId)) throw Error(path+"meshId: unknown mesh "+entry.meshId);
+    const cage = entry.cage;
+    for (const [j,v] of list(cage?.vertices,path+"cage.vertices").entries()) point(v,path+"cage.vertices["+j+"]");
+    for (const [j,f] of list(cage.faces,path+"cage.faces").entries()) {
+      const field = path+"cage.faces["+j+"]";
+      for (const [k,n] of list(f,field).entries()) index(n,cage.vertices.length,field+"["+k+"]");
+    }
+  }
+  // Do not use serializeOpenRhinoProject: its compatibility fallback is a blank project.
+  try {
+    const file = buildOpenRhinoProject(state);
+    if ((file.subdCages?.length ?? 0) !== subdCages.length) {
+      const kept = new Set(file.subdCages?.map(c => c.meshId));
+      throw Error("subdCages["+subdCages.findIndex(c => !kept.has(c.meshId))+"].cage: invalid or exceeds editing limits");
+    }
+    const json = JSON.stringify(file,null,2);
+    if (!json) throw Error("empty JSON");
+    return json+"\n";
+  } catch (error) {
+    throw Error("project serialization: "+(error instanceof Error ? error.message : String(error)));
+  }
+}
+
 /**
  * Serialize document state to a `.openrhino.json` v2 string.
  * Never throws; non-finite numbers are sanitized to 0.
