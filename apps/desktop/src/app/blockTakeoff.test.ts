@@ -1,5 +1,5 @@
 import {it,expect} from "vitest";
-import {computeQuantityTakeoff,formatTakeoffCsv} from "./takeoffCsv";
+import {computeQuantityTakeoff,formatTakeoffCsv} from "../core/takeoffCsv";
 import type {TriMeshData, ArchObjectProps} from "../types/blueprint";
 
 it("distinguishes unassigned block finishes from an explicit default, regardless of glass RGB",()=>{
