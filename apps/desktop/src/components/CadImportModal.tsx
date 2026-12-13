@@ -279,6 +279,7 @@ export function CadImportModal({
 
   /* ----- DXF layer-picker mode ----- */
   if (parsedDoc) {
+    const assumesMeters = unitScale === "auto" && parsedDoc.unitLabel === "Unitless";
     return (
       <div style={overlayStyle} role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
         <div style={panelStyle} role="dialog" aria-modal="true" aria-label={isZh ? "导入 CAD 图层" : "Import CAD Layers"}>
@@ -303,8 +304,8 @@ export function CadImportModal({
             <Stat label={isZh ? "块" : "Blocks"} value={String(parsedDoc.blocksCount)} />
           </div>
 
-          {/* Georeferenced coordinate banner */}
-          {parsedDoc.bounds.isGeoreferenced && (
+          {/* Show current settings, not just the initial suggestions. */}
+          {(parsedDoc.bounds.isGeoreferenced || assumesMeters) && (
             <div
               style={{
                 display: "flex",
@@ -321,12 +322,29 @@ export function CadImportModal({
               }}
             >
               <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
-              <span>
-                {isZh
-                  ? "检测到超大测绘坐标（如市政/规划总图）— 已自动勾选「归零到原点」，避免模型远离视口！"
-                  : "Large georeferenced coordinates detected — 'Center to Origin' auto-enabled."}
-              </span>
+              <div role="status">
+                {parsedDoc.bounds.isGeoreferenced && (
+                  <div>{centerToOrigin
+                    ? (isZh ? "坐标较大，导入时将归零到原点。" : "Large coordinates. Center to Origin is on.")
+                    : (isZh ? "坐标较大，已关闭归零，图形可能远离原点。" : "Center to Origin is off. Objects may be far from the origin.")}</div>
+                )}
+                {assumesMeters && (
+                  <div>{isZh
+                    ? "文件未指定可识别的单位，自动模式按米导入。若原图以毫米绘制，请选择 mm → m。"
+                    : "No recognized drawing units. Auto assumes meters. For a millimeter drawing, choose mm → m."}</div>
+                )}
+              </div>
             </div>
+          )}
+          {parsedDoc.warnings.length > 0 && (
+            <details style={{ margin: "10px 20px 0", color: "#f0c675", fontSize: 12 }}>
+              <summary style={{ cursor: "pointer" }}>
+                {isZh ? `解析提示（${parsedDoc.warnings.length}）` : `DXF notices (${parsedDoc.warnings.length})`}
+              </summary>
+              <ul style={{ maxHeight: 100, overflowY: "auto", overflowWrap: "anywhere" }}>
+                {parsedDoc.warnings.map((message, i) => <li key={i}>{message}</li>)}
+              </ul>
+            </details>
           )}
 
           {/* Import settings row */}
