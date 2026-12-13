@@ -76,3 +76,33 @@ describe("Bridge across native cage IDs", () => {
     expect(JSON.stringify([...input])).toBe(before);
   });
 });
+
+describe("Bridge explicit straight dispatch", () => {
+  it("creates exactly segments times authored edges with Join=Yes or No", async () => {
+    const input = fixture();
+    const before = JSON.stringify([...input]);
+    const merged = await stageNativeSubDEdit("Bridge",{Segments:"3",Straightness:"100%",Crease:"Yes"},picks,input);
+    const detached = await stageNativeSubDEdit("Bridge",{Join:"No",Segments:"3",Straightness:"100"},picks,input);
+    if (!merged.ok || !detached.ok) throw Error("Explicit straight bridge was rejected.");
+    expect(merged.changed).toBe(6);
+    expect(merged.nextCages.get("wall")!.faces).toHaveLength(10);
+    expect(merged.nextCages.get("wall")!.creases).toHaveLength(4);
+    expect(merged.nextCages.has("roof")).toBe(false);
+    expect(detached.changed).toBe(6);
+    expect(detached.created?.cage.faces).toHaveLength(6);
+    expect(detached.created?.cage.vertices).toHaveLength(12);
+    expect(detached.touched.size).toBe(0);
+    expect(JSON.stringify([...input])).toBe(before);
+  });
+
+  it("does not infer straight transitions, silently round, or bypass same-cage limits", async () => {
+    const input = fixture();
+    for (const opts of [
+      {Segments:"2"}, {Segments:"3",Straightness:"0.5"}, {Segments:"2.5",Straightness:"100"},
+      {Segments:"",Straightness:"100"}, {Segments:"2",Straightness:"100x"}, {Straightness:""},
+    ] as Record<string,string>[]) {
+      expect((await stageNativeSubDEdit("Bridge",opts,picks,input)).ok).toBe(false);
+    }
+    expect((await stageNativeSubDEdit("Bridge",{Segments:"2",Straightness:"100"},[picks[0],picks[2]],input)).ok).toBe(false);
+  });
+});

@@ -1,13 +1,14 @@
 import { subdivisionEdgeKey as key, type SubDCage } from "./subd";
 import { readSoftCreases } from "./subdSoftCrease";
 import { bridgeSubDChains } from "./subdBridge";
+import { addPt, crossPt, dotPt, scalePt, subPt } from "./math";
 
 type Edge = readonly [number, number];
 type Cage = SubDCage & {
   materialId?: string; roughness?: number; metalness?: number; opacity?: number;
 };
 export interface BridgeInput { id: string; cage: Cage; edges: readonly Edge[] }
-interface Options { segments: number; join: boolean; crease?: boolean }
+interface Options { segments: number; join: boolean; crease?: boolean; straightness?: number }
 type IdMap = { vertices: number[]; faces: number[] };
 export interface CageBridgeResult {
   cage: Cage; faceIds: number[];
@@ -48,16 +49,63 @@ function flipComponent(faces: number[][], seed: number) {
   return faces.map((face,i) => flipped.has(i) ? [...face].reverse() : face);
 }
 
-/** Two equal ordered naked chains, straight single strip. No welding by
+// Subdivide only the appended quads of a validated, aligned private cage.
+// Cache one row per connector: adjacent quads (including the closing seam)
+// share vertex indices. Neither source boundary is moved or renumbered.
+function straightRows(cage: Cage, appended: number[], segments: number) {
+  const rows = new Map<string, number[]>();
+  function connector(a: number, b: number) {
+    const id = key(a,b);
+    const existing = rows.get(id);
+    if (existing) return existing;
+    const indices = [a];
+    const start = cage.vertices[a], delta = subPt(cage.vertices[b], start);
+    for (let i=1; i<segments; i++) {
+      const p = addPt(start, scalePt(delta, i / segments));
+      indices.push(cage.vertices.push(p) - 1);
+    }
+    indices.push(b);
+    rows.set(id,indices);
+    return indices;
+  }
+
+  const strips = appended.map(i => {
+    const [a,b,c,d] = cage.faces[i];
+    // The chain validator gives every quad the same rail order, even
+    // when it reverses the whole traversal to preserve incident winding.
+    return [connector(a,d), connector(b,c)];
+  });
+  cage.faces.length = appended[0];
+  const ids: number[] = [];
+  for (let i=0; i<segments; i++) {
+    for (const [left,right] of strips) {
+      const face = [left[i],right[i],right[i+1],left[i+1]];
+      const [p,q,r,s] = face.map(index => cage.vertices[index]);
+      const pr = subPt(r,p);
+      const agreement = dotPt(crossPt(subPt(q,p),pr), crossPt(pr,subPt(s,p)));
+      if (!Number.isFinite(agreement) || agreement <= 0) throw Error("Collapsed or folded Bridge segment.");
+      ids.push(cage.faces.push(face)-1);
+    }
+  }
+  return ids;
+}
+
+/** Two equal ordered naked chains, straight strip(s), not curvature fitting. No welding by
  * proximity. Join=false returns only a detached patch (Rhino 9 Bridge).
  * https://docs.mcneel.com/rhino/9/help/en-us/commands/bridge.htm */
 export function bridgeSubDCages(a: BridgeInput, b: BridgeInput, opts: Options): CageBridgeResult {
   if (!a.id || !b.id || a.id === b.id || a.cage === b.cage) throw Error("Select two distinct SubDs.");
   if (!a.edges.length || a.edges.length !== b.edges.length) throw Error("Select two equal nonempty chains.");
-  if (opts?.segments !== 1 || typeof opts.join !== "boolean" ||
-      Object.keys(opts).some(k => !["join","crease","segments"].includes(k)) ||
+  if (!Number.isSafeInteger(opts?.segments) || opts.segments < 1)
+    throw Error("Bridge: Segments must be a positive integer.");
+  if (opts.segments > 1 && a.edges.length * opts.segments > 4096)
+    throw Error("Bridge: multi-segment preview is limited to 4096 new faces.");
+  if ((opts.straightness !== undefined || opts.segments > 1) && opts.straightness !== 100)
+    throw Error("Bridge: explicitly set Straightness=100 for a straight multi-segment bridge.");
+  if (typeof opts.join !== "boolean" ||
+      Object.keys(opts).some(k => !["join","crease","segments","straightness"].includes(k)) ||
       (opts.crease !== undefined && (!opts.join || typeof opts.crease !== "boolean")))
-    throw Error("Bridge: only Segments=1; Crease requires Join=Yes.");
+    throw Error("Bridge: unsupported option or invalid Join. Crease requires Join=Yes.");
   validate(a); validate(b);
   const A = a.cage, B = b.cage;
   const tags = ["materialId", "roughness", "metalness", "opacity"] as const;
@@ -105,7 +153,8 @@ export function bridgeSubDCages(a: BridgeInput, b: BridgeInput, opts: Options): 
     }
   }
   if (!best) throw firstError;
-  const {cage, faceIds} = best;
+  const {cage} = best;
+  const faceIds = opts.segments === 1 ? best.faceIds : straightRows(cage,best.faceIds,opts.segments);
   const map = (c: Cage, v: number, f: number): IdMap => ({
     vertices: c.vertices.map((_,i) => v+i), faces: c.faces.map((_,i) => f+i),
   });
