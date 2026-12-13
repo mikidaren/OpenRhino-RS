@@ -32,6 +32,7 @@ export interface DocSnapshot {
   groups?: import("../core/projectIO").OpenRhinoObjectGroup[];
   blocks?: import("../core/projectIO").OpenRhinoBlockDef[];
   blockInstances?: import("../core/projectIO").OpenRhinoBlockInstance[];
+  historyLinks?: [string,string][];
   graph: BlueprintGraph;
   sceneMeshes: TriMeshData[];
   subdCages?: [string, SubDCage][];
