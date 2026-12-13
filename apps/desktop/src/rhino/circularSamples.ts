@@ -33,6 +33,10 @@ export function circularSamples(pts: P3[]): boolean {
 
 /** Display only; never rewrite the source tag or fit an ellipse. */
 export function whatCurveLabel(curve: CurveData, zh: boolean) {
+  if (curve.kind === "Arc" && !curve.closed && !circularSamples(curve.points.map(toPt))) {
+    return { name: curve.name || (zh ? "曲线" : "Curve"),
+      type: zh ? "开放采样曲线（非圆弧）" : "non-circular open sampled curve" };
+  }
   if (curve.kind === "Circle" && curve.closed && !circularSamples(curve.points.map(toPt))) {
     return { name: curve.name || (zh ? "曲线" : "Curve"),
       type: zh ? "非圆闭合采样曲线" : "non-circular sampled curve" };
