@@ -5,7 +5,7 @@ import { useSubDEdgeFilter } from "./app/useSubDEdgeFilter";
 import { useRevolveSubD, revolveFields } from "./rhino/useRevolveSubD";
 import { beginChamfer, pickChamferLine } from "./rhino/chamferCommand";
 import { applyCornerEdit } from "./rhino/cornerEdit";
-import { beginFillet } from "./rhino/filletCommand";
+import { beginFillet, pickFilletLine } from "./rhino/filletCommand";
 import { useKnifeStrip } from "./rhino/useKnifeStrip";
 import { useMatchSubD } from "./rhino/useMatchSubD";
 import { stageAffineSubDCages } from "./app/affineSubDCages";
@@ -3080,7 +3080,7 @@ export default function App() {
         const kind = "arc" in edit ? "Fillet" : "Chamfer";
         const addition = { ...("arc" in edit ? edit.arc : edit.line), id: uid("crv"), layer: activeLayerRef.current, name: uniqueCurveName(kind) };
         const curves = applyCornerEdit(sceneCurvesRef.current, edit, addition);
-        const eligible = outcome.chamfer
+        const eligible = outcome.chamfer || outcome.fillet?.fromPicks
           ? !groupEditCtxRef.current && edit.original.every(c=>!c.bakeSource && !hiddenCurveIdsRef.current.includes(c.id!) &&
               !lockedCurveIdsRef.current.includes(c.id!) && !blockInstancesRef.current.some(b=>b.objectIds.includes(c.id!)))
           : edit.original.every(c => resolveSelectedCurves().includes(c));
@@ -3420,9 +3420,10 @@ export default function App() {
     (point: Pt, _snap?:unknown, curveId?:string) => {
       const session = interactiveSessionRef.current;
       if (!session) return;
-      if (session.chamferPick) {
+      if (session.chamferPick || session.filletPick) {
         const line = sceneCurvesRef.current.find(c=>c.id===curveId);
-        applyInteractiveOutcome(pickChamferLine(session,line,point));
+        const pick = session.chamferPick ? pickChamferLine : pickFilletLine;
+        applyInteractiveOutcome(pick(session,line,point));
         return;
       }
       applyInteractiveOutcome(
