@@ -96,6 +96,7 @@ const RhinoLayerPanel = lazy(() =>
 const PluginManagerModal = lazy(() => import("./components/PluginManagerModal"));
 /* Wave C-1I: native AutoCAD DXF/DWG import dialog (own lazy chunk). */
 const CadImportModal = lazy(() => import("./components/CadImportModal"));
+import { allocateCadIds } from "./cad/allocateCadIds";
 import {
   cadDocumentToScene,
   computeLayerIsolation,
@@ -3749,8 +3750,14 @@ export default function App() {
     (options: CadImportOptions) => {
       const parsedDoc = cadImportModalState?.parsedDoc;
       if (!parsedDoc) return;
-      const res = cadDocumentToScene(parsedDoc, options);
-      const wasEmpty = allMeshesNow().length === 0 && sceneCurvesRef.current.length === 0;
+      const meshes = allMeshesNow();
+      const res = allocateCadIds(cadDocumentToScene(parsedDoc, options), [
+        ...meshes.map(m => m.id), ...deletedMeshIdsRef.current,
+        ...sceneCurvesRef.current.map(c => c.id), ...annotationsRef.current.map(a => a.id),
+        ...groupsRef.current.flatMap(g => g.ids),
+        ...blockInstancesRef.current.flatMap(b => [b.id, ...b.objectIds]),
+      ]);
+      const wasEmpty = meshes.length === 0 && sceneCurvesRef.current.length === 0;
       pushHistory();
       /* Register every imported CAD layer with its real AutoCAD ACI RGB
          color, preserving existing layers and avoiding duplicates. */
