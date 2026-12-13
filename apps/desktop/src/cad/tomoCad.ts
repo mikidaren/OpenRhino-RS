@@ -1123,6 +1123,7 @@ export interface CadExportOptions {
   visibleLayersOnly?: boolean;
   selectedMeshIds?: ReadonlySet<string>;
   selectedCurveIds?: ReadonlySet<string>;
+  selectedAnnotationIds?: ReadonlySet<string>;
   hiddenLayers?: ReadonlySet<string>;
   originOffset?: P3;
   layerColors?: Record<string, string | Rgb | number[]>;
@@ -1189,14 +1190,15 @@ export function exportSceneToDxf(
   const selectedCurves = toIdSet(opts.selectedCurveIds);
   const selectedOnly = !!opts.selectedOnly;
 
-  const annArr = selectedOnly ? [] : params.annotations ?? [];
+  const annArr = (params.annotations ?? []).filter(a =>
+    !selectedOnly || (a.id && opts.selectedAnnotationIds?.has(a.id) && (a.kind === "text" || a.kind === "dot")));
   const layerArr = params.layers ?? [];
 
   if (opts.visibleLayersOnly) {
     for (const l of layerArr) if (l.visible === false) hidden.add(l.name);
   }
 
-  // selectedOnly exports exactly the selected curves/meshes (and the layers they use).
+  // selectedOnly exports exactly the selected curves/meshes/text/points (and the layers they use).
   const curveArr = (params.curves ?? []).filter((c) => {
     const anyC = c as any;
     if (hidden.has(String(anyC.layer ?? "0"))) return false;

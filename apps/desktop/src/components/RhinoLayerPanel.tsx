@@ -300,12 +300,12 @@ export function RhinoLayerPanel({
             data-testid="layer-export-cad"
             style={toolbarTextButton(false)}
             title={
-              zh ? "按当前图层导出 AutoCAD DXF" : "Export scene/selection to AutoCAD DXF"
+              zh ? `仅导出当前图层「${activeLayer}」的正式对象（含隐藏和锁定对象）` : `Export current layer only: ${activeLayer} (including hidden and locked objects)`
             }
-            aria-label={zh ? "导出 DXF" : "Export DXF"}
+            aria-label={zh ? "当前层 DXF" : "Layer DXF"}
             onClick={() => onExportCad()}
           >
-            {zh ? "导出 DXF" : "Export DXF"}
+            {zh ? "当前层 DXF" : "Layer DXF"}
           </button>
         )}
       </div>
