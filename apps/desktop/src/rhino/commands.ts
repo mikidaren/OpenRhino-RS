@@ -697,9 +697,9 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "OffsetSubD", aliases: ["SubDOffset"], category: "SubD",
-    summary: "Offset a SubD cage along its vertex normals (Rhino 7)",
-    prompt: "OffsetSubD options — enter Distance (negative inward) or press Enter/Space",
-    options: [opt("Distance", "number", "1")],
+    summary: "Copy selected SubDs along control normals; smooth surface distance is approximate",
+    prompt: "OffsetSubD Offset=ControlPoints Distance=100mm [BothSides=Yes|No] [Solid=No]",
+    interactive: false,
   }),
   c({
     name: "ToggleSubDDisplay", aliases: ["SubDDisplayToggle", "SubDBoxSmooth"], category: "SubD",

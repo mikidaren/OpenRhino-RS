@@ -4303,7 +4303,6 @@ export default function App() {
         Bevel: bevelSubDR7,
         Bridge: bridgeSubDR7,
         InsertEdge: insertSubDEdgeR7,
-        OffsetSubD: offsetSubDR7,
         QuadRemesh: quadRemeshR7,
         Reflect: reflectSubDR7,
         RemoveCrease: removeCreaseR7,
@@ -5885,12 +5884,41 @@ export default function App() {
         return;
       }
       if (name === "OffsetSubD") {
-        const dist = num(["Distance"], 1);
-        applyToSubD(
-          name,
-          (c) => offsetSubDR7(c, dist),
-          (c) => `OffsetSubD: offset ${c.name} by ${fmt2(dist)} along its vertex normals.`,
-        );
+        try {
+          const [{parseSubDOffset}, {offsetSubDControlPoints}] = await Promise.all([
+            import("./core/geometry/subdOffsetCommand"), import("./core/geometry/subdOffset"),
+          ]);
+          const opts = parseSubDOffset(parsed.rawArgs, rhinoOptionsRef.current.units);
+          const snapshot = sceneMeshesRef.current;
+          const selected = new Set(selectedMeshIdsRef.current);
+          const sources = snapshot.filter(m => selected.has(m.id));
+          if (!sources.length || sources.length !== selected.size || selectedCurveIdsRef.current.length ||
+              nativeSubDSelectionRef.current.length || sources.some(m => !subdCagesRef.current.has(m.id) ||
+                hiddenMeshIdsRef.current.includes(m.id) || lockedMeshIdsRef.current.includes(m.id) ||
+                deletedMeshIdsRef.current.includes(m.id))) {
+            throw Error("OffsetSubD: select only visible, unlocked whole SubDs.");
+          }
+          const outputs = sources.flatMap(source =>
+            offsetSubDControlPoints(subdCagesRef.current.get(source.id)!, opts).map(cage => ({source,cage})));
+          const nextCages = new Map(subdCagesRef.current);
+          const existing = new Set(allMeshesNow().map(m => m.id));
+          const copies = outputs.map(({source,cage}) => {
+            const id = uid("mesh");
+            if (existing.has(id) || nextCages.has(id)) throw Error("OffsetSubD: object ID collision.");
+            cage.name = uniqueMeshName(cage.name);
+            nextCages.set(id,cage);
+            const {opacity,roughness,metalness,layer,color} = source;
+            return {...subdCageToMesh(cage,id),opacity,roughness,metalness,layer,color};
+          });
+          const ids = copies.map(m => m.id);
+          pushHistory();
+          subdCagesRef.current = nextCages;
+          commit({sceneMeshes:[...snapshot,...copies],selectedMeshIds:ids,selectedCurveIds:[]},false);
+          lastCreatedIdsRef.current = ids;
+          log("result", `OffsetSubD: created ${ids.length} independent ControlPoints copies. Smooth surface distance is approximate.`);
+        } catch (error) {
+          log("error", error instanceof Error ? error.message : String(error));
+        }
         return;
       }
       if (name === "SubDDisplayToggle") {
