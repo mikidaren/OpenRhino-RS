@@ -187,11 +187,75 @@ async function dxf(page, url) {
   }
 }
 
+async function seamSnapshots(page, url) {
+  // Reuse the two-quad fixture. Explicitly regenerate the source after
+  // raising one corner of its cage; leave the reference quad alone.
+  const scene = matchFixture();
+  const cage = scene.subdCages[0].cage;
+  cage.smooth = true;
+  cage.vertices[1] = [5,-7,2];
+  scene.layers.push({name:"板缝", color:[255,0,0]}, {name:"UnusedLayer", color:[0,255,0]});
+  scene.activeLayer = "板缝";
+  await importProject(page, url, scene);
+  async function perform(text, result) {
+    const logs = page.locator(".command-bar__log-text").filter({hasText:result});
+    const n = await logs.count();
+    await command(page, text);
+    await logs.nth(n).waitFor();
+  }
+  async function selectSource() {
+    await perform("SelNone", "selection cleared");
+    await perform("SelName Name=Source", "1 object(s) selected");
+  }
+  async function extract() {
+    await perform("RefreshSubD", "refreshed 1 object");
+    await perform("SubDSeams BoundaryOnly=Yes", "4 editable curve(s)");
+    const [download] = await Promise.all([
+      page.waitForEvent("download"), command(page,"ExportCAD SelectedOnly=Yes"),
+    ]);
+    const chunks = [];
+    for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+    const text = Buffer.concat(chunks).toString("utf8").replaceAll("\r","");
+    assert(!text.includes("UnusedLayer"));
+    assert(text.includes("$INSUNITS\n70\n6\n"));
+    const parts = text.split("\n0\nPOLYLINE\n");
+    assert.equal(parts.length,5);
+    assert(!/\n0\n(?:3DFACE|LINE|LWPOLYLINE)\n/.test(text));
+    return parts.slice(1).map(part => {
+      const [header, ...vertices] = part.split("\n0\nVERTEX\n");
+      assert(header.includes("8\n板缝\n") && header.endsWith("\n70\n8"));
+      assert.equal(vertices.length,5);
+      return vertices.map(v => {
+        const tags = v.split("\n0\nSEQEND")[0].trim().split("\n");
+        const values = new Map();
+        for (let i=0; i<tags.length; i+=2) values.set(tags[i], Number(tags[i+1]));
+        assert.equal(values.get("70"),32);
+        return ["10","20","30"].map(k => values.get(k));
+      });
+    });
+  }
+  await selectSource();
+  const first = await extract();
+  await selectSource();
+  await perform("Move Delta=0.125,0,0", "object(s) transformed");
+  const second = await extract();
+  const saved = await save(page);
+  assert.equal(saved.curves.length,8);
+  assert.equal(new Set(saved.curves.map(c => c.id)).size,8);
+  assert.deepEqual(saved.meshes.find(m => m.id === "Target").positions, scene.meshes[1].positions);
+  const points = c => c.points.map(({x,y,z}) => [x,y,z]);
+  assert.deepEqual(saved.curves.slice(0,4).map(points), first);
+  assert.deepEqual(saved.curves.slice(4).map(points), second);
+  assert(first.some(path => path[0][2] !== path[4][2]));
+  assert.deepEqual(second, first.map(path => path.map(([x,y,z]) => [x+0.125,y,z])));
+}
+
+
 async function main() {
   const url = localURL(process.argv[2]);
   const name = process.argv[3] ?? "both";
-  const cases = { loft: [loft], match: [match], both: [loft, match], curtain: [curtain], dxf: [dxf] };
-  assert(Object.hasOwn(cases, name), "Choose loft, match, curtain, dxf or both");
+  const cases = { loft: [loft], match: [match], both: [loft, match], curtain: [curtain], dxf: [dxf], seams: [seamSnapshots] };
+  assert(Object.hasOwn(cases, name), "Choose loft, match, curtain, dxf, seams or both");
   for (const run of cases[name]) {
     const browser = await chromiumDriver().launch({
       headless: true, executablePath: process.env.CAD_CHROMIUM || undefined,
