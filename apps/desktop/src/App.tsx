@@ -213,7 +213,7 @@ import {
 import { parsePolarAxis, polarCenter } from "./rhino/polarAxis";
 import { polarTransforms } from "./rhino/polarCopies";
 import type { SessionStepOutcome } from "./rhino/interactive";
-import { includesCurveTargets, scaleCurves, translateCurves } from "./rhino/translateCurves";
+import { includesCurveTargets, scaleCurves, translateCurves, unsupportedScale2D } from "./rhino/translateCurves";
 import { explicitExtrusionHeight } from "./rhino/extrusionDistance";
 import { explicitScale1D } from "./rhino/scale1dExplicit";
 import { t } from "./i18n";
@@ -3141,6 +3141,10 @@ export default function App() {
         }
         outcome = {...ready,session:{...ready.session,cellPostSelect:true}};
       }
+      const transform = outcome.transformAction;
+      if (transform?.kind === "scale2d" && unsupportedScale2D(sceneCurvesRef.current,new Set(transform.targetIds))) {
+        outcome = {status:"cancel",session:null,logMessage:"Scale2D: only Line and Polyline curves are supported. Nothing changed."};
+      }
       const componentTransform = interactiveSessionRef.current?.componentTransform;
       const commandName = interactiveSessionRef.current?.commandName ?? "Command";
       interactiveSessionRef.current = outcome.session;
@@ -3358,7 +3362,7 @@ export default function App() {
           commit({ sceneMeshes: baked.sceneMeshes, hiddenMeshIds: baked.hiddenMeshIds,
             selectedMeshIds: baked.newIds, sceneCurves: curves, selectedCurveIds: ids }, false);
           lastCreatedIdsRef.current = [...baked.newIds, ...ids];
-        } else if (sources.length > 0 || t.kind === "scale" || t.kind === "move" || t.kind === "copy") {
+        } else if (sources.length > 0 || t.kind === "scale2d" || t.kind === "scale" || t.kind === "move" || t.kind === "copy") {
           const pivot: Pt = t.pivot ?? [0, 0, 0];
           const editable = sources.filter(m =>
             !lockedMeshIdsRef.current.includes(m.id) && !hiddenMeshIdsRef.current.includes(m.id));
@@ -3393,9 +3397,9 @@ export default function App() {
             }
           }
           const copy = t.kind === "copy" || t.copy === true;
-          const curveEdit = t.kind === "scale"
+          const curveEdit = t.kind === "scale" || t.kind === "scale2d"
             ? scaleCurves(sceneCurvesRef.current, targetSet, pivot, t.scaleFactor ?? 1,
-                lockedCurveIdsRef.current, hiddenCurveIdsRef.current, copy ? () => uid("crv") : undefined)
+                lockedCurveIdsRef.current, hiddenCurveIdsRef.current, copy ? () => uid("crv") : undefined, t.kind === "scale2d")
             : t.kind === "move" || t.kind === "copy"
             ? translateCurves(sceneCurvesRef.current, targetSet, t.translate ?? [0,0,0],
                 lockedCurveIdsRef.current, hiddenCurveIdsRef.current, copy ? () => uid("crv") : undefined)
