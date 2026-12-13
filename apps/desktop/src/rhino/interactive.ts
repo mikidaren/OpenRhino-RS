@@ -690,13 +690,13 @@ export function applyInteractivePoint(
     case "Rectangle": case "Plane": case "Line": case "Circle": case "Sphere": case "Torus": case "Polygon":
     case "Move": case "Mirror": case "Distance":
       return picked.length === 1 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
-    case "Scale1D":
+    case "Scale": case "Scale1D":
       if (picked.length === 2) {
         if (dist(picked[0]!, pt) < 1e-12) return continueOut(cloneSession(session), { logMessage: "Pick a reference distinct from the base point." });
-        if (session.options.__scaleFactor !== undefined) return commitFromPoints(session, picked, activeLayer);
+        if (cmd === "Scale1D" && session.options.__scaleFactor !== undefined) return commitFromPoints(session, picked, activeLayer);
       }
       return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
-    case "Rotate": case "Scale": case "Scale2D":
+    case "Rotate": case "Scale2D":
       return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
     case "Box": case "Cylinder": case "Cone": case "Arc":
       return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
@@ -957,7 +957,7 @@ export function computeInteractivePreview(
         break;
       }
       const l1 = dist(p0, p1 as Pt);
-      const f = l1 > 1e-9 ? dist(p0, cursor) / l1 : 1;
+      const f = l1 >= 1e-12 ? dist(p0, cursor) / l1 : 1;
       for (const m of targetMeshes(session, allMeshes)) {
         out.meshes.push(previewGhostMesh(transformMeshLocal(m, { scale: [f, f, f], pivot: p0 })));
       }
