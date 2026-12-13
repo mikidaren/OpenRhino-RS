@@ -6133,6 +6133,12 @@ export default function App() {
           },
           setStatus: (text) => setStatus(text),
           log: (kind, text) => log(kind, text),
+        }, () => {
+          const refs = [graphRef, sceneMeshesRef, sceneCurvesRef, selectedMeshIdsRef, selectedCurveIdsRef,
+            layersRef, activeLayerRef, hiddenMeshIdsRef, hiddenCurveIdsRef, lockedMeshIdsRef, lockedCurveIdsRef,
+            selectedAnnotationIdRef, pastRef, referenceEpochRef];
+          const snapshot = refs.map(ref => ref.current);
+          return () => refs.every((ref, i) => ref.current === snapshot[i]);
         })
       ) {
         return;
