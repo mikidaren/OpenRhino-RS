@@ -1,3 +1,4 @@
+import { stageBlockMoves } from "./app/blockMove";
 import { captureCadSelection } from "./app/captureCadSelection";
 import { blockObjectAxis } from "./viewport/blockObjectAxis";
 import { beginBlockGumball } from "./app/blockGumball";
@@ -3116,6 +3117,14 @@ export default function App() {
     log("result",label+": "+result.count+" items per source, including originals.");
   },[commit,log]);
 
+  const prepareMove = useCallback((ids: readonly string[], delta: Pt) => {
+    if (groupEditCtxRef.current || !blockInstancesRef.current.length) return;
+    return stageBlockMoves({
+      blocks: blocksRef.current, blockInstances: blockInstancesRef.current, meshes: sceneMeshesRef.current,
+    }, ids, delta, new Set([...hiddenMeshIdsRef.current, ...lockedMeshIdsRef.current,
+      ...deletedMeshIdsRef.current, ...subdCagesRef.current.keys()]));
+  }, []);
+
   const applyInteractiveOutcome = useCallback(
     (outcome: SessionStepOutcome) => {
       if (outcome.acceptCellSelection && outcome.session?.cellPostSelect) {
@@ -3171,6 +3180,10 @@ export default function App() {
         commitArray(stageArrayOffsets(offsets,cell.meshes,cell.curves,subdCagesRef.current,archPropsMapRef.current,existing));
         return;
       }
+      const move = outcome.transformAction;
+      const placement = move?.kind === "move" && !move.copy && move.translate
+        ? prepareMove(move.targetIds, move.translate) : undefined;
+      if (placement && !placement.ok) { log("error", "Move: " + placement.error); return; }
       const edit = outcome.fillet ?? outcome.chamfer;
       if (edit) {
         const kind = "arc" in edit ? "Fillet" : "Chamfer";
@@ -3389,11 +3402,12 @@ export default function App() {
             : undefined;
           const baked = bakeTransformed(
             editable,
-            (m) => transformMeshLocal(m, affine),
+            (m) => placement?.moved.get(m.id) ?? transformMeshLocal(m, affine),
             copy ? "copy" : "replace",
           );
           commit(
             {
+              ...placement?.patch,
               subdCages: stageAffineSubDCages(subdCagesRef.current, editable, baked.newIds, affine),
               sceneMeshes: baked.sceneMeshes,
               hiddenMeshIds: baked.hiddenMeshIds,
@@ -3476,7 +3490,7 @@ export default function App() {
         log("result", `${commandName} complete.`);
       }
     },
-    [allMeshesNow, attachAndSyncNewBlockObjects, bakeTransformed, commit, log, pushHistory, uniqueMeshName],
+    [allMeshesNow, attachAndSyncNewBlockObjects, bakeTransformed, commit, log, prepareMove, pushHistory, uniqueMeshName],
   );
 
   const beginInteractiveSession = useCallback(
@@ -6937,7 +6951,10 @@ export default function App() {
             return;
           }
         }
-        const baked = bakeTransformed(sources, fn, mode);
+        const placement = name === "Move" && affine?.translate
+          ? prepareMove(sources.map(m => m.id), affine.translate) : undefined;
+        if (placement && !placement.ok) { log("error", "Move: " + placement.error); return; }
+        const baked = bakeTransformed(sources, m => placement?.moved.get(m.id) ?? fn(m), mode);
         let nextCurves = [...sceneCurvesRef.current];
         const newCurveIds: string[] = [];
         for (const curve of curveSources) {
@@ -6987,6 +7004,7 @@ export default function App() {
           finalHiddenIds = Array.from(new Set([...finalHiddenIds, ...childBaked.hiddenMeshIds]));
         }
         commit({
+          ...placement?.patch,
           subdCages: affine ? stageAffineSubDCages(
             subdCagesRef.current, [...sources, ...childSources],
             [...baked.newIds, ...(childBaked?.newIds ?? [])], affine,
@@ -10045,7 +10063,7 @@ export default function App() {
       );
     },
     [beginEdgeFilter, cancelEdgeFilter, advanceEdgeFilter, interactiveSession, finishChain, liveChainCage, subDPostSelectKind, beginKnife, beginMatch, beginRevolve, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
-      applyInteractiveOutcome,
+      applyInteractiveOutcome, prepareMove,
       aids,
       bakeTransformed,
       commit,
