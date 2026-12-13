@@ -47,6 +47,11 @@ interface MenuItemSpec {
     | "output";
 }
 
+const topProjectionHint = {
+  en: "World XY top view, scaled to fit the page. Annotations are excluded.",
+  zh: "世界 XY 俯视图，等比适配页面，不含标注。",
+};
+
 const modelDxfUnits = {
   en: "Coordinates use metres ($INSUNITS=6), even when the project displays mm.",
   zh: "即使项目显示为毫米，导出坐标仍以米为单位（$INSUNITS=6）。",
@@ -85,8 +90,8 @@ const MENUS: MenuSpec[] = [
       { en: "Export glTF", zh: "导出 glTF", command: "ExportGLTF", group: "export" },
       { en: "Export GLB", zh: "导出 GLB", command: "ExportGLB", group: "export" },
       { en: "Export PLY", zh: "导出 PLY", command: "ExportPLY", group: "export" },
-      { en: "Export SVG", zh: "导出 SVG", command: "ExportSVG", group: "export" },
-      { en: "Export PDF", zh: "导出 PDF", command: "ExportPDF", group: "export" },
+      { en: "Export SVG", zh: "导出 SVG", command: "ExportSVG", group: "export", hint: topProjectionHint },
+      { en: "Export PDF", zh: "导出 PDF", command: "ExportPDF", group: "export", hint: topProjectionHint },
       { en: "TOMO exchange (not native Rhino 3DM)", zh: "TOMO 交换格式（非 Rhino 原生 3DM）", command: "Export3DM", group: "export" },
       { en: "Import DXF", zh: "导入 DXF", command: "ImportDXF", group: "import" },
       { en: "Import PLY", zh: "导入 PLY", command: "ImportPLY", group: "import" },
