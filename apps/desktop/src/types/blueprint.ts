@@ -390,6 +390,7 @@ export interface InteractivePreview {
 }
 
 export interface InteractiveSessionState {
+  filletLines?: [CurveData, CurveData];
   /** Session-only adapter: the Move tool owns points, the cage owns geometry. */
   componentMove?: {
     preview: (translate: [number, number, number]) => TriMeshData[];

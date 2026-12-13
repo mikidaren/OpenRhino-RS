@@ -1,3 +1,4 @@
+import { changeFillet, finishFillet, previewFillet, type FilletEdit } from "./filletCommand";
 import { polarCopyAngles, polarInput, validPolarAngle, validPolarCount } from "./arrayPolarInput";
 // Authentic Rhino 3D point-picking interactive command state machine.
 import type { CurveData, InteractivePreview, InteractiveSessionState, PickConstraint, RhinoUnitSystem, TriMeshData, Vec3 } from "../types/blueprint";
@@ -16,7 +17,7 @@ export const INTERACTIVE_VIEWPORT_COMMANDS: ReadonlySet<string> = new Set([
 const CANON = new Map([...INTERACTIVE_VIEWPORT_COMMANDS].map((n) => [n.toLowerCase(), n]));
 function canonical(name: string): string { return CANON.get(name.trim().toLowerCase()) ?? name.trim(); }
 export function isInteractiveViewportCommand(commandName: string): boolean {
-  return CANON.has(commandName.trim().toLowerCase());
+  return commandName.toLowerCase() === "fillet" || CANON.has(commandName.trim().toLowerCase());
 }
 
 export interface SessionStepOutcome {
@@ -24,6 +25,7 @@ export interface SessionStepOutcome {
   session: InteractiveSessionState | null;
   newMeshes?: TriMeshData[];
   newCurves?: CurveData[];
+  fillet?: FilletEdit;
   transformAction?: {
     kind: "move" | "copy" | "rotate" | "scale" | "scale1d" | "scale2d" | "mirror" | "array_linear" | "array_polar" | "array_rect";
     targetIds: string[];
@@ -609,6 +611,7 @@ export function commitDefaultPrimitive(
 export const createDefaultPrimitiveOutcome = commitDefaultPrimitive;
 
 export function finishInteractiveSession(session: InteractiveSessionState, activeLayer: string): SessionStepOutcome {
+  if (session.filletLines) return finishFillet(session);
   const cmd = canonical(session.commandName);
   if (isYes(session.options.__selecting)) {
     if (session.selectedTargetIds.length === 0) {
@@ -654,6 +657,7 @@ export function applyInteractivePoint(
 ): SessionStepOutcome {
   void allMeshes;
   const cmd = canonical(session.commandName);
+  if (session.filletLines) return finishFillet(session);
   if (!isInteractiveViewportCommand(cmd)) return cancelOut(`${cmd} is not an interactive viewport command.`);
   const pt = copyPt(point);
   const picked = [...session.pickedPoints.map(copyPt), pt];
@@ -746,6 +750,15 @@ export function computeInteractivePreview(
   const labelAt = (text: string, anchor: Pt) => { out.dimensionLabel = text; out.dimensionAnchor = copyPt(anchor); };
   const cen = centerYes(session);
 
+  if (session.filletLines) {
+    const result = previewFillet(session);
+    if (result.ok) {
+      out.curves.push(result.arc);
+      if (session.options.Trim === "Yes") out.curves.push(...result.lines);
+      labelAt(`R ${session.options.Radius}`, [result.center.x, result.center.y, result.center.z]);
+    } else labelAt(result.error, cursor);
+    return out;
+  }
   switch (cmd) {
     case "Rectangle": case "Plane": {
       if (!p0) break;
@@ -1079,6 +1092,7 @@ export function applyInteractiveTextInput(
       ? finishInteractiveSession(session, activeLayer)
       : cancelOut(`${canonical(session.commandName)} cancelled.`);
   }
+  if (session.filletLines) return changeFillet(session, text, units);
   const lower = text.toLowerCase();
   const cmd = canonical(session.commandName);
 
