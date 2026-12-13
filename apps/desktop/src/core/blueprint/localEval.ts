@@ -17,6 +17,7 @@ import type {
   Plane,
   TriMeshData,
   Vec3,
+  Wire,
 } from "../../types/blueprint";
 import {
   addPt,
@@ -3358,7 +3359,7 @@ class BrowserEvaluator {
   private readonly graph: BlueprintGraph;
   private readonly nodes = new Map<string, NodeInstance>();
   private readonly specs = new Map<string, NodeSpec>();
-  private readonly incoming = new Map<string, { fromNode: string; fromPin: string }>();
+  private readonly incoming = new Map<string, Wire>();
   private readonly outgoingExec = new Map<string, string[]>();
   private readonly cache = new Map<string, PinValue>();
   private readonly visiting = new Set<string>();
@@ -3379,8 +3380,19 @@ class BrowserEvaluator {
     graph.nodes.forEach((n) => this.nodes.set(n.id, n));
     graph.wires.forEach((wire) => {
       const inKey = `${wire.to_node}\0${wire.to_pin}`;
-      if (!this.incoming.has(inKey)) {
-        this.incoming.set(inKey, { fromNode: wire.from_node, fromPin: wire.from_pin });
+      // Match Rust evaluator::new (or_insert_with). List *values* are not
+      // multi-source ports. Never reorder or merge a legacy project's inputs.
+      const first = this.incoming.get(inKey);
+      if (!first) {
+        this.incoming.set(inKey, wire);
+      } else if (wire.to_pin !== "exec") {
+        const target = this.nodes.get(wire.to_node);
+        const port = target && this.specs.get(target.kind)?.inputs.find(p => p.id === wire.to_pin);
+        if (port && port.pin_type !== "Exec") {
+          this.diagnose(wire.to_node, "warning",
+            `${wire.to_node}.${wire.to_pin} (${port.pin_type}) uses the first saved wire ${first.id} from ${first.from_node}.${first.from_pin}. ` +
+            `Ignored wire ${wire.id} from ${wire.from_node}.${wire.from_pin}; disconnect one source or combine the values before this input.`);
+        }
       }
       const outKey = `${wire.from_node}\0${wire.from_pin}`;
       const targets = this.outgoingExec.get(outKey) ?? [];
@@ -3562,7 +3574,7 @@ class BrowserEvaluator {
 
   private resolveInput(node: NodeInstance, pinId: string): PinValue {
     const wire = this.incoming.get(`${node.id}\0${pinId}`);
-    if (wire) return this.evaluateOutput(wire.fromNode, wire.fromPin);
+    if (wire) return this.evaluateOutput(wire.from_node, wire.from_pin);
     const param = node.params[pinId];
     if (param) return param;
     return this.specDefault(node, pinId, true);
@@ -4005,11 +4017,15 @@ class BrowserEvaluator {
       }
       case "solid.extrude": {
         const input = this.resolveInput(node, "curve");
+        const source = this.incoming.get(`${node.id}\0curve`);
+        const route = source
+          ? `Wire ${source.id}: ${source.from_node}.${source.from_pin} → ${node.id}.curve. `
+          : `Input ${node.id}.curve. `;
         if (input.kind === "Geometry" || input.kind === "GeometryList") {
           this.diagnose(
             node.id,
             "error",
-            `solid.extrude: expected a Curve input but received ${input.kind} (mesh Geometry) — e.g. transform.move applied to a solid outputs Geometry, not a Curve. Connect a Curve (or a Move of a Curve) instead; no geometry was produced.`,
+            `${route}solid.extrude: expected a Curve input but received ${input.kind} (mesh Geometry) — e.g. transform.move applied to a solid outputs Geometry, not a Curve. Connect a Curve (or a Move of a Curve) instead; no geometry was produced.`,
           );
           return { geometry: emptyGeometryPin() };
         }
@@ -4017,7 +4033,7 @@ class BrowserEvaluator {
           this.diagnose(
             node.id,
             "warning",
-            "solid.extrude: CurveList input is not supported (expected a single Curve); refusing to silently use the first curve. Connect a single Curve instead; no geometry was produced.",
+            route + "solid.extrude: CurveList input is not supported (expected a single Curve); refusing to silently use the first curve. Connect a single Curve instead; no geometry was produced.",
           );
           return { geometry: emptyGeometryPin() };
         }
