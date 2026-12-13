@@ -59,6 +59,7 @@ import {
 } from "../core/blueprint/blueprintReadability";
 /* Q-23B: type-only — the runtime ghImport module stays lazy (dynamic
    import in importGhFile below) so it never weighs down this chunk. */
+import { ghImportNotice } from "../core/blueprint/ghImportNotice";
 import type { GhImportResult } from "../core/blueprint/ghImport";
 
 /* ------------------------------------------------------------------ */
@@ -2348,31 +2349,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         const { parseGhFile } = await import("../core/blueprint/ghImport");
         const bytes = new Uint8Array(await file.arrayBuffer());
         const ghResult = await parseGhFile(bytes, file.name);
-        /* Keep ghResult graph nodes and warnings untouched; only expand the
-           visible note so a partial import is never shown as complete. */
-        const ghWarnings = ghResult.warnings ?? [];
-        const warningText = (w: unknown) =>
-          typeof w === "string"
-            ? w
-            : (((w as { message?: unknown } | null)?.message ?? String(w ?? "")) as string);
-        const skippedWireWarnings = ghWarnings.filter((w) =>
-          /wire|connect|skip|drop|unconnect|missing|lost/i.test(warningText(w)),
-        ).length;
-        const ghExtra = ghResult as unknown as Record<string, unknown>;
-        const skippedWiresRaw =
-          ghExtra.skippedWireCount ?? ghExtra.skippedWires ?? ghExtra.droppedWireCount ?? ghExtra.droppedWires;
-        const skippedWireCount =
-          typeof skippedWiresRaw === "number"
-            ? skippedWiresRaw
-            : Array.isArray(skippedWiresRaw)
-              ? skippedWiresRaw.length
-              : skippedWireWarnings;
-        const isPartialImport = ghResult.unmappedCount > 0 || skippedWireCount > 0;
-        setGhImportNote(
-          isPartialImport
-            ? `⚠ Partial import — not all functions available: ${ghResult.mappedCount} mapped · ${ghResult.unmappedCount} unmapped component(s) preserved · ${skippedWireCount} skipped wire(s) · ${ghWarnings.length} warning(s) · 部分导入（不完整）：并非所有功能可用 — ${ghResult.unmappedCount} 个未映射组件、${skippedWireCount} 条已跳过连线、${ghWarnings.length} 条警告`
-            : `${ghResult.graph.name}: ${ghResult.mappedCount} mapped · ${ghResult.unmappedCount} unmapped preserved · ${ghWarnings.length} warning(s)`,
-        );
+        setGhImportNote(ghImportNotice(ghResult, language === "zh-CN") ??
+          `${ghResult.graph.name}: ${ghResult.mappedCount} mapped`);
         if (props.onGrasshopperImported) {
           props.onGrasshopperImported(ghResult);
         } else {
@@ -2387,7 +2365,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [onCompile, setCommentGroups],
+    [onCompile, setCommentGroups, language],
   );
 
   /* Q-29B2b: lazy Grasshopper .ghx export — ghExport (mapping tables + XML

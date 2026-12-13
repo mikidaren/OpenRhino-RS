@@ -285,6 +285,7 @@ import { SubDChainSession } from "./app/subdChainSession";
 import { dxfScope, selectedOption } from "./app/dxfScope";
 import { hasNativeFillOptions, isNativeSubDEdit, isSoftCreaseEdit, stageNativeSubDEdit } from "./app/nativeSubDEdit";
 const ShortcutsPanel = lazy(() => import("./app/ShortcutsPanel"));
+import { ghImportNotice } from "./core/blueprint/ghImportNotice";
 import { fillCurveSlot } from "./core/blueprint/fillCurveSlot";
 import { resolveBlueprintBake } from "./core/blueprint/bakeOwnership";
 import { useBlueprintRuntime } from "./app/useBlueprintRuntime";
@@ -3686,15 +3687,16 @@ export default function App() {
       if (ghResult.warnings.length > 5) {
         log("error", `ImportGH warning: …and ${ghResult.warnings.length - 5} more warning(s).`);
       }
+      const notice = ghImportNotice(ghResult, rhinoOptionsRef.current.appearance.language === "zh-CN");
       log(
-        res ? "result" : "error",
-        `ImportGH: loaded “${ghResult.graph.name}”` +
+        !res ? "error" : notice ? "info" : "result",
+        `ImportGH: ${notice ?? "loaded"} “${ghResult.graph.name}”` +
           `${ghResult.sourceName ? ` (${ghResult.sourceName})` : ""} — ` +
           `${ghResult.graph.nodes.length} nodes (${ghResult.mappedCount} mapped, ` +
           `${ghResult.unmappedCount} unmapped preserved), ${ghResult.graph.wires.length} wires, ` +
           `${ghResult.commentGroups.length} comment group(s).`,
       );
-      if (res) setStatus(`Imported Grasshopper “${ghResult.graph.name}”.`);
+      if (res) setStatus(notice ?? `Imported Grasshopper “${ghResult.graph.name}”.`);
       return true;
     },
     [commit, compileGraph, log, replaceResult],
