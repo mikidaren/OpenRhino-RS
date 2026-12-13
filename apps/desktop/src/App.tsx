@@ -3594,9 +3594,20 @@ export default function App() {
         | "3dm",
       dxfMode: "auto"|"selected"|"all" = "auto",
     ) => {
+      // Mesh-only writers must never fall back from a curve/preview selection
+      // to the entire scene. Keep all DXF handling below unchanged.
+      const triangleScope = kind === "obj" || kind === "stl"
+        ? dxfScope(sceneMeshesRef.current, [], deletedMeshIdsRef.current,
+            selectedMeshIdsRef.current, selectedCurveIdsRef.current, dxfMode,
+            hiddenMeshIdsRef.current, [...hiddenMeshIdsRef.current, ...lockedMeshIdsRef.current])
+        : undefined;
+      if (triangleScope === null || (triangleScope && !triangleScope.meshes.length)) {
+        log("error", `Export${kind.toUpperCase()}: no matching document mesh. Select a mesh or bake previews first.`);
+        return;
+      }
       const scope = kind === "dxf" ? dxfScope(sceneMeshesRef.current, sceneCurvesRef.current,
         deletedMeshIdsRef.current, selectedMeshIdsRef.current, selectedCurveIdsRef.current,
-        dxfMode, hiddenMeshIdsRef.current, lockedMeshIdsRef.current) : undefined;
+        dxfMode, hiddenMeshIdsRef.current, lockedMeshIdsRef.current) : triangleScope;
       if (scope === null) { log("error", "ExportDXF: no selected document geometry. Bake previews first."); return; }
       if (scope && !scope.meshes.length && !scope.curves.length) {
         log("error", "ExportDXF: no document geometry. Bake previews first."); return;
@@ -3647,6 +3658,11 @@ export default function App() {
           default:
             path = await exportObj(meshes, "openrhino_export.obj");
             break;
+        }
+        if (triangleScope) {
+          const range = triangleScope.selectedOnly ? "selected document meshes" : "all visible document meshes";
+          log("result", `Exported ${kind.toUpperCase()} → ${path} (${range}: ${meshes.length}, no previews).`);
+          return;
         }
         log(
           "result",
@@ -7168,12 +7184,10 @@ export default function App() {
         await doExport("iges");
         return;
       }
-      if (name === "ExportOBJ") {
-        await doExport("obj");
-        return;
-      }
-      if (name === "ExportSTL") {
-        await doExport("stl");
+      if (name === "ExportOBJ" || name === "ExportSTL") {
+        const mode = selectedOption(findOptString(options, ["SelectedOnly"]), "auto");
+        if (!mode) { log("error",`${name}: use SelectedOnly=Yes or No.`); return; }
+        await doExport(name === "ExportOBJ" ? "obj" : "stl", mode);
         return;
       }
       if (name === "ExportDXF") {
