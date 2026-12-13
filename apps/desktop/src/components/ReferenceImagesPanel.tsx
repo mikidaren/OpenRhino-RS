@@ -23,7 +23,7 @@ export function calibrateReference(image: ReferenceImage, a: Pixel, b: Pixel, di
   const height = image.height * scale;
   if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1e-6 || height < 1e-6 || width > 1e6 || height > 1e6) return null;
   // Keep the first calibration mark fixed in world space as the sheet scales.
-  const dx = (a.u - 0.5) * (image.width - width);
+  const dx = (a.u - 0.5) * (image.width - width) * (image.flipHorizontal ? -1 : 1);
   const dy = (0.5 - a.v) * (image.height - height);
   const { x, y, z } = image.origin;
   const origin = image.plane === "top" ? { x: x + dx, y: y + dy, z }
@@ -59,6 +59,7 @@ function ReferenceEditor({ image, zh, onChange, onRemove, onTrace }: {
   const [picking, setPicking] = useState(false);
   const [marks, setMarks] = useState<Pixel[]>([]);
   const [distance, setDistance] = useState("");
+  const [zoom, setZoom] = useState(1);
   const [error, setError] = useState(false);
   const begin = () => { setPicking(!picking); setMarks([]); setError(false); };
   return <>
@@ -74,6 +75,7 @@ function ReferenceEditor({ image, zh, onChange, onRemove, onTrace }: {
       <label><input type="checkbox" checked={image.visible} onChange={e => onChange({ ...image, visible: e.target.checked })} /> {tx("显示", "Visible")}</label>
       <label>{tx("不透明度", "Opacity")} <input type="range" min="0" max="1" step="0.05" value={image.opacity} onChange={e => onChange({ ...image, opacity: Number(e.target.value) })} /></label>
     </div>
+    <label><input type="checkbox" checked={Boolean(image.flipHorizontal)} onChange={e => { onChange({ ...image, flipHorizontal: e.target.checked }); setMarks([]); }} /> {tx("水平翻转", "Flip horizontally")}</label>
     <fieldset>
       <legend>{tx("底图中心坐标（米）", "Reference center (m)")}</legend>
       {(["x", "y", "z"] as const).map(axis => <label key={axis}>{axis.toUpperCase()}
@@ -88,14 +90,18 @@ function ReferenceEditor({ image, zh, onChange, onRemove, onTrace }: {
     </div>
     {picking && <div className="ref-calibrate">
       <p>{tx("在预览中点选同一段已知长度的两端（例如比例尺）。", "Click both ends of a known length on the preview, such as the scale bar.")}</p>
-      <div className="ref-preview">
-        <img src={image.dataUrl} alt={tx("定标图片预览", "Calibration image preview")} draggable={false} onClick={e => {
+      <label>{tx("放大预览", "Preview zoom")} <input type="range" min="1" max="6" step="1" value={zoom} onChange={e => setZoom(Number(e.target.value))} /> {zoom}×</label>
+      <div className="ref-preview-scroll">
+      <div className="ref-preview" style={{ width: zoom * 100 + "%" }}>
+        <img src={image.dataUrl} alt={tx("定标图片预览", "Calibration image preview")} draggable={false} style={image.flipHorizontal ? { transform: "scaleX(-1)" } : undefined} onClick={e => {
           const rect = e.currentTarget.getBoundingClientRect();
-          const mark = { u: (e.clientX - rect.left) / rect.width, v: (e.clientY - rect.top) / rect.height };
+          const u = (e.clientX - rect.left) / rect.width;
+          const mark = { u: image.flipHorizontal ? 1 - u : u, v: (e.clientY - rect.top) / rect.height };
           setMarks(m => m.length >= 2 ? [mark] : [...m, mark]);
           setError(false);
         }} />
-        {marks.map((mark, i) => <span key={i} style={{ left: mark.u * 100 + "%", top: mark.v * 100 + "%" }}>{i + 1}</span>)}
+        {marks.map((mark, i) => <span key={i} style={{ left: (image.flipHorizontal ? 1 - mark.u : mark.u) * 100 + "%", top: mark.v * 100 + "%" }}>{i + 1}</span>)}
+      </div>
       </div>
       <div className="ref-row">
         <label>{tx("实际长度（米）", "Known length (m)")} <input type="number" min="0" step="any" value={distance} onChange={e => setDistance(e.target.value)} /></label>

@@ -17,6 +17,7 @@ export interface ReferenceImage {
   plane: ReferenceImagePlane;
   opacity: number;
   visible: boolean;
+  flipHorizontal?: boolean;
 }
 
 export const MAX_REFERENCE_IMAGES = 8;
@@ -148,6 +149,7 @@ export function sanitizeReferenceImages(value: unknown): ReferenceImage[] | unde
     refs.push({
       id, name: name.slice(0, 180) || "Reference image", dataUrl, mimeType, pixelWidth, pixelHeight,
       origin: { x: origin.x, y: origin.y, z: origin.z }, width, height, plane, opacity, visible,
+      ...(entry.flipHorizontal === true ? { flipHorizontal: true } : {}),
     });
   }
   return refs;

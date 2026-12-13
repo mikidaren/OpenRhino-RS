@@ -21,8 +21,9 @@
 .ref-panel input[type="range"] { width: 80px; }
 .ref-panel fieldset { min-width: 0; border: 1px solid var(--line, #464950); margin: 0; padding: 6px; }
 .ref-panel p { margin: 3px 0 6px; }
-.ref-preview { position: relative; width: fit-content; margin: 0 auto 8px; }
-.ref-preview img { display: block; max-width: 100%; max-height: 195px; cursor: crosshair; }
+.ref-preview-scroll { margin: 3px 0 8px; max-height: 215px; overflow: auto; }
+.ref-preview { position: relative; }
+.ref-preview img { display: block; width: 100%; height: auto; cursor: crosshair; }
 .ref-preview span {
   position: absolute; pointer-events: none; transform: translate(-50%,-50%);
   border: 1px solid white; border-radius: 99px; padding: 1px 4px; background: #2056bc; color: white;

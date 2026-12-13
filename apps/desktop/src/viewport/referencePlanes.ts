@@ -67,7 +67,7 @@ export function createReferencePlanes(scene: THREE.Scene) {
         entry.mesh.visible = entry.loaded && image.visible;
         entry.mesh.material.opacity = image.opacity;
         entry.mesh.position.set(image.origin.x, image.origin.y, image.origin.z);
-        entry.mesh.scale.set(image.width, image.height, 1);
+        entry.mesh.scale.set(image.flipHorizontal ? -image.width : image.width, image.height, 1);
         entry.mesh.rotation.set(...rotation[image.plane], "ZYX");
       }
       for (const [id, entry] of records) if (!seen.has(id)) remove(id, entry);
