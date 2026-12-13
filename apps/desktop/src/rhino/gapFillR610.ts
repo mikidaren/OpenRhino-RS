@@ -1203,9 +1203,33 @@ function curveIsPointLike(cv: CurveData): boolean {
   const name = (cv.name ?? "").toLowerCase();
   return diag < 1.5 && (name.includes("point") || pts.length <= 5);
 }
+// The Circle tag survives Scale1D and SVG ellipse imports. Fit the stored
+// samples in their own plane, without assuming equal angles or XY orientation.
+function circularSamples(pts: P3[]): boolean {
+  if (pts.length < 3 || !pts.every(p => p.every(Number.isFinite))) return false;
+  const a = pts[0]!;
+  const b = pts.reduce((best,p) => dist(p,a) > dist(best,a) ? p : best);
+  const span = dist(b,a);
+  if (!(span > 0 && Number.isFinite(span))) return false;
+  // Long chord + widest third point avoids ill-conditioned adjacent samples.
+  const u = mul(sub(b,a),1/span);
+  const width = (p: P3) => len(cross(u,sub(p,a)));
+  const c = pts.reduce((best,p) => width(p) > width(best) ? p : best);
+  if (!(width(c) > span * 1e-9)) return false;
+  const ac = mul(sub(c,a),1/span);
+  const n = norm(cross(u,ac)), v = cross(n,u);
+  const y = (dot(ac,ac) - dot(ac,u)) / (2 * dot(ac,v));
+  const center = add(mul(u,0.5),mul(v,y));
+  const radius = len(center);
+  const tol = radius * 1e-7;
+  return Number.isFinite(radius) && pts.every(p => {
+    const q = mul(sub(p,a),1/span);
+    return Math.abs(dot(q,n)) <= tol && Math.abs(dist(q,center)-radius) <= tol;
+  });
+}
 function curveIsCircular(cv: CurveData): boolean {
-  if (cv.kind === "Circle") return true;
   const pts = curvePts(cv);
+  if (cv.kind === "Circle") return circularSamples(pts);
   if (pts.length < 8 || !isPlanarPts(pts, 0.05)) return false;
   const cen = centroidPts(pts);
   const radii = pts.map((p) => dist(p, cen));
