@@ -320,6 +320,36 @@ fn add_cap_fan(mesh: &mut TriMesh, ring: &[Vec3], flip: bool) {
     }
 }
 
+// Keep each authored corner as a segment start. Split the budget across
+// opposite half-perimeters, rounding within each half (even on thin rings).
+fn rectangle_loft_ring(section: &Curve, ring: &[Vec3], count: usize) -> Option<Vec<Vec3>> {
+    if !section.closed || section.kind != crate::CurveKind::Rectangle || ring.len() != 4 || count < 4 {
+        return None;
+    }
+    let x = ring[1] - ring[0];
+    let y = ring[2] - ring[1];
+    let (w, h) = (x.length(), y.length());
+    // Do not infer a rectangle from an arbitrary quadrilateral or stale tag.
+    if !(w + h).is_finite() || w.min(h) <= 1e-12
+        || x.dot(y).abs() > 1e-9 * w * h
+        || (x + (ring[3] - ring[2])).length() > 1e-9 * w.min(h)
+    {
+        return None;
+    }
+    let mut out = Vec::with_capacity(count);
+    for (start, budget) in [(0, count / 2), (2, count - count / 2)] {
+        let along = ((budget as f64 * (w / (w + h))).round() as usize).clamp(1, budget - 1);
+        for (i, steps) in [(start, along), (start + 1, budget - along)] {
+            out.push(ring[i]);
+            let edge = ring[(i + 1) % 4] - ring[i];
+            for j in 1..steps {
+                out.push(ring[i] + edge.scale(j as f64 / steps as f64));
+            }
+        }
+    }
+    Some(out)
+}
+
 /// Lofts through a sequence of section curves. Sections of equal
 /// point count correspond by index (preserving e.g. rectangle
 /// corners exactly); differing counts are resampled by arc length to
@@ -359,7 +389,9 @@ pub fn loft_sections(sections: &[Curve], cap_ends: bool) -> Result<TriMesh, Geom
         raw_rings
     } else {
         let target = raw_rings.iter().map(|ring| ring.len()).max().unwrap_or(0);
-        sections.iter().map(|c| c.sample(target)).collect()
+        sections.iter().zip(&raw_rings).map(|(c, ring)| {
+            rectangle_loft_ring(c, ring, target).unwrap_or_else(|| c.sample(target))
+        }).collect()
     };
     let target = rings[0].len();
     if target == 0 || rings.iter().any(|ring| ring.len() != target) {
@@ -1030,6 +1062,26 @@ mod tests {
         };
         assert!(sweep_rect_along_curve(&empty, 1.0, 1.0, Vec3::unit_z()).is_err());
         assert!(sweep_rect_along_curve(&line, 0.0, 1.0, Vec3::unit_z()).is_err());
+    }
+
+    #[test]
+    fn loft_sections_preserves_rectangle_corners_with_unequal_counts() {
+        let rect = Curve::rectangle(Plane::xy(), 4.0, 2.0);
+        for n in [5, 31, 32] {
+            let ring = rectangle_loft_ring(&rect, &rect.points, n).unwrap();
+            assert_eq!(ring.len(), n);
+            for p in &rect.points {
+                assert_eq!(ring.iter().filter(|q| **q == *p).count(), 1);
+            }
+            let area: f64 = (0..n).map(|i| ring[i].cross(ring[(i + 1) % n]).z * 0.5).sum();
+            approx(area, 8.0, 1e-10);
+        }
+        let mut bad = rect.clone();
+        bad.points.swap(1, 2);
+        assert!(rectangle_loft_ring(&bad, &bad.points, 32).is_none());
+        bad.points = rect.points.clone();
+        bad.kind = CurveKind::Polyline;
+        assert!(rectangle_loft_ring(&bad, &bad.points, 32).is_none());
     }
 
     #[test]

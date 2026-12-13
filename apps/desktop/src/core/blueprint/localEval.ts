@@ -4,6 +4,7 @@
  * `apps/desktop/src/api/bridge.ts` (Sprint 6 modularization); the Tauri
  * desktop app evaluates through the Rust core instead.
  */
+import { rectangleLoftRing } from "./rectangleLoftRing";
 import { withPreviewSource, type PreviewSource } from "./bakeOwnership";
 import type {
   BlueprintGraph,
@@ -1288,7 +1289,7 @@ function addCapFanLocal(mesh: TriMeshData, ring: Pt[], flip: boolean): void {
 }
 
 /** Port of Rust `loft_sections` (index-matched or arc-length-resampled). */
-function loftSectionsMesh(sections: CurveData[], capEnds: boolean): MeshBuildResult {
+function loftSectionsMesh(sections: CurveData[], capEnds: boolean, preserveRectangles = false): MeshBuildResult {
   if (sections.length < 2) return { error: "loft needs at least two sections" };
   for (const section of sections) {
     if (
@@ -1315,9 +1316,10 @@ function loftSectionsMesh(sections: CurveData[], capEnds: boolean): MeshBuildRes
   const uniformCount = rawRings.every((ring) => ring.length === (rawRings[0] as Vec3[]).length);
   const ringsVec: Vec3[][] = uniformCount
     ? rawRings
-    : sections.map((c) =>
-        sampleCurveData(c, Math.max(...rawRings.map((r) => r.length))),
-      );
+    : sections.map((c, i) => {
+        const n = Math.max(...rawRings.map(r => r.length));
+        return (preserveRectangles ? rectangleLoftRing(c, rawRings[i], n) : null) ?? sampleCurveData(c, n);
+      });
   const target = (ringsVec[0] as Vec3[]).length;
   if (target === 0 || ringsVec.some((ring) => ring.length !== target)) {
     return { error: "loft sections could not be resampled to a common count" };
@@ -4146,7 +4148,7 @@ class BrowserEvaluator {
             return { geometry: emptyGeometryPin() };
           }
         }
-        const built = loftSectionsMesh(sections, this.bool(node, "cap"));
+        const built = loftSectionsMesh(sections, this.bool(node, "cap"), true);
         if ("error" in built) {
           this.diagnose(node.id, "warning", `solid.loft_sections: ${built.error}`);
           return { geometry: emptyGeometryPin() };
