@@ -4335,7 +4335,8 @@ export default function App() {
         setDisplayMode(p.displayMode);
         displayModeRef.current = p.displayMode;
       }
-      if (p.options) setRhinoOptions(p.options);
+      // Legacy projects without a unit use model metres, not the previous document’s unit.
+      setRhinoOptions(prev => ({ ...prev, units: DEFAULT_RHINO_OPTIONS.units, ...p.options }));
       const nextGroups = (p.groups ?? []).map(({name,ids})=>({name,ids}));
       setGroups(nextGroups);
       groupsRef.current = nextGroups;
