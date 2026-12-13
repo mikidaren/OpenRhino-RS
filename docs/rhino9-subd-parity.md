@@ -10,7 +10,7 @@ For each row: exercise the documented preselection and post-selection, distingui
 
 | Workflow / native commands | Implemented scope in the first pass | Not yet verified or implemented |
 |---|---|---|
-| Ctrl+Shift picks; Ctrl+Shift+Alt removal; `ToggleSubDFaceEdgeVertex` | Visible cage point, edge and face identity in box/smooth display; click accumulation and subtraction; explicit face/edge/point filter cycle | Window/crossing of components, double-click chain picks, occlusion-choice menu and soft-selection overlays |
+| Ctrl+Shift picks; `ToggleSubDFaceEdgeVertex` | Visible cage point, edge and face identity in box/smooth display; click accumulation; Ctrl+Shift+Alt single-click removal is a temporary TOMO gesture, not a Rhino parity claim; explicit face/edge/point filter cycle | Window/crossing of components, native deselection gestures, double-click chain picks, occlusion-choice menu and soft-selection overlays |
 | `Crease`, `RemoveCrease` | Hard crease on picked actual cage edges across SubD objects; object-safe post-selection and Enter; does not guess a default face | Hard vertex creases, mesh unweld/weld, Rhino 9 `CreaseSubDEdge` continuous soft weights and labels |
 | `DeleteFaces`, Delete key | Removes the picked cage faces and preserves surviving creases; Delete does not delete the whole object when cage faces are picked | Mesh/solid parity, multi-face loop shortcuts, Blender/native Rhino comparisons |
 | `InsertEdge` | One picked seed edge, full quad ring, proportional offset, preserves creases | Loop, BothSides, Range, Absolute, interactive offset preview and click |
