@@ -36,4 +36,18 @@ describe("interactive direct lengths", () => {
     expect(run("Rotate", "45").transformAction?.rotateDegZ).toBe(45);
     expect(run("Scale", "2").transformAction?.scaleFactor).toBe(2);
   });
+  it("does not discard a placed Copy's bookkeeping on typed Undo", () => {
+    const p: [number, number, number] = [3.9, 0, 0];
+    const first = applyInteractivePoint(picked("Copy"), p, "Default", []);
+    expect(first.transformAction?.kind).toBe("copy");
+    if (!first.session) throw new Error("Expected Copy to remain active");
+    const undo = applyInteractiveTextInput(first.session, "Undo", p, "Default", []);
+    expect(undo.status).toBe("continue");
+    expect(undo.transformAction).toBeUndefined();
+    expect(undo.session?.pickedPoints).toEqual([[3.6, 0, 0], p]);
+    if (!undo.session) throw new Error("Expected Copy to remain active after typed Undo");
+    expect(applyInteractiveTextInput(undo.session, "", p, "Default", [])).toMatchObject({
+      status: "commit", logMessage: "Copy: 1 copy placed.",
+    });
+  });
 });

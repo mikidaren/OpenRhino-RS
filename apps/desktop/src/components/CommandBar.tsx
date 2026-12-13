@@ -125,7 +125,7 @@ export default function CommandBar({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const logRef = useRef<HTMLDivElement | null>(null);
   const lastFocusSeq = useRef<number | null>(null);
-  const cancelEditRef = useRef(false);
+  const optionEditSettledRef = useRef(false);
   const prevPromptRef = useRef<ActivePromptState | null>(null);
   const prevInteractiveRef = useRef<InteractiveSessionState | null>(null);
   const historyDraftRef = useRef("");
@@ -607,13 +607,15 @@ export default function CommandBar({
   };
 
   const startEditOption = (key: string, current: string) => {
-    cancelEditRef.current = false;
+    optionEditSettledRef.current = false;
     setEditingKey(key);
     setEditDraft(current);
   };
 
   const commitEdit = (focusMain: boolean) => {
-    if (!editingKey || cancelEditRef.current) return;
+    if (!editingKey || optionEditSettledRef.current) return;
+    // Focusing the main input can synchronously blur this option editor.
+    optionEditSettledRef.current = true;
     const next = editDraft.trim();
     if (next !== "") onUpdatePromptOption(editingKey, next);
     setEditingKey(null);
@@ -621,7 +623,7 @@ export default function CommandBar({
   };
 
   const cancelEdit = () => {
-    cancelEditRef.current = true;
+    optionEditSettledRef.current = true;
     setEditingKey(null);
     inputRef.current?.focus();
   };
@@ -802,18 +804,18 @@ export default function CommandBar({
                             aria-label={`${tr("command.edit", "Edit")} ${option.key}`}
                             onChange={(e) => setEditDraft(sanitizeCommandInput(e.target.value))}
                             onKeyDown={(e) => {
+                              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                               if (e.key === "Enter") {
                                 e.preventDefault();
+                                e.stopPropagation();
                                 commitEdit(true);
                               } else if (e.key === "Escape") {
                                 e.preventDefault();
+                                e.stopPropagation();
                                 cancelEdit();
                               }
                             }}
-                            onBlur={() => {
-                              if (!cancelEditRef.current) commitEdit(false);
-                              cancelEditRef.current = false;
-                            }}
+                            onBlur={() => commitEdit(false)}
                             style={{ width: `${Math.max(5, editDraft.length + 2)}ch` }}
                           />
                         </span>

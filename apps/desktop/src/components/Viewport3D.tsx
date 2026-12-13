@@ -270,6 +270,7 @@ export interface Viewport3DProps {
 }
 interface DownInfo {
   button: number;
+  navigationDragged: boolean;
   startX: number;
   startY: number;
   relX: number;
@@ -3613,6 +3614,7 @@ export default function Viewport3D({
       const ctrlShiftSub = e.button === 0 && e.ctrlKey && e.shiftKey && !interactiveAtDown && !grabbedGumball;
       downInfoRef.current = {
         button: e.button,
+        navigationDragged: false,
         startX: e.clientX,
         startY: e.clientY,
         relX: e.clientX - rect.left,
@@ -3662,6 +3664,10 @@ export default function Viewport3D({
 
     const onMove = (e: PointerEvent) => {
       const down = downInfoRef.current;
+      if (down && (down.button === 1 || down.button === 2)
+          && Math.hypot(e.clientX - down.startX, e.clientY - down.startY) >= 4) {
+        down.navigationDragged = true;
+      }
 
       /* Camera orbit/pan drag (RMB/MMB): OrbitControls owns this gesture.
          The branches below would all no-op for it (marquee/grip need LMB,
@@ -3808,7 +3814,7 @@ export default function Viewport3D({
         /* RMB short click (< 4px, no Shift/Ctrl):
            interactive = Rhino finish/cancel, idle = Repeat Last Command.
            A longer RMB drag still orbits/pans mid-command via OrbitControls. */
-        if (dist < 4 && !down.ctrlKey && !down.shiftKey) {
+        if (!down.navigationDragged && dist < 4 && !down.ctrlKey && !down.shiftKey) {
           const activeSession = sessionRef.current;
           if (activeSession) {
             if (activeSession.canFinishWithEnter) cb.onInteractiveFinish?.();
@@ -3821,7 +3827,7 @@ export default function Viewport3D({
       }
       if (down.button === 1) {
         /* MMB short click (< 4px) = Middle-Mouse Popup Toolbar */
-        if (dist < 4) cb.onOpenMmbPopup?.({ x: e.clientX, y: e.clientY });
+        if (!down.navigationDragged && dist < 4) cb.onOpenMmbPopup?.({ x: e.clientX, y: e.clientY });
         return;
       }
       if (down.button !== 0) return;
