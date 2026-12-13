@@ -108,11 +108,18 @@ impl<'a> Evaluator<'a> {
                     _ => None,
                 };
                 if let Some(kind) = mesh_kind {
+                    let route = match self.incoming.get(&(node.id.clone(), "curve".into())) {
+                        Some(wire) => format!(
+                            "Wire {}: {}.{} → {}.curve",
+                            wire.id, wire.from_node, wire.from_pin, node.id
+                        ),
+                        None => format!("Input {}.curve", node.id),
+                    };
                     self.diagnose(
                         Some(node.id.as_str()),
                         "error",
                         format!(
-                            "solid.extrude: expected a Curve input but received {kind} (mesh Geometry). Connect a Curve (or a Move of a Curve) instead; no geometry was produced."
+                            "{route}. solid.extrude: expected a Curve input but received {kind} (mesh Geometry). Connect a Curve (or a Move of a Curve) instead; no geometry was produced."
                         ),
                     );
                     return Some(vec![("geometry".to_string(), PinValue::Geometry(TriMesh::new("")))]);
