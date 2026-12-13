@@ -2541,7 +2541,7 @@ function buildGraphFromRoot(
     eventNode = {
       id: "gh_event_on_build",
       kind: GH_EVENT_KIND,
-      position: [Math.max(16, minX - 320), minY],
+      position: [minX - 320, minY],
       params: {},
       label: "Begin Build",
     };

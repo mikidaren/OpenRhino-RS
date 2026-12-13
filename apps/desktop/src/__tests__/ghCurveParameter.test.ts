@@ -39,3 +39,13 @@ it("does not admit a generic solid as an Extrude profile",()=>{
   const {warnings}=fixture(obj(1,"Box",out("Geometry")));
   expect(warnings.some(w=>w.includes("incompatible pin types"))).toBe(true);
 });
+
+it("places the synthetic BeginBuild left of source nodes, even near or beyond x=0",()=>{
+  for (const bounds of ["",item("Bounds","-180,23,248,150")]){
+    const {graph}=fixture(obj(1,"Curve",bounds));
+    const event=graph.nodes.find(n=>n.kind==="event.on_build")!;
+    const curve=graph.nodes.find(n=>n.id===id(1))!;
+    expect(curve.position).toEqual(bounds?[-180,23]:[48,36]);
+    expect(event.position[0]+248).toBeLessThan(curve.position[0]);
+  }
+});
