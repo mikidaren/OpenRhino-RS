@@ -10915,6 +10915,8 @@ export default function App() {
           inputEl.selectionEnd > inputEl.selectionStart;
         const commandLineEmpty = !inputEl || inputEl.value.trim() === "";
         const objectClipboard = !inField || (isCommandInput && commandLineEmpty && !hasTextSelection);
+        // Text edits own Undo/Redo. Only an empty command line delegates to the model.
+        if (!objectClipboard && (letter === "Z" || letter === "Y")) return;
         if (letter === "Z" && !e.shiftKey) {
           e.preventDefault();
           a.undo();
