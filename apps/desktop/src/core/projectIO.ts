@@ -30,6 +30,7 @@ import type {
   Wire,
 } from "../types/blueprint";
 import { projectHistoryLinks } from "./projectHistory";
+import { restoreProjectColors } from "./projectColors";
 import { projectArchProps, validateBlockMembers } from "./projectRelations";
 import type { ArchObjectProps } from "../types/blueprint";
 import type { LayerState } from "../app/types";
@@ -281,7 +282,7 @@ function sanitizeLayers(value: unknown): LayerState[] {
   return layers.length > 0 ? layers : [{ ...DEFAULT_LAYER, color: [...DEFAULT_LAYER.color] as Vec3Tuple }];
 }
 
-function sanitizeMesh(value: unknown, index: number, fallbackLayer: string): TriMeshData | null {
+function sanitizeMesh(value: unknown, index: number, fallbackLayer: string, strictColors: boolean): TriMeshData | null {
   if (!isRecord(value)) return null;
   const positions = Array.isArray(value["positions"])
     ? (value["positions"] as unknown[]).map((p) => toVec3Tuple(p, [0, 0, 0]))
@@ -311,6 +312,7 @@ function sanitizeMesh(value: unknown, index: number, fallbackLayer: string): Tri
   }
   const source = readBakeSource(value["bakeSource"]);
   if (source) mesh.bakeSource = source;
+  restoreProjectColors(mesh,value,strictColors);
   return mesh;
 }
 
@@ -685,7 +687,7 @@ function sanitizeGroups(value: unknown): OpenRhinoObjectGroup[] | undefined {
   return out;
 }
 
-function sanitizeBlocks(value: unknown, fallbackLayer: string): OpenRhinoBlockDef[] | undefined {
+function sanitizeBlocks(value: unknown, fallbackLayer: string, strictColors: boolean): OpenRhinoBlockDef[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const out: OpenRhinoBlockDef[] = [];
   value.forEach((entry, i) => {
@@ -693,7 +695,7 @@ function sanitizeBlocks(value: unknown, fallbackLayer: string): OpenRhinoBlockDe
     const name = nonEmptyString(entry["name"]) ?? `Block ${i + 1}`;
     const rawMeshes = Array.isArray(entry["meshes"]) ? (entry["meshes"] as unknown[]) : [];
     const meshes = rawMeshes.flatMap((m, mi) => {
-      const mesh = sanitizeMesh(m, mi, fallbackLayer);
+      const mesh = sanitizeMesh(m, mi, fallbackLayer, strictColors);
       return mesh ? [mesh] : [];
     });
     const rawCurves = Array.isArray(entry["curves"]) ? (entry["curves"] as unknown[]) : [];
@@ -842,6 +844,7 @@ function buildProjectFrom(
   source: Record<string, unknown>,
   graphOverride?: unknown,
   historyMode: "save" | "open" = "open",
+  strictColors = false,
 ): OpenRhinoProjectFile {
   const layers = sanitizeLayers(source["layers"]);
   const firstLayer = layers[0]?.name ?? "Default";
@@ -858,7 +861,7 @@ function buildProjectFrom(
     activeRaw && layers.some((l) => l.name === activeRaw) ? activeRaw : firstLayer;
   const meshes = Array.isArray(source["meshes"])
     ? (source["meshes"] as unknown[]).flatMap((entry, i) => {
-        const mesh = sanitizeMesh(entry, i, firstLayer);
+        const mesh = sanitizeMesh(entry, i, firstLayer, strictColors);
         return mesh ? [mesh] : [];
       })
     : [];
@@ -903,7 +906,7 @@ function buildProjectFrom(
   if (Object.keys(props).length) project.archPropsMap = props;
   const groups = sanitizeGroups(source["groups"]);
   if (groups !== undefined) project.groups = groups;
-  const blocks = sanitizeBlocks(source["blocks"], firstLayer);
+  const blocks = sanitizeBlocks(source["blocks"], firstLayer, strictColors);
   if (blocks !== undefined) project.blocks = blocks;
   const blockInstances = sanitizeBlockInstances(source["blockInstances"]);
   if (blockInstances !== undefined) project.blockInstances = blockInstances;
@@ -1015,7 +1018,7 @@ export function serializeOpenRhinoProjectStrict(state: OpenRhinoProjectState): s
   }
   // Do not use serializeOpenRhinoProject: its compatibility fallback is a blank project.
   try {
-    const file = buildOpenRhinoProject(state);
+    const file = buildProjectFrom(state as unknown as Record<string, unknown>, undefined, "save", true);
     if ((file.subdCages?.length ?? 0) !== subdCages.length) {
       const kept = new Set(file.subdCages?.map(c => c.meshId));
       throw Error("subdCages["+subdCages.findIndex(c => !kept.has(c.meshId))+"].cage: invalid or exceeds editing limits");
@@ -1101,7 +1104,7 @@ export function deserializeOpenRhinoProject(raw: string): OpenRhinoDeserializeRe
         };
       }
       validateBlockMembers(parsed["blockInstances"]);
-      const project = buildProjectFrom(parsed);
+      const project = buildProjectFrom(parsed, undefined, "open", true);
       if (project.blockInstances?.length) {
         const names = new Set(project.blocks?.map(b=>b.name));
         const ids = new Set([...project.meshes,...project.curves].map(item=>item.id));
