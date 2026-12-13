@@ -674,6 +674,21 @@ impl DxfImportState {
     }
 }
 
+// Match tomo-cad's CadUnits without pulling another crate into geometry.
+fn dxf_unit_scale(value: &str) -> f64 {
+    match value.trim().parse::<i32>() {
+        Ok(1) => 0.0254,
+        Ok(2) => 0.3048,
+        Ok(3) => 1609.344,
+        Ok(4) => 0.001,
+        Ok(5) => 0.01,
+        Ok(7) => 1000.0,
+        _ => 1.0, // metres, unitless, unsupported or malformed
+    }
+}
+
+/// Declared $INSUNITS codes 1–7 are normalized to metres. Missing or
+/// unsupported units retain raw values.
 /// Imports an ASCII DXF file: `3DFACE` entities grouped by layer into
 /// meshes (flat normals recomputed), `LINE`, `LWPOLYLINE`,
 /// `POLYLINE`/`VERTEX`/`SEQEND`, `CIRCLE` (64-gon) and `ARC` (at most
@@ -698,12 +713,18 @@ pub fn import_dxf(path: &Path) -> Result<(Vec<TriMesh>, Vec<Curve>), GeomError> 
     let mut state = DxfImportState::new();
     let mut section: Option<String> = None;
     let mut awaiting_section_name = false;
+    let mut awaiting_units = false;
+    let mut scale = 1.0;
     let mut current_type: Option<String> = None;
     let mut current_section: Option<String> = None;
     let mut current_groups: Vec<Group> = Vec::new();
 
-    for (index, (code, value)) in pairs.into_iter().enumerate() {
-        let _ = index;
+    for (code, value) in pairs {
+        if awaiting_units && code == 70 {
+            scale = dxf_unit_scale(&value);
+        }
+        awaiting_units =
+            section.as_deref() == Some("HEADER") && code == 9 && value.trim() == "$INSUNITS";
         if code == 0 {
             if let Some(entity_type) = current_type.take() {
                 let in_entities = match current_section.as_deref() {
@@ -745,6 +766,19 @@ pub fn import_dxf(path: &Path) -> Result<(Vec<TriMesh>, Vec<Curve>), GeomError> 
         state.flush(&entity_type, &groups, in_entities);
     }
     state.finish_polyline();
+
+    // Every curve, including circles and arcs, is sampled by this point.
+    // Apply the same scale once to the finished curves and face vertices.
+    if scale != 1.0 {
+        for point in state.curves.iter_mut().flat_map(|c| &mut c.points) {
+            *point = *point * scale;
+        }
+        for point in state.meshes.iter_mut().flat_map(|m| &mut m.positions) {
+            for coordinate in point {
+                *coordinate = (*coordinate as f64 * scale) as f32;
+            }
+        }
+    }
 
     for mesh in &mut state.meshes {
         if !mesh.positions.is_empty() {
@@ -876,6 +910,27 @@ mod tests {
         }
         assert_eq!(curves[2].points[1].z, 350.0);
         assert_eq!(curves[3].points[1].z, 900.0);
+    }
+
+    #[test]
+    fn dxf_import_declared_units_scale_lines_and_faces_once() {
+        let path = temp_path("insunits");
+        for (code, expected) in [(4, 6.0), (5, 60.0), (6, 6000.0), (0, 6000.0), (999, 6000.0)] {
+            let s = format!(
+                "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n{code}\n0\nENDSEC\n\
+                 0\nSECTION\n2\nENTITIES\n\
+                 0\nLINE\n10\n0\n20\n0\n30\n450\n11\n6000\n21\n0\n31\n450\n\
+                 0\n3DFACE\n10\n0\n20\n0\n30\n450\n11\n6000\n21\n0\n31\n450\n\
+                 12\n6000\n22\n3000\n32\n450\n13\n6000\n23\n3000\n33\n450\n0\nENDSEC\n0\nEOF\n"
+            );
+            std::fs::write(&path, s).unwrap();
+            let (meshes, curves) = import_dxf(&path).unwrap();
+            assert_eq!(curves[0].points[1].x, expected);
+            assert!((curves[0].points[1].z - expected * 0.075).abs() < 1e-9);
+            assert_eq!(meshes[0].positions[2][1], (expected / 2.0) as f32);
+            assert_eq!(meshes[0].positions[2][2], (expected * 0.075) as f32);
+        }
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
