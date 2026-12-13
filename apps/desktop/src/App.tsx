@@ -1,3 +1,4 @@
+import { prepareSelectedMove } from "./app/selectedMoveReceipt";
 import { copiedBlockPatch } from "./app/blockCopy";
 import { stageBlockMoves } from "./app/blockMove";
 import { captureCadSelection } from "./app/captureCadSelection";
@@ -10599,6 +10600,26 @@ export default function App() {
     [],
   );
 
+  // Selection changes retire the panel's confirmation capability. Only
+  // this App-local closure can read the session, IDs or geometry.
+  const prepareAiMove = useCallback((prompt:string)=>{
+    const read = () => {
+      const meshIds = selectedMeshIdsRef.current;
+      if (groupEditCtxRef.current || interactiveSessionRef.current || subObjectRef.current ||
+          nativeSubDSelectionRef.current.length || chainRef.current || subDPostSelectRef.current ||
+          groupsRef.current.some(group=>meshIds.some(id=>group.ids.includes(id)))) return null;
+      return {
+        session:blockSession.current, revision:blockRevision.current, meshIds,
+        curveIds:selectedCurveIdsRef.current, historyLinks:historyLinksRef.current,
+        scene:{blocks:blocksRef.current, blockInstances:blockInstancesRef.current,
+          sceneMeshes:sceneMeshesRef.current, sceneCurves:sceneCurvesRef.current},
+        unavailable:new Set([...lockedMeshIdsRef.current,...hiddenMeshIdsRef.current,
+          ...deletedMeshIdsRef.current,...subdCagesRef.current.keys()]),
+      };
+    };
+    return prepareSelectedMove(prompt,read,patch=>commit(patch));
+  },[commit,selectedMeshIds,selectedCurveIds]);
+
   const startBlockGumball = useCallback((id:string)=>{
     if(groupEditCtxRef.current || !blockInstancesRef.current.length) return;
     const context=()=>({
@@ -12502,6 +12523,7 @@ export default function App() {
           onRunCommand={runCommand}
           language={lang}
           promptSignal={rhinoAISignal}
+          prepareMove={prepareAiMove}
           selectedCount={selectedRender.length + selectedCurveIds.length}
         />
       </DeferredPanel>
