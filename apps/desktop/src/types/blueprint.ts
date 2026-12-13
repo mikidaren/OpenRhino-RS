@@ -389,11 +389,16 @@ export interface InteractivePreview {
   dimensionAnchor?: [number, number, number];
 }
 
+type ControlPoint = [number, number, number];
+export type ComponentDelta =
+  | { translate: ControlPoint }
+  | { scalePoint: (point: ControlPoint) => ControlPoint; copy?: boolean };
+
 export interface InteractiveSessionState {
-  /** Session-only adapter: the Move tool owns points, the cage owns geometry. */
-  componentMove?: {
-    preview: (translate: [number, number, number]) => TriMeshData[];
-    finish: (translate: [number, number, number]) => void;
+  /** Session-only adapter: the command owns points, the cage owns geometry. */
+  componentTransform?: {
+    preview: (delta: ComponentDelta) => TriMeshData[];
+    finish: (delta: ComponentDelta) => void;
   };
   commandName: string;
   stepIndex: number;

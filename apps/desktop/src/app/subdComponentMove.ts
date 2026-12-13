@@ -11,10 +11,10 @@ type Inputs = {
 type Prepared = {
   ok: true;
   ids: string[];
-  move: NonNullable<InteractiveSessionState["componentMove"]>;
+  move: NonNullable<InteractiveSessionState["componentTransform"]>;
 } | { ok:false; message:string };
 
-/** Bind a two-point Move to the original authored picks, never to a transient render mesh. */
+/** Bind a point-based transform to the original authored picks, never to a transient render mesh. */
 export function prepareComponentMove(
   initial: Inputs,
   current: () => Inputs,
@@ -29,16 +29,16 @@ export function prepareComponentMove(
   return {
     ok: true, ids,
     move: {
-      preview(translate) {
-        const edit = stageComponentTransform(originals,picks,eligible,{translate});
+      preview(delta) {
+        const edit = stageComponentTransform(originals,picks,eligible,delta);
         return edit.ok ? [...edit.touched].map(id => subdCageToMesh(edit.nextCages.get(id)!,id)) : [];
       },
-      finish(translate) {
+      finish(delta) {
         const now = current();
         if (now.picks !== picks || ids.some(id => now.cages.get(id) !== originals.get(id))) {
           return reject("Selection or SubD changed. Select the components again.");
         }
-        const edit = stageComponentTransform(now.cages,picks,now.eligible,{translate});
+        const edit = stageComponentTransform(now.cages,picks,now.eligible,delta);
         if (!edit.ok) return reject(edit.message);
         if (!edit.changed) return reject("No change.");
         const scene = now.scene.map(m => edit.touched.has(m.id)
