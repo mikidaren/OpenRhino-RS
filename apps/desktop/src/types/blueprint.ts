@@ -450,5 +450,6 @@ export interface CommandLogEntry {
   id: string;
   time: string;
   kind: "command" | "info" | "result" | "error";
+  warnings?: readonly string[];
   text: string;
 }

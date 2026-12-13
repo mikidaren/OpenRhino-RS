@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { Check, ChevronDown, ChevronUp, History, Terminal, Trash2, X } from "lucide-react";
+import { ImportWarnings } from "./ImportWarnings";
 import type { CommandLogEntry, InteractiveSessionState } from "../types/blueprint";
 import {
   formatCommandOptions,
@@ -627,7 +628,12 @@ export default function CommandBar({
               style={{ color: logColor(entry.kind) }}
             >
               <span className="command-bar__log-time">{entry.time}</span>
-              <span className="command-bar__log-text">{entry.text}</span>
+              <span className="command-bar__log-text">
+                {entry.text}
+                {entry.warnings && entry.warnings.length > 1 && (
+                  <ImportWarnings warnings={entry.warnings} zh={lang === "zh-CN"} />
+                )}
+              </span>
             </div>
           ))
         )}
