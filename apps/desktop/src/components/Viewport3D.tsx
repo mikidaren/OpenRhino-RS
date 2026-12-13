@@ -1,3 +1,6 @@
+import { Line2 } from "three/examples/jsm/lines/Line2.js";
+import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
+import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { subdPickTopology, subdPickEdge } from "../core/geometry/subdPickTopology";
 import type { SubDCage } from "../core/geometry/subd";
 import { createReferencePlanes, referenceBox } from "../viewport/referencePlanes";
@@ -234,7 +237,7 @@ export interface Viewport3DProps {
   nativeSubDSelection?: readonly SubObjectSelection[];
   subdSelectionMode?: SubDSelectionMode;
   subdPostSelectKind?: SubObjectKind | null;
-  onSelectSubObject?: (sub: SubObjectSelection | null, subtract?: boolean) => void;
+  onSelectSubObject?: (sub: SubObjectSelection | null, subtract?: boolean, ctrl?: boolean) => void;
   onSubObjectPushPullDrag?: (sub: SubObjectSelection, distance: number, extrudeWalls: boolean) => void;
   captureSignal?: number;
   onCapturedImage?: (dataUrl: string) => void;
@@ -3366,8 +3369,12 @@ export default function Viewport3D({
       if (!mesh) continue;
       const points = sub.controlPath?.map(p => new THREE.Vector3(...p)) ?? [];
       if (sub.kind === "edge" && points.length > 1) {
-        const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), new THREE.LineBasicMaterial({ color, depthTest:false }));
-        line.renderOrder=35;group.add(line);
+        const geometry = new LineGeometry().setPositions(points.flatMap(p=>p.toArray()));
+        const line = new Line2(geometry, new LineMaterial({
+          color:sub.chainSeed ? "#00ffff" : color, linewidth:sub.chainSeed ? 5 : 3,
+          transparent:true, depthTest:false, depthWrite:false,
+        }));
+        line.renderOrder=sub.chainSeed ? 36 : 35;group.add(line);
       } else if (sub.kind === "vertex" && points.length) {
         const dot=new THREE.Points(new THREE.BufferGeometry().setFromPoints(points),
           new THREE.PointsMaterial({color,size:8,sizeAttenuation:false,depthTest:false}));
@@ -3989,7 +3996,7 @@ export default function Viewport3D({
       /* Ctrl+Shift+Left-Click: Rhino sub-object face selection (exact shortcut). */
       if (((down as DownInfo).ctrlShift || nativeSubDRef.current.postSelect) && dist < 5) {
         const sub = pickSubObjectAt(e.clientX, e.clientY, down.pane);
-        cb.onSelectSubObject?.(sub, e.altKey);
+        cb.onSelectSubObject?.(sub, e.altKey, e.ctrlKey || e.metaKey);
         return;
       }
 

@@ -260,6 +260,7 @@ import {
   rgbCss,
   uid,
 } from "./app/sceneHelpers";
+import { SubDChainSession } from "./app/subdChainSession";
 import { isNativeSubDEdit, isSoftCreaseEdit, stageNativeSubDEdit } from "./app/nativeSubDEdit";
 const ShortcutsPanel = lazy(() => import("./app/ShortcutsPanel"));
 import { useBlueprintRuntime } from "./app/useBlueprintRuntime";
@@ -571,11 +572,13 @@ export default function App() {
   const nativeSubDSelectionRef = useRef<SubObjectSelection[]>([]);
   const [softCreasePreview,setSoftCreasePreview] = useState<TriMeshData[] | null>(null);
   const softCreaseAbort = useRef<AbortController | null>(null);
+  const chainRef = useRef<SubDChainSession | null>(null);
   const subDPostSelectRef = useRef<ParsedCommand | null>(null);
   const syncNativeSubDSelection = useCallback((items:SubObjectSelection[])=>{
     nativeSubDSelectionRef.current=items;setNativeSubDSelection(items);
   },[]);
   const stopSubDPostSelect = useCallback(()=>{
+    chainRef.current=null;
     subDPostSelectRef.current=null;setSubDPostSelectKind(null);
   },[]);
 
@@ -2648,8 +2651,33 @@ export default function App() {
     syncNativeSubDSelection([]);
   }, [syncNativeSubDSelection]);
 
+  const liveChainCage = useCallback((id:string) => {
+    if (lockedMeshIdsRef.current.includes(id) || hiddenMeshIdsRef.current.includes(id) ||
+        deletedMeshIdsRef.current.includes(id) || !sceneMeshesRef.current.some(m=>m.id===id)) return;
+    return subdCagesRef.current.get(id);
+  },[]);
+  const finishChain = useCallback((stage:"accept"|"cancel") => {
+    const session = chainRef.current;
+    if (!session) return false;
+    const items = session.selection(stage,liveChainCage);
+    chainRef.current=null;
+    syncNativeSubDSelection(items);
+    setSubDPostSelectKind(subDPostSelectRef.current ? "edge" : null);
+    log("info",stage==="cancel" ? "Edge selection cancelled." :
+      subDPostSelectRef.current ? "Selection accepted. Enter to continue the edge command." :
+      "Selected SubD edges: " + items.filter(p=>p.kind==="edge").length);
+    return true;
+  },[liveChainCage,log,syncNativeSubDSelection]);
   const handleSelectSubObject = useCallback(
-    (sub: SubObjectSelection | null, subtract = false) => {
+    (sub: SubObjectSelection | null, subtract = false, ctrl = false) => {
+      const chain = chainRef.current;
+      if (chain) {
+        if (sub?.controlComponent?.kind!=="edge") return;
+        const error = chain.pick(sub.meshId,sub.controlComponent.vertices,subtract || ctrl,liveChainCage);
+        if (error) { log("info",error); return; }
+        syncNativeSubDSelection(chain.selection("preview",liveChainCage));
+        return;
+      }
       if (sub?.controlComponent) {
         const k = (v:SubObjectSelection) => JSON.stringify([v.meshId,v.controlComponent]);
         const entries=nativeSubDSelectionRef.current;
@@ -2676,7 +2704,7 @@ export default function App() {
         `Sub-object selected: ${kindLabel} (Area ${fmt2(sub.area)} m²) — drag Gumball normal or run PushPull / Inset / Delete.`,
       );
     },
-    [log, syncNativeSubDSelection],
+    [log, syncNativeSubDSelection, liveChainCage],
   );
 
   const handleCapturedImage = useCallback(
@@ -4186,6 +4214,23 @@ export default function App() {
       const name = spec.name;
       if (!/^(?:save|saveas)$/i.test(name)) softCreaseAbort.current?.abort();
       if (name.toLowerCase() !== "enter") lastNonEnterCommandRef.current = parsed;
+      if (chainRef.current && !/^(?:save|saveas)$/i.test(name)) {
+        if (name.toLowerCase()==="enter") { finishChain("accept"); return; }
+        finishChain("cancel");
+      }
+      if (name==="SelEdgeLoop" || name==="SelEdgeRing") {
+        if (subDPostSelectRef.current && subDPostSelectKind!=="edge") {
+          log("info","Finish the current face selection first."); return;
+        }
+        if (![...subdCagesRef.current.keys()].some(liveChainCage)) {
+          log("info",name + ": no visible unlocked SubD control cage."); return;
+        }
+        chainRef.current = new SubDChainSession(name==="SelEdgeLoop" ? "loop" : "ring",
+          nativeSubDSelectionRef.current,subdCagesRef.current);
+        setSubDPostSelectKind("edge");
+        log("info",name + ": pick SubD edges. Ctrl-click a bright seed to remove its group. Enter accepts; Esc cancels.");
+        return;
+      }
       const options = parsed.options;
       const num = (aliases: string[], fallback: number) => parseNumOpt(options, aliases, fallback);
       const vec = (aliases: string[], fallback: Pt) => parseVecOpt(options, aliases, fallback);
@@ -9487,7 +9532,7 @@ export default function App() {
           (suggestion ? ` Did you mean ${suggestion.name}?` : ""),
       );
     },
-    [beginMatch, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
+    [finishChain, liveChainCage, subDPostSelectKind, beginMatch, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
       applyInteractiveOutcome,
       aids,
       bakeTransformed,
@@ -9545,6 +9590,7 @@ export default function App() {
 
   const repeatLast = useCallback(() => {
     if (softCreaseAbort.current && !softCreaseAbort.current.signal.aborted) return;
+    if (finishChain("accept")) return;
     const pending = subDPostSelectRef.current;
     if (pending) { void executeParsed(pending); return; }
     if (interactiveSession) {
@@ -9565,7 +9611,7 @@ export default function App() {
     void executeParsed({ ...last, options: { ...last.options } }).finally(() => {
       repeatingRef.current = false;
     });
-  }, [activePrompt, executeParsed, finishInteractive, interactiveSession, log]);
+  }, [activePrompt, executeParsed, finishChain, finishInteractive, interactiveSession, log]);
 
   /* RMB-click repeat is deliberately deaf for 400 ms after an interactive
      command committed — the finishing right-click must never relaunch it
@@ -9816,13 +9862,14 @@ export default function App() {
   }, [activePrompt, executeParsed, log]);
 
   const cancelPrompt = useCallback(() => {
+    if (finishChain("cancel")) return;
     if (subDPostSelectRef.current) {
       stopSubDPostSelect();syncNativeSubDSelection([]);return;
     }
     if (!activePrompt) return;
     log("info", `${activePrompt.spec.name}: cancelled.`);
     setActivePrompt(null);
-  }, [activePrompt, log, stopSubDPostSelect, syncNativeSubDSelection]);
+  }, [activePrompt, log, finishChain, stopSubDPostSelect, syncNativeSubDSelection]);
 
   const updatePromptOption = useCallback(
     (key: string, value: string) => {
@@ -9881,7 +9928,7 @@ export default function App() {
   const handleSelectMeshes = useCallback(
     (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => {
       blueprintFocusRef.current = false;
-      if (mode === "replace" && !subDPostSelectRef.current) syncNativeSubDSelection([]);
+      if (mode === "replace" && !chainRef.current && !subDPostSelectRef.current) syncNativeSubDSelection([]);
       const locked = new Set(lockedMeshIdsRef.current);
       const deleted = new Set(deletedMeshIdsRef.current);
       const expanded = expandSelectionForGroupsAndBlocks(
@@ -10497,6 +10544,7 @@ export default function App() {
   }, []);
 
   const handleEscape = useCallback(() => {
+    if (finishChain("cancel")) return;
     if (interactiveSessionRef.current?.componentMove) {
       cancelInteractiveSession();
       return;
@@ -10536,7 +10584,7 @@ export default function App() {
     }
     selectedMeshIdsRef.current = [];
     setSelectedMeshIds([]);
-  }, [activePrompt, cancelInteractiveSession, cancelPrompt, closeMmb, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, stopSubDPostSelect, syncNativeSubDSelection]);
+  }, [activePrompt, cancelInteractiveSession, cancelPrompt, closeMmb, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection]);
 
   const handleDeleteSmart = useCallback(() => {
     if (blueprintFocusRef.current && selectedNodeId) {

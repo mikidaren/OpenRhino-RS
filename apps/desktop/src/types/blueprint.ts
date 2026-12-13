@@ -271,6 +271,7 @@ export interface SubObjectSelection {
   area: number;
   edgeSegment?: [[number, number, number], [number, number, number]];
   controlComponent?: SubDComponent;
+  chainSeed?: boolean; // transient highlight during SelEdgeLoop / SelEdgeRing
   controlPath?: [number, number, number][];
 }
 

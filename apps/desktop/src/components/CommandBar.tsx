@@ -329,6 +329,7 @@ export default function CommandBar({
     } else if (activePrompt) {
       onCancelPrompt();
     } else {
+      if (!value.trim()) onCancelPrompt(); // empty Esc also exits a pending SubD pick
       setValue("");
       setHighlight(-1);
       setDismissed(false);
