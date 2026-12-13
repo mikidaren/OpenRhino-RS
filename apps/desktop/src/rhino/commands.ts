@@ -681,12 +681,13 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "Slide", aliases: ["SubDSlide"], category: "SubD",
-    summary: "Slide a SubD vertex/edge by a delta (Rhino 7)",
-    prompt: "Slide options — enter Vertex/Delta or press Enter/Space to accept",
+    summary: "Slide interior SubD edges linearly across adjacent quads",
+    prompt: "Slide — select a SubD edge or loop; enter a signed fraction or Distance with OffsetMode=Absolute",
     options: [
-      opt("Vertex", "number", "0"),
-      opt("Delta", "vec3", "1,0,0"),
-      opt("Distance", "number", "1"),
+      opt("Distance", "number", ""),
+      opt("OffsetMode", "string", "Proportional"),
+      opt("Direction", "string", "Across"),
+      opt("Smoothness", "number", "0"),
     ],
   }),
   c({
