@@ -1,3 +1,5 @@
+import { createReferencePlanes, referenceBox } from "../viewport/referencePlanes";
+import type { ReferenceImage } from "../core/referenceImage";
 import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MutableRefObject } from "react";
 import * as THREE from "three";
 import { ChevronDown, Crosshair, FileUp, Maximize2, MousePointer2 } from "lucide-react";
@@ -135,7 +137,7 @@ import {
 import type { SmartPoint, SmartTrackSnapResult } from "../viewport/smartTrack";
 import {
   bakeProceduralStudioEnvironment,
-  filterSupportedCadFiles,
+  isSupportedCadFilename,
   shouldUseStudioEnvironment,
 } from "../viewport/studioEnv";
 import type { SelectionFilterState } from "./SelectionFilterBar";
@@ -182,6 +184,8 @@ export interface Viewport3DProps {
   result: EvaluationResult | null;
   extraMeshes?: TriMeshData[];
   extraCurves?: CurveData[];
+  referenceImages?: readonly ReferenceImage[];
+  focusReference?: { seq: number; image: ReferenceImage };
   displayMode: DisplayMode;
   cameraPreset: CameraPreset;
   viewportLayout: ViewportLayout;
@@ -321,6 +325,8 @@ export default function Viewport3D({
   aids,
   cplane = WORLD_TOP_CPLANE,
   fitSignal = 0,
+  referenceImages,
+  focusReference,
   fitSelectedSignal = 0,
   onDisplayModeChange,
   onCameraPresetChange,
@@ -383,6 +389,7 @@ export default function Viewport3D({
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
+  const referencePlanesRef = useRef<ReturnType<typeof createReferencePlanes> | null>(null);
   /* Q-10B: baked procedural Studio PMREM texture (disposed on unmount). */
   const studioEnvTextureRef = useRef<THREE.Texture | null>(null);
   const cadDragCounterRef = useRef(0);
@@ -2114,6 +2121,7 @@ export default function Viewport3D({
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x191c22);
     sceneRef.current = scene;
+    referencePlanesRef.current = createReferencePlanes(scene);
 
     /* Q-10B: procedural Studio PBR environment (PMREM-baked, no HDRI URLs).
        Graceful fallback: bake returns null when PMREM is unsupported. */
@@ -2482,6 +2490,8 @@ export default function Viewport3D({
         studioEnvTextureRef.current.dispose();
         studioEnvTextureRef.current = null;
       }
+      referencePlanesRef.current?.dispose();
+      referencePlanesRef.current = null;
       scene.traverse((obj) => {
         const m = obj as THREE.Mesh;
         if (m.geometry) m.geometry.dispose();
@@ -2515,6 +2525,8 @@ export default function Viewport3D({
   /* ================================================================== */
   /* Rebuild model geometry on data / display / selection changes       */
   /* ================================================================== */
+  useEffect(() => { referencePlanesRef.current?.update(referenceImages ?? []); }, [referenceImages]);
+
   useEffect(() => {
     const model = modelRef.current;
     if (!model) return;
@@ -3471,6 +3483,13 @@ export default function Viewport3D({
   }, [viewportLayout]);
 
   useEffect(() => {
+    if (!focusReference) return;
+    const pane = panesRef.current.get(focusReference.image.plane);
+    if (pane) fitPaneToBox(pane, referenceBox(focusReference.image), true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusReference]);
+
+  useEffect(() => {
     if (fitSignal > 0 && fitSignal !== prevFitSignalRef.current) {
       prevFitSignalRef.current = fitSignal;
       fitAllPanes(false);
@@ -4349,7 +4368,7 @@ export default function Viewport3D({
     event.preventDefault();
     cadDragCounterRef.current = 0;
     setCadDragOver(false);
-    const files = filterSupportedCadFiles(Array.from(event.dataTransfer?.files ?? []));
+    const files = Array.from(event.dataTransfer?.files ?? []).filter(file => isSupportedCadFilename(file.name) || /\.(jpe?g|png)$/i.test(file.name));
     if (files.length === 0 || !onImportDroppedFiles) return;
     const maybe = onImportDroppedFiles(files);
     if (maybe && typeof (maybe as Promise<void>).catch === "function") {
@@ -4562,10 +4581,10 @@ export default function Viewport3D({
           >
             <FileUp size={34} strokeWidth={1.75} />
             <div style={{ fontSize: 16, fontWeight: 700 }}>
-              {isZh ? "拖放 CAD 文件以导入" : "Drop CAD files to import"}
+              {isZh ? "拖放模型文件或图片底图" : "Drop models or reference images"}
             </div>
             <div style={{ fontSize: 12, opacity: 0.85 }}>
-              OBJ · STL · PLY · DXF · glTF / GLB · 3DM · SVG · OFF
+              OBJ · STL · PLY · DXF · glTF / GLB · 3DM · SVG · OFF · JPG · PNG
             </div>
           </div>
         </div>

@@ -140,6 +140,8 @@ import type { LayerStateEntry, SavedLayerState } from "./rhino/layerStates";
 /* Q-16B: type-only import (erased at build) — the runtime serializer is
    lazy-loaded via dynamic import() below so the entry chunk stays small. */
 import type { OpenRhinoCommentGroup, OpenRhinoProjectFile } from "./core/projectIO";
+import type { ReferenceImage } from "./core/referenceImage";
+import { ReferenceImagesPanel } from "./components/ReferenceImagesPanel";
 /* Q-25B: the SubD runtime (Catmull-Clark engine + Rhino 7 suite re-exported
    via `./core/geometry/subd`) is lazy-loaded through the cached dynamic
    `loadSubdModule()` helper below so it stays out of the entry chunk
@@ -230,6 +232,7 @@ import {
   DEFAULT_AIDS,
   DEFAULT_LAYERS,
   DISPLAY_BY_COMMAND,
+  EMPTY_GRAPH,
   LAYER_PALETTE,
   MESH_COLORS,
   PRIMITIVE_KINDS,
@@ -494,6 +497,17 @@ export default function App() {
   const analysisOverlaysRef = useRef(analysisOverlays);
   analysisOverlaysRef.current = analysisOverlays;
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>("perspective");
+  const [referenceImages, setReferenceImages] = useState<ReferenceImage[]>([]);
+  const referenceImagesRef = useRef<ReferenceImage[]>([]);
+  const referenceEpochRef = useRef(0);
+  const [referencesOpen, setReferencesOpen] = useState(false);
+  const [activeReferenceId, setActiveReferenceId] = useState<string | null>(null);
+  const [focusReference, setFocusReference] = useState<{ seq: number; image: ReferenceImage }>();
+  const referenceFileInputRef = useRef<HTMLInputElement>(null);
+  const replaceReferenceImages = useCallback((images: ReferenceImage[]) => {
+    referenceImagesRef.current = images;
+    setReferenceImages(images);
+  }, []);
   const [viewportLayout, setViewportLayout] = useState<ViewportLayout>("single");
   const [layoutMode, setLayoutMode] = useState<LayoutMode>("split");
   const [ribbonTab, setRibbonTab] = useState<RibbonTabId>("Standard");
@@ -3592,11 +3606,54 @@ export default function App() {
     [allMeshesNow, commit, log],
   );
 
+  const openReferenceImages = useCallback(() => {
+    setLayoutMode(previous => previous === "blueprint" ? "split" : previous);
+    setReferencesOpen(true);
+  }, []);
+
+  const focusReferenceInView = useCallback((image: ReferenceImage) => {
+    const base = image.plane === "top" ? WORLD_TOP_CPLANE : image.plane === "front" ? WORLD_FRONT_CPLANE : WORLD_RIGHT_CPLANE;
+    const origin: Pt = image.plane === "top" ? [0, 0, image.origin.z]
+      : image.plane === "front" ? [0, image.origin.y, 0] : [image.origin.x, 0, 0];
+    const cplane = { ...base, origin };
+    cplaneRef.current = cplane;
+    setCplane(cplane);
+    setViewportLayout("single");
+    setCameraPreset(image.plane);
+    setFocusReference(previous => ({ seq: (previous?.seq ?? 0) + 1, image }));
+  }, []);
+
+  const importReferenceImage = useCallback(async (file: File) => {
+    const epoch = referenceEpochRef.current;
+    try {
+      const { loadReferenceImageFile, sanitizeReferenceImages } = await import("./core/referenceImage");
+      const plane = cameraPreset === "front" || cameraPreset === "right" ? cameraPreset : "top";
+      const image = { ...(await loadReferenceImageFile(file, plane)), opacity: 0.65 };
+      if (epoch !== referenceEpochRef.current) return;
+      const next = [...referenceImagesRef.current, image];
+      const valid = sanitizeReferenceImages(next);
+      if (valid?.length !== next.length) {
+        throw new Error(lang === "zh-CN" ? "每个工程最多 8 张、总计 24 MiB。请移除旧图或缩小图片。" : "A project can hold up to 8 images and 24 MiB total. Remove or downsize images.");
+      }
+      replaceReferenceImages(next);
+      openReferenceImages();
+      setActiveReferenceId(image.id);
+      focusReferenceInView(image);
+      log("result", lang === "zh-CN" ? `已导入底图：${image.name}` : `Reference added: ${image.name}`);
+    } catch (error) {
+      if (epoch === referenceEpochRef.current) log("error", error instanceof Error ? error.message : String(error));
+    }
+  }, [cameraPreset, focusReferenceInView, lang, log, openReferenceImages, replaceReferenceImages]);
+
   const onImportFile = useCallback(
     async (e: ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
       e.target.value = "";
       if (!file) return;
+      if (/\.(jpe?g|png)$/i.test(file.name)) {
+        await importReferenceImage(file);
+        return;
+      }
       /* Q-23B: Grasshopper files picked through the shared Import picker
          load into the Blueprint editor instead of the CAD importer. */
       if (/\.(gh|ghx)$/i.test(file.name)) {
@@ -3666,7 +3723,7 @@ export default function App() {
     },
     /* Q-16B: applyOpenRhinoProject is declared below (stable useCallback) —
        intentionally omitted here so the deps array is not evaluated before it. */
-    [handleImportedGeometry, importGrasshopperFile, log, openCadFile],
+    [handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile],
   );
 
   /* Q-10B: CAD files dropped onto the 3D viewport — routed through the same
@@ -3684,6 +3741,10 @@ export default function App() {
       }
       for (const file of dropped) {
         try {
+          if (/\.(jpe?g|png)$/i.test(file.name)) {
+            await importReferenceImage(file);
+            continue;
+          }
           /* Q-23B: dropped Grasshopper files load into the Blueprint editor. */
           if (/\.(gh|ghx)$/i.test(file.name)) {
             await importGrasshopperFile(file);
@@ -3736,7 +3797,7 @@ export default function App() {
     },
     /* Q-16B: applyOpenRhinoProject declared below (stable useCallback) —
        see the matching note on onImportFile. */
-    [handleImportedGeometry, importGrasshopperFile, log, openCadFile],
+    [handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile],
   );
 
   /* ---------------- Q-16B: .openrhino.json project Save / Open ----------------
@@ -3769,6 +3830,9 @@ export default function App() {
           lights: sceneLightsRef.current,
           displayMode: displayModeRef.current,
           options: rhinoOptionsRef.current,
+          referenceImages: referenceImagesRef.current,
+          hiddenMeshIds: hiddenMeshIdsRef.current,
+          hiddenCurveIds: hiddenCurveIdsRef.current,
           groups: groupsRef.current,
           blocks: blocksRef.current,
           blockInstances: blockInstancesRef.current,
@@ -3825,6 +3889,11 @@ export default function App() {
         return false;
       }
       const p = res.project;
+      referenceEpochRef.current += 1;
+      replaceReferenceImages(p.referenceImages ?? []);
+      setActiveReferenceId(p.referenceImages?.[0]?.id ?? null);
+      setFocusReference(undefined);
+      setReferencesOpen(false);
       const example = typeof raw !== "string";
       const cutaway = example ? p.layerStates?.find(s => s.name === "Cutaway") : undefined;
       const off = new Set(cutaway?.layers.filter(l => !l.visible).map(l => l.name));
@@ -3834,11 +3903,11 @@ export default function App() {
         sceneCurves: p.curves,
         layers: p.layers,
         activeLayer: p.activeLayer,
-        hiddenMeshIds: cutaway ? p.meshes.filter(m => off.has(m.layer)).map(m => m.id) : [],
+        hiddenMeshIds: cutaway ? p.meshes.filter(m => off.has(m.layer)).map(m => m.id) : (p.hiddenMeshIds ?? []),
         lockedMeshIds: [],
         selectedMeshIds: [],
         selectedCurveIds: [],
-        hiddenCurveIds: cutaway ? p.curves.flatMap(c => c.id && off.has(c.layer ?? "") ? [c.id] : []) : [],
+        hiddenCurveIds: cutaway ? p.curves.flatMap(c => c.id && off.has(c.layer ?? "") ? [c.id] : []) : (p.hiddenCurveIds ?? []),
         lockedCurveIds: [],
         deletedMeshIds: [],
         archPropsMap: {},
@@ -3866,6 +3935,10 @@ export default function App() {
       setCplane(nextCplane);
       cplaneRef.current = nextCplane;
       cplaneStackRef.current = { stack: [nextCplane], index: 0 };
+      if (!p.meshes.length && !p.curves.length && p.referenceImages?.length) {
+        const image = p.referenceImages.find(ref => ref.visible);
+        if (image) focusReferenceInView(image);
+      }
       const nextNamedViews = p.namedViews ?? [];
       setNamedViews(nextNamedViews);
       namedViewsRef.current = nextNamedViews;
@@ -3948,7 +4021,7 @@ export default function App() {
       if (ready) setStatus(`Opened project “${p.name}”.`);
       return true;
     },
-    [commit, compileGraph, log, replaceResult, setRhinoOptions],
+    [commit, compileGraph, focusReferenceInView, log, replaceReferenceImages, replaceResult, setRhinoOptions],
   );
 
   // Keep open work intact. A web example opens in a new tab when needed.
@@ -3958,7 +4031,7 @@ export default function App() {
     const occupied = () => graphRef.current !== EMPTY_GRAPH || layersRef.current !== DEFAULT_LAYERS ||
       sceneMeshesRef.current.length || sceneCurvesRef.current.length || pastRef.current.length ||
       futureRef.current.length || annotationsRef.current.length || sceneLightsRef.current.length ||
-      blocksRef.current.length || interactiveSessionRef.current;
+      blocksRef.current.length || referenceImagesRef.current.length || interactiveSessionRef.current;
     if (occupied()) {
       if (!isTauri && allowNewTab) {
         const url = new URL(window.location.href);
@@ -5943,14 +6016,15 @@ export default function App() {
       }
 
       if (name === "Loft") {
-        const picked = resolveSelectedCurves();
-        const a = picked[0] ?? createCurvePrimitive("circle", { Radius: 8, Center: [0, 0, 0] });
-        const b = picked[1] ?? createCurvePrimitive("circle", { Radius: 5, Center: [0, 0, 10] });
-        if (picked.length < 2) {
-          log("info", "Loft: fewer than two scene curves — lofting between two default circles.");
+        const order = new Map(selectedCurveIdsRef.current.map((id, i) => [id, i]));
+        const picked = resolveSelectedCurves().sort((a, b) => (order.get(a.id ?? "") ?? 0) - (order.get(b.id ?? "") ?? 0));
+        const mesh = loftCurvesLocal(picked);
+        if (!mesh.indices.length) {
+          log("info", lang === "zh-CN" ? "Loft：请按顺序选择至少两条有效截线，不要混用开放和闭合曲线。" : "Loft: select at least two valid profiles in order; do not mix open and closed curves.");
+          return;
         }
-        const mesh = loftCurvesLocal(a, b);
         finishCreatedMesh(mesh, name, MESH_COLORS[name]);
+        log("info", lang === "zh-CN" ? `已放样 ${picked.length} 条截线。` : `Lofted ${picked.length} profiles.`);
         return;
       }
 
@@ -6295,7 +6369,7 @@ export default function App() {
               ? ".dxf"
               : name === "ImportPLY"
                 ? ".ply"
-                : ".dxf,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.json,.gh,.ghx";
+                : ".dxf,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.json,.gh,.ghx,.jpg,.jpeg,.png";
         }
         fileInputRef.current?.click();
         log(
@@ -6304,7 +6378,7 @@ export default function App() {
             ? "ImportDXF: choose a .dxf file."
             : name === "ImportPLY"
               ? "ImportPLY: choose a .ply file."
-              : "Import: choose a .obj/.stl/.ply/.dxf/.gltf/.glb/.svg/.off/.3dm file, or a Grasshopper .gh/.ghx file (loads into the Blueprint editor; STEP/IGES import needs the desktop app).",
+              : "Import: choose geometry, a JPG/PNG tracing reference, or a Grasshopper .gh/.ghx file (STEP/IGES needs the desktop app).",
         );
         return;
       }
@@ -10887,6 +10961,7 @@ export default function App() {
         }}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onOpenIceHall={openIceHall}
+        onOpenReferenceImages={openReferenceImages}
         onRunCommand={runCommand}
         onImportCad={() => cadFileInputRef.current?.click()}
         onExportCad={() => handleExportCad(false)}
@@ -11039,6 +11114,8 @@ export default function App() {
               result={result}
               extraMeshes={sceneMeshes}
               extraCurves={sceneCurves}
+              referenceImages={referenceImages}
+              focusReference={focusReference}
               annotations={annotations}
               displayMode={displayMode}
               cameraPreset={cameraPreset}
@@ -11113,6 +11190,23 @@ export default function App() {
               onExitGroupEdit={handleExitGroupEdit}
             />
             </Suspense>
+            {referencesOpen && (
+              <ReferenceImagesPanel
+                images={referenceImages}
+                activeId={activeReferenceId}
+                language={lang}
+                onSelect={setActiveReferenceId}
+                onAdd={() => referenceFileInputRef.current?.click()}
+                onClose={() => setReferencesOpen(false)}
+                onChange={image => replaceReferenceImages(referenceImagesRef.current.map(ref => ref.id === image.id ? image : ref))}
+                onRemove={id => replaceReferenceImages(referenceImagesRef.current.filter(ref => ref.id !== id))}
+                onTrace={image => {
+                  if (!image.visible) replaceReferenceImages(referenceImagesRef.current.map(ref => ref.id === image.id ? { ...ref, visible: true } : ref));
+                  focusReferenceInView(image);
+                  setReferencesOpen(false);
+                }}
+              />
+            )}
             {selectionFilterOpen && (
               <Suspense fallback={null}>
                 <SelectionFilterBar
@@ -11678,9 +11772,21 @@ export default function App() {
       </Suspense>
 
       <input
+        ref={referenceFileInputRef}
+        type="file"
+        accept=".jpg,.jpeg,.png"
+        aria-label="Import JPG or PNG reference image"
+        style={{ display: "none" }}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void importReferenceImage(file);
+        }}
+      />
+      <input
         ref={fileInputRef}
         type="file"
-        accept=".dxf,.dwg,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.json,.openrhino.json,.blueprint.json,.gh,.ghx"
+        accept=".dxf,.dwg,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.json,.openrhino.json,.blueprint.json,.gh,.ghx,.jpg,.jpeg,.png"
         aria-label="Import CAD file, OpenRhino project, or Grasshopper .gh/.ghx file"
         style={{ display: "none" }}
         onChange={(e) => {
