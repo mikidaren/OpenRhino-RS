@@ -29,6 +29,7 @@ import type {
   Vec3,
   Wire,
 } from "../types/blueprint";
+import { projectHistoryLinks } from "./projectHistory";
 import { projectArchProps, validateBlockMembers } from "./projectRelations";
 import type { ArchObjectProps } from "../types/blueprint";
 import type { LayerState } from "../app/types";
@@ -123,6 +124,7 @@ export interface OpenRhinoProjectFile {
   displayMode?: DisplayMode;
   options?: RhinoOptionsState;
   archPropsMap?: Record<string, ArchObjectProps>;
+  historyLinks?: [string,string][];
   groups?: OpenRhinoObjectGroup[];
   blocks?: OpenRhinoBlockDef[];
   blockInstances?: OpenRhinoBlockInstance[];
@@ -152,6 +154,7 @@ export interface OpenRhinoProjectState {
   displayMode?: DisplayMode;
   options?: RhinoOptionsState;
   archPropsMap?: Record<string, ArchObjectProps>;
+  historyLinks?: [string,string][];
   groups?: OpenRhinoObjectGroup[];
   blocks?: OpenRhinoBlockDef[];
   blockInstances?: OpenRhinoBlockInstance[];
@@ -838,6 +841,7 @@ function sanitizeSavedAt(value: unknown): string {
 function buildProjectFrom(
   source: Record<string, unknown>,
   graphOverride?: unknown,
+  historyMode: "save" | "open" = "open",
 ): OpenRhinoProjectFile {
   const layers = sanitizeLayers(source["layers"]);
   const firstLayer = layers[0]?.name ?? "Default";
@@ -893,6 +897,8 @@ function buildProjectFrom(
   if (displayMode !== undefined) project.displayMode = displayMode;
   const options = sanitizeOptions(source["options"]);
   if (options !== undefined) project.options = options;
+  const links = projectHistoryLinks(source["historyLinks"],meshes,curves,historyMode);
+  if (links.length) project.historyLinks = links;
   const props = projectArchProps(source["archPropsMap"],meshes);
   if (Object.keys(props).length) project.archPropsMap = props;
   const groups = sanitizeGroups(source["groups"]);
@@ -928,7 +934,7 @@ export function buildOpenRhinoProject(
   const source: Record<string, unknown> = isRecord(state)
     ? (state as unknown as Record<string, unknown>)
     : {};
-  return buildProjectFrom(source);
+  return buildProjectFrom(source, undefined, "save");
 }
 
 /** Formal save only. Validate before legacy normalization can replace invalid

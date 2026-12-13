@@ -1013,6 +1013,7 @@ export default function App() {
       groups: groupsRef.current,
       blocks: blocksRef.current,
       blockInstances: blockInstancesRef.current,
+      historyLinks: [...historyLinksRef.current],
       sceneMeshes: sceneMeshesRef.current,
       subdCages: [...subdCagesRef.current],
       sceneCurves: sceneCurvesRef.current,
@@ -1045,6 +1046,7 @@ export default function App() {
       sceneLights?: SceneLight[];
     };
     const owners = blockMemberIndex(s.blockInstances ?? []);
+    historyLinksRef.current = new Map(s.historyLinks ?? []);
     changeGraph(s.graph);
     groupsRef.current = s.groups ?? [];
     setGroups(groupsRef.current);
@@ -4009,6 +4011,7 @@ export default function App() {
           groups: groupsRef.current,
           blocks: blocksRef.current,
           blockInstances: blockInstancesRef.current,
+          historyLinks: [...historyLinksRef.current],
           sunStudy: sunStudyStateRef.current,
           layerStates: savedLayerStatesRef.current,
         });
@@ -4110,7 +4113,10 @@ export default function App() {
       futureRef.current = [];
       setPast([]);
       setFuture([]);
-      historyLinksRef.current.clear();
+      historyLinksRef.current = new Map(p.historyLinks ?? []);
+      const cleanOverlays = { curvatureGraph: false, dir: false, dirFlip: false, nakedEdges: false };
+      analysisOverlaysRef.current = cleanOverlays;
+      setAnalysisOverlays(cleanOverlays);
       const nextAnnotations = p.annotations ?? [];
       setAnnotations(nextAnnotations);
       annotationsRef.current = nextAnnotations;
@@ -5036,6 +5042,7 @@ export default function App() {
             setFuture([]);
           },
           purgeRecordHistory: () => {
+            if (historyLinksRef.current.size) pushHistory();
             historyLinksRef.current.clear();
           },
           executeRaw: (raw) => {
@@ -7888,6 +7895,7 @@ export default function App() {
       }
       if (name === "PurgeHistory") {
         const count = historyLinksRef.current.size;
+        if (count) pushHistory();
         historyLinksRef.current.clear();
         log("result", `PurgeHistory: cleared ${count} history link(s).`);
         return;
