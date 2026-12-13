@@ -243,8 +243,10 @@ export async function exportSvg(
   meshes: TriMeshData[],
   curves: CurveData[],
   path: string,
+  view: import("../core/geometry/cadIoR6").SheetView = "top",
 ): Promise<string> {
   if (isTauriRuntime()) {
+    if (view !== "top") throw new Error("Desktop export supports View=Top only. Use the web app for Front or Right.");
     try {
       return await invoke<string>("export_svg", { meshes, curves, path });
     } catch {
@@ -255,7 +257,7 @@ export async function exportSvg(
   const { sceneToSvg2D } = await loadCadIoR6();
   return downloadText(
     ensureExtension(path, ".svg"),
-    sceneToSvg2D(meshes, curves),
+    sceneToSvg2D(meshes, curves, view),
     "image/svg+xml",
   );
 }
@@ -264,8 +266,10 @@ export async function exportPdf(
   meshes: TriMeshData[],
   curves: CurveData[],
   path: string,
+  view: import("../core/geometry/cadIoR6").SheetView = "top",
 ): Promise<string> {
   if (isTauriRuntime()) {
+    if (view !== "top") throw new Error("Desktop export supports View=Top only. Use the web app for Front or Right.");
     try {
       return await invoke<string>("export_pdf", { meshes, curves, path });
     } catch {
@@ -276,7 +280,7 @@ export async function exportPdf(
   const { downloadBytes, sceneToPdf2DBytes } = await loadCadIoR6();
   return downloadBytes(
     ensureExtension(path, ".pdf"),
-    sceneToPdf2DBytes(meshes, curves),
+    sceneToPdf2DBytes(meshes, curves, view),
     "application/pdf",
   );
 }

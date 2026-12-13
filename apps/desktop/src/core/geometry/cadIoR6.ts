@@ -137,7 +137,19 @@ interface Bounds2D {
   maxY: number;
 }
 
-function sceneBounds2D(meshes: TriMeshData[], curves: CurveData[]): Bounds2D {
+export type SheetView = "top" | "front" | "right";
+
+// Match Make2D world axes in both the bounds pass and drawing pass.
+// Project on demand, without copying or mutating the 3D scene.
+function projectSheet<T>(view: SheetView, emit: (u: number, v: number) => T) {
+  return (x: number, y: number, z: number): T => {
+    if (view === "front") return emit(x, z);
+    if (view === "right") return emit(y, z);
+    return emit(x, y);
+  };
+}
+
+function sceneBounds2D(meshes: TriMeshData[], curves: CurveData[], view: SheetView = "top"): Bounds2D {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -149,8 +161,9 @@ function sceneBounds2D(meshes: TriMeshData[], curves: CurveData[]): Bounds2D {
     if (x > maxX) maxX = x;
     if (y > maxY) maxY = y;
   };
-  meshes.forEach((m) => m.positions.forEach((p) => eat(p[0], p[1])));
-  curves.forEach((c) => c.points.forEach((p) => eat(p.x, p.y)));
+  const include = projectSheet(view, eat);
+  meshes.forEach((m) => m.positions.forEach((p) => include(...p)));
+  curves.forEach((c) => c.points.forEach((p) => include(p.x, p.y, p.z)));
   if (!Number.isFinite(minX)) return { minX: 0, minY: 0, maxX: 1, maxY: 1 };
   return { minX, minY, maxX, maxY };
 }
@@ -163,8 +176,9 @@ function makeFit(
   height: number,
   margin: number,
   flipY: boolean,
-): (x: number, y: number) => [number, number] {
-  const b = sceneBounds2D(meshes, curves);
+  view: SheetView,
+): (x: number, y: number, z: number) => [number, number] {
+  const b = sceneBounds2D(meshes, curves, view);
   const spanX = b.maxX - b.minX > 0 ? b.maxX - b.minX : 1;
   const spanY = b.maxY - b.minY > 0 ? b.maxY - b.minY : 1;
   const availW = Math.max(1, width - margin * 2);
@@ -172,13 +186,13 @@ function makeFit(
   const scale = Math.min(availW / spanX, availH / spanY);
   const extraX = (availW - spanX * scale) / 2;
   const extraY = (availH - spanY * scale) / 2;
-  return (x, y) => {
+  return projectSheet<[number, number]>(view, (x, y) => {
     const sx = margin + extraX + (x - b.minX) * scale;
     const sy = flipY
       ? height - margin - extraY - (y - b.minY) * scale
       : margin + extraY + (y - b.minY) * scale;
     return [sx, sy];
-  };
+  });
 }
 
 function encodeUtf8(text: string): Uint8Array {
@@ -1031,15 +1045,15 @@ export function parsePly(text: string): TriMeshData[] {
 }
 
 /* ------------------------------------------------------------------ */
-/* 2D SVG (top projection)                                            */
+/* 2D SVG (default: Top)                                              */
 /* ------------------------------------------------------------------ */
 
-export function sceneToSvg2D(meshes: TriMeshData[], curves: CurveData[]): string {
+export function sceneToSvg2D(meshes: TriMeshData[], curves: CurveData[], view: SheetView = "top"): string {
   const width = 800;
   const height = 600;
-  const toXY = makeFit(meshes, curves, width, height, 24, true);
-  const pt = (x: number, y: number): string => {
-    const [sx, sy] = toXY(x, y);
+  const toXY = makeFit(meshes, curves, width, height, 24, true, view);
+  const pt = (x: number, y: number, z: number): string => {
+    const [sx, sy] = toXY(x, y, z);
     return `${fmt(sx)},${fmt(sy)}`;
   };
   const lines: string[] = [
@@ -1056,7 +1070,7 @@ export function sceneToSvg2D(meshes: TriMeshData[], curves: CurveData[]): string
       const pc = mesh.positions[c];
       if (!pa || !pb || !pc) return;
       lines.push(
-        `<polygon points="${pt(pa[0], pa[1])} ${pt(pb[0], pb[1])} ${pt(pc[0], pc[1])}" fill="none" stroke="#334155" stroke-width="1"/>`,
+        `<polygon points="${pt(...pa)} ${pt(...pb)} ${pt(...pc)}" fill="none" stroke="#334155" stroke-width="1"/>`,
       );
     });
     lines.push("</g>");
@@ -1064,13 +1078,13 @@ export function sceneToSvg2D(meshes: TriMeshData[], curves: CurveData[]): string
   curves.forEach((curve) => {
     if (curve.points.length < 2) {
       if (curve.points.length === 1) {
-        const p = curve.points[0] as { x: number; y: number };
-        const [cx, cy] = toXY(p.x, p.y);
+        const p = curve.points[0];
+        const [cx, cy] = toXY(p.x, p.y, p.z);
         lines.push(`<circle cx="${fmt(cx)}" cy="${fmt(cy)}" r="2" fill="#2563eb"/>`);
       }
       return;
     }
-    const pts = [...curve.points.map((p) => pt(p.x, p.y))];
+    const pts = [...curve.points.map((p) => pt(p.x, p.y, p.z))];
     if (curve.closed && pts.length > 1) pts.push(pts[0] as string);
     const name = escXml(curve.name || curve.kind || "curve");
     lines.push(
@@ -1085,12 +1099,12 @@ export function sceneToSvg2D(meshes: TriMeshData[], curves: CurveData[]): string
 /* 2D PDF (vector, %PDF-1.4 with xref)                                */
 /* ------------------------------------------------------------------ */
 
-export function sceneToPdf2DBytes(meshes: TriMeshData[], curves: CurveData[]): Uint8Array {
+export function sceneToPdf2DBytes(meshes: TriMeshData[], curves: CurveData[], view: SheetView = "top"): Uint8Array {
   const pageW = 612;
   const pageH = 792;
-  const toXY = makeFit(meshes, curves, pageW, pageH, 36, false);
-  const moveLine = (x: number, y: number): string => {
-    const [sx, sy] = toXY(x, y);
+  const toXY = makeFit(meshes, curves, pageW, pageH, 36, false, view);
+  const moveLine = (x: number, y: number, z: number): string => {
+    const [sx, sy] = toXY(x, y, z);
     return `${fmt(sx)} ${fmt(sy)}`;
   };
 
@@ -1102,9 +1116,9 @@ export function sceneToPdf2DBytes(meshes: TriMeshData[], curves: CurveData[]): U
       const pc = mesh.positions[c];
       if (!pa || !pb || !pc) return;
       content.push(
-        `${moveLine(pa[0], pa[1])} m`,
-        `${moveLine(pb[0], pb[1])} l`,
-        `${moveLine(pc[0], pc[1])} l`,
+        `${moveLine(...pa)} m`,
+        `${moveLine(...pb)} l`,
+        `${moveLine(...pc)} l`,
         "h S",
       );
     });
@@ -1113,7 +1127,7 @@ export function sceneToPdf2DBytes(meshes: TriMeshData[], curves: CurveData[]): U
   curves.forEach((curve) => {
     if (curve.points.length === 0) return;
     curve.points.forEach((p, i) => {
-      content.push(`${moveLine(p.x, p.y)} ${i === 0 ? "m" : "l"}`);
+      content.push(`${moveLine(p.x, p.y, p.z)} ${i === 0 ? "m" : "l"}`);
     });
     if (curve.closed && curve.points.length > 2) content.push("h");
     content.push("S");
