@@ -6,6 +6,7 @@ import { subdPickTopology, subdPickEdge } from "../core/geometry/subdPickTopolog
 import type { SubDCage } from "../core/geometry/subd";
 import { createPreviewOrbitPass } from "../viewport/previewOrbitPass";
 import { createQuadFrameGate } from "../viewport/quadFrameGate";
+import { MultiViewModel } from "../viewport/multiViewModel";
 import { createReferencePlanes, referenceBox } from "../viewport/referencePlanes";
 import type { ReferenceImage } from "../core/referenceImage";
 import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MutableRefObject } from "react";
@@ -2349,7 +2350,7 @@ export default function Viewport3D({
     scene.add(pushPullGroup);
     pushPullPreviewRef.current = pushPullGroup;
 
-    const model = new THREE.Group();
+    const model = new MultiViewModel();
     model.name = "OpenRhinoModel";
     scene.add(model);
     modelRef.current = model;
@@ -2595,16 +2596,16 @@ export default function Viewport3D({
         renderer.render(scene, pane.camera);
       } else {
         renderer.setScissorTest(true);
-        for (const preset of FOUR_PRESETS) {
+        model.renderViews(FOUR_PRESETS, (preset) => {
           const pane = panes.get(preset);
-          if (!pane) continue;
+          if (!pane) return;
           const rect = paneRectForPreset(preset, w, h);
           const yBottom = h - (rect.top + rect.height); /* WebGL origin is bottom-left */
           renderer.setViewport(rect.left, yBottom, rect.width, rect.height);
           renderer.setScissor(rect.left, yBottom, rect.width, rect.height);
           updateGumballForCamera(pane.camera);
           renderer.render(scene, pane.camera);
-        }
+        });
         renderer.setScissorTest(false);
       }
     };
@@ -5385,10 +5386,12 @@ export default function Viewport3D({
         </span>
       </div>
 
-      {objectCount === 0 && (
+      {objectCount === 0 && !referenceImages?.some(image => image.visible) && (
         <div className="vp-empty">
-          <strong>No geometry yet</strong>
-          <span>Compile the blueprint (Ctrl+B) or run a Rhino command like Tower.</span>
+          <strong>{isZh ? "开始建模" : "Start modeling"}</strong>
+          <span>{isZh
+            ? "拖入 DXF 或底图，输入 Polyline 画线，或 Ctrl+B 编译蓝图"
+            : "Drop a DXF or image, type Polyline or build (Ctrl+B)"}</span>
         </div>
       )}
     </div>
