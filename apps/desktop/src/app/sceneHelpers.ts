@@ -231,29 +231,140 @@ export function revolveCurveMeshLocal(curve: CurveData, center: Pt, angleDeg: nu
   return mesh;
 }
 
-export function loftCurvesLocal(a: CurveData, b: CurveData): TriMeshData {
+const LOFT_EPSILON = 1e-9;
+const MAX_LOFT_VERTICES = 262_144;
+
+function loftDistance(a: Pt, b: Pt): number {
+  return Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+}
+
+function cleanLoftRing(curve: CurveData): Pt[] {
+  const points: Pt[] = [];
+  for (const { x, y, z } of curve.points) {
+    const p: Pt = [x, y, z];
+    if (!p.every(Number.isFinite)) return [];
+    const last = points[points.length - 1];
+    if (!last || loftDistance(last, p) > LOFT_EPSILON) points.push(p);
+  }
+  const first = points[0], last = points[points.length - 1];
+  if (curve.closed && first && last && points.length > 1 && loftDistance(first, last) <= LOFT_EPSILON) {
+    points.pop();
+  }
+  return points;
+}
+
+function loftArcLengths(ring: Pt[], closed: boolean): number[] {
+  const distances = [0];
+  const spans = closed ? ring.length : ring.length - 1;
+  for (let i = 0; i < spans; i++) {
+    distances.push(distances[i]! + loftDistance(ring[i]!, ring[(i + 1) % ring.length]!));
+  }
+  return distances;
+}
+
+function sampleLoftRing(ring: Pt[], distances: number[], knots: number[]): Pt[] {
+  const total = distances[distances.length - 1]!;
+  let span = 0;
+  return knots.map((f) => {
+    // Snap normalized knot fractions to source vertices despite round-off.
+    const d = f * total;
+    while (span + 2 < distances.length && distances[span + 1]! < d) span++;
+    const start = distances[span]!, end = distances[span + 1]!;
+    const a = ring[span]!, b = ring[(span + 1) % ring.length]!;
+    const t = Math.min(1, Math.max(0, (d - start) / (end - start)));
+    if (t < LOFT_EPSILON) return a;
+    if (1 - t < LOFT_EPSILON) return b;
+    return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])];
+  });
+}
+
+/**
+ * Mesh loft through all profiles in the supplied order. Equal vertex counts
+ * keep authored point correspondence; differing counts unify normalized
+ * arc-length knots. Open profiles with opposed end directions are reversed;
+ * closed profiles retain their authored seam and winding.
+ *
+ * This is a piecewise-linear mesh, not a NURBS fit. It rejects incompatible
+ * topology rather than silently using an arbitrary subset of the selection.
+ */
+export function loftCurvesLocal(profiles: readonly CurveData[]): TriMeshData;
+export function loftCurvesLocal(a: CurveData, b: CurveData): TriMeshData;
+export function loftCurvesLocal(a: CurveData | readonly CurveData[], b?: CurveData): TriMeshData {
   const mesh = blankMesh("Loft");
-  if (a.points.length === 0 || b.points.length === 0) return mesh;
-  const n = Math.max(a.points.length, b.points.length);
-  const ringA: Pt[] = [];
-  const ringB: Pt[] = [];
-  for (let i = 0; i < n; i += 1) {
-    ringA.push(curvePointAt(a, i));
-    ringB.push(curvePointAt(b, i));
+  const profiles: readonly CurveData[] = b ? [a as CurveData, b] : a as readonly CurveData[];
+  const first = profiles[0];
+  if (!first || profiles.length < 2 || profiles.some((p) => p.closed !== first.closed)) return mesh;
+  const { closed } = first;
+  let rings = profiles.map(cleanLoftRing);
+  if (rings.some((ring) => ring.length < (closed ? 3 : 2))) return mesh;
+
+  if (!closed) {
+    for (let i = 1; i < rings.length; i++) {
+      const prev = rings[i - 1]!, cur = rings[i]!;
+      const pa = prev[0]!, pb = prev[prev.length - 1]!, ca = cur[0]!, cb = cur[cur.length - 1]!;
+      const dot = (pb[0] - pa[0]) * (cb[0] - ca[0])
+        + (pb[1] - pa[1]) * (cb[1] - ca[1])
+        + (pb[2] - pa[2]) * (cb[2] - ca[2]);
+      if (dot < 0) cur.reverse();
+    }
   }
-  const closed = a.closed || b.closed;
+  if (!rings.every((ring) => ring.length === rings[0]!.length)) {
+    const lengths = rings.map((ring) => loftArcLengths(ring, closed));
+    if (lengths.some((ds) => !Number.isFinite(ds[ds.length - 1]))) return mesh;
+    const all = lengths.flatMap((ds) => {
+      const total = ds[ds.length - 1]!;
+      return (closed ? ds.slice(0, -1) : ds).map((x) => x / total);
+    }).sort((x, y) => x - y);
+    const knots: number[] = [];
+    for (const x of all) {
+      const last = knots[knots.length - 1];
+      if (last === undefined || x - last > LOFT_EPSILON) knots.push(x);
+    }
+    if (!closed) knots[knots.length - 1] = 1;
+    if (rings.length * knots.length > MAX_LOFT_VERTICES) return mesh;
+    rings = rings.map((ring, i) => sampleLoftRing(ring, lengths[i]!, knots));
+  }
+  const n = rings[0]!.length;
+  if (rings.length * n > MAX_LOFT_VERTICES) return mesh;
+  for (const ring of rings) {
+    for (const point of ring) {
+      mesh.positions.push(point);
+      mesh.normals.push([0, 0, 0]);
+    }
+  }
+
+  function indexedTriangle(i: number, j: number, k: number) {
+    const p = mesh.positions[i]!, q = mesh.positions[j]!, r = mesh.positions[k]!;
+    const ux = q[0] - p[0], uy = q[1] - p[1], uz = q[2] - p[2];
+    const vx = r[0] - p[0], vy = r[1] - p[1], vz = r[2] - p[2];
+    const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+    const len = Math.hypot(x, y, z);
+    if (!Number.isFinite(len) || len < 1e-12) return;
+    mesh.indices.push(i, j, k);
+    for (const index of [i, j, k]) {
+      const v = mesh.normals[index]!;
+      v[0] += x; v[1] += y; v[2] += z;
+    }
+  }
   const span = closed ? n : n - 1;
-  for (let i = 0; i < span; i += 1) {
-    const next = closed ? (i + 1) % n : i + 1;
-    const p0 = ringA[i] as Pt;
-    const p1 = ringA[next] as Pt;
-    const p2 = ringB[next] as Pt;
-    const p3 = ringB[i] as Pt;
-    pushTriangle(mesh, p0, p1, p2);
-    pushTriangle(mesh, p0, p2, p3);
-    pushEdge(mesh, p0, p1);
-    pushEdge(mesh, p3, p2);
-    pushEdge(mesh, p0, p3);
+  for (let row = 0; row + 1 < rings.length; row++) {
+    const start = row * n, nextStart = start + n;
+    for (let col = 0; col < span; col++) {
+      const next = (col + 1) % n;
+      const i = start + col, j = start + next, k = nextStart + next, l = nextStart + col;
+      indexedTriangle(i, j, k); indexedTriangle(i, k, l);
+    }
+    for (let col = 0; col < n; col++) {
+      pushEdge(mesh, mesh.positions[start + col]!, mesh.positions[nextStart + col]!);
+    }
   }
+  if (mesh.indices.length === 0) return blankMesh("Loft");
+  for (const ring of rings) {
+    for (let col = 0; col < span; col++) pushEdge(mesh, ring[col]!, ring[(col + 1) % n]!);
+  }
+  mesh.normals = mesh.normals.map((v) => {
+    const len = Math.hypot(...v);
+    return len > 1e-12 && Number.isFinite(len) ? [v[0] / len, v[1] / len, v[2] / len] : [0, 0, 1];
+  });
   return mesh;
 }

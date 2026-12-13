@@ -15,8 +15,7 @@
  * `{ ok: false, error }` for anything else.
  *
  * This module is loaded lazily (`import("./core/projectIO")`) from
- * App.tsx so the entry chunk stays small, and it only uses
- * `import type` for app types — it has no runtime imports.
+ * App.tsx so the entry chunk stays small.
  */
 import type {
   BlueprintGraph,
@@ -35,6 +34,8 @@ import type { DraftingAnnotation, LayoutSheet } from "../viewport/drafting";
 import type { SceneLight, SceneLightKind } from "../viewport/lights";
 import type { SunStudyState } from "../rhino/sunStudy";
 import type { SavedLayerState } from "../rhino/layerStates";
+import { sanitizeReferenceImages } from "./referenceImage";
+import type { ReferenceImage } from "./referenceImage";
 
 export const OPENRHINO_PROJECT_SCHEMA_VERSION = 2;
 export const OPENRHINO_PROJECT_APP = "OpenRhino-RS";
@@ -118,6 +119,9 @@ export interface OpenRhinoProjectFile {
   blockInstances?: OpenRhinoBlockInstance[];
   sunStudy?: SunStudyState;
   layerStates?: SavedLayerState[];
+  referenceImages?: ReferenceImage[];
+  hiddenMeshIds?: string[];
+  hiddenCurveIds?: string[];
 }
 
 /** Loose input accepted by the serializer (every field optional). */
@@ -142,6 +146,9 @@ export interface OpenRhinoProjectState {
   blockInstances?: OpenRhinoBlockInstance[];
   sunStudy?: SunStudyState;
   layerStates?: SavedLayerState[];
+  referenceImages?: ReferenceImage[];
+  hiddenMeshIds?: string[];
+  hiddenCurveIds?: string[];
 }
 
 export type OpenRhinoDeserializeResult =
@@ -802,6 +809,16 @@ function buildProjectFrom(
   if (sunStudy !== undefined) project.sunStudy = sunStudy;
   const layerStates = sanitizeLayerStates(source["layerStates"]);
   if (layerStates !== undefined) project.layerStates = layerStates;
+  const referenceImages = sanitizeReferenceImages(source["referenceImages"]);
+  if (referenceImages !== undefined) project.referenceImages = referenceImages;
+  if (Array.isArray(source["hiddenMeshIds"])) {
+    const meshIds = new Set(meshes.map((m) => m.id));
+    project.hiddenMeshIds = sanitizeStringArray(source["hiddenMeshIds"]).filter((id) => meshIds.has(id));
+  }
+  if (Array.isArray(source["hiddenCurveIds"])) {
+    const curveIds = new Set(curves.map((c) => c.id));
+    project.hiddenCurveIds = sanitizeStringArray(source["hiddenCurveIds"]).filter((id) => curveIds.has(id));
+  }
 
   return project;
 }
