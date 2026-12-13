@@ -488,7 +488,13 @@ function collectItems(
         const name = getAttrCI(child, ["name", "id", "key"]);
         if (name) {
           const arr = map.get(name) ?? [];
-          arr.push(textContent(child).trim());
+          // Keep nested rectangle coordinates separate: flattening X=-900,
+          // Y=-80, Width=1600, Height=800 looks like a two-number point.
+          const structuredBounds = ["bounds", "boundingbox", "rectangle", "position", "location"].includes(normKey(name))
+            && child.children.some(c => c.tag.toLowerCase() === "x");
+          arr.push(structuredBounds
+            ? child.children.map(c => `${c.tag}=${textContent(c).trim()}`).join(",")
+            : textContent(child).trim());
           map.set(name, arr);
           continue;
         }
@@ -621,7 +627,7 @@ interface GhObjectInfo {
   items: Map<string, string[]>;
   lookup: Map<string, string>;
   params: GhParamInfo[];
-  bounds?: { x: number; y: number; width: number; height: number };
+  bounds?: { x: number; y: number; width: number; height: number; explicitSize: boolean };
   index: number;
 }
 
@@ -765,9 +771,13 @@ function extractParams(objectElement: XNode): GhParamInfo[] {
   return params;
 }
 
-function parseBoundsText(
-  text: string,
-): { x: number; y: number; width: number; height: number } | undefined {
+function ghBounds(x: number, y: number, width?: number, height?: number) {
+  const explicitSize = width !== undefined && height !== undefined && width > 0 && height > 0 &&
+    [x, y, width, height].every(Number.isFinite);
+  return { x, y, width: width ?? GH_NODE_WIDTH, height: height ?? 180, explicitSize };
+}
+
+function parseBoundsText(text: string): GhObjectInfo["bounds"] {
   const labelled = (key: string): number | undefined => {
     const m = new RegExp(`${key}\\s*=\\s*([-+]?\\d+(?:\\.\\d+)?)`, "i").exec(text);
     return m ? Number.parseFloat(m[1]) : undefined;
@@ -777,11 +787,11 @@ function parseBoundsText(
   const w = labelled("Width");
   const h = labelled("Height");
   if (x !== undefined && y !== undefined) {
-    return { x, y, width: w ?? GH_NODE_WIDTH, height: h ?? 180 };
+    return ghBounds(x, y, w, h);
   }
   const nums = parseNumbers(text);
-  if (nums.length >= 4) return { x: nums[0], y: nums[1], width: nums[2], height: nums[3] };
-  if (nums.length === 2) return { x: nums[0], y: nums[1], width: GH_NODE_WIDTH, height: 180 };
+  if (nums.length >= 4) return ghBounds(nums[0], nums[1], nums[2], nums[3]);
+  if (nums.length === 2) return ghBounds(nums[0], nums[1]);
   return undefined;
 }
 
@@ -819,12 +829,7 @@ function extractBounds(objectElement: XNode, lookup: Map<string, string>): GhObj
           const bx = num(child, ["x", "left"]);
           const by = num(child, ["y", "top"]);
           if (bx !== undefined && by !== undefined) {
-            found = {
-              x: bx,
-              y: by,
-              width: num(child, ["width", "w"]) ?? GH_NODE_WIDTH,
-              height: num(child, ["height", "h"]) ?? 180,
-            };
+            found = ghBounds(bx, by, num(child, ["width", "w"]), num(child, ["height", "h"]));
             return;
           }
         }
@@ -835,7 +840,7 @@ function extractBounds(objectElement: XNode, lookup: Map<string, string>): GhObj
         const w = parseFirstNumber(getAttrCI(child, ["width", "Width", "w"]));
         const h = parseFirstNumber(getAttrCI(child, ["height", "Height", "h"]));
         if (x !== undefined && y !== undefined) {
-          found = { x, y, width: w ?? GH_NODE_WIDTH, height: h ?? 180 };
+          found = ghBounds(x, y, w, h);
           return;
         }
         const parsed = parseBoundsText(textContent(child).trim());
@@ -2678,7 +2683,11 @@ function buildGraphFromRoot(
     let y = 48;
     let width = 320;
     let height = 200;
-    if (memberNodes.length > 0) {
+    // A positioned group's margins are authored layout too. A pivot alone
+    // has no size, and a group with auto-placed members needs a fresh box.
+    if (obj.bounds?.explicitSize && memberNodes.every(n => bounded.has(n.id))) {
+      ({ x, y, width, height } = obj.bounds);
+    } else if (memberNodes.length > 0) {
       const padding = 16;
       const header = 28;
       x = Math.min(...memberNodes.map((n) => n.position[0])) - padding;
