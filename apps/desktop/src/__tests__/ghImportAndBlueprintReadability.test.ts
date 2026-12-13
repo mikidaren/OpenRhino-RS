@@ -1218,11 +1218,14 @@ describe("blueprintReadability titles and subtitles", () => {
   });
 
   it("provides semantic subtitles for curated kinds in both languages", () => {
+    for (const lang of ["en", "zh-CN"] as const) {
+      expect(semanticSubtitle(makeNode("n", "solid.extrude"), undefined, lang)).toContain("1 m = 1000 mm");
+    }
     expect(semanticSubtitle(makeNode("n", "solid.box"), undefined, "en")).toBe(
-      "Solid block · width × depth × height",
+      "Width × depth × height in m · 1 m = 1000 mm",
     );
     expect(semanticSubtitle(makeNode("n", "solid.box"), undefined, "zh-CN")).toBe(
-      "实体块 · 长 × 宽 × 高",
+      "长 × 宽 × 高（米）· 1 m = 1000 mm",
     );
     expect(semanticSubtitle(makeNode("n", "input.float_slider"), undefined, "en")).toContain(
       "Number parameter",
