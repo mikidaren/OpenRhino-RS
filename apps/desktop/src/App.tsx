@@ -10373,6 +10373,7 @@ export default function App() {
           archPropsMapRef.current,
           rhinoOptionsRef.current.units,
           subdCagesRef.current,
+          blockObjectMapRef.current,
         );
         downloadTakeoffCsv(summary);
         const measured = summary.grandTotal.measuredCount;

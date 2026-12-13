@@ -181,6 +181,7 @@ export function computeQuantityTakeoff(
   archPropsMap: Record<string, ArchObjectProps>,
   units: RhinoUnitSystem,
   cages?: ReadonlyMap<string, SubDCage>,
+  blockOwners?: ReadonlyMap<string,string>,
 ): TakeoffSummary {
   const factor = UNIT_TO_DISPLAY[units] ?? 1;
   const areaFactor = factor * factor;
@@ -196,7 +197,8 @@ export function computeQuantityTakeoff(
       category: props?.category || "Generic",
       level: props?.level || "",
       mark: props?.mark || "",
-      material: props?.materialId || "default",
+      // A block can inherit physical RGB/PBR without a named material assignment.
+      material: props?.materialId || (blockOwners?.has(mesh.id) ? "unassigned" : "default"),
       triangles: q.triangles,
       vertices: mesh.positions.length,
       width: q.width,
