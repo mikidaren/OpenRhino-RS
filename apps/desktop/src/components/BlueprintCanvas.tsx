@@ -36,6 +36,7 @@ import type {
 import { t } from "../i18n";
 /* Q-23B: human-readability helpers (bilingual titles, capsule, data-flow,
    wire tooltips, DAG layout, minimap geometry). Pure TS, no DOM cost. */
+import { buildNodeMenuSearch } from "../core/blueprint/nodeMenuSearch";
 import {
   CAPSULE_STRIP_H,
   READABILITY_STRIP_H,
@@ -2645,17 +2646,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   };
 
   /* ---------------- menu ---------------- */
+  const menuIndex = useMemo(() => buildNodeMenuSearch(catalog), [catalog]);
   const { menuGroups, menuCategoryCounts, menuMatchTotal } = useMemo(() => {
-    const q = menuSearch.trim().toLowerCase();
-    const matchesSearch = (s: NodeSpec) =>
-      !q ||
-      s.title.toLowerCase().includes(q) ||
-      offsetMenuTitle(s, "zh-CN").includes(q) ||
-      offsetMenuTitle(s, "en").toLowerCase().includes(q) ||
-      s.kind.toLowerCase().includes(q) ||
-      s.description.toLowerCase().includes(q) ||
-      s.category.toLowerCase().includes(q);
-    const searchMatches = prioritizePlanarOffset(catalog.filter(matchesSearch), q);
+    const searchMatches = menuIndex.find(menuSearch);
     const counts = new Map<NodeCategory, number>(CATEGORY_ORDER.map((cat) => [cat, 0]));
     searchMatches.forEach((s) => counts.set(s.category, (counts.get(s.category) ?? 0) + 1));
     const groups = CATEGORY_ORDER.filter(
@@ -2667,7 +2660,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       }))
       .filter((g) => g.specs.length > 0);
     return { menuGroups: groups, menuCategoryCounts: counts, menuMatchTotal: searchMatches.length };
-  }, [catalog, menuSearch, menuCategory]);
+  }, [menuIndex, menuSearch, menuCategory]);
 
   /* P-3.5B: live-filtered Grasshopper quick search (top 10 matches). */
   const ghQuickSearchMatches = useMemo(() => {
@@ -3812,7 +3805,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                       onClick={() => spawnNode(spec, menu.wx, menu.wy)}
                       title={spec.kind === "curve.offset_normal" ? semanticSubtitle(spec, spec, language) : spec.description}
                     >
-                      <span className="bp-menu__item-title">{offsetMenuTitle(spec, /[一-龥]/.test(menuSearch) ? "zh-CN" : language)}</span>
+                      <span className="bp-menu__item-title">{/[一-龥]/.test(menuSearch) ? menuIndex.title(spec) : offsetMenuTitle(spec, language)}</span>
                       <span className="bp-menu__item-kind">{spec.kind}</span>
                       {spec.is_pure && <span className="bp-menu__item-pure">pure</span>}
                     </button>
