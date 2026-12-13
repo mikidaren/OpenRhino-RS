@@ -1158,7 +1158,7 @@ export interface BlueprintCanvasProps {
   selectedNodeId?: string | null;
   onSelectedNodeChange?: (id: string | null) => void;
   /* P-3.5B: bake the current Blueprint preview into editable 3D geometry. */
-  onBakeToScene?: (nodeId?: string | null) => void;
+  onBakeToScene?: (target: {kind:"node"; nodeId:string} | {kind:"all"}) => void;
   onGraphChange: (graph: BlueprintGraph) => void;
   onCompile: () => void | Promise<void>;
   compiling?: boolean;
@@ -2760,10 +2760,22 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             color: props.onBakeToScene ? "#2b1600" : undefined,
             opacity: props.onBakeToScene ? 1 : 0.55,
           }}
-          onClick={() => props.onBakeToScene?.(selectedNodeId)}
-          title="Bake Blueprint preview into editable 3D scene geometry"
+          disabled={!props.onBakeToScene || !selectedNodeId || selectedIds.length > 1 || compiling}
+          onClick={() => selectedNodeId && props.onBakeToScene?.({kind:"node",nodeId:selectedNodeId})}
+          title={language === "zh-CN" ? "仅烘焙一个选中节点的当前输出" : "Bake only the selected node's current outputs"}
         >
-          <Flame size={14} /> Bake
+          <Flame size={14} /> {language === "zh-CN" ? "烘焙选中" : "Bake Selected"}
+        </button>
+        <button
+          type="button"
+          className="bp-btn"
+          data-testid="bp-bake-all-btn"
+          style={{padding:"3px 7px",fontSize:11}}
+          disabled={!props.onBakeToScene || compiling}
+          onClick={() => props.onBakeToScene?.({kind:"all"})}
+          title={language === "zh-CN" ? "烘焙全部当前预览" : "Bake all current previews"}
+        >
+          {language === "zh-CN" ? "烘焙全部" : "Bake All"}
         </button>
 
         <button

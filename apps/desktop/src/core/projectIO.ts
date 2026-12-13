@@ -1,3 +1,4 @@
+import { readBakeSource } from "./blueprint/bakeOwnership";
 /*
  * Q-16B: Full `.openrhino.json` v2 project save/load.
  *
@@ -301,6 +302,8 @@ function sanitizeMesh(value: unknown, index: number, fallbackLayer: string): Tri
     const v = value[key];
     if (typeof v === "number" && Number.isFinite(v)) mesh[key] = v;
   }
+  const source = readBakeSource(value["bakeSource"]);
+  if (source) mesh.bakeSource = source;
   return mesh;
 }
 
@@ -333,6 +336,8 @@ function sanitizeCurve(value: unknown): CurveData | null {
   const layer = nonEmptyString(value["layer"]);
   if (layer) curve.layer = layer;
   if (Array.isArray(value["color"])) curve.color = toVec3Tuple(value["color"], [61, 211, 245]);
+  const source = readBakeSource(value["bakeSource"]);
+  if (source) curve.bakeSource = source;
   return curve;
 }
 
@@ -367,6 +372,7 @@ function sanitizeGraph(value: unknown, fallbackName: string): BlueprintGraph {
           position: [finiteOr(position[0], 0), finiteOr(position[1], 0)],
           params: isRecord(cleanParams) ? (cleanParams as NodeInstance["params"]) : {},
         };
+        if (typeof entry["preview"] === "boolean") node.preview = entry["preview"];
         if (typeof entry["label"] === "string") node.label = entry["label"];
         else if (entry["label"] === null) node.label = null;
         return [node];
