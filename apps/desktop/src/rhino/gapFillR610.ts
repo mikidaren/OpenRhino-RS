@@ -2293,10 +2293,15 @@ function handleProject(c: NormCtx, ctx: GapFillR610Ctx): true {
   const sources = ctx.selectedCurves ? asArray(ctx.selectedCurves) : c.selectedCurves();
   const target = targets[0];
   const fail = (why: string) => done(c, "error", "Project: " + why);
-  if (!target || targets.length !== 1 || !sources.length ||
-      c.hiddenMeshIds().includes(target.id) || c.lockedMeshIds().includes(target.id) ||
-      sources.some(s => c.hiddenCurveIds().includes(s.id ?? "") || c.lockedCurveIds().includes(s.id ?? ""))) {
-    return fail("select line(s) or polyline(s) and exactly one visible, unlocked mesh or SubD. View=Top|Front|Right.");
+  const blocked = target && (c.hiddenMeshIds().includes(target.id) || c.lockedMeshIds().includes(target.id)) ||
+    sources.some(s => c.hiddenCurveIds().includes(s.id ?? "") || c.lockedCurveIds().includes(s.id ?? ""));
+  if (!target || targets.length !== 1 || !sources.length || blocked) {
+    const counts = `${sources.length} curve(s), ${targets.length} target(s).`;
+    const hint = blocked || targets.length > 1 ? "Clear selection. Pick linework, then Shift-click exactly one visible, unlocked mesh or SubD."
+      : target ? "Keep exactly one target. Shift-click a line or polyline."
+      : sources.length ? "Shift-click exactly one mesh or SubD."
+      : "Pick a line or polyline, then Shift-click exactly one mesh or SubD.";
+    return fail(`${counts} ${hint} Run Project again (default Top along Z; View=Front along Y or View=Right along X).`);
   }
   const options = Object.entries(c.options).filter(([, value]) => value);
   const view = (["Top", "Front", "Right"] as const).find(v =>
