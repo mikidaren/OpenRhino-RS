@@ -273,6 +273,8 @@ export interface SubObjectSelection {
   controlComponent?: SubDComponent;
   chainSeed?: boolean; // transient highlight during SelEdgeLoop / SelEdgeRing
   controlPath?: [number, number, number][];
+  /** Directed cage fraction on box-mode edge hits only. */
+  controlEdgeParameter?: number;
 }
 
 export type RhinoUnitSystem = "mm" | "cm" | "m" | "ft" | "in";

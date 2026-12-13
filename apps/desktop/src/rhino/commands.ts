@@ -709,13 +709,9 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "Knife", aliases: ["SubDKnife"], category: "SubD",
-    summary: "Cut a SubD cage with a plane (Rhino 7)",
-    prompt: "Knife options — enter Point/Normal or press Enter/Space to accept",
-    options: [
-      opt("Point", "vec3", "0,0,0"),
-      opt("Normal", "vec3", "0,0,1"),
-      opt("KeepNegative", "bool", "false"),
-    ],
+    summary: "Split a quad strip at explicit control-edge crossings; no through-cut",
+    prompt: "Select one SubD, pick each opposite edge crossing, then preview and apply",
+    options: [],
   }),
   c({
     name: "MatchSubD", aliases: ["Match"], category: "SubD",
