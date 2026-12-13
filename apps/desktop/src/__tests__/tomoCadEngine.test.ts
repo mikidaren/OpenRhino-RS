@@ -285,11 +285,10 @@ describe('Full DXF parser + scene conversion', () => {
   });
 
   it('expands a 3DFACE quad into two triangles', () => {
-    const scene = cadDocumentToScene(doc) as any;
-    const meshes = (scene.meshes ?? []) as any[];
-    expect(Array.isArray(meshes)).toBe(true);
-    const triCount = meshes.reduce((n, m) => n + ((m.faces?.length ?? m.triangles?.length ?? 0) as number), 0);
-    expect(triCount).toBeGreaterThanOrEqual(2);
+    const { meshes } = cadDocumentToScene(doc);
+    expect(meshes).toHaveLength(1);
+    expect(meshes[0].indices).toHaveLength(6);
+    expect(meshes[0].indices.every(i => meshes[0].positions[i]?.length === 3)).toBe(true);
   });
 
   it('parses INSERT referencing DOOR_900 with rotation and translation', () => {
