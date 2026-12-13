@@ -7,7 +7,7 @@
  * requested display `units`.
  */
 import type { SubDCage } from "./geometry/subd";
-import { hasClosedSubDCage } from "../app/subDClosure";
+import { canMeasureVolume } from "./meshVolumeGate";
 import type { ArchObjectProps, RhinoUnitSystem, TriMeshData } from "../types/blueprint";
 
 /* ------------------------------------------------------------------ */
@@ -33,7 +33,7 @@ export interface TakeoffRow {
   footprintArea: number;
   /** Summed triangle surface area, in display area units. */
   surfaceArea: number;
-  /** Absolute signed-tetrahedron volume in display units; null for unverified SubD closure. */
+  /** Absolute signed-tetrahedron volume in display units; null for unverified closure. */
   volume: number | null;
 }
 
@@ -207,7 +207,7 @@ export function computeQuantityTakeoff(
       baseElevation: q.baseElevation,
       footprintArea: q.footprintArea,
       surfaceArea: q.surfaceArea,
-      volume: cage && (!hasClosedSubDCage(cage) || !Number.isFinite(q.volume)) ? null : q.volume,
+      volume: canMeasureVolume(mesh,q.volume,cage) ? q.volume : null,
     };
   });
   const measured = rows.filter(r => r.volume !== null);

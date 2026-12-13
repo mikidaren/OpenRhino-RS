@@ -511,10 +511,11 @@ export default function ArchInspector(props: ArchInspectorProps) {
       if (volume !== null) { bucket.volume += volume; bucket.measured++; }
       map.set(key, bucket);
     };
-    for (const mesh of allMeshes) {
+    // Without a schedule, only the selected object's volume is displayed.
+    for (const mesh of bimMode ? allMeshes : primary ? [primary] : []) {
       const stats = computeMeshStats(mesh);
       const footprint = (stats.max[0] - stats.min[0]) * (stats.max[1] - stats.min[1]);
-      const volume = scheduleVolume(stats.volume, props.subdCages?.get(mesh.id));
+      const volume = scheduleVolume(stats.volume, props.subdCages?.get(mesh.id), mesh);
       const p = archPropsMap[mesh.id] ?? defaultArchProps(mesh);
       totalFootprint += footprint;
       if (volume === null) unavailable.add(mesh.id);
@@ -524,7 +525,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
       addTo(byLevel, p.level || "—", footprint, volume);
     }
     return { byCategory, byLevel, totalFootprint, totalVolume, totalTriangles, measured, unavailable };
-  }, [allMeshes, archPropsMap, props.subdCages]);
+  }, [allMeshes, archPropsMap, props.subdCages, bimMode, primary]);
   const showVolume = (volume:number, measured:number, count:number) =>
     volumeDisplay(volume * volFactor, measured, count, unitInfo.volSuffix, L("measured only","仅可测"));
 

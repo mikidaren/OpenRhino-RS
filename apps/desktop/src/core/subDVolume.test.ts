@@ -12,7 +12,7 @@ it("does not report the fictitious 8 cubic metres of an elevated open SubD",()=>
   expect(result.totalVolume).toBeNull();
   expect(formatTakeoffCsv(result).match(/N\/A/g)).toHaveLength(4);
   const plain=computeQuantityTakeoff([subdCageToMesh(roof,"plain")],{},"m");
-  expect(plain.totalVolume).toBe(8); // ordinary non-cage semantics intentionally unchanged
+  expect(plain.totalVolume).toBeNull(); // The same open sheet without a cage is not a solid either.
 });
 it("preserves 4×2×3 closed mesh estimate, labels partial sums and rejects inconsistent winding",()=>{
   expect(take(box).grandTotal).toMatchObject({volume:24,surfaceArea:52});
