@@ -8,7 +8,7 @@ References: [SubD Tools toolbar](https://docs.mcneel.com/rhino/9/help/en-us/tool
 
 For each row: exercise the documented preselection and post-selection, distinguish a selected edge/face/point from a rendered triangle, check preview/confirm/cancel and option values, and compare the output and undo/reopen state. Test on simple geometry before resuming a building. The Harbin Opera House acceptance issue is separate and remains open.
 
-| Workflow / native commands | Implemented scope in the first pass | Not yet verified or implemented |
+| Workflow / native commands | Implemented scope in TOMO3D | Not yet verified or implemented |
 |---|---|---|
 | Ctrl+Shift picks; `ToggleSubDFaceEdgeVertex` | Visible cage point, edge and face identity in box/smooth display; click accumulation; Ctrl+Shift+Alt single-click removal is a temporary TOMO gesture, not a Rhino parity claim; explicit face/edge/point filter cycle | Window/crossing of components, native deselection gestures, double-click chain picks, occlusion-choice menu and soft-selection overlays |
 | `Crease`, `RemoveCrease` | Hard crease on picked actual cage edges across SubD objects; object-safe post-selection and Enter; does not guess a default face | Hard vertex creases, mesh unweld/weld, Rhino 9 `CreaseSubDEdge` continuous soft weights and labels |
@@ -17,7 +17,8 @@ For each row: exercise the documented preselection and post-selection, distingui
 | `Fill` | SingleFace on one fully picked convex naked SubD boundary loop, leaves other holes alone | Double-click to pick loop; concave, Automatic, TriangleFan, Triangulated, ordinary mesh workflow |
 | `ToggleSubDDisplay`, Tab, `ExtractControlPolygon`, `ExtractRenderMesh` | Global smooth/box operation; extracts separate cage-based or smooth triangle meshes without replacing the SubD | Direction-lock during interactive picks; quad control-mesh interchange and full render-mesh density/options parity |
 | Single SubD face, append; SubDBox / Plane / Cone / Cylinder / Sphere / Ellipsoid / TruncatedCone / Torus | Existing selected primitives, not one-to-one evidence | Native append selection, primitive pick order/options, BothSides, missing primitives and version differences |
-| `LoftSubD`, `Revolve`, `Sweep1SubD`, `Sweep2SubD`, `MultiPipe` | Existing ordered profile loft, sweep helper and pipe helper; not parity | Pick sequence, closed seam alignment, surface/material parity, ordered dual rails, previews and options |
+| `LoftSubD` ([Rhino 9](https://docs.mcneel.com/rhino/9/help/en-us/commands/loftsubd.htm)) | Ordered pre-/post-selection of real scene curves; flip and closed-profile seam adjustment; optional longitudinal closure, divisions and resampling; preview before committing an editable cage | Native Rhino seam handles and curve chaining; native curve interpolation/density and remaining options; compare against Rhino geometry |
+| `Revolve`, `Sweep1SubD`, `Sweep2SubD`, `MultiPipe` | Existing sweep and pipe helpers; not parity | Pick sequence, surface/material parity, ordered dual rails, previews and options |
 | `SelEdgeLoop`, `SelEdgeRing`, `SelFaceLoop`, `SelSubDEdges`, `SelFacesToBoundary`, `InvertSubObjects`, filters/brush/named selections | Shared cage identity is the prerequisite | Native loop/ring shortcuts, boundary and edge-kind filters, face packing selection, Rhino 9 inversion behavior |
 | `Bridge` | Two explicitly selected naked chains on the same SubD, equal edge count, one segment and Join=Yes | Across objects, face groups, seam/direction preview, Segments > 1, Straightness and Crease options |
 | `MatchSubD`, `Knife`, `ToNURBS` | These names no longer fall back to unrelated canned geometry edits | Match edge mapping/tangents; Knife view-polyline topological split; actual NURBS output |

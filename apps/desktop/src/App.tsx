@@ -1,3 +1,4 @@
+import { useLoftSubD } from "./rhino/useLoftSubD";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import {
@@ -1229,6 +1230,9 @@ export default function App() {
   );
 
   const lang: AppLanguage = rhinoOptions.appearance.language === "zh-CN" ? "zh-CN" : "en";
+  const loft = useLoftSubD(sceneCurves, lang === "zh-CN");
+  const beginLoft = loft.begin;
+  const cancelLoft = loft.cancel;
 
   /* ---------------- mesh resolution helpers ---------------- */
   const allMeshesNow = useCallback((): TriMeshData[] => {
@@ -5498,6 +5502,10 @@ export default function App() {
         return raw === undefined ? fallback : raw.toLowerCase() === "true" || raw === "1";
       };
       if (name === "SubDLoft") {
+        if (!parsed.hasExplicitArgs) {
+          beginLoft(selectedCurveIdsRef.current, resolveSelectedCurves(), subdCageToMesh, createSubDObject, uid("loft-preview"));
+          return;
+        }
         const order = new Map(selectedCurveIdsRef.current.map((id, i) => [id, i]));
         const selected = resolveSelectedCurves().sort((a,b) => (order.get(a.id ?? "") ?? 0) - (order.get(b.id ?? "") ?? 0));
         const first = selected[0];
@@ -9711,6 +9719,8 @@ export default function App() {
   const executeRaw = useCallback(
     async (raw: string): Promise<void> => {
       const segments = parseRhinoMacro(raw);
+      const singleCommand = segments.length === 1 ? segments[0]!.split(/\s+/, 1)[0]?.toLowerCase() : "";
+      if (singleCommand !== "save" && singleCommand !== "saveas") cancelLoft();
       if (segments.length === 0) {
         if (!raw.trim()) repeatLast();
         return;
@@ -9728,7 +9738,7 @@ export default function App() {
         }
       }
     },
-    [executeRawSingle, log, repeatLast],
+    [cancelLoft, executeRawSingle, log, repeatLast],
   );
 
   const acceptPrompt = useCallback(() => {
@@ -10761,6 +10771,11 @@ export default function App() {
     [aids, osnapFilters],
   );
 
+  const viewportAids = useMemo(
+    () => loft.active ? { ...aidsWithOsnap, gumball: false } : aidsWithOsnap,
+    [loft.active, aidsWithOsnap],
+  );
+
   /* Live rubber-band preview for the active interactive session. */
   const interactivePreview = useMemo(
     () =>
@@ -11256,10 +11271,11 @@ export default function App() {
               blueprintFocusRef.current = false;
             }}
           >
+            {loft.panel}
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <Viewport3D
               result={result}
-              extraMeshes={sceneMeshes}
+              extraMeshes={loft.mesh ? [...sceneMeshes, loft.mesh] : sceneMeshes}
               extraCurves={sceneCurves}
               referenceImages={referenceImages}
               focusReference={focusReference}
@@ -11269,19 +11285,21 @@ export default function App() {
               viewportLayout={viewportLayout}
               hiddenMeshIds={viewportHiddenIds}
               hiddenCurveIds={hiddenCurveIds}
-              lockedMeshIds={lockedMeshIds}
+              lockedMeshIds={loft.mesh ? [...lockedMeshIds, loft.mesh.id] : lockedMeshIds}
               lockedCurveIds={lockedCurveIds}
               selectedMeshIds={selectedMeshIds}
-              selectedCurveIds={selectedCurveIds}
-              aids={aidsWithOsnap}
+              selectedCurveIds={loft.active ? loft.ids : selectedCurveIds}
+              aids={viewportAids}
               cplane={cplane}
               fitSignal={fitSignal}
               fitSelectedSignal={fitSelectedSignal}
               onDisplayModeChange={setDisplayMode}
               onCameraPresetChange={setCameraPreset}
               onViewportLayoutChange={setViewportLayout}
-              onSelectMeshes={handleSelectMeshes}
-              onSelectCurves={handleSelectCurves}
+              onSelectMeshes={loft.active ? () => {} : handleSelectMeshes}
+              onSelectCurves={loft.active ? (ids, mode) => loft.select(
+                ids.filter(id => !hiddenCurveIds.includes(id) && !lockedCurveIds.includes(id)), mode,
+              ) : handleSelectCurves}
               onRepeatLastCommand={handleRepeatLastFromViewport}
               onOpenMmbPopup={handleOpenMmb}
               onCursorMove={setCursorPos}
