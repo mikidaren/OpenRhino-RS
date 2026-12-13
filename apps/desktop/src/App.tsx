@@ -155,6 +155,7 @@ import {
   preloadGapFillPacks,
 } from "./rhino/lazyGapFillLoader";
 import { captureBooleanPair } from "./app/rhino/booleanPair";
+import { conformBoxShell } from "./core/geometry/conformBoxShell";
 import { captureMeshTargets } from "./app/rhino/meshTargets";
 import { joinMeshes } from "./app/rhino/joinMeshes";
 import { joinOpenLines } from "./app/rhino/joinOpenLines";
@@ -7375,7 +7376,8 @@ export default function App() {
         }
         const {a,b} = pair;
         try {
-          const resultMesh = await nativeMeshBoolean(boolOp, clone(a), clone(b));
+          const raw = await nativeMeshBoolean(boolOp, clone(a), clone(b));
+          const resultMesh = conformBoxShell(raw) ?? raw;
           if (!pair.matches(readMeshScope())) {
             log("error", zh ? `${name}：文档或选择已改变，请重新选择。`
               : `${name}: document or selection changed. Select again.`);
