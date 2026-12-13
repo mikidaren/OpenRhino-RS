@@ -438,6 +438,18 @@ function splitByCode0(tokens: Token[]): Array<{ name: string; tokens: Token[] }>
   return groups;
 }
 
+// Legacy DXF strings can escape characters absent from their code page.
+// Consume doubled slashes as literals; never rescan decoded text as escapes.
+function decodeLegacyDxfString(value: string): string {
+  if (!value.includes("\\U+")) return value;
+  return value.replace(/\\\\|\\U\+([0-9a-fA-F]{4})/g, (raw, hex?: string) => {
+    if (!hex) return raw;
+    const n = parseInt(hex, 16);
+    if (n < 32 || (n >= 127 && n <= 159) || (n >= 0xd800 && n <= 0xdfff)) return raw;
+    return String.fromCharCode(n);
+  });
+}
+
 function baseEntity(kind: string, tokens: Token[]): CadEntity {
   return {
     kind,
@@ -471,6 +483,25 @@ function parseVertexToken(tokens: Token[]): { p: P3; bulge: number } {
     p: [numValue(tokens, 10), numValue(tokens, 20), numValue(tokens, 30)],
     bulge: numValue(tokens, 42, 0),
   };
+}
+
+// DXF TEXT stores group 10 in the object's coordinate system. Resolve the
+// arbitrary axes before scaling or expanding INSERTs. POINT and MTEXT use WCS.
+function textAnchor(tokens: Token[], point: P3): P3 {
+  const nx = numValue(tokens, 210), ny = numValue(tokens, 220), nz = numValue(tokens, 230, 1);
+  if (nx === 0 && ny === 0 && nz >= 0) return point;
+  const length = Math.hypot(nx, ny, nz);
+  const x = nx / length, y = ny / length, z = nz / length;
+  // X = world Y × normal near either pole, otherwise world Z × normal.
+  const axis = Math.abs(x) < 1/64 && Math.abs(y) < 1/64 ? [z,0,-x] : [-y,x,0];
+  const size = Math.hypot(...axis);
+  const [a,b,c] = axis.map(v => v / size);
+  const [u,v,w] = point;
+  return [
+    u*a + v*(y*c - z*b) + w*x,
+    u*b + v*(z*a - x*c) + w*y,
+    u*c + v*(x*b - y*a) + w*z,
+  ];
 }
 
 function parseEntity(name: string, tokens: Token[]): CadEntity | null {
@@ -536,6 +567,7 @@ function parseEntity(name: string, tokens: Token[]): CadEntity | null {
     case "TEXT":
     case "MTEXT": {
       e.position = [numValue(tokens, 10), numValue(tokens, 20), numValue(tokens, 30)];
+      if (name === "TEXT") e.position = textAnchor(tokens, e.position);
       const parts = codeValues(tokens, 1).concat(codeValues(tokens, 3));
       e.text = stripMtextFormatting(parts.join(""));
       e.height = Math.abs(numValue(tokens, 40, 2.5));
@@ -772,12 +804,25 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
   const insunits = Math.round(num(headerValue(header, "$INSUNITS"), 0));
   const layers = parseLayers(tables);
   const layerMap = new Map<string, CadLayerSummary>();
-  for (const l of layers) layerMap.set(l.name, l);
+  const legacy = /^AC(?:1009|1012|1014|1015|1018)$/.test(headerValue(header, "$ACADVER"));
+  for (const l of layers) {
+    if (legacy) l.name = decodeLegacyDxfString(l.name);
+    layerMap.set(l.name, l);
+  }
 
   const blocks = parseBlocks(blocksSection);
   // INSERT entities stay in the document (blockName/insertion/scale/rotation);
   // block contents are expanded later by cadDocumentToScene.
   const entities = parseEntitiesFromTokens(entitiesSection);
+  if (legacy) {
+    // Decode before layer filtering, not on INSERT expansion or project reopen.
+    const decodeFields = (e: CadEntity) => {
+      e.layer = decodeLegacyDxfString(e.layer);
+      if ((e.kind === "TEXT" || e.kind === "MTEXT") && e.text) e.text = decodeLegacyDxfString(e.text);
+    };
+    entities.forEach(decodeFields);
+    for (const block of Object.values(blocks)) block.entities.forEach(decodeFields);
+  }
 
   const entityBreakdown: Record<string, number> = {};
   function registerLayer(e: CadEntity, count: number) {
