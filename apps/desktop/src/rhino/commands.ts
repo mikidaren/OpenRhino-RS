@@ -953,7 +953,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   // ---- Boolean ----
   c({
     name: "BooleanUnion", aliases: ["BU", "Union"], category: "Boolean",
-    summary: "Boolean union of two (or more) solids",
+    summary: "Boolean union of exactly two independent solids",
     prompt: "BooleanUnion — select two solids, press Enter/Space",
   }),
   c({
