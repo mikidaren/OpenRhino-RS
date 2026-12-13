@@ -1,0 +1,155 @@
+const assert = require("node:assert/strict");
+const { loftFixture, matchFixture } = require("./fixtures.cjs");
+
+function localURL(raw) {
+  const url = new URL(raw);
+  assert(["http:", "https:"].includes(url.protocol) &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) &&
+    !url.username && !url.password, "Pass a loopback dev server URL without credentials");
+  return url.href;
+}
+
+function chromiumDriver() {
+  for (const pkg of ["playwright", "playwright-core"]) {
+    try { return require(pkg).chromium; }
+    catch (err) { if (err.code !== "MODULE_NOT_FOUND") throw err; }
+  }
+  throw Error("Expected preinstalled playwright or playwright-core; see tools/cad-smoke/README.md");
+}
+
+async function command(page, text) {
+  await page.locator(".command-bar__input").fill(text);
+  await page.keyboard.press("Enter");
+  console.log("  command:", text);
+}
+
+async function save(page) {
+  console.log("  saving project");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Save", exact: true }).first().click(),
+  ]);
+  assert.match(download.suggestedFilename(), /\.openrhino\.json$/i);
+  const chunks = [];
+  for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
+async function open(page, url, fixture) {
+  await page.goto(url);
+  await page.locator(".command-bar__input").waitFor();
+  console.log("  opening:", fixture.name);
+  await page.locator('input[aria-label="Open OpenRhino project"]').evaluate((input, doc) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([JSON.stringify(doc)], "probe.openrhino.json", { type: "application/json" }));
+    input.files = transfer.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }, fixture);
+  await page.locator(".command-bar__log-text").filter({ hasText: "Opened project" }).first().waitFor();
+  await command(page, "Top; ZoomExtents; SelNone");
+  await page.locator(".command-bar__log-text").filter({ hasText: "selection cleared" }).first().waitFor();
+  // Let camera and canvas resize effects paint before sending pointer input.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const canvas = page.locator(".viewport3d canvas").first();
+  await canvas.waitFor();
+  const box = await canvas.boundingBox();
+  assert(box && box.width > box.height && box.height > 200, "Expected a single landscape Top pane");
+  // Offsets measured from pane centre, in units of the reference 326 CSS-pixel height.
+  return (dx,dy) => page.mouse.click(
+    box.x + box.width/2 + dx*box.height/326,
+    box.y + box.height/2 + dy*box.height/326,
+  );
+}
+
+async function loft(page, url) {
+  const fixture = loftFixture();
+  const click = await open(page, url, fixture);
+  await command(page, "LoftSubD");
+  const panel = page.locator('section[aria-label="LoftSubD"]');
+  await panel.waitFor();
+  await click(-63,-27);
+  await panel.getByText(/1\. Inside/).first().waitFor();
+  await click(-105,-27);
+  await panel.getByText(/2\. Outside/).first().waitFor();
+  console.log("  picked both profiles");
+  await page.keyboard.press("Enter");
+  const seam = panel.locator('input[type="range"]').first();
+  await seam.press("ArrowRight");
+  assert.equal(await seam.inputValue(), "1");
+  await page.keyboard.press("Enter");
+  await panel.getByRole("button", { name: /Confirm/ }).waitFor();
+  await click(-84,-27);
+  const pending = await save(page);
+  assert.equal(pending.meshes.length, 0);
+  assert.equal(await panel.count(), 1, "Save discarded the active preview");
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "detached" });
+  const escaped = await save(page);
+  for (const scene of [pending, escaped]) {
+    assert.equal(scene.meshes.length, 0);
+    assert.equal(scene.subdCages?.length ?? 0, 0);
+    assert.deepEqual(scene.curves.map(c=>c.points), fixture.curves.map(c=>c.points));
+  }
+}
+
+async function match(page, url) {
+  const fixture = matchFixture();
+  const click = await open(page, url, fixture);
+  const panel = page.locator('section[aria-label="MatchSubD"]');
+  async function preview() {
+    await command(page, "MatchSubD");
+    await panel.waitFor();
+    await click(-44,21);
+    await panel.getByText(/Source.*2–3/).first().waitFor();
+    await page.keyboard.press("Enter");
+    await panel.getByText(/Target boundary/).first().waitFor();
+    await click(-44,-21);
+    await panel.getByText(/Target.*0–1/).first().waitFor();
+    await page.keyboard.press("Enter");
+    await panel.getByText(/Control position preview/).first().waitFor();
+    assert.match(await panel.innerText(), /max sampled gap: 1\.750/);
+  }
+  const vertices = scene => Object.fromEntries(scene.subdCages.map(c=>[c.meshId,c.cage.vertices]));
+  const original = vertices(fixture);
+  await preview();
+  assert.deepEqual(vertices(await save(page)), original);
+  assert.equal(await panel.count(), 1);
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "detached" });
+  assert.deepEqual(vertices(await save(page)), original);
+  await preview();
+  await page.keyboard.press("Enter");
+  await panel.waitFor({ state: "detached" });
+  assert.deepEqual(vertices(await save(page)), {
+    Source: [[-5,-7,0],[5,-7,0],[5,1,0],[-5,1,0]], Target: original.Target,
+  });
+  await command(page, "Undo");
+  await page.locator(".command-bar__log-text").filter({ hasText: "reverted the last change" }).first().waitFor();
+  assert.deepEqual(vertices(await save(page)), original);
+}
+
+async function main() {
+  const url = localURL(process.argv[2]);
+  const name = process.argv[3] ?? "both";
+  assert(["loft", "match", "both"].includes(name), "Choose loft, match or both");
+  for (const run of [loft, match]) {
+    if (name !== "both" && name !== run.name) continue;
+    const browser = await chromiumDriver().launch({
+      headless: true, executablePath: process.env.CAD_CHROMIUM || undefined,
+      args: ["--disable-dev-shm-usage", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+    });
+    try {
+      const page = await browser.newPage({ viewport:{width:1150,height:720}, locale:"en-US", deviceScaleFactor:1 });
+      page.setDefaultTimeout(Number(process.env.CAD_TIMEOUT_MS || 30000));
+      const errors = [];
+      page.on("pageerror", e => errors.push(e.message));
+      console.log("RUN",run.name);
+      await run(page,url);
+      assert.deepEqual(errors, []);
+      await page.close();
+      console.log("PASS",run.name);
+    } finally { await browser.close(); }
+  }
+}
+
+main().catch(err => { console.error(err); process.exitCode=1; });

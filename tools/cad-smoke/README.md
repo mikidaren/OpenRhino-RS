@@ -1,0 +1,19 @@
+# Optional SubD browser smoke
+
+Use an **already running, trusted local** TOMO3D web dev server. No application dependencies, CI jobs, private models or saved browser profiles are needed. From the repo root, with Node 20+, Playwright (or playwright-core) and a compatible Chromium already available:
+
+```sh
+# Start the desktop web UI in another terminal if needed:
+npm --prefix apps/desktop run dev -- --host 127.0.0.1
+# Use the actual port printed by Vite:
+node tools/cad-smoke/run.cjs http://127.0.0.1:5173/
+```
+
+Append `loft` or `match` for one flow. Only loopback URLs are accepted. If the driver is not in Node's normal package search path, set `NODE_PATH` to an existing node_modules directory containing it. Set `CAD_CHROMIUM` to your Chromium executable if no compatible Playwright-managed browser is available. For slow software rendering set `CAD_TIMEOUT_MS=210000` (default 30,000 per action).
+
+Each flow opens a fresh English Chromium page (1150×720 CSS pixels, DPR 1), imports a generated two-object project, selects Top and ZoomExtents, then clicks relative to the centre of the single canvas. The probes assume the default split layout and fit margin. If either changes, check the click offsets in run.cjs against the new projection. The driver inspects project JSON from actual Save downloads, not app state. It exits nonzero on an assertion, timeout or uncaught page error.
+
+- **Loft** picks nested rings in reverse file order, shifts a seam, verifies Save excludes the preview but keeps the command open, then checks Esc leaves both input profiles intact.
+- **Match** picks two naked edges, checks the displayed level-one gap, verifies Save and Esc leave both cages unchanged, repeats and confirms a source-only position edit, then checks one Undo restores both cages.
+
+This checks these interactions only, not limit-surface continuity or full Rhino parity.
