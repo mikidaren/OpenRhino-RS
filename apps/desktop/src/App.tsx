@@ -263,7 +263,7 @@ import {
   uid,
 } from "./app/sceneHelpers";
 import { SubDChainSession } from "./app/subdChainSession";
-import { isNativeSubDEdit, isSoftCreaseEdit, stageNativeSubDEdit } from "./app/nativeSubDEdit";
+import { hasNativeFillOptions, isNativeSubDEdit, isSoftCreaseEdit, stageNativeSubDEdit } from "./app/nativeSubDEdit";
 const ShortcutsPanel = lazy(() => import("./app/ShortcutsPanel"));
 import { useBlueprintRuntime } from "./app/useBlueprintRuntime";
 import { useRhinoOptions } from "./app/useRhinoOptions";
@@ -4357,7 +4357,8 @@ export default function App() {
       }
       if (isNativeSubDEdit(name) &&
           (name !== "Delete" || hasNativeSelection) &&
-          ((name !== "DeleteFaces" && name !== "Fill") || hasNativeSelection || selectedAnyCage || !resolveSelected().length)) {
+          ((name !== "DeleteFaces" && name !== "Fill") || (name === "Fill" && hasNativeFillOptions(parsed)) ||
+            hasNativeSelection || selectedAnyCage || !resolveSelected().length)) {
         const deleting=name==="DeleteFaces" || name==="Delete";
         const need: SubObjectKind = deleting?"face":"edge";
         const live=new Set(sceneMeshesRef.current.map(m=>m.id));
