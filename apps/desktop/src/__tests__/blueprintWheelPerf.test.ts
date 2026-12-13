@@ -335,6 +335,7 @@ describe("BlueprintCanvas wheel/culling wiring", () => {
     const wheelBody = segment(source, "const onWheel", "addEventListener");
     expect(wheelBody).toContain("computeWheelZoom");
     expect(wheelBody).toContain("setViewportLive");
+    expect(wheelBody).toMatch(/if \(next\.zoom === zoomRef\.current\) return;[\s\S]*setViewportLive/);
     // No per-event React state writes in the handler itself.
     expect(wheelBody).not.toContain("setZoom(");
     expect(wheelBody).not.toContain("setPan(");
