@@ -104,7 +104,7 @@ export interface GapFillR610Ctx {
 export const GAP_FILL_R610_COMMAND_NAMES: string[] = [
   "BlendCrv", "BlendSrf", "Boss", "Cage", "CageEdit", "ChamferSrf", "ChangeDegree", "Conic", "Convert", "CPlane",
   "Crv2View", "CrvDeviation", "Curvature", "Domain", "EdgeSrf", "ExtendSrf", "ExtractIsoCurve", "ExtractSrf",
-  "ExtractWireframe", "ExtrudeCrvTapered", "ExtrudeCrvToPoint", "File", "FilletSrf", "Fin", "Flat", "Flow",
+  "ExtractWireframe", "ExtrudeCrvTapered", "ExtrudeCrvToPoint", "File", "FilletSrf", "Fin", "Flat", "Flip", "Flow",
   "InsertKnot", "InsertPoint", "Intersect", "Lines", "List", "MakeHole", "MeshTrim", "MoveFace", "NetworkSrf",
   "New", "Offset", "OffsetMesh", "OffsetSrf", "On", "Orient", "Orient3Pt", "Plan", "PlanarSrf", "PointDeviation", "Project",
   "Projection", "Pull", "RailRevolve", "Rebuild", "Render", "Rib", "ShrinkTrimmedSrf", "SimplifyCrv", "Slab",
@@ -3348,13 +3348,37 @@ export function executeGapFillR610Command(cmdLower: string, rawArgs: string, ctx
     case "moveface": return handleMoveFace(c);
     case "networksrf": return handleNetworkSrf(c);
     case "new": return handleNewCmd(c);
+    case "flip": {
+      const ids = c.selectedCurveIds();
+      const id = ids[0];
+      const matches = c.curves().filter(cv => cv.id === id);
+      const cv = matches[0];
+      if (!id || ids.length !== 1 || matches.length !== 1 || !cv || c.selectedMeshIds().length ||
+          c.selectedMeshes().length || c.hiddenCurveIds().includes(id) || c.lockedCurveIds().includes(id) ||
+          c.layers().some(l => l.name === cv.layer && (l.layerHidden || l.layerLocked)) || !ctx.updateCurve) {
+        return done(c, "error", "Flip: preselect exactly one visible, unlocked line or polyline.");
+      }
+      if (rawArgs.trim() || cv.bakeSource || c.historyLinks().some(([a,b]) => a === id || b === id) ||
+          Object.keys(cv).some(k => !["id","kind","name","layer","color","points","closed","bakeSource"].includes(k))) {
+        return done(c, "error", "Flip: only plain curves without history, linked data or options are supported.");
+      }
+      const pts = cv.points;
+      const a = pts[0], b = pts[pts.length - 1];
+      if ((cv.kind !== "Line" && cv.kind !== "Polyline") || cv.closed || !a || !b ||
+          (cv.kind === "Line" && pts.length !== 2) || (a.x === b.x && a.y === b.y && a.z === b.z) ||
+          pts.some(p => ![p.x,p.y,p.z].every(Number.isFinite))) {
+        return done(c, "error", "Flip: only open lines and polylines with distinct endpoints are supported.");
+      }
+      c.updateCurve({ ...cv, points: pts.slice().reverse() });
+      return done(c, "result", "Flip: reversed curve direction in place.");
+    }
     case "offset": {
       const sources = ctx.selectedCurves ? asArray(ctx.selectedCurves) : c.selectedCurves();
       const source = sources[0];
       if (!source || sources.length !== 1 || c.selectedMeshes().length || c.selectedMeshIds().length ||
           c.selectedCurveIds().some(id => id !== source.id) ||
           c.hiddenCurveIds().includes(source.id ?? "") || c.lockedCurveIds().includes(source.id ?? "")) {
-        return done(c, "error", "Offset: preselect exactly one visible, unlocked XY polyline (open or strictly convex closed).");
+        return done(c, "error", "Offset: preselect exactly one visible, unlocked XY polyline (open, strictly convex closed or closed six-corner axis-aligned L).");
       }
       let result: ReturnType<typeof planarOffset>;
       try {
