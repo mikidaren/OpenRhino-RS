@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
 import { evaluateV9Node } from "./v9Eval";
 
-function offset(xy: number[][], d: number) {
-  const points = xy.map(([x,y]) => ({x,y,z:3}));
+function offset(xy: number[][], d: number, z=3) {
+  const points = xy.map(([x,y]) => ({x,y,z}));
   const pin = evaluateV9Node("curve.offset_2d_miter", {
     curve: { kind:"Curve", value:{kind:"Polyline",points,closed:false} },
     distance: {kind:"Float",value:d},
@@ -30,4 +30,17 @@ it("keeps the inner miter and ignores consecutive duplicate endpoints",()=>{
       {x:1-d,y:2,z:3},{x:1-d,y:6+d,z:3},{x:4,y:6+d,z:3}
     ]);
   }
+});
+
+it("matches the native Offset command without changing the source", async () => {
+  const { executeGapFillR610Command } = await import("../../rhino/gapFillR610");
+  const points = [{x:0,y:0,z:7},{x:4,y:0,z:7},{x:4,y:3,z:7}];
+  const curve = {id:"elbow",kind:"Polyline" as const,closed:false,points};
+  const created: typeof points[] = [];
+  executeGapFillR610Command("offset","Distance=250mm",{
+    selectedCurveIds:["elbow"], curves:[curve],
+    addCurves: rows => created.push(...rows.map(row=>row.points)),
+  });
+  expect(created).toEqual([offset([[0,0],[4,0],[4,3]],.25,7)]);
+  expect(points[1]).toEqual({x:4,y:0,z:7});
 });

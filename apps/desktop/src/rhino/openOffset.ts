@@ -1,5 +1,5 @@
 import { lMiter } from "./lMiter";
-import { evaluateV9Node } from "../core/blueprint/v9Eval";
+import { offset2DMiterCurve } from "../core/geometry/offset2DMiter";
 import { parseModelLength } from "../core/measurement";
 import type { CurveData, RhinoUnitSystem, Vec3 } from "../types/blueprint";
 
@@ -117,15 +117,13 @@ export function planarOffset(curve: CurveData, raw: string, units?: RhinoUnitSys
   // The node uses positive outward for closed rings. The CAD command
   // always uses positive left and negative right in the input direction.
   const signed=curve.closed ? -winding*distance : distance;
-  const pin=evaluateV9Node("curve.offset_2d_miter",{
-    curve:{kind:"Curve",value:curve},distance:{kind:"Float",value:signed},miter_limit:{kind:"Float",value:4},
-  })?.curve;
-  if(pin?.kind!=="Curve" || pin.value.closed!==curve.closed || pin.value.points.length!==pts.length) {
+  const offset = offset2DMiterCurve(curve, signed, 4);
+  if(offset.closed!==curve.closed || offset.points.length!==pts.length) {
     throw Error("Offset collapsed or requires a bevel.");
   }
-  const out=pin.value.points;
+  const out=offset.points;
   validate(out);
-  if(curve.closed) return {curve:pin.value,distance,ring:checkRing(pts,out,winding,distance)};
+  if(curve.closed) return {curve:offset,distance,ring:checkRing(pts,out,winding,distance)};
   for(let i=1;i<pts.length;i++){
     const a=pts[i-1]!,b=pts[i]!,p=out[i-1]!,q=out[i]!;
     if((b.x-a.x)*(q.x-p.x)+(b.y-a.y)*(q.y-p.y)<=0 ||
@@ -136,5 +134,5 @@ export function planarOffset(curve: CurveData, raw: string, units?: RhinoUnitSys
       if(crosses(p,q,pts[j-1]!,pts[j]!)) throw Error("Offset crosses or touches the source.");
     }
   }
-  return {curve:pin.value,distance,ring:""};
+  return {curve:offset,distance,ring:""};
 }

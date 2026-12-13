@@ -108,17 +108,8 @@ const PluginManagerModal = lazy(() => import("./components/PluginManagerModal"))
 /* Wave C-1I: native AutoCAD DXF/DWG import dialog (own lazy chunk). */
 const CadImportModal = lazy(() => import("./components/CadImportModal"));
 import { allocateCadIds } from "./cad/allocateCadIds";
-import {
-  cadDocumentToScene,
-  computeLayerIsolation,
-  exportSceneToDxf,
-  inspectDwgBytes,
-  isBinaryDwg,
-  parseDxfText,
-  type CadImportOptions,
-  type CadParsedDocument,
-  type DwgHeaderInfo,
-} from "./cad/tomoCad";
+import { computeLayerIsolation } from "./cad/layerIsolation";
+import type { CadImportOptions, CadParsedDocument, DwgHeaderInfo } from "./cad/tomoCad";
 import {
   DEFAULT_ARCH_LEVELS,
   DEFAULT_RHINO_OPTIONS,
@@ -648,6 +639,7 @@ export default function App() {
   const [cadImportModalState, setCadImportModalState] = useState<{
     fileName: string;
     parsedDoc: CadParsedDocument | null;
+    convert: typeof import("./cad/tomoCad").cadDocumentToScene;
     dwgInfo: DwgHeaderInfo | null;
   } | null>(null);
   const cadReadEpoch = useRef(0);
@@ -3873,11 +3865,13 @@ export default function App() {
       const epoch = ++cadReadEpoch.current;
       setCadImportModalState(null);
       try {
-        const bytes = new Uint8Array(await file.arrayBuffer());
+        const [buffer, { isBinaryDwg, inspectDwgBytes, parseDxfText, cadDocumentToScene: convert }] =
+          await Promise.all([file.arrayBuffer(), import("./cad/tomoCad")]);
         if (epoch !== cadReadEpoch.current) return;
+        const bytes = new Uint8Array(buffer);
         if (isBinaryDwg(bytes)) {
           const dwgInfo = inspectDwgBytes(bytes);
-          setCadImportModalState({ fileName: file.name, parsedDoc: null, dwgInfo });
+          setCadImportModalState({ convert, fileName: file.name, parsedDoc: null, dwgInfo });
           log(
             "info",
             `ImportCAD: ${file.name} is binary DWG (${dwgInfo.releaseName}) — save as DXF to import.`,
@@ -3885,7 +3879,7 @@ export default function App() {
           return;
         }
         const parsedDoc = parseDxfText(new TextDecoder("utf-8").decode(bytes));
-        setCadImportModalState({ fileName: file.name, parsedDoc, dwgInfo: null });
+        setCadImportModalState({ convert, fileName: file.name, parsedDoc, dwgInfo: null });
         log(
           "info",
           `ImportCAD: parsed ${file.name} — ${parsedDoc.entityCount} entities across ${parsedDoc.layers.length} layer(s).`,
@@ -3900,10 +3894,10 @@ export default function App() {
 
   const handleConfirmCadImport = useCallback(
     (options: CadImportOptions) => {
-      const parsedDoc = cadImportModalState?.parsedDoc;
-      if (!parsedDoc) return;
+      if (!cadImportModalState?.parsedDoc) return;
+      const { parsedDoc, convert } = cadImportModalState;
       const meshes = allMeshesNow();
-      const res = allocateCadIds(cadDocumentToScene(parsedDoc, options), [
+      const res = allocateCadIds(convert(parsedDoc, options), [
         ...meshes.map(m => m.id), ...deletedMeshIdsRef.current,
         ...sceneCurvesRef.current.map(c => c.id), ...annotationsRef.current.map(a => a.id),
         ...groupsRef.current.flatMap(g => g.ids),
@@ -3942,11 +3936,11 @@ export default function App() {
         `ImportCAD: imported ${res.stats.curves} curves, ${res.stats.meshes} meshes, ${res.stats.annotations} annotations across ${res.stats.layers} CAD layers.`,
       );
     },
-    [allMeshesNow, cadImportModalState?.parsedDoc, closeCadImport, commit, log, pushHistory],
+    [allMeshesNow, cadImportModalState, closeCadImport, commit, log, pushHistory],
   );
 
   const handleExportCad = useCallback(
-    (selectedOnly = false, currentLayerOnly = false) => {
+    async (selectedOnly = false, currentLayerOnly = false) => {
       const pick = cadAnnotationPick.current;
       const selectedAnnotationIds = selectedOnly && pick && pick.rows === annotationsRef.current &&
         pick.meshes === selectedMeshIdsRef.current && pick.curves === selectedCurveIdsRef.current
@@ -3970,19 +3964,38 @@ export default function App() {
       if (!(data.meshes.length || data.curves.length || (selectedOnly ? selectedRows : data.annotations).length)) {
         log("error", "ExportCAD: no matching document geometry. Bake previews first."); return;
       }
-      const dxf = exportSceneToDxf(
-        {
-          ...data,
-          layers: layersRef.current.filter(l => !currentLayerOnly || l.name === layer)
-            .map((l) => ({ name: l.name, color: l.color })),
-        },
-        {
-          selectedOnly,
-          selectedAnnotationIds,
-          selectedMeshIds: new Set(selectedMeshIdsRef.current),
-          selectedCurveIds: new Set(selectedCurveIdsRef.current),
-        },
-      );
+      // Reject document, visibility or applicable selection changes during a cold load.
+      const sources = () => [
+        blockSession.current, blockRevision.current, sceneMeshesRef.current, sceneCurvesRef.current,
+        annotationsRef.current, layersRef.current, deletedMeshIdsRef.current,
+        hiddenMeshIdsRef.current, lockedMeshIdsRef.current, hiddenCurveIdsRef.current, lockedCurveIdsRef.current,
+        currentLayerOnly && activeLayerRef.current, selectedOnly && selectedMeshIdsRef.current,
+        selectedOnly && selectedCurveIdsRef.current, selectedOnly && cadAnnotationPick.current,
+      ];
+      const before = sources();
+      let dxf: string;
+      try {
+        const { exportSceneToDxf } = await import("./cad/tomoCad");
+        if (sources().some((value, i) => value !== before[i])) {
+          log("error", "ExportCAD: document or selection changed. Retry the export."); return;
+        }
+        dxf = exportSceneToDxf(
+          {
+            ...data,
+            layers: layersRef.current.filter(l => !currentLayerOnly || l.name === layer)
+              .map((l) => ({ name: l.name, color: l.color })),
+          },
+          {
+            selectedOnly,
+            selectedAnnotationIds,
+            selectedMeshIds: new Set(selectedMeshIdsRef.current),
+            selectedCurveIds: new Set(selectedCurveIdsRef.current),
+          },
+        );
+      } catch (error) {
+        log("error", `ExportCAD: ${error instanceof Error ? error.message : String(error)}`);
+        return;
+      }
       const blob = new Blob([dxf], { type: "text/plain;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
@@ -7616,7 +7629,7 @@ export default function App() {
       if (name === "ExportCAD") {
         const mode = selectedOption(findOptString(options, ["SelectedOnly"]), "all");
         if (!mode) { log("error","ExportCAD: use SelectedOnly=Yes or No."); return; }
-        handleExportCad(mode === "selected");
+        await handleExportCad(mode === "selected");
         return;
       }
       if (name === "LayIso") {
