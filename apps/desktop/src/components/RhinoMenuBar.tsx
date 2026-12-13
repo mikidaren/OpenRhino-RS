@@ -83,8 +83,8 @@ const MENUS: MenuSpec[] = [
       {
         en: "DXF R12 · Selection first", zh: "DXF R12 · 优先导出选中几何", command: "ExportDXF", group: "export",
         hint: {
-          en: modelDxfUnits.en + " Export selected geometry, or document geometry if none is selected. Curves become polylines. No text.",
-          zh: modelDxfUnits.zh + "有选中几何时仅导出选中部分，否则导出文档几何。曲线转为折线，不含文字。",
+          en: modelDxfUnits.en + " Export selected geometry, or visible document geometry if none is selected (including locked objects). Curves become polylines. No text.",
+          zh: modelDxfUnits.zh + "有选中几何时仅导出选中部分，否则导出当前可见的正式几何（含锁定对象）。曲线转为折线，不含文字。",
         },
       },
       { en: "Export glTF", zh: "导出 glTF", command: "ExportGLTF", group: "export" },

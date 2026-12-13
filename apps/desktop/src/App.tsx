@@ -1,3 +1,4 @@
+import { setLayerMask, trimLayerOwners } from "./app/layerMasks";
 import { prepareSelectedMove } from "./app/selectedMoveReceipt";
 import { copiedBlockPatch } from "./app/blockCopy";
 import { stageSeparateInsert } from "./app/memberInsert";
@@ -1201,6 +1202,15 @@ export default function App() {
         layersRef.current = patch.layers;
         setLayers(patch.layers);
       }
+      if ((patch.sceneMeshes || patch.sceneCurves || patch.layers || patch.hiddenMeshIds || patch.hiddenCurveIds ||
+           patch.lockedMeshIds || patch.lockedCurveIds) && layersRef.current.some(l=>l.layerHidden || l.layerLocked)) {
+        const next = trimLayerOwners(layersRef.current, [...sceneMeshesRef.current, ...(resultRef.current?.meshes ?? [])],
+          sceneCurvesRef.current, hiddenMeshIdsRef.current, hiddenCurveIdsRef.current, lockedMeshIdsRef.current, lockedCurveIdsRef.current);
+        if (next !== layersRef.current) {
+          layersRef.current = next;
+          setLayers(next);
+        }
+      }
       if (patch.activeLayer !== undefined) {
         activeLayerRef.current = patch.activeLayer;
         setActiveLayer(patch.activeLayer);
@@ -1380,32 +1390,17 @@ export default function App() {
     layersRef.current.forEach((l) => note(l.name));
     meshIdsByLayer.forEach((_, name) => note(name));
     curveIdsByLayer.forEach((_, name) => note(name));
-    const hiddenMeshes = new Set(hiddenMeshIdsRef.current);
-    const hiddenCurves = new Set(hiddenCurveIdsRef.current);
-    const lockedMeshes = new Set(lockedMeshIdsRef.current);
-    const lockedCurves = new Set(lockedCurveIdsRef.current);
     return names.map((name) => {
-      const meshIds = meshIdsByLayer.get(name) ?? [];
-      const curveIds = curveIdsByLayer.get(name) ?? [];
-      const ids = [...meshIds, ...curveIds];
       const known = layersRef.current.find((l) => l.name === name);
       return {
-        name,
-        visible:
-          ids.length === 0
-            ? true
-            : meshIds.some((id) => !hiddenMeshes.has(id)) || curveIds.some((id) => !hiddenCurves.has(id)),
-        locked:
-          ids.length > 0
-            && meshIds.every((id) => lockedMeshes.has(id))
-            && curveIds.every((id) => lockedCurves.has(id)),
+        name, visible: !known?.layerHidden, locked: !!known?.layerLocked,
         color: rgbCss(known?.color ?? ([170, 182, 194] as [number, number, number])),
       };
     });
   }, [allMeshesNow]);
 
   const applyLayerStateEntries = useCallback(
-    (entries: readonly LayerStateEntry[]) => {
+    (entries: readonly LayerStateEntry[], only?: "visibility" | "lock") => {
       if (entries.length === 0) return;
       const parseHex = (hex: string): [number, number, number] | null => {
         const m = hex.trim().match(/^#([0-9a-f]{6})$/i);
@@ -1424,7 +1419,7 @@ export default function App() {
         const color = parseHex(entry.color);
         const idx = nextLayers.findIndex((l) => l.name === entry.name);
         if (idx >= 0) {
-          if (color) nextLayers[idx] = { name: nextLayers[idx]?.name as string, color };
+          if (color && !only) nextLayers[idx] = { ...nextLayers[idx]!, color };
         } else {
           nextLayers.push({ name: entry.name, color: color ?? ([170, 182, 194] as [number, number, number]) });
         }
@@ -1432,18 +1427,10 @@ export default function App() {
         const curveIds = curves
           .filter((c) => (c.layer || "Default") === entry.name && c.id)
           .map((c) => c.id as string);
-        for (const id of meshIds) {
-          if (entry.visible) hiddenMeshes.delete(id);
-          else hiddenMeshes.add(id);
-          if (entry.locked) lockedMeshes.add(id);
-          else lockedMeshes.delete(id);
-        }
-        for (const id of curveIds) {
-          if (entry.visible) hiddenCurves.delete(id);
-          else hiddenCurves.add(id);
-          if (entry.locked) lockedCurves.add(id);
-          else lockedCurves.delete(id);
-        }
+        const layer = nextLayers[idx >= 0 ? idx : nextLayers.length - 1]!;
+        const members = { meshIds, curveIds };
+        if (only !== "lock") setLayerMask(layer, "layerHidden", members, {meshIds:hiddenMeshes,curveIds:hiddenCurves}, !entry.visible);
+        if (only !== "visibility") setLayerMask(layer, "layerLocked", members, {meshIds:lockedMeshes,curveIds:lockedCurves}, entry.locked);
       }
       commit({
         layers: nextLayers,
@@ -1451,8 +1438,8 @@ export default function App() {
         hiddenCurveIds: [...hiddenCurves],
         lockedMeshIds: [...lockedMeshes],
         lockedCurveIds: [...lockedCurves],
-        selectedMeshIds: selectedMeshIdsRef.current.filter((id) => !lockedMeshes.has(id)),
-        selectedCurveIds: selectedCurveIdsRef.current.filter((id) => !lockedCurves.has(id)),
+        selectedMeshIds: selectedMeshIdsRef.current.filter((id) => !hiddenMeshes.has(id) && !lockedMeshes.has(id)),
+        selectedCurveIds: selectedCurveIdsRef.current.filter((id) => !hiddenCurves.has(id) && !lockedCurves.has(id)),
       });
     },
     [allMeshesNow, commit],
@@ -3635,7 +3622,7 @@ export default function App() {
       const scope = kind === "dxf" ? dxfScope(sceneMeshesRef.current, sceneCurvesRef.current,
         deletedMeshIdsRef.current, selectedMeshIdsRef.current, selectedCurveIdsRef.current,
         dxfMode, hiddenMeshIdsRef.current, lockedMeshIdsRef.current,
-        [...hiddenCurveIdsRef.current, ...lockedCurveIdsRef.current]) : triangleScope;
+        [...hiddenCurveIdsRef.current, ...lockedCurveIdsRef.current], hiddenCurveIdsRef.current) : triangleScope;
       if (scope === null) { log("error", "ExportDXF: no selected document geometry. Bake previews first."); return; }
       if (scope && !scope.meshes.length && !scope.curves.length) {
         log("error", "ExportDXF: no document geometry. Bake previews first."); return;
@@ -4203,6 +4190,8 @@ export default function App() {
           subdCages: Array.from(subdCagesRef.current, ([meshId, cage]) => ({ meshId, cage })),
           hiddenMeshIds: hiddenMeshIdsRef.current,
           hiddenCurveIds: hiddenCurveIdsRef.current,
+          lockedMeshIds: lockedMeshIdsRef.current,
+          lockedCurveIds: lockedCurveIdsRef.current,
           archPropsMap: archPropsMapRef.current,
           groups: groupsRef.current,
           blocks: blocksRef.current,
@@ -4299,11 +4288,11 @@ export default function App() {
         layers: p.layers,
         activeLayer: p.activeLayer,
         hiddenMeshIds: cutaway ? p.meshes.filter(m => off.has(m.layer)).map(m => m.id) : (p.hiddenMeshIds ?? []),
-        lockedMeshIds: [],
+        lockedMeshIds: p.lockedMeshIds ?? [],
         selectedMeshIds: [],
         selectedCurveIds: [],
         hiddenCurveIds: cutaway ? p.curves.flatMap(c => c.id && off.has(c.layer ?? "") ? [c.id] : []) : (p.hiddenCurveIds ?? []),
-        lockedCurveIds: [],
+        lockedCurveIds: p.lockedCurveIds ?? [],
         deletedMeshIds: [],
         archPropsMap: p.archPropsMap ?? {},
       }, false);
@@ -7624,6 +7613,11 @@ export default function App() {
       if (name === "Hide") {
         const selected = selectedMeshIdsRef.current;
         const selectedCurves = selectedCurveIdsRef.current;
+        if (layersRef.current.some(l => l.layerHidden?.meshIds.some(id => selected.includes(id)) ||
+            l.layerHidden?.curveIds.some(id => selectedCurves.includes(id)))) {
+          log("error", "Hide: selection already hidden by a layer. Release the layer first.");
+          return;
+        }
         if (selected.length === 0 && selectedCurves.length === 0) {
           log("error", "Hide: nothing selected.");
           return;
@@ -7680,6 +7674,11 @@ export default function App() {
       if (name === "Lock") {
         const selected = selectedMeshIdsRef.current;
         const selectedCurves = selectedCurveIdsRef.current;
+        if (layersRef.current.some(l => l.layerLocked?.meshIds.some(id => selected.includes(id)) ||
+            l.layerLocked?.curveIds.some(id => selectedCurves.includes(id)))) {
+          log("error", "Lock: selection already locked by a layer. Release the layer first.");
+          return;
+        }
         if (selected.length === 0 && selectedCurves.length === 0) {
           log("error", "Lock: nothing selected.");
           return;
@@ -11653,19 +11652,25 @@ export default function App() {
   );
 
   const layerInfos = useMemo(() => {
-    const map = new Map<string, { name: string; color: [number, number, number]; meshIds: string[] }>();
-    for (const l of layers) map.set(l.name, { name: l.name, color: l.color, meshIds: [] });
+    const map = new Map<string, LayerState & { meshIds: string[]; curveIds: string[] }>();
+    for (const l of layers) map.set(l.name, { ...l, meshIds: [], curveIds: [] });
     for (const m of allMeshesRender) {
       const name = m.layer || "Default";
       let info = map.get(name);
       if (!info) {
-        info = { name, color: m.color, meshIds: [] };
+        info = { name, color: m.color, meshIds: [], curveIds: [] };
         map.set(name, info);
       }
       info.meshIds.push(m.id);
     }
+    for (const c of sceneCurves) {
+      if (!c.id) continue;
+      const name = c.layer || "Default";
+      if (!map.has(name)) map.set(name,{name,color:c.color ?? [170,182,194],meshIds:[],curveIds:[]});
+      map.get(name)!.curveIds.push(c.id);
+    }
     return Array.from(map.values());
-  }, [layers, allMeshesRender]);
+  }, [layers, allMeshesRender, sceneCurves]);
 
   const archPropsMapComplete = useMemo(() => {
     const next: Record<string, ArchObjectProps> = { ...archPropsMap };
@@ -11675,51 +11680,32 @@ export default function App() {
     return next;
   }, [archPropsMap, allMeshesRender]);
 
-  const hiddenSet = useMemo(() => new Set(hiddenMeshIds), [hiddenMeshIds]);
-  const lockedSet = useMemo(() => new Set(lockedMeshIds), [lockedMeshIds]);
-
   const layersForInspector = useMemo(
-    () =>
-      layerInfos.map((info) => ({
-        name: info.name,
-        color: rgbCss(info.color),
-        visible: !info.meshIds.every((id) => hiddenSet.has(id)),
-        locked: info.meshIds.length > 0 && info.meshIds.every((id) => lockedSet.has(id)),
-      })),
-    [layerInfos, hiddenSet, lockedSet],
+    () => layerInfos.map(info => ({
+      name: info.name, color: rgbCss(info.color), visible: !info.layerHidden, locked: !!info.layerLocked,
+    })), [layerInfos],
   );
 
-  const toggleLayerVisible = (name: string) => {
-    const info = layerInfos.find((l) => l.name === name);
-    if (!info || info.meshIds.length === 0) return;
-    const allHidden = info.meshIds.every((id) => hiddenSet.has(id));
-    commit({
-      hiddenMeshIds: allHidden
-        ? hiddenMeshIds.filter((id) => !info.meshIds.includes(id))
-        : Array.from(new Set([...hiddenMeshIds, ...info.meshIds])),
-    });
-    log("result", `Layer ${name}: ${allHidden ? "shown" : "hidden"} (${info.meshIds.length} object(s)).`);
-  };
-
-  const toggleLayerLock = (name: string) => {
-    const info = layerInfos.find((l) => l.name === name);
-    if (!info || info.meshIds.length === 0) return;
-    const allLocked = info.meshIds.every((id) => lockedSet.has(id));
-    if (allLocked) {
-      commit({ lockedMeshIds: lockedMeshIds.filter((id) => !info.meshIds.includes(id)) });
-      log("result", `Layer ${name}: unlocked (${info.meshIds.length} object(s)).`);
-    } else {
-      const idSet = new Set(info.meshIds);
-      commit({
-        lockedMeshIds: Array.from(new Set([...lockedMeshIds, ...info.meshIds])),
-        selectedMeshIds: selectedMeshIds.filter((id) => !idSet.has(id)),
-      });
-      log("result", `Layer ${name}: locked (${info.meshIds.length} object(s)).`);
+  const toggleLayerMask = (name: string, only: "visibility" | "lock") => {
+    const entry = layersForInspector.find(l => l.name === name);
+    if (!entry) return;
+    const hide = only === "visibility";
+    const members = layerInfos.find(l => l.name === name)!;
+    if ((hide ? entry.visible : !entry.locked) &&
+        members.meshIds.every(id => (hide ? hiddenMeshIds : lockedMeshIds).includes(id)) &&
+        members.curveIds.every(id => (hide ? hiddenCurveIds : lockedCurveIds).includes(id))) {
+      log("info", `Layer ${name}: no current members to change. Individual hides and locks are preserved.`);
+      return;
     }
+    applyLayerStateEntries([{ ...entry, visible: !entry.visible, locked: !entry.locked }], only);
+    const action = hide ? (entry.visible ? "hidden" : "shown") : (entry.locked ? "unlocked" : "locked");
+    log("result", `Layer ${name}: ${action} for current members only. Individual hides and locks are preserved.`);
   };
+  const toggleLayerVisible = (name: string) => toggleLayerMask(name, "visibility");
+  const toggleLayerLock = (name: string) => toggleLayerMask(name, "lock");
 
   const layerObjectCounts = useMemo<Record<string, number>>(
-    () => Object.fromEntries(layerInfos.map((info) => [info.name, info.meshIds.length])),
+    () => Object.fromEntries(layerInfos.map((info) => [info.name, info.meshIds.length + info.curveIds.length])),
     [layerInfos],
   );
 
@@ -11779,13 +11765,13 @@ export default function App() {
   };
 
   const showAllLayers = () => {
-    commit({ hiddenMeshIds: [], hiddenCurveIds: [] });
-    log("result", "All layers shown.");
+    applyLayerStateEntries(layersForInspector.map(l=>({...l,visible:true})), "visibility");
+    log("result", "All layers shown. Individual hides preserved.");
   };
 
   const unlockAllLayers = () => {
-    commit({ lockedMeshIds: [], lockedCurveIds: [] });
-    log("result", "All layers unlocked.");
+    applyLayerStateEntries(layersForInspector.map(l=>({...l,locked:false})), "lock");
+    log("result", "All layers unlocked. Individual locks preserved.");
   };
 
   /* Q-21B: RhinoLayerPanel layer-state callbacks (dynamic import keeps
@@ -11831,9 +11817,10 @@ export default function App() {
   const selectLayerObjects = (name: string) => {
     const info = layerInfos.find((l) => l.name === name);
     if (!info) return;
-    const ids = info.meshIds.filter((id) => !lockedSet.has(id));
-    commit({ selectedMeshIds: ids });
-    log("result", `Selected ${ids.length} object(s) on layer “${name}”.`);
+    const ids = info.meshIds.filter(id => !hiddenMeshIds.includes(id) && !lockedMeshIds.includes(id));
+    const curves = info.curveIds.filter(id => !hiddenCurveIds.includes(id) && !lockedCurveIds.includes(id));
+    commit({ selectedMeshIds: ids, selectedCurveIds: curves });
+    log("result", `Selected ${ids.length + curves.length} object(s) on layer “${name}”.`);
   };
 
   const sortedTimings = useMemo(

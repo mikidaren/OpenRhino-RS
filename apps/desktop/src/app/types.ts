@@ -24,6 +24,8 @@ export type CurveTransformOptions = {
 };
 
 export interface LayerState {
+  layerHidden?: { meshIds: string[]; curveIds: string[] };
+  layerLocked?: { meshIds: string[]; curveIds: string[] };
   name: string;
   color: [number, number, number];
 }
