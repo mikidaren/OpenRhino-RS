@@ -11,6 +11,7 @@
  * selection, curve weights, UV cell, calibration, ...) lives in module state
  * exported via getGapFillR610State().
  */
+import { pullPlanar } from "./pullPlanar";
 import { projectFrame } from "./projectFrame";
 import { projectMeshPolyline } from "../core/geometry/projectMeshPolyline";
 import { circularSamples } from "./circularSamples";
@@ -2346,6 +2347,33 @@ function handleProject(c: NormCtx, ctx: GapFillR610Ctx): true {
   c.addCurves(output, "Project");
   return done(c, "result", `Project: projected ${output.length} polyline(s) onto “${target.name}” (display mesh, ${direction}).`);
 }
+function handlePlanarPull(c: NormCtx, ctx: GapFillR610Ctx): true {
+  const targets = ctx.selectedMeshes ? asArray(ctx.selectedMeshes) : c.selectedMeshes();
+  const sources = ctx.selectedCurves ? asArray(ctx.selectedCurves) : c.selectedCurves();
+  if (c.raw.trim() || Object.keys(c.options).length) {
+    return done(c, "error", "Pull: no options supported; pulls along the target plane normal.");
+  }
+  const liveSources = new Set(sources.map(s => s.id));
+  if (c.selectedMeshIds().some(id => id !== targets[0]?.id) ||
+      c.selectedCurveIds().some(id => !liveSources.has(id))) {
+    return done(c, "error", "Pull: selection changed or unavailable. Reselect lines and one planar target.");
+  }
+  if (targets.some(m => c.hiddenMeshIds().includes(m.id) || c.lockedMeshIds().includes(m.id)) ||
+      sources.some(s => c.hiddenCurveIds().includes(s.id ?? "") || c.lockedCurveIds().includes(s.id ?? ""))) {
+    return done(c, "error", "Pull: select only visible, unlocked curves and one planar target.");
+  }
+  let paths: P3[][];
+  try {
+    paths = pullPlanar(sources, targets);
+  } catch (error) {
+    return done(c, "error", "Pull: " + (error instanceof Error ? error.message : "invalid geometry."));
+  }
+  const output = paths.map((path, i) =>
+    makeCurve(path, (sources[i]!.name ?? "Curve") + " (pull)", "Polyline", sources[i]!.closed));
+  c.addCurves(output, "Pull");
+  return done(c, "result", `Pull: ${output.length} polyline(s) pulled along the normal of planar target “${targets[0]!.name}”.`);
+}
+
 function handleProjectLike(c: NormCtx, verb: string): true {
   const curves = targetCurves(c);
   const meshes = targetMeshes(c);
@@ -3328,7 +3356,7 @@ export function executeGapFillR610Command(cmdLower: string, rawArgs: string, ctx
     case "pointdeviation": return handlePointDeviation(c);
     case "project": return handleProject(c, ctx);
     case "projection": return handleProjectLike(c, "Projection");
-    case "pull": return handleProjectLike(c, "Pull");
+    case "pull": return handlePlanarPull(c, ctx);
     case "railrevolve": return handleRailRevolve(c);
     case "rebuild": return handleRebuild(c);
     case "render": return handleRenderCmd(c);
