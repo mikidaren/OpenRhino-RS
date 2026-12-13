@@ -723,7 +723,7 @@ function transformEntity(e: CadEntity, fn: (p: P3) => P3, direction: (v: P3) => 
     const [x,y] = e.arcAxes ?? [[1,0,0],[0,1,0]];
     out.arcAxes = [direction(x), direction(y)];
   }
-  out.majorAxis = t(e.majorAxis);
+  if (e.majorAxis) out.majorAxis = direction(e.majorAxis);
   out.position = t(e.position);
   out.insertion = t(e.insertion);
   if (e.vertices) out.vertices = e.vertices.map((v) => ({ p: fn(v.p), bulge: v.bulge }));
