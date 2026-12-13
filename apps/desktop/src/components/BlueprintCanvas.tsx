@@ -812,6 +812,8 @@ function atMenuOrigin(origin: { x: number; y: number }, e: { clientX: number; cl
   return Math.abs(origin.x - e.clientX) <= 1 && Math.abs(origin.y - e.clientY) <= 1;
 }
 
+const MENU_MAX_HEIGHT = 430;
+
 function clampMenuPosition(
   x: number,
   y: number,
@@ -820,7 +822,7 @@ function clampMenuPosition(
 ): { x: number; y: number } {
   const margin = 12;
   const menuW = 342;
-  const menuH = 430;
+  const menuH = MENU_MAX_HEIGHT;
   const maxX = Math.max(margin, containerW - menuW - margin);
   const maxY = Math.max(margin, containerH - menuH - margin);
   return {
@@ -3634,7 +3636,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               left: menu.x,
               top: menu.y,
               maxWidth: "calc(100% - 24px)",
-              maxHeight: "calc(100% - 24px)",
+              maxHeight: `min(${MENU_MAX_HEIGHT}px, calc(100% - 24px))`,
             }}
             onPointerDown={(e) => e.stopPropagation()}
             onContextMenu={(e) => e.preventDefault()}
@@ -3680,6 +3682,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 flexShrink: 0,
                 gap: 6,
                 padding: "8px 9px",
+                // Reserve the margins, search field and at least one result
+                // below its group header. Keep the category strip scrollable.
+                maxHeight: Math.max(38, containerSize.height - 126),
+                overflowY: "auto",
                 overflowX: "auto",
                 background: "var(--bg-1)",
                 borderBottom: "1px solid var(--line)",
