@@ -102,5 +102,7 @@ export function objectFrame(object: THREE.Object3D): THREE.Quaternion {
 export function snapGumballAngle(rad: number): number {
   if (!Number.isFinite(rad)) return rad;
   const nearest = Math.round(rad / SNAP_STEP) * SNAP_STEP;
-  return Math.abs(rad - nearest) <= SNAP_TOLERANCE ? nearest : rad;
+  // The inclusive 3° cutoff can differ by a few ulps after radian conversion.
+  const rounding = 4 * Number.EPSILON * Math.max(1, Math.abs(rad));
+  return Math.abs(rad - nearest) <= SNAP_TOLERANCE + rounding ? nearest : rad;
 }
