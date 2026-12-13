@@ -9,7 +9,6 @@ export interface RhinoMenuBarProps {
   onOpenOptions?: () => void;
   onOpenShortcuts?: () => void;
   onOpenIceHall?: () => void;
-  onOpenHarbinOperaHouse?: () => void;
   /** Wave C-1G: CAD import/export actions for the File menu. */
   onImportCad?: () => void;
   onExportCad?: () => void;
@@ -21,7 +20,7 @@ export interface RhinoMenuBarProps {
   rightSlot?: ReactNode;
 }
 
-type MenuAction = "options" | "shortcuts" | "blueprint" | "importCad" | "exportCad" | "productUpdates" | "iceHall" | "harbinOpera";
+type MenuAction = "options" | "shortcuts" | "blueprint" | "importCad" | "exportCad" | "productUpdates" | "iceHall";
 
 interface MenuItemSpec {
   en: string;
@@ -61,7 +60,6 @@ const MENUS: MenuSpec[] = [
       { en: "New", zh: "新建", command: "New", shortcut: "Ctrl+N" },
       { en: "Open", zh: "打开", command: "Open", shortcut: "Ctrl+O" },
       { en: "Example · Songhua Ice Hall", zh: "工程案例 · 雪汀冰场", action: "iceHall" },
-      { en: "Example · Harbin Opera House", zh: "工程案例 · 哈尔滨大剧院", action: "harbinOpera" },
       { en: "Import file…", zh: "导入文件…", command: "Import", group: "import" },
       { en: "Save", zh: "保存", command: "Save", shortcut: "Ctrl+S" },
       { en: "Export STEP", zh: "导出 STEP", command: "ExportSTEP", group: "export" },
@@ -474,10 +472,6 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
     setOpenId(null);
     if (item.action === "iceHall") {
       props.onOpenIceHall?.();
-      return;
-    }
-    if (item.action === "harbinOpera") {
-      props.onOpenHarbinOperaHouse?.();
       return;
     }
     if (item.action === "options") {
