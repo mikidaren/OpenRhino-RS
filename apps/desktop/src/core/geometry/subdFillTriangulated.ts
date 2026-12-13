@@ -5,7 +5,7 @@ import { orderedSubDBoundary } from "./subdFill";
 type Edge = readonly [number, number];
 type XY = [number, number];
 type Result = {ok:true; cage:SubDCage; faceIds:number[]} | {ok:false; error:string};
-const fail = (error:string): Result => ({ok:false,error});
+const fail = (error:string) => ({ok:false as const,error});
 const EPS = 1e-12; // coordinates are normalized by the loop radius
 const PLANE_EPS = 1e-9;
 const turn = (a:XY,b:XY,c:XY) => (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0]);
@@ -65,11 +65,9 @@ function triangulate(p:XY[], rim:number[]) {
   return faces.length===n-2 && Math.abs(expected-twiceArea)<=EPS*n ? faces : null;
 }
 
-/** Rhino 9 Fill / Triangulated subset: one explicitly selected simple
- * planar naked loop, no center point or changes to other boundary loops.
- * https://docs.mcneel.com/rhino/9/help/en-us/commands/fill.htm */
-export function fillSubDTriangulated(cage:SubDCage, edges:readonly Edge[]):Result {
-  if (edges.length>2048) return fail("Triangulated Fill is limited to 2048 edges.");
+/** Shared planar topology and coordinate frame for triangulation and fans. */
+export function planarFillDomain(cage:SubDCage, edges:readonly Edge[]) {
+  if (edges.length>2048) return fail("Planar Fill is limited to 2048 edges.");
   const loop=orderedSubDBoundary(cage,edges);
   if (!loop.ok) return loop;
   const rim=loop.face, origin=cage.vertices[rim[0]!]!;
@@ -81,7 +79,7 @@ export function fillSubDTriangulated(cage:SubDCage, edges:readonly Edge[]):Resul
   const area=lengthPt(normal);
   if (!(area>EPS && Number.isFinite(area))) return fail("The loop has no stable plane or signed area.");
   const z=scalePt(normal,1/area);
-  if (local.some(q=>Math.abs(dotPt(q,z))>PLANE_EPS)) return fail("Triangulated Fill requires a planar loop.");
+  if (local.some(q=>Math.abs(dotPt(q,z))>PLANE_EPS)) return fail("Planar Fill requires a planar loop.");
   const axis:Pt=Math.abs(z[0])<0.8?[1,0,0]:[0,1,0];
   const x=crossPt(axis,z), y=crossPt(z,x);
   const project=(q:Pt):XY=>[dotPt(q,x),dotPt(q,y)];
@@ -107,6 +105,19 @@ export function fillSubDTriangulated(cage:SubDCage, edges:readonly Edge[]):Resul
       }
     }
   }
+  const lift = ([u,v]:XY):Pt => addPt(origin,
+    addPt(scalePt(x,scale*u/dotPt(x,x)),scalePt(y,scale*v/dotPt(y,y))));
+  const flatten = (p:Pt):XY => project(scalePt(subPt(p,origin),1/scale));
+  return {ok:true as const,rim,points,lift,flatten};
+}
+
+/** Rhino 9 Fill / Triangulated subset: one explicitly selected simple
+ * planar naked loop, no center point or changes to other boundary loops.
+ * https://docs.mcneel.com/rhino/9/help/en-us/commands/fill.htm */
+export function fillSubDTriangulated(cage:SubDCage, edges:readonly Edge[]):Result {
+  const domain=planarFillDomain(cage,edges);
+  if (!domain.ok) return domain;
+  const {points,rim}=domain;
   const faces=triangulate(points,rim);
   if (!faces) return fail("Cannot triangulate without collapsed faces or missing boundary vertices.");
   const out=cloneSubDCage(cage);

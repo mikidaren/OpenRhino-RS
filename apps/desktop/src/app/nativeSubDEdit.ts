@@ -92,10 +92,10 @@ export async function stageNativeSubDEdit(
   if (name === "Fill") {
     const keys = Object.keys(options);
     if (keys.length > 1 || keys.some(k => !/^(Mode|FaceType)$/i.test(k)) ||
-        !["singleface","triangulated"].includes(fillMode)) {
-      return { ok:false, message:"Fill: specify SingleFace or Triangulated, not both. Other modes are unavailable." };
+        !["singleface","triangulated","trianglefan"].includes(fillMode)) {
+      return { ok:false, message:"Fill: specify one mode: SingleFace, Triangulated or TriangleFan. Other modes are unavailable." };
     }
-    if (!entries.length || (fillMode === "triangulated" && entries.some(e=>e.meshId!==entries[0]!.meshId))) {
+    if (!entries.length || (fillMode !== "singleface" && entries.some(e=>e.meshId!==entries[0]!.meshId))) {
       return { ok:false, message:"Fill: select one complete naked control loop on a single SubD." };
     }
   }
@@ -209,7 +209,9 @@ export async function stageNativeSubDEdit(
       nextCages.set(id, result.cage);
       changed += result.faceIds.length;
     } else if (name === "Fill") {
-      const result = fillMode === "triangulated"
+      const result = fillMode === "trianglefan"
+        ? (await import("../core/geometry/subdFillTriangleFan")).fillSubDTriangleFan(cage,edges)
+        : fillMode === "triangulated"
         ? (await import("../core/geometry/subdFillTriangulated")).fillSubDTriangulated(cage,edges)
         : (await import("../core/geometry/subdFill")).fillSubDBoundary(cage,edges);
       if (!result.ok) throw Error(result.error);
