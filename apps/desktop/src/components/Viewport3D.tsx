@@ -4,6 +4,7 @@ import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { controlEdgeFraction } from "../rhino/knifeStripSession";
 import { subdPickTopology, subdPickEdge } from "../core/geometry/subdPickTopology";
 import type { SubDCage } from "../core/geometry/subd";
+import { createPreviewOrbitPass } from "../viewport/previewOrbitPass";
 import { createQuadFrameGate } from "../viewport/quadFrameGate";
 import { createReferencePlanes, referenceBox } from "../viewport/referencePlanes";
 import type { ReferenceImage } from "../core/referenceImage";
@@ -427,6 +428,7 @@ export default function Viewport3D({
   const updateMeshSelection = useRef<ReturnType<typeof selectionUpdater>>(() => {});
   const updateCurveSelection = useRef<ReturnType<typeof selectionUpdater>>(() => {});
   const recordsRef = useRef<MeshRecord[]>([]);
+  const previewOrbit = useRef<ReturnType<typeof createPreviewOrbitPass> | null>(null);
   const curveRecordsRef = useRef<CurveRecord[]>([]);
   const pickCurvesRef = useRef<THREE.Object3D[]>([]);
   const ambientRef = useRef<THREE.AmbientLight | null>(null);
@@ -2465,6 +2467,7 @@ export default function Viewport3D({
       const w = mount.clientWidth || 1;
       const h = mount.clientHeight || 1;
       const active = panes.get(activePaneRef.current);
+      previewOrbit.current?.update(orbitingRef.current, selectedRef.current);
       if (orbitingRef.current !== lastOrbiting) {
         lastOrbiting = orbitingRef.current;
         applyEffectivePixelRatio(renderer);
@@ -2679,6 +2682,7 @@ export default function Viewport3D({
       disposeObject(child);
     }
     const records: MeshRecord[] = [];
+    const pass = createPreviewOrbitPass();
     const curveRecords: CurveRecord[] = [];
     const pickCurves: THREE.Object3D[] = [];
 
@@ -2701,7 +2705,12 @@ export default function Viewport3D({
           mappingWidgetVisible,
         }),
       );
+      if (displayMode === "shaded" && result?.meshes[meshIndex] === mesh &&
+          !locked.has(mesh.id) && !dimmed.has(mesh.id)) {
+        pass.track(mesh, records[records.length - 1].object.material, archPropsMapRef.current?.[mesh.id]);
+      }
     });
+    previewOrbit.current = pass;
 
     curves.forEach((curve, ci) => {
       if (!curve.points || curve.points.length < 2) return;
