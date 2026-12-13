@@ -641,3 +641,25 @@ describe("explicit project units", () => {
     });
   }
 });
+
+describe("explicit schemaVersion cannot silently migrate as v1", () => {
+  const graph = { nodes: [], wires: [] };
+  it("rejects malformed versions even on a valid graph or project", () => {
+    for (const schemaVersion of ["2.1-d3", "", "  ", "Infinity", null, false, [1], {}]) {
+      for (const payload of [graph, { blueprint: graph, meshes: [] }]) {
+        const result = deserializeOpenRhinoProject(JSON.stringify({ ...payload, schemaVersion }));
+        expect(result.ok).toBe(false);
+        if (!result.ok) expect(result.error).toMatch(/schemaVersion/);
+      }
+    }
+  });
+  it("preserves unversioned graphs and valid numeric wrappers", () => {
+    for (const schemaVersion of [undefined, 1, "1", 2, " 2 "]) {
+      const result = deserializeOpenRhinoProject(JSON.stringify(
+        schemaVersion === undefined ? graph : { schemaVersion, blueprint: graph },
+      ));
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(result.migratedFromV1).toBe(Number(schemaVersion) !== 2);
+    }
+  });
+});
