@@ -12,6 +12,7 @@ import {
   isInsideUnclosedQuote,
   normalizePastedCommandText,
   sanitizeCommandInput,
+  sanitizeCommandLine,
 } from "../rhino/commandInputSanitize";
 import { commandPhysicalText, isCommandImeKey } from "../rhino/commandPhysicalKeys";
 import { t } from "../i18n/index";
@@ -838,13 +839,13 @@ export default function CommandBar({
             readOnly={windowsCommandKeys}
             onChange={(e) => {
               if (windowsCommandKeys || (e.nativeEvent as InputEvent).isComposing) return;
-              setValue(sanitizeCommandInput(e.target.value));
+              setValue(sanitizeCommandLine(e.target.value));
               setHighlight(-1);
               setDismissed(false);
               setHistoryIndex(null);
             }}
             onCompositionEnd={(e) => {
-              if (!windowsCommandKeys) setValue(sanitizeCommandInput(e.currentTarget.value));
+              if (!windowsCommandKeys) setValue(sanitizeCommandLine(e.currentTarget.value));
             }}
             onPaste={(e) => {
               const pasted = e.clipboardData.getData("text/plain");
@@ -853,9 +854,10 @@ export default function CommandBar({
               e.preventDefault();
               const el = e.currentTarget;
               const start = el.selectionStart ?? value.length;
+              const prefix = el.value.slice(0, start);
               const normalized = /[\r\n]/.test(pasted)
-                ? normalizePastedCommandText(pasted)
-                : sanitizeCommandInput(pasted);
+                ? normalizePastedCommandText(pasted, prefix)
+                : sanitizeCommandLine(pasted, prefix);
               if (normalized) replaceCommandRange(el, start, el.selectionEnd ?? start, normalized);
             }}
             onCut={(e) => {
