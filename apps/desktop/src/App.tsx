@@ -11789,6 +11789,7 @@ export default function App() {
                 }}
                 onBakeToScene={handleBakeBlueprintToScene}
                 onGraphChange={changeGraph}
+                onScrubEnd={() => graphRef.endScrub()}
                 onCompile={() => {
                   void compileGraph();
                 }}

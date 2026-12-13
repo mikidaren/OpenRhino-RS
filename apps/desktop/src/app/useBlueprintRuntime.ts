@@ -42,7 +42,7 @@ export function useBlueprintRuntime(setStatus: (text: string) => void) {
     renderAutoEval(enabled);
   }, [runtime]);
 
-  const changeGraph = useCallback((next: BlueprintGraph, kinetic = false) => {
+  const changeGraph = useCallback((next: BlueprintGraph, kinetic: boolean | "scrub" = false) => {
     runtime.change(next, kinetic);
     renderGraph(next);
   }, [runtime]);
