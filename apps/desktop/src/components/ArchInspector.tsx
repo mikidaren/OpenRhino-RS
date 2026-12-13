@@ -63,6 +63,7 @@ export interface ArchInspectorProps {
   levels: import("../types/blueprint").ArchLevelDef[];
   layers: { name: string; color: string; visible: boolean; locked: boolean }[];
   units: RhinoUnitSystem;
+  canUpdateArchProps?: (meshIds: readonly string[]) => boolean;
   onUpdateArchProps: (meshIds: string[], patch: Partial<ArchObjectProps>) => void;
   onUpdateMeshPbr?: (meshId: string, patch: { color?: [number, number, number]; opacity?: number; roughness?: number; metalness?: number }) => void;
   onRenameMesh: (meshId: string, name: string) => void;
@@ -445,7 +446,10 @@ export default function ArchInspector(props: ArchInspectorProps) {
   const objectType = inferObjectType(primary, primaryStats?.triangles ?? 0);
 
   const patchSelected = (patch: Partial<ArchObjectProps>) => {
-    if (meshIds.length > 0) onUpdateArchProps(meshIds, patch);
+    // Validate the entire live batch before either the metadata or PBR write.
+    if (!meshIds.length || props.canUpdateArchProps?.(meshIds) === false) return false;
+    onUpdateArchProps(meshIds, patch);
+    return true;
   };
 
   /**
@@ -457,7 +461,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
     archPatch: Partial<ArchObjectProps>,
     pbrPatch: { color?: [number, number, number]; opacity?: number; roughness?: number; metalness?: number },
   ) => {
-    patchSelected(archPatch);
+    if (!patchSelected(archPatch)) return;
     if (onUpdateMeshPbr) for (const id of meshIds) onUpdateMeshPbr(id, pbrPatch);
   };
 
