@@ -41,3 +41,10 @@ it("rejects a bad second source atomically and refuses ambiguous view settings",
   ];
   for (const ctx of cases) expect(project(ctx).added).toEqual([]);
 });
+it("guides preselection without pretending a second selection stage is active",()=>{
+  const start=project({selectedCurves:[],selectedMeshes:[]});
+  expect(start.logs[0]).toMatch(/0 curve.*0 target.*Pick a line.*Shift-click.*Run Project again.*Top along Z/);
+  expect(project({selectedMeshes:[]}).logs[0]).toMatch(/1 curve.*0 target.*Shift-click exactly one mesh/);
+  expect(project({selectedCurves:[]}).logs[0]).toMatch(/0 curve.*1 target.*Shift-click a line/);
+  expect(project({selectedMeshes:[v,v]}).logs[0]).toMatch(/2 target.*Clear selection/);
+});
