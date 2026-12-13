@@ -214,7 +214,8 @@ import {
 import { parsePolarAxis, polarCenter } from "./rhino/polarAxis";
 import { polarTransforms } from "./rhino/polarCopies";
 import type { SessionStepOutcome } from "./rhino/interactive";
-import { includesCurveTargets, mirrorCurves, rotateCurves, scaleCurves, translateCurves, unsupportedScale2D } from "./rhino/translateCurves";
+import { interactiveAffine } from "./rhino/interactiveAffine";
+import { includesCurveTargets, editCurves, unsupportedScale2D } from "./rhino/translateCurves";
 import { explicitExtrusionHeight } from "./rhino/extrusionDistance";
 import { whatCurveLabel } from "./rhino/circularSamples";
 import { explicitScale1D } from "./rhino/scale1dExplicit";
@@ -3364,54 +3365,14 @@ export default function App() {
           commit({ sceneMeshes: baked.sceneMeshes, hiddenMeshIds: baked.hiddenMeshIds,
             selectedMeshIds: baked.newIds, sceneCurves: curves, selectedCurveIds: ids }, false);
           lastCreatedIdsRef.current = [...baked.newIds, ...ids];
-        } else if (sources.length > 0 || t.kind === "mirror" || t.kind === "rotate" || t.kind === "scale2d" || t.kind === "scale" || t.kind === "move" || t.kind === "copy") {
-          const pivot: Pt = t.pivot ?? [0, 0, 0];
+        } else {
+          const plan = interactiveAffine(t);
+          if (!plan) return;
+          const { affine, copy, edit } = plan;
           const editable = sources.filter(m =>
             !lockedMeshIdsRef.current.includes(m.id) && !hiddenMeshIdsRef.current.includes(m.id));
-          let affine: Parameters<typeof transformMeshLocal>[1];
-          switch (t.kind) {
-            case "rotate": {
-              const deg = t.rotateDegZ ?? 0;
-              affine = { rotateDeg: [0, 0, deg], pivot };
-              break;
-            }
-            case "scale": {
-              const factor = t.scaleFactor ?? 1;
-              affine = { scale: [factor, factor, factor], pivot };
-              break;
-            }
-            case "scale2d": {
-              const factor = t.scaleFactor ?? 1;
-              affine = { scale: [factor, factor, 1], pivot };
-              break;
-            }
-            case "mirror": {
-              const mirrorOrigin: Pt = t.mirrorOrigin ?? pivot;
-              const mirrorNormal: Pt = t.mirrorNormal ?? [0, 0, 1];
-              affine = { mirrorNormal, pivot: mirrorOrigin };
-              break;
-            }
-            default: {
-              // move / copy
-              const translate: Pt = t.translate ?? [0, 0, 0];
-              affine = { translate };
-              break;
-            }
-          }
-          const copy = t.kind === "copy" || t.copy === true;
-          const curveEdit = t.kind === "mirror"
-            ? mirrorCurves(sceneCurvesRef.current, targetSet, t.mirrorOrigin ?? pivot, t.mirrorNormal ?? [0,0,1],
-                lockedCurveIdsRef.current, hiddenCurveIdsRef.current, copy ? () => uid("crv") : undefined)
-            : t.kind === "rotate"
-            ? rotateCurves(sceneCurvesRef.current, targetSet, pivot, t.rotateDegZ ?? 0,
-                lockedCurveIdsRef.current, hiddenCurveIdsRef.current, copy ? () => uid("crv") : undefined)
-            : t.kind === "scale" || t.kind === "scale2d"
-            ? scaleCurves(sceneCurvesRef.current, targetSet, pivot, t.scaleFactor ?? 1,
-                lockedCurveIdsRef.current, hiddenCurveIdsRef.current, copy ? () => uid("crv") : undefined, t.kind === "scale2d")
-            : t.kind === "move" || t.kind === "copy"
-            ? translateCurves(sceneCurvesRef.current, targetSet, t.translate ?? [0,0,0],
-                lockedCurveIdsRef.current, hiddenCurveIdsRef.current, copy ? () => uid("crv") : undefined)
-            : undefined;
+          const curveEdit = editCurves(sceneCurvesRef.current, targetSet, edit,
+            lockedCurveIdsRef.current, hiddenCurveIdsRef.current, copy ? () => uid("crv") : undefined);
           const baked = bakeTransformed(
             editable,
             (m) => placement?.moved.get(m.id) ?? transformMeshLocal(m, affine),
