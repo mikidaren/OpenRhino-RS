@@ -48,6 +48,7 @@ import {
   describeWire,
   getMinimapViewportRect,
   getReadableNodeTitle,
+  isGhUnmappedKind,
   isNodeInViewport,
   isWireInViewport,
   parameterSummary,
@@ -1559,6 +1560,15 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     return m;
   }, [graph.nodes]);
 
+  // Import warnings and evaluation results may describe a previous graph.
+  // Resolve targets from the current document only, by ID rather than label.
+  const unmapped = useMemo(() => graph.nodes.filter(n => isGhUnmappedKind(n.kind)), [graph.nodes]);
+  const nextUnmapped = useMemo(() => {
+    if (!unmapped.length) return undefined;
+    const index = unmapped.findIndex(n => n.id === selectedNodeId);
+    return unmapped[(index + 1) % unmapped.length];
+  }, [unmapped, selectedNodeId]);
+
   /* One-pass connectivity index (inputs + outputs) shared by height,
      anchor, pin-connected and inline-control lookups. */
   const connectedPinIndex = useMemo(
@@ -2748,6 +2758,27 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           </span>
           Auto-Eval {t(language, "bp.autoEval", "")}
         </button>
+
+        {nextUnmapped && (
+          <button
+            type="button"
+            className="bp-btn"
+            style={{ padding: "3px 7px", fontSize: 11 }}
+            title={`${nextUnmapped.label || nextUnmapped.kind} · ${nextUnmapped.id}`}
+            onClick={() => {
+              const rect = containerRef.current?.getBoundingClientRect();
+              if (!rect?.width || !rect.height) return;
+              const height = nodeHeight(specByKind.get(nextUnmapped.kind), nextUnmapped, connectedInputsByNodeId);
+              const fit = computeFitTransform([nextUnmapped], rect.width, rect.height, {
+                padding: 24, minZoom: 0.10, maxZoom: 1, heights: new Map([[nextUnmapped.id, height]]),
+              });
+              setSelected(nextUnmapped.id);
+              commitViewport({ x: fit.x, y: fit.y }, fit.zoom);
+            }}
+          >
+            {language === "zh-CN" ? "定位未映射组件" : "Find unmapped"} ({unmapped.length})
+          </button>
+        )}
 
         {props.onFillCurveSlot && selectedIds.length <= 1 && isEmptyCurveSlot(selectedSlot) && (
           <button
