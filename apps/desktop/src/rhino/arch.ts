@@ -196,7 +196,13 @@ export function loadRhinoOptions(): RhinoOptionsState {
   try {
     if (typeof window === "undefined") return defaults;
     const raw = window.localStorage.getItem(RHINO_OPTIONS_STORAGE_KEY);
-    if (!raw) return defaults;
+    // First launch only. Keep saved options, project restore and Reset independent.
+    if (raw === null) {
+      if (/^zh(?:$|-(?:Hans|CN|SG)(?:-|$))/i.test(window.navigator.language)) {
+        defaults.appearance.language = "zh-CN";
+      }
+      return defaults;
+    }
     const parsed: unknown = JSON.parse(raw);
     if (!isRecord(parsed)) return defaults;
     const merged = cloneRhinoOptions(defaults);

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
+import { StandardRibbon } from "./StandardRibbon";
 import { createPortal } from "react-dom";
 import {
   Axis3d,
@@ -201,6 +202,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
         })}
         <span style={{ flex: 1 }} />
         <span className="rhino-top-toolbar__actions rhino-ribbon__actions">
+          {activeTab !== "Standard" && <>
           <button
             type="button"
             className="rhino-ribbon-btn rhino-ribbon-btn--save"
@@ -229,6 +231,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
             <FolderOpen size={11} />
             {tr("topbar.open", "Open")}
           </button>
+          </>}
           <button
             type="button"
             className="rhino-ribbon-btn rhino-ribbon-btn--shortcuts"
@@ -262,7 +265,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
 
       {/* 34px single-row icon strip body (total ribbon height ~58px) */}
       <div className="rhino-top-toolbar__body rhino-ribbon__body" style={{ padding: "3px 6px", gap: 4, overflowX: "auto" }}>
-        {RIBBON_GROUPS[activeTab].map((group) => (
+        {activeTab === "Standard" ? <StandardRibbon lang={lang} run={onRunCommand} /> : RIBBON_GROUPS[activeTab].map((group) => (
           <div
             key={group.label}
             className="rhino-ribbon__group"
