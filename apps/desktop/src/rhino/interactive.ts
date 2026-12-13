@@ -1,3 +1,4 @@
+import { polarCopyAngles, polarInput, validPolarAngle, validPolarCount } from "./arrayPolarInput";
 // Authentic Rhino 3D point-picking interactive command state machine.
 import type { CurveData, InteractivePreview, InteractiveSessionState, PickConstraint, RhinoUnitSystem, TriMeshData, Vec3 } from "../types/blueprint";
 import { createCurvePrimitive, createPrimitiveMesh, extrudeCurveLocal, transformMeshLocal } from "../api/bridge";
@@ -99,8 +100,14 @@ function intOption(s: InteractiveSessionState, keys: string[], fallback: number,
   return Number.isFinite(n) ? Math.max(min, n) : fallback;
 }
 function arrayLinearCount(s: InteractiveSessionState): number { return intOption(s, ["Items", "Count"], 5, 2); }
-function arrayPolarCount(s: InteractiveSessionState): number { return intOption(s, ["Items", "Count"], 6, 2); }
-function arrayPolarAngle(s: InteractiveSessionState): number { return optPositiveNum(s, ["Angle"], 360); }
+function arrayPolarCount(s: InteractiveSessionState): number {
+  const count = Number(optVal(s.options, ["Items", "Count"]));
+  return validPolarCount(count) ? count : 6;
+}
+function arrayPolarAngle(s: InteractiveSessionState): number {
+  const angle = Number(optVal(s.options, ["Angle"]));
+  return validPolarAngle(angle) ? angle : 360;
+}
 function arrayRectCounts(s: InteractiveSessionState): [number, number, number] {
   return [intOption(s, ["XCount"], 3, 1), intOption(s, ["YCount"], 2, 1), intOption(s, ["ZCount"], 1, 1)];
 }
@@ -174,7 +181,9 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
         : P(1, "Second reference point (direction & spacing vector), or press Enter/Space:", cplane(), true);
     case "ArrayPolar":
       if (n === 0) return P(0, `Center of polar array (Items=${arrayPolarCount(s)}, Angle=${arrayPolarAngle(s)}):`);
-      return P(1, "Pick reference point or press Enter/Space to confirm polar array:", cplane(), true);
+      return s.stepIndex === 2
+        ? P(2, `Angle to fill <${arrayPolarAngle(s)}>:`, cplane(), true)
+        : P(1, `Number of items (including original) <${arrayPolarCount(s)}> or Enter to confirm preview:`, cplane(), true);
     case "Array": {
       if (n === 0) {
         const [nx, ny, nz] = arrayRectCounts(s);
@@ -205,7 +214,7 @@ export function startInteractiveSession(
   if (COPY_TRANSFORM_COMMANDS.includes(cmd) && !has("Copy")) merged.Copy = "No";
   if (cmd === "ArrayLinear" && !has("Items")) merged.Items = "5";
   if (cmd === "ArrayPolar") {
-    if (!has("Items")) merged.Items = "6";
+    if (!has("Items") && !has("Count")) merged.Count = "6";
     if (!has("Angle")) merged.Angle = "360";
   }
   if (cmd === "Array") {
@@ -968,12 +977,17 @@ export function computeInteractivePreview(
     }
     case "ArrayPolar": {
       if (!p0) break;
-      const count = arrayPolarCount(session); const angle = arrayPolarAngle(session); const stepDeg = angle / count;
-      for (let k = 1; k < count; k += 1) {
-        for (const m of targetMeshes(session, allMeshes)) out.meshes.push(previewGhostMesh(transformMeshLocal(m, { rotateDeg: [0, 0, stepDeg * k], pivot: p0 })));
+      const count = arrayPolarCount(session); const angle = arrayPolarAngle(session);
+      const targets = targetMeshes(session, allMeshes);
+      const vertices = targets.reduce((sum, m) => sum + m.positions.length, 0);
+      const budget = Math.min(512 / Math.max(1, targets.length), 200000 / Math.max(1, vertices));
+      const angles = polarCopyAngles(count, angle, budget);
+      for (const degrees of angles) {
+        for (const m of targets) out.meshes.push(previewGhostMesh(transformMeshLocal(m, { rotateDeg: [0, 0, degrees], pivot: p0 })));
       }
       guide(p0, cursor, false);
-      labelAt(`ArrayPolar x${count} - ${fmt(angle)}\u00b0`, cursor);
+      const detail = angles.length < count - 1 ? ` (preview: ${angles.length}/${count - 1} copies)` : "";
+      labelAt(`ArrayPolar x${count} - ${fmt(angle)}°${detail}`, cursor);
       break;
     }
     case "Array": {
@@ -1070,6 +1084,18 @@ export function applyInteractiveTextInput(
   }
   const lower = text.toLowerCase();
   const cmd = canonical(session.commandName);
+
+  if (cmd === "ArrayPolar" && !isYes(session.options.__selecting)) {
+    const input = polarInput(text, session.stepIndex);
+    if (input) {
+      const next = cloneSession(session);
+      if ("error" in input) return continueOut(next, { logMessage: input.error });
+      const keys = Object.keys(next.options).filter(k => input.angle ? /^angle$/i.test(k) : /^(items|count)$/i.test(k));
+      for (const key of keys) next.options[key] = String(input.value);
+      if (!input.angle && next.pickedPoints.length) next.stepIndex = 2;
+      return input.commit ? finishInteractiveSession(next, activeLayer) : continueOut(next);
+    }
+  }
 
   if (cmd === "ArrayLinear" && session.pickedPoints.length === 0 && NUM_RE.test(text)) {
     const value = Number.parseFloat(text);
