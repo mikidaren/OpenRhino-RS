@@ -838,14 +838,25 @@ export default function CommandBar({
             disabled={disabled}
             readOnly={windowsCommandKeys}
             onChange={(e) => {
-              if (windowsCommandKeys || (e.nativeEvent as InputEvent).isComposing) return;
+              if (windowsCommandKeys) return;
+              // A controlled input must echo the live draft or React restores
+              // the previous value and Chromium drops the composition range.
+              if ((e.nativeEvent as InputEvent).isComposing) {
+                setValue(e.currentTarget.value);
+                setDismissed(true);
+                return;
+              }
               setValue(sanitizeCommandLine(e.target.value));
               setHighlight(-1);
               setDismissed(false);
               setHistoryIndex(null);
             }}
             onCompositionEnd={(e) => {
-              if (!windowsCommandKeys) setValue(sanitizeCommandLine(e.currentTarget.value));
+              if (windowsCommandKeys) return;
+              setValue(sanitizeCommandLine(e.currentTarget.value));
+              setHighlight(-1);
+              setDismissed(false);
+              setHistoryIndex(null);
             }}
             onPaste={(e) => {
               const pasted = e.clipboardData.getData("text/plain");
