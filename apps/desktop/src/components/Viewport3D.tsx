@@ -111,6 +111,7 @@ import {
   syncPaneCameraSizes,
 } from "../viewport/cameraController";
 import type { PaneState } from "../viewport/cameraController";
+import { orthoCurvePickRadius } from "../viewport/curvePickRadius";
 import {
   computeMarqueeCurveSelection as computeMarqueeCurveSelectionCore,
   computeMarqueeMeshSelection,
@@ -888,7 +889,15 @@ export default function Viewport3D({
     const lockedCurves = new Set(lockedCurveRef.current);
     const ray = new THREE.Raycaster();
     const camDist = pane.camera.position.distanceTo(pane.target);
-    ray.params.Line.threshold = Math.max(0.3, camDist * 0.018);
+    // Parallel views zoom by frustum size, not distance to the target.
+    // Keep depth sorting intact where multiple curves really overlap.
+    if (pane.camera instanceof THREE.OrthographicCamera) {
+      const { w, h } = containerSize();
+      const height = paneRectForPreset(preset, w, h).height;
+      ray.params.Line.threshold = orthoCurvePickRadius(pane.camera, height);
+    } else {
+      ray.params.Line.threshold = Math.max(0.3, camDist * 0.018);
+    }
     ray.setFromCamera(ndc, pane.camera);
 
     let meshId: string | null = null;
