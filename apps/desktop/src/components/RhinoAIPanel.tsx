@@ -1,3 +1,4 @@
+import { asksToMove, moveHelp } from "../ai/selectedMove";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, CSSProperties } from "react";
 import {
@@ -250,6 +251,7 @@ function generateLegacyRhinoAIScript(prompt: string): string[] {
  * over the built-in MikiRhino-style skills (deterministic, zero API key).
  */
 export function generateRhinoAIScript(prompt: string): string[] {
+  if (asksToMove(prompt)) return [];
   const plan = planTomoAiLocal(prompt, BUILTIN_TOMO_SKILLS);
   return plan.commands.length > 0 ? plan.commands : generateLegacyRhinoAIScript(prompt);
 }
@@ -798,8 +800,8 @@ export function RhinoAIPanel({
       setPrompt(promptSignal.prompt);
       setScript(generateRhinoAIScript(promptSignal.prompt));
       setPlanSummary(null);
-      setPlanNotes([]);
-      setStatus(zh ? "已按指令生成脚本 — 点击 Run 执行。" : "Script generated from command — press Run to execute.");
+      setPlanNotes(asksToMove(promptSignal.prompt) ? [moveHelp] : []);
+      setStatus(asksToMove(promptSignal.prompt) ? moveHelp : zh ? "已按指令生成脚本 — 点击 Run 执行。" : "Script generated from command — press Run to execute.");
     }
     // Surface the generated preview for a new AI command invocation.
     setActiveTab("plan");
