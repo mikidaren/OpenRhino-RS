@@ -2,7 +2,8 @@ import { cellOffsets, finishCell, pickCell, textCell, type UnitCell } from "./un
 import { translateCurve } from "./translateCurves";
 import { changeChamfer, finishChamfer, previewChamfer, type ChamferEdit } from "./chamferCommand";
 import { changeFillet, finishFillet, previewFillet, type FilletEdit } from "./filletCommand";
-import { polarCopyAngles, polarInput, validPolarAngle, validPolarCount } from "./arrayPolarInput";
+import { polarCurve, polarTransforms } from "./polarCopies";
+import { polarInput, validPolarAngle, validPolarCount } from "./arrayPolarInput";
 // Authentic Rhino 3D point-picking interactive command state machine.
 import type { CurveData, InteractivePreview, InteractiveSessionState, PickConstraint, RhinoUnitSystem, TriMeshData, Vec3 } from "../types/blueprint";
 import { createCurvePrimitive, createPrimitiveMesh, extrudeCurveLocal, transformMeshLocal } from "../api/bridge";
@@ -37,6 +38,7 @@ export interface SessionStepOutcome {
     targetIds: string[];
     translate?: [number, number, number];
     rotateDegZ?: number;
+    polarNormal?: Pt;
     scaleFactor?: number;
     /** Unit direction vector for a true arbitrary-axis 1D scale. */
     scaleAxis?: [number, number, number];
@@ -191,7 +193,7 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
         ? P(0, `First reference point (array direction start) or type Items=${arrayLinearCount(s)}:`)
         : P(1, "Second reference point (direction & spacing vector), or press Enter/Space:", cplane(), true);
     case "ArrayPolar":
-      if (n === 0) return P(0, `Center of polar array (Items=${arrayPolarCount(s)}, Angle=${arrayPolarAngle(s)}):`);
+      if (n === 0) return P(0, `Center of polar array (Axis=${s.options.Axis ?? "WorldZ"}, Items=${arrayPolarCount(s)}, Angle=${arrayPolarAngle(s)}):`);
       return s.stepIndex === 2
         ? P(2, `Angle to fill <${arrayPolarAngle(s)}>:`, cplane(), true)
         : P(1, `Number of items (including original) <${arrayPolarCount(s)}> or Enter to confirm preview:`, cplane(), true);
@@ -642,7 +644,7 @@ export function finishInteractiveSession(session: InteractiveSessionState, activ
   if (cmd === "ArrayPolar" && session.pickedPoints.length >= 1) {
     const pivot = session.pickedPoints[0] as Pt;
     const count = arrayPolarCount(session); const angle = arrayPolarAngle(session);
-    return commitOut({ transformAction: { kind: "array_polar", targetIds: [...session.selectedTargetIds], pivot: copyPt(pivot), arrayCount: count, rotateDegZ: angle }, logMessage: `ArrayPolar: ${count} items ${fmt(angle)}\u00b0` });
+    return commitOut({ transformAction: { kind: "array_polar", targetIds: [...session.selectedTargetIds], pivot: copyPt(pivot), arrayCount: count, rotateDegZ: angle, polarNormal:session.polarNormal }, logMessage: `ArrayPolar: ${count} items ${fmt(angle)}\u00b0` });
   }
   if ((cmd === "Dim" || cmd === "DimAligned") && session.pickedPoints.length >= 2) {
     const p0 = session.pickedPoints[0] as Pt; const p1 = session.pickedPoints[1] as Pt;
@@ -716,7 +718,7 @@ export function applyInteractivePoint(
       if (picked.length === 1) return continueOut(cloneSession(session, picked));
       const pivot = picked[0] as Pt;
       const count = arrayPolarCount(session); const angle = arrayPolarAngle(session);
-      return commitOut({ transformAction: { kind: "array_polar", targetIds: [...session.selectedTargetIds], pivot: copyPt(pivot), arrayCount: count, rotateDegZ: angle }, logMessage: `ArrayPolar: ${count} items ${fmt(angle)}\u00b0` });
+      return commitOut({ transformAction: { kind: "array_polar", targetIds: [...session.selectedTargetIds], pivot: copyPt(pivot), arrayCount: count, rotateDegZ: angle, polarNormal:session.polarNormal }, logMessage: `ArrayPolar: ${count} items ${fmt(angle)}\u00b0` });
     }
     case "Array": {
       if (picked.length === 1) return continueOut(cloneSession(session, picked));
@@ -1039,11 +1041,14 @@ export function computeInteractivePreview(
       if (!p0) break;
       const count = arrayPolarCount(session); const angle = arrayPolarAngle(session);
       const targets = targetMeshes(session, allMeshes);
-      const vertices = targets.reduce((sum, m) => sum + m.positions.length, 0);
-      const budget = Math.min(512 / Math.max(1, targets.length), 200000 / Math.max(1, vertices));
-      const angles = polarCopyAngles(count, angle, budget);
-      for (const degrees of angles) {
-        for (const m of targets) out.meshes.push(previewGhostMesh(transformMeshLocal(m, { rotateDeg: [0, 0, degrees], pivot: p0 })));
+      const ids = new Set(session.selectedTargetIds);
+      const curves = allCurves.filter(c=>c.id && ids.has(c.id));
+      const vertices = targets.reduce((sum,m)=>sum+m.positions.length,0) + curves.reduce((sum,c)=>sum+c.points.length,0);
+      const budget = Math.min(512 / Math.max(1,targets.length+curves.length),200000 / Math.max(1,vertices));
+      const angles = polarTransforms(p0,count,angle,budget,session.polarNormal);
+      for (const transform of angles) {
+        for (const m of targets) out.meshes.push(previewGhostMesh(transformMeshLocal(m,transform)));
+        for (const c of curves) out.curves.push(polarCurve(c,transform));
       }
       guide(p0, cursor, false);
       const detail = angles.length < count - 1 ? ` (preview: ${angles.length}/${count - 1} copies)` : "";
@@ -1149,6 +1154,9 @@ export function applyInteractiveTextInput(
   const lower = text.toLowerCase();
   const cmd = canonical(session.commandName);
 
+  if (cmd==="ArrayPolar" && /^(?:axis|orientation|rotate|uselastaxis|zoffset|stepangle)\b/i.test(text)) {
+    return continueOut(session,{logMessage:"Unsupported live option. Start ArrayPolar Axis=CPlane or Axis=WorldZ. Copies rotate with the array."});
+  }
   if (cmd === "ArrayPolar" && !isYes(session.options.__selecting)) {
     const input = polarInput(text, session.stepIndex);
     if (input) {

@@ -1,8 +1,10 @@
+import { polarTransforms } from "../rhino/polarCopies";
+import { applyInteractivePoint, computeInteractivePreview, startInteractiveSession } from "../rhino/interactive";
 import { expect, it } from "vitest";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 import type { SubDCage } from "../core/geometry/subd";
 import { resolveCommandInput } from "../rhino/commands";
-import { stageLegacyArray } from "./legacyArray";
+import { stageArrayOffsets, stageLegacyArray } from "./legacyArray";
 
 const mesh:TriMeshData={id:"m",name:"Shell",layer:"Roof",color:[1,2,3],positions:[[1,2,3]],normals:[[0,0,1]],
   edges:[],indices:[],metalness:.7,roughness:.3,opacity:.8};
@@ -40,4 +42,28 @@ it("rejects invalid input, empty selection and unbounded output",()=>{
   for(const args of ["Count=1","Count=2.5","Count=1001","Count=","Step=","Step=0,0,0","Step=3,,4","Step=1e309","Step=1,2","Count=bad"])
     expect(run(args).ok,args).toBe(false);
   expect(run("Count=1000",[],Array(6).fill(curve)).ok).toBe(false);
+});
+
+it("uses the same non-origin pivot for preview, mesh, authored cage and line",()=>{
+  const sources=structuredClone({mesh,cage,curve});
+  const steps=polarTransforms([2,1,0],4,360);
+  const session=startInteractiveSession("ArrayPolar",{Count:"4"},["m","c"]);
+  const staged=applyInteractivePoint(session,[2,1,0],"Default",[mesh]).session!;
+  const preview=computeInteractivePreview(staged,[0,0,0],[mesh],[curve]);
+  const result=stageArrayOffsets(steps,[mesh],[curve],new Map([["m",cage]]),{},new Set(["m","c"]));
+  if (!result.ok) throw Error(result.error);
+  const cages=new Map(result.subdCages);
+  expect(cages.size).toBe(4);
+  expect(preview.curves).toHaveLength(3);
+  result.addedMeshes.forEach((copy,i)=>{
+    expect(copy.positions).toEqual(preview.meshes[i].positions);
+    expect(cages.get(copy.id)!.vertices[0]).toEqual(copy.positions[0]);
+    expect(cages.get(copy.id)!.creases).toEqual(cage.creases);
+    expect(result.addedCurves[i].points).toEqual(preview.curves[i].points);
+  });
+  expect(result.addedMeshes[0].positions[0][0]).toBeCloseTo(1);
+  expect(result.addedMeshes[0].positions[0][1]).toBeCloseTo(0);
+  expect(result.addedCurves[0].points[0].x).toBeCloseTo(3);
+  expect(result.addedCurves[0].points[0].y).toBeCloseTo(-1);
+  expect({mesh,cage,curve}).toEqual(sources);
 });

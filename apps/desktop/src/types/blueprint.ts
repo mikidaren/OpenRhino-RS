@@ -401,6 +401,7 @@ export type ComponentDelta =
 export interface InteractiveSessionState {
   chamferPick?: { first?: CurveData; values: { a:number; b:number; trim:boolean } };
   chamferCorner?: { lines: [CurveData, CurveData]; picks: [Vec3, Vec3]; values: { a: number; b: number; trim: boolean } };
+  polarNormal?: [number,number,number];
   cellPostSelect?: boolean; // Started without a selection; Esc clears temporary picks.
   unitCell?: import('../rhino/unitCell').UnitCell;
   filletPick?: { first?: CurveData };
