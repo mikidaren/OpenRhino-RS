@@ -1,3 +1,4 @@
+import { captureCadSelection } from "./app/captureCadSelection";
 import { beginBlockGumball } from "./app/blockGumball";
 import { useSubDEdgeFilter } from "./app/useSubDEdgeFilter";
 import { useRevolveSubD, revolveFields } from "./rhino/useRevolveSubD";
@@ -5859,10 +5860,18 @@ export default function App() {
           return;
         }
         try {
-          const [{ buildRecessedSite, parseSiteGrade }, [outer, plaza]] = await Promise.all([
-            import("./core/geometry/siteGrading"),
-            Promise.resolve(selected.map(c => c.points.map(v => [v.x, v.y, v.z] as Pt))),
-          ]);
+          const current = captureCadSelection(() => ({
+            source: sceneCurvesRef.current, curveIds: selectedCurveIdsRef.current,
+            meshIds: selectedMeshIdsRef.current, layer: activeLayerRef.current,
+            units: rhinoOptionsRef.current.units,
+          }));
+          const { buildRecessedSite, parseSiteGrade } = await import("./core/geometry/siteGrading");
+          const available = resolveSelectedCurves();
+          if (!current() || available.length !== selected.length || !selected.every(c => available.includes(c))) {
+            log("info", lang === "zh-CN" ? "RecessedSite：场景或选择已改变，请重新选择。" : "RecessedSite: scene or selection changed. Select again.");
+            return;
+          }
+          const [outer, plaza] = selected.map(c => c.points.map(v => [v.x, v.y, v.z] as Pt));
           const grade = parseSiteGrade(parsed.rawArgs, rhinoOptionsRef.current.units);
           const result = buildRecessedSite(outer!, plaza!, grade);
           const next = [result.terrain,result.plaza,result.curb].map(m=>({...m,id:uid("site"),layer:activeLayerRef.current}));
