@@ -5992,7 +5992,9 @@ export default function App() {
             .map(curve => ({ ...curve, id: uid("subd-seam"), layer: activeLayerRef.current })));
           if (!curves.length) { log("info", "SubDSeams: no matching edges."); return; }
           commit({sceneCurves:[...sceneCurvesRef.current,...curves], selectedCurveIds:curves.map(c=>c.id),selectedMeshIds:[]});
-          log("result", `SubDSeams: ${curves.length} editable curve(s). Re-extract after editing the cage.`);
+          log("result", zh
+            ? `SubDSeams：新增 ${curves.length} 条独立分缝线。修改控制笼后需重新提取，旧线不会替换。`
+            : `SubDSeams: ${curves.length} editable curve(s). Re-extract after editing the cage. Existing curves are not replaced.`);
         } catch (error) {
           log("error", `${name}: ${error instanceof Error ? error.message : String(error)}`);
         }
