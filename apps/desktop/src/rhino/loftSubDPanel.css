@@ -1,0 +1,19 @@
+.loft-subd-panel button,
+.loft-subd-panel input[type="number"] {
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  padding: 1px 6px;
+  margin: 2px 4px 2px 0;
+  line-height: 1.55;
+}
+.loft-subd-panel button:not(:disabled) { cursor: pointer; }
+.loft-subd-panel button:not(:disabled):hover { text-decoration: underline; }
+.loft-subd-panel button:disabled { opacity: 0.5; }
+.loft-subd-panel .loft-subd-primary {
+  color: white;
+  background: #175fc4;
+  border-color: #438bf4;
+}
+.loft-subd-note { font-size: 12px; line-height: 1.5; margin-bottom: 4px; }
