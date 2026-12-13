@@ -9,8 +9,8 @@
 // - Opt-in BIM mode ON: reveals BIM Category, custom Levels (with an inline
 //   "+ Add Level" button), Mark, comments and the Building Schedule.
 
-import { useEffect, useMemo, useState } from "react";
-import type { CSSProperties, ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 import {
   ArrowUpDown,
   Box,
@@ -245,6 +245,12 @@ const ARCH_PBR_PRESETS: {
   { name: "Ash Wood", materialId: "timber", color: [188, 122, 62], opacity: 1, roughness: 0.45, metalness: 0 },
 ];
 
+// Let buttons activate and tab normally without repeating viewport commands.
+function quickActionKeys(e: KeyboardEvent<HTMLElement>) {
+  if (!e.altKey && !e.ctrlKey && !e.metaKey &&
+      (e.key === "Tab" || e.key === "Enter" || e.key === " ")) e.stopPropagation();
+}
+
 function Section(props: {
   title: string;
   icon?: ReactNode;
@@ -363,6 +369,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
   /** Inline bilingual label for strings that have no i18n key yet. */
   const L = (en: string, zh: string): string => (lang === "zh-CN" ? zh : en);
 
+  const quickSection = useRef<HTMLDivElement>(null);
   const [pushDistance, setPushDistance] = useState("1");
   const [insetPercent, setInsetPercent] = useState("20");
   const [bimMode, setBimMode] = useState<boolean>(() => loadBimMode());
@@ -564,6 +571,24 @@ export default function ArchInspector(props: ArchInspectorProps) {
           <span style={{ ...S.switchThumb, left: bimMode ? "18px" : "2px" }} />
         </button>
       </div>
+
+      {hasSelection && primary && primaryProps && dims && primaryStats && (
+        <button type="button" style={S.btn} onKeyDown={quickActionKeys}
+          aria-label={L("Jump to Quick Actions", "跳转到快捷操作")}
+          onClick={() => {
+            const section = quickSection.current;
+            const header = section?.querySelector<HTMLButtonElement>("button[aria-expanded]");
+            if (!header) return;
+            if (header.getAttribute("aria-expanded") === "false") header.click();
+            header.focus({ preventScroll: true });
+            requestAnimationFrame(() => {
+              if (!header.isConnected || document.activeElement !== header) return;
+              section?.scrollIntoView({ block: "nearest", inline: "nearest" });
+            });
+          }}>
+          <ChevronDown size={13} /> {tr("arch.quickActions", "Quick Actions")}
+        </button>
+      )}
 
       {/* ------------------------- Sub-object card ------------------------- */}
       {subObject && (
@@ -1007,6 +1032,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
           </Section>
 
           {/* --------------------------- Quick Actions --------------------------- */}
+          <div ref={quickSection} onKeyDown={quickActionKeys}>
           <Section title={tr("arch.quickActions", "Quick Actions")}>
             <div
               style={{
@@ -1036,6 +1062,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
               ))}
             </div>
           </Section>
+          </div>
 
           {/* --------------------------- BIM sections --------------------------- */}
           {bimMode && (
