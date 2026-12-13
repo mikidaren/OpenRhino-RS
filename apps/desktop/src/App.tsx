@@ -10787,11 +10787,15 @@ export default function App() {
         ? "关联图块仅支持单个完整网格块的平移复制。未生成副本，请使用 Copy 命令。"
         : "Linked blocks: only a single whole mesh block can be translation-copied here. Nothing copied. Use Copy instead."));
     if (groupEditCtxRef.current) return guard();
-    if (ids.length>1 || selection().length>1) {
+    // A single picked member of a split block must not fall through to the loose mesh path.
+    const owners=new Set(ids.map(id=>blockObjectMapRef.current.get(id)));
+    const split=start.scene.blockInstances.some(b=>owners.has(b.id) && b.objectIds.length>1);
+    if (split || ids.length>1 || selection().length>1) {
       return guard(beginBlockBatch(ids,start,()=>groupEditCtxRef.current ? null : { ...context(), ids:selection() },patch=>{
         commit(patch);
         lastCreatedIdsRef.current=ids;
-        log("result",`Gumball: transformed ${ids.length} block instances (Ctrl+Z to undo).`);
+        log("result",split ? `Gumball: transformed one block instance (${ids.length} members; Ctrl+Z to undo).`
+          : `Gumball: transformed ${ids.length} block instances (Ctrl+Z to undo).`);
       },error=>log("error","Gumball: "+error)));
     }
     const id=ids[0];

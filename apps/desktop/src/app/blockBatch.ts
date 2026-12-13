@@ -1,4 +1,5 @@
 import { restoreBlockLinks, type BlockEditContext } from "./blockTransaction";
+import { stageSeparatePlacement } from "./stageSeparatePlacement";
 import { stageBlockPlacement } from "./blockPlacement";
 import type { GumballTransformDelta } from "../types/blueprint";
 
@@ -30,8 +31,15 @@ export function beginBlockBatch(
     const links=restoreBlockLinks(scene);
     if(!links.ok) return reject(links.error);
     const source={blocks:scene.blocks,blockInstances:scene.blockInstances,meshes:scene.sceneMeshes};
-    const patch={sceneMeshes:scene.sceneMeshes.slice(),blockInstances:scene.blockInstances.slice()};
     const unavailable=new Set([...start.unavailable,...live.unavailable]);
+    const owners=new Set(ids.map(id=>links.index.get(id)));
+    if(owners.size===1 && !owners.has(undefined)) {
+      const staged=stageSeparatePlacement(source,ids,delta,unavailable);
+      if(!staged.ok) return reject(staged.error);
+      publish({sceneMeshes:staged.next.meshes,blockInstances:staged.next.blockInstances});
+      return true;
+    }
+    const patch={sceneMeshes:scene.sceneMeshes.slice(),blockInstances:scene.blockInstances.slice()};
     for(const id of ids) {
       const owner=links.index.get(id);
       if(!owner) return reject("Select only whole single-mesh blocks, without unrelated geometry.");
