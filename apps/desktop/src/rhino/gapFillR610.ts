@@ -11,6 +11,7 @@
  * selection, curve weights, UV cell, calibration, ...) lives in module state
  * exported via getGapFillR610State().
  */
+import { openOffset } from "./openOffset";
 import { pullPlanar } from "./pullPlanar";
 import { projectFrame } from "./projectFrame";
 import { projectMeshPolyline } from "../core/geometry/projectMeshPolyline";
@@ -104,7 +105,7 @@ export const GAP_FILL_R610_COMMAND_NAMES: string[] = [
   "Crv2View", "CrvDeviation", "Curvature", "Domain", "EdgeSrf", "ExtendSrf", "ExtractIsoCurve", "ExtractSrf",
   "ExtractWireframe", "ExtrudeCrvTapered", "ExtrudeCrvToPoint", "File", "FilletSrf", "Fin", "Flat", "Flow",
   "InsertKnot", "InsertPoint", "Intersect", "Lines", "List", "MakeHole", "MeshTrim", "MoveFace", "NetworkSrf",
-  "New", "OffsetMesh", "OffsetSrf", "On", "Orient", "Orient3Pt", "Plan", "PlanarSrf", "PointDeviation", "Project",
+  "New", "Offset", "OffsetMesh", "OffsetSrf", "On", "Orient", "Orient3Pt", "Plan", "PlanarSrf", "PointDeviation", "Project",
   "Projection", "Pull", "RailRevolve", "Rebuild", "Render", "Rib", "ShrinkTrimmedSrf", "SimplifyCrv", "Slab",
   "Smooth", "Split", "SplitDisjointMesh", "Sweep1", "Sweep2", "Trim", "TweenCurves", "UnifyMeshNormals",
   "UnrollSrf", "Untrim", "View", "Weight",
@@ -3346,6 +3347,23 @@ export function executeGapFillR610Command(cmdLower: string, rawArgs: string, ctx
     case "moveface": return handleMoveFace(c);
     case "networksrf": return handleNetworkSrf(c);
     case "new": return handleNewCmd(c);
+    case "offset": {
+      const sources = ctx.selectedCurves ? asArray(ctx.selectedCurves) : c.selectedCurves();
+      const source = sources[0];
+      if (!source || sources.length !== 1 || c.selectedMeshes().length || c.selectedMeshIds().length ||
+          c.selectedCurveIds().some(id => id !== source.id) ||
+          c.hiddenCurveIds().includes(source.id ?? "") || c.lockedCurveIds().includes(source.id ?? "")) {
+        return done(c, "error", "Offset: preselect exactly one visible, unlocked open XY polyline.");
+      }
+      let result: ReturnType<typeof openOffset>;
+      try {
+        result = openOffset(source, c.raw);
+      } catch (error) {
+        return done(c, "error", "Offset: " + (error instanceof Error ? error.message : "invalid geometry."));
+      }
+      c.addCurves([{ ...result.curve, name: (source.name ?? "Polyline") + " (offset)" }], "Offset");
+      return done(c, "result", `Offset: ${Math.abs(result.distance)} m ${result.distance>0 ? "left" : "right"} along the polyline direction. Original kept.`);
+    }
     case "offsetmesh": return offsetHandler(c, "OffsetMesh");
     case "offsetsrf": return offsetHandler(c, "OffsetSrf");
     case "on": return handleOnCmd(c);
