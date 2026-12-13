@@ -1,14 +1,5 @@
-/*
- * Shared Rhino command-line input hygiene (Wave Q-19B).
- *
- * The command line is strictly English printable ASCII: CJK / IME
- * composition output and any other non-ASCII characters are stripped,
- * while every character a Rhino macro can contain — including the macro
- * separator `;`, quotes, `#` comments, backslashes and literal spaces
- * inside quoted arguments — survives untouched. CommandBar and its tests
- * share this module so the filter can never drift between call sites.
- */
-
+// Physical keys and command names use printable ASCII. Committed argument
+// text has a separate, context-aware path so literal object names survive.
 /** Characters REMOVED from command input: anything that is not printable
  *  English ASCII needed by Rhino commands/macros. */
 export const COMMAND_INPUT_FILTER = /[^A-Za-z0-9_.,=@:\-+/*?();!"'#\\ ]/g;
@@ -18,16 +9,44 @@ export function sanitizeCommandInput(raw: string): string {
   return raw.replace(COMMAND_INPUT_FILTER, "");
 }
 
+/** Filter committed text, not live IME events. The preceding caret context
+ * matters when pasting only the value after e.g. "SelName Name=". */
+export function sanitizeCommandLine(raw: string, prefix = ""): string {
+  if (!/[^\x00-\x7f]/.test(raw)) return sanitizeCommandInput(raw);
+  let started = false, args = false, escaped = false, quote = "", result = "";
+  const consume = (text: string, emit: boolean) => {
+    for (const ch of text) {
+      const ascii = ch.charCodeAt(0) < 128;
+      if (ascii ? !sanitizeCommandInput(ch) : !args || /[\p{C}\p{Z}]/u.test(ch)) continue;
+      if (emit) result += ch;
+      if (escaped) { escaped = false; continue; }
+      if (quote) {
+        if (ch === "\\") escaped = true;
+        else if (ch === quote) quote = "";
+      } else if (ch === ";") {
+        started = args = false;
+      } else if (ch === " ") {
+        args = started;
+      } else {
+        started = true;
+        if (ch === '"' || ch === "'") quote = ch;
+      }
+    }
+  };
+  consume(prefix, false);
+  consume(raw, true);
+  return result;
+}
+
 /**
  * Normalize pasted multi-line text for the command line: CRLF/CR/LF line
  * breaks become the Rhino macro separator `; `, repeated empty lines
- * collapse to a single separator, and the result is sanitized to the
- * English-printable set. A single trailing line break does not leave a
+ * collapse to a single separator, and command names remain ASCII. A single trailing line break does not leave a
  * dangling separator.
  */
-export function normalizePastedCommandText(raw: string): string {
+export function normalizePastedCommandText(raw: string, prefix = ""): string {
   const lines = raw.split(/\r\n|\r|\n/).filter((line) => line.trim().length > 0);
-  const joined = sanitizeCommandInput(lines.join("; "));
+  const joined = sanitizeCommandLine(lines.join("; "), prefix);
   const collapsed = joined.replace(/(\s*;\s*)+/g, "; ").trim();
   return collapsed.replace(/^;\s*/, "").replace(/\s*;$/, "");
 }
