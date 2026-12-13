@@ -2883,6 +2883,53 @@ mod tests {
     }
 
     #[test]
+    fn rotate_axis_preserves_rectangle_for_extrude() {
+        let graph = BlueprintGraph {
+            version: "1.0".to_string(),
+            name: "Rotate profile".to_string(),
+            description: String::new(),
+            nodes: vec![
+                node("event", "event.on_build", vec![]),
+                node("rect", "curve.rectangle", vec![
+                    ("width", PinValue::Float(4.0)),
+                    ("depth", PinValue::Float(2.0)),
+                    ("center", PinValue::Vec3(Vec3::zero())),
+                ]),
+                node("rot", "transform.rotate_axis", vec![
+                    ("axis", PinValue::Vec3(Vec3::new(0.0, 0.0, 2.0))),
+                    ("origin", PinValue::Vec3(Vec3::new(1.0, 2.0, 0.0))),
+                    ("angle_deg", PinValue::Float(90.0)),
+                ]),
+                node("wall", "solid.extrude", vec![
+                    ("direction", PinValue::Vec3(Vec3::new(0.0, 0.0, 3.0))),
+                    ("cap", PinValue::Bool(true)),
+                ]),
+                node("cp", "output.curve_preview", vec![]),
+                node("vp", "output.viewport", vec![]),
+            ],
+            wires: vec![
+                wire("a", "event", "exec", "vp", "exec"),
+                wire("b", "event", "exec", "cp", "exec"),
+                wire("c", "rect", "curve", "rot", "geometry"),
+                wire("d", "rot", "geometry", "wall", "curve"),
+                wire("e", "rot", "geometry", "cp", "curve"),
+                wire("f", "wall", "geometry", "vp", "geometry"),
+            ],
+        };
+        let out = evaluate_graph(&graph);
+        assert_no_errors(&out);
+        assert_eq!(out.curves.len(), 1);
+        assert_eq!(out.curves[0].kind, CurveKind::Rectangle);
+        assert!(out.curves[0].closed);
+        assert_vec_approx(out.curves[0].points[0], Vec3::new(4.0, -1.0, 0.0), 1e-9);
+        assert_eq!(out.meshes.len(), 1);
+        assert!(mesh_is_valid(&out.meshes[0]));
+        let bounds = out.meshes[0].bounding_box();
+        assert_vec_approx(bounds.min, Vec3::new(2.0, -1.0, 0.0), 1e-6);
+        assert_vec_approx(bounds.max, Vec3::new(4.0, 3.0, 3.0), 1e-6);
+    }
+
+    #[test]
     fn move_polymorphic_curve_rectangle_to_extrude_and_geometry_preserved() {
         // Curve case: Rectangle -> Move -> Extrude. The Move input pin is
         // catalogued as Geometry, but the wired value is a Curve, so Move
