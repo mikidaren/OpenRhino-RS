@@ -1,3 +1,4 @@
+import { copiedBlockPatch } from "./app/blockCopy";
 import { stageBlockMoves } from "./app/blockMove";
 import { captureCadSelection } from "./app/captureCadSelection";
 import { blockObjectAxis } from "./viewport/blockObjectAxis";
@@ -3186,9 +3187,9 @@ export default function App() {
         return;
       }
       const move = outcome.transformAction;
-      const placement = move?.kind === "move" && !move.copy && move.translate
+      const placement = (move?.kind === "move" || move?.kind === "copy") && move.translate
         ? prepareMove(move.targetIds, move.translate) : undefined;
-      if (placement && !placement.ok) { log("error", "Move: " + placement.error); return; }
+      if (placement && !placement.ok) { log("error", (move?.kind === "copy" ? "Copy: " : "Move: ") + placement.error); return; }
       const edit = outcome.fillet ?? outcome.chamfer;
       if (edit) {
         const kind = "arc" in edit ? "Fillet" : "Chamfer";
@@ -3412,7 +3413,9 @@ export default function App() {
           );
           commit(
             {
-              ...placement?.patch,
+              ...(copy
+                ? copiedBlockPatch(blockInstancesRef.current, placement, editable, baked.newIds, () => uid("blk"))
+                : placement?.patch),
               subdCages: stageAffineSubDCages(subdCagesRef.current, editable, baked.newIds, affine),
               sceneMeshes: baked.sceneMeshes,
               hiddenMeshIds: baked.hiddenMeshIds,
@@ -6956,9 +6959,9 @@ export default function App() {
             return;
           }
         }
-        const placement = name === "Move" && affine?.translate
+        const placement = (name === "Move" || name === "Copy") && affine?.translate
           ? prepareMove(sources.map(m => m.id), affine.translate) : undefined;
-        if (placement && !placement.ok) { log("error", "Move: " + placement.error); return; }
+        if (placement && !placement.ok) { log("error", name + ": " + placement.error); return; }
         const baked = bakeTransformed(sources, m => placement?.moved.get(m.id) ?? fn(m), mode);
         let nextCurves = [...sceneCurvesRef.current];
         const newCurveIds: string[] = [];
@@ -7009,7 +7012,9 @@ export default function App() {
           finalHiddenIds = Array.from(new Set([...finalHiddenIds, ...childBaked.hiddenMeshIds]));
         }
         commit({
-          ...placement?.patch,
+          ...(mode === "copy"
+            ? copiedBlockPatch(blockInstancesRef.current, placement, sources, baked.newIds, () => uid("blk"))
+            : placement?.patch),
           subdCages: affine ? stageAffineSubDCages(
             subdCagesRef.current, [...sources, ...childSources],
             [...baked.newIds, ...(childBaked?.newIds ?? [])], affine,
