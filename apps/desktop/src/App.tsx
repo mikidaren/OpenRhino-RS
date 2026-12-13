@@ -23,7 +23,8 @@ import { hasClosedSubDCage } from "./app/subDClosure";
 import { copiedArchProps } from "./app/copiedArchProps";
 import { stageAffineSubDCages } from "./app/affineSubDCages";
 import { useLoftSubD } from "./rhino/useLoftSubD";
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChunkSuspense as Suspense, endColdStart } from "./app/chunkRecovery";
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import {
   Activity,
@@ -1159,6 +1160,7 @@ export default function App() {
 
   const commit = useCallback(
     (patch: Partial<DocSnapshot>, record = true) => {
+      endColdStart();
       const nextOwners = patch.blockInstances && blockMemberIndex(patch.blockInstances);
       if (record) pushHistory();
       blockRevision.current++;
@@ -4384,6 +4386,7 @@ export default function App() {
   /** Restore a deserialized v2 (or migrated v1) project into the document. */
   const applyOpenRhinoProject = useCallback(
     async (raw: string | OpenRhinoProjectFile, sourceName?: string): Promise<boolean> => {
+      endColdStart();
       let res: Awaited<ReturnType<typeof import("./core/projectIO").deserializeOpenRhinoProject>>;
       try {
         // Only the built-in factory supplies a typed object. External files always go through projectIO.
