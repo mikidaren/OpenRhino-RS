@@ -264,6 +264,7 @@ import {
   rgbCss,
   uid,
 } from "./app/sceneHelpers";
+import { SubDRegionSession } from "./app/subdRegionSession";
 import { SubDChainSession } from "./app/subdChainSession";
 import { hasNativeFillOptions, isNativeSubDEdit, isSoftCreaseEdit, stageNativeSubDEdit } from "./app/nativeSubDEdit";
 const ShortcutsPanel = lazy(() => import("./app/ShortcutsPanel"));
@@ -576,7 +577,7 @@ export default function App() {
   const nativeSubDSelectionRef = useRef<SubObjectSelection[]>([]);
   const [softCreasePreview,setSoftCreasePreview] = useState<TriMeshData[] | null>(null);
   const softCreaseAbort = useRef<AbortController | null>(null);
-  const chainRef = useRef<SubDChainSession | null>(null);
+  const chainRef = useRef<SubDChainSession | SubDRegionSession | null>(null);
   const subDPostSelectRef = useRef<ParsedCommand | null>(null);
   const syncNativeSubDSelection = useCallback((items:SubObjectSelection[])=>{
     nativeSubDSelectionRef.current=items;setNativeSubDSelection(items);
@@ -2681,6 +2682,13 @@ export default function App() {
   const handleSelectSubObject = useCallback(
     (sub: SubObjectSelection | null, subtract = false, ctrl = false) => {
       const chain = chainRef.current;
+      if (chain instanceof SubDRegionSession) {
+        if (sub?.controlComponent?.kind!=="face") return;
+        const error = chain.pick(sub,liveChainCage);
+        if (error) { log("info",error); return; }
+        syncNativeSubDSelection(chain.selection("preview",liveChainCage));
+        return;
+      }
       if (chain) {
         if (sub?.controlComponent?.kind!=="edge") return;
         const error = chain.pick(sub.meshId,sub.controlComponent.vertices,subtract || ctrl,liveChainCage);
@@ -4245,6 +4253,17 @@ export default function App() {
       if (chainRef.current && !/^(?:save|saveas)$/i.test(name)) {
         if (name.toLowerCase()==="enter") { finishChain("accept"); return; }
         finishChain("cancel");
+      }
+      if (name==="SelFacesToBoundary") {
+        if (subDPostSelectRef.current && pendingKind!=="face") {
+          log("info","Finish the current component selection first."); return;
+        }
+        const region=SubDRegionSession.start(nativeSubDSelectionRef.current,liveChainCage);
+        if (typeof region==="string") { log("info",name+": "+region); return; }
+        chainRef.current=region;
+        setSubDPostSelectKind("face");
+        log("info",name+": pick faces inside regions to add. Enter accepts; Esc restores the boundary.");
+        return;
       }
       if (name==="SelEdgeLoop" || name==="SelEdgeRing" || name==="SelFaceLoop") {
         const mode = name==="SelFaceLoop" ? "face" : name==="SelEdgeLoop" ? "loop" : "ring";
