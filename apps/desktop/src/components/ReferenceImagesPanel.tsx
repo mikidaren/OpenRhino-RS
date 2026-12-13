@@ -23,6 +23,14 @@ function referenceSpan(image: ReferenceImage, a: Pixel, b: Pixel): number {
 export function calibrateReference(image: ReferenceImage, a: Pixel, b: Pixel, distance: number, anchor?: readonly [number, number]): ReferenceImage | null {
   const span = referenceSpan(image, a, b);
   const scale = distance / span;
+  return placeReference(image, a, scale, anchor);
+}
+
+export function translateReference(image: ReferenceImage, mark: Pixel, target: readonly [number, number]) {
+  return placeReference(image, mark, 1, target);
+}
+
+function placeReference(image: ReferenceImage, a: Pixel, scale: number, anchor?: readonly [number, number]): ReferenceImage | null {
   const width = image.width * scale;
   const height = image.height * scale;
   if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1e-6 || height < 1e-6 || width > 1e6 || height > 1e6) return null;
@@ -67,7 +75,9 @@ function ReferenceEditor({ image, zh, onChange, onRemove, onTrace }: {
   image: ReferenceImage; zh: boolean; onChange: Props["onChange"]; onRemove: Props["onRemove"]; onTrace: Props["onTrace"];
 }) {
   const tx = (cn: string, en: string) => zh ? cn : en;
-  const [picking, setPicking] = useState(false);
+  const [mode, setMode] = useState<"scale" | "move" | null>(null);
+  const picking = mode !== null;
+  const move = mode === "move";
   const [marks, setMarks] = useState<Pixel[]>([]);
   const [distance, setDistance] = useState("");
   const [zoom, setZoom] = useState(1);
@@ -75,10 +85,13 @@ function ReferenceEditor({ image, zh, onChange, onRemove, onTrace }: {
   const [register, setRegister] = useState(false);
   const [datum, setDatum] = useState(["0", "0"]);
   const axes = image.plane === "top" ? ["X", "Y"] : image.plane === "front" ? ["X", "Z"] : ["Y", "Z"];
-  const begin = () => { setRegister(false); setDatum(["0", "0"]); setPicking(!picking); setMarks([]); setDistance(""); setError(false); };
+  const begin = (next: typeof mode) => {
+    setRegister(false); setDatum(next === "move" ? ["", ""] : ["0", "0"]);
+    setMode(next); setMarks([]); setDistance(""); setError(false);
+  };
   return <>
     <div className="ref-row">
-      <label>{tx("平面", "Plane")} <select value={image.plane} onChange={e => { setRegister(false); setDatum(["0", "0"]); setMarks([]); setDistance(""); onChange({ ...image, plane: e.target.value as ReferenceImagePlane }); }}>
+      <label>{tx("平面", "Plane")} <select value={image.plane} onChange={e => { begin(mode); onChange({ ...image, plane: e.target.value as ReferenceImagePlane }); }}>
         <option value="top">{tx("顶视 XY", "Top XY")}</option>
         <option value="front">{tx("前视 XZ", "Front XZ")}</option>
         <option value="right">{tx("右视 YZ", "Right YZ")}</option>
@@ -89,7 +102,7 @@ function ReferenceEditor({ image, zh, onChange, onRemove, onTrace }: {
       <label><input type="checkbox" checked={image.visible} onChange={e => onChange({ ...image, visible: e.target.checked })} /> {tx("显示", "Visible")}</label>
       <label>{tx("不透明度", "Opacity")} <input type="range" min="0" max="1" step="0.05" value={image.opacity} onChange={e => onChange({ ...image, opacity: Number(e.target.value) })} /></label>
     </div>
-    <label><input type="checkbox" checked={Boolean(image.flipHorizontal)} onChange={e => { onChange({ ...image, flipHorizontal: e.target.checked }); setMarks([]); setDistance(""); }} /> {tx("水平翻转", "Flip horizontally")}</label>
+    <label><input type="checkbox" checked={Boolean(image.flipHorizontal)} onChange={e => { onChange({ ...image, flipHorizontal: e.target.checked }); begin(mode); }} /> {tx("水平翻转", "Flip horizontally")}</label>
     <fieldset>
       <legend>{tx("底图中心坐标（米）", "Reference center (m)")}</legend>
       {(["x", "y", "z"] as const).map(axis => <label key={axis}>{axis.toUpperCase()}
@@ -100,7 +113,12 @@ function ReferenceEditor({ image, zh, onChange, onRemove, onTrace }: {
     </fieldset>
     <div className="ref-row">
       <span>{tx("图宽", "Width")} {Number(image.width.toFixed(3))} m</span>
-      <button type="button" onClick={begin}>{picking ? tx("取消定标", "Cancel calibration") : tx("两点定标", "Calibrate from two points")}</button>
+      {picking
+        ? <button type="button" onClick={() => begin(null)}>{move ? tx("取消平移", "Cancel move") : tx("取消定标", "Cancel calibration")}</button>
+        : <>
+          <button type="button" onClick={() => begin("scale")}>{tx("两点定标", "Calibrate from two points")}</button>
+          <button type="button" onClick={() => begin("move")}>{tx("仅平移", "Move only")}</button>
+        </>}
     </div>
     {picking && <div className="ref-calibrate" onLoad={e => {
       // A short viewport can put the entire calibration image below the fold.
@@ -121,7 +139,7 @@ function ReferenceEditor({ image, zh, onChange, onRemove, onTrace }: {
         }
       }
     }}>
-      <p>{tx("点选已知长度的两端。没有标尺或已知尺寸？取消定标，保留当前坐标和尺寸。", "Pick both ends of a known length. No scale or known dimension? Cancel to keep current coordinates and size.")}</p>
+      <p>{move ? tx("点选一个锚点，输入目标坐标。只平移，不改变比例、翻转或法向位置。", "Pick one anchor and enter its destination. Scale, flip and plane offset stay fixed.") : tx("点选已知长度的两端。没有标尺或已知尺寸？取消定标，保留当前坐标和尺寸。", "Pick both ends of a known length. No scale or known dimension? Cancel to keep current coordinates and size.")}</p>
       <label>{tx("放大预览", "Preview zoom")} <input type="range" min="1" max="6" step="1" value={zoom} onChange={e => setZoom(Number(e.target.value))} /> {zoom}×</label>
       <div className="ref-preview-scroll">
       <div className="ref-preview" style={{ width: zoom * 100 + "%" }}>
@@ -130,7 +148,7 @@ function ReferenceEditor({ image, zh, onChange, onRemove, onTrace }: {
           const u = (e.clientX - rect.left) / rect.width;
           const mark = { u: image.flipHorizontal ? 1 - u : u, v: (e.clientY - rect.top) / rect.height };
           if (marks.length >= 2) setDistance("");
-          setMarks(m => m.length >= 2 ? [mark] : [...m, mark]);
+          setMarks(m => move || m.length >= 2 ? [mark] : [...m, mark]);
           setError(false);
         }} />
         {marks.map((mark, i) => <span key={i} style={{ left: (image.flipHorizontal ? 1 - mark.u : mark.u) * 100 + "%", top: mark.v * 100 + "%" }}>{i + 1}</span>)}
@@ -141,9 +159,9 @@ function ReferenceEditor({ image, zh, onChange, onRemove, onTrace }: {
         {tx("按当前底图尺寸量取图面直线距离。仅取点不会改图，点击应用才会定标。",
           "Straight-line distance at the current sheet size. Picking does not change the image. Apply to calibrate.")}
       </p>}
-      <label><input type="checkbox" checked={register} onChange={e => { setRegister(e.target.checked); setError(false); }} />
-        {tx("将第 1 点对齐到指定坐标", "Align mark 1 to drawing coordinates")}</label>
-      {register && <fieldset>
+      {!move && <label><input type="checkbox" checked={register} onChange={e => { setRegister(e.target.checked); setError(false); }} />
+        {tx("将第 1 点对齐到指定坐标", "Align mark 1 to drawing coordinates")}</label>}
+      {(move || register) && <fieldset>
         <legend>{tx("第 1 点坐标（米），不改变底图所在平面", "Mark 1 (m), plane offset unchanged")}</legend>
         {axes.map((axis, i) => <label key={axis}>{axis}
           <input type="number" step="any" value={datum[i]} onChange={e => {
@@ -153,17 +171,22 @@ function ReferenceEditor({ image, zh, onChange, onRemove, onTrace }: {
           }} />
         </label>)}
       </fieldset>}
-      <div className="ref-row">
+      {move ? <button type="button" disabled={marks.length !== 1 || datum.some(n => !n.trim())} onClick={() => {
+        const reference = translateReference(image, marks[0], [Number(datum[0]), Number(datum[1])]);
+        if (!reference) { setError(true); return; }
+        onChange(reference);
+        begin(null);
+      }}>{tx("应用平移", "Apply move")}</button> : <div className="ref-row">
         <label>{tx("实际长度（米）", "Known length (m)")} <input type="number" min="0" step="any" value={distance} onChange={e => setDistance(e.target.value)} /></label>
         <button type="button" disabled={marks.length !== 2 || !(Number(distance) > 0) || (register && datum.some(n => !n.trim()))} onClick={() => {
           const reference = calibrateReference(image, marks[0], marks[1], Number(distance),
             register ? [Number(datum[0]), Number(datum[1])] : undefined);
           if (!reference) { setError(true); return; }
           onChange(reference);
-          setPicking(false);
+          begin(null);
         }}>{tx("应用", "Apply")}</button>
-      </div>
-      {error && <p role="alert">{tx("请检查两点间距、实际长度和坐标范围。", "Check point spacing, known length and coordinate limits.")}</p>}
+      </div>}
+      {error && <p role="alert">{move ? tx("请检查目标坐标范围。", "Check destination coordinates.") : tx("请检查两点间距、实际长度和坐标范围。", "Check point spacing, known length and coordinate limits.")}</p>}
     </div>}
     <div className="ref-row">
       <small>{tx("底图已锁定，不会随模型选中。", "Locked (not selectable as geometry).")}</small>
