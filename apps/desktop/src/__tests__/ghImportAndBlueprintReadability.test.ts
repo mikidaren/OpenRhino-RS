@@ -950,6 +950,30 @@ function binaryGhFixture(): Uint8Array {
 }
 
 describe("ghImport binary GH_Archive chunks", () => {
+  it("never promotes an empty geometry parameter nicknamed Box to a solid", () => {
+    for (const name of ["Mesh", "Brep", "Surface", "Geometry"]) {
+      const xml = ghx(`<Object><Container>${itemsXml([
+        ["InstanceGuid", G_BOX], ["Name", name], ["NickName", "Box"],
+      ])}</Container></Object>`);
+      const bytes: number[] = [];
+      encodeChunk(bytes, {name:"DefinitionObjects", index:-1, items:[], chunks:[{
+        name:"Object", index:0, chunks:[], items:[
+          {kind:"guid", name:"InstanceGuid", byte:0x33},
+          {kind:"string", name:"Name", value:name},
+          {kind:"string", name:"NickName", value:"Box"},
+          {kind:"guid", name:"ReferenceID", byte:0x99},
+        ],
+      }]});
+      for (const result of [parseGhxString(xml), parseGhBytesSync(Uint8Array.from(bytes))]) {
+        expect(result.graph.nodes.find(n => n.id === G_BOX)?.kind).toBe("gh.unmapped");
+        expect(nodeByKind(result.graph, "output.viewport")).toBeUndefined();
+        expect(result.warnings.some(w => w.includes("Rhino") && w.includes(G_BOX))).toBe(true);
+      }
+    }
+    // Explicit component type wins over a user-edited display name.
+    expect(nodeByKind(parseGhxString(ghx(boxObject(G_BOX, { name: "Mesh" }))).graph, "solid.box")).toBeDefined();
+  });
+
   it("keeps a binary GH Curve ReferenceID unresolved instead of drawing a sample", () => {
     const bytes: number[] = [];
     encodeChunk(bytes, {name:"DefinitionObjects",index:-1,items:[],chunks:[{

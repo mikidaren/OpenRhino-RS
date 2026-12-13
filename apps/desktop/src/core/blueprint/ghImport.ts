@@ -1199,6 +1199,14 @@ function chooseKind(
   ].filter((c) => c.trim() !== "");
   for (const candidate of candidates) {
     const nk = normKey(candidate);
+    // Unsupported parameter identity outranks a display nickname such as
+    // "Box". Keep the original node instead of synthesizing a primitive.
+    if (/^(?:gh)?(?:param)?(?:mesh|brep|surface|geometry)$/.test(nk)) {
+      return {
+        kind: GH_UNMAPPED_KIND, mapped: false,
+        reason: "No geometry imported. External Rhino object IDs cannot be resolved here; reconnect a supported source.",
+      };
+    }
     // Serialized Grasshopper class names carry a "GH_" prefix
     // (e.g. "GH_NumberSlider", "GH_Box") — match those too.
     const variants =
