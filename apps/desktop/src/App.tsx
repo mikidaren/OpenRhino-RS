@@ -3619,10 +3619,19 @@ export default function App() {
         log("error", `Export${kind.toUpperCase()}: no matching document mesh. Select a mesh or bake previews first.`);
         return;
       }
-      const scope = kind === "dxf" ? dxfScope(sceneMeshesRef.current, sceneCurvesRef.current,
+      // Sheets show the whole visible document regardless of selection. Pass
+      // no selection or locks so the visibility filter includes locked objects.
+      const sheet = kind === "svg" || kind === "pdf";
+      const scope = sheet ? dxfScope(sceneMeshesRef.current, sceneCurvesRef.current,
+        deletedMeshIdsRef.current, [], [], "auto", hiddenMeshIdsRef.current, [], [], hiddenCurveIdsRef.current)
+        : kind === "dxf" ? dxfScope(sceneMeshesRef.current, sceneCurvesRef.current,
         deletedMeshIdsRef.current, selectedMeshIdsRef.current, selectedCurveIdsRef.current,
         dxfMode, hiddenMeshIdsRef.current, lockedMeshIdsRef.current,
         [...hiddenCurveIdsRef.current, ...lockedCurveIdsRef.current], hiddenCurveIdsRef.current) : triangleScope;
+      if (sheet && (!scope || (!scope.meshes.length && !scope.curves.length))) {
+        log("error", `Export${kind.toUpperCase()}: no visible document geometry. Show objects or bake previews first.`);
+        return;
+      }
       if (scope === null) { log("error", "ExportDXF: no selected document geometry. Bake previews first."); return; }
       if (scope && !scope.meshes.length && !scope.curves.length) {
         log("error", "ExportDXF: no document geometry. Bake previews first."); return;
@@ -3682,7 +3691,7 @@ export default function App() {
         log(
           "result",
           `Exported ${kind === "3dm" ? tomo3dmLabel : kind.toUpperCase()} → ${path} (${meshes.length} mesh(es), ${curves.length} curve(s)` +
-            `${scope ? (scope.selectedOnly ? ", document selection only" : ", document only, no previews") : selected.length > 0 ? ", selection only" : ""}).`,
+            `${sheet ? ", all visible document geometry including locked objects, no previews" : scope ? (scope.selectedOnly ? ", document selection only" : ", document only, no previews") : selected.length > 0 ? ", selection only" : ""}).`,
         );
       } catch (e) {
         log("error", `Export ${kind === "3dm" ? tomo3dmLabel : kind.toUpperCase()} failed: ${e instanceof Error ? e.message : String(e)}`);
