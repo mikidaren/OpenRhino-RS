@@ -389,6 +389,11 @@ export interface InteractivePreview {
 }
 
 export interface InteractiveSessionState {
+  /** Session-only adapter: the Move tool owns points, the cage owns geometry. */
+  componentMove?: {
+    preview: (translate: [number, number, number]) => TriMeshData[];
+    finish: (translate: [number, number, number]) => void;
+  };
   commandName: string;
   stepIndex: number;
   prompt: string;
