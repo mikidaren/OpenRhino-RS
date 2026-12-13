@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { Check, ChevronDown, ChevronUp, History, Terminal, Trash2, X } from "lucide-react";
 import type { CommandLogEntry, InteractiveSessionState } from "../types/blueprint";
@@ -12,6 +12,7 @@ import {
   normalizePastedCommandText,
   sanitizeCommandInput,
 } from "../rhino/commandInputSanitize";
+import { commandPhysicalText, isCommandImeKey } from "../rhino/commandPhysicalKeys";
 import { t } from "../i18n/index";
 import type { AppLanguage } from "../i18n/index";
 
@@ -87,6 +88,14 @@ const iconBtnStyle: CSSProperties = {
   color: "var(--text-2)",
 };
 
+// A readonly text surface on Windows has selection and focus, but no IME
+// edit context. Command keystrokes are applied explicitly instead of racing
+// the browser's native composition buffer. Other platforms keep native input
+// (including mobile soft keyboards and accessibility input).
+const usesWindowsCommandKeys = () =>
+  typeof navigator !== "undefined" &&
+  (/^Win/i.test(navigator.platform) || /Windows NT/i.test(navigator.userAgent));
+
 const INTERACTIVE_HINT =
   "Click in 3D viewport · Type value or x,y · RMB/Enter finish · Esc cancel";
 
@@ -114,6 +123,7 @@ export default function CommandBar({
   const tr = (key: string, fallback?: string): string => t(lang, key, fallback);
 
   const [value, setValue] = useState("");
+  const windowsCommandKeys = usesWindowsCommandKeys();
   const [expanded, setExpanded] = useState(false);
   const [highlight, setHighlight] = useState(-1);
   const [dismissed, setDismissed] = useState(false);
@@ -129,9 +139,30 @@ export default function CommandBar({
   const prevPromptRef = useRef<ActivePromptState | null>(null);
   const prevInteractiveRef = useRef<InteractiveSessionState | null>(null);
   const historyDraftRef = useRef("");
+  const nextCaretRef = useRef<number | null>(null);
 
-  // Global "type anywhere to command": focus immediately and seed keystrokes.
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const caret = nextCaretRef.current;
+    nextCaretRef.current = null;
+    if (caret !== null) inputRef.current?.setSelectionRange(caret, caret);
+  }, [value]);
+
+  const replaceCommandRange = (el: HTMLInputElement, start: number, end: number, text: string) => {
+    const next = value.slice(0, start) + text + value.slice(end);
+    const caret = start + text.length;
+    if (next === value) {
+      el.setSelectionRange(caret, caret);
+    } else {
+      nextCaretRef.current = caret;
+      setValue(next);
+    }
+    setHighlight(-1);
+    setDismissed(false);
+    setHistoryIndex(null);
+  };
+
+  // Global "type anywhere to command": focus and seed before the next key.
+  useLayoutEffect(() => {
     if (!focusRequest || focusRequest.seq === lastFocusSeq.current) return;
     lastFocusSeq.current = focusRequest.seq;
     if (focusRequest.seedText !== undefined) {
@@ -144,11 +175,9 @@ export default function CommandBar({
     if (!el) return;
     el.focus();
     if (focusRequest.seedText !== undefined) {
-      try {
-        el.setSelectionRange(el.value.length, el.value.length);
-      } catch {
-        // Seeded text may not support selection in every embedding; focus is enough.
-      }
+      const seed = sanitizeCommandInput(focusRequest.seedText);
+      if (el.value === seed) el.setSelectionRange(seed.length, seed.length);
+      else nextCaretRef.current = seed.length;
     }
   }, [focusRequest]);
 
@@ -320,21 +349,9 @@ export default function CommandBar({
       isInsideUnclosedQuote(value, caretPos ?? undefined) ||
       value.trimEnd().endsWith(";")
     ) {
-      const el = e.currentTarget ?? inputRef.current;
-      const start = typeof caretPos === "number" ? caretPos : value.length;
-      const end = el?.selectionEnd ?? start;
-      setValue(sanitizeCommandInput(value.slice(0, start) + " " + value.slice(end)));
-      setHighlight(-1);
-      setDismissed(false);
-      setHistoryIndex(null);
-      queueMicrotask(() => {
-        try {
-          el?.focus();
-          el?.setSelectionRange(start + 1, start + 1);
-        } catch {
-          el?.focus();
-        }
-      });
+      const el = e.currentTarget;
+      const start = caretPos ?? value.length;
+      replaceCommandRange(el, start, el.selectionEnd ?? start, " ");
       return;
     }
     if (interactiveSession) {
@@ -384,61 +401,6 @@ export default function CommandBar({
     run(text);
   };
 
-  // Clear a stuck IME composition buffer (blur + refocus on a microtask).
-  const resetImeComposition = () => {
-    const el = inputRef.current;
-    if (!el) return;
-    const pos = typeof el.selectionStart === "number" ? el.selectionStart : el.value.length;
-    el.blur();
-    queueMicrotask(() => {
-      el.focus();
-      try {
-        el.setSelectionRange(pos, pos);
-      } catch {
-        el.focus();
-      }
-    });
-  };
-
-  const appendAsciiAtCaret = (ch: string) => {
-    const clean = sanitizeCommandInput(ch);
-    if (!clean) return;
-    const el = inputRef.current;
-    if (el && typeof el.selectionStart === "number") {
-      const start = el.selectionStart;
-      const end = el.selectionEnd ?? start;
-      setValue(sanitizeCommandInput(value.slice(0, start) + clean + value.slice(end)));
-      setHighlight(-1);
-      setDismissed(false);
-      setHistoryIndex(null);
-      queueMicrotask(() => {
-        try {
-          el.focus();
-          el.setSelectionRange(start + clean.length, start + clean.length);
-        } catch {
-          el.focus();
-        }
-      });
-      return;
-    }
-    setValue((prev) => sanitizeCommandInput(prev + clean));
-  };
-
-  const deleteCharBeforeCaret = () => {
-    const el = inputRef.current;
-    if (el && typeof el.selectionStart === "number") {
-      const start = el.selectionStart;
-      const end = el.selectionEnd ?? start;
-      if (end > start) {
-        setValue(sanitizeCommandInput(value.slice(0, start) + value.slice(end)));
-      } else if (start > 0) {
-        setValue(sanitizeCommandInput(value.slice(0, start - 1) + value.slice(start)));
-      }
-      return;
-    }
-    setValue((prev) => sanitizeCommandInput(prev.slice(0, -1)));
-  };
-
   // Rhino 9 Tab ergonomics: Tab on an empty idle command line toggles
   // SubD Smooth <-> Box without losing focus; Tab with text completes the
   // highlighted autocomplete suggestion. Tab never moves focus away.
@@ -460,98 +422,44 @@ export default function CommandBar({
     }
   };
 
-  // Chinese IME active (`e.key === "Process"` / `e.isComposing`): translate
-  // the physical `e.code` straight to ASCII, or execute Space/Enter/Esc now.
-  const handleImePhysicalKey = (e: React.KeyboardEvent<HTMLInputElement>): boolean => {
-    const code = e.code;
-    if (code === "Tab") {
-      handleTab(e);
-      return true;
-    }
-    if (code === "Space") {
-      e.preventDefault();
-      resetImeComposition();
-      handleSpace(e);
-      return true;
-    }
-    if (code === "Enter" || code === "NumpadEnter") {
-      e.preventDefault();
-      resetImeComposition();
-      submitCurrent();
-      return true;
-    }
-    if (code === "Escape") {
-      e.preventDefault();
-      resetImeComposition();
-      handleEscape();
-      return true;
-    }
-    if (code === "Backspace") {
-      e.preventDefault();
-      deleteCharBeforeCaret();
-      resetImeComposition();
-      return true;
-    }
-    let ch: string | null = null;
-    if (/^Key[A-Z]$/.test(code)) {
-      const letter = code.slice(3);
-      ch = e.shiftKey ? letter : letter.toLowerCase();
-    } else if (code === "Digit1" && e.shiftKey) {
-      ch = "!";
-    } else if (/^Digit[0-9]$/.test(code)) {
-      ch = code.slice(5);
-    } else if (code === "Minus") ch = "-";
-    else if (code === "Equal") ch = "=";
-    else if (code === "Comma") ch = ",";
-    else if (code === "Period") ch = ".";
-    else if (code === "Slash") ch = "/";
-    else if (code === "Semicolon") ch = e.shiftKey ? ":" : ";";
-    else if (code === "Quote") ch = e.shiftKey ? '"' : "'";
-    if (ch) {
-      e.preventDefault();
-      appendAsciiAtCaret(ch);
-      resetImeComposition();
-      return true;
-    }
-    return false;
-  };
-
   const onInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (disabled) return;
+    const ime = isCommandImeKey(e.nativeEvent);
+    // While a native editable input is composing, Enter/Space/Esc belong to
+    // the IME. In the Windows English field those keys go to the CAD command.
+    if (ime && !windowsCommandKeys) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const key = ime ? e.code : e.key;
 
-    // Windows Chinese IME: physical e.code drives ASCII input directly.
-    if (e.nativeEvent.isComposing || e.key === "Process") {
-      if (handleImePhysicalKey(e)) return;
-      if (e.key === "Process") {
-        e.preventDefault();
-        const cleaned = sanitizeCommandInput(e.currentTarget.value);
-        if (cleaned !== e.currentTarget.value) {
-          e.currentTarget.value = cleaned;
-          setValue(cleaned);
-        }
-        resetImeComposition();
-        return;
-      }
+    if (windowsCommandKeys && (key === "Backspace" || key === "Delete")) {
+      e.preventDefault();
+      const el = e.currentTarget;
+      const start = el.selectionStart ?? value.length;
+      const end = el.selectionEnd ?? start;
+      if (start !== end) replaceCommandRange(el, start, end, "");
+      else if (key === "Backspace" && start > 0) replaceCommandRange(el, start - 1, end, "");
+      else if (key === "Delete" && end < value.length) replaceCommandRange(el, start, end + 1, "");
+      return;
     }
 
-    if (e.key === "Escape") {
+    if (key === "Escape") {
       e.preventDefault();
       handleEscape();
       return;
     }
 
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    if (key === "ArrowDown" || key === "ArrowUp") {
       if (!hasInteractive && showSuggestions && suggestions.length > 0) {
         e.preventDefault();
         setHighlight((prev) => {
-          if (e.key === "ArrowDown") return prev < 0 ? 0 : (prev + 1) % suggestions.length;
+          if (key === "ArrowDown") return prev < 0 ? 0 : (prev + 1) % suggestions.length;
           return prev < 0 ? suggestions.length - 1 : (prev - 1 + suggestions.length) % suggestions.length;
         });
         return;
       }
       e.preventDefault();
       if (typedHistory.length === 0) return;
-      if (e.key === "ArrowUp") {
+      if (key === "ArrowUp") {
         if (historyIndex === null) historyDraftRef.current = value;
         const next = historyIndex === null ? 0 : Math.min(typedHistory.length - 1, historyIndex + 1);
         setHistoryIndex(next);
@@ -573,14 +481,14 @@ export default function CommandBar({
       return;
     }
 
-    if (e.key === "Tab") {
+    if (key === "Tab") {
       handleTab(e);
       return;
     }
 
     // Right-arrow / End accepts the inline ghost completion.
     if (
-      (e.key === "ArrowRight" || e.key === "End") &&
+      (key === "ArrowRight" || key === "End") &&
       ghostSuffix &&
       !hasInteractive &&
       !activePrompt &&
@@ -594,15 +502,26 @@ export default function CommandBar({
       return;
     }
 
-    if (e.key === " " || e.key === "Spacebar" || e.code === "Space") {
+    if (key === " " || key === "Spacebar" || e.code === "Space") {
       e.preventDefault();
       handleSpace(e);
       return;
     }
 
-    if (e.key === "Enter" || e.code === "NumpadEnter") {
+    if (key === "Enter" || e.code === "NumpadEnter") {
       e.preventDefault();
       submitCurrent();
+      return;
+    }
+
+    if (windowsCommandKeys) {
+      const text = commandPhysicalText(e.nativeEvent);
+      if (text) {
+        e.preventDefault();
+        const el = e.currentTarget;
+        const start = el.selectionStart ?? value.length;
+        replaceCommandRange(el, start, el.selectionEnd ?? start, text);
+      }
     }
   };
 
@@ -910,57 +829,38 @@ export default function CommandBar({
             className="command-bar__input"
             value={value}
             disabled={disabled}
+            readOnly={windowsCommandKeys}
             onChange={(e) => {
+              if (windowsCommandKeys || (e.nativeEvent as InputEvent).isComposing) return;
               setValue(sanitizeCommandInput(e.target.value));
               setHighlight(-1);
               setDismissed(false);
               setHistoryIndex(null);
             }}
+            onCompositionEnd={(e) => {
+              if (!windowsCommandKeys) setValue(sanitizeCommandInput(e.currentTarget.value));
+            }}
             onPaste={(e) => {
-              const pasted = e.clipboardData.getData("text");
-              if (!/[\r\n]/.test(pasted)) return;
+              const pasted = e.clipboardData.getData("text/plain");
+              if (!windowsCommandKeys && !/[\r\n]/.test(pasted)) return;
+              if (!pasted) return;
               e.preventDefault();
-              const normalized = normalizePastedCommandText(pasted);
               const el = e.currentTarget;
               const start = el.selectionStart ?? value.length;
+              const normalized = /[\r\n]/.test(pasted)
+                ? normalizePastedCommandText(pasted)
+                : sanitizeCommandInput(pasted);
+              if (normalized) replaceCommandRange(el, start, el.selectionEnd ?? start, normalized);
+            }}
+            onCut={(e) => {
+              if (!windowsCommandKeys) return;
+              const el = e.currentTarget;
+              const start = el.selectionStart ?? 0;
               const end = el.selectionEnd ?? start;
-              setValue(sanitizeCommandInput(value.slice(0, start) + normalized + value.slice(end)));
-              setHighlight(-1);
-              setDismissed(false);
-              setHistoryIndex(null);
-              queueMicrotask(() => {
-                try {
-                  el.focus();
-                  el.setSelectionRange(start + normalized.length, start + normalized.length);
-                } catch {
-                  el.focus();
-                }
-              });
-            }}
-            onCompositionStart={(e) => {
-              const cleaned = sanitizeCommandInput(e.currentTarget.value);
-              if (cleaned !== e.currentTarget.value) {
-                e.currentTarget.value = cleaned;
-                setValue(cleaned);
-                resetImeComposition();
-              }
-            }}
-            onCompositionUpdate={(e) => {
-              const cleaned = sanitizeCommandInput(e.currentTarget.value);
-              if (cleaned !== e.currentTarget.value) {
-                e.currentTarget.value = cleaned;
-                setValue(cleaned);
-              }
-            }}
-            onCompositionEnd={(e) => {
-              const cleaned = sanitizeCommandInput(e.currentTarget.value);
-              const hadNonAscii =
-                cleaned !== e.currentTarget.value || /[^\x00-\x7F]/.test(e.data ?? "");
-              if (cleaned !== e.currentTarget.value) {
-                e.currentTarget.value = cleaned;
-              }
-              setValue(cleaned);
-              if (hadNonAscii) resetImeComposition();
+              if (start === end) return;
+              e.preventDefault();
+              e.clipboardData.setData("text/plain", value.slice(start, end));
+              replaceCommandRange(el, start, end, "");
             }}
             onKeyDown={onInputKeyDown}
             placeholder={

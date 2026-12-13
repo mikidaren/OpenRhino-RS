@@ -38,7 +38,9 @@ import {
   formatSolarTime,
 } from "./rhino/sunStudy";
 import type { SunStudyState } from "./rhino/sunStudy";
+import { flushSync } from "react-dom";
 import CommandBar from "./components/CommandBar";
+import { commandPhysicalText, isCommandImeKey } from "./rhino/commandPhysicalKeys";
 import type { ActivePromptState } from "./components/CommandBar";
 const MiddleMousePopup = lazy(() => import("./components/MiddleMousePopup"));
 import { RhinoLeftSidebar, RhinoTopToolbar } from "./components/RhinoToolbars";
@@ -10456,7 +10458,8 @@ export default function App() {
   }, [commit, curveTransform, log, uniqueCurveName, uniqueMeshName]);
 
   const focusCommandBar = useCallback((seed: string) => {
-    setFocusRequest((prev) => ({ seq: (prev?.seq ?? 0) + 1, seedText: seed }));
+    // Complete the first-key handoff before the next physical key arrives.
+    flushSync(() => setFocusRequest((prev) => ({ seq: (prev?.seq ?? 0) + 1, seedText: seed })));
   }, []);
 
   const handleEscape = useCallback(() => {
@@ -10551,76 +10554,10 @@ export default function App() {
         tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable === true;
       const key = e.key;
 
-      if (interactiveSessionRef.current) {
-        if ((key === "Process" || e.isComposing) && !e.ctrlKey && !e.metaKey && !e.altKey) {
-          const code = e.code || "";
-          const ascii = /^Key[A-Z]$/.test(code)
-            ? code.slice(3).toLowerCase()
-            : /^Digit[0-9]$/.test(code)
-              ? code.slice(5)
-              : code === "Minus" ? "-"
-              : code === "Equal" ? "="
-              : code === "Comma" ? ","
-              : code === "Period" ? "."
-              : code === "Slash" ? "/"
-              : code === "Space" ? " "
-              : code === "Enter" ? "\n"
-              : code === "Backspace" ? "\b"
-              : code === "Escape" ? "\u001b"
-              : "";
-          if (ascii) {
-            e.preventDefault();
-            if (ascii === "\n") {
-              a.repeatLast();
-            } else if (ascii === "\u001b") {
-              a.escape();
-            } else {
-              /* Keeps the CommandBar focused for numeric entry (a literal
-                 backspace is stripped by the ASCII filter). */
-              a.focusCommand(ascii);
-            }
-            return;
-          }
-        }
-      }
+      // A focused field owns its composition. In particular, never re-seed
+      // the command bar after it already handled a physical IME keystroke.
+      if (e.defaultPrevented || (inField && isCommandImeKey(e))) return;
 
-      if (!inField && (key === "Process" || e.isComposing) && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        const code = e.code || "";
-        const ascii = /^Key[A-Z]$/.test(code)
-          ? code.slice(3).toLowerCase()
-          : /^Digit[0-9]$/.test(code)
-            ? code.slice(5)
-            : code === "Minus" ? "-"
-            : code === "Equal" ? "="
-            : code === "Comma" ? ","
-            : code === "Period" ? "."
-            : code === "Slash" ? "/"
-            : code === "Space" ? " "
-            : code === "Enter" ? "\n"
-            : code === "Backspace" ? "\b"
-            : code === "Escape" ? "\u001b"
-            : "";
-        if (ascii) {
-          e.preventDefault();
-          if (ascii === "\n") {
-            a.repeatLast();
-          } else if (ascii === "\u001b") {
-            a.escape();
-          } else if (ascii === "\b") {
-            /* Mid-command backspace: focus the command line (the ASCII
-               filter strips the literal control char). */
-            a.focusCommand(ascii);
-          } else {
-            a.focusCommand(ascii === " " ? "" : ascii);
-          }
-          return;
-        }
-      }
-
-      /* Windows Chinese IME reports `e.key === "Process"` / keyCode 229 and
-         leaves `e.key` empty for the physical key. `e.code` is always the
-         real physical key, so every shortcut below is matched on `e.code`
-         first and falls back to `e.key` for browsers without `code`. */
       const code = e.code || "";
       const keyUpper = key.length === 1 ? key.toUpperCase() : key;
       const codeLetter = /^Key([A-Z])$/.exec(code)?.[1] ?? "";
@@ -10766,7 +10703,8 @@ export default function App() {
           a.copySelection();
           return;
         }
-        if (objectClipboard && letter === "V") {
+        if (objectClipboard && letter === "V" &&
+            (!isCommandInput || clipboardRef.current.meshes.length > 0 || clipboardRef.current.curves.length > 0)) {
           e.preventDefault();
           a.pasteClipboard();
           return;
@@ -10801,21 +10739,11 @@ export default function App() {
         a.deleteSmart();
         return;
       }
-      /* Type-to-command from the physical key (Chinese IME safe). */
-      const typed =
-        codeLetter ||
-        (/^[A-Z]$/.test(keyUpper) ? keyUpper : "") ||
-        (/^Digit[0-9]$/.test(code) ? code.slice(5) : /^[0-9]$/.test(key) ? key : "");
-      if (typed) {
-        a.focusCommand(typed.toLowerCase());
-      } else if (
-        interactiveSessionRef.current &&
-        (/^(Comma|Period|Minus|Slash|Semicolon|Quote|Backquote|Equal)$/.test(code) ||
-          (key.length === 1 && /[0-9@\-.,]/.test(key)))
-      ) {
-        // Mid-command numeric / coordinate entry (20 Enter, @10,15 Enter) goes
-        // straight to the CommandBar input via focusRequest.
-        a.focusCommand(key);
+      /* Forward one physical key to the command bar from the viewport. */
+      const typed = commandPhysicalText(e);
+      if (/^[A-Za-z0-9_!-]$/.test(typed) || (typed && interactiveSessionRef.current)) {
+        e.preventDefault();
+        a.focusCommand(typed);
       }
     };
     window.addEventListener("keydown", onKey);
