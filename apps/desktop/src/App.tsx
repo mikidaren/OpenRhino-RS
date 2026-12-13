@@ -3953,7 +3953,7 @@ export default function App() {
 
   // Keep open work intact. A web example opens in a new tab when needed.
   const loadingExample = useRef(false);
-  const openBuiltInExample = useCallback(async (example: "songhua" | "harbin-opera", allowNewTab = true) => {
+  const openIceHall = useCallback(async (allowNewTab = true) => {
     if (loadingExample.current) return;
     const occupied = () => graphRef.current !== EMPTY_GRAPH || layersRef.current !== DEFAULT_LAYERS ||
       sceneMeshesRef.current.length || sceneCurvesRef.current.length || pastRef.current.length ||
@@ -3962,7 +3962,7 @@ export default function App() {
     if (occupied()) {
       if (!isTauri && allowNewTab) {
         const url = new URL(window.location.href);
-        url.hash = example;
+        url.hash = "songhua";
         window.open(url.href, "_blank", "noopener");
       } else {
         log("info", lang === "zh-CN" ? "已保留当前工程，请在空白窗口打开案例。" : "Open the example in a blank window. Your project has been kept.");
@@ -3971,22 +3971,16 @@ export default function App() {
     }
     loadingExample.current = true;
     try {
-      const create = example === "harbin-opera"
-        ? (await import("./examples/harbinOperaHouse")).createHarbinOperaHouse
-        : (await import("./examples/songhuaIceHall")).createIceHall;
+      const { createIceHall } = await import("./examples/songhuaIceHall");
       // Recheck after loading so edits made while the chunk was in flight are preserved.
       if (occupied()) {
         log("info", lang === "zh-CN" ? "已保留当前工程，请在空白窗口打开案例。" : "Open the example in a blank window. Your project has been kept.");
         return;
       }
-      if (!(await applyOpenRhinoProject(create()))) return;
-      log("info", example === "harbin-opera"
-        ? (lang === "zh-CN"
-          ? "哈尔滨大剧院 · 原创概念模型，非实测复刻。命名视图看双厅、广场和入口。"
-          : "Harbin Opera House · original concept study, not a surveyed replica. Use Named Views for the halls, plaza and entry.")
-        : (lang === "zh-CN"
-          ? "雪汀冰场 · Full 全馆，Frame 结构，Coord + 命名视图 06 查风管碰撞。视图 04 改导向板。"
-          : "Ice Hall · Full for envelope, Frame for structure. Coord + named view 06 for duct clash, view 04 for signs."));
+      if (!(await applyOpenRhinoProject(createIceHall()))) return;
+      log("info", lang === "zh-CN"
+        ? "雪汀冰场 · Full 全馆，Frame 结构，Coord + 命名视图 06 查风管碰撞。视图 04 改导向板。"
+        : "Ice Hall · Full for envelope, Frame for structure. Coord + named view 06 for duct clash, view 04 for signs.");
     } catch (error) {
       log("error", error instanceof Error ? error.message : (lang === "zh-CN" ? "无法打开工程案例。" : "Could not open the example."));
     } finally {
@@ -3998,9 +3992,8 @@ export default function App() {
   useEffect(() => {
     const hash = initialExample.current;
     initialExample.current = "";
-    if (hash === "#songhua") void openBuiltInExample("songhua", false);
-    if (hash === "#harbin-opera") void openBuiltInExample("harbin-opera", false);
-  }, [openBuiltInExample]);
+    if (hash === "#songhua") void openIceHall(false);
+  }, [openIceHall]);
 
   const triggerOpenProject = useCallback(() => {
     projectFileInputRef.current?.click();
@@ -10893,8 +10886,7 @@ export default function App() {
           setOptionsOpen(true);
         }}
         onOpenShortcuts={() => setShortcutsOpen(true)}
-        onOpenIceHall={() => void openBuiltInExample("songhua")}
-        onOpenHarbinOperaHouse={() => void openBuiltInExample("harbin-opera")}
+        onOpenIceHall={openIceHall}
         onRunCommand={runCommand}
         onImportCad={() => cadFileInputRef.current?.click()}
         onExportCad={() => handleExportCad(false)}
