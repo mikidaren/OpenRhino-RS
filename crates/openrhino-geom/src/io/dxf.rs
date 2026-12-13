@@ -468,6 +468,7 @@ fn entity_layer(groups: &[Group]) -> String {
 }
 
 struct PendingPolyline {
+    elevation: Option<f64>,
     closed: bool,
     points: Vec<Vec3>,
 }
@@ -639,15 +640,26 @@ impl DxfImportState {
         match entity_type {
             "POLYLINE" => {
                 self.finish_polyline();
-                let closed = group_i64(groups, 70).unwrap_or(0) & 1 != 0;
+                let flags = group_i64(groups, 70).unwrap_or(0);
+                // Horizontal 2D POLYLINE stores its elevation in the header.
+                // Retain vertex Z for 3D, mesh and legacy vertex-only sources.
+                let horizontal = group_f64(groups, 210).unwrap_or(0.0) == 0.0
+                    && group_f64(groups, 220).unwrap_or(0.0) == 0.0
+                    && group_f64(groups, 230).unwrap_or(1.0) > 0.0;
+                let elevation = group_f64(groups, 30)
+                    .filter(|z| *z != 0.0 && horizontal && flags & (8 | 16 | 64) == 0);
                 self.pending_polyline = Some(PendingPolyline {
-                    closed,
+                    elevation,
+                    closed: flags & 1 != 0,
                     points: Vec::new(),
                 });
             }
             "VERTEX" => {
                 if let Some(pending) = self.pending_polyline.as_mut() {
-                    if let Some(p) = point_at(groups, 10) {
+                    if let Some(mut p) = point_at(groups, 10) {
+                        if let Some(z) = pending.elevation {
+                            p.z = z;
+                        }
                         pending.points.push(p);
                     }
                 }
@@ -840,6 +852,30 @@ mod tests {
         }
         // 12 box triangles -> 12 3DFACE entities.
         assert_eq!(text.matches("\n3DFACE\n").count(), 12);
+    }
+
+    #[test]
+    fn dxf_import_polyline_landing_elevations() {
+        let mut s = String::from("0\nSECTION\n2\nENTITIES\n");
+        for (flags, level, end_z) in [(1, 2000, 0), (1, -450, 0), (9, 0, 350), (1, 0, 900)] {
+            s.push_str(&format!("0\nPOLYLINE\n66\n1\n70\n{flags}\n10\n0\n20\n0\n30\n{level}\n"));
+            for (x, y, z) in [(0, 0, 0), (9000, 0, end_z), (9000, 300, end_z), (0, 300, 0)] {
+                s.push_str(&format!("0\nVERTEX\n10\n{x}\n20\n{y}\n30\n{z}\n"));
+            }
+            s.push_str("0\nSEQEND\n");
+        }
+        s.push_str("0\nENDSEC\n0\nEOF\n");
+        let path = temp_path("landing");
+        std::fs::write(&path, s).unwrap();
+        let (_, curves) = import_dxf(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(curves.len(), 4);
+        for (curve, level) in curves[..2].iter().zip([2000.0, -450.0]) {
+            assert!(curve.closed && curve.points.len() == 4);
+            assert!(curve.points.iter().all(|p| p.z == level));
+        }
+        assert_eq!(curves[2].points[1].z, 350.0);
+        assert_eq!(curves[3].points[1].z, 900.0);
     }
 
     #[test]
