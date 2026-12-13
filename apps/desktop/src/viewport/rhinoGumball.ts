@@ -528,6 +528,25 @@ export class RhinoGumball {
     this.pickHits.length = 0;
     const hits = this.raycaster.intersectObjects(targets ?? this.hitTargets, false, this.pickHits);
     if (!hits.length) return null;
+    // In orthographic axis views a depth-axis proxy sits in front of the
+    // pivot but has zero screen travel. Keep the actual center ring draggable.
+    if (camera instanceof THREE.OrthographicCamera && hits.length > 1) {
+      const ray = this.raycaster.ray;
+      const radius = CENTER_RING_OUT * this.root.scale.x;
+      if (ray.distanceSqToPoint(this.root.position) <= radius * radius) {
+        let center: RhinoGumballHandleInfo | undefined, collapsed = false;
+        for (const hit of hits) {
+          const h = hit.object.userData.rhinoHandle as RhinoGumballHandleInfo | undefined;
+          if (!h) continue;
+          if (h.kind === "center") center = h;
+          else if (h.kind === "move" || h.kind === "scale" || h.kind === "extrude") {
+            const axis = this._v3.copy(h.axisLocal).applyQuaternion(this.root.quaternion);
+            if (Math.abs(ray.direction.dot(axis)) > 1 - 1e-10) collapsed = true;
+          }
+        }
+        if (center && collapsed) return center;
+      }
+    }
     const tol = Math.max(this.root.scale.x, 0) * 0.09;
     let best: RhinoGumballHandleInfo | null = null;
     let bestPri = 5;
