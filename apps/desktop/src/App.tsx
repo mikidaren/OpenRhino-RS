@@ -153,6 +153,7 @@ import {
   executeGapFillR92CommandLazy,
   preloadGapFillPacks,
 } from "./rhino/lazyGapFillLoader";
+import { captureBooleanPair } from "./app/rhino/booleanPair";
 import { captureMeshTargets } from "./app/rhino/meshTargets";
 import { joinMeshes } from "./app/rhino/joinMeshes";
 import { joinOpenLines } from "./app/rhino/joinOpenLines";
@@ -7334,35 +7335,28 @@ export default function App() {
       /* ---- Booleans (native TS mesh boolean; errors instead of fake merges) ---- */
       const boolOp = BOOLEAN_OPS[name];
       if (boolOp) {
-        const sources = resolveSelected();
-        if (sources.length < 2) {
-          log(
-            "error",
-            `${name}: select at least two solids first (currently ${sources.length} usable).`,
-          );
+        const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+        const pair = captureBooleanPair(readMeshScope());
+        if (!pair) {
+          log("error", zh ? `${name}：每次仅选两个独立、可见、未锁定的普通网格，不含图块、组或历史关联。`
+            : `${name}: select exactly two independent visible, unlocked meshes without block, group or history links.`);
           return;
         }
-        const a = sources[0] as TriMeshData;
-        const b = sources[1] as TriMeshData;
+        const {a,b} = pair;
         try {
           const resultMesh = await nativeMeshBoolean(boolOp, clone(a), clone(b));
+          if (!pair.matches(readMeshScope())) {
+            log("error", zh ? `${name}：文档或选择已改变，请重新选择。`
+              : `${name}: document or selection changed. Select again.`);
+            return;
+          }
           resultMesh.id = uid("mesh");
           resultMesh.name = `${a.name} ${boolOp}`;
           resultMesh.layer = a.layer || activeLayerRef.current;
           const sourceIds = new Set([a.id, b.id]);
           const nextScene = sceneMeshesRef.current.filter((m) => !sourceIds.has(m.id));
-          const nextHidden = Array.from(
-            new Set([
-              ...hiddenMeshIdsRef.current,
-              ...sources
-                .slice(0, 2)
-                .filter((m) => !sceneMeshesRef.current.some((s) => s.id === m.id))
-                .map((m) => m.id),
-            ]),
-          );
           commit({
             sceneMeshes: [...nextScene, resultMesh],
-            hiddenMeshIds: nextHidden,
             selectedMeshIds: [resultMesh.id],
           });
           lastCreatedIdsRef.current = [resultMesh.id];
