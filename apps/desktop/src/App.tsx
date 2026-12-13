@@ -12141,7 +12141,12 @@ export default function App() {
               borderLeft: "1px solid var(--line)",
             }}
           >
-            <div style={{ display: "flex", alignItems: "stretch", borderBottom: "1px solid var(--line)", flex: "none" }}>
+            <div style={{ display: "flex", alignItems: "stretch", borderBottom: "1px solid var(--line)", flex: "none" }}
+              onKeyDown={e => {
+                // Native tab button keys must not repeat a modeling command or toggle SubD.
+                if (!e.ctrlKey && !e.altKey && !e.metaKey &&
+                    (e.key === "Enter" || e.key === " " || e.key === "Tab")) e.stopPropagation();
+              }}>
               <button type="button" style={dockTabBtn("properties")} onClick={() => setDockTab("properties")}>
                 {t(lang, "dock.properties", "Properties")}
               </button>
@@ -12171,7 +12176,7 @@ export default function App() {
               </button>
             </div>
 
-            <div className="tomo-dock-scroll" style={{ flex: "1 1 0%", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", padding: "10px 12px 32px" }}>
+            <div key={dockTab} className="tomo-dock-scroll" style={{ flex: "1 1 0%", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", padding: "10px 12px 32px" }}>
               {dockTab === "properties" && (
                 <Suspense fallback={null}>
                 <ArchInspector
