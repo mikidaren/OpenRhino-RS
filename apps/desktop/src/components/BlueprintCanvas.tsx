@@ -2720,6 +2720,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     }
   }
 
+  const vacantCurve = (n: NodeInstance | undefined): n is NodeInstance =>
+    isEmptyCurveSlot(n) && !connectedInputsByNodeId.has(n.id);
   const selectedSlot = selectedNodeId ? nodeById.get(selectedNodeId) : undefined;
   const getInputAnchor = (node: NodeInstance, pinId: string) =>
     pinAnchorCache.inputs.get(anchorCacheKey(node.id, pinId)) ??
@@ -2780,7 +2782,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           </button>
         )}
 
-        {props.onFillCurveSlot && selectedIds.length <= 1 && isEmptyCurveSlot(selectedSlot) && (
+        {props.onFillCurveSlot && selectedIds.length <= 1 && vacantCurve(selectedSlot) && (
           <button
             type="button"
             className="bp-btn"
@@ -3487,7 +3489,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             /* Q-23B readability: bilingual title + semantic subtitle +
                one-line parameter capsule on every node. */
             const readableTitle = getReadableNodeTitle(node, spec, language);
-            const subtitle = semanticSubtitle(node, spec, language);
+            const subtitle = props.onFillCurveSlot && vacantCurve(node)
+              ? (language === "zh-CN" ? "先选 CAD 曲线，再点此节点选「复制选中曲线」" : "Select CAD curve → click this node → Copy")
+              : semanticSubtitle(node, spec, language);
             const capsule = parameterSummary(node, spec, language);
             const flowState = dataFlowHighlight.upstreamNodeIds.has(node.id)
               ? "upstream"
