@@ -3948,11 +3948,11 @@ export default function App() {
   const saveOpenRhinoProject = useCallback(
     async (asName?: string): Promise<boolean> => {
       try {
-        const { serializeOpenRhinoProject, openRhinoProjectFileName } =
+        const { serializeOpenRhinoProjectStrict, openRhinoProjectFileName } =
           await import("./core/projectIO");
         const projectName =
           asName?.trim() || graphRef.current.name?.trim() || projectNameRef.current || "Untitled";
-        const text = serializeOpenRhinoProject({
+        const text = serializeOpenRhinoProjectStrict({
           name: projectName,
           meshes: sceneMeshesRef.current,
           curves: sceneCurvesRef.current,
@@ -3995,10 +3995,10 @@ export default function App() {
         projectNameRef.current = projectName;
         log(
           "result",
-          `Saved project “${projectName}” (${filename}) — ${sceneMeshesRef.current.length} scene meshes, ` +
+          `Download started for “${projectName}” (${filename}) — ${sceneMeshesRef.current.length} scene meshes, ` +
             `${sceneCurvesRef.current.length} curves, ${graphRef.current.nodes.length} blueprint nodes.`,
         );
-        setStatus(`Saved project “${projectName}” (${filename}).`);
+        setStatus(`Download started for “${projectName}” (${filename}).`);
         return true;
       } catch (e) {
         log("error", `Save: ${e instanceof Error ? e.message : String(e)}`);
