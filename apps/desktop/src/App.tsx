@@ -3387,7 +3387,7 @@ export default function App() {
               ...(copy
                 ? copiedBlockPatch(blockInstancesRef.current, placement, editable, baked.newIds, () => uid("blk"))
                 : placement?.patch),
-              archPropsMap: copy && t.kind === "scale"
+              archPropsMap: copy && (t.kind === "scale" || t.kind === "copy")
                 ? copiedArchProps(archPropsMapRef.current, editable, baked.newIds) : undefined,
               subdCages: stageAffineSubDCages(subdCagesRef.current, editable, baked.newIds, affine),
               sceneMeshes: baked.sceneMeshes,
