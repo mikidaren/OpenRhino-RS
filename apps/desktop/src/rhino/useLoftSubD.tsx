@@ -124,7 +124,11 @@ export function useLoftSubD(curves: CurveData[], zh: boolean) {
         : issue==="complex" ? t("重复点过多，请简化截线。","Too many repeated points. Simplify the profiles.")
         : issue==="duplicate"
         ? t("沿放样方向闭合会自动接回首截线。请按 Esc 重选，去掉重复末截线。","Closed loft already joins the first profile. Press Esc and reselect without the duplicate final profile.")
+        : sections[0]?.closed
+        ? t("返回调缝，对齐各截线起点；方向相反时点「翻转」。点数不同时可重采样。", "Back to seams: match the start points. Use Flip for opposite directions. Resample unequal profiles.")
         : t("请检查退化截线、方向和点数。点数不同可勾选重采样。","Check degeneracy, direction and counts. Resample unequal profiles.")}</div>}
+      {stage === "preview" && sections[0]?.closed &&
+        <button type="button" onClick={()=>send({type:"backToSeams"})}>{t("返回调缝","Back to seams")}</button>}
       <button className="loft-subd-primary" disabled={sections.length<2 || (stage==="preview" && !preview)}
         onClick={()=>send({type:"enter"})}>{stage==="preview" ? t("确认","Confirm") : t("下一步","Next")} ↵</button>
       <button onClick={cancel}>{t("取消","Cancel")} Esc</button>
