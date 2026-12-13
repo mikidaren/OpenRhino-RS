@@ -3,7 +3,9 @@ import { blockObjectAxis } from "./viewport/blockObjectAxis";
 import { beginBlockGumball } from "./app/blockGumball";
 import { useSubDEdgeFilter } from "./app/useSubDEdgeFilter";
 import { useRevolveSubD, revolveFields } from "./rhino/useRevolveSubD";
-import { applyFilletEdit, beginFillet } from "./rhino/filletCommand";
+import { beginChamfer, pickChamferLine } from "./rhino/chamferCommand";
+import { applyCornerEdit } from "./rhino/cornerEdit";
+import { beginFillet } from "./rhino/filletCommand";
 import { useKnifeStrip } from "./rhino/useKnifeStrip";
 import { useMatchSubD } from "./rhino/useMatchSubD";
 import { stageAffineSubDCages } from "./app/affineSubDCages";
@@ -3073,16 +3075,21 @@ export default function App() {
         }
         return;
       }
-      if (outcome.fillet) {
-        const edit = outcome.fillet;
-        const arc = { ...edit.arc, id: uid("crv"), layer: activeLayerRef.current, name: uniqueCurveName("Fillet") };
-        const curves = applyFilletEdit(sceneCurvesRef.current, edit, arc);
-        if (!curves || !edit.original.every(c => resolveSelectedCurves().includes(c))) {
-          log("error", "Fillet: source lines changed. Reselect both lines.");
+      const edit = outcome.fillet ?? outcome.chamfer;
+      if (edit) {
+        const kind = "arc" in edit ? "Fillet" : "Chamfer";
+        const addition = { ...("arc" in edit ? edit.arc : edit.line), id: uid("crv"), layer: activeLayerRef.current, name: uniqueCurveName(kind) };
+        const curves = applyCornerEdit(sceneCurvesRef.current, edit, addition);
+        const eligible = outcome.chamfer
+          ? !groupEditCtxRef.current && edit.original.every(c=>!c.bakeSource && !hiddenCurveIdsRef.current.includes(c.id!) &&
+              !lockedCurveIdsRef.current.includes(c.id!) && !blockInstancesRef.current.some(b=>b.objectIds.includes(c.id!)))
+          : edit.original.every(c => resolveSelectedCurves().includes(c));
+        if (!curves || !eligible) {
+          log("error", `${kind}: source lines changed. Reselect both lines.`);
           return;
         }
-        commit({ sceneCurves: curves, selectedCurveIds: [arc.id], selectedMeshIds: [] });
-        lastCurveRef.current = arc;
+        commit({ sceneCurves: curves, selectedCurveIds: [addition.id], selectedMeshIds: [] });
+        lastCurveRef.current = addition;
         lastInteractiveCommitAtRef.current = performance.now();
         log("result", outcome.logMessage!);
         return;
@@ -3410,9 +3417,14 @@ export default function App() {
   );
 
   const handleInteractivePoint = useCallback(
-    (point: Pt) => {
+    (point: Pt, _snap?:unknown, curveId?:string) => {
       const session = interactiveSessionRef.current;
       if (!session) return;
+      if (session.chamferPick) {
+        const line = sceneCurvesRef.current.find(c=>c.id===curveId);
+        applyInteractiveOutcome(pickChamferLine(session,line,point));
+        return;
+      }
       applyInteractiveOutcome(
         applyInteractivePoint(session, point, activeLayerRef.current, allMeshesNow()),
       );
@@ -6347,15 +6359,21 @@ export default function App() {
         return;
       }
 
-      if (name === "Fillet") {
+      if (name === "Fillet" || name === "Chamfer") {
         const lines = resolveSelectedCurves();
         if (groupEditCtxRef.current || blockInstancesRef.current.some(b => lines.some(c => b.objectIds.includes(c.id!)))) {
-          log("error", "Fillet: use standalone lines outside block and group editing.");
+          log("error", `${name}: use standalone lines outside block and group editing.`);
           return;
         }
         setActivePrompt(null);
         setLastCommand(name);
-        applyInteractiveOutcome(beginFillet(lines, options, rhinoOptionsRef.current.units, parsed.hasExplicitArgs));
+        const units = rhinoOptionsRef.current.units;
+        if (name === "Chamfer") {
+          // resolveSelectedCurves follows scene order; asymmetric distances follow selection order.
+          const ids = selectedCurveIdsRef.current;
+          lines.sort((a,b) => ids.indexOf(a.id!) - ids.indexOf(b.id!));
+          applyInteractiveOutcome(beginChamfer(lines, parsed.rawArgs, units, parsed.hasExplicitArgs));
+        } else applyInteractiveOutcome(beginFillet(lines, options, units, parsed.hasExplicitArgs));
         return;
       }
 

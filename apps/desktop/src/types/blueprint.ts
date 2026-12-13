@@ -399,6 +399,8 @@ export type ComponentDelta =
   | { scalePoint: (point: ControlPoint) => ControlPoint; copy?: boolean };
 
 export interface InteractiveSessionState {
+  chamferPick?: { first?: CurveData; values: { a:number; b:number; trim:boolean } };
+  chamferCorner?: { lines: [CurveData, CurveData]; picks: [Vec3, Vec3]; values: { a: number; b: number; trim: boolean } };
   filletLines?: [CurveData, CurveData];
   /** Session-only adapter: the command owns points, the cage owns geometry. */
   componentTransform?: {

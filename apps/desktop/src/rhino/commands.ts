@@ -196,9 +196,9 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "Chamfer", aliases: ["ChamferCrv"], category: "Curve",
-    summary: "Chamfer curve corners, or between two curves (Rhino 6)",
-    prompt: "Chamfer - select one curve (its corners) or two curves, then enter distances",
-    options: [opt("Distance1", "number", "2"), opt("Distance2", "number", "2")],
+    summary: "Chamfer two coplanar straight lines on the picked sides",
+    prompt: "Chamfer - pick two retained sides, enter Distances=A,B and Trim=Yes/No",
+    options: [opt("DistanceA", "number", "2m"), opt("DistanceB", "number", "2m"), opt("Trim", "bool", "Yes")],
   }),
   c({
     name: "Fillet", aliases: ["FilletCrv"], category: "Curve",

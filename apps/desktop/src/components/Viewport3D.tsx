@@ -233,7 +233,7 @@ export interface Viewport3DProps {
   language?: "en" | "zh-CN";
   interactiveSession?: InteractiveSessionState | null;
   interactivePreview?: InteractivePreview | null;
-  onViewportPickPoint?: (point: [number, number, number], snap: SnapHit | null) => void;
+  onViewportPickPoint?: (point: [number, number, number], snap: SnapHit | null, curveId?: string) => void;
   onViewportHoverPoint?: (point: [number, number, number], snap: SnapHit | null) => void;
   onInteractiveFinish?: () => void;
   onInteractiveCancel?: () => void;
@@ -903,7 +903,7 @@ export default function Viewport3D({
     clientX: number,
     clientY: number,
     preset: CameraPreset,
-  ): { meshId: string | null; curveId: string | null; meshDistance: number; curveDistance: number } {
+  ): { meshId: string | null; curveId: string | null; meshDistance: number; curveDistance: number; curvePoint?: THREE.Vector3 } {
     const none = { meshId: null, curveId: null, meshDistance: Infinity, curveDistance: Infinity };
     const pane = panesRef.current.get(preset);
     if (!pane) return none;
@@ -945,6 +945,7 @@ export default function Viewport3D({
 
     let curveId: string | null = null;
     let curveDistance = Infinity;
+    let curvePoint: THREE.Vector3 | undefined;
     const curves = pickCurvesRef.current.filter(
       (obj) =>
         obj.visible && !lockedCurves.has(obj.userData.curveId as string) &&
@@ -957,11 +958,12 @@ export default function Viewport3D({
         if (id && !lockedCurves.has(id)) {
           curveId = id;
           curveDistance = hit.distance;
+          curvePoint = hit.point;
           break;
         }
       }
     }
-    return { meshId, curveId, meshDistance, curveDistance };
+    return { meshId, curveId, meshDistance, curveDistance, curvePoint };
   }
 
   /* Fingerprint of everything about the pick ray except the pixel itself
@@ -4042,6 +4044,14 @@ export default function Viewport3D({
       if (down.interactive) {
         /* Interactive LMB click: snapped 3D point pick (no marquee / object select). */
         if (dist < 5) {
+          if (sessionRef.current?.chamferPick) {
+            // A construction-plane snap cannot identify the retained ray of a crossing line.
+            const hit = pickMeshAndCurveAt(e.clientX,e.clientY,down.pane);
+            if (hit.curveId && hit.curvePoint && hit.curveDistance<=hit.meshDistance) {
+              cb.onViewportPickPoint?.(hit.curvePoint.toArray(),null,hit.curveId);
+            }
+            return;
+          }
           const cachedPick = lastHoverPickRef.current;
           const canReusePick =
             cachedPick !== null &&
