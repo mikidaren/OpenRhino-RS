@@ -1,4 +1,5 @@
 import { Axis3d, Check, Grid2X2, Maximize, ScanSearch } from "lucide-react";
+import { stopViewportToolKeys } from "./stopViewportToolKeys";
 
 type Props = {
   zh: boolean;
@@ -18,10 +19,7 @@ export function ViewportTools({ zh, four, gumball, toggleLayout, fitAll, fitSele
     : "Zoom Selected (ZS) — fit selected objects, or all if none selected";
   return (
     <div className="vp-hud__group vp-navigation" role="group" aria-label={zh ? "视口工具" : "Viewport tools"}
-      onKeyDown={e => {
-        // Native buttons own these keys, not the global repeat-command shortcut.
-        if (e.key === "Enter" || e.key === " ") e.stopPropagation();
-      }}
+      onKeyDown={stopViewportToolKeys}
       onClick={e => {
         if (e.detail > 0) (e.target as Element).closest("button")?.blur();
       }}

@@ -15,9 +15,14 @@ export function referenceBox(image: ReferenceImage): THREE.Box3 {
 interface Entry {
   source: string;
   mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  shared: SharedSheet;
+  visible: boolean;
+}
+
+interface SharedSheet {
   texture: THREE.Texture;
   loaded: boolean;
-  visible: boolean;
+  users: number;
 }
 
 export function createReferencePlanes(scene: THREE.Scene, invalidate?: () => void) {
@@ -27,10 +32,42 @@ export function createReferencePlanes(scene: THREE.Scene, invalidate?: () => voi
   const records = new Map<string, Entry>();
   const geometry = new THREE.PlaneGeometry(1, 1);
   const loader = new THREE.TextureLoader();
+  // Different placements of a sheet keep separate transforms/materials. Only the
+  // immutable image and texture are shared, never across viewport lifetimes.
+  // Sampling and sRGB are uniform; flips use mesh scale, not texture UVs.
+  const sheets = new Map<string, SharedSheet>();
+  const acquire = (source: string): SharedSheet => {
+    const existing = sheets.get(source);
+    if (existing) {
+      existing.users++;
+      return existing;
+    }
+    const texture = loader.load(source, loaded => {
+      const sheet = sheets.get(source);
+      if (!sheet || sheet.texture !== loaded) {
+        // Last placement already disposed this texture. TextureLoader cannot
+        // cancel in flight; drop the newly attached image without waking a new document.
+        loaded.image = null;
+        return;
+      }
+      sheet.loaded = true;
+      for (const entry of records.values()) {
+        if (entry.shared === sheet) entry.mesh.visible = entry.visible;
+      }
+      invalidate?.();
+    });
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const sheet = { texture, loaded: false, users: 1 };
+    sheets.set(source, sheet);
+    return sheet;
+  };
   const remove = (id: string, entry: Entry) => {
     group.remove(entry.mesh);
     entry.mesh.material.dispose();
-    entry.texture.dispose();
+    if (--entry.shared.users === 0) {
+      sheets.delete(entry.source);
+      entry.shared.texture.dispose();
+    }
     records.delete(id);
   };
   return {
@@ -51,21 +88,14 @@ export function createReferencePlanes(scene: THREE.Scene, invalidate?: () => voi
           mesh.visible = false;
           mesh.renderOrder = -10;
           mesh.raycast = () => {}; // Underlay, not selectable geometry.
-          const texture = loader.load(image.dataUrl, () => {
-            const current = records.get(image.id);
-            if (!current || current.texture !== texture) return;
-            current.loaded = true;
-            current.mesh.visible = current.visible;
-            invalidate?.();
-          });
-          texture.colorSpace = THREE.SRGBColorSpace;
-          material.map = texture;
-          entry = { source: image.dataUrl, mesh, texture, loaded: false, visible: false };
+          const shared = acquire(image.dataUrl);
+          material.map = shared.texture;
+          entry = { source: image.dataUrl, mesh, shared, visible: false };
           records.set(image.id, entry);
           group.add(mesh);
         }
         entry.visible = image.visible;
-        entry.mesh.visible = entry.loaded && image.visible;
+        entry.mesh.visible = entry.shared.loaded && image.visible;
         entry.mesh.material.opacity = image.opacity;
         entry.mesh.position.set(image.origin.x, image.origin.y, image.origin.z);
         entry.mesh.scale.set(image.flipHorizontal ? -image.width : image.width, image.height, 1);
