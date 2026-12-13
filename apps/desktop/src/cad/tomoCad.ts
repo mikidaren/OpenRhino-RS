@@ -1,3 +1,4 @@
+import { circularSamples, ocsBasis } from "./dxfCircularSamples";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 import { addEdge, addTri } from "../core/geometry/meshBuilders";
 import { emptyMeshData } from "../core/geometry/math";
@@ -497,16 +498,9 @@ function ocsPoint(tokens: Token[], point: P3): P3 {
   if (nx === 0 && ny === 0 && nz >= 0) return point;
   const length = Math.hypot(nx, ny, nz);
   const x = nx / length, y = ny / length, z = nz / length;
-  // X = world Y × normal near either pole, otherwise world Z × normal.
-  const axis = Math.abs(x) < 1/64 && Math.abs(y) < 1/64 ? [z,0,-x] : [-y,x,0];
-  const size = Math.hypot(...axis);
-  const [a,b,c] = axis.map(v => v / size);
+  const [a,b] = ocsBasis([x,y,z]);
   const [u,v,w] = point;
-  return [
-    u*a + v*(y*c - z*b) + w*x,
-    u*b + v*(z*a - x*c) + w*y,
-    u*c + v*(x*b - y*a) + w*z,
-  ];
+  return [u*a[0]+v*b[0]+w*x, u*a[1]+v*b[1]+w*y, u*a[2]+v*b[2]+w*z];
 }
 
 function parseEntity(name: string, tokens: Token[]): CadEntity | null {
@@ -1222,29 +1216,6 @@ function createWriter(): DxfWriter {
   };
 }
 
-// Recover only a complete, evenly sampled XY ring. Editing a Circle can
-// leave its kind intact; never fit a replacement circle to changed geometry.
-function sampledXYCircle(points: P3[]): {center: P3; radius: number} | null {
-  const first = points[0];
-  // The importer repeats the start point; authored rings may omit it.
-  const n = points.length - points.length % 2;
-  if (n < 4) return null;
-  const opposite = points[n / 2];
-  const u = (first[0] - opposite[0]) / 2, v = (first[1] - opposite[1]) / 2;
-  const radius = Math.hypot(u, v);
-  if (!Number.isFinite(radius) || radius === 0) return null;
-  const center: P3 = [first[0] - u, first[1] - v, first[2]];
-  const tol = radius * 1e-9;
-  for (let i = 0; i < points.length; i++) {
-    const [x,y,z] = points[i];
-    const a = TAU * i / n;
-    const c = Math.cos(a), s = Math.sin(a);
-    const error = Math.hypot(x - center[0] - (u*c - v*s), y - center[1] - (u*s + v*c));
-    if (z !== center[2] || !(error <= tol)) return null;
-  }
-  return {center, radius};
-}
-
 export function exportSceneToDxf(
   params: {
     curves: CurveData[];
@@ -1403,15 +1374,23 @@ export function exportSceneToDxf(
       ? raw.map((p: any) => toP3(p))
       : [];
     if (pts.length < 2) continue;
-    const circle = c.kind === "Circle" && c.closed ? sampledXYCircle(pts) : null;
+    const typed = (c.kind === "Circle" && c.closed) || (c.kind === "Arc" && !c.closed);
+    const circle = typed && scale > 0 ? circularSamples(pts, !!c.closed, ep) : null;
     if (circle) {
-      const [x,y,z] = ep(circle.center);
-      w.p(0, "CIRCLE");
+      const [x,y,z] = circle.origin;
+      const [nx,ny,nz] = circle.normal;
+      w.p(0, c.closed ? "CIRCLE" : "ARC");
       w.p(100, "AcDbEntity");
       w.p(8, layer);
       w.p(100, "AcDbCircle");
       w.p(10, x); w.p(20, y); w.p(30, z);
-      w.p(40, circle.radius * Math.abs(scale));
+      w.p(40, circle.radius * scale);
+      w.p(210, nx); w.p(220, ny); w.p(230, nz);
+      if (!c.closed) {
+        w.p(100, "AcDbArc");
+        w.p(50, circle.start * RAD2DEG);
+        w.p(51, circle.end * RAD2DEG);
+      }
     } else {
       emitPoly(pts, layer, !!anyC.closed);
     }
