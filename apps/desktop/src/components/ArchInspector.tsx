@@ -9,6 +9,8 @@
 // - Opt-in BIM mode ON: reveals BIM Category, custom Levels (with an inline
 //   "+ Add Level" button), Mark, comments and the Building Schedule.
 
+import { scheduleVolume, volumeDisplay } from "./scheduleVolume";
+import type { SubDCage } from "../core/geometry/subd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 import {
@@ -53,6 +55,7 @@ import { t } from "../i18n/index";
 import type { AppLanguage } from "../i18n/index";
 
 export interface ArchInspectorProps {
+  subdCages?: ReadonlyMap<string,SubDCage>;
   selectedMeshes: TriMeshData[];
   allMeshes: TriMeshData[];
   subObject: SubObjectSelection | null;
@@ -471,32 +474,37 @@ export default function ArchInspector(props: ArchInspectorProps) {
   };
 
   const schedule = useMemo(() => {
-    interface Bucket { count: number; footprint: number; volume: number }
+    interface Bucket { measured:number; count: number; footprint: number; volume: number }
     const byCategory = new Map<string, Bucket>();
     const byLevel = new Map<string, Bucket>();
     let totalFootprint = 0;
     let totalVolume = 0;
+    let measured = 0;
+    const unavailable = new Set<string>();
     let totalTriangles = 0;
-    const addTo = (map: Map<string, Bucket>, key: string, footprint: number, volume: number) => {
-      const bucket = map.get(key) ?? { count: 0, footprint: 0, volume: 0 };
+    const addTo = (map: Map<string, Bucket>, key: string, footprint: number, volume: number|null) => {
+      const bucket = map.get(key) ?? { measured: 0, count: 0, footprint: 0, volume: 0 };
       bucket.count += 1;
       bucket.footprint += footprint;
-      bucket.volume += volume;
+      if (volume !== null) { bucket.volume += volume; bucket.measured++; }
       map.set(key, bucket);
     };
     for (const mesh of allMeshes) {
       const stats = computeMeshStats(mesh);
       const footprint = (stats.max[0] - stats.min[0]) * (stats.max[1] - stats.min[1]);
-      const volume = Math.abs(stats.volume);
+      const volume = scheduleVolume(stats.volume, props.subdCages?.get(mesh.id));
       const p = archPropsMap[mesh.id] ?? defaultArchProps(mesh);
       totalFootprint += footprint;
-      totalVolume += volume;
+      if (volume === null) unavailable.add(mesh.id);
+      else { totalVolume += volume; measured++; }
       totalTriangles += stats.triangles;
       addTo(byCategory, p.category, footprint, volume);
       addTo(byLevel, p.level || "—", footprint, volume);
     }
-    return { byCategory, byLevel, totalFootprint, totalVolume, totalTriangles };
-  }, [allMeshes, archPropsMap]);
+    return { byCategory, byLevel, totalFootprint, totalVolume, totalTriangles, measured, unavailable };
+  }, [allMeshes, archPropsMap, props.subdCages]);
+  const showVolume = (volume:number, measured:number, count:number) =>
+    volumeDisplay(volume * volFactor, measured, count, unitInfo.volSuffix, L("measured only","仅可测"));
 
   const levelOptions = useMemo(() => {
     const opts = [...localLevels];
@@ -857,7 +865,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
             </div>
             <div style={{ ...S.statRow, borderBottom: "none" }}>
               <span style={{ color: "#8fa0b5" }}>{tr("arch.volume", "Volume")}</span>
-              <span>{fmt(Math.abs(primaryStats.volume) * volFactor)} {unitInfo.volSuffix}</span>
+              <span>{showVolume(Math.abs(primaryStats.volume), schedule.unavailable.has(primary.id) ? 0 : 1, 1)}</span>
             </div>
           </Section>
 
@@ -1201,7 +1209,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
               </div>
               <div style={S.statRow}>
                 <span style={{ color: "#8fa0b5" }}>{tr("arch.totalVolume", "Total Volume")}</span>
-                <strong>{fmt(schedule.totalVolume * volFactor)} {unitInfo.volSuffix}</strong>
+                <strong>{showVolume(schedule.totalVolume, schedule.measured, allMeshes.length)}</strong>
               </div>
               <div style={{ ...S.statRow, borderBottom: "none" }}>
                 <span style={{ color: "#8fa0b5" }}>{tr("arch.totalTriangles", "Total Triangles")}</span>
@@ -1232,7 +1240,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
                       <td style={S.td}>{tr(`arch.category.${key}`, key)}</td>
                       <td style={S.td}>{bucket.count}</td>
                       <td style={S.td}>{fmt(bucket.footprint * areaFactor)} {unitInfo.areaSuffix}</td>
-                      <td style={S.td}>{fmt(bucket.volume * volFactor)} {unitInfo.volSuffix}</td>
+                      <td style={S.td}>{showVolume(bucket.volume, bucket.measured, bucket.count)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1262,7 +1270,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
                       <td style={S.td}>{key}</td>
                       <td style={S.td}>{bucket.count}</td>
                       <td style={S.td}>{fmt(bucket.footprint * areaFactor)} {unitInfo.areaSuffix}</td>
-                      <td style={S.td}>{fmt(bucket.volume * volFactor)} {unitInfo.volSuffix}</td>
+                      <td style={S.td}>{showVolume(bucket.volume, bucket.measured, bucket.count)}</td>
                     </tr>
                   ))}
                 </tbody>

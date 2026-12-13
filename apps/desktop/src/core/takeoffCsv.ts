@@ -6,6 +6,8 @@
  * the app); reported lengths/areas/volumes are converted into the
  * requested display `units`.
  */
+import type { SubDCage } from "./geometry/subd";
+import { hasClosedSubDCage } from "../app/subDClosure";
 import type { ArchObjectProps, RhinoUnitSystem, TriMeshData } from "../types/blueprint";
 
 /* ------------------------------------------------------------------ */
@@ -31,17 +33,18 @@ export interface TakeoffRow {
   footprintArea: number;
   /** Summed triangle surface area, in display area units. */
   surfaceArea: number;
-  /** Absolute signed-tetrahedron volume, in display volume units. */
-  volume: number;
+  /** Absolute signed-tetrahedron volume in display units; null for unverified SubD closure. */
+  volume: number | null;
 }
 
 export interface TakeoffGroup {
   key: string;
   count: number;
+  measuredCount: number;
   triangles: number;
   footprintArea: number;
   surfaceArea: number;
-  volume: number;
+  volume: number | null;
 }
 
 export interface TakeoffSummary {
@@ -58,7 +61,7 @@ export interface TakeoffSummary {
   totalTriangles: number;
   totalFootprintArea: number;
   totalSurfaceArea: number;
-  totalVolume: number;
+  totalVolume: number | null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -152,13 +155,16 @@ function groupRows(rows: TakeoffRow[], keyOf: (row: TakeoffRow) => string): Take
   for (const row of rows) {
     const key = keyOf(row);
     const group = map.get(key) ?? {
-      key, count: 0, triangles: 0, footprintArea: 0, surfaceArea: 0, volume: 0,
+      key, count: 0, measuredCount: 0, triangles: 0, footprintArea: 0, surfaceArea: 0, volume: 0,
     };
     group.count += 1;
     group.triangles += row.triangles;
     group.footprintArea += row.footprintArea;
     group.surfaceArea += row.surfaceArea;
-    group.volume += row.volume;
+    if (row.volume !== null) {
+      group.measuredCount++;
+      group.volume = (group.volume ?? 0) + row.volume;
+    } else if (!group.measuredCount) group.volume = null;
     map.set(key, group);
   }
   return [...map.values()].sort((a, b) => a.key.localeCompare(b.key));
@@ -174,12 +180,14 @@ export function computeQuantityTakeoff(
   meshes: TriMeshData[],
   archPropsMap: Record<string, ArchObjectProps>,
   units: RhinoUnitSystem,
+  cages?: ReadonlyMap<string, SubDCage>,
 ): TakeoffSummary {
   const factor = UNIT_TO_DISPLAY[units] ?? 1;
   const areaFactor = factor * factor;
   const volFactor = areaFactor * factor;
   const rows: TakeoffRow[] = meshes.map((mesh) => {
     const props = archPropsMap[mesh.id];
+    const cage = cages?.get(mesh.id);
     const q = meshQuantities(mesh, areaFactor, volFactor, factor);
     return {
       id: mesh.id,
@@ -197,16 +205,18 @@ export function computeQuantityTakeoff(
       baseElevation: q.baseElevation,
       footprintArea: q.footprintArea,
       surfaceArea: q.surfaceArea,
-      volume: q.volume,
+      volume: cage && (!hasClosedSubDCage(cage) || !Number.isFinite(q.volume)) ? null : q.volume,
     };
   });
+  const measured = rows.filter(r => r.volume !== null);
   const totals: TakeoffGroup = {
     key: "Grand Total",
     count: rows.length,
+    measuredCount: measured.length,
     triangles: rows.reduce((s, r) => s + r.triangles, 0),
     footprintArea: rows.reduce((s, r) => s + r.footprintArea, 0),
     surfaceArea: rows.reduce((s, r) => s + r.surfaceArea, 0),
-    volume: rows.reduce((s, r) => s + r.volume, 0),
+    volume: rows.length && !measured.length ? null : measured.reduce((s,r) => s + r.volume!, 0),
   };
   return {
     units,
@@ -227,7 +237,8 @@ export function computeQuantityTakeoff(
 /* CSV formatting (RFC 4180)                                           */
 /* ------------------------------------------------------------------ */
 
-function csvField(value: string | number): string {
+function csvField(value: string | number | null): string {
+  if (value === null) return "N/A";
   const text = typeof value === "number"
     ? (Number.isFinite(value) ? String(Math.round(value * 10000) / 10000) : "0")
     : value;
@@ -237,7 +248,7 @@ function csvField(value: string | number): string {
   return text;
 }
 
-function csvLine(fields: Array<string | number>): string {
+function csvLine(fields: Array<string | number | null>): string {
   return fields.map(csvField).join(",");
 }
 
@@ -249,6 +260,8 @@ function csvLine(fields: Array<string | number>): string {
  */
 export function formatTakeoffCsv(summary: TakeoffSummary): string {
   const lines: string[] = [];
+  const groupVolume = (g:TakeoffGroup) => g.measuredCount && g.measuredCount < g.count
+    ? csvField(g.volume) + " (measured only " + g.measuredCount + "/" + g.count + ")" : g.volume;
   lines.push(csvLine([
     "Name", "Layer", "Category", "Level", "Mark", "Material",
     "Triangles", "Vertices", "Width", "Depth", "Height", "Base Elevation",
@@ -265,19 +278,19 @@ export function formatTakeoffCsv(summary: TakeoffSummary): string {
   lines.push(csvLine(["Summary by Layer"]));
   lines.push(csvLine(["Layer", "Count", "Triangles", "Footprint Area", "Surface Area", "Volume"]));
   for (const group of summary.byLayer) {
-    lines.push(csvLine([group.key, group.count, group.triangles, group.footprintArea, group.surfaceArea, group.volume]));
+    lines.push(csvLine([group.key, group.count, group.triangles, group.footprintArea, group.surfaceArea, groupVolume(group)]));
   }
   lines.push("");
   lines.push(csvLine(["Summary by Category"]));
   lines.push(csvLine(["Category", "Count", "Triangles", "Footprint Area", "Surface Area", "Volume"]));
   for (const group of summary.byCategory) {
-    lines.push(csvLine([group.key, group.count, group.triangles, group.footprintArea, group.surfaceArea, group.volume]));
+    lines.push(csvLine([group.key, group.count, group.triangles, group.footprintArea, group.surfaceArea, groupVolume(group)]));
   }
   lines.push("");
   const total = summary.grandTotal;
   lines.push(csvLine([
     "Grand Total", total.count, total.triangles,
-    total.footprintArea, total.surfaceArea, total.volume,
+    total.footprintArea, total.surfaceArea, groupVolume(total),
   ]));
   return lines.join("\r\n");
 }

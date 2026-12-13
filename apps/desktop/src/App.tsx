@@ -8215,12 +8215,16 @@ export default function App() {
           return;
         }
         let totalVolume = 0;
+        let skippedVolumes = 0;
         let totalArea = 0;
         const unionMin: Pt = [Infinity, Infinity, Infinity];
         const unionMax: Pt = [-Infinity, -Infinity, -Infinity];
         for (const mesh of meshes) {
           const stats = computeMeshStats(mesh);
-          totalVolume += Math.abs(stats.volume);
+          const cage = name === "What" || name === "Volume" ? subdCagesRef.current.get(mesh.id) : undefined;
+          const unavailable = cage && (!hasClosedSubDCage(cage) || !Number.isFinite(stats.volume));
+          if (unavailable) skippedVolumes++;
+          else totalVolume += Math.abs(stats.volume);
           totalArea += stats.area;
           for (let i = 0; i < 3; i += 1) {
             unionMin[i] = Math.min(unionMin[i] as number, stats.min[i] as number);
@@ -8230,17 +8234,20 @@ export default function App() {
             log(
               "result",
               `What ${mesh.name} [${mesh.layer}]: ${stats.vertices} verts · ${stats.triangles} tris · ` +
-                `volume ${formatMeasurement(Math.abs(stats.volume), 3, rhinoOptionsRef.current.units)} · area ${formatMeasurement(stats.area, 2, rhinoOptionsRef.current.units)} · ` +
+                `volume ${cage && !unavailable ? "estimate " : ""}${unavailable ? "N/A (open or invalid SubD)" : formatMeasurement(Math.abs(stats.volume), 3, rhinoOptionsRef.current.units)} · area ${formatMeasurement(stats.area, 2, rhinoOptionsRef.current.units)} · ` +
                 `bbox ${formatCoordinateTriple(stats.min, rhinoOptionsRef.current.units)} → ${formatCoordinateTriple(stats.max, rhinoOptionsRef.current.units)} (center ${formatCoordinateTriple(stats.center, rhinoOptionsRef.current.units)})`,
             );
           } else if (name === "Volume") {
-            log("result", `Volume ${mesh.name}: ${formatMeasurement(Math.abs(stats.volume), 3, rhinoOptionsRef.current.units)} (signed ${formatMeasurement(stats.volume, 3, rhinoOptionsRef.current.units)})`);
+            if (unavailable) log("info", `Volume ${mesh.name}: N/A (open or invalid SubD).`);
+            else log("result", `Volume ${mesh.name}: ${cage ? "mesh estimate " : ""}${formatMeasurement(Math.abs(stats.volume), 3, rhinoOptionsRef.current.units)} (signed ${formatMeasurement(stats.volume, 3, rhinoOptionsRef.current.units)})`);
           } else if (name === "Area") {
             log("result", `Area ${mesh.name}: ${formatMeasurement(stats.area, 2, rhinoOptionsRef.current.units)}`);
           }
         }
         if (name === "Volume") {
-          log("result", `Volume total: ${formatMeasurement(totalVolume, 3, rhinoOptionsRef.current.units)} across ${meshes.length} object(s).`);
+          if (skippedVolumes === meshes.length) log("info", `Volume total: N/A (${skippedVolumes} open or invalid SubD).`);
+          else if (skippedVolumes) log("info", `Volume total: ${formatMeasurement(totalVolume, 3, rhinoOptionsRef.current.units)} (measured only ${meshes.length-skippedVolumes}/${meshes.length}).`);
+          else log("result", `Volume total: ${formatMeasurement(totalVolume, 3, rhinoOptionsRef.current.units)} across ${meshes.length} object(s).`);
         } else if (name === "Area") {
           log("result", `Area total: ${formatMeasurement(totalArea, 2, rhinoOptionsRef.current.units)} across ${meshes.length} object(s).`);
         } else if (name === "BoundingBox") {
@@ -10173,12 +10180,16 @@ export default function App() {
           sceneMeshesRef.current,
           archPropsMapRef.current,
           rhinoOptionsRef.current.units,
+          subdCagesRef.current,
         );
         downloadTakeoffCsv(summary);
+        const measured = summary.grandTotal.measuredCount;
+        const coverage = measured < summary.objectCount ? ` (measured only ${measured}/${summary.objectCount})` : "";
         log(
           "result",
           `Quantity takeoff exported: ${summary.objectCount} object(s), ` +
-            `${summary.totalTriangles} triangles, volume ${fmt2(summary.totalVolume)} ${rhinoOptionsRef.current.units}^3.`,
+            `${summary.totalTriangles} triangles, volume ` +
+            (summary.totalVolume === null ? "N/A (open or invalid SubD)." : `${fmt2(summary.totalVolume)} ${rhinoOptionsRef.current.units}^3${coverage}.`),
         );
         return;
       }
@@ -12260,6 +12271,7 @@ export default function App() {
                 <ArchInspector
                   language={lang}
                   selectedMeshes={selectedRender}
+                  subdCages={subdCagesRef.current}
                   allMeshes={allMeshesRender}
                   subObject={subObjectSelection}
                   archPropsMap={archPropsMapComplete}
