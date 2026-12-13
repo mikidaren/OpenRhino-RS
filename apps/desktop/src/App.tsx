@@ -10771,6 +10771,11 @@ export default function App() {
     [aids, osnapFilters],
   );
 
+  const viewportAids = useMemo(
+    () => loft.active ? { ...aidsWithOsnap, gumball: false } : aidsWithOsnap,
+    [loft.active, aidsWithOsnap],
+  );
+
   /* Live rubber-band preview for the active interactive session. */
   const interactivePreview = useMemo(
     () =>
@@ -11284,7 +11289,7 @@ export default function App() {
               lockedCurveIds={lockedCurveIds}
               selectedMeshIds={selectedMeshIds}
               selectedCurveIds={loft.active ? loft.ids : selectedCurveIds}
-              aids={aidsWithOsnap}
+              aids={viewportAids}
               cplane={cplane}
               fitSignal={fitSignal}
               fitSelectedSignal={fitSelectedSignal}
