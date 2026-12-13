@@ -37,6 +37,7 @@ export interface MarqueeCurveLike {
   id: string;
   object: THREE.Object3D;
   points: readonly (readonly [number, number, number])[];
+  closed?: boolean;
 }
 
 export function marqueeRectFromState(m: MarqueeState): MarqueeRect {
@@ -123,11 +124,32 @@ export function computeMarqueeMeshSelection(
   return ids;
 }
 
-/**
- * Curve marquee: Window requires ALL projected curve vertices inside
- * (and none behind the camera); Crossing requires ANY projected vertex
- * inside the rectangle.
- */
+function segmentIntersectsMarquee(
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+  rect: MarqueeRect,
+): boolean {
+  let enter = 0;
+  let exit = 1;
+  for (const [start, end, low, high] of [
+    [a.x, b.x, rect.left, rect.right],
+    [a.y, b.y, rect.top, rect.bottom],
+  ] as const) {
+    const delta = end - start;
+    if (delta === 0) {
+      if (start < low || start > high) return false;
+      continue;
+    }
+    const t0 = (low - start) / delta;
+    const t1 = (high - start) / delta;
+    enter = Math.max(enter, Math.min(t0, t1));
+    exit = Math.min(exit, Math.max(t0, t1));
+    if (enter > exit) return false;
+  }
+  return true;
+}
+
+/** Curve Window uses full containment; Crossing also includes intersecting segments. */
 export function computeMarqueeCurveSelection(
   records: readonly MarqueeCurveLike[],
   m: MarqueeState,
@@ -140,21 +162,27 @@ export function computeMarqueeCurveSelection(
   for (const rec of records) {
     if (lockedIds.has(rec.id)) continue;
     rec.object.updateWorldMatrix(true, false);
-    const projected: ProjectedSet = { points: [], behind: false };
-    for (const p of rec.points) {
-      const world = new THREE.Vector3(p[0], p[1], p[2]).applyMatrix4(rec.object.matrixWorld);
-      const sp = projectToContainer(world, camera, paneRect);
-      if (!sp) projected.behind = true;
-      else projected.points.push(sp);
-    }
-    if (projected.points.length === 0) continue;
+    const points = rec.points.map(([x, y, z]) => {
+      const world = new THREE.Vector3(x, y, z).applyMatrix4(rec.object.matrixWorld);
+      return projectToContainer(world, camera, paneRect);
+    });
+    if (points.length === 0) continue;
     if (rect.windowSelect) {
-      /* Window: ALL projected curve vertices must lie inside. */
-      if (projected.behind) continue;
-      if (projected.points.every((pt) => pointInMarqueeRect(pt, rect))) ids.push(rec.id);
-    } else {
-      /* Crossing: any projected curve vertex inside the rectangle. */
-      if (projected.points.some((pt) => pointInMarqueeRect(pt, rect))) ids.push(rec.id);
+      if (points.every((point) => point != null && pointInMarqueeRect(point, rect))) ids.push(rec.id);
+      continue;
+    }
+    if (points.some((point) => point != null && pointInMarqueeRect(point, rect))) {
+      ids.push(rec.id);
+      continue;
+    }
+    const segmentCount = rec.closed && points.length > 2 ? points.length : points.length - 1;
+    for (let i = 0; i < segmentCount; i++) {
+      const a = points[i];
+      const b = points[(i + 1) % points.length];
+      if (a && b && segmentIntersectsMarquee(a, b, rect)) {
+        ids.push(rec.id);
+        break;
+      }
     }
   }
   return ids;

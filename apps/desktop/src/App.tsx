@@ -3289,6 +3289,7 @@ export default function App() {
           hoverPointRef.current,
           activeLayerRef.current,
           allMeshesNow(),
+          rhinoOptionsRef.current.units,
         ),
       );
     },

@@ -26,6 +26,15 @@ function resolveUnit(unit: RhinoUnitSystem): RhinoUnitSystem {
   return unit === 'mm' || unit === 'cm' || unit === 'ft' || unit === 'in' ? unit : 'm';
 }
 
+/** Parse a direct length to internal metres. An explicit suffix overrides the document unit. */
+export function parseModelLength(text: string, unit: RhinoUnitSystem = 'm'): number | null {
+  const match = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*(mm|cm|m|ft|in)?$/i.exec(text.trim());
+  if (!match || match[1] === undefined) return null;
+  const inputUnit = resolveUnit((match[2]?.toLowerCase() ?? unit) as RhinoUnitSystem);
+  const value = Number(match[1]) / UNITS_PER_METRE[inputUnit];
+  return Number.isFinite(value) ? value : null;
+}
+
 /** Format a converted value, preserving small values instead of rounding to 2 decimals. */
 function formatConvertedValue(value: number): string {
   // Never render a non-finite value as zero: propagate NaN/Infinity.
