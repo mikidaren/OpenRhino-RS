@@ -12332,13 +12332,13 @@ export default function App() {
 
       {/* Q-24B: Plug-in Manager (lazy-loaded; PlugInManager command,
           Plugins status-bar chip, or 插件管理器）. */}
-      <Suspense fallback={null}>
-      <PluginManagerModal
-        open={pluginManagerOpen}
-        onClose={() => setPluginManagerOpen(false)}
-        onRunCommand={(cmd) => runCommand(cmd)}
-      />
-      </Suspense>
+      <DeferredPanel open={pluginManagerOpen}>
+        <PluginManagerModal
+          open={pluginManagerOpen}
+          onClose={() => setPluginManagerOpen(false)}
+          onRunCommand={(cmd) => runCommand(cmd)}
+        />
+      </DeferredPanel>
 
       <input
         ref={referenceFileInputRef}
