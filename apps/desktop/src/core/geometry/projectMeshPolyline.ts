@@ -71,7 +71,7 @@ export function projectMeshPolyline(
       }
       const hit:Point=[0,0,0];
       hit[u]=a[u]+du*t; hit[v]=a[v]+dv*t; hit[w]=z;
-      const prev=out.at(-1);
+      const prev=out[out.length - 1];
       if(prev && Math.hypot(prev[u]-hit[u],prev[v]-hit[v])<=eps){
         if(Math.abs(prev[w]-z)>eps)throw Error('Discontinuous projection');
       }else out.push(hit);
