@@ -4176,10 +4176,38 @@ class BrowserEvaluator {
         }
         return { geometry: { kind: "Geometry", value: rotateMeshAxisLocal(pinGeometry(input), origin, axis, angle) } };
       }
-      case "transform.scale":
-        return { geometry: { kind: "Geometry", value: scaleMesh(this.geometry(node, "geometry"), this.vec(node, "factor"), this.vec(node, "center")) } };
-      case "transform.twist":
-        return { geometry: { kind: "Geometry", value: twistMesh(this.geometry(node, "geometry"), finiteOr(this.num(node, "angle_deg"), 0)) } };
+      case "transform.scale": {
+        const input = this.resolveInput(node, "geometry");
+        const factor = this.resolveInput(node, "factor");
+        const center = this.vec(node, "center");
+        if (input.kind === "Curve") {
+          // A wired GH Scale may send a scalar; Scale NU uses a vector.
+          // Only a similarity can safely preserve every curve subtype.
+          const f = factor.kind === "Vec3" ? factor.value.x : pinNumber(factor);
+          if (!Number.isFinite(f) || f === 0 ||
+              (factor.kind === "Vec3" && (factor.value.y !== f || factor.value.z !== f))) {
+            this.diagnose(node.id, "error",
+              "transform.scale.factor: a Curve requires a finite, nonzero uniform scale (X = Y = Z).");
+            return { geometry: emptyGeometryPin() };
+          }
+          const points = input.value.points.map(p => ({
+            x: center.x + (p.x - center.x) * f,
+            y: center.y + (p.y - center.y) * f,
+            z: center.z + (p.z - center.z) * f,
+          }));
+          return { geometry: { kind: "Curve", value: { ...input.value, points } } };
+        }
+        return { geometry: { kind: "Geometry", value: scaleMesh(pinGeometry(input), pinVec3(factor), center) } };
+      }
+      case "transform.twist": {
+        const input = this.resolveInput(node, "geometry");
+        if (input.kind === "Curve") {
+          this.diagnose(node.id, "error",
+            "transform.twist.geometry: Twist cannot preserve a Curve. Extrude first, then twist the mesh.");
+          return { geometry: emptyGeometryPin() };
+        }
+        return { geometry: { kind: "Geometry", value: twistMesh(pinGeometry(input), finiteOr(this.num(node, "angle_deg"), 0)) } };
+      }
       case "transform.linear_array":
         return { geometry: { kind: "Geometry", value: linearArrayMesh(this.geometry(node, "geometry"), clampInt(this.int(node, "count"), 1, 128), this.vec(node, "step")) } };
       case "transform.polar_array":

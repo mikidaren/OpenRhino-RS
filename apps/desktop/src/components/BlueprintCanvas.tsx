@@ -784,7 +784,9 @@ export function pinsCompatibleForWire(a: WirePinEndpoint, b: WirePinEndpoint): b
   const geometryEndpoint = a.pinType === "Geometry" ? a : b;
   return (
     geometryEndpoint.pinId === "geometry" &&
-    (geometryEndpoint.nodeKind === "transform.move" || geometryEndpoint.nodeKind === "transform.rotate_axis")
+    (geometryEndpoint.nodeKind === "transform.move" ||
+      geometryEndpoint.nodeKind === "transform.rotate_axis" ||
+      geometryEndpoint.nodeKind === "transform.scale")
   );
 }
 
