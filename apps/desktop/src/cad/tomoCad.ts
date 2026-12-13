@@ -1,4 +1,6 @@
 import type { CurveData, TriMeshData, Vec3 } from "../types/blueprint";
+import { addEdge, addTri } from "../core/geometry/meshBuilders";
+import { emptyMeshData } from "../core/geometry/math";
 import type { DraftingAnnotation } from "../viewport/drafting";
 
 /* ============================================================
@@ -1036,49 +1038,38 @@ export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOp
     }
   }
 
-  // Group 3DFACE/SOLID triangles per layer into clean meshes.
-  const triGroups = new Map<string, Array<{ a: P3; b: P3; c: P3 }>>();
+  // Keep each layer as flat-shaded surface triangles, never infer a solid.
+  const surfaces = new Map<string,TriMeshData>();
   for (const e of sceneEntities) {
-    if (includeSet && !includeSet.has(e.layer)) continue;
-    if (!e.triangles) continue;
-    if (!triGroups.has(e.layer)) triGroups.set(e.layer, []);
-    for (const tri of e.triangles) triGroups.get(e.layer)!.push({ a: tri[0], b: tri[1], c: tri[2] });
-  }
-  for (const [layerName, tris] of triGroups) {
-    if (!tris.length) continue;
-    const vertices: P3[] = [];
-    const faces: number[][] = [];
-    const edges: Array<[number, number]> = [];
-    const idxOf = (p: P3): number => {
-      const key = `${p[0].toFixed(6)},${p[1].toFixed(6)},${p[2].toFixed(6)}`;
-      let idx = vertexIndex.get(key);
-      if (idx === undefined) {
-        idx = vertices.length;
-        vertexIndex.set(key, idx);
-        vertices.push(tp(p));
-      }
-      return idx;
-    };
-    const vertexIndex = new Map<string, number>();
-    for (const t of tris) {
-      const ia = idxOf(t.a), ib = idxOf(t.b), ic = idxOf(t.c);
-      if (ia === ib || ib === ic || ia === ic) continue;
-      faces.push([ia, ib, ic]);
-      edges.push([ia, ib], [ib, ic], [ic, ia]);
+    if (!e.triangles?.length || (includeSet && !includeSet.has(e.layer))) continue;
+    let mesh = surfaces.get(e.layer);
+    if (!mesh) {
+      mesh = emptyMeshData("");
+      mesh.layer = e.layer;
+      mesh.color = layerRgb(e.layer,e);
+      surfaces.set(e.layer,mesh);
     }
-    if (!faces.length) continue;
-    const id = `cad-mesh-${pad4(++meshN)}`;
-    const rgb = layerRgb(layerName, sceneEntities.find((e) => e.layer === layerName) ?? ({ kind: "3DFACE", layer: layerName, aci: 7 } as CadEntity));
-    meshes.push({
-      id,
-      vertices: vertices.map((v) => v.slice()) as unknown as Vec3[],
-      faces,
-      edges,
-      layer: layerName,
-      color: rgb,
-      name: id,
-      visible: true,
-    } as unknown as TriMeshData);
+    const start = mesh.positions.length;
+    for (const [a,b,c] of e.triangles) addTri(mesh,tp(a),tp(b),tp(c));
+    // A DXF quad was split as ABC, ACD. Show its boundary, not the
+    // tessellation diagonal. A repeated fourth point yields just ABC.
+    const count = mesh.positions.length - start;
+    if (!count) continue;
+    const [a,b,c] = mesh.positions.slice(start,start+3);
+    addEdge(mesh,a,b);
+    addEdge(mesh,b,c);
+    if (count === 6) {
+      const d = mesh.positions[start+5];
+      addEdge(mesh,c,d);
+      addEdge(mesh,d,a);
+    } else {
+      addEdge(mesh,c,a);
+    }
+  }
+  for (const mesh of surfaces.values()) {
+    if (!mesh.indices.length) continue;
+    mesh.name = mesh.id = `cad-mesh-${pad4(++meshN)}`;
+    meshes.push(mesh);
   }
 
   return {
