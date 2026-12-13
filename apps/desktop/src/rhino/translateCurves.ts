@@ -1,8 +1,9 @@
+import { polarCurve } from "./polarCopies";
 import { transformCurveLocal } from "./arch";
 import type { CurveData } from "../types/blueprint";
 
 export function includesCurveTargets(name: string) {
-  return name === "ArrayPolar" || name === "Scale2D" || name === "Scale" || name === "Scale1D" || name === "Move" || name === "Copy";
+  return name === "ArrayPolar" || name === "Scale2D" || name === "Rotate" || name === "Scale" || name === "Scale1D" || name === "Move" || name === "Copy";
 }
 
 export function translateCurve(curve: CurveData, [dx,dy,dz]: [number,number,number]): CurveData {
@@ -32,6 +33,18 @@ export function scaleCurves(
   locked: readonly string[], hidden: readonly string[], newId?: () => string, xyOnly = false,
 ) {
   return editCurves(scene,targets,c => scaleCurve(c,pivot,factor,xyOnly),locked,hidden,newId);
+}
+
+export function rotateCurve(curve: CurveData, pivot: Point, degrees: number): CurveData {
+  const rotated = polarCurve(curve,{pivot,rotateDeg:[0,0,degrees]});
+  return {...curve,points:rotated.points};
+}
+
+export function rotateCurves(
+  scene: CurveData[], targets: ReadonlySet<string>, pivot: Point, degrees: number,
+  locked: readonly string[], hidden: readonly string[], newId?: () => string,
+) {
+  return editCurves(scene,targets,c => rotateCurve(c,pivot,degrees),locked,hidden,newId);
 }
 
 function editCurves(

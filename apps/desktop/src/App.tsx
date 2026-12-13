@@ -214,7 +214,7 @@ import {
 import { parsePolarAxis, polarCenter } from "./rhino/polarAxis";
 import { polarTransforms } from "./rhino/polarCopies";
 import type { SessionStepOutcome } from "./rhino/interactive";
-import { includesCurveTargets, scaleCurves, translateCurves, unsupportedScale2D } from "./rhino/translateCurves";
+import { includesCurveTargets, rotateCurves, scaleCurves, translateCurves, unsupportedScale2D } from "./rhino/translateCurves";
 import { explicitExtrusionHeight } from "./rhino/extrusionDistance";
 import { whatCurveLabel } from "./rhino/circularSamples";
 import { explicitScale1D } from "./rhino/scale1dExplicit";
@@ -3364,7 +3364,7 @@ export default function App() {
           commit({ sceneMeshes: baked.sceneMeshes, hiddenMeshIds: baked.hiddenMeshIds,
             selectedMeshIds: baked.newIds, sceneCurves: curves, selectedCurveIds: ids }, false);
           lastCreatedIdsRef.current = [...baked.newIds, ...ids];
-        } else if (sources.length > 0 || t.kind === "scale2d" || t.kind === "scale" || t.kind === "move" || t.kind === "copy") {
+        } else if (sources.length > 0 || t.kind === "rotate" || t.kind === "scale2d" || t.kind === "scale" || t.kind === "move" || t.kind === "copy") {
           const pivot: Pt = t.pivot ?? [0, 0, 0];
           const editable = sources.filter(m =>
             !lockedMeshIdsRef.current.includes(m.id) && !hiddenMeshIdsRef.current.includes(m.id));
@@ -3399,7 +3399,10 @@ export default function App() {
             }
           }
           const copy = t.kind === "copy" || t.copy === true;
-          const curveEdit = t.kind === "scale" || t.kind === "scale2d"
+          const curveEdit = t.kind === "rotate"
+            ? rotateCurves(sceneCurvesRef.current, targetSet, pivot, t.rotateDegZ ?? 0,
+                lockedCurveIdsRef.current, hiddenCurveIdsRef.current, copy ? () => uid("crv") : undefined)
+            : t.kind === "scale" || t.kind === "scale2d"
             ? scaleCurves(sceneCurvesRef.current, targetSet, pivot, t.scaleFactor ?? 1,
                 lockedCurveIdsRef.current, hiddenCurveIdsRef.current, copy ? () => uid("crv") : undefined, t.kind === "scale2d")
             : t.kind === "move" || t.kind === "copy"
