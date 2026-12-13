@@ -63,6 +63,8 @@ export interface ArchInspectorProps {
   levels: import("../types/blueprint").ArchLevelDef[];
   layers: { name: string; color: string; visible: boolean; locked: boolean }[];
   units: RhinoUnitSystem;
+  onDefinitionAppearance?: (id:string, materialId:ArchObjectProps["materialId"],
+    presetId:ArchObjectProps["materialId"]) => void;
   canUpdateArchProps?: (meshIds: readonly string[]) => boolean;
   onUpdateArchProps: (meshIds: string[], patch: Partial<ArchObjectProps>) => void;
   onUpdateMeshPbr?: (meshId: string, patch: { color?: [number, number, number]; opacity?: number; roughness?: number; metalness?: number }) => void;
@@ -359,6 +361,22 @@ function SliderField(props: {
 }
 
 /* ------------------------------ component ----------------------------- */
+
+function DefinitionPreset({zh,apply}:{zh:boolean;apply:(id:ArchObjectProps["materialId"])=>void}) {
+  const [value,setValue] = useState("");
+  const preset = ARCH_MATERIALS.find(m=>m.id===value);
+  return <span style={{display:"grid",gap:5,marginTop:6}}>
+    <select style={{...S.select,minWidth:0}} aria-label={zh?"图块定义预设":"Definition preset"}
+      value={value} onChange={e=>setValue(e.target.value)}>
+      <option value="">{zh?"另选定义预设…":"Select definition preset…"}</option>
+      {ARCH_MATERIALS.map(m=><option key={m.id} value={m.id}>{zh?m.nameZh:m.name}</option>)}
+    </select>
+    <button type="button" disabled={!preset} style={{...S.btn,whiteSpace:"normal"}}
+      onClick={()=>preset && apply(preset.id)}>
+      {zh?"预览写入定义外观":"Preview definition finish"}
+    </button>
+  </span>;
+}
 
 export default function ArchInspector(props: ArchInspectorProps) {
   const {
@@ -723,8 +741,12 @@ export default function ArchInspector(props: ArchInspectorProps) {
           </button>
           {groupEditCtx.kind === "block" && (
             <span style={{ flexBasis: "100%", fontSize: "11px", lineHeight: 1.45, color: "#bae6fd" }}>
-              {L("Material changes affect selected members only. Adding a Box or Line changes all instances of this block.",
-                "改材质只影响选中成员。用 Box 或 Line 新增的对象会出现在这个图块的所有实例中。")}
+              {L("Regular material edits affect selected members only. Adding a Box or Line changes all instances of this block.",
+                "普通材质编辑只影响选中成员。用 Box 或 Line 新增的对象会出现在这个图块的所有实例中。")}
+              {props.onDefinitionAppearance && selectedMeshes.length===1 && primary && primaryProps && !subObject && (
+                <DefinitionPreset key={primary.id+":"+primaryProps.materialId} zh={lang==="zh-CN"}
+                  apply={presetId=>props.onDefinitionAppearance?.(primary.id,primaryProps.materialId,presetId)} />
+              )}
             </span>
           )}
         </section>

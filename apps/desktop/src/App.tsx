@@ -2,6 +2,7 @@ import { setLayerMask, trimLayerOwners } from "./app/layerMasks";
 import { prepareSelectedMove } from "./app/selectedMoveReceipt";
 import { copiedBlockPatch } from "./app/blockCopy";
 import { stageSeparateInsert } from "./app/memberInsert";
+import { stageBlockAppearance } from "./app/blockAppearance";
 import { stageBlockMoves } from "./app/blockMove";
 import { captureCadSelection } from "./app/captureCadSelection";
 import { blockObjectAxis } from "./viewport/blockObjectAxis";
@@ -2834,6 +2835,50 @@ export default function App() {
       : "No changes. Select only visible, unlocked members of the block being edited.");
     return Boolean(valid);
   }, [lang, log]);
+
+  const previewDefinitionAppearance = (id:string, materialId:ArchObjectProps["materialId"],
+    presetId:ArchObjectProps["materialId"]) => {
+    const ctx = groupEditCtxRef.current;
+    if (ctx?.kind!=="block" || subObjectRef.current || !canUpdateArchProps([id])) return;
+    const instances = blockInstancesRef.current;
+    const owner = instances.find(o=>o.id===ctx.instanceId);
+    const slot = owner?.objectIds.indexOf(id) ?? -1;
+    const blocks = blocksRef.current;
+    const defs = blocks.filter(b=>b.name.toLowerCase()===ctx.blockName.toLowerCase());
+    const definitionMeshId = defs.length===1 && defs[0]?.meshes[slot]?.id;
+    const zh = lang==="zh-CN";
+    const refuse = () => log("error",zh
+      ? "未写入。需同一定义的可见、未锁定分件，材质和外观一致，无覆盖或关联。"
+      : "No changes. Need visible, unlocked separate members with matching material and appearance, no overrides or links.");
+    if (!definitionMeshId) return refuse();
+    const blocked = new Set([...hiddenMeshIdsRef.current,...lockedMeshIdsRef.current,...deletedMeshIdsRef.current,
+      ...subdCagesRef.current.keys(),...historyLinksRef.current.keys(),...historyLinksRef.current.values()]);
+    const maskedLayers = new Set(layersRef.current.filter(l=>l.layerHidden || l.layerLocked).map(l=>l.name));
+    for (const m of sceneMeshesRef.current) if (maskedLayers.has(m.layer)) blocked.add(m.id);
+    const draft = stageBlockAppearance({blocks,blockInstances:instances,meshes:sceneMeshesRef.current,
+      archPropsMap:archPropsMapRef.current},{scope:"all-matching-slot-members",editInstanceId:ctx.instanceId,
+      selectedMemberId:id,definitionMeshId,expectedMaterialId:materialId},presetId,blocked);
+    if (!draft.ok) {
+      if (draft.error==="Appearance already matches.") {
+        log("result",zh ? "定义外观已一致，无需写入。" : draft.error);
+        return;
+      }
+      return refuse();
+    }
+    const count = draft.affected.length;
+    const {preset,change:finish} = draft;
+    const detail = zh
+      ? `将「${preset.nameZh}」写入「${ctx.blockName}」第 ${slot+1} 件？将更新 ${count} 个同槽成员的材质名和外观。新分件仅继承颜色与 PBR，不继承材质名。`
+      : `Apply ${preset.name} to ${ctx.blockName}, slot ${slot+1}? Updates material and appearance of ${count} matching members. New separate inserts inherit RGB/PBR only, not material names.`;
+    const revision = blockRevision.current;
+    if (!window.confirm(detail+"\nRGB "+finish.color.join(", ")+" · "+(zh?"不透明度 / 粗糙度 / 金属度":"Opacity / Roughness / Metalness")+
+      ": "+[finish.opacity,finish.roughness,finish.metalness].join(" / "))) return;
+    if (revision!==blockRevision.current || ctx!==groupEditCtxRef.current || !canUpdateArchProps([id])) return refuse();
+    commit({sceneMeshes:draft.patch.meshes,archPropsMap:draft.patch.archPropsMap});
+    blocksRef.current = draft.patch.blocks;
+    setBlocks(draft.patch.blocks);
+    log("result",zh ? `已写入定义外观，影响 ${count} 个成员。` : `Definition appearance applied to ${count} members.`);
+  };
 
   const handleUpdateArchProps = useCallback(
     (meshIds: string[], patch: Partial<ArchObjectProps>) => {
@@ -12451,6 +12496,7 @@ export default function App() {
                   layers={layersForInspector}
                   units={rhinoOptions.units}
                   canUpdateArchProps={canUpdateArchProps}
+                  onDefinitionAppearance={previewDefinitionAppearance}
                   onUpdateArchProps={handleUpdateArchProps}
                   onUpdateMeshPbr={handleUpdateMeshPbr}
                   onRenameMesh={handleRenameMesh}
