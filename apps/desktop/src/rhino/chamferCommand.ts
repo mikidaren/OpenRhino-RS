@@ -1,5 +1,6 @@
 import { chamferLines } from "../core/geometry/chamferLines";
-import { addPt, dotPt, scalePt, lengthPt, subPt, toPt, toVec3, type Pt } from "../core/geometry/math";
+import { projectCornerPick } from "./cornerPick";
+import { lengthPt, subPt, toPt, toVec3, type Pt } from "../core/geometry/math";
 import { parseModelLength } from "../core/measurement";
 import type { CurveData, InteractiveSessionState as Session, RhinoUnitSystem, Vec3 } from "../types/blueprint";
 import type { SessionStepOutcome as Outcome } from "./interactive";
@@ -114,15 +115,12 @@ export function finishChamfer(s: Session): Outcome {
 }
 
 /** Use the raycast only for identity and side; project onto authored double-precision geometry. */
-export function pickChamferLine(s:Session,line:CurveData|undefined,hit:Pt):Outcome {
+export function pickChamferLine(s:Session,candidate:CurveData|undefined,hit:Pt):Outcome {
   const state=s.chamferPick!;
-  if (!line?.id || line.bakeSource || line.kind!=="Line" || line.closed || line.points.length!==2 || line.id===state.first?.id)
-    return pending(s,"Chamfer: pick a distinct editable straight line.");
-  const start=toPt(line.points[0]!), dir=subPt(toPt(line.points[1]!),start);
-  const t=dotPt(subPt(hit,start),dir)/dotPt(dir,dir);
-  if (!Number.isFinite(t)) return pending(s,"Chamfer: invalid segment.");
-  const point=addPt(start,scalePt(dir,Math.max(0,Math.min(1,t))));
-  if (!state.first) return pending({...s,stepIndex:1,pickedPoints:[point],selectedTargetIds:[line.id],
+  const pick=projectCornerPick(candidate,hit,state.first);
+  if (!pick) return pending(s,"Chamfer: pick a distinct editable straight line.");
+  const {line, point, id}=pick;
+  if (!state.first) return pending({...s,stepIndex:1,pickedPoints:[point],selectedTargetIds:[id],
     chamferPick:{...state,first:line},prompt:"Chamfer: pick the second straight line on the side to keep."});
   const session=stage([state.first,line],[toVec3(s.pickedPoints[0]!),toVec3(point)],state.values);
   const preview=previewChamfer(session);

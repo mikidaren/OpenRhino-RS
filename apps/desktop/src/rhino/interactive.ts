@@ -620,7 +620,7 @@ export function commitDefaultPrimitive(
 export const createDefaultPrimitiveOutcome = commitDefaultPrimitive;
 
 export function finishInteractiveSession(session: InteractiveSessionState, activeLayer: string): SessionStepOutcome {
-  if (session.chamferPick) return { status:"continue",session,logMessage:session.prompt };
+  if (session.chamferPick || session.filletPick) return { status:"continue",session,logMessage:session.prompt };
   if (session.chamferCorner) return finishChamfer(session);
   if (session.filletLines) return finishFillet(session);
   const cmd = canonical(session.commandName);
@@ -668,7 +668,7 @@ export function applyInteractivePoint(
 ): SessionStepOutcome {
   void allMeshes;
   const cmd = canonical(session.commandName);
-  if (session.chamferPick || session.chamferCorner) return { status:"continue",session,logMessage:session.prompt };
+  if (session.chamferPick || session.filletPick || session.chamferCorner) return { status:"continue",session,logMessage:session.prompt };
   if (session.filletLines) return finishFillet(session);
   if (!isInteractiveViewportCommand(cmd)) return cancelOut(`${cmd} is not an interactive viewport command.`);
   const pt = copyPt(point);
@@ -762,7 +762,7 @@ export function computeInteractivePreview(
   const labelAt = (text: string, anchor: Pt) => { out.dimensionLabel = text; out.dimensionAnchor = copyPt(anchor); };
   const cen = centerYes(session);
 
-  if (session.chamferPick) return out;
+  if (session.chamferPick || session.filletPick) return out;
   if (session.chamferCorner) {
     const result = previewChamfer(session);
     if (result.ok) {
@@ -1125,7 +1125,7 @@ export function applyInteractiveTextInput(
       : cancelOut(`${canonical(session.commandName)} cancelled.`);
   }
   if (session.chamferPick || session.chamferCorner) return changeChamfer(session, text, units);
-  if (session.filletLines) return changeFillet(session, text, units);
+  if (session.filletLines || session.filletPick) return changeFillet(session, text, units);
   const lower = text.toLowerCase();
   const cmd = canonical(session.commandName);
 

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { CurveData } from "../types/blueprint";
-import { beginFillet, applyFilletEdit } from "../rhino/filletCommand";
+import { beginFillet, pickFilletLine, applyFilletEdit } from "../rhino/filletCommand";
 import { resolveCommandInput } from "../rhino/commands";
 import { applyInteractiveTextInput, computeInteractivePreview, finishInteractiveSession } from "../rhino/interactive";
 
@@ -45,4 +45,23 @@ it("rejects unsupported modes and impossible radii without committing", () => {
   const s = applyInteractiveTextInput(run("Fillet").session!,"8m",[0,0,0],"Default",[]).session!;
   expect(computeInteractivePreview(s,[0,0,0],[]).curves).toHaveLength(0);
   expect(finishInteractiveSession(s,"Default").status).toBe("continue");
+});
+
+it("requires explicit sides at crossings and retains both through radius and trim edits", () => {
+  const pair = structuredClone(lines);
+  pair[0]!.points[0]!.x = -5;
+  pair[1]!.points[1]!.y = -5;
+  expect(beginFillet(pair,{},"mm",false).status).toBe("cancel");
+  const start = beginFillet([],{},"mm",false).session!;
+  const first = pickFilletLine(start,pair[0],[-2,.00001,8]).session!;
+  expect(pickFilletLine(first,pair[0],[3,0,8]).session).toBe(first);
+  expect(finishInteractiveSession(first,"Default").status).toBe("continue");
+  const preview = pickFilletLine(first,pair[1],[0,4,8]).session!;
+  const staged = applyInteractiveTextInput(preview,"750",[0,0,0],"Default",[],"mm").session!;
+  expect(computeInteractivePreview(staged,[0,0,0],[]).curves).toHaveLength(3);
+  const result = finishInteractiveSession(staged,"Default").fillet!;
+  expect(result.replacements![0].points[1]!.x).toBeCloseTo(-.75);
+  expect(result.replacements![1].points[1]!.y).toBeCloseTo(.75);
+  const noTrim = applyInteractiveTextInput(staged,"Trim=No",[0,0,0],"Default",[],"mm").session!;
+  expect(finishInteractiveSession(noTrim,"Default").fillet!.replacements).toBeUndefined();
 });

@@ -4044,7 +4044,7 @@ export default function Viewport3D({
       if (down.interactive) {
         /* Interactive LMB click: snapped 3D point pick (no marquee / object select). */
         if (dist < 5) {
-          if (sessionRef.current?.chamferPick) {
+          if (sessionRef.current?.chamferPick || sessionRef.current?.filletPick) {
             // A construction-plane snap cannot identify the retained ray of a crossing line.
             const hit = pickMeshAndCurveAt(e.clientX,e.clientY,down.pane);
             if (hit.curveId && hit.curvePoint && hit.curveDistance<=hit.meshDistance) {
