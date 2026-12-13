@@ -282,6 +282,7 @@ import { SubDRegionSession } from "./app/subdRegionSession";
 import { blockMemberIndex } from "./core/projectRelations";
 import { invertSubObjects } from "./app/invertSubObjects";
 import { SubDChainSession } from "./app/subdChainSession";
+import { dxfLayerScope } from "./app/dxfLayerScope";
 import { dxfScope, selectedOption } from "./app/dxfScope";
 import { hasNativeFillOptions, isNativeSubDEdit, isSoftCreaseEdit, stageNativeSubDEdit } from "./app/nativeSubDEdit";
 const ShortcutsPanel = lazy(() => import("./app/ShortcutsPanel"));
@@ -828,6 +829,16 @@ export default function App() {
   selectedLightIdRef.current = selectedLightId;
   const selectedAnnotationIdRef = useRef<string | null>(selectedAnnotationId);
   selectedAnnotationIdRef.current = selectedAnnotationId;
+  // A saved "selected" flag is display state, not authority to export. Bind
+  // explicit selections to the current document and geometry selection.
+  const cadAnnotationPick = useRef<{
+    rows: DraftingAnnotation[]; meshes: string[]; curves: string[]; ids: Set<string>;
+  } | null>(null);
+  const rememberAnnotationPick = useCallback((rows:DraftingAnnotation[], ids:string[]) => {
+    cadAnnotationPick.current = ids.length ? {
+      rows, meshes:selectedMeshIdsRef.current, curves:selectedCurveIdsRef.current, ids:new Set(ids),
+    } : null;
+  }, []);
   const uvMappingsRef = useRef<Record<string, UvMappingMode>>(uvMappings);
   uvMappingsRef.current = uvMappings;
   const mappingWidgetVisibleRef = useRef(mappingWidgetVisible);
@@ -3844,21 +3855,37 @@ export default function App() {
   );
 
   const handleExportCad = useCallback(
-    (selectedOnly = false) => {
+    (selectedOnly = false, currentLayerOnly = false) => {
+      const pick = cadAnnotationPick.current;
+      const selectedAnnotationIds = selectedOnly && pick && pick.rows === annotationsRef.current &&
+        pick.meshes === selectedMeshIdsRef.current && pick.curves === selectedCurveIdsRef.current
+        ? pick.ids : new Set<string>();
+      const selectedRows = annotationsRef.current.filter(a => selectedAnnotationIds.has(a.id));
+      if (selectedRows.length !== selectedAnnotationIds.size ||
+          selectedRows.some(a => a.kind !== "text" && a.kind !== "dot")) {
+        log("error", "ExportCAD: reselect unique text or point annotations only."); return;
+      }
       const scope = dxfScope(sceneMeshesRef.current, sceneCurvesRef.current, deletedMeshIdsRef.current,
         selectedMeshIdsRef.current, selectedCurveIdsRef.current, selectedOnly ? "selected" : "all");
-      if (!scope || (!scope.meshes.length && !scope.curves.length && !annotationsRef.current.length)) {
+      const layer = activeLayerRef.current;
+      const data = currentLayerOnly
+        ? dxfLayerScope(layer, scope?.meshes ?? [], scope?.curves ?? [], annotationsRef.current)
+        : { meshes:scope?.meshes ?? [], curves:scope?.curves ?? [], annotations:annotationsRef.current };
+      if (!data) {
+        log("error", `ExportCAD: no exportable document objects on current layer “${layer}”.`); return;
+      }
+      if (!(data.meshes.length || data.curves.length || (selectedOnly ? selectedRows : data.annotations).length)) {
         log("error", "ExportCAD: no matching document geometry. Bake previews first."); return;
       }
       const dxf = exportSceneToDxf(
         {
-          curves: scope.curves,
-          meshes: scope.meshes,
-          annotations: annotationsRef.current,
-          layers: layersRef.current.map((l) => ({ name: l.name, color: l.color })),
+          ...data,
+          layers: layersRef.current.filter(l => !currentLayerOnly || l.name === layer)
+            .map((l) => ({ name: l.name, color: l.color })),
         },
         {
           selectedOnly,
+          selectedAnnotationIds,
           selectedMeshIds: new Set(selectedMeshIdsRef.current),
           selectedCurveIds: new Set(selectedCurveIdsRef.current),
         },
@@ -3870,7 +3897,7 @@ export default function App() {
       anchor.download = "tomo3d-export.dxf";
       anchor.click();
       URL.revokeObjectURL(url);
-      log("result", `ExportCAD: exported ${selectedOnly ? "document selection" : "document without previews"} DXF (${dxf.length} bytes).`);
+      log("result", `ExportCAD: exported ${currentLayerOnly ? "layer " + layer : selectedOnly ? "document selection" : "document without previews"} DXF (${dxf.length} bytes).`);
     },
     [log],
   );
@@ -7195,6 +7222,13 @@ export default function App() {
         return;
       }
       if (name === "SelNone") {
+        cadAnnotationPick.current = null;
+        selectedAnnotationIdRef.current = null;
+        setSelectedAnnotationId(null);
+        if (annotationsRef.current.some(a => a.selected)) {
+          annotationsRef.current = annotationsRef.current.map(a => a.selected ? {...a,selected:false} : a);
+          setAnnotations(annotationsRef.current);
+        }
         commit({ selectedMeshIds: [], selectedCurveIds: [] });
         log("result", "SelNone: selection cleared.");
         return;
@@ -9603,6 +9637,9 @@ export default function App() {
           });
           annotationsRef.current = next;
           setAnnotations(next);
+          selectedAnnotationIdRef.current = null;
+          setSelectedAnnotationId(null);
+          rememberAnnotationPick(next, next.filter(a => a.selected).map(a => a.id));
           log("result", `${label}: ${count} annotation(s) selected.`);
         };
 
@@ -9979,6 +10016,8 @@ export default function App() {
       compileGraph,
       cursorPos,
       doExport,
+      rememberAnnotationPick,
+      handleExportCad,
       doRedo,
       doUndo,
       finishCreatedCurve,
@@ -11910,9 +11949,10 @@ export default function App() {
               selectedAnnotationId={selectedAnnotationId}
               onSelectLight={(id) => {
                 setSelectedLightId(id);
-                if (id) setSelectedAnnotationId(null);
+                if (id) { cadAnnotationPick.current = null; setSelectedAnnotationId(null); }
               }}
               onSelectAnnotation={(id) => {
+                rememberAnnotationPick(annotationsRef.current, id ? [id] : []);
                 setSelectedAnnotationId(id);
                 if (id) setSelectedLightId(null);
               }}
@@ -12239,7 +12279,7 @@ export default function App() {
                   onSelectLayerObjects={selectLayerObjects}
                   onIsolateLayer={handleIsolateLayer}
                   onImportCad={() => cadFileInputRef.current?.click()}
-                  onExportCad={() => handleExportCad(false)}
+                  onExportCad={() => handleExportCad(false, true)}
                   layerStates={savedLayerStates}
                   onSaveLayerState={handleSaveLayerState}
                   onRestoreLayerState={handleRestoreLayerState}
