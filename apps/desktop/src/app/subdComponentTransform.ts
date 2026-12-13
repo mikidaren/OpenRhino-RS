@@ -8,7 +8,7 @@ type Picks = readonly Pick<SubObjectSelection, "meshId" | "controlComponent">[];
 type Cages = ReadonlyMap<string, SubDCage>;
 type Failure = { ok: false; message: string };
 type Selection = { ok: true; groups: Map<string, Set<number>>; center: Point; count: number };
-type Delta = Partial<Omit<GumballTransformDelta, "mode">>;
+type Delta = Partial<Omit<GumballTransformDelta, "mode">> & { scalePoint?: (p: Point) => Point };
 type Edit = { ok: true; nextCages: Map<string, SubDCage>; touched: Set<string>; changed: number };
 
 const invalid = (message: string): Failure => ({ ok: false, message });
@@ -75,7 +75,7 @@ export function stageComponentTransform(
   }
   const selection = resolveControlVertices(cages,picks,eligible);
   if (!selection.ok) return selection;
-  const transform = affinePointTransform({
+  const transform = delta.scalePoint ?? affinePointTransform({
     translate: delta.translate, scale: delta.scale, scaleMatrix: delta.scaleMatrix,
     rotateDeg: delta.rotateDeg, pivot: delta.pivot ?? selection.center,
   });

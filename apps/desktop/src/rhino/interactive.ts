@@ -336,6 +336,12 @@ function mirrorNormalFrom(p0: Pt, p1: Pt): Pt {
   return normPt([-dy, dx, 0], [1, 0, 0]);
 }
 
+/** Reuse the whole-object projection for an authored control point, not a tessellation sample. */
+export function componentScale1D(pivot: Pt, axis: Pt, factor: number, copy = false) {
+  const u = normPt(axis, [1, 0, 0]);
+  return { scalePoint: (p: Pt) => scalePointAlongAxis(p, pivot, u, factor), copy };
+}
+
 function scalePointAlongAxis(p: readonly number[], pivot: Pt, u: Pt, factor: number): Pt {
   const d: Pt = [(p[0] ?? 0) - pivot[0], (p[1] ?? 0) - pivot[1], (p[2] ?? 0) - pivot[2]];
   const k = (factor - 1) * dot(d, u);
@@ -873,8 +879,8 @@ export function computeInteractivePreview(
       if (!p0) break;
       const base = p0;
       const translate = sub(cursor, base);
-      if (session.componentMove) {
-        out.meshes.push(...session.componentMove.preview(translate).map(previewGhostMesh));
+      if (session.componentTransform) {
+        out.meshes.push(...session.componentTransform.preview({translate}).map(previewGhostMesh));
       } else {
         for (const m of targetMeshes(session, allMeshes)) {
           out.meshes.push(previewGhostMesh(transformMeshLocal(m, { translate })));
@@ -929,12 +935,17 @@ export function computeInteractivePreview(
       const result = scale1D(p0, ref, cursor, factor);
       if (!result) break;
       const { u, f, end, label } = result;
-      for (const m of targetMeshes(session, allMeshes)) {
-        out.meshes.push(previewGhostMesh(scaleMeshAlongAxis(m, p0, u, f)));
-      }
-      const ids = new Set(session.selectedTargetIds);
-      for (const c of allCurves) {
-        if (c.id && ids.has(c.id)) out.curves.push(scaleCurveAlongAxis(c, p0, u, f));
+      if (session.componentTransform) {
+        const delta = componentScale1D(p0, u, f, copyYes(session));
+        out.meshes.push(...session.componentTransform.preview(delta).map(previewGhostMesh));
+      } else {
+        for (const m of targetMeshes(session, allMeshes)) {
+          out.meshes.push(previewGhostMesh(scaleMeshAlongAxis(m, p0, u, f)));
+        }
+        const ids = new Set(session.selectedTargetIds);
+        for (const c of allCurves) {
+          if (c.id && ids.has(c.id)) out.curves.push(scaleCurveAlongAxis(c, p0, u, f));
+        }
       }
       guide(p0, ref);
       guide(ref, end, false);

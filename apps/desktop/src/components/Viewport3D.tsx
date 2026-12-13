@@ -1,6 +1,7 @@
 import { Line2 } from "three/examples/jsm/lines/Line2.js";
 import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
+import { controlEdgeFraction } from "../rhino/knifeStripSession";
 import { subdPickTopology, subdPickEdge } from "../core/geometry/subdPickTopology";
 import type { SubDCage } from "../core/geometry/subd";
 import { createReferencePlanes, referenceBox } from "../viewport/referencePlanes";
@@ -1131,7 +1132,7 @@ export default function Viewport3D({
     }
     if (mode === "auto" || mode === "edge") {
       let picked: {edge:readonly[number,number];path:[number,number,number][]} | undefined;
-      let dist = 8;
+      let dist = 8, screenT = 0;
       for (let i=0;i<authored.length;i++) {
         const a=authored[i]!, b=authored[(i+1)%authored.length]!;
         const item = subdPickEdge(topo, a, b);
@@ -1142,10 +1143,17 @@ export default function Viewport3D({
           const divisor=ab.lengthSq();
           const t=divisor>0 ? Math.max(0,Math.min(1,-A.dot(ab)/divisor)) : 0;
           const d=A.addScaledVector(ab,t).length();
-          if (d<dist) { dist=d; picked=item; }
+          if (d<dist) { dist=d; picked=item; screenT=t; }
         }
       }
-      if(picked) return {...common,kind:"edge",centroid:picked.path[Math.floor(picked.path.length/2)]!,controlPath:picked.path,
+      let controlEdgeParameter: number | undefined;
+      if (picked && !cage.smooth && picked.path.length===2) {
+        const clipW = (p:[number,number,number]) => new THREE.Vector4(...p,1)
+          .applyMatrix4(hit.object.matrixWorld).applyMatrix4(pane.camera.matrixWorldInverse)
+          .applyMatrix4(pane.camera.projectionMatrix).w;
+        controlEdgeParameter = controlEdgeFraction(screenT,clipW(picked.path[0]!),clipW(picked.path[1]!));
+      }
+      if(picked) return {...common,kind:"edge",controlEdgeParameter,centroid:picked.path[Math.floor(picked.path.length/2)]!,controlPath:picked.path,
         controlComponent:{kind:"edge",vertices:[...picked.edge]}};
       if(mode==="edge")return null;
     }
