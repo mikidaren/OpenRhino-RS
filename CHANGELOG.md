@@ -7,11 +7,11 @@
 - **SubD**：沿控制边移动、滑动、插入边环，支持对可编辑控制边反选、分类与提取分缝线。Stitch 支持在两片兼容 SubD 的选定裸边上生成共享拓扑；不等于完整 Rhino 命令或曲率连续性验收。
 - **底图与场地**：PNG/JPEG 定标后可将标记对齐到 XY、XZ 或 YZ 坐标。SubDCurtain 沿当前壳边生成可编辑幕墙快照，壳体修改后需重建。RecessedSite 按输入单位算标高；直坡道可按两个明确的地坪边建面，不自动裁切场地。
 - **投影**：选中直线或折线和一个可见目标网格，再用 `Project`。默认沿世界 Z 轴，`Direction=CPlaneZ` 改沿当前工作平面法线。水平开放折线可用 `Offset Distance=250mm` 偏移，负距离换侧。
-- **图块**：纯多网格定义可用 [`Insert Members=Separate`](https://github.com/mikidaren/OpenRhino-RS/pull/216) 保留分件和各自颜色。默认仍合件，旧实例不拆分。Edit Block 内改材质只影响所选成员，新增 Box、Line 则同步到同定义的所有实例。
-- **图层与导出**：图层隐藏、锁定也作用于曲线。无选择时，文件菜单的 DXF R12 只导出可见正式几何；整档导出用 `ExportCAD SelectedOnly=No`。SVG/PDF 只输出可见正式几何，不含预览或标注。
+- **图块**：纯多网格定义可用 [`Insert Members=Separate`](https://github.com/mikidaren/OpenRhino-RS/pull/216) 保留分件和各自颜色。默认仍合件，旧实例不拆分。Edit Block 内普通材质只影响所选成员；若分件身份一致，可显式确认给同槽成员应用共享预设。新增 Box、Line 同步到同定义的所有实例。
+- **图层与导出**：图层隐藏、锁定也作用于曲线。无选择时，文件菜单的 DXF R12 只导出可见正式几何；整档导出用 `ExportCAD SelectedOnly=No`。SVG/PDF 只输出可见正式几何，不含预览或标注，可明确指定 `View=Front` 或 `View=Right`。
 - **本地 AI**：选中一个无历史关联的完整单网格图块，指定单轴和带单位的距离，核对目标后点 Confirm Move。换选或编辑后须重新确认；多网格图块请用普通 Move。
 - **蓝图**：Box 和 Extrude 的长度可输入 `450mm`，按回车后以 0.45 米计算；裸数字按米。Loft 按 A 到 D 的端口顺序放样，跳过空端口，不按连线先后。修复空白右击菜单吃掉缩放、到达缩放极限后空转、及滑块手势重复求值。烘焙可仅应用当前选中节点，旧预览不会进入正式工程量。Web 封闭截面可显式选平滑展示网格，不是精确 NURBS。
-- **工程读写**：保存失败不下载空文件。切档隔离撤销、编辑和临时显示；对象关系、建筑属性、正式顶点颜色与来源信息可重开。[TOMO 的 `.3dm` 交换文件](https://github.com/mikidaren/OpenRhino-RS/pull/191)不是 Rhino 原生 3DM，目前不能直接读取后者。
+- **工程读写**：保存失败不下载空文件。切档隔离撤销、编辑和临时显示；对象关系、建筑属性、正式顶点颜色与来源信息可重开。[Web 可导入基础 Rhino 原生 3DM](https://github.com/mikidaren/OpenRhino-RS/pull/240) 的直线、折线、网格与图层名。遇见不支持的对象或单位时整档拒绝；不承诺无损互换。导出的 `.3dm` 仍为 TOMO 交换格式。
 - 合成样例只验证指定操作，哈尔滨大剧院未通过还原验收，未作内置例程。这些检查不代表全量回归或原生 Rhino 对齐。可按需运行 [Loft、Match、Curtain 验收](tools/cad-smoke/README.md)。
 
 ## 0.1.7 · 2026-12-13
