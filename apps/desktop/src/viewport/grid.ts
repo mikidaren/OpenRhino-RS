@@ -18,10 +18,13 @@ export function orientToCPlane(group: THREE.Group, cplane: CPlaneState): void {
 /* CPlane grid built from live RhinoOptionsState.grid (count/minorSpacing/majorEvery).
    size = count * minorSpacing so GridHelper spacing == minorSpacing. When a
    CPlane is given the grid is oriented/positioned on that plane. */
+import type { DisplayMode } from "../types/blueprint";
+
 export function buildCPlaneGrid(
   grid: RhinoOptionsState["grid"] | undefined,
   light: boolean,
   cplane?: CPlaneState,
+  displayMode?: DisplayMode,
 ): THREE.Group {
   const group = new THREE.Group();
   group.name = "RhinoCPlaneGrid";
@@ -40,7 +43,8 @@ export function buildCPlaneGrid(
   minor.name = "grid-minor";
   const minorMat = minor.material as THREE.LineBasicMaterial;
   minorMat.transparent = true;
-  minorMat.opacity = light ? 0.55 : 0.55;
+  minorMat.opacity =
+    displayMode === "rendered" ? 0.065 : displayMode === "shaded" ? 0.23 : light ? 0.55 : 0.55;
   group.add(minor);
   const majorDiv = Math.max(1, Math.round(count / majorEvery));
   const major = new THREE.GridHelper(size, majorDiv, light ? 0x8fa0b3 : 0x313845, light ? 0x8fa0b3 : 0x313845);
@@ -49,7 +53,8 @@ export function buildCPlaneGrid(
   major.name = "grid-major";
   const majorMat = major.material as THREE.LineBasicMaterial;
   majorMat.transparent = true;
-  majorMat.opacity = light ? 0.8 : 0.95;
+  majorMat.opacity =
+    displayMode === "rendered" ? 0.155 : displayMode === "shaded" ? 0.46 : light ? 0.8 : 0.95;
   group.add(major);
   if (cplane) orientToCPlane(group, cplane);
   return group;

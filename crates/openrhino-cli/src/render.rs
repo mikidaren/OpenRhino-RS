@@ -17,6 +17,8 @@ use serde_json::{json, Value};
 
 use crate::scene::{load_any, CliResult};
 
+mod studio;
+
 // ---------------------------------------------------------------------------
 // Options
 // ---------------------------------------------------------------------------
@@ -533,10 +535,12 @@ fn two_sided(n: Vec3, eye_dir: Vec3) -> Vec3 {
 }
 
 /// Per-triangle shading evaluated for normal `n` (already two-sided and
-/// unit length): `(diffuse shade, specular, effective alpha)`. The
-/// Schlick Fresnel term is folded into the effective alpha, so glass
-/// rim reflections use the same (possibly interpolated) normal as the
-/// studio / Arctic diffuse lighting.
+/// unit length): `(diffuse multiplier, additive spec, effective alpha)`.
+/// `Shaded` delegates diffuse/specular to [`studio::response`]; Arctic
+/// (matte clay) and Technical (flat ink) keep plain light-rig shading
+/// with no specular. The Schlick Fresnel term is folded into the
+/// effective alpha, so glass rim reflections use the same (possibly
+/// interpolated) normal as the studio diffuse lighting.
 fn tri_shading(
     n: Vec3,
     view: Vec3,
@@ -545,32 +549,31 @@ fn tri_shading(
     t: &Tri,
 ) -> ([f64; 3], [f64; 3], f64) {
     let shade = display_mode.light_rgb(n);
-    // Subtle glossy highlight from the warm key light only (Shaded);
-    // Arctic is matte clay and Technical is flat ink, so no specular.
-    // Roughness-scaled: shininess/intensity are anchored at the
-    // default roughness 0.55 (legacy exponent 28, scale 1.0) so
-    // default opaque meshes keep identical pixels, while smooth
-    // (low-roughness) surfaces get a tighter, stronger highlight.
-    // Metalness tints the specular by the base color and boosts it.
-    let key_dot = n.dot(light);
+    // Sanitized material inputs cast to f64 for the studio response.
     let roughness = f64::from(t.roughness.clamp(0.0, 1.0));
     let metalness = f64::from(t.metalness.clamp(0.0, 1.0));
-    let spec_scalar = if display_mode == RenderMode::Shaded && key_dot > 0.0 {
-        let refl = (light.scale(-1.0) + n.scale(2.0 * key_dot)).normalize();
-        let shininess = (28.0 * (1.0 - roughness) / 0.45).clamp(4.0, 128.0);
-        let spec_scale = ((1.05 - roughness) / 0.50).clamp(0.25, 2.0);
-        refl.dot(view).max(0.0).powf(shininess)
-            * 0.38
-            * spec_scale
-            * (1.0 + metalness * 0.6)
+    let (shade, spec) = if display_mode == RenderMode::Shaded {
+        // Half-vector h = normalize(light + view). The degenerate
+        // light ≈ -view case (or a zero-length sum) falls back to the
+        // two-sided unit normal `n`, so h is always finite (no NaN).
+        let h_sum = light + view;
+        let h_len = h_sum.dot(h_sum).sqrt();
+        let h = if h_len > 1e-12 {
+            h_sum.scale(1.0 / h_len)
+        } else {
+            n
+        };
+        studio::response(
+            t.color,
+            shade,
+            roughness,
+            metalness,
+            [n.dot(light), n.dot(view), n.dot(h), view.dot(h)],
+        )
     } else {
-        0.0
+        // Arctic is matte clay and Technical is flat ink: no specular.
+        (shade, [0.0, 0.0, 0.0])
     };
-    let spec = [
-        spec_scalar * ((1.0 - metalness) + metalness * t.color[0]),
-        spec_scalar * ((1.0 - metalness) + metalness * t.color[1]),
-        spec_scalar * ((1.0 - metalness) + metalness * t.color[2]),
-    ];
     // Schlick Fresnel rim reflection on glass (translucent pass):
     // grazing fragments reflect more, face-on fragments stay clear.
     let fresnel = schlick_fresnel(n.dot(view), t.metalness);
@@ -744,10 +747,9 @@ fn render_panel(
     }
     // ---- Pass 1 (opaque): rasterize every opaque triangle in scene
     // order, writing depth to the shared Z-buffer and RGB to the
-    // framebuffer (Rhino 9 Studio crease-edge shading plus a subtle
-    // roughness-scaled specular highlight). All-opaque scenes are
-    // pixel-identical to the historical single-pass path (default
-    // roughness 0.55 / metalness 0.0 keeps the legacy specular).
+    // framebuffer (Rhino 9 Studio crease-edge shading; `Shaded` gets
+    // its diffuse/spec from `studio::response`, while Arctic/Technical
+    // keep their plain light-rig shading with no specular).
     let opaque_order: Vec<usize> = tris
         .iter()
         .enumerate()
