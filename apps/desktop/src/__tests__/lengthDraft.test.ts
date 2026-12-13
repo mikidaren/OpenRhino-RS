@@ -2,10 +2,11 @@ import { expect, it } from "vitest";
 import { buildCatalog } from "../core/blueprint/catalog";
 import { isLengthField, parseLengthDraft } from "../core/blueprint/lengthDraft";
 
-it("limits deferred length commits to Box dimensions and the extrusion vector", () => {
+it("limits deferred length commits to native Rectangle, Circle, Box dimensions and the extrusion vector", () => {
   const pins = buildCatalog().flatMap(s => s.inputs
     .filter(p => isLengthField(s.kind, p.id)).map(p => s.kind + "." + p.id));
   expect(pins.sort()).toEqual([
+    "curve.circle.radius", "curve.rectangle.depth", "curve.rectangle.width",
     "solid.box.depth", "solid.box.height", "solid.box.width", "solid.extrude.direction",
   ]);
 });
