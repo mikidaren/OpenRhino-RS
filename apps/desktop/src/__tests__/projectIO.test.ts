@@ -622,3 +622,22 @@ describe("S1 strict project save", () => {
     expect(state).toEqual(windowScene());
   });
 });
+
+describe("explicit project units", () => {
+  for (const schemaVersion of [1, 2]) {
+    it(`v${schemaVersion} keeps supported units and rejects explicit invalid units`, () => {
+      const read = (options: unknown) => deserializeOpenRhinoProject(
+        JSON.stringify({ schemaVersion, blueprint: { nodes: [], wires: [] }, options }),
+      );
+      for (const units of ["mm", "cm", "m", "ft", "in"]) {
+        const result = read({ units });
+        expect(result.ok && result.project.options?.units).toBe(units);
+      }
+      expect(read(undefined).ok).toBe(true);
+      expect(read({}).ok).toBe(true);
+      for (const units of ["bogus", "", null, 0, ["m"], "constructor"]) {
+        expect(read({ units })).toMatchObject({ ok: false, error: expect.stringContaining("options.units") });
+      }
+    });
+  }
+});
