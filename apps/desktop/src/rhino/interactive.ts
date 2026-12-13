@@ -1,6 +1,7 @@
 // Authentic Rhino 3D point-picking interactive command state machine.
-import type { CurveData, InteractivePreview, InteractiveSessionState, PickConstraint, TriMeshData, Vec3 } from "../types/blueprint";
+import type { CurveData, InteractivePreview, InteractiveSessionState, PickConstraint, RhinoUnitSystem, TriMeshData, Vec3 } from "../types/blueprint";
 import { createCurvePrimitive, createPrimitiveMesh, extrudeCurveLocal, transformMeshLocal } from "../api/bridge";
+import { parseModelLength } from "../core/measurement";
 
 type Pt = [number, number, number];
 
@@ -1036,6 +1037,7 @@ function directDistancePoint(s: InteractiveSessionState, cursor: Pt, value: numb
 
 export function applyInteractiveTextInput(
   session: InteractiveSessionState, rawText: string, cursorPoint: Pt, activeLayer: string, allMeshes: TriMeshData[],
+  units: RhinoUnitSystem = "m",
 ): SessionStepOutcome {
   const text = rawText.trim();
   const cursor = copyPt(cursorPoint);
@@ -1121,6 +1123,18 @@ export function applyInteractiveTextInput(
   // Absolute coordinates x,y[,z] (comma or space separated, 2-3 numbers)
   if (nums && nums.length >= 2) {
     return applyInteractivePoint(session, pointFromNums(nums, session, cursor), activeLayer, allMeshes);
+  }
+
+  // Only scalar lengths at these stages use document or explicit units.
+  const moveLike = (cmd === "Move" || cmd === "Copy" || cmd === "Distance") && session.pickedPoints.length >= 1;
+  const height = cmd === "ExtrudeCrv" && session.pickConstraint.kind === "height" ? session.pickConstraint : null;
+  if (moveLike || height) {
+    const length = parseModelLength(text, units);
+    if (length === null) return continueOut(cloneSession(session), { logMessage: "Enter a finite length (mm, cm, m, ft or in)." });
+    const pt: Pt | null = height
+      ? [cursor[0], cursor[1], height.basePoint[2] + length]
+      : directDistancePoint(session, cursor, length);
+    if (pt) return applyInteractivePoint(session, pt, activeLayer, allMeshes);
   }
 
   // Single number: height / rotate / scale / radius / direct distance entry.
