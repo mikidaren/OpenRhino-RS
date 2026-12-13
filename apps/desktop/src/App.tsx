@@ -3064,6 +3064,10 @@ export default function App() {
   const cancelInteractiveSession = useCallback(
     (message = "Command canceled.") => {
       if (!interactiveSessionRef.current) return;
+      if (interactiveSessionRef.current.cellPostSelect) {
+        selectedMeshIdsRef.current = []; setSelectedMeshIds([]);
+        selectedCurveIdsRef.current = []; setSelectedCurveIds([]);
+      }
       interactiveSessionRef.current = null;
       setInteractiveSession(null);
       log("info", message);
@@ -3085,6 +3089,20 @@ export default function App() {
 
   const applyInteractiveOutcome = useCallback(
     (outcome: SessionStepOutcome) => {
+      if (outcome.acceptCellSelection && outcome.session?.cellPostSelect) {
+        const meshes = resolveSelected(), curves = resolveSelectedCurves();
+        const targets = new Set([...meshes,...curves].map(o=>o.id));
+        if (groupEditCtxRef.current || blockInstancesRef.current.some(b=>b.objectIds.some(id=>targets.has(id)))) {
+          log("error","Array: select standalone objects outside block and group editing.");
+          return;
+        }
+        const ready = beginCell(cplaneRef.current,meshes,curves);
+        if (!ready.session) {
+          log("info",targets.size ? ready.logMessage! : "Array: select at least one editable object.");
+          return;
+        }
+        outcome = {...ready,session:{...ready.session,cellPostSelect:true}};
+      }
       const componentTransform = interactiveSessionRef.current?.componentTransform;
       const commandName = interactiveSessionRef.current?.commandName ?? "Command";
       interactiveSessionRef.current = outcome.session;
@@ -4832,7 +4850,11 @@ export default function App() {
         }
         const existing = new Set([...allMeshesNow(),...sceneCurvesRef.current].flatMap(o=>o.id ? [o.id] : []));
         if (/^mode\s*=\s*unitcell$/i.test(parsed.rawArgs.trim())) {
-          applyInteractiveOutcome(beginCell(cplaneRef.current,meshes,curves));
+          if (!targets.size && !selectedMeshIdsRef.current.length && !selectedCurveIdsRef.current.length) {
+            const session = startInteractiveSession("Array",{},[]);
+            const selecting = updateInteractiveSelection({...session,cellPostSelect:true},[]);
+            applyInteractiveOutcome({status:"continue",session:selecting,logMessage:selecting.prompt});
+          } else applyInteractiveOutcome(beginCell(cplaneRef.current,meshes,curves));
           return;
         }
         const result = stageLegacyArray(options,meshes,curves,subdCagesRef.current,archPropsMapRef.current,existing);
@@ -10338,7 +10360,7 @@ export default function App() {
       /* Rhino verb-noun post-selection: keep the active session's targets in sync. */
       const curSess = interactiveSessionRef.current;
       if (curSess && curSess.options.__selecting === "Yes") {
-        const updated = updateInteractiveSelection(curSess, includesCurveTargets(curSess.commandName) ? [...nextSelected, ...selectedCurveIdsRef.current] : nextSelected);
+        const updated = updateInteractiveSelection(curSess, (curSess.cellPostSelect || includesCurveTargets(curSess.commandName)) ? [...nextSelected, ...selectedCurveIdsRef.current] : nextSelected);
         interactiveSessionRef.current = updated;
         setInteractiveSession(updated);
       }
@@ -10420,7 +10442,7 @@ export default function App() {
       selectedCurveIdsRef.current = [...next];
       setSelectedCurveIds(selectedCurveIdsRef.current);
       const session = interactiveSessionRef.current;
-      if (session && includesCurveTargets(session.commandName) && session.options.__selecting === "Yes") {
+      if (session && (session.cellPostSelect || includesCurveTargets(session.commandName)) && session.options.__selecting === "Yes") {
         const updated = updateInteractiveSelection(session, [...selectedMeshIdsRef.current, ...next]);
         interactiveSessionRef.current = updated;
         setInteractiveSession(updated);

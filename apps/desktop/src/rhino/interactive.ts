@@ -28,6 +28,7 @@ export interface SessionStepOutcome {
   session: InteractiveSessionState | null;
   newMeshes?: TriMeshData[];
   newCurves?: CurveData[];
+  acceptCellSelection?: boolean;
   cellEdit?: { cell:UnitCell; offsets:Pt[] };
   fillet?: FilletEdit;
   chamfer?: ChamferEdit;
@@ -129,6 +130,8 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
   const P = (stepIndex: number, prompt: string, pickConstraint: PickConstraint = cplane(), canFinishWithEnter = false) =>
     ({ stepIndex, prompt, pickConstraint, canFinishWithEnter });
   if (isYes(s.options.__selecting)) {
+    if (s.cellPostSelect) return P(0, "Select objects for Array UnitCell ("+s.selectedTargetIds.length+
+      " selected; Shift+click add, Ctrl+click remove). Enter when ready.", cplane(), true);
     const base = derive({ ...s, options: { ...s.options, __selecting: "No" } });
     return P(base.stepIndex, `Select objects for ${cmd} (Shift+click add, Ctrl+click remove), press Enter/Space when done: ${base.prompt}`, cplane(), true);
   }
@@ -623,6 +626,7 @@ export const createDefaultPrimitiveOutcome = commitDefaultPrimitive;
 
 export function finishInteractiveSession(session: InteractiveSessionState, activeLayer: string): SessionStepOutcome {
   if (session.unitCell) return finishCell(session);
+  if (session.cellPostSelect) return {status:"continue",session,acceptCellSelection:true};
   if (session.chamferPick || session.filletPick) return { status:"continue",session,logMessage:session.prompt };
   if (session.chamferCorner) return finishChamfer(session);
   if (session.filletLines) return finishFillet(session);
@@ -672,6 +676,7 @@ export function applyInteractivePoint(
   void allMeshes;
   const cmd = canonical(session.commandName);
   if (session.unitCell) return pickCell(session,point);
+  if (session.cellPostSelect) return {status:"continue",session,logMessage:session.prompt};
   if (session.chamferPick || session.filletPick || session.chamferCorner) return { status:"continue",session,logMessage:session.prompt };
   if (session.filletLines) return finishFillet(session);
   if (!isInteractiveViewportCommand(cmd)) return cancelOut(`${cmd} is not an interactive viewport command.`);
@@ -1132,6 +1137,7 @@ export function applyInteractiveTextInput(
 ): SessionStepOutcome {
   const text = rawText.trim();
   if (session.unitCell) return textCell(session,text,units);
+  if (session.cellPostSelect && text) return {status:"continue",session,logMessage:session.prompt};
   const cursor = copyPt(cursorPoint);
   if (!text) {
     return isYes(session.options.__selecting) || session.canFinishWithEnter || shouldCommitDefaultOnEmptyEnter(session)
