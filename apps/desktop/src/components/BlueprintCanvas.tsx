@@ -3634,7 +3634,16 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             onPointerDown={(e) => e.stopPropagation()}
             onContextMenu={(e) => e.preventDefault()}
             onPointerDownCapture={() => { menuOrigin.current = null; }}
-            onKeyDownCapture={() => { menuOrigin.current = null; }}
+            onKeyDownCapture={(e) => {
+              menuOrigin.current = null;
+              if (e.key !== "Escape") return;
+              // The search menu owns Escape even after Tab leaves the input.
+              // An IME may still need its native Escape to cancel composition.
+              e.stopPropagation();
+              if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+              e.preventDefault();
+              setMenu(null);
+            }}
             onInputCapture={() => { menuOrigin.current = null; }}
             onPointerMove={(e) => {
               const origin = menuOrigin.current;
