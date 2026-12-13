@@ -5363,6 +5363,7 @@ export default function App() {
       /* ---- Wave R6-10B: Promoted partials + Sel* suite + Animation/Render/Camera (gapFillR610.ts) ---- */
       if (
         await executeGapFillR610CommandLazy(name.toLowerCase(), parsed.rawArgs, {
+          getModelUnits: () => rhinoOptionsRef.current.units,
           options,
           meshes: () => allMeshesNow(),
           selectedMeshes: () => resolveSelected(),

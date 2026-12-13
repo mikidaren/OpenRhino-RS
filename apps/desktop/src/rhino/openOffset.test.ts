@@ -49,3 +49,22 @@ it("requires exactly one live unlocked selected polyline; no scene fallback",()=
   expect(added).toHaveLength(1);
   expect(added[0]).toHaveLength(1);
 });
+
+it("reads live document units on each dispatch and lets explicit suffixes override",()=>{
+  const added:CurveData[][]=[], logs:string[]=[];
+  let unit:"mm"|"m"|undefined="mm";
+  const ctx: GapFillR610Ctx={selectedCurves:[elbow],getModelUnits:()=>unit,
+    addCurves: batch=>added.push(batch),log:(_,text)=>logs.push(text)};
+  run("offset","Distance=250",ctx);
+  run("offset","-250",ctx);
+  run("offset","Distance=250mm",ctx);
+  unit="m";
+  run("offset","Distance=250",ctx);
+  expect(logs[logs.length-1]).toMatch(/diagonal/);
+  run("offset","Distance=250mm",ctx);
+  unit=undefined;
+  run("offset","Distance=250",ctx);
+  expect(logs[logs.length-1]).toMatch(/with units/);
+  run("offset","Distance=250mm",ctx);
+  expect(added.map(batch=>batch[0]!.points[0]!.y)).toEqual([.25,-.25,.25,.25,.25]);
+});
