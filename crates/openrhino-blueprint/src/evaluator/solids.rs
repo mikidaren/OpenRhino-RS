@@ -235,7 +235,20 @@ impl<'a> Evaluator<'a> {
                 let cap = self.in_bool(node, "cap");
                 let mut sections: Vec<Curve> = Vec::with_capacity(4);
                 for pin in ["a", "b", "c", "d"] {
-                    let section = self.in_curve(node, pin);
+                    let input = self.resolve_input(node, pin);
+                    if matches!(&input, PinValue::CurveList(_)) {
+                        let route = match self.incoming.get(&(node.id.clone(), pin.into())) {
+                            Some(w) => format!("Wire {}: {}.{} → {}.{}", w.id, w.from_node, w.from_pin, node.id, pin),
+                            None => format!("Input {}.{}", node.id, pin),
+                        };
+                        self.diagnose(
+                            Some(&node.id),
+                            "warning",
+                            format!("{route}. solid.loft_sections: expected a single Curve, received CurveList. Connect each section separately or use list.loft_curve_list."),
+                        );
+                        return Some(vec![("geometry".to_string(), PinValue::Geometry(TriMesh::new("")))]);
+                    }
+                    let section = Self::curve_from_pin(input);
                     if !section.points.is_empty() {
                         sections.push(section);
                     }

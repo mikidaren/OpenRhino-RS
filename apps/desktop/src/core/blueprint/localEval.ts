@@ -4110,9 +4110,21 @@ class BrowserEvaluator {
         return { geometry: { kind: "Geometry", value: built.mesh } };
       }
       case "solid.loft_sections": {
-        const sections = (["a", "b", "c", "d"] as const)
-          .map((pin) => this.curve(node, pin))
-          .filter((c) => c.points.length > 0);
+        const sections: CurveData[] = [];
+        for (const pin of ["a", "b", "c", "d"]) {
+          const input = this.resolveInput(node, pin);
+          if (input.kind === "CurveList") {
+            const wire = this.incoming.get(`${node.id}\0${pin}`);
+            const route = wire
+              ? `Wire ${wire.id}: ${wire.from_node}.${wire.from_pin} → ${node.id}.${pin}`
+              : `Input ${node.id}.${pin}`;
+            this.diagnose(node.id, "warning",
+              `${route}. solid.loft_sections: expected a single Curve, received CurveList. Connect each section separately or use list.loft_curve_list.`);
+            return { geometry: emptyGeometryPin() };
+          }
+          const section = pinCurve(input);
+          if (section.points.length > 0) sections.push(section);
+        }
         if (sections.length < 2) {
           this.diagnose(
             node.id, "warning",
@@ -4680,8 +4692,8 @@ class BrowserEvaluator {
       }
       case "list.loft_curve_list": {
         const curves = this.curveList(node, "curves").filter((c) => c.points.length > 0);
-        if (curves.length === 0) {
-          this.diagnose(node.id, "warning", "list.loft_curve_list: curve list contains no non-empty curves.");
+        if (curves.length < 2) {
+          this.diagnose(node.id, "warning", "list.loft_curve_list: loft needs at least two non-empty sections.");
           return { geometry: emptyGeometryPin() };
         }
         const built = loftSectionsMesh(curves, this.bool(node, "cap"));
