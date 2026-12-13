@@ -603,7 +603,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({
     name: "SubDSeams", aliases: [], category: "SubD",
     summary: "Extract editable geometric curves along evaluated SubD edges",
-    prompt: "SubDSeams — select editable SubD cages; BoundaryOnly keeps just open edges",
+    prompt: "SubDSeams — select SubD cages or control edges; BoundaryOnly keeps just open edges",
     options: [opt("BoundaryOnly", "bool", "false")],
   }),
   c({

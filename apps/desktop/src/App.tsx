@@ -5735,25 +5735,19 @@ export default function App() {
         return;
       }
       if (name === "SubDSeams") {
-        const entries = selectedSubDEntries();
-        if (!entries.length) {
-          log("info", lang === "zh-CN" ? "SubDSeams：请先选中一个细分曲面。" : "SubDSeams: select an editable SubD surface first.");
-          return;
-        }
+        const whole = [...selectedMeshIdsRef.current];
+        const picked = [...nativeSubDSelectionRef.current];
         try {
-          const { seamCurves } = await import("./core/geometry/subdSeams");
-          const boundaryOnly = subdOptBool("BoundaryOnly", false);
-          const curves = entries.flatMap(({cage}) => {
-            const edges = new Map<string,{ count: number; pair: [number,number] }>();
-            if (boundaryOnly) for (const face of cage.faces) for (let i=0;i<face.length;i++) {
-              const a = face[i]!, b = face[(i+1)%face.length]!;
-              const k = a < b ? `${a}:${b}` : `${b}:${a}`;
-              const record = edges.get(k);
-              if (record) record.count += 1; else edges.set(k,{count:1,pair:[a,b]});
-            }
-            return seamCurves(cage,boundaryOnly ? [...edges.values()].filter(e => e.count === 1).map(e => e.pair) : undefined)
-              .map(curve => ({ ...curve, id: uid("subd-seam"), layer: activeLayerRef.current }));
-          });
+          const { seamCurves, resolveSeamInputs } = await import("./core/geometry/subdSeams");
+          const entries = resolveSeamInputs(
+            subdCagesRef.current, whole, picked, liveChainCage, subdOptBool("BoundaryOnly", false),
+          );
+          if (!entries.length) {
+            log("info", lang === "zh-CN" ? "SubDSeams：请选中可编辑的细分曲面或控制边。" : "SubDSeams: select an editable SubD cage or its control edges.");
+            return;
+          }
+          const curves = entries.flatMap(({ cage, edges }) => seamCurves(cage, edges)
+            .map(curve => ({ ...curve, id: uid("subd-seam"), layer: activeLayerRef.current })));
           if (!curves.length) { log("info", "SubDSeams: no matching edges."); return; }
           commit({sceneCurves:[...sceneCurvesRef.current,...curves], selectedCurveIds:curves.map(c=>c.id),selectedMeshIds:[]});
           log("result", `SubDSeams: ${curves.length} editable curve(s). Re-extract after editing the cage.`);
