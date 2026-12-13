@@ -776,6 +776,10 @@ export function computeInteractivePoint(
     if (denom < 1e-10) return null; // End-on view: use another pane or type length.
     const offset = origin.clone().sub(base);
     let distance = (offset.dot(axis) - cos * offset.dot(direction)) / denom;
+    // A ray through the base can miss it by roundoff, turning a flat
+    // Scale1D into a tiny negative reflection. Only correct free picks;
+    // snapped coordinates, typed distances and array heights bypass this.
+    if (!cellHeight && Math.abs(distance) <= 1e-12 * base.distanceTo(new THREE.Vector3(...picked[1]!))) distance = 0;
     if (a.gridSnap && step > 0) distance = Math.round(distance / step) * step;
     const end = base.addScaledVector(axis, distance);
     if (end.clone().sub(origin).dot(direction) <= 0) return null;
