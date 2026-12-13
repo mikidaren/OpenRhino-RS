@@ -4473,7 +4473,7 @@ export default function App() {
         log("info", `${name}: the native SubD workflow is not implemented yet; geometry was not changed.`);
         return;
       }
-      if (hasNativeSelection && ["Move","Copy","Rotate","Scale","Mirror","PushPull","Inset","ExtrudeSubD","Slide","Stitch"].includes(name)) {
+      if (hasNativeSelection && ["Move","Copy","Rotate","Scale","Mirror","PushPull","Inset","ExtrudeSubD","Stitch"].includes(name)) {
         log("info", `${name}: this SubD component workflow is not wired yet. No geometry changed.`);
         return;
       }
@@ -4487,6 +4487,9 @@ export default function App() {
         const forbidden=new Set([...lockedMeshIdsRef.current,...hiddenMeshIdsRef.current,...deletedMeshIdsRef.current]);
         const entries=nativeSubDSelectionRef.current.filter(p=>p.controlComponent?.kind===need &&
           live.has(p.meshId) && !forbidden.has(p.meshId) && subdCagesRef.current.has(p.meshId));
+        if (name==="Slide" && (entries.length!==nativeSubDSelectionRef.current.length || subObjectRef.current)) {
+          log("info","Slide: only visible, unlocked authored SubD control edges are supported."); return;
+        }
         if(!entries.length) {
           if(name==="Delete") {log("info","Delete: select SubD faces. Edge/vertex deletion is not implemented.");return;}
           subDPostSelectRef.current=parsed;setSubDPostSelectKind(need);
@@ -4512,7 +4515,7 @@ export default function App() {
                 if (softCreaseAbort.current === controller) softCreaseAbort.current = null;
               }
             })()
-            : await stageNativeSubDEdit(name, options, entries, source, snapshot);
+            : await stageNativeSubDEdit(name, options, entries, source, snapshot, rhinoOptionsRef.current.units);
           if (!edit || controller?.signal.aborted) return;
           if (controller && (snapshot !== sceneMeshesRef.current || source.size !== original.size ||
               [...original].some(([id,cage]) => source.get(id) !== cage) ||
@@ -4523,6 +4526,10 @@ export default function App() {
             return;
           }
           if (!edit.ok) { log("info", edit.message); return; }
+          if (name==="Slide" && (picks!==nativeSubDSelectionRef.current || snapshot!==sceneMeshesRef.current ||
+              entries.some(p=>!liveChainCage(p.meshId)))) {
+            log("info","Slide: selection or scene changed. Select again."); return;
+          }
           if (source !== subdCagesRef.current) {
             log("info", `${name}: SubD changed during the edit. Select again.`);
             return;
@@ -5928,17 +5935,6 @@ export default function App() {
           name,
           (c) => insertSubDEdgeR7(c, faceIndex),
           (c) => `InsertEdge: split a face of ${c.name} with a new edge (${c.vertices.length} cage verts, ${c.faces.length} faces).`,
-        );
-        return;
-      }
-      if (name === "Slide") {
-        const subVertex = subObjectRef.current?.kind === "vertex" ? subObjectRef.current.vertexIndices[0] : undefined;
-        const vertex = Math.round(subVertex ?? num(["Vertex", "VertexIndex", "Index"], 0));
-        const delta = vec(["Delta", "Direction", "Vector"], [1, 0, 0]);
-        applyToSubD(
-          name,
-          (c) => slideSubDR7(c, vertex, delta),
-          (c) => `Slide: moved vertex ${vertex} of ${c.name} by ${fmtVec(delta)} along the surface.`,
         );
         return;
       }

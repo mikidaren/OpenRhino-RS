@@ -1,8 +1,8 @@
 import type { SubDCage } from "../core/geometry/subd";
-import type { SubDComponent, SubObjectSelection, TriMeshData } from "../types/blueprint";
+import type { RhinoUnitSystem, SubDComponent, SubObjectSelection, TriMeshData } from "../types/blueprint";
 import { findOptString, parseNumOpt } from "./sceneHelpers";
 
-type Edit = "CreaseSubDEdge" | "SubDCrease" | "Crease" | "RemoveCrease" | "InsertEdge" | "Bridge" | "DeleteFaces" | "Delete" | "Fill";
+type Edit = "Slide" | "CreaseSubDEdge" | "SubDCrease" | "Crease" | "RemoveCrease" | "InsertEdge" | "Bridge" | "DeleteFaces" | "Delete" | "Fill";
 type ComponentPick = Pick<SubObjectSelection, "meshId" | "controlComponent">;
 type Edge = [number, number];
 type CreatedSubD = {
@@ -14,7 +14,7 @@ type EditResult =
   | { ok: true; nextCages: Map<string, SubDCage>; touched: Set<string>; changed: number; created?: CreatedSubD };
 
 export function isNativeSubDEdit(name: string): name is Edit {
-  return isSoftCreaseEdit(name) || name === "Crease" || name === "RemoveCrease" || name === "InsertEdge" ||
+  return name === "Slide" || isSoftCreaseEdit(name) || name === "Crease" || name === "RemoveCrease" || name === "InsertEdge" ||
     name === "Bridge" || name === "DeleteFaces" || name === "Delete" || name === "Fill";
 }
 
@@ -85,6 +85,7 @@ export async function stageNativeSubDEdit(
   entries: readonly ComponentPick[],
   cages: ReadonlyMap<string, SubDCage>,
   sceneMeshes?: readonly TriMeshData[],
+  units: RhinoUnitSystem = "m",
 ): Promise<EditResult> {
   const option = (keys: string[], fallback: string) =>
     (findOptString(options, keys) ?? fallback).toLowerCase();
@@ -114,6 +115,9 @@ export async function stageNativeSubDEdit(
     if (controlComponent?.kind !== (deleting ? "face" : "edge")) throw Error("Invalid SubD control selection.");
     if (!grouped.has(meshId)) grouped.set(meshId, []);
     grouped.get(meshId)!.push(controlComponent);
+  }
+  if (name === "Slide" && grouped.size !== 1) {
+    return {ok:false,message:"Slide: select a single SubD control edge or loop on one cage."};
   }
   if (name === "Bridge") {
     const joinValue = option(["Join"], "Yes");
@@ -196,7 +200,13 @@ export async function stageNativeSubDEdit(
       continue;
     }
     const edges = picked.flatMap(c => c.kind === "edge" ? [c.vertices] : []);
-    if (soft && weight !== null) {
+    if (name === "Slide") {
+      const { slideAcross } = await import("../core/geometry/subdSlide");
+      const result = slideAcross(cage, edges, options, units);
+      if (!result.ok) return result;
+      nextCages.set(id,result.cage);
+      changed += result.changed;
+    } else if (soft && weight !== null) {
       const { setSubDSoftCrease } = await import("../core/geometry/subdSoftCrease");
       const result = setSubDSoftCrease(cage, edges, weight);
       if (!result.ok) throw Error(result.error);
