@@ -62,39 +62,28 @@ fn sanitize_layer(layer: &str) -> String {
     }
 }
 
-fn perpendicular(normal: Vec3) -> Vec3 {
-    let axes = [Vec3::unit_x(), Vec3::unit_y(), Vec3::unit_z()];
-    let mut best = Vec3::unit_x();
-    let mut best_dot = f64::INFINITY;
-    for axis in axes {
-        let dot = normal.dot(axis).abs();
-        if dot < best_dot {
-            best_dot = dot;
-            best = axis;
-        }
-    }
-    let perp = best - normal.scale(best.dot(normal));
-    let perp = perp.normalize();
-    if perp == Vec3::zero() {
-        Vec3::unit_x()
+// DXF arbitrary axis algorithm: the polar cap is square, not radial.
+// Both ARC angles and ARC/CIRCLE centers are expressed in this basis.
+fn ocs_x(normal: Vec3) -> Vec3 {
+    let reference = if normal.x.abs() < 1.0 / 64.0 && normal.y.abs() < 1.0 / 64.0 {
+        Vec3::unit_y()
     } else {
-        perp
-    }
+        Vec3::unit_z()
+    };
+    reference.cross(normal).normalize()
 }
 
-/// Right-handed plane through `origin` with outward normal `normal`
-/// (the DXF extrusion direction defines the local OCS).
-fn plane_from_normal(origin: Vec3, normal: Vec3) -> Plane {
+fn plane_from_ocs(center: Vec3, normal: Vec3) -> Plane {
     let n = normal.normalize();
     let n = if n == Vec3::zero() {
         Vec3::unit_z()
     } else {
         n
     };
-    let x_axis = perpendicular(n);
+    let x_axis = ocs_x(n);
     let y_axis = n.cross(x_axis);
     Plane {
-        origin,
+        origin: x_axis * center.x + y_axis * center.y + n * center.z,
         x_axis,
         y_axis,
         normal: n,
@@ -167,32 +156,14 @@ fn fit_circle(points: &[Vec3], closed: bool) -> Option<CircleFit> {
     for pair in points.windows(2) {
         normal = normal + (pair[0] - points[0]).cross(pair[1] - points[0]);
     }
-    if !closed {
-        // The writer emits world coordinates directly. Without an OCS
-        // conversion only a +Z arc has the same axes and origin in DXF.
-        if normal.z <= 1e-12 || points.iter().any(|p| p.z != points[0].z) {
-            return None;
-        }
-    }
     if normal.length() < 1e-12 {
-        // Fall back to the first non-collinear triple.
-        'outer: for i in 0..points.len() {
-            for j in (i + 1)..points.len() {
-                for k in (j + 1)..points.len() {
-                    let n = (points[j] - points[i]).cross(points[k] - points[i]);
-                    if n.length() > 1e-12 {
-                        normal = n;
-                        break 'outer;
-                    }
-                }
-            }
-        }
+        return None;
     }
     let normal = normal.normalize();
     if normal == Vec3::zero() {
         return None;
     }
-    let u_axis = perpendicular(normal);
+    let u_axis = ocs_x(normal);
     let v_axis = normal.cross(u_axis);
 
     let centroid = points
@@ -228,12 +199,11 @@ fn fit_circle(points: &[Vec3], closed: bool) -> Option<CircleFit> {
     }
     let radius = radius_sq.sqrt();
     let center2d = [-d / 2.0, -e / 2.0];
-    let tolerance = if closed {
-        (radius * 1e-3).max(1e-4)
-    } else {
-        (radius * 1e-9).clamp(1e-10, 1e-7)
-    };
-    for p in &pts2d {
+    let tolerance = (radius * 1e-9).clamp(1e-10, 1e-7);
+    for (point, p) in points.iter().zip(&pts2d) {
+        if (*point - centroid).dot(normal).abs() > tolerance {
+            return None;
+        }
         let dist = ((p[0] - center2d[0]).powi(2) + (p[1] - center2d[1]).powi(2)).sqrt();
         if (dist - radius).abs() > tolerance {
             return None;
@@ -246,7 +216,7 @@ fn fit_circle(points: &[Vec3], closed: bool) -> Option<CircleFit> {
         for pair in points.windows(2) {
             let a = pair[0] - center;
             let b = pair[1] - center;
-            let step = a.cross(b).z.atan2(a.dot(b));
+            let step = a.cross(b).dot(normal).atan2(a.dot(b));
             sweep += step;
             if !step.is_finite() || step <= 0.0 || sweep >= std::f64::consts::TAU - 1e-8 {
                 return None;
@@ -281,15 +251,20 @@ fn point_groups(out: &mut String, codes: [i32; 3], point: Vec3) {
 fn write_circle_entity(out: &mut String, fit: &CircleFit, is_arc: bool, start_deg: f64, end_deg: f64) {
     group(out, 0, if is_arc { "ARC" } else { "CIRCLE" });
     group(out, 8, "0");
-    point_groups(out, [10, 20, 30], fit.center);
-    group_f(out, 40, fit.radius);
+    // Keep full precision: rounding extrusion components to six decimal
+    // places can switch axes at the 1/64 boundary.
+    let mut emit = |code, value: f64| group(out, code, &value.to_string());
+    emit(10, fit.center.dot(fit.u_axis));
+    emit(20, fit.center.dot(fit.v_axis));
+    emit(30, fit.center.dot(fit.normal));
+    emit(40, fit.radius);
     if is_arc {
-        group_f(out, 50, start_deg);
-        group_f(out, 51, end_deg);
+        emit(50, start_deg);
+        emit(51, end_deg);
     }
-    group_f(out, 210, fit.normal.x);
-    group_f(out, 220, fit.normal.y);
-    group_f(out, 230, fit.normal.z);
+    emit(210, fit.normal.x);
+    emit(220, fit.normal.y);
+    emit(230, fit.normal.z);
 }
 
 fn write_polyline_entity(out: &mut String, curve: &Curve) {
@@ -614,7 +589,7 @@ impl DxfImportState {
                     group_f64(groups, 220).unwrap_or(0.0),
                     group_f64(groups, 230).unwrap_or(1.0),
                 );
-                let plane = plane_from_normal(center, normal);
+                let plane = plane_from_ocs(center, normal);
                 self.curves.push(Curve::circle(plane, radius, 64));
             }
             "ARC" => {
@@ -643,7 +618,7 @@ impl DxfImportState {
                 }
                 end = start + sweep;
                 let segments = (((sweep / 5.0).ceil() as usize).clamp(2, 72)).max(2);
-                let plane = plane_from_normal(center, normal);
+                let plane = plane_from_ocs(center, normal);
                 self.curves
                     .push(Curve::arc(plane, radius, start, end, segments));
             }
@@ -866,6 +841,21 @@ mod tests {
     }
 
     #[test]
+    fn arc_and_circle_ocs_centers_are_not_world_coordinates() {
+        let center = Vec3::new(3.0, 1.5, 0.45);
+        let down = plane_from_ocs(center, Vec3::new(0.0, 0.0, -1.0));
+        assert_eq!(down.origin, Vec3::new(-3.0, 1.5, -0.45));
+        assert_eq!(down.x_axis, Vec3::new(-1.0, 0.0, 0.0));
+        let front = plane_from_ocs(center, Vec3::new(0.0, -1.0, 0.0));
+        assert_eq!(front.origin, Vec3::new(3.0, -0.45, 1.5));
+        assert_eq!(front.y_axis, Vec3::unit_z());
+        // At the exact boundary the nonpolar branch is required.
+        let x = 1.0 / 64.0;
+        let axis = ocs_x(Vec3::new(x, 0.0, (1.0_f64 - x * x).sqrt()));
+        assert_eq!(axis, Vec3::unit_y());
+    }
+
+    #[test]
     fn translated_arc_preserves_grade_and_rejects_inexact_samples() {
         let center = Vec3::new(3.0, 1.5, 0.45);
         let mut plane = Plane::xy();
@@ -884,7 +874,7 @@ mod tests {
         for p in &mut tilted.points {
             std::mem::swap(&mut p.y, &mut p.z);
         }
-        let input = [arc, nonplanar, distorted, reordered, reversed, tilted];
+        let input = [arc, reversed, tilted, nonplanar, distorted, reordered];
         export_dxf(&[], &input, &path).unwrap();
         let (_, curves) = import_dxf(&path).unwrap();
         let _ = std::fs::remove_file(&path);
@@ -897,7 +887,12 @@ mod tests {
             assert!((p.z - center.z).abs() < 1e-8);
             assert!((p.distance(center) - 0.3).abs() < 1e-8);
         }
-        for (original, saved) in input[1..].iter().zip(&curves[1..]) {
+        for (original, saved) in input[1..3].iter().zip(&curves[1..3]) {
+            assert_eq!(saved.kind, CurveKind::Arc);
+            assert!(saved.points[0].distance(original.points[0]) < 1e-8);
+            assert!(saved.points.last().unwrap().distance(original.points[18]) < 1e-8);
+        }
+        for (original, saved) in input[3..].iter().zip(&curves[3..]) {
             assert_eq!(saved.kind, CurveKind::Polyline);
             assert_eq!(saved.points.len(), original.points.len());
             for (a, b) in saved.points.iter().zip(&original.points) {
