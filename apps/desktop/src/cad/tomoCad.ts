@@ -1362,7 +1362,12 @@ export function exportSceneToDxf(
   w.p(0, "SECTION");
   w.p(2, "ENTITIES");
 
-  const emitPoly = (pts: P3[], layer: string, closed: boolean) => {
+  const emitPoly = (samples: P3[], layer: string, closed: boolean) => {
+    // The closed flag supplies the return segment. Omit only exact copies
+    // of the first vertex, retaining at least three vertices for a loop.
+    let n = samples.length;
+    while (closed && n > 3 && samples[0].every((v, i) => v === samples[n - 1][i])) n--;
+    const pts = n === samples.length ? samples : samples.slice(0, n);
     if (pts.length < 2) return;
     const planar = pts.every((p) => p[2] === pts[0][2]);
     if (pts.length === 2) {
