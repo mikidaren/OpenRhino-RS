@@ -1,0 +1,44 @@
+import { expect, it } from "vitest";
+import { createQuadFrameGate } from "./quadFrameGate";
+
+it("retains the settled quad image until input or the safety refresh",()=>{
+  const gate=createQuadFrameGate();
+  expect(gate.take(0,false)).toBe("wake");
+  for(let t=10;t<1000;t+=10)expect(gate.take(t,false)).toBe("skip");
+  expect(gate.take(1000,false)).toBe("wake");
+  expect(gate.take(1010,false)).toBe("skip");
+});
+
+it("coalesces many invalidations into a single complete composite on the next frame",()=>{
+  const gate=createQuadFrameGate();
+  gate.take(0,false);
+  for(let i=0;i<100;i++)gate.invalidate();
+  expect(gate.take(10,false)).toBe("wake");
+  expect(gate.take(20,false)).toBe("skip");
+  gate.invalidate();
+  expect(gate.take(30,false)).toBe("wake");
+});
+
+it("draws all live frames and a final settled frame, never leaving a dipped or stale view",()=>{
+  const gate=createQuadFrameGate();
+  gate.take(0,false);
+  for(let t=10;t<100;t+=10)expect(gate.take(t,true)).toBe("live");
+  expect(gate.take(100,false)).toBe("wake");
+  expect(gate.take(110,false)).toBe("skip");
+  expect(gate.take(120,true)).toBe("live");
+});
+
+it("removes its DOM event subscriptions, including context restore and absent pointer-up recovery",()=>{
+  const gate=createQuadFrameGate();
+  const canvas=new EventTarget();
+  const disconnect=gate.listen(canvas);
+  gate.take(0,false);
+  for(const type of ["pointermove","pointerleave","pointercancel","wheel","webglcontextrestored"]) {
+    canvas.dispatchEvent(new Event(type));
+    expect(gate.take(10,false)).toBe("wake");
+    expect(gate.take(11,false)).toBe("skip");
+  }
+  disconnect();
+  canvas.dispatchEvent(new Event("pointermove"));
+  expect(gate.take(20,false)).toBe("skip");
+});

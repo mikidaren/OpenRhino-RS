@@ -20,7 +20,7 @@ interface Entry {
   visible: boolean;
 }
 
-export function createReferencePlanes(scene: THREE.Scene) {
+export function createReferencePlanes(scene: THREE.Scene, invalidate?: () => void) {
   const group = new THREE.Group();
   group.name = "Locked raster references";
   scene.add(group);
@@ -56,6 +56,7 @@ export function createReferencePlanes(scene: THREE.Scene) {
             if (!current || current.texture !== texture) return;
             current.loaded = true;
             current.mesh.visible = current.visible;
+            invalidate?.();
           });
           texture.colorSpace = THREE.SRGBColorSpace;
           material.map = texture;
