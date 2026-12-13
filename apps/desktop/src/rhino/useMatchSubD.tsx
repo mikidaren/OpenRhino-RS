@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { formatMeasurement, type MeasurementUnit } from "../core/measurement";
 import type { SubObjectSelection as Pick, TriMeshData } from "../types/blueprint";
 import type { SubDCage } from "../core/geometry/subd";
 import type { matchSubDEdges, MatchSubDEdgeOptions, MatchSubDEdgeResult } from "../core/geometry/matchSubDEdges";
@@ -70,7 +71,7 @@ export function matchNext(job:Job, options=job.options):Job {
   }
 }
 
-export function useMatchSubD(scene:TriMeshData[],zh:boolean) {
+export function useMatchSubD(scene:TriMeshData[],zh:boolean,units:MeasurementUnit) {
   const [job,set] = useState<Job|null>(null);
   const current = useRef<Job|null>(null);
   const update = useCallback((j:Job|null) => { current.current=j; set(j); },[]);
@@ -135,8 +136,8 @@ export function useMatchSubD(scene:TriMeshData[],zh:boolean) {
         {t("最近控制点接缝","Nearest seam vertex")}</label>}
     </>}
     {phase==="preview" && job.result && <div>{t("仅匹配控制点位置。","Control positions only. ")}
-      {sample ? t(`细分 ${sample.level} 级采样最大间隙：${sample.maxGap.toPrecision(4)}`,
-        `Level ${sample.level} max sampled gap: ${sample.maxGap.toPrecision(4)}`) : t("未测量平滑间隙","Smooth gap not measured")}</div>}
+      {sample ? t(`细分 ${sample.level} 级采样最大间隙：${formatMeasurement(sample.maxGap, 1, units)}`,
+        `Level ${sample.level} max sampled gap: ${formatMeasurement(sample.maxGap, 1, units)}`) : t("未测量平滑间隙","Smooth gap not measured")}</div>}
     {job.error && <div role="alert">{job.error}</div>}
     <button disabled={!picks?.length || (phase==="preview" && !preview)}
       onClick={advance}>{phase==="preview"?t("确认","Confirm"):t("下一步","Next")} ↵</button>

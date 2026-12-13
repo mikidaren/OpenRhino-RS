@@ -1341,7 +1341,7 @@ export default function App() {
   const transientMesh = revolveUI.mesh ?? loft.mesh;
   const knifeUI = useKnifeStrip(sceneMeshes, subdCagesRef.current, lang === "zh-CN");
   const beginKnife = knifeUI.begin, cancelKnife = knifeUI.cancel;
-  const matchUI = useMatchSubD(sceneMeshes, lang === "zh-CN");
+  const matchUI = useMatchSubD(sceneMeshes, lang === "zh-CN", rhinoOptions.units);
   const beginMatch = matchUI.begin, cancelMatch = matchUI.cancel;
 
   /* ---------------- mesh resolution helpers ---------------- */
