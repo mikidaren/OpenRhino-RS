@@ -1,7 +1,10 @@
+import type { TriMeshData } from "../types/blueprint";
+import { canMeasureVolume } from "../core/meshVolumeGate";
 import {hasClosedSubDCage} from "../app/subDClosure";
 import type {SubDCage} from "../core/geometry/subd";
 
-export function scheduleVolume(signed:number,cage?:SubDCage): number|null {
+export function scheduleVolume(signed:number,cage?:SubDCage,mesh?:TriMeshData): number|null {
+  if (mesh) return canMeasureVolume(mesh,signed,cage) ? Math.abs(signed) : null;
   return cage && (!Number.isFinite(signed) || !hasClosedSubDCage(cage)) ? null : Math.abs(signed);
 }
 

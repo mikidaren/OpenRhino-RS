@@ -1,7 +1,11 @@
 import type { SubDCage } from "../core/geometry/subd";
 
 /** Conservative topology gate for a mesh estimate, not a self-intersection or solid test. */
-export function hasClosedSubDCage({ vertices, faces }: SubDCage): boolean {
+export function hasClosedSubDCage(cage: SubDCage): boolean {
+  return hasClosedTopology(cage);
+}
+
+export function hasClosedTopology({ vertices, faces }: Pick<SubDCage,"vertices"|"faces">): boolean {
   if (vertices.length < 4 || faces.length < 4) return false;
   // At v, map each incoming neighbour to the outgoing one on its oriented face.
   const fans = vertices.map(() => new Map<number, number>());
