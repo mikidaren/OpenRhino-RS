@@ -271,6 +271,7 @@ import {
 import { updateMeshIds } from "./viewport/selectionGesture";
 import { SubDRegionSession } from "./app/subdRegionSession";
 import { blockMemberIndex } from "./core/projectRelations";
+import { invertSubObjects } from "./app/invertSubObjects";
 import { SubDChainSession } from "./app/subdChainSession";
 import { hasNativeFillOptions, isNativeSubDEdit, isSoftCreaseEdit, stageNativeSubDEdit } from "./app/nativeSubDEdit";
 const ShortcutsPanel = lazy(() => import("./app/ShortcutsPanel"));
@@ -4311,6 +4312,16 @@ export default function App() {
           log("info","SelSubDEdges: finish other tools and preselect only SubDs."); return;
         }
         beginEdgeFilter(selectedMeshIdsRef.current,parsed.rawArgs);
+        return;
+      }
+      if (name==="InvertSubObjects") {
+        if (subDPostSelectRef.current || interactiveSession || subObjectRef.current) {
+          log("info",name+": finish other tools and select only authored SubD components."); return;
+        }
+        const inverted = invertSubObjects(nativeSubDSelectionRef.current,liveChainCage);
+        if (typeof inverted === "string") { log("info",name+": "+inverted); return; }
+        syncNativeSubDSelection(inverted);
+        log("result",name+": "+inverted.length+" SubD component(s) selected.");
         return;
       }
       if (name==="SelFacesToBoundary") {
