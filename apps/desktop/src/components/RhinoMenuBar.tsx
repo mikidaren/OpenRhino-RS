@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { AppLanguage } from "../i18n/index";
 import { t } from "../i18n/index";
+import { setGumballSettings, useGumballSettings } from "../viewport/gumballSettings";
 import { ProductUpdates } from "./ProductUpdates";
 
 export interface RhinoMenuBarProps {
@@ -21,7 +22,7 @@ export interface RhinoMenuBarProps {
   rightSlot?: ReactNode;
 }
 
-type MenuAction = "options" | "shortcuts" | "blueprint" | "importCad" | "exportCad" | "productUpdates" | "iceHall" | "referenceImages";
+type MenuAction = "world" | "object" | "angleSnap" | "options" | "shortcuts" | "blueprint" | "importCad" | "exportCad" | "productUpdates" | "iceHall" | "referenceImages";
 
 interface MenuItemSpec {
   en: string;
@@ -279,6 +280,9 @@ const MENUS: MenuSpec[] = [
     items: [
       { en: "RhinoAI Assistant (Rhino 9)", zh: "RhinoAI 助手 (Rhino 9)", command: "RhinoAI", shortcut: "AI" },
       { en: "Gumball", zh: "Gumball 控制器", command: "Gumball", shortcut: "F10" },
+      { en: "Gumball: World axes", zh: "Gumball 世界轴", action: "world" },
+      { en: "Gumball: Object axes", zh: "Gumball 物体轴", action: "object" },
+      { en: "Gumball: 45° snap", zh: "Gumball 45° 角度捕捉", action: "angleSnap" },
       { en: "Grid", zh: "网格", command: "Grid", shortcut: "F7" },
       { en: "Ortho", zh: "正交", command: "Ortho", shortcut: "F8" },
       { en: "Osnap", zh: "对象捕捉", command: "Osnap", shortcut: "F3" },
@@ -467,7 +471,22 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
       setOpenId(null);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpenId(null);
+      if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
+      const target = e.target;
+      if (!(target instanceof HTMLElement) || !target.closest(".rhino-menu")) {
+        setOpenId(null);
+        return;
+      }
+      // Escape belongs to the disclosure first, not the modeling session.
+      e.preventDefault();
+      e.stopPropagation();
+      if (openGroup) {
+        barRef.current?.querySelector<HTMLButtonElement>(".rhino-menu__item--group.is-open")?.focus();
+        setOpenGroup(null);
+      } else {
+        barRef.current?.querySelector<HTMLButtonElement>(".rhino-menu__top.is-open")?.focus();
+        setOpenId(null);
+      }
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKey, true);
@@ -475,10 +494,19 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKey, true);
     };
-  }, [openId]);
+  }, [openId, openGroup]);
 
+  const gumball = useGumballSettings();
   const activate = (item: MenuItemSpec) => {
     setOpenId(null);
+    if (item.action === "world" || item.action === "object") {
+      setGumballSettings({ space: item.action });
+      return;
+    }
+    if (item.action === "angleSnap") {
+      setGumballSettings({ angleSnap: !gumball.angleSnap });
+      return;
+    }
     if (item.action === "referenceImages") {
       props.onOpenReferenceImages?.();
       return;
@@ -521,13 +549,21 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
     if (item.command) onRunCommand(item.command);
   };
 
-  const isChecked = (item: MenuItemSpec): boolean => item.action === "blueprint" && Boolean(blueprintOpen);
+  const itemRole = ({ action }: MenuItemSpec) =>
+    action === "world" || action === "object" ? "menuitemradio" :
+    action === "angleSnap" ? "menuitemcheckbox" : "menuitem";
+  const isChecked = ({ action }: MenuItemSpec): boolean => {
+    if (action === "world" || action === "object") return action === gumball.space;
+    if (action === "angleSnap") return gumball.angleSnap;
+    return action === "blueprint" && Boolean(blueprintOpen);
+  };
 
   const renderItem = (item: MenuItemSpec, indented = false): JSX.Element => (
     <button
       key={`${item.en}-${item.command ?? item.action ?? ""}`}
       type="button"
-      role="menuitem"
+      role={itemRole(item)}
+      aria-checked={itemRole(item) === "menuitem" ? undefined : isChecked(item)}
       className="rhino-menu__item"
       style={indented ? { paddingLeft: 26 } : undefined}
       onClick={() => activate(item)}
@@ -585,7 +621,14 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
         const label = lang === "zh-CN" ? menu.zh : menu.en;
         const entries = open ? buildMenuEntries(menu) : [];
         return (
-          <div key={menu.id} className="rhino-menu">
+          <div key={menu.id} className="rhino-menu"
+            onKeyDown={(e) => {
+              // Preserve native button activation and tab order. Otherwise
+              // App repeats the last command or toggles the active SubD.
+              if (!e.ctrlKey && !e.metaKey && !e.altKey &&
+                  (e.key === "Enter" || e.key === " " || e.key === "Tab")) e.stopPropagation();
+            }}
+          >
             <button
               type="button"
               role="menuitem"
