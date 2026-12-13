@@ -1223,7 +1223,7 @@ export function exportSceneToDxf(
   w.p(9, "$ACADVER");
   w.p(1, "AC1015");
   w.p(9, "$INSUNITS");
-  w.p(70, Math.round(num(opts.insunits, 0)));
+  w.p(70, Math.round(num(opts.insunits, scale === 1 ? 6 : 0)));
   w.p(0, "ENDSEC");
 
   // TABLES
@@ -1269,7 +1269,7 @@ export function exportSceneToDxf(
 
   const emitPoly = (pts: P3[], layer: string, closed: boolean) => {
     if (pts.length < 2) return;
-    const planar = pts.every((p) => Math.abs(p[2] - pts[0][2]) < 1e-6);
+    const planar = pts.every((p) => p[2] === pts[0][2]);
     if (pts.length === 2) {
       const a = ep(pts[0]), b = ep(pts[1]);
       w.p(0, "LINE");
@@ -1293,16 +1293,24 @@ export function exportSceneToDxf(
       }
     } else {
       w.p(0, "POLYLINE");
+      w.p(100, "AcDbEntity");
       w.p(8, layer);
+      w.p(100, "AcDb3dPolyline");
       w.p(66, 1);
-      w.p(70, closed ? 1 : 0);
+      w.p(10, 0); w.p(20, 0); w.p(30, 0);
+      w.p(70, closed ? 9 : 8); // 3D flag plus optional closed bit
       for (const src of pts) {
         const p = ep(src);
         w.p(0, "VERTEX");
+        w.p(100, "AcDbEntity");
         w.p(8, layer);
+        w.p(100, "AcDbVertex");
+        w.p(100, "AcDb3dPolylineVertex");
         w.p(10, p[0]); w.p(20, p[1]); w.p(30, p[2]);
+        w.p(70, 32);
       }
       w.p(0, "SEQEND");
+      w.p(100, "AcDbEntity");
       w.p(8, layer);
     }
   };

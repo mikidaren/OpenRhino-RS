@@ -273,7 +273,7 @@ export function meshesAndCurvesToDxf(meshes: TriMeshData[], curves: CurveData[])
   pair(9, "$ACADVER");
   pair(1, "AC1009");
   pair(9, "$INSUNITS");
-  pair(70, 4); // millimetres
+  pair(70, 6); // model coordinates are in metres, not millimetres
   pair(0, "ENDSEC");
   pair(0, "SECTION");
   pair(2, "ENTITIES");
@@ -294,6 +294,7 @@ export function meshesAndCurvesToDxf(meshes: TriMeshData[], curves: CurveData[])
     });
   });
 
+  const finiteDxf = (n:number) => Number.isFinite(n) ? n : 0;
   curves.forEach((curve) => {
     const layer = dxfLayerName(curve.layer);
     if (curve.points.length === 1) {
@@ -304,14 +305,17 @@ export function meshesAndCurvesToDxf(meshes: TriMeshData[], curves: CurveData[])
       return;
     }
     if (curve.points.length < 2) return;
+    const spatial = curve.points.some(p => p.z !== 0);
     pair(0, "POLYLINE");
     pair(8, layer);
     pair(66, 1); // vertices follow
-    pair(70, curve.closed ? 1 : 0);
+    pair(10, 0); pair(20, 0); pair(30, 0);
+    pair(70, (spatial ? 8 : 0) | (curve.closed ? 1 : 0));
     curve.points.forEach((p) => {
       pair(0, "VERTEX");
       pair(8, layer);
-      pair(10, fmt(p.x)); pair(20, fmt(p.y)); pair(30, fmt(p.z));
+      pair(10, finiteDxf(p.x)); pair(20, finiteDxf(p.y)); pair(30, finiteDxf(p.z));
+      if (spatial) pair(70, 32);
     });
     pair(0, "SEQEND");
     pair(8, layer);
@@ -539,14 +543,14 @@ export function parseDxf(text: string): { meshes: TriMeshData[]; curves: CurveDa
         break;
       }
       case "LWPOLYLINE": {
-        if (code === 70) closed = num !== 0;
+        if (code === 70) closed = (num & 1) !== 0;
         else if (code === 10) lwPoints.push([num, 0, 0]);
         else if (code === 20 && lwPoints.length > 0) (lwPoints[lwPoints.length - 1] as Pt)[1] = num;
         break;
       }
       case "POLYLINE": {
         if (code === 70) {
-          closed = num !== 0;
+          closed = (num & 1) !== 0;
           if (pendingPolyline) pendingPolyline.closed = closed;
         }
         break;
