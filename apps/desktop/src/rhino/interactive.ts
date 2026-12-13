@@ -2,6 +2,7 @@ import { polarCopyAngles, polarInput, validPolarAngle, validPolarCount } from ".
 // Authentic Rhino 3D point-picking interactive command state machine.
 import type { CurveData, InteractivePreview, InteractiveSessionState, PickConstraint, RhinoUnitSystem, TriMeshData, Vec3 } from "../types/blueprint";
 import { createCurvePrimitive, createPrimitiveMesh, extrudeCurveLocal, transformMeshLocal } from "../api/bridge";
+import { extrusionOffset } from "./extrusionDistance";
 import { parseModelLength } from "../core/measurement";
 
 type Pt = [number, number, number];
@@ -499,11 +500,10 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string):
     case "ExtrudeCrv": {
       if (!s.sourceCurve || s.sourceCurve.points.length === 0) return cancelOut("ExtrudeCrv cancelled: no curve selected.");
       const first = s.sourceCurve.points[0] as Vec3;
-      const hRaw = optVal(s.options, ["Height"]);
-      const h = pts.length > 0 ? (p0[2] - first.z) : hRaw ? Number.parseFloat(hRaw) : 0;
+      const h = pts.length > 0 ? extrusionOffset(first.z, p0[2]) : extrusionOptionMetres(s) ?? 0;
       if (!Number.isFinite(h) || Math.abs(h) <= 1e-12) return cancelOut("ExtrudeCrv cancelled: zero height.");
       const mesh = finishMesh(extrudeCurveLocal(s.sourceCurve, h), "ExtrudeCrv", layer);
-      return commitOut({ newMeshes: [mesh], logMessage: `ExtrudeCrv: H ${fmt(Math.abs(h))}` });
+      return commitOut({ newMeshes: [mesh], logMessage: `ExtrudeCrv: H ${fmt(h)}` });
     }
     default: break;
   }
@@ -715,15 +715,7 @@ export function applyInteractivePoint(
     case "Spotlight":
       if (picked.length < 2) return continueOut(cloneSession(session, picked));
       return commitOut({ createAction: { kind: "spotlight", points: picked.slice(0, 2) }, logMessage: "Spotlight created." });
-    case "ExtrudeCrv": {
-      if (!session.sourceCurve || session.sourceCurve.points.length === 0) return cancelOut("ExtrudeCrv cancelled: no curve selected.");
-      const first = session.sourceCurve.points[0] as Vec3;
-      const baseZ = session.pickConstraint.kind === "height" ? session.pickConstraint.basePoint[2] : first.z;
-      const h = pt[2] - baseZ;
-      if (Math.abs(h) <= 1e-12) return cancelOut("ExtrudeCrv cancelled: zero height.");
-      const mesh = finishMesh(extrudeCurveLocal(session.sourceCurve, h), "ExtrudeCrv", activeLayer);
-      return commitOut({ newMeshes: [mesh], logMessage: `ExtrudeCrv: H ${fmt(Math.abs(h))}` });
-    }
+    case "ExtrudeCrv": return commitFromPoints(session, [pt], activeLayer);
     default: return continueOut(cloneSession(session, picked));
   }
 }
@@ -1038,11 +1030,11 @@ export function computeInteractivePreview(
       const src = session.sourceCurve;
       if (!src || src.points.length === 0) break;
       const baseZ = session.pickConstraint.kind === "height" ? session.pickConstraint.basePoint[2] : (src.points[0] as Vec3).z;
-      const h = cursor[2] - baseZ;
+      const h = extrusionOffset(baseZ, cursor[2]);
       if (Math.abs(h) > 1e-12) out.meshes.push(ghostPrimitive(extrudeCurveLocal(src, h), "ExtrudeCrv"));
       const f = src.points[0] as Vec3;
       guide([f.x, f.y, f.z], [f.x, f.y, cursor[2]], false);
-      labelAt(`H ${fmt(Math.abs(h))}`, cursor);
+      labelAt(`H ${fmt(h)}`, cursor);
       break;
     }
     default: break;
@@ -1210,7 +1202,7 @@ export function applyInteractiveTextInput(
     const length = parseModelLength(text, units);
     if (length === null) return continueOut(cloneSession(session), { logMessage: "Enter a finite length (mm, cm, m, ft or in)." });
     const pt: Pt | null = height
-      ? [cursor[0], cursor[1], height.basePoint[2] + length]
+      ? [cursor[0], cursor[1], height.basePoint[2] + extrusionOffset(height.basePoint[2], cursor[2], length)]
       : directDistancePoint(session, cursor, length);
     if (pt) return applyInteractivePoint(session, pt, activeLayer, allMeshes);
   }
