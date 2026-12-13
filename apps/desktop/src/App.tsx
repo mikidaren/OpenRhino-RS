@@ -6965,8 +6965,23 @@ export default function App() {
             return;
           }
         }
+        /* RecordHistory: children of the transformed sources follow live. */
+        const historyLinks = historyLinksRef.current;
+        const sourceIds = new Set([...sources.map((m) => m.id), ...curveSources.map((c) => c.id ?? "")]);
+        const descendantIds = new Set<string>();
+        let frontier = [...sourceIds];
+        while (mode === "replace" && aidsRef.current.recordHistory && frontier.length > 0) {
+          const nextFrontier: string[] = [];
+          for (const [child, parent] of historyLinks) {
+            if (frontier.includes(parent) && !sourceIds.has(child) && !descendantIds.has(child)) {
+              descendantIds.add(child);
+              nextFrontier.push(child);
+            }
+          }
+          frontier = nextFrontier;
+        }
         const placement = (name === "Move" || name === "Copy") && affine?.translate
-          ? prepareMove(sources.map(m => m.id), affine.translate) : undefined;
+          ? prepareMove([...sources.map(m => m.id), ...descendantIds], affine.translate) : undefined;
         if (placement && !placement.ok) { log("error", name + ": " + placement.error); return; }
         const baked = bakeTransformed(sources, m => placement?.moved.get(m.id) ?? fn(m), mode);
         let nextCurves = [...sceneCurvesRef.current];
@@ -6987,25 +7002,10 @@ export default function App() {
           else nextCurves = nextCurves.map((c) => (c.id === curve.id ? transformed : c));
           newCurveIds.push(transformed.id as string);
         }
-        /* RecordHistory: children of the transformed sources follow live. */
-        const historyLinks = historyLinksRef.current;
-        const sourceIds = new Set([...sources.map((m) => m.id), ...curveSources.map((c) => c.id ?? "")]);
-        const descendantIds = new Set<string>();
-        let frontier = [...sourceIds];
-        while (mode === "replace" && aidsRef.current.recordHistory && frontier.length > 0) {
-          const nextFrontier: string[] = [];
-          for (const [child, parent] of historyLinks) {
-            if (frontier.includes(parent) && !sourceIds.has(child) && !descendantIds.has(child)) {
-              descendantIds.add(child);
-              nextFrontier.push(child);
-            }
-          }
-          frontier = nextFrontier;
-        }
         const childSources = allMeshesNow().filter((m) => descendantIds.has(m.id) &&
           !lockedMeshIdsRef.current.includes(m.id) && !hiddenMeshIdsRef.current.includes(m.id));
         const childBaked =
-          childSources.length > 0 ? bakeTransformed(childSources, fn, "replace") : null;
+          childSources.length > 0 ? bakeTransformed(childSources, m => placement?.moved.get(m.id) ?? fn(m), "replace") : null;
         let finalSceneMeshes = baked.sceneMeshes;
         let finalHiddenIds = baked.hiddenMeshIds;
         if (childBaked) {
