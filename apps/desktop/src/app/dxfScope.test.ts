@@ -31,3 +31,10 @@ it("drops stale hidden or locked IDs without widening selection or changing whol
  expect(dxfScope(sceneMeshes,sceneCurves,[],[],["other"],"auto",[],[],["other"])).toBeNull();
  expect(dxfScope(sceneMeshes,sceneCurves,[],[],[],"all",[],["m"],["other"])?.curves).toHaveLength(2);
 });
+
+it("auto with no selection excludes hidden curves, not visible locked curves; explicit all remains whole",()=>{
+ const args=[["c","other"],["other"]] as [string[],string[]];
+ expect(dxfScope(sceneMeshes,sceneCurves,[],[],[],"auto",["m"],[],...args))
+   .toEqual({meshes:[],curves:[curve],selectedOnly:false});
+ expect(dxfScope(sceneMeshes,sceneCurves,[],[],[],"all",[],[],...args)?.curves).toEqual(sceneCurves);
+});

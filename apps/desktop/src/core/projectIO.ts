@@ -33,6 +33,7 @@ import { projectHistoryLinks } from "./projectHistory";
 import { restoreProjectColors } from "./projectColors";
 import { projectArchProps, validateBlockMembers } from "./projectRelations";
 import type { ArchObjectProps } from "../types/blueprint";
+import { trimLayerOwners } from "../app/layerMasks";
 import type { LayerState } from "../app/types";
 import type { CPlaneState } from "../viewport/cplane";
 import type { DraftingAnnotation, LayoutSheet } from "../viewport/drafting";
@@ -134,6 +135,8 @@ export interface OpenRhinoProjectFile {
   referenceImages?: ReferenceImage[];
   hiddenMeshIds?: string[];
   hiddenCurveIds?: string[];
+  lockedMeshIds?: string[];
+  lockedCurveIds?: string[];
   subdCages?: OpenRhinoSubDCage[];
 }
 
@@ -164,6 +167,8 @@ export interface OpenRhinoProjectState {
   referenceImages?: ReferenceImage[];
   hiddenMeshIds?: string[];
   hiddenCurveIds?: string[];
+  lockedMeshIds?: string[];
+  lockedCurveIds?: string[];
   subdCages?: OpenRhinoSubDCage[];
 }
 
@@ -277,7 +282,14 @@ function sanitizeLayers(value: unknown): LayerState[] {
     const name = nonEmptyString(entry["name"]) ?? `Layer ${i + 1}`;
     if (seen.has(name)) return;
     seen.add(name);
-    layers.push({ name, color: toVec3Tuple(entry["color"], DEFAULT_LAYER.color) });
+    const layer: LayerState = { name, color: toVec3Tuple(entry["color"], DEFAULT_LAYER.color) };
+    for (const key of ["layerHidden","layerLocked"] as const) {
+      const raw = entry[key];
+      if (isRecord(raw)) layer[key] = {
+        meshIds: sanitizeStringArray(raw.meshIds), curveIds: sanitizeStringArray(raw.curveIds),
+      };
+    }
+    layers.push(layer);
   });
   return layers.length > 0 ? layers : [{ ...DEFAULT_LAYER, color: [...DEFAULT_LAYER.color] as Vec3Tuple }];
 }
@@ -927,6 +939,16 @@ function buildProjectFrom(
     project.hiddenCurveIds = sanitizeStringArray(source["hiddenCurveIds"]).filter((id) => curveIds.has(id));
   }
 
+  if (Array.isArray(source["lockedMeshIds"])) {
+    const ids = new Set(meshes.map(m=>m.id));
+    project.lockedMeshIds = sanitizeStringArray(source["lockedMeshIds"]).filter(id=>ids.has(id));
+  }
+  if (Array.isArray(source["lockedCurveIds"])) {
+    const ids = new Set(curves.map(c=>c.id));
+    project.lockedCurveIds = sanitizeStringArray(source["lockedCurveIds"]).filter(id=>ids.has(id));
+  }
+  project.layers = trimLayerOwners(layers, meshes, curves, project.hiddenMeshIds ?? [], project.hiddenCurveIds ?? [],
+    project.lockedMeshIds ?? [], project.lockedCurveIds ?? []);
   return project;
 }
 
