@@ -208,9 +208,9 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "Offset", aliases: ["OffsetCrv"], category: "Curve",
-    summary: "Offset a planar curve by a distance (Rhino 6)",
-    prompt: "Offset options - enter distance (negative reverses side) or press Enter/Space",
-    options: [opt("Distance", "number", "1")],
+    summary: "Offset one open horizontal polyline with miter corners",
+    prompt: "Preselect one open XY polyline. Distance=250mm (left) or -250mm (right); units required.",
+    options: [opt("Distance", "string", "")],
   }),
   c({
     name: "Extend", aliases: ["ExtendCrv", "et"], category: "Curve",
