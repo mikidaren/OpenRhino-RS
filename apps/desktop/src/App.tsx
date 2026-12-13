@@ -13,6 +13,7 @@ import { useMatchSubD } from "./rhino/useMatchSubD";
 import { beginCell } from "./rhino/unitCell";
 import { stageArrayOffsets, stageLegacyArray } from "./app/legacyArray";
 import { hasClosedSubDCage } from "./app/subDClosure";
+import { copiedArchProps } from "./app/copiedArchProps";
 import { stageAffineSubDCages } from "./app/affineSubDCages";
 import { useLoftSubD } from "./rhino/useLoftSubD";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -3365,6 +3366,7 @@ export default function App() {
             ids.push(next.id);
           });
           commit({ sceneMeshes: baked.sceneMeshes, hiddenMeshIds: baked.hiddenMeshIds,
+            archPropsMap: t.copy ? copiedArchProps(archPropsMapRef.current, sources, baked.newIds) : undefined,
             selectedMeshIds: baked.newIds, sceneCurves: curves, selectedCurveIds: ids }, false);
           lastCreatedIdsRef.current = [...baked.newIds, ...ids];
         } else {
@@ -3385,6 +3387,8 @@ export default function App() {
               ...(copy
                 ? copiedBlockPatch(blockInstancesRef.current, placement, editable, baked.newIds, () => uid("blk"))
                 : placement?.patch),
+              archPropsMap: copy && t.kind === "scale"
+                ? copiedArchProps(archPropsMapRef.current, editable, baked.newIds) : undefined,
               subdCages: stageAffineSubDCages(subdCagesRef.current, editable, baked.newIds, affine),
               sceneMeshes: baked.sceneMeshes,
               hiddenMeshIds: baked.hiddenMeshIds,
