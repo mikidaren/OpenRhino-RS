@@ -51,3 +51,30 @@ it("refuses non-uniform, collapsed and twisted profiles without fabricating geom
     expect(result.meshes.some(m=>m.name==="Result" && m.positions.length>0)).toBe(false);
   }
 });
+
+it("scales an elevated CAD polyline per axis without flattening the profile",()=>{
+  const g = profile(vec(2,3,1));
+  g.nodes[1].kind = "curve.polyline";
+  g.nodes[1].params = {
+    points_json:{kind:"String",value:"[[-2,-1,7],[2,-1,7],[2,1,7],[-2,1,7]]"},
+    closed:{kind:"Bool",value:true},
+  };
+  const r = evaluateGraphLocal(g);
+  expect(r.diagnostics).toEqual([]);
+  expect(r.curves.some(c=>c.kind==="Polyline" && c.closed && c.points[0].x===-5 && c.points[0].y===-7)).toBe(true);
+  const mesh = r.meshes.find(m=>m.name==="Result")!;
+  expect([0,1,2].map(i=>Math.min(...mesh.positions.map(p=>p[i])))).toEqual([-5,-7,7]);
+  expect([0,1,2].map(i=>Math.max(...mesh.positions.map(p=>p[i])))).toEqual([3,-1,10]);
+  g.nodes[2].params.factor = vec(2,0,1);
+  expect(evaluateGraphLocal(g).diagnostics.some(d=>d.node_id==="s")).toBe(true);
+});
+
+it("does not report a non-uniformly scaled circle as a Circle",()=>{
+  const g = profile(vec(2,3,1));
+  g.nodes[1].kind = "curve.circle";
+  g.nodes[1].params = {radius:{kind:"Float",value:2}};
+  const r = evaluateGraphLocal(g);
+  expect(r.diagnostics.some(d=>d.node_id==="s" && d.message.includes("non-uniform"))).toBe(true);
+  expect(r.meshes.some(m=>m.name==="Result" && m.positions.length)).toBe(false);
+  expect(r.curves.some(c=>c.kind==="Circle" && c.points.length)).toBe(false);
+});

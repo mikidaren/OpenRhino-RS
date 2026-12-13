@@ -4189,19 +4189,21 @@ class BrowserEvaluator {
         const factor = this.resolveInput(node, "factor");
         const center = this.vec(node, "center");
         if (input.kind === "Curve") {
-          // A wired GH Scale may send a scalar; Scale NU uses a vector.
-          // Only a similarity can safely preserve every curve subtype.
-          const f = factor.kind === "Vec3" ? factor.value.x : pinNumber(factor);
-          if (!Number.isFinite(f) || f === 0 ||
-              (factor.kind === "Vec3" && (factor.value.y !== f || factor.value.z !== f))) {
+          // A nonsingular diagonal map preserves straight segments, but
+          // would mislabel a deformed Circle as a Circle.
+          const linear = input.value.kind === "Line" || input.value.kind === "Polyline";
+          const k = pinNumber(factor);
+          const f = factor.kind === "Vec3" ? factor.value : { x: k, y: k, z: k };
+          if (![f.x, f.y, f.z].every(v => Number.isFinite(v) && v !== 0) ||
+              (!linear && (f.y !== f.x || f.z !== f.x))) {
             this.diagnose(node.id, "error",
-              "transform.scale.factor: a Curve requires a finite, nonzero uniform scale (X = Y = Z).");
+              "transform.scale.factor: use finite, nonzero factors. Only Line and Polyline support non-uniform scale.");
             return { geometry: emptyGeometryPin() };
           }
           const points = input.value.points.map(p => ({
-            x: center.x + (p.x - center.x) * f,
-            y: center.y + (p.y - center.y) * f,
-            z: center.z + (p.z - center.z) * f,
+            x: center.x + (p.x - center.x) * f.x,
+            y: center.y + (p.y - center.y) * f.y,
+            z: center.z + (p.z - center.z) * f.z,
           }));
           return { geometry: { kind: "Curve", value: { ...input.value, points } } };
         }
