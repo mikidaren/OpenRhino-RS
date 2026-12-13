@@ -161,17 +161,18 @@ fn fit_circle(points: &[Vec3], closed: bool) -> Option<CircleFit> {
     {
         return None;
     }
-    // Plane normal from Newell's method over the polyline edges.
+    // Newell's sum requires the closing chord even for an open arc.
+    // Subtract the first point so that both chord terms vanish exactly.
     let mut normal = Vec3::zero();
-    let edge_count = if closed {
-        points.len()
-    } else {
-        points.len() - 1
-    };
-    for i in 0..edge_count {
-        let a = points[i];
-        let b = points[(i + 1) % points.len()];
-        normal = normal + a.cross(b);
+    for pair in points.windows(2) {
+        normal = normal + (pair[0] - points[0]).cross(pair[1] - points[0]);
+    }
+    if !closed {
+        // The writer emits world coordinates directly. Without an OCS
+        // conversion only a +Z arc has the same axes and origin in DXF.
+        if normal.z <= 1e-12 || points.iter().any(|p| p.z != points[0].z) {
+            return None;
+        }
     }
     if normal.length() < 1e-12 {
         // Fall back to the first non-collinear triple.
@@ -227,7 +228,11 @@ fn fit_circle(points: &[Vec3], closed: bool) -> Option<CircleFit> {
     }
     let radius = radius_sq.sqrt();
     let center2d = [-d / 2.0, -e / 2.0];
-    let tolerance = (radius * 1e-3).max(1e-4);
+    let tolerance = if closed {
+        (radius * 1e-3).max(1e-4)
+    } else {
+        (radius * 1e-9).clamp(1e-10, 1e-7)
+    };
     for p in &pts2d {
         let dist = ((p[0] - center2d[0]).powi(2) + (p[1] - center2d[1]).powi(2)).sqrt();
         if (dist - radius).abs() > tolerance {
@@ -235,6 +240,19 @@ fn fit_circle(points: &[Vec3], closed: bool) -> Option<CircleFit> {
         }
     }
     let center = centroid + u_axis.scale(center2d[0]) + v_axis.scale(center2d[1]);
+    if !closed {
+        // Require one forward sweep, including arcs crossing zero degrees.
+        let mut sweep = 0.0;
+        for pair in points.windows(2) {
+            let a = pair[0] - center;
+            let b = pair[1] - center;
+            let step = a.cross(b).z.atan2(a.dot(b));
+            sweep += step;
+            if !step.is_finite() || step <= 0.0 || sweep >= std::f64::consts::TAU - 1e-8 {
+                return None;
+            }
+        }
+    }
     Some(CircleFit {
         center,
         radius,
@@ -845,6 +863,47 @@ mod tests {
         let last = *arc.points.last().unwrap();
         assert!((last.x + 3.0).abs() < 1e-6, "arc end {last:?}");
         assert!(arc.length() > 9.0 && arc.length() < 9.5, "{}", arc.length());
+    }
+
+    #[test]
+    fn translated_arc_preserves_grade_and_rejects_inexact_samples() {
+        let center = Vec3::new(3.0, 1.5, 0.45);
+        let mut plane = Plane::xy();
+        plane.origin = center;
+        let arc = Curve::arc(plane, 0.3, 0.0, 90.0, 18);
+        let mut nonplanar = arc.clone();
+        nonplanar.points[4].z += 0.00001;
+        let mut distorted = arc.clone();
+        distorted.points[6].x += 0.00001;
+        let mut reordered = arc.clone();
+        reordered.points.swap(3, 4);
+        let path = temp_path("translated_arc");
+        let mut reversed = arc.clone();
+        reversed.points.reverse();
+        let mut tilted = arc.clone();
+        for p in &mut tilted.points {
+            std::mem::swap(&mut p.y, &mut p.z);
+        }
+        let input = [arc, nonplanar, distorted, reordered, reversed, tilted];
+        export_dxf(&[], &input, &path).unwrap();
+        let (_, curves) = import_dxf(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(curves.len(), input.len());
+        let out = &curves[0];
+        assert_eq!(out.kind, CurveKind::Arc);
+        assert!(out.points[0].distance(input[0].points[0]) < 1e-8);
+        assert!(out.points.last().unwrap().distance(input[0].points[18]) < 1e-8);
+        for p in &out.points {
+            assert!((p.z - center.z).abs() < 1e-8);
+            assert!((p.distance(center) - 0.3).abs() < 1e-8);
+        }
+        for (original, saved) in input[1..].iter().zip(&curves[1..]) {
+            assert_eq!(saved.kind, CurveKind::Polyline);
+            assert_eq!(saved.points.len(), original.points.len());
+            for (a, b) in saved.points.iter().zip(&original.points) {
+                assert!(a.distance(*b) < 1e-6);
+            }
+        }
     }
 
     #[test]
