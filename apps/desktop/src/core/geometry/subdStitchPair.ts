@@ -14,6 +14,7 @@ function checkAppearance(a:Side,b:Side) {
     ["materialId","opacity","roughness","metalness"].every(k=>Reflect.get(p,k)===Reflect.get(q,k));
   if (!match(a.cage,b.cage) || a.cage.smooth!==b.cage.smooth || a.cage.level!==b.cage.level ||
       (x || y) && (!x || !y || !match(x,y) || [x,y].some(m=>m.vertexColors?.length || m.heatmapMeta ||
+          Reflect.get(m,"vertex_colors")?.length || Reflect.get(m,"heatmap_meta") ||
           m.bakeSource || m.layer!==a.cage.layer || m.color.some((v,i)=>v!==a.cage.color[i]))))
     throw Error("Use matching layers, materials and display settings without vertex data or bake links.");
 }

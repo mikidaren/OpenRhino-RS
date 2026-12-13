@@ -1,5 +1,5 @@
 import type { SubDCage } from "../core/geometry/subd";
-import type { RhinoUnitSystem, SubDComponent, SubObjectSelection, TriMeshData } from "../types/blueprint";
+import type { ArchObjectProps, RhinoUnitSystem, SubDComponent, SubObjectSelection, TriMeshData } from "../types/blueprint";
 import { findOptString } from "./sceneHelpers";
 
 type Edit = "Stitch" | "Slide" | "CreaseSubDEdge" | "SubDCrease" | "Crease" | "RemoveCrease" | "InsertEdge" | "Bridge" | "DeleteFaces" | "Delete" | "Fill";
@@ -86,6 +86,7 @@ export async function stageNativeSubDEdit(
   cages: ReadonlyMap<string, SubDCage>,
   sceneMeshes?: readonly TriMeshData[],
   units: RhinoUnitSystem = "m",
+  archProps?: Readonly<Record<string,ArchObjectProps>>,
 ): Promise<EditResult> {
   const option = (keys: string[], fallback: string) =>
     (findOptString(options, keys) ?? fallback).toLowerCase();
@@ -116,12 +117,18 @@ export async function stageNativeSubDEdit(
     if (!grouped.has(meshId)) grouped.set(meshId, []);
     grouped.get(meshId)!.push(controlComponent);
   }
+  // A joined object retains a single architectural finish by object ID.
+  const differentFinish=(a:string,b:string)=>
+    (["materialId","customColor","customOpacity","customRoughness","customMetalness"] as const)
+      .some(key=>archProps?.[a]?.[key]!==archProps?.[b]?.[key]);
   if (name === "Stitch") {
     const [a,b]=grouped.keys();
     const count=grouped.get(a)?.length;
     if (grouped.size!==2 || !count || count>4 || grouped.get(b)?.length!==count ||
         Object.keys(options).some(k=>k.toLowerCase()!=="location"))
       return {ok:false,message:"Stitch: select equal open chains (1–4 naked edges per SubD). Location=Average, First or Second."};
+    if (differentFinish(a,b))
+      return {ok:false,message:"Stitch: match architectural materials and custom overrides first."};
     const side=(meshId:string)=>{
       const cage=cages.get(meshId),mesh=sceneMeshes?.find(m=>m.id===meshId);
       if(!cage || (sceneMeshes&&!mesh)) throw Error("Missing SubD.");
@@ -167,6 +174,8 @@ export async function stageNativeSubDEdit(
       const secondMesh = sceneMeshes?.find(m => m.id === secondId);
       if (sceneMeshes && (!firstMesh || !secondMesh))
         return { ok:false, message:"Bridge: an input object is no longer in the scene." };
+      if (join && differentFinish(firstId,secondId))
+        return {ok:false,message:"Bridge: match architectural materials and custom overrides first or use Join=No."};
       if (join && firstMesh && secondMesh) {
         if (firstMesh.layer !== secondMesh.layer ||
             firstMesh.color.some((value, i) => value !== secondMesh.color[i]) ||
