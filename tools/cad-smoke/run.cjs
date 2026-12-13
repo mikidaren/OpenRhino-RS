@@ -164,18 +164,41 @@ async function curtain(page, url) {
   assert.deepEqual(restored.subdCages, saved.subdCages);
 }
 
+async function dxf(page, url) {
+  const { gridDxf, checkGrid } = require("./dxf.cjs");
+  await importProject(page, url, loftFixture());
+  const before = await save(page);
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), command(page, "ImportCAD")]);
+  await chooser.setFiles({ name:"grid.dxf", mimeType:"application/dxf", buffer:Buffer.from(gridDxf()) });
+  const picker = page.getByRole("dialog", { name:"Import CAD Layers" });
+  await picker.locator("label").filter({ hasText:"OMIT" }).getByRole("checkbox").uncheck();
+  await picker.getByRole("button", { name:"Import CAD", exact:true }).click();
+  await picker.waitFor({ state:"hidden" });
+  const saved = await save(page);
+  checkGrid(saved, before);
+  await command(page, "Undo");
+  await page.locator(".command-bar__log-text").filter({ hasText:"reverted the last change" }).first().waitFor();
+  const undone = await save(page);
+  await importProject(page, url, saved);
+  const reopened = await save(page);
+  for (const key of ["curves","annotations","meshes","layers"]) {
+    assert.deepEqual(undone[key], before[key], "Undo " + key);
+    assert.deepEqual(reopened[key], saved[key], "Reopen " + key);
+  }
+}
+
 async function main() {
   const url = localURL(process.argv[2]);
   const name = process.argv[3] ?? "both";
-  const cases = { loft: [loft], match: [match], both: [loft, match], curtain: [curtain] };
-  assert(Object.hasOwn(cases, name), "Choose loft, match, curtain or both");
+  const cases = { loft: [loft], match: [match], both: [loft, match], curtain: [curtain], dxf: [dxf] };
+  assert(Object.hasOwn(cases, name), "Choose loft, match, curtain, dxf or both");
   for (const run of cases[name]) {
     const browser = await chromiumDriver().launch({
       headless: true, executablePath: process.env.CAD_CHROMIUM || undefined,
       args: ["--disable-dev-shm-usage", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
     });
     try {
-      const page = await browser.newPage({ viewport:{width:1150,height:720}, locale:"en-US", deviceScaleFactor:run === curtain ? 0.5 : 1 });
+      const page = await browser.newPage({ viewport:{width:1150,height:720}, locale:"en-US", deviceScaleFactor:run === curtain || run === dxf ? 0.5 : 1 });
       page.setDefaultTimeout(Number(process.env.CAD_TIMEOUT_MS || 30000));
       const errors = [];
       page.on("pageerror", e => errors.push(e.message));

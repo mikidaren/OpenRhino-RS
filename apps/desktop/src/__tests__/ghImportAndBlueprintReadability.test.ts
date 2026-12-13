@@ -523,6 +523,22 @@ describe("parseGhxString wire resolution", () => {
     expect(result.warnings.some((w) => /unresolved source/.test(w))).toBe(true);
   });
 
+  it("reports the missing wire end and the surviving node without reconnecting it", () => {
+    const nodes = sliderObject(G_SLIDER, { value: 1 }) + boxObject(G_BOX);
+    const missing = parseGhxString(ghx(nodes,
+      `<Wires><Wire Source="${G_SLIDER_PARAM}" Target="${G_MISSING}"/><Wire Target="${G_BOX}"/></Wires>`,
+    ));
+    expect(missing.graph).toEqual(parseGhxString(ghx(nodes)).graph);
+    expect(missing.warnings).toEqual(expect.arrayContaining([
+      expect.stringContaining(`source '${G_SLIDER}.Value' -> unresolved target '${G_MISSING}'`),
+      expect.stringContaining(`missing source -> target '${G_BOX}'`),
+    ]));
+    const orphan = parseGhxString(ghx(boxObject(G_BOX, { inputsXml: widthParamWithSource(G_MISSING) })));
+    expect(orphan.warnings).toContainEqual(expect.stringContaining(
+      `unresolved source '${G_MISSING}' -> target '${G_BOX}.Width'`,
+    ));
+  });
+
   it("warns and skips a self-wire", () => {
     const selfParam = `<Param name="Value"><Item name="Source">${G_SLIDER}</Item></Param>`;
     const result = parseGhxString(

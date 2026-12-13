@@ -927,9 +927,18 @@ export default function App() {
 
 
   /* ---------------- logging ---------------- */
-  const log = useCallback((kind: CommandLogEntry["kind"], text: string) => {
+  const log = useCallback((kind: CommandLogEntry["kind"], text: string, warnings?: readonly string[]) => {
     const time = new Date().toLocaleTimeString([], { hour12: false });
-    setLogs((prev) => [...prev.slice(-299), { id: uid("log"), time, kind, text }]);
+    const entry = { id: uid("log"), time, kind, text, warnings };
+    setLogs((prev) => {
+      const history = prev.slice(-299);
+      // Keep just the latest import report, not hundreds of large arrays.
+      if (warnings) {
+        const old = history.findIndex(line => line.warnings);
+        if (old >= 0) history[old] = { ...history[old], warnings: undefined };
+      }
+      return [...history, entry];
+    });
   }, []);
 
   /* ---------------- Q-20B: Sun & Shadow Study sync + commands ---------------- */
@@ -3684,6 +3693,15 @@ export default function App() {
     [allMeshesNow, commit, log, uniqueCurveName],
   );
 
+  // Only generated import reports belong to the previous document.
+  // Keep command history (including typed commands) and draft input intact.
+  const clearGhReport = useCallback(() => {
+    setLogs(prev => prev.filter(entry =>
+      entry.warnings === undefined &&
+      !(entry.kind === "error" && entry.text.startsWith("ImportGH warning: ")),
+    ));
+  }, []);
+
   /* ---------------- Q-23B: Grasshopper .gh/.ghx import ----------------
      The importer module is lazy-loaded with `import()` so its gzip/MAP
      tables stay out of the entry chunk. A successful import replaces the
@@ -3693,6 +3711,7 @@ export default function App() {
     async (
       ghResult: Awaited<ReturnType<typeof import("./core/blueprint/ghImport").parseGhFile>>,
     ): Promise<boolean> => {
+      clearGhReport();
       pendingCommentGroupsRef.current = ghResult.commentGroups;
       setBlueprintCommentGroups(ghResult.commentGroups);
       commit({ graph: ghResult.graph });
@@ -3705,12 +3724,7 @@ export default function App() {
       if (build.state === "superseded") return true;
       const res = build.state === "ready";
       if (res) setFitSignal((s) => s + 1);
-      for (const warning of ghResult.warnings.slice(0, 5)) {
-        log("error", `ImportGH warning: ${warning}`);
-      }
-      if (ghResult.warnings.length > 5) {
-        log("error", `ImportGH warning: …and ${ghResult.warnings.length - 5} more warning(s).`);
-      }
+      if (ghResult.warnings.length) log("error", `ImportGH warning: ${ghResult.warnings[0]}`);
       const notice = ghImportNotice(ghResult, rhinoOptionsRef.current.appearance.language === "zh-CN");
       log(
         !res ? "error" : notice ? "info" : "result",
@@ -3719,11 +3733,12 @@ export default function App() {
           `${ghResult.graph.nodes.length} nodes (${ghResult.mappedCount} mapped, ` +
           `${ghResult.unmappedCount} unmapped preserved), ${ghResult.graph.wires.length} wires, ` +
           `${ghResult.commentGroups.length} comment group(s).`,
+        ghResult.warnings,
       );
       if (res) setStatus(notice ?? `Imported Grasshopper “${ghResult.graph.name}”.`);
       return true;
     },
-    [commit, compileGraph, log, replaceResult],
+    [clearGhReport, commit, compileGraph, log, replaceResult],
   );
 
   const importGrasshopperFile = useCallback(
@@ -4292,6 +4307,7 @@ export default function App() {
       }
       groupEditCtxRef.current = null;
       setGroupEditCtx(null);
+      clearGhReport();
       pendingCommentGroupsRef.current = p.commentGroups ?? [];
       /* Q-23B: restored groups now render in the editor, not just next save. */
       setBlueprintCommentGroups(p.commentGroups ?? []);
@@ -4328,7 +4344,7 @@ export default function App() {
       if (ready) setStatus(`Opened project “${p.name}”.`);
       return true;
     },
-    [closeCadImport, commit, compileGraph, focusReferenceInView, log, replaceReferenceImages, replaceResult, setRhinoOptions],
+    [clearGhReport, closeCadImport, commit, compileGraph, focusReferenceInView, log, replaceReferenceImages, replaceResult, setRhinoOptions],
   );
 
   // Keep open work intact. A web example opens in a new tab when needed.
@@ -12136,7 +12152,12 @@ export default function App() {
               borderLeft: "1px solid var(--line)",
             }}
           >
-            <div style={{ display: "flex", alignItems: "stretch", borderBottom: "1px solid var(--line)", flex: "none" }}>
+            <div style={{ display: "flex", alignItems: "stretch", borderBottom: "1px solid var(--line)", flex: "none" }}
+              onKeyDown={e => {
+                // Native tab button keys must not repeat a modeling command or toggle SubD.
+                if (!e.ctrlKey && !e.altKey && !e.metaKey &&
+                    (e.key === "Enter" || e.key === " " || e.key === "Tab")) e.stopPropagation();
+              }}>
               <button type="button" style={dockTabBtn("properties")} onClick={() => setDockTab("properties")}>
                 {t(lang, "dock.properties", "Properties")}
               </button>
@@ -12166,7 +12187,7 @@ export default function App() {
               </button>
             </div>
 
-            <div className="tomo-dock-scroll" style={{ flex: "1 1 0%", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", padding: "10px 12px 32px" }}>
+            <div key={dockTab} className="tomo-dock-scroll" style={{ flex: "1 1 0%", minHeight: 0, overflowY: "auto", overscrollBehavior: "contain", padding: "10px 12px 32px" }}>
               {dockTab === "properties" && (
                 <Suspense fallback={null}>
                 <ArchInspector

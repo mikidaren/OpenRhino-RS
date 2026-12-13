@@ -3944,7 +3944,7 @@ export default function Viewport3D({
         down &&
         down.button === 0 &&
         !down.interactive &&
-        !sessionRef.current &&
+        (!sessionRef.current || (sessionRef.current.cellPostSelect && sessionRef.current.options.__selecting === "Yes")) &&
         !down.startedOnGumball &&
         !down.ctrlShift &&
         down.startedOnEmpty
