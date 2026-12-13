@@ -1,3 +1,4 @@
+import { guardBlockCopy } from "./guardBlockCopy";
 import { beginBlockGumball } from "./blockGumball";
 import { buildGumballSnapshot,buildGumballTransformDelta } from "../viewport/gumball";
 import { Object3D } from "three";
@@ -146,4 +147,21 @@ it("drives one placement commit from the real external-pivot Gumball delta and r
   expect(lock(delta)).toBe(false);
   expect(published).toHaveLength(1);
   expect(errors).toHaveLength(1);
+});
+
+it("guards linked copies before publishing, without consuming ordinary moves",()=>{
+  const ctx=context();
+  let rejected=0,moved=0;
+  const guard=(ids:string[])=>guardBlockCopy(ids,ctx,()=>({...ctx,ids}),()=>{moved++;return true;},()=>rejected++);
+  const translate:GumballTransformDelta={...rotate,copy:true,mode:"translate",rotateDeg:[0,0,0],translate:[1,0,0]};
+  expect(guard(["a"])(translate)).toBeUndefined();
+  expect(guard(["a","b"])(rotate)).toBe(true);
+  expect(moved).toBe(1);
+  expect(guard(["a","b"])({...rotate,copy:true})).toBe(false);
+  expect(guard(["a"])({...translate,scale:[2,1,1]})).toBe(false);
+  expect(guard(["a","b"])(translate)).toBe(false);
+  ctx.unavailable=new Set(["a"]);
+  expect(guard(["a"])(translate)).toBe(false);
+  expect(moved).toBe(1);
+  expect(rejected).toBe(4);
 });

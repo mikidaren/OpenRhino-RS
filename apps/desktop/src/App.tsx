@@ -5,6 +5,7 @@ import { stageSeparateInsert } from "./app/memberInsert";
 import { stageBlockMoves } from "./app/blockMove";
 import { captureCadSelection } from "./app/captureCadSelection";
 import { blockObjectAxis } from "./viewport/blockObjectAxis";
+import { guardBlockCopy } from "./app/guardBlockCopy";
 import { beginBlockBatch } from "./app/blockBatch";
 import { beginBlockGumball } from "./app/blockGumball";
 import { useSubDEdgeFilter } from "./app/useSubDEdgeFilter";
@@ -10677,7 +10678,7 @@ export default function App() {
   },[commit,selectedMeshIds,selectedCurveIds]);
 
   const startBlockGumball = useCallback((ids:string[])=>{
-    if(groupEditCtxRef.current || !blockInstancesRef.current.length) return;
+    if(!blockInstancesRef.current.length) return;
     const context=()=>({
       session:blockSession.current, revision:blockRevision.current,
       scene:{blocks:blocksRef.current, blockInstances:blockInstancesRef.current,
@@ -10686,24 +10687,30 @@ export default function App() {
         ...deletedMeshIdsRef.current,...subdCagesRef.current.keys()]),
     });
     const selection=()=>[...selectedMeshIdsRef.current,...selectedCurveIdsRef.current];
+    if (![...ids,...selection()].some(id=>blockObjectMapRef.current.has(id))) return;
+    const start=context();
+    const guard=(finish?: (delta:GumballTransformDelta)=>boolean|undefined)=>guardBlockCopy(
+      ids,start,()=>groupEditCtxRef.current ? null : {...context(),ids:selection()},finish,()=>log("error",lang==="zh-CN"
+        ? "关联图块仅支持单个完整网格块的平移复制。未生成副本，请使用 Copy 命令。"
+        : "Linked blocks: only a single whole mesh block can be translation-copied here. Nothing copied. Use Copy instead."));
+    if (groupEditCtxRef.current) return guard();
     if (ids.length>1 || selection().length>1) {
-      if (!selection().some(id=>blockObjectMapRef.current.has(id))) return;
-      return beginBlockBatch(ids,context(),()=>groupEditCtxRef.current ? null : { ...context(), ids:selection() },patch=>{
+      return guard(beginBlockBatch(ids,start,()=>groupEditCtxRef.current ? null : { ...context(), ids:selection() },patch=>{
         commit(patch);
         lastCreatedIdsRef.current=ids;
         log("result",`Gumball: transformed ${ids.length} block instances (Ctrl+Z to undo).`);
-      },error=>log("error","Gumball: "+error));
+      },error=>log("error","Gumball: "+error)));
     }
     const id=ids[0];
-    if (!id || selectedCurveIdsRef.current.length) return;
-    return beginBlockGumball(id,context(),()=>groupEditCtxRef.current ||
+    if (!id || selectedCurveIdsRef.current.length) return guard();
+    return guard(beginBlockGumball(id,start,()=>groupEditCtxRef.current ||
       selectedMeshIdsRef.current.length!==1 || selectedMeshIdsRef.current[0]!==id ||
       selectedCurveIdsRef.current.length ? null : context(),patch=>{
         commit(patch);
         lastCreatedIdsRef.current=[id];
         log("result","Gumball: transformed one block instance (Ctrl+Z to undo).");
-      },error=>log("error","Gumball: "+error));
-  },[commit,log]);
+      },error=>log("error","Gumball: "+error)));
+  },[commit,log,lang]);
 
   const applyGumballTransform = useCallback(
     (ids: string[], delta: GumballTransformDelta) => {
