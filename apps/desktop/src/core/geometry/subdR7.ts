@@ -67,6 +67,7 @@ function makeCage(
 
 export function cloneCageR7(cage: SubDCage): SubDCage {
   const out = makeCage(cage.vertices, cage.faces, cage.name, cage.color, cage.layer, cage);
+  if (cage.softCreases?.length) out.softCreases = cage.softCreases.map(e => [...e]);
   out.smooth = cage.smooth;
   out.level = cage.level;
   return out;
@@ -1290,9 +1291,14 @@ export function setSubDControlEdgeCrease(
   }
   const original = cage.creases ?? [];
   const existing = new Set(original.map(([a, b]) => edgeKey(a, b)));
-  const changes = [...requested].filter(([key]) => hard ? !existing.has(key) : existing.has(key));
+  const soft = new Set((cage.softCreases ?? []).map(([a,b]) => edgeKey(a,b)));
+  const changes = [...requested].filter(([key]) => soft.has(key) || (hard ? !existing.has(key) : existing.has(key)));
   if (!changes.length) return { ok: true, cage, changed: 0 };
   const out = cloneCageR7(cage);
+  if (out.softCreases) {
+    out.softCreases = out.softCreases.filter(([a,b]) => !requested.has(edgeKey(a,b)));
+    if (!out.softCreases.length) delete out.softCreases;
+  }
   const copied = out.creases ?? [];
   out.creases = hard
     ? [...copied, ...changes.map(([, edge]) => edge)]

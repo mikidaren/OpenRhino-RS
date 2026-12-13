@@ -6,6 +6,7 @@
  * limit preview versus the crisp flat-shaded box cage, and
  * `subdCageToMesh` triangulates either representation into TriMeshData.
  */
+import { biasPoint, refineSoftCreases, softStep, type SoftCrease } from "./subdSoftCrease";
 import type { TriMeshData } from "../../types/blueprint";
 import {
   addPt,
@@ -31,6 +32,8 @@ export interface SubDCage {
   layer: string;
   /** Rhino 7 creased edges (vertex-index pairs); honoured by `subdivideOnce`. */
   creases?: [number, number][];
+  /** Finite endpoint sharpness on smooth interior control edges. */
+  softCreases?: SoftCrease[];
 }
 
 type Tup = [number, number, number];
@@ -65,6 +68,7 @@ export function cloneSubDCage(cage: SubDCage): SubDCage {
     color: [...cage.color] as Tup,
     layer: cage.layer,
   };
+  if (cage.softCreases?.length) out.softCreases = cage.softCreases.map(e => [...e]);
   if (cage.creases && cage.creases.length > 0) {
     out.creases = cage.creases.map((e) => [e[0], e[1]] as [number, number]);
   }
@@ -139,6 +143,7 @@ export function subdivideOnce(
   );
   const edges = collectEdges(cage);
   const edgeList = [...edges.values()];
+  const soft = cage.softCreases?.length ? softStep(cage.softCreases) : undefined;
   const creaseSet = new Set((cage.creases ?? []).map((e) => edgeKey(e[0], e[1])));
 
   // Edge points: interior edges average endpoints + adjacent face points;
@@ -151,7 +156,9 @@ export function subdivideOnce(
       (acc, fi) => addPt(acc, facePoints[fi] as Pt),
       addPt(pa, pb),
     );
-    return scalePt(sum, 1 / (2 + e.faces.length));
+    const smooth = scalePt(sum, 1 / (2 + e.faces.length));
+    const strength = soft?.edge.get(edgeKey(e.a,e.b));
+    return strength ? biasPoint(smooth,scalePt(addPt(pa,pb),0.5),strength) : smooth;
   });
   const edgeIndex = edgePointIndices;
   edgeIndex.clear();
@@ -205,6 +212,22 @@ export function subdivideOnce(
     );
   });
 
+  // One sharp end alone is a dart. Two sharp/hard ends bias towards
+  // the crease stencil, three or more towards the control vertex.
+  if (soft) for (const [vi,ends] of soft.vertex) {
+    const ids = new Set([...ends.keys(), ...boundaryNeighbours[vi]!, ...creaseNeighbours[vi]!]);
+    if (ids.size < 2) continue;
+    const p = vert(cage,vi);
+    let sharp = p;
+    if (ids.size === 2) {
+      const [a,b] = [...ids];
+      sharp = scalePt(addPt(scalePt(p,6),addPt(vert(cage,a!),vert(cage,b!))),1/8);
+    }
+    let strength = 0;
+    for (const value of ends.values()) strength = Math.max(strength,value);
+    vertexPoints[vi] = biasPoint(vertexPoints[vi]!,sharp,strength);
+  }
+
   const facePointOffset = vertexCount + edgePoints.length;
   const newFaces: number[][] = [];
   cage.faces.forEach((face, fi) => {
@@ -228,6 +251,10 @@ export function subdivideOnce(
   const out = cloneSubDCage(cage);
   out.vertices = [...vertexPoints, ...edgePoints, ...facePoints.map(copyPt)];
   out.faces = newFaces;
+  if (cage.softCreases?.length) {
+    const refined = refineSoftCreases(cage.softCreases,edgeIndex);
+    if (refined.length) out.softCreases = refined; else delete out.softCreases;
+  }
   // Remap creases onto the refined edge segments (vertex points keep their
   // original indices; edge points start at `vertexCount`).
   if (cage.creases && cage.creases.length > 0) {

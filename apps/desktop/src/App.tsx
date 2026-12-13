@@ -256,7 +256,7 @@ import {
   rgbCss,
   uid,
 } from "./app/sceneHelpers";
-import { isNativeSubDEdit, stageNativeSubDEdit } from "./app/nativeSubDEdit";
+import { isNativeSubDEdit, isSoftCreaseEdit, stageNativeSubDEdit } from "./app/nativeSubDEdit";
 const ShortcutsPanel = lazy(() => import("./app/ShortcutsPanel"));
 import { useBlueprintRuntime } from "./app/useBlueprintRuntime";
 import { useRhinoOptions } from "./app/useRhinoOptions";
@@ -565,6 +565,8 @@ export default function App() {
   const [subDSelectionMode, setSubDSelectionMode] = useState<SubDSelectionMode>("auto");
   const [subDPostSelectKind, setSubDPostSelectKind] = useState<SubObjectKind | null>(null);
   const nativeSubDSelectionRef = useRef<SubObjectSelection[]>([]);
+  const [softCreasePreview,setSoftCreasePreview] = useState<TriMeshData[] | null>(null);
+  const softCreaseAbort = useRef<AbortController | null>(null);
   const subDPostSelectRef = useRef<ParsedCommand | null>(null);
   const syncNativeSubDSelection = useCallback((items:SubObjectSelection[])=>{
     nativeSubDSelectionRef.current=items;setNativeSubDSelection(items);
@@ -633,6 +635,8 @@ export default function App() {
   const [hiddenCurveIds, setHiddenCurveIds] = useState<string[]>([]);
   const [lockedCurveIds, setLockedCurveIds] = useState<string[]>([]);
   const [deletedMeshIds, setDeletedMeshIds] = useState<string[]>([]);
+  useEffect(() => () => softCreaseAbort.current?.abort(),
+    [sceneMeshes, nativeSubDSelection, hiddenMeshIds, lockedMeshIds, deletedMeshIds]);
   const [layers, setLayers] = useState<LayerState[]>(DEFAULT_LAYERS);
   const [activeLayer, setActiveLayer] = useState("Default");
   /* Q-21B: Rhino 9 saved layer states (persisted via rhino/layerStates). */
@@ -4166,6 +4170,7 @@ export default function App() {
     async (parsed: ParsedCommand): Promise<void> => {
       const spec: RhinoCommandSpec = parsed.spec;
       const name = spec.name;
+      if (!/^(?:save|saveas)$/i.test(name)) softCreaseAbort.current?.abort();
       if (name.toLowerCase() !== "enter") lastNonEnterCommandRef.current = parsed;
       const options = parsed.options;
       const num = (aliases: string[], fallback: number) => parseNumOpt(options, aliases, fallback);
@@ -4253,10 +4258,6 @@ export default function App() {
       }
       const hasNativeSelection=nativeSubDSelectionRef.current.length>0;
       const selectedAnyCage=selectedMeshIdsRef.current.some(id=>subdCagesRef.current.has(id));
-      if (name === "CreaseSubDEdge" || name === "SubDCrease") {
-        log("info", "CreaseSubDEdge (soft weights) is not implemented yet. Use Crease for a hard edge.");
-        return;
-      }
       if (name === "ToNURBS" || name === "Knife" || name === "MatchSubD") {
         log("info", `${name}: the native SubD workflow is not implemented yet; geometry was not changed.`);
         return;
@@ -4283,7 +4284,32 @@ export default function App() {
         stopSubDPostSelect();
         try {
           const source = subdCagesRef.current;
-          const edit = await stageNativeSubDEdit(name, options, entries, source);
+          const snapshot = sceneMeshesRef.current;
+          const picks = nativeSubDSelectionRef.current;
+          const original = isSoftCreaseEdit(name) ? new Map(source) : source;
+          const controller = isSoftCreaseEdit(name) ? new AbortController() : null;
+          const edit = controller
+            ? await (async () => {
+              softCreaseAbort.current = controller;
+              try {
+                return await (await import("./app/softCreaseDialog")).promptSoftCrease(
+                options, entries, original, snapshot, setSoftCreasePreview, controller.signal,
+                rhinoOptionsRef.current.appearance.language === "zh-CN",
+                );
+              } finally {
+                if (softCreaseAbort.current === controller) softCreaseAbort.current = null;
+              }
+            })()
+            : await stageNativeSubDEdit(name, options, entries, source);
+          if (!edit || controller?.signal.aborted) return;
+          if (controller && (snapshot !== sceneMeshesRef.current || source.size !== original.size ||
+              [...original].some(([id,cage]) => source.get(id) !== cage) ||
+              picks !== nativeSubDSelectionRef.current || entries.some(p =>
+                hiddenMeshIdsRef.current.includes(p.meshId) || lockedMeshIdsRef.current.includes(p.meshId) ||
+                deletedMeshIdsRef.current.includes(p.meshId)))) {
+            log("info", "CreaseSubDEdge: selection or scene changed; preview discarded.");
+            return;
+          }
           if (!edit.ok) { log("info", edit.message); return; }
           if (source !== subdCagesRef.current) {
             log("info", `${name}: SubD changed during the edit. Select again.`);
@@ -9489,6 +9515,7 @@ export default function App() {
   }
 
   const repeatLast = useCallback(() => {
+    if (softCreaseAbort.current && !softCreaseAbort.current.signal.aborted) return;
     const pending = subDPostSelectRef.current;
     if (pending) { void executeParsed(pending); return; }
     if (interactiveSession) {
@@ -9529,6 +9556,7 @@ export default function App() {
         return;
       }
       const commandToken = text.split(/\s+/)[0] ?? "";
+      if (!/^(?:save|saveas)$/i.test(commandToken.replace(/^[_!-]+/,""))) softCreaseAbort.current?.abort();
       /* Q-16B: Save/Open are not guaranteed catalog entries on every path
          (File menu Save, Ctrl+S and Ctrl+O route through executeRaw), so
          handle project commands before catalog resolution. */
@@ -11275,7 +11303,7 @@ export default function App() {
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <Viewport3D
               result={result}
-              extraMeshes={loft.mesh ? [...sceneMeshes, loft.mesh] : sceneMeshes}
+              extraMeshes={softCreasePreview ?? (loft.mesh ? [...sceneMeshes, loft.mesh] : sceneMeshes)}
               extraCurves={sceneCurves}
               referenceImages={referenceImages}
               focusReference={focusReference}

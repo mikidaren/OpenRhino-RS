@@ -36,6 +36,7 @@ import type { SunStudyState } from "../rhino/sunStudy";
 import type { SavedLayerState } from "../rhino/layerStates";
 import { sanitizeReferenceImages } from "./referenceImage";
 import type { ReferenceImage } from "./referenceImage";
+import { readSoftCreases } from "./geometry/subdSoftCrease";
 import type { SubDCage } from "./geometry/subd";
 
 export const OPENRHINO_PROJECT_SCHEMA_VERSION = 2;
@@ -787,12 +788,17 @@ function sanitizeSubDCages(
       }
     }
     if (!valid) continue;
+    const weights = raw["softCreases"];
+    if (weights !== undefined && (!Array.isArray(weights) || weights.length > corners)) continue;
+    const soft = weights === undefined ? [] : readSoftCreases(weights,cleanFaces,cleanCreases);
+    if (!soft) continue;
     seen.add(meshId);
     cages.push({
       meshId,
       cage: {
         vertices: cleanVertices, faces: cleanFaces, smooth, level,
         name: mesh.name, color: [...mesh.color], layer: mesh.layer,
+        ...(soft.length ? { softCreases: soft } : {}),
         ...(creases === undefined ? {} : { creases: cleanCreases }),
       },
     });
