@@ -16,19 +16,26 @@ type Props = {
   onTrace: (image: ReferenceImage) => void;
 };
 
-export function calibrateReference(image: ReferenceImage, a: Pixel, b: Pixel, distance: number): ReferenceImage | null {
+export function calibrateReference(image: ReferenceImage, a: Pixel, b: Pixel, distance: number, anchor?: readonly [number, number]): ReferenceImage | null {
   const span = Math.hypot((b.u - a.u) * image.width, (b.v - a.v) * image.height);
   const scale = distance / span;
   const width = image.width * scale;
   const height = image.height * scale;
   if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1e-6 || height < 1e-6 || width > 1e6 || height > 1e6) return null;
-  // Keep the first calibration mark fixed in world space as the sheet scales.
-  const dx = (a.u - 0.5) * (image.width - width) * (image.flipHorizontal ? -1 : 1);
-  const dy = (0.5 - a.v) * (image.height - height);
+  // Raster coordinates refer to the original file, even in a mirrored preview.
+  // Keep the first mark fixed unless the user assigns a common drawing datum.
   const { x, y, z } = image.origin;
-  const origin = image.plane === "top" ? { x: x + dx, y: y + dy, z }
-    : image.plane === "front" ? { x: x + dx, y, z: z + dy }
-    : { x, y: y + dx, z: z + dy };
+  const h = (a.u - 0.5) * (image.flipHorizontal ? -1 : 1);
+  const v = 0.5 - a.v;
+  const centerH = image.plane === "right" ? y : x;
+  const centerV = image.plane === "top" ? y : z;
+  const nextH = anchor ? anchor[0] - h * width : centerH + h * (image.width - width);
+  const nextV = anchor ? anchor[1] - v * height : centerV + v * (image.height - height);
+  const origin = image.plane === "top" ? { x: nextH, y: nextV, z }
+    : image.plane === "front" ? { x: nextH, y, z: nextV }
+    : { x, y: nextH, z: nextV };
+  // Out-of-bounds sheets would be silently excluded by sanitizeReferenceImages.
+  if (!Object.values(origin).every(n => Number.isFinite(n) && Math.abs(n) <= 1e9)) return null;
   return { ...image, width, height, origin };
 }
 
@@ -61,10 +68,13 @@ function ReferenceEditor({ image, zh, onChange, onRemove, onTrace }: {
   const [distance, setDistance] = useState("");
   const [zoom, setZoom] = useState(1);
   const [error, setError] = useState(false);
-  const begin = () => { setPicking(!picking); setMarks([]); setError(false); };
+  const [register, setRegister] = useState(false);
+  const [datum, setDatum] = useState(["0", "0"]);
+  const axes = image.plane === "top" ? ["X", "Y"] : image.plane === "front" ? ["X", "Z"] : ["Y", "Z"];
+  const begin = () => { setRegister(false); setDatum(["0", "0"]); setPicking(!picking); setMarks([]); setError(false); };
   return <>
     <div className="ref-row">
-      <label>{tx("平面", "Plane")} <select value={image.plane} onChange={e => onChange({ ...image, plane: e.target.value as ReferenceImagePlane })}>
+      <label>{tx("平面", "Plane")} <select value={image.plane} onChange={e => { setRegister(false); setDatum(["0", "0"]); setMarks([]); onChange({ ...image, plane: e.target.value as ReferenceImagePlane }); }}>
         <option value="top">{tx("顶视 XY", "Top XY")}</option>
         <option value="front">{tx("前视 XZ", "Front XZ")}</option>
         <option value="right">{tx("右视 YZ", "Right YZ")}</option>
@@ -103,16 +113,29 @@ function ReferenceEditor({ image, zh, onChange, onRemove, onTrace }: {
         {marks.map((mark, i) => <span key={i} style={{ left: (image.flipHorizontal ? 1 - mark.u : mark.u) * 100 + "%", top: mark.v * 100 + "%" }}>{i + 1}</span>)}
       </div>
       </div>
+      <label><input type="checkbox" checked={register} onChange={e => { setRegister(e.target.checked); setError(false); }} />
+        {tx("将第 1 点对齐到指定坐标", "Align mark 1 to drawing coordinates")}</label>
+      {register && <fieldset>
+        <legend>{tx("第 1 点坐标（米），不改变底图所在平面", "Mark 1 (m), plane offset unchanged")}</legend>
+        {axes.map((axis, i) => <label key={axis}>{axis}
+          <input type="number" step="any" value={datum[i]} onChange={e => {
+            const value = e.target.value;
+            setDatum(prev => prev.map((n, k) => i === k ? value : n));
+            setError(false);
+          }} />
+        </label>)}
+      </fieldset>}
       <div className="ref-row">
         <label>{tx("实际长度（米）", "Known length (m)")} <input type="number" min="0" step="any" value={distance} onChange={e => setDistance(e.target.value)} /></label>
-        <button type="button" disabled={marks.length !== 2 || !(Number(distance) > 0)} onClick={() => {
-          const reference = calibrateReference(image, marks[0], marks[1], Number(distance));
+        <button type="button" disabled={marks.length !== 2 || !(Number(distance) > 0) || (register && datum.some(n => !n.trim()))} onClick={() => {
+          const reference = calibrateReference(image, marks[0], marks[1], Number(distance),
+            register ? [Number(datum[0]), Number(datum[1])] : undefined);
           if (!reference) { setError(true); return; }
           onChange(reference);
           setPicking(false);
         }}>{tx("应用", "Apply")}</button>
       </div>
-      {error && <p role="alert">{tx("两点重合或尺寸无效，请重新选择。", "The points coincide or the scale is invalid. Pick the points again.")}</p>}
+      {error && <p role="alert">{tx("请检查两点间距、实际长度和坐标范围。", "Check point spacing, known length and coordinate limits.")}</p>}
     </div>}
     <div className="ref-row">
       <small>{tx("底图已锁定，不会随模型选中。", "Locked (not selectable as geometry).")}</small>
