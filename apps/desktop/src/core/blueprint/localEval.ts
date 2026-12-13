@@ -4,6 +4,7 @@
  * `apps/desktop/src/api/bridge.ts` (Sprint 6 modularization); the Tauri
  * desktop app evaluates through the Rust core instead.
  */
+import { mismatchedRectangleOrder } from "./loftCornerHint";
 import { rectangleLoftRing } from "./rectangleLoftRing";
 import { withPreviewSource, type PreviewSource } from "./bakeOwnership";
 import type {
@@ -4152,6 +4153,9 @@ class BrowserEvaluator {
         if ("error" in built) {
           this.diagnose(node.id, "warning", `solid.loft_sections: ${built.error}`);
           return { geometry: emptyGeometryPin() };
+        }
+        if (mismatchedRectangleOrder(sections)) {
+          this.diagnose(node.id, "warning", "Loft: rectangle corners do not correspond. For straight walls, match the starting corner and winding. Keep the order for intentional twist. 放样：矩形角点错位。直墙请对齐起点和绕向；有意扭转可保留。");
         }
         return { geometry: { kind: "Geometry", value: built.mesh } };
       }

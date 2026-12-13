@@ -17,6 +17,40 @@ use super::{clamp_usize, finite_or, plane_at, positive_or, Evaluator};
 use crate::graph::NodeInstance;
 use crate::types::PinValue;
 
+// Advisory only: compare exactly coincident XY corners, never remap a seam.
+fn mismatched_rectangle_order(sections: &[Curve]) -> bool {
+    fn corners(c: &Curve) -> Option<&[Vec3]> {
+        use openrhino_geom::CurveKind::{Polyline, Rectangle};
+        if !c.closed || !matches!(c.kind, Rectangle | Polyline) {
+            return None;
+        }
+        let p = match c.points.as_slice() {
+            p if p.len() == 4 => p,
+            p if p.len() == 5 && p[4] == p[0] => &p[..4],
+            _ => return None,
+        };
+        if p.iter().any(|q| q.z != p[0].z) {
+            return None;
+        }
+        let x = p[1] - p[0];
+        let y = p[2] - p[1];
+        let (w, h) = (x.length(), y.length());
+        if !(w + h).is_finite() || w.min(h) <= 1e-9
+            || x.dot(y).abs() > 1e-9 * w * h
+            || (x + (p[3] - p[2])).length() > 1e-9 * w.min(h)
+        {
+            return None;
+        }
+        Some(p)
+    }
+    let [first, second] = sections else { return false };
+    let (Some(a), Some(b)) = (corners(first), corners(second)) else { return false };
+    let same = |u: &Vec3, v: &Vec3| u.x == v.x && u.y == v.y;
+    a[0].z != b[0].z
+        && a.iter().all(|u| b.iter().any(|v| same(u, v)))
+        && a.iter().zip(b).any(|(u, v)| !same(u, v))
+}
+
 /// Tessellates an exact B-Rep solid into a display mesh, filling in
 /// smooth normals when the tessellator did not provide them.
 fn tessellate_brep(brep: &BrepSolid, u_steps: usize, v_steps: usize) -> TriMesh {
@@ -263,7 +297,12 @@ impl<'a> Evaluator<'a> {
                     TriMesh::new("")
                 } else {
                     match loft_sections(&sections, cap) {
-                        Ok(mesh) => mesh,
+                        Ok(mesh) => {
+                            if mismatched_rectangle_order(&sections) {
+                                self.diagnose(Some(&node.id), "warning", "Loft: rectangle corners do not correspond. For straight walls, match the starting corner and winding. Keep the order for intentional twist. 放样：矩形角点错位。直墙请对齐起点和绕向；有意扭转可保留。".to_string());
+                            }
+                            mesh
+                        }
                         Err(e) => {
                             self.diagnose(
                                 Some(&node.id),
@@ -386,5 +425,30 @@ impl<'a> Evaluator<'a> {
             _ => return None,
         };
         Some(outputs)
+    }
+}
+
+#[cfg(test)]
+mod seam_tests {
+    use super::*;
+    use openrhino_geom::Plane;
+
+    #[test]
+    fn rectangle_order_hint_only_for_the_same_footprint() {
+        let a = Curve::rectangle(Plane::xy(), 4.0, 2.0);
+        let mut b = Curve::from_polyline(a.points.iter().map(|p| *p + Vec3::unit_z()).collect(), true);
+        let check = |top: &Curve| mismatched_rectangle_order(&[a.clone(), top.clone()]);
+        assert!(!check(&b));
+        b.points.rotate_left(1);
+        assert!(check(&b));
+        b.points.reverse();
+        assert!(check(&b));
+        b.points.swap(1, 2);
+        assert!(!check(&b));
+        b.points.swap(1, 2);
+        for p in &mut b.points {
+            p.x += 0.01;
+        }
+        assert!(!check(&b));
     }
 }

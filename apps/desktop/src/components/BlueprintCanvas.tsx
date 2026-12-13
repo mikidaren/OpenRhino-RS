@@ -1,3 +1,4 @@
+import { nodeDiagnostics } from "../core/blueprint/nodeDiagnostics";
 import { isLengthField, parseLengthDraft } from "../core/blueprint/lengthDraft";
 import { isEmptyCurveSlot } from "../core/blueprint/fillCurveSlot";
 import { connectSingleInput } from "../core/blueprint/connectSingleInput";
@@ -1662,13 +1663,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     return catalog.filter((spec) => specMatchesRibbonTab(spec, tab));
   }, [catalog, ribbonTab]);
 
-  const errorNodeIds = useMemo(() => {
-    const s = new Set<string>();
-    (result?.diagnostics ?? []).forEach((d) => {
-      if (d.node_id) s.add(d.node_id);
-    });
-    return s;
-  }, [result]);
+  const badges = useMemo(() => nodeDiagnostics(result?.diagnostics ?? []), [result?.diagnostics]);
 
   /* Q-23B: data-flow highlighting — selecting a node emphasizes its whole
      upstream/downstream neighbourhood and dims everything else. */
@@ -3534,7 +3529,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             if (!visibleNodeIds.has(node.id)) return null;
             const spec = specByKind.get(node.kind);
             const isSelected = node.id === selectedNodeId || selectedIds.includes(node.id);
-            const hasError = errorNodeIds.has(node.id);
+            const badge = badges.get(node.id);
             /* Q-23B readability: bilingual title + semantic subtitle +
                one-line parameter capsule on every node. */
             const readableTitle = getReadableNodeTitle(node, spec, language);
@@ -3556,7 +3551,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             return (
               <div
                 key={node.id}
-                className={`bp-node${isSelected ? " is-selected" : ""}${hasError ? " is-error" : ""}`}
+                className={`bp-node${isSelected ? " is-selected" : ""}${badge ? badge.error ? " is-error" : " is-warning" : ""}`}
                 data-bp-flow={flowState}
                 style={{
                   left: node.position[0],
@@ -3583,7 +3578,11 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                   <span className="bp-node__title">{readableTitle}</span>
                   {spec?.is_pure && <span className="bp-node__badge">PURE</span>}
                   {!spec?.is_pure && spec && <span className="bp-node__badge bp-node__badge--exec">EXEC</span>}
-                  {hasError && <span className="bp-node__badge bp-node__badge--err">ERR</span>}
+                  {badge && (
+                    <span className={`bp-node__badge bp-node__badge--${badge.error ? "err" : "warn"}`} title={badge.title}>
+                      {badge.error ? "ERR" : "WARN"}
+                    </span>
+                  )}
                 </div>
                 <div
                   className="bp-node__subtitle"
