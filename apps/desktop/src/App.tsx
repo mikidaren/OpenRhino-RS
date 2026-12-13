@@ -1,3 +1,4 @@
+import { useSubDEdgeFilter } from "./app/useSubDEdgeFilter";
 import { useRevolveSubD, revolveFields } from "./rhino/useRevolveSubD";
 import { applyFilletEdit, beginFillet } from "./rhino/filletCommand";
 import { useKnifeStrip } from "./rhino/useKnifeStrip";
@@ -2667,6 +2668,14 @@ export default function App() {
         deletedMeshIdsRef.current.includes(id) || !sceneMeshesRef.current.some(m=>m.id===id)) return;
     return subdCagesRef.current.get(id);
   },[]);
+  const applyEdgeFilter = useCallback((items:SubObjectSelection[])=>{
+    selectedMeshIdsRef.current=[]; setSelectedMeshIds([]);
+    selectedCurveIdsRef.current=[]; setSelectedCurveIds([]);
+    subObjectRef.current=null; setSubObjectSelection(null);
+    syncNativeSubDSelection(items);
+  },[syncNativeSubDSelection]);
+  const edgeFilter=useSubDEdgeFilter(liveChainCage,applyEdgeFilter,log,lang==="zh-CN");
+  const {begin:beginEdgeFilter,cancel:cancelEdgeFilter,advance:advanceEdgeFilter}=edgeFilter;
   const finishChain = useCallback((stage:"accept"|"cancel") => {
     const session = chainRef.current;
     if (!session) return false;
@@ -4254,6 +4263,17 @@ export default function App() {
       if (chainRef.current && !/^(?:save|saveas)$/i.test(name)) {
         if (name.toLowerCase()==="enter") { finishChain("accept"); return; }
         finishChain("cancel");
+      }
+      if (!/^(?:save|saveas)$/i.test(name)) {
+        if (name.toLowerCase()==="enter" && advanceEdgeFilter()) return;
+        cancelEdgeFilter();
+      }
+      if (name==="SelSubDEdges") {
+        if (subDPostSelectRef.current || interactiveSession || selectedCurveIdsRef.current.length) {
+          log("info","SelSubDEdges: finish other tools and preselect only SubDs."); return;
+        }
+        beginEdgeFilter(selectedMeshIdsRef.current,parsed.rawArgs);
+        return;
       }
       if (name==="SelFacesToBoundary") {
         if (subDPostSelectRef.current && pendingKind!=="face") {
@@ -9683,7 +9703,7 @@ export default function App() {
           (suggestion ? ` Did you mean ${suggestion.name}?` : ""),
       );
     },
-    [finishChain, liveChainCage, subDPostSelectKind, beginKnife, beginMatch, beginRevolve, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
+    [beginEdgeFilter, cancelEdgeFilter, advanceEdgeFilter, interactiveSession, finishChain, liveChainCage, subDPostSelectKind, beginKnife, beginMatch, beginRevolve, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
       applyInteractiveOutcome,
       aids,
       bakeTransformed,
@@ -9741,7 +9761,7 @@ export default function App() {
 
   const repeatLast = useCallback(() => {
     if (softCreaseAbort.current && !softCreaseAbort.current.signal.aborted) return;
-    if (finishChain("accept")) return;
+    if (advanceEdgeFilter() || finishChain("accept")) return;
     const pending = subDPostSelectRef.current;
     if (pending) { void executeParsed(pending); return; }
     if (interactiveSession) {
@@ -9762,7 +9782,7 @@ export default function App() {
     void executeParsed({ ...last, options: { ...last.options } }).finally(() => {
       repeatingRef.current = false;
     });
-  }, [activePrompt, executeParsed, finishChain, finishInteractive, interactiveSession, log]);
+  }, [advanceEdgeFilter, activePrompt, executeParsed, finishChain, finishInteractive, interactiveSession, log]);
 
   /* RMB-click repeat is deliberately deaf for 400 ms after an interactive
      command committed — the finishing right-click must never relaunch it
@@ -9783,6 +9803,7 @@ export default function App() {
       }
       const commandToken = text.split(/\s+/)[0] ?? "";
       if (!/^(?:save|saveas)$/i.test(commandToken.replace(/^[_!-]+/,""))) softCreaseAbort.current?.abort();
+      if (!/^(?:save|saveas|enter)$/i.test(commandToken.replace(/^[_!-]+/,""))) cancelEdgeFilter();
       /* Q-16B: Save/Open are not guaranteed catalog entries on every path
          (File menu Save, Ctrl+S and Ctrl+O route through executeRaw), so
          handle project commands before catalog resolution. */
@@ -9963,7 +9984,7 @@ export default function App() {
       setLastCommand(parsed.spec.name);
       await executeParsed(toExecute);
     },
-    [allMeshesNow, applySunStudyCommand, executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast],
+    [cancelEdgeFilter, allMeshesNow, applySunStudyCommand, executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast],
   );
 
   /* Q-18B: Rhino macro entry point. A submitted line may be a whole
@@ -11020,8 +11041,8 @@ export default function App() {
   );
 
   const viewportAids = useMemo(
-    () => revolveUI.active || knifeUI.active || loft.active || matchUI.active ? { ...aidsWithOsnap, gumball: false } : aidsWithOsnap,
-    [revolveUI.active, knifeUI.active, loft.active, matchUI.active, aidsWithOsnap],
+    () => edgeFilter.session || revolveUI.active || knifeUI.active || loft.active || matchUI.active ? { ...aidsWithOsnap, gumball: false } : aidsWithOsnap,
+    [edgeFilter.session, revolveUI.active, knifeUI.active, loft.active, matchUI.active, aidsWithOsnap],
   );
 
   /* Live rubber-band preview for the active interactive session. */
@@ -11520,6 +11541,7 @@ export default function App() {
             }}
           >
             {loft.panel}
+            {edgeFilter.panel}
             {revolveUI.panel}
             {knifeUI.panel}
             {matchUI.panel}
@@ -11538,7 +11560,7 @@ export default function App() {
               hiddenCurveIds={hiddenCurveIds}
               lockedMeshIds={transientMesh ? [...lockedMeshIds, transientMesh.id] : lockedMeshIds}
               lockedCurveIds={lockedCurveIds}
-              selectedMeshIds={selectedMeshIds}
+              selectedMeshIds={edgeFilter.session ? (edgeFilter.session.snapshot ? [] : [...edgeFilter.session.cages.keys()]) : selectedMeshIds}
               selectedCurveIds={loft.active ? loft.ids : selectedCurveIds}
               aids={viewportAids}
               cplane={cplane}
@@ -11547,11 +11569,11 @@ export default function App() {
               onDisplayModeChange={setDisplayMode}
               onCameraPresetChange={setCameraPreset}
               onViewportLayoutChange={setViewportLayout}
-              onSelectMeshes={revolveUI.active || loft.active ? () => {} : handleSelectMeshes}
-              onSelectCurves={revolveUI.active ? () => {} : loft.active ? (ids, mode) => loft.select(
+              onSelectMeshes={edgeFilter.session ? edgeFilter.pick : revolveUI.active || loft.active ? () => {} : handleSelectMeshes}
+              onSelectCurves={edgeFilter.session || revolveUI.active ? () => {} : loft.active ? (ids, mode) => loft.select(
                 ids.filter(id => !hiddenCurveIds.includes(id) && !lockedCurveIds.includes(id)), mode,
               ) : handleSelectCurves}
-              onRepeatLastCommand={revolveUI.active ? revolveUI.advance : knifeUI.active ? knifeUI.advance : matchUI.active ? matchUI.advance : handleRepeatLastFromViewport}
+              onRepeatLastCommand={edgeFilter.session ? () => advanceEdgeFilter() : revolveUI.active ? revolveUI.advance : knifeUI.active ? knifeUI.advance : matchUI.active ? matchUI.advance : handleRepeatLastFromViewport}
               onOpenMmbPopup={handleOpenMmb}
               onCursorMove={setCursorPos}
               onGumballTransform={handleGumballTransform}
@@ -11572,10 +11594,10 @@ export default function App() {
               options={rhinoOptions}
               subObjectSelection={subObjectSelection}
               subdCages={knifeUI.active ? knifeUI.boxCages : subdCagesRef.current}
-              nativeSubDSelection={knifeUI.active ? knifeUI.marks : matchUI.active ? matchUI.picks ?? [] : nativeSubDSelection}
+              nativeSubDSelection={edgeFilter.session?.marks ?? (knifeUI.active ? knifeUI.marks : matchUI.active ? matchUI.picks ?? [] : nativeSubDSelection)}
               subdSelectionMode={subDSelectionMode}
               subdPostSelectKind={knifeUI.active || matchUI.active ? "edge" : subDPostSelectKind}
-              onSelectSubObject={knifeUI.active ? knifeUI.select : matchUI.active ? matchUI.select : handleSelectSubObject}
+              onSelectSubObject={edgeFilter.session ? () => {} : knifeUI.active ? knifeUI.select : matchUI.active ? matchUI.select : handleSelectSubObject}
               onSubObjectPushPullDrag={handleSubObjectPushPull}
               captureSignal={captureSignal}
               onCapturedImage={handleCapturedImage}

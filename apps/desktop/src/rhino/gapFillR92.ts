@@ -2539,17 +2539,8 @@ function handleSelSubDCrv(c: NormCtx): boolean {
 }
 
 function handleSelSubDEdges(c: NormCtx): boolean {
-  const entries = selectedCageEntries(c);
-  if (entries.length === 0) {
-    return done(c, "error", "SelSubDEdges: no SubD object found — create one (SubDBox/SubDEllipsoid/…) first.");
-  }
-  let edgeCount = 0;
-  for (const e of entries) edgeCount += cageEdges(e.cage).length;
-  const tol = Math.max(0.05, optNum(c, ["Tolerance"], 1.5));
-  const verts: P3[] = entries.flatMap((e) => e.cage.vertices.map((v) => [...v] as P3));
-  const onEdge = c.curves().filter((cv) => curvePts(cv).every((p) => verts.some((v) => dist(p, v) <= tol)));
-  selectBoth(c, entries.map((e) => e.id), onEdge.map((cv) => cv.id ?? "").filter(Boolean));
-  return done(c, "result", `SelSubDEdges: ${edgeCount} SubD edge(s) on ${entries.length} object(s) — cage objects selected, plus ${onEdge.length} curve(s) lying exactly on cage edges.`);
+  // App owns authored component selection. Never substitute whole cages or nearby curves.
+  return done(c, "error", "SelSubDEdges requires native SubD component selection.");
 }
 
 function handleSelFacesBoundary(c: NormCtx): boolean {
