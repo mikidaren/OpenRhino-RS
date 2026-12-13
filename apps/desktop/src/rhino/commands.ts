@@ -314,12 +314,18 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "Revolve", aliases: ["Rev"], category: "Solid",
-    summary: "Revolve a profile curve around an axis",
+    summary: "Revolve a profile around an axis; Output=SubD previews an editable cage",
     prompt: "Revolve — select a profile, then enter angle or press Enter/Space",
     options: [
       opt("Angle", "number", "360"),
       opt("Axis", "vec3", "0,0,1"),
       opt("Center", "vec3", "0,0,0"),
+      opt("Output", "string", "Surface"),
+      opt("AxisStart", "vec3", ""),
+      opt("AxisEnd", "vec3", ""),
+      opt("StartAngle", "number", "0"),
+      opt("SegmentCount", "number", "12"),
+      opt("FullCircle", "bool", "false"),
     ],
   }),
   c({
