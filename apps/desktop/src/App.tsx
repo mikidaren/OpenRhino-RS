@@ -201,6 +201,7 @@ import {
 } from "./rhino/interactive";
 import { polarCopyAngles } from "./rhino/arrayPolarInput";
 import type { SessionStepOutcome } from "./rhino/interactive";
+import { includesCurveTargets, translateCurves } from "./rhino/translateCurves";
 import { explicitScale1D } from "./rhino/scale1dExplicit";
 import { t } from "./i18n";
 import type { AppLanguage } from "./i18n";
@@ -251,6 +252,7 @@ import {
   MESH_COLORS,
   PRIMITIVE_KINDS,
 } from "./app/constants";
+import { namedTranslation } from "./rhino/namedTranslation";
 import {
   clone,
   collectArgPoints,
@@ -1630,8 +1632,6 @@ export default function App() {
     centerVec: (fallback?: Pt) => Pt,
   ): CurveTransformOptions => {
     switch (cmdName) {
-      case "Move": return { translate: vec(["Delta", "Offset", "Vector", "Step"], [10, 0, 0]) };
-      case "Copy": return { translate: vec(["Delta", "Offset", "Vector", "Step"], [10, 0, 0]) };
       case "Rotate": {
         const angle = num(["Angle", "AngleDeg", "Degrees"], 45);
         const axis = vec(["Axis", "Direction"], [0, 0, 1]);
@@ -3217,7 +3217,7 @@ export default function App() {
           commit({ sceneMeshes: baked.sceneMeshes, hiddenMeshIds: baked.hiddenMeshIds,
             selectedMeshIds: baked.newIds, sceneCurves: curves, selectedCurveIds: ids }, false);
           lastCreatedIdsRef.current = [...baked.newIds, ...ids];
-        } else if (sources.length > 0) {
+        } else if (sources.length > 0 || t.kind === "move" || t.kind === "copy") {
           const pivot: Pt = t.pivot ?? [0, 0, 0];
           const editable = sources.filter(m =>
             !lockedMeshIdsRef.current.includes(m.id) && !hiddenMeshIdsRef.current.includes(m.id));
@@ -3251,10 +3251,15 @@ export default function App() {
               break;
             }
           }
+          const copy = t.kind === "copy" || t.copy === true;
+          const curveEdit = t.kind === "move" || t.kind === "copy"
+            ? translateCurves(sceneCurvesRef.current, targetSet, t.translate ?? [0,0,0],
+                lockedCurveIdsRef.current, hiddenCurveIdsRef.current, copy ? () => uid("crv") : undefined)
+            : undefined;
           const baked = bakeTransformed(
             editable,
             (m) => transformMeshLocal(m, affine),
-            t.kind === "copy" || t.copy === true ? "copy" : "replace",
+            copy ? "copy" : "replace",
           );
           commit(
             {
@@ -3262,10 +3267,11 @@ export default function App() {
               sceneMeshes: baked.sceneMeshes,
               hiddenMeshIds: baked.hiddenMeshIds,
               selectedMeshIds: baked.newIds,
+              ...curveEdit,
             },
             false,
           );
-          lastCreatedIdsRef.current = baked.newIds;
+          lastCreatedIdsRef.current = [...baked.newIds, ...(curveEdit?.selectedCurveIds ?? [])];
         }
       }
       const createAct = outcome.createAction;
@@ -6258,7 +6264,7 @@ export default function App() {
         const transformCommandNames = new Set(["Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror", "ArrayLinear", "ArrayPolar", "Array"]);
         if (transformCommandNames.has(name)) {
           const targetIds = resolveSelected().map((m) => m.id);
-          if (name === "Scale1D") targetIds.push(...resolveSelectedCurves().flatMap(c => c.id ? [c.id] : []));
+          if (includesCurveTargets(name)) targetIds.push(...resolveSelectedCurves().flatMap(c => c.id ? [c.id] : []));
           /* Rhino verb-noun: with nothing preselected, interactive.ts enters
              post-selection (`__selecting`) instead of aborting. */
           beginInteractiveSession(name, { ...options }, targetIds);
@@ -6530,19 +6536,18 @@ export default function App() {
         let verb = name;
         let affine: Parameters<typeof transformMeshLocal>[1] | undefined;
         switch (name) {
-          case "Move": {
-            const delta = vec(["Delta", "Offset", "Vector", "Step"], [10, 0, 0]);
-            affine = { translate: delta };
-            fn = (m) => transformMeshLocal(m, affine!);
-            verb = `Move ${fmtVec(delta)}`;
-            break;
-          }
+          case "Move":
           case "Copy": {
-            const delta = vec(["Delta", "Offset", "Vector", "Step"], [10, 0, 0]);
+            const named = namedTranslation(parsed.rawArgs);
+            if (named === null) {
+              log("error", name + ": expected Delta=x,y,z (m by default; mm, cm, m, ft, in allowed).");
+              return;
+            }
+            const delta = named ?? vec(["Delta", "Offset", "Vector", "Step"], [10, 0, 0]);
             affine = { translate: delta };
             fn = (m) => transformMeshLocal(m, affine!);
-            mode = "copy";
-            verb = `Copy ${fmtVec(delta)}`;
+            if (name === "Copy") mode = "copy";
+            verb = `${name} ${fmtVec(delta)}`;
             break;
           }
           case "Rotate": {
@@ -6607,7 +6612,9 @@ export default function App() {
         let nextCurves = [...sceneCurvesRef.current];
         const newCurveIds: string[] = [];
         for (const curve of curveSources) {
-          const transformed = curveTransform(curve, curveOptsFromCommand(name, options, num, vec, centerVec));
+          const transformed = curveTransform(curve, (name === "Move" || name === "Copy") && affine
+            ? { translate: affine.translate }
+            : curveOptsFromCommand(name, options, num, vec, centerVec));
           if (mode === "copy") {
             transformed.id = uid("crv");
             transformed.name = `${curve.name || name}_Copy`;
@@ -10096,7 +10103,7 @@ export default function App() {
       /* Rhino verb-noun post-selection: keep the active session's targets in sync. */
       const curSess = interactiveSessionRef.current;
       if (curSess && curSess.options.__selecting === "Yes") {
-        const updated = updateInteractiveSelection(curSess, curSess.commandName === "Scale1D" ? [...nextSelected, ...selectedCurveIdsRef.current] : nextSelected);
+        const updated = updateInteractiveSelection(curSess, includesCurveTargets(curSess.commandName) ? [...nextSelected, ...selectedCurveIdsRef.current] : nextSelected);
         interactiveSessionRef.current = updated;
         setInteractiveSession(updated);
       }
@@ -10178,7 +10185,7 @@ export default function App() {
       selectedCurveIdsRef.current = [...next];
       setSelectedCurveIds(selectedCurveIdsRef.current);
       const session = interactiveSessionRef.current;
-      if (session?.commandName === "Scale1D" && session.options.__selecting === "Yes") {
+      if (session && includesCurveTargets(session.commandName) && session.options.__selecting === "Yes") {
         const updated = updateInteractiveSelection(session, [...selectedMeshIdsRef.current, ...next]);
         interactiveSessionRef.current = updated;
         setInteractiveSession(updated);
