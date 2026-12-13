@@ -512,11 +512,20 @@ function parseEntity(name: string, tokens: Token[]): CadEntity | null {
       return e;
     }
     case "LWPOLYLINE": {
-      const xs = codeValues(tokens, 10).map((v) => num(v));
-      const ys = codeValues(tokens, 20).map((v) => num(v));
       const z = codeValues(tokens, 38).length ? numValue(tokens, 38) : codeValues(tokens, 30).length ? numValue(tokens, 30) : 0;
-      const bulges = codeValues(tokens, 42).map((v) => num(v));
-      e.vertices = xs.map((x, i) => ({ p: [x, ys[i] ?? 0, z] as P3, bulge: bulges[i] ?? 0 }));
+      // Group 42 is optional per vertex and describes its outgoing edge.
+      // Start a fresh record on each 10 so omitted zeroes cannot shift arcs.
+      e.vertices = [];
+      for (const { code, value } of tokens) {
+        if (code === 10) {
+          e.vertices.push({ p: [num(value), 0, z], bulge: 0 });
+          continue;
+        }
+        const vertex = e.vertices[e.vertices.length - 1];
+        if (!vertex) continue;
+        if (code === 20) vertex.p[1] = num(value);
+        if (code === 42) vertex.bulge = num(value);
+      }
       e.closed = (numValue(tokens, 70, 0) & 1) !== 0;
       return e;
     }
