@@ -5,6 +5,7 @@ import { stageSeparateInsert } from "./app/memberInsert";
 import { stageBlockMoves } from "./app/blockMove";
 import { captureCadSelection } from "./app/captureCadSelection";
 import { blockObjectAxis } from "./viewport/blockObjectAxis";
+import { beginBlockBatch } from "./app/blockBatch";
 import { beginBlockGumball } from "./app/blockGumball";
 import { useSubDEdgeFilter } from "./app/useSubDEdgeFilter";
 import { useRevolveSubD, revolveFields } from "./rhino/useRevolveSubD";
@@ -10675,7 +10676,7 @@ export default function App() {
     return prepareSelectedMove(prompt,read,patch=>commit(patch));
   },[commit,selectedMeshIds,selectedCurveIds]);
 
-  const startBlockGumball = useCallback((id:string)=>{
+  const startBlockGumball = useCallback((ids:string[])=>{
     if(groupEditCtxRef.current || !blockInstancesRef.current.length) return;
     const context=()=>({
       session:blockSession.current, revision:blockRevision.current,
@@ -10684,6 +10685,17 @@ export default function App() {
       unavailable:new Set([...lockedMeshIdsRef.current,...hiddenMeshIdsRef.current,
         ...deletedMeshIdsRef.current,...subdCagesRef.current.keys()]),
     });
+    const selection=()=>[...selectedMeshIdsRef.current,...selectedCurveIdsRef.current];
+    if (ids.length>1 || selection().length>1) {
+      if (!selection().some(id=>blockObjectMapRef.current.has(id))) return;
+      return beginBlockBatch(ids,context(),()=>groupEditCtxRef.current ? null : { ...context(), ids:selection() },patch=>{
+        commit(patch);
+        lastCreatedIdsRef.current=ids;
+        log("result",`Gumball: transformed ${ids.length} block instances (Ctrl+Z to undo).`);
+      },error=>log("error","Gumball: "+error));
+    }
+    const id=ids[0];
+    if (!id || selectedCurveIdsRef.current.length) return;
     return beginBlockGumball(id,context(),()=>groupEditCtxRef.current ||
       selectedMeshIdsRef.current.length!==1 || selectedMeshIdsRef.current[0]!==id ||
       selectedCurveIdsRef.current.length ? null : context(),patch=>{
