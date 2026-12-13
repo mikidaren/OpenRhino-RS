@@ -706,6 +706,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
           data-testid="inspector-edit-banner"
           style={{
             display: "flex", alignItems: "center", gap: "8px",
+            flexWrap: groupEditCtx.kind === "block" ? "wrap" : "nowrap",
             background: groupEditCtx.kind === "block" ? "#12222f" : "#2a2210",
             border: `1px solid ${groupEditCtx.kind === "block" ? "#3b82f6" : "#ffb020"}`,
             borderRadius: "8px", padding: "8px 10px",
@@ -720,6 +721,12 @@ export default function ArchInspector(props: ArchInspectorProps) {
           <button type="button" style={S.btn} onClick={() => onExitGroupEdit?.()}>
             {L("Exit Edit (Esc)", "退出编辑 (Esc)")}
           </button>
+          {groupEditCtx.kind === "block" && (
+            <span style={{ flexBasis: "100%", fontSize: "11px", lineHeight: 1.45, color: "#bae6fd" }}>
+              {L("Material changes affect selected members only. Adding a Box or Line changes all instances of this block.",
+                "改材质只影响选中成员。用 Box 或 Line 新增的对象会出现在这个图块的所有实例中。")}
+            </span>
+          )}
         </section>
       )}
 
