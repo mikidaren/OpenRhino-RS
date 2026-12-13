@@ -1,3 +1,4 @@
+import "./loftSubDPanel.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 import type { SubDCage } from "../core/geometry/subd";
@@ -88,11 +89,12 @@ export function useLoftSubD(curves: CurveData[], zh: boolean) {
   const issue = useMemo(() => job && stage==="preview" && !preview && faces<=MAX_LOFT_FACES
     ? closingProfileIssue(job.session.draft,curves) : null, [job,stage,preview,faces,curves]);
   const panel = job && opts && (
-    <section aria-label="LoftSubD" style={{ position:"absolute", right:12, top:42, zIndex:30, padding:12,
+    <section className="loft-subd-panel" aria-label="LoftSubD" style={{ position:"absolute", right:12, top:42, zIndex:30, padding:12,
       width:300, maxWidth:"95%", maxHeight:"75%", overflow:"auto", borderRadius:8, background:"var(--panel, #242932)",
       color:"var(--text, #eee)", boxShadow:"0 4px 16px #0004", fontSize:13, lineHeight:1.9 }}>
       <strong>LoftSubD · {stage === "select" ? t("按顺序点选截线","Pick profiles in order") :
         stage === "seams" ? t("调整接缝","Align seams") : t("预览","Preview")}</strong>
+      {preview && <div className="loft-subd-note">{t("预览不会保存，请先确认。","Confirm to include this preview in Save.")}</div>}
       {sections.map((s,i) => <div key={s.id}>
         {i+1}. {curves.find(c=>c.id===s.id)?.name || s.id}{" "}
         <button onClick={()=>send({type:"flip",id:s.id})}>{s.flipped ? "←" : "→"} {t("翻转","Flip")}</button>
@@ -123,7 +125,7 @@ export function useLoftSubD(curves: CurveData[], zh: boolean) {
         : issue==="duplicate"
         ? t("沿放样方向闭合会自动接回首截线。请按 Esc 重选，去掉重复末截线。","Closed loft already joins the first profile. Press Esc and reselect without the duplicate final profile.")
         : t("请检查退化截线、方向和点数。点数不同可勾选重采样。","Check degeneracy, direction and counts. Resample unequal profiles.")}</div>}
-      <button disabled={sections.length<2 || (stage==="preview" && !preview)}
+      <button className="loft-subd-primary" disabled={sections.length<2 || (stage==="preview" && !preview)}
         onClick={()=>send({type:"enter"})}>{stage==="preview" ? t("确认","Confirm") : t("下一步","Next")} ↵</button>
       <button onClick={cancel}>{t("取消","Cancel")} Esc</button>
     </section>
