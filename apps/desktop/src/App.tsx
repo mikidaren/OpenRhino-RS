@@ -161,6 +161,7 @@ import {
   executeGapFillR92CommandLazy,
   preloadGapFillPacks,
 } from "./rhino/lazyGapFillLoader";
+import { captureMeshTargets } from "./app/rhino/meshTargets";
 import { joinMeshes } from "./app/rhino/joinMeshes";
 import { joinOpenLines } from "./app/rhino/joinOpenLines";
 import { formatCoordinateTriple, formatMeasurement } from "./core/measurement";
@@ -4611,21 +4612,21 @@ export default function App() {
     async (parsed: ParsedCommand): Promise<void> => {
       const spec: RhinoCommandSpec = parsed.spec;
       const name = spec.name;
-      // Trim loads lazily. Only expose the same explicitly selected document
-      // mesh on both sides of that wait, never a preview or a cage display mesh.
-      const trimPick = name === "Trim" ? () => {
-        const [id] = selectedMeshIdsRef.current;
-        if (!id || selectedMeshIdsRef.current.length !== 1 || selectedCurveIdsRef.current.length ||
-            selectedAnnotationIdRef.current || selectedLightIdRef.current || selectedClippingSectionIdRef.current ||
-            subObjectRef.current || groupEditCtxRef.current || interactiveSessionRef.current ||
-            groupsRef.current.some(g => g.ids.includes(id)) ||
-            blockInstancesRef.current.some(b => b.objectIds.includes(id)) ||
-            nativeSubDSelectionRef.current.length || subdCagesRef.current.has(id) ||
-            hiddenMeshIdsRef.current.includes(id) || lockedMeshIdsRef.current.includes(id)) return null;
-        const matches = allMeshesNow().filter(m => m.id === id);
-        return matches.length === 1 && sceneMeshesRef.current.includes(matches[0]) ? matches[0] : null;
-      } : null;
-      const trimSource = trimPick?.();
+      // Read live document references only for commands that replace mesh inputs.
+      const readMeshScope = () => ({
+        session:blockSession.current, revision:blockRevision.current,
+        selectedMeshIds:selectedMeshIdsRef.current, sceneMeshes:sceneMeshesRef.current,
+        layers:layersRef.current, activeLayer:activeLayerRef.current, archPropsMap:archPropsMapRef.current,
+        mixed:Boolean(groupEditCtxRef.current || selectedCurveIdsRef.current.length || subObjectRef.current ||
+          nativeSubDSelectionRef.current.length || selectedLightIdRef.current || selectedAnnotationIdRef.current ||
+          selectedClippingSectionIdRef.current || interactiveSessionRef.current),
+        blocked:new Set([...hiddenMeshIdsRef.current,...deletedMeshIdsRef.current,...lockedMeshIdsRef.current,
+          ...subdCagesRef.current.keys()]),
+        groups:groupsRef.current, instances:blockInstancesRef.current,
+        history:historyLinksRef.current, previews:resultRef.current?.meshes ?? [],
+      });
+      const trim = name==="Trim" && selectedMeshIdsRef.current.length===1
+        ? captureMeshTargets(readMeshScope()) : null;
       if (!/^(?:save|saveas)$/i.test(name)) softCreaseAbort.current?.abort();
       if (name.toLowerCase() !== "enter") lastNonEnterCommandRef.current = parsed;
       const pendingKind = chainRef.current?.kind ?? subDPostSelectKind;
@@ -5497,8 +5498,8 @@ export default function App() {
         await executeGapFillR610CommandLazy(name.toLowerCase(), parsed.rawArgs, {
           getModelUnits: () => rhinoOptionsRef.current.units,
           options,
-          meshes: () => !trimPick ? allMeshesNow()
-            : trimSource && trimPick() === trimSource ? [trimSource] : [],
+          meshes: () => name!=="Trim" ? allMeshesNow()
+            : trim?.matches(readMeshScope()) ? trim.picked : [],
           selectedMeshes: () => resolveSelected(),
           curves: () => sceneCurvesRef.current,
           selectedCurves: () => resolveSelectedCurves(),
@@ -7237,17 +7238,7 @@ export default function App() {
         }
         if (selectedMeshIdsRef.current.length) {
           try {
-            const result = await joinMeshes(()=>({
-              session:blockSession.current, revision:blockRevision.current,
-              selectedMeshIds:selectedMeshIdsRef.current, sceneMeshes:sceneMeshesRef.current,
-              layers:layersRef.current, activeLayer:activeLayerRef.current, archPropsMap:archPropsMapRef.current,
-              mixed:Boolean(groupEditCtxRef.current || selectedCurveIdsRef.current.length || subObjectRef.current ||
-                nativeSubDSelectionRef.current.length || selectedLightIdRef.current || selectedAnnotationIdRef.current),
-              blocked:new Set([...hiddenMeshIdsRef.current,...deletedMeshIdsRef.current,...lockedMeshIdsRef.current,
-                ...subdCagesRef.current.keys()]),
-              groups:groupsRef.current, instances:blockInstancesRef.current,
-              history:historyLinksRef.current, previews:resultRef.current?.meshes ?? [],
-            }), (a,b)=>nativeMeshBoolean("Union",a,b), ()=>uid("mesh"), commit);
+            const result = await joinMeshes(readMeshScope, (a,b)=>nativeMeshBoolean("Union",a,b), ()=>uid("mesh"), commit);
             if (result.status==="ok") {
               lastCreatedIdsRef.current = [result.id];
               log("result", `Join: merged ${result.count} objects into ${result.name}.`);
