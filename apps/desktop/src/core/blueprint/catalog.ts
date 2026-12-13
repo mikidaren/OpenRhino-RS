@@ -475,11 +475,14 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "solid.loft_sections", "Loft Sections", "Solid", true,
-      "Pure node lofting through up to four section curves (non-empty sections, at least two required).",
+      "Ruled by default. Web Smooth uses a Hermite display mesh, not NURBS. Align closed sections with equal counts and matching seams. Creases: comma-separated vertex indices from 0.",
       [
         inp("a", "Curve", emptyCurvePin()), inp("b", "Curve", emptyCurvePin()),
         inp("c", "Curve", emptyCurvePin()), inp("d", "Curve", emptyCurvePin()),
         inp("cap", "Bool", bv(true)),
+        inpNamed("smooth", "Bool", "Web Smooth (Hermite)", bv(false)),
+        inpNamed("span_steps", "Int", "Steps per span", iv(8)),
+        inpNamed("crease_columns", "String", "Creases (0, 4, …)", sv("")),
       ],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),

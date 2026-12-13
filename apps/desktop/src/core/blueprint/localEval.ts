@@ -41,6 +41,7 @@ import {
   toVec3,
 } from "../geometry/math";
 import type { Pt } from "../geometry/math";
+import { smoothSectionLoft } from "../geometry/smoothSectionLoft";
 import {
   addEdge,
   addQuad,
@@ -4114,6 +4115,20 @@ class BrowserEvaluator {
             "solid.loft_sections: at least two non-empty section curves are required.",
           );
           return { geometry: emptyGeometryPin() };
+        }
+        if (this.bool(node, "smooth")) {
+          try {
+            if (sections.some(section => !section.closed)) throw Error("Expected closed sections");
+            const rings = sections.map(section => effectivePointsVec(section.points, true).map(toPt));
+            const text = this.str(node, "crease_columns").trim();
+            if (text && !/^\d+(?:\s*[,，]\s*\d+)*$/.test(text)) throw Error("Creases: use 0, 4, …");
+            const surface = smoothSectionLoft(rings, text ? text.split(/[,，]/).map(Number) : []);
+            const mesh = surface.mesh(2, this.num(node, "span_steps"), this.bool(node, "cap"));
+            return { geometry: { kind: "Geometry", value: mesh } };
+          } catch (err) {
+            this.diagnose(node.id, "warning", "Loft Sections (Web Hermite mesh): " + String(err));
+            return { geometry: emptyGeometryPin() };
+          }
         }
         const built = loftSectionsMesh(sections, this.bool(node, "cap"));
         if ("error" in built) {

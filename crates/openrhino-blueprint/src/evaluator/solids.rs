@@ -222,6 +222,16 @@ impl<'a> Evaluator<'a> {
                 vec![("geometry".to_string(), PinValue::Geometry(mesh))]
             }
             "solid.loft_sections" => {
+                // Web Hermite and native ruled lofts are different geometry.
+                // A saved toggle can be wired, so resolve it like any input.
+                if self.in_bool(node, "smooth") {
+                    self.diagnose(
+                        Some(&node.id),
+                        "error",
+                        "Loft Sections: smooth=true requires Web Hermite. Open in Web or turn Smooth off for a ruled loft.".to_string(),
+                    );
+                    return Some(vec![("geometry".to_string(), PinValue::Geometry(TriMesh::new("")))]);
+                }
                 let cap = self.in_bool(node, "cap");
                 let mut sections: Vec<Curve> = Vec::with_capacity(4);
                 for pin in ["a", "b", "c", "d"] {
