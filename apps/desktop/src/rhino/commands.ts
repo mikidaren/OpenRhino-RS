@@ -643,7 +643,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({
     name: "Bridge", aliases: ["SubDBridge"], category: "SubD",
     summary: "Bridge two selected naked SubD edge chains with one strip",
-    prompt: "Bridge — pick two equal naked edge chains on one or two SubDs, then Enter (Join=Yes)",
+    prompt: "Bridge — pick two equal naked edge chains on one or two SubDs, then Enter (Join=No requires two objects)",
     options: [opt("Segments", "number", "1"), opt("Join", "bool", "Yes")],
   }),
   c({

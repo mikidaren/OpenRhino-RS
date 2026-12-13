@@ -43,13 +43,32 @@ describe("Bridge across native cage IDs", () => {
     expect(result).toEqual({ok:false, message:"Bridge: the joined cages must have matching object materials and layers."});
     expect(JSON.stringify([...input])).toBe(before);
   });
-  it("refuses an unsupported detached bridge, stale inputs or invalid options before changing either object", async () => {
+  it("Join=No stages only an independent strip with first-pick PBR despite unlike inputs", async () => {
+    const input = fixture();
+    const wall = { ...subdCageToMesh(input.get("wall")!, "wall"), roughness:.2, opacity:.8, metalness:.4 };
+    const roof = { ...subdCageToMesh(input.get("roof")!, "roof"), roughness:.6, layer:"Roof" };
+    const originals = JSON.stringify([[...input], wall, roof]);
+    const result = await stageNativeSubDEdit("Bridge",{Join:"No"},picks,input,[roof,wall]);
+    if (!result.ok || !result.created) throw Error("Missing detached output");
+    expect(result.changed).toBe(2);
+    expect(result.touched.size).toBe(0);
+    expect(result.nextCages).toEqual(input);
+    expect(result.created.cage.name).toBe("Bridge");
+    expect(result.created.cage.vertices).toHaveLength(6);
+    expect(result.created.cage.faces).toHaveLength(2);
+    expect(result.created.cage.softCreases).toBeUndefined();
+    expect(result.created.appearance).toEqual({roughness:.2,opacity:.8,metalness:.4});
+    result.created.cage.vertices[0][0] = 90;
+    expect(JSON.stringify([[...input],wall,roof])).toBe(originals);
+    expect((await stageNativeSubDEdit("Bridge",{Join:"No"},picks,input,[roof])).ok).toBe(false);
+    expect((await stageNativeSubDEdit("Bridge",{Join:"No"},[picks[0],picks[2]],input)).ok).toBe(false);
+  });
+  it("refuses illegal detached options, stale inputs or invalid options before changing either object", async () => {
     const input = fixture();
     const before = JSON.stringify([...input]);
-    for (const opts of [{Join:"No"}, {Segments:"1x"}, {Straightness:"50"}, {Crease:"maybe"}, {Unknown:"Yes"}] as Record<string,string>[]) {
+    for (const opts of [{Join:"No",Crease:"Yes"},{Join:"maybe"}, {Segments:"1x"}, {Straightness:"50"}, {Crease:"maybe"}, {Unknown:"Yes"}] as Record<string,string>[]) {
       const result = await stageNativeSubDEdit("Bridge",opts,picks,input);
       expect(result).toMatchObject({ok:false});
-      if ("Join" in opts && !result.ok) expect(result.message).toMatch(/stand-alone/i);
     }
     expect((await stageNativeSubDEdit("Bridge",{},[...picks,edge("untouched",0,1)],input)).ok).toBe(false);
     await expect(stageNativeSubDEdit("Bridge",{},picks.slice(1),input)).rejects.toThrow();
