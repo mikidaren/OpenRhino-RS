@@ -304,6 +304,7 @@ export interface CadEntity {
   endAngle?: number;
   majorAxis?: P3;
   minorRatio?: number;
+  ellipseSinAxis?: P3;
   controlPoints?: P3[];
   fitPoints?: P3[];
   degree?: number;
@@ -507,7 +508,7 @@ function ocsPoint(tokens: Token[], point: P3): P3 {
 
 function parseEntity(name: string, tokens: Token[]): CadEntity | null {
   const e = baseEntity(name, tokens);
-  if (name === "TEXT" || name === "MTEXT" || name === "INSERT") {
+  if (name === "TEXT" || name === "MTEXT" || name === "INSERT" || name === "ELLIPSE") {
     if (numValue(tokens,210) || numValue(tokens,220) || numValue(tokens,230,1) <= 0 ||
         (name === "MTEXT" && numValue(tokens,31))) e.nonWorldXY = true;
   }
@@ -793,6 +794,14 @@ function expandInserts(entities: CadEntity[], blocks: Record<string, CadBlock>, 
         p => xformInsert(p, insertion, scale, rot, block.basePoint),
         v => xformInsert(v, [0,0,0], scale, rot, [0,0,0]),
       );
+      // Under unequal scale the two parametric axes need not stay orthogonal.
+      // Map the original sine vector, not a perpendicular to the mapped cosine.
+      if (depth === 0 && !e.nonWorldXY && !be.nonWorldXY && be.kind === "ELLIPSE" &&
+          be.majorAxis && !be.majorAxis[2] && scale[0] !== scale[1]) {
+        const [x,y] = be.majorAxis;
+        const r = Math.abs(be.minorRatio ?? 1);
+        member.ellipseSinAxis = xformInsert([-y*r, x*r, 0], [0,0,0], scale, rot, [0,0,0]);
+      }
       if (planar && !be.nonWorldXY && (be.kind === "TEXT" || be.kind === "MTEXT")) {
         if (be.height !== undefined) member.height = be.height * scale[0];
         member.rotation = (be.blockTextAngle ?? be.rotation ?? 0) + rot;
@@ -975,11 +984,7 @@ function tessellateEllipse(e: CadEntity, segments: number): P3[] {
   const c = e.center ?? [0, 0, 0];
   const ax = e.majorAxis ?? [1, 0, 0];
   const ratio = Math.abs(e.minorRatio ?? 1);
-  const len = Math.hypot(ax[0], ax[1]) || 1;
-  const ux = ax[0] / len;
-  const uy = ax[1] / len;
-  const vx = -uy;
-  const vy = ux;
+  const sinAxis = e.ellipseSinAxis ?? [-ax[1]*ratio, ax[0]*ratio, 0];
   let a0 = e.startAngle ?? 0;
   let a1 = e.endAngle ?? TAU;
   let sweep = a1 - a0;
@@ -990,9 +995,8 @@ function tessellateEllipse(e: CadEntity, segments: number): P3[] {
   const out: P3[] = [];
   for (let i = 0; i <= n; i++) {
     const a = a0 + (sweep * i) / n;
-    const ca = Math.cos(a) * len;
-    const sa = Math.sin(a) * len * ratio;
-    out.push([c[0] + ux * ca + vx * sa, c[1] + uy * ca + vy * sa, c[2] + (ax[2] ?? 0) * Math.cos(a)]);
+    const ca = Math.cos(a), sa = Math.sin(a);
+    out.push([c[0] + ax[0]*ca + sinAxis[0]*sa, c[1] + ax[1]*ca + sinAxis[1]*sa, c[2] + ax[2]*ca]);
   }
   return out;
 }
