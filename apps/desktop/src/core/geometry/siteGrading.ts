@@ -65,6 +65,8 @@ function cleanRing(input: Ring, label: string): Pt[] {
   return area2(ring) > 0 ? ring : ring.reverse();
 }
 
+export { cleanRing as cleanSiteRing };
+
 function isInside(p: Pt, ring: Pt[]) {
   let inside = false;
   for (let i = 0; i < ring.length; i += 1) {
