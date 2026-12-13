@@ -10,7 +10,8 @@ import { createReferencePlanes, referenceBox } from "../viewport/referencePlanes
 import type { ReferenceImage } from "../core/referenceImage";
 import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MutableRefObject } from "react";
 import * as THREE from "three";
-import { ChevronDown, Crosshair, FileUp, Maximize2, MousePointer2 } from "lucide-react";
+import { ViewportTools } from "./ViewportTools";
+import { ChevronDown, FileUp, MousePointer2 } from "lucide-react";
 import type {
   ArchObjectProps,
   CameraPreset,
@@ -5299,39 +5300,14 @@ export default function Viewport3D({
         className="vp-hud vp-hud--top-right"
         style={viewportLayout === "4view" ? { top: 38 } : undefined}
       >
-        <div className="vp-hud__group" role="group" aria-label="Viewport tools">
-          <button
-            type="button"
-            className={`vp-pill${viewportLayout === "4view" ? " is-active" : ""}`}
-            onClick={() =>
-              onViewportLayoutChange?.(viewportLayout === "4view" ? "single" : "4view")
-            }
-            title={viewportLayout === "4view" ? "Restore single viewport" : "Show Rhino 4View layout"}
-          >
-            4View
-          </button>
-          <button
-            type="button"
-            className="vp-pill"
-            onClick={() => fitAllPanes(false)}
-            title="Zoom Extents (ZE) — fit all objects"
-          >
-            <Maximize2 size={12} /> ZE
-          </button>
-          <button
-            type="button"
-            className="vp-pill"
-            onClick={() => fitSelectedPanes()}
-            title="Zoom Selected (ZS) — fit selected objects"
-          >
-            <Crosshair size={12} /> ZS
-          </button>
-          {aids.gumball && !isInteractive && (
-            <span className="vp-pill" title="Gumball: all handles live — drag arrows to move, arcs to rotate, squares to scale (Shift = uniform), center dot to move freely, amber dot to extrude">
-              Gumball
-            </span>
-          )}
-        </div>
+        <ViewportTools
+          zh={isZh}
+          four={viewportLayout === "4view"}
+          gumball={aids.gumball && !isInteractive}
+          toggleLayout={() => onViewportLayoutChange?.(viewportLayout === "4view" ? "single" : "4view")}
+          fitAll={() => fitAllPanes(false)}
+          fitSelected={fitSelectedPanes}
+        />
         {firstSelected && (
           <span className="vp-chip">
             <MousePointer2 size={11} /> {firstSelected.name || firstSelected.id}

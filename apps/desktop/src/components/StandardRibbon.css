@@ -1,0 +1,45 @@
+.standard-tools, .standard-tools > div, .standard-tools button, .standard-tools header {
+  display:flex; align-items:center;
+}
+.standard-tools { gap:6px; color:var(--text-1); }
+.standard-tools > div { border-right:1px solid var(--line-strong); padding-right:6px; }
+.standard-tools > div > span { color:var(--text-2); font-size:11px; margin-inline:3px 5px; }
+.standard-tools button {
+  background:transparent; color:inherit; font:inherit; font-size:11px; font-weight:550;
+  height:27px; gap:5px; white-space:nowrap; padding-inline:6px; border:none; border-radius:4px; cursor:pointer;
+}
+.standard-tools svg { color:var(--accent); flex:none; }
+.standard-tools > div:first-child button:first-of-type { background:#1f60c8; color:white; }
+.standard-tools > div:first-child button:first-of-type svg { color:inherit; }
+.standard-tools button:hover { color:var(--text-0); background:var(--bg-4); }
+.standard-tools button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.standard-tools dialog {
+  padding:0; margin:auto; width:min(600px,94vw); max-height:86dvh; border-radius:10px;
+  background:var(--bg-2); border:1px solid var(--line-strong); color:var(--text-1);
+  box-shadow:0 16px 64px #0005;
+}
+.standard-tools dialog::backdrop { background:#0a102150; }
+.standard-tools__sheet { padding:0 16px 12px; }
+.standard-tools header { position:sticky; top:0; justify-content:space-between; background:var(--bg-2); padding:9px 0; font-size:14px; font-weight:600; }
+.standard-tools section { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr)); gap:3px; padding:9px 0; border-top:1px solid var(--line-strong); }
+.standard-tools h3 { grid-column:1/-1; color:var(--text-2); font-size:12px; margin:0 0 2px 6px; }
+.standard-tools dialog button { font-size:12px; height:31px; scroll-margin-top:52px; }
+.standard-tools footer { border-top:1px solid var(--line-strong); padding-top:8px; }
+.standard-tools section.standard-tools__compact { display:none; }
+@media (max-width:1430px) {
+  .standard-tools { gap:3px; }
+  .standard-tools > div { padding-right:3px; }
+  .standard-tools button { padding-inline:4px; }
+}
+@media (max-width:1259px) {
+  .standard-tools > div:not(:first-child) { display:none; }
+  .standard-tools section.standard-tools__compact { display:grid; }
+}
+@media (max-width:640px) {
+  .standard-tools > div > span { display:none; }
+  .standard-tools dialog button { height:38px; }
+}
+@media (max-width:1360px) {
+  .standard-tools > div:first-child > span, .standard-tools > div:nth-child(4) > span { display:none; }
+  .standard-tools button { gap:3px; }
+}
