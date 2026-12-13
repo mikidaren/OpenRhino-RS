@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 import type { SubDCage } from "../core/geometry/subd";
 import { beginLoftSubD, reduceLoftSubD as step, type LoftAction, type LoftSession } from "./loftSubDWorkflow";
-import { loftCage, loftPoints, loftFaceCount, MAX_LOFT_FACES } from "./loftSubDGeometry";
+import { closingProfileIssue, loftCage, loftPoints, loftFaceCount, MAX_LOFT_FACES } from "./loftSubDGeometry";
 
 type Job = {
   session: LoftSession;
@@ -85,6 +85,8 @@ export function useLoftSubD(curves: CurveData[], zh: boolean) {
   const sections = job?.session.draft.sections ?? [];
   const opts = job?.session.draft.options;
   const faces = job ? loftFaceCount(job.session.draft, curves) : 0;
+  const issue = useMemo(() => job && stage==="preview" && !preview && faces<=MAX_LOFT_FACES
+    ? closingProfileIssue(job.session.draft,curves) : null, [job,stage,preview,faces,curves]);
   const panel = job && opts && (
     <section aria-label="LoftSubD" style={{ position:"absolute", right:12, top:42, zIndex:30, padding:12,
       width:300, maxWidth:"95%", maxHeight:"75%", overflow:"auto", borderRadius:8, background:"var(--panel, #242932)",
@@ -117,6 +119,9 @@ export function useLoftSubD(curves: CurveData[], zh: boolean) {
       {job.message && <div role="alert">{job.message}</div>}
       {stage === "preview" && !preview && <div role="alert">{faces > MAX_LOFT_FACES
         ? t(`控制面 ${faces}，上限 ${MAX_LOFT_FACES}。请减少分段。`, `${faces} control faces exceed ${MAX_LOFT_FACES}. Reduce segments or divisions.`)
+        : issue==="complex" ? t("重复点过多，请简化截线。","Too many repeated points. Simplify the profiles.")
+        : issue==="duplicate"
+        ? t("沿放样方向闭合会自动接回首截线。请按 Esc 重选，去掉重复末截线。","Closed loft already joins the first profile. Press Esc and reselect without the duplicate final profile.")
         : t("请检查退化截线、方向和点数。点数不同可勾选重采样。","Check degeneracy, direction and counts. Resample unequal profiles.")}</div>}
       <button disabled={sections.length<2 || (stage==="preview" && !preview)}
         onClick={()=>send({type:"enter"})}>{stage==="preview" ? t("确认","Confirm") : t("下一步","Next")} ↵</button>
