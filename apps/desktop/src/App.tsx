@@ -622,11 +622,15 @@ export default function App() {
   const [mappingWidgetVisible, setMappingWidgetVisible] = useState(false);
   /* Wave C-1I: native CAD (.dxf/.dwg) import dialog + hidden file picker. */
   const [cadImportModalState, setCadImportModalState] = useState<{
-    open: boolean;
     fileName: string;
     parsedDoc: CadParsedDocument | null;
     dwgInfo: DwgHeaderInfo | null;
-  }>({ open: false, fileName: "", parsedDoc: null, dwgInfo: null });
+  } | null>(null);
+  const cadReadEpoch = useRef(0);
+  const closeCadImport = useCallback(() => {
+    cadReadEpoch.current++;
+    setCadImportModalState(null);
+  }, []);
   const cadFileInputRef = useRef<HTMLInputElement | null>(null);
 
   /* Wave R6-3a: construction plane, groups, block instances, named CPlanes */
@@ -3686,11 +3690,14 @@ export default function App() {
   /* ---------------- Wave C-1I: native AutoCAD DXF/DWG import/export ---------------- */
   const openCadFile = useCallback(
     async (file: File) => {
+      const epoch = ++cadReadEpoch.current;
+      setCadImportModalState(null);
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
+        if (epoch !== cadReadEpoch.current) return;
         if (isBinaryDwg(bytes)) {
           const dwgInfo = inspectDwgBytes(bytes);
-          setCadImportModalState({ open: true, fileName: file.name, parsedDoc: null, dwgInfo });
+          setCadImportModalState({ fileName: file.name, parsedDoc: null, dwgInfo });
           log(
             "info",
             `ImportCAD: ${file.name} is binary DWG (${dwgInfo.releaseName}) — save as DXF to import.`,
@@ -3698,12 +3705,13 @@ export default function App() {
           return;
         }
         const parsedDoc = parseDxfText(new TextDecoder("utf-8").decode(bytes));
-        setCadImportModalState({ open: true, fileName: file.name, parsedDoc, dwgInfo: null });
+        setCadImportModalState({ fileName: file.name, parsedDoc, dwgInfo: null });
         log(
           "info",
           `ImportCAD: parsed ${file.name} — ${parsedDoc.entityCount} entities across ${parsedDoc.layers.length} layer(s).`,
         );
       } catch {
+        if (epoch !== cadReadEpoch.current) return;
         log("error", `ImportCAD: failed to read ${file.name}.`);
       }
     },
@@ -3712,7 +3720,7 @@ export default function App() {
 
   const handleConfirmCadImport = useCallback(
     (options: CadImportOptions) => {
-      const parsedDoc = cadImportModalState.parsedDoc;
+      const parsedDoc = cadImportModalState?.parsedDoc;
       if (!parsedDoc) return;
       const res = cadDocumentToScene(parsedDoc, options);
       const wasEmpty = allMeshesNow().length === 0 && sceneCurvesRef.current.length === 0;
@@ -3741,14 +3749,14 @@ export default function App() {
       );
       annotationsRef.current = nextAnnotations;
       setAnnotations(nextAnnotations);
-      setCadImportModalState((s) => ({ ...s, open: false }));
+      closeCadImport();
       if (wasEmpty) setFitSignal((s) => s + 1);
       log(
         "result",
         `ImportCAD: imported ${res.stats.curves} curves, ${res.stats.meshes} meshes, ${res.stats.annotations} annotations across ${res.stats.layers} CAD layers.`,
       );
     },
-    [allMeshesNow, cadImportModalState.parsedDoc, commit, log, pushHistory],
+    [allMeshesNow, cadImportModalState?.parsedDoc, closeCadImport, commit, log, pushHistory],
   );
 
   const handleExportCad = useCallback(
@@ -4110,6 +4118,7 @@ export default function App() {
       clipboardBlockLinksRef.current = [];
       softCreaseAbort.current?.abort();
       blockSession.current = {};
+      closeCadImport();
       referenceEpochRef.current += 1;
       replaceReferenceImages(p.referenceImages ?? []);
       subdCagesRef.current = new Map((p.subdCages ?? []).map(({ meshId, cage }) => [meshId, cage]));
@@ -4245,7 +4254,7 @@ export default function App() {
       if (ready) setStatus(`Opened project “${p.name}”.`);
       return true;
     },
-    [commit, compileGraph, focusReferenceInView, log, replaceReferenceImages, replaceResult, setRhinoOptions],
+    [closeCadImport, commit, compileGraph, focusReferenceInView, log, replaceReferenceImages, replaceResult, setRhinoOptions],
   );
 
   // Keep open work intact. A web example opens in a new tab when needed.
@@ -12336,17 +12345,19 @@ export default function App() {
           if (file) void openCadFile(file);
         }}
       />
-      <Suspense fallback={null}>
-        <CadImportModal
-          open={cadImportModalState.open}
-          fileName={cadImportModalState.fileName}
-          parsedDoc={cadImportModalState.parsedDoc}
-          dwgInfo={cadImportModalState.dwgInfo}
-          zh={lang === "zh-CN"}
-          onConfirm={handleConfirmCadImport}
-          onClose={() => setCadImportModalState((s) => ({ ...s, open: false }))}
-        />
-      </Suspense>
+      {cadImportModalState && (
+        <Suspense fallback={null}>
+          <CadImportModal
+            open
+            fileName={cadImportModalState.fileName}
+            parsedDoc={cadImportModalState.parsedDoc}
+            dwgInfo={cadImportModalState.dwgInfo}
+            zh={lang === "zh-CN"}
+            onConfirm={handleConfirmCadImport}
+            onClose={closeCadImport}
+          />
+        </Suspense>
+      )}
 
 
       {/* Q-24B: Plug-in Manager (lazy-loaded; PlugInManager command,
