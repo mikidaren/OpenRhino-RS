@@ -4564,7 +4564,7 @@ export default function App() {
           pushHistory();subdCagesRef.current=nextCages;
           commit({sceneMeshes:next,selectedMeshIds:selectedMeshIdsRef.current.filter(id=>!touched.has(id)||nextCages.has(id))},false);
           syncNativeSubDSelection(edit.postSelection ?? []);
-          log("result", name==="Stitch" ? "Stitch: joined two SubDs along one shared control edge." :
+          log("result", name==="Stitch" ? `Stitch: joined two SubDs along ${changed-1} shared control edge(s).` :
             `${name}: updated ${changed} SubD component(s).`);
         } catch(error) {
           log("error", `${name}: ${error instanceof Error?error.message:String(error)}`);

@@ -1,10 +1,11 @@
+import { openStitchPath } from "./subdStitchOpen";
 import { cloneSubDCage, subdivisionEdgeKey as key, type SubDCage } from "./subd";
 import { readSoftCreases } from "./subdSoftCrease";
 import { addPt, crossPt, dotPt, lengthPt, scalePt, subPt, type Pt } from "./math";
 import type { TriMeshData } from "../../types/blueprint";
 
 type Edge = [number,number];
-type Side = { cage: SubDCage; edge: Edge; mesh?:TriMeshData };
+type Side = { cage: SubDCage; edge: Edge; more?:Edge[]; mesh?:TriMeshData };
 
 function checkAppearance(a:Side,b:Side) {
   const x=a.mesh, y=b.mesh;
@@ -52,7 +53,7 @@ function orientedBoundary(c:SubDCage,[u,v]:Edge):Edge {
   return pair;
 }
 
-function checkCorners(src:SubDCage, mapped:Pt[], seam:Edge) {
+function checkCorners(src:SubDCage, mapped:Pt[], seam:number[]) {
   for(const f of src.faces) if(f.some(i=>seam.includes(i))) {
     for(let i=0;i<f.length;i++){
       const corner=(v:Pt[])=>{
@@ -65,20 +66,31 @@ function checkCorners(src:SubDCage, mapped:Pt[], seam:Edge) {
   }
 }
 
-/** One naked pair between distinct objects. No proximity weld of unrelated vertices. */
+/** One pair of equal-count open boundaries between two objects. No proximity weld of unrelated vertices. */
 export function stitchSubDPair(a:Side,b:Side,location:string) {
   if(a.cage===b.cage || !["first","average","second"].includes(location))throw Error("Use Average, First or Second on two SubDs.");
   checkAppearance(a,b);
-  const A=a.cage,B=b.cage,[i,j]=orientedBoundary(A,a.edge),[l,k]=orientedBoundary(B,b.edge);
+  const A=a.cage,B=b.cage;
+  const left=[a.edge,...a.more??[]], right=[b.edge,...b.more??[]];
+  if(left.length!==right.length || left.length>4)throw Error("Select 1–4 naked edges per side with equal counts.");
+  const first=openStitchPath(A,left.map(edge=>orientedBoundary(A,edge)));
+  const second=openStitchPath(B,right.map(edge=>orientedBoundary(B,edge))).reverse();
   const gap=(x:number,y:number)=>lengthPt(subPt(A.vertices[x]!,B.vertices[y]!));
-  if(!(gap(i,k)+gap(j,l)<gap(i,l)+gap(j,k))) throw Error("Ambiguous or incompatible edge directions. Check face winding.");
+  for(let n=0;n<left.length;n++){
+    const i=first[n]!,j=first[n+1]!,k=second[n]!,l=second[n+1]!;
+    if(!(gap(i,k)+gap(j,l)<gap(i,l)+gap(j,k))) throw Error("Ambiguous or incompatible edge directions. Check face winding.");
+  }
   const out={...A,...cloneSubDCage(A)};
   const join=(p:Pt,q:Pt):Pt=>location==="first"?[...p]:location==="second"?[...q]:addPt(scalePt(p,.5),scalePt(q,.5));
-  out.vertices[i]=join(A.vertices[i]!,B.vertices[k]!);
-  out.vertices[j]=join(A.vertices[j]!,B.vertices[l]!);
-  const ids=B.vertices.map((p,x)=>x===k?i:x===l?j:out.vertices.push([...p])-1);
-  checkCorners(A,out.vertices,[i,j]);
-  checkCorners(B,ids.map(id=>out.vertices[id]!),[k,l]);
+  const weld=new Map<number,number>();
+  first.forEach((i,n)=>{
+    const k=second[n]!;
+    weld.set(k,i);
+    out.vertices[i]=join(A.vertices[i]!,B.vertices[k]!);
+  });
+  const ids=B.vertices.map((p,x)=>weld.get(x) ?? out.vertices.push([...p])-1);
+  checkCorners(A,out.vertices,first);
+  checkCorners(B,ids.map(id=>out.vertices[id]!),second);
   for(const face of B.faces)out.faces.push(face.map(x=>ids[x]!));
   const hard=new Map<string,Edge>();
   for(const edge of out.creases??[])hard.set(key(...edge),edge);

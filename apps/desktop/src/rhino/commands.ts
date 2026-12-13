@@ -698,8 +698,8 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "Stitch", aliases: ["SubDStitch"], category: "SubD",
-    summary: "Join two SubDs at a picked pair of naked control edges",
-    prompt: "Stitch — pick one naked edge per SubD; Location=Average, First or Second",
+    summary: "Join two SubDs along equal open boundaries",
+    prompt: "Stitch — pick equal open chains of 1–4 naked edges per SubD; Location=Average, First or Second",
     options: [opt("Location", "string", "Average")],
   }),
   c({
