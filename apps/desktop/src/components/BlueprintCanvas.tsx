@@ -2385,11 +2385,12 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     try {
       const mod = await import("../core/blueprint/ghExport");
       const res = mod.downloadBlueprintGhx(graph);
-      setGhImportNote(`Exported ${res.filename} (${res.nodeCount} nodes, ${res.wireCount} wires — Grasshopper .ghx)`);
+      const notice = mod.ghxCurveNotice(graph, language === "zh-CN");
+      setGhImportNote(`Exported ${res.filename} (${res.nodeCount} nodes, ${res.wireCount} wires — Grasshopper .ghx)${notice ? " " + notice : ""}`);
     } catch (err) {
       setGhImportNote(`Export .ghx failed: ${err instanceof Error ? err.message : String(err)}`);
     }
-  }, [graph]);
+  }, [graph, language]);
 
   /* ---------------- pin rendering ---------------- */
   const renderPin = (node: NodeInstance, pin: PinDef, direction: "Input" | "Output") => {
