@@ -408,9 +408,11 @@ export function makeTorus(
   const mesh = emptyMeshData("");
   const u = Math.max(3, uSegments);
   const v = Math.max(3, vSegments);
+  // Keep duplicate seam vertices, but sample the shared endpoint exactly.
+  const angle = (i:number, count:number) => i===count ? 0 : (i/count)*Math.PI*2;
   const pointAt = (iu: number, ivv: number): Pt => {
-    const uu = (iu / u) * Math.PI * 2;
-    const vv = (ivv / v) * Math.PI * 2;
+    const uu = angle(iu,u);
+    const vv = angle(ivv,v);
     const ringR = majorRadius + minorRadius * Math.cos(vv);
     return [
       center.x + ringR * Math.cos(uu),
@@ -419,12 +421,12 @@ export function makeTorus(
     ];
   };
   const normalAt = (iu: number, ivv: number): Pt => {
-    const uu = (iu / u) * Math.PI * 2;
-    const vv = (ivv / v) * Math.PI * 2;
+    const uu = angle(iu,u);
+    const vv = angle(ivv,v);
     return [Math.cos(vv) * Math.cos(uu), Math.cos(vv) * Math.sin(uu), Math.sin(vv)];
   };
   const tubeCenterAt = (iu: number): Pt => {
-    const uu = (iu / u) * Math.PI * 2;
+    const uu = angle(iu,u);
     return [center.x + majorRadius * Math.cos(uu), center.y + majorRadius * Math.sin(uu), center.z];
   };
   for (let i = 0; i < u; i += 1) {
