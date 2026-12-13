@@ -810,6 +810,11 @@ function isEditableTarget(e: KeyboardEvent): boolean {
  * would otherwise be clipped. Popup width mirrors `.bp-menu`
  * (342px); height estimates search + chips + the capped list.
  */
+// Native wheel events round pointer coordinates to CSS pixels.
+function atMenuOrigin(origin: { x: number; y: number }, e: { clientX: number; clientY: number }) {
+  return Math.abs(origin.x - e.clientX) <= 1 && Math.abs(origin.y - e.clientY) <= 1;
+}
+
 function clampMenuPosition(
   x: number,
   y: number,
@@ -1273,6 +1278,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   const [hoverPin, setHoverPin] = useState<{ node: string; pin: string } | null>(null);
   const [hoverWire, setHoverWire] = useState<string | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
+  // At the right/bottom edges a clamped context menu can open UNDER the
+  // pointer. Until the user engages the menu, keep the first wheel at
+  // the opening point on the canvas instead of scrolling a random item.
+  const menuOrigin = useRef<{ x: number; y: number } | null>(null);
   const [menuSearch, setMenuSearch] = useState("");
   const [menuCategory, setMenuCategory] = useState<NodeCategory | "All">("All");
   /* P-3.5B: Grasshopper component ribbon + double-click quick search. */
@@ -1923,6 +1932,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             rect.width,
             rect.height,
           );
+          menuOrigin.current = { x: e.clientX, y: e.clientY };
           setMenu({ x: pos.x, y: pos.y, wx, wy });
           setMenuSearch("");
           setMenuCategory("All");
@@ -1962,7 +1972,11 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const el = containerRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      if (e.target instanceof Element && e.target.closest(".bp-menu")) return;
+      const origin = menuOrigin.current;
+      if (origin && atMenuOrigin(origin, e)) {
+        menuOrigin.current = null;
+        setMenu(null);
+      } else if (e.target instanceof Element && e.target.closest(".bp-menu")) return;
       e.preventDefault();
       const rect = el.getBoundingClientRect();
       const next = computeWheelZoom(
@@ -2153,6 +2167,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   };
 
   const openAddNodeMenu = () => {
+    menuOrigin.current = null;
     const rect = containerRef.current?.getBoundingClientRect();
     const cx = rect ? rect.width / 2 : 320;
     const cy = rect ? rect.height / 2 : 200;
@@ -3597,6 +3612,15 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             }}
             onPointerDown={(e) => e.stopPropagation()}
             onContextMenu={(e) => e.preventDefault()}
+            onPointerDownCapture={() => { menuOrigin.current = null; }}
+            onKeyDownCapture={() => { menuOrigin.current = null; }}
+            onInputCapture={() => { menuOrigin.current = null; }}
+            onPointerMove={(e) => {
+              const origin = menuOrigin.current;
+              if (origin && !atMenuOrigin(origin, e)) {
+                menuOrigin.current = null;
+              }
+            }}
           >
             <div className="bp-menu__search">
               <Search size={14} />
