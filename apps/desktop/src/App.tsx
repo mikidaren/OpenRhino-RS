@@ -3316,7 +3316,8 @@ export default function App() {
             const id = baked.newIds[i];
             if (!cage || !id) return;
             const next = clone(cage);
-            next.vertices = scale({ ...source, positions: cage.vertices, edges: [] }).positions;
+            next.vertices = cage.vertices.map(componentScale1D(pivot, axis, factor).scalePoint);
+            if (factor < 0) next.faces.forEach(face => face.reverse());
             if (t.copy) next.name += "_Copy";
             subdCagesRef.current.set(id, next);
           });

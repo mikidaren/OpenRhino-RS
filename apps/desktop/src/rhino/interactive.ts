@@ -1,3 +1,4 @@
+import { scaledOrientation } from "./scale1dNormals";
 import { cellOffsets, finishCell, pickCell, textCell, type UnitCell } from "./unitCell";
 import { translateCurve } from "./translateCurves";
 import { changeChamfer, finishChamfer, previewChamfer, type ChamferEdit } from "./chamferCommand";
@@ -372,6 +373,7 @@ export function scaleMeshAlongAxis(
   const u = normPt(axis, [1, 0, 0]);
   return {
     ...mesh,
+    ...scaledOrientation(mesh,u,factor),
     positions: mesh.positions.map((p) => scalePointAlongAxis(p, pivot, u, factor)),
     edges: mesh.edges.map((p) => scalePointAlongAxis(p, pivot, u, factor)),
   };
