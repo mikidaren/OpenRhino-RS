@@ -2,7 +2,7 @@ import { transformCurveLocal } from "./arch";
 import type { CurveData } from "../types/blueprint";
 
 export function includesCurveTargets(name: string) {
-  return name === "ArrayPolar" || name === "Scale" || name === "Scale1D" || name === "Move" || name === "Copy";
+  return name === "ArrayPolar" || name === "Scale2D" || name === "Scale" || name === "Scale1D" || name === "Move" || name === "Copy";
 }
 
 export function translateCurve(curve: CurveData, [dx,dy,dz]: [number,number,number]): CurveData {
@@ -19,15 +19,19 @@ export function translateCurves(
 
 type Point = [number,number,number];
 
-export function scaleCurve(curve: CurveData, pivot: Point, factor: number): CurveData {
-  return {...curve, points: transformCurveLocal(curve,{pivot,scale:[factor,factor,factor]}).points};
+export function unsupportedScale2D(curves: CurveData[], ids: ReadonlySet<string>) {
+  return curves.some(c => c.id && ids.has(c.id) && c.kind !== "Line" && c.kind !== "Polyline");
+}
+
+export function scaleCurve(curve: CurveData, pivot: Point, factor: number, xyOnly = false): CurveData {
+  return {...curve, points: transformCurveLocal(curve,{pivot,scale:[factor,factor,xyOnly ? 1 : factor]}).points};
 }
 
 export function scaleCurves(
   scene: CurveData[], targets: ReadonlySet<string>, pivot: Point, factor: number,
-  locked: readonly string[], hidden: readonly string[], newId?: () => string,
+  locked: readonly string[], hidden: readonly string[], newId?: () => string, xyOnly = false,
 ) {
-  return editCurves(scene,targets,c => scaleCurve(c,pivot,factor),locked,hidden,newId);
+  return editCurves(scene,targets,c => scaleCurve(c,pivot,factor,xyOnly),locked,hidden,newId);
 }
 
 function editCurves(

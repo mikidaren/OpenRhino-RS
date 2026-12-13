@@ -1,6 +1,6 @@
 import { scaledOrientation } from "./scale1dNormals";
 import { cellOffsets, finishCell, pickCell, textCell, type UnitCell } from "./unitCell";
-import { scaleCurve, translateCurve } from "./translateCurves";
+import { scaleCurve, translateCurve, unsupportedScale2D } from "./translateCurves";
 import { changeChamfer, finishChamfer, previewChamfer, type ChamferEdit } from "./chamferCommand";
 import { changeFillet, finishFillet, previewFillet, type FilletEdit } from "./filletCommand";
 import { polarCurve, polarTransforms } from "./polarCopies";
@@ -1016,6 +1016,11 @@ export function computeInteractivePreview(
       }
       const l1 = distXY(p0, p1 as Pt);
       const f = l1 > 1e-9 ? distXY(p0, cursor) / l1 : 1;
+      const ids = new Set(session.selectedTargetIds);
+      if (unsupportedScale2D(allCurves,ids)) break;
+      for (const curve of allCurves) {
+        if (curve.id && ids.has(curve.id)) out.curves.push(scaleCurve(curve,p0,f,true));
+      }
       for (const m of targetMeshes(session, allMeshes)) {
         out.meshes.push(previewGhostMesh(transformMeshLocal(m, { scale: [f, f, 1], pivot: p0 })));
       }
