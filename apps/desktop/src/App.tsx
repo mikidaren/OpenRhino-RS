@@ -254,6 +254,7 @@ import {
   rgbCss,
   uid,
 } from "./app/sceneHelpers";
+import { isNativeSubDEdit, stageNativeSubDEdit } from "./app/nativeSubDEdit";
 const ShortcutsPanel = lazy(() => import("./app/ShortcutsPanel"));
 import { useBlueprintRuntime } from "./app/useBlueprintRuntime";
 import { useRhinoOptions } from "./app/useRhinoOptions";
@@ -4151,7 +4152,6 @@ export default function App() {
         createSubDCylinderCage,
         createSubDLoftCage,
         createExactOpenSubDLoftCage,
-        setSubDControlEdgeCrease,
         createSubDSweep1Cage,
         createMultiPipeCage,
         createSubDPlaneCage,
@@ -4235,10 +4235,9 @@ export default function App() {
         log("info", `${name}: this SubD component workflow is not wired yet. No geometry changed.`);
         return;
       }
-      const nativeEdit = name === "Crease" || name === "RemoveCrease" || name === "InsertEdge" || name === "Bridge" ||
-        ((name === "DeleteFaces" || name === "Fill") && (hasNativeSelection || selectedAnyCage || !resolveSelected().length)) ||
-        (name === "Delete" && hasNativeSelection);
-      if (nativeEdit) {
+      if (isNativeSubDEdit(name) &&
+          (name !== "Delete" || hasNativeSelection) &&
+          ((name !== "DeleteFaces" && name !== "Fill") || hasNativeSelection || selectedAnyCage || !resolveSelected().length)) {
         const deleting=name==="DeleteFaces" || name==="Delete";
         const need: SubObjectKind = deleting?"face":"edge";
         const live=new Set(sceneMeshesRef.current.map(m=>m.id));
@@ -4252,77 +4251,15 @@ export default function App() {
           return;
         }
         stopSubDPostSelect();
-        if(name==="Fill" && (findOptString(options,["Mode","FaceType"])??"SingleFace").toLowerCase()!=="singleface") {
-          log("info","Fill: only SingleFace on a complete naked SubD loop is implemented.");
-          return;
-        }
-        if(name==="InsertEdge") {
-          const properType=(findOptString(options,["Type"]) ?? "Ring").toLowerCase()==="ring";
-          const properMode=(findOptString(options,["Mode"]) ?? "Full").toLowerCase()==="full";
-          const proportional=(findOptString(options,["OffsetMode"]) ?? "Proportional").toLowerCase()==="proportional";
-          if(entries.length!==1 || !properType || !properMode || !proportional){
-            log("info","InsertEdge: select one seed edge. This implementation supports Ring / Full / Proportional only.");
+        try {
+          const source = subdCagesRef.current;
+          const edit = await stageNativeSubDEdit(name, options, entries, source);
+          if (!edit.ok) { log("info", edit.message); return; }
+          if (source !== subdCagesRef.current) {
+            log("info", `${name}: SubD changed during the edit. Select again.`);
             return;
           }
-        }
-        if(name==="Bridge" && (new Set(entries.map(p=>p.meshId)).size!==1 || num(["Segments"],1)!==1 ||
-            !["yes","true","1"].includes((findOptString(options,["Join"])??"Yes").toLowerCase()) ||
-            ["Distance","Straightness","Crease"].some(key=>findOptString(options,[key]) !== undefined))) {
-          log("info","Bridge: only two naked chains on the same SubD, Segments=1 and Join=Yes, are implemented.");
-          return;
-        }
-        const grouped=new Map<string,SubObjectSelection[]>();
-        for(const entry of entries)grouped.set(entry.meshId,[...(grouped.get(entry.meshId)??[]),entry]);
-        try {
-          const nextCages=new Map(subdCagesRef.current);
-          let changed=0;
-          const touched=new Set<string>();
-          for(const [id, selected] of grouped){
-            const cage=nextCages.get(id)!;
-            const picked=selected.flatMap(s=>s.controlComponent?[s.controlComponent]:[]);
-            if(deleting) {
-              const {deleteSubDFaces}=await import("./core/geometry/subdDeleteFaces");
-              const faces=picked.flatMap(c=>c.kind==="face"?[c.index]:[]);
-              const result=deleteSubDFaces(cage,faces);
-              if(result.cage.faces.length)nextCages.set(id,result.cage);else nextCages.delete(id);
-              changed+=faces.length;
-            } else if(name==="Bridge") {
-              const {bridgeSubDChains}=await import("./core/geometry/subdBridge");
-              const edges=picked.flatMap(c=>c.kind==="edge"?[c.vertices]:[]);
-              const rest=new Set(edges.map((_,i)=>i));
-              const chains: Array<[number,number][]>=[];
-              while(rest.size){
-                const seed=rest.values().next().value!;
-                const connected=new Set([seed]);rest.delete(seed);
-                for(const j of connected)for(const i of rest){
-                  if(edges[i]!.some(v=>edges[j]!.includes(v))){connected.add(i);rest.delete(i);}
-                }
-                chains.push(edges.filter((_,i)=>connected.has(i)));
-              }
-              if(chains.length!==2)throw Error("Select two disjoint naked chains, following each chain in order.");
-              const result=bridgeSubDChains(cage,chains[0]!,chains[1]!,{segments:1,join:true});
-              nextCages.set(id,result.cage);changed+=result.faceIds.length;
-            } else if(name==="Fill") {
-              const {fillSubDBoundary}=await import("./core/geometry/subdFill");
-              const edges=picked.flatMap(c=>c.kind==="edge"?[c.vertices]:[]);
-              const result=fillSubDBoundary(cage,edges);
-              if(!result.ok)throw Error(result.error);
-              nextCages.set(id,result.cage);changed+=1;
-            } else if(name==="InsertEdge") {
-              const {insertSubDEdgeRing}=await import("./core/geometry/subdInsertEdge");
-              const hit=picked[0]!;
-              if(hit.kind!=="edge")continue;
-              const result=insertSubDEdgeRing(cage,hit.vertices,num(["Offset","Ratio"],.5));
-              if(!result.ok)throw Error(result.error);
-              nextCages.set(id,result.cage);changed+=result.insertedEdges.length;
-            } else {
-              const edges=picked.flatMap(c=>c.kind==="edge"?[c.vertices]:[]);
-              const result=setSubDControlEdgeCrease(cage,edges,name==="Crease");
-              if(!result.ok)throw Error(result.error);
-              nextCages.set(id,result.cage);changed+=result.changed;
-            }
-            touched.add(id);
-          }
+          const { nextCages, touched, changed } = edit;
           if(!changed){log("info",`${name}: no change.`);return;}
           const next=sceneMeshesRef.current.flatMap(m=>{
             if(!touched.has(m.id))return [m];
