@@ -618,6 +618,29 @@ describe("parseGhxString unmapped nodes, groups and auto-wiring", () => {
     expect(group.height).toBeGreaterThan(0);
   });
 
+  it("keeps authored group whitespace around positioned nodes without changing wires", () => {
+    const nodes = sliderObject(G_SLIDER, { value: 4, extraItems: [["Bounds", "-640,80,248,180"]] }) +
+      boxObject(G_BOX, { bounds: "80,140,248,180", inputsXml: widthParamWithSource(G_SLIDER) });
+    const group = (bounds: string) => `<Object type="GH_Group"><Container>${itemsXml([
+      ["InstanceGuid", G_GROUP], ["Name", "Shell Study"], ["IDs", `${G_SLIDER} ${G_BOX}`],
+    ])}${bounds}</Container></Object>`;
+    const auto = parseGhxString(ghx(nodes + group("")));
+    const pinned = parseGhxString(ghx(nodes + group('<Item name="Bounds">-900,-80,1600,800</Item>')));
+    expect(pinned.graph).toEqual(auto.graph);
+    expect(nodeByKind(pinned.graph, "input.float_slider")?.position).toEqual([-640, 80]);
+    expect(nodeByKind(pinned.graph, "solid.box")?.position).toEqual([80, 140]);
+    expect(pinned.graph.wires.some(w => w.from_node === G_SLIDER && w.to_node === G_BOX)).toBe(true);
+    expect(pinned.commentGroups[0]).toEqual({ ...auto.commentGroups[0], x: -900, y: -80, width: 1600, height: 800 });
+    const nested = '<Item name="Bounds"><X>-900</X><Y>-80</Y><Width>1600</Width><Height>800</Height></Item>';
+    expect(parseGhxString(ghx(nodes + group(nested))).commentGroups).toEqual(pinned.commentGroups);
+    const partial = nodes.replace("-640,80,248,180", "");
+    expect(parseGhxString(ghx(partial + group(nested))).commentGroups)
+      .toEqual(parseGhxString(ghx(partial + group(""))).commentGroups);
+    for (const bad of ['<Item name="Position">1,2</Item>', '<Item name="Bounds">-900,-80,0,800</Item>']) {
+      expect(parseGhxString(ghx(nodes + group(bad))).commentGroups).toEqual(auto.commentGroups);
+    }
+  });
+
   it("keeps an empty GH_Group with default bounds + warning", () => {
     const groupXml =
       `<Object type="GH_Group"><Container>${itemsXml([
