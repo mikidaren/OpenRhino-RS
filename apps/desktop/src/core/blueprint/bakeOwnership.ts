@@ -2,6 +2,8 @@ import type { CurveData, EvaluationResult, TriMeshData } from "../../types/bluep
 
 interface Port { nodeId: string; portId: string }
 export interface PreviewSource extends Port {
+  /** Live evaluator styling only. Not copied into baked provenance. */
+  automaticCoral?: true;
   /** Original index within this pin, before skipping empty list entries. */
   itemIndex: number;
   /** Actual receiving input for an explicit output node, not an arbitrary ancestor. */

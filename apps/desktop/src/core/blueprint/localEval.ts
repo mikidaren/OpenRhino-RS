@@ -4,7 +4,7 @@
  * `apps/desktop/src/api/bridge.ts` (Sprint 6 modularization); the Tauri
  * desktop app evaluates through the Rust core instead.
  */
-import { withPreviewSource } from "./bakeOwnership";
+import { withPreviewSource, type PreviewSource } from "./bakeOwnership";
 import type {
   BlueprintGraph,
   CurveData,
@@ -3504,13 +3504,13 @@ class BrowserEvaluator {
         const origin = (itemIndex:number) => ({nodeId:n.id,portId:spec.outputs[pinIndex].id,itemIndex});
         if (value.kind === "Geometry") {
           if (value.value.positions.length === 0) return;
-          this.meshes.push(withPreviewSource(this.previewMesh(value.value, n, spec, idx), origin(0)));
+          this.meshes.push(this.previewMesh(value.value, n, spec, idx, origin(0)));
           idx += 1;
           emitted += 1;
         } else if (value.kind === "GeometryList") {
           value.value.forEach((source,item) => {
             if (source.positions.length === 0) return;
-            this.meshes.push(withPreviewSource(this.previewMesh(source, n, spec, idx), origin(item)));
+            this.meshes.push(this.previewMesh(source, n, spec, idx, origin(item)));
             idx += 1;
             emitted += 1;
           });
@@ -3532,20 +3532,24 @@ class BrowserEvaluator {
     return emitted;
   }
 
-  private previewMesh(source: TriMeshData, node: NodeInstance, spec: NodeSpec, idx: number): TriMeshData {
+  private previewMesh(source: TriMeshData, node: NodeInstance, spec: NodeSpec, idx: number, origin: PreviewSource): TriMeshData {
     const mesh = cloneMesh(source);
     mesh.id = `gh-preview::${node.id}::${idx}`;
     mesh.name = mesh.name || node.label || spec.title;
     mesh.layer = mesh.layer || "GH Preview";
     const isDefaultGray = mesh.color[0] === 190 && mesh.color[1] === 195 && mesh.color[2] === 205;
     if (!mesh.vertexColors?.length && !mesh.heatmapMeta && isDefaultGray) {
+      // Only tag unstyled inputs. Never lower a user-authored PBR pass.
+      if (source.opacity == null && source.roughness == null && source.metalness == null) {
+        origin.automaticCoral = true;
+      }
       // Iconic Grasshopper translucent coral-red preview styling.
       mesh.color = [214, 92, 92];
       mesh.opacity = 0.84;
       mesh.roughness = 0.55;
       mesh.metalness = 0.05;
     }
-    return mesh;
+    return withPreviewSource(mesh, origin);
   }
 
   private previewCurve(source: CurveData, node: NodeInstance, idx: number): CurveData {
