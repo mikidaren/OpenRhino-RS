@@ -1104,6 +1104,11 @@ export function deserializeOpenRhinoProject(raw: string): OpenRhinoDeserializeRe
     }
     const app = parsed["app"];
     const schemaVersion = schemaVersionNumber(parsed["schemaVersion"]);
+    // Only a missing version may use legacy graph detection. An explicit
+    // malformed tag could otherwise lose unsupported data on the next Save.
+    if (schemaVersion === null && Object.prototype.hasOwnProperty.call(parsed, "schemaVersion")) {
+      return { ok: false, error: "Invalid project schemaVersion (supported: 1 and 2)." };
+    }
 
     if (schemaVersion === OPENRHINO_PROJECT_SCHEMA_VERSION) {
       if (typeof app === "string" && app.length > 0 && app !== OPENRHINO_PROJECT_APP) {
