@@ -1,4 +1,4 @@
-import type { CurveData, TriMeshData, Vec3 } from "../types/blueprint";
+import type { CurveData, TriMeshData } from "../types/blueprint";
 import { addEdge, addTri } from "../core/geometry/meshBuilders";
 import { emptyMeshData } from "../core/geometry/math";
 import type { DraftingAnnotation } from "../viewport/drafting";
@@ -1023,18 +1023,18 @@ export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOp
       const p = e.position ?? [0, 0, 0];
       const id = `cad-ann-${pad4(++annN)}`;
       const rgb = layerRgb(e.layer, e);
-      annotations.push({
-        id,
-        type: e.kind === "POINT" ? "dot" : "text",
-        position: tp(p) as unknown as Vec3,
-        text: e.text ?? "",
-        layer: e.layer,
-        color: rgb,
-        height: (e.height ?? 2.5) * scale,
-        rotation: e.rotation ?? 0,
-        name: id,
-        visible: true,
-      } as unknown as DraftingAnnotation);
+      const [x,y,z] = tp(p);
+      const metadata = { id, layer: e.layer, color: rgb, name: id, visible: true };
+      if (e.kind === "POINT") {
+        // POINT has no physical radius. Use the drafting renderer's minimum marker.
+        annotations.push({ ...metadata, kind: "dot", position: {x,y,z}, radius: 0.01 });
+      } else {
+        const label = { ...metadata, rotation: e.rotation ?? 0 };
+        annotations.push({
+          ...label, kind: "text", insertion: {x,y,z},
+          value: e.text ?? "", height: (e.height ?? 2.5) * scale,
+        });
+      }
     }
   }
 
@@ -1143,7 +1143,7 @@ export function exportSceneToDxf(
   const selectedCurves = toIdSet(opts.selectedCurveIds);
   const selectedOnly = !!opts.selectedOnly;
 
-  const annArr = params.annotations ?? [];
+  const annArr = selectedOnly ? [] : params.annotations ?? [];
   const layerArr = params.layers ?? [];
 
   if (opts.visibleLayersOnly) {
@@ -1323,14 +1323,15 @@ export function exportSceneToDxf(
     const anyA = a as any;
     const layer = String(anyA.layer ?? "0");
     if (hidden.has(layer)) continue;
-    const type = String(anyA.type ?? "text");
-    const p = ep(toP3(anyA.position ?? anyA.pos ?? [0, 0, 0]));
+    const type = a.kind === "text" || a.kind === "dot" ? a.kind : anyA.type;
+    const p = ep(toP3(anyA.insertion ?? anyA.position ?? anyA.pos ?? [0, 0, 0]));
     if (type === "text") {
-      w.p(0, "TEXT");
+      const value = String(anyA.value ?? anyA.text ?? "");
+      w.p(0, /[\r\n]/.test(value) ? "MTEXT" : "TEXT");
       w.p(8, layer);
       w.p(10, p[0]); w.p(20, p[1]); w.p(30, p[2]);
-      w.p(40, num(anyA.height ?? anyA.size ?? 2.5, 2.5));
-      w.p(1, String(anyA.text ?? ""));
+      w.p(40, num(anyA.height ?? anyA.size ?? 2.5, 2.5) * scale);
+      w.p(1, value.replace(/\r\n?|\n/g, "\\P"));
       w.p(50, num(anyA.rotation ?? 0));
     } else if (type === "dot") {
       w.p(0, "POINT");
