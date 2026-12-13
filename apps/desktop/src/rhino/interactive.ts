@@ -1,3 +1,4 @@
+import { cellOffsets, finishCell, pickCell, textCell, type UnitCell } from "./unitCell";
 import { translateCurve } from "./translateCurves";
 import { changeChamfer, finishChamfer, previewChamfer, type ChamferEdit } from "./chamferCommand";
 import { changeFillet, finishFillet, previewFillet, type FilletEdit } from "./filletCommand";
@@ -27,6 +28,7 @@ export interface SessionStepOutcome {
   session: InteractiveSessionState | null;
   newMeshes?: TriMeshData[];
   newCurves?: CurveData[];
+  cellEdit?: { cell:UnitCell; offsets:Pt[] };
   fillet?: FilletEdit;
   chamfer?: ChamferEdit;
   transformAction?: {
@@ -620,6 +622,7 @@ export function commitDefaultPrimitive(
 export const createDefaultPrimitiveOutcome = commitDefaultPrimitive;
 
 export function finishInteractiveSession(session: InteractiveSessionState, activeLayer: string): SessionStepOutcome {
+  if (session.unitCell) return finishCell(session);
   if (session.chamferPick || session.filletPick) return { status:"continue",session,logMessage:session.prompt };
   if (session.chamferCorner) return finishChamfer(session);
   if (session.filletLines) return finishFillet(session);
@@ -668,6 +671,7 @@ export function applyInteractivePoint(
 ): SessionStepOutcome {
   void allMeshes;
   const cmd = canonical(session.commandName);
+  if (session.unitCell) return pickCell(session,point);
   if (session.chamferPick || session.filletPick || session.chamferCorner) return { status:"continue",session,logMessage:session.prompt };
   if (session.filletLines) return finishFillet(session);
   if (!isInteractiveViewportCommand(cmd)) return cancelOut(`${cmd} is not an interactive viewport command.`);
@@ -762,6 +766,15 @@ export function computeInteractivePreview(
   const labelAt = (text: string, anchor: Pt) => { out.dimensionLabel = text; out.dimensionAnchor = copyPt(anchor); };
   const cen = centerYes(session);
 
+  if (session.unitCell) {
+    const cell = session.unitCell;
+    if (p0) guide(p0,p1 ?? cursor);
+    for (const translate of cellOffsets(cell,p0,p1 ?? cursor)) {
+      for (const mesh of cell.meshes) out.meshes.push(previewGhostMesh(transformMeshLocal(mesh,{translate})));
+      for (const curve of cell.curves) out.curves.push(translateCurve(curve,translate));
+    }
+    return out;
+  }
   if (session.chamferPick || session.filletPick) return out;
   if (session.chamferCorner) {
     const result = previewChamfer(session);
@@ -1118,6 +1131,7 @@ export function applyInteractiveTextInput(
   units: RhinoUnitSystem = "m",
 ): SessionStepOutcome {
   const text = rawText.trim();
+  if (session.unitCell) return textCell(session,text,units);
   const cursor = copyPt(cursorPoint);
   if (!text) {
     return isYes(session.options.__selecting) || session.canFinishWithEnter || shouldCommitDefaultOnEmptyEnter(session)

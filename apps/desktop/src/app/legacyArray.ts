@@ -25,6 +25,15 @@ export function stageLegacyArray(
   if (parts.length!==3 || !parts.every(s=>decimal.test(s)) ||
       step.some(v=>!Number.isFinite(v*(count-1))) || step.every(v=>v===0))
     return fail("Step must be a finite nonzero vector.");
+  const offsets = Array.from({length:count-1},(_,i):Pt=>[step[0]*(i+1),step[1]*(i+1),step[2]*(i+1)]);
+  return stageArrayOffsets(offsets,meshes,curves,cages,props,existing);
+}
+
+export function stageArrayOffsets(
+  offsets:Pt[], meshes:TriMeshData[], curves:CurveData[],
+  cages:ReadonlyMap<string,SubDCage>, props:Record<string,ArchObjectProps>, existing:Set<string>,
+) {
+  const count = offsets.length+1;
   const points = curves.reduce((n,c)=>n+c.points.length,0) + meshes.reduce((n,m)=>
     n+m.positions.length+m.edges.length+(cages.get(m.id)?.vertices.length ?? 0),0);
   if ((count-1)*(meshes.length+curves.length)>5000 || (count-1)*points>1_000_000)
@@ -38,7 +47,7 @@ export function stageLegacyArray(
     return id;
   };
   for (let i=1;i<count;i++) {
-    const translate:Pt = [step[0]*i,step[1]*i,step[2]*i];
+    const translate = offsets[i-1];
     for (const source of meshes) {
       const copy = transformMeshLocal(source,{translate});
       copy.id = fresh("mesh");

@@ -8,7 +8,8 @@ import { applyCornerEdit } from "./rhino/cornerEdit";
 import { beginFillet, pickFilletLine } from "./rhino/filletCommand";
 import { useKnifeStrip } from "./rhino/useKnifeStrip";
 import { useMatchSubD } from "./rhino/useMatchSubD";
-import { stageLegacyArray } from "./app/legacyArray";
+import { beginCell } from "./rhino/unitCell";
+import { stageArrayOffsets, stageLegacyArray } from "./app/legacyArray";
 import { stageAffineSubDCages } from "./app/affineSubDCages";
 import { useLoftSubD } from "./rhino/useLoftSubD";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -3067,6 +3068,18 @@ export default function App() {
     [log],
   );
 
+  const commitArray = useCallback((result:ReturnType<typeof stageLegacyArray>)=>{
+    if (!result.ok) { log("error","Array: "+result.error); return; }
+    const selectedMeshIds = result.addedMeshes.map(m=>m.id);
+    const selectedCurveIds = result.addedCurves.map(c=>c.id!);
+    commit({sceneMeshes:[...sceneMeshesRef.current,...result.addedMeshes],
+      sceneCurves:[...sceneCurvesRef.current,...result.addedCurves],
+      subdCages:result.subdCages, archPropsMap:result.archPropsMap, selectedMeshIds, selectedCurveIds});
+    lastCreatedIdsRef.current = [...selectedMeshIds,...selectedCurveIds];
+    setLastCommand("Array");
+    log("result","Array: "+result.count+" items per source, including originals.");
+  },[commit,log]);
+
   const applyInteractiveOutcome = useCallback(
     (outcome: SessionStepOutcome) => {
       const componentTransform = interactiveSessionRef.current?.componentTransform;
@@ -3079,6 +3092,17 @@ export default function App() {
         if (action.kind === "scale1d" && action.pivot && action.scaleAxis && action.scaleFactor !== undefined) {
           componentTransform.finish(componentScale1D(action.pivot, action.scaleAxis, action.scaleFactor, action.copy));
         }
+        return;
+      }
+      if (outcome.cellEdit) {
+        const {cell,offsets} = outcome.cellEdit;
+        const meshes = new Set(resolveSelected()), curves = new Set(resolveSelectedCurves());
+        if (cell.meshes.some(m=>!meshes.has(m)) || cell.curves.some(c=>!curves.has(c))) {
+          log("error","Array: selection changed. Reselect the sources.");
+          return;
+        }
+        const existing = new Set([...allMeshesNow(),...sceneCurvesRef.current].flatMap(o=>o.id ? [o.id] : []));
+        commitArray(stageArrayOffsets(offsets,cell.meshes,cell.curves,subdCagesRef.current,archPropsMapRef.current,existing));
         return;
       }
       const edit = outcome.fillet ?? outcome.chamfer;
@@ -4783,16 +4807,12 @@ export default function App() {
           return;
         }
         const existing = new Set([...allMeshesNow(),...sceneCurvesRef.current].flatMap(o=>o.id ? [o.id] : []));
+        if (/^mode\s*=\s*unitcell$/i.test(parsed.rawArgs.trim())) {
+          applyInteractiveOutcome(beginCell(cplaneRef.current,meshes,curves));
+          return;
+        }
         const result = stageLegacyArray(options,meshes,curves,subdCagesRef.current,archPropsMapRef.current,existing);
-        if (!result.ok) { log("error","Array: "+result.error); return; }
-        const selectedMeshIds = result.addedMeshes.map(m=>m.id);
-        const selectedCurveIds = result.addedCurves.map(c=>c.id!);
-        commit({sceneMeshes:[...sceneMeshesRef.current,...result.addedMeshes],
-          sceneCurves:[...sceneCurvesRef.current,...result.addedCurves],
-          subdCages:result.subdCages, archPropsMap:result.archPropsMap, selectedMeshIds, selectedCurveIds});
-        lastCreatedIdsRef.current = [...selectedMeshIds,...selectedCurveIds];
-        setLastCommand(name);
-        log("result","Array: "+result.count+" linear items per source, including originals.");
+        commitArray(result);
         return;
       }
 
