@@ -366,10 +366,14 @@ export interface CadSceneImportResult {
 function tokenizeDxf(dxfText: string): Token[] {
   const lines = String(dxfText ?? "").split(/\r\n|\n|\r/);
   const tokens: Token[] = [];
+  let inMtext = false;
   for (let i = 0; i + 1 < lines.length; i += 2) {
     const code = parseInt(lines[i].trim(), 10);
     if (!Number.isFinite(code)) continue;
-    tokens.push({ code, value: lines[i + 1] === undefined ? "" : lines[i + 1].trim() });
+    const raw = lines[i + 1];
+    if (code === 0) inMtext = raw.trim().toUpperCase() === "MTEXT";
+    // Spaces at chunk boundaries belong to the text, not the DXF record.
+    tokens.push({ code, value: inMtext && (code === 3 || code === 1) ? raw : raw.trim() });
   }
   return tokens;
 }
@@ -568,7 +572,11 @@ function parseEntity(name: string, tokens: Token[]): CadEntity | null {
     case "MTEXT": {
       e.position = [numValue(tokens, 10), numValue(tokens, 20), numValue(tokens, 30)];
       if (name === "TEXT") e.position = textAnchor(tokens, e.position);
-      const parts = codeValues(tokens, 1).concat(codeValues(tokens, 3));
+      // Long MTEXT uses 250-character group 3 chunks and a final group 1.
+      // A paragraph escape can straddle the split, so strip only after joining.
+      const parts = name === "MTEXT"
+        ? codeValues(tokens, 3).concat(codeValues(tokens, 1))
+        : codeValues(tokens, 1).concat(codeValues(tokens, 3));
       e.text = stripMtextFormatting(parts.join(""));
       e.height = Math.abs(numValue(tokens, 40, 2.5));
       e.rotation = numValue(tokens, 50, 0);
