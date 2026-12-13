@@ -993,7 +993,7 @@ export function parse3dmBytes(bytes: Uint8Array, name?: string): CadImportResult
   const hasBanner = decodeText(bytes.subarray(0, Math.min(32, bytes.byteLength))).startsWith("3D Geometry");
   // openNURBS starts with TCODE_COMMENTBLOCK, unlike either TOMO version prefix.
   if (hasBanner && bytes.length >= 40 && readU32(32) === 1) {
-    throw new Error("暂不支持 Rhino 原生 3DM。请从 Rhino 导出 DXF（二维或基础几何）或 OBJ（网格）。Native Rhino 3DM is unsupported. Export DXF for 2D/basic geometry or OBJ for meshes.");
+    throw new Error("请在 Web 端单独选择或拖入一个 Rhino 原生 3DM。其他路径可改用 DXF（基础几何）或 OBJ（网格）。Native Rhino 3DM: on Web, choose or drop one file at a time. For other paths, use DXF for basic geometry or OBJ for meshes.");
   }
   let offset = hasBanner ? 40 : 0;
 

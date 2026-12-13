@@ -4059,6 +4059,64 @@ export default function App() {
     }
   }, [cameraPreset, focusReferenceInView, lang, log, openReferenceImages, replaceReferenceImages]);
 
+  // Only a recognized native header claims the file. TOMO stays on its original route.
+  const tryNative3dm = useCallback(
+    async (file: File): Promise<boolean> => {
+      try {
+        const session = blockSession.current, revision = blockRevision.current;
+        if (/\.3dm$/i.test(file.name) && file.size >= 40) {
+          const prefix = await file.slice(0,40).arrayBuffer();
+          if (new TextDecoder().decode(prefix).startsWith("3D Geometry File Format") && new DataView(prefix).getUint32(32,true) === 1) {
+            try {
+              if (file.size > 16 * 1024 * 1024) throw Error("16 MiB limit");
+              const check = () => {
+                if (blockSession.current !== session || revision !== blockRevision.current ||
+                    interactiveSessionRef.current || groupEditCtxRef.current)
+                  throw Error("Document changed or editing active");
+              };
+              check();
+              const { readNative } = await import("./app/readNative");
+              const plan = await readNative(new Uint8Array(await file.arrayBuffer()));
+              check();
+              const { meshes, curves } = plan.candidate;
+              const existing = new Set([...allMeshesNow(), ...sceneCurvesRef.current, ...sceneMeshesRef.current].map(o=>o.id));
+              const names = new Set<string>();
+              for (const obj of [...meshes,...curves]) {
+                if (!obj.id || existing.has(obj.id)) throw Error("Duplicate object ID");
+                names.add(obj.layer || "Default");
+              }
+              const layers = [...layersRef.current];
+              for (const name of names) {
+                const current = layers.find(l=>l.name===name);
+                if (current?.layerHidden || current?.layerLocked) throw Error("Destination layer unavailable");
+                if (!current) layers.push({name,color:[170,175,182]});
+              }
+              if (!window.confirm("Rhino 3DM · Line, Polyline and Mesh only / 仅导入直线、折线、网格与图层名称。"+
+                  "\nMesh: "+meshes.length+" · Line/Polyline: "+curves.length+" · Scale to metres: "+plan.metresPerUnit+
+                  "\nQuads triangulated, normals rebuilt. No appearance, metadata or view settings. Add to this project?"+
+                  "\n四边面转三角面，重算法线；不含外观、元数据或视图。确认添加？")) {
+                log("info","Native 3DM: cancelled.");
+                return true;
+              }
+              check();
+              commit({layers,sceneMeshes:[...sceneMeshesRef.current,...meshes],sceneCurves:[...sceneCurvesRef.current,...curves],
+                selectedMeshIds:meshes.map(m=>m.id),selectedCurveIds:curves.map(c=>c.id!)});
+              log("result",`Native 3DM: added ${meshes.length} mesh(es), ${curves.length} curve(s), ${names.size} layer(s) used.`);
+            } catch (e) {
+              log("error", "Native 3DM: nothing imported. "+(e instanceof Error ? e.message : "Read error"));
+            }
+            return true;
+          }
+        }
+        return false;
+      } catch {
+        log("error", `Import: failed to read ${file.name}.`);
+        return true;
+      }
+    },
+    [allMeshesNow, commit, log],
+  );
+
   const onImportFile = useCallback(
     async (e: ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
@@ -4100,51 +4158,7 @@ export default function App() {
         return;
       }
       try {
-        const session = blockSession.current, revision = blockRevision.current;
-        if (/\.3dm$/i.test(file.name) && file.size >= 40) {
-          const prefix = await file.slice(0,40).arrayBuffer();
-          if (new TextDecoder().decode(prefix).startsWith("3D Geometry File Format") && new DataView(prefix).getUint32(32,true) === 1) {
-            try {
-              if (file.size > 16 * 1024 * 1024) throw Error("16 MiB limit");
-              const check = () => {
-                if (blockSession.current !== session || revision !== blockRevision.current ||
-                    interactiveSessionRef.current || groupEditCtxRef.current)
-                  throw Error("Document changed or editing active");
-              };
-              check();
-              const { readNative } = await import("./app/readNative");
-              const plan = await readNative(new Uint8Array(await file.arrayBuffer()));
-              check();
-              const { meshes, curves } = plan.candidate;
-              const existing = new Set([...allMeshesNow(), ...sceneCurvesRef.current, ...sceneMeshesRef.current].map(o=>o.id));
-              const names = new Set<string>();
-              for (const obj of [...meshes,...curves]) {
-                if (!obj.id || existing.has(obj.id)) throw Error("Duplicate object ID");
-                names.add(obj.layer || "Default");
-              }
-              const layers = [...layersRef.current];
-              for (const name of names) {
-                const current = layers.find(l=>l.name===name);
-                if (current?.layerHidden || current?.layerLocked) throw Error("Destination layer unavailable");
-                if (!current) layers.push({name,color:[170,175,182]});
-              }
-              if (!window.confirm("Rhino 3DM · Line, Polyline and Mesh only / 仅导入直线、折线、网格与图层名称。"+
-                  "\nMesh: "+meshes.length+" · Line/Polyline: "+curves.length+" · Scale to metres: "+plan.metresPerUnit+
-                  "\nQuads triangulated, normals rebuilt. No appearance, metadata or view settings. Add to this project?"+
-                  "\n四边面转三角面，重算法线；不含外观、元数据或视图。确认添加？")) {
-                log("info","Native 3DM: cancelled.");
-                return;
-              }
-              check();
-              commit({layers,sceneMeshes:[...sceneMeshesRef.current,...meshes],sceneCurves:[...sceneCurvesRef.current,...curves],
-                selectedMeshIds:meshes.map(m=>m.id),selectedCurveIds:curves.map(c=>c.id!)});
-              log("result",`Native 3DM: added ${meshes.length} mesh(es), ${curves.length} curve(s), ${names.size} layer(s) used.`);
-            } catch (e) {
-              log("error", "Native 3DM: nothing imported. "+(e instanceof Error ? e.message : "Read error"));
-            }
-            return;
-          }
-        }
+        if (/\.3dm$/i.test(file.name) && await tryNative3dm(file)) return;
         const bytes = new Uint8Array(await file.arrayBuffer());
         let result: { meshes: TriMeshData[]; curves: CurveData[] };
         try {
@@ -4182,15 +4196,17 @@ export default function App() {
     },
     /* Q-16B: applyOpenRhinoProject is declared below (stable useCallback) —
        intentionally omitted here so the deps array is not evaluated before it. */
-    [handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, allMeshesNow, commit],
+    [handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, tryNative3dm],
   );
 
   /* Q-10B: CAD files dropped onto the 3D viewport — routed through the same
      lazy cadIoImport parser as the file-upload handler above. */
   const onImportDroppedFiles = useCallback(
-    async (files: File[]) => {
+    async (files: File[], originalCount?: number) => {
       const dropped = files ?? [];
       if (dropped.length === 0) return;
+      if (dropped.length === 1 && (originalCount ?? 1) === 1 &&
+          /\.3dm$/i.test(dropped[0].name) && await tryNative3dm(dropped[0])) return;
       let importCadFileBytes: typeof import("./core/geometry/cadIoImport").importCadFileBytes;
       try {
         ({ importCadFileBytes } = await import("./core/geometry/cadIoImport"));
@@ -4256,7 +4272,7 @@ export default function App() {
     },
     /* Q-16B: applyOpenRhinoProject declared below (stable useCallback) —
        see the matching note on onImportFile. */
-    [handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile],
+    [handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, tryNative3dm],
   );
 
   /* ---------------- Q-16B: .openrhino.json project Save / Open ----------------

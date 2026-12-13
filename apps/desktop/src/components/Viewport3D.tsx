@@ -283,7 +283,7 @@ export interface Viewport3DProps {
   selectionFilter?: SelectionFilterState;
   /* Q-10B: files dropped on the viewport (9 CAD formats, pre-filtered by
      Viewport3D); App routes them through the lazy cadIoImport importer. */
-  onImportDroppedFiles?: (files: File[]) => void | Promise<void>;
+  onImportDroppedFiles?: (files: File[], originalCount?: number) => void | Promise<void>;
   /* Q-22B: group/block double-click edit — hit id (or null for empty
      space) on canvas dblclick, meshes dimmed outside the edit context,
      and the top-center "Editing <label>" pill. */
@@ -4567,7 +4567,7 @@ export default function Viewport3D({
     setCadDragOver(false);
     const files = Array.from(event.dataTransfer?.files ?? []).filter(file => isSupportedCadFilename(file.name) || /\.(jpe?g|png)$/i.test(file.name));
     if (files.length === 0 || !onImportDroppedFiles) return;
-    const maybe = onImportDroppedFiles(files);
+    const maybe = onImportDroppedFiles(files, event.dataTransfer.files.length);
     if (maybe && typeof (maybe as Promise<void>).catch === "function") {
       void (maybe as Promise<void>).catch(() => undefined);
     }
