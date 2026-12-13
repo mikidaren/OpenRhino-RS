@@ -66,6 +66,8 @@ import type {
   RhinoGumballDragResult,
   RhinoGumballHandleInfo,
 } from "../viewport/rhinoGumball";
+import { useGumballSettings, resetGumballPivot } from "../viewport/gumballSettings";
+import { objectFrame } from "../viewport/gumballFrame";
 import { extrudeCurveLocal } from "../core/geometry/localOps";
 import {
   buildSceneCurve,
@@ -375,6 +377,7 @@ export default function Viewport3D({
 }: Viewport3DProps) {
   /* Q-9B: explicit prop wins, otherwise fall back to the modeling aid. */
   const smartTrackOn = smartTrackEnabled ?? aids.smartTrack;
+  const gumballSettings = useGumballSettings();
   const mountRef = useRef<HTMLDivElement | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -679,6 +682,10 @@ export default function Viewport3D({
   /* Worker-spec alias: both names point at the same cached hover pick. */
   const lastHoverPickRef = lastComputedPickRef;
   const gumballSnapshotRef = useRef<GumballSnapshot | null>(null);
+  /* Center-handle pivot relocation: custom pivot per selection, no geometry. */
+  const customGumballPivotRef = useRef<{ ids: string; position: THREE.Vector3 } | null>(null);
+  const gumballCenterDragRef = useRef<{ startPos: THREE.Vector3 } | null>(null);
+  const gumballResetVersionRef = useRef(gumballSettings.resetVersion);
 
   function setGumballCopy(value: boolean) {
     gumballCopyRef.current = value;
@@ -1548,7 +1555,37 @@ export default function Viewport3D({
     }
     setPushPullUi(null);
   }
+  function pickedRegularGumball() {
+    const locked = new Set(lockedRef.current);
+    const selected = new Set(selectedRef.current);
+    const picked = recordsRef.current.filter((r) => selected.has(r.id) && !locked.has(r.id));
+    const lockedCurves = new Set(lockedCurveRef.current);
+    const selectedCurves = new Set(selectedCurveRef.current);
+    const pickedCurves = curveRecordsRef.current.filter(
+      (r) => selectedCurves.has(r.id) && !lockedCurves.has(r.id),
+    );
+    return { picked, pickedCurves };
+  }
+  function gumballSelectionKey(
+    picked: readonly { id: string }[],
+    pickedCurves: readonly { id: string }[],
+  ): string {
+    return [
+      ...picked.map((r) => `m:${r.id}`),
+      ...pickedCurves.map((r) => `c:${r.id}`),
+    ].join("|");
+  }
+  function resetCustomGumballPivot() {
+    gumballCenterDragRef.current = null;
+    customGumballPivotRef.current = null;
+    gumballDraggingRef.current = false;
+    setGumballDraggingUi(false);
+    setGumballCopy(false);
+    updateControlsEnabled();
+    resetGumballPivot();
+  }
   function applyGumballPreview() {
+    if (gumballCenterDragRef.current) return; /* center: pivot only, no geometry */
     if (subObjectDragRef.current.active) {
       applySubObjectPushPullPreview();
       return;
@@ -1568,6 +1605,20 @@ export default function Viewport3D({
        handles fall through to the whole-object transform below. */
     const translateClass =
       handle.kind === "move" || handle.kind === "plane" || handle.kind === "center" || isExtrude;
+    /* Center handle on a regular mesh/curve selection relocates the pivot
+       only: no geometry snapshot, no Ctrl-copy. Sub-objects and
+       light/annotation selections keep their existing paths below. */
+    if (handle.kind === "center" && !sub0) {
+      const { picked, pickedCurves } = pickedRegularGumball();
+      if (picked.length > 0 || pickedCurves.length > 0) {
+        gumballCenterDragRef.current = { startPos: pivot.position.clone() };
+        gumballDraggingRef.current = true;
+        setGumballDraggingUi(true);
+        setGumballCopy(false);
+        updateControlsEnabled();
+        return;
+      }
+    }
     if (sub0 && aidsRef.current.gumball && translateClass) {
       subObjectDragRef.current = {
         active: true,
@@ -1688,7 +1739,7 @@ export default function Viewport3D({
        the rebuild effect) catches up with the reported delta. */
   }
   function applyGumballPreviewFinal(snap: GumballSnapshot, pivot: THREE.Object3D) {
-    applyGumballDeltaToOriginals(pivot, snap);
+    applyGumballDeltaToOriginals(pivot, snap, true);
   }
   /* ---------------------------------------------------------------- */
   /* Q-11B: Gumball click-to-type numeric input (pointerdown→pointerup */
@@ -1702,6 +1753,10 @@ export default function Viewport3D({
     clientY: number,
   ) {
     if (sessionRef.current) return;
+    if (handle.kind === "center") {
+      resetCustomGumballPivot();
+      return;
+    }
     if (
       handle.kind !== "move" &&
       handle.kind !== "rotate" &&
@@ -1982,6 +2037,32 @@ export default function Viewport3D({
   }
 
   function commitRhinoGumballDrag(result: RhinoGumballDragResult) {
+    /* Center drag: store the relocated pivot for this selection only.
+       No geometry/history commit and no Ctrl-copy; an unmoved center is a
+       click, which resets the pivot (also routed via onClick when the
+       gumball reports a click instead of a commit). */
+    if (result.handle.kind === "center" && gumballCenterDragRef.current) {
+      const centerDrag = gumballCenterDragRef.current;
+      gumballCenterDragRef.current = null;
+      gumballDraggingRef.current = false;
+      setGumballDraggingUi(false);
+      setGumballCopy(false);
+      updateControlsEnabled();
+      const pivot = pivotRef.current;
+      if (pivot) {
+        if (pivot.position.distanceToSquared(centerDrag.startPos) <= 1e-12) {
+          resetCustomGumballPivot();
+        } else {
+          const { picked, pickedCurves } = pickedRegularGumball();
+          const key = gumballSelectionKey(picked, pickedCurves);
+          if (key) {
+            customGumballPivotRef.current = { ids: key, position: pivot.position.clone() };
+          }
+          pivot.updateMatrixWorld(true);
+        }
+      }
+      return;
+    }
     /* Sub-object PushPull (arrow or extrude-dot drag on a face). */
     if (subObjectDragRef.current.active) {
       finishGumballDrag();
@@ -2152,11 +2233,21 @@ export default function Viewport3D({
       onDragStart: (handle, ctrlDown) => startGumballDrag(handle, ctrlDown),
       onPreview: (handle) => {
         if (handle.kind === "extrude") return;
+        if (handle.kind === "center" && gumballCenterDragRef.current) return;
         applyGumballPreview();
       },
       onCommit: (res) => commitRhinoGumballDrag(res),
-      onClick: (handle, axisWorld, clientX, clientY) =>
-        openGumballNumericInput(handle, axisWorld, clientX, clientY),
+      onClick: (handle, axisWorld, clientX, clientY) => {
+        if (handle.kind === "center") {
+          if (!gumballCenterDragRef.current) {
+            subObjectDragRef.current.active = false;
+            auxDragRef.current = null;
+            resetCustomGumballPivot();
+          }
+          return;
+        }
+        openGumballNumericInput(handle, axisWorld, clientX, clientY);
+      },
       onExtrudePreview: (distance, axisWorld, active) =>
         previewGumballExtrude(distance, axisWorld, active),
     });
@@ -3191,7 +3282,12 @@ export default function Viewport3D({
       g.setEnabled(false);
       return;
     }
-    if (gumballDraggingRef.current) return;
+    if (g.dragging || gumballDraggingRef.current) return;
+
+    if (gumballResetVersionRef.current !== gumballSettings.resetVersion) {
+      gumballResetVersionRef.current = gumballSettings.resetVersion;
+      customGumballPivotRef.current = null;
+    }
 
     /* Sub-object Gumball: seat at the face centroid, Z along the face
        normal — the extrude dot extrudes the face along that normal. */
@@ -3218,6 +3314,7 @@ export default function Viewport3D({
         (r) => selectedCurves.has(r.id) && !lockedCurves.has(r.id),
       );
       if (picked.length === 0 && pickedCurves.length === 0) {
+        customGumballPivotRef.current = null;
         /* Wave P-4H2: seat the gumball on a selected light or annotation. */
         const selLightId = selectedLightIdRef.current;
         const selLight = selLightId
@@ -3266,8 +3363,15 @@ export default function Viewport3D({
         first = false;
       }
       const center = union.getCenter(new THREE.Vector3());
-      pivot.position.copy(center);
-      pivot.quaternion.identity();
+      /* Custom center-relocated pivot lasts only for the same selection. */
+      const selectionKey = gumballSelectionKey(picked, pickedCurves);
+      const customPivot = customGumballPivotRef.current;
+      if (customPivot && customPivot.ids === selectionKey) {
+        pivot.position.copy(customPivot.position);
+      } else {
+        if (customPivot) customGumballPivotRef.current = null;
+        pivot.position.copy(center);
+      }
       pivot.scale.set(1, 1, 1);
       /* Planar surface (Rhino `Plane`): seat the extrude axis (+Z) on the
          surface normal; curves keep world axes (extrude straight up). */
@@ -3275,12 +3379,23 @@ export default function Viewport3D({
       for (const rec of picked) {
         const mesh = meshesDataRef.current.get(rec.id);
         if (!mesh) continue;
-        const n = planarMeshNormal(mesh);
-        if (n) {
-          pivot.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+        if (planarMeshNormal(mesh)) {
           planarFound = true;
           break;
         }
+      }
+      if (gumballSettings.space === "object") {
+        /* Object space: first selected object's own frame. For a planar
+           mesh its Z is the first face normal, i.e. the extrusion normal,
+           so planar extrusion keeps working via objectFrame. */
+        pivot.quaternion.identity();
+        const firstRec = picked[0] ?? pickedCurves[0];
+        if (firstRec) {
+          firstRec.object.updateWorldMatrix(true, false);
+          pivot.quaternion.copy(objectFrame(firstRec.object));
+        }
+      } else {
+        pivot.quaternion.identity();
       }
       pivot.updateMatrixWorld(true);
       canExtrude = pickedCurves.length > 0 || planarFound;
@@ -3310,6 +3425,9 @@ export default function Viewport3D({
     selectedAnnotationId,
     sceneLights,
     annotations,
+    gumballSettings.space,
+    gumballSettings.angleSnap,
+    gumballSettings.resetVersion,
   ]);
 
   /* Clear transient pick overlays when a session starts / ends. */

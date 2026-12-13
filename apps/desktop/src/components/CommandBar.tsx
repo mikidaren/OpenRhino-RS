@@ -628,7 +628,9 @@ export default function CommandBar({
 
   const handleInteractiveOptionClick = (key: string, current: string) => {
     if (disabled) return;
-    if (onInteractiveOptionClick) {
+    const trimmed = current.trim();
+    const isFiniteNumeric = trimmed !== "" && Number.isFinite(Number(trimmed));
+    if (!isFiniteNumeric && onInteractiveOptionClick) {
       onInteractiveOptionClick(key);
       inputRef.current?.focus();
       return;
@@ -655,7 +657,11 @@ export default function CommandBar({
 
   // Rhino 9 console: compact 2-line default history, expandable to 6 lines.
   const visibleLogs = logs.slice(expanded ? -6 : -2);
-  const interactiveOptions = interactiveSession ? Object.entries(interactiveSession.options) : [];
+  const interactiveOptions = interactiveSession
+    ? Object.entries(interactiveSession.options).filter(
+        ([key], _, entries) => !(key === "NumSides" && entries.some(([k]) => k === "Sides")),
+      )
+    : [];
   const canCloseInteractive =
     interactiveSession != null &&
     (interactiveSession.commandName === "Polyline" || interactiveSession.commandName === "InterpCrv") &&
