@@ -613,6 +613,12 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     options: [opt("Depth", "number", "1"), opt("FloorZ", "number", "")],
   }),
   c({
+    name: "SubDCurtain", aliases: [], category: "SubD",
+    summary: "TOMO: vertical curtain snapshot from selected SubD naked edges, not a live link",
+    prompt: "SubDCurtain — select naked edges, BaseZ=-300mm (bare numbers use document units), Mode=Panels or SmoothLoop",
+    options: [opt("BaseZ", "number", ""), opt("Mode", "string", "Panels")],
+  }),
+  c({
     name: "SubDSweep1", aliases: ["SweepSubD", "SubDSweep"], category: "SubD",
     summary: "Sweep a profile along one rail curve as a SubD cage (Rhino 7)",
     prompt: "SubDSweep1 options — enter Radius or press Enter/Space to accept",

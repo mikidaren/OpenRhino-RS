@@ -5814,6 +5814,26 @@ export default function App() {
         }
         return;
       }
+      if (name === "SubDCurtain") {
+        const picks = nativeSubDSelectionRef.current;
+        const id = picks[0]?.meshId;
+        const source = id ? liveChainCage(id) : undefined;
+        try {
+          const { subDCurtain } = await import("./app/rhino/subdCurtain");
+          if (nativeSubDSelectionRef.current !== picks || (id && liveChainCage(id) !== source)) {
+            log("info", "SubDCurtain: selection or source changed. Select again.");
+            return;
+          }
+          const result = subDCurtain(parsed.rawArgs, picks, source, rhinoOptionsRef.current.units);
+          createSubDObject(result.cage);
+          syncNativeSubDSelection([]);
+          const detail = lang === "zh-CN" ? "独立快照，改壳后需重建；非 G2" : "independent snapshot, rebuild after edits; not G2";
+          log("result", `SubDCurtain: ${result.samples} samples, gap=${formatMeasurement(result.maxGap, 1, rhinoOptionsRef.current.units)}; ${detail}.`);
+        } catch (error) {
+          log("error", "SubDCurtain: " + (error instanceof Error ? error.message : String(error)));
+        }
+        return;
+      }
       if (name === "SubDSweep1") {
         const radius = num(["Radius", "R"], 2);
         const curves = resolveSelectedCurves();
