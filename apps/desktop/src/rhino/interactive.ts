@@ -1066,6 +1066,10 @@ export function applyInteractiveTextInput(
   }
   if (lower === "u" || lower === "undo") {
     if (session.pickedPoints.length === 0) return continueOut(cloneSession(session), { logMessage: "Nothing to undo." });
+    // Copy commits every drop; removing a point here would not remove that object.
+    if (cmd === "Copy" && session.pickedPoints.length >= 2) {
+      return continueOut(cloneSession(session), { logMessage: "Copies are already placed. Finish Copy, then use Undo." });
+    }
     const picked = session.pickedPoints.slice(0, -1).map(copyPt);
     return continueOut(cloneSession(session, picked), { logMessage: "Undo: last point removed." });
   }
