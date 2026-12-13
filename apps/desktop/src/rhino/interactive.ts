@@ -1,3 +1,4 @@
+import { translateCurve } from "./translateCurves";
 import { changeFillet, finishFillet, previewFillet, type FilletEdit } from "./filletCommand";
 import { polarCopyAngles, polarInput, validPolarAngle, validPolarCount } from "./arrayPolarInput";
 // Authentic Rhino 3D point-picking interactive command state machine.
@@ -884,6 +885,10 @@ export function computeInteractivePreview(
       } else {
         for (const m of targetMeshes(session, allMeshes)) {
           out.meshes.push(previewGhostMesh(transformMeshLocal(m, { translate })));
+        }
+        const ids = new Set(session.selectedTargetIds);
+        for (const c of allCurves) {
+          if (c.id && ids.has(c.id)) out.curves.push(translateCurve(c,translate));
         }
       }
       guide(base, cursor);
