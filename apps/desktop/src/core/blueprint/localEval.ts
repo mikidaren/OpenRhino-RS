@@ -4165,18 +4165,17 @@ class BrowserEvaluator {
       }
       case "transform.rotate_z":
         return { geometry: { kind: "Geometry", value: rotateZMesh(this.geometry(node, "geometry"), finiteOr(this.num(node, "angle_deg"), 0), this.vec(node, "center")) } };
-      case "transform.rotate_axis":
-        return {
-          geometry: {
-            kind: "Geometry",
-            value: rotateMeshAxisLocal(
-              this.geometry(node, "geometry"),
-              this.vec(node, "origin"),
-              this.vec(node, "axis"),
-              finiteOr(this.num(node, "angle_deg"), 90),
-            ),
-          },
-        };
+      case "transform.rotate_axis": {
+        const input = this.resolveInput(node, "geometry");
+        const origin = this.vec(node, "origin");
+        const axis = this.vec(node, "axis");
+        const angle = finiteOr(this.num(node, "angle_deg"), 90);
+        if (input.kind === "Curve") {
+          const rotated = rotateCurveAxisLocal(input.value, origin, axis, angle);
+          return { geometry: { kind: "Curve", value: { ...input.value, ...rotated } } };
+        }
+        return { geometry: { kind: "Geometry", value: rotateMeshAxisLocal(pinGeometry(input), origin, axis, angle) } };
+      }
       case "transform.scale":
         return { geometry: { kind: "Geometry", value: scaleMesh(this.geometry(node, "geometry"), this.vec(node, "factor"), this.vec(node, "center")) } };
       case "transform.twist":

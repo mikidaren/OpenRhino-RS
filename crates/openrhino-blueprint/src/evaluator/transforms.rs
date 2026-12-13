@@ -50,12 +50,19 @@ impl<'a> Evaluator<'a> {
                 vec![("geometry".to_string(), PinValue::Geometry(mesh))]
             }
             "transform.rotate_axis" => {
-                let mut mesh = self.in_geometry(node, "geometry");
+                let input = self.resolve_input(node, "geometry");
                 let origin = self.in_vec3(node, "origin");
                 let axis = self.in_vec3(node, "axis");
                 let angle_deg = finite_or(self.in_f64(node, "angle_deg"), 90.0);
-                mesh.rotate_axis(origin, axis, angle_deg);
-                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+                let rotated = match input {
+                    PinValue::Curve(curve) => PinValue::Curve(curve.rotate_axis(origin, axis, angle_deg)),
+                    value => {
+                        let mut mesh = pin_as_mesh(&value).unwrap_or_else(super::empty_mesh);
+                        mesh.rotate_axis(origin, axis, angle_deg);
+                        PinValue::Geometry(mesh)
+                    }
+                };
+                vec![("geometry".to_string(), rotated)]
             }
             "transform.scale" => {
                 let mut mesh = self.in_geometry(node, "geometry");

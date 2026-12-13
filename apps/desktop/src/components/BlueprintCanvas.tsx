@@ -764,7 +764,7 @@ function pinsCompatible(a: PinType, b: PinType): boolean {
 
 /**
  * One wire endpoint for compatibility checks: declared pin type plus the
- * owning node's pin id / kind (needed for the transform.move exception
+ * owning node's pin id / kind (needed for the curve-preserving transform exception
  * below; omitted kinds simply never qualify for it).
  */
 export interface WirePinEndpoint {
@@ -773,16 +773,8 @@ export interface WirePinEndpoint {
   nodeKind?: string | null;
 }
 
-/**
- * transform.move declares its geometry pins (id "geometry", in and out) as
- * Geometry, but at runtime it preserves the actual payload kind: a Curve
- * fed into Move (e.g. from Rectangle) stays a Curve on its output (e.g. to
- * Extrude). So Curve <-> Geometry is compatible only when the Geometry side
- * is exactly that Move geometry pin. Generic Geometry <-> Curve (and list
- * variants) stay incompatible, and every other pair defers to
- * pinsCompatible unchanged. Symmetric in a/b, so dragging from either pin
- * (Curve pin or Move geometry pin) validates the same way.
- */
+/** Only transforms that preserve a single Curve on both runtimes can
+ * bridge Curve and Geometry. Lists and mesh-only operations stay strict. */
 export function pinsCompatibleForWire(a: WirePinEndpoint, b: WirePinEndpoint): boolean {
   if (pinsCompatible(a.pinType, b.pinType)) return true;
   const curveGeometryPair =
@@ -792,7 +784,7 @@ export function pinsCompatibleForWire(a: WirePinEndpoint, b: WirePinEndpoint): b
   const geometryEndpoint = a.pinType === "Geometry" ? a : b;
   return (
     geometryEndpoint.pinId === "geometry" &&
-    geometryEndpoint.nodeKind === "transform.move"
+    (geometryEndpoint.nodeKind === "transform.move" || geometryEndpoint.nodeKind === "transform.rotate_axis")
   );
 }
 
