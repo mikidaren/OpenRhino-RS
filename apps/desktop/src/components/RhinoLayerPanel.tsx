@@ -135,8 +135,6 @@ const SEARCH_ROW_STYLE: CSSProperties = {
   boxSizing: "border-box",
 };
 
-const GRID_TEMPLATE = "14px minmax(0, 1fr) 34px 22px 22px 18px";
-
 export function RhinoLayerPanel({
   layers,
   activeLayer,
@@ -160,6 +158,13 @@ export function RhinoLayerPanel({
   onDeleteLayerState,
 }: RhinoLayerPanelProps) {
   const zh = language === "zh-CN";
+  // Header and rows must reserve the same optional LayIso slot.
+  const layerGrid: CSSProperties = {
+    display: "grid",
+    gridTemplateColumns: `14px minmax(0, 1fr) 34px repeat(${onIsolateLayer ? 3 : 2}, 22px) 28px`,
+    alignItems: "center",
+    gap: onIsolateLayer ? 2 : 4,
+  };
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
   const [newLayerName, setNewLayerName] = useState("");
@@ -597,10 +602,7 @@ export function RhinoLayerPanel({
       <div
         aria-hidden="true"
         style={{
-          display: "grid",
-          gridTemplateColumns: GRID_TEMPLATE,
-          alignItems: "center",
-          gap: 4,
+          ...layerGrid,
           padding: "3px 8px",
           borderBottom: "1px solid #232b36",
           color: "#7d8b9d",
@@ -618,6 +620,7 @@ export function RhinoLayerPanel({
         </span>
         <span style={{ textAlign: "center" }}>{zh ? "对象" : "Count"}</span>
         <span style={{ textAlign: "center" }}>👁</span>
+        {onIsolateLayer && <span style={{ textAlign: "center" }} title={zh ? "隔离图层" : "Isolate layer"}>◎</span>}
         <span style={{ textAlign: "center" }}>🔒</span>
         <span style={{ textAlign: "center" }}>{zh ? "颜色" : "Color"}</span>
       </div>
@@ -638,10 +641,7 @@ export function RhinoLayerPanel({
               role="row"
               aria-selected={isActive}
               style={{
-                display: "grid",
-                gridTemplateColumns: GRID_TEMPLATE,
-                alignItems: "center",
-                gap: 4,
+                ...layerGrid,
                 minHeight: 24,
                 padding: "2px 8px",
                 background: isActive ? "#24304a" : "#1b212b",
