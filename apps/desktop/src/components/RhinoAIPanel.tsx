@@ -909,8 +909,10 @@ export function RhinoAIPanel({
       setMove(receipt);
       setScript([]);
       setPlanSummary(null);
-      setPlanNotes(receipt ? [] : [moveHelp]);
-      setStatus(receipt ? null : moveHelp);
+      setPlanNotes(receipt ? [] : [zh
+        ? "本地移动仅支持一个可编辑的单网格图块。例：将选中图块沿 X 轴移动 5 米。多网格图块请完整选中后用 Move。"
+        : "Local Move supports one editable single-mesh block. Example: Move the selected block 5 m along X. For a multi-mesh block, select all its members and use Move."]);
+      setStatus(null);
       return;
     }
     const requestId = planRequestGate.begin();
