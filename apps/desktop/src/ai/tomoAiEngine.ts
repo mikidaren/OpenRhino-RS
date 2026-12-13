@@ -1,4 +1,4 @@
-import { asksToMove, moveHelp } from "./selectedMove";
+import { asksToMove, moveHelpFor } from "./selectedMove";
 /**
  * TOMO AI Engine (Wave P-4B) — pure TypeScript, no React, no network at import time.
  *
@@ -753,7 +753,8 @@ const INTENTS: ReadonlyArray<readonly [readonly string[], string]> = [
 export function planTomoAiLocal(prompt: string, skills: TomoSkill[] = []): TomoAiPlan {
   const text = (prompt ?? "").trim();
   if (asksToMove(text)) {
-    return { providerUsed:"local", commands:[], summary:moveHelp, notes:[moveHelp] };
+    const help = moveHelpFor(text);
+    return { providerUsed:"local", commands:[], summary:help, notes:[help] };
   }
   const allSkills = [...BUILTIN_TOMO_SKILLS, ...skills];
   const dims = parseTomoDimensions(text);
