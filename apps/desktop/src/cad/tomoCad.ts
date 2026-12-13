@@ -1212,7 +1212,7 @@ export function exportSceneToDxf(
   for (const l of layerArr) layerMeta.set(l.name, l);
 
   const layerNames = new Set<string>(["0"]);
-  for (const l of layerArr) layerNames.add(l.name);
+  if (!selectedOnly) for (const l of layerArr) layerNames.add(l.name);
   for (const c of curveArr) layerNames.add(String((c as any).layer ?? "0"));
   for (const m of meshArr) layerNames.add(String((m as any).layer ?? "0"));
   for (const a of annArr) layerNames.add(String((a as any).layer ?? "0"));
