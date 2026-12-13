@@ -630,6 +630,12 @@ function heatMesh(): TriMeshData {
 }
 
 describe("meshesAndCurvesTo3dmBytes -> parse3dmBytes v2 round-trip", () => {
+  it("distinguishes a Rhino v6 comment block from TOMO exchange", () => {
+    const prefix = new TextEncoder().encode("3D Geometry File Format       60");
+    const native = Uint8Array.of(...prefix, 1, 0, 0, 0, 126, 0, 0, 0, 0, 0, 0, 0);
+    expect(() => importCadFileBytes("model.3dm", native)).toThrow(/Native Rhino 3DM.*DXF.*OBJ/);
+  });
+
   it("emits a VCOL chunk for meshes carrying vertex colors", () => {
     const bytes = meshesAndCurvesTo3dmBytes([heatMesh()], []);
     expect(bytesContain(bytes, "VCOL")).toBe(true);

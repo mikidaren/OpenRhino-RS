@@ -87,7 +87,7 @@ const MENUS: MenuSpec[] = [
       { en: "Export PLY", zh: "导出 PLY", command: "ExportPLY", group: "export" },
       { en: "Export SVG", zh: "导出 SVG", command: "ExportSVG", group: "export" },
       { en: "Export PDF", zh: "导出 PDF", command: "ExportPDF", group: "export" },
-      { en: "Export 3DM", zh: "导出 3DM", command: "Export3DM", group: "export" },
+      { en: "TOMO exchange (not native Rhino 3DM)", zh: "TOMO 交换格式（非 Rhino 原生 3DM）", command: "Export3DM", group: "export" },
       { en: "Import DXF", zh: "导入 DXF", command: "ImportDXF", group: "import" },
       { en: "Import PLY", zh: "导入 PLY", command: "ImportPLY", group: "import" },
       { en: "Import CAD (.dxf / .dwg)…", zh: "导入 CAD (.dxf / .dwg)…", action: "importCad", group: "import" },

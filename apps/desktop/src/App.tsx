@@ -514,6 +514,8 @@ const loadRhino8Module = makeCachedLoader(() => import("./viewport/rhino8"));
 /* App                                                                 */
 /* ------------------------------------------------------------------ */
 
+const tomo3dmLabel = "TOMO 交换格式（非 Rhino 原生 3DM） / TOMO exchange (not native Rhino 3DM)";
+
 export default function App() {
   const [catalog, setCatalog] = useState<NodeSpec[]>([]);
   const [status, setStatus] = useState("Ready — Ctrl+B compiles the blueprint.");
@@ -3668,11 +3670,11 @@ export default function App() {
         }
         log(
           "result",
-          `Exported ${kind.toUpperCase()} → ${path} (${meshes.length} mesh(es), ${curves.length} curve(s)` +
+          `Exported ${kind === "3dm" ? tomo3dmLabel : kind.toUpperCase()} → ${path} (${meshes.length} mesh(es), ${curves.length} curve(s)` +
             `${scope ? (scope.selectedOnly ? ", document selection only" : ", document only, no previews") : selected.length > 0 ? ", selection only" : ""}).`,
         );
       } catch (e) {
-        log("error", `Export ${kind.toUpperCase()} failed: ${e instanceof Error ? e.message : String(e)}`);
+        log("error", `Export ${kind === "3dm" ? tomo3dmLabel : kind.toUpperCase()} failed: ${e instanceof Error ? e.message : String(e)}`);
       }
     },
     [allMeshesNow, log, resolveSelected],
@@ -3681,7 +3683,7 @@ export default function App() {
   /* ---------------- imports ---------------- */
   /** Commit browser-imported meshes + curves (fresh ids/names). */
   const handleImportedGeometry = useCallback(
-    (imported: { meshes: TriMeshData[]; curves: CurveData[] }) => {
+    (imported: { meshes: TriMeshData[]; curves: CurveData[] }, sourceName: string) => {
       if (imported.meshes.length === 0 && imported.curves.length === 0) return;
       const existing = new Set(allMeshesNow().map((m) => m.id));
       const freshMeshes = imported.meshes.map((m, i) => {
@@ -3716,7 +3718,7 @@ export default function App() {
       if (storedCurves.length > 0) lastCurveRef.current = storedCurves[storedCurves.length - 1] ?? null;
       log(
         "result",
-        `Imported ${freshMeshes.length} mesh(es) and ${storedCurves.length} curve(s) into the scene on layer ${activeLayerRef.current}.`,
+        `Imported ${/\.3dm$/i.test(sourceName) ? tomo3dmLabel + ": " : ""}${freshMeshes.length} mesh(es) and ${storedCurves.length} curve(s) into the scene on layer ${activeLayerRef.current}.`,
       );
     },
     [allMeshesNow, commit, log, uniqueCurveName],
@@ -4049,7 +4051,7 @@ export default function App() {
         if (result.meshes.length === 0 && result.curves.length === 0) {
           log(
             "error",
-            `Import: no geometry found in ${file.name}. Supported browser formats: .obj/.stl/.ply/.dxf/.gltf/.glb/.svg/.off/.3dm (STEP/IGES needs the Tauri desktop app).`,
+            `Import: no geometry found in ${file.name}. Supported browser formats: .obj/.stl/.ply/.dxf/.gltf/.glb/.svg/.off/.3dm [${tomo3dmLabel}] (STEP/IGES needs the Tauri desktop app).`,
           );
           return;
         }
@@ -4057,7 +4059,7 @@ export default function App() {
         for (const mesh of result.meshes) {
           if (!mesh.name) mesh.name = stem || "imported";
         }
-        handleImportedGeometry(result);
+        handleImportedGeometry(result, file.name);
       } catch {
         log("error", `Import: failed to read ${file.name}.`);
       }
@@ -4119,7 +4121,7 @@ export default function App() {
           if (result.meshes.length === 0 && result.curves.length === 0) {
             log(
               "error",
-              `Import: no geometry found in dropped file ${file.name}. Supported formats: .obj/.stl/.ply/.dxf/.gltf/.glb/.svg/.off/.3dm.`,
+              `Import: no geometry found in dropped file ${file.name}. Supported formats: .obj/.stl/.ply/.dxf/.gltf/.glb/.svg/.off/.3dm [${tomo3dmLabel}].`,
             );
             continue;
           }
@@ -4127,7 +4129,7 @@ export default function App() {
           for (const mesh of result.meshes) {
             if (!mesh.name) mesh.name = stem || "imported";
           }
-          handleImportedGeometry(result);
+          handleImportedGeometry(result, file.name);
         } catch (err) {
           log(
             "error",

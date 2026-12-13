@@ -1036,8 +1036,8 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "Export3DM", aliases: ["Export3dm"], category: "File",
-    summary: "Export geometry as Rhino .3dm (OpenNURBS v6)",
-    prompt: "Export3DM — choose a .3dm destination",
+    summary: "TOMO 交换格式（非 Rhino 原生 3DM） / TOMO exchange (not native Rhino 3DM)",
+    prompt: "Export3DM — TOMO exchange only, not native Rhino 3DM",
   }),
   c({
     name: "ImportDXF", aliases: ["ImportDxf"], category: "File",
