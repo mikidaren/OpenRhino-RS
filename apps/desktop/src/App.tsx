@@ -69,6 +69,7 @@ import {
 } from "./viewport/cplane";
 import type { CPlaneState } from "./viewport/cplane";
 const NamedViewsPopover = lazy(() => import("./components/NamedViewsPopover"));
+import { DeferredPanel } from "./components/DeferredPanel";
 const RhinoAIPanel = lazy(() => import("./components/RhinoAIPanel"));
 import type { RhinoAIPromptSignal } from "./components/RhinoAIPanel";
 import type { NamedViewBookmark } from "./components/NamedViewsPopover";
@@ -12177,16 +12178,16 @@ export default function App() {
         )}
       </div>
 
-      <Suspense fallback={null}>
-      <RhinoAIPanel
-        open={rhinoAIOpen}
-        onClose={() => setRhinoAIOpen(false)}
-        onRunCommand={runCommand}
-        language={lang}
-        promptSignal={rhinoAISignal}
-        selectedCount={selectedRender.length + selectedCurveIds.length}
-      />
-      </Suspense>
+      <DeferredPanel open={rhinoAIOpen}>
+        <RhinoAIPanel
+          open={rhinoAIOpen}
+          onClose={() => setRhinoAIOpen(false)}
+          onRunCommand={runCommand}
+          language={lang}
+          promptSignal={rhinoAISignal}
+          selectedCount={selectedRender.length + selectedCurveIds.length}
+        />
+      </DeferredPanel>
 
       <Suspense fallback={null}>
       <LayoutSheetView
@@ -12290,16 +12291,16 @@ export default function App() {
         </div>
       )}
 
-      <Suspense fallback={null}>
-      <RhinoOptionsModal
-        open={optionsOpen}
-        initialSection={optionsSection}
-        options={rhinoOptions}
-        onChange={setRhinoOptions}
-        onResetDefaults={() => setRhinoOptions(clone(DEFAULT_RHINO_OPTIONS))}
-        onClose={() => setOptionsOpen(false)}
-      />
-      </Suspense>
+      <DeferredPanel open={optionsOpen}>
+        <RhinoOptionsModal
+          open={optionsOpen}
+          initialSection={optionsSection}
+          options={rhinoOptions}
+          onChange={setRhinoOptions}
+          onResetDefaults={() => setRhinoOptions(clone(DEFAULT_RHINO_OPTIONS))}
+          onClose={() => setOptionsOpen(false)}
+        />
+      </DeferredPanel>
 
       {/* Wave C-1I: native CAD (.dxf/.dwg) picker + layer-picker dialog. */}
       <input
