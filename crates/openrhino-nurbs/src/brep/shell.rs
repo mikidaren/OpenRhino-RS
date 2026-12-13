@@ -1,4 +1,4 @@
-//! Conservative G2 certificate for untrimmed, convex planar quad shells.
+//! Conservative G2 certificate for untrimmed, convex planar polygon shells.
 //! Never infer a watertight boundary from the number of faces or a mesh.
 use super::{BrepFace, BrepSolid, Vec3};
 use std::collections::{BTreeMap, BTreeSet};
@@ -47,10 +47,19 @@ pub(super) fn check(faces: &[BrepFace], tol: f64) -> ShellCheck {
         let s = &f.surface;
         if !f.uv_loops.is_empty()
             || f.loops.len() != 1
-            || (s.degree_u, s.degree_v, s.num_u, s.num_v) != (1, 1, 2, 2)
-            || s.control_points.len() != 4
-            || s.knots_u != [0., 0., 1., 1.]
+            || (s.degree_u, s.degree_v, s.num_v) != (1, 1, 2)
+            || !(2..=513).contains(&s.num_u)
+            || s.control_points.len() != 2 * s.num_u
             || s.knots_v != [0., 0., 1., 1.]
+            || s.knots_u.len() != s.num_u + 2
+            || s.knots_u[..2] != [0., 0.]
+            || s.knots_u[s.num_u..] != [1., 1.]
+            || s.knots_u[1..=s.num_u]
+                .windows(2)
+                .any(|pair| !(pair[1] > pair[0]))
+            || s.control_points
+                .iter()
+                .any(|p| !p.pos.length().is_finite() || p.weight != 1.)
         {
             return unknown(
                 i,
@@ -58,31 +67,48 @@ pub(super) fn check(faces: &[BrepFace], tol: f64) -> ShellCheck {
             );
         }
         let boundary = &f.loops[0];
-        if !boundary.closed || boundary.edges.len() != 4 {
+        let natural = super::boundary_edges(s);
+        if !boundary.closed || boundary.edges.len() != natural.len() {
             return bad(i, None, "missing or open boundary");
         }
-        let corners = [0, 2, 3, 1].map(|j| s.control_points[j].pos);
-        if s.control_points
-            .iter()
-            .any(|p| !p.pos.length().is_finite() || p.weight != 1.)
-        {
-            return unknown(i, "unsupported control point or weight");
-        }
-        let mut ids = [0; 4];
-        for j in 0..4 {
-            let e = &boundary.edges[j];
-            let c = &e.curve;
-            if c.degree != 1
-                || c.control_points.len() != 2
-                || c.closed
-                || c.knots != [0., 0., 1., 1.]
-                || c.control_points.iter().any(|p| p.weight != 1.)
-                || c.control_points[e.reversed as usize].pos != corners[j]
-                || c.control_points[(!e.reversed) as usize].pos != corners[(j + 1) % 4]
-            {
-                return unknown(i, "3D edge differs from natural boundary");
+        for (j, (a, b)) in boundary.edges.iter().zip(&natural).enumerate() {
+            if a.reversed != b.reversed || a.curve != b.curve {
+                return bad(i, Some(j), "3D edge differs from natural boundary");
             }
-            let p = corners[j];
+        }
+        let cp = |u: usize, v: usize| s.control_points[2 * u + v].pos;
+        let (corners, fan_center) = if s.num_u == 2 {
+            // The apex of a bilinear triangle collapses exactly one side.
+            // Do not turn a short but nonzero missing edge into an apex.
+            let q = [cp(0, 0), cp(1, 0), cp(1, 1), cp(0, 1)];
+            let rim: Vec<_> = (0..4)
+                .filter(|&j| q[j] != q[(j + 1) % 4])
+                .map(|j| q[j])
+                .collect();
+            if rim.len() < 3 || natural.len() != rim.len() {
+                return bad(i, None, "collapsed face");
+            }
+            (rim, None)
+        } else {
+            // The pyramid's polygonal cap is one linear fan patch, not a
+            // quad. Cancel its two coincident radial seams, not the rim.
+            let Some(center) = (0..2).find(|&v| (1..s.num_u).all(|u| cp(u, v) == cp(0, v))) else {
+                return unknown(i, "unsupported piecewise bilinear patch");
+            };
+            let mut rim: Vec<_> = (0..s.num_u - 1).map(|u| cp(u, 1 - center)).collect();
+            if rim.len() < 3 || rim[0] != cp(s.num_u - 1, 1 - center) || natural.len() != 3 {
+                return bad(i, None, "open fan seam");
+            }
+            if center == 0 {
+                rim.reverse();
+            }
+            (rim, Some(cp(0, center)))
+        };
+        if points.len() + corners.len() > 4096 {
+            return unknown(i, "shell exceeds vertex budget");
+        }
+        let mut ids = Vec::with_capacity(corners.len());
+        for p in corners {
             let mut id = points.len();
             for (k, &q) in points.iter().enumerate() {
                 if p == q {
@@ -96,9 +122,9 @@ pub(super) fn check(faces: &[BrepFace], tol: f64) -> ShellCheck {
             if id == points.len() {
                 points.push(p);
             }
-            ids[j] = id;
+            ids.push(id);
         }
-        let mut key = ids;
+        let mut key = ids.clone();
         key.sort_unstable();
         if key.windows(2).any(|x| x[0] == x[1]) {
             return bad(i, None, "collapsed face");
@@ -107,17 +133,17 @@ pub(super) fn check(faces: &[BrepFace], tol: f64) -> ShellCheck {
             return bad(i, None, "duplicate face");
         }
         if f.reversed {
-            ids.swap(1, 3);
+            ids[1..].reverse();
         }
-        for j in 0..4 {
-            let (a, b) = (ids[j], ids[(j + 1) % 4]);
-            let edge = if f.reversed { 3 - j } else { j };
+        for j in 0..ids.len() {
+            let (a, b) = (ids[j], ids[(j + 1) % ids.len()]);
+            let edge = if f.reversed { ids.len() - 1 - j } else { j };
             edges
                 .entry((a.min(b), a.max(b)))
                 .or_insert_with(Vec::new)
                 .push((i, edge, a < b));
         }
-        polygons.push(ids);
+        polygons.push((ids, fan_center));
     }
     let mut neighbors = vec![Vec::new(); faces.len()];
     for incidents in edges.values() {
@@ -155,19 +181,29 @@ pub(super) fn check(faces: &[BrepFace], tol: f64) -> ShellCheck {
     // Exact planarity required: a tolerance-sized warp is not a flat quad.
     let origin = points[0];
     let mut six_volume = 0.;
-    for (i, ids) in polygons.iter().enumerate() {
-        let p = ids.map(|id| points[id]);
-        let [a, b, c, d] = p;
-        let n = b.sub(a).cross(c.sub(a));
-        if !n.length().is_finite() || n.length() <= tol * tol || n.dot(d.sub(a)) != 0. {
+    for (i, (ids, center)) in polygons.iter().enumerate() {
+        let p: Vec<_> = ids.iter().map(|&id| points[id]).collect();
+        let a = p[0];
+        let n = p[1].sub(a).cross(p[2].sub(a));
+        if !n.length().is_finite()
+            || n.length() <= tol * tol
+            || p[3..]
+                .iter()
+                .chain(center.iter())
+                .any(|q| n.dot(q.sub(a)) != 0.)
+        {
             return unknown(i, "uncertain planarity or area");
         }
         let unit = n.scale(1. / n.length());
-        for j in 0..4 {
-            let e = p[(j + 1) % 4].sub(p[j]);
-            let next = p[(j + 2) % 4].sub(p[(j + 1) % 4]);
-            if !(unit.dot(e.cross(next)) > tol * e.length()) {
-                return bad(i, Some(j), "folded or degenerate quad");
+        for j in 0..p.len() {
+            let k = (j + 1) % p.len();
+            let e = p[k].sub(p[j]);
+            // Every other vertex must be strictly on the inside. Checking
+            // only consecutive turns can accept self-crossing stars.
+            for (l, q) in p.iter().chain(center.iter()).enumerate() {
+                if l != j && l != k && !(unit.dot(e.cross(q.sub(p[j]))) > tol * e.length()) {
+                    return bad(i, Some(j), "folded or degenerate polygon");
+                }
             }
         }
         for (k, &q) in points.iter().enumerate() {
@@ -175,7 +211,9 @@ pub(super) fn check(faces: &[BrepFace], tol: f64) -> ShellCheck {
                 return unknown(i, "cannot certify convex outward orientation");
             }
         }
-        six_volume += a.sub(origin).dot(n.add(c.sub(a).cross(d.sub(a))));
+        for pair in p[1..].windows(2) {
+            six_volume += a.sub(origin).dot(pair[0].sub(a).cross(pair[1].sub(a)));
+        }
     }
     if !six_volume.is_finite() || six_volume <= 0. {
         return unknown(0, "unstable volume");
@@ -298,5 +336,36 @@ mod g2 {
         let mut solid = block(0.);
         solid.faces.pop();
         assert!(solid.closed && solid.volume().is_nan());
+    }
+
+    #[test]
+    fn natural_apex_is_not_a_missing_quad_edge() {
+        let apex =
+            crate::surface_ops_r6::nurbs_pyramid(Vec3::zero(), 4, 2f64.sqrt(), 3., 0.).unwrap();
+        let Valid { volume } = apex.check_shell(1e-9) else {
+            panic!("{:?}", apex.check_shell(1e-9))
+        };
+        assert!((volume - 4.).abs() < 1e-12);
+        assert!(BrepSolid::join(apex.faces.clone(), "pyramid").closed);
+        for missing in [0, 4] {
+            let mut open = apex.clone();
+            open.faces.remove(missing);
+            assert!(open.closed);
+            assert!(matches!(
+                open.check_shell(1e-9),
+                Invalid {
+                    reason: "naked edge",
+                    ..
+                }
+            ));
+            assert!(open.volume().is_nan());
+            assert!(crate::brep_analysis::brep_mass_properties(&open, 4, 4)
+                .volume
+                .is_nan());
+        }
+        let mut damaged = block(0.);
+        damaged.faces[0].loops[0].edges.pop();
+        assert!(matches!(damaged.check_shell(1e-9), Invalid { face: 0, .. }));
+        assert!(damaged.volume().is_nan());
     }
 }
