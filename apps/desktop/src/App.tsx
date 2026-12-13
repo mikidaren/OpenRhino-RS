@@ -4390,7 +4390,6 @@ export default function App() {
         RemoveCrease: removeCreaseR7,
         Slide: slideSubDR7,
         SoftTransform: softTransformR7,
-        Stitch: stitchSubDR7,
         SubDCrease: creaseSubDR7,
         SubDDisplayToggle: toggleSubDDisplayR7,
         ToSubD: toSubDR7,
@@ -4474,7 +4473,7 @@ export default function App() {
         log("info", `${name}: the native SubD workflow is not implemented yet; geometry was not changed.`);
         return;
       }
-      if (hasNativeSelection && ["Move","Copy","Rotate","Scale","Mirror","PushPull","Inset","ExtrudeSubD","Stitch"].includes(name)) {
+      if (hasNativeSelection && ["Move","Copy","Rotate","Scale","Mirror","PushPull","Inset","ExtrudeSubD"].includes(name)) {
         log("info", `${name}: this SubD component workflow is not wired yet. No geometry changed.`);
         return;
       }
@@ -4488,7 +4487,7 @@ export default function App() {
         const forbidden=new Set([...lockedMeshIdsRef.current,...hiddenMeshIdsRef.current,...deletedMeshIdsRef.current]);
         const entries=nativeSubDSelectionRef.current.filter(p=>p.controlComponent?.kind===need &&
           live.has(p.meshId) && !forbidden.has(p.meshId) && subdCagesRef.current.has(p.meshId));
-        if ((name==="Slide" || name==="InsertEdge") && (entries.length!==nativeSubDSelectionRef.current.length || subObjectRef.current)) {
+        if ((name==="Slide" || name==="InsertEdge" || name==="Stitch") && (entries.length!==nativeSubDSelectionRef.current.length || subObjectRef.current)) {
           log("info",name+": only visible, unlocked authored SubD control edges are supported."); return;
         }
         if(!entries.length) {
@@ -4527,7 +4526,7 @@ export default function App() {
             return;
           }
           if (!edit.ok) { log("info", edit.message); return; }
-          if ((name==="Slide" || name==="InsertEdge") && (picks!==nativeSubDSelectionRef.current || snapshot!==sceneMeshesRef.current ||
+          if ((name==="Slide" || name==="InsertEdge" || name==="Stitch") && (picks!==nativeSubDSelectionRef.current || snapshot!==sceneMeshesRef.current ||
               entries.some(p=>!liveChainCage(p.meshId)))) {
             log("info",name+": selection or scene changed. Select again."); return;
           }
@@ -4565,7 +4564,8 @@ export default function App() {
           pushHistory();subdCagesRef.current=nextCages;
           commit({sceneMeshes:next,selectedMeshIds:selectedMeshIdsRef.current.filter(id=>!touched.has(id)||nextCages.has(id))},false);
           syncNativeSubDSelection(edit.postSelection ?? []);
-          log("result", `${name}: updated ${changed} SubD component(s).`);
+          log("result", name==="Stitch" ? "Stitch: joined two SubDs along one shared control edge." :
+            `${name}: updated ${changed} SubD component(s).`);
         } catch(error) {
           log("error", `${name}: ${error instanceof Error?error.message:String(error)}`);
         }
@@ -5976,32 +5976,6 @@ export default function App() {
           (c) => insertSubDEdgeR7(c, faceIndex),
           (c) => `InsertEdge: split a face of ${c.name} with a new edge (${c.vertices.length} cage verts, ${c.faces.length} faces).`,
         );
-        return;
-      }
-      if (name === "Stitch") {
-        const tol = num(["Tolerance"], 0.0001);
-        const selected = selectedSubDEntries();
-        if (selected.length >= 2) {
-          const first = selected[0] as { id: string; cage: SubDCage };
-          const rest = selected.slice(1);
-          const stitched = stitchSubDR7(selected.map((e) => cloneSubDCage(e.cage)), tol);
-          stitched.name = first.cage.name;
-          stitched.layer = first.cage.layer;
-          pushHistory();
-          for (const entry of rest) subdCagesRef.current.delete(entry.id);
-          commitSubDEntries([{ id: first.id, cage: stitched }], false);
-          commit({
-            sceneMeshes: sceneMeshesRef.current.filter((m) => !rest.some((e) => e.id === m.id)),
-            selectedMeshIds: [first.id],
-          }, false);
-          log("result", `Stitch: welded ${selected.length} SubD objects into ${first.cage.name} (tolerance ${tol}).`);
-        } else {
-          applyToSubD(
-            name,
-            (c) => stitchSubDR7(c, tol),
-            (c) => `Stitch: welded coincident vertices of ${c.name} (tolerance ${tol}, ${c.vertices.length} verts).`,
-          );
-        }
         return;
       }
       if (name === "Reflect") {

@@ -2,7 +2,7 @@ import type { SubDCage } from "../core/geometry/subd";
 import type { RhinoUnitSystem, SubDComponent, SubObjectSelection, TriMeshData } from "../types/blueprint";
 import { findOptString } from "./sceneHelpers";
 
-type Edit = "Slide" | "CreaseSubDEdge" | "SubDCrease" | "Crease" | "RemoveCrease" | "InsertEdge" | "Bridge" | "DeleteFaces" | "Delete" | "Fill";
+type Edit = "Stitch" | "Slide" | "CreaseSubDEdge" | "SubDCrease" | "Crease" | "RemoveCrease" | "InsertEdge" | "Bridge" | "DeleteFaces" | "Delete" | "Fill";
 type ComponentPick = Pick<SubObjectSelection, "meshId" | "controlComponent">;
 type Edge = [number, number];
 type CreatedSubD = {
@@ -14,7 +14,7 @@ type EditResult =
   | { ok: true; nextCages: Map<string, SubDCage>; touched: Set<string>; changed: number; created?: CreatedSubD; postSelection?: SubObjectSelection[] };
 
 export function isNativeSubDEdit(name: string): name is Edit {
-  return name === "Slide" || isSoftCreaseEdit(name) || name === "Crease" || name === "RemoveCrease" || name === "InsertEdge" ||
+  return name === "Stitch" || name === "Slide" || isSoftCreaseEdit(name) || name === "Crease" || name === "RemoveCrease" || name === "InsertEdge" ||
     name === "Bridge" || name === "DeleteFaces" || name === "Delete" || name === "Fill";
 }
 
@@ -115,6 +115,23 @@ export async function stageNativeSubDEdit(
     if (controlComponent?.kind !== (deleting ? "face" : "edge")) throw Error("Invalid SubD control selection.");
     if (!grouped.has(meshId)) grouped.set(meshId, []);
     grouped.get(meshId)!.push(controlComponent);
+  }
+  if (name === "Stitch") {
+    const [a,b]=entries;
+    if (entries.length!==2 || grouped.size!==2 || a?.controlComponent?.kind!=="edge" || b?.controlComponent?.kind!=="edge" ||
+        Object.keys(options).some(k=>k.toLowerCase()!=="location"))
+      return {ok:false,message:"Stitch: select one naked control edge on each of two SubDs. Location=Average, First or Second."};
+    const side=(meshId:string,edge:Edge)=>{
+      const cage=cages.get(meshId),mesh=sceneMeshes?.find(m=>m.id===meshId);
+      if(!cage || (sceneMeshes&&!mesh)) throw Error("Missing SubD.");
+      return {cage,edge,mesh};
+    };
+    const {stitchSubDPair}=await import("../core/geometry/subdStitchPair");
+    const cage=stitchSubDPair(side(a.meshId,a.controlComponent.vertices),side(b.meshId,b.controlComponent.vertices),option(["Location"],"average"));
+    const nextCages=new Map(cages);
+    nextCages.set(a.meshId,cage);
+    nextCages.delete(b.meshId);
+    return {ok:true,nextCages,touched:new Set(grouped.keys()),changed:2};
   }
   if (name === "Slide" && grouped.size !== 1) {
     return {ok:false,message:"Slide: select a single SubD control edge or loop on one cage."};
