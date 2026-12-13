@@ -31,3 +31,20 @@ it("exposes the two visible shafts in Top/Front/Right after switching cameras",(
     expect(g.pick(0,-44)?.kind).toBe("move");
   }
 });
+
+it("picks Top at its rendered scale and plane after Right drew the final quad pane", () => {
+  const top = new OrthographicCamera(-400,400,300,-300,.1,5000);
+  top.position.z = 1000;
+  const g = probe(top);
+  const right = top.clone();
+  right.position.set(1000,0,0);
+  right.up.set(0,0,1);
+  right.lookAt(0,0,0);
+  right.zoom = 2;
+  right.updateProjectionMatrix();
+  right.updateMatrixWorld(true);
+  g.update(right);
+  expect(g.pick(79,0)).toMatchObject({kind:"move",axisIndex:0});
+  g.update(right);
+  expect(g.pick(32,-32)?.kind).toBe("plane");
+});

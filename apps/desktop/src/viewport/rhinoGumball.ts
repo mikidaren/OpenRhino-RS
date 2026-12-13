@@ -520,11 +520,11 @@ export class RhinoGumball {
     this.root.scale.setScalar(Math.max(extent, 0.05) * 0.14 * this.sizeMultiplier);
     this.root.visible = this.enabled;
     this.extrudeGroup.visible = this.canExtrude && this.enabled;
-    this.root.updateMatrixWorld(true);
     /* Camera-facing ring dot + extrude ball billboards (local = root⁻¹ · cam). */
     this._q1.copy(this.root.quaternion).invert();
     this.centerBillboard.quaternion.copy(this._q1).multiply(camera.quaternion);
     this.extrudeBillboard.quaternion.copy(this._q1).multiply(camera.quaternion);
+    this.root.updateMatrixWorld(true);
   }
 
   /* ---- picking ---- */
@@ -534,7 +534,9 @@ export class RhinoGumball {
     const camera = this.opts.getCamera();
     const ndc = this.opts.toNdc(clientX, clientY);
     if (!camera || !ndc) return null;
-    this.root.updateMatrixWorld(true);
+    // In 4View the last pane drawn need not own this ray. Rebase the
+    // shared handle scale, billboards and hit masks for the same pane as NDC.
+    this.update(camera);
     this.raycaster.setFromCamera(ndc, camera);
     this.pickHits.length = 0;
     const hits = this.raycaster.intersectObjects(targets ?? this.hitTargets, false, this.pickHits);
