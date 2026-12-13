@@ -20,6 +20,7 @@ export interface TomoAiProviderConfig {
   baseUrl: string;
   model: string;
   apiKey: string;
+  accountId?: string;
 }
 
 export interface TomoSkill {
@@ -117,7 +118,7 @@ function safeLocalStorage(): Storage | null {
 }
 
 function isProviderId(value: unknown): value is TomoAiProviderId {
-  return typeof value === "string" && value in TOMO_AI_PROVIDERS;
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(TOMO_AI_PROVIDERS,value);
 }
 
 /** Default config for a provider (empty API key). */
@@ -131,48 +132,76 @@ export function defaultTomoAiConfig(provider: TomoAiProviderId = "local"): TomoA
   };
 }
 
-/**
- * Loads the saved BYOK config, or the local default. Keys are kept in
- * `localStorage` only and are never embedded into URLs or log lines.
- */
+/** Only persist non-secret preferences. Reject URL-embedded credentials,
+ * query tokens and fragments, and permit HTTP only for loopback gateways. */
+function destination(raw: string): string {
+  try {
+    const url = new URL(raw);
+    if (url.username || url.password || url.search || url.hash) return "";
+    const loopback = ["localhost","127.0.0.1","[::1]"].includes(url.hostname);
+    if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) return "";
+    return url.origin + url.pathname.replace(/\/+$/, "");
+  } catch { return ""; }
+}
+
+function preferences(cfg: TomoAiProviderConfig) {
+  const meta = TOMO_AI_PROVIDERS[cfg.provider];
+  return {
+    provider: cfg.provider,
+    baseUrl: destination(cfg.baseUrl) || meta.defaultBaseUrl,
+    model: cfg.model.trim() || meta.defaultModel,
+  };
+}
+
 export function loadTomoAiConfig(): TomoAiProviderConfig {
   const ls = safeLocalStorage();
-  const fallback = defaultTomoAiConfig("local");
+  const fallback = defaultTomoAiConfig();
   if (!ls) return fallback;
   try {
     const raw = ls.getItem(TOMO_AI_CONFIG_STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<TomoAiProviderConfig> | null;
     if (!parsed || typeof parsed !== "object") return fallback;
-    const provider = isProviderId(parsed.provider) ? parsed.provider : "local";
-    const meta = TOMO_AI_PROVIDERS[provider];
-    return {
-      provider,
-      baseUrl: typeof parsed.baseUrl === "string" && parsed.baseUrl ? parsed.baseUrl : meta.defaultBaseUrl,
-      model: typeof parsed.model === "string" && parsed.model ? parsed.model : meta.defaultModel,
-      apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : "",
-    };
-  } catch {
-    return fallback;
-  }
+    const cfg = defaultTomoAiConfig(isProviderId(parsed.provider) ? parsed.provider : "local");
+    if (typeof parsed.baseUrl === "string") cfg.baseUrl = parsed.baseUrl;
+    if (typeof parsed.model === "string") cfg.model = parsed.model;
+    const safe = preferences(cfg);
+    const clean = JSON.stringify(safe);
+    if (clean !== raw) {
+      try { ls.setItem(TOMO_AI_CONFIG_STORAGE_KEY,clean); }
+      catch { ls.removeItem(TOMO_AI_CONFIG_STORAGE_KEY); }
+    }
+    return {...safe,apiKey:""};
+  } catch { return fallback; }
 }
 
-/** Saves the BYOK config to `localStorage` when available (silently no-ops in Node). */
 export function saveTomoAiConfig(cfg: TomoAiProviderConfig): void {
-  const ls = safeLocalStorage();
-  if (!ls) return;
   try {
-    const meta = TOMO_AI_PROVIDERS[cfg.provider];
-    const sanitized: TomoAiProviderConfig = {
-      provider: cfg.provider,
-      baseUrl: (cfg.baseUrl || meta.defaultBaseUrl).trim().replace(/\/+$/, ""),
-      model: (cfg.model || meta.defaultModel).trim(),
-      apiKey: cfg.apiKey.trim(),
-    };
-    ls.setItem(TOMO_AI_CONFIG_STORAGE_KEY, JSON.stringify(sanitized));
-  } catch {
-    /* quota / privacy mode: keep the in-memory value only */
-  }
+    safeLocalStorage()?.setItem(TOMO_AI_CONFIG_STORAGE_KEY,JSON.stringify(preferences(cfg)));
+  } catch { /* Storage unavailable. Never fall back to serializing the session. */ }
+}
+
+// A spread, deserialized config or in-place retarget cannot convey authority.
+// No provider account selector exists today: replacing a key changes account.
+// Hosts with an account selector must send accountId changes through this gate.
+const sessions = new WeakMap<TomoAiProviderConfig, TomoAiProviderConfig>();
+function bound(cfg: TomoAiProviderConfig) {
+  const saved = sessions.get(cfg);
+  return !!saved && saved.provider === cfg.provider && saved.accountId === cfg.accountId &&
+    saved.baseUrl === cfg.baseUrl && saved.apiKey === cfg.apiKey;
+}
+
+type Change = {provider:TomoAiProviderId} | {baseUrl:string} | {accountId:string} | {apiKey:string} | {model:string};
+export function changeTomoAiConfig(prev:TomoAiProviderConfig, change:Change): TomoAiProviderConfig {
+  const rejectOld = !bound(prev);
+  sessions.delete(prev);
+  if ("provider" in change) return defaultTomoAiConfig(change.provider);
+  if ("baseUrl" in change) return {...prev,baseUrl:change.baseUrl,apiKey:""};
+  if ("accountId" in change) return {...prev,accountId:change.accountId,apiKey:""};
+  const next = "apiKey" in change ? {...prev,apiKey:change.apiKey}
+    : {...prev,model:change.model,apiKey:rejectOld ? "" : prev.apiKey};
+  if (next.apiKey) sessions.set(next,{...next});
+  return next;
 }
 
 // ---------------------------------------------------------------------------
@@ -824,22 +853,6 @@ Rules:
 - Available commands include: Rectangle, Circle, Arc, Polygon, Polyline, Extrude, PushPull, Move, Rotate, Scale, Mirror, Copy, Array, BooleanUnion, BooleanDifference, Sphere, Box, Cylinder, Cone, Torus, Make2D, Area, Volume, SetDisplayMode (Wireframe|Shaded|Concept|Rendered|Ghosted), ZoomExtents, and built-in commands TodMasterplan, TowerCorePlan, KineticOrigamiFacade, SolarCourtyard, FunicularVault, ConcertHall, TransitConcourse.
 - Keep the plan buildable in under ~15 commands. No prose outside comments.`;
 
-function buildUserMessage(prompt: string, skills: TomoSkill[], sceneSummary?: string): string {
-  const matched = matchTriggers(prompt, skills);
-  const parts = [`User request: ${prompt}`];
-  if (matched) {
-    parts.push(`Matched SKILL.md: ${matched.name} (${matched.titleZh} / ${matched.titleEn})`);
-    if (matched.descriptionZh || matched.descriptionEn) {
-      parts.push(`Description: ${matched.descriptionZh || matched.descriptionEn}`);
-    }
-    if (matched.instructions) parts.push(`Skill instructions:\n${matched.instructions}`);
-    if (matched.commands.length) parts.push(`Skill reference commands:\n${matched.commands.join("\n")}`);
-  }
-  if (sceneSummary) parts.push(`Current scene: ${sceneSummary}`);
-  parts.push("Return the command lines now.");
-  return parts.join("\n\n");
-}
-
 function extractCommands(text: string): string[] {
   const commands: string[] = [];
   const fence = /```[^\n`]*\n([\s\S]*?)```/g;
@@ -866,16 +879,6 @@ function pushCommandLines(block: string, commands: string[]): void {
   }
 }
 
-async function readErrorMessage(res: Response): Promise<string> {
-  try {
-    const body = await res.text();
-    const trimmed = body.trim().slice(0, 240);
-    return trimmed ? `${res.status} ${res.statusText} — ${trimmed}` : `${res.status} ${res.statusText}`;
-  } catch {
-    return `${res.status} ${res.statusText}`;
-  }
-}
-
 async function callOpenAiCompatible(
   config: TomoAiProviderConfig,
   system: string,
@@ -884,7 +887,7 @@ async function callOpenAiCompatible(
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
   const res = await fetch(`${config.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
-    method: "POST",
+    method: "POST", redirect:"error", credentials:"omit", referrerPolicy:"no-referrer",
     headers,
     body: JSON.stringify({
       model: config.model,
@@ -895,7 +898,7 @@ async function callOpenAiCompatible(
       ],
     }),
   });
-  if (!res.ok) throw new Error(await readErrorMessage(res));
+  if (!res.ok) throw new Error("provider unavailable");
   const data = (await res.json()) as {
     choices?: Array<{ message?: { content?: string | null } }>;
   };
@@ -909,7 +912,7 @@ async function callGemini(config: TomoAiProviderConfig, system: string, user: st
   const model = config.model.replace(/^models\//, "");
   // The key travels in a header, never in the URL.
   const res = await fetch(`${base}/models/${encodeURIComponent(model)}:generateContent`, {
-    method: "POST",
+    method: "POST", redirect:"error", credentials:"omit", referrerPolicy:"no-referrer",
     headers: {
       "Content-Type": "application/json",
       "x-goog-api-key": config.apiKey,
@@ -920,7 +923,7 @@ async function callGemini(config: TomoAiProviderConfig, system: string, user: st
       generationConfig: { temperature: 0.2 },
     }),
   });
-  if (!res.ok) throw new Error(await readErrorMessage(res));
+  if (!res.ok) throw new Error("provider unavailable");
   const data = (await res.json()) as {
     candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
   };
@@ -931,7 +934,7 @@ async function callGemini(config: TomoAiProviderConfig, system: string, user: st
 
 async function callAnthropic(config: TomoAiProviderConfig, system: string, user: string): Promise<string> {
   const res = await fetch(`${config.baseUrl.replace(/\/+$/, "")}/v1/messages`, {
-    method: "POST",
+    method: "POST", redirect:"error", credentials:"omit", referrerPolicy:"no-referrer",
     headers: {
       "Content-Type": "application/json",
       "x-api-key": config.apiKey,
@@ -945,7 +948,7 @@ async function callAnthropic(config: TomoAiProviderConfig, system: string, user:
       messages: [{ role: "user", content: user }],
     }),
   });
-  if (!res.ok) throw new Error(await readErrorMessage(res));
+  if (!res.ok) throw new Error("provider unavailable");
   const data = (await res.json()) as { content?: Array<{ type?: string; text?: string }> };
   const text = (data.content ?? [])
     .filter((block) => block.type === "text")
@@ -965,7 +968,8 @@ export async function generateTomoAiPlan(
   prompt: string,
   config: TomoAiProviderConfig,
   skills: TomoSkill[] = [],
-  sceneSummary?: string,
+  _sceneSummary?: string,
+  approve?: (recipient:string) => boolean,
 ): Promise<TomoAiPlan> {
   const provider = config.provider;
   const meta = TOMO_AI_PROVIDERS[provider];
@@ -981,13 +985,19 @@ export async function generateTomoAiPlan(
   }
 
   const allSkills = [...BUILTIN_TOMO_SKILLS, ...skills];
-  const user = buildUserMessage(prompt, allSkills, sceneSummary);
+  const target = destination(config.baseUrl);
+  if (!target || (config.apiKey && !bound(config))) return local;
+  const request = {...config,baseUrl:target,apiKey:config.apiKey.trim()};
+  if (!approve?.(target) || (request.apiKey && !bound(config))) return local;
+  const user = "User request: " + prompt;
+
   try {
     let text: string;
-    if (provider === "gemini") text = await callGemini(config, SYSTEM_PROMPT, user);
-    else if (provider === "anthropic") text = await callAnthropic(config, SYSTEM_PROMPT, user);
-    else text = await callOpenAiCompatible(config, SYSTEM_PROMPT, user);
+    if (provider === "gemini") text = await callGemini(request, SYSTEM_PROMPT, user);
+    else if (provider === "anthropic") text = await callAnthropic(request, SYSTEM_PROMPT, user);
+    else text = await callOpenAiCompatible(request, SYSTEM_PROMPT, user);
 
+    if (request.apiKey && !bound(config)) return local;
     const commands = extractCommands(text);
     if (!commands.length) throw new Error("no executable command lines found in the response");
     const matched = matchTriggers(prompt, allSkills);
@@ -998,13 +1008,12 @@ export async function generateTomoAiPlan(
       commands,
       notes: ["Generated by the live provider; review before running."],
     };
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
+  } catch {
     return {
       ...local,
       providerUsed: provider,
       usedFallback: true,
-      notes: [...local.notes, `${meta.labelZh}: ${reason} — fell back to the local planner.`],
+      notes: [...local.notes, `${meta.labelZh}: request failed — fell back to the local planner.`],
     };
   }
 }
