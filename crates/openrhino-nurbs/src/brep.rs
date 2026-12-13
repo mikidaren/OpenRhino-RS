@@ -12,6 +12,8 @@ use crate::surface::NurbsSurface;
 use crate::{NurbsError, NurbsResult};
 use openrhino_geom::{BoundingBox, Plane, TriMesh, Vec3};
 use serde::{Deserialize, Serialize};
+mod shell;
+pub use shell::ShellCheck;
 
 /// One directed edge of a face loop, wrapping a NURBS curve.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1576,10 +1578,9 @@ impl BrepSolid {
         }
     }
 
-    /// Joins existing faces into a named solid.  Four or more faces
-    /// are treated as a closed shell.
+    /// Only set closed when the boundary is certified; see check_shell for diagnostics.
     pub fn join(faces: Vec<BrepFace>, name: impl Into<String>) -> Self {
-        let closed = faces.len() >= 4;
+        let closed = matches!(shell::check(&faces, 1e-9), ShellCheck::Valid { .. });
         Self {
             name: name.into(),
             faces,
@@ -1801,10 +1802,18 @@ impl BrepSolid {
         )
     }
 
-    /// Signed enclosed volume of a tessellation (positive when the
-    /// faces wind outwards).  Convenience helper beyond the frozen
-    /// method list.
+    /// Signed volume; NaN for open joins and proven invalid shells.
+    /// Legacy analytic constructors can still return a tessellation
+    /// estimate. For quantities, require `check_shell` to return Valid.
     pub fn volume(&self) -> f64 {
+        if !self.closed {
+            return f64::NAN;
+        }
+        match self.check_shell(1e-9) {
+            ShellCheck::Valid { volume } => return volume,
+            ShellCheck::Invalid { .. } => return f64::NAN,
+            ShellCheck::Unknown { .. } => {}
+        }
         let mesh = self.tessellate(24, 24);
         let mut volume = 0.0;
         for tri in mesh.indices.chunks_exact(3) {
