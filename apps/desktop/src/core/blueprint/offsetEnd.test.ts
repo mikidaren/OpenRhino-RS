@@ -1,0 +1,33 @@
+import { expect, it } from "vitest";
+import { evaluateV9Node } from "./v9Eval";
+
+function offset(xy: number[][], d: number) {
+  const points = xy.map(([x,y]) => ({x,y,z:3}));
+  const pin = evaluateV9Node("curve.offset_2d_miter", {
+    curve: { kind:"Curve", value:{kind:"Polyline",points,closed:false} },
+    distance: {kind:"Float",value:d},
+  })?.curve;
+  if (pin?.kind !== "Curve") throw Error("expected one curve");
+  expect(pin.value.closed).toBe(false);
+  return pin.value.points;
+}
+
+it("offsets each open tip by the signed XY normal only",()=>{
+  for (const d of [.25,-.25]) {
+    const points=offset([[0,0],[-3,-4]],d);
+    expect(points).toHaveLength(2);
+    points.forEach((p,i)=>{
+      expect(p.x).toBeCloseTo(-3*i+.8*d,12);
+      expect(p.y).toBeCloseTo(-4*i-.6*d,12);
+      expect(p.z).toBe(3);
+    });
+  }
+});
+
+it("keeps the inner miter and ignores consecutive duplicate endpoints",()=>{
+  for (const d of [.25,-.25]) {
+    expect(offset([[1,2],[1,2],[1,6],[4,6],[4,6]],d)).toEqual([
+      {x:1-d,y:2,z:3},{x:1-d,y:6+d,z:3},{x:4,y:6+d,z:3}
+    ]);
+  }
+});

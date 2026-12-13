@@ -2646,9 +2646,17 @@ function offset2DMiterCurve(curve: CurveData, distanceIn: number, miterLimitIn: 
   if (curve.closed) {
     for (let i = 0; i < n; i += 1) joinAt(i);
   } else {
-    joinAt(0);
+    // An open end has one incident edge, not a miter against a synthetic +X edge.
+    const endAt = (i: number, edge: number): void => {
+      const p = vertexAt(i);
+      const [dx, dy] = subPt(vertexAt(edge + 1), vertexAt(edge));
+      const length = Math.hypot(dx, dy);
+      if (length <= 1e-12) { pushPt(p); return; }
+      pushPt([p[0] - dy / length * effective, p[1] + dx / length * effective, p[2]]);
+    };
+    endAt(0, 0);
     for (let i = 1; i < n - 1; i += 1) joinAt(i);
-    joinAt(n - 1);
+    endAt(n - 1, n - 2);
   }
   return { points: out.map(toVec3), closed: curve.closed, kind: "Polyline" };
 }
