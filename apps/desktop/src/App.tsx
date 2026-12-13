@@ -3924,6 +3924,7 @@ export default function App() {
       setSelectedNodeId(null);
       setActivePrompt(null);
       const view = example && nextNamedViews[0];
+      let ready = Boolean(view);
       if (view) {
         setLayoutMode("viewport");
         setViewportLayout("single");
@@ -3935,7 +3936,8 @@ export default function App() {
       } else {
         const compileRes = await compileGraph();
         if (compileRes.state === "superseded") return true;
-        if (compileRes.state === "ready") setFitSignal((s) => s + 1);
+        ready = compileRes.state === "ready";
+        if (ready) setFitSignal((s) => s + 1);
       }
       const migratedNote = res.migratedFromV1 ? " (migrated from v1 .blueprint.json)" : "";
       log(
@@ -3943,51 +3945,62 @@ export default function App() {
         `Opened project “${p.name}”${sourceName ? ` (${sourceName})` : ""}${migratedNote} — ` +
           `${p.meshes.length} meshes, ${p.curves.length} curves, ${p.blueprint.nodes.length} blueprint nodes.`,
       );
-      if (compileRes.state === "ready") setStatus(`Opened project “${p.name}”.`);
+      if (ready) setStatus(`Opened project “${p.name}”.`);
       return true;
     },
     [commit, compileGraph, log, replaceResult, setRhinoOptions],
   );
 
-  // Load into a pristine workspace only. An existing web project keeps its own tab and undo stack.
-  const loadingIceHall = useRef(false);
-  const openIceHall = useCallback(async (allowNewTab = true) => {
-    if (loadingIceHall.current) return;
+  // Keep open work intact. A web example opens in a new tab when needed.
+  const loadingExample = useRef(false);
+  const openBuiltInExample = useCallback(async (example: "songhua" | "harbin-opera", allowNewTab = true) => {
+    if (loadingExample.current) return;
     const occupied = () => graphRef.current !== EMPTY_GRAPH || layersRef.current !== DEFAULT_LAYERS ||
       sceneMeshesRef.current.length || sceneCurvesRef.current.length || pastRef.current.length ||
       futureRef.current.length || annotationsRef.current.length || sceneLightsRef.current.length ||
       blocksRef.current.length || interactiveSessionRef.current;
-    if (occupied() && !isTauri && allowNewTab) {
-      const url = new URL(window.location.href);
-      url.hash = "songhua";
-      window.open(url.href, "_blank", "noopener");
+    if (occupied()) {
+      if (!isTauri && allowNewTab) {
+        const url = new URL(window.location.href);
+        url.hash = example;
+        window.open(url.href, "_blank", "noopener");
+      } else {
+        log("info", lang === "zh-CN" ? "已保留当前工程，请在空白窗口打开案例。" : "Open the example in a blank window. Your project has been kept.");
+      }
       return;
     }
-    loadingIceHall.current = true;
+    loadingExample.current = true;
     try {
-      const { createIceHall } = await import("./examples/songhuaIceHall");
+      const create = example === "harbin-opera"
+        ? (await import("./examples/harbinOperaHouse")).createHarbinOperaHouse
+        : (await import("./examples/songhuaIceHall")).createIceHall;
       // Recheck after loading so edits made while the chunk was in flight are preserved.
       if (occupied()) {
         log("info", lang === "zh-CN" ? "已保留当前工程，请在空白窗口打开案例。" : "Open the example in a blank window. Your project has been kept.");
         return;
       }
-      await applyOpenRhinoProject(createIceHall());
-      log("info", lang === "zh-CN"
-        ? "雪汀冰场 · Full 全馆，Frame 结构，Coord + 命名视图 06 查风管碰撞。视图 04 改导向板。"
-        : "Ice Hall · Full for envelope, Frame for structure. Coord + named view 06 for duct clash, view 04 for signs.");
+      if (!(await applyOpenRhinoProject(create()))) return;
+      log("info", example === "harbin-opera"
+        ? (lang === "zh-CN"
+          ? "哈尔滨大剧院 · 原创概念模型，非实测复刻。命名视图看双厅、广场和入口。"
+          : "Harbin Opera House · original concept study, not a surveyed replica. Use Named Views for the halls, plaza and entry.")
+        : (lang === "zh-CN"
+          ? "雪汀冰场 · Full 全馆，Frame 结构，Coord + 命名视图 06 查风管碰撞。视图 04 改导向板。"
+          : "Ice Hall · Full for envelope, Frame for structure. Coord + named view 06 for duct clash, view 04 for signs."));
     } catch (error) {
-      log("error", error instanceof Error ? error.message : "Songhua Ice Hall could not open.");
+      log("error", error instanceof Error ? error.message : (lang === "zh-CN" ? "无法打开工程案例。" : "Could not open the example."));
     } finally {
-      loadingIceHall.current = false;
+      loadingExample.current = false;
     }
   }, [applyOpenRhinoProject, isTauri, lang, log]);
 
-  const initialExample = useRef(window.location.hash === "#songhua");
+  const initialExample = useRef(window.location.hash);
   useEffect(() => {
-    if (!initialExample.current) return;
-    initialExample.current = false;
-    void openIceHall(false);
-  }, [openIceHall]);
+    const hash = initialExample.current;
+    initialExample.current = "";
+    if (hash === "#songhua") void openBuiltInExample("songhua", false);
+    if (hash === "#harbin-opera") void openBuiltInExample("harbin-opera", false);
+  }, [openBuiltInExample]);
 
   const triggerOpenProject = useCallback(() => {
     projectFileInputRef.current?.click();
@@ -10880,7 +10893,8 @@ export default function App() {
           setOptionsOpen(true);
         }}
         onOpenShortcuts={() => setShortcutsOpen(true)}
-        onOpenIceHall={openIceHall}
+        onOpenIceHall={() => void openBuiltInExample("songhua")}
+        onOpenHarbinOperaHouse={() => void openBuiltInExample("harbin-opera")}
         onRunCommand={runCommand}
         onImportCad={() => cadFileInputRef.current?.click()}
         onExportCad={() => handleExportCad(false)}
@@ -11467,8 +11481,8 @@ export default function App() {
         aids={aidsWithOsnap}
         osnapFilters={osnapFilters}
         onToggleOsnapFilter={toggleOsnapFilter}
-        selectedCount={selectedRender.length}
-        totalObjects={allMeshesRender.length}
+        selectedCount={selectedRender.length + selectedCurveIds.length}
+        totalObjects={allMeshesRender.length + sceneCurves.length}
         lastCommand={lastCommand}
         isTauri={isTauri}
         onToggleAid={toggleAid}
