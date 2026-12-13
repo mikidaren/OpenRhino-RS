@@ -64,3 +64,23 @@ it("does not reinterpret a rotated mesh as a curve",()=>{
   expect(result.meshes.some(m=>m.name==="Result" && m.positions.length>0)).toBe(false);
   expect(result.diagnostics.some(d=>d.node_id==="wall" && d.message.includes("rot.geometry"))).toBe(true);
 });
+
+it("admits a single Curve through Rotate Z about its own center pin, never a mesh as Curve",()=>{
+  const z = {...geometry,nodeKind:"transform.rotate_z"};
+  const curve = {nodeKind:"curve.rectangle",pinType:"Curve",pinId:"curve"} as const;
+  expect(pinsCompatibleForWire(curve,z)).toBe(true);
+  expect(pinsCompatibleForWire(z,{...curve,nodeKind:"solid.extrude"})).toBe(true);
+  expect(pinsCompatibleForWire({...curve,pinType:"CurveList"},z)).toBe(false);
+  expect(pinsCompatibleForWire({...z,pinId:"center"},curve)).toBe(false);
+  const g = profile();
+  g.nodes[2] = node("rot",z.nodeKind,{center:vec(1,2,0),angle_deg:{kind:"Float",value:90}});
+  const actual = evaluateGraphLocal(g);
+  const reference = evaluateGraphLocal(profile());
+  expect(actual.diagnostics).toEqual([]);
+  expect(actual.curves[0]).toMatchObject({kind:"Rectangle",closed:true});
+  expect(actual.curves[0].points).toEqual(reference.curves[0].points);
+  expect(actual.meshes.find(m=>m.name==="Result")?.positions).toEqual(reference.meshes.find(m=>m.name==="Result")!.positions);
+  g.nodes[1].kind = "solid.box";
+  g.wires[2].from_pin = "geometry";
+  expect(evaluateGraphLocal(g).diagnostics.some(d=>d.node_id==="wall" && d.message.includes("rot.geometry"))).toBe(true);
+});

@@ -4163,8 +4163,16 @@ class BrowserEvaluator {
         }
         return { geometry: { kind: "Geometry", value: translateMesh(this.geometry(node, "geometry"), offset) } };
       }
-      case "transform.rotate_z":
-        return { geometry: { kind: "Geometry", value: rotateZMesh(this.geometry(node, "geometry"), finiteOr(this.num(node, "angle_deg"), 0), this.vec(node, "center")) } };
+      case "transform.rotate_z": {
+        const input = this.resolveInput(node, "geometry");
+        const angle = finiteOr(this.num(node, "angle_deg"), 0);
+        const center = this.vec(node, "center");
+        if (input.kind === "Curve") {
+          const rotated = rotateCurveAxisLocal(input.value, center, { x: 0, y: 0, z: 1 }, angle);
+          return { geometry: { kind: "Curve", value: { ...input.value, ...rotated } } };
+        }
+        return { geometry: { kind: "Geometry", value: rotateZMesh(pinGeometry(input), angle, center) } };
+      }
       case "transform.rotate_axis": {
         const input = this.resolveInput(node, "geometry");
         const origin = this.vec(node, "origin");
