@@ -480,6 +480,7 @@ export function extrudeCurveMesh(curve: CurveData, direction: Vec3, cap: boolean
 
   /* Per-segment side-wall face normals (outward for closed profiles). */
   const faceNormals: Pt[] = [];
+  let reverseWalls = false;
   for (let i = 0; i < segmentCount; i += 1) {
     const next = curve.closed ? (i + 1) % count : i + 1;
     faceNormals.push(normalizePt(crossPt(subPt(pts[next], pts[i]), dirUnit), [0, 0, 1]));
@@ -496,6 +497,7 @@ export function extrudeCurveMesh(curve: CurveData, direction: Vec3, cap: boolean
         dotPt(pts[i], e1) * dotPt(pts[next], e2) - dotPt(pts[next], e1) * dotPt(pts[i], e2);
     }
     if (area < 0) {
+      reverseWalls = true;
       for (let i = 0; i < faceNormals.length; i += 1) faceNormals[i] = scalePt(faceNormals[i], -1);
     }
   }
@@ -521,7 +523,12 @@ export function extrudeCurveMesh(curve: CurveData, direction: Vec3, cap: boolean
     const next = curve.closed ? (i + 1) % count : i + 1;
     const nStart = cornerNormal(i, i);
     const nEnd = cornerNormal(next, i);
-    addQuadNormals(mesh, pts[i], pts[next], top[next], top[i], nStart, nEnd, nEnd, nStart);
+    // Flip the triangles with their normals so cap seams have opposite directed edges.
+    if (reverseWalls) {
+      addQuadNormals(mesh, pts[i], top[i], top[next], pts[next], nStart, nStart, nEnd, nEnd);
+    } else {
+      addQuadNormals(mesh, pts[i], pts[next], top[next], top[i], nStart, nEnd, nEnd, nStart);
+    }
     addEdge(mesh, pts[i], pts[next]);
     addEdge(mesh, top[i], top[next]);
   }

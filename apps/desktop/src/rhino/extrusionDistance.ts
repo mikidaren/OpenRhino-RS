@@ -1,3 +1,6 @@
+import { parseModelLength } from "../core/measurement";
+import type { RhinoUnitSystem } from "../types/blueprint";
+
 // https://docs.mcneel.com/rhino/9/help/en-us/commands/extrudecrv.htm
 // A bare distance is relative to the live preview. TOMO's explicit Height=
 // option is a signed world-Z offset and deliberately bypasses this conversion.
@@ -6,4 +9,15 @@ export function extrusionOffset(baseZ: number, cursorZ: number, distance?: numbe
   if (distance === undefined) return Math.abs(delta) > 1e-12 ? delta : 0;
   // With no visible preview, use +Z (including keyboard-only commands).
   return delta < -1e-12 ? -distance : distance;
+}
+
+/** Read the complete scalar from the command, not a numeric prefix or the
+ * catalog default that shadows H/Distance. Only the existing Z path is supported. */
+export function explicitExtrusionHeight(raw: string, units: RhinoUnitSystem): number | null {
+  if (!raw.trim()) return 10; // Existing no-argument macro default, in model metres.
+  const text = raw.trim().replace(/\s*=\s*/g, "=")
+    .replace(/(?:^|\s)(?:Direction=0,0,1|Both=(?:false|no|0))(?=\s|$)/gi, " ")
+    .trim().replace(/^(?:Height|H|Distance)=/i, "");
+  const height = parseModelLength(text, units);
+  return height !== null && Math.abs(height) > 1e-12 ? height : null;
 }

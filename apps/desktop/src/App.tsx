@@ -201,6 +201,7 @@ import {
 } from "./rhino/interactive";
 import { polarCopyAngles } from "./rhino/arrayPolarInput";
 import type { SessionStepOutcome } from "./rhino/interactive";
+import { explicitExtrusionHeight } from "./rhino/extrusionDistance";
 import { explicitScale1D } from "./rhino/scale1dExplicit";
 import { t } from "./i18n";
 import type { AppLanguage } from "./i18n";
@@ -6424,7 +6425,11 @@ export default function App() {
           log("info", `${name}: no curve selected — using a default profile.`);
         }
         if (name === "ExtrudeCrv") {
-          const height = num(["Height", "H", "Distance"], 10);
+          const height = explicitExtrusionHeight(parsed.rawArgs, rhinoOptionsRef.current.units);
+          if (height === null) {
+            log("error", "ExtrudeCrv: enter a finite nonzero height along Z, e.g. Height=150mm.");
+            return;
+          }
           const mesh = extrudeCurveLocal(profile, height);
           finishCreatedMesh(mesh, name, MESH_COLORS[name]);
         } else {
