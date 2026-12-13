@@ -5,9 +5,13 @@ import { findOptString, parseNumOpt } from "./sceneHelpers";
 type Edit = "CreaseSubDEdge" | "SubDCrease" | "Crease" | "RemoveCrease" | "InsertEdge" | "Bridge" | "DeleteFaces" | "Delete" | "Fill";
 type ComponentPick = Pick<SubObjectSelection, "meshId" | "controlComponent">;
 type Edge = [number, number];
+type CreatedSubD = {
+  cage: SubDCage;
+  appearance: Pick<TriMeshData, "opacity" | "roughness" | "metalness">;
+};
 type EditResult =
   | { ok: false; message: string }
-  | { ok: true; nextCages: Map<string, SubDCage>; touched: Set<string>; changed: number };
+  | { ok: true; nextCages: Map<string, SubDCage>; touched: Set<string>; changed: number; created?: CreatedSubD };
 
 export function isNativeSubDEdit(name: string): name is Edit {
   return isSoftCreaseEdit(name) || name === "Crease" || name === "RemoveCrease" || name === "InsertEdge" ||
@@ -97,22 +101,27 @@ export async function stageNativeSubDEdit(
     grouped.get(meshId)!.push(controlComponent);
   }
   if (name === "Bridge") {
-    if (!["yes", "true", "1"].includes(option(["Join"], "Yes"))) {
-      return { ok:false, message:"Bridge: stand-alone output (Join=No) is not available here. Use Join=Yes." };
-    }
+    const joinValue = option(["Join"], "Yes");
+    const join = ["yes", "true", "1"].includes(joinValue);
+    if (!join && !["no", "false", "0"].includes(joinValue))
+      return { ok:false, message:"Bridge: use Join=Yes or Join=No." };
+    if (!join && (grouped.size !== 2 || findOptString(options, ["Crease"]) !== undefined))
+      return { ok:false, message:"Bridge: Join=No needs two distinct SubDs. Omit Crease for a stand-alone bridge." };
     const crease = option(["Crease"], "");
     if (grouped.size < 1 || grouped.size > 2 || !/^1(?:\.0+)?$/.test(option(["Segments"], "1")) ||
         Object.keys(options).some(k => !/^(segments|join|crease)$/i.test(k)) ||
         (findOptString(options, ["Crease"]) !== undefined &&
           (grouped.size !== 2 || !["yes","true","1","no","false","0"].includes(crease)))) {
-      return { ok:false, message:"Bridge: select two equal naked chains on one or two SubDs. Segments=1, Join=Yes. Crease=Yes/No is supported between objects only." };
+      return { ok:false, message:"Bridge: select two equal naked chains on one or two SubDs. Segments=1. Crease requires Join=Yes between objects." };
     }
     if (grouped.size === 2) {
-      if (sceneMeshes) {
-        const [firstId, secondId] = [...grouped.keys()];
-        const firstMesh = sceneMeshes.find(m => m.id === firstId);
-        const secondMesh = sceneMeshes.find(m => m.id === secondId);
-        if (!firstMesh || !secondMesh || firstMesh.layer !== secondMesh.layer ||
+      const [firstId, secondId] = [...grouped.keys()];
+      const firstMesh = sceneMeshes?.find(m => m.id === firstId);
+      const secondMesh = sceneMeshes?.find(m => m.id === secondId);
+      if (sceneMeshes && (!firstMesh || !secondMesh))
+        return { ok:false, message:"Bridge: an input object is no longer in the scene." };
+      if (join && firstMesh && secondMesh) {
+        if (firstMesh.layer !== secondMesh.layer ||
             firstMesh.color.some((value, i) => value !== secondMesh.color[i]) ||
             (["opacity", "roughness", "metalness"] as const).some(key => firstMesh[key] !== secondMesh[key]) ||
             firstMesh.vertexColors?.length || secondMesh.vertexColors?.length || firstMesh.heatmapMeta || secondMesh.heatmapMeta) {
@@ -128,9 +137,18 @@ export async function stageNativeSubDEdit(
       });
       const { bridgeSubDCages } = await import("../core/geometry/subdBridgeCages");
       const result = bridgeSubDCages(first,second,{
-        segments:1, join:true, crease:crease ? ["yes","true","1"].includes(crease) : undefined,
+        segments:1, join, crease:crease ? ["yes","true","1"].includes(crease) : undefined,
       });
-      if (result.replaceId === null) throw Error("Bridge requires an existing replacement ID.");
+      if (result.replaceId === null) {
+        // Copy only object-level appearance, never vertex arrays from another topology.
+        const { opacity, roughness, metalness } = firstMesh ?? {};
+        if (firstMesh) {
+          result.cage.layer = firstMesh.layer;
+          result.cage.color = [...firstMesh.color];
+        }
+        return { ok:true, nextCages:new Map(cages), touched:new Set(), changed:result.faceIds.length,
+          created:{ cage:result.cage, appearance:{ opacity, roughness, metalness } } };
+      }
       const nextCages = new Map(cages);
       nextCages.set(result.replaceId, result.cage);
       for (const id of result.removeIds) nextCages.delete(id);

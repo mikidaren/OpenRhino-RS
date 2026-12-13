@@ -4406,6 +4406,26 @@ export default function App() {
           }
           const { nextCages, touched, changed } = edit;
           if(!changed){log("info",`${name}: no change.`);return;}
+          if (edit.created) {
+            if (snapshot !== sceneMeshesRef.current || picks !== nativeSubDSelectionRef.current ||
+                entries.some(p => hiddenMeshIdsRef.current.includes(p.meshId) ||
+                  lockedMeshIdsRef.current.includes(p.meshId) || deletedMeshIdsRef.current.includes(p.meshId))) {
+              log("info", `${name}: source changed. Select again.`);
+              return;
+            }
+            const id = uid("mesh");
+            if (nextCages.has(id) || allMeshesNow().some(m => m.id === id)) throw Error("Object ID collision. Retry.");
+            const cage = { ...edit.created.cage, name:uniqueMeshName(edit.created.cage.name) };
+            const mesh = { ...subdCageToMesh(cage,id), ...edit.created.appearance };
+            nextCages.set(id,cage);
+            pushHistory();
+            subdCagesRef.current = nextCages;
+            commit({sceneMeshes:[...snapshot,mesh],selectedMeshIds:[id],selectedCurveIds:[]}, false);
+            lastCreatedIdsRef.current = [id];
+            syncNativeSubDSelection([]);
+            log("result", `${name}: created ${cage.name} (${changed} faces); both inputs kept.`);
+            return;
+          }
           const next=sceneMeshesRef.current.flatMap(m=>{
             if(!touched.has(m.id))return [m];
             const c=nextCages.get(m.id);
