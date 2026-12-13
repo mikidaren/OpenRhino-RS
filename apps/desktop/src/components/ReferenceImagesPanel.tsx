@@ -98,7 +98,25 @@ function ReferenceEditor({ image, zh, onChange, onRemove, onTrace }: {
       <span>{tx("图宽", "Width")} {Number(image.width.toFixed(3))} m</span>
       <button type="button" onClick={begin}>{picking ? tx("取消定标", "Cancel calibration") : tx("两点定标", "Calibrate from two points")}</button>
     </div>
-    {picking && <div className="ref-calibrate">
+    {picking && <div className="ref-calibrate" onLoad={e => {
+      // A short viewport can put the entire calibration image below the fold.
+      // Scroll only this panel, once the new preview has its intrinsic height.
+      if (!(e.target instanceof HTMLImageElement)) return;
+      const panel = e.currentTarget.closest<HTMLElement>(".ref-panel");
+      if (!panel) return;
+      const bounds = panel.getBoundingClientRect();
+      const preview = e.target.getBoundingClientRect();
+      if (preview.bottom > bounds.bottom) {
+        const top = e.currentTarget.getBoundingClientRect().top;
+        panel.scrollTop += Math.max(0, top - bounds.top - 6);
+        // Do not leave keyboard focus on the now offscreen Cancel button,
+        // or steal it if the user has already moved to another field.
+        const trigger = e.currentTarget.previousElementSibling?.querySelector("button");
+        if (trigger && document.activeElement === trigger && trigger.getBoundingClientRect().top < bounds.top) {
+          e.currentTarget.querySelector<HTMLInputElement>('input[type="range"]')?.focus({ preventScroll: true });
+        }
+      }
+    }}>
       <p>{tx("点选已知长度的两端。没有标尺或已知尺寸？取消定标，保留当前坐标和尺寸。", "Pick both ends of a known length. No scale or known dimension? Cancel to keep current coordinates and size.")}</p>
       <label>{tx("放大预览", "Preview zoom")} <input type="range" min="1" max="6" step="1" value={zoom} onChange={e => setZoom(Number(e.target.value))} /> {zoom}×</label>
       <div className="ref-preview-scroll">
