@@ -696,7 +696,13 @@ export function applyInteractivePoint(
         if (cmd === "Scale1D" && session.options.__scaleFactor !== undefined) return commitFromPoints(session, picked, activeLayer);
       }
       return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
-    case "Rotate": case "Scale2D":
+    // Match the XY denominator used for the preview and commit.
+    case "Scale2D":
+      if (picked.length === 2 && distXY(picked[0]!,pt) <= 1e-9) {
+        return continueOut(cloneSession(session), { logMessage: "Pick a reference distinct from the base point in XY." });
+      }
+      return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
+    case "Rotate":
       return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
     case "Box": case "Cylinder": case "Cone": case "Arc":
       return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
