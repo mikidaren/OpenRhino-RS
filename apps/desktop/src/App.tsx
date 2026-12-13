@@ -38,6 +38,7 @@ import {
   formatSolarTime,
 } from "./rhino/sunStudy";
 import type { SunStudyState } from "./rhino/sunStudy";
+import { flushSync } from "react-dom";
 import CommandBar from "./components/CommandBar";
 import { commandPhysicalText, isCommandImeKey } from "./rhino/commandPhysicalKeys";
 import type { ActivePromptState } from "./components/CommandBar";
@@ -10457,7 +10458,8 @@ export default function App() {
   }, [commit, curveTransform, log, uniqueCurveName, uniqueMeshName]);
 
   const focusCommandBar = useCallback((seed: string) => {
-    setFocusRequest((prev) => ({ seq: (prev?.seq ?? 0) + 1, seedText: seed }));
+    // Complete the first-key handoff before the next physical key arrives.
+    flushSync(() => setFocusRequest((prev) => ({ seq: (prev?.seq ?? 0) + 1, seedText: seed })));
   }, []);
 
   const handleEscape = useCallback(() => {

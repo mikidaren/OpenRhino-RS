@@ -161,8 +161,8 @@ export default function CommandBar({
     setHistoryIndex(null);
   };
 
-  // Global "type anywhere to command": focus immediately and seed keystrokes.
-  useEffect(() => {
+  // Global "type anywhere to command": focus and seed before the next key.
+  useLayoutEffect(() => {
     if (!focusRequest || focusRequest.seq === lastFocusSeq.current) return;
     lastFocusSeq.current = focusRequest.seq;
     if (focusRequest.seedText !== undefined) {
