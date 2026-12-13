@@ -1220,6 +1220,7 @@ describe("blueprintReadability titles and subtitles", () => {
   it("provides semantic subtitles for curated kinds in both languages", () => {
     for (const lang of ["en", "zh-CN"] as const) {
       expect(semanticSubtitle(makeNode("n", "solid.extrude"), undefined, lang)).toContain("1 m = 1000 mm");
+      expect(semanticSubtitle(makeNode("n", "solid.loft_sections"), undefined, lang)).toContain("A → B → C → D");
     }
     expect(semanticSubtitle(makeNode("n", "solid.box"), undefined, "en")).toBe(
       "Width × depth × height in m · 1 m = 1000 mm",

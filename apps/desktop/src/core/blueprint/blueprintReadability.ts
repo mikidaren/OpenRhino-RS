@@ -185,6 +185,7 @@ const SUBTITLES: Record<string, BilingualText> = {
   "solid.cylinder": { en: "Round column · base + radius + height", zh: "圆柱 · 基点 + 半径 + 高" },
   "solid.sphere": { en: "Ball · center + radius", zh: "球体 · 中心 + 半径" },
   "solid.extrude": { en: "Direction vector in m · 1 m = 1000 mm", zh: "挤出向量（米）· 1 m = 1000 mm" },
+  "solid.loft_sections": { en: "Sections: A → B → C → D (skip blanks)", zh: "截面顺序：A → B → C → D，跳过空位" },
   "solid.pipe": { en: "Tube along a curve", zh: "沿曲线生成的管" },
   "transform.move": { en: "Shift geometry by a vector", zh: "按向量平移几何" },
   "transform.rotate_axis": { en: "Spin around an axis line", zh: "绕任意轴旋转" },
