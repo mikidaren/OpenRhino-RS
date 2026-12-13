@@ -1071,6 +1071,11 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "SelLast — select the most recent objects",
   }),
   c({
+    name: "InvertSubObjects", aliases: [], category: "Select",
+    summary: "Invert SubD control selections by owner and component type",
+    prompt: "InvertSubObjects — preselect SubD faces, edges or vertices",
+  }),
+  c({
     name: "Invert", aliases: ["Inv"], category: "Select",
     summary: "Invert the current selection",
     prompt: "Invert — flip the selection",
