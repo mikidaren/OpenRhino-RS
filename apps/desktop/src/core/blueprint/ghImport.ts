@@ -2180,7 +2180,7 @@ function buildGraphFromRoot(
       params.points_json = sv("[]");
       warnings.push(
         `Curve parameter '${readableGhLabel(obj)}' (${obj.instanceGuid || nodeId}) has no supported point data. ` +
-        "External Rhino object IDs cannot be resolved here. Reconnect a source Curve directly or supply points_json; this profile is empty.",
+        "External Rhino object IDs cannot be resolved here. This profile is empty. Select a scene polyline and this node, then choose Copy Selected Curve (复制选中曲线), or reconnect a source Curve directly.",
       );
     }
     let label: string | null;
