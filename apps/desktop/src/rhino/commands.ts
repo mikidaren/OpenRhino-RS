@@ -607,6 +607,12 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     options: [opt("BoundaryOnly", "bool", "false")],
   }),
   c({
+    name: "RecessedRamp", aliases: [], category: "Solid",
+    summary: "TOMO: straight sloped surface between two closed landing polylines",
+    prompt: "Select landings A then B; specify facing edges numbered from 1: RecessedRamp EdgeA=1 EdgeB=1",
+    options: [opt("EdgeA","number",""), opt("EdgeB","number","")],
+  }),
+  c({
     name: "RecessedSite", aliases: [], category: "Solid",
     summary: "Create terrain, plaza floor and curb from two closed boundary curves",
     prompt: "RecessedSite — select outer boundary then plaza boundary; enter Depth or FloorZ",

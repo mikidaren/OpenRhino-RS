@@ -5820,6 +5820,37 @@ export default function App() {
         }
         return;
       }
+      if (name === "RecessedRamp") {
+        const zh = lang === "zh-CN";
+        try {
+          const source = sceneCurvesRef.current;
+          const ids = [...selectedCurveIdsRef.current];
+          const layer = activeLayerRef.current;
+          const curves = resolveSelectedCurves();
+          if (selectedMeshIdsRef.current.length || curves.length !== 2 || !parsed.rawArgs.trim()) {
+            log("info", zh ? "先选起点、终点两条闭合地坪折线，再指定相向边（从 1 起）：RecessedRamp EdgeA=1 EdgeB=1" : parsed.spec.prompt);
+            return;
+          }
+          const { recessedRamp } = await import("./rhino/recessedRamp");
+          const current = selectedCurveIdsRef.current;
+          if (source !== sceneCurvesRef.current || layer !== activeLayerRef.current ||
+              selectedMeshIdsRef.current.length || ids.length !== current.length ||
+              ids.some((id, index) => id !== current[index]) || resolveSelectedCurves().length !== 2) {
+            log("info", zh ? "RecessedRamp：场景或选择已改变，请重新选择。" : "RecessedRamp: scene or selection changed. Select again.");
+            return;
+          }
+          const { mesh, slope, crossSlope } = recessedRamp(parsed.rawArgs, curves, ids);
+          const ramp = { ...mesh, id: uid("ramp"), layer };
+          commit({ sceneMeshes: [...sceneMeshesRef.current, ramp], selectedMeshIds: [ramp.id], selectedCurveIds: [] });
+          const percent = (v: number) => (v*100).toFixed(2) + "%";
+          log("result", zh
+            ? `RecessedRamp：纵坡 ${percent(slope)}，横坡（左→右）${percent(crossSlope)}。仅生成坡面，未裁切场地。`
+            : `RecessedRamp: slope ${percent(slope)}, cross slope (left to right) ${percent(crossSlope)}. Surface only; no site trimming.`);
+        } catch (error) {
+          log("error", `RecessedRamp: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        return;
+      }
       if (name === "RecessedSite") {
         const order = new Map(selectedCurveIdsRef.current.map((id, i) => [id, i]));
         const selected = resolveSelectedCurves().sort((a,b) => (order.get(a.id ?? "") ?? 0) - (order.get(b.id ?? "") ?? 0));
