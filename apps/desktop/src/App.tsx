@@ -1,3 +1,4 @@
+import { useRevolveSubD, revolveFields } from "./rhino/useRevolveSubD";
 import { applyFilletEdit, beginFillet } from "./rhino/filletCommand";
 import { useKnifeStrip } from "./rhino/useKnifeStrip";
 import { useMatchSubD } from "./rhino/useMatchSubD";
@@ -1248,6 +1249,9 @@ export default function App() {
   const loft = useLoftSubD(sceneCurves, lang === "zh-CN");
   const beginLoft = loft.begin;
   const cancelLoft = loft.cancel;
+  const revolveUI = useRevolveSubD(lang === "zh-CN");
+  const beginRevolve = revolveUI.begin, cancelRevolve = revolveUI.cancel;
+  const transientMesh = revolveUI.mesh ?? loft.mesh;
   const knifeUI = useKnifeStrip(sceneMeshes, subdCagesRef.current, lang === "zh-CN");
   const beginKnife = knifeUI.begin, cancelKnife = knifeUI.cancel;
   const matchUI = useMatchSubD(sceneMeshes, lang === "zh-CN");
@@ -6383,6 +6387,32 @@ export default function App() {
         return;
       }
 
+      if (name === "Revolve" && (options.Output ?? "Surface").toLowerCase() !== "surface") {
+        const profiles = resolveSelectedCurves();
+        const profile = profiles[0];
+        if (profiles.length !== 1 || !profile?.id) {
+          log("info", "Revolve Output=SubD: select one editable profile first.");
+          return;
+        }
+        try {
+          const fields = revolveFields(parsed.rawArgs);
+          const { revolveSubD } = await import("./core/geometry/revolveSubD");
+          cancelInteractiveSession();
+          stopSubDPostSelect();
+          syncNativeSubDSelection([]);
+          beginRevolve(fields, {
+            profile, normal: () => cplaneRef.current, build: revolveSubD,
+            previewId: uid("revolve-preview"), mesh: subdCageToMesh, commit: createSubDObject,
+            current: () => {
+              const valid = sceneCurvesRef.current.includes(profile) &&
+                !hiddenCurveIdsRef.current.includes(profile.id!) && !lockedCurveIdsRef.current.includes(profile.id!);
+              if (!valid) log("info", "Revolve: profile changed or unavailable; preview discarded.");
+              return valid;
+            },
+          });
+        } catch (e) { log("info", e instanceof Error ? e.message : String(e)); }
+        return;
+      }
       if (name === "Revolve") {
         let profile = resolveSelectedCurve();
         if (!profile) {
@@ -9605,7 +9635,7 @@ export default function App() {
           (suggestion ? ` Did you mean ${suggestion.name}?` : ""),
       );
     },
-    [finishChain, liveChainCage, subDPostSelectKind, beginKnife, beginMatch, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
+    [finishChain, liveChainCage, subDPostSelectKind, beginKnife, beginMatch, beginRevolve, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
       applyInteractiveOutcome,
       aids,
       bakeTransformed,
@@ -9898,7 +9928,7 @@ export default function App() {
     async (raw: string): Promise<void> => {
       const segments = parseRhinoMacro(raw);
       const singleCommand = segments.length === 1 ? segments[0]!.split(/\s+/, 1)[0]?.toLowerCase() : "";
-      if (singleCommand !== "save" && singleCommand !== "saveas") { cancelKnife(); cancelLoft(); cancelMatch(); }
+      if (singleCommand !== "save" && singleCommand !== "saveas") { cancelKnife(); cancelLoft(); cancelMatch(); cancelRevolve(); }
       if (segments.length === 0) {
         if (!raw.trim()) repeatLast();
         return;
@@ -9916,7 +9946,7 @@ export default function App() {
         }
       }
     },
-    [cancelKnife, cancelMatch, cancelLoft, executeRawSingle, log, repeatLast],
+    [cancelKnife, cancelMatch, cancelLoft, cancelRevolve, executeRawSingle, log, repeatLast],
   );
 
   const acceptPrompt = useCallback(() => {
@@ -10958,8 +10988,8 @@ export default function App() {
   );
 
   const viewportAids = useMemo(
-    () => knifeUI.active || loft.active || matchUI.active ? { ...aidsWithOsnap, gumball: false } : aidsWithOsnap,
-    [knifeUI.active, loft.active, matchUI.active, aidsWithOsnap],
+    () => revolveUI.active || knifeUI.active || loft.active || matchUI.active ? { ...aidsWithOsnap, gumball: false } : aidsWithOsnap,
+    [revolveUI.active, knifeUI.active, loft.active, matchUI.active, aidsWithOsnap],
   );
 
   /* Live rubber-band preview for the active interactive session. */
@@ -11397,7 +11427,7 @@ export default function App() {
         interactiveSession={interactiveSession}
         onInteractiveText={handleInteractiveText}
         onInteractiveOptionClick={handleInteractiveOptionClick}
-        onInteractiveCancel={() => cancelInteractiveSession()}
+        onInteractiveCancel={revolveUI.active ? revolveUI.cancel : () => cancelInteractiveSession()}
       />
 
       {/* ======================= Ribbon ======================= */}
@@ -11458,12 +11488,13 @@ export default function App() {
             }}
           >
             {loft.panel}
+            {revolveUI.panel}
             {knifeUI.panel}
             {matchUI.panel}
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <Viewport3D
               result={result}
-              extraMeshes={knifeUI.preview ?? matchUI.preview ?? softCreasePreview ?? (loft.mesh ? [...sceneMeshes, loft.mesh] : sceneMeshes)}
+              extraMeshes={knifeUI.preview ?? matchUI.preview ?? softCreasePreview ?? (transientMesh ? [...sceneMeshes, transientMesh] : sceneMeshes)}
               extraCurves={sceneCurves}
               referenceImages={referenceImages}
               focusReference={focusReference}
@@ -11473,7 +11504,7 @@ export default function App() {
               viewportLayout={viewportLayout}
               hiddenMeshIds={viewportHiddenIds}
               hiddenCurveIds={hiddenCurveIds}
-              lockedMeshIds={loft.mesh ? [...lockedMeshIds, loft.mesh.id] : lockedMeshIds}
+              lockedMeshIds={transientMesh ? [...lockedMeshIds, transientMesh.id] : lockedMeshIds}
               lockedCurveIds={lockedCurveIds}
               selectedMeshIds={selectedMeshIds}
               selectedCurveIds={loft.active ? loft.ids : selectedCurveIds}
@@ -11484,11 +11515,11 @@ export default function App() {
               onDisplayModeChange={setDisplayMode}
               onCameraPresetChange={setCameraPreset}
               onViewportLayoutChange={setViewportLayout}
-              onSelectMeshes={loft.active ? () => {} : handleSelectMeshes}
-              onSelectCurves={loft.active ? (ids, mode) => loft.select(
+              onSelectMeshes={revolveUI.active || loft.active ? () => {} : handleSelectMeshes}
+              onSelectCurves={revolveUI.active ? () => {} : loft.active ? (ids, mode) => loft.select(
                 ids.filter(id => !hiddenCurveIds.includes(id) && !lockedCurveIds.includes(id)), mode,
               ) : handleSelectCurves}
-              onRepeatLastCommand={knifeUI.active ? knifeUI.advance : matchUI.active ? matchUI.advance : handleRepeatLastFromViewport}
+              onRepeatLastCommand={revolveUI.active ? revolveUI.advance : knifeUI.active ? knifeUI.advance : matchUI.active ? matchUI.advance : handleRepeatLastFromViewport}
               onOpenMmbPopup={handleOpenMmb}
               onCursorMove={setCursorPos}
               onGumballTransform={handleGumballTransform}
@@ -11496,12 +11527,15 @@ export default function App() {
               onGumballModeChange={handleGumballModeChange}
               onGumballExtrude={handleGumballExtrude}
               language={lang}
-              interactiveSession={interactiveSession}
-              interactivePreview={interactivePreview}
-              onViewportPickPoint={handleInteractivePoint}
+              interactiveSession={revolveUI.session ?? interactiveSession}
+              interactivePreview={revolveUI.session ? {
+                markers: revolveUI.session.pickedPoints, curves: [], meshes: [],
+                guideLines: revolveUI.session.pickedPoints.map(from => ({ from, to: hoverPoint, dashed: true })),
+              } : interactivePreview}
+              onViewportPickPoint={revolveUI.session ? revolveUI.pick : handleInteractivePoint}
               onViewportHoverPoint={handleInteractiveHover}
-              onInteractiveFinish={finishInteractive}
-              onInteractiveCancel={() => cancelInteractiveSession()}
+              onInteractiveFinish={revolveUI.active ? revolveUI.advance : finishInteractive}
+              onInteractiveCancel={revolveUI.active ? revolveUI.cancel : () => cancelInteractiveSession()}
               archPropsMap={archPropsMapComplete}
               options={rhinoOptions}
               subObjectSelection={subObjectSelection}
