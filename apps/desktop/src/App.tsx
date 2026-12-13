@@ -9843,8 +9843,10 @@ export default function App() {
       ) {
         log("command", text);
         const { computeQuantityTakeoff, downloadTakeoffCsv } = await import("./core/takeoffCsv");
+        // Project totals count authored meshes, not transient Blueprint previews.
+        // Selection and viewport visibility are deliberately not quantity filters.
         const summary = computeQuantityTakeoff(
-          allMeshesNow(),
+          sceneMeshesRef.current,
           archPropsMapRef.current,
           rhinoOptionsRef.current.units,
         );
