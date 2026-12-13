@@ -194,6 +194,7 @@ import {
   updateInteractiveSelection,
 } from "./rhino/interactive";
 import type { SessionStepOutcome } from "./rhino/interactive";
+import { explicitScale1D } from "./rhino/scale1dExplicit";
 import { t } from "./i18n";
 import type { AppLanguage } from "./i18n";
 import type {
@@ -1621,14 +1622,6 @@ export default function App() {
       case "Scale": {
         const f = num(["Factor", "Scale", "ScaleFactor"], 1.5);
         return { scale: [f, f, f], pivot: centerVec() };
-      }
-      case "Scale1D": {
-        const f = num(["Factor", "Scale", "ScaleFactor"], 1.5);
-        const axis = vec(["Axis", "Direction"], [1, 0, 0]);
-        const ax = Math.abs(axis[0]);
-        const ay = Math.abs(axis[1]);
-        const az = Math.abs(axis[2]);
-        return { scale: ax >= ay && ax >= az ? [f, 1, 1] : ay >= az ? [1, f, 1] : [1, 1, f], pivot: centerVec() };
       }
       case "Mirror": return { mirrorNormal: vec(["Normal", "PlaneNormal"], [0, 0, 1]), pivot: vec(["Point", "Center", "Origin", "Pivot"], [0, 0, 0]) };
       default: return {};
@@ -6274,6 +6267,13 @@ export default function App() {
           );
           return;
         }
+        if (name === "Scale1D") {
+          const ids = [...sources.map(m => m.id), ...curveSources.flatMap(c => c.id ? [c.id] : [])];
+          const result = explicitScale1D(parsed.rawArgs, ids);
+          if (result.status === "commit") applyInteractiveOutcome(result);
+          else log("error", result.logMessage ?? "Scale1D: invalid arguments.");
+          return;
+        }
         let fn: (m: TriMeshData) => TriMeshData;
         let mode: "replace" | "copy" = "replace";
         let verb = name;
@@ -6313,19 +6313,6 @@ export default function App() {
             const pivot = centerVec();
             fn = (m) => transformMeshLocal(m, { scale: [factor, factor, factor], pivot });
             verb = `Scale ×${fmt2(factor)}`;
-            break;
-          }
-          case "Scale1D": {
-            const factor = num(["Factor", "Scale", "ScaleFactor"], 1.5);
-            const axis = vec(["Axis", "Direction"], [1, 0, 0]);
-            const pivot = centerVec();
-            const ax = Math.abs(axis[0]);
-            const ay = Math.abs(axis[1]);
-            const az = Math.abs(axis[2]);
-            const scale: Pt =
-              ax >= ay && ax >= az ? [factor, 1, 1] : ay >= az ? [1, factor, 1] : [1, 1, factor];
-            fn = (m) => transformMeshLocal(m, { scale, pivot });
-            verb = `Scale1D ×${fmt2(factor)}`;
             break;
           }
           case "Mirror": {
@@ -9434,6 +9421,7 @@ export default function App() {
       );
     },
     [subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
+      applyInteractiveOutcome,
       aids,
       bakeTransformed,
       commit,
@@ -9702,7 +9690,9 @@ export default function App() {
       }
       /* Q-19B: inside a macro (`_Box; _SelAll`) no segment may stall on the
          interactive prompt — run it with explicit (default) args instead. */
-      const toExecute = inMacro ? { ...parsed, hasExplicitArgs: true } : parsed;
+      const copyOnly = parsed.spec.name === "Scale1D" && /^copy\s*=\s*(yes|no)$/i.test(parsed.rawArgs);
+      const toExecute = inMacro ? { ...parsed, hasExplicitArgs: true }
+        : copyOnly ? { ...parsed, hasExplicitArgs: false } : parsed;
       lastExecutedRef.current = { ...toExecute, options: { ...toExecute.options } };
       setLastCommand(parsed.spec.name);
       await executeParsed(toExecute);
