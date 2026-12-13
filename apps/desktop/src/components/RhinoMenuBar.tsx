@@ -14,6 +14,7 @@ export interface RhinoMenuBarProps {
   onImportCad?: () => void;
   onOpenReferenceImages?: () => void;
   onExportCad?: () => void;
+  onExportSelectedCad?: () => void;
   language?: AppLanguage;
   blueprintOpen?: boolean;
   onToggleBlueprint?: () => void;
@@ -22,7 +23,7 @@ export interface RhinoMenuBarProps {
   rightSlot?: ReactNode;
 }
 
-type MenuAction = "world" | "object" | "angleSnap" | "options" | "shortcuts" | "blueprint" | "importCad" | "exportCad" | "productUpdates" | "iceHall" | "referenceImages";
+type MenuAction = "world" | "object" | "angleSnap" | "options" | "shortcuts" | "blueprint" | "importCad" | "exportCad" | "exportSelectedCad" | "productUpdates" | "iceHall" | "referenceImages";
 
 interface MenuItemSpec {
   en: string;
@@ -31,6 +32,7 @@ interface MenuItemSpec {
   action?: MenuAction;
   shortcut?: string;
   hint?: { en: string; zh: string };
+  scopeNote?: { en: string; zh: string };
   divider?: boolean;
   /** Inline disclosure drawer grouping (File, Drafting, Render). */
   group?:
@@ -80,13 +82,6 @@ const MENUS: MenuSpec[] = [
       { en: "Export OBJ", zh: "导出 OBJ", command: "ExportOBJ", group: "export" },
       { en: "Export STL", zh: "导出 STL", command: "ExportSTL", group: "export" },
       { en: "Export IGES", zh: "导出 IGES", command: "ExportIGES", group: "export" },
-      {
-        en: "DXF R12 · Selection first", zh: "DXF R12 · 优先导出选中几何", command: "ExportDXF", group: "export",
-        hint: {
-          en: modelDxfUnits.en + " Export selected geometry, or visible document geometry if none is selected (including locked objects). Curves become polylines. No text.",
-          zh: modelDxfUnits.zh + "有选中几何时仅导出选中部分，否则导出当前可见的正式几何（含锁定对象）。曲线转为折线，不含文字。",
-        },
-      },
       { en: "Export glTF", zh: "导出 glTF", command: "ExportGLTF", group: "export" },
       { en: "Export GLB", zh: "导出 GLB", command: "ExportGLB", group: "export" },
       { en: "Export PLY", zh: "导出 PLY", command: "ExportPLY", group: "export" },
@@ -97,10 +92,27 @@ const MENUS: MenuSpec[] = [
       { en: "Import PLY", zh: "导入 PLY", command: "ImportPLY", group: "import" },
       { en: "Import CAD (.dxf / .dwg)…", zh: "导入 CAD (.dxf / .dwg)…", action: "importCad", group: "import" },
       {
-        en: "DXF · Full drawing + text", zh: "DXF · 导出全图（含文字）", action: "exportCad", group: "export",
+        en: "DXF · Selection only", zh: "DXF · 仅选中", action: "exportSelectedCad", group: "export",
+        scopeNote: { en: "Includes selected text and points. No selection, no file.", zh: "含选中文字和点。未选中不出图。" },
         hint: {
-          en: modelDxfUnits.en + " Export the whole drawing, including text, regardless of selection. For selection only, run ExportCAD SelectedOnly=Yes.",
-          zh: modelDxfUnits.zh + "无论是否选中对象，均导出全图及文字。只导出选中几何可用 ExportCAD SelectedOnly=Yes。",
+          en: modelDxfUnits.en + " Export selected document geometry, text and points. No selection means no file.",
+          zh: modelDxfUnits.zh + "仅导出选中的正式几何、文字和点。未选中时不生成文件。",
+        },
+      },
+      {
+        en: "DXF R12 · Selection first", zh: "DXF R12 · 优先导出选中几何", command: "ExportDXF", group: "export",
+        scopeNote: { en: "If none selected: visible geometry. No text.", zh: "未选几何时导出可见几何。不含文字。" },
+        hint: {
+          en: modelDxfUnits.en + " Export selected geometry, or visible document geometry if none is selected (including locked objects). Curves become polylines. No text.",
+          zh: modelDxfUnits.zh + "有选中几何时仅导出选中部分，否则导出当前可见的正式几何（含锁定对象）。曲线转为折线，不含文字。",
+        },
+      },
+      {
+        en: "DXF · Full drawing + text", zh: "DXF · 导出全图（含文字）", action: "exportCad", group: "export",
+        scopeNote: { en: "Includes hidden objects. Ignores selection.", zh: "含隐藏对象，不受选择影响。" },
+        hint: {
+          en: modelDxfUnits.en + " Export the full drawing including hidden geometry and text, regardless of selection.",
+          zh: modelDxfUnits.zh + "不受选择影响，导出全图，含隐藏几何和文字。",
         },
       },
       { en: "", zh: "", divider: true },
@@ -559,6 +571,11 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
       else onRunCommand("ImportCAD");
       return;
     }
+    if (item.action === "exportSelectedCad") {
+      if (props.onExportSelectedCad) props.onExportSelectedCad();
+      else onRunCommand("ExportCAD SelectedOnly=Yes");
+      return;
+    }
     if (item.action === "exportCad") {
       if (onExportCad) onExportCad();
       else onRunCommand("ExportCAD");
@@ -597,7 +614,12 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
       {!compact && <span className="rhino-menu__item-check" aria-hidden="true">
         {isChecked(item) ? "✓" : ""}
       </span>}
-      <span className="rhino-menu__item-label">{compact ? item.en.slice("Export ".length) : lang === "zh-CN" ? item.zh : item.en}</span>
+      <span className="rhino-menu__item-label" style={item.scopeNote ? {whiteSpace:"normal"} : undefined}>
+        {compact ? item.en.slice("Export ".length) : lang === "zh-CN" ? item.zh : item.en}
+        {item.scopeNote && <small style={{display:"block",fontSize:11,fontWeight:400,opacity:0.85}}>
+          {lang === "zh-CN" ? item.scopeNote.zh : item.scopeNote.en}
+        </small>}
+      </span>
       {item.shortcut && <span className="rhino-menu__item-shortcut">{item.shortcut}</span>}
     </button>
   );
