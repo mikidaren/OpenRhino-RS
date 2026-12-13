@@ -278,13 +278,26 @@ fn write_polyline_entity(out: &mut String, curve: &Curve) {
     let points = &curve.points;
     group(out, 0, "POLYLINE");
     group(out, 8, "0");
-    group(out, 70, if curve.closed { "1" } else { "0" });
+    let spatial = points.iter().any(|p| p.z != 0.0);
+    group(out, 66, "1");
+    point_groups(out, [10, 20, 30], Vec3::zero());
+    let flags = u8::from(curve.closed) | if spatial { 8 } else { 0 };
+    group(out, 70, &flags.to_string());
     group_f(out, 40, 0.0);
     group_f(out, 41, 0.0);
     for point in points {
         group(out, 0, "VERTEX");
         group(out, 8, "0");
-        point_groups(out, [10, 20, 30], *point);
+        if spatial {
+            group(out, 70, "32");
+        }
+        for (code, value) in [(10, point.x), (20, point.y), (30, point.z)] {
+            if value.is_finite() {
+                group(out, code, &value.to_string());
+            } else {
+                group(out, code, "0");
+            }
+        }
     }
     group(out, 0, "SEQEND");
     group(out, 8, "0");
@@ -302,6 +315,9 @@ pub fn to_dxf_string(meshes: &[TriMesh], curves: &[Curve]) -> String {
     group(&mut out, 2, "HEADER");
     group(&mut out, 9, "$ACADVER");
     group(&mut out, 1, "AC1009");
+    // World coordinates are metres. Strict R12 readers may ignore this newer hint.
+    group(&mut out, 9, "$INSUNITS");
+    group(&mut out, 70, "6");
     group(&mut out, 0, "ENDSEC");
 
     // TABLES: layer table (layer "0" plus every mesh layer, in order
@@ -783,6 +799,24 @@ mod tests {
         let last = *arc.points.last().unwrap();
         assert!((last.x + 3.0).abs() < 1e-6, "arc end {last:?}");
         assert!(arc.length() > 9.0 && arc.length() < 9.5, "{}", arc.length());
+    }
+
+    #[test]
+    fn polyline_world_vertices_and_closure_bits() {
+        for (z, closed, flags) in [(0.0, false, 0), (0.0, true, 1), (2.0, false, 8), (-2.0, true, 9)] {
+            let pts = vec![
+                Vec3::zero(),
+                Vec3::new(1.123456789, 0.0, z),
+                Vec3::new(1.0, 2.0, 0.0),
+            ];
+            let text = to_dxf_string(&[], &[Curve::from_polyline(pts, closed)]);
+            assert!(text.contains("$INSUNITS\n70\n6\n"));
+            let body = text.split_once("0\nPOLYLINE\n").unwrap().1;
+            let header = body.split_once("0\nVERTEX\n").unwrap().0;
+            assert!(header.contains(&format!("\n70\n{flags}\n")));
+            assert_eq!(body.matches("\n70\n32\n").count(), if z == 0.0 { 0 } else { 3 });
+            assert!(body.contains("\n10\n1.123456789\n"));
+        }
     }
 
     #[test]
