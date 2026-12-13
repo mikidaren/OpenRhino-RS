@@ -1473,8 +1473,11 @@ export function exportSceneToDxf(
     const p = ep(toP3(anyA.insertion ?? anyA.position ?? anyA.pos ?? [0, 0, 0]));
     if (type === "text") {
       const value = String(anyA.value ?? anyA.text ?? "");
-      w.p(0, /[\r\n]/.test(value) ? "MTEXT" : "TEXT");
+      const multiline = /[\r\n]/.test(value);
+      w.p(0, multiline ? "MTEXT" : "TEXT");
+      if (multiline) w.p(100, "AcDbEntity");
       w.p(8, layer);
+      if (multiline) w.p(100, "AcDbMText");
       w.p(10, p[0]); w.p(20, p[1]); w.p(30, p[2]);
       w.p(40, num(anyA.height ?? anyA.size ?? 2.5, 2.5) * scale);
       w.p(1, value.replace(/\r\n?|\n/g, "\\P"));
