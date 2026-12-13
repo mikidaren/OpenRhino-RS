@@ -712,20 +712,16 @@ function parseBlocks(blocksSection: Token[]): Record<string, CadBlock> {
   return blocks;
 }
 
-function transformEntity(e: CadEntity, fn: (p: P3) => P3): CadEntity {
+function transformEntity(e: CadEntity, fn: (p: P3) => P3, direction: (v: P3) => P3): CadEntity {
   const out: CadEntity = { ...e };
   const t = (p?: P3) => (p ? fn(p) : p);
   out.start = t(e.start);
   out.end = t(e.end);
   out.center = t(e.center);
-  if (e.arcAxes) {
-    // INSERT translation applies only to the center, not to basis vectors.
-    const origin = fn([0,0,0]);
-    const direction = (v: P3): P3 => {
-      const p = fn(v);
-      return [p[0]-origin[0], p[1]-origin[1], p[2]-origin[2]];
-    };
-    out.arcAxes = [direction(e.arcAxes[0]), direction(e.arcAxes[1])];
+  if (e.kind === "ARC" || e.kind === "CIRCLE") {
+    // Horizontal entities omit their axes, but INSERT rotates them too.
+    const [x,y] = e.arcAxes ?? [[1,0,0],[0,1,0]];
+    out.arcAxes = [direction(x), direction(y)];
   }
   out.majorAxis = t(e.majorAxis);
   out.position = t(e.position);
@@ -769,7 +765,10 @@ function expandInserts(entities: CadEntity[], blocks: Record<string, CadBlock>, 
     const scale = e.scale ?? [1, 1, 1];
     const rot = e.insertRotation ?? 0;
     const transformed = block.entities.map((be) =>
-      transformEntity(be, (p) => xformInsert(p, insertion, scale, rot, block.basePoint)),
+      transformEntity(be,
+        p => xformInsert(p, insertion, scale, rot, block.basePoint),
+        v => xformInsert(v, [0,0,0], scale, rot, [0,0,0]),
+      ),
     );
     out.push(...expandInserts(transformed, blocks, depth + 1, warnings));
   }
