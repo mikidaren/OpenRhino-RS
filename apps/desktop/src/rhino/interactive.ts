@@ -5,7 +5,7 @@ import { polarCopyAngles, polarInput, validPolarAngle, validPolarCount } from ".
 import type { CurveData, InteractivePreview, InteractiveSessionState, PickConstraint, RhinoUnitSystem, TriMeshData, Vec3 } from "../types/blueprint";
 import { createCurvePrimitive, createPrimitiveMesh, extrudeCurveLocal, transformMeshLocal } from "../api/bridge";
 import { extrusionOffset } from "./extrusionDistance";
-import { parseModelLength } from "../core/measurement";
+import { formatMeasurement, parseModelLength } from "../core/measurement";
 
 type Pt = [number, number, number];
 
@@ -512,7 +512,7 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string):
       const h = pts.length > 0 ? extrusionOffset(first.z, p0[2]) : extrusionOptionMetres(s) ?? 0;
       if (!Number.isFinite(h) || Math.abs(h) <= 1e-12) return cancelOut("ExtrudeCrv cancelled: zero height.");
       const mesh = finishMesh(extrudeCurveLocal(s.sourceCurve, h), "ExtrudeCrv", layer);
-      return commitOut({ newMeshes: [mesh], logMessage: `ExtrudeCrv: H ${fmt(h)}` });
+      return commitOut({ newMeshes: [mesh], logMessage: `ExtrudeCrv: H ${formatMeasurement(h, 1)}` });
     }
     default: break;
   }
@@ -1068,7 +1068,7 @@ export function computeInteractivePreview(
       if (Math.abs(h) > 1e-12) out.meshes.push(ghostPrimitive(extrudeCurveLocal(src, h), "ExtrudeCrv"));
       const f = src.points[0] as Vec3;
       guide([f.x, f.y, f.z], [f.x, f.y, cursor[2]], false);
-      labelAt(`H ${fmt(h)}`, cursor);
+      labelAt(`H ${formatMeasurement(h, 1)}`, cursor);
       break;
     }
     default: break;
