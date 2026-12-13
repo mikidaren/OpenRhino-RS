@@ -3643,13 +3643,26 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             onPointerDownCapture={() => { menuOrigin.current = null; }}
             onKeyDownCapture={(e) => {
               menuOrigin.current = null;
-              if (e.key !== "Escape") return;
-              // The search menu owns Escape even after Tab leaves the input.
-              // An IME may still need its native Escape to cancel composition.
+              // Keep native Tab and button activation, but don't let the
+              // viewport also repeat a command or delete a selected object.
               e.stopPropagation();
               if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setMenu(null);
+                return;
+              }
+              if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+              if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+              const search = e.currentTarget.querySelector<HTMLInputElement>(".bp-menu__search input");
+              const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>(".bp-menu__item"));
+              const index = items.findIndex(item => item === e.target);
+              if (!items.length || (index < 0 && e.target !== search)) return;
               e.preventDefault();
-              setMenu(null);
+              const next = e.key === "ArrowDown" ? items[index + 1] :
+                index < 0 ? items[items.length - 1] : items[index - 1];
+              (next ?? search)?.focus();
+              next?.scrollIntoView({ block: "center" });
             }}
             onInputCapture={() => { menuOrigin.current = null; }}
             onPointerMove={(e) => {
