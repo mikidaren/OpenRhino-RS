@@ -187,6 +187,7 @@ import type { GroupEditContext } from "./rhino/groupEdit";
 import {
   applyInteractivePoint,
   applyInteractiveTextInput,
+  componentScale1D,
   computeInteractivePreview,
   finishInteractiveSession,
   isInteractiveViewportCommand,
@@ -3010,13 +3011,16 @@ export default function App() {
 
   const applyInteractiveOutcome = useCallback(
     (outcome: SessionStepOutcome) => {
-      const componentMove = interactiveSessionRef.current?.componentMove;
+      const componentTransform = interactiveSessionRef.current?.componentTransform;
       const commandName = interactiveSessionRef.current?.commandName ?? "Command";
       interactiveSessionRef.current = outcome.session;
       setInteractiveSession(outcome.session);
-      if (componentMove && outcome.transformAction) {
+      if (componentTransform && outcome.transformAction) {
         const action = outcome.transformAction;
-        if (action.kind === "move" && action.translate) componentMove.finish(action.translate);
+        if (action.kind === "move" && action.translate) componentTransform.finish({ translate: action.translate });
+        if (action.kind === "scale1d" && action.pivot && action.scaleAxis && action.scaleFactor !== undefined) {
+          componentTransform.finish(componentScale1D(action.pivot, action.scaleAxis, action.scaleFactor, action.copy));
+        }
         return;
       }
       if (outcome.logMessage) {
@@ -3315,10 +3319,10 @@ export default function App() {
       options: Record<string, string>,
       targetIds: string[],
       sourceCurve?: CurveData | null,
-      componentMove?: InteractiveSessionState["componentMove"],
+      componentTransform?: InteractiveSessionState["componentTransform"],
     ) => {
       const session = startInteractiveSession(commandName, options, targetIds, sourceCurve ?? null);
-      if (componentMove) session.componentMove = componentMove;
+      if (componentTransform) session.componentTransform = componentTransform;
       // Never inherit the previous command's hover direction on an elevated floor.
       if (session.commandName === "ExtrudeCrv" && session.pickConstraint.kind === "height") {
         hoverPointRef.current = [...session.pickConstraint.basePoint];
@@ -4316,7 +4320,12 @@ export default function App() {
           return;
         }
       }
-      if (name === "Move" && !parsed.hasExplicitArgs && nativeSubDSelectionRef.current.length) {
+      if (name === "Scale1D" && nativeSubDSelectionRef.current.length &&
+          (parsed.hasExplicitArgs || /^(yes|true|1)$/i.test(options.Copy ?? ""))) {
+        log("info", "Scale1D: use three points without Copy for selected SubD components.");
+        return;
+      }
+      if ((name === "Move" || name === "Scale1D") && !parsed.hasExplicitArgs && nativeSubDSelectionRef.current.length) {
         const inputs = () => {
           const scene = sceneMeshesRef.current;
           const blocked = new Set([...lockedMeshIdsRef.current,...hiddenMeshIdsRef.current,...deletedMeshIdsRef.current]);
@@ -4330,9 +4339,9 @@ export default function App() {
           commit({ sceneMeshes, subdCages: [...cages] });
           syncNativeSubDSelection([]);
           lastInteractiveCommitAtRef.current = performance.now();
-          log("result", `Move: moved ${count} SubD control vertices.`);
-        }, message => log("info", "Move: " + message));
-        if (!plan.ok) { log("info", "Move: " + plan.message); return; }
+          log("result", `${name}: ${name === "Move" ? "moved" : "scaled"} ${count} SubD control vertices.`);
+        }, message => log("info", name + ": " + message));
+        if (!plan.ok) { log("info", name + ": " + plan.message); return; }
         beginInteractiveSession(name, { ...options }, plan.ids, null, plan.move);
         return;
       }
@@ -10557,7 +10566,7 @@ export default function App() {
 
   const handleEscape = useCallback(() => {
     if (finishChain("cancel")) return;
-    if (interactiveSessionRef.current?.componentMove) {
+    if (interactiveSessionRef.current?.componentTransform) {
       cancelInteractiveSession();
       return;
     }

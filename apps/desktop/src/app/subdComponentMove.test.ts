@@ -21,12 +21,12 @@ function fixture() {
 it("keeps the authored preview and two-point commit identical without moving the parent", () => {
   const {state,plan,publish,cage} = fixture();
   const start = startInteractiveSession("Move",{},plan.ids);
-  start.componentMove = plan.move;
+  start.componentTransform = plan.move;
   const next = applyInteractivePoint(start,[2,3,4],"Default",state.scene).session!;
   const preview = computeInteractivePreview(next,[2,3,6],state.scene);
   expect(publish).not.toHaveBeenCalled();
   const end = applyInteractivePoint(next,[2,3,6],"Default",state.scene);
-  next.componentMove!.finish(end.transformAction!.translate!);
+  next.componentTransform!.finish({translate:end.transformAction!.translate!});
   expect(publish).toHaveBeenCalledTimes(1);
   const [scene,cages,count] = publish.mock.calls[0];
   expect(count).toBe(1);
@@ -37,15 +37,15 @@ it("keeps the authored preview and two-point commit identical without moving the
 
 it("does not publish after a lock, cage replacement, selection change or zero move", () => {
   const {state,plan,publish,reject,cage} = fixture();
-  plan.move.finish([0,0,0]);
+  plan.move.finish({translate:[0,0,0]});
   state.eligible.clear();
-  plan.move.finish([1,0,0]);
+  plan.move.finish({translate:[1,0,0]});
   state.eligible.add("a");
   state.cages.set("a",{...cage});
-  plan.move.finish([1,0,0]);
+  plan.move.finish({translate:[1,0,0]});
   state.cages.set("a",cage);
   state.picks = [];
-  plan.move.finish([1,0,0]);
+  plan.move.finish({translate:[1,0,0]});
   expect(reject).toHaveBeenCalledTimes(4);
   expect(publish).not.toHaveBeenCalled();
 });
