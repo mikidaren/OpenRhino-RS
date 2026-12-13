@@ -8,6 +8,12 @@ export interface SubDPickTopology {
   points: Pt[];
   edges: Map<string, { edge: ControlEdge; path: Pt[] }>;
 }
+/** Resolve viewport hits with the same undirected key used when tracing
+ * authored edges through subdivision; display diagonals have no entry. */
+export function subdPickEdge(topology: SubDPickTopology, a: number, b: number) {
+  return topology.edges.get(subdivisionEdgeKey(a,b));
+}
+
 const cache = new WeakMap<SubDCage, SubDPickTopology>();
 
 /** Identity map for the display tessellation; no triangle diagonal becomes an editable edge. */
