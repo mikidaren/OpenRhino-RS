@@ -1870,7 +1870,7 @@ export default function Viewport3D({
       return;
     }
     setGumballCopy(false);
-    const blockResult = !delta.copy ? blockDrags.current.get(snap)?.(delta) : undefined;
+    const blockResult = blockDrags.current.get(snap)?.(delta);
     if (blockResult!==undefined) {
       if (!blockResult) {
         pivot.position.copy(snap.startPos);
