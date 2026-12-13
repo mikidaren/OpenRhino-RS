@@ -272,6 +272,7 @@ import { SubDRegionSession } from "./app/subdRegionSession";
 import { SubDChainSession } from "./app/subdChainSession";
 import { hasNativeFillOptions, isNativeSubDEdit, isSoftCreaseEdit, stageNativeSubDEdit } from "./app/nativeSubDEdit";
 const ShortcutsPanel = lazy(() => import("./app/ShortcutsPanel"));
+import { resolveBlueprintBake } from "./core/blueprint/bakeOwnership";
 import { useBlueprintRuntime } from "./app/useBlueprintRuntime";
 import { useRhinoOptions } from "./app/useRhinoOptions";
 
@@ -1140,28 +1141,24 @@ export default function App() {
     [changeGraph, pushHistory],
   );
 
-  /* P-3.5C: Bake the live Grasshopper preview into real, editable scene
-     geometry. Selected node when given, otherwise every evaluated preview. */
+  // Capture the rendered revision, then recheck against the live runtime on click.
+  const bakeRevision = graphRef.currentEvaluation?.revision ?? -1;
   const handleBakeBlueprintToScene = useCallback(
-    (nodeId?: string | null) => {
-      const resultMeshes = resultRef.current?.meshes ?? [];
-      const resultCurves = resultRef.current?.curves ?? [];
-      const meshPrefix = nodeId ? `gh-preview::${nodeId}::` : null;
-      const curvePrefix = nodeId ? `gh-preview-crv::${nodeId}::` : null;
-      let sourceMeshes = meshPrefix
-        ? resultMeshes.filter((m) => m.id.startsWith(meshPrefix))
-        : resultMeshes;
-      let sourceCurves = curvePrefix
-        ? resultCurves.filter((c) => (c.id ?? "").startsWith(curvePrefix))
-        : resultCurves;
-      if (nodeId && sourceMeshes.length === 0 && sourceCurves.length === 0) {
-        sourceMeshes = resultMeshes;
-        sourceCurves = resultCurves;
-      }
-      if (sourceMeshes.length === 0 && sourceCurves.length === 0) {
-        log("info", "Bake: no Blueprint geometry to bake yet — drop a geometry component first.");
+    (target: {kind:"node"; nodeId:string} | {kind:"all"}) => {
+      const selection = resolveBlueprintBake(graphRef.currentEvaluation,result,{...target,revision:bakeRevision});
+      if (!selection.ok) {
+        const reason = {
+          stale: "Preview out of date. Compile before baking.",
+          empty: "No geometry for this output. Check its connections and preview.",
+          unresolved: "Output ownership unavailable or ambiguous. Nothing baked.",
+          failed: "Resolve evaluation errors before baking.",
+          selection: "Select one output node or explicitly choose Bake All.",
+        }[selection.reason];
+        log("info","Bake: " + reason);
+        setStatus("Bake: " + reason);
         return;
       }
+      const {meshes:sourceMeshes,curves:sourceCurves} = selection;
       const cleanPreviewName = (name: string): string =>
         name
           .replace(/^gh-preview(-crv)?::[^:]*::\d*\s*/, "")
@@ -1172,14 +1169,14 @@ export default function App() {
           mesh.color[0] === 214 && mesh.color[1] === 92 && mesh.color[2] === 92;
         const keepColor = mesh.vertexColors?.length || mesh.heatmapMeta || !isGhCoral;
         return {
-          ...mesh,
+          ...clone(mesh),
           id: uid("mesh"),
           name: cleanPreviewName(mesh.name) || "Baked Mesh",
           layer: activeLayerRef.current,
           color: (keepColor ? mesh.color : [186, 198, 212]) as [number, number, number],
         };
       });
-      const bakedCurves = sourceCurves.map((curve) => ({ ...curve, id: uid("crv") }));
+      const bakedCurves = sourceCurves.map((curve) => ({ ...clone(curve), id: uid("crv"), layer: activeLayerRef.current }));
       commit(
         {
           sceneMeshes: [...sceneMeshesRef.current, ...bakedMeshes],
@@ -1194,7 +1191,7 @@ export default function App() {
         `Bake: baked ${bakedMeshes.length} mesh(es) and ${bakedCurves.length} curve(s) into the 3D scene (Ctrl+Z to undo).`,
       );
     },
-    [commit, log],
+    [bakeRevision, commit, graphRef, log, result],
   );
 
 

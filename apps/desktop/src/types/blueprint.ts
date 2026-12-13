@@ -22,6 +22,7 @@ export type CurveKind =
   | "Helix";
 
 export interface CurveData {
+  bakeSource?: import("../core/blueprint/bakeOwnership").BakeSource;
   id?: string;
   name?: string;
   layer?: string;
@@ -40,6 +41,7 @@ export interface HeatmapMetadata {
 }
 
 export interface TriMeshData {
+  bakeSource?: import("../core/blueprint/bakeOwnership").BakeSource;
   id: string;
   name: string;
   layer: string;

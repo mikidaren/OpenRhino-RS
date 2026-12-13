@@ -40,6 +40,10 @@ export function sameEvaluationInputs(a: BlueprintGraph, b: BlueprintGraph): bool
  * The backend receives immutable graph snapshots, never live UI state.
  */
 export class EvaluationRuntime {
+  private revision = 0;
+  private published?: import("./bakeOwnership").CurrentEvaluation;
+  get currentEvaluation() { return this.published ?? null; }
+
   private active?: Job;
   private latest?: Job;
   private timer?: ReturnType<typeof setTimeout>;
@@ -74,6 +78,7 @@ export class EvaluationRuntime {
     const previous = this.graph;
     this.graph = next;
     if (sameEvaluationInputs(previous, next)) return;
+    this.published = undefined;
     // Continuous motion would starve if every animation tick invalidated
     // the in-flight sample. A regular edit always supersedes that sample.
     if (!kinetic || !this.latest?.sample) this.invalidate();
@@ -85,6 +90,7 @@ export class EvaluationRuntime {
   }
 
   invalidate() {
+    this.published = undefined;
     this.clearTimer();
     if (this.latest) {
       this.latest.finish({ state: "superseded" });
@@ -99,6 +105,7 @@ export class EvaluationRuntime {
   }
 
   private request(sample: boolean): Promise<BuildOutcome> {
+    this.published = undefined;
     if (this.latest && sameEvaluationInputs(this.latest.graph, this.graph)) {
       if (!sample) this.latest.sample = false;
       return this.latest.done;
@@ -125,6 +132,10 @@ export class EvaluationRuntime {
     if (this.latest === job) {
       this.latest = undefined;
       this.busy(false);
+      // A lagging kinetic sample can still be displayed, never baked.
+      if (outcome.state === "ready" && sameEvaluationInputs(job.graph,this.graph)) {
+        this.published = {result:outcome.result,revision:++this.revision};
+      }
       job.finish(outcome);
       this.publish(outcome, job.graph);
     } else if (this.latest) {

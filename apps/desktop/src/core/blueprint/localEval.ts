@@ -4,6 +4,7 @@
  * `apps/desktop/src/api/bridge.ts` (Sprint 6 modularization); the Tauri
  * desktop app evaluates through the Rust core instead.
  */
+import { withPreviewSource } from "./bakeOwnership";
 import type {
   BlueprintGraph,
   CurveData,
@@ -3498,28 +3499,29 @@ class BrowserEvaluator {
       if (!hasRenderableOutput) return;
       const outs = spec.outputs.map((pin) => this.evaluateOutput(n.id, pin.id));
       let idx = 0;
-      outs.forEach((value) => {
+      outs.forEach((value,pinIndex) => {
+        const origin = (itemIndex:number) => ({nodeId:n.id,portId:spec.outputs[pinIndex].id,itemIndex});
         if (value.kind === "Geometry") {
           if (value.value.positions.length === 0) return;
-          this.meshes.push(this.previewMesh(value.value, n, spec, idx));
+          this.meshes.push(withPreviewSource(this.previewMesh(value.value, n, spec, idx), origin(0)));
           idx += 1;
           emitted += 1;
         } else if (value.kind === "GeometryList") {
-          value.value.forEach((source) => {
+          value.value.forEach((source,item) => {
             if (source.positions.length === 0) return;
-            this.meshes.push(this.previewMesh(source, n, spec, idx));
+            this.meshes.push(withPreviewSource(this.previewMesh(source, n, spec, idx), origin(item)));
             idx += 1;
             emitted += 1;
           });
         } else if (value.kind === "Curve") {
           if (value.value.points.length < 2) return;
-          this.curves.push(this.previewCurve(value.value, n, idx));
+          this.curves.push(withPreviewSource(this.previewCurve(value.value, n, idx), origin(0)));
           idx += 1;
           emitted += 1;
         } else if (value.kind === "CurveList") {
-          value.value.forEach((source) => {
+          value.value.forEach((source,item) => {
             if (source.points.length < 2) return;
-            this.curves.push(this.previewCurve(source, n, idx));
+            this.curves.push(withPreviewSource(this.previewCurve(source, n, idx), origin(item)));
             idx += 1;
             emitted += 1;
           });
@@ -5313,6 +5315,14 @@ class BrowserEvaluator {
     targets.forEach((target) => this.execNode(target));
   }
 
+  private routedPreview<T extends TriMeshData | CurveData>(geometry:T, node:NodeInstance, portId:string, itemIndex:number) {
+    const wire = this.incoming.get(`${node.id}\0${portId}`);
+    // Do not trust arbitrary source metadata on saved geometry literals.
+    const source = wire ? {nodeId:wire.from_node,portId:wire.from_pin,itemIndex,via:{nodeId:node.id,portId}}
+      : {nodeId:node.id,portId,itemIndex};
+    return withPreviewSource(geometry,source);
+  }
+
   private executeViewport(node: NodeInstance, geometryPin = "geometry", applyPbrPins = false): void {
     const value = this.resolveInput(node, geometryPin);
     const name = this.str(node, "name");
@@ -5363,7 +5373,7 @@ class BrowserEvaluator {
         if (metalness >= 0) mesh.metalness = clamp01Local(metalness, 0);
       }
       if (!mesh.id.trim()) mesh.id = `${node.id}-${index}`;
-      this.meshes.push(mesh);
+      this.meshes.push(this.routedPreview(mesh,node,geometryPin,index));
     });
   }
 
@@ -5406,7 +5416,7 @@ class BrowserEvaluator {
       if (roughness >= 0) mesh.roughness = clamp01Local(roughness, 0.55);
       if (metalness >= 0) mesh.metalness = clamp01Local(metalness, 0);
       if (!mesh.id.trim()) mesh.id = `${node.id}-${index}`;
-      this.meshes.push(mesh);
+      this.meshes.push(this.routedPreview(mesh,node,"brep",index));
     });
   }
 
@@ -5453,11 +5463,11 @@ class BrowserEvaluator {
           if (value.value.points.length === 0) {
             this.diagnose(node.id, "warning", "output.curve_preview received an empty curve.");
           } else {
-            this.curves.push(cloneCurve(value.value));
+            this.curves.push(this.routedPreview(cloneCurve(value.value),node,"curve",0));
           }
         } else if (value.kind === "CurveList") {
-          value.value.forEach((curve) => {
-            if (curve.points.length > 0) this.curves.push(cloneCurve(curve));
+          value.value.forEach((curve,index) => {
+            if (curve.points.length > 0) this.curves.push(this.routedPreview(cloneCurve(curve),node,"curve",index));
           });
         } else {
           this.diagnose(node.id, "warning", "output.curve_preview expected a Curve input.");
