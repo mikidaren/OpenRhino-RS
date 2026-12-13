@@ -719,9 +719,9 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "MatchSubD", aliases: ["Match"], category: "SubD",
-    summary: "Match a SubD cage onto a target SubD/curve/mesh (Rhino 7)",
-    prompt: "MatchSubD options — enter Strength or press Enter/Space to accept",
-    options: [opt("Strength", "number", "1")],
+    summary: "Match control positions between equal-length SubD boundary edge chains",
+    prompt: "MatchSubD — select source edges, Enter, target edges, Enter, then confirm preview",
+    options: [],
   }),
   c({
     name: "SoftTransform", aliases: [], category: "SubD",

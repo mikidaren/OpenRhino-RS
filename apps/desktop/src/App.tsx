@@ -1,3 +1,4 @@
+import { useMatchSubD } from "./rhino/useMatchSubD";
 import { stageAffineSubDCages } from "./app/affineSubDCages";
 import { useLoftSubD } from "./rhino/useLoftSubD";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -1241,6 +1242,8 @@ export default function App() {
   const loft = useLoftSubD(sceneCurves, lang === "zh-CN");
   const beginLoft = loft.begin;
   const cancelLoft = loft.cancel;
+  const matchUI = useMatchSubD(sceneMeshes, lang === "zh-CN");
+  const beginMatch = matchUI.begin, cancelMatch = matchUI.cancel;
 
   /* ---------------- mesh resolution helpers ---------------- */
   const allMeshesNow = useCallback((): TriMeshData[] => {
@@ -4194,7 +4197,6 @@ export default function App() {
         Bridge: bridgeSubDR7,
         InsertEdge: insertSubDEdgeR7,
         Knife: knifeSubDR7,
-        MatchSubD: matchSubDR7,
         OffsetSubD: offsetSubDR7,
         QuadRemesh: quadRemeshR7,
         Reflect: reflectSubDR7,
@@ -4256,7 +4258,7 @@ export default function App() {
       }
       const hasNativeSelection=nativeSubDSelectionRef.current.length>0;
       const selectedAnyCage=selectedMeshIdsRef.current.some(id=>subdCagesRef.current.has(id));
-      if (name === "ToNURBS" || name === "Knife" || name === "MatchSubD") {
+      if (name === "ToNURBS" || name === "Knife") {
         log("info", `${name}: the native SubD workflow is not implemented yet; geometry was not changed.`);
         return;
       }
@@ -5769,37 +5771,26 @@ export default function App() {
         return;
       }
       if (name === "MatchSubD") {
-        const strength = num(["Strength"], 1);
-        const selected = selectedSubDEntries();
-        const source = selected[0];
-        const targetEntry =
-          selected[1] ??
-          (() => {
-            const last = lastSubDEntry();
-            return last && source && last.id !== source.id ? last : undefined;
-          })();
-        if (source && targetEntry) {
-          const targetCage = cloneSubDCage(targetEntry.cage);
-          applyToSubD(
-            name,
-            (c) => matchSubDR7(c, targetCage, strength),
-            (c) => `MatchSubD: matched ${c.name} onto ${targetEntry.cage.name} (strength ${fmt2(strength)}).`,
-          );
-        } else if (source) {
-          const meshTarget = resolveSelected().find((m) => m.id !== source.id);
-          if (meshTarget) {
-            const targetMesh = clone(meshTarget);
-            applyToSubD(
-              name,
-              (c) => matchSubDR7(c, targetMesh, strength),
-              (c) => `MatchSubD: matched ${c.name} onto ${meshTarget.name} (strength ${fmt2(strength)}).`,
-            );
-          } else {
-            log("info", "MatchSubD: select a second SubD object (or a mesh) as the match target.");
-          }
-        } else {
-          log("info", "MatchSubD: no SubD object yet — run SubDBox/SubDSphere first.");
+        if (parsed.hasExplicitArgs) {
+          log("info", "MatchSubD: use the interactive boundary picker; no scripted arguments.");
+          return;
         }
+        const { matchSubDEdges } = await import("./core/geometry/matchSubDEdges");
+        cancelInteractiveSession();
+        stopSubDPostSelect();
+        const picks = nativeSubDSelectionRef.current;
+        syncNativeSubDSelection([]);
+        beginMatch({
+          resolve: id => sceneMeshesRef.current.some(m => m.id === id) &&
+            !hiddenMeshIdsRef.current.includes(id) && !lockedMeshIdsRef.current.includes(id) &&
+            !deletedMeshIdsRef.current.includes(id) ? subdCagesRef.current.get(id) : undefined,
+          match: matchSubDEdges,
+          render: subdCageToMesh,
+          commit: (id,cage) => {
+            commitSubDEntries([{id,cage}]);
+            log("result", "MatchSubD: updated source control positions only.");
+          },
+        }, picks);
         return;
       }
       if (name === "SoftTransform") {
@@ -9463,7 +9454,7 @@ export default function App() {
           (suggestion ? ` Did you mean ${suggestion.name}?` : ""),
       );
     },
-    [subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
+    [beginMatch, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
       applyInteractiveOutcome,
       aids,
       bakeTransformed,
@@ -9755,7 +9746,7 @@ export default function App() {
     async (raw: string): Promise<void> => {
       const segments = parseRhinoMacro(raw);
       const singleCommand = segments.length === 1 ? segments[0]!.split(/\s+/, 1)[0]?.toLowerCase() : "";
-      if (singleCommand !== "save" && singleCommand !== "saveas") cancelLoft();
+      if (singleCommand !== "save" && singleCommand !== "saveas") { cancelLoft(); cancelMatch(); }
       if (segments.length === 0) {
         if (!raw.trim()) repeatLast();
         return;
@@ -9773,7 +9764,7 @@ export default function App() {
         }
       }
     },
-    [cancelLoft, executeRawSingle, log, repeatLast],
+    [cancelMatch, cancelLoft, executeRawSingle, log, repeatLast],
   );
 
   const acceptPrompt = useCallback(() => {
@@ -10809,8 +10800,8 @@ export default function App() {
   );
 
   const viewportAids = useMemo(
-    () => loft.active ? { ...aidsWithOsnap, gumball: false } : aidsWithOsnap,
-    [loft.active, aidsWithOsnap],
+    () => loft.active || matchUI.active ? { ...aidsWithOsnap, gumball: false } : aidsWithOsnap,
+    [loft.active, matchUI.active, aidsWithOsnap],
   );
 
   /* Live rubber-band preview for the active interactive session. */
@@ -11309,10 +11300,11 @@ export default function App() {
             }}
           >
             {loft.panel}
+            {matchUI.panel}
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <Viewport3D
               result={result}
-              extraMeshes={softCreasePreview ?? (loft.mesh ? [...sceneMeshes, loft.mesh] : sceneMeshes)}
+              extraMeshes={matchUI.preview ?? softCreasePreview ?? (loft.mesh ? [...sceneMeshes, loft.mesh] : sceneMeshes)}
               extraCurves={sceneCurves}
               referenceImages={referenceImages}
               focusReference={focusReference}
@@ -11337,7 +11329,7 @@ export default function App() {
               onSelectCurves={loft.active ? (ids, mode) => loft.select(
                 ids.filter(id => !hiddenCurveIds.includes(id) && !lockedCurveIds.includes(id)), mode,
               ) : handleSelectCurves}
-              onRepeatLastCommand={handleRepeatLastFromViewport}
+              onRepeatLastCommand={matchUI.active ? matchUI.advance : handleRepeatLastFromViewport}
               onOpenMmbPopup={handleOpenMmb}
               onCursorMove={setCursorPos}
               onGumballTransform={handleGumballTransform}
@@ -11355,10 +11347,10 @@ export default function App() {
               options={rhinoOptions}
               subObjectSelection={subObjectSelection}
               subdCages={subdCagesRef.current}
-              nativeSubDSelection={nativeSubDSelection}
+              nativeSubDSelection={matchUI.active ? matchUI.picks ?? [] : nativeSubDSelection}
               subdSelectionMode={subDSelectionMode}
-              subdPostSelectKind={subDPostSelectKind}
-              onSelectSubObject={handleSelectSubObject}
+              subdPostSelectKind={matchUI.active ? "edge" : subDPostSelectKind}
+              onSelectSubObject={matchUI.active ? matchUI.select : handleSelectSubObject}
               onSubObjectPushPullDrag={handleSubObjectPushPull}
               captureSignal={captureSignal}
               onCapturedImage={handleCapturedImage}
