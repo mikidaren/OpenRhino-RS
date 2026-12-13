@@ -523,9 +523,12 @@
    Wave H H2 #2 — bottom-left .vp-stats must never hide behind .vp-hint
    (final overrides, win on order; light-mode rules below keep contrast)
    ========================================================================== */
-.vp-hud--bottom-left { z-index: 5; max-width: 58%; }
-.vp-hud--bottom-right { max-width: 40%; }
+/* Both HUD columns are inset 6px. Bound their children too: an intrinsic
+   flex item can otherwise overflow a column into the other overlay. */
+.vp-hud--bottom-left { z-index: 5; max-width: calc(62% - 10px); }
+.vp-hud--bottom-right { max-width: calc(38% - 10px); }
 .vp-stats {
+  max-width: 100%;
   flex-wrap: nowrap;
   white-space: nowrap;
   overflow-x: auto; overflow-y: hidden;
@@ -552,7 +555,7 @@
 .viewport3d.is-light-mode .vp-stats__sync,
 .viewport-root.is-light-mode .vp-stats__sync { color: #ffb37a; }
 .vp-hint {
-  max-width: 340px;
+  max-width: min(340px, 100%);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

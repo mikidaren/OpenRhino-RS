@@ -4485,6 +4485,11 @@ export default function Viewport3D({
     : null;
 
   const isInteractive = interactiveSession != null;
+  const navigationHint = isInteractive
+    ? (isZh ? "单击取点 · 右键完成或取消 · 拖动右键旋转 · 输入数值或 x,y · Esc 取消"
+      : "Click viewport to pick · RMB click finish/cancel · RMB drag orbit · type value or x,y · Esc cancel")
+    : (isZh ? "右键拖动旋转或平移 · Shift+右键切换平移或旋转 · Ctrl+右键或滚轮缩放 · 右键单击重复 · 中键打开菜单 · Ctrl+Shift+单击选面 · 空白处拖动框选或交叉选择 · 拖动 Gumball 时按 Ctrl 复制"
+      : "RMB orbit / pan · Shift+RMB pan / orbit · Ctrl+RMB & wheel zoom · RMB click repeat · MMB popup · Ctrl+Shift+Click face: sub-object · drag empty: blue window / green crossing · Ctrl tap/hold while dragging Gumball: copy");
   const dimensionScreen = ((): { x: number; y: number } | null => {
     if (!interactivePreview?.dimensionLabel) return null;
     const anchor = interactivePreview.dimensionAnchor;
@@ -5374,11 +5379,7 @@ export default function Viewport3D({
       </div>
 
       <div className="vp-hud vp-hud--bottom-right">
-        <span className="vp-hint">
-          {isInteractive
-            ? "Click viewport to pick · RMB click finish/cancel · RMB drag orbit · type value or x,y · Esc cancel"
-            : "RMB orbit / pan · Shift+RMB pan / orbit · Ctrl+RMB & wheel zoom · RMB click repeat · MMB popup · Ctrl+Shift+Click face: sub-object · drag empty: blue window / green crossing · Ctrl tap/hold while dragging Gumball: copy"}
-        </span>
+        <span className="vp-hint" title={navigationHint}>{navigationHint}</span>
         <span className="vp-axes-legend">
           <span className="axis-x">X</span>
           <span className="axis-y">Y</span>
