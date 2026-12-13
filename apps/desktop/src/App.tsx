@@ -9707,7 +9707,8 @@ export default function App() {
           return;
         }
         if (name === "Layout" || name === "LayoutProperties" || name === "PrintPreview") {
-          const paper = (findOptString(options, ["PaperSize"]) ?? "").toUpperCase();
+          // Bare Layout reopens the saved sheet; the catalog's A3 is not a user edit.
+          const paper = parsed.rawArgs.trim() && findOptString(options, ["PaperSize"])?.toUpperCase();
           if (paper === "A4" || paper === "A3" || paper === "A1") {
             setLayoutSheet((prev) => ({ ...prev, paperSize: paper }));
           }
@@ -12191,16 +12192,16 @@ export default function App() {
         />
       </DeferredPanel>
 
-      <Suspense fallback={null}>
-      <LayoutSheetView
-        open={layoutOpen}
-        sheet={layoutSheet}
-        meshes={allMeshesRender}
-        curves={sceneCurves}
-        onSheetChange={setLayoutSheet}
-        onClose={() => setLayoutOpen(false)}
-      />
-      </Suspense>
+      <DeferredPanel open={layoutOpen}>
+        <LayoutSheetView
+          open={layoutOpen}
+          sheet={layoutSheet}
+          meshes={allMeshesRender}
+          curves={sceneCurves}
+          onSheetChange={setLayoutSheet}
+          onClose={() => setLayoutOpen(false)}
+        />
+      </DeferredPanel>
 
       {mmbOpen && (
         <Suspense fallback={null}>
