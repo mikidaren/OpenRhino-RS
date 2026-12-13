@@ -3,7 +3,7 @@ import { transformCurveLocal } from "./arch";
 import type { CurveData } from "../types/blueprint";
 
 export function includesCurveTargets(name: string) {
-  return name === "ArrayPolar" || name === "Scale2D" || name === "Rotate" || name === "Scale" || name === "Scale1D" || name === "Move" || name === "Copy";
+  return name === "ArrayPolar" || name === "Scale2D" || name === "Mirror" || name === "Rotate" || name === "Scale" || name === "Scale1D" || name === "Move" || name === "Copy";
 }
 
 export function translateCurve(curve: CurveData, [dx,dy,dz]: [number,number,number]): CurveData {
@@ -45,6 +45,17 @@ export function rotateCurves(
   locked: readonly string[], hidden: readonly string[], newId?: () => string,
 ) {
   return editCurves(scene,targets,c => rotateCurve(c,pivot,degrees),locked,hidden,newId);
+}
+
+export function mirrorCurve(curve: CurveData, pivot: Point, mirrorNormal: Point): CurveData {
+  return {...curve,points:transformCurveLocal(curve,{pivot,mirrorNormal}).points};
+}
+
+export function mirrorCurves(
+  scene: CurveData[], targets: ReadonlySet<string>, pivot: Point, mirrorNormal: Point,
+  locked: readonly string[], hidden: readonly string[], newId?: () => string,
+) {
+  return editCurves(scene,targets,c => mirrorCurve(c,pivot,mirrorNormal),locked,hidden,newId);
 }
 
 function editCurves(
