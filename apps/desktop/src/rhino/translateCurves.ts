@@ -58,7 +58,7 @@ export function mirrorCurves(
   return editCurves(scene,targets,c => mirrorCurve(c,pivot,mirrorNormal),locked,hidden,newId);
 }
 
-function editCurves(
+export function editCurves(
   scene: CurveData[], targets: ReadonlySet<string>, edit: (curve: CurveData) => CurveData,
   locked: readonly string[], hidden: readonly string[], newId?: () => string,
 ) {
