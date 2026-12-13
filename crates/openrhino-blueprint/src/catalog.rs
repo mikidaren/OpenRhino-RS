@@ -728,6 +728,7 @@ pub fn node_catalog() -> Vec<NodeSpec> {
                 input("c", Curve, empty_curve()),
                 input("d", Curve, empty_curve()),
                 input("cap", Bool, b(true)),
+                input("align_corners", Bool, b(false)),
             ],
             vec![output("geometry", Geometry, empty_geometry())],
         ),

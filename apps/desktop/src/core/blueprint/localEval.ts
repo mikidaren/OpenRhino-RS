@@ -4,7 +4,7 @@
  * `apps/desktop/src/api/bridge.ts` (Sprint 6 modularization); the Tauri
  * desktop app evaluates through the Rust core instead.
  */
-import { mismatchedRectangleOrder } from "./loftCornerHint";
+import { ALIGN_REFUSAL, alignRectangleCorners, mismatchedRectangleOrder } from "./loftCornerHint";
 import { rectangleLoftRing } from "./rectangleLoftRing";
 import { withPreviewSource, type PreviewSource } from "./bakeOwnership";
 import type {
@@ -4113,7 +4113,8 @@ class BrowserEvaluator {
         return { geometry: { kind: "Geometry", value: built.mesh } };
       }
       case "solid.loft_sections": {
-        const sections: CurveData[] = [];
+        const align = this.bool(node, "align_corners");
+        let sections: CurveData[] = [];
         for (const pin of ["a", "b", "c", "d"]) {
           const input = this.resolveInput(node, pin);
           if (input.kind === "CurveList") {
@@ -4122,11 +4123,19 @@ class BrowserEvaluator {
               ? `Wire ${wire.id}: ${wire.from_node}.${wire.from_pin} → ${node.id}.${pin}`
               : `Input ${node.id}.${pin}`;
             this.diagnose(node.id, "warning",
-              `${route}. solid.loft_sections: expected a single Curve, received CurveList. Connect each section separately or use list.loft_curve_list.`);
+              `${route}. solid.loft_sections: expected a single Curve, received CurveList. Connect each section separately or use list.loft_curve_list.${align ? ALIGN_REFUSAL : ""}`);
             return { geometry: emptyGeometryPin() };
           }
           const section = pinCurve(input);
           if (section.points.length > 0) sections.push(section);
+        }
+        if (align) {
+          const aligned = this.bool(node, "smooth") ? null : alignRectangleCorners(sections);
+          if (!aligned) {
+            this.diagnose(node.id, "error", ALIGN_REFUSAL);
+            return { geometry: emptyGeometryPin() };
+          }
+          sections = aligned;
         }
         if (sections.length < 2) {
           this.diagnose(

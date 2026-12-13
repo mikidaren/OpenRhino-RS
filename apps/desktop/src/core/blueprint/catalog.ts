@@ -483,6 +483,7 @@ export function buildCatalog(): NodeSpec[] {
         inpNamed("smooth", "Bool", "Web Smooth (Hermite)", bv(false)),
         inpNamed("span_steps", "Int", "Steps per span", iv(8)),
         inpNamed("crease_columns", "String", "Creases (0, 4, …)", sv("")),
+        inpNamed("align_corners", "Bool", "Align corners", bv(false)),
       ],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
