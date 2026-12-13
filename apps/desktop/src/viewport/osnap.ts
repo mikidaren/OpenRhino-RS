@@ -689,6 +689,8 @@ export function findOsnapHit(
 }
 
 export interface ComputeInteractivePointContext {
+  /** Fixed normal-axis coordinate of the sheet currently being traced. */
+  referenceFixedCoordinate?: number;
   session: InteractiveSessionState | null;
   panes: Map<CameraPreset, OsnapPaneLike>;
   aids: ModelingAids;
@@ -761,16 +763,17 @@ export function computeInteractivePoint(
 
   const picked = session.pickedPoints;
   const last = picked.length > 0 ? picked[picked.length - 1] : null;
-  const zPlane = a.planar && last ? last[2] : 0;
+  const fixedReference = ctx.referenceFixedCoordinate;
+  const zPlane = fixedReference ?? (a.planar && last ? last[2] : 0);
   /* Pane-aware construction plane when no object snap hits:
      front -> XZ (y = last?.y ?? 0), right -> YZ (x = last?.x ?? 0),
      top & perspective -> XY (z = zPlane). Ortho/Grid act on the plane's
      own two axes (u, v); the third coordinate stays on the plane. */
   let plane: THREE.Plane;
   if (preset === "front") {
-    plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(last ? last[1] : 0));
+    plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(fixedReference ?? last?.[1] ?? 0));
   } else if (preset === "right") {
-    plane = new THREE.Plane(new THREE.Vector3(1, 0, 0), -(last ? last[0] : 0));
+    plane = new THREE.Plane(new THREE.Vector3(1, 0, 0), -(fixedReference ?? last?.[0] ?? 0));
   } else {
     plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -zPlane);
   }
@@ -841,7 +844,7 @@ export function computeInteractivePoint(
   }
 
   const filtersGrid = a.osnapFilters?.grid ?? true;
-  const gridActive = a.gridSnap || (a.osnap && filtersGrid);
+  const gridActive = a.gridSnap || (fixedReference === undefined && a.osnap && filtersGrid);
   if (gridActive && step > 0) {
     u = Math.round(u / step) * step;
     v = Math.round(v / step) * step;

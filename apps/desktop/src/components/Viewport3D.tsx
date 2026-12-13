@@ -557,6 +557,8 @@ export default function Viewport3D({
   aidsRef.current = aids;
   const cplaneRef = useRef<CPlaneState>(cplane);
   cplaneRef.current = cplane;
+  const tracePlaneRef = useRef(focusReference?.image.plane);
+  tracePlaneRef.current = focusReference?.image.plane;
   const sessionRef = useRef<InteractiveSessionState | null>(interactiveSession ?? null);
   sessionRef.current = interactiveSession ?? null;
   const layoutRef = useRef<ViewportLayout>(viewportLayout);
@@ -1353,7 +1355,13 @@ export default function Viewport3D({
     preset: CameraPreset,
     shiftKey: boolean,
   ): { point: [number, number, number]; snap: SnapHit | null } | null {
+    const cp = cplaneRef.current;
+    const n = cplaneZAxis(cp);
+    const axis = preset === "top" ? 2 : preset === "front" ? 1 : preset === "right" ? 0 : null;
+    const referenceFixedCoordinate = tracePlaneRef.current === preset && axis !== null && Math.abs(n[axis]) > 0.999999
+      ? cp.origin[axis] : undefined;
     const core = computeInteractivePointCore(clientX, clientY, preset, shiftKey, {
+      referenceFixedCoordinate,
       session: sessionRef.current,
       panes: panesRef.current,
       aids: aidsRef.current,
