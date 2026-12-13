@@ -256,3 +256,16 @@ export function downloadBlueprintGhx(
   }
   return result;
 }
+
+/** The current GHX writer exports the PolyLine component, not its stored
+ * scene points. Never interpolate a point or the JSON payload into the UI. */
+export function ghxCurveNotice(graph: BlueprintGraph, zh: boolean): string | null {
+  const hasPoints = graph.nodes.some(node => {
+    const points = node.params.points_json;
+    return node.kind === "curve.polyline" && points?.kind === "String" && /\[\s*\[/.test(points.value);
+  });
+  if (!hasPoints) return null;
+  return zh
+    ? "GHX 不包含已存的曲线坐标。请另用「保存」保留原生项目（.openrhino.json）。"
+    : "GHX omits stored curve coordinates. Use Save to keep them in the native project (.openrhino.json).";
+}

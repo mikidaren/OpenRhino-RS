@@ -10255,7 +10255,8 @@ export default function App() {
         try {
           const mod = await import("./core/blueprint/ghExport");
           const res = mod.downloadBlueprintGhx(graphRef.current);
-          log("result", `ExportGHX: exported ${res.filename} (${res.nodeCount} nodes, ${res.wireCount} wires).`);
+          const notice = mod.ghxCurveNotice(graphRef.current, rhinoOptionsRef.current.appearance.language === "zh-CN");
+          log(notice ? "info" : "result", `ExportGHX: exported ${res.filename} (${res.nodeCount} nodes, ${res.wireCount} wires).${notice ? " " + notice : ""}`);
         } catch (err) {
           log("error", `ExportGHX failed: ${err instanceof Error ? err.message : String(err)}`);
         }

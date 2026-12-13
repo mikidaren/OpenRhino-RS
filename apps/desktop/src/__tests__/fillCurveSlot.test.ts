@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { exportBlueprintToGhx, ghxCurveNotice } from "../core/blueprint/ghExport";
 import { parseDxfText, cadDocumentToScene } from "../cad/tomoCad";
 import { parseGhxString } from "../core/blueprint/ghImport";
 import { fillCurveSlot } from "../core/blueprint/fillCurveSlot";
@@ -56,4 +57,19 @@ it("rejects stale, connected, ambiguous or unsafe selections",()=>{
   expect(fillCurveSlot(graph,slot,[{...curves[0],points:[{x:NaN,y:1,z:0}]}])).toBeNull();
   graph.wires.push({id:"w",from_node:"other",from_pin:"text",to_node:slot.id,to_pin:"points_json"});
   expect(fillCurveSlot(graph,slot,curves)).toBeNull();
+});
+
+it("warns about lost stored curve data without logging coordinates or changing GHX", () => {
+  const { graph, slot, curves } = sample();
+  expect(ghxCurveNotice(graph, false)).toBeNull();
+  const filled = fillCurveSlot(graph, slot, curves)!;
+  const { xml } = exportBlueprintToGhx(filled);
+  expect(evaluateGraphLocal(filled).meshes.some(m => m.positions.length)).toBe(true);
+  expect(evaluateGraphLocal(parseGhxString(xml).graph).meshes.some(m => m.positions.length)).toBe(false);
+  for (const zh of [true, false]) {
+    const notice = ghxCurveNotice(filled, zh);
+    expect(notice).toContain(".openrhino.json");
+    expect(notice).not.toMatch(/points_json|\[|\d/);
+  }
+  expect(exportBlueprintToGhx(filled).xml).toBe(xml);
 });
