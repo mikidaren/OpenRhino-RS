@@ -4487,8 +4487,8 @@ export default function App() {
         const forbidden=new Set([...lockedMeshIdsRef.current,...hiddenMeshIdsRef.current,...deletedMeshIdsRef.current]);
         const entries=nativeSubDSelectionRef.current.filter(p=>p.controlComponent?.kind===need &&
           live.has(p.meshId) && !forbidden.has(p.meshId) && subdCagesRef.current.has(p.meshId));
-        if (name==="Slide" && (entries.length!==nativeSubDSelectionRef.current.length || subObjectRef.current)) {
-          log("info","Slide: only visible, unlocked authored SubD control edges are supported."); return;
+        if ((name==="Slide" || name==="InsertEdge") && (entries.length!==nativeSubDSelectionRef.current.length || subObjectRef.current)) {
+          log("info",name+": only visible, unlocked authored SubD control edges are supported."); return;
         }
         if(!entries.length) {
           if(name==="Delete") {log("info","Delete: select SubD faces. Edge/vertex deletion is not implemented.");return;}
@@ -4526,9 +4526,9 @@ export default function App() {
             return;
           }
           if (!edit.ok) { log("info", edit.message); return; }
-          if (name==="Slide" && (picks!==nativeSubDSelectionRef.current || snapshot!==sceneMeshesRef.current ||
+          if ((name==="Slide" || name==="InsertEdge") && (picks!==nativeSubDSelectionRef.current || snapshot!==sceneMeshesRef.current ||
               entries.some(p=>!liveChainCage(p.meshId)))) {
-            log("info","Slide: selection or scene changed. Select again."); return;
+            log("info",name+": selection or scene changed. Select again."); return;
           }
           if (source !== subdCagesRef.current) {
             log("info", `${name}: SubD changed during the edit. Select again.`);
@@ -4563,7 +4563,7 @@ export default function App() {
           });
           pushHistory();subdCagesRef.current=nextCages;
           commit({sceneMeshes:next,selectedMeshIds:selectedMeshIdsRef.current.filter(id=>!touched.has(id)||nextCages.has(id))},false);
-          syncNativeSubDSelection([]);
+          syncNativeSubDSelection(edit.postSelection ?? []);
           log("result", `${name}: updated ${changed} SubD component(s).`);
         } catch(error) {
           log("error", `${name}: ${error instanceof Error?error.message:String(error)}`);

@@ -1,6 +1,6 @@
 import type { SubDCage } from "../core/geometry/subd";
 import type { RhinoUnitSystem, SubDComponent, SubObjectSelection, TriMeshData } from "../types/blueprint";
-import { findOptString, parseNumOpt } from "./sceneHelpers";
+import { findOptString } from "./sceneHelpers";
 
 type Edit = "Slide" | "CreaseSubDEdge" | "SubDCrease" | "Crease" | "RemoveCrease" | "InsertEdge" | "Bridge" | "DeleteFaces" | "Delete" | "Fill";
 type ComponentPick = Pick<SubObjectSelection, "meshId" | "controlComponent">;
@@ -11,7 +11,7 @@ type CreatedSubD = {
 };
 type EditResult =
   | { ok: false; message: string }
-  | { ok: true; nextCages: Map<string, SubDCage>; touched: Set<string>; changed: number; created?: CreatedSubD };
+  | { ok: true; nextCages: Map<string, SubDCage>; touched: Set<string>; changed: number; created?: CreatedSubD; postSelection?: SubObjectSelection[] };
 
 export function isNativeSubDEdit(name: string): name is Edit {
   return name === "Slide" || isSoftCreaseEdit(name) || name === "Crease" || name === "RemoveCrease" || name === "InsertEdge" ||
@@ -100,9 +100,9 @@ export async function stageNativeSubDEdit(
       return { ok:false, message:"Fill: select one complete naked control loop on a single SubD." };
     }
   }
-  if (name === "InsertEdge" && (entries.length !== 1 || option(["Type"], "Ring") !== "ring" ||
-      option(["Mode"], "Full") !== "full" || option(["OffsetMode"], "Proportional") !== "proportional")) {
-    return { ok: false, message: "InsertEdge: select one seed edge. This implementation supports Ring / Full / Proportional only." };
+  if (name === "InsertEdge") {
+    const { stageInsertRing } = await import("./stageInsertRing");
+    return stageInsertRing(options,entries,cages,units);
   }
   const soft = isSoftCreaseEdit(name);
   const weight = soft ? softCreasePercent(softCreaseInput(options)) : null;
@@ -227,12 +227,6 @@ export async function stageNativeSubDEdit(
       if (!result.ok) throw Error(result.error);
       nextCages.set(id, result.cage);
       changed += "faceIds" in result ? result.faceIds.length : 1;
-    } else if (name === "InsertEdge") {
-      const { insertSubDEdgeRing } = await import("../core/geometry/subdInsertEdge");
-      const result = insertSubDEdgeRing(cage, edges[0]!, parseNumOpt(options, ["Offset", "Ratio"], .5));
-      if (!result.ok) throw Error(result.error);
-      nextCages.set(id, result.cage);
-      changed += result.insertedEdges.length;
     } else {
       const { setSubDControlEdgeCrease } = await import("../core/geometry/subd");
       const result = setSubDControlEdgeCrease(cage, edges, name === "Crease");
