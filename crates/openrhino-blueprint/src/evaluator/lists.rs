@@ -283,11 +283,11 @@ impl<'a> Evaluator<'a> {
                     .into_iter()
                     .filter(|c| !c.points.is_empty())
                     .collect();
-                if curves.is_empty() {
+                if curves.len() < 2 {
                     self.diagnose(
                         Some(&node.id),
                         "warning",
-                        "list.loft_curve_list: curve list contains no non-empty curves."
+                        "list.loft_curve_list: loft needs at least two non-empty sections."
                             .to_string(),
                     );
                     vec![("geometry".to_string(), PinValue::Geometry(TriMesh::new("")))]
@@ -1201,6 +1201,39 @@ mod tests {
             &float_list_output(&graph, "divide", "params"),
             &[0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
         );
+    }
+
+    #[test]
+    fn loft_input_cardinality_is_not_silently_coerced() {
+        for (kind, pin, message) in [
+            ("solid.loft_sections", "a", "Wire profiles: collect.curves → loft.a"),
+            ("list.loft_curve_list", "curves", "at least two"),
+        ] {
+            let graph = graph(
+                "Loft inputs",
+                vec![
+                    node("bottom", "curve.rectangle", vec![]),
+                    node("top", "curve.rectangle", vec![("center", PinValue::Vec3(Vec3::new(0.0, 0.0, 5.0)))]),
+                    node("collect", "list.collect_curves", vec![]),
+                    node("loft", kind, vec![]),
+                    node("vp", "output.viewport", vec![]),
+                ],
+                {
+                    let mut wires = vec![
+                        wire("base", "bottom", "curve", "collect", "c0"),
+                        wire("profiles", "collect", "curves", "loft", pin),
+                        wire("out", "loft", "geometry", "vp", "geometry"),
+                    ];
+                    if pin == "a" {
+                        wires.push(wire("tip", "top", "curve", "loft", "b"));
+                    }
+                    wires
+                },
+            );
+            let result = evaluate_graph(&graph);
+            assert!(result.meshes.iter().all(|m| m.triangle_count() == 0));
+            assert!(result.diagnostics.iter().any(|d| d.message.contains(message)));
+        }
     }
 
     #[test]
