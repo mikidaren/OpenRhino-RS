@@ -620,9 +620,16 @@ function parseEntitiesFromTokens(tokens: Token[]): CadEntity[] {
     if (g.name === "POLYLINE") {
       const poly = parseEntity("POLYLINE", g.tokens);
       if (poly) {
+        // In a horizontal 2D POLYLINE, elevation belongs to the header.
+        // Leave 3D/mesh vertices and older vertex-only files untouched.
+        const flags = numValue(g.tokens, 70);
+        const horizontal = !numValue(g.tokens, 210) && !numValue(g.tokens, 220) && numValue(g.tokens, 230, 1) > 0;
+        const elevation = horizontal && !(flags & (8 | 16 | 64)) ? numValue(g.tokens, 30) : 0;
         poly.vertices = poly.vertices ?? [];
         while (i + 1 < groups.length && groups[i + 1].name === "VERTEX") {
-          poly.vertices.push(parseVertexToken(groups[i + 1].tokens));
+          const vertex = parseVertexToken(groups[i + 1].tokens);
+          if (elevation) vertex.p[2] = elevation;
+          poly.vertices.push(vertex);
           i++;
         }
         if (i + 1 < groups.length && groups[i + 1].name === "SEQEND") i++;
