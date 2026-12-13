@@ -55,6 +55,7 @@ export function ReferenceImagesPanel(props: Props) {
   const zh = props.language === "zh-CN";
   const tx = (cn: string, en: string) => zh ? cn : en;
   const item = props.images.find(image => image.id === props.activeId) ?? props.images[0];
+  const planes = { top: tx("顶视", "Top"), front: tx("前视", "Front"), right: tx("右视", "Right") };
   return <section className="ref-panel" aria-label={tx("图片底图", "Reference images")}>
     <header>
       <strong>{tx("图片底图", "Reference images")}</strong>
@@ -64,7 +65,12 @@ export function ReferenceImagesPanel(props: Props) {
     {!item ? <p>{tx("拖入 JPG 或 PNG，或从文件中选择。底图不会被选中或导出为模型。", "Drop a JPG or PNG, or choose a file. References are locked and excluded from model exports.")}</p> :
       <>
         <label>{tx("底图", "Reference")} <select value={item.id} onChange={e => props.onSelect(e.target.value)}>
-          {props.images.map(image => <option key={image.id} value={image.id}>{image.name}</option>)}
+          {props.images.map((image, index) => {
+            const duplicate = props.images.some(other => other.id !== image.id && other.name === image.name);
+            return <option key={image.id} value={image.id}>
+              {duplicate ? `${index + 1} · ${planes[image.plane]} · ${image.name}` : image.name}
+            </option>;
+          })}
         </select></label>
         <ReferenceEditor key={item.id} image={item} zh={zh} onChange={props.onChange} onRemove={props.onRemove} onTrace={props.onTrace} />
       </>}
