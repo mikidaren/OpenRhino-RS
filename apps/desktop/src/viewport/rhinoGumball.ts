@@ -424,6 +424,7 @@ export class RhinoGumball {
   readonly root = new THREE.Group();
   private readonly opts: RhinoGumballOptions;
   private readonly raycaster = new THREE.Raycaster();
+  private readonly planarHandles: { mesh: THREE.Mesh; lines?: THREE.Object3D; proxy: THREE.Mesh; axis: THREE.Vector3 }[] = [];
   private readonly hitTargets: THREE.Mesh[] = [];
   private readonly handleVisuals = new Map<string, HandleVisual[]>();
   private readonly centerBillboard = new THREE.Group();
@@ -505,6 +506,16 @@ export class RhinoGumball {
       extent = camera.position.distanceTo(this.root.position);
     } else {
       extent = (camera.top - camera.bottom) / Math.max(camera.zoom, 1e-6);
+    }
+    // In an axis view a quarter arc collapses onto the wrong-coloured
+    // translation shaft. Hide edge-on arcs, planes and their hit proxies.
+    const view = camera.getWorldDirection(this._v1).applyQuaternion(this._q1.copy(this.root.quaternion).invert());
+    const aligned = camera instanceof THREE.OrthographicCamera &&
+      Math.max(Math.abs(view.x), Math.abs(view.y), Math.abs(view.z)) > 1 - 1e-12;
+    for (const { mesh, lines, proxy, axis } of this.planarHandles) {
+      mesh.visible = !aligned || Math.abs(view.dot(axis)) > 0.5;
+      if (lines) lines.visible = mesh.visible;
+      proxy.layers.mask = mesh.visible ? mesh.layers.mask : 0;
     }
     this.root.scale.setScalar(Math.max(extent, 0.05) * 0.14 * this.sizeMultiplier);
     this.root.visible = this.enabled;
@@ -643,6 +654,7 @@ export class RhinoGumball {
     const info: RhinoGumballHandleInfo = { kind: "rotate", axisLocal: axis.clone(), axisIndex };
     proxy.userData.rhinoHandle = info;
     this.hitTargets.push(proxy);
+    this.planarHandles.push({ mesh: arc, proxy, axis });
     this.root.add(arc, proxy);
     this.registerHandleVisuals(`rotate:${axisIndex}`, [mat]);
   }
@@ -748,6 +760,7 @@ export class RhinoGumball {
     };
     proxy.userData.rhinoHandle = info;
     this.hitTargets.push(proxy);
+    this.planarHandles.push({ mesh: fill, lines, proxy, axis: normal });
     this.root.add(lines, fill, proxy);
     this.registerHandleVisuals(`plane:${keyIndex}`, [lineMat, fillMat]);
   }
