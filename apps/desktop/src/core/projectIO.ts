@@ -29,6 +29,8 @@ import type {
   Vec3,
   Wire,
 } from "../types/blueprint";
+import { projectArchProps, validateBlockMembers } from "./projectRelations";
+import type { ArchObjectProps } from "../types/blueprint";
 import type { LayerState } from "../app/types";
 import type { CPlaneState } from "../viewport/cplane";
 import type { DraftingAnnotation, LayoutSheet } from "../viewport/drafting";
@@ -120,6 +122,7 @@ export interface OpenRhinoProjectFile {
   lights?: SceneLight[];
   displayMode?: DisplayMode;
   options?: RhinoOptionsState;
+  archPropsMap?: Record<string, ArchObjectProps>;
   groups?: OpenRhinoObjectGroup[];
   blocks?: OpenRhinoBlockDef[];
   blockInstances?: OpenRhinoBlockInstance[];
@@ -148,6 +151,7 @@ export interface OpenRhinoProjectState {
   lights?: SceneLight[];
   displayMode?: DisplayMode;
   options?: RhinoOptionsState;
+  archPropsMap?: Record<string, ArchObjectProps>;
   groups?: OpenRhinoObjectGroup[];
   blocks?: OpenRhinoBlockDef[];
   blockInstances?: OpenRhinoBlockInstance[];
@@ -889,6 +893,8 @@ function buildProjectFrom(
   if (displayMode !== undefined) project.displayMode = displayMode;
   const options = sanitizeOptions(source["options"]);
   if (options !== undefined) project.options = options;
+  const props = projectArchProps(source["archPropsMap"],meshes);
+  if (Object.keys(props).length) project.archPropsMap = props;
   const groups = sanitizeGroups(source["groups"]);
   if (groups !== undefined) project.groups = groups;
   const blocks = sanitizeBlocks(source["blocks"], firstLayer);
@@ -973,6 +979,7 @@ export function serializeOpenRhinoProjectStrict(state: OpenRhinoProjectState): s
 
   const {meshes = [], curves = [], blocks = [], blockInstances = [], subdCages = []} = state;
   const {meshIds,curveIds} = objects(meshes,curves,"");
+  validateBlockMembers(blockInstances);
   const names = new Set<string>(), instances = new Set<string>(), bound = new Set<string>();
   for (const [i,b] of list(blocks,"blocks").entries()) {
     const path = "blocks["+i+"].";
@@ -1087,7 +1094,17 @@ export function deserializeOpenRhinoProject(raw: string): OpenRhinoDeserializeRe
           error: `Unrecognized project app "${app}" (expected "${OPENRHINO_PROJECT_APP}").`,
         };
       }
-      return { ok: true, migratedFromV1: false, project: buildProjectFrom(parsed) };
+      validateBlockMembers(parsed["blockInstances"]);
+      const project = buildProjectFrom(parsed);
+      if (project.blockInstances?.length) {
+        const names = new Set(project.blocks?.map(b=>b.name));
+        const ids = new Set([...project.meshes,...project.curves].map(item=>item.id));
+        for (const instance of project.blockInstances) {
+          if (!names.has(instance.blockName)) throw Error("blockInstances: missing definition " + instance.blockName);
+          for (const id of instance.objectIds) if (!ids.has(id)) throw Error("blockInstances: missing member " + id);
+        }
+      }
+      return { ok: true, migratedFromV1: false, project };
     }
 
     if (schemaVersion === null || schemaVersion === 1) {
