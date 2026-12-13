@@ -1318,6 +1318,9 @@ export function executeGapFillR68Command(cmdLower: string, rawArgs: string, ctx:
     case "meshbooleanunion":
     case "meshbooleandifference":
     case "meshbooleanintersection":
+      // Centroid classification does not cut triangles. Never persist that preview as a Boolean result.
+      c.log("error", `${cmd}: 暂不支持精确网格布尔运算，未修改模型。Mesh Boolean unavailable; no geometry changed.`);
+      return true;
     case "meshbooleansplit":
     case "booleansplit":
     case "boolean2objects": {
