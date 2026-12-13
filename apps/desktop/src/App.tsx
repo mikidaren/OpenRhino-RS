@@ -119,7 +119,6 @@ import {
 } from "./rhino/arch";
 import {
   arrayMeshLinearLocal,
-  arrayMeshPolarLocal,
   computeMeshStats,
   createCurvePrimitive,
   createPrimitiveMesh,
@@ -209,7 +208,8 @@ import {
   startInteractiveSession,
   updateInteractiveSelection,
 } from "./rhino/interactive";
-import { polarCopyAngles } from "./rhino/arrayPolarInput";
+import { parsePolarAxis, polarCenter } from "./rhino/polarAxis";
+import { polarTransforms } from "./rhino/polarCopies";
 import type { SessionStepOutcome } from "./rhino/interactive";
 import { includesCurveTargets, translateCurves } from "./rhino/translateCurves";
 import { explicitExtrusionHeight } from "./rhino/extrusionDistance";
@@ -3064,6 +3064,10 @@ export default function App() {
   const cancelInteractiveSession = useCallback(
     (message = "Command canceled.") => {
       if (!interactiveSessionRef.current) return;
+      if (interactiveSessionRef.current.cellPostSelect) {
+        selectedMeshIdsRef.current = []; setSelectedMeshIds([]);
+        selectedCurveIdsRef.current = []; setSelectedCurveIds([]);
+      }
       interactiveSessionRef.current = null;
       setInteractiveSession(null);
       log("info", message);
@@ -3071,20 +3075,34 @@ export default function App() {
     [log],
   );
 
-  const commitArray = useCallback((result:ReturnType<typeof stageLegacyArray>)=>{
-    if (!result.ok) { log("error","Array: "+result.error); return; }
+  const commitArray = useCallback((result:ReturnType<typeof stageLegacyArray>,label="Array")=>{
+    if (!result.ok) { log("error",label+": "+result.error); return; }
     const selectedMeshIds = result.addedMeshes.map(m=>m.id);
     const selectedCurveIds = result.addedCurves.map(c=>c.id!);
     commit({sceneMeshes:[...sceneMeshesRef.current,...result.addedMeshes],
       sceneCurves:[...sceneCurvesRef.current,...result.addedCurves],
       subdCages:result.subdCages, archPropsMap:result.archPropsMap, selectedMeshIds, selectedCurveIds});
     lastCreatedIdsRef.current = [...selectedMeshIds,...selectedCurveIds];
-    setLastCommand("Array");
-    log("result","Array: "+result.count+" items per source, including originals.");
+    setLastCommand(label);
+    log("result",label+": "+result.count+" items per source, including originals.");
   },[commit,log]);
 
   const applyInteractiveOutcome = useCallback(
     (outcome: SessionStepOutcome) => {
+      if (outcome.acceptCellSelection && outcome.session?.cellPostSelect) {
+        const meshes = resolveSelected(), curves = resolveSelectedCurves();
+        const targets = new Set([...meshes,...curves].map(o=>o.id));
+        if (groupEditCtxRef.current || blockInstancesRef.current.some(b=>b.objectIds.some(id=>targets.has(id)))) {
+          log("error","Array: select standalone objects outside block and group editing.");
+          return;
+        }
+        const ready = beginCell(cplaneRef.current,meshes,curves);
+        if (!ready.session) {
+          log("info",targets.size ? ready.logMessage! : "Array: select at least one editable object.");
+          return;
+        }
+        outcome = {...ready,session:{...ready.session,cellPostSelect:true}};
+      }
       const componentTransform = interactiveSessionRef.current?.componentTransform;
       const commandName = interactiveSessionRef.current?.commandName ?? "Command";
       interactiveSessionRef.current = outcome.session;
@@ -3095,6 +3113,22 @@ export default function App() {
         if (action.kind === "scale1d" && action.pivot && action.scaleAxis && action.scaleFactor !== undefined) {
           componentTransform.finish(componentScale1D(action.pivot, action.scaleAxis, action.scaleFactor, action.copy));
         }
+        return;
+      }
+      if (outcome.transformAction?.kind === "array_polar") {
+        const action = outcome.transformAction;
+        const ids = new Set(action.targetIds);
+        const meshes = resolveSelected().filter(m=>ids.has(m.id) && !hiddenMeshIdsRef.current.includes(m.id));
+        const curves = resolveSelectedCurves().filter(c=>c.id && ids.has(c.id));
+        if (!ids.size || ids.size!==meshes.length+curves.length || groupEditCtxRef.current ||
+            blockInstancesRef.current.some(b=>b.objectIds.some(id=>ids.has(id)))) {
+          log("error","ArrayPolar: reselect editable standalone objects.");
+          return;
+        }
+        const transforms = polarTransforms(action.pivot ?? [0,0,0],action.arrayCount ?? 6,action.rotateDegZ ?? 360,undefined,action.polarNormal);
+        if (!transforms.length) { log("error","ArrayPolar: invalid center, count or angle."); return; }
+        const existing = new Set([...allMeshesNow(),...sceneCurvesRef.current].flatMap(o=>o.id ? [o.id] : []));
+        commitArray(stageArrayOffsets(transforms,meshes,curves,subdCagesRef.current,archPropsMapRef.current,existing),"ArrayPolar");
         return;
       }
       if (outcome.cellEdit) {
@@ -3189,13 +3223,11 @@ export default function App() {
       if (
         arrayAction &&
         (arrayAction.kind === "array_linear" ||
-          arrayAction.kind === "array_polar" ||
           arrayAction.kind === "array_rect")
       ) {
         const targetSet = new Set(arrayAction.targetIds);
         const sources = allMeshesNow().filter((m) => targetSet.has(m.id));
         if (sources.length > 0) {
-          const pivot: Pt = arrayAction.pivot ?? [0, 0, 0];
           const copies: TriMeshData[] = [];
           if (arrayAction.kind === "array_linear") {
             const count = Math.max(2, Math.round(arrayAction.arrayCount ?? 5));
@@ -3207,14 +3239,6 @@ export default function App() {
                     translate: [step[0] * k, step[1] * k, step[2] * k],
                   }),
                 );
-              }
-            }
-          } else if (arrayAction.kind === "array_polar") {
-            const count = Math.max(2, Math.round(arrayAction.arrayCount ?? 6));
-            const totalDeg = arrayAction.rotateDegZ ?? 360;
-            for (const angle of polarCopyAngles(count, totalDeg)) {
-              for (const src of sources) {
-                copies.push(transformMeshLocal(src, { rotateDeg: [0, 0, angle], pivot }));
               }
             }
           } else {
@@ -3255,7 +3279,6 @@ export default function App() {
       if (
         outcome.transformAction &&
         outcome.transformAction.kind !== "array_linear" &&
-        outcome.transformAction.kind !== "array_polar" &&
         outcome.transformAction.kind !== "array_rect"
       ) {
         const t = outcome.transformAction;
@@ -3433,6 +3456,7 @@ export default function App() {
     ) => {
       const session = startInteractiveSession(commandName, options, targetIds, sourceCurve ?? null);
       if (componentTransform) session.componentTransform = componentTransform;
+      if (commandName==="ArrayPolar" && options.Axis==="CPlane") session.polarNormal=parsePolarAxis({Axis:"CPlane"},cplaneRef.current).normal;
       // Never inherit the previous command's hover direction on an elevated floor.
       if (session.commandName === "ExtrudeCrv" && session.pickConstraint.kind === "height") {
         hoverPointRef.current = [...session.pickConstraint.basePoint];
@@ -4832,7 +4856,11 @@ export default function App() {
         }
         const existing = new Set([...allMeshesNow(),...sceneCurvesRef.current].flatMap(o=>o.id ? [o.id] : []));
         if (/^mode\s*=\s*unitcell$/i.test(parsed.rawArgs.trim())) {
-          applyInteractiveOutcome(beginCell(cplaneRef.current,meshes,curves));
+          if (!targets.size && !selectedMeshIdsRef.current.length && !selectedCurveIdsRef.current.length) {
+            const session = startInteractiveSession("Array",{},[]);
+            const selecting = updateInteractiveSelection({...session,cellPostSelect:true},[]);
+            applyInteractiveOutcome({status:"continue",session:selecting,logMessage:selecting.prompt});
+          } else applyInteractiveOutcome(beginCell(cplaneRef.current,meshes,curves));
           return;
         }
         const result = stageLegacyArray(options,meshes,curves,subdCagesRef.current,archPropsMapRef.current,existing);
@@ -6478,14 +6506,17 @@ export default function App() {
       }
 
       /* ---- Interactive viewport commands (no explicit args → point-picking) ---- */
-      if (!parsed.hasExplicitArgs && isInteractiveViewportCommand(name)) {
+      const polarAxis = name==="ArrayPolar" ? parsePolarAxis(options,cplaneRef.current) : undefined;
+      if (polarAxis?.error) { log("error",polarAxis.error); return; }
+      const polarPick = name==="ArrayPolar" && /^axis\s*=\s*(cplane|worldz)$/i.test(parsed.rawArgs.trim());
+      if ((!parsed.hasExplicitArgs || polarPick) && isInteractiveViewportCommand(name)) {
         const transformCommandNames = new Set(["Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror", "ArrayLinear", "ArrayPolar", "Array"]);
         if (transformCommandNames.has(name)) {
           const targetIds = resolveSelected().map((m) => m.id);
           if (includesCurveTargets(name)) targetIds.push(...resolveSelectedCurves().flatMap(c => c.id ? [c.id] : []));
           /* Rhino verb-noun: with nothing preselected, interactive.ts enters
              post-selection (`__selecting`) instead of aborting. */
-          beginInteractiveSession(name, { ...options }, targetIds);
+          beginInteractiveSession(name, polarPick ? {...options,Axis:polarAxis?.normal ? "CPlane" : "WorldZ"} : {...options}, targetIds);
           return;
         }
         if (name === "ExtrudeCrv") {
@@ -6821,13 +6852,15 @@ export default function App() {
             break;
           }
           default: {
-            // ArrayPolar
-            const count = Math.max(1, Math.round(num(["Count", "Items", "Number"], 6)));
-            const total = num(["Angle", "TotalAngle", "TotalAngleDeg"], 360);
-            const center = centerVec();
-            fn = (m) => arrayMeshPolarLocal(m, count, center, total);
-            verb = `ArrayPolar ×${count}`;
-            break;
+            // Explicit ArrayPolar shares the interactive copy transaction, never replace the source.
+            const targetIds = [...sources.map(m=>m.id),...curveSources.flatMap(c=>c.id ? [c.id] : [])];
+            const center = polarCenter(options.Center);
+            if (!center) {
+              log("error","ArrayPolar: expected Center=x,y,z."); return;
+            }
+            applyInteractiveOutcome({status:"commit",session:null,transformAction:{kind:"array_polar",
+              targetIds,pivot:center,polarNormal:polarAxis?.normal,arrayCount:Number(options.Count),rotateDegZ:Number(options.Angle)}});
+            return;
           }
         }
         const baked = bakeTransformed(sources, fn, mode);
@@ -10338,7 +10371,7 @@ export default function App() {
       /* Rhino verb-noun post-selection: keep the active session's targets in sync. */
       const curSess = interactiveSessionRef.current;
       if (curSess && curSess.options.__selecting === "Yes") {
-        const updated = updateInteractiveSelection(curSess, includesCurveTargets(curSess.commandName) ? [...nextSelected, ...selectedCurveIdsRef.current] : nextSelected);
+        const updated = updateInteractiveSelection(curSess, (curSess.cellPostSelect || includesCurveTargets(curSess.commandName)) ? [...nextSelected, ...selectedCurveIdsRef.current] : nextSelected);
         interactiveSessionRef.current = updated;
         setInteractiveSession(updated);
       }
@@ -10420,7 +10453,7 @@ export default function App() {
       selectedCurveIdsRef.current = [...next];
       setSelectedCurveIds(selectedCurveIdsRef.current);
       const session = interactiveSessionRef.current;
-      if (session && includesCurveTargets(session.commandName) && session.options.__selecting === "Yes") {
+      if (session && (session.cellPostSelect || includesCurveTargets(session.commandName)) && session.options.__selecting === "Yes") {
         const updated = updateInteractiveSelection(session, [...selectedMeshIdsRef.current, ...next]);
         interactiveSessionRef.current = updated;
         setInteractiveSession(updated);

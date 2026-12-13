@@ -1,7 +1,7 @@
 import type { CurveData } from "../types/blueprint";
 
 export function includesCurveTargets(name: string) {
-  return name === "Scale1D" || name === "Move" || name === "Copy";
+  return name === "ArrayPolar" || name === "Scale1D" || name === "Move" || name === "Copy";
 }
 
 export function translateCurve(curve: CurveData, [dx,dy,dz]: [number,number,number]): CurveData {

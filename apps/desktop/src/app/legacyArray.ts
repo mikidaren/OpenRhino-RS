@@ -1,7 +1,8 @@
 import type { ArchObjectProps, CurveData, TriMeshData } from "../types/blueprint";
 import type { SubDCage } from "../core/geometry/subd";
 import { cloneCurve, type Pt } from "../core/geometry/math";
-import { transformMeshLocal } from "../core/geometry/localOps";
+import { polarCurve, type PolarTransform } from "../rhino/polarCopies";
+import { affinePointTransform, transformMeshLocal } from "../core/geometry/localOps";
 import { translateCurve } from "../rhino/translateCurves";
 import { clone, uid } from "./sceneHelpers";
 
@@ -30,7 +31,7 @@ export function stageLegacyArray(
 }
 
 export function stageArrayOffsets(
-  offsets:Pt[], meshes:TriMeshData[], curves:CurveData[],
+  offsets:(Pt|PolarTransform)[], meshes:TriMeshData[], curves:CurveData[],
   cages:ReadonlyMap<string,SubDCage>, props:Record<string,ArchObjectProps>, existing:Set<string>,
 ) {
   const count = offsets.length+1;
@@ -47,9 +48,10 @@ export function stageArrayOffsets(
     return id;
   };
   for (let i=1;i<count;i++) {
-    const translate = offsets[i-1];
+    const item = offsets[i-1];
+    const transform = Array.isArray(item) ? {translate:item} : item;
     for (const source of meshes) {
-      const copy = transformMeshLocal(source,{translate});
+      const copy = transformMeshLocal(source,transform);
       copy.id = fresh("mesh");
       copy.name = source.name+"_Array_"+i;
       addedMeshes.push(copy);
@@ -60,12 +62,12 @@ export function stageArrayOffsets(
         next.name = copy.name;
         next.layer = copy.layer;
         next.color = [...copy.color];
-        next.vertices = cage.vertices.map(([x,y,z])=>[x+translate[0],y+translate[1],z+translate[2]]);
+        next.vertices = cage.vertices.map(affinePointTransform(transform));
         nextCages.set(copy.id,next);
       }
     }
     for (const source of curves) {
-      const copy = translateCurve(cloneCurve(source),translate);
+      const copy = Array.isArray(item) ? translateCurve(cloneCurve(source),item) : polarCurve(source,item);
       copy.id = fresh("crv");
       copy.name = (source.name || source.kind)+"_Array_"+i;
       addedCurves.push(copy);
