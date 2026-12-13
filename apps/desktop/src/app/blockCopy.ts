@@ -16,12 +16,13 @@ export function copiedBlockPatch(
   for (const instance of staged) {
     const source = instance.objectIds[0];
     if (!source || !placement.moved.has(source)) continue;
-    const mesh = ids.get(source);
-    if (!mesh) continue;
+    // Scene/bake order may differ from definition order. Each staged
+    // member is guaranteed a fresh output at its source index by bakeTransformed.
+    const members = instance.objectIds.map(member => ids.get(member)!);
     const id = newOwnerId();
-    added.push({...instance,id,objectIds:[mesh],
+    added.push({...instance,id,objectIds:members,
       ...(instance.instanceId !== undefined ? {instanceId:id} : {}),
-      ...(instance.memberIds ? {memberIds:[mesh]} : {})});
+      ...(instance.memberIds ? {memberIds:[...members]} : {})});
   }
   return { blockInstances: [...original,...added] };
 }

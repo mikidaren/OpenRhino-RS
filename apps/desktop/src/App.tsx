@@ -3120,12 +3120,12 @@ export default function App() {
     log("result",label+": "+result.count+" items per source, including originals.");
   },[commit,log]);
 
-  const prepareMove = useCallback((ids: readonly string[], delta: Pt, wholeMove: boolean) => {
+  const prepareMove = useCallback((ids: readonly string[], delta: Pt) => {
     if (groupEditCtxRef.current || !blockInstancesRef.current.length) return;
     return stageBlockMoves({
       blocks: blocksRef.current, blockInstances: blockInstancesRef.current, meshes: sceneMeshesRef.current,
     }, ids, delta, new Set([...hiddenMeshIdsRef.current, ...lockedMeshIdsRef.current,
-      ...deletedMeshIdsRef.current, ...subdCagesRef.current.keys()]), wholeMove);
+      ...deletedMeshIdsRef.current, ...subdCagesRef.current.keys()]));
   }, []);
 
   const applyInteractiveOutcome = useCallback(
@@ -3189,7 +3189,7 @@ export default function App() {
       }
       const move = outcome.transformAction;
       const placement = (move?.kind === "move" || move?.kind === "copy") && move.translate
-        ? prepareMove(move.targetIds, move.translate, move.kind === "move" && !move.copy) : undefined;
+        ? prepareMove(move.targetIds, move.translate) : undefined;
       if (placement && !placement.ok) { log("error", (move?.kind === "copy" ? "Copy: " : "Move: ") + placement.error); return; }
       const edit = outcome.fillet ?? outcome.chamfer;
       if (edit) {
@@ -6966,7 +6966,7 @@ export default function App() {
           }
         }
         const placement = (name === "Move" || name === "Copy") && affine?.translate
-          ? prepareMove(sources.map(m => m.id), affine.translate, name === "Move") : undefined;
+          ? prepareMove(sources.map(m => m.id), affine.translate) : undefined;
         if (placement && !placement.ok) { log("error", name + ": " + placement.error); return; }
         const baked = bakeTransformed(sources, m => placement?.moved.get(m.id) ?? fn(m), mode);
         let nextCurves = [...sceneCurvesRef.current];
