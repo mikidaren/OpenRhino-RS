@@ -51,6 +51,8 @@ import {
   isGhUnmappedKind,
   isNodeInViewport,
   isWireInViewport,
+  offsetMenuTitle,
+  prioritizePlanarOffset,
   parameterSummary,
   panForMinimapPoint,
   rectsIntersect,
@@ -2648,10 +2650,12 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     const matchesSearch = (s: NodeSpec) =>
       !q ||
       s.title.toLowerCase().includes(q) ||
+      offsetMenuTitle(s, "zh-CN").includes(q) ||
+      offsetMenuTitle(s, "en").toLowerCase().includes(q) ||
       s.kind.toLowerCase().includes(q) ||
       s.description.toLowerCase().includes(q) ||
       s.category.toLowerCase().includes(q);
-    const searchMatches = catalog.filter(matchesSearch);
+    const searchMatches = prioritizePlanarOffset(catalog.filter(matchesSearch), q);
     const counts = new Map<NodeCategory, number>(CATEGORY_ORDER.map((cat) => [cat, 0]));
     searchMatches.forEach((s) => counts.set(s.category, (counts.get(s.category) ?? 0) + 1));
     const groups = CATEGORY_ORDER.filter(
@@ -2668,7 +2672,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   /* P-3.5B: live-filtered Grasshopper quick search (top 10 matches). */
   const ghQuickSearchMatches = useMemo(() => {
     const q = ghQuickSearch?.query.trim().toLowerCase() ?? "";
-    return catalog
+    return prioritizePlanarOffset(catalog
       .filter((spec) => {
         if (!q) return true;
         const readable = getReadableNodeTitle({ kind: spec.kind }, spec, language).toLowerCase();
@@ -2676,10 +2680,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           spec.kind.toLowerCase().includes(q) ||
           spec.title.toLowerCase().includes(q) ||
           readable.includes(q) ||
+          offsetMenuTitle(spec, "zh-CN").includes(q) ||
           spec.category.toLowerCase().includes(q)
         );
-      })
-      .slice(0, 10);
+      }), q).slice(0, 10);
   }, [catalog, ghQuickSearch?.query, language]);
 
   const bgStyle: React.CSSProperties = gridBackground(pan, zoom);
@@ -3806,9 +3810,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                       type="button"
                       className="bp-menu__item"
                       onClick={() => spawnNode(spec, menu.wx, menu.wy)}
-                      title={spec.description}
+                      title={spec.kind === "curve.offset_normal" ? semanticSubtitle(spec, spec, language) : spec.description}
                     >
-                      <span className="bp-menu__item-title">{spec.title}</span>
+                      <span className="bp-menu__item-title">{offsetMenuTitle(spec, /[一-龥]/.test(menuSearch) ? "zh-CN" : language)}</span>
                       <span className="bp-menu__item-kind">{spec.kind}</span>
                       {spec.is_pure && <span className="bp-menu__item-pure">pure</span>}
                     </button>
