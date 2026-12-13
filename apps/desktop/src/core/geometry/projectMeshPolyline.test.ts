@@ -15,7 +15,7 @@ describe('Single visible target, orthographic polyline',()=>{
       const target=subdCageToMesh({...cage,smooth},'m');
       const hits=project(line,target,'Top');
       expect(hits[0]![0]).toBe(-1);
-      expect(hits.at(-1)![0]).toBe(1);
+      expect(hits[hits.length - 1]![0]).toBe(1);
       const vertices=target.positions.map(p=>new Vector3(...p));
       const midpoints=hits.slice(1).map((p,i)=>new Vector3(...p).lerp(new Vector3(...hits[i]!),.5));
       for(const point of [...hits.map(p=>new Vector3(...p)),...midpoints]){

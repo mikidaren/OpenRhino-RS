@@ -34,9 +34,10 @@ it("defaults to Top, keeps source intact and returns a single batch",()=>{
   expect(line.points[0]!.z).toBe(10);
 });
 it("rejects a bad second source atomically and refuses ambiguous view settings",()=>{
-  for (const ctx of [
+  const cases: GapFillR610Ctx[] = [
     {selectedCurves:[line,{...line,kind:"Arc" as const}]},
     {selectedCurves:[line,{...line,points:[{x:7,y:0,z:1},{x:8,y:0,z:1}]}]},
     {options:{View:"Perspective"}}, {options:{View:"Right",Direction:"Front"}}
-  ]) expect(project(ctx).added).toEqual([]);
+  ];
+  for (const ctx of cases) expect(project(ctx).added).toEqual([]);
 });
