@@ -789,6 +789,7 @@ export function pinsCompatibleForWire(a: WirePinEndpoint, b: WirePinEndpoint): b
     geometryEndpoint.pinId === "geometry" &&
     (geometryEndpoint.nodeKind === "transform.move" ||
       geometryEndpoint.nodeKind === "transform.rotate_axis" ||
+      geometryEndpoint.nodeKind === "transform.rotate_z" ||
       geometryEndpoint.nodeKind === "transform.scale")
   );
 }

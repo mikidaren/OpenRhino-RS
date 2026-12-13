@@ -12,7 +12,7 @@ import rawCanvasSource from "../components/BlueprintCanvas.tsx?raw";
  * Geometry, but at runtime it preserves the actual payload kind: a Curve fed
  * into Move — e.g. Rectangle's Curve output — stays a Curve on Move's output,
  * so it can feed Extrude's Curve input. Wiring must therefore accept
- * Curve <-> Geometry only when the Geometry side is the Move geometry pin,
+ * Curve <-> Geometry only when the Geometry side is a verified curve-preserving pin,
  * in either direction (dragging from the Curve pin or from the Move pin),
  * while generic Geometry -> Curve stays rejected everywhere else.
  */
@@ -43,10 +43,10 @@ describe("pinsCompatibleForWire: transform.move Curve passthrough", () => {
   });
 
   it("rejects generic Geometry -> Curve everywhere else", () => {
-    // Another transform's geometry pin is not the exception.
-    const rotateGeometry = endpoint("Geometry", "geometry", "transform.rotate_z");
-    expect(pinsCompatibleForWire(rotateGeometry, extrudeCurveIn)).toBe(false);
-    expect(pinsCompatibleForWire(extrudeCurveIn, rotateGeometry)).toBe(false);
+    // A mesh-only transform still cannot supply a Curve.
+    const twistGeometry = endpoint("Geometry", "geometry", "transform.twist");
+    expect(pinsCompatibleForWire(twistGeometry, extrudeCurveIn)).toBe(false);
+    expect(pinsCompatibleForWire(extrudeCurveIn, twistGeometry)).toBe(false);
     // A generic solid's Geometry output into a Curve input.
     const solidGeometryOut = endpoint("Geometry", "geometry", "solid.box");
     expect(pinsCompatibleForWire(solidGeometryOut, extrudeCurveIn)).toBe(false);

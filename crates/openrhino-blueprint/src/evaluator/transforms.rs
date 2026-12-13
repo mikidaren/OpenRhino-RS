@@ -43,11 +43,18 @@ impl<'a> Evaluator<'a> {
                 }
             }
             "transform.rotate_z" => {
-                let mut mesh = self.in_geometry(node, "geometry");
+                let input = self.resolve_input(node, "geometry");
                 let angle = finite_or(self.in_f64(node, "angle_deg"), 0.0);
                 let center = self.in_vec3(node, "center");
-                mesh.rotate_z_deg(angle, center);
-                vec![("geometry".to_string(), PinValue::Geometry(mesh))]
+                let rotated = match input {
+                    PinValue::Curve(curve) => PinValue::Curve(curve.rotate_axis(center, Vec3::unit_z(), angle)),
+                    value => {
+                        let mut mesh = pin_as_mesh(&value).unwrap_or_else(super::empty_mesh);
+                        mesh.rotate_z_deg(angle, center);
+                        PinValue::Geometry(mesh)
+                    }
+                };
+                vec![("geometry".to_string(), rotated)]
             }
             "transform.rotate_axis" => {
                 let input = self.resolve_input(node, "geometry");
