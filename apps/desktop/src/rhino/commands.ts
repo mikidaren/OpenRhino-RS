@@ -208,8 +208,8 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "Offset", aliases: ["OffsetCrv"], category: "Curve",
-    summary: "Offset one open or strictly convex closed horizontal polyline",
-    prompt: "Open or strictly convex closed XY polyline. Distance=250mm left (CCW inward, CW outward); negative right. Bare distances use document units.",
+    summary: "Offset a horizontal polyline: open, closed convex or axis-aligned L",
+    prompt: "XY polyline: open, strictly convex closed or closed six-corner axis-aligned L. Distance=250mm left (CCW inward, CW outward); negative right. Bare distances use document units.",
     options: [opt("Distance", "string", "")],
   }),
   c({
@@ -230,9 +230,9 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "CloseCrv - select a curve, press Enter/Space to close it",
   }),
   c({
-    name: "Flip", aliases: ["FlipCrv"], category: "Curve",
-    summary: "Reverse curve direction (Rhino 6)",
-    prompt: "Flip - select a curve, press Enter/Space to reverse it",
+    name: "Flip", aliases: ["FlipCrv", "Reverse"], category: "Curve",
+    summary: "Reverse one open line or polyline in place",
+    prompt: "Flip - preselect one editable open line or polyline, then run Flip",
   }),
 
   // ---- Solids ----

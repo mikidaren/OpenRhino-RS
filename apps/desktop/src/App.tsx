@@ -161,6 +161,7 @@ import {
   executeGapFillR92CommandLazy,
   preloadGapFillPacks,
 } from "./rhino/lazyGapFillLoader";
+import { joinOpenLines } from "./app/rhino/joinOpenLines";
 import { formatCoordinateTriple, formatMeasurement } from "./core/measurement";
 /* Q-21B: type-only import (erased at build) — the runtime layer-state
    manager is lazy-loaded via dynamic import() below. */
@@ -7211,6 +7212,12 @@ export default function App() {
 
       /* ---- Join ---- */
       if (name === "Join") {
+        const ids = selectedCurveIdsRef.current;
+        const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+        if (ids.length && selectedMeshIdsRef.current.length) {
+          log("error", zh ? "Join：请勿混选曲线和网格。" : "Join: do not mix curves and meshes.");
+          return;
+        }
         const sources = resolveSelected();
         if (sources.length >= 2) {
           try {
@@ -7241,20 +7248,24 @@ export default function App() {
           }
           return;
         }
-        if (sceneCurvesRef.current.length > 0) {
-          const points: Vec3[] = [];
-          let allClosed = true;
-          for (const c of sceneCurvesRef.current) {
-            for (const p of c.points) points.push({ x: p.x, y: p.y, z: p.z });
-            if (!c.closed) allClosed = false;
-          }
-          commit({
-            sceneCurves: [{ points, closed: allClosed, kind: "Polyline" }],
-          });
-          log("result", `Join: merged scene curves into one curve (${points.length} points).`);
-          return;
+        const curves = resolveSelectedCurves();
+        const blocked = ids.length !== 2 || groupEditCtxRef.current ||
+          groupsRef.current.some(g => g.ids.some(id => ids.includes(id))) ||
+          blockInstancesRef.current.some(b => b.objectIds.some(id => ids.includes(id))) ||
+          [...historyLinksRef.current].some(([a,b]) => ids.includes(a) || ids.includes(b)) ||
+          curves.some(c => layersRef.current.some(l => l.name === c.layer && (l.layerLocked || l.layerHidden)));
+        const result = blocked ? null : joinOpenLines(sceneCurvesRef.current, curves, ids);
+        if (result?.status === "ok") {
+          commit({ sceneCurves: result.curves, selectedCurveIds: [result.id] });
+          log("result", zh ? "Join：已连接两条曲线。" : "Join: joined two curves.");
+        } else if (result?.status === "gap") {
+          const distance = formatMeasurement(result.distance, 1, rhinoOptionsRef.current.units);
+          log("error", zh ? `Join：端点间距 ${distance}，请先捕捉到同一点。` :
+            `Join: endpoint gap ${distance}. Snap endpoints together first.`);
+        } else {
+          log("error", zh ? "Join：请选择两条仅有一个公共端点的独立开放直线或折线。" :
+            "Join: select two independent open lines or polylines sharing one endpoint.");
         }
-        log("error", "Join: select at least two objects first (or create curves to join).");
         return;
       }
 

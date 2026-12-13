@@ -1,3 +1,4 @@
+import { lMiter } from "./lMiter";
 import { evaluateV9Node } from "../core/blueprint/v9Eval";
 import { parseModelLength } from "../core/measurement";
 import type { CurveData, RhinoUnitSystem, Vec3 } from "../types/blueprint";
@@ -47,7 +48,7 @@ function convexWinding(pts: Vec3[]) {
     if(!(cosine> -0.875)) throw Error("Corner too sharp for a single miter.");
     for(let j=0;j<n;j++){
       if(j!==i && j!==next && !(winding*side(a,b,pts[j]!)>eps)){
-        throw Error("Only strictly convex closed polylines are supported.");
+        throw Error("Closed polylines must be strictly convex or a six-corner axis-aligned L. Other concave shapes are unsupported.");
       }
     }
   }
@@ -96,12 +97,21 @@ export function planarOffset(curve: CurveData, raw: string, units?: RhinoUnitSys
   }
   if(curve.kind!=="Polyline" || pts.length<2 || pts.length>512 ||
      length(pts[0]!,pts[pts.length-1]!)<=eps) {
-    throw Error("Select one open or strictly convex closed polyline (up to 512 vertices).");
+    throw Error("Select one open, strictly convex closed or six-corner axis-aligned L polyline (up to 512 vertices).");
   }
   validate(pts);
   const x=pts.map(p=>p.x),y=pts.map(p=>p.y);
   if(Math.abs(distance)>Math.hypot(Math.max(...x)-Math.min(...x),Math.max(...y)-Math.min(...y))) {
     throw Error("Distance exceeds the curve's XY diagonal.");
+  }
+  // A strictly convex hexagon cannot have six axis-aligned sides.
+  if(curve.closed && pts.length===6 && pts.every((a,i)=>{
+    const b=pts[(i+1)%6]!;
+    return a.x===b.x || a.y===b.y;
+  })) {
+    const {points,ring}=lMiter(pts,distance);
+    const offset:CurveData={kind:"Polyline",closed:true,points};
+    return {curve:offset,distance,ring};
   }
   const winding=curve.closed ? convexWinding(pts) : 0;
   // The node uses positive outward for closed rings. The CAD command
