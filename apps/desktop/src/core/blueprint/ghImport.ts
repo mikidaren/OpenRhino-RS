@@ -2174,6 +2174,15 @@ function buildGraphFromRoot(
 
     const spec = mapped ? specByKind.get(kind) : undefined;
     const params = mapped ? buildMappedParams(obj, kind, spec) : buildUnmappedParams(obj);
+    // A standalone GH Curve may contain only a Rhino document reference.
+    // Never let either evaluator substitute the catalog's sample polyline.
+    if (kind === "curve.polyline" && !params.points_json) {
+      params.points_json = sv("[]");
+      warnings.push(
+        `Curve parameter '${readableGhLabel(obj)}' (${obj.instanceGuid || nodeId}) has no supported point data. ` +
+        "External Rhino object IDs cannot be resolved here. Reconnect a source Curve directly or supply points_json; this profile is empty.",
+      );
+    }
     let label: string | null;
     if (kind === "input.float_slider" || kind === "input.int_slider") {
       label = sliderLabel(obj);
@@ -2442,7 +2451,12 @@ function buildGraphFromRoot(
     const toSpec = specByKind.get(kindByNodeId.get(targetNodeId) ?? "");
     const fromType = fromSpec?.outputs.find((p) => p.id === fromPin)?.pin_type;
     const toType = toSpec?.inputs.find((p) => p.id === toPin)?.pin_type;
-    if (fromType && toType && !pinTypesCompatible(fromType, toType)) {
+    // Only the geometry pin on a known curve-preserving transform may
+    // bridge a single Curve. The runtime still validates the payload.
+    const moveProfile =
+      (fromType === "Curve" && toType === "Geometry" && toPin === "geometry" && toSpec?.kind === "transform.move") ||
+      (fromType === "Geometry" && toType === "Curve" && fromPin === "geometry" && fromSpec?.kind === "transform.move");
+    if (fromType && toType && !moveProfile && !pinTypesCompatible(fromType, toType)) {
       warnings.push(
         `Skipped Grasshopper wire ${sourceNodeId}.${fromPin} (${fromType}) -> ${targetNodeId}.${toPin} (${toType}): incompatible pin types.`,
       );
