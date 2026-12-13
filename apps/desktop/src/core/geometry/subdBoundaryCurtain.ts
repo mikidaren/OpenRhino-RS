@@ -1,3 +1,4 @@
+import type { Cache } from "./subdTraceCache";
 import { subdivisionEdgeKey as key, type SubDCage } from "./subd";
 import { seamCurves, type SubDSeamEdge as Edge } from "./subdSeams";
 import { lengthPt, subPt, toPt, type Pt } from "./math";
@@ -61,8 +62,8 @@ function ordered(cage: SubDCage, picked: readonly Edge[]) {
   return {path,closed:cursor===path[0][0]};
 }
 
-function trace(cage:SubDCage,path:readonly Edge[]):Pt[] {
-  const rows=seamCurves(cage,path);
+function trace(cage:SubDCage,path:readonly Edge[], cache?:Cache):Pt[] {
+  const rows=seamCurves(cage,path,cache);
   return rows.flatMap((row,i)=>{
     const pts=row.points.map(toPt);
     if (path[i][0]>path[i][1]) pts.reverse();
@@ -79,6 +80,7 @@ function trace(cage:SubDCage,path:readonly Edge[]):Pt[] {
 export function boundaryCurtain(
   shell:SubDCage, selection:readonly Edge[], mode:Mode,
   bottomZ:number | ((point:readonly number[])=>number),
+  cache?:Cache,
 ) {
   if (!["displayPanels","smoothLoop"].includes(mode) ||
       !Number.isInteger(shell.level) || shell.level<0 || shell.level>4 ||
@@ -96,7 +98,7 @@ export function boundaryCurtain(
   if (smooth && (shell.softCreases?.some(touches) ||
       shell.creases?.some(([a,b])=>touches([a,b]) && !keys.has(key(a,b)))))
     throw Error("Crease changes the boundary stencil; use displayPanels");
-  const reference=trace(shell,path);
+  const reference=trace(shell,path,cache);
   const top:Pt[]=smooth ? path.map(([a])=>[...shell.vertices[a]]) : reference.slice(0,closed?-1:undefined);
   const n=top.length;
   const bottom=top.map((p):Pt=>{

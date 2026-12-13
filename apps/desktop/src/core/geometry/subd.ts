@@ -166,13 +166,13 @@ export function subdivideOnce(
 
   // Vertex adjacency, for the boundary rule and the R term below.
   const neighbours: Set<number>[] = cage.vertices.map(() => new Set<number>());
-  const boundaryNeighbours: Set<number>[] = cage.vertices.map(() => new Set<number>());
+  const sharpNeighbours: Set<number>[] = cage.vertices.map(() => new Set<number>());
   for (const e of edgeList) {
     neighbours[e.a]?.add(e.b);
     neighbours[e.b]?.add(e.a);
-    if (e.faces.length <= 1) {
-      boundaryNeighbours[e.a]?.add(e.b);
-      boundaryNeighbours[e.b]?.add(e.a);
+    if (e.faces.length <= 1 || creaseSet.has(edgeKey(e.a,e.b))) {
+      sharpNeighbours[e.a]?.add(e.b);
+      sharpNeighbours[e.b]?.add(e.a);
     }
   }
   const vertexFaces: number[][] = cage.vertices.map(() => []);
@@ -180,24 +180,14 @@ export function subdivideOnce(
     for (const vi of face) vertexFaces[vi]?.push(fi);
   });
 
-  const creaseNeighbours: number[][] = cage.vertices.map(() => []);
-  for (const e of cage.creases ?? []) {
-    if (creaseNeighbours[e[0]]) creaseNeighbours[e[0]]?.push(e[1]);
-    if (creaseNeighbours[e[1]]) creaseNeighbours[e[1]]?.push(e[0]);
-  }
-
   const vertexPoints: Pt[] = cage.vertices.map((p, vi) => {
-    const creased = creaseNeighbours[vi] ?? [];
-    if (creased.length >= 2) {
-      const prev = vert(cage, creased[0] as number);
-      const next = vert(cage, creased[1] as number);
-      return scalePt(addPt(addPt(prev, next), scalePt(p, 6)), 1 / 8);
-    }
-    const boundary = boundaryNeighbours[vi] ? [...boundaryNeighbours[vi]] : [];
-    if (boundary.length >= 2) {
-      const prev = vert(cage, boundary[0] as number);
-      const next = vert(cage, boundary[1] as number);
-      return scalePt(addPt(addPt(prev, next), scalePt(p, 6)), 1 / 8);
+    // Naked edges are already sharp. Count each incident edge once, even
+    // when explicitly tagged. Three or more sharp ends meet at a corner.
+    const sharp = sharpNeighbours[vi]!;
+    if (sharp.size >= 3) return copyPt(p);
+    if (sharp.size === 2) {
+      const [a,b] = sharp;
+      return scalePt(addPt(addPt(vert(cage,a!),vert(cage,b!)),scalePt(p,6)),1/8);
     }
     const faces = vertexFaces[vi] ?? [];
     const nbs = neighbours[vi] ? [...neighbours[vi]] : [];
@@ -215,7 +205,7 @@ export function subdivideOnce(
   // One sharp end alone is a dart. Two sharp/hard ends bias towards
   // the crease stencil, three or more towards the control vertex.
   if (soft) for (const [vi,ends] of soft.vertex) {
-    const ids = new Set([...ends.keys(), ...boundaryNeighbours[vi]!, ...creaseNeighbours[vi]!]);
+    const ids = new Set([...ends.keys(), ...sharpNeighbours[vi]!]);
     if (ids.size < 2) continue;
     const p = vert(cage,vi);
     let sharp = p;

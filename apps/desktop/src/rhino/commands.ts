@@ -601,6 +601,11 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     ],
   }),
   c({
+    name: "RefreshSubD", aliases: [], category: "SubD",
+    summary: "TOMO: rebuild selected SubD display meshes without changing cages or other objects",
+    prompt: "RefreshSubD — select editable SubDs; existing seams and curtains are independent snapshots",
+  }),
+  c({
     name: "SubDSeams", aliases: [], category: "SubD",
     summary: "Extract editable geometric curves along evaluated SubD edges",
     prompt: "SubDSeams — select SubD cages or control edges; BoundaryOnly keeps just open edges",
