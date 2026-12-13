@@ -70,6 +70,11 @@ function optVal(options: Record<string, string>, keys: string[]): string | undef
   for (const k of keys) { const hit = Object.keys(options).find((x) => x.toLowerCase() === k.toLowerCase()); if (hit) return options[hit]; }
   return undefined;
 }
+function extrusionOptionMetres(s: InteractiveSessionState): number | null {
+  const raw = optVal(s.options, ["Height"]);
+  const height = raw === undefined ? null : parseModelLength(raw);
+  return height !== null && Math.abs(height) > 1e-12 ? height : null;
+}
 function isYes(v: string | undefined): boolean { return ["yes", "true", "1", "on"].includes((v ?? "").trim().toLowerCase()); }
 function centerYes(s: InteractiveSessionState): boolean { return isYes(optVal(s.options, ["Center"])); }
 const COPY_TRANSFORM_COMMANDS: readonly string[] = ["Scale1D", "Scale2D", "Scale", "Rotate", "Mirror"];
@@ -155,7 +160,7 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
     case "ExtrudeCrv": {
       const src = s.sourceCurve?.points[0];
       const basePoint: Pt = src ? [src.x, src.y, src.z] : [0, 0, 0];
-      return P(0, "Extrusion distance or height:", { kind: "height", basePoint });
+      return P(0, "Extrusion distance or height:", { kind: "height", basePoint }, !!src && extrusionOptionMetres(s) !== null);
     }
     case "Distance": return n === 0 ? P(0, "Start point of distance:") : P(1, "End point of distance:");
     case "ArrayLinear":
@@ -621,9 +626,10 @@ export function finishInteractiveSession(session: InteractiveSessionState, activ
     return commitDefaultPrimitive(session, activeLayer);
   }
   if (cmd === "ExtrudeCrv" && session.pickedPoints.length === 0) {
-    const h = optVal(session.options, ["Height"]);
-    if (h && Number.isFinite(Number.parseFloat(h)) && Math.abs(Number.parseFloat(h)) > 1e-12) {
-      return commitFromPoints(session, [[0, 0, 0]], activeLayer);
+    const h = extrusionOptionMetres(session);
+    const first = session.sourceCurve?.points[0];
+    if (h !== null && first) {
+      return applyInteractivePoint(session, [first.x, first.y, first.z + h], activeLayer, []);
     }
     return cancelOut("ExtrudeCrv cancelled: no height point.");
   }
@@ -1094,6 +1100,13 @@ export function applyInteractiveTextInput(
     const existing = Object.keys(next.options).find((k) => k.toLowerCase() === rawKey.toLowerCase());
     const key = existing ?? rawKey;
     let val = rawVal;
+    if (cmd === "ExtrudeCrv" && key.toLowerCase() === "height") {
+      const height = parseModelLength(rawVal, units);
+      if (height === null || Math.abs(height) <= 1e-12) {
+        return continueOut(cloneSession(session), { logMessage: "Enter a nonzero extrusion height (mm, cm, m, ft or in)." });
+      }
+      val = `${height} m`;
+    }
     if (key.toLowerCase() === "center") val = ["yes", "true", "1", "on", "y"].includes(val.toLowerCase()) ? "Yes" : ["no", "false", "0", "off", "n"].includes(val.toLowerCase()) ? "No" : val;
     next.options[key] = val;
     if (key.toLowerCase() === "numsides") next.options.Sides = val;
