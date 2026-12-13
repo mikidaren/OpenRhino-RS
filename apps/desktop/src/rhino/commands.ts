@@ -1301,6 +1301,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
       opt("Name", "string", ""),
       opt("Point", "vec3", "0,0,0"),
       opt("Scale", "number", "1"),
+      opt("Members", "string", "Merged", "Members (Merged/Separate)"),
       opt("Angle", "number", "0"),
     ],
   }),

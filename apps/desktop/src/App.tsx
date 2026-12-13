@@ -1,5 +1,6 @@
 import { prepareSelectedMove } from "./app/selectedMoveReceipt";
 import { copiedBlockPatch } from "./app/blockCopy";
+import { stageSeparateInsert } from "./app/memberInsert";
 import { stageBlockMoves } from "./app/blockMove";
 import { captureCadSelection } from "./app/captureCadSelection";
 import { blockObjectAxis } from "./viewport/blockObjectAxis";
@@ -7987,6 +7988,28 @@ export default function App() {
           return;
         }
         const point = vec(["Point", "Insertion", "Center", "Origin"], [0, 0, 0]);
+        const mode = (findOptString(options, ["Members"]) ?? "Merged").trim().toLowerCase();
+        if (mode !== "merged" && mode !== "separate") {
+          log("error","Insert: use Members=Merged or Members=Separate."); return;
+        }
+        if (mode === "separate") {
+          if (groupEditCtxRef.current || blocksRef.current.filter(b=>b.name.toLowerCase()===def.name.toLowerCase()).length !== 1) {
+            log("error","Insert: exit edit mode and select one unambiguous definition."); return;
+          }
+          const scale = num(["Scale","Factor"],1), angleDeg = num(["Angle","Rotation"],0);
+          const world = blockGeometry(def,point,scale,angleDeg).meshes;
+          const owner: BlockInstance = {id:uid("blk"),blockName:def.name,insertion:point,
+            scale,angleDeg,objectIds:world.map(()=>uid("mesh"))};
+          const occupied = new Set([...allMeshesNow(),...sceneCurvesRef.current,...blockInstancesRef.current]
+            .flatMap(o=>o.id ? [o.id] : []));
+          const draft = stageSeparateInsert(def,world,owner,occupied,activeLayerRef.current);
+          if (!draft.ok) { log("error","Insert: "+draft.error); return; }
+          commit({sceneMeshes:[...sceneMeshesRef.current,...draft.meshes],
+            blockInstances:[...blockInstancesRef.current,draft.owner],
+            selectedMeshIds:draft.owner.objectIds,selectedCurveIds:[]});
+          log("result", "Insert: "+def.name+" ("+draft.meshes.length+" separate mesh members).");
+          return;
+        }
         pushHistory();
         const inserted = insertBlockInstance(def, point, num(["Scale", "Factor"], 1), num(["Angle", "Rotation"], 0));
         log("result", `Insert: “${def.name}” at ${fmtVec(point)} (${inserted} object(s)).`);
