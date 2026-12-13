@@ -268,7 +268,10 @@ export function CadImportModal({
       return Array.from(next);
     });
 
+  const needsUnit = parsedDoc?.insunits === 0 && unitScale === "auto";
+  const cannotImport = needsUnit || selectionStats.selected === 0;
   const handleConfirm = () => {
+    if (cannotImport) return;
     onConfirm({
       unitScaleOverride,
       centerToOrigin,
@@ -279,10 +282,14 @@ export function CadImportModal({
 
   /* ----- DXF layer-picker mode ----- */
   if (parsedDoc) {
-    const assumesMeters = unitScale === "auto" && parsedDoc.unitLabel === "Unitless";
+    const assumesMeters = !needsUnit && unitScale === "auto" && parsedDoc.unitLabel === "Unitless";
     return (
       <div style={overlayStyle} role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-        <div style={panelStyle} role="dialog" aria-modal="true" aria-label={isZh ? "导入 CAD 图层" : "Import CAD Layers"}>
+        <div style={panelStyle} role="dialog" aria-modal="true" aria-label={isZh ? "导入 CAD 图层" : "Import CAD Layers"}
+          onKeyDown={event => {
+            // Keep native activation and tab navigation out of the viewport's repeat/SubD shortcuts.
+            if (event.key === "Enter" || event.key === " " || event.key === "Tab") event.stopPropagation();
+          }}>
           {header(isZh ? "导入 CAD 图层" : "Import CAD Layers", isZh ? "导入 CAD 图层" : "Import CAD Layers", fileName)}
 
           {/* Header summary strip */}
@@ -305,7 +312,7 @@ export function CadImportModal({
           </div>
 
           {/* Show current settings, not just the initial suggestions. */}
-          {(parsedDoc.bounds.isGeoreferenced || assumesMeters) && (
+          {(parsedDoc.bounds.isGeoreferenced || needsUnit || assumesMeters) && (
             <div
               style={{
                 display: "flex",
@@ -327,6 +334,11 @@ export function CadImportModal({
                   <div>{centerToOrigin
                     ? (isZh ? "坐标较大，导入时将归零到原点。" : "Large coordinates. Center to Origin is on.")
                     : (isZh ? "坐标较大，已关闭归零，图形可能远离原点。" : "Center to Origin is off. Objects may be far from the origin.")}</div>
+                )}
+                {needsUnit && (
+                  <div>{isZh
+                    ? "文件没有单位。请先选择原图单位：毫米选 mm → m，米选 m → m。"
+                    : "Choose the drawing unit before importing. For millimeters select mm → m; for meters select m → m."}</div>
                 )}
                 {assumesMeters && (
                   <div>{isZh
@@ -363,6 +375,9 @@ export function CadImportModal({
               <span style={{ whiteSpace: "nowrap" }}>{isZh ? "单位比例" : "Unit Scale"}</span>
               <select
                 value={unitScale}
+                autoFocus={parsedDoc.insunits === 0}
+                aria-required={parsedDoc.insunits === 0}
+                aria-invalid={needsUnit}
                 onChange={(e) => setUnitScale(e.target.value)}
                 style={{
                   padding: "6px 9px",
@@ -376,8 +391,10 @@ export function CadImportModal({
                 }}
               >
                 {unitScaleOptions.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
+                  <option key={option.value} value={option.value} disabled={parsedDoc.insunits === 0 && option.value === "auto"}>
+                    {parsedDoc.insunits === 0 && option.value === "auto"
+                      ? (isZh ? "请选择原图单位" : "Choose the drawing unit")
+                      : option.label}
                   </option>
                 ))}
               </select>
@@ -571,16 +588,16 @@ export function CadImportModal({
               <button
                 type="button"
                 onClick={handleConfirm}
-                disabled={selectionStats.selected === 0}
+                disabled={cannotImport}
                 style={{
                   ...batchButtonStyle,
                   padding: "8px 16px",
                   fontSize: 13,
                   fontWeight: 600,
                   borderColor: "#3d6fd6",
-                  background: selectionStats.selected === 0 ? "#2a2f38" : "linear-gradient(160deg,#3f6fd6,#2f56ac)",
-                  color: selectionStats.selected === 0 ? "#6b7787" : "#ffffff",
-                  cursor: selectionStats.selected === 0 ? "not-allowed" : "pointer",
+                  background: cannotImport ? "#2a2f38" : "linear-gradient(160deg,#3f6fd6,#2f56ac)",
+                  color: cannotImport ? "#6b7787" : "#ffffff",
+                  cursor: cannotImport ? "not-allowed" : "pointer",
                 }}
               >
                 <Upload size={15} /> {isZh ? "导入 CAD" : "Import CAD"}
