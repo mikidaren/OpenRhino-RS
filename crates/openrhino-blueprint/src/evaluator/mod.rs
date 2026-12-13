@@ -11,7 +11,7 @@ mod rhino_v9_nodes;
 mod solids;
 mod transforms;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{hash_map::Entry, HashMap, HashSet};
 use std::time::Instant;
 
 #[cfg(test)]
@@ -20,7 +20,7 @@ use openrhino_geom::{Curve, CurveKind, Plane, TriMesh, Vec3};
 use openrhino_nurbs::{BrepSolid, NurbsCurve, NurbsSurface};
 
 use crate::catalog::node_catalog;
-use crate::graph::{BlueprintGraph, EvalDiagnostic, EvaluationResult, NodeInstance, NodeTiming};
+use crate::graph::{BlueprintGraph, EvalDiagnostic, EvaluationResult, NodeInstance, NodeTiming, Wire};
 use crate::types::{NodeSpec, PinDef, PinType, PinValue};
 
 const MAX_EXEC_STEPS: usize = 256;
@@ -271,7 +271,7 @@ struct Evaluator<'a> {
     graph: &'a BlueprintGraph,
     catalog: HashMap<String, NodeSpec>,
     nodes: HashMap<String, NodeInstance>,
-    incoming: HashMap<(String, String), (String, String)>,
+    incoming: HashMap<(String, String), &'a Wire>,
     outgoing: HashMap<(String, String), Vec<String>>,
     cache: HashMap<(String, String), PinValue>,
     visiting: HashSet<String>,
@@ -302,12 +302,38 @@ impl<'a> Evaluator<'a> {
             }
             nodes.insert(node.id.clone(), node);
         }
-        let mut incoming: HashMap<(String, String), (String, String)> = HashMap::new();
+        let mut incoming: HashMap<(String, String), &'a Wire> = HashMap::new();
         let mut outgoing: HashMap<(String, String), Vec<String>> = HashMap::new();
+        let mut diagnostics = Vec::new();
         for wire in &graph.wires {
-            incoming
-                .entry((wire.to_node.clone(), wire.to_pin.clone()))
-                .or_insert_with(|| (wire.from_node.clone(), wire.from_pin.clone()));
+            // Match Web: preserve the first saved data source. A list-valued
+            // pin does not imply concatenation. Exec continues to fan out.
+            match incoming.entry((wire.to_node.clone(), wire.to_pin.clone())) {
+                Entry::Vacant(entry) => {
+                    entry.insert(wire);
+                }
+                Entry::Occupied(entry) if wire.to_pin != "exec" => {
+                    let port = nodes
+                        .get(&wire.to_node)
+                        .and_then(|target| catalog.get(&target.kind))
+                        .and_then(|spec| spec.inputs.iter().find(|p| p.id == wire.to_pin));
+                    if let Some(port) = port.filter(|p| p.pin_type != PinType::Exec) {
+                        let first = entry.get();
+                        diagnostics.push(EvalDiagnostic {
+                            node_id: Some(wire.to_node.clone()),
+                            severity: "warning".into(),
+                            message: format!(
+                                "{}.{} ({:?}) uses the first saved wire {} from {}.{}. \
+                                 Ignored wire {} from {}.{}; disconnect one source or combine the values before this input.",
+                                wire.to_node, wire.to_pin, port.pin_type,
+                                first.id, first.from_node, first.from_pin,
+                                wire.id, wire.from_node, wire.from_pin,
+                            ),
+                        });
+                    }
+                }
+                Entry::Occupied(_) => {}
+            }
             outgoing
                 .entry((wire.from_node.clone(), wire.from_pin.clone()))
                 .or_default()
@@ -321,7 +347,7 @@ impl<'a> Evaluator<'a> {
             outgoing,
             cache: HashMap::new(),
             visiting: HashSet::new(),
-            diagnostics: Vec::new(),
+            diagnostics,
             timings: Vec::new(),
             meshes: Vec::new(),
             curves: Vec::new(),
@@ -353,8 +379,8 @@ impl<'a> Evaluator<'a> {
     /// `params`, then the pin's catalog default, then a type default.
     fn resolve_input(&mut self, node: &NodeInstance, pin_id: &str) -> PinValue {
         let key = (node.id.clone(), pin_id.to_string());
-        if let Some((from_node, from_pin)) = self.incoming.get(&key).cloned() {
-            return self.evaluate_output(&from_node, &from_pin);
+        if let Some(&wire) = self.incoming.get(&key) {
+            return self.evaluate_output(&wire.from_node, &wire.from_pin);
         }
         if let Some(value) = node.params.get(pin_id) {
             return value.clone();
@@ -927,11 +953,10 @@ impl<'a> Evaluator<'a> {
         let mut pbrs: Vec<Option<(f32, f32, f32)>> = Vec::new();
         let mut cursor = (node_id.to_string(), pin_id.to_string());
         for _ in 0..16 {
-            let next = self.incoming.get(&cursor).cloned();
-            let Some((from_node, from_pin)) = next else {
+            let Some(&wire) = self.incoming.get(&cursor) else {
                 break;
             };
-            if let Some(upstream) = self.nodes.get(&from_node) {
+            if let Some(upstream) = self.nodes.get(&wire.from_node) {
                 match upstream.kind.as_str() {
                     "transform.set_color" => {
                         if upstream.params.contains_key("r")
@@ -1002,7 +1027,7 @@ impl<'a> Evaluator<'a> {
                     _ => {}
                 }
             }
-            cursor = (from_node, from_pin);
+            cursor = (wire.from_node.clone(), wire.from_pin.clone());
         }
         BrepStyle {
             color: colors.into_iter().flatten().next(),
@@ -2971,6 +2996,73 @@ mod tests {
     }
 
     #[test]
+    fn b1_first_input_survives_reorder_disconnect_and_reload() {
+        let mut graph = BlueprintGraph {
+            version: "1.0".into(),
+            name: "Legacy multi-source".into(),
+            description: String::new(),
+            nodes: vec![
+                node("A", "list.series", vec![("start", PinValue::Float(1.0)), ("count", PinValue::Int(2))]),
+                node("B", "list.series", vec![("start", PinValue::Float(3.0)), ("count", PinValue::Int(1))]),
+                node("count", "list.length", vec![]),
+            ],
+            wires: vec![
+                wire("wa", "A", "values", "count", "values"),
+                wire("wb", "B", "values", "count", "values"),
+            ],
+        };
+        for (length, used, ignored) in [(2, "wa", "wb"), (1, "wb", "wa")] {
+            let saved = serde_json::to_string(&graph).unwrap();
+            let loaded: BlueprintGraph = serde_json::from_str(&saved).unwrap();
+            let mut evaluator = Evaluator::new(&loaded);
+            assert_eq!(evaluator.evaluate_output("count", "count").as_i64(), Some(length));
+            assert_eq!(evaluator.diagnostics.len(), 1);
+            let d = &evaluator.diagnostics[0];
+            assert_eq!(d.node_id.as_deref(), Some("count"));
+            assert_eq!(d.severity, "warning");
+            for part in ["count.values", "A.values", "B.values", "FloatList"] {
+                assert!(d.message.contains(part));
+            }
+            assert!(d.message.contains(&format!("first saved wire {used}")));
+            assert!(d.message.contains(&format!("Ignored wire {ignored}")));
+            assert_eq!(loaded, graph);
+            graph.wires.reverse();
+        }
+        graph.wires.remove(0);
+        let mut evaluator = Evaluator::new(&graph);
+        assert_eq!(evaluator.evaluate_output("count", "count").as_i64(), Some(1));
+        assert!(evaluator.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn b1_scalar_duplicates_warn_once_per_shadowed_wire_not_exec() {
+        let graph = BlueprintGraph {
+            version: "1.0".into(),
+            name: "Legacy scalar".into(),
+            description: String::new(),
+            nodes: vec![
+                node("count", "list.length", vec![]),
+                node("box", "solid.box", vec![]),
+                node("event", "event.on_build", vec![]),
+                node("vp", "output.viewport", vec![]),
+            ],
+            wires: vec![
+                wire("width", "count", "count", "box", "width"),
+                wire("ignored-1", "count", "count", "box", "width"),
+                wire("ignored-2", "count", "count", "box", "width"),
+                wire("run-1", "event", "exec", "vp", "exec"),
+                wire("run-2", "event", "exec", "vp", "exec"),
+            ],
+        };
+        let evaluator = Evaluator::new(&graph);
+        assert_eq!(evaluator.diagnostics.len(), 2);
+        for (i, d) in evaluator.diagnostics.iter().enumerate() {
+            assert!(d.message.contains("box.width"));
+            assert!(d.message.contains(&format!("ignored-{}", i + 1)));
+        }
+    }
+
+    #[test]
     fn extrude_diagnoses_a_mesh_on_a_polymorphic_move_wire() {
         let graph = BlueprintGraph {
             version: "1.0".to_string(),
@@ -2998,6 +3090,7 @@ mod tests {
             d.node_id.as_deref() == Some("extrude")
                 && d.severity == "error"
                 && d.message.contains("received Geometry")
+                && d.message.contains("Wire w2: move.geometry → extrude.curve")
         }));
     }
 
