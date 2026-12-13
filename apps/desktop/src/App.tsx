@@ -4671,6 +4671,45 @@ export default function App() {
         log("info", `${name}: this SubD component workflow is not wired yet. No geometry changed.`);
         return;
       }
+      if (name==="Stitch" && /(?:^|\s)(?:Mode\s*=|ExactLoop\b|Seam[AB]\s*=)/i.test(parsed.rawArgs)) {
+        const ids=[...selectedMeshIdsRef.current], [body,cap]=ids;
+        const source=sceneMeshesRef.current, cages=subdCagesRef.current, props=archPropsMapRef.current;
+        const picked=ids.map(liveChainCage);
+        const help="Stitch Mode=ExactLoop SeamA=i:j SeamB=k:l — select the shell then its single planar cap. Zero-based vertex IDs; replaces the two inputs.";
+        try {
+          const [{stitchExactCap},{nativeSubDSources}]=await Promise.all([
+            import("./app/stitchExactCap"), import("./app/rhino/refreshSubD"),
+          ]);
+          if (!body || !cap || body===cap || ids.length!==2 || selectedCurveIdsRef.current.length ||
+              nativeSubDSelectionRef.current.length || subObjectRef.current || selectedMeshIdsRef.current.length!==2 ||
+              ids.some((id,i)=>id!==selectedMeshIdsRef.current[i] || !picked[i] || picked[i]!==liveChainCage(id)) ||
+              source!==sceneMeshesRef.current || cages!==subdCagesRef.current || props!==archPropsMapRef.current)
+            throw Error(help);
+          if (groupEditCtxRef.current || groupsRef.current.some(g=>g.ids.some(id=>ids.includes(id))) ||
+              blockInstancesRef.current.some(g=>g.objectIds.some(id=>ids.includes(id))) ||
+              [...historyLinksRef.current].some(([x,y])=>ids.includes(x)||ids.includes(y)))
+            throw Error("Use standalone objects without group, block or history links.");
+          const meshes=nativeSubDSources(ids,source,resultRef.current?.meshes ?? []);
+          const side=(id:string)=>({cage:cages.get(id)!,mesh:meshes.get(id)!});
+          const pa=props[body] ?? defaultArchProps(meshes.get(body));
+          const pb=props[cap] ?? defaultArchProps(meshes.get(cap));
+          if ((["materialId","customColor","customOpacity","customRoughness","customMetalness","level","category","phase"] as const)
+              .some(k=>pa[k]!==pb[k]) || pb.mark || pb.comments)
+            throw Error("Use matching finishes and an unannotated cap.");
+          const joined=stitchExactCap(parsed.rawArgs,side(body),side(cap));
+          const next=new Map(cages);
+          next.set(body,joined.cage);
+          next.delete(cap);
+          const archPropsMap={...props};
+          delete archPropsMap[cap];
+          commit({subdCages:[...next],archPropsMap,sceneMeshes:source.filter(m=>m.id!==cap)
+            .map(m=>m.id===body?joined.mesh:m),selectedMeshIds:[body],selectedCurveIds:[]});
+          log("result",`Stitch ExactLoop: ${joined.count} control edges joined. Cap consumed; smooth shape may change. Existing seams are snapshots.`);
+        } catch (e) {
+          log("error","Stitch: "+(e instanceof Error?e.message:String(e)));
+        }
+        return;
+      }
       if (isNativeSubDEdit(name) &&
           (name !== "Delete" || hasNativeSelection) &&
           ((name !== "DeleteFaces" && name !== "Fill") || (name === "Fill" && hasNativeFillOptions(parsed)) ||
