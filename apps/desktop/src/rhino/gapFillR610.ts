@@ -11,6 +11,7 @@
  * selection, curve weights, UV cell, calibration, ...) lives in module state
  * exported via getGapFillR610State().
  */
+import { projectFrame } from "./projectFrame";
 import { projectMeshPolyline } from "../core/geometry/projectMeshPolyline";
 import { circularSamples } from "./circularSamples";
 import { curveChain } from "./selChain";
@@ -2304,11 +2305,20 @@ function handleProject(c: NormCtx, ctx: GapFillR610Ctx): true {
     return fail(`${counts} ${hint} Run Project again (default Top along Z; View=Front along Y or View=Right along X).`);
   }
   const options = Object.entries(c.options).filter(([, value]) => value);
-  const view = (["Top", "Front", "Right"] as const).find(v =>
+  const usePlane = optStr(c, ["Direction"])?.toLowerCase() === "cplanez";
+  const view = usePlane ? "Top" : (["Top", "Front", "Right"] as const).find(v =>
     v.toLowerCase() === (optStr(c, ["View", "Direction"]) ?? "Top").toLowerCase());
   if (!view || options.length > 1 || options.some(([key]) => !/^(view|direction)$/i.test(key))) {
-    return fail("use View=Top (Z), Front (Y) or Right (X).");
+    return fail("use Direction=CPlaneZ or View=Top (Z), Front (Y) or Right (X).");
   }
+  const plane = usePlane ? c.getCplane() : null;
+  const frame = usePlane ? projectFrame(plane, target.positions[0]) : null;
+  if (usePlane && !frame) return fail("missing or invalid active CPlane; set a valid CPlane first.");
+  if (frame && (target.positions.length > 2_000_000 || target.indices.length > 6_000_000)) {
+    return fail("projection too large; reduce target resolution.");
+  }
+  const surface = frame ? { positions: target.positions.map(frame.local), indices: target.indices } : target;
+  const direction = plane ? `Direction=CPlaneZ, ${plane.name}` : `View=${view}`;
   const output: CurveData[] = [];
   let budget = 2_000_000;
   for (const source of sources) {
@@ -2321,7 +2331,9 @@ function handleProject(c: NormCtx, ctx: GapFillR610Ctx): true {
     budget -= (points.length - 1) * target.indices.length / 3;
     if (budget < 0) return fail("projection too large; reduce segments or target resolution.");
     try {
-      const hits = projectMeshPolyline(points, target, view);
+      const localHits = projectMeshPolyline(frame ? points.map(frame.local) : points, surface, view);
+      const hits = frame ? localHits.map(frame.world) : localHits;
+      if (frame && !hits.every(p => p.every(Number.isFinite))) return fail("invalid CPlane output.");
       if (source.closed) {
         hits.pop();
         if (hits.length < 3) return fail("collapsed closed projection.");
@@ -2332,7 +2344,7 @@ function handleProject(c: NormCtx, ctx: GapFillR610Ctx): true {
     }
   }
   c.addCurves(output, "Project");
-  return done(c, "result", `Project: projected ${output.length} polyline(s) onto “${target.name}” (display mesh, View=${view}).`);
+  return done(c, "result", `Project: projected ${output.length} polyline(s) onto “${target.name}” (display mesh, ${direction}).`);
 }
 function handleProjectLike(c: NormCtx, verb: string): true {
   const curves = targetCurves(c);
