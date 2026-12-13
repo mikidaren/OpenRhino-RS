@@ -324,18 +324,17 @@ export default function CommandBar({
   const handleEscape = () => {
     if (editingKey) {
       setEditingKey(null);
-    } else if (interactiveSession) {
-      cancelInteractive();
-    } else if (activePrompt) {
-      onCancelPrompt();
-    } else {
-      if (!value.trim()) onCancelPrompt(); // empty Esc also exits a pending SubD pick
-      setValue("");
-      setHighlight(-1);
-      setDismissed(false);
-      setHistoryIndex(null);
-      historyDraftRef.current = "";
+      return;
     }
+    // The draft belongs to the cancelled step, not to the next idle Enter.
+    // Test the old value first: a draft-only Esc must not cancel a pending pick.
+    if (interactiveSession) cancelInteractive();
+    else if (activePrompt || !value.trim()) onCancelPrompt();
+    setValue("");
+    setHighlight(-1);
+    setDismissed(false);
+    setHistoryIndex(null);
+    historyDraftRef.current = "";
   };
 
   // SPACEBAR = CONFIRM / EXECUTE for a normal single command. A literal

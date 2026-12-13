@@ -1,3 +1,4 @@
+import { connectSingleInput } from "../core/blueprint/connectSingleInput";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import {
@@ -134,7 +135,8 @@ const PIN_COLORS: Record<PinType, string> = {
   Vec3List: "#b388ff",
 };
 
-const LIST_TYPES: PinType[] = ["FloatList", "CurveList", "GeometryList"];
+// Payload styling only. List-valued inputs still take a single incoming wire.
+const LIST_TYPES: PinType[] = ["FloatList", "CurveList", "GeometryList", "Vec3List"];
 
 /* ------------------------------------------------------------------ */
 /* P-3.5B: Grasshopper ribbon + quick search + preview helpers          */
@@ -1814,23 +1816,14 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
       ) {
         return;
       }
-      if (g.wires.some((w) => w.from_node === fromNode && w.from_pin === fromPin && w.to_node === toNode && w.to_pin === toPin)) {
-        return;
-      }
-      const isList = LIST_TYPES.includes(toType);
-      const wires = g.wires.filter((w) => {
-        if (isList) return true;
-        // single-data (and Exec) inputs: replace existing incoming wire
-        return !(w.to_node === toNode && w.to_pin === toPin);
-      });
-      const wire: Wire = {
+      const next = connectSingleInput(g, {
         id: uid("wire"),
         from_node: fromNode,
         from_pin: fromPin,
         to_node: toNode,
         to_pin: toPin,
-      };
-      onGraphChangeRef.current({ ...g, wires: [...wires, wire] });
+      });
+      if (next !== g) onGraphChangeRef.current(next);
     },
     [],
   );
