@@ -17,8 +17,8 @@ use super::{clamp_usize, finite_or, plane_at, positive_or, Evaluator};
 use crate::graph::NodeInstance;
 use crate::types::PinValue;
 
-// Advisory only: compare exactly coincident XY corners, never remap a seam.
-fn mismatched_rectangle_order(sections: &[Curve]) -> bool {
+// Strict correspondence only: no inferred seam for arbitrary quadrilaterals.
+fn rectangle_order(sections: &[Curve]) -> Option<[usize; 4]> {
     fn corners(c: &Curve) -> Option<&[Vec3]> {
         use openrhino_geom::CurveKind::{Polyline, Rectangle};
         if !c.closed || !matches!(c.kind, Rectangle | Polyline) {
@@ -29,7 +29,7 @@ fn mismatched_rectangle_order(sections: &[Curve]) -> bool {
             p if p.len() == 5 && p[4] == p[0] => &p[..4],
             _ => return None,
         };
-        if p.iter().any(|q| q.z != p[0].z) {
+        if p.iter().any(|q| !q.x.is_finite() || !q.y.is_finite() || !q.z.is_finite() || q.z != p[0].z) {
             return None;
         }
         let x = p[1] - p[0];
@@ -43,13 +43,35 @@ fn mismatched_rectangle_order(sections: &[Curve]) -> bool {
         }
         Some(p)
     }
-    let [first, second] = sections else { return false };
-    let (Some(a), Some(b)) = (corners(first), corners(second)) else { return false };
+    let [first, second] = sections else { return None };
+    let (a, b) = (corners(first)?, corners(second)?);
+    if a[0].z == b[0].z { return None; }
     let same = |u: &Vec3, v: &Vec3| u.x == v.x && u.y == v.y;
-    a[0].z != b[0].z
-        && a.iter().all(|u| b.iter().any(|v| same(u, v)))
-        && a.iter().zip(b).any(|(u, v)| !same(u, v))
+    let start = b.iter().position(|p| same(&a[0], p))?;
+    for step in [1, 3] {
+        let order = [0, 1, 2, 3].map(|i| (start + step * i) % 4);
+        if a.iter().zip(order).all(|(p, i)| same(p, &b[i])) {
+            return Some(order);
+        }
+    }
+    None
 }
+
+fn mismatched_rectangle_order(sections: &[Curve]) -> bool {
+    rectangle_order(sections).is_some_and(|order| order != [0, 1, 2, 3])
+}
+
+// Only the evaluator's local copy changes. Preserve an explicit closing point.
+fn align_rectangle_corners(sections: &mut [Curve]) -> bool {
+    let Some(order) = rectangle_order(sections) else { return false };
+    let points = &mut sections[1].points;
+    let sorted = order.map(|i| points[i]);
+    points[..4].copy_from_slice(&sorted);
+    if points.len() == 5 { points[4] = sorted[0]; }
+    true
+}
+
+const ALIGN_REFUSAL: &str = "Align corners requires two closed rectangles with identical XY corners at different constant Z heights, Smooth off. Turn off Align corners for other lofts. 角点对齐仅适用于两个平面角点重合、不同标高的水平矩形。请关闭平滑，或关闭角点对齐以保留原配对。";
 
 /// Tessellates an exact B-Rep solid into a display mesh, filling in
 /// smooth normals when the tessellator did not provide them.
@@ -258,11 +280,14 @@ impl<'a> Evaluator<'a> {
             "solid.loft_sections" => {
                 // Web Hermite and native ruled lofts are different geometry.
                 // A saved toggle can be wired, so resolve it like any input.
+                let align = self.in_bool(node, "align_corners");
                 if self.in_bool(node, "smooth") {
                     self.diagnose(
                         Some(&node.id),
                         "error",
-                        "Loft Sections: smooth=true requires Web Hermite. Open in Web or turn Smooth off for a ruled loft.".to_string(),
+                        if align { ALIGN_REFUSAL } else {
+                            "Loft Sections: smooth=true requires Web Hermite. Open in Web or turn Smooth off for a ruled loft."
+                        }.to_string(),
                     );
                     return Some(vec![("geometry".to_string(), PinValue::Geometry(TriMesh::new("")))]);
                 }
@@ -278,7 +303,7 @@ impl<'a> Evaluator<'a> {
                         self.diagnose(
                             Some(&node.id),
                             "warning",
-                            format!("{route}. solid.loft_sections: expected a single Curve, received CurveList. Connect each section separately or use list.loft_curve_list."),
+                            format!("{route}. solid.loft_sections: expected a single Curve, received CurveList. Connect each section separately or use list.loft_curve_list.{}", if align { ALIGN_REFUSAL } else { "" }),
                         );
                         return Some(vec![("geometry".to_string(), PinValue::Geometry(TriMesh::new("")))]);
                     }
@@ -287,7 +312,10 @@ impl<'a> Evaluator<'a> {
                         sections.push(section);
                     }
                 }
-                let mesh = if sections.len() < 2 {
+                let mesh = if align && !align_rectangle_corners(&mut sections) {
+                    self.diagnose(Some(&node.id), "error", ALIGN_REFUSAL.to_string());
+                    TriMesh::new("")
+                } else if sections.len() < 2 {
                     self.diagnose(
                         Some(&node.id),
                         "warning",
@@ -432,6 +460,24 @@ impl<'a> Evaluator<'a> {
 mod seam_tests {
     use super::*;
     use openrhino_geom::Plane;
+
+    #[test]
+    fn opt_in_preserves_source_and_refuses_other_footprints() {
+        let a = Curve::rectangle(Plane::xy(), 4.0, 2.0);
+        let mut b = Curve::from_polyline(a.points.iter().map(|p| *p + Vec3::unit_z()).collect(), true);
+        b.points.reverse();
+        b.points.rotate_left(1);
+        let original = [a, b];
+        let mut aligned = original.clone();
+        assert!(align_rectangle_corners(&mut aligned));
+        assert!(mismatched_rectangle_order(&original));
+        assert_eq!(rectangle_order(&aligned), Some([0, 1, 2, 3]));
+        assert_eq!(aligned[0], original[0]);
+        aligned[1].points[0].x += 1.0;
+        let before = aligned.clone();
+        assert!(!align_rectangle_corners(&mut aligned));
+        assert_eq!(before, aligned);
+    }
 
     #[test]
     fn rectangle_order_hint_only_for_the_same_footprint() {
