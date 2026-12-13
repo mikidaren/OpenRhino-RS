@@ -3063,6 +3063,44 @@ mod tests {
     }
 
     #[test]
+    fn extrude_refuses_curve_list_instead_of_using_only_the_first_profile() {
+        let mut graph = BlueprintGraph {
+            version: "1.0".into(),
+            name: "Single profile only".into(),
+            description: String::new(),
+            nodes: vec![
+                node("event", "event.on_build", vec![]),
+                node("a", "curve.rectangle", vec![]),
+                node("b", "curve.rectangle", vec![]),
+                node("collect", "list.collect_curves", vec![]),
+                node("wall", "solid.extrude", vec![]),
+                node("vp", "output.viewport", vec![]),
+            ],
+            wires: vec![
+                wire("exec", "event", "exec", "vp", "exec"),
+                wire("output", "wall", "geometry", "vp", "geometry"),
+                wire("profiles", "collect", "curves", "wall", "curve"),
+            ],
+        };
+        // Cardinality is a property of the port, not the current list length.
+        for count in 0..=2 {
+            let result = evaluate_graph(&graph);
+            assert!(result.meshes.iter().all(|m| m.positions.is_empty()));
+            assert!(result.diagnostics.iter().any(|d| {
+                d.node_id.as_deref() == Some("wall")
+                    && d.severity == "warning"
+                    && d.message.contains("Wire profiles: collect.curves → wall.curve")
+                    && d.message.contains("CurveList")
+            }));
+            if count == 0 {
+                graph.wires.push(wire("first", "a", "curve", "collect", "c0"));
+            } else if count == 1 {
+                graph.wires.push(wire("second", "b", "curve", "collect", "c1"));
+            }
+        }
+    }
+
+    #[test]
     fn extrude_diagnoses_a_mesh_on_a_polymorphic_move_wire() {
         let graph = BlueprintGraph {
             version: "1.0".to_string(),
