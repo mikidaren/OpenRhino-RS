@@ -48,6 +48,7 @@ export class EvaluationRuntime {
   private latest?: Job;
   private timer?: ReturnType<typeof setTimeout>;
   private automatic = true;
+  private scrubAt?: number;
   private lastSample = -Infinity;
 
   constructor(
@@ -70,18 +71,27 @@ export class EvaluationRuntime {
   }
 
   setAutomatic(enabled: boolean) {
+    this.scrubAt = undefined;
     this.automatic = enabled;
     this.schedule();
   }
 
-  change(next: BlueprintGraph, kinetic = false) {
+  change(next: BlueprintGraph, kinetic: boolean | "scrub" = false) {
     const previous = this.graph;
     this.graph = next;
     if (sameEvaluationInputs(previous, next)) return;
     this.published = undefined;
     // Continuous motion would starve if every animation tick invalidated
     // the in-flight sample. A regular edit always supersedes that sample.
-    if (!kinetic || !this.latest?.sample) this.invalidate();
+    if (!kinetic || (this.latest && !this.latest.sample)) this.invalidate();
+    if (kinetic === "scrub" && this.automatic) {
+      // Retain the newest snapshot without starving the first preview. Never
+      // enqueue a stale intermediate frame behind a busy worker.
+      this.clearTimer();
+      this.sampleScrub();
+      return;
+    }
+    this.scrubAt = undefined;
     this.schedule();
     if (kinetic && this.automatic && !this.active && performance.now() - this.lastSample >= 300) {
       this.lastSample = performance.now();
@@ -89,7 +99,27 @@ export class EvaluationRuntime {
     }
   }
 
+  private sampleScrub() {
+    const now = performance.now();
+    const remaining = (this.scrubAt ?? -Infinity) + 150 - now;
+    if (remaining > 0 || this.active) {
+      this.scrubAt ??= -Infinity;
+      this.timer = setTimeout(() => this.sampleScrub(), remaining > 0 ? remaining : 150);
+      return;
+    }
+    this.scrubAt = now;
+    void this.request(true);
+  }
+
+  endScrub() {
+    if (this.scrubAt === undefined) return;
+    this.scrubAt = undefined;
+    this.clearTimer();
+    if (this.automatic && !this.published) void this.build();
+  }
+
   invalidate() {
+    this.scrubAt = undefined;
     this.published = undefined;
     this.clearTimer();
     if (this.latest) {

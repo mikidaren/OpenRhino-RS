@@ -143,6 +143,61 @@ describe("Blueprint runtime", () => {
     expect(runtime.currentEvaluation?.result).toBe(output);
   });
 
+  it("samples a 40 Hz scrub and immediately flushes the latest value on release", async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const evaluate = vi.fn(async (_g: BlueprintGraph) => output);
+    const publish = vi.fn();
+    const runtime = new EvaluationRuntime(graph(), { evaluate, dispose() {} }, publish, vi.fn());
+    for (let i = 1; i <= 40; i++) {
+      runtime.change(graph(4 + i * 1.25), "scrub");
+      await vi.advanceTimersByTimeAsync(25);
+    }
+    expect(publish.mock.calls.length).toBeGreaterThan(1);
+    expect(evaluate.mock.calls.length).toBeLessThanOrEqual(7);
+    runtime.endScrub();
+    expect(evaluate).toHaveBeenLastCalledWith(graph(54));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(publish).toHaveBeenLastCalledWith({ state: "ready", result: output }, graph(54));
+    expect(evaluate.mock.calls.length).toBeLessThanOrEqual(8);
+    const count = evaluate.mock.calls.length;
+    await runtime.build();
+    expect(evaluate).toHaveBeenCalledTimes(count + 1);
+  });
+
+  it("flushes only the last value behind a slow sample on cancel", async () => {
+    const { runtime, evaluate, pending, publish } = fixture();
+    runtime.change(graph(2), "scrub");
+    runtime.change(graph(3), "scrub");
+    await vi.advanceTimersByTimeAsync(400);
+    runtime.change(graph(54), "scrub");
+    runtime.endScrub();
+    runtime.endScrub();
+    pending[0].resolve(output);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(publish).not.toHaveBeenCalled();
+    expect(evaluate).toHaveBeenCalledTimes(2);
+    expect(evaluate).toHaveBeenLastCalledWith(graph(54));
+    pending[1].resolve(output);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(publish).toHaveBeenCalledOnce();
+  });
+
+  it("respects manual mode and avoids repeating a settled scrub", async () => {
+    const { runtime, evaluate, pending } = fixture();
+    runtime.change(graph(3), "scrub");
+    pending[0].resolve(output);
+    await vi.advanceTimersByTimeAsync(500);
+    runtime.endScrub();
+    runtime.setAutomatic(false);
+    runtime.change(graph(54), "scrub");
+    runtime.endScrub();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(evaluate).toHaveBeenCalledOnce();
+    void runtime.build();
+    expect(evaluate).toHaveBeenLastCalledWith(graph(54));
+  });
+
   it("samples continuous motion and resolves the final frame on idle", async () => {
     const { runtime, evaluate, pending, publish } = fixture();
     runtime.change(graph(2), true);

@@ -992,6 +992,7 @@ function DragBar({
   bounded = false,
   ariaLabel,
   onChange,
+  onScrubEnd,
   onReset,
 }: {
   value: number;
@@ -1002,11 +1003,18 @@ function DragBar({
   bounded?: boolean;
   ariaLabel?: string;
   onChange: (v: number) => void;
+  onScrubEnd?: () => void;
   onReset?: () => void;
 }) {
   const dragRef = useRef<{ x: number; v: number; step: number; lo: number; hi: number } | null>(
     null,
   );
+  const finishDrag = () => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    document.body.classList.remove("bp-scrubbing");
+    onScrubEnd?.();
+  };
   const boundedRef = useRef(bounded);
   boundedRef.current = bounded;
   /* Follow the live window, but hold it still for the duration of a drag so
@@ -1064,18 +1072,15 @@ function DragBar({
         onChange(resolve(d.v + (e.clientX - d.x) * d.step * scale, d.lo, d.hi));
       }}
       onPointerUp={(e) => {
-        dragRef.current = null;
-        document.body.classList.remove("bp-scrubbing");
+        finishDrag();
         try {
           e.currentTarget.releasePointerCapture(e.pointerId);
         } catch {
           /* pointer already released */
         }
       }}
-      onPointerCancel={() => {
-        dragRef.current = null;
-        document.body.classList.remove("bp-scrubbing");
-      }}
+      onPointerCancel={finishDrag}
+      onLostPointerCapture={finishDrag}
       onDoubleClick={(e) => {
         e.stopPropagation();
         onReset?.();
@@ -1085,9 +1090,11 @@ function DragBar({
         if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
           e.preventDefault();
           onChange(resolve(value - stepBase, lo, hi));
+          onScrubEnd?.();
         } else if (e.key === "ArrowRight" || e.key === "ArrowUp") {
           e.preventDefault();
           onChange(resolve(value + stepBase, lo, hi));
+          onScrubEnd?.();
         }
       }}
     >
@@ -1159,7 +1166,8 @@ export interface BlueprintCanvasProps {
   onSelectedNodeChange?: (id: string | null) => void;
   /* P-3.5B: bake the current Blueprint preview into editable 3D geometry. */
   onBakeToScene?: (target: {kind:"node"; nodeId:string} | {kind:"all"}) => void;
-  onGraphChange: (graph: BlueprintGraph) => void;
+  onGraphChange: (graph: BlueprintGraph, mode?: "scrub") => void;
+  onScrubEnd?: () => void;
   onCompile: () => void | Promise<void>;
   compiling?: boolean;
   autoEval: boolean;
@@ -1752,7 +1760,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     setHistory((h) => pushBlueprintSnapshot(h, previous));
   }, [graph]);
 
-  const updateNodeParam = useCallback((nodeId: string, pinId: string, value: PinValue) => {
+  const updateNodeParam = useCallback((nodeId: string, pinId: string, value: PinValue, mode?: "scrub") => {
     const g = graphRef.current;
     const next: BlueprintGraph = {
       ...g,
@@ -1760,7 +1768,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         n.id === nodeId ? { ...n, params: { ...n.params, [pinId]: value } } : n,
       ),
     };
-    onGraphChangeRef.current(next);
+    onGraphChangeRef.current(next, mode);
   }, []);
 
   const deleteNode = useCallback(
@@ -2443,7 +2451,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     if (!Number.isFinite(min)) min = 0;
     if (!Number.isFinite(max) || max <= min) max = min + 100;
     const val = pin ? numberValue(node, spec, pin, min) : min;
-    const commit = (raw: number) => {
+    const commit = (raw: number, mode?: "scrub") => {
       const clamped = Math.min(max, Math.max(min, raw));
       updateNodeParam(
         node.id,
@@ -2451,6 +2459,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         isInt
           ? { kind: "Int", value: Math.round(clamped) }
           : { kind: "Float", value: clamped },
+        mode,
       );
     };
     return (
@@ -2473,7 +2482,8 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           max={max}
           bounded
           ariaLabel={`${node.label || spec?.title || "Slider"} drag bar`}
-          onChange={commit}
+          onChange={(value) => commit(value, "scrub")}
+          onScrubEnd={props.onScrubEnd}
         />
         <div className="bp-slider-body__bounds">
           <NumericDraftInput
