@@ -1121,6 +1121,29 @@ function createWriter(): DxfWriter {
   };
 }
 
+// Recover only a complete, evenly sampled XY ring. Editing a Circle can
+// leave its kind intact; never fit a replacement circle to changed geometry.
+function sampledXYCircle(points: P3[]): {center: P3; radius: number} | null {
+  const first = points[0];
+  // The importer repeats the start point; authored rings may omit it.
+  const n = points.length - points.length % 2;
+  if (n < 4) return null;
+  const opposite = points[n / 2];
+  const u = (first[0] - opposite[0]) / 2, v = (first[1] - opposite[1]) / 2;
+  const radius = Math.hypot(u, v);
+  if (!Number.isFinite(radius) || radius === 0) return null;
+  const center: P3 = [first[0] - u, first[1] - v, first[2]];
+  const tol = radius * 1e-9;
+  for (let i = 0; i < points.length; i++) {
+    const [x,y,z] = points[i];
+    const a = TAU * i / n;
+    const c = Math.cos(a), s = Math.sin(a);
+    const error = Math.hypot(x - center[0] - (u*c - v*s), y - center[1] - (u*s + v*c));
+    if (z !== center[2] || !(error <= tol)) return null;
+  }
+  return {center, radius};
+}
+
 export function exportSceneToDxf(
   params: {
     curves: CurveData[];
@@ -1239,6 +1262,7 @@ export function exportSceneToDxf(
       w.p(100, "AcDbPolyline");
       w.p(90, pts.length);
       w.p(70, closed ? 1 : 0);
+      w.p(38, ep(pts[0])[2]);
       for (const src of pts) {
         const p = ep(src);
         w.p(10, p[0]);
@@ -1268,7 +1292,18 @@ export function exportSceneToDxf(
       ? raw.map((p: any) => toP3(p))
       : [];
     if (pts.length < 2) continue;
-    emitPoly(pts, layer, !!anyC.closed);
+    const circle = c.kind === "Circle" && c.closed ? sampledXYCircle(pts) : null;
+    if (circle) {
+      const [x,y,z] = ep(circle.center);
+      w.p(0, "CIRCLE");
+      w.p(100, "AcDbEntity");
+      w.p(8, layer);
+      w.p(100, "AcDbCircle");
+      w.p(10, x); w.p(20, y); w.p(30, z);
+      w.p(40, circle.radius * Math.abs(scale));
+    } else {
+      emitPoly(pts, layer, !!anyC.closed);
+    }
   }
 
   for (const m of meshArr) {
