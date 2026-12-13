@@ -3,7 +3,7 @@ import { addPt, crossPt, dotPt, lengthPt, scalePt, subPt, type Pt } from "./math
 
 type Edge = readonly [number, number];
 type FillResult = { ok: true; cage: SubDCage; faceIndex: number } | { ok: false; error: string };
-const fail = (error: string): FillResult => ({ ok: false, error });
+const fail = (error: string) => ({ ok: false as const, error });
 
 // Flat display triangulates from vertex zero. Require a strictly convex
 // projection with one turn (a star can have all positive local turns).
@@ -28,12 +28,8 @@ function safeFan(points: Pt[]): boolean {
   return Math.abs(winding - 2 * Math.PI) < 1e-7;
 }
 
-/**
- * Rhino 9 Fill / SingleFace subset: explicit closed SubD naked loop only.
- * No mesh, Automatic, TriangleFan, Triangulated or implicit chain expansion.
- * https://docs.mcneel.com/rhino/9/help/en-us/commands/fill.htm
- */
-export function fillSubDBoundary(cage: SubDCage, edges: readonly Edge[]): FillResult {
+/** Order one explicit naked loop in cap winding. Does not assume convexity. */
+export function orderedSubDBoundary(cage: SubDCage, edges: readonly Edge[]) {
   const incomplete = "Select one complete closed loop of naked SubD edges.";
   const invalid = "The selected boundary is non-manifold or inconsistently oriented.";
   const selected = new Map<number, Set<number>>();
@@ -89,6 +85,18 @@ export function fillSubDBoundary(cage: SubDCage, edges: readonly Edge[]): FillRe
     v = neighbor;
   }
   if (v !== face[0] || next.size) return fail(incomplete);
+  return { ok: true as const, face };
+}
+
+/**
+ * Rhino 9 Fill / SingleFace subset: explicit closed SubD naked loop only.
+ * No mesh, Automatic, TriangleFan, Triangulated or implicit chain expansion.
+ * https://docs.mcneel.com/rhino/9/help/en-us/commands/fill.htm
+ */
+export function fillSubDBoundary(cage: SubDCage, edges: readonly Edge[]): FillResult {
+  const loop = orderedSubDBoundary(cage, edges);
+  if (!loop.ok) return loop;
+  const { face } = loop;
   if (!safeFan(face.map(i => cage.vertices[i]!))) {
     return fail("SingleFace needs a non-degenerate, strictly convex boundary projection.");
   }

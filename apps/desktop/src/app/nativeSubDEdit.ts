@@ -18,6 +18,13 @@ export function isNativeSubDEdit(name: string): name is Edit {
     name === "Bridge" || name === "DeleteFaces" || name === "Delete" || name === "Fill";
 }
 
+/** A macro forces hasExplicitArgs even for bare Fill. Inspect actual input
+ * so only explicit options bypass the ordinary mesh/curve fan fallback. */
+export function hasNativeFillOptions(parsed:{rawArgs:string;options:Record<string,string>}):boolean {
+  return !!parsed.rawArgs.trim() || Object.entries(parsed.options).some(([k,v]) =>
+    k.toLowerCase() !== "mode" || v.toLowerCase() !== "singleface");
+}
+
 export function isSoftCreaseEdit(name: string): name is "CreaseSubDEdge" | "SubDCrease" {
   return name === "CreaseSubDEdge" || name === "SubDCrease";
 }
@@ -81,8 +88,16 @@ export async function stageNativeSubDEdit(
 ): Promise<EditResult> {
   const option = (keys: string[], fallback: string) =>
     (findOptString(options, keys) ?? fallback).toLowerCase();
-  if (name === "Fill" && option(["Mode", "FaceType"], "SingleFace") !== "singleface") {
-    return { ok: false, message: "Fill: only SingleFace on a complete naked SubD loop is implemented." };
+  const fillMode = name === "Fill" ? option(["Mode","FaceType"],"SingleFace").trim() : "";
+  if (name === "Fill") {
+    const keys = Object.keys(options);
+    if (keys.length > 1 || keys.some(k => !/^(Mode|FaceType)$/i.test(k)) ||
+        !["singleface","triangulated"].includes(fillMode)) {
+      return { ok:false, message:"Fill: specify SingleFace or Triangulated, not both. Other modes are unavailable." };
+    }
+    if (!entries.length || (fillMode === "triangulated" && entries.some(e=>e.meshId!==entries[0]!.meshId))) {
+      return { ok:false, message:"Fill: select one complete naked control loop on a single SubD." };
+    }
   }
   if (name === "InsertEdge" && (entries.length !== 1 || option(["Type"], "Ring") !== "ring" ||
       option(["Mode"], "Full") !== "full" || option(["OffsetMode"], "Proportional") !== "proportional")) {
@@ -184,11 +199,12 @@ export async function stageNativeSubDEdit(
       nextCages.set(id, result.cage);
       changed += result.faceIds.length;
     } else if (name === "Fill") {
-      const { fillSubDBoundary } = await import("../core/geometry/subdFill");
-      const result = fillSubDBoundary(cage, edges);
+      const result = fillMode === "triangulated"
+        ? (await import("../core/geometry/subdFillTriangulated")).fillSubDTriangulated(cage,edges)
+        : (await import("../core/geometry/subdFill")).fillSubDBoundary(cage,edges);
       if (!result.ok) throw Error(result.error);
       nextCages.set(id, result.cage);
-      changed++;
+      changed += "faceIds" in result ? result.faceIds.length : 1;
     } else if (name === "InsertEdge") {
       const { insertSubDEdgeRing } = await import("../core/geometry/subdInsertEdge");
       const result = insertSubDEdgeRing(cage, edges[0]!, parseNumOpt(options, ["Offset", "Ratio"], .5));
