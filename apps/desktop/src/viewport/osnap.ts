@@ -1,3 +1,4 @@
+import { cplaneZAxis } from "./cplane";
 import * as THREE from "three";
 import type {
   CameraPreset,
@@ -724,7 +725,8 @@ export function computeInteractivePoint(
   let snap = ctx.findOsnapHit(clientX, clientY, preset);
 
   /* Planar: lock the snapped Z to the previous point's Z. */
-  const planarPrev = a.planar && session.pickedPoints.length > 0
+  const cellHeight = session.stepIndex===5 ? session.unitCell : undefined;
+  const planarPrev = !cellHeight && a.planar && session.pickedPoints.length > 0
     ? session.pickedPoints[session.pickedPoints.length - 1]
     : null;
   if (snap && planarPrev && Math.abs(snap.point[2] - planarPrev[2]) > 1e-9) {
@@ -765,9 +767,9 @@ export function computeInteractivePoint(
   const last = picked.length > 0 ? picked[picked.length - 1] : null;
   // Constrain the third pick to the actual 3D reference line. Intersecting
   // world XY first collapses vertical stretches and skews inclined axes.
-  if (session.commandName.toLowerCase() === "scale1d" && picked.length === 2) {
+  if ((cellHeight || session.commandName.toLowerCase() === "scale1d") && picked.length === 2) {
     const base = new THREE.Vector3(...picked[0]!);
-    const axis = new THREE.Vector3(...picked[1]!).sub(base).normalize();
+    const axis = cellHeight ? new THREE.Vector3(...cplaneZAxis(cellHeight.plane)) : new THREE.Vector3(...picked[1]!).sub(base).normalize();
     const { origin, direction } = ray.ray;
     const cos = direction.dot(axis);
     const denom = 1 - cos * cos;
