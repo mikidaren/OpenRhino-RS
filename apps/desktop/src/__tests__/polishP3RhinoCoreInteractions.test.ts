@@ -205,14 +205,34 @@ describe("Scale1D (sc1) — 3-point arbitrary-axis scaling", () => {
     expect(preview.dimensionLabel).toContain("2.50");
   });
 
-  it("numeric factor shortcut at step 1 commits immediately along X", () => {
+  it("numeric factor waits for the picked direction, including flattening", () => {
     const s0 = startInteractiveSession("Scale1D", {}, ["m1"]);
     const s1 = expectContinue(pick(s0, [0, 0, 0]));
-    const out = typeText(s1, "3");
+    const dir = expectContinue(typeText(s1, "3"));
+    const out = pick(dir, [0, 0, 8]);
+    expect(pick(expectContinue(typeText(s1, "0")), [0, 2, 0]).transformAction?.scaleFactor).toBe(0);
     expect(out.status).toBe("commit");
     expect(out.transformAction?.kind).toBe("scale1d");
     expect(out.transformAction?.scaleFactor).toBe(3);
-    expectVecClose(out.transformAction?.scaleAxis, [1, 0, 0]);
+    expectVecClose(out.transformAction?.scaleAxis, [0, 0, 1]);
+  });
+
+  it("keeps the base fixed, rejecting coincident reference, and projects P2 consistently", () => {
+    const s = startInteractiveSession("Scale1D", {}, ["m", "c"]);
+    const p: Pt = [4, 6, -3], ref: Pt = [7, 10, -3], dest: Pt = [4.003, 6.004, -3];
+    const a = expectContinue(pick(s,p));
+    expect(expectContinue(pick(a,p)).pickedPoints).toHaveLength(1);
+    const b = expectContinue(pick(a,ref));
+    const mesh = makeMesh("m", [p,ref,[3,13,-3]]);
+    const curve: CurveData = {id:"c",kind:"Polyline",points:[{x:7,y:10,z:-3}],closed:false};
+    const preview = computeInteractivePreview(b,dest,[mesh],[curve]);
+    const action = pick(b,dest).transformAction!;
+    expect(action.scaleFactor).toBeCloseTo(.001,10);
+    expectVecClose(preview.meshes[0]?.positions[1],dest);
+    expectVecClose(preview.meshes[0]?.positions[2],[.003,9.004,-3]);
+    expect(preview.curves[0]?.points[0]?.x).toBeCloseTo(dest[0],10);
+    expect(typeText(b,"25mm").transformAction?.scaleFactor).toBeCloseTo(.005,10);
+    expectVecClose(scaleMeshAlongAxis(mesh,p,action.scaleAxis!,action.scaleFactor!).positions[1],dest);
   });
 
   it("numeric target length at step 2 yields factor = length / reference", () => {

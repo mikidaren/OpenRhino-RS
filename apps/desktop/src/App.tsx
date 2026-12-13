@@ -187,6 +187,7 @@ import {
   finishInteractiveSession,
   isInteractiveViewportCommand,
   scaleMeshAlongAxis,
+  scaleCurveAlongAxis,
   shouldCommitDefaultOnEmptyEnter,
   startInteractiveSession,
   updateInteractiveSelection,
@@ -3109,7 +3110,38 @@ export default function App() {
         const t = outcome.transformAction;
         const targetSet = new Set(t.targetIds);
         const sources = allMeshesNow().filter((m) => targetSet.has(m.id));
-        if (sources.length > 0) {
+        if (t.kind === "scale1d") {
+          const pivot: Pt = t.pivot ?? [0, 0, 0];
+          const axis: Pt = t.scaleAxis ?? [1, 0, 0];
+          const factor = t.scaleFactor ?? 1;
+          const scale = (mesh: TriMeshData) => scaleMeshAlongAxis(mesh, pivot, axis, factor);
+          const baked = bakeTransformed(sources, scale, t.copy ? "copy" : "replace");
+          // Keep editable control points aligned with the preview, even after Tab or Undo.
+          sources.forEach((source, i) => {
+            const cage = subdCagesRef.current.get(source.id);
+            const id = baked.newIds[i];
+            if (!cage || !id) return;
+            const next = clone(cage);
+            next.vertices = scale({ ...source, positions: cage.vertices, edges: [] }).positions;
+            if (t.copy) next.name += "_Copy";
+            subdCagesRef.current.set(id, next);
+          });
+          const curves = [...sceneCurvesRef.current];
+          const ids: string[] = [];
+          sceneCurvesRef.current.forEach((curve, i) => {
+            if (!curve.id || !targetSet.has(curve.id)) return;
+            const next = scaleCurveAlongAxis(curve, pivot, axis, factor);
+            next.id = t.copy ? uid("crv") : curve.id;
+            if (t.copy) {
+              next.name = (curve.name || curve.kind) + "_Copy";
+              curves.push(next);
+            } else curves[i] = next;
+            ids.push(next.id);
+          });
+          commit({ sceneMeshes: baked.sceneMeshes, hiddenMeshIds: baked.hiddenMeshIds,
+            selectedMeshIds: baked.newIds, sceneCurves: curves, selectedCurveIds: ids }, false);
+          lastCreatedIdsRef.current = [...baked.newIds, ...ids];
+        } else if (sources.length > 0) {
           const pivot: Pt = t.pivot ?? [0, 0, 0];
           let fn: (m: TriMeshData) => TriMeshData;
           switch (t.kind) {
@@ -3121,12 +3153,6 @@ export default function App() {
             case "scale": {
               const factor = t.scaleFactor ?? 1;
               fn = (m) => transformMeshLocal(m, { scale: [factor, factor, factor], pivot });
-              break;
-            }
-            case "scale1d": {
-              const factor = t.scaleFactor ?? 1;
-              const axis: Pt = t.scaleAxis ?? [1, 0, 0];
-              fn = (m) => scaleMeshAlongAxis(m, pivot, axis, factor);
               break;
             }
             case "scale2d": {
@@ -6006,6 +6032,7 @@ export default function App() {
         const transformCommandNames = new Set(["Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror", "ArrayLinear", "ArrayPolar", "Array"]);
         if (transformCommandNames.has(name)) {
           const targetIds = resolveSelected().map((m) => m.id);
+          if (name === "Scale1D") targetIds.push(...resolveSelectedCurves().flatMap(c => c.id ? [c.id] : []));
           /* Rhino verb-noun: with nothing preselected, interactive.ts enters
              post-selection (`__selecting`) instead of aborting. */
           beginInteractiveSession(name, { ...options }, targetIds);
@@ -9818,7 +9845,7 @@ export default function App() {
       /* Rhino verb-noun post-selection: keep the active session's targets in sync. */
       const curSess = interactiveSessionRef.current;
       if (curSess && curSess.options.__selecting === "Yes") {
-        const updated = updateInteractiveSelection(curSess, nextSelected);
+        const updated = updateInteractiveSelection(curSess, curSess.commandName === "Scale1D" ? [...nextSelected, ...selectedCurveIdsRef.current] : nextSelected);
         interactiveSessionRef.current = updated;
         setInteractiveSession(updated);
       }
@@ -9892,20 +9919,19 @@ export default function App() {
       const valid = expanded.filter(
         (id) => !knownMeshIds.has(id) && !hidden.has(id) && !locked.has(id),
       );
-      setSelectedCurveIds((prev) => {
-        if (mode === "replace") return valid;
-        if (mode === "add") return Array.from(new Set([...prev, ...valid]));
-        if (mode === "toggle") {
-          const set = new Set(prev);
-          for (const id of valid) {
-            if (set.has(id)) set.delete(id);
-            else set.add(id);
-          }
-          return Array.from(set);
-        }
-        const remove = new Set(valid);
-        return prev.filter((id) => !remove.has(id));
-      });
+      const next = new Set(mode === "replace" ? [] : selectedCurveIdsRef.current);
+      for (const id of valid) {
+        if (mode === "remove" || (mode === "toggle" && next.has(id))) next.delete(id);
+        else next.add(id);
+      }
+      selectedCurveIdsRef.current = [...next];
+      setSelectedCurveIds(selectedCurveIdsRef.current);
+      const session = interactiveSessionRef.current;
+      if (session?.commandName === "Scale1D" && session.options.__selecting === "Yes") {
+        const updated = updateInteractiveSelection(session, [...selectedMeshIdsRef.current, ...next]);
+        interactiveSessionRef.current = updated;
+        setInteractiveSession(updated);
+      }
     },
     [],
   );
@@ -10739,9 +10765,9 @@ export default function App() {
   const interactivePreview = useMemo(
     () =>
       interactiveSession
-        ? computeInteractivePreview(interactiveSession, hoverPoint, allMeshesRender)
+        ? computeInteractivePreview(interactiveSession, hoverPoint, allMeshesRender, sceneCurves)
         : null,
-    [interactiveSession, hoverPoint, allMeshesRender],
+    [interactiveSession, hoverPoint, allMeshesRender, sceneCurves],
   );
 
   /* ---------------- draggable split pane (Rhino viewport | UE-GH) ---------------- */

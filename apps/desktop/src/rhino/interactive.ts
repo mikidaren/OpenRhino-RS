@@ -79,10 +79,14 @@ function isYes(v: string | undefined): boolean { return ["yes", "true", "1", "on
 function centerYes(s: InteractiveSessionState): boolean { return isYes(optVal(s.options, ["Center"])); }
 const COPY_TRANSFORM_COMMANDS: readonly string[] = ["Scale1D", "Scale2D", "Scale", "Rotate", "Mirror"];
 function copyYes(s: InteractiveSessionState): boolean { return isYes(optVal(s.options, ["Copy"])); }
-function clampScaleFactor(f: number): number {
-  if (!Number.isFinite(f)) return 1;
-  if (Math.abs(f) < 0.01) return f < 0 ? -0.01 : 0.01;
-  return f;
+function scale1D(base: Pt, reference: Pt, target: Pt, factor?: string) {
+  const length = dist(base, reference);
+  if (length < 1e-12) return null;
+  const u = normPt(sub(reference, base), [1, 0, 0]);
+  const f = factor === undefined ? dot(sub(target, base), u) / length : Number(factor);
+  if (!Number.isFinite(f)) return null;
+  const end = scalePointAlongAxis(reference, base, u, f);
+  return { u, f, end, label: Math.abs(f) < 0.01 && f !== 0 ? String(+f.toPrecision(5)) : fmt2(f) };
 }
 function sidesOf(s: InteractiveSessionState): number {
   const raw = optVal(s.options, ["NumSides", "Sides"]);
@@ -150,8 +154,9 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
       return P(2, "Second reference point:");
     case "Scale1D":
       if (n === 0) return P(0, "Base point (origin of 1D scale):");
-      if (n === 1) return P(1, "Scale factor or first reference point (axis direction):");
-      return P(2, "Second reference point (target length or factor):");
+      if (s.options.__scaleFactor !== undefined) return P(1, "Pick direction for factor ×" + s.options.__scaleFactor + ":");
+      if (n === 1) return P(1, "First reference point (point to stretch) or scale factor:");
+      return P(2, "Second reference point (destination on axis) or target length:");
     case "Scale2D":
       if (n === 0) return P(0, "Base point (origin of 2D scale):");
       if (n === 1) return P(1, "Scale factor or first reference point:");
@@ -463,11 +468,10 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string):
     }
     case "Scale1D": {
       if (!p1) break;
-      const u = normPt(sub(p1, p0), [1, 0, 0]);
-      const l1 = dist(p0, p1);
-      const proj = p2 ? dot(sub(p2, p0), u) : l1;
-      const f = clampScaleFactor(l1 > 1e-9 ? proj / l1 : 1);
-      return commitOut({ transformAction: { kind: "scale1d", targetIds: [...s.selectedTargetIds], pivot: copyPt(p0), scaleAxis: u, scaleFactor: f, copy: copyYes(s) }, logMessage: `Scale1D: ×${fmt2(f)} along (${fmt2(u[0])}, ${fmt2(u[1])}, ${fmt2(u[2])})` });
+      const result = scale1D(p0, p1, p2 ?? p1, s.options.__scaleFactor);
+      if (!result) return continueOut(cloneSession(s), { logMessage: "Pick a direction away from the base point." });
+      const { u, f, label } = result;
+      return commitOut({ transformAction: { kind: "scale1d", targetIds: [...s.selectedTargetIds], pivot: copyPt(p0), scaleAxis: u, scaleFactor: f, copy: copyYes(s) }, logMessage: `Scale1D: ×${label} along (${fmt2(u[0])}, ${fmt2(u[1])}, ${fmt2(u[2])})` });
     }
     case "Scale2D": {
       if (!p1) break;
@@ -648,7 +652,13 @@ export function applyInteractivePoint(
     case "Rectangle": case "Plane": case "Line": case "Circle": case "Sphere": case "Torus": case "Polygon":
     case "Move": case "Mirror": case "Distance":
       return picked.length === 1 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
-    case "Rotate": case "Scale": case "Scale1D": case "Scale2D":
+    case "Scale1D":
+      if (picked.length === 2) {
+        if (dist(picked[0]!, pt) < 1e-12) return continueOut(cloneSession(session), { logMessage: "Pick a reference distinct from the base point." });
+        if (session.options.__scaleFactor !== undefined) return commitFromPoints(session, picked, activeLayer);
+      }
+      return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
+    case "Rotate": case "Scale": case "Scale2D":
       return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
     case "Box": case "Cylinder": case "Cone": case "Arc":
       return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
@@ -724,7 +734,7 @@ function ghostPrimitive(mesh: TriMeshData, name: string): TriMeshData {
 }
 
 export function computeInteractivePreview(
-  session: InteractiveSessionState, cursorPoint: Pt, allMeshes: TriMeshData[],
+  session: InteractiveSessionState, cursorPoint: Pt, allMeshes: TriMeshData[], allCurves: CurveData[] = [],
 ): InteractivePreview {
   const cmd = canonical(session.commandName);
   const cursor = copyPt(cursorPoint);
@@ -890,22 +900,28 @@ export function computeInteractivePreview(
     }
     case "Scale1D": {
       if (!p0) break;
-      if (picked.length === 1) {
+      const factor = session.options.__scaleFactor;
+      if (!p1 && factor === undefined) {
         guide(p0, cursor);
         labelAt(`L ${fmt(dist(p0, cursor))}`, cursor);
         break;
       }
-      const ref = p1 as Pt;
-      const u = normPt(sub(ref, p0), [1, 0, 0]);
-      const l1 = dist(p0, ref);
-      const proj = dot(sub(cursor, p0), u);
-      const f = clampScaleFactor(l1 > 1e-9 ? proj / l1 : 1);
+      const ref = p1 ?? cursor;
+      const result = scale1D(p0, ref, cursor, factor);
+      if (!result) break;
+      const { u, f, end, label } = result;
       for (const m of targetMeshes(session, allMeshes)) {
         out.meshes.push(previewGhostMesh(scaleMeshAlongAxis(m, p0, u, f)));
       }
+      const ids = new Set(session.selectedTargetIds);
+      for (const c of allCurves) {
+        if (c.id && ids.has(c.id)) out.curves.push(scaleCurveAlongAxis(c, p0, u, f));
+      }
       guide(p0, ref);
-      guide(p0, cursor);
-      labelAt(`Scale1D ×${fmt2(f)} (L ${fmt(Math.abs(proj))})`, cursor);
+      guide(ref, end, false);
+      if (dist(cursor, end) > 1e-9) guide(cursor, end);
+      out.markers.push(end);
+      labelAt(`Scale1D ×${label} (L ${fmt(dist(p0, end))})`, end);
       break;
     }
     case "Scale2D": {
@@ -1093,6 +1109,25 @@ export function applyInteractiveTextInput(
     next.options[key] = isYes(next.options[key]) ? "No" : "Yes";
     return continueOut(next, { logMessage: `Center=${next.options[key]}` });
   }
+  if (cmd === "Scale1D" && session.pickedPoints.length > 0) {
+    const explicit = text.match(/^factor\s*=\s*(.*)$/i);
+    const scalar = explicit?.[1] ?? text;
+    if ((session.pickedPoints.length === 1 || explicit) && NUM_RE.test(scalar) && Number.isFinite(Number(scalar))) {
+      const next = cloneSession(session);
+      next.options.__scaleFactor = scalar;
+      return next.pickedPoints.length === 2
+        ? commitFromPoints(next, next.pickedPoints, activeLayer)
+        : continueOut(next, { logMessage: "Pick the scale direction." });
+    }
+    if (session.pickedPoints.length === 2) {
+      const length = parseModelLength(text, units);
+      if (length !== null) {
+        const next = cloneSession(session);
+        next.options.__scaleFactor = String(length / dist(next.pickedPoints[0]!,next.pickedPoints[1]!));
+        return commitFromPoints(next, next.pickedPoints, activeLayer);
+      }
+    }
+  }
   const kv = text.match(/^([A-Za-z][A-Za-z0-9_-]*)\s*=\s*(.*)$/);
   if (kv) {
     const rawKey = kv[1] as string; const rawVal = (kv[2] ?? "").trim().replace(/^\(+/, "").replace(/\)+$/, "");
@@ -1170,17 +1205,6 @@ export function applyInteractiveTextInput(
       if (value <= 0) return continueOut(cloneSession(session), { logMessage: "Scale factor must be positive." });
       const pivot = session.pickedPoints[0] as Pt;
       return commitOut({ transformAction: { kind: "scale", targetIds: [...session.selectedTargetIds], scaleFactor: value, pivot: copyPt(pivot), copy: copyYes(session) }, logMessage: `Scale: ×${fmt2(value)} about (${fmt2(pivot[0])}, ${fmt2(pivot[1])}, ${fmt2(pivot[2])})` });
-    }
-    if (cmd === "Scale1D" && session.pickedPoints.length >= 1) {
-      const pivot = session.pickedPoints[0] as Pt;
-      if (session.pickedPoints.length >= 2) {
-        const ref = session.pickedPoints[1] as Pt;
-        const u = normPt(sub(ref, pivot), [1, 0, 0]);
-        const l1 = dist(pivot, ref);
-        const f = value > 0 ? (l1 > 1e-9 ? value / l1 : value) : value;
-        return commitOut({ transformAction: { kind: "scale1d", targetIds: [...session.selectedTargetIds], pivot: copyPt(pivot), scaleAxis: u, scaleFactor: f, copy: copyYes(session) }, logMessage: `Scale1D: ×${fmt2(f)} along (${fmt2(u[0])}, ${fmt2(u[1])}, ${fmt2(u[2])})` });
-      }
-      return commitOut({ transformAction: { kind: "scale1d", targetIds: [...session.selectedTargetIds], pivot: copyPt(pivot), scaleAxis: [1, 0, 0], scaleFactor: value, copy: copyYes(session) }, logMessage: `Scale1D: ×${fmt2(value)} along X` });
     }
     if (cmd === "Scale2D" && session.pickedPoints.length >= 1) {
       const pivot = session.pickedPoints[0] as Pt;

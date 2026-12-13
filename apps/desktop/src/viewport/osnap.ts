@@ -763,6 +763,22 @@ export function computeInteractivePoint(
 
   const picked = session.pickedPoints;
   const last = picked.length > 0 ? picked[picked.length - 1] : null;
+  // Constrain the third pick to the actual 3D reference line. Intersecting
+  // world XY first collapses vertical stretches and skews inclined axes.
+  if (session.commandName.toLowerCase() === "scale1d" && picked.length === 2) {
+    const base = new THREE.Vector3(...picked[0]!);
+    const axis = new THREE.Vector3(...picked[1]!).sub(base).normalize();
+    const { origin, direction } = ray.ray;
+    const cos = direction.dot(axis);
+    const denom = 1 - cos * cos;
+    if (denom < 1e-10) return null; // End-on view: use another pane or type length.
+    const offset = origin.clone().sub(base);
+    let distance = (offset.dot(axis) - cos * offset.dot(direction)) / denom;
+    if (a.gridSnap && step > 0) distance = Math.round(distance / step) * step;
+    const end = base.addScaledVector(axis, distance);
+    if (end.clone().sub(origin).dot(direction) <= 0) return null;
+    return { point: [end.x, end.y, end.z], snap: null };
+  }
   const fixedReference = ctx.referenceFixedCoordinate;
   const zPlane = fixedReference ?? (a.planar && last ? last[2] : 0);
   /* Pane-aware construction plane when no object snap hits:
