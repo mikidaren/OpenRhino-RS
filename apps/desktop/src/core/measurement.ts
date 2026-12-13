@@ -67,6 +67,14 @@ export function formatMeasurement(
   return `${formatConvertedValue(converted)} ${suffix}`;
 }
 
+/** Convert only the rendered readout; the cursor and modeling state remain in metres. */
+export function formatStatusCoordinate(valueMetres: number, unit: RhinoUnitSystem): string {
+  const value = valueMetres * UNITS_PER_METRE[resolveUnit(unit)];
+  if (!Number.isFinite(value)) return "—";
+  const rounded = value.toFixed(2);
+  return rounded === "-0.00" ? "0.00" : rounded;
+}
+
 /**
  * Format a coordinate triple stored in metres in the display unit, so
  * coordinates are never shown in raw metres alongside converted lengths.

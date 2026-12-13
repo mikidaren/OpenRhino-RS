@@ -12001,6 +12001,7 @@ export default function App() {
       <RhinoStatusBar
         language={lang}
         cursorPos={cursorPos}
+        units={rhinoOptions.units}
         activeLayer={activeLayer}
         aids={aidsWithOsnap}
         osnapFilters={osnapFilters}
