@@ -316,6 +316,7 @@ export interface CadEntity {
   insertion?: P3;
   scale?: P3;
   insertRotation?: number;
+  nonWorldXY?: boolean;
 }
 
 export interface CadBlock {
@@ -505,6 +506,10 @@ function ocsPoint(tokens: Token[], point: P3): P3 {
 
 function parseEntity(name: string, tokens: Token[]): CadEntity | null {
   const e = baseEntity(name, tokens);
+  if (name === "TEXT" || name === "MTEXT" || name === "INSERT") {
+    if (numValue(tokens,210) || numValue(tokens,220) || numValue(tokens,230,1) <= 0 ||
+        (name === "MTEXT" && numValue(tokens,31))) e.nonWorldXY = true;
+  }
   switch (name) {
     case "LINE": {
       e.start = [numValue(tokens, 10), numValue(tokens, 20), numValue(tokens, 30)];
@@ -770,12 +775,19 @@ function expandInserts(entities: CadEntity[], blocks: Record<string, CadBlock>, 
     const insertion = e.insertion ?? [0, 0, 0];
     const scale = e.scale ?? [1, 1, 1];
     const rot = e.insertRotation ?? 0;
-    const transformed = block.entities.map((be) =>
-      transformEntity(onInsertLayer(be, e.layer),
+    // Only a direct, positive XY similarity has an unambiguous text scale
+    // here: nested INSERT transforms are not composed by this importer.
+    const planar = depth === 0 && !e.nonWorldXY && scale[0] > 0 && scale[0] === scale[1];
+    const transformed = block.entities.map((be) => {
+      const member = transformEntity(onInsertLayer(be, e.layer),
         p => xformInsert(p, insertion, scale, rot, block.basePoint),
         v => xformInsert(v, [0,0,0], scale, rot, [0,0,0]),
-      ),
-    );
+      );
+      if (planar && !be.nonWorldXY && (be.kind === "TEXT" || be.kind === "MTEXT")) {
+        if (be.height !== undefined) member.height = be.height * scale[0];
+      }
+      return member;
+    });
     out.push(...expandInserts(transformed, blocks, depth + 1, warnings));
   }
   return out;
