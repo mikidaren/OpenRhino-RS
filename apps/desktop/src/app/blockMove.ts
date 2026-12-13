@@ -2,18 +2,18 @@ import { stageBlockPlacement } from "./blockPlacement";
 import { stageMultiMeshMove } from "./multiMeshMove";
 import type { TriMeshData } from "../types/blueprint";
 
-/** Stage whole, single-mesh block translations before pushing any Undo.
- * The ordinary Move bake consumes these world meshes, not a second transform.
- * No owner changes for free geometry, partial edits, copies or group editing. */
+/** Stage complete mesh block translations before pushing any Undo.
+ * The ordinary Move/Copy bake consumes these world meshes, not a second transform.
+ * Copy reuses validation and maps the translated draft to new member IDs. */
 export function stageBlockMoves(
   scene: Parameters<typeof stageBlockPlacement>[0], targets: readonly string[],
-  translate: [number,number,number], unavailable: ReadonlySet<string>, wholeMove = false,
+  translate: [number,number,number], unavailable: ReadonlySet<string>,
 ) {
   const selected = new Set(targets);
   const moved = new Map<string,TriMeshData>();
   let next = scene;
   for (const owner of scene.blockInstances) {
-    if (wholeMove && owner.objectIds.length > 1 && owner.objectIds.some(id=>selected.has(id))) {
+    if (owner.objectIds.length > 1 && owner.objectIds.some(id=>selected.has(id))) {
       const result = stageMultiMeshMove(next,owner,selected,translate,unavailable);
       if (!result.ok) return result;
       next = result.next;
