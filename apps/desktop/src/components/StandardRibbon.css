@@ -43,3 +43,11 @@
   .standard-tools > div:first-child > span, .standard-tools > div:nth-child(4) > span { display:none; }
   .standard-tools button { gap:3px; }
 }
+
+.skip-to-standard {
+  position: fixed; top: 4px; left: 6px; z-index: 1000;
+  transform: translateY(-150%); background: #164cb3; color: white;
+  border: 1px solid white; border-radius: 4px; padding: 7px 10px;
+}
+.skip-to-standard:focus { transform: none; }
+@media (max-width: 640px) { .skip-to-standard { display: none; } }

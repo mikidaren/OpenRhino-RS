@@ -73,6 +73,7 @@ import type { RibbonTabId } from "./components/RhinoToolbars";
 import RhinoStatusBar from "./components/RhinoStatusBar";
 const KineticTimeline = lazy(() => import("./components/KineticTimeline"));
 import { RhinoMenuBar } from "./components/RhinoMenuBar";
+import { SkipToStandard } from "./components/SkipToStandard";
 import { planarMeshNormal } from "./viewport/gumball";
 import {
   WORLD_FRONT_CPLANE,
@@ -12023,6 +12024,7 @@ export default function App() {
   return (
     <div className="app" style={uiScale !== 1 ? ({ "--tomo-ui-scale": uiScale } as CSSProperties) : undefined}>
       {/* ======================= Rhino 9 native top stack: Menu → Command → Ribbon ======================= */}
+      {ribbonTab === "Standard" && !interactiveSession && !activePrompt && <SkipToStandard lang={lang} />}
       <RhinoMenuBar
         blueprintOpen={layoutMode !== "viewport"}
         onToggleBlueprint={() => setLayoutMode((m) => (m === "viewport" ? "split" : "viewport"))}
@@ -12036,6 +12038,7 @@ export default function App() {
         onRunCommand={runCommand}
         onImportCad={() => cadFileInputRef.current?.click()}
         onExportCad={() => handleExportCad(false)}
+        onExportSelectedCad={() => handleExportCad(true)}
         language={lang}
         rightSlot={
           <>
@@ -12608,7 +12611,11 @@ export default function App() {
             </div>
           </aside>
         ) : (
-          <nav className="right-rail" aria-label="Rhino inspector rail">
+          <nav className="right-rail" aria-label={lang === "zh-CN" ? "检查器侧栏" : "Rhino inspector rail"}
+            onKeyDown={e => {
+              if (e.key === "Enter" || e.key === " ") e.stopPropagation();
+            }}
+          >
             <button
               type="button"
               className={dockTab === "properties" ? "is-active" : ""}
@@ -12620,7 +12627,7 @@ export default function App() {
               }}
             >
               <SlidersHorizontal size={16} />
-              <span>{t(lang, "dock.properties", "Properties")}</span>
+              <span>{t(lang, "dock.propsShort", "Props")}</span>
             </button>
             <button
               type="button"
@@ -12646,13 +12653,13 @@ export default function App() {
               }}
             >
               <Keyboard size={16} />
-              <span>{t(lang, "dock.shortcuts", "Shortcuts")}</span>
+              <span>{t(lang, "dock.keysShort", "Keys")}</span>
             </button>
             <button
               type="button"
               className="right-rail__expand"
-              title="Open the Rhino dock (Properties / Layers / Shortcuts)"
-              aria-label="Expand inspector dock"
+              title={lang === "zh-CN" ? "展开侧栏（属性、图层、快捷键）" : "Open the Rhino dock (Properties / Layers / Shortcuts)"}
+              aria-label={lang === "zh-CN" ? "展开检查器侧栏" : "Expand inspector dock"}
               onClick={() => setRightDockOpen(true)}
             >
               <ChevronLeft size={15} />
