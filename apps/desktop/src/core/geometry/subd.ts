@@ -440,7 +440,7 @@ export function createSubDCylinderCage(
   }
   const topStart = (rings - 1) * seg;
   faces.push(
-    Array.from({ length: seg }, (_, i) => i), // bottom cap (-Z)
+    Array.from({ length: seg }, (_, i) => (seg - i) % seg), // bottom cap (-Z)
     Array.from({ length: seg }, (_, i) => topStart + i), // top cap (+Z, last)
   );
   return makeCage(verts, faces, "SubDCylinder", [72, 148, 196]);
