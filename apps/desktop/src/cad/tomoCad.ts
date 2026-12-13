@@ -297,6 +297,7 @@ export interface CadEntity {
   vertices?: Array<{ p: P3; bulge: number }>;
   closed?: boolean;
   center?: P3;
+  arcAxes?: [P3, P3];
   radius?: number;
   startAngle?: number;
   endAngle?: number;
@@ -489,9 +490,9 @@ function parseVertexToken(tokens: Token[]): { p: P3; bulge: number } {
   };
 }
 
-// DXF TEXT stores group 10 in the object's coordinate system. Resolve the
+// DXF TEXT, ARC and CIRCLE store group 10 in the object's coordinate system. Resolve the
 // arbitrary axes before scaling or expanding INSERTs. POINT and MTEXT use WCS.
-function textAnchor(tokens: Token[], point: P3): P3 {
+function ocsPoint(tokens: Token[], point: P3): P3 {
   const nx = numValue(tokens, 210), ny = numValue(tokens, 220), nz = numValue(tokens, 230, 1);
   if (nx === 0 && ny === 0 && nz >= 0) return point;
   const length = Math.hypot(nx, ny, nz);
@@ -530,16 +531,17 @@ function parseEntity(name: string, tokens: Token[]): CadEntity | null {
       e.closed = (numValue(tokens, 70, 0) & 1) !== 0;
       return e;
     }
-    case "CIRCLE": {
-      e.center = [numValue(tokens, 10), numValue(tokens, 20), numValue(tokens, 30)];
-      e.radius = Math.max(0, numValue(tokens, 40));
-      return e;
-    }
+    case "CIRCLE":
     case "ARC": {
-      e.center = [numValue(tokens, 10), numValue(tokens, 20), numValue(tokens, 30)];
+      e.center = ocsPoint(tokens, [numValue(tokens, 10), numValue(tokens, 20), numValue(tokens, 30)]);
       e.radius = Math.max(0, numValue(tokens, 40));
-      e.startAngle = numValue(tokens, 50) * DEG2RAD;
-      e.endAngle = numValue(tokens, 51) * DEG2RAD;
+      if (numValue(tokens, 210) || numValue(tokens, 220) || numValue(tokens, 230, 1) < 0) {
+        e.arcAxes = [ocsPoint(tokens, [1,0,0]), ocsPoint(tokens, [0,1,0])];
+      }
+      if (name === "ARC") {
+        e.startAngle = numValue(tokens, 50) * DEG2RAD;
+        e.endAngle = numValue(tokens, 51) * DEG2RAD;
+      }
       return e;
     }
     case "ELLIPSE": {
@@ -571,7 +573,7 @@ function parseEntity(name: string, tokens: Token[]): CadEntity | null {
     case "TEXT":
     case "MTEXT": {
       e.position = [numValue(tokens, 10), numValue(tokens, 20), numValue(tokens, 30)];
-      if (name === "TEXT") e.position = textAnchor(tokens, e.position);
+      if (name === "TEXT") e.position = ocsPoint(tokens, e.position);
       // Long MTEXT uses 250-character group 3 chunks and a final group 1.
       // A paragraph escape can straddle the split, so strip only after joining.
       const parts = name === "MTEXT"
@@ -713,6 +715,15 @@ function transformEntity(e: CadEntity, fn: (p: P3) => P3): CadEntity {
   out.start = t(e.start);
   out.end = t(e.end);
   out.center = t(e.center);
+  if (e.arcAxes) {
+    // INSERT translation applies only to the center, not to basis vectors.
+    const origin = fn([0,0,0]);
+    const direction = (v: P3): P3 => {
+      const p = fn(v);
+      return [p[0]-origin[0], p[1]-origin[1], p[2]-origin[2]];
+    };
+    out.arcAxes = [direction(e.arcAxes[0]), direction(e.arcAxes[1])];
+  }
   out.majorAxis = t(e.majorAxis);
   out.position = t(e.position);
   out.insertion = t(e.insertion);
@@ -903,7 +914,7 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
  * 4b. Tessellation helpers
  * ============================================================ */
 
-function tessellateArc(c: P3, r: number, a0: number, a1: number, segments: number, forceFull: boolean, closed: boolean): P3[] {
+function tessellateArc(c: P3, r: number, a0: number, a1: number, segments: number, forceFull: boolean, closed: boolean, axes?: [P3, P3]): P3[] {
   let sweep = a1 - a0;
   if (sweep <= 0) sweep += TAU;
   if (forceFull || closed || Math.abs(sweep - TAU) < 1e-6) sweep = TAU;
@@ -911,7 +922,13 @@ function tessellateArc(c: P3, r: number, a0: number, a1: number, segments: numbe
   const out: P3[] = [];
   for (let i = 0; i <= n; i++) {
     const a = a0 + (sweep * i) / n;
-    out.push([c[0] + r * Math.cos(a), c[1] + r * Math.sin(a), c[2]]);
+    const u = r * Math.cos(a), v = r * Math.sin(a);
+    if (axes) {
+      const [x, y] = axes;
+      out.push([c[0]+u*x[0]+v*y[0], c[1]+u*x[1]+v*y[1], c[2]+u*x[2]+v*y[2]]);
+    } else {
+      out.push([c[0]+u, c[1]+v, c[2]]);
+    }
   }
   return out;
 }
@@ -1078,11 +1095,11 @@ export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOp
         return { points: polylinePoints(e, segments), closed: !!e.closed };
       case "CIRCLE":
         return e.center !== undefined
-          ? { points: tessellateArc(e.center, e.radius ?? 0, 0, TAU, segments * 2, true, true), closed: true }
+          ? { points: tessellateArc(e.center, e.radius ?? 0, 0, TAU, segments * 2, true, true, e.arcAxes), closed: true }
           : null;
       case "ARC":
         return e.center !== undefined
-          ? { points: tessellateArc(e.center, e.radius ?? 0, e.startAngle ?? 0, e.endAngle ?? TAU, segments, false, false), closed: false }
+          ? { points: tessellateArc(e.center, e.radius ?? 0, e.startAngle ?? 0, e.endAngle ?? TAU, segments, false, false, e.arcAxes), closed: false }
           : null;
       case "ELLIPSE":
         return { points: tessellateEllipse(e, segments), closed: !!e.closed };
