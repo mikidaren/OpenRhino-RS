@@ -1,3 +1,4 @@
+import { stageAffineSubDCages } from "./app/affineSubDCages";
 import { useLoftSubD } from "./rhino/useLoftSubD";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, CSSProperties, PointerEvent as ReactPointerEvent } from "react";
@@ -1065,6 +1066,7 @@ export default function App() {
   const commit = useCallback(
     (patch: Partial<DocSnapshot>, record = true) => {
       if (record) pushHistory();
+      if (patch.subdCages !== undefined) subdCagesRef.current = new Map(patch.subdCages);
       if (patch.graph !== undefined) {
         changeGraph(patch.graph);
       }
@@ -3140,43 +3142,46 @@ export default function App() {
           lastCreatedIdsRef.current = [...baked.newIds, ...ids];
         } else if (sources.length > 0) {
           const pivot: Pt = t.pivot ?? [0, 0, 0];
-          let fn: (m: TriMeshData) => TriMeshData;
+          const editable = sources.filter(m =>
+            !lockedMeshIdsRef.current.includes(m.id) && !hiddenMeshIdsRef.current.includes(m.id));
+          let affine: Parameters<typeof transformMeshLocal>[1];
           switch (t.kind) {
             case "rotate": {
               const deg = t.rotateDegZ ?? 0;
-              fn = (m) => transformMeshLocal(m, { rotateDeg: [0, 0, deg], pivot });
+              affine = { rotateDeg: [0, 0, deg], pivot };
               break;
             }
             case "scale": {
               const factor = t.scaleFactor ?? 1;
-              fn = (m) => transformMeshLocal(m, { scale: [factor, factor, factor], pivot });
+              affine = { scale: [factor, factor, factor], pivot };
               break;
             }
             case "scale2d": {
               const factor = t.scaleFactor ?? 1;
-              fn = (m) => transformMeshLocal(m, { scale: [factor, factor, 1], pivot });
+              affine = { scale: [factor, factor, 1], pivot };
               break;
             }
             case "mirror": {
               const mirrorOrigin: Pt = t.mirrorOrigin ?? pivot;
               const mirrorNormal: Pt = t.mirrorNormal ?? [0, 0, 1];
-              fn = (m) => transformMeshLocal(m, { mirrorNormal, pivot: mirrorOrigin });
+              affine = { mirrorNormal, pivot: mirrorOrigin };
               break;
             }
             default: {
               // move / copy
               const translate: Pt = t.translate ?? [0, 0, 0];
-              fn = (m) => transformMeshLocal(m, { translate });
+              affine = { translate };
               break;
             }
           }
           const baked = bakeTransformed(
-            sources,
-            fn,
+            editable,
+            (m) => transformMeshLocal(m, affine),
             t.kind === "copy" || t.copy === true ? "copy" : "replace",
           );
           commit(
             {
+              subdCages: stageAffineSubDCages(subdCagesRef.current, editable, baked.newIds, affine),
               sceneMeshes: baked.sceneMeshes,
               hiddenMeshIds: baked.hiddenMeshIds,
               selectedMeshIds: baked.newIds,
@@ -6255,7 +6260,7 @@ export default function App() {
         "ArrayPolar",
       ]);
       if (transformNames.has(name)) {
-        const sources = resolveSelected();
+        const sources = resolveSelected().filter(m => !hiddenMeshIdsRef.current.includes(m.id));
         const curveSources = resolveSelectedCurves();
         const lockedSkipped =
           selectedMeshIdsRef.current.length + selectedCurveIdsRef.current.length -
@@ -6277,16 +6282,19 @@ export default function App() {
         let fn: (m: TriMeshData) => TriMeshData;
         let mode: "replace" | "copy" = "replace";
         let verb = name;
+        let affine: Parameters<typeof transformMeshLocal>[1] | undefined;
         switch (name) {
           case "Move": {
             const delta = vec(["Delta", "Offset", "Vector", "Step"], [10, 0, 0]);
-            fn = (m) => transformMeshLocal(m, { translate: delta });
+            affine = { translate: delta };
+            fn = (m) => transformMeshLocal(m, affine!);
             verb = `Move ${fmtVec(delta)}`;
             break;
           }
           case "Copy": {
             const delta = vec(["Delta", "Offset", "Vector", "Step"], [10, 0, 0]);
-            fn = (m) => transformMeshLocal(m, { translate: delta });
+            affine = { translate: delta };
+            fn = (m) => transformMeshLocal(m, affine!);
             mode = "copy";
             verb = `Copy ${fmtVec(delta)}`;
             break;
@@ -6304,21 +6312,24 @@ export default function App() {
                 : ay >= az
                   ? [0, angle * Math.sign(axis[1] || 1), 0]
                   : [0, 0, angle * Math.sign(axis[2] || 1)];
-            fn = (m) => transformMeshLocal(m, { rotateDeg, pivot });
+            affine = { rotateDeg, pivot };
+            fn = (m) => transformMeshLocal(m, affine!);
             verb = `Rotate ${fmt2(angle)}°`;
             break;
           }
           case "Scale": {
             const factor = num(["Factor", "Scale", "ScaleFactor"], 1.5);
             const pivot = centerVec();
-            fn = (m) => transformMeshLocal(m, { scale: [factor, factor, factor], pivot });
+            affine = { scale: [factor, factor, factor], pivot };
+            fn = (m) => transformMeshLocal(m, affine!);
             verb = `Scale ×${fmt2(factor)}`;
             break;
           }
           case "Mirror": {
             const pivot = vec(["Point", "Center", "Origin", "Pivot"], [0, 0, 0]);
             const normal = vec(["Normal", "PlaneNormal"], [0, 0, 1]);
-            fn = (m) => transformMeshLocal(m, { mirrorNormal: normal, pivot });
+            affine = { mirrorNormal: normal, pivot };
+            fn = (m) => transformMeshLocal(m, affine!);
             verb = "Mirror";
             break;
           }
@@ -6359,8 +6370,8 @@ export default function App() {
             transformed.name = curve.name;
           }
           transformed.layer = curve.layer || activeLayerRef.current;
-          nextCurves = nextCurves.map((c) => (c.id === curve.id ? transformed : c));
           if (mode === "copy") nextCurves.push(transformed);
+          else nextCurves = nextCurves.map((c) => (c.id === curve.id ? transformed : c));
           newCurveIds.push(transformed.id as string);
         }
         /* RecordHistory: children of the transformed sources follow live. */
@@ -6368,7 +6379,7 @@ export default function App() {
         const sourceIds = new Set([...sources.map((m) => m.id), ...curveSources.map((c) => c.id ?? "")]);
         const descendantIds = new Set<string>();
         let frontier = [...sourceIds];
-        while (aidsRef.current.recordHistory && frontier.length > 0) {
+        while (mode === "replace" && aidsRef.current.recordHistory && frontier.length > 0) {
           const nextFrontier: string[] = [];
           for (const [child, parent] of historyLinks) {
             if (frontier.includes(parent) && !sourceIds.has(child) && !descendantIds.has(child)) {
@@ -6378,13 +6389,15 @@ export default function App() {
           }
           frontier = nextFrontier;
         }
-        const childSources = allMeshesNow().filter((m) => descendantIds.has(m.id));
+        const childSources = allMeshesNow().filter((m) => descendantIds.has(m.id) &&
+          !lockedMeshIdsRef.current.includes(m.id) && !hiddenMeshIdsRef.current.includes(m.id));
         const childBaked =
           childSources.length > 0 ? bakeTransformed(childSources, fn, "replace") : null;
         let finalSceneMeshes = baked.sceneMeshes;
         let finalHiddenIds = baked.hiddenMeshIds;
         if (childBaked) {
-          const childById = new Map(childBaked.sceneMeshes.map((m) => [m.id, m] as const));
+          const changed = new Set(childBaked.newIds);
+          const childById = new Map(childBaked.sceneMeshes.filter(m => changed.has(m.id)).map((m) => [m.id, m] as const));
           finalSceneMeshes = finalSceneMeshes.map((m) => childById.get(m.id) ?? m);
           for (const m of childBaked.sceneMeshes) {
             if (!finalSceneMeshes.some((s) => s.id === m.id)) finalSceneMeshes.push(m);
@@ -6392,6 +6405,10 @@ export default function App() {
           finalHiddenIds = Array.from(new Set([...finalHiddenIds, ...childBaked.hiddenMeshIds]));
         }
         commit({
+          subdCages: affine ? stageAffineSubDCages(
+            subdCagesRef.current, [...sources, ...childSources],
+            [...baked.newIds, ...(childBaked?.newIds ?? [])], affine,
+          ) : undefined,
           sceneMeshes: finalSceneMeshes,
           hiddenMeshIds: finalHiddenIds,
           selectedMeshIds: baked.newIds,
@@ -9941,7 +9958,7 @@ export default function App() {
       const locked = new Set(lockedMeshIdsRef.current);
       const lockedCurves = new Set(lockedCurveIdsRef.current);
       const hiddenCurves = new Set(hiddenCurveIdsRef.current);
-      const sources = allMeshesNow().filter((m) => ids.includes(m.id) && !locked.has(m.id));
+      const sources = allMeshesNow().filter((m) => ids.includes(m.id) && !locked.has(m.id) && !hiddenMeshIdsRef.current.includes(m.id));
       const curves = sceneCurvesRef.current.filter(
         (c) => ids.includes(c.id ?? "") && !lockedCurves.has(c.id ?? "") && !hiddenCurves.has(c.id ?? ""),
       );
@@ -10079,6 +10096,7 @@ export default function App() {
         : syncBlockSiblingsDelta(nextCurves, blockInstancesRef.current, groupEditCtxRef.current, syncDelta);
       commit(
         {
+          subdCages: stageAffineSubDCages(subdCagesRef.current, sources, baked.newIds, curveOpts),
           sceneMeshes: syncedMeshes,
           hiddenMeshIds: baked.hiddenMeshIds,
           selectedMeshIds: baked.newIds,
@@ -10259,7 +10277,7 @@ export default function App() {
   /* Ctrl+V / Ctrl+D: duplicate the mesh+curve selection as a translated copy. */
   const offsetCopySelection = useCallback(
     (delta: Pt, label: string) => {
-      const meshes = resolveSelected();
+      const meshes = resolveSelected().filter(m => !hiddenMeshIdsRef.current.includes(m.id));
       const curves = resolveSelectedCurves();
       if (meshes.length === 0 && curves.length === 0) {
         log("error", `${label}: nothing selected — click objects in the viewport first.`);
@@ -10277,6 +10295,7 @@ export default function App() {
         newCurveIds.push(transformed.id as string);
       }
       commit({
+        subdCages: stageAffineSubDCages(subdCagesRef.current, meshes, baked.newIds, { translate: delta }),
         sceneMeshes: baked.sceneMeshes,
         hiddenMeshIds: baked.hiddenMeshIds,
         sceneCurves: nextCurves,

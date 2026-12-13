@@ -97,11 +97,7 @@ export interface TransformMeshLocalOptions {
   twistDeg?: number;
 }
 
-export function transformMeshLocal(
-  mesh: TriMeshData,
-  opts: TransformMeshLocalOptions,
-): TriMeshData {
-  const result = cloneMesh(mesh);
+export function affinePointTransform(opts: Omit<TransformMeshLocalOptions, "twistDeg">) {
   const pivot: Pt = opts.pivot ? copyPt(opts.pivot) : [0, 0, 0];
   const applyToPoint = (p: Pt): Pt => {
     let q = copyPt(p);
@@ -136,6 +132,16 @@ export function transformMeshLocal(
     if (opts.translate) q = addPt(q, copyPt(opts.translate));
     return q;
   };
+  return applyToPoint;
+}
+
+export function transformMeshLocal(
+  mesh: TriMeshData,
+  opts: TransformMeshLocalOptions,
+): TriMeshData {
+  const result = cloneMesh(mesh);
+  const pivot: Pt = opts.pivot ? copyPt(opts.pivot) : [0, 0, 0];
+  const applyToPoint = affinePointTransform(opts);
   // Twist needs the pre-transform z range; compute from original positions.
   let zMin = Infinity;
   let zMax = -Infinity;
