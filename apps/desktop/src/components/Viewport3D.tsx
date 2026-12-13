@@ -117,6 +117,7 @@ import {
 } from "../viewport/cameraController";
 import type { PaneState } from "../viewport/cameraController";
 import { selectionMode } from "../viewport/selectionGesture";
+import { pickViewKey, shortNavigationClick } from "../viewport/navigationPick";
 import { orthoCurvePickRadius } from "../viewport/curvePickRadius";
 import {
   computeMarqueeCurveSelection as computeMarqueeCurveSelectionCore,
@@ -709,6 +710,8 @@ export default function Viewport3D({
   const ctrlKeyHeldRef = useRef(false);
   const altKeyHeldRef = useRef(false);
   const lastComputedPickRef = useRef<{
+    cameraKey: string;
+    shiftKey: boolean;
     point: [number, number, number];
     snap: SnapHit | null;
     clientX: number;
@@ -954,9 +957,9 @@ export default function Viewport3D({
   function pickCameraKey(preset: CameraPreset): string {
     const pane = panesRef.current.get(preset);
     const rect = canvasWrapRef.current?.getBoundingClientRect();
-    const cam = pane?.camera.position;
-    const tgt = pane?.target;
-    return `${rect?.width ?? 0}x${rect?.height ?? 0}|${cam?.x},${cam?.y},${cam?.z}|${tgt?.x},${tgt?.y},${tgt?.z}`;
+    if (!pane || !rect) return "";
+    const area=paneRectForPreset(preset,rect.width,rect.height);
+    return pickViewKey(pane.camera,{...area,left:rect.left+area.left,top:rect.top+area.top});
   }
 
   /* Wave P-4H2: pick a light / annotation gizmo (recursive raycast). */
@@ -1597,8 +1600,10 @@ export default function Viewport3D({
     clientX: number,
     clientY: number,
     preset: CameraPreset,
+    shiftKey: boolean,
   ) {
     const entry = {
+      cameraKey: pickCameraKey(preset), shiftKey,
       point: [computed.point[0], computed.point[1], computed.point[2]] as [number, number, number],
       snap: computed.snap,
       clientX,
@@ -3682,7 +3687,9 @@ export default function Viewport3D({
        on the canvas itself), so the hovered pane is routed first and
        Ctrl+RMB dolly can disable the orbit controls before they ever
        see the gesture. */
+    let refreshFrame = 0;
     const onDownCapture = (e: PointerEvent) => {
+      cancelAnimationFrame(refreshFrame);
       const pane = paneAtClient(e.clientX, e.clientY);
       if (pane) setActivePanePreset(pane);
       if (e.button === 1) e.preventDefault();
@@ -3777,9 +3784,34 @@ export default function Viewport3D({
       };
     };
 
+    // Refresh a stationary pointer once after navigation. This is preview-only:
+    // no fake click, and no delayed action after another down, leave or Esc.
+    function refreshAfterNavigation(e:MouseEvent) {
+      const session=sessionRef.current;
+      if (!session || session.options.__selecting==="Yes") return;
+      const {clientX,clientY,shiftKey}=e;
+      cancelAnimationFrame(refreshFrame);
+      refreshFrame=requestAnimationFrame(()=>{
+        if (downInfoRef.current || sessionRef.current!==session) return;
+        const preset=paneAtClient(clientX,clientY);
+        if (preset) hoverAt(clientX,clientY,preset,shiftKey,wrap!.getBoundingClientRect());
+      });
+    }
+    function hoverAt(x:number,y:number,preset:CameraPreset,shift:boolean,rect:DOMRect) {
+      const computed=computeInteractivePoint(x,y,preset,shift);
+      if (!computed) {
+        setHoverScreen(null); setHoverSnap(null); clearPickMarker(); return;
+      }
+      cacheHoverPick(computed,x,y,preset,shift);
+      setHoverScreen({x:x-rect.left,y:y-rect.top});
+      setHoverSnap(computed.snap);
+      callbacksRef.current.onViewportHoverPoint?.(computed.point,computed.snap);
+    }
+
     /* Wheel over a pane routes zoom to that pane's camera
        (its OrbitControls does the actual smooth dolly). */
     const onWheelCapture = (e: WheelEvent) => {
+      if (!downInfoRef.current) refreshAfterNavigation(e);
       const pane = paneAtClient(e.clientX, e.clientY);
       if (pane && pane !== activePaneRef.current && !downInfoRef.current && !gumballDraggingRef.current) {
         setActivePanePreset(pane);
@@ -3787,6 +3819,7 @@ export default function Viewport3D({
     };
 
     const onMove = (e: PointerEvent) => {
+      if (refreshFrame) { cancelAnimationFrame(refreshFrame); refreshFrame=0; }
       const down = downInfoRef.current;
       if (down && (down.button === 1 || down.button === 2)
           && Math.hypot(e.clientX - down.startX, e.clientY - down.startY) >= 4) {
@@ -3895,22 +3928,7 @@ export default function Viewport3D({
             }
           }
           if (sessionRef.current) {
-            const computed = computeInteractivePoint(
-              e.clientX,
-              e.clientY,
-              pane ?? activePaneRef.current,
-              e.shiftKey,
-            );
-            if (computed) {
-              cacheHoverPick(computed, e.clientX, e.clientY, pane ?? activePaneRef.current);
-              setHoverScreen({ x: e.clientX - rect.left, y: e.clientY - rect.top });
-              setHoverSnap(computed.snap);
-              callbacksRef.current.onViewportHoverPoint?.(computed.point, computed.snap);
-            } else {
-              setHoverScreen(null);
-              setHoverSnap(null);
-              clearPickMarker();
-            }
+            hoverAt(e.clientX,e.clientY,pane ?? activePaneRef.current,e.shiftKey,rect);
           } else {
             emitCursorMove(e.clientX, e.clientY, pane ?? activePaneRef.current);
           }
@@ -3940,7 +3958,7 @@ export default function Viewport3D({
         /* RMB short click (< 4px, no Shift/Ctrl):
            interactive = Rhino finish/cancel, idle = Repeat Last Command.
            A longer RMB drag still orbits/pans mid-command via OrbitControls. */
-        if (!down.navigationDragged && dist < 4 && !down.ctrlKey && !down.shiftKey) {
+        if (shortNavigationClick(down,dist)) {
           const activeSession = sessionRef.current;
           if (activeSession) {
             if (activeSession.canFinishWithEnter) cb.onInteractiveFinish?.();
@@ -3948,12 +3966,13 @@ export default function Viewport3D({
           } else {
             cb.onRepeatLastCommand?.();
           }
-        }
+        } else if (down.navigationDragged || dist >= 4) refreshAfterNavigation(e);
         return;
       }
       if (down.button === 1) {
         /* MMB short click (< 4px) = Middle-Mouse Popup Toolbar */
         if (!down.navigationDragged && dist < 4) cb.onOpenMmbPopup?.({ x: e.clientX, y: e.clientY });
+        else refreshAfterNavigation(e);
         return;
       }
       if (down.button !== 0) return;
@@ -3971,6 +3990,8 @@ export default function Viewport3D({
           const canReusePick =
             cachedPick !== null &&
             cachedPick.pane === down.pane &&
+            cachedPick.cameraKey === pickCameraKey(down.pane) &&
+            cachedPick.shiftKey === e.shiftKey &&
             cachedPick.stepIndex === (sessionRef.current?.stepIndex ?? -1) &&
             Math.hypot(e.clientX - cachedPick.clientX, e.clientY - cachedPick.clientY) <= 5;
           const computed =
@@ -3981,7 +4002,7 @@ export default function Viewport3D({
             const rect = wrap.getBoundingClientRect();
             setHoverScreen({ x: e.clientX - rect.left, y: e.clientY - rect.top });
             setHoverSnap(computed.snap);
-            cacheHoverPick(computed, e.clientX, e.clientY, down.pane);
+            cacheHoverPick(computed, e.clientX, e.clientY, down.pane,e.shiftKey);
             cb.onViewportPickPoint?.(computed.point, computed.snap);
           }
         }
@@ -4088,6 +4109,7 @@ export default function Viewport3D({
     const onUp = (e: PointerEvent) => endPointer(e, false);
     const onCancel = (e: PointerEvent) => endPointer(e, true);
     const onLeave = () => {
+      cancelAnimationFrame(refreshFrame);
       setHoverSnap(null);
       setHoverScreen(null);
       setSmartTrackHud(null);
@@ -4166,6 +4188,7 @@ export default function Viewport3D({
     window.addEventListener("keyup", onKeyUpGumballCopy);
 
     return () => {
+      cancelAnimationFrame(refreshFrame);
       wrap.removeEventListener("contextmenu", onContextMenu);
       wrap.removeEventListener("pointerleave", onLeave);
       wrap.removeEventListener("mousedown", onMouseDownCapture, true);
