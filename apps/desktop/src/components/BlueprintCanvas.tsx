@@ -1985,6 +1985,9 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         { x: e.clientX - rect.left, y: e.clientY - rect.top },
         e.deltaY,
       );
+      // Zoom is the only degree of freedom. At either clamp, a fresh pan
+      // object (even with identical coordinates) would repaint the graph.
+      if (next.zoom === zoomRef.current) return;
       setViewportLive(next.pan, next.zoom);
     };
     el.addEventListener("wheel", onWheel, { passive: false });
