@@ -193,6 +193,7 @@ import {
   startInteractiveSession,
   updateInteractiveSelection,
 } from "./rhino/interactive";
+import { polarCopyAngles } from "./rhino/arrayPolarInput";
 import type { SessionStepOutcome } from "./rhino/interactive";
 import { explicitScale1D } from "./rhino/scale1dExplicit";
 import { t } from "./i18n";
@@ -3057,8 +3058,7 @@ export default function App() {
           } else if (arrayAction.kind === "array_polar") {
             const count = Math.max(2, Math.round(arrayAction.arrayCount ?? 6));
             const totalDeg = arrayAction.rotateDegZ ?? 360;
-            for (let k = 1; k < count; k += 1) {
-              const angle = (totalDeg / count) * k;
+            for (const angle of polarCopyAngles(count, totalDeg)) {
               for (const src of sources) {
                 copies.push(transformMeshLocal(src, { rotateDeg: [0, 0, angle], pivot }));
               }
