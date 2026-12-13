@@ -77,16 +77,21 @@ impl<'a> Evaluator<'a> {
                 let center = self.in_vec3(node, "center");
                 let scaled = match input {
                     PinValue::Curve(curve) => {
-                        // A wired GH Scale may send a scalar; Scale NU uses a vector.
-                        // Nonuniform factors can turn a Circle into an ellipse.
-                        let f = factor.as_f64().or_else(|| {
-                            factor.as_vec3().filter(|v| v.x == v.y && v.y == v.z).map(|v| v.x)
+                        use openrhino_geom::CurveKind;
+                        // A nonsingular diagonal map preserves straight segments,
+                        // but would mislabel a deformed Circle as a Circle.
+                        let linear = matches!(curve.kind, CurveKind::Line | CurveKind::Polyline);
+                        let factors = factor.as_vec3().or_else(|| {
+                            factor.as_f64().map(|k| Vec3::new(k, k, k))
                         });
-                        if let Some(k) = f.filter(|k| k.is_finite() && *k != 0.0) {
-                            PinValue::Curve(curve.scale(Vec3::new(k, k, k), center))
+                        if let Some(v) = factors.filter(|v| {
+                            [v.x, v.y, v.z].iter().all(|k| k.is_finite() && *k != 0.0)
+                                && (linear || (v.x == v.y && v.y == v.z))
+                        }) {
+                            PinValue::Curve(curve.scale(v, center))
                         } else {
                             self.diagnose(Some(&node.id), "error",
-                                "transform.scale.factor: a Curve requires a finite, nonzero uniform scale (X = Y = Z).".to_string());
+                                "transform.scale.factor: use finite, nonzero factors. Only Line and Polyline support non-uniform scale.".to_string());
                             PinValue::Geometry(super::empty_mesh())
                         }
                     }
