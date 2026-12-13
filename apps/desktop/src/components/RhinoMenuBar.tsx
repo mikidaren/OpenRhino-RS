@@ -47,6 +47,11 @@ interface MenuItemSpec {
     | "output";
 }
 
+const modelDxfUnits = {
+  en: "Coordinates use metres ($INSUNITS=6), even when the project displays mm.",
+  zh: "即使项目显示为毫米，导出坐标仍以米为单位（$INSUNITS=6）。",
+};
+
 interface MenuSpec {
   id: string;
   en: string;
@@ -73,8 +78,8 @@ const MENUS: MenuSpec[] = [
       {
         en: "DXF R12 · Selection first", zh: "DXF R12 · 优先导出选中几何", command: "ExportDXF", group: "export",
         hint: {
-          en: "Export selected geometry, or document geometry if none is selected. Curves become polylines. No text.",
-          zh: "有选中几何时仅导出选中部分，否则导出文档几何。曲线转为折线，不含文字。",
+          en: modelDxfUnits.en + " Export selected geometry, or document geometry if none is selected. Curves become polylines. No text.",
+          zh: modelDxfUnits.zh + "有选中几何时仅导出选中部分，否则导出文档几何。曲线转为折线，不含文字。",
         },
       },
       { en: "Export glTF", zh: "导出 glTF", command: "ExportGLTF", group: "export" },
@@ -89,8 +94,8 @@ const MENUS: MenuSpec[] = [
       {
         en: "DXF · Full drawing + text", zh: "DXF · 导出全图（含文字）", action: "exportCad", group: "export",
         hint: {
-          en: "Export the whole drawing, including text, regardless of selection. For selection only, run ExportCAD SelectedOnly=Yes.",
-          zh: "无论是否选中对象，均导出全图及文字。只导出选中几何可用 ExportCAD SelectedOnly=Yes。",
+          en: modelDxfUnits.en + " Export the whole drawing, including text, regardless of selection. For selection only, run ExportCAD SelectedOnly=Yes.",
+          zh: modelDxfUnits.zh + "无论是否选中对象，均导出全图及文字。只导出选中几何可用 ExportCAD SelectedOnly=Yes。",
         },
       },
       { en: "", zh: "", divider: true },
