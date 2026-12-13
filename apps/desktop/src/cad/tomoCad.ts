@@ -438,6 +438,18 @@ function splitByCode0(tokens: Token[]): Array<{ name: string; tokens: Token[] }>
   return groups;
 }
 
+// Legacy DXF strings can escape characters absent from their code page.
+// Consume doubled slashes as literals; never rescan decoded text as escapes.
+function decodeLegacyDxfString(value: string): string {
+  if (!value.includes("\\U+")) return value;
+  return value.replace(/\\\\|\\U\+([0-9a-fA-F]{4})/g, (raw, hex?: string) => {
+    if (!hex) return raw;
+    const n = parseInt(hex, 16);
+    if (n < 32 || (n >= 127 && n <= 159) || (n >= 0xd800 && n <= 0xdfff)) return raw;
+    return String.fromCharCode(n);
+  });
+}
+
 function baseEntity(kind: string, tokens: Token[]): CadEntity {
   return {
     kind,
@@ -792,12 +804,25 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
   const insunits = Math.round(num(headerValue(header, "$INSUNITS"), 0));
   const layers = parseLayers(tables);
   const layerMap = new Map<string, CadLayerSummary>();
-  for (const l of layers) layerMap.set(l.name, l);
+  const legacy = /^AC(?:1009|1012|1014|1015|1018)$/.test(headerValue(header, "$ACADVER"));
+  for (const l of layers) {
+    if (legacy) l.name = decodeLegacyDxfString(l.name);
+    layerMap.set(l.name, l);
+  }
 
   const blocks = parseBlocks(blocksSection);
   // INSERT entities stay in the document (blockName/insertion/scale/rotation);
   // block contents are expanded later by cadDocumentToScene.
   const entities = parseEntitiesFromTokens(entitiesSection);
+  if (legacy) {
+    // Decode before layer filtering, not on INSERT expansion or project reopen.
+    const decodeFields = (e: CadEntity) => {
+      e.layer = decodeLegacyDxfString(e.layer);
+      if ((e.kind === "TEXT" || e.kind === "MTEXT") && e.text) e.text = decodeLegacyDxfString(e.text);
+    };
+    entities.forEach(decodeFields);
+    for (const block of Object.values(blocks)) block.entities.forEach(decodeFields);
+  }
 
   const entityBreakdown: Record<string, number> = {};
   function registerLayer(e: CadEntity, count: number) {
