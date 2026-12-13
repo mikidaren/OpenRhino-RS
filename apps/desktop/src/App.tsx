@@ -281,6 +281,7 @@ import { invertSubObjects } from "./app/invertSubObjects";
 import { SubDChainSession } from "./app/subdChainSession";
 import { hasNativeFillOptions, isNativeSubDEdit, isSoftCreaseEdit, stageNativeSubDEdit } from "./app/nativeSubDEdit";
 const ShortcutsPanel = lazy(() => import("./app/ShortcutsPanel"));
+import { fillCurveSlot } from "./core/blueprint/fillCurveSlot";
 import { resolveBlueprintBake } from "./core/blueprint/bakeOwnership";
 import { useBlueprintRuntime } from "./app/useBlueprintRuntime";
 import { useRhinoOptions } from "./app/useRhinoOptions";
@@ -11860,6 +11861,21 @@ export default function App() {
                   if (id) blueprintFocusRef.current = true;
                 }}
                 onBakeToScene={handleBakeBlueprintToScene}
+                onFillCurveSlot={(slot) => {
+                  const ids = selectedCurveIdsRef.current;
+                  const ambiguous = ids.length === 1 && sceneCurvesRef.current.filter(c => c.id === ids[0]).length > 1;
+                  const next = !ambiguous && ids.length === 1 && !selectedMeshIdsRef.current.length
+                    ? fillCurveSlot(graphRef.current, slot, resolveSelectedCurves()) : null;
+                  if (next) commit({ graph: next });
+                  const message = ambiguous
+                    ? (lang === "zh-CN" ? "曲线 ID 重复，未复制。" : "Duplicate curve ID. Nothing copied.")
+                    : next
+                      ? (lang === "zh-CN" ? "已复制场景坐标，未链接外部 Rhino 对象。" : "Scene coordinates copied. No external Rhino link.")
+                      : (lang === "zh-CN" ? "请仅选一条可编辑直线或多段线，以及一个无输入连线的空曲线节点。" :
+                        "Select one editable line or polyline and one empty curve node without input wires.");
+                  log(next ? "result" : "info", message);
+                  setStatus(message);
+                }}
                 onGraphChange={changeGraph}
                 onScrubEnd={() => graphRef.endScrub()}
                 onCompile={() => {

@@ -927,6 +927,21 @@ function binaryGhFixture(): Uint8Array {
 }
 
 describe("ghImport binary GH_Archive chunks", () => {
+  it("keeps a binary GH Curve ReferenceID unresolved instead of drawing a sample", () => {
+    const bytes: number[] = [];
+    encodeChunk(bytes, {name:"DefinitionObjects",index:-1,items:[],chunks:[{
+      name:"Object", index:0, chunks:[], items:[
+        {kind:"guid",name:"InstanceGuid",byte:0x11},
+        {kind:"string",name:"Name",value:"Curve"},
+        {kind:"guid",name:"ReferenceID",byte:0x99},
+      ],
+    }]});
+    const result = parseGhBytesSync(Uint8Array.from(bytes));
+    expect(result.format).toBe("gh-binary");
+    expect(nodeByKind(result.graph,"curve.polyline")?.params.points_json).toEqual(sv("[]"));
+    expect(result.warnings.some(w => w.includes("Rhino") && w.includes("11111111-"))).toBe(true);
+  });
+
   it("detectGhFormat reports gh-binary for chunk-tree bytes", () => {
     expect(detectGhFormat(binaryGhFixture())).toBe("gh-binary");
   });

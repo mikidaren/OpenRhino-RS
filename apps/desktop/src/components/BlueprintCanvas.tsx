@@ -1,3 +1,4 @@
+import { isEmptyCurveSlot } from "../core/blueprint/fillCurveSlot";
 import { connectSingleInput } from "../core/blueprint/connectSingleInput";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -1164,6 +1165,7 @@ export interface BlueprintCanvasProps {
   selectedNodeId?: string | null;
   onSelectedNodeChange?: (id: string | null) => void;
   /* P-3.5B: bake the current Blueprint preview into editable 3D geometry. */
+  onFillCurveSlot?: (slot: NodeInstance) => void;
   onBakeToScene?: (target: {kind:"node"; nodeId:string} | {kind:"all"}) => void;
   onGraphChange: (graph: BlueprintGraph, mode?: "scrub") => void;
   onScrubEnd?: () => void;
@@ -2730,6 +2732,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
     }
   }
 
+  const selectedSlot = selectedNodeId ? nodeById.get(selectedNodeId) : undefined;
   const getInputAnchor = (node: NodeInstance, pinId: string) =>
     pinAnchorCache.inputs.get(anchorCacheKey(node.id, pinId)) ??
     inputAnchor(specByKind.get(node.kind), node, pinId, connectedInputsByNodeId);
@@ -2768,6 +2771,18 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
           Auto-Eval {t(language, "bp.autoEval", "")}
         </button>
 
+        {props.onFillCurveSlot && selectedIds.length <= 1 && isEmptyCurveSlot(selectedSlot) && (
+          <button
+            type="button"
+            className="bp-btn"
+            onClick={() => props.onFillCurveSlot?.(selectedSlot)}
+            title={language === "zh-CN"
+              ? "把当前选中直线或多段线的场景坐标复制到此空曲线节点，不建立外部链接"
+              : "Copy the selected scene line or polyline into this empty curve node once; no external link"}
+          >
+            {language === "zh-CN" ? "复制选中曲线" : "Copy Selected Curve"}
+          </button>
+        )}
         <button
           type="button"
           className="bp-btn"
