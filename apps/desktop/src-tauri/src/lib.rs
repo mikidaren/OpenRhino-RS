@@ -133,6 +133,35 @@ fn export_ply(meshes: Vec<TriMesh>, path: String) -> Result<String, String> {
     Ok(destination.to_string_lossy().into_owned())
 }
 
+// A separate command prevents an older host silently ignoring "view"
+// and writing a Top drawing. Existing Top calls keep their original ABI.
+#[tauri::command]
+fn export_sheet_view(
+    meshes: Vec<TriMesh>,
+    curves: Vec<Curve>,
+    path: String,
+    view: String,
+    format: String,
+) -> Result<String, String> {
+    let projection = match view.as_str() {
+        "top" => Make2DView::Top,
+        "front" => Make2DView::Front,
+        "right" => Make2DView::Right,
+        _ => return Err("Expected top, front or right.".into()),
+    };
+    if !matches!(format.as_str(), "svg" | "pdf") {
+        return Err("Expected svg or pdf.".into());
+    }
+    let destination = resolve_export_path(&path, &format)?;
+    if format == "svg" {
+        io::export_svg_2d(&meshes, &curves, projection, false, &destination)
+    } else {
+        io::export_pdf_2d(&meshes, &curves, projection, false, &destination)
+    }
+    .map_err(|e| e.to_string())?;
+    Ok(destination.to_string_lossy().into_owned())
+}
+
 #[tauri::command]
 fn export_svg(meshes: Vec<TriMesh>, curves: Vec<Curve>, path: String) -> Result<String, String> {
     let destination = resolve_export_path(&path, "svg")?;
@@ -367,6 +396,7 @@ pub fn run() {
             export_gltf,
             export_glb,
             export_ply,
+            export_sheet_view,
             export_svg,
             export_pdf,
             export_3dm,
