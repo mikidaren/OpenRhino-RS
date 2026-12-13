@@ -1,6 +1,6 @@
 /*
  * Wave R6-6B2: multi-format file I/O for the browser-preview bridge —
- * DXF, glTF/GLB, PLY, 2D SVG, 2D PDF and Rhino `.3dm` (OpenNURBS v6
+ * DXF, glTF/GLB, PLY, 2D SVG, 2D PDF and TOMO exchange `.3dm` (legacy
  * header + structured chunks). Pure serializers/parsers live here (no
  * Tauri dependency) so they can be unit-tested headlessly; the browser
  * download helper is the only DOM-touching function. Re-exported from
@@ -1147,7 +1147,7 @@ export function sceneToPdf2DBytes(meshes: TriMeshData[], curves: CurveData[]): U
 }
 
 /* ------------------------------------------------------------------ */
-/* Rhino .3dm (OpenNURBS v6 header + structured chunks)               */
+/* TOMO exchange .3dm (private chunks, not native Rhino)               */
 /*                                                                    */
 /* Layout: 32-byte header string, u32 archive version (60 = v6),    */
 /* then a sequence of chunks. Each chunk is                         */
