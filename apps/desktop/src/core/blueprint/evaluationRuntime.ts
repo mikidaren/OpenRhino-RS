@@ -134,6 +134,8 @@ export class EvaluationRuntime {
       this.busy(false);
       // A lagging kinetic sample can still be displayed, never baked.
       if (outcome.state === "ready" && sameEvaluationInputs(job.graph,this.graph)) {
+        // A successful sample of the final inputs already satisfies the idle build.
+        if (job.sample) this.clearTimer();
         this.published = {result:outcome.result,revision:++this.revision};
       }
       job.finish(outcome);

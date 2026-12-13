@@ -114,6 +114,35 @@ describe("Blueprint runtime", () => {
     expect((await retry).state).toBe("ready");
   });
 
+  it("does not rebuild an already published final animation sample on idle", async () => {
+    const { runtime, evaluate, pending, publish } = fixture();
+    runtime.change(graph(2), true);
+    pending[0].resolve(output);
+    await vi.advanceTimersByTimeAsync(1);
+    const final = runtime.currentEvaluation;
+    expect(final?.result).toBe(output);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(evaluate).toHaveBeenCalledOnce();
+    expect(publish).toHaveBeenCalledOnce();
+    expect(runtime.currentEvaluation).toBe(final);
+
+    const manual = runtime.build();
+    pending[1].resolve(output);
+    expect((await manual).state).toBe("ready");
+    expect(evaluate).toHaveBeenCalledTimes(2);
+  });
+
+  it("retains the idle retry if the final animation sample fails", async () => {
+    const { runtime, evaluate, pending } = fixture();
+    runtime.change(graph(2), true);
+    pending[0].reject(new Error("transient"));
+    await vi.advanceTimersByTimeAsync(220);
+    expect(evaluate).toHaveBeenCalledTimes(2);
+    pending[1].resolve(output);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(runtime.currentEvaluation?.result).toBe(output);
+  });
+
   it("samples continuous motion and resolves the final frame on idle", async () => {
     const { runtime, evaluate, pending, publish } = fixture();
     runtime.change(graph(2), true);
