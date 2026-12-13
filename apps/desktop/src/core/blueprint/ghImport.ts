@@ -2296,10 +2296,10 @@ function buildGraphFromRoot(
     const toGuid =
       getAttrCI(el, ["To", "Target", "TargetGuid", "ToGuid", "Destination"]) ??
       getNamedValue(lookup, ["To", "Target", "TargetGuid", "ToGuid"]);
-    if (!fromGuid || !toGuid) continue;
+    if (!fromGuid && !toGuid) continue;
     candidates.push({
-      sourceGuid: cleanGuid(fromGuid),
-      targetGuid: cleanGuid(toGuid),
+      sourceGuid: cleanGuid(fromGuid ?? ""),
+      targetGuid: cleanGuid(toGuid ?? ""),
       sourceIndex: parseFirstNumber(
         getAttrCI(el, ["SourceIndex", "FromIndex", "OutputIndex"]) ??
           getNamedValue(lookup, ["SourceIndex", "FromIndex"]),
@@ -2408,6 +2408,14 @@ function buildGraphFromRoot(
     return undefined;
   };
 
+  // A param GUID may identify a valid component even when the opposite
+  // end is gone. Report the owner and authored port, never a guessed pin.
+  function describeEnd(side: "source" | "target", guid: string, id?: string, param?: GhParamInfo) {
+    if (!id) return guid ? `unresolved ${side} '${guid}'` : `missing ${side}`;
+    const port = param?.name || param?.nickName;
+    return `${side} '${id}${port ? "." + port : ""}'`;
+  }
+
   for (const candidate of candidates) {
     // Resolve source (param GUID wins, then object GUID).
     let sourceNodeId: string | undefined;
@@ -2440,7 +2448,8 @@ function buildGraphFromRoot(
     }
     if (!sourceNodeId || !targetNodeId) {
       warnings.push(
-        `Skipped Grasshopper wire: unresolved source '${candidate.sourceGuid}' or target '${candidate.targetGuid}'.`,
+        `Skipped Grasshopper wire: ${describeEnd("source", candidate.sourceGuid, sourceNodeId, sourceParam)}` +
+        ` -> ${describeEnd("target", candidate.targetGuid, targetNodeId, targetParam)}.`,
       );
       continue;
     }
@@ -2453,9 +2462,10 @@ function buildGraphFromRoot(
       : undefined;
     const toPin = resolveTargetPin(targetNodeId, targetParam, candidate.targetIndex);
     if (!fromPin || !toPin) {
-      const paramLabel = targetParam?.name || targetParam?.nickName || "";
+      const missing = !fromPin && !toPin ? "source and target" : !fromPin ? "source" : "target";
       warnings.push(
-        `Skipped Grasshopper wire ${sourceNodeId} -> ${targetNodeId}${paramLabel ? ` (param '${paramLabel}')` : ""}: no mappable pins.`,
+        `Skipped Grasshopper wire: ${describeEnd("source", candidate.sourceGuid, sourceNodeId, sourceParam)}` +
+        ` -> ${describeEnd("target", candidate.targetGuid, targetNodeId, targetParam)}: no mappable pins on ${missing}.`,
       );
       continue;
     }
