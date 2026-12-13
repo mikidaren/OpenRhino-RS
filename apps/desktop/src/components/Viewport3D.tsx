@@ -4,6 +4,7 @@ import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { controlEdgeFraction } from "../rhino/knifeStripSession";
 import { subdPickTopology, subdPickEdge } from "../core/geometry/subdPickTopology";
 import type { SubDCage } from "../core/geometry/subd";
+import { createQuadFrameGate } from "../viewport/quadFrameGate";
 import { createReferencePlanes, referenceBox } from "../viewport/referencePlanes";
 import type { ReferenceImage } from "../core/referenceImage";
 import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MutableRefObject } from "react";
@@ -410,6 +411,9 @@ export default function Viewport3D({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const [quadFrames] = useState(createQuadFrameGate);
+  // Any React commit may change model materials, overlays, or camera/layout.
+  useEffect(() => { quadFrames.invalidate(); });
   const sceneRef = useRef<THREE.Scene | null>(null);
   const referencePlanesRef = useRef<ReturnType<typeof createReferencePlanes> | null>(null);
   /* Q-10B: baked procedural Studio PMREM texture (disposed on unmount). */
@@ -2235,7 +2239,7 @@ export default function Viewport3D({
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x191c22);
     sceneRef.current = scene;
-    referencePlanesRef.current = createReferencePlanes(scene);
+    referencePlanesRef.current = createReferencePlanes(scene, quadFrames.invalidate);
 
     /* Q-10B: procedural Studio PBR environment (PMREM-baked, no HDRI URLs).
        Graceful fallback: bake returns null when PMREM is unsupported. */
@@ -2382,9 +2386,11 @@ export default function Viewport3D({
     panesRef.current = panes;
     syncSizesRef.current = syncCameraSizes;
     /* Wave P-4H2: DRS dips the render resolution while the camera orbits. */
+    const stopWatchingCanvas = quadFrames.listen(renderer.domElement);
     const onOrbitStart = () => { orbitingRef.current = true; };
     const onOrbitEnd = () => { orbitingRef.current = false; };
     panes.forEach((p) => {
+      p.controls.addEventListener("change", quadFrames.invalidate);
       p.controls.addEventListener("start", onOrbitStart);
       p.controls.addEventListener("end", onOrbitEnd);
     });
@@ -2393,6 +2399,7 @@ export default function Viewport3D({
     updateControlsEnabled();
 
     const resize = () => {
+      quadFrames.invalidate();
       const w = mount.clientWidth || 1;
       const h = mount.clientHeight || 1;
       renderer.setSize(w, h);
@@ -2408,6 +2415,7 @@ export default function Viewport3D({
     let lastOrbiting = orbitingRef.current;
     let lodFrame = 0;
     let lodLastMs = 0;
+    let lodSettling = false;
     /* Orbit-perf guard: while the camera orbits, the full-model LOD walk
        (below) is deferred — a transient dip like dynamic resolution —
        and runs on the first post-orbit frame, so the settled view
@@ -2432,6 +2440,7 @@ export default function Viewport3D({
       lodPendingAfterOrbit = true;
     };
     const onVisibilityChange = () => {
+      quadFrames.invalidate();
       if (document.visibilityState === "hidden") endOrbitOnFocusLoss();
     };
     window.addEventListener("blur", endOrbitOnFocusLoss);
@@ -2511,6 +2520,17 @@ export default function Viewport3D({
         }
       }
 
+      // Only a static four-view canvas may sleep. Single-view behavior, camera
+      // damping, animated sky, tools and the final post-orbit LOD pass stay live.
+      const frame = quadFrames.take(now,
+        layoutRef.current !== "4view" || !!dome?.mesh.visible || !!turntableRef.current ||
+        orbitingRef.current || lodPendingAfterOrbit || gumballDraggingRef.current ||
+        !!gripDragRef.current || !!ctrlDollyRef.current || !!downInfoRef.current || !!sessionRef.current);
+      // A selection/model edit can land inside the LOD throttle window.
+      // Allow one final pass when that window closes before staying idle.
+      if (frame === "skip" && (!lodSettling || now - lodLastMs <= 120)) return;
+      lodSettling = frame === "wake";
+
       /* Wave P-4H2: distance/screen-space LOD + small-feature culling,
          throttled to ~8 frames / 120ms so it costs nothing per frame.
          Orbit-perf: that pass traverses every model object and forces a
@@ -2526,6 +2546,7 @@ export default function Viewport3D({
         } else {
           lodPendingAfterOrbit = false;
           lodLastMs = now;
+          lodSettling = false;
           applySceneLodAndCulling(
             modelRef.current,
             active.camera,
@@ -2562,6 +2583,7 @@ export default function Viewport3D({
 
     return () => {
       cancelAnimationFrame(raf);
+      stopWatchingCanvas();
       gripDragRef.current = null;
       gripHandlesRef.current = [];
       hoverGripMeshRef.current = null;
@@ -2580,6 +2602,7 @@ export default function Viewport3D({
       window.removeEventListener("blur", endOrbitOnFocusLoss);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       panes.forEach((p) => {
+        p.controls.removeEventListener("change", quadFrames.invalidate);
         p.controls.removeEventListener("start", onOrbitStart);
         p.controls.removeEventListener("end", onOrbitEnd);
         p.controls.dispose();
