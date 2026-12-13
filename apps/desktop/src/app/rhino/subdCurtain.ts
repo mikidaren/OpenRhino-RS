@@ -1,3 +1,4 @@
+import type { Cache } from "../../core/geometry/subdTraceCache";
 import {parseModelLength,type MeasurementUnit} from "../../core/measurement";
 import type { SubObjectSelection } from "../../types/blueprint";
 import type { SubDCage } from "../../core/geometry/subd";
@@ -6,7 +7,7 @@ import { boundaryCurtain } from "../../core/geometry/subdBoundaryCurtain";
 type Picked = Pick<SubObjectSelection,"meshId"|"controlComponent">;
 
 // Explicit Web extension, no default elevation or whole-object fallback.
-export function subDCurtain(raw:string, picks:readonly Picked[], source:SubDCage|undefined, units:MeasurementUnit="m") {
+export function subDCurtain(raw:string, picks:readonly Picked[], source:SubDCage|undefined, units:MeasurementUnit="m", cache?:Cache) {
   const fields = new Map<string,string>();
   for (const arg of raw.trim().replace(/\s*=\s*/g,"=").split(/\s+/).filter(Boolean)) {
     const [key,value,extra]=arg.toLowerCase().split("=");
@@ -24,5 +25,5 @@ export function subDCurtain(raw:string, picks:readonly Picked[], source:SubDCage
       throw Error("Select only edges of one editable SubD");
     return c.vertices;
   });
-  return boundaryCurtain(source,edges,mode==="panels" ? "displayPanels" : "smoothLoop",baseZ);
+  return boundaryCurtain(source,edges,mode==="panels" ? "displayPanels" : "smoothLoop",baseZ,cache);
 }

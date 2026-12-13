@@ -5823,25 +5823,66 @@ export default function App() {
         createSubDObject(cage);
         return;
       }
-      if (name === "SubDSeams") {
+      if (name === "RefreshSubD" || name === "SubDSeams" || name === "SubDCurtain") {
         const whole = [...selectedMeshIdsRef.current];
-        const picked = [...nativeSubDSelectionRef.current];
+        const picked = nativeSubDSelectionRef.current;
+        const ids = [...new Set([...whole,...picked.map(p=>p.meshId)])];
+        const before = ids.map(id=>liveChainCage(id));
+        const current = captureCadSelection(() => ({
+          source:sceneMeshesRef.current, curveIds:selectedCurveIdsRef.current,
+          meshIds:selectedMeshIdsRef.current, layer:activeLayerRef.current, units:rhinoOptionsRef.current.units,
+        }));
+        const zh = lang === "zh-CN";
         try {
-          const { seamCurves, resolveSeamInputs } = await import("./core/geometry/subdSeams");
+          const [{refreshSubD,nativeSubDSources},seams,curtain] = await Promise.all([
+            import("./app/rhino/refreshSubD"),
+            name==="SubDSeams" ? import("./core/geometry/subdSeams") : undefined,
+            name==="SubDCurtain" ? import("./app/rhino/subdCurtain") : undefined,
+          ]);
+          if(!current() || picked!==nativeSubDSelectionRef.current || ids.some((id,i)=>before[i]!==liveChainCage(id))){
+            log("info", name+(zh ? "：场景或选择已改变，请重选。" : ": scene or selection changed. Select again."));
+            return;
+          }
+          const scene=sceneMeshesRef.current, graph=resultRef.current?.meshes ?? [];
+          if(name==="RefreshSubD"){
+            if(parsed.rawArgs.trim() || !ids.length || selectedCurveIdsRef.current.length)
+              throw Error(zh ? "请只选中可编辑的 SubD，不需要参数。" : "Select editable SubDs only; no arguments.");
+            const next=refreshSubD(scene,graph,ids,liveChainCage);
+            commit({sceneMeshes:next});
+            log("result", zh ? "RefreshSubD：已刷新 "+ids.length+" 个对象。既有分缝和幕墙是独立快照，需要重新提取。" :
+              "RefreshSubD: refreshed "+ids.length+" object(s). Existing seams and curtains are independent snapshots; re-extract after edits.");
+            return;
+          }
+          if(curtain){
+            const id=picked[0]?.meshId;
+            const mesh=id ? nativeSubDSources([id],scene,graph).get(id) : undefined;
+            const result=curtain.subDCurtain(parsed.rawArgs,picked,id?liveChainCage(id):undefined,
+              rhinoOptionsRef.current.units,id?{mesh,meshId:id,zh}:undefined);
+            createSubDObject(result.cage);
+            syncNativeSubDSelection([]);
+            const detail = zh ? "独立快照，改壳后需重建；非 G2" : "independent snapshot, rebuild after edits; not G2";
+            log("result", `SubDCurtain: ${result.samples} samples, gap=${formatMeasurement(result.maxGap, 1, rhinoOptionsRef.current.units)}; ${detail}.`);
+            return;
+          }
+          if(!seams) return;
+          const { seamCurves, resolveSeamInputs } = seams;
+          const boundary = (findOptString(options, ["BoundaryOnly"]) ?? "false").trim();
+          if(!/^(yes|no|true|false|1|0)$/i.test(boundary)) throw Error("BoundaryOnly=Yes/No");
           const entries = resolveSeamInputs(
-            subdCagesRef.current, whole, picked, liveChainCage, subdOptBool("BoundaryOnly", false),
+            subdCagesRef.current, whole, picked, liveChainCage, /^(yes|true|1)$/i.test(boundary),
           );
           if (!entries.length) {
             log("info", lang === "zh-CN" ? "SubDSeams：请选中可编辑的细分曲面或控制边。" : "SubDSeams: select an editable SubD cage or its control edges.");
             return;
           }
-          const curves = entries.flatMap(({ cage, edges }) => seamCurves(cage, edges)
+          const sources=nativeSubDSources(entries.map(e=>e.meshId),scene,graph);
+          const curves = entries.flatMap(({ meshId, cage, edges }) => seamCurves(cage, edges,{meshId,mesh:sources.get(meshId),zh})
             .map(curve => ({ ...curve, id: uid("subd-seam"), layer: activeLayerRef.current })));
           if (!curves.length) { log("info", "SubDSeams: no matching edges."); return; }
           commit({sceneCurves:[...sceneCurvesRef.current,...curves], selectedCurveIds:curves.map(c=>c.id),selectedMeshIds:[]});
           log("result", `SubDSeams: ${curves.length} editable curve(s). Re-extract after editing the cage.`);
         } catch (error) {
-          log("error", `SubDSeams: ${error instanceof Error ? error.message : String(error)}`);
+          log("error", `${name}: ${error instanceof Error ? error.message : String(error)}`);
         }
         return;
       }
@@ -5906,26 +5947,7 @@ export default function App() {
         }
         return;
       }
-      if (name === "SubDCurtain") {
-        const picks = nativeSubDSelectionRef.current;
-        const id = picks[0]?.meshId;
-        const source = id ? liveChainCage(id) : undefined;
-        try {
-          const { subDCurtain } = await import("./app/rhino/subdCurtain");
-          if (nativeSubDSelectionRef.current !== picks || (id && liveChainCage(id) !== source)) {
-            log("info", "SubDCurtain: selection or source changed. Select again.");
-            return;
-          }
-          const result = subDCurtain(parsed.rawArgs, picks, source, rhinoOptionsRef.current.units);
-          createSubDObject(result.cage);
-          syncNativeSubDSelection([]);
-          const detail = lang === "zh-CN" ? "独立快照，改壳后需重建；非 G2" : "independent snapshot, rebuild after edits; not G2";
-          log("result", `SubDCurtain: ${result.samples} samples, gap=${formatMeasurement(result.maxGap, 1, rhinoOptionsRef.current.units)}; ${detail}.`);
-        } catch (error) {
-          log("error", "SubDCurtain: " + (error instanceof Error ? error.message : String(error)));
-        }
-        return;
-      }
+
       if (name === "SubDSweep1") {
         const radius = num(["Radius", "R"], 2);
         const curves = resolveSelectedCurves();

@@ -1,3 +1,4 @@
+import { assertSubDTraceCache, type Cache } from "./subdTraceCache";
 import type { CurveData, SubObjectSelection } from "../../types/blueprint";
 import { subdivisionEdgeKey, subdivideOnce, type SubDCage } from "./subd";
 
@@ -10,7 +11,7 @@ export function resolveSeamInputs(
   picked: readonly Pick<SubObjectSelection, "meshId" | "controlComponent">[],
   isEditable: (id: string) => unknown,
   boundaryOnly: boolean,
-): Array<{ cage: SubDCage; edges?: readonly SubDSeamEdge[] }> {
+): Array<{ meshId:string; cage: SubDCage; edges?: readonly SubDSeamEdge[] }> {
   const edgePicks = new Map<string, SubDSeamEdge[]>();
   for (const item of picked) {
     const component = item.controlComponent;
@@ -24,7 +25,7 @@ export function resolveSeamInputs(
     const cage = cages.get(id);
     if (!cage || !isEditable(id)) return [];
     const selected = edgePicks.get(id);
-    if (!boundaryOnly) return [{ cage, edges: selected }];
+    if (!boundaryOnly) return [{ meshId:id, cage, edges: selected }];
     const incidents = new Map<string, { count: number; pair: SubDSeamEdge }>();
     for (const face of cage.faces) {
       for (let i = 0; i < face.length; i += 1) {
@@ -38,14 +39,14 @@ export function resolveSeamInputs(
     const edges = selected
       ? selected.filter(([a, b]) => incidents.get(subdivisionEdgeKey(a, b))?.count === 1)
       : [...incidents.values()].filter((edge) => edge.count === 1).map(({ pair }) => pair);
-    return [{ cage, edges }];
+    return [{ meshId:id, cage, edges }];
   });
 }
 
 /** Editable polyline traces of selected cage-edge descendants on the displayed
  * mesh. An omitted selection traces all original cage edges; this does not
  * emboss, cut, or otherwise change the source shell. Re-extract after edits. */
-export function seamCurves(cage: SubDCage, selection?: readonly SubDSeamEdge[]): CurveData[] {
+export function seamCurves(cage: SubDCage, selection?: readonly SubDSeamEdge[], cache?:Cache): CurveData[] {
   if (cage.vertices.some((point) => !point.every(Number.isFinite))) {
     throw new Error("SubD seam coordinates must be finite");
   }
@@ -89,6 +90,7 @@ export function seamCurves(cage: SubDCage, selection?: readonly SubDSeamEdge[]):
       paths.set(key, split);
     }
   }
+  if(cache) assertSubDTraceCache(cage,level,cache,paths.values(),resolved.vertices);
   return [...paths].map(([key, indices]) => ({
     kind: "Polyline",
     closed: false,
