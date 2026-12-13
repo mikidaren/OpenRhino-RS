@@ -1,10 +1,10 @@
 import { parseModelLength } from "../core/measurement";
 import type { CurveData, InteractiveSessionState as Session, RhinoUnitSystem, TriMeshData } from "../types/blueprint";
-import { cplanePointToWorld, normalizeCPlane, projectToCPlane, type CPlanePt as Pt, type CPlaneState } from "../viewport/cplane";
+import { cplaneZAxis, dotPt, cplanePointToWorld, normalizeCPlane, projectToCPlane, type CPlanePt as Pt, type CPlaneState } from "../viewport/cplane";
 import type { SessionStepOutcome as Outcome } from "./interactive";
 
 export type UnitCell = {
-  plane:CPlaneState; meshes:TriMeshData[]; curves:CurveData[]; limit:number; counts:number[];
+  plane:CPlaneState; meshes:TriMeshData[]; curves:CurveData[]; limit:number; counts:number[]; height?:number;
 };
 
 function pending(s:Session, message=s.prompt):Outcome {
@@ -23,53 +23,89 @@ export function beginCell(plane:CPlaneState, meshes:TriMeshData[], curves:CurveD
     unitCell:{plane:normalizeCPlane(plane),meshes,curves,limit,counts:[]}});
 }
 
+function spacing(cell:UnitCell, a:Pt, b:Pt) {
+  const p=projectToCPlane(cell.plane,a), q=projectToCPlane(cell.plane,b);
+  return [q.u-p.u,q.v-p.v];
+}
+
+function heightAt(cell:UnitCell, a:Pt, point:Pt) {
+  return dotPt(cplaneZAxis(cell.plane),[point[0]-a[0],point[1]-a[1],point[2]-a[2]]);
+}
+
 /** Signed spacings live in the active CPlane. The origin must never be added to a translation. */
-export function cellOffsets(state:UnitCell, a?:Pt, b?:Pt):Pt[] {
+export function cellOffsets(state:UnitCell, a?:Pt, b?:Pt, hover?:Pt):Pt[] {
   if (!a || !b || state.counts.length!==3) return [];
   const [nx,ny,nz] = state.counts;
-  if (![nx,ny].every(n=>Number.isInteger(n)&&n>=1) || nz!==1 || nx*ny>state.limit) return [];
-  const p = projectToCPlane(state.plane,a), q = projectToCPlane(state.plane,b);
-  const dx = q.u-p.u, dy = q.v-p.v;
+  if (!state.counts.every(n=>Number.isInteger(n)&&n>=1) || nx*ny*nz>state.limit) return [];
+  const [dx,dy] = spacing(state,a,b);
   if ((nx>1 && Math.abs(dx)<1e-9) || (ny>1 && Math.abs(dy)<1e-9)) return [];
   const basis:CPlaneState = {...state.plane,origin:[0,0,0]};
+  const axis = cplaneZAxis(basis);
+  const dz = state.height ?? (hover ? heightAt(state,a,hover) : 0);
+  const levels = Math.abs(dz)>=1e-9 ? nz : 1;
   const offsets:Pt[] = [];
-  for(let i=0;i<nx;i++) for(let j=0;j<ny;j++) {
-    if (!i && !j) continue;
+  for(let i=0;i<nx;i++) for(let j=0;j<ny;j++) for(let k=0;k<levels;k++) {
+    if (!i && !j && !k) continue;
     const v = cplanePointToWorld(basis,i*dx,j*dy);
+    if (k) for (let d=0; d<3; d++) v[d]+=axis[d]*k*dz;
     if (!v.every(Number.isFinite)) return [];
     offsets.push(v);
   }
   return offsets;
 }
 
+function confirmCell(s:Session):Outcome {
+  return pending({...s,stepIndex:6,canFinishWithEnter:true,
+    prompt:"Array "+s.unitCell!.counts.join(" × ")+": Enter to apply, Esc to cancel."});
+}
+
+function setHeight(s:Session,height:number):Outcome {
+  const cell=s.unitCell!;
+  if (!Number.isFinite(height*(cell.counts[2]-1)) || Math.abs(height)<1e-9)
+    return pending(s,"Enter a nonzero height or pick a point along the CPlane normal.");
+  return confirmCell({...s,unitCell:{...cell,height}});
+}
+
 export function pickCell(s:Session, point:Pt):Outcome {
   const cell=s.unitCell!;
-  if (cell.counts.length!==3 || s.pickedPoints.length===2) return pending(s);
+  if (cell.counts.length!==3 || s.stepIndex===6) return pending(s);
   if (!point.every(Number.isFinite)) return pending(s,"Invalid point.");
+  if (s.stepIndex===5) return setHeight(s,heightAt(cell,s.pickedPoints[0],point));
   if (!s.pickedPoints.length) return pending({...s,pickedPoints:[point],stepIndex:4,prompt:"Array: opposite corner of unit cell:"});
-  if (!cellOffsets(cell,s.pickedPoints[0],point).length) return pending(s,"Spacing must be nonzero on each repeated axis.");
-  return pending({...s,pickedPoints:[s.pickedPoints[0],point],stepIndex:5,canFinishWithEnter:true,
-    prompt:"Array "+cell.counts.join(" × ")+": Enter to apply, Esc to cancel."});
+  const [nx,ny,nz]=cell.counts;
+  const [dx,dy]=spacing(cell,s.pickedPoints[0],point);
+  if ((nx>1 && Math.abs(dx)<1e-9) || (ny>1 && Math.abs(dy)<1e-9) ||
+      !Number.isFinite(dx*nx) || !Number.isFinite(dy*ny))
+    return pending(s,"Spacing must be nonzero on each repeated axis.");
+  const next={...s,pickedPoints:[s.pickedPoints[0],point],canFinishWithEnter:true};
+  if (nz===1) return confirmCell(next);
+  const width=Math.abs(dx);
+  return pending({...next,stepIndex:5,prompt:"Array: unit cell height along CPlane normal" +
+    (width>=1e-9 ? " (Enter for width "+width+" m):" : " (nonzero):")});
 }
 
 export function textCell(s:Session, text:string, units:RhinoUnitSystem):Outcome {
   const cell=s.unitCell!, i=cell.counts.length;
   if (!text) return finishCell(s);
+  if (s.stepIndex===6) return pending(s);
+  if (s.stepIndex===5) return setHeight(s,parseModelLength(text,units) ?? 0);
   if (i===3) {
     const coords=text.split(",").map(n=>parseModelLength(n,units));
     const [x,y,z=0]=coords;
     if (x==null || y==null || z!==0 || coords.length>3) return pending(s,"Enter a CPlane x,y point (Z=0).");
     return pickCell(s,cplanePointToWorld(cell.plane,x,y));
   }
-  const n=Number(text), total=i===1 ? n*cell.counts[0] : n;
-  if (i===2 && n!==1) return pending(s,"UnitCell currently supports ZNumber=1 only.");
-  if (!/^\d+$/.test(text) || n<1 || total>cell.limit || (i===1 && total<2))
+  const n=Number(text), total=cell.counts.reduce((p,v)=>p*v,n);
+  if (!/^\d+$/.test(text) || n<1 || total>cell.limit || (i===2 && total<2))
     return pending(s,"Use positive counts; total items must be 2 to "+cell.limit+".");
   return pending({...s,stepIndex:i+1,unitCell:{...cell,counts:[...cell.counts,n]},
-    prompt:["Array: Y number:","Array: Z number (1 only):","Array: first corner of unit cell:"][i]});
+    prompt:["Array: Y number:","Array: Z number:","Array: first corner of unit cell:"][i]});
 }
 
 export function finishCell(s:Session):Outcome {
-  const cell=s.unitCell!, offsets=cellOffsets(cell,s.pickedPoints[0],s.pickedPoints[1]);
+  const cell=s.unitCell!;
+  if (s.stepIndex===5) return setHeight(s,Math.abs(spacing(cell,s.pickedPoints[0],s.pickedPoints[1])[0]));
+  if (s.stepIndex!==6) return pending(s);
+  const offsets=cellOffsets(cell,s.pickedPoints[0],s.pickedPoints[1]);
   return offsets.length ? {status:"commit",session:null,cellEdit:{cell,offsets}} : pending(s);
 }

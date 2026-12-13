@@ -769,7 +769,7 @@ export function computeInteractivePreview(
   if (session.unitCell) {
     const cell = session.unitCell;
     if (p0) guide(p0,p1 ?? cursor);
-    for (const translate of cellOffsets(cell,p0,p1 ?? cursor)) {
+    for (const translate of cellOffsets(cell,p0,p1 ?? cursor,session.stepIndex===5 ? cursor : undefined)) {
       for (const mesh of cell.meshes) out.meshes.push(previewGhostMesh(transformMeshLocal(mesh,{translate})));
       for (const curve of cell.curves) out.curves.push(translateCurve(curve,translate));
     }
