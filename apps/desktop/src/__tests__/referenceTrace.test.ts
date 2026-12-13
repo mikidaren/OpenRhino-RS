@@ -38,3 +38,18 @@ describe("reference trace coordinate", () => {
     expect(Math.abs(snapped?.[preset === "right" ? 1 : 0] ?? 0)).toBe(2);
   });
 });
+
+it("Scale1D: third point follows a vertical reference axis in perspective, not world XY", () => {
+  const ctx = context("perspective",[10,-15,12]);
+  const camera = new THREE.PerspectiveCamera(48, 1, .1, 200);
+  camera.position.set(10,-15,12);
+  camera.up.set(0,0,1);
+  camera.lookAt(0,0,4);
+  camera.updateMatrixWorld(true);
+  ctx.panes.set("perspective",{camera,target:new THREE.Vector3(0,0,4)});
+  ctx.session = {...ctx.session!,commandName:"Scale1D",stepIndex:2,pickedPoints:[[2,1,2],[2,1,5]]};
+  const ndc = new THREE.Vector3(2,1,8).project(camera);
+  ctx.ndcForClient = () => new THREE.Vector2(ndc.x,ndc.y);
+  const hit = computeInteractivePoint(0,0,"perspective",false,ctx);
+  expect(hit?.point[2]).toBeCloseTo(8,8);
+});
