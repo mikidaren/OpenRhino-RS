@@ -35,7 +35,7 @@ async function save(page) {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
-async function open(page, url, fixture) {
+async function importProject(page, url, fixture) {
   await page.goto(url);
   await page.locator(".command-bar__input").waitFor();
   console.log("  opening:", fixture.name);
@@ -46,6 +46,10 @@ async function open(page, url, fixture) {
     input.dispatchEvent(new Event("change", { bubbles: true }));
   }, fixture);
   await page.locator(".command-bar__log-text").filter({ hasText: "Opened project" }).first().waitFor();
+}
+
+async function open(page, url, fixture) {
+  await importProject(page, url, fixture);
   await command(page, "Top; ZoomExtents; SelNone");
   await page.locator(".command-bar__log-text").filter({ hasText: "selection cleared" }).first().waitFor();
   // Let camera and canvas resize effects paint before sending pointer input.
@@ -128,18 +132,50 @@ async function match(page, url) {
   assert.deepEqual(vertices(await save(page)), original);
 }
 
+async function curtain(page, url) {
+  const fixture = matchFixture();
+  fixture.meshes.pop();
+  fixture.subdCages.pop();
+  fixture.name = "Curtain probe";
+  const waitLog = text => page.locator(".command-bar__log-text").filter({ hasText: text }).last().waitFor();
+  await importProject(page, url, fixture);
+  await command(page, "SelAll");
+  await waitLog("SelAll: 1 object");
+  await command(page, "SelSubDEdges Boundary=Yes");
+  await waitLog("Selected 4 control edges");
+  await command(page, "SubDCurtain Mode=Panels");
+  await waitLog("Explicit BaseZ");
+  await command(page, "SubDCurtain BaseZ=-3000mm Mode=Panels");
+  await waitLog("independent snapshot");
+  const saved = await save(page);
+  assert.equal(saved.subdCages.length, 2);
+  const curtain = saved.subdCages.find(c => c.meshId !== fixture.subdCages[0].meshId)?.cage;
+  assert.equal(curtain?.faces.length, 4);
+  assert.deepEqual(curtain.vertices.slice(4).map(p => p[2]), [-3, -3, -3, -3]);
+  assert.deepEqual(saved.subdCages[0].cage.vertices, fixture.subdCages[0].cage.vertices);
+  await command(page, "Undo");
+  await waitLog("reverted the last change");
+  const undone = await save(page);
+  assert.deepEqual(undone.meshes, [saved.meshes[0]]);
+  assert.deepEqual(undone.subdCages, [saved.subdCages[0]]);
+  await importProject(page, url, saved);
+  const restored = await save(page);
+  assert.deepEqual(restored.meshes, saved.meshes);
+  assert.deepEqual(restored.subdCages, saved.subdCages);
+}
+
 async function main() {
   const url = localURL(process.argv[2]);
   const name = process.argv[3] ?? "both";
-  assert(["loft", "match", "both"].includes(name), "Choose loft, match or both");
-  for (const run of [loft, match]) {
-    if (name !== "both" && name !== run.name) continue;
+  const cases = { loft: [loft], match: [match], both: [loft, match], curtain: [curtain] };
+  assert(Object.hasOwn(cases, name), "Choose loft, match, curtain or both");
+  for (const run of cases[name]) {
     const browser = await chromiumDriver().launch({
       headless: true, executablePath: process.env.CAD_CHROMIUM || undefined,
       args: ["--disable-dev-shm-usage", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
     });
     try {
-      const page = await browser.newPage({ viewport:{width:1150,height:720}, locale:"en-US", deviceScaleFactor:1 });
+      const page = await browser.newPage({ viewport:{width:1150,height:720}, locale:"en-US", deviceScaleFactor:run === curtain ? 0.5 : 1 });
       page.setDefaultTimeout(Number(process.env.CAD_TIMEOUT_MS || 30000));
       const errors = [];
       page.on("pageerror", e => errors.push(e.message));
