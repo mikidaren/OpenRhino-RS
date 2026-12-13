@@ -96,3 +96,71 @@ describe("Bridge across two SubD objects", () => {
     expect(JSON.stringify([a,b])).toBe(initial);
   });
 });
+
+describe("Bridge explicit Straightness=100", () => {
+  it("shares intermediate rings and retains both rims, material and opposite half-edges", () => {
+    const a = sample("a",0,true), b = sample("b",6);
+    const initial = JSON.stringify([a,b]);
+    const result = bridgeSubDCages(a,b,{segments:3,straightness:100,join:true,crease:true});
+    const { cage,faceIds } = result;
+    expect(cage.materialId).toBe("titanium");
+    expect(cage.vertices.slice(0,8)).toEqual([...a.cage.vertices,...b.cage.vertices]);
+    expect(cage.vertices).toHaveLength(16);
+    expect(cage.creases).toHaveLength(8);
+    expect(cage.creases!.flat().every(i=>i < 8)).toBe(true);
+    expect(cage.faces).toHaveLength(14);
+    expect(faceIds).toEqual(Array.from({length:12},(_,i)=>i+2));
+    expect(result.secondMap).toEqual({vertices:[4,5,6,7],faces:[1]});
+    for (const z of [2,4]) {
+      expect(cage.vertices.filter(p=>p[2]===z)).toHaveLength(4);
+      for (const [x,y] of a.cage.vertices) expect(cage.vertices).toContainEqual([x,y,z]);
+    }
+    const directed = cage.faces.flatMap(f => f.map((v,i) => [v,f[(i+1)%f.length]]));
+    for (const [v,w] of directed) expect(directed.filter(([x,y]) => x===w && y===v)).toHaveLength(1);
+    expect(JSON.stringify([a,b])).toBe(initial);
+  });
+
+  it("builds compact detached open strips with reversed winding and nonparallel rails", () => {
+    const a = sample("a",0), b = sample("b",4);
+    a.edges = b.edges = [[0,1],[1,2]];
+    b.cage.materialId = "glass";
+    b.cage.vertices[1] = [4,0,4];
+    b.cage.vertices[2] = [4,2,4];
+    const result = bridgeSubDCages(a,b,{segments:4,straightness:100,join:false});
+    expect(result.replaceId).toBeNull();
+    expect(result.removeIds).toEqual([]);
+    expect(result.cage.materialId).toBe("titanium");
+    expect(result.cage.vertices).toHaveLength(15);
+    expect(result.cage.faces).toHaveLength(8);
+    expect(result.cage.faces.flat().every(i=>i>=0 && i<15)).toBe(true);
+    expect(result.cage.creases).toBeUndefined();
+    for (const z of [1,2,3]) expect(result.cage.vertices).toContainEqual([2+z*.5,0,z]);
+    for (const [input,map] of [[a,result.firstMap],[b,result.secondMap]] as const) {
+      expect(map.vertices[3]).toBe(-1);
+      for (const i of [0,1,2]) expect(result.cage.vertices[map.vertices[i]]).toEqual(input.cage.vertices[i]);
+    }
+  });
+
+  it("preserves finite authored edge weights and keeps straight connectors smooth", () => {
+    const a = sample("a",0,true), b = sample("b",4);
+    a.edges = b.edges = [[0,1]];
+    b.cage.vertices.push([4,0,4],[4,2,4]);
+    b.cage.faces.push([1,4,5,2]);
+    b.cage.softCreases = [[2,1,.75,3]];
+    const result = bridgeSubDCages(a,b,{segments:2,straightness:100,join:true});
+    expect(result.cage.softCreases).toEqual([[6,5,.75,3]]);
+    expect(result.cage.creases).toEqual([[0,1],[4,5]]);
+    expect(result.cage.vertices).toHaveLength(12);
+  });
+
+  it("rejects unspecified or curved transitions, fractional and excessive segment counts", () => {
+    const a=sample("a",0,true), b=sample("b",1);
+    for (const segments of [0,-1,.5,NaN,Infinity,1025]) {
+      expect(()=>bridgeSubDCages(a,b,{segments,join:true,straightness:100})).toThrow();
+    }
+    for (const straightness of [undefined,0,1,99,101,NaN,Infinity]) {
+      expect(()=>bridgeSubDCages(a,b,{segments:2,join:true,straightness})).toThrow(/Straightness/);
+    }
+    expect(bridgeSubDCages(a,b,{...joined,straightness:100})).toEqual(bridgeSubDCages(a,b,joined));
+  });
+});

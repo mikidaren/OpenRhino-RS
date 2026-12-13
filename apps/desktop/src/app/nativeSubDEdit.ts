@@ -122,12 +122,21 @@ export async function stageNativeSubDEdit(
       return { ok:false, message:"Bridge: use Join=Yes or Join=No." };
     if (!join && (grouped.size !== 2 || findOptString(options, ["Crease"]) !== undefined))
       return { ok:false, message:"Bridge: Join=No needs two distinct SubDs. Omit Crease for a stand-alone bridge." };
+    const count = option(["Segments"], "1");
+    const segments = Number(count);
+    const straight = findOptString(options, ["Straightness"]);
+    if (!/^[1-9]\d*(?:\.0+)?$/.test(count) || !Number.isSafeInteger(segments))
+      return { ok:false, message:"Bridge: Segments must be a positive integer." };
+    if (segments > 1 || straight !== undefined) {
+      if (grouped.size !== 2 || !/^100(?:\.0+)?%?$/.test(straight ?? ""))
+        return { ok:false, message:"Bridge: for multiple segments select two distinct SubDs and set Straightness=100. Curved transitions are not supported." };
+    }
     const crease = option(["Crease"], "");
-    if (grouped.size < 1 || grouped.size > 2 || !/^1(?:\.0+)?$/.test(option(["Segments"], "1")) ||
-        Object.keys(options).some(k => !/^(segments|join|crease)$/i.test(k)) ||
+    if (grouped.size < 1 || grouped.size > 2 ||
+        Object.keys(options).some(k => !/^(segments|join|crease|straightness)$/i.test(k)) ||
         (findOptString(options, ["Crease"]) !== undefined &&
           (grouped.size !== 2 || !["yes","true","1","no","false","0"].includes(crease)))) {
-      return { ok:false, message:"Bridge: select two equal naked chains on one or two SubDs. Segments=1. Crease requires Join=Yes between objects." };
+      return { ok:false, message:"Bridge: select two equal naked chains on one or two SubDs. Crease requires Join=Yes between objects." };
     }
     if (grouped.size === 2) {
       const [firstId, secondId] = [...grouped.keys()];
@@ -152,7 +161,8 @@ export async function stageNativeSubDEdit(
       });
       const { bridgeSubDCages } = await import("../core/geometry/subdBridgeCages");
       const result = bridgeSubDCages(first,second,{
-        segments:1, join, crease:crease ? ["yes","true","1"].includes(crease) : undefined,
+        segments, join, straightness:straight === undefined ? undefined : 100,
+        crease:crease ? ["yes","true","1"].includes(crease) : undefined,
       });
       if (result.replaceId === null) {
         // Copy only object-level appearance, never vertex arrays from another topology.
