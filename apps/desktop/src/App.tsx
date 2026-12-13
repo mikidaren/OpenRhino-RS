@@ -4653,6 +4653,30 @@ export default function App() {
         if (name.toLowerCase()==="enter" && advanceEdgeFilter()) return;
         cancelEdgeFilter();
       }
+      if (name==="Split") {
+        const request=selectedMeshIdsRef.current.length===1 ? captureMeshTargets(readMeshScope()) : null;
+        const zh=rhinoOptionsRef.current.appearance.language==="zh-CN";
+        if (!request) {
+          log("error",zh ? "Split：请只选一个未锁定、可见且无关联的独立网格。" :
+            "Split: select one visible, unlocked standalone document mesh without links.");
+          return;
+        }
+        try {
+          const units=rhinoOptionsRef.current.units;
+          const {splitPatch,splitPlane}=await import("./app/rhino/splitMesh");
+          const live=readMeshScope();
+          if (!request.matches(live) || units!==rhinoOptionsRef.current.units) throw Error("Document changed. Select again.");
+          const ids=[uid("mesh"),uid("mesh")];
+          if (live.previews.some(m=>ids.includes(m.id)) || ids.some(id=>live.blocked.has(id))) throw Error("Invalid result ID.");
+          commit(splitPatch(request.picked[0],splitPlane(parsed.rawArgs,units),live.sceneMeshes,live.archPropsMap,ids));
+          lastCreatedIdsRef.current=ids;
+          log("result",zh ? "Split：已生成两个开口网格，未补盖。可测面积，不可用作实体体积。" :
+            "Split: two open meshes, no caps. Measure surface area, not solid volume.");
+        } catch(error) {
+          log("error","Split: "+(error instanceof Error ? error.message : String(error)));
+        }
+        return;
+      }
       if (name==="SelSubDEdges") {
         if (subDPostSelectRef.current || interactiveSession || selectedCurveIdsRef.current.length) {
           log("info","SelSubDEdges: finish other tools and preselect only SubDs."); return;
