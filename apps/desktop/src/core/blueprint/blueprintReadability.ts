@@ -102,7 +102,8 @@ const TITLES: Record<string, BilingualText> = {
   "curve.nurbs_points": { en: "Interpolate Points", zh: "点插值曲线" },
   "curve.fillet_corners": { en: "Fillet Curve", zh: "曲线圆角" },
   "curve.sub_curve": { en: "Subset Curve", zh: "截取曲线" },
-  "curve.offset_normal": { en: "Offset Curve", zh: "偏移曲线" },
+  "curve.offset_normal": { en: "Offset Normal (experimental)", zh: "法向偏移曲线（实验）" },
+  "curve.offset_2d_miter": { en: "Offset Curve (XY Miter)", zh: "偏移曲线（XY 平面尖角）" },
   "solid.box": { en: "Box", zh: "长方体" },
   "solid.cylinder": { en: "Cylinder", zh: "圆柱" },
   "solid.sphere": { en: "Sphere", zh: "球体" },
@@ -163,7 +164,7 @@ const TITLES: Record<string, BilingualText> = {
   "nurbs.sweep2": { en: "Sweep 2 Rails", zh: "双轨扫掠" },
   "nurbs.extrude": { en: "Extrude Surface", zh: "挤出曲面" },
   "nurbs.revolve": { en: "Revolve Surface", zh: "旋转曲面" },
-  "nurbs.offset_curve": { en: "Offset Curve", zh: "偏移曲线" },
+  "nurbs.offset_curve": { en: "NURBS Offset Curve", zh: "NURBS 偏移曲线" },
   "nurbs.rebuild_curve": { en: "Rebuild Curve", zh: "重构曲线" },
   "output.viewport": { en: "Preview Geometry", zh: "预览几何" },
   "output.curve_preview": { en: "Preview Curve", zh: "预览曲线" },
@@ -172,6 +173,7 @@ const TITLES: Record<string, BilingualText> = {
 };
 
 const SUBTITLES: Record<string, BilingualText> = {
+  "curve.offset_normal": { en: "Experimental · Web/Rust results differ", zh: "实验 · Web 与 Rust 跨端结果不同" },
   "event.on_build": { en: "Exec entry · fires the build chain", zh: "执行入口 · 触发构建链" },
   "input.float_slider": { en: "Number parameter · drag to tune", zh: "数值参数 · 拖动调节" },
   "input.int_slider": { en: "Integer parameter · drag to tune", zh: "整数参数 · 拖动调节" },
@@ -1318,4 +1320,19 @@ export function buildConnectedPinIndex(
     outs.add(w.from_pin);
   }
   return { inputsByNodeId, outputsByNodeId };
+}
+
+// Search order is presentation-only: never remap a saved kind or a GH alias.
+export function prioritizePlanarOffset(specs: NodeSpec[], query: string): NodeSpec[] {
+  if (query !== "偏移曲线" && query !== "offset curve") return specs;
+  const i = specs.findIndex(s => s.kind === "curve.offset_2d_miter");
+  return i > 0 ? [specs[i], ...specs.slice(0, i), ...specs.slice(i + 1)] : specs;
+}
+
+export function offsetMenuTitle(spec: NodeSpec, language: BlueprintLanguage): string {
+  if (spec.kind === "curve.offset_normal") {
+    return language === "zh-CN" ? "法向偏移曲线 · 实验，跨端不同" : "Offset Normal · experimental, Web/Rust differ";
+  }
+  return spec.kind === "curve.offset_2d_miter" || spec.kind === "nurbs.offset_curve"
+    ? readableTitleForKind(spec.kind, language) : spec.title;
 }
