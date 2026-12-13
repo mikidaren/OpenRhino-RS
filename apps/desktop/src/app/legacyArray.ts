@@ -1,0 +1,66 @@
+import type { ArchObjectProps, CurveData, TriMeshData } from "../types/blueprint";
+import type { SubDCage } from "../core/geometry/subd";
+import { cloneCurve, type Pt } from "../core/geometry/math";
+import { transformMeshLocal } from "../core/geometry/localOps";
+import { translateCurve } from "../rhino/translateCurves";
+import { clone, uid } from "./sceneHelpers";
+
+const fail = (error:string) => ({ok:false as const,error});
+const decimal = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
+
+/** Legacy linear Count includes originals. Stage everything before taking one history snapshot. */
+export function stageLegacyArray(
+  options:Record<string,string>, meshes:TriMeshData[], curves:CurveData[],
+  cages:ReadonlyMap<string,SubDCage>, props:Record<string,ArchObjectProps>, existing:Set<string>,
+) {
+  if (!meshes.length && !curves.length) return fail("Select editable objects first.");
+  if (Object.keys(options).some(k=>!["Count","Step"].includes(k)))
+    return fail("Use Count and Step=x,y,z for this linear array.");
+  const count = Number(options.Count);
+  if (!decimal.test(options.Count) || !Number.isInteger(count) || count<2 || count>1000)
+    return fail("Count must be an integer from 2 to 1000, including the original.");
+  const parts = (options.Step ?? "").split(",").map(s=>s.trim());
+  if (parts.length===1) parts.push("0","0");
+  const step = parts.map(Number);
+  if (parts.length!==3 || !parts.every(s=>decimal.test(s)) ||
+      step.some(v=>!Number.isFinite(v*(count-1))) || step.every(v=>v===0))
+    return fail("Step must be a finite nonzero vector.");
+  const points = curves.reduce((n,c)=>n+c.points.length,0) + meshes.reduce((n,m)=>
+    n+m.positions.length+m.edges.length+(cages.get(m.id)?.vertices.length ?? 0),0);
+  if ((count-1)*(meshes.length+curves.length)>5000 || (count-1)*points>1_000_000)
+    return fail("Array too large. Reduce Count or the number of source objects.");
+  const addedMeshes:TriMeshData[] = [], addedCurves:CurveData[] = [];
+  const nextCages = new Map(cages), nextProps = {...props}, ids = new Set(existing);
+  const fresh = (kind:string) => {
+    let id = uid(kind);
+    while (ids.has(id)) id = uid(kind);
+    ids.add(id);
+    return id;
+  };
+  for (let i=1;i<count;i++) {
+    const translate:Pt = [step[0]*i,step[1]*i,step[2]*i];
+    for (const source of meshes) {
+      const copy = transformMeshLocal(source,{translate});
+      copy.id = fresh("mesh");
+      copy.name = source.name+"_Array_"+i;
+      addedMeshes.push(copy);
+      if (props[source.id]) nextProps[copy.id] = {...props[source.id]};
+      const cage = cages.get(source.id);
+      if (cage) {
+        const next = clone(cage);
+        next.name = copy.name;
+        next.layer = copy.layer;
+        next.color = [...copy.color];
+        next.vertices = cage.vertices.map(([x,y,z])=>[x+translate[0],y+translate[1],z+translate[2]]);
+        nextCages.set(copy.id,next);
+      }
+    }
+    for (const source of curves) {
+      const copy = translateCurve(cloneCurve(source),translate);
+      copy.id = fresh("crv");
+      copy.name = (source.name || source.kind)+"_Array_"+i;
+      addedCurves.push(copy);
+    }
+  }
+  return {ok:true as const,count,addedMeshes,addedCurves,subdCages:[...nextCages],archPropsMap:nextProps};
+}
