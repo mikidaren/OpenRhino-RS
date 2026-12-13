@@ -1113,7 +1113,7 @@ export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOp
 }
 
 /* ============================================================
- * 5. AutoCAD R2000 (AC1015) ASCII DXF exporter
+ * 5. AutoCAD R2000 ASCII / R2007 UTF-8 DXF exporter
  * ============================================================ */
 
 export interface CadExportOptions {
@@ -1221,6 +1221,7 @@ export function exportSceneToDxf(
   w.p(0, "SECTION");
   w.p(2, "HEADER");
   w.p(9, "$ACADVER");
+  const versionIndex = w.out.length + 1;
   w.p(1, "AC1015");
   w.p(9, "$INSUNITS");
   w.p(70, Math.round(num(opts.insunits, scale === 1 ? 6 : 0)));
@@ -1415,6 +1416,8 @@ export function exportSceneToDxf(
 
   w.p(0, "ENDSEC");
   w.p(0, "EOF");
+  // Downloads are UTF-8. R2007 signals that encoding; preserve R2000 for ASCII.
+  if (w.out.some(value => /[^\x00-\x7f]/.test(value))) w.out[versionIndex] = "AC1021";
   return w.out.join("\n") + "\n";
 }
 
