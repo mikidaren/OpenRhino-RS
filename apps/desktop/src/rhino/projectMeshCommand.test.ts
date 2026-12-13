@@ -1,3 +1,4 @@
+import { WORLD_FRONT_CPLANE, WORLD_RIGHT_CPLANE } from "../viewport/cplane";
 import { expect, it } from "vitest";
 import { executeGapFillR610Command as run, type GapFillR610Ctx } from "./gapFillR610";
 import { subdCageToMesh } from "../core/geometry/subd";
@@ -47,4 +48,41 @@ it("guides preselection without pretending a second selection stage is active",(
   expect(project({selectedMeshes:[]}).logs[0]).toMatch(/1 curve.*0 target.*Shift-click exactly one mesh/);
   expect(project({selectedCurves:[]}).logs[0]).toMatch(/0 curve.*1 target.*Shift-click a line/);
   expect(project({selectedMeshes:[v,v]}).logs[0]).toMatch(/2 target.*Clear selection/);
+});
+
+
+it("projects through Front, Right and an oblique translated active CPlane",()=>{
+  const s = Math.SQRT1_2;
+  type Pt = [number, number, number];
+  const cases: [typeof WORLD_FRONT_CPLANE,(p:Pt)=>Pt][] = [
+    [WORLD_FRONT_CPLANE, ([x,y,z])=>[x,-z,y]],
+    [WORLD_RIGHT_CPLANE, ([x,y,z])=>[z,x,y]],
+    [{name:"Oblique",origin:[1e12,20,3],xAxis:[1,0,-1],yAxis:[0,1,0]},
+      ([x,y,z])=>[100+(x+z)*s,200+y,300+(z-x)*s]],
+  ];
+  for(const [plane,rotate] of cases){
+    const result=project({
+      getCplane:()=>plane, options:{Direction:"CPlaneZ"},
+      selectedMeshes:[{...v,positions:v.positions.map(rotate)}],
+      selectedCurves:[{...line,points:line.points.map(p=>{
+        const [x,y,z]=rotate([p.x,p.y,p.z]);return {x,y,z};
+      })}],
+    });
+    expect(result.logs[0]).toContain("Direction=CPlaneZ");
+    const pts=result.added[0]![0]!.points;
+    for (const x of [-1,0,1]){
+      const [u,v,w]=rotate([x,0,2+Math.abs(x)]);
+      expect(pts.some(p=>Math.hypot(p.x-u,p.y-v,p.z-w)<1e-9)).toBe(true);
+    }
+  }
+});
+it("does not fall back to Top for invalid or missing active CPlane",()=>{
+  for(const getCplane of [undefined,()=>({...WORLD_FRONT_CPLANE,yAxis:WORLD_FRONT_CPLANE.xAxis})]){
+    const result=project({getCplane, options:{Direction:"CPlaneZ"}});
+    expect(result.added).toEqual([]);
+    expect(result.logs[0]).toMatch(/invalid active CPlane/);
+  }
+  expect(project({options:{Direction:"CPlaneZ",View:"Top"}}).added).toEqual([]);
+  expect(project({getCplane:()=>WORLD_FRONT_CPLANE}).added).toHaveLength(1);
+  expect(project({getCplane:()=>WORLD_FRONT_CPLANE,options:{View:"Top"}}).added).toHaveLength(1);
 });
