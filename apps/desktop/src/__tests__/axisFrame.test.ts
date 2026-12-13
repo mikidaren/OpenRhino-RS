@@ -124,6 +124,16 @@ describe("snapGumballAngle", () => {
     expect(snapGumballAngle(-91 * DEG)).toBeCloseTo(-90 * DEG, 12);
   });
 
+  it("includes both exact 3° boundaries without widening the usable snap window", () => {
+    for (let center = -360; center <= 360; center += 45) {
+      for (const side of [-1, 1]) {
+        expect(snapGumballAngle((center + side * 3) * DEG)).toBeCloseTo(center * DEG, 12);
+        const outside = (center + side * 3.000001) * DEG;
+        expect(snapGumballAngle(outside)).toBe(outside);
+      }
+    }
+  });
+
   it("leaves angles outside the snap tolerance unchanged", () => {
     expect(snapGumballAngle(36 * DEG)).toBe(36 * DEG);
   });
