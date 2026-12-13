@@ -50,4 +50,24 @@ describe("interactive direct lengths", () => {
       status: "commit", logMessage: "Copy: 1 copy placed.",
     });
   });
+  it("confirms the signed Height option relative to the source curve, not world Z=0", () => {
+    const cursor: [number, number, number] = [30, 20, 7];
+    const session = startInteractiveSession("ExtrudeCrv", {}, ["outline"], {
+      kind: "Rectangle",
+      closed: true,
+      points: [{ x: 0, y: 0, z: 2 }, { x: 6, y: 0, z: 2 }, { x: 6, y: 3, z: 2 }, { x: 0, y: 3, z: 2 }],
+    });
+    const staged = applyInteractiveTextInput(session, "Height=-150", cursor, "Default", [], "mm");
+    const ready = staged.session;
+    if (!ready) throw new Error("Expected to stage extrusion height");
+    expect(ready.canFinishWithEnter).toBe(true);
+
+    const refused = applyInteractiveTextInput(ready, "Height=oops", cursor, "Default", [], "mm");
+    expect(refused.session?.options.Height).toBe("-0.15 m");
+    const out = applyInteractiveTextInput(ready, "", cursor, "Default", [], "m");
+    const z = out.newMeshes?.[0]?.positions.map((p) => p[2]) ?? [];
+    expect(out.status).toBe("commit");
+    expect(Math.min(...z)).toBeCloseTo(1.85, 10);
+    expect(Math.max(...z)).toBeCloseTo(2, 10);
+  });
 });

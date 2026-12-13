@@ -398,7 +398,11 @@ impl<'a> Evaluator<'a> {
     }
 
     fn in_curve(&mut self, node: &NodeInstance, pin_id: &str) -> Curve {
-        match self.resolve_input(node, pin_id) {
+        Self::curve_from_pin(self.resolve_input(node, pin_id))
+    }
+
+    fn curve_from_pin(value: PinValue) -> Curve {
+        match value {
             PinValue::Curve(c) => c,
             PinValue::CurveList(mut list) => {
                 if list.is_empty() {
@@ -2964,6 +2968,37 @@ mod tests {
         let bbox = mesh.bounding_box();
         assert!((bbox.min.z - 6.0).abs() < 1e-6, "min.z {}", bbox.min.z);
         assert!((bbox.max.z - 8.0).abs() < 1e-6, "max.z {}", bbox.max.z);
+    }
+
+    #[test]
+    fn extrude_diagnoses_a_mesh_on_a_polymorphic_move_wire() {
+        let graph = BlueprintGraph {
+            version: "1.0".to_string(),
+            name: "Extrude requires a curve".to_string(),
+            description: String::new(),
+            nodes: vec![
+                node("event", "event.on_build", vec![]),
+                node(
+                    "move",
+                    "transform.move",
+                    vec![("geometry", PinValue::Geometry(make_box(2.0, 2.0, 2.0, Vec3::zero())))],
+                ),
+                node("extrude", "solid.extrude", vec![]),
+                node("vp", "output.viewport", vec![]),
+            ],
+            wires: vec![
+                wire("w1", "event", "exec", "vp", "exec"),
+                wire("w2", "move", "geometry", "extrude", "curve"),
+                wire("w3", "extrude", "geometry", "vp", "geometry"),
+            ],
+        };
+        let result = evaluate_graph(&graph);
+        assert!(result.meshes.iter().all(|mesh| mesh.positions.is_empty()));
+        assert!(result.diagnostics.iter().any(|d| {
+            d.node_id.as_deref() == Some("extrude")
+                && d.severity == "error"
+                && d.message.contains("received Geometry")
+        }));
     }
 
     #[test]

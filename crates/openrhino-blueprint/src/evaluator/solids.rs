@@ -101,7 +101,23 @@ impl<'a> Evaluator<'a> {
                 )]
             }
             "solid.extrude" => {
-                let curve = self.in_curve(node, "curve");
+                let input = self.resolve_input(node, "curve");
+                let mesh_kind = match &input {
+                    PinValue::Geometry(_) => Some("Geometry"),
+                    PinValue::GeometryList(_) => Some("GeometryList"),
+                    _ => None,
+                };
+                if let Some(kind) = mesh_kind {
+                    self.diagnose(
+                        Some(node.id.as_str()),
+                        "error",
+                        format!(
+                            "solid.extrude: expected a Curve input but received {kind} (mesh Geometry). Connect a Curve (or a Move of a Curve) instead; no geometry was produced."
+                        ),
+                    );
+                    return Some(vec![("geometry".to_string(), PinValue::Geometry(TriMesh::new("")))]);
+                }
+                let curve = Self::curve_from_pin(input);
                 let direction = self.in_vec3(node, "direction");
                 let cap = self.in_bool(node, "cap");
                 vec![(
