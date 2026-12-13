@@ -223,7 +223,7 @@ export interface Viewport3DProps {
   onOpenMmbPopup?: (pos: { x: number; y: number }) => void;
   onCursorMove?: (pos: [number, number, number]) => void;
   blockAxisDeg?: number;
-  onBeginBlockGumball?: (id:string)=>((delta:GumballTransformDelta)=>boolean|undefined)|undefined;
+  onBeginBlockGumball?: (ids:string[])=>((delta:GumballTransformDelta)=>boolean|undefined)|undefined;
   onGumballTransform?: (ids: string[], delta: GumballTransformDelta) => void;
   onGumballTransformCurves?: (ids: string[], delta: GumballTransformDelta) => void;
   onGumballModeChange?: (mode: GumballMode) => void;
@@ -1802,8 +1802,8 @@ export default function Viewport3D({
       pickedMeshes: picked,
       pickedCurves,
     });
-    if (picked.length===1 && !pickedCurves.length && !sub0) {
-      const finish=callbacksRef.current.onBeginBlockGumball?.(picked[0]!.id);
+    if (!sub0 && (picked.length || pickedCurves.length)) {
+      const finish=callbacksRef.current.onBeginBlockGumball?.([...picked,...pickedCurves].map(r=>r.id));
       if(finish) blockDrags.current.set(gumballSnapshotRef.current,finish);
     }
     /* Ctrl or Alt already held on pointer-down starts this drag in Copy mode. */

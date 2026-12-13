@@ -1,3 +1,4 @@
+import { beginBlockBatch } from "./blockBatch";
 import { describe,expect,it } from "vitest";
 import { DoubleSide,Mesh,MeshBasicMaterial,BufferGeometry,Float32BufferAttribute,Raycaster,Vector3 } from "three";
 import { serializeOpenRhinoProjectStrict,deserializeOpenRhinoProject } from "../core/projectIO";
@@ -80,5 +81,49 @@ describe("D2: whole mesh block on v2 placement",()=>{
     expect(stageBlockPlacement(fixture(),"ib",delta,new Set(["b"])).ok).toBe(false);
     for(const extra of [{scale:[1,2,3]},{scale:[-1,1,1]},{copy:true},{rotateDeg:[90,0,0]},{scaleMatrix:[1,0,0,0,1,0,0,0,2]}])
       expect(stageBlockPlacement(fixture(),"ib",{...delta,...extra} as GumballTransformDelta).ok).toBe(false);
+  });
+});
+
+describe("Gumball: several independent whole mesh blocks",()=>{
+  function setup() {
+    const {meshes,blocks,blockInstances}=fixture();
+    const ctx={session:{},revision:5,scene:{blocks,blockInstances,sceneMeshes:meshes,sceneCurves:[]},unavailable:new Set<string>()};
+    const ids=["a","b"];
+    const results:Array<Pick<typeof ctx.scene,"sceneMeshes"|"blockInstances">>=[];
+    const errors:string[]=[];
+    const finish=beginBlockBatch(ids,ctx,()=>({...ctx,ids:[...ids].reverse()}),p=>results.push(p),e=>errors.push(e));
+    return {ctx,results,errors,finish};
+  }
+  it("moves both insertions about one external pivot in one patch, without the third",()=>{
+    const {ctx,results,finish}=setup();
+    const original=structuredClone(ctx.scene);
+    expect(finish(delta)).toBe(true);
+    expect(finish(delta)).toBe(false);
+    expect(results).toHaveLength(1);
+    expect(ctx.scene).toEqual(original);
+    const patch=results[0]!;
+    expect(patch.blockInstances[0]!.insertion[0]).toBeCloseTo(5);
+    expect(patch.blockInstances[1]!.insertion[1]).toBeCloseTo(6);
+    expect(patch.blockInstances[2]).toBe(ctx.scene.blockInstances[2]);
+    expect(patch.sceneMeshes[2]).toBe(ctx.scene.sceneMeshes[2]);
+  });
+  it("leaves both untouched on second-owner failure or unsupported scale",()=>{
+    for(const mode of ["locked","stale","multi","nonuniform","negative","tilt","mixed"]){
+      const {ctx,results,errors,finish}=setup();
+      const second=ctx.scene.blockInstances[1]!;
+      const input=structuredClone(delta);
+      if(mode==="locked") ctx.unavailable.add("b");
+      if(mode==="stale") second.insertion[1]+=1;
+      if(mode==="multi") {second.objectIds.push("c");ctx.scene.blockInstances.pop();}
+      if(mode==="nonuniform") input.scale=[1,2,1];
+      if(mode==="negative") input.scale=[-1,-1,-1];
+      if(mode==="tilt") input.rotateDeg[0]=10;
+      if(mode==="mixed") ctx.scene.blockInstances.splice(1,1);
+      const original=structuredClone(ctx.scene);
+      expect(finish(input)).toBe(false);
+      expect(errors).toHaveLength(1);
+      expect(results).toHaveLength(0);
+      expect(ctx.scene).toEqual(original);
+    }
   });
 });
