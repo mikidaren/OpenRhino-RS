@@ -1026,12 +1026,12 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "ExportSVG", aliases: ["ExportSvg"], category: "File",
-    summary: "Export a 2D top-projection drawing as SVG",
+    summary: "Export all visible document geometry as a top-view SVG (includes locked objects; no previews or annotations)",
     prompt: "ExportSVG — choose a .svg destination",
   }),
   c({
     name: "ExportPDF", aliases: ["ExportPdf"], category: "File",
-    summary: "Export a 2D top-projection vector PDF drawing",
+    summary: "Export all visible document geometry as a top-view PDF (includes locked objects; no previews or annotations)",
     prompt: "ExportPDF — choose a .pdf destination",
   }),
   c({

@@ -48,8 +48,8 @@ interface MenuItemSpec {
 }
 
 const topProjectionHint = {
-  en: "World XY top view, scaled to fit the page. Annotations are excluded.",
-  zh: "世界 XY 俯视图，等比适配页面，不含标注。",
+  en: "World XY top view, scaled to fit the page. All visible document geometry, including locked objects, regardless of selection. No previews or annotations.",
+  zh: "世界 XY 俯视图，等比适配页面，导出全部可见正式几何（含锁定对象），不受选择影响，不含预览或标注。",
 };
 
 const modelDxfUnits = {
