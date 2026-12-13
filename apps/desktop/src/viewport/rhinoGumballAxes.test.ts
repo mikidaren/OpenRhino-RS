@@ -1,0 +1,33 @@
+import { expect,it } from "vitest";
+import { Object3D,Scene,Vector2,OrthographicCamera,PerspectiveCamera } from "three";
+import { RhinoGumball } from "./rhinoGumball";
+
+function probe(camera:OrthographicCamera|PerspectiveCamera,extrude=false){
+  camera.lookAt(0,0,0);
+  camera.updateMatrixWorld(true);
+  const g=new RhinoGumball({
+    scene:new Scene(),domElement:new EventTarget() as HTMLElement,pivot:new Object3D(),
+    getCamera:()=>camera,toNdc:(x,y)=>new Vector2(x/400,-y/300),isCopy:()=>false,
+  });
+  g.setEnabled(true);g.setCanExtrude(extrude);g.update(camera);
+  return g;
+}
+it("exposes the two visible shafts in Top/Front/Right after switching cameras",()=>{
+  for(const [x,y,z,h,v] of [[0,0,1000,0,1],[0,-1000,0,0,2],[1000,0,0,1,2]] as const){
+    const camera=new OrthographicCamera(-400,400,300,-300,.1,5000);
+    camera.position.set(x,y,z);
+    if(!z) camera.up.set(0,0,1);
+    const g=probe(camera);
+    for(const d of [32,44,53,68]){
+      expect(g.pick(d,0)).toMatchObject({kind:"move",axisIndex:h});
+      expect(g.pick(0,-d)).toMatchObject({kind:"move",axisIndex:v});
+    }
+    if (!y) expect(g.pick(32,-32)?.kind, String([x,y,z])).toBe("plane");
+    expect(g.pick(27,-48)?.kind).toBe("rotate");
+    const perspective=new PerspectiveCamera(50,4/3,.1,5000);
+    perspective.position.z=1000;
+    g.update(perspective);
+    g.update(camera);
+    expect(g.pick(0,-44)?.kind).toBe("move");
+  }
+});
