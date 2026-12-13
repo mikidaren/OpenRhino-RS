@@ -1,3 +1,4 @@
+import { beginBlockGumball } from "./app/blockGumball";
 import { useSubDEdgeFilter } from "./app/useSubDEdgeFilter";
 import { useRevolveSubD, revolveFields } from "./rhino/useRevolveSubD";
 import { applyFilletEdit, beginFillet } from "./rhino/filletCommand";
@@ -829,6 +830,8 @@ export default function App() {
   const namedCplanesRef = useRef<Record<string, CPlaneState>>(namedCplanes);
   namedCplanesRef.current = namedCplanes;
   const blockInstancesRef = useRef<BlockInstance[]>([]);
+  const blockSession = useRef({});
+  const blockRevision = useRef(0);
   const blockObjectMapRef = useRef<Map<string, string>>(new Map());
   const historyLinksRef = useRef<Map<string, string>>(new Map());
   const previousSelectionRef = useRef<{ meshes: string[]; curves: string[] }>({ meshes: [], curves: [] });
@@ -1047,6 +1050,7 @@ export default function App() {
       sceneLights?: SceneLight[];
     };
     const owners = blockMemberIndex(s.blockInstances ?? []);
+    blockRevision.current++;
     historyLinksRef.current = new Map(s.historyLinks ?? []);
     changeGraph(s.graph);
     groupsRef.current = s.groups ?? [];
@@ -1101,7 +1105,13 @@ export default function App() {
 
   const commit = useCallback(
     (patch: Partial<DocSnapshot>, record = true) => {
+      const nextOwners = patch.blockInstances && blockMemberIndex(patch.blockInstances);
       if (record) pushHistory();
+      blockRevision.current++;
+      if (patch.blockInstances && nextOwners) {
+        blockInstancesRef.current = patch.blockInstances;
+        blockObjectMapRef.current = nextOwners;
+      }
       if (patch.subdCages !== undefined) subdCagesRef.current = new Map(patch.subdCages);
       if (patch.graph !== undefined) {
         changeGraph(patch.graph);
@@ -4084,6 +4094,7 @@ export default function App() {
       lastNonEnterCommandRef.current = null;
       clipboardBlockLinksRef.current = [];
       softCreaseAbort.current?.abort();
+      blockSession.current = {};
       referenceEpochRef.current += 1;
       replaceReferenceImages(p.referenceImages ?? []);
       subdCagesRef.current = new Map((p.subdCages ?? []).map(({ meshId, cage }) => [meshId, cage]));
@@ -10284,6 +10295,24 @@ export default function App() {
     [],
   );
 
+  const startBlockGumball = useCallback((id:string)=>{
+    if(groupEditCtxRef.current || !blockInstancesRef.current.length) return;
+    const context=()=>({
+      session:blockSession.current, revision:blockRevision.current,
+      scene:{blocks:blocksRef.current, blockInstances:blockInstancesRef.current,
+        sceneMeshes:sceneMeshesRef.current, sceneCurves:sceneCurvesRef.current},
+      unavailable:new Set([...lockedMeshIdsRef.current,...hiddenMeshIdsRef.current,
+        ...deletedMeshIdsRef.current,...subdCagesRef.current.keys()]),
+    });
+    return beginBlockGumball(id,context(),()=>groupEditCtxRef.current ||
+      selectedMeshIdsRef.current.length!==1 || selectedMeshIdsRef.current[0]!==id ||
+      selectedCurveIdsRef.current.length ? null : context(),patch=>{
+        commit(patch);
+        lastCreatedIdsRef.current=[id];
+        log("result","Gumball: transformed one block instance (Ctrl+Z to undo).");
+      },error=>log("error","Gumball: "+error));
+  },[commit,log]);
+
   const applyGumballTransform = useCallback(
     (ids: string[], delta: GumballTransformDelta) => {
       const locked = new Set(lockedMeshIdsRef.current);
@@ -11656,6 +11685,7 @@ export default function App() {
               onRepeatLastCommand={edgeFilter.session ? () => advanceEdgeFilter() : revolveUI.active ? revolveUI.advance : knifeUI.active ? knifeUI.advance : matchUI.active ? matchUI.advance : handleRepeatLastFromViewport}
               onOpenMmbPopup={handleOpenMmb}
               onCursorMove={setCursorPos}
+              onBeginBlockGumball={startBlockGumball}
               onGumballTransform={handleGumballTransform}
               onGumballTransformCurves={handleGumballTransformCurves}
               onGumballModeChange={handleGumballModeChange}

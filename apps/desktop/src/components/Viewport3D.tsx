@@ -222,6 +222,7 @@ export interface Viewport3DProps {
   onRepeatLastCommand?: () => void;
   onOpenMmbPopup?: (pos: { x: number; y: number }) => void;
   onCursorMove?: (pos: [number, number, number]) => void;
+  onBeginBlockGumball?: (id:string)=>((delta:GumballTransformDelta)=>boolean|undefined)|undefined;
   onGumballTransform?: (ids: string[], delta: GumballTransformDelta) => void;
   onGumballTransformCurves?: (ids: string[], delta: GumballTransformDelta) => void;
   onGumballModeChange?: (mode: GumballMode) => void;
@@ -356,6 +357,7 @@ export default function Viewport3D({
   onRepeatLastCommand,
   onOpenMmbPopup,
   onCursorMove,
+  onBeginBlockGumball,
   onGumballTransform,
   onGumballTransformCurves,
   onGumballModeChange,
@@ -654,6 +656,7 @@ export default function Viewport3D({
     onRepeatLastCommand,
     onOpenMmbPopup,
     onCursorMove,
+    onBeginBlockGumball,
     onGumballTransform,
     onGumballTransformCurves,
     onGumballModeChange,
@@ -683,6 +686,7 @@ export default function Viewport3D({
     onRepeatLastCommand,
     onOpenMmbPopup,
     onCursorMove,
+    onBeginBlockGumball,
     onGumballTransform,
     onGumballTransformCurves,
     onGumballModeChange,
@@ -727,6 +731,7 @@ export default function Viewport3D({
   } | null>(null);
   /* Worker-spec alias: both names point at the same cached hover pick. */
   const lastHoverPickRef = lastComputedPickRef;
+  const blockDrags = useRef(new WeakMap<GumballSnapshot,(delta:GumballTransformDelta)=>boolean|undefined>());
   const gumballSnapshotRef = useRef<GumballSnapshot | null>(null);
   /* Center-handle pivot relocation: custom pivot per selection, no geometry. */
   const customGumballPivotRef = useRef<{ ids: string; position: THREE.Vector3 } | null>(null);
@@ -1793,6 +1798,10 @@ export default function Viewport3D({
       pickedMeshes: picked,
       pickedCurves,
     });
+    if (picked.length===1 && !pickedCurves.length && !sub0) {
+      const finish=callbacksRef.current.onBeginBlockGumball?.(picked[0]!.id);
+      if(finish) blockDrags.current.set(gumballSnapshotRef.current,finish);
+    }
     /* Ctrl or Alt already held on pointer-down starts this drag in Copy mode. */
     setGumballCopy(ctrlDown || altKeyHeldRef.current || ctrlKeyHeldRef.current);
   }
@@ -1857,6 +1866,16 @@ export default function Viewport3D({
       return;
     }
     setGumballCopy(false);
+    const blockResult = !delta.copy ? blockDrags.current.get(snap)?.(delta) : undefined;
+    if (blockResult!==undefined) {
+      if (!blockResult) {
+        pivot.position.copy(snap.startPos);
+        pivot.quaternion.copy(snap.startQuat);
+        pivot.scale.copy(snap.startScale);
+        applyGumballDeltaToOriginals(pivot,snap,true);
+      }
+      return;
+    }
     if (snap.selectedIds.length > 0) {
       callbacksRef.current.onGumballTransform?.(snap.selectedIds, delta);
     }
