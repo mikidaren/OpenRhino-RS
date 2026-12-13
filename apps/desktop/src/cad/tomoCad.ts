@@ -686,6 +686,8 @@ function xformInsert(p: P3, insertion: P3, scale: P3, rotDeg: number, base: P3):
   return [insertion[0] + dx * ca - dy * sa, insertion[1] + dx * sa + dy * ca, insertion[2] + dz];
 }
 
+const MAX_INSERT_DEPTH = 8;
+
 function expandInserts(entities: CadEntity[], blocks: Record<string, CadBlock>, depth: number, warnings: string[]): CadEntity[] {
   const out: CadEntity[] = [];
   for (const e of entities) {
@@ -693,8 +695,8 @@ function expandInserts(entities: CadEntity[], blocks: Record<string, CadBlock>, 
       out.push(e);
       continue;
     }
-    if (depth > 8) {
-      warnings.push(`INSERT depth guard (>8) reached for block ${e.blockName ?? "?"}.`);
+    if (depth > MAX_INSERT_DEPTH) {
+      warnings.push(`INSERT depth guard (>${MAX_INSERT_DEPTH}) reached for block ${e.blockName ?? "?"}.`);
       continue;
     }
     const block = e.blockName ? blocks[e.blockName] : undefined;
@@ -778,8 +780,7 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
   const entities = parseEntitiesFromTokens(entitiesSection);
 
   const entityBreakdown: Record<string, number> = {};
-  for (const e of entities) {
-    entityBreakdown[e.kind] = (entityBreakdown[e.kind] ?? 0) + 1;
+  function registerLayer(e: CadEntity, count: number) {
     let layer = layerMap.get(e.layer);
     if (!layer) {
       const rgb = e.truecolor !== undefined ? trueColorToRgb(e.truecolor) : aciToRgb(7);
@@ -797,7 +798,29 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
       layerMap.set(e.layer, layer);
       warnings.push(`Layer "${e.layer}" was not declared in TABLES; registered with default ACI 7.`);
     }
-    layer.entityCount++;
+    layer.entityCount += count;
+  }
+
+  // The picker filters expanded leaf layers, not INSERT names. Count references
+  // per depth without building transformed geometry or visiting unused blocks.
+  let refs = new Map<string, number>();
+  function countReference(target: Map<string, number>, e: CadEntity, copies: number) {
+    if (e.blockName) target.set(e.blockName, (target.get(e.blockName) ?? 0) + copies);
+  }
+  for (const e of entities) {
+    entityBreakdown[e.kind] = (entityBreakdown[e.kind] ?? 0) + 1;
+    registerLayer(e, e.kind === "INSERT" ? 0 : 1);
+    if (e.kind === "INSERT") countReference(refs, e, 1);
+  }
+  for (let depth = 0; refs.size && depth <= MAX_INSERT_DEPTH; depth++) {
+    const next = new Map<string, number>();
+    for (const [name, copies] of refs) {
+      for (const e of blocks[name]?.entities ?? []) {
+        if (e.kind === "INSERT") countReference(next, e, copies);
+        else registerLayer(e, copies);
+      }
+    }
+    refs = next;
   }
 
   const bounds = computeBounds(entities);
