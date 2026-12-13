@@ -859,8 +859,13 @@ export function computeInteractivePreview(
     case "Move": case "Copy": {
       if (!p0) break;
       const base = p0;
-      for (const m of targetMeshes(session, allMeshes)) {
-        out.meshes.push(previewGhostMesh(transformMeshLocal(m, { translate: sub(cursor, base) })));
+      const translate = sub(cursor, base);
+      if (session.componentMove) {
+        out.meshes.push(...session.componentMove.preview(translate).map(previewGhostMesh));
+      } else {
+        for (const m of targetMeshes(session, allMeshes)) {
+          out.meshes.push(previewGhostMesh(transformMeshLocal(m, { translate })));
+        }
       }
       guide(base, cursor);
       labelAt(`L ${fmt(dist(base, cursor))} ∠ ${fmt(angleDeg(sub(cursor, base)))}°`, cursor);

@@ -3007,9 +3007,15 @@ export default function App() {
 
   const applyInteractiveOutcome = useCallback(
     (outcome: SessionStepOutcome) => {
+      const componentMove = interactiveSessionRef.current?.componentMove;
       const commandName = interactiveSessionRef.current?.commandName ?? "Command";
       interactiveSessionRef.current = outcome.session;
       setInteractiveSession(outcome.session);
+      if (componentMove && outcome.transformAction) {
+        const action = outcome.transformAction;
+        if (action.kind === "move" && action.translate) componentMove.finish(action.translate);
+        return;
+      }
       if (outcome.logMessage) {
         log(outcome.status === "commit" ? "result" : "info", outcome.logMessage);
       }
@@ -3306,8 +3312,10 @@ export default function App() {
       options: Record<string, string>,
       targetIds: string[],
       sourceCurve?: CurveData | null,
+      componentMove?: InteractiveSessionState["componentMove"],
     ) => {
       const session = startInteractiveSession(commandName, options, targetIds, sourceCurve ?? null);
+      if (componentMove) session.componentMove = componentMove;
       // Never inherit the previous command's hover direction on an elevated floor.
       if (session.commandName === "ExtrudeCrv" && session.pickConstraint.kind === "height") {
         hoverPointRef.current = [...session.pickConstraint.basePoint];
@@ -4306,6 +4314,26 @@ export default function App() {
           return;
         }
       }
+      if (name === "Move" && !parsed.hasExplicitArgs && nativeSubDSelectionRef.current.length) {
+        const inputs = () => {
+          const scene = sceneMeshesRef.current;
+          const blocked = new Set([...lockedMeshIdsRef.current,...hiddenMeshIdsRef.current,...deletedMeshIdsRef.current]);
+          return { scene, cages: subdCagesRef.current, picks: nativeSubDSelectionRef.current,
+            eligible: new Set(scene.map(m => m.id).filter(id => !blocked.has(id))) };
+        };
+        const start = inputs();
+        const { prepareComponentMove } = await import("./app/subdComponentMove");
+        if (start.picks !== nativeSubDSelectionRef.current || start.cages !== subdCagesRef.current) return;
+        const plan = prepareComponentMove(start, inputs, (sceneMeshes, cages, count) => {
+          commit({ sceneMeshes, subdCages: [...cages] });
+          syncNativeSubDSelection([]);
+          lastInteractiveCommitAtRef.current = performance.now();
+          log("result", `Move: moved ${count} SubD control vertices.`);
+        }, message => log("info", "Move: " + message));
+        if (!plan.ok) { log("info", "Move: " + plan.message); return; }
+        beginInteractiveSession(name, { ...options }, plan.ids, null, plan.move);
+        return;
+      }
       const hasNativeSelection=nativeSubDSelectionRef.current.length>0;
       const selectedAnyCage=selectedMeshIdsRef.current.some(id=>subdCagesRef.current.has(id));
       if (name === "ToNURBS" || name === "Knife") {
@@ -4350,7 +4378,7 @@ export default function App() {
                 if (softCreaseAbort.current === controller) softCreaseAbort.current = null;
               }
             })()
-            : await stageNativeSubDEdit(name, options, entries, source);
+            : await stageNativeSubDEdit(name, options, entries, source, snapshot);
           if (!edit || controller?.signal.aborted) return;
           if (controller && (snapshot !== sceneMeshesRef.current || source.size !== original.size ||
               [...original].some(([id,cage]) => source.get(id) !== cage) ||
@@ -10517,6 +10545,10 @@ export default function App() {
 
   const handleEscape = useCallback(() => {
     if (finishChain("cancel")) return;
+    if (interactiveSessionRef.current?.componentMove) {
+      cancelInteractiveSession();
+      return;
+    }
     if (subDPostSelectRef.current || nativeSubDSelectionRef.current.length) {
       stopSubDPostSelect();syncNativeSubDSelection([]);return;
     }
