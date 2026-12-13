@@ -282,6 +282,7 @@ import { SubDRegionSession } from "./app/subdRegionSession";
 import { blockMemberIndex } from "./core/projectRelations";
 import { invertSubObjects } from "./app/invertSubObjects";
 import { SubDChainSession } from "./app/subdChainSession";
+import { dxfScope, selectedOption } from "./app/dxfScope";
 import { hasNativeFillOptions, isNativeSubDEdit, isSoftCreaseEdit, stageNativeSubDEdit } from "./app/nativeSubDEdit";
 const ShortcutsPanel = lazy(() => import("./app/ShortcutsPanel"));
 import { fillCurveSlot } from "./core/blueprint/fillCurveSlot";
@@ -3546,13 +3547,21 @@ export default function App() {
         | "svg"
         | "pdf"
         | "3dm",
+      dxfMode: "auto"|"selected"|"all" = "auto",
     ) => {
-      const all = allMeshesNow();
+      const scope = kind === "dxf" ? dxfScope(sceneMeshesRef.current, sceneCurvesRef.current,
+        deletedMeshIdsRef.current, selectedMeshIdsRef.current, selectedCurveIdsRef.current,
+        dxfMode, hiddenMeshIdsRef.current, lockedMeshIdsRef.current) : undefined;
+      if (scope === null) { log("error", "ExportDXF: no selected document geometry. Bake previews first."); return; }
+      if (scope && !scope.meshes.length && !scope.curves.length) {
+        log("error", "ExportDXF: no document geometry. Bake previews first."); return;
+      }
+      const all = scope ? [] : allMeshesNow();
       const hidden = new Set(hiddenMeshIdsRef.current);
       const visible = all.filter((m) => !hidden.has(m.id));
-      const selected = resolveSelected();
-      const meshes = selected.length > 0 ? selected : visible.length > 0 ? visible : all;
-      const curves = [...(resultRef.current?.curves ?? []), ...sceneCurvesRef.current];
+      const selected = scope ? [] : resolveSelected();
+      const meshes = scope?.meshes ?? (selected.length > 0 ? selected : visible.length > 0 ? visible : all);
+      const curves = scope?.curves ?? [...(resultRef.current?.curves ?? []), ...sceneCurvesRef.current];
       if (meshes.length === 0 && curves.length === 0) {
         log("error", `Export${kind.toUpperCase()}: no geometry yet — create objects or compile the blueprint first.`);
         return;
@@ -3597,7 +3606,7 @@ export default function App() {
         log(
           "result",
           `Exported ${kind.toUpperCase()} → ${path} (${meshes.length} mesh(es), ${curves.length} curve(s)` +
-            `${selected.length > 0 ? ", selection only" : ""}).`,
+            `${scope ? (scope.selectedOnly ? ", document selection only" : ", document only, no previews") : selected.length > 0 ? ", selection only" : ""}).`,
         );
       } catch (e) {
         log("error", `Export ${kind.toUpperCase()} failed: ${e instanceof Error ? e.message : String(e)}`);
@@ -3795,10 +3804,15 @@ export default function App() {
 
   const handleExportCad = useCallback(
     (selectedOnly = false) => {
+      const scope = dxfScope(sceneMeshesRef.current, sceneCurvesRef.current, deletedMeshIdsRef.current,
+        selectedMeshIdsRef.current, selectedCurveIdsRef.current, selectedOnly ? "selected" : "all");
+      if (!scope || (!scope.meshes.length && !scope.curves.length && !annotationsRef.current.length)) {
+        log("error", "ExportCAD: no matching document geometry. Bake previews first."); return;
+      }
       const dxf = exportSceneToDxf(
         {
-          curves: [...(resultRef.current?.curves ?? []), ...sceneCurvesRef.current],
-          meshes: allMeshesNow(),
+          curves: scope.curves,
+          meshes: scope.meshes,
           annotations: annotationsRef.current,
           layers: layersRef.current.map((l) => ({ name: l.name, color: l.color })),
         },
@@ -3815,9 +3829,9 @@ export default function App() {
       anchor.download = "tomo3d-export.dxf";
       anchor.click();
       URL.revokeObjectURL(url);
-      log("result", `ExportCAD: exported DXF (${dxf.length} bytes).`);
+      log("result", `ExportCAD: exported ${selectedOnly ? "document selection" : "document without previews"} DXF (${dxf.length} bytes).`);
     },
-    [allMeshesNow, log],
+    [log],
   );
 
   const handleIsolateLayer = useCallback(
@@ -7083,7 +7097,9 @@ export default function App() {
         return;
       }
       if (name === "ExportDXF") {
-        await doExport("dxf");
+        const mode = selectedOption(findOptString(options, ["SelectedOnly"]), "auto");
+        if (!mode) { log("error","ExportDXF: use SelectedOnly=Yes or No."); return; }
+        await doExport("dxf", mode);
         return;
       }
       if (name === "ExportGLTF") {
@@ -7280,7 +7296,9 @@ export default function App() {
         return;
       }
       if (name === "ExportCAD") {
-        handleExportCad(Boolean(options.SelectedOnly === "Yes" || options.SelectedOnly === "true"));
+        const mode = selectedOption(findOptString(options, ["SelectedOnly"]), "all");
+        if (!mode) { log("error","ExportCAD: use SelectedOnly=Yes or No."); return; }
+        handleExportCad(mode === "selected");
         return;
       }
       if (name === "LayIso") {
