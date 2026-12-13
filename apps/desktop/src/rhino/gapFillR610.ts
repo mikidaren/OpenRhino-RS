@@ -2631,8 +2631,15 @@ function handleSweep2(c: NormCtx): true {
   return done(c, "result", `Sweep2: swept “${(curves[2] as CurveData).name ?? "profile"}” between rails “${(curves[0] as CurveData).name ?? "rail 1"}” and “${(curves[1] as CurveData).name ?? "rail 2"}” (shape interpolated along both).`);
 }
 function handleTrimCmd(c: NormCtx): true {
-  const m = needMesh(c, "Trim");
-  if (!m) return true;
+  // Unlike a read-only query, a destructive plane cut has no implicit target.
+  const ids = c.selectedMeshIds();
+  const candidates = ids.length === 1 ? c.meshes().filter(m => m.id === ids[0]) : [];
+  const m = candidates[0];
+  if (!m || candidates.length !== 1 || c.selectedCurveIds().length || c.selectedCurves().length ||
+      m.bakeSource || c.historyLinks().some(([child,parent]) => child === m.id || parent === m.id) ||
+      c.hiddenMeshIds().includes(m.id) || c.lockedMeshIds().includes(m.id)) {
+    return done(c, "error", "Trim: select one standalone, visible, unlocked document mesh only. Plane cut only; curve trimming is not supported.");
+  }
   const { point, normal } = planeFromOpts(c);
   const keepNegative = (optStr(c, ["Keep", "Side"]) ?? "").toLowerCase().includes("neg") || c.raw.toLowerCase().includes("negative");
   const tris = triList(m).filter((t) => {

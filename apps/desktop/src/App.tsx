@@ -4611,6 +4611,21 @@ export default function App() {
     async (parsed: ParsedCommand): Promise<void> => {
       const spec: RhinoCommandSpec = parsed.spec;
       const name = spec.name;
+      // Trim loads lazily. Only expose the same explicitly selected document
+      // mesh on both sides of that wait, never a preview or a cage display mesh.
+      const trimPick = name === "Trim" ? () => {
+        const [id] = selectedMeshIdsRef.current;
+        if (!id || selectedMeshIdsRef.current.length !== 1 || selectedCurveIdsRef.current.length ||
+            selectedAnnotationIdRef.current || selectedLightIdRef.current || selectedClippingSectionIdRef.current ||
+            subObjectRef.current || groupEditCtxRef.current || interactiveSessionRef.current ||
+            groupsRef.current.some(g => g.ids.includes(id)) ||
+            blockInstancesRef.current.some(b => b.objectIds.includes(id)) ||
+            nativeSubDSelectionRef.current.length || subdCagesRef.current.has(id) ||
+            hiddenMeshIdsRef.current.includes(id) || lockedMeshIdsRef.current.includes(id)) return null;
+        const matches = allMeshesNow().filter(m => m.id === id);
+        return matches.length === 1 && sceneMeshesRef.current.includes(matches[0]) ? matches[0] : null;
+      } : null;
+      const trimSource = trimPick?.();
       if (!/^(?:save|saveas)$/i.test(name)) softCreaseAbort.current?.abort();
       if (name.toLowerCase() !== "enter") lastNonEnterCommandRef.current = parsed;
       const pendingKind = chainRef.current?.kind ?? subDPostSelectKind;
@@ -5482,7 +5497,8 @@ export default function App() {
         await executeGapFillR610CommandLazy(name.toLowerCase(), parsed.rawArgs, {
           getModelUnits: () => rhinoOptionsRef.current.units,
           options,
-          meshes: () => allMeshesNow(),
+          meshes: () => !trimPick ? allMeshesNow()
+            : trimSource && trimPick() === trimSource ? [trimSource] : [],
           selectedMeshes: () => resolveSelected(),
           curves: () => sceneCurvesRef.current,
           selectedCurves: () => resolveSelectedCurves(),
