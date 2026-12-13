@@ -472,6 +472,8 @@ export default function Viewport3D({
   const gripDragRef = useRef<{
     handle: ControlPointHandle;
     moved?: boolean;
+    pointerStart: THREE.Vector3;
+    gripStart: THREE.Vector3;
     plane: THREE.Plane;
     pane: CameraPreset;
     pointerId: number;
@@ -3779,8 +3781,15 @@ export default function Viewport3D({
         if (grip && paneState) {
           const camDir = new THREE.Vector3();
           paneState.camera.getWorldDirection(camDir);
-          const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(camDir, grip.mesh.position.clone());
-          gripDragRef.current = { handle: grip, plane, pane, pointerId: e.pointerId };
+          const ndc = ndcForClient(e.clientX, e.clientY, pane);
+          if (!ndc) return;
+          const ray = new THREE.Raycaster();
+          ray.setFromCamera(ndc, paneState.camera);
+          const gripStart = grip.mesh.position.clone();
+          const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(camDir, gripStart);
+          const pointerStart = ray.ray.intersectPlane(plane, new THREE.Vector3());
+          if (!pointerStart) return;
+          gripDragRef.current = { handle: grip, plane, pane, pointerId: e.pointerId, pointerStart, gripStart };
           activeGripRef.current = {
             targetKind: grip.targetKind,
             targetId: grip.targetId,
@@ -3912,6 +3921,9 @@ export default function Viewport3D({
           ray.setFromCamera(ndc, paneState.camera);
           const hit = new THREE.Vector3();
           if (ray.ray.intersectPlane(drag.plane, hit)) {
+            // Use the original pointer delta: a hit anywhere on the grip should not recenter it.
+            if (!drag.moved && hit.equals(drag.pointerStart)) return;
+            hit.sub(drag.pointerStart).add(drag.gripStart);
             drag.handle.mesh.position.copy(hit);
             /* Overlay may have been rebuilt mid-drag by the parent update:
                glue the current grip (same identity) and ride along on it. */
