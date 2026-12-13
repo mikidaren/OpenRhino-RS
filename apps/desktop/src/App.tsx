@@ -3617,7 +3617,8 @@ export default function App() {
       }
       const scope = kind === "dxf" ? dxfScope(sceneMeshesRef.current, sceneCurvesRef.current,
         deletedMeshIdsRef.current, selectedMeshIdsRef.current, selectedCurveIdsRef.current,
-        dxfMode, hiddenMeshIdsRef.current, lockedMeshIdsRef.current) : triangleScope;
+        dxfMode, hiddenMeshIdsRef.current, lockedMeshIdsRef.current,
+        [...hiddenCurveIdsRef.current, ...lockedCurveIdsRef.current]) : triangleScope;
       if (scope === null) { log("error", "ExportDXF: no selected document geometry. Bake previews first."); return; }
       if (scope && !scope.meshes.length && !scope.curves.length) {
         log("error", "ExportDXF: no document geometry. Bake previews first."); return;
@@ -3892,7 +3893,9 @@ export default function App() {
         log("error", "ExportCAD: reselect unique text or point annotations only."); return;
       }
       const scope = dxfScope(sceneMeshesRef.current, sceneCurvesRef.current, deletedMeshIdsRef.current,
-        selectedMeshIdsRef.current, selectedCurveIdsRef.current, selectedOnly ? "selected" : "all");
+        selectedMeshIdsRef.current, selectedCurveIdsRef.current, selectedOnly ? "selected" : "all",
+        selectedOnly ? hiddenMeshIdsRef.current : [], lockedMeshIdsRef.current,
+        [...hiddenCurveIdsRef.current, ...lockedCurveIdsRef.current]);
       const layer = activeLayerRef.current;
       const data = currentLayerOnly
         ? dxfLayerScope(layer, scope?.meshes ?? [], scope?.curves ?? [], annotationsRef.current)

@@ -24,3 +24,10 @@ it("empty or preview-only selection never falls through to all",()=>{
  expect(selectedOption("YeS","all")).toBe("selected");
  expect(selectedOption("typo","auto")).toBeNull();
 });
+
+it("drops stale hidden or locked IDs without widening selection or changing whole CAD exports",()=>{
+ expect(dxfScope(sceneMeshes,sceneCurves,[],["m"],["c","other"],"auto",["m"],[],["other"]))
+   .toEqual({meshes:[],curves:[curve],selectedOnly:true});
+ expect(dxfScope(sceneMeshes,sceneCurves,[],[],["other"],"auto",[],[],["other"])).toBeNull();
+ expect(dxfScope(sceneMeshes,sceneCurves,[],[],[],"all",[],["m"],["other"])?.curves).toHaveLength(2);
+});
