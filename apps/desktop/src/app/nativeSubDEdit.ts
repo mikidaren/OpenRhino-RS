@@ -2,7 +2,7 @@ import type { SubDCage } from "../core/geometry/subd";
 import type { SubDComponent, SubObjectSelection } from "../types/blueprint";
 import { findOptString, parseNumOpt } from "./sceneHelpers";
 
-type Edit = "Crease" | "RemoveCrease" | "InsertEdge" | "Bridge" | "DeleteFaces" | "Delete" | "Fill";
+type Edit = "CreaseSubDEdge" | "SubDCrease" | "Crease" | "RemoveCrease" | "InsertEdge" | "Bridge" | "DeleteFaces" | "Delete" | "Fill";
 type ComponentPick = Pick<SubObjectSelection, "meshId" | "controlComponent">;
 type Edge = [number, number];
 type EditResult =
@@ -10,8 +10,27 @@ type EditResult =
   | { ok: true; nextCages: Map<string, SubDCage>; touched: Set<string>; changed: number };
 
 export function isNativeSubDEdit(name: string): name is Edit {
-  return name === "Crease" || name === "RemoveCrease" || name === "InsertEdge" ||
+  return isSoftCreaseEdit(name) || name === "Crease" || name === "RemoveCrease" || name === "InsertEdge" ||
     name === "Bridge" || name === "DeleteFaces" || name === "Delete" || name === "Fill";
+}
+
+export function isSoftCreaseEdit(name: string): name is "CreaseSubDEdge" | "SubDCrease" {
+  return name === "CreaseSubDEdge" || name === "SubDCrease";
+}
+
+/** Bare command remains blank until the user explicitly supplies a weight. */
+export function softCreaseInput(options: Record<string,string>): string {
+  const fields = Object.entries(options).filter(([k,v]) => !(k === "Weight" && v === ""));
+  if (fields.length > 1 || fields.some(([key]) => !/^(weight|constantweight)$/i.test(key))) {
+    throw Error("Only ConstantWeight is supported. Use Crease for a hard crease.");
+  }
+  return fields[0]?.[1].trim().replace(/%$/, "") ?? "";
+}
+
+export function softCreasePercent(input: string): number | null {
+  if (!/^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/.test(input)) return null;
+  const value = Number(input);
+  return value >= 0 && value <= 100 ? value : null;
 }
 
 // Partition by shared vertex, but preserve pick order within each chain:
@@ -64,6 +83,11 @@ export async function stageNativeSubDEdit(
       option(["Mode"], "Full") !== "full" || option(["OffsetMode"], "Proportional") !== "proportional")) {
     return { ok: false, message: "InsertEdge: select one seed edge. This implementation supports Ring / Full / Proportional only." };
   }
+  const soft = isSoftCreaseEdit(name);
+  const weight = soft ? softCreasePercent(softCreaseInput(options)) : null;
+  if (soft && (weight === null || !entries.length)) {
+    return { ok:false, message:"Select interior SubD edges and enter a weight from 0 to 100%." };
+  }
   const deleting = name === "DeleteFaces" || name === "Delete";
   const grouped = new Map<string, SubDComponent[]>();
   for (const { meshId, controlComponent } of entries) {
@@ -92,7 +116,13 @@ export async function stageNativeSubDEdit(
       continue;
     }
     const edges = picked.flatMap(c => c.kind === "edge" ? [c.vertices] : []);
-    if (name === "Bridge") {
+    if (soft && weight !== null) {
+      const { setSubDSoftCrease } = await import("../core/geometry/subdSoftCrease");
+      const result = setSubDSoftCrease(cage, edges, weight);
+      if (!result.ok) throw Error(result.error);
+      nextCages.set(id,result.cage);
+      changed += result.changed;
+    } else if (name === "Bridge") {
       const { bridgeSubDChains } = await import("../core/geometry/subdBridge");
       const [first, second] = bridgeChains(edges);
       const result = bridgeSubDChains(cage, first, second, { segments: 1, join: true });

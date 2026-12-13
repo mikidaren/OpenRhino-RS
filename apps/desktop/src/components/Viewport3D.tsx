@@ -1,4 +1,4 @@
-import { subdPickTopology } from "../core/geometry/subdPickTopology";
+import { subdPickTopology, subdPickEdge } from "../core/geometry/subdPickTopology";
 import type { SubDCage } from "../core/geometry/subd";
 import { createReferencePlanes, referenceBox } from "../viewport/referencePlanes";
 import type { ReferenceImage } from "../core/referenceImage";
@@ -1131,7 +1131,7 @@ export default function Viewport3D({
       let dist = 8;
       for (let i=0;i<authored.length;i++) {
         const a=authored[i]!, b=authored[(i+1)%authored.length]!;
-        const item = topo.edges.get(a<b?`${a}:${b}`:`${b}:${a}`);
+        const item = subdPickEdge(topo, a, b);
         if (!item) continue;
         for (let j=1;j<item.path.length;j++) {
           const A=projected(item.path[j-1]!), B=projected(item.path[j]!);

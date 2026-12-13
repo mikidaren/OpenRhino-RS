@@ -54,6 +54,19 @@ export function insertSubDEdgeRing(cage:SubDCage, seed:Edge, ratio:number):Inser
     const e=vertexByEdge.get(first)!,g=vertexByEdge.get(second)!;
     insertedEdges.push([e,g]);return [[a,e,g,d],[e,b,c,g]];
   });
+  if(cage.softCreases){
+    const weights: NonNullable<SubDCage["softCreases"]> = [];
+    for(const [a,b,x,y] of cage.softCreases){
+      const k=key([a,b]),v=vertexByEdge.get(k);
+      if(v===undefined) weights.push([a,b,x,y]);
+      else {
+        const t=splits.get(k)![0]===a?ratio:1-ratio;
+        const m=x*(1-t)+y*t;
+        weights.push([a,v,x,m],[v,b,m,y]);
+      }
+    }
+    out.softCreases=weights;
+  }
   if(cage.creases){
     const creases:[number,number][]=[];
     for(const [a,b] of cage.creases){

@@ -1,3 +1,4 @@
+import { interiorEdgeKeys } from "./subdSoftCrease";
 import type { SubDCage } from "./subd";
 
 export interface SubDFaceDeletion<T extends SubDCage = SubDCage> {
@@ -39,6 +40,11 @@ export function deleteSubDFaces<T extends SubDCage>(
     color: [...source.color],
     faces,
   };
+  if (source.softCreases) {
+    const interior = interiorEdgeKeys(faces);
+    cage.softCreases = source.softCreases.filter(([a,b]) => interior.has(edgeKey(a,b))).map(e => [...e]);
+    if (!cage.softCreases.length) delete cage.softCreases;
+  }
   if (source.creases) {
     cage.creases = source.creases.filter(([a, b]) => liveEdges.has(edgeKey(a, b)))
       .map(([a, b]) => [a, b]);
