@@ -117,21 +117,23 @@ export async function stageNativeSubDEdit(
     grouped.get(meshId)!.push(controlComponent);
   }
   if (name === "Stitch") {
-    const [a,b]=entries;
-    if (entries.length!==2 || grouped.size!==2 || a?.controlComponent?.kind!=="edge" || b?.controlComponent?.kind!=="edge" ||
+    const [a,b]=grouped.keys();
+    const count=grouped.get(a)?.length;
+    if (grouped.size!==2 || !count || count>4 || grouped.get(b)?.length!==count ||
         Object.keys(options).some(k=>k.toLowerCase()!=="location"))
-      return {ok:false,message:"Stitch: select one naked control edge on each of two SubDs. Location=Average, First or Second."};
-    const side=(meshId:string,edge:Edge)=>{
+      return {ok:false,message:"Stitch: select equal open chains (1–4 naked edges per SubD). Location=Average, First or Second."};
+    const side=(meshId:string)=>{
       const cage=cages.get(meshId),mesh=sceneMeshes?.find(m=>m.id===meshId);
       if(!cage || (sceneMeshes&&!mesh)) throw Error("Missing SubD.");
-      return {cage,edge,mesh};
+      const [edge,...more]=grouped.get(meshId)!.flatMap(c=>c.kind==="edge"?[c.vertices]:[]);
+      return {cage,edge,more,mesh};
     };
     const {stitchSubDPair}=await import("../core/geometry/subdStitchPair");
-    const cage=stitchSubDPair(side(a.meshId,a.controlComponent.vertices),side(b.meshId,b.controlComponent.vertices),option(["Location"],"average"));
+    const cage=stitchSubDPair(side(a),side(b),option(["Location"],"average"));
     const nextCages=new Map(cages);
-    nextCages.set(a.meshId,cage);
-    nextCages.delete(b.meshId);
-    return {ok:true,nextCages,touched:new Set(grouped.keys()),changed:2};
+    nextCages.set(a,cage);
+    nextCages.delete(b);
+    return {ok:true,nextCages,touched:new Set(grouped.keys()),changed:count+1};
   }
   if (name === "Slide" && grouped.size !== 1) {
     return {ok:false,message:"Slide: select a single SubD control edge or loop on one cage."};
