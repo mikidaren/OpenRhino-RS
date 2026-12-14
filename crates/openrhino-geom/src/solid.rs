@@ -7,18 +7,15 @@ use crate::curve::effective_points;
 use crate::mesh::TriMesh;
 use crate::{Curve, Vec3};
 
-/// Area-weighted polygon normal (Newell-style sum of edge crosses).
+/// Twice the oriented area vector. Anchor each cross product at the
+/// first vertex so survey offsets do not cancel the profile area.
 fn polygon_normal(points: &[Vec3]) -> Vec3 {
-    let mut normal = Vec3::zero();
-    if points.len() < 3 {
-        return normal;
-    }
-    for i in 0..points.len() {
-        let a = points[i];
-        let b = points[(i + 1) % points.len()];
-        normal = normal + a.cross(b);
-    }
-    normal
+    let Some((&origin, rest)) = points.split_first() else {
+        return Vec3::zero();
+    };
+    rest.windows(2).fold(Vec3::zero(), |normal, edge| {
+        normal + (edge[0] - origin).cross(edge[1] - origin)
+    })
 }
 
 fn profile_points(curve: &Curve) -> Vec<Vec3> {
@@ -868,4 +865,96 @@ pub fn merge_meshes(meshes: &[TriMesh], name: &str) -> TriMesh {
         }
     }
     result
+}
+
+#[cfg(test)]
+mod survey_orientation {
+    use super::*;
+
+    #[derive(serde::Deserialize)]
+    struct Square {
+        x: f64,
+        y: f64,
+        side: f64,
+        height: f64,
+    }
+
+    fn fixture() -> Square {
+        serde_json::from_str(include_str!("../tests/fixtures/survey-square.json")).unwrap()
+    }
+
+    fn square(d: f64, reverse: bool) -> Curve {
+        let mut points = vec![
+            Vec3::zero(),
+            Vec3::new(d, 0., 0.),
+            Vec3::new(d, d, 0.),
+            Vec3::new(0., d, 0.),
+        ];
+        if reverse {
+            points.reverse();
+        }
+        Curve::from_polyline(points, true)
+    }
+
+    #[test]
+    fn signed_double_area_survives_survey_translation() {
+        let Square { x, y, side, .. } = fixture();
+        for reverse in [false, true] {
+            for d in [side, side / 2., side / 8.] {
+                let profile = square(d, reverse);
+                let area = if reverse { -2. * d * d } else { 2. * d * d };
+                for offset in [Vec3::zero(), Vec3::new(x, y, 0.)] {
+                    let ring = profile.translate(offset);
+                    assert_eq!(polygon_normal(&ring.points), Vec3::new(0., 0., area));
+                    let yz: Vec<_> = ring
+                        .points
+                        .iter()
+                        .map(|p| Vec3::new(0., p.x, p.y))
+                        .collect();
+                    assert_eq!(polygon_normal(&yz), Vec3::new(area, 0., 0.));
+                }
+            }
+        }
+    }
+
+    fn check_winding(build: impl Fn(&Curve, Vec3) -> TriMesh) {
+        let Square { x, y, side, height } = fixture();
+        for reverse in [false, true] {
+            for h in [-height, height] {
+                let rise = Vec3::new(0., 0., h);
+                let base = square(side, reverse);
+                for offset in [Vec3::zero(), Vec3::new(x, y, 0.)] {
+                    let ring = base.translate(offset);
+                    let mesh = build(&ring, rise);
+                    // Only Z survives the legacy world f32 cast here. It
+                    // distinguishes the first side quad's two windings.
+                    let z = mesh.positions[..4].iter().map(|p| p[2]).collect::<Vec<_>>();
+                    let h = h as f32;
+                    let expected = if reverse != (h < 0.) {
+                        [0., h, h, 0.]
+                    } else {
+                        [0., 0., h, h]
+                    };
+                    assert_eq!(z, expected, "{}", mesh.name);
+                    if offset == Vec3::zero() {
+                        let (volume, area) = mesh_volume_and_area(&mesh);
+                        assert!((volume - 0.046875).abs() < 1e-12);
+                        assert!((area - 1.53125).abs() < 1e-12);
+                        let y = if reverse { 1. } else { -1. };
+                        assert_eq!(mesh.normals[0], [0., y, 0.]);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn extrusion_winding() {
+        check_winding(|base, rise| extrude_curve(base, rise, true));
+    }
+
+    #[test]
+    fn loft_winding() {
+        check_winding(|base, rise| loft_curves(&[base.clone(), base.translate(rise)], true));
+    }
 }
