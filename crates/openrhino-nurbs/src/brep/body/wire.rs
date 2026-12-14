@@ -1,6 +1,10 @@
 //! One stateless protocol for canonical local bodies. Only migration selects
 //! a historical reader. Document identity, revision and Undo belong to the host.
-use super::{validate::FaceView, BrepBody, PrismError};
+use super::{
+    split::{Entity, Half, Origin, SplitHistory, Successors},
+    validate::FaceView,
+    BrepBody, PrismError,
+};
 use crate::brep::{
     placement::RigidPlacement,
     prism_command::{same_body, LegacyPlacedBox},
@@ -60,6 +64,12 @@ enum Command {
         face_id: String,
         distance: f64,
     },
+    SplitThickness {
+        body: Value,
+        z: f64,
+        lower_shell_id: String,
+        upper_shell_id: String,
+    },
     Translate {
         body: Value,
         delta: [f64; 3],
@@ -103,6 +113,79 @@ struct Reply<'a> {
     local_topology: Topology<'a>,
     local_mesh: TriMesh,
     triangle_face_ids: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SplitReply<'a> {
+    protocol_version: u32,
+    unit: &'static str,
+    ok: bool,
+    lower: Reply<'a>,
+    upper: Reply<'a>,
+    identity: Identity<'a>,
+}
+
+// IDs are opaque data, never JSON property names. A split has two named
+// descendants, with no selection default. Created cuts have no old owner.
+#[derive(Serialize, Default)]
+struct Identity<'a> {
+    preserved: Vec<Single<'a>>,
+    split: Vec<Branch<'a>>,
+    created: Vec<Single<'a>>,
+}
+
+#[derive(Serialize)]
+struct Single<'a> {
+    id: &'a str,
+    kind: Entity,
+    half: Half,
+}
+
+#[derive(Serialize)]
+struct Branch<'a> {
+    source: &'a str,
+    kind: Entity,
+    lower: &'a str,
+    upper: &'a str,
+}
+
+fn identity(history: &SplitHistory) -> Result<Identity<'_>, Failure> {
+    let mut out = Identity::default();
+    for (id, &(half, kind, ref origin)) in &history.after {
+        let row = Single { id, kind, half };
+        match origin {
+            Origin::Preserved if history.before.get(id) == Some(&Successors::Preserved(half)) => {
+                out.preserved.push(row)
+            }
+            Origin::Created if !history.before.contains_key(id) => out.created.push(row),
+            Origin::Fragment { .. } if !history.before.contains_key(id) => {}
+            _ => return Err(Failure::InvalidBody),
+        }
+    }
+    for (source, next) in &history.before {
+        if let Successors::Split { lower, upper } = next {
+            let kind = match (history.after.get(lower), history.after.get(upper)) {
+                (
+                    Some((Half::Lower, a, Origin::Fragment { source: l })),
+                    Some((Half::Upper, b, Origin::Fragment { source: u })),
+                ) if a == b && l == source && u == source => *a,
+                _ => return Err(Failure::InvalidBody),
+            };
+            out.split.push(Branch {
+                source,
+                kind,
+                lower,
+                upper,
+            });
+        }
+    }
+    if out.preserved.len() + out.split.len() != history.before.len()
+        || out.preserved.len() + 2 * out.split.len() + out.created.len() != history.after.len()
+    {
+        return Err(Failure::InvalidBody);
+    }
+    Ok(out)
 }
 
 // Read typed fields from the original stream so duplicate keys cannot vanish
@@ -197,17 +280,43 @@ fn execute(input: &str) -> Result<String, Failure> {
             face_id,
             distance,
         } => decode::<BrepBody>(input, body)?.resize_face(&face_id, distance)?,
+        Command::SplitThickness {
+            body,
+            z,
+            lower_shell_id,
+            upper_shell_id,
+        } => {
+            let parts = decode::<BrepBody>(input, body)?.split_at_height(
+                z,
+                &lower_shell_id,
+                &upper_shell_id,
+            )?;
+            // Build both normal read results before serializing any success.
+            return serde_json::to_string(&SplitReply {
+                protocol_version: PROTOCOL,
+                unit: UNIT,
+                ok: true,
+                lower: reply(&parts.lower)?,
+                upper: reply(&parts.upper)?,
+                identity: identity(&parts.history)?,
+            })
+            .map_err(|_| InvalidBody);
+        }
         Command::Translate {
             body,
             delta: [x, y, z],
         } => decode::<BrepBody>(input, body)?.translated(Vec3::new(x, y, z))?,
     };
+    serde_json::to_string(&reply(&body)?).map_err(|_| InvalidBody)
+}
+
+fn reply(body: &BrepBody) -> Result<Reply<'_>, Failure> {
     let (display, faces) = body.display_and_faces()?;
-    serde_json::to_string(&Reply {
+    Ok(Reply {
         protocol_version: PROTOCOL,
         unit: UNIT,
         ok: true,
-        body: &body,
+        body,
         local_topology: Topology {
             shell_id: body.shell_id(),
             top_face_id: body.top_face_id(),
@@ -217,7 +326,6 @@ fn execute(input: &str) -> Result<String, Failure> {
         local_mesh: display.local_mesh,
         triangle_face_ids: display.triangle_face_ids,
     })
-    .map_err(|_| InvalidBody)
 }
 
 /// A shape-independent protocol. Archive format and migration reader versions

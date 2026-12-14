@@ -384,3 +384,128 @@ fn hole_list_is_explicit_and_strict() {
         .push(json!([[3, 0.5], [4, 0.5], [3, 1]]));
     reject(send(req), "invalidProfile");
 }
+
+fn split_request(body: &Value, z: f64) -> Value {
+    json!({"op":"splitThickness","body":body,"z":z,"lowerShellId":"lo","upperShellId":"hi"})
+}
+
+#[test]
+fn one_split_reply_reopens_both_parts_and_covers_all_identity_relations() {
+    let first = send(double_slab());
+    let wall = first["localTopology"]["faces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["loops"].as_array().unwrap().len() == 1)
+        .unwrap();
+    let raw = first["body"]
+        .to_string()
+        .replace(&wall["faceId"].to_string(), r#""__proto__""#)
+        .replace(
+            &first["localTopology"]["topFaceId"].to_string(),
+            r#""opaque top""#,
+        );
+    let mut body: Value = serde_json::from_str(&raw).unwrap();
+    let out = send(split_request(&body, 0.08));
+    assert_eq!(out["ok"], true);
+    assert_eq!(out["protocolVersion"], 1);
+    assert_eq!(out["unit"], "m");
+    assert!(out.get("body").is_none());
+    for field in ["vertices", "edges", "coedges", "loops", "faces"] {
+        body[field].as_array_mut().unwrap().reverse();
+    }
+    body["shell"]["faces"].as_array_mut().unwrap().reverse();
+    assert_eq!(
+        send(split_request(&body, 0.08))["identity"],
+        out["identity"]
+    );
+
+    for (side, shell, volume) in [("lower", "lo", 2.8), ("upper", "hi", 4.2)] {
+        let part = &out[side];
+        verify_double(part, volume);
+        assert_eq!(part["body"]["shell"]["id"], shell);
+        assert_eq!(send(json!({"op":"read","body":part["body"]})), *part);
+        assert!(!part["triangleFaceIds"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("__proto__")));
+    }
+    assert_eq!(out["upper"]["localTopology"]["topFaceId"], "opaque top");
+    let h = &out["identity"];
+    let rows = |key: &str| h[key].as_array().unwrap();
+    assert_eq!(
+        (
+            rows("preserved").len(),
+            rows("split").len(),
+            rows("created").len()
+        ),
+        (136, 81, 136)
+    );
+    assert!(rows("preserved").contains(&json!({"id":"opaque top","kind":"face","half":"upper"})));
+    assert!(rows("split")
+        .contains(&json!({"kind":"shell","source":"school","lower":"lo","upper":"hi"})));
+    assert!(rows("split")
+        .iter()
+        .any(|r| r["source"] == "__proto__" && r["kind"] == "face"));
+    let mut walls = 0;
+    for r in rows("split").iter().filter(|r| r["kind"] == "face") {
+        walls += 1;
+        assert_ne!(r["lower"], r["upper"]);
+        for side in ["lower", "upper"] {
+            let owners = out[side]["triangleFaceIds"].as_array().unwrap();
+            assert!(!owners.contains(&r["source"]));
+            assert_eq!(owners.iter().filter(|id| **id == r[side]).count(), 2);
+        }
+    }
+    assert_eq!(walls, 16);
+    for side in ["lower", "upper"] {
+        let cuts: Vec<_> = rows("created")
+            .iter()
+            .filter(|r| r["kind"] == "face" && r["half"] == side)
+            .collect();
+        assert_eq!(cuts.len(), 1);
+        let owners = out[side]["triangleFaceIds"].as_array().unwrap();
+        assert_eq!(owners.iter().filter(|id| **id == cuts[0]["id"]).count(), 18);
+    }
+}
+
+#[test]
+fn bad_split_never_leaks_one_part() {
+    let body = send(double_slab())["body"].take();
+    let req = split_request(&body, 0.08);
+    for (field, value, code) in [
+        ("lowerShellId", json!("school"), "invalidShellId"),
+        ("upperShellId", json!("lo"), "invalidShellId"),
+        ("z", json!(0.2), "wouldCollapse"),
+        ("z", json!(0), "invalidDistance"),
+        ("height", json!(0.08), "invalidRequest"),
+        ("body", legacy(4), "invalidBody"),
+    ] {
+        let mut bad = req.clone();
+        bad[field] = value;
+        reject(send(bad), code);
+    }
+    let mut bad = req;
+    bad["protocolVersion"] = json!(1);
+    bad["unit"] = json!("m");
+    let raw = bad.to_string();
+    reject(
+        call(&raw.replacen(r#""z":0.08"#, r#""z":0.08,"z":0.08"#, 1)),
+        "invalidRequest",
+    );
+    reject(
+        call(&raw.replacen(r#""id":"#, r#""id":"stale","id":"#, 1)),
+        "invalidBody",
+    );
+    // At this survey origin the lower slab is sound, but the thin upper
+    // remainder cannot preserve the specified local separation in f64.
+    let far = send(json!({"op":"translate","body":body,"delta":[0,0,1e8]}));
+    let lowered = send(
+        json!({"op":"resizeFace","body":far["body"],"faceId":far["localTopology"]["topFaceId"],"distance":-0.000001}),
+    );
+    assert_eq!(lowered["ok"], true);
+    reject(
+        send(split_request(&far["body"], 0.2 - 0.000001)),
+        "precisionLoss",
+    );
+}
