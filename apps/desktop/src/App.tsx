@@ -10749,7 +10749,40 @@ export default function App() {
      submission still repeats the last command (Enter/Space repeat).
      This is the CommandBar submit handler path (onExecuteRaw). */
   const executeRaw = useCallback(
-    async (raw: string): Promise<void> => {
+    async (raw: string, manual = false): Promise<void> => {
+      // Reject the whole line BEFORE dispatching any macro segment.
+      if (/(?:^|[;\r\n])\s*(?:[!_]\s*)*BoxBatch\b/i.test(raw) &&
+          (!/["']/.test(raw) || parseRhinoMacro(raw).some(s => /^BoxBatch\b/i.test(s)))) {
+        if (!manual || /[;\r\n]/.test(raw)) {
+          log("error", "BoxBatch: enter one standalone line in the command bar.");
+          return;
+        }
+        const session=blockSession.current, revision=blockRevision.current, layer=activeLayerRef.current;
+        const valid=()=>{
+          const target=layersRef.current.find(l=>l.name===layer);
+          return target && !target.layerHidden && !target.layerLocked && activeLayerRef.current===layer &&
+            session===blockSession.current && revision===blockRevision.current &&
+            !groupEditCtxRef.current && !interactiveSessionRef.current && !subObjectRef.current &&
+            !nativeSubDSelectionRef.current.length && !chainRef.current && !subDPostSelectRef.current;
+        };
+        try {
+          const {stageBoxBatch,boxBatchHelp}=await import("./app/boxBatch");
+          if(!valid()){log("error","BoxBatch: check document changes, active edits and layer access.");return;}
+          const old=sceneMeshesRef.current, previews=resultRef.current?.meshes ?? [];
+          const taken=new Set([...old,...previews,...sceneCurvesRef.current].map(o=>o.id ?? ""));
+          for(const id of [...deletedMeshIdsRef.current,...Object.keys(archPropsMapRef.current)]) taken.add(id);
+          const meshes=stageBoxBatch(raw,layer,taken,[...old,...previews].map(m=>m.name));
+          if(!meshes){log("error","BoxBatch: check unique names and increasing integer bounds. "+boxBatchHelp);return;}
+          const archPropsMap={...archPropsMapRef.current};
+          for(const m of meshes) archPropsMap[m.id]=defaultArchProps(m);
+          const ids=meshes.map(m=>m.id);
+          if(!valid()){log("error","BoxBatch: document changed.");return;}
+          commit({sceneMeshes:[...old,...meshes],archPropsMap,selectedMeshIds:ids,selectedCurveIds:[]});
+          lastCreatedIdsRef.current=ids;
+          log("result",`BoxBatch: added ${ids.length} boxes. Undo once to remove this batch.`);
+        } catch {log("error","BoxBatch: unable to build the batch.");}
+        return;
+      }
       const segments = parseRhinoMacro(raw);
       const singleCommand = segments.length === 1 ? segments[0]!.split(/\s+/, 1)[0]?.toLowerCase() : "";
       if (singleCommand !== "save" && singleCommand !== "saveas") { cancelKnife(); cancelLoft(); cancelMatch(); cancelRevolve(); }
@@ -12304,7 +12337,7 @@ export default function App() {
         activePrompt={activePrompt}
         lastCommand={lastCommand}
         focusRequest={focusRequest}
-        onExecuteRaw={executeRaw}
+        onExecuteRaw={raw => executeRaw(raw, true)}
         onUpdatePromptOption={updatePromptOption}
         onAcceptPrompt={acceptPrompt}
         onCancelPrompt={cancelPrompt}
