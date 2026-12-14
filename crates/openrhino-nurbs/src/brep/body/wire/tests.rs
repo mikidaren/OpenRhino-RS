@@ -677,3 +677,90 @@ fn planar_step_only_accepts_one_certified_body_and_returns_an_ascii_part() {
         "precisionLoss",
     );
 }
+
+#[test]
+fn aligned_windows_follow_the_tilted_workplane_across_resize_and_reopen() {
+    let plane = Plane {
+        origin: Vec3::zero(),
+        x_axis: Vec3::new(0.7986355100472928, 0.6018150231520483, 0.),
+        y_axis: Vec3::new(-0.51036808462243, 0.6772813238185229, 0.5299192642332049),
+        normal: Vec3::new(0.3189133742732226, -0.42321234187477175, 0.848048096156426),
+    };
+    let stacked = Plane {
+        origin: Vec3::zero(),
+        x_axis: Vec3::new(0.9563047559630354, 0.29237170472273677, 0.),
+        y_axis: Vec3::new(-0.20673801503651812, 0.6762095778224089, 0.7071067811865475),
+        normal: Vec3::new(0.2067380150365181, -0.6762095778224088, 0.7071067811865476),
+    };
+    for (plane, holes, net) in [
+        (plane, [[1., 1., 3., 3.], [5., 1., 7., 3.]], 32.),
+        (stacked, [[1., 1., 3., 2.], [1., 3., 3., 4.]], 36.),
+    ] {
+        for offset in [0., 12.5, 1e5, 1e8] {
+            let f = Plane {
+                origin: Vec3::new(offset, -offset, offset),
+                ..plane
+            };
+            // Same operation order as cplanePointToWorld, yaw/pitch 37°/32° or 17°/45°.
+            let world = |x: f64, y: f64| {
+                let p = f.origin + f.x_axis * x + f.y_axis * y;
+                [p.x, p.y, p.z]
+            };
+            let rect = |x, y, w, h| {
+                [
+                    world(x, y),
+                    world(x + w, y),
+                    world(x + w, y + h),
+                    world(x, y + h),
+                    world(x, y),
+                ]
+            };
+            let outer = rect(0., 0., 8., 5.);
+            let [first, second] = holes.map(|[x, y, u, v]| rect(x, y, u - x, v - y));
+            let pose = RigidPlacement::try_from(f).unwrap();
+            let solid =
+                BrepBody::create_world_profile("wall", &outer, &[&first, &second], 0.2, pose)
+                    .unwrap();
+            assert!((solid.volume().unwrap() - 0.2 * net).abs() < 1e-7);
+            solid.display().unwrap();
+            let out = send(
+                json!({"op":"createWorldProfile","placement":f,"shellId":"wall","height":0.2,"outer":outer,"innerRings":[first,second]}),
+            );
+            let edited = send(
+                json!({"op":"resizeFace","body":out["body"],"faceId":out["localTopology"]["topFaceId"],"distance":-0.05}),
+            );
+            assert_eq!(edited["ok"], true);
+            assert_eq!(edited["triangleFaceIds"], out["triangleFaceIds"]);
+            assert_eq!(send(json!({"op":"read","body":edited["body"]})), edited);
+            for (part, volume) in [(&out, 0.2 * net), (&edited, 0.15 * net)] {
+                assert!((part["localTopology"]["volume"].as_f64().unwrap() - volume).abs() < 1e-7);
+                let mesh: TriMesh = serde_json::from_value(part["localMesh"].clone()).unwrap();
+                let owners = part["triangleFaceIds"].as_array().unwrap();
+                assert_eq!(owners.len(), 52);
+                for face in part["localTopology"]["faces"].as_array().unwrap() {
+                    if face["loops"].as_array().unwrap().len() != 3 {
+                        continue;
+                    }
+                    let mut area = 0.;
+                    for (id, t) in owners.iter().zip(mesh.indices.chunks_exact(3)) {
+                        if *id != face["faceId"] {
+                            continue;
+                        }
+                        let tri = std::array::from_fn(|i| mesh.positions[t[i] as usize]);
+                        for opening in holes {
+                            assert!(outside(tri, opening.map(|x| x as f32)));
+                        }
+                        let [a, b, c] = tri.map(Vec3::from_f32);
+                        area += (b - a).cross(c - a).z / 2.;
+                    }
+                    let sign = if face["faceId"] == part["localTopology"]["topFaceId"] {
+                        1.
+                    } else {
+                        -1.
+                    };
+                    assert!((sign * area - net).abs() < 1e-6);
+                }
+            }
+        }
+    }
+}
