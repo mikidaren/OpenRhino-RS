@@ -16,6 +16,9 @@ import { insunitsToMeters, largeCadCoordinates } from "../cad/tomoCad";
  * strictly BEFORE the `if (!open) return null;` early return. Zero hooks after.
  */
 
+const autoLayer = (layer: CadParsedDocument["layers"][number]) =>
+  layer.entityCount > 0 && layer.visible && !layer.frozen;
+
 export interface CadImportModalProps {
   open: boolean;
   fileName: string;
@@ -144,21 +147,20 @@ export function CadImportModal({
 
   const [query, setQuery] = useState("");
   const [unitScale, setUnitScale] = useState("auto");
-  const [centerChoice, setCenterChoice] = useState<boolean | null>(null);
-  const [selectedLayerNames, setSelectedLayerNames] = useState<string[]>(() =>
-    (parsedDoc?.layers ?? []).filter((layer) => layer.visible && !layer.frozen).map((layer) => layer.name),
-  );
+  const [centerToOrigin, setCenterToOrigin] = useState(false);
+  const [showSkipped, setShowSkipped] = useState(false);
+  const defaults = useMemo(() => (parsedDoc?.layers ?? []).filter(autoLayer).map(l => l.name), [parsedDoc]);
+  const [selectedLayerNames, setSelectedLayerNames] = useState<string[]>(defaults);
 
-  // Reset the picker whenever a new document is opened / the modal visibility flips.
+  // Reset when the picker opens or the document changes.
   useEffect(() => {
     if (!open) return;
-    setCenterChoice(null);
-    setSelectedLayerNames(
-      (parsedDoc?.layers ?? []).filter((layer) => layer.visible && !layer.frozen).map((layer) => layer.name),
-    );
+    setCenterToOrigin(false);
+    setSelectedLayerNames(defaults);
+    setShowSkipped(false);
     setUnitScale("auto");
     setQuery("");
-  }, [open, parsedDoc]);
+  }, [open, defaults]);
 
   // Escape-to-close while the dialog is open.
   useEffect(() => {
@@ -195,31 +197,32 @@ export function CadImportModal({
     [unitScale],
   );
 
+  const selectedSet = useMemo(() => new Set(selectedLayerNames), [selectedLayerNames]);
+  const skipped = (parsedDoc?.layers.length ?? 0) - defaults.length;
   const filteredLayers = useMemo(() => {
     const layers = parsedDoc?.layers ?? [];
     const needle = query.trim().toLowerCase();
-    if (!needle) return layers;
+    // Search the whole drawing. Keep manually restored layers visible on collapse.
+    if (!needle) return showSkipped ? layers : layers.filter(l => autoLayer(l) || selectedSet.has(l.name));
     return layers.filter((layer) => layer.name.toLowerCase().includes(needle));
-  }, [parsedDoc, query]);
+  }, [parsedDoc, query, showSkipped, selectedSet]);
 
   const selectionStats = useMemo(() => {
     const layers = parsedDoc?.layers ?? [];
-    const picked = new Set(selectedLayerNames);
-    const selectedLayers = layers.filter((layer) => picked.has(layer.name));
+    const selectedLayers = layers.filter((layer) => selectedSet.has(layer.name));
     return {
       selected: selectedLayers.length,
       hasSourceRestrictions: selectedLayers.some(layer => layer.locked || layer.frozen || !layer.visible),
       total: layers.length,
       entities: selectedLayers.reduce((sum, layer) => sum + layer.entityCount, 0),
     };
-  }, [parsedDoc, selectedLayerNames]);
+  }, [parsedDoc, selectedSet]);
 
   // ---- Early return AFTER every hook ----
   if (!open) return null;
 
   // ---- Non-hook helpers below this point ----
   const isZh = !!zh;
-  const selectedSet = new Set(selectedLayerNames);
   const dwg = dwgInfo;
   const blockNotice = isZh
     ? "块参照会展开为独立对象，不保留共享块定义。修改一处不会同步到其他位置。"
@@ -260,12 +263,12 @@ export function CadImportModal({
     setSelectedLayerNames((prev) => (prev.includes(name) ? prev.filter((n) => n !== name) : [...prev, name]));
   };
 
-  const filteredNames = filteredLayers.map((layer) => layer.name);
+  const filteredNames = filteredLayers.filter(l => l.entityCount > 0).map((layer) => layer.name);
 
   const selectAll = () => setSelectedLayerNames((prev) => Array.from(new Set([...prev, ...filteredNames])));
 
   const selectVisible = () => {
-    const names = filteredLayers.filter((layer) => layer.visible && !layer.frozen).map((layer) => layer.name);
+    const names = filteredLayers.filter(autoLayer).map((layer) => layer.name);
     setSelectedLayerNames((prev) => Array.from(new Set([...prev, ...names])));
   };
 
@@ -284,10 +287,9 @@ export function CadImportModal({
   // The parser uses Unitless for both missing/zero and unrecognized codes.
   const requiresUnit = parsedDoc?.unitLabel === "Unitless";
   const needsUnit = requiresUnit && unitScale === "auto";
-  // A unit correction updates the default, never the user's explicit choice.
+  // Changing units may trigger a warning, never an implicit move.
   const largeCoordinates = !!parsedDoc && (unitScaleOverride === undefined
     ? parsedDoc.bounds.isGeoreferenced : largeCadCoordinates(parsedDoc.bounds, unitScaleOverride));
-  const centerToOrigin = centerChoice ?? largeCoordinates;
   const noModel = parsedDoc?.skippedPaperSpace && parsedDoc.entityCount === 0;
   const cannotImport = needsUnit || selectionStats.selected === 0 || !!noModel;
   const handleConfirm = () => {
@@ -303,6 +305,12 @@ export function CadImportModal({
   /* ----- DXF layer-picker mode ----- */
   if (parsedDoc) {
     const hasInserts = parsedDoc.entityBreakdown.INSERT > 0;
+    // cadDocumentToScene subtracts the full drawing offset before filtering layers.
+    const { min, max, valid } = parsedDoc.bounds;
+    const offset = centerToOrigin && valid && !needsUnit
+      ? [(min[0]+max[0])/2, (min[1]+max[1])/2, min[2]].map(v =>
+          v * (unitScaleOverride ?? insunitsToMeters(parsedDoc.insunits)))
+      : null;
     const span = needsUnit ? null : sourceSpan(parsedDoc.bounds, unitScaleOverride ?? insunitsToMeters(parsedDoc.insunits));
     const fileUnit = requiresUnit
       ? (parsedDoc.insunits ? (isZh ? "未知" : "Unknown") + " (" + parsedDoc.insunits + ")" : (isZh ? "未声明" : "Unitless"))
@@ -336,7 +344,7 @@ export function CadImportModal({
           </div>
 
           {/* Show current settings, not just the initial suggestions. */}
-          {(largeCoordinates || needsUnit || hasInserts || parsedDoc.skippedPaperSpace) && (
+          {(centerToOrigin || largeCoordinates || needsUnit || hasInserts || parsedDoc.skippedPaperSpace) && (
             <div
               style={{
                 display: "flex",
@@ -354,10 +362,17 @@ export function CadImportModal({
             >
               <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
               <div role="status">
-                {largeCoordinates && (
-                  <div>{centerToOrigin
-                    ? (isZh ? "坐标较大，导入时将归零到原点。" : "Large coordinates. Center to Origin is on.")
-                    : (isZh ? "坐标较大，已关闭归零，图形可能远离原点。" : "Center to Origin is off. Objects may be far from the origin.")}</div>
+                {centerToOrigin ? (
+                  <div>
+                    {isZh
+                      ? "将平移导入几何的 XY 和 Z 标高，不是移动镜头。工程不保存还原偏移量。"
+                      : "Moves the imported XY coordinates and Z elevations, not the camera. The project does not store the offset for reversal."}
+                    {offset?.every(Number.isFinite) && (
+                      <div>{isZh ? "按全图范围减去 (X, Y, Z)：" : "Offset subtracted (all layers, X, Y, Z): "}({offset.join(", ")}) m</div>
+                    )}
+                  </div>
+                ) : largeCoordinates && (
+                  <div>{isZh ? "坐标较大，保留原坐标。图形可能远离原点。" : "Original coordinates retained. Objects may be far from the origin."}</div>
                 )}
                 {parsedDoc.skippedPaperSpace && <div>
                   {isZh ? "已跳过布局图纸空间的图元，仅导入模型空间。" : "Paper space entities skipped. Only model space is imported."}
@@ -428,10 +443,10 @@ export function CadImportModal({
               <input
                 type="checkbox"
                 checked={centerToOrigin}
-                onChange={(e) => setCenterChoice(e.target.checked)}
+                onChange={(e) => setCenterToOrigin(e.target.checked)}
                 style={{ width: 15, height: 15, accentColor: "#5b8cff", cursor: "pointer" }}
               />
-              <span>{isZh ? "自动归零到原点" : "Center to Origin"}</span>
+              <span>{isZh ? "移动几何至原点（含标高）" : "Move geometry to origin (including Z)"}</span>
             </label>
             {span && (
               <span role="status" style={{ color: "#b6d6ff", fontSize: 12, fontVariantNumeric: "tabular-nums" }}>
@@ -481,6 +496,16 @@ export function CadImportModal({
             </div>
           </div>
 
+          {skipped > 0 && !query.trim() && (
+            <div style={{ margin: "0 20px 8px", fontSize: 12, color: "#a9b7c9" }}>
+              {isZh ? `默认略过 ${skipped} 个空、关闭或冻结图层。` : `Skipped ${skipped} empty, off or frozen layers by default. `}
+              <button type="button" style={batchButtonStyle} aria-expanded={showSkipped}
+                onClick={() => setShowSkipped(v => !v)}>
+                {showSkipped ? (isZh ? "收起" : "Collapse") : (isZh ? "查看略过图层" : "Show skipped")}
+              </button>
+            </div>
+          )}
+
           {/* Interactive CAD layer list */}
           <div
             style={{
@@ -494,7 +519,8 @@ export function CadImportModal({
           >
             {filteredLayers.length === 0 && (
               <div style={{ padding: 20, textAlign: "center", fontSize: 12, color: "#7d8b9c" }}>
-                {isZh ? "无匹配图层" : "No matching layers"}
+                {!query.trim() && skipped ? (isZh ? "没有默认可选图层" : "No layers selected by default")
+                  : (isZh ? "无匹配图层" : "No matching layers")}
               </div>
             )}
             {filteredLayers.map((layer) => {
@@ -514,6 +540,7 @@ export function CadImportModal({
                 >
                   <input
                     type="checkbox"
+                    disabled={!layer.entityCount}
                     checked={checked}
                     onChange={() => toggleLayer(layer.name)}
                     style={{ width: 15, height: 15, accentColor: "#5b8cff", cursor: "pointer", flexShrink: 0 }}

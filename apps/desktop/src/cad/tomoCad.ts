@@ -1130,6 +1130,9 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
       layerMap.set(e.layer, layer);
       warnings.push(`Layer "${e.layer}" was not declared in TABLES; registered with default ACI 7.`);
     }
+    // Empty paths produce no curve in cadDocumentToScene, even in a referenced block.
+    if ((e.kind === "POLYLINE" || e.kind === "LWPOLYLINE") && !e.vertices?.length) return;
+    if (e.kind === "SPLINE" && (e.controlPoints?.length ?? 0) < 2 && !e.fitPoints?.length) return;
     layer.entityCount += count;
   }
 
