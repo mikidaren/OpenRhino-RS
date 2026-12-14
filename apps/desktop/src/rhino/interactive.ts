@@ -157,7 +157,9 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
       return P(2, "Height:", { kind: "height", basePoint: copyPt(s.pickedPoints[0] as Pt) });
     case "Plane": return n === 0 ? P(0, cen ? "Center point of plane:" : "First corner of plane:", cplane(), true) : P(1, cen ? "Other corner of plane:" : "Other corner of plane or length:");
     case "Line": return n === 0 ? P(0, "Start point of line:") : P(1, "End point of line:");
-    case "Polyline": return P(n, n === 0 ? "Start point of polyline:" : "Next point of polyline:", cplane(), n >= 2);
+    case "Polyline": return s.facePlane
+      ? P(n, n ? "OnFace · Next point (Close):" : "OnFace · Start point:", cplane(), n >= 2)
+      : P(n, n === 0 ? "Start point of polyline:" : "Next point of polyline:", cplane(), n >= 2);
     case "InterpCrv": return P(n, n === 0 ? "Start point of curve:" : "Next point of curve:", cplane(), n >= 2);
     case "Arc":
       if (cen) return P(Math.min(n, 2), ["Center point of arc:", "Start point of arc:", "End point of arc:"][Math.min(n, 2)] as string);
@@ -220,6 +222,7 @@ function derive(s: InteractiveSessionState): Pick<InteractiveSessionState, "step
 function withDerived(s: InteractiveSessionState): InteractiveSessionState { return { ...s, ...derive(s) }; }
 export function startInteractiveSession(
   commandName: string, options: Record<string, string>, selectedTargetIds: string[], sourceCurve?: CurveData | null,
+  facePlane?: InteractiveSessionState["facePlane"],
 ): InteractiveSessionState {
   const cmd = canonical(commandName);
   const merged: Record<string, string> = { ...options };
@@ -250,6 +253,7 @@ export function startInteractiveSession(
     pickConstraint: { kind: "cplane" }, canFinishWithEnter: false,
     selectedTargetIds: [...selectedTargetIds], sourceCurve: sourceCurve ?? null,
   };
+  if (facePlane && cmd === "Polyline") base.facePlane = facePlane;
   return withDerived(base);
 }
 /** Update the post-selection target list (Shift+click add, Ctrl+click remove) without mutating the original session. */
@@ -463,6 +467,7 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string):
     case "Polyline": {
       if (pts.length < 2) break;
       const closed = isYes(optVal(s.options, ["Closed"]));
+      if (s.facePlane && (!s.facePlane.current() || !pts.every(s.facePlane.contains))) return cancelOut("OnFace: invalid face.");
       return commitOut({ newCurves: [{ points: pts.map(vec), closed, kind: "Polyline" }], logMessage: `Polyline: ${pts.length} points${closed ? " (closed)" : ""}` });
     }
     case "InterpCrv": {
@@ -709,6 +714,15 @@ export function applyInteractivePoint(
     case "Box": case "Cylinder": case "Cone": case "Arc":
       return picked.length < 3 ? continueOut(cloneSession(session, picked)) : commitFromPoints(session, picked, activeLayer);
     case "Polyline": case "InterpCrv":
+      if (session.facePlane) {
+        const lock = session.facePlane;
+        if (!lock.current()) return cancelOut("OnFace: face changed.");
+        if (!lock.contains(pt)) return continueOut(session,{logMessage:"Pick on the selected face."});
+        if (picked.length >= 4 && dist(picked[0]!,pt) <= lock.eps) {
+          return commitFromPoints({...session,options:{Closed:"Yes"}},session.pickedPoints,activeLayer);
+        }
+        if (session.pickedPoints.some(p => dist(p,pt) <= lock.eps)) return continueOut(session,{logMessage:"Pick another point."});
+      }
       return continueOut(cloneSession(session, picked), { logMessage: `${cmd}: ${picked.length} point(s) — Enter/RMB to finish.` });
     case "Copy": {
       if (picked.length === 1) return continueOut(cloneSession(session, picked));
@@ -1220,6 +1234,9 @@ export function applyInteractiveTextInput(
     }
   }
 
+  if (session.facePlane && !/^(close|u|undo)$/.test(lower)) {
+    return continueOut(session,{logMessage:"OnFace: click visible points. Close, Undo or Esc."});
+  }
   if (lower === "close") {
     if ((cmd === "Polyline" || cmd === "InterpCrv") && session.pickedPoints.length >= 3) {
       const next = cloneSession(session); next.options.Closed = "Yes";

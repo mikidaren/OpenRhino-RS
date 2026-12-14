@@ -399,6 +399,8 @@ export type ComponentDelta =
   | { scalePoint: (point: ControlPoint) => ControlPoint; copy?: boolean };
 
 export interface InteractiveSessionState {
+  /** Ephemeral, held only until this Polyline command ends. */
+  facePlane?: import("../rhino/facePlane").FacePlane;
   chamferPick?: { first?: CurveData; values: { a:number; b:number; trim:boolean } };
   chamferCorner?: { lines: [CurveData, CurveData]; picks: [Vec3, Vec3]; values: { a: number; b: number; trim: boolean } };
   polarNormal?: [number,number,number];

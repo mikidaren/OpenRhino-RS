@@ -170,6 +170,7 @@ import { captureMeshTargets } from "./app/rhino/meshTargets";
 import { joinMeshes } from "./app/rhino/joinMeshes";
 import { joinOpenLines } from "./app/rhino/joinOpenLines";
 import { useExactPreview } from "./app/rhino/useExactPreview";
+import { lockFacePlane } from "./rhino/facePlane";
 import { captureFacePick, editableFaceSource, type PushPullEdit } from "./app/rhino/pushPullEdit";
 import { formatCoordinateTriple, formatMeasurement, parseModelLength } from "./core/measurement";
 /* Q-21B: type-only import (erased at build) — the runtime layer-state
@@ -3299,6 +3300,10 @@ export default function App() {
 
   const applyInteractiveOutcome = useCallback(
     (outcome: SessionStepOutcome) => {
+      const plane = interactiveSessionRef.current?.facePlane;
+      if (plane && !plane.current()) {
+        outcome = {status:"cancel",session:null,logMessage:"Polyline OnFace: face or layer changed. Nothing added."};
+      }
       if (outcome.acceptCellSelection && outcome.session?.cellPostSelect) {
         const sources = arraySources("Array", outcome.session.selectedTargetIds);
         if (!sources) return;
@@ -3629,8 +3634,9 @@ export default function App() {
       targetIds: string[],
       sourceCurve?: CurveData | null,
       componentTransform?: InteractiveSessionState["componentTransform"],
+      facePlane?: InteractiveSessionState["facePlane"],
     ) => {
-      const session = startInteractiveSession(commandName, options, targetIds, sourceCurve ?? null);
+      const session = startInteractiveSession(commandName, options, targetIds, sourceCurve ?? null, facePlane);
       if (componentTransform) session.componentTransform = componentTransform;
       if (commandName==="ArrayPolar" && options.Axis==="CPlane") session.polarNormal=parsePolarAxis({Axis:"CPlane"},cplaneRef.current).normal;
       // Never inherit the previous command's hover direction on an elevated floor.
@@ -4344,6 +4350,7 @@ export default function App() {
       session: documentStore.session, revision: documentStore.revision, graph: graphRef.current,
     }));
     return () => {
+      if (interactiveSessionRef.current?.facePlane) cancelInteractiveSession();
       if (import.meta.env.VITE_COMMUNITY_DWG_LINES === "1" && !isTauri) closeCadImport();
       return start();
     };
@@ -7161,6 +7168,24 @@ export default function App() {
           return;
         }
         finishCreatedMesh(mesh, name, MESH_COLORS[name]);
+        return;
+      }
+
+      if (name === "Polyline" && /^OnFace\b/i.test(parsed.rawArgs.trim())) {
+        const face = subObjectRef.current, pick = pickedFace.current, layer = activeLayerRef.current;
+        const source = face && editableFaceSource(face.meshId,readFaceDocument(face.meshId));
+        const current = () => !!pick?.current() && pickedFace.current === pick && !exactRegistry.current &&
+          !clippingPlaneRef.current.enabled && !groupEditCtxRef.current && layer === activeLayerRef.current &&
+          layersRef.current.some(l => l.name === layer && !l.layerHidden && !l.layerLocked);
+        const plane = face && source && !interactiveSessionRef.current && /^OnFace$/i.test(parsed.rawArgs.trim()) &&
+          lockFacePlane(source,face,current);
+        if (!plane) {
+          log("error",rhinoOptionsRef.current.appearance.language === "zh-CN"
+            ? "Polyline OnFace：请先 Ctrl+Shift 选中未锁定的平面四边形，关闭剖切，并使用可写图层。"
+            : "Polyline OnFace: Ctrl+Shift pick an editable planar quad. Turn off clipping and use a writable layer.");
+          return;
+        }
+        beginInteractiveSession(name, {}, [], null, undefined, plane);
         return;
       }
 
@@ -10952,6 +10977,7 @@ export default function App() {
   const executeRaw = useCallback(
     async (raw: string, manual = false): Promise<void> => {
       const intent = coldIntent.current = { stopped: false };
+      if (interactiveSessionRef.current?.facePlane && !/^\s*_*save(?:as)?\b/i.test(raw)) cancelInteractiveSession();
       // Reject the whole line BEFORE dispatching any macro segment.
       if (/(?:^|[;\r\n])\s*(?:[!_]\s*)*BoxBatch\b/i.test(raw) &&
           (!/["']/.test(raw) || parseRhinoMacro(raw).some(s => /^BoxBatch\b/i.test(s)))) {
@@ -11006,7 +11032,7 @@ export default function App() {
         }
       }
     },
-    [cancelKnife, cancelMatch, cancelLoft, cancelRevolve, executeRawSingle, log, repeatLast],
+    [cancelKnife, cancelMatch, cancelLoft, cancelRevolve, executeRawSingle, log, repeatLast, cancelInteractiveSession],
   );
 
   const acceptPrompt = useCallback(() => {
