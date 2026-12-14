@@ -1,9 +1,12 @@
-//! Rigid placement of a certified rectangular prism, in metres.
+//! Rigid placement of a certified straight prism, in metres.
 //!
-//! Persist the frame separately alongside the existing [Prism]. Edits and
+//! Persist the frame separately alongside the existing local B-Rep. Edits and
 //! volume stay in its local coordinates. Never rotate the B-Rep control
 //! points to infer topology, or bake the world origin into f32 buffers.
-use super::{prism::TOL, Prism, PrismError, PrismTopology};
+pub use super::display::LocalSolid;
+#[cfg(test)]
+use super::Prism;
+use super::{display::Certified, prism::TOL, PrismError};
 use openrhino_geom::{Plane, TriMesh, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +30,8 @@ pub enum PlacementError {
 #[derive(Debug)]
 pub struct PlacedDisplay {
     pub placement: RigidPlacement,
+    /// Certified in the local B-Rep (m³), invariant under rigid placement.
+    pub volume: f64,
     pub local_mesh: TriMesh,
     pub triangle_face_ids: Vec<String>,
 }
@@ -80,11 +85,15 @@ impl RigidPlacement {
 
     /// Translate a certified body in world metres, never along its local
     /// axes. Both frames must independently support the same local corners.
-    pub fn translated(self, body: &Prism, delta: Vec3) -> Result<Self, PlacementError> {
+    pub fn translated<'a>(
+        self,
+        body: impl Into<LocalSolid<'a>>,
+        delta: Vec3,
+    ) -> Result<Self, PlacementError> {
         if !finite(delta) || delta.length() <= TOL {
             return Err(PrismError::InvalidDistance.into());
         }
-        let topology = body.topology()?;
+        let topology = body.into().certify()?;
         let budget = self.check_corners(&topology)?;
         let old = self.0.origin;
         let origin = checked(old + delta)?;
@@ -114,20 +123,42 @@ impl RigidPlacement {
         Ok(next)
     }
 
-    fn check_corners(self, topology: &PrismTopology) -> Result<f64, PlacementError> {
+    fn check_corners(self, topology: &Certified<'_>) -> Result<f64, PlacementError> {
         let point = |[x, y, z]: [f64; 3]| Vec3::new(x, y, z);
         let mut budget = 1e-6_f64;
+        let mut worst = 0.0_f64;
         for face in &topology.faces {
-            let p = face.corners.map(point);
-            for i in 0..4 {
-                budget = budget.min(1e-6 * p[i].distance(p[(i + 1) % 4]));
+            let mut projected = Vec::new();
+            let mut rounded = Vec::new();
+            for rim in &face.loops {
+                let mut exact_xy = Vec::new();
+                let mut display_xy = Vec::new();
+                for (i, &corner) in rim.corners.iter().enumerate() {
+                    let p = point(corner);
+                    // The last corner closes this loop, never the next loop.
+                    let q = point(rim.corners[(i + 1) % rim.corners.len()]);
+                    budget = budget.min(1e-6 * p.distance(q));
+                    let back = self.local_point(self.world_point(p)?)?;
+                    worst = worst.max(back.distance(p));
+                    if face.trimmed {
+                        exact_xy.push([back.x, back.y]);
+                        display_xy.push([p.x as f32 as f64, p.y as f32 as f64]);
+                    }
+                }
+                if face.trimmed {
+                    projected.push(exact_xy);
+                    rounded.push(display_xy);
+                }
             }
-        }
-        for corner in topology.faces.iter().flat_map(|face| face.corners) {
-            let p = point(corner);
-            if self.local_point(self.world_point(p)?)?.distance(p) > budget {
+            if face.trimmed
+                && (!super::profile::pierced::valid_projection(&projected)
+                    || !super::profile::pierced::valid_projection(&rounded))
+            {
                 return Err(PlacementError::PrecisionLoss);
             }
+        }
+        if worst > budget {
+            return Err(PlacementError::PrecisionLoss);
         }
         Ok(budget)
     }
@@ -136,20 +167,15 @@ impl RigidPlacement {
     /// placement if the f64 point round-trip alone loses more than one
     /// ppm of the shortest edge, capped at one micrometre. This display
     /// budget neither heals a seam nor relaxes shell validation.
-    pub fn display(self, body: &Prism) -> Result<PlacedDisplay, PlacementError> {
-        let topology = body.topology()?;
+    pub fn display<'a>(
+        self,
+        body: impl Into<LocalSolid<'a>>,
+    ) -> Result<PlacedDisplay, PlacementError> {
+        let topology = body.into().certify()?;
         self.check_corners(&topology)?;
-        let local_mesh = body.tessellate()?;
-        // Existing Prism::tessellate emits two triangles per face.
-        if local_mesh.indices.len() != 6 * topology.faces.len() {
-            return Err(PrismError::InvalidShell.into());
-        }
-        let triangle_face_ids = topology
-            .faces
-            .into_iter()
-            .flat_map(|face| [face.face_id.clone(), face.face_id])
-            .collect();
+        let (local_mesh, triangle_face_ids) = topology.tessellate()?;
         Ok(PlacedDisplay {
+            volume: topology.volume,
             placement: self,
             local_mesh,
             triangle_face_ids,

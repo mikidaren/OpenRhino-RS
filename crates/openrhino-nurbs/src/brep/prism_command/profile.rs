@@ -3,18 +3,13 @@
 
 use super::{load, Rejection, Request, Success, UNIT};
 use crate::brep::{
-    ear_clip_impl,
+    display::{LocalSolid, Loop},
     prism::{valid_shell_id, TOL},
-    profile::{
-        pierced::{PiercedFace, PiercedPrism},
-        ProfilePrism,
-    },
-    PrismError, ShellCheck,
+    profile::{pierced::PiercedPrism, ProfilePrism},
+    PrismError,
 };
-use openrhino_geom::{TriMesh, Vec3};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeSet;
 
 pub(super) const VERSION: u32 = 3;
 pub(super) const PIERCED_VERSION: u32 = 4;
@@ -63,14 +58,6 @@ pub(super) struct Topology {
     shell_id: String,
     volume: f64,
     faces: Vec<Face>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Loop {
-    loop_id: String,
-    edge_ids: Vec<String>,
-    corners: Vec<[f64; 3]>,
 }
 
 #[derive(Serialize)]
@@ -158,87 +145,16 @@ pub(super) fn execute(input: &str, version: u32) -> Result<Success<Body, Topolog
         ),
         _ => return Err(Rejection::InvalidRequest),
     };
-    let (solid, shell_id, ids) = match &body {
-        Body::Plain(p) => {
-            let t = p.topology();
-            let faces = t
-                .faces
-                .into_iter()
-                .map(|f| PiercedFace {
-                    face_id: f.face_id.clone(),
-                    loops: vec![f.into()],
-                })
-                .collect();
-            (p.solid(), t.shell_id, faces)
-        }
-        Body::Pierced(p) => {
-            let t = p.topology();
-            (p.solid(), t.shell_id, t.faces)
-        }
-    };
-    let ShellCheck::Valid { volume } = solid.check_shell(TOL) else {
-        return Err(InvalidShell.into());
-    };
-    if ids.len() != solid.faces.len() {
-        return Err(InvalidShell.into());
+    let local = match &body {
+        Body::Plain(p) => LocalSolid::Profile(p),
+        Body::Pierced(p) => LocalSolid::Pierced(p),
     }
-    let mut mesh = TriMesh::new(&solid.name);
-    mesh.id.clone_from(&shell_id);
-    let mut triangle_face_ids = Vec::new();
+    .certify()?;
+    let (mesh, triangle_face_ids) = local.tessellate()?;
     let mut faces = Vec::new();
-    let mut drawn = BTreeSet::new();
-    for (face, id) in solid.faces.iter().zip(ids) {
-        // Flatten directed corners only for index lookup. Edges always close
-        // within a loop; the temporary hole bridge is never a visible seam.
-        if face.loops.len() != id.loops.len() {
-            return Err(InvalidShell.into());
-        }
-        let base = mesh.positions.len() as u32;
-        let mut points = Vec::new();
-        let mut loops = Vec::new();
-        for (rim, keys) in face.loops.iter().zip(id.loops) {
-            if rim.edges.len() != keys.edge_ids.len() {
-                return Err(InvalidShell.into());
-            }
-            let mut corners = Vec::new();
-            for (edge, key) in rim.edges.iter().zip(&keys.edge_ids) {
-                let p = edge.start();
-                points.push(p);
-                mesh.add_vertex(p);
-                corners.push([p.x, p.y, p.z]);
-                if drawn.insert(key.clone()) {
-                    mesh.add_edge(p, edge.end());
-                }
-            }
-            loops.push(Loop {
-                loop_id: keys.loop_id,
-                edge_ids: keys.edge_ids,
-                corners,
-            });
-        }
-        let triangles = match (&body, face.uv_loops.as_slice()) {
-            (_, []) => vec![[0, 1, 2], [0, 2, 3]],
-            (Body::Plain(_), [uv]) => ear_clip_impl(uv, true),
-            (Body::Pierced(p), [_, _]) => {
-                p.cap_triangles(&id.face_id).map_err(|_| PrecisionLoss)?
-            }
-            _ => return Err(InvalidShell.into()),
-        };
-        if triangles.len() + 2 != points.len() + 2 * (loops.len() - 1) {
-            return Err(PrecisionLoss.into());
-        }
-        for [a, b, c] in triangles {
-            let f = |i| Vec3::from_f32(mesh.positions[base as usize + i]);
-            let exact = (points[b] - points[a]).cross(points[c] - points[a]);
-            let normal = (f(b) - f(a)).cross(f(c) - f(a));
-            let alignment = normal.dot(exact);
-            if !alignment.is_finite() || alignment <= 0. {
-                return Err(PrecisionLoss.into());
-            }
-            mesh.add_triangle_indices(base + a as u32, base + b as u32, base + c as u32);
-            triangle_face_ids.push(id.face_id.clone());
-        }
-        let face_id = id.face_id;
+    for face in local.faces {
+        let face_id = face.face_id;
+        let mut loops = face.loops;
         faces.push(match version {
             VERSION => Face::Plain {
                 face_id,
@@ -247,10 +163,9 @@ pub(super) fn execute(input: &str, version: u32) -> Result<Success<Body, Topolog
             _ => Face::Pierced { face_id, loops },
         });
     }
-    mesh.compute_flat_normals();
     let topology = Topology {
-        shell_id,
-        volume,
+        shell_id: local.shell_id,
+        volume: local.volume,
         faces,
     };
     Ok(Success {
