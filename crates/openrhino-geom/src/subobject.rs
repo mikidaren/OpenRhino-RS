@@ -1,10 +1,9 @@
 //! Rhino-style sub-object (Ctrl+Shift) face selection and PushPull surgery.
 //!
 //! A [`FaceRegion`] is a maximal set of coplanar, similarly oriented
-//! triangles connected through spatially coincident vertices. Because
-//! flat-shaded meshes duplicate vertices at shared corners, connectivity
-//! is established through quantized spatial keys (see the spatial-key helper)
-//! rather than vertex indices, so split faces still flood-fill cleanly.
+//! triangles connected by a shared full edge. Flat-shaded meshes can
+//! duplicate the two endpoints, so compare their represented coordinates
+//! rather than vertex indices. A single touching corner is not adjacency.
 //!
 //! `move_face_region` ("Extend") moves the selected vertices in place and
 //! stretches neighbouring faces. `push_pull_face_region` with
@@ -49,6 +48,19 @@ fn spatial_key(point: Vec3) -> SpatialKey {
         (point.y / SPATIAL_EPSILON).round() as i64,
         (point.z / SPATIAL_EPSILON).round() as i64,
     )
+}
+
+// Face adjacency uses represented f32 coordinates, not the coarser
+// compatibility buckets used to stretch a face. Treat -0 as +0.
+type PointKey = [u32; 3];
+
+fn point_key(point: Vec3) -> PointKey {
+    point.to_f32().map(|v| if v == 0.0 { 0 } else { v.to_bits() })
+}
+
+fn face_edges(points: [Vec3; 3]) -> [(PointKey, PointKey); 3] {
+    let [a, b, c] = points.map(point_key);
+    [(a, b), (b, c), (c, a)].map(|(u, v)| if u < v { (u, v) } else { (v, u) })
 }
 
 fn triangle_indices(mesh: &TriMesh, triangle: usize) -> Option<[usize; 3]> {
@@ -202,8 +214,7 @@ fn boundary_edges(mesh: &TriMesh, selected: &[usize]) -> Vec<BoundaryEdge> {
 
 /// Extracts the connected coplanar face region containing `seed_triangle`.
 ///
-/// Adjacent triangles flood-fill across spatially coincident vertices
-/// (epsilon `1e-4`, so non-welded flat-shaded faces connect) when their
+/// Adjacent triangles flood-fill across coincident whole edges when their
 /// unit normal is within `angle_tol_deg` of the seed normal and all three
 /// vertices lie within `1e-3` of the seed triangle's plane. A
 /// non-positive tolerance falls back to the Rhino default of `5.0`
@@ -236,12 +247,11 @@ pub fn extract_coplanar_face_region(
     };
     let cos_tol = tol_deg.to_radians().cos();
 
-    // Triangles touching each spatial vertex.
-    let mut by_key: HashMap<SpatialKey, Vec<usize>> = HashMap::new();
+    let mut by_edge: HashMap<_, Vec<usize>> = HashMap::new();
     for triangle in 0..mesh.triangle_count() {
         if let Some(positions) = triangle_positions(mesh, triangle) {
-            for p in positions {
-                by_key.entry(spatial_key(p)).or_default().push(triangle);
+            for edge in face_edges(positions) {
+                by_edge.entry(edge).or_default().push(triangle);
             }
         }
     }
@@ -273,11 +283,11 @@ pub fn extract_coplanar_face_region(
         let Some(positions) = triangle_positions(mesh, current) else {
             continue;
         };
-        for p in positions {
-            let Some(neighbours) = by_key.get(&spatial_key(p)) else {
+        for edge in face_edges(positions) {
+            let Some(neighbours) = by_edge.remove(&edge) else {
                 continue;
             };
-            for &neighbour in neighbours {
+            for neighbour in neighbours {
                 if !seen.insert(neighbour) {
                     continue;
                 }
@@ -313,20 +323,64 @@ pub fn extract_coplanar_face_region(
     })
 }
 
+// Extend moves every render copy matching a quantized corner, including
+// side walls. Its incident triangles must form one edge-connected fan.
+// In a vertex link each triangle (o,a,b) contributes an exact edge a--b.
+fn check_extend_fans(mesh: &TriMesh, selected: &[usize]) -> Result<(), &'static str> {
+    let positions = selected_key_positions(mesh, selected);
+    for &p in mesh.positions.iter().chain(&mesh.edges) {
+        let point = Vec3::from_f32(p);
+        if let Some(&expected) = positions.get(&spatial_key(point)) {
+            if expected != point {
+                return Err("Cannot extend across a small gap");
+            }
+        }
+    }
+    type Link = HashMap<PointKey, Vec<PointKey>>;
+    let mut fans: HashMap<SpatialKey, Link> = HashMap::new();
+    for t in 0..mesh.triangle_count() {
+        let points = triangle_positions(mesh, t).ok_or("Invalid triangle")?;
+        for i in 0..3 {
+            let key = spatial_key(points[i]);
+            if !positions.contains_key(&key) {
+                continue;
+            }
+            let a = point_key(points[(i + 1) % 3]);
+            let b = point_key(points[(i + 2) % 3]);
+            let fan = fans.entry(key).or_default();
+            fan.entry(a).or_default().push(b);
+            fan.entry(b).or_default().push(a);
+        }
+    }
+    for mut fan in fans.into_values() {
+        let mut stack: Vec<_> = fan.keys().next().copied().into_iter().collect();
+        while let Some(point) = stack.pop() {
+            if let Some(neighbours) = fan.remove(&point) {
+                stack.extend(neighbours);
+            }
+        }
+        if !fan.is_empty() {
+            return Err("Cannot extend across a point contact");
+        }
+    }
+    Ok(())
+}
+
 /// Moves every vertex spatially coincident with a selected face vertex by
 /// `delta` ("Extend" mode). Neighbouring faces share the moved positions,
 /// so walls stretch and the mesh stays watertight. Wireframe `edges`
 /// follow the same spatial match and normals are recomputed.
 pub fn move_face_region(mesh: &TriMesh, triangle_indices: &[usize], delta: Vec3) -> TriMesh {
     let selected = valid_selection(mesh, triangle_indices);
-    if selected.is_empty() {
-        return mesh.clone();
-    }
-    let keys = selected_spatial_keys(mesh, &selected);
-    if keys.is_empty() {
-        return mesh.clone();
-    }
+    try_extend(mesh, &selected, delta).unwrap_or_else(|_| mesh.clone())
+}
 
+fn try_extend(mesh: &TriMesh, selected: &[usize], delta: Vec3) -> Result<TriMesh, &'static str> {
+    if selected.is_empty() {
+        return Err("No selected face");
+    }
+    check_extend_fans(mesh, selected)?;
+    let keys = selected_spatial_keys(mesh, selected);
     let mut result = mesh.clone();
     for p in result.positions.iter_mut() {
         let point = Vec3::from_f32(*p);
@@ -345,7 +399,7 @@ pub fn move_face_region(mesh: &TriMesh, triangle_indices: &[usize], delta: Vec3)
     } else {
         result.compute_smooth_normals();
     }
-    result
+    Ok(result)
 }
 
 /// PushPulls the selected face region along its area-weighted normal.
@@ -357,29 +411,63 @@ pub fn move_face_region(mesh: &TriMesh, triangle_indices: &[usize], delta: Vec3)
 /// each directed boundary edge to its offset counterpart (the winding
 /// reverses naturally when `distance` is negative). Fresh wireframe
 /// edges are added on the new rim and the vertical corners, and flat
-/// normals are recomputed.
+/// normals are recomputed. This compatibility API ignores out-of-range
+/// triangle IDs and returns the input on rejection. Commands must use
+/// [`try_push_pull_face_region`] instead.
 pub fn push_pull_face_region(
     mesh: &TriMesh,
     triangle_indices: &[usize],
     distance: f64,
     extrude_walls: bool,
 ) -> TriMesh {
-    let selected = valid_selection(mesh, triangle_indices);
-    if selected.is_empty() {
-        return mesh.clone();
+    push_pull_selected(mesh, valid_selection(mesh, triangle_indices), distance, extrude_walls)
+        .unwrap_or_else(|_| mesh.clone())
+}
+
+/// Checked command entry: do not report a rejected edit as a successful no-op.
+pub fn try_push_pull_face_region(
+    mesh: &TriMesh,
+    triangle_indices: &[usize],
+    distance: f64,
+    extrude_walls: bool,
+) -> Result<TriMesh, &'static str> {
+    for &t in triangle_indices {
+        if t >= mesh.triangle_count() {
+            return Err("Triangle index out of range");
+        }
+        let [a, b, c] = triangle_positions(mesh, t).ok_or("Invalid triangle")?;
+        let (_, area) = triangle_cross_area(a, b, c);
+        if !area.is_finite() || area == 0.0 {
+            return Err("Invalid or degenerate triangle");
+        }
     }
-    let Some(stats) = region_stats(mesh, &selected) else {
-        return mesh.clone();
-    };
+    push_pull_selected(mesh, valid_selection(mesh, triangle_indices), distance, extrude_walls)
+}
+
+fn push_pull_selected(
+    mesh: &TriMesh,
+    selected: Vec<usize>,
+    distance: f64,
+    extrude_walls: bool,
+) -> Result<TriMesh, &'static str> {
+    if !distance.is_finite() || distance == 0.0 {
+        return Err("Expected a finite nonzero distance");
+    }
+    let stats = region_stats(mesh, &selected).ok_or("Missing or degenerate face")?;
     if stats.normal == Vec3::zero() {
-        return mesh.clone();
+        return Err("Invalid face normal");
     }
     let offset = stats.normal.scale(distance);
-    if !extrude_walls {
-        return move_face_region(mesh, &selected, offset);
+    for &t in &selected {
+        for p in triangle_positions(mesh, t).ok_or("Invalid triangle")? {
+            let moved = (p + offset).to_f32();
+            if moved == p.to_f32() || !moved.iter().all(|v| v.is_finite()) {
+                return Err("Displacement outside mesh precision");
+            }
+        }
     }
-    if !distance.is_finite() || distance == 0.0 {
-        return mesh.clone();
+    if !extrude_walls {
+        return try_extend(mesh, &selected, offset);
     }
 
     let selected_set: HashSet<usize> = selected.iter().copied().collect();
@@ -418,7 +506,7 @@ pub fn push_pull_face_region(
     }
 
     result.compute_flat_normals();
-    result
+    Ok(result)
 }
 
 /// Shrinks the selected face region toward its area-weighted centroid by
@@ -577,6 +665,63 @@ mod tests {
     fn top_region(mesh: &TriMesh) -> FaceRegion {
         // `make_box` emits the top (+Z) quad as triangles 2 and 3.
         extract_coplanar_face_region(mesh, 2, 5.0).expect("top face region")
+    }
+
+    fn touching_panels() -> TriMesh {
+        let mut m = TriMesh::new("Touching panels");
+        m.positions = vec![
+            [0., 0., 0.], [1., 0., 0.], [1., 1., 0.],
+            [0., 0., 0.], [1., 1., 0.], [0., 1., 0.],
+            [1., 1., 0.], [2., 1., 0.], [2., 2., 0.], [1., 2., 0.],
+        ];
+        m.indices = vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 6, 8, 9];
+        m
+    }
+
+    #[test]
+    fn flood_crosses_a_split_diagonal_not_a_corner_or_near_edge() {
+        let mut m = touching_panels();
+        let picked = |mesh: &TriMesh, i| extract_coplanar_face_region(mesh, i, 5.).unwrap().triangle_indices;
+        assert_eq!(picked(&m, 0), [0, 1]);
+        assert_eq!(picked(&m, 3), [2, 3]);
+        let extruded = push_pull_face_region(&m, &[0, 1], 1., true);
+        assert_eq!(extruded.triangle_count(), 12);
+        assert!(extruded.positions.iter().all(|p| p[2] == 0. || (p[0] <= 1. && p[1] <= 1.)));
+        m.positions[3][0] = -0.0;
+        assert_eq!(picked(&m, 0), [0, 1]);
+        m.positions[3][0] = 0.00001;
+        assert_eq!(picked(&m, 0), [0]);
+    }
+
+    #[test]
+    fn checked_pushpull_never_filters_a_partial_selection() {
+        let mut mesh = touching_panels();
+        let expected = push_pull_face_region(&mesh, &[0, 1], 1., true);
+        let legacy = push_pull_face_region(&mesh, &[0, 1, 999], 1., true);
+        assert_eq!(legacy.positions, expected.positions);
+        assert_eq!(legacy.indices, expected.indices);
+        mesh.indices.extend([0, 0, 0]);
+        for extrude in [true, false] {
+            for bad in [999, 4] {
+                assert!(try_push_pull_face_region(&mesh, &[0, 1, bad], 1., extrude).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn extend_does_not_drag_an_independent_corner_fan() {
+        let mut m = touching_panels();
+        for gap in [0., 0.00001] {
+            m.positions[6][0] = 1. + gap;
+            let error = try_push_pull_face_region(&m, &[0, 1], 1., false).unwrap_err();
+            assert!(error.contains(if gap == 0. { "point contact" } else { "small gap" }));
+            let extended = push_pull_face_region(&m, &[0, 1], 1., false);
+            assert_eq!(extended.positions, m.positions);
+        }
+        m.positions.truncate(6);
+        m.indices.truncate(6);
+        let extended = push_pull_face_region(&m, &[0, 1], 1., false);
+        assert!(extended.positions.iter().all(|p| p[2] == 1.));
     }
 
     #[test]
