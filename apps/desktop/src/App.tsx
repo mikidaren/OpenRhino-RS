@@ -4664,7 +4664,7 @@ export default function App() {
           nativeSubDSelectionRef.current.length || selectedLightIdRef.current || selectedAnnotationIdRef.current ||
           selectedClippingSectionIdRef.current || interactiveSessionRef.current),
         blocked:new Set([...hiddenMeshIdsRef.current,...deletedMeshIdsRef.current,...lockedMeshIdsRef.current,
-          ...(name==="MoveSubDGuarded" ? [] : subdCagesRef.current.keys())]),
+          ...(name==="MoveSubDGuarded" || name==="CheckSubDCurtain" ? [] : subdCagesRef.current.keys())]),
         groups:groupsRef.current, instances:blockInstancesRef.current,
         history:historyLinksRef.current, previews:resultRef.current?.meshes ?? [],
       });
@@ -4680,6 +4680,29 @@ export default function App() {
       if (!/^(?:save|saveas)$/i.test(name)) {
         if (name.toLowerCase()==="enter" && advanceEdgeFilter()) return;
         cancelEdgeFilter();
+      }
+      if (name==="CheckSubDCurtain") {
+        const zh=lang==="zh-CN";
+        const request=selectedMeshIdsRef.current.length===2 ? captureMeshTargets(readMeshScope()) : null;
+        const cages=subdCagesRef.current;
+        if (!request || parsed.rawArgs.trim() || request.picked.some(m=>!liveChainCage(m.id))) {
+          log("error",zh ? "CheckSubDCurtain：仅选一个独立 SubD 屋面和一片开链 Panels 幕墙，无需参数。" : parsed.spec.prompt);
+          return;
+        }
+        try {
+          const {checkSubDCurtain,panelRanges}=await import("./app/rhino/checkSubDCurtain");
+          if (!request.matches(readMeshScope()) || cages!==subdCagesRef.current)
+            throw Error(zh?"场景或选择已改变，请重新选择。":"Document or selection changed. Select again.");
+          const {count,max,panels}=checkSubDCurtain(request.picked.map(mesh=>({mesh,cage:cages.get(mesh.id)!})),zh);
+          const gap=formatMeasurement(max,1,rhinoOptionsRef.current.units);
+          const list=panels.length ? (zh?"，面板编号 ":"; panel #")+panelRanges(panels) : "";
+          log("result","CheckSubDCurtain: "+(zh
+            ? `墙头最大高差 ${gap}，超差 ${panels.length}/${count}${list}。按墙头顺序从 1 起，阈值 1e-8 m。只读，未关联。`
+            : `max head height difference ${gap}; ${panels.length}/${count} over 1e-8 m${list}. Numbered from 1 along the head. Read only, no link.`));
+        } catch(error) {
+          log("error","CheckSubDCurtain: "+(error instanceof Error ? error.message : String(error)));
+        }
+        return;
       }
       if (name==="MoveSubDGuarded") {
         const zh=lang==="zh-CN", units=rhinoOptionsRef.current.units;
