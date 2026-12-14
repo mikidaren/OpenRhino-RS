@@ -63,3 +63,20 @@ real Worker for legacy migration, canonical edits, persistence and failures.
 `VITE_CANONICAL_KERNEL=1` gates runCanonical separately from VITE_PRISM_WASM;
 the opt-in build requires the generated bindings. It does not switch project
 state, start a Worker at startup, or enable session handles.
+
+### Exact transport gate (local, opt-in)
+
+From the repository root, after installing desktop dependencies with
+`npm ci --prefix apps/desktop`, use Bash and the existing Rust/Web prerequisites
+(wasm32-unknown-unknown, wasm-bindgen-cli 0.2.130). Make playwright-core
+resolvable via NODE_PATH and set CAD_CHROMIUM to an executable, then run:
+
+    bash tools/kernel-smoke/gate.sh
+
+This runs the B-Rep suite through the standalone smoke lock (no Tauri),
+the desktop TS check, focused Vitest files, and the legacy, canonical and
+split JSON differential browser scripts. The build replaces the ignored
+desktop generated bindings with **non-handle** WASM. No dev server or App
+build is needed. Use a separate checkout if actively testing handle builds.
+Compare GATE stage times from a clean target and a repeated run; these
+exclude tool installation. This does not test Tauri, handles or UI gestures.
