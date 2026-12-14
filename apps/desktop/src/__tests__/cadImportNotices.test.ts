@@ -61,3 +61,8 @@ it("does not invent a span for unavailable or point-only bounds", () => {
     expect(html).not.toContain("XY span");
   }
 });
+
+it("preserves a local 40 m plan in mm and offers centering for a distant site in km", () => {
+  expect(picker("SITE",4,40000,false)).not.toContain("Center to Origin is on");
+  expect(picker("SITE",7,40,false)).toContain("Center to Origin is on");
+});
