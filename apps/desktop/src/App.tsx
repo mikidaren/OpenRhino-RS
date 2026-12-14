@@ -533,6 +533,7 @@ const loadRhino8Module = makeCachedLoader(() => import("./viewport/rhino8"));
 /* App                                                                 */
 /* ------------------------------------------------------------------ */
 
+const exactStepIssue = "STEP export does not preserve exact solids. Use Save to preserve the B-Rep.";
 const tomo3dmLabel = "TOMO 交换格式（非 Rhino 原生 3DM） / TOMO exchange (not native Rhino 3DM)";
 
 export default function App() {
@@ -3735,6 +3736,11 @@ export default function App() {
       dxfMode: "auto"|"selected"|"all" = "auto",
       sheetView: import("./core/geometry/cadIoR6").SheetView = "top",
     ) => {
+      // The STEP toolbar calls this directly, bypassing command dispatch.
+      if (exactRegistry.current) {
+        log("error", kind === "step" ? exactStepIssue : "Mesh export disabled. Use Save to preserve the B-Rep.");
+        return;
+      }
       // Mesh-only writers must never fall back from a curve/preview selection
       // to the entire scene. Keep all DXF handling below unchanged.
       const triangleScope = kind === "obj" || kind === "stl"
@@ -3776,9 +3782,15 @@ export default function App() {
       try {
         let path: string;
         switch (kind) {
-          case "step":
-            path = await exportStep(meshes, curves, "openrhino_export.step");
+          case "step": {
+            const {session, revision} = documentHistory;
+            path = await exportStep(meshes, curves, "openrhino_export.step", () => {
+              if (exactRegistry.current) throw new Error(exactStepIssue);
+              if (session !== documentHistory.session || revision !== documentHistory.revision)
+                throw new Error("Document changed. Retry the export.");
+            });
             break;
+          }
           case "iges":
             path = await exportIges(meshes, curves, "openrhino_export.iges");
             break;
@@ -4773,7 +4785,7 @@ export default function App() {
         if (issue) { log("error", issue); return; }
       }
       if (exactRegistry.current && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show)$/i.test(name)) {
-        log("error","Exact solids: use ExactResize on a picked face; mesh commands disabled.");
+        log("error", name === "ExportSTEP" ? exactStepIssue : "Exact solids: use ExactResize on a picked face; mesh commands disabled.");
         return;
       }
       const trim = name==="Trim" && selectedMeshIdsRef.current.length===1

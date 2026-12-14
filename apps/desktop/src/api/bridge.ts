@@ -135,11 +135,13 @@ export async function exportStep(
   meshes: TriMeshData[],
   curves: CurveData[],
   path: string,
+  beforeDownload?: () => void,
 ): Promise<string> {
   if (isTauriRuntime()) {
     return invoke<string>("export_step", { meshes, curves, path });
   }
   const { downloadText, ensureExtension, meshesToStep } = await loadCadIo();
+  beforeDownload?.();
   return downloadText(
     ensureExtension(path, ".step"),
     meshesToStep(meshes, curves),
