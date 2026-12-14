@@ -123,7 +123,7 @@ impl RigidPlacement {
         Ok(next)
     }
 
-    fn check_corners(self, topology: &Certified<'_>) -> Result<f64, PlacementError> {
+    pub(super) fn check_corners(self, topology: &Certified<'_>) -> Result<f64, PlacementError> {
         let point = |[x, y, z]: [f64; 3]| Vec3::new(x, y, z);
         let mut budget = 1e-6_f64;
         let mut worst = 0.0_f64;
