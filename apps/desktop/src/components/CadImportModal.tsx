@@ -107,6 +107,15 @@ const badgeBase: React.CSSProperties = {
 /* Tiny presentational helper                                         */
 /* ------------------------------------------------------------------ */
 
+// Parsed source bounds include every layer and can approximate arcs.
+// Do not infer the source unit or measure the selected building from them.
+function sourceSpan({ valid, min, max }: CadParsedDocument["bounds"], scale: number) {
+  if (!valid) return null;
+  const spans = [0, 1].map(i => (max[i] - min[i]) * scale);
+  if (!spans.every(n => Number.isFinite(n) && n >= 0) || !spans.some(n => n > 0)) return null;
+  return spans.map(n => Number(n.toPrecision(6))).join(" × ") + " m";
+}
+
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
@@ -271,7 +280,9 @@ export function CadImportModal({
       return Array.from(next);
     });
 
-  const needsUnit = parsedDoc?.insunits === 0 && unitScale === "auto";
+  // The parser uses Unitless for both missing/zero and unrecognized codes.
+  const requiresUnit = parsedDoc?.unitLabel === "Unitless";
+  const needsUnit = requiresUnit && unitScale === "auto";
   const cannotImport = needsUnit || selectionStats.selected === 0;
   const handleConfirm = () => {
     if (cannotImport) return;
@@ -286,7 +297,10 @@ export function CadImportModal({
   /* ----- DXF layer-picker mode ----- */
   if (parsedDoc) {
     const hasInserts = parsedDoc.entityBreakdown.INSERT > 0;
-    const assumesMeters = !needsUnit && unitScale === "auto" && parsedDoc.unitLabel === "Unitless";
+    const span = needsUnit ? null : sourceSpan(parsedDoc.bounds, unitScaleOverride ?? insunitsToMeters(parsedDoc.insunits));
+    const fileUnit = requiresUnit
+      ? (parsedDoc.insunits ? (isZh ? "未知" : "Unknown") + " (" + parsedDoc.insunits + ")" : (isZh ? "未声明" : "Unitless"))
+      : parsedDoc.unitLabel;
     return (
       <div style={overlayStyle} role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
         <div style={panelStyle} role="dialog" aria-modal="true" aria-label={isZh ? "导入 CAD 图层" : "Import CAD Layers"}
@@ -309,14 +323,14 @@ export function CadImportModal({
           >
             <Stat label={isZh ? "文件" : "File"} value={fileName} />
             <Stat label="AutoCAD" value={parsedDoc.acadVersion} />
-            <Stat label={isZh ? "单位" : "Units"} value={parsedDoc.unitLabel} />
+            <Stat label={isZh ? "原图单位" : "File units"} value={fileUnit} />
             <Stat label={isZh ? "图元" : "Entities"} value={String(parsedDoc.entityCount)} />
             <Stat label={isZh ? "图层" : "Layers"} value={String(parsedDoc.layers.length)} />
             <Stat label={isZh ? "源文件块定义" : "Source blocks"} value={String(parsedDoc.blocksCount)} />
           </div>
 
           {/* Show current settings, not just the initial suggestions. */}
-          {(parsedDoc.bounds.isGeoreferenced || needsUnit || assumesMeters || hasInserts) && (
+          {(parsedDoc.bounds.isGeoreferenced || needsUnit || hasInserts) && (
             <div
               style={{
                 display: "flex",
@@ -342,13 +356,8 @@ export function CadImportModal({
                 {hasInserts && <div>{blockNotice}</div>}
                 {needsUnit && (
                   <div>{isZh
-                    ? "文件没有单位。请先选择原图单位：毫米选 mm → m，米选 m → m。"
+                    ? "文件没有可识别的单位。请先选择原图单位：毫米选 mm → m，米选 m → m。"
                     : "Choose the drawing unit before importing. For millimeters select mm → m; for meters select m → m."}</div>
-                )}
-                {assumesMeters && (
-                  <div>{isZh
-                    ? "文件未指定可识别的单位，自动模式按米导入。若原图以毫米绘制，请选择 mm → m。"
-                    : "No recognized drawing units. Auto assumes meters. For a millimeter drawing, choose mm → m."}</div>
                 )}
               </div>
             </div>
@@ -380,8 +389,8 @@ export function CadImportModal({
               <span style={{ whiteSpace: "nowrap" }}>{isZh ? "单位比例" : "Unit Scale"}</span>
               <select
                 value={unitScale}
-                autoFocus={parsedDoc.insunits === 0}
-                aria-required={parsedDoc.insunits === 0}
+                autoFocus={requiresUnit}
+                aria-required={requiresUnit}
                 aria-invalid={needsUnit}
                 onChange={(e) => setUnitScale(e.target.value)}
                 style={{
@@ -396,8 +405,8 @@ export function CadImportModal({
                 }}
               >
                 {unitScaleOptions.map((option) => (
-                  <option key={option.value} value={option.value} disabled={parsedDoc.insunits === 0 && option.value === "auto"}>
-                    {parsedDoc.insunits === 0 && option.value === "auto"
+                  <option key={option.value} value={option.value} disabled={requiresUnit && option.value === "auto"}>
+                    {requiresUnit && option.value === "auto"
                       ? (isZh ? "请选择原图单位" : "Choose the drawing unit")
                       : option.label}
                   </option>
@@ -414,6 +423,11 @@ export function CadImportModal({
               />
               <span>{isZh ? "自动归零到原点" : "Center to Origin"}</span>
             </label>
+            {span && (
+              <span role="status" style={{ color: "#b6d6ff", fontSize: 12, fontVariantNumeric: "tabular-nums" }}>
+                {isZh ? "原图 XY 坐标跨度（全部图层）" : "Source XY span (all layers)"} ≈ {span}
+              </span>
+            )}
           </div>
 
           {/* Layer toolbar: search + batch actions */}
