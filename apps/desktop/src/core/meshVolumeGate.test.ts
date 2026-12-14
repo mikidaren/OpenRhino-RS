@@ -40,3 +40,9 @@ it("exact weld only; rejects gaps, non-finite, collapsed, duplicated and flipped
     expect(hasClosedTriangleShell({...box,indices:ids as number[]})).toBe(false);
   }
 });
+
+it("keeps a 200 mm slab volume consistent in What and takeoff at survey coordinates",()=>{
+  const mesh=makeBox(4,3,0.2,{x:512345.67,y:4789123.45,z:120.5});
+  expect(Math.abs(computeMeshStats(mesh).volume)).toBeCloseTo(2.4,8);
+  expect(computeQuantityTakeoff([mesh],{},"m").totalVolume).toBeCloseTo(2.4,8);
+});

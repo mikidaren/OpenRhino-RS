@@ -186,6 +186,8 @@ export function computeMeshStats(mesh: TriMeshData): {
   center: [number, number, number];
 } {
   const tris = triangleList(mesh);
+  // Use a nearby tetrahedron apex to avoid cancellation at survey coordinates.
+  const origin: Pt = mesh.positions[0] ?? [0, 0, 0];
   let volume6 = 0;
   let area = 0;
   tris.forEach(([a, b, c]) => {
@@ -193,8 +195,9 @@ export function computeMeshStats(mesh: TriMeshData): {
     const pb = mesh.positions[b];
     const pc = mesh.positions[c];
     if (!pa || !pb || !pc) return;
-    volume6 += dotPt(pa, crossPt(pb, pc));
-    area += lengthPt(crossPt(subPt(pb, pa), subPt(pc, pa))) / 2;
+    const normal = crossPt(subPt(pb, pa), subPt(pc, pa));
+    volume6 += dotPt(subPt(pa, origin), normal);
+    area += lengthPt(normal) / 2;
   });
   let min: Pt = [0, 0, 0];
   let max: Pt = [0, 0, 0];

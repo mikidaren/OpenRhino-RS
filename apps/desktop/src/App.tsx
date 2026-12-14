@@ -656,6 +656,7 @@ export default function App() {
     parsedDoc: CadParsedDocument | null;
     convert: typeof import("./cad/tomoCad").cadDocumentToScene;
     dwgInfo: DwgHeaderInfo | null;
+    reading?: AbortController;
   } | null>(null);
   const cadRead = useRef<AbortController | null>(null);
   useEffect(() => () => cadRead.current?.abort(), []);
@@ -3897,7 +3898,11 @@ export default function App() {
           );
           return;
         }
-        const parsedDoc = buffer.byteLength >= 1024 * 1024 && typeof Worker !== "undefined"
+        const background = buffer.byteLength >= 1024 * 1024 && typeof Worker !== "undefined";
+        if (background) {
+          setCadImportModalState({ convert, fileName: file.name, parsedDoc: null, dwgInfo: null, reading: reader });
+        }
+        const parsedDoc = background
           ? await readDxf(buffer, reader.signal)
           : parseDxfText(new TextDecoder("utf-8").decode(bytes));
         if (reader.signal.aborted) return;
@@ -3908,6 +3913,7 @@ export default function App() {
         );
       } catch {
         if (reader.signal.aborted) return;
+        setCadImportModalState(null);
         log("error", `ImportCAD: failed to read ${file.name}.`);
       }
     },
@@ -12959,7 +12965,22 @@ export default function App() {
           if (file) void openCadFile(file);
         }}
       />
-      {cadImportModalState && (
+      {cadImportModalState?.reading ? (
+        <div className="cad-reading">
+          <span role="status" title={cadImportModalState.fileName}>
+            {lang === "zh-CN" ? "正在解析 DXF…" : "Reading DXF…"} <bdi>{cadImportModalState.fileName}</bdi>
+          </span>
+          <button
+            type="button"
+            onKeyDown={stopViewportToolKeys}
+            onClick={() => {
+              if (cadRead.current === cadImportModalState.reading) closeCadImport();
+            }}
+          >
+            {lang === "zh-CN" ? "取消" : "Cancel"}
+          </button>
+        </div>
+      ) : cadImportModalState && (
         <Suspense fallback={null}>
           <CadImportModal
             open

@@ -350,3 +350,18 @@ body.theme-rhino-light .rhino-status-bar__viewport-tabs { border-bottom-color: #
 body.theme-rhino-light .rhino-status-bar__row--2 { border-top-color: #c9d1db; }
 body.theme-rhino-light .rhino-osnap-check.is-active { color: #116347; }
 body.theme-rhino-light .command-bar, body.theme-rhino-light .command-bar__history { border-bottom-color: #c9d1db; }
+
+/* Non-modal: the drawing remains available while the DXF worker parses. */
+.cad-reading {
+  position: fixed; z-index: 110; top: 18vh; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 12px; max-width: min(440px, 92vw);
+  padding: 6px 8px 6px 14px; border: 1px solid var(--line-strong); border-radius: 10px;
+  background: var(--bg-2); color: var(--text-1); box-shadow: var(--shadow-pop);
+  font-size: 13px;
+}
+.cad-reading span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cad-reading button {
+  flex: none; padding: 5px 10px; border: 1px solid var(--line-strong); border-radius: 6px;
+  background: var(--bg-1); color: inherit; cursor: pointer;
+}
+.cad-reading button:hover { background: var(--bg-3); }
