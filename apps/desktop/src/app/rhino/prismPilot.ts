@@ -1,49 +1,76 @@
-import { runPrismCommand, type PrismRequest } from "../../api/prismKernel";
+import { runPrismCommand, type PrismRequest, type PlacedPrismRequest, type PrismPlacement } from "../../api/prismKernel";
 import type { TriMeshData, SubObjectSelection } from "../../types/blueprint";
-import type { ExactOwner } from "./prismArchive";
+import type { ExactOwner, ExactBox } from "./prismArchive";
 import type { OpenRhinoProjectFile } from "../../core/projectIO";
+
+import type { Pt } from "../types";
 
 const base = {version:1,unit:"m"} as const;
 const help = "ExactBox 6 4 3 (empty scene, m) / Ctrl+Shift+click a face → ExactResize -1 (m)";
+// Render/pick coordinates only. Preserve indices and the kernel's local body.
+// GPU buffers subtract the placement origin before Float32 packing.
+function worldView(local:TriMeshData,frame:PrismPlacement):TriMeshData {
+  const {origin,xAxis,yAxis,zAxis}=frame;
+  const rotate=([x,y,z]:Pt):Pt=>origin.map((_,i)=>x*xAxis[i]!+y*yAxis[i]!+z*zAxis[i]!) as Pt;
+  const position=(p:Pt):Pt=>rotate(p).map((v,i)=>v+origin[i]!) as Pt;
+  return {...local,positions:local.positions.map(position),edges:local.edges.map(position),normals:local.normals.map(rotate)};
+}
+
 type Output={mesh:TriMeshData; owner:ExactOwner; message:string};
-async function solve(request:PrismRequest,layer:string):Promise<Output> {
+async function solve(request:PrismRequest|PlacedPrismRequest,layer:string):Promise<Output> {
   const reply=await runPrismCommand(request);
   if(!reply.ok) throw Error("Rust Prism: " + reply.error);
-  const {body,mesh,topology,triangleFaceIds}=reply;
+  if(reply.version!==request.version) throw Error("Kernel version mismatch.");
+  const {triangleFaceIds}=reply;
+  const topology=reply.version===2 ? reply.localTopology : reply.topology;
+  const mesh=reply.version===2 ? worldView(reply.localMesh,reply.body.placement) : reply.mesh;
+  const archive:ExactBox=reply.version===2 ? {version:2,unit:"m",body:reply.body} : {...base,body:reply.body};
+  if(!Number.isFinite(topology.volume) || !(topology.volume>0)) throw Error("Missing kernel volume.");
   const faces = new Set(topology.faces.map(f=>f.faceId));
   if(faces.size!==6 || triangleFaceIds.length!==12 ||
       [...faces].some(id=>triangleFaceIds.filter(s=>s===id).length!==2))
     throw Error("Invalid face map.");
-  return {mesh:{...mesh,layer},owner:{archive:{...base,body},triangleFaceIds},
+  return {mesh:{...mesh,layer},owner:{archive,volume:topology.volume,shellId:topology.shellId,triangleFaceIds},
     message:"Rust Prism · "+topology.volume+" m³ · "+(request.op==="resizeFace"?request.faceId:help)};
 }
 
 export async function restoreExact(file:OpenRhinoProjectFile) {
   const record=file.exactBodies?.[0];
   if(!record) return null;
-  const {mesh,owner}=await solve({...base,op:"read",body:record.body},file.meshes[0]!.layer);
+  const {mesh,owner}=await solve({...record,op:"read"},file.meshes[0]!.layer);
   file.meshes=[mesh]; // saved triangles are never the authority
   return owner;
 }
 export function pickedFaceId(owner:ExactOwner,face:SubObjectSelection|null){
   if(!face || face.kind!=="face" || face.controlComponent ||
-      face.meshId!==owner.archive.body.shellId || !face.triangleIndices.length) return;
+      face.meshId!==owner.shellId || !face.triangleIndices.length) return;
   const ids=face.triangleIndices.map(i=>owner.triangleFaceIds[i]);
   return ids.every(id=>id===ids[0]) ? ids[0] : undefined;
 }
 export async function exactCommand(text:string, layer:string, newId:string,
     owner:ExactOwner|null,face:SubObjectSelection|null, current:()=>boolean) {
   const [op,...args]=text.trim().split(/\s+/);
+  let placement:PrismPlacement|undefined;
+  if(op!.toLowerCase()==="exactbox" && args.length===5){
+    const raw=args.splice(3);
+    const coords=/^Origin=(.+)$/i.exec(raw[0]!)?.[1]?.split(",") ?? [];
+    const yaw=/^Yaw=(.+)$/i.exec(raw[1]!)?.[1];
+    if(coords.length!==3 || !yaw || ![...coords,yaw].every(t=>/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(t) && Number.isFinite(Number(t))))
+      throw Error("ExactBox 6 4 3 Origin=10,20,0 Yaw=37");
+    const angle=Number(yaw)*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
+    placement={origin:coords.map(Number) as Pt,xAxis:[c,s,0],yAxis:[-s,c,0],zAxis:[0,0,1]};
+  }
   const dims=args.map(Number);
   if(!current() || !dims.every(Number.isFinite) ||
     !args.every(t=>/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(t))) throw Error(help);
-  let request:PrismRequest;
+  let request:PrismRequest|PlacedPrismRequest;
   if(op!.toLowerCase()==="exactbox" && !owner && dims.length===3 && dims.every(x=>x>0))
-    request={...base,op:"createBox",shellId:newId,dims:dims as [number,number,number]};
+    request=placement ? {version:2,unit:"m",op:"createBox",shellId:newId,dims:dims as Pt,placement}
+      : {...base,op:"createBox",shellId:newId,dims:dims as Pt};
   else if(op!.toLowerCase()==="exactresize" && owner && dims.length===1 && dims[0]){
     const faceId=pickedFaceId(owner,face);
     if(!faceId) throw Error(help);
-    request={...base,op:"resizeFace",body:owner.archive.body,faceId,distance:dims[0]};
+    request={...owner.archive,op:"resizeFace",faceId,distance:dims[0]};
   } else throw Error(help);
   const result=await solve(request,layer);
   if(!current()) throw Error("Document or selected face changed.");

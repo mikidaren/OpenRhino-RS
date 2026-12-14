@@ -128,6 +128,7 @@ const VERTEX_COLOR_MODES: ReadonlySet<DisplayMode> = new Set([
    and add it (plus its optional edge lines) to the model group. */
 export function buildSceneMesh(args: {
   standalone?: boolean;
+  exactOrigin?: [number,number,number];
   model: THREE.Group;
   mesh: TriMeshData;
   meshIndex: number;
@@ -146,10 +147,10 @@ export function buildSceneMesh(args: {
   const overrides = args.displayOverrides;
   const geo = new THREE.BufferGeometry();
   // A render-only translation, never applied to authored geometry or snapshots.
-  const anchor = args.standalone && (displayMode === "shaded" || displayMode === "wireframe") &&
+  const anchor = args.exactOrigin ?? (args.standalone && (displayMode === "shaded" || displayMode === "wireframe") &&
     !mesh.bakeSource && !args.uvMapping && !resolveVertexColors(mesh) && !resolveHeatmapMeta(mesh) &&
     (!archProps?.materialId || archProps.materialId === "default")
-    ? surveyAnchor(mesh) : undefined;
+    ? surveyAnchor(mesh) : undefined);
   const pos = packPositions(mesh.positions, anchor);
   geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
   if (mesh.normals && mesh.normals.length === mesh.positions.length && mesh.normals.length > 0) {

@@ -134,11 +134,13 @@ export function buildSubObjectHighlight(
   mesh: TriMeshData,
   sub: SubObjectSelection,
   fillColorValue: string | undefined,
+  exactOrigin?: [number,number,number],
 ): void {
   const normal = new THREE.Vector3(...sub.normal);
   if (normal.lengthSq() < 1e-14) normal.set(0, 0, 1);
   normal.normalize();
   const offset = normal.clone().multiplyScalar(0.015);
+  if(exactOrigin) offset.sub(new THREE.Vector3(...exactOrigin));
   const indices = mesh.indices ?? [];
   const posArr: number[] = [];
   for (const t of sub.triangleIndices) {
@@ -162,6 +164,7 @@ export function buildSubObjectHighlight(
     side: THREE.DoubleSide,
   });
   const fill = new THREE.Mesh(fillGeo, fillMat);
+  if(exactOrigin) fill.position.fromArray(exactOrigin);
   fill.name = "SubObjectHighlightFill";
   fill.renderOrder = 12;
   group.add(fill);
@@ -171,6 +174,7 @@ export function buildSubObjectHighlight(
     bGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(boundary), 3));
     const bMat = new THREE.LineBasicMaterial({ color: 0xffe14d, transparent: true, opacity: 0.98, depthTest: false });
     const lines = new THREE.LineSegments(bGeo, bMat);
+    if(exactOrigin) lines.position.fromArray(exactOrigin);
     lines.name = "SubObjectHighlightBoundary";
     lines.renderOrder = 13;
     group.add(lines);

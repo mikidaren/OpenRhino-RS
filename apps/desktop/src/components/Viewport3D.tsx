@@ -207,6 +207,8 @@ export { isSupportedCadFilename } from "../viewport/studioEnv";
 export interface Viewport3DProps {
   result: EvaluationResult | null;
   // Exact authored array only in documents free of block, group, history and SubD owners.
+  exactMeshId?: string;
+  exactOrigin?: [number,number,number];
   standaloneScene?: readonly TriMeshData[];
   extraMeshes?: TriMeshData[];
   extraCurves?: CurveData[];
@@ -348,6 +350,7 @@ const EMPTY: never[] = [];
 export default function Viewport3D({
   result,
   standaloneScene,
+  exactMeshId, exactOrigin,
   extraMeshes = EMPTY,
   extraCurves = EMPTY,
   displayMode,
@@ -2841,6 +2844,7 @@ export default function Viewport3D({
       records.push(
         buildSceneMesh({
           // Exact owner at this index; appended temporary meshes never qualify.
+          exactOrigin: exactMeshId===mesh.id ? exactOrigin : undefined,
           standalone: standaloneScene?.[meshIndex - (result?.meshes.length ?? 0)] === mesh,
           model,
           mesh,
@@ -2898,6 +2902,7 @@ export default function Viewport3D({
   }, [
     result,
     standaloneScene,
+    exactMeshId, exactOrigin,
     extraMeshes,
     extraCurves,
     displayMode,
@@ -3567,9 +3572,10 @@ export default function Viewport3D({
         const dot=new THREE.Points(new THREE.BufferGeometry().setFromPoints(points),
           new THREE.PointsMaterial({color,size:8,sizeAttenuation:false,depthTest:false}));
         dot.renderOrder=35;group.add(dot);
-      } else buildSubObjectHighlight(group,mesh,sub,color);
+      } else buildSubObjectHighlight(group,mesh,sub,color,
+        exactMeshId===mesh.id ? exactOrigin : undefined);
     }
-  }, [subObjectSelection, nativeSubDSelection, result, extraMeshes, subObjectColorOpt]);
+  }, [subObjectSelection, nativeSubDSelection, result, extraMeshes, subObjectColorOpt, exactMeshId, exactOrigin]);
 
   /* ================================================================== */
   /* Gumball sync: seat pivot at selection centroid, snaps + canExtrude */
