@@ -8,6 +8,14 @@ export type GraphRecord = {version:"canonical"; body:CanonicalBody};
 export type DocumentRecord = GraphRecord | ExactBox;
 export type DocumentOwner = Omit<ExactOwner,"archive"> & {archive:DocumentRecord};
 
+// Canonical placements are independent of shape. Only the legacy v2 record
+// has a frame; never invent one for historical unplaced archives.
+export function translatable(record:DocumentRecord | undefined):
+  record is GraphRecord | Extract<ExactBox,{version:2}> {
+  return record?.version==="canonical" || record?.version===2;
+}
+export const moveUsage="Select one whole placed ExactBox or canonical solid → ExactMove 1 0 0 Preview (world m)";
+
 export function graphId(graph:CanonicalBody) {
   const id=graph?.shell?.id;
   if (graph?.format!=="tomo.brep/1" || typeof id!=="string" || !id)

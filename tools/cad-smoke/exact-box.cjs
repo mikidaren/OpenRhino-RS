@@ -76,6 +76,12 @@ const { chromium } = require("playwright-core"), fs = require('fs'), assert = re
                 await p.close();
                 return;
             }
+            if(!disabled && process.env.TRANSLATE_ONLY==="1") {
+                await require("./translate-exact.cjs")({p,run,save,open,canvas,wait,cmd,assert});
+                assert.deepEqual(errors,[]);
+                await p.close();
+                return;
+            }
             if(process.env.CREATE_ONLY==="1") {
                 await require("./create-exact.cjs")({p,run,save,open,canvas,wait,cmd,assert,disabled});
                 assert.deepEqual(errors,[]);

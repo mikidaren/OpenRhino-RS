@@ -1,3 +1,4 @@
+import { translatable, moveUsage } from "./canonicalArchive";
 import type { CurveData, RhinoOptionsState, SubObjectSelection, TriMeshData } from "../../types/blueprint";
 import type { LayerState } from "../types";
 import { uid } from "../sceneHelpers";
@@ -99,7 +100,7 @@ function prepare(text:string, op:string, host:Host) {
         curveSelection.includes(curve.id) && !s.hiddenCurves.includes(curve.id) && !s.lockedCurves.includes(curve.id)) &&
       curveSelection.length===count;
     if (s.curves.length || s.curveSelection.length) return false;
-    if (move) return owner?.archive.version===2 && selection.length===1 && selection===s.selection &&
+    if (move) return !!owner && translatable(owner.archive) && selection.length===1 && selection===s.selection &&
       selection[0]===owner.shellId && !s.face && !s.mixed;
     if (resize) return !!owner && !!face && s.face===face && s.pick===pick && !!pick?.current();
     return s.activeLayer===layer && !s.selection.length;
@@ -107,7 +108,7 @@ function prepare(text:string, op:string, host:Host) {
   if (!eligible(start)) {
     if (owner && (start.locked.includes(owner.shellId) || start.hidden.includes(owner.shellId)))
       throw Error("Unlock and show the solid before editing.");
-    if (move) throw Error("Select one whole placed ExactBox → ExactMove 1 0 0 Preview (world m)");
+    if (move) throw Error(moveUsage);
     if (resize) throw Error("Ctrl+Shift+click a visible unlocked exact face → ExactResize 1 Preview (m)");
     if (extrude) throw Error(count===2 ? "Select two closed XY polylines on one unlocked layer → ExactExtrude 0.2 Hole (m)" :
       "Select one closed XY polyline on an unlocked layer → ExactExtrude 3 (m)");

@@ -79,3 +79,25 @@ it.each(["selection","lock","open"])("refuses a stale confirmation after %s with
   expect(host.log).not.toHaveBeenCalled();
   expect(screen()).toBeNull();
 });
+
+it.each(["locked","hidden","mixed","layer","selection"] as const)("rechecks canonical whole-object Move before confirm: %s",async issue=>{
+  const {host,state,result}=fixture();
+  // This is an ownership fixture, not a geometry validation double.
+  const target=(x:number)=>({...result.owner,archive:{version:"canonical" as const,body:{
+    format:"tomo.brep/1",shell:{id:"b"},placement:{origin:{x,y:0,z:0}},
+  } as import("../../api/canonicalKernel").CanonicalBody}});
+  state.registry=ExactDocumentRegistry.from([target(0)]);
+  const output={...result,owner:target(1)};
+  let visible:Display=null;
+  const slot=createExactRequests(d=>{visible=d;},async()=>async()=>output);
+  const read=():Display=>visible;
+  await slot.dispatch(command,host);
+  const ready=read()!;
+  expect(ready.candidate!.origins!.get("b")).toEqual([1,0,0]);
+  if(issue==="locked"||issue==="hidden")state[issue]=["b"];
+  if(issue==="layer")state.layers[0]!.layerHidden={meshIds:["b"],curveIds:[]};
+  if(issue==="mixed")state.mixed=true;
+  if(issue==="selection")state.selection=["b"];
+  slot.confirm(ready.ticket);
+  expect(host.commit).not.toHaveBeenCalled();
+});

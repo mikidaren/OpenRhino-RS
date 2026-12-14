@@ -1,5 +1,5 @@
 import { isCanonicalKernelEnabled, runCanonical, type CanonicalRequest } from "../../api/canonicalKernel";
-import type { DocumentOwner as ExactOwner } from "./canonicalArchive";
+import { translatable, moveUsage, type DocumentOwner as ExactOwner } from "./canonicalArchive";
 import { runPrismCommand, type PrismRequest, type ProfilePrismRequest, type PiercedPrismRequest, type PlacedPrismRequest, type PrismPlacement } from "../../api/prismKernel";
 import { holeRings, holeRequest, checkHoleMap, holeHelp } from "./prismHole";
 import { profileRing, profileRequest, profileHelp, checkProfileMap } from "./prismProfile";
@@ -51,7 +51,8 @@ async function canonical(request:CanonicalRequest,layer:string):Promise<Output>{
   const mesh=worldView(localMesh,{origin:point(origin),xAxis:point(x_axis),yAxis:point(y_axis),zAxis:point(normal)});
   return {mesh:{...mesh,layer},owner:{archive:{version:"canonical",body},shellId,volume,triangleFaceIds},
     placedAddition:request.op==="createBox" && !!request.placement,
-    message:"Rust B-Rep · "+volume+" m³"+(request.op==="resizeFace"?" · "+request.faceId:"")};
+    message:"Rust B-Rep · "+volume+" m³"+(request.op==="translate"?" · ExactMove Δ ("+request.delta.join(", ")+") m":
+      request.op==="resizeFace"?" · "+request.faceId:"")};
 }
 
 export function restoreExact(file:OpenRhinoProjectFile, current:()=>boolean) {
@@ -93,12 +94,14 @@ export async function exactCommand(text:string, layer:string, newId:string,
   const dims=args.map(Number);
   const capOnly=owner?.archive.version===3 || owner?.archive.version===4;
   const move=op!.toLowerCase()==="exactmove";
-  const usage=move ? "Select one whole placed ExactBox → ExactMove 1 0 0 Preview (world m)" : extrude ? (hole ? holeHelp : profileHelp) : capOnly ? "Pick the top face. ExactResize " + (owner?.archive.version===4 ? "+0.05" : "1") + " Preview (m)" : help;
+  const usage=move ? moveUsage : extrude ? (hole ? holeHelp : profileHelp) : capOnly ? "Pick the top face. ExactResize " + (owner?.archive.version===4 ? "+0.05" : "1") + " Preview (m)" : help;
   if(!current() || !dims.every(Number.isFinite) ||
     !args.every(t=>/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(t))) throw Error(usage);
   let request:PrismRequest|PlacedPrismRequest|ProfilePrismRequest|PiercedPrismRequest|CanonicalRequest;
-  if(move && owner?.archive.version===2 && !face && dims.length===3 && dims.some(n=>n!==0))
-    request={...owner.archive,op:"translate",delta:dims as Pt};
+  if(move && owner && translatable(owner.archive) && !face && dims.length===3 && dims.some(n=>n!==0))
+    request=owner.archive.version==="canonical"
+      ? {...protocol,op:"translate",body:owner.archive.body,delta:dims as Pt}
+      : {...owner.archive,op:"translate",delta:dims as Pt};
   else if(extrude && !owner && dims.length===1 && profiles.length===(hole?2:1)) {
     const height=dims[0]!;
     if(isCanonicalKernelEnabled()) {
