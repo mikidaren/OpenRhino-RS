@@ -63,6 +63,10 @@ function canonicalPart(result:Extract<CanonicalReply,{ok:true}>,layer:string) {
   return {mesh:{...mesh,layer},owner:{archive:{version:"canonical" as const,body},shellId,volume,triangleFaceIds}};
 }
 
+export function solveOpening(input:import("../../api/canonicalKernel").OpenRectThroughRequest,layer:string) {
+  return canonical(input,layer);
+}
+
 export async function splitThickness(body:CanonicalBody,z:number,
     ids:{lowerShellId:string;upperShellId:string},layer:string) {
   const result=await runCanonical({...protocol,op:"splitThickness",body,z,...ids});
