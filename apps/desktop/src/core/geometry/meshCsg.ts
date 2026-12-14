@@ -1,4 +1,5 @@
 import type { TriMeshData } from "../../types/blueprint";
+import { boxDoorDifference } from "./boxDoorDifference";
 
 type Vec3 = [number, number, number];
 
@@ -353,7 +354,7 @@ function readPosition(positions: readonly Vec3[], index: number, label: string):
   return { x, y, z };
 }
 
-function meshToPolygons(mesh: TriMeshData, label: string): Polygon[] {
+function meshToPolygons(mesh: TriMeshData, label: string, knownOutward = false): Polygon[] {
   const positions = mesh.positions;
   const indices = mesh.indices;
   if (
@@ -404,7 +405,7 @@ function meshToPolygons(mesh: TriMeshData, label: string): Polygon[] {
   if (polygons.length === 0) {
     throw new Error(`meshCsg: ${label} mesh is empty or invalid`);
   }
-  if (signedVolume6 < 0) {
+  if (!knownOutward && signedVolume6 < 0) {
     for (const polygon of polygons) {
       polygon.flip();
     }
@@ -526,6 +527,13 @@ export function meshCsg(
 ): TriMeshData {
   if (op !== "Union" && op !== "Difference" && op !== "Intersection") {
     throw new Error(`meshCsg: unsupported operation ${String(op)}`);
+  }
+
+  if (op === "Difference") {
+    const opening = boxDoorDifference(a,b);
+    // The cap builder already guarantees outward winding. Do not re-infer
+    // it from cancellation-prone world-space volume at survey coordinates.
+    if (opening) return polygonsToTriMesh(op, a, b, meshToPolygons(opening, "doorway", true));
   }
 
   const aNode = new Node(meshToPolygons(a, "first"));
