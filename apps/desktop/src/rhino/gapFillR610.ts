@@ -3144,7 +3144,7 @@ function handleRenderWindowCmd(c: NormCtx, verb: string): true {
 }
 function handleSaveRenderWindowAs(c: NormCtx): true {
   const st = gapFillR610State;
-  const name = optStr(c, ["File", "Name", "Filename"]) ?? firstPositional(c.raw) ?? "openrhino-render.png";
+  const name = optStr(c, ["File", "Name", "Filename"]) ?? firstPositional(c.raw) ?? "tomo3d-render.png";
   st.renderSavedAs = name;
   c.captureViewport();
   c.downloadText(

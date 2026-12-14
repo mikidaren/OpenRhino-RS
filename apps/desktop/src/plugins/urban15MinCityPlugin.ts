@@ -350,7 +350,7 @@ export const urban15MinManifest: PluginManifest = {
   id: URBAN_15MIN_PLUGIN_ID,
   name: "15-Minute City — Walkshed, Entropy & TOD",
   version: "1.0.0",
-  author: "OpenRhino Architecture Lab (15-Minute City / TOD)",
+  author: "TOMO3D Architecture Lab (15-Minute City / TOD)",
   description: "Walkshed isochrone Dijkstra, Shannon land-use entropy with a city-15 score, concentric TOD district masterplans, and stepped transit-corridor blocks.",
   kind: "official",
   commands: [...URBAN_15MIN_COMMANDS],

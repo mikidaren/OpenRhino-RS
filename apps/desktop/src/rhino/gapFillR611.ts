@@ -1914,7 +1914,7 @@ function handleSystemInfo(c: NormCtx): boolean {
   const meshes = c.meshes();
   const tris = meshes.reduce((s, m) => s + Math.floor(m.indices.length / 3), 0);
   const text = [
-    "SystemInfo — OpenRhino-RS (Rhino 6.0 core alignment build)",
+    "SystemInfo — TOMO3D (Rhino 6.0 core alignment build)",
     `Document: ${st.fileName} | Working folder: ${st.workingFolder}`,
     `Meshes: ${meshes.length} (${tris} tris) | Curves: ${c.curves().length} | Layers: ${c.layers().length}`,
     `Selected: ${c.selectedMeshIds().length} mesh(es), ${c.selectedCurveIds().length} curve(s)`,

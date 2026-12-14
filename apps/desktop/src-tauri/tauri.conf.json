@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "OpenRhino-RS — Rust CAD & Blueprint Grasshopper",
+        "title": "TOMO3D — Rust CAD & Blueprint Grasshopper",
         "width": 1520,
         "height": 940,
         "minWidth": 1080,

@@ -520,7 +520,7 @@ function sanitizeLayoutSheet(value: unknown): LayoutSheet | undefined {
       typeof paperRaw === "string" && PAPER_SIZES.has(paperRaw)
         ? (paperRaw as LayoutSheet["paperSize"])
         : "A4",
-    project: sanitizeString(value["project"], "OpenRhino Project"),
+    project: sanitizeString(value["project"], "TOMO3D Project"),
     scale: sanitizeString(value["scale"], "1:100"),
     date: sanitizeString(value["date"], new Date().toISOString().slice(0, 10)),
     drawingNo: sanitizeString(value["drawingNo"], "A-101"),
@@ -1221,7 +1221,7 @@ export function deserializeOpenRhinoProject(raw: string): OpenRhinoDeserializeRe
 
     return {
       ok: false,
-      error: `Unsupported OpenRhino project schemaVersion ${String(
+      error: `Unsupported TOMO3D project schemaVersion ${String(
         parsed["schemaVersion"],
       )} (supported: 1, 2 and exact 3/4/5).`,
     };

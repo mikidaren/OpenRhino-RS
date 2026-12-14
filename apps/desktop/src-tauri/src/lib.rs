@@ -425,5 +425,5 @@ pub fn run() {
             cad_inspect_dwg
         ])
         .run(tauri::generate_context!())
-        .expect("error while running OpenRhino-RS");
+        .expect("error while running TOMO3D");
 }

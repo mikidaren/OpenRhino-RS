@@ -1163,7 +1163,7 @@ function handleLayouts(c: NormCtx): boolean {
   return done(
     c,
     "result",
-    `Layouts: layout "${sheet?.project ?? "OpenRhino Project"}" (${sheet?.paperSize ?? "A4"}, ${sheet?.scale ?? "1:100"}, drawing ${sheet?.drawingNo ?? "A-101"}) opened with ${sheet?.details.length ?? 0} detail(s).`,
+    `Layouts: layout "${sheet?.project ?? "TOMO3D Project"}" (${sheet?.paperSize ?? "A4"}, ${sheet?.scale ?? "1:100"}, drawing ${sheet?.drawingNo ?? "A-101"}) opened with ${sheet?.details.length ?? 0} detail(s).`,
   );
 }
 

@@ -477,7 +477,7 @@ export const structuralKarambaManifest: PluginManifest = {
   id: STRUCTURAL_KARAMBA_PLUGIN_ID,
   name: "Structural Karamba",
   version: "1.0.0",
-  author: "OpenRhino",
+  author: "TOMO3D",
   description: "Truss FEA, thrust-network vaults, embodied carbon LCA, funicular vault shells, timber gridshells and SIMP topology optimisation.",
   kind: "official",
   commands: [...STRUCTURAL_KARAMBA_COMMANDS],

@@ -39,7 +39,7 @@ async function importProject(page, url, fixture) {
   await page.goto(url);
   await page.locator(".command-bar__input").waitFor();
   console.log("  opening:", fixture.name);
-  await page.locator('input[aria-label="Open OpenRhino project"]').evaluate((input, doc) => {
+  await page.locator('input[aria-label="Open TOMO3D project"]').evaluate((input, doc) => {
     const transfer = new DataTransfer();
     transfer.items.add(new File([JSON.stringify(doc)], "probe.openrhino.json", { type: "application/json" }));
     input.files = transfer.files;

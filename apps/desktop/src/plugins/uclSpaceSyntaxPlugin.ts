@@ -1063,7 +1063,7 @@ export const uclSpaceSyntaxManifest: PluginManifest = {
   id: UCL_SPACE_SYNTAX_PLUGIN_ID,
   name: "UCL Space Syntax",
   version: "1.0.0",
-  author: "UCL Bartlett Space Syntax (OpenRhino port)",
+  author: "UCL Bartlett Space Syntax (TOMO3D port)",
   description:
     "Space Syntax analysis in the browser: Visibility Graph Analysis (connectivity, mean depth, Hillier–Hanson integration, intelligibility), axial analysis, vision-driven pedestrian agents, and the automatic commercial mall floorplan generator (atrium + loop + shops) with VGA certification and heatmap mesh.",
   kind: "official",

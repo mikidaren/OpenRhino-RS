@@ -439,7 +439,7 @@ export const BUILDING_CODE_MANIFEST: BuildingCodeManifest = {
   id: BUILDING_CODE_PLUGIN_ID,
   name: "Building Core & Fire Egress Code",
   version: "1.0.0",
-  author: "OpenRhino Architecture Lab (IBC / EN 17037)",
+  author: "TOMO3D Architecture Lab (IBC / EN 17037)",
   description: "Multi-source Dijkstra fire egress distance verification, EN 17037 perimeter daylight depth, high-rise core leasing floorplans, and 90-degree parking layouts.",
   kind: "official",
   commands: ["EgressAnalyze", "DaylightDepth", "TowerCorePlan", "ParkingLayout"],

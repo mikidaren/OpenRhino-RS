@@ -846,7 +846,7 @@ function planFromSkill(skill: TomoSkill, dims: Dimensions): TomoAiPlan {
 // Live BYOK multi-provider execution
 // ---------------------------------------------------------------------------
 
-const SYSTEM_PROMPT = `You are TOMO AI, the CAD copilot inside OpenRhino-RS (a Rhino-like modeler built on TOMO3D/three.js).
+const SYSTEM_PROMPT = `You are TOMO AI, the CAD copilot inside TOMO3D (a Rhino-like modeler built on three.js).
 Reply with executable command lines for the Rhino-style command line, one command per line, e.g.:
 Rectangle 12 8
 Extrude 3

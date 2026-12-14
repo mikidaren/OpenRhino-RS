@@ -32,7 +32,7 @@ import { meshTriangles } from "./meshBuilders";
 export { meshTriangles };
 
 export function ensureExtension(name: string, ext: string): string {
-  const base = displayName(name, `openrhino_export${ext}`);
+  const base = displayName(name, `tomo3d_export${ext}`);
   return base.toLowerCase().endsWith(ext) ? base : `${base}${ext}`;
 }
 
@@ -46,7 +46,7 @@ export function downloadText(filename: string, content: string, mime: string): s
   if (typeof document === "undefined") {
     throw new Error("Browser download is not available in this environment.");
   }
-  const name = displayName(filename, "openrhino_export");
+  const name = displayName(filename, "tomo3d_export");
   const blob = new Blob([content], { type: `${mime};charset=utf-8` });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
@@ -93,7 +93,7 @@ export function meshesToStl(meshes: TriMeshData[]): string {
 
 export function meshesToObj(meshes: TriMeshData[]): string {
   const lines: string[] = [
-    "# OpenRhino-RS OBJ export",
+    "# TOMO3D OBJ export",
     "# Written by the browser-preview bridge (the Tauri desktop app writes the same format via Rust).",
   ];
   let offset = 0;
@@ -172,8 +172,8 @@ export function meshesToStep(meshes: TriMeshData[], curves: CurveData[]): string
   return [
     "ISO-10303-21;",
     "HEADER;",
-    "FILE_DESCRIPTION(('OpenRhino-RS browser-preview STEP export'),'2;1');",
-    "FILE_NAME('openrhino_export.step','','OpenRhino-RS','OpenRhino-RS','','','');",
+    "FILE_DESCRIPTION(('TOMO3D browser-preview STEP export'),'2;1');",
+    "FILE_NAME('tomo3d_export.step','','TOMO3D','TOMO3D','','','');",
     "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 }'));",
     "ENDSEC;",
     "DATA;",
@@ -250,7 +250,7 @@ export function meshesToIges(meshes: TriMeshData[], curves: CurveData[]): string
     return line + String(deNumber).padStart(8);
   });
 
-  const startSection = [igesLine("OpenRhino-RS browser-preview IGES export;", "S", 1)];
+  const startSection = [igesLine("TOMO3D browser-preview IGES export;", "S", 1)];
   const globalSection = [igesLine("1H,,0,1H,,0,0,0,0,0,0,1,0.0,0;", "G", 1)];
   const directorySection = directoryLines.map((line, i) => igesLine(line, "D", i + 1));
   const parameterSection = paramSection.map((line, i) => igesLine(line, "P", i + 1));

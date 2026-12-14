@@ -391,7 +391,7 @@ export const crowdPedsimManifest: PluginManifest = {
   id: CROWD_PEDSIM_PLUGIN_ID,
   name: "Pedestrian Crowd Dynamics & Evacuation (Helbing / Fruin / NFPA 130)",
   version: "1.0.0",
-  author: "OpenRhino-RS Research",
+  author: "TOMO3D Research",
   description: "Deterministic Helbing social-force crowd simulation with Fruin LOS grading, NFPA 130 / SFPE egress audits, transit concourse hubs and stadium vomitory egress bowls.",
   kind: "official",
   commands: [...CROWD_PEDSIM_COMMANDS],
