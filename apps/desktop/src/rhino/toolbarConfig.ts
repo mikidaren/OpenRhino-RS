@@ -19,7 +19,6 @@ import {
   Command,
   Compass,
   Cone,
-  Contrast,
   Copy,
   Cylinder,
   Dna,
@@ -28,7 +27,6 @@ import {
   Eye,
   EyeOff,
   FlipHorizontal2,
-  Ghost,
   Globe,
   Hammer,
   Hexagon,
@@ -49,7 +47,6 @@ import {
   Move,
   Orbit,
   Package,
-  Palette,
   Pentagon,
   PenTool,
   Plus,
@@ -62,7 +59,6 @@ import {
   Scissors,
   Settings,
   Shuffle,
-  Snowflake,
   Sparkles,
   SquareDashed,
   Spline,
@@ -125,6 +121,17 @@ export interface SidebarSlot {
 }
 
 const cad = {
+  Shaded: cadTool("shaded"),
+  Wireframe: cadTool("wireframe"),
+  Ghosted: cadTool("ghosted"),
+  XRay: cadTool("xray"),
+  Rendered: cadTool("rendered"),
+  Arctic: cadTool("arctic"),
+  Technical: cadTool("technical"),
+  Pen: cadTool("pen"),
+  Concept: cadTool("concept"),
+  Artistic: cadTool("artistic"),
+  Monochrome: cadTool("monochrome"),
   Rotate: cadTool("rotate"),
   Scale: cadTool("scale"),
   Undo: cadTool("undo"),
@@ -307,21 +314,21 @@ export function iconForCommand(name: string): LucideIcon {
     case "Perspective":
       return Orbit;
     case "Shaded":
-      return Contrast;
+      return cad.Shaded;
     case "Wireframe":
-      return Hexagon;
+      return cad.Wireframe;
     case "Ghosted":
-      return Ghost;
+      return cad.Ghosted;
     case "XRay":
-      return Zap;
+      return cad.XRay;
     case "Rendered":
-      return Camera;
+      return cad.Rendered;
     case "Arctic":
-      return Snowflake;
+      return cad.Arctic;
     case "Technical":
-      return DraftingCompass;
+      return cad.Technical;
     case "Pen":
-      return PenTool;
+      return cad.Pen;
     case "Grid":
       return LayoutGrid;
     case "Ortho":
@@ -354,8 +361,12 @@ export function iconForCommand(name: string): LucideIcon {
     // Rhino 9 / AI & Lab
     case "RhinoAI":
       return Sparkles;
+    case "Artistic":
+      return cad.Artistic;
+    case "Monochrome":
+      return cad.Monochrome;
     case "Concept":
-      return Palette;
+      return cad.Concept;
     case "Turntable":
       return Orbit;
     case "NamedView":
@@ -913,14 +924,14 @@ export const RIBBON_GROUPS: Record<RibbonTabId, RibbonGroup[]> = {
 };
 
 export const DISPLAY_MODES: DisplayModeSpec[] = [
-  { mode: "shaded", command: "Shaded", icon: Contrast },
-  { mode: "wireframe", command: "Wireframe", icon: Hexagon },
-  { mode: "ghosted", command: "Ghosted", icon: Ghost },
-  { mode: "xray", command: "XRay", icon: Zap },
-  { mode: "rendered", command: "Rendered", icon: Camera },
-  { mode: "arctic", command: "Arctic", icon: Snowflake },
-  { mode: "technical", command: "Technical", icon: DraftingCompass },
-  { mode: "pen", command: "Pen", icon: PenTool },
+  { mode: "shaded", command: "Shaded", icon: cad.Shaded },
+  { mode: "wireframe", command: "Wireframe", icon: cad.Wireframe },
+  { mode: "ghosted", command: "Ghosted", icon: cad.Ghosted },
+  { mode: "xray", command: "XRay", icon: cad.XRay },
+  { mode: "rendered", command: "Rendered", icon: cad.Rendered },
+  { mode: "arctic", command: "Arctic", icon: cad.Arctic },
+  { mode: "technical", command: "Technical", icon: cad.Technical },
+  { mode: "pen", command: "Pen", icon: cad.Pen },
 ];
 
 export const SIDEBAR_SLOTS: SidebarSlot[] = [
