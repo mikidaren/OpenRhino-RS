@@ -4,6 +4,7 @@
  * `apps/desktop/src/api/bridge.ts` (Sprint 6 modularization); the Tauri
  * desktop app evaluates through the Rust core instead.
  */
+import { twiceAreaVector } from "../geometry/ringArea";
 import { ALIGN_REFUSAL, alignRectangleCorners, mismatchedRectangleOrder } from "./loftCornerHint";
 import { rectangleLoftRing } from "./rectangleLoftRing";
 import { withPreviewSource, type PreviewSource } from "./bakeOwnership";
@@ -1269,15 +1270,6 @@ function sampleCurveData(curve: CurveData, count: number): Vec3[] {
   return out;
 }
 
-function polygonNormalPt(points: Pt[]): Pt {
-  let normal: Pt = [0, 0, 0];
-  if (points.length < 3) return normal;
-  for (let i = 0; i < points.length; i += 1) {
-    normal = addPt(normal, crossPt(points[i] as Pt, points[(i + 1) % points.length] as Pt));
-  }
-  return normal;
-}
-
 function addCapFanLocal(mesh: TriMeshData, ring: Pt[], flip: boolean): void {
   if (ring.length < 3) return;
   const center = centroidPt(ring);
@@ -1329,7 +1321,7 @@ function loftSectionsMesh(sections: CurveData[], capEnds: boolean, preserveRecta
   const centroidOf = (ring: Pt[]): Pt => centroidPt(ring);
   let flip = false;
   if (allClosed) {
-    const firstNormal = polygonNormalPt(rings[0] as Pt[]);
+    const firstNormal = twiceAreaVector(rings[0] as Pt[]);
     if (lengthPt(firstNormal) < 1e-12) {
       return { error: "first loft section is degenerate" };
     }

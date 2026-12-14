@@ -7,6 +7,7 @@
  * requested display `units`.
  */
 import type { SubDCage } from "./geometry/subd";
+import { triangleMetrics } from "./geometry/triangleMetrics";
 import { canMeasureVolume } from "./meshVolumeGate";
 import type { ArchObjectProps, RhinoUnitSystem, TriMeshData } from "../types/blueprint";
 
@@ -110,32 +111,9 @@ function meshQuantities(mesh: TriMeshData, areaFactor: number, volFactor: number
   if (positions.length === 0) {
     minX = 0; minY = 0; minZ = 0; maxX = 0; maxY = 0; maxZ = 0;
   }
-  const indices = mesh.indices.length > 0
-    ? mesh.indices
-    : positions.map((_, i) => i);
-  let triangles = 0;
-  let surfaceArea = 0;
-  let volume6 = 0;
-  for (let i = 0; i + 2 < indices.length; i += 3) {
-    const a = positions[indices[i] as number];
-    const b = positions[indices[i + 1] as number];
-    const c = positions[indices[i + 2] as number];
-    if (!a || !b || !c) continue;
-    triangles += 1;
-    const ux = (b[0] as number) - (a[0] as number);
-    const uy = (b[1] as number) - (a[1] as number);
-    const uz = (b[2] as number) - (a[2] as number);
-    const vx = (c[0] as number) - (a[0] as number);
-    const vy = (c[1] as number) - (a[1] as number);
-    const vz = (c[2] as number) - (a[2] as number);
-    const cx = uy * vz - uz * vy;
-    const cy = uz * vx - ux * vz;
-    const cz = ux * vy - uy * vx;
-    surfaceArea += (Math.hypot(cx, cy, cz) / 2) * areaFactor;
-    // Same local tetrahedron apex as computeMeshStats.
-    const origin = positions[0]!;
-    volume6 += (a[0] - origin[0]) * cx + (a[1] - origin[1]) * cy + (a[2] - origin[2]) * cz;
-  }
+  const { validTriangles: triangles, surfaceArea, signedVolume } = triangleMetrics(
+    positions, mesh.indices.length ? mesh.indices : null, areaFactor,
+  );
   const widthM = maxX - minX;
   const depthM = maxY - minY;
   return {
@@ -146,7 +124,7 @@ function meshQuantities(mesh: TriMeshData, areaFactor: number, volFactor: number
     baseElevation: minZ * factor,
     footprintArea: widthM * depthM * areaFactor,
     surfaceArea,
-    volume: Math.abs(volume6 / 6) * volFactor,
+    volume: Math.abs(signedVolume) * volFactor,
   };
 }
 

@@ -4,6 +4,7 @@
  * `apps/desktop/src/api/bridge.ts` (Sprint 6 modularization). The public
  * local-op exports are re-exported unchanged from `apps/desktop/src/api/bridge.ts`.
  */
+import { triangleMetrics } from "./triangleMetrics";
 import type { CurveData, TriMeshData, Vec3 } from "../../types/blueprint";
 import {
   addPt,
@@ -12,7 +13,6 @@ import {
   copyPt,
   crossPt,
   dotPt,
-  lengthPt,
   normalizePt,
   positiveOr,
   scalePt,
@@ -185,20 +185,10 @@ export function computeMeshStats(mesh: TriMeshData): {
   max: [number, number, number];
   center: [number, number, number];
 } {
-  const tris = triangleList(mesh);
-  // Use a nearby tetrahedron apex to avoid cancellation at survey coordinates.
-  const origin: Pt = mesh.positions[0] ?? [0, 0, 0];
-  let volume6 = 0;
-  let area = 0;
-  tris.forEach(([a, b, c]) => {
-    const pa = mesh.positions[a];
-    const pb = mesh.positions[b];
-    const pc = mesh.positions[c];
-    if (!pa || !pb || !pc) return;
-    const normal = crossPt(subPt(pb, pa), subPt(pc, pa));
-    volume6 += dotPt(subPt(pa, origin), normal);
-    area += lengthPt(normal) / 2;
-  });
+  // Match meshTriangles: incomplete index buffers use sequential triples.
+  const { triangles, signedVolume, surfaceArea } = triangleMetrics(
+    mesh.positions, mesh.indices.length >= 3 ? mesh.indices : null,
+  );
   let min: Pt = [0, 0, 0];
   let max: Pt = [0, 0, 0];
   if (mesh.positions.length > 0) {
@@ -215,9 +205,9 @@ export function computeMeshStats(mesh: TriMeshData): {
   const center: Pt = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
   return {
     vertices: mesh.positions.length,
-    triangles: tris.length,
-    volume: volume6 / 6,
-    area,
+    triangles,
+    volume: signedVolume,
+    area: surfaceArea,
     min: copyPt(min),
     max: copyPt(max),
     center: copyPt(center),

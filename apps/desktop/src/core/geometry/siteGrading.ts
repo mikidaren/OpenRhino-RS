@@ -1,6 +1,7 @@
 import { ShapeUtils, Vector2 } from "three";
 import { parseModelLength } from "../measurement";
 import type { RhinoUnitSystem, TriMeshData } from "../../types/blueprint";
+import { twiceSignedAreaXY } from "./ringArea";
 import type { Pt } from "./math";
 import { addEdge, addTri } from "./meshBuilders";
 
@@ -42,10 +43,6 @@ function edgesMeet(a: Pt, b: Pt, c: Pt, d: Pt) {
     onEdge(a, b, c) || onEdge(a, b, d) || onEdge(c, d, a) || onEdge(c, d, b);
 }
 
-function area2(ring: Pt[]) {
-  return ring.reduce((sum, p, i) => sum + crossXY(ring[0], p, ring[(i + 1) % ring.length]), 0);
-}
-
 function cleanRing(input: Ring, label: string): Pt[] {
   const ring = input.map(([x, y, z]): Pt => [x, y, z]);
   if (ring.some((p) => !p.every(Number.isFinite))) throw new Error(`${label}: nonfinite coordinate`);
@@ -53,7 +50,7 @@ function cleanRing(input: Ring, label: string): Pt[] {
     if (ring[0][2] !== ring[ring.length - 1][2]) throw new Error(`${label}: conflicting closing elevations`);
     ring.pop();
   }
-  if (ring.length < 3 || Math.abs(area2(ring)) <= EPS) throw new Error(`${label}: degenerate ring`);
+  if (ring.length < 3 || Math.abs(twiceSignedAreaXY(ring)) <= EPS) throw new Error(`${label}: degenerate ring`);
   for (let i = 0; i < ring.length; i += 1) {
     const a = ring[i], b = ring[(i + 1) % ring.length], c = ring[(i + 2) % ring.length];
     if (sameXY(a, b) || onEdge(a, b, c) || onEdge(b, c, a)) throw new Error(`${label}: doubled-back edge`);
@@ -62,7 +59,7 @@ function cleanRing(input: Ring, label: string): Pt[] {
       if (edgesMeet(a, b, ring[j], ring[(j + 1) % ring.length])) throw new Error(`${label}: self-intersection`);
     }
   }
-  return area2(ring) > 0 ? ring : ring.reverse();
+  return twiceSignedAreaXY(ring) > 0 ? ring : ring.reverse();
 }
 
 export { cleanRing as cleanSiteRing };
@@ -99,7 +96,7 @@ function gradeSurface(mesh: TriMeshData, outer: Pt[], holes: Pt[][]) {
     if (cross > 0) addTri(mesh, a, b, c);
     else addTri(mesh, a, c, b);
   }
-  const expectedArea = area2(outer) - holes.reduce((sum, r) => sum + area2(r), 0);
+  const expectedArea = twiceSignedAreaXY(outer) - holes.reduce((sum, r) => sum + twiceSignedAreaXY(r), 0);
   if (Math.abs(area - expectedArea) > Math.max(EPS, 1e-8 * expectedArea)) {
     throw new Error("Site triangulation does not cover the specified area");
   }

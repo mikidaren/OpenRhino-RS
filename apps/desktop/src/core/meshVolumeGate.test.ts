@@ -46,3 +46,23 @@ it("keeps a 200 mm slab volume consistent in What and takeoff at survey coordina
   expect(Math.abs(computeMeshStats(mesh).volume)).toBeCloseTo(2.4,8);
   expect(computeQuantityTakeoff([mesh],{},"m").totalVolume).toBeCloseTo(2.4,8);
 });
+
+it("keeps signed survey stats and gates the open shell in millimetre takeoff", () => {
+  const box = makeBox(2, 3, 4, {x: 1e8, y: -2e8, z: 3e8});
+  const reversed = {...box, indices: [...box.indices].reverse()};
+  const open = {...box, indices: box.indices.slice(3)};
+  expect(Math.abs(computeMeshStats(box).volume)).toBe(24);
+  expect(computeMeshStats(reversed).volume).toBe(-computeMeshStats(box).volume);
+  expect(computeQuantityTakeoff([reversed, open], {}, "mm").rows.map(r => r.volume))
+    .toEqual([24e9, null]);
+});
+
+it("preserves distinct stats and takeoff fallbacks for incomplete or invalid indices", () => {
+  for (const indices of [[0], [0, 1], [0, 1, 99]]) {
+    const mesh = {...strip(20), indices};
+    expect(computeMeshStats(mesh).triangles).toBe(indices.length < 3 ? 4 : 1);
+    expect(computeQuantityTakeoff([mesh], {}, "m").rows[0]).toMatchObject({
+      triangles: 0, surfaceArea: 0, volume: null,
+    });
+  }
+});

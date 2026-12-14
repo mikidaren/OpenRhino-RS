@@ -1,6 +1,9 @@
 import { expect, it } from "vitest";
 import { cadDocumentToScene, parseDxfText } from "../cad/tomoCad";
 
+// @ts-expect-error -- Vite ?raw import, shared with tomo-cad's DXF reader test
+import landing from "../../../../crates/tomo-cad/tests/fixtures/landing.dxf?raw";
+
 function drawing(first: number[], last: number[]) {
   return parseDxfText([
     0,"SECTION",2,"HEADER",9,"$INSUNITS",70,4,0,"ENDSEC",0,"SECTION",2,"ENTITIES",
@@ -24,4 +27,20 @@ it("keeps a sparse LWPOLYLINE bulge on the outgoing second edge", () => {
 it("keeps explicit zero and signed closing bulges on their own vertices", () => {
   const doc = drawing([42,0],[42,-.5]);
   expect(doc.entities[0].vertices?.map(v=>v.bulge)).toEqual([0,1,0,-.5]);
+});
+
+it("matches signed minor, semicircle and major landing arcs at +450 mm", () => {
+  const { curves } = cadDocumentToScene(parseDxfText(landing), { curveSegments: 16 });
+  expect(curves).toHaveLength(6);
+  // For a 4 m chord the signed midpoint offset is -2 * bulge.
+  [0.5, -0.5, 1, -1, 2, -2].forEach((b, i) => {
+    const { points } = curves[i];
+    const y = 10 * i;
+    expect(points).toHaveLength(17);
+    expect(points[0]).toEqual({x: 0, y, z: .45});
+    expect(points[16]).toEqual({x: 4, y, z: .45});
+    expect(points[8].x).toBeCloseTo(2, 10);
+    expect(points[8].y).toBeCloseTo(y - 2 * b, 10);
+    expect(points.every(p => p.z === .45)).toBe(true);
+  });
 });
