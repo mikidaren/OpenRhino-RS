@@ -111,6 +111,27 @@ function gradeSurface(mesh: TriMeshData, outer: Pt[], holes: Pt[][]) {
   }
 }
 
+function requireInside(outer: Pt[], lip: Pt[]) {
+  if (!lip.every((p) => isInside(p, outer)) || lip.some((p, i) =>
+    outer.some((q, j) => edgesMeet(p, lip[(i + 1) % lip.length], q, outer[(j + 1) % outer.length])))) {
+    throw new Error("Plaza lip must lie strictly inside the site boundary");
+  }
+}
+
+/** Single flat open surface. No grade offsets, inserted vertices or sidewalls. */
+export function flatRingSurface(boundary: Ring, voidRing?: Ring) {
+  const outer = cleanRing(boundary, "Boundary");
+  const hole = voidRing && cleanRing(voidRing, "Hole");
+  if (hole) requireInside(outer, hole);
+  const points = hole ? [...outer, ...hole] : outer;
+  if (points.some(p => p[2] !== outer[0][2])) throw Error("Non-horizontal boundary");
+  const mesh = makeMesh("", [0,0,0]);
+  gradeSurface(mesh, outer, hole ? [hole] : []);
+  const triangles = points.length - (hole ? 0 : 2);
+  if (mesh.positions.length !== 3 * triangles) throw Error("Incomplete surface");
+  return { positions: mesh.positions, edges: mesh.edges };
+}
+
 /**
  * Create three editable Z-up surface meshes from two simple XY rings in metres.
  * Both rings' Z values are prescribed grade constraints. `depth` lowers each
@@ -121,10 +142,7 @@ function gradeSurface(mesh: TriMeshData, outer: Pt[], holes: Pt[][]) {
 export function buildRecessedSite(outerRing: Ring, plazaRing: Ring, grade: PlazaGrade) {
   const outer = cleanRing(outerRing, "Site boundary");
   const lip = cleanRing(plazaRing, "Plaza lip");
-  if (!lip.every((p) => isInside(p, outer)) || lip.some((p, i) =>
-    outer.some((q, j) => edgesMeet(p, lip[(i + 1) % lip.length], q, outer[(j + 1) % outer.length])))) {
-    throw new Error("Plaza lip must lie strictly inside the site boundary");
-  }
+  requireInside(outer, lip);
   const bottom = lip.map(([x, y, z]): Pt => [x, y, "depth" in grade ? z - grade.depth : grade.floorZ]);
   if (bottom.some((p, i) => !Number.isFinite(p[2]) || lip[i][2] - p[2] <= EPS)) {
     throw new Error("Recess floor must be strictly below every plaza lip vertex");
