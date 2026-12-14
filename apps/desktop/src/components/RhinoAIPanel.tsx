@@ -482,14 +482,6 @@ export const RHINO_AI_TEMPLATES: RhinoAITemplate[] = [
   },
 ];
 
-const EXAMPLES: { en: string; zh: string }[] = [
-  { en: "15-min city TOD district", zh: "15 分钟城市 TOD 街区" },
-  { en: "6-story twisted glass tower", zh: "6 层扭转玻璃塔楼" },
-  { en: "concert hall acoustics", zh: "音乐厅声学分析" },
-  { en: "32m arch bridge", zh: "32m 拱桥" },
-  { en: "transit hub crowd flow", zh: "交通枢纽人流疏散" },
-];
-
 const panelStyle: CSSProperties = {
   position: "fixed",
   right: 14,
@@ -608,13 +600,6 @@ const iconBtnStyle: CSSProperties = {
   background: "transparent",
   color: "#9fb0c3",
   cursor: "pointer",
-};
-
-const iconBtnGreenStyle: CSSProperties = {
-  ...iconBtnStyle,
-  border: "1px solid rgba(126,211,160,0.45)",
-  background: "rgba(31,92,58,0.5)",
-  color: "#a7edc2",
 };
 
 const runBtnStyle: CSSProperties = {
@@ -845,8 +830,8 @@ export function RhinoAIPanel({
     setStatus(
       count > 0
         ? zh
-          ? `已在当前场景执行 ${count} 条命令。`
-          : `Executed ${count} command(s) on the live scene.`
+          ? `已提交 ${count} 条命令，请在命令栏核对结果。`
+          : `Submitted ${count} command(s). Check results in the command bar.`
         : zh
           ? "脚本为空 — 先描述或粘贴命令。"
           : "Script is empty — describe a form or paste commands first.",
@@ -882,40 +867,42 @@ export function RhinoAIPanel({
     );
   };
 
-  /** 1-click ▶ run straight from the skill card. */
-  const runSkill = (skill: TomoSkill) => {
-    invalidatePendingPlan();
-    const count = runLines(skill.commands);
-    setScript(skill.commands);
-    setPlanSummary(`${skill.titleZh} · ${skill.titleEn}`);
-    setStatus(
-      count > 0
-        ? zh
-          ? `已运行技能「${skill.titleZh || skill.name}」：${count} 条命令。`
-          : `Ran “${skill.titleEn || skill.name}”: ${count} command(s).`
-        : zh
-          ? "该技能没有可执行命令。"
-          : "This skill has no executable commands.",
-    );
+  const [rise, setRise] = useState("450");
+  const [eligibleBlock, setEligibleBlock] = useState<string | null>(null);
+  const elevationPrompt = (mm: string) => zh
+    ? `将选中图块沿 Z 轴移动 ${mm} mm`
+    : `Move the selected block by ${mm} mm along Z`;
+  // Ask the same transaction guard used on Apply, not just the selection count.
+  // Never retain an executable receipt from this capability check.
+  useEffect(() => {
+    const probe = open && selectedCount === 1 && prepareMove
+      ? prepareMove("Move the selected block by 450 mm along Z") : null;
+    setEligibleBlock(probe?.name ?? null);
+    probe?.cancel();
+  }, [open, selectedCount, prepareMove]);
+
+  const previewMove = (text: string) => {
+    clearPlan();
+    setPrompt(text);
+    const receipt = prepareMove?.(text);
+    if (receipt) {
+      setMove(receipt);
+      return;
+    }
+    const note = moveHelpFor(text);
+    setPlanNotes([note !== moveHelp ? note : zh
+      ? "请选择一个可编辑的单网格图块。例：将选中图块沿 Z 轴移动 450 mm。多网格图块请完整选中后用 Move。"
+      : "Select one editable single-mesh block. Example: Move the selected block by 450 mm along Z. Select all members of a multi-mesh block and use Move."]);
   };
 
   /** BYOK plan generation with local fallback + diagnostics. */
   const generatePlan = async () => {
     if (loadingPlan || !prompt.trim()) return;
-    setMove(null);
-    if (config.provider==="local" && prepareMove && asksToMove(prompt)) {
-      invalidatePendingPlan();
-      const receipt=prepareMove(prompt);
-      setMove(receipt);
-      setScript([]);
-      setPlanSummary(null);
-      const moveNote = moveHelpFor(prompt);
-      setPlanNotes(receipt ? [] : [moveNote !== moveHelp ? moveNote : zh
-        ? "本地移动仅支持一个可编辑的单网格图块。例：将选中图块沿 X 轴移动 5 米。多网格图块请完整选中后用 Move。"
-        : "Local Move supports one editable single-mesh block. Example: Move the selected block 5 m along X. For a multi-mesh block, select all its members and use Move."]);
-      setStatus(null);
+    if (config.provider === "local" && prepareMove && asksToMove(prompt)) {
+      previewMove(prompt);
       return;
     }
+    clearPlan();
     const requestId = planRequestGate.begin();
     setLoadingPlan(true);
     setPlanNotes([]);
@@ -1283,18 +1270,6 @@ export function RhinoAIPanel({
                         </span>
                       </span>
                       <span style={{ flex: "none", fontSize: 10, color: "#8fa6bc" }}>{runnable} cmd</span>
-                      <button
-                        type="button"
-                        title={zh ? "立即运行" : "Run now"}
-                        aria-label={zh ? `运行技能 ${title}` : `Run skill ${title}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          runSkill(skill);
-                        }}
-                        style={iconBtnGreenStyle}
-                      >
-                        <Play size={12} />
-                      </button>
                       {skill.source === "imported" && (
                         <button
                           type="button"
@@ -1316,7 +1291,28 @@ export function RhinoAIPanel({
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              <div style={sectionTitleStyle}>{zh ? "生成 & 预览 Plan" : "Plan & Preview"}</div>
+              <div style={sectionTitleStyle}>{zh ? "调整图块标高 · 本地" : "Block elevation · Local"}</div>
+              {eligibleBlock !== null && selectedCount === 1 ? (
+                <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12 }}>
+                  <span title={eligibleBlock} style={{ flex: 1, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>{eligibleBlock}</span>
+                  <label>ΔZ <input
+                    style={{ ...inputStyle, width: 72 }}
+                    value={rise}
+                    aria-label={zh ? "相对标高变化（毫米）" : "Elevation change (mm)"}
+                    onChange={e => { clearPlan(); setPrompt(""); setRise(e.target.value); }}
+                  /> mm</label>
+                  <button type="button" style={planBtnStyle}
+                    disabled={!/^[+-]?\d+(?:\.\d+)?$/.test(rise.trim()) || !Number.isFinite(Number(rise)) || !Number(rise)}
+                    onClick={() => previewMove(elevationPrompt(rise.trim()))}>
+                    {zh ? "预览标高" : "Preview Z"}
+                  </button>
+                </div>
+              ) : (
+                <div style={{ fontSize: 12, color: "#bfe3ff" }}>
+                  {zh ? "在视口选一个可编辑的单网格图块，即可预览抬高或降低后的插入点。"
+                    : "Select one editable single-mesh block to preview its new insertion point."}
+                </div>
+              )}
 
               <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 5 }}>
                 <span style={{ fontSize: 11.5, opacity: 0.8 }}>
@@ -1341,26 +1337,14 @@ export function RhinoAIPanel({
                 </button>
               </div>
 
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
-                {EXAMPLES.map((ex) => (
-                  <button
-                    key={ex.en}
-                    type="button"
-                    onClick={() => {
-                      invalidatePendingPlan();
-                      setPrompt(zh ? ex.zh : ex.en);
-                    }}
-                    style={chipStyle}
-                  >
-                    {zh ? ex.zh : ex.en}
-                  </button>
-                ))}
+              <div style={{ fontSize: 11.5, color: "#9fc4e8" }}>
+                {config.provider !== "local" ? (zh ? "在线规划不附带场景。图块标高请用上方本地预览。" : "Online planning excludes the scene. Use the local elevation preview above.") : zh ? "本地规划按关键词匹配模板。先核对命令，再应用到场景。"
+                  : "Local planning matches templates by keyword. Review commands before applying."}
               </div>
-
               <textarea
                 value={prompt}
                 onChange={(e) => {
-                  invalidatePendingPlan();
+                  clearPlan();
                   setPrompt(e.target.value);
                 }}
                 onKeyDown={(e) => {
@@ -1371,9 +1355,9 @@ export function RhinoAIPanel({
                 }}
                 rows={3}
                 placeholder={
-                  zh
-                    ? "例如：生成 15 分钟城市 TOD 街区、6 层扭转玻璃塔楼、音乐厅声学分析、32m 拱桥..."
-                    : "e.g. 15-min city TOD district, 6-story twisted glass tower, concert-hall acoustics, 32m arch bridge…"
+                  !eligibleBlock ? (zh ? "例如：缩放到全部" : "Example: Zoom extents") : zh
+                    ? "例如：将选中图块沿 X 轴移动 2 米"
+                    : "Example: Move the selected block by 2 m along X"
                 }
                 aria-label={zh ? "自然语言规划描述" : "Natural-language plan prompt"}
                 style={inputStyle}
@@ -1434,7 +1418,10 @@ export function RhinoAIPanel({
 
               {move && (
                 <div role="group" aria-label={zh ? "确认移动" : "Confirm move"}>
-                  <div>{move.name} · {move.preview}</div>
+                  <div style={{ fontSize: 12, lineHeight: 1.6, overflowWrap: "anywhere" }}>
+                    <strong>{move.name}</strong> · {zh ? "插入点预览，尚未应用" : "Insertion point preview, not applied"}
+                    <div>{move.preview}</div>
+                  </div>
                   <button type="button" style={runBtnStyle} onClick={()=>{
                     const ok=move.run();
                     setMove(null);
@@ -1446,14 +1433,14 @@ export function RhinoAIPanel({
                   </button>
                 </div>
               )}
+              {!move && <>
               <textarea
-                readOnly={!!move}
                 value={script.join("\n")}
                 onChange={(e) => {
-                  invalidatePendingPlan();
+                  clearPlan();
                   setScript(e.target.value.split("\n"));
                 }}
-                rows={9}
+                rows={script.length ? 6 : 2}
                 spellCheck={false}
                 aria-label={zh ? "命令脚本（可编辑）" : "Command script (editable)"}
                 style={{ ...inputStyle, fontFamily: "var(--mono, ui-monospace, Consolas, monospace)", fontSize: 11.5, lineHeight: 1.5 }}
@@ -1477,11 +1464,12 @@ export function RhinoAIPanel({
                   {zh ? "清空" : "Clear"}
                 </button>
               </div>
+              </>}
             </div>
           )}
 
           <div style={{ fontSize: 11, lineHeight: 1.45, color: "#8fa6bc" }}>
-            {status ??
+            {move ? null : status ??
               (zh
                 ? "TOMO AI · 图谋智能 — 本地引擎零密钥可用；BYOK 支持 DeepSeek / OpenAI / Gemini / Anthropic / Magpie。"
                 : "TOMO AI · Design Copilot — the local engine needs no key; BYOK supports DeepSeek / OpenAI / Gemini / Anthropic / Magpie.")}
