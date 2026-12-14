@@ -595,6 +595,14 @@ pub fn inspect_path_with_sections(
     _legacy: Option<&str>,
     sections: Option<&[f64]>,
 ) -> CliResult<Value> {
+    inspect_with_preview(path, None, sections)
+}
+
+pub fn inspect_with_preview(
+    path: &Path,
+    height: Option<f64>,
+    sections: Option<&[f64]>,
+) -> CliResult<Value> {
     let doc = load_any(path, None)?;
     let mut objects: Vec<Value> = Vec::new();
     for (index, mesh) in doc.meshes.iter().enumerate() {
@@ -632,6 +640,10 @@ pub fn inspect_path_with_sections(
         map.insert("path".to_string(), json!(path.display().to_string()));
         map.insert("format".to_string(), json!(extension(path)));
         map.insert("objects".to_string(), json!(objects));
+        if let Some(h) = height {
+            let report = super::extrusion::preview(&doc.curves, h)?;
+            map.insert("extrusion_preview".to_string(), report);
+        }
         if let Some(heights) = sections {
             map.insert(
                 "sections".to_string(),

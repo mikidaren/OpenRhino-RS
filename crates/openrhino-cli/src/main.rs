@@ -16,7 +16,7 @@ use std::process::ExitCode;
 
 use crate::scene::{
     apply_param_overrides, convert_file, doc_from_json_value_with_params, eval_blueprint_graph,
-    inspect_path_with_sections, load_blueprint, parse_section_heights, CliResult,
+    inspect_with_preview, load_blueprint, parse_section_heights, CliResult,
     SceneDoc,
 };
 use openrhino_blueprint::{node_catalog, NodeSpec};
@@ -63,7 +63,7 @@ fn help_text() -> &'static str {
        openrhino catalog [--category <cat>] [--search <query>] [--compact] [--json]\n\
        openrhino eval <blueprint.json> [--param key=value ...] [--out-step <p>] [--out-iges <p>] [--out-obj <p>] [--out-stl <p>] [--out-dxf <p>] [--out-gltf <p>] [--out-glb <p>] [--out-ply <p>] [--out-svg <p>] [--out-pdf <p>] [--out-3dm <p>] [--json]\n\
        openrhino cmd <command-string> | --script <file> [--doc <scene.json>] [--out-doc <scene.json>] [--out-step <p>] [--out-obj <p>] [--out-stl <p>] [--out-dxf <p>] [--out-gltf <p>] [--out-glb <p>] [--out-ply <p>] [--out-svg <p>] [--out-pdf <p>] [--out-3dm <p>] [--json]\n\
-       openrhino inspect <path> [--sections z1,z2,...] [--json]\n\
+       openrhino inspect <path> [--sections z1,z2,...] [--extrude-height h] [--json]\n\
        openrhino render <input> --out <preview.png> [-o <preview.png>] [--param key=value ...] [--width 1200] [--height 600] [--views 4view|perspective|front|top] [--view quad|persp] [--azimuth <deg>] [--elevation <deg>] [--bg dark|light] [--mode shaded|arctic|technical] [--json]\n\
        openrhino animate <input> --out <demo.gif> [--param key=start..end ...] [--orbit a0..a1] [--elevation 26] [--frames 24] [--fps 12] [--ping-pong] [--width 640] [--height 480] [--views perspective|4view] [--bg dark|light] [--save-keyframes <dir>] [--json]\n\
        openrhino make2d <input> --out <out.svg|out.dxf> [--views 4view|top|front|right|perspective] [--hidden] [--width-mm 297] [--height-mm 210] [--param key=value ...] [--json]\n\
@@ -198,6 +198,10 @@ impl Args {
 }
 
 fn parse_args(tokens: &[String]) -> CliResult<Args> {
+    parse_options(tokens, &[])
+}
+
+fn parse_options(tokens: &[String], extra_values: &[&str]) -> CliResult<Args> {
     let mut parsed = Args::default();
     let mut index = 0usize;
     while index < tokens.len() {
@@ -225,7 +229,7 @@ fn parse_args(tokens: &[String]) -> CliResult<Args> {
                 Some((key, value)) => (key, Some(value.to_string())),
                 None => (rest, None),
             };
-            if VALUE_FLAGS.contains(&key) || REPEATABLE_FLAGS.contains(&key) {
+            if VALUE_FLAGS.contains(&key) || REPEATABLE_FLAGS.contains(&key) || extra_values.contains(&key) {
                 let value = match inline {
                     Some(value) => value,
                     None => {
@@ -453,15 +457,18 @@ fn run_cmd(rest: &[String]) -> CliResult<Value> {
 }
 
 fn run_inspect(rest: &[String]) -> CliResult<Value> {
-    let args = parse_args(rest)?;
+    let args = parse_options(rest, &["extrude-height"])?;
+    let height = args.value("extrude-height")
+        .map(|s| s.parse::<f64>().map_err(|_| "invalid --extrude-height".to_string()))
+        .transpose()?;
     let path = args.positional(0, "input path")?.to_string();
     let sections = args
         .value("sections")
         .map(parse_section_heights)
         .transpose()?;
-    let value = inspect_path_with_sections(
+    let value = inspect_with_preview(
         Path::new(&path),
-        None,
+        height,
         sections.as_deref(),
     )?;
     Ok(with_field(value, "command", json!("inspect")))
