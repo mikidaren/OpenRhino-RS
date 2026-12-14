@@ -1035,7 +1035,6 @@ function setCurveLayer(c: NormCtx, cv: CurveData, layer: string): void {
 }
 
 function moveSelectedToLayer(c: NormCtx, layer: string, copy: boolean, verb: string): true {
-  ensureLayer(c, layer);
   const selMeshes = c.selectedMeshes();
   const selCurves = c.selectedCurves();
   const selMeshIds = c.selectedMeshIds();
@@ -1045,6 +1044,7 @@ function moveSelectedToLayer(c: NormCtx, layer: string, copy: boolean, verb: str
   if (meshes.length === 0 && curves.length === 0) {
     return done(c, "error", `${verb}: nothing selected — pick objects first, then ${verb} Layer=${layer}.`);
   }
+  ensureLayer(c, layer);
   if (!copy) {
     for (const m of meshes) setMeshLayer(c, m, layer);
     for (const cv of curves) setCurveLayer(c, cv, layer);
