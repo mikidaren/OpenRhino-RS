@@ -58,4 +58,23 @@ module.exports = async function keyboard(page, url, command, save) {
   await page.keyboard.press("Shift+Tab");
   assert.equal(await lock.evaluate(el => document.activeElement === el), true);
   assert.deepEqual((await save(page)).subdCages, before.subdCages);
+
+  // Two synchronous shortcuts in one browser task: no React render between
+  // them. Undo both the SubD and the last repeated box, not the SubD twice.
+  async function pair(letter) {
+    await canvas.evaluate((target, key) => {
+      for (let i = 0; i < 2; i++) {
+        target.dispatchEvent(new KeyboardEvent("keydown", {
+          key, code:"Key" + key.toUpperCase(), ctrlKey:true, bubbles:true, cancelable:true,
+        }));
+      }
+    }, letter);
+    return save(page);
+  }
+  const undone = await pair("z");
+  assert.equal(undone.meshes.length, 3);
+  assert.deepEqual(undone.meshes, before.meshes.slice(0, 3));
+  const redone = await pair("y");
+  assert.deepEqual(redone.meshes, before.meshes);
+  assert.deepEqual(redone.subdCages, before.subdCages);
 };
