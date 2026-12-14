@@ -72,6 +72,7 @@ import {
   paneRectForLayout,
   projectToContainer,
 } from "../viewport/osnap";
+import { pickFacePlane } from "../viewport/pickFacePlane";
 import type { PaneRect, SnapCandidate, SnapSegment } from "../viewport/osnap";
 import {
   applyGumballDeltaToOriginals,
@@ -329,6 +330,7 @@ interface DownInfo {
   startedOnEmpty: boolean;
   marquee: boolean;
   interactive: boolean;
+  facePlane?: InteractiveSessionState["facePlane"];
   startedOnGrip?: boolean;
   pickedMeshDistance?: number;
   pickedCurveDistance?: number;
@@ -1319,7 +1321,7 @@ export default function Viewport3D({
   /* ---------------------------------------------------------------- */
   /* Interactive Osnap + Ortho + height picking (solvers: viewport/osnap) */
   /* ---------------------------------------------------------------- */
-  function findOsnapHit(clientX: number, clientY: number, preset: CameraPreset): SnapHit | null {
+  function findOsnapHit(clientX: number, clientY: number, preset: CameraPreset, facePoints?: SnapCandidate[]): SnapHit | null {
     const picked = sessionRef.current?.pickedPoints;
     const prevPoint =
       picked && picked.length > 0 ? picked[picked.length - 1] : null;
@@ -1329,8 +1331,8 @@ export default function Viewport3D({
       layout: layoutRef.current,
       panes: panesRef.current,
       canvasWrapEl: canvasWrapRef.current,
-      snapCandidates: snapCandidatesRef.current,
-      snapSegments: snapSegmentsRef.current,
+      snapCandidates: facePoints ?? snapCandidatesRef.current,
+      snapSegments: facePoints ? [] : snapSegmentsRef.current,
       prevPoint,
     });
   }
@@ -1520,6 +1522,17 @@ export default function Viewport3D({
     preset: CameraPreset,
     shiftKey: boolean,
   ): { point: [number, number, number]; snap: SnapHit | null } | null {
+    const session = sessionRef.current;
+    if (session?.facePlane) {
+      // This lock replaces the working plane for this command only. Never
+      // project SmartTrack/Grid or a scene-wide snap onto the selected wall.
+      const lock = session.facePlane;
+      const pane = panesRef.current.get(preset), ndc = ndcForClient(clientX,clientY,preset);
+      if (!pane || !ndc || meshesDataRef.current.get(lock.source.id) !== lock.source ||
+          lockedRef.current.includes(lock.source.id) || clippingPlaneRef.current?.enabled) return null;
+      return pickFacePlane(lock,pane.camera,ndc,recordsRef.current.map(r => r.object).filter(o => o.visible),
+        points => findOsnapHit(clientX,clientY,preset,points),session.pickedPoints,shiftKey || aidsRef.current.ortho);
+    }
     const cp = cplaneRef.current;
     const n = cplaneZAxis(cp);
     const axis = preset === "top" ? 2 : preset === "front" ? 1 : preset === "right" ? 0 : null;
@@ -4064,6 +4077,7 @@ export default function Viewport3D({
           !ctrlShiftSub,
         marquee: false,
         interactive: interactiveAtDown,
+        facePlane: sessionRef.current?.facePlane,
         startedOnGrip,
         pickedMeshDistance: downPick?.meshDistance,
         pickedCurveDistance: downPick?.curveDistance,
@@ -4296,8 +4310,9 @@ export default function Viewport3D({
             }
             return;
           }
+          if (down.facePlane !== sessionRef.current?.facePlane) return;
           const cachedPick = lastHoverPickRef.current;
-          const canReusePick =
+          const canReusePick = !down.facePlane &&
             cachedPick !== null &&
             cachedPick.pane === down.pane &&
             cachedPick.cameraKey === pickCameraKey(down.pane) &&

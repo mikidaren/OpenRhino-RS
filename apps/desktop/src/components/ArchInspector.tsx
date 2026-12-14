@@ -662,6 +662,13 @@ export default function ArchInspector(props: ArchInspectorProps) {
             <span>{subObject.triangleIndices.length}</span>
           </div>
 
+          {subObject.kind === "face" && !subObject.controlComponent && subObject.triangleIndices.length === 2 && (
+            <button type="button" style={{ ...S.btn, marginTop: "8px" }}
+              title="Polyline OnFace" onClick={() => onRunCommand("Polyline OnFace")}>
+              {L("Draw polyline on face","在面上画折线")}
+            </button>
+          )}
+
           <label style={{ ...S.field, marginTop: "10px" }}>
             <span style={S.fieldLabel}>{tr("arch.pushPullDistance", "PushPull distance")} ({unitInfo.suffix})</span>
             <input
