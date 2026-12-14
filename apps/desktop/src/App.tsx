@@ -170,6 +170,7 @@ import { formatCoordinateTriple, formatMeasurement, parseModelLength } from "./c
 /* Q-21B: type-only import (erased at build) — the runtime layer-state
    manager is lazy-loaded via dynamic import() below. */
 import type { LayerStateEntry, SavedLayerState } from "./rhino/layerStates";
+import { DocumentHistory } from "./app/documentHistory";
 import { createOpenGate, readOpenFile, type OpenTicket } from "./app/projectOpen";
 /* Q-16B: type-only import (erased at build) — the runtime serializer is
    lazy-loaded via dynamic import() below so the entry chunk stays small. */
@@ -719,8 +720,7 @@ export default function App() {
   const [lastCommand, setLastCommand] = useState<string | null>(null);
   const [focusRequest, setFocusRequest] = useState<{ seq: number; seedText?: string } | undefined>(undefined);
 
-  const [past, setPast] = useState<DocSnapshot[]>([]);
-  const [future, setFuture] = useState<DocSnapshot[]>([]);
+  const [documentHistory] = useState(() => new DocumentHistory<DocSnapshot>());
 
   const [mmbOpen, setMmbOpen] = useState(false);
   const [mmbPosition, setMmbPosition] = useState({ x: 160, y: 140 });
@@ -809,10 +809,6 @@ export default function App() {
   savedLayerStatesRef.current = savedLayerStates;
   const activeLayerRef = useRef(activeLayer);
   activeLayerRef.current = activeLayer;
-  const pastRef = useRef(past);
-  pastRef.current = past;
-  const futureRef = useRef(future);
-  futureRef.current = future;
 
   const interactiveSessionRef = useRef<InteractiveSessionState | null>(null);
   interactiveSessionRef.current = interactiveSession;
@@ -888,8 +884,6 @@ export default function App() {
   namedCplanesRef.current = namedCplanes;
   const blockInstancesRef = useRef<BlockInstance[]>([]);
   const exactOwner = useRef<import("./app/rhino/prismArchive").ExactOwner | null>(null);
-  const blockSession = useRef({});
-  const blockRevision = useRef(0);
   const blockObjectMapRef = useRef<Map<string, string>>(new Map());
   const historyLinksRef = useRef<Map<string, string>>(new Map());
   const previousSelectionRef = useRef<{ meshes: string[]; curves: string[] }>({ meshes: [], curves: [] });
@@ -1106,10 +1100,8 @@ export default function App() {
   }, []);
 
   const pushHistory = useCallback(() => {
-    const snap = takeSnapshot();
-    setPast((prev) => [...prev.slice(-39), snap]);
-    setFuture([]);
-  }, [takeSnapshot]);
+    documentHistory.checkpoint(takeSnapshot());
+  }, [documentHistory, takeSnapshot]);
 
   const applySnapshot = useCallback((snap: DocSnapshot) => {
     const s = clone(snap) as DocSnapshot & {
@@ -1119,7 +1111,6 @@ export default function App() {
     };
     const owners = blockMemberIndex(s.blockInstances ?? []);
     exactOwner.current=s.exactOwner ?? null;
-    blockRevision.current++;
     historyLinksRef.current = new Map(s.historyLinks ?? []);
     changeGraph(s.graph);
     groupsRef.current = s.groups ?? [];
@@ -1174,18 +1165,9 @@ export default function App() {
     setActivePrompt(null);
   }, [changeGraph]);
 
-  const commit = useCallback(
-    (patch: Partial<DocSnapshot>, record = true) => {
-      endColdStart();
-      if (exactOwner.current && patch.exactOwner === undefined &&
-          (patch.sceneMeshes || patch.sceneCurves || patch.deletedMeshIds || patch.subdCages || patch.blockInstances)) {
-        log("error","ExactBox: use ExactResize on the picked face. Mesh changes are disabled.");
-        return;
-      }
-      const nextOwners = patch.blockInstances && blockMemberIndex(patch.blockInstances);
-      if (record) pushHistory();
+  const publishPatch = useCallback(
+    (patch: Partial<DocSnapshot>, nextOwners?: ReturnType<typeof blockMemberIndex>) => {
       if (patch.exactOwner!==undefined) exactOwner.current=patch.exactOwner;
-      blockRevision.current++;
       if (patch.blockInstances && nextOwners) {
         blockInstancesRef.current = patch.blockInstances;
         blockObjectMapRef.current = nextOwners;
@@ -1257,7 +1239,22 @@ export default function App() {
         setArchPropsMap(patch.archPropsMap);
       }
     },
-    [changeGraph, pushHistory, log],
+    [changeGraph],
+  );
+
+  const commit = useCallback(
+    (patch: Partial<DocSnapshot>, record: boolean | "replace" = true) => {
+      endColdStart();
+      if (exactOwner.current && patch.exactOwner === undefined &&
+          (patch.sceneMeshes || patch.sceneCurves || patch.deletedMeshIds || patch.subdCages || patch.blockInstances)) {
+        log("error","ExactBox: use ExactResize on the picked face. Mesh changes are disabled.");
+        return;
+      }
+      const nextOwners = patch.blockInstances && blockMemberIndex(patch.blockInstances);
+      documentHistory.commit(takeSnapshot, () => publishPatch(patch, nextOwners),
+        record === "replace" ? "replace" : record ? "record" : "update");
+    },
+    [documentHistory, takeSnapshot, publishPatch, log],
   );
 
   // Capture the rendered revision, then recheck against the live runtime on click.
@@ -1315,32 +1312,20 @@ export default function App() {
 
 
   const doUndo = useCallback(() => {
-    const stack = pastRef.current;
-    if (stack.length === 0) {
+    if (!documentHistory.undo(takeSnapshot, applySnapshot)) {
       log("info", "Undo: nothing to undo.");
       return;
     }
-    const prev = stack[stack.length - 1] as DocSnapshot;
-    const current = takeSnapshot();
-    setPast((p) => p.slice(0, -1));
-    setFuture((f) => [...f.slice(-39), current]);
-    applySnapshot(prev);
     log("result", "Undo — reverted the last change (Ctrl+Z).");
-  }, [applySnapshot, log, takeSnapshot]);
+  }, [applySnapshot, documentHistory, log, takeSnapshot]);
 
   const doRedo = useCallback(() => {
-    const stack = futureRef.current;
-    if (stack.length === 0) {
+    if (!documentHistory.redo(takeSnapshot, applySnapshot)) {
       log("info", "Redo: nothing to redo.");
       return;
     }
-    const next = stack[stack.length - 1] as DocSnapshot;
-    const current = takeSnapshot();
-    setFuture((f) => f.slice(0, -1));
-    setPast((p) => [...p.slice(-39), current]);
-    applySnapshot(next);
     log("result", "Redo — reapplied the undone change (Ctrl+Y).");
-  }, [applySnapshot, log, takeSnapshot]);
+  }, [applySnapshot, documentHistory, log, takeSnapshot]);
 
   /* ---------------- kinetic timeline ---------------- */
   const handleKineticSliderUpdate = useCallback(
@@ -2713,7 +2698,7 @@ export default function App() {
     start:startExactPreview, cancel:exactPreviewCancel}=useExactPreview(lang==="zh-CN");
   const pickedFace = useRef<ReturnType<typeof captureFacePick>>();
   const readFaceDocument = useCallback((id: string) => ({
-    session: blockSession.current, revision: blockRevision.current, face: subObjectRef.current,
+    session: documentHistory.session, revision: documentHistory.revision, face: subObjectRef.current,
     selectedMeshIds: selectedMeshIdsRef.current, selectedCurveIds: selectedCurveIdsRef.current,
     meshes: sceneMeshesRef.current, layers: layersRef.current,
     locked: lockedMeshIdsRef.current, hidden: hiddenMeshIdsRef.current, deleted: deletedMeshIdsRef.current,
@@ -2955,10 +2940,10 @@ export default function App() {
     const detail = zh
       ? `将「${preset.nameZh}」写入「${ctx.blockName}」第 ${slot+1} 件？将更新 ${count} 个同槽成员的材质名和外观。新分件仅继承颜色与 PBR，不继承材质名。`
       : `Apply ${preset.name} to ${ctx.blockName}, slot ${slot+1}? Updates material and appearance of ${count} matching members. New separate inserts inherit RGB/PBR only, not material names.`;
-    const revision = blockRevision.current;
+    const revision = documentHistory.revision;
     if (!window.confirm(detail+"\nRGB "+finish.color.join(", ")+" · "+(zh?"不透明度 / 粗糙度 / 金属度":"Opacity / Roughness / Metalness")+
       ": "+[finish.opacity,finish.roughness,finish.metalness].join(" / "))) return;
-    if (revision!==blockRevision.current || ctx!==groupEditCtxRef.current || !canUpdateArchProps([id])) return refuse();
+    if (revision!==documentHistory.revision || ctx!==groupEditCtxRef.current || !canUpdateArchProps([id])) return refuse();
     commit({sceneMeshes:draft.patch.meshes,archPropsMap:draft.patch.archPropsMap});
     blocksRef.current = draft.patch.blocks;
     setBlocks(draft.patch.blocks);
@@ -4069,7 +4054,7 @@ export default function App() {
       }
       // Reject document, visibility or applicable selection changes during a cold load.
       const sources = () => [
-        blockSession.current, blockRevision.current, sceneMeshesRef.current, sceneCurvesRef.current,
+        documentHistory.session, documentHistory.revision, sceneMeshesRef.current, sceneCurvesRef.current,
         annotationsRef.current, layersRef.current, deletedMeshIdsRef.current,
         hiddenMeshIdsRef.current, lockedMeshIdsRef.current, hiddenCurveIdsRef.current, lockedCurveIdsRef.current,
         currentLayerOnly && activeLayerRef.current, selectedOnly && selectedMeshIdsRef.current,
@@ -4181,14 +4166,14 @@ export default function App() {
   const tryNative3dm = useCallback(
     async (file: File): Promise<boolean> => {
       try {
-        const session = blockSession.current, revision = blockRevision.current;
+        const session = documentHistory.session, revision = documentHistory.revision;
         if (/\.3dm$/i.test(file.name) && file.size >= 40) {
           const prefix = await file.slice(0,40).arrayBuffer();
           if (new TextDecoder().decode(prefix).startsWith("3D Geometry File Format") && new DataView(prefix).getUint32(32,true) === 1) {
             try {
               if (file.size > 16 * 1024 * 1024) throw Error("16 MiB limit");
               const check = () => {
-                if (blockSession.current !== session || revision !== blockRevision.current ||
+                if (documentHistory.session !== session || revision !== documentHistory.revision ||
                     interactiveSessionRef.current || groupEditCtxRef.current)
                   throw Error("Document changed or editing active");
               };
@@ -4242,7 +4227,7 @@ export default function App() {
   );
 
   const [beginOpen] = useState(() => createOpenGate(() => ({
-    session: blockSession.current, revision: blockRevision.current, graph: graphRef.current,
+    session: documentHistory.session, revision: documentHistory.revision, graph: graphRef.current,
   })));
 
   // Return false only for plain non-project JSON in the shared importer.
@@ -4514,7 +4499,6 @@ export default function App() {
       lastNonEnterCommandRef.current = null;
       clipboardBlockLinksRef.current = [];
       softCreaseAbort.current?.abort();
-      blockSession.current = {};
       closeCadImport();
       referenceEpochRef.current += 1;
       replaceReferenceImages(p.referenceImages ?? []);
@@ -4542,11 +4526,7 @@ export default function App() {
         lockedCurveIds: p.lockedCurveIds ?? [],
         deletedMeshIds: [],
         archPropsMap: p.archPropsMap ?? {},
-      }, false);
-      pastRef.current = [];
-      futureRef.current = [];
-      setPast([]);
-      setFuture([]);
+      }, "replace");
       historyLinksRef.current = new Map(p.historyLinks ?? []);
       const cleanOverlays = { curvatureGraph: false, dir: false, dirFlip: false, nakedEdges: false };
       analysisOverlaysRef.current = cleanOverlays;
@@ -4662,8 +4642,7 @@ export default function App() {
   const openIceHall = useCallback(async (allowNewTab = true) => {
     if (loadingExample.current) return;
     const occupied = () => graphRef.current !== EMPTY_GRAPH || layersRef.current !== DEFAULT_LAYERS ||
-      sceneMeshesRef.current.length || sceneCurvesRef.current.length || pastRef.current.length ||
-      futureRef.current.length || annotationsRef.current.length || sceneLightsRef.current.length ||
+      sceneMeshesRef.current.length || sceneCurvesRef.current.length || documentHistory.hasHistory || annotationsRef.current.length || sceneLightsRef.current.length ||
       blocksRef.current.length || referenceImagesRef.current.length || interactiveSessionRef.current;
     if (occupied()) {
       if (!isTauri && allowNewTab) {
@@ -4752,7 +4731,7 @@ export default function App() {
         setSelectedCurveIds(ids);
       };
       const readMeshScope = () => ({
-        session:blockSession.current, revision:blockRevision.current,
+        session:documentHistory.session, revision:documentHistory.revision,
         selectedMeshIds:selectedMeshIdsRef.current, sceneMeshes:sceneMeshesRef.current,
         layers:layersRef.current, activeLayer:activeLayerRef.current, archPropsMap:archPropsMapRef.current,
         mixed:Boolean(groupEditCtxRef.current || selectedCurveIdsRef.current.length || subObjectRef.current ||
@@ -5682,10 +5661,7 @@ export default function App() {
             setOptionsOpen(true);
           },
           clearUndo: () => {
-            pastRef.current = [];
-            futureRef.current = [];
-            setPast([]);
-            setFuture([]);
+            documentHistory.clear();
           },
           purgeRecordHistory: () => {
             if (historyLinksRef.current.size) pushHistory();
@@ -6306,9 +6282,10 @@ export default function App() {
         }, () => {
           const refs = [graphRef, sceneMeshesRef, sceneCurvesRef, selectedMeshIdsRef, selectedCurveIdsRef,
             layersRef, activeLayerRef, hiddenMeshIdsRef, hiddenCurveIdsRef, lockedMeshIdsRef, lockedCurveIdsRef,
-            selectedAnnotationIdRef, pastRef, referenceEpochRef];
+            selectedAnnotationIdRef, referenceEpochRef];
+          const marker = documentHistory.marker;
           const snapshot = refs.map(ref => ref.current);
-          return () => refs.every((ref, i) => ref.current === snapshot[i]);
+          return () => documentHistory.marker === marker && refs.every((ref, i) => ref.current === snapshot[i]);
         })
       ) {
         return;
@@ -10617,12 +10594,12 @@ export default function App() {
       const projectToken = commandToken.toLowerCase();
       if (!/^(?:save|saveas|saveproject|saveacopy)$/.test(projectToken)) exactPreviewCancel();
       if (projectToken==="exactbox" || projectToken==="exactresize") {
-        const session=blockSession.current, revision=blockRevision.current;
+        const session=documentHistory.session, revision=documentHistory.revision;
         const owner=exactOwner.current, face=subObjectRef.current, pick=pickedFace.current;
         const preview=projectToken==="exactresize" && /\s+preview$/i.test(text);
         const mode=rhinoOptionsRef.current.modelingAids.pushPullMode;
         const layer=owner ? sceneMeshesRef.current[0]?.layer : activeLayerRef.current;
-        const current=()=>session===blockSession.current && revision===blockRevision.current &&
+        const current=()=>session===documentHistory.session && revision===documentHistory.revision &&
           mode===rhinoOptionsRef.current.modelingAids.pushPullMode &&
           owner===exactOwner.current && !groupEditCtxRef.current && !interactiveSessionRef.current &&
           !sceneCurvesRef.current.length && !blockInstancesRef.current.length && !groupsRef.current.length &&
@@ -10853,11 +10830,11 @@ export default function App() {
           log("error", "BoxBatch: enter one standalone line in the command bar.");
           return;
         }
-        const session=blockSession.current, revision=blockRevision.current, layer=activeLayerRef.current;
+        const session=documentHistory.session, revision=documentHistory.revision, layer=activeLayerRef.current;
         const valid=()=>{
           const target=layersRef.current.find(l=>l.name===layer);
           return target && !target.layerHidden && !target.layerLocked && activeLayerRef.current===layer &&
-            session===blockSession.current && revision===blockRevision.current &&
+            session===documentHistory.session && revision===documentHistory.revision &&
             !groupEditCtxRef.current && !interactiveSessionRef.current && !subObjectRef.current &&
             !nativeSubDSelectionRef.current.length && !chainRef.current && !subDPostSelectRef.current;
         };
@@ -11110,7 +11087,7 @@ export default function App() {
         nativeSubDSelectionRef.current.length || chainRef.current || subDPostSelectRef.current ||
         groupsRef.current.some(group=>meshIds.some(id=>group.ids.includes(id)))) return null;
     return {
-      session:blockSession.current, revision:blockRevision.current, meshIds,
+      session:documentHistory.session, revision:documentHistory.revision, meshIds,
       curveIds:selectedCurveIdsRef.current, historyLinks:historyLinksRef.current,
       scene:{blocks:blocksRef.current, blockInstances:blockInstancesRef.current,
         sceneMeshes:sceneMeshesRef.current, sceneCurves:sceneCurvesRef.current},
@@ -11127,7 +11104,7 @@ export default function App() {
   const startBlockGumball = useCallback((ids:string[])=>{
     if(!blockInstancesRef.current.length) return;
     const context=()=>({
-      session:blockSession.current, revision:blockRevision.current,
+      session:documentHistory.session, revision:documentHistory.revision,
       scene:{blocks:blocksRef.current, blockInstances:blockInstancesRef.current,
         sceneMeshes:sceneMeshesRef.current, sceneCurves:sceneCurvesRef.current},
       unavailable:new Set([...lockedMeshIdsRef.current,...hiddenMeshIdsRef.current,
