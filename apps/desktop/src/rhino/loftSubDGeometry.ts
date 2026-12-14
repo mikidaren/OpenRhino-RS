@@ -1,3 +1,4 @@
+import { loftPlanCrossing } from "../core/geometry/loftPlanCrossing";
 import type { CurveData } from "../types/blueprint";
 import type { SubDCage } from "../core/geometry/subd";
 import type { LoftDraft } from "./loftSubDWorkflow";
@@ -84,6 +85,16 @@ export function loftCage(draft: LoftDraft, curves: readonly CurveData[]): SubDCa
   }
   const vertices: P[] = [], faces: number[][] = [];
   const cols = rows[0].length;
+  // Check each authored span before subdivisions can hide the crossing
+  // on a new row. Keep profile direction explicit and let the user Flip.
+  for (let r=0; r<spans; r++) {
+    const first=rows[r], second=rows[(r+1)%rows.length];
+    for (let i=0; i<cols-(ring ? 0 : 1); i++) {
+      const j=(i+1)%cols;
+      const a=first[i], b=first[j], c=second[j], d=second[i];
+      if (loftPlanCrossing(a,b,c,d)) return null;
+    }
+  }
   for (let r=0; r<count; r++) {
     const j = Math.floor(r/o.divisions), t = (r%o.divisions)/o.divisions;
     rows[j].forEach((v,i) => vertices.push(t ? lerp(v,rows[(j+1)%rows.length][i],t) : v));

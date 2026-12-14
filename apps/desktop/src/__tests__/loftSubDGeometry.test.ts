@@ -43,3 +43,24 @@ describe("interactive LoftSubD cage",()=>{
     expect(loftCage({...d,options:{...d.options,divisions:65,shapeSegments:64}},curves)).toBeNull();
   });
 });
+
+it("rejects crossed coplanar site panels before subdivision and recovers after Flip",()=>{
+  const profiles:CurveData[]=[
+    {id:"a",kind:"Polyline",closed:false,points:[{x:0,y:0,z:7},{x:4,y:0,z:7}]},
+    {id:"b",kind:"Polyline",closed:false,points:[{x:3,y:1,z:7},{x:0,y:1,z:7}]},
+  ];
+  const before=structuredClone(profiles);
+  const selected=profiles.reduce((state,c)=>reduceLoftSubD(state,
+    {type:"pick",profile:{id:c.id!,closed:false}}),beginLoftSubD());
+  const preview=reduceLoftSubD(selected,{type:"enter"});
+  const d=preview.draft;
+  // This unequal bow tie has nonzero signed area; a zero-area check misses it.
+  expect(loftCage(d,profiles)).toBeNull();
+  expect(loftCage({...d,options:{...d.options,divisions:3}},profiles)).toBeNull();
+  const flipped=reduceLoftSubD(preview,{type:"flip",id:"b"});
+  expect(loftCage(flipped.draft,profiles)?.faces).toHaveLength(1);
+  expect(profiles).toEqual(before);
+  // A projection crossing alone must not reject genuinely skew spatial edges.
+  profiles[1].points[0].z=8;
+  expect(loftCage(d,profiles)?.faces).toHaveLength(1);
+});
