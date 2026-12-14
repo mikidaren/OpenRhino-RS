@@ -43,9 +43,3 @@ pub fn evaluate(input: &str) -> String {
     }
     .to_string()
 }
-
-#[cfg(feature = "app")]
-#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
-pub fn prism_command(input: &str) -> String {
-    openrhino_nurbs::brep::prism_command_json(input)
-}

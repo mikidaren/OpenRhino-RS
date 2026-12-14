@@ -38,6 +38,9 @@ node scripts/test-kernel.mjs
 VITE_PRISM_WASM=1 npm run build
 ```
 
+The shipping WASM comes from crates/tomo-kernel-wasm with its own lockfile.
+The app feature here selects only the native command-line comparator.
+
 Rebuild the generated pair after Rust changes. The explicit environment flag
 also works for dev; missing assets reject an enabled build. Without the flag
 the web bridge reports kernelUnavailable and ships no prism WASM. Tauri uses
