@@ -291,15 +291,16 @@ async function main() {
   const dense = (page, url) => require("./dense.cjs")(page, url, command);
   const drawing = (page, url) => require("./drawing.cjs")(page, url, command, save, importProject);
   const contract = (page, url) => require("./contract.cjs")(page, url, command, save);
-  const cases = { contract: [contract], drawing: [drawing], floor: [floor], dense: [dense], loft: [loft], match: [match], both: [loft, match], curtain: [curtain], dxf: [dxf], seams: [seamSnapshots] };
-  assert(Object.hasOwn(cases, name), "Choose loft, match, curtain, dxf, drawing, contract, seams, floor, dense or both");
+  const component = (page, url) => require("./component.cjs")(page, url, command, save);
+  const cases = { component: [component], contract: [contract], drawing: [drawing], floor: [floor], dense: [dense], loft: [loft], match: [match], both: [loft, match], curtain: [curtain], dxf: [dxf], seams: [seamSnapshots] };
+  assert(Object.hasOwn(cases, name), "Choose loft, match, curtain, dxf, drawing, component, contract, seams, floor, dense or both");
   for (const run of cases[name]) {
     const browser = await chromiumDriver().launch({
       headless: true, executablePath: process.env.CAD_CHROMIUM || undefined,
       args: ["--disable-dev-shm-usage", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
     });
     try {
-      const page = await browser.newPage({ viewport:{width:1150,height:720}, locale:"en-US", deviceScaleFactor:run === contract || run === drawing || run === floor || run === dense || run === curtain || run === dxf ? 0.5 : 1 });
+      const page = await browser.newPage({ viewport:{width:1150,height:720}, locale:"en-US", deviceScaleFactor:run === component || run === contract || run === drawing || run === floor || run === dense || run === curtain || run === dxf ? 0.5 : 1 });
       page.setDefaultTimeout(Number(process.env.CAD_TIMEOUT_MS || 30000));
       const errors = [];
       page.on("pageerror", e => errors.push(e.message));

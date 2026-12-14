@@ -164,7 +164,7 @@ import { conformBoxShell } from "./core/geometry/conformBoxShell";
 import { captureMeshTargets } from "./app/rhino/meshTargets";
 import { joinMeshes } from "./app/rhino/joinMeshes";
 import { joinOpenLines } from "./app/rhino/joinOpenLines";
-import { formatCoordinateTriple, formatMeasurement } from "./core/measurement";
+import { formatCoordinateTriple, formatMeasurement, parseModelLength } from "./core/measurement";
 /* Q-21B: type-only import (erased at build) — the runtime layer-state
    manager is lazy-loaded via dynamic import() below. */
 import type { LayerStateEntry, SavedLayerState } from "./rhino/layerStates";
@@ -1125,6 +1125,8 @@ export default function App() {
     groupEditCtxRef.current = null;
     setGroupEditCtx(null);
     subdCagesRef.current = new Map(s.subdCages ?? []);
+    subObjectRef.current = null;
+    setSubObjectSelection(null);
     syncNativeSubDSelection([]);
     stopSubDPostSelect();
     sceneMeshesRef.current = s.sceneMeshes;
@@ -1195,6 +1197,11 @@ export default function App() {
       if (patch.lockedMeshIds !== undefined) {
         lockedMeshIdsRef.current = patch.lockedMeshIds;
         setLockedMeshIds(patch.lockedMeshIds);
+      }
+      // A face pick is transient: a new object selection or replacement mesh invalidates it.
+      if (subObjectRef.current && (patch.selectedMeshIds || patch.selectedCurveIds || patch.sceneMeshes)) {
+        subObjectRef.current = null;
+        setSubObjectSelection(null);
       }
       if (patch.selectedMeshIds !== undefined) {
         selectedMeshIdsRef.current = patch.selectedMeshIds;
@@ -2692,13 +2699,21 @@ export default function App() {
 
   const handleSubObjectPushPull = useCallback(
     (sub: SubObjectSelection, distance: number, extrudeWalls: boolean) => {
-      applySubObjectTransform(
-        sub,
-        (m) => pushPullFaceLocal(m, sub, distance, extrudeWalls),
-        `PushPull ${fmt2(distance)} (${extrudeWalls ? "Extrude" : "Extend"})`,
-      );
+      if (!Number.isFinite(distance) || !distance || sub.kind !== "face") {
+        log("error", "PushPull: select a face and enter a nonzero distance.");
+        return;
+      }
+      try {
+        applySubObjectTransform(
+          sub,
+          (m) => pushPullFaceLocal(m, sub, distance, extrudeWalls),
+          `PushPull ${fmt2(distance)} (${extrudeWalls ? "Extrude" : "Extend"})`,
+        );
+      } catch (error) {
+        log("error", "PushPull: " + (error instanceof Error ? error.message : String(error)));
+      }
     },
-    [applySubObjectTransform],
+    [applySubObjectTransform, log],
   );
 
   const handleSubObjectInset = useCallback(
@@ -2734,13 +2749,19 @@ export default function App() {
         deletedMeshIdsRef.current.includes(id) || !sceneMeshesRef.current.some(m=>m.id===id)) return;
     return subdCagesRef.current.get(id);
   },[]);
-  const applyEdgeFilter = useCallback((items:SubObjectSelection[])=>{
+  // A component carries its owner ID. Selecting that owner as well makes
+  // whole-object actions (including Delete) target geometry the user did not pick.
+  const selectComponents = useCallback((items:SubObjectSelection[], face:SubObjectSelection|null = null)=>{
+    blueprintFocusRef.current = false;
+    cadAnnotationPick.current = null;
+    selectedAnnotationIdRef.current = null; setSelectedAnnotationId(null);
+    selectedLightIdRef.current = null; setSelectedLightId(null);
     selectedMeshIdsRef.current=[]; setSelectedMeshIds([]);
     selectedCurveIdsRef.current=[]; setSelectedCurveIds([]);
-    subObjectRef.current=null; setSubObjectSelection(null);
+    subObjectRef.current=face; setSubObjectSelection(face);
     syncNativeSubDSelection(items);
   },[syncNativeSubDSelection]);
-  const edgeFilter=useSubDEdgeFilter(liveChainCage,applyEdgeFilter,log,lang==="zh-CN");
+  const edgeFilter=useSubDEdgeFilter(liveChainCage,selectComponents,log,lang==="zh-CN");
   const {begin:beginEdgeFilter,cancel:cancelEdgeFilter,advance:advanceEdgeFilter}=edgeFilter;
   const finishChain = useCallback((stage:"accept"|"cancel") => {
     const session = chainRef.current;
@@ -2800,29 +2821,27 @@ export default function App() {
         const k = (v:SubObjectSelection) => JSON.stringify([v.meshId,v.controlComponent]);
         const entries=nativeSubDSelectionRef.current;
         const next = subtract ? entries.filter(v=>k(v)!==k(sub)) : entries.some(v=>k(v)===k(sub)) ? entries : [...entries,sub];
-        syncNativeSubDSelection(next);
-        subObjectRef.current=null;setSubObjectSelection(null);
+        if (subtract) syncNativeSubDSelection(next);
+        else selectComponents(next);
         return;
       }
       if (subDPostSelectRef.current || (subtract && !sub)) return;
-      if (sub) syncNativeSubDSelection([]);
-      subObjectRef.current = sub;
-      setSubObjectSelection(sub);
       if (!sub) {
+        subObjectRef.current = null;
+        setSubObjectSelection(null);
         log("info", "Sub-object selection cleared.");
         return;
       }
+      selectComponents([], sub);
       setRightDockOpen(true);
       setDockTab("properties");
-      selectedMeshIdsRef.current = [sub.meshId];
-      setSelectedMeshIds([sub.meshId]);
       const kindLabel = sub.kind === "face" ? "Face" : sub.kind === "edge" ? "Edge" : "Vertex";
       log(
         "result",
-        `Sub-object selected: ${kindLabel} (Area ${fmt2(sub.area)} m²) — drag Gumball normal or run PushPull / Inset / Delete.`,
+        `Sub-object selected: ${kindLabel} (Area ${fmt2(sub.area)} m²) — drag Gumball normal or run PushPull / Inset.`,
       );
     },
-    [log, syncNativeSubDSelection, liveChainCage, finishChain],
+    [log, syncNativeSubDSelection, selectComponents, liveChainCage, finishChain],
   );
 
   const handleCapturedImage = useCallback(
@@ -8862,7 +8881,9 @@ export default function App() {
           setDockTab("properties");
           return;
         }
-        const distance = num(["Distance", "Dist", "D", "Value"], 3.0);
+        const raw = findOptString(options, ["Dist", "D", "Value", "Distance"]) ?? "3";
+        const distance = parseModelLength(raw, rhinoOptionsRef.current.units);
+        if (distance == null) { log("error", "PushPull: invalid distance."); return; }
         const modeRaw = findOptString(options, ["Mode"]);
         const explicitMode = modeRaw !== undefined && /mode\s*=/i.test(parsed.rawArgs);
         const extrudeWalls =
@@ -10826,10 +10847,13 @@ export default function App() {
     if (subDPostSelectRef.current) {
       stopSubDPostSelect();syncNativeSubDSelection([]);return;
     }
-    if (!activePrompt) return;
+    if (!activePrompt) {
+      if (subObjectRef.current || nativeSubDSelectionRef.current.length) handleClearSubObject();
+      return;
+    }
     log("info", `${activePrompt.spec.name}: cancelled.`);
     setActivePrompt(null);
-  }, [activePrompt, log, finishChain, stopSubDPostSelect, syncNativeSubDSelection]);
+  }, [activePrompt, log, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject]);
 
   const updatePromptOption = useCallback(
     (key: string, value: string) => {
@@ -10885,10 +10909,15 @@ export default function App() {
     [allMeshesNow, log],
   );
 
+  const releaseComponentPick = useCallback(() => {
+    if (!chainRef.current && !subDPostSelectRef.current &&
+        (subObjectRef.current || nativeSubDSelectionRef.current.length)) handleClearSubObject();
+  }, [handleClearSubObject]);
+
   const handleSelectMeshes = useCallback(
     (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => {
       blueprintFocusRef.current = false;
-      if (mode === "replace" && !chainRef.current && !subDPostSelectRef.current) syncNativeSubDSelection([]);
+      if (mode === "replace" || (mode !== "remove" && ids.length)) releaseComponentPick();
       const locked = new Set(lockedMeshIdsRef.current);
       const deleted = new Set(deletedMeshIdsRef.current);
       const expanded = expandSelectionForGroupsAndBlocks(
@@ -10910,7 +10939,7 @@ export default function App() {
         setInteractiveSession(updated);
       }
     },
-    [syncNativeSubDSelection],
+    [releaseComponentPick],
   );
 
   /* P-4J: movable lights & annotations (gizmo drag / nudge). */
@@ -10964,6 +10993,7 @@ export default function App() {
   const handleSelectCurves = useCallback(
     (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => {
       blueprintFocusRef.current = false;
+      if (mode === "replace" || (mode !== "remove" && ids.length)) releaseComponentPick();
       const hidden = new Set(hiddenCurveIdsRef.current);
       const locked = new Set(lockedCurveIdsRef.current);
       const expanded = expandSelectionForGroupsAndBlocks(
@@ -10993,7 +11023,7 @@ export default function App() {
         setInteractiveSession(updated);
       }
     },
-    [],
+    [releaseComponentPick],
   );
 
   // Selection changes retire the panel's confirmation capability. Only
@@ -11590,6 +11620,10 @@ export default function App() {
       return;
     }
 
+    if (subObjectRef.current) {
+      handleClearSubObject();
+      return;
+    }
     if (groupEditCtxRef.current) {
       groupEditCtxRef.current = null;
       setGroupEditCtx(null);
@@ -11597,7 +11631,7 @@ export default function App() {
     }
     selectedMeshIdsRef.current = [];
     setSelectedMeshIds([]);
-  }, [activePrompt, cancelInteractiveSession, cancelPrompt, closeMmb, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection]);
+  }, [activePrompt, cancelInteractiveSession, cancelPrompt, closeMmb, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection, handleClearSubObject]);
 
   const handleDeleteSmart = useCallback(() => {
     const chain=chainRef.current;

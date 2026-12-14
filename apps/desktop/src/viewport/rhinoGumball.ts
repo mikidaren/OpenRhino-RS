@@ -907,7 +907,8 @@ export class RhinoGumball {
   }
 
   private onPointerDown = (e: PointerEvent): void => {
-    if (e.button !== 0) return;
+    // Reserve Ctrl/Cmd+Shift for viewport component picking, even over a handle.
+    if (e.button !== 0 || (e.shiftKey && (e.ctrlKey || e.metaKey))) return;
     const handle = this.pick(e.clientX, e.clientY);
     if (!handle) return;
     if (!this.beginDrag(handle, e)) return;

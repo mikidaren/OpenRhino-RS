@@ -811,7 +811,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
         </section>
       )}
 
-      {!hasSelection && (
+      {!hasSelection && !subObject && (
         <section style={S.section}>
           <div style={{ ...S.sectionBody, textAlign: "center", padding: "18px 14px" }}>
             <Box size={22} style={{ color: "#5f7089" }} />
