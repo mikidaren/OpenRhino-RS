@@ -1,4 +1,5 @@
 import { pushPullBox } from "../core/geometry/pushPullBox";
+import { pushPullPrism } from "../core/geometry/pushPullPrism";
 // Architectural BIM-lite data, Rhino options defaults/storage, and the pure
 // TypeScript sub-object (face / edge) selection + PushPull + Inset engine.
 //
@@ -855,6 +856,10 @@ export function pushPullFaceLocal(
   // Appending inward walls over the old ones leaves the silhouette unchanged.
   const box = pushPullBox(mesh, sub, distance);
   if (box) return box;
+  if (extrudeWalls && distance < 0) {
+    const prism = pushPullPrism(mesh, sub, distance);
+    if (prism) return prism;
+  }
   const normal = selectionNormal(mesh, sub);
   if (!extrudeWalls) {
     return moveSubObjectLocal(mesh, sub, scalePt(normal, distance));
