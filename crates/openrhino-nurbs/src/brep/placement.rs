@@ -3,7 +3,7 @@
 //! Persist the frame separately alongside the existing [Prism]. Edits and
 //! volume stay in its local coordinates. Never rotate the B-Rep control
 //! points to infer topology, or bake the world origin into f32 buffers.
-use super::{Prism, PrismError};
+use super::{prism::TOL, Prism, PrismError, PrismTopology};
 use openrhino_geom::{Plane, TriMesh, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -78,12 +78,43 @@ impl RigidPlacement {
         ))
     }
 
-    /// Reuse the existing local certification and tessellation. Reject
-    /// placement if the f64 point round-trip alone loses more than one
-    /// ppm of the shortest edge, capped at one micrometre. This display
-    /// budget neither heals a seam nor relaxes shell validation.
-    pub fn display(self, body: &Prism) -> Result<PlacedDisplay, PlacementError> {
+    /// Translate a certified body in world metres, never along its local
+    /// axes. Both frames must independently support the same local corners.
+    pub fn translated(self, body: &Prism, delta: Vec3) -> Result<Self, PlacementError> {
+        if !finite(delta) || delta.length() <= TOL {
+            return Err(PrismError::InvalidDistance.into());
+        }
         let topology = body.topology()?;
+        let budget = self.check_corners(&topology)?;
+        let old = self.0.origin;
+        let origin = checked(old + delta)?;
+        // FastTwoSum residual (subtract the larger operand first) catches
+        // both swallowed moves and lost local offsets on a very long move.
+        // In addition to the corner budget, require 100 ppm on each material
+        // component. Ignore only sub-tolerance noise on otherwise valid moves.
+        for (a, d, sum) in [
+            (old.x, delta.x, origin.x),
+            (old.y, delta.y, origin.y),
+            (old.z, delta.z, origin.z),
+        ] {
+            let error = if a.abs() >= d.abs() {
+                (sum - a) - d
+            } else {
+                (sum - d) - a
+            };
+            if error.abs() > budget || (d.abs() > TOL && error.abs() > 1e-4 * d.abs()) {
+                return Err(PlacementError::PrecisionLoss);
+            }
+        }
+        if origin == old {
+            return Err(PlacementError::PrecisionLoss);
+        }
+        let next = Self::try_from(Plane { origin, ..self.0 })?;
+        next.check_corners(&topology)?;
+        Ok(next)
+    }
+
+    fn check_corners(self, topology: &PrismTopology) -> Result<f64, PlacementError> {
         let point = |[x, y, z]: [f64; 3]| Vec3::new(x, y, z);
         let mut budget = 1e-6_f64;
         for face in &topology.faces {
@@ -98,6 +129,16 @@ impl RigidPlacement {
                 return Err(PlacementError::PrecisionLoss);
             }
         }
+        Ok(budget)
+    }
+
+    /// Reuse the existing local certification and tessellation. Reject
+    /// placement if the f64 point round-trip alone loses more than one
+    /// ppm of the shortest edge, capped at one micrometre. This display
+    /// budget neither heals a seam nor relaxes shell validation.
+    pub fn display(self, body: &Prism) -> Result<PlacedDisplay, PlacementError> {
+        let topology = body.topology()?;
+        self.check_corners(&topology)?;
         let local_mesh = body.tessellate()?;
         // Existing Prism::tessellate emits two triangles per face.
         if local_mesh.indices.len() != 6 * topology.faces.len() {

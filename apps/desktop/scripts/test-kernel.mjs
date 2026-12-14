@@ -136,15 +136,28 @@ async function check(page, output, enabled, blocked) {
       await send({ ...trim, faceId: "deck/hole/face/wall/0" });
       await send({ ...trim, distance: -0.2 });
     }
+    const start = calls.length;
+    if (box.ok) {
+      const tiny = await send({ ...create, shellId: "part", dims: [0.125,0.125,0.125] });
+      const shift = { ...placed, op: "translate", body: tiny.body, delta: [0.25,-0.125,1.5] };
+      const moved = await send(shift);
+      if (moved.ok) await send({ ...placed, op: "read", body: JSON.parse(JSON.stringify(moved.body)) });
+      await send({ ...shift, delta: [0,0,0] });
+      await send({ ...shift, delta: [1e-8,0,0] });
+      await send({ ...shift, delta: [1e18,0,0] });
+      await send({ ...shift, placement });
+    }
+    const translations = calls.splice(start);
     // Raw future request: Rust returns a v1 unsupportedVersion error. The bridge
     // must not allow even an error envelope from the wrong protocol through.
     const mismatch = box.ok ? await run({ ...create, version: 5 }) : undefined;
     return { enabled: isPrismKernelEnabled(), calls: calls.filter(([q]) => q.version !== 4),
-      pierced: calls.filter(([q]) => q.version === 4), mismatch };
+      pierced: calls.filter(([q]) => q.version === 4), translations, mismatch };
   }, output.find(c => c.isEntry).fileName);
   const outcomes = rows.calls.map(([, r]) => r.ok ? (r.localTopology ?? r.topology).volume : r.error);
   const pierced = rows.pierced.map(([, r]) => r.ok ? r.topology.volume : r.error);
-  console.log({ enabled, blocked, workers, loads, outcomes, pierced });
+  const translated = rows.translations.map(([, r]) => r.ok ? r.body.placement.origin : r.error);
+  console.log({ enabled, blocked, workers, loads, outcomes, pierced, translated });
   assert.equal(rows.enabled, enabled);
   assert.equal(workers, Number(enabled));
   assert.equal(loads, Number(enabled));
@@ -196,7 +209,15 @@ async function check(page, output, enabled, blocked) {
   const [read, reopened] = rows.calls[15];
   assert.deepEqual(reopened, { ...rows.calls[14][1], body: read.body });
   checkPierced(rows.pierced);
-  for (const [request, reply] of [...rows.calls, ...rows.pierced]) {
+  const original = rows.translations[0][1];
+  const moved = rows.translations[1][1];
+  const movedOrigin = [100000000.375, -40000000.5, 1000001.75];
+  assert.equal(original.localTopology.volume, 0.125 ** 3);
+  assert.deepEqual(moved, { ...original, body: { ...original.body,
+    placement: { ...original.body.placement, origin: movedOrigin } } });
+  assert.deepEqual(rows.translations[2][1], { ...moved, body: rows.translations[2][0].body });
+  assert.deepEqual(translated.slice(3), ["invalidDistance", "precisionLoss", "precisionLoss", "invalidRequest"]);
+  for (const [request, reply] of [...rows.calls, ...rows.pierced, ...rows.translations]) {
     const native = JSON.parse(execFileSync(cli, [JSON.stringify(request)], { encoding: "utf8" }));
     assert.deepEqual(reply, native);
   }

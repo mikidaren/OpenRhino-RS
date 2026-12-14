@@ -48,6 +48,7 @@ type PlacedEnvelope = { version: 2; unit: "m" };
 export type PlacedPrismRequest = PlacedEnvelope & (
   | { op: "createBox"; shellId: string; dims: Point; placement: PrismPlacement }
   | { op: "read"; body: PlacedPrismBody }
+  | { op: "translate"; body: PlacedPrismBody; delta: Point }
   | { op: "resizeFace"; body: PlacedPrismBody; faceId: string; distance: number }
 );
 export type PlacedPrismReply = PlacedEnvelope & (
@@ -103,11 +104,13 @@ function matches(shell: string, body: PrismBody, topology: PrismTopology | Pierc
     Array.isArray(mesh.indices) && Array.isArray(ids) && ids.length * 3 === mesh.indices.length;
 }
 
-// A response must preserve the requested frame. Orthogonality belongs to Rust.
-function samePlacement(a: PrismPlacement, b: PrismPlacement) {
+// Only a world translation may change the origin. Orthogonality and
+// displacement precision are authoritative in Rust, never approximated here.
+function samePlacement(a: PrismPlacement, b: PrismPlacement, delta?: Point) {
   return (["origin", "xAxis", "yAxis", "zAxis"] as const).every(k =>
     Array.isArray(a?.[k]) && a[k].length === 3 && Array.isArray(b?.[k]) && b[k].length === 3 &&
-    a[k].every((v, i) => Number.isFinite(v) && v === b[k][i]));
+    a[k].every((v, i) => Number.isFinite(v) && Number.isFinite(b[k][i]) &&
+      (k === "origin" && delta ? v + delta[i] : v) === b[k][i]));
 }
 
 type Request = PrismRequest | PlacedPrismRequest | ProfilePrismRequest | PiercedPrismRequest;
@@ -142,9 +145,12 @@ export async function runPrismCommand(request: Request): Promise<Reply> {
               Array.isArray(loop.edgeIds) && Array.isArray(loop.corners)))) return reply;
     }
     if (reply.ok === true && reply.version === 2 && request.version === 2) {
-      const shell = request.op === "createBox" ? request.shellId : request.body.local.shellId;
-      const frame = request.op === "createBox" ? request.placement : request.body.placement;
-      if (samePlacement(frame, reply.body?.placement) &&
+      // Match the serialized request, even if a caller mutated its arrays while awaiting IPC.
+      const sent: PlacedPrismRequest = JSON.parse(input);
+      const shell = sent.op === "createBox" ? sent.shellId : sent.body.local.shellId;
+      const frame = sent.op === "createBox" ? sent.placement : sent.body.placement;
+      const delta = sent.op === "translate" ? sent.delta : undefined;
+      if (samePlacement(frame, reply.body?.placement, delta) &&
           matches(shell, reply.body.local, reply.localTopology, reply.localMesh, reply.triangleFaceIds)) return reply;
     }
     return failure("invalidKernelReply");

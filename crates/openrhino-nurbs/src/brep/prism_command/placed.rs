@@ -64,6 +64,10 @@ enum Command {
     Read {
         body: Value,
     },
+    Translate {
+        body: Value,
+        delta: [f64; 3],
+    },
     ResizeFace {
         body: Value,
         face_id: String,
@@ -118,6 +122,19 @@ pub(super) fn execute(input: &str) -> Result<Success, Rejection> {
             )
         }
         Command::Read { body } => (load(input, body)?, None),
+        Command::Translate {
+            body,
+            delta: [x, y, z],
+        } => {
+            let mut body: Body = load(input, body)?;
+            let moved = body
+                .placement
+                .checked()?
+                .translated(&body.local, Vec3::new(x, y, z))?;
+            let p = moved.frame().origin;
+            body.placement.origin = [p.x, p.y, p.z];
+            (body, None)
+        }
         Command::ResizeFace {
             body,
             face_id,
