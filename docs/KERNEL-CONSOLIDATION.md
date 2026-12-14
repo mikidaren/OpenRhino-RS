@@ -17,7 +17,7 @@
 
 [统一拓扑实现](https://github.com/mikidaren/OpenRhino-RS/pull/489) 可按既有盖面 ID，在无洞直拉伸体的局部盖面上开一个严格内含的矩形洞，沿局部厚度贯穿。局部盖面可由刚体位姿放到世界坐标的立面；不能对普通 Box 的任意侧面开孔。原壳、两张盖面及其他已有拓扑 ID 保持。测试墙 6×3.3×0.2 m，开 2×1 m 窗，体积从 3.96 m³ 降至 3.56 m³；重开、改厚后仍保持洞口。相贴、跨凹口、重复开孔以及显示精度会闭合的候选均拒绝。
 
-[共享命令](https://github.com/mikidaren/OpenRhino-RS/pull/492) 继续使用 `protocolVersion: 1`、`unit: "m"`、`tomo.brep/1`，操作 `openRectThrough` 要求目标 `shellId`、顶盖 `faceId`、本地 `localMin/localMax` 及已提交实体。Rust 返回完整候选，不改文档。原生定向测试与生产 WASM 编译已通过；这个操作的浏览器 Worker 回放、视口矩形采集、预览/确认及撤销尚未接通。现有普通 MakeHole 和 Gumball Cut 试点不会偷偷改用或冒充精确实体路线。
+[共享命令](https://github.com/mikidaren/OpenRhino-RS/pull/492) 继续使用 `protocolVersion: 1`、`unit: "m"`、`tomo.brep/1`，操作 `openRectThrough` 要求目标 `shellId`、顶盖 `faceId`、本地 `localMin/localMax` 及已提交实体。Rust 返回完整候选，不改文档。TypeScript 只核对同一壳、顶盖、位姿和四个开口角，拒绝旧未开洞回包或等面积的错位洞口，不重新计算几何。原生定向测试与生产 WASM 编译已通过；这个操作的浏览器 Worker 回放、视口矩形采集、预览/确认及撤销尚未接通。现有普通 MakeHole 和 Gumball Cut 试点不会偷偷改用或冒充精确实体路线。
 
 ## 生产 WASM 和会话传输
 
