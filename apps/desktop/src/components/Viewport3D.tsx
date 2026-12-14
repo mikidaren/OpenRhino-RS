@@ -5,6 +5,7 @@ import { controlEdgeFraction } from "../rhino/knifeStripSession";
 import { subdPickTopology, subdPickEdge } from "../core/geometry/subdPickTopology";
 import type { SubDCage } from "../core/geometry/subd";
 import { createPreviewOrbitPass } from "../viewport/previewOrbitPass";
+import { createSettledLodGate } from "../viewport/settledLod";
 import { createQuadFrameGate } from "../viewport/quadFrameGate";
 import { MultiViewModel } from "../viewport/multiViewModel";
 import { createReferencePlanes, referenceBox } from "../viewport/referencePlanes";
@@ -2444,6 +2445,7 @@ export default function Viewport3D({
     let raf = 0;
     let lastFrameTime = performance.now();
     let lastOrbiting = orbitingRef.current;
+    const takeLod = createSettledLodGate();
     let lodFrame = 0;
     let lodLastMs = 0;
     let lodSettling = false;
@@ -2576,16 +2578,26 @@ export default function Viewport3D({
         if (orbitingRef.current) {
           lodPendingAfterOrbit = true;
         } else {
+          // Reuse only settled single-view LOD, never the rendered frame.
+          // A model rebuild rotates this token; a drag invalidates it.
+          const settledKey = layoutRef.current !== "4view" && !lodPendingAfterOrbit &&
+            !selectedRef.current.length && !selectedCurveRef.current.length &&
+            !gumballDraggingRef.current && !gumballSnapshotRef.current &&
+            !sessionRef.current && !gripDragRef.current && !ctrlDollyRef.current &&
+            !downInfoRef.current && !turntableRef.current && !dome?.mesh.visible
+            ? staticOrbitKey.current : undefined;
           lodPendingAfterOrbit = false;
           lodLastMs = now;
           lodSettling = false;
-          applySceneLodAndCulling(
-            modelRef.current,
-            active.camera,
-            h,
-            gfxQualityRef.current,
-            new Set(selectedRef.current),
-          );
+          if (takeLod(now, settledKey, active.camera, h, gfxQualityRef.current)) {
+            applySceneLodAndCulling(
+              modelRef.current,
+              active.camera,
+              h,
+              gfxQualityRef.current,
+              new Set(selectedRef.current),
+            );
+          }
         }
       }
 

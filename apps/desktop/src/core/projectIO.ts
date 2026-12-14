@@ -503,10 +503,10 @@ function sanitizeLayoutSheet(value: unknown): LayoutSheet | undefined {
       typeof paperRaw === "string" && PAPER_SIZES.has(paperRaw)
         ? (paperRaw as LayoutSheet["paperSize"])
         : "A4",
-    project: nonEmptyString(value["project"]) ?? "OpenRhino Project",
-    scale: nonEmptyString(value["scale"]) ?? "1:100",
-    date: nonEmptyString(value["date"]) ?? new Date().toISOString().slice(0, 10),
-    drawingNo: nonEmptyString(value["drawingNo"]) ?? "A-101",
+    project: sanitizeString(value["project"], "OpenRhino Project"),
+    scale: sanitizeString(value["scale"], "1:100"),
+    date: sanitizeString(value["date"], new Date().toISOString().slice(0, 10)),
+    drawingNo: sanitizeString(value["drawingNo"], "A-101"),
     details:
       details.length > 0
         ? details
