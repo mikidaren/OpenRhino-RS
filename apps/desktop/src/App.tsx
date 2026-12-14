@@ -542,7 +542,7 @@ export default function App() {
   const {
     graph, graphRef, changeGraph, result, resultRef, replaceResult,
     compiling, autoEval, setAutoEval, compileGraph,
-  } = useBlueprintRuntime(setStatus, layoutMode);
+  } = useBlueprintRuntime(setStatus);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   /* Q-23B: Blueprint comment groups owned here so Grasshopper imports and
      project opens can load them into the editor; BlueprintCanvas reports
@@ -1331,6 +1331,9 @@ export default function App() {
   );
 
   const lang: AppLanguage = rhinoOptions.appearance.language === "zh-CN" ? "zh-CN" : "en";
+  const blankBuildHint = graph === EMPTY_GRAPH && autoEval && !compiling
+    ? (lang === "zh-CN" ? "已就绪，添加节点后自动求值" : "Ready · adding a node builds automatically")
+    : null;
   const loft = useLoftSubD(sceneCurves, lang === "zh-CN");
   const beginLoft = loft.begin;
   const cancelLoft = loft.cancel;
@@ -12784,13 +12787,13 @@ export default function App() {
                     )}
                   </>
                 ) : (
-                  <span className="diag-chip">not compiled yet — Ctrl+B</span>
+                  <span className="diag-chip">{blankBuildHint ?? "not compiled yet — Ctrl+B"}</span>
                 )}
               </div>
               {diagnosticsExpanded && (
               <div className="diagnostics-bar__body">
                 <div className="diagnostics-list">
-                  {!result && <p className="diag-empty">Press Compile (or Ctrl+B) to evaluate the blueprint.</p>}
+                  {!result && <p className="diag-empty">{blankBuildHint ? blankBuildHint + " · Ctrl+B" : "Press Compile (or Ctrl+B) to evaluate the blueprint."}</p>}
                   {result && result.diagnostics.length === 0 && (
                     <p className="diag-empty diag-empty--ok">
                       <CheckCircle2 size={13} /> No diagnostics — graph evaluated cleanly.
