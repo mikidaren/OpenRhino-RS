@@ -9,7 +9,7 @@ npm --prefix apps/desktop run dev -- --host 127.0.0.1
 node tools/cad-smoke/run.cjs http://127.0.0.1:5173/
 ```
 
-Append `loft`, `match`, `curtain`, `dxf`, `seams` or `dense` for one flow. The default `both` runs the original Loft and Match flows. Only loopback URLs are accepted. If the driver is not in Node's normal package search path, set `NODE_PATH` to an existing node_modules directory containing it. Set `CAD_CHROMIUM` to your Chromium executable if no compatible Playwright-managed browser is available. For slow software rendering set `CAD_TIMEOUT_MS=210000` (default 30,000 per action).
+Append `loft`, `match`, `curtain`, `dxf`, `seams`, `floor` or `dense` for one flow. The default `both` runs the original Loft and Match flows. Only loopback URLs are accepted. If the driver is not in Node's normal package search path, set `NODE_PATH` to an existing node_modules directory containing it. Set `CAD_CHROMIUM` to your Chromium executable if no compatible Playwright-managed browser is available. For slow software rendering set `CAD_TIMEOUT_MS=210000` (default 30,000 per action).
 
 Each original flow opens a fresh English Chromium page (1150×720 CSS pixels, DPR 1), imports a generated two-object project, selects Top and ZoomExtents, then clicks relative to the centre of the single canvas. The probes assume the default split layout and fit margin. If either changes, check the click offsets in run.cjs against the new projection. The driver inspects project JSON from actual Save downloads, not app state. It exits nonzero on an assertion, timeout or uncaught page error.
 
@@ -31,3 +31,7 @@ Run `node tools/cad-smoke/run.cjs http://127.0.0.1:5173/ dense`. This uses the d
 The probe imports via the picker and uses single-view Shaded Perspective at DPR 0.5 with clouds off. Each right drag samples eight moves, dropping the first two. It reports total WebGL submissions, main-framebuffer bay face/line draws (identified by fixture primitive counts), synchronous rAF callback ms and a separate picker-to-import-log time. Timings have no pass threshold: SwiftShader and the probe itself affect them. It expects 1,008 face submissions and 0/1 line submissions during an unselected/one-selected orbit, 1,008 lines on release, and the same selected name via What.
 
 For an A/B comparison point the same command at a second loopback server running a pre-optimization build (#315), with `CAD_DENSE_REFERENCE=1` **only** on that reference run (1,008 lines during both drags). Use the same build type, browser and window settings. These are submission counts, not display FPS or real GPU timings.
+
+## Standard floor handoff (optional)
+
+Run `node tools/cad-smoke/run.cjs http://127.0.0.1:5173/ floor`. Two single-mesh instances share one slab definition. A starts at the previous revision's insertion (1,0,3.45) m. Save, reopen, move A 125 mm in Y, then undo once. Downloads must preserve B, the shared definition and both earlier offsets. The fixture seeds those offsets; this focused check does not run an AI provider, verify their authoring process or validate drawing exports.

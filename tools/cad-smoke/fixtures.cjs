@@ -39,4 +39,24 @@ function matchFixture() {
   return scene;
 }
 
-module.exports = { loftFixture, matchFixture };
+// Two instances of the same slab. A already carries the previous revision's
+// +1 m X and +450 mm Z, so a later edit must preserve both offsets.
+function floorFixture() {
+  const doc = project("Standard floor revision");
+  const slab = {
+    id: "slab", name: "Slab", layer: "Default", color: [150,200,210],
+    positions: [0,0.3].flatMap(z => [[-6,-4,z],[6,-4,z],[6,4,z],[-6,4,z]]),
+    indices: [0,2,1,0,3,2,4,5,6,4,6,7,0,1,5,0,5,4,1,2,6,1,6,5,2,3,7,2,7,6,3,0,4,3,4,7],
+    normals: [], edges: [],
+  };
+  doc.blocks = [{ name: "StandardFloor", basePoint: [0,0,0], meshes: [slab], curves: [] }];
+  doc.blockInstances = [];
+  for (const [id, dx, dz] of [["FloorA",1,3.45], ["FloorB",0,6]]) {
+    doc.meshes.push({ ...slab, id, name: id, positions: slab.positions.map(([x,y,z]) => [x+dx,y,z+dz]) });
+    doc.blockInstances.push({ id: "i"+id, instanceId: "i"+id, blockName: "StandardFloor",
+      insertion: [dx,0,dz], scale: 1, angleDeg: 0, objectIds: [id], memberIds: [id] });
+  }
+  return doc;
+}
+
+module.exports = { loftFixture, matchFixture, floorFixture };
