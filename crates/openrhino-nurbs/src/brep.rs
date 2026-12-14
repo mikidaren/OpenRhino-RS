@@ -13,6 +13,8 @@ use crate::{NurbsError, NurbsResult};
 use openrhino_geom::{BoundingBox, Plane, TriMesh, Vec3};
 use serde::{Deserialize, Serialize};
 mod shell;
+mod prism;
+pub use prism::{Prism, PrismError, PrismFace, PrismTopology};
 pub use shell::ShellCheck;
 
 /// One directed edge of a face loop, wrapping a NURBS curve.
