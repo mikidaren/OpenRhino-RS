@@ -9,7 +9,7 @@ npm --prefix apps/desktop run dev -- --host 127.0.0.1
 node tools/cad-smoke/run.cjs http://127.0.0.1:5173/
 ```
 
-Append `loft`, `match`, `curtain`, `dxf`, `drawing`, `component`, `keyboard`, `contract`, `seams`, `floor` or `dense` for one flow. The default `both` runs the original Loft and Match flows. Only loopback URLs are accepted. If the driver is not in Node's normal package search path, set `NODE_PATH` to an existing node_modules directory containing it. Set `CAD_CHROMIUM` to your Chromium executable if no compatible Playwright-managed browser is available. For slow software rendering set `CAD_TIMEOUT_MS=210000` (default 30,000 per action).
+Append `loft`, `match`, `curtain`, `dxf`, `survey`, `drawing`, `component`, `keyboard`, `contract`, `seams`, `floor` or `dense` for one flow. The default `both` runs the original Loft and Match flows. Only loopback URLs are accepted. If the driver is not in Node's normal package search path, set `NODE_PATH` to an existing node_modules directory containing it. Set `CAD_CHROMIUM` to your Chromium executable if no compatible Playwright-managed browser is available. For slow software rendering set `CAD_TIMEOUT_MS=210000` (default 30,000 per action).
 
 Each original flow opens a fresh English Chromium page (1150×720 CSS pixels, DPR 1), imports a generated two-object project, selects Top and ZoomExtents, then clicks relative to the centre of the single canvas. The probes assume the default split layout and fit margin. If either changes, check the click offsets in run.cjs against the new projection. The driver inspects project JSON from actual Save downloads, not app state. It exits nonzero on an assertion, timeout or uncaught page error.
 
@@ -20,6 +20,8 @@ Each original flow opens a fresh English Chromium page (1150×720 CSS pixels, DP
 - **Curtain** uses a single synthetic cage and selects its four boundaries by command. It checks that missing BaseZ is refused, `BaseZ=-3000mm` creates four editable panels at −3 m, one Undo restores the original shell, and reopen preserves both editable cages.
 
 - **DXF** (`node tools/cad-smoke/run.cjs http://127.0.0.1:5173/ dxf`) adds a synthetic millimeter drawing to an existing project. It excludes a layer in the picker, checks the 6 × 4 m grid, a 300 mm radius circle at +450 mm and the Chinese label, then compares Undo and reopen against actual saved JSON. This is an import test, not a DXF export test.
+
+- **Survey** (`survey`) cancels then imports a synthetic 40 km DXF. It checks default layers, unchanged world XYZ, SelLast → Delete preserving earlier geometry, and Save → Open equality.
 
 - **Seams** reuses two synthetic quads. Raise one corner, refresh and extract the four smoothed edges, move the cage 125 mm in X, then repeat. Two selected-only DXF downloads must match separate old/new Save snapshots, using metre units and 3D polyline flags on the Chinese layer, without unrelated layers. This is not an external CAD reader test or a general DXF validation.
 

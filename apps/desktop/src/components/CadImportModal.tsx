@@ -672,11 +672,11 @@ export function CadImportModal({
   }
 
   /* ----- Binary DWG diagnostic mode ----- */
-  if (dwg?.isDwg) {
+  if (dwg) {
     return (
       <div style={overlayStyle} role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
         <div style={{ ...panelStyle, width: "min(640px, 95vw)" }} role="dialog" aria-modal="true" aria-label={isZh ? "DWG 文件诊断" : "DWG Diagnostic"}>
-          {header(isZh ? "无法直接导入 DWG" : "DWG Cannot Be Imported Directly", isZh ? "二进制 DWG 诊断" : "Binary DWG Diagnostic", fileName)}
+          {header("未导入 DWG", "DWG not imported", fileName)}
 
           <div style={{ padding: "26px 24px 8px", display: "flex", flexDirection: "column", alignItems: "center", gap: 14, textAlign: "center" }}>
             <span
@@ -710,11 +710,16 @@ export function CadImportModal({
               }}
             >
               <Compass size={14} style={{ color: "#7fb0ff" }} />
-              {dwg.versionCode} · {dwg.releaseName}
+              {dwg.isDwg ? (isZh ? "文件头" : "File header") + " · " + dwg.versionCode
+                : (isZh ? "未识别 DWG 文件头" : "Unrecognized DWG header")}
             </span>
 
             <p style={{ margin: 0, maxWidth: 520, fontSize: 13, lineHeight: 1.7, color: "#c6d0dc" }}>
-              {isZh ? dwg.hintZh : dwg.hintEn}
+              {dwg.isDwg
+                ? (isZh ? "当前版本只识别了 DWG 文件头。" : "This version recognized only the DWG header. ")
+                : (isZh ? dwg.hintZh : dwg.hintEn + " ")}
+              {isZh ? "未解析或导入几何，文件也没有上传。"
+                : "No geometry was decoded or imported. The file was not uploaded."}
             </p>
 
             <div
@@ -735,8 +740,8 @@ export function CadImportModal({
               <FileCode2 size={18} style={{ flexShrink: 0, color: "#7fb7ea", marginTop: 1 }} />
               <span style={{ fontSize: 12, lineHeight: 1.65, color: "#b8cde3" }}>
                 {isZh
-                  ? "请将 DWG 另存为 ASCII DXF，再导入并核对原图单位。"
-                  : "Save the DWG as an ASCII DXF, then check the source units on import. "}
+                  ? "如果已有 ASCII DXF 副本，可以导入副本并核对原图单位。"
+                  : "If you have an ASCII DXF copy, you can import it and check the drawing units. "}
                 {blockNotice}
               </span>
             </div>
