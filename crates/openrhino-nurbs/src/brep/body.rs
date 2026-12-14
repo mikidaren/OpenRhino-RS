@@ -15,6 +15,7 @@ use PrismError::{InvalidShell, PrecisionLoss, UnsupportedGeometry};
 
 #[cfg(test)]
 mod tests;
+mod opening;
 pub mod split;
 #[cfg(feature = "planar-step-proof")]
 mod step;

@@ -1,7 +1,7 @@
 use super::*;
 use crate::brep::body::split::{Entity, Half, Origin, Successors};
 
-fn all_ids(a: &Archive) -> BTreeMap<String, Entity> {
+pub(super) fn all_ids(a: &Archive) -> BTreeMap<String, Entity> {
     let mut out = BTreeMap::from([(a.shell.id.clone(), Entity::Shell)]);
     out.extend(a.vertices.iter().map(|v| (v.id.clone(), Entity::Vertex)));
     out.extend(a.edges.iter().map(|e| (e.id.clone(), Entity::Edge)));
