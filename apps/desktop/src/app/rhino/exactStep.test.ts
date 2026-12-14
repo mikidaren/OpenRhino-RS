@@ -18,8 +18,8 @@ beforeEach(() => {
   solve.mockResolvedValue(ok);
 });
 
-function fixture() {
-  const registry = ExactDocumentRegistry.from(["a", "b"].map(shellId => ({
+function fixture(ids = ["a", "b"]) {
+  const registry = ExactDocumentRegistry.from(ids.map(shellId => ({
     shellId, volume: 6, triangleFaceIds: Array(12).fill(shellId + "/top"),
     archive: { version: "canonical" as const, body: {
       format: "tomo.brep/1", shell: { id: shellId }, placement: { origin: { x: 0, y: 0, z: 0 } },
@@ -27,7 +27,7 @@ function fixture() {
   })));
   const state: ExactScope = {
     session: {}, revision: 4, mode: "extend", registry,
-    meshes: ["a", "b"].map((id, x) => ({ ...makeBox(1, 2, 3, { x, y: 0, z: 0 }), id, layer: "L" })),
+    meshes: ids.map((id, x) => ({ ...makeBox(1, 2, 3, { x, y: 0, z: 0 }), id, layer: "L" })),
     curves: [], selection: ["b"], curveSelection: [], face: null,
     layers: [{ name: "L", color: [0, 0, 0] }], activeLayer: "L",
     hidden: [], locked: [], deleted: [], hiddenCurves: [], lockedCurves: [], busy: false, mixed: false, extras: false,
@@ -44,7 +44,8 @@ it("exports only the selected graph, never its mesh or sibling", async () => {
   const req = solve.mock.calls[0][0];
   expect(req.body).toBe(state.registry!.get("b")!.archive.body);
   expect(req).toEqual({ protocolVersion: 1, unit: "m", op: "exportPlanarStep", body: req.body });
-  expect(download).toHaveBeenCalledWith("TOMO3D.step", ok.step, "model/step");
+  expect(download).toHaveBeenCalledWith("TOMO3D-Solid-ref-e70c2de5.step", ok.step, "model/step");
+  expect(host.log).toHaveBeenCalledWith("result",expect.stringContaining(download.mock.calls[0][0]));
   expect(slot.occupied()).toBe(false);
   expect(host.commit).not.toHaveBeenCalled();
 });
@@ -126,4 +127,44 @@ it("does not claim ordinary ExportSTEP, or publish without both opt-in flags", a
     expect(result).toBeUndefined();
     expect(solve).not.toHaveBeenCalled();
   }
+});
+
+it("keeps the original single-solid name", async () => {
+  await fixture(["b"]).run();
+  expect(download).toHaveBeenCalledWith("TOMO3D.step", ok.step, "model/step");
+});
+
+it("uses the trusted shell suffix, not mesh order, on multi-solid downloads", async () => {
+  for (const id of ["body_0123abcd", "body_1a2b3c4d"]) {
+    const ids = [id,"body_d9c8ab12"];
+    for (const order of [ids, [...ids].reverse()]) {
+      const { state, run } = fixture(order);
+      state.selection = [id];
+      solve.mockResolvedValue({ ...ok, shellId: id });
+      await run();
+      expect(download).toHaveBeenLastCalledWith("TOMO3D-Solid-"+id.slice(5)+".step", ok.step, "model/step");
+    }
+  }
+});
+
+it("never emits arbitrary shell text or path syntax; resolves a real short-hash collision", async () => {
+  const ids = ["costarring", "liquid", "body_1234abcd../secret:CON", "private-session-123"];
+  for (const order of [ids, [...ids].reverse()]) {
+    const { state, run } = fixture(order);
+    // Rebuild ownership as on a fresh read, then pick in the opposite order.
+    state.registry = ExactDocumentRegistry.from(JSON.parse(JSON.stringify(
+      order.map(id=>state.registry!.get(id)),
+    )));
+    for (const id of order) {
+      state.selection = [id];
+      solve.mockResolvedValue({ ...ok, shellId: id });
+      await run();
+    }
+  }
+  const names = download.mock.calls.map(call=>call[0]);
+  expect(names).toHaveLength(8);
+  expect(names.slice(4).reverse()).toEqual(names.slice(0,4));
+  expect(new Set(names).size).toBe(4);
+  expect(names.slice(0,2)).toEqual(["TOMO3D-Solid-ref-5e4daa9d-1.step","TOMO3D-Solid-ref-5e4daa9d-2.step"]);
+  for (const name of names) expect(name).toMatch(/^TOMO3D-Solid-ref-[a-f0-9]{8}(-[12])?[.]step$/);
 });
