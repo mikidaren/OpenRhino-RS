@@ -8,6 +8,8 @@ use crate::{NurbsError, NurbsResult};
 use openrhino_geom::Vec3;
 use serde::{Deserialize, Serialize};
 
+pub mod pierced;
+
 const MAX_SIDES: usize = 128;
 type XY = [f64; 2];
 
@@ -68,14 +70,9 @@ impl ProfilePrism {
         if !valid_shell_id(shell_id) {
             return Err(invalid("invalid shell ID"));
         }
-        let pts = if ring.len() > 1 && ring.first() == ring.last() {
-            &ring[..ring.len() - 1]
-        } else {
-            ring
-        };
-        let (rim, _) = checked_ring(pts, height, TOL)
+        let (rim, _) = checked_ring(without_closure(ring), height, TOL)
             .ok_or_else(|| invalid("invalid or ambiguous closed profile or height"))?;
-        let solid = BrepSolid::join(build(&rim, height)?, "ProfilePrism");
+        let solid = BrepSolid::join(build(&rim, None, height)?, "ProfilePrism");
         if !solid.closed {
             return Err(invalid("unable to certify profile prism"));
         }
@@ -129,33 +126,43 @@ impl ProfilePrism {
 
     /// IDs refer to canonical contour segments, never triangle indices.
     pub fn topology(&self) -> ProfileTopology {
-        let s = &self.shell_id;
-        let n = self.solid.faces.len() - 2;
-        let face = |role: &str, edge_ids| ProfileFace {
-            face_id: format!("{s}/face/{role}"),
-            loop_id: format!("{s}/loop/{role}"),
-            edge_ids,
-        };
-        let edge = |role: &str, i: usize| format!("{s}/edge/{role}/{i}");
-        let mut faces = vec![
-            face("z+", (0..n).map(|i| edge("z+", i)).collect()),
-            face("z-", (0..n).rev().map(|i| edge("z-", i)).collect()),
-        ];
-        for i in 0..n {
-            faces.push(face(
-                &format!("wall/{i}"),
-                vec![
-                    edge("z-", i),
-                    edge("rise", (i + 1) % n),
-                    edge("z+", i),
-                    edge("rise", i),
-                ],
-            ));
-        }
-        ProfileTopology {
-            shell_id: s.clone(),
-            faces,
-        }
+        ring_topology(&self.shell_id, self.solid.faces.len() - 2)
+    }
+}
+
+fn ring_topology(s: &str, n: usize) -> ProfileTopology {
+    let face = |role: &str, edge_ids| ProfileFace {
+        face_id: format!("{s}/face/{role}"),
+        loop_id: format!("{s}/loop/{role}"),
+        edge_ids,
+    };
+    let edge = |role: &str, i: usize| format!("{s}/edge/{role}/{i}");
+    let mut faces = vec![
+        face("z+", (0..n).map(|i| edge("z+", i)).collect()),
+        face("z-", (0..n).rev().map(|i| edge("z-", i)).collect()),
+    ];
+    for i in 0..n {
+        faces.push(face(
+            &format!("wall/{i}"),
+            vec![
+                edge("z-", i),
+                edge("rise", (i + 1) % n),
+                edge("z+", i),
+                edge("rise", i),
+            ],
+        ));
+    }
+    ProfileTopology {
+        shell_id: s.to_owned(),
+        faces,
+    }
+}
+
+fn without_closure(ring: &[XY]) -> &[XY] {
+    if ring.len() > 1 && ring.first() == ring.last() {
+        &ring[..ring.len() - 1]
+    } else {
+        ring
     }
 }
 
@@ -228,7 +235,7 @@ fn checked_ring(points: &[XY], h: f64, tol: f64) -> Option<(Vec<XY>, f64)> {
     Some((p, area.abs() * h))
 }
 
-fn build(ring: &[XY], height: f64) -> NurbsResult<Vec<BrepFace>> {
+fn build(ring: &[XY], hole: Option<&[XY]>, height: f64) -> NurbsResult<Vec<BrepFace>> {
     let mut bounds = super::BoundingBox::empty();
     for &[x, y] in ring {
         bounds.expand(Vec3::new(x, y, 0.))
@@ -238,27 +245,33 @@ fn build(ring: &[XY], height: f64) -> NurbsResult<Vec<BrepFace>> {
         let (y0, y1) = if up { (a.y, b.y) } else { (b.y, a.y) };
         let row = |y| line_curve(Vec3::new(a.x, y, z), Vec3::new(b.x, y, z));
         let surface = ruled_wall(&row(y1), &row(y0))?;
-        let mut points: Vec<_> = ring.iter().map(|&[x, y]| Vec3::new(x, y, z)).collect();
-        if !up {
-            points[1..].reverse();
-        }
-        let uv = points
-            .iter()
-            .map(|p| [(p.x - a.x) / (b.x - a.x), (p.y - y0) / (y1 - y0)])
-            .collect();
-        // Use the exact same endpoints as the walls, not rounded UV evaluations.
+        let trim = |ring: &[XY]| {
+            let mut points: Vec<_> = ring.iter().map(|&[x, y]| Vec3::new(x, y, z)).collect();
+            if !up {
+                points[1..].reverse();
+            }
+            let uv = points
+                .iter()
+                .map(|p| [(p.x - a.x) / (b.x - a.x), (p.y - y0) / (y1 - y0)])
+                .collect();
+            // Use the exact same endpoints as the walls, not rounded UV evaluations.
+            (TrimLoop::from_points(points), uv)
+        };
+        let (loops, uv_loops) = std::iter::once(ring).chain(hole).map(trim).unzip();
         Ok(BrepFace {
             surface,
-            loops: vec![TrimLoop::from_points(points)],
+            loops,
             reversed: false,
-            uv_loops: vec![uv],
+            uv_loops,
         })
     };
     let mut faces = vec![cap(height, true)?, cap(0., false)?];
-    for i in 0..ring.len() {
-        let ([x, y], [u, v]) = (ring[i], ring[(i + 1) % ring.len()]);
-        let row = |z| line_curve(Vec3::new(x, y, z), Vec3::new(u, v, z));
-        faces.push(BrepFace::new(ruled_wall(&row(height), &row(0.))?));
+    for ring in std::iter::once(ring).chain(hole) {
+        for i in 0..ring.len() {
+            let ([x, y], [u, v]) = (ring[i], ring[(i + 1) % ring.len()]);
+            let row = |z| line_curve(Vec3::new(x, y, z), Vec3::new(u, v, z));
+            faces.push(BrepFace::new(ruled_wall(&row(height), &row(0.))?));
+        }
     }
     Ok(faces)
 }
@@ -274,14 +287,18 @@ fn extract(faces: &[BrepFace]) -> Option<(Vec<XY>, f64)> {
         return None;
     }
     let h = edges.first()?.curve.control_points.first()?.pos.z;
-    let points = edges
+    Some((raw_xy(&top.loops[0])?, h))
+}
+
+fn raw_xy(boundary: &TrimLoop) -> Option<Vec<XY>> {
+    boundary
+        .edges
         .iter()
         .map(|edge| {
             let p = edge.curve.control_points.first()?.pos;
             Some([p.x, p.y])
         })
-        .collect::<Option<Vec<_>>>()?;
-    Some((points, h))
+        .collect()
 }
 
 /// Strict replay from the top ring proves the two opposed caps, every
@@ -290,7 +307,7 @@ fn extract(faces: &[BrepFace]) -> Option<(Vec<XY>, f64)> {
 pub(super) fn certified_volume(faces: &[BrepFace], tol: f64) -> Option<f64> {
     let (points, h) = extract(faces)?;
     let (ring, volume) = checked_ring(&points, h, tol.max(TOL))?;
-    let expected = build(&ring, h).ok()?;
+    let expected = build(&ring, None, h).ok()?;
     (faces == expected).then_some(volume)
 }
 
