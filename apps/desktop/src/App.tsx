@@ -2693,7 +2693,7 @@ export default function App() {
   );
 
   const {panel:exactPanel,drawing:exactDrawing, origins:previewOrigins, preview:exactPreviewScene, active:exactPreviewActive,
-    beginNormal:beginExactNormal, dispatch:dispatchExact, cancel:exactPreviewCancel}=useExactPreview(lang==="zh-CN");
+    wallCut:prepareCut, beginNormal:beginExactNormal, dispatch:dispatchExact, cancel:exactPreviewCancel}=useExactPreview(lang==="zh-CN");
   const pickedFace = useRef<ReturnType<typeof captureFacePick>>();
   const readExact = useCallback(()=>({
     topSingle:cameraPresetRef.current==="top" && viewportLayoutRef.current==="single" && !aidsRef.current.planar,
@@ -12195,6 +12195,17 @@ export default function App() {
     [pickingGuard, edgeFilter.session, revolveUI.active, knifeUI.active, loft.active, matchUI.active, aidsWithOsnap],
   );
 
+  // Only the ordinary scene may authorize a Cut. Never infer targets
+  // from the viewport's post-filtered display meshes or another preview.
+  const cutBusy = useRef(false);
+  cutBusy.current = !!(wallToolBusy.current || transientMesh || edgeFilter.session || clippingPlane.enabled ||
+    !viewportAids.gumball || cameraPreset !== "perspective" || viewportLayout !== "single" || turntable || pointsOn);
+  const wallCut = useMemo(() => import.meta.env.VITE_WALL_CUT === "1" && !exactPreviewActive &&
+      !cutBusy.current && selectedCurveIds.length === 1 && !selectedMeshIds.length
+    ? prepareCut(readExact,{busy:()=>cutBusy.current,commit,zh:lang==="zh-CN"},log) : undefined,
+    [prepareCut,readExact,commit,lang,log,exactPreviewActive,cutBusy.current,selectedCurveIds,selectedMeshIds,
+      sceneCurves,sceneMeshes,layers,lockedMeshIds,hiddenMeshIds,lockedCurveIds,hiddenCurveIds,documentStore.revision]);
+
   /* Live rubber-band preview for the active interactive session. */
   const viewportSession = exactDrawing?.session ?? interactiveSession;
   const interactivePreview = useMemo(
@@ -12719,6 +12730,7 @@ export default function App() {
               selectedMeshIds={edgeFilter.session ? (edgeFilter.session.snapshot ? [] : [...edgeFilter.session.cages.keys()]) : selectedMeshIds}
               selectedCurveIds={loft.active ? loft.ids : selectedCurveIds}
               aids={viewportAids}
+              wallCut={wallCut}
               cplane={cplane}
               fitSignal={fitSignal}
               importBounds={importFocus?.revision === documentStore.revision ? importFocus.bounds : undefined}

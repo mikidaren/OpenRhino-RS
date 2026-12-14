@@ -95,3 +95,89 @@ it("never turns a radius, depth, or macro into a through cut", () => {
   expect(slot.dispatch("MakeHole",{...host, wall:undefined})).toBeUndefined();
   expect(screen()).toBeNull();
 });
+
+function cutFixture() {
+  const f=fixture();
+  f.state.selection=[];
+  const arm=()=>f.slot.wallCut(f.host.read,f.wall,f.host.log);
+  return {...f,arm};
+}
+
+it("Cut uses a separate drag, preserves selection and waits for one shared Confirm",()=>{
+  const {arm,slot,state,wall,screen}=cutFixture();
+  const start=structuredClone(state);
+  const cut=arm()!;
+  expect(cut.axis).toBe(0);
+  const drag=cut.begin()!;
+  expect(drag.sample(-.21)).toBe(true);
+  expect(screen()?.dragMeshes?.[0].indices).toHaveLength(96);
+  expect(drag.sample(-.19)).toBe(false);
+  expect(screen()).toBeNull();
+  drag.release(-.2);
+  const {ticket,candidate}=screen()!;
+  expect(ticket.label).toBe("MakeHole");
+  expect(candidate!.patch.sceneMeshes[1]).toBe(state.meshes[1]);
+  expect(state).toEqual(start);
+  expect(wall.commit).not.toHaveBeenCalled();
+  slot.confirm(ticket); slot.confirm(ticket);
+  expect(wall.commit).toHaveBeenCalledTimes(1);
+  expect(wall.commit.mock.calls[0][0]).toMatchObject({selectedMeshIds:[],selectedCurveIds:["window"]});
+});
+
+it("Cut never cuts through a second touched, hidden, locked or unsupported envelope",()=>{
+  for (const mask of ["locked","hidden","deleted"] as const) {
+    const {arm,state,wall,screen}=cutFixture();
+    const [box,other]=state.meshes;
+    state[mask]=["other"];
+    other.positions=box.positions.map(([x,y,z])=>[x-.5,y,z]);
+    other.indices=[];
+    const drag=arm()!.begin()!;
+    expect(drag.sample(-.4)).toBe(true);
+    expect(drag.sample(-.5)).toBe(false);
+    drag.release(-.75);
+    expect(screen()).toBeNull();
+    expect(wall.commit).not.toHaveBeenCalled();
+    other.positions=box.positions;
+    expect(arm()).toBeUndefined();
+  }
+});
+
+it("Cut refuses off-face profiles, mixed authority, competing gestures and partial sweeps",()=>{
+  for(const patch of [{selection:["wall"]},{curveSelection:["window","other"]},{busy:true},{extras:true},
+      {locked:["wall"]},{hiddenCurves:["window"]},{mixed:true}]) {
+    const {arm,state}=cutFixture();
+    Object.assign(state,patch);
+    expect(arm()).toBeUndefined();
+  }
+  const f=cutFixture();
+  f.state.curves[0].points[0].x-=1e-12;
+  expect(f.arm()).toBeUndefined();
+  for (const d of [-.19999999999999998,0,.21,NaN,Infinity]) {
+    const {arm,wall,screen}=cutFixture();
+    const drag=arm()!.begin()!;
+    expect(drag.sample(-.21)).toBe(true);
+    drag.release(d);
+    expect(screen()).toBeNull();
+    expect(wall.commit).not.toHaveBeenCalled();
+  }
+});
+
+it("Cut never publishes a previous drag after cancellation, selection change or document switch",()=>{
+  for (const patch of [{revision:2},{session:{}},{curveSelection:["window"]},{selection:["wall"]},
+    {hidden:["wall"]},{lockedCurves:["window"]},{busy:true},null]) {
+    const {arm,state,wall,screen,slot}=cutFixture();
+    const drag=arm()!.begin()!;
+    drag.sample(-.3);
+    if (patch) Object.assign(state,patch);
+    else drag.cancel();
+    drag.release(-.3);
+    expect(screen()).toBeNull();
+    expect(wall.commit).not.toHaveBeenCalled();
+  }
+  const {arm,state,wall,screen,slot}=cutFixture();
+  arm()!.begin()!.release(-.2);
+  const {ticket}=screen()!;
+  state.curveSelection=[];
+  slot.confirm(ticket);
+  expect(wall.commit).not.toHaveBeenCalled();
+});
