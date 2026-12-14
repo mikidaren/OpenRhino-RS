@@ -44,6 +44,20 @@ it("makes no deduction for ambiguous selections or unsupported geometry", () => 
     [outer,outline([[0,2],[4,2],[3,4]])], [outer,outline([[-1,2],[4,2],[3,4]])],
     [outer,outline([[12,2],[14,2],[13,4]])], [outer,outline([[2,2,1],[4,2,1],[3,4,1]])],
     [outer,outline([[2,2],[6,6],[2,6],[4,2]])], [outer,{...inner,kind:"Circle" as const}],
-    [outline([[0,0],[10,0],[10,10],[6,6],[0,10]]),inner],
   ]) expect(measureCourtyard(pair)).toBeNull();
+});
+
+const notched = outline([[0,0],[10,0],[10,10],[6,10],[6,4],[4,4],[4,10],[0,10]]);
+it("deducts an opening in one wing of a concave outline in survey coordinates", () => {
+  const hole = outline([[1,5],[1,9],[3,9],[3,5]]);
+  expect(measureCourtyard([hole,notched])).toEqual({ outer: 88, hole: 8, net: 80, z: -1.25 });
+  const roof = outline([[0,0],[10,0],[10,10],[6,6],[0,10]]);
+  expect(measureCourtyard([roof,outline([[2,2],[4,2],[3,4]])])?.net).toBe(78);
+});
+
+it("rejects bridges across or along the notch despite every corner being inside", () => {
+  for (const y of [7,4]) {
+    expect(measureCourtyard([notched,outline([[2,1],[8,1],[8,y],[2,y]])])).toBeNull();
+  }
+  expect(measureCourtyard([notched,outline([[4.5,5],[5.5,5],[5,6]])])).toBeNull();
 });

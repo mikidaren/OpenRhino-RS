@@ -1319,8 +1319,8 @@ export function RhinoAIPanel({
                   {outline ? (
                     <>
                       <ReviewReading lines={reviewLines(outline, zh)} zh={zh} />
-                      <div>{zh ? "严格凸外圈可加选一个同标高内圈试算。"
-                        : "For a strictly convex outline, add one inner ring at the same Z to test a deduction."}</div>
+                      <div>{zh ? "可加选一个同标高内圈试算，内圈不能碰边或穿越凹口。"
+                        : "Add one ring at the same Z strictly inside the outline to test a deduction."}</div>
                     </>
                   ) : <>
                     <div style={sectionTitleStyle}>{zh ? "轮廓核查 · 本地只读" : "Outline · Local read-only"}</div>

@@ -663,8 +663,7 @@ function parseEntity(name: string, tokens: Token[]): CadEntity | null {
   }
 }
 
-function parseEntitiesFromTokens(tokens: Token[]): CadEntity[] {
-  const groups = splitByCode0(tokens);
+function parseEntityGroups(groups: ReturnType<typeof splitByCode0>, block?: { name: string; warnings: string[] }): CadEntity[] {
   const out: CadEntity[] = [];
   for (let i = 0; i < groups.length; i++) {
     const g = groups[i];
@@ -684,6 +683,16 @@ function parseEntitiesFromTokens(tokens: Token[]): CadEntity[] {
           i++;
         }
         if (i + 1 < groups.length && groups[i + 1].name === "SEQEND") i++;
+        // Only straight, ordinary block paths can use the vertex transform.
+        if (block) {
+          const reason = flags & (16 | 64) ? "mesh" : flags & (2 | 4) ? "fit" :
+            !(flags & 8) && !horizontal ? "tilted OCS" :
+            poly.vertices.some(v => v.bulge) ? "bulge" : "";
+          if (reason) {
+            block.warnings.push(`Skipped unsupported POLYLINE ${reason} in block "${block.name}".`);
+            continue;
+          }
+        }
         out.push(poly);
       }
       continue;
@@ -730,16 +739,16 @@ function parseLayers(tables: Token[]): CadLayerSummary[] {
   return layers;
 }
 
-function parseBlocks(blocksSection: Token[]): Record<string, CadBlock> {
+function parseBlocks(blocksSection: Token[], warnings: string[]): Record<string, CadBlock> {
   const blocks: Record<string, CadBlock> = Object.create(null);
   const groups = splitByCode0(blocksSection);
   let curName = "";
   let base: P3 = [0, 0, 0];
-  let ents: CadEntity[] = [];
+  let members: typeof groups = [];
   const flush = () => {
-    if (curName) blocks[curName] = { name: curName, basePoint: base, entities: ents.slice() };
+    if (curName) blocks[curName] = { name: curName, basePoint: base, entities: parseEntityGroups(members, { name: curName, warnings }) };
     curName = "";
-    ents = [];
+    members = [];
     base = [0, 0, 0];
   };
   for (const g of groups) {
@@ -750,8 +759,7 @@ function parseBlocks(blocksSection: Token[]): Record<string, CadBlock> {
     } else if (g.name === "ENDBLK") {
       flush();
     } else if (curName) {
-      const e = parseEntity(g.name, g.tokens);
-      if (e) ents.push(e);
+      members.push(g);
     }
   }
   flush();
@@ -906,10 +914,10 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
     layerMap.set(l.name, l);
   }
 
-  const blocks = parseBlocks(blocksSection);
+  const blocks = parseBlocks(blocksSection, warnings);
   // INSERT entities stay in the document (blockName/insertion/scale/rotation);
   // block contents are expanded later by cadDocumentToScene.
-  const entities = parseEntitiesFromTokens(entitiesSection);
+  const entities = parseEntityGroups(splitByCode0(entitiesSection));
   // DXF block names are case-insensitive. Resolve once so layer counts and
   // scene expansion use the same definition, including nested references.
   const blockNames = new Map<string, string | null>();

@@ -38,8 +38,8 @@ export function measurementHint(meshes: number, curves: number, zh: boolean,
     ? `混选了 ${meshes} 个网格和 ${curves} 条曲线。只选网格查整体标高，或单选水平闭合折线查面积。`
     : `Mixed selection (meshes: ${meshes}, curves: ${curves}). Select only meshes for Z bounds or one horizontal closed polyline for area.`;
   if (curves > 1) return zh
-    ? `已选 ${curves} 条曲线。未扣洞口。试算需两条同标高、水平闭合且不自交的独立折线（各 ≤512 点），外圈严格凸，内圈不得碰边。`
-    : `${curves} curves selected. Holes are not deducted. Select two simple closed horizontal standalone polylines at the same Z (≤512 points each), with one strictly inside a strictly convex outer ring.`;
+    ? `已选 ${curves} 条曲线。未扣洞口。试算需两条同标高、水平闭合且不自交的独立折线（各 ≤512 点），内圈须完全位于外圈内，不能碰边或穿越凹口。`
+    : `${curves} curves selected. Holes are not deducted. Select two simple closed horizontal standalone polylines at the same Z (≤512 points each), with one strictly inside the other, without touching or crossing an edge.`;
   if (meshes > MAX_ELEVATION_MESHES) return zh
     ? `已选 ${meshes} 个网格，未计算整体标高。请分批选择，每批最多 ${MAX_ELEVATION_MESHES} 个。`
     : `${meshes} meshes selected. No Z bounds calculated. Select at most ${MAX_ELEVATION_MESHES} per batch.`;
