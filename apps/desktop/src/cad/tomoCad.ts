@@ -1,3 +1,4 @@
+import { readSolidHatch } from "./dxfSolidHatch";
 import { checkGbkFields, decodeGbkEvidence, requireGbkHeader, requireUtf8FormatWithAnsiTag } from "./gbkEvidence";
 import { dimensionKind, dimensionMeasurement, dimensionNotices, dimensionTextMode } from "./dimensionNotices";
 import { circularSamples, ocsBasis } from "./dxfCircularSamples";
@@ -326,6 +327,7 @@ export interface CadEntity {
   text?: string;
   height?: number;
   rotation?: number;
+  hatch?: { positions: P3[]; edges: P3[] };
   triangles?: Array<[P3, P3, P3]>;
   blockName?: string;
   insertion?: P3;
@@ -701,10 +703,20 @@ function parseEntity(name: string, tokens: Token[]): CadEntity | null {
   }
 }
 
-function parseEntityGroups(groups: ReturnType<typeof splitByCode0>, block?: { name: string; warnings: string[] }): CadEntity[] {
+function parseEntityGroups(groups: ReturnType<typeof splitByCode0>, warnings: string[], block?: string): CadEntity[] {
   const out: CadEntity[] = [];
+  let skipped = 0, surfaces = 0;
   for (let i = 0; i < groups.length; i++) {
     const g = groups[i];
+    if (g.name === "HATCH") {
+      const hatch = block ? null : readSolidHatch(g.tokens);
+      if (!hatch) skipped++;
+      else {
+        out.push({ ...baseEntity(g.name, g.tokens), hatch });
+        surfaces++;
+      }
+      continue;
+    }
     if (g.name === "POLYLINE") {
       const poly = parseEntity("POLYLINE", g.tokens);
       if (poly) {
@@ -727,7 +739,7 @@ function parseEntityGroups(groups: ReturnType<typeof splitByCode0>, block?: { na
             !(flags & 8) && !horizontal ? "tilted OCS" :
             poly.vertices.some(v => v.bulge) ? "bulge" : "";
           if (reason) {
-            block.warnings.push(`Skipped unsupported POLYLINE ${reason} in block "${block.name}".`);
+            warnings.push(`Skipped unsupported POLYLINE ${reason} in block "${block}".`);
             continue;
           }
         }
@@ -739,6 +751,8 @@ function parseEntityGroups(groups: ReturnType<typeof splitByCode0>, block?: { na
     const e = parseEntity(g.name, g.tokens);
     if (e) out.push(e);
   }
+  if (skipped) warnings.push(`Skipped ${skipped} unsupported or invalid HATCH records${block ? " in block " + block : ""}.`);
+  if (surfaces) warnings.push(`${surfaces} SOLID HATCH records read as open triangle surfaces, not solids or editable fills.`);
   return out;
 }
 
@@ -784,7 +798,7 @@ function parseBlocks(blocksSection: Token[], warnings: string[]): Record<string,
   let base: P3 = [0, 0, 0];
   let members: typeof groups = [];
   const flush = () => {
-    if (curName) blocks[curName] = { name: curName, basePoint: base, entities: parseEntityGroups(members, { name: curName, warnings }) };
+    if (curName) blocks[curName] = { name: curName, basePoint: base, entities: parseEntityGroups(members, warnings, curName) };
     curName = "";
     members = [];
     base = [0, 0, 0];
@@ -936,6 +950,7 @@ function entityPoints(e: CadEntity): P3[] {
   if (e.fitPoints) pts.push(...e.fitPoints);
   if (e.position) pts.push(e.position);
   if (e.insertion) pts.push(e.insertion);
+  if (e.hatch) pts.push(...e.hatch.positions);
   if (e.triangles) for (const tri of e.triangles) pts.push(...tri);
   return pts;
 }
@@ -1085,7 +1100,7 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
   }
   const skippedPaperSpace = kept < groups.length;
   groups.length = kept;
-  const entities = parseEntityGroups(groups);
+  const entities = parseEntityGroups(groups, warnings);
   // Source evidence must not inherit a guessed/conversion unit from the scene.
   const unit = /^\d+$/.test(sourceUnits) ? insunitsLabel(insunits) : "Unitless";
   warnings.push(...dimensionNotices(groups, unit, legacy ? decodeLegacyDxfString : s => s));
@@ -1399,6 +1414,24 @@ export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOp
 
   for (const e of sceneEntities) {
     if (includeSet && !includeSet.has(e.layer)) continue;
+    if (e.hatch) {
+      const mesh = emptyMeshData("");
+      const { positions, edges } = e.hatch;
+      for (let i = 0; i < positions.length; i += 3) {
+        addTri(mesh, tp(positions[i]), tp(positions[i+1]), tp(positions[i+2]));
+      }
+      // Unit conversion must not silently drop a triangle or create a partial patch.
+      if (mesh.positions.length !== positions.length) {
+        warnings.push("Skipped HATCH: degenerate after unit conversion.");
+        continue;
+      }
+      mesh.edges = edges.map(tp);
+      mesh.layer = e.layer;
+      mesh.color = layerRgb(e.layer, e);
+      mesh.name = mesh.id = `cad-mesh-${pad4(++meshN)}`;
+      meshes.push(mesh);
+      continue;
+    }
     const cp = curvePoints(e);
     if (cp) {
       pushCurve(cp.points, e.layer, cp.closed, e);
