@@ -7,7 +7,7 @@ export function useExactPreview(zh:boolean) {
   const slot=useMemo(()=>createExactRequests(show),[]);
   useLayoutEffect(()=>slot.invalidate());
   useLayoutEffect(()=>()=>{slot.dispose();},[slot]);
-  const panel=display && (
+  const panel=display && !display.dragMeshes && (
     <div role="group" aria-label={display.ticket.label} onKeyDown={stopViewportToolKeys}
       data-exact-preview={display.confirming ? "confirming" : display.candidate ? "ready" : "pending"}
       style={{position:"absolute",zIndex:24,top:38,left:"50%",transform:"translateX(-50%)",
@@ -21,5 +21,6 @@ export function useExactPreview(zh:boolean) {
       <button type="button" onClick={()=>slot.cancel(display.ticket)}>{zh?"取消":"Cancel"}</button>
     </div>
   );
-  return {panel,origins:display?.candidate?.origins,preview:display?.candidate?.patch.sceneMeshes,active:!!display,dispatch:slot.dispatch,cancel:slot.cancel};
+  return {panel,origins:display?.candidate?.origins,preview:display?.dragMeshes ?? display?.candidate?.patch.sceneMeshes,
+    beginNormal:slot.beginNormal,active:!!display && !display.dragMeshes,dispatch:slot.dispatch,cancel:slot.cancel};
 }

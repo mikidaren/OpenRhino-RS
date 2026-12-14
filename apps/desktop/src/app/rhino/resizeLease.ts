@@ -126,9 +126,12 @@ function resizeLease(command:string,host:Host,live:()=>boolean,
   const client=idle?.client ?? create(bridge);
   return {
     close(){ if(!published && !writing) { closed=true; client.close(); } },
-    async preview(){
-      if(!current() || receipt) throw Error("staleDocument");
-      const display=await client.preview(shellId,faceId,distance);
+    async preview(next=distance){
+      if(!current() || confirming || !next || !Number.isFinite(next)) throw Error("staleDocument");
+      // KernelSession.preview replaces the pending lease on the same
+      // committed body. Never allow confirmation while it is superseded.
+      receipt=undefined;
+      const display=await client.preview(shellId,faceId,next);
       if(!current() || !samePlane(display.placement,graph.placement) ||
           !display.triangleFaceIds.every(f=>graph.shell.faces.includes(f))) throw Error("Invalid resize display.");
       receipt=display;

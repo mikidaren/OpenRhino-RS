@@ -1694,7 +1694,10 @@ export default function Viewport3D({
     previewFrame.current = requestAnimationFrame(() => {
       previewFrame.current = null;
       if ("release" in edit) {
-        if(edit.isCurrent()) setPushPullUi({distance:dragState.distance,x:24,y:24,label:"ExactResize"});
+        if(edit.isCurrent()) {
+          edit.sample(dragState.distance);
+          setPushPullUi({distance:dragState.distance,x:24,y:24,label:"ExactResize"});
+        }
       } else showFaceCandidate(edit, dragState.distance, normal);
     });
   }
@@ -1890,7 +1893,8 @@ export default function Viewport3D({
   useEffect(() => {
     const { active, edit } = subObjectDragRef.current;
     if (active && edit && (!edit.isCurrent() || edit.face !== subObjectSelection ||
-        edit.source !== meshesDataRef.current.get(edit.source.id) ||
+        edit.source !== ("release" in edit ? standaloneScene?.find(m=>m.id===edit.source.id) :
+          meshesDataRef.current.get(edit.source.id)) ||
         lockedMeshIds.includes(edit.source.id) || hiddenMeshIds.includes(edit.source.id) ||
         edit.extrude !== (resolvedOptions.modelingAids.pushPullMode !== "extend"))) cancelFaceDrag();
   }); // Check active gesture even on selection-only and document revision changes.
@@ -2042,6 +2046,8 @@ export default function Viewport3D({
       pivot.scale.copy(snap.startScale);
     }
     if (subObjectDragRef.current.active) {
+      const edit=subObjectDragRef.current.edit;
+      if(edit && "release" in edit) edit.cancel();
       subObjectDragRef.current = { active: false, startCentroid: new THREE.Vector3(), distance: 0 };
     }
     gumballSnapshotRef.current = null;
@@ -2835,8 +2841,10 @@ export default function Viewport3D({
     const dimmed = new Set(dimmedMeshIds);
 
     staticOrbitKey.current = {};
+    const edit=subObjectDragRef.current.edit;
+    const exactDrag=edit && "release" in edit && edit.isCurrent();
     const exactPass=exactOrigins && standaloneScene && !result?.meshes.length && !result?.curves.length &&
-      !extraCurves.length && !faceMask.current && !gumballDraggingRef.current && !gumballSnapshotRef.current
+      !extraCurves.length && !faceMask.current && (!gumballDraggingRef.current || exactDrag) && !gumballSnapshotRef.current
       ? exactMeshPass.begin(model) : undefined;
     if (!exactPass) exactMeshPass.clear();
     while (model.children.length > 0) {
@@ -3566,6 +3574,9 @@ export default function Viewport3D({
       if (!sub) continue;
       const mesh = meshesDataRef.current.get(sub.meshId);
       if (!mesh) continue;
+      const drag=subObjectDragRef.current.edit;
+      // Replacement triangles need not have the original indexing.
+      if(drag && "release" in drag && drag.source!==mesh) continue;
       const points = sub.controlPath?.map(p => new THREE.Vector3(...p)) ?? [];
       if (sub.kind === "edge" && points.length > 1) {
         const geometry = new LineGeometry().setPositions(points.flatMap(p=>p.toArray()));
