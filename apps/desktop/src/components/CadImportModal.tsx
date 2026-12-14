@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Layers, Upload, CheckSquare, Square, AlertTriangle, Compass, X, FileCode2 } from "lucide-react";
 import type { CadImportOptions, CadParsedDocument, DwgHeaderInfo } from "../cad/tomoCad";
-import { insunitsToMeters } from "../cad/tomoCad";
+import { insunitsToMeters, largeCadCoordinates } from "../cad/tomoCad";
 
 /*
  * Wave C-1D — Bilingual CAD Import & Layer Picker Modal.
@@ -144,7 +144,7 @@ export function CadImportModal({
 
   const [query, setQuery] = useState("");
   const [unitScale, setUnitScale] = useState("auto");
-  const [centerToOrigin, setCenterToOrigin] = useState<boolean>(() => !!parsedDoc?.bounds.isGeoreferenced);
+  const [centerChoice, setCenterChoice] = useState<boolean | null>(null);
   const [selectedLayerNames, setSelectedLayerNames] = useState<string[]>(() =>
     (parsedDoc?.layers ?? []).filter((layer) => layer.visible && !layer.frozen).map((layer) => layer.name),
   );
@@ -152,7 +152,7 @@ export function CadImportModal({
   // Reset the picker whenever a new document is opened / the modal visibility flips.
   useEffect(() => {
     if (!open) return;
-    setCenterToOrigin(!!parsedDoc?.bounds.isGeoreferenced);
+    setCenterChoice(null);
     setSelectedLayerNames(
       (parsedDoc?.layers ?? []).filter((layer) => layer.visible && !layer.frozen).map((layer) => layer.name),
     );
@@ -283,6 +283,10 @@ export function CadImportModal({
   // The parser uses Unitless for both missing/zero and unrecognized codes.
   const requiresUnit = parsedDoc?.unitLabel === "Unitless";
   const needsUnit = requiresUnit && unitScale === "auto";
+  // A unit correction updates the default, never the user's explicit choice.
+  const largeCoordinates = !!parsedDoc && (unitScaleOverride === undefined
+    ? parsedDoc.bounds.isGeoreferenced : largeCadCoordinates(parsedDoc.bounds, unitScaleOverride));
+  const centerToOrigin = centerChoice ?? largeCoordinates;
   const cannotImport = needsUnit || selectionStats.selected === 0;
   const handleConfirm = () => {
     if (cannotImport) return;
@@ -330,7 +334,7 @@ export function CadImportModal({
           </div>
 
           {/* Show current settings, not just the initial suggestions. */}
-          {(parsedDoc.bounds.isGeoreferenced || needsUnit || hasInserts) && (
+          {(largeCoordinates || needsUnit || hasInserts) && (
             <div
               style={{
                 display: "flex",
@@ -348,7 +352,7 @@ export function CadImportModal({
             >
               <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
               <div role="status">
-                {parsedDoc.bounds.isGeoreferenced && (
+                {largeCoordinates && (
                   <div>{centerToOrigin
                     ? (isZh ? "坐标较大，导入时将归零到原点。" : "Large coordinates. Center to Origin is on.")
                     : (isZh ? "坐标较大，已关闭归零，图形可能远离原点。" : "Center to Origin is off. Objects may be far from the origin.")}</div>
@@ -418,7 +422,7 @@ export function CadImportModal({
               <input
                 type="checkbox"
                 checked={centerToOrigin}
-                onChange={(e) => setCenterToOrigin(e.target.checked)}
+                onChange={(e) => setCenterChoice(e.target.checked)}
                 style={{ width: 15, height: 15, accentColor: "#5b8cff", cursor: "pointer" }}
               />
               <span>{isZh ? "自动归零到原点" : "Center to Origin"}</span>

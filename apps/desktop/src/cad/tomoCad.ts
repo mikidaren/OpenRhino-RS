@@ -925,7 +925,16 @@ function entityPoints(e: CadEntity): P3[] {
   return pts;
 }
 
-function computeBounds(entities: CadEntity[]): CadBounds {
+// Source bounds and originOffset stay in drawing units. Only the picker
+// heuristic compares their XY centre with a physical distance in metres.
+export function largeCadCoordinates({min, max, valid}: Omit<CadBounds, "isGeoreferenced">, metresPerUnit: number) {
+  if (!valid) return false;
+  const cx = (min[0] + max[0]) / 2;
+  const cy = (min[1] + max[1]) / 2;
+  return Math.max(Math.abs(cx), Math.abs(cy)) * metresPerUnit > 10_000;
+}
+
+function computeBounds(entities: CadEntity[], metresPerUnit: number): CadBounds {
   let min: P3 = [Infinity, Infinity, Infinity];
   let max: P3 = [-Infinity, -Infinity, -Infinity];
   let any = false;
@@ -939,9 +948,8 @@ function computeBounds(entities: CadEntity[]): CadBounds {
     }
   }
   if (!any) return { min: [0, 0, 0], max: [0, 0, 0], valid: false, isGeoreferenced: false };
-  const cx = (min[0] + max[0]) / 2;
-  const cy = (min[1] + max[1]) / 2;
-  return { min, max, valid: true, isGeoreferenced: Math.abs(cx) > 10000 || Math.abs(cy) > 10000 };
+  const bounds = { min, max, valid: true };
+  return { ...bounds, isGeoreferenced: largeCadCoordinates(bounds, metresPerUnit) };
 }
 
 /** Explicit source query only. Never included in parseDxfText, worker messages or the scene.
@@ -1125,7 +1133,7 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
     refs = next;
   }
 
-  const bounds = computeBounds(entities);
+  const bounds = computeBounds(entities, insunitsToMeters(insunits));
   return {
     acadVersion,
     insunits,
