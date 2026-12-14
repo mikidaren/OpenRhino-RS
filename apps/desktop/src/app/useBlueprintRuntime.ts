@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { LayoutMode } from "./types";
 import { deferBlankBlueprint } from "./deferBlankBlueprint";
 import { createEvaluationBackend, isTauriRuntime } from "../api/bridge";
 import { EvaluationRuntime } from "../core/blueprint/evaluationRuntime";
 import type { BlueprintGraph, EvaluationResult } from "../types/blueprint";
 import { EMPTY_GRAPH } from "./constants";
 
-export function useBlueprintRuntime(setStatus: (text: string) => void, layout: LayoutMode) {
+export function useBlueprintRuntime(setStatus: (text: string) => void) {
   const [graph, renderGraph] = useState(EMPTY_GRAPH);
   const [result, renderResult] = useState<EvaluationResult | null>(null);
   const resultRef = useRef(result);
@@ -34,42 +33,31 @@ export function useBlueprintRuntime(setStatus: (text: string) => void, layout: L
     setCompiling,
   ));
 
-  // This flag only owns the initial 220 ms timer. Automatic graph edits
-  // start enabled; an explicit build, import or edit always takes priority.
-  const deferred = useRef(deferBlankBlueprint(graph, layout, isTauriRuntime()));
+  // Automatic editing starts enabled. Skip only the initial empty build;
+  // the first edit, Open and Ctrl+B still use the normal runtime.
   useEffect(() => {
-    if (!deferred.current) runtime.setAutomatic(true);
+    if (!deferBlankBlueprint(runtime.current, isTauriRuntime())) runtime.setAutomatic(true);
     return () => runtime.dispose();
   }, [runtime]);
 
-  useEffect(() => {
-    if (layout === "viewport" || !deferred.current) return;
-    deferred.current = false;
-    if (autoEval && runtime.current === EMPTY_GRAPH && !runtime.currentEvaluation) runtime.setAutomatic(true);
-  }, [layout, runtime, autoEval]);
-
   const setAutoEval = useCallback((enabled: boolean) => {
-    deferred.current = false;
     runtime.setAutomatic(enabled);
     renderAutoEval(enabled);
   }, [runtime]);
 
   const changeGraph = useCallback((next: BlueprintGraph, kinetic: boolean | "scrub" = false) => {
-    deferred.current = false;
     runtime.change(next, kinetic);
     renderGraph(next);
   }, [runtime]);
 
   // Direct material/grip edits and project replacement own the preview now.
   const replaceResult = useCallback((next: EvaluationResult | null) => {
-    deferred.current = false;
     runtime.invalidate();
     resultRef.current = next;
     renderResult(next);
   }, [runtime]);
 
   const compileGraph = useCallback(() => {
-    deferred.current = false;
     return runtime.build();
   }, [runtime]);
 
