@@ -16,12 +16,13 @@ mod shell;
 mod prism;
 mod prism_command;
 pub mod placement;
+pub mod profile;
 pub use prism_command::prism_command_json;
 pub use prism::{Prism, PrismError, PrismFace, PrismTopology};
 pub use shell::ShellCheck;
 
 /// One directed edge of a face loop, wrapping a NURBS curve.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BrepEdge {
     pub curve: NurbsCurve,
     pub reversed: bool,
@@ -52,7 +53,7 @@ impl BrepEdge {
 }
 
 /// A closed loop of directed edges bounding a face.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TrimLoop {
     pub edges: Vec<BrepEdge>,
     pub closed: bool,
@@ -121,7 +122,7 @@ impl TrimLoop {
 /// `uv_loops` stores the matching parameter-space polygons (same order
 /// and sample count per loop as `loops`) so trimmed faces can be
 /// tessellated and panelized exactly inside their trim curves.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BrepFace {
     pub surface: NurbsSurface,
     pub loops: Vec<TrimLoop>,
