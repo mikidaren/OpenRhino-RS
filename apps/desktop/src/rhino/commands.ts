@@ -412,8 +412,8 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "Cap", aliases: ["CapHoles"], category: "Solid",
-    summary: "Close one convex mesh opening on an axis-aligned plane",
-    prompt: "Cap — preselect one standalone mesh with one convex XY, YZ or XZ opening",
+    summary: "Close one convex or orthogonal L-shaped mesh opening on an axis-aligned plane",
+    prompt: "Cap — preselect one standalone mesh with one convex or orthogonal L-shaped XY, YZ or XZ opening",
   }),
   c({
     name: "BooleanSplit", aliases: [], category: "Boolean",

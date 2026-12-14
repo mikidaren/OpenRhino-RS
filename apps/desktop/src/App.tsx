@@ -114,6 +114,7 @@ const PluginManagerModal = lazy(() => import("./components/PluginManagerModal"))
 const CadImportModal = lazy(() => import("./components/CadImportModal"));
 import { allocateCadIds } from "./cad/allocateCadIds";
 import { computeLayerIsolation } from "./cad/layerIsolation";
+import { readDxf } from "./cad/readDxf";
 import type { CadImportOptions, CadParsedDocument, DwgHeaderInfo } from "./cad/tomoCad";
 import {
   DEFAULT_ARCH_LEVELS,
@@ -656,9 +657,10 @@ export default function App() {
     convert: typeof import("./cad/tomoCad").cadDocumentToScene;
     dwgInfo: DwgHeaderInfo | null;
   } | null>(null);
-  const cadReadEpoch = useRef(0);
+  const cadRead = useRef<AbortController | null>(null);
+  useEffect(() => () => cadRead.current?.abort(), []);
   const closeCadImport = useCallback(() => {
-    cadReadEpoch.current++;
+    cadRead.current?.abort();
     setCadImportModalState(null);
   }, []);
   const cadFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -3877,12 +3879,14 @@ export default function App() {
   /* ---------------- Wave C-1I: native AutoCAD DXF/DWG import/export ---------------- */
   const openCadFile = useCallback(
     async (file: File) => {
-      const epoch = ++cadReadEpoch.current;
+      cadRead.current?.abort();
+      const reader = new AbortController();
+      cadRead.current = reader;
       setCadImportModalState(null);
       try {
         const [buffer, { isBinaryDwg, inspectDwgBytes, parseDxfText, cadDocumentToScene: convert }] =
           await Promise.all([file.arrayBuffer(), import("./cad/tomoCad")]);
-        if (epoch !== cadReadEpoch.current) return;
+        if (reader.signal.aborted) return;
         const bytes = new Uint8Array(buffer);
         if (isBinaryDwg(bytes)) {
           const dwgInfo = inspectDwgBytes(bytes);
@@ -3893,14 +3897,17 @@ export default function App() {
           );
           return;
         }
-        const parsedDoc = parseDxfText(new TextDecoder("utf-8").decode(bytes));
+        const parsedDoc = buffer.byteLength >= 1024 * 1024 && typeof Worker !== "undefined"
+          ? await readDxf(buffer, reader.signal)
+          : parseDxfText(new TextDecoder("utf-8").decode(bytes));
+        if (reader.signal.aborted) return;
         setCadImportModalState({ convert, fileName: file.name, parsedDoc, dwgInfo: null });
         log(
           "info",
           `ImportCAD: parsed ${file.name} — ${parsedDoc.entityCount} entities across ${parsedDoc.layers.length} layer(s).`,
         );
       } catch {
-        if (epoch !== cadReadEpoch.current) return;
+        if (reader.signal.aborted) return;
         log("error", `ImportCAD: failed to read ${file.name}.`);
       }
     },
@@ -4681,8 +4688,8 @@ export default function App() {
           const source=request.picked[0];
           const capped=capAxis(source);
           commit({sceneMeshes:live.sceneMeshes.map(m=>m===source ? capped : m)});
-          log("result",zh ? "Cap：已封闭一个轴对齐的凸开口，网格通过闭壳检查。" :
-            "Cap: filled one convex axis-plane opening. Closed mesh topology verified.");
+          log("result",zh ? "Cap：已封闭一个轴对齐的凸形或正交 L 形开口，网格通过闭壳检查。" :
+            "Cap: filled one convex or orthogonal L-shaped axis-plane opening. Closed mesh topology verified.");
         } catch(error) {
           log("error","Cap: "+(error instanceof Error ? error.message : String(error)));
         }

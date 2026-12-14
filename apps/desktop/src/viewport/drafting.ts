@@ -1166,7 +1166,10 @@ export function buildDraftingGroup(
         const q2 = add(q1, mul(measureDir, dot(sub(ann.p2, ann.p1), measureDir)));
         const ext = gap * 0.35 + measured * 0.02;
         b.segment(add(ann.p1, mul(perp, -ext * 0.25)), add(ann.p1, mul(perp, gap + ext)));
-        b.segment(add(ann.p2, mul(perp, -ext * 0.25)), add(ann.p2, mul(perp, gap + ext)));
+        // Rotation can put the projected arrow farther away or behind p2.
+        const witness = sub(q2, ann.p2);
+        const outward = ann.kind === "dim_rotated" && dot(witness, witness) > 1e-18 ? norm(witness) : perp;
+        b.segment(add(ann.p2, mul(outward, -ext * 0.25)), add(q2, mul(outward, ext)));
         b.segment(q1, q2);
         const arrowSize = Math.max(0.25, measured * 0.06);
         b.arrow(q1, mul(measureDir, -1), arrowSize, color);
