@@ -13,6 +13,7 @@ import { uid } from "../sceneHelpers";
 import type { ExactDocumentRegistry } from "./exactDocument";
 import { prepareWallCut } from "./wallCut";
 import { previewWallHole, type WallHost } from "./wallHole";
+import { openingUsage, prepareOpening } from "./exactOpening";
 import { exactTargets } from "./exactTargets";
 
 type Stage = ReturnType<ReturnType<typeof exactTargets>["stage"]> & {
@@ -335,6 +336,28 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
     }
   }
 
+  async function openRect(text:string,host:Host) {
+    const plan=prepareOpening(text,host.read);
+    if (!plan) return host.log("error",openingUsage);
+    const request=slot.start(plan.current,candidate=>{
+      if (candidate.confirm) throw Error("Invalid opening receipt.");
+      host.commit(candidate.patch);
+      host.log("result",candidate.message);
+    },"preview","ExactOpenRect");
+    try {
+      const {solveOpening}=await import("./prismPilot");
+      if (!request.live()) {request.dismiss();return;}
+      const result=await solveOpening(plan.input,plan.layer);
+      if (!request.live()) {request.dismiss();return;}
+      if (!(result.owner.volume<plan.volume)) throw Error("No material removed.");
+      const staged=plan.targets.stage(result);
+      request.ready({patch:{...staged,selectedMeshIds:[],selectedCurveIds:[]},origins:staged.exactRegistry.origins,
+        message:"ExactOpenRect · through · local XY (m) · "+Number(result.owner.volume.toPrecision(12))+" m³"});
+    } catch(error) {
+      if(request.dismiss()) host.log("error","ExactOpenRect: "+(error instanceof Error?error.message:String(error)));
+    }
+  }
+
   async function split(text:string,host:Host) {
     const usage="ExactSplitThickness 0.08 Preview (m from the local base): select one visible unlocked whole canonical solid.";
     const match=/^ExactSplitThickness\s+([+]?(?:\d+(?:\.\d*)?|\.\d+))\s+Preview$/i.exec(text);
@@ -395,6 +418,7 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
     if (!/^(save|saveas|saveproject|saveacopy)$/i.test(token)) slot.cancel();
     if (host.wall && /^_?makehole$/i.test(text))
       return Promise.resolve(previewWallHole(slot,host.read,host.wall,host.log));
+    if (__CANONICAL_KERNEL__ && /^exactopenrect$/i.test(token)) return openRect(text,host);
     if (__CANONICAL_KERNEL__ && /^exactsplitthickness$/i.test(token)) return split(text,host);
     if (/^exact(box|move|resize|extrude)$/i.test(token)) return run(text,token,host);
   }
