@@ -48,6 +48,7 @@ import {
   finiteOr,
   parseColorSafe,
 } from "../viewport/constants";
+import { sunFrustum } from "../viewport/sunFrustum";
 import { buildCPlaneGrid, buildGroundShadowCatcher, buildOriginAxes } from "../viewport/grid";
 import { WORLD_TOP_CPLANE, cplaneZAxis, sameCPlane } from "../viewport/cplane";
 import type { CPlaneState } from "../viewport/cplane";
@@ -3193,10 +3194,11 @@ export default function Viewport3D({
      dynamic shadow frustum and the adaptive construction grid. Iterates raw
      mesh positions defensively; falls back to a 45-unit studio scene. */
   const sceneBounds = useMemo(() => {
-    const fallback = { cx: 0, cy: 0, minZ: 0, radius: 45 };
+    const fallback = { cx: 0, cy: 0, minZ: 0, maxZ: 0, radius: 45 };
     let minX = Infinity;
     let minY = Infinity;
     let minZ = Infinity;
+    let maxZ = -Infinity;
     let maxX = -Infinity;
     let maxY = -Infinity;
     for (const mesh of [...(result?.meshes ?? []), ...extraMeshes]) {
@@ -3209,6 +3211,7 @@ export default function Viewport3D({
         if (y < minY) minY = y;
         if (y > maxY) maxY = y;
         if (z < minZ) minZ = z;
+        if (z > maxZ) maxZ = z;
       }
     }
     if (
@@ -3223,7 +3226,7 @@ export default function Viewport3D({
     const cx = (minX + maxX) / 2;
     const cy = (minY + maxY) / 2;
     const radius = Math.max(30, Math.min(800, Math.hypot(maxX - cx, maxY - cy)));
-    return { cx, cy, minZ, radius };
+    return { cx, cy, minZ, maxZ, radius };
   }, [result, extraMeshes]);
 
   useEffect(() => {
@@ -3317,21 +3320,22 @@ export default function Viewport3D({
     if (key) {
       const el = THREE.MathUtils.degToRad(finiteOr(sunElevationDeg, 50));
       const az = THREE.MathUtils.degToRad(finiteOr(sunAzimuthDeg, -35));
-      const r = Math.max(100, radius * 2.2);
+      const fit = sunFrustum(radius, minZ, sceneBounds.maxZ, el);
+      const { r, targetZ } = fit;
       key.position.set(
         cx + r * Math.cos(el) * Math.cos(az),
         cy + r * Math.cos(el) * Math.sin(az),
-        r * Math.sin(el),
+        targetZ + r * Math.sin(el),
       );
-      key.target.position.set(cx, cy, 0);
+      key.target.position.set(cx, cy, targetZ);
       key.target.updateMatrixWorld(true);
       key.castShadow = isShadowMode && shadowsEnabled && shadowMapSz > 0;
-      key.shadow.camera.left = -half;
-      key.shadow.camera.right = half;
-      key.shadow.camera.top = half;
-      key.shadow.camera.bottom = -half;
-      key.shadow.camera.near = Math.max(1, r - half * 2.2);
-      key.shadow.camera.far = r + half * 3.0;
+      key.shadow.camera.left = -fit.half;
+      key.shadow.camera.right = fit.half;
+      key.shadow.camera.top = fit.half;
+      key.shadow.camera.bottom = -fit.half;
+      key.shadow.camera.near = fit.near;
+      key.shadow.camera.far = fit.far;
       key.shadow.bias = -0.0004;
       key.shadow.normalBias = Math.max(0.03, half * 0.0009);
       if (shadowMapSz > 0 && (key.shadow.mapSize.x !== shadowMapSz || key.shadow.mapSize.y !== shadowMapSz)) {
