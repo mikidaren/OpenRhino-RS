@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 mod placed;
+pub(super) use placed::Body as LegacyPlacedBox;
 mod profile;
 
 const VERSION: u32 = 1;
@@ -78,7 +79,7 @@ struct Success<B = Prism, T = PrismTopology> {
 // General NURBS deserializers also allow positional structs, defaults and
 // extra fields. A document body here has one exact named-field schema.
 // JavaScript may write a whole-valued float as an integer.
-fn same_body(a: &Value, b: &Value) -> bool {
+pub(super) fn same_body(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Object(x), Value::Object(y)) => {
             x.len() == y.len()

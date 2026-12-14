@@ -43,9 +43,21 @@ impl From<PlacementError> for Rejection {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Body {
+pub(in crate::brep) struct Body {
     local: Prism,
     placement: Frame,
+}
+
+impl Body {
+    pub(in crate::brep) fn migrate(
+        self,
+    ) -> Result<crate::brep::body::BrepBody, crate::brep::PrismError> {
+        let placement = self
+            .placement
+            .checked()
+            .map_err(|_| crate::brep::PrismError::InvalidShell)?;
+        crate::brep::body::BrepBody::from_box(&self.local, placement)
+    }
 }
 
 #[derive(Deserialize)]

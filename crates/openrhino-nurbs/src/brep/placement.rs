@@ -94,7 +94,18 @@ impl RigidPlacement {
             return Err(PrismError::InvalidDistance.into());
         }
         let topology = body.into().certify()?;
-        let budget = self.check_corners(&topology)?;
+        self.shift_checked(&topology, delta)
+    }
+
+    pub(super) fn shift_checked(
+        self,
+        topology: &Certified<'_>,
+        delta: Vec3,
+    ) -> Result<Self, PlacementError> {
+        if !finite(delta) || delta.length() <= TOL {
+            return Err(PrismError::InvalidDistance.into());
+        }
+        let budget = self.check_corners(topology)?;
         let old = self.0.origin;
         let origin = checked(old + delta)?;
         // FastTwoSum residual (subtract the larger operand first) catches
@@ -119,7 +130,7 @@ impl RigidPlacement {
             return Err(PlacementError::PrecisionLoss);
         }
         let next = Self::try_from(Plane { origin, ..self.0 })?;
-        next.check_corners(&topology)?;
+        next.check_corners(topology)?;
         Ok(next)
     }
 
