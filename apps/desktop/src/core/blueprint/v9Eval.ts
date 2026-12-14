@@ -2609,15 +2609,18 @@ function sectionProps2DOutputs(inputs: Inputs): Record<string, PinValue> {
       section_modulus_y: fv(0),
     };
   }
+  // Compute moments near the section, avoiding cancellation at survey coordinates.
+  const [ox, oy] = ring[0] as Pt2;
+  const localRing = ring.map<Pt2>(([x, y]) => [x - ox, y - oy]);
   let crossSum = 0;
   let cxSum = 0;
   let cySum = 0;
   let ixxOriginCrossSum = 0;
   let iyyOriginCrossSum = 0;
   let perimeter = 0;
-  for (let i = 0; i < ring.length; i += 1) {
-    const a = ring[i] as Pt2;
-    const b = ring[(i + 1) % ring.length] as Pt2;
+  for (let i = 0; i < localRing.length; i += 1) {
+    const a = localRing[i] as Pt2;
+    const b = localRing[(i + 1) % localRing.length] as Pt2;
     const cross = a[0] * b[1] - b[0] * a[1];
     crossSum += cross;
     cxSum += cross * (a[0] + b[0]);
@@ -2628,29 +2631,29 @@ function sectionProps2DOutputs(inputs: Inputs): Record<string, PinValue> {
   }
   if (!curve.closed) {
     // Perimeter of an open chain excludes the implicit closing segment.
-    const last = ring[ring.length - 1] as Pt2;
-    const first = ring[0] as Pt2;
+    const last = localRing[localRing.length - 1] as Pt2;
+    const first = localRing[0] as Pt2;
     perimeter -= Math.hypot(first[0] - last[0], first[1] - last[1]);
   }
   const signedArea = crossSum / 2;
   const area = Math.abs(signedArea);
   const centroid: Vec3 = Math.abs(signedArea) > 1e-15
     ? { x: cxSum / (6 * signedArea), y: cySum / (6 * signedArea), z: zeroCentroid.z }
-    : zeroCentroid;
+    : { x: zeroCentroid.x - ox, y: zeroCentroid.y - oy, z: zeroCentroid.z };
   const ixxOrigin = ixxOriginCrossSum / 12;
   const iyyOrigin = iyyOriginCrossSum / 12;
   const ixx = Math.abs(ixxOrigin - signedArea * centroid.y * centroid.y);
   const iyy = Math.abs(iyyOrigin - signedArea * centroid.x * centroid.x);
   let dyMax = 0;
   let dxMax = 0;
-  for (const p of ring) {
+  for (const p of localRing) {
     dyMax = Math.max(dyMax, Math.abs(p[1] - centroid.y));
     dxMax = Math.max(dxMax, Math.abs(p[0] - centroid.x));
   }
   return {
     area: fv(area),
     perimeter: fv(perimeter),
-    centroid: { kind: "Vec3", value: centroid },
+    centroid: { kind: "Vec3", value: { x: centroid.x + ox, y: centroid.y + oy, z: centroid.z } },
     ixx: fv(ixx),
     iyy: fv(iyy),
     section_modulus_x: fv(dyMax > 1e-15 ? ixx / dyMax : 0),

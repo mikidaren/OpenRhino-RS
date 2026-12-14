@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { AppLanguage } from "../i18n";
-import type { ReferenceImage, ReferenceImagePlane } from "../core/referenceImage";
+import { MAX_REFERENCE_ORIGIN_M, type ReferenceImage, type ReferenceImagePlane } from "../core/referenceImage";
 import "./ReferenceImagesPanel.css";
 
 type Pixel = { u: number; v: number };
@@ -113,7 +113,15 @@ function ReferenceEditor({ image, zh, onChange, onRemove, onTrace }: {
       <legend>{tx("底图中心坐标（米）", "Reference center (m)")}</legend>
       {(["x", "y", "z"] as const).map(axis => <label key={axis}>{axis.toUpperCase()}
         <input aria-label={`Center ${axis.toUpperCase()}`} key={`${axis}:${image.origin[axis]}`} type="number" step="any" defaultValue={Number(image.origin[axis].toFixed(6))}
-          onBlur={e => { const value = e.target.valueAsNumber; if (Number.isFinite(value) && Math.abs(value) <= 1e6 && value !== Number(image.origin[axis].toFixed(6))) onChange({ ...image, origin: { ...image.origin, [axis]: value } }); }}
+          onBlur={e => {
+            const value = e.currentTarget.valueAsNumber;
+            const previous = Number(image.origin[axis].toFixed(6));
+            if (!Number.isFinite(value) || Math.abs(value) > MAX_REFERENCE_ORIGIN_M) {
+              e.currentTarget.value = String(previous);
+            } else if (value !== previous) {
+              onChange({ ...image, origin: { ...image.origin, [axis]: value } });
+            }
+          }}
           onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }} />
       </label>)}
     </fieldset>

@@ -22,6 +22,13 @@ describe("reference-image document data", () => {
     expect(old.ok && old.project.referenceImages).toBeUndefined();
   });
 
+  it("retains a survey-coordinate center when saving and reopening", () => {
+    const survey = { ...ref, origin: { x: 2_800_000, y: -4_500_000, z: 7 } };
+    const saved = serializeOpenRhinoProject({ referenceImages: [survey] });
+    const reopened = deserializeOpenRhinoProject(saved);
+    expect(reopened.ok && reopened.project.referenceImages).toEqual([survey]);
+  });
+
   it("rejects external or malformed raster values and duplicate IDs", () => {
     expect(sanitizeReferenceImages([
       ref,
