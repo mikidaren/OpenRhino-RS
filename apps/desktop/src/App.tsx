@@ -6,7 +6,7 @@ import { copiedBlockPatch } from "./app/blockCopy";
 import { stageSeparateInsert } from "./app/memberInsert";
 import { stageBlockAppearance } from "./app/blockAppearance";
 import { stageBlockMoves } from "./app/blockMove";
-import { captureCadSelection } from "./app/captureCadSelection";
+import { captureCadSelection, sameCadSelection } from "./app/captureCadSelection";
 import { blockObjectAxis } from "./viewport/blockObjectAxis";
 import { guardBlockCopy } from "./app/guardBlockCopy";
 import { beginBlockBatch } from "./app/blockBatch";
@@ -7698,8 +7698,11 @@ export default function App() {
         };
       };
       const applySelection = (meshIds: string[], curveIds: string[], label: string) => {
-        rememberSelection();
-        commit({ selectedMeshIds: meshIds, selectedCurveIds: curveIds });
+        // Repeating a filter must not consume Undo, clear Redo or replace SelPrev.
+        if (!sameCadSelection(selectedMeshIdsRef.current, selectedCurveIdsRef.current, meshIds, curveIds)) {
+          rememberSelection();
+          commit({ selectedMeshIds: meshIds, selectedCurveIds: curveIds });
+        }
         log("result", `${label}: ${meshIds.length + curveIds.length} object(s) selected.`);
       };
       const curveLength = (c: CurveData): number => {
