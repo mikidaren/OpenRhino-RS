@@ -999,13 +999,22 @@ function makeTextSprite(text: string, height: number, selected: boolean): THREE.
   return sprite;
 }
 
+type Own = (resource: THREE.Material | THREE.Texture | THREE.BufferGeometry) => void;
+
 class DraftingBuilder {
   readonly group = new THREE.Group();
   private linePositions: number[] = [];
   private hatchPositions: number[] = [];
 
-  constructor() {
+  constructor(private readonly own: Own) {
     this.group.name = "drafting";
+  }
+
+  addPrimitive(obj: THREE.Mesh | THREE.LineSegments) {
+    this.own(obj.geometry);
+    if (Array.isArray(obj.material)) obj.material.forEach(this.own);
+    else this.own(obj.material);
+    this.group.add(obj);
   }
 
   segment(a: Vec3, b: Vec3, hatch = false): void {
@@ -1028,12 +1037,15 @@ class DraftingBuilder {
     cone.position.set(tip.x - d.x * (lenArrow / 2), tip.y - d.y * (lenArrow / 2), tip.z - d.z * (lenArrow / 2));
     cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(d.x, d.y, d.z));
     cone.renderOrder = 998;
-    this.group.add(cone);
+    this.addPrimitive(cone);
   }
 
   text(at: Vec3, value: string, height: number, selected: boolean): void {
     const sprite = makeTextSprite(value, height, selected);
     sprite.position.set(at.x, at.y, at.z);
+    // makeTextSprite creates both; Three shares one geometry across all sprites.
+    this.own(sprite.material);
+    if (sprite.material.map) this.own(sprite.material.map);
     this.group.add(sprite);
   }
 
@@ -1047,7 +1059,7 @@ class DraftingBuilder {
         new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true, opacity: 0.95 }),
       );
       lines.renderOrder = 997;
-      this.group.add(lines);
+      this.addPrimitive(lines);
     }
     if (this.hatchPositions.length >= 6) {
       const geo = new THREE.BufferGeometry();
@@ -1057,7 +1069,7 @@ class DraftingBuilder {
         new THREE.LineBasicMaterial({ color: HATCH_COLOR, depthTest: false, transparent: true, opacity: 0.9 }),
       );
       lines.renderOrder = 996;
-      this.group.add(lines);
+      this.addPrimitive(lines);
     }
   }
 }
@@ -1137,12 +1149,13 @@ function centroidOrZero(points: Vec3[]): Vec3 {
 export function buildDraftingGroup(
   annotations: DraftingAnnotation[],
   selectedAnnotationId?: string | null,
+  own: Own = () => {},
 ): THREE.Group {
   const root = new THREE.Group();
   root.name = "draftingGroup";
 
   for (const ann of annotations) {
-    const b = new DraftingBuilder();
+    const b = new DraftingBuilder(own);
     const selected = ann.selected === true || (selectedAnnotationId != null && ann.id === selectedAnnotationId);
     const color = selected ? SELECTED_COLOR : DIM_COLOR;
     const textH = 1;
@@ -1298,7 +1311,7 @@ export function buildDraftingGroup(
         );
         sphere.position.set(ann.position.x, ann.position.y, ann.position.z);
         sphere.renderOrder = 998;
-        b.group.add(sphere);
+        b.addPrimitive(sphere);
         break;
       }
       case "hatch": {
@@ -1382,7 +1395,7 @@ export function buildDraftingGroup(
     hitSphere.position.set(ax, ay, az);
     hitSphere.userData.annotationId = ann.id;
     hitSphere.userData.isHitHelper = true;
-    b.group.add(hitSphere);
+    b.addPrimitive(hitSphere);
 
     b.group.userData.annotationId = ann.id;
     b.group.traverse((obj) => {
