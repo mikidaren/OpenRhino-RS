@@ -39,3 +39,31 @@ it("survives missing panes and does not leave picking with stale matrices after 
   model.updateMatrixWorld(true);
   expect(panel.matrixWorld.elements[14]).toBe(4);
 });
+
+it("reuses static transforms only across consecutive camera frames of the same model", () => {
+  const scene = new Scene(), model = new MultiViewModel(), widget = new Object3D();
+  const panels = Array.from({ length: 256 }, () => new Object3D());
+  scene.add(model, widget);
+  model.add(...panels);
+  const key = {};
+  let updates = 0;
+  for (const panel of panels) {
+    const update = panel.updateMatrix.bind(panel);
+    panel.updateMatrix = () => { updates++; update(); };
+  }
+  const frame = (generation?: object) => model.renderViews([0], () => scene.updateMatrixWorld(true), generation);
+  for (let i = 0; i < 30; i++) {
+    widget.position.x = i;
+    frame(key);
+    expect(widget.matrixWorld.elements[12]).toBe(i);
+  }
+  expect(updates).toBe(256);
+  panels[0].position.x = 12;
+  frame({});
+  expect(panels[0].matrixWorld.elements[12]).toBe(12);
+  panels[0].position.x = 13;
+  frame();
+  expect(panels[0].matrixWorld.elements[12]).toBe(13);
+  frame(key);
+  expect(updates).toBe(1024);
+});

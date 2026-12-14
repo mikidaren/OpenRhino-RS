@@ -42,6 +42,10 @@ export function buildCPlaneGrid(
   minor.position.z = -0.02;
   minor.name = "grid-minor";
   const minorMat = minor.material as THREE.LineBasicMaterial;
+  // Test against opaque models, but never let transparent guides occlude
+  // one another. Sort explicitly instead of by camera distance to each center.
+  minor.renderOrder = -2;
+  minorMat.depthWrite = false;
   minorMat.transparent = true;
   minorMat.opacity =
     displayMode === "rendered" ? 0.065 : displayMode === "shaded" ? 0.23 : light ? 0.55 : 0.55;
@@ -52,12 +56,29 @@ export function buildCPlaneGrid(
   major.position.z = -0.01;
   major.name = "grid-major";
   const majorMat = major.material as THREE.LineBasicMaterial;
+  major.renderOrder = -1;
+  majorMat.depthWrite = false;
   majorMat.transparent = true;
   majorMat.opacity =
     displayMode === "rendered" ? 0.155 : displayMode === "shaded" ? 0.46 : light ? 0.8 : 0.95;
   group.add(major);
   if (cplane) orientToCPlane(group, cplane);
   return group;
+}
+
+// Even fully transparent shadow fragments would otherwise write depth
+// at the minor/major grid elevations when the camera orbits.
+export function buildGroundShadowCatcher() {
+  const shadowCatcher = new THREE.Mesh(
+    new THREE.PlaneGeometry(600, 600),
+    new THREE.ShadowMaterial({ opacity: 0.26, depthWrite: false }),
+  );
+  shadowCatcher.name = "GroundShadowCatcher";
+  shadowCatcher.position.z = -0.01;
+  shadowCatcher.receiveShadow = true;
+  shadowCatcher.visible = false;
+  shadowCatcher.renderOrder = -3;
+  return shadowCatcher;
 }
 
 /* XYZ axes: red X, green Y, blue Z (visibility follows options.grid.showAxes) */
