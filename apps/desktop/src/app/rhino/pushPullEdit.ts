@@ -28,7 +28,7 @@ type Candidate =
 
 /** One pointer gesture or typed invocation. Face and mesh identity are revision
  * tokens: scene edits replace meshes and Undo resets the component selection. */
-export function beginPushPull(source: TriMeshData, face: SubObjectSelection, extrude: boolean) {
+export function beginPushPull(source: TriMeshData, face: SubObjectSelection, extrude: boolean, current: () => boolean = () => true) {
   if (face.kind !== "face" || face.controlComponent || source.id !== face.meshId ||
       !face.triangleIndices.length || face.triangleIndices.some(i =>
         !Number.isInteger(i) || i < 0 || i * 3 + 2 >= source.indices.length)) {
@@ -39,6 +39,10 @@ export function beginPushPull(source: TriMeshData, face: SubObjectSelection, ext
   let closed = false;
   function preview(distance: number): Candidate {
     if (closed) throw new Error("PushPull already ended.");
+    if (!current()) {
+      closed = true;
+      return latest = { kind: "invalid", distance, reason: "Document or selection changed. Select the face again." };
+    }
     if (latest?.distance === distance) return latest;
     if (!Number.isFinite(distance) || distance === 0) {
       return latest = { kind: "invalid", distance, reason: "Enter a nonzero distance." };
@@ -51,10 +55,10 @@ export function beginPushPull(source: TriMeshData, face: SubObjectSelection, ext
     }
   }
   return {
-    face, source, extrude, preview,
+    face, source, extrude, preview, isCurrent: () => !closed && current(),
     cancel() { closed = true; latest = undefined; },
     confirm(distance: number, live: TriMeshData | undefined, selection: SubObjectSelection | null, mode: boolean) {
-      if (closed || live !== source || selection !== face || mode !== extrude ||
+      if (closed || !current() || live !== source || selection !== face || mode !== extrude ||
           (latest && latest.distance !== distance)) {
         closed = true;
         throw new Error("Face or settings changed. Select an editable face again.");
@@ -67,3 +71,30 @@ export function beginPushPull(source: TriMeshData, face: SubObjectSelection, ext
   };
 }
 export type PushPullEdit = ReturnType<typeof beginPushPull>;
+
+type FaceDocument = Scene & {
+  session: object;
+  revision: number;
+  face: SubObjectSelection | null;
+  selectedMeshIds: readonly string[];
+  selectedCurveIds: readonly string[];
+};
+
+// Capture at pick time, not on command dispatch. Legacy selection-only
+// callbacks clear the face without advancing the document revision.
+export function captureFacePick(face: SubObjectSelection, read: () => FaceDocument) {
+  const start = read();
+  const source = editableFaceSource(face.meshId, start);
+  if (!source || start.face !== face || start.selectedMeshIds.length || start.selectedCurveIds.length) return;
+  const { session, revision } = start;
+  function current() {
+    const live = read();
+    return live.session === session && live.revision === revision && live.face === face &&
+      !live.selectedMeshIds.length && !live.selectedCurveIds.length &&
+      editableFaceSource(face.meshId, live) === source;
+  }
+  return (sub: SubObjectSelection, extrude: boolean, hit?: TriMeshData) => {
+    if (sub !== face || (hit && hit !== source) || !current()) return;
+    return beginPushPull(source, face, extrude, current);
+  };
+}

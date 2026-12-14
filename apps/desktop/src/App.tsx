@@ -164,7 +164,7 @@ import { conformBoxShell } from "./core/geometry/conformBoxShell";
 import { captureMeshTargets } from "./app/rhino/meshTargets";
 import { joinMeshes } from "./app/rhino/joinMeshes";
 import { joinOpenLines } from "./app/rhino/joinOpenLines";
-import { beginPushPull, editableFaceSource, type PushPullEdit } from "./app/rhino/pushPullEdit";
+import { captureFacePick, editableFaceSource, type PushPullEdit } from "./app/rhino/pushPullEdit";
 import { formatCoordinateTriple, formatMeasurement, parseModelLength } from "./core/measurement";
 /* Q-21B: type-only import (erased at build) — the runtime layer-state
    manager is lazy-loaded via dynamic import() below. */
@@ -2698,8 +2698,10 @@ export default function App() {
     [allMeshesNow, bakeTransformed, commit, log],
   );
 
-  const pickedFaceMesh = useRef<TriMeshData>();
-  const liveFaceSource = useCallback((id: string) => editableFaceSource(id, {
+  const pickedFace = useRef<ReturnType<typeof captureFacePick>>();
+  const readFaceDocument = useCallback((id: string) => ({
+    session: blockSession.current, revision: blockRevision.current, face: subObjectRef.current,
+    selectedMeshIds: selectedMeshIdsRef.current, selectedCurveIds: selectedCurveIdsRef.current,
     meshes: sceneMeshesRef.current, layers: layersRef.current,
     locked: lockedMeshIdsRef.current, hidden: hiddenMeshIdsRef.current, deleted: deletedMeshIdsRef.current,
     linked: !!groupEditCtxRef.current || subdCagesRef.current.has(id) || blockObjectMapRef.current.has(id) ||
@@ -2709,19 +2711,19 @@ export default function App() {
 
   const startFaceEdit = useCallback((sub: SubObjectSelection, extrude: boolean, hit?: TriMeshData) => {
     try {
-      const source = liveFaceSource(sub.meshId);
-      if (!source || source !== pickedFaceMesh.current || sub !== subObjectRef.current || (hit && hit !== source))
+      const edit = pickedFace.current?.(sub, extrude, hit);
+      if (!edit)
         throw new Error("Select one visible, unlocked independent mesh face again.");
-      return beginPushPull(source, sub, extrude);
+      return edit;
     } catch (error) {
       log("error", "PushPull: " + (error instanceof Error ? error.message : String(error)));
     }
-  }, [liveFaceSource, log]);
+  }, [log]);
 
   const commitFaceEdit = useCallback((edit: PushPullEdit, distance: number, extrude: boolean) => {
     const id = edit.source.id;
     try {
-      const mesh = edit.confirm(distance, liveFaceSource(id), subObjectRef.current, extrude);
+      const mesh = edit.confirm(distance, editableFaceSource(id, readFaceDocument(id)), subObjectRef.current, extrude);
       commit({ sceneMeshes: sceneMeshesRef.current.map(m => m === edit.source ? mesh : m), selectedMeshIds: [id] });
       lastCreatedIdsRef.current = [id];
       const length = formatMeasurement(distance, 1, rhinoOptionsRef.current.units);
@@ -2729,7 +2731,7 @@ export default function App() {
     } catch (error) {
       log("error", "PushPull: " + (error instanceof Error ? error.message : String(error)));
     }
-  }, [liveFaceSource, commit, log]);
+  }, [readFaceDocument, commit, log]);
 
   const handleSubObjectPushPull = useCallback(
     (sub: SubObjectSelection, distance: number, extrude: boolean) => {
@@ -2781,10 +2783,10 @@ export default function App() {
     selectedLightIdRef.current = null; setSelectedLightId(null);
     selectedMeshIdsRef.current=[]; setSelectedMeshIds([]);
     selectedCurveIdsRef.current=[]; setSelectedCurveIds([]);
-    pickedFaceMesh.current = face ? liveFaceSource(face.meshId) : undefined;
     subObjectRef.current=face; setSubObjectSelection(face);
+    pickedFace.current = face ? captureFacePick(face, () => readFaceDocument(face.meshId)) : undefined;
     syncNativeSubDSelection(items);
-  },[syncNativeSubDSelection,liveFaceSource]);
+  },[syncNativeSubDSelection,readFaceDocument]);
   const edgeFilter=useSubDEdgeFilter(liveChainCage,selectComponents,log,lang==="zh-CN");
   const {begin:beginEdgeFilter,cancel:cancelEdgeFilter,advance:advanceEdgeFilter}=edgeFilter;
   const finishChain = useCallback((stage:"accept"|"cancel") => {
@@ -4709,6 +4711,24 @@ export default function App() {
       const spec: RhinoCommandSpec = parsed.spec;
       const name = spec.name;
       // Read live document references only for commands that replace mesh inputs.
+      // Selection-only compatibility commands bypass commit (no Undo).
+      // Invalidate the component owner synchronously, even on empty selection.
+      const clearCommandFace = () => {
+        if (!subObjectRef.current) return;
+        subObjectRef.current = null;
+        setSubObjectSelection(null);
+        pickedFace.current = undefined;
+      };
+      const selectCommandMeshes = (ids: string[]) => {
+        clearCommandFace();
+        selectedMeshIdsRef.current = ids;
+        setSelectedMeshIds(ids);
+      };
+      const selectCommandCurves = (ids: string[]) => {
+        clearCommandFace();
+        selectedCurveIdsRef.current = ids;
+        setSelectedCurveIds(ids);
+      };
       const readMeshScope = () => ({
         session:blockSession.current, revision:blockRevision.current,
         selectedMeshIds:selectedMeshIdsRef.current, sceneMeshes:sceneMeshesRef.current,
@@ -5431,14 +5451,8 @@ export default function App() {
               selectedMeshIds: selectedMeshIdsRef.current.filter((id) => !drop.has(id)),
             });
           },
-          selectMeshes: (ids) => {
-            selectedMeshIdsRef.current = ids;
-            setSelectedMeshIds(ids);
-          },
-          selectCurves: (ids) => {
-            selectedCurveIdsRef.current = ids;
-            setSelectedCurveIds(ids);
-          },
+          selectMeshes: selectCommandMeshes,
+          selectCurves: selectCommandCurves,
           setDisplayMode: (mode) => setDisplayMode(mode),
           setOverlays: (patch) => {
             const next = { ...analysisOverlaysRef.current, ...patch };
@@ -5583,14 +5597,8 @@ export default function App() {
               selectedMeshIds: selectedMeshIdsRef.current.filter((id) => !drop.has(id)),
             });
           },
-          selectMeshes: (ids) => {
-            selectedMeshIdsRef.current = ids;
-            setSelectedMeshIds(ids);
-          },
-          selectCurves: (ids) => {
-            selectedCurveIdsRef.current = ids;
-            setSelectedCurveIds(ids);
-          },
+          selectMeshes: selectCommandMeshes,
+          selectCurves: selectCommandCurves,
           setHiddenMeshIds: (ids) => commit({ hiddenMeshIds: ids }),
           setHiddenCurveIds: (ids) => commit({ hiddenCurveIds: ids }),
           setLockedMeshIds: (ids) => commit({ lockedMeshIds: ids }),
@@ -5810,14 +5818,8 @@ export default function App() {
               selectedMeshIds: selectedMeshIdsRef.current.filter((id) => !drop.has(id)),
             });
           },
-          selectMeshes: (ids) => {
-            selectedMeshIdsRef.current = ids;
-            setSelectedMeshIds(ids);
-          },
-          selectCurves: (ids) => {
-            selectedCurveIdsRef.current = ids;
-            setSelectedCurveIds(ids);
-          },
+          selectMeshes: selectCommandMeshes,
+          selectCurves: selectCommandCurves,
           setHiddenMeshIds: (ids) => commit({ hiddenMeshIds: ids }),
           setHiddenCurveIds: (ids) => commit({ hiddenCurveIds: ids }),
           setAnnotations: (next) => {
@@ -5982,14 +5984,8 @@ export default function App() {
               selectedMeshIds: selectedMeshIdsRef.current.filter((id) => !drop.has(id)),
             });
           },
-          selectMeshes: (ids) => {
-            selectedMeshIdsRef.current = ids;
-            setSelectedMeshIds(ids);
-          },
-          selectCurves: (ids) => {
-            selectedCurveIdsRef.current = ids;
-            setSelectedCurveIds(ids);
-          },
+          selectMeshes: selectCommandMeshes,
+          selectCurves: selectCommandCurves,
           setHiddenMeshIds: (ids) => commit({ hiddenMeshIds: ids }),
           setHiddenCurveIds: (ids) => commit({ hiddenCurveIds: ids }),
           setLockedMeshIds: (ids) => commit({ lockedMeshIds: ids }),
@@ -6221,14 +6217,8 @@ export default function App() {
               selectedMeshIds: selectedMeshIdsRef.current.filter((id) => !drop.has(id)),
             });
           },
-          selectMeshes: (ids) => {
-            selectedMeshIdsRef.current = ids;
-            setSelectedMeshIds(ids);
-          },
-          selectCurves: (ids) => {
-            selectedCurveIdsRef.current = ids;
-            setSelectedCurveIds(ids);
-          },
+          selectMeshes: selectCommandMeshes,
+          selectCurves: selectCommandCurves,
           setHiddenMeshIds: (ids) => commit({ hiddenMeshIds: ids }),
           setHiddenCurveIds: (ids) => commit({ hiddenCurveIds: ids }),
           setLockedMeshIds: (ids) => commit({ lockedMeshIds: ids }),

@@ -1881,11 +1881,11 @@ export default function Viewport3D({
 
   useEffect(() => {
     const { active, edit } = subObjectDragRef.current;
-    if (active && edit && (edit.face !== subObjectSelection ||
+    if (active && edit && (!edit.isCurrent() || edit.face !== subObjectSelection ||
         edit.source !== meshesDataRef.current.get(edit.source.id) ||
         lockedMeshIds.includes(edit.source.id) || hiddenMeshIds.includes(edit.source.id) ||
         edit.extrude !== (resolvedOptions.modelingAids.pushPullMode !== "extend"))) cancelFaceDrag();
-  }, [subObjectSelection, allMeshes, lockedMeshIds, hiddenMeshIds, resolvedOptions.modelingAids.pushPullMode]);
+  }); // Check active gesture even on selection-only and document revision changes.
 
   function finishGumballDrag() {
     /* Sub-object PushPull commit */
