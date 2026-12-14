@@ -17,7 +17,7 @@ function separated(...levels: number[]): boolean {
  * selection, ownership, visibility and locks before replacing the original ID.
  */
 export function boxWallOpening(wall: TriMeshData, outline: CurveData): TriMeshData | null {
-  if (!wall.id || !outline.id || wall.id === outline.id || !wall.layer || wall.layer !== outline.layer ||
+  if (!wall.id || !outline.id || wall.id === outline.id || !wall.layer || !outline.layer ||
       wall.bakeSource || outline.bakeSource || wall.vertexColors || wall.heatmapMeta ||
       !outline.closed || !["Polyline", "Rectangle"].includes(outline.kind) ||
       (outline.points.length !== 4 && outline.points.length !== 5)) return null;

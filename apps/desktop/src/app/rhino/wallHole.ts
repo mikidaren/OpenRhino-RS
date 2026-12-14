@@ -19,8 +19,12 @@ export function wallPair(s: ExactScope, sweptId?:string) {
   const profiles = s.curves.filter(c => c.id === curveId || c.id === id);
   if (walls.length !== 1 || walls[0].id !== id || profiles.length !== 1 || profiles[0].id !== curveId) return null;
   const [wall] = walls, [profile] = profiles;
-  const layers = s.layers.filter(l => l.name === wall.layer);
-  if (profile.layer !== wall.layer || layers.length !== 1 || layers[0].layerLocked || layers[0].layerHidden) return null;
+  // OnFace authors on the active layer, not necessarily the wall's. Check
+  // both owners at preflight and Confirm; never move either to make it fit.
+  for (const name of new Set([wall.layer, profile.layer])) {
+    const owners = s.layers.filter(l => l.name === name);
+    if (!name || owners.length !== 1 || owners[0].layerLocked || owners[0].layerHidden) return null;
+  }
   return {wall, profile};
 }
 
@@ -29,18 +33,18 @@ export function wallPair(s: ExactScope, sweptId?:string) {
 export function previewWallHole(slot: ReturnType<typeof previewSlot>, read: () => ExactScope,
     host: WallHost, log: (kind:"error"|"result", message:string) => void) {
   const initial = read();
-  const {session, revision, meshes, curves, selection, curveSelection} = initial;
+  const {session, revision, meshes, curves, selection, curveSelection, layers} = initial;
   const start = !host.busy() && wallPair(initial);
   const replacement = start && boxWallOpening(start.wall, start.profile);
   if (!start || !replacement) return log("error", host.zh
-    ? "MakeHole：仅支持普通场景。请仅预选同层可编辑轴对齐薄墙和墙面内的闭合矩形，不能贴边。"
-    : "MakeHole: preselect one editable axis-aligned box wall and a closed rectangle inside its face on the same layer, in an ordinary scene.");
+    ? "MakeHole：普通场景中，请预选轴对齐薄墙和墙面内不贴边的闭合矩形。两者及所在图层均须可见、未锁定。"
+    : "MakeHole: preselect one axis-aligned box wall and a closed rectangle inside its face in an ordinary scene. Both objects and their layers must be visible and unlocked.");
 
   const current = () => {
     const s = read();
     if (host.busy() || session !== s.session || revision !== s.revision ||
         selection !== s.selection || curveSelection !== s.curveSelection ||
-        meshes !== s.meshes || curves !== s.curves) return false;
+        meshes !== s.meshes || curves !== s.curves || layers !== s.layers) return false;
     const live = wallPair(s);
     return live?.wall === start.wall && live.profile === start.profile;
   };

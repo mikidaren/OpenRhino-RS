@@ -357,7 +357,7 @@
 356,10. 渲染材质、Grasshopper 1 与核心 I/O,Tools,工具,Macros,Macros,巨集,✅ 已对齐,Macros,,R6-6
 357,10. 渲染材质、Grasshopper 1 与核心 I/O,Deformation Tools,变形工具,Maelstrom,Maelstrom,绕转,✅ 已对齐,Maelstrom,,R6-6
 358,9. 工程出图、尺寸标注与图纸配置,Dimension,尺寸标注,Make2D,Make 2-D drawing,建立 2D 图面,✅ 已对齐,Make2D,,R6-5
-359,4. 实体建模、布尔与基础编辑,Holes,洞,MakeHole,Make hole,建立洞,受限：仅普通同层轴对齐薄墙与面内闭合矩形双预选后确认贯通（无圆孔或盲孔）,MakeHole,Kernel/BP,R6-2
+359,4. 实体建模、布尔与基础编辑,Holes,洞,MakeHole,Make hole,建立洞,受限：仅普通轴对齐薄墙与面内闭合矩形双预选后确认贯通（允许跨可见未锁定层，无圆孔或盲孔）,MakeHole,Kernel/BP,R6-2
 360,10. 渲染材质、Grasshopper 1 与核心 I/O,Surface Tools,曲面工具,MakeNonPeriodic,,,✅ 已对齐,MakeNonPeriodic,,R6-6
 361,10. 渲染材质、Grasshopper 1 与核心 I/O,Surface Tools,曲面工具,MakePeriodic,Make surface periodic,使曲面周期化,✅ 已对齐,MakePeriodic,,R6-6
 362,10. 渲染材质、Grasshopper 1 与核心 I/O,Surface Tools,曲面工具,MakeUniform,Make uniform,参数均匀化,✅ 已对齐,MakeUniform,,R6-6
