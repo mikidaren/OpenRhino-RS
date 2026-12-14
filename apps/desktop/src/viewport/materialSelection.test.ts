@@ -2,6 +2,7 @@ import { it, expect, vi } from "vitest";
 import * as THREE from "three";
 import { buildSceneMesh, buildSceneCurve, selectionUpdater } from "./materials";
 import { SELECTION_YELLOW } from "./constants";
+import { applySceneLodAndCulling, QUALITY_PRESETS } from "./graphicsQuality";
 import type { DisplayMode, TriMeshData } from "../types/blueprint";
 import { defaultArchProps } from "../rhino/arch";
 
@@ -94,3 +95,24 @@ it("reuses the mesh box for culling while matching Three's packed position spher
     scans.mockRestore();
   }
 });
+
+it.each(["rendered", "arctic", "zebra"] as DisplayMode[])(
+  "keeps %s selection-only edges out of the renderer until selected", mode => {
+    const { edge, record, model } = make(mode);
+    const camera = new THREE.PerspectiveCamera();
+    camera.position.set(0, 0, 10);
+    const lod = () => applySceneLodAndCulling(model, camera, 600, { ...QUALITY_PRESETS.high, lodEnabled: false });
+    const buffer = edge.geometry;
+    expect(edge.visible).toBe(false);
+    for (const selected of [true, false, true]) {
+      record.setSelected(selected);
+      lod();
+      expect(edge.visible).toBe(selected);
+      expect(edge.geometry).toBe(buffer);
+      expect(edge.geometry.drawRange.count).toBe(selected ? Infinity : 0);
+    }
+    const locked = make(mode, {}, true);
+    locked.record.setSelected(true);
+    expect(locked.edge.visible).toBe(false);
+  },
+);

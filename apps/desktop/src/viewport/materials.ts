@@ -476,7 +476,9 @@ export function buildSceneMesh(args: {
       edge = new THREE.LineSegments(eGeo, eMat);
     }
     edge.name = `${threeMesh.name}__edges`;
-    // Keep the buffer resident in edge-less modes, but submit no primitives until selected.
+    // A zero draw range still costs frustum tests, buffer uploads and render-list
+    // entries. Hide the overlay too; keep its geometry for subsequent selections.
+    edge.visible = !selectionOnly;
     if (selectionOnly) edge.geometry.setDrawRange(0, 0);
     model.add(edge);
   }
@@ -508,7 +510,10 @@ export function buildSceneMesh(args: {
       if (selected) edge.material.color.setHex(SELECTION_YELLOW);
       else edge.material.color.copy(edgeColor);
       edge.material.opacity = dimmed ? 0.22 : selected ? selectedOpacity : edgeOpacity;
-      if (selectionOnly) edge.geometry.setDrawRange(0, selected ? Infinity : 0);
+      if (selectionOnly) {
+        edge.visible = selected && edge.userData.lodEdgeVisible !== false;
+        edge.geometry.setDrawRange(0, selected ? Infinity : 0);
+      }
     }
   };
   if (args.isSelected) setSelected(true);

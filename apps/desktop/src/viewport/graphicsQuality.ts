@@ -287,10 +287,14 @@ export function applySceneLodAndCulling(
     else edgesByMeshId.set(key, [line]);
   }
 
+  const setEdgeVisibility = (line: THREE.LineSegments, visible: boolean): void => {
+    line.userData.lodEdgeVisible = visible;
+    line.visible = visible && line.geometry.drawRange.count !== 0;
+  };
   const setEdgesVisible = (id: string | undefined, visible: boolean): void => {
     if (id === undefined) return;
     const list = edgesByMeshId.get(id);
-    if (list) for (const line of list) line.visible = visible;
+    if (list) for (const line of list) setEdgeVisibility(line, visible);
   };
 
   if (!settings.lodEnabled) {
@@ -299,7 +303,7 @@ export function applySceneLodAndCulling(
       mesh.visible = true;
       restoreCastShadow(mesh);
     }
-    for (const line of edges) line.visible = true;
+    for (const line of edges) setEdgeVisibility(line, true);
     stats.visibleMeshes = stats.totalMeshes;
     return stats;
   }
