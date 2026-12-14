@@ -1,7 +1,7 @@
 import { MAX_ELEVATION_MESHES } from "./ai/selectedElevation";
 import { setLayerMask, trimLayerOwners } from "./app/layerMasks";
 import { selectedRenderMeshes } from "./app/selectedRender";
-import { prepareSelectedMove } from "./app/selectedMoveReceipt";
+import { prepareSelectedMove, selectedMoveLabel } from "./app/selectedMoveReceipt";
 import { copiedBlockPatch } from "./app/blockCopy";
 import { stageSeparateInsert } from "./app/memberInsert";
 import { stageBlockAppearance } from "./app/blockAppearance";
@@ -10965,23 +10965,25 @@ export default function App() {
 
   // Selection changes retire the panel's confirmation capability. Only
   // this App-local closure can read the session, IDs or geometry.
-  const prepareAiMove = useCallback((prompt:string)=>{
-    const read = () => {
-      const meshIds = selectedMeshIdsRef.current;
-      if (groupEditCtxRef.current || interactiveSessionRef.current || subObjectRef.current ||
-          nativeSubDSelectionRef.current.length || chainRef.current || subDPostSelectRef.current ||
-          groupsRef.current.some(group=>meshIds.some(id=>group.ids.includes(id)))) return null;
-      return {
-        session:blockSession.current, revision:blockRevision.current, meshIds,
-        curveIds:selectedCurveIdsRef.current, historyLinks:historyLinksRef.current,
-        scene:{blocks:blocksRef.current, blockInstances:blockInstancesRef.current,
-          sceneMeshes:sceneMeshesRef.current, sceneCurves:sceneCurvesRef.current},
-        unavailable:new Set([...lockedMeshIdsRef.current,...hiddenMeshIdsRef.current,
-          ...deletedMeshIdsRef.current,...subdCagesRef.current.keys()]),
-      };
+  const readAiMove = useCallback(() => {
+    const meshIds = selectedMeshIdsRef.current;
+    if (groupEditCtxRef.current || interactiveSessionRef.current || subObjectRef.current ||
+        nativeSubDSelectionRef.current.length || chainRef.current || subDPostSelectRef.current ||
+        groupsRef.current.some(group=>meshIds.some(id=>group.ids.includes(id)))) return null;
+    return {
+      session:blockSession.current, revision:blockRevision.current, meshIds,
+      curveIds:selectedCurveIdsRef.current, historyLinks:historyLinksRef.current,
+      scene:{blocks:blocksRef.current, blockInstances:blockInstancesRef.current,
+        sceneMeshes:sceneMeshesRef.current, sceneCurves:sceneCurvesRef.current},
+      unavailable:new Set([...lockedMeshIdsRef.current,...hiddenMeshIdsRef.current,
+        ...deletedMeshIdsRef.current,...subdCagesRef.current.keys()]),
     };
-    return prepareSelectedMove(prompt,read,patch=>commit(patch));
-  },[commit,selectedMeshIds,selectedCurveIds]);
+  }, [selectedMeshIds,selectedCurveIds,sceneMeshes,sceneCurves,hiddenMeshIds,lockedMeshIds,
+    deletedMeshIds,groupEditCtx,subObjectSelection,nativeSubDSelection]);
+  const prepareAiMove = useCallback((prompt:string)=>
+    prepareSelectedMove(prompt,readAiMove,patch=>commit(patch)),[commit,readAiMove]);
+  const eligibleAiBlock = useMemo(() => rhinoAIOpen ? selectedMoveLabel(readAiMove()) : null,
+    [rhinoAIOpen,readAiMove]);
 
   const startBlockGumball = useCallback((ids:string[])=>{
     if(!blockInstancesRef.current.length) return;
@@ -12933,6 +12935,7 @@ export default function App() {
             selectedRender.every(m => sceneMeshes.includes(m) && !hiddenMeshIds.includes(m.id) &&
               !subdCagesRef.current.has(m.id) && !blockInstancesRef.current.some(b => b.objectIds.includes(m.id)))
             ? selectedRender : undefined}
+          eligibleBlock={eligibleAiBlock}
           prepareMove={prepareAiMove}
           measurementCounts={{ meshes: selectedMeshIds.length, curves: selectedCurveIds.length }}
           selectedCount={selectedRender.length + selectedCurveIds.length}

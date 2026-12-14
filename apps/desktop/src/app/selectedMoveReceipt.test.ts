@@ -1,5 +1,7 @@
-import {expect,it} from "vitest";
-import {prepareSelectedMove,parseSelectedTranslation} from "./selectedMoveReceipt";
+import * as transaction from "./blockTransaction";
+import { prepareBlockEdit, prepareSeparateTranslation } from "./blockTransaction";
+import {expect,it,vi} from "vitest";
+import {prepareSelectedMove,parseSelectedTranslation,selectedMoveLabel} from "./selectedMoveReceipt";
 import type {BlockScene} from "./blockTransaction";
 import type {TriMeshData} from "../types/blueprint";
 function windowScene():BlockScene {
@@ -54,4 +56,91 @@ it("disambiguates same-name blocks using the insertion, without exposing IDs",()
   const receipt=prepareSelectedMove(prompt,()=>state,()=>{throw Error("published")});
   expect(receipt?.preview).toBe("X 5 m · (6 m, 0 m, 0 m) → (11 m, 0 m, 0 m)");
   expect(prepareSelectedMove("Move selected block 2 ft along X",()=>state,()=>{})).toBeNull();
+});
+
+function floors(){
+  const s=context();
+  const scene=s.scene;
+  const mesh=scene.sceneMeshes[0]!;
+  scene.blocks[0]!.meshes.push({...scene.blocks[0]!.meshes[0]!,id:"local2"});
+  scene.sceneMeshes=[mesh,{...structuredClone(mesh),id:"a2",layer:"MEP",color:[1,2,3]},
+    scene.sceneMeshes[1]!,{...scene.sceneMeshes[1]!,id:"b2"}];
+  scene.blockInstances=scene.blockInstances.slice(0,2);
+  for(const b of scene.blockInstances)b.objectIds.push(b.objectIds[0]+"2");
+  s.meshIds=["a2","a"];
+  s.unavailable.clear();
+  return s;
+}
+
+it("moves one complete separate instance in reverse selection order exactly once",()=>{
+  const s=floors(), expected=structuredClone(s.scene);
+  for(const m of expected.sceneMeshes.slice(0,2)){
+    for(const p of [...m.positions,...m.edges])p[0]+=5;
+  }
+  expected.blockInstances[0]!.insertion[0]+=5;
+  const receipt=prepareSelectedMove(prompt,()=>s,patch=>Object.assign(s.scene,patch));
+  expect(receipt?.run()).toBe(true);
+  expect(receipt?.run()).toBe(false);
+  expect(s.scene).toEqual(expected);
+});
+
+it.each(["partial","duplicate","mixed","stale member","curve","baked"])("rejects %s separate slots",kind=>{
+  const s=floors();
+  if(kind==="partial")s.meshIds=["a"];
+  if(kind==="duplicate")s.meshIds=["a","a"];
+  if(kind==="mixed")s.meshIds=["a","b2"];
+  if(kind==="stale member")s.scene.sceneMeshes[1]!.positions=[[999,0,0]];
+  if(kind==="curve")s.curveIds=["line"];
+  if(kind==="baked")s.scene.sceneMeshes[1]!.bakeSource={nodeId:"n",portId:"o",itemIndex:0,revision:1};
+  expect(prepareSelectedMove(prompt,()=>s,()=>{throw Error("published")})).toBeNull();
+});
+
+it.each(["switch","lock","history","undo"])("invalidates multi-member receipt on %s",kind=>{
+  const s=floors();
+  const receipt=prepareSelectedMove(prompt,()=>s,()=>{throw Error("published")});
+  if(kind==="switch")s.meshIds=["b","b2"];
+  if(kind==="lock")s.unavailable.add("a2");
+  if(kind==="history")s.historyLinks.set("x","a2");
+  if(kind==="undo")s.revision++;
+  expect(receipt?.run()).toBe(false);
+});
+
+it("does not broaden regular placements or allow a different complete owner",()=>{
+  const s=floors();
+  expect(prepareBlockEdit(s,"ia",{
+    mode:"translate",translate:[0,0,1],pivot:[0,0,0],scale:[1,1,1],rotateDeg:[0,0,0],
+  }).ok).toBe(false);
+  expect(prepareSeparateTranslation(s,"ia",["b","b2"],[0,0,1]).ok).toBe(false);
+  expect(prepareSeparateTranslation(s,"ia",["a"],[0,0,1]).ok).toBe(false);
+});
+
+it("reads selection metadata without staging, cloning or touching vertex buffers",()=>{
+  const s=floors(),single=context();
+  const one=vi.spyOn(transaction,"prepareBlockEdit");
+  const multi=vi.spyOn(transaction,"prepareSeparateTranslation");
+  const clone=vi.spyOn(globalThis,"structuredClone");
+  try {
+    for(const ctx of [s,single]) for(const m of [...ctx.scene.sceneMeshes,...ctx.scene.blocks[0]!.meshes]){
+      Object.defineProperty(m,"positions",{get(){throw Error("unexpected geometry read")}});
+    }
+    expect(selectedMoveLabel(single)).toBe("same");
+    expect(selectedMoveLabel(s)).toBe("W");
+    s.meshIds=["b","b2"];
+    expect(selectedMoveLabel(s)).toBe("W");
+    expect(one).not.toHaveBeenCalled();
+    expect(multi).not.toHaveBeenCalled();
+    expect(clone).not.toHaveBeenCalled();
+  } finally {one.mockRestore();multi.mockRestore();clone.mockRestore();}
+});
+
+it.each(["missing","partial","curve","ownership","history","locked","slots"])("hides invalid %s membership",kind=>{
+  const s=floors();
+  if(kind==="missing")s.scene.sceneMeshes.shift();
+  if(kind==="partial")s.meshIds.pop();
+  if(kind==="curve")s.curveIds=["x"];
+  if(kind==="ownership")s.scene.blockInstances[1]!.objectIds.push("a");
+  if(kind==="history")s.historyLinks.set("a","x");
+  if(kind==="locked")s.unavailable.add("a2");
+  if(kind==="slots")s.scene.blocks[0]!.meshes.pop();
+  expect(selectedMoveLabel(s)).toBeNull();
 });

@@ -1,5 +1,5 @@
 import { formatCoordinateTriple } from "../core/measurement";
-import { prepareBlockEdit, type BlockEditContext } from "./blockTransaction";
+import { prepareBlockEdit, prepareSeparateTranslation, restoreBlockLinks, type BlockEditContext } from "./blockTransaction";
 
 type Delta = [number, number, number];
 type Context = BlockEditContext & {
@@ -23,6 +23,33 @@ export function parseSelectedTranslation(prompt: string): Delta | null {
   return [axis==="X"?amount:0, axis==="Y"?amount:0, axis==="Z"?amount:0];
 }
 
+/** Selection metadata only. No geometry reads, drafts or provider calls.
+ * Single-slot inserts may contain a merged definition; separate slots may not. */
+function selectedOwner(ctx:Context) {
+  const {meshIds,curveIds,scene,historyLinks,unavailable}=ctx;
+  const first=meshIds[0];
+  if(!first || curveIds.length || !scene.blockInstances.length) return null;
+  const owner=scene.blockInstances.find(b=>b.objectIds.includes(first));
+  if(!owner || owner.objectIds.length!==meshIds.length) return null;
+  const selected=new Set(meshIds);
+  if(selected.size!==meshIds.length || !owner.objectIds.every(id=>selected.has(id) &&
+    !unavailable.has(id) && !historyLinks.has(id))) return null;
+  for(const id of historyLinks.values()) if(selected.has(id)) return null;
+  const def=scene.blocks.find(b=>b.name===owner.blockName);
+  const separate=selected.size>1;
+  if(!def || def.curves.length || !def.meshes.length ||
+     (separate && (def.meshes.length!==selected.size || def.meshes.some(m=>m.bakeSource)))) return null;
+  const links=restoreBlockLinks(scene);
+  if(!links.ok || !meshIds.every(id=>links.index.get(id)===owner.id)) return null;
+  const meshes=scene.sceneMeshes.filter(m=>selected.has(m.id));
+  if(meshes.length!==selected.size || (separate && meshes.some(m=>m.bakeSource))) return null;
+  return {owner,separate,name:separate ? owner.blockName : meshes[0]!.name || owner.blockName};
+}
+
+export function selectedMoveLabel(ctx:Context|null) {
+  return ctx ? selectedOwner(ctx)?.name ?? null : null;
+}
+
 /** App-local only. read() must return null in edit, component or command
  * sessions. Never serialise the receipt or call a provider with it. A new
  * prompt, plan or panel close must discard the old receipt. */
@@ -30,18 +57,12 @@ export function prepareSelectedMove(prompt:string, read:()=>Context|null, publis
   const delta = parseSelectedTranslation(prompt);
   const start = read();
   if (!delta || !start) return null;
-  const id = start.meshIds[0];
-  if (!id) return null;
-  const owner = start.scene.blockInstances.find(b=>b.objectIds.includes(id));
-  if (!owner || owner.objectIds.length!==1) return null;
-  const ownerId = owner.id;
-  const eligible = (ctx:Context) =>
-    ctx.meshIds.length===1 && ctx.meshIds[0]===id && !ctx.curveIds.length &&
-    !ctx.unavailable.has(id) && !ctx.historyLinks.has(id) &&
-    ![...ctx.historyLinks.values()].includes(id) &&
-    ctx.scene.blockInstances.some(b=>b.id===ownerId && b.objectIds.length===1 && b.objectIds[0]===id);
-  if (!eligible(start)) return null;
-  const draft = prepareBlockEdit(start,ownerId,{
+  const target=selectedOwner(start);
+  if(!target) return null;
+  const {owner,separate,name}=target;
+  const ownerId=owner.id;
+  const id=start.meshIds[0]!;
+  const draft = separate ? prepareSeparateTranslation(start,ownerId,start.meshIds,delta) : prepareBlockEdit(start,ownerId,{
     mode:"translate",translate:delta,scale:[1,1,1],rotateDeg:[0,0,0],pivot:[0,0,0],
   });
   if (!draft.ok) return null;
@@ -49,7 +70,7 @@ export function prepareSelectedMove(prompt:string, read:()=>Context|null, publis
   const to = from.map((value, i) => value + delta[i]!);
   let used = false;
   return {
-    name:start.scene.sceneMeshes.find(m=>m.id===id)?.name || owner.blockName,
+    name,
     preview:["X","Y","Z"][delta.findIndex(v=>v!==0)] + " " + delta.find(v=>v!==0) + " m · " +
       formatCoordinateTriple(from) + " → " + formatCoordinateTriple(to),
     cancel(){used=true;draft.cancel();},
@@ -57,9 +78,11 @@ export function prepareSelectedMove(prompt:string, read:()=>Context|null, publis
       if (used) return false;
       used=true;
       const live=read();
-      if (!live || !eligible(live)) {draft.cancel();return false;}
+      if (!live || selectedOwner(live)?.owner!==owner) {draft.cancel();return false;}
       const result=draft.confirm(live);
       if (!result.ok) return false;
+      // Separate placement already preserves each member’s authored normals.
+      if(separate){publish(result.patch);return true;}
       // D1 updates placement and geometry together. Translation alone must
       // not recalculate authored normals.
       const source = live.scene.sceneMeshes.find(m=>m.id===id)!;
