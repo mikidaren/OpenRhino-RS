@@ -104,20 +104,58 @@ fn key(p: Point) -> [u64; 3] {
 }
 
 impl BrepBody {
+    /// Construct the same graph as a validated legacy import, without
+    /// serializing a legacy body or dispatching a legacy operation.
+    pub fn create_box(shell_id: &str, dims: [f64; 3], placement: RigidPlacement) -> Result<Self> {
+        if !valid_shell_id(shell_id) {
+            return Err(PrismError::InvalidShellId);
+        }
+        Self::assemble((&Prism::create_box(shell_id, dims)?).into(), placement)
+    }
+
+    /// Cyclic XY rings in metres. None means solid; Some requires one
+    /// nonempty, strictly contained opening. No guess from winding or area.
+    pub fn create_profile(
+        shell_id: &str,
+        outer: &[[f64; 2]],
+        inner: Option<&[[f64; 2]]>,
+        height: f64,
+        placement: RigidPlacement,
+    ) -> Result<Self> {
+        if !valid_shell_id(shell_id) {
+            return Err(PrismError::InvalidShellId);
+        }
+        if !height.is_finite() || height <= super::prism::TOL {
+            return Err(PrismError::InvalidDimensions);
+        }
+        match inner {
+            None => {
+                let local = ProfilePrism::create(shell_id, outer, height)
+                    .map_err(|_| PrismError::InvalidProfile)?;
+                Self::assemble((&local).into(), placement)
+            }
+            Some(hole) => {
+                let local = PiercedPrism::create(shell_id, outer, hole, height)
+                    .map_err(|_| PrismError::InvalidProfile)?;
+                Self::assemble((&local).into(), placement)
+            }
+        }
+    }
+
     pub fn from_v4(body: &PiercedPrism, placement: RigidPlacement) -> Result<Self> {
-        Self::migrate(body.into(), placement)
+        Self::assemble(body.into(), placement)
     }
     pub fn from_profile(body: &ProfilePrism, placement: RigidPlacement) -> Result<Self> {
-        Self::migrate(body.into(), placement)
+        Self::assemble(body.into(), placement)
     }
     /// Only boxes with base on local z=0 in this first extrusion family.
     pub fn from_box(body: &Prism, placement: RigidPlacement) -> Result<Self> {
-        Self::migrate(body.into(), placement)
+        Self::assemble(body.into(), placement)
     }
 
-    // Read legacy names exactly once. Existing face, loop and edge handles
+    // Read constructor names exactly once. Existing face, loop and edge handles
     // survive; allocate the formerly implicit vertices and oriented uses.
-    fn migrate(source: LocalSolid<'_>, placement: RigidPlacement) -> Result<Self> {
+    fn assemble(source: LocalSolid<'_>, placement: RigidPlacement) -> Result<Self> {
         let t = source.certify()?;
         let shell = Shell {
             id: t.shell_id.clone(),

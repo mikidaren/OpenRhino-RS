@@ -31,6 +31,21 @@ struct Request {
     deny_unknown_fields
 )]
 enum Command {
+    CreateBox {
+        shell_id: String,
+        dims: [f64; 3],
+        #[serde(default, deserialize_with = "present")]
+        placement: Option<Value>,
+    },
+    CreateProfile {
+        shell_id: String,
+        outer: Vec<[f64; 2]>,
+        #[serde(default, deserialize_with = "present")]
+        inner: Option<Vec<[f64; 2]>>,
+        height: f64,
+        #[serde(default, deserialize_with = "present")]
+        placement: Option<Value>,
+    },
     Migrate {
         source_version: u32,
         archive: Value,
@@ -57,6 +72,7 @@ enum Failure {
     UnsupportedUnit,
     UnsupportedSource,
     InvalidBody,
+    InvalidPlacement,
     #[serde(untagged)]
     Kernel(PrismError),
 }
@@ -92,7 +108,7 @@ struct Reply<'a> {
 fn decode<T: DeserializeOwned + Serialize>(input: &str, raw: Value) -> Result<T, Failure> {
     #[derive(Deserialize)]
     struct Record<T> {
-        #[serde(alias = "archive")]
+        #[serde(alias = "archive", alias = "placement")]
         body: T,
     }
     let Record { body }: Record<T> =
@@ -102,6 +118,20 @@ fn decode<T: DeserializeOwned + Serialize>(input: &str, raw: Value) -> Result<T,
         return Err(Failure::InvalidBody);
     }
     Ok(body)
+}
+
+// Omission permits a default. Explicit null must not remove a hole or pose.
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+fn frame(input: &str, raw: Option<Value>) -> Result<RigidPlacement, Failure> {
+    match raw {
+        None => RigidPlacement::try_from(Plane::xy()).map_err(|_| Failure::InvalidPlacement),
+        Some(value) => decode(input, value).map_err(|_| Failure::InvalidPlacement),
+    }
 }
 
 fn migrate(input: &str, source: u32, archive: Value) -> Result<BrepBody, Failure> {
@@ -129,6 +159,24 @@ fn execute(input: &str) -> Result<String, Failure> {
         return Err(UnsupportedUnit);
     }
     let body = match req.command {
+        Command::CreateBox {
+            shell_id,
+            dims,
+            placement,
+        } => BrepBody::create_box(&shell_id, dims, frame(input, placement)?)?,
+        Command::CreateProfile {
+            shell_id,
+            outer,
+            inner,
+            height,
+            placement,
+        } => BrepBody::create_profile(
+            &shell_id,
+            &outer,
+            inner.as_deref(),
+            height,
+            frame(input, placement)?,
+        )?,
         Command::Migrate {
             source_version,
             archive,

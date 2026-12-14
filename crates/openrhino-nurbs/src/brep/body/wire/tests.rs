@@ -154,3 +154,85 @@ fn no_implicit_reader_ambiguous_fields_or_unsafe_edits() {
     );
     assert_eq!(call(&read)["body"], b);
 }
+
+#[test]
+fn direct_construction_matches_each_migration_without_storing_a_legacy_shape() {
+    let plain_box = json!({"op":"createBox","shellId":"s","dims":[1,2,3]});
+    let mut placed = plain_box.clone();
+    placed["placement"] = json!({"origin":{"x":100000000,"y":0,"z":0},
+        "x_axis":{"x":0,"y":1,"z":0},"y_axis":{"x":0,"y":0,"z":1},"normal":{"x":1,"y":0,"z":0}});
+    let slab = json!({"op":"createProfile","shellId":"s","outer":[[0,0],[10,0],[10,3],[4,3],[4,8],[0,8]],"height":0.2});
+    let pierced = json!({"op":"createProfile","shellId":"s","outer":[[0,0],[6,0],[6,4],[0,4]],"inner":[[2,1],[4,1],[4,2],[2,2]],"height":0.2});
+    for (v, req) in [
+        (1, plain_box),
+        (2, placed.clone()),
+        (3, slab),
+        (4, pierced.clone()),
+    ] {
+        let out = send(req);
+        assert_eq!(out, migrate(v));
+        assert_eq!(send(json!({"op":"read","body":out["body"]})), out);
+    }
+    let mut wall = pierced;
+    wall["placement"] = placed["placement"].clone();
+    let first = send(wall);
+    let mut expected = migrate(4);
+    expected["body"]["placement"] = migrate(2)["body"]["placement"].clone();
+    assert_eq!(first, expected);
+    let edit =
+        send(json!({"op":"resizeFace","body":first["body"],"faceId":"s/face/z+","distance":-0.05}));
+    assert!((edit["localTopology"]["volume"].as_f64().unwrap() - 3.3).abs() < 1e-12);
+    assert_eq!(edit["body"]["placement"], first["body"]["placement"]);
+    assert_eq!(edit["triangleFaceIds"], first["triangleFaceIds"]);
+}
+
+#[test]
+fn no_implicit_repair_of_explicit_pose_hole_or_invalid_constructor() {
+    let rect =
+        json!({"op":"createProfile","shellId":"s","outer":[[0,0],[6,0],[6,4],[0,4]],"height":0.2});
+    for (key, value, code) in [
+        ("inner", json!([]), "invalidProfile"),
+        ("inner", json!(null), "invalidRequest"),
+        ("inner", json!([[0, 0], [2, 1], [1, 3]]), "invalidProfile"),
+        ("outer", json!([]), "invalidProfile"),
+        ("height", json!(0), "invalidDimensions"),
+        ("height", json!(null), "invalidRequest"),
+        ("shellId", json!(""), "invalidShellId"),
+        ("body", json!({}), "invalidRequest"),
+        ("placement", json!(null), "invalidPlacement"),
+        ("placement", json!([]), "invalidPlacement"),
+    ] {
+        let mut req = rect.clone();
+        req[key] = value;
+        reject(send(req), code);
+    }
+    let mut req = json!({"protocolVersion":1,"unit":"m","op":"createBox","shellId":"s","dims":[1,2,3],"placement":Plane::xy()});
+    let raw = req.to_string();
+    reject(
+        call(&raw.replacen(r#""origin":"#, r#""origin":{},"origin":"#, 1)),
+        "invalidPlacement",
+    );
+    reject(
+        call(&raw.replace("[1,2,3]", "[1,1e999,3]")),
+        "invalidRequest",
+    );
+    req["placement"]["normal"]["z"] = json!(-1);
+    reject(call(&req.to_string()), "invalidPlacement");
+    req["placement"] = json!(Plane::xy());
+    req["placement"]["origin"]["x"] = json!(1e18);
+    reject(call(&req.to_string()), "precisionLoss");
+    req["placement"] = json!(Plane::xy());
+    req["placement"]["origin"]["hidden"] = json!("extra");
+    reject(call(&req.to_string()), "invalidPlacement");
+    assert_eq!(
+        BrepBody::create_profile(
+            "s",
+            &[[0., 0.], [1., 0.], [0., 1.]],
+            None,
+            f64::NAN,
+            RigidPlacement::try_from(Plane::xy()).unwrap()
+        )
+        .unwrap_err(),
+        PrismError::InvalidDimensions
+    );
+}
