@@ -1,7 +1,7 @@
 import { circularSamples, ocsBasis } from "./dxfCircularSamples";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 import { addEdge, addTri } from "../core/geometry/meshBuilders";
-import { emptyMeshData } from "../core/geometry/math";
+import { crossPt, emptyMeshData, scalePt } from "../core/geometry/math";
 import type { DraftingAnnotation } from "../viewport/drafting";
 
 /* ============================================================
@@ -580,6 +580,12 @@ function parseEntity(name: string, tokens: Token[]): CadEntity | null {
       e.center = [numValue(tokens, 10), numValue(tokens, 20), numValue(tokens, 30)];
       e.majorAxis = [numValue(tokens, 11), numValue(tokens, 21), numValue(tokens, 31)];
       e.minorRatio = numValue(tokens, 40, 1);
+      if (e.nonWorldXY) {
+        // ELLIPSE supplies a WCS major vector; its normal sets the positive sweep.
+        const normal: P3 = [numValue(tokens, 210), numValue(tokens, 220), numValue(tokens, 230, 1)];
+        const length = Math.hypot(...normal);
+        if (length > 0) e.ellipseSinAxis = scalePt(crossPt(normal, e.majorAxis), Math.abs(e.minorRatio) / length);
+      }
       e.startAngle = numValue(tokens, 41, 0);
       e.endAngle = numValue(tokens, 42, TAU);
       e.closed = Math.abs(e.endAngle - e.startAngle) >= TAU - 1e-6;
@@ -778,6 +784,7 @@ function transformEntity(e: CadEntity, fn: (p: P3) => P3, direction: (v: P3) => 
     out.arcAxes = [direction(x), direction(y)];
   }
   if (e.majorAxis) out.majorAxis = direction(e.majorAxis);
+  if (e.ellipseSinAxis) out.ellipseSinAxis = direction(e.ellipseSinAxis);
   out.position = t(e.position);
   out.insertion = t(e.insertion);
   if (e.vertices) out.vertices = e.vertices.map((v) => ({ p: fn(v.p), bulge: v.bulge }));
@@ -1048,7 +1055,7 @@ function tessellateEllipse(e: CadEntity, segments: number): P3[] {
   for (let i = 0; i <= n; i++) {
     const a = a0 + (sweep * i) / n;
     const ca = Math.cos(a), sa = Math.sin(a);
-    out.push([c[0] + ax[0]*ca + sinAxis[0]*sa, c[1] + ax[1]*ca + sinAxis[1]*sa, c[2] + ax[2]*ca]);
+    out.push([c[0] + ax[0]*ca + sinAxis[0]*sa, c[1] + ax[1]*ca + sinAxis[1]*sa, c[2] + ax[2]*ca + sinAxis[2]*sa]);
   }
   return out;
 }

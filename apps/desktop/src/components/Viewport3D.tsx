@@ -2809,8 +2809,7 @@ export default function Viewport3D({
     archPropsMap,
     options?.displayOverrides.showEdges,
     options?.displayOverrides.edgeOpacity,
-    options?.displayOverrides.technicalBgColor,
-    options?.displayOverrides.penPaperColor,
+    // Paper and technical backgrounds update scene.background only; keep model buffers.
     uvMappings,
     mappingWidgetVisible,
     dimmedMeshIds,
