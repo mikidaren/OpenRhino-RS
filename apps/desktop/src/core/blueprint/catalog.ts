@@ -840,7 +840,7 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "nurbs.loft", "NURBS Loft", "Solid", true,
-      "Web mesh only, no B-Rep. Default: ruled. polyline4_v1: vertical cubic interpolation through four aligned horizontal convex closed polylines (translation and uniform scale only, up to 2:1). Explicit samples override steps.",
+      "Web mesh only, no B-Rep. Default: ruled. polyline4_v1: linear U, smooth cubic V through four aligned horizontal convex closed polylines (translation and uniform scale only, up to 2:1). Samples override steps. For 129–144 corners set U to the corner count and V to 24.",
       [
         inp("curves", "CurveList", { kind: "CurveList", value: [] }),
         inp("u_steps", "Int", iv(24)),

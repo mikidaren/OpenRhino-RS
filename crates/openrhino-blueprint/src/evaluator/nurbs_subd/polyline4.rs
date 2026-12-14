@@ -8,12 +8,17 @@ pub(super) fn check(rows: &[Curve], u: usize, v: usize) -> Result<(), &'static s
     }
     let n = rows.first().map_or(0, |r| r.points.len());
     if rows.len() != 4
-        || !(3..=128).contains(&n)
+        || !(3..=144).contains(&n)
         || rows
             .iter()
             .any(|r| r.kind != CurveKind::Polyline || !r.closed || r.points.len() != n)
     {
-        return Err("Use four closed Polyline rings with the same 3–128 corners.");
+        return Err("Use four closed Polyline rings with the same 3–144 corners.");
+    }
+    // Every corner and section must occur on the grid. Keep the old
+    // 128 x 128 cell budget; the original small-ring policy is unchanged.
+    if n > 128 && (u != n || v % 3 != 0 || n * v > 128 * 128) {
+        return Err("For 129–144 corners set U samples to the corner count and V samples to a multiple of 3 (e.g. 24), with U × V ≤ 16384.");
     }
     if rows.iter().any(|r| {
         r.points.iter().any(|p| {

@@ -135,7 +135,7 @@ impl<'a> Evaluator<'a> {
     /// (28 x 20) carried by the `u_samples`/`v_samples` pins apply.
     /// This keeps legacy graphs that only set `u_steps`/`v_steps`
     /// tessellating exactly as before.
-    fn loft_tessellation(&mut self, node: &NodeInstance) -> (usize, usize) {
+    fn loft_tessellation(&mut self, node: &NodeInstance, dense: bool) -> (usize, usize) {
         let u_samples_explicit = self
             .incoming
             .contains_key(&(node.id.clone(), "u_samples".to_string()))
@@ -152,10 +152,13 @@ impl<'a> Evaluator<'a> {
             .incoming
             .contains_key(&(node.id.clone(), "v_steps".to_string()))
             || node.params.contains_key("v_steps");
-        let u = if u_samples_explicit || !u_steps_explicit {
-            clamp_usize(self.in_i64(node, "u_samples"), 1, 128)
+        let u_pin = if u_samples_explicit || !u_steps_explicit { "u_samples" } else { "u_steps" };
+        let requested = self.in_i64(node, u_pin);
+        // Dense rings need the exact request for validation, not a clamped grid.
+        let u = if dense {
+            usize::try_from(requested).unwrap_or(0)
         } else {
-            clamp_usize(self.in_i64(node, "u_steps"), 1, 128)
+            clamp_usize(requested, 1, 128)
         };
         let v = if v_samples_explicit || !v_steps_explicit {
             clamp_usize(self.in_i64(node, "v_samples"), 1, 128)
@@ -328,8 +331,9 @@ impl<'a> Evaluator<'a> {
             }
             "nurbs.loft" => {
                 let curves = self.in_curve_list(node, "curves");
-                let (u_steps, v_steps) = self.loft_tessellation(node);
                 let restricted = self.in_bool(node, "polyline4_v1");
+                let dense = restricted && curves.first().is_some_and(|c| c.points.len() > 128);
+                let (u_steps, v_steps) = self.loft_tessellation(node, dense);
                 if restricted {
                     if let Err(reason) = polyline4::check(&curves, u_steps, v_steps) {
                         let mesh = self.warn_empty(node, format!("nurbs.loft polyline4_v1: {reason}"));
