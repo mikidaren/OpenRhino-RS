@@ -4,11 +4,10 @@ import { preparePushPullPrism } from "../core/geometry/pushPullPrism";
 // Architectural BIM-lite data, Rhino options defaults/storage, and the pure
 // TypeScript sub-object (face / edge) selection + PushPull + Inset engine.
 //
-// The JS geometry engine mirrors `openrhino-geom::subobject` (Rust) so the
-// browser preview and the Tauri desktop core behave identically:
+// Web mesh editing: unlike the legacy vertex flood, picking needs a full edge.
 //   * spatial vertex hashing (`Math.round(x * 1e4)`) so even non-welded,
 //     flat-shaded triangle soups connect at coincident vertices,
-//   * coplanar flood-fill over triangles sharing a spatial vertex whose
+//   * coplanar flood-fill over triangles sharing a complete spatial edge whose
 //     normals agree within the angle tolerance and which lie on the seed plane,
 //   * PushPull "Extrude" replaces the selected face with an offset copy joined
 //     by clean side-wall quads on the region boundary (watertight, manifold),
@@ -599,9 +598,16 @@ function selectionVertexKeys(mesh: TriMeshData, sub: SubObjectSelection): Set<st
 /* Sub-object selection                                                  */
 /* ===================================================================== */
 
+function faceEdges([a,b,c]: Pt[]) {
+  // Do not weld across small gaps. Duplicate vertices on split seams still match.
+  const key = (p: string, q: string) => p < q ? p+"|"+q : q+"|"+p;
+  const x = a.join(","), y = b.join(","), z = c.join(",");
+  return [key(x,y), key(y,z), key(z,x)];
+}
+
 /**
  * Flood-fill the coplanar face region containing `seedTriangleIndex`:
- * triangles sharing a spatial vertex, with normals within `angleTolDeg`
+ * triangles sharing a complete spatial edge, with normals within `angleTolDeg`
  * of the seed normal and centroids on the seed plane (|(p-p0)·n| < 1e-3).
  */
 export function extractCoplanarFaceRegion(
@@ -623,8 +629,8 @@ export function extractCoplanarFaceRegion(
   const tolDeg = Number.isFinite(angleTolDeg) && angleTolDeg >= 0 ? angleTolDeg : 5;
   const cosTol = Math.cos((tolDeg * Math.PI) / 180) - 1e-9;
 
-  // Spatial vertex -> triangles using that (coincident) vertex.
-  const byVertexKey = new Map<string, number[]>();
+  // Shared full edge, even across duplicated render vertices. Point contact is not adjacency.
+  const byEdgeKey = new Map<string, number[]>();
   const triNormals: Pt[] = [];
   const triCentroids: Pt[] = [];
   tris.forEach((tri, triIdx) => {
@@ -636,14 +642,10 @@ export function extractCoplanarFaceRegion(
     }
     triNormals.push(normalizePt(triCross(pts[0], pts[1], pts[2]), [0, 0, 1]));
     triCentroids.push(triCentroid(pts[0], pts[1], pts[2]));
-    const seen = new Set<string>();
-    for (const p of pts) {
-      const key = spatialKey(p);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const list = byVertexKey.get(key);
+    for (const key of faceEdges(pts)) {
+      const list = byEdgeKey.get(key);
       if (list) list.push(triIdx);
-      else byVertexKey.set(key, [triIdx]);
+      else byEdgeKey.set(key, [triIdx]);
     }
   });
 
@@ -657,8 +659,8 @@ export function extractCoplanarFaceRegion(
     const pts = triPoints(mesh, tris[current] as [number, number, number]);
     if (!pts) continue;
     const neighborSet = new Set<number>();
-    for (const p of pts) {
-      for (const nb of byVertexKey.get(spatialKey(p)) ?? []) neighborSet.add(nb);
+    for (const key of faceEdges(pts)) {
+      for (const nb of byEdgeKey.get(key) ?? []) neighborSet.add(nb);
     }
     for (const nb of neighborSet) {
       if (visited[nb]) continue;
@@ -841,6 +843,7 @@ export function moveSubObjectLocal(
 /** Recognize a closed envelope once, not on every pointer event. */
 export function preparePushPull(mesh: TriMeshData, sub: SubObjectSelection, extrudeWalls: boolean) {
   const resize = preparePushPullBox(mesh, sub) ?? preparePushPullPrism(mesh, sub);
+  if (!resize && !extrudeWalls && sub.kind === "face") guardExtendFans(mesh, sub);
   return resize ? { verified: true, evaluate: resize } : {
     verified: false,
     evaluate: (distance: number) => pushPullRegion(mesh, sub, distance, extrudeWalls),
@@ -852,6 +855,50 @@ export function pushPullFaceLocal(
 ): TriMeshData {
   if (!Number.isFinite(distance) || distance === 0) return cloneMesh(mesh);
   return preparePushPull(mesh, sub, extrudeWalls).evaluate(distance);
+}
+
+// Extend moves all coincident render vertices, not just the selected indices.
+// Every moved vertex must have one connected fan of incident triangles.
+function guardExtendFans(mesh: TriMeshData, sub: SubObjectSelection) {
+  const selected = selectionVertexKeys(mesh, sub);
+  // moveSubObjectLocal uses rounded coordinates. Refuse an ambiguous weld.
+  const exact = new Map<string,string>();
+  for (const p of mesh.positions) {
+    const k = spatialKey(p);
+    if (!selected.has(k)) continue;
+    const value = p.join(",");
+    if (exact.has(k) && exact.get(k) !== value) throw new Error("Cannot extend across a small gap.");
+    exact.set(k,value);
+  }
+  const fans = new Map<string, Map<string, string[]>>();
+  for (const tri of getTriangles(mesh)) {
+    const pts = triPoints(mesh, tri);
+    if (!pts) continue;
+    const keys = pts.map(spatialKey);
+    for (let i=0; i<3; i++) {
+      const k = keys[i];
+      if (!selected.has(k)) continue;
+      let fan = fans.get(k);
+      if (!fan) fans.set(k, fan = new Map());
+      const a = pts[(i+1)%3].join(","), b = pts[(i+2)%3].join(",");
+      for (const [from,to] of [[a,b],[b,a]]) {
+        const list = fan.get(from);
+        if (list) list.push(to);
+        else fan.set(from,[to]);
+      }
+    }
+  }
+  for (const fan of fans.values()) {
+    const stack = [fan.keys().next().value!];
+    while (stack.length) {
+      const k = stack.pop()!;
+      const neighbors = fan.get(k);
+      if (!neighbors) continue;
+      fan.delete(k);
+      for (const n of neighbors) stack.push(n);
+    }
+    if (fan.size) throw new Error("Cannot extend across a point contact. Separate the touching panels first.");
+  }
 }
 
 /** General mesh behavior is not an envelope proof. Keep the folded-rim guard. */
