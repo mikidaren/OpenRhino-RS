@@ -181,3 +181,26 @@ it("Cut never publishes a previous drag after cancellation, selection change or 
   slot.confirm(ticket);
   expect(wall.commit).not.toHaveBeenCalled();
 });
+
+it.each([0,.2])("Cut reuses only the ghost for side %s; release independently rebuilds the confirmed wall",side=>{
+  const {arm,slot,wall,screen,state}=cutFixture();
+  for (const p of state.curves[0].points) p.x=side;
+  const sign=side===0 ? 1 : -1;
+  const drag=arm()!.begin()!;
+  expect(drag.sample(.2*sign)).toBe(true);
+  const ghost=screen()!.dragMeshes![0];
+  expect(drag.sample(.3*sign)).toBe(true);
+  for (const d of [0,.19999999999999998,-.2,Infinity,NaN]) {
+    expect(drag.sample(d*sign)).toBe(false);
+    expect(screen()).toBeNull();
+    expect(drag.sample(.2*sign)).toBe(true);
+    expect(screen()!.dragMeshes![0]).toBe(ghost);
+  }
+  drag.release(.25*sign);
+  const {ticket,candidate}=screen()!;
+  const replacement=candidate!.patch.sceneMeshes[0];
+  expect(replacement).not.toBe(ghost);
+  expect(replacement).toEqual(ghost);
+  slot.confirm(ticket);
+  expect(wall.commit.mock.calls[0][0].sceneMeshes[0]).toBe(replacement);
+});
