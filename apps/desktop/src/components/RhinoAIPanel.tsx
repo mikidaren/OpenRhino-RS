@@ -1323,6 +1323,8 @@ export function RhinoAIPanel({
                   {outline ? (
                     <>
                       <strong>{Number(outline.area.toPrecision(10))} m² · Z {Number(outline.z.toPrecision(10))} m</strong>
+                      <div>{zh ? "周长" : "Perimeter"} {Number(outline.perimeter.toPrecision(10))} m</div>
+                      <div>{zh ? "世界坐标跨度" : "World spans"} X {Number(outline.spanX.toPrecision(10))} m · Y {Number(outline.spanY.toPrecision(10))} m</div>
                       <div>{zh ? "按所选折线围合范围计算，未扣洞口，非建筑面积。"
                         : "Enclosed polygon only. No holes deducted. Not gross floor area."}</div>
                     </>

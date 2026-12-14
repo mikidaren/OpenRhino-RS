@@ -368,13 +368,26 @@ export interface CadSceneImportResult {
  * ============================================================ */
 
 function tokenizeDxf(dxfText: string): Token[] {
-  const lines = String(dxfText ?? "").split(/\r\n|\n|\r/);
+  // Consume code/value pairs without materializing two strings per token
+  // in a file-sized split array. A trailing newline still yields an empty line.
+  const text = String(dxfText ?? "");
+  let cursor = 0;
+  function readLine(): string {
+    const start = cursor;
+    while (cursor < text.length && text[cursor] !== "\n" && text[cursor] !== "\r") cursor++;
+    const line = text.slice(start, cursor);
+    const crlf = text[cursor] === "\r" && text[cursor + 1] === "\n";
+    cursor += crlf ? 2 : 1;
+    return line;
+  }
+
   const tokens: Token[] = [];
   let inMtext = false;
-  for (let i = 0; i + 1 < lines.length; i += 2) {
-    const code = parseInt(lines[i].trim(), 10);
+  while (cursor < text.length) {
+    const code = parseInt(readLine().trim(), 10);
+    if (cursor > text.length) break; // unpaired code at EOF
+    const raw = readLine();
     if (!Number.isFinite(code)) continue;
-    const raw = lines[i + 1];
     if (code === 0) inMtext = raw.trim().toUpperCase() === "MTEXT";
     // Spaces at chunk boundaries belong to the text, not the DXF record.
     tokens.push({ code, value: inMtext && (code === 3 || code === 1) ? raw : raw.trim() });
