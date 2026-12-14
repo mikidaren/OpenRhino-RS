@@ -4,6 +4,7 @@ import { Check, ChevronDown, ChevronUp, History, Terminal, Trash2, X } from "luc
 import { ImportWarnings } from "./ImportWarnings";
 import type { CommandLogEntry, InteractiveSessionState } from "../types/blueprint";
 import {
+  findCommandSpec,
   formatCommandOptions,
   suggestCommands,
 } from "../rhino/commands";
@@ -313,14 +314,11 @@ export default function CommandBar({
       onRepeatLast();
       return;
     }
-    if (showSuggestions) {
-      const picked = suggestions[safeHighlight >= 0 ? safeHighlight : 0];
-      if (picked) {
-        run(picked.name);
-        return;
-      }
-    }
-    run(text);
+    // A ghost completion is not a selection. Only arrow navigation
+    // overrides the typed command; exact aliases still run canonically.
+    const picked = showSuggestions && safeHighlight >= 0 ? suggestions[safeHighlight] : undefined;
+    const exact = showSuggestions ? findCommandSpec(text, customAliases) : null;
+    run(picked?.name ?? exact?.name ?? text);
   };
 
   const handleEscape = () => {
@@ -367,40 +365,7 @@ export default function CommandBar({
       }
       return;
     }
-    if (activePrompt) {
-      const text = value.trim();
-      if (!text) {
-        void onAcceptPrompt();
-        return;
-      }
-      const kv = parseKeyValue(text);
-      if (kv && kv.key) {
-        onUpdatePromptOption(kv.key, kv.value);
-        setValue("");
-        return;
-      }
-      if (editingKey) {
-        onUpdatePromptOption(editingKey, text);
-        setEditingKey(null);
-        setValue("");
-        return;
-      }
-      run(text);
-      return;
-    }
-    const text = value.trim();
-    if (!text) {
-      onRepeatLast();
-      return;
-    }
-    if (showSuggestions) {
-      const picked = suggestions[safeHighlight >= 0 ? safeHighlight : 0];
-      if (picked) {
-        run(picked.name);
-        return;
-      }
-    }
-    run(text);
+    submitCurrent();
   };
 
   // Rhino 9 Tab ergonomics: Tab on an empty idle command line toggles
@@ -928,10 +893,9 @@ export default function CommandBar({
                   key={spec.name}
                   type="button"
                   role="option"
-                  aria-selected={i === safeHighlight || (safeHighlight < 0 && i === 0)}
-                  className={`command-suggest-item${i === safeHighlight || (safeHighlight < 0 && i === 0) ? " is-highlighted" : ""}`}
+                  aria-selected={i === safeHighlight}
+                  className={`command-suggest-item${i === safeHighlight ? " is-highlighted" : ""}`}
                   disabled={disabled}
-                  onMouseEnter={() => setHighlight(i)}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     run(spec.name);
