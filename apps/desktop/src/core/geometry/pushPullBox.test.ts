@@ -28,9 +28,11 @@ it.each([0, 2, 4, 6, 8, 10])("moves all corner copies on one complete Box face (
 
 it("resizes a rotated box in its own frame and can repeat without adding seams", () => {
   const source = box();
-  const turn = ([x,y,z]: Pt): Pt => rotateZVector([x,0.8*y-0.6*z,0.6*y+0.8*z], 0.45);
+  const turn = ([x,y,z]: Pt): Pt => rotateZVector([x,0.8*y-0.6*z,0.6*y+0.8*z], 0.06);
   for (const key of ["positions","edges","normals"] as const) source[key] = source[key].map(turn);
-  const first = pushPullFaceLocal(source, extractCoplanarFaceRegion(source, 10)!, -1.5);
+  const face = extractCoplanarFaceRegion(source, 10)!;
+  expect(() => pushPullFaceLocal(source, face, -10)).toThrow(/opposite/);
+  const first = pushPullFaceLocal(source, face, -1.5);
   const next = pushPullFaceLocal(first, extractCoplanarFaceRegion(first, 10)!, 0.5, false);
   expect(next.indices).toEqual(source.indices);
   expect(computeMeshStats(next).volume).toBeCloseTo(9*8*6, 8);

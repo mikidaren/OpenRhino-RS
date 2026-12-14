@@ -37,8 +37,11 @@ export function pushPullBox(mesh: TriMeshData, sub: SubObjectSelection, distance
   if (k === undefined) throw invalid();
   const side = corners[0][k];
   const normal = scalePt(frame[k], side === box.hi[k] ? 1 : -1);
-  if (dotPt(normal,sub.normal) < 1 - 1e-9) throw invalid();
-  if (distance <= -(box.hi[k]-box.lo[k])) throw new Error("Distance reaches or crosses the opposite Box face.");
+  if (!(dotPt(normal,sub.normal) >= 1 - 1e-9)) throw invalid();
+  // A rotation can add a few ulps to the measured span. Never leave a
+  // numerical sliver when the requested distance reaches the opposite face.
+  const span = box.hi[k] - box.lo[k];
+  if (span + distance <= span * 1e-12) throw new Error("Distance reaches or crosses the opposite Box face.");
 
   const moving = new Set(positions.filter((_,i) => local[i][k] === side).map(p => p.join()));
   const delta = scalePt(normal,distance);
