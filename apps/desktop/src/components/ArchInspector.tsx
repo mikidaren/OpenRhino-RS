@@ -9,6 +9,7 @@
 // - Opt-in BIM mode ON: reveals BIM Category, custom Levels (with an inline
 //   "+ Add Level" button), Mark, comments and the Building Schedule.
 
+import { lockFacePlane } from "../rhino/facePlane";
 import { scheduleVolume, volumeDisplay } from "./scheduleVolume";
 import type { SubDCage } from "../core/geometry/subd";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -59,6 +60,7 @@ export interface ArchInspectorProps {
   selectedMeshes: TriMeshData[];
   allMeshes: TriMeshData[];
   subObject: SubObjectSelection | null;
+  allowFacePolyline?: boolean;
   archPropsMap: Record<string, ArchObjectProps>;
   levels: import("../types/blueprint").ArchLevelDef[];
   layers: { name: string; color: string; visible: boolean; locked: boolean }[];
@@ -558,6 +560,13 @@ export default function ArchInspector(props: ArchInspectorProps) {
     return names;
   }, [layers, primary]);
 
+  // Only a button eligibility check. Dispatch reacquires both the live
+  // edit ticket and its plane; the inspector never owns either one.
+  const drawableFace = useMemo(() => {
+    if (!props.allowFacePolyline || !subObject) return false;
+    const source = allMeshes.find(m => m.id === subObject.meshId);
+    return !!source && !!lockFacePlane(source,subObject,()=>true);
+  }, [props.allowFacePolyline,subObject,allMeshes]);
   const subKindLabel = subObject
     ? (subObject.kind === "face" ? tr("arch.subFace", "Face") : subObject.kind === "edge" ? tr("arch.subEdge", "Edge") : tr("arch.subVertex", "Vertex"))
     : "";
@@ -662,7 +671,7 @@ export default function ArchInspector(props: ArchInspectorProps) {
             <span>{subObject.triangleIndices.length}</span>
           </div>
 
-          {subObject.kind === "face" && !subObject.controlComponent && subObject.triangleIndices.length === 2 && (
+          {drawableFace && (
             <button type="button" style={{ ...S.btn, marginTop: "8px" }}
               title="Polyline OnFace" onClick={() => onRunCommand("Polyline OnFace")}>
               {L("Draw polyline on face","在面上画折线")}
