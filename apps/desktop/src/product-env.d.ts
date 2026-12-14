@@ -4,6 +4,7 @@ declare module "*.md?raw" {
 }
 
 interface ImportMetaEnv {
+  readonly VITE_WALL_CUT?: string;
   readonly BASE_URL: string;
   readonly VITE_COMMUNITY_DWG_LINES?: string;
 }

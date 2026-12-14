@@ -8,10 +8,10 @@ export type WallHost = {
   commit: (patch:{sceneMeshes:TriMeshData[]; selectedMeshIds:string[]; selectedCurveIds:string[]}) => void;
 };
 
-function pair(s: ExactScope) {
-  const [id] = s.selection, [curveId] = s.curveSelection;
+export function wallPair(s: ExactScope, sweptId?:string) {
+  const id = sweptId ?? s.selection[0], [curveId] = s.curveSelection;
   if (s.registry || s.busy || s.mixed || s.extras || s.face || !id || !curveId || id === curveId ||
-      s.selection.length !== 1 || s.curveSelection.length !== 1 ||
+      s.selection.length !== (sweptId === undefined ? 1 : 0) || s.curveSelection.length !== 1 ||
       s.locked.includes(id) || s.hidden.includes(id) || s.deleted.includes(id) ||
       s.lockedCurves.includes(curveId) || s.hiddenCurves.includes(curveId)) return null;
 
@@ -30,7 +30,7 @@ export function previewWallHole(slot: ReturnType<typeof previewSlot>, read: () =
     host: WallHost, log: (kind:"error"|"result", message:string) => void) {
   const initial = read();
   const {session, revision, meshes, curves, selection, curveSelection} = initial;
-  const start = !host.busy() && pair(initial);
+  const start = !host.busy() && wallPair(initial);
   const replacement = start && boxWallOpening(start.wall, start.profile);
   if (!start || !replacement) return log("error", host.zh
     ? "MakeHole：仅支持普通场景。请仅预选同层可编辑轴对齐薄墙和墙面内的闭合矩形，不能贴边。"
@@ -41,12 +41,17 @@ export function previewWallHole(slot: ReturnType<typeof previewSlot>, read: () =
     if (host.busy() || session !== s.session || revision !== s.revision ||
         selection !== s.selection || curveSelection !== s.curveSelection ||
         meshes !== s.meshes || curves !== s.curves) return false;
-    const live = pair(s);
+    const live = wallPair(s);
     return live?.wall === start.wall && live.profile === start.profile;
   };
   const patch = {sceneMeshes:meshes.map(m => m === start.wall ? replacement : m),
     selectedMeshIds:[replacement.id], selectedCurveIds:[]};
   const request = slot.start(current, () => {}, "preview", "MakeHole");
+  presentWallHole(request,host,log,patch);
+}
+
+export function presentWallHole(request: ReturnType<ReturnType<typeof previewSlot>["start"]>, host:WallHost,
+    log:(kind:"error"|"result", message:string)=>void, patch:Parameters<WallHost["commit"]>[0]) {
   request.ready({
     message:host.zh ? "MakeHole · 网格矩形贯通窗，保留轮廓" : "MakeHole · rectangular mesh through-opening, keep outline",
     patch,

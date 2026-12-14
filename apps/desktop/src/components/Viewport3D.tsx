@@ -210,6 +210,7 @@ export { isSupportedCadFilename } from "../viewport/studioEnv";
 /* Contract props (rhino-ui-contract.md section 6)                     */
 /* ------------------------------------------------------------------ */
 export interface Viewport3DProps {
+  wallCut?: import("../app/rhino/wallCut").WallCut;
   result: EvaluationResult | null;
   // Exact authored array only in documents free of block, group, history and SubD owners.
   exactOrigins?: ReadonlyMap<string,[number,number,number]>;
@@ -390,6 +391,7 @@ export default function Viewport3D({
   onGumballModeChange,
   onGumballExtrude,
   language = "en",
+  wallCut,
   interactiveSession = null,
   interactivePreview = null,
   onViewportPickPoint,
@@ -528,6 +530,8 @@ export default function Viewport3D({
   const [cadDragOver, setCadDragOver] = useState(false);
   const [activePane, setActivePane] = useState<CameraPreset>(cameraPreset);
   const [marquee, setMarquee] = useState<MarqueeState | null>(null);
+  const [cutStatus,setCutStatus] = useState<{distance:number;ready:boolean}|null>(null);
+  const [cutHover,setCutHover] = useState(false);
   const [gumballDraggingUi, setGumballDraggingUi] = useState(false);
   const [gumballCopyUi, setGumballCopyUi] = useState(false);
   /* Wave P-4H2: game-style graphics quality (LOD / DRS / clouds / shadows). */
@@ -2532,6 +2536,12 @@ export default function Viewport3D({
       toNdc: (cx, cy) => ndcForClient(cx, cy, activePaneRef.current),
       getCamera: () => panesRef.current.get(activePaneRef.current)?.camera ?? null,
       isCopy: () => gumballCopyRef.current,
+      onHoverChange:handle=>setCutHover(handle?.kind==="cut"),
+      onCutChange:state=>{
+        gumballDraggingRef.current=!!state;
+        updateControlsEnabled();
+        setCutStatus(state);
+      },
       onDragStart: (handle, ctrlDown) => startGumballDrag(handle, ctrlDown),
       onPreview: (handle) => {
         if (handle.kind === "extrude") return;
@@ -3695,6 +3705,7 @@ export default function Viewport3D({
       return;
     }
     if (g.dragging || gumballDraggingRef.current) return;
+    g.setCut(undefined);
 
     if (gumballResetVersionRef.current !== gumballSettings.resetVersion) {
       gumballResetVersionRef.current = gumballSettings.resetVersion;
@@ -3813,6 +3824,8 @@ export default function Viewport3D({
       }
       pivot.updateMatrixWorld(true);
       canExtrude = pickedCurves.length > 0 || planarFound;
+      if (wallCut && !customGumballPivotRef.current && gumballSettings.space === "world" &&
+          !picked.length && pickedCurves.length === 1 && pickedCurves[0].id === wallCut.id) g.setCut(wallCut);
     }
     g.setCanExtrude(canExtrude);
     g.setEnabled(true);
@@ -3840,6 +3853,7 @@ export default function Viewport3D({
     sceneLights,
     annotations,
     blockAxisDeg,
+    wallCut,
     gumballSettings.space,
     gumballSettings.angleSnap,
     gumballSettings.resetVersion,
@@ -4465,6 +4479,9 @@ export default function Viewport3D({
         return;
       }
       const isAlt = e.key === "Alt" || e.code === "AltLeft" || e.code === "AltRight";
+      if (gumballRef.current?.cutting && (isAlt || e.key === "Control" || e.key === "Meta")) {
+        e.preventDefault(); cancelHandleDrag(); return;
+      }
       if (isAlt) {
         altKeyHeldRef.current = true;
         if (gumballDraggingRef.current) {
@@ -5480,6 +5497,11 @@ export default function Viewport3D({
           </button>
         </div>
       )}
+
+      {(cutHover || cutStatus) && <div className="vp-chip" style={{position:"absolute",top:56,left:12,zIndex:7,pointerEvents:"none"}}>
+        {isZh ? "切割 · 沿法向拖穿墙体" : "Cut · drag through the wall"}
+        {cutStatus && (" · "+cutStatus.distance.toFixed(3)+" m"+(cutStatus.ready ? (isZh ? " · 松开预览" : " · release to review") : ""))}
+      </div>}
 
       {/* Alt/Ctrl tap/hold Copy while dragging the Gumball */}
       {gumballCopyUi && (

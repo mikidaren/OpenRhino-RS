@@ -33,5 +33,5 @@ export function useExactPreview(zh:boolean) {
     </div>
   );
   return {panel,drawing,origins:display?.candidate?.origins,preview:display?.dragMeshes ?? display?.candidate?.patch.sceneMeshes,
-    beginNormal:slot.beginNormal,active:!!display && !display.dragMeshes,dispatch:slot.dispatch,cancel:slot.cancel};
+    wallCut:slot.wallCut,beginNormal:slot.beginNormal,active:!!display && !display.dragMeshes,dispatch:slot.dispatch,cancel:slot.cancel};
 }

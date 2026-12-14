@@ -27,7 +27,8 @@ import { getGumballSettings } from "./gumballSettings";
 /*    commits. Ctrl-drag copy is preserved (read live at commit).     */
 /* ================================================================== */
 
-export type RhinoGumballHandleKind = "move" | "rotate" | "scale" | "plane" | "center" | "extrude";
+import type { WallCut } from "../app/rhino/wallCut";
+export type RhinoGumballHandleKind = "cut" | "move" | "rotate" | "scale" | "plane" | "center" | "extrude";
 
 export interface RhinoGumballHandleInfo {
   kind: RhinoGumballHandleKind;
@@ -51,6 +52,7 @@ export interface RhinoGumballDragResult {
 }
 
 export interface RhinoGumballOptions {
+  onCutChange?: (state:{distance:number;ready:boolean}|null)=>void;
   owner?:PointerOwner;
   scene: THREE.Scene;
   domElement: HTMLElement;
@@ -324,6 +326,7 @@ export function buildGumballNumericTransform(
       distance: 0,
     };
   }
+  if (handle.kind === "cut") return null;
   /* extrude */
   return {
     kind: "extrude",
@@ -372,6 +375,7 @@ const EXTRUDE_DOT_R = 0.042;
 const HOVER_TINT = new THREE.Color(0xffffff);
 
 interface DragState {
+  cut?: ReturnType<WallCut["begin"]>;
   handle: RhinoGumballHandleInfo;
   camera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
   axisWorld: THREE.Vector3;
@@ -430,6 +434,28 @@ export class RhinoGumball {
   private readonly hitTargets: THREE.Mesh[] = [];
   private readonly handleVisuals = new Map<string, HandleVisual[]>();
   private readonly centerBillboard = new THREE.Group();
+  private cut?: WallCut;
+  private cutBillboard?: THREE.Group;
+  private cutProxy?: THREE.Mesh;
+  get cutting() { return !!this.drag?.cut; }
+
+  // Separate hit target beyond the translation arrow. It is never a move,
+  // extrusion or scale handle, including click-without-drag and Alt.
+  setCut(cut?:WallCut) {
+    this.cut = cut;
+    if (!cut || this.cutBillboard) return;
+    const billboard = this.cutBillboard = new THREE.Group();
+    billboard.name = "WallCut";
+    const diamond = new THREE.Mesh(new THREE.PlaneGeometry(.185,.185), matBasic(0xe82066));
+    diamond.rotation.z = Math.PI/4;
+    const minus = new THREE.Mesh(new THREE.PlaneGeometry(.13,.033), matBasic(0xffffff));
+    minus.position.z=.003;
+    minus.renderOrder=diamond.renderOrder+1;
+    this.cutProxy = new THREE.Mesh(new THREE.SphereGeometry(.13,10,8),matProxy());
+    billboard.add(diamond,minus,this.cutProxy);
+    this.root.add(billboard);
+    this.hitTargets.push(this.cutProxy);
+  }
   private readonly extrudeGroup = new THREE.Group();
   private readonly extrudeBillboard = new THREE.Group();
   private readonly owner:PointerOwner;
@@ -528,6 +554,19 @@ export class RhinoGumball {
     this._q1.copy(this.root.quaternion).invert();
     this.centerBillboard.quaternion.copy(this._q1).multiply(camera.quaternion);
     this.extrudeBillboard.quaternion.copy(this._q1).multiply(camera.quaternion);
+    if (this.cutBillboard && this.cutProxy) {
+      const cut = this.cut;
+      const visible = !!cut && camera instanceof THREE.PerspectiveCamera &&
+        Math.abs(view.getComponent(cut.axis)) < .85;
+      this.cutBillboard.visible = visible;
+      this.cutProxy.layers.mask = visible ? 1 : 0;
+      if (cut && visible) {
+        const axis = cut.axis === 0 ? GB_X : GB_Y;
+        this.cutBillboard.position.copy(axis).multiplyScalar(1.5);
+        this.cutBillboard.quaternion.copy(this.centerBillboard.quaternion);
+        this.cutProxy.userData.rhinoHandle = {kind:"cut",axisIndex:cut.axis,axisLocal:axis};
+      }
+    }
     // Each pane renders immediately after rebasing. WebGLRenderer already
     // propagates the entire scene before projection. Raycasts can run between
     // renders and must see this pane's transform synchronously.
@@ -908,6 +947,10 @@ export class RhinoGumball {
       }
     }
     if(!this.owner.begin("dragging",e.pointerId))return false;
+    if (handle.kind === "cut") {
+      drag.cut = this.cut?.begin();
+      if (!drag.cut) { this.owner.cancel("gumball"); return false; }
+    }
     this.drag = drag;
     this.opts.domElement.style.cursor = "grabbing";
     return true;
@@ -918,6 +961,11 @@ export class RhinoGumball {
     if (e.button !== 0 || (e.shiftKey && (e.ctrlKey || e.metaKey))) return;
     const handle = this.pick(e.clientX, e.clientY);
     if (!handle) return;
+    if (handle.kind === "cut") {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+    }
     if (!this.beginDrag(handle, e)) return;
     e.preventDefault();
     /* Registered before OrbitControls → we win the target-phase order:
@@ -926,7 +974,8 @@ export class RhinoGumball {
     window.addEventListener("pointermove", this.onDragPointerMove);
     window.addEventListener("pointerup", this.onDragPointerUp);
     window.addEventListener("pointercancel", this.onDragPointerUp);
-    this.opts.onDragStart?.(handle, e.altKey || e.ctrlKey);
+    if (handle.kind === "cut") this.opts.onCutChange?.({distance:0,ready:false});
+    else this.opts.onDragStart?.(handle, e.altKey || e.ctrlKey);
   };
 
   private onHoverPointerMove = (e: PointerEvent): void => {
@@ -940,11 +989,18 @@ export class RhinoGumball {
   private onDragPointerMove = (e: PointerEvent): void => {
     const drag = this.drag;
     if (!drag || !this.owner.owns("gumball",e.pointerId)) return;
+    if (drag.cut && (e.altKey || e.ctrlKey || e.metaKey || !this.enabled)) { this.cancelDrag(); return; }
     const ndc = this.opts.toNdc(e.clientX, e.clientY);
-    if (!ndc) return;
+    if (!ndc) { if (drag.cut) this.cancelDrag(); return; }
     this.raycaster.setFromCamera(ndc, drag.camera);
     const hit = this.raycaster.ray.intersectPlane(drag.plane, this._v3);
-    if (!hit) return;
+    if (!hit) { if (drag.cut) this.cancelDrag(); return; }
+    if (drag.cut) {
+      const distance = this._v1.copy(hit).sub(drag.startPos).dot(drag.axisWorld)-drag.startParam;
+      drag.distance = distance;
+      this.opts.onCutChange?.({distance,ready:drag.cut.sample(distance)});
+      return;
+    }
     const kind = drag.handle.kind;
     if (kind === "move") {
       const s = this._v1.copy(hit).sub(drag.startPos).dot(drag.axisWorld);
@@ -1013,6 +1069,8 @@ export class RhinoGumball {
   private onDragPointerUp = (e: PointerEvent): void => {
     const drag = this.drag;
     if (!drag) return;
+    // Re-solve at the actual release coordinate; a last-good move is not authority.
+    if (drag.cut && e.type === "pointerup") this.onDragPointerMove(e);
     if (!this.owner.end("gumball",e.pointerId)) return;
     if (e.type === "pointercancel") {
       this.cancelDrag();
@@ -1040,6 +1098,12 @@ export class RhinoGumball {
     this.opts.domElement.style.cursor = "";
     this.hoverKey = "";
     this.setHover(null);
+    if (drag.cut) {
+      this.opts.onCutChange?.(null);
+      if (cancel || isClick || this.opts.isCopy()) drag.cut.cancel();
+      else drag.cut.release(drag.distance);
+      return;
+    }
     if (cancel) {
       this.opts.pivot.position.copy(drag.startPos);
       this.opts.pivot.quaternion.copy(drag.startQuat);

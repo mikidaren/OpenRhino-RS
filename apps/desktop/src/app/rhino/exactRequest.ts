@@ -11,6 +11,7 @@ import type { CurveData, RhinoOptionsState, SubObjectSelection, TriMeshData } fr
 import type { DocSnapshot, LayerState } from "../types";
 import { uid } from "../sceneHelpers";
 import type { ExactDocumentRegistry } from "./exactDocument";
+import { prepareWallCut } from "./wallCut";
 import { previewWallHole, type WallHost } from "./wallHole";
 import { exactTargets } from "./exactTargets";
 
@@ -397,6 +398,9 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
     if (__CANONICAL_KERNEL__ && /^exactsplitthickness$/i.test(token)) return split(text,host);
     if (/^exact(box|move|resize|extrude)$/i.test(token)) return run(text,token,host);
   }
-  return {dispatch,beginNormal,confirm:slot.confirm,cancel:slot.cancel,invalidate(){slot.invalidate();runtime?.invalidate();},
+  function wallCut(read:Host["read"],wall:WallHost,log:Host["log"]) {
+    return prepareWallCut(slot,read,wall,log);
+  }
+  return {dispatch,beginNormal,wallCut,confirm:slot.confirm,cancel:slot.cancel,invalidate(){slot.invalidate();runtime?.invalidate();},
     dispose(){slot.cancel();runtime?.dispose();}};
 }
