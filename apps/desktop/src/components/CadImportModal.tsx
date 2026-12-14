@@ -288,7 +288,8 @@ export function CadImportModal({
   const largeCoordinates = !!parsedDoc && (unitScaleOverride === undefined
     ? parsedDoc.bounds.isGeoreferenced : largeCadCoordinates(parsedDoc.bounds, unitScaleOverride));
   const centerToOrigin = centerChoice ?? largeCoordinates;
-  const cannotImport = needsUnit || selectionStats.selected === 0;
+  const noModel = parsedDoc?.skippedPaperSpace && parsedDoc.entityCount === 0;
+  const cannotImport = needsUnit || selectionStats.selected === 0 || !!noModel;
   const handleConfirm = () => {
     if (cannotImport) return;
     onConfirm({
@@ -335,7 +336,7 @@ export function CadImportModal({
           </div>
 
           {/* Show current settings, not just the initial suggestions. */}
-          {(largeCoordinates || needsUnit || hasInserts) && (
+          {(largeCoordinates || needsUnit || hasInserts || parsedDoc.skippedPaperSpace) && (
             <div
               style={{
                 display: "flex",
@@ -358,6 +359,10 @@ export function CadImportModal({
                     ? (isZh ? "坐标较大，导入时将归零到原点。" : "Large coordinates. Center to Origin is on.")
                     : (isZh ? "坐标较大，已关闭归零，图形可能远离原点。" : "Center to Origin is off. Objects may be far from the origin.")}</div>
                 )}
+                {parsedDoc.skippedPaperSpace && <div>
+                  {isZh ? "已跳过布局图纸空间的图元，仅导入模型空间。" : "Paper space entities skipped. Only model space is imported."}
+                  {noModel && (isZh ? "没有可导入的模型图元。" : " No importable model entities found.")}
+                </div>}
                 {hasInserts && <div>{blockNotice}</div>}
                 {needsUnit && (
                   <div>{isZh

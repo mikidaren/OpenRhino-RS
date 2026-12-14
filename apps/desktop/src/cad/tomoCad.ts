@@ -346,6 +346,7 @@ export interface CadParsedDocument {
   unitLabel: string;
   layers: CadLayerSummary[];
   blocksCount: number;
+  skippedPaperSpace?: boolean;
   entityCount: number;
   entityBreakdown: Record<string, number>;
   bounds: CadBounds;
@@ -1058,6 +1059,18 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
   // INSERT entities stay in the document (blockName/insertion/scale/rotation);
   // block contents are expanded later by cadDocumentToScene.
   const groups = splitByCode0(entitiesSection);
+  // DXF common group 67: only explicit 1 denotes paper space. Do not
+  // infer from layout names (410) or filter the shared BLOCKS definitions.
+  // Keep legacy POLYLINE vertices with their header; parseEntityGroups
+  // ignores orphan vertices and SEQEND when the header was skipped.
+  let kept = 0;
+  for (const group of groups) {
+    if (group.name !== "VERTEX" && group.name !== "SEQEND" &&
+        Number(group.tokens.find(t => t.code === 67)?.value) === 1) continue;
+    groups[kept++] = group;
+  }
+  const skippedPaperSpace = kept < groups.length;
+  groups.length = kept;
   const entities = parseEntityGroups(groups);
   // Source evidence must not inherit a guessed/conversion unit from the scene.
   const unit = /^\d+$/.test(sourceUnits) ? insunitsLabel(insunits) : "Unitless";
@@ -1156,6 +1169,7 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
     unitLabel: insunitsLabel(insunits),
     layers: Array.from(layerMap.values()),
     blocksCount: Object.keys(blocks).length,
+    ...(skippedPaperSpace ? { skippedPaperSpace } : {}),
     entityCount: entities.length,
     entityBreakdown,
     bounds,
