@@ -100,7 +100,8 @@ function prepare(text:string, op:string, host:Host) {
   const {registry,meshes,selection,curveSelection,face,pick,session,revision,mode}=start;
   const move=op==="exactmove", resize=op==="exactresize", extrude=op==="exactextrude";
   const preview=(move || resize) && /\s+preview$/i.test(text);
-  const count=/\s+holes$/i.test(text) ? 3 : /\s+hole$/i.test(text) ? 2 : 1;
+  const pair=extrude && /\s+pair$/i.test(text);
+  const count=/\s+holes$/i.test(text) ? 3 : pair || /\s+hole$/i.test(text) ? 2 : 1;
   const usePlane=extrude && /\scplane(?:\s|$)/i.test(text);
   const cplane=usePlane ? start.cplane : undefined;
   const profiles=extrude ? start.curves.slice(0,count) : [];
@@ -118,7 +119,8 @@ function prepare(text:string, op:string, host:Host) {
         !s.layers.some(l=>l.name===layer && !l.layerLocked && !l.layerHidden)) return false;
     if (owner && (s.locked.includes(owner.shellId) || s.hidden.includes(owner.shellId) ||
         s.deleted.includes(owner.shellId))) return false;
-    if (usePlane && (!cplane || s.cplane!==cplane || s.face || s.mixed ||
+    if (usePlane && (!cplane || s.cplane!==cplane)) return false;
+    if ((usePlane || pair) && (s.face || s.mixed ||
         new Set(profiles.map(c=>c.id)).size!==count)) return false;
     if (extrude) return !s.extras && !s.selection.length && profiles.length===count &&
       s.curves.length===count && s.curveSelection===curveSelection && profiles.every((curve,i)=>!!curve.id &&
@@ -136,6 +138,7 @@ function prepare(text:string, op:string, host:Host) {
       throw Error("Unlock and show the solid before editing.");
     if (move) throw Error(moveUsage);
     if (resize) throw Error("Ctrl+Shift+click a visible unlocked exact face → ExactResize 1 Preview (m)");
+    if(pair) throw Error("ExactExtrude 3 Pair (m): select only two closed XY polylines on one visible unlocked layer.");
     if(usePlane) throw Error("ExactExtrude 0.2 CPlane [Hole|Holes] (m): select only closed polylines on one unlocked, visible layer.");
     if(extrude && /\sfront\s+hole$/i.test(text)) throw Error("Select two closed Front polylines on one unlocked layer → ExactExtrude 0.2 Front Hole (m)");
     if (extrude) throw Error(count===3 ? "Select three closed XY polylines on one unlocked layer → ExactExtrude 0.2 Holes (m)" :
@@ -143,7 +146,7 @@ function prepare(text:string, op:string, host:Host) {
       "Select one closed XY polyline on an unlocked layer → ExactExtrude 3 (m)");
     throw Error("Use an empty scene and an unlocked layer without a selection.");
   }
-  return {targets,owner,face,profiles,cplane,layer,move,preview,extrude,current:()=>eligible(host.read())};
+  return {targets,owner,face,profiles,cplane,layer,move,preview,extrude,pair,current:()=>eligible(host.read())};
 }
 
 // The arrow samples only a distance. On release use the same lease and
@@ -248,6 +251,14 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
       }
       const solve=await load();
       if (!request.live()) {request.dismiss(); return;}
+      if(plan.pair) {
+        const {solveExactPair}=await import("./exactPair");
+        const pair=await solveExactPair(command,profiles,layer,request.live,solve);
+        if(!pair || !request.live()){request.dismiss();return;}
+        request.ready({message:"Rust B-Rep · Pair: 2 independent solids",
+          patch:{...pair,sceneCurves:[],selectedMeshIds:[],selectedCurveIds:[]}});
+        return;
+      }
       const result=await solve(command,layer,uid("body"),owner,face,request.live,profiles,cplane);
       if (!request.live()) {request.dismiss(); return;}
       const staged=targets.stage(result);
