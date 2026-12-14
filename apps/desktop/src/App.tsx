@@ -11141,7 +11141,15 @@ export default function App() {
     [rhinoAIOpen,readAiMove]);
 
   const startBlockGumball = useCallback((ids:string[])=>{
-    if(!blockInstancesRef.current.length) return;
+    // Loose-object transforms resolve IDs at release. A reopened file can
+    // contain those same IDs; never authorize a drag against its new owners.
+    const {session,revision}=documentStore;
+    const loose=():false|undefined=>{
+      if(documentStore.session===session && documentStore.revision===revision) return;
+      log("error",lang==="zh-CN" ? "文档已变更，已取消操作轴变换。" : "Gumball cancelled: document changed.");
+      return false; // restore preview; undefined alone continues ordinary dispatch
+    };
+    if(!blockInstancesRef.current.length) return loose;
     const context=()=>({
       session:documentStore.session, revision:documentStore.revision,
       scene:{blocks:blocksRef.current, blockInstances:blockInstancesRef.current,
@@ -11150,7 +11158,7 @@ export default function App() {
         ...deletedMeshIdsRef.current,...subdCagesRef.current.keys()]),
     });
     const selection=()=>[...selectedMeshIdsRef.current,...selectedCurveIdsRef.current];
-    if (![...ids,...selection()].some(id=>blockObjectMapRef.current.has(id))) return;
+    if (![...ids,...selection()].some(id=>blockObjectMapRef.current.has(id))) return loose;
     const start=context();
     const guard=(finish?: (delta:GumballTransformDelta)=>boolean|undefined)=>guardBlockCopy(
       ids,start,()=>groupEditCtxRef.current ? null : {...context(),ids:selection()},finish,()=>log("error",lang==="zh-CN"
@@ -11177,7 +11185,7 @@ export default function App() {
         lastCreatedIdsRef.current=[id];
         log("result","Gumball: transformed one block instance (Ctrl+Z to undo).");
       },error=>log("error","Gumball: "+error)));
-  },[commit,log,lang]);
+  },[commit,log,lang,documentStore]);
 
   const applyGumballTransform = useCallback(
     (ids: string[], delta: GumballTransformDelta) => {
