@@ -525,12 +525,13 @@ const loadRhino8Module = makeCachedLoader(() => import("./viewport/rhino8"));
 const tomo3dmLabel = "TOMO 交换格式（非 Rhino 原生 3DM） / TOMO exchange (not native Rhino 3DM)";
 
 export default function App() {
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>(readLayoutPreference);
   const [catalog, setCatalog] = useState<NodeSpec[]>([]);
   const [status, setStatus] = useState("Ready — Ctrl+B compiles the blueprint.");
   const {
     graph, graphRef, changeGraph, result, resultRef, replaceResult,
     compiling, autoEval, setAutoEval, compileGraph,
-  } = useBlueprintRuntime(setStatus);
+  } = useBlueprintRuntime(setStatus, layoutMode);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   /* Q-23B: Blueprint comment groups owned here so Grasshopper imports and
      project opens can load them into the editor; BlueprintCanvas reports
@@ -562,7 +563,6 @@ export default function App() {
     setReferenceImages(images);
   }, []);
   const [viewportLayout, setViewportLayout] = useState<ViewportLayout>("single");
-  const [layoutMode, setLayoutMode] = useState<LayoutMode>(readLayoutPreference);
   // Only explicit workspace choices persist, never automatic reveals (GH, references, projects).
   const chooseLayout = (mode: LayoutMode) => {
     setLayoutMode(mode);
@@ -4663,6 +4663,28 @@ export default function App() {
       if (!/^(?:save|saveas)$/i.test(name)) {
         if (name.toLowerCase()==="enter" && advanceEdgeFilter()) return;
         cancelEdgeFilter();
+      }
+      if (name==="Cap") {
+        const request=selectedMeshIdsRef.current.length===1 ? captureMeshTargets(readMeshScope()) : null;
+        const zh=rhinoOptionsRef.current.appearance.language==="zh-CN";
+        if (!request || parsed.rawArgs.trim()) {
+          log("error",zh ? "Cap：请只选一个未锁定、可见且无关联的独立网格，不带参数。" :
+            "Cap: preselect one visible, unlocked standalone mesh. No arguments.");
+          return;
+        }
+        try {
+          const {capAxis}=await import("./app/rhino/capAxis");
+          const live=readMeshScope();
+          if (!request.matches(live)) throw Error("Document changed. Select again.");
+          const source=request.picked[0];
+          const capped=capAxis(source);
+          commit({sceneMeshes:live.sceneMeshes.map(m=>m===source ? capped : m)});
+          log("result",zh ? "Cap：已封闭一个轴对齐的凸开口，网格通过闭壳检查。" :
+            "Cap: filled one convex axis-plane opening. Closed mesh topology verified.");
+        } catch(error) {
+          log("error","Cap: "+(error instanceof Error ? error.message : String(error)));
+        }
+        return;
       }
       if (name==="Split") {
         const request=selectedMeshIdsRef.current.length===1 ? captureMeshTargets(readMeshScope()) : null;
