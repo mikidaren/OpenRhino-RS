@@ -26,3 +26,22 @@ Web Crypto for the existing TriMesh constructor; the final mesh ID comes from
 the shell. Keep wasm-bindgen CLI and crate versions identical. Use a clean
 default Cargo target directory and stop on any failed command; missing browser,
 glue, wasm or mismatched outputs must fail the smoke.
+
+## Opt-in application bridge
+
+With the same prerequisites, run from **apps/desktop** (POSIX shell):
+
+```sh
+cargo build --manifest-path ../../tools/kernel-smoke/Cargo.toml --locked --features app --release
+node scripts/build-kernel.mjs
+node scripts/test-kernel.mjs
+VITE_PRISM_WASM=1 npm run build
+```
+
+Rebuild the generated pair after Rust changes. The explicit environment flag
+also works for dev; missing assets reject an enabled build. Without the flag
+the web bridge reports kernelUnavailable and ships no prism WASM. Tauri uses
+prism_command directly. The optional test builds the bridge entry in memory,
+checks disabled and blocked WASM, then compares concurrent worker calls to the
+native app-feature CLI. It does not run the Tauri UI. The original probe above
+uses the default features (rebuild both targets before switching probes).

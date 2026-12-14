@@ -28,7 +28,10 @@ fn edit(req: Request) -> Result<Value, PrismError> {
     }))
 }
 
-#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+#[cfg_attr(
+    all(target_arch = "wasm32", not(feature = "app")),
+    wasm_bindgen::prelude::wasm_bindgen
+)]
 pub fn evaluate(input: &str) -> String {
     // Serde also permits structs as positional arrays. Only named objects are a request.
     if !input.trim_start().starts_with('{') {
@@ -39,4 +42,10 @@ pub fn evaluate(input: &str) -> String {
         Ok(req) => edit(req).unwrap_or_else(|error| json!({"error":error})),
     }
     .to_string()
+}
+
+#[cfg(feature = "app")]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn prism_command(input: &str) -> String {
+    openrhino_nurbs::brep::prism_command_json(input)
 }
