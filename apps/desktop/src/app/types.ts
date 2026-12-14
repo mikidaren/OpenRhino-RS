@@ -31,7 +31,7 @@ export interface LayerState {
 }
 
 export interface DocSnapshot {
-  exactOwner?: import("./rhino/prismArchive").ExactOwner | null;
+  exactRegistry?: import("./rhino/exactDocument").ExactDocumentRegistry | null;
   groups?: import("../core/projectIO").OpenRhinoObjectGroup[];
   blocks?: import("../core/projectIO").OpenRhinoBlockDef[];
   blockInstances?: import("../core/projectIO").OpenRhinoBlockInstance[];

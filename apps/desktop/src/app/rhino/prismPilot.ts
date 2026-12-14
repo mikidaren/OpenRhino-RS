@@ -3,6 +3,7 @@ import { holeRequest, checkHoleMap, holeHelp } from "./prismHole";
 import { profileRequest, profileHelp, checkProfileMap } from "./prismProfile";
 import type { CurveData, TriMeshData, SubObjectSelection } from "../../types/blueprint";
 import type { ExactOwner, ExactBox } from "./prismArchive";
+import { restoreExactDocument } from "./exactDocument";
 import type { OpenRhinoProjectFile } from "../../core/projectIO";
 
 import type { Pt } from "../types";
@@ -38,12 +39,8 @@ async function solve(request:PrismRequest|PlacedPrismRequest|ProfilePrismRequest
     message:"Rust Prism · "+topology.volume+" m³ · "+(request.op==="resizeFace"?request.faceId:reply.version>=3 ? "Ctrl+Shift+click the top face → ExactResize " + (reply.version===4 ? "+0.05" : "1") + " Preview (m)" : help)};
 }
 
-export async function restoreExact(file:OpenRhinoProjectFile) {
-  const record=file.exactBodies?.[0];
-  if(!record) return null;
-  const {mesh,owner}=await solve({...record,op:"read"},file.meshes[0]!.layer);
-  file.meshes=[mesh]; // saved triangles are never the authority
-  return owner;
+export function restoreExact(file:OpenRhinoProjectFile, current:()=>boolean) {
+  return restoreExactDocument(file,(record,layer)=>solve({...record,op:"read"},layer),current);
 }
 export function pickedFaceId(owner:ExactOwner,face:SubObjectSelection|null){
   if(!face || face.kind!=="face" || face.controlComponent ||

@@ -7,6 +7,7 @@ import { copiedBlockPatch } from "./app/blockCopy";
 import { stageSeparateInsert } from "./app/memberInsert";
 import { stageBlockAppearance } from "./app/blockAppearance";
 import { stageBlockMoves } from "./app/blockMove";
+import { exactTargets, replaceExactMesh } from "./app/rhino/exactTargets";
 import { captureCadSelection, sameCadSelection } from "./app/captureCadSelection";
 import { blockObjectAxis } from "./viewport/blockObjectAxis";
 import { guardBlockCopy } from "./app/guardBlockCopy";
@@ -883,7 +884,7 @@ export default function App() {
   const namedCplanesRef = useRef<Record<string, CPlaneState>>(namedCplanes);
   namedCplanesRef.current = namedCplanes;
   const blockInstancesRef = useRef<BlockInstance[]>([]);
-  const exactOwner = useRef<import("./app/rhino/prismArchive").ExactOwner | null>(null);
+  const exactRegistry = useRef<import("./app/rhino/exactDocument").ExactDocumentRegistry | null>(null);
   const blockObjectMapRef = useRef<Map<string, string>>(new Map());
   const historyLinksRef = useRef<Map<string, string>>(new Map());
   const previousSelectionRef = useRef<{ meshes: string[]; curves: string[] }>({ meshes: [], curves: [] });
@@ -1073,12 +1074,11 @@ export default function App() {
 
   /* ---------------- undo / redo stack ---------------- */
   const takeSnapshot = useCallback((): DocSnapshot => {
-    return clone({
+    return { ...clone({
       graph: graphRef.current,
       groups: groupsRef.current,
       blocks: blocksRef.current,
       blockInstances: blockInstancesRef.current,
-      exactOwner: exactOwner.current,
       historyLinks: [...historyLinksRef.current],
       sceneMeshes: sceneMeshesRef.current,
       subdCages: [...subdCagesRef.current],
@@ -1096,7 +1096,7 @@ export default function App() {
       cplane: cplaneRef.current,
       annotations: annotationsRef.current,
       sceneLights: sceneLightsRef.current,
-    });
+    }), exactRegistry:exactRegistry.current };
   }, []);
 
   const pushHistory = useCallback(() => {
@@ -1104,13 +1104,14 @@ export default function App() {
   }, [documentHistory, takeSnapshot]);
 
   const applySnapshot = useCallback((snap: DocSnapshot) => {
-    const s = clone(snap) as DocSnapshot & {
+    const {exactRegistry: savedRegistry, ...data}=snap;
+    const s = clone(data) as DocSnapshot & {
       cplane?: CPlaneState;
       annotations?: DraftingAnnotation[];
       sceneLights?: SceneLight[];
     };
     const owners = blockMemberIndex(s.blockInstances ?? []);
-    exactOwner.current=s.exactOwner ?? null;
+    exactRegistry.current=savedRegistry ?? null;
     historyLinksRef.current = new Map(s.historyLinks ?? []);
     changeGraph(s.graph);
     groupsRef.current = s.groups ?? [];
@@ -1167,7 +1168,7 @@ export default function App() {
 
   const publishPatch = useCallback(
     (patch: Partial<DocSnapshot>, nextOwners?: ReturnType<typeof blockMemberIndex>) => {
-      if (patch.exactOwner!==undefined) exactOwner.current=patch.exactOwner;
+      if (patch.exactRegistry!==undefined) exactRegistry.current=patch.exactRegistry;
       if (patch.blockInstances && nextOwners) {
         blockInstancesRef.current = patch.blockInstances;
         blockObjectMapRef.current = nextOwners;
@@ -1245,9 +1246,9 @@ export default function App() {
   const commit = useCallback(
     (patch: Partial<DocSnapshot>, record: boolean | "replace" = true) => {
       endColdStart();
-      if (exactOwner.current && patch.exactOwner === undefined &&
+      if (exactRegistry.current && patch.exactRegistry === undefined &&
           (patch.sceneMeshes || patch.sceneCurves || patch.deletedMeshIds || patch.subdCages || patch.blockInstances)) {
-        log("error","ExactBox: use ExactResize on the picked face. Mesh changes are disabled.");
+        log("error","Exact solids: use ExactResize on the picked face. Mesh changes are disabled.");
         return;
       }
       const nextOwners = patch.blockInstances && blockMemberIndex(patch.blockInstances);
@@ -2669,6 +2670,7 @@ export default function App() {
   }, []);
   const applySubObjectTransform = useCallback(
     (sub: SubObjectSelection, transform: (m: TriMeshData) => TriMeshData, label: string): boolean => {
+      if (exactRegistry.current) { log("error",label+": use ExactResize on the picked face."); return false; }
       const source = allMeshesNow().find((m) => m.id === sub.meshId);
       if (!source) {
         log("error", `${label}: sub-object mesh “${sub.meshId}” no longer exists.`);
@@ -2696,6 +2698,8 @@ export default function App() {
 
   const {panel:exactPanel, preview:exactPreview, active:exactPreviewActive,
     start:startExactRequest, cancel:exactPreviewCancel}=useExactPreview(lang==="zh-CN");
+  const exactPreviewScene=useMemo(()=>exactPreview?.[0] ? replaceExactMesh(sceneMeshes,exactPreview[0]) : undefined,
+    [sceneMeshes,exactPreview]);
   const pickedFace = useRef<ReturnType<typeof captureFacePick>>();
   const readFaceDocument = useCallback((id: string) => ({
     session: documentHistory.session, revision: documentHistory.revision, face: subObjectRef.current,
@@ -2709,7 +2713,7 @@ export default function App() {
 
   const startFaceEdit = useCallback((sub: SubObjectSelection, extrude: boolean, hit?: TriMeshData) => {
     try {
-      if (exactOwner.current) throw Error("Use ExactResize distance (m).");
+      if (exactRegistry.current) throw Error("Use ExactResize distance (m).");
       const edit = pickedFace.current?.(sub, extrude, hit);
       if (!edit)
         throw new Error("Select one visible, unlocked independent mesh face again.");
@@ -2865,8 +2869,8 @@ export default function App() {
       const kindLabel = sub.kind === "face" ? "Face" : sub.kind === "edge" ? "Edge" : "Vertex";
       log(
         "result",
-        exactOwner.current ? "Sub-object selected: " + kindLabel + " · ExactResize " +
-          (exactOwner.current.archive.version === 4 ? "+0.05" : "-1") + " Preview (m)" :
+        exactRegistry.current ? "Sub-object selected: " + kindLabel + " · ExactResize " +
+          (exactRegistry.current.get(sub.meshId)?.archive.version === 4 ? "+0.05" : "-1") + " Preview (m)" :
           `Sub-object selected: ${kindLabel} (Area ${fmt2(sub.area)} m²) — drag Gumball normal or run PushPull / Inset.`,
       );
     },
@@ -3068,7 +3072,7 @@ export default function App() {
         metalness?: number;
       },
     ): boolean => {
-      if (exactOwner.current) return false;
+      if (exactRegistry.current) return false;
       const clamp01 = (v: number): number | undefined =>
         Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : undefined;
       const clamp255 = (v: number): number => Math.round(Math.min(255, Math.max(0, v)));
@@ -4397,7 +4401,7 @@ export default function App() {
         const projectName =
           asName?.trim() || graphRef.current.name?.trim() || projectNameRef.current || "Untitled";
         const text = serializeOpenRhinoProjectStrict({
-          exactBodies: exactOwner.current ? [exactOwner.current.archive] : undefined,
+          exactBodies: exactRegistry.current?.archives(),
           name: projectName,
           meshes: sceneMeshesRef.current,
           curves: sceneCurvesRef.current,
@@ -4457,7 +4461,7 @@ export default function App() {
     [log],
   );
 
-  /** Restore only the latest validated file (v1-v3) or built-in example. */
+  /** Restore only the latest validated file (v1-v4) or built-in example. */
   const applyOpenRhinoProject = useCallback(
     async (ticket: OpenTicket, p: OpenRhinoProjectFile, sourceName?: string, migrated = false): Promise<boolean> => {
       const canReplace = () => {
@@ -4467,14 +4471,15 @@ export default function App() {
         return false;
       };
       if (!canReplace()) return false;
-      let restored: typeof exactOwner.current = null;
+      let restored: typeof exactRegistry.current = null;
       if (p.exactBodies) {
         try {
           const { restoreExact } = await import("./app/rhino/prismPilot");
           if (!canReplace()) return false;
-          restored = await restoreExact(p);
+          const loaded = await restoreExact(p,()=>ticket.current() && ticket.unchanged());
           if (!canReplace()) return false;
-          if (!restored) throw Error("Missing exact body.");
+          restored=loaded.registry;
+          p={...p,meshes:loaded.meshes};
         } catch (error) {
           if (ticket.current()) log("error","Open: "+(error instanceof Error ? error.message : String(error)));
           return false;
@@ -4514,7 +4519,7 @@ export default function App() {
       const off = new Set(cutaway?.layers.filter(l => !l.visible).map(l => l.name));
       commit({
         graph: p.blueprint,
-        exactOwner:restored,
+        exactRegistry:restored,
         sceneMeshes: p.meshes,
         sceneCurves: p.curves,
         layers: p.layers,
@@ -4708,8 +4713,8 @@ export default function App() {
     async (parsed: ParsedCommand): Promise<void> => {
       const spec: RhinoCommandSpec = parsed.spec;
       const name = spec.name;
-      if (exactOwner.current && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show)$/i.test(name)) {
-        log("error","ExactBox pilot: use ExactResize distance (m); mesh commands disabled.");
+      if (exactRegistry.current && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show)$/i.test(name)) {
+        log("error","Exact solids: use ExactResize on a picked face; mesh commands disabled.");
         return;
       }
       // Read live document references only for commands that replace mesh inputs.
@@ -8660,7 +8665,7 @@ export default function App() {
         for (const mesh of meshes) {
           const stats = computeMeshStats(mesh);
           const cage = name === "What" || name === "Volume" ? subdCagesRef.current.get(mesh.id) : undefined;
-          const authority=exactOwner.current?.shellId===mesh.id ? exactOwner.current : null;
+          const authority=exactRegistry.current?.get(mesh.id);
           if(authority) stats.volume=authority.volume;
           const unavailable = (name==="What" || name==="Volume") && (authority
             ? !(Number.isFinite(authority.volume) && authority.volume>0) : !canMeasureVolume(mesh,stats.volume,cage));
@@ -10600,10 +10605,14 @@ export default function App() {
         const profiles=extrude ? sceneCurvesRef.current.slice(0,hole?2:1) : [];
         const curveSelection=selectedCurveIdsRef.current;
         const session=documentHistory.session, revision=documentHistory.revision;
-        const owner=exactOwner.current, face=subObjectRef.current, pick=pickedFace.current;
+        const registry=exactRegistry.current, sources=sceneMeshesRef.current;
+        const face=subObjectRef.current, pick=pickedFace.current;
+        const resize=projectToken==="exactresize";
+        const targets=exactTargets(registry,sources,resize ? face?.meshId : undefined);
+        const owner=targets.owner ?? null;
         const preview=projectToken==="exactresize" && /\s+preview$/i.test(text);
         const mode=rhinoOptionsRef.current.modelingAids.pushPullMode;
-        const layer=owner ? sceneMeshesRef.current[0]?.layer : profiles[0]?.layer ?? activeLayerRef.current;
+        const layer=targets.source?.layer ?? profiles[0]?.layer ?? activeLayerRef.current;
         const profileCurrent=()=>!owner && profiles.length===(hole?2:1) &&
           sceneCurvesRef.current.length===profiles.length && selectedCurveIdsRef.current===curveSelection &&
           curveSelection.length===profiles.length && profiles.every((curve,i)=>!!curve.id &&
@@ -10613,28 +10622,36 @@ export default function App() {
           !resultRef.current?.curves.length && !referenceImagesRef.current.length && !annotationsRef.current.length && !sceneLightsRef.current.length;
         const current=()=>session===documentHistory.session && revision===documentHistory.revision &&
           mode===rhinoOptionsRef.current.modelingAids.pushPullMode &&
-          owner===exactOwner.current && !groupEditCtxRef.current && !interactiveSessionRef.current &&
+          registry===exactRegistry.current && sources===sceneMeshesRef.current && targets.eligible &&
+          !groupEditCtxRef.current && !interactiveSessionRef.current &&
           (extrude ? profileCurrent() : !sceneCurvesRef.current.length) && !blocksRef.current.length &&
           !blockInstancesRef.current.length && !groupsRef.current.length &&
           !subdCagesRef.current.size && !historyLinksRef.current.size &&
           !resultRef.current?.meshes.length &&
           layersRef.current.some(l=>l.name===layer && !l.layerLocked && !l.layerHidden) &&
-          (owner ? sceneMeshesRef.current.length===1 && pick===pickedFace.current && !!pick?.current() :
-            !sceneMeshesRef.current.length && !selectedMeshIdsRef.current.length && (extrude || !selectedCurveIdsRef.current.length));
+          (resize ? !!owner && pick===pickedFace.current && !!pick?.current() :
+            (!registry || (!extrude && registry.size===1)) && (profiles[0]?.layer ?? activeLayerRef.current)===layer &&
+            !selectedMeshIdsRef.current.length && (extrude || !selectedCurveIdsRef.current.length));
+        // Validate registry and archive limits before offering Confirm.
+        let prepared: ReturnType<typeof targets.stage> | undefined;
         const publish=(result:Awaited<ReturnType<typeof import("./app/rhino/prismPilot").exactCommand>>)=>{
-          commit({exactOwner:result.owner,sceneMeshes:[result.mesh],selectedMeshIds:[],selectedCurveIds:[],
+          if (!prepared) return;
+          commit({...prepared,selectedMeshIds:[],selectedCurveIds:[],
             ...(extrude ? {sceneCurves:[]} : {})});
           if(extrude) lastCurveRef.current=null;
           log("result",result.message);
         };
         const pending=startExactRequest(current,publish,preview ? "preview" : "direct");
         try {
+          if (registry && !resize && (registry.size!==1 || projectToken!=="exactbox" || !/\sOrigin=/i.test(text)))
+            throw Error("Only a second placed box is supported: ExactBox 4 3 2 Origin=15,0,0 Yaw=0");
           if(owner && (lockedMeshIdsRef.current.includes(owner.shellId) ||
              hiddenMeshIdsRef.current.includes(owner.shellId)))
             throw Error("Unlock and show the solid before editing.");
           const {exactCommand}=await import("./app/rhino/prismPilot");
           const command=preview ? text.replace(/\s+preview$/i,"") : text;
           const result=await exactCommand(command,layer!,uid("body"),owner,face,pending.live,profiles);
+          prepared=targets.stage(result);
           pending.ready(result);
         } catch(error) {
           if(!pending.dismiss()) return;
@@ -11155,7 +11172,7 @@ export default function App() {
 
   const applyGumballTransform = useCallback(
     (ids: string[], delta: GumballTransformDelta) => {
-      if (exactOwner.current) { log("error","Use ExactResize distance (m)."); return; }
+      if (exactRegistry.current) { log("error","Use ExactResize distance (m)."); return; }
       const locked = new Set(lockedMeshIdsRef.current);
       const lockedCurves = new Set(lockedCurveIdsRef.current);
       const hiddenCurves = new Set(hiddenCurveIdsRef.current);
@@ -12529,12 +12546,11 @@ export default function App() {
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <Viewport3D
               result={result}
-              exactOrigin={exactOwner.current?.archive.version===2 ? exactOwner.current.archive.body.placement.origin : undefined}
-              exactMeshId={exactOwner.current?.shellId}
+              exactOrigins={exactRegistry.current?.origins}
               standaloneScene={!groupEditCtx && !groups.length && !blockInstancesRef.current.length &&
                 !blockObjectMapRef.current.size && !historyLinksRef.current.size && !subdCagesRef.current.size
                 ? sceneMeshes : undefined}
-              extraMeshes={exactPreview ?? knifeUI.preview ?? matchUI.preview ?? softCreasePreview ?? (transientMesh ? [...sceneMeshes, transientMesh] : sceneMeshes)}
+              extraMeshes={exactPreviewScene ?? knifeUI.preview ?? matchUI.preview ?? softCreasePreview ?? (transientMesh ? [...sceneMeshes, transientMesh] : sceneMeshes)}
               extraCurves={sceneCurves}
               referenceImages={referenceImages}
               focusReference={focusReference}
