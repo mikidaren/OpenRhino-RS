@@ -76,6 +76,12 @@ const { chromium } = require("playwright-core"), fs = require('fs'), assert = re
                 await p.close();
                 return;
             }
+            if(process.env.MIGRATE_ONLY==="1") {
+                valid=await require("./migrate-exact.cjs")({p,run,save,open,canvas,wait,cmd,assert,disabled,valid});
+                assert.deepEqual(errors,[]);
+                await p.close();
+                return;
+            }
             if(!disabled && (process.env.MULTI_ONLY==="1" || process.env.MOVE_ONLY==="1")) {
                 await require("./multi-exact.cjs")({p,run,save,open,canvas,wait,cmd,assert});
                 assert.deepEqual(errors,[]);

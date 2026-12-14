@@ -33,7 +33,8 @@ function claimsProject(raw: string, app: string): boolean {
   try {
     const root = JSON.parse(raw);
     return !!root && typeof root === "object" && !Array.isArray(root) &&
-      (root.app === app || Object.prototype.hasOwnProperty.call(root, "exactBodies"));
+      (root.app === app || Object.prototype.hasOwnProperty.call(root, "exactBodies") ||
+        Object.prototype.hasOwnProperty.call(root, "canonicalBodies"));
   } catch {
     return false;
   }

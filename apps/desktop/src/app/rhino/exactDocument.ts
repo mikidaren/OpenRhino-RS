@@ -1,6 +1,7 @@
+import { canonicalEnvelope, graphId, readBytes, type DocumentOwner as ExactOwner, type DocumentRecord, type GraphRecord } from "./canonicalArchive";
 import type { OpenRhinoProjectFile } from "../../core/projectIO";
 import type { TriMeshData } from "../../types/blueprint";
-import { checkExactBudget, exactEnvelope, exactReadBytes, exactShellId, MAX_EXACT_BODIES, type ExactOwner, type ExactBox } from "./prismArchive";
+import { checkExactBudget, exactEnvelope, exactReadBytes, exactShellId, MAX_EXACT_BODIES, type ExactBox } from "./prismArchive";
 
 type Entry = {owner: ExactOwner; bytes: number};
 type Origin = [number,number,number];
@@ -10,6 +11,10 @@ type Origin = [number,number,number];
 function originIndex(owners: Iterable<Entry>): ReadonlyMap<string, Origin> {
   const map = new Map<string,Origin>();
   for (const {owner:{archive,shellId}} of owners) {
+    if (archive.version==="canonical") {
+      const {x,y,z}=archive.body.placement.origin;
+      map.set(shellId,Object.freeze([x,y,z] as Origin) as Origin);
+    }
     if (archive.version === 2) map.set(shellId, archive.body.placement.origin);
   }
   const view: ReadonlyMap<string,Origin> = {
@@ -34,9 +39,11 @@ function freezeTree(value: unknown): void {
 // Only accept outputs of a successful kernel operation. Files must come
 // through restoreExactDocument, never through a saved mesh or a raw archive.
 function own(owner: ExactOwner): Entry {
-  if (exactShellId(owner.archive) !== owner.shellId || !Number.isFinite(owner.volume) ||
+  const record=owner.archive;
+  const id=record.version==="canonical" ? graphId(record.body) : exactShellId(record);
+  if (id !== owner.shellId || !Number.isFinite(owner.volume) ||
       owner.volume <= 0 || !owner.triangleFaceIds.length) throw Error("Invalid exact owner.");
-  const bytes = exactReadBytes(owner.archive);
+  const bytes = record.version==="canonical" ? readBytes(record.body) : exactReadBytes(record);
   const copy = structuredClone(owner);
   freezeTree(copy);
   return {owner:copy,bytes};
@@ -50,7 +57,11 @@ export class ExactDocumentRegistry {
   private constructor(owners: Map<string,Entry>) {
     // Unchanged siblings share their validated archive and byte receipt.
     let bytes = 0;
-    for (const entry of owners.values()) bytes += entry.bytes;
+    const canonical=owners.values().next().value?.owner.archive.version==="canonical";
+    for (const entry of owners.values()) {
+      if ((entry.owner.archive.version==="canonical")!==canonical) throw Error("Mixed exact authorities.");
+      bytes+=entry.bytes;
+    }
     checkExactBudget(bytes);
     this.#owners = owners;
     this.origins = originIndex(owners.values());
@@ -73,7 +84,21 @@ export class ExactDocumentRegistry {
 
   get size() { return this.#owners.size; }
   get(id: string) { return this.#owners.get(id)?.owner; }
-  archives(): ExactBox[] { return Array.from(this.#owners.values(), entry => entry.owner.archive); }
+  archives() {
+    return Array.from(this.#owners.values(), entry => {
+      const record=entry.owner.archive;
+      if (record.version==="canonical") throw Error("Cannot downgrade canonical bodies.");
+      return record;
+    });
+  }
+  projectBodies() {
+    const graphs=[];
+    for (const {owner:{archive}} of this.#owners.values()) {
+      if (archive.version!=="canonical") return {exactBodies:this.archives()};
+      graphs.push(archive.body);
+    }
+    return {canonicalBodies:graphs};
+  }
 
   withAdded(owner: ExactOwner) {
     if (this.size>=MAX_EXACT_BODIES) throw Error("Exact body limit exceeded.");
@@ -98,21 +123,32 @@ export class ExactDocumentRegistry {
   }
 }
 
-type ReadExact = (archive: ExactBox, layer: string) => Promise<{mesh: TriMeshData; owner: ExactOwner}>;
+type ReadExact<T extends DocumentRecord> = (archive: T, layer: string) => Promise<{mesh: TriMeshData; owner: ExactOwner}>;
 
 /** Read sequentially so a failed or superseded Open stops dispatching work.
  * Only expose a complete set. Never promote persisted triangles to authority. */
-export async function restoreExactDocument(file: OpenRhinoProjectFile, read: ReadExact, current = () => true) {
-  const records = exactEnvelope(file.exactBodies,file);
+export async function restoreExactDocument(file: OpenRhinoProjectFile, read: ReadExact<ExactBox>, current = () => true) {
+  return restoreBatch(file,exactEnvelope(file.exactBodies,file),read,current,false);
+}
+
+export function restoreCanonicalDocument(file:OpenRhinoProjectFile,read:ReadExact<DocumentRecord>,current:()=>boolean) {
+  const records:DocumentRecord[]=file.schemaVersion===5
+    ? canonicalEnvelope(file.canonicalBodies,file).map((body):GraphRecord=>({version:"canonical",body}))
+    : exactEnvelope(file.exactBodies,file);
+  return restoreBatch(file,records,read,current,true);
+}
+
+async function restoreBatch<T extends DocumentRecord>(file:OpenRhinoProjectFile,records:T[],read:ReadExact<T>,
+    current:()=>boolean,canonical:boolean) {
   const caches = new Map(file.meshes.map(m => [m.id,m]));
   const owners: ExactOwner[] = [];
   const meshes: TriMeshData[] = [];
   for (const archive of records) {
     if (!current()) throw Error("Superseded exact document.");
-    const id = exactShellId(archive);
+    const id = archive.version==="canonical" ? graphId(archive.body) : exactShellId(archive);
     const {mesh,owner} = await read(archive,caches.get(id)!.layer);
     if (!current()) throw Error("Superseded exact document.");
-    if (owner.shellId !== id || owner.archive.version !== archive.version || mesh.id !== id ||
+    if (owner.shellId !== id || owner.archive.version !== (canonical ? "canonical" : archive.version) || mesh.id !== id ||
         owner.triangleFaceIds.length * 3 !== mesh.indices.length)
       throw Error("Inconsistent exact read.");
     owners.push(owner);

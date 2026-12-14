@@ -2859,10 +2859,11 @@ export default function App() {
       setRightDockOpen(true);
       setDockTab("properties");
       const kindLabel = sub.kind === "face" ? "Face" : sub.kind === "edge" ? "Edge" : "Vertex";
+      const archiveVersion=exactRegistry.current?.get(sub.meshId)?.archive.version;
       log(
         "result",
         exactRegistry.current ? "Sub-object selected: " + kindLabel + " · ExactResize " +
-          (exactRegistry.current.get(sub.meshId)?.archive.version === 4 ? "+0.05" : "-1") + " Preview (m)" :
+          (archiveVersion===4 || archiveVersion==="canonical" ? "+0.05" : "-1") + " Preview (m)" :
           `Sub-object selected: ${kindLabel} (Area ${fmt2(sub.area)} m²) — drag Gumball normal or run PushPull / Inset.`,
       );
     },
@@ -4408,7 +4409,7 @@ export default function App() {
         const projectName =
           asName?.trim() || graphRef.current.name?.trim() || projectNameRef.current || "Untitled";
         const text = serializeOpenRhinoProjectStrict({
-          exactBodies: exactRegistry.current?.archives(),
+          ...exactRegistry.current?.projectBodies(),
           name: projectName,
           meshes: sceneMeshesRef.current,
           curves: sceneCurvesRef.current,
@@ -4468,7 +4469,7 @@ export default function App() {
     [log],
   );
 
-  /** Restore only the latest validated file (v1-v4) or built-in example. */
+  /** Restore only the latest validated file (v1-v5) or built-in example. */
   const applyOpenRhinoProject = useCallback(
     async (ticket: OpenTicket, p: OpenRhinoProjectFile, sourceName?: string, migrated = false): Promise<boolean> => {
       const canReplace = () => {
@@ -4479,7 +4480,7 @@ export default function App() {
       };
       if (!canReplace()) return false;
       let restored: typeof exactRegistry.current = null;
-      if (p.exactBodies) {
+      if (p.exactBodies || p.canonicalBodies) {
         try {
           const { restoreExact } = await import("./app/rhino/prismPilot");
           if (!canReplace()) return false;
