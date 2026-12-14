@@ -10,7 +10,7 @@ use openrhino_geom::{BoundingBox, TriMesh, Vec3};
 use serde::{Deserialize, Serialize};
 
 /// Metres. Matches the natural boundary edge degeneracy threshold.
-const TOL: f64 = 1e-9;
+pub(super) const TOL: f64 = 1e-9;
 const AXES: [&str; 3] = ["x", "y", "z"];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -63,6 +63,14 @@ fn xyz(p: Vec3) -> [f64; 3] {
     [p.x, p.y, p.z]
 }
 
+pub(super) fn valid_shell_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.:".contains(&c))
+}
+
 impl Prism {
     /// Dimensions in metres, centred on X and Y with the base at Z = 0.
     pub fn create_box(shell_id: &str, dims: [f64; 3]) -> Result<Self, PrismError> {
@@ -93,12 +101,7 @@ impl Prism {
     pub fn topology(&self) -> Result<PrismTopology, PrismError> {
         use PrismError::*;
         let id = &self.shell_id;
-        if id.is_empty()
-            || id.len() > 128
-            || !id
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"-_.:".contains(&c))
-        {
+        if !valid_shell_id(id) {
             return Err(InvalidShellId);
         }
         if !self.solid.closed {

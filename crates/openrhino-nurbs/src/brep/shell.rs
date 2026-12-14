@@ -1,4 +1,4 @@
-//! Conservative G2 certificate for untrimmed, convex planar polygon shells.
+//! Conservative G2 certificate for convex planar shells and proven linear profiles.
 //! Never infer a watertight boundary from the number of faces or a mesh.
 use super::{BrepFace, BrepSolid, Vec3};
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,6 +38,9 @@ pub(super) fn check(faces: &[BrepFace], tol: f64) -> ShellCheck {
     }
     if !tol.is_finite() || tol <= 0.0 || faces.len() > 512 {
         return unknown(0, "invalid tolerance or shell exceeds convex check budget");
+    }
+    if let Some(volume) = super::profile::certified_volume(faces, tol) {
+        return Valid { volume };
     }
     let mut points: Vec<Vec3> = Vec::new();
     let mut polygons = Vec::new();
