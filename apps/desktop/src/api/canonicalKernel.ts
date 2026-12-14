@@ -26,6 +26,7 @@ export type CanonicalTopology = {
 type Envelope = { protocolVersion: 1; unit: "m" };
 export type CanonicalRequest = Envelope & (
   | { op: "createBox"; shellId: string; dims: Point; placement?: CanonicalPlane }
+  | { op: "createWorldProfile"; shellId: string; outer: Point[]; innerRings?: Point[][]; height: number; placement: CanonicalPlane }
   | { op: "createProfile"; shellId: string; outer: [number,number][]; height: number; placement?: CanonicalPlane } & (
       { inner?: [number,number][]; innerRings?: never } | { inner?: never; innerRings: [number,number][][] })
   | { op: "migrate"; sourceVersion: 1 | 3 | 4; archive: PrismBody }
@@ -45,6 +46,7 @@ const call = kernelWorker(() => new Worker(new URL("./canonical.worker.ts", impo
 function expected(req: CanonicalRequest): [string, CanonicalPlane] {
   const identity: CanonicalPlane = { origin:{x:0,y:0,z:0}, x_axis:{x:1,y:0,z:0},
     y_axis:{x:0,y:1,z:0}, normal:{x:0,y:0,z:1} };
+  if (req.op === "createWorldProfile") return [req.shellId,req.placement];
   if (req.op === "createBox" || req.op === "createProfile") return [req.shellId,req.placement ?? identity];
   if (req.op !== "migrate") return [req.body.shell.id, req.body.placement];
   const vector = ([x, y, z]: Point) => ({ x, y, z });
