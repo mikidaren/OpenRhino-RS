@@ -3,7 +3,7 @@ declare const __EXACT_LIVE_DRAG__:boolean;
 import { isTauriRuntime } from "../../api/bridge";
 import { translatable, moveUsage } from "./canonicalArchive";
 import type { CurveData, RhinoOptionsState, SubObjectSelection, TriMeshData } from "../../types/blueprint";
-import type { LayerState } from "../types";
+import type { DocSnapshot, LayerState } from "../types";
 import { uid } from "../sceneHelpers";
 import type { ExactDocumentRegistry } from "./exactDocument";
 import { exactTargets } from "./exactTargets";
@@ -77,6 +77,7 @@ export function previewSlot(show:(display:Display)=>void) {
 }
 
 export type ExactScope = {
+  archPropsMap?:DocSnapshot["archPropsMap"];
   session:object; revision:number; registry:ExactDocumentRegistry|null;
   meshes:TriMeshData[]; curves:CurveData[]; layers:LayerState[]; activeLayer:string;
   selection:string[]; curveSelection:string[]; face:SubObjectSelection|null;
@@ -250,9 +251,63 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
     }
   }
 
+  async function split(text:string,host:Host) {
+    const usage="ExactSplitThickness 0.08 Preview (m from the local base): select one visible unlocked whole canonical solid.";
+    const match=/^ExactSplitThickness\s+([+]?(?:\d+(?:\.\d*)?|\.\d+))\s+Preview$/i.exec(text);
+    const z=Number(match?.[1]);
+    const {registry,session,revision,selection,meshes,archPropsMap}=host.read();
+    const id=selection[0];
+    if(!registry || !archPropsMap || !id || selection.length!==1 ||
+        registry.get(id)?.archive.version!=="canonical" || !Number.isFinite(z) || z<=0)
+      return host.log("error",usage);
+    // readExact.busy covers all groups, instances, histories, cages and
+    // evaluation meshes. Do not silently strip mixed/blocked targets.
+    const scope=()=>{
+      const s=host.read();
+      if(s.session!==session || s.revision!==revision || registry!==s.registry || s.meshes!==meshes ||
+          s.archPropsMap!==archPropsMap || s.selection!==selection || s.selection[0]!==id ||
+          s.busy || s.mixed || s.face || s.curveSelection.length || s.curves.length) return null;
+      return {session,revision,selectedMeshIds:selection,sceneMeshes:meshes,archPropsMap,layers:s.layers,
+        blocked:new Set([...s.hidden,...s.locked,...s.deleted]),mixed:false,
+        groups:[],instances:[],history:new Map<string,string>(),previews:[]};
+    };
+    const start=scope();
+    if(!start || start.blocked.has(id)) return host.log("error",usage);
+    let plan:ReturnType<typeof import("./exactSplit").prepareExactSplit>|undefined;
+    const current=()=>{
+      const s=scope();
+      return !!s && !s.blocked.has(id) && (!plan || plan.current(registry,s));
+    };
+    const request=slot.start(current,candidate=>{
+      if(candidate.confirm) throw Error("Invalid split receipt.");
+      host.commit(candidate.patch);
+      host.log("result",candidate.message);
+    },"preview","ExactSplitThickness");
+    try {
+      const {prepareExactSplit,stageExactSplit}=await import("./exactSplit");
+      if(!request.live()){request.dismiss();return;}
+      const ids={lowerShellId:uid("body"),upperShellId:uid("body")};
+      plan=prepareExactSplit(registry,start,ids,z);
+      if(!plan) throw Error(usage+" Cut strictly inside the local thickness.");
+      const {splitThickness}=await import("./prismPilot");
+      if(!request.live()){request.dismiss();return;}
+      const parts=await splitThickness(plan.body,z,ids,plan.source.layer);
+      const live=scope();
+      if(!live || !request.live()){request.dismiss();return;}
+      const patch=stageExactSplit(plan,registry,live,parts);
+      if(!patch) throw Error("Inconsistent split pair. Nothing changed.");
+      const volume=(v:number)=>Number(v.toPrecision(12));
+      request.ready({patch,origins:patch.exactRegistry.origins,
+        message:`ExactSplitThickness · ${z} m from local base · ${volume(parts.lower.owner.volume)} + ${volume(parts.upper.owner.volume)} m³`});
+    } catch(error) {
+      if(request.dismiss()) host.log("error","ExactSplitThickness: "+(error instanceof Error?error.message:String(error)));
+    }
+  }
+
   function dispatch(text:string, host:Host) {
     const token=text.split(/\s+/,1)[0]!;
     if (!/^(save|saveas|saveproject|saveacopy)$/i.test(token)) slot.cancel();
+    if (__CANONICAL_KERNEL__ && /^exactsplitthickness$/i.test(token)) return split(text,host);
     if (/^exact(box|move|resize|extrude)$/i.test(token)) return run(text,token,host);
   }
   return {dispatch,beginNormal,confirm:slot.confirm,cancel:slot.cancel,invalidate(){slot.invalidate();runtime?.invalidate();},

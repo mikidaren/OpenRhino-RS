@@ -1,4 +1,4 @@
-import { isCanonicalKernelEnabled, runCanonical, type CanonicalRequest } from "../../api/canonicalKernel";
+import { isCanonicalKernelEnabled, runCanonical, type CanonicalBody, type CanonicalReply, type CanonicalRequest } from "../../api/canonicalKernel";
 import { translatable, moveUsage, type DocumentOwner as ExactOwner } from "./canonicalArchive";
 import { runPrismCommand, type PrismRequest, type ProfilePrismRequest, type PiercedPrismRequest, type PlacedPrismRequest, type PrismPlacement } from "../../api/prismKernel";
 import { twoHoleRings, holesHelp, holeRings, holeRequest, checkHoleMap, holeHelp } from "./prismHole";
@@ -45,14 +45,26 @@ const protocol={protocolVersion:1,unit:"m"} as const;
 async function canonical(request:CanonicalRequest,layer:string):Promise<Output>{
   const result=await runCanonical(request);
   if(!result.ok) throw Error("Rust B-Rep: "+result.error);
+  const {volume}=result.localTopology;
+  return {...canonicalPart(result,layer),
+    placedAddition:request.op==="createBox" && !!request.placement,
+    message:"Rust B-Rep · "+volume+" m³"+(request.op==="translate"?" · ExactMove Δ ("+request.delta.join(", ")+") m":
+      request.op==="resizeFace"?" · "+request.faceId:"")};
+}
+
+function canonicalPart(result:Extract<CanonicalReply,{ok:true}>,layer:string) {
   const {body,localTopology:{shellId,volume},localMesh,triangleFaceIds}=result;
   const point=({x,y,z}:{x:number;y:number;z:number}):Pt=>[x,y,z];
   const {origin,x_axis,y_axis,normal}=body.placement;
   const mesh=worldView(localMesh,{origin:point(origin),xAxis:point(x_axis),yAxis:point(y_axis),zAxis:point(normal)});
-  return {mesh:{...mesh,layer},owner:{archive:{version:"canonical",body},shellId,volume,triangleFaceIds},
-    placedAddition:request.op==="createBox" && !!request.placement,
-    message:"Rust B-Rep · "+volume+" m³"+(request.op==="translate"?" · ExactMove Δ ("+request.delta.join(", ")+") m":
-      request.op==="resizeFace"?" · "+request.faceId:"")};
+  return {mesh:{...mesh,layer},owner:{archive:{version:"canonical" as const,body},shellId,volume,triangleFaceIds}};
+}
+
+export async function splitThickness(body:CanonicalBody,z:number,
+    ids:{lowerShellId:string;upperShellId:string},layer:string) {
+  const result=await runCanonical({...protocol,op:"splitThickness",body,z,...ids});
+  if(!result.ok) throw Error("Rust B-Rep: "+result.error);
+  return {lower:canonicalPart(result.lower,layer),upper:canonicalPart(result.upper,layer)};
 }
 
 export function restoreExact(file:OpenRhinoProjectFile, current:()=>boolean) {
