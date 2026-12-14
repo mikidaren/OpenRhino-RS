@@ -97,7 +97,7 @@ export function seamCurves(cage: SubDCage, selection?: readonly SubDSeamEdge[], 
       paths.set(key, split);
     }
   }
-  if(cache) assertSubDTraceCache(cage,level,cache,paths.values(),resolved.vertices);
+  if(cache) assertSubDTraceCache(cage,cache,paths.values(),resolved.vertices);
   return [...paths].map(([key, indices]) => ({
     kind: "Polyline",
     closed: false,
