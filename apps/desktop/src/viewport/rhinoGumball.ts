@@ -493,7 +493,7 @@ export class RhinoGumball {
 
   /* ---- per-frame update: constant screen size + pivot follow ---- */
 
-  update(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera): void {
+  update(camera: THREE.PerspectiveCamera | THREE.OrthographicCamera, forPick = false): void {
     this.opts.pivot.updateMatrixWorld(true);
     this.root.position.setFromMatrixPosition(this.opts.pivot.matrixWorld);
     /* A rotate drag keeps the gumball at its start orientation so the
@@ -528,7 +528,10 @@ export class RhinoGumball {
     this._q1.copy(this.root.quaternion).invert();
     this.centerBillboard.quaternion.copy(this._q1).multiply(camera.quaternion);
     this.extrudeBillboard.quaternion.copy(this._q1).multiply(camera.quaternion);
-    this.root.updateMatrixWorld(true);
+    // Each pane renders immediately after rebasing. WebGLRenderer already
+    // propagates the entire scene before projection. Raycasts can run between
+    // renders and must see this pane's transform synchronously.
+    if (forPick || !this.opts.scene.matrixWorldAutoUpdate) this.root.updateMatrixWorld(true);
   }
 
   /* ---- picking ---- */
@@ -540,7 +543,7 @@ export class RhinoGumball {
     if (!camera || !ndc) return null;
     // In 4View the last pane drawn need not own this ray. Rebase the
     // shared handle scale, billboards and hit masks for the same pane as NDC.
-    this.update(camera);
+    this.update(camera, true);
     this.raycaster.setFromCamera(ndc, camera);
     this.pickHits.length = 0;
     const hits = this.raycaster.intersectObjects(targets ?? this.hitTargets, false, this.pickHits);
