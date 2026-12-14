@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use openrhino_geom::{
     beam_between, clash_detect_meshes, csg_difference, csg_intersection, csg_union,
     export_clipping_drawing_svg, extract_clipping_drawing, extract_coplanar_face_region,
-    extrude_curve, hydrostatics_report, inset_face_region, linear_array, maelstrom_mesh,
+    hydrostatics_report, inset_face_region, linear_array, maelstrom_mesh,
     make_box, make_cone, make_cylinder, make_plane_surface, make_sphere, make_torus,
     mesh_close_planar_holes, mesh_laplacian_taubin_smooth, mesh_offset_solid,
     mesh_volume_and_area, mesh_watertight_diagnostics, mirror_mesh,
@@ -602,7 +602,7 @@ impl SceneDoc {
                     .ok_or_else(|| "ExtrudeCrv needs a curve; create one with Line/Circle/Rectangle first".to_string())?;
                 let direction = parse_extrude_direction(&parsed)?;
                 let cap = parse_cap(&parsed);
-                let mesh = extrude_curve(&curve, direction, cap);
+                let mesh = super::extrusion::world_mesh(&curve, direction, cap)?;
                 self.meshes.push(mesh);
                 Ok(format!(
                     "Extruded last curve along ({}, {}, {})",

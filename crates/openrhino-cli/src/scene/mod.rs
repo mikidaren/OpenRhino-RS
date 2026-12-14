@@ -7,10 +7,11 @@
 
 mod commands;
 mod export;
+mod extrusion;
 
 pub use export::{
     apply_param_overrides, convert_file, doc_from_json_value_with_params,
-    eval_blueprint_graph, inspect_path_with_sections, load_any, load_blueprint,
+    eval_blueprint_graph, inspect_path_with_sections, inspect_with_preview, load_any, load_blueprint,
     parse_section_heights,
 };
 

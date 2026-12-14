@@ -23,3 +23,9 @@
 [CLI 几何读取器](crates/openrhino-geom/src/io/dxf.rs)与 [tomo-cad](crates/tomo-cad/src/dxf_import.rs)共用[圆弧采样函数](crates/tomo-dxf-arc/src/lib.rs)。CLI 对水平等高、法向为 +Z 的 `LWPOLYLINE` 按顶点的组码 42 采样，每段有效圆弧分 16 段；末点的弧度只用于闭合边。其他法向和变高折线沿用原来的直弦处理，旧式 `POLYLINE/VERTEX` 不在此范围内。CLI 的曲线对象仍不保存图层。
 
 工作台文件导入使用 [TypeScript 读取器](apps/desktop/src/cad/tomoCad.ts)，默认分段数不同。[共享图样](crates/tomo-cad/tests/fixtures/landing.dxf)用于在相同分段数下核对正负小弧、半圆和大弧的端点、中点及标高。
+
+## CLI 拉伸精度
+
+`openrhino inspect profile.dxf --extrude-height -3` 只读预估一条闭合、水平且与坐标轴平行的矩形轮廓沿 Z 轴封口拉伸的结果。高度使用导入后的模型单位。新增的 `extrusion_preview` 给出原轮廓最小角点 `origin`、世界包围盒、体积、表面积和 `scene_v1_writable`；顶层统计仍对应原文件。该选项不写入网格。
+
+[CLI 拉伸检查](crates/openrhino-cli/src/scene/extrusion.rs)先减去双精度原点，用局部网格测量。对上述矩形，预估和实际 `ExtrudeCrv` 共用写入检查：按原路径生成世界网格，逐点核对面和边；任一轴误差超过该轴跨度的十万分之一时拒绝提交。其他轮廓和拉伸方式仅检查空网格、非有限或退化三角形。场景 v1 和 STL 仍写世界坐标，不储存局部网格。
