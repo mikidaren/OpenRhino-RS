@@ -31,9 +31,9 @@ module.exports=async function pickRect({p,cmd,run,open,canvas,wait,assert}){
       return post.call(this,data,...args);
     };
   });
-  const click=async(x,y)=>{
-    const c=await canvas.boundingBox(),k=Math.min(c.width,c.height)/(1.08*Math.hypot(4,.25,3));
-    await p.mouse.click(c.x+c.width/2+(x-2)*k,c.y+c.height/2-(y-.125)*k);await wait();
+  const click=async(x,y,cy=.125,span=.25)=>{
+    const c=await canvas.boundingBox(),k=Math.min(c.width,c.height)/(1.08*Math.hypot(4,span,3));
+    await p.mouse.click(c.x+c.width/2+(x-2)*k,c.y+c.height/2-(y-cy)*k);await wait();
   };
   const first=async()=>{
     await run(command);await drawing.waitFor({timeout:5500});
@@ -59,5 +59,41 @@ module.exports=async function pickRect({p,cmd,run,open,canvas,wait,assert}){
   assert.match(await run("Volume"),/Volume total: 6 m³/);
   await run("Undo");await intact();
   await run("Redo");await open(pair);assert.deepEqual((await save()).canonicalBodies,pair.canonicalBodies);
-  console.log("PASS two grid-snapped picks, Save, Esc, view, Open, one solve through Confirm, Undo/Redo and reopen");
+  const same=async expected=>{
+    const actual=await save();
+    assert.deepEqual(actual.canonicalBodies,expected.canonicalBodies);
+    assert.deepEqual(actual.meshes,expected.meshes);assert.deepEqual(actual.curves,[]);
+  };
+  // Both paths now start with two neighbours. Touching either one fails
+  // before any Rust solve, even though the other has plenty of space.
+  for(const corners of ["1,0.25 3,1","1,-1 3,-0.5"]){
+    assert.match(await run("ExactExtrude 3 Rect "+corners+" Preview"),/clear X or Y gap/);
+    assert.equal(await panel.count(),0);
+  }
+  assert.equal(await p.evaluate(()=>window.profiles.length),1);
+  for(const picked of [false,true]){
+    if(picked){
+      await fit();await run(command);await drawing.waitFor({timeout:5500});
+      await click(1.04,.47,-.625,1.75);await same(pair);
+      await click(2.96,1.04,-.625,1.75);
+    } else await run("ExactExtrude 3 Rect 1,0.5 3,1 Preview");
+    await ready.waitFor({timeout:6000});await same(pair);
+    const solves=await p.evaluate(()=>window.profiles);
+    assert.equal(solves.length,picked?3:2);
+    assert.deepEqual(solves.at(-1).outer,[[1,.5,0],[3,.5,0],[3,1,0],[1,1,0],[1,.5,0]]);
+    await ready.getByRole("button",{name:"Confirm"}).click();await wait();
+    const three=await save();
+    assert.equal(three.canonicalBodies.length,3);assert.equal(three.meshes.length,3);
+    assert.deepEqual(three.canonicalBodies.slice(0,2),pair.canonicalBodies);
+    assert.deepEqual(three.meshes.slice(0,2),pair.meshes);
+    assert.equal(three.canonicalBodies[2].shell.id,solves.at(-1).shellId);
+    assert.match(await run("Volume"),/Volume total: 9 m³/);
+    await run("Undo");await same(pair);
+    await run("Redo");await same(three);
+    await open(three);await same(three);
+    assert.match(await run("ExactExtrude 3 Rect 6,0 8,1 Preview"),/one or two visible unlocked/);
+    assert.equal(await panel.count(),0);
+    if(!picked)await open(pair);
+  }
+  console.log("PASS Rect: snapped second, typed and snapped third, both neighbour guards, Save, Esc, Undo/Redo and reopen");
 };
