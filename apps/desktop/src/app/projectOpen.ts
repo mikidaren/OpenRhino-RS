@@ -1,0 +1,62 @@
+import type { OpenRhinoProjectFile } from "../core/projectIO";
+
+type DocumentStamp = { session: object; revision: number; graph: object };
+
+/** Reserve intent before reading bytes. A failed newer request never revives
+ * an older request. The live document can also change without another Open. */
+export function createOpenGate(read: () => DocumentStamp) {
+  let owner: object;
+  return () => {
+    const token = owner = {};
+    const before = read();
+    return {
+      current: () => owner === token,
+      unchanged: () => {
+        const now = read();
+        return owner === token && now.session === before.session &&
+          now.revision === before.revision && now.graph === before.graph;
+      },
+    };
+  };
+}
+
+export type OpenTicket = ReturnType<ReturnType<typeof createOpenGate>>;
+type OpenRead =
+  | {kind:"project"; project:OpenRhinoProjectFile; migratedFromV1:boolean}
+  | {kind:"cad"}
+  | {kind:"superseded"}
+  | {kind:"error"; message:string};
+
+// A renamed authority-bearing document still belongs to the project reader.
+// Only inspect this when that reader has already rejected the payload.
+function claimsProject(raw: string, app: string): boolean {
+  try {
+    const root = JSON.parse(raw);
+    return !!root && typeof root === "object" && !Array.isArray(root) &&
+      (root.app === app || Object.prototype.hasOwnProperty.call(root, "exactBodies"));
+  } catch {
+    return false;
+  }
+}
+
+/** The shared Import picker also accepts plain JSON that is not a project.
+ * Only a completed probe may choose that fallback, never a failed read. */
+export async function readOpenFile(
+  ticket: OpenTicket, file: Pick<File,"name"|"text">, allowCad = false,
+): Promise<OpenRead> {
+  try {
+    const raw = await file.text();
+    if (!ticket.current()) return {kind:"superseded"};
+    const io = await import("../core/projectIO");
+    if (!ticket.current()) return {kind:"superseded"};
+    const result = io.deserializeOpenRhinoProject(raw);
+    if (result.ok) return {kind:"project", project:result.project, migratedFromV1:result.migratedFromV1};
+    if (allowCad && !io.isOpenRhinoProjectFileName(file.name) &&
+        !claimsProject(raw, io.OPENRHINO_PROJECT_APP)) return {kind:"cad"};
+    return {kind:"error", message:result.error};
+  } catch (error) {
+    if (!ticket.current()) return {kind:"superseded"};
+    const detail = error instanceof Error ? " " + error.message : "";
+    return {kind:"error", message:`Failed to read ${file.name}.${detail}`};
+  }
+}
