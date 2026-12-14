@@ -33,7 +33,7 @@ Rhino 9 操作依据：[Object Snaps](https://docs.mcneel.com/rhino/9/help/en-us
 | 工作流与 Rhino 9 依据 | TOMO3D 回放 | 证据及边界 |
 |---|---|---|
 | 659 · [Scale1D](https://docs.mcneel.com/rhino/9/help/en-us/commands/scale1d.htm) 斜向构件 | 选普通构件，输入 `Scale1D 1,2,3 4,6,3 7,10,3`。再以裸命令依次拾取基点、参考点、目标点。 | #479 源码测试：三点文本得到轴 (0.6,0.8,0)、倍数 2，不复制；另测交互投影。未核对鼠标三次拾点与文本路线的最终存档是否一致。 |
-| 407 · [MakeHole](https://docs.mcneel.com/rhino/9/help/en-us/commands/makehole.htm) 普通墙窗 | **同时预选墙和矩形**：普通场景、同层可编辑轴对齐薄盒墙、严格位于墙面内部的闭合矩形。输入 `MakeHole`，先 Esc，再重做并确认。 | [#479](https://github.com/mikidaren/OpenRhino-RS/pull/479) 生产构建浏览器验证：洞内 9 条检测射线均穿过，保留原闭环和邻墙，一次 Undo/Redo、保存重开通过。仅矩形贯通，不是 Rhino 通用闭环投影或指定深度；历史「暂不可用」不描述此新入口。 |
+| 407 · [MakeHole](https://docs.mcneel.com/rhino/9/help/en-us/commands/makehole.htm) 普通墙窗 | **同时预选墙和矩形**：普通场景、可编辑轴对齐薄盒墙、严格位于墙面内部的闭合矩形。墙与轮廓可在不同图层，两层均须可见且未锁。输入 `MakeHole`，先 Esc，再重做并确认。 | [#479](https://github.com/mikidaren/OpenRhino-RS/pull/479) 生产构建浏览器验证：洞内 9 条检测射线均穿过，保留原闭环和邻墙，一次 Undo/Redo、保存重开通过。仅矩形贯通，不是 Rhino 通用闭环投影或指定深度；历史「暂不可用」不描述此新入口。 |
 | G6 · [Gumball Cut](https://docs.mcneel.com/rhino/9/help/en-us/commands/gumball.htm) 专用手柄 | 仅限 `VITE_WALL_CUT=1` 试点构建。单透视、世界坐标模式，**只选墙面闭合矩形**，沿粉色 Cut 柄拖穿唯一一面支持的薄墙，松手预览并确认。 | [#481](https://github.com/mikidaren/OpenRhino-RS/pull/481) 浏览器验证：确认才提交，洞内 9 条射线穿过，实体对照点仍命中，撤销、重做及重开通过。不同于 01a 的目标流程：不能扫到邻墙，不把 Move、Extrude 或开放曲线分割计入。 |
 | 90/92 · [Layer](https://docs.mcneel.com/rhino/9/help/en-us/commands/layer.htm) 移层 | 设 B 为当前层，预选 A 层一个普通网格和一条曲线，执行 `ChangeToCurrentLayer`。另测指定目标的 `ChangeLayer Layer=B`，两条路径分开记。 | [#482](https://github.com/mikidaren/OpenRhino-RS/pull/482) 浏览器验证移至当前层：两件一起移动，一次撤销、重做、重开通过。图层行右键可选本层对象或设当前层，**不会移对象**。旧 `ChangeLayer` 的空选不建层见 [#478](https://github.com/mikidaren/OpenRhino-RS/pull/478)，不能据此推断其多对象操作也只须一次撤销。 |
 

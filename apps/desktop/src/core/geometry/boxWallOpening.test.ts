@@ -95,7 +95,8 @@ it("does not infer a rectangle, project an off-face curve or close an opening ag
   ]) expect(boxWallOpening(wall,{...outline,points})).toBeNull();
   expect(boxWallOpening(wall,{...outline,closed:false})).toBeNull();
   expect(boxWallOpening(wall,{...outline,kind:"Nurbs"})).toBeNull();
-  expect(boxWallOpening(wall,{...outline,layer:"B"})).toBeNull();
+  expect(boxWallOpening(wall,{...outline,layer:""})).toBeNull();
+  expect(boxWallOpening(wall,{...outline,layer:"B"})).toEqual(boxWallOpening(wall,outline));
 });
 
 it("rejects invalid walls, an existing opening and collapsed render precision", () => {
