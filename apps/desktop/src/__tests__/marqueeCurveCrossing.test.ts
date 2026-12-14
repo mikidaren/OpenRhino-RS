@@ -28,3 +28,30 @@ describe("curve marquee", () => {
     expect(computeMarqueeCurveSelection([curve("loop", points, true), curve("open", points)], crossing, camera, pane, new Set())).toEqual(["loop"]);
   });
 });
+
+describe("curve depth clipping", () => {
+  it("excludes lines outside near/far and applies object transforms in both directions", () => {
+    const curves = [
+      curve("behind", [[0, 0, 12], [0.5, 0, 12]]),
+      curve("near", [[0, 0, 9.95], [0.5, 0, 9.95]]),
+      curve("far", [[0, 0, -91], [0.5, 0, -91]]),
+      curve("visible", [[0, 0, 12], [0.5, 0, 12]]),
+    ];
+    curves[3]!.object.position.z = -12;
+    for (const drag of [window, crossing]) {
+      expect(computeMarqueeCurveSelection(curves, drag, camera, pane, new Set())).toEqual(["visible"]);
+    }
+  });
+
+  it("crosses the visible part of a segment straddling a perspective eye, never its hidden extension", () => {
+    const eye = new THREE.PerspectiveCamera(90, 1, 1, 10);
+    eye.updateMatrixWorld();
+    const curves = [
+      curve("straddles", [[-2, 0, 1], [2, 0, -5]]),
+      curve("hidden-intersection", [[-1, 0, 1], [3, 0, -5]]),
+      curve("partial", [[0, 0, -0.5], [0, 0, -2]]),
+    ];
+    expect(computeMarqueeCurveSelection(curves, crossing, eye, pane, new Set())).toEqual(["straddles", "partial"]);
+    expect(computeMarqueeCurveSelection(curves, window, eye, pane, new Set())).toEqual([]);
+  });
+});

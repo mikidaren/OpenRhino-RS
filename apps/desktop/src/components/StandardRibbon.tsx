@@ -20,7 +20,7 @@ const groups: { en:string; zh:string; actions:Action[] }[] = [
     ["Grasshopper","Canvas","画布",PanelsTopLeft], ["Build","Build","编译",Play],
   ] },
   { en:"DXF", zh:"图纸交换", actions:[
-    ["ImportCAD","Import DXF","导入 DXF",FileDown], ["ExportDXF","Export DXF","导出 DXF",FileOutput],
+    ["ImportCAD","Import DXF","导入 DXF",FileDown], ["ExportDXF","DXF: selection first","DXF 选中优先",FileOutput],
   ] },
 ];
 const primary = new Set(groups.flatMap(g => g.actions.map(([cmd]) => cmd)));
@@ -32,9 +32,12 @@ export function StandardRibbon({lang,run}:{lang:AppLanguage;run:(name:string)=>v
   const more = useRef<HTMLDialogElement>(null);
   const zh = lang === "zh-CN";
   const label = zh ? "更多工具" : "More tools";
+  const dxfHint = zh
+    ? "导出 DXF：仅导出选中几何；未选择时导出可见几何。不含文字。"
+    : "Export DXF: selected geometry only, or visible geometry if nothing is selected; no text.";
   const button = ([cmd,en,cn,Icon]:Action) => (
     <button key={cmd} type="button" data-command={cmd}
-      title={zh ? cn+" · "+cmd : en===cmd ? en : en+" · "+cmd}
+      title={cmd==="ExportDXF" ? dxfHint : zh ? cn+" · "+cmd : en===cmd ? en : en+" · "+cmd}
       onClick={e=>{
         if (cmd==="New" && !window.confirm(zh
           ? "清空当前模型的网格和曲线？图层和蓝图将保留。请先保存需要的内容。"
