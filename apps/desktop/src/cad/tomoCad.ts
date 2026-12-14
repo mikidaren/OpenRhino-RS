@@ -582,7 +582,15 @@ function parseEntity(name: string, tokens: Token[]): CadEntity | null {
     case "TEXT":
     case "MTEXT": {
       e.position = [numValue(tokens, 10), numValue(tokens, 20), numValue(tokens, 30)];
-      if (name === "TEXT") e.position = ocsPoint(tokens, e.position);
+      if (name === "TEXT") {
+        // DXF TEXT: preserve the justification anchor, not glyph layout. Aligned/Fit use two points.
+        const h = numValue(tokens, 72), v = numValue(tokens, 73);
+        if ((h === 1 || h === 2 || h === 4 || (h === 0 && v !== 0)) &&
+            firstValue(tokens, 11) && firstValue(tokens, 21)) {
+          e.position = [numValue(tokens, 11), numValue(tokens, 21), numValue(tokens, 31)];
+        }
+        e.position = ocsPoint(tokens, e.position);
+      }
       // Long MTEXT uses 250-character group 3 chunks and a final group 1.
       // A paragraph escape can straddle the split, so strip only after joining.
       const parts = name === "MTEXT"
