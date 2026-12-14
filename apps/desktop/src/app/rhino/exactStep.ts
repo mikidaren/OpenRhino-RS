@@ -1,6 +1,25 @@
 import { isTauriRuntime } from "../../api/bridge";
 import { exactTargets } from "./exactTargets";
-import type { Host, previewSlot } from "./exactRequest";
+import type { ExactScope, Host, previewSlot } from "./exactRequest";
+
+// Only the fixed-width hexadecimal part of a generated shell ID may
+// appear verbatim. For all other archives use a label, never a raw ID.
+function solidLabel(id:string) {
+  if (/^body_[0-9a-f]{8}$/.test(id)) return id.slice(5);
+  // FNV-1a is a compact display tag, not an identity or security check.
+  let hash=0x811c9dc5;
+  for (let i=0;i<id.length;i++) hash=Math.imul(hash ^ id.charCodeAt(i),0x01000193);
+  return "ref-"+(hash>>>0).toString(16).padStart(8,"0");
+}
+
+function stepFilename(id:string,meshes:ExactScope["meshes"]) {
+  if (meshes.length===1) return "TOMO3D.step";
+  const label=solidLabel(id);
+  // Stable even if the archive or selection order changes.
+  const matches=meshes.map(m=>m.id).filter(key=>solidLabel(key)===label).sort();
+  const suffix=matches.length>1 ? "-"+(matches.indexOf(id)+1) : "";
+  return "TOMO3D-Solid-"+label+suffix+".step";
+}
 
 /** The graph is the only export authority. Never derive a STEP file from a
  * viewport cache, accept a path, or fall through to ordinary mesh ExportSTEP. */
@@ -38,8 +57,9 @@ export async function exportExactStep(text:string, host:Pick<Host,"read"|"log">,
     if (reply.shellId!==id) throw Error("mismatched solid.");
     const {downloadText}=await import("../../core/geometry/cadIo");
     if (!request.live()) return;
-    downloadText("TOMO3D.step",reply.step,"model/step");
-    host.log("result","ExactExportSTEP: requested TOMO3D.step download (AP214, mm).");
+    const filename=stepFilename(id,meshes);
+    downloadText(filename,reply.step,"model/step");
+    host.log("result","ExactExportSTEP: requested "+filename+" download (AP214, mm).");
   } catch (e) {
     if (request.live()) error(e instanceof Error ? e.message : String(e));
   } finally {

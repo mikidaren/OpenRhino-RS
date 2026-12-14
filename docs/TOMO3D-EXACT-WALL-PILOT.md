@@ -28,9 +28,9 @@ ExactExtrude 3 Pair
 
 ## 交换与复跑
 
-`Save` 用于继续编辑。另行启用 STEP 的试点构建才能用 `ExactExportSTEP`。已有 AP214 证据是单个单窗或双窗实体下载后由 OCCT 独立读回，不是这两段墙的联合导出。普通 `ExportSTEP` 不代替精确导出，也未据此验证 Rhino、Revit 或 Windows 桌面端。
+`Save` 用于继续编辑。另行启用 STEP 的试点构建才能用 `ExactExportSTEP`。已有 AP214 证据是单个单窗或双窗实体下载后由 OCCT 独立读回，不是这两段墙的联合导出。三体场景可逐次单选导出，每个文件有稳定且不同的名称；不是组合体导出。普通 `ExportSTEP` 不代替精确导出，也未据此验证 Rhino、Revit 或 Windows 桌面端。
 
-在仓库根目录对已启动的试点运行以下脚本（示例端口 5173）。见[浏览器入口](../tools/cad-smoke/exact-box.cjs)、[两角](../tools/cad-smoke/pick-rect.cjs)、[坐标](../tools/cad-smoke/rect-exact.cjs)、[成对拉伸](../tools/cad-smoke/pair-exact.cjs)和 [STEP 构建条件及读回](../tools/cad-smoke/README.md#explicit-exact-ap214-download)。
+从源码启动时，先在 `apps/desktop` 运行 `node scripts/build-kernel.mjs` 生成绑定，再用 `VITE_CANONICAL_KERNEL=1` 启动试点。在仓库根目录对已启动的试点运行以下脚本（示例端口 5173）。见[浏览器入口](../tools/cad-smoke/exact-box.cjs)、[两角](../tools/cad-smoke/pick-rect.cjs)、[坐标](../tools/cad-smoke/rect-exact.cjs)、[成对拉伸](../tools/cad-smoke/pair-exact.cjs)和 [STEP 构建条件及读回](../tools/cad-smoke/README.md#explicit-exact-ap214-download)。
 
 ```sh
 PICK_RECT_ONLY=1 node tools/cad-smoke/exact-box.cjs 5173
