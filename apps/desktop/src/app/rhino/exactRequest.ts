@@ -1,3 +1,5 @@
+import type { InteractiveSessionState } from "../../types/blueprint";
+import type { Pt } from "../types";
 import type { CPlaneState } from "../../viewport/cplane";
 import { exportExactStep } from "./exactStep";
 import { latestDrag } from "./latestDrag";
@@ -18,7 +20,8 @@ type Candidate = {message:string; origins?:ExactDocumentRegistry["origins"]} & (
   {patch:Stage; confirm?:never} | {patch:Pick<Stage,"sceneMeshes">; confirm:()=>void}
 );
 type Ticket = { release?:()=>void; label:string; current: () => boolean; publish: (value: Candidate) => void };
-export type Display = {dragMeshes?:TriMeshData[];ticket: Ticket; candidate?: Candidate; confirming?: boolean} | null;
+type Drawing={session:InteractiveSessionState;pick:(p:Pt)=>void;cancel:()=>void};
+export type Display = {drawing?:Drawing;dragMeshes?:TriMeshData[];ticket: Ticket; candidate?: Candidate; confirming?: boolean} | null;
 
 // The ticket owns both the pending worker request and the single use of
 // its result. Never look up today's candidate in a stale button callback.
@@ -26,6 +29,7 @@ export function previewSlot(show:(display:Display)=>void) {
   let active:Display=null;
   function cancel(ticket=active?.ticket) {
     if(!active || ticket!==active.ticket) return false;
+    active.drawing?.cancel();
     active=null;
     ticket?.release?.();
     show(null);
@@ -37,6 +41,7 @@ export function previewSlot(show:(display:Display)=>void) {
   // Direct commands and previews compete for the same exact document.
   // Reserve before importing the kernel, even if there is no panel to show.
   function start(current:Ticket["current"],publish:Ticket["publish"],delivery:"direct"|"preview"|"drag"="preview",label="ExactResize",release?:()=>void) {
+    active?.drawing?.cancel();
     active?.ticket.release?.();
     const ticket={current,publish,label,release};
     active={ticket};
@@ -44,6 +49,20 @@ export function previewSlot(show:(display:Display)=>void) {
     return {
       live:()=>active?.ticket===ticket && current(),
       dismiss:()=>cancel(ticket),
+      // The active preview owns the point. A delayed click from the first
+      // corner can never satisfy the next corner or a replacement command.
+      point(session:InteractiveSessionState):Promise<Pt|undefined> {
+        return new Promise(resolve=>{
+          if(active?.ticket!==ticket || !current()) return resolve(undefined);
+          const drawing:Drawing={session,cancel:()=>resolve(undefined),pick(p){
+            if(active?.drawing!==drawing) return;
+            if(!current()){cancel(ticket);return;}
+            active={ticket};show(active);
+            resolve([...p]);
+          }};
+          active={ticket,drawing};show(active);
+        });
+      },
       drag(meshes?:TriMeshData[],released=false){
         if(active?.ticket!==ticket || active.candidate || !current()) return;
         show(released ? active : meshes ? {ticket,dragMeshes:meshes} : null);
@@ -80,6 +99,7 @@ export function previewSlot(show:(display:Display)=>void) {
 }
 
 export type ExactScope = {
+  topSingle?:boolean;
   cplane?:CPlaneState;
   archPropsMap?:DocSnapshot["archPropsMap"];
   session:object; revision:number; registry:ExactDocumentRegistry|null;
@@ -100,6 +120,8 @@ function prepare(text:string, op:string, host:Host) {
   const {registry,meshes,selection,curveSelection,face,pick,session,revision,mode,layers,archPropsMap}=start;
   const move=op==="exactmove", resize=op==="exactresize", extrude=op==="exactextrude";
   const rect=extrude && /\srect(?:\s|$)/i.test(text);
+  const drawRect=rect && /^exactextrude\s+\S+\s+rect\s+preview$/i.test(text);
+  const frame=start.cplane;
   const preview=(move || resize || rect) && /\s+preview$/i.test(text);
   const pair=extrude && /\s+pair$/i.test(text);
   const count=/\s+holes$/i.test(text) ? 3 : pair || /\s+hole$/i.test(text) ? 2 : 1;
@@ -124,6 +146,7 @@ function prepare(text:string, op:string, host:Host) {
         !s.layers.some(l=>l.name===layer && !l.layerLocked && !l.layerHidden)) return false;
     if (owner && (s.locked.includes(owner.shellId) || s.hidden.includes(owner.shellId) ||
         s.deleted.includes(owner.shellId))) return false;
+    if(drawRect && (!s.topSingle || !frame || s.cplane!==frame)) return false;
     if(rect) return !!neighbour && preview && !s.face && !s.mixed && !s.extras &&
       !s.curves.length && !selection.length && s.selection===selection &&
       !curveSelection.length && s.curveSelection===curveSelection &&
@@ -148,6 +171,7 @@ function prepare(text:string, op:string, host:Host) {
       throw Error("Unlock and show the solid before editing.");
     if (move) throw Error(moveUsage);
     if (resize) throw Error("Ctrl+Shift+click a visible unlocked exact face → ExactResize 1 Preview (m)");
+    if(drawRect) throw Error("ExactExtrude 3 Rect Preview: single Top view, World XY, Planar off; one visible unlocked solid on the active layer, no selection.");
     if(rect) throw Error("ExactExtrude 3 Rect 6,0 10,0.25 Preview (m): one visible unlocked canonical solid on the active layer, no selection.");
     if(pair) throw Error("ExactExtrude 3 Pair (m): select only two closed XY polylines on one visible unlocked layer.");
     if(usePlane) throw Error("ExactExtrude 0.2 CPlane [Hole|Holes] (m): select only closed polylines on one unlocked, visible layer.");
@@ -157,7 +181,7 @@ function prepare(text:string, op:string, host:Host) {
       "Select one closed XY polyline on an unlocked layer → ExactExtrude 3 (m)");
     throw Error("Use an empty scene and an unlocked layer without a selection.");
   }
-  return {targets,owner,face,profiles,cplane,layer,move,preview,extrude,pair,neighbour,current:()=>eligible(host.read())};
+  return {targets,owner,face,profiles,cplane,layer,move,preview,extrude,pair,neighbour,drawRect,frame,current:()=>eligible(host.read())};
 }
 
 // The arrow samples only a distance. On release use the same lease and
@@ -267,8 +291,10 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
         if(!request.live()){request.dismiss();return;}
         const id=uid("body");
         if(Object.prototype.hasOwnProperty.call(host.read().archPropsMap ?? {},id)) throw Error("Duplicate Rect ID.");
-        const result=await solveRectangle(text,plan.neighbour,layer,id,request.live,solve);
+        const result=await solveRectangle(text,plan.neighbour,layer,id,request.live,solve,
+          plan.drawRect ? {frame:plan.frame!,point:request.point} : undefined);
         if(!request.live()){request.dismiss();return;}
+        if(!result){request.dismiss();return;}
         const staged=targets.stage(result);
         request.ready({message:result.message,origins:staged.exactRegistry.origins,
           patch:{...staged,selectedMeshIds:[],selectedCurveIds:[]}});

@@ -1,5 +1,7 @@
 import {isCanonicalKernelEnabled,type CanonicalBody} from "../../api/canonicalKernel";
-import type {CurveData} from "../../types/blueprint";
+import {applyInteractivePoint,startInteractiveSession} from "../../rhino/interactive";
+import type {Pt} from "../types";
+import type {InteractiveSessionState,CurveData} from "../../types/blueprint";
 import type {CPlaneState} from "../../viewport/cplane";
 
 const usage="ExactExtrude 3 Rect 6,0 10,0.25 Preview (world XY, metres). Leave a clear X or Y gap.";
@@ -22,16 +24,43 @@ function separate(body:CanonicalBody, axis:"x"|"y", a:number, b:number) {
     (min-b>margin && Math.fround(min)>Math.fround(b)));
 }
 
+type Pick={frame:CPlaneState;point:(session:InteractiveSessionState)=>Promise<Pt|undefined>};
+
+async function pickCorners({frame,point}:Pick,layer:string) {
+  const exact=(a:Pt,b:Pt)=>a.length===3 && a.every((v,i)=>v===b[i]);
+  if(!exact(frame.origin,[0,0,0]) || !exact(frame.xAxis,[1,0,0]) || !exact(frame.yAxis,[0,1,0]))
+    throw Error("Rect requires the World XY construction plane.");
+  let session=startInteractiveSession("Rectangle",{},[]);
+  for(;;){
+    const p=await point(session);
+    if(!p) return;
+    if(!p.every(Number.isFinite) || p[2]!==0) throw Error("Rect requires points at world Z=0. Check object snaps.");
+    const result=applyInteractivePoint(session,p,layer,[]);
+    if(result.status==="continue" && result.session){session=result.session;continue;}
+    // Never publish the ordinary curve. Keep the unrounded picked endpoints.
+    const first=session.pickedPoints[0];
+    if(result.status!=="commit" || !first) throw Error(usage);
+    return [first[0],first[1],p[0],p[1]] as const;
+  }
+}
+
 export async function solveRectangle(text:string,body:CanonicalBody,layer:string,id:string,
-    live:()=>boolean,solve:typeof import("./prismPilot").exactCommand) {
+    live:()=>boolean,solve:typeof import("./prismPilot").exactCommand,pick?:Pick) {
   const parts=text.trim().split(/\s+/);
-  const first=parts[3]?.split(",")??[],second=parts[4]?.split(",")??[];
-  const numbers=[parts[1]!,...first,...second];
-  if(!isCanonicalKernelEnabled() || parts.length!==6 || parts[2]?.toLowerCase()!=="rect" ||
-      parts[5]?.toLowerCase()!=="preview" || first.length!==2 || second.length!==2 ||
-      !numbers.every(n=>/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(n) && Number.isFinite(Math.fround(Number(n)))))
-    throw Error(usage);
-  const [height,x,y,u,v]=numbers.map(Number) as [number,number,number,number,number];
+  const valid=(n:string)=>/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(n) && Number.isFinite(Math.fround(Number(n)));
+  const height=Number(parts[1]);
+  if(!isCanonicalKernelEnabled() || !valid(parts[1]!) || !(height>0)) throw Error(usage);
+  let x:number,y:number,u:number,v:number;
+  if(pick){
+    const corners=await pickCorners(pick,layer);
+    if(!corners || !live()) return;
+    [x,y,u,v]=corners;
+  } else {
+    const first=parts[3]?.split(",")??[],second=parts[4]?.split(",")??[];
+    if(parts.length!==6 || parts[2]?.toLowerCase()!=="rect" || parts[5]?.toLowerCase()!=="preview" ||
+        first.length!==2 || second.length!==2 || ![...first,...second].every(valid)) throw Error(usage);
+    x=Number(first[0]);y=Number(first[1]);u=Number(second[0]);v=Number(second[1]);
+  }
   const left=Math.min(x,u),bottom=Math.min(y,v),right=Math.max(x,u),top=Math.max(y,v);
   if(!(height>0 && left<right && bottom<top) ||
       !(separate(body,"x",left,right) || separate(body,"y",bottom,top))) throw Error(usage);

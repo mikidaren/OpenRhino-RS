@@ -14,13 +14,16 @@ export function useExactPreview(zh:boolean) {
     window.addEventListener("pagehide",cancel);
     return ()=>window.removeEventListener("pagehide",cancel);
   },[rectangle,slot]);
+  const drawing=display?.drawing;
   const panel=display && !display.dragMeshes && (
     <div role="group" aria-label={display.ticket.label} onKeyDown={stopViewportToolKeys}
-      data-exact-preview={display.confirming ? "confirming" : display.candidate ? "ready" : "pending"}
+      data-exact-preview={drawing ? "drawing" : display.confirming ? "confirming" : display.candidate ? "ready" : "pending"}
       style={{position:"absolute",zIndex:24,top:38,left:"50%",transform:"translateX(-50%)",
         display:"flex",gap:8,alignItems:"center",padding:"6px 10px",maxWidth:"94%",width:"max-content",
         background:"var(--surface, #f8fafc)",color:"var(--text, #172030)",border:"1px solid #8896a4",borderRadius:6}}>
-      <span>{display.confirming ? (zh?"正在确认…":"Confirming…") : display.candidate
+      <span>{drawing ? (drawing.session.pickedPoints.length
+        ? zh?"点选矩形对角":"Pick opposite corner"
+        : zh?"点选矩形第一角":"Pick first corner") : display.confirming ? (zh?"正在确认…":"Confirming…") : display.candidate
         ? (zh?"预览 · ":"Preview · ")+display.candidate.message
         : zh?"正在计算精确预览…":"Computing exact preview…"}</span>
       {rectangle && <span>{zh?"保存不含待确认的矩形":"Save excludes the unconfirmed rectangle"}</span>}
@@ -29,6 +32,6 @@ export function useExactPreview(zh:boolean) {
       <button type="button" onClick={()=>slot.cancel(display.ticket)}>{zh?"取消":"Cancel"}</button>
     </div>
   );
-  return {panel,origins:display?.candidate?.origins,preview:display?.dragMeshes ?? display?.candidate?.patch.sceneMeshes,
+  return {panel,drawing,origins:display?.candidate?.origins,preview:display?.dragMeshes ?? display?.candidate?.patch.sceneMeshes,
     beginNormal:slot.beginNormal,active:!!display && !display.dragMeshes,dispatch:slot.dispatch,cancel:slot.cancel};
 }

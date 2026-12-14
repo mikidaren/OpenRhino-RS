@@ -85,3 +85,66 @@ it.each(["no-preview","empty","third","busy","selected","face","hidden-layer","w
     expect(solve).not.toHaveBeenCalled();
     expect(host.commit).not.toHaveBeenCalled();
   });
+
+const pickCommand="ExactExtrude 3 Rect Preview";
+function top(){
+  const f=fixture();
+  f.state.topSingle=true;
+  f.state.cplane={name:"arbitrary",origin:[0,0,0],xAxis:[1,0,0],yAxis:[0,1,0]};
+  return f;
+}
+
+it("uses a single ticket for both original points, the solve and Confirm",async()=>{
+  const {request,host,solve,screen}=top();
+  const pending=request.dispatch(pickCommand,host);
+  await vi.waitFor(()=>expect(screen()?.drawing).toBeDefined());
+  const first=screen()!;
+  first.drawing!.pick([10,.25,0]);
+  await vi.waitFor(()=>expect(screen()?.drawing?.session.pickedPoints).toHaveLength(1));
+  request.dispatch("Save",host);
+  first.drawing!.pick([99,99,0]);
+  expect(screen()?.ticket).toBe(first.ticket);
+  expect(solve).not.toHaveBeenCalled();
+  screen()!.drawing!.pick([6,0,0]);
+  await pending;
+  expect(solve).toHaveBeenCalledTimes(1);
+  expect(solve).toHaveBeenCalledWith("ExactExtrude 3 CPlane","Walls",expect.any(String),null,null,
+    expect.any(Function),[expect.objectContaining({points:[
+      {x:6,y:0,z:0},{x:10,y:0,z:0},{x:10,y:.25,z:0},{x:6,y:.25,z:0}]})],
+    expect.objectContaining({origin:[6,0,0]}));
+  expect(screen()?.ticket).toBe(first.ticket);
+  expect(host.commit).not.toHaveBeenCalled();
+  request.confirm(first.ticket);
+  expect(host.commit).toHaveBeenCalledTimes(1);
+});
+
+it.each(["view","frame","other","snap","cancel","close","selection","layer"] as const)(
+  "invalidates picked corners before solving: %s",async change=>{
+    const {request,host,solve,screen,state}=top();
+    const pending=request.dispatch(pickCommand,host);
+    await vi.waitFor(()=>expect(screen()?.drawing).toBeDefined());
+    screen()!.drawing!.pick([6,0,0]);
+    await vi.waitFor(()=>expect(screen()?.drawing?.session.pickedPoints).toHaveLength(1));
+    const late=screen()!.drawing!.pick;
+    if(change==="view") state.topSingle=false;
+    if(change==="frame") state.cplane={...state.cplane!,origin:[0,0,1e-9]};
+    if(change==="selection") state.selection=["one"];
+    if(change==="layer") state.layers=state.layers.slice();
+    if(change==="other") request.dispatch("Volume",host);
+    if(change==="cancel") request.cancel();
+    if(change==="close") request.dispose();
+    request.invalidate();
+    late([10,.25,change==="snap"?1e-9:0]);
+    await pending;
+    expect(solve).not.toHaveBeenCalled();
+    expect(host.commit).not.toHaveBeenCalled();
+    expect(screen()).toBeNull();
+  });
+
+it("refuses a displaced plane even when named World Top",async()=>{
+  const {state,host,request,solve}=top();
+  state.cplane={...state.cplane!,name:"World Top",origin:[0,0,1e-10]};
+  await request.dispatch(pickCommand,host);
+  expect(solve).not.toHaveBeenCalled();
+  expect(host.log).toHaveBeenCalledWith("error",expect.stringContaining("World XY"));
+});

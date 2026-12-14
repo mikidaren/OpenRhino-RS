@@ -2688,10 +2688,11 @@ export default function App() {
     [allMeshesNow, bakeTransformed, commit, log],
   );
 
-  const {panel:exactPanel, origins:previewOrigins, preview:exactPreviewScene, active:exactPreviewActive,
+  const {panel:exactPanel,drawing:exactDrawing, origins:previewOrigins, preview:exactPreviewScene, active:exactPreviewActive,
     beginNormal:beginExactNormal, dispatch:dispatchExact, cancel:exactPreviewCancel}=useExactPreview(lang==="zh-CN");
   const pickedFace = useRef<ReturnType<typeof captureFacePick>>();
   const readExact = useCallback(()=>({
+    topSingle:cameraPresetRef.current==="top" && viewportLayoutRef.current==="single" && !aidsRef.current.planar,
     cplane:cplaneRef.current,
     session:documentStore.session, revision:documentStore.revision,
     registry:exactRegistry.current, meshes:sceneMeshesRef.current, curves:sceneCurvesRef.current,
@@ -12070,12 +12071,13 @@ export default function App() {
   );
 
   /* Live rubber-band preview for the active interactive session. */
+  const viewportSession = exactDrawing?.session ?? interactiveSession;
   const interactivePreview = useMemo(
     () =>
-      interactiveSession
-        ? computeInteractivePreview(interactiveSession, hoverPoint, allMeshesRender, sceneCurves)
+      viewportSession
+        ? computeInteractivePreview(viewportSession, hoverPoint, allMeshesRender, sceneCurves)
         : null,
-    [interactiveSession, hoverPoint, allMeshesRender, sceneCurves],
+    [viewportSession, hoverPoint, allMeshesRender, sceneCurves],
   );
 
   /* ---------------- draggable split pane (Rhino viewport | UE-GH) ---------------- */
@@ -12612,15 +12614,15 @@ export default function App() {
               onGumballModeChange={handleGumballModeChange}
               onGumballExtrude={handleGumballExtrude}
               language={lang}
-              interactiveSession={revolveUI.session ?? interactiveSession}
+              interactiveSession={revolveUI.session ?? viewportSession}
               interactivePreview={revolveUI.session ? {
                 markers: revolveUI.session.pickedPoints, curves: [], meshes: [],
                 guideLines: revolveUI.session.pickedPoints.map(from => ({ from, to: hoverPoint, dashed: true })),
               } : interactivePreview}
-              onViewportPickPoint={revolveUI.session ? revolveUI.pick : handleInteractivePoint}
+              onViewportPickPoint={revolveUI.session ? revolveUI.pick : exactDrawing?.pick ?? handleInteractivePoint}
               onViewportHoverPoint={handleInteractiveHover}
-              onInteractiveFinish={revolveUI.active ? revolveUI.advance : finishInteractive}
-              onInteractiveCancel={revolveUI.active ? revolveUI.cancel : () => cancelInteractiveSession()}
+              onInteractiveFinish={revolveUI.active ? revolveUI.advance : exactDrawing ? () => exactPreviewCancel() : finishInteractive}
+              onInteractiveCancel={revolveUI.active ? revolveUI.cancel : exactDrawing ? () => exactPreviewCancel() : () => cancelInteractiveSession()}
               archPropsMap={archPropsMapComplete}
               options={rhinoOptions}
               subObjectSelection={exactPreviewActive ? null : subObjectSelection}
