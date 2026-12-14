@@ -1,6 +1,6 @@
 import { measurementHint, selectionElevation } from "../ai/selectedElevation";
 import type { CurveData, TriMeshData } from "../types/blueprint";
-import { measureOutline } from "../ai/selectedOutline";
+import { measureOutline, measureCourtyard } from "../ai/selectedOutline";
 import { asksToMove, moveHelp, moveHelpFor } from "../ai/selectedMove";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, CSSProperties } from "react";
@@ -61,6 +61,7 @@ export interface RhinoAIPanelProps {
   selectedCount?: number;
   measurementCounts?: { meshes: number; curves: number };
   elevationMeshes?: readonly TriMeshData[];
+  courtyardPair?: readonly CurveData[];
   selectedOutline?: CurveData;
 }
 
@@ -744,6 +745,7 @@ export function RhinoAIPanel({
   selectedCount = 0,
   measurementCounts,
   elevationMeshes,
+  courtyardPair,
   selectedOutline,
   prepareMove,
 }: RhinoAIPanelProps): JSX.Element | null {
@@ -787,6 +789,7 @@ export function RhinoAIPanel({
   const canGeneratePlan = prompt.trim().length > 0;
 
   const bounds = useMemo(() => open && elevationMeshes ? selectionElevation(elevationMeshes) : null, [open, elevationMeshes]);
+  const courtyard = useMemo(() => open && courtyardPair ? measureCourtyard(courtyardPair) : null, [open, courtyardPair]);
   const outline = useMemo(() => open && selectedOutline ? measureOutline(selectedOutline) : null, [open, selectedOutline]);
   const allSkills = useMemo(() => [...BUILTIN_TOMO_SKILLS, ...customSkills], [customSkills]);
   const providerMeta = TOMO_AI_PROVIDERS[config.provider] ?? TOMO_AI_PROVIDERS.local;
@@ -1315,7 +1318,14 @@ export function RhinoAIPanel({
                     : "Committed mesh world Z bounds only. No grade or FAR inferred."}</div>
                 </div>
               )}
-              {hint ? (
+              {courtyard ? (
+                <div style={{ fontSize: 12, color: "#bfe3ff" }}>
+                  <div style={sectionTitleStyle}>{zh ? "内圈扣除试算 · 本地只读" : "Opening scenario · Local read-only"}</div>
+                  <strong>{zh ? "扣后面积" : "Remaining area"} {Number(courtyard.net.toPrecision(10))} m² · Z {Number(courtyard.z.toPrecision(10))} m</strong>
+                  <div>{zh ? "外圈" : "Outer"} {Number(courtyard.outer.toPrecision(10))} m² − {zh ? "内圈" : "Inner"} {Number(courtyard.hole.toPrecision(10))} m²</div>
+                  <div>{zh ? "仅将所选内圈视作洞口，非建筑面积。" : "Only the selected inner ring is treated as a void. Not gross floor area."}</div>
+                </div>
+              ) : hint ? (
                 <div style={{ fontSize: 12, color: "#bfe3ff" }}>{hint}</div>
               ) : selectedOutline ? (
                 <div style={{ fontSize: 12, color: "#bfe3ff" }}>
@@ -1325,8 +1335,8 @@ export function RhinoAIPanel({
                       <strong>{Number(outline.area.toPrecision(10))} m² · Z {Number(outline.z.toPrecision(10))} m</strong>
                       <div>{zh ? "周长" : "Perimeter"} {Number(outline.perimeter.toPrecision(10))} m</div>
                       <div>{zh ? "世界坐标跨度" : "World spans"} X {Number(outline.spanX.toPrecision(10))} m · Y {Number(outline.spanY.toPrecision(10))} m</div>
-                      <div>{zh ? "按所选折线围合范围计算，未扣洞口，非建筑面积。"
-                        : "Enclosed polygon only. No holes deducted. Not gross floor area."}</div>
+                      <div>{zh ? "未扣洞口，非建筑面积。严格凸外圈可加选一个同标高内圈试算。"
+                        : "No holes deducted. Not gross floor area. For a strictly convex outline, add one inner ring at the same Z to test a deduction."}</div>
                     </>
                   ) : zh ? "请选择一条水平闭合且不自交的折线（最多 512 个点）。"
                     : "Select a simple closed horizontal polyline (up to 512 points)."}

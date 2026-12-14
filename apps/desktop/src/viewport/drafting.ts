@@ -962,19 +962,29 @@ function makeTextSprite(text: string, height: number, selected: boolean): THREE.
   const pad = 18;
   const measure = document.createElement("canvas").getContext("2d");
   if (measure) measure.font = `600 ${fontPx}px sans-serif`;
-  const textW = measure ? measure.measureText(text).width : text.length * fontPx * 0.6;
+  const lines = text.split(/\r\n?|\n/);
+  const lineStep = Math.ceil(fontPx * 1.25);
+  const textW = lines.reduce((width, line) =>
+    Math.max(width, measure ? measure.measureText(line).width : line.length * fontPx * 0.6), 0);
   const canvas = document.createElement("canvas");
-  canvas.width = Math.max(8, Math.ceil(textW + pad * 2));
-  canvas.height = fontPx + pad * 2;
+  const layoutWidth = Math.max(8, Math.ceil(textW + pad * 2));
+  const layoutHeight = fontPx + pad * 2 + (lines.length - 1) * lineStep;
+  // Bound texture allocation even for long imported notes, not their model size.
+  const rasterScale = Math.min(1, 2048 / layoutWidth, 2048 / layoutHeight);
+  canvas.width = Math.ceil(layoutWidth * rasterScale);
+  canvas.height = Math.ceil(layoutHeight * rasterScale);
   const ctx = canvas.getContext("2d");
   if (ctx) {
+    if (rasterScale < 1) ctx.scale(canvas.width / layoutWidth, canvas.height / layoutHeight);
     ctx.font = `600 ${fontPx}px sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.shadowColor = "rgba(0,0,0,0.85)";
-    ctx.shadowBlur = 8;
+    ctx.shadowBlur = 8 * rasterScale;
     ctx.fillStyle = selected ? "#ffc400" : TEXT_COLOR;
-    ctx.fillText(text, canvas.width / 2, canvas.height / 2);
+    lines.forEach((line, i) => {
+      if (line) ctx.fillText(line, layoutWidth / 2, pad + fontPx / 2 + i * lineStep);
+    });
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -982,7 +992,9 @@ function makeTextSprite(text: string, height: number, selected: boolean): THREE.
   const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
   const sprite = new THREE.Sprite(mat);
   const h = Math.max(0.05, height);
-  sprite.scale.set(h * (canvas.width / canvas.height), h, 1);
+  // Keep each line at the original model height, including in multiline notes.
+  const unitsPerPixel = h / (fontPx + pad * 2);
+  sprite.scale.set(layoutWidth * unitsPerPixel, layoutHeight * unitsPerPixel, 1);
   sprite.renderOrder = 999;
   return sprite;
 }
