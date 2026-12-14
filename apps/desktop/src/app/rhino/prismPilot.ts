@@ -36,7 +36,7 @@ async function solve(request:PrismRequest|PlacedPrismRequest|ProfilePrismRequest
       [...faces].some(id=>triangleFaceIds.filter(s=>s===id).length!==2))
     throw Error("Invalid face map.");
   return {mesh:{...mesh,layer},owner:{archive,volume:topology.volume,shellId:topology.shellId,triangleFaceIds},
-    message:"Rust Prism · "+topology.volume+" m³ · "+(request.op==="resizeFace"?request.faceId:reply.version>=3 ? "Ctrl+Shift+click the top face → ExactResize " + (reply.version===4 ? "+0.05" : "1") + " Preview (m)" : help)};
+    message:"Rust Prism · "+topology.volume+" m³ · "+(request.op==="translate" ? "ExactMove Δ ("+request.delta.join(", ")+") m" : request.op==="resizeFace"?request.faceId:reply.version>=3 ? "Ctrl+Shift+click the top face → ExactResize " + (reply.version===4 ? "+0.05" : "1") + " Preview (m)" : help)};
 }
 
 export function restoreExact(file:OpenRhinoProjectFile, current:()=>boolean) {
@@ -66,11 +66,14 @@ export async function exactCommand(text:string, layer:string, newId:string,
   if(hole) args.pop();
   const dims=args.map(Number);
   const capOnly=owner?.archive.version===3 || owner?.archive.version===4;
-  const usage=extrude ? (hole ? holeHelp : profileHelp) : capOnly ? "Pick the top face. ExactResize " + (owner?.archive.version===4 ? "+0.05" : "1") + " Preview (m)" : help;
+  const move=op!.toLowerCase()==="exactmove";
+  const usage=move ? "Select one whole placed ExactBox → ExactMove 1 0 0 Preview (world m)" : extrude ? (hole ? holeHelp : profileHelp) : capOnly ? "Pick the top face. ExactResize " + (owner?.archive.version===4 ? "+0.05" : "1") + " Preview (m)" : help;
   if(!current() || !dims.every(Number.isFinite) ||
     !args.every(t=>/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(t))) throw Error(usage);
   let request:PrismRequest|PlacedPrismRequest|ProfilePrismRequest|PiercedPrismRequest;
-  if(extrude && !owner && dims.length===1 && profiles.length===(hole?2:1))
+  if(move && owner?.archive.version===2 && !face && dims.length===3 && dims.some(n=>n!==0))
+    request={...owner.archive,op:"translate",delta:dims as Pt};
+  else if(extrude && !owner && dims.length===1 && profiles.length===(hole?2:1))
     request=hole ? holeRequest(profiles,dims[0]!,newId) : profileRequest(profiles[0],dims[0]!,newId);
   else if(op!.toLowerCase()==="exactbox" && !owner && dims.length===3 && dims.every(x=>x>0))
     request=placement ? {version:2,unit:"m",op:"createBox",shellId:newId,dims:dims as Pt,placement}
@@ -83,5 +86,9 @@ export async function exactCommand(text:string, layer:string, newId:string,
   } else throw Error(usage);
   const result=await solve(request,layer);
   if(!current()) throw Error("Document or selection changed.");
+  if(move && owner && (owner.volume!==result.owner.volume ||
+      owner.triangleFaceIds.length!==result.owner.triangleFaceIds.length ||
+      owner.triangleFaceIds.some((id,i)=>id!==result.owner.triangleFaceIds[i])))
+    throw Error("Unexpected translation topology or volume.");
   return result;
 }

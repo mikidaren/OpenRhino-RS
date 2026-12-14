@@ -2,9 +2,11 @@ import { useLayoutEffect, useMemo, useState } from "react";
 import { stopViewportToolKeys } from "../../components/stopViewportToolKeys";
 import type { exactCommand } from "./prismPilot";
 
+import type { ExactDocumentRegistry } from "./exactDocument";
+
 type Candidate = Awaited<ReturnType<typeof exactCommand>>;
-type Ticket = { current: () => boolean; publish: (value: Candidate) => void };
-type Display = {ticket: Ticket; candidate?: Candidate; meshes?: Candidate["mesh"][]} | null;
+type Ticket = { label:string; current: () => boolean; publish: (value: Candidate) => void };
+type Display = {ticket: Ticket; origins?: ExactDocumentRegistry["origins"]; candidate?: Candidate; meshes?: Candidate["mesh"][]} | null;
 
 // The ticket owns both the pending worker request and the single use of
 // its result. Never look up today's candidate in a stale button callback.
@@ -21,14 +23,14 @@ export function previewSlot(show:(display:Display)=>void) {
   }
   // Direct commands and previews compete for the same exact document.
   // Reserve before importing the kernel, even if there is no panel to show.
-  function start(current:Ticket["current"],publish:Ticket["publish"],delivery:"direct"|"preview"="preview") {
-    const ticket={current,publish};
+  function start(current:Ticket["current"],publish:Ticket["publish"],delivery:"direct"|"preview"="preview",label="ExactResize") {
+    const ticket={current,publish,label};
     active={ticket};
     show(delivery==="preview" ? active : null);
     return {
       live:()=>active?.ticket===ticket && current(),
       dismiss:()=>cancel(ticket),
-      ready(value:Candidate) {
+      ready(value:Candidate,origins?:ExactDocumentRegistry["origins"]) {
         if(active?.ticket!==ticket || active.candidate) return;
         if(!current()) {cancel(ticket);return;}
         if(delivery==="direct") {
@@ -39,7 +41,7 @@ export function previewSlot(show:(display:Display)=>void) {
           cancel(ticket);
           return;
         }
-        active={ticket,candidate:value,meshes:[value.mesh]};
+        active={ticket,candidate:value,origins,meshes:[value.mesh]};
         show(active);
       },
     };
@@ -59,7 +61,7 @@ export function useExactPreview(zh:boolean) {
   useLayoutEffect(()=>slot.invalidate());
   useLayoutEffect(()=>()=>{slot.cancel();},[slot]);
   const panel=display && (
-    <div role="group" aria-label="ExactResize" onKeyDown={stopViewportToolKeys}
+    <div role="group" aria-label={display.ticket.label} onKeyDown={stopViewportToolKeys}
       data-exact-preview={display.candidate ? "ready" : "pending"}
       style={{position:"absolute",zIndex:24,top:38,left:"50%",transform:"translateX(-50%)",
         display:"flex",gap:8,alignItems:"center",padding:"6px 10px",maxWidth:"94%",width:"max-content",
@@ -72,5 +74,5 @@ export function useExactPreview(zh:boolean) {
       <button type="button" onClick={()=>slot.cancel(display.ticket)}>{zh?"取消":"Cancel"}</button>
     </div>
   );
-  return {panel,preview:display?.meshes,active:!!display,start:slot.start,cancel:slot.cancel};
+  return {panel,origins:display?.origins,preview:display?.meshes,active:!!display,start:slot.start,cancel:slot.cancel};
 }
