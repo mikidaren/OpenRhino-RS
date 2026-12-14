@@ -11828,6 +11828,16 @@ export default function App() {
   );
 
   /* P-3D: Group/Block summaries for the ArchInspector cards. */
+  const courtyardPair = useMemo(() => {
+    if (!rhinoAIOpen || selectedMeshIds.length || selectedCurveIds.length !== 2 ||
+        groupEditCtx || subObjectSelection || nativeSubDSelection.length ||
+        selectedCurveIds.some(id => hiddenCurveIds.includes(id) ||
+          blockInstancesRef.current.some(b => b.objectIds.includes(id)))) return;
+    const pair = sceneCurves.filter(c => c.id && selectedCurveIds.includes(c.id));
+    return pair.length === 2 && pair[0].id !== pair[1].id ? pair : undefined;
+  }, [rhinoAIOpen, selectedMeshIds, selectedCurveIds, groupEditCtx, subObjectSelection,
+    nativeSubDSelection, hiddenCurveIds, sceneCurves]);
+
   const selectedGroupForInspector = useMemo(() => {
     const ids = [...selectedMeshIds, ...selectedCurveIds];
     if (ids.length === 0) return null;
@@ -12800,6 +12810,7 @@ export default function App() {
           onRunCommand={runCommand}
           language={lang}
           promptSignal={rhinoAISignal}
+          courtyardPair={courtyardPair}
           selectedOutline={rhinoAIOpen && !selectedMeshIds.length && selectedCurveIds.length === 1
             ? sceneCurves.find(c => c.id === selectedCurveIds[0]) : undefined}
           elevationMeshes={rhinoAIOpen && selectedMeshIds.length > 0 &&

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { CurveData } from "../types/blueprint";
-import { measureOutline } from "../ai/selectedOutline";
+import { measureOutline, measureCourtyard } from "../ai/selectedOutline";
 
 const outline = (xy: number[][]): CurveData => ({
   kind: "Polyline", closed: true,
@@ -25,4 +25,25 @@ it("rejects open, sampled, sloped and self-crossing outlines even with nonzero s
 it("counts the diagonal closing edge once and reports world-axis spans", () => {
   const curve = outline([[0,0],[3,0],[3,4]]);
   expect(measureOutline(curve)).toEqual({ area: 6, z: -1.25, perimeter: 12, spanX: 3, spanY: 4 });
+});
+
+const outer = outline([[0,0],[0,10],[10,10],[10,0],[0,0]]);
+it("deducts one strictly enclosed concave courtyard in either selection order without changing the scene", () => {
+  const hole = outline([[1,1],[1,4],[3,4],[3,2],[5,2],[5,1]]);
+  const before = JSON.stringify([outer,hole]);
+  for (const pair of [[outer,hole],[hole,outer]]) {
+    expect(measureCourtyard(pair)).toEqual({ outer: 100, hole: 8, net: 92, z: -1.25 });
+  }
+  expect(JSON.stringify([outer,hole])).toBe(before);
+});
+
+it("makes no deduction for ambiguous selections or unsupported geometry", () => {
+  const inner = outline([[2,2],[4,2],[3,4]]);
+  for (const pair of [
+    [outer], [outer,inner,inner], [outer,outer],
+    [outer,outline([[0,2],[4,2],[3,4]])], [outer,outline([[-1,2],[4,2],[3,4]])],
+    [outer,outline([[12,2],[14,2],[13,4]])], [outer,outline([[2,2,1],[4,2,1],[3,4,1]])],
+    [outer,outline([[2,2],[6,6],[2,6],[4,2]])], [outer,{...inner,kind:"Circle" as const}],
+    [outline([[0,0],[10,0],[10,10],[6,6],[0,10]]),inner],
+  ]) expect(measureCourtyard(pair)).toBeNull();
 });
