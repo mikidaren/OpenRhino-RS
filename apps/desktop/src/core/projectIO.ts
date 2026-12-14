@@ -1,3 +1,5 @@
+import { canonicalEnvelope } from "../app/rhino/canonicalArchive";
+import type { CanonicalBody } from "../api/canonicalKernel";
 import { exactEnvelope, type ExactBox } from "../app/rhino/prismArchive";
 import { readBakeSource } from "./blueprint/bakeOwnership";
 /*
@@ -52,6 +54,7 @@ import type { SubDCage } from "./geometry/subd";
 export const OPENRHINO_PROJECT_SCHEMA_VERSION = 2;
 export const EXACT_PROJECT_SCHEMA_VERSION = 3;
 export const MULTI_EXACT_PROJECT_SCHEMA_VERSION = 4;
+export const CANONICAL_PROJECT_SCHEMA_VERSION = 5;
 function exactSchema(value: unknown) {
   return value===EXACT_PROJECT_SCHEMA_VERSION || value===MULTI_EXACT_PROJECT_SCHEMA_VERSION;
 }
@@ -118,7 +121,8 @@ export interface OpenRhinoSubDCage { meshId: string; cage: SubDCage }
 
 export interface OpenRhinoProjectFile {
   exactBodies?: ExactBox[];
-  schemaVersion: 2 | 3 | 4;
+  canonicalBodies?: CanonicalBody[];
+  schemaVersion: 2 | 3 | 4 | 5;
   app: "OpenRhino-RS";
   savedAt: string;
   name: string;
@@ -153,6 +157,7 @@ export interface OpenRhinoProjectFile {
 /** Loose input accepted by the serializer (every field optional). */
 export interface OpenRhinoProjectState {
   exactBodies?: ExactBox[];
+  canonicalBodies?: CanonicalBody[];
   name?: string;
   savedAt?: string;
   meshes?: TriMeshData[];
@@ -960,7 +965,10 @@ function buildProjectFrom(
   }
   project.layers = trimLayerOwners(layers, meshes, curves, project.hiddenMeshIds ?? [], project.hiddenCurveIds ?? [],
     project.lockedMeshIds ?? [], project.lockedCurveIds ?? []);
-  if (source["exactBodies"]!==undefined || exactSchema(source["schemaVersion"])) {
+  if (source["canonicalBodies"]!==undefined || source["schemaVersion"]===CANONICAL_PROJECT_SCHEMA_VERSION) {
+    project.canonicalBodies=canonicalEnvelope(source["canonicalBodies"],project,source);
+    project.schemaVersion=CANONICAL_PROJECT_SCHEMA_VERSION;
+  } else if (source["exactBodies"]!==undefined || exactSchema(source["schemaVersion"])) {
     project.exactBodies=exactEnvelope(source["exactBodies"],project,source);
     project.schemaVersion=project.exactBodies.length===1 ? EXACT_PROJECT_SCHEMA_VERSION : MULTI_EXACT_PROJECT_SCHEMA_VERSION;
   }
@@ -1075,7 +1083,7 @@ export function serializeOpenRhinoProjectStrict(state: OpenRhinoProjectState): s
 export function serializeOpenRhinoProject(
   state?: OpenRhinoProjectState | Partial<OpenRhinoProjectFile> | null,
 ): string {
-  if (state && (state.exactBodies!==undefined || ("schemaVersion" in state && exactSchema(state.schemaVersion))))
+  if (state && (state.canonicalBodies!==undefined || state.exactBodies!==undefined || ("schemaVersion" in state && (state.schemaVersion===CANONICAL_PROJECT_SCHEMA_VERSION || exactSchema(state.schemaVersion)))))
     return serializeOpenRhinoProjectStrict(state);
   try {
     return `${JSON.stringify(buildOpenRhinoProject(state), null, 2)}\n`;
@@ -1146,14 +1154,17 @@ export function deserializeOpenRhinoProject(raw: string): OpenRhinoDeserializeRe
     // Only a missing version may use legacy graph detection. An explicit
     // malformed tag could otherwise lose unsupported data on the next Save.
     if (schemaVersion === null && Object.prototype.hasOwnProperty.call(parsed, "schemaVersion")) {
-      return { ok: false, error: "Invalid project schemaVersion (supported: 1, 2 and exact 3/4)." };
+      return { ok: false, error: "Invalid project schemaVersion (supported: 1, 2 and exact 3/4/5)." };
     }
 
+    const canonical=parsed["schemaVersion"]===CANONICAL_PROJECT_SCHEMA_VERSION;
+    if (Object.prototype.hasOwnProperty.call(parsed,"canonicalBodies")!==canonical)
+      return {ok:false,error:"Numeric schemaVersion 5 requires canonicalBodies and vice versa."};
     const exact = exactSchema(parsed["schemaVersion"]);
     if (Object.prototype.hasOwnProperty.call(parsed,"exactBodies") !== exact) {
       return {ok:false,error:"Unsupported project: numeric schemaVersion 3/4 requires exactBodies and vice versa."};
     }
-    if (schemaVersion === OPENRHINO_PROJECT_SCHEMA_VERSION || exact) {
+    if (schemaVersion === OPENRHINO_PROJECT_SCHEMA_VERSION || exact || canonical) {
       if (typeof app === "string" && app.length > 0 && app !== OPENRHINO_PROJECT_APP) {
         return {
           ok: false,
@@ -1210,7 +1221,7 @@ export function deserializeOpenRhinoProject(raw: string): OpenRhinoDeserializeRe
       ok: false,
       error: `Unsupported OpenRhino project schemaVersion ${String(
         parsed["schemaVersion"],
-      )} (supported: 1, 2 and exact 3/4).`,
+      )} (supported: 1, 2 and exact 3/4/5).`,
     };
   } catch (e) {
     return {

@@ -1,9 +1,11 @@
+import { isCanonicalKernelEnabled, runCanonical, type CanonicalRequest } from "../../api/canonicalKernel";
+import type { DocumentOwner as ExactOwner } from "./canonicalArchive";
 import { runPrismCommand, type PrismRequest, type ProfilePrismRequest, type PiercedPrismRequest, type PlacedPrismRequest, type PrismPlacement } from "../../api/prismKernel";
 import { holeRequest, checkHoleMap, holeHelp } from "./prismHole";
 import { profileRequest, profileHelp, checkProfileMap } from "./prismProfile";
 import type { CurveData, TriMeshData, SubObjectSelection } from "../../types/blueprint";
-import type { ExactOwner, ExactBox } from "./prismArchive";
-import { restoreExactDocument } from "./exactDocument";
+import type { ExactBox } from "./prismArchive";
+import { restoreExactDocument, restoreCanonicalDocument } from "./exactDocument";
 import type { OpenRhinoProjectFile } from "../../core/projectIO";
 
 import type { Pt } from "../types";
@@ -39,7 +41,30 @@ async function solve(request:PrismRequest|PlacedPrismRequest|ProfilePrismRequest
     message:"Rust Prism · "+topology.volume+" m³ · "+(request.op==="translate" ? "ExactMove Δ ("+request.delta.join(", ")+") m" : request.op==="resizeFace"?request.faceId:reply.version>=3 ? "Ctrl+Shift+click the top face → ExactResize " + (reply.version===4 ? "+0.05" : "1") + " Preview (m)" : help)};
 }
 
+const protocol={protocolVersion:1,unit:"m"} as const;
+async function canonical(request:CanonicalRequest,layer:string):Promise<Output>{
+  const result=await runCanonical(request);
+  if(!result.ok) throw Error("Rust B-Rep: "+result.error);
+  const {body,localTopology:{shellId,volume},localMesh,triangleFaceIds}=result;
+  const point=({x,y,z}:{x:number;y:number;z:number}):Pt=>[x,y,z];
+  const {origin,x_axis,y_axis,normal}=body.placement;
+  const mesh=worldView(localMesh,{origin:point(origin),xAxis:point(x_axis),yAxis:point(y_axis),zAxis:point(normal)});
+  return {mesh:{...mesh,layer},owner:{archive:{version:"canonical",body},shellId,volume,triangleFaceIds},
+    message:"Rust B-Rep · "+volume+" m³"+(request.op==="resizeFace"?" · "+request.faceId:"")};
+}
+
 export function restoreExact(file:OpenRhinoProjectFile, current:()=>boolean) {
+  const enabled=isCanonicalKernelEnabled();
+  if(file.schemaVersion===5 && !enabled) throw Error("Enable the canonical B-Rep kernel to open schema 5.");
+  if(enabled && (file.schemaVersion===5 || file.schemaVersion===4)) {
+    return restoreCanonicalDocument(file,(record,layer)=>{
+      if(record.version==="canonical") return canonical({...protocol,op:"read",body:record.body},layer);
+      const migrate={...protocol,op:"migrate"} as const;
+      return canonical(record.version===2
+        ? {...migrate,sourceVersion:2,archive:record.body}
+        : {...migrate,sourceVersion:record.version,archive:record.body},layer);
+    },current);
+  }
   return restoreExactDocument(file,(record,layer)=>solve({...record,op:"read"},layer),current);
 }
 export function pickedFaceId(owner:ExactOwner,face:SubObjectSelection|null){
@@ -82,6 +107,11 @@ export async function exactCommand(text:string, layer:string, newId:string,
     const faceId=pickedFaceId(owner,face);
     if(capOnly && faceId!==owner.shellId+"/face/z+") throw Error("Pick the top face of the extrusion.");
     if(!faceId) throw Error(help);
+    if(owner.archive.version==="canonical") {
+      const result=await canonical({...protocol,op:"resizeFace",body:owner.archive.body,faceId,distance:dims[0]},layer);
+      if(!current()) throw Error("Document or selection changed.");
+      return result;
+    }
     request={...owner.archive,op:"resizeFace",faceId,distance:dims[0]};
   } else throw Error(usage);
   const result=await solve(request,layer);

@@ -44,22 +44,7 @@ export function exactEnvelope(value: unknown, file: OpenRhinoProjectFile,
     throw Error("Invalid exact body count: schemaVersion 3 requires one, 4 requires 2–"+MAX_EXACT_BODIES+".");
   if (schema!==undefined && schema!==(value.length===1 ? 3 : 4))
     throw Error("Exact schemaVersion 3 requires one body; schema 4 requires multiple bodies.");
-  // Legacy sanitation can omit malformed records, synthesize IDs or strip
-  // bakeSource. Neither an omitted record nor an invented binding is valid.
-  if (source) {
-    const raw=source["meshes"];
-    if (!Array.isArray(raw) || raw.length!==file.meshes.length ||
-        raw.some((mesh,i)=>!mesh || mesh.id!==file.meshes[i]?.id || mesh.bakeSource!==undefined))
-      throw Error("Missing or invalid exact display binding.");
-    for (const key of ["curves","blocks","groups","subdCages","blockInstances","historyLinks"]) {
-      const items=source[key];
-      if (items!==undefined && (!Array.isArray(items) || items.length))
-        throw Error("Exact projects require independent bodies: "+key+".");
-    }
-  }
-  if (file.meshes.length!==value.length || file.curves.length || file.blocks?.length ||
-      file.groups?.length || file.subdCages?.length || file.blockInstances?.length || file.historyLinks?.length)
-    throw Error("Invalid exact project: independent bodies required.");
+  validateBindings(value.length,file,source);
   const ids=new Set<string>();
   let bytes=0;
   for (const record of value) {
@@ -73,4 +58,25 @@ export function exactEnvelope(value: unknown, file: OpenRhinoProjectFile,
     if (mesh.bakeSource || !ids.delete(mesh.id)) throw Error("Unmatched or duplicate exact display mesh.");
   }
   return value;
+}
+
+
+export function validateBindings(count:number,file:OpenRhinoProjectFile,source?:Record<string,unknown>){
+  // Legacy sanitation can omit malformed records, synthesize IDs or strip
+  // bakeSource. Neither an omitted record nor an invented binding is valid.
+  if (source) {
+    const raw=source["meshes"];
+    if (!Array.isArray(raw) || raw.length!==file.meshes.length ||
+        raw.some((mesh,i)=>!mesh || mesh.id!==file.meshes[i]?.id || mesh.bakeSource!==undefined))
+      throw Error("Missing or invalid exact display binding.");
+    for (const key of ["curves","blocks","groups","subdCages","blockInstances","historyLinks"]) {
+      const items=source[key];
+      if (items!==undefined && (!Array.isArray(items) || items.length))
+        throw Error("Exact projects require independent bodies: "+key+".");
+    }
+  }
+  if (file.meshes.length!==count || file.curves.length || file.blocks?.length ||
+      file.groups?.length || file.subdCages?.length || file.blockInstances?.length || file.historyLinks?.length)
+    throw Error("Invalid exact project: independent bodies required.");
+  if(file.meshes.some(m=>m.bakeSource)) throw Error("Unmatched or duplicate exact display mesh.");
 }

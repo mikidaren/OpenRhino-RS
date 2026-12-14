@@ -1,5 +1,5 @@
 import type { TriMeshData } from "../../types/blueprint";
-import type { ExactOwner } from "./prismArchive";
+import type { DocumentOwner as ExactOwner } from "./canonicalArchive";
 import { ExactDocumentRegistry } from "./exactDocument";
 
 type Candidate = { owner:ExactOwner; mesh:TriMeshData };
