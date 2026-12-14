@@ -4,8 +4,8 @@ import { cadDocumentToScene, parseDxfText } from "../cad/tomoCad";
 const rectangle = (x:number, y:number, w:number, h:number) =>
   [[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
 const hole = rectangle(2,1,2,1);
-function hatch(inner:number[][] | null = hole, lines = false) {
-  const rings = [rectangle(0,0,6,4), ...(inner ? [inner] : [])];
+function hatch(inner:number[][] | null = hole, lines = false, ...more: number[][][]) {
+  const rings = [rectangle(0,0,6,4), ...(inner ? [inner] : []), ...more];
   return [0,"HATCH",100,"AcDbEntity",8,"PLAN",100,"AcDbHatch",10,0,20,0,30,2,
     210,0,220,0,230,1,2,"SOLID",70,1,71,0,91,rings.length,
     ...rings.flatMap((ring,i) => lines
@@ -24,14 +24,18 @@ function drawing(record:string, block=false) {
     "0\nLINE\n8\nAXIS\n10\n0\n20\n0\n11\n6\n21\n0\n0\nENDSEC\n0\nEOF\n");
 }
 
-it.each([true,false])("preserves both loops, not a filled island (explicit edges: %s)", lines => {
-  const doc = drawing(hatch(hole,lines));
+it.each([
+  {lines:true, more:[]}, {lines:false, more:[]},
+  {lines:true, more:[rectangle(.5,1,1,1)]},
+  {lines:false, more:[rectangle(4,2.5,1,1).reverse()]},
+])("preserves every boundary without covering any hole: %j", ({lines,more}) => {
+  const doc = drawing(hatch(hole,lines,...more));
   const scene = cadDocumentToScene(doc);
   expect(scene.meshes).toHaveLength(1);
   const [mesh] = scene.meshes;
   expect(mesh.layer).toBe("PLAN");
-  expect(mesh.edges).toHaveLength(16);
-  expect(mesh.indices).toHaveLength(24);
+  expect(mesh.edges).toHaveLength(more.length ? 24 : 16);
+  expect(mesh.indices).toHaveLength(more.length ? 42 : 24);
   expect(mesh.positions.every(p=>p[2]===2)).toBe(true);
   let area = 0;
   for (let i=0;i<mesh.indices.length;i+=3) {
@@ -42,13 +46,13 @@ it.each([true,false])("preserves both loops, not a filled island (explicit edges
     area += cross/2;
     // A separating axis proves the triangle cannot overlap the hole interior.
     const axes = [[1,0],[0,1],...t.map(([x,y],j)=>[t[(j+1)%3][1]-y,x-t[(j+1)%3][0]])];
-    expect(axes.some(([u,v])=>{
+    for (const opening of [hole,...more]) expect(axes.some(([u,v])=>{
       const dot=([x,y]:number[])=>x*u+y*v;
-      return Math.max(...t.map(dot))<=Math.min(...hole.map(dot)) ||
-        Math.max(...hole.map(dot))<=Math.min(...t.map(dot));
+      return Math.max(...t.map(dot))<=Math.min(...opening.map(dot)) ||
+        Math.max(...opening.map(dot))<=Math.min(...t.map(dot));
     })).toBe(true);
   }
-  expect(area).toBe(22);
+  expect(area).toBe(more.length ? 21 : 22);
   expect(cadDocumentToScene(doc,{includeLayers:["AXIS"]}).meshes).toHaveLength(0);
 });
 
@@ -82,6 +86,21 @@ it("skips whole unsupported hatches, never their holes alone or adjacent lines",
   ]) {
     expect(doc.warnings.join(" ")).toMatch(/Skipped.*HATCH/);
     const scene=cadDocumentToScene(doc);
+    expect(scene.meshes).toHaveLength(0);
+    expect(scene.curves.map(c=>c.layer)).toEqual(["AXIS"]);
+  }
+});
+
+it("rejects the whole hatch on touching, crossing, nested, exterior or excess voids", () => {
+  const small = rectangle(2.5,1.25,1,.5);
+  for (const invalid of [
+    hatch(hole,false,rectangle(4,1,1,1)), hatch(hole,true,rectangle(3,1.5,2,1)),
+    hatch(hole,false,small), hatch(small,true,hole), hatch(hole,true,rectangle(5,2,1,1)),
+    hatch(hole,true,rectangle(7,1,1,1)), hatch(hole,false,rectangle(.5,1,1,1),rectangle(4,2.5,1,1)),
+  ]) {
+    const doc = drawing(invalid);
+    expect(doc.warnings.join(" ")).toMatch(/Skipped.*HATCH/);
+    const scene = cadDocumentToScene(doc);
     expect(scene.meshes).toHaveLength(0);
     expect(scene.curves.map(c=>c.layer)).toEqual(["AXIS"]);
   }
