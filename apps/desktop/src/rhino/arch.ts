@@ -1,3 +1,4 @@
+import { pushPullBox } from "../core/geometry/pushPullBox";
 // Architectural BIM-lite data, Rhino options defaults/storage, and the pure
 // TypeScript sub-object (face / edge) selection + PushPull + Inset engine.
 //
@@ -850,6 +851,10 @@ export function pushPullFaceLocal(
   extrudeWalls: boolean = true,
 ): TriMeshData {
   if (!Number.isFinite(distance) || distance === 0) return cloneMesh(mesh);
+  // An entire cuboid face changes the dimension, not the face count.
+  // Appending inward walls over the old ones leaves the silhouette unchanged.
+  const box = pushPullBox(mesh, sub, distance);
+  if (box) return box;
   const normal = selectionNormal(mesh, sub);
   if (!extrudeWalls) {
     return moveSubObjectLocal(mesh, sub, scalePt(normal, distance));
