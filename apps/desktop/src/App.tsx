@@ -1,3 +1,4 @@
+import { MAX_ELEVATION_MESHES } from "./ai/selectedElevation";
 import { setLayerMask, trimLayerOwners } from "./app/layerMasks";
 import { prepareSelectedMove } from "./app/selectedMoveReceipt";
 import { copiedBlockPatch } from "./app/blockCopy";
@@ -12800,11 +12801,13 @@ export default function App() {
           promptSignal={rhinoAISignal}
           selectedOutline={rhinoAIOpen && !selectedMeshIds.length && selectedCurveIds.length === 1
             ? sceneCurves.find(c => c.id === selectedCurveIds[0]) : undefined}
-          selectedMesh={rhinoAIOpen && selectedMeshIds.length === 1 && !selectedCurveIds.length &&
-            selectedRender.length === 1 && !groupEditCtx && !subObjectSelection && !nativeSubDSelection.length &&
-            !hiddenMeshIds.includes(selectedMeshIds[0]) && !subdCagesRef.current.has(selectedMeshIds[0]) &&
-            !blockInstancesRef.current.some(b => b.objectIds.includes(selectedMeshIds[0])) &&
-            sceneMeshes.includes(selectedRender[0]) ? selectedRender[0] : undefined}
+          elevationMeshes={rhinoAIOpen && selectedMeshIds.length > 0 &&
+            selectedMeshIds.length <= MAX_ELEVATION_MESHES && !selectedCurveIds.length &&
+            selectedRender.length === selectedMeshIds.length && !groupEditCtx && !subObjectSelection &&
+            !nativeSubDSelection.length && new Set(selectedRender.map(m => m.id)).size === selectedMeshIds.length &&
+            selectedRender.every(m => sceneMeshes.includes(m) && !hiddenMeshIds.includes(m.id) &&
+              !subdCagesRef.current.has(m.id) && !blockInstancesRef.current.some(b => b.objectIds.includes(m.id)))
+            ? selectedRender : undefined}
           prepareMove={prepareAiMove}
           selectedCount={selectedRender.length + selectedCurveIds.length}
         />

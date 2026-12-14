@@ -162,7 +162,16 @@ export function buildSceneMesh(args: {
     geo.setIndex(mesh.indices.slice());
   }
   geo.computeBoundingBox();
-  geo.computeBoundingSphere();
+  // Three recomputes the entire box inside computeBoundingSphere. This
+  // geometry has packed Float32 positions and no morph targets, so reuse
+  // the box and keep the same exact radius (including unindexed vertices).
+  const center = geo.boundingBox!.getCenter(new THREE.Vector3());
+  const point = new THREE.Vector3();
+  let maxRadiusSq = 0;
+  for (let i = 0; i < pos.length; i += 3) {
+    maxRadiusSq = Math.max(maxRadiusSq, center.distanceToSquared(point.fromArray(pos, i)));
+  }
+  geo.boundingSphere = new THREE.Sphere(center, Math.sqrt(maxRadiusSq));
   if (args.uvMapping) {
     applyUvMapping(geo, args.uvMapping);
   }

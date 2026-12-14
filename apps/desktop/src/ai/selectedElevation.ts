@@ -15,3 +15,18 @@ export function meshElevation(mesh: Pick<TriMeshData, "positions" | "indices">) 
   const height = top - bottom;
   return Number.isFinite(height) ? { bottom, top, height } : null;
 }
+
+export const MAX_ELEVATION_MESHES = 32;
+
+export function selectionElevation(meshes: readonly Pick<TriMeshData, "positions" | "indices">[]) {
+  if (!meshes.length || meshes.length > MAX_ELEVATION_MESHES) return null;
+  let bottom = Infinity, top = -Infinity;
+  for (const mesh of meshes) {
+    const bounds = meshElevation(mesh);
+    if (!bounds) return null;
+    bottom = Math.min(bottom, bounds.bottom);
+    top = Math.max(top, bounds.top);
+  }
+  const height = top - bottom;
+  return Number.isFinite(height) ? { bottom, top, height, count: meshes.length } : null;
+}
