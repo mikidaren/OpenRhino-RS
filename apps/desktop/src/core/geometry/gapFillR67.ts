@@ -31,6 +31,7 @@ import {
   toVec3,
 } from "./math";
 import type { Pt } from "./math";
+import { hasClosedTriangleShell } from "../meshVolumeGate";
 import { addEdge, addQuad, addTri, meshTriangles, pipeCurveMesh } from "./meshBuilders";
 
 /* ===================================================================== */
@@ -2715,7 +2716,12 @@ export function executeGapFillR67Command(cmdLower: string, rawArgs: string, ctx:
     case "arrayholepolar":
     case "copyhole":
     case "revolvedhole": {
-      const src = targetMeshOr(c, cmd);
+      const selected = cmd === "roundhole" ? c.selectedMeshes() : null;
+      if (selected && (selected.length !== 1 || c.selectedCurves().length !== 0 || !hasClosedTriangleShell(selected[0]!))) {
+        c.log("error", "RoundHole: select one closed mesh. Model unchanged.");
+        return true;
+      }
+      const src = selected ? selected[0] : targetMeshOr(c, cmd);
       if (!src) return true;
       const radius = Math.max(0.01, Math.abs(o.num(["Radius"], 2)));
       const axis = normalizePt(o.vec(["Axis", "Direction", "Normal"], [0, 0, 1]), [0, 0, 1]);
@@ -2785,6 +2791,12 @@ export function executeGapFillR67Command(cmdLower: string, rawArgs: string, ctx:
         return true;
       }
       const updated = rebuildLike(src, tris);
+      // Subdivision can leave non-manifold rims even when triangles were
+      // removed. Check the actual rebuilt mesh before update or hole history.
+      if (cmd === "roundhole" && !hasClosedTriangleShell(updated)) {
+        c.log("error", "RoundHole: result is not a closed manifold mesh. Model unchanged.");
+        return true;
+      }
       for (const [a, bb] of boundarySegments(tris)) addEdge(updated, a, bb);
       c.updateMesh(updated);
       if (centers.length === 1) {

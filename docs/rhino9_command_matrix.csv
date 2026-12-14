@@ -645,7 +645,7 @@
 644,02. 工作视窗、CPlane与显示模式,LookAbout,环视,RotateCamera,Look up,往上看,NO,✅ 已对齐,RotateCamera,,W1,P0
 645,07. 实体建模、布尔与推拉,Holes,洞,RotateHole,Rotate hole,将洞旋转,NO,✅ 已对齐,RotateHole,,W4,P0
 646,01. 界面、文件与基础工具,View,视图,RotateView,Rotate view,旋转视图,NO,✅ 已对齐,RotateView,,W1,P1
-647,07. 实体建模、布尔与推拉,Holes,洞,RoundHole,Round hole,建立圆洞,NO,✅ 已对齐,RoundHole,,W4,P0
+647,07. 实体建模、布尔与推拉,Holes,洞,RoundHole,Round hole,建立圆洞,NO,受限（单一闭合网格近似；非流形结果拒绝）,RoundHole,,W4,P0
 648,03. 物件锁点、操作轴与建模辅助,Step Size,步伐大小,RunPythonScript,Small steps,小步伐,NO,✅ 已对齐,RunPythonScript,,W1,P0
 649,01. 界面、文件与基础工具,STL Tools,STL 工具,Save,Save,储存文件,NO,✅ 已对齐,ExportJSON/STEP/OBJ/STL,cadIo.ts,W12,P0
 650,01. 界面、文件与基础工具,File,文件,SaveACopy,SaveACopy,保存当前文件的副本,NO,✅ 已对齐,SaveACopy,,W1,P0

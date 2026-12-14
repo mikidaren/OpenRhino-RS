@@ -569,7 +569,7 @@
 568,10. 渲染材质、Grasshopper 1 与核心 I/O,Main2,主要 2,Rotate3D,,,✅ 已对齐,Rotate3D,R6-1 Kernel/UI,R6-6
 569,4. 实体建模、布尔与基础编辑,Holes,洞,RotateHole,Rotate hole,将洞旋转,✅ 已对齐,RotateHole,,R6-2
 570,10. 渲染材质、Grasshopper 1 与核心 I/O,View,视图,RotateView,Rotate view,旋转视图,✅ 已对齐,RotateView,,R6-6
-571,4. 实体建模、布尔与基础编辑,Holes,洞,RoundHole,Round hole,建立圆洞,✅ 已对齐,RoundHole,,R6-2
+571,4. 实体建模、布尔与基础编辑,Holes,洞,RoundHole,Round hole,建立圆洞,受限（单一闭合网格近似；非流形结果拒绝）,RoundHole,,R6-2
 572,1. 物件锁点、建模辅助、工作平面与操作轴,Step Size,步伐大小,RunPythonScript,Small steps,小步伐,✅ 已对齐,RunPythonScript,,R6-1
 573,10. 渲染材质、Grasshopper 1 与核心 I/O,STL Tools,STL 工具,Save,Save,储存文件,✅ 已对齐,ExportJSON/STEP/OBJ/STL,cadIo.ts,R6-6
 574,10. 渲染材质、Grasshopper 1 与核心 I/O,File,文件,SaveACopy,SaveACopy,保存当前文件的副本,✅ 已对齐,SaveACopy,,R6-6
