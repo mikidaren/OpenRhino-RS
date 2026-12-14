@@ -1044,10 +1044,14 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
   const insunits = Math.round(num(sourceUnits, 0));
   const layers = parseLayers(tables);
   const layerMap = new Map<string, CadLayerSummary>();
+  const declaredNames = new Map<string, string | null>();
   const legacy = /^AC(?:1009|1012|1014|1015|1018)$/.test(headerValue(header, "$ACADVER"));
   for (const l of layers) {
     if (legacy) l.name = decodeLegacyDxfString(l.name);
     layerMap.set(l.name, l);
+    const key = l.name.toLowerCase();
+    const prior = declaredNames.get(key);
+    declaredNames.set(key, prior === undefined || prior === l.name ? l.name : null);
   }
 
   const blocks = parseBlocks(blocksSection, warnings);
@@ -1065,22 +1069,34 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
     const key = name.toUpperCase();
     blockNames.set(key, blockNames.has(key) ? null : name);
   }
-  const resolveBlock = (e: CadEntity) => {
-    if (e.blockName && !blocks[e.blockName]) {
-      e.blockName = blockNames.get(e.blockName.toUpperCase()) ?? e.blockName;
+  const ambiguous = new Set<string>();
+  const resolveNames = (items: CadEntity[]) => {
+    let kept = 0;
+    for (const e of items) {
+      if (e.blockName && !blocks[e.blockName]) {
+        e.blockName = blockNames.get(e.blockName.toUpperCase()) ?? e.blockName;
+      }
+      if (legacy) {
+        e.layer = decodeLegacyDxfString(e.layer);
+        if ((e.kind === "TEXT" || e.kind === "MTEXT") && e.text) e.text = decodeLegacyDxfString(e.text);
+      }
+      // Match before counting or expanding. An ambiguous spelling must
+      // not turn a frozen layer into an undeclared, visible one.
+      if (!layerMap.has(e.layer)) {
+        const name = declaredNames.get(e.layer.toLowerCase());
+        if (name === null) {
+          ambiguous.add(e.layer);
+          continue;
+        }
+        if (name !== undefined) e.layer = name;
+      }
+      items[kept++] = e;
     }
+    items.length = kept;
   };
-  entities.forEach(resolveBlock);
-  for (const block of Object.values(blocks)) block.entities.forEach(resolveBlock);
-  if (legacy) {
-    // Decode before layer filtering, not on INSERT expansion or project reopen.
-    const decodeFields = (e: CadEntity) => {
-      e.layer = decodeLegacyDxfString(e.layer);
-      if ((e.kind === "TEXT" || e.kind === "MTEXT") && e.text) e.text = decodeLegacyDxfString(e.text);
-    };
-    entities.forEach(decodeFields);
-    for (const block of Object.values(blocks)) block.entities.forEach(decodeFields);
-  }
+  resolveNames(entities);
+  for (const block of Object.values(blocks)) resolveNames(block.entities);
+  for (const name of ambiguous) warnings.push(`Ambiguous layer "${name}" matches multiple declarations; affected entities skipped.`);
 
   const entityBreakdown: Record<string, number> = {};
   function registerLayer(e: CadEntity, count: number) {
