@@ -51,6 +51,12 @@ export interface RhinoGumballDragResult {
   copy: boolean;
 }
 
+// The wall pilot supports only a plain, one-sided Cut. Shift has distinct
+// two-sided semantics, so never downgrade it to a one-sided preview.
+function modifiedCut(e: PointerEvent) {
+  return e.shiftKey || e.altKey || e.ctrlKey || e.metaKey;
+}
+
 export interface RhinoGumballOptions {
   onCutChange?: (state:{distance:number;ready:boolean}|null)=>void;
   owner?:PointerOwner;
@@ -964,7 +970,7 @@ export class RhinoGumball {
     if (handle.kind === "cut") {
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      if (modifiedCut(e)) return;
     }
     if (!this.beginDrag(handle, e)) return;
     e.preventDefault();
@@ -989,7 +995,7 @@ export class RhinoGumball {
   private onDragPointerMove = (e: PointerEvent): void => {
     const drag = this.drag;
     if (!drag || !this.owner.owns("gumball",e.pointerId)) return;
-    if (drag.cut && (e.altKey || e.ctrlKey || e.metaKey || !this.enabled)) { this.cancelDrag(); return; }
+    if (drag.cut && (modifiedCut(e) || !this.enabled)) { this.cancelDrag(); return; }
     const ndc = this.opts.toNdc(e.clientX, e.clientY);
     if (!ndc) { if (drag.cut) this.cancelDrag(); return; }
     this.raycaster.setFromCamera(ndc, drag.camera);
