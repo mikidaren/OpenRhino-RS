@@ -2,7 +2,7 @@ import type { TriMeshData } from "../../types/blueprint";
 import type { DocumentOwner as ExactOwner } from "./canonicalArchive";
 import { ExactDocumentRegistry } from "./exactDocument";
 
-type Candidate = { placedAddition?:boolean; owner:ExactOwner; mesh:TriMeshData };
+type Candidate = { placedAddition?:boolean|"separatedRect"; owner:ExactOwner; mesh:TriMeshData };
 
 /** No index fallback. The document may be ordinary or exact, never partially exact. */
 export function exactTargets(registry:ExactDocumentRegistry|null, meshes:TriMeshData[], resizeId?:string) {
@@ -24,7 +24,11 @@ export function exactTargets(registry:ExactDocumentRegistry|null, meshes:TriMesh
           sceneMeshes:replaceExactMesh(meshes,mesh),
         };
       }
-      if (registry && (registry.size!==1 || (next.archive.version!==2 && !(next.archive.version==="canonical" && placedAddition)))) throw Error("Add only a placed ExactBox.");
+      if (placedAddition==="separatedRect") {
+        if (!registry || registry.size>2 || next.archive.version!=="canonical" ||
+            meshes.some(m=>m.layer!==mesh.layer)) throw Error("Invalid exact rectangle target.");
+      } else if (registry && (registry.size!==1 || (next.archive.version!==2 &&
+          !(next.archive.version==="canonical" && placedAddition)))) throw Error("Add only a placed ExactBox.");
       return {
         exactRegistry:registry ? registry.withAdded(next) : ExactDocumentRegistry.from([next]),
         sceneMeshes:[...meshes,mesh],

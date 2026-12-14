@@ -1,6 +1,7 @@
 import {expect,it,vi} from "vitest";
 import type {CanonicalBody} from "../../api/canonicalKernel";
 import {makeBox} from "../../core/geometry/meshBuilders";
+import {exactTargets} from "./exactTargets";
 import {ExactDocumentRegistry} from "./exactDocument";
 import {createExactRequests,type Display,type ExactScope} from "./exactRequest";
 
@@ -26,7 +27,7 @@ function fixture(){
   const solve=vi.fn(async(_cmd:string,_layer:string,id:string)=>shape(id));
   let display:Display=null;
   const request=createExactRequests(d=>{display=d},async()=>solve);
-  return {request,state,host,solve,screen:():Display=>display};
+  return {request,state,host,solve,shape,screen:():Display=>display};
 }
 it("appends only after confirmation and retains the original immutable owner and cache",async()=>{
   const {host,request,screen,state,solve}=fixture();
@@ -71,11 +72,11 @@ it.each(["layer","selection","curve","revision","session","hidden","locked","oth
     expect(host.commit).not.toHaveBeenCalled();
   });
 
-it.each(["no-preview","empty","third","busy","selected","face","hidden-layer","wrong-layer"] as const)(
+it.each(["no-preview","empty","stray","busy","selected","face","hidden-layer","wrong-layer"] as const)(
   "guards the original owner before preview: %s",async change=>{
     const {host,request,state:s,solve}=fixture();
     if(change==="empty"){s.registry=null;s.meshes=[];}
-    if(change==="third")s.meshes.push({...s.meshes[0]!,id:"stray"});
+    if(change==="stray")s.meshes.push({...s.meshes[0]!,id:"stray"});
     if(change==="busy")s.busy=true;
     if(change==="selected")s.selection=["one"];
     if(change==="face")s.face={kind:"face"} as NonNullable<typeof s.face>;
@@ -147,4 +148,73 @@ it("refuses a displaced plane even when named World Top",async()=>{
   await request.dispatch(pickCommand,host);
   expect(solve).not.toHaveBeenCalled();
   expect(host.log).toHaveBeenCalledWith("error",expect.stringContaining("World XY"));
+});
+
+function pair(){
+  const f=fixture(),s=f.state;
+  const second=f.shape("two");
+  // Upright local slab. World bounds [6,8]×[2,3] depend on the extrusion
+  // normal, not the cached mesh (deliberately the same as the first mesh).
+  second.owner.archive.body.placement={origin:{x:8,y:2,z:2},x_axis:{x:0,y:1,z:0},
+    y_axis:{x:0,y:0,z:-1},normal:{x:-1,y:0,z:0}};
+  second.owner.archive.body.vertices=[
+    ...second.owner.archive.body.vertices,
+    ...second.owner.archive.body.vertices.map(v=>({...v,point:[v.point[0],v.point[1],2] as [number,number,number]})),
+  ];
+  s.registry=s.registry!.withAdded(second.owner);
+  s.meshes.unshift(second.mesh); // Mesh and registry order differ.
+  return f;
+}
+
+it("checks X against the first and Y against the second, keeping both owners and caches",async()=>{
+  const {request,host,screen,state:s,shape}=pair();
+  const box=shape("box");
+  expect(()=>exactTargets(s.registry,s.meshes).stage({...box,placedAddition:true})).toThrow();
+  await request.dispatch(command,host);
+  expect(host.commit).not.toHaveBeenCalled();
+  request.confirm(screen()!.ticket);
+  expect(host.commit).toHaveBeenCalledTimes(1);
+  const patch=host.commit.mock.calls[0]![0];
+  expect(patch.sceneMeshes).toHaveLength(3);
+  expect(patch.exactRegistry.size).toBe(3);
+  for(const [i,m] of s.meshes.entries()){
+    expect(patch.sceneMeshes[i]).toBe(m);
+    expect(patch.exactRegistry.get(m.id)).toBe(s.registry!.get(m.id));
+    expect(patch.exactRegistry.origins.get(m.id)).toBe(s.registry!.origins.get(m.id));
+  }
+});
+
+it.each(["3,0 5,1","6,2 7,3","6,3 7,4","5,2 6,3","8.00000001,2 10,3"])(
+  "refuses unsafe world separation from either neighbour before dispatch: %s",async corners=>{
+    const {request,host,solve}=pair();
+    await request.dispatch("ExactExtrude 3 Rect "+corners+" Preview",host);
+    expect(solve).not.toHaveBeenCalled();
+    expect(host.log).toHaveBeenCalledWith("error",expect.stringContaining("clear X or Y gap"));
+  });
+
+it.each(["layer","hidden","locked","fourth","legacy","box"] as const)(
+  "keeps append scope bounded: %s",async mode=>{
+    const {request,host,solve,state:s,shape}=pair();
+    if(mode==="layer") s.meshes[1]!.layer="Other";
+    if(mode==="hidden") s.hidden=["two"];
+    if(mode==="locked") s.locked=["two"];
+    if(mode==="fourth"){
+      const third=shape("three");
+      s.meshes.push(third.mesh);s.registry=s.registry!.withAdded(third.owner);
+    }
+    if(mode==="legacy") s.registry=ExactDocumentRegistry.from(s.meshes.map(({id})=>({
+      shellId:id,volume:3,triangleFaceIds:["top"],
+      archive:{version:1,unit:"m",body:{shellId:id,solid:{}}}})));
+    await request.dispatch(mode==="box"?"ExactBox 2 3 4 Origin=20,0,0 Yaw=0":command,host);
+    expect(solve).not.toHaveBeenCalled();
+    expect(host.commit).not.toHaveBeenCalled();
+  });
+
+it("revokes a third-wall preview when its second neighbour changes",async()=>{
+  const {request,host,screen,state:s,shape}=pair();
+  await request.dispatch(command,host);
+  const ticket=screen()!.ticket;
+  s.registry=s.registry!.withReplaced("two",shape("two").owner);
+  request.confirm(ticket);
+  expect(host.commit).not.toHaveBeenCalled();
 });

@@ -44,7 +44,7 @@ async function pickCorners({frame,point}:Pick,layer:string) {
   }
 }
 
-export async function solveRectangle(text:string,body:CanonicalBody,layer:string,id:string,
+export async function solveRectangle(text:string,neighbours:readonly CanonicalBody[],layer:string,id:string,
     live:()=>boolean,solve:typeof import("./prismPilot").exactCommand,pick?:Pick) {
   const parts=text.trim().split(/\s+/);
   const valid=(n:string)=>/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(n) && Number.isFinite(Math.fround(Number(n)));
@@ -63,7 +63,7 @@ export async function solveRectangle(text:string,body:CanonicalBody,layer:string
   }
   const left=Math.min(x,u),bottom=Math.min(y,v),right=Math.max(x,u),top=Math.max(y,v);
   if(!(height>0 && left<right && bottom<top) ||
-      !(separate(body,"x",left,right) || separate(body,"y",bottom,top))) throw Error(usage);
+      !neighbours.length || !neighbours.every(body=>separate(body,"x",left,right) || separate(body,"y",bottom,top))) throw Error(usage);
 
   // Never publish the temporary outline. Reuse the same Rust world-profile
   // certificate; anchor the display near this rectangle, not the old solid.
@@ -74,5 +74,5 @@ export async function solveRectangle(text:string,body:CanonicalBody,layer:string
   const {mesh,owner}=result;
   if(owner.archive.version!=="canonical" || owner.shellId!==id || mesh.id!==id ||
       mesh.layer!==layer || mesh.bakeSource) throw Error("Invalid Rect receipt.");
-  return {...result,placedAddition:true};
+  return {...result,placedAddition:"separatedRect" as const};
 }

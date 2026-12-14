@@ -131,11 +131,15 @@ function prepare(text:string, op:string, host:Host) {
   const targets=exactTargets(registry,meshes,move ? selection[0] : resize ? face?.meshId : undefined);
   const owner=targets.owner ?? null;
   const layer=targets.source?.layer ?? profiles[0]?.layer ?? start.activeLayer;
-  const old=rect && meshes.length===1 ? registry?.get(meshes[0]!.id)?.archive : undefined;
-  const neighbour=old?.version==="canonical" ? old.body : undefined;
+  // Freeze the complete set of neighbours from this document revision.
+  // Mesh order need not agree with the registry; never skip an unknown owner.
+  const neighbours=rect && registry && registry.size<=2 ? meshes.flatMap(m=>{
+    const archive=registry.get(m.id)?.archive;
+    return archive?.version==="canonical" ? [archive.body] : [];
+  }) : undefined;
   if (registry && !move && !resize && !rect && (registry.size!==1 || extrude || !/\sOrigin=/i.test(text)))
-    throw Error(registry.size===1 && meshes[0] && registry.get(meshes[0].id)?.archive.version==="canonical"
-      ? "Add a placed ExactBox or use ExactExtrude 3 Rect 6,0 10,0.25 Preview (world XY, m)."
+    throw Error(registry.size<=2 && meshes[0] && registry.get(meshes[0].id)?.archive.version==="canonical"
+      ? (registry.size===1 ? "Add a placed ExactBox or use " : "Use ")+"ExactExtrude 3 Rect 6,0 10,0.25 Preview (world XY, m)."
       : "Only a second placed box is supported: ExactBox 4 3 2 Origin=15,0,0 Yaw=0");
 
   // Validate once before rendering anything. Later invalidation is silent:
@@ -147,10 +151,10 @@ function prepare(text:string, op:string, host:Host) {
     if (owner && (s.locked.includes(owner.shellId) || s.hidden.includes(owner.shellId) ||
         s.deleted.includes(owner.shellId))) return false;
     if(drawRect && (!s.topSingle || !frame || s.cplane!==frame)) return false;
-    if(rect) return !!neighbour && preview && !s.face && !s.mixed && !s.extras &&
+    if(rect) return !!neighbours?.length && neighbours.length===meshes.length && preview && !s.face && !s.mixed && !s.extras &&
       !s.curves.length && !selection.length && s.selection===selection &&
       !curveSelection.length && s.curveSelection===curveSelection &&
-      s.layers===layers && s.activeLayer===layer && meshes[0]!.layer===layer &&
+      s.layers===layers && s.activeLayer===layer && meshes.every(m=>m.layer===layer) &&
       s.archPropsMap===archPropsMap && !s.hidden.length && !s.locked.length && !s.deleted.length;
     if (usePlane && (!cplane || s.cplane!==cplane)) return false;
     if ((usePlane || pair) && (s.face || s.mixed ||
@@ -171,8 +175,8 @@ function prepare(text:string, op:string, host:Host) {
       throw Error("Unlock and show the solid before editing.");
     if (move) throw Error(moveUsage);
     if (resize) throw Error("Ctrl+Shift+click a visible unlocked exact face → ExactResize 1 Preview (m)");
-    if(drawRect) throw Error("ExactExtrude 3 Rect Preview: single Top view, World XY, Planar off; one visible unlocked solid on the active layer, no selection.");
-    if(rect) throw Error("ExactExtrude 3 Rect 6,0 10,0.25 Preview (m): one visible unlocked canonical solid on the active layer, no selection.");
+    if(drawRect) throw Error("ExactExtrude 3 Rect Preview: single Top view, World XY, Planar off; one or two visible unlocked canonical solids on the active layer, no selection.");
+    if(rect) throw Error("ExactExtrude 3 Rect 6,0 10,0.25 Preview (m): one or two visible unlocked canonical solids on the active layer, no selection.");
     if(pair) throw Error("ExactExtrude 3 Pair (m): select only two closed XY polylines on one visible unlocked layer.");
     if(usePlane) throw Error("ExactExtrude 0.2 CPlane [Hole|Holes] (m): select only closed polylines on one unlocked, visible layer.");
     if(extrude && /\sfront\s+hole$/i.test(text)) throw Error("Select two closed Front polylines on one unlocked layer → ExactExtrude 0.2 Front Hole (m)");
@@ -181,7 +185,7 @@ function prepare(text:string, op:string, host:Host) {
       "Select one closed XY polyline on an unlocked layer → ExactExtrude 3 (m)");
     throw Error("Use an empty scene and an unlocked layer without a selection.");
   }
-  return {targets,owner,face,profiles,cplane,layer,move,preview,extrude,pair,neighbour,drawRect,frame,current:()=>eligible(host.read())};
+  return {targets,owner,face,profiles,cplane,layer,move,preview,extrude,pair,neighbours,drawRect,frame,current:()=>eligible(host.read())};
 }
 
 // The arrow samples only a distance. On release use the same lease and
@@ -267,7 +271,7 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
       if (candidate.confirm) throw Error("A resize lease requires confirmation.");
       host.commit(candidate.patch);
       host.log("result",candidate.message);
-    },preview ? "preview" : "direct",plan.neighbour ? "ExactExtrude Rect" : move ? "ExactMove" : "ExactResize",()=>lease?.close());
+    },preview ? "preview" : "direct",plan.neighbours ? "ExactExtrude Rect" : move ? "ExactMove" : "ExactResize",()=>lease?.close());
     try {
       const command=preview ? text.replace(/\s+preview$/i,"") : text;
       if (__CANONICAL_HANDLES__ && preview && !move && owner?.archive.version==="canonical" && !isTauriRuntime()) {
@@ -286,12 +290,12 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
       }
       const solve=await load();
       if (!request.live()) {request.dismiss(); return;}
-      if(plan.neighbour) {
+      if(plan.neighbours) {
         const {solveRectangle}=await import("./exactRect");
         if(!request.live()){request.dismiss();return;}
         const id=uid("body");
         if(Object.prototype.hasOwnProperty.call(host.read().archPropsMap ?? {},id)) throw Error("Duplicate Rect ID.");
-        const result=await solveRectangle(text,plan.neighbour,layer,id,request.live,solve,
+        const result=await solveRectangle(text,plan.neighbours,layer,id,request.live,solve,
           plan.drawRect ? {frame:plan.frame!,point:request.point} : undefined);
         if(!request.live()){request.dismiss();return;}
         if(!result){request.dismiss();return;}
