@@ -230,6 +230,7 @@ export interface Viewport3DProps {
   /* Active construction plane: grid orientation, cursor picking plane. */
   cplane?: CPlaneState;
   fitSignal?: number;
+  importBounds?: import("../cad/importArrival").ImportBounds;
   fitSelectedSignal?: number;
   onDisplayModeChange?: (mode: DisplayMode) => void;
   onCameraPresetChange?: (preset: CameraPreset) => void;
@@ -370,6 +371,7 @@ export default function Viewport3D({
   fitSignal = 0,
   referenceImages,
   focusReference,
+  importBounds,
   fitSelectedSignal = 0,
   onDisplayModeChange,
   onCameraPresetChange,
@@ -3877,6 +3879,13 @@ export default function Viewport3D({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitSignal]);
+
+  useEffect(() => {
+    if (!importBounds) return;
+    const { min, max } = importBounds;
+    fitPanes(new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max)), false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [importBounds]);
 
   useEffect(() => {
     if (fitSelectedSignal > 0 && fitSelectedSignal !== prevFitSelectedSignalRef.current) {
