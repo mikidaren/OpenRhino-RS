@@ -2464,7 +2464,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
 
   // ---- Wave R6-9A: Rhino 6.0 Workflow, Viewports, Layers, Blocks & Drafting Order (workflowCommandsR69.ts) ----
   // Layers / blocks / selection / history / tools
-  c({ name: "ChangeLayer", aliases: [], category: "Visibility", summary: "Move selected objects to a layer (Rhino 6)", prompt: "ChangeLayer options - Layer or press Enter/Space (select objects)", options: [opt("Layer", "string", "Default")] }),
+  c({ name: "ChangeLayer", aliases: [], category: "Visibility", summary: "Move selected objects to a layer (Rhino 6)", prompt: "ChangeLayer Layer=Target (quote names with spaces; select ordinary objects first)", options: [opt("Layer", "string", "Default")] }),
   c({ name: "ChangeToCurrentLayer", aliases: [], category: "Visibility", summary: "Move selected objects to the current layer (Rhino 6)", prompt: "ChangeToCurrentLayer - select objects, press Enter/Space", options: [] }),
   c({ name: "CopyToLayer", aliases: [], category: "Visibility", summary: "Copy selected objects to a layer, keeping originals (Rhino 6)", prompt: "CopyToLayer options - Layer or press Enter/Space (select objects)", options: [opt("Layer", "string", "Default")] }),
   c({ name: "DupLayer", aliases: [], category: "Visibility", summary: "Duplicate a layer definition (Rhino 6)", prompt: "DupLayer options - Source/Name or press Enter/Space (current layer)", options: [opt("Source", "string", "Default"), opt("Name", "string", "")] }),
