@@ -56,7 +56,7 @@ fn is_help(args: &[String]) -> bool {
 }
 
 fn help_text() -> &'static str {
-    "openrhino — OpenRhino-RS command-line interface\n\
+    "openrhino — TOMO3D command-line interface\n\
      \n\
      Usage:\n\
        openrhino help | --help | -h\n\
@@ -889,7 +889,7 @@ mod tests {
         );
 
         let help = run(&args(&["help"])).unwrap();
-        assert!(help["text"].as_str().unwrap().contains("openrhino"));
+        assert!(help["text"].as_str().unwrap().starts_with("openrhino — TOMO3D "));
 
         assert!(run(&args(&["frobnicate"])).is_err());
     }

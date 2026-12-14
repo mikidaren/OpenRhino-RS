@@ -42,7 +42,7 @@ pub fn tools() -> Vec<Value> {
     vec![
         tool(
             "openrhino_catalog",
-            "List all 141 OpenRhino blueprint node kinds with exact pin names/types and defaults; filter case-insensitively by category (exact) and/or search substring over kind/title/description so agents need not guess pin names.",
+            "List TOMO3D blueprint node kinds with exact pin names/types and defaults; filter case-insensitively by category (exact) and/or search substring over kind/title/description so agents need not guess pin names.",
             json!({
                 "category": {"type": "string", "description": "Case-insensitive exact category filter, e.g. 'Curve', 'Solid', 'Math'."},
                 "search": {"type": "string", "description": "Case-insensitive substring matched against kind, title and description, e.g. 'diagrid'."},
