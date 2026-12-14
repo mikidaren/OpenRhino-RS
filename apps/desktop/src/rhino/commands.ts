@@ -412,8 +412,8 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "Cap", aliases: ["CapHoles"], category: "Solid",
-    summary: "Cap planar holes in a mesh/solid (Rhino 6)",
-    prompt: "Cap - select a mesh with planar holes, press Enter/Space to cap",
+    summary: "Close one convex mesh opening on an axis-aligned plane",
+    prompt: "Cap — preselect one standalone mesh with one convex XY, YZ or XZ opening",
   }),
   c({
     name: "BooleanSplit", aliases: [], category: "Boolean",
