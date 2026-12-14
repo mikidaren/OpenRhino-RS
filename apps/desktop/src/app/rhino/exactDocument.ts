@@ -31,20 +31,24 @@ function originIndex(owners: Iterable<Entry>): ReadonlyMap<string, Origin> {
 }
 
 function freezeTree(value: unknown): void {
-  if (!value || typeof value !== "object" || Object.isFrozen(value)) return;
+  if (!value || typeof value !== "object") return;
   Object.freeze(value);
   for (const child of Object.values(value)) freezeTree(child);
 }
 
 // Only accept outputs of a successful kernel operation. Files must come
 // through restoreExactDocument, never through a saved mesh or a raw archive.
-function own(owner: ExactOwner): Entry {
+function own(owner: ExactOwner, transfer?:"workerAck"): Entry {
   const record=owner.archive;
   const id=record.version==="canonical" ? graphId(record.body) : exactShellId(record);
   if (id !== owner.shellId || !Number.isFinite(owner.volume) ||
       owner.volume <= 0 || !owner.triangleFaceIds.length) throw Error("Invalid exact owner.");
   const bytes = record.version==="canonical" ? readBytes(record.body) : exactReadBytes(record);
-  const copy = structuredClone(owner);
+  // A fresh structured-cloned Worker receipt can transfer its graph once.
+  // Keep identity for the lease handshake; never borrow a file or UI object.
+  const copy = transfer==="workerAck" && record.version==="canonical"
+    ? {...owner,archive:{...record},triangleFaceIds:[...owner.triangleFaceIds]}
+    : structuredClone(owner);
   freezeTree(copy);
   return {owner:copy,bytes};
 }
@@ -115,11 +119,11 @@ export class ExactDocumentRegistry {
     return next.size ? new ExactDocumentRegistry(next) : null;
   }
 
-  withReplaced(id: string, owner: ExactOwner) {
+  withReplaced(id: string, owner: ExactOwner, transfer?:"workerAck") {
     const previous = this.get(id);
     if (!previous || id !== owner.shellId || previous.archive.version !== owner.archive.version)
       throw Error("Exact replacement must retain shell identity and version.");
-    return new ExactDocumentRegistry(new Map(this.#owners).set(id,own(owner)));
+    return new ExactDocumentRegistry(new Map(this.#owners).set(id,own(owner,transfer)));
   }
 }
 

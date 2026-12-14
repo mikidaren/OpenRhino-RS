@@ -14,7 +14,7 @@ const base = {version:1,unit:"m"} as const;
 const help = "ExactBox 6 4 3 (empty scene, m) / Ctrl+Shift+click a face → ExactResize -1 (m)";
 // Render/pick coordinates only. Preserve indices and the kernel's local body.
 // GPU buffers subtract the placement origin before Float32 packing.
-function worldView(local:TriMeshData,frame:PrismPlacement):TriMeshData {
+export function worldView(local:TriMeshData,frame:PrismPlacement):TriMeshData {
   const {origin,xAxis,yAxis,zAxis}=frame;
   const rotate=([x,y,z]:Pt):Pt=>origin.map((_,i)=>x*xAxis[i]!+y*yAxis[i]!+z*zAxis[i]!) as Pt;
   const position=(p:Pt):Pt=>rotate(p).map((v,i)=>v+origin[i]!) as Pt;
