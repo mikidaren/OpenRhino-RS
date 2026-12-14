@@ -845,6 +845,13 @@ function onInsertLayer(member: CadEntity, layer: string): CadEntity {
   return member.layer === "0" ? { ...member, layer } : member;
 }
 
+// Only these INSERTs can be composed here without introducing reflection,
+// shear or an arbitrary OCS. Z is independent of the in-plane similarity.
+function composableInsert(e: CadEntity): boolean {
+  const [x,y,z] = e.scale ?? [1,1,1];
+  return !e.nonWorldXY && x > 0 && x === y && z > 0;
+}
+
 const MAX_INSERT_DEPTH = 8;
 
 function expandInserts(entities: CadEntity[], blocks: Record<string, CadBlock>, depth: number, warnings: string[]): CadEntity[] {
@@ -866,14 +873,21 @@ function expandInserts(entities: CadEntity[], blocks: Record<string, CadBlock>, 
     const insertion = e.insertion ?? [0, 0, 0];
     const scale = e.scale ?? [1, 1, 1];
     const rot = e.insertRotation ?? 0;
-    // Only a direct, positive XY similarity has an unambiguous text scale
-    // here: nested INSERT transforms are not composed by this importer.
-    const planar = depth === 0 && !e.nonWorldXY && scale[0] > 0 && scale[0] === scale[1];
-    const transformed = block.entities.map((be) => {
+    const planar = !e.nonWorldXY && scale[0] > 0 && scale[0] === scale[1];
+    const transformed: CadEntity[] = [];
+    for (const be of block.entities) {
+      if (be.kind === "INSERT" && (!composableInsert(e) || !composableInsert(be))) continue;
       const member = transformEntity(onInsertLayer(be, e.layer),
         p => xformInsert(p, insertion, scale, rot, block.basePoint),
         v => xformInsert(v, [0,0,0], scale, rot, [0,0,0]),
       );
+      if (be.kind === "INSERT") {
+        // The parent already mapped this insertion point. Compose only the
+        // linear parts; the next expansion subtracts the child's own base.
+        const [x,y,z] = be.scale ?? [1,1,1];
+        member.scale = [scale[0]*x, scale[1]*y, scale[2]*z];
+        member.insertRotation = rot + (be.insertRotation ?? 0);
+      }
       // Under unequal scale the two parametric axes need not stay orthogonal.
       // Map the original sine vector, not a perpendicular to the mapped cosine.
       if (depth === 0 && !e.nonWorldXY && !be.nonWorldXY && be.kind === "ELLIPSE" &&
@@ -886,8 +900,8 @@ function expandInserts(entities: CadEntity[], blocks: Record<string, CadBlock>, 
         if (be.height !== undefined) member.height = be.height * scale[0];
         member.rotation = (be.rotation ?? 0) + rot;
       }
-      return member;
-    });
+      transformed.push(member);
+    }
     out.push(...expandInserts(transformed, blocks, depth + 1, warnings));
   }
   return out;
@@ -1138,12 +1152,17 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
 
   // The picker filters expanded leaf layers, not INSERT names. Count references
   // per depth without building transformed geometry or visiting unused blocks.
-  type References = Map<string, Map<string, number>>;
+  type Copies = { total: number; composable: number };
+  type References = Map<string, Map<string, Copies>>;
+  let skippedNested = false;
   let refs: References = new Map();
   function countReference(target: References, e: CadEntity, copies: number) {
     if (!e.blockName) return;
-    const byLayer = target.get(e.blockName) ?? new Map<string, number>();
-    byLayer.set(e.layer, (byLayer.get(e.layer) ?? 0) + copies);
+    const byLayer = target.get(e.blockName) ?? new Map<string, Copies>();
+    const count = byLayer.get(e.layer) ?? { total: 0, composable: 0 };
+    count.total += copies;
+    if (composableInsert(e)) count.composable += copies;
+    byLayer.set(e.layer, count);
     target.set(e.blockName, byLayer);
   }
   for (const e of entities) {
@@ -1157,13 +1176,19 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
       for (const [layer, copies] of byLayer) {
         for (const member of blocks[name]?.entities ?? []) {
           const e = onInsertLayer(member, layer);
-          if (e.kind === "INSERT") countReference(next, e, copies);
-          else registerLayer(e, copies);
+          if (e.kind === "INSERT") {
+            const supported = composableInsert(e) ? copies.composable : 0;
+            if (supported < copies.total) skippedNested = true;
+            if (supported) countReference(next, e, supported);
+          } else registerLayer(e, copies.total);
         }
       }
     }
     refs = next;
   }
+  if (skippedNested) warnings.push(
+    "已跳过含非等比、翻转或倾斜变换的嵌套块。Skipped nested INSERT references with nonuniform, mirrored or tilted transforms.",
+  );
 
   const bounds = computeBounds(entities, insunitsToMeters(insunits));
   return {
