@@ -38,6 +38,8 @@ export interface RhinoCommandSpec {
   options?: CommandOptionSpec[];
   shortcut?: string;
   interactive?: boolean;
+  /** Prefer this built-in on shared name prefixes only; never an alias. */
+  suggestionBase?: string;
 }
 
 export interface ParsedCommand {
@@ -606,7 +608,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     ],
   }),
   c({
-    name: "MoveSubDGuarded", aliases: [], category: "SubD",
+    name: "MoveSubDGuarded", aliases: [], category: "SubD", suggestionBase: "Move",
     summary: "TOMO: move a control edge only if a protected display boundary stays within tolerance",
     prompt: "Select one SubD. MoveSubDGuarded Delta=0,0,450mm then pick moving edge and protected boundary, Enter. Or add Edge=284:303 Protect=304..322 [Tolerance=1e-8m] [CheckOnly=Yes]",
   }),
@@ -3357,7 +3359,10 @@ export function suggestCommands(
     if (spec.name.toLowerCase() === p || spec.aliases.some((a) => a.toLowerCase() === p)) push(spec);
   }
   for (const spec of RHINO_COMMAND_CATALOG) {
-    if (spec.name.toLowerCase().startsWith(p)) push(spec);
+    if (!spec.name.toLowerCase().startsWith(p)) continue;
+    const base = spec.suggestionBase?.toLowerCase();
+    if (base && p.length < base.length && base.startsWith(p)) push(findCatalogSpec(base));
+    push(spec);
   }
   for (const [key, target] of Object.entries(customAliases ?? {})) {
     if (key.trim().toLowerCase().startsWith(p)) push(findCommandSpec(target, customAliases));

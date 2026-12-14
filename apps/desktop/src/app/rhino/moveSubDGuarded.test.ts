@@ -3,6 +3,15 @@ import {createSubDPlaneCage,subdCageToMesh} from "../../core/geometry/subd";
 import {resolveCommandInput,suggestCommands} from "../../rhino/commands";
 import {moveSubDGuarded} from "./moveSubDGuarded";
 
+it("keeps Move first for shared prefixes without hiding the guarded variant", () => {
+  for (const prefix of ["mo", "mOv", "Move"]) {
+    expect(suggestCommands(prefix, 2).map(s => s.name)).toEqual(["Move", "MoveSubDGuarded"]);
+  }
+  expect(suggestCommands("MoveSubD", 1)[0]?.name).toBe("MoveSubDGuarded");
+  expect(suggestCommands("mov", 1, { MOV: "Copy" })[0]?.name).toBe("Copy");
+  expect(suggestCommands("mov", 1, { Move: "Copy" })[0]?.name).toBe("Move");
+});
+
 // Four spans across, two deep. The last column (4,9,14) is untouched.
 const cage=createSubDPlaneCage(12,8,4,2);
 const mesh=subdCageToMesh(cage,"test");
