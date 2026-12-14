@@ -1,5 +1,5 @@
 import type { CurveData, TriMeshData } from "../../types/blueprint";
-import { makeMesh } from "./cadIoImport";
+import { takeValidatedMesh } from "./cadIoImport";
 import { crossPt, subPt, type Pt } from "./math";
 
 type Handle = { delete(): void };
@@ -124,7 +124,7 @@ export function planNative3dm(api:Native3dmAPI, bytes:Uint8Array):Native3dmPlan 
               const indices:number[]=[];
               owned(g.faces(),f=>{consume(f.count);for(let j=0;j<f.count;j++)indices.push(...triangles(p,f.get(j)))});
               if(!indices.length)throw Error("Empty mesh");
-              candidate.meshes.push({...makeMesh(name,layer,p,indices),id});
+              candidate.meshes.push({...takeValidatedMesh(name,layer,p,indices),id});
             }else{
               const line=g instanceof api.LineCurve;
               const pts=g instanceof api.LineCurve?[pt(g.pointAtStart),pt(g.pointAtEnd)]:g instanceof api.PolylineCurve?

@@ -1,4 +1,5 @@
-import type { CurveData } from "../types/blueprint";
+import { meshElevation } from "../ai/selectedElevation";
+import type { CurveData, TriMeshData } from "../types/blueprint";
 import { measureOutline } from "../ai/selectedOutline";
 import { asksToMove, moveHelp, moveHelpFor } from "../ai/selectedMove";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -58,6 +59,7 @@ export interface RhinoAIPanelProps {
   promptSignal?: RhinoAIPromptSignal | null;
   /** Current Rhino selection size, used by local Plan shortcuts. */
   selectedCount?: number;
+  selectedMesh?: TriMeshData;
   selectedOutline?: CurveData;
 }
 
@@ -739,6 +741,7 @@ export function RhinoAIPanel({
   language = "en",
   promptSignal = null,
   selectedCount = 0,
+  selectedMesh,
   selectedOutline,
   prepareMove,
 }: RhinoAIPanelProps): JSX.Element | null {
@@ -781,6 +784,7 @@ export function RhinoAIPanel({
   });
   const canGeneratePlan = prompt.trim().length > 0;
 
+  const bounds = useMemo(() => open && selectedMesh ? meshElevation(selectedMesh) : null, [open, selectedMesh]);
   const outline = useMemo(() => open && selectedOutline ? measureOutline(selectedOutline) : null, [open, selectedOutline]);
   const allSkills = useMemo(() => [...BUILTIN_TOMO_SKILLS, ...customSkills], [customSkills]);
   const providerMeta = TOMO_AI_PROVIDERS[config.provider] ?? TOMO_AI_PROVIDERS.local;
@@ -1296,6 +1300,14 @@ export function RhinoAIPanel({
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              {bounds && (
+                <div style={{ fontSize: 12, color: "#bfe3ff" }}>
+                  <div style={sectionTitleStyle}>{zh ? "网格标高 · 本地只读" : "Mesh elevation · Local read-only"}</div>
+                  <strong>{zh ? "底" : "Bottom"} Z {bounds.bottom} m · {zh ? "顶" : "Top"} Z {bounds.top} m · {zh ? "高度" : "Height"} {Number(bounds.height.toPrecision(12))} m</strong>
+                  <div>{zh ? "仅为已提交网格的世界 Z 范围，不推算地坪或容积率。"
+                    : "Committed mesh world Z bounds only. No grade or FAR inferred."}</div>
+                </div>
+              )}
               {selectedOutline ? (
                 <div style={{ fontSize: 12, color: "#bfe3ff" }}>
                   <div style={sectionTitleStyle}>{zh ? "轮廓核查 · 本地只读" : "Outline · Local read-only"}</div>

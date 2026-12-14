@@ -90,3 +90,14 @@ it("preserves area weighting on folded mesh faces and fallback on isolated verti
   expect(m.normals[1]).toEqual(m.normals[0]);
   expect(m.normals.slice(2)).toEqual([[0,0,1],[0,1,0],[0,0,1]]);
 });
+
+it("keeps generic CAD input isolated and filters invalid triangles", () => {
+  const p = [[0,0,0],[1,0,0],[0,1,0]], faces = [0,1,2,0,1,3,1];
+  const m = makeMesh("shared", "Roof", p, faces);
+  p[0][0] = 10;
+  faces[0] = 2;
+  expect(m.positions[0]).toEqual([0,0,0]);
+  expect(m.indices).toEqual([0,1,2]);
+  m.positions[0][0] = 20;
+  expect(m.edges[0]).toEqual([0,0,0]);
+});

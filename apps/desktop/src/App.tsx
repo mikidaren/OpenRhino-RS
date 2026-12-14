@@ -12800,6 +12800,11 @@ export default function App() {
           promptSignal={rhinoAISignal}
           selectedOutline={rhinoAIOpen && !selectedMeshIds.length && selectedCurveIds.length === 1
             ? sceneCurves.find(c => c.id === selectedCurveIds[0]) : undefined}
+          selectedMesh={rhinoAIOpen && selectedMeshIds.length === 1 && !selectedCurveIds.length &&
+            selectedRender.length === 1 && !groupEditCtx && !subObjectSelection && !nativeSubDSelection.length &&
+            !hiddenMeshIds.includes(selectedMeshIds[0]) && !subdCagesRef.current.has(selectedMeshIds[0]) &&
+            !blockInstancesRef.current.some(b => b.objectIds.includes(selectedMeshIds[0])) &&
+            sceneMeshes.includes(selectedRender[0]) ? selectedRender[0] : undefined}
           prepareMove={prepareAiMove}
           selectedCount={selectedRender.length + selectedCurveIds.length}
         />
