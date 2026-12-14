@@ -89,7 +89,7 @@ function prepare(text:string, op:string, host:Host) {
   const {registry,meshes,selection,curveSelection,face,pick,session,revision,mode}=start;
   const move=op==="exactmove", resize=op==="exactresize", extrude=op==="exactextrude";
   const preview=(move || resize) && /\s+preview$/i.test(text);
-  const count=/\s+hole$/i.test(text) ? 2 : 1;
+  const count=/\s+holes$/i.test(text) ? 3 : /\s+hole$/i.test(text) ? 2 : 1;
   const profiles=extrude ? start.curves.slice(0,count) : [];
   const targets=exactTargets(registry,meshes,move ? selection[0] : resize ? face?.meshId : undefined);
   const owner=targets.owner ?? null;
@@ -121,7 +121,8 @@ function prepare(text:string, op:string, host:Host) {
       throw Error("Unlock and show the solid before editing.");
     if (move) throw Error(moveUsage);
     if (resize) throw Error("Ctrl+Shift+click a visible unlocked exact face → ExactResize 1 Preview (m)");
-    if (extrude) throw Error(count===2 ? "Select two closed XY polylines on one unlocked layer → ExactExtrude 0.2 Hole (m)" :
+    if (extrude) throw Error(count===3 ? "Select three closed XY polylines on one unlocked layer → ExactExtrude 0.2 Holes (m)" :
+      count===2 ? "Select two closed XY polylines on one unlocked layer → ExactExtrude 0.2 Hole (m)" :
       "Select one closed XY polyline on an unlocked layer → ExactExtrude 3 (m)");
     throw Error("Use an empty scene and an unlocked layer without a selection.");
   }

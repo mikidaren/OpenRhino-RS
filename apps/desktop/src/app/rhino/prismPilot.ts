@@ -1,7 +1,7 @@
 import { isCanonicalKernelEnabled, runCanonical, type CanonicalRequest } from "../../api/canonicalKernel";
 import { translatable, moveUsage, type DocumentOwner as ExactOwner } from "./canonicalArchive";
 import { runPrismCommand, type PrismRequest, type ProfilePrismRequest, type PiercedPrismRequest, type PlacedPrismRequest, type PrismPlacement } from "../../api/prismKernel";
-import { holeRings, holeRequest, checkHoleMap, holeHelp } from "./prismHole";
+import { twoHoleRings, holesHelp, holeRings, holeRequest, checkHoleMap, holeHelp } from "./prismHole";
 import { profileRing, profileRequest, profileHelp, checkProfileMap } from "./prismProfile";
 import type { CurveData, TriMeshData, SubObjectSelection } from "../../types/blueprint";
 import type { ExactBox } from "./prismArchive";
@@ -90,11 +90,12 @@ export async function exactCommand(text:string, layer:string, newId:string,
   }
   const extrude=op!.toLowerCase()==="exactextrude";
   const hole=extrude && args[args.length-1]?.toLowerCase()==="hole";
-  if(hole) args.pop();
+  const holes=extrude && args[args.length-1]?.toLowerCase()==="holes";
+  if(hole || holes) args.pop();
   const dims=args.map(Number);
   const capOnly=owner?.archive.version===3 || owner?.archive.version===4;
   const move=op!.toLowerCase()==="exactmove";
-  const usage=move ? moveUsage : extrude ? (hole ? holeHelp : profileHelp) : capOnly ? "Pick the top face. ExactResize " + (owner?.archive.version===4 ? "+0.05" : "1") + " Preview (m)" : help;
+  const usage=move ? moveUsage : extrude ? (holes ? holesHelp : hole ? holeHelp : profileHelp) : capOnly ? "Pick the top face. ExactResize " + (owner?.archive.version===4 ? "+0.05" : "1") + " Preview (m)" : help;
   if(!current() || !dims.every(Number.isFinite) ||
     !args.every(t=>/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(t))) throw Error(usage);
   let request:PrismRequest|PlacedPrismRequest|ProfilePrismRequest|PiercedPrismRequest|CanonicalRequest;
@@ -102,12 +103,13 @@ export async function exactCommand(text:string, layer:string, newId:string,
     request=owner.archive.version==="canonical"
       ? {...protocol,op:"translate",body:owner.archive.body,delta:dims as Pt}
       : {...owner.archive,op:"translate",delta:dims as Pt};
-  else if(extrude && !owner && dims.length===1 && profiles.length===(hole?2:1)) {
+  else if(extrude && !owner && dims.length===1 && profiles.length===(holes?3:hole?2:1)) {
     const height=dims[0]!;
     if(isCanonicalKernelEnabled()) {
-      const rings=hole ? holeRings(profiles,height) : {outer:profileRing(profiles[0],height)};
+      const rings=holes ? twoHoleRings(profiles,height) : hole ? holeRings(profiles,height) : {outer:profileRing(profiles[0],height)};
       request={...protocol,op:"createProfile",shellId:newId,height,...rings};
-    } else request=hole ? holeRequest(profiles,height,newId) : profileRequest(profiles[0],height,newId);
+    } else if(holes) throw Error("ExactExtrude Holes requires the canonical B-Rep kernel.");
+    else request=hole ? holeRequest(profiles,height,newId) : profileRequest(profiles[0],height,newId);
   } else if(op!.toLowerCase()==="exactbox" && !owner && dims.length===3 && dims.every(x=>x>0)) {
     const box={op:"createBox",shellId:newId,dims:dims as Pt} as const;
     if(isCanonicalKernelEnabled()) {

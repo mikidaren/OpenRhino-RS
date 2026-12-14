@@ -24,7 +24,8 @@ export type CanonicalTopology = {
 type Envelope = { protocolVersion: 1; unit: "m" };
 export type CanonicalRequest = Envelope & (
   | { op: "createBox"; shellId: string; dims: Point; placement?: CanonicalPlane }
-  | { op: "createProfile"; shellId: string; outer: [number,number][]; inner?: [number,number][]; height: number }
+  | { op: "createProfile"; shellId: string; outer: [number,number][]; height: number } & (
+      { inner?: [number,number][]; innerRings?: never } | { inner?: never; innerRings: [number,number][][] })
   | { op: "migrate"; sourceVersion: 1 | 3 | 4; archive: PrismBody }
   | { op: "migrate"; sourceVersion: 2; archive: PlacedPrismBody }
   | { op: "read"; body: CanonicalBody }
