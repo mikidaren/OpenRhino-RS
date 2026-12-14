@@ -23,6 +23,8 @@ export type CanonicalTopology = {
 };
 type Envelope = { protocolVersion: 1; unit: "m" };
 export type CanonicalRequest = Envelope & (
+  | { op: "createBox"; shellId: string; dims: Point; placement?: CanonicalPlane }
+  | { op: "createProfile"; shellId: string; outer: [number,number][]; inner?: [number,number][]; height: number }
   | { op: "migrate"; sourceVersion: 1 | 3 | 4; archive: PrismBody }
   | { op: "migrate"; sourceVersion: 2; archive: PlacedPrismBody }
   | { op: "read"; body: CanonicalBody }
@@ -38,6 +40,10 @@ export function isCanonicalKernelEnabled() { return __CANONICAL_KERNEL__; }
 const call = kernelWorker(() => new Worker(new URL("./canonical.worker.ts", import.meta.url), { type: "module" }));
 
 function expected(req: CanonicalRequest): [string, CanonicalPlane] {
+  const identity: CanonicalPlane = { origin:{x:0,y:0,z:0}, x_axis:{x:1,y:0,z:0},
+    y_axis:{x:0,y:1,z:0}, normal:{x:0,y:0,z:1} };
+  if (req.op === "createBox") return [req.shellId,req.placement ?? identity];
+  if (req.op === "createProfile") return [req.shellId,identity];
   if (req.op !== "migrate") return [req.body.shell.id, req.body.placement];
   const vector = ([x, y, z]: Point) => ({ x, y, z });
   if (req.sourceVersion === 2) {
@@ -45,8 +51,7 @@ function expected(req: CanonicalRequest): [string, CanonicalPlane] {
     return [req.archive.local.shellId, { origin: vector(origin), x_axis: vector(xAxis),
       y_axis: vector(yAxis), normal: vector(zAxis) }];
   }
-  return [req.archive.shellId, { origin: vector([0,0,0]), x_axis: vector([1,0,0]),
-    y_axis: vector([0,1,0]), normal: vector([0,0,1]) }];
+  return [req.archive.shellId, identity];
 }
 
 // Transport correlation only. Rust validates topology and generates the derived mesh.
