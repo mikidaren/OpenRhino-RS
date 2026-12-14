@@ -351,6 +351,8 @@ impl TriMesh {
         let transform = |p: Vec3| (p - center).rotate_z_deg(deg) + center;
         map_points(&mut self.positions, transform);
         map_points(&mut self.edges, transform);
+        // Normals are directions: rotate them without the pivot translation.
+        map_points(&mut self.normals, |n| n.rotate_z_deg(deg));
     }
 
     /// Rotates the mesh around the arbitrary axis through `origin`
@@ -435,6 +437,33 @@ impl TriMesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rotate_z_turns_face_normals_without_translating_them() {
+        let mut mesh = TriMesh::new("wall");
+        let pivot = Vec3::new(4.0, 7.0, 2.0);
+        mesh.add_triangle(pivot, pivot + Vec3::unit_y(), pivot + Vec3::unit_z());
+        mesh.compute_flat_normals();
+        mesh.rotate_z_deg(90.0, pivot);
+        assert_eq!(mesh.positions[1], [3.0, 7.0, 2.0]);
+        for n in &mesh.normals {
+            assert!(Vec3::from_f32(*n).distance(Vec3::unit_y()) < 1e-6);
+        }
+        assert_eq!(mesh.normals.len(), 3);
+    }
+
+    #[test]
+    fn rotate_z_preserves_authored_normals_and_empty_buffers() {
+        let mut mesh = TriMesh::new("custom");
+        mesh.add_triangle(Vec3::zero(), Vec3::unit_x(), Vec3::unit_y());
+        mesh.rotate_z_deg(90.0, Vec3::zero());
+        assert!(mesh.normals.is_empty());
+        mesh.normals = vec![[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0; 3]];
+        mesh.rotate_z_deg(-90.0, Vec3::zero());
+        assert!(Vec3::from_f32(mesh.normals[0]).distance(Vec3::unit_x()) < 1e-6);
+        assert_eq!(mesh.normals[1], [0.0, 0.0, 1.0]);
+        assert_eq!(mesh.normals[2], [0.0; 3]);
+    }
 
     fn sample_meta() -> HeatmapMetadata {
         HeatmapMetadata {

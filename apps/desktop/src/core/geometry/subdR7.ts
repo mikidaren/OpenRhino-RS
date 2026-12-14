@@ -450,6 +450,14 @@ function loftFromProfiles(rings: Pt[][], closed:boolean, options: SubDLoftOption
   });
 }
 
+// Validate every side, not just the first nonzero patch. A joined
+// station can collapse even though both input profiles have length.
+function invalidLoftPanel(a:Pt, b:Pt, c:Pt, d:Pt) {
+  return loftPlanCrossing(a,b,c,d) ||
+    Math.min(lengthPt(subPt(a,b)),lengthPt(subPt(b,c)),lengthPt(subPt(c,d)),lengthPt(subPt(d,a)))<=1e-9 ||
+    !(lengthPt(crossPt(subPt(a,c),subPt(b,d)))>1e-12);
+}
+
 /** Explicit command only. Inspect actual resampled side quads once; keep
  * the non-null procedural/Blueprint API and its optional end caps intact. */
 export function createCheckedSubDLoftCage(profiles: SubDPointInput[], options: SubDLoftOptions): SubDCage | null {
@@ -462,7 +470,7 @@ export function createCheckedSubDLoftCage(profiles: SubDPointInput[], options: S
   const v=cage.vertices;
   for (let i=0;i<sides;i++) {
     const [a,b,c,d]=cage.faces[i];
-    if (loftPlanCrossing(v[a],v[b],v[c],v[d])) return null;
+    if (invalidLoftPanel(v[a],v[b],v[c],v[d])) return null;
   }
   return cage;
 }
@@ -505,25 +513,12 @@ export function createExactOpenSubDLoftCage(
     if (profile.length !== columns || profile.some((point) => point.length !== 3 || !point.every(Number.isFinite))) return null;
     for (let col = 0; col < columns; col++) {
       const point = profile[col]!;
-      if (col > 0 && !distinct(point, profile[col - 1]!)) return null;
-      if (row > 0 && !distinct(point, profiles[row - 1]![col]!)) return null;
-      if (row > 0 && col > 0 && loftPlanCrossing(
+      if (row > 0 && col > 0 && invalidLoftPanel(
         profiles[row-1]![col-1]!, profiles[row-1]![col]!, point, profile[col-1]!,
       )) return null;
     }
     if (columns > 2 && !distinct(profile[0]!, profile[columns - 1]!)) return null;
   }
-  let area = 0;
-  // An all-collinear strip creates no surface at all.
-  for (let row = 1; row < profiles.length && !area; row++) {
-    for (let col = 1; col < columns && !area; col++) {
-      const a = profiles[row - 1]![col - 1]!, b = profiles[row - 1]![col]!;
-      const c = profiles[row]![col]!, d = profiles[row]![col - 1]!;
-      area = Math.max(lengthPt(crossPt(subPt(b, a), subPt(c, a))), lengthPt(crossPt(subPt(c, a), subPt(d, a))));
-      if (area < 1e-12) area = 0;
-    }
-  }
-  if (!area) return null;
   const cage = cageFromRings(profiles.map((row) => row.map(copyPt)), {
     closedRing: false, capped: false, name: options.name ?? "SubD Loft", color: options.color,
   });
