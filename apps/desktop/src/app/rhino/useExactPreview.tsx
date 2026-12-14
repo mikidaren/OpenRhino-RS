@@ -7,6 +7,13 @@ export function useExactPreview(zh:boolean) {
   const slot=useMemo(()=>createExactRequests(show),[]);
   useLayoutEffect(()=>slot.invalidate());
   useLayoutEffect(()=>()=>{slot.dispose();},[slot]);
+  const rectangle=display?.ticket.label==="ExactExtrude Rect";
+  useLayoutEffect(()=>{
+    if(!rectangle) return;
+    const cancel=()=>slot.cancel();
+    window.addEventListener("pagehide",cancel);
+    return ()=>window.removeEventListener("pagehide",cancel);
+  },[rectangle,slot]);
   const panel=display && !display.dragMeshes && (
     <div role="group" aria-label={display.ticket.label} onKeyDown={stopViewportToolKeys}
       data-exact-preview={display.confirming ? "confirming" : display.candidate ? "ready" : "pending"}
@@ -16,6 +23,7 @@ export function useExactPreview(zh:boolean) {
       <span>{display.confirming ? (zh?"正在确认…":"Confirming…") : display.candidate
         ? (zh?"预览 · ":"Preview · ")+display.candidate.message
         : zh?"正在计算精确预览…":"Computing exact preview…"}</span>
+      {rectangle && <span>{zh?"保存不含待确认的矩形":"Save excludes the unconfirmed rectangle"}</span>}
       <button type="button" disabled={!display.candidate || display.confirming} onClick={()=>slot.confirm(display.ticket)}>
         {zh?"确认":"Confirm"}</button>
       <button type="button" onClick={()=>slot.cancel(display.ticket)}>{zh?"取消":"Cancel"}</button>
