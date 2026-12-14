@@ -99,6 +99,10 @@ export interface TransformMeshLocalOptions {
 
 export function affinePointTransform(opts: Omit<TransformMeshLocalOptions, "twistDeg">) {
   const pivot: Pt = opts.pivot ? copyPt(opts.pivot) : [0, 0, 0];
+  // A commanded world-Z quarter turn should not introduce off-axis
+  // coordinates via cos(π/2). Never round near-right angles or mixed axes.
+  const z = opts.rotateDeg?.[0] === 0 && opts.rotateDeg[1] === 0 ? opts.rotateDeg[2] : 0;
+  const quarter = z === 90 || z === -270 ? 1 : z === -90 || z === 270 ? -1 : 0;
   const applyToPoint = (p: Pt): Pt => {
     let q = copyPt(p);
     if (opts.scaleMatrix && opts.scaleMatrix.length >= 9) {
@@ -124,7 +128,12 @@ export function affinePointTransform(opts: Omit<TransformMeshLocalOptions, "twis
       q = subPt(q, scalePt(n, 2 * d));
     }
     // Twist is applied before this via twistPoint (bbox-relative z angle).
-    if (opts.rotateDeg) {
+    if (quarter || Math.abs(z) === 180) {
+      const dx = q[0] - pivot[0], dy = q[1] - pivot[1];
+      q = quarter
+        ? [pivot[0] - quarter * dy, pivot[1] + quarter * dx, q[2]]
+        : [pivot[0] - dx, pivot[1] - dy, q[2]];
+    } else if (opts.rotateDeg) {
       q = rotatePointAroundAxis(q, pivot, [1, 0, 0], (opts.rotateDeg[0] * Math.PI) / 180);
       q = rotatePointAroundAxis(q, pivot, [0, 1, 0], (opts.rotateDeg[1] * Math.PI) / 180);
       q = rotatePointAroundAxis(q, pivot, [0, 0, 1], (opts.rotateDeg[2] * Math.PI) / 180);
