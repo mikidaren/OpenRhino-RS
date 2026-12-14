@@ -112,6 +112,11 @@ function clamp(value: number, min: number, max: number): number {
 /* Persistence & high-DPI auto UI scale                               */
 /* ------------------------------------------------------------------ */
 
+/** Match the drift slider; malformed preferences must also be safe in the numeric input. */
+export function cloudDriftSpeed(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 2 ? value : 1;
+}
+
 /** Safe localStorage load: parsed values are merged onto the `high` default. */
 export function loadGraphicsQuality(): GraphicsQualitySettings {
   const base: GraphicsQualitySettings = { ...QUALITY_PRESETS.high };
@@ -123,6 +128,7 @@ export function loadGraphicsQuality(): GraphicsQualitySettings {
     if (!parsed || typeof parsed !== "object") return base;
     const merged: GraphicsQualitySettings = { ...base, ...parsed };
     if (!PRESET_NAMES.includes(merged.preset)) merged.preset = base.preset;
+    merged.cloudSpeed = cloudDriftSpeed(merged.cloudSpeed);
     return merged;
   } catch {
     return base;

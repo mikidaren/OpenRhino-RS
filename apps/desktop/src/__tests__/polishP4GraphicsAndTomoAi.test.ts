@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as THREE from "three";
 
 import {
@@ -189,6 +189,22 @@ describe("Wave P4G — graphics quality, LOD & clouds", () => {
       dome.update({ elapsedSec: 1.5, sunDirection: new THREE.Vector3(0.4, 0.5, 0.7), coverage: 0.5, speed: 1.0, cameraPos: new THREE.Vector3(0, 0, 10), skyStyle: "day" }),
     ).not.toThrow();
     expect(() => dome.dispose()).not.toThrow();
+  });
+
+  it("preserves static cloud drift and sanitizes invalid stored slider values", () => {
+    let raw = "{}";
+    vi.stubGlobal("window", { localStorage: { getItem: () => raw } });
+    try {
+      expect(loadGraphicsQuality().cloudSpeed).toBe(QUALITY_PRESETS.high.cloudSpeed);
+      for (const cloudSpeed of [0, 0.05, 0.8, 2, -1, 3, "0", null]) {
+        raw = JSON.stringify({ cloudSpeed });
+        expect(loadGraphicsQuality().cloudSpeed).toBe(
+          typeof cloudSpeed === "number" && [0, 0.05, 0.8, 2].includes(cloudSpeed) ? cloudSpeed : 1,
+        );
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("loadGraphicsQuality falls back gracefully when storage is absent", () => {

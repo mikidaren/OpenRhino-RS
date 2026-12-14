@@ -112,6 +112,7 @@ import {
   applySceneLodAndCulling,
   createVolumetricCloudDome,
   loadGraphicsQuality,
+  cloudDriftSpeed,
 } from "../viewport/graphicsQuality";
 import type {
   GraphicsQualitySettings,
@@ -2704,20 +2705,24 @@ export default function Viewport3D({
 
       /* Wave P-4H2: volumetric cloud dome follows the active camera. */
       const dome = cloudDomeRef.current;
+      let driftingClouds = false;
       if (dome) {
         const q = gfxQualityRef.current;
+        // Zero is the slider's static sky, not a missing legacy preference.
+        const speed = cloudDriftSpeed(q.cloudSpeed);
         const mode = displayModeRef.current;
         const showClouds = q.volumetricClouds && (mode === "rendered" || mode === "concept" || mode === "shaded");
         dome.mesh.visible = showClouds;
+        driftingClouds = showClouds && speed > 0;
         if (showClouds && active) {
           const sunDir = keyLightRef.current
             ? cloudSunDir.copy(keyLightRef.current.position).normalize()
             : cloudSunDir.set(0.45, -0.35, 0.82);
           dome.update({
-            elapsedSec: (now / 1000) * (q.cloudSpeed || 1),
+            elapsedSec: (now / 1000) * speed,
             sunDirection: sunDir,
             coverage: q.cloudCoverage,
-            speed: q.cloudSpeed || 1,
+            speed,
             cameraPos: active.camera.position,
             skyStyle: mode === "concept" ? "concept" : "day",
           });
@@ -2726,7 +2731,7 @@ export default function Viewport3D({
 
       // Leave RAF + controls running. Reuse the preserved image only for a
       // settled, unattended single view or the existing static quad composite.
-      const live = !!dome?.mesh.visible || !!turntableRef.current ||
+      const live = driftingClouds || !!turntableRef.current ||
         orbitingRef.current || lodPendingAfterOrbit || gumballDraggingRef.current ||
         !!gripDragRef.current || !!ctrlDollyRef.current || !!downInfoRef.current || !!sessionRef.current;
       // One selected mesh among ordinary opaque Shaded meshes. orbitEdge excludes anchored,
