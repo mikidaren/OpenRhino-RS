@@ -28,6 +28,20 @@ export type ProfilePrismReply = ProfileEnvelope & (
   | { ok: false; error: string }
 );
 
+export type PrismLoop = Omit<PrismFace, "faceId">;
+export type PiercedFace = { faceId: string; loops: PrismLoop[] };
+export type PiercedTopology = { shellId: string; volume: number; faces: PiercedFace[] };
+type PiercedEnvelope = { version: 4; unit: "m" };
+export type PiercedPrismRequest = PiercedEnvelope & (
+  | { op: "createPiercedProfile"; shellId: string; outer: [number, number][]; inner: [number, number][]; height: number }
+  | { op: "read"; body: PrismBody }
+  | { op: "resizeFace"; body: PrismBody; faceId: string; distance: number }
+);
+export type PiercedPrismReply = PiercedEnvelope & (
+  | { ok: true; body: PrismBody; topology: PiercedTopology; mesh: TriMeshData; triangleFaceIds: string[] }
+  | { ok: false; error: string }
+);
+
 export type PrismPlacement = { origin: Point; xAxis: Point; yAxis: Point; zAxis: Point };
 export type PlacedPrismBody = { local: PrismBody; placement: PrismPlacement };
 type PlacedEnvelope = { version: 2; unit: "m" };
@@ -82,7 +96,7 @@ function callWorker(input: string) {
   });
 }
 
-function matches(shell: string, body: PrismBody, topology: PrismTopology, mesh: TriMeshData, ids: string[]) {
+function matches(shell: string, body: PrismBody, topology: PrismTopology | PiercedTopology, mesh: TriMeshData, ids: string[]) {
   return shell && body?.shellId === shell && body.solid &&
     topology?.shellId === shell && Array.isArray(topology.faces) &&
     mesh?.id === shell && Array.isArray(mesh.positions) &&
@@ -96,13 +110,14 @@ function samePlacement(a: PrismPlacement, b: PrismPlacement) {
     a[k].every((v, i) => Number.isFinite(v) && v === b[k][i]));
 }
 
-type Request = PrismRequest | PlacedPrismRequest | ProfilePrismRequest;
-type Reply = PrismReply | PlacedPrismReply | ProfilePrismReply;
+type Request = PrismRequest | PlacedPrismRequest | ProfilePrismRequest | PiercedPrismRequest;
+type Reply = PrismReply | PlacedPrismReply | ProfilePrismReply | PiercedPrismReply;
 
 /** Never interpret a local mesh as world geometry or downgrade a placed body. */
 export function runPrismCommand(request: PrismRequest): Promise<PrismReply>;
 export function runPrismCommand(request: PlacedPrismRequest): Promise<PlacedPrismReply>;
 export function runPrismCommand(request: ProfilePrismRequest): Promise<ProfilePrismReply>;
+export function runPrismCommand(request: PiercedPrismRequest): Promise<PiercedPrismReply>;
 export function runPrismCommand(request: Request): Promise<Reply>;
 export async function runPrismCommand(request: Request): Promise<Reply> {
   const version = request.version;
@@ -118,6 +133,13 @@ export async function runPrismCommand(request: Request): Promise<Reply> {
     if (reply.ok === true && (reply.version === 1 || reply.version === 3) && (request.version === 1 || request.version === 3)) {
       const shell = request.op === "createBox" || request.op === "createProfile" ? request.shellId : request.body.shellId;
       if (matches(shell, reply.body, reply.topology, reply.mesh, reply.triangleFaceIds)) return reply;
+    }
+    if (reply.ok === true && reply.version === 4 && request.version === 4) {
+      const shell = request.op === "createPiercedProfile" ? request.shellId : request.body.shellId;
+      if (matches(shell, reply.body, reply.topology, reply.mesh, reply.triangleFaceIds) &&
+          reply.topology.faces.every(face => Array.isArray(face.loops) && face.loops.length &&
+            face.loops.every(loop => typeof loop.loopId === "string" &&
+              Array.isArray(loop.edgeIds) && Array.isArray(loop.corners)))) return reply;
     }
     if (reply.ok === true && reply.version === 2 && request.version === 2) {
       const shell = request.op === "createBox" ? request.shellId : request.body.local.shellId;

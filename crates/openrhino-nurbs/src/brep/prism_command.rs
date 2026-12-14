@@ -149,7 +149,8 @@ fn execute(input: &str) -> Result<Success, Rejection> {
 }
 
 /// Accept one named JSON object in metres. v1 remains local-only; v2
-/// requires a rigid placement; v3 is a local linear profile. No implicit upgrades.
+/// requires a rigid placement; v3 is a local linear profile, v4 has one opening.
+/// A body must pass its version-specific certificate. No implicit upgrades.
 pub fn prism_command_json(input: &str) -> String {
     #[derive(Deserialize)]
     struct Header {
@@ -165,13 +166,15 @@ pub fn prism_command_json(input: &str) -> String {
     let Ok(Header { version }) = serde_json::from_str(input) else {
         return failure(VERSION, Rejection::InvalidRequest);
     };
-    if version != profile::VERSION && input.len() > 128 * 1024 {
+    if !matches!(version, profile::VERSION | profile::PIERCED_VERSION) && input.len() > 128 * 1024 {
         return failure(VERSION, Rejection::InvalidRequest);
     }
     let response = match version {
         VERSION => execute(input).map(|reply| serde_json::to_string(&reply)),
         placed::VERSION => placed::execute(input).map(|reply| serde_json::to_string(&reply)),
-        profile::VERSION => profile::execute(input).map(|reply| serde_json::to_string(&reply)),
+        profile::VERSION | profile::PIERCED_VERSION => {
+            profile::execute(input, version).map(|reply| serde_json::to_string(&reply))
+        }
         _ => return failure(VERSION, Rejection::UnsupportedVersion),
     };
     match response {
