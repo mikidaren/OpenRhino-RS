@@ -8,7 +8,6 @@ import { stageSeparateInsert } from "./app/memberInsert";
 import { stageBlockAppearance } from "./app/blockAppearance";
 import { stageBlockMoves } from "./app/blockMove";
 import { stageExactDelete } from "./app/rhino/exactDelete";
-import { exactTargets, replaceExactMesh } from "./app/rhino/exactTargets";
 import { captureCadSelection, sameCadSelection } from "./app/captureCadSelection";
 import { blockObjectAxis } from "./viewport/blockObjectAxis";
 import { guardBlockCopy } from "./app/guardBlockCopy";
@@ -2698,11 +2697,25 @@ export default function App() {
     [allMeshesNow, bakeTransformed, commit, log],
   );
 
-  const {panel:exactPanel, origins:previewOrigins, preview:exactPreview, active:exactPreviewActive,
-    start:startExactRequest, cancel:exactPreviewCancel}=useExactPreview(lang==="zh-CN");
-  const exactPreviewScene=useMemo(()=>exactPreview?.[0] ? replaceExactMesh(sceneMeshes,exactPreview[0]) : undefined,
-    [sceneMeshes,exactPreview]);
+  const {panel:exactPanel, origins:previewOrigins, preview:exactPreviewScene, active:exactPreviewActive,
+    dispatch:dispatchExact, cancel:exactPreviewCancel}=useExactPreview(lang==="zh-CN");
   const pickedFace = useRef<ReturnType<typeof captureFacePick>>();
+  const readExact = useCallback(()=>({
+    session:documentHistory.session, revision:documentHistory.revision,
+    registry:exactRegistry.current, meshes:sceneMeshesRef.current, curves:sceneCurvesRef.current,
+    layers:layersRef.current, activeLayer:activeLayerRef.current,
+    selection:selectedMeshIdsRef.current, curveSelection:selectedCurveIdsRef.current,
+    face:subObjectRef.current, pick:pickedFace.current, mode:rhinoOptionsRef.current.modelingAids.pushPullMode,
+    locked:lockedMeshIdsRef.current, hidden:hiddenMeshIdsRef.current, deleted:deletedMeshIdsRef.current,
+    lockedCurves:lockedCurveIdsRef.current, hiddenCurves:hiddenCurveIdsRef.current,
+    busy:!!(groupEditCtxRef.current || interactiveSessionRef.current || blocksRef.current.length ||
+      blockInstancesRef.current.length || groupsRef.current.length || subdCagesRef.current.size ||
+      historyLinksRef.current.size || resultRef.current?.meshes.length),
+    mixed:!!(nativeSubDSelectionRef.current.length || selectedLightIdRef.current || selectedAnnotationIdRef.current ||
+      selectedClippingSectionIdRef.current || chainRef.current || subDPostSelectRef.current || blueprintFocusRef.current),
+    extras:!!(resultRef.current?.curves.length || referenceImagesRef.current.length ||
+      annotationsRef.current.length || sceneLightsRef.current.length),
+  }),[documentHistory]);
   const readFaceDocument = useCallback((id: string) => ({
     session: documentHistory.session, revision: documentHistory.revision, face: subObjectRef.current,
     selectedMeshIds: selectedMeshIdsRef.current, selectedCurveIds: selectedCurveIdsRef.current,
@@ -10639,74 +10652,14 @@ export default function App() {
          (File menu Save, Ctrl+S and Ctrl+O route through executeRaw), so
          handle project commands before catalog resolution. */
       const projectToken = commandToken.toLowerCase();
-      if (!/^(?:save|saveas|saveproject|saveacopy)$/.test(projectToken)) exactPreviewCancel();
-      if (projectToken==="exactbox" || projectToken==="exactmove" || projectToken==="exactresize" || projectToken==="exactextrude") {
-        const extrude=projectToken==="exactextrude";
-        const hole=extrude && /\s+hole$/i.test(text);
-        const profiles=extrude ? sceneCurvesRef.current.slice(0,hole?2:1) : [];
-        const curveSelection=selectedCurveIdsRef.current;
-        const session=documentHistory.session, revision=documentHistory.revision;
-        const registry=exactRegistry.current, sources=sceneMeshesRef.current;
-        const face=subObjectRef.current, pick=pickedFace.current;
-        const resize=projectToken==="exactresize";
-        const move=projectToken==="exactmove", selection=selectedMeshIdsRef.current;
-        const targets=exactTargets(registry,sources,move ? selection[0] : resize ? face?.meshId : undefined);
-        const owner=targets.owner ?? null;
-        const preview=(move || resize) && /\s+preview$/i.test(text);
-        const mode=rhinoOptionsRef.current.modelingAids.pushPullMode;
-        const layer=targets.source?.layer ?? profiles[0]?.layer ?? activeLayerRef.current;
-        const profileCurrent=()=>!owner && profiles.length===(hole?2:1) &&
-          sceneCurvesRef.current.length===profiles.length && selectedCurveIdsRef.current===curveSelection &&
-          curveSelection.length===profiles.length && profiles.every((curve,i)=>!!curve.id &&
-            sceneCurvesRef.current[i]===curve && (curve.layer ?? activeLayerRef.current)===layer &&
-            curveSelection.includes(curve.id) && !hiddenCurveIdsRef.current.includes(curve.id) &&
-            !lockedCurveIdsRef.current.includes(curve.id)) &&
-          !resultRef.current?.curves.length && !referenceImagesRef.current.length && !annotationsRef.current.length && !sceneLightsRef.current.length;
-        const moveCurrent=()=>owner?.archive.version===2 && selection.length===1 &&
-          selection===selectedMeshIdsRef.current && selection[0]===owner.shellId &&
-          !selectedCurveIdsRef.current.length && !subObjectRef.current && !nativeSubDSelectionRef.current.length &&
-          !selectedLightIdRef.current && !selectedAnnotationIdRef.current && !selectedClippingSectionIdRef.current &&
-          !chainRef.current && !subDPostSelectRef.current && !blueprintFocusRef.current &&
-          !deletedMeshIdsRef.current.includes(owner.shellId) && !lockedMeshIdsRef.current.includes(owner.shellId) &&
-          !hiddenMeshIdsRef.current.includes(owner.shellId);
-        const current=()=>session===documentHistory.session && revision===documentHistory.revision &&
-          mode===rhinoOptionsRef.current.modelingAids.pushPullMode &&
-          registry===exactRegistry.current && sources===sceneMeshesRef.current && targets.eligible &&
-          !groupEditCtxRef.current && !interactiveSessionRef.current &&
-          (extrude ? profileCurrent() : !sceneCurvesRef.current.length) && !blocksRef.current.length &&
-          !blockInstancesRef.current.length && !groupsRef.current.length &&
-          !subdCagesRef.current.size && !historyLinksRef.current.size &&
-          !resultRef.current?.meshes.length &&
-          layersRef.current.some(l=>l.name===layer && !l.layerLocked && !l.layerHidden) &&
-          (move ? moveCurrent() : resize ? !!owner && pick===pickedFace.current && !!pick?.current() :
-            (!registry || (!extrude && registry.size===1)) && (profiles[0]?.layer ?? activeLayerRef.current)===layer &&
-            !selectedMeshIdsRef.current.length && (extrude || !selectedCurveIdsRef.current.length));
-        // Validate registry and archive limits before offering Confirm.
-        let prepared: ReturnType<typeof targets.stage> | undefined;
-        const publish=(result:Awaited<ReturnType<typeof import("./app/rhino/prismPilot").exactCommand>>)=>{
-          if (!prepared) return;
-          commit({...prepared,selectedMeshIds:[],selectedCurveIds:[],
-            ...(extrude ? {sceneCurves:[]} : {})});
-          if(extrude) lastCurveRef.current=null;
-          log("result",result.message);
-        };
-        const pending=startExactRequest(current,publish,preview ? "preview" : "direct",move ? "ExactMove" : "ExactResize");
-        try {
-          if (registry && !move && !resize && (registry.size!==1 || projectToken!=="exactbox" || !/\sOrigin=/i.test(text)))
-            throw Error("Only a second placed box is supported: ExactBox 4 3 2 Origin=15,0,0 Yaw=0");
-          if(owner && (lockedMeshIdsRef.current.includes(owner.shellId) ||
-             hiddenMeshIdsRef.current.includes(owner.shellId)))
-            throw Error("Unlock and show the solid before editing.");
-          const {exactCommand}=await import("./app/rhino/prismPilot");
-          const command=preview ? text.replace(/\s+preview$/i,"") : text;
-          const result=await exactCommand(command,layer!,uid("body"),owner,face,pending.live,profiles);
-          prepared=targets.stage(result);
-          pending.ready(result,move ? prepared.exactRegistry.origins : undefined);
-        } catch(error) {
-          if(!pending.dismiss()) return;
-          log("error",commandToken+": "+(error instanceof Error ? error.message : String(error))); }
-        return;
-      }
+      const exact = dispatchExact(text, {
+        read:readExact, log,
+        commit(patch) {
+          commit(patch);
+          if (patch.sceneCurves) lastCurveRef.current=null;
+        },
+      });
+      if (exact) return exact;
       if (
         projectToken === "save" ||
         projectToken === "saveas" ||
@@ -10891,7 +10844,7 @@ export default function App() {
       setLastCommand(parsed.spec.name);
       await executeParsed(toExecute);
     },
-    [commit, startExactRequest, exactPreviewCancel, cancelEdgeFilter, allMeshesNow, applySunStudyCommand, executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast],
+    [commit, dispatchExact, readExact, cancelEdgeFilter, allMeshesNow, applySunStudyCommand, executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast],
   );
 
   /* Q-18B: Rhino macro entry point. A submitted line may be a whole

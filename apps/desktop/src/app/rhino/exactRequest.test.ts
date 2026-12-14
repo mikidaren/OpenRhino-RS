@@ -1,0 +1,81 @@
+import {expect,it,vi} from "vitest";
+import {makeBox} from "../../core/geometry/meshBuilders";
+import {ExactDocumentRegistry} from "./exactDocument";
+import {createExactRequests,type ExactScope,type Display} from "./exactRequest";
+import type {ExactOwner} from "./prismArchive";
+
+// Kernel-shaped doubles isolate request ownership from geometry validation.
+function fixture() {
+  const owner=(x:number):ExactOwner=>({
+    shellId:"b",volume:6,triangleFaceIds:Array(12).fill("b/face/z+"),
+    archive:{version:2,unit:"m",body:{local:{shellId:"b",solid:{}},
+      placement:{origin:[x,0,0],xAxis:[1,0,0],yAxis:[0,1,0],zAxis:[0,0,1]}}},
+  });
+  const mesh=(x:number)=>({...makeBox(1,2,3,{x,y:0,z:0}),id:"b",layer:"L"});
+  const state:ExactScope={
+    session:{},revision:0,mode:"extend",registry:ExactDocumentRegistry.from([owner(0)]),
+    meshes:[mesh(0)],curves:[],selection:["b"],curveSelection:[],face:null,
+    layers:[{name:"L",color:[0,0,0]}],activeLayer:"L",
+    hidden:[],locked:[],deleted:[],hiddenCurves:[],lockedCurves:[],busy:false,mixed:false,extras:false,
+  };
+  const result={mesh:mesh(1),owner:owner(1),message:"moved"};
+  const host={read:()=>state,commit:vi.fn(),log:vi.fn()};
+  const solve=vi.fn(async()=>result),load=vi.fn(async()=>solve);
+  let screen:Display=null;
+  const show=vi.fn((d:Display)=>{screen=d;});
+  return {host,load,solve,result,state,show,screen:()=>screen,request:createExactRequests(show,load)};
+}
+const command="ExactMove 1 0 0 Preview";
+
+it.each([command,"ExactResize 1 Preview","ExactExtrude .2 Hole"])("refuses %s before loading or showing a ticket",text=>{
+  const {host,load,state,show,request}=fixture();
+  state.selection=[];
+  request.dispatch(text,host);
+  expect(host.log).toHaveBeenCalledWith("error",expect.stringContaining(text.split(" ")[0]+":"));
+  expect(load).not.toHaveBeenCalled();
+  expect(show).not.toHaveBeenCalled();
+  expect(host.commit).not.toHaveBeenCalled();
+});
+
+it("commits the displayed patch and anchor exactly once, across every save alias",async()=>{
+  const {host,solve,request,screen,result}=fixture();
+  await request.dispatch(command,host);
+  const ready=screen()!;
+  expect(ready.candidate!.origins!.get("b")).toEqual([1,0,0]);
+  expect(ready.candidate!.patch.sceneMeshes[0]).toBe(result.mesh);
+  for(const save of ["Save","SaveAs","SaveProject","SaveACopy"]) {
+    expect(request.dispatch(save,host)).toBeUndefined();
+    expect(screen()).toBe(ready);
+    expect(host.commit).not.toHaveBeenCalled();
+  }
+  request.confirm(ready.ticket);
+  request.confirm(ready.ticket);
+  expect(host.commit).toHaveBeenCalledTimes(1);
+  expect(host.commit.mock.calls[0]![0]).toBe(ready.candidate!.patch);
+  expect(solve).toHaveBeenCalledTimes(1);
+});
+
+it("superseded cold requests never dispatch, publish errors or clear a newer preview",async()=>{
+  const {host,solve,request,screen}=fixture();
+  const old=request.dispatch(command,host);
+  const next=request.dispatch(command,host);
+  const ticket=screen()!.ticket;
+  await Promise.all([old,next]);
+  expect(screen()!.ticket).toBe(ticket);
+  expect(screen()!.candidate).toBeDefined();
+  expect(solve).toHaveBeenCalledTimes(1);
+  expect(host.log).not.toHaveBeenCalled();
+});
+
+it.each(["selection","lock","open"])("refuses a stale confirmation after %s without needing a render",async change=>{
+  const {host,state,request,screen}=fixture();
+  await request.dispatch(command,host);
+  const ticket=screen()!.ticket;
+  if(change==="selection") state.selection=["b"];
+  if(change==="lock") state.locked=["b"];
+  if(change==="open") state.session={};
+  request.confirm(ticket);
+  expect(host.commit).not.toHaveBeenCalled();
+  expect(host.log).not.toHaveBeenCalled();
+  expect(screen()).toBeNull();
+});
