@@ -315,12 +315,18 @@ body.split-dragging { user-select: none; }
 
 @media (max-width: 1180px) {
   .workspace--split { flex-direction: row; }
+  .topbar__titles p { display: none; }
+  .command-bar__status { display: none; }
+}
+
+/* Stacking leaves the Blueprint canvas at zero height on compact desktops
+   after the toolbar, ribbon and diagnostics. Keep the draggable side-by-side
+   layout at 1024px and up; only stack on narrower screens. */
+@media (max-width: 1023px) {
   .split-panes { flex-direction: column; }
   .split-handle { width: auto; height: 5px; margin: -1px 0; cursor: row-resize; }
   .split-handle:hover, .split-handle.is-dragging { height: 7px; width: auto; margin: -2px 0; }
   body.split-dragging, body.split-dragging * { cursor: row-resize !important; }
-  .topbar__titles p { display: none; }
-  .command-bar__status { display: none; }
 }
 
 @media (max-width: 760px) {
