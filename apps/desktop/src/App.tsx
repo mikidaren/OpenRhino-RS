@@ -2695,7 +2695,7 @@ export default function App() {
   );
 
   const {panel:exactPanel, preview:exactPreview, active:exactPreviewActive,
-    start:startExactPreview, cancel:exactPreviewCancel}=useExactPreview(lang==="zh-CN");
+    start:startExactRequest, cancel:exactPreviewCancel}=useExactPreview(lang==="zh-CN");
   const pickedFace = useRef<ReturnType<typeof captureFacePick>>();
   const readFaceDocument = useCallback((id: string) => ({
     session: documentHistory.session, revision: documentHistory.revision, face: subObjectRef.current,
@@ -10623,19 +10623,17 @@ export default function App() {
           if(extrude) lastCurveRef.current=null;
           log("result",result.message);
         };
-        const pending=preview ? startExactPreview(current,publish) : undefined;
+        const pending=startExactRequest(current,publish,preview ? "preview" : "direct");
         try {
           if(owner && (lockedMeshIdsRef.current.includes(owner.shellId) ||
              hiddenMeshIdsRef.current.includes(owner.shellId)))
             throw Error("Unlock and show the solid before editing.");
           const {exactCommand}=await import("./app/rhino/prismPilot");
           const command=preview ? text.replace(/\s+preview$/i,"") : text;
-          const result=await exactCommand(command,layer!,uid("body"),owner,face,pending?.live ?? current,profile);
-          if (pending) pending.ready(result);
-          else if (current()) publish(result);
-          else throw Error("Document or selected face changed.");
+          const result=await exactCommand(command,layer!,uid("body"),owner,face,pending.live,profile);
+          pending.ready(result);
         } catch(error) {
-          if(pending && !pending.dismiss()) return;
+          if(!pending.dismiss()) return;
           log("error",commandToken+": "+(error instanceof Error ? error.message : String(error))); }
         return;
       }
@@ -10823,7 +10821,7 @@ export default function App() {
       setLastCommand(parsed.spec.name);
       await executeParsed(toExecute);
     },
-    [commit, startExactPreview, exactPreviewCancel, cancelEdgeFilter, allMeshesNow, applySunStudyCommand, executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast],
+    [commit, startExactRequest, exactPreviewCancel, cancelEdgeFilter, allMeshesNow, applySunStudyCommand, executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast],
   );
 
   /* Q-18B: Rhino macro entry point. A submitted line may be a whole

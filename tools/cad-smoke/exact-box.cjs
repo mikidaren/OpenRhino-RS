@@ -49,6 +49,12 @@ const { chromium } = require("playwright-core"), fs = require('fs'), assert = re
             await cmd.waitFor();
             await canvas.waitFor();
             const open = async (d) => { await p.locator('input[aria-label="Open OpenRhino project"]').setInputFiles({ name: "probe.openrhino.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(d)) }); await wait(1100); console.log(await logs()); };
+            if(!disabled && process.env.DIRECT_ONLY==="1") {
+                await require("./direct-exact.cjs")({p,run,save,cmd,dims,assert});
+                assert.deepEqual(errors,[]);
+                await p.close();
+                return;
+            }
             if(!disabled && process.env.PROFILE_ONLY==="1") {
                 await require("./profile-prism.cjs")({p,run,save,open,canvas,wait,assert});
                 assert.deepEqual(errors,[]);

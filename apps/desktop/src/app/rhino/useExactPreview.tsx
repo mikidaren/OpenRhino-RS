@@ -19,16 +19,26 @@ export function previewSlot(show:(display:Display)=>void) {
   function invalidate() {
     if(active && !active.ticket.current()) cancel();
   }
-  function start(current:Ticket["current"],publish:Ticket["publish"]) {
+  // Direct commands and previews compete for the same exact document.
+  // Reserve before importing the kernel, even if there is no panel to show.
+  function start(current:Ticket["current"],publish:Ticket["publish"],delivery:"direct"|"preview"="preview") {
     const ticket={current,publish};
     active={ticket};
-    show(active);
+    show(delivery==="preview" ? active : null);
     return {
       live:()=>active?.ticket===ticket && current(),
       dismiss:()=>cancel(ticket),
       ready(value:Candidate) {
         if(active?.ticket!==ticket || active.candidate) return;
         if(!current()) {cancel(ticket);return;}
+        if(delivery==="direct") {
+          // Consume before publishing, but keep ownership through the call
+          // so a thrown commit is still reported by the request's catch.
+          active={ticket,candidate:value};
+          publish(value);
+          cancel(ticket);
+          return;
+        }
         active={ticket,candidate:value,meshes:[value.mesh]};
         show(active);
       },
