@@ -2690,7 +2690,7 @@ export default function Viewport3D({
         !active || active.preset !== cameraPresetRef.current || !!selectedRef.current.length ||
         !!selectedCurveRef.current.length || !!selectedLightIdRef.current || !!selectedAnnotationIdRef.current ||
         !!auxDragRef.current || !!gumballSnapshotRef.current || !!subObjectRef.current || !!pointsOnRef.current ||
-        renderer.domElement.matches(":hover") || !cameraSettled(active.camera)
+        !cameraSettled(active.camera) // Pointer events already invalidate the preserved frame in quadFrames.listen.
       )));
       // A selection/model edit can land inside the LOD throttle window.
       // Allow one final pass when that window closes before staying idle.
