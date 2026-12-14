@@ -25,13 +25,8 @@ function crosses(a:THREE.Vector3,b:THREE.Vector3,c:THREE.Vector3,planes:THREE.Pl
 /** Construct a cropped camera frustum once per release. Its planes are
  * transformed into object coordinates; the existing scene buffers stay intact. */
 export function meshMarqueeTest(camera:THREE.Camera,pane:PaneRect,r:MarqueeRect) {
-  const w=r.right-r.left,h=r.bottom-r.top;
-  if (w<=0 || h<=0 || pane.width<=0 || pane.height<=0) return ()=>false;
-  const view=new THREE.Matrix4().set(
-    pane.width/w,0,0,(pane.width+2*pane.left-r.left-r.right)/w,
-    0,pane.height/h,0,(r.top+r.bottom-pane.height-2*pane.top)/h,
-    0,0,1,0, 0,0,0,1,
-  ).multiply(camera.projectionMatrix).multiply(camera.matrixWorldInverse);
+  const view=marqueeProjection(camera,pane,r);
+  if (!view) return ()=>false;
   const matrix=new THREE.Matrix4(),frustum=new THREE.Frustum();
   const a=new THREE.Vector3(),b=new THREE.Vector3(),c=new THREE.Vector3();
   return ({object,box}:MarqueeMeshLike)=>{
@@ -63,4 +58,15 @@ export function meshMarqueeTest(camera:THREE.Camera,pane:PaneRect,r:MarqueeRect)
     }
     return r.windowSelect && length>=3;
   };
+}
+
+/** Same cropped view and depth range for mesh and curve selection. */
+export function marqueeProjection(camera: THREE.Camera, pane: PaneRect, r: MarqueeRect) {
+  const w=r.right-r.left,h=r.bottom-r.top;
+  if (w<=0 || h<=0 || pane.width<=0 || pane.height<=0) return null;
+  return new THREE.Matrix4().set(
+    pane.width/w,0,0,(pane.width+2*pane.left-r.left-r.right)/w,
+    0,pane.height/h,0,(r.top+r.bottom-pane.height-2*pane.top)/h,
+    0,0,1,0, 0,0,0,1,
+  ).multiply(camera.projectionMatrix).multiply(camera.matrixWorldInverse);
 }

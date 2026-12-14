@@ -2,14 +2,13 @@
  * Pure 2D screen-space marquee (rubber-band) selection math: Rhino
  * Window (left→right drag, full containment) vs Crossing (right→left
  * drag, intersection) for BOTH meshes and curves. Extracted from
- * `components/Viewport3D.tsx` (Wave A modularization); projection and
- * behind-camera rejection reuse `projectToContainer` from `./osnap`.
+ * `components/Viewport3D.tsx` (Wave A modularization); both use a
+ * cropped view frustum so clipped geometry cannot be selected.
  * Records are structural (`{id, object, box}` / `{id, object, points}`)
  * so `MeshRecord`/`CurveRecord` from `./materials` satisfy them.
  */
-import { meshMarqueeTest } from "./marqueeMesh";
+import { marqueeProjection, meshMarqueeTest } from "./marqueeMesh";
 import * as THREE from "three";
-import { projectToContainer } from "./osnap";
 import type { PaneRect } from "./osnap";
 
 export interface MarqueeState {
@@ -85,26 +84,17 @@ export function computeMarqueeMeshSelection(
   return records.filter(rec=>!lockedIds.has(rec.id) && hit(rec)).map(rec=>rec.id);
 }
 
-function segmentIntersectsMarquee(
-  a: { x: number; y: number },
-  b: { x: number; y: number },
-  rect: MarqueeRect,
-): boolean {
+/** Intersect all six visible half-spaces before projecting either endpoint. */
+function segmentIntersectsMarquee(a: THREE.Vector3, b: THREE.Vector3, frustum: THREE.Frustum): boolean {
   let enter = 0;
   let exit = 1;
-  for (const [start, end, low, high] of [
-    [a.x, b.x, rect.left, rect.right],
-    [a.y, b.y, rect.top, rect.bottom],
-  ] as const) {
-    const delta = end - start;
-    if (delta === 0) {
-      if (start < low || start > high) return false;
-      continue;
-    }
-    const t0 = (low - start) / delta;
-    const t1 = (high - start) / delta;
-    enter = Math.max(enter, Math.min(t0, t1));
-    exit = Math.min(exit, Math.max(t0, t1));
+  for (const plane of frustum.planes) {
+    const start = plane.distanceToPoint(a);
+    const end = plane.distanceToPoint(b);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) return false;
+    if (start < 0 && end < 0) return false;
+    if (start < 0) enter = Math.max(enter, start / (start - end));
+    if (end < 0) exit = Math.min(exit, start / (start - end));
     if (enter > exit) return false;
   }
   return true;
@@ -119,31 +109,30 @@ export function computeMarqueeCurveSelection(
   lockedIds: ReadonlySet<string>,
 ): string[] {
   const rect = marqueeRectFromState(m);
+  const view = marqueeProjection(camera, paneRect, rect);
+  if (!view) return [];
+  const frustum = new THREE.Frustum().setFromProjectionMatrix(view);
   const ids: string[] = [];
-  for (const rec of records) {
-    if (!rec.object.visible || lockedIds.has(rec.id)) continue;
-    rec.object.updateWorldMatrix(true, false);
-    const points = rec.points.map(([x, y, z]) => {
-      const world = new THREE.Vector3(x, y, z).applyMatrix4(rec.object.matrixWorld);
-      return projectToContainer(world, camera, paneRect);
-    });
-    if (points.length === 0) continue;
-    if (rect.windowSelect) {
-      if (points.every((point) => point != null && pointInMarqueeRect(point, rect))) ids.push(rec.id);
-      continue;
+  const first = new THREE.Vector3();
+  let prev = new THREE.Vector3(), next = new THREE.Vector3();
+  for (const { object, id, points, closed } of records) {
+    if (!object.visible || lockedIds.has(id) || points.length === 0) continue;
+    object.updateWorldMatrix(true, false);
+    first.fromArray(points[0]!).applyMatrix4(object.matrixWorld);
+    prev.copy(first);
+    let hit = Number.isFinite(first.lengthSq()) && frustum.containsPoint(first);
+    // Window stops at the first excluded point; Crossing at the first hit.
+    for (let i = 1; i < points.length && hit === rect.windowSelect; i++) {
+      next.fromArray(points[i]!).applyMatrix4(object.matrixWorld);
+      hit = rect.windowSelect
+        ? Number.isFinite(next.lengthSq()) && frustum.containsPoint(next)
+        : segmentIntersectsMarquee(prev, next, frustum);
+      const tmp = prev;
+      prev = next;
+      next = tmp;
     }
-    if (points.some((point) => point != null && pointInMarqueeRect(point, rect))) {
-      ids.push(rec.id);
-      continue;
-    }
-    const segmentCount = rec.closed && points.length > 2 ? points.length : points.length - 1;
-    for (let i = 0; i < segmentCount; i++) {
-      const a = points[i];
-      const b = points[(i + 1) % points.length];
-      if (a && b && segmentIntersectsMarquee(a, b, rect)) {
-        ids.push(rec.id);
-        break;
-      }
+    if (hit || (!rect.windowSelect && closed && points.length > 2 && segmentIntersectsMarquee(prev, first, frustum))) {
+      ids.push(id);
     }
   }
   return ids;
