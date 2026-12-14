@@ -14,7 +14,7 @@ use openrhino_blueprint::{
     evaluate_graph, node_catalog, preset_blueprints, BlueprintGraph, EvaluationResult, NodeSpec,
 };
 use openrhino_geom::drafting_r6::{export_make2d_svg, make_2d_projection, Make2DView};
-use openrhino_geom::{io, push_pull_face_region, shrink_wrap_meshes, Curve, TriMesh};
+use openrhino_geom::{io, try_push_pull_face_region, shrink_wrap_meshes, Curve, TriMesh};
 
 #[tauri::command]
 fn body_command(input: String) -> String {
@@ -357,8 +357,9 @@ fn push_pull_mesh(
     triangle_indices: Vec<usize>,
     distance: f64,
     extrude_walls: bool,
-) -> TriMesh {
-    push_pull_face_region(&mesh, &triangle_indices, distance, extrude_walls)
+) -> Result<TriMesh, String> {
+    try_push_pull_face_region(&mesh, &triangle_indices, distance, extrude_walls)
+        .map_err(str::to_owned)
 }
 
 #[tauri::command]

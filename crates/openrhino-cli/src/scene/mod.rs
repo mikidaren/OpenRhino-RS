@@ -535,6 +535,26 @@ mod tests {
     }
 
     #[test]
+    fn pushpull_point_contact_rejects_extend_without_writing() {
+        let mut doc = SceneDoc::default();
+        let mut mesh = TriMesh::new("Touching triangles");
+        mesh.positions = vec![
+            [0., 0., 0.], [1., 0., 0.], [1., 1., 0.],
+            [1., 1., 0.], [2., 1., 0.], [2., 2., 0.],
+        ];
+        mesh.indices = vec![0, 1, 2, 3, 4, 5];
+        doc.meshes.push(mesh);
+        let before = serde_json::to_value(&doc.meshes).unwrap();
+        let err = doc.apply_command("PushPull 0 1 extend").unwrap_err();
+        assert!(err.contains("point contact"), "{err}");
+        assert_eq!(serde_json::to_value(&doc.meshes).unwrap(), before);
+        doc.apply_command("PushPull 0 1 extrude").unwrap();
+        let result = &doc.meshes[0];
+        assert_eq!(result.triangle_count(), 8);
+        assert!(result.positions.iter().all(|p| p[0] <= 1. || p[2] == 0.));
+    }
+
+    #[test]
     fn box_move_pushpull_what_volume() {
         let mut doc = SceneDoc::default();
         doc.apply_command("Box 10 10 10").unwrap();

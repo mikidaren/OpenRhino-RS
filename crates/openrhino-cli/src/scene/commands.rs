@@ -9,7 +9,7 @@ use openrhino_geom::{
     make_box, make_cone, make_cylinder, make_plane_surface, make_sphere, make_torus,
     mesh_close_planar_holes, mesh_laplacian_taubin_smooth, mesh_offset_solid,
     mesh_volume_and_area, mesh_watertight_diagnostics, mirror_mesh,
-    nest_2d_polygons_sheet, pipe_curve, polar_array, push_pull_face_region,
+    nest_2d_polygons_sheet, pipe_curve, polar_array, try_push_pull_face_region,
     shrink_wrap_meshes, split_mesh_by_plane, sweep_rect_along_curve, ClippingSectionPlane,
     Curve, CurveKind, HatchPattern, Plane, TriMesh, Vec3,
 };
@@ -868,7 +868,8 @@ impl SceneDoc {
                 let region = extract_coplanar_face_region(mesh, tri, 5.0)
                     .ok_or_else(|| format!("PushPull: triangle {tri} is degenerate"))?;
                 let result =
-                    push_pull_face_region(mesh, &region.triangle_indices, distance, extrude);
+                    try_push_pull_face_region(mesh, &region.triangle_indices, distance, extrude)
+                        .map_err(|message| format!("PushPull: {message}"))?;
                 *mesh = result;
                 Ok(format!(
                     "PushPull triangle {tri} by {distance} ({})",
