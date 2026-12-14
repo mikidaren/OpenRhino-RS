@@ -66,3 +66,19 @@ it("preserves a local 40 m plan in mm and offers centering for a distant site in
   expect(picker("SITE",4,40000,false)).not.toContain("Center to Origin is on");
   expect(picker("SITE",7,40,false)).toContain("Center to Origin is on");
 });
+
+it("warns only when the initial selection contains a source layer restriction", () => {
+  const notice = (flags: number, color: number, zh = false) => {
+    const parsedDoc = parseDxfText([0,"SECTION",2,"HEADER",9,"$INSUNITS",70,4,0,"ENDSEC",
+      0,"SECTION",2,"TABLES",0,"TABLE",2,"LAYER",0,"LAYER",2,"GRID",70,flags,62,color,
+      0,"ENDTAB",0,"ENDSEC",0,"SECTION",2,"ENTITIES",0,"LINE",8,"GRID",10,0,20,0,11,1000,21,0,
+      0,"ENDSEC",0,"EOF",""].join("\n"));
+    return renderToStaticMarkup(createElement(CadImportModal, {
+      open:true,fileName:"grid.dxf",parsedDoc,zh,onClose:()=>{},onConfirm:()=>{},
+    }));
+  };
+  expect(notice(4,3)).toContain("New layers are visible and editable");
+  expect(notice(4,3,true)).toContain("新图层可见且可编辑");
+  // Frozen and off layers start unchecked, even when locked.
+  for (const html of [notice(0,3),notice(5,3),notice(4,-3)]) expect(html).not.toContain("Source locks");
+});

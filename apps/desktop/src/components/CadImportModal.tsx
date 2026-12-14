@@ -208,6 +208,7 @@ export function CadImportModal({
     const selectedLayers = layers.filter((layer) => picked.has(layer.name));
     return {
       selected: selectedLayers.length,
+      hasSourceRestrictions: selectedLayers.some(layer => layer.locked || layer.frozen || !layer.visible),
       total: layers.length,
       entities: selectedLayers.reduce((sum, layer) => sum + layer.entityCount, 0),
     };
@@ -595,10 +596,16 @@ export function CadImportModal({
               background: "linear-gradient(120deg,#1b2028,#171b21)",
             }}
           >
-            <span style={{ fontSize: 12, color: "#93a0b1" }}>
+            <span style={{ fontSize: 12, color: "#93a0b1", flex: "1 1 240px" }}>
               {isZh
                 ? `已选 ${selectionStats.selected} / ${selectionStats.total} 图层 · 约 ${selectionStats.entities} 个图元`
                 : `${selectionStats.selected} / ${selectionStats.total} layers selected`}
+              {selectionStats.hasSourceRestrictions && (
+                <span role="status" style={{ display: "block", color: "#f0c675", lineHeight: 1.5 }}>
+                  {isZh ? "原图的锁定、冻结和关闭状态不会导入。新图层可见且可编辑。"
+                    : "Source locks, freeze and off states are not preserved. New layers are visible and editable."}
+                </span>
+              )}
             </span>
             <div style={{ display: "flex", gap: 9 }}>
               <button
