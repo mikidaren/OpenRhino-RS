@@ -112,6 +112,7 @@ import {
   applySceneLodAndCulling,
   createVolumetricCloudDome,
   loadGraphicsQuality,
+  cloudDriftSpeed,
 } from "../viewport/graphicsQuality";
 import type {
   GraphicsQualitySettings,
@@ -2708,7 +2709,7 @@ export default function Viewport3D({
       if (dome) {
         const q = gfxQualityRef.current;
         // Zero is the slider's static sky, not a missing legacy preference.
-        const speed = Number.isFinite(q.cloudSpeed) && q.cloudSpeed >= 0 && q.cloudSpeed <= 2 ? q.cloudSpeed : 1;
+        const speed = cloudDriftSpeed(q.cloudSpeed);
         const mode = displayModeRef.current;
         const showClouds = q.volumetricClouds && (mode === "rendered" || mode === "concept" || mode === "shaded");
         dome.mesh.visible = showClouds;
