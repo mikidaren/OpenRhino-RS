@@ -555,6 +555,61 @@ mod tests {
     }
 
     #[test]
+    fn inset_named_ratio_targets_the_requested_box_face() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("Box 4 3 2").unwrap();
+        let original = serde_json::to_value(&doc).unwrap();
+        doc.apply_command("Inset 2 0.25").unwrap();
+        let top = serde_json::to_value(&doc).unwrap();
+        assert_ne!(original, top);
+        assert_eq!(doc.meshes[0].triangle_count(), 20);
+        approx(doc.volume(), 24.);
+        let positions = &doc.meshes[0].positions;
+        assert!(positions.contains(&[-1.5, -1.125, 1.]));
+        assert!(!positions.contains(&[-1.5, -1.125, -1.]));
+        for cmd in [
+            "Inset 2 Ratio=0.25", "Inset face=2 25", "Inset Face=2 Ratio=25",
+            "Inset Tri=2 Ratio=25", "Inset triangle_index=2 0.25",
+        ] {
+            let mut next: SceneDoc = serde_json::from_value(original.clone()).unwrap();
+            next.apply_command(cmd).unwrap();
+            assert_eq!(next.meshes[0].positions, doc.meshes[0].positions, "{cmd}");
+        }
+    }
+
+    #[test]
+    fn inset_bad_selection_preserves_the_entire_scene() {
+        for cmd in [
+            "Inset 999 Ratio=0.25", "Inset face=999 0.25", "Inset 2.5 0.25",
+            "Inset 2 0", "Inset 2 95", "Inset face=NaN 0.25", "Inset -1 25",
+            "Inset face=999 face=2 ratio=.25", "Inset tri=2 face=0 ratio=.25",
+        ] {
+            let mut doc = SceneDoc::default();
+            doc.apply_command("Box 4 3 2").unwrap();
+            let before = serde_json::to_value(&doc).unwrap();
+            assert!(doc.apply_command(cmd).is_err(), "{cmd}");
+            assert_eq!(serde_json::to_value(&doc).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn inset_uses_only_the_last_mesh_and_preserves_the_single_ratio_form() {
+        let mut doc = SceneDoc::default();
+        assert!(doc.apply_command("Inset 2 25").is_err());
+        doc.apply_command("Box 4 3 2").unwrap();
+        let mut control = doc.clone();
+        control.apply_command("Inset 0 0.25").unwrap();
+        let mut implicit = doc.clone();
+        implicit.apply_command("Inset 25").unwrap();
+        assert_eq!(implicit.meshes[0].positions, control.meshes[0].positions);
+        doc.apply_command("Plane 2 2").unwrap();
+        assert_eq!(doc.meshes[1].triangle_count(), 2);
+        let before = serde_json::to_value(&doc).unwrap();
+        assert!(doc.apply_command("Inset 2 25").is_err());
+        assert_eq!(serde_json::to_value(&doc).unwrap(), before);
+    }
+
+    #[test]
     fn box_move_pushpull_what_volume() {
         let mut doc = SceneDoc::default();
         doc.apply_command("Box 10 10 10").unwrap();

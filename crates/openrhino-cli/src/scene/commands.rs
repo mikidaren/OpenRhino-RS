@@ -877,37 +877,11 @@ impl SceneDoc {
                 ))
             }
             "inset" => {
-                let (tri, ratio_raw) = if parsed.kv.contains_key("tri")
-                    || parsed.kv.contains_key("triangle")
-                    || parsed.kv.contains_key("index")
-                {
-                    let tri = parsed.tri_index(0)?;
-                    let ratio = parsed.num(1, &["ratio", "amount", "inset"], f64::NAN)?;
-                    (tri, ratio)
-                } else if parsed.pos.len() >= 2 {
-                    (parsed.tri_index(0)?, parsed.num(1, &["ratio"], f64::NAN)?)
-                } else if parsed.pos.len() == 1 {
-                    // `Inset <ratio>` applies to the first face of the last mesh.
-                    (0usize, parsed.num(0, &["ratio"], f64::NAN)?)
-                } else {
-                    return Err("Inset usage: Inset <tri_idx> <ratio>".to_string());
-                };
-                if !ratio_raw.is_finite() {
-                    return Err("Inset usage: Inset <tri_idx> <ratio>".to_string());
+                let (tri, ratio) = parsed.inset_args()?;
+                let mesh = self.meshes.last_mut().ok_or("Inset: no mesh")?;
+                if tri >= mesh.triangle_count() {
+                    return Err(format!("Inset: triangle {tri} out of range on last mesh"));
                 }
-                let ratio = if ratio_raw > 1.0 {
-                    ratio_raw / 100.0
-                } else {
-                    ratio_raw
-                };
-                let mesh = self
-                    .meshes
-                    .iter_mut()
-                    .rev()
-                    .find(|m| tri < m.triangle_count())
-                    .ok_or_else(|| {
-                        format!("Inset: triangle index {tri} out of range (no mesh has it)")
-                    })?;
                 let region = extract_coplanar_face_region(mesh, tri, 5.0)
                     .ok_or_else(|| format!("Inset: triangle {tri} is degenerate"))?;
                 let result = inset_face_region(mesh, &region.triangle_indices, ratio);
@@ -5564,10 +5538,11 @@ fn parse_command(raw: &str) -> CliResult<Parsed> {
                     .chars()
                     .all(|c| c.is_ascii_alphabetic() || c == '_' || c == '-')
             {
-                kv.insert(
-                    key.to_ascii_lowercase().replace('-', "_"),
-                    token[eq + 1..].to_string(),
-                );
+                let key = key.to_ascii_lowercase().replace('-', "_");
+                if verb == "inset" && kv.contains_key(&key) {
+                    return Err(format!("Inset: duplicate argument {key}"));
+                }
+                kv.insert(key, token[eq + 1..].to_string());
                 continue;
             }
         }
@@ -5594,6 +5569,40 @@ impl Parsed {
             Ok(v) if v.is_finite() && v > 0.0 => (v as usize).clamp(3, 256),
             _ => default,
         }
+    }
+
+    // Inset alone accepts a single positional ratio. A named ratio makes
+    // the remaining positional argument an explicit triangle, never a ratio.
+    fn inset_args(&self) -> CliResult<(usize, f64)> {
+        let usage = "Inset usage: Inset [tri_idx] <ratio>";
+        let mut index = None;
+        let mut ratio = None;
+        for (key, value) in &self.kv {
+            match key.as_str() {
+                "tri" | "triangle" | "triangle_index" | "index" | "face" if index.is_none() => {
+                    index = Some(value.as_str());
+                }
+                "ratio" | "amount" | "inset" if ratio.is_none() => ratio = Some(value.as_str()),
+                _ => return Err(usage.into()),
+            }
+        }
+        let (index, ratio) = match (index, ratio, self.pos.as_slice()) {
+            (None, None, [r]) => ("0", r.as_str()),
+            (None, None, [i, r]) => (i.as_str(), r.as_str()),
+            (None, Some(r), [i]) => (i.as_str(), r),
+            (Some(i), None, [r]) => (i, r.as_str()),
+            (Some(i), Some(r), []) => (i, r),
+            _ => return Err(usage.into()),
+        };
+        let tri = index.parse::<usize>().map_err(|_| {
+            format!("Inset: expected a nonnegative triangle index, got '{index}'")
+        })?;
+        let raw = parse_f64(ratio, "Inset ratio")?;
+        let ratio = if raw > 1.0 { raw / 100.0 } else { raw };
+        if !(0.05..=0.85).contains(&ratio) {
+            return Err("Inset: ratio must be 0.05–0.85 or 5–85 percent".into());
+        }
+        Ok((tri, ratio))
     }
 
     fn tri_index(&self, index: usize) -> CliResult<usize> {
