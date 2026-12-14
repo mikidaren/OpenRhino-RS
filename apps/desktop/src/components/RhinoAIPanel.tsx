@@ -1,7 +1,7 @@
-import { reviewLines } from "../ai/reviewReading";
+import { reviewLines, reviewSources } from "../ai/reviewReading";
 import { measurementHint, selectionElevation } from "../ai/selectedElevation";
 import type { CurveData, TriMeshData } from "../types/blueprint";
-import { measureOutline, measureCourtyard } from "../ai/selectedOutline";
+import { measureOutline, courtyardReading } from "../ai/selectedOutline";
 import { asksToMove, moveHelp, moveHelpFor } from "../ai/selectedMove";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, CSSProperties } from "react";
@@ -790,7 +790,7 @@ export function RhinoAIPanel({
   const canGeneratePlan = prompt.trim().length > 0;
 
   const bounds = useMemo(() => open && elevationMeshes ? selectionElevation(elevationMeshes) : null, [open, elevationMeshes]);
-  const courtyard = useMemo(() => open && courtyardPair ? measureCourtyard(courtyardPair) : null, [open, courtyardPair]);
+  const courtyard = useMemo(() => open && courtyardPair ? courtyardReading(courtyardPair) : null, [open, courtyardPair]);
   const outline = useMemo(() => open && selectedOutline ? measureOutline(selectedOutline) : null, [open, selectedOutline]);
   const allSkills = useMemo(() => [...BUILTIN_TOMO_SKILLS, ...customSkills], [customSkills]);
   const providerMeta = TOMO_AI_PROVIDERS[config.provider] ?? TOMO_AI_PROVIDERS.local;
@@ -1309,16 +1309,16 @@ export function RhinoAIPanel({
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              {bounds && <ReviewReading lines={reviewLines(bounds, zh)} zh={zh} />}
+              {bounds && <ReviewReading lines={reviewLines(bounds, zh)} sources={reviewSources(elevationMeshes ?? [], zh)} zh={zh} />}
               {courtyard ? (
-                <ReviewReading lines={reviewLines(courtyard, zh)} zh={zh} />
+                <ReviewReading lines={reviewLines(courtyard.metrics, zh)} sources={reviewSources(courtyard.sources, zh, true)} zh={zh} />
               ) : hint ? (
                 <div style={{ fontSize: 12, color: "#bfe3ff" }}>{hint}</div>
               ) : selectedOutline ? (
                 <div style={{ fontSize: 12, color: "#bfe3ff" }}>
                   {outline ? (
                     <>
-                      <ReviewReading lines={reviewLines(outline, zh)} zh={zh} />
+                      <ReviewReading lines={reviewLines(outline, zh)} sources={reviewSources([selectedOutline], zh)} zh={zh} />
                       <div>{zh ? "可加选一个同标高内圈试算，内圈不能碰边或穿越凹口。"
                         : "Add one ring at the same Z strictly inside the outline to test a deduction."}</div>
                     </>
@@ -1520,14 +1520,17 @@ export function RhinoAIPanel({
 }
 export default RhinoAIPanel;
 
-function ReviewReading({ lines, zh }: { lines: string[]; zh: boolean }) {
+function ReviewReading({ lines, sources, zh }: { lines: string[]; sources: string[]; zh: boolean }) {
   const [heading, value, ...details] = lines;
-  const text = lines.join("\n");
+  const text = [...lines, ...sources].join("\n");
   return (
     <div style={{ fontSize: 12, color: "#bfe3ff", userSelect: "text" }}>
       <div style={sectionTitleStyle}>{heading}</div>
       <strong>{value}</strong>
       {details.map(line => <div key={line}>{line}</div>)}
+      <div style={{ overflowWrap: "anywhere", maxHeight: 84, overflowY: "auto" }}>
+        {sources.map(line => <div key={line}>{line}</div>)}
+      </div>
       <CopyReading key={text} text={text} zh={zh} />
     </div>
   );

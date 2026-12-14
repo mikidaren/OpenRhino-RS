@@ -28,3 +28,17 @@ export function reviewLines(r: Reading, zh: boolean): string[] {
     zh ? "未扣洞口，非建筑面积。" : "No holes deducted. Not gross floor area.",
   ];
 }
+
+type Source = { id?: string; name?: string; layer?: string };
+
+// Only local labels and IDs; never serialize geometry or provider configuration.
+export function reviewSources(objects: readonly Source[], zh: boolean, rings = false): string[] {
+  const clean = (s?: string) => s?.replace(/[\r\n\t\u2028\u2029]+/g, " ").trim();
+  return objects.map((obj, i) => {
+    const label = rings ? (i === 0 ? (zh ? "外圈" : "Outer") : (zh ? "内圈" : "Inner"))
+      : (zh ? "来源" : "Source") + (objects.length > 1 ? " " + (i + 1) : "");
+    const layer = clean(obj.layer);
+    return [label, clean(obj.name), layer && (zh ? "图层 " : "Layer ") + layer,
+      "ID " + (clean(obj.id) || (zh ? "未提供" : "unavailable"))].filter(Boolean).join(" · ");
+  });
+}
