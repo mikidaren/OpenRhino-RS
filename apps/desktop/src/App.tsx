@@ -8682,7 +8682,10 @@ export default function App() {
         for (const mesh of meshes) {
           const stats = computeMeshStats(mesh);
           const cage = name === "What" || name === "Volume" ? subdCagesRef.current.get(mesh.id) : undefined;
-          const unavailable = (name==="What" || name==="Volume") && !canMeasureVolume(mesh,stats.volume,cage);
+          const authority=exactOwner.current?.shellId===mesh.id ? exactOwner.current : null;
+          if(authority) stats.volume=authority.volume;
+          const unavailable = (name==="What" || name==="Volume") && (authority
+            ? !(Number.isFinite(authority.volume) && authority.volume>0) : !canMeasureVolume(mesh,stats.volume,cage));
           const reason = cage ? "open or invalid SubD" : "open or unverified mesh";
           if (unavailable) skippedVolumes++;
           else totalVolume += Math.abs(stats.volume);
@@ -10634,8 +10637,8 @@ export default function App() {
         };
         const pending=preview ? startExactPreview(current,publish) : undefined;
         try {
-          if(owner && (lockedMeshIdsRef.current.includes(owner.archive.body.shellId) ||
-             hiddenMeshIdsRef.current.includes(owner.archive.body.shellId)))
+          if(owner && (lockedMeshIdsRef.current.includes(owner.shellId) ||
+             hiddenMeshIdsRef.current.includes(owner.shellId)))
             throw Error("Unlock and show the box before editing.");
           const {exactCommand}=await import("./app/rhino/prismPilot");
           const command=preview ? text.replace(/\s+preview$/i,"") : text;
@@ -12536,6 +12539,8 @@ export default function App() {
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <Viewport3D
               result={result}
+              exactOrigin={exactOwner.current?.archive.version===2 ? exactOwner.current.archive.body.placement.origin : undefined}
+              exactMeshId={exactOwner.current?.shellId}
               standaloneScene={!groupEditCtx && !groups.length && !blockInstancesRef.current.length &&
                 !blockObjectMapRef.current.size && !historyLinksRef.current.size && !subdCagesRef.current.size
                 ? sceneMeshes : undefined}
