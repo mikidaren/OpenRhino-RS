@@ -159,7 +159,9 @@ import {
   executeGapFillR611CommandLazy,
   executeGapFillR92CommandLazy,
   preloadGapFillPacks,
+  isGapFillPackLoaded,
 } from "./rhino/lazyGapFillLoader";
+import { isR610Command } from "./rhino/r610Names";
 import { captureBooleanPair } from "./app/rhino/booleanPair";
 import { conformBoxShell } from "./core/geometry/conformBoxShell";
 import { captureMeshTargets } from "./app/rhino/meshTargets";
@@ -837,6 +839,7 @@ export default function App() {
   const splitRatioRef = useRef(splitRatio);
   splitRatioRef.current = splitRatio;
   const lastExecutedRef = useRef<ParsedCommand | null>(null);
+  const coldIntent = useRef({ stopped: false });
   const lastNonEnterCommandRef = useRef<ParsedCommand | null>(null);
   const lastCreatedIdsRef = useRef<string[]>([]);
   const subdCagesRef = useRef<Map<string, SubDCage>>(new Map());
@@ -4783,6 +4786,26 @@ export default function App() {
         log("error", name === "ExportSTEP" ? exactStepIssue : "Exact solids: use ExactResize on a picked face; mesh commands disabled.");
         return;
       }
+      const capturePackValidity = () => {
+        const refs = [graphRef, sceneMeshesRef, sceneCurvesRef, selectedMeshIdsRef, selectedCurveIdsRef,
+          layersRef, activeLayerRef, hiddenMeshIdsRef, hiddenCurveIdsRef, lockedMeshIdsRef, lockedCurveIdsRef,
+          selectedAnnotationIdRef, referenceEpochRef];
+        const marker = documentStore.marker;
+        const snapshot = refs.map(ref => ref.current);
+        return () => documentStore.marker === marker && refs.every((ref, i) => ref.current === snapshot[i]);
+      };
+      // Capture before other asynchronous dispatchers run. A superseded cold
+      // command must not edit a later selection or resume a stale macro.
+      const captureColdR610 = () => {
+        const current = capturePackValidity();
+        const intent = coldIntent.current;
+        return () => {
+          if (current() && coldIntent.current === intent && lastNonEnterCommandRef.current === parsed) return true;
+          intent.stopped = true;
+          return false;
+        };
+      };
+      const validR610 = !isGapFillPackLoaded("r610") && isR610Command(name) ? captureColdR610() : undefined;
       const trim = name==="Trim" && selectedMeshIdsRef.current.length===1
         ? captureMeshTargets(readMeshScope()) : null;
       if (!/^(?:save|saveas)$/i.test(name)) softCreaseAbort.current?.abort();
@@ -5915,7 +5938,7 @@ export default function App() {
           },
           setStatus: (text) => setStatus(text),
           log: (kind, text) => log(kind, text),
-        })
+        }, validR610)
       ) {
         return;
       }
@@ -6320,14 +6343,7 @@ export default function App() {
           },
           setStatus: (text) => setStatus(text),
           log: (kind, text) => log(kind, text),
-        }, () => {
-          const refs = [graphRef, sceneMeshesRef, sceneCurvesRef, selectedMeshIdsRef, selectedCurveIdsRef,
-            layersRef, activeLayerRef, hiddenMeshIdsRef, hiddenCurveIdsRef, lockedMeshIdsRef, lockedCurveIdsRef,
-            selectedAnnotationIdRef, referenceEpochRef];
-          const marker = documentStore.marker;
-          const snapshot = refs.map(ref => ref.current);
-          return () => documentStore.marker === marker && refs.every((ref, i) => ref.current === snapshot[i]);
-        })
+        }, capturePackValidity)
       ) {
         return;
       }
@@ -10843,6 +10859,7 @@ export default function App() {
      This is the CommandBar submit handler path (onExecuteRaw). */
   const executeRaw = useCallback(
     async (raw: string, manual = false): Promise<void> => {
+      const intent = coldIntent.current = { stopped: false };
       // Reject the whole line BEFORE dispatching any macro segment.
       if (/(?:^|[;\r\n])\s*(?:[!_]\s*)*BoxBatch\b/i.test(raw) &&
           (!/["']/.test(raw) || parseRhinoMacro(raw).some(s => /^BoxBatch\b/i.test(s)))) {
@@ -10889,6 +10906,7 @@ export default function App() {
         // with explicit (default) args so none stalls on the prompt.
         for (const segment of segments) {
           await executeRawSingle(segment, true);
+          if (intent.stopped) return;
         }
       } else {
         for (const segment of segments) {
@@ -10915,6 +10933,7 @@ export default function App() {
   }, [activePrompt, executeParsed, log]);
 
   const cancelPrompt = useCallback(() => {
+    coldIntent.current = { stopped: false };
     if(exactPreviewCancel()) return;
     if (finishChain("cancel")) return;
     if (subDPostSelectRef.current) {
@@ -11661,6 +11680,7 @@ export default function App() {
   }, []);
 
   const handleEscape = useCallback(() => {
+    coldIntent.current = { stopped: false };
     if(exactPreviewCancel()) return;
     if (finishChain("cancel")) return;
     if (interactiveSessionRef.current?.componentTransform) {
