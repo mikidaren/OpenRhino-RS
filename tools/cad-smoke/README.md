@@ -9,7 +9,7 @@ npm --prefix apps/desktop run dev -- --host 127.0.0.1
 node tools/cad-smoke/run.cjs http://127.0.0.1:5173/
 ```
 
-Append `loft`, `match`, `curtain`, `dxf`, `seams`, `floor` or `dense` for one flow. The default `both` runs the original Loft and Match flows. Only loopback URLs are accepted. If the driver is not in Node's normal package search path, set `NODE_PATH` to an existing node_modules directory containing it. Set `CAD_CHROMIUM` to your Chromium executable if no compatible Playwright-managed browser is available. For slow software rendering set `CAD_TIMEOUT_MS=210000` (default 30,000 per action).
+Append `loft`, `match`, `curtain`, `dxf`, `drawing`, `seams`, `floor` or `dense` for one flow. The default `both` runs the original Loft and Match flows. Only loopback URLs are accepted. If the driver is not in Node's normal package search path, set `NODE_PATH` to an existing node_modules directory containing it. Set `CAD_CHROMIUM` to your Chromium executable if no compatible Playwright-managed browser is available. For slow software rendering set `CAD_TIMEOUT_MS=210000` (default 30,000 per action).
 
 Each original flow opens a fresh English Chromium page (1150×720 CSS pixels, DPR 1), imports a generated two-object project, selects Top and ZoomExtents, then clicks relative to the centre of the single canvas. The probes assume the default split layout and fit margin. If either changes, check the click offsets in run.cjs against the new projection. The driver inspects project JSON from actual Save downloads, not app state. It exits nonzero on an assertion, timeout or uncaught page error.
 
@@ -35,3 +35,7 @@ For an A/B comparison point the same command at a second loopback server running
 ## Standard floor handoff (optional)
 
 Run `node tools/cad-smoke/run.cjs http://127.0.0.1:5173/ floor`. Two single-mesh instances share one slab definition. A starts at the previous revision's insertion (1,0,3.45) m. Save, reopen, move A 125 mm in Y, then undo once. Downloads must preserve B, the shared definition and both earlier offsets. The fixture seeds those offsets; this focused check does not run an AI provider, verify their authoring process or validate drawing exports.
+
+## Plan and section DXF (optional)
+
+Run `node tools/cad-smoke/run.cjs http://127.0.0.1:5173/ drawing`. Two generated millimetre DXFs share a COLUMN layer. In both import orders, read a known 3.3 m section line, reject ambiguous interactive and explicit extrusions, and undo directly to that line. Extrude one 6 × 4 m slab down 150 mm; verify 16 nondegenerate triangles, opposite edge pairs, 3.6 m³ and unchanged records on reopen. This is explicit geometry input, not DWG support or automatic AI interpretation.
