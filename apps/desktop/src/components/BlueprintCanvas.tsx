@@ -799,7 +799,7 @@ export function pinsCompatibleForWire(a: WirePinEndpoint, b: WirePinEndpoint): b
   );
 }
 
-function isEditableTarget(e: KeyboardEvent): boolean {
+function isEditableTarget(e: { target: EventTarget | null }): boolean {
   const t = e.target as HTMLElement | null;
   if (!t) return false;
   const tag = t.tagName;
@@ -825,10 +825,10 @@ function clampMenuPosition(
   y: number,
   containerW: number,
   containerH: number,
+  menuH = MENU_MAX_HEIGHT,
 ): { x: number; y: number } {
   const margin = 12;
   const menuW = 342;
-  const menuH = MENU_MAX_HEIGHT;
   const maxX = Math.max(margin, containerW - menuW - margin);
   const maxY = Math.max(margin, containerH - menuH - margin);
   return {
@@ -1223,7 +1223,7 @@ export interface BlueprintCanvasProps {
 }
 
 type DragState =
-  | { kind: "pan"; startX: number; startY: number; panX: number; panY: number; button: number; moved: boolean }
+  | { kind: "pan"; node?: NodeInstance; startX: number; startY: number; panX: number; panY: number; button: number; moved: boolean }
   | {
       kind: "node";
       id: string;
@@ -1243,6 +1243,7 @@ type DragState =
     };
 
 interface MenuState {
+  node?: NodeInstance;
   x: number;
   y: number;
   wx: number;
@@ -1964,9 +1965,10 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
             e.clientY - rect.top,
             rect.width,
             rect.height,
+            drag.node ? 132 : MENU_MAX_HEIGHT,
           );
           menuOrigin.current = { x: e.clientX, y: e.clientY };
-          setMenu({ x: pos.x, y: pos.y, wx, wy });
+          setMenu({ x: pos.x, y: pos.y, wx, wy, node: drag.node });
           setMenuSearch("");
           setMenuCategory("All");
         }
@@ -2116,6 +2118,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
 
   /** Body click selection: Shift toggles, plain click selects (keeps group drags). */
   const handleNodePointerSelect = (e: React.PointerEvent, node: NodeInstance) => {
+    if (e.button !== 0) return;
     if (e.shiftKey) {
       toggleSelection(node.id);
       return;
@@ -2153,17 +2156,19 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   };
 
   const onCanvasPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button === 2 && isEditableTarget(e)) return;
     if (menu) setMenu(null);
     if (arrangeOpen) setArrangeOpen(false);
     if (ghQuickSearch) setGhQuickSearch(null);
     const target = e.target as HTMLElement;
-    const onNode = target.closest(".bp-node");
+    const onNode = target.closest<HTMLElement>(".bp-node");
     const onMenuEl = target.closest(".bp-menu");
     if (onMenuEl) return;
     if (e.button === 1 || e.button === 2 || !onNode) {
       if (e.button === 0 && onNode) return;
       dragRef.current = {
         kind: "pan",
+        node: e.button === 2 && onNode ? nodeById.get(onNode.dataset.bpId ?? "") : undefined,
         startX: e.clientX,
         startY: e.clientY,
         panX: panRef.current.x,
@@ -2177,6 +2182,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
   };
 
   const onCanvasContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (isEditableTarget(e)) return;
     // Suppress the native menu. The UE-style menu opens on pointerup
     // of an unmoved right-click (see window pointerup handler), so that
     // right-dragging to pan does not also pop the menu open.
@@ -3552,6 +3558,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               <div
                 key={node.id}
                 className={`bp-node${isSelected ? " is-selected" : ""}${badge ? badge.error ? " is-error" : " is-warning" : ""}`}
+                data-bp-id={node.id}
                 data-bp-flow={flowState}
                 style={{
                   left: node.position[0],
@@ -3674,7 +3681,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
         </div>
 
         {/* ---------- Context menu ---------- */}
-        {menu && (
+        {menu && (!menu.node || menu.node === nodeById.get(menu.node.id)) && (
           <div
             className="bp-menu"
             style={{
@@ -3684,7 +3691,6 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               maxHeight: `min(${MENU_MAX_HEIGHT}px, calc(100% - 24px))`,
             }}
             onPointerDown={(e) => e.stopPropagation()}
-            onContextMenu={(e) => e.preventDefault()}
             onPointerDownCapture={() => { menuOrigin.current = null; }}
             onKeyDownCapture={(e) => {
               menuOrigin.current = null;
@@ -3717,6 +3723,25 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
               }
             }}
           >
+            {menu.node ? (
+              <div role="group" aria-label={menu.node.label || menu.node.kind} style={{ overflowY: "auto" }}>
+                <div className="bp-menu__search">{menu.node.label || menu.node.kind}</div>
+                <button type="button" className="bp-menu__item" autoFocus
+                  onClick={() => { setSelected(menu.node!.id); setMenu(null); }}>
+                  {language === "zh-CN" ? "仅选此节点" : "Select only this node"}
+                </button>
+                {!menu.node.kind.startsWith("event.") && (
+                  <button type="button" className="bp-menu__item"
+                    onClick={() => { duplicateNode(menu.node!.id); setMenu(null); }}>
+                    {language === "zh-CN" ? "复制此节点" : "Duplicate this node"}
+                  </button>
+                )}
+                <button type="button" className="bp-menu__item"
+                  onClick={() => { fitView(); setMenu(null); }}>
+                  {language === "zh-CN" ? "缩放至全部节点" : "Fit all nodes"}
+                </button>
+              </div>
+            ) : <>
             <div className="bp-menu__search">
               <Search size={14} />
               <input
@@ -3860,6 +3885,7 @@ export default function BlueprintCanvas(props: BlueprintCanvasProps) {
                 </div>
               ))}
             </div>
+            </>}
           </div>
         )}
 
