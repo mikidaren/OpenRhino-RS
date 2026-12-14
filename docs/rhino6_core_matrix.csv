@@ -397,7 +397,7 @@
 396,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshPolyline,Mesh from closed polyline,以封闭的多重直线建立网格,✅ 已对齐,MeshPolyline,,R6-4
 397,10. 渲染材质、Grasshopper 1 与核心 I/O,Mesh Tools,网格工具,MeshRepair,MeshRepair,网格修复,✅ 已对齐,MeshRepair,,R6-6
 398,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshSphere,Mesh sphere,网格球体,✅ 已对齐,MeshSphere,,R6-4
-399,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshSplit,Mesh split,分割网格,✅ 已对齐,MeshSplit,,R6-4
+399,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshSplit,Mesh split,分割网格,暂不可用（待可靠裁切）,MeshSplit,,R6-4
 400,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshTorus,Mesh torus,网格环状体,✅ 已对齐,MeshTorus,,R6-4
 401,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshTrim,Mesh trim,修剪网格,✅ 已对齐,MeshTrim,Kernel/BP,R6-4
 402,8. 几何分析与诊断修复,Mesh Creation,建立网格,MeshTruncatedCone,Mesh TCone,网格平顶锥体,✅ 已对齐,MeshTruncatedCone,,R6-4
@@ -477,10 +477,10 @@
 476,4. 实体建模、布尔与基础编辑,Solid Creation,建立实体,Pipe,Pipe: Flat Caps,圆管 (平头盖),✅ 已对齐,Pipe,solid.pipe,R6-2
 477,4. 实体建模、布尔与基础编辑,Holes,洞,PlaceHole,,,✅ 已对齐,PlaceHole,,R6-2
 478,7. 工作视窗、命名视图与显示模式,Set View,设置视图,Plan,Plan view of CPlane,正对工作平面,✅ 已对齐,Plan,Kernel/BP,R6-3
-479,10. 渲染材质、Grasshopper 1 与核心 I/O,Planar Booleans,平面布尔运算,PlanarDifference,PlanarDifference,平面差集,✅ 已对齐,PlanarDifference,,R6-6
-480,10. 渲染材质、Grasshopper 1 与核心 I/O,Planar Booleans,平面布尔运算,PlanarIntersection,PlanarIntersection,平面交集,✅ 已对齐,PlanarIntersection,,R6-6
+479,10. 渲染材质、Grasshopper 1 与核心 I/O,Planar Booleans,平面布尔运算,PlanarDifference,PlanarDifference,平面差集,暂不可用（待可靠裁切）,PlanarDifference,,R6-6
+480,10. 渲染材质、Grasshopper 1 与核心 I/O,Planar Booleans,平面布尔运算,PlanarIntersection,PlanarIntersection,平面交集,暂不可用（待可靠裁切）,PlanarIntersection,,R6-6
 481,3. NURBS 曲面建模与编辑,Surface Creation,建立曲面,PlanarSrf,Surface from planar curves,以平面曲线建立曲面,✅ 已对齐,PlanarSrf,BP:nurbs.planar_trimmed,R6-1
-482,10. 渲染材质、Grasshopper 1 与核心 I/O,Surface Tools,曲面工具,PlanarUnion,PlanarUnion,平面并集,✅ 已对齐,PlanarUnion,,R6-6
+482,10. 渲染材质、Grasshopper 1 与核心 I/O,Surface Tools,曲面工具,PlanarUnion,PlanarUnion,平面并集,暂不可用（待可靠裁切）,PlanarUnion,,R6-6
 483,10. 渲染材质、Grasshopper 1 与核心 I/O,Plane,平面,Plane,Plane: Corner to Corner,平面: 角对角,✅ 已对齐,Plane,solid.plane,R6-6
 484,10. 渲染材质、Grasshopper 1 与核心 I/O,Plane,平面,PlaneThroughPt,Fit Plane Through Points,逼近数个点的平面,✅ 已对齐,PlaneThroughPt,,R6-6
 485,10. 渲染材质、Grasshopper 1 与核心 I/O,Animation,动画,PlayAnimation,Preview animation,预览动画,✅ 已对齐,PlayAnimation,,R6-6
