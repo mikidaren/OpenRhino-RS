@@ -4664,7 +4664,7 @@ export default function App() {
           nativeSubDSelectionRef.current.length || selectedLightIdRef.current || selectedAnnotationIdRef.current ||
           selectedClippingSectionIdRef.current || interactiveSessionRef.current),
         blocked:new Set([...hiddenMeshIdsRef.current,...deletedMeshIdsRef.current,...lockedMeshIdsRef.current,
-          ...subdCagesRef.current.keys()]),
+          ...(name==="MoveSubDGuarded" ? [] : subdCagesRef.current.keys())]),
         groups:groupsRef.current, instances:blockInstancesRef.current,
         history:historyLinksRef.current, previews:resultRef.current?.meshes ?? [],
       });
@@ -4680,6 +4680,34 @@ export default function App() {
       if (!/^(?:save|saveas)$/i.test(name)) {
         if (name.toLowerCase()==="enter" && advanceEdgeFilter()) return;
         cancelEdgeFilter();
+      }
+      if (name==="MoveSubDGuarded") {
+        const zh=lang==="zh-CN", units=rhinoOptionsRef.current.units;
+        const request=selectedMeshIdsRef.current.length===1 ? captureMeshTargets(readMeshScope()) : null;
+        const source=request?.picked[0], cage=source && liveChainCage(source.id);
+        if (!request || !source || !cage) {
+          log("error",zh ? "MoveSubDGuarded：请只选一个可编辑的独立 SubD 整体。零基示例：Edge=284:303 Protect=304..322 Delta=0,0,450mm CheckOnly=Yes" : parsed.spec.prompt);
+          return;
+        }
+        try {
+          const {moveSubDGuarded}=await import("./app/rhino/moveSubDGuarded");
+          if (!request.matches(readMeshScope()) || cage!==liveChainCage(source.id) || units!==rhinoOptionsRef.current.units)
+            throw Error(zh ? "场景或选择已改变，请重新选择。" : "Document or selection changed. Select again.");
+          const {next,max,tolerance,samples}=moveSubDGuarded(parsed.rawArgs,cage,source,units,zh);
+          if (next) {
+            const cages=new Map(subdCagesRef.current);
+            cages.set(source.id,next.cage);
+            commit({sceneMeshes:sceneMeshesRef.current.map(m=>m===source ? next.mesh : m),subdCages:[...cages]});
+          }
+          const d=formatMeasurement(max,1,units), limit=formatMeasurement(tolerance,1,units);
+          const status=next ? (zh?"已移动":"moved") : max>tolerance ? (zh?"超差，未移动":"over tolerance, not moved") : (zh?"仅检查，未移动":"check only, not moved");
+          log(next ? "result" : "info","MoveSubDGuarded: "+status+(zh
+            ? `。保护边 ${samples} 个显示样点，最大偏差 ${d}，容差 ${limit}。原幕墙和分缝为独立快照，不自动更新。`
+            : `. ${samples} display samples, max drift ${d}, tolerance ${limit}. Existing curtain and seam snapshots do not update.`));
+        } catch(error) {
+          log("error","MoveSubDGuarded: "+(error instanceof Error ? error.message : String(error)));
+        }
+        return;
       }
       if (name==="Cap") {
         const request=selectedMeshIdsRef.current.length===1 ? captureMeshTargets(readMeshScope()) : null;

@@ -601,6 +601,11 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     ],
   }),
   c({
+    name: "MoveSubDGuarded", aliases: [], category: "SubD",
+    summary: "TOMO: move a control edge only if a protected display boundary stays within tolerance",
+    prompt: "Select one SubD. Zero-based open chain (or 4:9:14): MoveSubDGuarded Edge=284:303 Protect=304..322 Delta=0,0,450mm [Tolerance=1e-8m] [CheckOnly=Yes]",
+  }),
+  c({
     name: "RefreshSubD", aliases: [], category: "SubD",
     summary: "TOMO: rebuild selected SubD display meshes without changing cages or other objects",
     prompt: "RefreshSubD — select editable SubDs; existing seams and curtains are independent snapshots",
