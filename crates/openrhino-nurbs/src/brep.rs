@@ -14,6 +14,8 @@ use openrhino_geom::{BoundingBox, Plane, TriMesh, Vec3};
 use serde::{Deserialize, Serialize};
 mod shell;
 mod prism;
+mod prism_command;
+pub use prism_command::prism_command_json;
 pub use prism::{Prism, PrismError, PrismFace, PrismTopology};
 pub use shell::ShellCheck;
 

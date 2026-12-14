@@ -106,6 +106,7 @@ version = "0.1.7"
 dependencies = [
  "openrhino-geom",
  "serde",
+ "serde_json",
  "thiserror",
 ]
 
