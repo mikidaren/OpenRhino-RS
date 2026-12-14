@@ -128,7 +128,9 @@ function prepare(text:string, op:string, host:Host) {
   const usePlane=extrude && /\scplane(?:\s|$)/i.test(text);
   const cplane=usePlane ? start.cplane : undefined;
   const profiles=extrude && !rect ? start.curves.slice(0,count) : [];
-  const targets=exactTargets(registry,meshes,move ? selection[0] : resize ? face?.meshId : undefined);
+  const targets=exactTargets(registry,meshes,move ? selection[0] : resize ? face?.meshId : undefined,
+    rect ? start.activeLayer : undefined);
+  const locked=rect ? start.locked.slice() : [];
   const owner=targets.owner ?? null;
   const layer=targets.source?.layer ?? profiles[0]?.layer ?? start.activeLayer;
   // Freeze the complete set of neighbours from this document revision.
@@ -154,8 +156,13 @@ function prepare(text:string, op:string, host:Host) {
     if(rect) return !!neighbours?.length && neighbours.length===meshes.length && preview && !s.face && !s.mixed && !s.extras &&
       !s.curves.length && !selection.length && s.selection===selection &&
       !curveSelection.length && s.curveSelection===curveSelection &&
-      s.layers===layers && s.activeLayer===layer && meshes.every(m=>m.layer===layer) &&
-      s.archPropsMap===archPropsMap && !s.hidden.length && !s.locked.length && !s.deleted.length;
+      s.layers===layers && s.activeLayer===layer && s.archPropsMap===archPropsMap &&
+      !s.hidden.length && !s.deleted.length &&
+      // Other visible layers are read-only obstacles, never edit targets.
+      // A locked body on the destination layer still blocks the operation.
+      meshes.every(m=>s.layers.some(l=>l.name===m.layer && !l.layerHidden)) &&
+      s.locked.length===locked.length && s.locked.every((id,i)=>id===locked[i] &&
+        meshes.some(m=>m.id===id && m.layer!==layer));
     if (usePlane && (!cplane || s.cplane!==cplane)) return false;
     if ((usePlane || pair) && (s.face || s.mixed ||
         new Set(profiles.map(c=>c.id)).size!==count)) return false;
@@ -175,8 +182,8 @@ function prepare(text:string, op:string, host:Host) {
       throw Error("Unlock and show the solid before editing.");
     if (move) throw Error(moveUsage);
     if (resize) throw Error("Ctrl+Shift+click a visible unlocked exact face → ExactResize 1 Preview (m)");
-    if(drawRect) throw Error("ExactExtrude 3 Rect Preview: single Top view, World XY, Planar off; one or two visible unlocked canonical solids on the active layer, no selection.");
-    if(rect) throw Error("ExactExtrude 3 Rect 6,0 10,0.25 Preview (m): one or two visible unlocked canonical solids on the active layer, no selection.");
+    if(drawRect) throw Error("ExactExtrude 3 Rect Preview: single Top view, World XY, Planar off; one or two visible canonical solids, unlocked active layer and its objects, no selection.");
+    if(rect) throw Error("ExactExtrude 3 Rect 6,0 10,0.25 Preview (m): one or two visible canonical solids, unlocked active layer and its objects, no selection.");
     if(pair) throw Error("ExactExtrude 3 Pair (m): select only two closed XY polylines on one visible unlocked layer.");
     if(usePlane) throw Error("ExactExtrude 0.2 CPlane [Hole|Holes] (m): select only closed polylines on one unlocked, visible layer.");
     if(extrude && /\sfront\s+hole$/i.test(text)) throw Error("Select two closed Front polylines on one unlocked layer → ExactExtrude 0.2 Front Hole (m)");

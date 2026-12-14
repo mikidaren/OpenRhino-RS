@@ -218,3 +218,48 @@ it("revokes a third-wall preview when its second neighbour changes",async()=>{
   request.confirm(ticket);
   expect(host.commit).not.toHaveBeenCalled();
 });
+
+function layered(){
+  const f=pair(),s=f.state;
+  s.meshes[0]!.layer="Structure";
+  s.layers.push({name:"Structure",color:[1,2,3],layerLocked:{meshIds:["two"],curveIds:[]}});
+  s.locked=["two"];
+  return f;
+}
+
+it("keeps the foreign layer read-only while appending on the active layer",async()=>{
+  const {state:s,request,host,screen}=layered();
+  await request.dispatch(command,host);
+  request.confirm(screen()!.ticket);
+  const patch=host.commit.mock.calls[0]![0];
+  expect(patch.sceneMeshes[2].layer).toBe("Walls");
+  expect(patch.sceneMeshes[0]).toBe(s.meshes[0]);
+  expect(patch.exactRegistry.get("two")).toBe(s.registry!.get("two"));
+  for(const k of ["layers","activeLayer","lockedMeshIds","hiddenMeshIds"]) expect(patch).not.toHaveProperty(k);
+});
+
+it.each(["overlap","touch","rounding","orphan","hidden","locked-target","unknown-lock"] as const)(
+  "refuses an unsafe layered addition before solving: %s",async mode=>{
+    const {state:s,request,host,solve}=layered();
+    if(mode==="orphan")s.layers.pop();
+    if(mode==="hidden")s.hidden=["two"];
+    if(mode==="locked-target")s.activeLayer="Structure";
+    if(mode==="unknown-lock")s.locked=["two","unknown"];
+    const corners=mode==="overlap"?"6,2 7,3":mode==="touch"?"6,3 7,4":
+      mode==="rounding"?"8.00000001,2 10,3":"6,0 10,0.25";
+    await request.dispatch("ExactExtrude 3 Rect "+corners+" Preview",host);
+    expect(solve).not.toHaveBeenCalled();
+    expect(host.commit).not.toHaveBeenCalled();
+  });
+
+it("drops a pending solve when the other layer's lock changes",async()=>{
+  const {state:s,request,host,solve,shape,screen}=layered();
+  let finish!:()=>void;
+  solve.mockImplementationOnce((_cmd,_layer,id)=>new Promise(resolve=>{finish=()=>resolve(shape(id));}));
+  const pending=request.dispatch(command,host);
+  await vi.waitFor(()=>expect(solve).toHaveBeenCalledOnce());
+  s.locked=[];
+  finish();await pending;
+  expect(screen()).toBeNull();
+  expect(host.commit).not.toHaveBeenCalled();
+});
