@@ -11,6 +11,33 @@ module.exports=async function cplane({p,run,save,open,canvas,wait,assert}){
   };
   const command="ExactExtrude 0.2 CPlane Hole";
   const curves=[win,shell];
+  const output=process.env.CPLANE_STEP_PROOF_DIR;
+  if(output){
+    // Dedicated proof: reopen the saved graph before exporting each whole
+    // solid. No STEP download or OCCT prerequisite in ordinary CPlane smoke.
+    const fs=require("node:fs"),path=require("node:path");
+    fs.mkdirSync(output,{recursive:true});
+    for(const n of [1,2]){
+      await setup(n===1?curves:[win,other,shell]);
+      await run(n===1?command:command+"s");
+      await p.getByText(/Rust B-Rep ·/).first().waitFor({timeout:7000});
+      const saved=await save();
+      assert.equal(saved.canonicalBodies.length,1);
+      const [solid]=saved.canonicalBodies;
+      assert.equal(solid.faces.find(f=>f.id===solid.shell.topFace).loops.length,n+1);
+      await open(saved);
+      await run("SelAll");
+      assert.match(await run("Volume"),n===1?/Volume total: 4[.]4/:/Volume total: 4[.]2/);
+      const pending=p.waitForEvent("download",{predicate:d=>d.suggestedFilename()==="TOMO3D.step",timeout:8000});
+      await run("ExactExportSTEP");
+      const file=path.join(output,n+".stp");
+      await (await pending).saveAs(file);
+      assert.match(fs.readFileSync(file,"utf8"),/^ISO-10303-21;/);
+      assert.deepEqual((await save()).canonicalBodies,[solid]);
+    }
+    console.log("PASS reopened CPlane walls: single and double-window AP214 downloads");
+    return;
+  }
   await setup(curves);await run(command);
   await p.getByText(/Rust B-Rep/).first().waitFor({timeout:5500});
   const doc=await save(),[body]=doc.canonicalBodies;

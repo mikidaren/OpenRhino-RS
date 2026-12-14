@@ -45,6 +45,11 @@ def world(x, y, z):
             3000 + 1000*(.8*y + .6*z))
 
 
+def cplane(x, y, z):
+    # CPlane3Pt: O=(10,7,9) m, X=(.6,.8,0), Y=(0,0,1), Z=(.8,-.6,0).
+    return (10000 + 600*x + 800*z, 7000 + 800*x - 600*z, 9000 + 1000*y)
+
+
 def check(path, holes, world_coords=world):
     reader = STEPControl_Reader()
     assert reader.ReadFile(str(path)) == IFSelect_RetDone
@@ -103,11 +108,14 @@ def check(path, holes, world_coords=world):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    xy = args[:1] == ["--xy"]
-    if xy:
-        args = args[1:]
+    coords = world
+    if args[:1] == ["--xy"]:
+        args.pop(0)
+        coords = lambda x, y, z: (1000*x, 1000*y, 1000*z)
+    elif args[:1] == ["--cplane"]:
+        args.pop(0)
+        coords = cplane
     if not __debug__ or len(args) != 2:
-        raise SystemExit("Run without -O: step-proof.py [--xy] single.stp double.stp")
-    coords = (lambda x,y,z: (1000*x,1000*y,1000*z)) if xy else world
+        raise SystemExit("Run without -O: step-proof.py [--xy|--cplane] single.stp double.stp")
     for i, name in enumerate(args, 1):
         check(Path(name), i, coords)
