@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { loftFixture, matchFixture } = require("./fixtures.cjs");
+const { loftFixture, matchFixture, floorFixture } = require("./fixtures.cjs");
 
 function localURL(raw) {
   const url = new URL(raw);
@@ -251,19 +251,53 @@ async function seamSnapshots(page, url) {
 }
 
 
+async function floor(page, url) {
+  await page.route("**/*", route => new URL(route.request().url()).origin === new URL(url).origin
+    ? route.continue() : route.abort());
+  await importProject(page, url, floorFixture());
+  const saved = await save(page);
+  const check = (actual, expected) => {
+    for (const key of ["meshes","blocks","blockInstances"]) assert.deepEqual(actual[key], expected[key]);
+  };
+  await importProject(page, url, saved);
+  check(await save(page), saved);
+  assert.equal(saved.blocks.length, 1);
+  assert.deepEqual(saved.blockInstances.map(b => b.insertion), [[1,0,3.45],[0,0,6]]);
+  const expected = structuredClone(saved);
+  expected.blockInstances[0].insertion[1] += 0.125;
+  const slab = expected.meshes.find(m => m.id === "FloorA");
+  for (const p of [...slab.positions, ...slab.edges]) p[1] += 0.125;
+  async function step(input, result) {
+    await command(page, input);
+    await page.locator(".command-bar__log-text").filter({hasText: result}).first().waitFor();
+  }
+  await step("SelName Name=FloorA", "1 object(s) selected");
+  await step("Move", "Point to move from");
+  await command(page, "0,0,0");
+  await step("0,0.125,0", "Move: (0.00,");
+  const moved = await save(page);
+  // Move regenerates missing normals for the edited mesh only.
+  slab.normals = moved.meshes.find(m => m.id === "FloorA").normals;
+  assert.equal(slab.normals.length, slab.positions.length);
+  assert(slab.normals.flat().every(Number.isFinite));
+  check(moved, expected);
+  await step("Undo", "reverted the last change");
+  check(await save(page), saved);
+}
+
 async function main() {
   const url = localURL(process.argv[2]);
   const name = process.argv[3] ?? "both";
   const dense = (page, url) => require("./dense.cjs")(page, url, command);
-  const cases = { dense: [dense], loft: [loft], match: [match], both: [loft, match], curtain: [curtain], dxf: [dxf], seams: [seamSnapshots] };
-  assert(Object.hasOwn(cases, name), "Choose loft, match, curtain, dxf, seams, dense or both");
+  const cases = { floor: [floor], dense: [dense], loft: [loft], match: [match], both: [loft, match], curtain: [curtain], dxf: [dxf], seams: [seamSnapshots] };
+  assert(Object.hasOwn(cases, name), "Choose loft, match, curtain, dxf, seams, floor, dense or both");
   for (const run of cases[name]) {
     const browser = await chromiumDriver().launch({
       headless: true, executablePath: process.env.CAD_CHROMIUM || undefined,
       args: ["--disable-dev-shm-usage", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
     });
     try {
-      const page = await browser.newPage({ viewport:{width:1150,height:720}, locale:"en-US", deviceScaleFactor:run === dense || run === curtain || run === dxf ? 0.5 : 1 });
+      const page = await browser.newPage({ viewport:{width:1150,height:720}, locale:"en-US", deviceScaleFactor:run === floor || run === dense || run === curtain || run === dxf ? 0.5 : 1 });
       page.setDefaultTimeout(Number(process.env.CAD_TIMEOUT_MS || 30000));
       const errors = [];
       page.on("pageerror", e => errors.push(e.message));
