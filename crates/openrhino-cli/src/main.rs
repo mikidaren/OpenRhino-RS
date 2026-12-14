@@ -391,6 +391,44 @@ fn parse_param_overrides(args: &Args) -> CliResult<Vec<(String, String)>> {
         .collect()
 }
 
+// Compare explicit destinations before executing a command or creating files.
+// Resolve an existing parent, never create it or inspect file contents.
+// Missing parents use lexical comparison. This is not file identity checking:
+// links, filesystem case aliases and implicit writer sidecars are out of scope.
+fn output_key(path: &str) -> std::io::Result<std::path::PathBuf> {
+    let absolute = std::path::absolute(path)?;
+    if let (Some(parent), Some(name)) = (absolute.parent(), absolute.file_name()) {
+        if let Ok(dir) = parent.canonicalize() {
+            return Ok(dir.join(name));
+        }
+    }
+    let mut key = std::path::PathBuf::new();
+    for part in absolute.components() {
+        if part == std::path::Component::ParentDir {
+            key.pop();
+        } else {
+            key.push(part);
+        }
+    }
+    Ok(key)
+}
+
+fn check_output_paths<'a>(args: &Args, flags: impl IntoIterator<Item = &'a str>) -> CliResult<()> {
+    let mut seen = HashMap::new();
+    for flag in flags {
+        if let Some(path) = args.value(flag) {
+            let key = output_key(path)
+                .map_err(|err| format!("invalid --{flag} path '{path}': {err}"))?;
+            if let Some(previous) = seen.insert(key, flag) {
+                return Err(format!(
+                    "--{previous} and --{flag} target the same output path: {path}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn export_all(doc: &SceneDoc, args: &Args, flags: &[&str]) -> CliResult<Value> {
     let mut exports = Vec::new();
     for flag in flags {
@@ -420,16 +458,14 @@ fn run_eval(rest: &[String]) -> CliResult<Value> {
     if source.trim().is_empty() {
         return Err("missing blueprint path or inline JSON".to_string());
     }
+    let outputs = [
+        "out-step", "out-iges", "out-obj", "out-stl", "out-dxf", "out-gltf", "out-glb",
+        "out-ply", "out-svg", "out-pdf", "out-3dm",
+    ];
+    check_output_paths(&args, outputs)?;
     let params = parse_param_overrides(&args)?;
     let (doc, applied_params) = eval_source(&source, &params)?;
-    let exports = export_all(
-        &doc,
-        &args,
-        &[
-            "out-step", "out-iges", "out-obj", "out-stl", "out-dxf", "out-gltf", "out-glb",
-            "out-ply", "out-svg", "out-pdf", "out-3dm",
-        ],
-    )?;
+    let exports = export_all(&doc, &args, &outputs)?;
     let value = with_field(doc.summary(), "exports", exports);
     let value = with_field(value, "applied_params", json!(applied_params));
     Ok(with_field(value, "blueprint", json!(source)))
@@ -442,6 +478,11 @@ fn run_cmd(rest: &[String]) -> CliResult<Value> {
     if command.trim().is_empty() && script_path.is_none() {
         return Err("missing command string (or --script <file>)".to_string());
     }
+    let outputs = [
+        "out-step", "out-obj", "out-stl", "out-dxf", "out-gltf", "out-glb", "out-ply",
+        "out-svg", "out-pdf", "out-3dm",
+    ];
+    check_output_paths(&args, outputs.into_iter().chain(["out-doc"]))?;
     let mut doc = match args.value("doc") {
         Some(path) => SceneDoc::load(Path::new(path))?,
         None => SceneDoc::new(),
@@ -461,14 +502,7 @@ fn run_cmd(rest: &[String]) -> CliResult<Value> {
     if let Some(path) = &script_path {
         value = with_field(value, "script", json!(path));
     }
-    let exports = export_all(
-        &doc,
-        &args,
-        &[
-            "out-step", "out-obj", "out-stl", "out-dxf", "out-gltf", "out-glb", "out-ply",
-            "out-svg", "out-pdf", "out-3dm",
-        ],
-    )?;
+    let exports = export_all(&doc, &args, &outputs)?;
     let value = with_field(value, "exports", exports);
     let value = match args.value("out-doc") {
         Some(path) => {
@@ -745,6 +779,24 @@ mod tests {
         assert!(value["message"].as_str().unwrap().contains("What"));
         assert_eq!(value["command"].as_str().unwrap(),
             "Box 10 10 10; Move 1,2,3; PushPull 2 5 extrude; What");
+    }
+
+    #[test]
+    fn eval_rejects_overlapping_outputs_before_creating_directories() {
+        let dir = temp_path("collision", "dir");
+        let out = dir.join("scene.step");
+        let alias = dir.join("new").join("..").join("scene.step");
+        let error = run(&args(&[
+            "eval",
+            &inline_blueprint(),
+            "--out-step",
+            out.to_str().unwrap(),
+            "--out-iges",
+            alias.to_str().unwrap(),
+        ]))
+        .unwrap_err();
+        assert!(error.contains("--out-step") && error.contains("--out-iges"));
+        assert!(!dir.exists());
     }
 
     #[test]
