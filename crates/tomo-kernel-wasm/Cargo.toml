@@ -21,7 +21,8 @@ uuid = { version = "1", features = ["js"] }
 wasm-bindgen = "=0.2.130"
 
 [features]
-session-probe = ["dep:serde_json"]
+handles = ["dep:serde_json"]
+session-probe = ["handles"]
 
 [dev-dependencies]
 openrhino-geom = { path = "../openrhino-geom" }

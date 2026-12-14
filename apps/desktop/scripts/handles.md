@@ -1,0 +1,35 @@
+# Optional Web handle transport
+
+From apps/desktop, with the same Rust/wasm-bindgen, Playwright and Chromium as
+test-canonical.mjs:
+
+    VITE_CANONICAL_HANDLES=1 node scripts/build-kernel.mjs
+    node scripts/test-handles.mjs
+
+Enable both VITE_CANONICAL_KERNEL=1 and VITE_CANONICAL_HANDLES=1 on Vite
+for a Web consumer. Re-run the build script without flags for the ordinary
+artifact. No App routing, document format changes or Tauri handle path here.
+
+- One new CanonicalHandles(host) per open tab. current() returns the same
+  immutable HandleDocument until a revision changes. Only pass a validated
+  schema 5 document, not raw file input. hydrate() is optional; preview()
+  opens lazily. No handles or tickets go into files, history or autosave.
+- Await one operation at a time. preview(shellId,faceId,distanceInMetres)
+  replaces the sole ticket. Its local typed buffers, face IDs, volume and
+  placement are display-only. Save still reads the last published document.
+  cancel(ticket) or close() discards the preview. On supersession while
+  in flight, close(), await rejection, then issue a fresh operation.
+- commit(ticket) calls host.compareAndSwap(base,shellId,patch) synchronously
+  only after the Worker returns that ticket's graph and private display.
+  Host must check ownership, edit intent, locks and revision and publish
+  atomically, updating only this target and incrementing revision once.
+  Return false without writing on rejection. A copied snapshot can cause
+  rehydration; reference preservation lets the cache continue.
+- Undo/Redo/Open replace current() and bump revision. Close on tab disposal.
+  Busy calls reject without displacing the in-flight owner. Other failures
+  discard the Worker; the next preview rehydrates from current(), never
+  replaying a command or trusting a Worker-only commit.
+- The test uses two synthetic graphs and a minimal host, not App. It compares
+  committed display to an independent stateless kernel read. Transferables
+  detach at postMessage. WASM extraction and a private per-preview display
+  copy for confirmation are not zero-copy.

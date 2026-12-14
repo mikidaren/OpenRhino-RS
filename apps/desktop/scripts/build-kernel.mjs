@@ -11,6 +11,7 @@ const build = join(cwd, "target");
 const options = { cwd, stdio: "inherit" };
 for (const file of ["prism.js", "prism_bg.wasm"]) rmSync(join(out, file), { force: true });
 execFileSync("cargo", ["build", "--locked", "--release", "--lib",
+  ...(process.env.VITE_CANONICAL_HANDLES === "1" ? ["--features", "handles"] : []),
   "--target", target, "--target-dir", build], options);
 execFileSync("wasm-bindgen", ["--target", "web", "--out-dir", out, "--out-name", "prism",
   "--no-typescript", join(build, target, "release/tomo_kernel_wasm.wasm")], options);

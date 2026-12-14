@@ -1,18 +1,25 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
 const prism = process.env.VITE_PRISM_WASM === "1";
 const canonical = process.env.VITE_CANONICAL_KERNEL === "1";
+const handles = process.env.VITE_CANONICAL_HANDLES === "1";
+if (handles && !canonical) throw Error("VITE_CANONICAL_HANDLES=1 requires VITE_CANONICAL_KERNEL=1");
 const generated = resolve(__dirname, "src/api/generated");
 if ((prism || canonical) && !["prism.js", "prism_bg.wasm"].every(file => existsSync(resolve(generated, file)))) {
   throw Error("Kernel opt-in needs node scripts/build-kernel.mjs before Vite");
 }
 
+if (handles && !readFileSync(resolve(generated, "prism.js"), "utf8").includes("export class KernelSession")) {
+  throw Error("Run VITE_CANONICAL_HANDLES=1 node scripts/build-kernel.mjs before Vite");
+}
+
 export default defineConfig({
-  define: { __CANONICAL_KERNEL__: JSON.stringify(canonical), __PRISM_WASM__: JSON.stringify(prism) },
+  define: { __CANONICAL_HANDLES__: JSON.stringify(handles), __CANONICAL_KERNEL__: JSON.stringify(canonical), __PRISM_WASM__: JSON.stringify(prism) },
   resolve: { alias: {
+    "tomo-handles-wasm": handles ? resolve(generated, "prism.js") : resolve(__dirname, "src/api/prismDisabled.ts"),
     "tomo-body-wasm": canonical ? resolve(generated, "prism.js") : resolve(__dirname, "src/api/prismDisabled.ts"),
     "tomo-prism-wasm": prism ? resolve(generated, "prism.js") : resolve(__dirname, "src/api/prismDisabled.ts"),
   } },

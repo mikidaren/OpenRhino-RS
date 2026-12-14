@@ -7,7 +7,7 @@ pub fn prism_command(input: &str) -> String {
     openrhino_nurbs::brep::prism_command_json(input)
 }
 
-#[cfg(feature = "session-probe")]
+#[cfg(feature = "handles")]
 pub mod session;
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
