@@ -629,6 +629,11 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     options: [opt("Depth", "number", "1"), opt("FloorZ", "number", "")],
   }),
   c({
+    name: "CheckSubDCurtain", aliases: [], category: "SubD",
+    summary: "Read-only: compare an open Panels curtain head against matching displayed roof edges",
+    prompt: "CheckSubDCurtain: select only one standalone SubD roof and one open Panels curtain. No arguments.",
+  }),
+  c({
     name: "SubDCurtain", aliases: [], category: "SubD",
     summary: "TOMO: vertical curtain snapshot from selected SubD naked edges, not a live link",
     prompt: "SubDCurtain — select naked edges, BaseZ=-300mm (bare numbers use document units), Mode=Panels or SmoothLoop",
