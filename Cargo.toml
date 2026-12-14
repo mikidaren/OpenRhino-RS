@@ -7,6 +7,7 @@ members = [
     "crates/openrhino-blueprint",
     "crates/openrhino-cli",
     "crates/tomo-cad",
+    "crates/tomo-dxf-arc",
     "apps/desktop/src-tauri",
 ]
 
@@ -25,3 +26,4 @@ openrhino-nurbs = { path = "crates/openrhino-nurbs" }
 openrhino-subd = { path = "crates/openrhino-subd" }
 openrhino-blueprint = { path = "crates/openrhino-blueprint" }
 tomo-cad = { path = "crates/tomo-cad" }
+tomo-dxf-arc = { path = "crates/tomo-dxf-arc" }

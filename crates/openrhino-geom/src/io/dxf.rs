@@ -460,6 +460,44 @@ fn entity_layer(groups: &[Group]) -> String {
     group_value(groups, 8).map_or_else(|| "0".to_string(), |v| sanitize_layer(v.trim()))
 }
 
+/// Group 42 belongs to the outgoing edge of its vertex, including the
+/// closing edge only for a closed ring. Preserve unsupported OCS/3D chords.
+fn sample_lw_bulges(
+    groups: &[Group],
+    points: Vec<Vec3>,
+    closed: bool,
+    bulges: &[(usize, f64)],
+) -> Vec<Vec3> {
+    use tomo_dxf_arc::{tessellate_bulge_segment, BULGE_SEGMENTS};
+    if bulges.is_empty()
+        || group_f64(groups, 210).unwrap_or(0.0) != 0.0
+        || group_f64(groups, 220).unwrap_or(0.0) != 0.0
+        || group_f64(groups, 230).unwrap_or(1.0) != 1.0
+        || points.iter().any(|p| p.z != points[0].z)
+    {
+        return points;
+    }
+
+    let mut sampled = Vec::with_capacity(points.len());
+    let mut start = 0;
+    for &(i, bulge) in bulges {
+        if i < start || (!closed && i + 1 == points.len()) {
+            continue;
+        }
+        let a = points[i];
+        let b = points[(i + 1) % points.len()];
+        sampled.extend_from_slice(&points[start..=i]);
+        start = i + 1;
+        let mut arc = tessellate_bulge_segment([a.x, a.y], [b.x, b.y], bulge, a.z, BULGE_SEGMENTS);
+        arc.pop(); // Endpoints already belong to the original polyline.
+        if arc.iter().flatten().all(|v| v.is_finite()) {
+            sampled.extend(arc.into_iter().map(|[x, y, z]| Vec3::new(x, y, z)));
+        }
+    }
+    sampled.extend_from_slice(&points[start..]);
+    sampled
+}
+
 struct PendingPolyline {
     elevation: Option<f64>,
     closed: bool,
@@ -535,6 +573,7 @@ impl DxfImportState {
             "LWPOLYLINE" => {
                 let elevation = group_f64(groups, 38).unwrap_or(0.0);
                 let mut points: Vec<Vec3> = Vec::new();
+                let mut bulges = Vec::new();
                 let mut current: Option<Vec3> = None;
                 for (code, value) in groups {
                     match *code {
@@ -566,6 +605,13 @@ impl DxfImportState {
                                 }
                             }
                         }
+                        42 if current.is_some() => {
+                            if let Ok(b) = value.trim().parse::<f64>() {
+                                if b.is_finite() && b != 0.0 {
+                                    bulges.push((points.len(), b));
+                                }
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -574,6 +620,7 @@ impl DxfImportState {
                 }
                 let closed = group_i64(groups, 70).unwrap_or(0) & 1 != 0;
                 if points.len() >= 2 {
+                    let points = sample_lw_bulges(groups, points, closed, &bulges);
                     self.curves
                         .push(Curve::from_polyline(points, closed));
                 }
@@ -940,6 +987,76 @@ mod tests {
         }
         // 12 box triangles -> 12 3DFACE entities.
         assert_eq!(text.matches("\n3DFACE\n").count(), 12);
+    }
+
+    #[test]
+    fn shared_signed_landing_bulges() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tomo-cad/tests/fixtures/landing.dxf");
+        let (meshes, curves) = import_dxf(&path).unwrap();
+        assert!(meshes.is_empty());
+        assert_eq!(curves.len(), 6);
+        for (i, b) in [0.5, -0.5, 1.0, -1.0, 2.0, -2.0].into_iter().enumerate() {
+            let curve = &curves[i];
+            let y = 10.0 * i as f64;
+            assert!(!curve.closed);
+            assert_eq!(curve.kind, CurveKind::Polyline);
+            assert_eq!(curve.points.len(), 17);
+            assert_eq!(curve.points[0], Vec3::new(0.0, y, 0.45));
+            assert_eq!(curve.points[16], Vec3::new(4.0, y, 0.45));
+            assert!((curve.points[8].x - 2.0).abs() < 1e-10);
+            assert!((curve.points[8].y - (y - 2.0 * b)).abs() < 1e-10);
+            assert!(curve.points.iter().all(|p| p.z == 0.45));
+        }
+    }
+
+    #[test]
+    fn sparse_closing_bulge_is_not_shifted_or_duplicated() {
+        let path = temp_path("closing_bulge");
+        let mut dxf = String::from("0\nSECTION\n2\nENTITIES\n");
+        for (closed, extra) in [(1, ""), (0, ""), (1, "230\n-1\n")] {
+            dxf.push_str(&format!(
+                "0\nLWPOLYLINE\n90\n3\n70\n{closed}\n38\n-1\n10\n0\n20\n0\n\
+                 10\n4\n20\n0\n42\n0\n10\n4\n20\n4\n42\n1\n{extra}"
+            ));
+        }
+        dxf.push_str("0\nENDSEC\n0\nEOF\n");
+        std::fs::write(&path, dxf).unwrap();
+        let (_, curves) = import_dxf(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(curves.len(), 3);
+        let ring = &curves[0];
+        assert!(ring.closed);
+        assert_eq!(ring.points.len(), 18);
+        assert_eq!(ring.points[1], Vec3::new(4.0, 0.0, -1.0));
+        assert!(ring.points[10].x.abs() < 1e-10);
+        assert!((ring.points[10].y - 4.0).abs() < 1e-10);
+        assert_ne!(ring.points.first(), ring.points.last());
+        assert_eq!(curves[1].points.len(), 3); // open: no final segment
+        assert_eq!(curves[2].points.len(), 3); // unsupported OCS keeps prior chords
+    }
+
+    #[test]
+    fn consecutive_bulges_share_one_vertex_and_keep_nonplanar_chords() {
+        let path = temp_path("consecutive_bulges");
+        let mut dxf = String::from("0\nSECTION\n2\nENTITIES\n");
+        for z in [0, 3] {
+            dxf.push_str(&format!(
+                "0\nLWPOLYLINE\n90\n3\n70\n0\n10\n0\n20\n0\n42\n1\n\
+                 10\n4\n20\n0\n42\n-1\n10\n8\n20\n0\n30\n{z}\n"
+            ));
+        }
+        dxf.push_str("0\nENDSEC\n0\nEOF\n");
+        std::fs::write(&path, dxf).unwrap();
+        let (_, curves) = import_dxf(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let points = &curves[0].points;
+        assert_eq!(points.len(), 33);
+        assert!((points[8].y + 2.0).abs() < 1e-10);
+        assert_eq!(points[16], Vec3::new(4.0, 0.0, 0.0));
+        assert!((points[24].y - 2.0).abs() < 1e-10);
+        assert_eq!(curves[1].points.len(), 3);
+        assert_eq!(curves[1].points[2].z, 3.0);
     }
 
     #[test]
