@@ -249,6 +249,11 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     interactive: true,
   }),
   c({
+    name: "BoxBatch", aliases: [], category: "Solid",
+    summary: "Append 1–16 named boxes together in integer mm; one Undo",
+    prompt: "BoxBatch mm slab:0,0,-150:6000,4000,0 column:400,400,0:800,800,3300",
+  }),
+  c({
     name: "Cylinder", aliases: ["Cyl"], category: "Solid",
     summary: "Create a cylinder by radius, height and center",
     prompt: "Cylinder options — enter radius/height or press Enter/Space to accept",
