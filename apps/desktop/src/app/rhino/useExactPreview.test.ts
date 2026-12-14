@@ -1,5 +1,5 @@
 import {it, expect, vi} from "vitest";
-import {previewSlot} from "./useExactPreview";
+import {previewSlot} from "./exactRequest";
 
 it("consumes the same opaque result exactly once; revoked buttons cannot commit newer work",()=>{
   const publish=vi.fn(), show=vi.fn();

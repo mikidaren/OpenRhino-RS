@@ -1,63 +1,10 @@
 import { useLayoutEffect, useMemo, useState } from "react";
 import { stopViewportToolKeys } from "../../components/stopViewportToolKeys";
-import type { exactCommand } from "./prismPilot";
-
-import type { ExactDocumentRegistry } from "./exactDocument";
-
-type Candidate = Awaited<ReturnType<typeof exactCommand>>;
-type Ticket = { label:string; current: () => boolean; publish: (value: Candidate) => void };
-type Display = {ticket: Ticket; origins?: ExactDocumentRegistry["origins"]; candidate?: Candidate; meshes?: Candidate["mesh"][]} | null;
-
-// The ticket owns both the pending worker request and the single use of
-// its result. Never look up today's candidate in a stale button callback.
-export function previewSlot(show:(display:Display)=>void) {
-  let active:Display=null;
-  function cancel(ticket=active?.ticket) {
-    if(!active || ticket!==active.ticket) return false;
-    active=null;
-    show(null);
-    return true;
-  }
-  function invalidate() {
-    if(active && !active.ticket.current()) cancel();
-  }
-  // Direct commands and previews compete for the same exact document.
-  // Reserve before importing the kernel, even if there is no panel to show.
-  function start(current:Ticket["current"],publish:Ticket["publish"],delivery:"direct"|"preview"="preview",label="ExactResize") {
-    const ticket={current,publish,label};
-    active={ticket};
-    show(delivery==="preview" ? active : null);
-    return {
-      live:()=>active?.ticket===ticket && current(),
-      dismiss:()=>cancel(ticket),
-      ready(value:Candidate,origins?:ExactDocumentRegistry["origins"]) {
-        if(active?.ticket!==ticket || active.candidate) return;
-        if(!current()) {cancel(ticket);return;}
-        if(delivery==="direct") {
-          // Consume before publishing, but keep ownership through the call
-          // so a thrown commit is still reported by the request's catch.
-          active={ticket,candidate:value};
-          publish(value);
-          cancel(ticket);
-          return;
-        }
-        active={ticket,candidate:value,origins,meshes:[value.mesh]};
-        show(active);
-      },
-    };
-  }
-  function confirm(ticket:Ticket) {
-    if(active?.ticket!==ticket || !active.candidate) return;
-    const result=active.candidate;
-    cancel(ticket);
-    if(ticket.current()) ticket.publish(result);
-  }
-  return {start,cancel,confirm,invalidate};
-}
+import { createExactRequests, type Display } from "./exactRequest";
 
 export function useExactPreview(zh:boolean) {
   const [display,show]=useState<Display>(null);
-  const slot=useMemo(()=>previewSlot(show),[]);
+  const slot=useMemo(()=>createExactRequests(show),[]);
   useLayoutEffect(()=>slot.invalidate());
   useLayoutEffect(()=>()=>{slot.cancel();},[slot]);
   const panel=display && (
@@ -74,5 +21,5 @@ export function useExactPreview(zh:boolean) {
       <button type="button" onClick={()=>slot.cancel(display.ticket)}>{zh?"取消":"Cancel"}</button>
     </div>
   );
-  return {panel,origins:display?.origins,preview:display?.meshes,active:!!display,start:slot.start,cancel:slot.cancel};
+  return {panel,origins:display?.candidate?.origins,preview:display?.candidate?.patch.sceneMeshes,active:!!display,dispatch:slot.dispatch,cancel:slot.cancel};
 }
