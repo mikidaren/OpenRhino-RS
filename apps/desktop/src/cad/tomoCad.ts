@@ -1095,21 +1095,13 @@ function bulgeArcPoints(p1: P3, p2: P3, bulge: number, segments: number): P3[] {
   const dy = p2[1] - p1[1];
   const chord = Math.hypot(dx, dy);
   if (chord < 1e-12 || Math.abs(b) < 1e-12) return [];
-  const angle = 4 * Math.atan(b);
-  const radius = chord / (2 * Math.sin(Math.abs(angle) / 2));
-  const mx = (p1[0] + p2[0]) / 2;
-  const my = (p1[1] + p2[1]) / 2;
-  const d = Math.sqrt(Math.max(0, radius * radius - (chord / 2) ** 2));
-  const ux = -dy / chord;
-  const uy = dx / chord;
-  const sign = b >= 0 ? 1 : -1;
-  const cx = mx + sign * ux * d;
-  const cy = my + sign * uy * d;
-  let a1 = Math.atan2(p1[1] - cy, p1[0] - cx);
-  let a2 = Math.atan2(p2[1] - cy, p2[0] - cx);
-  let sweep = a2 - a1;
-  if (b > 0) while (sweep <= 0) sweep += TAU;
-  else while (sweep >= 0) sweep -= TAU;
+  // b = tan(sweep / 4). For |b| > 1 the center crosses the chord.
+  const sweep = 4 * Math.atan(b);
+  const offset = (1 / b - b) / 4;
+  const cx = (p1[0] + p2[0]) / 2 - dy * offset;
+  const cy = (p1[1] + p2[1]) / 2 + dx * offset;
+  const radius = Math.hypot(chord / 2, chord * offset);
+  const a1 = Math.atan2(p1[1] - cy, p1[0] - cx);
   const n = Math.max(2, Math.round(segments));
   const out: P3[] = [];
   for (let i = 1; i < n; i++) {

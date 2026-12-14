@@ -1,7 +1,7 @@
 import type { Pt } from "../core/geometry/math";
 import type { CurveData } from "../types/blueprint";
 import { cleanSiteRing } from "../core/geometry/siteGrading";
-import { signedArea2 } from "../core/geometry/offset2DMiter";
+import { signedAreaXY } from "../core/geometry/ringArea";
 
 /** One horizontal linear ring in model metres. Bound quadratic crossing checks. */
 function checkedOutline(curve: CurveData) {
@@ -11,7 +11,7 @@ function checkedOutline(curve: CurveData) {
   if (curve.points.some(p => p.z !== z)) return null;
   try {
     const ring = cleanSiteRing(curve.points.map(p => [p.x, p.y, p.z]), "Outline");
-    const area = signedArea2(ring.map(([x,y]) => [x,y]));
+    const area = signedAreaXY(ring);
     let perimeter = 0;
     let [minX, minY] = ring[0];
     let maxX = minX, maxY = minY;

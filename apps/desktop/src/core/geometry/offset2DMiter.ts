@@ -6,19 +6,8 @@ import {
   scalePt, subPt, toPt, toVec3, type Pt,
 } from "./math";
 
-type Pt2 = [number, number];
-
-export function signedArea2(pts: Pt2[]): number {
-  let total = 0;
-  // Translate before multiplying to preserve winding at large survey coordinates.
-  const [x, y] = pts[0] ?? [0, 0];
-  for (let i = 0; i < pts.length; i += 1) {
-    const a = pts[i] as Pt2;
-    const b = pts[(i + 1) % pts.length] as Pt2;
-    total += (a[0] - x) * (b[1] - y) - (b[0] - x) * (a[1] - y);
-  }
-  return total / 2;
-}
+import { signedAreaXY } from "./ringArea";
+export { signedAreaXY as signedArea2 } from "./ringArea";
 
 export function offset2DMiterCurve(curve: CurveData, distanceIn: number, miterLimitIn: number): CurveData {
   let pts = curve.points.map(toPt);
@@ -32,7 +21,7 @@ export function offset2DMiterCurve(curve: CurveData, distanceIn: number, miterLi
   // Closed rings offset outward for a positive distance (independent of winding).
   let effective = distance;
   if (curve.closed) {
-    const signed = signedArea2(pts.map((p) => [p[0] as number, p[1] as number] as Pt2));
+    const signed = signedAreaXY(pts);
     if (signed > 0) effective = -distance;
   }
   const normal2 = (e: Pt): Pt => [-(e[1] as number), e[0] as number, 0];

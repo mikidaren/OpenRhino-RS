@@ -6,7 +6,8 @@
  * ops (edge fillet/chamfer, shell, boolean split) use the same welded-mesh
  * / bounding-box fallbacks as the existing localEval boolean nodes.
  */
-import { offset2DMiterCurve, signedArea2 } from "../geometry/offset2DMiter";
+import { offset2DMiterCurve } from "../geometry/offset2DMiter";
+import { signedAreaXY } from "../geometry/ringArea";
 import { hasClosedTriangleShell } from "../meshVolumeGate";
 import type { CurveData, PinValue, TriMeshData, Vec3 } from "../../types/blueprint";
 import {
@@ -2373,7 +2374,7 @@ function ring2DOfCurve(curve: CurveData): Pt2[] {
 
 
 function ensureCcw2(pts: Pt2[]): Pt2[] {
-  return signedArea2(pts) < 0 ? [...pts].reverse() : [...pts];
+  return signedAreaXY(pts) < 0 ? [...pts].reverse() : [...pts];
 }
 
 function pointOnSegment2(p: Pt2, a: Pt2, b: Pt2, eps = 1e-9): boolean {
@@ -2482,7 +2483,7 @@ function chainBooleanArcs(selected: BooleanArc[]): Pt2[][] {
       const last = cleaned[cleaned.length - 1];
       if (!last || Math.abs(p[0] - last[0]) > 1e-12 || Math.abs(p[1] - last[1]) > 1e-12) cleaned.push(p);
     }
-    if (cleaned.length >= 3 && Math.abs(signedArea2(cleaned)) > 1e-12) {
+    if (cleaned.length >= 3 && Math.abs(signedAreaXY(cleaned)) > 1e-12) {
       loops.push(ensureCcw2(cleaned));
     }
   }
@@ -2717,7 +2718,7 @@ function shadowFootprintOutputs(inputs: Inputs): Record<string, PinValue> {
   if (hull.length < 3) {
     return { curves: { kind: "CurveList", value: [] }, area: fv(0) };
   }
-  const area = Math.abs(signedArea2(hull));
+  const area = Math.abs(signedAreaXY(hull));
   const curve: CurveData = {
     points: hull.map(([x, y]) => ({ x, y, z: groundZ })),
     closed: true,
@@ -3484,7 +3485,7 @@ function viewshedIsovistOutputs(inputs: Inputs): Record<string, PinValue> {
     }
     polygon.push([origin[0] + dir[0] * best, origin[1] + dir[1] * best] as Pt2);
   }
-  const area = Math.abs(signedArea2(polygon));
+  const area = Math.abs(signedAreaXY(polygon));
   const pts3: Pt[] = polygon.map((p) => [p[0], p[1], observer.z] as Pt);
   const perimeter = polylineLength(pts3, true);
   const compactness = perimeter > 0 ? (4 * Math.PI * area) / (perimeter * perimeter) : 0;
