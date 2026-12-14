@@ -15,6 +15,7 @@ use PrismError::{InvalidShell, PrecisionLoss, UnsupportedGeometry};
 
 #[cfg(test)]
 mod tests;
+pub mod split;
 mod validate;
 mod wire;
 pub use wire::body_command_json;
