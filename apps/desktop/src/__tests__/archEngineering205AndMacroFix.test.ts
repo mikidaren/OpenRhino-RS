@@ -350,6 +350,15 @@ describe("math.section_props_2d", () => {
     expect(centroid.y).toBeCloseTo(1, 9);
   });
 
+  it("preserves section moments at survey coordinates", () => {
+    const x = 500000, y = 4500000;
+    const out = evaluateV9Node("math.section_props_2d", { curve: rect(x, y, x + 2, y + 1, 7) });
+    expect(fnum(out, "ixx")).toBeCloseTo(1 / 6, 10);
+    expect(fnum(out, "iyy")).toBeCloseTo(2 / 3, 10);
+    expect(fnum(out, "section_modulus_x")).toBeCloseTo(1 / 3, 10);
+    expect(vecOf(out, "centroid")).toEqual({ x: x + 1, y: y + 0.5, z: 7 });
+  });
+
   it("returns zeroes for an empty curve", () => {
     const out = evaluateV9Node("math.section_props_2d", { curve: curvePin([], false) });
     expect(fnum(out, "area")).toBe(0);
