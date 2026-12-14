@@ -25,6 +25,7 @@ import {
 } from "./constants";
 import { applyUvMapping, buildMappingWidget } from "./uvMapping";
 import type { UvMappingMode } from "./uvMapping";
+import { packPositions, surveyAnchor } from "./surveyMesh";
 import { attachSurfaceFinish } from "./surfaceFinish";
 
 export type { UvMappingMode } from "./uvMapping";
@@ -65,7 +66,7 @@ export function selectionUpdater(records: readonly SelectionRecord[]) {
 
 export interface MeshRecord extends SelectionRecord {
   object: THREE.Mesh;
-  /** Geometry bounding box in local (== world, identity) coordinates. */
+  /** Geometry bounds are local. Apply object.matrixWorld for scene coordinates. */
   box: THREE.Box3;
 }
 
@@ -123,6 +124,7 @@ const VERTEX_COLOR_MODES: ReadonlySet<DisplayMode> = new Set([
 /* Build one scene mesh (geometry + per-display-mode material + edge overlay)
    and add it (plus its optional edge lines) to the model group. */
 export function buildSceneMesh(args: {
+  standalone?: boolean;
   model: THREE.Group;
   mesh: TriMeshData;
   meshIndex: number;
@@ -140,12 +142,12 @@ export function buildSceneMesh(args: {
   const { model, mesh, meshIndex, displayMode, isLocked, archProps, dimmed } = args;
   const overrides = args.displayOverrides;
   const geo = new THREE.BufferGeometry();
-  const pos = new Float32Array(mesh.positions.length * 3);
-  mesh.positions.forEach((p, i) => {
-    pos[i * 3] = p[0];
-    pos[i * 3 + 1] = p[1];
-    pos[i * 3 + 2] = p[2];
-  });
+  // A render-only translation, never applied to authored geometry or snapshots.
+  const anchor = args.standalone && (displayMode === "shaded" || displayMode === "wireframe") &&
+    !mesh.bakeSource && !args.uvMapping && !resolveVertexColors(mesh) && !resolveHeatmapMeta(mesh) &&
+    (!archProps?.materialId || archProps.materialId === "default")
+    ? surveyAnchor(mesh) : undefined;
+  const pos = packPositions(mesh.positions, anchor);
   geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
   if (mesh.normals && mesh.normals.length === mesh.positions.length && mesh.normals.length > 0) {
     const nor = new Float32Array(mesh.normals.length * 3);
@@ -439,6 +441,7 @@ export function buildSceneMesh(args: {
     mat.opacity = 0.22;
   }
   const threeMesh = new THREE.Mesh(geo, mat);
+  if (anchor) threeMesh.position.fromArray(anchor);
   threeMesh.name = mesh.name || mesh.id;
   threeMesh.userData.meshId = mesh.id;
   threeMesh.userData.meshIndex = meshIndex;
@@ -462,12 +465,7 @@ export function buildSceneMesh(args: {
       color: edgeColor, transparent: true, opacity: dimmed ? 0.22 : edgeOpacity, depthTest: true,
     });
     if (mesh.edges && mesh.edges.length >= 2) {
-      const ePos = new Float32Array(mesh.edges.length * 3);
-      mesh.edges.forEach((p, i) => {
-        ePos[i * 3] = p[0];
-        ePos[i * 3 + 1] = p[1];
-        ePos[i * 3 + 2] = p[2];
-      });
+      const ePos = packPositions(mesh.edges, anchor);
       const eGeo = new THREE.BufferGeometry();
       eGeo.setAttribute("position", new THREE.BufferAttribute(ePos, 3));
       edge = new THREE.LineSegments(eGeo, eMat);
@@ -480,7 +478,11 @@ export function buildSceneMesh(args: {
     // entries. Hide the overlay too; keep its geometry for subsequent selections.
     edge.visible = !selectionOnly;
     if (selectionOnly) edge.geometry.setDrawRange(0, 0);
-    model.add(edge);
+    if (anchor) {
+      // The child follows the same world transform, including Gumball previews.
+      edge.userData.edgeForMeshId = mesh.id;
+      threeMesh.add(edge);
+    } else model.add(edge);
   }
   /* Mapping widget gizmo (Rhino `MappingWidget`): wireframe projection
      volume sized to this mesh, only when a UV mapping is assigned. */

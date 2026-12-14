@@ -201,6 +201,8 @@ export { isSupportedCadFilename } from "../viewport/studioEnv";
 /* ------------------------------------------------------------------ */
 export interface Viewport3DProps {
   result: EvaluationResult | null;
+  // Exact authored array only in documents free of block, group, history and SubD owners.
+  standaloneScene?: readonly TriMeshData[];
   extraMeshes?: TriMeshData[];
   extraCurves?: CurveData[];
   referenceImages?: readonly ReferenceImage[];
@@ -338,6 +340,7 @@ const EMPTY: never[] = [];
 
 export default function Viewport3D({
   result,
+  standaloneScene,
   extraMeshes = EMPTY,
   extraCurves = EMPTY,
   displayMode,
@@ -2746,6 +2749,8 @@ export default function Viewport3D({
       if (hidden.has(mesh.id)) return;
       records.push(
         buildSceneMesh({
+          // Exact owner at this index; appended temporary meshes never qualify.
+          standalone: standaloneScene?.[meshIndex - (result?.meshes.length ?? 0)] === mesh,
           model,
           mesh,
           meshIndex,
@@ -2799,6 +2804,7 @@ export default function Viewport3D({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     result,
+    standaloneScene,
     extraMeshes,
     extraCurves,
     displayMode,
