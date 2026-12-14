@@ -5,9 +5,9 @@ import { addPt, crossPt, emptyMeshData, lengthPt, scalePt, subPt, toPt, type Pt 
 // Mirrors the Rust opt-in gate. No seam search, reordering or implicit closing.
 function sections(curves: CurveData[]): Pt[][] {
   const n = curves[0]?.points.length ?? 0;
-  if (curves.length !== 4 || n < 3 || n > 128 ||
+  if (curves.length !== 4 || n < 3 || n > 144 ||
       curves.some(c => c.kind !== "Polyline" || !c.closed || c.points.length !== n)) {
-    throw Error("Use four closed Polyline rings with the same 3–128 corners.");
+    throw Error("Use four closed Polyline rings with the same 3–144 corners.");
   }
   const rows = curves.map(c => c.points.map(toPt));
   if (rows.some(row => row.some(p => p[2] !== row[0][2] ||
@@ -48,10 +48,13 @@ function sections(curves: CurveData[]): Pt[][] {
 // Degree-one U and a cubic through V = 0, 1/3, 2/3, 1. This emits
 // only the sampled open side mesh, never a browser B-Rep.
 export function polyline4Loft(curves: CurveData[], U: number, V: number): TriMeshData {
-  if (!Number.isInteger(U) || !Number.isInteger(V) || U < 3 || V < 3 || U > 128 || V > 128) {
-    throw Error("Use 3–128 samples on each axis.");
-  }
   const rows = sections(curves), n = rows[0].length;
+  if (n > 128 && (U !== n || V % 3 !== 0 || U * V > 128 * 128)) {
+    throw Error("For 129–144 corners set U samples to the corner count and V samples to a multiple of 3 (e.g. 24), with U × V ≤ 16384.");
+  }
+  if (!Number.isInteger(U) || !Number.isInteger(V) || U < 3 || V < 3 || (n <= 128 && U > 128) || V > 128) {
+    throw Error("Use at least 3 samples per axis, up to 128 for standard grids.");
+  }
   const mesh = emptyMeshData("NurbsLoft"), stride = V+1;
   // Uniform section coordinates t = 0, 1, 2, 3. Derivatives are scaled
   // by positive constants relative to UV, which cancel in unit normals.

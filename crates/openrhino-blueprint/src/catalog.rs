@@ -980,7 +980,7 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             "NURBS Loft",
             Solid,
             true,
-            "Native loft: tessellated mesh and single-face B-Rep. Explicit samples override steps. polyline4_v1 restricts inputs to four aligned horizontal convex closed polylines (translation and uniform scale only, up to 2:1) for Web mesh compatibility.",
+            "Native loft: tessellated mesh and single-face B-Rep. Explicit samples override steps. polyline4_v1 restricts inputs to four aligned horizontal convex closed polylines (translation and uniform scale only, up to 2:1) for Web mesh compatibility (linear U, smooth cubic V). For 129–144 corners set U samples to the corner count and V samples to 24.",
             vec![
                 input("curves", CurveList, empty_curve_list()),
                 input("u_steps", Int, i(24)),

@@ -4834,7 +4834,8 @@ class BrowserEvaluator {
           const explicit = (id: string) => this.incoming.has(`${node.id}\0${id}`) || id in node.params;
           const count = (axis: string) => {
             const samples = axis + "_samples", steps = axis + "_steps";
-            return clampInt(this.int(node, explicit(samples) || !explicit(steps) ? samples : steps), 1, 128);
+            const value = this.int(node, explicit(samples) || !explicit(steps) ? samples : steps);
+            return axis === "u" && input[0]?.points.length > 128 ? value : clampInt(value, 1, 128);
           };
           try {
             const mesh = polyline4Loft(input, count("u"), count("v"));
