@@ -32,6 +32,15 @@ const firstName = (prefix: string, customAliases?: Record<string, string>) =>
 /* ------------------------------------------------------------------ */
 
 describe("exact alias ranking", () => {
+  it("resolves Save and SaveProject before clipping commands without accepting an unfinished prefix", () => {
+    for (const text of ["Save", "saveproject", "SAVE"]) {
+      expect(firstName(text)).toBe("Save");
+      expect(findCommandSpec(text)?.name).toBe("Save");
+    }
+    expect(firstName("SaveProje")).toBe("Save");
+    expect(findCommandSpec("SaveProje")).toBeNull();
+    expect(findCommandSpec("SaveAs")?.name).toBe("SaveAs");
+  });
   it("m resolves to Move first", () => {
     expect(firstName("m")).toBe("Move");
   });

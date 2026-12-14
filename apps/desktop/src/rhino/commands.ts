@@ -2836,6 +2836,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({ name: "Reset", aliases: [], category: "Edit", summary: "Reset session settings to defaults (Rhino 6)", prompt: "Reset - press Enter/Space", options: [] }),
   c({ name: "Restore", aliases: [], category: "File", summary: "Restore a document from backup (Rhino 6)", prompt: "Restore options - File or press Enter/Space", options: [opt("File", "string", "backup.3dm")] }),
   c({ name: "Revert", aliases: [], category: "File", summary: "Revert to the last saved state (Rhino 6)", prompt: "Revert - press Enter/Space", options: [] }),
+  c({ name: "Save", aliases: ["SaveProject"], category: "File", summary: "Save the current OpenRhino project", prompt: "Save the project (.openrhino.json)", options: [] }),
   c({ name: "SaveACopy", aliases: [], category: "File", summary: "Save a copy of the document (Rhino 6)", prompt: "SaveACopy options - File or press Enter/Space", options: [opt("File", "string", "untitled.3dm")] }),
   c({ name: "SaveAs", aliases: [], category: "File", summary: "Save the document under a new name (Rhino 6)", prompt: "SaveAs options - File or press Enter/Space", options: [opt("File", "string", "untitled.3dm")] }),
   c({ name: "SaveAsTemplate", aliases: [], category: "File", summary: "Save the document as a template (Rhino 6)", prompt: "SaveAsTemplate options - File or press Enter/Space", options: [opt("File", "string", "untitled.3dmt")] }),
