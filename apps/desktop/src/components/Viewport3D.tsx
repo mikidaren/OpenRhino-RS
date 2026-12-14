@@ -101,7 +101,8 @@ import type { CurveRecord, MeshRecord } from "../viewport/materials";
 import { buildSceneLightsGroup } from "../viewport/lights";
 import type { SceneLight } from "../viewport/lights";
 import type { UvMappingMode } from "../viewport/uvMapping";
-import { annotationAnchorPosition, buildDraftingGroup } from "../viewport/drafting";
+import { DraftingLayer } from "../viewport/draftingLayer";
+import { annotationAnchorPosition } from "../viewport/drafting";
 import type { DraftingAnnotation } from "../viewport/drafting";
 import {
   applySceneLodAndCulling,
@@ -459,7 +460,7 @@ export default function Viewport3D({
   const ambientRef = useRef<THREE.AmbientLight | null>(null);
   const keyLightRef = useRef<THREE.DirectionalLight | null>(null);
   const lightsGroupRef = useRef<THREE.Group | null>(null);
-  const draftingGroupRef = useRef<THREE.Group | null>(null);
+  const [draftingLayer] = useState(() => new DraftingLayer());
   const cloudDomeRef = useRef<VolumetricCloudDome | null>(null);
   const syncSizesRef = useRef<(() => void) | null>(null);
   const previewGroupRef = useRef<THREE.Group | null>(null);
@@ -1028,7 +1029,7 @@ export default function Viewport3D({
     ray.setFromCamera(ndc, pane.camera);
     const targets: THREE.Object3D[] = [];
     if (lightsGroupRef.current) targets.push(lightsGroupRef.current);
-    if (draftingGroupRef.current) targets.push(draftingGroupRef.current);
+    if (draftingLayer.group) targets.push(draftingLayer.group);
     if (targets.length === 0) return none;
     const hits = ray.intersectObjects(targets, true);
     for (const hit of hits) {
@@ -2760,6 +2761,7 @@ export default function Viewport3D({
       });
       panes.clear();
       panesRef.current = new Map();
+      draftingLayer.clear();
       gumball.dispose();
       gumballRef.current = null;
       disposeObject(model);
@@ -2967,16 +2969,9 @@ export default function Viewport3D({
      live in their own scene group so model rebuilds never wipe them. */
   useEffect(() => {
     const scene = sceneRef.current;
-    if (!scene || annotations.length === 0) return;
-    const group = buildDraftingGroup(annotations, selectedAnnotationId);
-    draftingGroupRef.current = group;
-    scene.add(group);
-    return () => {
-      scene.remove(group);
-      disposeObject(group);
-      if (draftingGroupRef.current === group) draftingGroupRef.current = null;
-    };
-  }, [annotations, selectedAnnotationId]);
+    if (!scene) return;
+    return draftingLayer.replace(scene, annotations, selectedAnnotationId);
+  }, [annotations, selectedAnnotationId, draftingLayer]);
 
   /* Osnap candidates: rebuilt whenever the scene geometry changes. */
   useEffect(() => {
