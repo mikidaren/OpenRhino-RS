@@ -1,3 +1,4 @@
+mod opening;
 mod split_history;
 use super::*;
 use crate::brep::prism_command_json;

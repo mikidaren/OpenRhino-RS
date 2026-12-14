@@ -50,7 +50,7 @@ pub struct ThicknessSplit {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Span {
+pub(super) enum Span {
     Base,
     Top,
     Both,
@@ -67,7 +67,10 @@ impl Span {
 
 // Called only on a certified graph. Membership propagates from topological
 // references, independent of row order, loop seams, ID spelling or coordinates.
-fn classify<'a>(a: &'a Archive, top: &BTreeSet<&str>) -> BTreeMap<&'a str, (Entity, Span)> {
+pub(super) fn classify<'a>(
+    a: &'a Archive,
+    top: &BTreeSet<&str>,
+) -> BTreeMap<&'a str, (Entity, Span)> {
     let mut spans = BTreeMap::new();
     for v in &a.vertices {
         let layer = if top.contains(v.id.as_str()) {
@@ -198,7 +201,7 @@ impl BrepBody {
         })
     }
 
-    fn section(
+    pub(super) fn section(
         &self,
         top: &BTreeSet<&str>,
         height: f64,
