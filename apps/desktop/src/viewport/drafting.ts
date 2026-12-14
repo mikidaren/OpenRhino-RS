@@ -346,6 +346,7 @@ function viewBasis(view: DetailViewKind): ViewBasis {
 }
 
 interface Polyline2 {
+  closed?: boolean;
   pts: [number, number][];
   hidden: boolean;
 }
@@ -638,7 +639,11 @@ function collectMake2DPolylines(
   for (const curve of curves) {
     if (curve.points.length < 2) continue;
     const pts = curve.points.map((p): [number, number] => proj(p));
-    polylines.push({ pts, hidden: false });
+    // SVG and DXF consume explicit segments; scene curves use a closure flag.
+    const closed = curve.closed && pts.length > 2;
+    const last = pts[pts.length - 1];
+    if (closed && (last[0] !== pts[0][0] || last[1] !== pts[0][1])) pts.push(pts[0]);
+    polylines.push({ pts, hidden: false, closed });
     visibleCount += pts.length - 1;
   }
   return { polylines, visibleCount, hiddenCount };
@@ -761,14 +766,15 @@ export function computeMake2D(
     const [ox, oy] = offsets[vi];
     const shifted: Polyline2[] = result.polylines.map((line) => ({
       hidden: line.hidden,
+      closed: line.closed,
       pts: line.pts.map(([x, y]): [number, number] => [x + ox, y + oy]),
     }));
     allPolylines.push(...shifted);
     for (const line of shifted) {
       sceneCurves.push({
         name: `Make2D ${views[vi]}`,
-        points: line.pts.map(([x, y]) => v3(x, y, 0)),
-        closed: false,
+        points: (line.closed ? line.pts.slice(0, -1) : line.pts).map(([x, y]) => v3(x, y, 0)),
+        closed: line.closed ?? false,
         kind: "Polyline",
       });
     }

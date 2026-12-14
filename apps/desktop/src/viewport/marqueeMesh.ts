@@ -46,13 +46,21 @@ export function meshMarqueeTest(camera:THREE.Camera,pane:PaneRect,r:MarqueeRect)
     if (!pos) return false;
     const length=index?.count ?? pos.count;
     const load=(out:THREE.Vector3,i:number)=>out.fromBufferAttribute(pos,index?index.getX(i):i);
-    for (let i=0;i+2<length;i+=3) {
+    faces: for (let i=0;i+2<length;i+=3) {
       load(a,i); load(b,i+1); load(c,i+2);
       if (r.windowSelect) {
         if (!frustum.containsPoint(a) || !frustum.containsPoint(b) || !frustum.containsPoint(c)) return false;
       } else {
-        if (frustum.containsPoint(a) || frustum.containsPoint(b) || frustum.containsPoint(c)) return true;
-        if (frustum.planes.some(p=>p.distanceToPoint(a)<0 && p.distanceToPoint(b)<0 && p.distanceToPoint(c)<0)) continue;
+        // Test A once. A shared outside plane rejects the entire face,
+        // without repeating point-in-frustum checks for distant triangles.
+        let aInside = true;
+        for (const plane of frustum.planes) {
+          if (plane.distanceToPoint(a) < 0) {
+            aInside = false;
+            if (plane.distanceToPoint(b) < 0 && plane.distanceToPoint(c) < 0) continue faces;
+          }
+        }
+        if (aInside || frustum.containsPoint(b) || frustum.containsPoint(c)) return true;
         if (crosses(a,b,c,frustum.planes)) return true;
       }
     }
