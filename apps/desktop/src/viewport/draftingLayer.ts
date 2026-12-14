@@ -1,3 +1,4 @@
+import type { MeasurementUnit } from "../core/measurement";
 import type * as THREE from "three";
 import { buildDraftingGroup, type DraftingAnnotation } from "./drafting";
 
@@ -10,11 +11,11 @@ export class DraftingLayer {
 
   clear() { this.active?.release(); }
 
-  replace(scene: THREE.Scene, annotations: DraftingAnnotation[], selectedId: string | null) {
+  replace(scene: THREE.Scene, annotations: DraftingAnnotation[], selectedId: string | null, units?: MeasurementUnit) {
     this.clear();
     if (!annotations.length) return;
     const owned = new Set<{ dispose(): void }>();
-    const group = buildDraftingGroup(annotations, selectedId, resource => owned.add(resource));
+    const group = buildDraftingGroup(annotations, selectedId, resource => owned.add(resource), units);
     const release = () => {
       if (this.active?.group !== group) return;
       this.active = null;
