@@ -205,6 +205,44 @@ impl SceneDoc {
             .unwrap_or_else(|| NurbsSurface::plane(Plane::xy(), 10.0, 10.0))
     }
 
+    /// No persistent cage ID exists in old scenes. A slice can consume a
+    /// display but leave its cage; name-only refresh then replaces a neighbour.
+    /// Require creation order, matching geometry and a distinguishable target.
+    fn check_subd_extrude_display(&self, current: &SubDMesh) -> CliResult<()> {
+        const ERROR: &str = "SubDExtrude: missing, stale or ambiguous cage display";
+        let smooth = format!("{} Smooth", current.name);
+        let boxed = format!("{} Box", current.name);
+        let mut displays = self
+            .meshes
+            .iter()
+            .filter(|m| m.name == smooth || m.name == boxed);
+        let target = displays.clone().next_back().ok_or(ERROR)?;
+        if (target.name == smooth) != self.subd_smooth {
+            return Err(ERROR.into());
+        }
+        let matches = |a: &TriMesh, b: &TriMesh| {
+            a.indices == b.indices && a.positions == b.positions
+        };
+        if displays.clone().filter(|m| matches(m, target)).count() != 1 {
+            return Err(ERROR.into());
+        }
+        for cage in self.subd_meshes.iter().filter(|s| s.name == current.name) {
+            let display = displays.next().ok_or(ERROR)?;
+            let expected = if display.name == smooth {
+                cage.to_smooth_trimesh(2)
+            } else {
+                cage.to_box_trimesh()
+            };
+            if !matches(display, &expected) {
+                return Err(ERROR.into());
+            }
+        }
+        if displays.next().is_some() {
+            return Err(ERROR.into());
+        }
+        Ok(())
+    }
+
     /// Rebuild the display mesh of the last SubD cage in place (found by
     /// its `"<name> Smooth"` / `"<name> Box"` display name), pushing a
     /// new mesh when none exists yet.
@@ -979,6 +1017,7 @@ impl SceneDoc {
                     "SubDExtrude needs a SubD mesh; create one with SubDBox/SubDSphere first"
                         .to_string()
                 })?;
+                self.check_subd_extrude_display(&current)?;
                 let result = current
                     .extrude_faces(&[face], distance)
                     .map_err(|e| e.to_string())?;
