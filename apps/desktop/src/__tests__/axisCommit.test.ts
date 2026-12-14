@@ -106,3 +106,22 @@ describe("TOMO3D gumball commit", () => {
     expect(pickedMeshes[0]!.object.position.equals(before)).toBe(false);
   });
 });
+
+it("moves sibling mesh edges once without duplicating anchored children or commit IDs", () => {
+  const model = new THREE.Group(), pivot = new THREE.Object3D();
+  const pickedMeshes = ["ordinary", "anchored"].map(id => {
+    const object = new THREE.Mesh(), displayEdge = new THREE.LineSegments();
+    model.add(object);
+    (id === "ordinary" ? model : object).add(displayEdge);
+    return { id, object, displayEdge };
+  });
+  const snap = buildGumballSnapshot({ mode: "translate", pivot, pickedMeshes, pickedCurves: [] });
+  expect(snap.selectedIds).toEqual(["ordinary", "anchored"]);
+  pivot.position.x = 3;
+  applyGumballDeltaToOriginals(pivot, snap);
+  model.updateMatrixWorld(true);
+  for (const {object, displayEdge} of pickedMeshes) {
+    expect(object.matrixWorld.elements[12]).toBe(3);
+    expect(displayEdge.matrixWorld.elements).toEqual(object.matrixWorld.elements);
+  }
+});
