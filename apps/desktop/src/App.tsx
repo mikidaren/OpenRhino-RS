@@ -3189,21 +3189,29 @@ export default function App() {
     log("result",label+": "+result.count+" items per source, including originals.");
   },[commit,log]);
 
-  const commitLinearArray = useCallback((targets: string[], options: Record<string,string>) => {
+  // Every array entry must resolve the whole selection, never an editable subset.
+  const arraySources = useCallback((label: string, targets?: string[]) => {
     const selected = [...selectedMeshIdsRef.current, ...selectedCurveIdsRef.current];
     const meshes = resolveSelected().filter(m => !hiddenMeshIdsRef.current.includes(m.id));
     const curves = resolveSelectedCurves();
     const editable = [...meshes.map(m => m.id), ...curves.map(c => c.id)];
-    if (groupEditCtxRef.current || !standaloneTargets(targets, selected, editable,
+    if (groupEditCtxRef.current || !standaloneTargets(targets ?? selected, selected, editable,
         blockObjectMapRef.current, historyLinksRef.current, resultRef.current?.meshes ?? [], groupsRef.current)) {
-      log("error", "ArrayLinear: reselect editable standalone objects without groups, blocks or history links.");
+      log("error", label + ": reselect editable standalone objects without groups, blocks or history links.");
       return;
     }
+    return {meshes, curves};
+  }, [log, resolveSelected, resolveSelectedCurves]);
+
+  const commitLinearArray = useCallback((targets: string[] | undefined, options: Record<string,string>, label = "ArrayLinear") => {
+    const sources = arraySources(label, targets);
+    if (!sources) return;
+    const {meshes, curves} = sources;
     const existing = new Set([...allMeshesNow(), ...sceneCurvesRef.current].flatMap(o => o.id ? [o.id] : []));
     const result = stageLegacyArray(options, meshes, curves, subdCagesRef.current, archPropsMapRef.current, existing);
     if (result.ok) lastInteractiveCommitAtRef.current = performance.now();
-    commitArray(result, "ArrayLinear");
-  }, [allMeshesNow, commitArray, log, resolveSelected, resolveSelectedCurves]);
+    commitArray(result, label);
+  }, [allMeshesNow, arraySources, commitArray]);
 
   const prepareMove = useCallback((ids: readonly string[], delta: Pt) => {
     if (groupEditCtxRef.current || !blockInstancesRef.current.length) return;
@@ -3216,15 +3224,11 @@ export default function App() {
   const applyInteractiveOutcome = useCallback(
     (outcome: SessionStepOutcome) => {
       if (outcome.acceptCellSelection && outcome.session?.cellPostSelect) {
-        const meshes = resolveSelected(), curves = resolveSelectedCurves();
-        const targets = new Set([...meshes,...curves].map(o=>o.id));
-        if (groupEditCtxRef.current || blockInstancesRef.current.some(b=>b.objectIds.some(id=>targets.has(id)))) {
-          log("error","Array: select standalone objects outside block and group editing.");
-          return;
-        }
-        const ready = beginCell(cplaneRef.current,meshes,curves);
+        const sources = arraySources("Array", outcome.session.selectedTargetIds);
+        if (!sources) return;
+        const ready = beginCell(cplaneRef.current, sources.meshes, sources.curves);
         if (!ready.session) {
-          log("info",targets.size ? ready.logMessage! : "Array: select at least one editable object.");
+          log("info", ready.logMessage!);
           return;
         }
         outcome = {...ready,session:{...ready.session,cellPostSelect:true}};
@@ -3251,14 +3255,9 @@ export default function App() {
       }
       if (outcome.transformAction?.kind === "array_polar") {
         const action = outcome.transformAction;
-        const ids = new Set(action.targetIds);
-        const meshes = resolveSelected().filter(m=>ids.has(m.id) && !hiddenMeshIdsRef.current.includes(m.id));
-        const curves = resolveSelectedCurves().filter(c=>c.id && ids.has(c.id));
-        if (!ids.size || ids.size!==meshes.length+curves.length || groupEditCtxRef.current ||
-            blockInstancesRef.current.some(b=>b.objectIds.some(id=>ids.has(id)))) {
-          log("error","ArrayPolar: reselect editable standalone objects.");
-          return;
-        }
+        const sources = arraySources("ArrayPolar", action.targetIds);
+        if (!sources) return;
+        const {meshes, curves} = sources;
         const transforms = polarTransforms(action.pivot ?? [0,0,0],action.arrayCount ?? 6,action.rotateDegZ ?? 360,undefined,action.polarNormal);
         if (!transforms.length) { log("error","ArrayPolar: invalid center, count or angle."); return; }
         const existing = new Set([...allMeshesNow(),...sceneCurvesRef.current].flatMap(o=>o.id ? [o.id] : []));
@@ -3267,7 +3266,9 @@ export default function App() {
       }
       if (outcome.cellEdit) {
         const {cell,offsets} = outcome.cellEdit;
-        const meshes = new Set(resolveSelected()), curves = new Set(resolveSelectedCurves());
+        const sources = arraySources("Array", [...cell.meshes,...cell.curves].map(o => o.id!));
+        if (!sources) return;
+        const meshes = new Set(sources.meshes), curves = new Set(sources.curves);
         if (cell.meshes.some(m=>!meshes.has(m)) || cell.curves.some(c=>!curves.has(c))) {
           log("error","Array: selection changed. Reselect the sources.");
           return;
@@ -3538,7 +3539,7 @@ export default function App() {
         log("result", `${commandName} complete.`);
       }
     },
-    [allMeshesNow, attachAndSyncNewBlockObjects, bakeTransformed, commit, commitLinearArray, log, prepareMove, pushHistory, uniqueMeshName],
+    [allMeshesNow, arraySources, attachAndSyncNewBlockObjects, bakeTransformed, commit, commitArray, commitLinearArray, log, prepareMove, pushHistory, uniqueMeshName],
   );
 
   const beginInteractiveSession = useCallback(
@@ -5197,23 +5198,18 @@ export default function App() {
 
       // R68's mesh soup path duplicates originals and cannot preserve cage ownership.
       if (name === "Array") {
-        const meshes = resolveSelected(), curves = resolveSelectedCurves();
-        const targets = new Set([...meshes,...curves].map(o=>o.id));
-        if (groupEditCtxRef.current || blockInstancesRef.current.some(b=>b.objectIds.some(id=>targets.has(id)))) {
-          log("error","Array: use standalone objects outside block and group editing.");
-          return;
-        }
-        const existing = new Set([...allMeshesNow(),...sceneCurvesRef.current].flatMap(o=>o.id ? [o.id] : []));
         if (/^mode\s*=\s*unitcell$/i.test(parsed.rawArgs.trim())) {
-          if (!targets.size && !selectedMeshIdsRef.current.length && !selectedCurveIdsRef.current.length) {
+          if (!selectedMeshIdsRef.current.length && !selectedCurveIdsRef.current.length) {
             const session = startInteractiveSession("Array",{},[]);
             const selecting = updateInteractiveSelection({...session,cellPostSelect:true},[]);
             applyInteractiveOutcome({status:"continue",session:selecting,logMessage:selecting.prompt});
-          } else applyInteractiveOutcome(beginCell(cplaneRef.current,meshes,curves));
+          } else {
+            const sources = arraySources("Array");
+            if (sources) applyInteractiveOutcome(beginCell(cplaneRef.current, sources.meshes, sources.curves));
+          }
           return;
         }
-        const result = stageLegacyArray(options,meshes,curves,subdCagesRef.current,archPropsMapRef.current,existing);
-        commitArray(result);
+        commitLinearArray(undefined, options, "Array");
         return;
       }
 
@@ -10359,7 +10355,7 @@ export default function App() {
       );
     },
     [beginEdgeFilter, cancelEdgeFilter, advanceEdgeFilter, interactiveSession, finishChain, liveChainCage, subDPostSelectKind, beginKnife, beginMatch, beginRevolve, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
-      applyInteractiveOutcome, prepareMove,
+      applyInteractiveOutcome, arraySources, prepareMove,
       aids,
       bakeTransformed,
       commit,
