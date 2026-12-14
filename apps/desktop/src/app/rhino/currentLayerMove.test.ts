@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { makeBox } from "../../core/geometry/meshBuilders";
 import type { LayerState } from "../types";
 import type { CurveData } from "../../types/blueprint";
-import { stageCurrentLayerMove, type CurrentLayerScope } from "./currentLayerMove";
+import { namedLayerTarget, stageCurrentLayerMove, type CurrentLayerScope } from "./currentLayerMove";
 
 const layer = (name:string):LayerState => ({name, color:[1,2,3]});
 const line:CurveData = {id:"curve",layer:"source",kind:"Polyline",closed:false,points:[{x:0,y:0,z:0},{x:1,y:0,z:0}]};
@@ -41,5 +41,38 @@ describe("ChangeToCurrentLayer all-or-none stage",()=>{
     expect(stageCurrentLayerMove({...fixture(),meshIds:[],curveIds:[]}).ok).toBe(false);
     const s=fixture(); s.target="source";
     expect(stageCurrentLayerMove(s)).toEqual({ok:true,count:0});
+  });
+});
+
+describe("ChangeLayer named destination", () => {
+  it("resolves exact stored spelling and preserves quoted names and existing option aliases", () => {
+    const layers = [layer("East Wing"),layer("B")];
+    for (const key of ["Layer","LayerName","Name","Target","To","NewLayer"]) {
+      expect(namedLayerTarget(key+' = "east wing"',layers)).toEqual({name:"East Wing",create:false});
+    }
+    expect(namedLayerTarget("b",layers)).toEqual({name:"B",create:false});
+    expect(namedLayerTarget("'一层 外墙'",layers)).toEqual({name:"一层 外墙",create:true});
+  });
+
+  it("never guesses the default, splits unquoted names or chooses between ambiguous layers", () => {
+    for (const raw of ["","Layer=","Layer=East Wing","Layer=B To=C","Wrong=B",'Layer="B','""',"Layer=' '"])
+      expect(namedLayerTarget(raw,[])).toBeUndefined();
+    expect(namedLayerTarget("B",[layer("B"),layer("b")])).toBeUndefined();
+  });
+
+  it("adds a destination and both objects in one patch only after the entire selection passes", () => {
+    const s = {...fixture(),target:"new",newLayer:layer("new")};
+    const plan = stageCurrentLayerMove(s);
+    if (!plan.ok || !plan.patch) throw Error("expected a single combined patch");
+    expect(plan.patch.layers).toEqual([...s.layers,s.newLayer]);
+    expect(plan.patch.sceneMeshes?.[0].layer).toBe("new");
+    expect(plan.patch.sceneCurves?.[0].layer).toBe("new");
+    expect(plan.patch).not.toHaveProperty("activeLayer");
+    for (const change of [
+      {meshIds:[],curveIds:[]},{blockedCurves:new Set(["curve"])},{meshIds:["missing"]},
+      {mixed:true},{layers:[...s.layers,layer("NEW")]},{newLayer:layer("other")},
+      {layers:[layer("source"),{...layer("new"),layerLocked:{meshIds:[],curveIds:[]}}],newLayer:undefined},
+    ]) expect(stageCurrentLayerMove({...s,...change}).ok).toBe(false);
+    expect(s.layers.map(l=>l.name)).toEqual(["target","source"]);
   });
 });

@@ -1,4 +1,4 @@
-import { stageCurrentLayerMove } from "./app/rhino/currentLayerMove";
+import { namedLayerTarget, stageCurrentLayerMove } from "./app/rhino/currentLayerMove";
 import { drawingInputNotice } from "./ai/drawingIntent";
 import { MAX_ELEVATION_MESHES } from "./ai/selectedElevation";
 import { setLayerMask, trimLayerOwners } from "./app/layerMasks";
@@ -4835,8 +4835,9 @@ export default function App() {
     [beginOpen, applyOpenRhinoProject, importGrasshopperFile, log],
   );
 
-  const planLayerMove = useCallback((target:string, blocked = false) =>
+  const planLayerMove = useCallback((target:string, blocked = false, create = false) =>
     stageCurrentLayerMove({
+      newLayer:create ? {name:target,color:LAYER_PALETTE[layersRef.current.length % LAYER_PALETTE.length]} : undefined,
       target, layers:layersRef.current, meshes:sceneMeshesRef.current, curves:sceneCurvesRef.current,
       meshIds:selectedMeshIdsRef.current, curveIds:selectedCurveIdsRef.current,
       blockedMeshes:new Set([...hiddenMeshIdsRef.current,...lockedMeshIdsRef.current,...deletedMeshIdsRef.current,
@@ -5672,20 +5673,28 @@ export default function App() {
         return;
       }
 
-      if (name === "ChangeToCurrentLayer") {
+      if (name === "ChangeToCurrentLayer" || name === "ChangeLayer") {
         const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
-        const target = activeLayerRef.current;
-        const plan = planLayerMove(target, !!parsed.rawArgs.trim());
+        const targetSpec = name === "ChangeLayer"
+          ? namedLayerTarget(parsed.rawArgs, layersRef.current)
+          : {name:activeLayerRef.current, create:false};
+        if (!targetSpec) {
+          log("error", zh ? '请指定唯一目标图层，例如 ChangeLayer Layer="首层 外墙"。'
+            : 'Specify one target layer, e.g. ChangeLayer Layer="Ground Floor".');
+          return;
+        }
+        const target = targetSpec.name;
+        const plan = planLayerMove(target, name === "ChangeToCurrentLayer" && !!parsed.rawArgs.trim(), targetSpec.create);
         if (!plan.ok) {
           const message = plan.reason === "target"
-            ? (zh ? "请先切换到可见、未锁定的当前图层。" : "Make a visible, unlocked layer current first.")
+            ? (zh ? "请选择可见、未锁定的目标图层。" : "Choose a visible, unlocked target layer.")
             : (zh ? "请先选择可编辑的完整普通对象；没有移动任何对象。"
                   : "Select editable whole ordinary objects first. No objects were moved.");
-          log("error","ChangeToCurrentLayer: "+message);
+          log("error",name+": "+message);
           return;
         }
         if (!plan.patch) {
-          log("info",zh ? "所选对象已在当前图层。" : "The selected objects are already on the current layer.");
+          log("info",zh ? "所选对象已在目标图层。" : "The selected objects are already on the target layer.");
           return;
         }
         commit(plan.patch);
