@@ -1,3 +1,4 @@
+import { PointerOwner } from "../viewport/pointerOwner";
 import type { ExactNormalDrag } from "../app/rhino/exactRequest";
 import type { PushPullEdit } from "../app/rhino/pushPullEdit";
 import { formatMeasurement, parseModelLength } from "../core/measurement";
@@ -745,6 +746,7 @@ export default function Viewport3D({
   };
 
   const activePaneRef = useRef<CameraPreset>(cameraPreset);
+  const [pointerOwner]=useState(()=>new PointerOwner());
   const downInfoRef = useRef<DownInfo | null>(null);
   const ctrlDollyRef = useRef<{ pane: CameraPreset; lastY: number } | null>(null);
   const gumballDraggingRef = useRef(false);
@@ -1880,6 +1882,31 @@ export default function Viewport3D({
     /* Ctrl or Alt already held on pointer-down starts this drag in Copy mode. */
     setGumballCopy(ctrlDown || altKeyHeldRef.current || ctrlKeyHeldRef.current);
   }
+  function cancelHandleDrag(){
+    if(cancelFaceDrag()) return true;
+    const g=gumballRef.current;
+    if(!gumballDraggingRef.current && !g?.dragging) return false;
+    g?.cancelDrag();
+    const snap=gumballSnapshotRef.current;
+    if(snap){
+      for(const {object,matrix,matrixAutoUpdate} of snap.originals){
+        object.matrix.copy(matrix);
+        matrix.decompose(object.position,object.quaternion,object.scale);
+        object.matrixAutoUpdate=matrixAutoUpdate ?? true;
+        object.matrixWorldNeedsUpdate=true;
+      }
+    }
+    gumballSnapshotRef.current=null;
+    auxDragRef.current=null;
+    gumballCenterDragRef.current=null;
+    gumballDraggingRef.current=false;
+    clearGumballExtrudeGhost();
+    setPushPullUi(null);
+    setGumballDraggingUi(false);
+    setGumballCopy(false);
+    updateControlsEnabled();
+    return true;
+  }
   function cancelFaceDrag() {
     if (!subObjectDragRef.current.active) return false;
     subObjectDragRef.current.edit?.cancel();
@@ -2471,6 +2498,7 @@ export default function Viewport3D({
        stopImmediatePropagation()'s the event so neither orbit nor object
        picking ever sees the gesture. */
     const gumball = new RhinoGumball({
+      owner:pointerOwner,
       scene,
       domElement: renderer.domElement,
       pivot,
@@ -2484,7 +2512,7 @@ export default function Viewport3D({
         applyGumballPreview();
       },
       onCommit: (res) => commitRhinoGumballDrag(res),
-      onCancel: cancelFaceDrag,
+      onCancel: cancelHandleDrag,
       onClick: (handle, axisWorld, clientX, clientY) => {
         if (handle.kind === "center") {
           if (!gumballCenterDragRef.current) {
@@ -2558,6 +2586,14 @@ export default function Viewport3D({
        below has seen the orbit-start transition. The guard keeps the
        blur + visibilitychange pair (both may fire) idempotent. */
     const endOrbitOnFocusLoss = () => {
+      if(pointerOwner.mode==="dragging") cancelHandleDrag();
+      else if(pointerOwner.cancel("canvas")){
+        downInfoRef.current=null;
+        ctrlDollyRef.current=null;
+        finishGripDrag();
+        setMarquee(null);
+        updateControlsEnabled();
+      }
       if (!orbitingRef.current) return;
       orbitingRef.current = false;
       lodPendingAfterOrbit = true;
@@ -3902,6 +3938,7 @@ export default function Viewport3D({
        see the gesture. */
     let refreshFrame = 0;
     const onDownCapture = (e: PointerEvent) => {
+      if(pointerOwner.mode!=="idle") return;
       cancelAnimationFrame(refreshFrame);
       const pane = paneAtClient(e.clientX, e.clientY);
       if (pane) setActivePanePreset(pane);
@@ -3918,6 +3955,7 @@ export default function Viewport3D({
        OrbitControls), so a handle grab normally never reaches here;
        the dragging check below stays as a safety net. */
     const onDown = (e: PointerEvent) => {
+      if(pointerOwner.mode!=="idle") return;
       const pane = paneAtClient(e.clientX, e.clientY) ?? activePaneRef.current;
       const rect = wrap.getBoundingClientRect();
       const interactiveAtDown =
@@ -3963,6 +4001,7 @@ export default function Viewport3D({
         pickedCurveId = downPick.curveId;
       }
       const ctrlShiftSub = e.button === 0 && ((e.ctrlKey || e.metaKey) && e.shiftKey || !!nativeSubDRef.current.postSelect) && !interactiveAtDown && !grabbedGumball;
+      if(!pointerOwner.begin(e.button!==0 ? "orbiting" : interactiveAtDown ? "picking" : "selecting",e.pointerId)) return;
       downInfoRef.current = {
         button: e.button,
         navigationDragged: false,
@@ -4040,6 +4079,7 @@ export default function Viewport3D({
     };
 
     const onMove = (e: PointerEvent) => {
+      if(pointerOwner.mode!=="idle" && !pointerOwner.owns("canvas",e.pointerId))return;
       if (refreshFrame) { cancelAnimationFrame(refreshFrame); refreshFrame=0; }
       const down = downInfoRef.current;
       if (down && (down.button === 1 || down.button === 2)
@@ -4166,8 +4206,9 @@ export default function Viewport3D({
     };
 
     const endPointer = (e: PointerEvent, cancelled: boolean) => {
+      if(!pointerOwner.end("canvas",e.pointerId)) return;
       const down = downInfoRef.current;
-      const wasCtrlDolly = ctrlDollyRef.current !== null && e.button === 2;
+      const wasCtrlDolly = ctrlDollyRef.current !== null && (cancelled || e.button === 2);
       if (wasCtrlDolly) ctrlDollyRef.current = null;
       downInfoRef.current = null;
       setMarquee(null);
@@ -4365,7 +4406,8 @@ export default function Viewport3D({
     const onKeyDownGumballCopy = (e: KeyboardEvent) => {
       /* Q-9B: Esc clears temporary SmartPoints. */
       if (e.key === "Escape") {
-        cancelFaceDrag();
+        if(pointerOwner.mode==="dragging") cancelHandleDrag();
+        else cancelFaceDrag();
         if (downInfoRef.current) downInfoRef.current.orbitRecords = undefined;
         clearSmartTrackPoints();
         return;
@@ -4435,6 +4477,7 @@ export default function Viewport3D({
       window.removeEventListener("pointercancel", onCancel);
       window.removeEventListener("keydown", onKeyDownGumballCopy);
       window.removeEventListener("keyup", onKeyUpGumballCopy);
+      pointerOwner.cancel("canvas");
       finishGripDrag();
       downInfoRef.current = null;
       ctrlDollyRef.current = null;
