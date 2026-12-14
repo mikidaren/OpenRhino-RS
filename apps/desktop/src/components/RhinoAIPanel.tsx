@@ -1,3 +1,4 @@
+import { reviewLines } from "../ai/reviewReading";
 import { measurementHint, selectionElevation } from "../ai/selectedElevation";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 import { measureOutline, measureCourtyard } from "../ai/selectedOutline";
@@ -1308,38 +1309,24 @@ export function RhinoAIPanel({
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              {bounds && (
-                <div style={{ fontSize: 12, color: "#bfe3ff" }}>
-                  <div style={sectionTitleStyle}>{bounds.count > 1
-                    ? (zh ? `${bounds.count} 个网格整体标高 · 本地只读` : `Combined elevation · ${bounds.count} meshes · Local read-only`)
-                    : zh ? "网格标高 · 本地只读" : "Mesh elevation · Local read-only"}</div>
-                  <strong>{zh ? "底" : "Bottom"} Z {bounds.bottom} m · {zh ? "顶" : "Top"} Z {bounds.top} m · {bounds.count > 1 ? (zh ? "总高差" : "Z span") : zh ? "高度" : "Height"} {Number(bounds.height.toPrecision(12))} m</strong>
-                  <div>{zh ? "仅为已提交网格的世界 Z 范围，不推算地坪或容积率。"
-                    : "Committed mesh world Z bounds only. No grade or FAR inferred."}</div>
-                </div>
-              )}
+              {bounds && <ReviewReading lines={reviewLines(bounds, zh)} zh={zh} />}
               {courtyard ? (
-                <div style={{ fontSize: 12, color: "#bfe3ff" }}>
-                  <div style={sectionTitleStyle}>{zh ? "内圈扣除试算 · 本地只读" : "Opening scenario · Local read-only"}</div>
-                  <strong>{zh ? "扣后面积" : "Remaining area"} {Number(courtyard.net.toPrecision(10))} m² · Z {Number(courtyard.z.toPrecision(10))} m</strong>
-                  <div>{zh ? "外圈" : "Outer"} {Number(courtyard.outer.toPrecision(10))} m² − {zh ? "内圈" : "Inner"} {Number(courtyard.hole.toPrecision(10))} m²</div>
-                  <div>{zh ? "仅将所选内圈视作洞口，非建筑面积。" : "Only the selected inner ring is treated as a void. Not gross floor area."}</div>
-                </div>
+                <ReviewReading lines={reviewLines(courtyard, zh)} zh={zh} />
               ) : hint ? (
                 <div style={{ fontSize: 12, color: "#bfe3ff" }}>{hint}</div>
               ) : selectedOutline ? (
                 <div style={{ fontSize: 12, color: "#bfe3ff" }}>
-                  <div style={sectionTitleStyle}>{zh ? "轮廓核查 · 本地只读" : "Outline · Local read-only"}</div>
                   {outline ? (
                     <>
-                      <strong>{Number(outline.area.toPrecision(10))} m² · Z {Number(outline.z.toPrecision(10))} m</strong>
-                      <div>{zh ? "周长" : "Perimeter"} {Number(outline.perimeter.toPrecision(10))} m</div>
-                      <div>{zh ? "世界坐标跨度" : "World spans"} X {Number(outline.spanX.toPrecision(10))} m · Y {Number(outline.spanY.toPrecision(10))} m</div>
-                      <div>{zh ? "未扣洞口，非建筑面积。严格凸外圈可加选一个同标高内圈试算。"
-                        : "No holes deducted. Not gross floor area. For a strictly convex outline, add one inner ring at the same Z to test a deduction."}</div>
+                      <ReviewReading lines={reviewLines(outline, zh)} zh={zh} />
+                      <div>{zh ? "严格凸外圈可加选一个同标高内圈试算。"
+                        : "For a strictly convex outline, add one inner ring at the same Z to test a deduction."}</div>
                     </>
-                  ) : zh ? "请选择一条水平闭合且不自交的折线（最多 512 个点）。"
-                    : "Select a simple closed horizontal polyline (up to 512 points)."}
+                  ) : <>
+                    <div style={sectionTitleStyle}>{zh ? "轮廓核查 · 本地只读" : "Outline · Local read-only"}</div>
+                    {zh ? "请选择一条水平闭合且不自交的折线（最多 512 个点）。"
+                      : "Select a simple closed horizontal polyline (up to 512 points)."}
+                  </>}
                 </div>
               ) : bounds ? null : <>
               <div style={sectionTitleStyle}>{zh ? "调整图块标高 · 本地" : "Block elevation · Local"}</div>
@@ -1532,3 +1519,40 @@ export function RhinoAIPanel({
   );
 }
 export default RhinoAIPanel;
+
+function ReviewReading({ lines, zh }: { lines: string[]; zh: boolean }) {
+  const [heading, value, ...details] = lines;
+  const text = lines.join("\n");
+  return (
+    <div style={{ fontSize: 12, color: "#bfe3ff", userSelect: "text" }}>
+      <div style={sectionTitleStyle}>{heading}</div>
+      <strong>{value}</strong>
+      {details.map(line => <div key={line}>{line}</div>)}
+      <CopyReading key={text} text={text} zh={zh} />
+    </div>
+  );
+}
+
+function CopyReading({ text, zh }: { text: string; zh: boolean }) {
+  const [status, setStatus] = useState<"idle" | "busy" | "done" | "error">("idle");
+  async function copy() {
+    setStatus("busy");
+    try {
+      await navigator.clipboard.writeText(text);
+      setStatus("done");
+    } catch {
+      setStatus("error");
+    }
+  }
+  return (
+    <div>
+      <button type="button" style={smallBtnStyle} disabled={status === "busy"} onClick={copy}>
+        {zh ? "复制测量结果" : "Copy measurement"}
+      </button>
+      <span role="status">{status === "done" ? (zh ? " 已复制" : " Copied")
+        : status === "error" ? (zh ? " 复制失败，请手动复制下方文字。" : " Copy failed. Copy the text below manually.") : ""}</span>
+      {status === "error" && <textarea readOnly rows={5} style={{ width: "100%" }}
+        aria-label={zh ? "测量结果" : "Measurement"} value={text} onFocus={e => e.currentTarget.select()} />}
+    </div>
+  );
+}
