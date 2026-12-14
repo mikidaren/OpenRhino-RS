@@ -442,10 +442,16 @@ describe("syncBlockSiblingsDelta", () => {
 /* ------------------------------------------------------------------ */
 
 describe("projectIO Q-22B fields", () => {
+  // Block instances must point to both a definition and live scene geometry.
+  const leg = (id: string, x = 0, y = 0, z = 0, height = 1) => ({
+    id, kind: "Line" as const, closed: false,
+    points: [{ x, y, z }, { x, y, z: z + height }],
+  });
   const state = {
     name: "Q22B",
+    curves: [leg("a", 1, 2, 3, 2), leg("b", 4)],
     groups: [{ name: "G1", ids: ["a", "b"] }],
-    blocks: [{ name: "Chair", basePoint: [0, 0, 0] as [number, number, number], meshes: [], curves: [] }],
+    blocks: [{ name: "Chair", basePoint: [0, 0, 0] as [number, number, number], meshes: [], curves: [leg("chair-leg")] }],
     blockInstances: [
       {
         id: "i1",
@@ -544,7 +550,8 @@ describe("projectIO Q-22B fields", () => {
       app: "OpenRhino-RS",
       name: "Spellings",
       meshes: [],
-      curves: [],
+      curves: [leg("a", 2), leg("b", 4), leg("m1")],
+      blocks: state.blocks,
       layers: [{ name: "Default", visible: true, locked: false, color: "#ffffff", linetype: "Continuous", plotWeight: 0 }],
       activeLayer: "Default",
       blueprint: { name: "Spellings", nodes: [], wires: [] },
