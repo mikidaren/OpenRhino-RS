@@ -10,6 +10,8 @@
 //! SubD -> `to_nurbs_patches()` -> bicubic `NurbsSurface` ->
 //! `BrepSolid` conversion pipeline.
 
+mod polyline4;
+
 use openrhino_geom::{Curve, CurveKind, TriMesh};
 use openrhino_nurbs::{BrepFace, BrepSolid, ControlPoint, NurbsCurve, NurbsSurface};
 use openrhino_subd::SubDMesh;
@@ -327,6 +329,16 @@ impl<'a> Evaluator<'a> {
             "nurbs.loft" => {
                 let curves = self.in_curve_list(node, "curves");
                 let (u_steps, v_steps) = self.loft_tessellation(node);
+                let restricted = self.in_bool(node, "polyline4_v1");
+                if restricted {
+                    if let Err(reason) = polyline4::check(&curves, u_steps, v_steps) {
+                        let mesh = self.warn_empty(node, format!("nurbs.loft polyline4_v1: {reason}"));
+                        return Some(vec![
+                            ("geometry".to_string(), PinValue::Geometry(mesh)),
+                            ("brep".to_string(), PinValue::Brep(super::empty_brep())),
+                        ]);
+                    }
+                }
                 let sections: Vec<NurbsCurve> = curves.iter().filter_map(curve_to_nurbs).collect();
                 let brep = if sections.len() < 2 {
                     self.diagnose(
@@ -339,6 +351,14 @@ impl<'a> Evaluator<'a> {
                     BrepSolid::from_surface(NurbsSurface::loft(&sections), "NurbsLoft")
                 };
                 let mesh = brep.tessellate(u_steps, v_steps);
+                if restricted && polyline4::collapsed(&mesh, u_steps, v_steps) {
+                    let mesh = self.warn_empty(node,
+                        "nurbs.loft polyline4_v1: samples collapse at native precision.".to_string());
+                    return Some(vec![
+                        ("geometry".to_string(), PinValue::Geometry(mesh)),
+                        ("brep".to_string(), PinValue::Brep(super::empty_brep())),
+                    ]);
+                }
                 vec![
                     ("geometry".to_string(), PinValue::Geometry(mesh)),
                     ("brep".to_string(), PinValue::Brep(brep)),

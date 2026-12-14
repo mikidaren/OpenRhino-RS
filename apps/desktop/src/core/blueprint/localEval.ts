@@ -44,6 +44,7 @@ import {
   toVec3,
 } from "../geometry/math";
 import type { Pt } from "../geometry/math";
+import { polyline4Loft } from "../geometry/polyline4Loft";
 import { smoothSectionLoft } from "../geometry/smoothSectionLoft";
 import {
   addEdge,
@@ -4828,7 +4829,22 @@ class BrowserEvaluator {
         return { geometry: { kind: "Geometry", value: built.mesh } };
       }
       case "nurbs.loft": {
-        const curves = this.curveList(node, "curves").filter((c) => c.points.length >= 2);
+        const input = this.curveList(node, "curves");
+        if (this.bool(node, "polyline4_v1")) {
+          const explicit = (id: string) => this.incoming.has(`${node.id}\0${id}`) || id in node.params;
+          const count = (axis: string) => {
+            const samples = axis + "_samples", steps = axis + "_steps";
+            return clampInt(this.int(node, explicit(samples) || !explicit(steps) ? samples : steps), 1, 128);
+          };
+          try {
+            const mesh = polyline4Loft(input, count("u"), count("v"));
+            return { geometry: { kind: "Geometry", value: mesh } };
+          } catch (error) {
+            this.diagnose(node.id, "warning", "nurbs.loft polyline4_v1: " + String(error));
+            return { geometry: emptyGeometryPin() };
+          }
+        }
+        const curves = input.filter(c => c.points.length >= 2);
         if (curves.length < 2) {
           this.diagnose(node.id, "warning", "nurbs.loft: at least two non-empty curves are required.");
           return { geometry: emptyGeometryPin() };

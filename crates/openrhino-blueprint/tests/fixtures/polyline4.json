@@ -1,0 +1,20 @@
+{
+  "name": "Four aligned diamonds", "version": "1.0", "description": "U linear, V cubic",
+  "nodes": [
+    {"id":"L","kind":"nurbs.loft","position":[0,0],"params":{
+      "curves":{"kind":"CurveList","value":[
+        {"kind":"Polyline","closed":true,"points":[{"x":7,"y":0,"z":0},{"x":0,"y":7,"z":0},{"x":-7,"y":0,"z":0},{"x":0,"y":-7,"z":0}]},
+        {"kind":"Polyline","closed":true,"points":[{"x":13.5,"y":0,"z":12},{"x":0.5,"y":13,"z":12},{"x":-12.5,"y":0,"z":12},{"x":0.5,"y":-13,"z":12}]},
+        {"kind":"Polyline","closed":true,"points":[{"x":9,"y":0,"z":32},{"x":1,"y":8,"z":32},{"x":-7,"y":0,"z":32},{"x":1,"y":-8,"z":32}]},
+        {"kind":"Polyline","closed":true,"points":[{"x":13.5,"y":0,"z":55},{"x":1.5,"y":12,"z":55},{"x":-10.5,"y":0,"z":55},{"x":1.5,"y":-12,"z":55}]}
+      ]},
+      "u_steps":{"kind":"Int","value":4},
+      "v_steps":{"kind":"Int","value":3},
+      "u_samples":{"kind":"Int","value":8},
+      "v_samples":{"kind":"Int","value":6},
+      "polyline4_v1":{"kind":"Bool","value":true}
+    }},
+    {"id":"out","kind":"output.viewport","position":[400,0],"params":{}}
+  ],
+  "wires":[{"id":"w","from_node":"L","from_pin":"geometry","to_node":"out","to_pin":"geometry"}]
+}

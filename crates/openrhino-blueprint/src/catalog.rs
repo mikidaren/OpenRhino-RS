@@ -980,13 +980,14 @@ pub fn node_catalog() -> Vec<NodeSpec> {
             "NURBS Loft",
             Solid,
             true,
-            "Pure node lifting a curve list to NurbsCurves and lofting through them (NurbsSurface::loft), tessellated at u_steps x v_steps or u_samples x v_samples (explicit samples win; smooth defaults 28 x 20) and emitting the exact single-face B-Rep alongside.",
+            "Native loft: tessellated mesh and single-face B-Rep. Explicit samples override steps. polyline4_v1 restricts inputs to four aligned horizontal convex closed polylines (translation and uniform scale only, up to 2:1) for Web mesh compatibility.",
             vec![
                 input("curves", CurveList, empty_curve_list()),
                 input("u_steps", Int, i(24)),
                 input("v_steps", Int, i(16)),
                 input("u_samples", Int, i(28)),
                 input("v_samples", Int, i(20)),
+                input("polyline4_v1", Bool, b(false)),
             ],
             vec![
                 output("geometry", Geometry, empty_geometry()),
