@@ -1,5 +1,7 @@
 import { polarTransforms } from "../rhino/polarCopies";
-import { applyInteractivePoint, computeInteractivePreview, startInteractiveSession } from "../rhino/interactive";
+import { standaloneTargets } from "./standaloneTargets";
+import { includesCurveTargets } from "../rhino/translateCurves";
+import { applyInteractiveTextInput, applyInteractivePoint, computeInteractivePreview, startInteractiveSession } from "../rhino/interactive";
 import { expect, it } from "vitest";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 import type { SubDCage } from "../core/geometry/subd";
@@ -66,4 +68,41 @@ it("uses the same non-origin pivot for preview, mesh, authored cage and line",()
   expect(result.addedCurves[0].points[0].x).toBeCloseTo(3);
   expect(result.addedCurves[0].points[0].y).toBeCloseTo(-1);
   expect({mesh,cage,curve}).toEqual(sources);
+});
+
+it("ArrayLinear previews the same mixed, signed steps as explicit copy staging",()=>{
+  const session=startInteractiveSession("ArrayLinear",{Items:"3"},["m","c"]);
+  const picked=applyInteractivePoint(session,[3,4,5],"Default",[mesh]).session!;
+  const preview=computeInteractivePreview(picked,[1,4,9],[mesh],[curve]);
+  const result=stageLegacyArray(resolveCommandInput("ArrayLinear Count=3 Step=-2,0,4")!.options,
+    [mesh],[curve],new Map([["m",cage]]),{},new Set(["m","c"]));
+  if(!result.ok) throw Error(result.error);
+  expect(preview.curves.map(c=>c.points)).toEqual(result.addedCurves.map(c=>c.points));
+  expect(preview.meshes.map(m=>m.positions)).toEqual(result.addedMeshes.map(m=>m.positions));
+});
+
+it("never stages a partial or redirected selection or a linked owner",()=>{
+  const ids=["m","c"];
+  const check=(selected=ids, editable=ids, blocks=new Map<string,string>(), history=new Map<string,string>(), previews:{id:string}[]=[]) =>
+    standaloneTargets(ids, selected, editable, blocks, history, previews);
+  expect(check(["c","m"])).toBe(true);
+  expect(check(["m","other"])).toBe(false);
+  expect(check(ids,["m"])).toBe(false);
+  expect(check(ids,["m","m"])).toBe(false);
+  expect(check(ids,ids,new Map([["c","owner"]]))).toBe(false);
+  for(const link of [["m","other"],["other","c"]] as [string,string][])
+    expect(check(ids,ids,new Map(),new Map([link]))).toBe(false);
+  expect(check(ids,ids,new Map(),new Map(),[{id:"m"}])).toBe(false);
+  expect(standaloneTargets(ids,ids,ids,new Map(),new Map(),[],[{ids:["m","elsewhere"]}])).toBe(false);
+});
+
+it("ArrayLinear accepts curves, rejects invalid Items and bounds large previews",()=>{
+  expect(includesCurveTargets("ArrayLinear")).toBe(true);
+  const session=startInteractiveSession("ArrayLinear",{Items:"3"},["m","c"]);
+  const input=(text:string)=>applyInteractiveTextInput(session,text,[0,0,0],"Default",[mesh]).session!;
+  for(const text of ["1","3.5","Count=1001","Items=bad"]) expect(input(text).options.Items).toBe("3");
+  const picked=applyInteractivePoint(input("Count=1000"),[0,0,0],"Default",[mesh]).session!;
+  const preview=computeInteractivePreview(picked,[1,0,0],[mesh],[curve]);
+  expect(preview.meshes.length+preview.curves.length).toBeLessThanOrEqual(512);
+  expect(preview.curves[preview.curves.length-1]!.points[0].x).toBe(999);
 });

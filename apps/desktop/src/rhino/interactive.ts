@@ -1055,11 +1055,19 @@ export function computeInteractivePreview(
     case "ArrayLinear": {
       if (!p0) break;
       const count = arrayLinearCount(session); const step = sub(cursor, p0);
-      for (let k = 1; k < count; k += 1) {
-        for (const m of targetMeshes(session, allMeshes)) out.meshes.push(previewGhostMesh(transformMeshLocal(m, { translate: [step[0] * k, step[1] * k, step[2] * k] })));
+      const targets = targetMeshes(session, allMeshes);
+      const ids = new Set(session.selectedTargetIds);
+      const curves = allCurves.filter(c => c.id && ids.has(c.id));
+      const points = targets.reduce((n,m) => n+m.positions.length+m.edges.length,0) + curves.reduce((n,c) => n+c.points.length,0);
+      const limit = Math.floor(Math.min(count-1, 512 / Math.max(1,targets.length+curves.length), 200000 / Math.max(1,points)));
+      for (let i = 1; i <= limit; i++) {
+        const k = Math.round(i * (count-1) / limit);
+        const translate: Pt = [step[0]*k, step[1]*k, step[2]*k];
+        for (const m of targets) out.meshes.push(previewGhostMesh(transformMeshLocal(m, { translate })));
+        for (const c of curves) out.curves.push(translateCurve(c,translate));
       }
       guide(p0, cursor);
-      labelAt(`ArrayLinear x${count} - step ${fmt(dist(p0, cursor))}`, cursor);
+      labelAt(`ArrayLinear x${count} - step ${fmt(dist(p0, cursor))}${limit<count-1 ? " (limited preview)" : ""}`, cursor);
       break;
     }
     case "ArrayPolar": {
@@ -1194,11 +1202,16 @@ export function applyInteractiveTextInput(
     }
   }
 
-  if (cmd === "ArrayLinear" && session.pickedPoints.length === 0 && NUM_RE.test(text)) {
-    const value = Number.parseFloat(text);
-    if (Number.isFinite(value) && value >= 1) {
-      const next = cloneSession(session); next.options.Items = String(Math.round(value));
-      return continueOut(next, { logMessage: `Items=${Math.round(value)}` });
+  if (cmd === "ArrayLinear") {
+    const named = /^(items|count)\s*=\s*(.*)$/i.exec(text);
+    if (named || (!session.pickedPoints.length && NUM_RE.test(text))) {
+      const raw = named?.[2] ?? text;
+      const value = Number(raw);
+      const next = cloneSession(session);
+      if (!NUM_RE.test(raw) || !Number.isInteger(value) || value < 2 || value > 1000)
+        return continueOut(next, { logMessage: "ArrayLinear: enter a whole count from 2 to 1000." });
+      next.options.Items = String(value);
+      return continueOut(next, { logMessage: `Items=${value}` });
     }
   }
 
