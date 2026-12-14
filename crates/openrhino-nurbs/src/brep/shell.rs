@@ -39,7 +39,9 @@ pub(super) fn check(faces: &[BrepFace], tol: f64) -> ShellCheck {
     if !tol.is_finite() || tol <= 0.0 || faces.len() > 512 {
         return unknown(0, "invalid tolerance or shell exceeds convex check budget");
     }
-    if let Some(volume) = super::profile::certified_volume(faces, tol) {
+    if let Some(volume) = super::profile::certified_volume(faces, tol)
+        .or_else(|| super::profile::pierced::certified_volume(faces, tol))
+    {
         return Valid { volume };
     }
     let mut points: Vec<Vec3> = Vec::new();

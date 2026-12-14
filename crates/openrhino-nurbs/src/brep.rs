@@ -901,6 +901,11 @@ fn ear_clip_impl(polygon: &[[f64; 2]], strict: bool) -> Vec<[usize; 3]> {
                     continue;
                 }
                 let p = polygon[index];
+                // A zero-width hole bridge visits each endpoint twice.
+                // Do not let the duplicate vertex block its own ear.
+                if strict && (p == a || p == b || p == c) {
+                    continue;
+                }
                 let inside = if strict {
                     uv_cross(a, b, p) >= -1e-14
                         && uv_cross(b, c, p) >= -1e-14
