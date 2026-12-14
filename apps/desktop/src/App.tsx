@@ -11886,7 +11886,17 @@ export default function App() {
 
       if (inField || e.altKey) return;
 
-      if ((code === "Tab" || key === "Tab") && subdCagesRef.current.size > 0) {
+      // Let native controls and focusable ARIA widgets activate or move focus.
+      // Do not preventDefault: e.g. Space clicks a button on keyup. Keep
+      // viewport typing, Esc, function keys and modifier shortcuts independent.
+      const isTab = code === "Tab" || key === "Tab";
+      if ((isEnter || isSpace || isTab) && target?.closest?.(
+        'button, a[href], summary, [role="button"], [role="link"], [role="switch"], [role="tab"], ' +
+        '[role="checkbox"], [role="radio"], [role="option"], [role="slider"], [role="combobox"], ' +
+        '[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]'
+      )) return;
+
+      if (isTab && subdCagesRef.current.size > 0) {
         e.preventDefault();
         void a.executeRaw("SubDTab");
         return;
