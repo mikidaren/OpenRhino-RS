@@ -297,6 +297,7 @@ import { updateMeshIds } from "./viewport/selectionGesture";
 import { SubDRegionSession } from "./app/subdRegionSession";
 import { blockMemberIndex } from "./core/projectRelations";
 import { invertSubObjects } from "./app/invertSubObjects";
+import type { GuardedEdgePick } from "./app/rhino/guardedEdgePick";
 import { SubDChainSession } from "./app/subdChainSession";
 import { dxfLayerScope } from "./app/dxfLayerScope";
 import { dxfScope, selectedOption } from "./app/dxfScope";
@@ -621,7 +622,7 @@ export default function App() {
   const nativeSubDSelectionRef = useRef<SubObjectSelection[]>([]);
   const [softCreasePreview,setSoftCreasePreview] = useState<TriMeshData[] | null>(null);
   const softCreaseAbort = useRef<AbortController | null>(null);
-  const chainRef = useRef<SubDChainSession | SubDRegionSession | null>(null);
+  const chainRef = useRef<SubDChainSession | SubDRegionSession | GuardedEdgePick | null>(null);
   const subDPostSelectRef = useRef<ParsedCommand | null>(null);
   const syncNativeSubDSelection = useCallback((items:SubObjectSelection[])=>{
     nativeSubDSelectionRef.current=items;setNativeSubDSelection(items);
@@ -2759,6 +2760,16 @@ export default function App() {
   const finishChain = useCallback((stage:"accept"|"cancel") => {
     const session = chainRef.current;
     if (!session) return false;
+    if ("accept" in session) {
+      const intact=nativeSubDSelectionRef.current===session.items;
+      chainRef.current=null;
+      setSubDPostSelectKind(null);
+      syncNativeSubDSelection([]);
+      if(stage==="cancel" || !intact) log("info",lang==="zh-CN"?"保护移边已取消。":"Guarded move cancelled.");
+      else try { session.accept(); }
+      catch(error) { log("error","MoveSubDGuarded: "+(error instanceof Error ? error.message : String(error))); }
+      return true;
+    }
     const items = session.selection(stage,liveChainCage);
     chainRef.current=null;
     syncNativeSubDSelection(items);
@@ -2768,10 +2779,24 @@ export default function App() {
       subDPostSelectRef.current ? "Selection accepted. Enter to continue the "+session.kind+" command." :
       "Selected SubD "+session.kind+"s: " + items.filter(p=>p.kind===session.kind).length);
     return true;
-  },[liveChainCage,log,syncNativeSubDSelection]);
+  },[lang,liveChainCage,log,syncNativeSubDSelection]);
   const handleSelectSubObject = useCallback(
     (sub: SubObjectSelection | null, subtract = false, ctrl = false) => {
       const chain = chainRef.current;
+      if (chain && "accept" in chain) {
+        if(chain.cage!==liveChainCage(chain.id) || chain.items!==nativeSubDSelectionRef.current) {
+          finishChain("cancel"); return;
+        }
+        try {
+          if(subtract && sub?.meshId===chain.id) chain.back(); else chain.pick(sub);
+          syncNativeSubDSelection(chain.items);
+          log("info",chain.prompt);
+        } catch(error) {
+          finishChain("cancel");
+          log("error","MoveSubDGuarded: "+(error instanceof Error ? error.message : String(error)));
+        }
+        return;
+      }
       if (chain instanceof SubDRegionSession) {
         if (sub?.controlComponent?.kind!=="face") return;
         const error = chain.pick(sub,liveChainCage);
@@ -2812,7 +2837,7 @@ export default function App() {
         `Sub-object selected: ${kindLabel} (Area ${fmt2(sub.area)} m²) — drag Gumball normal or run PushPull / Inset / Delete.`,
       );
     },
-    [log, syncNativeSubDSelection, liveChainCage],
+    [log, syncNativeSubDSelection, liveChainCage, finishChain],
   );
 
   const handleCapturedImage = useCallback(
@@ -4708,25 +4733,42 @@ export default function App() {
         const zh=lang==="zh-CN", units=rhinoOptionsRef.current.units;
         const request=selectedMeshIdsRef.current.length===1 ? captureMeshTargets(readMeshScope()) : null;
         const source=request?.picked[0], cage=source && liveChainCage(source.id);
-        if (!request || !source || !cage) {
-          log("error",zh ? "MoveSubDGuarded：请只选一个可编辑的独立 SubD 整体。零基示例：Edge=284:303 Protect=304..322 Delta=0,0,450mm CheckOnly=Yes" : parsed.spec.prompt);
+        if (!request || !source || !cage || subDPostSelectRef.current) {
+          log("error",zh ? "MoveSubDGuarded：只选一个独立 SubD 整体。输入 MoveSubDGuarded Delta=0,0,450mm，再点移边和保护边。" : parsed.spec.prompt);
           return;
         }
         try {
-          const {moveSubDGuarded}=await import("./app/rhino/moveSubDGuarded");
-          if (!request.matches(readMeshScope()) || cage!==liveChainCage(source.id) || units!==rhinoOptionsRef.current.units)
-            throw Error(zh ? "场景或选择已改变，请重新选择。" : "Document or selection changed. Select again.");
-          const {next,max,tolerance,samples}=moveSubDGuarded(parsed.rawArgs,cage,source,units,zh);
-          if (next) {
-            const cages=new Map(subdCagesRef.current);
-            cages.set(source.id,next.cage);
-            commit({sceneMeshes:sceneMeshesRef.current.map(m=>m===source ? next.mesh : m),subdCages:[...cages]});
+          const picking=!/\b(?:edge|protect)\s*=/i.test(parsed.rawArgs);
+          const [{moveSubDGuarded},picker]=await Promise.all([
+            import("./app/rhino/moveSubDGuarded"),
+            picking ? import("./app/rhino/guardedEdgePick") : undefined,
+          ]);
+          const apply=(raw:string)=>{
+            if (!request.matches(readMeshScope()) || cage!==liveChainCage(source.id) || units!==rhinoOptionsRef.current.units)
+              throw Error(zh ? "场景或选择已改变，请重新选择。" : "Document or selection changed. Select again.");
+            const {next,max,tolerance,samples}=moveSubDGuarded(raw,cage,source,units,zh);
+            if (next) {
+              const cages=new Map(subdCagesRef.current);
+              cages.set(source.id,next.cage);
+              commit({sceneMeshes:sceneMeshesRef.current.map(m=>m===source ? next.mesh : m),subdCages:[...cages]});
+            }
+            const d=formatMeasurement(max,1,units), limit=formatMeasurement(tolerance,1,units);
+            const status=next ? (zh?"已移动":"moved") : max>tolerance ? (zh?"超差，未移动":"over tolerance, not moved") : (zh?"仅检查，未移动":"check only, not moved");
+            log(next ? "result" : "info","MoveSubDGuarded: "+status+(zh
+              ? `。保护边 ${samples} 个显示样点，最大偏差 ${d}，容差 ${limit}。原幕墙和分缝为独立快照，不自动更新。`
+              : `. ${samples} display samples, max drift ${d}, tolerance ${limit}. Existing curtain and seam snapshots do not update.`));
+          };
+          if (!picker) apply(parsed.rawArgs);
+          else {
+            if (chainRef.current || subDPostSelectRef.current || !request.matches(readMeshScope()) ||
+                cage!==liveChainCage(source.id) || units!==rhinoOptionsRef.current.units)
+              throw Error(zh?"场景或选择已改变，请重新选择。":"Document or selection changed. Select again.");
+            const session=new picker.GuardedEdgePick(source.id,cage,parsed.rawArgs,units,zh,apply);
+            chainRef.current=session;
+            syncNativeSubDSelection(session.items);
+            setSubDPostSelectKind("edge");
+            log("info", session.prompt);
           }
-          const d=formatMeasurement(max,1,units), limit=formatMeasurement(tolerance,1,units);
-          const status=next ? (zh?"已移动":"moved") : max>tolerance ? (zh?"超差，未移动":"over tolerance, not moved") : (zh?"仅检查，未移动":"check only, not moved");
-          log(next ? "result" : "info","MoveSubDGuarded: "+status+(zh
-            ? `。保护边 ${samples} 个显示样点，最大偏差 ${d}，容差 ${limit}。原幕墙和分缝为独立快照，不自动更新。`
-            : `. ${samples} display samples, max drift ${d}, tolerance ${limit}. Existing curtain and seam snapshots do not update.`));
         } catch(error) {
           log("error","MoveSubDGuarded: "+(error instanceof Error ? error.message : String(error)));
         }
@@ -11517,6 +11559,14 @@ export default function App() {
   }, [activePrompt, cancelInteractiveSession, cancelPrompt, closeMmb, layoutOpen, mmbOpen, namedViewsOpen, optionsOpen, shortcutsOpen, finishChain, stopSubDPostSelect, syncNativeSubDSelection]);
 
   const handleDeleteSmart = useCallback(() => {
+    const chain=chainRef.current;
+    if(chain && "accept" in chain){
+      if(chain.items!==nativeSubDSelectionRef.current || liveChainCage(chain.id)!==chain.cage) { finishChain("cancel"); return; }
+      chain.back();
+      syncNativeSubDSelection(chain.items);
+      log("info",chain.prompt);
+      return;
+    }
     if (blueprintFocusRef.current && selectedNodeId) {
       pushHistory();
       const g = graphRef.current;
@@ -11531,7 +11581,7 @@ export default function App() {
       return;
     }
     void executeRaw("Delete");
-  }, [changeGraph, executeRaw, log, pushHistory, selectedNodeId]);
+  }, [changeGraph, executeRaw, log, pushHistory, selectedNodeId, syncNativeSubDSelection, liveChainCage, finishChain]);
 
   /* Keep the one-shot keyboard listener pointed at the latest closures. */
   actionsRef.current = {
@@ -11816,9 +11866,10 @@ export default function App() {
     [aids, osnapFilters],
   );
 
+  const pickingGuard=!!chainRef.current && "accept" in chainRef.current;
   const viewportAids = useMemo(
-    () => edgeFilter.session || revolveUI.active || knifeUI.active || loft.active || matchUI.active ? { ...aidsWithOsnap, gumball: false } : aidsWithOsnap,
-    [edgeFilter.session, revolveUI.active, knifeUI.active, loft.active, matchUI.active, aidsWithOsnap],
+    () => pickingGuard || edgeFilter.session || revolveUI.active || knifeUI.active || loft.active || matchUI.active ? { ...aidsWithOsnap, gumball: false } : aidsWithOsnap,
+    [pickingGuard, edgeFilter.session, revolveUI.active, knifeUI.active, loft.active, matchUI.active, aidsWithOsnap],
   );
 
   /* Live rubber-band preview for the active interactive session. */
