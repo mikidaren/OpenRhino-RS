@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { meshElevation, selectionElevation } from "../ai/selectedElevation";
+import { measurementHint, meshElevation, selectionElevation } from "../ai/selectedElevation";
 
 const positions: [number, number, number][] = [[0,0,-3],[1,0,8.25],[0,1,0],[0,0,99]];
 
@@ -24,4 +24,12 @@ it("reports the overall span across gaps, never a subtotal for invalid selection
   expect(selectionElevation([lower, { positions, indices: [] }])).toBeNull();
   expect(selectionElevation(Array(33).fill(lower))).toBeNull();
   expect(selectionElevation([])).toBeNull();
+});
+
+it("explains mixed selections before limits and avoids suggesting partial totals", () => {
+  expect(measurementHint(33, 2, true)).toContain("33 个网格和 2 条曲线");
+  expect(measurementHint(0, 2, false)).toContain("Holes are not deducted");
+  expect(measurementHint(33, 0, false)).toContain("at most 32");
+  expect(measurementHint(32, 0, true)).toBeNull();
+  expect(measurementHint(0, 1, true)).toBeNull();
 });

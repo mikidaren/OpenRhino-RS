@@ -30,3 +30,17 @@ export function selectionElevation(meshes: readonly Pick<TriMeshData, "positions
   const height = top - bottom;
   return Number.isFinite(height) ? { bottom, top, height, count: meshes.length } : null;
 }
+
+// Use raw selection counts, never a rendered subset of the selection.
+export function measurementHint(meshes: number, curves: number, zh: boolean) {
+  if (meshes && curves) return zh
+    ? `混选了 ${meshes} 个网格和 ${curves} 条曲线。只选网格查整体标高，或单选水平闭合折线查面积。`
+    : `Mixed selection (meshes: ${meshes}, curves: ${curves}). Select only meshes for Z bounds or one horizontal closed polyline for area.`;
+  if (curves > 1) return zh
+    ? `已选 ${curves} 条曲线。请单选一条水平闭合折线查面积，不自动扣除内圈。`
+    : `${curves} curves selected. Select one horizontal closed polyline for area. Holes are not deducted.`;
+  if (meshes > MAX_ELEVATION_MESHES) return zh
+    ? `已选 ${meshes} 个网格，未计算整体标高。请分批选择，每批最多 ${MAX_ELEVATION_MESHES} 个。`
+    : `${meshes} meshes selected. No Z bounds calculated. Select at most ${MAX_ELEVATION_MESHES} per batch.`;
+  return null;
+}

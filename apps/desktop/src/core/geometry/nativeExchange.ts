@@ -122,7 +122,13 @@ export function planNative3dm(api:Native3dmAPI, bytes:Uint8Array):Native3dmPlan 
                 return point;
               }));
               const indices:number[]=[];
-              owned(g.faces(),f=>{consume(f.count);for(let j=0;j<f.count;j++)indices.push(...triangles(p,f.get(j)))});
+              owned(g.faces(),f=>{
+                const count=consume(f.count);
+                for(let j=0;j<count;j++){
+                  try { indices.push(...triangles(p,f.get(j))) }
+                  catch(e){ throw Error("face index "+j+": "+(e instanceof Error?e.message:String(e))) }
+                }
+              });
               if(!indices.length)throw Error("Empty mesh");
               candidate.meshes.push({...takeValidatedMesh(name,layer,p,indices),id});
             }else{
@@ -149,9 +155,11 @@ export function planNative3dm(api:Native3dmAPI, bytes:Uint8Array):Native3dmPlan 
 export function readCompleteNative3dm(api:Native3dmAPI, bytes:Uint8Array) {
   const plan=planNative3dm(api,bytes);
   if(plan.status!=="complete"){
-    const types=[...new Set(plan.skipped.map(o=>o.type))];
-    if(!types.length)throw Error("No editable geometry");
-    throw Error("Unsupported objects: "+types.slice(0,5).join(", ")+": "+plan.skipped[0].reason);
+    if(!plan.skipped.length)throw Error("No editable geometry");
+    const details=plan.skipped.slice(0,5).map(({index,type,reason})=>
+      `#${index+1} ${type}: ${reason}`);
+    const more=plan.skipped.length-details.length;
+    throw Error("Unsupported objects: "+details.join("; ")+(more?`; +${more} more`:""));
   }
   return plan;
 }

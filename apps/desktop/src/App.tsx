@@ -12809,6 +12809,7 @@ export default function App() {
               !subdCagesRef.current.has(m.id) && !blockInstancesRef.current.some(b => b.objectIds.includes(m.id)))
             ? selectedRender : undefined}
           prepareMove={prepareAiMove}
+          measurementCounts={{ meshes: selectedMeshIds.length, curves: selectedCurveIds.length }}
           selectedCount={selectedRender.length + selectedCurveIds.length}
         />
       </DeferredPanel>

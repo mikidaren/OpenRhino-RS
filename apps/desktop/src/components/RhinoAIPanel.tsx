@@ -1,4 +1,4 @@
-import { selectionElevation } from "../ai/selectedElevation";
+import { measurementHint, selectionElevation } from "../ai/selectedElevation";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 import { measureOutline } from "../ai/selectedOutline";
 import { asksToMove, moveHelp, moveHelpFor } from "../ai/selectedMove";
@@ -59,6 +59,7 @@ export interface RhinoAIPanelProps {
   promptSignal?: RhinoAIPromptSignal | null;
   /** Current Rhino selection size, used by local Plan shortcuts. */
   selectedCount?: number;
+  measurementCounts?: { meshes: number; curves: number };
   elevationMeshes?: readonly TriMeshData[];
   selectedOutline?: CurveData;
 }
@@ -741,6 +742,7 @@ export function RhinoAIPanel({
   language = "en",
   promptSignal = null,
   selectedCount = 0,
+  measurementCounts,
   elevationMeshes,
   selectedOutline,
   prepareMove,
@@ -784,6 +786,7 @@ export function RhinoAIPanel({
   });
   const canGeneratePlan = prompt.trim().length > 0;
 
+  const hint = measurementCounts && measurementHint(measurementCounts.meshes, measurementCounts.curves, zh);
   const bounds = useMemo(() => open && elevationMeshes ? selectionElevation(elevationMeshes) : null, [open, elevationMeshes]);
   const outline = useMemo(() => open && selectedOutline ? measureOutline(selectedOutline) : null, [open, selectedOutline]);
   const allSkills = useMemo(() => [...BUILTIN_TOMO_SKILLS, ...customSkills], [customSkills]);
@@ -1310,7 +1313,9 @@ export function RhinoAIPanel({
                     : "Committed mesh world Z bounds only. No grade or FAR inferred."}</div>
                 </div>
               )}
-              {selectedOutline ? (
+              {hint ? (
+                <div style={{ fontSize: 12, color: "#bfe3ff" }}>{hint}</div>
+              ) : selectedOutline ? (
                 <div style={{ fontSize: 12, color: "#bfe3ff" }}>
                   <div style={sectionTitleStyle}>{zh ? "轮廓核查 · 本地只读" : "Outline · Local read-only"}</div>
                   {outline ? (

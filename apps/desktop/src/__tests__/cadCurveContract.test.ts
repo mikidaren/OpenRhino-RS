@@ -25,3 +25,12 @@ it("publishes DXF curve points as real viewport Vec3 values in metres", () => {
     expect([p.x,p.y,p.z].every(Number.isFinite)).toBe(true);
   }
 });
+
+it.each([[8, 1_000_000], [9, 1_000]])("imports a one-inch detail in INSUNITS %i at 25.4 mm", (units, length) => {
+  const detail = [
+    0,"SECTION",2,"HEADER",9,"$INSUNITS",70,units,0,"ENDSEC",0,"SECTION",2,"ENTITIES",
+    0,"LINE",8,"DETAIL",10,0,20,0,11,length,21,0,0,"ENDSEC",0,"EOF","",
+  ].join("\n");
+  const { curves } = cadDocumentToScene(parseDxfText(detail));
+  expect(curves[0].points[1].x).toBeCloseTo(0.0254, 12);
+});

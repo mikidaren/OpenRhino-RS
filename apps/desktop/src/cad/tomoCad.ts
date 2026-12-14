@@ -223,8 +223,8 @@ const INSUNITS_METERS: Record<number, number> = {
   5: 0.01, // centimeters
   6: 1, // meters
   7: 1000, // kilometers
-  8: 0.0000254, // microinches
-  9: 0.000254, // mils
+  8: 2.54e-8, // microinches
+  9: 2.54e-5, // mils
   10: 0.9144, // yards
   11: 1e-10, // angstroms
   12: 1e-9, // nanometers
