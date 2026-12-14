@@ -5,17 +5,22 @@ export const profileHelp = "ExactExtrude 3 (m): select one unlocked, closed XY p
 
 /** Read only authored vertices. Closure may be explicit or conveyed by the
  * closed flag. No arc sampling, Z projection, welding or polygon repairs. */
-export function profileRequest(curve: CurveData | undefined, height: number, shellId: string): ProfilePrismRequest {
+export function profileRing(curve: CurveData | undefined, height: number, help = profileHelp) {
   if (!curve?.id || curve.bakeSource || curve.kind !== "Polyline" || !curve.closed ||
       !(height > 0) || !Number.isFinite(height) || curve.points.length < 3 || curve.points.length > 129)
-    throw Error(profileHelp);
+    throw Error(help);
   const ring = curve.points.map(({x,y,z}): [number,number] => {
-    if (z !== 0 || !Number.isFinite(x) || !Number.isFinite(y)) throw Error(profileHelp);
+    if (z !== 0 || !Number.isFinite(x) || !Number.isFinite(y)) throw Error(help);
     return [x,y];
   });
   const last = ring[ring.length - 1]!;
   if (ring[0]![0] === last[0] && ring[0]![1] === last[1]) ring.pop();
-  if (ring.length < 3 || ring.length > 128) throw Error(profileHelp);
+  if (ring.length < 3 || ring.length > 128) throw Error(help);
+  return ring;
+}
+
+export function profileRequest(curve: CurveData | undefined, height: number, shellId: string): ProfilePrismRequest {
+  const ring=profileRing(curve,height);
   return { version:3, unit:"m", op:"createProfile", shellId, ring, height };
 }
 
