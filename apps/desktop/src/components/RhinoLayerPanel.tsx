@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { CSSProperties, FormEvent, KeyboardEvent } from "react";
 import type { AppLanguage } from "../i18n/index";
 import type { SavedLayerState } from "../rhino/layerStates";
@@ -180,6 +181,24 @@ export function RhinoLayerPanel({
         : layers,
     [layers, queryNorm],
   );
+
+  const [menu, setMenu] = useState<{ name: string; x: number; y: number; row: HTMLElement } | null>(null);
+  const target = menu && filtered.find(layer => layer.name === menu.name);
+  const popup = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const el = popup.current;
+    if (!el) { setMenu(null); return; }
+    const place = () => {
+      el.style.left = Math.max(4, Math.min(menu.x, window.innerWidth - el.offsetWidth - 4)) + "px";
+      el.style.top = Math.max(4, Math.min(menu.y, window.innerHeight - el.offsetHeight - 4)) + "px";
+      el.style.visibility = "visible";
+    };
+    place();
+    (el.querySelector<HTMLButtonElement>("button:enabled") ?? el).focus();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [menu, !!target]);
 
   const totalObjects = useMemo(
     () => layers.reduce((sum, l) => sum + (objectCounts[l.name] ?? 0), 0),
@@ -641,6 +660,12 @@ export function RhinoLayerPanel({
               key={layer.name}
               role="row"
               aria-selected={isActive}
+              onContextMenu={e => {
+                if ((e.target as HTMLElement).closest('input[type="color"]')) return;
+                e.preventDefault();
+                e.stopPropagation();
+                setMenu({ name: layer.name, x: e.clientX, y: e.clientY, row: e.currentTarget });
+              }}
               style={{
                 ...layerGrid,
                 minHeight: 24,
@@ -892,6 +917,43 @@ export function RhinoLayerPanel({
           </div>
         )}
       </div>
+
+      {menu && target && createPortal(
+        <div style={{ position: "fixed", inset: 0, zIndex: 10000 }}
+          onPointerDown={e => { if (e.target === e.currentTarget) setMenu(null); }}
+          onContextMenu={e => { e.preventDefault(); e.stopPropagation(); setMenu(null); }}>
+          <div ref={popup} role="menu" aria-label={target.name} tabIndex={-1}
+            style={{ position: "fixed", visibility: "hidden", width: "min(210px, 94vw)", padding: 4, boxSizing: "border-box",
+              background: "#202733", color: "#e6edf5", border: "1px solid #435069", borderRadius: 6,
+              boxShadow: "0 6px 18px #0006", display: "grid", gap: 3 }}
+            onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setMenu(null); }}
+            onKeyDown={e => {
+              e.stopPropagation();
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setMenu(null);
+                menu.row.querySelector<HTMLButtonElement>("button")?.focus();
+              } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+                e.preventDefault();
+                const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"));
+                const i = items.indexOf(e.target as HTMLButtonElement);
+                if (items.length) items[(i + (e.key === "ArrowUp" ? -1 : 1) + items.length) % items.length].focus();
+              }
+            }}>
+            <strong style={{ padding: "3px 6px", fontSize: 12, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>{target.name}</strong>
+            <button type="button" role="menuitem" className="vp-title-menu__item"
+              disabled={!onSelectLayerObjects || !target.visible || target.locked || !objectCounts[target.name]}
+              onClick={() => { setMenu(null); onSelectLayerObjects?.(target.name); }}>
+              {zh ? "选择本层可选对象" : "Select objects on layer"}
+            </button>
+            <button type="button" role="menuitem" className="vp-title-menu__item"
+              disabled={target.name === activeLayer || !target.visible || target.locked}
+              onClick={() => { setMenu(null); onSelectActiveLayer(target.name); }}>
+              {zh ? "设为当前图层" : "Set current layer"}
+            </button>
+          </div>
+        </div>, document.body,
+      )}
 
       {/* ── Footer summary ─────────────────────────────────────────── */}
       <div

@@ -1,3 +1,4 @@
+import { stageCurrentLayerMove } from "./app/rhino/currentLayerMove";
 import { drawingInputNotice } from "./ai/drawingIntent";
 import { MAX_ELEVATION_MESHES } from "./ai/selectedElevation";
 import { setLayerMask, trimLayerOwners } from "./app/layerMasks";
@@ -5650,6 +5651,38 @@ export default function App() {
           log: (kind, text) => log(kind, text),
         })
       ) {
+        return;
+      }
+
+      if (name === "ChangeToCurrentLayer") {
+        const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+        const target = activeLayerRef.current;
+        const plan = stageCurrentLayerMove({
+          target, layers:layersRef.current, meshes:sceneMeshesRef.current, curves:sceneCurvesRef.current,
+          meshIds:selectedMeshIdsRef.current, curveIds:selectedCurveIdsRef.current,
+          blockedMeshes:new Set([...hiddenMeshIdsRef.current,...lockedMeshIdsRef.current,...deletedMeshIdsRef.current,
+            ...selectedMeshIdsRef.current.filter(id=>blockObjectMapRef.current.has(id) || subdCagesRef.current.has(id))]),
+          blockedCurves:new Set([...hiddenCurveIdsRef.current,...lockedCurveIdsRef.current,
+            ...selectedCurveIdsRef.current.filter(id=>blockObjectMapRef.current.has(id))]),
+          mixed:!!(parsed.rawArgs.trim() || exactRegistry.current || groupEditCtxRef.current ||
+            interactiveSessionRef.current || subObjectRef.current || nativeSubDSelectionRef.current.length ||
+            selectedLightIdRef.current || selectedAnnotationIdRef.current || selectedClippingSectionIdRef.current),
+        });
+        if (!plan.ok) {
+          const message = plan.reason === "target"
+            ? (zh ? "请先切换到可见、未锁定的当前图层。" : "Make a visible, unlocked layer current first.")
+            : (zh ? "请先选择可编辑的完整普通对象；没有移动任何对象。"
+                  : "Select editable whole ordinary objects first. No objects were moved.");
+          log("error","ChangeToCurrentLayer: "+message);
+          return;
+        }
+        if (!plan.patch) {
+          log("info",zh ? "所选对象已在当前图层。" : "The selected objects are already on the current layer.");
+          return;
+        }
+        commit(plan.patch);
+        log("result",zh ? `已将 ${plan.count} 个对象移至「${target}」，可一次撤销。`
+                        : `Moved ${plan.count} object(s) to “${target}”. Undo restores the batch.`);
         return;
       }
 
