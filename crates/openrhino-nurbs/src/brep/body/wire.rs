@@ -72,6 +72,10 @@ enum Command {
         face_id: String,
         distance: f64,
     },
+    #[cfg(feature = "planar-step-proof")]
+    ExportPlanarStep {
+        body: Value,
+    },
     SplitThickness {
         body: Value,
         z: f64,
@@ -301,6 +305,21 @@ fn execute(input: &str) -> Result<String, Failure> {
             face_id,
             distance,
         } => decode::<BrepBody>(input, body)?.resize_face(&face_id, distance)?,
+        #[cfg(feature = "planar-step-proof")]
+        Command::ExportPlanarStep { body } => {
+            let body: BrepBody = decode(input, body)?;
+            let step = body.planar_step_ap214()?;
+            if step.len() > 1024 * 1024 || !step.is_ascii() {
+                return Err(InvalidBody);
+            }
+            // Read-only result. Never echo the graph, produce a display mesh
+            // or accept a host path via this geometry protocol.
+            return Ok(json!({
+                "protocolVersion": PROTOCOL, "unit": UNIT, "ok": true,
+                "shellId": body.shell_id(), "step": step,
+            })
+            .to_string());
+        }
         Command::SplitThickness {
             body,
             z,

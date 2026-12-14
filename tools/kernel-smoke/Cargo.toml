@@ -7,6 +7,7 @@ edition = "2021"
 publish = false
 
 [features]
+planar-step-proof = ["openrhino-nurbs/planar-step-proof"]
 app = []
 
 [lib]
