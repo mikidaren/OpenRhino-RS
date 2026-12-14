@@ -1,8 +1,8 @@
-# Commercial Licensing, Open-Core & Plugin SDK Exception
+# TOMO3D Commercial Licensing, Open-Core & Plugin SDK Exception
 
 Copyright (c) 2026 mikidaren.
 
-TOMO3D (图谋 / formerly OpenRhino-RS) is the product brand of this repository.
+TOMO3D (图谋) is the brand used for this product and its commercial licensing.
 
 ## Dual Licensing (Core Platform)
 

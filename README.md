@@ -1,6 +1,6 @@
 # TOMO3D（图谋）
 
-轻量化 Rust 建模与 AI 设计工作台。目标是让建筑师用它替代 Rhino，任务书、规划、建筑、景观和施工共用一套模型。
+TOMO3D 是面向建筑师的轻量化 Rust 建模与 AI 设计工作台。目标是让建筑师用它替代 Rhino，任务书、规划、建筑、景观和施工共用一套模型。
 
 **[在线建模](https://mikidaren.github.io/OpenRhino-RS/)** · [更新日志](CHANGELOG.md) · [当前重点](strategy/README.md) · [架构](strategy/architecture.md) · [功能索引](FEATURES.md)
 
@@ -31,7 +31,9 @@ npm run dev
 npm run tauri dev
 ```
 
-### CLI 与 MCP
+### TOMO3D CLI 与 MCP
+
+现有脚本和 MCP 配置无需改名。下方命令仍使用当前的包名和可执行文件名，详见 [Rust 包名迁移计划](docs/RUST-PACKAGE-MIGRATION.md)。
 
 ```powershell
 # Build the CLI (from repo root)
@@ -58,6 +60,8 @@ cargo build -p openrhino-cli --release
 [核心架构](strategy/architecture.md) · [模块索引](ARCHITECTURE.md) · [Grasshopper 对齐](FEATURES.md#gh)
 
 ## License
+
+TOMO3D 商业授权请通过 GitHub 联系 [@mikidaren](https://github.com/mikidaren)。
 
 **Open-Core:** the core platform is licensed under **AGPL-3.0-only**, with a **Commercial Dual License** available, and an **MIT Plugin SDK Exception** for independent plugins.
 
