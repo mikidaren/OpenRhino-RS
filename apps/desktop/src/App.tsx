@@ -7231,8 +7231,8 @@ export default function App() {
           lockFacePlane(source,face,current);
         if (!plane) {
           log("error",rhinoOptionsRef.current.appearance.language === "zh-CN"
-            ? "Polyline OnFace：请先 Ctrl+Shift 选中未锁定的平面四边形，关闭剖切，并使用可写图层。"
-            : "Polyline OnFace: Ctrl+Shift pick an editable planar quad. Turn off clipping and use a writable layer.");
+            ? "Polyline OnFace：请 Ctrl+Shift 选中可编辑的无孔凸平面（2–128 个三角面），关闭剖切并使用可写图层。"
+            : "Polyline OnFace: Ctrl+Shift pick an editable convex planar face without holes (2–128 triangles). Turn off clipping and use a writable layer.");
           return;
         }
         beginInteractiveSession(name, {}, [], null, undefined, plane);
@@ -13155,6 +13155,9 @@ export default function App() {
                   subdCages={subdCagesRef.current}
                   allMeshes={allMeshesRender}
                   subObject={subObjectSelection}
+                  allowFacePolyline={!!subObjectSelection && !interactiveSession && !exactRegistry.current &&
+                    !clippingPlane.enabled && !groupEditCtx && !!pickedFace.current?.current() &&
+                    layers.some(l => l.name === activeLayer && !l.layerHidden && !l.layerLocked)}
                   archPropsMap={archPropsMapComplete}
                   levels={levels}
                   layers={layersForInspector}

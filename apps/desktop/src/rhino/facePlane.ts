@@ -2,24 +2,76 @@ import { addPt, crossPt, dotPt, lengthPt, normalizePt, scalePt, subPt, type Pt }
 import type { SubObjectSelection, TriMeshData } from "../types/blueprint";
 import type { SnapCandidate } from "../viewport/osnap";
 
-// A transient constraint, not a CPlane change or a scene object. Only two
-// oppositely joined triangles forming one strictly convex planar quad qualify.
-// Therefore straight segments (including Close) cannot leave the face.
+// Recover one directed boundary. Exact position keys handle duplicated
+// render seams without closing even a tiny crack. No triangle can overlap
+// another: consistently positive triangles sum to the winding of this one
+// strictly convex cycle, because every interior use cancels its opposite.
+function faceBoundary(source: TriMeshData, face: SubObjectSelection) {
+  const {triangleIndices: ids} = face;
+  if (ids.length < 2 || ids.length > 128) return;
+  const vertices = new Map<string,Pt>();
+  const uses = new Map<string,Set<string>>();
+  for (const id of ids) {
+    if (!Number.isInteger(id) || id < 0 || 3*id+2 >= source.indices.length) return;
+    const points = [0,1,2].map(k=>source.positions[source.indices[3*id+k]]);
+    if (points.some(p=>!p || p.length!==3 || !p.every(Number.isFinite))) return;
+    const [a,b,c] = points;
+    const normal = normalizePt(crossPt(normalizePt(subPt(b,a),[0,0,0]),normalizePt(subPt(c,a),[0,0,0])),[0,0,0]);
+    if (!(dotPt(normal,face.normal) >= 1-1e-9)) return;
+    for (const [i,p] of points.entries()) {
+      const from = p.join(","), to = points[(i+1)%3].join(",");
+      vertices.set(from,p);
+      const out = uses.get(from) ?? new Set<string>();
+      if (out.has(to)) return;
+      out.add(to);
+      uses.set(from,out);
+    }
+  }
+  const next = new Map<string,string>();
+  let seed = "", longest = 0;
+  for (const [from,out] of uses) {
+    for (const to of out) {
+      if (uses.get(to)?.has(from)) continue;
+      if (next.has(from)) return;
+      next.set(from,to);
+      const length = lengthPt(subPt(vertices.get(to)!,vertices.get(from)!));
+      if (ids.length>2 && (length>longest || (length===longest && from<seed))) {
+        longest=length;
+        seed=from;
+      }
+    }
+  }
+  if (ids.length===2) {
+    // Preserve the original quad Ortho basis: after the diagonal
+    // in triangle one, not necessarily the longest boundary edge.
+    const first=[0,1,2].map(k=>source.positions[source.indices[3*ids[0]+k]].join(","));
+    const diagonal=first.findIndex((p,i)=>next.get(p)!==first[(i+1)%3]);
+    if (diagonal<0) return;
+    seed=first[(diagonal+1)%3];
+  }
+  if (!seed || next.size < 3 || ids.length !== 2*vertices.size-next.size-2) return;
+  const corners: Pt[] = [];
+  let key=seed;
+  do {
+    const to=next.get(key);
+    if (!to) return;
+    corners.push(vertices.get(key)!);
+    next.delete(key);
+    key=to;
+  } while (key!==seed);
+  if (next.size) return; // hole or disconnected patch
+  return {corners,vertices:[...vertices.values()]};
+}
+
+// A transient constraint, not a CPlane change or a scene object. Convexity
+// guarantees every straight segment (including Close) stays on the face.
 export function lockFacePlane(source: TriMeshData, face: SubObjectSelection, current: () => boolean) {
-  if (!current() || face.meshId !== source.id || face.controlComponent ||
-      face.kind !== "face" || face.triangleIndices.length !== 2) return;
-  const [a,b] = face.triangleIndices.map(t => source.indices.slice(3*t,3*t+3).map(i => source.positions[i]));
-  if (a.length !== 3 || b.length !== 3 || [...a,...b].some(p => !p || !p.every(Number.isFinite))) return;
-  // Box render seams duplicate vertices. Match actual positions, never a
-  // proximity weld: the picker itself tolerates slightly bent triangles.
-  const i = a.findIndex(p => !b.some(q => same(p,q)));
-  if (i < 0) return;
-  const corners = [a[(i+2)%3],a[i],a[(i+1)%3]];
-  const j = b.findIndex(p => same(p,corners[0]));
-  if (j < 0 || !same(b[(j+1)%3],corners[2])) return;
-  corners.push(b[(j+2)%3]);
+  if (!current() || face.meshId !== source.id || face.controlComponent || face.kind !== "face") return;
+  const boundary = faceBoundary(source,face);
+  if (!boundary) return;
+  const {corners,vertices} = boundary;
   const eps = 64*Number.EPSILON*Math.max(1,...corners.flat().map(Math.abs));
-  const edges = corners.map((p,k) => subPt(corners[(k+1)%4],p));
+  const edges = corners.map((p,k) => subPt(corners[(k+1)%corners.length],p));
   if (edges.some(e => lengthPt(e) <= Math.max(1e-9,eps*1024))) return;
   const u = normalizePt(edges[0]);
   const n = normalizePt(crossPt(u,normalizePt(edges[1])),[0,0,0]);
@@ -30,7 +82,7 @@ export function lockFacePlane(source: TriMeshData, face: SubObjectSelection, cur
     return p.every(Number.isFinite) && Math.abs(dotPt(n,subPt(p,corners[0]))) <= eps &&
       corners.every((c,k) => dotPt(subPt(p,c),inside[k]) >= -eps);
   }
-  if (!corners.every(contains) || edges.some((_,k) => dotPt(edges[(k+1)%4],inside[k]) <= eps)) return;
+  if (!vertices.every(contains) || edges.some((_,k) => dotPt(edges[(k+1)%corners.length],inside[k]) <= eps)) return;
   const snaps: SnapCandidate[] = corners.flatMap((point,k) => [
     { kind:"End",point }, { kind:"Mid",point:addPt(point,scalePt(edges[k],0.5)) },
   ]);
@@ -65,5 +117,4 @@ export function lockFacePlane(source: TriMeshData, face: SubObjectSelection, cur
   return { source,face,current,contains,intersect,snaps,fourthCorner,eps };
 }
 
-function same(a: Pt,b: Pt) { return a.every((x,k) => x === b[k]); }
 export type FacePlane = NonNullable<ReturnType<typeof lockFacePlane>>;

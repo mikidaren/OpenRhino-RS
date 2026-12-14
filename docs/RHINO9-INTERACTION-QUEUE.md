@@ -33,9 +33,11 @@ Rhino 9 操作依据：[Object Snaps](https://docs.mcneel.com/rhino/9/help/en-us
 | 工作流与 Rhino 9 依据 | TOMO3D 回放 | 证据及边界 |
 |---|---|---|
 | 659 · [Scale1D](https://docs.mcneel.com/rhino/9/help/en-us/commands/scale1d.htm) 斜向构件 | 选普通构件，输入 `Scale1D 1,2,3 4,6,3 7,10,3`。再以裸命令依次拾取基点、参考点、目标点。 | #479 源码测试：三点文本得到轴 (0.6,0.8,0)、倍数 2，不复制；另测交互投影。[#487 构建](https://github.com/mikidaren/OpenRhino-RS/pull/487) 用 Top 云端实点：第二点后仍为 10×4×3 m，第三点确认后只有 X 延长（约 20.599 m）；撤销恢复，另测三点逐次输入使 X 恰为 20 m。斜向鼠标与文本尚未逐点对表。 |
+| 01a · [Object Snaps](https://docs.mcneel.com/rhino/9/help/en-us/user_interface/object_snaps.htm) 贴面折线 | Ctrl+Shift 选中可编辑、无孔凸平面，从属性面板点「在面上画折线」。 | 云端 Chrome 五边山墙选面、闭合、撤销、重做、重开。误点邻墙不会落点，内三角边不吸附，凹墙不显示入口。贴面画线扩展不代表 MakeHole 可切任意形状。 |
+| G3 · [Context Menu](https://docs.mcneel.com/rhino/9/help/en-us/options/context_menu.htm) 蓝图节点与空白 | 节点右键显示节点操作；空白右键显示添加；右拖仍平移；搜索文字用原生右键。 | [#502](https://github.com/mikidaren/OpenRhino-RS/pull/502) 云端浏览器验证；没复现空白右键后停滚，不计为已修。 |
 | 407 · [MakeHole](https://docs.mcneel.com/rhino/9/help/en-us/commands/makehole.htm) 普通墙窗 | **同时预选墙和矩形**：普通场景、可编辑轴对齐薄盒墙、严格位于墙面内部的闭合矩形。墙与轮廓可在不同图层，两层均须可见且未锁。输入 `MakeHole`，先 Esc，再重做并确认。 | [#479](https://github.com/mikidaren/OpenRhino-RS/pull/479) 生产构建浏览器验证：洞内 9 条检测射线均穿过，保留原闭环和邻墙，一次 Undo/Redo、保存重开通过。仅矩形贯通，不是 Rhino 通用闭环投影或指定深度；历史「暂不可用」不描述此新入口。 |
 | G6 · [Gumball Cut](https://docs.mcneel.com/rhino/9/help/en-us/commands/gumball.htm) 专用手柄 | 先到「选项 → 建模辅助 → 操作轴切割（试验）」开启，默认关闭。单透视、世界坐标模式，**只选墙面闭合矩形**，沿粉色 Cut 柄拖穿唯一一面支持的薄墙，松手预览并确认。 | [#481](https://github.com/mikidaren/OpenRhino-RS/pull/481) 浏览器验证：确认才提交，洞内 9 条射线穿过，实体对照点仍命中，撤销、重做及重开通过。不同于 01a 的目标流程：不能扫到邻墙，Shift 双向不能降级为单向切割；不把 Move、Extrude 或开放曲线分割计入。 |
-| 90/92 · [Layer](https://docs.mcneel.com/rhino/9/help/en-us/commands/layer.htm) 移层 | 设 B 为当前层，预选 A 层一个普通网格和一条曲线，执行 `ChangeToCurrentLayer`。另测指定目标的 `ChangeLayer Layer=B`，两条路径分开记。 | [#482](https://github.com/mikidaren/OpenRhino-RS/pull/482) 浏览器验证移至当前层：两件一起移动，一次撤销、重做、重开通过。图层行右键可选本层对象、设当前层，或明确点「将所选对象移至此层」。最后一项将普通选集中两件一起移动，不切换当前层；验证一次撤销、重做及重开。旧 `ChangeLayer` 的空选不建层见 [#478](https://github.com/mikidaren/OpenRhino-RS/pull/478)，不能据此推断其多对象操作也只须一次撤销。 |
+| 90/92 · [Layer](https://docs.mcneel.com/rhino/9/help/en-us/commands/layer.htm) 移层 | 设 B 为当前层，预选 A 层一个普通网格和一条曲线，执行 `ChangeToCurrentLayer`。另测指定目标的 `ChangeLayer Layer=B`，两条路径分开记。 | [#482](https://github.com/mikidaren/OpenRhino-RS/pull/482) 浏览器验证移至当前层：两件一起移动，一次撤销、重做、重开通过。图层行右键可选本层对象、设当前层，或明确点「将所选对象移至此层」。最后一项将普通选集中两件一起移动，不切换当前层；验证一次撤销、重做及重开。[#499](https://github.com/mikidaren/OpenRhino-RS/pull/499) 修复显式目标移层曾漏写网格：普通网格、曲线一起写入，已有层和新建带空格层均一次撤销，当前层不变。 |
 
 源码复跑（已安装依赖的 `apps/desktop`，不包含浏览器操作）：
 
