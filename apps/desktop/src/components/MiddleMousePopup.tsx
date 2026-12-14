@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import {
-  Box,
   Circle,
   Command,
   Cone,
@@ -13,24 +12,21 @@ import {
   FlipHorizontal2,
   GripHorizontal,
   LayoutGrid,
-  Minus,
-  Move,
   Orbit,
   Pin,
   PinOff,
   Pyramid,
-  RectangleHorizontal,
   Rotate3d,
-  RotateCw,
   Scaling,
   Search,
   Spline,
   Square,
   Torus,
-  Waypoints,
   X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { cadTool } from "./CadIcon";
+import { iconForCommand as ribbonIcon } from "../rhino/toolbarConfig";
 import { popupCommands } from "../rhino/popupCommands";
 import type { CommandLogEntry } from "../types/blueprint";
 import { t } from "../i18n";
@@ -56,26 +52,31 @@ const POPUP_HEADER_H = 34;
 const POPUP_FILTER_H = 38;
 const POPUP_MAX_HEIGHT = 490;
 
+// Reuse the ribbon's stable command glyphs and the viewport HUD's view tools.
+const zoomSelected = cadTool("zoomSelected");
+const fourView = cadTool("fourView");
+const gumball = cadTool("gumball");
+
 function iconForCommand(name: string): LucideIcon {
   switch (name) {
-    case "Line":
-      return Minus;
-    case "Polyline":
-      return Waypoints;
+    case "Line": case "Polyline": case "Arc": case "Rectangle":
+    case "Box": case "ExtrudeCrv": case "Move": case "Rotate": case "Scale":
+    case "Split": case "SelAll": case "ChangeLayer": case "ZoomExtents":
+      return ribbonIcon(name);
+    case "ZoomSelected":
+      return zoomSelected;
+    case "4View":
+      return fourView;
+    case "Gumball":
+      return gumball;
     case "Circle":
       return Circle;
-    case "Arc":
-      return Orbit;
-    case "Rectangle":
-      return RectangleHorizontal;
     case "Polygon":
       return Square;
     case "Helix":
       return Spline;
     case "InterpCrv":
       return Spline;
-    case "Box":
-      return Box;
     case "Cylinder":
       return Cylinder;
     case "Sphere":
@@ -86,19 +87,12 @@ function iconForCommand(name: string): LucideIcon {
       return Torus;
     case "Plane":
       return Square;
-    case "ExtrudeCrv":
-      return Box;
     case "Pipe":
       return Donut;
     case "TwistTower":
       return Pyramid;
-    case "Move":
-      return Move;
     case "Copy":
       return Copy;
-    case "Rotate":
-      return RotateCw;
-    case "Scale":
     case "Scale1D":
       return Scaling;
     case "Mirror":
@@ -113,8 +107,6 @@ function iconForCommand(name: string): LucideIcon {
       return EyeOff;
     case "Show":
       return Eye;
-    case "ZoomExtents":
-      return Square;
     default:
       return Command;
   }
@@ -220,7 +212,8 @@ export default function MiddleMousePopup({
     const buttons = Array.from(rootRef.current?.querySelectorAll<HTMLButtonElement>("button[data-popup-command]:enabled") ?? []);
     if (!buttons.length) return;
     const i = buttons.findIndex(button => button === document.activeElement);
-    buttons[i < 0 ? 0 : (i + delta + buttons.length) % buttons.length].focus();
+    const entry = delta < 0 ? buttons.length - 1 : 0;
+    buttons[i < 0 ? entry : (i + delta + buttons.length) % buttons.length].focus();
   };
 
   if (!open) return null;
