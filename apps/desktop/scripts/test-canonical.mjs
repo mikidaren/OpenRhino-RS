@@ -40,6 +40,7 @@ async function check(page, output, enabled, blocked) {
       contentType: wasm ? "application/wasm" : "text/javascript" });
   });
   await page.goto(origin);
+  if (!blocked) await checkWorld(page,output.find(c => c.isEntry).fileName,enabled);
   const rows = await page.evaluate(async ([name, archives]) => {
     const { runCanonical } = await import("./" + name);
     const calls = [];
@@ -120,3 +121,79 @@ try {
     }
   }
 } finally { await browser.close(); }
+
+// Same module and Worker as the legacy checks. Only fixtures synthesize points.
+async function checkWorld(page,name,enabled) {
+  const rows = await page.evaluate(async ([name,enabled]) => {
+    let corrupt = false;
+    window.Worker = class extends Worker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", ({data}) => {
+          if (!corrupt) return;
+          corrupt=false;
+          const r = JSON.parse(data.output);
+          r.body.placement.origin.x += 1;
+          data.output = JSON.stringify(r);
+        });
+      }
+    };
+    const {runCanonical} = await import("./"+name);
+    const rows = [];
+    async function send(op) {
+      const q = {protocolVersion:1,unit:"m",...op};
+      const r = await runCanonical(q);
+      rows.push([q,r]);
+      return r;
+    }
+    const vec = (x,y,z) => ({x,y,z});
+    const theta=37*Math.PI/180, c=Math.cos(theta), s=Math.sin(theta);
+    const placement={origin:vec(1e8,-1e8,1e8), x_axis:vec(c,s,0),
+      y_axis:vec(-0.6*s,0.6*c,0.8), normal:vec(0.8*s,-0.8*c,0.6)};
+    const axes=["x","y","z"];
+    const close = ring => [...ring,ring[0]].map(([u,v]) => axes.map(k =>
+      placement.origin[k]+u*placement.x_axis[k]+v*placement.y_axis[k]));
+    const outer=[[0,0],[6,0],[6,4],[0,4]], inner=[[2,1],[4,1],[4,2],[2,2]];
+    const world={op:"createWorldProfile",shellId:"facade",height:0.2,placement,
+      outer:close(outer),innerRings:[close(inner)]};
+    const seed=await send(world);
+    if (!enabled) return rows;
+    if (!seed.ok) throw Error(seed.error);
+    await send({op:"read",body:seed.body});
+    const edit=await send({op:"resizeFace",body:seed.body,faceId:seed.localTopology.topFaceId,distance:-0.05});
+    await send({op:"read",body:edit.body});
+    const local={op:"createProfile",shellId:"facade",height:0.2,outer,innerRings:[inner]};
+    await send(local);
+    await send({...local,placement:{origin:vec(0,0,0),x_axis:vec(1,0,0),y_axis:vec(0,0,1),normal:vec(0,-1,0)}});
+    for (const distance of [1e-5,1e-7]) {
+      const bad=structuredClone(world);
+      axes.forEach((k,i)=>bad.innerRings[0][1][i]+=distance*placement.normal[k]);
+      await send(bad);
+    }
+    await send({...world,outer:world.outer.slice(0,-1)});
+    await send({...world,placement:undefined});
+    corrupt=true;
+    const bad=await runCanonical({protocolVersion:1,unit:"m",...world});
+    if (bad.ok || bad.error!=="invalidKernelReply") throw Error("unmatched placement");
+    return rows;
+  },[name,enabled]);
+  if (!enabled) return assert.equal(rows[0][1].error,"kernelUnavailable");
+  for (const [request,reply] of rows)
+    assert.deepEqual(reply,JSON.parse(execFileSync(cli,["--body"],{input:JSON.stringify(request)})));
+  const [seed,read,edit,saved,xy,front]=rows.map(([,r])=>r);
+  assert.deepEqual(seed.body.placement,rows[0][0].placement);
+  assert.deepEqual(seed,read);
+  assert.deepEqual(edit,saved);
+  assert.deepEqual(front.body.placement,rows[5][0].placement);
+  assert.deepEqual(xy.localMesh,front.localMesh);
+  assert.equal(seed.triangleFaceIds.length,32);
+  for (const r of [seed,edit,xy,front]) {
+    assert.ok(Math.abs(r.localTopology.volume-(r===edit?3.3:4.4))<1e-7);
+    assert.deepEqual(r.triangleFaceIds,seed.triangleFaceIds);
+    assert.deepEqual(r.body.faces,seed.body.faces);
+    assert.ok(r.localMesh.positions.flat().every(v=>Math.abs(v)<7));
+  }
+  assert.deepEqual(rows.slice(6).map(([,r])=>r.error),
+    ["invalidProfile","invalidProfile","invalidProfile","invalidRequest"]);
+  console.log({worldParity:rows.length});
+}
