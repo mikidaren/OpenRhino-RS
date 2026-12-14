@@ -24,7 +24,6 @@ import {
   Cylinder,
   Dna,
   Donut,
-  Download,
   DraftingCompass,
   Eye,
   EyeOff,
@@ -43,7 +42,6 @@ import {
   Lock,
   LockOpen,
   Magnet,
-  Maximize,
   Minimize2,
   Minus,
   Monitor,
@@ -56,10 +54,8 @@ import {
   PenTool,
   Plus,
   RectangleHorizontal,
-  Redo2,
   RefreshCw,
   Rotate3d,
-  RotateCw,
   Ruler,
   Scaling,
   Scan,
@@ -74,8 +70,6 @@ import {
   Torus,
   Trash2,
   Triangle,
-  Undo2,
-  Upload,
   Wand2,
   Waypoints,
   Zap,
@@ -131,6 +125,14 @@ export interface SidebarSlot {
 }
 
 const cad = {
+  Rotate: cadTool("rotate"),
+  Scale: cadTool("scale"),
+  Undo: cadTool("undo"),
+  Redo: cadTool("redo"),
+  ZoomExtents: cadTool("zoomExtents"),
+  Import: cadTool("importFile"),
+  Export: cadTool("exportFile"),
+  Split: cadTool("split"),
   Line: cadTool("line"),
   Polyline: cadTool("polyline"),
   Rectangle: cadTool("rectangle"),
@@ -226,8 +228,9 @@ export function iconForCommand(name: string): LucideIcon {
     case "Copy":
       return Copy;
     case "Rotate":
-      return RotateCw;
+      return cad.Rotate;
     case "Scale":
+      return cad.Scale;
     case "Scale1D":
       return Scaling;
     case "Mirror":
@@ -243,22 +246,24 @@ export function iconForCommand(name: string): LucideIcon {
     case "Delete":
       return Trash2;
     case "Undo":
-      return Undo2;
+      return cad.Undo;
     case "Redo":
-      return Redo2;
+      return cad.Redo;
     case "BooleanUnion":
       return Plus;
     case "BooleanDifference":
       return Scissors;
     case "BooleanIntersection":
       return CircleDot;
+    case "ImportCAD":
     case "Import":
-      return Download;
+      return cad.Import;
+    case "ExportDXF":
     case "ExportSTEP":
     case "ExportIGES":
     case "ExportOBJ":
     case "ExportSTL":
-      return Upload;
+      return cad.Export;
     case "SelAll":
       return cad.SelAll;
     case "SelNone":
@@ -290,7 +295,7 @@ export function iconForCommand(name: string): LucideIcon {
     case "Help":
       return LifeBuoy;
     case "ZoomExtents":
-      return Maximize;
+      return cad.ZoomExtents;
     case "ZoomSelected":
       return ZoomIn;
     case "4View":
@@ -443,8 +448,9 @@ export function iconForCommand(name: string): LucideIcon {
     case "Insert":
       return Package;
     case "Trim":
-    case "Split":
       return Scissors;
+    case "Split":
+      return cad.Split;
     // Sidebar flyout extras
     case "Lasso":
       return MousePointer2;
@@ -931,9 +937,9 @@ export const SIDEBAR_SLOTS: SidebarSlot[] = [
   { id: "boolean", primary: "BooleanUnion", labelKey: "sidebar.boolean", fallback: "Boolean", icon: Plus, subcommands: ["BooleanUnion", "BooleanDifference", "BooleanIntersection", "BooleanSplit", "Boolean2Objects", "CurveBoolean", "PlanarUnion", "PlanarDifference", "PlanarIntersection", "MeshBooleanUnion", "MeshBooleanDifference", "MeshBooleanIntersection", "MeshBooleanSplit", "SlicePlane", "CutPlane", "WireCut"] },
   { id: "editJoin", primary: "Join", labelKey: "sidebar.editJoin", fallback: "Edit/Join", icon: Link, subcommands: ["Join", "JoinCopy", "Explode", "Trim", "Split", "Group", "Ungroup", "AddToGroup", "RemoveFromGroup", "Block", "Insert", "BlockManager", "ExplodeBlock", "BlockEdit", "Offset", "Fillet", "Chamfer", "Extend", "Delete"] },
   { id: "move", primary: "Move", labelKey: "sidebar.move", fallback: "Move", icon: cad.Move, subcommands: ["Move", "Copy", "Orient", "Orient3Pt", "OrientOnSrf", "OrientOncrv", "OrientCrvToEdge", "Align", "Distribute", "SetPt", "ProjectToCPlane", "RemapCPlane", "BoxEdit"] },
-  { id: "rotate", primary: "Rotate", labelKey: "sidebar.rotate", fallback: "Rotate", icon: RotateCw, subcommands: ["Rotate", "Rotate3D", "Twist", "Bend", "Taper", "Stretch", "Shear", "Flow", "FlowAlongSrf", "Maelstrom", "SoftMove", "SoftEditCrv", "SoftEditSrf", "SoftTransformSrf", "CageEdit"] },
-  { id: "scale", primary: "Scale", labelKey: "sidebar.scale", fallback: "Scale", icon: Scaling, subcommands: ["Scale", "Scale1D", "Scale2D", "ScaleNU", "ScaleByPlane", "ScalePositions", "ScaleEach"] },
+  { id: "rotate", primary: "Rotate", labelKey: "sidebar.rotate", fallback: "Rotate", icon: cad.Rotate, subcommands: ["Rotate", "Rotate3D", "Twist", "Bend", "Taper", "Stretch", "Shear", "Flow", "FlowAlongSrf", "Maelstrom", "SoftMove", "SoftEditCrv", "SoftEditSrf", "SoftTransformSrf", "CageEdit"] },
+  { id: "scale", primary: "Scale", labelKey: "sidebar.scale", fallback: "Scale", icon: cad.Scale, subcommands: ["Scale", "Scale1D", "Scale2D", "ScaleNU", "ScaleByPlane", "ScalePositions", "ScaleEach"] },
   { id: "mirrorArray", primary: "Mirror", labelKey: "sidebar.mirrorArray", fallback: "Mirror/Array", icon: FlipHorizontal2, subcommands: ["Mirror", "Symmetry", "Array", "ArrayLinear", "ArrayPolar", "ArrayCrv", "ArraySrf", "ArrayCrvOnSrf", "ArrayHole", "ArrayHolePolar"] },
   { id: "visibility", primary: "Hide", labelKey: "sidebar.visibility", fallback: "Visibility", icon: Eye, subcommands: ["Hide", "Show", "ShowSelected", "Isolate", "Unisolate", "HideSwap", "Lock", "Unlock", "UnlockSelected", "LockSwap", "LayerStateManager", "ChangeLayer"] },
-  { id: "viewAnalyze", primary: "ZoomExtents", labelKey: "sidebar.viewAnalyze", fallback: "View/Analyze", icon: Scan, subcommands: ["ZoomExtents", "ZoomSelected", "ZoomTarget", "4View", "NamedView", "Turntable", "ClippingPlane", "ClippingSections", "ClippingDrawings", "Make2D", "Distance", "Length", "Angle", "Area", "Volume", "Radius", "Diameter", "What", "Zebra", "EMap", "DraftAngle", "CurvatureGraph", "GCon", "GlobalEdgeContinuity", "ShowEdges", "ViewCaptureToFile"] },
+  { id: "viewAnalyze", primary: "ZoomExtents", labelKey: "sidebar.viewAnalyze", fallback: "View/Analyze", icon: cad.ZoomExtents, subcommands: ["ZoomExtents", "ZoomSelected", "ZoomTarget", "4View", "NamedView", "Turntable", "ClippingPlane", "ClippingSections", "ClippingDrawings", "Make2D", "Distance", "Length", "Angle", "Area", "Volume", "Radius", "Diameter", "What", "Zebra", "EMap", "DraftAngle", "CurvatureGraph", "GCon", "GlobalEdgeContinuity", "ShowEdges", "ViewCaptureToFile"] },
 ];

@@ -14,6 +14,14 @@ const glyphs = {
   opening: <><path fill="currentColor" fillRule="evenodd" opacity=".16" stroke="none" d="M3 5l18-2v16L3 21zM8 9l8-1v7l-8 1z"/><path d="M3 5l18-2v16L3 21zM8 9l8-1v7l-8 1z"/></>,
   layers: <path d="m2.5 7 9.5-4.5L21.5 7 12 11.5zM3 12l9 4.5 9-4.5M3 17l9 4.5 9-4.5"/>,
   move: <path d="M12 2.5v19M2.5 12h19M9 5.5l3-3 3 3M9 18.5l3 3 3-3M5.5 9l-3 3 3 3M18.5 9l3 3-3 3"/>,
+  rotate: <><path d="M4 12a8 8 0 1 1 8 8M2 8l2 4 4-2"/><circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/></>,
+  scale: <><path d="M4 12V4h7m9 9v7h-8M4 13h7v7H4zM12 12l8-8m-6 0h6v6"/><path d="M4 13h7v7H4z" fill="currentColor" opacity=".2" stroke="none"/></>,
+  undo: <path d="M8 5 3 10l5 5M4 10h10a7 7 0 0 1 7 7v2"/>,
+  redo: <path d="m16 5 5 5-5 5m4-5H10a7 7 0 0 0-7 7v2"/>,
+  zoomExtents: <path d="M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M7 9h10v6H7z"/>,
+  importFile: <path d="M3 15v5h18v-5M12 3v12m-5-5 5 5 5-5"/>,
+  exportFile: <path d="M3 15v5h18v-5M12 15V3M7 8l5-5 5 5"/>,
+  split: <path d="M3 6h8L7 18H3zM17 6h4v12h-8zM15 2l-1 3M10 19l-1 3"/>,
 } as const;
 
 export type CadGlyph = keyof typeof glyphs;
