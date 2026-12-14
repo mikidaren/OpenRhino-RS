@@ -2692,6 +2692,7 @@ export default function App() {
     beginNormal:beginExactNormal, dispatch:dispatchExact, cancel:exactPreviewCancel}=useExactPreview(lang==="zh-CN");
   const pickedFace = useRef<ReturnType<typeof captureFacePick>>();
   const readExact = useCallback(()=>({
+    cplane:cplaneRef.current,
     session:documentStore.session, revision:documentStore.revision,
     registry:exactRegistry.current, meshes:sceneMeshesRef.current, curves:sceneCurvesRef.current,
     archPropsMap:archPropsMapRef.current,

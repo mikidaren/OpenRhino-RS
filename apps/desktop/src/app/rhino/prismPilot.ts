@@ -1,3 +1,5 @@
+import {cplaneProfile,cplaneHelp} from "./cplaneProfile";
+import type {CPlaneState} from "../../viewport/cplane";
 import {frontProfile,frontHelp} from "./frontProfile";
 import { isCanonicalKernelEnabled, runCanonical, type CanonicalBody, type CanonicalReply, type CanonicalRequest } from "../../api/canonicalKernel";
 import { translatable, moveUsage, type DocumentOwner as ExactOwner } from "./canonicalArchive";
@@ -89,7 +91,7 @@ export function pickedFaceId(owner:ExactOwner,face:SubObjectSelection|null){
   return ids.every(id=>id===ids[0]) ? ids[0] : undefined;
 }
 export async function exactCommand(text:string, layer:string, newId:string,
-    owner:ExactOwner|null,face:SubObjectSelection|null, current:()=>boolean, profiles:readonly CurveData[]=[]) {
+    owner:ExactOwner|null,face:SubObjectSelection|null, current:()=>boolean, profiles:readonly CurveData[]=[],cplane?:CPlaneState) {
   const [op,...args]=text.trim().split(/\s+/);
   let placement:PrismPlacement|undefined;
   if(op!.toLowerCase()==="exactbox" && args.length===5){
@@ -106,11 +108,12 @@ export async function exactCommand(text:string, layer:string, newId:string,
   const holes=extrude && args[args.length-1]?.toLowerCase()==="holes";
   if(hole || holes) args.pop();
   const front=hole && args[args.length-1]?.toLowerCase()==="front";
-  if(front) args.pop();
+  const work=extrude && args[args.length-1]?.toLowerCase()==="cplane";
+  if(front || work) args.pop();
   const dims=args.map(Number);
   const capOnly=owner?.archive.version===3 || owner?.archive.version===4;
   const move=op!.toLowerCase()==="exactmove";
-  const usage=move ? moveUsage : extrude ? (front ? frontHelp : holes ? holesHelp : hole ? holeHelp : profileHelp) : capOnly ? "Pick the top face. ExactResize " + (owner?.archive.version===4 ? "+0.05" : "1") + " Preview (m)" : help;
+  const usage=move ? moveUsage : extrude ? (work ? cplaneHelp : front ? frontHelp : holes ? holesHelp : hole ? holeHelp : profileHelp) : capOnly ? "Pick the top face. ExactResize " + (owner?.archive.version===4 ? "+0.05" : "1") + " Preview (m)" : help;
   if(!current() || !dims.every(Number.isFinite) ||
     !args.every(t=>/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(t))) throw Error(usage);
   let request:PrismRequest|PlacedPrismRequest|ProfilePrismRequest|PiercedPrismRequest|CanonicalRequest;
@@ -120,7 +123,10 @@ export async function exactCommand(text:string, layer:string, newId:string,
       : {...owner.archive,op:"translate",delta:dims as Pt};
   else if(extrude && !owner && dims.length===1 && profiles.length===(holes?3:hole?2:1)) {
     const height=dims[0]!;
-    if(isCanonicalKernelEnabled()) {
+    if(work) {
+      if(!isCanonicalKernelEnabled()) throw Error("CPlane requires the canonical B-Rep kernel.");
+      request={...protocol,op:"createWorldProfile",shellId:newId,height,...cplaneProfile(profiles,height,cplane)};
+    } else if(isCanonicalKernelEnabled()) {
       const rings=front ? frontProfile(profiles,height) : holes ? twoHoleRings(profiles,height) : hole ? holeRings(profiles,height) : {outer:profileRing(profiles[0],height)};
       request={...protocol,op:"createProfile",shellId:newId,height,...rings};
     } else if(front) throw Error("Front Hole requires the canonical B-Rep kernel.");

@@ -1,3 +1,4 @@
+import type { CPlaneState } from "../../viewport/cplane";
 import { exportExactStep } from "./exactStep";
 import { latestDrag } from "./latestDrag";
 declare const __EXACT_STEP__:boolean;
@@ -79,6 +80,7 @@ export function previewSlot(show:(display:Display)=>void) {
 }
 
 export type ExactScope = {
+  cplane?:CPlaneState;
   archPropsMap?:DocSnapshot["archPropsMap"];
   session:object; revision:number; registry:ExactDocumentRegistry|null;
   meshes:TriMeshData[]; curves:CurveData[]; layers:LayerState[]; activeLayer:string;
@@ -99,6 +101,8 @@ function prepare(text:string, op:string, host:Host) {
   const move=op==="exactmove", resize=op==="exactresize", extrude=op==="exactextrude";
   const preview=(move || resize) && /\s+preview$/i.test(text);
   const count=/\s+holes$/i.test(text) ? 3 : /\s+hole$/i.test(text) ? 2 : 1;
+  const usePlane=extrude && /\scplane(?:\s|$)/i.test(text);
+  const cplane=usePlane ? start.cplane : undefined;
   const profiles=extrude ? start.curves.slice(0,count) : [];
   const targets=exactTargets(registry,meshes,move ? selection[0] : resize ? face?.meshId : undefined);
   const owner=targets.owner ?? null;
@@ -114,6 +118,8 @@ function prepare(text:string, op:string, host:Host) {
         !s.layers.some(l=>l.name===layer && !l.layerLocked && !l.layerHidden)) return false;
     if (owner && (s.locked.includes(owner.shellId) || s.hidden.includes(owner.shellId) ||
         s.deleted.includes(owner.shellId))) return false;
+    if (usePlane && (!cplane || s.cplane!==cplane || s.face || s.mixed ||
+        new Set(profiles.map(c=>c.id)).size!==count)) return false;
     if (extrude) return !s.extras && !s.selection.length && profiles.length===count &&
       s.curves.length===count && s.curveSelection===curveSelection && profiles.every((curve,i)=>!!curve.id &&
         curve===s.curves[i] && (curve.layer ?? s.activeLayer)===layer &&
@@ -130,13 +136,14 @@ function prepare(text:string, op:string, host:Host) {
       throw Error("Unlock and show the solid before editing.");
     if (move) throw Error(moveUsage);
     if (resize) throw Error("Ctrl+Shift+click a visible unlocked exact face → ExactResize 1 Preview (m)");
+    if(usePlane) throw Error("ExactExtrude 0.2 CPlane [Hole|Holes] (m): select only closed polylines on one unlocked, visible layer.");
     if(extrude && /\sfront\s+hole$/i.test(text)) throw Error("Select two closed Front polylines on one unlocked layer → ExactExtrude 0.2 Front Hole (m)");
     if (extrude) throw Error(count===3 ? "Select three closed XY polylines on one unlocked layer → ExactExtrude 0.2 Holes (m)" :
       count===2 ? "Select two closed XY polylines on one unlocked layer → ExactExtrude 0.2 Hole (m)" :
       "Select one closed XY polyline on an unlocked layer → ExactExtrude 3 (m)");
     throw Error("Use an empty scene and an unlocked layer without a selection.");
   }
-  return {targets,owner,face,profiles,layer,move,preview,extrude,current:()=>eligible(host.read())};
+  return {targets,owner,face,profiles,cplane,layer,move,preview,extrude,current:()=>eligible(host.read())};
 }
 
 // The arrow samples only a distance. On release use the same lease and
@@ -216,7 +223,7 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
     let plan:ReturnType<typeof prepare>;
     try { plan=prepare(text,token.toLowerCase(),host); }
     catch(error) { report(error); return; }
-    const {current,move,preview,extrude,layer,owner,face,profiles,targets}=plan;
+    const {current,move,preview,extrude,layer,owner,face,profiles,cplane,targets}=plan;
     let lease:ReturnType<import("./resizeLease").ResizeRuntime["start"]>|undefined;
     const request=slot.start(current, candidate=>{
       if (candidate.confirm) throw Error("A resize lease requires confirmation.");
@@ -241,7 +248,7 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
       }
       const solve=await load();
       if (!request.live()) {request.dismiss(); return;}
-      const result=await solve(command,layer,uid("body"),owner,face,request.live,profiles);
+      const result=await solve(command,layer,uid("body"),owner,face,request.live,profiles,cplane);
       if (!request.live()) {request.dismiss(); return;}
       const staged=targets.stage(result);
       // The panel projects the very same patch handed to the host on Confirm.

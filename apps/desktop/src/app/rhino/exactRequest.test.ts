@@ -101,3 +101,26 @@ it.each(["locked","hidden","mixed","layer","selection"] as const)("rechecks cano
   slot.confirm(ready.ticket);
   expect(host.commit).not.toHaveBeenCalled();
 });
+
+it.each(["frame","hidden","locked","mixed"] as const)("drops an in-flight CPlane extrusion after %s changes",async issue=>{
+  const {state,host,result}=fixture();
+  state.registry=null;state.meshes=[];state.selection=[];
+  state.cplane={name:"3-Point",origin:[0,0,0],xAxis:[1,0,0],yAxis:[0,0,1]};
+  state.curves=[{id:"wall",layer:"L",kind:"Polyline",closed:true,
+    points:[{x:0,y:0,z:0},{x:2,y:0,z:0},{x:2,y:0,z:1}]}];
+  state.curveSelection=["wall"];
+  let release!:()=>void;
+  const wait=new Promise<void>(resolve=>{release=resolve;});
+  const solve=vi.fn(async()=>{await wait;return result;});
+  const slot=createExactRequests(()=>{},async()=>solve);
+  const pending=slot.dispatch("ExactExtrude .2 CPlane",host);
+  await Promise.resolve();
+  expect(solve).toHaveBeenCalledTimes(1);
+  if(issue==="frame") state.cplane={...state.cplane,origin:[0,1e-8,0]};
+  if(issue==="hidden") state.hiddenCurves=["wall"];
+  if(issue==="locked") state.lockedCurves=["wall"];
+  if(issue==="mixed") state.mixed=true;
+  release();await pending;
+  expect(host.commit).not.toHaveBeenCalled();
+  expect(host.log).not.toHaveBeenCalled();
+});
