@@ -326,7 +326,7 @@ interface DownInfo {
     locked: string[];
     lockedCurves: string[];
     filter: SelectionFilterState | undefined;
-    meshesData: Map<string, TriMeshData>;
+    renderToken: object;
     cameraKey: string;
   };
 }
@@ -652,11 +652,16 @@ export default function Viewport3D({
   const nativeSubDRef = useRef({ cages: subdCages, mode: subdSelectionMode, postSelect: subdPostSelectKind });
   nativeSubDRef.current = { cages: subdCages, mode: subdSelectionMode, postSelect: subdPostSelectKind };
 
-  const meshesDataLive: TriMeshData[] = [...(result?.meshes ?? []), ...extraMeshes];
-  meshesDataRef.current = new Map(meshesDataLive.map((m) => [m.id, m]));
+  // The old per-render mesh Map also invalidated a pending pointerdown
+  // pick. Keep that conservative guard independent of the scene cache.
+  const renderTokenRef = useRef({});
+  renderTokenRef.current = {};
+  const allMeshes = useMemo(() => [...(result?.meshes ?? []), ...extraMeshes], [result?.meshes, extraMeshes]);
+  const allCurves = useMemo(() => [...(result?.curves ?? []), ...extraCurves], [result?.curves, extraCurves]);
+  meshesDataRef.current = useMemo(() => new Map(allMeshes.map((m) => [m.id, m])), [allMeshes]);
   /* Live curve-data mirror (extrude ghost preview reads this through refs). */
   const curvesDataRef = useRef<CurveData[]>([]);
-  curvesDataRef.current = [...(result?.curves ?? []), ...extraCurves];
+  curvesDataRef.current = allCurves;
   const callbacksRef = useRef({
     onDisplayModeChange,
     onCameraPresetChange,
@@ -3868,7 +3873,7 @@ export default function Viewport3D({
               locked: lockedRef.current,
               lockedCurves: lockedCurveRef.current,
               filter: selectionFilterRef.current,
-              meshesData: meshesDataRef.current,
+              renderToken: renderTokenRef.current,
               cameraKey: pickCameraKey(pane),
             }
           : undefined,
@@ -4134,7 +4139,7 @@ export default function Viewport3D({
           reuse.locked === lockedRef.current &&
           reuse.lockedCurves === lockedCurveRef.current &&
           reuse.filter === selectionFilterRef.current &&
-          reuse.meshesData === meshesDataRef.current &&
+          reuse.renderToken === renderTokenRef.current &&
           reuse.cameraKey === pickCameraKey(down.pane);
         const pickedBoth = canReuseDownPick
           ? {
@@ -4338,19 +4343,26 @@ export default function Viewport3D({
   /* ================================================================== */
   /* Readout data                                                      */
   /* ================================================================== */
-  const allMeshes: TriMeshData[] = [...(result?.meshes ?? []), ...extraMeshes];
-  const allCurves: CurveData[] = [...(result?.curves ?? []), ...extraCurves];
-  const triangleCount = allMeshes.reduce(
-    (sum, m) => sum + Math.floor((m.indices?.length ?? 0) / 3),
-    0,
-  );
-  const vertexCount = allMeshes.reduce((s, m) => s + (m.positions?.length ?? 0), 0);
+  const { triangleCount, vertexCount } = useMemo(() => {
+    let triangleCount = 0;
+    let vertexCount = 0;
+    for (const m of allMeshes) {
+      triangleCount += Math.floor((m.indices?.length ?? 0) / 3);
+      vertexCount += m.positions?.length ?? 0;
+    }
+    return { triangleCount, vertexCount };
+  }, [allMeshes]);
   const objectCount = allMeshes.length + allCurves.length;
-  const selectedSet = new Set(selectedMeshIds);
-  const firstSelected = allMeshes.find((m) => selectedSet.has(m.id)) ?? null;
-  const selectedCurveSetHud = new Set(selectedCurveIds);
-  const firstSelectedCurve =
-    allCurves.find((c, idx) => selectedCurveSetHud.has(c.id || "curve_" + idx)) ?? null;
+  const firstSelected = useMemo(() => {
+    if (!selectedMeshIds.length) return null;
+    const ids = new Set(selectedMeshIds);
+    return allMeshes.find((m) => ids.has(m.id)) ?? null;
+  }, [allMeshes, selectedMeshIds]);
+  const firstSelectedCurve = useMemo(() => {
+    if (!selectedCurveIds.length) return null;
+    const ids = new Set(selectedCurveIds);
+    return allCurves.find((c, idx) => ids.has(c.id || "curve_" + idx)) ?? null;
+  }, [allCurves, selectedCurveIds]);
   const gumballActive =
     aids.gumball &&
     !interactiveSession &&
@@ -4605,9 +4617,9 @@ export default function Viewport3D({
   /* Q-25B: scientific heatmap legend meta from the first visible mesh that
      carries heatmap metadata; fallback for vertex-colored meshes without
      meta (title from the mesh name, 0..1 range, depthmapX palette). */
-  const heatmapMeta = ((): HeatmapMetadata | null => {
+  const heatmapMeta = useMemo((): HeatmapMetadata | null => {
     const hidden = new Set(hiddenMeshIds);
-    const visible = [...(result?.meshes ?? []), ...extraMeshes].filter(
+    const visible = allMeshes.filter(
       (m) => m && !hidden.has(m.id),
     );
     for (const m of visible) {
@@ -4625,7 +4637,7 @@ export default function Viewport3D({
       };
     }
     return null;
-  })();
+  }, [allMeshes, hiddenMeshIds]);
   const heatmapGradient =
     heatmapMeta?.palette === "turbo"
       ? "linear-gradient(90deg, #30123b 0%, #28bceb 25%, #a4fc3c 50%, #fb7e21 75%, #7a0403 100%)"
