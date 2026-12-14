@@ -2685,9 +2685,17 @@ export default function Viewport3D({
       const live = !!dome?.mesh.visible || !!turntableRef.current ||
         orbitingRef.current || lodPendingAfterOrbit || gumballDraggingRef.current ||
         !!gripDragRef.current || !!ctrlDollyRef.current || !!downInfoRef.current || !!sessionRef.current;
+      // Only one ordinary opaque Shaded mesh. orbitEdge excludes anchored,
+      // preview, locked and custom-material meshes. Selection changes invalidate
+      // via the React effect; canvas capture wakes hover even over a handle.
+      const single = recordsRef.current.length === 1 ? recordsRef.current[0] : undefined;
+      const idleSelection = selectedRef.current.length === 1 && single?.orbitEdge &&
+        single.id === selectedRef.current[0] && !curveRecordsRef.current.length &&
+        gumball.root.visible && !gumball.dragging && !gumballCenterDragRef.current &&
+        !gumballNumericRef.current && !subObjectDragRef.current.edit && !faceMask.current;
       const frame = quadFrames.take(now, live || (layoutRef.current !== "4view" && (
         (displayModeRef.current !== "shaded" && displayModeRef.current !== "wireframe") ||
-        !active || active.preset !== cameraPresetRef.current || !!selectedRef.current.length ||
+        !active || active.preset !== cameraPresetRef.current || (!!selectedRef.current.length && !idleSelection) ||
         !!selectedCurveRef.current.length || !!selectedLightIdRef.current || !!selectedAnnotationIdRef.current ||
         !!auxDragRef.current || !!gumballSnapshotRef.current || !!subObjectRef.current || !!pointsOnRef.current ||
         !cameraSettled(active.camera) // Pointer events already invalidate the preserved frame in quadFrames.listen.
