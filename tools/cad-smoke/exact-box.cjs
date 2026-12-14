@@ -53,6 +53,10 @@ const { chromium } = require("playwright-core"), fs = require('fs'), assert = re
                 await require("./selection-history.cjs")({run,save,assert});
                 assert.deepEqual(errors,[]);await p.close();return;
             }
+            if(!disabled && process.env.RECT_ONLY==="1") {
+                await require("./rect-exact.cjs")({p,run,save,open,canvas,wait,cmd,assert});
+                assert.deepEqual(errors,[]);await p.close();return;
+            }
             if(!disabled && process.env.PAIR_ONLY==="1") {
                 await require("./pair-exact.cjs")({p,run,save,open,canvas,wait,cmd,assert});
                 assert.deepEqual(errors,[]);await p.close();return;

@@ -97,19 +97,24 @@ export type Host = {
 
 function prepare(text:string, op:string, host:Host) {
   const start=host.read();
-  const {registry,meshes,selection,curveSelection,face,pick,session,revision,mode}=start;
+  const {registry,meshes,selection,curveSelection,face,pick,session,revision,mode,layers,archPropsMap}=start;
   const move=op==="exactmove", resize=op==="exactresize", extrude=op==="exactextrude";
-  const preview=(move || resize) && /\s+preview$/i.test(text);
+  const rect=extrude && /\srect(?:\s|$)/i.test(text);
+  const preview=(move || resize || rect) && /\s+preview$/i.test(text);
   const pair=extrude && /\s+pair$/i.test(text);
   const count=/\s+holes$/i.test(text) ? 3 : pair || /\s+hole$/i.test(text) ? 2 : 1;
   const usePlane=extrude && /\scplane(?:\s|$)/i.test(text);
   const cplane=usePlane ? start.cplane : undefined;
-  const profiles=extrude ? start.curves.slice(0,count) : [];
+  const profiles=extrude && !rect ? start.curves.slice(0,count) : [];
   const targets=exactTargets(registry,meshes,move ? selection[0] : resize ? face?.meshId : undefined);
   const owner=targets.owner ?? null;
   const layer=targets.source?.layer ?? profiles[0]?.layer ?? start.activeLayer;
-  if (registry && !move && !resize && (registry.size!==1 || extrude || !/\sOrigin=/i.test(text)))
-    throw Error("Only a second placed box is supported: ExactBox 4 3 2 Origin=15,0,0 Yaw=0");
+  const old=rect && meshes.length===1 ? registry?.get(meshes[0]!.id)?.archive : undefined;
+  const neighbour=old?.version==="canonical" ? old.body : undefined;
+  if (registry && !move && !resize && !rect && (registry.size!==1 || extrude || !/\sOrigin=/i.test(text)))
+    throw Error(registry.size===1 && meshes[0] && registry.get(meshes[0].id)?.archive.version==="canonical"
+      ? "Add a placed ExactBox or use ExactExtrude 3 Rect 6,0 10,0.25 Preview (world XY, m)."
+      : "Only a second placed box is supported: ExactBox 4 3 2 Origin=15,0,0 Yaw=0");
 
   // Validate once before rendering anything. Later invalidation is silent:
   // it belongs to an older request, not to the command now in the input.
@@ -119,6 +124,11 @@ function prepare(text:string, op:string, host:Host) {
         !s.layers.some(l=>l.name===layer && !l.layerLocked && !l.layerHidden)) return false;
     if (owner && (s.locked.includes(owner.shellId) || s.hidden.includes(owner.shellId) ||
         s.deleted.includes(owner.shellId))) return false;
+    if(rect) return !!neighbour && preview && !s.face && !s.mixed && !s.extras &&
+      !s.curves.length && !selection.length && s.selection===selection &&
+      !curveSelection.length && s.curveSelection===curveSelection &&
+      s.layers===layers && s.activeLayer===layer && meshes[0]!.layer===layer &&
+      s.archPropsMap===archPropsMap && !s.hidden.length && !s.locked.length && !s.deleted.length;
     if (usePlane && (!cplane || s.cplane!==cplane)) return false;
     if ((usePlane || pair) && (s.face || s.mixed ||
         new Set(profiles.map(c=>c.id)).size!==count)) return false;
@@ -138,6 +148,7 @@ function prepare(text:string, op:string, host:Host) {
       throw Error("Unlock and show the solid before editing.");
     if (move) throw Error(moveUsage);
     if (resize) throw Error("Ctrl+Shift+click a visible unlocked exact face → ExactResize 1 Preview (m)");
+    if(rect) throw Error("ExactExtrude 3 Rect 6,0 10,0.25 Preview (m): one visible unlocked canonical solid on the active layer, no selection.");
     if(pair) throw Error("ExactExtrude 3 Pair (m): select only two closed XY polylines on one visible unlocked layer.");
     if(usePlane) throw Error("ExactExtrude 0.2 CPlane [Hole|Holes] (m): select only closed polylines on one unlocked, visible layer.");
     if(extrude && /\sfront\s+hole$/i.test(text)) throw Error("Select two closed Front polylines on one unlocked layer → ExactExtrude 0.2 Front Hole (m)");
@@ -146,7 +157,7 @@ function prepare(text:string, op:string, host:Host) {
       "Select one closed XY polyline on an unlocked layer → ExactExtrude 3 (m)");
     throw Error("Use an empty scene and an unlocked layer without a selection.");
   }
-  return {targets,owner,face,profiles,cplane,layer,move,preview,extrude,pair,current:()=>eligible(host.read())};
+  return {targets,owner,face,profiles,cplane,layer,move,preview,extrude,pair,neighbour,current:()=>eligible(host.read())};
 }
 
 // The arrow samples only a distance. On release use the same lease and
@@ -232,7 +243,7 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
       if (candidate.confirm) throw Error("A resize lease requires confirmation.");
       host.commit(candidate.patch);
       host.log("result",candidate.message);
-    },preview ? "preview" : "direct",move ? "ExactMove" : "ExactResize",()=>lease?.close());
+    },preview ? "preview" : "direct",plan.neighbour ? "ExactExtrude Rect" : move ? "ExactMove" : "ExactResize",()=>lease?.close());
     try {
       const command=preview ? text.replace(/\s+preview$/i,"") : text;
       if (__CANONICAL_HANDLES__ && preview && !move && owner?.archive.version==="canonical" && !isTauriRuntime()) {
@@ -251,6 +262,18 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
       }
       const solve=await load();
       if (!request.live()) {request.dismiss(); return;}
+      if(plan.neighbour) {
+        const {solveRectangle}=await import("./exactRect");
+        if(!request.live()){request.dismiss();return;}
+        const id=uid("body");
+        if(Object.prototype.hasOwnProperty.call(host.read().archPropsMap ?? {},id)) throw Error("Duplicate Rect ID.");
+        const result=await solveRectangle(text,plan.neighbour,layer,id,request.live,solve);
+        if(!request.live()){request.dismiss();return;}
+        const staged=targets.stage(result);
+        request.ready({message:result.message,origins:staged.exactRegistry.origins,
+          patch:{...staged,selectedMeshIds:[],selectedCurveIds:[]}});
+        return;
+      }
       if(plan.pair) {
         const {solveExactPair}=await import("./exactPair");
         const pair=await solveExactPair(command,profiles,layer,request.live,solve);
