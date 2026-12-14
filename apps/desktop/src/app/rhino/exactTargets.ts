@@ -5,7 +5,7 @@ import { ExactDocumentRegistry } from "./exactDocument";
 type Candidate = { placedAddition?:boolean|"separatedRect"; owner:ExactOwner; mesh:TriMeshData };
 
 /** No index fallback. The document may be ordinary or exact, never partially exact. */
-export function exactTargets(registry:ExactDocumentRegistry|null, meshes:TriMeshData[], resizeId?:string) {
+export function exactTargets(registry:ExactDocumentRegistry|null, meshes:TriMeshData[], resizeId?:string, rectLayer?:string) {
   const source=resizeId ? meshes.find(m=>m.id===resizeId) : undefined;
   const owner=resizeId ? registry?.get(resizeId) : undefined;
   const consistent=(registry?.size ?? 0)===meshes.length &&
@@ -26,7 +26,7 @@ export function exactTargets(registry:ExactDocumentRegistry|null, meshes:TriMesh
       }
       if (placedAddition==="separatedRect") {
         if (!registry || registry.size>2 || next.archive.version!=="canonical" ||
-            meshes.some(m=>m.layer!==mesh.layer)) throw Error("Invalid exact rectangle target.");
+            !rectLayer || mesh.layer!==rectLayer) throw Error("Invalid exact rectangle target.");
       } else if (registry && (registry.size!==1 || (next.archive.version!==2 &&
           !(next.archive.version==="canonical" && placedAddition)))) throw Error("Add only a placed ExactBox.");
       return {

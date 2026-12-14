@@ -91,7 +91,7 @@ module.exports=async function pickRect({p,cmd,run,open,canvas,wait,assert}){
     await run("Undo");await same(pair);
     await run("Redo");await same(three);
     await open(three);await same(three);
-    assert.match(await run("ExactExtrude 3 Rect 6,0 8,1 Preview"),/one or two visible unlocked/);
+    assert.match(await run("ExactExtrude 3 Rect 6,0 8,1 Preview"),/one or two visible canonical/);
     assert.equal(await panel.count(),0);
     if(!picked)await open(pair);
   }
