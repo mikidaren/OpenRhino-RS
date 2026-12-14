@@ -455,6 +455,7 @@ export default function Viewport3D({
   const panesRef = useRef<Map<CameraPreset, PaneState>>(new Map());
   const updateMeshSelection = useRef<ReturnType<typeof selectionUpdater>>(() => {});
   const updateCurveSelection = useRef<ReturnType<typeof selectionUpdater>>(() => {});
+  const idleMeshIds = useRef<ReadonlySet<string>>();
   const recordsRef = useRef<MeshRecord[]>([]);
   const denseOrbit = useRef<ReturnType<typeof createDenseOrbitPass>>(undefined);
   const previewOrbit = useRef<ReturnType<typeof createPreviewOrbitPass> | null>(null);
@@ -2688,12 +2689,11 @@ export default function Viewport3D({
       const live = !!dome?.mesh.visible || !!turntableRef.current ||
         orbitingRef.current || lodPendingAfterOrbit || gumballDraggingRef.current ||
         !!gripDragRef.current || !!ctrlDollyRef.current || !!downInfoRef.current || !!sessionRef.current;
-      // Only one ordinary opaque Shaded mesh. orbitEdge excludes anchored,
-      // preview, locked and custom-material meshes. Selection changes invalidate
+      // One selected mesh among ordinary opaque Shaded meshes. orbitEdge excludes anchored,
+      // preview, locked and preset-material meshes. Selection changes invalidate
       // via the React effect; canvas capture wakes hover even over a handle.
-      const single = recordsRef.current.length === 1 ? recordsRef.current[0] : undefined;
-      const idleSelection = selectedRef.current.length === 1 && single?.orbitEdge &&
-        single.id === selectedRef.current[0] && !curveRecordsRef.current.length &&
+      const idleSelection = selectedRef.current.length === 1 &&
+        idleMeshIds.current?.has(selectedRef.current[0]) && !curveRecordsRef.current.length &&
         gumball.root.visible && !gumball.dragging && !gumballCenterDragRef.current &&
         !gumballNumericRef.current && !subObjectDragRef.current.edit && !faceMask.current;
       const frame = quadFrames.take(now, live || (layoutRef.current !== "4view" && (
@@ -2868,6 +2868,7 @@ export default function Viewport3D({
       keyLightRef.current = null;
       syncSizesRef.current = null;
       recordsRef.current = [];
+      idleMeshIds.current = undefined;
       curveRecordsRef.current = [];
       pickCurvesRef.current = [];
     };
@@ -2900,6 +2901,7 @@ export default function Viewport3D({
       disposeObject(child);
     }
     const records: MeshRecord[] = [];
+    let idleIds: Set<string> | undefined = new Set();
     const pass = createPreviewOrbitPass();
     const curveRecords: CurveRecord[] = [];
     const pickCurves: THREE.Object3D[] = [];
@@ -2926,6 +2928,11 @@ export default function Viewport3D({
           mappingWidgetVisible,
         }),
       );
+      // Classify once during rebuild, never scan the model from RAF.
+      if (idleIds) {
+        if (!records[records.length - 1].orbitEdge || idleIds.has(mesh.id)) idleIds = undefined;
+        else idleIds.add(mesh.id);
+      }
       if (displayMode === "shaded" && result?.meshes[meshIndex] === mesh &&
           !locked.has(mesh.id) && !dimmed.has(mesh.id)) {
         pass.track(mesh, records[records.length - 1].object.material, archPropsMapRef.current?.[mesh.id]);
@@ -2954,6 +2961,7 @@ export default function Viewport3D({
 
     if (faceMask.current) cancelFaceDrag();
     recordsRef.current = records;
+    idleMeshIds.current = idleIds;
     curveRecordsRef.current = curveRecords;
     pickCurvesRef.current = pickCurves;
     updateMeshSelection.current = selectionUpdater(records);
