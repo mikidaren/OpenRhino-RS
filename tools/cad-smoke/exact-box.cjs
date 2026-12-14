@@ -53,6 +53,10 @@ const { chromium } = require("playwright-core"), fs = require('fs'), assert = re
                 await require("./selection-history.cjs")({run,save,assert});
                 assert.deepEqual(errors,[]);await p.close();return;
             }
+            if(!disabled && process.env.CPLANE_ONLY==="1") {
+                await require("./cplane-exact.cjs")({p,run,save,open,canvas,wait,assert});
+                assert.deepEqual(errors,[]);await p.close();return;
+            }
             if(!disabled && process.env.STORE_ONLY==="1") {
                 await run("Box 4 3 2");
                 const before=await save();
