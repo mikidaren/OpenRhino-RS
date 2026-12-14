@@ -1,0 +1,19 @@
+# Independent lockfile: a browser build never resolves Tauri or the smoke tools.
+[workspace]
+
+[package]
+name = "tomo-kernel-wasm"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+openrhino-nurbs = { path = "../openrhino-nurbs" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+uuid = { version = "1", features = ["js"] }
+wasm-bindgen = "=0.2.130"
