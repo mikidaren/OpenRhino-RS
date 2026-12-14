@@ -4,20 +4,31 @@ import { profileRing } from "./prismProfile";
 
 export const holeHelp = "ExactExtrude 0.2 Hole (m): select two closed XY polylines at Z=0 on one unlocked layer. One must lie strictly inside the other.";
 
+export const holesHelp = "ExactExtrude 0.2 Holes (m): select three closed XY polylines at Z=0 on one unlocked layer. Two disjoint holes must lie strictly inside the outer ring.";
+
 /** Strict containment implies strict bounds, but the converse is false.
- * Use the bounds only to assign roles; Rust must certify both rings together. */
-export function holeRings(profiles: readonly CurveData[], height: number) {
-  if (profiles.length !== 2 || profiles[0]!.id === profiles[1]!.id) throw Error(holeHelp);
-  const a = profileRing(profiles[0], height, holeHelp);
-  const b = profileRing(profiles[1], height, holeHelp);
-  function bounds(points: [number,number][]) {
-    const x=points.map(p=>p[0]), y=points.map(p=>p[1]);
-    return [Math.min(...x), Math.min(...y), -Math.max(...x), -Math.max(...y)];
-  }
-  const ba=bounds(a), bb=bounds(b);
-  const aOuter=ba.every((v,i)=>v<bb[i]!);
-  if (!aOuter && !bb.every((v,i)=>v<ba[i]!)) throw Error(holeHelp);
-  return {outer:aOuter?a:b,inner:aOuter?b:a};
+ * The request owns layer and selection checks. Preserve ring order/winding;
+ * only Rust can certify containment, mutual exclusion, and topology. */
+function assignRings(profiles: readonly CurveData[], height: number, count:2|3, help:string) {
+  if(profiles.length!==count || new Set(profiles.map(c=>c.id)).size!==count) throw Error(help);
+  const rings=profiles.map(curve=>profileRing(curve,height,help));
+  const bounds=rings.map(points=>{
+    const x=points.map(p=>p[0]),y=points.map(p=>p[1]);
+    return [Math.min(...x),Math.min(...y),-Math.max(...x),-Math.max(...y)];
+  });
+  const index=bounds.findIndex((box,i)=>bounds.every((other,j)=>
+    i===j || box.every((v,k)=>v<other[k]!)));
+  if(index<0) throw Error(help);
+  return {outer:rings[index]!,innerRings:rings.filter((_,i)=>i!==index)};
+}
+
+export function holeRings(profiles: readonly CurveData[], height:number) {
+  const {outer,innerRings}=assignRings(profiles,height,2,holeHelp);
+  return {outer,inner:innerRings[0]!};
+}
+
+export function twoHoleRings(profiles: readonly CurveData[], height:number) {
+  return assignRings(profiles,height,3,holesHelp);
 }
 
 export function holeRequest(profiles: readonly CurveData[], height: number, shellId: string): PiercedPrismRequest {
