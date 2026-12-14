@@ -1,0 +1,124 @@
+// Serve VITE_PRISM_WASM=1 build, then optionally a separate default build.
+// node tools/cad-smoke/exact-box.cjs 16718 [16717]  (127.0.0.1 only)
+// Requires playwright-core and CHROMIUM_PATH, or Playwright's installed binary.
+const { chromium } = require("playwright-core"), fs = require('fs'), assert = require('assert/strict');
+(async () => {
+    const b = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+    try {
+        let valid;
+        async function smoke(port, disabled = false) {
+            assert.ok(Number.isInteger(port) && port > 0 && port < 65536);
+            const p = await b.newPage({ viewport: { width: 1366, height: 760 }, deviceScaleFactor: .65, acceptDownloads: true });
+            const errors = [];
+            p.on('pageerror', e => errors.push(e.message));
+            await p.route('**/*', r => r.request().url().startsWith('http://127.0.0.1:' + port + '/') ? r.continue() : r.abort());
+            p.setDefaultTimeout(45000);
+            await p.addInitScript(() => {
+                const post = Worker.prototype.postMessage;
+                Worker.prototype.postMessage = function (data, ...rest) {
+                    if (window.holdResize && data?.input?.includes("resizeFace")) {
+                        window.releaseResize = () => post.call(this, data, ...rest);
+                        return;
+                    }
+                    post.call(this, data, ...rest);
+                };
+            });
+            await p.goto('http://127.0.0.1:' + port + '/');
+            const cmd = p.locator('.command-bar__input'), canvas = p.locator('.viewport3d canvas').first(), wait = (n = 320) => p.waitForTimeout(n), btn = name => p.getByRole('button', { name, exact: true }).first();
+            const logs = async () => (await p.locator('.command-bar__log-text').allTextContents()).slice(-4);
+            const run = async (s) => { await cmd.fill(s); await cmd.press('Enter'); await wait(); const a = await logs(); console.log(s, a.at(-1)); return a.at(-1); };
+            const save = async () => { let d = p.waitForEvent('download'); await btn('Save').evaluate(e => e.click()); return JSON.parse(fs.readFileSync(await (await d).path())); };
+            const geom = j => j.meshes.map(m => [m.id, m.positions, m.indices]);
+            const dims = m => [0, 1, 2].map(i => [Math.min(...m.positions.map(v => v[i])), Math.max(...m.positions.map(v => v[i]))]);
+            await cmd.waitFor();
+            await canvas.waitFor();
+            const open = async (d) => { await p.locator('input[aria-label="Open OpenRhino project"]').setInputFiles({ name: "probe.openrhino.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(d)) }); await wait(1100); console.log(await logs()); };
+            async function rejectImports() {
+                await run('Box Width=3 Depth=3 Height=3 Center=0,0,1.5');
+                const baseline = await save();
+                assert.equal(baseline.schemaVersion, 2);
+                const same = async () => { const cur = await save(); for (const d of [cur, baseline])
+                    delete d.savedAt; assert.deepEqual(cur, baseline); };
+                for (const kind of (disabled ? ["disabled"] : ["point", "identity", "forgedFace"])) {
+                    const bad = structuredClone(valid), body = bad.exactBodies[0].body;
+                    if (kind === "point")
+                        body.solid.faces[0].surface.control_points[0].pos.x += 1;
+                    if (kind === "identity")
+                        body.shellId = "other";
+                    if (kind === "forgedFace")
+                        body.solid.faces[0].faceId = "other/face/x+";
+                    await open(bad);
+                    await same();
+                    console.log('PASS old scene', kind);
+                }
+            }
+            if (disabled) {
+                await run("ExactBox 6 4 3");
+                await p.getByText(/kernelUnavailable/).first().waitFor();
+                assert.equal((await save()).meshes.length, 0);
+                await rejectImports();
+                assert.deepEqual(errors, []);
+                return;
+            }
+            await run("ExactBox 6 4 3");
+            await p.getByText(/Rust Prism · 72/).first().waitFor();
+            const before = await save();
+            assert.equal(before.schemaVersion, 3);
+            assert.equal(before.meshes.length, 1);
+            assert.equal(before.exactBodies.length, 1);
+            const body = d => d.exactBodies[0].body;
+            const face = async (xx = .54, yy = .53) => { const c = await canvas.boundingBox(); await p.keyboard.down('Control'); await p.keyboard.down('Shift'); await p.mouse.click(c.x + c.width * xx, c.y + c.height * yy); await p.keyboard.up('Shift'); await p.keyboard.up('Control'); await wait(500); const v = (await logs()).at(-1); console.log('face', v); assert.match(v, /Sub-object selected: Face/); };
+            const top = async () => { await run('Top'); await run('ZE'); await wait(800); await face(); };
+            await top();
+            await run('ExactResize -1');
+            await p.getByText(/Rust Prism · 48/).first().waitFor();
+            const after = await save();
+            valid = after;
+            assert.deepEqual(dims(after.meshes[0])[2], [0, 2]);
+            console.log('edited', dims(after.meshes[0]), await logs());
+            assert.notDeepEqual(body(before), body(after));
+            assert.equal(body(before).shellId, body(after).shellId);
+            await run("Undo");
+            assert.deepEqual(body(await save()), body(before));
+            await run("Redo");
+            assert.deepEqual(body(await save()), body(after));
+            const forged = structuredClone(after);
+            forged.meshes[0].positions[0][0] = 999;
+            await open(forged);
+            const reread = await save();
+            assert.deepEqual(geom(after), geom(reread));
+            assert.deepEqual(body(after), body(reread));
+            await top();
+            await run("ExactResize 1");
+            await wait(400);
+            assert.deepEqual(body(await save()), body(before));
+            await top();
+            await p.evaluate(() => window.holdResize = true);
+            await run("ExactResize -1");
+            await p.waitForFunction(() => !!window.releaseResize);
+            await run("SelAll");
+            await run("Lock");
+            await p.evaluate(() => window.releaseResize());
+            await wait(800);
+            console.log("delayed", await logs());
+            assert.deepEqual(body(await save()), body(before));
+            await run("PushPull Distance=2");
+            await run("ExactResize 1");
+            assert.deepEqual(body(await save()), body(before));
+            assert.deepEqual(errors, []);
+            await p.reload();
+            await cmd.waitFor();
+            await canvas.waitFor();
+            await rejectImports();
+            assert.deepEqual(errors, []);
+            await p.close();
+        }
+        await smoke(Number(process.argv[2]));
+        if (process.argv[3])
+            await smoke(Number(process.argv[3]), true);
+        console.log("Exact box pilot passed");
+    }
+    finally {
+        await b.close();
+    }
+})().catch(e => { console.error(e); process.exitCode = 1; });
