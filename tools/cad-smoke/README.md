@@ -9,10 +9,11 @@ npm --prefix apps/desktop run dev -- --host 127.0.0.1
 node tools/cad-smoke/run.cjs http://127.0.0.1:5173/
 ```
 
-Append `loft`, `match`, `curtain`, `dxf`, `drawing`, `component`, `contract`, `seams`, `floor` or `dense` for one flow. The default `both` runs the original Loft and Match flows. Only loopback URLs are accepted. If the driver is not in Node's normal package search path, set `NODE_PATH` to an existing node_modules directory containing it. Set `CAD_CHROMIUM` to your Chromium executable if no compatible Playwright-managed browser is available. For slow software rendering set `CAD_TIMEOUT_MS=210000` (default 30,000 per action).
+Append `loft`, `match`, `curtain`, `dxf`, `drawing`, `component`, `keyboard`, `contract`, `seams`, `floor` or `dense` for one flow. The default `both` runs the original Loft and Match flows. Only loopback URLs are accepted. If the driver is not in Node's normal package search path, set `NODE_PATH` to an existing node_modules directory containing it. Set `CAD_CHROMIUM` to your Chromium executable if no compatible Playwright-managed browser is available. For slow software rendering set `CAD_TIMEOUT_MS=210000` (default 30,000 per action).
 
 Each original flow opens a fresh English Chromium page (1150×720 CSS pixels, DPR 1), imports a generated two-object project, selects Top and ZoomExtents, then clicks relative to the centre of the single canvas. The probes assume the default split layout and fit margin. If either changes, check the click offsets in run.cjs against the new projection. The driver inspects project JSON from actual Save downloads, not app state. It exits nonzero on an assertion, timeout or uncaught page error.
 
+- **Keyboard** checks Enter/Space lock and unlock a layer without repeating Box, Undo, command input and viewport repeat, and Tab focus with a SubD present.
 - **Loft** picks nested rings in reverse file order, shifts a seam, verifies Save excludes the preview but keeps the command open, then checks Esc leaves both input profiles intact.
 - **Match** picks two naked edges, checks the displayed level-one gap, verifies Save and Esc leave both cages unchanged, repeats and confirms a source-only position edit, then checks one Undo restores both cages.
 
