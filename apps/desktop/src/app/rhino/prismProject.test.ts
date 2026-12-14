@@ -27,3 +27,21 @@ it("reserves numeric v3 for exact bodies, never downgrading them through graph m
   expect(()=>serializeOpenRhinoProject({...exact,exactBodies:[]})).toThrow();
   expect(()=>serializeOpenRhinoProject({...exact,exactBodies:undefined})).toThrow();
 });
+
+it("rejects unrecognized exact envelope fields before producing a replacement project",()=>{
+  const mesh={...makeBox(6,4,3,{x:0,y:0,z:1.5}),id:"b1",name:"Pilot",layer:"Default"};
+  const entry={version:1,unit:"m",body:{shellId:"b1",solid:{opaque:true}}} as const;
+  const saved=serializeOpenRhinoProjectStrict({meshes:[mesh],exactBodies:[entry]});
+  const file=JSON.parse(saved);
+  for(const fields of [{placement:{translation:[5,0,0]}},{future:null},{body:undefined},{unit:"mm"},{version:2}]){
+    const exactBodies=[{...entry,...fields}];
+    const candidate={...file,exactBodies};
+    const before=structuredClone(candidate);
+    const result=deserializeOpenRhinoProject(JSON.stringify(candidate));
+    expect(result.ok).toBe(false);
+    expect(result).not.toHaveProperty("project");
+    expect(()=>serializeOpenRhinoProjectStrict(candidate)).toThrow();
+    expect(candidate).toEqual(before);
+  }
+  expect(deserializeOpenRhinoProject(saved).ok).toBe(true);
+});
