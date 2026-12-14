@@ -1,3 +1,4 @@
+import { checkGbkFields, decodeGbkEvidence, requireGbkHeader, requireUtf8FormatWithAnsiTag } from "./gbkEvidence";
 import { dimensionKind, dimensionMeasurement, dimensionNotices, dimensionTextMode } from "./dimensionNotices";
 import { circularSamples, ocsBasis } from "./dxfCircularSamples";
 import type { CurveData, TriMeshData } from "../types/blueprint";
@@ -13,7 +14,7 @@ import type { DraftingAnnotation } from "../viewport/drafting";
  * ============================================================ */
 
 type P3 = [number, number, number];
-type Token = { code: number; value: string };
+type Token = { code: number; value: string; gbkLine?: number };
 type Rgb = [number, number, number];
 
 /* ------------------------- small math helpers ------------------------- */
@@ -380,7 +381,7 @@ export interface CadSceneImportResult {
  * 4. ASCII DXF tokenizer / parser
  * ============================================================ */
 
-function tokenizeDxf(dxfText: string): Token[] {
+function tokenizeDxf(dxfText: string, trackGbk = false): Token[] {
   // Consume code/value pairs without materializing two strings per token
   // in a file-sized split array. A trailing newline still yields an empty line.
   const text = String(dxfText ?? "");
@@ -396,7 +397,7 @@ function tokenizeDxf(dxfText: string): Token[] {
 
   const tokens: Token[] = [];
   let entity = "";
-  while (cursor < text.length) {
+  for (let valueLine = 2; cursor < text.length; valueLine += 2) {
     const code = parseInt(readLine().trim(), 10);
     if (cursor > text.length) break; // unpaired code at EOF
     const raw = readLine();
@@ -405,7 +406,9 @@ function tokenizeDxf(dxfText: string): Token[] {
     // Spaces at chunk boundaries belong to the text, not the DXF record.
     // A single blank is an explicit text suppression on DIMENSION.
     const preserve = (entity === "MTEXT" && (code === 3 || code === 1)) || (entity === "DIMENSION" && code === 1);
-    tokens.push({ code, value: preserve ? raw : raw.trim() });
+    const token: Token = { code, value: preserve ? raw : raw.trim() };
+    if (trackGbk && /[^\x00-\x7f]/.test(raw)) token.gbkLine = valueLine;
+    tokens.push(token);
   }
   return tokens;
 }
@@ -944,7 +947,9 @@ function computeBounds(entities: CadEntity[]): CadBounds {
 /** Explicit source query only. Never included in parseDxfText, worker messages or the scene.
  * suppliedRevision identifies the caller's source; it is not derived from or verified against the file.
  */
-export function lookupDimension(source: string | Uint8Array, suppliedRevision: string, handle: string) {
+export function lookupDimension(
+  source: string | Uint8Array, suppliedRevision: string, handle: string, encoding: "utf-8" | "gbk" = "utf-8",
+) {
   if (!suppliedRevision.trim() || suppliedRevision.length > 96 || /[\x00-\x1f]/.test(suppliedRevision)) {
     throw Error("INVALID_REVISION");
   }
@@ -952,12 +957,19 @@ export function lookupDimension(source: string | Uint8Array, suppliedRevision: s
   const wanted = key(handle);
   if (!wanted) throw Error("INVALID_HANDLE");
   let dxfText: string;
-  try {
-    dxfText = typeof source === "string" ? source : new TextDecoder("utf-8", { fatal: true }).decode(source);
-  } catch {
-    throw Error("INVALID_UTF8");
+  if (encoding === "gbk") {
+    if (typeof source === "string") throw Error("INVALID_GBK");
+    dxfText = decodeGbkEvidence(source);
+  } else {
+    try {
+      dxfText = typeof source === "string" ? source : new TextDecoder("utf-8", { fatal: true }).decode(source);
+    } catch {
+      throw Error("INVALID_UTF8");
+    }
   }
-  const sections = splitSections(tokenizeDxf(dxfText), true);
+  const sections = splitSections(tokenizeDxf(dxfText, encoding === "gbk"), true);
+  const header = sections.HEADER ?? [];
+  if (encoding === "gbk") requireGbkHeader(header);
   if (!sections.ENTITIES) throw Error("INVALID_DXF");
   let match: {name: string; tokens: Token[]} | undefined;
   for (const group of splitByCode0(sections.ENTITIES)) {
@@ -967,32 +979,36 @@ export function lookupDimension(source: string | Uint8Array, suppliedRevision: s
   }
   if (!match) throw Error("NOT_FOUND");
   const fields = match.tokens;
+  const lines = new Set<number>();
+  function read(token?: Token) {
+    if (token?.gbkLine) lines.add(token.gbkLine);
+    return token?.value ?? null;
+  }
   function field(code: number) {
-    const values = codeValues(fields, code);
+    const values = fields.filter(t => t.code === code);
     if (values.length > 1) throw Error("AMBIGUOUS_FIELD");
-    if (values[0]?.length > (code === 1 || code === 8 ? 256 : 64)) throw Error("FIELD_TOO_LONG");
-    return values[0] ?? null;
+    if (values[0]?.value.length > (code === 1 || code === 8 ? 256 : 64)) throw Error("FIELD_TOO_LONG");
+    return read(values[0]);
   }
   const kind = dimensionKind(field(70) ?? "");
   if (match.name !== "DIMENSION" || !kind) throw Error("UNSUPPORTED_ENTITY");
-  const header = sections.HEADER ?? [];
   // Do not guess when legacy input happens to also form valid UTF-8 sequences.
   const page = headerValue(header, "$DWGCODEPAGE");
-  if (page && !/^(UTF-?8|ANSI_65001)$/i.test(page) && /[^\x00-\x7f]/.test(dxfText)) {
-    throw Error("UNSUPPORTED_CODEPAGE");
+  if (encoding !== "gbk" && page && !/^(UTF-?8|ANSI_65001)$/i.test(page) && /[^\x00-\x7f]/.test(dxfText)) {
+    requireUtf8FormatWithAnsiTag(header);
   }
   if (header.filter(t => t.code === 9 && t.value.toUpperCase() === "$INSUNITS").length > 1) {
     throw Error("AMBIGUOUS_UNITS");
   }
   const index = header.findIndex(t => t.code === 9 && t.value.toUpperCase() === "$INSUNITS");
   if (index >= 0 && header[index + 1]?.code !== 70) throw Error("INVALID_UNITS");
-  const raw = index < 0 ? null : header[index + 1].value;
+  const raw = index < 0 ? null : read(header[index + 1]);
   if (raw && raw.length > 16) throw Error("FIELD_TOO_LONG");
   const unit = raw && /^\d+$/.test(raw) ? Number(raw) : null;
   const label = unit === null ? null : insunitsLabel(unit);
   const known = label !== null && label !== "Unitless";
   const value = field(42), text = field(1);
-  return {
+  const evidence = {
     schema: "dxf-dimension-v1", suppliedRevision, handle: field(5), layer: field(8), kind,
     units: {
       raw, status: known ? "declared" : unit === 0 ? "unitless" : raw === null ? "missing" : "unknown",
@@ -1002,6 +1018,8 @@ export function lookupDimension(source: string | Uint8Array, suppliedRevision: s
     text1: { raw: text, mode: dimensionTextMode(text ?? "") },
     wcs13: [field(13), field(23), field(33)], wcs14: [field(14), field(24), field(34)],
   };
+  if (encoding === "gbk" && typeof source !== "string") checkGbkFields(source, lines);
+  return evidence;
 }
 
 export function parseDxfText(dxfText: string): CadParsedDocument {

@@ -121,13 +121,92 @@ it("preserves missing WCS components and ignores block-only matches", () => {
   expect(() => lookupDimension(dxf+dxf,"r3","AB")).toThrow("AMBIGUOUS_SECTION");
 });
 
-it("accepts UTF-8 only and never replaces bad bytes or guesses a conflicting code page", () => {
+it("defaults to UTF-8 and never replaces bad bytes or guesses a conflicting code page", () => {
   const encode = (s: string) => new TextEncoder().encode(s);
   const dxf = drawing(4, dimension(1,33,"净高",3300));
   expect(lookupDimension(encode(dxf),"r1","A1").text1.raw).toBe("净高");
   const bad = encode(dxf);
   bad[bad.indexOf(0xe5)] = 0xff;
   expect(() => lookupDimension(bad,"r1","A1")).toThrow("INVALID_UTF8");
-  const ambiguous = dxf.replace("9\n$INSUNITS","9\n$DWGCODEPAGE\n3\nANSI_936\n9\n$INSUNITS");
+  const ambiguous = dxf.replace("AC1021","AC1018").replace("9\n$INSUNITS","9\n$DWGCODEPAGE\n3\nANSI_936\n9\n$INSUNITS");
   expect(() => lookupDimension(encode(ambiguous),"r1","A1")).toThrow("UNSUPPORTED_CODEPAGE");
+});
+
+// Fixed CP936 octets. Build from ASCII records, not the runtime's default text encoder.
+function legacySource(version = "AC1018", page = "3\nANSI_936", label = "\xbe\xbb\xb8\xdf2100") {
+  const codePage = page ? "9\n$DWGCODEPAGE\n" + page + "\n" : "";
+  const dxf = drawing(4,dimension(1,33,label,2200))
+    .replace("AC1021\n", version + "\n" + codePage)
+    .replace("AcDbEntity\n8\nDIMS", "AcDbEntity\n8\n\xc3\xc5\xb4\xb0");
+  return Uint8Array.from(dxf, c => c.charCodeAt(0));
+}
+
+it("reads CP936 only with explicit GBK and a matching legacy header", () => {
+  for (const version of ["AC1009","AC1012","AC1014","AC1015","AC1018"]) {
+    const bytes = legacySource(version);
+    expect(() => lookupDimension(bytes,"r1","A1")).toThrow("INVALID_UTF8");
+    expect(lookupDimension(bytes,"r1","A1","gbk")).toMatchObject({
+      layer:"门窗", text1:{raw:"净高2100",mode:"override"},measurement42:{raw:"2200",status:"declared"},
+    });
+  }
+});
+
+it("refuses absent, conflicting or newer GBK declarations and visibly mixed text", () => {
+  for (const bytes of [
+    legacySource("AC1021"),legacySource("AC1024"),legacySource("AC1032"),legacySource(""),
+    legacySource("AC1018",""), legacySource("AC1018","3\nANSI_1252"), legacySource("AC1018","1\nANSI_936"),
+    legacySource("AC1018","3\nANSI_936\n9\n$DWGCODEPAGE\n3\nANSI_936"),
+  ]) expect(() => lookupDimension(bytes,"r1","A1","gbk")).toThrow("UNSUPPORTED_CODEPAGE");
+  const read = (label:string) => lookupDimension(legacySource(undefined,undefined,label),"r1","A1","gbk");
+  expect(() => read("\xff")).toThrow("INVALID_GBK");
+  expect(() => read("\xc3")).toThrow("INVALID_GBK");
+  // CP936 楼 and UTF-8 ¥ share the same bytes. Reject rather than choose.
+  expect(() => read("\xc2\xa5")).toThrow("AMBIGUOUS_ENCODING");
+  // UTF-8 门窗 bytes are also decodable as GBK, but with a different meaning.
+  expect(() => read("\xbe\xbb\xb8\xdf\xe9\x97\xa8\xe7\xaa\x97")).toThrow("AMBIGUOUS_ENCODING");
+});
+
+it("does not choose GBK from a newer file's legacy header", () => {
+  const dxf = drawing(4,dimension(1,33,"净高2100",2200)).replace("AC1021","AC1024");
+  const bytes = (page:string) => new TextEncoder().encode(dxf.replace("9\n$INSUNITS","9\n$DWGCODEPAGE\n3\n"+page+"\n9\n$INSUNITS"));
+  expect(lookupDimension(bytes("UTF-8"),"r1","A1").text1.raw).toBe("净高2100");
+  expect(lookupDimension(bytes("ANSI_936"),"r1","A1").text1.raw).toBe("净高2100");
+  expect(() => lookupDimension(bytes("ANSI_936"),"r1","A1","gbk")).toThrow();
+});
+
+it("limits dual-decode rejection to returned GBK fields, not unrelated records or styles", () => {
+  const query = (s:string, handle = "A1") => lookupDimension(Uint8Array.from(s,c => c.charCodeAt(0)), "r1", handle, "gbk");
+  const dual = "\xc2\xa5";
+  const dxf = drawing(4,[...dimension(2,33,dual,5000), ...dimension(1,33,"\xbe\xbb\xb8\xdf2100",2200)])
+    .replace("AC1021", "AC1018\n9\n$DWGCODEPAGE\n3\nANSI_936")
+    .replace(/Standard/g, dual);
+  for (const eol of ["\n","\r\n","\r"]) {
+    const source = dxf.replace(/\n/g, eol);
+    expect(query(source)).toMatchObject({handle:"A1", layer:"DIMS", text1:{raw:"净高2100"}});
+    expect(() => query(source,"A2")).toThrow("AMBIGUOUS_ENCODING");
+  }
+  expect(() => query(dxf.replace(/DIMS/g,dual))).toThrow("AMBIGUOUS_ENCODING");
+  expect(() => query(dxf.replace("2200",dual))).toThrow("AMBIGUOUS_ENCODING");
+  expect(() => query(dxf.replace("$INSUNITS\n70\n4","$INSUNITS\n70\n"+dual))).toThrow("AMBIGUOUS_ENCODING");
+  expect(() => query(dxf.replace("A2","0A1"))).toThrow("AMBIGUOUS_HANDLE");
+  expect(() => query(dxf.replace(dual,"\xff"))).toThrow("INVALID_GBK");
+  expect(() => query(dxf,"A3")).toThrow("NOT_FOUND");
+});
+
+it("uses a verified DXF 2007+ format for UTF-8 even with a stale ANSI codepage", () => {
+  const dxf = drawing(0, dimension(1,33,"净高",3300))
+    .replace("9\n$INSUNITS","9\n$DWGCODEPAGE\n3\nANSI_936\n9\n$INSUNITS");
+  const read = (src: string) => lookupDimension(new TextEncoder().encode(src), "r1", "A1");
+  for (const v of ["AC1021","AC1024","AC1027","AC1032"]) {
+    expect(read(dxf.replace("AC1021",v))).toMatchObject({
+      units: { status:"unitless" }, text1:{raw:"净高",mode:"override"}, measurement42:{raw:"3300",status:"declared"},
+    });
+  }
+  for (const broken of [
+    dxf.replace("AC1021","AC1018"), dxf.replace("AC1021","AC9999"),
+    dxf.replace("$ACADVER\n1","$ACADVER\n3"),
+    dxf.replace("AC1021\n","AC1021\n9\n$ACADVER\n1\nAC1021\n"),
+    dxf.replace("$DWGCODEPAGE\n3","$DWGCODEPAGE\n1"),
+    dxf.replace("ANSI_936\n","ANSI_936\n9\n$DWGCODEPAGE\n3\nANSI_936\n"),
+  ]) expect(() => read(broken)).toThrow("UNSUPPORTED_CODEPAGE");
 });
