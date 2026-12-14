@@ -538,6 +538,7 @@ export function buildSceneCurve(args: {
   model: THREE.Group;
   curve: CurveData;
   curveIndex: number;
+  standalone?: boolean;
   isLockedCurve: boolean;
   isSelectedCurve: boolean;
 }): CurveRecord | null {
@@ -547,7 +548,9 @@ export function buildSceneCurve(args: {
   // Rendering and marquee consume object-local coordinates; snap and export
   // still read the original world-space CurveData.
   const points = curve.points.map((p): [number, number, number] => [p.x, p.y, p.z]);
-  const anchor = curve.kind === "Line" && !curve.closed && points.length === 2 && !curve.bakeSource
+  const straight = curve.kind === "Line" && !curve.closed && points.length === 2;
+  const discrete = args.standalone && curve.kind === "Polyline";
+  const anchor = (straight || discrete) && !curve.bakeSource
     ? surveyAnchor({ positions: points, edges: [] }) : undefined;
   if (anchor) for (const p of points) {
     p[0] -= anchor[0]; p[1] -= anchor[1]; p[2] -= anchor[2];
