@@ -51,6 +51,7 @@ export interface RhinoAIPromptSignal {
 type MoveReceipt = { name:string; preview:string; cancel:()=>void; run:()=>boolean };
 
 export interface RhinoAIPanelProps {
+  eligibleBlock?: string | null;
   prepareMove?: (prompt:string)=>MoveReceipt|null;
   open: boolean;
   onClose: () => void;
@@ -748,6 +749,7 @@ export function RhinoAIPanel({
   elevationMeshes,
   courtyardPair,
   selectedOutline,
+  eligibleBlock = null,
   prepareMove,
 }: RhinoAIPanelProps): JSX.Element | null {
   const zh = language === "zh-CN";
@@ -883,22 +885,12 @@ export function RhinoAIPanel({
   };
 
   const [rise, setRise] = useState("450");
-  const [eligibleBlock, setEligibleBlock] = useState<string | null>(null);
   const hint = measurementCounts && measurementHint(measurementCounts.meshes, measurementCounts.curves, zh,
     bounds ? undefined : elevationMeshes ? "invalid" :
-      eligibleBlock !== null && selectedCount === 1 ? "block" : "unsupported");
+      eligibleBlock !== null && selectedCount > 0 ? "block" : "unsupported");
   const elevationPrompt = (mm: string) => zh
     ? `将选中图块沿 Z 轴移动 ${mm} mm`
     : `Move the selected block by ${mm} mm along Z`;
-  // Ask the same transaction guard used on Apply, not just the selection count.
-  // Never retain an executable receipt from this capability check.
-  useEffect(() => {
-    const probe = open && selectedCount === 1 && prepareMove
-      ? prepareMove("Move the selected block by 450 mm along Z") : null;
-    setEligibleBlock(probe?.name ?? null);
-    probe?.cancel();
-  }, [open, selectedCount, prepareMove]);
-
   const previewMove = (text: string) => {
     clearPlan();
     setPrompt(text);
@@ -909,8 +901,8 @@ export function RhinoAIPanel({
     }
     const note = moveHelpFor(text);
     setPlanNotes([note !== moveHelp ? note : zh
-      ? "请选择一个可编辑的单网格图块。例：将选中图块沿 Z 轴移动 450 mm。多网格图块请完整选中后用 Move。"
-      : "Select one editable single-mesh block. Example: Move the selected block by 450 mm along Z. Select all members of a multi-mesh block and use Move."]);
+      ? "请完整选中一个可编辑的网格图块。例：将选中图块沿 Z 轴移动 450 mm。"
+      : "Select all members of one editable mesh block. Example: Move the selected block by 450 mm along Z."]);
   };
 
   /** BYOK plan generation with local fallback + diagnostics. */
@@ -1330,7 +1322,7 @@ export function RhinoAIPanel({
                 </div>
               ) : bounds ? null : <>
               <div style={sectionTitleStyle}>{zh ? "调整图块标高 · 本地" : "Block elevation · Local"}</div>
-              {eligibleBlock !== null && selectedCount === 1 ? (
+              {eligibleBlock !== null && selectedCount > 0 ? (
                 <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12 }}>
                   <span title={eligibleBlock} style={{ flex: 1, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>{eligibleBlock}</span>
                   <label>ΔZ <input
@@ -1347,8 +1339,8 @@ export function RhinoAIPanel({
                 </div>
               ) : (
                 <div style={{ fontSize: 12, color: "#bfe3ff" }}>
-                  {zh ? "在视口选一个可编辑的单网格图块，即可预览抬高或降低后的插入点。"
-                    : "Select one editable single-mesh block to preview its new insertion point."}
+                  {zh ? "在视口完整选中一个可编辑的网格图块，即可预览抬高或降低后的插入点。"
+                    : "Select all members of one editable mesh block to preview its new insertion point."}
                 </div>
               )}
               </>}

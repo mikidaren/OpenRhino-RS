@@ -1,5 +1,6 @@
 import type { OpenRhinoBlockDef,OpenRhinoBlockInstance } from "../core/projectIO";
 import type { CurveData,GumballTransformDelta,TriMeshData } from "../types/blueprint";
+import { stageSeparatePlacement } from "./stageSeparatePlacement";
 import { stageBlockPlacement } from "./blockPlacement";
 
 /** Include both arrays in the existing deep-cloned DocSnapshot; never serialize
@@ -55,6 +56,18 @@ export function restoreBlockLinks(s:BlockScene) {
  * Source records are immutable. Advance revision on all document changes and
  * on undo/redo, and replace session on Open/New even for identical files. */
 export function prepareBlockEdit(ctx:BlockEditContext,instanceId:string,input:GumballTransformDelta) {
+  return preparePlacement(ctx,instanceId,input);
+}
+
+/** Opt-in for one complete separate-mesh instance. No implicit expansion. */
+export function prepareSeparateTranslation(ctx:BlockEditContext,instanceId:string,
+  ids:readonly string[],translate:[number,number,number]) {
+  return preparePlacement(ctx,instanceId,{
+    mode:"translate",translate,scale:[1,1,1],rotateDeg:[0,0,0],pivot:[0,0,0],
+  },[...ids]);
+}
+
+function preparePlacement(ctx:BlockEditContext,instanceId:string,input:GumballTransformDelta,ids?:string[]) {
   const {session,revision,scene}=ctx;
   if (!Number.isSafeInteger(revision) || revision<0) return fail("Invalid document revision.");
   const {sceneMeshes,sceneCurves,blocks,blockInstances}=scene;
@@ -62,8 +75,13 @@ export function prepareBlockEdit(ctx:BlockEditContext,instanceId:string,input:Gu
   const stage=(live:BlockEditContext)=>{
     const links=restoreBlockLinks(live.scene);
     if(!links.ok) return links;
-    return stageBlockPlacement({meshes:live.scene.sceneMeshes,blocks:live.scene.blocks,
-      blockInstances:live.scene.blockInstances},instanceId,delta,live.unavailable);
+    const source={meshes:live.scene.sceneMeshes,blocks:live.scene.blocks,
+      blockInstances:live.scene.blockInstances};
+    if(ids){
+      if(!ids.every(id=>links.index.get(id)===instanceId)) return fail("Block selection changed.");
+      return stageSeparatePlacement(source,ids,delta,live.unavailable);
+    }
+    return stageBlockPlacement(source,instanceId,delta,live.unavailable);
   };
   const draft=stage(ctx);
   if(!draft.ok) return draft;
