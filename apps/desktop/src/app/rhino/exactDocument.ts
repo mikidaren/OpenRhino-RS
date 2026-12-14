@@ -122,6 +122,21 @@ export class ExactDocumentRegistry {
     return next.size ? new ExactDocumentRegistry(next) : null;
   }
 
+  /** Replace in registry order without re-owning or re-anchoring siblings. */
+  withSplit(id:string,lower:ExactOwner,upper:ExactOwner) {
+    if(this.size>=MAX_EXACT_BODIES || this.get(id)?.archive.version!=="canonical" ||
+        lower.shellId===upper.shellId || [lower,upper].some(o=>
+          o.archive.version!=="canonical" || !o.shellId || this.#owners.has(o.shellId)))
+      throw Error("Invalid exact split identities or body count.");
+    const next=new Map<string,Entry>();
+    for(const [key,entry] of this.#owners) {
+      if(key!==id) next.set(key,entry);
+      else for(const {archive,shellId,volume,triangleFaceIds} of [lower,upper])
+        next.set(shellId,own({archive,shellId,volume,triangleFaceIds}));
+    }
+    return new ExactDocumentRegistry(next);
+  }
+
   withReplaced(id: string, owner: ExactOwner, transfer?:"workerAck") {
     const previous = this.get(id);
     if (!previous || id !== owner.shellId || previous.archive.version !== owner.archive.version)

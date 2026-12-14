@@ -2680,6 +2680,7 @@ export default function App() {
   const readExact = useCallback(()=>({
     session:documentStore.session, revision:documentStore.revision,
     registry:exactRegistry.current, meshes:sceneMeshesRef.current, curves:sceneCurvesRef.current,
+    archPropsMap:archPropsMapRef.current,
     layers:layersRef.current, activeLayer:activeLayerRef.current,
     selection:selectedMeshIdsRef.current, curveSelection:selectedCurveIdsRef.current,
     face:subObjectRef.current, pick:pickedFace.current, mode:rhinoOptionsRef.current.modelingAids.pushPullMode,
