@@ -52,6 +52,14 @@ enum Command {
         #[serde(default, deserialize_with = "present")]
         placement: Option<Value>,
     },
+    CreateWorldProfile {
+        shell_id: String,
+        outer: Vec<[f64; 3]>,
+        #[serde(default)]
+        inner_rings: Vec<Vec<[f64; 3]>>,
+        height: f64,
+        placement: Value,
+    },
     Migrate {
         source_version: u32,
         archive: Value,
@@ -270,6 +278,19 @@ fn execute(input: &str) -> Result<String, Failure> {
                 frame(input, placement)?,
             )?
         }
+        Command::CreateWorldProfile {
+            shell_id,
+            outer,
+            inner_rings,
+            height,
+            placement,
+        } => BrepBody::create_world_profile(
+            &shell_id,
+            &outer,
+            &inner_rings.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+            height,
+            frame(input, Some(placement))?,
+        )?,
         Command::Migrate {
             source_version,
             archive,

@@ -64,6 +64,11 @@ impl TryFrom<Plane> for RigidPlacement {
     }
 }
 
+// One ppm of the shortest local edge, capped at one micrometre.
+pub(super) fn corner_budget(length: f64) -> f64 {
+    (1e-6 * length).min(1e-6)
+}
+
 impl RigidPlacement {
     pub fn frame(self) -> Plane {
         self.0
@@ -148,7 +153,7 @@ impl RigidPlacement {
                     let p = point(corner);
                     // The last corner closes this loop, never the next loop.
                     let q = point(rim.corners[(i + 1) % rim.corners.len()]);
-                    budget = budget.min(1e-6 * p.distance(q));
+                    budget = budget.min(corner_budget(p.distance(q)));
                     let back = self.local_point(self.world_point(p)?)?;
                     worst = worst.max(back.distance(p));
                     if face.trimmed {
