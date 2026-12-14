@@ -71,3 +71,28 @@ it("rejects unrelated edges, unsafe sharpness and bad elevations",()=>{
  expect(()=>boundaryCurtain(s,loop,"smoothLoop",0)).toThrow(/Crease/);
  expect(boundaryCurtain(s,loop,"displayPanels",0).maxGap).toBe(0);
 });
+
+it("rejects crossings of the projected walls even when the head has zero drift",()=>{
+ const shell=plane(4,4,1,1);
+ shell.vertices=[[0,0,5],[4,4,5],[4,0,9],[0,4,9]];
+ const edges=[[0,1],[1,3],[3,2],[2,0]] as const;
+ const before=structuredClone(shell);
+ expect(()=>boundaryCurtain(shell,edges,"smoothLoop",0)).toThrow(/intersect/);
+ shell.smooth=false;
+ expect(()=>boundaryCurtain(shell,edges.slice(0,3),"displayPanels",0)).toThrow(/intersect/);
+ expect({...shell,smooth:true}).toEqual(before);
+});
+it("distinguishes ordinary adjacent stations from overlap, contact and a close return",()=>{
+ const s=plane(4,4,1,1);
+ s.smooth=false;
+ const chain=[[0,1],[1,3],[3,2]] as const;
+ s.vertices=[[0,0,6],[2,0,6],[3,3,7],[1,0,8]];
+ expect(()=>boundaryCurtain(s,chain.slice(0,2),"displayPanels",0)).toThrow(/intersect/);
+ s.vertices[3]=[4,0,8];
+ expect(boundaryCurtain(s,chain,"displayPanels",0).maxGap).toBe(0);
+ s.vertices[3]=[2,2,8];
+ s.vertices[2]=[1,0,7];
+ expect(()=>boundaryCurtain(s,chain,"displayPanels",0)).toThrow(/intersect/);
+ s.vertices[2]=[1,0.0001,7];
+ expect(boundaryCurtain(s,chain,"displayPanels",0).maxGap).toBe(0);
+});
