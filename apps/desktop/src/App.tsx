@@ -116,6 +116,7 @@ const RhinoLayerPanel = lazy(() =>
 const PluginManagerModal = lazy(() => import("./components/PluginManagerModal"));
 /* Wave C-1I: native AutoCAD DXF/DWG import dialog (own lazy chunk). */
 const CadImportModal = lazy(() => import("./components/CadImportModal"));
+import { importArrival, type ImportBounds } from "./cad/importArrival";
 import { allocateCadIds } from "./cad/allocateCadIds";
 import { computeLayerIsolation } from "./cad/layerIsolation";
 import { readDxf } from "./cad/readDxf";
@@ -584,6 +585,7 @@ export default function App() {
   };
   const [ribbonTab, setRibbonTab] = useState<RibbonTabId>("Standard");
   const [fitSignal, setFitSignal] = useState(0);
+  const [importFocus, setImportFocus] = useState<{revision:number; bounds:ImportBounds} | null>(null);
   const [fitSelectedSignal, setFitSelectedSignal] = useState(0);
 
   const [aids, setAids] = useState<ModelState>(DEFAULT_AIDS);
@@ -3861,13 +3863,27 @@ export default function App() {
 
   /* ---------------- imports ---------------- */
   /** Commit browser-imported meshes + curves (fresh ids/names). */
+  const finishImport = useCallback(({ selectedMeshIds, selectedCurveIds, bounds }: ReturnType<typeof importArrival>) => {
+    lastCreatedIdsRef.current = [...selectedMeshIds, ...selectedCurveIds];
+    // Delete gives a single light or annotation precedence over geometry.
+    // A successful import replaces that pick; failures never reach here.
+    cadAnnotationPick.current = null;
+    selectedAnnotationIdRef.current = null; setSelectedAnnotationId(null);
+    selectedLightIdRef.current = null; setSelectedLightId(null);
+    if (!bounds) return;
+    setLayoutMode(mode => mode === "blueprint" ? "split" : mode);
+    setImportFocus({ revision: documentStore.revision, bounds });
+  }, [documentStore]);
+
   const handleImportedGeometry = useCallback(
     (imported: { meshes: TriMeshData[]; curves: CurveData[] }, sourceName: string) => {
       if (imported.meshes.length === 0 && imported.curves.length === 0) return;
-      const existing = new Set(allMeshesNow().map((m) => m.id));
+      const existing = new Set([...allMeshesNow().map(m => m.id), ...deletedMeshIdsRef.current,
+        ...sceneCurvesRef.current.map(c => c.id)]);
       const freshMeshes = imported.meshes.map((m, i) => {
         const copy = clone(m);
         if (existing.has(copy.id) || !copy.id) copy.id = `${copy.id || "imported"}_import_${i}_${uid("m").slice(-4)}`;
+        existing.add(copy.id);
         if (!copy.layer) copy.layer = activeLayerRef.current;
         return copy;
       });
@@ -3879,28 +3895,21 @@ export default function App() {
         s.color = s.color || ([61, 211, 245] as [number, number, number]);
         return s;
       });
+      const arrival = importArrival({ meshes:freshMeshes, curves:storedCurves, annotations:[] }, layersRef.current);
       commit({
-        ...(freshMeshes.length > 0
-          ? {
-              sceneMeshes: [...sceneMeshesRef.current, ...freshMeshes],
-              selectedMeshIds: freshMeshes.map((m) => m.id),
-            }
-          : {}),
-        ...(storedCurves.length > 0
-          ? {
-              sceneCurves: [...sceneCurvesRef.current, ...storedCurves],
-              selectedCurveIds: storedCurves.map((c) => c.id as string),
-            }
-          : {}),
+        ...(freshMeshes.length ? {sceneMeshes:[...sceneMeshesRef.current, ...freshMeshes]} : {}),
+        ...(storedCurves.length ? {sceneCurves:[...sceneCurvesRef.current, ...storedCurves]} : {}),
+        selectedMeshIds: arrival.selectedMeshIds, selectedCurveIds: arrival.selectedCurveIds,
       });
-      if (freshMeshes.length > 0) lastCreatedIdsRef.current = freshMeshes.map((m) => m.id);
+      if (selectedMeshIdsRef.current !== arrival.selectedMeshIds) return;
+      finishImport(arrival);
       if (storedCurves.length > 0) lastCurveRef.current = storedCurves[storedCurves.length - 1] ?? null;
       log(
         "result",
         `Imported ${/\.3dm$/i.test(sourceName) ? tomo3dmLabel + ": " : ""}${freshMeshes.length} mesh(es) and ${storedCurves.length} curve(s) into the scene on layer ${activeLayerRef.current}.`,
       );
     },
-    [allMeshesNow, commit, log, uniqueCurveName],
+    [allMeshesNow, commit, finishImport, log, uniqueCurveName],
   );
 
   // Only generated import reports belong to the previous document.
@@ -4029,8 +4038,10 @@ export default function App() {
         ...groupsRef.current.flatMap(g => g.ids),
         ...blockInstancesRef.current.flatMap(b => [b.id, ...b.objectIds]),
       ]);
-      const wasEmpty = meshes.length === 0 && sceneCurvesRef.current.length === 0;
-      pushHistory();
+      if (!res.meshes.length && !res.curves.length && !res.annotations.length) {
+        log("info", "ImportCAD: no supported objects on the chosen layers.");
+        return;
+      }
       /* Register every imported CAD layer with its real AutoCAD ACI RGB
          color, preserving existing layers and avoiding duplicates. */
       const mergedLayers = [...layersRef.current];
@@ -4040,29 +4051,30 @@ export default function App() {
           mergedLayers.push({ name, color: cadLayer.rgb });
         }
       }
-      const meshIds = res.meshes.map((m) => m.id);
-      const curveIds = res.curves.map((c) => c.id).filter((id): id is string => Boolean(id));
+      const arrival = importArrival(res, mergedLayers);
+      commit({
+        layers: mergedLayers,
+        sceneMeshes: [...sceneMeshesRef.current, ...res.meshes],
+        sceneCurves: [...sceneCurvesRef.current, ...res.curves],
+        selectedMeshIds: arrival.selectedMeshIds, selectedCurveIds: arrival.selectedCurveIds,
+      });
+      // An exact document can reject the entire append. Only publish extra
+      // state when the same transaction installed the fresh selection.
+      if (selectedMeshIdsRef.current !== arrival.selectedMeshIds) return;
       const nextAnnotations = [...annotationsRef.current, ...res.annotations];
-      commit(
-        {
-          layers: mergedLayers,
-          sceneMeshes: [...sceneMeshesRef.current, ...res.meshes],
-          sceneCurves: [...sceneCurvesRef.current, ...res.curves],
-          selectedMeshIds: meshIds,
-          selectedCurveIds: curveIds,
-        },
-        false,
-      );
       annotationsRef.current = nextAnnotations;
       setAnnotations(nextAnnotations);
       closeCadImport();
-      if (wasEmpty) setFitSignal((s) => s + 1);
+      finishImport(arrival);
+      const pickCount = arrival.selectedMeshIds.length + arrival.selectedCurveIds.length;
       log(
         "result",
-        `ImportCAD: imported ${res.stats.curves} curves, ${res.stats.meshes} meshes, ${res.stats.annotations} annotations across ${res.stats.layers} CAD layers.`,
+        rhinoOptionsRef.current.appearance.language === "zh-CN"
+          ? `ImportCAD：已导入 ${res.stats.curves} 条曲线、${res.stats.meshes} 个网格、${res.stats.annotations} 个标注。SelLast 可重选本批 ${pickCount} 个网格和曲线。`
+          : `ImportCAD: imported ${res.stats.curves} curves, ${res.stats.meshes} meshes, ${res.stats.annotations} annotations across ${res.stats.layers} CAD layers. SelLast: ${pickCount} selectable meshes/curves.`,
       );
     },
-    [allMeshesNow, cadImportModalState, closeCadImport, commit, log, pushHistory],
+    [allMeshesNow, cadImportModalState, closeCadImport, commit, finishImport, log],
   );
 
   const handleExportCad = useCallback(
@@ -12598,6 +12610,7 @@ export default function App() {
               aids={viewportAids}
               cplane={cplane}
               fitSignal={fitSignal}
+              importBounds={importFocus?.revision === documentStore.revision ? importFocus.bounds : undefined}
               fitSelectedSignal={fitSelectedSignal}
               onDisplayModeChange={setDisplayMode}
               onCameraPresetChange={setCameraPreset}
