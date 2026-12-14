@@ -99,26 +99,10 @@ impl ProfilePrism {
         distance: f64,
     ) -> Result<Self, super::PrismError> {
         use super::PrismError::*;
-        if face_id != format!("{}/face/z+", self.shell_id) {
-            return Err(
-                if self.topology().faces.iter().any(|f| f.face_id == face_id) {
-                    UnsupportedGeometry
-                } else {
-                    UnknownFace
-                },
-            );
-        }
-        if !distance.is_finite() || distance.abs() <= TOL {
-            return Err(InvalidDistance);
-        }
         let (ring, height) = extract(&self.solid.faces).ok_or(InvalidShell)?;
-        let next = height + distance;
-        if next <= TOL {
-            return Err(WouldCollapse);
-        }
-        if !next.is_finite() || ((next - height) - distance).abs() > TOL {
-            return Err(PrecisionLoss);
-        }
+        let next = edited_height(&self.shell_id, face_id, height, distance, || {
+            self.topology().faces.iter().any(|f| f.face_id == face_id)
+        })?;
         let mut edited = Self::create(&self.shell_id, &ring, next).map_err(|_| PrecisionLoss)?;
         edited.solid.name.clone_from(&self.solid.name);
         Ok(edited)
@@ -128,6 +112,34 @@ impl ProfilePrism {
     pub fn topology(&self) -> ProfileTopology {
         ring_topology(&self.shell_id, self.solid.faces.len() - 2)
     }
+}
+
+fn edited_height(
+    shell_id: &str,
+    face_id: &str,
+    height: f64,
+    distance: f64,
+    known_face: impl FnOnce() -> bool,
+) -> Result<f64, super::PrismError> {
+    use super::PrismError::*;
+    if face_id != format!("{}/face/z+", shell_id) {
+        return Err(if known_face() {
+            UnsupportedGeometry
+        } else {
+            UnknownFace
+        });
+    }
+    if !distance.is_finite() || distance.abs() <= TOL {
+        return Err(InvalidDistance);
+    }
+    let next = height + distance;
+    if next <= TOL {
+        return Err(WouldCollapse);
+    }
+    if !next.is_finite() || ((next - height) - distance).abs() > TOL {
+        return Err(PrecisionLoss);
+    }
+    Ok(next)
 }
 
 fn ring_topology(s: &str, n: usize) -> ProfileTopology {

@@ -11,6 +11,54 @@ const base = "/OpenRhino-RS/";
 const origin = "http://127.0.0.1:18499" + base;
 const cli = resolve("../../tools/kernel-smoke/target/release/kernel-smoke" + (process.platform === "win32" ? ".exe" : ""));
 
+// Convex triangle vs the open rectangular hole. Boundary contact is allowed.
+// An area sum or a centroid-only check would miss triangles straddling the rim.
+function avoidsHole(tri, hole) {
+  const axes = [[1,0], [0,1], ...tri.map(([x,y], i) => {
+    const [u,v] = tri[(i+1)%3];
+    return [y-v, u-x];
+  })];
+  return axes.some(([a,b]) => {
+    const dot = ([x,y]) => x*a + y*b;
+    const t = tri.map(dot), h = hole.map(dot);
+    return Math.max(...t) <= Math.min(...h) || Math.max(...h) <= Math.min(...t);
+  });
+}
+
+function checkPierced(calls) {
+  const [create, seed] = calls[0];
+  const identity = topology => topology.faces.map(f => [f.faceId, ...f.loops.map(l => [l.loopId, ...l.edgeIds])]);
+  for (const [, r] of calls.slice(0,3)) {
+    assert.equal(r.ok, true, r.error);
+    assert.equal(r.version, 4);
+    assert.ok(Math.abs(r.topology.volume - (r === seed ? 4.4 : 3.3)) < 1e-12);
+    assert.deepEqual(identity(r.topology), identity(seed.topology));
+    assert.deepEqual(r.triangleFaceIds, seed.triangleFaceIds);
+    const faces = r.topology.faces;
+    assert.equal(new Set(faces.map(f => f.faceId)).size, 10);
+    assert.equal(faces.filter(f => f.faceId.startsWith("deck/hole/face/wall/")).length, 4);
+    assert.equal(r.triangleFaceIds.length, 32);
+    for (const {faceId, loops} of faces) {
+      const cap = faceId === "deck/face/z+" || faceId === "deck/face/z-";
+      assert.equal(loops.length, cap ? 2 : 1);
+      assert.equal(r.triangleFaceIds.filter(id => id === faceId).length, cap ? 8 : 2);
+      if (!cap) continue;
+      let area = 0;
+      r.triangleFaceIds.forEach((id, i) => {
+        if (id !== faceId) return;
+        const tri = r.mesh.indices.slice(3*i, 3*i+3).map(j => r.mesh.positions[j]);
+        assert.ok(avoidsHole(tri, create.inner));
+        const [[x,y],[u,v],[s,t]] = tri;
+        area += Math.abs((u-x)*(t-y)-(v-y)*(s-x))/2;
+      });
+      assert.equal(area, 22);
+    }
+  }
+  assert.deepEqual(calls[2][1], { ...calls[1][1], body: calls[2][0].body });
+  assert.deepEqual(calls.slice(3).map(([,r]) => r.error),
+    ["invalidBody", "invalidProfile", "unsupportedGeometry", "wouldCollapse"]);
+}
+
 async function check(page, output, enabled, blocked) {
   let workers = 0, loads = 0;
   page.on("worker", () => workers++);
@@ -48,8 +96,11 @@ async function check(page, output, enabled, blocked) {
     const profile = { version: 3, unit: "m" };
     const ring = [[0,0],[10,0],[10,3],[4,3],[4,8],[0,8]];
     const make = { ...profile, op: "createProfile", shellId: "slab", ring, height: 0.2 };
-    const [seed, box, slab] = await Promise.all([
-      send({ ...header, op: "createBox", dims: [6,4,3], shellId: "demo" }), send(create), send(make),
+    const v4 = { version: 4, unit: "m" };
+    const deck = { ...v4, op: "createPiercedProfile", shellId: "deck", height: 0.2,
+      outer: [[0,0],[6,0],[6,4],[0,4]], inner: [[2,1],[4,1],[4,2],[2,2]] };
+    const [seed, box, slab, pierced] = await Promise.all([
+      send({ ...header, op: "createBox", dims: [6,4,3], shellId: "demo" }), send(create), send(make), send(deck),
     ]);
     if (seed.ok) {
       const move = { ...header, op: "resizeFace", faceId: "demo/face/z+", distance: -1, body: seed.body };
@@ -76,17 +127,28 @@ async function check(page, output, enabled, blocked) {
       await send({ ...trim, distance: -0.2 });
       await send({ ...trim, faceId: "slab/face/z-" });
     }
+    if (pierced.ok && slab.ok) {
+      const trim = { ...v4, op: "resizeFace", faceId: "deck/face/z+", distance: -0.05, body: pierced.body };
+      const moved = await send(trim);
+      await send({ ...v4, op: "read", body: JSON.parse(JSON.stringify(moved.body)) });
+      await send({ ...v4, op: "read", body: slab.body });
+      await send({ ...deck, inner: [[0,1],[4,1],[4,2],[0,2]] });
+      await send({ ...trim, faceId: "deck/hole/face/wall/0" });
+      await send({ ...trim, distance: -0.2 });
+    }
     // Raw future request: Rust returns a v1 unsupportedVersion error. The bridge
     // must not allow even an error envelope from the wrong protocol through.
-    const mismatch = box.ok ? await run({ ...create, version: 4 }) : undefined;
-    return { enabled: isPrismKernelEnabled(), calls, mismatch };
+    const mismatch = box.ok ? await run({ ...create, version: 5 }) : undefined;
+    return { enabled: isPrismKernelEnabled(), calls: calls.filter(([q]) => q.version !== 4),
+      pierced: calls.filter(([q]) => q.version === 4), mismatch };
   }, output.find(c => c.isEntry).fileName);
   const outcomes = rows.calls.map(([, r]) => r.ok ? (r.localTopology ?? r.topology).volume : r.error);
-  console.log({ enabled, blocked, workers, loads, outcomes });
+  const pierced = rows.pierced.map(([, r]) => r.ok ? r.topology.volume : r.error);
+  console.log({ enabled, blocked, workers, loads, outcomes, pierced });
   assert.equal(rows.enabled, enabled);
   assert.equal(workers, Number(enabled));
   assert.equal(loads, Number(enabled));
-  if (!enabled || blocked) return assert.deepEqual(outcomes, Array(3).fill("kernelUnavailable"));
+  if (!enabled || blocked) return assert.deepEqual([...outcomes, ...pierced], Array(4).fill("kernelUnavailable"));
   assert.equal(rows.mismatch.error, "invalidKernelReply");
   assert.deepEqual(outcomes.slice(0,14), [72, 72, 10, 48, "wouldCollapse", "invalidBody", 48,
     72, 48, 52, 52, "wouldCollapse", "invalidPlacement", "precisionLoss"]);
@@ -133,7 +195,8 @@ async function check(page, output, enabled, blocked) {
   // the native/WASM comparison below remains strict for every operation.
   const [read, reopened] = rows.calls[15];
   assert.deepEqual(reopened, { ...rows.calls[14][1], body: read.body });
-  for (const [request, reply] of rows.calls) {
+  checkPierced(rows.pierced);
+  for (const [request, reply] of [...rows.calls, ...rows.pierced]) {
     const native = JSON.parse(execFileSync(cli, [JSON.stringify(request)], { encoding: "utf8" }));
     assert.deepEqual(reply, native);
   }

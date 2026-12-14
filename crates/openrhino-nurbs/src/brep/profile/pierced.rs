@@ -146,21 +146,22 @@ impl PiercedPrism {
     }
 
     pub fn resize_top(&self, face_id: &str, distance: f64) -> NurbsResult<Self> {
-        if face_id != format!("{}/face/z+", self.shell_id)
-            || !distance.is_finite()
-            || distance.abs() <= TOL
-        {
-            return Err(invalid(
-                "expected a signed distance on this shell's top face",
-            ));
-        }
-        let (outer, inner, height) =
-            extract(&self.solid.faces).ok_or_else(|| invalid("missing cap"))?;
-        let next = height + distance;
-        if !next.is_finite() || next <= TOL || ((next - height) - distance).abs() > TOL {
-            return Err(invalid("collapsed or unrepresentable height"));
-        }
-        let mut edited = Self::create(&self.shell_id, &outer, &inner, next)?;
+        self.checked_resize_top(face_id, distance)
+            .map_err(|e| invalid(&e.to_string()))
+    }
+
+    pub(in crate::brep) fn checked_resize_top(
+        &self,
+        face_id: &str,
+        distance: f64,
+    ) -> Result<Self, crate::brep::PrismError> {
+        use crate::brep::PrismError::*;
+        let (outer, inner, height) = extract(&self.solid.faces).ok_or(InvalidShell)?;
+        let next = edited_height(&self.shell_id, face_id, height, distance, || {
+            self.topology().faces.iter().any(|f| f.face_id == face_id)
+        })?;
+        let mut edited =
+            Self::create(&self.shell_id, &outer, &inner, next).map_err(|_| PrecisionLoss)?;
         edited.solid.name.clone_from(&self.solid.name);
         Ok(edited)
     }

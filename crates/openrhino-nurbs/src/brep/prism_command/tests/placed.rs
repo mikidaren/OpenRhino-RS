@@ -74,7 +74,7 @@ fn versions_are_explicit_and_no_operation_can_override_a_saved_pose() {
     reject(read(&v1["body"]), "invalidBody");
     failure(super::read(&body), "invalidBody");
     let mut wrong = create();
-    wrong["version"] = json!(4);
+    wrong["version"] = json!(5);
     failure(send(wrong), "unsupportedVersion");
     let mut missing = create();
     missing.as_object_mut().unwrap().remove("placement");
