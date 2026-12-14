@@ -8,8 +8,8 @@ import {refreshSubD} from "./refreshSubD";
 
 type Edge = [number,number];
 
-function parse(raw:string, unit:MeasurementUnit, zh:boolean) {
-  const bad = ():never => { throw Error((zh ? "零基控制点。例：" : "Zero-based vertices. Example: ")+
+export function guardMotion(raw:string, unit:MeasurementUnit, zh:boolean) {
+  const bad = ():never => { throw Error((zh ? "点选示例：MoveSubDGuarded Delta=0,0,450mm。零基编号示例：" : "Pick: MoveSubDGuarded Delta=0,0,450mm. Zero-based example: ")+
     "MoveSubDGuarded Edge=284:303 Protect=304..322 Delta=0,0,450mm [Tolerance=1e-8m] [CheckOnly=Yes]"); };
   const fields=new Map<string,string>();
   for(const token of raw.trim().replace(/\s*=\s*/g,"=").split(/\s+/)){
@@ -17,6 +17,16 @@ function parse(raw:string, unit:MeasurementUnit, zh:boolean) {
     if(!match || fields.has(match[1].toLowerCase())) return bad();
     fields.set(match[1].toLowerCase(),match[2]);
   }
+  const delta=(fields.get("delta")??"").split(",").map(v=>parseModelLength(v,unit));
+  const tolerance=parseModelLength(fields.get("tolerance")??"1e-8m",unit);
+  const check=fields.get("checkonly")??"no";
+  if(delta.length!==3 || delta.includes(null) || delta.every(v=>v===0) ||
+      tolerance===null || tolerance<0 || !/^(yes|no)$/i.test(check)) return bad();
+  return {fields,bad,translate:delta as [number,number,number],tolerance,checkOnly:check.toLowerCase()==="yes"};
+}
+
+function parse(raw:string, unit:MeasurementUnit, zh:boolean) {
+  const {fields,bad,translate,tolerance,checkOnly}=guardMotion(raw,unit,zh);
   const pair=fields.get("edge")??"", path=fields.get("protect")??"";
   if(!/^\d+:\d+$/.test(pair)) return bad();
   const edge=pair.split(":").map(Number) as Edge;
@@ -35,13 +45,7 @@ function parse(raw:string, unit:MeasurementUnit, zh:boolean) {
   }
   if(vertices.length>4097 || !vertices.every(Number.isSafeInteger) || new Set(vertices).size!==vertices.length) return bad();
   const edges:Edge[]=vertices.slice(1).map((v,i)=>[vertices[i],v]);
-  const delta=(fields.get("delta")??"").split(",").map(v=>parseModelLength(v,unit));
-  const tolerance=parseModelLength(fields.get("tolerance")??"1e-8m",unit);
-  const check=fields.get("checkonly")??"no";
-  if(delta.length!==3 || delta.includes(null) || delta.every(v=>v===0) ||
-      tolerance===null || tolerance<0 || !/^(yes|no)$/i.test(check)) return bad();
-  return {edge, edges, translate:delta as [number,number,number],
-    tolerance, checkOnly:check.toLowerCase()==="yes"};
+  return {edge,edges,translate,tolerance,checkOnly};
 }
 
 /** One standalone owner. The caller checks document and selection identity.

@@ -603,7 +603,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   c({
     name: "MoveSubDGuarded", aliases: [], category: "SubD",
     summary: "TOMO: move a control edge only if a protected display boundary stays within tolerance",
-    prompt: "Select one SubD. Zero-based open chain (or 4:9:14): MoveSubDGuarded Edge=284:303 Protect=304..322 Delta=0,0,450mm [Tolerance=1e-8m] [CheckOnly=Yes]",
+    prompt: "Select one SubD. MoveSubDGuarded Delta=0,0,450mm then pick moving edge and protected boundary, Enter. Or add Edge=284:303 Protect=304..322 [Tolerance=1e-8m] [CheckOnly=Yes]",
   }),
   c({
     name: "RefreshSubD", aliases: [], category: "SubD",
