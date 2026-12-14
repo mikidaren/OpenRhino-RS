@@ -150,3 +150,25 @@ fn no_hidden_normalization_mirror_or_lossy_world_transform() {
     );
     assert_eq!(body.topology().unwrap().volume, 0.125_f64.powi(3));
 }
+
+#[test]
+fn moving_an_oblique_box_preserves_world_orientation_and_rejects_nonfinite_input() {
+    let pose = RigidPlacement::try_from(Plane {
+        origin: Vec3::new(100_000_000.125, -40_000_000.375, 1_000_000.25),
+        ..oblique()
+    })
+    .unwrap();
+    let body = Prism::create_box("site", [0.125; 3]).unwrap();
+    let delta = Vec3::new(0.001, -0.125, 1.5);
+    let next = pose.translated(&body, delta).unwrap();
+    for face in body.topology().unwrap().faces {
+        for [x, y, z] in face.corners {
+            let p = Vec3::new(x, y, z);
+            let shift = next.world_point(p).unwrap() - pose.world_point(p).unwrap();
+            assert!(shift.distance(delta) < 3e-8);
+        }
+    }
+    for d in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert!(pose.translated(&body, Vec3::new(1., d, 0.)).is_err());
+    }
+}

@@ -125,3 +125,62 @@ fn invalid_frame_or_out_of_range_world_placement_never_returns_a_candidate() {
     let over = create().to_string().replace("100000000.125", "1e999");
     assert_eq!(call(&over)["ok"], false);
 }
+
+fn translate(body: &Value, delta: [f64; 3]) -> Value {
+    json!({"version":2,"unit":"m","op":"translate","body":body,"delta":delta})
+}
+
+#[test]
+fn world_translation_changes_only_the_saved_origin_and_composes_with_local_edit() {
+    let first = send(create());
+    let delta = [0.25, -0.125, 1.5];
+    let next = send(translate(&first["body"], delta));
+    let mut expected = first.clone();
+    expected["body"]["placement"]["origin"] = json!([100000000.375, -40000000.5, 1000001.75]);
+    assert_eq!(next, expected);
+    let saved = serde_json::to_vec(&next["body"]).unwrap();
+    let reopened = send(read(&serde_json::from_slice(&saved).unwrap()));
+    assert_eq!(reopened, next);
+    let edited = send(resize(&reopened["body"], "site/face/z+", -0.025));
+    let original = send(resize(&first["body"], "site/face/z+", -0.025));
+    assert_eq!(send(translate(&original["body"], delta)), edited);
+    assert_eq!(
+        send(translate(&edited["body"], delta.map(|x| -x))),
+        original
+    );
+}
+
+#[test]
+fn fail_closed_on_ambiguous_or_lossy_translations() {
+    let first = send(create());
+    let body = &first["body"];
+    for (x, code) in [
+        (0., "invalidDistance"),
+        (1e-10, "invalidDistance"),
+        (1e-8, "precisionLoss"),
+        (1e18, "precisionLoss"),
+    ] {
+        reject(translate(body, [x, 0., 0.]), code);
+    }
+    let req = translate(body, [0.001, 0., 0.]);
+    assert_eq!(send(req.clone())["ok"], true);
+    for v in [1, 3, 4] {
+        let mut wrong = req.clone();
+        wrong["version"] = json!(v);
+        assert_eq!(send(wrong)["error"], "invalidRequest");
+    }
+    let mut forged = body.clone();
+    forged["placement"]["origin"] = json!([1e18, 0., 0.]);
+    reject(translate(&forged, [-1e18, 0., 0.]), "precisionLoss");
+    let mut wrong = req.clone();
+    wrong["placement"] = body["placement"].clone();
+    reject(wrong, "invalidRequest");
+    let mut bad = req.clone();
+    bad["delta"] = json!([1, 2]);
+    reject(bad, "invalidRequest");
+    let duplicate = req
+        .to_string()
+        .replace(r#""delta":"#, r#""delta":[1,2,3],"delta":"#);
+    assert_eq!(call(&duplicate)["error"], "invalidRequest");
+    assert_eq!(send(read(body)), first);
+}
