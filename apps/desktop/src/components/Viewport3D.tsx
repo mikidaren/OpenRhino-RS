@@ -4,6 +4,7 @@ import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { controlEdgeFraction } from "../rhino/knifeStripSession";
 import { subdPickTopology, subdPickEdge } from "../core/geometry/subdPickTopology";
 import type { SubDCage } from "../core/geometry/subd";
+import { createDenseOrbitPass } from "../viewport/denseOrbit";
 import { createPreviewOrbitPass } from "../viewport/previewOrbitPass";
 import { createSettledLodGate } from "../viewport/settledLod";
 import { createQuadFrameGate } from "../viewport/quadFrameGate";
@@ -303,6 +304,7 @@ export interface Viewport3DProps {
 interface DownInfo {
   button: number;
   navigationDragged: boolean;
+  orbitRecords?: MeshRecord[];
   startX: number;
   startY: number;
   relX: number;
@@ -442,6 +444,7 @@ export default function Viewport3D({
   const updateMeshSelection = useRef<ReturnType<typeof selectionUpdater>>(() => {});
   const updateCurveSelection = useRef<ReturnType<typeof selectionUpdater>>(() => {});
   const recordsRef = useRef<MeshRecord[]>([]);
+  const denseOrbit = useRef<ReturnType<typeof createDenseOrbitPass>>(undefined);
   const previewOrbit = useRef<ReturnType<typeof createPreviewOrbitPass> | null>(null);
   const curveRecordsRef = useRef<CurveRecord[]>([]);
   const pickCurvesRef = useRef<THREE.Object3D[]>([]);
@@ -2621,8 +2624,20 @@ export default function Viewport3D({
         updateGumballForCamera(pane.camera);
         renderer.setScissorTest(false);
         renderer.setViewport(0, 0, w, h);
-        if (staticKey) model.renderViews([pane.camera], camera => renderer.render(scene, camera), staticKey);
-        else renderer.render(scene, pane.camera);
+        const draw = () => {
+          if (staticKey) model.renderViews([pane.camera], camera => renderer.render(scene, camera), staticKey);
+          else renderer.render(scene, pane.camera);
+        };
+        const down = downInfoRef.current, pass = denseOrbit.current;
+        if (pass && orbitingRef.current && down?.navigationDragged && down.orbitRecords === recordsRef.current &&
+            down.pane === "perspective" && pane.camera instanceof THREE.PerspectiveCamera &&
+            displayModeRef.current === "shaded" && gfxQualityRef.current.lodEnabled &&
+            !down.interactive && !sessionRef.current && !gripDragRef.current && !ctrlDollyRef.current &&
+            !gumballDraggingRef.current && !gumballSnapshotRef.current && !turntableRef.current &&
+            !subObjectRef.current && !pointsOnRef.current && !clippingPlaneRef.current?.enabled &&
+            !clippingSectionsRef.current?.some(section => section.enabled)) {
+          pass(pane.camera, h, gfxQualityRef.current.lodEdgeCullPx, selectedRef.current, draw);
+        } else draw();
       } else {
         renderer.setScissorTest(true);
         model.renderViews(FOUR_PRESETS, (preset) => {
@@ -2770,6 +2785,7 @@ export default function Viewport3D({
         pass.track(mesh, records[records.length - 1].object.material, archPropsMapRef.current?.[mesh.id]);
       }
     });
+    denseOrbit.current = createDenseOrbitPass(records);
     previewOrbit.current = pass;
 
     curves.forEach((curve, ci) => {
@@ -3851,6 +3867,7 @@ export default function Viewport3D({
       downInfoRef.current = {
         button: e.button,
         navigationDragged: false,
+        orbitRecords: e.button === 2 && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey ? recordsRef.current : undefined,
         startX: e.clientX,
         startY: e.clientY,
         relX: e.clientX - rect.left,
@@ -4249,6 +4266,7 @@ export default function Viewport3D({
     const onKeyDownGumballCopy = (e: KeyboardEvent) => {
       /* Q-9B: Esc clears temporary SmartPoints. */
       if (e.key === "Escape") {
+        if (downInfoRef.current) downInfoRef.current.orbitRecords = undefined;
         clearSmartTrackPoints();
         return;
       }
