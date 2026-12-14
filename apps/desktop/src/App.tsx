@@ -307,7 +307,7 @@ import { invertSubObjects } from "./app/invertSubObjects";
 import type { GuardedEdgePick } from "./app/rhino/guardedEdgePick";
 import { SubDChainSession } from "./app/subdChainSession";
 import { dxfLayerScope } from "./app/dxfLayerScope";
-import { dxfScope, selectedOption } from "./app/dxfScope";
+import { dxfExportIssue, dxfScope, selectedOption } from "./app/dxfScope";
 import { hasNativeFillOptions, isNativeSubDEdit, isSoftCreaseEdit, stageNativeSubDEdit } from "./app/nativeSubDEdit";
 const ShortcutsPanel = lazy(() => import("./app/ShortcutsPanel"));
 import { ghImportNotice } from "./core/blueprint/ghImportNotice";
@@ -3785,9 +3785,15 @@ export default function App() {
           case "stl":
             path = await exportStl(meshes, "openrhino_export.stl");
             break;
-          case "dxf":
-            path = await exportDxf(meshes, curves, "openrhino_export.dxf");
+          case "dxf": {
+            const {session, revision} = documentHistory;
+            path = await exportDxf(meshes, curves, "openrhino_export.dxf", () => {
+              const issue = dxfExportIssue(!!exactRegistry.current,
+                session !== documentHistory.session || revision !== documentHistory.revision);
+              if (issue) throw new Error(issue);
+            });
             break;
+          }
           case "gltf":
             path = await exportGltf(meshes, "openrhino_export.gltf");
             break;
@@ -4035,6 +4041,8 @@ export default function App() {
 
   const handleExportCad = useCallback(
     async (selectedOnly = false, currentLayerOnly = false) => {
+      const issue = dxfExportIssue(!!exactRegistry.current);
+      if (issue) { log("error", issue); return; }
       const pick = cadAnnotationPick.current;
       const selectedAnnotationIds = selectedOnly && pick && pick.rows === annotationsRef.current &&
         pick.meshes === selectedMeshIdsRef.current && pick.curves === selectedCurveIdsRef.current
@@ -4070,9 +4078,8 @@ export default function App() {
       let dxf: string;
       try {
         const { exportSceneToDxf } = await import("./cad/tomoCad");
-        if (sources().some((value, i) => value !== before[i])) {
-          log("error", "ExportCAD: document or selection changed. Retry the export."); return;
-        }
+        const stale = dxfExportIssue(!!exactRegistry.current, sources().some((value, i) => value !== before[i]));
+        if (stale) { log("error", stale); return; }
         dxf = exportSceneToDxf(
           {
             ...data,
@@ -4760,6 +4767,10 @@ export default function App() {
         commit(patch);
         log("result","Delete: removed "+scope.selectedMeshIds.length+" exact solid(s). Undo restores them.");
         return;
+      }
+      if (name === "ExportCAD" || name === "ExportDXF") {
+        const issue = dxfExportIssue(!!exactRegistry.current);
+        if (issue) { log("error", issue); return; }
       }
       if (exactRegistry.current && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show)$/i.test(name)) {
         log("error","Exact solids: use ExactResize on a picked face; mesh commands disabled.");
