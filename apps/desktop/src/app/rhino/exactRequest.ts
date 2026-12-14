@@ -11,6 +11,7 @@ import type { CurveData, RhinoOptionsState, SubObjectSelection, TriMeshData } fr
 import type { DocSnapshot, LayerState } from "../types";
 import { uid } from "../sceneHelpers";
 import type { ExactDocumentRegistry } from "./exactDocument";
+import { previewWallHole, type WallHost } from "./wallHole";
 import { exactTargets } from "./exactTargets";
 
 type Stage = ReturnType<ReturnType<typeof exactTargets>["stage"]> & {
@@ -27,8 +28,8 @@ export type Display = {drawing?:Drawing;dragMeshes?:TriMeshData[];ticket: Ticket
 // its result. Never look up today's candidate in a stale button callback.
 export function previewSlot(show:(display:Display)=>void) {
   let active:Display=null;
-  function cancel(ticket=active?.ticket) {
-    if(!active || ticket!==active.ticket) return false;
+  function cancel(ticket=active?.ticket, onlyLabel?:string) {
+    if(!active || ticket!==active.ticket || (onlyLabel !== undefined && ticket.label !== onlyLabel)) return false;
     active.drawing?.cancel();
     active=null;
     ticket?.release?.();
@@ -110,6 +111,7 @@ export type ExactScope = {
   busy:boolean; mixed:boolean; extras:boolean;
 };
 export type Host = {
+  wall?: WallHost;
   read:()=>ExactScope;
   commit:(patch:Stage)=>void;
   log:(kind:"error"|"result",message:string)=>void;
@@ -390,6 +392,8 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
     // A read must never discard a preview just to obtain its selection.
     if (__EXACT_STEP__ && /^exactexportstep$/i.test(token)) return exportExactStep(text,host,slot);
     if (!/^(save|saveas|saveproject|saveacopy)$/i.test(token)) slot.cancel();
+    if (host.wall && /^_?makehole$/i.test(text))
+      return Promise.resolve(previewWallHole(slot,host.read,host.wall,host.log));
     if (__CANONICAL_KERNEL__ && /^exactsplitthickness$/i.test(token)) return split(text,host);
     if (/^exact(box|move|resize|extrude)$/i.test(token)) return run(text,token,host);
   }

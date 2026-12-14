@@ -1,0 +1,59 @@
+import { boxWallOpening } from "../../core/geometry/boxWallOpening";
+import type { TriMeshData } from "../../types/blueprint";
+import type { ExactScope, previewSlot } from "./exactRequest";
+
+export type WallHost = {
+  busy: () => boolean;
+  zh: boolean;
+  commit: (patch:{sceneMeshes:TriMeshData[]; selectedMeshIds:string[]; selectedCurveIds:string[]}) => void;
+};
+
+function pair(s: ExactScope) {
+  const [id] = s.selection, [curveId] = s.curveSelection;
+  if (s.registry || s.busy || s.mixed || s.extras || s.face || !id || !curveId || id === curveId ||
+      s.selection.length !== 1 || s.curveSelection.length !== 1 ||
+      s.locked.includes(id) || s.hidden.includes(id) || s.deleted.includes(id) ||
+      s.lockedCurves.includes(curveId) || s.hiddenCurves.includes(curveId)) return null;
+
+  const walls = s.meshes.filter(m => m.id === id || m.id === curveId);
+  const profiles = s.curves.filter(c => c.id === curveId || c.id === id);
+  if (walls.length !== 1 || walls[0].id !== id || profiles.length !== 1 || profiles[0].id !== curveId) return null;
+  const [wall] = walls, [profile] = profiles;
+  const layers = s.layers.filter(l => l.name === wall.layer);
+  if (profile.layer !== wall.layer || layers.length !== 1 || layers[0].layerLocked || layers[0].layerHidden) return null;
+  return {wall, profile};
+}
+
+// Share only the single-use panel ticket. This ordinary mesh edit neither
+// stages an exact registry nor acquires a worker or a kernel handle.
+export function previewWallHole(slot: ReturnType<typeof previewSlot>, read: () => ExactScope,
+    host: WallHost, log: (kind:"error"|"result", message:string) => void) {
+  const initial = read();
+  const {session, revision, meshes, curves, selection, curveSelection} = initial;
+  const start = !host.busy() && pair(initial);
+  const replacement = start && boxWallOpening(start.wall, start.profile);
+  if (!start || !replacement) return log("error", host.zh
+    ? "MakeHole：仅支持普通场景。请仅预选同层可编辑轴对齐薄墙和墙面内的闭合矩形，不能贴边。"
+    : "MakeHole: preselect one editable axis-aligned box wall and a closed rectangle inside its face on the same layer, in an ordinary scene.");
+
+  const current = () => {
+    const s = read();
+    if (host.busy() || session !== s.session || revision !== s.revision ||
+        selection !== s.selection || curveSelection !== s.curveSelection ||
+        meshes !== s.meshes || curves !== s.curves) return false;
+    const live = pair(s);
+    return live?.wall === start.wall && live.profile === start.profile;
+  };
+  const patch = {sceneMeshes:meshes.map(m => m === start.wall ? replacement : m),
+    selectedMeshIds:[replacement.id], selectedCurveIds:[]};
+  const request = slot.start(current, () => {}, "preview", "MakeHole");
+  request.ready({
+    message:host.zh ? "MakeHole · 网格矩形贯通窗，保留轮廓" : "MakeHole · rectangular mesh through-opening, keep outline",
+    patch,
+    confirm() {
+      if (!request.live() || !request.dismiss()) return;
+      host.commit(patch);
+      log("result", host.zh ? "MakeHole：已贯通，保留原轮廓。" : "MakeHole: wall cut through. Outline kept.");
+    },
+  });
+}

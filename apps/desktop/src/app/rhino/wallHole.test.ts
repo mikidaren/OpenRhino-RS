@@ -1,0 +1,97 @@
+import { expect, it, vi } from "vitest";
+import { makeBox } from "../../core/geometry/meshBuilders";
+import { createExactRequests, type Display, type ExactScope } from "./exactRequest";
+
+function fixture() {
+  const box = { ...makeBox(.2, 6, 3.3, {x:.1,y:0,z:1.65}), layer:"L", id:"wall" };
+  const state: ExactScope = {
+    session:{}, revision:1, registry:null, mode:"extend", face:null,
+    meshes:[box, { ...box, id:"other", positions:box.positions.map(([x,y,z]) => [x+10,y,z]) }],
+    curves:[{ id:"window", layer:"L", kind:"Polyline", closed:true,
+      points:[[1,.9],[2,.9],[2,2.1],[1,2.1]].map(([y,z]) => ({x:.2,y,z})) }],
+    selection:["wall"], curveSelection:["window"], layers:[{name:"L",color:[0,0,0]}], activeLayer:"L",
+    hidden:[], locked:[], deleted:[], hiddenCurves:[], lockedCurves:[], busy:false, mixed:false, extras:false,
+  };
+  const wall = { busy:vi.fn(()=>false), zh:false, commit:vi.fn() };
+  const host = { read:()=>state, commit:vi.fn(), log:vi.fn(), wall };
+  let panel: Display = null;
+  const slot = createExactRequests(d => { panel=d; });
+  return { state, host, wall, slot, screen:()=>panel };
+}
+
+it("previews a wall patch only, without staging a registry, replacing neighbours or consuming the curve", () => {
+  const {slot, state, host, wall, screen} = fixture();
+  const before = structuredClone(state);
+  slot.dispatch("_MakeHole",host);
+  const {ticket, candidate} = screen()!;
+  expect(ticket.label).toBe("MakeHole");
+  const meshes = candidate!.patch.sceneMeshes;
+  expect(meshes[0]).toMatchObject({id:"wall", indices:expect.any(Array)});
+  expect(meshes[0].indices).toHaveLength(96);
+  expect(meshes[1]).toBe(state.meshes[1]);
+  slot.dispatch("SaveProject", host);
+  expect(wall.commit).not.toHaveBeenCalled();
+  expect(state).toEqual(before);
+  slot.confirm(ticket);
+  slot.confirm(ticket);
+  expect(screen()).toBeNull();
+  expect(wall.commit).toHaveBeenCalledTimes(1);
+  expect(wall.commit.mock.calls[0][0]).toEqual({sceneMeshes:meshes,selectedMeshIds:["wall"],selectedCurveIds:[]});
+  expect(wall.commit.mock.calls[0][0].sceneMeshes).toBe(meshes);
+  expect(host.commit).not.toHaveBeenCalled();
+});
+
+it("rejects mixed, blocked, ambiguous or stale sources both before preview and on Confirm", () => {
+  for (const change of [
+    {busy:true},{mixed:true},{extras:true},{hidden:["wall"]},{locked:["wall"]},{deleted:["wall"]},
+    {lockedCurves:["window"]},{hiddenCurves:["window"]},{selection:["wall","other"]},{curveSelection:[]},
+    {layers:[{name:"L",layerLocked:{meshIds:[],curveIds:[]}}]}, {face:{meshId:"wall"}}, {registry:{}},
+  ]) {
+    const {slot, state, host, wall, screen} = fixture();
+    slot.dispatch("MakeHole",host);
+    const {ticket} = screen()!;
+    Object.assign(state,change);
+    slot.confirm(ticket);
+    slot.dispatch("MakeHole",host);
+    expect(screen()).toBeNull();
+    expect(wall.commit).not.toHaveBeenCalled();
+    expect(host.log).toHaveBeenCalledWith("error",expect.stringMatching(/MakeHole/));
+  }
+});
+
+it("revokes old buttons for Esc, replacement, Delete, same-ID reopen, revisions and re-selection", () => {
+  for (const revoke of ["Esc","MakeHole","Delete","session","revision","selection","tool"]) {
+    const {slot, state, host, wall, screen} = fixture();
+    slot.dispatch("MakeHole",host);
+    const {ticket} = screen()!;
+    if (revoke === "Esc") slot.cancel();
+    else if (revoke === "session") state.session = {};
+    else if (revoke === "revision") state.revision++;
+    else if (revoke === "selection") state.selection = [...state.selection];
+    else if (revoke === "tool") wall.busy.mockReturnValue(true);
+    else slot.dispatch(revoke,host);
+    slot.invalidate();
+    slot.confirm(ticket);
+    expect(wall.commit).not.toHaveBeenCalled();
+  }
+});
+
+it("cancels only the dedicated preview for a keyboard delete", () => {
+  const {slot,host,wall,screen} = fixture();
+  slot.dispatch("MakeHole",host);
+  const {ticket} = screen()!;
+  expect(slot.cancel(undefined,"ExactResize")).toBe(false);
+  expect(slot.cancel(undefined,"MakeHole")).toBe(true);
+  expect(slot.cancel(undefined,"MakeHole")).toBe(false);
+  slot.confirm(ticket);
+  expect(wall.commit).not.toHaveBeenCalled();
+});
+
+it("never turns a radius, depth, or macro into a through cut", () => {
+  const {slot,host,screen} = fixture();
+  for (const cmd of ["MakeHole Radius=3","MakeHole 1","MakeHole Depth=1"]) {
+    expect(slot.dispatch(cmd,host)).toBeUndefined();
+  }
+  expect(slot.dispatch("MakeHole",{...host, wall:undefined})).toBeUndefined();
+  expect(screen()).toBeNull();
+});
