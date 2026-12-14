@@ -76,6 +76,8 @@ import { flushSync } from "react-dom";
 import CommandBar from "./components/CommandBar";
 import { commandPhysicalText, isCommandImeKey } from "./rhino/commandPhysicalKeys";
 import type { ActivePromptState } from "./components/CommandBar";
+import type { ViewportContextPosition } from "./viewport/viewportContext";
+const ViewportContextMenu = lazy(() => import("./components/ViewportContextMenu"));
 const MiddleMousePopup = lazy(() => import("./components/MiddleMousePopup"));
 import { RhinoLeftSidebar, RhinoTopToolbar } from "./components/RhinoToolbars";
 import type { RibbonTabId } from "./components/RhinoToolbars";
@@ -734,6 +736,8 @@ export default function App() {
   const [focusRequest, setFocusRequest] = useState<{ seq: number; seedText?: string } | undefined>(undefined);
 
 
+  const [viewportMenu, setViewportMenu] = useState<ViewportContextPosition | null>(null);
+  const closeViewportMenu = useCallback(() => setViewportMenu(null), []);
   const [mmbOpen, setMmbOpen] = useState(false);
   const [mmbPosition, setMmbPosition] = useState({ x: 160, y: 140 });
   const [mmbPinned, setMmbPinned] = useState(false);
@@ -11597,6 +11601,11 @@ export default function App() {
 
   const mmbBusy = !!(interactiveSession || activePrompt || exactPreviewActive || edgeFilter.session ||
     revolveUI.active || knifeUI.active || loft.active || matchUI.active || subDPostSelectKind || chainRef.current);
+  const contextBusy = mmbBusy || !!(pointsOn || groupEditCtx || softCreasePreview || subObjectSelection ||
+    nativeSubDSelection.length || selectedAnnotationId || selectedLightId || selectedClippingSectionId ||
+    layoutMode === "blueprint");
+  useEffect(() => { if (contextBusy) closeViewportMenu(); }, [contextBusy, closeViewportMenu]);
+
   const handleOpenMmb = useCallback((pos: { x: number; y: number }) => {
     if (mmbBusy || interactiveSessionRef.current || chainRef.current || subDPostSelectRef.current) return;
     setMmbPosition(pos);
@@ -12776,6 +12785,7 @@ export default function App() {
                 ids.filter(id => !hiddenCurveIds.includes(id) && !lockedCurveIds.includes(id)), mode,
               ) : handleSelectCurves}
               onRepeatLastCommand={edgeFilter.session ? () => advanceEdgeFilter() : revolveUI.active ? revolveUI.advance : knifeUI.active ? knifeUI.advance : matchUI.active ? matchUI.advance : handleRepeatLastFromViewport}
+              onOpenViewportMenu={contextBusy ? undefined : setViewportMenu}
               onOpenMmbPopup={handleOpenMmb}
               onCursorMove={setCursorPos}
               onBeginBlockGumball={startBlockGumball}
@@ -13323,6 +13333,23 @@ export default function App() {
           onClose={() => setLayoutOpen(false)}
         />
       </DeferredPanel>
+
+      {viewportMenu && !contextBusy && (
+        <Suspense fallback={null}>
+          <ViewportContextMenu
+            position={viewportMenu}
+            selected={!!(selectedMeshIds.length || selectedCurveIds.length)}
+            zh={lang === "zh-CN"}
+            close={closeViewportMenu}
+            run={name => {
+              // A user alias must never turn a read-only view action into a write.
+              if (resolveCommandInput(name, rhinoOptionsRef.current.customAliases)?.spec.name === name)
+                runCommand(name);
+              else log("info", `${name}: command alias conflict.`);
+            }}
+          />
+        </Suspense>
+      )}
 
       {mmbOpen && (
         <Suspense fallback={null}>

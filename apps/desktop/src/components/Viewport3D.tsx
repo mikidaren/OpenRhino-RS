@@ -134,6 +134,7 @@ import {
 import type { PaneState } from "../viewport/cameraController";
 import { selectionMode } from "../viewport/selectionGesture";
 import { meshPickTargets, curvePickTargets } from "../viewport/objectPickTargets";
+import { viewportContextHold, type ViewportContextPosition } from "../viewport/viewportContext";
 import { pickViewKey, shortNavigationClick } from "../viewport/navigationPick";
 import { orthoCurvePickRadius } from "../viewport/curvePickRadius";
 import {
@@ -240,6 +241,7 @@ export interface Viewport3DProps {
   onSelectMeshes?: (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => void;
   onSelectCurves?: (ids: string[], mode: "replace" | "add" | "toggle" | "remove") => void;
   onRepeatLastCommand?: () => void;
+  onOpenViewportMenu?: (position:ViewportContextPosition) => void;
   onOpenMmbPopup?: (pos: { x: number; y: number }) => void;
   onCursorMove?: (pos: [number, number, number]) => void;
   blockAxisDeg?: number;
@@ -316,6 +318,7 @@ export interface Viewport3DProps {
 interface DownInfo {
   button: number;
   navigationDragged: boolean;
+  contextStart?: number;
   orbitRecords?: MeshRecord[];
   startX: number;
   startY: number;
@@ -382,6 +385,7 @@ export default function Viewport3D({
   onSelectMeshes,
   onSelectCurves,
   onRepeatLastCommand,
+  onOpenViewportMenu,
   onOpenMmbPopup,
   onCursorMove,
   blockAxisDeg,
@@ -698,6 +702,7 @@ export default function Viewport3D({
     onSelectMeshes,
     onSelectCurves,
     onRepeatLastCommand,
+    onOpenViewportMenu,
     onOpenMmbPopup,
     onCursorMove,
     onBeginBlockGumball,
@@ -729,6 +734,7 @@ export default function Viewport3D({
     onSelectMeshes,
     onSelectCurves,
     onRepeatLastCommand,
+    onOpenViewportMenu,
     onOpenMmbPopup,
     onCursorMove,
     onBeginBlockGumball,
@@ -4069,6 +4075,8 @@ export default function Viewport3D({
       downInfoRef.current = {
         button: e.button,
         navigationDragged: false,
+        contextStart: e.button === 2 && !e.altKey && !sessionRef.current && !grabbedGumball &&
+          callbacksRef.current.onOpenViewportMenu ? e.timeStamp : undefined,
         orbitRecords: e.button === 2 && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey ? recordsRef.current : undefined,
         startX: e.clientX,
         startY: e.clientY,
@@ -4285,6 +4293,12 @@ export default function Viewport3D({
       const cb = callbacksRef.current;
 
       if (down.button === 2) {
+        // Only a stable, idle press may open a menu. A mode change during
+        // the hold must not turn its release into Repeat Last Command.
+        if (viewportContextHold(down, e, dist)) {
+          if (!sessionRef.current) cb.onOpenViewportMenu?.({x:e.clientX,y:e.clientY});
+          return;
+        }
         /* RMB short click (< 4px, no Shift/Ctrl):
            interactive = Rhino finish/cancel, idle = Repeat Last Command.
            A longer RMB drag still orbits/pans mid-command via OrbitControls. */
