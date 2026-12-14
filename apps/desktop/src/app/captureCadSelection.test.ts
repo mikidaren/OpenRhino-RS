@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { captureCadSelection } from "./captureCadSelection";
+import { captureCadSelection, sameCadSelection } from "./captureCadSelection";
 
 const inputs = () => ({
   source: [{id:"boundary",x:0},{id:"lip",x:6}],
@@ -39,4 +39,14 @@ it("snapshots ordered IDs and destination settings, including in-place edits", (
   scene.meshIds.pop();
   scene.layer = "Unrelated";
   expect(current()).toBe(false);
+});
+
+it("ignores a repeated filter only when both ordered ID lists are identical", () => {
+  const meshes = ["slab", "threshold"], curves = ["roof", "eave"];
+  expect(sameCadSelection(meshes, curves, [...meshes], [...curves])).toBe(true);
+  expect(sameCadSelection(meshes, curves, [...meshes].reverse(), curves)).toBe(false);
+  expect(sameCadSelection(meshes, curves, meshes, [...curves].reverse())).toBe(false);
+  expect(sameCadSelection(meshes, curves, ["slab", "beam"], curves)).toBe(false);
+  expect(sameCadSelection(meshes, curves, meshes, [])).toBe(false);
+  expect(sameCadSelection([], [], [], [])).toBe(true);
 });

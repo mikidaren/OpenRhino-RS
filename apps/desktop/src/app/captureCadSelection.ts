@@ -11,6 +11,14 @@ function sameOrder(before: readonly string[], now: readonly string[]) {
   return before.length === now.length && before.every((id, i) => id === now[i]);
 }
 
+/** Object order matters for commands such as Loft. */
+export function sameCadSelection(
+  meshes: readonly string[], curves: readonly string[],
+  nextMeshes: readonly string[], nextCurves: readonly string[],
+) {
+  return sameOrder(meshes, nextMeshes) && sameOrder(curves, nextCurves);
+}
+
 /** Call before importing a command, then check synchronously before building.
  * Only the selected ID lists are copied. Eligibility (locks etc.) stays with the caller. */
 export function captureCadSelection(read: () => CommandInputs) {
@@ -19,6 +27,6 @@ export function captureCadSelection(read: () => CommandInputs) {
   return () => {
     const now = read();
     return source === now.source && layer === now.layer && units === now.units &&
-      sameOrder(curves, now.curveIds) && sameOrder(meshes, now.meshIds);
+      sameCadSelection(meshes, curves, now.meshIds, now.curveIds);
   };
 }
