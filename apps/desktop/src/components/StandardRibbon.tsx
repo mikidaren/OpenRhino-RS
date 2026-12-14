@@ -1,20 +1,20 @@
 import { useRef } from "react";
 import {
-  Box, Ellipsis, FileDown, FileInput, FileOutput, FolderOpen, PanelsTopLeft,
-  Play, RectangleHorizontal, Save, ArrowUpFromLine, Waypoints, X, type LucideIcon,
+  Ellipsis, FileDown, FileInput, FileOutput, FolderOpen, PanelsTopLeft,
+  Play, Save, X, type LucideIcon,
 } from "lucide-react";
 import { t, type AppLanguage } from "../i18n/index";
 import { iconForCommand, RIBBON_GROUPS, shortLabelForCommand } from "../rhino/toolbarConfig";
 import "./StandardRibbon.css";
 
-type Action = [command:string, en:string, zh:string, icon:LucideIcon];
+type Action = [command:string, en:string, zh:string, icon?:LucideIcon];
 const groups: { en:string; zh:string; actions:Action[] }[] = [
   { en:"Project", zh:"项目", actions:[
     ["Open","Open","打开工程",FolderOpen], ["Import","Import","导入文件",FileInput], ["Save","Save","保存",Save],
   ] },
   { en:"Model", zh:"建模", actions:[
-    ["Polyline","Polyline","折线",Waypoints], ["Rectangle","Rectangle","矩形",RectangleHorizontal],
-    ["ExtrudeCrv","Extrude","挤出",ArrowUpFromLine], ["Box","Box","盒体",Box],
+    ["Polyline","Polyline","折线"], ["Rectangle","Rectangle","矩形"],
+    ["ExtrudeCrv","Extrude","挤出"], ["Box","Box","盒体"],
   ] },
   { en:"Blueprint", zh:"蓝图", actions:[
     ["Grasshopper","Canvas","画布",PanelsTopLeft], ["Build","Build","编译",Play],
@@ -35,7 +35,7 @@ export function StandardRibbon({lang,run}:{lang:AppLanguage;run:(name:string)=>v
   const dxfHint = zh
     ? "导出 DXF：仅导出选中几何；未选择时导出可见几何。不含文字。"
     : "Export DXF: selected geometry only, or visible geometry if nothing is selected; no text.";
-  const button = ([cmd,en,cn,Icon]:Action) => (
+  const button = ([cmd,en,cn,Icon=iconForCommand(cmd)]:Action) => (
     <button key={cmd} type="button" data-command={cmd}
       title={cmd==="ExportDXF" ? dxfHint : zh ? cn+" · "+cmd : en===cmd ? en : en+" · "+cmd}
       onClick={e=>{

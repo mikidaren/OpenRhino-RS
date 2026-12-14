@@ -81,6 +81,7 @@ import {
   Zap,
   ZoomIn,
 } from "lucide-react";
+import { cadTool } from "../components/CadIcon";
 import type { LucideIcon } from "lucide-react";
 import type { AppLanguage } from "../i18n/index";
 import type { DisplayMode } from "../types/blueprint";
@@ -129,20 +130,32 @@ export interface SidebarSlot {
   subcommands: string[];
 }
 
+const cad = {
+  Line: cadTool("line"),
+  Polyline: cadTool("polyline"),
+  Rectangle: cadTool("rectangle"),
+  Arc: cadTool("arc"),
+  Box: cadTool("box"),
+  ExtrudeCrv: cadTool("extrude"),
+  Move: cadTool("move"),
+  SelAll: cadTool("select"),
+  ChangeLayer: cadTool("layers"),
+};
+
 /** Pure command-name → icon lookup used by ribbon buttons and flyout items. */
 export function iconForCommand(name: string): LucideIcon {
   switch (name) {
     case "Line":
-      return Minus;
+      return cad.Line;
     case "Polyline":
-      return Waypoints;
+      return cad.Polyline;
     case "Circle":
     case "Sphere":
       return Circle;
     case "Arc":
-      return DraftingCompass;
+      return cad.Arc;
     case "Rectangle":
-      return RectangleHorizontal;
+      return cad.Rectangle;
     case "Polygon":
       return Pentagon;
     case "Helix":
@@ -150,7 +163,7 @@ export function iconForCommand(name: string): LucideIcon {
     case "InterpCrv":
       return PenTool;
     case "Box":
-      return Box;
+      return cad.Box;
     case "Cylinder":
       return Cylinder;
     case "Cone":
@@ -160,7 +173,7 @@ export function iconForCommand(name: string): LucideIcon {
     case "Plane":
       return SquareDashed;
     case "ExtrudeCrv":
-      return Box;
+      return cad.ExtrudeCrv;
     case "Revolve":
       return RefreshCw;
     case "Loft":
@@ -209,7 +222,7 @@ export function iconForCommand(name: string): LucideIcon {
     case "Sun":
       return Sun;
     case "Move":
-      return Move;
+      return cad.Move;
     case "Copy":
       return Copy;
     case "Rotate":
@@ -247,7 +260,7 @@ export function iconForCommand(name: string): LucideIcon {
     case "ExportSTL":
       return Upload;
     case "SelAll":
-      return MousePointer2;
+      return cad.SelAll;
     case "SelNone":
       return Ban;
     case "SelLast":
@@ -516,7 +529,7 @@ export function iconForCommand(name: string): LucideIcon {
       return Lock;
     case "LayerStateManager":
     case "ChangeLayer":
-      return Layers;
+      return cad.ChangeLayer;
     case "ZoomTarget":
       return ZoomIn;
     case "Radius":
@@ -905,19 +918,19 @@ export const DISPLAY_MODES: DisplayModeSpec[] = [
 ];
 
 export const SIDEBAR_SLOTS: SidebarSlot[] = [
-  { id: "select", primary: "SelAll", labelKey: "sidebar.select", fallback: "Select", icon: MousePointer2, subcommands: ["SelAll", "SelNone", "SelLast", "SelPrev", "Invert", "SelWindow", "Lasso", "SelPt", "SelCrv", "SelLine", "SelPolyline", "SelOpenCrv", "SelClosedCrv", "SelSrf", "SelPolysrf", "SelOpenPolysrf", "SelClosedPolysrf", "SelMesh", "SelSubD", "SelGroup", "SelBlockInstance", "SelLayer", "SelColor", "SelDup", "SelBadObjects"] },
+  { id: "select", primary: "SelAll", labelKey: "sidebar.select", fallback: "Select", icon: cad.SelAll, subcommands: ["SelAll", "SelNone", "SelLast", "SelPrev", "Invert", "SelWindow", "Lasso", "SelPt", "SelCrv", "SelLine", "SelPolyline", "SelOpenCrv", "SelClosedCrv", "SelSrf", "SelPolysrf", "SelOpenPolysrf", "SelClosedPolysrf", "SelMesh", "SelSubD", "SelGroup", "SelBlockInstance", "SelLayer", "SelColor", "SelDup", "SelBadObjects"] },
   { id: "point", primary: "Point", labelKey: "sidebar.point", fallback: "Point", icon: Waypoints, subcommands: ["Point", "Points", "PointGrid", "PointCloud", "Divide", "ClosestPt", "ExtractPt", "PointsOn", "PointsOff", "CrvStart", "CrvEnd", "AreaCentroid", "VolumeCentroid", "BoundingBox"] },
-  { id: "line", primary: "Line", labelKey: "sidebar.line", fallback: "Line", icon: Minus, subcommands: ["Line", "Lines", "Polyline", "PolylineOnMesh", "LineThroughPt", "InsertLineIntoCrv", "ContinueCurve", "ContinueInterpCrv", "Catenary", "SubCrv"] },
+  { id: "line", primary: "Line", labelKey: "sidebar.line", fallback: "Line", icon: cad.Line, subcommands: ["Line", "Lines", "Polyline", "PolylineOnMesh", "LineThroughPt", "InsertLineIntoCrv", "ContinueCurve", "ContinueInterpCrv", "Catenary", "SubCrv"] },
   { id: "curve", primary: "InterpCrv", labelKey: "sidebar.curve", fallback: "Curve", icon: Spline, subcommands: ["InterpCrv", "CurveThroughPt", "CurveThroughPolyline", "HandleCurve", "InterpcrvOnSrf", "Conic", "Parabola", "Parabola3Pt", "Hyperbola", "Helix", "Spiral", "TweenCurves", "BlendCrv", "Connect", "Fair", "FitCrv", "Rebuild", "SimplifyCrv", "Elmo", "InflateCrv", "StretchCrv", "Offset", "Fillet", "Chamfer", "FilletCorners", "Extend", "CloseCrv", "CrvSeam", "Project", "Pull", "DupEdge", "DupBorder", "DupFaceBorder", "ExtractIsoCurve", "ExtractWireframe"] },
   { id: "circle", primary: "Circle", labelKey: "sidebar.circle", fallback: "Circle", icon: Circle, subcommands: ["Circle", "CircleDiameter", "Circle3Pt", "Ellipse", "MarkFoci"] },
-  { id: "arc", primary: "Arc", labelKey: "sidebar.arc", fallback: "Arc", icon: DraftingCompass, subcommands: ["Arc", "ArcBlend", "Connect", "Fillet", "Chamfer"] },
-  { id: "rectangle", primary: "Rectangle", labelKey: "sidebar.rectangle", fallback: "Rectangle", icon: RectangleHorizontal, subcommands: ["Rectangle", "RectCenter", "FilletCorners", "Offset"] },
+  { id: "arc", primary: "Arc", labelKey: "sidebar.arc", fallback: "Arc", icon: cad.Arc, subcommands: ["Arc", "ArcBlend", "Connect", "Fillet", "Chamfer"] },
+  { id: "rectangle", primary: "Rectangle", labelKey: "sidebar.rectangle", fallback: "Rectangle", icon: cad.Rectangle, subcommands: ["Rectangle", "RectCenter", "FilletCorners", "Offset"] },
   { id: "polygon", primary: "Polygon", labelKey: "sidebar.polygon", fallback: "Polygon", icon: Pentagon, subcommands: ["Polygon", "Offset", "FilletCorners", "CloseCrv"] },
   { id: "surface", primary: "Plane", labelKey: "sidebar.surface", fallback: "Surface", icon: Layers, subcommands: ["Plane", "SrfPt", "SrfPtGrid", "SrfControlPtGrid", "EdgeSrf", "PlanarSrf", "Loft", "DevLoft", "Sweep1", "Sweep2", "NetworkSrf", "Patch", "Revolve", "RailRevolve", "ExtrudeCrv", "ExtrudeCrvTapered", "ExtrudeCrvToPoint", "ExtrudeCrvAlongCrv", "Drape", "Ribbon", "OffsetSrf", "FilletSrf", "ChamferSrf", "BlendSrf", "MatchSrf", "MergeSrf", "FitSrf", "FlattenSrf", "ExtendSrf", "UnrollSrf", "Untrim", "ShrinkTrimmedSrf", "TweenSurfaces", "Cap"] },
-  { id: "solid", primary: "Box", labelKey: "sidebar.solid", fallback: "Solid", icon: Box, subcommands: ["Box", "Cylinder", "Sphere", "Ellipsoid", "Cone", "TCone", "Pyramid", "TruncatedPyramid", "Paraboloid", "Torus", "Tube", "Pipe", "ExtrudeSrf", "Slab", "Boss", "Rib", "CreateSolid", "PushPull", "Inset", "FilletEdge", "ChamferEdge", "BlendEdge", "Shell", "WireCut", "Cap", "MergeAllCoplanarFaces", "RoundHole", "MakeHole", "SubDBox", "SubDSphere", "SubDCylinder", "SubDTorus", "SubDPlane", "SubDCone", "SubDLoft", "SubDSweep1", "MultiPipe", "SubDExtrude", "SubDInset", "SubDBevel", "SubDReflect", "SubDCrease", "FillSubD", "Bridge", "InsertEdge", "Knife", "ToSubD", "ToNURBS", "ToMesh", "QuadRemesh", "ShrinkWrap"] },
+  { id: "solid", primary: "Box", labelKey: "sidebar.solid", fallback: "Solid", icon: cad.Box, subcommands: ["Box", "Cylinder", "Sphere", "Ellipsoid", "Cone", "TCone", "Pyramid", "TruncatedPyramid", "Paraboloid", "Torus", "Tube", "Pipe", "ExtrudeSrf", "Slab", "Boss", "Rib", "CreateSolid", "PushPull", "Inset", "FilletEdge", "ChamferEdge", "BlendEdge", "Shell", "WireCut", "Cap", "MergeAllCoplanarFaces", "RoundHole", "MakeHole", "SubDBox", "SubDSphere", "SubDCylinder", "SubDTorus", "SubDPlane", "SubDCone", "SubDLoft", "SubDSweep1", "MultiPipe", "SubDExtrude", "SubDInset", "SubDBevel", "SubDReflect", "SubDCrease", "FillSubD", "Bridge", "InsertEdge", "Knife", "ToSubD", "ToNURBS", "ToMesh", "QuadRemesh", "ShrinkWrap"] },
   { id: "boolean", primary: "BooleanUnion", labelKey: "sidebar.boolean", fallback: "Boolean", icon: Plus, subcommands: ["BooleanUnion", "BooleanDifference", "BooleanIntersection", "BooleanSplit", "Boolean2Objects", "CurveBoolean", "PlanarUnion", "PlanarDifference", "PlanarIntersection", "MeshBooleanUnion", "MeshBooleanDifference", "MeshBooleanIntersection", "MeshBooleanSplit", "SlicePlane", "CutPlane", "WireCut"] },
   { id: "editJoin", primary: "Join", labelKey: "sidebar.editJoin", fallback: "Edit/Join", icon: Link, subcommands: ["Join", "JoinCopy", "Explode", "Trim", "Split", "Group", "Ungroup", "AddToGroup", "RemoveFromGroup", "Block", "Insert", "BlockManager", "ExplodeBlock", "BlockEdit", "Offset", "Fillet", "Chamfer", "Extend", "Delete"] },
-  { id: "move", primary: "Move", labelKey: "sidebar.move", fallback: "Move", icon: Move, subcommands: ["Move", "Copy", "Orient", "Orient3Pt", "OrientOnSrf", "OrientOncrv", "OrientCrvToEdge", "Align", "Distribute", "SetPt", "ProjectToCPlane", "RemapCPlane", "BoxEdit"] },
+  { id: "move", primary: "Move", labelKey: "sidebar.move", fallback: "Move", icon: cad.Move, subcommands: ["Move", "Copy", "Orient", "Orient3Pt", "OrientOnSrf", "OrientOncrv", "OrientCrvToEdge", "Align", "Distribute", "SetPt", "ProjectToCPlane", "RemapCPlane", "BoxEdit"] },
   { id: "rotate", primary: "Rotate", labelKey: "sidebar.rotate", fallback: "Rotate", icon: RotateCw, subcommands: ["Rotate", "Rotate3D", "Twist", "Bend", "Taper", "Stretch", "Shear", "Flow", "FlowAlongSrf", "Maelstrom", "SoftMove", "SoftEditCrv", "SoftEditSrf", "SoftTransformSrf", "CageEdit"] },
   { id: "scale", primary: "Scale", labelKey: "sidebar.scale", fallback: "Scale", icon: Scaling, subcommands: ["Scale", "Scale1D", "Scale2D", "ScaleNU", "ScaleByPlane", "ScalePositions", "ScaleEach"] },
   { id: "mirrorArray", primary: "Mirror", labelKey: "sidebar.mirrorArray", fallback: "Mirror/Array", icon: FlipHorizontal2, subcommands: ["Mirror", "Symmetry", "Array", "ArrayLinear", "ArrayPolar", "ArrayCrv", "ArraySrf", "ArrayCrvOnSrf", "ArrayHole", "ArrayHolePolar"] },
