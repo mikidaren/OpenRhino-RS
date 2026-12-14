@@ -2,6 +2,7 @@ import { beforeAll, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import init from "three/examples/jsm/libs/rhino3dm/rhino3dm.module.js";
 import { readCompleteNative3dm } from "./nativeExchange";
+import { makeMesh } from "./cadIoImport";
 
 let sdk;
 beforeAll(async () => {
@@ -79,4 +80,13 @@ it("keeps shared edges, diagonals and high vertex IDs distinct on a dense v8 gri
   expect(m.indices.length).toBe(6*n*n);
   expect(m.edges.slice(-2)).toEqual([[25.6,25.6,0],[25.5,25.6,0]]);
   expect(m.positions.at(-1)).toEqual([25.6,25.6,0]);
+});
+
+it("preserves area weighting on folded mesh faces and fallback on isolated vertices", () => {
+  const positions = [[0,0,0],[1,0,0],[0,3,0],[0,0,4],[8,8,8]];
+  const m = makeMesh("fold", "Roof", positions, [0,1,2, 1,0,3, 2,2,2]);
+  expect(m.normals[0][1]).toBeCloseTo(0.8, 14);
+  expect(m.normals[0][2]).toBeCloseTo(0.6, 14);
+  expect(m.normals[1]).toEqual(m.normals[0]);
+  expect(m.normals.slice(2)).toEqual([[0,0,1],[0,1,0],[0,0,1]]);
 });

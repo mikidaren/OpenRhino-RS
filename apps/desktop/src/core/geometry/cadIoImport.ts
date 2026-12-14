@@ -23,7 +23,7 @@
  */
 import type { CurveData, TriMeshData } from "../../types/blueprint";
 import { parseDxf, parsePly } from "./cadIoR6";
-import { copyPt, crossPt, emptyMeshData, normalizePt, subPt } from "./math";
+import { copyPt, emptyMeshData, normalizePt } from "./math";
 import type { Pt } from "./math";
 
 export interface CadImportResult {
@@ -72,10 +72,16 @@ function computeNormals(positions: Pt[], indices: number[]): Pt[] {
     const pb = positions[b];
     const pc = positions[c];
     if (!pa || !pb || !pc) continue;
-    const n = crossPt(subPt(pb, pa), subPt(pc, pa));
-    acc[a] = [acc[a][0] + n[0], acc[a][1] + n[1], acc[a][2] + n[2]];
-    acc[b] = [acc[b][0] + n[0], acc[b][1] + n[1], acc[b][2] + n[2]];
-    acc[c] = [acc[c][0] + n[0], acc[c][1] + n[1], acc[c][2] + n[2]];
+    // Keep the area-weighted cross product scalar; each accumulator is private.
+    const ux = pb[0] - pa[0], uy = pb[1] - pa[1], uz = pb[2] - pa[2];
+    const vx = pc[0] - pa[0], vy = pc[1] - pa[1], vz = pc[2] - pa[2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    for (let j = i; j < i + 3; j++) {
+      const sum = acc[indices[j] as number];
+      sum[0] += nx;
+      sum[1] += ny;
+      sum[2] += nz;
+    }
   }
   return acc.map((n) => normalizePt(n, [0, 0, 1]));
 }

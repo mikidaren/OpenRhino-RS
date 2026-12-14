@@ -12798,6 +12798,8 @@ export default function App() {
           onRunCommand={runCommand}
           language={lang}
           promptSignal={rhinoAISignal}
+          selectedOutline={rhinoAIOpen && !selectedMeshIds.length && selectedCurveIds.length === 1
+            ? sceneCurves.find(c => c.id === selectedCurveIds[0]) : undefined}
           prepareMove={prepareAiMove}
           selectedCount={selectedRender.length + selectedCurveIds.length}
         />

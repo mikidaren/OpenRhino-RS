@@ -176,6 +176,13 @@ describe("Wave P4G — graphics quality, LOD & clouds", () => {
     expect(dome.mesh.material).toBeInstanceOf(THREE.ShaderMaterial);
   });
 
+  it("skips cloud noise at zero altitude weight without skipping the sun", () => {
+    const dome = createVolumetricCloudDome();
+    const shader = (dome.mesh.material as THREE.ShaderMaterial).fragmentShader;
+    dome.dispose();
+    expect(shader).toMatch(/vec3 col = sky;\s*if \(alt > 0\.0\) \{[^}]*fbm\(uv\)[^}]*col = mix\(sky, cloudCol, density\);\s*\}\s*col \+= uSunColor/);
+  });
+
   it("updates and disposes the volumetric cloud dome cleanly", () => {
     const dome = createVolumetricCloudDome();
     expect(() =>

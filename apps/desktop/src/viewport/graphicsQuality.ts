@@ -450,23 +450,27 @@ const CLOUD_FRAGMENT_SHADER = /* glsl */ `
 
     /* --- Curved cloud plane above the horizon ---------------------- */
     float alt = smoothstep(0.02, 0.14, h);
-    vec2 uv = dir.xy * (1.0 / max(h, 0.08)) * 0.75;
-    uv += vec2(uTime * uSpeed * 0.020, uTime * uSpeed * 0.008);
+    // Below the fade band density is zero. Keep the sun glow outside the branch.
+    vec3 col = sky;
+    if (alt > 0.0) {
+      vec2 uv = dir.xy * (1.0 / max(h, 0.08)) * 0.75;
+      uv += vec2(uTime * uSpeed * 0.020, uTime * uSpeed * 0.008);
 
-    float n = fbm(uv);
-    float threshold = mix(0.72, 0.30, clamp(uCoverage, 0.0, 1.0));
-    float density = smoothstep(threshold, threshold + 0.18, n) * alt;
+      float n = fbm(uv);
+      float threshold = mix(0.72, 0.30, clamp(uCoverage, 0.0, 1.0));
+      float density = smoothstep(threshold, threshold + 0.18, n) * alt;
 
-    // Warm sun-lit tops, cool blue-gray undersides, silver lining toward sun.
-    float lit = smoothstep(threshold, threshold + 0.34, n) * (0.45 + 0.55 * max(sunDot, 0.0));
-    vec3 cloudShade = vec3(0.42, 0.50, 0.62);
-    vec3 cloudLit = vec3(1.00, 0.97, 0.92);
-    vec3 cloudCol = mix(cloudShade, cloudLit, lit);
-    float silver = pow(max(sunDot, 0.0), 5.0) * smoothstep(threshold, threshold + 0.10, n) * 0.9;
-    cloudCol += uSunColor * silver;
+      // Warm sun-lit tops, cool blue-gray undersides, silver lining toward sun.
+      float lit = smoothstep(threshold, threshold + 0.34, n) * (0.45 + 0.55 * max(sunDot, 0.0));
+      vec3 cloudShade = vec3(0.42, 0.50, 0.62);
+      vec3 cloudLit = vec3(1.00, 0.97, 0.92);
+      vec3 cloudCol = mix(cloudShade, cloudLit, lit);
+      float silver = pow(max(sunDot, 0.0), 5.0) * smoothstep(threshold, threshold + 0.10, n) * 0.9;
+      cloudCol += uSunColor * silver;
 
-    // Soft horizon mist fades the cloud deck into the sky (no hard seam).
-    vec3 col = mix(sky, cloudCol, density);
+      // Soft horizon mist fades the cloud deck into the sky (no hard seam).
+      col = mix(sky, cloudCol, density);
+    }
     col += uSunColor * (sunGlow + sunDisc * 0.9) * smoothstep(-0.05, 0.15, h);
 
     gl_FragColor = vec4(col, 1.0);
