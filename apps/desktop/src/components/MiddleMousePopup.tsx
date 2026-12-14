@@ -31,8 +31,8 @@ import {
   X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { findCommandSpec } from "../rhino/commands";
-import type { RhinoCommandSpec } from "../rhino/commands";
+import { popupCommands } from "../rhino/popupCommands";
+import type { CommandLogEntry } from "../types/blueprint";
 import { t } from "../i18n";
 import type { AppLanguage } from "../i18n";
 
@@ -41,6 +41,9 @@ export interface MiddleMousePopupProps {
   position: { x: number; y: number };
   pinned: boolean;
   commands: string[];
+  logs: CommandLogEntry[];
+  aliases?: Record<string,string>;
+  busy: boolean;
   onClose: () => void;
   onTogglePin: () => void;
   onRunCommand: (commandName: string) => void;
@@ -48,11 +51,10 @@ export interface MiddleMousePopupProps {
   language?: AppLanguage;
 }
 
-const POPUP_WIDTH = 348;
+const POPUP_WIDTH = 396;
 const POPUP_HEADER_H = 34;
 const POPUP_FILTER_H = 38;
-const POPUP_ROW_H = 58;
-const POPUP_PADDING = 16;
+const POPUP_MAX_HEIGHT = 490;
 
 function iconForCommand(name: string): LucideIcon {
   switch (name) {
@@ -148,7 +150,7 @@ export default function MiddleMousePopup({
   open,
   position,
   pinned,
-  commands,
+  commands, logs, aliases, busy,
   onClose,
   onTogglePin,
   onRunCommand,
@@ -167,15 +169,18 @@ export default function MiddleMousePopup({
     if (open) setFilter("");
   }, [open]);
 
-  // Unpinned: close on Escape or on a pointer-down outside the popup.
+  // Escape closes just this palette; pinned palettes ignore outside clicks.
   useEffect(() => {
-    if (!open || pinned) return;
+    if (!open) return;
     const onPointerDown = (e: PointerEvent) => {
       const root = rootRef.current;
-      if (root && e.target instanceof Node && !root.contains(e.target)) onClose();
+      if (!pinned && root && e.target instanceof Node && !root.contains(e.target)) onClose();
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape" || e.isComposing) return;
+      e.stopPropagation();
+      e.preventDefault();
+      onClose();
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown, true);
@@ -208,57 +213,20 @@ export default function MiddleMousePopup({
     };
   }, [dragging, onPositionChange]);
 
-  const resolved = useMemo<{ name: string; spec: RhinoCommandSpec | null }[]>(
-    () =>
-      commands.map((name) => ({
-        name,
-        spec: findCommandSpec(name),
-      })),
-    [commands],
-  );
-
-  const needle = filter.trim().toLowerCase();
-  const visible = useMemo(() => {
-    if (!needle) return resolved;
-    return resolved.filter(({ name, spec }) => {
-      if (name.toLowerCase().includes(needle)) return true;
-      if (!spec) return false;
-      return (
-        spec.summary.toLowerCase().includes(needle) ||
-        spec.aliases.some((alias) => alias.toLowerCase().includes(needle))
-      );
-    });
-  }, [resolved, needle]);
-
-  // Group by category, preserving first-seen order of the command list.
-  const groups = useMemo(() => {
-    const order: string[] = [];
-    const byCategory = new Map<string, { name: string; spec: RhinoCommandSpec | null }[]>();
-    for (const item of visible) {
-      const category = item.spec?.category ?? "Standard";
-      if (!byCategory.has(category)) {
-        byCategory.set(category, []);
-        order.push(category);
-      }
-      byCategory.get(category)?.push(item);
-    }
-    return order.map((category) => ({ category, items: byCategory.get(category) ?? [] }));
-  }, [visible]);
+  const groups = useMemo(() => popupCommands(commands, logs, aliases, language, filter),
+    [commands, logs, aliases, language, filter]);
+  const zh = language === "zh-CN";
+  const focusResult = (delta:number) => {
+    const buttons = Array.from(rootRef.current?.querySelectorAll<HTMLButtonElement>("button[data-popup-command]:enabled") ?? []);
+    if (!buttons.length) return;
+    const i = buttons.findIndex(button => button === document.activeElement);
+    buttons[i < 0 ? 0 : (i + delta + buttons.length) % buttons.length].focus();
+  };
 
   if (!open) return null;
 
-  const groupHeadings = groups.length;
-  const rows = groups.reduce(
-    (sum, group) => sum + Math.ceil(Math.max(1, group.items.length) / 4),
-    0,
-  );
-  const approxHeight =
-    POPUP_HEADER_H +
-    POPUP_FILTER_H +
-    rows * POPUP_ROW_H +
-    groupHeadings * 22 +
-    POPUP_PADDING;
-  const clamped = clampToViewport(position, approxHeight);
+  // Filtering changes the list height, not the position of the search field.
+  const clamped = clampToViewport(position, POPUP_MAX_HEIGHT);
 
   const runCommand = (name: string) => {
     onRunCommand(name);
@@ -279,6 +247,15 @@ export default function MiddleMousePopup({
       ref={rootRef}
       role="dialog"
       aria-label={t(language, "middleMouse.aria", "Middle-mouse popup toolbar")}
+      onKeyDown={e => {
+        e.stopPropagation();
+        if (e.nativeEvent.isComposing) return;
+        const button = (e.target as HTMLElement).hasAttribute("data-popup-command");
+        if (!button && !(e.target instanceof HTMLInputElement)) return;
+        const delta = e.key === "ArrowDown" ? (button ? 2 : 1) : e.key === "ArrowUp" ? -2 :
+          button && e.key === "ArrowRight" ? 1 : button && e.key === "ArrowLeft" ? -1 : 0;
+        if (delta) { e.preventDefault(); focusResult(delta); }
+      }}
       onPointerDown={stopViewportEvents}
       onPointerUp={stopViewportEvents}
       onMouseDown={stopViewportEvents}
@@ -293,7 +270,8 @@ export default function MiddleMousePopup({
         left: clamped.x,
         top: clamped.y,
         width: POPUP_WIDTH,
-        maxHeight: "calc(100dvh - 16px)",
+        maxWidth: "calc(100vw - 16px)",
+        maxHeight: `min(${POPUP_MAX_HEIGHT}px, calc(100dvh - 16px))`,
         display: "flex",
         flexDirection: "column",
         borderRadius: 10,
@@ -306,14 +284,14 @@ export default function MiddleMousePopup({
       }}
     >
       <div
-        title="Drag to move the popup"
+        title={zh ? "拖动以移动命令面板" : "Drag to move the popup"}
         onPointerDown={(e) => {
           if ((e.target as HTMLElement).closest("button, input")) return;
           dragRef.current = {
             startX: e.clientX,
             startY: e.clientY,
-            origX: position.x,
-            origY: position.y,
+            origX: clamped.x,
+            origY: clamped.y,
           };
           setDragging(true);
         }}
@@ -345,17 +323,17 @@ export default function MiddleMousePopup({
             whiteSpace: "nowrap",
           }}
         >
-          {t(language, "middleMouse.title", "Popup Toolbar")}
+          {zh ? "快捷命令" : "Quick commands"}
           {pinned && (
             <span style={{ marginLeft: 6, color: "var(--amber)", fontSize: 10 }}>
-              {t(language, "mmb.pinned", "pinned")}
+              {zh ? "已固定" : "Pinned"}
             </span>
           )}
         </span>
         <button
           type="button"
           aria-pressed={pinned}
-          title={pinned ? "Unpin (close on outside click / Esc / run)" : "Pin popup so it stays open and draggable"}
+          title={zh ? (pinned ? "取消固定" : "固定命令面板") : (pinned ? "Unpin popup" : "Pin popup")}
           onClick={(e) => {
             e.currentTarget.blur();
             onTogglePin();
@@ -370,7 +348,7 @@ export default function MiddleMousePopup({
         </button>
         <button
           type="button"
-          title="Close (Esc)"
+          title={zh ? "关闭 (Esc)" : "Close (Esc)"}
           onClick={(e) => {
             e.currentTarget.blur();
             onClose();
@@ -398,14 +376,8 @@ export default function MiddleMousePopup({
           autoFocus
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.preventDefault();
-              if (!pinned) onClose();
-            }
-          }}
-          placeholder={t(language, "mmb.filter", "Filter commands…")}
-          aria-label={t(language, "mmb.filterAria", "Filter popup commands")}
+          placeholder={zh ? "搜索命令或别名 · ↓ 选择" : "Search commands or aliases · ↓ to select"}
+          aria-label={zh ? "搜索快捷命令" : "Filter popup commands"}
           spellCheck={false}
           autoComplete="off"
           style={{
@@ -419,10 +391,11 @@ export default function MiddleMousePopup({
         />
       </div>
 
+      {busy && <div role="status" style={{ padding: 8 }}>{zh ? "请先完成当前命令" : "Finish the current command first"}</div>}
       <div style={{ overflowY: "auto", minHeight: 0, padding: "8px 8px 10px" }}>
-        {visible.length === 0 ? (
+        {!groups.some(group => group.items.length) ? (
           <div style={{ padding: 14, fontSize: 12, color: "var(--text-2)", textAlign: "center" }}>
-            {t(language, "mmb.noMatch", "No commands match")} “{filter}”.
+            {zh ? "未找到命令" : "No commands match"} “{filter}”.
           </div>
         ) : (
           groups.map((group) => (
@@ -430,11 +403,11 @@ export default function MiddleMousePopup({
               <div
                 style={{
                   padding: "2px 4px 5px",
-                  fontSize: 9.5,
+                  fontSize: 11,
                   fontWeight: 800,
                   letterSpacing: "0.1em",
                   textTransform: "uppercase",
-                  color: "var(--text-3)",
+                  color: "var(--text-2)",
                 }}
               >
                 {group.category}
@@ -442,28 +415,30 @@ export default function MiddleMousePopup({
               <div
                 style={{
                   display: "grid",
-                  gridTemplateColumns: "repeat(4, 1fr)",
+                  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
                   gap: 4,
                 }}
               >
-                {group.items.map(({ name, spec }) => {
-                  const Icon = iconForCommand(spec?.name ?? name);
-                  const canonical = spec?.name ?? name;
+                {group.items.map((spec) => {
+                  const name = spec.name;
+                  const Icon = iconForCommand(name);
                   const aliasHint =
-                    spec && spec.aliases.length > 0 ? ` [${spec.aliases.join("] [")}]` : "";
-                  const shortcutHint = spec?.shortcut ? ` (${spec.shortcut})` : "";
+                    spec.aliases.length > 0 ? ` [${spec.aliases.join("] [")}]` : "";
+                  const shortcutHint = spec.shortcut ? ` (${spec.shortcut})` : "";
                   return (
                     <button
                       key={name}
+                      data-popup-command={name}
+                      disabled={busy}
                       type="button"
-                      title={`${canonical}${aliasHint}${shortcutHint}${spec ? ` — ${spec.summary}` : ""}`}
+                      title={`${name}${aliasHint}${shortcutHint} — ${spec.summary}`}
                       onClick={(e) => {
                         /* Blur so a following Space/Enter never re-fires this
                            button, and stop the click reaching the viewport. */
                         e.currentTarget.blur();
                         e.stopPropagation();
                         e.preventDefault();
-                        runCommand(canonical);
+                        runCommand(name);
                       }}
                       onPointerDown={(e) => {
                         e.stopPropagation();
@@ -473,12 +448,12 @@ export default function MiddleMousePopup({
                       }}
                       style={{
                         display: "flex",
-                        flexDirection: "column",
+                        flexDirection: "row",
                         alignItems: "center",
-                        justifyContent: "center",
-                        gap: 4,
-                        minHeight: 52,
-                        padding: "7px 2px 5px",
+                        justifyContent: "flex-start",
+                        gap: 8,
+                        minHeight: 38,
+                        padding: "6px 8px",
                         borderRadius: 7,
                         border: "1px solid transparent",
                         background: "transparent",
@@ -495,19 +470,9 @@ export default function MiddleMousePopup({
                         e.currentTarget.style.color = "var(--text-1)";
                       }}
                     >
-                      <Icon size={19} />
-                      <span
-                        style={{
-                          width: "100%",
-                          fontSize: 9.5,
-                          lineHeight: 1.15,
-                          textAlign: "center",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        {canonical}
+                      <Icon size={17} aria-hidden style={{ flex: "none" }} />
+                      <span style={{ fontSize: 12.5, lineHeight: 1.25, textAlign: "left", overflowWrap: "anywhere" }}>
+                        {t(language, "cmd." + name, name)}
                       </span>
                     </button>
                   );
