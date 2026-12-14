@@ -92,21 +92,39 @@ impl ProfilePrism {
     /// A positive signed distance raises the top. Profile edits, side faces,
     /// inner loops and arbitrary extrude directions are not supported.
     pub fn resize_top(&self, face_id: &str, distance: f64) -> NurbsResult<Self> {
-        if face_id != format!("{}/face/z+", self.shell_id)
-            || !distance.is_finite()
-            || distance.abs() <= TOL
-        {
-            return Err(invalid(
-                "expected this shell's top face and a nonzero distance",
-            ));
+        self.checked_resize_top(face_id, distance)
+            .map_err(|e| invalid(&e.to_string()))
+    }
+
+    pub(super) fn checked_resize_top(
+        &self,
+        face_id: &str,
+        distance: f64,
+    ) -> Result<Self, super::PrismError> {
+        use super::PrismError::*;
+        if face_id != format!("{}/face/z+", self.shell_id) {
+            return Err(
+                if self.topology().faces.iter().any(|f| f.face_id == face_id) {
+                    UnsupportedGeometry
+                } else {
+                    UnknownFace
+                },
+            );
         }
-        let (ring, height) =
-            extract(&self.solid.faces).ok_or_else(|| invalid("missing top profile"))?;
+        if !distance.is_finite() || distance.abs() <= TOL {
+            return Err(InvalidDistance);
+        }
+        let (ring, height) = extract(&self.solid.faces).ok_or(InvalidShell)?;
         let next = height + distance;
-        if next <= TOL || !next.is_finite() || ((next - height) - distance).abs() > TOL {
-            return Err(invalid("collapsed or unrepresentable height"));
+        if next <= TOL {
+            return Err(WouldCollapse);
         }
-        Self::create(&self.shell_id, &ring, next)
+        if !next.is_finite() || ((next - height) - distance).abs() > TOL {
+            return Err(PrecisionLoss);
+        }
+        let mut edited = Self::create(&self.shell_id, &ring, next).map_err(|_| PrecisionLoss)?;
+        edited.solid.name.clone_from(&self.solid.name);
+        Ok(edited)
     }
 
     /// IDs refer to canonical contour segments, never triangle indices.
