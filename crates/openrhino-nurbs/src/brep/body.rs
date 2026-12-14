@@ -16,6 +16,8 @@ use PrismError::{InvalidShell, PrecisionLoss, UnsupportedGeometry};
 #[cfg(test)]
 mod tests;
 mod validate;
+mod wire;
+pub use wire::body_command_json;
 
 type Id = String;
 type Point = [f64; 3];
@@ -91,7 +93,7 @@ impl TryFrom<Archive> for BrepBody {
     type Error = PrismError;
     fn try_from(archive: Archive) -> Result<Self> {
         let body = Self(archive);
-        body.verify(|_, _| Ok(()))?;
+        body.verify(|_, _, _| Ok(()))?;
         Ok(body)
     }
 }
@@ -210,7 +212,7 @@ impl BrepBody {
         a.try_into()
     }
     pub fn volume(&self) -> Result<f64> {
-        self.verify(|t, _| Ok(t.volume))
+        self.verify(|t, _, _| Ok(t.volume))
     }
 
     pub fn resize_face(&self, face_id: &str, distance: f64) -> Result<Self> {
@@ -233,18 +235,40 @@ impl BrepBody {
         edited.try_into()
     }
 
+    /// Shift in world metres without rewriting any local vertex or topology.
+    pub fn translated(&self, delta: openrhino_geom::Vec3) -> Result<Self> {
+        let placement = self.verify(|t, _, _| {
+            self.placement()
+                .shift_checked(t, delta)
+                .map_err(|err| match err {
+                    super::placement::PlacementError::Prism(e) => e,
+                    _ => PrecisionLoss,
+                })
+        })?;
+        let mut moved = self.clone();
+        moved.0.placement = placement;
+        Ok(moved)
+    }
+
     pub fn display(&self) -> Result<PlacedDisplay> {
-        self.verify(|t, owners| {
+        self.display_and_faces().map(|(view, _)| view)
+    }
+
+    fn display_and_faces(&self) -> Result<(PlacedDisplay, Vec<validate::FaceView<'_>>)> {
+        self.verify(|t, owners, faces| {
             let (local_mesh, mut triangle_face_ids) = t.tessellate()?;
             for owner in &mut triangle_face_ids {
                 *owner = owners.get(owner).ok_or(InvalidShell)?.clone();
             }
-            Ok(PlacedDisplay {
-                placement: self.placement(),
-                volume: t.volume,
-                local_mesh,
-                triangle_face_ids,
-            })
+            Ok((
+                PlacedDisplay {
+                    placement: self.placement(),
+                    volume: t.volume,
+                    local_mesh,
+                    triangle_face_ids,
+                },
+                faces,
+            ))
         })
     }
 }

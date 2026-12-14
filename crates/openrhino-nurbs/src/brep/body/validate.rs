@@ -10,10 +10,27 @@ fn ring_key(points: &[Point]) -> RingKey {
     k
 }
 
+#[derive(Default, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Rim<'a> {
+    loop_id: &'a str,
+    inner: bool,
+    edge_ids: Vec<&'a str>,
+    corners: Vec<Point>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct FaceView<'a> {
+    face_id: &'a str,
+    loops: Vec<Rim<'a>>,
+}
+
 pub(super) struct Trace<'a> {
     pub vertices: BTreeSet<&'a str>,
     pub height: f64,
     top: Vec<Vec<[f64; 2]>>,
+    faces: Vec<FaceView<'a>>,
     signatures: BTreeMap<Vec<RingKey>, &'a str>,
 }
 
@@ -76,6 +93,7 @@ impl BrepBody {
         let mut used_loops = BTreeSet::new();
         let mut used_coedges = BTreeSet::new();
         let mut directions = BTreeSet::new();
+        let mut views = Vec::new();
         let mut signatures = BTreeMap::new();
         let mut top = Vec::new();
         let mut top_vertices = BTreeSet::new();
@@ -83,11 +101,14 @@ impl BrepBody {
         for fid in &shell.faces {
             let face = faces.get(fid.as_str()).ok_or(InvalidShell)?;
             require((1..=2).contains(&face.loops.len()))?;
-            let mut rings = vec![Vec::new(); face.loops.len()];
+            let mut rings = vec![Rim::default(); face.loops.len()];
             for lid in &face.loops {
                 let rim = loops.get(lid.as_str()).ok_or(InvalidShell)?;
                 require(used_loops.insert(lid))?;
-                let points = rings.get_mut(rim.inner as usize).ok_or(InvalidShell)?;
+                let view = rings.get_mut(rim.inner as usize).ok_or(InvalidShell)?;
+                view.loop_id = lid;
+                view.inner = rim.inner;
+                let points = &mut view.corners;
                 require(points.is_empty())?;
                 let mut next = rim.first.as_str();
                 let mut previous = None;
@@ -115,6 +136,7 @@ impl BrepBody {
                     previous = Some(v);
                     let point = vertices[u.as_str()].point;
                     points.push(point);
+                    view.edge_ids.push(&e.id);
                     if fid == &shell.top_face {
                         top_vertices.insert(u.as_str());
                         require(*height.get_or_insert(point[2]) == point[2])?;
@@ -126,17 +148,22 @@ impl BrepBody {
                 }
                 require(first == previous && (3..=128).contains(&points.len()))?;
             }
-            let signature = rings.iter().map(|r| ring_key(r)).collect();
+            let signature = rings.iter().map(|r| ring_key(&r.corners)).collect();
             require(signatures.insert(signature, fid.as_str()).is_none())?;
             if fid == &shell.top_face {
                 top = rings
                     .iter()
-                    .map(|r| r.iter().map(|&[x, y, _]| [x, y]).collect())
+                    .map(|r| r.corners.iter().map(|&[x, y, _]| [x, y]).collect())
                     .collect();
             }
+            views.push(FaceView {
+                face_id: fid,
+                loops: rings,
+            });
         }
         require(used_loops.len() == loops.len() && used_coedges.len() == coedges.len())?;
         Ok(Trace {
+            faces: views,
             vertices: top_vertices,
             height: height.ok_or(InvalidShell)?,
             top,
@@ -148,9 +175,9 @@ impl BrepBody {
     // G2 certificate validates the section, hole containment and all walls.
     // Match EVERY oriented loop before using any derived geometry. Generated
     // face names are translated back to durable IDs, never persisted.
-    pub(super) fn verify<T>(
-        &self,
-        output: impl FnOnce(&Certified<'_>, BTreeMap<Id, Id>) -> Result<T>,
+    pub(super) fn verify<'a, T>(
+        &'a self,
+        output: impl FnOnce(&Certified<'_>, BTreeMap<Id, Id>, Vec<FaceView<'a>>) -> Result<T>,
     ) -> Result<T> {
         let mut trace = self.trace()?;
         let id = self.shell_id();
@@ -170,7 +197,7 @@ impl BrepBody {
             self.placement()
                 .check_corners(&t)
                 .map_err(|_| PrecisionLoss)?;
-            output(&t, owners)
+            output(&t, owners, trace.faces)
         };
         match trace.top.as_slice() {
             [outer] => check(
