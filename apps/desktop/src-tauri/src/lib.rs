@@ -393,6 +393,31 @@ fn cad_inspect_dwg(bytes: Vec<u8>) -> tomo_cad::DwgHeaderInfo {
     tomo_cad::inspect_dwg_bytes(&bytes)
 }
 
+#[tauri::command]
+fn cad_inspect_skp(bytes: Vec<u8>) -> Result<tomo_skp::SkpInspectSummary, String> {
+    tomo_skp::inspect_skp(&bytes).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cad_import_skp(
+    bytes: Vec<u8>,
+    options: Option<tomo_skp::SkpImportOptions>,
+) -> Result<tomo_skp::SkpImportPayload, String> {
+    let opts = options.unwrap_or_default();
+    tomo_skp::import_skp_to_scene(&bytes, &opts).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cad_export_skp(
+    meshes: Vec<tomo_skp::SkpMeshOut>,
+    curves: Vec<tomo_skp::SkpCurveOut>,
+    layers: Vec<tomo_skp::SkpLayerInfo>,
+    options: Option<tomo_skp::SkpExportOptions>,
+) -> Result<Vec<u8>, String> {
+    let opts = options.unwrap_or_default();
+    tomo_skp::export_scene_to_skp(&meshes, &curves, &layers, &opts).map_err(|e| e.to_string())
+}
+
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -422,7 +447,10 @@ pub fn run() {
             cad_inspect_dxf,
             cad_import_dxf,
             cad_export_dxf,
-            cad_inspect_dwg
+            cad_inspect_dwg,
+            cad_inspect_skp,
+            cad_import_skp,
+            cad_export_skp
         ])
         .run(tauri::generate_context!())
         .expect("error while running TOMO3D");

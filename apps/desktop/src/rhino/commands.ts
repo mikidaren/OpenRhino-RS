@@ -1027,6 +1027,12 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     prompt: "ExportCAD — export curves, meshes & annotations to .dxf",
   }),
   c({
+    name: "ExportSKP", aliases: ["ExportSketchUp", "SKPExport", "导出SKP"], category: "File",
+    summary: "Export scene or selection to SketchUp (.skp VFF 2021+ or 2017 Classic)",
+    prompt: "ExportSKP options — Format=vff|2017 SelectedOnly=No|Yes TessellateExact=No|Yes",
+    options: [opt("Format", "string", "vff"), opt("SelectedOnly", "bool", "false"), opt("TessellateExact", "bool", "false")],
+  }),
+  c({
     name: "ExportGLTF", aliases: ["ExportGltf"], category: "File",
     summary: "Export meshes as glTF JSON (.gltf, embedded binary buffer)",
     prompt: "ExportGLTF — choose a .gltf destination",
@@ -1065,6 +1071,11 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
     name: "ImportCAD", aliases: ["ImportDXF", "CADImport", "DXFImport", "导入CAD"], category: "File",
     summary: "Import AutoCAD DXF/DWG layers & geometry (pure-Rust tomo-cad engine)",
     prompt: "ImportCAD — choose a .dxf or .dwg file to import layers & geometry",
+  }),
+  c({
+    name: "ImportSKP", aliases: ["ImportSketchUp", "SKPImport", "导入SKP"], category: "File",
+    summary: "Import SketchUp (.skp VFF 2021+ / Classic 3-2020) meshes, loose curves & tags into TOMO3D",
+    prompt: "ImportSKP — choose a .skp file to import",
   }),
   c({
     name: "ImportPLY", aliases: ["ImportPly"], category: "File",

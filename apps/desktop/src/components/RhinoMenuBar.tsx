@@ -15,6 +15,9 @@ export interface RhinoMenuBarProps {
   onOpenReferenceImages?: () => void;
   onExportCad?: () => void;
   onExportSelectedCad?: () => void;
+  /** Wave SKP-3: SketchUp import/export actions for the File menu. */
+  onImportSkp?: () => void;
+  onExportSkp?: () => void;
   language?: AppLanguage;
   blueprintOpen?: boolean;
   onToggleBlueprint?: () => void;
@@ -23,7 +26,7 @@ export interface RhinoMenuBarProps {
   rightSlot?: ReactNode;
 }
 
-type MenuAction = "world" | "object" | "angleSnap" | "options" | "shortcuts" | "blueprint" | "importCad" | "exportCad" | "exportSelectedCad" | "productUpdates" | "iceHall" | "referenceImages";
+type MenuAction = "world" | "object" | "angleSnap" | "options" | "shortcuts" | "blueprint" | "importCad" | "exportCad" | "exportSelectedCad" | "importSkp" | "exportSkp" | "productUpdates" | "iceHall" | "referenceImages";
 
 interface MenuItemSpec {
   en: string;
@@ -88,9 +91,11 @@ const MENUS: MenuSpec[] = [
       { en: "Export SVG", zh: "导出 SVG", command: "ExportSVG", group: "export", hint: topProjectionHint },
       { en: "Export PDF", zh: "导出 PDF", command: "ExportPDF", group: "export", hint: topProjectionHint },
       { en: "TOMO exchange (not native Rhino 3DM)", zh: "TOMO 交换格式（非 Rhino 原生 3DM）", command: "Export3DM", group: "export" },
+      { en: "Export SketchUp (.skp)…", zh: "导出 SketchUp (.skp)…", action: "exportSkp", group: "export", hint: { en: "SketchUp 2021+ VFF (.skp) in inches. Exact B-Rep solids require TessellateExact=Yes.", zh: "导出 SketchUp 2021+ VFF (.skp)。精确实体需显式开启 TessellateExact=Yes。" } },
       { en: "Import DXF", zh: "导入 DXF", command: "ImportDXF", group: "import" },
       { en: "Import PLY", zh: "导入 PLY", command: "ImportPLY", group: "import" },
       { en: "Import CAD (.dxf / .dwg)…", zh: "导入 CAD (.dxf / .dwg)…", action: "importCad", group: "import" },
+      { en: "Import SketchUp (.skp)…", zh: "导入 SketchUp (.skp)…", action: "importSkp", group: "import", hint: { en: "SketchUp 3–2025 (.skp) meshes, loose edges and tags converted to metres", zh: "导入 SketchUp 3–2025 (.skp) 网格、独立边线与图层并换算为米" } },
       {
         en: "DXF · Selection only", zh: "DXF · 仅选中", action: "exportSelectedCad", group: "export",
         scopeNote: { en: "Includes selected text and points. No selection, no file.", zh: "含选中文字和点。未选中不出图。" },
@@ -485,7 +490,7 @@ function buildMenuEntries(menu: MenuSpec): MenuEntry[] {
 }
 
 export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
-  const { onRunCommand, onOpenOptions, onOpenShortcuts, onImportCad, onExportCad, language, blueprintOpen, onToggleBlueprint, rightSlot } = props;
+  const { onRunCommand, onOpenOptions, onOpenShortcuts, onImportCad, onExportCad, onImportSkp, onExportSkp, language, blueprintOpen, onToggleBlueprint, rightSlot } = props;
   const lang: AppLanguage = language === "zh-CN" ? "zh-CN" : "en";
   const [openId, setOpenId] = useState<string | null>(null);
   const [productUpdatesOpenRequest, setProductUpdatesOpenRequest] = useState(0);
@@ -569,6 +574,16 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
     if (item.action === "importCad") {
       if (onImportCad) onImportCad();
       else onRunCommand("ImportCAD");
+      return;
+    }
+    if (item.action === "importSkp") {
+      if (onImportSkp) onImportSkp();
+      else onRunCommand("ImportSKP");
+      return;
+    }
+    if (item.action === "exportSkp") {
+      if (onExportSkp) onExportSkp();
+      else onRunCommand("ExportSKP");
       return;
     }
     if (item.action === "exportSelectedCad") {
