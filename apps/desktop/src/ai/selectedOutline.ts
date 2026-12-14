@@ -51,7 +51,7 @@ function separated(a: Pt, b: Pt, c: Pt, d: Pt) {
 
 /** For two simple rings, prove one hole vertex is inside by ray parity
  * and every pair of edges is disjoint. Corners alone miss concave notches. */
-export function measureCourtyard(curves: readonly CurveData[]) {
+export function courtyardReading(curves: readonly CurveData[]) {
   if (curves.length !== 2) return null;
   const a = checkedOutline(curves[0]), b = checkedOutline(curves[1]);
   if (!a || !b || a.metrics.z !== b.metrics.z) return null;
@@ -72,5 +72,12 @@ export function measureCourtyard(curves: readonly CurveData[]) {
     }
   }
   if (!inside) return null;
-  return { outer: outer.metrics.area, hole: hole.metrics.area, net, z: outer.metrics.z };
+  return {
+    metrics: { outer: outer.metrics.area, hole: hole.metrics.area, net, z: outer.metrics.z },
+    sources: outer === a ? [curves[0], curves[1]] : [curves[1], curves[0]],
+  };
+}
+
+export function measureCourtyard(curves: readonly CurveData[]) {
+  return courtyardReading(curves)?.metrics ?? null;
 }

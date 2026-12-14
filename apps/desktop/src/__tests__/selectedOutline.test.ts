@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { CurveData } from "../types/blueprint";
-import { measureOutline, measureCourtyard } from "../ai/selectedOutline";
+import { measureOutline, measureCourtyard, courtyardReading } from "../ai/selectedOutline";
 
 const outline = (xy: number[][]): CurveData => ({
   kind: "Polyline", closed: true,
@@ -32,6 +32,7 @@ it("deducts one strictly enclosed concave courtyard in either selection order wi
   const hole = outline([[1,1],[1,4],[3,4],[3,2],[5,2],[5,1]]);
   const before = JSON.stringify([outer,hole]);
   for (const pair of [[outer,hole],[hole,outer]]) {
+    expect(courtyardReading(pair)?.sources).toEqual([outer, hole]);
     expect(measureCourtyard(pair)).toEqual({ outer: 100, hole: 8, net: 92, z: -1.25 });
   }
   expect(JSON.stringify([outer,hole])).toBe(before);
