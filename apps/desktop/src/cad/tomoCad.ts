@@ -647,6 +647,8 @@ function parseEntity(name: string, tokens: Token[]): CadEntity | null {
       const tris: Array<[P3, P3, P3]> = [];
       const eq = (a: P3, b: P3) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
       if (name === "SOLID") {
+        // Autodesk DXF "Object Coordinate Systems": SOLID uses OCS; 3DFACE uses WCS.
+        for (let i = 0; i < p.length; i++) p[i] = ocsPoint(tokens, p[i]);
         // SOLID stores two rows (A B / C D), not 3DFACE perimeter order.
         tris.push([p[0], p[1], p[3]]);
         if (!eq(p[2], p[3])) tris.push([p[0], p[3], p[2]]);

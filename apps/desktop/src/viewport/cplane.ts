@@ -80,7 +80,11 @@ export function cplaneFromPoints(
   const xRaw: CPlanePt = [xPoint[0] - origin[0], xPoint[1] - origin[1], xPoint[2] - origin[2]];
   const yRaw: CPlanePt = [yPoint[0] - origin[0], yPoint[1] - origin[1], yPoint[2] - origin[2]];
   const z = crossPt(xRaw, yRaw);
-  if (Math.hypot(z[0], z[1], z[2]) < 1e-9) return null;
+  // Long survey guides amplify rounding in the cross product. Keep the original
+  // area floor and reject near-parallel directions before normalizing the plane.
+  const area = Math.hypot(...z);
+  const scale = Math.hypot(...xRaw) * Math.hypot(...yRaw);
+  if (!Number.isFinite(area) || area < Math.max(1e-9, scale * 1e-12)) return null;
   return normalizeCPlane({ name, origin, xAxis: xRaw, yAxis: yRaw });
 }
 
