@@ -1,3 +1,4 @@
+import { PointerOwner } from "./pointerOwner";
 import * as THREE from "three";
 import { snapGumballAngle } from "./gumballFrame";
 import { getGumballSettings } from "./gumballSettings";
@@ -50,6 +51,7 @@ export interface RhinoGumballDragResult {
 }
 
 export interface RhinoGumballOptions {
+  owner?:PointerOwner;
   scene: THREE.Scene;
   domElement: HTMLElement;
   /** Shared pivot Object3D (seated at the selection / face centroid by the host). */
@@ -387,7 +389,6 @@ interface DragState {
   angleAccum: number;
   refLen: number;
   distance: number;
-  pointerId: number;
   startClientX: number;
   startClientY: number;
 }
@@ -431,6 +432,7 @@ export class RhinoGumball {
   private readonly centerBillboard = new THREE.Group();
   private readonly extrudeGroup = new THREE.Group();
   private readonly extrudeBillboard = new THREE.Group();
+  private readonly owner:PointerOwner;
   private drag: DragState | null = null;
   private enabled = false;
   private canExtrude = false;
@@ -446,6 +448,7 @@ export class RhinoGumball {
 
   constructor(options: RhinoGumballOptions) {
     this.opts = options;
+    this.owner=options.owner ?? new PointerOwner();
     this.sizeMultiplier = options.size && options.size > 0 ? options.size : 1;
     this.root.name = "RhinoGumball";
     this.root.visible = false;
@@ -863,7 +866,6 @@ export class RhinoGumball {
       angleAccum: 0,
       refLen: 0,
       distance: 0,
-      pointerId: e.pointerId,
       startClientX: e.clientX,
       startClientY: e.clientY,
     };
@@ -902,6 +904,7 @@ export class RhinoGumball {
         drag.refLen = Math.max(this.root.scale.x, 1e-6) * SCALE_SQ_AT;
       }
     }
+    if(!this.owner.begin("dragging",e.pointerId))return false;
     this.drag = drag;
     this.opts.domElement.style.cursor = "grabbing";
     return true;
@@ -933,7 +936,7 @@ export class RhinoGumball {
 
   private onDragPointerMove = (e: PointerEvent): void => {
     const drag = this.drag;
-    if (!drag) return;
+    if (!drag || !this.owner.owns("gumball",e.pointerId)) return;
     const ndc = this.opts.toNdc(e.clientX, e.clientY);
     if (!ndc) return;
     this.raycaster.setFromCamera(ndc, drag.camera);
@@ -1007,8 +1010,12 @@ export class RhinoGumball {
   private onDragPointerUp = (e: PointerEvent): void => {
     const drag = this.drag;
     if (!drag) return;
-    if (e.pointerId !== drag.pointerId) return;
-    if (e.type === "pointercancel" && this.opts.onCancel?.()) return;
+    if (!this.owner.end("gumball",e.pointerId)) return;
+    if (e.type === "pointercancel") {
+      this.cancelDrag();
+      this.opts.onCancel?.();
+      return;
+    }
     const isClick =
       e.type === "pointerup" &&
       isGumballClickMovement(e.clientX - drag.startClientX, e.clientY - drag.startClientY);
@@ -1016,6 +1023,7 @@ export class RhinoGumball {
   };
 
   cancelDrag(): void {
+    this.owner.cancel("gumball");
     this.endDrag(false, 0, 0, true);
   }
 
@@ -1068,6 +1076,7 @@ export class RhinoGumball {
   }
 
   dispose(): void {
+    this.cancelDrag();
     window.removeEventListener("pointermove", this.onDragPointerMove);
     window.removeEventListener("pointerup", this.onDragPointerUp);
     window.removeEventListener("pointercancel", this.onDragPointerUp);

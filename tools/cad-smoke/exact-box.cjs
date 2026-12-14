@@ -82,6 +82,10 @@ const { chromium } = require("playwright-core"), fs = require('fs'), assert = re
                 await p.close();
                 return;
             }
+            if(process.env.POINTER_ONLY==="1") {
+                await require("./pointer-owner.cjs")({p,run,save,canvas,wait,assert});
+                assert.deepEqual(errors,[]);await p.close();return;
+            }
             if(process.env.NORMAL_ONLY==="1") {
                 await require("./normal-exact.cjs")({p,run,save,open,canvas,wait,cmd,assert});
                 assert.deepEqual(errors,[]);
