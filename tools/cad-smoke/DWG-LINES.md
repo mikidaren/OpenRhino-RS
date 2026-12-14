@@ -1,18 +1,19 @@
 # Local DWG line preview: isolated community experiment
 
-Not a product import command. Nothing imports `previewDwgLines` in the app.
-No production dependency, third-party binaries, file picker, model mutation,
-automatic fallback or remote conversion. No changes to default DXF behavior.
-A separate, expressly enabled Web build is required **and** the assets below
-must be provisioned separately. Never set this flag in normal release jobs.
+An isolated, opt-in Web file-picker experiment. Default Web builds and the
+desktop app still only diagnose DWG headers. An expressly enabled Web build
+and separately provisioned local assets are both required. No bundled
+dependency, installer, service upload or automatic changes to DXF behavior.
+Never set this flag in normal release jobs.
 
 ## Boundaries
 
 - `previewDwgLines(buffer, signal)` consumes an in-memory ArrayBuffer **after**
   its worker is ready. One disposable worker at a time, 30 s total, no retry.
-  Only returns a candidate CadParsedDocument. A future caller must bind it to
-  the document revision, cancel on supersession and require explicit review
-  before import. Abort/worker failure is not a successful empty document.
+  Returns only a candidate CadParsedDocument. In the opt-in app, the existing
+  CAD import gate binds it to the same document/session/revision, cancels
+  on supersession and requires review in the usual layer picker before
+  importing. Abort/worker failure is not a successful empty document.
 - Pilot limits: AC1032, 128 B to 2 MiB input, 4 MiB converted ASCII DXF
   encoded as UTF-8, 20,000 model entities, declared mm or inches. Only LINE
   and straight, zero-width horizontal LWPOLYLINE with default extrusion.
@@ -46,9 +47,8 @@ must be provisioned separately. Never set this flag in normal release jobs.
    source including local changes and reproducible build/install scripts,
    and delivery/access to that source. Stop if unresolved. No authorization
    or conclusion for any commercial distribution is implied.
-3. In a disposable test entry only, build with `VITE_COMMUNITY_DWG_LINES=1`
-   and import `apps/desktop/src/cad/dwgLines.ts`. Beside the emitted worker
-   script, stage a directory `dwg-lines-0.9.11/` containing only:
+3. In an isolated test build, set `VITE_COMMUNITY_DWG_LINES=1` for the
+   Web bundle. Beside the emitted worker script, stage a directory `dwg-lines-0.9.11/` containing only:
    `dist/libredwg-web.js`, `wasm/libredwg-web.js`,
    `wasm/libredwg-web.wasm`. Never put these in the application's shared
    public directory. Serve local static files with correct MIME types.
@@ -59,3 +59,10 @@ must be provisioned separately. Never set this flag in normal release jobs.
 4. Run `vitest run src/cad/dwgLines.test.ts src/cad/readDxf.test.ts` from
    apps/desktop. Include a mixed LINE/XLINE, an empty drawing, a truncated
    drawing and an unknown-unit fixture; none may yield a candidate.
+
+5. In the isolated Web app, open a blank standard project, then use
+   `ImportCAD` and choose the supported DWG. The same CAD layer picker
+   reviews units, layers and colors. Confirm explicitly to add the lines.
+   Compare Save before/after confirmation, Escape and switching projects.
+   With the flag off or the local assets unavailable, no geometry may be
+   imported. An ordinary DXF must still use its existing path.

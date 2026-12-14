@@ -24,6 +24,7 @@ export interface CadImportModalProps {
   fileName: string;
   parsedDoc: CadParsedDocument | null;
   dwgInfo?: DwgHeaderInfo | null;
+  pilot?: {problem?: string};
   zh?: boolean;
   onConfirm: (options: CadImportOptions) => void;
   onClose: () => void;
@@ -139,6 +140,7 @@ export function CadImportModal({
   fileName,
   parsedDoc,
   dwgInfo,
+  pilot,
   zh = false,
   onConfirm,
   onClose,
@@ -324,6 +326,10 @@ export function CadImportModal({
           }}>
           {header(isZh ? "导入 CAD 图层" : "Import CAD Layers", isZh ? "导入 CAD 图层" : "Import CAD Layers", fileName)}
 
+          {pilot && <div role="status" style={{padding:"8px 20px",color:"#f0c675",fontSize:12}}>
+            {isZh ? "本地 DWG 线条试验 · 仅直线和无弧轻量多段线。请核对单位、图层和颜色。"
+              : "Local DWG line pilot · LINE and straight LWPOLYLINE only. Check units, layers and colors."}
+          </div>}
           {/* Header summary strip */}
           <div
             style={{
@@ -715,11 +721,14 @@ export function CadImportModal({
             </span>
 
             <p style={{ margin: 0, maxWidth: 520, fontSize: 13, lineHeight: 1.7, color: "#c6d0dc" }}>
-              {dwg.isDwg
+              {pilot?.problem ? (isZh
+                ? "本地 DWG 线条试验："+pilot.problem+" 未导入或上传文件。"
+                : "Local DWG line pilot: "+pilot.problem+" No geometry imported. File not uploaded.")
+                : <>{dwg.isDwg
                 ? (isZh ? "当前版本只识别了 DWG 文件头。" : "This version recognized only the DWG header. ")
                 : (isZh ? dwg.hintZh : dwg.hintEn + " ")}
               {isZh ? "未解析或导入几何，文件也没有上传。"
-                : "No geometry was decoded or imported. The file was not uploaded."}
+                : "No geometry was decoded or imported. The file was not uploaded."}</>}
             </p>
 
             <div

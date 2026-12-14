@@ -670,6 +670,7 @@ export default function App() {
     convert: typeof import("./cad/tomoCad").cadDocumentToScene;
     dwgInfo: DwgHeaderInfo | null;
     reading?: AbortController;
+    pilot?: {current: () => boolean; problem?: string};
   } | null>(null);
   const cadRead = useRef<AbortController | null>(null);
   useEffect(() => () => cadRead.current?.abort(), []);
@@ -3991,13 +3992,64 @@ export default function App() {
       const reader = new AbortController();
       cadRead.current = reader;
       setCadImportModalState(null);
+      const pilot = import.meta.env.VITE_COMMUNITY_DWG_LINES === "1" && !isTauri;
+      const {session, revision, marker} = documentStore;
+      const graph = graphRef.current;
+      const current = () => !reader.signal.aborted && cadRead.current === reader &&
+        documentStore.session === session && documentStore.revision === revision &&
+        documentStore.marker === marker && graphRef.current === graph;
+      const cancel = (e: KeyboardEvent) => {
+        if (e.key !== "Escape" || cadRead.current !== reader) return;
+        e.stopPropagation();
+        closeCadImport();
+      };
+      if (pilot && /\.dwg$/i.test(file.name)) window.addEventListener("keydown", cancel, true);
       try {
+        const source = pilot && /\.dwg$/i.test(file.name) && file.size > 2*1024*1024
+          ? file.slice(0,8192) : file;
         const [buffer, { inspectDwgBytes, parseDxfText, cadDocumentToScene: convert }] =
-          await Promise.all([file.arrayBuffer(), import("./cad/tomoCad")]);
+          await Promise.all([source.arrayBuffer(), import("./cad/tomoCad")]);
         if (reader.signal.aborted) return;
         const bytes = new Uint8Array(buffer);
         const dwgInfo = inspectDwgBytes(bytes);
         if (dwgInfo.isDwg || /\.dwg$/i.test(file.name)) {
+          if (pilot && dwgInfo.versionCode === "AC1032") {
+            const common = {convert, fileName:file.name, parsedDoc:null, dwgInfo};
+            const reject = (zh:string, en:string) => {
+              if (!current()) {
+                if (cadRead.current === reader) closeCadImport();
+                return;
+              }
+              const problem = lang==="zh-CN" ? zh : en;
+              setCadImportModalState({...common, pilot:{current,problem}});
+              log("error","ImportCAD: "+problem);
+            };
+            if (exactRegistry.current) return reject("请在普通工程中导入线条。","Use a non-B-Rep project for line imports.");
+            if (file.size>2*1024*1024) return reject("试验仅支持不超过 2 MiB 的文件。","The pilot accepts files up to 2 MiB.");
+            if (!current()) return;
+            setCadImportModalState({...common, reading:reader, pilot:{current}});
+            window.addEventListener("keydown", cancel, true);
+            let parsedDoc:CadParsedDocument;
+            try {
+              const {previewDwgLines} = await import("./cad/dwgLines");
+              if (reader.signal.aborted) return;
+              parsedDoc = await previewDwgLines(buffer,reader.signal);
+            } catch (e) {
+              const message=e instanceof Error ? e.message : "";
+              if (/assets unavailable|worker failed/i.test(message))
+                return reject("本地 DWG 组件不可用。","Local DWG component unavailable.");
+              if (/timed out/.test(message)) return reject("本地解析超时。","Local conversion timed out.");
+              if (/declared/.test(message)) return reject("原图须明确标注毫米或英寸。","The drawing must declare millimetres or inches.");
+              return reject("未通过校验。仅支持毫米或英寸的模型空间直线和无弧、零宽轻量多段线。",
+                "Validation failed. Only model-space LINE and straight, zero-width LWPOLYLINE in mm or inches are supported.");
+            }
+            if (!current()) {
+              if (cadRead.current === reader) closeCadImport();
+              return;
+            }
+            setCadImportModalState({...common,parsedDoc,dwgInfo:null,pilot:{current}});
+            return;
+          }
           // A .dwg suffix is not evidence of a readable drawing. Never route
           // unknown binary input through the DXF parser or its layer picker.
           if (!dwgInfo.isDwg) {
@@ -4028,13 +4080,18 @@ export default function App() {
         setCadImportModalState(null);
         log("error", `ImportCAD: failed to read ${file.name}.`);
       }
+      finally { window.removeEventListener("keydown", cancel, true); }
     },
-    [log],
+    [log, documentStore, closeCadImport, isTauri, lang],
   );
 
   const handleConfirmCadImport = useCallback(
     (options: CadImportOptions) => {
       if (!cadImportModalState?.parsedDoc) return;
+      if (cadImportModalState.pilot && (!cadImportModalState.pilot.current() || exactRegistry.current)) {
+        log("error","ImportCAD: document changed. Choose the DWG again.");
+        return;
+      }
       const { parsedDoc, convert } = cadImportModalState;
       const meshes = allMeshesNow();
       const res = allocateCadIds(convert(parsedDoc, options), [
@@ -4282,9 +4339,15 @@ export default function App() {
     [allMeshesNow, commit, log],
   );
 
-  const [beginOpen] = useState(() => createOpenGate(() => ({
-    session: documentStore.session, revision: documentStore.revision, graph: graphRef.current,
-  })));
+  const [beginOpen] = useState(() => {
+    const start = createOpenGate(() => ({
+      session: documentStore.session, revision: documentStore.revision, graph: graphRef.current,
+    }));
+    return () => {
+      if (import.meta.env.VITE_COMMUNITY_DWG_LINES === "1" && !isTauri) closeCadImport();
+      return start();
+    };
+  });
 
   // Return false only for plain non-project JSON in the shared importer.
   async function routeProjectFile(ticket: OpenTicket, file: File, allowCad = false) {
@@ -13291,7 +13354,9 @@ export default function App() {
       {cadImportModalState?.reading ? (
         <div className="cad-reading">
           <span role="status" title={cadImportModalState.fileName}>
-            {lang === "zh-CN" ? "正在解析 DXF…" : "Reading DXF…"} <bdi>{cadImportModalState.fileName}</bdi>
+            {cadImportModalState.pilot
+              ? (lang === "zh-CN" ? "本地 DWG 线条试验 · 正在检查…" : "Local DWG line pilot · Checking…")
+              : (lang === "zh-CN" ? "正在解析 DXF…" : "Reading DXF…")} <bdi>{cadImportModalState.fileName}</bdi>
           </span>
           <button
             type="button"
@@ -13310,6 +13375,7 @@ export default function App() {
             fileName={cadImportModalState.fileName}
             parsedDoc={cadImportModalState.parsedDoc}
             dwgInfo={cadImportModalState.dwgInfo}
+            pilot={cadImportModalState.pilot}
             zh={lang === "zh-CN"}
             onConfirm={handleConfirmCadImport}
             onClose={closeCadImport}
