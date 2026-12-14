@@ -45,7 +45,7 @@ def world(x, y, z):
             3000 + 1000*(.8*y + .6*z))
 
 
-def check(path, holes):
+def check(path, holes, world_coords=world):
     reader = STEPControl_Reader()
     assert reader.ReadFile(str(path)) == IFSelect_RetDone
     assert reader.WS().ModelCheckList().IsEmpty(False)  # no model errors or warnings
@@ -80,10 +80,10 @@ def check(path, holes):
             d = surface.Plane().Axis().Direction().Coord()
             if f.Orientation() == TopAbs_REVERSED:
                 d = tuple(-x for x in d)
-            normal = tuple((a-b)/1000 for a,b in zip(world(0,0,1), world(0,0,0)))
+            normal = tuple((a-b)/1000 for a,b in zip(world_coords(0,0,1), world_coords(0,0,0)))
             h = .2 if math.dist(d, normal) < 1e-9 else 0.
             assert math.dist(d, normal if h else tuple(-x for x in normal)) < 1e-9
-            assert surface.Plane().Distance(gp_Pnt(*world(0,0,h))) < 1e-6
+            assert surface.Plane().Distance(gp_Pnt(*world_coords(0,0,h))) < 1e-6
             caps.append(h)
     assert sorted(caps) == [0., .2]
     props = GProp_GProps()
@@ -94,7 +94,7 @@ def check(path, holes):
     classifier = BRepClass3d_SolidClassifier(solid)
     for x, y, state in [(3, 1.5, TopAbs_OUT), (5, 2, TopAbs_IN),
                         (1, 3, TopAbs_OUT if holes == 2 else TopAbs_IN)]:
-        classifier.Perform(gp_Pnt(*world(x,y,.1)), 1e-6)
+        classifier.Perform(gp_Pnt(*world_coords(x,y,.1)), 1e-6)
         assert classifier.State() == state
     print(f"OCCT {OCP.__version__} {path.stat().st_size} B: valid solid, one closed shell, "
           f"{len(faces)} planes, {holes} through openings, caps {net} m² each, "
@@ -102,7 +102,12 @@ def check(path, holes):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 3:
-        raise SystemExit("Run without -O: step-proof.py single.stp double.stp")
-    for i, name in enumerate(sys.argv[1:], 1):
-        check(Path(name), i)
+    args = sys.argv[1:]
+    xy = args[:1] == ["--xy"]
+    if xy:
+        args = args[1:]
+    if not __debug__ or len(args) != 2:
+        raise SystemExit("Run without -O: step-proof.py [--xy] single.stp double.stp")
+    coords = (lambda x,y,z: (1000*x,1000*y,1000*z)) if xy else world
+    for i, name in enumerate(args, 1):
+        check(Path(name), i, coords)

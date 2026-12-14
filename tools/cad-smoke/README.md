@@ -48,3 +48,23 @@ Run `node tools/cad-smoke/run.cjs http://127.0.0.1:5173/ component`. Create a Bo
 ## Synthetic box contract (optional)
 
 Run `node tools/cad-smoke/run.cjs http://127.0.0.1:5173/ contract`. The test harness checks a fixed millimetre plan/section proposal before sending any Box commands. Conflicting top elevations yield zero commands. The valid case checks five saved bounding boxes and the clear 1000 × 2100 mm doorway. This is not a drawing reader or an AI test. The five commands use normal application history, not one atomic edit.
+
+## Explicit exact AP214 download
+
+Run only against a synthetic local Web build. Generate the kernel bindings
+with `VITE_EXACT_STEP=1` and build Vite with both `VITE_CANONICAL_KERNEL=1`
+and `VITE_EXACT_STEP=1`. Serve that build on loopback. Optional additional
+loopback ports must enable the canonical kernel but omit STEP either in
+Vite or in the Rust bindings. No app export is enabled in a default build.
+
+```sh
+STEP_EXPORT_ONLY=1 STEP_PROOF_DIR=/tmp/tomo-exact-step \
+  node tools/cad-smoke/exact-box.cjs PROOF_PORT [PLAIN_BINDINGS_PORT] [UI_OFF_PORT]
+python3 tools/kernel-smoke/step-proof.py --xy /tmp/tomo-exact-step/{1,2}.stp
+```
+
+The browser checks both downloads, verifies that plain ExportSTEP remains
+blocked for exact bodies, and rejects delayed responses after Escape,
+selection change, and file replacement. Save and Undo/Redo prove export
+did not create document history. The independent OCCT readback checks
+the two downloaded synthetic solids, not native Rhino/Revit/AutoCAD.

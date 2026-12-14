@@ -82,6 +82,10 @@ const { chromium } = require("playwright-core"), fs = require('fs'), assert = re
                 await p.close();
                 return;
             }
+            if(process.env.STEP_EXPORT_ONLY==="1") {
+                await require("./step-exact.cjs")({p,run,open,save,cmd,assert,disabled});
+                assert.deepEqual(errors,[]);await p.close();return;
+            }
             if(process.env.POINTER_ONLY==="1") {
                 await require("./pointer-owner.cjs")({p,run,save,open,canvas,wait,assert});
                 assert.deepEqual(errors,[]);await p.close();return;
@@ -314,8 +318,8 @@ const { chromium } = require("playwright-core"), fs = require('fs'), assert = re
             await p.close();
         }
         await smoke(Number(process.argv[2]));
-        if (process.argv[3])
-            await smoke(Number(process.argv[3]), true);
+        const disabledPorts=process.env.STEP_EXPORT_ONLY==="1" ? process.argv.slice(3) : process.argv.slice(3,4);
+        for(const port of disabledPorts) await smoke(Number(port), true);
         console.log("Exact box pilot passed");
     }
     finally {

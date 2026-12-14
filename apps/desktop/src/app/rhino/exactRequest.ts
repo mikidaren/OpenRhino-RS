@@ -1,4 +1,6 @@
+import { exportExactStep } from "./exactStep";
 import { latestDrag } from "./latestDrag";
+declare const __EXACT_STEP__:boolean;
 declare const __EXACT_LIVE_DRAG__:boolean;
 import { isTauriRuntime } from "../../api/bridge";
 import { translatable, moveUsage } from "./canonicalArchive";
@@ -73,7 +75,7 @@ export function previewSlot(show:(display:Display)=>void) {
     cancel(ticket);
     if(ticket.current()) ticket.publish(result);
   }
-  return {start,cancel,confirm,invalidate};
+  return {start,cancel,confirm,invalidate,occupied:()=>active!==null};
 }
 
 export type ExactScope = {
@@ -307,6 +309,8 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
 
   function dispatch(text:string, host:Host) {
     const token=text.split(/\s+/,1)[0]!;
+    // A read must never discard a preview just to obtain its selection.
+    if (__EXACT_STEP__ && /^exactexportstep$/i.test(token)) return exportExactStep(text,host,slot);
     if (!/^(save|saveas|saveproject|saveacopy)$/i.test(token)) slot.cancel();
     if (__CANONICAL_KERNEL__ && /^exactsplitthickness$/i.test(token)) return split(text,host);
     if (/^exact(box|move|resize|extrude)$/i.test(token)) return run(text,token,host);
