@@ -3031,15 +3031,8 @@ export function executeGapFillR67Command(cmdLower: string, rawArgs: string, ctx:
       return true;
     }
     case "untrimholes": {
-      const src = targetMeshOr(c, "UntrimHoles");
-      if (!src) return true;
-      const tris0 = meshTriPts(src);
-      const chains = chainSegments(boundarySegments(tris0));
-      const tris = capChains(tris0, chains);
-      const updated = rebuildLike(src, tris);
-      for (const [a, b] of boundarySegments(tris)) addEdge(updated, a, b);
-      c.updateMesh(updated);
-      c.log("result", `UntrimHoles: capped ${chains.length} hole loop(s) on ${src.name} back to the untrimmed surface.`);
+      // A naked mesh boundary can be the outer border, not an inner trim.
+      c.log("error", "UntrimHoles unavailable: a mesh has no original trim surface to restore. Model unchanged.");
       return true;
     }
 
