@@ -44,3 +44,16 @@ builds (both flags, then canonical only) and run from repository root:
   committed display to an independent stateless kernel read. Transferables
   detach at postMessage. WASM extraction and a private per-preview display
   copy for confirmation are not zero-copy.
+
+### Experimental slab normal drag (Web)
+
+Add `VITE_EXACT_LIVE_DRAG=1` to the two Vite flags above. Select the
+perforated slab top with Ctrl+Shift in Top view; switch to Front, then drag
+the blue Gumball arrow. The visible candidate comes from the Rust session.
+While waiting for a newer distance the committed solid reappears. Release
+to freeze the final distance, then Confirm to write one edit or Esc to
+discard. Without the third flag, solving still starts only on release.
+
+Run `LIVE_DRAG=1 NORMAL_ONLY=1 node tools/cad-smoke/exact-box.cjs PORT`
+from the repository root with the opt-in build. The smoke holds real Worker
+replies to verify supersession, cancellation and switching projects.

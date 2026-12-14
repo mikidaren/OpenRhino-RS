@@ -6,6 +6,8 @@ import react from "@vitejs/plugin-react";
 const prism = process.env.VITE_PRISM_WASM === "1";
 const canonical = process.env.VITE_CANONICAL_KERNEL === "1";
 const handles = process.env.VITE_CANONICAL_HANDLES === "1";
+const liveDrag = process.env.VITE_EXACT_LIVE_DRAG === "1";
+if (liveDrag && !handles) throw Error("VITE_EXACT_LIVE_DRAG=1 requires VITE_CANONICAL_HANDLES=1");
 if (handles && !canonical) throw Error("VITE_CANONICAL_HANDLES=1 requires VITE_CANONICAL_KERNEL=1");
 const generated = resolve(__dirname, "src/api/generated");
 if ((prism || canonical) && !["prism.js", "prism_bg.wasm"].every(file => existsSync(resolve(generated, file)))) {
@@ -17,7 +19,7 @@ if (handles && !readFileSync(resolve(generated, "prism.js"), "utf8").includes("e
 }
 
 export default defineConfig({
-  define: { __CANONICAL_HANDLES__: JSON.stringify(handles), __CANONICAL_KERNEL__: JSON.stringify(canonical), __PRISM_WASM__: JSON.stringify(prism) },
+  define: { __EXACT_LIVE_DRAG__: JSON.stringify(liveDrag), __CANONICAL_HANDLES__: JSON.stringify(handles), __CANONICAL_KERNEL__: JSON.stringify(canonical), __PRISM_WASM__: JSON.stringify(prism) },
   resolve: { alias: {
     "tomo-handles-wasm": handles ? resolve(generated, "prism.js") : resolve(__dirname, "src/api/prismDisabled.ts"),
     "tomo-body-wasm": canonical ? resolve(generated, "prism.js") : resolve(__dirname, "src/api/prismDisabled.ts"),

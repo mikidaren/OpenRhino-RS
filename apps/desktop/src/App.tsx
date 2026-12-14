@@ -165,7 +165,6 @@ import { conformBoxShell } from "./core/geometry/conformBoxShell";
 import { captureMeshTargets } from "./app/rhino/meshTargets";
 import { joinMeshes } from "./app/rhino/joinMeshes";
 import { joinOpenLines } from "./app/rhino/joinOpenLines";
-import { beginExactNormal } from "./app/rhino/exactRequest";
 import { useExactPreview } from "./app/rhino/useExactPreview";
 import { captureFacePick, editableFaceSource, type PushPullEdit } from "./app/rhino/pushPullEdit";
 import { formatCoordinateTriple, formatMeasurement, parseModelLength } from "./core/measurement";
@@ -2676,7 +2675,7 @@ export default function App() {
   );
 
   const {panel:exactPanel, origins:previewOrigins, preview:exactPreviewScene, active:exactPreviewActive,
-    dispatch:dispatchExact, cancel:exactPreviewCancel}=useExactPreview(lang==="zh-CN");
+    beginNormal:beginExactNormal, dispatch:dispatchExact, cancel:exactPreviewCancel}=useExactPreview(lang==="zh-CN");
   const pickedFace = useRef<ReturnType<typeof captureFacePick>>();
   const readExact = useCallback(()=>({
     session:documentStore.session, revision:documentStore.revision,
@@ -2708,7 +2707,7 @@ export default function App() {
     try {
       if (exactRegistry.current) {
         if(!hit || !normalArrow) throw Error("Use ExactResize distance (m).");
-        return beginExactNormal({read:readExact,log,commit},dispatchExact,sub,hit,extrude);
+        return beginExactNormal({read:readExact,log,commit},sub,hit,extrude);
       }
       const edit = pickedFace.current?.(sub, extrude, hit);
       if (!edit)
@@ -2717,7 +2716,7 @@ export default function App() {
     } catch (error) {
       log("error", "PushPull: " + (error instanceof Error ? error.message : String(error)));
     }
-  }, [log,commit,readExact,dispatchExact]);
+  }, [log,commit,readExact,beginExactNormal]);
 
   const commitFaceEdit = useCallback((edit: PushPullEdit, distance: number, extrude: boolean) => {
     const id = edit.source.id;

@@ -1,3 +1,5 @@
+import { latestDrag } from "./latestDrag";
+declare const __EXACT_LIVE_DRAG__:boolean;
 import { isTauriRuntime } from "../../api/bridge";
 import { translatable, moveUsage } from "./canonicalArchive";
 import type { CurveData, RhinoOptionsState, SubObjectSelection, TriMeshData } from "../../types/blueprint";
@@ -13,7 +15,7 @@ type Candidate = {message:string; origins?:ExactDocumentRegistry["origins"]} & (
   {patch:Stage; confirm?:never} | {patch:Pick<Stage,"sceneMeshes">; confirm:()=>void}
 );
 type Ticket = { release?:()=>void; label:string; current: () => boolean; publish: (value: Candidate) => void };
-export type Display = {ticket: Ticket; candidate?: Candidate; confirming?: boolean} | null;
+export type Display = {dragMeshes?:TriMeshData[];ticket: Ticket; candidate?: Candidate; confirming?: boolean} | null;
 
 // The ticket owns both the pending worker request and the single use of
 // its result. Never look up today's candidate in a stale button callback.
@@ -31,7 +33,7 @@ export function previewSlot(show:(display:Display)=>void) {
   }
   // Direct commands and previews compete for the same exact document.
   // Reserve before importing the kernel, even if there is no panel to show.
-  function start(current:Ticket["current"],publish:Ticket["publish"],delivery:"direct"|"preview"="preview",label="ExactResize",release?:()=>void) {
+  function start(current:Ticket["current"],publish:Ticket["publish"],delivery:"direct"|"preview"|"drag"="preview",label="ExactResize",release?:()=>void) {
     active?.ticket.release?.();
     const ticket={current,publish,label,release};
     active={ticket};
@@ -39,6 +41,10 @@ export function previewSlot(show:(display:Display)=>void) {
     return {
       live:()=>active?.ticket===ticket && current(),
       dismiss:()=>cancel(ticket),
+      drag(meshes?:TriMeshData[],released=false){
+        if(active?.ticket!==ticket || active.candidate || !current()) return;
+        show(released ? active : meshes ? {ticket,dragMeshes:meshes} : null);
+      },
       ready(value:Candidate) {
         if(active?.ticket!==ticket || active.candidate) return;
         if(!current()) {cancel(ticket);return;}
@@ -131,7 +137,8 @@ function prepare(text:string, op:string, host:Host) {
 
 // The arrow samples only a distance. On release use the same lease and
 // confirmation as the typed command; never infer geometry from triangles.
-export function beginExactNormal(host:Host,dispatch:(text:string,host:Host)=>unknown,
+function beginExactNormal(host:Host,dispatch:(text:string,host:Host)=>unknown,
+  startLive:(host:Host,current:()=>boolean)=>{sample:(d:number,final?:boolean)=>void;live:()=>boolean;dismiss:()=>void},
   face:SubObjectSelection,source:TriMeshData,extrude:boolean) {
   if(!__CANONICAL_HANDLES__ || !__CANONICAL_KERNEL__ || isTauriRuntime()) throw Error("Use ExactResize distance (m).");
   const plan=prepare("ExactResize Preview","exactresize",host);
@@ -147,13 +154,18 @@ export function beginExactNormal(host:Host,dispatch:(text:string,host:Host)=>unk
      !(Math.hypot(face.normal[0]-n.x,face.normal[1]-n.y,face.normal[2]-n.z)<1e-6))
     throw Error("Normal drag requires a slab top face with an opening.");
   let closed=false;
-  const isCurrent=()=>!closed && plan.current() && !host.read().mixed;
-  return {face,source,extrude,isCurrent,cancel(){closed=true;},
+  const current=()=>plan.current() && !host.read().mixed;
+  const live=__EXACT_LIVE_DRAG__ ? startLive(host,current) : undefined;
+  const isCurrent=()=>!closed && (live?.live() ?? current());
+  const normalized=(d:number)=>Number.isFinite(d) && Math.abs(d)>=1e-9 && Math.abs(d)<1e21 ? Number(d.toFixed(12)) : 0;
+  return {face,source,extrude,isCurrent,cancel(){closed=true;live?.dismiss();},
+    sample(distance:number){if(isCurrent()) live?.sample(normalized(distance));},
     release(distance:number){
-      if(!isCurrent()) return;
+      const d=normalized(distance);
+      if(!isCurrent() || !d){live?.dismiss();return;}
       closed=true;
-      if(!Number.isFinite(distance) || Math.abs(distance)<1e-9 || Math.abs(distance)>=1e21) return;
-      dispatch("ExactResize "+distance.toFixed(12)+" Preview",host);
+      if(live) live.sample(d,true);
+      else dispatch("ExactResize "+d.toFixed(12)+" Preview",host);
     }};
 }
 export type ExactNormalDrag=ReturnType<typeof beginExactNormal>;
@@ -164,6 +176,36 @@ const loadSolver = async () => (await import("./prismPilot")).exactCommand;
 export function createExactRequests(show:(display:Display)=>void, load:()=>Promise<Solver>=loadSolver) {
   const slot=previewSlot(show);
   let runtime:import("./resizeLease").ResizeRuntime|undefined;
+
+  function startLive(host:Host,current:()=>boolean){
+    let lease:ReturnType<import("./resizeLease").ResizeRuntime["start"]>|undefined;
+    const request=slot.start(current,()=>{throw Error("Drag requires a receipt.");},"drag","ExactResize",
+      ()=>{queue.stop();lease?.close();});
+    const fail=(e:unknown)=>{if(request.dismiss()) host.log("error","ExactResize: "+String(e));};
+    const queue=latestDrag(async distance=>{
+      if(!lease){
+        const {ResizeRuntime}=await import("./resizeLease");
+        if(!request.live()) throw Error("staleDocument");
+        runtime ??= new ResizeRuntime();
+        lease=runtime.start("ExactResize "+distance.toFixed(12),host,request.live);
+      }
+      return lease.preview(distance);
+    },(display,final)=>{
+      if(!request.live()){request.dismiss();return;}
+      if(!final || !display){request.drag(display?.patch.sceneMeshes,final);return;}
+      const session=lease!;
+      request.ready({...display,confirm:()=>{
+        void session.confirm().then(()=>{
+          request.dismiss();host.log("result",display.message);
+        },fail);
+      }});
+    },fail);
+    return {sample:queue.sample,live:request.live,dismiss:request.dismiss};
+  }
+
+  function beginNormal(host:Host,face:SubObjectSelection,source:TriMeshData,extrude:boolean){
+    return beginExactNormal(host,dispatch,startLive,face,source,extrude);
+  }
 
   async function run(text:string, token:string, host:Host) {
     const report=(error:unknown)=>host.log("error",token+": "+(error instanceof Error ? error.message : String(error)));
@@ -213,6 +255,6 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
     if (!/^(save|saveas|saveproject|saveacopy)$/i.test(token)) slot.cancel();
     if (/^exact(box|move|resize|extrude)$/i.test(token)) return run(text,token,host);
   }
-  return {dispatch,confirm:slot.confirm,cancel:slot.cancel,invalidate(){slot.invalidate();runtime?.invalidate();},
+  return {dispatch,beginNormal,confirm:slot.confirm,cancel:slot.cancel,invalidate(){slot.invalidate();runtime?.invalidate();},
     dispose(){slot.cancel();runtime?.dispose();}};
 }
