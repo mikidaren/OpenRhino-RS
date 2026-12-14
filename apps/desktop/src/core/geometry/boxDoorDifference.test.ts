@@ -5,13 +5,16 @@ import { meshCsg } from "./meshCsg";
 import { conformBoxShell } from "./conformBoxShell";
 import { hasClosedTriangleShell } from "../meshVolumeGate";
 import { computeMeshStats } from "./localOps";
-import { crossPt, subPt } from "./math";
+import { crossPt, dotPt, subPt, type Pt } from "./math";
 
 const wall = () => makeBox(6,0.2,3.3,{x:3,y:0.1,z:1.65});
 const door = () => makeBox(1,0.4,2.1,{x:2.7,y:0.1,z:1.05});
 
-it("cuts a floor-level doorway without cracks, threshold or faces above the opening missing", () => {
-  const a=wall(),b=door();
+it.each([false,true])("cuts a floor-level doorway without cracks or threshold (through X: %s)", throughX => {
+  const a=throughX ? makeBox(0.2,6,3.3,{x:-0.1,y:3,z:1.65}) : wall();
+  const b=throughX ? makeBox(0.4,1,2.1,{x:-0.1,y:2.7,z:1.05}) : door();
+  // Undo the exact quarter turn to compare all nine support planes.
+  const local=([x,y,z]:Pt):Pt=>throughX ? [y,-x,z] : [x,y,z];
   const before=structuredClone([a,b]);
   const raw=meshCsg("Difference",a,b);
   const mesh=conformBoxShell(raw) ?? raw;
@@ -24,8 +27,9 @@ it("cuts a floor-level doorway without cracks, threshold or faces above the open
   // Every oriented face lies on one of the nine expected wall planes.
   const areas = new Map<string,number>();
   for (const face of meshTriangles(mesh)) {
-    const [p,q,r]=face.map(i=>mesh.positions[i]);
+    const [p,q,r]=face.map(i=>local(mesh.positions[i]));
     const n=crossPt(subPt(q,p),subPt(r,p));
+    for (const i of face) expect(dotPt(n,local(mesh.normals[i]))).toBeGreaterThan(0);
     const axis=n.findIndex(v=>v!==0);
     expect(n.filter(v=>v!==0)).toHaveLength(1);
     const key=axis+":"+p[axis];
@@ -59,6 +63,8 @@ it("requires a through-cut with both jambs, no sill and a surviving lintel", () 
     cutter(2.7,0.1,1.05+1e-12),cutter(2.7,0.1,-1.05),
     makeBox(1,0.4,4,{x:2.7,y:0.1,z:1.5})]) {
     expect(boxDoorDifference(a,b)).toBeNull();
+    const turn=(m:typeof a)=>({...m,positions:m.positions.map(([x,y,z]):Pt=>[-y,x,z])});
+    expect(boxDoorDifference(turn(a),turn(b))).toBeNull();
   }
   expect(boxDoorDifference(door(),a)).toBeNull();
 });

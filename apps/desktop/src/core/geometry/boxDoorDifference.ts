@@ -26,20 +26,26 @@ function axisBox(mesh: TriMeshData) {
   return {lo,hi};
 }
 
-/** A minus B: X jambs, Y through-cut and an open bottom below a lintel.
+/** A minus B: X or Y through-cut and an open bottom below a lintel.
  * The exact difference is a single extruded U, not a mesh with holes. */
 export function boxDoorDifference(a:TriMeshData,b:TriMeshData):TriMeshData|null {
   const wall=axisBox(a);
   if (!wall) return null;
   const cut=axisBox(b);
   if (!cut) return null;
-  const {lo:[x0,y0,z0],hi:[x1,y1,z1]}=wall;
-  const {lo:[left,front,bottom],hi:[right,back,head]}=cut;
-  if (!(x0<left && right<x1 && front<y0 && back>y1 &&
-      bottom<=z0 && z0<head && head<z1 && y0+(y1-y0)===y1)) return null;
-  const points=[[x0,z0],[left,z0],[left,head],[right,head],
-    [right,z0],[x1,z0],[x1,z1],[x0,z1]].map(([x,z])=>({x,y:y0,z}));
-  const result=extrudeCurveMesh({points,closed:true,kind:"Polyline"},{x:0,y:y1-y0,z:0},true);
+  // Only strict penetration determines the thickness axis, not aspect ratio.
+  const throughX=cut.lo[0]<wall.lo[0] && cut.hi[0]>wall.hi[0];
+  const [u,v]=throughX ? [1,0] : [0,1];
+  const [u0,u1,v0,v1]=[wall.lo[u],wall.hi[u],wall.lo[v],wall.hi[v]];
+  const [left,right,z0,z1,head]=[cut.lo[u],cut.hi[u],wall.lo[2],wall.hi[2],cut.hi[2]];
+  if (!(u0<left && right<u1 && cut.lo[v]<v0 && cut.hi[v]>v1 &&
+      cut.lo[2]<=z0 && z0<head && head<z1 && v0+(v1-v0)===v1)) return null;
+  // Build in world coordinates so the cap builder handles winding and normals.
+  const world=(width:number,depth:number,z:number)=>throughX
+    ? {x:depth,y:width,z} : {x:width,y:depth,z};
+  const points=[[u0,z0],[left,z0],[left,head],[right,head],
+    [right,z0],[u1,z0],[u1,z1],[u0,z1]].map(([w,z])=>world(w,v0,z));
+  const result=extrudeCurveMesh({points,closed:true,kind:"Polyline"},world(0,v1-v0,0),true);
   if (!hasClosedTriangleShell(result)) throw new Error("Cannot resolve a closed doorway at this scale.");
   return result;
 }
