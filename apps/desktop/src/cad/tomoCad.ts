@@ -1,3 +1,4 @@
+import { dimensionNotices } from "./dimensionNotices";
 import { circularSamples, ocsBasis } from "./dxfCircularSamples";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 import { addEdge, addTri } from "../core/geometry/meshBuilders";
@@ -394,15 +395,17 @@ function tokenizeDxf(dxfText: string): Token[] {
   }
 
   const tokens: Token[] = [];
-  let inMtext = false;
+  let entity = "";
   while (cursor < text.length) {
     const code = parseInt(readLine().trim(), 10);
     if (cursor > text.length) break; // unpaired code at EOF
     const raw = readLine();
     if (!Number.isFinite(code)) continue;
-    if (code === 0) inMtext = raw.trim().toUpperCase() === "MTEXT";
+    if (code === 0) entity = raw.trim().toUpperCase();
     // Spaces at chunk boundaries belong to the text, not the DXF record.
-    tokens.push({ code, value: inMtext && (code === 3 || code === 1) ? raw : raw.trim() });
+    // A single blank is an explicit text suppression on DIMENSION.
+    const preserve = (entity === "MTEXT" && (code === 3 || code === 1)) || (entity === "DIMENSION" && code === 1);
+    tokens.push({ code, value: preserve ? raw : raw.trim() });
   }
   return tokens;
 }
@@ -945,7 +948,8 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
   const entitiesSection = sections.ENTITIES ?? [];
 
   const acadVersion = headerValue(header, "$ACADVER") || firstValue(header, 1, "");
-  const insunits = Math.round(num(headerValue(header, "$INSUNITS"), 0));
+  const sourceUnits = headerValue(header, "$INSUNITS");
+  const insunits = Math.round(num(sourceUnits, 0));
   const layers = parseLayers(tables);
   const layerMap = new Map<string, CadLayerSummary>();
   const legacy = /^AC(?:1009|1012|1014|1015|1018)$/.test(headerValue(header, "$ACADVER"));
@@ -957,7 +961,11 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
   const blocks = parseBlocks(blocksSection, warnings);
   // INSERT entities stay in the document (blockName/insertion/scale/rotation);
   // block contents are expanded later by cadDocumentToScene.
-  const entities = parseEntityGroups(splitByCode0(entitiesSection));
+  const groups = splitByCode0(entitiesSection);
+  const entities = parseEntityGroups(groups);
+  // Source evidence must not inherit a guessed/conversion unit from the scene.
+  const unit = /^\d+$/.test(sourceUnits) ? insunitsLabel(insunits) : "Unitless";
+  warnings.push(...dimensionNotices(groups, unit, legacy ? decodeLegacyDxfString : s => s));
   // DXF block names are case-insensitive. Resolve once so layer counts and
   // scene expansion use the same definition, including nested references.
   const blockNames = new Map<string, string | null>();
