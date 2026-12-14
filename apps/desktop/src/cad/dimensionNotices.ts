@@ -6,6 +6,21 @@ const numberText = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
 const numeric = (s: string) => numberText.test(s) && Number.isFinite(Number(s));
 const clip = (s: string) => s.length <= 48 ? s : s.slice(0, 47) + "…";
 
+// Only the exclusive-picture (32) and text-location (128) flags apply to types 0/1.
+export function dimensionKind(raw: string) {
+  const type = Number(raw);
+  if (!/^\d+$/.test(raw) || type > 161 || (type & ~(32 | 128 | 1))) return null;
+  return (type & 1) ? "aligned" : "linear";
+}
+
+export function dimensionMeasurement(value: string | null) {
+  return value === null ? "missing" : numeric(value) && Number(value) >= 0 ? "declared" : "invalid";
+}
+
+export function dimensionTextMode(text: string) {
+  return text === " " ? "suppressed" : text === "" || text === "<>" ? "default" : "override";
+}
+
 /** Top-level DXF source evidence only. No block expansion, DIMSTYLE evaluation or scene geometry. */
 export function dimensionNotices(groups: Group[], unit: string, decode: (s: string) => string): string[] {
   const overrides: string[] = [], ordinary: string[] = [];
@@ -15,24 +30,21 @@ export function dimensionNotices(groups: Group[], unit: string, decode: (s: stri
   for (const { name, tokens } of groups) {
     if (name !== "DIMENSION") continue;
     const field = (code: number) => tokens.find(t => t.code === code)?.value ?? "";
-    // Only the exclusive-picture (32) and text-location (128) flags apply to types 0/1.
-    const raw = field(70), type = Number(raw);
-    if (!/^\d+$/.test(raw) || type > 161 || (type & ~(32 | 128 | 1))) {
-      skipped++;
-      continue;
-    }
-    const isAligned = (type & 1) !== 0;
+    const kind = dimensionKind(field(70));
+    if (!kind) { skipped++; continue; }
+    const isAligned = kind === "aligned";
     if (isAligned) aligned++; else linear++;
     const text = field(1);
-    const hidden = text === " ";
-    const override = !hidden && text !== "" && text !== "<>";
+    const mode = dimensionTextMode(text);
+    const hidden = mode === "suppressed";
+    const override = mode === "override";
     if (override) overrideCount++;
     const samples = override ? overrides : ordinary;
     if (samples.length === SAMPLE_LIMIT) continue;
 
     // Group 42 is optional. Never fill it from the override or a WCS chord.
     const value = field(42);
-    const measurement = !value ? "未提供" : numeric(value) && Number(value) >= 0 ? clip(value) + suffix : "无效";
+    const measurement = !value ? "未提供" : dimensionMeasurement(value) === "declared" ? clip(value) + suffix : "无效";
     const label = hidden ? "隐藏" : override ? "覆盖「" + clip(decode(text)) + "」" : "默认";
     const point = (code: number) => {
       const coords = [field(code), field(code+10)];
