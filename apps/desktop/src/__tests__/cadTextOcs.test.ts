@@ -37,3 +37,18 @@ it("uses both DXF arbitrary-axis branches for a tilted and reversed normal", () 
     [x,y,z].forEach((v,i)=>expect(p[i]).toBeCloseTo(v,10));
   }
 });
+
+it("uses the justified TEXT anchor in OCS, ignoring a spare second point on baseline-left TEXT", () => {
+  const data = [
+    0,"SECTION",2,"HEADER",9,"$INSUNITS",70,4,0,"ENDSEC",0,"SECTION",2,"ENTITIES",
+    0,"TEXT",10,0,20,0,40,250,1,"A",72,1,11,4500,21,3000,31,-1200,210,0,220,-1,230,0,
+    0,"TEXT",10,0,20,0,40,250,1,"B",11,6000,21,2000,73,3,
+    0,"TEXT",10,500,20,250,40,250,1,"C",11,0,21,0,
+    0,"ENDSEC",0,"EOF","",
+  ].join("\n");
+  expect(cadDocumentToScene(parseDxfText(data)).annotations).toMatchObject([
+    {value:"A",insertion:{x:4.5,y:1.2,z:3}},
+    {value:"B",insertion:{x:6,y:2,z:0}},
+    {value:"C",insertion:{x:.5,y:.25,z:0}},
+  ]);
+});

@@ -123,6 +123,7 @@ import {
 } from "../viewport/cameraController";
 import type { PaneState } from "../viewport/cameraController";
 import { selectionMode } from "../viewport/selectionGesture";
+import { meshPickTargets, curvePickTargets } from "../viewport/objectPickTargets";
 import { pickViewKey, shortNavigationClick } from "../viewport/navigationPick";
 import { orthoCurvePickRadius } from "../viewport/curvePickRadius";
 import {
@@ -938,9 +939,12 @@ export default function Viewport3D({
 
     let meshId: string | null = null;
     let meshDistance = Infinity;
-    const objects = recordsRef.current
-      .filter((r) => r.object.visible && !locked.has(r.id) && passesMeshSelectionFilter(r.id))
-      .map((r) => r.object);
+    const filter = selectionFilterRef.current;
+    const objects = meshPickTargets(
+      recordsRef.current, locked,
+      passesSelectionFilter("surface", filter) || passesSelectionFilter("mesh", filter),
+      passesSelectionFilter("subd", filter), passesMeshSelectionFilter,
+    );
     if (objects.length > 0) {
       const hits = ray.intersectObjects(objects, false);
       for (const hit of hits) {
@@ -956,10 +960,8 @@ export default function Viewport3D({
     let curveId: string | null = null;
     let curveDistance = Infinity;
     let curvePoint: THREE.Vector3 | undefined;
-    const curves = pickCurvesRef.current.filter(
-      (obj) =>
-        obj.visible && !lockedCurves.has(obj.userData.curveId as string) &&
-        passesSelectionFilter("curve", selectionFilterRef.current),
+    const curves = curvePickTargets(
+      pickCurvesRef.current, lockedCurves, passesSelectionFilter("curve", filter),
     );
     if (curves.length > 0) {
       const hits = ray.intersectObjects(curves, false);
