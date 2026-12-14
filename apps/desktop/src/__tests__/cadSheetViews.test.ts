@@ -30,3 +30,10 @@ it.each([
   expect(p).toContain(pdf);
   expect(p).toContain(pdf.split("\n").slice(0,2).join("\n")+"\nS");
 });
+
+it("keeps SVG object IDs unique across meshes, repeated lines and colliding suffixes", () => {
+  const inputs = ["Line-2", "Line", "Line"].map(name => ({...curves[0]!, name}));
+  const svg = sceneToSvg2D([{...mesh, name:"Line"}], inputs);
+  expect([...svg.matchAll(/ id="([^"]+)"/g)].map(m => m[1])).toEqual(["Line","Line-2","Line-3","Line-4"]);
+  expect(sceneToSvg2D([], curves)).toContain('id="Line-2"');
+});

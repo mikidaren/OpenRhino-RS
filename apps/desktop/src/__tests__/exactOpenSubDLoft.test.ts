@@ -45,3 +45,16 @@ it("never substitutes demo profiles or drops collapsed command rows",()=>{
   expect(createCheckedSubDLoftCage([rows[0],tiny,rows[1]],{closed:false})).toBeNull();
   expect(createSubDLoftCage().faces.length).toBeGreaterThan(0);
 });
+
+it("rejects a later zero-area strip or a pinched final station, not just an empty loft",()=>{
+  const a:Pt[]=[[0,0,0],[4,0,0]], b:Pt[]=[[0,1,0],[4,1,0]];
+  const folded:Pt[]=[[1,1,0],[5,1,0]];
+  const pinched:Pt[]=[[0,2,0],[4,1,0]];
+  for (const last of [folded,pinched]) {
+    expect(createCheckedSubDLoftCage([a,b,last],{closed:false})).toBeNull();
+    expect(createExactOpenSubDLoftCage([a,b,last])).toBeNull();
+  }
+  const lifted:Pt[]=[[1,1,0.001],[5,1,0.001]];
+  expect(createExactOpenSubDLoftCage([a,b,lifted])?.cage.faces).toHaveLength(2);
+  expect(createCheckedSubDLoftCage([a,b,lifted],{closed:false})?.faces).toHaveLength(2);
+});

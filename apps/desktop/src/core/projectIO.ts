@@ -1141,8 +1141,13 @@ export function deserializeOpenRhinoProject(raw: string): OpenRhinoDeserializeRe
       }
       validateBlockMembers(parsed["blockInstances"]);
       const project = buildProjectFrom(parsed, undefined, "open", true);
+      // Instances resolve definitions by name. Match strict Save even for unused definitions.
+      const names = new Set<string>();
+      for (const [i, block] of (project.blocks ?? []).entries()) {
+        if (names.has(block.name)) throw Error("blocks[" + i + "].name: duplicate definition " + block.name);
+        names.add(block.name);
+      }
       if (project.blockInstances?.length) {
-        const names = new Set(project.blocks?.map(b=>b.name));
         const ids = new Set([...project.meshes,...project.curves].map(item=>item.id));
         for (const instance of project.blockInstances) {
           if (!names.has(instance.blockName)) throw Error("blockInstances: missing definition " + instance.blockName);

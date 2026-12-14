@@ -1049,6 +1049,17 @@ export function parsePly(text: string): TriMeshData[] {
 /* ------------------------------------------------------------------ */
 
 export function sceneToSvg2D(meshes: TriMeshData[], curves: CurveData[], view: SheetView = "top"): string {
+  // Mesh groups and linework share one document-wide SVG ID namespace.
+  const nextSuffix = new Map<string, number>();
+  const objectId = (name: string) => {
+    const base = name.replace(/[\t\n\r ]+/g, "-");
+    let id = base;
+    let n = nextSuffix.get(base) ?? 2;
+    while (nextSuffix.has(id)) id = `${base}-${n++}`;
+    nextSuffix.set(base, n);
+    if (id !== base) nextSuffix.set(id, 2);
+    return escXml(id);
+  };
   const width = 800;
   const height = 600;
   const toXY = makeFit(meshes, curves, width, height, 24, true, view);
@@ -1062,7 +1073,7 @@ export function sceneToSvg2D(meshes: TriMeshData[], curves: CurveData[], view: S
     `<rect x="0" y="0" width="${width}" height="${height}" fill="#ffffff"/>`,
   ];
   meshes.forEach((mesh) => {
-    const name = escXml(mesh.name || mesh.id || "mesh");
+    const name = objectId(mesh.name || mesh.id || "mesh");
     lines.push(`<g id="${name}" stroke="#334155" stroke-width="1" fill="none">`);
     trianglesOf(mesh).forEach(([a, b, c]) => {
       const pa = mesh.positions[a];
@@ -1086,7 +1097,7 @@ export function sceneToSvg2D(meshes: TriMeshData[], curves: CurveData[], view: S
     }
     const pts = [...curve.points.map((p) => pt(p.x, p.y, p.z))];
     if (curve.closed && pts.length > 1) pts.push(pts[0] as string);
-    const name = escXml(curve.name || curve.kind || "curve");
+    const name = objectId(curve.name || curve.kind || "curve");
     lines.push(
       `<polyline id="${name}" points="${pts.join(" ")}" fill="none" stroke="#2563eb" stroke-width="1.5"/>`,
     );
