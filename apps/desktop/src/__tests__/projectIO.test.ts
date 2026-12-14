@@ -372,6 +372,12 @@ describe("projectIO sanitization", () => {
 /* ------------------------------------------------------------------ */
 
 describe("projectIO v2 round-trip", () => {
+  it("keeps intentionally blank drawing title fields on save and reopen", () => {
+    const state = sampleState();
+    const layoutSheet = { ...state.layoutSheet!, project: "", drawingNo: "", date: "", scale: "" };
+    const result = deserializeOpenRhinoProject(serializeOpenRhinoProject({ ...state, layoutSheet }));
+    expect(result.ok && result.project.layoutSheet).toEqual(layoutSheet);
+  });
   it("round-trips the full scene state", () => {
     const state = sampleState();
     const result = deserializeOpenRhinoProject(serializeOpenRhinoProject(state));
