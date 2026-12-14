@@ -6,7 +6,7 @@ import { addPt, crossPt, dotPt, lengthPt, normalizePt, scalePt, subPt, type Pt }
 /** A shortest side of a rectangular half-face cannot be its diagonal.
  * Use that edge to test a rotated cuboid in local coordinates. Roundoff
  * tolerance is for recognition only; never rebuild from a bounding box. */
-export function pushPullBox(mesh: TriMeshData, sub: SubObjectSelection, distance: number): TriMeshData | null {
+export function preparePushPullBox(mesh: TriMeshData, sub: SubObjectSelection): ((distance:number) => TriMeshData) | null {
   const { positions, indices } = mesh;
   if (sub.kind !== "face" || indices.length !== 36 || positions.length > 36 ||
       new Set(positions.map(p => p.join())).size !== 8 || !hasClosedTriangleShell(mesh)) return null;
@@ -41,14 +41,16 @@ export function pushPullBox(mesh: TriMeshData, sub: SubObjectSelection, distance
   // A rotation can add a few ulps to the measured span. Never leave a
   // numerical sliver when the requested distance reaches the opposite face.
   const span = box.hi[k] - box.lo[k];
-  if (span + distance <= span * 1e-12) throw new Error("Distance reaches or crosses the opposite Box face.");
 
   const moving = new Set(positions.filter((_,i) => local[i][k] === side).map(p => p.join()));
-  const delta = scalePt(normal,distance);
-  const move = (p: Pt): Pt => moving.has(p.join()) ? addPt(p,delta) : [...p];
-  const next = { ...mesh, positions: positions.map(move), edges: mesh.edges.map(move) };
-  if (!hasClosedTriangleShell(next) || next.positions.every((p,i) => p.join() === positions[i].join())) {
-    throw new Error("Distance is outside the representable range for this Box.");
-  }
-  return next;
+  return (distance) => {
+    if (span + distance <= span * 1e-12) throw new Error("Distance reaches or crosses the opposite Box face.");
+    const delta = scalePt(normal,distance);
+    const move = (p: Pt): Pt => moving.has(p.join()) ? addPt(p,delta) : [...p];
+    const next = { ...mesh, positions: positions.map(move), edges: mesh.edges.map(move) };
+    if (!hasClosedTriangleShell(next) || next.positions.every((p,i) => p.join() === positions[i].join())) {
+      throw new Error("Distance is outside the representable range for this Box.");
+    }
+    return next;
+  };
 }

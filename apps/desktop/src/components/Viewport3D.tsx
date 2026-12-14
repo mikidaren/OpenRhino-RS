@@ -1,3 +1,5 @@
+import type { PushPullEdit } from "../app/rhino/pushPullEdit";
+import { formatMeasurement, parseModelLength } from "../core/measurement";
 import { Line2 } from "three/examples/jsm/lines/Line2.js";
 import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
@@ -256,7 +258,8 @@ export interface Viewport3DProps {
   subdSelectionMode?: SubDSelectionMode;
   subdPostSelectKind?: SubObjectKind | null;
   onSelectSubObject?: (sub: SubObjectSelection | null, subtract?: boolean, ctrl?: boolean) => void;
-  onSubObjectPushPullDrag?: (sub: SubObjectSelection, distance: number, extrudeWalls: boolean) => void;
+  onBeginPushPull?: (sub: SubObjectSelection, extrude: boolean, hit: TriMeshData) => PushPullEdit | undefined;
+  onSubObjectPushPullDrag?: (edit: PushPullEdit, distance: number, extrudeWalls: boolean) => void;
   captureSignal?: number;
   onCapturedImage?: (dataUrl: string) => void;
   /* Wave L3: Rhino 9 `PointsOn` grips, live `ClippingPlane` cut, `Turntable` */
@@ -391,6 +394,7 @@ export default function Viewport3D({
   subdSelectionMode = "auto",
   subdPostSelectKind = null,
   onSelectSubObject,
+  onBeginPushPull,
   onSubObjectPushPullDrag,
   captureSignal = 0,
   onCapturedImage,
@@ -472,6 +476,7 @@ export default function Viewport3D({
     distance: number;
     /* Extrude-dot drags feed an explicit distance (pivot stays put). */
     explicit?: boolean;
+    edit?: PushPullEdit;
   }>({
     active: false,
     startCentroid: new THREE.Vector3(),
@@ -689,6 +694,7 @@ export default function Viewport3D({
     onInteractiveFinish,
     onInteractiveCancel,
     onSelectSubObject,
+    onBeginPushPull,
     onSubObjectPushPullDrag,
     onCapturedImage,
     onMoveControlPoint,
@@ -719,6 +725,7 @@ export default function Viewport3D({
     onInteractiveFinish,
     onInteractiveCancel,
     onSelectSubObject,
+    onBeginPushPull,
     onSubObjectPushPullDrag,
     onCapturedImage,
     onMoveControlPoint,
@@ -1658,13 +1665,14 @@ export default function Viewport3D({
   /* ---------------------------------------------------------------- */
   /* Gumball live preview + delta                                      */
   /* ---------------------------------------------------------------- */
+  const faceMask = useRef<{ hide(): void; restore(): void } | null>(null);
+  const previewFrame = useRef<number | null>(null);
+
   function applySubObjectPushPullPreview() {
     const pivot = pivotRef.current;
-    const sub = subObjectRef.current;
-    const group = pushPullPreviewRef.current;
-    if (!pivot || !sub || !group) return;
-    const mesh = meshesDataRef.current.get(sub.meshId);
-    if (!mesh) return;
+    const edit = subObjectDragRef.current.edit;
+    if (!pivot || !edit) return;
+    const sub = edit.face;
     pivot.updateMatrixWorld(true);
     const normal = new THREE.Vector3(...sub.normal);
     if (normal.lengthSq() < 1e-14) normal.set(0, 0, 1);
@@ -1676,22 +1684,41 @@ export default function Viewport3D({
       ? dragState.distance
       : pivot.position.clone().sub(dragState.startCentroid).dot(normal);
     dragState.distance = distance;
-    while (group.children.length > 0) {
-      const child = group.children[0];
-      group.remove(child);
-      disposeObject(child);
+    if (previewFrame.current !== null) return;
+    previewFrame.current = requestAnimationFrame(() => {
+      previewFrame.current = null;
+      showFaceCandidate(edit, dragState.distance, normal);
+    });
+  }
+
+  function showFaceCandidate(edit: PushPullEdit, distance: number, normal: THREE.Vector3) {
+    clearPushPullPreview();
+    const sub = edit.face;
+    const group = pushPullPreviewRef.current;
+    const record = recordsRef.current.find(r => r.id === sub.meshId);
+    if (!group || !record || edit.source !== meshesDataRef.current.get(sub.meshId) ||
+        sub !== subObjectRef.current || lockedRef.current.includes(sub.meshId)) return;
+    const result = edit.preview(distance);
+    if (result.kind === "shell") {
+      group.add(buildPushPullPreviewGroup(result.mesh,
+        parseColorSafe(optionsRef.current.appearance.subObjectColor, 0xffae00)));
+      const objects = [record.object, record.displayEdge, subObjectGroupRef.current]
+        .flatMap(object => object ? [{object, visible: object.visible}] : []);
+      faceMask.current = {
+        hide() {
+          for (const entry of objects) {
+            entry.visible = entry.object.visible;
+            entry.object.visible = false;
+          }
+        },
+        restore() { for (const entry of objects) entry.object.visible = entry.visible; },
+      };
+      faceMask.current.hide();
     }
-    if (Math.abs(distance) > 1e-6) {
-      group.add(
-        buildPushPullPreviewGroup(
-          mesh,
-          sub,
-          distance,
-          parseColorSafe(optionsRef.current?.appearance.subObjectColor, 0xffae00),
-          normal,
-        ),
-      );
-    }
+    const zh = optionsRef.current.appearance.language === "zh-CN";
+    const label = result.kind === "shell" ? "PushPull" : result.kind === "unverified"
+      ? (zh ? "未验证 · 仅距离" : "Unverified · distance only")
+      : (zh ? "不能推拉" : "Invalid distance");
     /* Floating distance pill position (project centroid + normal*distance). */
     const pane = panesRef.current.get(activePaneRef.current);
     const wrapEl = canvasWrapRef.current;
@@ -1699,14 +1726,18 @@ export default function Viewport3D({
       const rect = paneRectForPreset(activePaneRef.current, wrapEl.clientWidth || 1, wrapEl.clientHeight || 1);
       const anchor = new THREE.Vector3(...sub.centroid).addScaledVector(normal, distance);
       const screen = projectToContainer(anchor, pane.camera, rect);
-      if (screen) setPushPullUi({ distance, x: screen.x, y: screen.y });
-      else setPushPullUi({ distance, x: 24, y: 24 });
+      if (screen) setPushPullUi({ distance, label, x: screen.x, y: screen.y });
+      else setPushPullUi({ distance, label, x: 24, y: 24 });
     } else {
-      setPushPullUi({ distance, x: 24, y: 24 });
+      setPushPullUi({ distance, label, x: 24, y: 24 });
     }
   }
 
   function clearPushPullPreview() {
+    if (previewFrame.current !== null) cancelAnimationFrame(previewFrame.current);
+    previewFrame.current = null;
+    faceMask.current?.restore();
+    faceMask.current = null;
     const group = pushPullPreviewRef.current;
     if (group) {
       while (group.children.length > 0) {
@@ -1782,7 +1813,10 @@ export default function Viewport3D({
       }
     }
     if (sub0 && aidsRef.current.gumball && translateClass) {
+      const mesh = meshesDataRef.current.get(sub0.meshId);
+      const extrude = optionsRef.current.modelingAids.pushPullMode !== "extend";
       subObjectDragRef.current = {
+        edit: mesh && callbacksRef.current.onBeginPushPull?.(sub0, extrude, mesh),
         active: true,
         startCentroid: new THREE.Vector3(...sub0.centroid),
         distance: 0,
@@ -1835,12 +1869,32 @@ export default function Viewport3D({
     /* Ctrl or Alt already held on pointer-down starts this drag in Copy mode. */
     setGumballCopy(ctrlDown || altKeyHeldRef.current || ctrlKeyHeldRef.current);
   }
+  function cancelFaceDrag() {
+    if (!subObjectDragRef.current.active) return false;
+    subObjectDragRef.current.edit?.cancel();
+    gumballRef.current?.cancelDrag();
+    subObjectDragRef.current.distance = 0;
+    cancelGumballNumericInput();
+    if (subObjectDragRef.current.active) finishGumballDrag();
+    return true;
+  }
+
+  useEffect(() => {
+    const { active, edit } = subObjectDragRef.current;
+    if (active && edit && (edit.face !== subObjectSelection ||
+        edit.source !== meshesDataRef.current.get(edit.source.id) ||
+        lockedMeshIds.includes(edit.source.id) || hiddenMeshIds.includes(edit.source.id) ||
+        edit.extrude !== (resolvedOptions.modelingAids.pushPullMode !== "extend"))) cancelFaceDrag();
+  }, [subObjectSelection, allMeshes, lockedMeshIds, hiddenMeshIds, resolvedOptions.modelingAids.pushPullMode]);
+
   function finishGumballDrag() {
     /* Sub-object PushPull commit */
     if (subObjectDragRef.current.active) {
       const sub = subObjectRef.current;
       const pivot = pivotRef.current;
-      const distance = subObjectDragRef.current.distance;
+      const { distance, edit } = subObjectDragRef.current;
+      // The last pointer sample may still be waiting for its animation frame.
+      if (previewFrame.current !== null && distance !== 0) edit?.preview(distance);
       subObjectDragRef.current = { active: false, startCentroid: new THREE.Vector3(), distance: 0 };
       gumballDraggingRef.current = false;
       setGumballCopy(false);
@@ -1858,9 +1912,9 @@ export default function Viewport3D({
         pivot.updateMatrixWorld(true);
       }
       updateControlsEnabled();
-      if (sub && Math.abs(distance) > 1e-3) {
+      if (edit && distance !== 0) {
         const extrudeWalls = (optionsRef.current?.modelingAids.pushPullMode ?? "extrude") === "extrude";
-        callbacksRef.current.onSubObjectPushPullDrag?.(sub, distance, extrudeWalls);
+        callbacksRef.current.onSubObjectPushPullDrag?.(edit, distance, extrudeWalls);
       }
       return;
     }
@@ -1995,7 +2049,9 @@ export default function Viewport3D({
   function applyGumballNumericInput() {
     const entry = gumballNumericRef.current;
     if (!entry) return;
-    const value = parseGumballNumericExpression(gumballNumericText);
+    const input = parseGumballNumericExpression(gumballNumericText);
+    const value = subObjectDragRef.current.active
+      ? parseModelLength(input === null ? gumballNumericText : String(input), optionsRef.current.units) : input;
     if (value === null) {
       gumballNumericInputRef.current?.select();
       return;
@@ -2021,6 +2077,8 @@ export default function Viewport3D({
           .add(new THREE.Vector3(...transform.translate));
         applySubObjectPushPullPreview();
       }
+      const state = subObjectDragRef.current;
+      state.edit?.preview(state.distance);
       clearGumballExtrudeGhost();
       finishGumballDrag();
       return;
@@ -2088,7 +2146,7 @@ export default function Viewport3D({
   }
 
   function previewGumballExtrude(distance: number, axisWorld: THREE.Vector3, active: boolean) {
-    /* Sub-object face: reuse the live PushPull prism ghost + pill. */
+    /* Sub-object face: reuse the validated shell and distance readout. */
     if (subObjectDragRef.current.active) {
       if (!active) return;
       subObjectDragRef.current.distance = distance;
@@ -2358,7 +2416,7 @@ export default function Viewport3D({
     scene.add(cloudDome.mesh);
     cloudDomeRef.current = cloudDome;
 
-    /* Sub-object highlight + live PushPull prism groups */
+    /* Sub-object highlight + live PushPull replacement shell. */
     const subObjectGroup = new THREE.Group();
     subObjectGroup.name = "RhinoSubObjectHighlight";
     scene.add(subObjectGroup);
@@ -2411,10 +2469,11 @@ export default function Viewport3D({
         applyGumballPreview();
       },
       onCommit: (res) => commitRhinoGumballDrag(res),
+      onCancel: cancelFaceDrag,
       onClick: (handle, axisWorld, clientX, clientY) => {
         if (handle.kind === "center") {
           if (!gumballCenterDragRef.current) {
-            subObjectDragRef.current.active = false;
+            cancelFaceDrag();
             auxDragRef.current = null;
             resetCustomGumballPivot();
           }
@@ -2612,6 +2671,9 @@ export default function Viewport3D({
           lodLastMs = now;
           lodSettling = false;
           if (takeLod(now, settledKey, active.camera, h, gfxQualityRef.current)) {
+            // LOD owns normal visibility. Preserve its latest decision behind
+            // the candidate shell without ever drawing both at once.
+            faceMask.current?.restore();
             applySceneLodAndCulling(
               modelRef.current,
               active.camera,
@@ -2619,6 +2681,7 @@ export default function Viewport3D({
               gfxQualityRef.current,
               new Set(selectedRef.current),
             );
+            faceMask.current?.hide();
           }
         }
       }
@@ -2732,6 +2795,7 @@ export default function Viewport3D({
       axesGroupRef.current = null;
       shadowCatcherRef.current = null;
       subObjectGroupRef.current = null;
+      clearPushPullPreview();
       pushPullPreviewRef.current = null;
       hemiRef.current = null;
       pivotRef.current = null;
@@ -2816,6 +2880,7 @@ export default function Viewport3D({
       if (!isLockedCurve) pickCurves.push(record.object);
     });
 
+    if (faceMask.current) cancelFaceDrag();
     recordsRef.current = records;
     curveRecordsRef.current = curveRecords;
     pickCurvesRef.current = pickCurves;
@@ -4277,6 +4342,7 @@ export default function Viewport3D({
     const onKeyDownGumballCopy = (e: KeyboardEvent) => {
       /* Q-9B: Esc clears temporary SmartPoints. */
       if (e.key === "Escape") {
+        cancelFaceDrag();
         if (downInfoRef.current) downInfoRef.current.orbitRecords = undefined;
         clearSmartTrackPoints();
         return;
@@ -5095,7 +5161,7 @@ export default function Viewport3D({
           }}
         >
           {pushPullUi.label ?? "PushPull"} {pushPullUi.distance >= 0 ? "+" : ""}
-          {pushPullUi.distance.toFixed(2)}
+          {formatMeasurement(Number(pushPullUi.distance.toPrecision(6)), 1, optionsRef.current.units)}
         </div>
       )}
 

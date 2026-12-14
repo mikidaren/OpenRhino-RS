@@ -1,6 +1,6 @@
 import { foldsEntireRim } from "../core/geometry/foldsEntireRim";
-import { pushPullBox } from "../core/geometry/pushPullBox";
-import { pushPullPrism } from "../core/geometry/pushPullPrism";
+import { preparePushPullBox } from "../core/geometry/pushPullBox";
+import { preparePushPullPrism } from "../core/geometry/pushPullPrism";
 // Architectural BIM-lite data, Rhino options defaults/storage, and the pure
 // TypeScript sub-object (face / edge) selection + PushPull + Inset engine.
 //
@@ -838,29 +838,26 @@ export function moveSubObjectLocal(
   return result;
 }
 
-/**
- * Rhino 8 PushPull on a face sub-object.
- * - `extrudeWalls=true` (Extrude): the original face is replaced by an offset
- *   copy joined to the original boundary with clean inconspicuous side-wall
- *   quads — watertight and manifold, exact signed volume.
- * - `extrudeWalls=false` (Extend): the face vertices move along the normal,
- *   stretching adjacent faces.
- */
+/** Recognize a closed envelope once, not on every pointer event. */
+export function preparePushPull(mesh: TriMeshData, sub: SubObjectSelection, extrudeWalls: boolean) {
+  const resize = preparePushPullBox(mesh, sub) ?? preparePushPullPrism(mesh, sub);
+  return resize ? { verified: true, evaluate: resize } : {
+    verified: false,
+    evaluate: (distance: number) => pushPullRegion(mesh, sub, distance, extrudeWalls),
+  };
+}
+
 export function pushPullFaceLocal(
-  mesh: TriMeshData,
-  sub: SubObjectSelection,
-  distance: number,
-  extrudeWalls: boolean = true,
+  mesh: TriMeshData, sub: SubObjectSelection, distance: number, extrudeWalls = true,
 ): TriMeshData {
   if (!Number.isFinite(distance) || distance === 0) return cloneMesh(mesh);
-  // An entire cuboid face changes the dimension, not the face count.
-  // Appending inward walls over the old ones leaves the silhouette unchanged.
-  const box = pushPullBox(mesh, sub, distance);
-  if (box) return box;
-  if (extrudeWalls && distance < 0) {
-    const prism = pushPullPrism(mesh, sub, distance);
-    if (prism) return prism;
-  }
+  return preparePushPull(mesh, sub, extrudeWalls).evaluate(distance);
+}
+
+/** General mesh behavior is not an envelope proof. Keep the folded-rim guard. */
+function pushPullRegion(
+  mesh: TriMeshData, sub: SubObjectSelection, distance: number, extrudeWalls: boolean,
+): TriMeshData {
   const normal = selectionNormal(mesh, sub);
   if (!extrudeWalls) {
     return moveSubObjectLocal(mesh, sub, scalePt(normal, distance));

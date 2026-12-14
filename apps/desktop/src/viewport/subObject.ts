@@ -1,3 +1,4 @@
+import { packPositions, surveyAnchor } from "./surveyMesh";
 import * as THREE from "three";
 import type { SubObjectSelection, TriMeshData } from "../types/blueprint";
 import { parseColorSafe } from "./constants";
@@ -128,45 +129,6 @@ export function subObjectBoundaryPoints(
   return out;
 }
 
-/* Live PushPull prism: offset top face + side quads along normal*distance. */
-export function buildPushPullPrismGeometry(
-  mesh: TriMeshData,
-  sub: SubObjectSelection,
-  distance: number,
-): THREE.BufferGeometry {
-  const n = new THREE.Vector3(...sub.normal);
-  if (n.lengthSq() < 1e-14) n.set(0, 0, 1);
-  n.normalize();
-  const d = n.multiplyScalar(distance);
-  const indices = mesh.indices ?? [];
-  const pos: number[] = [];
-  const push = (vi: number, off: THREE.Vector3) => {
-    const p = subObjectVertex(mesh, vi);
-    if (!p) return false;
-    pos.push(p[0] + off.x, p[1] + off.y, p[2] + off.z);
-    return true;
-  };
-  const zero = new THREE.Vector3();
-  for (const t of sub.triangleIndices) {
-    const vi = [indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2]];
-    if (vi.some((v) => v === undefined)) continue;
-    /* offset top cap */
-    push(vi[0], d); push(vi[1], d); push(vi[2], d);
-    /* side quads a,b,b+d, a+d */
-    const pairs: Array<[number, number]> = [[vi[0], vi[1]], [vi[1], vi[2]], [vi[2], vi[0]]];
-    for (const [a, b] of pairs) {
-      const before = pos.length;
-      push(a, zero); push(b, zero); push(b, d);
-      push(a, zero); push(b, d); push(a, d);
-      if (pos.length !== before + 18) pos.length = before;
-    }
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(pos), 3));
-  geo.computeVertexNormals();
-  return geo;
-}
-
 export function buildSubObjectHighlight(
   group: THREE.Group,
   mesh: TriMeshData,
@@ -221,36 +183,20 @@ export function buildSubObjectHighlight(
   group.add(arrow);
 }
 
-/* Live PushPull preview: prism mesh + offset top edges (PRD Sprint 5). */
-export function buildPushPullPreviewGroup(
-  mesh: TriMeshData,
-  sub: SubObjectSelection,
-  distance: number,
-  subColor: THREE.Color,
-  normal: THREE.Vector3,
-): THREE.Group {
+/** Show the exact candidate shell, including authored edge topology.
+ * No inferred side strips or hidden internal triangle diagonals. */
+export function buildPushPullPreviewGroup(mesh: TriMeshData, color: THREE.Color) {
   const group = new THREE.Group();
-  const prismGeo = buildPushPullPrismGeometry(mesh, sub, distance);
-  const prismMat = new THREE.MeshBasicMaterial({
-    color: subColor,
-    transparent: true,
-    opacity: 0.32,
-    depthTest: false,
-    side: THREE.DoubleSide,
-  });
-  const prism = new THREE.Mesh(prismGeo, prismMat);
-  prism.name = "PushPullPreviewPrism";
-  prism.renderOrder = 13;
-  group.add(prism);
-  const edgePts = subObjectBoundaryPoints(mesh, sub, normal.clone().multiplyScalar(distance));
-  if (edgePts.length >= 6) {
-    const eGeo = new THREE.BufferGeometry();
-    eGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(edgePts), 3));
-    const eMat = new THREE.LineBasicMaterial({ color: 0xffd84d, transparent: true, opacity: 0.95, depthTest: false });
-    const edges = new THREE.LineSegments(eGeo, eMat);
-    edges.name = "PushPullPreviewTopEdges";
-    edges.renderOrder = 14;
-    group.add(edges);
-  }
+  const anchor = surveyAnchor(mesh);
+  if (anchor) group.position.fromArray(anchor);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(packPositions(mesh.positions, anchor), 3));
+  geo.setIndex(mesh.indices);
+  const shell = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({color, side: THREE.DoubleSide}));
+  shell.name = "PushPullCandidate";
+  group.add(shell);
+  const edges = mesh.edges.length ? new THREE.BufferGeometry().setAttribute("position",
+    new THREE.BufferAttribute(packPositions(mesh.edges, anchor), 3)) : new THREE.EdgesGeometry(geo);
+  group.add(new THREE.LineSegments(edges, new THREE.LineBasicMaterial({color:0x674800})));
   return group;
 }

@@ -7,7 +7,7 @@ import { extrudeCurveMesh } from "./meshBuilders";
  * then paired cap triangles. Replay the simple-ring builder at unit height
  * to prove both caps and every vertical rectangle, never to replace the mesh.
  * Exact XY and layer matches only; no welding, name or bounds heuristic. */
-export function pushPullPrism(mesh: TriMeshData, sub: SubObjectSelection, distance: number): TriMeshData | null {
+export function preparePushPullPrism(mesh: TriMeshData, sub: SubObjectSelection): ((distance:number) => TriMeshData) | null {
   const { positions, indices, edges } = mesh;
   if (sub.kind !== "face" || sub.normal[0] !== 0 || sub.normal[1] !== 0 ||
       positions.length < 24 || positions.length % 6 || positions.length > 12 * 2048 ||
@@ -38,13 +38,15 @@ export function pushPullPrism(mesh: TriMeshData, sub: SubObjectSelection, distan
       [...selected].some(i => !Number.isInteger(i) || i*3 < wallEnd || positions[i*3]?.[2] !== level)) {
     throw new Error("Select one complete extrusion cap again.");
   }
-  const moved = level + sign * distance;
-  const opposite = level === end ? base : end;
-  if (!Number.isFinite(moved) || moved === level || sign * (moved - opposite) <= Math.abs(end - base)*1e-12) {
-    throw new Error("Choose a shorter distance that stays clear of the opposite cap.");
-  }
-  const move = ([x,y,z]:Pt):Pt => [x,y,z === level ? moved : z];
-  const next = { ...mesh, positions:positions.map(move), edges:edges.map(move) };
-  if (!hasClosedTriangleShell(next)) throw new Error("The extrusion would collapse.");
-  return next;
+  return (distance) => {
+    const moved = level + sign * distance;
+    const opposite = level === end ? base : end;
+    if (!Number.isFinite(moved) || moved === level || sign * (moved - opposite) <= Math.abs(end - base)*1e-12) {
+      throw new Error("Choose a shorter distance that stays clear of the opposite cap.");
+    }
+    const move = ([x,y,z]:Pt):Pt => [x,y,z === level ? moved : z];
+    const next = { ...mesh, positions:positions.map(move), edges:edges.map(move) };
+    if (!hasClosedTriangleShell(next)) throw new Error("The extrusion would collapse.");
+    return next;
+  };
 }

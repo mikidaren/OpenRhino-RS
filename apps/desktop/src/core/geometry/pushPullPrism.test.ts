@@ -26,10 +26,14 @@ it.each([6,-6])("shortens either end of a signed %i L extrusion without folded w
   expect(() => pushPullFaceLocal(twice,extractCoplanarFaceRegion(twice,12)!,-3)).toThrow(/opposite/);
 });
 
-it("leaves outward and incomplete overlap evidence alone", () => {
+it("keeps native caps reversible and leaves incomplete overlap evidence alone", () => {
   const mesh = prism();
   const cap = extractCoplanarFaceRegion(mesh,13)!;
-  expect(pushPullFaceLocal(mesh,cap,2).indices.length).toBeGreaterThan(mesh.indices.length);
+  const raised = pushPullFaceLocal(mesh,cap,2);
+  expect(raised.indices).toEqual(mesh.indices);
+  expect(hasClosedTriangleShell(raised)).toBe(true);
+  expect(computeMeshStats(raised).volume).toBeCloseTo(400,9);
+  expect(pushPullFaceLocal(raised,extractCoplanarFaceRegion(raised,13)!,-2)).toEqual(mesh);
   // A notch wall has one neighbour extending away from the new strip.
   expect(pushPullFaceLocal(mesh,extractCoplanarFaceRegion(mesh,4)!,-1).indices.length).toBeGreaterThan(mesh.indices.length);
   for (const p of [...mesh.positions,...mesh.edges]) if (p[2]===6) p[0]++;
@@ -60,7 +64,12 @@ it("rejects folded inward extrusion around a complete rim, before any mutation",
   // The front wall has four inward-extending neighbours, unlike the notch.
   // Counting new triangles here used to accept four folded wall strips.
   const tilted = transformMeshLocal(mesh,{ rotateDeg:[30,0,0] });
-  const raised = pushPullFaceLocal(mesh,extractCoplanarFaceRegion(mesh,13)!,1);
+  // Legacy extrusions with an added rim are not native two-level caps.
+  // Cycle one wall triangle's indices to preserve geometry but skip native replay.
+  const legacy = structuredClone(mesh);
+  legacy.indices.splice(0,3,1,2,0);
+  const raised = pushPullFaceLocal(legacy,extractCoplanarFaceRegion(legacy,13)!,1);
+  expect(raised.indices.length).toBeGreaterThan(mesh.indices.length);
   for (const [solid,seed] of [[mesh,0],[tilted,13],[raised,16]] as const) {
     const before = structuredClone(solid);
     const face = extractCoplanarFaceRegion(solid,seed)!;
