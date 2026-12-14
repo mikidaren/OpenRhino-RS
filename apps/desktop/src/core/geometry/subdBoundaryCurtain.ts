@@ -71,6 +71,47 @@ function trace(cage:SubDCage,path:readonly Edge[], cache?:Cache):Pt[] {
   });
 }
 
+// With a common BaseZ every wall spans down to the same plane. Two
+// non-neighbouring panels crossing in plan therefore overlap, even when
+// their refined heads have different elevations and zero attachment error.
+// Check the displayed trace, not a chord through the coarser controls.
+function assertSimpleFootprint(points: Pt[], closed: boolean, zh: boolean) {
+  // Sweep along the wider axis so a north-south facade does not force
+  // all 4,096 panels through the inner loop.
+  let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
+  for (const [x,y] of points) {
+    minX=Math.min(x,minX); maxX=Math.max(x,maxX);
+    minY=Math.min(y,minY); maxY=Math.max(y,maxY);
+  }
+  const u=maxX-minX>=maxY-minY ? 0 : 1, v=1-u;
+  const segments=points.slice(1).map((b,i)=>{
+    const a=points[i], x=b[0]-a[0], y=b[1]-a[1];
+    const tolerance=eps*Math.hypot(x,y);
+    return { i,a,b,x,y,minU:Math.min(a[u],b[u]),maxU:Math.max(a[u],b[u]),
+      minV:Math.min(a[v],b[v]),maxV:Math.max(a[v],b[v]),
+      side(p: Pt) {
+        const cross=x*(p[1]-a[1])-y*(p[0]-a[0]);
+        return Math.abs(cross)<=tolerance ? 0 : Math.sign(cross);
+      },
+    };
+  }).sort((a,b)=>a.minU-b.minU);
+  for (let i=0;i<segments.length;i++) {
+    const s=segments[i];
+    for (let j=i+1;j<segments.length;j++) {
+      const t=segments[j];
+      if (t.minU>s.maxU+eps) break;
+      if (s.minV>t.maxV+eps || t.minV>s.maxV+eps) continue;
+      const gap=Math.abs(s.i-t.i);
+      if (gap===1 || (closed && gap===segments.length-1)) {
+        // Adjacent panels share a station intentionally, but cannot double back.
+        if (s.x*t.x+s.y*t.y>=0 || s.side(t.a) || s.side(t.b) || t.side(s.a) || t.side(s.b)) continue;
+      } else if (s.side(t.a)*s.side(t.b)>0 || t.side(s.a)*t.side(s.b)>0) continue;
+      throw Error(zh ? "幕墙投影自交或重叠，请检查屋面边线或分段选择。" :
+        "Curtain projection self-intersects or overlaps. Check the roof edge or select shorter chains.");
+    }
+  }
+}
+
 /**
  * Independent editable snapshot. displayPanels freezes the current refined
  * boundary; smoothLoop shares its control stencil, not object identity.
@@ -125,5 +166,6 @@ export function boundaryCurtain(
       throw Error("Refined panel collapsed");
   });
   if (!(maxGap<=eps)) throw Error("Refined boundary drift: "+maxGap);
+  if (typeof bottomZ==="number") assertSimpleFootprint(actual,closed,!!cache?.zh);
   return {cage,path,rim,closed,mode,sourceLevel:level,samples:actual.length,maxGap,linked:false as const};
 }
