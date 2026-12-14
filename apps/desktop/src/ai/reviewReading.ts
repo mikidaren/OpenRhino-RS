@@ -14,10 +14,14 @@ export function reviewLines(r: Reading, zh: boolean): string[] {
     `${zh ? "底" : "Bottom"} Z ${r.bottom} m · ${zh ? "顶" : "Top"} Z ${r.top} m · ${r.count > 1 ? (zh ? "总高差" : "Z span") : zh ? "高度" : "Height"} ${Number(r.height.toPrecision(12))} m`,
     zh ? "仅为已提交网格的世界 Z 范围，不推算地坪或容积率。" : "Committed mesh world Z bounds only. No grade or FAR inferred.",
   ];
+  // Imported arcs can arrive as ordinary polylines with no surviving arc metadata.
+  const basis = zh ? "按当前折线边界计算。若导入时弧线已转为折线，结果仅近似原图。"
+    : "Measured on current polylines. If imported arcs were sampled, results only approximate the original.";
   if ("net" in r) return [
     zh ? "内圈扣除试算 · 本地只读" : "Opening scenario · Local read-only",
     `${zh ? "扣后面积" : "Remaining area"} ${n(r.net)} m² · Z ${n(r.z)} m`,
     `${zh ? "外圈" : "Outer"} ${n(r.outer)} m² − ${zh ? "内圈" : "Inner"} ${n(r.hole)} m²`,
+    basis,
     zh ? "仅将所选内圈视作洞口，非建筑面积。" : "Only the selected inner ring is treated as a void. Not gross floor area.",
   ];
   return [
@@ -25,6 +29,7 @@ export function reviewLines(r: Reading, zh: boolean): string[] {
     `${n(r.area)} m² · Z ${n(r.z)} m`,
     `${zh ? "周长" : "Perimeter"} ${n(r.perimeter)} m`,
     `${zh ? "世界坐标跨度" : "World spans"} X ${n(r.spanX)} m · Y ${n(r.spanY)} m`,
+    basis,
     zh ? "未扣洞口，非建筑面积。" : "No holes deducted. Not gross floor area.",
   ];
 }
