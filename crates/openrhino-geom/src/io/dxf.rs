@@ -65,12 +65,8 @@ fn sanitize_layer(layer: &str) -> String {
 // DXF arbitrary axis algorithm: the polar cap is square, not radial.
 // Both ARC angles and ARC/CIRCLE centers are expressed in this basis.
 fn ocs_x(normal: Vec3) -> Vec3 {
-    let reference = if normal.x.abs() < 1.0 / 64.0 && normal.y.abs() < 1.0 / 64.0 {
-        Vec3::unit_y()
-    } else {
-        Vec3::unit_z()
-    };
-    reference.cross(normal).normalize()
+    let [x, y, z] = tomo_dxf_arc::ocs::ocs_x([normal.x, normal.y, normal.z]);
+    Vec3::new(x, y, z)
 }
 
 fn plane_from_ocs(center: Vec3, normal: Vec3) -> Plane {
@@ -461,20 +457,14 @@ fn entity_layer(groups: &[Group]) -> String {
 }
 
 /// Group 42 belongs to the outgoing edge of its vertex, including the
-/// closing edge only for a closed ring. Preserve unsupported OCS/3D chords.
+/// closing edge only for a closed ring. Preserve nonplanar legacy chords.
 fn sample_lw_bulges(
-    groups: &[Group],
     points: Vec<Vec3>,
     closed: bool,
     bulges: &[(usize, f64)],
 ) -> Vec<Vec3> {
     use tomo_dxf_arc::{tessellate_bulge_segment, BULGE_SEGMENTS};
-    if bulges.is_empty()
-        || group_f64(groups, 210).unwrap_or(0.0) != 0.0
-        || group_f64(groups, 220).unwrap_or(0.0) != 0.0
-        || group_f64(groups, 230).unwrap_or(1.0) != 1.0
-        || points.iter().any(|p| p.z != points[0].z)
-    {
+    if bulges.is_empty() || points.iter().any(|p| p.z != points[0].z) {
         return points;
     }
 
@@ -545,13 +535,13 @@ impl DxfImportState {
         }
     }
 
-    fn process_entity(&mut self, entity_type: &str, groups: &[Group]) {
+    fn process_entity(&mut self, entity_type: &str, groups: &[Group]) -> Result<(), GeomError> {
         match entity_type {
             "3DFACE" => {
                 let (Some(a), Some(b), Some(c)) =
                     (point_at(groups, 10), point_at(groups, 11), point_at(groups, 12))
                 else {
-                    return;
+                    return Ok(());
                 };
                 let layer = entity_layer(groups);
                 let index = self.mesh_index_for_layer(&layer);
@@ -620,7 +610,15 @@ impl DxfImportState {
                 }
                 let closed = group_i64(groups, 70).unwrap_or(0) & 1 != 0;
                 if points.len() >= 2 {
-                    let points = sample_lw_bulges(groups, points, closed, &bulges);
+                    let plane = tomo_dxf_arc::ocs::LwPlane::parse(groups)
+                        .map_err(|msg| GeomError::Parse(msg.into()))?;
+                    let mut points = sample_lw_bulges(points, closed, &bulges);
+                    if let Some(plane) = plane {
+                        for p in &mut points {
+                            let [x, y, z] = plane.world([p.x, p.y, p.z]);
+                            *p = Vec3::new(x, y, z);
+                        }
+                    }
                     self.curves
                         .push(Curve::from_polyline(points, closed));
                 }
@@ -629,7 +627,7 @@ impl DxfImportState {
                 let center = point_at(groups, 10).unwrap_or(Vec3::zero());
                 let radius = group_f64(groups, 40).unwrap_or(0.0);
                 if radius <= 0.0 {
-                    return;
+                    return Ok(());
                 }
                 let normal = Vec3::new(
                     group_f64(groups, 210).unwrap_or(0.0),
@@ -643,7 +641,7 @@ impl DxfImportState {
                 let center = point_at(groups, 10).unwrap_or(Vec3::zero());
                 let radius = group_f64(groups, 40).unwrap_or(0.0);
                 if radius <= 0.0 {
-                    return;
+                    return Ok(());
                 }
                 let normal = Vec3::new(
                     group_f64(groups, 210).unwrap_or(0.0),
@@ -671,12 +669,18 @@ impl DxfImportState {
             }
             _ => {}
         }
+        Ok(())
     }
 
     /// Handles a flushed raw entity; `VERTEX`/`SEQEND` drive the
     /// pending `POLYLINE`, other types are processed immediately
     /// (only inside ENTITIES, or when no section is tracked).
-    fn flush(&mut self, entity_type: &str, groups: &[Group], in_entities: bool) {
+    fn flush(
+        &mut self,
+        entity_type: &str,
+        groups: &[Group],
+        in_entities: bool,
+    ) -> Result<(), GeomError> {
         match entity_type {
             "POLYLINE" => {
                 self.finish_polyline();
@@ -707,10 +711,11 @@ impl DxfImportState {
             "SEQEND" => self.finish_polyline(),
             _ => {
                 if in_entities {
-                    self.process_entity(entity_type, groups);
+                    self.process_entity(entity_type, groups)?;
                 }
             }
         }
+        Ok(())
     }
 }
 
@@ -772,7 +777,7 @@ pub fn import_dxf(path: &Path) -> Result<(Vec<TriMesh>, Vec<Curve>), GeomError> 
                     None => true,
                 };
                 let groups = std::mem::take(&mut current_groups);
-                state.flush(&entity_type, &groups, in_entities);
+                state.flush(&entity_type, &groups, in_entities)?;
             }
             match value.as_str() {
                 "SECTION" => {
@@ -803,7 +808,7 @@ pub fn import_dxf(path: &Path) -> Result<(Vec<TriMesh>, Vec<Curve>), GeomError> 
             None => true,
         };
         let groups = std::mem::take(&mut current_groups);
-        state.flush(&entity_type, &groups, in_entities);
+        state.flush(&entity_type, &groups, in_entities)?;
     }
     state.finish_polyline();
 
@@ -1011,6 +1016,24 @@ mod tests {
     }
 
     #[test]
+    fn shared_elevated_lwpolyline_ocs() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tomo-cad/tests/fixtures/lw-ocs.dxf");
+        let (_, curves) = import_dxf(&path).unwrap();
+        assert_eq!(curves.len(), 3);
+        assert!(curves.iter().all(|c| c.points.len() == 34));
+        for ((p, q), r) in curves[0].points.iter()
+            .zip(&curves[1].points)
+            .zip(&curves[2].points)
+        {
+            assert_eq!(p.z, 0.5);
+            assert_eq!(*q, Vec3::new(-p.x, p.y, -0.5));
+            let tilted = Vec3::new(-p.x, 0.3 - 0.8 * p.y, 0.4 + 0.6 * p.y);
+            assert!(r.distance(tilted) < 1e-10);
+        }
+    }
+
+    #[test]
     fn sparse_closing_bulge_is_not_shifted_or_duplicated() {
         let path = temp_path("closing_bulge");
         let mut dxf = String::from("0\nSECTION\n2\nENTITIES\n");
@@ -1033,7 +1056,10 @@ mod tests {
         assert!((ring.points[10].y - 4.0).abs() < 1e-10);
         assert_ne!(ring.points.first(), ring.points.last());
         assert_eq!(curves[1].points.len(), 3); // open: no final segment
-        assert_eq!(curves[2].points.len(), 3); // unsupported OCS keeps prior chords
+        assert_eq!(curves[2].points.len(), 18);
+        for (p, q) in ring.points.iter().zip(&curves[2].points) {
+            assert_eq!(*q, Vec3::new(-p.x, p.y, -p.z)); // -Z basis
+        }
     }
 
     #[test]

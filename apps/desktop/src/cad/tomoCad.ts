@@ -306,6 +306,8 @@ export interface CadEntity {
   start?: P3;
   end?: P3;
   vertices?: Array<{ p: P3; bulge: number }>;
+  // Non-default elevated LWPOLYLINE: keep vertices local until bulges are sampled.
+  lwPlane?: { origin: P3; u: P3; v: P3 };
   closed?: boolean;
   center?: P3;
   arcAxes?: [P3, P3];
@@ -542,10 +544,16 @@ function parseEntity(name: string, tokens: Token[]): CadEntity | null {
     }
     case "LWPOLYLINE": {
       const z = codeValues(tokens, 38).length ? numValue(tokens, 38) : codeValues(tokens, 30).length ? numValue(tokens, 30) : 0;
+      const n: P3 = [0, 0, 1];
+      let hasZ = false;
       // Group 42 is optional per vertex and describes its outgoing edge.
       // Start a fresh record on each 10 so omitted zeroes cannot shift arcs.
       e.vertices = [];
       for (const { code, value } of tokens) {
+        if (code === 210 || code === 220 || code === 230) {
+          if (code === 230) hasZ = true;
+          n[(code - 210) / 10] = value.trim() ? Number(value) : NaN;
+        }
         if (code === 10) {
           e.vertices.push({ p: [num(value), 0, z], bulge: 0 });
           continue;
@@ -554,6 +562,18 @@ function parseEntity(name: string, tokens: Token[]): CadEntity | null {
         if (!vertex) continue;
         if (code === 20) vertex.p[1] = num(value);
         if (code === 42) vertex.bulge = num(value);
+      }
+      const length = Math.hypot(...n);
+      if (!Number.isFinite(length) || !length || (!hasZ && (n[0] || n[1]))) {
+        throw new Error("Invalid LWPOLYLINE extrusion direction");
+      }
+      if (n[0] || n[1] || n[2] < 0) {
+        if (codeValues(tokens, 30).length) throw new Error("Unsupported LWPOLYLINE vertex Z with non-default extrusion");
+        const elevation = firstValue(tokens, 38, "0").trim();
+        if (!elevation || !Number.isFinite(Number(elevation))) throw new Error("Invalid LWPOLYLINE elevation");
+        const normal: P3 = [n[0]/length, n[1]/length, n[2]/length];
+        const [u,v] = ocsBasis(normal);
+        e.lwPlane = { origin: scalePt(normal, z), u, v };
       }
       e.closed = (numValue(tokens, 70, 0) & 1) !== 0;
       return e;
@@ -789,7 +809,10 @@ function transformEntity(e: CadEntity, fn: (p: P3) => P3, direction: (v: P3) => 
   if (e.ellipseSinAxis) out.ellipseSinAxis = direction(e.ellipseSinAxis);
   out.position = t(e.position);
   out.insertion = t(e.insertion);
-  if (e.vertices) out.vertices = e.vertices.map((v) => ({ p: fn(v.p), bulge: v.bulge }));
+  if (e.lwPlane) {
+    const { origin, u, v } = e.lwPlane;
+    out.lwPlane = { origin: fn(origin), u: direction(u), v: direction(v) };
+  } else if (e.vertices) out.vertices = e.vertices.map((v) => ({ p: fn(v.p), bulge: v.bulge }));
   if (e.controlPoints) out.controlPoints = e.controlPoints.map(fn);
   if (e.fitPoints) out.fitPoints = e.fitPoints.map(fn);
   if (e.triangles) out.triangles = e.triangles.map((tri) => [fn(tri[0]), fn(tri[1]), fn(tri[2])] as [P3, P3, P3]);
@@ -860,11 +883,19 @@ function expandInserts(entities: CadEntity[], blocks: Record<string, CadBlock>, 
   return out;
 }
 
+function lwWorld({ origin, u, v }: NonNullable<CadEntity["lwPlane"]>, [x, y]: P3): P3 {
+  return [
+    origin[0] + u[0]*x + v[0]*y,
+    origin[1] + u[1]*x + v[1]*y,
+    origin[2] + u[2]*x + v[2]*y,
+  ];
+}
+
 function entityPoints(e: CadEntity): P3[] {
   const pts: P3[] = [];
   if (e.start) pts.push(e.start);
   if (e.end) pts.push(e.end);
-  if (e.vertices) for (const v of e.vertices) pts.push(v.p);
+  if (e.vertices) for (const v of e.vertices) pts.push(e.lwPlane ? lwWorld(e.lwPlane, v.p) : v.p);
   if (e.center) {
     if (e.radius !== undefined) {
       pts.push([e.center[0] - e.radius, e.center[1] - e.radius, e.center[2]]);
@@ -1125,7 +1156,8 @@ function polylinePoints(e: CadEntity, segments: number): P3[] {
   }
   if (!e.closed) out.push(verts[n - 1].p.slice() as P3);
   else out.push(out[0].slice() as P3);
-  return out;
+  const plane = e.lwPlane;
+  return plane ? out.map(p => lwWorld(plane, p)) : out;
 }
 
 /* ============================================================

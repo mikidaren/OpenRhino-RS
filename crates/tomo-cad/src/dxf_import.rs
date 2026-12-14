@@ -239,7 +239,7 @@ fn tessellate_vertices(verts: &[[f64; 3]], bulges: &[f64], closed: bool) -> Vec<
     pts
 }
 
-fn build_lwpolyline(fields: &[Pair]) -> CadEntity {
+fn build_lwpolyline(fields: &[Pair]) -> Result<CadEntity, CadError> {
     struct V {
         x: f64,
         y: f64,
@@ -282,12 +282,20 @@ fn build_lwpolyline(fields: &[Pair]) -> CadEntity {
     let pos: Vec<[f64; 3]> = verts.iter().map(|v| [v.x, v.y, z]).collect();
     let bulges: Vec<f64> = verts.iter().map(|v| v.b).collect();
 
-    CadEntity::Polyline {
+    let plane = tomo_dxf_arc::ocs::LwPlane::parse(fields)
+        .map_err(|msg| CadError::InvalidDxf(msg.into()))?;
+    let mut points = tessellate_vertices(&pos, &bulges, closed);
+    if let Some(plane) = plane {
+        for point in &mut points {
+            *point = plane.world(*point);
+        }
+    }
+    Ok(CadEntity::Polyline {
         layer: layer_of(fields),
         aci: aci_of(fields),
-        points: tessellate_vertices(&pos, &bulges, closed),
+        points,
         closed,
-    }
+    })
 }
 
 fn build_simple_entity(kind: &str, fields: &[Pair]) -> Option<CadEntity> {
@@ -301,7 +309,6 @@ fn build_simple_entity(kind: &str, fields: &[Pair]) -> Option<CadEntity> {
             start: [fval(fields, 10, 0.0), fval(fields, 20, 0.0), fval(fields, 30, 0.0)],
             end: [fval(fields, 11, 0.0), fval(fields, 21, 0.0), fval(fields, 31, 0.0)],
         },
-        "LWPOLYLINE" => return Some(build_lwpolyline(fields)),
         "CIRCLE" => CadEntity::Circle {
             layer,
             aci,
@@ -405,7 +412,7 @@ fn build_simple_entity(kind: &str, fields: &[Pair]) -> Option<CadEntity> {
     Some(entity)
 }
 
-fn parse_entities(tokens: &[Pair]) -> Vec<CadEntity> {
+fn parse_entities(tokens: &[Pair]) -> Result<Vec<CadEntity>, CadError> {
     let mut out = Vec::new();
     let mut i = 0;
     let n = tokens.len();
@@ -485,7 +492,9 @@ fn parse_entities(tokens: &[Pair]) -> Vec<CadEntity> {
                 fields.push(tokens[j].clone());
                 j += 1;
             }
-            if let Some(entity) = build_simple_entity(kind, &fields) {
+            if kind == "LWPOLYLINE" {
+                out.push(build_lwpolyline(&fields)?);
+            } else if let Some(entity) = build_simple_entity(kind, &fields) {
                 out.push(entity);
             }
             i = j;
@@ -495,7 +504,7 @@ fn parse_entities(tokens: &[Pair]) -> Vec<CadEntity> {
         }
     }
 
-    out
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------
@@ -633,7 +642,7 @@ fn push_layer(layer: CadLayer, doc: &mut CadDocument) {
     }
 }
 
-fn parse_blocks(blocks: &[Pair], doc: &mut CadDocument) {
+fn parse_blocks(blocks: &[Pair], doc: &mut CadDocument) -> Result<(), CadError> {
     let n = blocks.len();
     let mut i = 0;
     while i < n {
@@ -655,7 +664,7 @@ fn parse_blocks(blocks: &[Pair], doc: &mut CadDocument) {
             while j < n && !(blocks[j].0 == 0 && blocks[j].1 == "ENDBLK") {
                 j += 1;
             }
-            let entities = parse_entities(&blocks[start..j]);
+            let entities = parse_entities(&blocks[start..j])?;
             if j < n {
                 j += 1; // consume ENDBLK
             }
@@ -674,6 +683,7 @@ fn parse_blocks(blocks: &[Pair], doc: &mut CadDocument) {
         }
         i += 1;
     }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -785,11 +795,11 @@ pub fn parse_dxf_str(input: &str) -> Result<CadDocument, CadError> {
         parse_layers(tables, &mut doc);
     }
     if let Some(blocks) = section_tokens(&tokens, "BLOCKS") {
-        parse_blocks(blocks, &mut doc);
+        parse_blocks(blocks, &mut doc)?;
     }
 
     if let Some(entities) = section_tokens(&tokens, "ENTITIES") {
-        doc.entities = parse_entities(entities);
+        doc.entities = parse_entities(entities)?;
     }
 
     // Ensure layers exist, count entities and expand document bounds.

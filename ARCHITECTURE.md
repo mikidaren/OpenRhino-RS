@@ -20,7 +20,9 @@
 
 ## DXF 折线圆弧
 
-[CLI 几何读取器](crates/openrhino-geom/src/io/dxf.rs)与 [tomo-cad](crates/tomo-cad/src/dxf_import.rs)共用[圆弧采样函数](crates/tomo-dxf-arc/src/lib.rs)。CLI 对水平等高、法向为 +Z 的 `LWPOLYLINE` 按顶点的组码 42 采样，每段有效圆弧分 16 段；末点的弧度只用于闭合边。其他法向和变高折线沿用原来的直弦处理，旧式 `POLYLINE/VERTEX` 不在此范围内。CLI 的曲线对象仍不保存图层。
+[CLI 几何读取器](crates/openrhino-geom/src/io/dxf.rs)与 [tomo-cad](crates/tomo-cad/src/dxf_import.rs)共用[圆弧采样函数](crates/tomo-dxf-arc/src/lib.rs)。等高 `LWPOLYLINE` 在对象坐标系内按组码 42 采弧，再按标高 38、挤出方向 210/220/230 转到世界坐标。Rust 每段有效圆弧分 16 段；末点的弧度只用于闭合边。[共享图样](crates/tomo-cad/tests/fixtures/lw-ocs.dxf)覆盖 +Z、-Z、斜向的正负半圆与直边。
+
+未给方向时沿用 +Z，X/Y 分量可省略为零；非零 X/Y 须给出 Z。零方向、非默认方向与非标准逐点高度 30 混用会报错。CLI 的 +Z 变高折线仍按直弦处理，曲线对象仍不保存图层。旧式 `POLYLINE/VERTEX` 不在此范围内。
 
 工作台文件导入使用 [TypeScript 读取器](apps/desktop/src/cad/tomoCad.ts)，默认分段数不同。[共享图样](crates/tomo-cad/tests/fixtures/landing.dxf)用于在相同分段数下核对正负小弧、半圆和大弧的端点、中点及标高。
 

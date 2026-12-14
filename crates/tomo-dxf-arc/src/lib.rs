@@ -1,3 +1,5 @@
+pub mod ocs;
+
 pub const BULGE_SEGMENTS: usize = 16;
 
 /// Tessellate a single LWPOLYLINE segment carrying an AutoCAD bulge.
