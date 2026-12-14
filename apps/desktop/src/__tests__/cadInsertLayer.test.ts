@@ -30,3 +30,14 @@ it("counts effective layers for each reference and filters only their own curves
     expect(scene.curves.map(c=>c.layer)).toEqual(Array(count).fill(layer));
   }
 });
+
+it("resolves mixed-case block references in both layer counts and nested geometry", () => {
+  const drawing = parseDxfText([
+    0,"SECTION",2,"BLOCKS",
+    0,"BLOCK",2,"Door",0,"LINE",8,"0",10,0,20,0,11,1,21,0,0,"ENDBLK",
+    0,"BLOCK",2,"Unit",0,"INSERT",8,"0",2,"DOOR",0,"ENDBLK",0,"ENDSEC",
+    0,"SECTION",2,"ENTITIES",0,"INSERT",8,"PLAN",2,"unit",0,"ENDSEC",0,"EOF","",
+  ].join("\n"));
+  expect(drawing.layers.find(l => l.name === "PLAN")?.entityCount).toBe(1);
+  expect(cadDocumentToScene(drawing).curves.map(c => c.layer)).toEqual(["PLAN"]);
+});

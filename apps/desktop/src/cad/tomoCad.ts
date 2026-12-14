@@ -720,7 +720,7 @@ function parseLayers(tables: Token[]): CadLayerSummary[] {
 }
 
 function parseBlocks(blocksSection: Token[]): Record<string, CadBlock> {
-  const blocks: Record<string, CadBlock> = {};
+  const blocks: Record<string, CadBlock> = Object.create(null);
   const groups = splitByCode0(blocksSection);
   let curName = "";
   let base: P3 = [0, 0, 0];
@@ -899,6 +899,20 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
   // INSERT entities stay in the document (blockName/insertion/scale/rotation);
   // block contents are expanded later by cadDocumentToScene.
   const entities = parseEntitiesFromTokens(entitiesSection);
+  // DXF block names are case-insensitive. Resolve once so layer counts and
+  // scene expansion use the same definition, including nested references.
+  const blockNames = new Map<string, string | null>();
+  for (const name of Object.keys(blocks)) {
+    const key = name.toUpperCase();
+    blockNames.set(key, blockNames.has(key) ? null : name);
+  }
+  const resolveBlock = (e: CadEntity) => {
+    if (e.blockName && !blocks[e.blockName]) {
+      e.blockName = blockNames.get(e.blockName.toUpperCase()) ?? e.blockName;
+    }
+  };
+  entities.forEach(resolveBlock);
+  for (const block of Object.values(blocks)) block.entities.forEach(resolveBlock);
   if (legacy) {
     // Decode before layer filtering, not on INSERT expansion or project reopen.
     const decodeFields = (e: CadEntity) => {
