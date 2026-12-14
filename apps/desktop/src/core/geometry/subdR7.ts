@@ -26,6 +26,7 @@ import {
   subPt,
 } from "./math";
 import type { Pt } from "./math";
+import { loftPlanCrossing } from "./loftPlanCrossing";
 
 type Tup = [number, number, number];
 
@@ -431,6 +432,10 @@ export function createSubDLoftCage(
       squareRing([0, 0, 5], 3, 5, 8, Math.PI / 8),
     ];
   }
+  return loftFromProfiles(rings,closed,options);
+}
+
+function loftFromProfiles(rings: Pt[][], closed:boolean, options: SubDLoftOptions) {
   const count = clampInt(
     Math.round(finiteOr(options.segments ?? Math.max(...rings.map((r) => r.length)), 8)),
     closed ? 3 : 2,
@@ -443,6 +448,23 @@ export function createSubDLoftCage(
     name: options.name ?? "SubDLoft",
     color: options.color,
   });
+}
+
+/** Explicit command only. Inspect actual resampled side quads once; keep
+ * the non-null procedural/Blueprint API and its optional end caps intact. */
+export function createCheckedSubDLoftCage(profiles: SubDPointInput[], options: SubDLoftOptions): SubDCage | null {
+  if (profiles.length<2) return null;
+  const closed=options.closed ?? true;
+  const rings=profiles.map(profile=>cleanRing(pointsFrom(profile),closed));
+  if (rings.some(ring=>ring.length<(closed ? 3 : 2))) return null;
+  const cage=loftFromProfiles(rings,closed,options);
+  const sides=cage.faces.length - (options.closed!==false && options.capped!==false ? 2 : 0);
+  const v=cage.vertices;
+  for (let i=0;i<sides;i++) {
+    const [a,b,c,d]=cage.faces[i];
+    if (loftPlanCrossing(v[a],v[b],v[c],v[d])) return null;
+  }
+  return cage;
 }
 
 export function SubDLoft(...args: unknown[]): SubDCage {
@@ -485,6 +507,9 @@ export function createExactOpenSubDLoftCage(
       const point = profile[col]!;
       if (col > 0 && !distinct(point, profile[col - 1]!)) return null;
       if (row > 0 && !distinct(point, profiles[row - 1]![col]!)) return null;
+      if (row > 0 && col > 0 && loftPlanCrossing(
+        profiles[row-1]![col-1]!, profiles[row-1]![col]!, point, profile[col-1]!,
+      )) return null;
     }
     if (columns > 2 && !distinct(profile[0]!, profile[columns - 1]!)) return null;
   }

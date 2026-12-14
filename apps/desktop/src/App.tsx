@@ -4766,7 +4766,7 @@ export default function App() {
         createSubDBoxCage,
         createSubDConeCage,
         createSubDCylinderCage,
-        createSubDLoftCage,
+        createCheckedSubDLoftCage,
         createExactOpenSubDLoftCage,
         createSubDSweep1Cage,
         createMultiPipeCage,
@@ -6248,12 +6248,12 @@ export default function App() {
           return;
         }
         const cage = first.closed || subdOptBool("Resample", false)
-          ? createSubDLoftCage(selected, { closed: first.closed, capped: first.closed && subdOptBool("Capped", true) })
+          ? createCheckedSubDLoftCage(selected, { closed: first.closed, capped: first.closed && subdOptBool("Capped", true) })
           : createExactOpenSubDLoftCage(selected.map(c => c.points.map(v => [v.x, v.y, v.z] as Pt)), {
               creaseRails: subdOptBool("CreaseRails", false) ? ["start", "end"] : undefined,
             })?.cage;
         if (!cage) {
-          log("info", lang === "zh-CN" ? "SubDLoft：精确放样需要对应、同点数的开放截线。可显式使用 Resample=true 重采样。" : "SubDLoft: exact loft needs corresponding open profiles with the same point count. Specify Resample=true to resample.");
+          log("info", lang === "zh-CN" ? "SubDLoft：截线退化、点数不符或连线交叉。请检查顺序和方向；点数不同时可使用 Resample=true。" : "SubDLoft: check for degenerate profiles, unmatched point counts, or crossed connections. Check profile order and direction; use Resample=true for unequal counts.");
           return;
         }
         cage.layer = activeLayerRef.current;

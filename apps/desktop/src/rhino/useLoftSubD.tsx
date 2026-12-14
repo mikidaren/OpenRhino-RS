@@ -126,7 +126,7 @@ export function useLoftSubD(curves: CurveData[], zh: boolean) {
         ? t("沿放样方向闭合会自动接回首截线。请按 Esc 重选，去掉重复末截线。","Closed loft already joins the first profile. Press Esc and reselect without the duplicate final profile.")
         : sections[0]?.closed
         ? t("返回调缝，对齐各截线起点；方向相反时点「翻转」。点数不同时可重采样。", "Back to seams: match the start points. Use Flip for opposite directions. Resample unequal profiles.")
-        : t("请检查退化截线、方向和点数。点数不同可勾选重采样。","Check degeneracy, direction and counts. Resample unequal profiles.")}</div>}
+        : t("连线交叉时请检查方向，点「翻转」调整截线。检查退化线；点数不同时可重采样。","For crossed connections, check direction and use Flip. Check for degenerate profiles; resample unequal counts.")}</div>}
       {stage === "preview" && sections[0]?.closed &&
         <button type="button" onClick={()=>send({type:"backToSeams"})}>{t("返回调缝","Back to seams")}</button>}
       <button className="loft-subd-primary" disabled={sections.length<2 || (stage==="preview" && !preview)}
