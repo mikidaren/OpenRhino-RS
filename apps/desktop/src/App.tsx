@@ -6953,6 +6953,16 @@ export default function App() {
         return;
       }
 
+      // Both interactive and explicit-height extrusion consume one profile.
+      // Same-named CAD layers can contain plan and section curves in either order.
+      if (name === "ExtrudeCrv" && selectedCurveIdsRef.current.length > 1) {
+        const count = selectedCurveIdsRef.current.length;
+        log("error", rhinoOptionsRef.current.appearance.language === "zh-CN"
+          ? `ExtrudeCrv：已选 ${count} 条曲线。请只选一条曲线；生成实体请选单条闭合平面轮廓。`
+          : `ExtrudeCrv: ${count} curves selected. Select one curve. For a solid, choose one closed planar profile.`);
+        return;
+      }
+
       /* ---- Interactive viewport commands (no explicit args → point-picking) ---- */
       const polarAxis = name==="ArrayPolar" ? parsePolarAxis(options,cplaneRef.current) : undefined;
       if (polarAxis?.error) { log("error",polarAxis.error); return; }
