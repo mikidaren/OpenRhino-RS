@@ -11,6 +11,7 @@ import { createPreviewOrbitPass } from "../viewport/previewOrbitPass";
 import { createSettledLodGate } from "../viewport/settledLod";
 import { createCameraSettledCheck } from "../viewport/settledCamera";
 import { createQuadFrameGate } from "../viewport/quadFrameGate";
+import { ExactMeshPass } from "../viewport/exactMeshPass";
 import { MultiViewModel } from "../viewport/multiViewModel";
 import { createReferencePlanes, referenceBox } from "../viewport/referencePlanes";
 import type { ReferenceImage } from "../core/referenceImage";
@@ -444,6 +445,7 @@ export default function Viewport3D({
   /* Q-10B: baked procedural Studio PMREM texture (disposed on unmount). */
   const studioEnvTextureRef = useRef<THREE.Texture | null>(null);
   const cadDragCounterRef = useRef(0);
+  const [exactMeshPass]=useState(()=>new ExactMeshPass());
   const modelRef = useRef<THREE.Group | null>(null);
   const gridRef = useRef<THREE.Group | null>(null);
   const pivotRef = useRef<THREE.Object3D | null>(null);
@@ -2763,6 +2765,7 @@ export default function Viewport3D({
       draftingLayer.clear();
       gumball.dispose();
       gumballRef.current = null;
+      exactMeshPass.clear();
       disposeObject(model);
       disposeObject(previewGroup);
       disposeObject(smartTrackGroup);
@@ -2828,6 +2831,10 @@ export default function Viewport3D({
     const dimmed = new Set(dimmedMeshIds);
 
     staticOrbitKey.current = {};
+    const exactPass=exactOrigins && standaloneScene && !result?.meshes.length && !result?.curves.length &&
+      !extraCurves.length && !faceMask.current && !gumballDraggingRef.current && !gumballSnapshotRef.current
+      ? exactMeshPass.begin(model) : undefined;
+    if (!exactPass) exactMeshPass.clear();
     while (model.children.length > 0) {
       const child = model.children[0];
       model.remove(child);
@@ -2843,7 +2850,7 @@ export default function Viewport3D({
     meshes.forEach((mesh, meshIndex) => {
       if (hidden.has(mesh.id)) return;
       records.push(
-        buildSceneMesh({
+        (exactPass?.build ?? buildSceneMesh)({
           // Exact owner at this index; appended temporary meshes never qualify.
           exactOrigin: exactOrigins?.get(mesh.id),
           standalone: standaloneScene?.[meshIndex - (result?.meshes.length ?? 0)] === mesh,
@@ -2865,6 +2872,7 @@ export default function Viewport3D({
         pass.track(mesh, records[records.length - 1].object.material, archPropsMapRef.current?.[mesh.id]);
       }
     });
+    exactPass?.finish();
     denseOrbit.current = createDenseOrbitPass(records);
     previewOrbit.current = pass;
 
