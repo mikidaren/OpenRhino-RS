@@ -65,3 +65,14 @@ it("requires explicit sides at crossings and retains both through radius and tri
   const noTrim = applyInteractiveTextInput(staged,"Trim=No",[0,0,0],"Default",[],"mm").session!;
   expect(finishInteractiveSession(noTrim,"Default").fillet!.replacements).toBeUndefined();
 });
+
+it("rejects nonpositive radii before picking and preserves the first pick on retry", () => {
+  expect(beginFillet([], {Radius:"0"}, "mm", true).status).toBe("cancel");
+  const start = beginFillet([], {Radius:"750"}, "mm", true).session!;
+  const first = pickFilletLine(start, lines[0], [3,0,8]).session!;
+  const retry = applyInteractiveTextInput(first,"-500mm",[0,0,0],"Default",[],"mm");
+  expect(retry.session).toBe(first);
+  expect(retry.logMessage).toMatch(/positive radius/i);
+  const preview = pickFilletLine(retry.session!,lines[1],[0,4,8]).session!;
+  expect(finishInteractiveSession(preview,"Default").fillet!.replacements![0].points[0]!.x).toBeCloseTo(.75);
+});
