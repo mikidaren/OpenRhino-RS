@@ -550,7 +550,7 @@ export function findOsnapHit(
 
   /* Near/Int/Perp/Tan are solved on curve segments near the cursor. */
   const segments = ctx.snapSegments ?? [];
-  const wantSolve = enabled("Near") || enabled("Int") || enabled("Perp") || enabled("Tan");
+  const wantSolve = enabled("Near") || enabled("Int") || (enabled("Perp") && prev !== null);
   if (wantSolve && segments.length > 0) {
     /* Cursor reference on the pane's construction plane. */
     const ndc = new THREE.Vector2(
@@ -579,14 +579,24 @@ export function findOsnapHit(
     const nearRadiusWorld = osnapRadiusPx * (isPerspective ? Math.max(1, refVec.distanceTo(pane.camera.position) * 0.01) : 1);
 
     interface SegDist { seg: SnapSegment; closest: [number, number, number]; dist: number }
-    const ranked: SegDist[] = [];
+    // Keep the same stable nearest 64 without sorting every visible CAD segment.
+    const window: SegDist[] = [];
+    const limit = 64;
     for (const seg of segments) {
       const closest = closestOnSegment(refPoint, seg.a, seg.b);
       const dist = Math.hypot(closest[0] - refPoint[0], closest[1] - refPoint[1], closest[2] - refPoint[2]);
-      ranked.push({ seg, closest, dist });
+      if (!(dist <= nearRadiusWorld * 4)) continue;
+      if (window.length === limit && dist >= window[limit - 1].dist) continue;
+      // Upper bound preserves drawing order on ties, including at the cutoff.
+      let lo = 0, hi = window.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (window[mid].dist <= dist) lo = mid + 1;
+        else hi = mid;
+      }
+      if (window.length === limit) window.pop();
+      window.splice(lo, 0, { seg, closest, dist });
     }
-    ranked.sort((p, q) => p.dist - q.dist);
-    const window = ranked.filter((r) => r.dist <= nearRadiusWorld * 4).slice(0, 64);
 
     if (enabled("Near")) {
       for (const r of window) {

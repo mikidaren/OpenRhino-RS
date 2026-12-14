@@ -403,6 +403,15 @@ describe("curve.shadow_footprint", () => {
     expect(Math.min(...xs)).toBeCloseTo(-2, 9);
   });
 
+  it("preserves shadow area and placement when the same sun vector is scaled down", () => {
+    const out = evaluateV9Node("curve.shadow_footprint", {
+      geometry: box(),
+      sun_dir: vecPin(5e-14, -5e-14, 1e-13),
+    });
+    expect(fnum(out, "area")).toBeCloseTo(8, 6);
+    expect(Math.min(...(curvesOf(out)[0]?.points ?? []).map(p => p.x))).toBeCloseTo(-2, 9);
+  });
+
   it("lands on a raised ground plane when ground_z is set", () => {
     const out = evaluateV9Node("curve.shadow_footprint", {
       geometry: box(),
