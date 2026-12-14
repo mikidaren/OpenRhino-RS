@@ -1295,6 +1295,9 @@ export default function Viewport3D({
       new THREE.Vector3(cpNormal[0], cpNormal[1], cpNormal[2]),
       -(cpNormal[0] * cp.origin[0] + cpNormal[1] * cp.origin[1] + cpNormal[2] * cp.origin[2]),
     );
+    // Both vectors are unit length. An edge-on CPlane has no unique cursor
+    // hit; camera roundoff must not turn it into a distant coordinate.
+    if (Math.abs(ray.ray.direction.dot(plane.normal)) <= 1e-12) return;
     if (!ray.ray.intersectPlane(plane, hit)) return;
     let { x, y, z } = hit;
     const a = aidsRef.current;
