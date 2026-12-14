@@ -840,13 +840,14 @@ export function buildCatalog(): NodeSpec[] {
     ),
     spec(
       "nurbs.loft", "NURBS Loft", "Solid", true,
-      "Pure node lifting a curve list to NurbsCurves and lofting through them (NurbsSurface::loft), tessellated at u_steps x v_steps or u_samples x v_samples (explicit samples win; smooth defaults 28 x 20) and emitting the exact single-face B-Rep alongside.",
+      "Web mesh only, no B-Rep. Default: ruled. polyline4_v1: vertical cubic interpolation through four aligned horizontal convex closed polylines (translation and uniform scale only, up to 2:1). Explicit samples override steps.",
       [
         inp("curves", "CurveList", { kind: "CurveList", value: [] }),
         inp("u_steps", "Int", iv(24)),
         inp("v_steps", "Int", iv(16)),
         inp("u_samples", "Int", iv(28)),
         inp("v_samples", "Int", iv(20)),
+        inp("polyline4_v1", "Bool", bv(false)),
       ],
       [outp("geometry", "Geometry", emptyGeometryPin())],
     ),
