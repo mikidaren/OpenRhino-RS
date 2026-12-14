@@ -48,3 +48,18 @@ prism_command directly. The optional test builds the bridge entry in memory,
 checks disabled and blocked WASM, then compares concurrent worker calls to the
 native app-feature CLI. It does not run the Tauri UI. The original probe above
 uses the default features (rebuild both targets before switching probes).
+
+### Canonical body parity (optional, independent of legacy UI)
+
+With the same prerequisites, from apps/desktop:
+
+    cargo build --manifest-path ../../tools/kernel-smoke/Cargo.toml --locked --release --features app
+    node scripts/build-kernel.mjs
+    node scripts/test-canonical.mjs
+
+The app-feature CLI accepts one UTF-8 JSON request on stdin with
+`kernel-smoke --body`. The test compares this native endpoint with the
+real Worker for legacy migration, canonical edits, persistence and failures.
+`VITE_CANONICAL_KERNEL=1` gates runCanonical separately from VITE_PRISM_WASM;
+the opt-in build requires the generated bindings. It does not switch project
+state, start a Worker at startup, or enable session handles.

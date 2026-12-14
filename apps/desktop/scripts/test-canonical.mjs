@@ -1,0 +1,122 @@
+// Optional, synthetic-only parity of the real Vite bridge and native CLI.
+// No UI, application server, Tauri runtime or network is required.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+import { build } from "vite";
+
+const { chromium } = createRequire(import.meta.url)("playwright-core");
+const base = "/OpenRhino-RS/";
+const origin = "http://127.0.0.1:18499" + base;
+const cli = resolve("../../tools/kernel-smoke/target/release/kernel-smoke" + (process.platform === "win32" ? ".exe" : ""));
+
+const archives = [
+  { op: "createBox", dims: [1,2,3] },
+  { op: "createBox", dims: [1,2,3], placement:
+    { origin:[1e8,0,0], xAxis:[0,1,0], yAxis:[0,0,1], zAxis:[1,0,0] } },
+  { op: "createProfile", ring:[[0,0],[10,0],[10,3],[4,3],[4,8],[0,8]], height:0.2 },
+  { op: "createPiercedProfile", outer:[[0,0],[6,0],[6,4],[0,4]], inner:[[2,1],[4,1],[4,2],[2,2]], height:0.2 },
+].map((spec,i) => {
+  const seed = JSON.parse(execFileSync(cli, [JSON.stringify({ ...spec, version:i+1, unit:"m", shellId:"s" })]));
+  assert.equal(seed.ok, true);
+  return seed.body;
+});
+
+async function check(page, output, enabled, blocked) {
+  let workers = 0, loads = 0;
+  page.on("worker", () => workers++);
+  await page.route("**/*", route => {
+    const url = route.request().url();
+    if (url === origin) return route.fulfill({ body: "<!doctype html>", contentType: "text/html" });
+    const item = output.find(c => origin + c.fileName === url);
+    if (!item) return route.abort();
+    const wasm = url.endsWith(".wasm");
+    if (wasm) {
+      loads++;
+      if (blocked) return route.abort();
+    }
+    return route.fulfill({ body: Buffer.from(item.code ?? item.source),
+      contentType: wasm ? "application/wasm" : "text/javascript" });
+  });
+  await page.goto(origin);
+  const rows = await page.evaluate(async ([name, archives]) => {
+    const { runCanonical } = await import("./" + name);
+    const calls = [];
+    async function send(op) {
+      const request = { protocolVersion:1, unit:"m", ...op };
+      const reply = await runCanonical(request);
+      calls.push([request, reply]);
+      return reply;
+    }
+    for (const [i,archive] of archives.entries()) {
+      const first = await send({ op:"migrate", sourceVersion:i+1, archive });
+      if (!first.ok) return calls;
+      const body = structuredClone(first.body);
+      if (i === 3) {
+        body.shell.topFace = body.shell.faces[0] = body.faces[0].id = "opaque-face";
+        body.faces[0].loops[1] = body.loops[1].id = "opaque-loop";
+        body.loops[1].first = body.coedges[5].id;
+        body.faces[0].loops.reverse();
+        for (const key of ["vertices","edges","coedges","loops","faces"]) body[key].reverse();
+      }
+      const read = await send({ op:"read", body });
+      const move = await send({ op:"translate", body:read.body, delta:[0.25,-0.125,1.5] });
+      const edit = await send({ op:"resizeFace", body:move.body, faceId:move.localTopology.topFaceId, distance:-0.05 });
+      await send({ op:"read", body:edit.body });
+    }
+    const body = calls.at(-1)[1].body;
+    await send({ op:"read", body, protocolVersion:2 });
+    await send({ op:"read", body, unit:"mm" });
+    await send({ op:"read", body:{ ...body, display:{} } });
+    await send({ op:"read", body, extra:true });
+    await send({ op:"migrate", sourceVersion:5, archive:archives[0] });
+    const oversized = { op:"migrate", sourceVersion:5, archive:"层".repeat(1400000) };
+    await send(oversized);
+    calls.at(-1)[0].archive = null; // reconstruct outside Playwright transport
+    return calls;
+  }, [output.find(c => c.isEntry).fileName, archives]);
+  assert.equal(workers, enabled ? 1 : 0);
+  assert.equal(loads, enabled ? 1 : 0);
+  if (!enabled || blocked) {
+    assert.equal(rows[0][1].error, "kernelUnavailable");
+    return;
+  }
+  rows.at(-1)[0].archive = "层".repeat(1400000);
+  for (const [request, reply] of rows) {
+    const native = JSON.parse(execFileSync(cli, ["--body"], { input: JSON.stringify(request) }));
+    assert.deepEqual(reply, native);
+  }
+  assert.deepEqual(rows.slice(20).map(([,r]) => r.error),
+    ["unsupportedVersion","unsupportedUnit","invalidBody","invalidRequest","unsupportedSource","invalidRequest"]);
+  for (let i=0; i<4; i++) {
+    const [seed, read, moved, edit, saved] = rows.slice(i*5,i*5+5).map(([,r]) => r);
+    assert.ok(Math.abs(seed.localTopology.volume - [6,6,10,4.4][i]) < 1e-10);
+    assert.deepEqual(read.localTopology, moved.localTopology);
+    assert.deepEqual(moved.body.placement.origin, { x:(i === 1 ? 1e8 : 0)+0.25, y:-0.125, z:1.5 });
+    assert.ok(Math.abs(edit.localTopology.volume - [5.9,5.9,7.5,3.3][i]) < 1e-10);
+    assert.deepEqual(saved, edit);
+    if (i === 3) {
+      assert.equal(edit.localTopology.topFaceId,"opaque-face");
+      assert.ok(edit.localTopology.faces.find(f => f.faceId === "opaque-face")
+        .loops.some(l => l.inner && l.loopId === "opaque-loop"));
+    }
+  }
+  console.log({ canonicalParity:rows.length, workers, loads });
+}
+
+process.env.VITE_PRISM_WASM = "0";
+const browser = await chromium.launch({ executablePath: process.env.CAD_CHROMIUM });
+try {
+  for (const enabled of [false, true]) {
+    process.env.VITE_CANONICAL_KERNEL = enabled ? "1" : "0";
+    const { output } = await build({ logLevel: "error", base, build: { write: false,
+      rollupOptions: { input: resolve("src/api/canonicalKernel.ts"), preserveEntrySignatures: "strict" } } });
+    assert.equal(output.some(c => c.fileName.endsWith(".wasm")), enabled);
+    for (const blocked of enabled ? [true, false] : [false]) {
+      const page = await browser.newPage();
+      await check(page, output, enabled, blocked);
+      await page.close();
+    }
+  }
+} finally { await browser.close(); }

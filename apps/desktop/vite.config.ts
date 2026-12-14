@@ -4,14 +4,16 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
 const prism = process.env.VITE_PRISM_WASM === "1";
+const canonical = process.env.VITE_CANONICAL_KERNEL === "1";
 const generated = resolve(__dirname, "src/api/generated");
-if (prism && !["prism.js", "prism_bg.wasm"].every(file => existsSync(resolve(generated, file)))) {
-  throw Error("VITE_PRISM_WASM=1 needs node scripts/build-kernel.mjs before Vite");
+if ((prism || canonical) && !["prism.js", "prism_bg.wasm"].every(file => existsSync(resolve(generated, file)))) {
+  throw Error("Kernel opt-in needs node scripts/build-kernel.mjs before Vite");
 }
 
 export default defineConfig({
-  define: { __PRISM_WASM__: JSON.stringify(prism) },
+  define: { __CANONICAL_KERNEL__: JSON.stringify(canonical), __PRISM_WASM__: JSON.stringify(prism) },
   resolve: { alias: {
+    "tomo-body-wasm": canonical ? resolve(generated, "prism.js") : resolve(__dirname, "src/api/prismDisabled.ts"),
     "tomo-prism-wasm": prism ? resolve(generated, "prism.js") : resolve(__dirname, "src/api/prismDisabled.ts"),
   } },
   base: process.env.VITE_BASE_URL || "/",
