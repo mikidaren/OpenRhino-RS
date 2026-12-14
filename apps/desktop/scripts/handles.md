@@ -8,7 +8,18 @@ test-canonical.mjs:
 
 Enable both VITE_CANONICAL_KERNEL=1 and VITE_CANONICAL_HANDLES=1 on Vite
 for a Web consumer. Re-run the build script without flags for the ordinary
-artifact. No App routing, document format changes or Tauri handle path here.
+artifact. Only Web `ExactResize <distance> Preview` on committed canonical
+bodies uses handles. Direct resize, other commands and Tauri keep their
+previous routes. The project schema is unchanged.
+
+A confirmed graph transfers to the immutable registry after the matching
+Worker receipt passes the host CAS. Only this acknowledged Worker is eligible
+for reuse on the same committed document, revision, registry and display.
+Escape, failure or a superseding edit discards an unconfirmed Worker.
+Undo/Redo/Open force a fresh hydrate. To exercise both routes, serve two
+builds (both flags, then canonical only) and run from repository root:
+
+    HANDLES_ONLY=1 node tools/cad-smoke/exact-box.cjs HANDLES_PORT CANONICAL_ONLY_PORT
 
 - One new CanonicalHandles(host) per open tab. current() returns the same
   immutable HandleDocument until a revision changes. Only pass a validated

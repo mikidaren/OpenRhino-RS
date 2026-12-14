@@ -1,3 +1,4 @@
+import { isTauriRuntime } from "../../api/bridge";
 import { translatable, moveUsage } from "./canonicalArchive";
 import type { CurveData, RhinoOptionsState, SubObjectSelection, TriMeshData } from "../../types/blueprint";
 import type { LayerState } from "../types";
@@ -8,9 +9,11 @@ import { exactTargets } from "./exactTargets";
 type Stage = ReturnType<ReturnType<typeof exactTargets>["stage"]> & {
   selectedMeshIds:string[]; selectedCurveIds:string[]; sceneCurves?:CurveData[];
 };
-type Candidate = {message:string; patch:Stage; origins?:ExactDocumentRegistry["origins"]};
-type Ticket = { label:string; current: () => boolean; publish: (value: Candidate) => void };
-export type Display = {ticket: Ticket; candidate?: Candidate} | null;
+type Candidate = {message:string; origins?:ExactDocumentRegistry["origins"]} & (
+  {patch:Stage; confirm?:never} | {patch:Pick<Stage,"sceneMeshes">; confirm:()=>void}
+);
+type Ticket = { release?:()=>void; label:string; current: () => boolean; publish: (value: Candidate) => void };
+export type Display = {ticket: Ticket; candidate?: Candidate; confirming?: boolean} | null;
 
 // The ticket owns both the pending worker request and the single use of
 // its result. Never look up today's candidate in a stale button callback.
@@ -19,6 +22,7 @@ export function previewSlot(show:(display:Display)=>void) {
   function cancel(ticket=active?.ticket) {
     if(!active || ticket!==active.ticket) return false;
     active=null;
+    ticket?.release?.();
     show(null);
     return true;
   }
@@ -27,8 +31,9 @@ export function previewSlot(show:(display:Display)=>void) {
   }
   // Direct commands and previews compete for the same exact document.
   // Reserve before importing the kernel, even if there is no panel to show.
-  function start(current:Ticket["current"],publish:Ticket["publish"],delivery:"direct"|"preview"="preview",label="ExactResize") {
-    const ticket={current,publish,label};
+  function start(current:Ticket["current"],publish:Ticket["publish"],delivery:"direct"|"preview"="preview",label="ExactResize",release?:()=>void) {
+    active?.ticket.release?.();
+    const ticket={current,publish,label,release};
     active={ticket};
     show(delivery==="preview" ? active : null);
     return {
@@ -51,8 +56,14 @@ export function previewSlot(show:(display:Display)=>void) {
     };
   }
   function confirm(ticket:Ticket) {
-    if(active?.ticket!==ticket || !active.candidate) return;
+    if(active?.ticket!==ticket || !active.candidate || active.confirming) return;
     const result=active.candidate;
+    if(result.confirm && ticket.current()) {
+      active={...active,confirming:true};
+      show(active);
+      result.confirm();
+      return;
+    }
     cancel(ticket);
     if(ticket.current()) ticket.publish(result);
   }
@@ -67,7 +78,7 @@ export type ExactScope = {
   hidden:string[]; locked:string[]; deleted:string[]; hiddenCurves:string[]; lockedCurves:string[];
   busy:boolean; mixed:boolean; extras:boolean;
 };
-type Host = {
+export type Host = {
   read:()=>ExactScope;
   commit:(patch:Stage)=>void;
   log:(kind:"error"|"result",message:string)=>void;
@@ -122,6 +133,7 @@ const loadSolver = async () => (await import("./prismPilot")).exactCommand;
 
 export function createExactRequests(show:(display:Display)=>void, load:()=>Promise<Solver>=loadSolver) {
   const slot=previewSlot(show);
+  let runtime:import("./resizeLease").ResizeRuntime|undefined;
 
   async function run(text:string, token:string, host:Host) {
     const report=(error:unknown)=>host.log("error",token+": "+(error instanceof Error ? error.message : String(error)));
@@ -129,14 +141,30 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
     try { plan=prepare(text,token.toLowerCase(),host); }
     catch(error) { report(error); return; }
     const {current,move,preview,extrude,layer,owner,face,profiles,targets}=plan;
+    let lease:ReturnType<import("./resizeLease").ResizeRuntime["start"]>|undefined;
     const request=slot.start(current, candidate=>{
+      if (candidate.confirm) throw Error("A resize lease requires confirmation.");
       host.commit(candidate.patch);
       host.log("result",candidate.message);
-    },preview ? "preview" : "direct",move ? "ExactMove" : "ExactResize");
+    },preview ? "preview" : "direct",move ? "ExactMove" : "ExactResize",()=>lease?.close());
     try {
+      const command=preview ? text.replace(/\s+preview$/i,"") : text;
+      if (__CANONICAL_HANDLES__ && preview && !move && owner?.archive.version==="canonical" && !isTauriRuntime()) {
+        const {ResizeRuntime}=await import("./resizeLease");
+        if(!request.live()) {request.dismiss();return;}
+        runtime ??= new ResizeRuntime();
+        const session=lease=runtime.start(command,host,request.live);
+        const display=await session.preview();
+        request.ready({...display,confirm:()=>{
+          void session.confirm().then(()=>{
+            request.dismiss();
+            host.log("result",display.message);
+          },error=>{if(request.dismiss()) report(error);});
+        }});
+        return;
+      }
       const solve=await load();
       if (!request.live()) {request.dismiss(); return;}
-      const command=preview ? text.replace(/\s+preview$/i,"") : text;
       const result=await solve(command,layer,uid("body"),owner,face,request.live,profiles);
       if (!request.live()) {request.dismiss(); return;}
       const staged=targets.stage(result);
@@ -155,5 +183,6 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
     if (!/^(save|saveas|saveproject|saveacopy)$/i.test(token)) slot.cancel();
     if (/^exact(box|move|resize|extrude)$/i.test(token)) return run(text,token,host);
   }
-  return {dispatch,confirm:slot.confirm,cancel:slot.cancel,invalidate:slot.invalidate};
+  return {dispatch,confirm:slot.confirm,cancel:slot.cancel,invalidate(){slot.invalidate();runtime?.invalidate();},
+    dispose(){slot.cancel();runtime?.dispose();}};
 }

@@ -14,13 +14,13 @@ export function exactTargets(registry:ExactDocumentRegistry|null, meshes:TriMesh
   return {
     source, owner,
     eligible:consistent && (!resizeId || !!(owner && source)),
-    stage({mesh,owner:next,placedAddition}:Candidate) {
+    stage({mesh,owner:next,placedAddition}:Candidate,transfer?:"workerAck") {
       if (!consistent || mesh.id!==next.shellId || mesh.indices.length!==next.triangleFaceIds.length*3)
         throw Error("Invalid exact scene.");
       if (resizeId) {
         if (!registry || !source || !owner || source.layer!==mesh.layer) throw Error("Missing exact target.");
         return {
-          exactRegistry:registry.withReplaced(resizeId,next),
+          exactRegistry:registry.withReplaced(resizeId,next,transfer),
           sceneMeshes:replaceExactMesh(meshes,mesh),
         };
       }

@@ -6,17 +6,17 @@ export function useExactPreview(zh:boolean) {
   const [display,show]=useState<Display>(null);
   const slot=useMemo(()=>createExactRequests(show),[]);
   useLayoutEffect(()=>slot.invalidate());
-  useLayoutEffect(()=>()=>{slot.cancel();},[slot]);
+  useLayoutEffect(()=>()=>{slot.dispose();},[slot]);
   const panel=display && (
     <div role="group" aria-label={display.ticket.label} onKeyDown={stopViewportToolKeys}
-      data-exact-preview={display.candidate ? "ready" : "pending"}
+      data-exact-preview={display.confirming ? "confirming" : display.candidate ? "ready" : "pending"}
       style={{position:"absolute",zIndex:24,top:38,left:"50%",transform:"translateX(-50%)",
         display:"flex",gap:8,alignItems:"center",padding:"6px 10px",maxWidth:"94%",width:"max-content",
         background:"var(--surface, #f8fafc)",color:"var(--text, #172030)",border:"1px solid #8896a4",borderRadius:6}}>
-      <span>{display.candidate
+      <span>{display.confirming ? (zh?"正在确认…":"Confirming…") : display.candidate
         ? (zh?"预览 · ":"Preview · ")+display.candidate.message
         : zh?"正在计算精确预览…":"Computing exact preview…"}</span>
-      <button type="button" disabled={!display.candidate} onClick={()=>slot.confirm(display.ticket)}>
+      <button type="button" disabled={!display.candidate || display.confirming} onClick={()=>slot.confirm(display.ticket)}>
         {zh?"确认":"Confirm"}</button>
       <button type="button" onClick={()=>slot.cancel(display.ticket)}>{zh?"取消":"Cancel"}</button>
     </div>
