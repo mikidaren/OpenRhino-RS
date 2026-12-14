@@ -13,7 +13,19 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 openrhino-nurbs = { path = "../openrhino-nurbs" }
+serde_json = { version = "1", optional = true }
+uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 uuid = { version = "1", features = ["js"] }
 wasm-bindgen = "=0.2.130"
+
+[features]
+session-probe = ["dep:serde_json"]
+
+[dev-dependencies]
+openrhino-geom = { path = "../openrhino-geom" }
+
+[[example]]
+name = "session_seed"
+required-features = ["session-probe"]

@@ -6,3 +6,6 @@
 pub fn prism_command(input: &str) -> String {
     openrhino_nurbs::brep::prism_command_json(input)
 }
+
+#[cfg(feature = "session-probe")]
+pub mod session;

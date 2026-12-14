@@ -223,7 +223,9 @@ version = "0.1.7"
 name = "tomo-kernel-wasm"
 version = "0.1.0"
 dependencies = [
+ "openrhino-geom",
  "openrhino-nurbs",
+ "serde_json",
  "uuid",
  "wasm-bindgen",
 ]
