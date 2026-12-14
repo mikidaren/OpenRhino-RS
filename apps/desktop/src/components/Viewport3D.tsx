@@ -2632,8 +2632,8 @@ export default function Viewport3D({
         updateGumballForCamera(pane.camera);
         renderer.setScissorTest(false);
         renderer.setViewport(0, 0, w, h);
-        const draw = () => {
-          if (staticKey) model.renderViews([pane.camera], camera => renderer.render(scene, camera), staticKey);
+        const draw = (key?: object) => {
+          if (key) model.renderViews([pane.camera], camera => renderer.render(scene, camera), key);
           else renderer.render(scene, pane.camera);
         };
         const down = downInfoRef.current, pass = denseOrbit.current;
@@ -2644,8 +2644,11 @@ export default function Viewport3D({
             !gumballDraggingRef.current && !gumballSnapshotRef.current && !turntableRef.current &&
             !subObjectRef.current && !pointsOnRef.current && !clippingPlaneRef.current?.enabled &&
             !clippingSectionsRef.current?.some(section => section.enabled)) {
-          pass(pane.camera, h, gfxQualityRef.current.lodEdgeCullPx, selectedRef.current, draw);
-        } else draw();
+          // Mesh selection changes materials and edge visibility, not transforms.
+          // This dense orbit excludes live edits; the Gumball is a scene sibling.
+          const key = selectedCurveRef.current.length ? undefined : staticOrbitKey.current;
+          pass(pane.camera, h, gfxQualityRef.current.lodEdgeCullPx, selectedRef.current, () => draw(key));
+        } else draw(staticKey);
       } else {
         renderer.setScissorTest(true);
         model.renderViews(FOUR_PRESETS, (preset) => {
