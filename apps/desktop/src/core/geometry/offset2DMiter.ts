@@ -43,12 +43,17 @@ export function offset2DMiterCurve(curve: CurveData, distanceIn: number, miterLi
   };
   const n = pts.length;
   const vertexAt = (i: number): Pt => pts[(((i % n) + n) % n)] as Pt;
+  // Match the open tips: grade must not shorten the horizontal setback.
+  const directionXY = (a: Pt, b: Pt): Pt => {
+    const [dx, dy] = subPt(b, a);
+    return normalizePt([dx, dy, 0], [0, 0, 0]);
+  };
   const joinAt = (i: number): void => {
     const p = vertexAt(i);
     const prev = curve.closed ? vertexAt(i - 1) : vertexAt(Math.max(0, i - 1));
     const next = curve.closed ? vertexAt(i + 1) : vertexAt(Math.min(n - 1, i + 1));
-    const e1 = normalizePt(subPt(p, prev), [1, 0, 0]);
-    const e2 = normalizePt(subPt(next, p), [1, 0, 0]);
+    const e1 = directionXY(prev, p);
+    const e2 = directionXY(p, next);
     const n1 = normal2(e1);
     const n2 = normal2(e2);
     const p1: Pt = addPt(p, scalePt(n1, effective));

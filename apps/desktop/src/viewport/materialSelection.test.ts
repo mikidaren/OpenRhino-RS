@@ -78,3 +78,19 @@ it("toggles curve color, opacity and draw order in place",()=>{
   update(["c"]);expect([mat.color.getHex(),mat.opacity,line.renderOrder]).toEqual([SELECTION_YELLOW,1,6]);
   update([]);expect([mat.color.getHex(),mat.opacity,line.renderOrder]).toEqual([base,0.95,1]);
 });
+
+it("reuses the mesh box for culling while matching Three's packed position sphere", () => {
+  const scans = vi.spyOn(THREE.Box3.prototype, "setFromBufferAttribute");
+  try {
+    const {record} = make("shaded", { positions: [
+      [3000000.11, -1, 3], [3000002.13, 2, 1], [3000001, 4, -2], [3000009, 9, 8],
+    ] });
+    const geo = record.object.geometry;
+    expect(scans.mock.calls.filter(([attr]) => attr === geo.attributes.position)).toHaveLength(1);
+    const sphere = geo.boundingSphere!.clone();
+    geo.computeBoundingSphere();
+    expect(sphere).toEqual(geo.boundingSphere);
+  } finally {
+    scans.mockRestore();
+  }
+});

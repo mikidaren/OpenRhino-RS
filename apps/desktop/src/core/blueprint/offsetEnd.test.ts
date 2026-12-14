@@ -44,3 +44,17 @@ it("matches the native Offset command without changing the source", async () => 
   expect(created).toEqual([offset([[0,0],[4,0],[4,3]],.25,7)]);
   expect(points[1]).toEqual({x:4,y:0,z:7});
 });
+
+it("keeps a graded path's interior setback equal to the XY setback at both tips", () => {
+  const points = [{x:0,y:0,z:0},{x:3,y:0,z:4},{x:3,y:6,z:4}];
+  for (const d of [.25,-.25]) {
+    const pin = evaluateV9Node("curve.offset_2d_miter", {
+      curve: {kind:"Curve",value:{kind:"Polyline",points,closed:false}},
+      distance: {kind:"Float",value:d},
+    })?.curve;
+    if (pin?.kind !== "Curve") throw Error("expected one curve");
+    expect(pin.value.points).toEqual([
+      {x:0,y:d,z:0},{x:3-d,y:d,z:4},{x:3-d,y:6,z:4},
+    ]);
+  }
+});
