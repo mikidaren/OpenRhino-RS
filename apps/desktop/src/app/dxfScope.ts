@@ -1,5 +1,12 @@
 import type {CurveData,TriMeshData} from "../types/blueprint";
 
+// Both DXF writers consume display triangles, not the exact document.
+export function dxfExportIssue(hasExactBodies: boolean, changed = false): string | null {
+  if (hasExactBodies) return "DXF would triangulate exact solids. Use Save to preserve the B-Rep.";
+  if (changed) return "ExportCAD: document or selection changed. Retry the export.";
+  return null;
+}
+
 // Only pass authored document arrays. Never resolve against result/preview overlays.
 export function dxfScope(sceneMeshes:TriMeshData[], sceneCurves:CurveData[], deleted:string[],
   meshIds:string[], curveIds:string[], mode:"auto"|"selected"|"all", hidden:string[]=[], locked:string[]=[],

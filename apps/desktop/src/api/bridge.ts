@@ -179,6 +179,7 @@ export async function exportDxf(
   meshes: TriMeshData[],
   curves: CurveData[],
   path: string,
+  beforeDownload?: () => void,
 ): Promise<string> {
   if (isTauriRuntime()) {
     try {
@@ -189,6 +190,7 @@ export async function exportDxf(
   }
   const { downloadText, ensureExtension } = await loadCadIo();
   const { meshesAndCurvesToDxf } = await loadCadIoR6();
+  beforeDownload?.();
   return downloadText(
     ensureExtension(path, ".dxf"),
     meshesAndCurvesToDxf(meshes, curves),

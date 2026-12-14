@@ -5,7 +5,7 @@ import type {CurveData,TriMeshData} from "../types/blueprint";
 const mesh:TriMeshData={id:"m",name:"panel",layer:"PANEL",positions:[[0,0,0],[12,0,0],[12,6,0]],indices:[0,1,2],normals:[],edges:[],color:[1,2,3]};
 const curve:CurveData={id:"c",layer:"AXIS",kind:"Polyline",closed:false,points:[{x:0,y:0,z:0},{x:12,y:0,z:0}]};
 const sceneMeshes=[mesh],sceneCurves=[curve,{...curve,id:"other",layer:"OTHER"}];
-import {dxfScope,selectedOption} from "./dxfScope";
+import {dxfExportIssue,dxfScope,selectedOption} from "./dxfScope";
 const result={meshes:[{...mesh,id:"pm",layer:"PREVIEWM"}],curves:[{...curve,id:"pc",layer:"PREVIEWC"}]};
 it("curve only and unbaked highlights never widen DXF selection",()=>{
  const selectedMeshIds=new Set(["pm"]),selectedCurveIds=new Set(["pc","c"]);
@@ -37,4 +37,10 @@ it("auto with no selection excludes hidden curves, not visible locked curves; ex
  expect(dxfScope(sceneMeshes,sceneCurves,[],[],[],"auto",["m"],[],...args))
    .toEqual({meshes:[],curves:[curve],selectedOnly:false});
  expect(dxfScope(sceneMeshes,sceneCurves,[],[],[],"all",[],[],...args)?.curves).toEqual(sceneCurves);
+});
+
+it("DXF preflight rechecks live authority and document changes after a cold load",()=>{
+  expect(dxfExportIssue(false)).toBeNull();
+  expect(dxfExportIssue(false,true)).toMatch(/changed/);
+  for (const changed of [false,true]) expect(dxfExportIssue(true,changed)).toMatch(/Save.*B-Rep/);
 });
