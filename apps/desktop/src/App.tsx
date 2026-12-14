@@ -1,5 +1,6 @@
 import { MAX_ELEVATION_MESHES } from "./ai/selectedElevation";
 import { setLayerMask, trimLayerOwners } from "./app/layerMasks";
+import { selectedRenderMeshes } from "./app/selectedRender";
 import { prepareSelectedMove } from "./app/selectedMoveReceipt";
 import { copiedBlockPatch } from "./app/blockCopy";
 import { stageSeparateInsert } from "./app/memberInsert";
@@ -11822,7 +11823,7 @@ export default function App() {
   };
 
   const selectedRender = useMemo(
-    () => allMeshesRender.filter((m) => selectedMeshIds.includes(m.id)),
+    () => selectedRenderMeshes(allMeshesRender, selectedMeshIds),
     [allMeshesRender, selectedMeshIds],
   );
 

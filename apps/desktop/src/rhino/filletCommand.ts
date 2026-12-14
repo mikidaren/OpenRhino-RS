@@ -30,6 +30,7 @@ export function beginFillet(selected: CurveData[], options: Record<string,string
   const radius = parseModelLength(options.Radius ?? "2m", units);
   const trim = parseTrim(options.Trim ?? "Yes");
   if (radius === null || trim === null) return cancel("Fillet: enter a length and Trim=Yes or No.");
+  if (radius <= 1e-9) return cancel("Fillet: enter a positive radius.");
   if (!selected.length) return pending({
     commandName:"Fillet", stepIndex:0, filletPick:{},
     prompt:"Fillet: pick the first straight line on the side to keep.",
@@ -56,6 +57,7 @@ export function changeFillet(s: Session, text: string, units: RhinoUnitSystem): 
   const trim = parseTrim(toggle?.[1] ?? s.options.Trim ?? "");
   const radius = toggle ? parseModelLength(s.options.Radius ?? "") : parseModelLength(text.replace(/^radius\s*=\s*/i,""), units);
   if (trim === null || radius === null) return pending(s,"Fillet: enter a radius or Trim=Yes/No.");
+  if (radius <= 1e-9) return pending(s,"Fillet: enter a positive radius.");
   if (s.filletPick) return pending({...s,options:{Radius:radius+" m",Trim:trim ? "Yes" : "No"}});
   const next = {...stage(s.filletLines!, radius, trim), pickedPoints:s.pickedPoints};
   const result = previewFillet(next);
