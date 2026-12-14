@@ -868,6 +868,13 @@ pub(crate) fn merge_hole(outer: &mut Vec<[f64; 2]>, hole: &[[f64; 2]], outer_ind
 /// Ear-clipping triangulation of a simple (or hole-bridged) polygon.
 /// Every triangle is returned counter-clockwise.
 pub(crate) fn ear_clip(polygon: &[[f64; 2]]) -> Vec<[usize; 3]> {
+    ear_clip_impl(polygon, false)
+}
+
+// For certified simple trims a vertex on an ear diagonal blocks the cut.
+// Never silently drop it or force a fallback cut across a concavity.
+// Keep the weakly simple hole-bridge path unchanged.
+fn ear_clip_impl(polygon: &[[f64; 2]], strict: bool) -> Vec<[usize; 3]> {
     let mut indices: Vec<usize> = (0..polygon.len()).collect();
     let mut triangles: Vec<[usize; 3]> = Vec::new();
     let mut guard = 0usize;
@@ -893,7 +900,15 @@ pub(crate) fn ear_clip(polygon: &[[f64; 2]]) -> Vec<[usize; 3]> {
                 if index == ia || index == ib || index == ic {
                     continue;
                 }
-                if point_strictly_in_triangle(polygon[index], a, b, c) {
+                let p = polygon[index];
+                let inside = if strict {
+                    uv_cross(a, b, p) >= -1e-14
+                        && uv_cross(b, c, p) >= -1e-14
+                        && uv_cross(c, a, p) >= -1e-14
+                } else {
+                    point_strictly_in_triangle(p, a, b, c)
+                };
+                if inside {
                     blocked = true;
                     break;
                 }
@@ -908,6 +923,9 @@ pub(crate) fn ear_clip(polygon: &[[f64; 2]]) -> Vec<[usize; 3]> {
         }
         if clipped {
             continue;
+        }
+        if strict {
+            return Vec::new();
         }
         // Degenerate configuration: clip the most convex vertex anyway
         // so the loop always terminates.
@@ -939,6 +957,9 @@ pub(crate) fn ear_clip(polygon: &[[f64; 2]]) -> Vec<[usize; 3]> {
             polygon[indices[1]],
             polygon[indices[2]],
         );
+        if strict && cross <= 1e-18 {
+            return Vec::new();
+        }
         if cross.abs() > 1e-18 {
             if cross > 0.0 {
                 triangles.push([indices[0], indices[1], indices[2]]);

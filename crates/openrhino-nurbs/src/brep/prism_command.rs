@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 mod placed;
+mod profile;
 
 const VERSION: u32 = 1;
 const UNIT: &str = "m";
@@ -49,6 +50,7 @@ enum Rejection {
     InvalidRequest,
     UnsupportedVersion,
     UnsupportedUnit,
+    InvalidProfile,
     InvalidBody,
     InvalidPlacement,
     #[serde(untagged)]
@@ -63,12 +65,12 @@ impl From<PrismError> for Rejection {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Success {
+struct Success<B = Prism, T = PrismTopology> {
     version: u32,
     unit: &'static str,
     ok: bool,
-    body: Prism,
-    topology: PrismTopology,
+    body: B,
+    topology: T,
     mesh: TriMesh,
     triangle_face_ids: Vec<String>,
 }
@@ -147,7 +149,7 @@ fn execute(input: &str) -> Result<Success, Rejection> {
 }
 
 /// Accept one named JSON object in metres. v1 remains local-only; v2
-/// requires a rigid placement. Neither version infers the other by shape.
+/// requires a rigid placement; v3 is a local linear profile. No implicit upgrades.
 pub fn prism_command_json(input: &str) -> String {
     #[derive(Deserialize)]
     struct Header {
@@ -156,15 +158,20 @@ pub fn prism_command_json(input: &str) -> String {
     let failure = |version, error: Rejection| {
         json!({"version":version,"unit":UNIT,"ok":false,"error":error}).to_string()
     };
-    if input.len() > 128 * 1024 || !input.trim_start().starts_with('{') {
+    // A saved 128-sided profile includes two cap trims and 128 B-Rep walls.
+    if input.len() > 1024 * 1024 || !input.trim_start().starts_with('{') {
         return failure(VERSION, Rejection::InvalidRequest);
     }
     let Ok(Header { version }) = serde_json::from_str(input) else {
         return failure(VERSION, Rejection::InvalidRequest);
     };
+    if version != profile::VERSION && input.len() > 128 * 1024 {
+        return failure(VERSION, Rejection::InvalidRequest);
+    }
     let response = match version {
         VERSION => execute(input).map(|reply| serde_json::to_string(&reply)),
         placed::VERSION => placed::execute(input).map(|reply| serde_json::to_string(&reply)),
+        profile::VERSION => profile::execute(input).map(|reply| serde_json::to_string(&reply)),
         _ => return failure(VERSION, Rejection::UnsupportedVersion),
     };
     match response {

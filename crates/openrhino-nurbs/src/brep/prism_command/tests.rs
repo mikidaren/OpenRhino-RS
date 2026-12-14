@@ -72,7 +72,7 @@ fn wire_rejects_duplicate_unknown_and_positional_inputs() {
         failure(call(&input), "invalidRequest")
     }
     failure(
-        call(&CREATE.replace("version\":1", "version\":3")),
+        call(&CREATE.replace("version\":1", "version\":4")),
         "unsupportedVersion",
     );
     failure(call(&CREATE.replace("\"m\"", "\"mm\"")), "unsupportedUnit");
@@ -109,3 +109,4 @@ fn decimal_roundtrip_is_exact_and_whole_numbers_can_cross_javascript() {
 }
 
 mod placed;
+mod profile;

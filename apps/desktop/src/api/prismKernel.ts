@@ -17,6 +17,17 @@ export type PrismReply = Envelope & (
   | { ok: false; error: string }
 );
 
+type ProfileEnvelope = { version: 3; unit: "m" };
+export type ProfilePrismRequest = ProfileEnvelope & (
+  | { op: "createProfile"; shellId: string; ring: [number, number][]; height: number }
+  | { op: "read"; body: PrismBody }
+  | { op: "resizeFace"; body: PrismBody; faceId: string; distance: number }
+);
+export type ProfilePrismReply = ProfileEnvelope & (
+  | { ok: true; body: PrismBody; topology: PrismTopology; mesh: TriMeshData; triangleFaceIds: string[] }
+  | { ok: false; error: string }
+);
+
 export type PrismPlacement = { origin: Point; xAxis: Point; yAxis: Point; zAxis: Point };
 export type PlacedPrismBody = { local: PrismBody; placement: PrismPlacement };
 type PlacedEnvelope = { version: 2; unit: "m" };
@@ -85,12 +96,13 @@ function samePlacement(a: PrismPlacement, b: PrismPlacement) {
     a[k].every((v, i) => Number.isFinite(v) && v === b[k][i]));
 }
 
-type Request = PrismRequest | PlacedPrismRequest;
-type Reply = PrismReply | PlacedPrismReply;
+type Request = PrismRequest | PlacedPrismRequest | ProfilePrismRequest;
+type Reply = PrismReply | PlacedPrismReply | ProfilePrismReply;
 
 /** Never interpret a local mesh as world geometry or downgrade a placed body. */
 export function runPrismCommand(request: PrismRequest): Promise<PrismReply>;
 export function runPrismCommand(request: PlacedPrismRequest): Promise<PlacedPrismReply>;
+export function runPrismCommand(request: ProfilePrismRequest): Promise<ProfilePrismReply>;
 export function runPrismCommand(request: Request): Promise<Reply>;
 export async function runPrismCommand(request: Request): Promise<Reply> {
   const version = request.version;
@@ -103,8 +115,8 @@ export async function runPrismCommand(request: Request): Promise<Reply> {
     const reply: Reply = JSON.parse(raw);
     if (reply?.version !== version || reply.unit !== "m") return failure("invalidKernelReply");
     if (reply.ok === false && typeof reply.error === "string") return reply;
-    if (reply.ok === true && reply.version === 1 && request.version === 1) {
-      const shell = request.op === "createBox" ? request.shellId : request.body.shellId;
+    if (reply.ok === true && (reply.version === 1 || reply.version === 3) && (request.version === 1 || request.version === 3)) {
+      const shell = request.op === "createBox" || request.op === "createProfile" ? request.shellId : request.body.shellId;
       if (matches(shell, reply.body, reply.topology, reply.mesh, reply.triangleFaceIds)) return reply;
     }
     if (reply.ok === true && reply.version === 2 && request.version === 2) {
