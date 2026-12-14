@@ -49,6 +49,10 @@ const { chromium } = require("playwright-core"), fs = require('fs'), assert = re
             await cmd.waitFor();
             await canvas.waitFor();
             const open = async (d) => { await p.locator('input[aria-label="Open OpenRhino project"]').setInputFiles({ name: "probe.openrhino.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(d)) }); await wait(1100); console.log(await logs()); };
+            if(!disabled && process.env.SELECTION_HISTORY_ONLY==="1") {
+                await require("./selection-history.cjs")({run,save,assert});
+                assert.deepEqual(errors,[]);await p.close();return;
+            }
             if(!disabled && process.env.STORE_ONLY==="1") {
                 await run("Box 4 3 2");
                 const before=await save();

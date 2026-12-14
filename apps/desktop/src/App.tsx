@@ -8,6 +8,7 @@ import { stageSeparateInsert } from "./app/memberInsert";
 import { stageBlockAppearance } from "./app/blockAppearance";
 import { stageBlockMoves } from "./app/blockMove";
 import { stageExactDelete } from "./app/rhino/exactDelete";
+import { planGlobalSelection } from "./app/globalSelection";
 import { captureCadSelection, sameCadSelection } from "./app/captureCadSelection";
 import { blockObjectAxis } from "./viewport/blockObjectAxis";
 import { guardBlockCopy } from "./app/guardBlockCopy";
@@ -7694,31 +7695,29 @@ export default function App() {
       }
 
       /* ---- Selection ---- */
-      if (name === "SelAll") {
-        const hidden = new Set(hiddenMeshIdsRef.current);
-        const hiddenCurves = new Set(hiddenCurveIdsRef.current);
-        const locked = new Set(lockedMeshIdsRef.current);
-        const lockedCurves = new Set(lockedCurveIdsRef.current);
-        const ids = allMeshesNow()
-          .filter((m) => !hidden.has(m.id) && !locked.has(m.id))
-          .map((m) => m.id);
-        const curveIds = sceneCurvesRef.current
-          .filter((c) => !hiddenCurves.has(c.id ?? "") && !lockedCurves.has(c.id ?? ""))
-          .map((c) => c.id as string);
-        commit({ selectedMeshIds: ids, selectedCurveIds: curveIds });
-        log("result", `SelAll: ${ids.length + curveIds.length} object(s) selected.`);
-        return;
-      }
-      if (name === "SelNone") {
-        cadAnnotationPick.current = null;
-        selectedAnnotationIdRef.current = null;
-        setSelectedAnnotationId(null);
-        if (annotationsRef.current.some(a => a.selected)) {
-          annotationsRef.current = annotationsRef.current.map(a => a.selected ? {...a,selected:false} : a);
-          setAnnotations(annotationsRef.current);
+      if (name === "SelAll" || name === "SelNone") {
+        const annotated = annotationsRef.current.some(a => a.selected);
+        const transient = Boolean(subObjectRef.current || nativeSubDSelectionRef.current.length ||
+          chainRef.current || subDPostSelectRef.current || selectedAnnotationIdRef.current || annotated);
+        const { patch, record } = planGlobalSelection({
+          selectedMeshIds: selectedMeshIdsRef.current, selectedCurveIds: selectedCurveIdsRef.current,
+        }, transient, name === "SelAll" ? {
+          meshes: allMeshesNow(), curves: sceneCurvesRef.current,
+          hiddenMeshes: hiddenMeshIdsRef.current, hiddenCurves: hiddenCurveIdsRef.current,
+          lockedMeshes: lockedMeshIdsRef.current, lockedCurves: lockedCurveIdsRef.current,
+        } : null);
+        if (name === "SelNone") {
+          cadAnnotationPick.current = null;
+          selectedAnnotationIdRef.current = null;
+          setSelectedAnnotationId(null);
+          if (annotated) {
+            annotationsRef.current = annotationsRef.current.map(a => a.selected ? {...a,selected:false} : a);
+            setAnnotations(annotationsRef.current);
+          }
         }
-        commit({ selectedMeshIds: [], selectedCurveIds: [] });
-        log("result", "SelNone: selection cleared.");
+        commit(patch, record);
+        log("result", name === "SelNone" ? "SelNone: selection cleared." :
+          `SelAll: ${patch.selectedMeshIds.length + patch.selectedCurveIds.length} object(s) selected.`);
         return;
       }
       if (name === "SelCrv") {
