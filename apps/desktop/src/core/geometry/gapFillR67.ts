@@ -626,6 +626,11 @@ export function arcThrough3Points(p1: Pt, p2: Pt, p3: Pt, samples = 25): Pt[] {
   const out: Pt[] = [];
   const steps = Math.max(3, Math.round(samples));
   for (let i = 0; i <= steps; i += 1) {
+    // Keep shared endpoints exact rather than reconstructing them with trig.
+    if (i === 0 || i === steps) {
+      out.push(i === 0 ? [...p1] : [...p3]);
+      continue;
+    }
     const t = i / steps;
     const a = a1 + (a3 - a1) * t;
     out.push(addPt(center, addPt(scalePt(u, radius * Math.cos(a)), scalePt(v, radius * Math.sin(a)))));

@@ -107,11 +107,20 @@ export function makeMesh(
       cleanIndices.push(a, b, c);
     }
   }
+  return takeValidatedMesh(name, layer, positions.map(copyPt), cleanIndices, opts);
+}
+
+/** Consumes fresh, exclusively owned xyz tuples and validated triangle indices.
+ * Use makeMesh for shared arrays or unvalidated input. */
+export function takeValidatedMesh(
+  name: string, layer: string, positions: Pt[], cleanIndices: number[],
+  opts?: { color?: [number, number, number]; normals?: Pt[] | null },
+): TriMeshData {
   const mesh = emptyMeshData(name || "imported");
   mesh.id = name || "imported";
   mesh.layer = layer || "Default";
   mesh.color = opts?.color ? [...opts.color] as [number, number, number] : [...DEFAULT_COLOR];
-  mesh.positions = positions.map(copyPt);
+  mesh.positions = positions;
   mesh.indices = cleanIndices;
   if (opts?.normals && opts.normals.length === positions.length && positions.length > 0) {
     mesh.normals = opts.normals.map((n) => normalizePt(copyPt(n), [0, 0, 1]));
