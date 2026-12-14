@@ -99,6 +99,16 @@ fn section(outer: &[XY], inner: &[XY], h: f64, tol: f64) -> Option<Section> {
     })
 }
 
+/// Validate a projected cap without making it authoritative. A narrow
+/// opening may collapse even if every individual edge is long.
+pub(in crate::brep) fn valid_projection(loops: &[Vec<XY>]) -> bool {
+    match loops {
+        [outer] => checked_ring(outer, 1., TOL).is_some(),
+        [outer, inner] => section(outer, inner, 1., TOL).is_some(),
+        _ => false,
+    }
+}
+
 fn extract(faces: &[BrepFace]) -> Option<(Vec<XY>, Vec<XY>, f64)> {
     let top = faces.first()?;
     let [outer, inner] = top.loops.as_slice() else {

@@ -172,3 +172,152 @@ fn moving_an_oblique_box_preserves_world_orientation_and_rejects_nonfinite_input
         assert!(pose.translated(&body, Vec3::new(1., d, 0.)).is_err());
     }
 }
+
+mod profiles {
+    use super::*;
+    use crate::brep::profile::{pierced::PiercedPrism, ProfilePrism};
+    use std::collections::BTreeSet;
+
+    const SLAB: [[f64; 2]; 4] = [[0., 0.], [6., 0.], [6., 4.], [0., 4.]];
+    fn pose(pitch: f64) -> RigidPlacement {
+        let (s, c) = 37_f64.to_radians().sin_cos();
+        let (u, v) = pitch.to_radians().sin_cos();
+        RigidPlacement::try_from(Plane {
+            origin: Vec3::new(100_000_000.125, -40_000_000.375, 1_000_000.25),
+            x_axis: Vec3::new(c, s, 0.),
+            y_axis: Vec3::new(-s * v, c * v, u),
+            normal: Vec3::new(s * u, -c * u, v),
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn distant_slab_and_wall_keep_two_trims_owners_and_local_thickness() {
+        let opening = [[2., 1.], [4., 1.], [4., 2.], [2., 2.]];
+        let slab = PiercedPrism::create("slab", &SLAB, &opening, 0.2).unwrap();
+        let thin = slab.resize_top("slab/face/z+", -0.05).unwrap();
+        let topology = slab.topology();
+        assert_eq!(thin.topology(), topology);
+        let mut ids = BTreeSet::from([&topology.shell_id]);
+        for f in &topology.faces {
+            ids.insert(&f.face_id);
+            for rim in &f.loops {
+                ids.insert(&rim.loop_id);
+                ids.extend(&rim.edge_ids);
+            }
+        }
+        assert_eq!(ids.len(), 47);
+        for pitch in [0., 89.999, 90.] {
+            let frame = pose(pitch);
+            let old = frame.world_point(Vec3::new(2., 1., 0.2)).unwrap();
+            let new = frame.world_point(Vec3::new(2., 1., 0.15)).unwrap();
+            assert!((new - old).distance(frame.frame().normal * (-0.05)) < 3e-8);
+            for (shape, volume) in [(&slab, 4.4), (&thin, 3.3)] {
+                let wire: Value = from_str(&prism_command_json(
+                    &json!({"version":4,"unit":"m","op":"read","body":shape}).to_string(),
+                ))
+                .unwrap();
+                let moved = frame
+                    .translated(shape, Vec3::new(0.25, -0.125, 1.5))
+                    .unwrap();
+                for p in [frame, moved] {
+                    let view = p.display(shape).unwrap();
+                    assert!((view.volume - volume).abs() < 1e-12);
+                    assert_eq!(view.placement, p);
+                    assert_eq!(
+                        from_str::<Value>(&to_string(&view.local_mesh).unwrap()).unwrap(),
+                        wire["mesh"]
+                    );
+                    assert_eq!(json!(view.triangle_face_ids), wire["triangleFaceIds"]);
+                    let mesh = view.local_mesh;
+                    let mut area = 0.;
+                    for (tri, id) in mesh.indices.chunks_exact(3).zip(view.triangle_face_ids) {
+                        if id != "slab/face/z+" {
+                            continue;
+                        }
+                        let [a, b, c] = std::array::from_fn(|i| {
+                            p.world_point(Vec3::from_f32(mesh.positions[tri[i] as usize]))
+                                .unwrap()
+                        });
+                        let centroid = p.local_point(a + ((b - a) + (c - a)) * (1. / 3.)).unwrap();
+                        assert!(
+                            centroid.x <= 2.
+                                || centroid.x >= 4.
+                                || centroid.y <= 1.
+                                || centroid.y >= 2.
+                        );
+                        area += (b - a).cross(c - a).dot(p.frame().normal) / 2.;
+                    }
+                    assert!((area - 22.).abs() < 1e-6);
+                }
+            }
+        }
+        let mirror = pose(90.).frame();
+        assert_eq!(
+            RigidPlacement::try_from(Plane {
+                normal: -mirror.normal,
+                ..mirror
+            }),
+            Err(PlacementError::InvalidFrame)
+        );
+    }
+
+    #[test]
+    fn plain_concave_profile_uses_the_same_rigid_gate_and_local_display() {
+        let l = [[0., 0.], [10., 0.], [10., 3.], [4., 3.], [4., 8.], [0., 8.]];
+        let profile = ProfilePrism::create("l", &l, 0.2).unwrap();
+        let frame = pose(90.);
+        let view = frame.display(&profile).unwrap();
+        assert_eq!(view.volume, 10.);
+        assert_eq!(view.triangle_face_ids.len(), 20);
+        assert_eq!(
+            frame
+                .translated(&profile, Vec3::new(1e18, 0., 0.))
+                .unwrap_err(),
+            PlacementError::PrecisionLoss
+        );
+    }
+
+    #[test]
+    fn budget_counts_inner_edges_but_never_jumps_between_loops() {
+        let pose = RigidPlacement::try_from(Plane::xy()).unwrap();
+        let narrow = [[2., 1.], [2.001, 1.], [2.001, 2.], [2., 2.]];
+        let slab = PiercedPrism::create("s", &SLAB, &narrow, 0.2).unwrap();
+        let budget = pose
+            .check_corners(&LocalSolid::from(&slab).certify().unwrap())
+            .unwrap();
+        assert!((budget - 1e-9).abs() < 1e-20);
+        let delta = Vec3::new(1e8, 0., 0.);
+        let error = ((1e8 + 2.001_f64) - 1e8 - 2.001).abs();
+        assert!(error > budget && error < 0.2e-6);
+        assert_eq!(
+            pose.translated(&slab, delta).unwrap_err(),
+            PlacementError::PrecisionLoss
+        );
+        let near = [[0.001, 3.999], [2., 2.], [2., 3.]];
+        let other = PiercedPrism::create("s", &SLAB, &near, 0.2).unwrap();
+        let budget = pose
+            .check_corners(&LocalSolid::from(&other).certify().unwrap())
+            .unwrap();
+        assert_eq!(budget, 0.2e-6);
+    }
+
+    #[test]
+    fn long_edges_cannot_hide_a_hole_lost_to_world_or_local_rounding() {
+        // Each diamond edge exceeds 1 m, but the opening is only 10 nm wide.
+        let outer = [[-3., 0.], [3., 0.], [3., 4.], [-3., 4.]];
+        let hole = |x: f64| [[x - 5e-9, 2.], [x, 1.], [x + 5e-9, 2.], [x, 3.]];
+        let pose = RigidPlacement::try_from(Plane::xy()).unwrap();
+        let valid = PiercedPrism::create("s", &outer, &hole(0.), 0.2).unwrap();
+        assert!(pose.display(&valid).is_ok());
+        assert_eq!(
+            pose.translated(&valid, Vec3::new(1e8, 0., 0.)).unwrap_err(),
+            PlacementError::PrecisionLoss
+        );
+        let lost = PiercedPrism::create("s", &outer, &hole(2.), 0.2).unwrap();
+        assert_eq!(
+            pose.display(&lost).unwrap_err(),
+            PlacementError::PrecisionLoss
+        );
+    }
+}
