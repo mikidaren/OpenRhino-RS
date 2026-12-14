@@ -1,6 +1,6 @@
 import { expect,it,vi } from "vitest";
 import { Raycaster,Scene,Texture,TextureLoader,Vector3 } from "three";
-import { calibrateReference } from "../components/ReferenceImagesPanel";
+import { calibrateReference, translateReference } from "../components/ReferenceImagesPanel";
 import { deserializeOpenRhinoProject,serializeOpenRhinoProjectStrict } from "../core/projectIO";
 import { sanitizeReferenceImages,type ReferenceImage } from "../core/referenceImage";
 import { createReferencePlanes } from "../viewport/referencePlanes";
@@ -58,4 +58,12 @@ it("keeps mark one by default and rejects coordinates that the file reader would
   expect(calibrateReference(edge,a,b,60)).toBeNull();
   expect(calibrateReference(s,a,a,12)).toBeNull();
   expect(calibrateReference(s,a,b,12,[NaN,0])).toBeNull();
+});
+it("moves a project-valid regional map without applying the calibration size limit", () => {
+  const map = { ...sheets[0]!, width: 2e6, height: 1e6 };
+  expect(sanitizeReferenceImages([map])).toHaveLength(1);
+  const moved = translateReference(map, { u: .25, v: .75 }, [0, 0]);
+  expect(moved).toEqual({ ...map, origin: { x: 5e5, y: 2.5e5, z: map.origin.z } });
+  expect(sanitizeReferenceImages([moved])).toEqual([moved]);
+  expect(calibrateReference(map, { u: 0, v: 0 }, { u: 1, v: 0 }, map.width)).toBeNull();
 });

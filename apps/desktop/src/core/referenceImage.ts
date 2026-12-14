@@ -22,6 +22,8 @@ export interface ReferenceImage {
 
 export const MAX_REFERENCE_IMAGES = 8;
 export const MAX_REFERENCE_ORIGIN_M = 1e9;
+export const MIN_REFERENCE_SIZE_M = 1e-8;
+export const MAX_REFERENCE_SIZE_M = 1e7;
 export const MAX_REFERENCE_IMAGE_BYTES = 8 * 1024 * 1024;
 export const MAX_REFERENCE_TOTAL_BYTES = 24 * 1024 * 1024;
 const MAX_SIDE = 8192;
@@ -139,7 +141,7 @@ export function sanitizeReferenceImages(value: unknown): ReferenceImage[] | unde
       || typeof name !== "string" || typeof dataUrl !== "string" || !mimeOf(mimeType)
       || !planeOf(plane) || !record(origin)
       || !bounded(origin.x, -MAX_REFERENCE_ORIGIN_M, MAX_REFERENCE_ORIGIN_M) || !bounded(origin.y, -MAX_REFERENCE_ORIGIN_M, MAX_REFERENCE_ORIGIN_M) || !bounded(origin.z, -MAX_REFERENCE_ORIGIN_M, MAX_REFERENCE_ORIGIN_M)
-      || !bounded(width, 1e-8, 1e7) || !bounded(height, 1e-8, 1e7)
+      || !bounded(width, MIN_REFERENCE_SIZE_M, MAX_REFERENCE_SIZE_M) || !bounded(height, MIN_REFERENCE_SIZE_M, MAX_REFERENCE_SIZE_M)
       || !bounded(opacity, 0, 1) || typeof visible !== "boolean"
       || !bounded(pixelWidth, 1, MAX_SIDE) || !bounded(pixelHeight, 1, MAX_SIDE)) continue;
     const parsed = decodeDataUrl(dataUrl);
