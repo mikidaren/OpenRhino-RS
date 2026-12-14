@@ -3176,15 +3176,23 @@ function normalizeToken(token: string): string {
     .replace(/[^a-zA-Z0-9]+$/, "");
 }
 
+// Static built-ins only. User aliases remain live per call in findCommandSpec.
+// Keep the original first match when names and aliases collide.
+let builtins: Map<string, RhinoCommandSpec> | undefined;
 function findCatalogSpec(normalizedLower: string): RhinoCommandSpec | null {
   if (!normalizedLower) return null;
-  return (
-    RHINO_COMMAND_CATALOG.find(
-      (spec) =>
-        spec.name.toLowerCase() === normalizedLower ||
-        spec.aliases.some((alias) => alias.toLowerCase() === normalizedLower),
-    ) ?? null
-  );
+  if (!builtins) {
+    builtins = new Map();
+    for (const spec of RHINO_COMMAND_CATALOG) {
+      const name = spec.name.toLowerCase();
+      if (!builtins.has(name)) builtins.set(name, spec);
+      for (const alias of spec.aliases) {
+        const key = alias.toLowerCase();
+        if (!builtins.has(key)) builtins.set(key, spec);
+      }
+    }
+  }
+  return builtins.get(normalizedLower) ?? null;
 }
 
 export function findCommandSpec(
