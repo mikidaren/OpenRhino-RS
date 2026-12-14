@@ -20,3 +20,6 @@ openrhino-blueprint.workspace = true
 openrhino-subd.workspace = true
 openrhino-nurbs.workspace = true
 tomo-cad.workspace = true
+
+[features]
+planar-step-proof = ["openrhino-nurbs/planar-step-proof"]

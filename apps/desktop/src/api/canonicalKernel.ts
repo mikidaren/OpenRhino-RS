@@ -79,26 +79,75 @@ function matches([id,frame]: [string,CanonicalPlane], reply: Extract<CanonicalRe
         Array.isArray(l.edgeIds) && Array.isArray(l.corners) && l.edgeIds.length === l.corners.length));
 }
 
+export type PlanarStepRequest = Envelope & { op: "exportPlanarStep"; body: CanonicalBody };
+export type PlanarStepReply = (Envelope & { ok: true; shellId: string; step: string }) |
+  Extract<CanonicalReply, { ok: false }>;
+
+function singleStepInput(req: PlanarStepRequest) {
+  const body = req.body;
+  return Object.keys(req).length === 4 && req.protocolVersion === 1 && req.unit === "m" &&
+    body?.format === "tomo.brep/1" && typeof body.shell?.id === "string" && !!body.shell.id &&
+    Array.isArray(body.faces) && body.faces.length > 0;
+}
+
+// Correlate the deterministic writer's single-shell envelope, not a general
+// STEP reader. Only Rust can validate the graph and derive the exact faces.
+function matchesStep(req: PlanarStepRequest, reply: Extract<PlanarStepReply, { ok: true }>) {
+  const { step } = reply;
+  if (Object.keys(reply).length !== 5 || req.body.shell.id !== reply.shellId ||
+      typeof step !== "string" || step.length > 1024 * 1024 || /[^\n -~]/.test(step) ||
+      !step.startsWith("ISO-10303-21;\nHEADER;\n") || !step.endsWith("ENDSEC;\nEND-ISO-10303-21;\n") ||
+      !step.includes("FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n") ||
+      !step.includes("SI_UNIT(.MILLI.,.METRE.)") || step.includes("POLYLINE(")) return false;
+  const shell = /^#(\d+)=CLOSED_SHELL\('',\(#[\d,#]+\)\);$/m.exec(step);
+  const solid = /^#(\d+)=MANIFOLD_SOLID_BREP\('',#(\d+)\);$/m.exec(step);
+  const rep = /^#\d+=ADVANCED_BREP_SHAPE_REPRESENTATION\('',\(#\d+,#(\d+)\),#\d+\);$/m.exec(step);
+  return !!shell && !!solid && !!rep && solid[2] === shell[1] && rep[1] === solid[1] &&
+    ["CLOSED_SHELL(", "MANIFOLD_SOLID_BREP(", "ADVANCED_BREP_SHAPE_REPRESENTATION("]
+      .every(token => step.indexOf(token) === step.lastIndexOf(token)) &&
+    step.match(/=ADVANCED_FACE\(/g)?.length === req.body.faces.length;
+}
+
+export function runCanonical(request: PlanarStepRequest, signal?: AbortSignal): Promise<PlanarStepReply>;
 export function runCanonical(request: SplitRequest): Promise<SplitReply>;
 export function runCanonical(request: CanonicalRequest): Promise<CanonicalReply>;
-export async function runCanonical(request: CanonicalRequest | SplitRequest): Promise<CanonicalReply | SplitReply> {
+export async function runCanonical(request: CanonicalRequest | SplitRequest | PlanarStepRequest,
+  signal?: AbortSignal): Promise<CanonicalReply | SplitReply | PlanarStepReply> {
   const fail = (error: string): Extract<CanonicalReply, { ok: false }> => ({ protocolVersion: 1, unit: "m", ok: false, error });
+  if (signal?.aborted) return fail("cancelled");
   if (!isCanonicalKernelEnabled()) return fail("kernelUnavailable");
   let input: string;
+  let sentStep: PlanarStepRequest | undefined;
   try {
     input = JSON.stringify(request);
     if (!input || new TextEncoder().encode(input).length > 4 * 1024 * 1024) return fail("invalidRequest");
+    if (request.op === "exportPlanarStep") {
+      const sent: PlanarStepRequest = JSON.parse(input);
+      if (sent.op !== request.op || !singleStepInput(sent)) return fail("invalidRequest");
+      sentStep = sent;
+    }
   } catch { return fail("invalidRequest"); }
   let raw;
+  // Cancel this read only. The shared worker still owns its outstanding IDs;
+  // an already sent native call or worker job may finish without publication.
+  let abort: (() => void) | undefined;
   try {
-    raw = isTauriRuntime() ? await invoke<string>("body_command", { input }) : await call(input);
-  } catch { return fail("kernelUnavailable"); }
+    if (signal?.aborted) return fail("cancelled");
+    const pending = isTauriRuntime() ? invoke<string>("body_command", { input }) : call(input);
+    raw = signal ? await Promise.race([pending, new Promise<undefined>(resolve => {
+      abort = () => resolve(undefined);
+      signal.addEventListener("abort", abort, { once: true });
+    })]) : await pending;
+    if (signal?.aborted) return fail("cancelled");
+  } catch { return fail(signal?.aborted ? "cancelled" : "kernelUnavailable"); }
+  finally { if (abort) signal?.removeEventListener("abort", abort); }
   if (typeof raw !== "string") return fail("kernelUnavailable");
   try {
     const reply = JSON.parse(raw);
     if (reply.protocolVersion === 1 && reply.unit === "m") {
       if (reply.ok === false && typeof reply.error === "string") return fail(reply.error);
       if (reply.ok === true) {
+        if (sentStep) return matchesStep(sentStep, reply) ? reply : fail("invalidKernelReply");
         const sent: CanonicalRequest | SplitRequest = JSON.parse(input);
         if (sent.op === "splitThickness") {
           if (matchesSplit(sent,reply,matches)) return reply;

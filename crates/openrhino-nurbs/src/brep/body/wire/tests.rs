@@ -630,3 +630,50 @@ fn world_profile_is_explicit_and_agrees_with_exact_front_and_xy() {
     bad["innerRings"] = Value::Null;
     reject(send(bad), "invalidRequest");
 }
+
+#[cfg(not(feature = "planar-step-proof"))]
+#[test]
+fn planar_step_operation_is_absent_by_default() {
+    let body = send(double_slab())["body"].take();
+    reject(
+        send(json!({"op":"exportPlanarStep","body":body})),
+        "invalidRequest",
+    );
+}
+
+#[cfg(feature = "planar-step-proof")]
+#[test]
+fn planar_step_only_accepts_one_certified_body_and_returns_an_ascii_part() {
+    let original = send(double_slab());
+    let b = &original["body"];
+    let req = json!({"op":"exportPlanarStep","body":b});
+    let reply = send(req.clone());
+    let body: BrepBody = serde_json::from_value(b.clone()).unwrap();
+    let step = body.planar_step_ap214().unwrap();
+    assert!(step.is_ascii() && step.len() <= 1024 * 1024);
+    assert_eq!(
+        reply,
+        json!({"protocolVersion":1,"unit":"m","ok":true,
+        "shellId":body.shell_id(),"step":step})
+    );
+    assert_eq!(send(json!({"op":"read","body":b})), original);
+    for (field, value) in [
+        ("path", json!("a.step")),
+        ("localMesh", original["localMesh"].clone()),
+        ("shellId", json!("other")),
+        ("bodies", json!([b])),
+    ] {
+        let mut invalid = req.clone();
+        invalid[field] = value;
+        reject(send(invalid), "invalidRequest");
+    }
+    let mut bad = req;
+    bad["body"]["coedges"][0]["twin"] = json!("not-an-edge");
+    reject(send(bad), "invalidBody");
+    let far = send(json!({"op":"translate","body":b,"delta":[1e8,0,0]}));
+    assert_eq!(far["ok"], true);
+    reject(
+        send(json!({"op":"exportPlanarStep","body":far["body"]})),
+        "precisionLoss",
+    );
+}

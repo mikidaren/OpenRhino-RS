@@ -21,6 +21,7 @@ uuid = { version = "1", features = ["js"] }
 wasm-bindgen = "=0.2.130"
 
 [features]
+planar-step-proof = ["openrhino-nurbs/planar-step-proof"]
 handles = ["dep:serde_json"]
 session-probe = ["handles"]
 

@@ -2,7 +2,7 @@
 
 `BrepBody::planar_step_ap214()` is compiled only with the
 `openrhino-nurbs/planar-step-proof` feature. This single-body experiment
-does not change any existing exporter, command, WASM binding or CI job.
+does not change any existing exporter, UI command, default build or CI job.
 
 The writer recertifies a canonical straight extrusion. It uses shared
 vertices and edges by ID and follows directed coedges into outer and inner
@@ -12,6 +12,17 @@ are millimetres, with 1e-6 mm declared uncertainty. This proof rejects
 coordinates with 32 × f64 epsilon × world radius above that budget and
 checks transformed face planarity. It does not rebase survey sites or export
 the original IDs. The synthetic header uses the Unix epoch for repeatability.
+
+## Optional transport
+
+The canonical `body_command` adds the same read-only `exportPlanarStep`
+operation in opt-in WASM and Native builds; it accepts one canonical graph,
+returns the analytic STEP text and source shell ID, and never returns a mesh.
+Enable `planar-step-proof` explicitly for Native Tauri or the smoke CLI.
+For Web, build the ignored bindings with
+`VITE_EXACT_STEP=1 node scripts/build-kernel.mjs` from `apps/desktop`;
+the regular binding build leaves the export disabled. Combine with the
+canonical kernel for a test build only. No user export entry is enabled here.
 
 ## Local check
 
