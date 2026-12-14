@@ -19,7 +19,9 @@ if (handles && !readFileSync(resolve(generated, "prism.js"), "utf8").includes("e
 }
 
 export default defineConfig({
-  define: { __EXACT_LIVE_DRAG__: JSON.stringify(liveDrag), __CANONICAL_HANDLES__: JSON.stringify(handles), __CANONICAL_KERNEL__: JSON.stringify(canonical), __PRISM_WASM__: JSON.stringify(prism) },
+  define: {
+    __EXACT_STEP__: JSON.stringify(canonical && process.env.VITE_EXACT_STEP === "1"),
+    __EXACT_LIVE_DRAG__: JSON.stringify(liveDrag), __CANONICAL_HANDLES__: JSON.stringify(handles), __CANONICAL_KERNEL__: JSON.stringify(canonical), __PRISM_WASM__: JSON.stringify(prism) },
   resolve: { alias: {
     "tomo-handles-wasm": handles ? resolve(generated, "prism.js") : resolve(__dirname, "src/api/prismDisabled.ts"),
     "tomo-body-wasm": canonical ? resolve(generated, "prism.js") : resolve(__dirname, "src/api/prismDisabled.ts"),

@@ -3,7 +3,7 @@
 # CAD_CHROMIUM, wasm32-unknown-unknown, wasm-bindgen-cli =0.2.130.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-export VITE_CANONICAL_HANDLES=0 VITE_CANONICAL_KERNEL=0 VITE_PRISM_WASM=0
+export VITE_CANONICAL_HANDLES=0 VITE_CANONICAL_KERNEL=0 VITE_PRISM_WASM=0 VITE_EXACT_STEP=0
 [[ $(wasm-bindgen --version) == 'wasm-bindgen 0.2.130' ]] || { echo "Need wasm-bindgen 0.2.130" >&2; exit 1; }
 : "${CAD_CHROMIUM:?Set CAD_CHROMIUM to a Chromium executable}"
 [[ -x "$CAD_CHROMIUM" ]] || { echo "Chromium executable not found" >&2; exit 1; }
@@ -25,7 +25,7 @@ step ts "$app/node_modules/.bin/tsc" --noEmit -p "$app/tsconfig.json"
 (
   cd "$app"
   step exact ./node_modules/.bin/vitest run --maxWorkers=2 --minWorkers=1 \
-    src/api/prismKernel.test.ts src/app/rhino/{canonical*,exact*,prism*,resizeLease,useExactPreview,latestDrag}.test.ts \
+    src/api/{prismKernel,canonicalStep}.test.ts src/app/rhino/{canonical*,exact*,prism*,resizeLease,useExactPreview,latestDrag}.test.ts \
     src/core/exactProjectKeys.test.ts src/viewport/{exactMeshPass,placedPrism}.test.ts
 )
 step cli cargo build --locked --manifest-path "$smoke" --release --features app
