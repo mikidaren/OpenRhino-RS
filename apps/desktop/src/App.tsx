@@ -164,11 +164,13 @@ import { conformBoxShell } from "./core/geometry/conformBoxShell";
 import { captureMeshTargets } from "./app/rhino/meshTargets";
 import { joinMeshes } from "./app/rhino/joinMeshes";
 import { joinOpenLines } from "./app/rhino/joinOpenLines";
+import { useExactPreview } from "./app/rhino/useExactPreview";
 import { captureFacePick, editableFaceSource, type PushPullEdit } from "./app/rhino/pushPullEdit";
 import { formatCoordinateTriple, formatMeasurement, parseModelLength } from "./core/measurement";
 /* Q-21B: type-only import (erased at build) — the runtime layer-state
    manager is lazy-loaded via dynamic import() below. */
 import type { LayerStateEntry, SavedLayerState } from "./rhino/layerStates";
+import { createOpenGate, readOpenFile, type OpenTicket } from "./app/projectOpen";
 /* Q-16B: type-only import (erased at build) — the runtime serializer is
    lazy-loaded via dynamic import() below so the entry chunk stays small. */
 import type { OpenRhinoCommentGroup, OpenRhinoProjectFile } from "./core/projectIO";
@@ -2707,6 +2709,8 @@ export default function App() {
     [allMeshesNow, bakeTransformed, commit, log],
   );
 
+  const {panel:exactPanel, preview:exactPreview, active:exactPreviewActive,
+    start:startExactPreview, cancel:exactPreviewCancel}=useExactPreview(lang==="zh-CN");
   const pickedFace = useRef<ReturnType<typeof captureFacePick>>();
   const readFaceDocument = useCallback((id: string) => ({
     session: blockSession.current, revision: blockRevision.current, face: subObjectRef.current,
@@ -2824,6 +2828,8 @@ export default function App() {
   },[lang,liveChainCage,log,syncNativeSubDSelection]);
   const handleSelectSubObject = useCallback(
     (sub: SubObjectSelection | null, subtract = false, ctrl = false) => {
+      // A preview triangle is not a selectable document face.
+      if (exactPreviewCancel()) {handleClearSubObject(); return;}
       const chain = chainRef.current;
       if (chain && "accept" in chain) {
         if(chain.cage!==liveChainCage(chain.id) || chain.items!==nativeSubDSelectionRef.current) {
@@ -2874,11 +2880,11 @@ export default function App() {
       const kindLabel = sub.kind === "face" ? "Face" : sub.kind === "edge" ? "Edge" : "Vertex";
       log(
         "result",
-        exactOwner.current ? "Sub-object selected: " + kindLabel + " · ExactResize -1 (m)" :
+        exactOwner.current ? "Sub-object selected: " + kindLabel + " · ExactResize -1 Preview (m)" :
           `Sub-object selected: ${kindLabel} (Area ${fmt2(sub.area)} m²) — drag Gumball normal or run PushPull / Inset.`,
       );
     },
-    [log, syncNativeSubDSelection, selectComponents, liveChainCage, finishChain],
+    [log, syncNativeSubDSelection, selectComponents, liveChainCage, finishChain, exactPreviewCancel, handleClearSubObject],
   );
 
   const handleCapturedImage = useCallback(
@@ -4235,6 +4241,24 @@ export default function App() {
     [allMeshesNow, commit, log],
   );
 
+  const [beginOpen] = useState(() => createOpenGate(() => ({
+    session: blockSession.current, revision: blockRevision.current, graph: graphRef.current,
+  })));
+
+  // Return false only for plain non-project JSON in the shared importer.
+  async function routeProjectFile(ticket: OpenTicket, file: File, allowCad = false) {
+    const read = await readOpenFile(ticket, file, allowCad);
+    if (!ticket.current() || read.kind === "superseded") return true;
+    if (read.kind === "error") {
+      log("error", `Open: ${read.message}`);
+      setStatus(`Open failed: ${read.message}`);
+      return true;
+    }
+    if (read.kind === "cad") return false;
+    await applyOpenRhinoProject(ticket, read.project, file.name, read.migratedFromV1);
+    return true;
+  }
+
   const onImportFile = useCallback(
     async (e: ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
@@ -4253,23 +4277,8 @@ export default function App() {
       /* Q-16B: a project file picked through the shared Import picker
          (File > Open routes here) restores the full document. Plain .json
          that is not a project (e.g. glTF) falls through to CAD import. */
-      if (/\.json$/i.test(file.name)) {
-        try {
-          const projectRaw = await file.text();
-          const { deserializeOpenRhinoProject } = await import("./core/projectIO");
-          const probe = deserializeOpenRhinoProject(projectRaw);
-          if (probe.ok) {
-            await applyOpenRhinoProject(projectRaw, file.name);
-            return;
-          }
-          if (/\.(openrhino|blueprint)\.json$/i.test(file.name)) {
-            log("error", `Open: ${probe.error}`);
-            return;
-          }
-        } catch {
-          /* not a project file — fall through to CAD import */
-        }
-      }
+      const ticket = /\.json$/i.test(file.name) ? beginOpen() : undefined;
+      if (ticket && await routeProjectFile(ticket, file, true)) return;
       /* Wave C-1I: native CAD files open the layer picker dialog. */
       if (/\.(dxf|dwg)$/i.test(file.name)) {
         await openCadFile(file);
@@ -4278,11 +4287,14 @@ export default function App() {
       try {
         if (/\.3dm$/i.test(file.name) && await tryNative3dm(file)) return;
         const bytes = new Uint8Array(await file.arrayBuffer());
+        if (ticket && !ticket.unchanged()) return;
         let result: { meshes: TriMeshData[]; curves: CurveData[] };
         try {
           const { importCadFileBytes } = await import("./core/geometry/cadIoImport");
+          if (ticket && !ticket.unchanged()) return;
           result = importCadFileBytes(file.name, bytes);
         } catch (err) {
+          if (ticket && !ticket.current()) return;
           if (/\.(step|stp|iges|igs)$/i.test(file.name)) {
             log(
               "error",
@@ -4309,12 +4321,13 @@ export default function App() {
         }
         handleImportedGeometry(result, file.name);
       } catch {
+        if (ticket && !ticket.current()) return;
         log("error", `Import: failed to read ${file.name}.`);
       }
     },
     /* Q-16B: applyOpenRhinoProject is declared below (stable useCallback) —
        intentionally omitted here so the deps array is not evaluated before it. */
-    [handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, tryNative3dm],
+    [beginOpen, handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, tryNative3dm],
   );
 
   /* Q-10B: CAD files dropped onto the 3D viewport — routed through the same
@@ -4323,16 +4336,19 @@ export default function App() {
     async (files: File[], originalCount?: number) => {
       const dropped = files ?? [];
       if (dropped.length === 0) return;
+      const ticket = dropped.some(file => /\.json$/i.test(file.name)) ? beginOpen() : undefined;
       if (dropped.length === 1 && (originalCount ?? 1) === 1 &&
           /\.3dm$/i.test(dropped[0].name) && await tryNative3dm(dropped[0])) return;
       let importCadFileBytes: typeof import("./core/geometry/cadIoImport").importCadFileBytes;
       try {
         ({ importCadFileBytes } = await import("./core/geometry/cadIoImport"));
       } catch {
+        if (ticket && !ticket.current()) return;
         log("error", "Import: CAD importer failed to load.");
         return;
       }
       for (const file of dropped) {
+        if (ticket && !ticket.current()) return;
         try {
           if (/\.(jpe?g|png)$/i.test(file.name)) {
             await importReferenceImage(file);
@@ -4349,24 +4365,9 @@ export default function App() {
             continue;
           }
           /* Q-16B: dropped project files restore the full document. */
-          if (/\.json$/i.test(file.name)) {
-            try {
-              const rawText = await file.text();
-              const { deserializeOpenRhinoProject } = await import("./core/projectIO");
-              const probe = deserializeOpenRhinoProject(rawText);
-              if (probe.ok) {
-                await applyOpenRhinoProject(rawText, file.name);
-                continue;
-              }
-              if (/\.(openrhino|blueprint)\.json$/i.test(file.name)) {
-                log("error", `Open: ${probe.error}`);
-                continue;
-              }
-            } catch {
-              /* not a project file — fall through to CAD import */
-            }
-          }
+          if (ticket && /\.json$/i.test(file.name) && await routeProjectFile(ticket, file, true)) continue;
           const bytes = new Uint8Array(await file.arrayBuffer());
+          if (ticket && !ticket.current()) return;
           const result = importCadFileBytes(file.name, bytes);
           if (result.meshes.length === 0 && result.curves.length === 0) {
             log(
@@ -4381,6 +4382,7 @@ export default function App() {
           }
           handleImportedGeometry(result, file.name);
         } catch (err) {
+          if (ticket && !ticket.current()) return;
           log(
             "error",
             `Import: ${err instanceof Error ? err.message : `failed to parse dropped file ${file.name}.`}`,
@@ -4390,7 +4392,7 @@ export default function App() {
     },
     /* Q-16B: applyOpenRhinoProject declared below (stable useCallback) —
        see the matching note on onImportFile. */
-    [handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, tryNative3dm],
+    [beginOpen, handleImportedGeometry, importGrasshopperFile, importReferenceImage, log, openCadFile, tryNative3dm],
   );
 
   /* ---------------- Q-16B: .openrhino.json project Save / Open ----------------
@@ -4469,34 +4471,26 @@ export default function App() {
     [log],
   );
 
-  /** Restore a deserialized v2 (or migrated v1) project into the document. */
+  /** Restore only the latest validated file (v1-v3) or built-in example. */
   const applyOpenRhinoProject = useCallback(
-    async (raw: string | OpenRhinoProjectFile, sourceName?: string): Promise<boolean> => {
-      endColdStart();
-      let res: Awaited<ReturnType<typeof import("./core/projectIO").deserializeOpenRhinoProject>>;
-      try {
-        // Only the built-in factory supplies a typed object. External files always go through projectIO.
-        res = typeof raw === "string"
-          ? (await import("./core/projectIO")).deserializeOpenRhinoProject(raw)
-          : { ok: true, project: raw, migratedFromV1: false };
-      } catch (e) {
-        log("error", `Open: project module failed to load (${e instanceof Error ? e.message : String(e)}).`);
+    async (ticket: OpenTicket, p: OpenRhinoProjectFile, sourceName?: string, migrated = false): Promise<boolean> => {
+      const canReplace = () => {
+        if (!ticket.current()) return false;
+        if (ticket.unchanged()) return true;
+        log("error", "Open: document changed during loading. Reopen the file to replace it.");
         return false;
-      }
-      if (!res.ok) {
-        log("error", `Open: ${res.error}`);
-        setStatus(`Open failed: ${res.error}`);
-        return false;
-      }
-      const p = res.project;
+      };
+      if (!canReplace()) return false;
       let restored: typeof exactOwner.current = null;
       if (p.exactBodies) {
-        const session=blockSession.current, revision=blockRevision.current;
         try {
-          restored=await (await import("./app/rhino/prismPilot")).restoreExact(p);
-          if(session!==blockSession.current || revision!==blockRevision.current) throw Error("Document changed.");
-        } catch(error) {
-          log("error","Open: "+(error instanceof Error ? error.message : String(error)));
+          const { restoreExact } = await import("./app/rhino/prismPilot");
+          if (!canReplace()) return false;
+          restored = await restoreExact(p);
+          if (!canReplace()) return false;
+          if (!restored) throw Error("Missing exact body.");
+        } catch (error) {
+          if (ticket.current()) log("error","Open: "+(error instanceof Error ? error.message : String(error)));
           return false;
         }
       }
@@ -4510,6 +4504,8 @@ export default function App() {
         log("error","Open: " + (error instanceof Error ? error.message : String(error)));
         return false;
       }
+      endColdStart();
+      exactPreviewCancel();
       interactiveSessionRef.current = null;
       setInteractiveSession(null);
       previousSelectionRef.current = {meshes:[],curves:[]};
@@ -4528,7 +4524,7 @@ export default function App() {
       setActiveReferenceId(p.referenceImages?.[0]?.id ?? null);
       setFocusReference(undefined);
       setReferencesOpen(false);
-      const example = typeof raw !== "string";
+      const example = sourceName === undefined;
       const cutaway = example ? p.layerStates?.find(s => s.name === "Cutaway") : undefined;
       const off = new Set(cutaway?.layers.filter(l => !l.visible).map(l => l.name));
       commit({
@@ -4614,7 +4610,7 @@ export default function App() {
       setSavedLayerStates(nextLayerStates);
       if (!example && p.layerStates) {
         void import("./rhino/layerStates")
-          .then((mod) => mod.persistLayerStates(p.layerStates ?? []))
+          .then((mod) => { if (ticket.current()) mod.persistLayerStates(p.layerStates ?? []); })
           .catch(() => {
             /* layer states stay in memory for this session */
           });
@@ -4645,11 +4641,11 @@ export default function App() {
         setDockTab("layers");
       } else {
         const compileRes = await compileGraph();
-        if (compileRes.state === "superseded") return true;
+        if (!ticket.current() || compileRes.state === "superseded") return true;
         ready = compileRes.state === "ready";
         if (ready) setFitSignal((s) => s + 1);
       }
-      const migratedNote = res.migratedFromV1 ? " (migrated from v1 .blueprint.json)" : "";
+      const migratedNote = migrated ? " (migrated from v1 .blueprint.json)" : "";
       log(
         "result",
         `Opened project “${p.name}”${sourceName ? ` (${sourceName})` : ""}${migratedNote} — ` +
@@ -4679,24 +4675,26 @@ export default function App() {
       }
       return;
     }
+    const ticket = beginOpen();
     loadingExample.current = true;
     try {
       const { createIceHall } = await import("./examples/songhuaIceHall");
+      if (!ticket.current()) return;
       // Recheck after loading so edits made while the chunk was in flight are preserved.
       if (occupied()) {
         log("info", lang === "zh-CN" ? "已保留当前工程，请在空白窗口打开案例。" : "Open the example in a blank window. Your project has been kept.");
         return;
       }
-      if (!(await applyOpenRhinoProject(createIceHall()))) return;
+      if (!(await applyOpenRhinoProject(ticket, createIceHall())) || !ticket.current()) return;
       log("info", lang === "zh-CN"
         ? "雪汀冰场 · Full 全馆，Frame 结构，Coord + 命名视图 06 查风管碰撞。视图 04 改导向板。"
         : "Ice Hall · Full for envelope, Frame for structure. Coord + named view 06 for duct clash, view 04 for signs.");
     } catch (error) {
-      log("error", error instanceof Error ? error.message : (lang === "zh-CN" ? "无法打开工程案例。" : "Could not open the example."));
+      if (ticket.current()) log("error", error instanceof Error ? error.message : (lang === "zh-CN" ? "无法打开工程案例。" : "Could not open the example."));
     } finally {
       loadingExample.current = false;
     }
-  }, [applyOpenRhinoProject, isTauri, lang, log]);
+  }, [beginOpen, applyOpenRhinoProject, isTauri, lang, log]);
 
   const initialExample = useRef(window.location.hash);
   useEffect(() => {
@@ -4720,14 +4718,9 @@ export default function App() {
         await importGrasshopperFile(file);
         return;
       }
-      try {
-        const raw = await file.text();
-        await applyOpenRhinoProject(raw, file.name);
-      } catch {
-        log("error", `Open: failed to read ${file.name}.`);
-      }
+      await routeProjectFile(beginOpen(), file);
     },
-    [applyOpenRhinoProject, importGrasshopperFile, log],
+    [beginOpen, applyOpenRhinoProject, importGrasshopperFile, log],
   );
 
   /* ---------------- command execution ---------------- */
@@ -10619,11 +10612,15 @@ export default function App() {
          (File menu Save, Ctrl+S and Ctrl+O route through executeRaw), so
          handle project commands before catalog resolution. */
       const projectToken = commandToken.toLowerCase();
+      if (!/^(?:save|saveas|saveproject|saveacopy)$/.test(projectToken)) exactPreviewCancel();
       if (projectToken==="exactbox" || projectToken==="exactresize") {
         const session=blockSession.current, revision=blockRevision.current;
         const owner=exactOwner.current, face=subObjectRef.current, pick=pickedFace.current;
+        const preview=projectToken==="exactresize" && /\s+preview$/i.test(text);
+        const mode=rhinoOptionsRef.current.modelingAids.pushPullMode;
         const layer=owner ? sceneMeshesRef.current[0]?.layer : activeLayerRef.current;
         const current=()=>session===blockSession.current && revision===blockRevision.current &&
+          mode===rhinoOptionsRef.current.modelingAids.pushPullMode &&
           owner===exactOwner.current && !groupEditCtxRef.current && !interactiveSessionRef.current &&
           !sceneCurvesRef.current.length && !blockInstancesRef.current.length && !groupsRef.current.length &&
           !subdCagesRef.current.size && !historyLinksRef.current.size &&
@@ -10631,16 +10628,24 @@ export default function App() {
           layersRef.current.some(l=>l.name===layer && !l.layerLocked && !l.layerHidden) &&
           (owner ? sceneMeshesRef.current.length===1 && pick===pickedFace.current && !!pick?.current() :
             !sceneMeshesRef.current.length && !selectedMeshIdsRef.current.length && !selectedCurveIdsRef.current.length);
+        const publish=(result:Awaited<ReturnType<typeof import("./app/rhino/prismPilot").exactCommand>>)=>{
+          commit({exactOwner:result.owner,sceneMeshes:[result.mesh],selectedMeshIds:[],selectedCurveIds:[]});
+          log("result",result.message);
+        };
+        const pending=preview ? startExactPreview(current,publish) : undefined;
         try {
           if(owner && (lockedMeshIdsRef.current.includes(owner.archive.body.shellId) ||
              hiddenMeshIdsRef.current.includes(owner.archive.body.shellId)))
             throw Error("Unlock and show the box before editing.");
           const {exactCommand}=await import("./app/rhino/prismPilot");
-          const result=await exactCommand(text,layer!,uid("body"),owner,face,current);
-          if(!current()) throw Error("Document or selected face changed.");
-          commit({exactOwner:result.owner,sceneMeshes:[result.mesh],selectedMeshIds:[],selectedCurveIds:[]});
-          log("result",result.message);
-        } catch(error) { log("error",commandToken+": "+(error instanceof Error ? error.message : String(error))); }
+          const command=preview ? text.replace(/\s+preview$/i,"") : text;
+          const result=await exactCommand(command,layer!,uid("body"),owner,face,pending?.live ?? current);
+          if (pending) pending.ready(result);
+          else if (current()) publish(result);
+          else throw Error("Document or selected face changed.");
+        } catch(error) {
+          if(pending && !pending.dismiss()) return;
+          log("error",commandToken+": "+(error instanceof Error ? error.message : String(error))); }
         return;
       }
       if (
@@ -10827,7 +10832,7 @@ export default function App() {
       setLastCommand(parsed.spec.name);
       await executeParsed(toExecute);
     },
-    [commit, cancelEdgeFilter, allMeshesNow, applySunStudyCommand, executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast],
+    [commit, startExactPreview, exactPreviewCancel, cancelEdgeFilter, allMeshesNow, applySunStudyCommand, executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast],
   );
 
   /* Q-18B: Rhino macro entry point. A submitted line may be a whole
@@ -10910,6 +10915,7 @@ export default function App() {
   }, [activePrompt, executeParsed, log]);
 
   const cancelPrompt = useCallback(() => {
+    if(exactPreviewCancel()) return;
     if (finishChain("cancel")) return;
     if (subDPostSelectRef.current) {
       stopSubDPostSelect();syncNativeSubDSelection([]);return;
@@ -11655,6 +11661,7 @@ export default function App() {
   }, []);
 
   const handleEscape = useCallback(() => {
+    if(exactPreviewCancel()) return;
     if (finishChain("cancel")) return;
     if (interactiveSessionRef.current?.componentTransform) {
       cancelInteractiveSession();
@@ -12520,6 +12527,7 @@ export default function App() {
               blueprintFocusRef.current = false;
             }}
           >
+            {exactPanel}
             {loft.panel}
             {edgeFilter.panel}
             {revolveUI.panel}
@@ -12531,7 +12539,7 @@ export default function App() {
               standaloneScene={!groupEditCtx && !groups.length && !blockInstancesRef.current.length &&
                 !blockObjectMapRef.current.size && !historyLinksRef.current.size && !subdCagesRef.current.size
                 ? sceneMeshes : undefined}
-              extraMeshes={knifeUI.preview ?? matchUI.preview ?? softCreasePreview ?? (transientMesh ? [...sceneMeshes, transientMesh] : sceneMeshes)}
+              extraMeshes={exactPreview ?? knifeUI.preview ?? matchUI.preview ?? softCreasePreview ?? (transientMesh ? [...sceneMeshes, transientMesh] : sceneMeshes)}
               extraCurves={sceneCurves}
               referenceImages={referenceImages}
               focusReference={focusReference}
@@ -12577,7 +12585,7 @@ export default function App() {
               onInteractiveCancel={revolveUI.active ? revolveUI.cancel : () => cancelInteractiveSession()}
               archPropsMap={archPropsMapComplete}
               options={rhinoOptions}
-              subObjectSelection={subObjectSelection}
+              subObjectSelection={exactPreviewActive ? null : subObjectSelection}
               subdCages={knifeUI.active ? knifeUI.boxCages : subdCagesRef.current}
               nativeSubDSelection={edgeFilter.session?.marks ?? (knifeUI.active ? knifeUI.marks : matchUI.active ? matchUI.picks ?? [] : nativeSubDSelection)}
               subdSelectionMode={subDSelectionMode}

@@ -1,0 +1,39 @@
+import {it, expect, vi} from "vitest";
+import {previewSlot} from "./useExactPreview";
+
+it("consumes the same opaque result exactly once; revoked buttons cannot commit newer work",()=>{
+  const publish=vi.fn(), show=vi.fn();
+  const slot=previewSlot(show);
+  const result={} as Parameters<ReturnType<typeof slot.start>["ready"]>[0];
+  const old=slot.start(()=>true,publish), oldTicket=show.mock.calls[0]![0].ticket;
+  const replacement=slot.start(()=>true,publish), ticket=show.mock.calls[1]![0].ticket;
+  old.ready(result);
+  expect(old.dismiss()).toBe(false);
+  replacement.ready(result);
+  slot.confirm(oldTicket);
+  expect(publish).not.toHaveBeenCalled();
+  slot.confirm(ticket);
+  slot.confirm(ticket);
+  expect(publish).toHaveBeenCalledTimes(1);
+  expect(publish.mock.calls[0]![0]).toBe(result);
+});
+
+it("rejects late work, invalidated preview and changed owner at confirmation",()=>{
+  const publish=vi.fn(),show=vi.fn(),slot=previewSlot(show);
+  const result={} as Parameters<ReturnType<typeof slot.start>["ready"]>[0];
+  let current=true;
+  const pending=slot.start(()=>current,publish);
+  slot.cancel();
+  pending.ready(result);
+  expect(show).toHaveBeenLastCalledWith(null);
+  for(const invalidate of [true,false]){
+    current=true;
+    slot.start(()=>current,publish).ready(result);
+    const ticket=show.mock.calls[show.mock.calls.length-1]![0].ticket;
+    current=false;
+    if(invalidate)slot.invalidate();
+    slot.confirm(ticket);
+    expect(show).toHaveBeenLastCalledWith(null);
+    expect(publish).not.toHaveBeenCalled();
+  }
+});

@@ -33,5 +33,5 @@ Rust 的 `openrhino-nurbs` 已有 `BrepSolid / BrepFace / TrimLoop / BrepEdge` �
 试点只允许空工程创建一个轴对齐的精确盒体，不替换默认网格 Box 和普通 PushPull。浏览器需要单独启用 WASM；桌面界面仍待实机验证。准备构建工具见 [内核双端烟测](../tools/kernel-smoke/README.md)。
 
 - 在 `apps/desktop` 执行 `node scripts/build-kernel.mjs`，再用 `VITE_PRISM_WASM=1 npm run build` 构建并本地启动。
-- 输入 `ExactBox 6 4 3`；Ctrl+Shift 选顶面，再输入 `ExactResize -1`。两条命令均以米为单位。检查体积 72→48 m³；撤销回到 72，重开仍可按原 FaceId 选面。当前为直接提交，尚无推拉预览确认。
+- 输入 `ExactBox 6 4 3`；Ctrl+Shift 选顶面，再输入 `ExactResize -1`。两条命令均以米为单位。检查体积 72→48 m³；撤销回到 72，重开仍可按原 FaceId 选面。也可用 `ExactResize -1 Preview` 看由 Rust 生成的候选，按确认提交同一候选，或按 Esc 取消。未确认的候选不写入工程。当前预览通过命令触发，不含精确实体拖动。
 - 普通工程仍保存为 v2；试点实体工程保存为 v3，旧版明确拒绝，而不是静默按网格打开。工程从 Rust B-Rep 重建显示网格；即使文件中原有的网格坐标被改动，也不把它当作实体数据。权威实体无效、内核未启用或源状态已变时，拒绝导入或提交并保留当前工程。

@@ -14,14 +14,30 @@ const { chromium } = require("playwright-core"), fs = require('fs'), assert = re
             await p.route('**/*', r => r.request().url().startsWith('http://127.0.0.1:' + port + '/') ? r.continue() : r.abort());
             p.setDefaultTimeout(45000);
             await p.addInitScript(() => {
+                window.resizeRequests = 0;
+                const text = File.prototype.text;
+                File.prototype.text = async function() {
+                    const content = await text.call(this);
+                    if (this.name === "slow-exact.openrhino.json") {
+                        await new Promise(resolve => { window.releaseOldOpen = resolve; });
+                        window.oldOpenReadFinished = true;
+                    }
+                    return content;
+                };
                 const post = Worker.prototype.postMessage;
                 Worker.prototype.postMessage = function (data, ...rest) {
+                    if (data?.input?.includes("resizeFace")) window.resizeRequests++;
                     if (window.holdResize && data?.input?.includes("resizeFace")) {
                         window.releaseResize = () => post.call(this, data, ...rest);
                         return;
                     }
                     post.call(this, data, ...rest);
                 };
+            });
+            await p.addInitScript(()=>{
+                window.exactScenes=[];
+                const events=window.__THREE_DEVTOOLS__=new EventTarget();
+                events.addEventListener("observe",e=>{if(e.detail.isScene)window.exactScenes.push(e.detail)});
             });
             await p.goto('http://127.0.0.1:' + port + '/');
             const cmd = p.locator('.command-bar__input'), canvas = p.locator('.viewport3d canvas').first(), wait = (n = 320) => p.waitForTimeout(n), btn = name => p.getByRole('button', { name, exact: true }).first();
@@ -70,7 +86,40 @@ const { chromium } = require("playwright-core"), fs = require('fs'), assert = re
             const face = async (xx = .54, yy = .53) => { const c = await canvas.boundingBox(); await p.keyboard.down('Control'); await p.keyboard.down('Shift'); await p.mouse.click(c.x + c.width * xx, c.y + c.height * yy); await p.keyboard.up('Shift'); await p.keyboard.up('Control'); await wait(500); const v = (await logs()).at(-1); console.log('face', v); assert.match(v, /Sub-object selected: Face/); };
             const top = async () => { await run('Top'); await run('ZE'); await wait(800); await face(); };
             await top();
-            await run('ExactResize -1');
+            const preview = p.locator('[data-exact-preview="ready"]');
+            const checkShell = async (expectedTop) => {
+                const id = body(before).shellId;
+                await p.waitForTimeout(850); // include the settled renderer
+                const shells = await p.evaluate(id => {
+                    const heights = [];
+                    for (const scene of window.exactScenes) scene.traverseVisible(node => {
+                        if (!node.isMesh || node.userData.meshId !== id) return;
+                        const positions = node.geometry.getAttribute("position");
+                        let z = -Infinity;
+                        for(let i=0;i<positions.count;i++) z=Math.max(z, positions.getZ(i));
+                        heights.push(z);
+                    });
+                    return heights;
+                }, id);
+                console.log("visible shell tops",shells);
+                assert.deepEqual(shells,[expectedTop]);
+            };
+            await checkShell(3);
+            await run("ExactResize -1 Preview");
+            await preview.waitFor({timeout:6000});
+            await checkShell(2);
+            assert.deepEqual(body(await save()),body(before));
+            await cmd.press("Escape");
+            await preview.waitFor({state:"hidden"});
+            await checkShell(3);
+            assert.deepEqual(geom(await save()),geom(before));
+            // The worker reply, not a second resize at confirmation, is committed.
+            await run("ExactResize -1 Preview");
+            await preview.waitFor();
+            const count=await p.evaluate(()=>window.resizeRequests);
+            await preview.getByRole("button",{name:"Confirm"}).press("Enter");
+            await preview.waitFor({state:"hidden"});
+            assert.equal(await p.evaluate(()=>window.resizeRequests),count);
             await p.getByText(/Rust Prism · 48/).first().waitFor();
             const after = await save();
             valid = after;
@@ -82,18 +131,69 @@ const { chromium } = require("playwright-core"), fs = require('fs'), assert = re
             assert.deepEqual(body(await save()), body(before));
             await run("Redo");
             assert.deepEqual(body(await save()), body(after));
+            await top();
+            await run("ExactResize 1 Preview");
+            await preview.waitFor();
+            const invalid=structuredClone(after);
+            invalid.exactBodies[0].body.shellId="stale";
+            await open(invalid);
+            // Early codec rejection may happen before the app's project-open transaction.
+            if(await preview.count()) await preview.getByRole("button",{name:"Cancel"}).click();
+            assert.deepEqual(body(await save()),body(after));
+            await top();
+            await run("ExactResize 1 Preview");
+            await preview.waitFor();
             const forged = structuredClone(after);
             forged.meshes[0].positions[0][0] = 999;
             await open(forged);
+            await preview.waitFor({state:"hidden"});
+            await checkShell(2);
             const reread = await save();
             assert.deepEqual(geom(after), geom(reread));
             assert.deepEqual(body(after), body(reread));
+            // A superseded File.text must not replace or cancel the newer document's preview.
+            await p.locator('input[aria-label="Open OpenRhino project"]').setInputFiles({
+                name: "slow-exact.openrhino.json", mimeType: "application/json",
+                buffer: Buffer.from(JSON.stringify(before)),
+            });
+            await p.waitForFunction(() => !!window.releaseOldOpen);
+            await open(after);
+            await top();
+            await run("ExactResize 1 Preview");
+            await preview.waitFor();
+            await p.evaluate(() => window.releaseOldOpen());
+            await p.waitForFunction(() => window.oldOpenReadFinished);
+            await checkShell(3);
+            assert.equal(await preview.count(), 1);
+            assert.deepEqual(body(await save()), body(after));
+            await preview.getByRole("button", { name: "Cancel" }).click();
+            await checkShell(2);
+            console.log("PASS stale open leaves current Rust preview and saved body intact");
             await top();
             await run("ExactResize 1");
             await wait(400);
             assert.deepEqual(body(await save()), body(before));
             await top();
+            // A pick on a speculative triangle cancels it; that hit cannot edit the owner.
+            await run("ExactResize -1 Preview");
+            await preview.waitFor();
+            const bounds=await canvas.boundingBox();
+            await p.keyboard.down("Control"); await p.keyboard.down("Shift");
+            await p.mouse.click(bounds.x+bounds.width*.55,bounds.y+bounds.height*.52);
+            await p.keyboard.up("Shift"); await p.keyboard.up("Control");
+            await preview.waitFor({state:"hidden",timeout:4000});
+            await checkShell(3);
+            await run("ExactResize -1");
+            assert.deepEqual(body(await save()),body(before));
+            await top();
             await p.evaluate(() => window.holdResize = true);
+            await run("ExactResize -1 Preview");
+            await p.waitForFunction(()=>!!window.releaseResize);
+            await cmd.press("Escape");
+            await p.evaluate(()=>{window.releaseResize();window.releaseResize=null;});
+            await checkShell(3);
+            assert.equal(await preview.count(),0);
+            assert.deepEqual(body(await save()),body(before));
             await run("ExactResize -1");
             await p.waitForFunction(() => !!window.releaseResize);
             await run("SelAll");
