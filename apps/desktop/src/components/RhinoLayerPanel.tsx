@@ -57,9 +57,10 @@ function toHexColor(value: string): string {
 
 function nextLayerName(layers: LayerEntry[]): string {
   const taken = new Set(layers.map((l) => l.name.toLowerCase()));
-  let n = 1;
-  while (taken.has(`layer ${n}`)) n += 1;
-  return `Layer ${String(n).padStart(2, "0")}`;
+  for (let n = 1; ; n += 1) {
+    const candidate = `Layer ${String(n).padStart(2, "0")}`;
+    if (!taken.has(candidate.toLowerCase()) && !taken.has(`layer ${n}`)) return candidate;
+  }
 }
 
 const ROOT_STYLE: CSSProperties = {

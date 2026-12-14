@@ -183,8 +183,8 @@ export function buildSnapCandidates(
     Cen: cens,
     Quad: quads,
   };
-  const keyOf = (p: [number, number, number]) =>
-    `${p[0].toFixed(3)},${p[1].toFixed(3)},${p[2].toFixed(3)}`;
+  // Keep distinct sub-millimetre details when zoomed in; dedupe only identical positions.
+  const keyOf = (p: [number, number, number]) => `${p[0]},${p[1]},${p[2]}`;
   const add = (kind: SnapCandidate["kind"], p: [number, number, number]) => {
     const list = lists[kind];
     const seenSet = seen[kind];
@@ -519,13 +519,10 @@ export function findOsnapHit(
   };
   const projectHit = (point: [number, number, number]): OsnapCandidateHit | null => {
     v.set(point[0], point[1], point[2]);
-    if (isPerspective) {
-      toPoint.copy(v).sub(pane.camera.position);
-      if (camDir.dot(toPoint) <= 0) return null;
-    }
-    /* Camera depth BEFORE project() mutates v into NDC. Front corners
-       must beat occluded back corners at a similar screen position. */
-    const camDepth = v.distanceTo(pane.camera.position);
+    // Depth is along the viewing direction, not radial distance to the eye.
+    // Coplanar details in Top/Front/Right must compete on pixels alone.
+    const camDepth = camDir.dot(toPoint.copy(v).sub(pane.camera.position));
+    if (isPerspective && camDepth <= 0) return null;
     const p = v.project(pane.camera);
     if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return null;
     if (!(p.z >= -1 && p.z <= 1)) return null;
