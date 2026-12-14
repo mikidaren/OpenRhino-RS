@@ -1056,14 +1056,18 @@ export default function App() {
   );
 
   /* ---------------- initial load ---------------- */
+  // The browser node catalog is only consumed by BlueprintCanvas. Keep
+  // the desktop backend check and default Split startup unchanged.
+  const needsCatalog = !catalog.length && (isTauri || layoutMode !== "viewport");
   useEffect(() => {
+    if (!needsCatalog) return;
     let cancelled = false;
     (async () => {
       try {
         const cat = await getCatalog();
         if (cancelled) return;
         setCatalog(cat);
-        if (graphRef.current === EMPTY_GRAPH) log("info", `Catalog loaded (${cat.length} node types). Blank workspace ready — type Help or press F1.`);
+        if (graphRef.current === EMPTY_GRAPH && !sceneMeshesRef.current.length && !sceneCurvesRef.current.length) log("info", `Catalog loaded (${cat.length} node types). Blank workspace ready — type Help or press F1.`);
       } catch (e) {
         if (!cancelled) log("error", `Backend load failed: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -1071,7 +1075,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [log]);
+  }, [log, needsCatalog]);
 
   /* ---------------- undo / redo stack ---------------- */
   const takeSnapshot = useCallback((): LegacySnapshot => {
