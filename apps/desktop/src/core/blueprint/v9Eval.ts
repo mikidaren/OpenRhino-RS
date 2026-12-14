@@ -7,6 +7,7 @@
  * / bounding-box fallbacks as the existing localEval boolean nodes.
  */
 import { offset2DMiterCurve, signedArea2 } from "../geometry/offset2DMiter";
+import { hasClosedTriangleShell } from "../meshVolumeGate";
 import type { CurveData, PinValue, TriMeshData, Vec3 } from "../../types/blueprint";
 import {
   addPt,
@@ -1384,26 +1385,35 @@ function geomAny(inputs: Inputs, ids: string[]): TriMeshData {
 function brepMassPropsOutputs(inputs: Inputs): Record<string, PinValue> {
   const mesh = geomAny(inputs, ["geometry", "brep", "surface", "solid", "a"]);
   const density = finiteOr(num(inputs, "density", 1), 1);
+  // Use a nearby tetrahedron apex to avoid cancellation at survey coordinates.
+  const bounds = boundsOf(mesh);
+  // Apex translation only preserves signed tetrahedral volume for closed
+  // shells. Keep the legacy behavior for unverified inputs.
+  const needsLocalOrigin = bounds &&
+    Math.max(...bounds.center.map(Math.abs)) > 64 * Math.max(1e-6, ...bounds.size);
+  const origin: Pt = needsLocalOrigin && hasClosedTriangleShell(mesh) ? bounds.center : [0, 0, 0];
   let signedVolume = 0;
   let area = 0;
   const centroidAcc: Pt = [0, 0, 0];
   for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
-    const a = mesh.positions[mesh.indices[i] as number];
-    const b = mesh.positions[mesh.indices[i + 1] as number];
-    const c = mesh.positions[mesh.indices[i + 2] as number];
-    if (!a || !b || !c) continue;
+    const aWorld = mesh.positions[mesh.indices[i] as number];
+    const bWorld = mesh.positions[mesh.indices[i + 1] as number];
+    const cWorld = mesh.positions[mesh.indices[i + 2] as number];
+    if (!aWorld || !bWorld || !cWorld) continue;
+    const a = subPt(aWorld, origin);
+    const b = subPt(bWorld, origin);
+    const c = subPt(cWorld, origin);
     const v = signedTetraVolume(a, b, c);
     signedVolume += v;
-    area += triArea(a, b, c);
+    area += triArea(aWorld, bWorld, cWorld);
     const tetCentroid = scalePt(addPt(addPt(a, b), c), 0.25);
     centroidAcc[0] = (centroidAcc[0] as number) + tetCentroid[0] * v;
     centroidAcc[1] = (centroidAcc[1] as number) + tetCentroid[1] * v;
     centroidAcc[2] = (centroidAcc[2] as number) + tetCentroid[2] * v;
   }
-  const bounds = boundsOf(mesh);
   let centroid: Pt;
   if (Math.abs(signedVolume) > 1e-12) {
-    centroid = scalePt(centroidAcc, 1 / signedVolume);
+    centroid = addPt(origin, scalePt(centroidAcc, 1 / signedVolume));
   } else if (bounds) {
     centroid = copyPt(bounds.center);
   } else {

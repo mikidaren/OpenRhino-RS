@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { AppLanguage } from "../i18n";
-import { MAX_REFERENCE_ORIGIN_M, type ReferenceImage, type ReferenceImagePlane } from "../core/referenceImage";
+import { MAX_REFERENCE_ORIGIN_M, MIN_REFERENCE_SIZE_M, MAX_REFERENCE_SIZE_M, type ReferenceImage, type ReferenceImagePlane } from "../core/referenceImage";
 import "./ReferenceImagesPanel.css";
 
 type Pixel = { u: number; v: number };
@@ -27,13 +27,16 @@ export function calibrateReference(image: ReferenceImage, a: Pixel, b: Pixel, di
 }
 
 export function translateReference(image: ReferenceImage, mark: Pixel, target: readonly [number, number]) {
-  return placeReference(image, mark, 1, target);
+  return placeReference(image, mark, 1, target, true);
 }
 
-function placeReference(image: ReferenceImage, a: Pixel, scale: number, anchor?: readonly [number, number]): ReferenceImage | null {
+function placeReference(image: ReferenceImage, a: Pixel, scale: number, anchor?: readonly [number, number], moving = false): ReferenceImage | null {
   const width = image.width * scale;
   const height = image.height * scale;
-  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1e-6 || height < 1e-6 || width > 1e6 || height > 1e6) return null;
+  // Moving an existing sheet must accept the full project size range.
+  const min = moving ? MIN_REFERENCE_SIZE_M : 1e-6;
+  const max = moving ? MAX_REFERENCE_SIZE_M : 1e6;
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width < min || height < min || width > max || height > max) return null;
   // Raster coordinates refer to the original file, even in a mirrored preview.
   // Keep the first mark fixed unless the user assigns a common drawing datum.
   const { x, y, z } = image.origin;
@@ -47,7 +50,7 @@ function placeReference(image: ReferenceImage, a: Pixel, scale: number, anchor?:
     : image.plane === "front" ? { x: nextH, y, z: nextV }
     : { x, y: nextH, z: nextV };
   // Out-of-bounds sheets would be silently excluded by sanitizeReferenceImages.
-  if (!Object.values(origin).every(n => Number.isFinite(n) && Math.abs(n) <= 1e9)) return null;
+  if (!Object.values(origin).every(n => Number.isFinite(n) && Math.abs(n) <= MAX_REFERENCE_ORIGIN_M)) return null;
   return { ...image, width, height, origin };
 }
 

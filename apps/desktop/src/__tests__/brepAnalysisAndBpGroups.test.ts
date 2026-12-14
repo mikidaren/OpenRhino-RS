@@ -112,6 +112,18 @@ describe("Q-14B catalog parity (187 nodes)", () => {
 /* ------------------------------------------------------------------ */
 
 describe("math.brep_mass_props", () => {
+  it("preserves a concrete column at survey coordinates", () => {
+    const center = { x: 500000.3, y: 4500000.7, z: 72.5 };
+    const mesh = makeBox(0.4, 0.6, 3, center);
+    const out = evaluateV9Node("math.brep_mass_props", { geometry: geomPin(mesh), density: fv(2400) });
+    expect(fnum(out, "volume")).toBeCloseTo(0.72, 7);
+    expect(fnum(out, "mass")).toBeCloseTo(1728, 4);
+    const c = v3(out, "centroid");
+    expect(c.x).toBeCloseTo(center.x, 7);
+    expect(c.y).toBeCloseTo(center.y, 7);
+    expect(c.z).toBeCloseTo(center.z, 7);
+  });
+
   it("computes exact volume/area/centroid of a 2x2x2 box", () => {
     const mesh = makeBox(2, 2, 2, { x: 0, y: 0, z: 0 });
     const out = evaluateV9Node("math.brep_mass_props", {
