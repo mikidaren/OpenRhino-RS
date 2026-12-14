@@ -1,3 +1,4 @@
+import { kernelWorker } from "./kernelWorker";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "./bridge";
 import type { TriMeshData } from "../types/blueprint";
@@ -60,42 +61,7 @@ export function isPrismKernelEnabled(): boolean {
   return isTauriRuntime() || __PRISM_WASM__;
 }
 
-let worker: Worker | undefined;
-let sequence = 0;
-const pending = new Map<number, (raw?: string) => void>();
-
-function stop(port: Worker) {
-  if (worker !== port) return;
-  worker = undefined;
-  port.terminate();
-  pending.forEach(done => done());
-}
-
-function start() {
-  const port = new Worker(new URL("./prism.worker.ts", import.meta.url), { type: "module" });
-  port.onerror = port.onmessageerror = () => stop(port);
-  port.onmessage = ({ data }) => {
-    if (port !== worker) return;
-    const done = pending.get(data?.id);
-    if (!done || typeof data.output !== "string") return stop(port);
-    done(data.output);
-  };
-  return port;
-}
-
-function callWorker(input: string) {
-  const port = worker ??= start();
-  const id = ++sequence;
-  return new Promise<string | undefined>(resolve => {
-    const timer = setTimeout(() => stop(port), 30_000);
-    pending.set(id, raw => {
-      clearTimeout(timer);
-      pending.delete(id);
-      resolve(raw);
-    });
-    try { port.postMessage({ id, input }); } catch { stop(port); }
-  });
-}
+const callWorker = kernelWorker(() => new Worker(new URL("./prism.worker.ts", import.meta.url), { type: "module" }));
 
 function matches(shell: string, body: PrismBody, topology: PrismTopology | PiercedTopology, mesh: TriMeshData, ids: string[]) {
   return shell && body?.shellId === shell && body.solid &&

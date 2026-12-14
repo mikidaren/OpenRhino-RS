@@ -17,6 +17,11 @@ use openrhino_geom::drafting_r6::{export_make2d_svg, make_2d_projection, Make2DV
 use openrhino_geom::{io, push_pull_face_region, shrink_wrap_meshes, Curve, TriMesh};
 
 #[tauri::command]
+fn body_command(input: String) -> String {
+    openrhino_nurbs::brep::body_command_json(&input)
+}
+
+#[tauri::command]
 fn prism_command(input: String) -> String {
     openrhino_nurbs::brep::prism_command_json(&input)
 }
@@ -394,6 +399,7 @@ pub fn run() {
             get_presets,
             evaluate_blueprint,
             prism_command,
+            body_command,
             export_step,
             export_iges,
             export_obj,

@@ -1,0 +1,6 @@
+declare const __CANONICAL_KERNEL__: boolean;
+
+declare module "tomo-body-wasm" {
+  export default function init(): Promise<unknown>;
+  export function body_command(input: string): string;
+}

@@ -9,3 +9,8 @@ pub fn prism_command(input: &str) -> String {
 
 #[cfg(feature = "session-probe")]
 pub mod session;
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
+pub fn body_command(input: &str) -> String {
+    openrhino_nurbs::brep::body_command_json(input)
+}
