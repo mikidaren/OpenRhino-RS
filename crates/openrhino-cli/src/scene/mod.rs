@@ -1171,6 +1171,49 @@ mod tests {
     }
 
     #[test]
+    fn subd_extrude_never_replaces_an_earlier_display_after_slice() {
+        for (first, second) in [(4, 2), (2, 2)] {
+            let mut doc = SceneDoc::default();
+            doc.apply_command(&format!("SubDBox {first} 2 2")).unwrap();
+            doc.apply_command(&format!("SubDBox {second} 2 2")).unwrap();
+            doc.apply_command("SlicePlane 0 0 0 0 0 1").unwrap();
+            assert_eq!(doc.meshes.len(), 3);
+            let before = serde_json::to_vec(&doc).unwrap();
+            let result = doc.apply_command("SubDExtrude 0 1");
+            let unchanged = before == serde_json::to_vec(&doc).unwrap();
+            assert!(result.is_err() && unchanged, "{result:?}, unchanged={unchanged}");
+        }
+    }
+
+    #[test]
+    fn subd_extrude_keeps_the_first_box_and_only_updates_the_second() {
+        let mut doc = SceneDoc::default();
+        doc.apply_command("SubDBox 4 2 2").unwrap();
+        doc.apply_command("SubDBox 2 2 2").unwrap();
+        let first = doc.meshes[0].clone();
+        let second = doc.meshes[1].clone();
+        doc.apply_command("SubDExtrude 0 1").unwrap();
+        assert_eq!(doc.meshes.len(), 2);
+        assert_eq!(doc.meshes[0], first);
+        assert_ne!(doc.meshes[1].positions, second.positions);
+        assert_eq!(doc.subd_meshes[0].faces.len(), 6);
+        assert_eq!(doc.subd_meshes[1].faces.len(), 10);
+    }
+
+    #[test]
+    fn subd_extrude_rejects_reordered_or_indistinguishable_displays() {
+        for width in [4, 2] {
+            let mut doc = SceneDoc::default();
+            doc.apply_command(&format!("SubDBox {width} 2 2")).unwrap();
+            doc.apply_command("SubDBox 2 2 2").unwrap();
+            doc.meshes.swap(0, 1);
+            let before = serde_json::to_vec(&doc).unwrap();
+            assert!(doc.apply_command("SubDExtrude 0 1").is_err());
+            assert_eq!(serde_json::to_vec(&doc).unwrap(), before);
+        }
+    }
+
+    #[test]
     fn cli_subd_delete_face_opens_cage() {
         let mut doc = SceneDoc::default();
         doc.apply_command("SubDBox 2 2 2").unwrap();
