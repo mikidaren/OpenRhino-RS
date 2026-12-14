@@ -1609,22 +1609,6 @@ export default function App() {
     return lastCurveRef.current ?? curves[curves.length - 1] ?? (resultRef.current?.curves ?? []).slice(-1)[0] ?? null;
   }, [resolveSelectedCurves]);
 
-  /**
-   * `ExtrudeCrv` / `Pipe` profile resolution.
-   * Only an explicitly selected curve is a valid profile. The single
-   * remaining scene curve is an acceptable convenience fallback, but NEVER
-   * while repeating a command — a repeated ExtrudeCrv on an already-consumed
-   * curve used to stack identical solids on top of each other.
-   */
-  const resolveProfileCurve = useCallback((): CurveData | null => {
-    const picked = resolveSelectedCurves()[0];
-    if (picked) return picked;
-    /* Convenience fallback: the one and only scene curve, never on a repeat. */
-    const curves = sceneCurvesRef.current;
-    if (!repeatingRef.current && curves.length === 1) return curves[0] ?? null;
-    return null;
-  }, [resolveSelectedCurves]);
-
   const uniqueCurveName = useCallback((base: string): string => {
     const existing = new Set(sceneCurvesRef.current.map((c) => c.name));
     let n = (nameSeqRef.current[`curve:${base}`] ?? 0) + 1;
@@ -6964,6 +6948,37 @@ export default function App() {
         return;
       }
 
+      if (name === "ExtrudeCrv") {
+        // Only committed, visible, unlocked scene curves qualify. Never infer
+        // consent from a lone scene object or a blueprint preview.
+        const profiles = resolveSelectedCurves();
+        const profile = profiles[0];
+        if (profiles.length !== 1 || !profile?.id) {
+          log("error", rhinoOptionsRef.current.appearance.language === "zh-CN"
+            ? "ExtrudeCrv：请先选中一条可见且未锁定的曲线，再运行拉伸。"
+            : "ExtrudeCrv: select one visible, unlocked curve first.");
+          return;
+        }
+        if (!parsed.hasExplicitArgs) {
+          beginInteractiveSession(name, { ...options }, [], clone(profile));
+          return;
+        }
+        const height = explicitExtrusionHeight(parsed.rawArgs, rhinoOptionsRef.current.units);
+        if (height === null) {
+          log("error", "ExtrudeCrv: enter a finite nonzero height along Z, e.g. Height=150mm.");
+          return;
+        }
+        const mesh = extrudeCurveLocal(profile, height);
+        if (!mesh.positions.length) {
+          log("error", rhinoOptionsRef.current.appearance.language === "zh-CN"
+            ? "ExtrudeCrv：轮廓含重复点或拉伸后退化，请检查轮廓和拉伸方向。"
+            : "ExtrudeCrv: repeated points or degenerate extrusion. Check the profile and direction.");
+          return;
+        }
+        finishCreatedMesh(mesh, name, MESH_COLORS[name]);
+        return;
+      }
+
       /* ---- Interactive viewport commands (no explicit args → point-picking) ---- */
       const polarAxis = name==="ArrayPolar" ? parsePolarAxis(options,cplaneRef.current) : undefined;
       if (polarAxis?.error) { log("error",polarAxis.error); return; }
@@ -6976,20 +6991,6 @@ export default function App() {
           /* Rhino verb-noun: with nothing preselected, interactive.ts enters
              post-selection (`__selecting`) instead of aborting. */
           beginInteractiveSession(name, polarPick ? {...options,Axis:polarAxis?.normal ? "CPlane" : "WorldZ"} : {...options}, targetIds);
-          return;
-        }
-        if (name === "ExtrudeCrv") {
-          const sourceCurve = resolveProfileCurve();
-          if (!sourceCurve) {
-            log(
-              "error",
-              repeatingRef.current
-                ? "ExtrudeCrv: select a curve first"
-                : "ExtrudeCrv: select a curve first — draw one (e.g. Rec or Circle), or keep a single scene curve.",
-            );
-            return;
-          }
-          beginInteractiveSession(name, { ...options }, [], clone(sourceCurve));
           return;
         }
         beginInteractiveSession(name, { ...options }, []);
@@ -7123,39 +7124,18 @@ export default function App() {
         return;
       }
 
-      /* ---- Solid-from-curve ---- */
-      if (name === "ExtrudeCrv" || name === "Pipe") {
-        let profile = resolveProfileCurve();
+      if (name === "Pipe") {
+        // Preserve Pipe's single-curve convenience and default helix.
+        const curves = sceneCurvesRef.current;
+        let profile = resolveSelectedCurves()[0] ??
+          (!repeatingRef.current && curves.length === 1 ? curves[0] : undefined);
         if (!profile) {
-          if (repeatingRef.current && name === "ExtrudeCrv") {
-            log("error", "ExtrudeCrv: select a curve first");
-            return;
-          }
-          profile =
-            name === "ExtrudeCrv"
-              ? createCurvePrimitive("rectangle", { Width: 10, Height: 10, Center: [0, 0, 0] })
-              : createCurvePrimitive("helix", { Radius: 5, Height: 20, Turns: 3, Center: [0, 0, 0] });
+          profile = createCurvePrimitive("helix", { Radius: 5, Height: 20, Turns: 3, Center: [0, 0, 0] });
           log("info", `${name}: no curve selected — using a default profile.`);
         }
-        if (name === "ExtrudeCrv") {
-          const height = explicitExtrusionHeight(parsed.rawArgs, rhinoOptionsRef.current.units);
-          if (height === null) {
-            log("error", "ExtrudeCrv: enter a finite nonzero height along Z, e.g. Height=150mm.");
-            return;
-          }
-          const mesh = extrudeCurveLocal(profile, height);
-          if (!mesh.positions.length) {
-            log("error", rhinoOptionsRef.current.appearance.language === "zh-CN"
-              ? "ExtrudeCrv：轮廓含重复点或拉伸后退化，请检查轮廓和拉伸方向。"
-              : "ExtrudeCrv: repeated points or degenerate extrusion. Check the profile and direction.");
-            return;
-          }
-          finishCreatedMesh(mesh, name, MESH_COLORS[name]);
-        } else {
-          const radius = num(["Radius", "R"], 1);
-          const mesh = pipeCurveLocal(profile, radius);
-          finishCreatedMesh(mesh, name, MESH_COLORS[name]);
-        }
+        const radius = num(["Radius", "R"], 1);
+        const mesh = pipeCurveLocal(profile, radius);
+        finishCreatedMesh(mesh, name, MESH_COLORS[name]);
         return;
       }
 
@@ -10494,7 +10474,6 @@ export default function App() {
       resolveSelected,
       resolveSelectedCurves,
       resolveSelectedCurve,
-      resolveProfileCurve,
       allMeshesNow,
       uniqueCurveName,
       handlePluginCommand,

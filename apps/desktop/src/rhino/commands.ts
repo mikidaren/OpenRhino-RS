@@ -303,8 +303,8 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "ExtrudeCrv", aliases: ["Ext", "Extrude"], category: "Solid",
-    summary: "Extrude a curve/profile into a solid",
-    prompt: "ExtrudeCrv options — enter height/direction or press Enter/Space to accept",
+    summary: "Extrude one selected curve along Z; closed planar profiles can form solids",
+    prompt: "ExtrudeCrv: select one visible, unlocked curve first, then pick a height or enter Height=150mm",
     options: [
       opt("Height", "number", "10"),
       opt("Direction", "vec3", "0,0,1"),
