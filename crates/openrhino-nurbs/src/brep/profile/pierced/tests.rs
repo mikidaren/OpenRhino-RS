@@ -146,3 +146,28 @@ fn stale_closed_flag_cannot_hide_a_missing_wall_or_forged_trim() {
         assert!(serde_json::from_value::<PiercedPrism>(json!(body)).is_err());
     }
 }
+
+#[test]
+fn crossing_bridge_through_the_u_notch_never_yields_a_cap() {
+    let outer = vec![
+        [0., 0.],
+        [8., 0.],
+        [8., 6.],
+        [5., 6.],
+        [5., 2.],
+        [3., 2.],
+        [3., 6.],
+        [0., 6.],
+    ];
+    let left = vec![[1., 1.], [1., 3.], [2., 3.], [2., 1.]];
+    let right = vec![[6., 2.], [6., 5.], [7., 5.], [7., 2.]];
+    let body = PiercedPrism::from_rings("slab", &outer, &[&left, &right], 0.2).unwrap();
+    // This temporary construction is not a new kind of v4 input.
+    assert!(serde_json::from_value::<PiercedPrism>(json!(body)).is_err());
+    let mut merged = outer.clone();
+    merge_hole(&mut merged, &right, 7, 1);
+    merge_hole(&mut merged, &left, 0, 0);
+    let loops = [outer, left, right];
+    assert!(triangulate_candidate(&loops, &merged).is_none());
+    assert_eq!(strict_triangles(&loops).unwrap().len(), 18);
+}

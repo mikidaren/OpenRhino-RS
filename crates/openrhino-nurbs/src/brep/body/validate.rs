@@ -1,4 +1,5 @@
 use super::*;
+use crate::brep::profile::pierced::MAX_HOLES;
 
 // Exact cyclic signatures: allow a new loop seam, never reversed winding.
 // Sorting only table rows is not enough to prove oriented edge adjacency.
@@ -48,7 +49,7 @@ impl BrepBody {
                 && a.edges.len() <= 768
                 && a.coedges.len() == 2 * a.edges.len()
                 && a.faces.len() <= 258
-                && a.loops.len() <= 260
+                && a.loops.len() <= 258 + 2 * MAX_HOLES
                 && shell.faces.len() == a.faces.len(),
         )?;
         let mut names = BTreeSet::from([shell.id.as_str()]);
@@ -100,16 +101,15 @@ impl BrepBody {
         let mut height = None;
         for fid in &shell.faces {
             let face = faces.get(fid.as_str()).ok_or(InvalidShell)?;
-            require((1..=2).contains(&face.loops.len()))?;
-            let mut rings = vec![Rim::default(); face.loops.len()];
+            require((1..=1 + MAX_HOLES).contains(&face.loops.len()))?;
+            let mut rings = Vec::with_capacity(face.loops.len());
             for lid in &face.loops {
                 let rim = loops.get(lid.as_str()).ok_or(InvalidShell)?;
                 require(used_loops.insert(lid))?;
-                let view = rings.get_mut(rim.inner as usize).ok_or(InvalidShell)?;
+                let mut view = Rim::default();
                 view.loop_id = lid;
                 view.inner = rim.inner;
                 let points = &mut view.corners;
-                require(points.is_empty())?;
                 let mut next = rim.first.as_str();
                 let mut previous = None;
                 let mut first = None;
@@ -147,8 +147,14 @@ impl BrepBody {
                     }
                 }
                 require(first == previous && (3..=128).contains(&points.len()))?;
+                rings.push(view);
             }
-            let signature = rings.iter().map(|r| ring_key(&r.corners)).collect();
+            // Exactly one outer ring. Neither the storage order nor a changed
+            // coedge seam can swap persistent identities between holes.
+            rings.sort_by_key(|r| r.inner);
+            require(!rings[0].inner && rings[1..].iter().all(|r| r.inner))?;
+            let mut signature: Vec<_> = rings.iter().map(|r| ring_key(&r.corners)).collect();
+            signature[1..].sort();
             require(signatures.insert(signature, fid.as_str()).is_none())?;
             if fid == &shell.top_face {
                 top = rings
@@ -185,11 +191,12 @@ impl BrepBody {
             let t = local.certify()?;
             let mut owners = BTreeMap::new();
             for face in &t.faces {
-                let signature: Vec<_> = face
+                let mut signature: Vec<_> = face
                     .loops
                     .iter()
                     .map(|rim| ring_key(&rim.corners))
                     .collect();
+                signature[1..].sort();
                 let owner = trace.signatures.remove(&signature).ok_or(InvalidShell)?;
                 owners.insert(face.face_id.clone(), owner.to_owned());
             }
@@ -203,9 +210,14 @@ impl BrepBody {
             [outer] => check(
                 (&ProfilePrism::create(id, outer, trace.height).map_err(|_| InvalidShell)?).into(),
             ),
-            [outer, inner] => check(
-                (&PiercedPrism::create(id, outer, inner, trace.height)
-                    .map_err(|_| InvalidShell)?)
+            [outer, holes @ ..] => check(
+                (&PiercedPrism::from_rings(
+                    id,
+                    outer,
+                    &holes.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+                    trace.height,
+                )
+                .map_err(|_| InvalidShell)?)
                     .into(),
             ),
             _ => Err(UnsupportedGeometry),

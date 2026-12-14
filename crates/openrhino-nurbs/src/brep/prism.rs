@@ -27,7 +27,7 @@ pub enum PrismError {
     InvalidShellId,
     #[error("each dimension must be finite and greater than the model tolerance")]
     InvalidDimensions,
-    #[error("expected a simple outer ring and at most one strict inner ring")]
+    #[error("expected a simple outer ring and disjoint, strictly contained inner rings")]
     InvalidProfile,
     #[error("signed distance must be finite and exceed the model tolerance in magnitude")]
     InvalidDistance,

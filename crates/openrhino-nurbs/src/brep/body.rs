@@ -122,20 +122,31 @@ impl BrepBody {
         height: f64,
         placement: RigidPlacement,
     ) -> Result<Self> {
+        Self::create_profile_rings(shell_id, outer, inner.as_slice(), height, placement)
+    }
+
+    /// At most two inner rings, each simple, strictly inside and disjoint.
+    pub fn create_profile_rings(
+        shell_id: &str,
+        outer: &[[f64; 2]],
+        holes: &[&[[f64; 2]]],
+        height: f64,
+        placement: RigidPlacement,
+    ) -> Result<Self> {
         if !valid_shell_id(shell_id) {
             return Err(PrismError::InvalidShellId);
         }
         if !height.is_finite() || height <= super::prism::TOL {
             return Err(PrismError::InvalidDimensions);
         }
-        match inner {
-            None => {
+        match holes {
+            [] => {
                 let local = ProfilePrism::create(shell_id, outer, height)
                     .map_err(|_| PrismError::InvalidProfile)?;
                 Self::assemble((&local).into(), placement)
             }
-            Some(hole) => {
-                let local = PiercedPrism::create(shell_id, outer, hole, height)
+            _ => {
+                let local = PiercedPrism::from_rings(shell_id, outer, holes, height)
                     .map_err(|_| PrismError::InvalidProfile)?;
                 Self::assemble((&local).into(), placement)
             }
