@@ -22,10 +22,18 @@ module.exports=async function multi({p,run,save,open,canvas,wait,cmd,assert}) {
   await run("Undo");same(await save(),single);
   await run("Redo");same(await save(),both);
   await run("SelAll");
-  for(const command of ["Delete","Move 0,0,0 10,0,0"]) {
-    assert.match(await run(command),/mesh commands disabled/);
-    same(await save(),both);
-  }
+  assert.match(await run("Move 0,0,0 10,0,0"),/mesh commands disabled/);
+  same(await save(),both);
+  const empty=async()=>{
+    const doc=await save();
+    assert.equal(doc.schemaVersion,2);
+    assert.deepEqual(doc.meshes,[]);
+    assert.equal(doc.exactBodies,undefined);
+  };
+  await run("Delete");await empty();
+  await run("Undo");same(await save(),both);
+  await run("Redo");await empty();
+  await run("Undo");same(await save(),both);
   await run("SelNone");
   const frame=async()=>{await run("Top");await run("ZoomExtents");await wait(650);};
   const panel=p.locator('[data-exact-preview="ready"]');
@@ -59,6 +67,27 @@ module.exports=async function multi({p,run,save,open,canvas,wait,cmd,assert}) {
       assert.ok(Math.abs(shown.find(row=>row[0]===target)[1]-height)<1e-6);
   };
   const confirm=async()=>{await panel.getByRole("button",{name:"Confirm"}).press("Enter");await wait();};
+  await frame();
+  // Pick the placed neighbour by its visible shell, not by an internal ID.
+  const clickB=async()=>{
+    const c=await canvas.boundingBox();
+    const scale=Math.min(c.width,c.height)/(1.08*Math.hypot(17,5.5,2));
+    await p.mouse.click(c.x+c.width/2+(15.25-8.5)*scale,c.y+c.height/2-(.2-1.25)*scale);
+    await wait();
+  };
+  await clickB();
+  await p.keyboard.press("Delete");await wait();
+  const survivor=await save();
+  assert.equal(survivor.schemaVersion,3);same(survivor,single);
+  await run("Undo");same(await save(),both);
+  await run("Redo");same(await save(),single);
+  await run("Undo");same(await save(),both);
+  await frame();await preview(b,.2,1.5);
+  // Esc withdraws the candidate; a remaining face pick is not a whole object.
+  await cmd.press("Escape");
+  assert.match(await run("Delete"),/whole exact solids/);
+  same(await save(),both);
+  await run("SelNone");
   await frame();await preview(a,.15,2);same(await save(),both);
   await cmd.press("Escape");same(await save(),both);
   await preview(b,.2,1.5);same(await save(),both);await confirm();
@@ -79,5 +108,22 @@ module.exports=async function multi({p,run,save,open,canvas,wait,cmd,assert}) {
     await preview(b,.2,1.5,key==="hiddenMeshIds");await confirm();
     const saved=await save();assert.deepEqual(saved[key],[a]);same(saved,changedB);
   }
-  console.log("PASS independent exact bodies",a,b);
+  await open({...both,lockedMeshIds:[a]});await frame();await clickB();
+  await p.keyboard.press("Backspace");await wait();
+  assert.match(await p.locator(".command-bar__log-text").last().textContent(),/removed 1 exact solid/);
+  const locked=await save();
+  same(locked,single);assert.deepEqual(locked.lockedMeshIds,[a]);
+  await run("Unlock");await run("SelAll");await run("Delete");await empty();
+  await run("Undo");same(await save(),single);
+  // Locking a layer clears the whole-object pick. Delete must neither
+  // choose the last body nor insert a history step before Undo of the lock.
+  await p.locator("aside").getByRole("button",{name:"Layers",exact:true}).press("Enter");
+  await p.getByRole("button",{name:"Lock layer Default",exact:true}).press("Enter");
+  assert.match(await run("Delete"),/whole exact solids/);
+  const protectedDoc=await save();
+  same(protectedDoc,single);assert.deepEqual(protectedDoc.lockedMeshIds,[a]);
+  await run("Undo");
+  const unlocked=await save();
+  same(unlocked,single);assert.deepEqual(unlocked.lockedMeshIds??[],[]);
+  console.log("PASS independent exact bodies and deletion",a,b);
 };

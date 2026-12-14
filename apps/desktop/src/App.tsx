@@ -7,6 +7,7 @@ import { copiedBlockPatch } from "./app/blockCopy";
 import { stageSeparateInsert } from "./app/memberInsert";
 import { stageBlockAppearance } from "./app/blockAppearance";
 import { stageBlockMoves } from "./app/blockMove";
+import { stageExactDelete } from "./app/rhino/exactDelete";
 import { exactTargets, replaceExactMesh } from "./app/rhino/exactTargets";
 import { captureCadSelection, sameCadSelection } from "./app/captureCadSelection";
 import { blockObjectAxis } from "./viewport/blockObjectAxis";
@@ -4713,10 +4714,6 @@ export default function App() {
     async (parsed: ParsedCommand): Promise<void> => {
       const spec: RhinoCommandSpec = parsed.spec;
       const name = spec.name;
-      if (exactRegistry.current && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show)$/i.test(name)) {
-        log("error","Exact solids: use ExactResize on a picked face; mesh commands disabled.");
-        return;
-      }
       // Read live document references only for commands that replace mesh inputs.
       // Selection-only compatibility commands bypass commit (no Undo).
       // Invalidate the component owner synchronously, even on empty selection.
@@ -4748,6 +4745,26 @@ export default function App() {
         groups:groupsRef.current, instances:blockInstancesRef.current,
         history:historyLinksRef.current, previews:resultRef.current?.meshes ?? [],
       });
+      // Exact deletions must never fall through to mesh tombstones, face
+      // editing or the legacy light/annotation Delete paths.
+      if (exactRegistry.current && name==="Delete") {
+        const scope=readMeshScope();
+        const patch=stageExactDelete(exactRegistry.current,{
+          ...scope,mixed:scope.mixed || !!(sceneCurvesRef.current.length || chainRef.current ||
+            subDPostSelectRef.current || (blueprintFocusRef.current && selectedNodeId)),
+        });
+        if (!patch) {
+          log("error","Delete: select visible, unlocked whole exact solids only.");
+          return;
+        }
+        commit(patch);
+        log("result","Delete: removed "+scope.selectedMeshIds.length+" exact solid(s). Undo restores them.");
+        return;
+      }
+      if (exactRegistry.current && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show)$/i.test(name)) {
+        log("error","Exact solids: use ExactResize on a picked face; mesh commands disabled.");
+        return;
+      }
       const trim = name==="Trim" && selectedMeshIdsRef.current.length===1
         ? captureMeshTargets(readMeshScope()) : null;
       if (!/^(?:save|saveas)$/i.test(name)) softCreaseAbort.current?.abort();
@@ -10501,6 +10518,7 @@ export default function App() {
       cursorPos,
       doExport,
       rememberAnnotationPick,
+      selectedNodeId,
       handleExportCad,
       doRedo,
       doUndo,

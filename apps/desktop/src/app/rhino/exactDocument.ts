@@ -81,6 +81,15 @@ export class ExactDocumentRegistry {
     return new ExactDocumentRegistry(new Map(this.#owners).set(owner.shellId,own(owner)));
   }
 
+  without(ids: ReadonlySet<string>): ExactDocumentRegistry | null {
+    if (!ids.size) throw Error("No exact shells selected.");
+    const next = new Map(this.#owners);
+    for (const id of ids) {
+      if (!next.delete(id)) throw Error("Missing exact shell.");
+    }
+    return next.size ? new ExactDocumentRegistry(next) : null;
+  }
+
   withReplaced(id: string, owner: ExactOwner) {
     const previous = this.get(id);
     if (!previous || id !== owner.shellId || previous.archive.version !== owner.archive.version)
