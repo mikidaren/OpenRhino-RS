@@ -1,3 +1,5 @@
+import { matchesSplit, type SplitRequest, type SplitReply } from "./canonicalSplit";
+export type { SplitIdentity, SplitReply, SplitRequest } from "./canonicalSplit";
 import { invoke } from "@tauri-apps/api/core";
 import type { TriMeshData } from "../types/blueprint";
 import { isTauriRuntime } from "./bridge";
@@ -56,15 +58,14 @@ function expected(req: CanonicalRequest): [string, CanonicalPlane] {
 }
 
 // Transport correlation only. Rust validates topology and generates the derived mesh.
-function matches(req: CanonicalRequest, reply: Extract<CanonicalReply, { ok: true }>) {
-  const [id, frame] = expected(req);
+function matches([id,frame]: [string,CanonicalPlane], reply: Extract<CanonicalReply, { ok: true }>, delta?: Point) {
   const { body, localTopology: topo, localMesh: mesh, triangleFaceIds: ids } = reply;
   const axes = ["origin", "x_axis", "y_axis", "normal"] as const;
   const xyz = ["x","y","z"] as const;
   if (!axes.every(k => xyz.every((v, i) => {
     const n = frame[k][v];
     return Number.isFinite(n) && body.placement[k][v] ===
-      (req.op === "translate" && k === "origin" ? n + req.delta[i] : n);
+      (delta && k === "origin" ? n + delta[i] : n);
   }))) return false;
   if (!id || body.format !== "tomo.brep/1" || body.shell.id !== id || topo.shellId !== id ||
       mesh.id !== id || topo.topFaceId !== body.shell.topFace || !Number.isFinite(topo.volume) ||
@@ -77,8 +78,10 @@ function matches(req: CanonicalRequest, reply: Extract<CanonicalReply, { ok: tru
         Array.isArray(l.edgeIds) && Array.isArray(l.corners) && l.edgeIds.length === l.corners.length));
 }
 
-export async function runCanonical(request: CanonicalRequest): Promise<CanonicalReply> {
-  const fail = (error: string): CanonicalReply => ({ protocolVersion: 1, unit: "m", ok: false, error });
+export function runCanonical(request: SplitRequest): Promise<SplitReply>;
+export function runCanonical(request: CanonicalRequest): Promise<CanonicalReply>;
+export async function runCanonical(request: CanonicalRequest | SplitRequest): Promise<CanonicalReply | SplitReply> {
+  const fail = (error: string): Extract<CanonicalReply, { ok: false }> => ({ protocolVersion: 1, unit: "m", ok: false, error });
   if (!isCanonicalKernelEnabled()) return fail("kernelUnavailable");
   let input: string;
   try {
@@ -91,10 +94,15 @@ export async function runCanonical(request: CanonicalRequest): Promise<Canonical
   } catch { return fail("kernelUnavailable"); }
   if (typeof raw !== "string") return fail("kernelUnavailable");
   try {
-    const reply: CanonicalReply = JSON.parse(raw);
+    const reply = JSON.parse(raw);
     if (reply.protocolVersion === 1 && reply.unit === "m") {
       if (reply.ok === false && typeof reply.error === "string") return fail(reply.error);
-      if (reply.ok === true && matches(JSON.parse(input), reply)) return reply;
+      if (reply.ok === true) {
+        const sent: CanonicalRequest | SplitRequest = JSON.parse(input);
+        if (sent.op === "splitThickness") {
+          if (matchesSplit(sent,reply,matches)) return reply;
+        } else if (matches(expected(sent), reply, sent.op === "translate" ? sent.delta : undefined)) return reply;
+      }
     }
   } catch { /* malformed or stale endpoint */ }
   return fail("invalidKernelReply");
