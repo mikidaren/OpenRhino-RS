@@ -544,7 +544,15 @@ export function buildSceneCurve(args: {
   const { model, curve, curveIndex: ci, isLockedCurve, isSelectedCurve } = args;
   if (!curve.points || curve.points.length < 2) return null;
   const curveId = curve.id || "curve_" + ci;
-  const pts = curve.points.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+  // Rendering and marquee consume object-local coordinates; snap and export
+  // still read the original world-space CurveData.
+  const points = curve.points.map((p): [number, number, number] => [p.x, p.y, p.z]);
+  const anchor = curve.kind === "Line" && !curve.closed && points.length === 2 && !curve.bakeSource
+    ? surveyAnchor({ positions: points, edges: [] }) : undefined;
+  if (anchor) for (const p of points) {
+    p[0] -= anchor[0]; p[1] -= anchor[1]; p[2] -= anchor[2];
+  }
+  const pts = points.map(p => new THREE.Vector3(...p));
   const geo = new THREE.BufferGeometry().setFromPoints(pts);
   geo.computeBoundingBox();
   const originalColor = isLockedCurve ? 0x64748b : ci % 2 === 0 ? CYAN : AMBER;
@@ -555,6 +563,7 @@ export function buildSceneCurve(args: {
   });
   const line =
     curve.closed && pts.length > 2 ? new THREE.LineLoop(geo, mat) : new THREE.Line(geo, mat);
+  if (anchor) line.position.fromArray(anchor);
   line.name = `curve_${ci}_${curve.kind}`;
   line.userData.curveId = curve.id || "curve_" + ci;
   line.userData.curveIndex = ci;
@@ -571,7 +580,7 @@ export function buildSceneCurve(args: {
     id: curveId,
     object: line,
     setSelected,
-    points: curve.points.map((p): [number, number, number] => [p.x, p.y, p.z]),
+    points,
     box: geo.boundingBox ? geo.boundingBox.clone() : new THREE.Box3().setFromPoints(pts),
     closed: curve.closed,
   };

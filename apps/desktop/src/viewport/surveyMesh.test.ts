@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import * as T from "three";
 import { extrudeCurveLocal } from "../core/geometry/localOps";
 import { surveyAnchor } from "./surveyMesh";
-import { buildSceneMesh } from "./materials";
+import { buildSceneCurve, buildSceneMesh } from "./materials";
 import { applySceneLodAndCulling, QUALITY_PRESETS } from "./graphicsQuality";
 import { computeMarqueeMeshSelection } from "./marqueeSelect";
 import { applyGumballDeltaToOriginals, buildGumballSnapshot, buildGumballTransformDelta } from "./gumball";
@@ -96,4 +96,18 @@ it("restores world-space pivot and edges when a rotation preview is reversed", (
   expect(restored.min.x).toBe(x);
   expect(restored.max.x).toBe(x+d);
   expect(mesh.positions[0][0]).toBe(x);
+});
+
+it("keeps millimetre LINE endpoints local without shifting the authored points or the pick", () => {
+  const curve = {kind:"Line" as const, id:"a", closed:false,
+    points:[40000,40000.001].map(x=>({x,y:0,z:0}))};
+  const saved = structuredClone(curve);
+  const rec = buildSceneCurve({model:new T.Group(),curve,curveIndex:0,isLockedCurve:false,isSelectedCurve:false})!;
+  rec.object.updateMatrixWorld(true);
+  expect(rec.box.max.x-rec.box.min.x).toBeCloseTo(.001,8);
+  expect(vec().fromArray(rec.points[1]).applyMatrix4(rec.object.matrixWorld).x).toBe(40000.001);
+  const ray = new T.Raycaster(new T.Vector3(40000.0009,0,1),new T.Vector3(0,0,-1));
+  ray.params.Line.threshold = .00001;
+  expect(ray.intersectObject(rec.object)[0]?.object.userData.curveId).toBe("a");
+  expect(curve).toEqual(saved);
 });

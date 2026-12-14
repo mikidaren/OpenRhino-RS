@@ -4,7 +4,7 @@ type Point = [number, number, number];
 
 // Compact meshes only. Beyond 16,384 m, adjacent Float32s can be almost
 // 2 mm apart. Within 1,024 m of a local origin the roundoff stays <0.1 mm.
-export function surveyAnchor(mesh: TriMeshData): Point | undefined {
+export function surveyAnchor(mesh: Pick<TriMeshData, "positions" | "edges">): Point | undefined {
   const first = mesh.positions[0];
   if (!first || Math.max(Math.abs(first[0]),Math.abs(first[1]),Math.abs(first[2])) < 16_384) return;
   // Integer translations only on axes where world packing actually loses detail.
