@@ -36,6 +36,7 @@ import {
   saveBimMode,
   saveRhinoOptions,
 } from "../rhino/arch";
+import { setWallCutEnabled, useWallCutPreference } from "../rhino/wallCutPreference";
 import { formatRhinoAliasText, parseRhinoAliasText } from "../rhino/options";
 import type { RhinoOptionsState, RhinoUnitSystem } from "../types/blueprint";
 import { t } from "../i18n/index";
@@ -455,6 +456,8 @@ export default function RhinoOptionsModal({
   const [section, setSection] = useState<SectionId>(() => normalizeSection(initialSection));
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [modePreview, setModePreview] = useState("rendered");
+  const cutPreference = useWallCutPreference();
+  const cutLabel = lang === "zh-CN" ? "操作轴切割（试验）" : "Gumball Cut (experimental)";
   const [bimMode, setBimMode] = useState<boolean>(() => loadBimMode());
   const [newAlias, setNewAlias] = useState("");
   const [newMacro, setNewMacro] = useState("");
@@ -1033,6 +1036,14 @@ export default function RhinoOptionsModal({
         onChange={(v) => patchAids({ osnapRadiusPx: Math.round(v) })} />
       <SliderRow label={tr("options.modeling.gumballSize", "Gumball size")} value={options.modelingAids.gumballSize} min={0.5} max={3} step={0.1}
         onChange={(v) => patchAids({ gumballSize: v })} digits={1} />
+      <Row label={cutLabel}>
+        <Toggle label={cutLabel} checked={cutPreference.enabled} onChange={(enabled) => {
+          if (!setWallCutEnabled(enabled)) setFeedback(lang === "zh-CN" ? "无法保存切割设置。" : "Cannot save Cut preference.");
+        }} />
+      </Row>
+      <p style={S.hint}>{lang === "zh-CN"
+        ? "本机立即生效。单透视图、世界操作轴：选中网格直墙面上的矩形轮廓，向内拖穿一面墙后确认。暂不支持双向切割。"
+        : "Applies immediately on this device. Single Perspective, World Gumball: select a rectangle on a flat mesh wall, drag inward through one wall, then confirm. No two-sided cut."}</p>
       <Row label={tr("options.modeling.pushPullMode", "Default PushPull mode")}>
         <select value={options.modelingAids.pushPullMode}
           onChange={(e) => patchAids({ pushPullMode: e.target.value as RhinoOptionsState["modelingAids"]["pushPullMode"] })}
