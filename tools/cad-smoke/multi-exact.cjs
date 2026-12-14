@@ -75,6 +75,47 @@ module.exports=async function multi({p,run,save,open,canvas,wait,cmd,assert}) {
     await p.mouse.click(c.x+c.width/2+(15.25-8.5)*scale,c.y+c.height/2-(.2-1.25)*scale);
     await wait();
   };
+  if(process.env.MOVE_ONLY==="1") {
+    await run("SelAll");
+    assert.match(await run("ExactMove 1 0 0"),/whole placed/);
+    await run("SelNone");await clickB();
+    await run("ExactMove 100000000 0 0 Preview");
+    await panel.waitFor({timeout:5000});
+    const anchor=await p.evaluate(id=>{
+      let x;
+      for(const scene of window.exactScenes)scene.traverseVisible(o=>{
+        if(o.isMesh&&o.userData.meshId===id)x=o.position.x;
+      });
+      return x;
+    },b);
+    assert.equal(anchor,100000015);
+    same(await save(),both);await cmd.press("Escape");same(await save(),both);
+    await run("ExactMove .25 -.125 1.5 Preview");
+    await panel.waitFor({timeout:5000});
+    assert.match(await panel.innerText(),/24 m³/);
+    same(await save(),both);await confirm();
+    const moved=await save();
+    assert.deepEqual(pair(moved,a),pair(both,a));
+    const expected=structuredClone(body(both,b));
+    expected.body.placement.origin=[15.25,-.125,1.5];
+    assert.deepEqual(body(moved,b),expected);
+    await run("Undo");same(await save(),both);
+    await open(moved);same(await save(),moved);await frame();
+    await preview(b,.2,3);await cmd.press("Escape");
+    assert.match(await run("ExactMove 1 0 0"),/whole placed/);
+    await run("SelNone");await clickB();
+    await p.evaluate(()=>window.holdResize=true);
+    await run("ExactMove 1 0 0");await p.waitForFunction(()=>!!window.releaseResize);
+    await run("SelNone");await p.evaluate(()=>window.releaseResize());await wait(500);
+    same(await save(),moved);
+    for(const key of ["lockedMeshIds","hiddenMeshIds"]){
+      await open({...moved,[key]:[b]});await run("SelAll");
+      assert.match(await run("ExactMove 1 0 0"),/whole placed|Unlock/);
+      same(await save(),moved);
+    }
+    console.log("PASS exact world move: neighbour, far preview, Escape, Undo, reopen, face, late, locked, hidden");
+    return;
+  }
   await clickB();
   await p.keyboard.press("Delete");await wait();
   const survivor=await save();

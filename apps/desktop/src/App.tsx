@@ -2698,7 +2698,7 @@ export default function App() {
     [allMeshesNow, bakeTransformed, commit, log],
   );
 
-  const {panel:exactPanel, preview:exactPreview, active:exactPreviewActive,
+  const {panel:exactPanel, origins:previewOrigins, preview:exactPreview, active:exactPreviewActive,
     start:startExactRequest, cancel:exactPreviewCancel}=useExactPreview(lang==="zh-CN");
   const exactPreviewScene=useMemo(()=>exactPreview?.[0] ? replaceExactMesh(sceneMeshes,exactPreview[0]) : undefined,
     [sceneMeshes,exactPreview]);
@@ -10640,7 +10640,7 @@ export default function App() {
          handle project commands before catalog resolution. */
       const projectToken = commandToken.toLowerCase();
       if (!/^(?:save|saveas|saveproject|saveacopy)$/.test(projectToken)) exactPreviewCancel();
-      if (projectToken==="exactbox" || projectToken==="exactresize" || projectToken==="exactextrude") {
+      if (projectToken==="exactbox" || projectToken==="exactmove" || projectToken==="exactresize" || projectToken==="exactextrude") {
         const extrude=projectToken==="exactextrude";
         const hole=extrude && /\s+hole$/i.test(text);
         const profiles=extrude ? sceneCurvesRef.current.slice(0,hole?2:1) : [];
@@ -10649,9 +10649,10 @@ export default function App() {
         const registry=exactRegistry.current, sources=sceneMeshesRef.current;
         const face=subObjectRef.current, pick=pickedFace.current;
         const resize=projectToken==="exactresize";
-        const targets=exactTargets(registry,sources,resize ? face?.meshId : undefined);
+        const move=projectToken==="exactmove", selection=selectedMeshIdsRef.current;
+        const targets=exactTargets(registry,sources,move ? selection[0] : resize ? face?.meshId : undefined);
         const owner=targets.owner ?? null;
-        const preview=projectToken==="exactresize" && /\s+preview$/i.test(text);
+        const preview=(move || resize) && /\s+preview$/i.test(text);
         const mode=rhinoOptionsRef.current.modelingAids.pushPullMode;
         const layer=targets.source?.layer ?? profiles[0]?.layer ?? activeLayerRef.current;
         const profileCurrent=()=>!owner && profiles.length===(hole?2:1) &&
@@ -10661,6 +10662,13 @@ export default function App() {
             curveSelection.includes(curve.id) && !hiddenCurveIdsRef.current.includes(curve.id) &&
             !lockedCurveIdsRef.current.includes(curve.id)) &&
           !resultRef.current?.curves.length && !referenceImagesRef.current.length && !annotationsRef.current.length && !sceneLightsRef.current.length;
+        const moveCurrent=()=>owner?.archive.version===2 && selection.length===1 &&
+          selection===selectedMeshIdsRef.current && selection[0]===owner.shellId &&
+          !selectedCurveIdsRef.current.length && !subObjectRef.current && !nativeSubDSelectionRef.current.length &&
+          !selectedLightIdRef.current && !selectedAnnotationIdRef.current && !selectedClippingSectionIdRef.current &&
+          !chainRef.current && !subDPostSelectRef.current && !blueprintFocusRef.current &&
+          !deletedMeshIdsRef.current.includes(owner.shellId) && !lockedMeshIdsRef.current.includes(owner.shellId) &&
+          !hiddenMeshIdsRef.current.includes(owner.shellId);
         const current=()=>session===documentHistory.session && revision===documentHistory.revision &&
           mode===rhinoOptionsRef.current.modelingAids.pushPullMode &&
           registry===exactRegistry.current && sources===sceneMeshesRef.current && targets.eligible &&
@@ -10670,7 +10678,7 @@ export default function App() {
           !subdCagesRef.current.size && !historyLinksRef.current.size &&
           !resultRef.current?.meshes.length &&
           layersRef.current.some(l=>l.name===layer && !l.layerLocked && !l.layerHidden) &&
-          (resize ? !!owner && pick===pickedFace.current && !!pick?.current() :
+          (move ? moveCurrent() : resize ? !!owner && pick===pickedFace.current && !!pick?.current() :
             (!registry || (!extrude && registry.size===1)) && (profiles[0]?.layer ?? activeLayerRef.current)===layer &&
             !selectedMeshIdsRef.current.length && (extrude || !selectedCurveIdsRef.current.length));
         // Validate registry and archive limits before offering Confirm.
@@ -10682,9 +10690,9 @@ export default function App() {
           if(extrude) lastCurveRef.current=null;
           log("result",result.message);
         };
-        const pending=startExactRequest(current,publish,preview ? "preview" : "direct");
+        const pending=startExactRequest(current,publish,preview ? "preview" : "direct",move ? "ExactMove" : "ExactResize");
         try {
-          if (registry && !resize && (registry.size!==1 || projectToken!=="exactbox" || !/\sOrigin=/i.test(text)))
+          if (registry && !move && !resize && (registry.size!==1 || projectToken!=="exactbox" || !/\sOrigin=/i.test(text)))
             throw Error("Only a second placed box is supported: ExactBox 4 3 2 Origin=15,0,0 Yaw=0");
           if(owner && (lockedMeshIdsRef.current.includes(owner.shellId) ||
              hiddenMeshIdsRef.current.includes(owner.shellId)))
@@ -10693,7 +10701,7 @@ export default function App() {
           const command=preview ? text.replace(/\s+preview$/i,"") : text;
           const result=await exactCommand(command,layer!,uid("body"),owner,face,pending.live,profiles);
           prepared=targets.stage(result);
-          pending.ready(result);
+          pending.ready(result,move ? prepared.exactRegistry.origins : undefined);
         } catch(error) {
           if(!pending.dismiss()) return;
           log("error",commandToken+": "+(error instanceof Error ? error.message : String(error))); }
@@ -12587,7 +12595,7 @@ export default function App() {
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <Viewport3D
               result={result}
-              exactOrigins={exactRegistry.current?.origins}
+              exactOrigins={previewOrigins ?? exactRegistry.current?.origins}
               standaloneScene={!groupEditCtx && !groups.length && !blockInstancesRef.current.length &&
                 !blockObjectMapRef.current.size && !historyLinksRef.current.size && !subdCagesRef.current.size
                 ? sceneMeshes : undefined}

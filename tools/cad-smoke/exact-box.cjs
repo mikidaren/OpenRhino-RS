@@ -27,7 +27,7 @@ const { chromium } = require("playwright-core"), fs = require('fs'), assert = re
                 const post = Worker.prototype.postMessage;
                 Worker.prototype.postMessage = function (data, ...rest) {
                     if (data?.input?.includes("resizeFace")) window.resizeRequests++;
-                    if (window.holdResize && data?.input?.includes("resizeFace")) {
+                    if (window.holdResize && (data?.input?.includes("resizeFace") || data?.input?.includes('"translate"'))) {
                         window.releaseResize = () => post.call(this, data, ...rest);
                         return;
                     }
@@ -55,7 +55,7 @@ const { chromium } = require("playwright-core"), fs = require('fs'), assert = re
                 await p.close();
                 return;
             }
-            if(!disabled && process.env.MULTI_ONLY==="1") {
+            if(!disabled && (process.env.MULTI_ONLY==="1" || process.env.MOVE_ONLY==="1")) {
                 await require("./multi-exact.cjs")({p,run,save,open,canvas,wait,cmd,assert});
                 assert.deepEqual(errors,[]);
                 await p.close();
