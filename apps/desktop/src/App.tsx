@@ -1,3 +1,4 @@
+import { drawingInputNotice } from "./ai/drawingIntent";
 import { MAX_ELEVATION_MESHES } from "./ai/selectedElevation";
 import { setLayerMask, trimLayerOwners } from "./app/layerMasks";
 import { selectedRenderMeshes } from "./app/selectedRender";
@@ -9733,11 +9734,12 @@ export default function App() {
           rhinoAISignalSeqRef.current += 1;
           setRhinoAISignal({ seq: rhinoAISignalSeqRef.current, prompt: promptText });
           setRhinoAIOpen(true);
+          const drawingNotice = drawingInputNotice(promptText, rhinoOptionsRef.current.appearance.language === "zh-CN");
           log(
-            "result",
-            promptText
+            drawingNotice ? "info" : "result",
+            drawingNotice ?? (promptText
               ? `RhinoAI: panel opened — script generated for “${promptText}” (press Run in the panel).`
-              : "RhinoAI: assistant panel opened — describe CAD in words, then Run.",
+              : "RhinoAI: assistant panel opened — describe CAD in words, then Run."),
           );
           return;
         }

@@ -1,3 +1,4 @@
+import { drawingInputNotice } from "../ai/drawingIntent";
 import { reviewLines, reviewSources } from "../ai/reviewReading";
 import { measurementHint, selectionElevation } from "../ai/selectedElevation";
 import type { CurveData, TriMeshData } from "../types/blueprint";
@@ -265,6 +266,7 @@ function generateLegacyRhinoAIScript(prompt: string): string[] {
 export function generateRhinoAIScript(prompt: string): string[] {
   if (asksToMove(prompt)) return [];
   const plan = planTomoAiLocal(prompt, BUILTIN_TOMO_SKILLS);
+  if (plan.needsDrawingInput) return [];
   return plan.commands.length > 0 ? plan.commands : generateLegacyRhinoAIScript(prompt);
 }
 
@@ -815,7 +817,8 @@ export function RhinoAIPanel({
       setScript(generateRhinoAIScript(promptSignal.prompt));
       setPlanSummary(null);
       setPlanNotes([]);
-      setStatus(asksToMove(promptSignal.prompt) ? moveHelpFor(promptSignal.prompt) : zh ? "已按指令生成脚本 — 点击 Run 执行。" : "Script generated from command — press Run to execute.");
+      setStatus(drawingInputNotice(promptSignal.prompt, zh) ??
+        (asksToMove(promptSignal.prompt) ? moveHelpFor(promptSignal.prompt) : zh ? "已按指令生成脚本 — 点击 Run 执行。" : "Script generated from command — press Run to execute."));
     }
     // Surface the generated preview for a new AI command invocation.
     setActiveTab("plan");
@@ -908,6 +911,12 @@ export function RhinoAIPanel({
   /** BYOK plan generation with local fallback + diagnostics. */
   const generatePlan = async () => {
     if (loadingPlan || !prompt.trim()) return;
+    const notice = drawingInputNotice(prompt, zh);
+    if (notice) {
+      clearPlan();
+      setStatus(notice);
+      return;
+    }
     if (config.provider === "local" && prepareMove && asksToMove(prompt)) {
       previewMove(prompt);
       return;
