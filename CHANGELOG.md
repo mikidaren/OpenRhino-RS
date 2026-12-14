@@ -1,5 +1,28 @@
 # 更新日志
 
+## 2026-12-14 · 已合入主线，未单独发版
+
+- 推拉预览与提交统一：已验证的 Box 和直拉伸端面在拖动中显示实际的新壳，确认后提交同一个结果；原先预览可见但不生效的亚毫米位移现在可以提交。取消、换源或锁图层不改模型；成功只占一步撤销。原生 L 形体连续拉长、缩回保持同一拓扑。
+- 网格遮挡：构造网格随平面深度绘制，修复网格透过不透明地坪的主要原因。云端三帧合成样例的板内大采样区漏线像素从 44,940–46,023 降到 3–38；阴影和透明板对照未变，不代表所有显卡和角度都没有闪点。
+- 选面与推拉：Ctrl+Shift 点面只选子对象；Gumball 覆盖点位也不抢选面。Esc 清除子对象选择。Box 内推会缩短实体而不是保留原墙；已验证的原生直拉伸体完整水平端面也适用。推穿对面或确认新墙会与旧墙整圈重叠时拒绝，不改模型、不占撤销。
+- 建筑几何：L/U 形平面轮廓拉伸保留凹口并封底、封顶；已验证的矩形墙可切出向下贯通、不带门槛的门洞，保持闭壳。覆盖两条水平主轴及精确的世界 Z 轴四分之一圈旋转，不代表任意网格布尔。
+- 大模型视口：给 1,008 件合成 3DM 选中一件再旋转，云端样例的每帧模型子件矩阵更新中位数从 2,016 次降到 0，绘制量与停转截图不变。实际拖动 Gumball 和撤销也已核对。这不是 Windows 实机帧率。
+- AI 与图块：本地预览支持已验证的多分件网格实例，且只修改确认的实例；换选会使旧确认失效。合成标准层验证了手工改一处、AI 再改同一实例、撤销、重开及 DXF 检查。不是任意块编辑或外部 CAD 的全面兼容验收。
+- CAD 读数：未知单位必须先选，不能自动当米。DXF 的文件测量值、覆盖文字和端点分开读取；开发者工具支持标准 UTF-8 DXF 和明确指定的旧版 GBK。原生 DWG、跨图自动识别及施工图一键建模仍未交付。
+- 一次提交：显式 BoxBatch mm 可把最多 16 个已给定的盒体一次写入、一次撤销。合成单层另验证了人工确认的尺寸、摆放与源图版本生成一个体块候选；图纸变更或证据冲突即拒绝，不调用模型，也不写入场景。普通 AI Run 尚不具备同等保证。
+
+[推拉事务 #354](https://github.com/mikidaren/OpenRhino-RS/pull/354) · [网格遮挡 #355](https://github.com/mikidaren/OpenRhino-RS/pull/355) · [推拉 #347](https://github.com/mikidaren/OpenRhino-RS/pull/347) · [直拉伸体 #350](https://github.com/mikidaren/OpenRhino-RS/pull/350) · [重墙防错 #353](https://github.com/mikidaren/OpenRhino-RS/pull/353) · [视口 #351](https://github.com/mikidaren/OpenRhino-RS/pull/351) · [图块 #329](https://github.com/mikidaren/OpenRhino-RS/pull/329) · [尺寸 #349](https://github.com/mikidaren/OpenRhino-RS/pull/349) · [候选 #352](https://github.com/mikidaren/OpenRhino-RS/pull/352)
+
+## 2026-12-13 · 工作台与 Rhino 式操作摘要
+
+- 命令行：Scale1D 依次指定基点、参考点、目标点，第三点决定拉伸结果。命令框英文输入已做云端键盘回放；未把云端模拟当成 Windows 中文输入法的实机验收。
+- SubD：按控制笼选边、选面，支持边环、面环、移动或缩放组件；增加受限放样、桥接和填面。控制点匹配不等于曲率连续，相关命令以实际受支持范围为准。
+- 底图工作流：PNG/JPEG 可作可定标、可锁定的正交参照。哈尔滨大剧院用于验证编辑流程和能力缺口，不作为成品案例或 1:1 还原发布。
+- 工作台整理：常用视图工具、项目和建模入口便于查找；按需加载部分面板与 CAD 路径，减少启动时执行的内容，功能入口保留。
+
+[Scale1D #22](https://github.com/mikidaren/OpenRhino-RS/pull/22) · [SubD 放样 #23](https://github.com/mikidaren/OpenRhino-RS/pull/23) · [桥接 #32](https://github.com/mikidaren/OpenRhino-RS/pull/32) · [面环 #39](https://github.com/mikidaren/OpenRhino-RS/pull/39)
+
+
 ## 主线开发中
 
 - **几何一致性**：CLI 与 Rust CAD 读取共用水平 DXF 圆弧规则。Web 独立网格的测绘坐标显示使用局部缓冲；Rust 挤出和放样用局部坐标计算方向，不能可靠写入旧场景的受支持挤出先拒绝。蓝图 `nurbs.loft` 可选 `polyline4_v1` 对齐受限四截面；旧图不改，Web 不输出 B-Rep。
