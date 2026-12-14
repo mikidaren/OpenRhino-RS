@@ -1259,7 +1259,14 @@ export function buildDraftingGroup(
           const area = polygonArea2D(pts2);
           const centroid = ann.boundary.reduce((s, p) => add(s, p), v3(0, 0, 0));
           const c = mul(centroid, 1 / ann.boundary.length);
-          b.text(c, `A=${fmt(area, 2)}`, textH, selected);
+          // DimArea stores only the XY bounding rectangle. Imported polygons
+          // can have other shapes: label those as projected, not box area.
+          const ring=ann.boundary;
+          const box=ring.length===4 && ring.every((p,i)=>{
+            const next=ring[(i+1)%4]!;
+            return p.z===next.z && (i%2===0 ? p.y===next.y : p.x===next.x);
+          });
+          b.text(c, `${box ? "BBox XY" : "Projected"} A=${fmt(area, 2)}`, textH, selected);
         }
         break;
       }
@@ -1276,7 +1283,7 @@ export function buildDraftingGroup(
             max.x = Math.max(max.x, p.x); max.y = Math.max(max.y, p.y); max.z = Math.max(max.z, p.z);
           }
           const vol = Math.abs((max.x - min.x) * (max.y - min.y) * (max.z - min.z));
-          b.text(mul(add(min, max), 0.5), `V=${fmt(vol, 3)}`, textH, selected);
+          b.text(mul(add(min, max), 0.5), `BBox V=${fmt(vol, 3)}`, textH, selected);
         } else if (ann.boundary.length >= 3) {
           b.polyline(ann.boundary, true);
         }
