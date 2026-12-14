@@ -1,0 +1,98 @@
+import {expect,it,vi} from "vitest";
+import {makeBox} from "../core/geometry/meshBuilders";
+import {DocumentStore} from "./documentStore";
+import {createOpenGate} from "./projectOpen";
+import {ExactDocumentRegistry} from "./rhino/exactDocument";
+import type {ExactOwner} from "./rhino/prismArchive";
+
+// Identity fixtures only. The production smoke exercises Rust geometry.
+const mesh=(id:string,z=1)=>({...makeBox(2,3,z,{x:0,y:0,z:z/2}),id,layer:"Default"});
+const owner=(shellId:string,z=1):ExactOwner=>({shellId,volume:6*z,triangleFaceIds:Array(12).fill(shellId+"/face/z+"),
+  archive:{version:1,unit:"m",body:{shellId,solid:{opaque:z}}}});
+const pair=()=>({exactRegistry:ExactDocumentRegistry.from([owner("a"),owner("b")]),
+  sceneMeshes:[mesh("b"),mesh("a")],sceneCurves:[]});
+const read=()=>0, noop=()=>{};
+
+it("publishes each registry/cache pair with one revision, including synchronous history travel",()=>{
+  const store=new DocumentStore<number>();
+  const {sceneMeshesRef,exactRegistry}=store.refs;
+  const observed:number[]=[];
+  const off=store.subscribe(()=>{
+    observed.push(store.revision);
+    expect(exactRegistry.current).toBe(store.getSnapshot().exactRegistry);
+    expect(sceneMeshesRef.current).toBe(store.getSnapshot().sceneMeshes);
+    expect(exactRegistry.current?.size).toBe(sceneMeshesRef.current.length);
+  });
+  const a=pair(), b=a.sceneMeshes[0]!;
+  store.commit(a,read,noop,"replace");
+  const before=store.getSnapshot();
+  const changed=a.exactRegistry.withReplaced("a",owner("a",2));
+  store.commit({exactRegistry:changed,sceneMeshes:[b,mesh("a",2)]},read,noop);
+  const after=store.getSnapshot();
+  expect(Object.isFrozen(after.sceneMeshes[1]!.positions[0])).toBe(true);
+  expect(after.sceneMeshes[0]).toBe(b);
+  expect(after.exactRegistry?.get("b")).toBe(before.exactRegistry?.get("b"));
+  store.undo(read,noop);
+  expect(store.getSnapshot()).toBe(before);
+  store.redo(read,noop);
+  expect(store.getSnapshot()).toBe(after);
+  off();
+  expect(observed).toEqual([1,2,3,4]);
+});
+
+it("rejects cache-only writes, orphaned or duplicate members, stale cache, demotion and failed publication",()=>{
+  const store=new DocumentStore<number>(), a=pair(), publish=vi.fn();
+  store.commit(a,read,noop);
+  const before=store.getSnapshot(), {revision,marker}=store;
+  expect(store.updateLegacy({sceneMeshes:[]},read)).toBe(false);
+  expect(store.commit({sceneMeshes:[]},read,publish)).toBe(false);
+  const changed=a.exactRegistry.withReplaced("a",owner("a",2));
+  for(const invalid of [
+    {exactRegistry:changed},{...a,exactRegistry:changed},{...a,exactRegistry:null},
+    {...a,sceneMeshes:[mesh("a")]},{...a,sceneMeshes:[mesh("b"),mesh("b")]},
+    {...a,sceneMeshes:[mesh("other"),mesh("a")]},{...a,sceneMeshes:[mesh("b"),mesh("a",2)]},
+  ]) expect(()=>store.commit(invalid,read,publish)).toThrow();
+  expect(publish).not.toHaveBeenCalled();
+  const fail=()=>{throw Error("blocked");};
+  expect(()=>store.commit({exactRegistry:null,sceneMeshes:[]},read,fail)).toThrow("blocked");
+  expect(()=>store.undo(read,fail)).toThrow("blocked");
+  expect(store.getSnapshot()).toBe(before);
+  expect([store.revision,store.marker]).toEqual([revision,marker]);
+  expect(store.undo(read,noop)).toBe(true);
+  expect(store.getSnapshot().exactRegistry).toBeNull();
+});
+
+it("legacy live updates invalidate an Open without per-frame history; replace clears history and rotates session",()=>{
+  const store=new DocumentStore<number>(), graph={};
+  const begin=createOpenGate(()=>({session:store.session,revision:store.revision,graph}));
+  const session=store.session;
+  const original=JSON.parse(JSON.stringify(mesh("a"))); // persisted mesh, including JSON -0 normalization
+  store.commit({sceneMeshes:[original]},read,noop);
+  store.checkpoint(read);
+  const ticket=begin(), capture=vi.fn(read);
+  store.updateLegacy({sceneMeshes:[mesh("a",2)]},capture);
+  store.updateLegacy({sceneMeshes:[mesh("a",3)]},capture);
+  expect(capture).not.toHaveBeenCalled();
+  expect(ticket.unchanged()).toBe(false);
+  store.undo(read,noop);
+  expect(store.getSnapshot().sceneMeshes).toEqual([original]);
+  expect(store.getSnapshot().sceneMeshes[0]).not.toBe(original);
+  store.commit(pair(),read,noop,"replace");
+  expect(store.session).not.toBe(session);
+  expect(store.hasHistory).toBe(false);
+  expect(store.redo(read,noop)).toBe(false);
+});
+
+it("last delete returns to ordinary mode; undo restores authority, no transient patch keys enter history",()=>{
+  const store=new DocumentStore<number>();
+  const input={...pair(),runtimeLease:"not saved"};
+  store.commit(input,read,noop);
+  const before=store.getSnapshot();
+  store.commit({exactRegistry:null,sceneMeshes:[]},read,noop);
+  expect(store.getSnapshot().exactRegistry).toBeNull();
+  store.undo(read,noop);
+  expect(store.getSnapshot()).toBe(before);
+  expect(store.getSnapshot()).not.toHaveProperty("runtimeLease");
+  store.commit({lockedMeshIds:["a"]},read,noop);
+  expect(store.redo(read,noop)).toBe(false);
+});

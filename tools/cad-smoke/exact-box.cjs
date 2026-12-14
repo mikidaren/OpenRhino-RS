@@ -49,6 +49,27 @@ const { chromium } = require("playwright-core"), fs = require('fs'), assert = re
             await cmd.waitFor();
             await canvas.waitFor();
             const open = async (d) => { await p.locator('input[aria-label="Open OpenRhino project"]').setInputFiles({ name: "probe.openrhino.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(d)) }); await wait(1100); console.log(await logs()); };
+            if(!disabled && process.env.STORE_ONLY==="1") {
+                await run("Box 4 3 2");
+                const before=await save();
+                await run("SetMaterial r=220 g=20 b=40 Roughness=0.33");
+                const edited=await save();
+                assert.deepEqual(edited.meshes[0].color,[220,20,40]);
+                assert.equal(edited.archPropsMap[edited.meshes[0].id].customColor,"#dc1428");
+                await run("Undo");
+                const undo=await save();
+                console.log("material before/edit/undo", [before,edited,undo].map(d=>d.meshes[0]?.color));
+                assert.deepEqual(undo.meshes,before.meshes);
+                assert.deepEqual(undo.archPropsMap,before.archPropsMap);
+                await run("Redo");
+                const redo=await save();
+                assert.deepEqual(redo.meshes,edited.meshes);
+                assert.deepEqual(redo.archPropsMap,edited.archPropsMap);
+                assert.deepEqual(errors,[]);
+                console.log("PASS SetMaterial one document change incl. display + properties");
+                await p.close();
+                return;
+            }
             if(!disabled && process.env.DIRECT_ONLY==="1") {
                 await require("./direct-exact.cjs")({p,run,save,open,cmd,dims,assert});
                 assert.deepEqual(errors,[]);
