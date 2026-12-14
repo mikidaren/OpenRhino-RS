@@ -32,6 +32,13 @@ fn main() -> ExitCode {
     match run(&args) {
         Ok(value) => {
             if !is_mcp {
+                if wrote_exact_step(&value) {
+                    use std::io::Write;
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "STEP (nurbs_brep): wrote only stored NURBS solids and curves; mesh-only edits and sliced display meshes are not included."
+                    );
+                }
                 let text = serde_json::to_string_pretty(&value)
                     .unwrap_or_else(|_| format!("\"{}\"", value));
                 println!("{text}");
@@ -46,6 +53,19 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+// Report only completed CLI exports. Keep JSON errors and MCP output intact.
+// As in export_to, the file extension determines the actual writer.
+fn wrote_exact_step(summary: &Value) -> bool {
+    summary["step_mode"] == "nurbs_brep"
+        && summary["exports"].as_array().is_some_and(|exports| {
+            exports.iter().any(|item| {
+                item["path"].as_str().is_some_and(|path| {
+                    matches!(scene::extension(Path::new(path)).as_str(), "step" | "stp")
+                })
+            })
+        })
 }
 
 fn is_help(args: &[String]) -> bool {
@@ -78,6 +98,10 @@ fn help_text() -> &'static str {
        ArrayLinear count dx,dy,dz, Copy (Duplicate),\n\
        Move dx,dy,dz, Rotate deg, Scale factor, Mirror, PushPull tri dist,\n\
        Inset tri ratio, What, Clear\n\
+     \n\
+     STEP mode is automatic. With stored NURBS solids or curves, nurbs_brep writes\n\
+     only those records, not mesh-only edits or sliced display meshes. Otherwise\n\
+     faceted_mesh writes meshes and curves. Summary counts describe the document.\n\
      \n\
      `eval` also accepts inline blueprint JSON in place of a file path.\n\
      `eval --param` overrides slider values by node id/label, or any node\n\
