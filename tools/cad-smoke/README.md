@@ -68,3 +68,15 @@ blocked for exact bodies, and rejects delayed responses after Escape,
 selection change, and file replacement. Save and Undo/Redo prove export
 did not create document history. The independent OCCT readback checks
 the two downloaded synthetic solids, not native Rhino/Revit/AutoCAD.
+
+For an optional CPlane → STEP check on the same opt-in build, use an
+existing Python 3 environment with `cadquery-ocp`. This separate path
+reopens the single- and double-window walls before export. OCCT checks
+both through openings, material, net areas, volume and the two caps at
+(10, 7, 9) m and 200 mm along the world normal (0.8, −0.6, 0).
+
+```sh
+out=$(mktemp -d) &&
+CPLANE_ONLY=1 CPLANE_STEP_PROOF_DIR="$out" node tools/cad-smoke/exact-box.cjs PROOF_PORT &&
+python3 tools/kernel-smoke/step-proof.py --cplane "$out/1.stp" "$out/2.stp"
+```
