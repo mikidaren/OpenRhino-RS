@@ -1,3 +1,4 @@
+import { formatMeasurement, type MeasurementUnit } from "../core/measurement";
 import * as THREE from "three";
 import type { CurveData, TriMeshData, Vec3 } from "../types/blueprint";
 
@@ -79,7 +80,6 @@ function norm(a: Vec3): Vec3 {
 }
 const lerpVec = (a: Vec3, b: Vec3, t: number): Vec3 =>
   v3(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t);
-const fmt = (n: number): string => (Number.isFinite(n) ? n.toFixed(2) : "0.00");
 
 /** Iterate triangles of a mesh as vertex-index triples. */
 function meshTriangles(mesh: TriMeshData): [number, number, number][] {
@@ -1150,7 +1150,13 @@ export function buildDraftingGroup(
   annotations: DraftingAnnotation[],
   selectedAnnotationId?: string | null,
   own: Own = () => {},
+  units?: MeasurementUnit,
 ): THREE.Group {
+  // Only generated labels change units. Keep source coordinates, authored
+  // overrides and the legacy unitless renderer independent of display units.
+  const fmt = (n: number, power: 1 | 2 | 3 = 1) => units
+    ? formatMeasurement(n, power, units)
+    : Number.isFinite(n) ? n.toFixed(2) : "0.00";
   const root = new THREE.Group();
   root.name = "draftingGroup";
 
@@ -1253,7 +1259,7 @@ export function buildDraftingGroup(
           const area = polygonArea2D(pts2);
           const centroid = ann.boundary.reduce((s, p) => add(s, p), v3(0, 0, 0));
           const c = mul(centroid, 1 / ann.boundary.length);
-          b.text(c, `A=${fmt(area)}`, textH, selected);
+          b.text(c, `A=${fmt(area, 2)}`, textH, selected);
         }
         break;
       }
@@ -1270,7 +1276,7 @@ export function buildDraftingGroup(
             max.x = Math.max(max.x, p.x); max.y = Math.max(max.y, p.y); max.z = Math.max(max.z, p.z);
           }
           const vol = Math.abs((max.x - min.x) * (max.y - min.y) * (max.z - min.z));
-          b.text(mul(add(min, max), 0.5), `V=${fmt(vol)}`, textH, selected);
+          b.text(mul(add(min, max), 0.5), `V=${fmt(vol, 3)}`, textH, selected);
         } else if (ann.boundary.length >= 3) {
           b.polyline(ann.boundary, true);
         }

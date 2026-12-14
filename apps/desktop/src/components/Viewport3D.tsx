@@ -3025,8 +3025,8 @@ export default function Viewport3D({
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
-    return draftingLayer.replace(scene, annotations, selectedAnnotationId);
-  }, [annotations, selectedAnnotationId, draftingLayer]);
+    return draftingLayer.replace(scene, annotations, selectedAnnotationId, options?.units);
+  }, [annotations, selectedAnnotationId, draftingLayer, options?.units]);
 
   /* Osnap candidates: rebuilt whenever the scene geometry changes. */
   useEffect(() => {
