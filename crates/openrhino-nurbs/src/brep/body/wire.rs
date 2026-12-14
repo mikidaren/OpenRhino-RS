@@ -72,6 +72,15 @@ enum Command {
         face_id: String,
         distance: f64,
     },
+    // Both handles are explicit. The body is a candidate base, not an
+    // implicit target selected by face spelling, scene order or a mesh.
+    OpenRectThrough {
+        body: Value,
+        shell_id: String,
+        face_id: String,
+        local_min: [f64; 2],
+        local_max: [f64; 2],
+    },
     #[cfg(feature = "planar-step-proof")]
     ExportPlanarStep {
         body: Value,
@@ -305,6 +314,19 @@ fn execute(input: &str) -> Result<String, Failure> {
             face_id,
             distance,
         } => decode::<BrepBody>(input, body)?.resize_face(&face_id, distance)?,
+        Command::OpenRectThrough {
+            body,
+            shell_id,
+            face_id,
+            local_min,
+            local_max,
+        } => {
+            let base = decode::<BrepBody>(input, body)?;
+            if base.shell_id() != shell_id {
+                return Err(InvalidRequest);
+            }
+            base.open_rect_through(&face_id, local_min, local_max)?
+        }
         #[cfg(feature = "planar-step-proof")]
         Command::ExportPlanarStep { body } => {
             let body: BrepBody = decode(input, body)?;
