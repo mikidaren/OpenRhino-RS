@@ -10,10 +10,12 @@ type Pt2 = [number, number];
 
 export function signedArea2(pts: Pt2[]): number {
   let total = 0;
+  // Translate before multiplying to preserve winding at large survey coordinates.
+  const [x, y] = pts[0] ?? [0, 0];
   for (let i = 0; i < pts.length; i += 1) {
     const a = pts[i] as Pt2;
     const b = pts[(i + 1) % pts.length] as Pt2;
-    total += a[0] * b[1] - b[0] * a[1];
+    total += (a[0] - x) * (b[1] - y) - (b[0] - x) * (a[1] - y);
   }
   return total / 2;
 }

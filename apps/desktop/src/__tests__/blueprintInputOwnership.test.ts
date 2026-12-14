@@ -71,3 +71,19 @@ it("warns on each shadowed scalar wire but not execution links", () => {
   expect(warnings[1]!.message).toContain("ignored-2");
   for (const d of warnings) expect(d.message).toContain("box.width");
 });
+
+it("keeps the ignored viewport source in automatic preview when reopening duplicate wires", () => {
+  const source = graph([
+    node("event","event.on_build"), node("vp","output.viewport"),
+    node("A","solid.box"), node("B","solid.box"),
+  ],[
+    wire("run","event","exec","vp","exec"),
+    wire("first","A","geometry","vp","geometry"),
+    wire("ignored","B","geometry","vp","geometry"),
+  ]);
+  const result = evaluateGraphLocal(source);
+  expect(result.meshes.map(m => "previewSource" in m ? m.previewSource : undefined)).toEqual([
+    expect.objectContaining({nodeId:"A",via:{nodeId:"vp",portId:"geometry"}}),
+    expect.objectContaining({nodeId:"B",automaticCoral:true}),
+  ]);
+});
