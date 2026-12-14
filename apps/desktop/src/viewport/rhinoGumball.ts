@@ -64,6 +64,7 @@ export interface RhinoGumballOptions {
   size?: number;
   onDragStart?: (handle: RhinoGumballHandleInfo, ctrlDown: boolean) => void;
   onPreview?: (handle: RhinoGumballHandleInfo) => void;
+  onCancel?: () => boolean;
   onCommit?: (result: RhinoGumballDragResult) => void;
   /**
    * Click-without-drag (`pointerdown` → `pointerup` with
@@ -1007,13 +1008,18 @@ export class RhinoGumball {
     const drag = this.drag;
     if (!drag) return;
     if (e.pointerId !== drag.pointerId) return;
+    if (e.type === "pointercancel" && this.opts.onCancel?.()) return;
     const isClick =
       e.type === "pointerup" &&
       isGumballClickMovement(e.clientX - drag.startClientX, e.clientY - drag.startClientY);
     this.endDrag(isClick, e.clientX, e.clientY);
   };
 
-  private endDrag(isClick = false, clientX = 0, clientY = 0): void {
+  cancelDrag(): void {
+    this.endDrag(false, 0, 0, true);
+  }
+
+  private endDrag(isClick = false, clientX = 0, clientY = 0, cancel = false): void {
     const drag = this.drag;
     if (!drag) return;
     this.drag = null;
@@ -1023,6 +1029,12 @@ export class RhinoGumball {
     this.opts.domElement.style.cursor = "";
     this.hoverKey = "";
     this.setHover(null);
+    if (cancel) {
+      this.opts.pivot.position.copy(drag.startPos);
+      this.opts.pivot.quaternion.copy(drag.startQuat);
+      this.opts.pivot.scale.copy(drag.startScale);
+      return;
+    }
     /* Click-without-drag on a numeric-capable handle: restore the pivot
        exactly, skip the drag commit, and let the host open the inline
        numeric input against the preserved drag-start snapshot. */

@@ -67,6 +67,7 @@ export function selectionUpdater(records: readonly SelectionRecord[]) {
 export interface MeshRecord extends SelectionRecord {
   /** Ordinary authored edges only. Never a pick proxy or a selection overlay. */
   orbitEdge?: THREE.LineSegments;
+  displayEdge?: THREE.LineSegments;
   object: THREE.Mesh;
   /** Geometry bounds are local. Apply object.matrixWorld for scene coordinates. */
   box: THREE.Box3;
@@ -522,7 +523,7 @@ export function buildSceneMesh(args: {
   };
   if (args.isSelected) setSelected(true);
   return {
-    id: mesh.id, object: threeMesh, setSelected,
+    id: mesh.id, object: threeMesh, setSelected, displayEdge: edge,
     orbitEdge: args.standalone && displayMode === "shaded" && mesh.id && !mesh.bakeSource &&
       !anchor && !isLocked && !dimmed && !transparent && !preset && !args.uvMapping &&
       !vcols && !resolveHeatmapMeta(mesh) && mesh.edges?.length >= 2 ? edge : undefined,
