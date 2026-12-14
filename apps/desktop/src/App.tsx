@@ -168,7 +168,7 @@ import type { LayerStateEntry, SavedLayerState } from "./rhino/layerStates";
 /* Q-16B: type-only import (erased at build) — the runtime serializer is
    lazy-loaded via dynamic import() below so the entry chunk stays small. */
 import type { OpenRhinoCommentGroup, OpenRhinoProjectFile } from "./core/projectIO";
-import type { ReferenceImage } from "./core/referenceImage";
+import { firstVisibleReference, type ReferenceImage } from "./core/referenceImage";
 import { ReferenceImagesPanel } from "./components/ReferenceImagesPanel";
 /* Q-25B: the SubD runtime (Catmull-Clark engine + Rhino 7 suite re-exported
    via `./core/geometry/subd`) is lazy-loaded through the cached dynamic
@@ -4478,7 +4478,7 @@ export default function App() {
       cplaneRef.current = nextCplane;
       cplaneStackRef.current = { stack: [nextCplane], index: 0 };
       if (!p.meshes.length && !p.curves.length && p.referenceImages?.length) {
-        const image = p.referenceImages.find(ref => ref.visible);
+        const image = firstVisibleReference(p.referenceImages);
         if (image) focusReferenceInView(image);
       }
       const nextNamedViews = p.namedViews ?? [];

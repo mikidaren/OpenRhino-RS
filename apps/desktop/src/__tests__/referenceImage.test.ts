@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { deserializeOpenRhinoProject, serializeOpenRhinoProject } from "../core/projectIO";
 import {
-  inspectReferenceImageBytes, sanitizeReferenceImages, type ReferenceImage,
+  firstVisibleReference, inspectReferenceImageBytes, sanitizeReferenceImages, type ReferenceImage,
 } from "../core/referenceImage";
 
 // Genuine 2 × 3 RGB PNG with no metadata or external dependencies.
@@ -48,4 +48,14 @@ describe("reference-image document data", () => {
     new DataView(bytes.buffer).setUint32(16, 8193);
     expect(inspectReferenceImageBytes(bytes)).toBeNull();
   });
+});
+
+it("reopens on the first drawable reference rather than a transparent sheet on another plane", () => {
+  const transparent = { ...ref, visible: true, opacity: 0 };
+  const plan = { ...ref, id: "plan", plane: "top" as const, visible: true };
+  const saved = serializeOpenRhinoProject({ referenceImages: [transparent, plan] });
+  const opened = deserializeOpenRhinoProject(saved);
+  if (!opened.ok) throw new Error("Expected a valid project");
+  expect(firstVisibleReference(opened.project.referenceImages!)).toEqual(plan);
+  expect(firstVisibleReference([transparent, ref])).toBeUndefined();
 });
