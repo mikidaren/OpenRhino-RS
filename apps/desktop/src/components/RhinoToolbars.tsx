@@ -304,7 +304,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                 padding: "2px 7px", fontSize: 10.5, whiteSpace: "nowrap",
               }}
             >
-              <ActiveModeIcon size={12} />
+              <ActiveModeIcon size={16} />
               {activeModeSpec.command}
               <span aria-hidden="true" style={{ fontSize: 8, opacity: 0.7 }}>▾</span>
             </button>
@@ -344,7 +344,7 @@ export function RhinoTopToolbar(props: RhinoTopToolbarProps): JSX.Element {
                         color: active ? "#fff" : "#c3cedb",
                       }}
                     >
-                      <Icon size={11} />
+                      <Icon size={16} />
                       {command}
                     </button>
                   );

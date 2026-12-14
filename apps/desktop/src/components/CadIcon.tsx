@@ -26,6 +26,17 @@ const glyphs = {
   importFile: <path d="M3 15v5h18v-5M12 3v12m-5-5 5 5 5-5"/>,
   exportFile: <path d="M3 15v5h18v-5M12 15V3M7 8l5-5 5 5"/>,
   split: <path d="M3 6h8L7 18H3zM17 6h4v12h-8zM15 2l-1 3M10 19l-1 3"/>,
+  shaded: <><circle cx="12" cy="12" r="9"/><path fill="currentColor" stroke="none" d="M12 3a9 9 0 0 1 0 18c5-5 5-13 0-18z"/></>,
+  wireframe: <path d="M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 2v20M3 17l9-5 9 5"/>,
+  ghosted: <><path d="M8 8h13v13H8z" fill="currentColor" fillOpacity=".22"/><path d="M3 3h12v12H3z" strokeDasharray="5 3"/></>,
+  xray: <><path d="M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M2 12h20"/><circle cx="12" cy="12" r="5"/></>,
+  rendered: <><path d="M3 4h18v16H3zM3 17l7-8 6 7 2-2 3 3"/><circle cx="16.5" cy="8.5" r="2" fill="currentColor" stroke="none"/></>,
+  arctic: <path d="M12 2v20M3 7l18 10M3 17 21 7M9 4l3 3 3-3M9 20l3-3 3 3M4 11l3-2-1-4m12 14-1-4 3-2M4 13l3 2-1 4M18 5l-1 4 3 2"/>,
+  technical: <path d="M3 3v18h18zM8 14v2h2M3 9h2m-2 5h2m9 7v-2"/>,
+  pen: <><path d="M3 21l4-12 8-3 3 3-3 8zM15 6l3-3 3 3-3 3M3 21l7-7"/><circle cx="11" cy="13" r="1.8" fill="currentColor" stroke="none"/></>,
+  concept: <path d="M2 20h20M5 20V9l8-6v17M13 10h6v10"/>,
+  artistic: <path d="M9 13 18 3a2.1 2.1 0 0 1 3 3L11 16M9 13c-6-1-3 6-7 7 5 2 10 0 9-4z"/>,
+  monochrome: <><path d="M3 5h18v14H3zM9 5v14"/><path fill="currentColor" stroke="none" d="M15 5h6v14h-6z"/><path fill="currentColor" opacity=".4" stroke="none" d="M9 5h6v14H9z"/></>,
 } as const;
 
 export type CadGlyph = keyof typeof glyphs;
