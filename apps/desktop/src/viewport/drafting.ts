@@ -55,7 +55,7 @@ export interface LayoutSheet {
 export function defaultLayoutSheet(): LayoutSheet {
   return {
     paperSize: "A4",
-    project: "OpenRhino Project",
+    project: "TOMO3D Project",
     scale: "1:100",
     date: new Date().toISOString().slice(0, 10),
     drawingNo: "A-101",

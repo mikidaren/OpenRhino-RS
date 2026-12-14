@@ -100,7 +100,7 @@ function componentFor(kind: string): { name: string; nickname: string; guid: str
   const mapped = OPENRHINO_TO_GH_COMPONENT[kind];
   if (mapped) return mapped;
   // Unmapped V9 / plugin nodes degrade gracefully to a custom OpenRhino component.
-  return { name: `OpenRhino ${kind}`, nickname: kind, guid: deterministicGuid(`gh-fallback:${kind}`) };
+  return { name: `TOMO3D ${kind}`, nickname: kind, guid: deterministicGuid(`gh-fallback:${kind}`) };
 }
 
 // ---------------------------------------------------------------------------
@@ -134,7 +134,7 @@ function sanitizeFilename(name: string): string {
     .replace(/\s+/g, "_")
     .replace(/_+/g, "_")
     .replace(/^_+|_+$/g, "");
-  return cleaned || "openrhino_blueprint";
+  return cleaned || "tomo3d_blueprint";
 }
 
 function guidItem(name: string, guid: string): string {
@@ -203,13 +203,15 @@ export function exportBlueprintToGhx(
   graph: BlueprintGraph,
   options: { title?: string } = {},
 ): GhxExportResult {
-  const title = options.title || graph.name || "openrhino_blueprint";
+  // Keep the legacy GUID seed for unnamed graphs across the display-name change.
+  const documentName = options.title || graph.name;
+  const title = documentName || "tomo3d_blueprint";
   const nodeChunks = graph.nodes.map((node, index) => buildNodeChunk(node, index, graph.wires));
   const mappedCount = graph.nodes.filter((node) => OPENRHINO_TO_GH_COMPONENT[node.kind] !== undefined).length;
 
   const documentHeader =
     `<chunk name="DocumentHeader"><items count="2">` +
-    guidItem("DocumentID", deterministicGuid(`document:${title}`)) +
+    guidItem("DocumentID", deterministicGuid(`document:${documentName || "openrhino_blueprint"}`)) +
     stringItem("Name", title) +
     `</items></chunk>`;
 
@@ -221,7 +223,7 @@ export function exportBlueprintToGhx(
   const definition =
     `<chunk name="Definition"><items count="2">` +
     `<item name="plugin_version" type_name="gh_string" type_code="10">1.0.0008</item>` +
-    `<item name="DocumentHeader" type_name="gh_string" type_code="10">OpenRhino-RS Bidirectional GHX</item>` +
+    `<item name="DocumentHeader" type_name="gh_string" type_code="10">TOMO3D Bidirectional GHX</item>` +
     `</items><chunks count="2">${documentHeader}${definitionObjects}</chunks></chunk>`;
 
   const xml =

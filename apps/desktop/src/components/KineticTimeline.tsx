@@ -117,7 +117,7 @@ export function KineticTimeline({ graph, onUpdateSlider, open, onToggleOpen, lan
       ? "找不到视口画布，无法录制 — 请先打开 3D 视口。"
       : "No viewport canvas found — open the 3D viewport before recording.",
     recording: zh ? "正在录制视口…" : "Recording viewport…",
-    recorded: zh ? "已下载 openrhino-kinetic.webm" : "Downloaded openrhino-kinetic.webm",
+    recorded: zh ? "已下载 tomo3d-kinetic.webm" : "Downloaded tomo3d-kinetic.webm",
     recordFailed: zh ? "录制失败 — 浏览器拒绝了画布捕获。" : "Recording failed — the browser refused canvas capture.",
   };
 
@@ -318,7 +318,7 @@ export function KineticTimeline({ graph, onUpdateSlider, open, onToggleOpen, lan
           const url = URL.createObjectURL(blob);
           const a = document.createElement("a");
           a.href = url;
-          a.download = "openrhino-kinetic.webm";
+          a.download = "tomo3d-kinetic.webm";
           document.body.appendChild(a);
           a.click();
           a.remove();

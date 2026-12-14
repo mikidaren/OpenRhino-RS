@@ -24,7 +24,7 @@ export const acousticsOdeonManifest: PluginManifest = {
   id: ACOUSTICS_ODEON_PLUGIN_ID,
   name: "Architectural Acoustics & Auditorium Raytracing (ODEON / ISO 3382)",
   version: "1.0.0",
-  author: "OpenRhino Research",
+  author: "TOMO3D Research",
   kind: "official",
   description:
     "Room-acoustic prediction for concert halls and auditoria: Sabine/Eyring reverberation, " +

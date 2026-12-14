@@ -699,7 +699,7 @@ export default function App() {
      App does not statically import the lazy chunk. */
   const [layoutSheet, setLayoutSheet] = useState<LayoutSheet>(() => ({
     paperSize: "A4",
-    project: "OpenRhino Project",
+    project: "TOMO3D Project",
     scale: "1:100",
     date: new Date().toISOString().slice(0, 10),
     drawingNo: "A-101",
@@ -2895,7 +2895,7 @@ export default function App() {
       try {
         const a = document.createElement("a");
         a.href = dataUrl;
-        a.download = "openrhino-render.png";
+        a.download = "tomo3d-render.png";
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -3792,11 +3792,13 @@ export default function App() {
         return;
       }
       try {
+        // Native exports use stable paths that external CAD links may reference.
+        const exportName = (isTauri ? "openrhino_export." : "tomo3d_export.") + kind;
         let path: string;
         switch (kind) {
           case "step": {
             const {session, revision} = documentStore;
-            path = await exportStep(meshes, curves, "openrhino_export.step", () => {
+            path = await exportStep(meshes, curves, exportName, () => {
               if (exactRegistry.current) throw new Error(exactStepIssue);
               if (session !== documentStore.session || revision !== documentStore.revision)
                 throw new Error("Document changed. Retry the export.");
@@ -3804,14 +3806,14 @@ export default function App() {
             break;
           }
           case "iges":
-            path = await exportIges(meshes, curves, "openrhino_export.iges");
+            path = await exportIges(meshes, curves, exportName);
             break;
           case "stl":
-            path = await exportStl(meshes, "openrhino_export.stl");
+            path = await exportStl(meshes, exportName);
             break;
           case "dxf": {
             const {session, revision} = documentStore;
-            path = await exportDxf(meshes, curves, "openrhino_export.dxf", () => {
+            path = await exportDxf(meshes, curves, exportName, () => {
               const issue = dxfExportIssue(!!exactRegistry.current,
                 session !== documentStore.session || revision !== documentStore.revision);
               if (issue) throw new Error(issue);
@@ -3819,25 +3821,25 @@ export default function App() {
             break;
           }
           case "gltf":
-            path = await exportGltf(meshes, "openrhino_export.gltf");
+            path = await exportGltf(meshes, exportName);
             break;
           case "glb":
-            path = await exportGlb(meshes, "openrhino_export.glb");
+            path = await exportGlb(meshes, exportName);
             break;
           case "ply":
-            path = await exportPly(meshes, "openrhino_export.ply");
+            path = await exportPly(meshes, exportName);
             break;
           case "svg":
-            path = await exportSvg(meshes, curves, "openrhino_export.svg", sheetView);
+            path = await exportSvg(meshes, curves, exportName, sheetView);
             break;
           case "pdf":
-            path = await exportPdf(meshes, curves, "openrhino_export.pdf", sheetView);
+            path = await exportPdf(meshes, curves, exportName, sheetView);
             break;
           case "3dm":
-            path = await export3dm(meshes, curves, "openrhino_export.3dm");
+            path = await export3dm(meshes, curves, exportName);
             break;
           default:
-            path = await exportObj(meshes, "openrhino_export.obj");
+            path = await exportObj(meshes, exportName);
             break;
         }
         if (triangleScope) {
@@ -3854,7 +3856,7 @@ export default function App() {
         log("error", `Export ${kind === "3dm" ? tomo3dmLabel : kind.toUpperCase()} failed: ${e instanceof Error ? e.message : String(e)}`);
       }
     },
-    [allMeshesNow, log, resolveSelected],
+    [allMeshesNow, isTauri, log, resolveSelected],
   );
 
   /* ---------------- imports ---------------- */
@@ -4575,7 +4577,7 @@ export default function App() {
       setSelectedAnnotationId(null);
       const nextLayoutSheet: LayoutSheet = p.layoutSheet ?? {
         paperSize: "A4",
-        project: "OpenRhino Project",
+        project: "TOMO3D Project",
         scale: "1:100",
         date: new Date().toISOString().slice(0, 10),
         drawingNo: "A-101",
@@ -13324,7 +13326,7 @@ export default function App() {
         ref={fileInputRef}
         type="file"
         accept=".dxf,.dwg,.ply,.obj,.stl,.gltf,.glb,.svg,.off,.3dm,.step,.stp,.iges,.json,.openrhino.json,.blueprint.json,.gh,.ghx,.jpg,.jpeg,.png"
-        aria-label="Import CAD file, OpenRhino project, or Grasshopper .gh/.ghx file"
+        aria-label="Import CAD file, TOMO3D project, or Grasshopper .gh/.ghx file"
         style={{ display: "none" }}
         onChange={(e) => {
           void onImportFile(e);
@@ -13348,7 +13350,7 @@ export default function App() {
         ref={projectFileInputRef}
         type="file"
         accept=".openrhino.json,.blueprint.json,.json"
-        aria-label="Open OpenRhino project"
+        aria-label="Open TOMO3D project"
         style={{ display: "none" }}
         onChange={(e) => {
           void onOpenProjectFile(e);

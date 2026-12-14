@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for OpenRhino-RS main window",
+  "description": "Default capability for TOMO3D main window",
   "windows": ["main"],
   "permissions": [
     "core:default"

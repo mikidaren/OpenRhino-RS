@@ -875,7 +875,7 @@ export const URBAN_MICROCLIMATE_MANIFEST: UrbanMicroclimateManifest = {
   id: URBAN_MICROCLIMATE_PLUGIN_ID,
   name: "Urban Microclimate & Solar",
   version: "1.0.0",
-  author: "OpenRhino Environmental Lab (Ladybug / Tregenza)",
+  author: "TOMO3D Environmental Lab (Ladybug / Tregenza)",
   description:
     "145-patch Tregenza sky dome, annual solar radiation, urban wind canyon, UTCI thermal comfort, and solar-envelope courtyard synthesis.",
   kind: "official",

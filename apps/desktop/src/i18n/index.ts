@@ -13,7 +13,7 @@ export type AppLanguage = "en" | "zh-CN";
 
 const en: Record<string, string> = {
   // ---- generic / app / topbar ----
-  "app.title": "OpenRhino-RS",
+  "app.title": "TOMO3D",
   "common.ok": "OK",
   "common.cancel": "Cancel",
   "common.close": "Close",
@@ -558,7 +558,7 @@ const en: Record<string, string> = {
 
 const zhCN: Record<string, string> = {
   // ---- generic / app / topbar ----
-  "app.title": "OpenRhino-RS",
+  "app.title": "TOMO3D",
   "common.ok": "确定",
   "common.cancel": "取消",
   "common.close": "关闭",

@@ -371,7 +371,7 @@ export const adaptiveFacadeRoboticsManifest: PluginManifest = {
   id: ADAPTIVE_FACADE_PLUGIN_ID,
   name: "Adaptive Facade & Robotic Timber",
   version: "1.0.0",
-  author: "OpenRhino",
+  author: "TOMO3D",
   description: "Solar-driven adaptive shading louvers, CNC robotic timber toolpaths, kinetic origami facades, and segmented double-curved timber pavilions.",
   kind: "official",
   commands: [...ADAPTIVE_FACADE_COMMANDS],

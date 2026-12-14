@@ -6,7 +6,7 @@ import "./styles.css";
 
 const rootEl = document.getElementById("root");
 if (!rootEl) {
-  throw new Error("OpenRhino-RS: #root element not found in index.html");
+  throw new Error("TOMO3D: #root element not found in index.html");
 }
 
 installChunkRecovery();

@@ -1137,7 +1137,7 @@ export const mitUnaManifest: PluginManifest = {
   id: MIT_UNA_PLUGIN_ID,
   name: "MIT Urban Network Analysis",
   version: "1.0.0",
-  author: "MIT City Form Lab (OpenRhino port)",
+  author: "MIT City Form Lab (TOMO3D port)",
   description:
     "Urban Network Analysis toolbox: Dijkstra reach, gravity, betweenness, closeness/straightness and Huff patronage on pedestrian networks, plus the automatic gravity+betweenness commercial-cluster 3D generator with heatmap mesh.",
   kind: "official",

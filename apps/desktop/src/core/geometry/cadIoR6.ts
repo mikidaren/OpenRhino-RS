@@ -254,7 +254,7 @@ export function downloadBytes(filename: string, bytes: Uint8Array, mime: string)
   if (typeof document === "undefined") {
     throw new Error("Browser download is not available in this environment.");
   }
-  const name = displayBaseName(filename, "openrhino_export");
+  const name = displayBaseName(filename, "tomo3d_export");
   const blob = new Blob([bytes.slice()], { type: mime });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
@@ -740,9 +740,9 @@ function gltfJsonObject(meshes: TriMeshData[], embedded: boolean): Record<string
     buffer["uri"] = `data:application/octet-stream;base64,${base64Encode(built.bin)}`;
   }
   const obj: Record<string, unknown> = {
-    asset: { version: "2.0", generator: "OpenRhino-RS" },
+    asset: { version: "2.0", generator: "TOMO3D" },
     scene: 0,
-    scenes: [{ nodes: built.nodes.map((_, i) => i), name: "OpenRhino-RS Scene" }],
+    scenes: [{ nodes: built.nodes.map((_, i) => i), name: "TOMO3D Scene" }],
     nodes: built.nodes,
     meshes: built.meshes,
     materials: built.materials,
@@ -760,9 +760,9 @@ export function meshesToGltfJson(meshes: TriMeshData[]): string {
 export function meshesToGlbBytes(meshes: TriMeshData[]): Uint8Array {
   const built = buildGltf(meshes);
   const jsonObj: Record<string, unknown> = {
-    asset: { version: "2.0", generator: "OpenRhino-RS" },
+    asset: { version: "2.0", generator: "TOMO3D" },
     scene: 0,
-    scenes: [{ nodes: built.nodes.map((_, i) => i), name: "OpenRhino-RS Scene" }],
+    scenes: [{ nodes: built.nodes.map((_, i) => i), name: "TOMO3D Scene" }],
     nodes: built.nodes,
     meshes: built.meshes,
     materials: built.materials,
@@ -806,7 +806,7 @@ export function meshesToPly(meshes: TriMeshData[]): string {
   const lines: string[] = [
     "ply",
     "format ascii 1.0",
-    "comment OpenRhino-RS PLY export",
+    "comment TOMO3D PLY export",
     `element vertex ${vertexCount}`,
     "property float x",
     "property float y",
@@ -1217,7 +1217,7 @@ export function meshesAndCurvesTo3dmBytes(meshes: TriMeshData[], curves: CurveDa
   };
   const meta = {
     format: "OpenNURBS v6",
-    generator: "OpenRhino-RS",
+    generator: "TOMO3D",
     version: 60,
     meshCount: meshes.length,
     curveCount: curves.length,
