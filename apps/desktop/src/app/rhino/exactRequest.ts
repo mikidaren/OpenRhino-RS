@@ -129,6 +129,35 @@ function prepare(text:string, op:string, host:Host) {
   return {targets,owner,face,profiles,layer,move,preview,extrude,current:()=>eligible(host.read())};
 }
 
+// The arrow samples only a distance. On release use the same lease and
+// confirmation as the typed command; never infer geometry from triangles.
+export function beginExactNormal(host:Host,dispatch:(text:string,host:Host)=>unknown,
+  face:SubObjectSelection,source:TriMeshData,extrude:boolean) {
+  if(!__CANONICAL_HANDLES__ || !__CANONICAL_KERNEL__ || isTauriRuntime()) throw Error("Use ExactResize distance (m).");
+  const plan=prepare("ExactResize Preview","exactresize",host);
+  const owner=plan.owner;
+  if(!owner || owner.archive.version!=="canonical" || plan.face!==face || plan.targets.source!==source ||
+     face.kind!=="face" || face.controlComponent || !face.triangleIndices.length || host.read().mixed)
+    throw Error("Pick one unlocked slab top face.");
+  const graph=owner.archive.body;
+  const top=graph.shell.topFace;
+  const n=graph.placement.normal;
+  if(!face.triangleIndices.every(i=>owner.triangleFaceIds[i]===top) ||
+     !graph.faces.some(f=>f.id===top && f.loops.length>1) ||
+     !(Math.hypot(face.normal[0]-n.x,face.normal[1]-n.y,face.normal[2]-n.z)<1e-6))
+    throw Error("Normal drag requires a slab top face with an opening.");
+  let closed=false;
+  const isCurrent=()=>!closed && plan.current() && !host.read().mixed;
+  return {face,source,extrude,isCurrent,cancel(){closed=true;},
+    release(distance:number){
+      if(!isCurrent()) return;
+      closed=true;
+      if(!Number.isFinite(distance) || Math.abs(distance)<1e-9 || Math.abs(distance)>=1e21) return;
+      dispatch("ExactResize "+distance.toFixed(12)+" Preview",host);
+    }};
+}
+export type ExactNormalDrag=ReturnType<typeof beginExactNormal>;
+
 type Solver = typeof import("./prismPilot").exactCommand;
 const loadSolver = async () => (await import("./prismPilot")).exactCommand;
 

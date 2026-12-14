@@ -165,6 +165,7 @@ import { conformBoxShell } from "./core/geometry/conformBoxShell";
 import { captureMeshTargets } from "./app/rhino/meshTargets";
 import { joinMeshes } from "./app/rhino/joinMeshes";
 import { joinOpenLines } from "./app/rhino/joinOpenLines";
+import { beginExactNormal } from "./app/rhino/exactRequest";
 import { useExactPreview } from "./app/rhino/useExactPreview";
 import { captureFacePick, editableFaceSource, type PushPullEdit } from "./app/rhino/pushPullEdit";
 import { formatCoordinateTriple, formatMeasurement, parseModelLength } from "./core/measurement";
@@ -2703,9 +2704,12 @@ export default function App() {
       !!resultRef.current?.meshes.some(m => m.id === id),
   }), []);
 
-  const startFaceEdit = useCallback((sub: SubObjectSelection, extrude: boolean, hit?: TriMeshData) => {
+  const startFaceEdit = useCallback((sub: SubObjectSelection, extrude: boolean, hit?: TriMeshData, normalArrow=false) => {
     try {
-      if (exactRegistry.current) throw Error("Use ExactResize distance (m).");
+      if (exactRegistry.current) {
+        if(!hit || !normalArrow) throw Error("Use ExactResize distance (m).");
+        return beginExactNormal({read:readExact,log,commit},dispatchExact,sub,hit,extrude);
+      }
       const edit = pickedFace.current?.(sub, extrude, hit);
       if (!edit)
         throw new Error("Select one visible, unlocked independent mesh face again.");
@@ -2713,7 +2717,7 @@ export default function App() {
     } catch (error) {
       log("error", "PushPull: " + (error instanceof Error ? error.message : String(error)));
     }
-  }, [log]);
+  }, [log,commit,readExact,dispatchExact]);
 
   const commitFaceEdit = useCallback((edit: PushPullEdit, distance: number, extrude: boolean) => {
     const id = edit.source.id;
@@ -2731,7 +2735,7 @@ export default function App() {
   const handleSubObjectPushPull = useCallback(
     (sub: SubObjectSelection, distance: number, extrude: boolean) => {
       const edit = startFaceEdit(sub, extrude);
-      if (edit) commitFaceEdit(edit, distance, extrude);
+      if (edit && !("release" in edit)) commitFaceEdit(edit, distance, extrude);
     },
     [startFaceEdit, commitFaceEdit],
   );

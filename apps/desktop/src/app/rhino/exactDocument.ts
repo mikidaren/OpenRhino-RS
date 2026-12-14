@@ -3,19 +3,15 @@ import type { OpenRhinoProjectFile } from "../../core/projectIO";
 import type { TriMeshData } from "../../types/blueprint";
 import { checkExactBudget, exactEnvelope, exactReadBytes, exactShellId, MAX_EXACT_BODIES, type ExactBox } from "./prismArchive";
 
-type Entry = {owner: ExactOwner; bytes: number};
+type Entry = {owner: ExactOwner; bytes: number; origin?: Origin};
 type Origin = [number,number,number];
 
 // This is a projection, not a second authority. Do not expose mutators or
 // leak the backing Map via forEach (Object.freeze alone cannot freeze a Map).
 function originIndex(owners: Iterable<Entry>): ReadonlyMap<string, Origin> {
   const map = new Map<string,Origin>();
-  for (const {owner:{archive,shellId}} of owners) {
-    if (archive.version==="canonical") {
-      const {x,y,z}=archive.body.placement.origin;
-      map.set(shellId,Object.freeze([x,y,z] as Origin) as Origin);
-    }
-    if (archive.version === 2) map.set(shellId, archive.body.placement.origin);
+  for (const {owner,origin} of owners) {
+    if(origin) map.set(owner.shellId,origin);
   }
   const view: ReadonlyMap<string,Origin> = {
     size: map.size,
@@ -50,7 +46,14 @@ function own(owner: ExactOwner, transfer?:"workerAck"): Entry {
     ? {...owner,archive:{...record},triangleFaceIds:[...owner.triangleFaceIds]}
     : structuredClone(owner);
   freezeTree(copy);
-  return {owner:copy,bytes};
+  // Stable per-entry identity keeps an untouched neighbour's GPU anchor
+  // valid across registry commits. Replacing this entry always recomputes it.
+  const archive=copy.archive;
+  if(archive.version==="canonical"){
+    const {x,y,z}=archive.body.placement.origin;
+    return {owner:copy,bytes,origin:Object.freeze([x,y,z] as Origin) as Origin};
+  }
+  return {owner:copy,bytes,origin:archive.version===2 ? archive.body.placement.origin : undefined};
 }
 
 /** Persistent snapshot value. Neither rendered meshes nor selection live here. */
