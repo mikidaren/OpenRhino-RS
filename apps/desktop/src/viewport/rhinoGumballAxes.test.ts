@@ -48,3 +48,26 @@ it("picks Top at its rendered scale and plane after Right drew the final quad pa
   g.update(right);
   expect(g.pick(32,-32)?.kind).toBe("plane");
 });
+
+it("propagates once during render but immediately before an intervening pick", () => {
+  const camera=new OrthographicCamera(-400,400,300,-300,.1,5000);
+  camera.position.z=1000;
+  const g=probe(camera);
+  const scene=g.root.parent as Scene;
+  let walks=0;
+  const original=g.root.updateMatrixWorld.bind(g.root);
+  g.root.updateMatrixWorld=force=>{ walks++; original(force); };
+  g.update(camera);
+  scene.updateMatrixWorld(); // WebGLRenderer before projection
+  expect(walks).toBe(1);
+  camera.zoom=2;
+  camera.updateProjectionMatrix();
+  expect(g.pick(44,0)).toMatchObject({kind:"move",axisIndex:0});
+  expect(walks).toBe(2);
+  expect(g.root.matrixWorld.elements[0]).toBeCloseTo(42);
+  scene.matrixWorldAutoUpdate=false;
+  camera.zoom=1;
+  g.update(camera);
+  expect(g.root.matrixWorld.elements[0]).toBeCloseTo(84);
+  expect(walks).toBe(3);
+});
