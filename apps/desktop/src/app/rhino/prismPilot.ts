@@ -1,8 +1,8 @@
 import { isCanonicalKernelEnabled, runCanonical, type CanonicalRequest } from "../../api/canonicalKernel";
 import type { DocumentOwner as ExactOwner } from "./canonicalArchive";
 import { runPrismCommand, type PrismRequest, type ProfilePrismRequest, type PiercedPrismRequest, type PlacedPrismRequest, type PrismPlacement } from "../../api/prismKernel";
-import { holeRequest, checkHoleMap, holeHelp } from "./prismHole";
-import { profileRequest, profileHelp, checkProfileMap } from "./prismProfile";
+import { holeRings, holeRequest, checkHoleMap, holeHelp } from "./prismHole";
+import { profileRing, profileRequest, profileHelp, checkProfileMap } from "./prismProfile";
 import type { CurveData, TriMeshData, SubObjectSelection } from "../../types/blueprint";
 import type { ExactBox } from "./prismArchive";
 import { restoreExactDocument, restoreCanonicalDocument } from "./exactDocument";
@@ -21,7 +21,7 @@ function worldView(local:TriMeshData,frame:PrismPlacement):TriMeshData {
   return {...local,positions:local.positions.map(position),edges:local.edges.map(position),normals:local.normals.map(rotate)};
 }
 
-type Output={mesh:TriMeshData; owner:ExactOwner; message:string};
+type Output={placedAddition?:boolean; mesh:TriMeshData; owner:ExactOwner; message:string};
 async function solve(request:PrismRequest|PlacedPrismRequest|ProfilePrismRequest|PiercedPrismRequest,layer:string):Promise<Output> {
   const reply=await runPrismCommand(request);
   if(!reply.ok) throw Error("Rust Prism: " + reply.error);
@@ -50,13 +50,14 @@ async function canonical(request:CanonicalRequest,layer:string):Promise<Output>{
   const {origin,x_axis,y_axis,normal}=body.placement;
   const mesh=worldView(localMesh,{origin:point(origin),xAxis:point(x_axis),yAxis:point(y_axis),zAxis:point(normal)});
   return {mesh:{...mesh,layer},owner:{archive:{version:"canonical",body},shellId,volume,triangleFaceIds},
+    placedAddition:request.op==="createBox" && !!request.placement,
     message:"Rust B-Rep · "+volume+" m³"+(request.op==="resizeFace"?" · "+request.faceId:"")};
 }
 
 export function restoreExact(file:OpenRhinoProjectFile, current:()=>boolean) {
   const enabled=isCanonicalKernelEnabled();
   if(file.schemaVersion===5 && !enabled) throw Error("Enable the canonical B-Rep kernel to open schema 5.");
-  if(enabled && (file.schemaVersion===5 || file.schemaVersion===4)) {
+  if(enabled && (file.schemaVersion===5 || file.schemaVersion===4 || file.schemaVersion===3)) {
     return restoreCanonicalDocument(file,(record,layer)=>{
       if(record.version==="canonical") return canonical({...protocol,op:"read",body:record.body},layer);
       const migrate={...protocol,op:"migrate"} as const;
@@ -95,26 +96,32 @@ export async function exactCommand(text:string, layer:string, newId:string,
   const usage=move ? "Select one whole placed ExactBox → ExactMove 1 0 0 Preview (world m)" : extrude ? (hole ? holeHelp : profileHelp) : capOnly ? "Pick the top face. ExactResize " + (owner?.archive.version===4 ? "+0.05" : "1") + " Preview (m)" : help;
   if(!current() || !dims.every(Number.isFinite) ||
     !args.every(t=>/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(t))) throw Error(usage);
-  let request:PrismRequest|PlacedPrismRequest|ProfilePrismRequest|PiercedPrismRequest;
+  let request:PrismRequest|PlacedPrismRequest|ProfilePrismRequest|PiercedPrismRequest|CanonicalRequest;
   if(move && owner?.archive.version===2 && !face && dims.length===3 && dims.some(n=>n!==0))
     request={...owner.archive,op:"translate",delta:dims as Pt};
-  else if(extrude && !owner && dims.length===1 && profiles.length===(hole?2:1))
-    request=hole ? holeRequest(profiles,dims[0]!,newId) : profileRequest(profiles[0],dims[0]!,newId);
-  else if(op!.toLowerCase()==="exactbox" && !owner && dims.length===3 && dims.every(x=>x>0))
-    request=placement ? {version:2,unit:"m",op:"createBox",shellId:newId,dims:dims as Pt,placement}
-      : {...base,op:"createBox",shellId:newId,dims:dims as Pt};
-  else if(op!.toLowerCase()==="exactresize" && owner && dims.length===1 && dims[0]){
+  else if(extrude && !owner && dims.length===1 && profiles.length===(hole?2:1)) {
+    const height=dims[0]!;
+    if(isCanonicalKernelEnabled()) {
+      const rings=hole ? holeRings(profiles,height) : {outer:profileRing(profiles[0],height)};
+      request={...protocol,op:"createProfile",shellId:newId,height,...rings};
+    } else request=hole ? holeRequest(profiles,height,newId) : profileRequest(profiles[0],height,newId);
+  } else if(op!.toLowerCase()==="exactbox" && !owner && dims.length===3 && dims.every(x=>x>0)) {
+    const box={op:"createBox",shellId:newId,dims:dims as Pt} as const;
+    if(isCanonicalKernelEnabled()) {
+      const v=([x,y,z]:Pt)=>({x,y,z});
+      request={...protocol,...box,...(placement ? {placement:{
+        origin:v(placement.origin),x_axis:v(placement.xAxis),y_axis:v(placement.yAxis),normal:v(placement.zAxis),
+      }} : {})};
+    } else request=placement ? {version:2,unit:"m",...box,placement} : {...base,...box};
+  } else if(op!.toLowerCase()==="exactresize" && owner && dims.length===1 && dims[0]){
     const faceId=pickedFaceId(owner,face);
     if(capOnly && faceId!==owner.shellId+"/face/z+") throw Error("Pick the top face of the extrusion.");
     if(!faceId) throw Error(help);
-    if(owner.archive.version==="canonical") {
-      const result=await canonical({...protocol,op:"resizeFace",body:owner.archive.body,faceId,distance:dims[0]},layer);
-      if(!current()) throw Error("Document or selection changed.");
-      return result;
-    }
-    request={...owner.archive,op:"resizeFace",faceId,distance:dims[0]};
+    request=owner.archive.version==="canonical"
+      ? {...protocol,op:"resizeFace",body:owner.archive.body,faceId,distance:dims[0]}
+      : {...owner.archive,op:"resizeFace",faceId,distance:dims[0]};
   } else throw Error(usage);
-  const result=await solve(request,layer);
+  const result="protocolVersion" in request ? await canonical(request,layer) : await solve(request,layer);
   if(!current()) throw Error("Document or selection changed.");
   if(move && owner && (owner.volume!==result.owner.volume ||
       owner.triangleFaceIds.length!==result.owner.triangleFaceIds.length ||

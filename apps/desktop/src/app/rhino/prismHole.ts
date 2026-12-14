@@ -6,7 +6,7 @@ export const holeHelp = "ExactExtrude 0.2 Hole (m): select two closed XY polylin
 
 /** Strict containment implies strict bounds, but the converse is false.
  * Use the bounds only to assign roles; Rust must certify both rings together. */
-export function holeRequest(profiles: readonly CurveData[], height: number, shellId: string): PiercedPrismRequest {
+export function holeRings(profiles: readonly CurveData[], height: number) {
   if (profiles.length !== 2 || profiles[0]!.id === profiles[1]!.id) throw Error(holeHelp);
   const a = profileRing(profiles[0], height, holeHelp);
   const b = profileRing(profiles[1], height, holeHelp);
@@ -17,8 +17,11 @@ export function holeRequest(profiles: readonly CurveData[], height: number, shel
   const ba=bounds(a), bb=bounds(b);
   const aOuter=ba.every((v,i)=>v<bb[i]!);
   if (!aOuter && !bb.every((v,i)=>v<ba[i]!)) throw Error(holeHelp);
-  return {version:4,unit:"m",op:"createPiercedProfile",shellId,
-    outer:aOuter?a:b,inner:aOuter?b:a,height};
+  return {outer:aOuter?a:b,inner:aOuter?b:a};
+}
+
+export function holeRequest(profiles: readonly CurveData[], height: number, shellId: string): PiercedPrismRequest {
+  return {version:4,unit:"m",op:"createPiercedProfile",shellId,height,...holeRings(profiles,height)};
 }
 
 /** Two single-hole caps each use N triangles; N quad walls use two each. */
