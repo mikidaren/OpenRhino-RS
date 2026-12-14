@@ -10593,33 +10593,44 @@ export default function App() {
          handle project commands before catalog resolution. */
       const projectToken = commandToken.toLowerCase();
       if (!/^(?:save|saveas|saveproject|saveacopy)$/.test(projectToken)) exactPreviewCancel();
-      if (projectToken==="exactbox" || projectToken==="exactresize") {
+      if (projectToken==="exactbox" || projectToken==="exactresize" || projectToken==="exactextrude") {
+        const extrude=projectToken==="exactextrude";
+        const profile=extrude ? sceneCurvesRef.current[0] : undefined;
+        const curveSelection=selectedCurveIdsRef.current;
         const session=documentHistory.session, revision=documentHistory.revision;
         const owner=exactOwner.current, face=subObjectRef.current, pick=pickedFace.current;
         const preview=projectToken==="exactresize" && /\s+preview$/i.test(text);
         const mode=rhinoOptionsRef.current.modelingAids.pushPullMode;
-        const layer=owner ? sceneMeshesRef.current[0]?.layer : activeLayerRef.current;
+        const layer=owner ? sceneMeshesRef.current[0]?.layer : profile?.layer ?? activeLayerRef.current;
+        const profileCurrent=()=>!!profile?.id && !owner && sceneCurvesRef.current.length===1 &&
+          sceneCurvesRef.current[0]===profile && (profile.layer ?? activeLayerRef.current)===layer &&
+          selectedCurveIdsRef.current===curveSelection && curveSelection.length===1 && curveSelection[0]===profile.id &&
+          !hiddenCurveIdsRef.current.includes(profile.id) && !lockedCurveIdsRef.current.includes(profile.id) &&
+          !resultRef.current?.curves.length && !referenceImagesRef.current.length && !annotationsRef.current.length && !sceneLightsRef.current.length;
         const current=()=>session===documentHistory.session && revision===documentHistory.revision &&
           mode===rhinoOptionsRef.current.modelingAids.pushPullMode &&
           owner===exactOwner.current && !groupEditCtxRef.current && !interactiveSessionRef.current &&
-          !sceneCurvesRef.current.length && !blockInstancesRef.current.length && !groupsRef.current.length &&
+          (extrude ? profileCurrent() : !sceneCurvesRef.current.length) && !blocksRef.current.length &&
+          !blockInstancesRef.current.length && !groupsRef.current.length &&
           !subdCagesRef.current.size && !historyLinksRef.current.size &&
           !resultRef.current?.meshes.length &&
           layersRef.current.some(l=>l.name===layer && !l.layerLocked && !l.layerHidden) &&
           (owner ? sceneMeshesRef.current.length===1 && pick===pickedFace.current && !!pick?.current() :
-            !sceneMeshesRef.current.length && !selectedMeshIdsRef.current.length && !selectedCurveIdsRef.current.length);
+            !sceneMeshesRef.current.length && !selectedMeshIdsRef.current.length && (extrude || !selectedCurveIdsRef.current.length));
         const publish=(result:Awaited<ReturnType<typeof import("./app/rhino/prismPilot").exactCommand>>)=>{
-          commit({exactOwner:result.owner,sceneMeshes:[result.mesh],selectedMeshIds:[],selectedCurveIds:[]});
+          commit({exactOwner:result.owner,sceneMeshes:[result.mesh],selectedMeshIds:[],selectedCurveIds:[],
+            ...(extrude ? {sceneCurves:[]} : {})});
+          if(extrude) lastCurveRef.current=null;
           log("result",result.message);
         };
         const pending=preview ? startExactPreview(current,publish) : undefined;
         try {
           if(owner && (lockedMeshIdsRef.current.includes(owner.shellId) ||
              hiddenMeshIdsRef.current.includes(owner.shellId)))
-            throw Error("Unlock and show the box before editing.");
+            throw Error("Unlock and show the solid before editing.");
           const {exactCommand}=await import("./app/rhino/prismPilot");
           const command=preview ? text.replace(/\s+preview$/i,"") : text;
-          const result=await exactCommand(command,layer!,uid("body"),owner,face,pending?.live ?? current);
+          const result=await exactCommand(command,layer!,uid("body"),owner,face,pending?.live ?? current,profile);
           if (pending) pending.ready(result);
           else if (current()) publish(result);
           else throw Error("Document or selected face changed.");
