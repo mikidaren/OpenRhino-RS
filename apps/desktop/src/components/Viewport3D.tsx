@@ -4493,7 +4493,7 @@ export default function Viewport3D({
         return;
       }
       const isAlt = e.key === "Alt" || e.code === "AltLeft" || e.code === "AltRight";
-      if (gumballRef.current?.cutting && (isAlt || e.key === "Control" || e.key === "Meta")) {
+      if (gumballRef.current?.cutting && (isAlt || e.key === "Shift" || e.key === "Control" || e.key === "Meta")) {
         e.preventDefault(); cancelHandleDrag(); return;
       }
       if (isAlt) {
@@ -5513,7 +5513,7 @@ export default function Viewport3D({
       )}
 
       {(cutHover || cutStatus) && <div className="vp-chip" style={{position:"absolute",top:56,left:12,zIndex:7,pointerEvents:"none"}}>
-        {isZh ? "切割 · 沿法向拖穿墙体" : "Cut · drag through the wall"}
+        {isZh ? "切割 · 沿法向拖穿墙体 · 暂不支持 Shift 双向切割" : "Cut · drag through the wall · two-sided Shift cut unavailable"}
         {cutStatus && (" · "+cutStatus.distance.toFixed(3)+" m"+(cutStatus.ready ? (isZh ? " · 松开预览" : " · release to review") : ""))}
       </div>}
 
