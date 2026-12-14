@@ -198,3 +198,7 @@ export async function loadReferenceImageFile(
     width, height: width * pixelHeight / pixelWidth, opacity: 1, visible: true, plane,
   };
 }
+
+export function firstVisibleReference(images: readonly ReferenceImage[]) {
+  return images.find(ref => ref.visible && ref.opacity > 0);
+}

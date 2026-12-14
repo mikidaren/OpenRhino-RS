@@ -318,7 +318,6 @@ export interface CadEntity {
   scale?: P3;
   insertRotation?: number;
   nonWorldXY?: boolean;
-  blockTextAngle?: number;
 }
 
 export interface CadBlock {
@@ -593,12 +592,11 @@ function parseEntity(name: string, tokens: Token[]): CadEntity | null {
       e.height = Math.abs(numValue(tokens, 40, 2.5));
       e.rotation = numValue(tokens, 50, 0);
       if (name === "MTEXT" && !e.nonWorldXY) {
-        // When both representations occur the last one wins. Leave the
-        // existing standalone import contract untouched.
+        // Resolve direction before either standalone import or INSERT rotation; last representation wins.
         const x = numValue(tokens, 11), y = numValue(tokens, 21);
         const codes = tokens.map(t => t.code);
         if ((x || y) && codes.lastIndexOf(11) > codes.lastIndexOf(50)) {
-          e.blockTextAngle = Math.atan2(y, x) * RAD2DEG;
+          e.rotation = Math.atan2(y, x) * RAD2DEG;
         }
       }
       return e;
@@ -804,7 +802,7 @@ function expandInserts(entities: CadEntity[], blocks: Record<string, CadBlock>, 
       }
       if (planar && !be.nonWorldXY && (be.kind === "TEXT" || be.kind === "MTEXT")) {
         if (be.height !== undefined) member.height = be.height * scale[0];
-        member.rotation = (be.blockTextAngle ?? be.rotation ?? 0) + rot;
+        member.rotation = (be.rotation ?? 0) + rot;
       }
       return member;
     });

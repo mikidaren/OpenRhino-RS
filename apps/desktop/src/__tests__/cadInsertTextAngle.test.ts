@@ -21,3 +21,16 @@ it("composes horizontal block label angles for storage and exchange only", () =>
   const out = exportSceneToDxf({meshes:[],curves:[],annotations:saved.project.annotations});
   expect(parseDxfText(out).entities.map(e=>e.rotation)).toEqual(angles);
 });
+
+it("keeps standalone planar MTEXT directions through DXF exchange, respecting the last representation", () => {
+  const doc = parseDxfText([
+    0,"SECTION",2,"ENTITIES",
+    0,"MTEXT",10,1,20,0,40,1,11,0,21,1,31,0,1,"坡道\\P下行",
+    0,"MTEXT",10,2,20,0,40,1,50,35,11,1,21,1,31,0,1,"入口",
+    0,"MTEXT",10,3,20,0,40,1,11,1,21,1,31,0,50,35,1,"出口",
+    0,"ENDSEC",0,"EOF","",
+  ].join("\n"));
+  const { annotations } = cadDocumentToScene(doc);
+  const out = exportSceneToDxf({ meshes: [], curves: [], annotations });
+  expect(parseDxfText(out).entities.map(e => e.rotation)).toEqual([90, 45, 35]);
+});
