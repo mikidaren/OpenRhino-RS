@@ -95,6 +95,7 @@ export function buildGumballTransformDelta(
 }
 
 export interface GumballPickRecordLike {
+  displayEdge?: THREE.LineSegments;
   id: string;
   object: THREE.Object3D;
 }
@@ -157,16 +158,17 @@ export function buildGumballSnapshot(args: {
 }): GumballSnapshot {
   const { pivot, pickedMeshes, pickedCurves } = args;
   pivot.updateMatrixWorld(true);
-  const originals = [
-    ...pickedMeshes.map((r) => {
-      r.object.updateMatrix();
-      return { object: r.object as THREE.Object3D, matrix: r.object.matrix.clone(), matrixAutoUpdate: r.object.matrixAutoUpdate };
-    }),
-    ...pickedCurves.map((r) => {
-      r.object.updateMatrix();
-      return { object: r.object as THREE.Object3D, matrix: r.object.matrix.clone(), matrixAutoUpdate: r.object.matrixAutoUpdate };
-    }),
-  ];
+  const originals: GumballSnapshot["originals"] = [];
+  function capture(object: THREE.Object3D) {
+    object.updateMatrix();
+    originals.push({ object, matrix: object.matrix.clone(), matrixAutoUpdate: object.matrixAutoUpdate });
+  }
+  for (const { object, displayEdge } of pickedMeshes) {
+    capture(object);
+    // World-space edges are siblings. Anchored children already inherit the transform.
+    if (displayEdge && object.parent && displayEdge.parent === object.parent) capture(displayEdge);
+  }
+  for (const { object } of pickedCurves) capture(object);
   return {
     mode: args.mode,
     selectedIds: pickedMeshes.map((r) => r.id),
