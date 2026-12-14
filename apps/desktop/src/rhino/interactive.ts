@@ -522,7 +522,9 @@ function commitFromPoints(s: InteractiveSessionState, pts: Pt[], layer: string):
       const first = s.sourceCurve.points[0] as Vec3;
       const h = pts.length > 0 ? extrusionOffset(first.z, p0[2]) : extrusionOptionMetres(s) ?? 0;
       if (!Number.isFinite(h) || Math.abs(h) <= 1e-12) return cancelOut("ExtrudeCrv cancelled: zero height.");
-      const mesh = finishMesh(extrudeCurveLocal(s.sourceCurve, h), "ExtrudeCrv", layer);
+      const built = extrudeCurveLocal(s.sourceCurve, h);
+      if (!built.positions.length) return cancelOut("ExtrudeCrv cancelled: repeated or degenerate profile.");
+      const mesh = finishMesh(built, "ExtrudeCrv", layer);
       return commitOut({ newMeshes: [mesh], logMessage: `ExtrudeCrv: H ${formatMeasurement(h, 1)}` });
     }
     default: break;
@@ -1137,7 +1139,10 @@ export function computeInteractivePreview(
       if (!src || src.points.length === 0) break;
       const baseZ = session.pickConstraint.kind === "height" ? session.pickConstraint.basePoint[2] : (src.points[0] as Vec3).z;
       const h = extrusionOffset(baseZ, cursor[2]);
-      if (Math.abs(h) > 1e-12) out.meshes.push(ghostPrimitive(extrudeCurveLocal(src, h), "ExtrudeCrv"));
+      if (Math.abs(h) > 1e-12) {
+        const built = extrudeCurveLocal(src, h);
+        if (built.positions.length) out.meshes.push(ghostPrimitive(built, "ExtrudeCrv"));
+      }
       const f = src.points[0] as Vec3;
       guide([f.x, f.y, f.z], [f.x, f.y, cursor[2]], false);
       labelAt(`H ${formatMeasurement(h, 1)}`, cursor);
