@@ -7,6 +7,7 @@ import type { SubDCage } from "../core/geometry/subd";
 import { createDenseOrbitPass } from "../viewport/denseOrbit";
 import { createPreviewOrbitPass } from "../viewport/previewOrbitPass";
 import { createSettledLodGate } from "../viewport/settledLod";
+import { createCameraSettledCheck } from "../viewport/settledCamera";
 import { createQuadFrameGate } from "../viewport/quadFrameGate";
 import { MultiViewModel } from "../viewport/multiViewModel";
 import { createReferencePlanes, referenceBox } from "../viewport/referencePlanes";
@@ -2460,6 +2461,7 @@ export default function Viewport3D({
     let lastFrameTime = performance.now();
     let lastOrbiting = orbitingRef.current;
     const takeLod = createSettledLodGate();
+    const cameraSettled = createCameraSettledCheck();
     let lodFrame = 0;
     let lodLastMs = 0;
     let lodSettling = false;
@@ -2568,12 +2570,18 @@ export default function Viewport3D({
         }
       }
 
-      // Only a static four-view canvas may sleep. Single-view behavior, camera
-      // damping, animated sky, tools and the final post-orbit LOD pass stay live.
-      const frame = quadFrames.take(now,
-        layoutRef.current !== "4view" || !!dome?.mesh.visible || !!turntableRef.current ||
+      // Leave RAF + controls running. Reuse the preserved image only for a
+      // settled, unattended single view or the existing static quad composite.
+      const live = !!dome?.mesh.visible || !!turntableRef.current ||
         orbitingRef.current || lodPendingAfterOrbit || gumballDraggingRef.current ||
-        !!gripDragRef.current || !!ctrlDollyRef.current || !!downInfoRef.current || !!sessionRef.current);
+        !!gripDragRef.current || !!ctrlDollyRef.current || !!downInfoRef.current || !!sessionRef.current;
+      const frame = quadFrames.take(now, live || (layoutRef.current !== "4view" && (
+        (displayModeRef.current !== "shaded" && displayModeRef.current !== "wireframe") ||
+        !active || active.preset !== cameraPresetRef.current || !!selectedRef.current.length ||
+        !!selectedCurveRef.current.length || !!selectedLightIdRef.current || !!selectedAnnotationIdRef.current ||
+        !!auxDragRef.current || !!gumballSnapshotRef.current || !!subObjectRef.current || !!pointsOnRef.current ||
+        renderer.domElement.matches(":hover") || !cameraSettled(active.camera)
+      )));
       // A selection/model edit can land inside the LOD throttle window.
       // Allow one final pass when that window closes before staying idle.
       if (frame === "skip" && (!lodSettling || now - lodLastMs <= 120)) return;
@@ -2592,7 +2600,7 @@ export default function Viewport3D({
         if (orbitingRef.current) {
           lodPendingAfterOrbit = true;
         } else {
-          // Reuse only settled single-view LOD, never the rendered frame.
+          // The LOD cache is independent of the preserved frame gate.
           // A model rebuild rotates this token; a drag invalidates it.
           const settledKey = layoutRef.current !== "4view" && !lodPendingAfterOrbit &&
             !selectedRef.current.length && !selectedCurveRef.current.length &&
