@@ -17,3 +17,9 @@
 - [后端入口](apps/desktop/src/api/bridge.ts)在桌面端调用 Rust，在浏览器复用专属 [Worker](apps/desktop/src/core/blueprint/workerBackend.ts)。浏览器不支持 Worker 或通信失败时改用本地求值器。几何计算本身的错误直接返回工作台。
 
 [调度与通信回归测试](apps/desktop/src/__tests__/evaluationRuntime.test.ts)
+
+## DXF 折线圆弧
+
+[CLI 几何读取器](crates/openrhino-geom/src/io/dxf.rs)与 [tomo-cad](crates/tomo-cad/src/dxf_import.rs)共用[圆弧采样函数](crates/tomo-dxf-arc/src/lib.rs)。CLI 对水平等高、法向为 +Z 的 `LWPOLYLINE` 按顶点的组码 42 采样，每段有效圆弧分 16 段；末点的弧度只用于闭合边。其他法向和变高折线沿用原来的直弦处理，旧式 `POLYLINE/VERTEX` 不在此范围内。CLI 的曲线对象仍不保存图层。
+
+工作台文件导入使用 [TypeScript 读取器](apps/desktop/src/cad/tomoCad.ts)，默认分段数不同。[共享图样](crates/tomo-cad/tests/fixtures/landing.dxf)用于在相同分段数下核对正负小弧、半圆和大弧的端点、中点及标高。

@@ -1,0 +1,6 @@
+[package]
+name = "tomo-dxf-arc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Dependency-free DXF polyline arc sampling shared by TOMO3D readers"

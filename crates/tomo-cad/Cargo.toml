@@ -8,3 +8,4 @@ description = "Pure-Rust native CAD (DXF R12-R2018+ import/export, ACI-256 layer
 [dependencies]
 serde = { workspace = true }
 thiserror = { workspace = true }
+tomo-dxf-arc.workspace = true
