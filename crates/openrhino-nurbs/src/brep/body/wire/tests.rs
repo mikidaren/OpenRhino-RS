@@ -764,3 +764,99 @@ fn aligned_windows_follow_the_tilted_workplane_across_resize_and_reopen() {
         }
     }
 }
+
+#[test]
+fn named_through_opening_is_an_ordinary_canonical_candidate() {
+    let created = send(json!({"op":"createProfile","shellId":"east",
+        "placement":migrate(2)["body"]["placement"],
+        "outer":[[0,0],[6,0],[6,3.3],[0,3.3]],"height":0.2}));
+    let graph = &created["body"];
+    let opaque = "opaque/selection/17";
+    let mut base: Value = serde_json::from_str(&graph.to_string().replace(
+        &graph["shell"]["topFace"].to_string(),
+        &json!(opaque).to_string(),
+    ))
+    .unwrap();
+    base["faces"].as_array_mut().unwrap().reverse();
+    let cut = json!({"op":"openRectThrough","shellId":"east","faceId":opaque,
+        "body":base,"localMin":[2,1],"localMax":[4,2]});
+    let candidate = send(cut.clone());
+    assert_eq!(candidate["ok"], true);
+    let body = &candidate["body"];
+    assert_eq!(body["placement"], base["placement"]);
+    assert_eq!(body["shell"]["id"], "east");
+    assert_eq!(body["shell"]["topFace"], opaque);
+    let topo = &candidate["localTopology"];
+    assert!((topo["volume"].as_f64().unwrap() - 3.56).abs() < 1e-12);
+    assert_eq!(
+        topo["faces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["loops"].as_array().unwrap().len() == 2)
+            .count(),
+        2
+    );
+    assert_eq!(
+        candidate["localMesh"]["indices"].as_array().unwrap().len(),
+        96
+    );
+    let owners = candidate["triangleFaceIds"].as_array().unwrap();
+    assert_eq!(owners.len(), 32);
+    assert_eq!(owners.iter().filter(|id| *id == opaque).count(), 8);
+    assert_eq!(send(json!({"op":"read","body":body})), candidate);
+    assert_eq!(send(cut.clone()), candidate);
+    let thicker = send(json!({"op":"resizeFace","body":body,"faceId":opaque,"distance":0.05}));
+    assert!((thicker["localTopology"]["volume"].as_f64().unwrap() - 4.45).abs() < 1e-12);
+    let mut again = cut;
+    again["body"] = body.clone();
+    reject(send(again), "unsupportedGeometry");
+    assert_eq!(send(json!({"op":"read","body":base}))["body"], base);
+}
+
+#[test]
+fn through_opening_never_falls_back_to_another_target_or_guesses_corners() {
+    let base = migrate(1)["body"].take();
+    let top = &base["shell"]["topFace"];
+    let side = base["shell"]["faces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|id| *id != top)
+        .unwrap();
+    let req = json!({"protocolVersion":1,"unit":"m","op":"openRectThrough",
+        "body":base,"shellId":"s","faceId":top,"localMin":[0,0],"localMax":[0.25,0.5]});
+    assert_eq!(send(req.clone())["ok"], true);
+    for key in ["body", "shellId", "faceId", "localMin", "localMax"] {
+        let mut missing = req.clone();
+        missing.as_object_mut().unwrap().remove(key);
+        reject(send(missing), "invalidRequest");
+        let duplicate = format!(r#"{{"{key}":{},"#, req[key]) + &req.to_string()[1..];
+        reject(call(&duplicate), "invalidRequest");
+    }
+    for (key, value, code) in [
+        ("shellId", json!("other"), "invalidRequest"),
+        ("faceId", json!("missing"), "unknownFace"),
+        ("faceId", side.clone(), "unsupportedGeometry"),
+        ("localMin", json!([1, 1]), "invalidProfile"),
+        ("localMax", json!([0, 1]), "invalidProfile"),
+        ("localMin", json!([0, 0, 0]), "invalidRequest"),
+        ("localMin", Value::Null, "invalidRequest"),
+        ("body", legacy(1), "invalidBody"),
+        ("distance", json!(1), "invalidRequest"),
+    ] {
+        let mut bad = req.clone();
+        bad[key] = value;
+        reject(send(bad), code);
+    }
+    let mut broken = req.clone();
+    broken["body"]["coedges"][0]["twin"] = json!("lost");
+    reject(send(broken), "invalidBody");
+    reject(
+        call(
+            &req.to_string()
+                .replace(r#""localMin":[0,0]"#, r#""localMin":[0,1e999]"#),
+        ),
+        "invalidRequest",
+    );
+}
