@@ -19,6 +19,7 @@ import { beginFillet, pickFilletLine } from "./rhino/filletCommand";
 import { useKnifeStrip } from "./rhino/useKnifeStrip";
 import { useMatchSubD } from "./rhino/useMatchSubD";
 import { beginCell } from "./rhino/unitCell";
+import { standaloneTargets } from "./app/standaloneTargets";
 import { stageArrayOffsets, stageLegacyArray } from "./app/legacyArray";
 import { canMeasureVolume } from "./core/meshVolumeGate";
 import { hasClosedSubDCage } from "./app/subDClosure";
@@ -126,7 +127,6 @@ import {
   resizeMeshToDimensions,
 } from "./rhino/arch";
 import {
-  arrayMeshLinearLocal,
   computeMeshStats,
   createCurvePrimitive,
   createPrimitiveMesh,
@@ -3189,6 +3189,22 @@ export default function App() {
     log("result",label+": "+result.count+" items per source, including originals.");
   },[commit,log]);
 
+  const commitLinearArray = useCallback((targets: string[], options: Record<string,string>) => {
+    const selected = [...selectedMeshIdsRef.current, ...selectedCurveIdsRef.current];
+    const meshes = resolveSelected().filter(m => !hiddenMeshIdsRef.current.includes(m.id));
+    const curves = resolveSelectedCurves();
+    const editable = [...meshes.map(m => m.id), ...curves.map(c => c.id)];
+    if (groupEditCtxRef.current || !standaloneTargets(targets, selected, editable,
+        blockObjectMapRef.current, historyLinksRef.current, resultRef.current?.meshes ?? [], groupsRef.current)) {
+      log("error", "ArrayLinear: reselect editable standalone objects without groups, blocks or history links.");
+      return;
+    }
+    const existing = new Set([...allMeshesNow(), ...sceneCurvesRef.current].flatMap(o => o.id ? [o.id] : []));
+    const result = stageLegacyArray(options, meshes, curves, subdCagesRef.current, archPropsMapRef.current, existing);
+    if (result.ok) lastInteractiveCommitAtRef.current = performance.now();
+    commitArray(result, "ArrayLinear");
+  }, [allMeshesNow, commitArray, log, resolveSelected, resolveSelectedCurves]);
+
   const prepareMove = useCallback((ids: readonly string[], delta: Pt) => {
     if (groupEditCtxRef.current || !blockInstancesRef.current.length) return;
     return stageBlockMoves({
@@ -3227,6 +3243,10 @@ export default function App() {
         if (action.kind === "scale1d" && action.pivot && action.scaleAxis && action.scaleFactor !== undefined) {
           componentTransform.finish(componentScale1D(action.pivot, action.scaleAxis, action.scaleFactor, action.copy));
         }
+        return;
+      }
+      if (transform?.kind === "array_linear") {
+        commitLinearArray(transform.targetIds, { Count: String(transform.arrayCount), Step: transform.arrayVector?.join(",") ?? "" });
         return;
       }
       if (outcome.transformAction?.kind === "array_polar") {
@@ -3338,41 +3358,23 @@ export default function App() {
         lastCurveRef.current = freshCurves[freshCurves.length - 1] ?? null;
       }
       const arrayAction = outcome.transformAction;
-      if (
-        arrayAction &&
-        (arrayAction.kind === "array_linear" ||
-          arrayAction.kind === "array_rect")
-      ) {
+      if (arrayAction?.kind === "array_rect") {
         const targetSet = new Set(arrayAction.targetIds);
         const sources = allMeshesNow().filter((m) => targetSet.has(m.id));
         if (sources.length > 0) {
           const copies: TriMeshData[] = [];
-          if (arrayAction.kind === "array_linear") {
-            const count = Math.max(2, Math.round(arrayAction.arrayCount ?? 5));
-            const step = arrayAction.arrayVector ?? [10, 0, 0];
-            for (let k = 1; k < count; k += 1) {
-              for (const src of sources) {
-                copies.push(
-                  transformMeshLocal(src, {
-                    translate: [step[0] * k, step[1] * k, step[2] * k],
-                  }),
-                );
-              }
-            }
-          } else {
-            const [nx, ny, nz] = arrayAction.arrayCounts ?? [3, 2, 1];
-            const [dx, dy, dz] = arrayAction.arraySpacing ?? [10, 10, 4];
-            for (let ix = 0; ix < nx; ix += 1) {
-              for (let iy = 0; iy < ny; iy += 1) {
-                for (let iz = 0; iz < nz; iz += 1) {
-                  if (ix === 0 && iy === 0 && iz === 0) continue;
-                  for (const src of sources) {
-                    copies.push(
-                      transformMeshLocal(src, {
-                        translate: [ix * dx, iy * dy, iz * dz],
-                      }),
-                    );
-                  }
+          const [nx, ny, nz] = arrayAction.arrayCounts ?? [3, 2, 1];
+          const [dx, dy, dz] = arrayAction.arraySpacing ?? [10, 10, 4];
+          for (let ix = 0; ix < nx; ix += 1) {
+            for (let iy = 0; iy < ny; iy += 1) {
+              for (let iz = 0; iz < nz; iz += 1) {
+                if (ix === 0 && iy === 0 && iz === 0) continue;
+                for (const src of sources) {
+                  copies.push(
+                    transformMeshLocal(src, {
+                      translate: [ix * dx, iy * dy, iz * dz],
+                    }),
+                  );
                 }
               }
             }
@@ -3396,7 +3398,6 @@ export default function App() {
       }
       if (
         outcome.transformAction &&
-        outcome.transformAction.kind !== "array_linear" &&
         outcome.transformAction.kind !== "array_rect"
       ) {
         const t = outcome.transformAction;
@@ -3537,7 +3538,7 @@ export default function App() {
         log("result", `${commandName} complete.`);
       }
     },
-    [allMeshesNow, attachAndSyncNewBlockObjects, bakeTransformed, commit, log, prepareMove, pushHistory, uniqueMeshName],
+    [allMeshesNow, attachAndSyncNewBlockObjects, bakeTransformed, commit, commitLinearArray, log, prepareMove, pushHistory, uniqueMeshName],
   );
 
   const beginInteractiveSession = useCallback(
@@ -7203,11 +7204,8 @@ export default function App() {
             break;
           }
           case "ArrayLinear": {
-            const count = Math.max(1, Math.round(num(["Count", "Items", "Number"], 3)));
-            const step = vec(["Step", "Delta", "Offset", "Spacing"], [15, 0, 0]);
-            fn = (m) => arrayMeshLinearLocal(m, count, step);
-            verb = `ArrayLinear ×${count}`;
-            break;
+            commitLinearArray([...sources.map(m => m.id), ...curveSources.flatMap(c => c.id ? [c.id] : [])], options);
+            return;
           }
           default: {
             // Explicit ArrayPolar shares the interactive copy transaction, never replace the source.
@@ -10365,6 +10363,7 @@ export default function App() {
       aids,
       bakeTransformed,
       commit,
+      commitLinearArray,
       compileGraph,
       cursorPos,
       doExport,

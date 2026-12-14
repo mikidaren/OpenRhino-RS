@@ -3,7 +3,7 @@ import { transformCurveLocal } from "./arch";
 import type { CurveData } from "../types/blueprint";
 
 export function includesCurveTargets(name: string) {
-  return name === "ArrayPolar" || name === "Scale2D" || name === "Mirror" || name === "Rotate" || name === "Scale" || name === "Scale1D" || name === "Move" || name === "Copy";
+  return name === "ArrayLinear" || name === "ArrayPolar" || name === "Scale2D" || name === "Mirror" || name === "Rotate" || name === "Scale" || name === "Scale1D" || name === "Move" || name === "Copy";
 }
 
 export function translateCurve(curve: CurveData, [dx,dy,dz]: [number,number,number]): CurveData {
