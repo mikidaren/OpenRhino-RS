@@ -447,7 +447,7 @@
 446,09. 网格、QuadRemesh与点云,Mesh Creation,建立网格,MeshPolyline,Mesh from closed polyline,以封闭的多重直线建立网格,NO,✅ 已对齐,MeshPolyline,,W9,P2
 447,01. 界面、文件与基础工具,Mesh Tools,网格工具,MeshRepair,MeshRepair,网格修复,NO,✅ 已对齐,MeshRepair,,W1,P0
 448,09. 网格、QuadRemesh与点云,Mesh Creation,建立网格,MeshSphere,Mesh sphere,网格球体,NO,✅ 已对齐,MeshSphere,,W9,P2
-449,09. 网格、QuadRemesh与点云,Mesh Creation,建立网格,MeshSplit,Mesh split,分割网格,NO,✅ 已对齐,MeshSplit,,W9,P2
+449,09. 网格、QuadRemesh与点云,Mesh Creation,建立网格,MeshSplit,Mesh split,分割网格,NO,暂不可用（待可靠裁切）,MeshSplit,,W9,P2
 450,09. 网格、QuadRemesh与点云,Mesh Creation,建立网格,MeshTorus,Mesh torus,网格环状体,NO,✅ 已对齐,MeshTorus,,W9,P2
 451,09. 网格、QuadRemesh与点云,Mesh Creation,建立网格,MeshTrim,Mesh trim,修剪网格,NO,✅ 已对齐,MeshTrim,Kernel/BP,W9,P2
 452,09. 网格、QuadRemesh与点云,Mesh Creation,建立网格,MeshTruncatedCone,Mesh TCone,网格平顶锥体,NO,✅ 已对齐,MeshTruncatedCone,,W9,P2
@@ -540,10 +540,10 @@
 539,07. 实体建模、布尔与推拉,Solid Creation,建立实体,Pipe,Pipe: Flat Caps,圆管 (平头盖),NO,✅ 已对齐,Pipe,solid.pipe,W4,P0
 540,07. 实体建模、布尔与推拉,Holes,洞,PlaceHole,,,NO,✅ 已对齐,PlaceHole,,W4,P0
 541,02. 工作视窗、CPlane与显示模式,Set View,设置视图,Plan,Plan view of CPlane,正对工作平面,NO,✅ 已对齐,Plan,Kernel/BP,W1,P0
-542,01. 界面、文件与基础工具,Planar Booleans,平面布尔运算,PlanarDifference,PlanarDifference,平面差集,NO,✅ 已对齐,PlanarDifference,,W1,P1
-543,01. 界面、文件与基础工具,Planar Booleans,平面布尔运算,PlanarIntersection,PlanarIntersection,平面交集,NO,✅ 已对齐,PlanarIntersection,,W1,P1
+542,01. 界面、文件与基础工具,Planar Booleans,平面布尔运算,PlanarDifference,PlanarDifference,平面差集,NO,暂不可用（待可靠裁切）,PlanarDifference,,W1,P1
+543,01. 界面、文件与基础工具,Planar Booleans,平面布尔运算,PlanarIntersection,PlanarIntersection,平面交集,NO,暂不可用（待可靠裁切）,PlanarIntersection,,W1,P1
 544,06. NURBS曲面建模与编辑,Surface Creation,建立曲面,PlanarSrf,Surface from planar curves,以平面曲线建立曲面,NO,✅ 已对齐,PlanarSrf,BP:nurbs.planar_trimmed,W3,P0
-545,01. 界面、文件与基础工具,Surface Tools,曲面工具,PlanarUnion,PlanarUnion,平面并集,NO,✅ 已对齐,PlanarUnion,,W1,P0
+545,01. 界面、文件与基础工具,Surface Tools,曲面工具,PlanarUnion,PlanarUnion,平面并集,NO,暂不可用（待可靠裁切）,PlanarUnion,,W1,P0
 546,01. 界面、文件与基础工具,Plane,平面,Plane,Plane: Corner to Corner,平面: 角对角,NO,✅ 已对齐,Plane,solid.plane,W1,P1
 547,01. 界面、文件与基础工具,Plane,平面,PlaneThroughPt,Fit Plane Through Points,逼近数个点的平面,NO,✅ 已对齐,PlaneThroughPt,,W1,P1
 548,14. 渲染、灯光、贴图与动画,Animation,动画,PlayAnimation,Preview animation,预览动画,NO,✅ 已对齐,PlayAnimation,,W11,P2

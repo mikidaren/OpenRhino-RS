@@ -1059,69 +1059,6 @@ function handleVariableSrf(c: NormCtx, kind: string): boolean {
   return done(c, "result", `${kind}: applied distance ${fmt(base)} varying by ${fmt(variation)} along U across ${sel.length} surface(s)/mesh(es).`);
 }
 
-function handlePlanarBoolean(c: NormCtx, op: "PlanarUnion" | "PlanarIntersection" | "PlanarDifference"): boolean {
-  const sel = c.selectedMeshes();
-  if (sel.length < 2) return done(c, "error", `${op}: select at least two meshes.`);
-  const a = sel[0] as TriMeshData;
-  const bMesh = sel[1] as TriMeshData;
-  const ba = meshBounds(a);
-  const bb = meshBounds(bMesh);
-  if (!ba || !bb) return done(c, "error", `${op}: empty bounds.`);
-  const minX = Math.min(ba.min[0], bb.min[0]);
-  const maxX = Math.max(ba.max[0], bb.max[0]);
-  const minY = Math.min(ba.min[1], bb.min[1]);
-  const maxY = Math.max(ba.max[1], bb.max[1]);
-  const z = Math.max(ba.max[2], bb.max[2]);
-  const inRect = (x: number, y: number, r: { min: P3; max: P3 }) => x >= r.min[0] && x <= r.max[0] && y >= r.min[1] && y <= r.max[1];
-  const inMesh = (x: number, y: number, m: TriMeshData) => {
-    // Ray-cast in XY over the top triangles: sample triangles whose XY bbox contains the point.
-    const tris = trisOf(m);
-    for (const t of tris) {
-      const xs = [t[0][0], t[1][0], t[2][0]];
-      const ys = [t[0][1], t[1][1], t[2][1]];
-      if (x < Math.min(...xs) || x > Math.max(...xs) || y < Math.min(...ys) || y > Math.max(...ys)) continue;
-      // Barycentric-ish: accept if inside triangle XY.
-      const [p0, p1, p2] = t;
-      const den = (p1[1] - p2[1]) * (p0[0] - p2[0]) + (p2[0] - p1[0]) * (p0[1] - p2[1]);
-      if (Math.abs(den) < 1e-12) continue;
-      const w0 = ((p1[1] - p2[1]) * (x - p2[0]) + (p2[0] - p1[0]) * (y - p2[1])) / den;
-      const w1 = ((p2[1] - p0[1]) * (x - p2[0]) + (p0[0] - p2[0]) * (y - p2[1])) / den;
-      const w2 = 1 - w0 - w1;
-      if (w0 >= -0.01 && w1 >= -0.01 && w2 >= -0.01) return true;
-    }
-    return inRect(x, y, ba);
-  };
-  const inA = (x: number, y: number) => inMesh(x, y, a);
-  const inB = (x: number, y: number) => inMesh(x, y, bMesh);
-  const NX = 28;
-  const NY = 28;
-  const dx = (maxX - minX) / NX;
-  const dy = (maxY - minY) / NY;
-  const tris: Array<[P3, P3, P3]> = [];
-  let cells = 0;
-  for (let j = 0; j < NY; j++) {
-    for (let i = 0; i < NX; i++) {
-      const x = minX + (i + 0.5) * dx;
-      const y = minY + (j + 0.5) * dy;
-      const ia = inA(x, y);
-      const ib = inB(x, y);
-      const keep = op === "PlanarUnion" ? ia || ib : op === "PlanarIntersection" ? ia && ib : ia && !ib;
-      if (!keep) continue;
-      cells += 1;
-      const x0 = minX + i * dx;
-      const y0 = minY + j * dy;
-      const p00: P3 = [x0, y0, z];
-      const p10: P3 = [x0 + dx, y0, z];
-      const p11: P3 = [x0 + dx, y0 + dy, z];
-      const p01: P3 = [x0, y0 + dy, z];
-      tris.push(...quadTrisOut(p00, p10, p11, p01));
-    }
-  }
-  if (tris.length === 0) return done(c, "error", `${op}: result is empty (${a.name} vs ${bMesh.name}).`);
-  c.addMesh(soupMesh(op, tris, c.activeLayer(), op === "PlanarDifference" ? [255, 140, 120] : [150, 220, 255]), op);
-  return done(c, "result", `${op}: ${a.name} ${op.replace("Planar", "")} ${bMesh.name} -> ${cells} footprint cell(s) on the top plane.`);
-}
-
 function handleEdgeOps(c: NormCtx, kind: "MergeEdge" | "MergeAllEdges" | "SwapMeshEdge" | "SplitMeshEdge" | "SplitEdge" | "ReplaceEdge"): boolean {
   const sel = needMeshes(c, kind);
   if (!sel) return true;
@@ -1460,25 +1397,6 @@ function handleNgons(c: NormCtx, kind: "AddNgonsToMesh" | "DeleteMeshNgons"): bo
       ? `AddNgonsToMesh: merged coplanar triangle pairs into ${ngonFaces} n-gon face(s) (angle tolerance ${fmt(angleDeg)} deg).`
       : `DeleteMeshNgons: deleted ${deleted} triangle(s) belonging to n-gon interiors.`
   );
-}
-
-function handleMeshSplit(c: NormCtx): boolean {
-  const sel = needMeshes(c, "MeshSplit");
-  if (!sel) return true;
-  const axis = (optStr(c, ["Axis"]) ?? "z").toLowerCase();
-  const ai = axis === "x" ? 0 : axis === "y" ? 1 : 2;
-  const plane = optNum(c, ["Point", "Plane", "Value"], 0);
-  const keep = (optStr(c, ["Keep"]) ?? "Positive").toLowerCase().includes("neg") ? -1 : 1;
-  let keptTotal = 0;
-  for (const m of sel) {
-    const tris = trisOf(m).filter((t) => {
-      const cen = centroidPts(t);
-      return keep * ((cen[ai] as number) - plane) >= 0;
-    });
-    keptTotal += tris.length;
-    c.updateMesh(soupMesh(m.name, tris, m.layer, m.color, m.id));
-  }
-  return done(c, "result", `MeshSplit: kept the ${keep > 0 ? "positive" : "negative"} side of plane ${axis}=${fmt(plane)} (${keptTotal} triangle(s) remain).`);
 }
 
 function handleApplyMesh(c: NormCtx, uvn: boolean): boolean {
@@ -2187,6 +2105,15 @@ export function executeGapFillR611Command(cmdLower: string, rawArgs: string, ctx
   const cmd = (cmdLower ?? "").trim().toLowerCase();
   if (!R611_SET.has(cmd)) return false;
   const c = normalizeCtx(ctx, rawArgs);
+  // Whole-triangle centroid filtering is not a plane cut. A sampled
+  // footprint is not a Boolean region. Claim these names before even
+  // recording a repeatable R611 operation; never fall through to scripts.
+  switch (cmd) {
+    case "meshsplit": return done(c, "error", "MeshSplit unavailable: reliable mesh plane clipping is not implemented. Model unchanged.");
+    case "planarintersection": return done(c, "error", "PlanarIntersection unavailable: reliable footprint clipping is not implemented. Model unchanged.");
+    case "planardifference": return done(c, "error", "PlanarDifference unavailable: reliable footprint clipping is not implemented. Model unchanged.");
+    case "planarunion": return done(c, "error", "PlanarUnion unavailable: reliable footprint clipping is not implemented. Model unchanged.");
+  }
   const st = gapFillR611State;
   st.commandsExecuted += 1;
   const entry = rawArgs && rawArgs.trim() ? `${cmd} ${rawArgs.trim()}` : cmd;
@@ -2257,7 +2184,6 @@ export function executeGapFillR611Command(cmdLower: string, rawArgs: string, ctx
     case "meshfromlines": return handleMeshFromLines(c);
     case "meshpatch": return handleMeshPatch(c);
     case "meshpolyline": return handleMeshPolyline(c, false);
-    case "meshsplit": return handleMeshSplit(c);
     case "meshtruncatedcone": return handleMeshTruncatedCone(c);
     case "mikirhino": return openPanel(c, "MikiRhino", "MikiRhino");
     case "moveextractedisocurve": return handleCurveBasic(c, "MoveExtractedIsocurve");
@@ -2276,9 +2202,6 @@ export function executeGapFillR611Command(cmdLower: string, rawArgs: string, ctx
       st.paused = !st.paused;
       return done(c, "info", `Pause: ${st.paused ? "paused — press Pause again to resume" : "resumed"}.`);
     }
-    case "planardifference": return handlePlanarBoolean(c, "PlanarDifference");
-    case "planarintersection": return handlePlanarBoolean(c, "PlanarIntersection");
-    case "planarunion": return handlePlanarBoolean(c, "PlanarUnion");
     case "planethroughpt": return handlePlaneThroughPt(c);
     case "plugin": {
       const name = optStr(c, ["Name", "Plugin"]) ?? firstPositional(c.raw) ?? "RhinoCycles";
