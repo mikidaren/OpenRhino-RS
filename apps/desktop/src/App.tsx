@@ -133,6 +133,7 @@ import {
   pushPullFaceLocal,
   resizeMeshToDimensions,
 } from "./rhino/arch";
+import { useWallCutPreference, wallCutPreference } from "./rhino/wallCutPreference";
 import {
   computeMeshStats,
   createCurvePrimitive,
@@ -12242,13 +12243,14 @@ export default function App() {
 
   // Only the ordinary scene may authorize a Cut. Never infer targets
   // from the viewport's post-filtered display meshes or another preview.
+  const cutPreference = useWallCutPreference();
   const cutBusy = useRef(false);
   cutBusy.current = !!(wallToolBusy.current || transientMesh || edgeFilter.session || clippingPlane.enabled ||
     !viewportAids.gumball || cameraPreset !== "perspective" || viewportLayout !== "single" || turntable || pointsOn);
-  const wallCut = useMemo(() => import.meta.env.VITE_WALL_CUT === "1" && !exactPreviewActive &&
+  const wallCut = useMemo(() => cutPreference.enabled && !exactPreviewActive &&
       !cutBusy.current && selectedCurveIds.length === 1 && !selectedMeshIds.length
-    ? prepareCut(readExact,{busy:()=>cutBusy.current,commit,zh:lang==="zh-CN"},log) : undefined,
-    [prepareCut,readExact,commit,lang,log,exactPreviewActive,cutBusy.current,selectedCurveIds,selectedMeshIds,
+    ? prepareCut(readExact,{busy:()=>cutBusy.current || wallCutPreference() !== cutPreference,commit,zh:lang==="zh-CN"},log) : undefined,
+    [cutPreference,prepareCut,readExact,commit,lang,log,exactPreviewActive,cutBusy.current,selectedCurveIds,selectedMeshIds,
       sceneCurves,sceneMeshes,layers,lockedMeshIds,hiddenMeshIds,lockedCurveIds,hiddenCurveIds,documentStore.revision]);
 
   /* Live rubber-band preview for the active interactive session. */
