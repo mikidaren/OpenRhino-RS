@@ -132,9 +132,9 @@ function meshQuantities(mesh: TriMeshData, areaFactor: number, volFactor: number
     const cy = uz * vx - ux * vz;
     const cz = ux * vy - uy * vx;
     surfaceArea += (Math.hypot(cx, cy, cz) / 2) * areaFactor;
-    volume6 += (a[0] as number) * ((b[1] as number) * (c[2] as number) - (b[2] as number) * (c[1] as number))
-      - (a[1] as number) * ((b[0] as number) * (c[2] as number) - (b[2] as number) * (c[0] as number))
-      + (a[2] as number) * ((b[0] as number) * (c[1] as number) - (b[1] as number) * (c[0] as number));
+    // Same local tetrahedron apex as computeMeshStats.
+    const origin = positions[0]!;
+    volume6 += (a[0] - origin[0]) * cx + (a[1] - origin[1]) * cy + (a[2] - origin[2]) * cz;
   }
   const widthM = maxX - minX;
   const depthM = maxY - minY;
