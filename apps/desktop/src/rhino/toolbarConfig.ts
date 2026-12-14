@@ -932,6 +932,9 @@ export const DISPLAY_MODES: DisplayModeSpec[] = [
   { mode: "arctic", command: "Arctic", icon: cad.Arctic },
   { mode: "technical", command: "Technical", icon: cad.Technical },
   { mode: "pen", command: "Pen", icon: cad.Pen },
+  { mode: "concept", command: "Concept", icon: cad.Concept },
+  { mode: "artistic", command: "Artistic", icon: cad.Artistic },
+  { mode: "monochrome", command: "Monochrome", icon: cad.Monochrome },
 ];
 
 export const SIDEBAR_SLOTS: SidebarSlot[] = [
