@@ -405,7 +405,7 @@
 404,01. 界面、文件与基础工具,Tools,工具,Macros,Macros,巨集,NO,✅ 已对齐,Macros,,W1,P0
 405,01. 界面、文件与基础工具,Deformation Tools,变形工具,Maelstrom,Maelstrom,绕转,NO,✅ 已对齐,Maelstrom,,W1,P0
 406,11. 工程出图、标注与图纸配置,Dimension,尺寸标注,Make2D,Make 2-D drawing,建立 2D 图面,NO,✅ 已对齐,Make2D,,W8,P1
-407,07. 实体建模、布尔与推拉,Holes,洞,MakeHole,Make hole,建立洞,NO,✅ 已对齐,MakeHole,Kernel/BP,W4,P0
+407,07. 实体建模、布尔与推拉,Holes,洞,MakeHole,Make hole,建立洞,NO,暂不可用（待可靠圆孔裁切）,MakeHole,Kernel/BP,W4,P0
 408,01. 界面、文件与基础工具,Surface Tools,曲面工具,MakeNonPeriodic,,,NO,✅ 已对齐,MakeNonPeriodic,,W1,P0
 409,01. 界面、文件与基础工具,Surface Tools,曲面工具,MakePeriodic,Make surface periodic,使曲面周期化,NO,✅ 已对齐,MakePeriodic,,W1,P0
 410,01. 界面、文件与基础工具,Surface Tools,曲面工具,MakeUniform,Make uniform,参数均匀化,NO,✅ 已对齐,MakeUniform,,W1,P0

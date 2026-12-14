@@ -2021,18 +2021,6 @@ function handleList(c: NormCtx): true {
   if (meshes.length > 20 || curves.length > 20) c.log("info", "  … (truncated at 20 entries each)");
   return done(c, "result", "List: object inventory written to the command history (see lines above).");
 }
-function handleMakeHole(c: NormCtx): true {
-  const m = needMesh(c, "MakeHole");
-  if (!m) return true;
-  const center = optVec(c, ["Center", "Point"], c.cursor);
-  const radius = Math.max(0.05, optNum(c, ["Radius"], 3));
-  const tris = triList(m).filter((t) => dist(triCentroid(t), center) > radius);
-  if (tris.length === triList(m).length) return done(c, "error", `MakeHole: no faces of “${m.name}” lie within R=${fmt(radius)} of (${fmt(center[0])}, ${fmt(center[1])}, ${fmt(center[2])}) — click on the surface or enlarge Radius.`);
-  const out = soupMesh(m.name, tris, m.layer, m.color);
-  out.id = m.id;
-  c.updateMesh(out);
-  return done(c, "result", `MakeHole: cut a hole R=${fmt(radius)} in “${m.name}” (${triList(m).length - tris.length} faces removed, ${tris.length} remain).`);
-}
 function handleMeshTrim(c: NormCtx): true {
   const m = needMesh(c, "MeshTrim");
   if (!m) return true;
@@ -3275,6 +3263,11 @@ export function executeGapFillR610Command(cmdLower: string, rawArgs: string, ctx
   const cmd = (cmdLower ?? "").trim().toLowerCase();
   if (!isR610Command(cmd)) return false;
   const c = normalizeCtx(ctx, rawArgs);
+  // Deleting whole triangles by centroid cannot construct a circular rim
+  // and could erase the entire object. Refuse before recording script history.
+  if (cmd === "makehole") {
+    return done(c, "error", "MakeHole unavailable: reliable round mesh cutting is not implemented. Model unchanged.");
+  }
   const st = gapFillR610State;
   st.commandsExecuted += 1;
   const entry = rawArgs && rawArgs.trim() ? `${cmd} ${rawArgs.trim()}` : cmd;
@@ -3314,7 +3307,6 @@ export function executeGapFillR610Command(cmdLower: string, rawArgs: string, ctx
     case "intersect": return handleIntersectCmd(c);
     case "lines": return handleLines(c);
     case "list": return handleList(c);
-    case "makehole": return handleMakeHole(c);
     case "meshtrim": return handleMeshTrim(c);
     case "moveface": return handleMoveFace(c);
     case "networksrf": return handleNetworkSrf(c);
