@@ -40,7 +40,8 @@ it("explains unknown units and the current centering choice in Chinese", () => {
   expect(html.slice(html.lastIndexOf("<button"))).toContain('disabled=""');
   expect(html).not.toContain("坐标跨度");
   expect(html).toContain("保留原坐标");
-  expect(html).toContain("解析提示（1）");
+  expect(html).toContain("解析提示（2）");
+  expect(html).toContain("$INSUNITS 声明冲突、无效或未知");
 });
 
 it("keeps the unitless scale contract for direct imports outside the picker", () => {
@@ -107,4 +108,30 @@ it("defaults to reachable visible content, including nested block leaves and ann
   for (const name of ["LEAF","LOCK","NOTES"]) expect(html).toContain(name);
   expect(parsedDoc.layers.filter(l=>l.entityCount>0).map(l=>l.name))
     .toEqual(["OFF","FROZEN","LOCK","LEAF","NOTES"]);
+});
+
+it("never auto-scales conflicting, malformed or unknown DXF unit declarations", () => {
+  const draw = (...units:(number|string)[]) => parseDxfText([
+    0,"SECTION",2,"HEADER",...units,0,"ENDSEC",0,"SECTION",2,"ENTITIES",
+    0,"LINE",8,"PLAN",10,0,20,0,11,6000,21,0,0,"ENDSEC",0,"EOF","",
+  ].join("\n"));
+  const mm = [9,"$INSUNITS",70,4], m = [9,"$INSUNITS",70,6];
+  for (const parsedDoc of [
+    draw(...mm,...m), draw(...m,...mm), draw(...mm,70,6), draw(...mm,0,"ENDSEC",0,"SECTION",2,"HEADER",...m),
+    draw(9,"$INSUNITS",1,4), ...["4junk","4.49","4e0","",999].map(v=>draw(9,"$INSUNITS",70,v)),
+  ]) {
+    const html = renderToStaticMarkup(createElement(CadImportModal, {
+      open:true,fileName:"units.dxf",parsedDoc,onClose:()=>{},onConfirm:()=>{},
+    }));
+    expect(html).toContain("Choose the drawing unit");
+    expect(html.slice(html.lastIndexOf("<button"))).toContain('disabled=""');
+    expect(parsedDoc.warnings.join(" ")).toContain("$INSUNITS");
+    expect(()=>cadDocumentToScene(parsedDoc)).toThrow(/unit/i);
+    expect(()=>cadDocumentToScene(parsedDoc,{unitScaleOverride:NaN})).toThrow(/unit/i);
+    expect(cadDocumentToScene(parsedDoc,{unitScaleOverride:.001}).curves[0].points[1].x).toBe(6);
+  }
+  for (const doc of [draw(...mm), draw(...mm,...mm)]) {
+    expect(doc.unitLabel).toBe("Millimeters");
+    expect(cadDocumentToScene(doc).curves[0].points[1].x).toBe(6);
+  }
 });

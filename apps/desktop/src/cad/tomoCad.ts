@@ -349,6 +349,7 @@ export interface CadParsedDocument {
   layers: CadLayerSummary[];
   blocksCount: number;
   skippedPaperSpace?: boolean;
+  invalidUnitDeclaration?: boolean;
   entityCount: number;
   entityBreakdown: Record<string, number>;
   bounds: CadBounds;
@@ -416,7 +417,8 @@ function tokenizeDxf(dxfText: string, trackGbk = false): Token[] {
   return tokens;
 }
 
-function splitSections(tokens: Token[], strict = false): Record<string, Token[]> {
+function splitSections(tokens: Token[], strict = false) {
+  let repeatedHeader = false;
   const sections: Record<string, Token[]> = {};
   let current = "";
   let buffer: Token[] = [];
@@ -431,6 +433,7 @@ function splitSections(tokens: Token[], strict = false): Record<string, Token[]>
       continue;
     }
     if (t.code === 0 && t.value.toUpperCase() === "ENDSEC") {
+      if (current === "HEADER" && sections.HEADER) repeatedHeader = true;
       if (strict && sections[current]) throw Error("AMBIGUOUS_SECTION");
       if (current) sections[current] = buffer.slice();
       current = "";
@@ -440,7 +443,7 @@ function splitSections(tokens: Token[], strict = false): Record<string, Token[]>
     if (current) buffer.push(t);
   }
   if (strict && current) throw Error("INVALID_DXF");
-  return sections;
+  return { sections, repeatedHeader };
 }
 
 function codeValues(tokens: Token[], code: number): string[] {
@@ -1005,7 +1008,7 @@ export function lookupDimension(
       throw Error("INVALID_UTF8");
     }
   }
-  const sections = splitSections(tokenizeDxf(dxfText, encoding === "gbk"), true);
+  const { sections } = splitSections(tokenizeDxf(dxfText, encoding === "gbk"), true);
   const header = sections.HEADER ?? [];
   if (encoding === "gbk") requireGbkHeader(header);
   if (!sections.ENTITIES) throw Error("INVALID_DXF");
@@ -1060,18 +1063,39 @@ export function lookupDimension(
   return evidence;
 }
 
+// A malformed unit must never become a valid one by rounding or prefix parsing.
+// null requires a deliberate override; missing and explicit 0 retain the unitless contract.
+function drawingUnits(header: Token[]): number | null {
+  let unit: number | undefined;
+  for (let i = 0; i < header.length; i++) {
+    if (header[i].code !== 9 || header[i].value.toUpperCase() !== "$INSUNITS") continue;
+    const field = header[++i];
+    if (field?.code !== 70 || !/^\d+$/.test(field.value)) return null;
+    const value = Number(field.value);
+    if (!Number.isSafeInteger(value) || (unit !== undefined && value !== unit)) return null;
+    unit = value;
+    while (header[i+1]?.code === 999) i++;
+    if (header[i+1] && header[i+1].code !== 9) return null;
+  }
+  return unit ?? 0;
+}
+
 export function parseDxfText(dxfText: string): CadParsedDocument {
   const warnings: string[] = [];
   const tokens = tokenizeDxf(dxfText);
-  const sections = splitSections(tokens);
+  const { sections, repeatedHeader } = splitSections(tokens);
   const header = sections.HEADER ?? [];
   const tables = sections.TABLES ?? [];
   const blocksSection = sections.BLOCKS ?? [];
   const entitiesSection = sections.ENTITIES ?? [];
 
   const acadVersion = headerValue(header, "$ACADVER") || firstValue(header, 1, "");
-  const sourceUnits = headerValue(header, "$INSUNITS");
-  const insunits = Math.round(num(sourceUnits, 0));
+  const declared = repeatedHeader ? null : drawingUnits(header);
+  const insunits = declared ?? 0;
+  const invalidUnitDeclaration = declared === null || (insunits !== 0 && insunitsLabel(insunits) === "Unitless");
+  if (invalidUnitDeclaration) warnings.push(
+    "$INSUNITS 声明冲突、无效或未知，请核实后手选原图单位。Invalid, conflicting or unknown $INSUNITS. Verify and select the drawing unit.",
+  );
   const layers = parseLayers(tables);
   const layerMap = new Map<string, CadLayerSummary>();
   const declaredNames = new Map<string, string | null>();
@@ -1102,7 +1126,7 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
   groups.length = kept;
   const entities = parseEntityGroups(groups, warnings);
   // Source evidence must not inherit a guessed/conversion unit from the scene.
-  const unit = /^\d+$/.test(sourceUnits) ? insunitsLabel(insunits) : "Unitless";
+  const unit = insunitsLabel(insunits);
   warnings.push(...dimensionNotices(groups, unit, legacy ? decodeLegacyDxfString : s => s));
   // DXF block names are case-insensitive. Resolve once so layer counts and
   // scene expansion use the same definition, including nested references.
@@ -1212,6 +1236,7 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
     unitLabel: insunitsLabel(insunits),
     layers: Array.from(layerMap.values()),
     blocksCount: Object.keys(blocks).length,
+    ...(invalidUnitDeclaration ? { invalidUnitDeclaration } : {}),
     ...(skippedPaperSpace ? { skippedPaperSpace } : {}),
     entityCount: entities.length,
     entityBreakdown,
@@ -1341,6 +1366,9 @@ export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOp
   const opts = options ?? {};
   const warnings: string[] = doc.warnings ? doc.warnings.slice() : [];
   const segments = Math.max(2, Math.round(opts.curveSegments ?? 32));
+  if (doc.invalidUnitDeclaration && !(Number.isFinite(opts.unitScaleOverride) && opts.unitScaleOverride! > 0)) {
+    throw Error("A confirmed drawing unit is required.");
+  }
   const scale = opts.unitScaleOverride !== undefined ? num(opts.unitScaleOverride, 1) : insunitsToMeters(doc.insunits);
   const includeSet = opts.includeLayers ? new Set(opts.includeLayers) : null;
 
