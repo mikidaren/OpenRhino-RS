@@ -278,8 +278,58 @@ impl PiercedPrism {
             return Err(invalid("expected a cap face"));
         };
         let uv = &self.solid.faces[i].uv_loops;
-        strict_triangles(uv).ok_or_else(|| invalid("cannot safely triangulate opening"))
+        let triangles = if uv.len() == 3 {
+            let mut rendered: Vec<_> = self.solid.faces[i]
+                .loops
+                .iter()
+                .map(raw_xy)
+                .collect::<Option<_>>()
+                .ok_or_else(|| invalid("missing trim"))?;
+            for [x, y] in rendered.iter_mut().flatten() {
+                *x = *x as f32 as f64;
+                // Both trim domains are positive; the bottom cap reverses Y.
+                *y = (if i == 0 { *y } else { -*y }) as f32 as f64;
+            }
+            shared_triangles(uv, &rendered)
+        } else {
+            strict_triangles(uv)
+        };
+        triangles.ok_or_else(|| invalid("cannot safely triangulate opening"))
     }
+}
+
+// Equal-height openings on a tilted plane can differ by a few ulps
+// after a world -> local round trip, changing the horizontal bridge.
+// Try the exact UV proposal first. Only if it fails, try indices from
+// the actual display coordinates; never replace any authoritative points.
+// The directed-edge certificate is combinatorial, shared by both domains.
+// Require positive triangles in the other domain as well.
+fn shared_triangles(uv: &[Vec<XY>], rendered: &[Vec<XY>]) -> Option<Vec<[usize; 3]>> {
+    if !uv.iter().map(Vec::len).eq(rendered.iter().map(Vec::len)) {
+        return None;
+    }
+    let proposal = |from: &[Vec<XY>], to: &[Vec<XY>]| {
+        let triangles = strict_triangles(from)?;
+        let points: Vec<_> = to.iter().flatten().copied().collect();
+        triangles
+            .iter()
+            .all(|&[a, b, c]| {
+                let signed = uv_cross(points[a], points[b], points[c]);
+                signed.is_finite() && signed > 0.
+            })
+            .then_some(triangles)
+    };
+    proposal(uv, rendered)
+        .or_else(|| proposal(rendered, uv))
+        .or_else(|| {
+            // Stacked windows may compete for the same horizontal bridge.
+            // A quarter-turn changes only the ray, not winding or vertex order.
+            let vertical: Vec<_> = rendered
+                .iter()
+                .map(|ring| ring.iter().map(|&[x, y]| [-y, x]).collect())
+                .collect();
+            proposal(&vertical, uv)
+        })
 }
 
 // Every triangle must be positive and their directed boundary sum must be
