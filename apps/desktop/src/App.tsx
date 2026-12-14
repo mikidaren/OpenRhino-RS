@@ -8,7 +8,7 @@ import { stageSeparateInsert } from "./app/memberInsert";
 import { stageBlockAppearance } from "./app/blockAppearance";
 import { stageBlockMoves } from "./app/blockMove";
 import { stageExactDelete } from "./app/rhino/exactDelete";
-import { planGlobalSelection } from "./app/globalSelection";
+import { planGlobalSelection, planLastSelection } from "./app/globalSelection";
 import { captureCadSelection, sameCadSelection } from "./app/captureCadSelection";
 import { blockObjectAxis } from "./viewport/blockObjectAxis";
 import { guardBlockCopy } from "./app/guardBlockCopy";
@@ -687,7 +687,7 @@ export default function App() {
   groupEditCtxRef.current = groupEditCtx;
   const [namedCplanes, setNamedCplanes] = useState<Record<string, CPlaneState>>(() => loadNamedCPlanes());
 
-  type LegacySnapshot = Omit<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves">;
+  type LegacySnapshot = Omit<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"> & { lastCreatedIds: string[] };
   const [documentStore] = useState(() => new DocumentStore<LegacySnapshot>());
   const {sceneMeshes, sceneCurves, exactRegistry:renderRegistry} =
     useSyncExternalStore(documentStore.subscribe, documentStore.getSnapshot);
@@ -1082,6 +1082,7 @@ export default function App() {
   const takeSnapshot = useCallback((): LegacySnapshot => {
     return clone({
       graph: graphRef.current,
+      lastCreatedIds: lastCreatedIdsRef.current,
       groups: groupsRef.current,
       blocks: blocksRef.current,
       blockInstances: blockInstancesRef.current,
@@ -1114,6 +1115,7 @@ export default function App() {
       sceneLights?: SceneLight[];
     };
     const owners = blockMemberIndex(s.blockInstances ?? []);
+    lastCreatedIdsRef.current = s.lastCreatedIds;
     historyLinksRef.current = new Map(s.historyLinks ?? []);
     changeGraph(s.graph);
     groupsRef.current = s.groups ?? [];
@@ -1903,6 +1905,7 @@ export default function App() {
         sceneCurves: [...sceneCurvesRef.current, stored, ...synced.extraCurves],
         selectedCurveIds: [stored.id as string],
       });
+      lastCreatedIdsRef.current = [stored.id];
       lastCurveRef.current = stored;
       log(
         "result",
@@ -3424,6 +3427,10 @@ export default function App() {
           },
           false,
         );
+        lastCreatedIdsRef.current = [
+          ...(outcome.newMeshes?.length ? lastCreatedIdsRef.current : []),
+          ...freshCurves.map(c => c.id!),
+        ];
         lastCurveRef.current = freshCurves[freshCurves.length - 1] ?? null;
       }
       const arrayAction = outcome.transformAction;
@@ -7695,17 +7702,26 @@ export default function App() {
       }
 
       /* ---- Selection ---- */
-      if (name === "SelAll" || name === "SelNone") {
+      if (name === "SelAll" || name === "SelNone" || name === "SelLast") {
         const annotated = annotationsRef.current.some(a => a.selected);
         const transient = Boolean(subObjectRef.current || nativeSubDSelectionRef.current.length ||
           chainRef.current || subDPostSelectRef.current || selectedAnnotationIdRef.current || annotated);
-        const { patch, record } = planGlobalSelection({
+        const current = {
           selectedMeshIds: selectedMeshIdsRef.current, selectedCurveIds: selectedCurveIdsRef.current,
-        }, transient, name === "SelAll" ? {
+        };
+        const candidates = name === "SelNone" ? null : {
           meshes: allMeshesNow(), curves: sceneCurvesRef.current,
           hiddenMeshes: hiddenMeshIdsRef.current, hiddenCurves: hiddenCurveIdsRef.current,
           lockedMeshes: lockedMeshIdsRef.current, lockedCurves: lockedCurveIdsRef.current,
-        } : null);
+        };
+        const plan = name === "SelLast"
+          ? planLastSelection(current, transient, candidates!, lastCreatedIdsRef.current, layersRef.current)
+          : planGlobalSelection(current, transient, candidates);
+        if (!plan) {
+          log("info", "SelLast: no accessible recent selection. Check hidden or locked objects.");
+          return;
+        }
+        const { patch, record } = plan;
         if (name === "SelNone") {
           cadAnnotationPick.current = null;
           selectedAnnotationIdRef.current = null;
@@ -7717,7 +7733,7 @@ export default function App() {
         }
         commit(patch, record);
         log("result", name === "SelNone" ? "SelNone: selection cleared." :
-          `SelAll: ${patch.selectedMeshIds.length + patch.selectedCurveIds.length} object(s) selected.`);
+          `${name}: ${patch.selectedMeshIds.length + patch.selectedCurveIds.length} object(s) selected.`);
         return;
       }
       if (name === "SelCrv") {
@@ -7738,17 +7754,6 @@ export default function App() {
           .map((m) => m.id);
         commit({ selectedMeshIds: ids, selectedCurveIds: [] });
         log("result", `${name}: ${ids.length} surface(s) selected.`);
-        return;
-      }
-      if (name === "SelLast") {
-        const existing = new Set([...allMeshesNow().map((m) => m.id), ...sceneCurvesRef.current.map((c) => c.id ?? "")]);
-        const ids = lastCreatedIdsRef.current.filter((id) => existing.has(id));
-        if (ids.length === 0) {
-          log("info", "SelLast: no recent objects to select.");
-          return;
-        }
-        commit({ selectedMeshIds: ids, selectedCurveIds: [] });
-        log("result", `SelLast: ${ids.length} object(s) selected.`);
         return;
       }
       if (name === "Invert") {

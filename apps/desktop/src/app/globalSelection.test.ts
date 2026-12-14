@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { planGlobalSelection } from "./globalSelection";
+import { planGlobalSelection, planLastSelection } from "./globalSelection";
 import { DocumentStore } from "./documentStore";
 
 const items = {
@@ -46,3 +46,27 @@ it.each([["SelAll", all, items], ["SelNone", none, null]] as const)(
     expect(value).toBe(1);
   },
 );
+
+it("routes mixed receipts in creation order, without falling back to scene order", () => {
+  const receipt = ["d", "b", "c", "a"];
+  const patch = { selectedMeshIds: ["b", "a"], selectedCurveIds: ["d", "c"] };
+  expect(planLastSelection(none, false, items, receipt, [])).toEqual({ patch, record: true });
+  expect(planLastSelection(patch, false, items, receipt, [])?.record).toBe(false);
+  expect(planLastSelection(none, false, items, ["c"], [])?.patch).toEqual({ ...none, selectedCurveIds: ["c"] });
+  expect(planLastSelection(none, false, items, ["a"], [])?.patch).toEqual({ ...none, selectedMeshIds: ["a"] });
+});
+
+it("rejects incomplete, ambiguous or protected creation receipts atomically", () => {
+  for (const ids of [[], ["a", "a"], ["a", "missing"]]) {
+    expect(planLastSelection(none, false, items, ids, [])).toBeNull();
+  }
+  const scene = { ...items, curves: [{ id: "c", layer: "L" }] };
+  for (const changed of [{ lockedMeshes: ["a"] }, { hiddenCurves: ["c"] },
+    { curves: [{ id: "a" }, { id: "c" }] }, { meshes: [{ id: "a" }, { id: "a" }] }]) {
+    expect(planLastSelection(none, false, { ...scene, ...changed }, ["a", "c"], [])).toBeNull();
+  }
+  for (const flag of ["layerLocked", "layerHidden"]) {
+    const layer = { name: "L", color: [0, 0, 0] as [number, number, number], [flag]: { meshIds: [], curveIds: [] } };
+    expect(planLastSelection(none, false, scene, ["a", "c"], [layer])).toBeNull();
+  }
+});
