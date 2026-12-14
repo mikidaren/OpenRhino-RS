@@ -18,6 +18,7 @@ mod tests;
 pub mod split;
 mod validate;
 mod wire;
+mod world;
 pub use wire::body_command_json;
 
 type Id = String;

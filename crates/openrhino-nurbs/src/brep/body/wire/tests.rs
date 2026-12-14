@@ -509,3 +509,124 @@ fn bad_split_never_leaks_one_part() {
         "precisionLoss",
     );
 }
+
+fn world_wall(plane: Plane) -> Value {
+    let frame = RigidPlacement::try_from(plane).unwrap();
+    let close = |u, v, w, h| {
+        [[u, v], [u + w, v], [u + w, v + h], [u, v + h], [u, v]].map(|[x, y]| {
+            let p = frame.world_point(Vec3::new(x, y, 0.)).unwrap();
+            [p.x, p.y, p.z]
+        })
+    };
+    json!({"op":"createWorldProfile","height":0.2,"shellId":"facade","placement":plane,
+        "outer":close(0.,0.,6.,4.),"innerRings":[close(2.,1.,2.,1.)]})
+}
+
+fn tilted_plane() -> Plane {
+    let (s, c) = 37_f64.to_radians().sin_cos();
+    Plane {
+        origin: Vec3::new(1e8, -1e8, 1e8),
+        x_axis: Vec3::new(c, s, 0.),
+        y_axis: Vec3::new(-0.6 * s, 0.6 * c, 0.8),
+        normal: Vec3::new(0.8 * s, -0.8 * c, 0.6),
+    }
+}
+
+#[test]
+fn explicit_tilted_frame_checks_the_world_source_then_owns_one_local_body() {
+    let plane = tilted_plane();
+    let req = world_wall(plane);
+    let out = send(req.clone());
+    assert_eq!(out["ok"], true, "{:?}", out["error"]);
+    assert_eq!(out["body"]["placement"], req["placement"]);
+    assert_eq!(send(json!({"op":"read","body":out["body"]})), out);
+    assert_eq!(out["triangleFaceIds"].as_array().unwrap().len(), 32);
+    assert!((out["localTopology"]["volume"].as_f64().unwrap() - 4.4).abs() < 1e-7);
+    let frame = RigidPlacement::try_from(plane).unwrap();
+    let vertices = out["body"]["vertices"].as_array().unwrap();
+    assert_eq!(vertices.len(), 16);
+    for ring in [&req["outer"], &req["innerRings"][0]] {
+        for sample in ring.as_array().unwrap() {
+            let [x, y, z]: [f64; 3] = serde_json::from_value(sample.clone()).unwrap();
+            let source = Vec3::new(x, y, z);
+            for h in [0., 0.2] {
+                let expected = source + plane.normal * h;
+                assert!(vertices.iter().any(|v| {
+                    let [x, y, z]: [f64; 3] = serde_json::from_value(v["point"].clone()).unwrap();
+                    z == h
+                        && frame
+                            .world_point(Vec3::new(x, y, z))
+                            .unwrap()
+                            .distance(expected)
+                            < 5e-8
+                }));
+            }
+        }
+    }
+    let edit = send(
+        json!({"op":"resizeFace","body":out["body"],"faceId":out["localTopology"]["topFaceId"],"distance":-0.05}),
+    );
+    assert!((edit["localTopology"]["volume"].as_f64().unwrap() - 3.3).abs() < 1e-7);
+    assert_eq!(out["triangleFaceIds"], edit["triangleFaceIds"]);
+
+    // Both a 10 um deviation and a 0.1 um deviation inside the general
+    // display budget must fail the independent normal-rounding gate.
+    for d in [1e-5, 1e-7] {
+        let mut bad = req.clone();
+        let v = &mut bad["innerRings"][0][1];
+        for (i, n) in [plane.normal.x, plane.normal.y, plane.normal.z]
+            .iter()
+            .enumerate()
+        {
+            v[i] = json!(v[i].as_f64().unwrap() + d * n);
+        }
+        reject(send(bad), "invalidProfile");
+    }
+    let mut thin = req.clone();
+    thin["height"] = json!(0.001);
+    reject(send(thin), "precisionLoss");
+    let mut slit = req;
+    slit["innerRings"][0] = json!(
+        [[2., 1.], [2.001, 1.], [2.001, 2.], [2., 2.], [2., 1.]].map(|[x, y]| {
+            let q = frame.world_point(Vec3::new(x, y, 0.)).unwrap();
+            [q.x, q.y, q.z]
+        })
+    );
+    reject(send(slit), "precisionLoss");
+}
+
+#[test]
+fn world_profile_is_explicit_and_agrees_with_exact_front_and_xy() {
+    let front = Plane {
+        origin: Vec3::new(1e8, 7., 9.),
+        x_axis: Vec3::unit_x(),
+        y_axis: Vec3::unit_z(),
+        normal: -Vec3::unit_y(),
+    };
+    for plane in [front, Plane::xy()] {
+        let old = send(
+            json!({"op":"createProfile","height":0.2,"shellId":"facade","placement":plane,
+            "outer":[[0,0],[6,0],[6,4],[0,4]],"inner":[[2,1],[4,1],[4,2],[2,2]]}),
+        );
+        assert_eq!(old["ok"], true);
+        assert_eq!(send(world_wall(plane)), old);
+    }
+    let mut bad = world_wall(front);
+    bad["outer"][2][1] = json!(7. + 1e-10);
+    reject(send(bad), "invalidProfile");
+    let mut bad = world_wall(front);
+    bad["outer"].as_array_mut().unwrap().pop();
+    reject(send(bad), "invalidProfile");
+    let mut bad = world_wall(front);
+    bad["innerRings"][0][4][0] = json!(1e8 + 2.000001);
+    reject(send(bad), "invalidProfile");
+    let mut bad = world_wall(front);
+    bad.as_object_mut().unwrap().remove("placement");
+    reject(send(bad), "invalidRequest");
+    let mut bad = world_wall(front);
+    bad["placement"]["normal"]["y"] = json!(1.);
+    reject(send(bad), "invalidPlacement");
+    let mut bad = world_wall(front);
+    bad["innerRings"] = Value::Null;
+    reject(send(bad), "invalidRequest");
+}
