@@ -1,4 +1,5 @@
-import { runPrismCommand, type PrismRequest, type ProfilePrismRequest, type PlacedPrismRequest, type PrismPlacement } from "../../api/prismKernel";
+import { runPrismCommand, type PrismRequest, type ProfilePrismRequest, type PiercedPrismRequest, type PlacedPrismRequest, type PrismPlacement } from "../../api/prismKernel";
+import { holeRequest, checkHoleMap, holeHelp } from "./prismHole";
 import { profileRequest, profileHelp, checkProfileMap } from "./prismProfile";
 import type { CurveData, TriMeshData, SubObjectSelection } from "../../types/blueprint";
 import type { ExactOwner, ExactBox } from "./prismArchive";
@@ -18,7 +19,7 @@ function worldView(local:TriMeshData,frame:PrismPlacement):TriMeshData {
 }
 
 type Output={mesh:TriMeshData; owner:ExactOwner; message:string};
-async function solve(request:PrismRequest|PlacedPrismRequest|ProfilePrismRequest,layer:string):Promise<Output> {
+async function solve(request:PrismRequest|PlacedPrismRequest|ProfilePrismRequest|PiercedPrismRequest,layer:string):Promise<Output> {
   const reply=await runPrismCommand(request);
   if(!reply.ok) throw Error("Rust Prism: " + reply.error);
   if(reply.version!==request.version) throw Error("Kernel version mismatch.");
@@ -28,12 +29,13 @@ async function solve(request:PrismRequest|PlacedPrismRequest|ProfilePrismRequest
   const archive:ExactBox=reply.version===2 ? {version:2,unit:"m",body:reply.body} : {version:reply.version,unit:"m",body:reply.body};
   if(!Number.isFinite(topology.volume) || !(topology.volume>0)) throw Error("Missing kernel volume.");
   const faces = new Set(topology.faces.map(f=>f.faceId));
-  if(reply.version===3) checkProfileMap(topology.shellId, topology.faces, triangleFaceIds);
+  if(reply.version===4) checkHoleMap(reply.topology,triangleFaceIds);
+  else if(reply.version===3) checkProfileMap(topology.shellId, topology.faces, triangleFaceIds);
   else if(faces.size!==6 || triangleFaceIds.length!==12 ||
       [...faces].some(id=>triangleFaceIds.filter(s=>s===id).length!==2))
     throw Error("Invalid face map.");
   return {mesh:{...mesh,layer},owner:{archive,volume:topology.volume,shellId:topology.shellId,triangleFaceIds},
-    message:"Rust Prism · "+topology.volume+" m³ · "+(request.op==="resizeFace"?request.faceId:reply.version===3 ? "Ctrl+Shift+click the top face → ExactResize 1 Preview (m)" : help)};
+    message:"Rust Prism · "+topology.volume+" m³ · "+(request.op==="resizeFace"?request.faceId:reply.version>=3 ? "Ctrl+Shift+click the top face → ExactResize " + (reply.version===4 ? "+0.05" : "1") + " Preview (m)" : help)};
 }
 
 export async function restoreExact(file:OpenRhinoProjectFile) {
@@ -50,7 +52,7 @@ export function pickedFaceId(owner:ExactOwner,face:SubObjectSelection|null){
   return ids.every(id=>id===ids[0]) ? ids[0] : undefined;
 }
 export async function exactCommand(text:string, layer:string, newId:string,
-    owner:ExactOwner|null,face:SubObjectSelection|null, current:()=>boolean, profile?:CurveData) {
+    owner:ExactOwner|null,face:SubObjectSelection|null, current:()=>boolean, profiles:readonly CurveData[]=[]) {
   const [op,...args]=text.trim().split(/\s+/);
   let placement:PrismPlacement|undefined;
   if(op!.toLowerCase()==="exactbox" && args.length===5){
@@ -62,22 +64,26 @@ export async function exactCommand(text:string, layer:string, newId:string,
     const angle=Number(yaw)*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
     placement={origin:coords.map(Number) as Pt,xAxis:[c,s,0],yAxis:[-s,c,0],zAxis:[0,0,1]};
   }
-  const dims=args.map(Number);
   const extrude=op!.toLowerCase()==="exactextrude";
+  const hole=extrude && args[args.length-1]?.toLowerCase()==="hole";
+  if(hole) args.pop();
+  const dims=args.map(Number);
+  const capOnly=owner?.archive.version===3 || owner?.archive.version===4;
+  const usage=extrude ? (hole ? holeHelp : profileHelp) : capOnly ? "Pick the top face. ExactResize " + (owner?.archive.version===4 ? "+0.05" : "1") + " Preview (m)" : help;
   if(!current() || !dims.every(Number.isFinite) ||
-    !args.every(t=>/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(t))) throw Error(extrude ? profileHelp : owner?.archive.version===3 ? "Pick the top face. ExactResize 1 Preview (m)" : help);
-  let request:PrismRequest|PlacedPrismRequest|ProfilePrismRequest;
-  if(extrude && !owner && dims.length===1)
-    request=profileRequest(profile,dims[0]!,newId);
+    !args.every(t=>/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(t))) throw Error(usage);
+  let request:PrismRequest|PlacedPrismRequest|ProfilePrismRequest|PiercedPrismRequest;
+  if(extrude && !owner && dims.length===1 && profiles.length===(hole?2:1))
+    request=hole ? holeRequest(profiles,dims[0]!,newId) : profileRequest(profiles[0],dims[0]!,newId);
   else if(op!.toLowerCase()==="exactbox" && !owner && dims.length===3 && dims.every(x=>x>0))
     request=placement ? {version:2,unit:"m",op:"createBox",shellId:newId,dims:dims as Pt,placement}
       : {...base,op:"createBox",shellId:newId,dims:dims as Pt};
   else if(op!.toLowerCase()==="exactresize" && owner && dims.length===1 && dims[0]){
     const faceId=pickedFaceId(owner,face);
-    if(owner.archive.version===3 && faceId!==owner.shellId+"/face/z+") throw Error("Pick the top face of the extrusion.");
+    if(capOnly && faceId!==owner.shellId+"/face/z+") throw Error("Pick the top face of the extrusion.");
     if(!faceId) throw Error(help);
     request={...owner.archive,op:"resizeFace",faceId,distance:dims[0]};
-  } else throw Error(extrude ? profileHelp : owner?.archive.version===3 ? "Pick the top face. ExactResize 1 Preview (m)" : help);
+  } else throw Error(usage);
   const result=await solve(request,layer);
   if(!current()) throw Error("Document or selection changed.");
   return result;

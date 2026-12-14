@@ -2865,7 +2865,8 @@ export default function App() {
       const kindLabel = sub.kind === "face" ? "Face" : sub.kind === "edge" ? "Edge" : "Vertex";
       log(
         "result",
-        exactOwner.current ? "Sub-object selected: " + kindLabel + " · ExactResize -1 Preview (m)" :
+        exactOwner.current ? "Sub-object selected: " + kindLabel + " · ExactResize " +
+          (exactOwner.current.archive.version === 4 ? "+0.05" : "-1") + " Preview (m)" :
           `Sub-object selected: ${kindLabel} (Area ${fmt2(sub.area)} m²) — drag Gumball normal or run PushPull / Inset.`,
       );
     },
@@ -10595,17 +10596,20 @@ export default function App() {
       if (!/^(?:save|saveas|saveproject|saveacopy)$/.test(projectToken)) exactPreviewCancel();
       if (projectToken==="exactbox" || projectToken==="exactresize" || projectToken==="exactextrude") {
         const extrude=projectToken==="exactextrude";
-        const profile=extrude ? sceneCurvesRef.current[0] : undefined;
+        const hole=extrude && /\s+hole$/i.test(text);
+        const profiles=extrude ? sceneCurvesRef.current.slice(0,hole?2:1) : [];
         const curveSelection=selectedCurveIdsRef.current;
         const session=documentHistory.session, revision=documentHistory.revision;
         const owner=exactOwner.current, face=subObjectRef.current, pick=pickedFace.current;
         const preview=projectToken==="exactresize" && /\s+preview$/i.test(text);
         const mode=rhinoOptionsRef.current.modelingAids.pushPullMode;
-        const layer=owner ? sceneMeshesRef.current[0]?.layer : profile?.layer ?? activeLayerRef.current;
-        const profileCurrent=()=>!!profile?.id && !owner && sceneCurvesRef.current.length===1 &&
-          sceneCurvesRef.current[0]===profile && (profile.layer ?? activeLayerRef.current)===layer &&
-          selectedCurveIdsRef.current===curveSelection && curveSelection.length===1 && curveSelection[0]===profile.id &&
-          !hiddenCurveIdsRef.current.includes(profile.id) && !lockedCurveIdsRef.current.includes(profile.id) &&
+        const layer=owner ? sceneMeshesRef.current[0]?.layer : profiles[0]?.layer ?? activeLayerRef.current;
+        const profileCurrent=()=>!owner && profiles.length===(hole?2:1) &&
+          sceneCurvesRef.current.length===profiles.length && selectedCurveIdsRef.current===curveSelection &&
+          curveSelection.length===profiles.length && profiles.every((curve,i)=>!!curve.id &&
+            sceneCurvesRef.current[i]===curve && (curve.layer ?? activeLayerRef.current)===layer &&
+            curveSelection.includes(curve.id) && !hiddenCurveIdsRef.current.includes(curve.id) &&
+            !lockedCurveIdsRef.current.includes(curve.id)) &&
           !resultRef.current?.curves.length && !referenceImagesRef.current.length && !annotationsRef.current.length && !sceneLightsRef.current.length;
         const current=()=>session===documentHistory.session && revision===documentHistory.revision &&
           mode===rhinoOptionsRef.current.modelingAids.pushPullMode &&
@@ -10630,7 +10634,7 @@ export default function App() {
             throw Error("Unlock and show the solid before editing.");
           const {exactCommand}=await import("./app/rhino/prismPilot");
           const command=preview ? text.replace(/\s+preview$/i,"") : text;
-          const result=await exactCommand(command,layer!,uid("body"),owner,face,pending.live,profile);
+          const result=await exactCommand(command,layer!,uid("body"),owner,face,pending.live,profiles);
           pending.ready(result);
         } catch(error) {
           if(!pending.dismiss()) return;
