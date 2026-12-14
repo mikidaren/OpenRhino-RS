@@ -3460,9 +3460,9 @@ class BrowserEvaluator {
    * Returns the number of preview items emitted.
    */
   private runAutoPreview(): number {
-    // Backward data-wire adjacency (exec wires excluded: they carry no geometry).
+    // Only effective inputs route geometry. Ignored duplicate wires must not suppress previews.
     const upstream = new Map<string, string[]>();
-    this.graph.wires.forEach((wire) => {
+    this.incoming.forEach((wire) => {
       if (wire.to_pin === "exec") return;
       const sources = upstream.get(wire.to_node) ?? [];
       sources.push(wire.from_node);
