@@ -1,3 +1,4 @@
+import { checkExactProjectKeys } from "./exactProjectKeys";
 import { canonicalEnvelope } from "../app/rhino/canonicalArchive";
 import type { CanonicalBody } from "../api/canonicalKernel";
 import { exactEnvelope, type ExactBox } from "../app/rhino/prismArchive";
@@ -1164,6 +1165,7 @@ export function deserializeOpenRhinoProject(raw: string): OpenRhinoDeserializeRe
     if (Object.prototype.hasOwnProperty.call(parsed,"exactBodies") !== exact) {
       return {ok:false,error:"Unsupported project: numeric schemaVersion 3/4 requires exactBodies and vice versa."};
     }
+    if (canonical || exact) checkExactProjectKeys(raw);
     if (schemaVersion === OPENRHINO_PROJECT_SCHEMA_VERSION || exact || canonical) {
       if (typeof app === "string" && app.length > 0 && app !== OPENRHINO_PROJECT_APP) {
         return {
