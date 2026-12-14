@@ -55,6 +55,12 @@ const { chromium } = require("playwright-core"), fs = require('fs'), assert = re
                 await p.close();
                 return;
             }
+            if(!disabled && process.env.MULTI_ONLY==="1") {
+                await require("./multi-exact.cjs")({p,run,save,open,canvas,wait,cmd,assert});
+                assert.deepEqual(errors,[]);
+                await p.close();
+                return;
+            }
             if(!disabled && process.env.HOLE_ONLY==="1") {
                 await require("./pierced-prism.cjs")({p,run,save,open,canvas,wait,cmd,assert});
                 assert.deepEqual(errors,[]);
