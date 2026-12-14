@@ -1,3 +1,4 @@
+import { drawingInputNotice } from "./drawingIntent";
 import { asksToMove, moveHelpFor } from "./selectedMove";
 /**
  * TOMO AI Engine (Wave P-4B) — pure TypeScript, no React, no network at import time.
@@ -47,6 +48,7 @@ export interface TomoAiPlan {
   commands: string[];
   notes: string[];
   usedFallback?: boolean;
+  needsDrawingInput?: boolean;
 }
 
 export type TomoAiProviderMeta = {
@@ -752,6 +754,8 @@ const INTENTS: ReadonlyArray<readonly [readonly string[], string]> = [
  */
 export function planTomoAiLocal(prompt: string, skills: TomoSkill[] = []): TomoAiPlan {
   const text = (prompt ?? "").trim();
+  const notice = drawingInputNotice(text, /[\u4e00-\u9fff]/.test(text));
+  if (notice) return { providerUsed:"local", needsDrawingInput:true, commands:[], summary:notice, notes:[notice] };
   if (asksToMove(text)) {
     const help = moveHelpFor(text);
     return { providerUsed:"local", commands:[], summary:help, notes:[help] };
@@ -979,7 +983,7 @@ export async function generateTomoAiPlan(
   const provider = config.provider;
   const meta = TOMO_AI_PROVIDERS[provider];
   const local = planTomoAiLocal(prompt, skills);
-  if (provider === "local") return local;
+  if (local.needsDrawingInput || provider === "local") return local;
   if (meta.requiresKey && !config.apiKey.trim()) {
     return {
       ...local,
