@@ -254,15 +254,16 @@ async function seamSnapshots(page, url) {
 async function main() {
   const url = localURL(process.argv[2]);
   const name = process.argv[3] ?? "both";
-  const cases = { loft: [loft], match: [match], both: [loft, match], curtain: [curtain], dxf: [dxf], seams: [seamSnapshots] };
-  assert(Object.hasOwn(cases, name), "Choose loft, match, curtain, dxf, seams or both");
+  const dense = (page, url) => require("./dense.cjs")(page, url, command);
+  const cases = { dense: [dense], loft: [loft], match: [match], both: [loft, match], curtain: [curtain], dxf: [dxf], seams: [seamSnapshots] };
+  assert(Object.hasOwn(cases, name), "Choose loft, match, curtain, dxf, seams, dense or both");
   for (const run of cases[name]) {
     const browser = await chromiumDriver().launch({
       headless: true, executablePath: process.env.CAD_CHROMIUM || undefined,
       args: ["--disable-dev-shm-usage", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
     });
     try {
-      const page = await browser.newPage({ viewport:{width:1150,height:720}, locale:"en-US", deviceScaleFactor:run === curtain || run === dxf ? 0.5 : 1 });
+      const page = await browser.newPage({ viewport:{width:1150,height:720}, locale:"en-US", deviceScaleFactor:run === dense || run === curtain || run === dxf ? 0.5 : 1 });
       page.setDefaultTimeout(Number(process.env.CAD_TIMEOUT_MS || 30000));
       const errors = [];
       page.on("pageerror", e => errors.push(e.message));
