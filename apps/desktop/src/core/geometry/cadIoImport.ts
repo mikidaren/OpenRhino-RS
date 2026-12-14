@@ -112,13 +112,17 @@ export function makeMesh(
   } else {
     mesh.normals = computeNormals(mesh.positions, cleanIndices);
   }
-  const seen = new Set<string>();
+  // Pack undirected index pairs without 32-bit truncation; retain a fallback for huge meshes.
+  const stride = positions.length;
+  const pack = Number.isSafeInteger(stride * stride);
+  const seen = new Set<number | string>();
   for (let i = 0; i + 2 < cleanIndices.length; i += 3) {
     const tri = [cleanIndices[i] as number, cleanIndices[i + 1] as number, cleanIndices[i + 2] as number];
     for (let e = 0; e < 3; e += 1) {
       const x = tri[e] as number;
       const y = tri[(e + 1) % 3] as number;
-      const key = x < y ? `${x}_${y}` : `${y}_${x}`;
+      const lo = Math.min(x, y), hi = Math.max(x, y);
+      const key = pack ? lo * stride + hi : `${lo}_${hi}`;
       if (seen.has(key)) continue;
       seen.add(key);
       const px = mesh.positions[x];

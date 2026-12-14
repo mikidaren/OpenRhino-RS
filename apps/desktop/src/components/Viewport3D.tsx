@@ -12,6 +12,7 @@ import type { ReferenceImage } from "../core/referenceImage";
 import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MutableRefObject } from "react";
 import * as THREE from "three";
 import { ViewportTools } from "./ViewportTools";
+import { isSoftwareRenderer } from "../viewport/softwareRenderer";
 import { ChevronDown, FileUp, MousePointer2 } from "lucide-react";
 import type {
   ArchObjectProps,
@@ -46,7 +47,7 @@ import {
   finiteOr,
   parseColorSafe,
 } from "../viewport/constants";
-import { buildCPlaneGrid, buildOriginAxes } from "../viewport/grid";
+import { buildCPlaneGrid, buildGroundShadowCatcher, buildOriginAxes } from "../viewport/grid";
 import { WORLD_TOP_CPLANE, cplaneZAxis, sameCPlane } from "../viewport/cplane";
 import type { CPlaneState } from "../viewport/cplane";
 import {
@@ -418,6 +419,7 @@ export default function Viewport3D({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const [softwareRenderer, setSoftwareRenderer] = useState(false);
   const [quadFrames] = useState(createQuadFrameGate);
   // Any React commit may change model materials, overlays, or camera/layout.
   useEffect(() => { quadFrames.invalidate(); });
@@ -722,6 +724,9 @@ export default function Viewport3D({
   /* Wave P-4H2: camera-orbit flag for dynamic resolution + auxiliary
      (light / annotation) gumball drag bookkeeping. */
   const orbitingRef = useRef(false);
+  // The scene and model roots are fixed. Children change on model rebuild
+  // or live Gumball edits. Never reuse their transforms across those boundaries.
+  const staticOrbitKey = useRef<object | undefined>(undefined);
   const auxDragRef = useRef<{ kind: "light" | "annotation"; id: string; startPos: THREE.Vector3 } | null>(null);
   const ctrlKeyHeldRef = useRef(false);
   const altKeyHeldRef = useRef(false);
@@ -1800,6 +1805,7 @@ export default function Viewport3D({
       }
       return;
     }
+    staticOrbitKey.current = undefined;
     gumballSnapshotRef.current = buildGumballSnapshot({
       mode: gumballModeForHandleKind(handle.kind),
       pivot,
@@ -2264,6 +2270,9 @@ export default function Viewport3D({
     mount.appendChild(renderer.domElement);
     renderer.domElement.style.display = "block";
     rendererRef.current = renderer;
+    const updateGraphicsStatus = () => setSoftwareRenderer(isSoftwareRenderer(renderer.getContext()));
+    updateGraphicsStatus();
+    renderer.domElement.addEventListener("webglcontextrestored", updateGraphicsStatus);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x191c22);
@@ -2323,14 +2332,7 @@ export default function Viewport3D({
     axesGroupRef.current = axesGroup;
 
     /* Ground shadow-catcher (Rendered/Arctic architectural sun shadows on site) */
-    const shadowCatcher = new THREE.Mesh(
-      new THREE.PlaneGeometry(600, 600),
-      new THREE.ShadowMaterial({ opacity: 0.26 }),
-    );
-    shadowCatcher.name = "GroundShadowCatcher";
-    shadowCatcher.position.z = -0.01;
-    shadowCatcher.receiveShadow = true;
-    shadowCatcher.visible = false;
+    const shadowCatcher = buildGroundShadowCatcher();
     scene.add(shadowCatcher);
     shadowCatcherRef.current = shadowCatcher;
 
@@ -2416,7 +2418,7 @@ export default function Viewport3D({
     syncSizesRef.current = syncCameraSizes;
     /* Wave P-4H2: DRS dips the render resolution while the camera orbits. */
     const stopWatchingCanvas = quadFrames.listen(renderer.domElement);
-    const onOrbitStart = () => { orbitingRef.current = true; };
+    const onOrbitStart = () => { orbitingRef.current = true; staticOrbitKey.current = {}; };
     const onOrbitEnd = () => { orbitingRef.current = false; };
     panes.forEach((p) => {
       p.controls.addEventListener("change", quadFrames.invalidate);
@@ -2587,13 +2589,17 @@ export default function Viewport3D({
         }
       }
 
+      const staticKey = orbitingRef.current && !gumballDraggingRef.current &&
+        !gumballSnapshotRef.current && !selectedRef.current.length && !selectedCurveRef.current.length
+        ? staticOrbitKey.current : undefined;
       if (layoutRef.current !== "4view") {
         const pane = panes.get(cameraPresetRef.current) ?? active;
         if (!pane) return;
         updateGumballForCamera(pane.camera);
         renderer.setScissorTest(false);
         renderer.setViewport(0, 0, w, h);
-        renderer.render(scene, pane.camera);
+        if (staticKey) model.renderViews([pane.camera], camera => renderer.render(scene, camera), staticKey);
+        else renderer.render(scene, pane.camera);
       } else {
         renderer.setScissorTest(true);
         model.renderViews(FOUR_PRESETS, (preset) => {
@@ -2605,7 +2611,7 @@ export default function Viewport3D({
           renderer.setScissor(rect.left, yBottom, rect.width, rect.height);
           updateGumballForCamera(pane.camera);
           renderer.render(scene, pane.camera);
-        });
+        }, staticKey);
         renderer.setScissorTest(false);
       }
     };
@@ -2663,6 +2669,7 @@ export default function Viewport3D({
         const m = obj as THREE.Mesh;
         if (m.geometry) m.geometry.dispose();
       });
+      renderer.domElement.removeEventListener("webglcontextrestored", updateGraphicsStatus);
       renderer.dispose();
       if (renderer.domElement.parentElement === mount) {
         mount.removeChild(renderer.domElement);
@@ -2703,6 +2710,7 @@ export default function Viewport3D({
     const lockedCurves = new Set(lockedCurveIds);
     const dimmed = new Set(dimmedMeshIds);
 
+    staticOrbitKey.current = {};
     while (model.children.length > 0) {
       const child = model.children[0];
       model.remove(child);
@@ -5349,6 +5357,13 @@ export default function Viewport3D({
           <span>
             eval <strong>{result ? `${result.total_duration_ms.toFixed(1)} ms` : "—"}</strong>
           </span>
+          {softwareRenderer && (
+            <span className="vp-stats__sync" title={isZh
+              ? "浏览器正在用软件渲染。请在浏览器系统设置打开图形加速并重启；可在 chrome://gpu 或 edge://gpu 检查 WebGL。"
+              : "The browser is rendering in software. Enable graphics acceleration in browser settings, restart, and check WebGL in chrome://gpu or edge://gpu."}>
+              {isZh ? "软件渲染" : "Software rendering"}
+            </span>
+          )}
           {gumballActive && (
             <span style={gumballDraggingUi ? { color: "#ffd84d" } : undefined}>
               Gumball

@@ -57,3 +57,26 @@ it("rejects an oversized object table before enumerating it",()=>{
   const api={...sdk,File3dm:{fromByteArray:()=>doc}};
   expect(()=>readCompleteNative3dm(api,new Uint8Array())).toThrow(/Object limit/);
 });
+
+it("keeps shared edges, diagonals and high vertex IDs distinct on a dense v8 grid",()=>{
+  const doc=new sdk.File3dm(), layer=new sdk.Layer(), attr=new sdk.ObjectAttributes();
+  const mesh=new sdk.Mesh(), v=mesh.vertices(), f=mesh.faces(), n=256;
+  layer.name="Roof";
+  attr.layerIndex=doc.layers().add(layer);
+  doc.settings().modelUnitSystem=sdk.UnitSystem.Millimeters;
+  for(let y=0;y<=n;y++)for(let x=0;x<=n;x++)v.add(x*100,y*100,0);
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+    const i=y*(n+1)+x;
+    f.addQuadFace(i,i+1,i+n+2,i+n+1);
+  }
+  doc.objects().add(mesh,attr);
+  const options=new sdk.File3dmWriteOptions();
+  options.version=8;
+  const bytes=doc.toByteArrayOptions(options);
+  for(const h of [options,f,v,mesh,attr,layer,doc])h.delete();
+  const m=readCompleteNative3dm(sdk,bytes).candidate.meshes[0];
+  expect(m.edges.length).toBe(2*(2*n*(n+1)+n*n));
+  expect(m.indices.length).toBe(6*n*n);
+  expect(m.edges.slice(-2)).toEqual([[25.6,25.6,0],[25.5,25.6,0]]);
+  expect(m.positions.at(-1)).toEqual([25.6,25.6,0]);
+});

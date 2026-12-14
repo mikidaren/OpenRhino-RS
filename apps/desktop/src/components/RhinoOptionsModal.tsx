@@ -722,7 +722,7 @@ export default function RhinoOptionsModal({
             ))}
           </span>
         </Row>
-        <Row label={lang === "zh-CN" ? "动态降采样（保 60fps）" : "Dynamic resolution (60fps)"}>
+        <Row label={lang === "zh-CN" ? "操作时降低渲染分辨率" : "Lower render resolution while orbiting"}>
           <Toggle
             label={lang === "zh-CN" ? "动态降采样" : "Dynamic resolution"}
             checked={gfx.dynamicResolution}
