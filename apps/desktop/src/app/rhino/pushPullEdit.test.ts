@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { makeBox } from "../../core/geometry/meshBuilders";
 import { computeMeshStats } from "../../core/geometry/localOps";
 import { extractCoplanarFaceRegion } from "../../rhino/arch";
-import { beginPushPull, editableFaceSource } from "./pushPullEdit";
+import { beginPushPull, captureFacePick, editableFaceSource } from "./pushPullEdit";
 
 const source = {...makeBox(6,4,3,{x:0,y:0,z:1.5}), id:"box", layer:"L1"};
 const face = Array.from({length:12}, (_,i) => extractCoplanarFaceRegion(source,i)!).find(f => f.normal[2]===1)!;
@@ -61,4 +61,24 @@ it("does not invent a shell preview for a general mesh", () => {
   const tx = beginPushPull(oblique,face,true);
   expect(tx.preview(-1).kind).toBe("unverified");
   expect(() => tx.confirm(-1,oblique,face,true)).toThrow(/Cannot safely push inward/);
+});
+
+it("expires both typed and cached previews on owner, document or selection change", () => {
+  const start = {face,session:{},revision:1,meshes:[source],selectedMeshIds:[] as string[],selectedCurveIds:[] as string[],
+    locked:[],hidden:[],deleted:[],linked:false,layers:[]};
+  for (const change of [{session:{}},{revision:2},{selectedMeshIds:["B"]},{selectedCurveIds:["C"]},
+    {face:null},{meshes:[structuredClone(source)]},{linked:true},{locked:["box"]},{face:{...face}}]) {
+    let live:ReturnType<Parameters<typeof captureFacePick>[1]> = start;
+    const begin = captureFacePick(face, () => live)!;
+    live = {...start,selectedMeshIds:[],selectedCurveIds:[]};
+    const tx = begin(face,true,source)!;
+    const direct = begin(face,true)!;
+    expect(tx.preview(1).kind).toBe("shell");
+    live={...start,...change};
+    expect(begin(face,true)).toBeUndefined();
+    expect(tx.isCurrent()).toBe(false);
+    expect(tx.preview(1).kind).toBe("invalid");
+    expect(()=>direct.confirm(1,source,face,true)).toThrow();
+    expect(()=>tx.confirm(1,source,face,true)).toThrow();
+  }
 });
