@@ -9,7 +9,7 @@ npm --prefix apps/desktop run dev -- --host 127.0.0.1
 node tools/cad-smoke/run.cjs http://127.0.0.1:5173/
 ```
 
-Append `loft`, `match`, `curtain`, `dxf` or `seams` for one flow. The default `both` runs the original Loft and Match flows. Only loopback URLs are accepted. If the driver is not in Node's normal package search path, set `NODE_PATH` to an existing node_modules directory containing it. Set `CAD_CHROMIUM` to your Chromium executable if no compatible Playwright-managed browser is available. For slow software rendering set `CAD_TIMEOUT_MS=210000` (default 30,000 per action).
+Append `loft`, `match`, `curtain`, `dxf`, `seams` or `dense` for one flow. The default `both` runs the original Loft and Match flows. Only loopback URLs are accepted. If the driver is not in Node's normal package search path, set `NODE_PATH` to an existing node_modules directory containing it. Set `CAD_CHROMIUM` to your Chromium executable if no compatible Playwright-managed browser is available. For slow software rendering set `CAD_TIMEOUT_MS=210000` (default 30,000 per action).
 
 Each original flow opens a fresh English Chromium page (1150×720 CSS pixels, DPR 1), imports a generated two-object project, selects Top and ZoomExtents, then clicks relative to the centre of the single canvas. The probes assume the default split layout and fit margin. If either changes, check the click offsets in run.cjs against the new projection. The driver inspects project JSON from actual Save downloads, not app state. It exits nonzero on an assertion, timeout or uncaught page error.
 
@@ -23,3 +23,11 @@ Each original flow opens a fresh English Chromium page (1150×720 CSS pixels, DP
 - **Seams** reuses two synthetic quads. Raise one corner, refresh and extract the four smoothed edges, move the cage 125 mm in X, then repeat. Two selected-only DXF downloads must match separate old/new Save snapshots, using metre units and 3D polyline flags on the Chinese layer, without unrelated layers. This is not an external CAD reader test or a general DXF validation.
 
 This checks these interactions only, not limit-surface continuity or full Rhino parity.
+
+## Dense 3DM orbit (optional)
+
+Run `node tools/cad-smoke/run.cjs http://127.0.0.1:5173/ dense`. This uses the desktop install of Three's bundled rhino3dm WASM to generate a native 3DM in memory: 36×28 independent facade bays, 120,960 triangles after import, one layer and no assigned materials. No model or screenshot is written to the repo.
+
+The probe imports via the picker and uses single-view Shaded Perspective at DPR 0.5 with clouds off. Each right drag samples eight moves, dropping the first two. It reports total WebGL submissions, main-framebuffer bay face/line draws (identified by fixture primitive counts), synchronous rAF callback ms and a separate picker-to-import-log time. Timings have no pass threshold: SwiftShader and the probe itself affect them. It expects 1,008 face submissions and 0/1 line submissions during an unselected/one-selected orbit, 1,008 lines on release, and the same selected name via What.
+
+For an A/B comparison point the same command at a second loopback server running a pre-optimization build (#315), with `CAD_DENSE_REFERENCE=1` **only** on that reference run (1,008 lines during both drags). Use the same build type, browser and window settings. These are submission counts, not display FPS or real GPU timings.
