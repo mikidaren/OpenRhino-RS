@@ -26,6 +26,7 @@ export interface RhinoLayerPanelProps {
   onShowAll?: () => void;
   onUnlockAll?: () => void;
   onSelectLayerObjects?: (name: string) => void;
+  prepareLayerMove?: (target: string) => (() => void) | undefined;
   /** Wave C-1E: isolate a single layer (LayIso). */
   onIsolateLayer?: (name: string) => void;
   /** Wave C-1E: optional CAD quick actions. */
@@ -151,6 +152,7 @@ export function RhinoLayerPanel({
   onShowAll,
   onUnlockAll,
   onSelectLayerObjects,
+  prepareLayerMove,
   onIsolateLayer,
   onImportCad,
   onExportCad,
@@ -182,7 +184,8 @@ export function RhinoLayerPanel({
     [layers, queryNorm],
   );
 
-  const [menu, setMenu] = useState<{ name: string; x: number; y: number; row: HTMLElement } | null>(null);
+  const [menu, setMenu] = useState<{ name: string; x: number; y: number; row: HTMLElement;
+    prepare?: RhinoLayerPanelProps["prepareLayerMove"]; move?: () => void } | null>(null);
   const target = menu && filtered.find(layer => layer.name === menu.name);
   const popup = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -195,7 +198,7 @@ export function RhinoLayerPanel({
       el.style.visibility = "visible";
     };
     place();
-    (el.querySelector<HTMLButtonElement>("button:enabled") ?? el).focus();
+    (el.querySelector<HTMLButtonElement>("button:enabled:not([data-layer-move])") ?? el).focus();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
   }, [menu, !!target]);
@@ -664,7 +667,8 @@ export function RhinoLayerPanel({
                 if ((e.target as HTMLElement).closest('input[type="color"]')) return;
                 e.preventDefault();
                 e.stopPropagation();
-                setMenu({ name: layer.name, x: e.clientX, y: e.clientY, row: e.currentTarget });
+                setMenu({ name: layer.name, x: e.clientX, y: e.clientY, row: e.currentTarget,
+                  prepare: prepareLayerMove, move: prepareLayerMove?.(layer.name) });
               }}
               style={{
                 ...layerGrid,
@@ -951,6 +955,14 @@ export function RhinoLayerPanel({
               onClick={() => { setMenu(null); onSelectActiveLayer(target.name); }}>
               {zh ? "设为当前图层" : "Set current layer"}
             </button>
+            {prepareLayerMove && <button type="button" role="menuitem" data-layer-move="" className="vp-title-menu__item"
+              disabled={!menu.move || menu.prepare !== prepareLayerMove || !target.visible || target.locked}
+              onClick={() => {
+                setMenu(null);
+                if (menu.prepare === prepareLayerMove && target.visible && !target.locked) menu.move?.();
+              }}>
+              {zh ? "将所选对象移至此层" : "Move selected objects here"}
+            </button>}
           </div>
         </div>, document.body,
       )}
