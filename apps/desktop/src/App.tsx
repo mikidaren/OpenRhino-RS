@@ -4834,6 +4834,19 @@ export default function App() {
     [beginOpen, applyOpenRhinoProject, importGrasshopperFile, log],
   );
 
+  const planLayerMove = useCallback((target:string, blocked = false) =>
+    stageCurrentLayerMove({
+      target, layers:layersRef.current, meshes:sceneMeshesRef.current, curves:sceneCurvesRef.current,
+      meshIds:selectedMeshIdsRef.current, curveIds:selectedCurveIdsRef.current,
+      blockedMeshes:new Set([...hiddenMeshIdsRef.current,...lockedMeshIdsRef.current,...deletedMeshIdsRef.current,
+        ...selectedMeshIdsRef.current.filter(id=>blockObjectMapRef.current.has(id) || subdCagesRef.current.has(id))]),
+      blockedCurves:new Set([...hiddenCurveIdsRef.current,...lockedCurveIdsRef.current,
+        ...selectedCurveIdsRef.current.filter(id=>blockObjectMapRef.current.has(id))]),
+      mixed:!!(blocked || exactRegistry.current || groupEditCtxRef.current ||
+        interactiveSessionRef.current || subObjectRef.current || nativeSubDSelectionRef.current.length ||
+        selectedLightIdRef.current || selectedAnnotationIdRef.current || selectedClippingSectionIdRef.current),
+    }), []);
+
   /* ---------------- command execution ---------------- */
   const executeParsed = useCallback(
     async (parsed: ParsedCommand): Promise<void> => {
@@ -5661,17 +5674,7 @@ export default function App() {
       if (name === "ChangeToCurrentLayer") {
         const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
         const target = activeLayerRef.current;
-        const plan = stageCurrentLayerMove({
-          target, layers:layersRef.current, meshes:sceneMeshesRef.current, curves:sceneCurvesRef.current,
-          meshIds:selectedMeshIdsRef.current, curveIds:selectedCurveIdsRef.current,
-          blockedMeshes:new Set([...hiddenMeshIdsRef.current,...lockedMeshIdsRef.current,...deletedMeshIdsRef.current,
-            ...selectedMeshIdsRef.current.filter(id=>blockObjectMapRef.current.has(id) || subdCagesRef.current.has(id))]),
-          blockedCurves:new Set([...hiddenCurveIdsRef.current,...lockedCurveIdsRef.current,
-            ...selectedCurveIdsRef.current.filter(id=>blockObjectMapRef.current.has(id))]),
-          mixed:!!(parsed.rawArgs.trim() || exactRegistry.current || groupEditCtxRef.current ||
-            interactiveSessionRef.current || subObjectRef.current || nativeSubDSelectionRef.current.length ||
-            selectedLightIdRef.current || selectedAnnotationIdRef.current || selectedClippingSectionIdRef.current),
-        });
+        const plan = planLayerMove(target, !!parsed.rawArgs.trim());
         if (!plan.ok) {
           const message = plan.reason === "target"
             ? (zh ? "请先切换到可见、未锁定的当前图层。" : "Make a visible, unlocked layer current first.")
@@ -12551,6 +12554,29 @@ export default function App() {
     })();
   };
 
+  // Prepare only on right-click. Never retarget a menu to a later selection or document.
+  const layerMoveBusy = contextBusy || !!(transientMesh || cadImportModalState || mmbOpen || pickingGuard);
+  const layerMoveBusyRef = useRef(layerMoveBusy);
+  layerMoveBusyRef.current = layerMoveBusy;
+  const prepareLayerMove = useCallback((target:string) => {
+    if (layerMoveBusy || chainRef.current || subDPostSelectRef.current) return;
+    const {session,revision} = documentStore;
+    const meshes = selectedMeshIdsRef.current, curves = selectedCurveIdsRef.current;
+    const initial = planLayerMove(target);
+    if (!initial.ok || !initial.patch) return;
+    return () => {
+      if (session !== documentStore.session || revision !== documentStore.revision ||
+          selectedMeshIdsRef.current !== meshes || selectedCurveIdsRef.current !== curves ||
+          layerMoveBusyRef.current || chainRef.current || subDPostSelectRef.current) return;
+      const plan = planLayerMove(target);
+      if (!plan.ok || !plan.patch) return;
+      commit(plan.patch);
+      log("result", lang === "zh-CN" ? `已将 ${plan.count} 个对象移至「${target}」，可一次撤销。`
+        : `Moved ${plan.count} object(s) to “${target}”. Undo restores the batch.`);
+    };
+  }, [layerMoveBusy,documentStore,documentStore.session,documentStore.revision,
+      selectedMeshIds,selectedCurveIds,planLayerMove,commit,log,lang]);
+
   const selectLayerObjects = (name: string) => {
     const info = layerInfos.find((l) => l.name === name);
     if (!info) return;
@@ -13162,6 +13188,7 @@ export default function App() {
                   onShowAll={showAllLayers}
                   onUnlockAll={unlockAllLayers}
                   onSelectLayerObjects={selectLayerObjects}
+                  prepareLayerMove={prepareLayerMove}
                   onIsolateLayer={handleIsolateLayer}
                   onImportCad={() => cadFileInputRef.current?.click()}
                   onExportCad={() => handleExportCad(false, true)}
