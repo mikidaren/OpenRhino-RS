@@ -11554,10 +11554,13 @@ export default function App() {
     [applySubObjectTransform, commit, finishCreatedMesh, handleSubObjectPushPull, log, resolveSelected, resolveSelectedCurves],
   );
 
+  const mmbBusy = !!(interactiveSession || activePrompt || exactPreviewActive || edgeFilter.session ||
+    revolveUI.active || knifeUI.active || loft.active || matchUI.active || subDPostSelectKind || chainRef.current);
   const handleOpenMmb = useCallback((pos: { x: number; y: number }) => {
+    if (mmbBusy || interactiveSessionRef.current || chainRef.current || subDPostSelectRef.current) return;
     setMmbPosition(pos);
     setMmbOpen(true);
-  }, []);
+  }, [mmbBusy]);
 
   const closeMmb = useCallback(() => {
     setMmbOpen(false);
@@ -13270,6 +13273,9 @@ export default function App() {
             position={mmbPosition}
             pinned={mmbPinned}
             commands={DEFAULT_MMB_COMMANDS}
+            logs={logs}
+            aliases={rhinoOptions.customAliases}
+            busy={mmbBusy}
             onClose={closeMmb}
             onTogglePin={() => setMmbPinned((v) => !v)}
             onRunCommand={runCommand}
