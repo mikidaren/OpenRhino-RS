@@ -93,8 +93,9 @@ export function captureFacePick(face: SubObjectSelection, read: () => FaceDocume
       !live.selectedMeshIds.length && !live.selectedCurveIds.length &&
       editableFaceSource(face.meshId, live) === source;
   }
-  return (sub: SubObjectSelection, extrude: boolean, hit?: TriMeshData) => {
+  const begin = (sub: SubObjectSelection, extrude: boolean, hit?: TriMeshData) => {
     if (sub !== face || (hit && hit !== source) || !current()) return;
     return beginPushPull(source, face, extrude, current);
   };
+  return Object.assign(begin, { current });
 }

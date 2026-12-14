@@ -1,3 +1,4 @@
+import { exactEnvelope, type ExactBox } from "../app/rhino/prismArchive";
 import { readBakeSource } from "./blueprint/bakeOwnership";
 /*
  * Q-16B: Full `.openrhino.json` v2 project save/load.
@@ -8,7 +9,8 @@ import { readBakeSource } from "./blueprint/bakeOwnership";
  * construction plane, scene lights, display mode and Rhino options.
  *
  * `serializeOpenRhinoProject` sanitizes every number (NaN/Infinity
- * become 0) and fills defaults so the output is always a valid v2
+ * become 0) and fills defaults for ordinary v2 projects. Exact bodies
+ * require v3; invalid exact state must never fall back to an empty v2
  * file. `deserializeOpenRhinoProject` never throws: it accepts both
  * v2 project files and legacy v1 `.blueprint.json` files (a bare
  * BlueprintGraph, or a `{ schemaVersion: 1, blueprint, ... }`
@@ -45,7 +47,10 @@ import type { ReferenceImage } from "./referenceImage";
 import { readSoftCreases } from "./geometry/subdSoftCrease";
 import type { SubDCage } from "./geometry/subd";
 
+// Keep ordinary projects readable by existing v2 clients. Older readers
+// must reject exact documents rather than editing only their display cache.
 export const OPENRHINO_PROJECT_SCHEMA_VERSION = 2;
+export const EXACT_PROJECT_SCHEMA_VERSION = 3;
 export const OPENRHINO_PROJECT_APP = "OpenRhino-RS";
 export const OPENRHINO_PROJECT_EXTENSION = ".openrhino.json";
 /** TOMO3D (图谋) brand alias accepted on load; exports stay `.openrhino.json`. */
@@ -108,7 +113,8 @@ export interface OpenRhinoBlockInstance {
 export interface OpenRhinoSubDCage { meshId: string; cage: SubDCage }
 
 export interface OpenRhinoProjectFile {
-  schemaVersion: 2;
+  exactBodies?: [ExactBox];
+  schemaVersion: 2 | 3;
   app: "OpenRhino-RS";
   savedAt: string;
   name: string;
@@ -142,6 +148,7 @@ export interface OpenRhinoProjectFile {
 
 /** Loose input accepted by the serializer (every field optional). */
 export interface OpenRhinoProjectState {
+  exactBodies?: [ExactBox];
   name?: string;
   savedAt?: string;
   meshes?: TriMeshData[];
@@ -949,6 +956,10 @@ function buildProjectFrom(
   }
   project.layers = trimLayerOwners(layers, meshes, curves, project.hiddenMeshIds ?? [], project.hiddenCurveIds ?? [],
     project.lockedMeshIds ?? [], project.lockedCurveIds ?? []);
+  if (source["exactBodies"]!==undefined || source["schemaVersion"]===EXACT_PROJECT_SCHEMA_VERSION) {
+    project.exactBodies=exactEnvelope(source["exactBodies"],project);
+    project.schemaVersion=EXACT_PROJECT_SCHEMA_VERSION;
+  }
   return project;
 }
 
@@ -1055,11 +1066,13 @@ export function serializeOpenRhinoProjectStrict(state: OpenRhinoProjectState): s
 
 /**
  * Serialize document state to a `.openrhino.json` v2 string.
- * Never throws; non-finite numbers are sanitized to 0.
+ * Legacy v2 sanitizes non-finite numbers. Exact projects must fail closed.
  */
 export function serializeOpenRhinoProject(
   state?: OpenRhinoProjectState | Partial<OpenRhinoProjectFile> | null,
 ): string {
+  if (state && (state.exactBodies!==undefined || ("schemaVersion" in state && state.schemaVersion===EXACT_PROJECT_SCHEMA_VERSION)))
+    return serializeOpenRhinoProjectStrict(state);
   try {
     return `${JSON.stringify(buildOpenRhinoProject(state), null, 2)}\n`;
   } catch {
@@ -1089,7 +1102,7 @@ function looksLikeBlueprintGraph(value: Record<string, unknown>): boolean {
 }
 
 /**
- * Parse a `.openrhino.json` v2 file — or migrate a legacy v1
+ * Parse a `.openrhino.json` v2 or exact v3 file — or migrate a legacy v1
  * `.blueprint.json` file (bare BlueprintGraph, or a
  * `{ schemaVersion: 1, blueprint, ... }` wrapper) — into a v2
  * project. Never throws.
@@ -1129,10 +1142,14 @@ export function deserializeOpenRhinoProject(raw: string): OpenRhinoDeserializeRe
     // Only a missing version may use legacy graph detection. An explicit
     // malformed tag could otherwise lose unsupported data on the next Save.
     if (schemaVersion === null && Object.prototype.hasOwnProperty.call(parsed, "schemaVersion")) {
-      return { ok: false, error: "Invalid project schemaVersion (supported: 1 and 2)." };
+      return { ok: false, error: "Invalid project schemaVersion (supported: 1, 2 and exact 3)." };
     }
 
-    if (schemaVersion === OPENRHINO_PROJECT_SCHEMA_VERSION) {
+    const exact = parsed["schemaVersion"] === EXACT_PROJECT_SCHEMA_VERSION;
+    if (Object.prototype.hasOwnProperty.call(parsed,"exactBodies") !== exact) {
+      return {ok:false,error:"Unsupported project: numeric schemaVersion 3 requires exactBodies and vice versa."};
+    }
+    if (schemaVersion === OPENRHINO_PROJECT_SCHEMA_VERSION || exact) {
       if (typeof app === "string" && app.length > 0 && app !== OPENRHINO_PROJECT_APP) {
         return {
           ok: false,
@@ -1189,7 +1206,7 @@ export function deserializeOpenRhinoProject(raw: string): OpenRhinoDeserializeRe
       ok: false,
       error: `Unsupported OpenRhino project schemaVersion ${String(
         parsed["schemaVersion"],
-      )} (supported: 1 and 2).`,
+      )} (supported: 1, 2 and exact 3).`,
     };
   } catch (e) {
     return {

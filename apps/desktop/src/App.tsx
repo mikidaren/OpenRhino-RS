@@ -885,6 +885,7 @@ export default function App() {
   const namedCplanesRef = useRef<Record<string, CPlaneState>>(namedCplanes);
   namedCplanesRef.current = namedCplanes;
   const blockInstancesRef = useRef<BlockInstance[]>([]);
+  const exactOwner = useRef<import("./app/rhino/prismArchive").ExactOwner | null>(null);
   const blockSession = useRef({});
   const blockRevision = useRef(0);
   const blockObjectMapRef = useRef<Map<string, string>>(new Map());
@@ -1081,6 +1082,7 @@ export default function App() {
       groups: groupsRef.current,
       blocks: blocksRef.current,
       blockInstances: blockInstancesRef.current,
+      exactOwner: exactOwner.current,
       historyLinks: [...historyLinksRef.current],
       sceneMeshes: sceneMeshesRef.current,
       subdCages: [...subdCagesRef.current],
@@ -1114,6 +1116,7 @@ export default function App() {
       sceneLights?: SceneLight[];
     };
     const owners = blockMemberIndex(s.blockInstances ?? []);
+    exactOwner.current=s.exactOwner ?? null;
     blockRevision.current++;
     historyLinksRef.current = new Map(s.historyLinks ?? []);
     changeGraph(s.graph);
@@ -1172,8 +1175,14 @@ export default function App() {
   const commit = useCallback(
     (patch: Partial<DocSnapshot>, record = true) => {
       endColdStart();
+      if (exactOwner.current && patch.exactOwner === undefined &&
+          (patch.sceneMeshes || patch.sceneCurves || patch.deletedMeshIds || patch.subdCages || patch.blockInstances)) {
+        log("error","ExactBox: use ExactResize on the picked face. Mesh changes are disabled.");
+        return;
+      }
       const nextOwners = patch.blockInstances && blockMemberIndex(patch.blockInstances);
       if (record) pushHistory();
+      if (patch.exactOwner!==undefined) exactOwner.current=patch.exactOwner;
       blockRevision.current++;
       if (patch.blockInstances && nextOwners) {
         blockInstancesRef.current = patch.blockInstances;
@@ -1246,7 +1255,7 @@ export default function App() {
         setArchPropsMap(patch.archPropsMap);
       }
     },
-    [changeGraph, pushHistory],
+    [changeGraph, pushHistory, log],
   );
 
   // Capture the rendered revision, then recheck against the live runtime on click.
@@ -2711,6 +2720,7 @@ export default function App() {
 
   const startFaceEdit = useCallback((sub: SubObjectSelection, extrude: boolean, hit?: TriMeshData) => {
     try {
+      if (exactOwner.current) throw Error("Use ExactResize distance (m).");
       const edit = pickedFace.current?.(sub, extrude, hit);
       if (!edit)
         throw new Error("Select one visible, unlocked independent mesh face again.");
@@ -2864,7 +2874,8 @@ export default function App() {
       const kindLabel = sub.kind === "face" ? "Face" : sub.kind === "edge" ? "Edge" : "Vertex";
       log(
         "result",
-        `Sub-object selected: ${kindLabel} (Area ${fmt2(sub.area)} m²) — drag Gumball normal or run PushPull / Inset.`,
+        exactOwner.current ? "Sub-object selected: " + kindLabel + " · ExactResize -1 (m)" :
+          `Sub-object selected: ${kindLabel} (Area ${fmt2(sub.area)} m²) — drag Gumball normal or run PushPull / Inset.`,
       );
     },
     [log, syncNativeSubDSelection, selectComponents, liveChainCage, finishChain],
@@ -3065,6 +3076,7 @@ export default function App() {
         metalness?: number;
       },
     ): boolean => {
+      if (exactOwner.current) return false;
       const clamp01 = (v: number): number | undefined =>
         Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : undefined;
       const clamp255 = (v: number): number => Math.round(Math.min(255, Math.max(0, v)));
@@ -4397,6 +4409,7 @@ export default function App() {
         const projectName =
           asName?.trim() || graphRef.current.name?.trim() || projectNameRef.current || "Untitled";
         const text = serializeOpenRhinoProjectStrict({
+          exactBodies: exactOwner.current ? [exactOwner.current.archive] : undefined,
           name: projectName,
           meshes: sceneMeshesRef.current,
           curves: sceneCurvesRef.current,
@@ -4476,6 +4489,17 @@ export default function App() {
         return false;
       }
       const p = res.project;
+      let restored: typeof exactOwner.current = null;
+      if (p.exactBodies) {
+        const session=blockSession.current, revision=blockRevision.current;
+        try {
+          restored=await (await import("./app/rhino/prismPilot")).restoreExact(p);
+          if(session!==blockSession.current || revision!==blockRevision.current) throw Error("Document changed.");
+        } catch(error) {
+          log("error","Open: "+(error instanceof Error ? error.message : String(error)));
+          return false;
+        }
+      }
       // Validate and rebuild before touching the live document. Strip file-only
       // aliases so future changes cannot be shadowed by an old memberIds array.
       const nextBlockInstances = (p.blockInstances ?? []).map(({id,blockName,insertion,scale,angleDeg,objectIds}) =>
@@ -4509,6 +4533,7 @@ export default function App() {
       const off = new Set(cutaway?.layers.filter(l => !l.visible).map(l => l.name));
       commit({
         graph: p.blueprint,
+        exactOwner:restored,
         sceneMeshes: p.meshes,
         sceneCurves: p.curves,
         layers: p.layers,
@@ -4710,6 +4735,10 @@ export default function App() {
     async (parsed: ParsedCommand): Promise<void> => {
       const spec: RhinoCommandSpec = parsed.spec;
       const name = spec.name;
+      if (exactOwner.current && !/^(Undo|Redo|Save|SaveAs|Open|What|Volume|Area|Top|Front|Right|Perspective|ZoomExtents|Zoom|SelAll|SelNone|Lock|Unlock|UnlockAll|Hide|Show)$/i.test(name)) {
+        log("error","ExactBox pilot: use ExactResize distance (m); mesh commands disabled.");
+        return;
+      }
       // Read live document references only for commands that replace mesh inputs.
       // Selection-only compatibility commands bypass commit (no Undo).
       // Invalidate the component owner synchronously, even on empty selection.
@@ -10590,6 +10619,30 @@ export default function App() {
          (File menu Save, Ctrl+S and Ctrl+O route through executeRaw), so
          handle project commands before catalog resolution. */
       const projectToken = commandToken.toLowerCase();
+      if (projectToken==="exactbox" || projectToken==="exactresize") {
+        const session=blockSession.current, revision=blockRevision.current;
+        const owner=exactOwner.current, face=subObjectRef.current, pick=pickedFace.current;
+        const layer=owner ? sceneMeshesRef.current[0]?.layer : activeLayerRef.current;
+        const current=()=>session===blockSession.current && revision===blockRevision.current &&
+          owner===exactOwner.current && !groupEditCtxRef.current && !interactiveSessionRef.current &&
+          !sceneCurvesRef.current.length && !blockInstancesRef.current.length && !groupsRef.current.length &&
+          !subdCagesRef.current.size && !historyLinksRef.current.size &&
+          !resultRef.current?.meshes.length &&
+          layersRef.current.some(l=>l.name===layer && !l.layerLocked && !l.layerHidden) &&
+          (owner ? sceneMeshesRef.current.length===1 && pick===pickedFace.current && !!pick?.current() :
+            !sceneMeshesRef.current.length && !selectedMeshIdsRef.current.length && !selectedCurveIdsRef.current.length);
+        try {
+          if(owner && (lockedMeshIdsRef.current.includes(owner.archive.body.shellId) ||
+             hiddenMeshIdsRef.current.includes(owner.archive.body.shellId)))
+            throw Error("Unlock and show the box before editing.");
+          const {exactCommand}=await import("./app/rhino/prismPilot");
+          const result=await exactCommand(text,layer!,uid("body"),owner,face,current);
+          if(!current()) throw Error("Document or selected face changed.");
+          commit({exactOwner:result.owner,sceneMeshes:[result.mesh],selectedMeshIds:[],selectedCurveIds:[]});
+          log("result",result.message);
+        } catch(error) { log("error",commandToken+": "+(error instanceof Error ? error.message : String(error))); }
+        return;
+      }
       if (
         projectToken === "save" ||
         projectToken === "saveas" ||
@@ -10774,7 +10827,7 @@ export default function App() {
       setLastCommand(parsed.spec.name);
       await executeParsed(toExecute);
     },
-    [cancelEdgeFilter, allMeshesNow, applySunStudyCommand, executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast],
+    [commit, cancelEdgeFilter, allMeshesNow, applySunStudyCommand, executeParsed, handleLayerStateCommand, handlePluginCommand, log, repeatLast],
   );
 
   /* Q-18B: Rhino macro entry point. A submitted line may be a whole
@@ -11103,6 +11156,7 @@ export default function App() {
 
   const applyGumballTransform = useCallback(
     (ids: string[], delta: GumballTransformDelta) => {
+      if (exactOwner.current) { log("error","Use ExactResize distance (m)."); return; }
       const locked = new Set(lockedMeshIdsRef.current);
       const lockedCurves = new Set(lockedCurveIdsRef.current);
       const hiddenCurves = new Set(hiddenCurveIdsRef.current);
