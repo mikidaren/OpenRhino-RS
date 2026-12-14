@@ -29,11 +29,11 @@ it.each(["1", "3"])("refuses MakeHole R=%s before updating the mesh or script hi
   }
 });
 
-it("keeps the unavailable command discoverable without claiming RoundHole", () => {
+it("keeps the preview discoverable without claiming round or blind cuts", () => {
   const spec = findCommandSpec("_MakeHole");
   expect(findCommandSpec("bore", { bore: "MakeHole" })).toBe(spec);
   expect(suggestCommands("makehole")[0]).toBe(spec);
-  expect(spec?.summary).toMatch(/unavailable/);
+  expect(spec?.summary).toMatch(/rectangular mesh through-opening; round and blind cuts unavailable/);
   expect(spec?.prompt).toMatch(/unchanged/);
   expect(spec?.options).toEqual([]);
   expect(executeGapFillR610Command("RoundHole", "")).toBe(false);

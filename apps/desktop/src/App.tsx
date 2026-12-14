@@ -10759,6 +10759,8 @@ export default function App() {
 
   /* ---------------- raw command entry / interactive prompt ---------------- */
   /* Single-command core: `executeRaw` below owns macro splitting. */
+  const wallToolBusy = useRef(false);
+  wallToolBusy.current = !!(revolveUI.active || loft.active || knifeUI.active || matchUI.active || softCreasePreview || activePrompt);
   const executeRawSingle = useCallback(
     async (raw: string, inMacro = false): Promise<void> => {
       const text = raw.trim();
@@ -10773,7 +10775,13 @@ export default function App() {
          (File menu Save, Ctrl+S and Ctrl+O route through executeRaw), so
          handle project commands before catalog resolution. */
       const projectToken = commandToken.toLowerCase();
+      const wall = !inMacro && /^_?makehole$/i.test(text);
+      if (wall) {
+        lastExecutedRef.current = null;
+        log("command", text);
+      }
       const exact = dispatchExact(text, {
+        wall: wall ? {busy:()=>wallToolBusy.current, commit, zh:rhinoOptionsRef.current.appearance.language==="zh-CN"} : undefined,
         read:readExact, log,
         commit(patch) {
           commit(patch);
@@ -11911,6 +11919,7 @@ export default function App() {
 
   /* ---------------- global Rhino keyboard shortcuts + type-to-command ---------------- */
   useEffect(() => {
+    let cancelledWallKey = "";
     const onKey = (e: KeyboardEvent) => {
       const a = actionsRef.current;
       const target = e.target as HTMLElement | null;
@@ -12113,7 +12122,12 @@ export default function App() {
       }
       if (isDelete || isBackspace) {
         e.preventDefault();
-        a.deleteSmart();
+        // A held key that dismissed the preview must not delete the sources
+        // on auto-repeat. A fresh Delete still uses ordinary selection rules.
+        const physical = isDelete ? "Delete" : "Backspace";
+        if (e.repeat && cancelledWallKey === physical) return;
+        cancelledWallKey = exactPreviewCancel(undefined, "MakeHole") ? physical : "";
+        if (!cancelledWallKey) a.deleteSmart();
         return;
       }
       /* Forward one physical key to the command bar from the viewport. */
@@ -12125,7 +12139,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [exactPreviewCancel]);
 
   /* ---------------- derived render data ---------------- */
   const allMeshesRender = useMemo(() => {
