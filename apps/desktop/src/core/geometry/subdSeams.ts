@@ -13,18 +13,25 @@ export function resolveSeamInputs(
   boundaryOnly: boolean,
 ): Array<{ meshId:string; cage: SubDCage; edges?: readonly SubDSeamEdge[] }> {
   const edgePicks = new Map<string, SubDSeamEdge[]>();
+  const componentOwners = new Set<string>();
   for (const item of picked) {
     const component = item.controlComponent;
-    if (component?.kind !== "edge") continue;
+    if (!component) continue;
+    componentOwners.add(item.meshId);
+    if (component.kind !== "edge") continue;
     const current = edgePicks.get(item.meshId);
     if (current) current.push(component.vertices);
     else edgePicks.set(item.meshId, [component.vertices]);
   }
+  // Ctrl+Shift retains the parent's earlier whole selection. A face or
+  // vertex is not a request to trace the entire cage; only explicit edge
+  // picks remain eligible on that owner. Preserve other whole selections.
   const ids = new Set([...wholeIds, ...edgePicks.keys()]);
   return [...ids].flatMap((id) => {
     const cage = cages.get(id);
     if (!cage || !isEditable(id)) return [];
     const selected = edgePicks.get(id);
+    if (!selected && componentOwners.has(id)) return [];
     if (!boundaryOnly) return [{ meshId:id, cage, edges: selected }];
     const incidents = new Map<string, { count: number; pair: SubDSeamEdge }>();
     for (const face of cage.faces) {

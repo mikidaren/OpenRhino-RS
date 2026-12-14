@@ -22,6 +22,21 @@ describe("SubDSeams with authored selections", () => {
     expect(resolveSeamInputs(cages, ["facade"], [edge], () => false, false)).toEqual([]);
   });
 
+  it("never expands a face or vertex pick into every seam of its preselected parent", () => {
+    const both = new Map([...cages, ["roof", cage] as const]);
+    for (const kind of ["face", "vertex"] as const) {
+      const component = { meshId:"facade", controlComponent:{ kind, index:0 } };
+      for (const boundary of [false,true]) {
+        const inputs = (ids:string[], edgeAlso=false) => resolveSeamInputs(
+          both, ids, edgeAlso ? [component,edge] : [component], () => true, boundary,
+        );
+        expect(inputs(["facade"])).toEqual([]);
+        expect(inputs(["facade","roof"]).map(input=>input.meshId)).toEqual(["roof"]);
+        expect(inputs(["facade"],true)[0]!.edges).toEqual([[0,1]]);
+      }
+    }
+  });
+
   it("retains existing all-edge and boundary-only behavior for a whole selected cage", () => {
     const all = resolveSeamInputs(cages, ["facade"], [], () => true, false);
     const boundary = resolveSeamInputs(cages, ["facade"], [], () => true, true);
