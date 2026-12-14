@@ -293,15 +293,16 @@ async function main() {
   const contract = (page, url) => require("./contract.cjs")(page, url, command, save);
   const component = (page, url) => require("./component.cjs")(page, url, command, save);
   const keyboard = (page, url) => require("./keyboard.cjs")(page, url, command, save);
-  const cases = { keyboard: [keyboard], component: [component], contract: [contract], drawing: [drawing], floor: [floor], dense: [dense], loft: [loft], match: [match], both: [loft, match], curtain: [curtain], dxf: [dxf], seams: [seamSnapshots] };
-  assert(Object.hasOwn(cases, name), "Choose loft, match, curtain, dxf, drawing, component, keyboard, contract, seams, floor, dense or both");
+  const survey = (page, url) => require("./dxf.cjs").survey(page, url, command, save, importProject);
+  const cases = { keyboard: [keyboard], component: [component], contract: [contract], drawing: [drawing], floor: [floor], dense: [dense], loft: [loft], match: [match], both: [loft, match], curtain: [curtain], dxf: [dxf], survey: [survey], seams: [seamSnapshots] };
+  assert(Object.hasOwn(cases, name), "Choose loft, match, curtain, dxf, survey, drawing, component, keyboard, contract, seams, floor, dense or both");
   for (const run of cases[name]) {
     const browser = await chromiumDriver().launch({
       headless: true, executablePath: process.env.CAD_CHROMIUM || undefined,
       args: ["--disable-dev-shm-usage", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
     });
     try {
-      const page = await browser.newPage({ viewport:{width:1150,height:720}, locale:"en-US", deviceScaleFactor:run === keyboard || run === component || run === contract || run === drawing || run === floor || run === dense || run === curtain || run === dxf ? 0.5 : 1 });
+      const page = await browser.newPage({ viewport:{width:1150,height:720}, locale:"en-US", deviceScaleFactor:run === keyboard || run === component || run === contract || run === drawing || run === floor || run === dense || run === curtain || run === dxf || run === survey ? 0.5 : 1 });
       page.setDefaultTimeout(Number(process.env.CAD_TIMEOUT_MS || 30000));
       const errors = [];
       page.on("pageerror", e => errors.push(e.message));

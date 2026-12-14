@@ -3992,17 +3992,22 @@ export default function App() {
       cadRead.current = reader;
       setCadImportModalState(null);
       try {
-        const [buffer, { isBinaryDwg, inspectDwgBytes, parseDxfText, cadDocumentToScene: convert }] =
+        const [buffer, { inspectDwgBytes, parseDxfText, cadDocumentToScene: convert }] =
           await Promise.all([file.arrayBuffer(), import("./cad/tomoCad")]);
         if (reader.signal.aborted) return;
         const bytes = new Uint8Array(buffer);
-        if (isBinaryDwg(bytes)) {
-          const dwgInfo = inspectDwgBytes(bytes);
+        const dwgInfo = inspectDwgBytes(bytes);
+        if (dwgInfo.isDwg || /\.dwg$/i.test(file.name)) {
+          // A .dwg suffix is not evidence of a readable drawing. Never route
+          // unknown binary input through the DXF parser or its layer picker.
+          if (!dwgInfo.isDwg) {
+            const prefix = new TextDecoder().decode(bytes.subarray(0, 8192));
+            const looksLikeDxf = /(?:^|\n)[ \t]*0[ \t]*\r?\n[ \t]*SECTION[ \t]*\r?\n[ \t]*2[ \t]*\r?\n/i.test(prefix);
+            dwgInfo.hintZh = looksLikeDxf ? "文件扩展名为 .dwg，内容却像 DXF 文本。请核对原文件格式。" : "无法识别 DWG 文件头。请检查文件是否完整、格式是否正确。";
+            dwgInfo.hintEn = looksLikeDxf ? "The .dwg extension does not match the apparent DXF text. Check the original file format." : "Unrecognized DWG header. Check the file format and whether the file is complete.";
+          }
           setCadImportModalState({ convert, fileName: file.name, parsedDoc: null, dwgInfo });
-          log(
-            "info",
-            `ImportCAD: ${file.name} is binary DWG (${dwgInfo.releaseName}) — save as DXF to import.`,
-          );
+          log("info", `ImportCAD: ${file.name} — ${dwgInfo.isDwg ? "DWG header " + dwgInfo.versionCode : dwgInfo.hintEn} No geometry imported.`);
           return;
         }
         const background = buffer.byteLength >= 1024 * 1024 && typeof Worker !== "undefined";
