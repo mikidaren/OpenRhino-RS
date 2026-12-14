@@ -129,6 +129,11 @@ fn edited_height(
             UnknownFace
         });
     }
+    checked_height(height, distance)
+}
+
+pub(super) fn checked_height(height: f64, distance: f64) -> Result<f64, super::PrismError> {
+    use super::PrismError::*;
     if !distance.is_finite() || distance.abs() <= TOL {
         return Err(InvalidDistance);
     }

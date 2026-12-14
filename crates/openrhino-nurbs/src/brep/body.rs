@@ -1,0 +1,250 @@
+//! Canonical single-shell straight extrusion, in local metres. Only vertex
+//! records own positions; edges are directed segments, faces planar regions.
+//! All references are durable identifiers, never row or triangle indices.
+//! Legacy solids, plane patches, UV curves and render buffers are derivatives.
+use super::{
+    display::{Certified, LocalSolid},
+    placement::{PlacedDisplay, RigidPlacement},
+    prism::valid_shell_id,
+    profile::{pierced::PiercedPrism, ProfilePrism},
+    Prism, PrismError,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use PrismError::{InvalidShell, PrecisionLoss, UnsupportedGeometry};
+
+#[cfg(test)]
+mod tests;
+mod validate;
+
+type Id = String;
+type Point = [f64; 3];
+type Result<T> = std::result::Result<T, PrismError>;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(try_from = "Archive")]
+pub struct BrepBody(Archive);
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+enum Format {
+    #[serde(rename = "tomo.brep/1")]
+    Body,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Archive {
+    format: Format,
+    placement: RigidPlacement,
+    shell: Shell,
+    vertices: Vec<Vertex>,
+    edges: Vec<Edge>,
+    coedges: Vec<Coedge>,
+    loops: Vec<Loop>,
+    faces: Vec<Face>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Shell {
+    id: Id,
+    faces: Vec<Id>,
+    top_face: Id,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Vertex {
+    id: Id,
+    point: Point,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Edge {
+    id: Id,
+    start: Id,
+    end: Id,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Coedge {
+    id: Id,
+    edge: Id,
+    reversed: bool,
+    next: Id,
+    twin: Id,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Loop {
+    id: Id,
+    inner: bool,
+    first: Id,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Face {
+    id: Id,
+    loops: Vec<Id>,
+}
+
+impl TryFrom<Archive> for BrepBody {
+    type Error = PrismError;
+    fn try_from(archive: Archive) -> Result<Self> {
+        let body = Self(archive);
+        body.verify(|_, _| Ok(()))?;
+        Ok(body)
+    }
+}
+
+// No proximity weld. Both signs of zero denote the same exact endpoint.
+fn key(p: Point) -> [u64; 3] {
+    p.map(|v| if v == 0. { 0 } else { v.to_bits() })
+}
+
+impl BrepBody {
+    pub fn from_v4(body: &PiercedPrism, placement: RigidPlacement) -> Result<Self> {
+        Self::migrate(body.into(), placement)
+    }
+    pub fn from_profile(body: &ProfilePrism, placement: RigidPlacement) -> Result<Self> {
+        Self::migrate(body.into(), placement)
+    }
+    /// Only boxes with base on local z=0 in this first extrusion family.
+    pub fn from_box(body: &Prism, placement: RigidPlacement) -> Result<Self> {
+        Self::migrate(body.into(), placement)
+    }
+
+    // Read legacy names exactly once. Existing face, loop and edge handles
+    // survive; allocate the formerly implicit vertices and oriented uses.
+    fn migrate(source: LocalSolid<'_>, placement: RigidPlacement) -> Result<Self> {
+        let t = source.certify()?;
+        let shell = Shell {
+            id: t.shell_id.clone(),
+            top_face: format!("{}/face/z+", t.shell_id),
+            faces: Vec::new(),
+        };
+        let mut a = Archive {
+            format: Format::Body,
+            placement,
+            shell,
+            vertices: vec![],
+            edges: vec![],
+            coedges: vec![],
+            loops: vec![],
+            faces: vec![],
+        };
+        let mut vertices = BTreeMap::new();
+        let mut edges = BTreeMap::new();
+        for f in t.faces {
+            let mut face = Face {
+                id: f.face_id,
+                loops: vec![],
+            };
+            for (k, rim) in f.loops.into_iter().enumerate() {
+                let mut corners = Vec::new();
+                for point in rim.corners {
+                    let id = vertices.entry(key(point)).or_insert_with(|| {
+                        let id = format!("{}/vertex/{}", a.shell.id, a.vertices.len());
+                        a.vertices.push(Vertex {
+                            id: id.clone(),
+                            point,
+                        });
+                        id
+                    });
+                    corners.push(id.clone());
+                }
+                let n = corners.len();
+                let uses: Vec<_> = rim
+                    .edge_ids
+                    .iter()
+                    .map(|e| format!("{}/use/{}", rim.loop_id, e))
+                    .collect();
+                for (i, id) in rim.edge_ids.into_iter().enumerate() {
+                    let (start, end) = (&corners[i], &corners[(i + 1) % n]);
+                    let mut c = Coedge {
+                        id: uses[i].clone(),
+                        edge: id.clone(),
+                        next: uses[(i + 1) % n].clone(),
+                        reversed: false,
+                        twin: String::new(),
+                    };
+                    if let Some(&first) = edges.get(&id) {
+                        let peer: &mut Coedge = &mut a.coedges[first];
+                        peer.twin.clone_from(&c.id);
+                        c.twin.clone_from(&peer.id);
+                        c.reversed = true;
+                    } else {
+                        edges.insert(id.clone(), a.coedges.len());
+                        a.edges.push(Edge {
+                            id,
+                            start: start.clone(),
+                            end: end.clone(),
+                        });
+                    }
+                    a.coedges.push(c);
+                }
+                face.loops.push(rim.loop_id.clone());
+                a.loops.push(Loop {
+                    id: rim.loop_id,
+                    inner: k != 0,
+                    first: uses[0].clone(),
+                });
+            }
+            a.shell.faces.push(face.id.clone());
+            a.faces.push(face);
+        }
+        a.try_into()
+    }
+
+    pub fn shell_id(&self) -> &str {
+        &self.0.shell.id
+    }
+    pub fn top_face_id(&self) -> &str {
+        &self.0.shell.top_face
+    }
+    pub fn placement(&self) -> RigidPlacement {
+        self.0.placement
+    }
+    pub fn with_placement(&self, placement: RigidPlacement) -> Result<Self> {
+        let mut a = self.0.clone();
+        a.placement = placement;
+        a.try_into()
+    }
+    pub fn volume(&self) -> Result<f64> {
+        self.verify(|t, _| Ok(t.volume))
+    }
+
+    pub fn resize_face(&self, face_id: &str, distance: f64) -> Result<Self> {
+        let a = &self.0;
+        let top = self.trace()?;
+        if face_id != a.shell.top_face {
+            return Err(if a.faces.iter().any(|f| f.id == face_id) {
+                UnsupportedGeometry
+            } else {
+                PrismError::UnknownFace
+            });
+        }
+        let next = super::profile::checked_height(top.height, distance)?;
+        let mut edited = a.clone();
+        for v in &mut edited.vertices {
+            if top.vertices.contains(v.id.as_str()) {
+                v.point[2] = next;
+            }
+        }
+        edited.try_into()
+    }
+
+    pub fn display(&self) -> Result<PlacedDisplay> {
+        self.verify(|t, owners| {
+            let (local_mesh, mut triangle_face_ids) = t.tessellate()?;
+            for owner in &mut triangle_face_ids {
+                *owner = owners.get(owner).ok_or(InvalidShell)?.clone();
+            }
+            Ok(PlacedDisplay {
+                placement: self.placement(),
+                volume: t.volume,
+                local_mesh,
+                triangle_face_ids,
+            })
+        })
+    }
+}
