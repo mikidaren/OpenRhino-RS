@@ -214,6 +214,8 @@ export function isBinaryDwg(bytes: Uint8Array): boolean {
 
 export type CadUnitCode = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
 
+const US_SURVEY_FOOT_METERS = 1200 / 3937;
+
 const INSUNITS_METERS: Record<number, number> = {
   0: 1, // unitless -> treat as meters (default)
   1: 0.0254, // inches
@@ -236,6 +238,10 @@ const INSUNITS_METERS: Record<number, number> = {
   18: 149597870700, // astronomical units
   19: 9.4607304725808e15, // light years
   20: 3.085677581491367e16, // parsecs
+  21: US_SURVEY_FOOT_METERS,
+  22: US_SURVEY_FOOT_METERS / 12,
+  23: US_SURVEY_FOOT_METERS * 3,
+  24: US_SURVEY_FOOT_METERS * 5280,
 };
 
 export function insunitsToMeters(code: number): number {
@@ -265,6 +271,10 @@ export function insunitsLabel(code: number): string {
     18: "Astronomical units",
     19: "Light years",
     20: "Parsecs",
+    21: "US survey feet",
+    22: "US survey inches",
+    23: "US survey yards",
+    24: "US survey miles",
   };
   return labels[Math.round(num(code))] ?? "Unitless";
 }
