@@ -122,3 +122,18 @@ it("preflights every ID and read budget before starting the first kernel call",a
   await expect(restoreExactDocument({...file,exactBodies:[owner("a").archive,owner("bad/id").archive]},read)).rejects.toThrow("envelope");
   expect(read).not.toHaveBeenCalled();
 });
+
+it("retains neighbour anchors but updates the translated body's far placement",()=>{
+  const canonical=(id:string,x:number)=>({
+    shellId:id,triangleFaceIds:["top"],volume:1,
+    archive:{version:"canonical" as const,body:{
+      format:"tomo.brep/1",shell:{id},placement:{origin:{x,y:-4e7,z:2}},
+    } as import("../../api/canonicalKernel").CanonicalBody},
+  });
+  const before=ExactDocumentRegistry.from([canonical("a",1e8),canonical("b",15)]);
+  const after=before.withReplaced("a",canonical("a",1e8+.125));
+  expect(after.origins.get("b")).toBe(before.origins.get("b"));
+  expect(Object.isFrozen(after.origins.get("b"))).toBe(true);
+  expect(before.origins.get("a")).toEqual([1e8,-4e7,2]);
+  expect(after.origins.get("a")).toEqual([1e8+.125,-4e7,2]);
+});

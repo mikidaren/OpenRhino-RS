@@ -1,3 +1,4 @@
+import type { ExactNormalDrag } from "../app/rhino/exactRequest";
 import type { PushPullEdit } from "../app/rhino/pushPullEdit";
 import { formatMeasurement, parseModelLength } from "../core/measurement";
 import { Line2 } from "three/examples/jsm/lines/Line2.js";
@@ -261,7 +262,7 @@ export interface Viewport3DProps {
   subdSelectionMode?: SubDSelectionMode;
   subdPostSelectKind?: SubObjectKind | null;
   onSelectSubObject?: (sub: SubObjectSelection | null, subtract?: boolean, ctrl?: boolean) => void;
-  onBeginPushPull?: (sub: SubObjectSelection, extrude: boolean, hit: TriMeshData) => PushPullEdit | undefined;
+  onBeginPushPull?: (sub: SubObjectSelection, extrude: boolean, hit: TriMeshData, normalArrow:boolean) => PushPullEdit | ExactNormalDrag | undefined;
   onSubObjectPushPullDrag?: (edit: PushPullEdit, distance: number, extrudeWalls: boolean) => void;
   captureSignal?: number;
   onCapturedImage?: (dataUrl: string) => void;
@@ -481,7 +482,7 @@ export default function Viewport3D({
     distance: number;
     /* Extrude-dot drags feed an explicit distance (pivot stays put). */
     explicit?: boolean;
-    edit?: PushPullEdit;
+    edit?: PushPullEdit | ExactNormalDrag;
   }>({
     active: false,
     startCentroid: new THREE.Vector3(),
@@ -1692,7 +1693,9 @@ export default function Viewport3D({
     if (previewFrame.current !== null) return;
     previewFrame.current = requestAnimationFrame(() => {
       previewFrame.current = null;
-      showFaceCandidate(edit, dragState.distance, normal);
+      if ("release" in edit) {
+        if(edit.isCurrent()) setPushPullUi({distance:dragState.distance,x:24,y:24,label:"ExactResize"});
+      } else showFaceCandidate(edit, dragState.distance, normal);
     });
   }
 
@@ -1821,7 +1824,7 @@ export default function Viewport3D({
       const mesh = meshesDataRef.current.get(sub0.meshId);
       const extrude = optionsRef.current.modelingAids.pushPullMode !== "extend";
       subObjectDragRef.current = {
-        edit: mesh && callbacksRef.current.onBeginPushPull?.(sub0, extrude, mesh),
+        edit: mesh && callbacksRef.current.onBeginPushPull?.(sub0, extrude, mesh, handle.kind==="move" && handle.axisIndex===2),
         active: true,
         startCentroid: new THREE.Vector3(...sub0.centroid),
         distance: 0,
@@ -1899,7 +1902,7 @@ export default function Viewport3D({
       const pivot = pivotRef.current;
       const { distance, edit } = subObjectDragRef.current;
       // The last pointer sample may still be waiting for its animation frame.
-      if (previewFrame.current !== null && distance !== 0) edit?.preview(distance);
+      if (previewFrame.current !== null && distance !== 0 && edit && !("release" in edit)) edit.preview(distance);
       subObjectDragRef.current = { active: false, startCentroid: new THREE.Vector3(), distance: 0 };
       gumballDraggingRef.current = false;
       setGumballCopy(false);
@@ -1917,7 +1920,8 @@ export default function Viewport3D({
         pivot.updateMatrixWorld(true);
       }
       updateControlsEnabled();
-      if (edit && distance !== 0) {
+      if (edit && "release" in edit) edit.release(distance);
+      else if (edit && distance !== 0) {
         const extrudeWalls = (optionsRef.current?.modelingAids.pushPullMode ?? "extrude") === "extrude";
         callbacksRef.current.onSubObjectPushPullDrag?.(edit, distance, extrudeWalls);
       }
@@ -2083,7 +2087,7 @@ export default function Viewport3D({
         applySubObjectPushPullPreview();
       }
       const state = subObjectDragRef.current;
-      state.edit?.preview(state.distance);
+      if(state.edit && !("release" in state.edit)) state.edit.preview(state.distance);
       clearGumballExtrudeGhost();
       finishGumballDrag();
       return;
