@@ -3,6 +3,7 @@
  * browser-preview fallback. Extracted verbatim from
  * `apps/desktop/src/api/bridge.ts` (Sprint 6 modularization).
  */
+import { extrusionCap } from "./planarRing";
 import { twiceAreaVector, twiceSignedAreaXY } from "./ringArea";
 import type { CurveData, TriMeshData, Vec3 } from "../../types/blueprint";
 import {
@@ -499,7 +500,8 @@ export function extrudeCurveMesh(curve: CurveData, direction: Vec3, cap: boolean
     : dotPt(twiceAreaVector(pts), dirUnit)) : 0;
   if (cap && curve.closed && (!Number.isFinite(projectedArea) || projectedArea === 0)) return mesh;
   const reverseWalls = projectedArea < 0;
-  const bottomCenter = cap && curve.closed ? centroidPt(pts) : null;
+  const lid = cap && curve.closed ? extrusionCap(pts) : null;
+  if (cap && curve.closed && !lid) return mesh;
 
   /* Per-segment side-wall face normals (outward for closed profiles). */
   const faceNormals: Pt[] = [];
@@ -510,8 +512,6 @@ export function extrudeCurveMesh(curve: CurveData, direction: Vec3, cap: boolean
       const wall = crossPt(edge, dir);
       if (!wall.every(Number.isFinite) || wall.every(v => v === 0) ||
           !top[i].every(Number.isFinite) || top[i].every((v, axis) => v === pts[i][axis])) return mesh;
-      // The current cap is a center fan. A collapsed wedge is not a solid.
-      if (bottomCenter && dotPt(subPt(bottomCenter, pts[i]), wall) === 0) return mesh;
     }
     faceNormals.push(normalizePt(crossPt(edge, dirUnit), [0, 0, 1]));
   }
@@ -549,21 +549,21 @@ export function extrudeCurveMesh(curve: CurveData, direction: Vec3, cap: boolean
     addEdge(mesh, pts[i], pts[next]);
     addEdge(mesh, top[i], top[next]);
   }
-  if (bottomCenter) {
-    const topCenter = addPt(bottomCenter, dir);
-    const materialCenter = addPt(bottomCenter, scalePt(dir, 0.5));
-    const bottomNormal = scalePt(dirUnit, -1);
-    const topNormal = dirUnit;
-    for (let i = 0; i < pts.length; i += 1) {
-      const next = (i + 1) % pts.length;
-      addTriOrientedNormals(
-        mesh, bottomCenter, pts[i], pts[next], materialCenter,
-        bottomNormal, bottomNormal, bottomNormal,
-      );
-      addTriOrientedNormals(
-        mesh, topCenter, top[i], top[next], materialCenter,
-        topNormal, topNormal, topNormal,
-      );
+  if (lid) {
+    // Ears and fan triangles follow the source winding. Orient both lids
+    // opposite their side seams, including negative and oblique extrusions.
+    const up = reverseWalls ? scalePt(lid.normal, -1) : lid.normal;
+    const down = scalePt(up, -1);
+    const pair = (a: Pt, aTop: Pt, b: number, c: number) => {
+      const [j, k] = reverseWalls ? [c, b] : [b, c];
+      addTriNormals(mesh, a, pts[k], pts[j], down, down, down);
+      addTriNormals(mesh, aTop, top[j], top[k], up, up, up);
+    };
+    if (lid.center) {
+      const topCenter = addPt(lid.center, dir);
+      for (let i = 0; i < count; i++) pair(lid.center, topCenter, i, (i + 1) % count);
+    } else {
+      for (const [a, b, c] of lid.faces) pair(pts[a], top[a], b, c);
     }
   }
   /* Vertical edge lines only at sharp corners; a single seam for smooth
