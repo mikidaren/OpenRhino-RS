@@ -12277,6 +12277,9 @@ export default function App() {
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <Viewport3D
               result={result}
+              standaloneScene={!groupEditCtx && !groups.length && !blockInstancesRef.current.length &&
+                !blockObjectMapRef.current.size && !historyLinksRef.current.size && !subdCagesRef.current.size
+                ? sceneMeshes : undefined}
               extraMeshes={knifeUI.preview ?? matchUI.preview ?? softCreasePreview ?? (transientMesh ? [...sceneMeshes, transientMesh] : sceneMeshes)}
               extraCurves={sceneCurves}
               referenceImages={referenceImages}
