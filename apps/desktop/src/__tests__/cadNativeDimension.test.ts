@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { cadDocumentToScene, parseDxfText } from "../cad/tomoCad";
+import { cadDocumentToScene, lookupDimension, parseDxfText } from "../cad/tomoCad";
 import { CadImportModal } from "../components/CadImportModal";
 
 function dimension(i: number, kind: number, text: string, measured?: number) {
@@ -71,4 +71,63 @@ it("bounds notices, includes late overrides, and counts unhandled top-level type
   expect(notices).toContain("A111");
   expect(notices).toContain("覆盖「NTS」");
   expect(doc.warnings.length).toBeLessThanOrEqual(6); // summary, four samples, undeclared layer
+});
+
+it("looks up exactly one top-level source without a scene, unit conversion or text substitution", () => {
+  const dxf = drawing(4);
+  expect(lookupDimension(dxf, "plan-r7", "a1")).toEqual({
+    schema: "dxf-dimension-v1", suppliedRevision:"plan-r7", handle:"A1", layer:"DIMS", kind:"linear",
+    units:{raw:"4", status:"declared", label:"Millimeters"},
+    measurement42:{raw:"3600",status:"declared"}, text1:{raw:"3500",mode:"override"},
+    wcs13:["0","0","0"], wcs14:["3600","0","0"],
+  });
+  const aligned = lookupDimension(drawing(0), "section-r3", "A2");
+  expect(aligned).toMatchObject({
+    kind:"aligned", units:{raw:"0",status:"unitless",label:null}, wcs14:["3000","4000","0"],
+    measurement42:{raw:"5000"}, text1:{raw:"<>",mode:"default"},
+  });
+  expect(parseDxfText(dxf)).not.toHaveProperty("dimensionEvidence");
+});
+
+it("preserves suppressed, empty and literal text and missing measurement separately", () => {
+  for (const [raw,mode] of [[" ","suppressed"],["","default"],["1200","override"]]) {
+    const row = lookupDimension(drawing(999,dimension(1,33,raw)), "r2", "A1");
+    expect(row.text1).toEqual({raw,mode});
+    expect(row.measurement42).toEqual({raw:null,status:"missing"});
+    expect(row.units).toEqual({raw:"999",status:"unknown",label:null});
+  }
+});
+
+it("refuses missing, ambiguous, non-linear or oversized evidence requests", () => {
+  const dim = dimension(1,33,"<>",5000);
+  expect(() => lookupDimension(drawing(4), "", "A1")).toThrow("INVALID_REVISION");
+  expect(() => lookupDimension(drawing(4), "r1", "*")).toThrow("INVALID_HANDLE");
+  expect(() => lookupDimension(drawing(4), "r1", "FF")).toThrow("NOT_FOUND");
+  expect(() => lookupDimension(drawing(4,[...dim,0,"LINE",5,"0a1"]), "r1", "A1")).toThrow("AMBIGUOUS");
+  expect(() => lookupDimension(drawing(4,[...dim,42,5100]), "r1", "A1")).toThrow("AMBIGUOUS");
+  expect(() => lookupDimension(drawing(4,dimension(1,34,"A")), "r1", "A1")).toThrow("UNSUPPORTED");
+  expect(() => lookupDimension(drawing(4,dimension(1,33,"x".repeat(300))), "r1", "A1")).toThrow("TOO_LONG");
+});
+
+it("preserves missing WCS components and ignores block-only matches", () => {
+  const dxf = drawing(0,[0,"DIMENSION",5,"AB",70,1,42,-1,13,123,23,0])
+    .replace("9\n$INSUNITS\n70\n0\n","")
+    .replace("0\nTEXT\n","0\nDIMENSION\n5\nAA\n70\n1\n");
+  expect(lookupDimension(dxf, "r3", "AB")).toMatchObject({
+    units:{raw:null,status:"missing",label:null}, layer:null, measurement42:{raw:"-1",status:"invalid"},
+    text1:{raw:null,mode:"default"}, wcs13:["123","0",null], wcs14:[null,null,null],
+  });
+  expect(() => lookupDimension(dxf,"r3","AA")).toThrow("NOT_FOUND");
+  expect(() => lookupDimension(dxf+dxf,"r3","AB")).toThrow("AMBIGUOUS_SECTION");
+});
+
+it("accepts UTF-8 only and never replaces bad bytes or guesses a conflicting code page", () => {
+  const encode = (s: string) => new TextEncoder().encode(s);
+  const dxf = drawing(4, dimension(1,33,"净高",3300));
+  expect(lookupDimension(encode(dxf),"r1","A1").text1.raw).toBe("净高");
+  const bad = encode(dxf);
+  bad[bad.indexOf(0xe5)] = 0xff;
+  expect(() => lookupDimension(bad,"r1","A1")).toThrow("INVALID_UTF8");
+  const ambiguous = dxf.replace("9\n$INSUNITS","9\n$DWGCODEPAGE\n3\nANSI_936\n9\n$INSUNITS");
+  expect(() => lookupDimension(encode(ambiguous),"r1","A1")).toThrow("UNSUPPORTED_CODEPAGE");
 });

@@ -1,4 +1,4 @@
-import { dimensionNotices } from "./dimensionNotices";
+import { dimensionKind, dimensionMeasurement, dimensionNotices, dimensionTextMode } from "./dimensionNotices";
 import { circularSamples, ocsBasis } from "./dxfCircularSamples";
 import type { CurveData, TriMeshData } from "../types/blueprint";
 import { addEdge, addTri } from "../core/geometry/meshBuilders";
@@ -410,13 +410,14 @@ function tokenizeDxf(dxfText: string): Token[] {
   return tokens;
 }
 
-function splitSections(tokens: Token[]): Record<string, Token[]> {
+function splitSections(tokens: Token[], strict = false): Record<string, Token[]> {
   const sections: Record<string, Token[]> = {};
   let current = "";
   let buffer: Token[] = [];
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     if (t.code === 0 && t.value.toUpperCase() === "SECTION") {
+      if (strict && current) throw Error("INVALID_DXF");
       const nameTok = tokens[i + 1];
       current = nameTok && nameTok.code === 2 ? nameTok.value.toUpperCase() : "";
       buffer = [];
@@ -424,6 +425,7 @@ function splitSections(tokens: Token[]): Record<string, Token[]> {
       continue;
     }
     if (t.code === 0 && t.value.toUpperCase() === "ENDSEC") {
+      if (strict && sections[current]) throw Error("AMBIGUOUS_SECTION");
       if (current) sections[current] = buffer.slice();
       current = "";
       buffer = [];
@@ -431,6 +433,7 @@ function splitSections(tokens: Token[]): Record<string, Token[]> {
     }
     if (current) buffer.push(t);
   }
+  if (strict && current) throw Error("INVALID_DXF");
   return sections;
 }
 
@@ -936,6 +939,69 @@ function computeBounds(entities: CadEntity[]): CadBounds {
   const cx = (min[0] + max[0]) / 2;
   const cy = (min[1] + max[1]) / 2;
   return { min, max, valid: true, isGeoreferenced: Math.abs(cx) > 10000 || Math.abs(cy) > 10000 };
+}
+
+/** Explicit source query only. Never included in parseDxfText, worker messages or the scene.
+ * suppliedRevision identifies the caller's source; it is not derived from or verified against the file.
+ */
+export function lookupDimension(source: string | Uint8Array, suppliedRevision: string, handle: string) {
+  if (!suppliedRevision.trim() || suppliedRevision.length > 96 || /[\x00-\x1f]/.test(suppliedRevision)) {
+    throw Error("INVALID_REVISION");
+  }
+  const key = (s: string) => /^[0-9a-f]{1,16}$/i.test(s) ? s.toUpperCase().replace(/^0+/, "") : "";
+  const wanted = key(handle);
+  if (!wanted) throw Error("INVALID_HANDLE");
+  let dxfText: string;
+  try {
+    dxfText = typeof source === "string" ? source : new TextDecoder("utf-8", { fatal: true }).decode(source);
+  } catch {
+    throw Error("INVALID_UTF8");
+  }
+  const sections = splitSections(tokenizeDxf(dxfText), true);
+  if (!sections.ENTITIES) throw Error("INVALID_DXF");
+  let match: {name: string; tokens: Token[]} | undefined;
+  for (const group of splitByCode0(sections.ENTITIES)) {
+    if (!group.tokens.some(t => t.code === 5 && key(t.value) === wanted)) continue;
+    if (match) throw Error("AMBIGUOUS_HANDLE");
+    match = group;
+  }
+  if (!match) throw Error("NOT_FOUND");
+  const fields = match.tokens;
+  function field(code: number) {
+    const values = codeValues(fields, code);
+    if (values.length > 1) throw Error("AMBIGUOUS_FIELD");
+    if (values[0]?.length > (code === 1 || code === 8 ? 256 : 64)) throw Error("FIELD_TOO_LONG");
+    return values[0] ?? null;
+  }
+  const kind = dimensionKind(field(70) ?? "");
+  if (match.name !== "DIMENSION" || !kind) throw Error("UNSUPPORTED_ENTITY");
+  const header = sections.HEADER ?? [];
+  // Do not guess when legacy input happens to also form valid UTF-8 sequences.
+  const page = headerValue(header, "$DWGCODEPAGE");
+  if (page && !/^(UTF-?8|ANSI_65001)$/i.test(page) && /[^\x00-\x7f]/.test(dxfText)) {
+    throw Error("UNSUPPORTED_CODEPAGE");
+  }
+  if (header.filter(t => t.code === 9 && t.value.toUpperCase() === "$INSUNITS").length > 1) {
+    throw Error("AMBIGUOUS_UNITS");
+  }
+  const index = header.findIndex(t => t.code === 9 && t.value.toUpperCase() === "$INSUNITS");
+  if (index >= 0 && header[index + 1]?.code !== 70) throw Error("INVALID_UNITS");
+  const raw = index < 0 ? null : header[index + 1].value;
+  if (raw && raw.length > 16) throw Error("FIELD_TOO_LONG");
+  const unit = raw && /^\d+$/.test(raw) ? Number(raw) : null;
+  const label = unit === null ? null : insunitsLabel(unit);
+  const known = label !== null && label !== "Unitless";
+  const value = field(42), text = field(1);
+  return {
+    schema: "dxf-dimension-v1", suppliedRevision, handle: field(5), layer: field(8), kind,
+    units: {
+      raw, status: known ? "declared" : unit === 0 ? "unitless" : raw === null ? "missing" : "unknown",
+      label: known ? label : null,
+    },
+    measurement42: { raw: value, status: dimensionMeasurement(value) },
+    text1: { raw: text, mode: dimensionTextMode(text ?? "") },
+    wcs13: [field(13), field(23), field(33)], wcs14: [field(14), field(24), field(34)],
+  };
 }
 
 export function parseDxfText(dxfText: string): CadParsedDocument {
