@@ -37,21 +37,58 @@ async function check(page, output, enabled, blocked) {
       return reply;
     }
     const header = { version: 1, unit: "m" };
-    const seed = await send({ ...header, op: "createBox", dims: [6,4,3], shellId: "demo" });
+    const placed = { version: 2, unit: "m" };
+    const placement = {
+      origin: [100000000.125, -40000000.375, 1000000.25],
+      xAxis: [0.8130186879010576, 0.5112918471750422, -0.2785341274170473],
+      yAxis: [-0.45375913575998295, 0.856168221462352, 0.24714089761175967],
+      zAxis: [0.36483319453963614, -0.07454276336658207, 0.928084110731176],
+    };
+    const create = { ...placed, op: "createBox", dims: [6,4,3], shellId: "demo", placement };
+    const [seed, box] = await Promise.all([send({ ...header, op: "createBox", dims: [6,4,3], shellId: "demo" }), send(create)]);
     if (seed.ok) {
       const move = { ...header, op: "resizeFace", faceId: "demo/face/z+", distance: -1, body: seed.body };
       const [changed] = await Promise.all([send(move), send({ ...move, distance: -3 }), send({ ...move, version: 2 })]);
       await send({ ...header, op: "read", body: changed.body });
     }
-    return { enabled: isPrismKernelEnabled(), calls };
+    if (box.ok) {
+      const restore = body => send({ ...placed, op: "read", body: JSON.parse(JSON.stringify(body)) });
+      const top = { ...placed, op: "resizeFace", faceId: "demo/face/z+", distance: -1 };
+      const reopened = await restore(box.body);
+      const first = await send({ ...top, body: reopened.body });
+      const second = await send({ ...top, body: first.body, faceId: "demo/face/x-", distance: 0.5 });
+      await restore(second.body);
+      await send({ ...top, body: second.body, distance: -2 });
+      await send({ ...create, placement: { ...placement, zAxis: placement.xAxis } });
+      await send({ ...create, placement: { ...placement, origin: [1e20, 1e20, 1e20] } });
+    }
+    // Raw future request: Rust returns a v1 unsupportedVersion error. The bridge
+    // must not allow even an error envelope from the wrong protocol through.
+    const mismatch = box.ok ? await run({ ...create, version: 3 }) : undefined;
+    return { enabled: isPrismKernelEnabled(), calls, mismatch };
   }, output.find(c => c.isEntry).fileName);
-  const outcomes = rows.calls.map(([, r]) => r.ok ? r.topology.volume : r.error);
+  const outcomes = rows.calls.map(([, r]) => r.ok ? (r.localTopology ?? r.topology).volume : r.error);
   console.log({ enabled, blocked, workers, loads, outcomes });
   assert.equal(rows.enabled, enabled);
   assert.equal(workers, Number(enabled));
   assert.equal(loads, Number(enabled));
-  if (!enabled || blocked) return assert.deepEqual(outcomes, ["kernelUnavailable"]);
-  assert.deepEqual(outcomes, [72, 48, "wouldCollapse", "unsupportedVersion", 48]);
+  if (!enabled || blocked) return assert.deepEqual(outcomes, ["kernelUnavailable", "kernelUnavailable"]);
+  assert.equal(rows.mismatch.error, "invalidKernelReply");
+  assert.deepEqual(outcomes, [72, 72, 48, "wouldCollapse", "invalidBody", 48,
+    72, 48, 52, 52, "wouldCollapse", "invalidPlacement", "precisionLoss"]);
+  const [, seed] = rows.calls[0];
+  const [create, box] = rows.calls[1];
+  assert.deepEqual(box.localTopology, seed.topology);
+  assert.deepEqual(box.localMesh, seed.mesh);
+  const ids = t => t.faces.map(f => [f.faceId, f.loopId, ...f.edgeIds]);
+  for (const [, reply] of rows.calls.slice(6, 10)) {
+    assert.deepEqual(reply.body.placement, create.placement);
+    assert.deepEqual(ids(reply.localTopology), ids(seed.topology));
+    assert.deepEqual(reply.triangleFaceIds, seed.triangleFaceIds);
+    for (const p of [...reply.localMesh.positions, ...reply.localMesh.edges])
+      assert.ok(p.every(v => Math.abs(v) <= 3.5));
+  }
+  assert.deepEqual(rows.calls[8][1], rows.calls[9][1]);
   for (const [request, reply] of rows.calls) {
     const native = JSON.parse(execFileSync(cli, [JSON.stringify(request)], { encoding: "utf8" }));
     assert.deepEqual(reply, native);

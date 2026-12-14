@@ -7,15 +7,18 @@ use openrhino_geom::TriMesh;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+mod placed;
+
 const VERSION: u32 = 1;
 const UNIT: &str = "m";
 
 #[derive(Deserialize)]
-struct Request {
-    version: u32,
+struct Request<C> {
+    #[serde(rename = "version")]
+    _version: u32,
     unit: String,
     #[serde(flatten)]
-    command: Command,
+    command: C,
 }
 
 #[derive(Deserialize)]
@@ -47,6 +50,7 @@ enum Rejection {
     UnsupportedVersion,
     UnsupportedUnit,
     InvalidBody,
+    InvalidPlacement,
     #[serde(untagged)]
     Kernel(PrismError),
 }
@@ -87,13 +91,17 @@ fn same_body(a: &Value, b: &Value) -> bool {
     }
 }
 
-fn load(input: &str, raw: Value) -> Result<Prism, Rejection> {
+fn load<T: serde::de::DeserializeOwned + Serialize>(
+    input: &str,
+    raw: Value,
+) -> Result<T, Rejection> {
     // Deserialize from the input itself, not the map (which drops duplicate keys).
     #[derive(Deserialize)]
-    struct Envelope {
-        body: Prism,
+    struct Envelope<T> {
+        body: T,
     }
-    let Envelope { body } = serde_json::from_str(input).map_err(|_| Rejection::InvalidBody)?;
+    let Envelope { body }: Envelope<T> =
+        serde_json::from_str(input).map_err(|_| Rejection::InvalidBody)?;
     let canonical = serde_json::to_value(&body).map_err(|_| Rejection::InvalidBody)?;
     if !same_body(&raw, &canonical) {
         return Err(Rejection::InvalidBody);
@@ -103,13 +111,7 @@ fn load(input: &str, raw: Value) -> Result<Prism, Rejection> {
 
 fn execute(input: &str) -> Result<Success, Rejection> {
     use Rejection::*;
-    if input.len() > 128 * 1024 || !input.trim_start().starts_with('{') {
-        return Err(InvalidRequest);
-    }
-    let req: Request = serde_json::from_str(input).map_err(|_| InvalidRequest)?;
-    if req.version != VERSION {
-        return Err(UnsupportedVersion);
-    }
+    let req: Request<Command> = serde_json::from_str(input).map_err(|_| InvalidRequest)?;
     if req.unit != UNIT {
         return Err(UnsupportedUnit);
     }
@@ -120,7 +122,7 @@ fn execute(input: &str) -> Result<Success, Rejection> {
             body,
             face_id,
             distance,
-        } => load(input, body)?.resize_face(&face_id, distance)?,
+        } => load::<Prism>(input, body)?.resize_face(&face_id, distance)?,
     };
     let topology = body.topology()?;
     let mesh = body.tessellate()?;
@@ -144,16 +146,31 @@ fn execute(input: &str) -> Result<Success, Rejection> {
     })
 }
 
-/// Accept a single v1 JSON object in metres. Failures contain a stable
-/// camelCase error code and never a partially updated body or render mesh.
+/// Accept one named JSON object in metres. v1 remains local-only; v2
+/// requires a rigid placement. Neither version infers the other by shape.
 pub fn prism_command_json(input: &str) -> String {
-    let failure = |error: Rejection| {
-        json!({"version":VERSION,"unit":UNIT,"ok":false,"error":error}).to_string()
+    #[derive(Deserialize)]
+    struct Header {
+        version: u32,
+    }
+    let failure = |version, error: Rejection| {
+        json!({"version":version,"unit":UNIT,"ok":false,"error":error}).to_string()
     };
-    match execute(input) {
-        Ok(response) => serde_json::to_string(&response)
-            .unwrap_or_else(|_| failure(PrismError::PrecisionLoss.into())),
-        Err(error) => failure(error),
+    if input.len() > 128 * 1024 || !input.trim_start().starts_with('{') {
+        return failure(VERSION, Rejection::InvalidRequest);
+    }
+    let Ok(Header { version }) = serde_json::from_str(input) else {
+        return failure(VERSION, Rejection::InvalidRequest);
+    };
+    let response = match version {
+        VERSION => execute(input).map(|reply| serde_json::to_string(&reply)),
+        placed::VERSION => placed::execute(input).map(|reply| serde_json::to_string(&reply)),
+        _ => return failure(VERSION, Rejection::UnsupportedVersion),
+    };
+    match response {
+        Ok(Ok(encoded)) => encoded,
+        Ok(Err(_)) => failure(version, PrismError::PrecisionLoss.into()),
+        Err(error) => failure(version, error),
     }
 }
 

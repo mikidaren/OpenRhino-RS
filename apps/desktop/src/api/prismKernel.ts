@@ -17,6 +17,19 @@ export type PrismReply = Envelope & (
   | { ok: false; error: string }
 );
 
+export type PrismPlacement = { origin: Point; xAxis: Point; yAxis: Point; zAxis: Point };
+export type PlacedPrismBody = { local: PrismBody; placement: PrismPlacement };
+type PlacedEnvelope = { version: 2; unit: "m" };
+export type PlacedPrismRequest = PlacedEnvelope & (
+  | { op: "createBox"; shellId: string; dims: Point; placement: PrismPlacement }
+  | { op: "read"; body: PlacedPrismBody }
+  | { op: "resizeFace"; body: PlacedPrismBody; faceId: string; distance: number }
+);
+export type PlacedPrismReply = PlacedEnvelope & (
+  | { ok: true; body: PlacedPrismBody; localTopology: PrismTopology; localMesh: TriMeshData; triangleFaceIds: string[] }
+  | { ok: false; error: string }
+);
+
 export function isPrismKernelEnabled(): boolean {
   return isTauriRuntime() || __PRISM_WASM__;
 }
@@ -58,26 +71,47 @@ function callWorker(input: string) {
   });
 }
 
-function failure(error: string): PrismReply {
-  return { version: 1, unit: "m", ok: false, error };
+function matches(shell: string, body: PrismBody, topology: PrismTopology, mesh: TriMeshData, ids: string[]) {
+  return shell && body?.shellId === shell && body.solid &&
+    topology?.shellId === shell && Array.isArray(topology.faces) &&
+    mesh?.id === shell && Array.isArray(mesh.positions) &&
+    Array.isArray(mesh.indices) && Array.isArray(ids) && ids.length * 3 === mesh.indices.length;
 }
 
-/** Only transport and a response-envelope check. Never reconstruct geometry here. */
-export async function runPrismCommand(request: PrismRequest): Promise<PrismReply> {
+// A response must preserve the requested frame. Orthogonality belongs to Rust.
+function samePlacement(a: PrismPlacement, b: PrismPlacement) {
+  return (["origin", "xAxis", "yAxis", "zAxis"] as const).every(k =>
+    Array.isArray(a?.[k]) && a[k].length === 3 && Array.isArray(b?.[k]) && b[k].length === 3 &&
+    a[k].every((v, i) => Number.isFinite(v) && v === b[k][i]));
+}
+
+type Request = PrismRequest | PlacedPrismRequest;
+type Reply = PrismReply | PlacedPrismReply;
+
+/** Never interpret a local mesh as world geometry or downgrade a placed body. */
+export function runPrismCommand(request: PrismRequest): Promise<PrismReply>;
+export function runPrismCommand(request: PlacedPrismRequest): Promise<PlacedPrismReply>;
+export function runPrismCommand(request: Request): Promise<Reply>;
+export async function runPrismCommand(request: Request): Promise<Reply> {
+  const version = request.version;
+  const failure = (error: string): Reply => ({ version, unit: "m", ok: false, error });
   try {
-    const shell = request.op === "createBox" ? request.shellId : request.body.shellId;
     const input = JSON.stringify(request);
     const raw = isTauriRuntime() ? await invoke<string>("prism_command", { input })
       : __PRISM_WASM__ ? await callWorker(input) : undefined;
     if (typeof raw !== "string") return failure("kernelUnavailable");
-    const reply: PrismReply = JSON.parse(raw);
-    if (reply?.version === 1 && reply.unit === "m") {
-      if (reply.ok === false && typeof reply.error === "string") return reply;
-      if (reply.ok === true && reply.body?.shellId === shell && reply.body.solid &&
-          reply.topology?.shellId === shell && Array.isArray(reply.topology.faces) &&
-          reply.mesh?.id === shell && Array.isArray(reply.mesh.positions) &&
-          Array.isArray(reply.mesh.indices) && Array.isArray(reply.triangleFaceIds) &&
-          reply.triangleFaceIds.length * 3 === reply.mesh.indices.length) return reply;
+    const reply: Reply = JSON.parse(raw);
+    if (reply?.version !== version || reply.unit !== "m") return failure("invalidKernelReply");
+    if (reply.ok === false && typeof reply.error === "string") return reply;
+    if (reply.ok === true && reply.version === 1 && request.version === 1) {
+      const shell = request.op === "createBox" ? request.shellId : request.body.shellId;
+      if (matches(shell, reply.body, reply.topology, reply.mesh, reply.triangleFaceIds)) return reply;
+    }
+    if (reply.ok === true && reply.version === 2 && request.version === 2) {
+      const shell = request.op === "createBox" ? request.shellId : request.body.local.shellId;
+      const frame = request.op === "createBox" ? request.placement : request.body.placement;
+      if (samePlacement(frame, reply.body?.placement) &&
+          matches(shell, reply.body.local, reply.localTopology, reply.localMesh, reply.triangleFaceIds)) return reply;
     }
     return failure("invalidKernelReply");
   } catch {
