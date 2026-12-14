@@ -1,5 +1,5 @@
 // POINTER_ONLY=1 node tools/cad-smoke/exact-box.cjs PORT
-module.exports=async function pointer({p,run,save,canvas,wait,assert}){
+module.exports=async function pointer({p,run,save,open,canvas,wait,assert}){
   await run("Box 4 3 2");await run("Top");await run("ZoomExtents");await wait(700);
   const before=await save(),c=await canvas.boundingBox();
   assert.equal(before.meshes.length,1);
@@ -30,6 +30,15 @@ module.exports=async function pointer({p,run,save,canvas,wait,assert}){
     await p.mouse.move(cx+d*k,cy);await p.keyboard.down("Alt");await p.mouse.down();
     await p.mouse.move(cx+d*k+42,cy,{steps:7});await wait(250);
   };
+  // Same ID in another document is not authority for the pending drag.
+  const other=structuredClone(before);other.meshes[0].name="replacement";
+  await grab();await open(other);
+  await p.waitForFunction(()=>[...document.querySelectorAll(".command-bar__log-text")].some(el=>/Opened project/.test(el.textContent)),null,{timeout:6000});
+  await p.mouse.up();await p.keyboard.up("Alt");await wait();
+  const fresh=await save();
+  console.log("drag across open",fresh.meshes.map(m=>m.name));
+  assert.deepEqual(fresh.meshes,other.meshes);
+  await open(before);await run("Top");await run("ZoomExtents");await wait(600);
   await grab();await p.keyboard.press("Escape");await p.mouse.up();await p.keyboard.up("Alt");await wait();
   const after=await save();
   console.log("Alt drag, Esc, release:",before.meshes.length,after.meshes.length);
