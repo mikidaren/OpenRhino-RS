@@ -1,3 +1,4 @@
+import { foldsEntireRim } from "../core/geometry/foldsEntireRim";
 import { pushPullBox } from "../core/geometry/pushPullBox";
 import { pushPullPrism } from "../core/geometry/pushPullPrism";
 // Architectural BIM-lite data, Rhino options defaults/storage, and the pure
@@ -870,6 +871,10 @@ export function pushPullFaceLocal(
   const offset = scalePt(normal, distance);
   const boundary = boundaryEdges(mesh, selected);
   const tris = getTriangles(mesh);
+
+  if (distance < 0 && sub.kind === "face" && foldsEntireRim(mesh, tris, selected, boundary, offset)) {
+    throw new Error("Cannot safely push inward: new walls would overlap existing faces.");
+  }
 
   const result = cloneMesh(mesh);
   const keptEdges = preservedEdges(mesh, selected);
