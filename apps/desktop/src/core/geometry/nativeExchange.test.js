@@ -16,6 +16,8 @@ function sample(mode) {
   attr.layerIndex=doc.layers().add(layer);
   doc.settings().modelUnitSystem=mode==="units"?r.UnitSystem.None:r.UnitSystem.Millimeters;
   const points=[[0,0,0],[4000,0,0],[4000,2000,500],[0,2000,500]];
+  if(mode==="warped")points[3][2]+=50;
+  if(mode==="concave")points[1]=[1000,1000,250];
   if(mode==="farCurves") for(const p of points)p[0]+=500000010;
   const mesh=new r.Mesh(), poly=new r.Polyline(4);
   for(const [x,y,z] of points){
@@ -27,7 +29,7 @@ function sample(mode) {
   objects.add(new r.LineCurve(points[0],points[1]),attr);
   objects.add(poly.toPolylineCurve(),attr);
   if(mode!=="farCurves")objects.add(mesh,attr);
-  if(mode==="mixed")objects.add(poly.toNurbsCurve(),attr);
+  if(mode==="mixed"||mode==="warped")objects.add(poly.toNurbsCurve(),attr);
   const options=new r.File3dmWriteOptions();
   options.version=8;
   const bytes=doc.toByteArrayOptions(options);
@@ -100,4 +102,13 @@ it("keeps generic CAD input isolated and filters invalid triangles", () => {
   expect(m.indices).toEqual([0,1,2]);
   m.positions[0][0] = 20;
   expect(m.edges[0]).toEqual([0,0,0]);
+});
+
+it("uses the interior BD diagonal on a sloped concave v8 quad",()=>{
+  expect(readCompleteNative3dm(sdk,sample("concave")).candidate.meshes[0].indices)
+    .toEqual([0,1,3,1,2,3]);
+});
+it("identifies the warped face separately from the unmapped curve",()=>{
+  expect(()=>readCompleteNative3dm(sdk,sample("warped")))
+    .toThrow(/#3 Mesh: face index 0: Non-planar quad; #4 NurbsCurve: No editable mapping/);
 });
