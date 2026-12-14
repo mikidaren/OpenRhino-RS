@@ -9,3 +9,10 @@ openrhino-geom = { path = "../openrhino-geom" }
 serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 thiserror.workspace = true
+
+[features]
+planar-step-proof = []
+
+[[example]]
+name = "planar_step"
+required-features = ["planar-step-proof"]
