@@ -32,7 +32,8 @@ export function selectionElevation(meshes: readonly Pick<TriMeshData, "positions
 }
 
 // Use raw selection counts, never a rendered subset of the selection.
-export function measurementHint(meshes: number, curves: number, zh: boolean) {
+export function measurementHint(meshes: number, curves: number, zh: boolean,
+  status?: "unsupported" | "invalid" | "block") {
   if (meshes && curves) return zh
     ? `混选了 ${meshes} 个网格和 ${curves} 条曲线。只选网格查整体标高，或单选水平闭合折线查面积。`
     : `Mixed selection (meshes: ${meshes}, curves: ${curves}). Select only meshes for Z bounds or one horizontal closed polyline for area.`;
@@ -42,5 +43,11 @@ export function measurementHint(meshes: number, curves: number, zh: boolean) {
   if (meshes > MAX_ELEVATION_MESHES) return zh
     ? `已选 ${meshes} 个网格，未计算整体标高。请分批选择，每批最多 ${MAX_ELEVATION_MESHES} 个。`
     : `${meshes} meshes selected. No Z bounds calculated. Select at most ${MAX_ELEVATION_MESHES} per batch.`;
+  if (meshes && status === "invalid") return zh
+    ? "网格标高无法计算。请逐个选择网格，检查三角面索引和顶点坐标。"
+    : "No Z bounds calculated. Select meshes individually and check triangle indices and vertex coordinates.";
+  if (meshes && status === "unsupported") return zh
+    ? "当前选择不支持标高核查。请只选可见的独立网格，排除图块和 SubD。"
+    : "Z bounds unavailable. Select only visible standalone meshes, excluding blocks and SubD.";
   return null;
 }

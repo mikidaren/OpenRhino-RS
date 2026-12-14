@@ -33,3 +33,16 @@ it("explains mixed selections before limits and avoids suggesting partial totals
   expect(measurementHint(32, 0, true)).toBeNull();
   expect(measurementHint(0, 1, true)).toBeNull();
 });
+
+it("distinguishes unsupported selection from bad geometry without hiding a block preview", () => {
+  expect(measurementHint(2, 0, true, "unsupported")).toContain("图块和 SubD");
+  expect(measurementHint(1, 0, false, "unsupported")).toContain("standalone");
+  expect(measurementHint(1, 0, true, "block")).toBeNull();
+  expect(measurementHint(0, 0, true, "unsupported")).toBeNull();
+});
+
+it("reports a failed batch without suggesting a partial reading", () => {
+  expect(measurementHint(2, 0, true, "invalid")).toContain("逐个");
+  expect(measurementHint(1, 0, false, "invalid")).toContain("triangle");
+  expect(measurementHint(2, 1, false, "unsupported")).toContain("Mixed selection");
+});

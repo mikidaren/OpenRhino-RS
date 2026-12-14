@@ -2704,13 +2704,14 @@ function shadowFootprintOutputs(inputs: Inputs): Record<string, PinValue> {
   if (mesh.positions.length === 0) {
     return { curves: { kind: "CurveList", value: [] }, area: fv(0) };
   }
+  // Compare against direction magnitude, not the arbitrary length of the input vector.
+  const magnitude = Math.max(Math.abs(sunDir.x), Math.abs(sunDir.y), Math.abs(sunDir.z));
+  const project = Math.abs(sunDir.z) > magnitude * 1e-12;
+  const dx = project ? sunDir.x / sunDir.z : 0;
+  const dy = project ? sunDir.y / sunDir.z : 0;
   const projected: Pt2[] = mesh.positions.map((p) => {
-    const pz = p[2] as number;
-    if (Math.abs(sunDir.z) > 1e-12) {
-      const t = (pz - groundZ) / sunDir.z;
-      return [(p[0] as number) - sunDir.x * t, (p[1] as number) - sunDir.y * t] as Pt2;
-    }
-    return [p[0] as number, p[1] as number] as Pt2;
+    const height = (p[2] as number) - groundZ;
+    return [(p[0] as number) - dx * height, (p[1] as number) - dy * height];
   });
   const hull = convexHull2D(projected);
   if (hull.length < 3) {

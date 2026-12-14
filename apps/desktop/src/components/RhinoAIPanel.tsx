@@ -786,7 +786,6 @@ export function RhinoAIPanel({
   });
   const canGeneratePlan = prompt.trim().length > 0;
 
-  const hint = measurementCounts && measurementHint(measurementCounts.meshes, measurementCounts.curves, zh);
   const bounds = useMemo(() => open && elevationMeshes ? selectionElevation(elevationMeshes) : null, [open, elevationMeshes]);
   const outline = useMemo(() => open && selectedOutline ? measureOutline(selectedOutline) : null, [open, selectedOutline]);
   const allSkills = useMemo(() => [...BUILTIN_TOMO_SKILLS, ...customSkills], [customSkills]);
@@ -881,6 +880,9 @@ export function RhinoAIPanel({
 
   const [rise, setRise] = useState("450");
   const [eligibleBlock, setEligibleBlock] = useState<string | null>(null);
+  const hint = measurementCounts && measurementHint(measurementCounts.meshes, measurementCounts.curves, zh,
+    bounds ? undefined : elevationMeshes ? "invalid" :
+      eligibleBlock !== null && selectedCount === 1 ? "block" : "unsupported");
   const elevationPrompt = (mm: string) => zh
     ? `将选中图块沿 Z 轴移动 ${mm} mm`
     : `Move the selected block by ${mm} mm along Z`;
@@ -1327,7 +1329,7 @@ export function RhinoAIPanel({
                   ) : zh ? "请选择一条水平闭合且不自交的折线（最多 512 个点）。"
                     : "Select a simple closed horizontal polyline (up to 512 points)."}
                 </div>
-              ) : <>
+              ) : bounds ? null : <>
               <div style={sectionTitleStyle}>{zh ? "调整图块标高 · 本地" : "Block elevation · Local"}</div>
               {eligibleBlock !== null && selectedCount === 1 ? (
                 <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12 }}>
