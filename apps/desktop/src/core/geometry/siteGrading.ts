@@ -82,7 +82,13 @@ function makeMesh(id: string, color: Pt): TriMeshData {
 function gradeSurface(mesh: TriMeshData, outer: Pt[], holes: Pt[][]) {
   const rings = [outer, ...holes];
   const flat = rings.flat();
-  const toXY = (r: Pt[]) => r.map(([x, y]) => new Vector2(x - flat[0][0], y - flat[0][1]));
+  // Earcut's horizontal bridge can merge aligned hole edges. Rotate only
+  // its 2D input by 90 degrees; every check and emitted point stays in XYZ.
+  const minY = (ring: Pt[]) => Math.min(...ring.map(p => p[1]));
+  const rotate = holes.length === 2 && minY(holes[0]) === minY(holes[1]);
+  const toXY = (r: Pt[]) => r.map(([x, y]) => rotate
+    ? new Vector2(flat[0][1] - y, x - flat[0][0])
+    : new Vector2(x - flat[0][0], y - flat[0][1]));
   const tris = ShapeUtils.triangulateShape(toXY(outer), holes.map(toXY));
   const edges = new Set<string>();
   const edgeKey = (i: number, j: number) => i < j ? `${i}/${j}` : `${j}/${i}`;
@@ -111,23 +117,33 @@ function gradeSurface(mesh: TriMeshData, outer: Pt[], holes: Pt[][]) {
   }
 }
 
+function boundariesMeet(a: Pt[], b: Pt[]) {
+  return a.some((p, i) => b.some((q, j) =>
+    edgesMeet(p, a[(i + 1) % a.length], q, b[(j + 1) % b.length])));
+}
+
 function requireInside(outer: Pt[], lip: Pt[]) {
-  if (!lip.every((p) => isInside(p, outer)) || lip.some((p, i) =>
-    outer.some((q, j) => edgesMeet(p, lip[(i + 1) % lip.length], q, outer[(j + 1) % outer.length])))) {
+  if (!lip.every((p) => isInside(p, outer)) || boundariesMeet(lip, outer)) {
     throw new Error("Plaza lip must lie strictly inside the site boundary");
   }
 }
 
 /** Single flat open surface. No grade offsets, inserted vertices or sidewalls. */
-export function flatRingSurface(boundary: Ring, voidRing?: Ring) {
+export function flatRingSurface(boundary: Ring, ...voidRings: Ring[]) {
+  if (voidRings.length > 2) throw Error("At most two holes");
   const outer = cleanRing(boundary, "Boundary");
-  const hole = voidRing && cleanRing(voidRing, "Hole");
-  if (hole) requireInside(outer, hole);
-  const points = hole ? [...outer, ...hole] : outer;
+  const holes = voidRings.map(r => cleanRing(r, "Hole"));
+  for (const hole of holes) requireInside(outer, hole);
+  if (holes.length === 2) {
+    const [a, b] = holes;
+    // Disjoint boundaries alone do not rule out a nested island.
+    if (boundariesMeet(a, b) || isInside(a[0], b) || isInside(b[0], a)) throw Error("Holes must be disjoint");
+  }
+  const points = [outer, ...holes].flat();
   if (points.some(p => p[2] !== outer[0][2])) throw Error("Non-horizontal boundary");
   const mesh = makeMesh("", [0,0,0]);
-  gradeSurface(mesh, outer, hole ? [hole] : []);
-  const triangles = points.length - (hole ? 0 : 2);
+  gradeSurface(mesh, outer, holes);
+  const triangles = points.length + 2 * holes.length - 2;
   if (mesh.positions.length !== 3 * triangles) throw Error("Incomplete surface");
   return { positions: mesh.positions, edges: mesh.edges };
 }

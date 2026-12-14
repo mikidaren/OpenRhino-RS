@@ -36,15 +36,17 @@ export function readSolidHatch(tokens: Token[]) {
     requireTag(take(2) === "SOLID");
     expect(70,1); expect(71,0);
     const count = number(91);
-    requireTag(count === 1 || count === 2);
+    requireTag(count === 1 || count === 2 || count === 3);
     const rings: Pt[][] = [];
+    let remaining = 512; // Keep the original two-loop work bound.
     for (let r = 0; r < count; r++) {
       const flags = number(92);
       const poly = flags === (r === 0 ? 3 : 2);
       requireTag(poly || flags === (r === 0 ? 1 : 0));
       if (poly) { expect(72,0); expect(73,1); }
       const n = number(93);
-      requireTag(Number.isInteger(n) && n >= 3 && n <= 256);
+      requireTag(Number.isInteger(n) && n >= 3 && n <= 256 && n <= remaining);
+      remaining -= n;
       const ring: Pt[] = [];
       let end: Pt | undefined;
       for (let j = 0; j < n; j++) {
@@ -65,7 +67,7 @@ export function readSolidHatch(tokens: Token[]) {
       if (seeds) { number(10); number(20); }
     }
     requireTag(i === tokens.length);
-    return flatRingSurface(rings[0], rings[1]);
+    return flatRingSurface(rings[0], ...rings.slice(1));
   } catch {
     return null;
   }
