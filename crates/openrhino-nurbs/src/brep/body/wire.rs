@@ -42,6 +42,8 @@ enum Command {
         outer: Vec<[f64; 2]>,
         #[serde(default, deserialize_with = "present")]
         inner: Option<Vec<[f64; 2]>>,
+        #[serde(default, deserialize_with = "present")]
+        inner_rings: Option<Vec<Vec<[f64; 2]>>>,
         height: f64,
         #[serde(default, deserialize_with = "present")]
         placement: Option<Value>,
@@ -168,15 +170,23 @@ fn execute(input: &str) -> Result<String, Failure> {
             shell_id,
             outer,
             inner,
+            inner_rings,
             height,
             placement,
-        } => BrepBody::create_profile(
-            &shell_id,
-            &outer,
-            inner.as_deref(),
-            height,
-            frame(input, placement)?,
-        )?,
+        } => {
+            let holes = match (inner, inner_rings) {
+                (Some(_), Some(_)) => return Err(InvalidRequest),
+                (Some(one), None) => vec![one],
+                (None, many) => many.unwrap_or_default(),
+            };
+            BrepBody::create_profile_rings(
+                &shell_id,
+                &outer,
+                &holes.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+                height,
+                frame(input, placement)?,
+            )?
+        }
         Command::Migrate {
             source_version,
             archive,

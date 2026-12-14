@@ -192,7 +192,7 @@ impl Certified<'_> {
             let triangles = match (self.source, face.uv_loops.as_slice()) {
                 (_, []) => vec![[0, 1, 2], [0, 2, 3]],
                 (LocalSolid::Profile(_), [uv]) => ear_clip_impl(uv, true),
-                (LocalSolid::Pierced(p), [_, _]) => {
+                (LocalSolid::Pierced(p), [_, _, ..]) => {
                     p.cap_triangles(&id.face_id).map_err(|_| PrecisionLoss)?
                 }
                 _ => return Err(InvalidShell),

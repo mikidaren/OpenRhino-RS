@@ -72,7 +72,7 @@ impl ProfilePrism {
         }
         let (rim, _) = checked_ring(without_closure(ring), height, TOL)
             .ok_or_else(|| invalid("invalid or ambiguous closed profile or height"))?;
-        let solid = BrepSolid::join(build(&rim, None, height)?, "ProfilePrism");
+        let solid = BrepSolid::join(build(&rim, &[], height)?, "ProfilePrism");
         if !solid.closed {
             return Err(invalid("unable to certify profile prism"));
         }
@@ -252,7 +252,7 @@ fn checked_ring(points: &[XY], h: f64, tol: f64) -> Option<(Vec<XY>, f64)> {
     Some((p, area.abs() * h))
 }
 
-fn build(ring: &[XY], hole: Option<&[XY]>, height: f64) -> NurbsResult<Vec<BrepFace>> {
+fn build(ring: &[XY], holes: &[Vec<XY>], height: f64) -> NurbsResult<Vec<BrepFace>> {
     let mut bounds = super::BoundingBox::empty();
     for &[x, y] in ring {
         bounds.expand(Vec3::new(x, y, 0.))
@@ -274,7 +274,10 @@ fn build(ring: &[XY], hole: Option<&[XY]>, height: f64) -> NurbsResult<Vec<BrepF
             // Use the exact same endpoints as the walls, not rounded UV evaluations.
             (TrimLoop::from_points(points), uv)
         };
-        let (loops, uv_loops) = std::iter::once(ring).chain(hole).map(trim).unzip();
+        let (loops, uv_loops) = std::iter::once(ring)
+            .chain(holes.iter().map(Vec::as_slice))
+            .map(trim)
+            .unzip();
         Ok(BrepFace {
             surface,
             loops,
@@ -283,7 +286,7 @@ fn build(ring: &[XY], hole: Option<&[XY]>, height: f64) -> NurbsResult<Vec<BrepF
         })
     };
     let mut faces = vec![cap(height, true)?, cap(0., false)?];
-    for ring in std::iter::once(ring).chain(hole) {
+    for ring in std::iter::once(ring).chain(holes.iter().map(Vec::as_slice)) {
         for i in 0..ring.len() {
             let ([x, y], [u, v]) = (ring[i], ring[(i + 1) % ring.len()]);
             let row = |z| line_curve(Vec3::new(x, y, z), Vec3::new(u, v, z));
@@ -324,7 +327,7 @@ fn raw_xy(boundary: &TrimLoop) -> Option<Vec<XY>> {
 pub(super) fn certified_volume(faces: &[BrepFace], tol: f64) -> Option<f64> {
     let (points, h) = extract(faces)?;
     let (ring, volume) = checked_ring(&points, h, tol.max(TOL))?;
-    let expected = build(&ring, None, h).ok()?;
+    let expected = build(&ring, &[], h).ok()?;
     (faces == expected).then_some(volume)
 }
 

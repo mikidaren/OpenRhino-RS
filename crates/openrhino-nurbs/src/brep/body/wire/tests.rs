@@ -236,3 +236,151 @@ fn no_implicit_repair_of_explicit_pose_hole_or_invalid_constructor() {
         PrismError::InvalidDimensions
     );
 }
+
+fn double_slab() -> Value {
+    json!({"op":"createProfile","shellId":"school","outer":[[0,0],[8,0],[8,6],[5,6],[5,2],[3,2],[3,6],[0,6]],
+        "innerRings":[[[1,1],[2,1],[2,3],[1,3]],[[6,2],[7,2],[7,5],[6,5]]],"height":0.2})
+}
+
+// Independent separating-axis check. Shared boundary points are allowed;
+// a triangle overlapping either open rectangle or the notch is not.
+fn outside(tri: [[f32; 3]; 3], [x0, y0, x1, y1]: [f32; 4]) -> bool {
+    let rect = [[x0, y0, 0.], [x0, y1, 0.], [x1, y1, 0.], [x1, y0, 0.]];
+    let axes = (0..3).map(|i| {
+        let (a, b) = (tri[i], tri[(i + 1) % 3]);
+        [b[1] - a[1], a[0] - b[0]]
+    });
+    axes.chain([[1., 0.], [0., 1.]]).any(|[x, y]| {
+        let project = |p: &[[f32; 3]]| {
+            p.iter()
+                .map(|[a, b, _]| a * x + b * y)
+                .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| {
+                    (lo.min(v), hi.max(v))
+                })
+        };
+        let (a, b) = project(&tri);
+        let (c, d) = project(&rect);
+        b <= c || d <= a
+    })
+}
+
+fn verify_double(out: &Value, volume: f64) {
+    assert_eq!(out["ok"], true, "{:?}", out["error"]);
+    let body = &out["body"];
+    for (key, n) in [
+        ("vertices", 32),
+        ("edges", 48),
+        ("coedges", 96),
+        ("loops", 22),
+        ("faces", 18),
+    ] {
+        assert_eq!(body[key].as_array().unwrap().len(), n);
+    }
+    let topo = &out["localTopology"];
+    assert!((topo["volume"].as_f64().unwrap() - volume).abs() < 1e-12);
+    let mesh: TriMesh = serde_json::from_value(out["localMesh"].clone()).unwrap();
+    assert_eq!(mesh.indices.len(), 68 * 3);
+    assert_eq!(mesh.edges.len(), 48 * 2);
+    let owners = out["triangleFaceIds"].as_array().unwrap();
+    assert_eq!(owners.len(), 68);
+    for face in topo["faces"].as_array().unwrap() {
+        let id = &face["faceId"];
+        let loops = face["loops"].as_array().unwrap();
+        let cap = loops.len() == 3;
+        let mut area = 0.;
+        let mut count = 0;
+        for (owner, t) in owners.iter().zip(mesh.indices.chunks_exact(3)) {
+            if owner != id {
+                continue;
+            }
+            count += 1;
+            if cap {
+                let tri = std::array::from_fn(|i| mesh.positions[t[i] as usize]);
+                for rect in [[1., 1., 2., 3.], [6., 2., 7., 5.], [3., 2., 5., 6.]] {
+                    assert!(outside(tri, rect));
+                }
+                let [a, b, c] = tri.map(Vec3::from_f32);
+                area += (b - a).cross(c - a).z / 2.;
+            }
+        }
+        if cap {
+            assert_eq!(count, 18);
+            assert_eq!(area, if id == &topo["topFaceId"] { 35. } else { -35. });
+            assert_eq!(loops.iter().filter(|r| r["inner"] == true).count(), 2);
+        } else {
+            assert_eq!(count, 2);
+            assert_eq!(loops.len(), 1);
+        }
+    }
+}
+
+#[test]
+fn two_disjoint_openings_survive_independent_cap_permutations_and_reopen() {
+    let mut req = double_slab();
+    let first = send(req.clone());
+    verify_double(&first, 7.);
+    req["innerRings"].as_array_mut().unwrap().reverse();
+    req["innerRings"][0].as_array_mut().unwrap().reverse();
+    assert_eq!(send(req), first);
+    let mut b = first["body"].clone();
+    b["faces"][0]["loops"].as_array_mut().unwrap().reverse();
+    b["faces"][1]["loops"]
+        .as_array_mut()
+        .unwrap()
+        .rotate_left(1);
+    for field in ["faces", "coedges", "loops", "edges", "vertices"] {
+        b[field].as_array_mut().unwrap().reverse();
+    }
+    let edited =
+        send(json!({"op":"resizeFace","body":b,"faceId":"school/face/z+","distance":-0.05}));
+    verify_double(&edited, 5.25);
+    assert_eq!(send(json!({"op":"read","body":edited["body"]})), edited);
+    for field in ["faces", "coedges", "loops", "edges", "shell"] {
+        assert_eq!(edited["body"][field], b[field]);
+    }
+    assert_eq!(edited["triangleFaceIds"], first["triangleFaceIds"]);
+    let restore = send(
+        json!({"op":"resizeFace","body":edited["body"],"faceId":"school/face/z+","distance":0.05}),
+    );
+    assert_eq!(restore["body"], b);
+}
+
+#[test]
+fn hole_list_is_explicit_and_strict() {
+    let mut req = double_slab();
+    let first = req["innerRings"][0].clone();
+    req["inner"] = first.clone();
+    reject(send(req.clone()), "invalidRequest");
+    req.as_object_mut().unwrap().remove("innerRings");
+    let legacy = send(req.clone());
+    req.as_object_mut().unwrap().remove("inner");
+    let plain = send(req.clone());
+    req["innerRings"] = json!([]);
+    assert_eq!(send(req.clone()), plain);
+    req["innerRings"] = json!([first]);
+    assert_eq!(send(req.clone()), legacy);
+    req["innerRings"] = Value::Null;
+    reject(send(req), "invalidRequest");
+    for bad in [
+        json!([[0, 1], [0.5, 1], [0.5, 2], [0, 2]]),
+        json!([[2, 1], [2.5, 1], [2.5, 2], [2, 2]]),
+        json!([[1.5, 1], [2.5, 1], [2.5, 2], [1.5, 2]]),
+        json!([[1.2, 1.5], [1.7, 1.5], [1.7, 2], [1.2, 2]]),
+        json!([[0.5, 0.5], [2.5, 0.5], [2.5, 3.5], [0.5, 3.5]]),
+        json!([[6, 2], [7, 4], [6, 4], [7, 2]]),
+        json!([[2.5, 3], [6, 3], [4, 1]]),
+    ] {
+        let mut req = double_slab();
+        req["innerRings"][1] = bad;
+        reject(send(req), "invalidProfile");
+    }
+    let mut req = double_slab();
+    req["innerRings"][1] = json!([[5.999999995, 3], [6, 2], [6.000000005, 3], [6, 4]]);
+    reject(send(req), "precisionLoss");
+    let mut req = double_slab();
+    req["innerRings"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!([[3, 0.5], [4, 0.5], [3, 1]]));
+    reject(send(req), "invalidProfile");
+}
