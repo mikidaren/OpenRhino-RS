@@ -1,3 +1,4 @@
+import { packNative, unpackNative } from "./nativeTransfer";
 import { beforeAll, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import init from "three/examples/jsm/libs/rhino3dm/rhino3dm.module.js";
@@ -77,7 +78,11 @@ it("keeps shared edges, diagonals and high vertex IDs distinct on a dense v8 gri
   options.version=8;
   const bytes=doc.toByteArrayOptions(options);
   for(const h of [options,f,v,mesh,attr,layer,doc])h.delete();
-  const m=readCompleteNative3dm(sdk,bytes).candidate.meshes[0];
+  const original=readCompleteNative3dm(sdk,bytes);
+  const packet=packNative(original);
+  const m=unpackNative(structuredClone(packet.plan,{transfer:packet.transfer})).candidate.meshes[0];
+  expect(m.indices.at(-1)).toBeGreaterThan(65535);
+  expect(m.indices.at(-1)).toBe(original.candidate.meshes[0].indices.at(-1));
   expect(m.edges.length).toBe(2*(2*n*(n+1)+n*n));
   expect(m.indices.length).toBe(6*n*n);
   expect(m.edges.slice(-2)).toEqual([[25.6,25.6,0],[25.5,25.6,0]]);
@@ -111,4 +116,32 @@ it("uses the interior BD diagonal on a sloped concave v8 quad",()=>{
 it("identifies the warped face separately from the unmapped curve",()=>{
   expect(()=>readCompleteNative3dm(sdk,sample("warped")))
     .toThrow(/#3 Mesh: face index 0: Non-planar quad; #4 NurbsCurve: No editable mapping/);
+});
+
+it("transfers dense tuples once without rounding or aliasing model arrays", () => {
+  const plan = readCompleteNative3dm(sdk,sample());
+  const mesh = plan.candidate.meshes[0];
+  const copy = structuredClone(mesh);
+  copy.id = "second";
+  copy.positions[0][0] = 40000000.125;
+  copy.normals[0][0] = 1/3;
+  copy.edges[0][1] = -0;
+  plan.candidate.meshes.push(copy);
+  const packet = packNative(plan);
+  const received = structuredClone(packet.plan,{transfer:packet.transfer});
+  expect(packet.transfer.map(a=>a.byteLength)).toEqual([0,0]);
+  expect(() => unpackNative(packet.plan)).toThrow();
+  const result = unpackNative(received);
+  expect(result).toStrictEqual(plan);
+  result.candidate.meshes[1].positions[0][0] = 0;
+  expect(copy.positions[0][0]).toBe(40000000.125);
+  expect(() => packNative({...plan,status:"partial"})).toThrow();
+  const m = received.candidate.meshes[0];
+  m.indices[0] = 999999;
+  expect(() => unpackNative(received)).toThrow(/index/);
+  m.indices[0] = 0;
+  m.positions[0] = NaN;
+  expect(() => unpackNative(received)).toThrow(/coordinate/);
+  m.positions = m.positions.subarray(1);
+  expect(() => unpackNative(received)).toThrow(/buffer/);
 });
