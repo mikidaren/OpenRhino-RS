@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { extractCoplanarFaceRegion, pushPullFaceLocal } from "../../rhino/arch";
 import { hasClosedTriangleShell } from "../meshVolumeGate";
-import { computeMeshStats, extrudeCurveLocal } from "./localOps";
+import { computeMeshStats, extrudeCurveLocal, transformMeshLocal } from "./localOps";
 import type { Pt } from "./math";
 
 const prism = (height = 6) => ({
@@ -26,13 +26,15 @@ it.each([6,-6])("shortens either end of a signed %i L extrusion without folded w
   expect(() => pushPullFaceLocal(twice,extractCoplanarFaceRegion(twice,12)!,-3)).toThrow(/opposite/);
 });
 
-it("keeps legacy extrusion for outward, side and oblique cases", () => {
+it("leaves outward and incomplete overlap evidence alone", () => {
   const mesh = prism();
   const cap = extractCoplanarFaceRegion(mesh,13)!;
   expect(pushPullFaceLocal(mesh,cap,2).indices.length).toBeGreaterThan(mesh.indices.length);
-  expect(pushPullFaceLocal(mesh,extractCoplanarFaceRegion(mesh,0)!,-1).indices.length).toBeGreaterThan(mesh.indices.length);
+  // A notch wall has one neighbour extending away from the new strip.
+  expect(pushPullFaceLocal(mesh,extractCoplanarFaceRegion(mesh,4)!,-1).indices.length).toBeGreaterThan(mesh.indices.length);
   for (const p of [...mesh.positions,...mesh.edges]) if (p[2]===6) p[0]++;
-  expect(pushPullFaceLocal(mesh,extractCoplanarFaceRegion(mesh,13)!,-2).indices.length).toBeGreaterThan(mesh.indices.length);
+  const shear = transformMeshLocal(mesh,{ rotateDeg:[30,0,0] });
+  expect(pushPullFaceLocal(shear,extractCoplanarFaceRegion(shear,13)!,-2).indices.length).toBeGreaterThan(mesh.indices.length);
 });
 
 it("rejects a partial cap and a push through the other cap before any change", () => {
@@ -51,4 +53,20 @@ it("preserves the exact topology of an extruded center fan", () => {
   expect(next.indices).toEqual(mesh.indices);
   expect(computeMeshStats(next).volume).toBeCloseTo(36,9);
   expect(hasClosedTriangleShell(next)).toBe(true);
+});
+
+it("rejects folded inward extrusion around a complete rim, before any mutation", () => {
+  const mesh = prism();
+  // The front wall has four inward-extending neighbours, unlike the notch.
+  // Counting new triangles here used to accept four folded wall strips.
+  const tilted = transformMeshLocal(mesh,{ rotateDeg:[30,0,0] });
+  const raised = pushPullFaceLocal(mesh,extractCoplanarFaceRegion(mesh,13)!,1);
+  for (const [solid,seed] of [[mesh,0],[tilted,13],[raised,16]] as const) {
+    const before = structuredClone(solid);
+    const face = extractCoplanarFaceRegion(solid,seed)!;
+    expect(() => pushPullFaceLocal(solid,face,-2)).toThrow(/Cannot safely push inward/);
+    expect(solid).toEqual(before);
+  }
+  const extend = pushPullFaceLocal(tilted,extractCoplanarFaceRegion(tilted,13)!,-2,false);
+  expect(computeMeshStats(extend).area).toBeCloseTo(244,8);
 });
