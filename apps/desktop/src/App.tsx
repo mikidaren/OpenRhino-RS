@@ -7143,6 +7143,12 @@ export default function App() {
             return;
           }
           const mesh = extrudeCurveLocal(profile, height);
+          if (!mesh.positions.length) {
+            log("error", rhinoOptionsRef.current.appearance.language === "zh-CN"
+              ? "ExtrudeCrv：轮廓含重复点或拉伸后退化，请检查轮廓和拉伸方向。"
+              : "ExtrudeCrv: repeated points or degenerate extrusion. Check the profile and direction.");
+            return;
+          }
           finishCreatedMesh(mesh, name, MESH_COLORS[name]);
         } else {
           const radius = num(["Radius", "R"], 1);
@@ -11233,6 +11239,12 @@ export default function App() {
       const curve = resolveSelectedCurves()[0];
       if (curve) {
         const mesh = extrudeCurveLocal(curve, distance);
+        if (!mesh.positions.length) {
+          log("error", rhinoOptionsRef.current.appearance.language === "zh-CN"
+            ? "ExtrudeCrv：轮廓含重复点或拉伸后退化，请检查轮廓和拉伸方向。"
+            : "ExtrudeCrv: repeated points or degenerate extrusion. Check the profile and direction.");
+          return;
+        }
         mesh.layer = curve.layer || activeLayerRef.current;
         mesh.color = MESH_COLORS["ExtrudeCrv"] ?? mesh.color;
         finishCreatedMesh(mesh, "ExtrudeCrv");

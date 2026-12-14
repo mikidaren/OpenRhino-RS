@@ -476,21 +476,45 @@ export function extrudeCurveMesh(curve: CurveData, direction: Vec3, cap: boolean
   const pts = curve.points.map(toPt);
   if (pts.length < 2) return mesh;
   const dir = toPt(direction);
+  if (curve.closed) {
+    // CAD may repeat the closing sample. Only remove one exact XYZ copy
+    // on this local array: never weld a short edge or repair an interior pinch.
+    const last = pts[pts.length - 1];
+    if (pts[0].every((v, axis) => v === last[axis])) pts.pop();
+    if (pts.length < 3 || !dir.every(Number.isFinite)) return mesh;
+    const seen = new Set<string>();
+    for (const p of pts) {
+      const key = p.join(",");
+      if (seen.has(key) || !p.every(Number.isFinite)) return mesh;
+      seen.add(key);
+    }
+  }
   const dirUnit = normalizePt(dir, [0, 0, 1]);
   const top = pts.map((p) => addPt(p, dir));
   const count = pts.length;
   const segmentCount = curve.closed ? count : count - 1;
 
+  const projectedArea = curve.closed ? (dirUnit[0] === 0 && dirUnit[1] === 0
+    ? twiceSignedAreaXY(pts) * dirUnit[2]
+    : dotPt(twiceAreaVector(pts), dirUnit)) : 0;
+  if (cap && curve.closed && (!Number.isFinite(projectedArea) || projectedArea === 0)) return mesh;
+  const reverseWalls = projectedArea < 0;
+  const bottomCenter = cap && curve.closed ? centroidPt(pts) : null;
+
   /* Per-segment side-wall face normals (outward for closed profiles). */
   const faceNormals: Pt[] = [];
   for (let i = 0; i < segmentCount; i += 1) {
     const next = curve.closed ? (i + 1) % count : i + 1;
-    faceNormals.push(normalizePt(crossPt(subPt(pts[next], pts[i]), dirUnit), [0, 0, 1]));
+    const edge = subPt(pts[next], pts[i]);
+    if (curve.closed) {
+      const wall = crossPt(edge, dir);
+      if (!wall.every(Number.isFinite) || wall.every(v => v === 0) ||
+          !top[i].every(Number.isFinite) || top[i].every((v, axis) => v === pts[i][axis])) return mesh;
+      // The current cap is a center fan. A collapsed wedge is not a solid.
+      if (bottomCenter && dotPt(subPt(bottomCenter, pts[i]), wall) === 0) return mesh;
+    }
+    faceNormals.push(normalizePt(crossPt(edge, dirUnit), [0, 0, 1]));
   }
-  // Signed area normal to the extrusion, with one pass for vertical walls.
-  const reverseWalls = curve.closed && (dirUnit[0] === 0 && dirUnit[1] === 0
-    ? twiceSignedAreaXY(pts) * dirUnit[2]
-    : dotPt(twiceAreaVector(pts), dirUnit)) < 0;
   if (reverseWalls) {
     for (let i = 0; i < faceNormals.length; i += 1) faceNormals[i] = scalePt(faceNormals[i], -1);
   }
@@ -525,8 +549,7 @@ export function extrudeCurveMesh(curve: CurveData, direction: Vec3, cap: boolean
     addEdge(mesh, pts[i], pts[next]);
     addEdge(mesh, top[i], top[next]);
   }
-  if (cap && curve.closed && pts.length >= 3) {
-    const bottomCenter = centroidPt(pts);
+  if (bottomCenter) {
     const topCenter = addPt(bottomCenter, dir);
     const materialCenter = addPt(bottomCenter, scalePt(dir, 0.5));
     const bottomNormal = scalePt(dirUnit, -1);
