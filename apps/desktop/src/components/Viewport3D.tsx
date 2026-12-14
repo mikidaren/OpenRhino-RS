@@ -2235,7 +2235,7 @@ export default function Viewport3D({
     }
     /* Selected curve: solid ghost extrusion along the world Z axis. */
     const curveIds = new Set(selectedCurveRef.current);
-    const curve = curvesDataRef.current.find((c, idx) => curveIds.has(c.id ?? `curve_${idx}`));
+    const curve = curveIds.size ? curvesDataRef.current.find((c, idx) => curveIds.has(c.id ?? `curve_${idx}`)) : undefined;
     if (curve && Math.abs(axisWorld.z) > 0.999 && curve.points.length > 1) {
       try {
         const ghostData = extrudeCurveLocal(curve, distance);
@@ -2282,8 +2282,16 @@ export default function Viewport3D({
       }
     } else {
       /* Planar surface: shifted wireframe ghost along the extrude axis. */
-      const selected = new Set(selectedRef.current);
-      const meshData = [...meshesDataRef.current.values()].find((m) => selected.has(m.id));
+      // Read the current selection on each sample. Multi-picks keep scene order.
+      const ids = selectedRef.current;
+      const meshes = meshesDataRef.current;
+      let meshData = ids.length === 1 ? meshes.get(ids[0]) : undefined;
+      if (ids.length > 1) {
+        const selected = new Set(ids);
+        for (const mesh of meshes.values()) {
+          if (selected.has(mesh.id)) { meshData = mesh; break; }
+        }
+      }
       if (meshData && meshData.edges.length > 0 && meshData.edges.length <= 4000) {
         const pts: THREE.Vector3[] = [];
         for (const p of meshData.edges) {
