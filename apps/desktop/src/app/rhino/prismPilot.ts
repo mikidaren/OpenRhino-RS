@@ -1,3 +1,4 @@
+import {frontProfile,frontHelp} from "./frontProfile";
 import { isCanonicalKernelEnabled, runCanonical, type CanonicalBody, type CanonicalReply, type CanonicalRequest } from "../../api/canonicalKernel";
 import { translatable, moveUsage, type DocumentOwner as ExactOwner } from "./canonicalArchive";
 import { runPrismCommand, type PrismRequest, type ProfilePrismRequest, type PiercedPrismRequest, type PlacedPrismRequest, type PrismPlacement } from "../../api/prismKernel";
@@ -104,10 +105,12 @@ export async function exactCommand(text:string, layer:string, newId:string,
   const hole=extrude && args[args.length-1]?.toLowerCase()==="hole";
   const holes=extrude && args[args.length-1]?.toLowerCase()==="holes";
   if(hole || holes) args.pop();
+  const front=hole && args[args.length-1]?.toLowerCase()==="front";
+  if(front) args.pop();
   const dims=args.map(Number);
   const capOnly=owner?.archive.version===3 || owner?.archive.version===4;
   const move=op!.toLowerCase()==="exactmove";
-  const usage=move ? moveUsage : extrude ? (holes ? holesHelp : hole ? holeHelp : profileHelp) : capOnly ? "Pick the top face. ExactResize " + (owner?.archive.version===4 ? "+0.05" : "1") + " Preview (m)" : help;
+  const usage=move ? moveUsage : extrude ? (front ? frontHelp : holes ? holesHelp : hole ? holeHelp : profileHelp) : capOnly ? "Pick the top face. ExactResize " + (owner?.archive.version===4 ? "+0.05" : "1") + " Preview (m)" : help;
   if(!current() || !dims.every(Number.isFinite) ||
     !args.every(t=>/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(t))) throw Error(usage);
   let request:PrismRequest|PlacedPrismRequest|ProfilePrismRequest|PiercedPrismRequest|CanonicalRequest;
@@ -118,9 +121,10 @@ export async function exactCommand(text:string, layer:string, newId:string,
   else if(extrude && !owner && dims.length===1 && profiles.length===(holes?3:hole?2:1)) {
     const height=dims[0]!;
     if(isCanonicalKernelEnabled()) {
-      const rings=holes ? twoHoleRings(profiles,height) : hole ? holeRings(profiles,height) : {outer:profileRing(profiles[0],height)};
+      const rings=front ? frontProfile(profiles,height) : holes ? twoHoleRings(profiles,height) : hole ? holeRings(profiles,height) : {outer:profileRing(profiles[0],height)};
       request={...protocol,op:"createProfile",shellId:newId,height,...rings};
-    } else if(holes) throw Error("ExactExtrude Holes requires the canonical B-Rep kernel.");
+    } else if(front) throw Error("Front Hole requires the canonical B-Rep kernel.");
+    else if(holes) throw Error("ExactExtrude Holes requires the canonical B-Rep kernel.");
     else request=hole ? holeRequest(profiles,height,newId) : profileRequest(profiles[0],height,newId);
   } else if(op!.toLowerCase()==="exactbox" && !owner && dims.length===3 && dims.every(x=>x>0)) {
     const box={op:"createBox",shellId:newId,dims:dims as Pt} as const;

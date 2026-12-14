@@ -22,8 +22,8 @@ function assignRings(profiles: readonly CurveData[], height: number, count:2|3, 
   return {outer:rings[index]!,innerRings:rings.filter((_,i)=>i!==index)};
 }
 
-export function holeRings(profiles: readonly CurveData[], height:number) {
-  const {outer,innerRings}=assignRings(profiles,height,2,holeHelp);
+export function holeRings(profiles: readonly CurveData[], height:number, help=holeHelp) {
+  const {outer,innerRings}=assignRings(profiles,height,2,help);
   return {outer,inner:innerRings[0]!};
 }
 
