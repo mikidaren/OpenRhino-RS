@@ -128,6 +128,7 @@ function prepare(text:string, op:string, host:Host) {
       throw Error("Unlock and show the solid before editing.");
     if (move) throw Error(moveUsage);
     if (resize) throw Error("Ctrl+Shift+click a visible unlocked exact face → ExactResize 1 Preview (m)");
+    if(extrude && /\sfront\s+hole$/i.test(text)) throw Error("Select two closed Front polylines on one unlocked layer → ExactExtrude 0.2 Front Hole (m)");
     if (extrude) throw Error(count===3 ? "Select three closed XY polylines on one unlocked layer → ExactExtrude 0.2 Holes (m)" :
       count===2 ? "Select two closed XY polylines on one unlocked layer → ExactExtrude 0.2 Hole (m)" :
       "Select one closed XY polyline on an unlocked layer → ExactExtrude 3 (m)");
