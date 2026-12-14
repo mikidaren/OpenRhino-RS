@@ -111,3 +111,20 @@ it("keeps millimetre LINE endpoints local without shifting the authored points o
   expect(ray.intersectObject(rec.object)[0]?.object.userData.curveId).toBe("a");
   expect(curve).toEqual(saved);
 });
+
+it.each([false,true])("anchors only standalone discrete polylines (closed=%s)", closed => {
+  const points = [[40000,0],[40000.001,0],[40000.001,1]].map(([x,y])=>({x,y,z:0}));
+  if (closed) points.push({...points[0]});
+  const curve = {kind:"Polyline" as const, id:"p", closed, points};
+  const saved = structuredClone(curve);
+  const build = (standalone:boolean) => buildSceneCurve({model:new T.Group(),curve,curveIndex:0,
+    isLockedCurve:false,isSelectedCurve:false,standalone})!;
+  expect(build(false).object.position.x).toBe(0);
+  const rec = build(true);
+  expect(rec.closed).toBe(closed);
+  expect(rec.box.max.x-rec.box.min.x).toBeCloseTo(.001,8);
+  rec.object.updateMatrixWorld(true);
+  expect(rec.points.map(p=>vec().fromArray(p).applyMatrix4(rec.object.matrixWorld).toArray()))
+    .toEqual(points.map(({x,y,z})=>[x,y,z]));
+  expect(curve).toEqual(saved);
+});

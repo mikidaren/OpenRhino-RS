@@ -2958,6 +2958,7 @@ export default function Viewport3D({
       if (hiddenCurves.has(curveId)) return;
       const isLockedCurve = lockedCurves.has(curveId);
       const record = buildSceneCurve({
+        standalone: !!standaloneScene && extraCurves[ci - (result?.curves.length ?? 0)] === curve,
         model,
         curve,
         curveIndex: ci,
