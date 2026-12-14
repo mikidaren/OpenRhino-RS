@@ -1,3 +1,5 @@
+import type { CurveData } from "../types/blueprint";
+import { measureOutline } from "../ai/selectedOutline";
 import { asksToMove, moveHelp, moveHelpFor } from "../ai/selectedMove";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, CSSProperties } from "react";
@@ -56,6 +58,7 @@ export interface RhinoAIPanelProps {
   promptSignal?: RhinoAIPromptSignal | null;
   /** Current Rhino selection size, used by local Plan shortcuts. */
   selectedCount?: number;
+  selectedOutline?: CurveData;
 }
 
 const WORD_NUMBERS: Record<string, number> = {
@@ -736,6 +739,7 @@ export function RhinoAIPanel({
   language = "en",
   promptSignal = null,
   selectedCount = 0,
+  selectedOutline,
   prepareMove,
 }: RhinoAIPanelProps): JSX.Element | null {
   const zh = language === "zh-CN";
@@ -777,6 +781,7 @@ export function RhinoAIPanel({
   });
   const canGeneratePlan = prompt.trim().length > 0;
 
+  const outline = useMemo(() => open && selectedOutline ? measureOutline(selectedOutline) : null, [open, selectedOutline]);
   const allSkills = useMemo(() => [...BUILTIN_TOMO_SKILLS, ...customSkills], [customSkills]);
   const providerMeta = TOMO_AI_PROVIDERS[config.provider] ?? TOMO_AI_PROVIDERS.local;
   const providerLabel = zh ? providerMeta.labelZh : providerMeta.labelEn;
@@ -1291,6 +1296,19 @@ export function RhinoAIPanel({
             </div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              {selectedOutline ? (
+                <div style={{ fontSize: 12, color: "#bfe3ff" }}>
+                  <div style={sectionTitleStyle}>{zh ? "轮廓核查 · 本地只读" : "Outline · Local read-only"}</div>
+                  {outline ? (
+                    <>
+                      <strong>{Number(outline.area.toPrecision(10))} m² · Z {Number(outline.z.toPrecision(10))} m</strong>
+                      <div>{zh ? "按所选折线围合范围计算，未扣洞口，非建筑面积。"
+                        : "Enclosed polygon only. No holes deducted. Not gross floor area."}</div>
+                    </>
+                  ) : zh ? "请选择一条水平闭合且不自交的折线（最多 512 个点）。"
+                    : "Select a simple closed horizontal polyline (up to 512 points)."}
+                </div>
+              ) : <>
               <div style={sectionTitleStyle}>{zh ? "调整图块标高 · 本地" : "Block elevation · Local"}</div>
               {eligibleBlock !== null && selectedCount === 1 ? (
                 <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 12 }}>
@@ -1313,6 +1331,7 @@ export function RhinoAIPanel({
                     : "Select one editable single-mesh block to preview its new insertion point."}
                 </div>
               )}
+              </>}
 
               <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 5 }}>
                 <span style={{ fontSize: 11.5, opacity: 0.8 }}>
