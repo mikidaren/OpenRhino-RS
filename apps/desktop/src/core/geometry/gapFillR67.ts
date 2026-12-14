@@ -2525,21 +2525,7 @@ export function executeGapFillR67Command(cmdLower: string, rawArgs: string, ctx:
       return true;
     }
     case "mergesrf": {
-      const sel = c.selectedMeshes();
-      const pool = sel.length >= 2 ? sel : c.meshes();
-      if (pool.length < 2) {
-        c.log("info", "MergeSrf: select at least two surfaces to merge.");
-        return true;
-      }
-      const tris: TriPts[] = [];
-      for (const m of pool) tris.push(...meshTriPts(m));
-      const merged = soupMesh(`${pool[0]?.name ?? "Surface"} merged`, tris);
-      merged.color = [...(pool[0]?.color ?? [190, 195, 205])] as [number, number, number];
-      for (const [a, b] of boundarySegments(tris)) addEdge(merged, a, b);
-      c.addMesh(merged, label("MergeSrf"));
-      const ids = pool.map((m) => m.id).filter(Boolean) as string[];
-      if (ids.length > 0) c.removeMeshes(ids);
-      c.log("result", `MergeSrf: merged ${pool.length} surface(s) into one (${tris.length} triangles).`);
+      c.log("error", "MergeSrf：暂不支持安全合并曲面，未修改模型。Safe surface merge unavailable; no geometry changed.");
       return true;
     }
     case "matchsrf": {
@@ -2674,17 +2660,8 @@ export function executeGapFillR67Command(cmdLower: string, rawArgs: string, ctx:
       return true;
     }
     case "createsolid": {
-      const src = targetMeshOr(c, "CreateSolid");
-      if (!src) return true;
-      const tris0 = meshTriPts(src);
-      const chains = chainSegments(boundarySegments(tris0));
-      const tris = capChains(tris0, chains);
-      const solid = rebuildLike(src, tris, `${src.name} solid`);
-      solid.name = `${src.name} solid`;
-      for (const [a, b] of boundarySegments(tris)) addEdge(solid, a, b);
-      c.addMesh(solid, label("CreateSolid"));
-      if (src.id) c.removeMeshes([src.id]);
-      c.log("result", `CreateSolid: capped ${chains.length} boundary loop(s) of ${src.name} → watertight solid (${tris.length} tris).`);
+      // A triangle fan over boundary chains does not establish an enclosed solid.
+      c.log("error", "CreateSolid unavailable: enclosed regions cannot be verified. Model unchanged.");
       return true;
     }
     case "cutplane": {
