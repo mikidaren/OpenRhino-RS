@@ -31,6 +31,7 @@ export interface LayerState {
 }
 
 export interface DocSnapshot {
+  annotations?: import("../viewport/drafting").DraftingAnnotation[];
   referenceImages?: import("../core/referenceImage").ReferenceImage[];
   cadLineReferences?: import("../cad/retainedDxfArchive").RetainedDxfAssets;
   exactRegistry?: import("./rhino/exactDocument").ExactDocumentRegistry | null;
