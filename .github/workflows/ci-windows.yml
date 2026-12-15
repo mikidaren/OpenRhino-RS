@@ -27,6 +27,10 @@ jobs:
         working-directory: apps/desktop
         run: npm ci
 
+      - name: Check Smart Snap baseline (open cases reported)
+        working-directory: apps/desktop
+        run: node scripts/check-smart-snap-ci.mjs --baseline
+
       # Separate steps keep a successful Vite build from masking a failed test.
       - name: Test frontend
         working-directory: apps/desktop
