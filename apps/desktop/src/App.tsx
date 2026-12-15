@@ -225,6 +225,7 @@ import {
   DEFAULT_MMB_COMMANDS,
   RHINO_COMMAND_CATALOG,
   formatCommandOptions,
+  findCommandSpec,
   resolveCommandInput,
   suggestCommands,
 } from "./rhino/commands";
@@ -738,7 +739,7 @@ export default function App() {
   const [layoutOpen, setLayoutOpen] = useState(false);
   /* Q-25: same values as defaultLayoutSheet() in drafting, inlined so
      App does not statically import the lazy chunk. */
-  const [layoutSheet, setLayoutSheet] = useState<LayoutSheet>(() => ({
+  const [blankLayoutSheet] = useState<LayoutSheet>(() => ({
     paperSize: "A4",
     project: "TOMO3D Project",
     scale: "1:100",
@@ -746,6 +747,7 @@ export default function App() {
     drawingNo: "A-101",
     details: [{ id: "detail-1", name: "Detail 1", view: "top", scale: 100 }],
   }));
+  const [layoutSheet, setLayoutSheet] = useState(blankLayoutSheet);
   const [hiddenMeshIds, setHiddenMeshIds] = useState<string[]>([]);
   const [lockedMeshIds, setLockedMeshIds] = useState<string[]>([]);
   const [selectedMeshIds, setSelectedMeshIds] = useState<string[]>([]);
@@ -4976,7 +4978,7 @@ export default function App() {
 
   /** Restore only the latest validated file or built-in example. */
   const applyOpenRhinoProject = useCallback(
-    async (ticket: OpenTicket, p: OpenRhinoProjectFile, sourceName?: string, migrated = false): Promise<boolean> => {
+    async (ticket: OpenTicket, p: OpenRhinoProjectFile, sourceName?: string, migrated = false, creating = false): Promise<boolean> => {
       const canReplace = () => {
         if (!ticket.current()) return false;
         if (ticket.unchanged()) return true;
@@ -5031,7 +5033,7 @@ export default function App() {
       setActiveReferenceId(p.referenceImages?.[0]?.id ?? null);
       setFocusReference(undefined);
       setReferencesOpen(false);
-      const example = sourceName === undefined;
+      const example = !creating && sourceName === undefined;
       const cutaway = example ? p.layerStates?.find(s => s.name === "Cutaway") : undefined;
       const off = new Set(cutaway?.layers.filter(l => !l.visible).map(l => l.name));
       commit({
@@ -5133,6 +5135,33 @@ export default function App() {
       replaceResult(null);
       setSelectedNodeId(null);
       setActivePrompt(null);
+      if (creating) {
+        // New starts a fresh editing session, not a sequence of Delete commands.
+        // Reset viewport-only project state that the file reader does not store.
+        const clip: ClippingPlaneConfig = { enabled: false, axis: "z", position: 18, flip: false };
+        clippingPlaneRef.current = clip;
+        setClippingPlane(clip);
+        clippingSectionsRef.current = [];
+        setClippingSections([]);
+        setSelectedClippingSectionId(null);
+        setPointsOn(false);
+        turntableRef.current = false;
+        setTurntable(false);
+        setViewportMenu(null);
+        setMmbOpen(false);
+        setLayoutOpen(false);
+        uvMappingsRef.current = {};
+        setUvMappings({});
+        setLastCommand(null);
+        setViewportLayout("single");
+        setCameraPreset("perspective");
+        const scale = 95 / Math.hypot(1, 1, 0.62);
+        setRestoreCameraSignal({
+          seq: ++namedViewSeqRef.current,
+          position: [scale, -scale, 10 + 0.62 * scale],
+          target: [0, 0, 10],
+        });
+      }
       const view = example && nextNamedViews[0];
       let ready = Boolean(view);
       if (view) {
@@ -5149,6 +5178,11 @@ export default function App() {
         ready = compileRes.state === "ready";
         if (ready) setFitSignal((s) => s + 1);
       }
+      if (creating) {
+        log("result", lang === "zh-CN" ? "已新建空白工程。" : "New: started a blank project.");
+        if (ready) setStatus(lang === "zh-CN" ? "空白工程已就绪。" : "Blank project ready.");
+        return true;
+      }
       const migratedNote = migrated ? " (migrated from v1 .blueprint.json)" : "";
       log(
         "result",
@@ -5158,7 +5192,7 @@ export default function App() {
       if (ready) setStatus(`Opened project “${p.name}”.`);
       return true;
     },
-    [clearGhReport, closeCadImport, commit, compileGraph, focusReferenceInView, log, replaceReferenceImages, replaceResult, setRhinoOptions],
+    [clearGhReport, closeCadImport, commit, compileGraph, focusReferenceInView, lang, log, replaceReferenceImages, replaceResult, setRhinoOptions],
   );
 
   // Keep open work intact. A web example opens in a new tab when needed.
@@ -11504,11 +11538,47 @@ export default function App() {
      This is the CommandBar submit handler path (onExecuteRaw). */
   const executeRaw = useCallback(
     async (raw: string, manual = false): Promise<void> => {
+      const segments = parseRhinoMacro(raw);
+      const aliases = rhinoOptionsRef.current.customAliases;
+      if (segments.some(segment => {
+        const token = segment.split(/\s+/, 1)[0]!;
+        return /^[-_!]*new$/i.test(token) ||
+          (aliases && findCommandSpec(token, aliases)?.name === "New");
+      })) {
+        const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+        if (segments.length !== 1 || /\s/.test(segments[0]!)) {
+          log("error", zh ? "请单独执行 New，不带参数。" : "Run New on its own, without arguments.");
+          return;
+        }
+        // Conservatively guard all existing work: some project metadata does
+        // not create an undo entry, so the undo stack alone is not a dirty bit.
+        const occupied = graphRef.current !== EMPTY_GRAPH || layersRef.current !== DEFAULT_LAYERS ||
+          documentStore.hasHistory || exactRegistry.current || documentStore.getSnapshot().cadLineReferences.length ||
+          sceneMeshesRef.current.length || sceneCurvesRef.current.length || groupsRef.current.length ||
+          layoutSheetRef.current !== blankLayoutSheet || annotationsRef.current.length || blocksRef.current.length || sceneLightsRef.current.length ||
+          referenceImagesRef.current.length || interactiveSessionRef.current || cplaneRef.current !== WORLD_TOP_CPLANE ||
+          historyLinksRef.current.size || (pendingCommentGroupsRef.current?.length ?? 0) || namedViewsRef.current.length ||
+          savedLayerStatesRef.current.length || clippingSectionsRef.current.length;
+        if (occupied && !window.confirm(zh
+          ? "新建空白工程？当前工程将关闭，未保存的修改会丢失。"
+          : "Start a blank project? The current project will close, and unsaved changes will be lost.")) return;
+        const ticket = beginOpen();
+        coldIntent.current = { stopped: false };
+        cancelKnife(); cancelLoft(); cancelMatch(); cancelRevolve();
+        skpAbortRef.current?.abort();
+        log("command", "New");
+        await applyOpenRhinoProject(ticket, {
+          schemaVersion: 2, app: "OpenRhino-RS", savedAt: "", name: "Untitled",
+          meshes: [], curves: [], layers: DEFAULT_LAYERS, activeLayer: DEFAULT_LAYERS[0]!.name, blueprint: EMPTY_GRAPH,
+          cplane: WORLD_TOP_CPLANE, displayMode: "shaded", layoutSheet: blankLayoutSheet,
+        }, undefined, false, true);
+        return;
+      }
       const intent = coldIntent.current = { stopped: false };
       if (interactiveSessionRef.current?.facePlane && !/^\s*_*save(?:as)?\b/i.test(raw)) cancelInteractiveSession();
       // Reject the whole line BEFORE dispatching any macro segment.
       if (/(?:^|[;\r\n])\s*(?:[!_]\s*)*BoxBatch\b/i.test(raw) &&
-          (!/["']/.test(raw) || parseRhinoMacro(raw).some(s => /^BoxBatch\b/i.test(s)))) {
+          (!/["']/.test(raw) || segments.some(s => /^BoxBatch\b/i.test(s)))) {
         if (!manual || /[;\r\n]/.test(raw)) {
           log("error", "BoxBatch: enter one standalone line in the command bar.");
           return;
@@ -11539,7 +11609,6 @@ export default function App() {
         } catch {log("error","BoxBatch: unable to build the batch.");}
         return;
       }
-      const segments = parseRhinoMacro(raw);
       const singleCommand = segments.length === 1 ? segments[0]!.split(/\s+/, 1)[0]?.toLowerCase() : "";
       if (singleCommand !== "save" && singleCommand !== "saveas") { cancelKnife(); cancelLoft(); cancelMatch(); cancelRevolve(); }
       if (segments.length === 0) {
@@ -11560,7 +11629,7 @@ export default function App() {
         }
       }
     },
-    [cancelKnife, cancelMatch, cancelLoft, cancelRevolve, executeRawSingle, log, repeatLast, cancelInteractiveSession],
+    [applyOpenRhinoProject, beginOpen, blankLayoutSheet, cancelKnife, cancelMatch, cancelLoft, cancelRevolve, executeRawSingle, log, repeatLast, cancelInteractiveSession],
   );
 
   const acceptPrompt = useCallback((text = "") => {
