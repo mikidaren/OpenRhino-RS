@@ -19,7 +19,8 @@ let indexByOrdinal=new Map<number,number>();
 let lines: readonly Line[]=[];
 let layers: readonly {key:number; name:string}[]=[];
 let keyByName=new Map<string,number>(), nameByKey=new Map<number,string>();
-let receipt: {id:string; draftRevision:number; result:CadSceneImportResult} | undefined;
+let receipt: {id:string; draftRevision:number; result:CadSceneImportResult;
+  preview:ReturnType<Proof["stage"]>["previewContours"]} | undefined;
 const witnesses=new Map<string,MixedCadEndpointPick>();
 const witnessIds=new Map<string,string>();
 function refuse(code:string): never { throw Error(code); }
@@ -154,12 +155,23 @@ self.onmessage=async ({data:m}:MessageEvent<MixedCadWorkerRequest>)=>{
         const pair=selection!.pair(a,b);
         if (!pair.ok) return refuse("CAD_MIXED_WITNESS_PAIR");
         const names=selected as string[];
-        const {measurement,result}=proof.stage({source:proof.source,endpoints:pair.endpoints,known:input.known,
+        const {measurement,result,previewContours}=proof.stage({source:proof.source,endpoints:pair.endpoints,known:input.known,
           mode:{kind:"preserve-source-origin"}},names);
-        receipt={id:crypto.randomUUID(),draftRevision:m.draftRevision,result};
+        receipt={id:crypto.randomUUID(),draftRevision:m.draftRevision,result,preview:previewContours};
         const {rawLength,knownMetres}=measurement.evidence;
         reply("review",m,{receipt:receipt.id,rawLength,knownMetres,
           metresPerRawUnit:measurement.metresPerRawUnit,counts:counts(new Set(names))});
+        return;
+      }
+      case "contours":{
+        const review=receipt;
+        if (!review || review.id!==m.payload.reviewReceipt || review.draftRevision!==m.draftRevision)
+          return refuse("CAD_MIXED_STALE");
+        const evidence=review.preview();
+        if (!evidence) return refuse("CAD_MIXED_CONTOUR_REFUSED");
+        // Reading is not adoption: leave the one existing import receipt
+        // alone, and return no source bytes, annotation text or edit handle.
+        reply("contours",m,{reviewReceipt:review.id,evidence});
         return;
       }
       case "adopt":{

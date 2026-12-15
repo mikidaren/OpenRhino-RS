@@ -1,5 +1,6 @@
 import type { PreviewCalibrationRequest } from "./calibrationRawPreview";
 import type { CadParsedDocument, CadSceneImportResult } from "./tomoCad";
+import type { MixedCadContourEvidence } from "./mixedCadContourEvidence";
 
 export type MixedCadCounts = Readonly<{LINE:number; ARC:number; TEXT:number}>;
 export type MixedCadLayer = Readonly<{key:number; name:string}>;
@@ -38,6 +39,7 @@ interface Commands {
   preview:{view:MixedCadView};
   pick:{view:MixedCadView} & ({x:number; y:number} | {slot:number; end:0|1});
   review:{input:MixedCadReviewInput};
+  contours:{reviewReceipt:string};
   adopt:{receipt:string};
   invalidate:{};
 }
@@ -46,6 +48,7 @@ interface Replies {
   preview:MixedCadPreview;
   pick:MixedCadPick;
   review:MixedCadReviewReceipt;
+  contours:{reviewReceipt:string;evidence:MixedCadContourEvidence};
   adopt:CadSceneImportResult;
   invalidate:null;
 }
