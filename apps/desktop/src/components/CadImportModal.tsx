@@ -1,5 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Layers, Upload, CheckSquare, Square, AlertTriangle, Compass, X, FileCode2 } from "lucide-react";
+import { CadCalibrationProof } from "./CadCalibrationProof";
+import { calibrateCadByKnownLength } from "../cad/calibrateCadByKnownLength";
+import type { PendingCadCalibrationImport } from "../cad/pendingCadCalibrationImport";
+import type { PreviewCalibrationRequest } from "../cad/calibrationRawPreview";
 import { hatchNotice } from "../cad/hatchNotices";
 import type { CadImportOptions, CadParsedDocument, DwgHeaderInfo } from "../cad/tomoCad";
 import { insunitsToMeters, largeCadCoordinates } from "../cad/tomoCad";
@@ -30,6 +34,8 @@ export interface CadImportModalProps {
   readProblem?: string;
   zh?: boolean;
   onConfirm: (options: CadImportOptions) => void;
+  calibration?: PendingCadCalibrationImport;
+  onConfirmCalibrated?: (options:CadImportOptions, request:PreviewCalibrationRequest) => void;
   onConfirmReadOnlyReferences?: (options: CadImportOptions) => void;
   readOnlyReferenceProblem?: string;
   readOnlyReferenceBusy?: boolean;
@@ -151,6 +157,8 @@ export function CadImportModal({
   readProblem,
   zh = false,
   onConfirm,
+  calibration,
+  onConfirmCalibrated,
   onConfirmReadOnlyReferences,
   readOnlyReferenceProblem,
   readOnlyReferenceBusy = false,
@@ -160,15 +168,24 @@ export function CadImportModal({
 
   const [query, setQuery] = useState("");
   const [unitScale, setUnitScale] = useState("auto");
+  const [calibrationOpen,setCalibrationOpen]=useState(false);
+  const [adoption,setAdoption]=useState<{request:PreviewCalibrationRequest;scale:number;layers:string[];source:PendingCadCalibrationImport}|null>(null);
   const [shiftToOrigin, setCenterToOrigin] = useState(false);
   const [requestReferences, setRequestReferences] = useState(false);
   const offersReferences = !!onConfirmReadOnlyReferences && /\.dxf$/i.test(fileName)
     && (parsedDoc?.entityBreakdown.INSERT ?? 0) > 0;
   const useReferences = offersReferences && requestReferences;
-  const centerToOrigin = !useReferences && shiftToOrigin;
+  const centerToOrigin = !useReferences && !calibrationOpen && shiftToOrigin;
   const [showSkipped, setShowSkipped] = useState(false);
   const defaults = useMemo(() => (parsedDoc?.layers ?? []).filter(autoLayer).map(l => l.name), [parsedDoc]);
   const [selectedLayerNames, setSelectedLayerNames] = useState<string[]>(defaults);
+  const adopted=calibration && calibrationOpen && adoption?.source===calibration &&
+    adoption.layers===selectedLayerNames && calibration.current() ? adoption : null;
+  const [calibrationDraftVersion,setCalibrationDraftVersion]=useState(0);
+  useEffect(()=>{
+    setAdoption(null);
+    setCalibrationDraftVersion(version=>version+1);
+  },[selectedLayerNames]);
 
   // Reset when the picker opens or the document changes.
   useEffect(() => {
@@ -178,8 +195,10 @@ export function CadImportModal({
     setSelectedLayerNames(defaults);
     setShowSkipped(false);
     setUnitScale("auto");
+    setCalibrationOpen(false);
+    setAdoption(null);
     setQuery("");
-  }, [open, defaults]);
+  }, [open, defaults, calibration]);
 
   const busyCancel = useRef<HTMLButtonElement>(null);
   const refusalAction = useRef<HTMLButtonElement>(null);
@@ -313,21 +332,19 @@ export function CadImportModal({
 
   // The parser uses Unitless for both missing/zero and unrecognized codes.
   const requiresUnit = parsedDoc?.unitLabel === "Unitless";
-  const needsUnit = requiresUnit && unitScale === "auto";
+  const needsUnit = requiresUnit && unitScale === "auto" && !adopted;
+  const displayScale=adopted?.scale??unitScaleOverride;
   // Changing units may trigger a warning, never an implicit move.
-  const largeCoordinates = !!parsedDoc && (unitScaleOverride === undefined
-    ? parsedDoc.bounds.isGeoreferenced : largeCadCoordinates(parsedDoc.bounds, unitScaleOverride));
+  const largeCoordinates = !!parsedDoc && (displayScale === undefined
+    ? parsedDoc.bounds.isGeoreferenced : largeCadCoordinates(parsedDoc.bounds, displayScale));
   const noModel = parsedDoc?.skippedPaperSpace && !parsedDoc.layers.some(layer => layer.entityCount > 0);
   const cannotImport = readOnlyReferenceBusy || needsUnit || selectionStats.selected === 0 || !!noModel;
   const handleConfirm = () => {
     if (cannotImport) return;
+    const options={unitScaleOverride,centerToOrigin,includeLayers:selectedLayerNames,curveSegments:32};
+    if(adopted){onConfirmCalibrated?.(options,adopted.request);return;}
     const confirm = (useReferences ? onConfirmReadOnlyReferences : undefined) ?? onConfirm;
-    confirm({
-      unitScaleOverride,
-      centerToOrigin,
-      includeLayers: selectedLayerNames,
-      curveSegments: 32,
-    });
+    confirm(options);
   };
 
   /* ----- DXF layer-picker mode ----- */
@@ -339,7 +356,7 @@ export function CadImportModal({
       ? [(min[0]+max[0])/2, (min[1]+max[1])/2, min[2]].map(v =>
           v * (unitScaleOverride ?? insunitsToMeters(parsedDoc.insunits)))
       : null;
-    const span = needsUnit || hasInserts ? null : sourceSpan(parsedDoc.bounds, unitScaleOverride ?? insunitsToMeters(parsedDoc.insunits));
+    const span = needsUnit || hasInserts ? null : sourceSpan(parsedDoc.bounds, displayScale ?? insunitsToMeters(parsedDoc.insunits));
     const fileUnit = requiresUnit
       ? (parsedDoc.insunits ? (isZh ? "未知" : "Unknown") + " (" + parsedDoc.insunits + ")" : (isZh ? "未声明" : "Unitless"))
       : parsedDoc.unitLabel;
@@ -416,8 +433,9 @@ export function CadImportModal({
                 {hasInserts && <div>{blockNotice}</div>}
                 {needsUnit && (
                   <div>{isZh
-                    ? "文件没有可识别的单位。请先选择原图单位：毫米选 mm → m，米选 m → m。"
-                    : "Choose the drawing unit before importing. For millimeters select mm → m; for meters select m → m."}</div>
+                    ? (calibration ? "文件没有可识别的单位。可以用已知长度校准，或手动选择导入比例。" : "文件没有可识别的单位。请先选择原图单位：毫米选 mm → m，米选 m → m。")
+                    : (calibration ? "The drawing has no recognized unit. Calibrate with a known length or choose an import scale manually."
+                      : "Choose the drawing unit before importing. For millimeters select mm → m; for meters select m → m.")}</div>
                 )}
               </div>
             </div>
@@ -456,7 +474,11 @@ export function CadImportModal({
                 autoFocus={requiresUnit}
                 aria-required={requiresUnit}
                 aria-invalid={needsUnit}
-                onChange={(e) => setUnitScale(e.target.value)}
+                onChange={(e) => {
+                  setUnitScale(e.target.value);
+                  setCalibrationOpen(false);
+                  setAdoption(null);
+                }}
                 style={{
                   padding: "6px 9px",
                   borderRadius: 7,
@@ -482,7 +504,7 @@ export function CadImportModal({
               <input
                 type="checkbox"
                 checked={centerToOrigin}
-                disabled={useReferences}
+                disabled={useReferences||calibrationOpen}
                 onChange={(e) => setCenterToOrigin(e.target.checked)}
                 style={{ width: 15, height: 15, accentColor: "#5b8cff", cursor: "pointer" }}
               />
@@ -506,6 +528,18 @@ export function CadImportModal({
               </span>
             )}
           </div>
+
+          {calibration && onConfirmCalibrated && <div style={{margin:"12px 20px"}}>
+            <button type="button" style={batchButtonStyle} aria-expanded={calibrationOpen} onClick={()=>{
+              setCalibrationOpen(!calibrationOpen);
+              setUnitScale("auto");
+              setCenterToOrigin(false);
+              setAdoption(null);
+            }}>{calibrationOpen ? (isZh ? "关闭两点校准" : "Close two-point calibration")
+              : (isZh ? "用已知长度校准（两点）" : "Calibrate with a known length (two points)")}</button>
+            {calibrationOpen && <CadCalibrationProof key={calibrationDraftVersion} zh={isZh} stage={calibrateCadByKnownLength}
+              pending={{load:calibration.preview,onAdopt:value=>setAdoption(value ? {...value,layers:selectedLayerNames,source:calibration}:null)}}/>}
+          </div>}
 
           {/* Layer toolbar: search + batch actions */}
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "14px 20px 8px" }}>

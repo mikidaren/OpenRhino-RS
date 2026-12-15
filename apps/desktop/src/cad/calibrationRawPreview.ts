@@ -116,13 +116,13 @@ export function topCalibrationView(file:PreviewSource,page:number){
   const k=Math.min(dx ? 736/dx : Infinity,dy ? 376/dy : Infinity);
   if(!Number.isFinite(k)||k<=0) return null;
   const project=(p:P)=>[40+(p[0]-minX)*k,400-(p[1]-minY)*k] as const;
-  return {lines,project,pick(x:number,y:number){
+  return {lines,project,pick(x:number,y:number,radius=9){
     if(!Number.isFinite(x)||!Number.isFinite(y)) return {ok:false as const,reason:"none"};
     let hit:RawCadCalibrationEndpoint|undefined;
     for(const line of file.lines) for(const endpoint of [0,1] as const){
       const position=endpoint===0 ? line.start : line.end;
       const [px,py]=project(position);
-      if(!Number.isFinite(px)||!Number.isFinite(py)||Math.hypot(px-x,py-y)>9) continue;
+      if(!Number.isFinite(px)||!Number.isFinite(py)||Math.hypot(px-x,py-y)>radius) continue;
       if(hit) return {ok:false as const,reason:"ambiguity"};
       hit={space:"dxf-model-wcs-raw",source:file.source,position,entityPath:[line.record],endpoint};
     }

@@ -142,6 +142,8 @@ import { releaseLayerIsolation, stageLayerIsolation, type LayerIsolationState } 
 import { readDxf } from "./cad/readDxf";
 import { decodeDxfImport, DXF_ENCODING_ERROR, dxfEncodingGuidance } from "./cad/decodeDxfImport";
 import { DWG_PILOT_MAX_BYTES, DWG_PILOT_MIN_BYTES, readCadSource } from "./cad/readCadSource";
+import type { PendingCadCalibrationImport } from "./cad/pendingCadCalibrationImport";
+import type { PreviewCalibrationRequest } from "./cad/calibrationRawPreview";
 import type { CadImportOptions, CadParsedDocument, DwgHeaderInfo } from "./cad/tomoCad";
 import {
   DEFAULT_ARCH_LEVELS,
@@ -731,6 +733,7 @@ export default function App() {
     convert: typeof import("./cad/tomoCad").cadDocumentToScene;
     dwgInfo: DwgHeaderInfo | null;
     conversionProblem?: string;
+    calibration?: PendingCadCalibrationImport;
     retainedSource?: {file:File; current:()=>boolean};
     retainedBusy?: boolean;
     retainedProblem?: string;
@@ -4503,8 +4506,14 @@ export default function App() {
         const parsedDoc = background
           ? await readDxf(buffer, reader.signal)
           : parseDxfText(decodeDxfImport(bytes));
-        if (reader.signal.aborted) return;
+        if (!current()) return;
+        const canCalibrate=()=>current() && !exactRegistry.current;
+        const calibration=parsedDoc.insunits===0 && canCalibrate()
+          ? (await import("./cad/pendingCadCalibrationImport")).createPendingCadCalibrationImport(file,parsedDoc,canCalibrate)
+          : null;
+        if (!current()) return;
         setCadImportModalState({ convert, fileName: file.name, parsedDoc, dwgInfo: null,
+          ...(calibration ? {calibration} : {}),
           ...(retainedDxfEnabled ? {retainedSource:{file,current}} : {}),
         });
         log(
@@ -4532,19 +4541,40 @@ export default function App() {
   );
 
   const handleConfirmCadImport = useCallback(
-    async (options: CadImportOptions, retain=false) => {
+    async (options: CadImportOptions, retain=false, calibrationDraft?:PreviewCalibrationRequest) => {
       if (!cadImportModalState?.parsedDoc || retainedCadClaim.current) return;
       if (cadImportModalState.pilot && (!cadImportModalState.pilot.current() || exactRegistry.current)) {
         log("error","ImportCAD: document changed. Choose the DWG again.");
         return;
       }
-      const { parsedDoc, convert, retainedSource } = cadImportModalState;
+      const { parsedDoc, convert, retainedSource, calibration } = cadImportModalState;
       let converted: ReturnType<typeof convert>;
+      let verifiedCalibration:Awaited<ReturnType<PendingCadCalibrationImport["validate"]>>|undefined;
       let assets: NonNullable<Tomo3DProjectFile["cadLineReferences"]> | undefined;
       let retainedBounds: ReturnType<typeof importArrival>["bounds"]=null;
       const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
       const restart=zh ? "工程已改变。重新选择 DXF 文件以继续。" : "The project changed. Reopen the DXF to continue.";
       let paperRecords=0;
+      if(calibrationDraft){
+        if(retain || !calibration) return;
+        const claim={};
+        retainedCadClaim.current=claim;
+        try {
+          verifiedCalibration=await calibration.validate(calibrationDraft,options);
+          if(retainedCadClaim.current!==claim) return;
+          if(!calibration.current()) throw Error("CAD_CALIBRATION_EXPIRED");
+        } catch {
+          if(retainedCadClaim.current!==claim) return;
+          const problem=zh ? "此校准草稿已失效，或不能用于所选几何。未导入；请重新打开 DXF 并核对端点。"
+            : "This calibration is stale or does not match the selected geometry. Nothing was imported. Reopen the DXF and check the endpoints.";
+          setCadImportModalState(prev=>prev?.calibration===calibration ? {...prev,conversionProblem:problem} : prev);
+          log("error",problem);
+          return;
+        } finally {
+          if(retainedCadClaim.current===claim) retainedCadClaim.current=null;
+        }
+      }
+
       if (retain) {
         if (!retainedDxfEnabled || !retainedSource) return;
         if (!retainedSource.current() || exactRegistry.current) {
@@ -4588,7 +4618,8 @@ export default function App() {
           setCadImportModalState(prev=>finishRetainedChooser(prev,retainedSource,expired ? restart : undefined));
         }
       } else try {
-        converted=convert(parsedDoc, options);
+        converted=convert(parsedDoc,verifiedCalibration?.options??options);
+        if(verifiedCalibration && !verifiedCalibration.verify(converted)) throw Error("CAD_CALIBRATION_RESULT");
       } catch(error) {
         const limited=error instanceof Error && error.message==="CAD_INSERT_BUDGET_EXCEEDED";
         const problem=zh
@@ -4634,13 +4665,18 @@ export default function App() {
       // An exact document can reject the entire append. Only publish extra
       // state when the same transaction installed the fresh selection.
       if (selectedMeshIdsRef.current !== arrival.selectedMeshIds) return;
-      aiCadBatch.current = !retain && !cadImportModalState.pilot
+      // Unitless length calibration is an import transform, not a declared-
+      // units drawing or persisted authority for AI modeling.
+      aiCadBatch.current = !verifiedCalibration && !retain && !cadImportModalState.pilot
         ? captureCadDrawingBatch(documentStore.session,cadImportModalState.fileName,parsedDoc,options,res) : null;
       const nextAnnotations = [...annotationsRef.current, ...res.annotations];
       annotationsRef.current = nextAnnotations;
       setAnnotations(nextAnnotations);
       closeCadImport();
       finishImport({...arrival,bounds:retainedImportBounds(retainedBounds,arrival.bounds)});
+      if (verifiedCalibration) log("info",zh
+        ? "已使用明确校准比例，只缩放此次导入的直线；保留原点。原图单位仍未声明。"
+        : "Applied the adopted calibration to incoming lines only, preserving the origin. Source units remain undeclared.");
       if (assets) {
         const count=assets[assets.length-1]?.reference.placements.length ?? 0;
         if (paperRecords) log("info",zh ? `DXF 引用：已跳过 ${paperRecords} 条布局空间记录。`
@@ -5081,7 +5117,8 @@ export default function App() {
     }));
     return () => {
       if (interactiveSessionRef.current?.facePlane) cancelInteractiveSession();
-      if (import.meta.env.VITE_COMMUNITY_DWG_LINES === "1" && !isTauri) closeCadImport();
+      // An incoming file draft cannot outlive navigation or a fresh Open/New.
+      closeCadImport();
       return start();
     };
   });
@@ -15051,6 +15088,8 @@ export default function App() {
             pilot={cadImportModalState.pilot}
             zh={lang === "zh-CN"}
             onConfirm={handleConfirmCadImport}
+            calibration={cadImportModalState.calibration}
+            onConfirmCalibrated={cadImportModalState.calibration ? (options,draft)=>void handleConfirmCadImport(options,false,draft) : undefined}
             onConfirmReadOnlyReferences={cadImportModalState.retainedSource ? options=>void handleConfirmCadImport(options,true) : undefined}
             readOnlyReferenceBusy={cadImportModalState.retainedBusy}
             readOnlyReferenceProblem={cadImportModalState.retainedProblem}
