@@ -96,7 +96,7 @@ async function main() {
     const preview = page.getByRole("group", { name: "Confirm move", exact: true });
     const previewZ = page.getByRole("button", { name: "Preview Z", exact: true });
     const rise = page.getByRole("textbox", { name: "Elevation change (mm)", exact: true });
-    const picked = page.getByText("1 selected", { exact: true });
+    const picked = page.getByRole("dialog", { name: "TOMO AI · Design Copilot" }).getByText("1 selected", { exact: true });
     const confirm = () => preview.getByRole("button", { name: "Confirm Move", exact: true }).click();
     const cancel = () => preview.getByRole("button", { name: "Cancel", exact: true }).click();
 
