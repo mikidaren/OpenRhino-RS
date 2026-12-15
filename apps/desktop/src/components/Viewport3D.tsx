@@ -150,6 +150,8 @@ import type { PaneState } from "../viewport/cameraController";
 import { isSubObjectPick, selectionMode, sketchUpSelectModifier } from "../viewport/selectionGesture";
 import { frontContextHit, type FrontHit } from "../viewport/frontContextHit";
 import { meshPickTargets, curvePickTargets } from "../viewport/objectPickTargets";
+import { admitsCadPilotGpu } from "../viewport/cadPilotGpu";
+import { loadCadPilotSlot, newCadPilotSlot, releaseCadPilotSlot, type CadPilotSlot } from "../viewport/cadPilotSlot";
 import { viewportRightAction, type ViewportContextPosition } from "../viewport/viewportContext";
 import { pickViewKey } from "../viewport/navigationPick";
 import { isOrbitDrag, opensMiddlePopup, shouldCtrlDolly, type InteractionProfile } from "../viewport/interactionProfile";
@@ -351,6 +353,8 @@ interface DownInfo {
   navigationDragged: boolean;
   contextStart?: number;
   orbitRecords?: MeshRecord[];
+  /** Trusted plain Top mouse navigation; never an editing/Gumball receipt. */
+  selectedCadTopPan?: true;
   sunOrbitInterrupted?: true;
   startX: number;
   startY: number;
@@ -390,6 +394,8 @@ interface DownInfo {
 /* Viewport3D                                                          */
 /* ================================================================== */
 const EMPTY: never[] = [];
+const CAD_DISPLAY_PILOT=import.meta.env.VITE_TOMO3D_CAD_DISPLAY_PILOT==="1";
+const cadPilotByRenderer=CAD_DISPLAY_PILOT?new WeakMap<THREE.WebGLRenderer,CadPilotSlot>():undefined;
 
 export default function Viewport3D({
   result,
@@ -516,6 +522,20 @@ export default function Viewport3D({
   const cadDragCounterRef = useRef(0);
   const [exactMeshPass]=useState(()=>new ExactMeshPass());
   const [curveDisplay] = useState(() => new CurveDisplayPrefix());
+  function updateCadPilotScene(slot:CadPilotSlot) {
+    if(slot.annotations!==annotations){
+      slot.annotations=annotations;
+      slot.ordinaryAnnotations=annotations.every(a=>a.kind==="text"&&!a.selected);
+    }
+    slot.allowed=!!standaloneScene&&!exactOrigins&&!result?.meshes.length&&!result?.curves.length&&
+      !extraMeshes.length&&!hiddenCurveIds.length&&!lockedCurveIds.length&&
+      !cadAssets?.length&&!referenceImages?.length&&!sceneLights?.length&&!editingGroupLabel&&
+      !mappingWidgetVisible&&!analysisOverlays.curvatureGraph&&!analysisOverlays.dir&&!analysisOverlays.nakedEdges;
+  }
+  if(CAD_DISPLAY_PILOT&&rendererRef.current){
+    const slot=cadPilotByRenderer?.get(rendererRef.current);
+    if(slot&&slot.state!=="retired")updateCadPilotScene(slot);
+  }
   const modelRef = useRef<MultiViewModel | null>(null);
   const gridRef = useRef<THREE.Group | null>(null);
   const pivotRef = useRef<THREE.Object3D | null>(null);
@@ -2336,6 +2356,12 @@ export default function Viewport3D({
       return;
     }
     staticOrbitKey.current = undefined;
+    if(CAD_DISPLAY_PILOT&&pickedCurves.length&&rendererRef.current){
+      const slot=cadPilotByRenderer?.get(rendererRef.current);
+      // Preview matrices may survive the gesture; only geometry generation
+      // replacement can certify these original curve records again.
+      if(slot){slot.curveSource=undefined;slot.pilot?.curves.revoke();}
+    }
     gumballSnapshotRef.current = buildGumballSnapshot({
       mode: gumballModeForHandleKind(handle.kind),
       pivot,
@@ -2913,7 +2939,14 @@ export default function Viewport3D({
       if (state === "ready") fitReadyCad();
     });
     cadRenderOwnerRef.current = cadOwner;
-    const cadContextLost = () => cadOwner.contextLost();
+    const gl=CAD_DISPLAY_PILOT?renderer.getContext():undefined;
+    const pilotSlot=CAD_DISPLAY_PILOT&&typeof WebGL2RenderingContext!=="undefined"&&
+      gl instanceof WebGL2RenderingContext&&admitsCadPilotGpu(gl)?newCadPilotSlot():undefined;
+    if(CAD_DISPLAY_PILOT&&pilotSlot){updateCadPilotScene(pilotSlot);cadPilotByRenderer?.set(renderer,pilotSlot);}
+    const cadContextLost = CAD_DISPLAY_PILOT&&pilotSlot?()=>{
+      cadOwner.contextLost();
+      releaseCadPilotSlot(pilotSlot);
+    }:()=>cadOwner.contextLost();
     const cadContextRestored = () => cadOwner.contextRestored();
     renderer.domElement.addEventListener("webglcontextlost",cadContextLost);
     renderer.domElement.addEventListener("webglcontextrestored",cadContextRestored);
@@ -3319,9 +3352,48 @@ export default function Viewport3D({
         updateGumballForCamera(pane.camera);
         renderer.setScissorTest(false);
         renderer.setViewport(0, 0, w, h);
+        const drawPilot=CAD_DISPLAY_PILOT&&pilotSlot?()=>{
+          if(pilotSlot.state!=="retired"){
+            // One certified subset of ordinary scenes. This is never the
+            // offscreen capture, four views, hit testing, or an edit pass.
+            const top=pilotSlot.allowed&&pilotSlot.ordinaryAnnotations&&pane.preset==="top"&&
+              cameraPresetRef.current==="top"&&active?.preset==="top"&&
+              (displayModeRef.current==="wireframe"||displayModeRef.current==="shaded")&&settledHandles&&
+              !selectedRef.current.length&&!gumballSnapshotRef.current&&!auxDragRef.current&&!subObjectRef.current&&
+              !pointsOnRef.current&&!selectedLightIdRef.current&&!selectedAnnotationIdRef.current&&
+              !clippingPlaneRef.current?.enabled&&!clippingSectionsRef.current?.some(section=>section.enabled)&&
+              !previewGroupRef.current?.children.length&&previewFrame.current===null;
+            // The previously verified trusted Rhino Top RMB receipt protects
+            // curves only. Text stays native for every moving-camera frame.
+            const pan=top&&down?.selectedCadTopPan&&down.navigationDragged&&down.orbitRecords===recordsRef.current&&
+              !down.sunOrbitInterrupted&&pointerOwner.mode==="orbiting"&&orbitingRef.current&&
+              interactionProfileRef.current==="rhino"&&active?.controls.enabled&&active.controls.enablePan&&
+              !down.sessionAtDown&&!sessionRef.current&&!driftingClouds&&!turntableRef.current&&
+              !ctrlDollyRef.current&&!gripDragRef.current&&!gumballDraggingRef.current&&!gumballRef.current?.dragging;
+            const still=top&&!live&&!down;
+            const curves=!!(pilotSlot.curveSource&&(still||pan)&&
+              selectedCurveRef.current.length===pilotSlot.curveSource.records.length);
+            const text=!!(still&&draftingLayer.group&&annotationsRef.current.length>=512);
+            if(!pilotSlot.pilot&&(curves||text))
+              loadCadPilotSlot(pilotSlot,()=>import("../viewport/cadDisplayPilot"),quadFrames.invalidate);
+            const pilot=pilotSlot.pilot;
+            if(pilot){
+              if(!text)pilot.text.dispose(); // avoid holding stale/source or moving-view copies
+              if(curves||text){
+                const ordinary=()=>renderer.render(scene,pane.camera);
+                const drawText=text?()=>pilot.text.render(renderer,scene,pane.camera,draftingLayer.group??undefined,
+                  true,selectedAnnotationIdRef.current,ordinary):ordinary;
+                if(curves)pilot.curves.render(scene,pane.camera,selectedCurveRef.current,drawText);
+                else drawText();
+                return true;
+              }
+            }
+          }
+          return false;
+        }:undefined;
         const draw = (key?: object) => {
           if (key) model.renderViews([pane.camera], camera => renderer.render(scene, camera), key);
-          else renderer.render(scene, pane.camera);
+          else if (!CAD_DISPLAY_PILOT||!drawPilot?.()) renderer.render(scene, pane.camera);
         };
         const down = downInfoRef.current, pass = denseOrbit.current;
         if (pass && orbitingRef.current && down?.navigationDragged && down.orbitRecords === recordsRef.current &&
@@ -3349,6 +3421,7 @@ export default function Viewport3D({
           draw(staticKey);
         }
       } else {
+        if(CAD_DISPLAY_PILOT)pilotSlot?.pilot?.text.dispose();
         sunOrbit.invalidate();
         renderer.setScissorTest(true);
         model.renderViews(FOUR_PRESETS, (preset) => {
@@ -3401,6 +3474,7 @@ export default function Viewport3D({
       gumballRef.current = null;
       exactMeshPass.clear();
       curveDisplay.clear();
+      if(CAD_DISPLAY_PILOT&&pilotSlot){releaseCadPilotSlot(pilotSlot);cadPilotByRenderer?.delete(renderer);}
       disposeObject(model);
       disposeObject(previewGroup);
       disposeObject(smartTrackGroup);
@@ -3540,6 +3614,8 @@ export default function Viewport3D({
     const lockedCurves = new Set(lockedCurveIds);
     const dimmed = new Set(dimmedMeshIds);
 
+    const pilotSlot=CAD_DISPLAY_PILOT&&rendererRef.current?cadPilotByRenderer?.get(rendererRef.current):undefined;
+    if(CAD_DISPLAY_PILOT&&pilotSlot){pilotSlot.curveSource=undefined;pilotSlot.pilot?.curves.replace();}
     staticOrbitKey.current = {};
     const edit=subObjectDragRef.current.edit;
     const exactDrag=edit && "release" in edit && edit.isCurrent();
@@ -3621,9 +3697,18 @@ export default function Viewport3D({
     curveRecordsRef.current = curveRecords;
     pickCurvesRef.current = pickCurves;
     updateMeshSelection.current = selectionUpdater(records);
+    if(CAD_DISPLAY_PILOT&&pilotSlot&&pilotSlot.state!=="retired"&&idleCurveIds&&idleCurveIds.size>=512&&standaloneScene&&
+        !hiddenCurves.size&&!lockedCurves.size&&!exactOrigins&&!gumballDraggingRef.current&&!gumballSnapshotRef.current){
+      pilotSlot.curveSource={model,inputs:visibleCurves,records:curveRecords};
+      pilotSlot.pilot?.curves.replace(pilotSlot.curveSource);
+    }
     const paintCurveSelection = selectionUpdater(curveRecords);
     updateCurveSelection.current = ids => {
       paintCurveSelection(ids);
+      if(CAD_DISPLAY_PILOT&&pilotSlot&&pilotSlot.state!=="retired"){
+        pilotSlot.selection=ids;
+        pilotSlot.pilot?.curves.applySelection(ids);
+      }
       appliedIdleCurveSelection.current = idleCurveSelectionStamp(idleCurveIds, ids);
     };
     updateMeshSelection.current(selectedRef.current);
@@ -4652,7 +4737,14 @@ export default function Viewport3D({
     let capturedProfile: InteractionProfile = "rhino";
     const macOS = /^Mac/.test(window.navigator.platform);
     const onDownCapture = (e: PointerEvent) => {
-      if(pointerOwner.mode!=="idle") return;
+      if (pointerOwner.mode !== "idle") {
+        if(CAD_DISPLAY_PILOT){
+          const down = downInfoRef.current;
+          if (down?.selectedCadTopPan && (!pointerOwner.owns("canvas", e.pointerId) || e.buttons !== 2))
+            down.selectedCadTopPan = undefined;
+        }
+        return;
+      }
       cancelAnimationFrame(refreshFrame);
       const pane = paneAtClient(e.clientX, e.clientY);
       if (pane) setActivePanePreset(pane);
@@ -4770,6 +4862,11 @@ export default function Viewport3D({
             }
           : undefined,
       };
+      if(CAD_DISPLAY_PILOT&&downInfoRef.current.orbitRecords&&rendererRef.current&&
+        cadPilotByRenderer?.get(rendererRef.current)?.pilot?.curves&&pane==="top"&&capturedProfile==="rhino"&&
+        e.isTrusted&&e.pointerType==="mouse"&&e.isPrimary&&e.buttons===2&&
+        e.target===rendererRef.current.domElement&&!sessionRef.current&&!grabbedGumball&&!startedOnGrip)
+        downInfoRef.current.selectedCadTopPan=true;
     };
 
     // Refresh a stationary pointer once after navigation. This is preview-only:
@@ -4930,8 +5027,8 @@ export default function Viewport3D({
       callbacksRef.current.onViewportHoverPoint?.(computed.point,computed.snap);
     }
 
-    // Do not resume shadow reuse in a mixed gesture after releasing a key.
-    // This only retires the sun optimization; existing navigation owns input.
+    // Do not resume a display optimization in a mixed gesture after releasing
+    // a key. Existing navigation still owns input; this only retires receipts.
     const interruptSunOrbit = () => {
       const down = downInfoRef.current;
       if (down?.button === 2 && down.orbitRecords) down.sunOrbitInterrupted = true;
@@ -4952,6 +5049,8 @@ export default function Viewport3D({
       if(pointerOwner.mode!=="idle" && !pointerOwner.owns("canvas",e.pointerId))return;
       if (refreshFrame) { cancelAnimationFrame(refreshFrame); refreshFrame=0; }
       const down = downInfoRef.current;
+      if (CAD_DISPLAY_PILOT&&down?.selectedCadTopPan && (!e.isTrusted || e.pointerType !== "mouse" || !e.isPrimary))
+        down.selectedCadTopPan = undefined;
       if (down?.button === 2 && (e.buttons !== 2 || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey)) {
         interruptSunOrbit();
       }
