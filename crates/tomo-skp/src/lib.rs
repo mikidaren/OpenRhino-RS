@@ -1083,6 +1083,18 @@ mod tests {
     }
 
     #[test]
+    fn native_precision_diagnostic_matches_vertex_budget() {
+        // At x=4096 m the conservative bound is just under 0.25 mm.
+        assert_precision(&[[4096.,0.,0.]]).unwrap();
+        // At x=8192 m it is about 0.488 mm: reject even though it is
+        // below the 0.5 mm two-endpoint edge-error budget.
+        let error = assert_precision(&[[8192.,0.,0.]]).unwrap_err().to_string();
+        eprintln!("PRECISION_BOUND_DIAGNOSTIC {error}");
+        assert!(error.contains("0.488281 mm"), "{error}");
+        assert!(error.contains("0.250 mm"), "{error}");
+    }
+
+    #[test]
     fn t09_precision_loss_rejected() {
         let mut mesh = cube_mesh();
         // Survey-scale coordinate where f32 cannot represent 0.1 mm.
