@@ -59,3 +59,51 @@ it("does not route a renamed exact project to the CAD importer on decode failure
   const gltf = await readOpenFile(begin(), file("mesh.json", '{"asset":{"version":"2.0"}}'), true);
   expect(gltf).toEqual({ kind: "cad" });
 });
+
+it.each([0,-2])("keeps V7 height %s tagged with its recovered owner instead of a legacy projection",async height=>{
+  const {rectangleProjectFixture}=await import("./sketchRectangleProjectFixture");
+  const {text,owners}=rectangleProjectFixture(height);
+  const begin=createOpenGate(stateOnce());
+  expect(await readOpenFile(begin(),file("owned.openrhino.json",text),true)).toMatchObject({
+    kind:"project",payload:{kind:"rectangle",owners,project:{meshes:[{id:"unrelated-box"},{id:"native-sheet"}]}},
+  });
+});
+it("never routes escaped, duplicate or unsupported rectangle authority to CAD or legacy",async()=>{
+  const begin=createOpenGate(stateOnce());
+  const {rectangleProjectFixture}=await import("./sketchRectangleProjectFixture");
+  const archive=JSON.parse(rectangleProjectFixture().text);
+  delete archive.app;
+  const malformed=[
+    JSON.stringify({...archive,schemaVersion:2}).replace('"sketchRectangleOwners"','"\\u0073ketchRectangleOwners"'),
+    JSON.stringify({...archive,schemaVersion:999}),
+    '{"schemaVersion":7,"schemaVersion":2,"meshes":[]}',
+    '{"\\u0073chemaVersion":70e-1,"schemaVersion":2,"meshes":[]}',
+    '{"ownedRectangleStyles":[],"ownedRectangleStyles":null,"schemaVersion":2,"meshes":[]}',
+  ];
+  for(const raw of malformed) expect(await readOpenFile(begin(),file("renamed.json",raw),true),raw.slice(0,45))
+    .toMatchObject({kind:"error"});
+});
+it("preserves clean legacy 2 and 6 plus marker-looking text inside a nested payload",async()=>{
+  const {ordinaryProjectFixture,retainedProjectFixture}=await import("./sketchRectangleProjectFixture");
+  const begin=createOpenGate(stateOnce());
+  for(const raw of [ordinaryProjectFixture(),retainedProjectFixture()]) {
+    const wire=JSON.parse(raw);
+    wire.name='Not an owner: "schemaVersion":7; "sketchRectangleOwners"';
+    expect(await readOpenFile(begin(),file("legacy.json",JSON.stringify(wire)),true)).toMatchObject({
+      kind:"project",payload:{kind:"legacy",project:{schemaVersion:wire.schemaVersion,name:wire.name}},
+    });
+  }
+});
+
+it("rejects an escaped string version hidden by a later numeric V2 on an otherwise readable legacy project",async()=>{
+  const {ordinaryProjectFixture}=await import("./sketchRectangleProjectFixture");
+  const raw=ordinaryProjectFixture();
+  const begin=createOpenGate(stateOnce());
+  expect(await readOpenFile(begin(),file("legacy.json",raw),true)).toMatchObject({kind:"project",payload:{kind:"legacy"}});
+  for(const marker of ['"\\u0037"','" \\u0037 "','7e0','"0x7"']) {
+    const disguised=raw.replace('"schemaVersion": 2','"schemaVersion":'+marker+',"schemaVersion":2');
+    expect(await readOpenFile(begin(),file("disguised.json",disguised),true),marker).toMatchObject({
+      kind:"error",message:expect.stringMatching(/duplicate/i),
+    });
+  }
+});

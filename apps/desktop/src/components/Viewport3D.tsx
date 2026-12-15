@@ -8,6 +8,8 @@ import { PointerOwner } from "../viewport/pointerOwner";
 import { isFaceCopyGrip, type FaceCopyGripLease } from "../viewport/faceCopyGrip";
 import { surfaceExtrudeAxisMask, type SurfaceExtrudeAxis, type SurfaceExtrudeHost, type SurfaceExtrudeLease } from "../viewport/surfaceExtrude";
 import { canSketchPullReplace } from "../viewport/sketchKeys";
+import { createRectangleRegionPickReceipts } from "../viewport/rectangleRegionPickReceipt";
+import { pickRectanglePencilRim } from "../viewport/rectanglePencilRim";
 import { installSketchPull, type SketchPullHost } from "../viewport/sketchPullInput";
 import type { ExactNormalDrag } from "../app/rhino/exactRequest";
 import type { PushPullEdit } from "../app/rhino/pushPullEdit";
@@ -517,6 +519,7 @@ export default function Viewport3D({
   const idleLineScene = useRef(false);
   const idleMeshIds = useRef<ReadonlySet<string>>();
   const recordsRef = useRef<MeshRecord[]>([]);
+  const rectangleHitReceipts=useRef(createRectangleRegionPickReceipts<THREE.Mesh>());
   const denseOrbit = useRef<ReturnType<typeof createDenseOrbitPass>>(undefined);
   const sunOrbitModel = useRef(false);
   const previewOrbit = useRef<ReturnType<typeof createPreviewOrbitPass> | null>(null);
@@ -1392,6 +1395,44 @@ export default function Viewport3D({
     const tris=topo.faceTriangles[face] ?? [];
     return {...common,kind:"face",triangleIndices:tris,controlComponent:{kind:"face",index:face}};
   }
+  /** Direct pilot picks never borrow geometry by mesh ID or see through a
+   * locked nearer face. Clipping is a hard stop; frustum depth and equal
+   * depth of distinct residents are checked before choosing a triangle. */
+  function frontRectangleRegionAt(clientX:number,clientY:number) {
+    if(!sketchPullRef.current?.rectangleRegion || layoutRef.current!=="single" || cameraPresetRef.current!=="perspective" ||
+       paneAtClient(clientX,clientY)!=="perspective" || turntableRef.current || pencilReferenceClipped() ||
+       !passesSelectionFilter("subObject",selectionFilterRef.current))return;
+    const pane=panesRef.current.get("perspective"),ndc=ndcForClient(clientX,clientY,"perspective");
+    if(!pane||!ndc||Math.abs(ndc.x)>1||Math.abs(ndc.y)>1)return;
+    const camera=pane.camera,ray=new THREE.Raycaster(),point=new THREE.Vector3();
+    camera.updateMatrixWorld(); ray.setFromCamera(ndc,camera);
+    const hits=ray.intersectObjects(recordsRef.current.filter(r=>r.object.visible).map(r=>r.object),false).filter(hit=>{
+      const depth=point.copy(hit.point).project(camera).z;
+      return Number.isFinite(depth)&&Math.abs(depth)<=1+64*Number.EPSILON;
+    });
+    const hit=hits[0];
+    if(!hit)return;
+    const eps=Math.min(1e-3,Math.max(1e-6,Math.abs(hit.distance)*1e-8));
+    if(!(hit.object instanceof THREE.Mesh)||hits.some(other=>other.object!==hit.object&&other.distance-hit.distance<=eps))
+      return {kind:"denied"} as const;
+    return rectangleHitReceipts.current.front([{object:hit.object,faceIndex:hit.faceIndex}],
+      id=>meshesDataRef.current.get(id),id=>lockedRef.current.includes(id));
+  }
+
+  function curveCoversRectangleRim(point:Pt,camera:THREE.PerspectiveCamera,width:number,height:number) {
+    if(!curveRecordsRef.current.length)return false;
+    const world=new THREE.Vector3(...point),ndc=world.clone().project(camera);
+    const ray=new THREE.Raycaster();ray.setFromCamera(new THREE.Vector2(ndc.x,ndc.y),camera);
+    const depth=world.clone().sub(ray.ray.origin).dot(ray.ray.direction);
+    const eps=Math.min(1e-3,Math.max(1e-6,Math.abs(depth)*1e-8));
+    ray.far=depth+eps;
+    ray.params.Line.threshold=4*depth/(camera.projectionMatrix.elements[5]!*height);
+    return ray.intersectObjects(curveRecordsRef.current.map(r=>r.object).filter(o=>o.visible),false).some(hit=>{
+      const p=hit.point.clone().project(camera);
+      return Math.abs(p.z)<=1+64*Number.EPSILON&&Math.hypot((p.x-ndc.x)*width*.5,(p.y-ndc.y)*height*.5)<=2;
+    });
+  }
+
   /* Ctrl+Shift+Click: true SubD control identity or ordinary solid face. */
   function pickSubObjectAt(clientX: number, clientY: number, preset: CameraPreset, strict = false): SubObjectSelection | null {
     if (!nativeSubDRef.current.postSelect && !passesSelectionFilter("subObject", selectionFilterRef.current)) return null;
@@ -3383,6 +3424,10 @@ export default function Viewport3D({
         caster.setFromCamera(ndc,pane.camera);
         return caster.ray;
       },
+      front({clientX,clientY}) {return frontRectangleRegionAt(clientX,clientY);},
+      region(source,triangle,operation) {
+        return sketchPullRef.current?.rectangleRegion?.(source,triangle,operation)??{kind:"ordinary"};
+      },
       pick({clientX,clientY}) {
         const face = pickSubObjectAt(clientX,clientY,"perspective",true);
         const source = face && meshesDataRef.current.get(face.meshId);
@@ -3472,6 +3517,7 @@ export default function Viewport3D({
           mappingWidgetVisible,
         }),
       );
+      if (sketchPullRef.current?.rectangleRegion) rectangleHitReceipts.current.bind(records[records.length-1].object,mesh);
       // Classify once during rebuild, never scan the model from RAF.
       if (idleIds) {
         if (!records[records.length - 1].orbitEdge || idleIds.has(mesh.id)) idleIds = undefined;
@@ -5056,6 +5102,23 @@ export default function Viewport3D({
             canReusePick && cachedPick
               ? { point: cachedPick.point, snap: cachedPick.snap }
               : computeInteractivePoint(e.clientX, e.clientY, down.pane, e.shiftKey, pencilClick);
+          const rimLookup=sketchPullRef.current?.rectangleRim;
+          if(pencilClick && rimLookup && !axisLock.current && !e.shiftKey && down.pane==="perspective" &&
+             layoutRef.current==="single" && !pencilReferenceClipped() && aidsRef.current.osnap) {
+            const camera=panesRef.current.get("perspective")?.camera;
+            const frame=wrap.getBoundingClientRect();
+            const rim=camera instanceof THREE.PerspectiveCamera ? pickRectanglePencilRim({camera,frame,
+              probe:frontRectangleRegionAt,rim:rimLookup,
+              competingCurve:p=>curveCoversRectangleRim(p,camera,frame.width,frame.height)},e.clientX,e.clientY,computed?.snap??null) : undefined;
+            const axis=computed?.pencilAxis,points=sessionRef.current?.pickedPoints,first=points?.[points.length-1];
+            if(rim&&(axis===undefined||!first||validAxisPreview(first,rim.point,axis))) {
+              const snap:SnapHit={point:rim.point,kind:"Near",pencilRim:rim};
+              setHoverSnap(snap);
+              setHoverScreen({x:e.clientX-frame.left,y:e.clientY-frame.top});
+              cb.onViewportPickPoint?.(rim.point,snap);
+              return;
+            }
+          }
           if (computed) {
             const lock = axisLock.current;
             const axis = lock?.axis ?? computed.pencilAxis;

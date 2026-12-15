@@ -375,8 +375,13 @@ export type PencilEdgeReceipt = Readonly<{
   point: [number, number, number];
 }>;
 
+/** A separate native surface rim, certified from a visible render resident. */
+export type PencilSurfaceRimHit = Readonly<{
+  source:TriMeshData;edgeId:string;t:number;point:[number,number,number];
+}>;
 export interface SnapHit {
   pencilEdge?: PencilEdgeReceipt;
+  pencilRim?: PencilSurfaceRimHit;
   point: [number, number, number];
   kind: OsnapKind;
   screenX?: number;

@@ -152,6 +152,7 @@ import {
 } from "./rhino/arch";
 import { useWallCutPreference, wallCutPreference } from "./rhino/wallCutPreference";
 import { useViewportInteractionProfile, viewportInteractionProfile } from "./rhino/interactionPreference";
+import { superLineFaceSplitPreference, useSuperLineFaceSplitPreference } from "./rhino/superLineFaceSplitPreference";
 import {
   computeMeshStats,
   createCurvePrimitive,
@@ -197,6 +198,9 @@ import { useExactPreview } from "./app/rhino/useExactPreview";
 import { lockFacePlane } from "./rhino/facePlane";
 import { makeRectangleSurface } from "./core/geometry/rectangleSurface";
 import { makeCircleSurface } from "./core/geometry/circleSurface";
+import { createSketchRectangleRegionStore } from "./app/rhino/sketchRectangleRegionStore";
+import { createSketchRectanglePicker } from "./app/rhino/sketchRectanglePicker";
+import { createSketchRectangleDividerEditor } from "./app/sketchRectangleDividerEdit";
 import { captureFacePick, editableFaceSource, type PushPullEdit } from "./app/rhino/pushPullEdit";
 import { armSketchPushPull } from "./app/rhino/sketchPushPull";
 import { MAX_OWNED_PENCIL_EDGES, planPencilClosure } from "./app/rhino/pencilStroke";
@@ -207,7 +211,7 @@ import { formatCoordinateTriple, formatMeasurement, parseModelLength } from "./c
    manager is lazy-loaded via dynamic import() below. */
 import type { LayerStateEntry, SavedLayerState } from "./rhino/layerStates";
 import { DocumentStore } from "./app/documentStore";
-import { createOpenGate, readOpenFile, type OpenTicket } from "./app/projectOpen";
+import { createOpenGate, readOpenFile, type OpenProjectPayload, type OpenTicket } from "./app/projectOpen";
 /* Q-16B: type-only import (erased at build) — the runtime serializer is
    lazy-loaded via dynamic import() below so the entry chunk stays small. */
 import type { OpenRhinoCommentGroup, OpenRhinoProjectFile } from "./core/projectIO";
@@ -292,6 +296,7 @@ import type {
   GumballTransformDelta,
   InteractiveSessionState,
   OsnapFilters,
+  PencilSurfaceRimHit,
   NodeSpec,
   PinValue,
   SubObjectSelection,
@@ -1165,6 +1170,10 @@ export default function App() {
   }, [log, needsCatalog]);
 
   /* ---------------- undo / redo stack ---------------- */
+  const devRectangleRegions=import.meta.env.VITE_SKETCH_RECTANGLE_REGIONS === "1";
+  const splitPreference=useSuperLineFaceSplitPreference();
+  const rectangleRegionStoreRef=useRef<ReturnType<typeof createSketchRectangleRegionStore<LegacySnapshot>> | null>(null);
+  const makeDividerEditor=useRef<(viewLease:()=>object|undefined)=>ReturnType<typeof createSketchRectangleDividerEditor<LegacySnapshot>>>();
   const takeSnapshot = useCallback((): LegacySnapshot => {
     return {...clone({
       graph: graphRef.current,
@@ -1358,6 +1367,16 @@ export default function App() {
     },
     [documentStore, takeSnapshot, publishPatch, log],
   );
+
+  // These ordinary commands cannot yet preserve owned face-region identities
+  // or the V7 relationship constraints. Refuse before any legacy side effect.
+  const refuseRectangleLegacyEdit=useCallback((command:string,ids:readonly string[])=>{
+    if(!documentStore.getSnapshot().sketchRectangleOwners.some(owner=>ids.includes(owner.meshId))) return false;
+    log("error",rhinoOptionsRef.current.appearance.language==="zh-CN"
+      ? `${command}：暂不支持实验矩形面及其混合选择。没有改动；如需操作其它对象，请单独选择。`
+      : `${command}: experimental SketchUp rectangles cannot use this command. Nothing changed; select ordinary objects on their own.`);
+    return true;
+  },[documentStore,log]);
 
   // Capture the rendered revision, then recheck against the live runtime on click.
   const bakeRevision = graphRef.currentEvaluation?.revision ?? -1;
@@ -2829,6 +2848,7 @@ export default function App() {
     meshes: sceneMeshesRef.current, layers: layersRef.current,
     locked: lockedMeshIdsRef.current, hidden: hiddenMeshIdsRef.current, deleted: deletedMeshIdsRef.current,
     linked: !!groupEditCtxRef.current || subdCagesRef.current.has(id) || blockObjectMapRef.current.has(id) ||
+      documentStore.getSnapshot().sketchRectangleOwners.some(owner=>owner.meshId===id) ||
       historyLinksRef.current.has(id) || [...historyLinksRef.current.values()].includes(id) ||
       !!resultRef.current?.meshes.some(m => m.id === id),
   }), []);
@@ -3149,6 +3169,7 @@ export default function App() {
 
   const handleUpdateArchProps = useCallback(
     (meshIds: string[], patch: Partial<ArchObjectProps>) => {
+      if(refuseRectangleLegacyEdit("Properties",meshIds)) return;
       const next = { ...archPropsMapRef.current };
       for (const id of meshIds) {
         const mesh = allMeshesNow().find((m) => m.id === id);
@@ -3157,11 +3178,12 @@ export default function App() {
       }
       commit({archPropsMap:next});
     },
-    [allMeshesNow,commit],
+    [refuseRectangleLegacyEdit,allMeshesNow,commit],
   );
 
   const handleRenameMesh = useCallback(
     (meshId: string, name: string) => {
+      if(refuseRectangleLegacyEdit("Rename",[meshId])) return;
       const source = allMeshesNow().find((m) => m.id === meshId);
       const clean = name.trim();
       if (!source || !clean || clean === source.name) return;
@@ -3185,7 +3207,7 @@ export default function App() {
       });
       log("result", `Renamed “${source.name}” to “${clean}”.`);
     },
-    [allMeshesNow, bakeTransformed, commit, log],
+    [refuseRectangleLegacyEdit,allMeshesNow, bakeTransformed, commit, log],
   );
 
   const handleResizeMesh = useCallback(
@@ -3193,6 +3215,7 @@ export default function App() {
       meshId: string,
       dims: { width?: number; depth?: number; height?: number; baseElevation?: number },
     ) => {
+      if(refuseRectangleLegacyEdit("Resize",[meshId])) return;
       const source = allMeshesNow().find((m) => m.id === meshId);
       if (!source) return;
       const baked = bakeTransformed(
@@ -3211,11 +3234,12 @@ export default function App() {
       });
       log("result", `Resized ${source.name} — dimensions updated (Ctrl+Z to undo).`);
     },
-    [allMeshesNow, bakeTransformed, commit, log],
+    [refuseRectangleLegacyEdit,allMeshesNow, bakeTransformed, commit, log],
   );
 
   const handleAssignLayer = useCallback(
     (meshIds: string[], layer: string) => {
+      if(refuseRectangleLegacyEdit("ChangeLayer",meshIds)) return;
       const idSet = new Set(meshIds);
       const sources = allMeshesNow().filter((m) => idSet.has(m.id));
       if (sources.length === 0 || !layer) return;
@@ -3245,7 +3269,7 @@ export default function App() {
       });
       log("result", `Layer: ${sources.length} object(s) moved to “${layer}”.`);
     },
-    [allMeshesNow, bakeTransformed, commit, log],
+    [refuseRectangleLegacyEdit,allMeshesNow, bakeTransformed, commit, log],
   );
 
   /* ---------------- Wave L: live PBR edits + PointsOn deformation ---------------- */
@@ -3264,6 +3288,7 @@ export default function App() {
         metalness?: number;
       },
     ): boolean => {
+      if(refuseRectangleLegacyEdit("SetMaterial",[meshId,...selectedMeshIdsRef.current])) return false;
       if (exactRegistry.current) return false;
       const clamp01 = (v: number): number | undefined =>
         Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : undefined;
@@ -3303,7 +3328,7 @@ export default function App() {
       }
       return found;
     },
-    [documentStore, takeSnapshot, replaceResult],
+    [refuseRectangleLegacyEdit,documentStore, takeSnapshot, replaceResult],
   );
 
   /**
@@ -3420,6 +3445,8 @@ export default function App() {
     picker:InteractiveSessionState; document:object; revision:number; marker:number; layer:string;
     edges:CurveData[] | null; // Null is an over-budget or connected stroke; preserve linework.
     anchor?:SuperLineEdgeReceipt;
+    rim?:PencilSurfaceRimHit;
+    rimPreference?:ReturnType<typeof superLineFaceSplitPreference>;
   }>();
   const cancelInteractiveSession = useCallback(
     (message = "Command canceled.") => {
@@ -3447,6 +3474,10 @@ export default function App() {
       ? "SuperLine：请选择新的起点。空格切回选择。"
       : "SuperLine: pick a new start point. Space returns to Select.");
   },[cancelInteractiveSession,log]);
+
+  useEffect(()=>{
+    if(pencilDraft.current?.rim)escapeInteractiveSession();
+  },[splitPreference,escapeInteractiveSession]);
 
   const commitArray = useCallback((result:ReturnType<typeof stageLegacyArray>,label="Array")=>{
     if (!result.ok) { log("error",label+": "+result.error); return; }
@@ -3493,7 +3524,7 @@ export default function App() {
   }, []);
 
   const applyInteractiveOutcome = useCallback(
-    (outcome: SessionStepOutcome, edgeReceipt?:SuperLineEdgeReceipt) => {
+    (outcome: SessionStepOutcome, edgeReceipt?:SuperLineEdgeReceipt,rimReceipt?:PencilSurfaceRimHit) => {
       const plane = interactiveSessionRef.current?.facePlane;
       if (plane && !plane.current()) {
         outcome = {status:"cancel",session:null,logMessage:"Polyline OnFace: face or layer changed. Nothing added."};
@@ -3517,9 +3548,10 @@ export default function App() {
         const layer=activeLayerRef.current;
         const zh=rhinoOptionsRef.current.appearance.language==="zh-CN";
         const previous=pencilDraft.current?.picker===pencil ? pencilDraft.current : undefined;
-        const remember=(picker:InteractiveSessionState,edges:CurveData[] | null,anchor?:SuperLineEdgeReceipt)=>{
+        const remember=(picker:InteractiveSessionState,edges:CurveData[] | null,anchor?:SuperLineEdgeReceipt,rim?:PencilSurfaceRimHit)=>{
           pencilDraft.current={picker,document:documentStore.session,revision:documentStore.revision,
-            marker:documentStore.marker,layer,edges,anchor};
+            marker:documentStore.marker,layer,edges,anchor,rim,
+            rimPreference:rim ? previous?.rim===rim ? previous.rimPreference : superLineFaceSplitPreference() : undefined};
         };
         const canSplit=(curve:CurveData)=>{
           const id=curve.id;
@@ -3543,7 +3575,8 @@ export default function App() {
         } else if (outcome.status==="continue" && outcome.session) {
           const anchor=!pencil.pickedPoints.length&&outcome.session.pickedPoints.length===1
             ? edgeReceipt : previous?.anchor;
-          remember(outcome.session,previous?.edges===null ? null : previous?.edges ?? [],anchor);
+          const acquiring=!pencil.pickedPoints.length&&outcome.session.pickedPoints.length===1;
+          remember(outcome.session,previous?.edges===null ? null : previous?.edges ?? [],anchor,acquiring?rimReceipt:previous?.rim);
         } else if (outcome.status==="commit" && outcome.session && outcome.newCurves?.length===1 &&
             !exactRegistry.current && !groupEditCtxRef.current) {
           const edge={...outcome.newCurves[0]!,id:uid("crv"),layer,name:uniqueCurveName("Line"),
@@ -3614,6 +3647,22 @@ export default function App() {
             lastInteractiveCommitAtRef.current=performance.now();
             return;
           }
+          const first=previous?.rim,last=rimReceipt;
+          if(first&&last&&first.source===last.source&&!edgeReceipt&&!previous?.anchor&&makeDividerEditor.current) {
+            const view={};
+            const editor=makeDividerEditor.current(()=>view);
+            const a=editor.captureRim(first.source,first),b=editor.captureRim(last.source,last);
+            const sameEndpoints=[first,last].every((r,i)=>r.point.every((v,k)=>v===([edge.points[i]!.x,edge.points[i]!.y,edge.points[i]!.z][k])));
+            const divided=Boolean(previous.rimPreference===superLineFaceSplitPreference()&&a&&b&&sameEndpoints&&editor.splitAtClick(a,b));
+            const next=resetSketchPencilStroke(outcome.session);
+            interactiveSessionRef.current=next;setInteractiveSession(next);remember(next,[]);
+            if(divided){
+              lastCreatedIdsRef.current=[first.source.id];lastCurveRef.current=null;
+              lastInteractiveCommitAtRef.current=performance.now();
+              log("result",zh?"已分成两个独立面。用 P 分别推拉，可撤销。":"Split into two surfaces. Use P to pull either face; Undo restores the rectangle.");
+            } else log("info",zh?"只能沿同一未分割矩形的对边分面，未写入。":"Pick opposite edges of one editable, unsplit rectangle. Nothing changed.");
+            return;
+          }
           const closure=prior && planPencilClosure(prior,edge,sceneCurvesRef.current);
           const next=closure ? resetSketchPencilStroke(outcome.session) : outcome.session;
           interactiveSessionRef.current=next;
@@ -3643,6 +3692,7 @@ export default function App() {
           return;
         } else if (!outcome.session) pencilDraft.current=undefined;
       }
+      let authoredRectangle:readonly Vec3[]|undefined;
       const rectangleFace = interactiveSessionRef.current?.sketchRectangleFace;
       const circleFace = interactiveSessionRef.current?.sketchCircleFace;
       const shapeFace = rectangleFace ?? circleFace;
@@ -3653,6 +3703,7 @@ export default function App() {
           viewportInteractionProfile() === "sketchup" && shapeFace.layer === activeLayerRef.current &&
           layersRef.current.some(layer => layer.name === shapeFace.layer && !layer.layerHidden && !layer.layerLocked);
         const face = valid && curve?.closed && (circleFace ? makeCircleSurface(curve) : makeRectangleSurface(curve.points));
+        if(face && curve && rectangleFace) authoredRectangle=curve.points;
         const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
         const label=circleFace ? (zh ? "圆形" : "Circle") : (zh ? "矩形" : "Rectangle");
         outcome = face
@@ -3667,6 +3718,7 @@ export default function App() {
       const commandName = interactiveSessionRef.current?.commandName ?? "Command";
       interactiveSessionRef.current = outcome.session;
       setInteractiveSession(outcome.session);
+      if(outcome.transformAction && refuseRectangleLegacyEdit(commandName,outcome.transformAction.targetIds)) return;
       if (componentTransform && outcome.transformAction) {
         const action = outcome.transformAction;
         if (action.kind === "move" && action.translate) componentTransform.finish({ translate: action.translate });
@@ -3740,6 +3792,18 @@ export default function App() {
         lastInteractiveCommitAtRef.current = performance.now();
         log("result", outcome.logMessage!);
         return;
+      }
+      if (authoredRectangle && outcome.newMeshes?.length===1 && rectangleRegionStoreRef.current) {
+        const rectangle=outcome.newMeshes[0];
+        const fresh={...rectangle,id:uid("mesh"),name:uniqueMeshName(rectangle.name || "Rectangle"),layer:activeLayerRef.current};
+        if(rectangleRegionStoreRef.current.mint(authoredRectangle,fresh)) {
+          lastCreatedIdsRef.current=[fresh.id];
+          lastInteractiveCommitAtRef.current=performance.now();
+          log("result",devRectangleRegions
+            ? (lang==="zh-CN"?"矩形面已建立。按 F 内偏移或 P 推拉。":"Rectangle face created. Use F to offset or P to pull.")
+            : (lang==="zh-CN"?"矩形面已建立。用 SuperLine 分面，或按 P 推拉。":"Rectangle face created. Use SuperLine to split, or P to pull."));
+          return;
+        }
       }
       if (outcome.logMessage) {
         log(outcome.status === "commit" ? "result" : "info", outcome.logMessage);
@@ -3945,7 +4009,7 @@ export default function App() {
         log("result", `${commandName} complete.`);
       }
     },
-    [allMeshesNow, arraySources, attachAndSyncNewBlockObjects, bakeTransformed, commit, commitArray, commitLinearArray, documentStore, log, prepareMove, pushHistory, superLines, uniqueCurveName, uniqueMeshName],
+    [allMeshesNow, arraySources, refuseRectangleLegacyEdit, attachAndSyncNewBlockObjects, bakeTransformed, commit, commitArray, commitLinearArray, devRectangleRegions, documentStore, log, prepareMove, pushHistory, superLines, uniqueCurveName, uniqueMeshName],
   );
 
   const beginInteractiveSession = useCallback(
@@ -3996,9 +4060,10 @@ export default function App() {
         applyInteractiveOutcome(pick(session,line,point));
         return;
       }
+      const pencil=session.sketchPencil ? snap as {pencilEdge?:SuperLineEdgeReceipt;pencilRim?:PencilSurfaceRimHit}|null|undefined : undefined;
       applyInteractiveOutcome(
         applyInteractivePoint(session, point, activeLayerRef.current, allMeshesNow()),
-        session.sketchPencil ? (snap as {pencilEdge?:SuperLineEdgeReceipt}|null|undefined)?.pencilEdge : undefined,
+        pencil?.pencilEdge,pencil?.pencilRim,
       );
     },
     [allMeshesNow, applyInteractiveOutcome],
@@ -5024,7 +5089,7 @@ export default function App() {
       return true;
     }
     if (read.kind === "cad") return false;
-    await applyOpenRhinoProject(ticket, read.project, file.name, read.migratedFromV1);
+    await applyOpenRhinoProject(ticket, read.payload, file.name);
     return true;
   }
 
@@ -5196,29 +5261,12 @@ export default function App() {
       if (edit.session === documentStore.session) edit.cancelled = true;
   }, [documentStore]);
 
-  const saveOpenRhinoProject = useCallback(
-    async (asName?: string): Promise<boolean> => {
-      if (refuseSaveDuringExplicitEdit()) return false;
-      const session = documentStore.session;
-      try {
-        const { serializeOpenRhinoProjectStrict, openRhinoProjectFileName } =
-          await import("./core/projectIO");
-        if (documentStore.session !== session) {
-          log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
-            ? "保存：工程已切换。请在当前工程重新执行保存。"
-            : "Save: the project changed. Save again from the current project.");
-          return false;
-        }
-        if (refuseSaveDuringExplicitEdit()) return false;
-        const projectName =
-          asName?.trim() || graphRef.current.name?.trim() || projectNameRef.current || "Untitled";
-        const text = serializeOpenRhinoProjectStrict({
-          ...exactRegistry.current?.projectBodies(),
-          ...(documentStore.getSnapshot().cadLineReferences.length
-            ? {cadLineReferences:documentStore.getSnapshot().cadLineReferences} : {}),
+  const readCurrentSaveProject = (snapshot:ReturnType<typeof documentStore.getSnapshot>, projectName:string) => ({
+          ...snapshot.exactRegistry?.projectBodies(),
+          ...(snapshot.cadLineReferences.length ? {cadLineReferences:snapshot.cadLineReferences} : {}),
           name: projectName,
-          meshes: sceneMeshesRef.current,
-          curves: sceneCurvesRef.current,
+          meshes: snapshot.sceneMeshes,
+          curves: snapshot.sceneCurves,
           layers: layersRef.current,
           activeLayer: activeLayerRef.current,
           blueprint: graphRef.current,
@@ -5243,7 +5291,33 @@ export default function App() {
           historyLinks: [...historyLinksRef.current],
           sunStudy: sunStudyStateRef.current,
           layerStates: savedLayerStatesRef.current,
-        });
+  });
+
+  const saveOpenRhinoProject = useCallback(
+    async (asName?: string): Promise<boolean> => {
+      if (refuseSaveDuringExplicitEdit()) return false;
+      const session = documentStore.session;
+      try {
+        const { serializeOpenRhinoProjectStrict, openRhinoProjectFileName } =
+          await import("./core/projectIO");
+        const rectangleCodec=documentStore.session===session && documentStore.getSnapshot().sketchRectangleOwners.length
+          ? await import("./core/sketchRectangleProject") : undefined;
+        if (documentStore.session !== session) {
+          log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
+            ? "保存：工程已切换。请在当前工程重新执行保存。"
+            : "Save: the project changed. Save again from the current project.");
+          return false;
+        }
+        if (refuseSaveDuringExplicitEdit()) return false;
+        const projectName =
+          asName?.trim() || graphRef.current.name?.trim() || projectNameRef.current || "Untitled";
+        const snapshot=documentStore.getSnapshot();
+        const project = readCurrentSaveProject(snapshot, projectName);
+        if (snapshot.sketchRectangleOwners.length && !rectangleCodec)
+          throw Error("Rectangle ownership changed during Save. Try Save again.");
+        const text=snapshot.sketchRectangleOwners.length
+          ? rectangleCodec!.serializeSketchRectangleProject(project,snapshot.sketchRectangleOwners)
+          : serializeOpenRhinoProjectStrict(project);
         const filename = openRhinoProjectFileName(projectName);
         try {
           const blob = new Blob([text], { type: "application/json" });
@@ -5290,7 +5364,9 @@ export default function App() {
   ), [blankLayoutSheet, documentStore, exactRegistry, sceneCurvesRef, sceneMeshesRef]);
 
   const applyOpenRhinoProject = useCallback(
-    async (ticket: OpenTicket, p: OpenRhinoProjectFile, sourceName?: string, migrated = false, creating = false): Promise<boolean> => {
+    async (ticket: OpenTicket, payload: OpenProjectPayload, sourceName?: string, creating = false): Promise<boolean> => {
+      let p=payload.project;
+      const migrated=payload.kind==="legacy" && payload.migratedFromV1;
       const canReplace = () => {
         if (!ticket.current()) return false;
         if (ticket.unchanged()) return true;
@@ -5333,6 +5409,31 @@ export default function App() {
         ? "替换当前工程？任何未保存的修改都会丢失。"
         : "Replace the current project? Any unsaved changes will be lost.")) return false;
       if (!canReplace()) return false;
+      const example = !creating && sourceName === undefined;
+      const cutaway = example ? p.layerStates?.find(s => s.name === "Cutaway") : undefined;
+      const off = new Set(cutaway?.layers.filter(l => !l.visible).map(l => l.name));
+      const patch:Partial<DocSnapshot> = {
+        graph: p.blueprint,
+        exactRegistry:restored,
+        cadLineReferences:p.cadLineReferences,
+        sketchRectangleOwners:payload.kind==="rectangle" ? payload.owners : undefined,
+        sceneMeshes: p.meshes,
+        sceneCurves: p.curves,
+        layers: p.layers,
+        activeLayer: p.activeLayer,
+        hiddenMeshIds: cutaway ? p.meshes.filter(m => off.has(m.layer)).map(m => m.id) : (p.hiddenMeshIds ?? []),
+        lockedMeshIds: p.lockedMeshIds ?? [],
+        selectedMeshIds: [],
+        selectedCurveIds: [],
+        hiddenCurveIds: cutaway ? p.curves.flatMap(c => c.id && off.has(c.layer ?? "") ? [c.id] : []) : (p.hiddenCurveIds ?? []),
+        lockedCurveIds: p.lockedCurveIds ?? [],
+        deletedMeshIds: [],
+        archPropsMap: p.archPropsMap ?? {},
+      };
+      if (payload.kind==="rectangle" && !documentStore.canReplaceWithSketchRectangles(patch)) {
+        log("error","Open: rectangle ownership does not match its display. The current project was not changed.");
+        return false;
+      }
       // An open menu belongs to the old viewport selection, even if the user
       // opened it while the incoming project was still being read.
       setViewportMenu(null);
@@ -5355,26 +5456,7 @@ export default function App() {
       setActiveReferenceId(p.referenceImages?.[0]?.id ?? null);
       setFocusReference(undefined);
       setReferencesOpen(false);
-      const example = !creating && sourceName === undefined;
-      const cutaway = example ? p.layerStates?.find(s => s.name === "Cutaway") : undefined;
-      const off = new Set(cutaway?.layers.filter(l => !l.visible).map(l => l.name));
-      commit({
-        graph: p.blueprint,
-        exactRegistry:restored,
-        cadLineReferences:p.cadLineReferences,
-        sceneMeshes: p.meshes,
-        sceneCurves: p.curves,
-        layers: p.layers,
-        activeLayer: p.activeLayer,
-        hiddenMeshIds: cutaway ? p.meshes.filter(m => off.has(m.layer)).map(m => m.id) : (p.hiddenMeshIds ?? []),
-        lockedMeshIds: p.lockedMeshIds ?? [],
-        selectedMeshIds: [],
-        selectedCurveIds: [],
-        hiddenCurveIds: cutaway ? p.curves.flatMap(c => c.id && off.has(c.layer ?? "") ? [c.id] : []) : (p.hiddenCurveIds ?? []),
-        lockedCurveIds: p.lockedCurveIds ?? [],
-        deletedMeshIds: [],
-        archPropsMap: p.archPropsMap ?? {},
-      }, "replace");
+      commit(patch,"replace");
       historyLinksRef.current = new Map(p.historyLinks ?? []);
       const cleanOverlays = { curvatureGraph: false, dir: false, dirFlip: false, nakedEdges: false };
       analysisOverlaysRef.current = cleanOverlays;
@@ -5543,7 +5625,7 @@ export default function App() {
         log("info", lang === "zh-CN" ? "已保留当前工程，请在空白窗口打开案例。" : "Open the example in a blank window. Your project has been kept.");
         return;
       }
-      if (!(await applyOpenRhinoProject(ticket, createIceHall())) || !ticket.current()) return;
+      if (!(await applyOpenRhinoProject(ticket,{kind:"legacy",project:createIceHall()})) || !ticket.current()) return;
       log("info", lang === "zh-CN"
         ? "雪汀冰场 · Full 全馆，Frame 结构，Coord + 命名视图 06 查风管碰撞。视图 04 改导向板。"
         : "Ice Hall · Full for envelope, Frame for structure. Coord + named view 06 for duct clash, view 04 for signs.");
@@ -5587,13 +5669,14 @@ export default function App() {
       target, layers:layersRef.current, meshes:sceneMeshesRef.current, curves:sceneCurvesRef.current,
       meshIds:selectedMeshIdsRef.current, curveIds:selectedCurveIdsRef.current,
       blockedMeshes:new Set([...hiddenMeshIdsRef.current,...lockedMeshIdsRef.current,...deletedMeshIdsRef.current,
+        ...documentStore.getSnapshot().sketchRectangleOwners.map(owner=>owner.meshId),
         ...selectedMeshIdsRef.current.filter(id=>blockObjectMapRef.current.has(id) || subdCagesRef.current.has(id))]),
       blockedCurves:new Set([...hiddenCurveIdsRef.current,...lockedCurveIdsRef.current,
         ...selectedCurveIdsRef.current.filter(id=>blockObjectMapRef.current.has(id))]),
       mixed:!!(blocked || exactRegistry.current || groupEditCtxRef.current ||
         interactiveSessionRef.current || subObjectRef.current || nativeSubDSelectionRef.current.length ||
         selectedLightIdRef.current || selectedAnnotationIdRef.current || selectedClippingSectionIdRef.current),
-    }), []);
+    }), [documentStore]);
 
   /* ---------------- command execution ---------------- */
   const executeParsedBody = useCallback(
@@ -5601,6 +5684,9 @@ export default function App() {
       if (ownsAiSession?.() === false) return;
       const spec: RhinoCommandSpec = parsed.spec;
       const name = spec.name;
+      if (["Copy","Delete","Group","AddToGroup","Block","Move","Rotate","Scale","Scale1D","Scale2D","Mirror","Twist",
+           "Array","ArrayLinear","ArrayPolar","ChangeLayer","ChangeToCurrentLayer","SetMaterial"].includes(name) &&
+          refuseRectangleLegacyEdit(name,[...selectedMeshIdsRef.current,...(subObjectRef.current?[subObjectRef.current.meshId]:[])])) return;
       const pendingEditCurrent = () => !pending || (!pending.cancelled && pending.session === documentStore.session);
       // Read live document references only for commands that replace mesh inputs.
       // Selection-only compatibility commands bypass commit (no Undo).
@@ -8371,6 +8457,7 @@ export default function App() {
       if (transformNames.has(name)) {
         const sources = resolveSelected().filter(m => !hiddenMeshIdsRef.current.includes(m.id));
         const curveSources = resolveSelectedCurves();
+        if (refuseRectangleLegacyEdit(name,sources.map(mesh=>mesh.id))) return;
         const lockedSkipped =
           selectedMeshIdsRef.current.length + selectedCurveIdsRef.current.length -
           sources.length - curveSources.length;
@@ -8609,6 +8696,7 @@ export default function App() {
       /* ---- Delete ---- */
       if (name === "Delete") {
         const selected = selectedMeshIdsRef.current;
+        if (refuseRectangleLegacyEdit(name,selected)) return;
         const selectedCurves = selectedCurveIdsRef.current;
         const selectedLight = selectedLightIdRef.current;
         const selectedAnnotation = selectedAnnotationIdRef.current;
@@ -9299,6 +9387,7 @@ export default function App() {
       };
       if (name === "Group") {
         const selected = [...selectedMeshIdsRef.current, ...selectedCurveIdsRef.current];
+        if (refuseRectangleLegacyEdit(name,selected)) return;
         if (selected.length === 0) {
           log("error", "Group: nothing selected.");
           return;
@@ -9336,6 +9425,7 @@ export default function App() {
       }
       if (name === "AddToGroup" || name === "RemoveFromGroup") {
         const selected = [...selectedMeshIdsRef.current, ...selectedCurveIdsRef.current];
+        if (name==="AddToGroup" && refuseRectangleLegacyEdit(name,selected)) return;
         if (selected.length === 0) {
           log("error", `${name}: nothing selected.`);
           return;
@@ -9458,6 +9548,7 @@ export default function App() {
           sceneMeshesRef.current.some((s) => s.id === m.id),
         );
         const curveSource = resolveSelectedCurves();
+        if (refuseRectangleLegacyEdit(name,sceneSource.map(mesh=>mesh.id))) return;
         if (sceneSource.length === 0 && curveSource.length === 0) {
           log("error", "Block: select scene mesh/curve objects first (blueprint result objects cannot be blocked).");
           return;
@@ -10260,6 +10351,7 @@ export default function App() {
         } = { color, opacity, roughness, metalness };
         const selected = resolveSelected();
         const targets = selected.length > 0 ? selected : allMeshesNow().slice(-1);
+        if(refuseRectangleLegacyEdit(name,targets.map(mesh=>mesh.id))) return;
         if (targets.length === 0) {
           log("error", "SetMaterial: no mesh in scene — create geometry first.");
           return;
@@ -11713,6 +11805,7 @@ export default function App() {
       allMeshesNow,
       uniqueCurveName,
       handlePluginCommand,
+      refuseRectangleLegacyEdit,
     ],
   );
 
@@ -12058,11 +12151,11 @@ export default function App() {
         cancelKnife(); cancelLoft(); cancelMatch(); cancelRevolve();
         skpAbortRef.current?.abort();
         log("command", "New");
-        await applyOpenRhinoProject(ticket, {
+        await applyOpenRhinoProject(ticket,{kind:"legacy",project:{
           schemaVersion: 2, app: "OpenRhino-RS", savedAt: "", name: "Untitled",
           meshes: [], curves: [], layers: DEFAULT_LAYERS, activeLayer: DEFAULT_LAYERS[0]!.name, blueprint: EMPTY_GRAPH,
           cplane: WORLD_TOP_CPLANE, displayMode: "shaded", layoutSheet: blankLayoutSheet,
-        }, undefined, false, true);
+        }},undefined,true);
         return;
       }
       if (segments.length>1) for(const segment of segments) {
@@ -12849,6 +12942,7 @@ export default function App() {
   /* Ctrl+V / Ctrl+D: duplicate the mesh+curve selection as a translated copy. */
   const offsetCopySelection = useCallback(
     (delta: Pt, label: string) => {
+      if(refuseRectangleLegacyEdit(label,selectedMeshIdsRef.current)) return;
       const meshes = resolveSelected().filter(m => !hiddenMeshIdsRef.current.includes(m.id));
       const curves = resolveSelectedCurves();
       if (meshes.length === 0 && curves.length === 0) {
@@ -12880,10 +12974,11 @@ export default function App() {
         `${label}: duplicated ${meshes.length + curves.length} object(s) ${fmtVec(delta)} away.`,
       );
     },
-    [bakeTransformed, commit, curveTransform, log, resolveSelected, resolveSelectedCurves],
+    [bakeTransformed, commit, curveTransform, log, refuseRectangleLegacyEdit, resolveSelected, resolveSelectedCurves],
   );
 
   const copySelectionToClipboard = useCallback(() => {
+    if(refuseRectangleLegacyEdit("Copy",selectedMeshIdsRef.current)) return;
     const meshes = resolveSelected();
     const curves = resolveSelectedCurves();
     if (meshes.length === 0 && curves.length === 0) {
@@ -12927,7 +13022,7 @@ export default function App() {
       "result",
       `Copy: ${meshes.length} object(s) / ${curves.length} curve(s) copied — Ctrl+V pastes an offset copy.`,
     );
-  }, [log, resolveSelected, resolveSelectedCurves]);
+  }, [log, refuseRectangleLegacyEdit, resolveSelected, resolveSelectedCurves]);
 
   const pasteClipboard = useCallback(() => {
     const { meshes, curves } = clipboardRef.current;
@@ -13130,8 +13225,46 @@ export default function App() {
   }, []);
   const startSketchPullFromToolbar = useCallback(() => sketchPullViewport.current?.(), []);
 
+  const regionPilot=devRectangleRegions||splitPreference.enabled;
+  const regionsStillEnabled=()=>devRectangleRegions || (splitPreference.enabled&&superLineFaceSplitPreference()===splitPreference);
+  const sketchRectangleEditable=(source:TriMeshData)=>{
+    const layer=layersRef.current.find(l=>l.name===source.layer);
+    return Boolean(layer && !layer.layerHidden && !layer.layerLocked && !hiddenMeshIdsRef.current.includes(source.id) &&
+      !lockedMeshIdsRef.current.includes(source.id) && !groupsRef.current.some(group=>group.ids.includes(source.id)) &&
+      !blockObjectMapRef.current.has(source.id) && !subdCagesRef.current.has(source.id) && !groupEditCtxRef.current);
+  };
+  const rectangleProject=(sceneMeshes:TriMeshData[])=>readCurrentSaveProject({...documentStore.getSnapshot(),sceneMeshes},
+    graphRef.current.name?.trim() || projectNameRef.current || "Untitled");
+  makeDividerEditor.current=regionPilot ? lease=>createSketchRectangleDividerEditor({store:documentStore,
+    viewLease:()=>regionsStillEnabled()&&viewportInteractionProfile()==="sketchup"&&viewportLayoutRef.current==="single"&&cameraPresetRef.current==="perspective"&&
+      !clippingPlaneRef.current.enabled&&!clippingSectionsRef.current.some(s=>s.enabled) ? lease() : undefined,
+    editable:sketchRectangleEditable,allocateId:()=>uid("rect"),project:rectangleProject,capture:takeSnapshot,publish:publishPatch,
+  }) : undefined;
+  rectangleRegionStoreRef.current=regionPilot ? createSketchRectangleRegionStore({
+    store:documentStore,enabled:()=>regionsStillEnabled()&&viewportInteractionProfile()==="sketchup",
+    editable:sketchRectangleEditable,allocateId:()=>uid("rect"),
+    project:rectangleProject,
+    capture:takeSnapshot,publish:publishPatch,
+  }):null;
   // P and its toolbar button share the same picker, not the Rhino command.
   const sketchPull: SketchPullHost = {
+    ...(regionPilot ? {
+      allowOffset:()=>Boolean(devRectangleRegions&&rectangleRegionStoreRef.current && !interactiveSessionRef.current &&
+        !sketchKeysBusy.current && !exactRegistry.current && !documentStore.getSnapshot().cadLineReferences.length),
+      rectangleRim(source:TriMeshData) {
+        if(!regionsStillEnabled())return;
+        const scene=documentStore.getSnapshot();
+        if(!scene.sceneMeshes.includes(source)||!sketchRectangleEditable(source)||scene.exactRegistry||scene.cadLineReferences.length)return;
+        const owner=scene.sketchRectangleOwners.find(o=>o.meshId===source.id);
+        if(owner&&!owner.inset&&!owner.lift&&!owner.divider)return owner.outer.boundary;
+      },
+      rectangleRegion:createSketchRectanglePicker({
+        supported:source=>regionsStillEnabled()&&(devRectangleRegions||!documentStore.getSnapshot().sketchRectangleOwners.find(o=>o.meshId===source.id)?.inset),
+        adapter:()=>rectangleRegionStoreRef.current,divider:lease=>makeDividerEditor.current?.(lease),store:documentStore,profile:viewportInteractionProfile,
+        busy:()=>Boolean(sketchKeysBusy.current||interactiveSessionRef.current||wallToolBusy.current),
+        editable:sketchRectangleEditable,capture:takeSnapshot,publish:publishPatch,
+      }),
+    } : {}),
     begin(viewReady) {
       const active=interactiveSessionRef.current;
       const pencilReady=canSketchPullReplace(active);
@@ -13781,6 +13914,7 @@ export default function App() {
 
   const deleteLayer = (name: string) => {
     if (name === "Default" || layers.length <= 1 || !layers.some((l) => l.name === name)) return;
+    if(refuseRectangleLegacyEdit("Delete layer",sceneMeshesRef.current.filter(mesh=>mesh.layer===name).map(mesh=>mesh.id))) return;
     const hasDefault = layers.some((l) => l.name === "Default");
     const fallbackColor: [number, number, number] = [150, 160, 175];
     const nextLayers = layers.filter((l) => l.name !== name);

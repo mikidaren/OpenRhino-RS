@@ -3,14 +3,33 @@ import type { armSketchPushPull } from "../app/rhino/sketchPushPull";
 import { isCommandImeKey } from "../rhino/commandPhysicalKeys";
 import type { SubObjectSelection, TriMeshData } from "../types/blueprint";
 import { createSketchPullPaintLease, sketchPullNumericKey } from "./sketchPullNumeric";
+import { sketchRectangleOffsetProjection } from "./sketchRectangleProjection";
+import type { Vec3 } from "../types/blueprint";
+import type { RectangleRim } from "./rectanglePencilRim";
 import type { PointerOwner } from "./pointerOwner";
 
 type Tool = NonNullable<ReturnType<typeof armSketchPushPull>>;
 type Sample = ReturnType<Tool["preview"]>;
 type Point = {clientX:number; clientY:number};
+type RegionOperation = "offset" | "centerPull";
+export type RectangleRegionReceipt = { mesh: TriMeshData; distance: number };
+interface ArmedRectangleRegion {
+  corners: readonly Vec3[];
+  normal: [number,number,number];
+  get closed(): boolean;
+  preview(distance: number | null): RectangleRegionReceipt | undefined;
+  markRendered(receipt: RectangleRegionReceipt): boolean;
+  confirm(receipt: RectangleRegionReceipt): boolean;
+  cancel(): void;
+}
+type RectangleRegionPick = {kind:"ordinary"|"denied"} | {kind:"editable"; tool:ArmedRectangleRegion};
+
 export type SketchPullHost = {
   begin(viewReady: boolean): Tool | undefined;
   select(face: SubObjectSelection, source: TriMeshData): boolean;
+  allowOffset?(): boolean;
+  rectangleRegion?(source:TriMeshData,triangle:number,operation:RegionOperation):RectangleRegionPick;
+  rectangleRim?(source:TriMeshData):RectangleRim|undefined;
   clear(face: SubObjectSelection): void;
 };
 type View = {
@@ -19,6 +38,8 @@ type View = {
   key(starting?: boolean): string;
   ray(p: Point): Ray | undefined;
   pick(p: Point): {face: SubObjectSelection; source: TriMeshData} | undefined;
+  front?(p: Point): {kind:"denied"} | {kind:"bound";source:TriMeshData;triangle:number} | undefined;
+  region?(source:TriMeshData,triangle:number,operation:RegionOperation): RectangleRegionPick;
   paint(source: TriMeshData, mesh: TriMeshData, rendered: () => void): void;
   clear(): void;
   parseDistance?(text:string): number|null;
@@ -27,7 +48,7 @@ type View = {
 
 // Closest point of the cursor ray on the signed normal through the actual
 // hit (not the face centroid). An end-on axis has no reliable screen span.
-export function pullProjection(face: SubObjectSelection, ray: Ray) {
+export function pullProjection(face: Pick<SubObjectSelection,"normal"|"centroid">, ray: Ray) {
   const n = new Vector3(...face.normal).normalize();
   const anchor = ray.intersectPlane(new Plane().setFromNormalAndCoplanarPoint(n, new Vector3(...face.centroid)), new Vector3());
   if (!anchor || n.lengthSq() < .99 || 1 - n.dot(ray.direction) ** 2 < .01) return;
@@ -66,19 +87,21 @@ export function sameSketchPullView(captured: string, current: string): boolean {
 // Installed only on the focused SketchUp model canvas. No document-level
 // key mapping: P in the command bar still belongs to the command parser.
 export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
-  let tool: Tool | undefined, press: PointerEvent | undefined, frame = 0;
-  let target: { face: SubObjectSelection; source: TriMeshData; start: Point; distance: NonNullable<ReturnType<typeof pullProjection>>; key: string } | undefined;
+  let tool: Tool | undefined, region:ArmedRectangleRegion|undefined, mode:RegionOperation|undefined, press: PointerEvent | undefined, frame = 0;
+  let target: { face?: SubObjectSelection; source: TriMeshData; start: Point; distance: (r:Ray)=>number|null; key: string } | undefined;
   let pending: Point | undefined, sampled: Point | undefined, displayed: Sample;
+  let regionDisplayed:RectangleRegionReceipt|undefined;
   let swallowDoubleClick = false, consumedEnter = false, dragged = false;
   let numeric="", numericDirty=false;
   const paintLease=createSketchPullPaintLease();
-  const distanceHint=()=>view.hint("Move along the normal or type a height · Esc cancels",
-    "沿法线移动鼠标，或输入高度 · Esc 取消");
+  const distanceHint=()=>mode==="offset"
+    ? view.hint("Move inward or type an offset · Esc cancels","沿面向内移动或输入偏移量 · Esc 取消")
+    : view.hint("Move along the normal or type a height · Esc cancels","沿法线移动鼠标，或输入高度 · Esc 取消");
 
   function end() {
-    if (!tool) return;
-    tool.cancel();
-    tool = undefined;
+    if (!mode) return;
+    tool?.cancel();region?.cancel();
+    tool=region=mode=regionDisplayed=undefined;
     cancelAnimationFrame(frame);
     paintLease.invalidate();
     numeric="";numericDirty=false;
@@ -89,37 +112,45 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     press = pending = sampled = displayed = undefined;
     view.clear();
     view.hint("", "");
-    if (target) view.host()?.clear(target.face);
+    if (target?.face) view.host()?.clear(target.face);
     target = undefined;
   }
   function current() {
-    if (!tool) return false;
+    if (!mode) return false;
     const key = view.key();
-    if (!key || tool.phase === "closed" || (target && !sameSketchPullView(target.key, key))) {
+    if (!key || region?.closed || (!region && tool?.phase === "closed") || (target && !sameSketchPullView(target.key, key))) {
       end();
       return false;
     }
     return true;
   }
   function confirm() {
-    if (current() && displayed && !pending && !numericDirty && tool!.confirm(displayed)) end();
+    if (!current() || pending || numericDirty) return;
+    if(region) {
+      if(regionDisplayed&&(region.confirm(regionDisplayed)||region.closed))end();
+    } else if(displayed&&tool?.confirm(displayed))end();
   }
   function paint(distance:number|null, typed:boolean) {
-    if(!target || !tool) return;
-    const valid=paintLease.begin();
-    const sample=tool.preview(distance);
+    if(!target||(!region&&!tool))return;
+    const valid=paintLease.begin(), selectedRegion=region;
+    const regionSample=selectedRegion?.preview(distance);
+    const sample=selectedRegion?undefined:tool?.preview(distance);
+    const mesh=regionSample?.mesh??(sample?.kind==="shell"?sample.mesh:undefined);
     view.clear();
-    if(sample?.kind!=="shell") {
-      if(typed) view.hint(`Height: ${numeric} · enter a valid nonzero length`,`高度：${numeric} · 请输入有效的非零长度`);
+    if(!mesh) {
+      if(typed)view.hint(`Height: ${numeric} · enter a valid nonzero length`,`高度：${numeric} · 请输入有效的非零长度`);
       else distanceHint();
       return;
     }
-    view.paint(target.source,sample.mesh,()=>{
-      if(valid()&&!pending&&!numericDirty&&current()) {
-        displayed=sample;
-        if(typed)view.hint(`Typed preview (${numeric}) · Enter to confirm · Esc cancels`,`数字预览（${numeric}）· Enter 确认 · Esc 取消`,sample.distance);
-        else view.hint("Click or Enter to confirm · Esc cancels","单击或 Enter 确认 · Esc 取消",sample.distance);
-      }
+    view.paint(target.source,mesh,()=>{
+      if(!valid()||pending||numericDirty||!current())return;
+      if(selectedRegion) {
+        if(!regionSample||region!==selectedRegion||!selectedRegion.markRendered(regionSample))return;
+        regionDisplayed=regionSample;
+      } else displayed=sample;
+      const amount=regionSample?.distance??(sample?.kind==="shell"?sample.distance:undefined);
+      if(typed)view.hint(`Typed preview (${numeric}) · Enter to confirm · Esc cancels`,`数字预览（${numeric}）· Enter 确认 · Esc 取消`,amount);
+      else view.hint("Click or Enter to confirm · Esc cancels","单击或 Enter 确认 · Esc 取消",amount);
     });
   }
   function tick() {
@@ -138,13 +169,20 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     const distance = ray && delta(sampled, target.start) >= 3 ? target.distance(ray) : null;
     paint(distance,false);
   }
-  function start() {
-    if (tool || view.owner.mode !== "idle" || document.activeElement !== canvas ||
+  function start(operation:RegionOperation="centerPull") {
+    if (mode || view.owner.mode !== "idle" || document.activeElement !== canvas ||
         document.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) return false;
     const host = view.host();
+    if(operation==="offset") {
+      if(!view.region||!view.front||!view.key()||!host?.allowOffset?.())return false;
+      mode="offset";
+      view.hint("Pick a certified rectangle face near an edge · Esc cancels","靠近边线拾取矩形面 · Esc 取消");
+      frame=requestAnimationFrame(tick);return true;
+    }
     if (!host) return false;
     tool = host.begin(!!view.key(true));
     if (tool) {
+      mode="centerPull";
       view.hint("Pick a Pencil or rectangle face, box face or extrusion cap · Esc cancels", "选择铅笔闭合面、矩形面、盒体表面或直挤出封盖 · Esc 取消");
       frame = requestAnimationFrame(tick);
     }
@@ -154,19 +192,25 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
     if (document.activeElement !== canvas || e.defaultPrevented || isCommandImeKey(e)) return;
     if (e.key === "Enter" && e.repeat && consumedEnter) { consume(e); return; }
     consumedEnter = false;
-    if(e.key==="Shift" && tool && target && view.parseDistance) return; // allow the physical + key
-    const nextNumber=tool && target && view.parseDistance && !press ? sketchPullNumericKey(numeric,e.key):undefined;
+    const owned=tool||region;
+    if(e.key==="Shift" && owned && target && view.parseDistance) return; // allow the physical + key
+    const nextNumber=owned && target && view.parseDistance && !press ? sketchPullNumericKey(numeric,e.key):undefined;
     if (e.ctrlKey || e.metaKey || e.altKey || (e.shiftKey && nextNumber===undefined)) { end(); return; }
-    if (!tool) {
+    if (!mode) {
+      if (e.key.toLowerCase() === "f" && !e.repeat && start("offset")) consume(e);
       if (e.key.toLowerCase() === "p" && !e.repeat && start()) consume(e);
       return;
     }
+    if(nextNumber===undefined&&!e.repeat&&(mode==="offset"||region)&&/^[fp]$/i.test(e.key)) {
+      end();if(start(e.key.toLowerCase()==="f"?"offset":"centerPull"))consume(e);return;
+    }
+    if(nextNumber===undefined&&!e.repeat&&(mode==="offset"||region)&&/^[lrcmqs]$/i.test(e.key)){end();return;}
     consume(e);
     if (e.repeat) return;
     if(nextNumber!==undefined) {
       numeric=nextNumber;
-      numericDirty=true;pending=sampled=displayed=undefined;
-      paintLease.invalidate();view.clear();tool.preview(null);
+      numericDirty=true;pending=sampled=displayed=regionDisplayed=undefined;
+      paintLease.invalidate();view.clear();tool?.preview(null);region?.preview(null);
       if(numeric)view.hint(`Height: ${numeric} · updating preview`,`高度：${numeric} · 正在更新预览`);
       else distanceHint();
       return;
@@ -176,7 +220,7 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
   }
   function down(e: PointerEvent) {
     swallowDoubleClick = false;
-    if (!tool) return;
+    if (!mode) return;
     if (e.button === 2) { consume(e); return; }
     if (e.button !== 0 || e.pointerType !== "mouse") { end(); return; }
     consume(e);
@@ -192,19 +236,19 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
         if (target) {
           // Dragging is not confirmation. Revoke the old receipt even
           // when the pointer returns to its starting pixel before release.
-          pending = sampled = displayed = undefined;
+          pending=sampled=displayed=regionDisplayed=undefined;
           paintLease.invalidate();numericDirty=Boolean(numeric);
-          tool?.preview(null);
+          tool?.preview(null);region?.preview(null);
           view.clear();
           view.hint("Move to preview again · Esc cancels", "移动鼠标重新预览 · Esc 取消");
         }
       }
       return;
     }
-    if (!tool || !target || numeric || (sampled && !pending && delta(e,sampled) === 0)) return;
+    if (!mode || !target || numeric || (sampled && !pending && delta(e,sampled) === 0)) return;
     consume(e);
-    displayed = undefined;
-    paintLease.invalidate();pending = e;
+    displayed=regionDisplayed=undefined;
+    paintLease.invalidate();pending=e;
   }
   function up(e: PointerEvent) {
     if (!press || press.pointerId !== e.pointerId) return;
@@ -217,7 +261,28 @@ export function installSketchPull(canvas: HTMLCanvasElement, view: View) {
       if (sampled && delta(sampled, e) < 2) confirm();
       return;
     }
-    const hit = view.pick(e), ray = view.ray(e);
+    const ray=view.ray(e),front=view.front?.(e);
+    if(front?.kind==="denied") {
+      view.hint("Cannot edit the front face. It is locked or still updating.","无法编辑最前面的面：对象已锁定或正更新。");
+      return;
+    }
+    const result=mode&&front&&view.region?.(front.source,front.triangle,mode);
+    if(result?.kind==="editable"&&front&&ray) {
+      const next=result.tool,[a]=next.corners;
+      const distance=mode==="offset"?sketchRectangleOffsetProjection(next.corners,ray):
+        a&&pullProjection({normal:next.normal,centroid:[a.x,a.y,a.z]},ray);
+      if(distance) {
+        region=next;tool?.cancel();tool=undefined;
+        target={source:front.source,start:e,distance,key:view.key()};paint(null,false);return;
+      }
+      next.cancel();
+    }
+    if(mode==="offset"||(result&&result.kind!=="ordinary")) {
+      view.hint(mode==="offset"?"Offset needs an unsplit, editable rectangle face":"Push/Pull needs the editable inset center, not its surrounding ring",
+        mode==="offset"?"偏移需要未分区且可编辑的矩形面":"推拉请选择可编辑的偏移中心面，不是环带");
+      return;
+    }
+    const hit = view.pick(e);
     const distance = hit && ray && pullProjection(hit.face, ray);
     const host = view.host();
     if (hit && distance && host?.select(hit.face, hit.source)) {

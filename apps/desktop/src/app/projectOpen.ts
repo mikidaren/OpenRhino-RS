@@ -1,4 +1,5 @@
 import type { OpenRhinoProjectFile } from "../core/projectIO";
+import type { SketchRectangleOwners } from "./sketchRectangleOwners";
 
 type DocumentStamp = { session: object; revision: number; graph: object };
 
@@ -21,8 +22,11 @@ export function createOpenGate(read: () => DocumentStamp) {
 }
 
 export type OpenTicket = ReturnType<ReturnType<typeof createOpenGate>>;
+export type OpenProjectPayload =
+  | {kind:"legacy";project:OpenRhinoProjectFile;migratedFromV1?:boolean}
+  | {kind:"rectangle";project:OpenRhinoProjectFile;owners:SketchRectangleOwners};
 type OpenRead =
-  | {kind:"project"; project:OpenRhinoProjectFile; migratedFromV1:boolean}
+  | {kind:"project";payload:OpenProjectPayload}
   | {kind:"cad"}
   | {kind:"superseded"}
   | {kind:"error"; message:string};
@@ -41,6 +45,45 @@ function claimsProject(raw: string, app: string): boolean {
   }
 }
 
+function isRectangleVersionToken(token:string|undefined) {
+  if (!token) return false;
+  try {
+    const value:unknown=JSON.parse(token);
+    return (typeof value==="number" || typeof value==="string") && Number(value)===7;
+  } catch {
+    return false;
+  }
+}
+
+// A cheap hint keeps ordinary V2/V6 files on their single legacy parse.
+// The semantic pass inspects original root keys, not JSON's last duplicate.
+function claimsRectangle(raw:string) {
+  if (!raw.includes('"sketchRectangleOwners"') && !raw.includes('"ownedRectangleStyles"') &&
+      !raw.includes("\\u") && !Array.from(raw.matchAll(/"schemaVersion"\s*:\s*("(?:[^"\\]|\\.)*"|[-+0-9.eE]+)/g))
+        .some(([,token])=>isRectangleVersionToken(token))) return false;
+  let depth=0;
+  for(let i=0;i<raw.length;i++){
+    const ch=raw[i];
+    if(ch==="{" || ch==="["){depth++;continue;}
+    if(ch==="}" || ch==="]"){depth--;continue;}
+    if(ch!=='"')continue;
+    const start=i;
+    while(++i<raw.length&&raw[i]!=='"')if(raw[i]==="\\")i++;
+    if(depth!==1 || i>=raw.length)continue;
+    let colon=i+1;
+    while(raw.charCodeAt(colon)<=32)colon++;
+    if(raw[colon]!==":")continue;
+    let key:unknown;
+    try { key=JSON.parse(raw.slice(start,i+1)); } catch { continue; }
+    if(key==="sketchRectangleOwners" || key==="ownedRectangleStyles")return true;
+    if(key==="schemaVersion"){
+      const token=/^\s*("(?:[^"\\]|\\.)*"|[-+0-9.eE]+)/.exec(raw.slice(colon+1))?.[1];
+      if(isRectangleVersionToken(token))return true;
+    }
+  }
+  return false;
+}
+
 /** The shared Import picker also accepts plain JSON that is not a project.
  * Only a completed probe may choose that fallback, never a failed read. */
 export async function readOpenFile(
@@ -49,10 +92,17 @@ export async function readOpenFile(
   try {
     const raw = await file.text();
     if (!ticket.current()) return {kind:"superseded"};
+    if (claimsRectangle(raw)) {
+      const {deserializeSketchRectangleProject}=await import("../core/sketchRectangleProject");
+      if (!ticket.current()) return {kind:"superseded"};
+      const loaded=deserializeSketchRectangleProject(raw);
+      return loaded.ok ? {kind:"project",payload:{kind:"rectangle",project:loaded.project,owners:loaded.owners}}
+        : {kind:"error",message:loaded.error};
+    }
     const io = await import("../core/projectIO");
     if (!ticket.current()) return {kind:"superseded"};
     const result = io.deserializeOpenRhinoProject(raw);
-    if (result.ok) return {kind:"project", project:result.project, migratedFromV1:result.migratedFromV1};
+    if (result.ok) return {kind:"project",payload:{kind:"legacy",project:result.project,migratedFromV1:result.migratedFromV1}};
     if (allowCad && !io.isOpenRhinoProjectFileName(file.name) &&
         !claimsProject(raw, io.OPENRHINO_PROJECT_APP)) return {kind:"cad"};
     return {kind:"error", message:result.error};
