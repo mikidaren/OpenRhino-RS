@@ -69,7 +69,7 @@ import {
 import {
   buildCurveSegments,
   buildSnapCandidates,
-  computeInteractivePoint as computeInteractivePointCore,
+  computeInteractivePoint as computeInteractivePointCore, usesLineCPlane,
   findOsnapHit as findOsnapHitCore,
   paneRectForLayout,
   projectToContainer,
@@ -798,6 +798,7 @@ export default function Viewport3D({
   const ctrlKeyHeldRef = useRef(false);
   const altKeyHeldRef = useRef(false);
   const lastComputedPickRef = useRef<{
+    cplane: CPlaneState;
     cameraKey: string;
     shiftKey: boolean;
     point: [number, number, number];
@@ -1623,7 +1624,7 @@ export default function Viewport3D({
     const referenceFixedCoordinate = tracePlaneRef.current === preset && axis !== null && Math.abs(n[axis]) > 0.999999
       ? cp.origin[axis] : undefined;
     const core = computeInteractivePointCore(clientX, clientY, preset, shiftKey, {
-      referenceFixedCoordinate,
+      referenceFixedCoordinate, cplane: cp,
       session: sessionRef.current,
       panes: panesRef.current,
       aids: aidsRef.current,
@@ -1657,6 +1658,15 @@ export default function Viewport3D({
         snapTolerance: smartTrackToleranceFor(preset, core.point),
         planeNormal: [n[0], n[1], n[2]],
       });
+      // Guides from an earlier, off-plane snap cannot drag a free point
+      // back onto that guide's plane. True object snaps already win above.
+      if (resolved.smartTrack && usesLineCPlane(preset, sessionRef.current, cp) &&
+          Math.abs(resolved.point.reduce((d, value, i) => d + n[i]! * (value - core.point[i]!), 0)) > 1e-8) {
+        smartTrackWinRef.current = null;
+        setSmartTrackHud(null);
+        renderSmartTrackOverlay(null, preset);
+        return core;
+      }
       smartTrackWinRef.current = resolved.smartTrack;
       if (resolved.smartTrack) {
         setSmartTrackHud({ label: smartTrackHudLabel(resolved.smartTrack) });
@@ -1761,7 +1771,7 @@ export default function Viewport3D({
     shiftKey: boolean,
   ) {
     const entry = {
-      cameraKey: pickCameraKey(preset), shiftKey,
+      cameraKey: pickCameraKey(preset), shiftKey, cplane: cplaneRef.current,
       point: [computed.point[0], computed.point[1], computed.point[2]] as [number, number, number],
       snap: computed.snap,
       clientX,
@@ -4519,6 +4529,7 @@ export default function Viewport3D({
           if (axisLock.current && down.sessionAtDown !== axisLock.current.session) return;
           const canReusePick = !axisLock.current && !down.facePlane &&
             cachedPick !== null &&
+            cachedPick.cplane === cplaneRef.current &&
             cachedPick.pane === down.pane &&
             cachedPick.cameraKey === pickCameraKey(down.pane) &&
             cachedPick.shiftKey === e.shiftKey &&

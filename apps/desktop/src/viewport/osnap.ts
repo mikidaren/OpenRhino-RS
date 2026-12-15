@@ -1,4 +1,7 @@
-import { cplaneZAxis } from "./cplane";
+import {
+  cplaneZAxis, cplanePointToWorld, crossPt, normalizeCPlane, projectToCPlane, sameCPlane,
+  WORLD_TOP_CPLANE, type CPlanePt, type CPlaneState,
+} from "./cplane";
 import * as THREE from "three";
 import type {
   CameraPreset,
@@ -697,6 +700,7 @@ export function findOsnapHit(
 }
 
 export interface ComputeInteractivePointContext {
+  cplane?: CPlaneState;
   /** Fixed normal-axis coordinate of the sheet currently being traced. */
   referenceFixedCoordinate?: number;
   session: InteractiveSessionState | null;
@@ -707,6 +711,14 @@ export interface ComputeInteractivePointContext {
   canvasWrapEl: HTMLDivElement | null;
   ndcForClient: (clientX: number, clientY: number, preset: CameraPreset) => THREE.Vector2 | null;
   findOsnapHit: (clientX: number, clientY: number, preset: CameraPreset) => SnapHit | null;
+}
+
+/** Ordinary lines only. Named views, sheet traces and face drawings own their constraints. */
+export function usesLineCPlane(preset: CameraPreset, session: InteractiveSessionState, cp?: CPlaneState) {
+  return preset === "perspective" && !!cp && session.pickConstraint.kind === "cplane" &&
+    (session.commandName === "Line" || session.commandName === "Polyline") &&
+    !session.facePlane && !session.unitCell && !session.componentTransform &&
+    !sameCPlane(cp, WORLD_TOP_CPLANE);
 }
 
 export function computeInteractivePoint(
@@ -731,12 +743,29 @@ export function computeInteractivePoint(
      onto the construction plane (the old cplane bug). */
   let snap = ctx.findOsnapHit(clientX, clientY, preset);
 
-  /* Planar: lock the snapped Z to the previous point's Z. */
+  /* Planar: lock the normal coordinate to the previous point. */
   const cellHeight = session.stepIndex===5 ? session.unitCell : undefined;
   const planarPrev = !cellHeight && a.planar && session.pickedPoints.length > 0
     ? session.pickedPoints[session.pickedPoints.length - 1]
     : null;
-  if (snap && planarPrev && Math.abs(snap.point[2] - planarPrev[2]) > 1e-9) {
+  let frame: CPlaneState | undefined;
+  if (ctx.referenceFixedCoordinate === undefined && ctx.cplane && usesLineCPlane(preset, session, ctx.cplane)) {
+    const { xAxis, yAxis, origin } = ctx.cplane;
+    const area = Math.hypot(...crossPt(xAxis, yAxis));
+    const scale = Math.hypot(...xAxis) * Math.hypot(...yAxis);
+    if (!origin.every(Number.isFinite) || !Number.isFinite(area) || area < Math.max(1e-9, scale * 1e-12)) return null;
+    frame = normalizeCPlane(ctx.cplane);
+    if (planarPrev) {
+      // Move only along the normal; do not shift the local grid origin in U/V.
+      const normal = new THREE.Vector3(...cplaneZAxis(frame));
+      const offset = new THREE.Vector3(...planarPrev).sub(new THREE.Vector3(...origin)).dot(normal);
+      frame.origin = new THREE.Vector3(...origin).addScaledVector(normal, offset).toArray();
+      if (snap) {
+        const {u,v} = projectToCPlane(frame, snap.point);
+        snap = { ...snap, point: cplanePointToWorld(frame, u, v) };
+      }
+    }
+  } else if (snap && planarPrev && Math.abs(snap.point[2] - planarPrev[2]) > 1e-9) {
     snap = { ...snap, point: [snap.point[0], snap.point[1], planarPrev[2]] };
   }
 
@@ -799,7 +828,11 @@ export function computeInteractivePoint(
      top & perspective -> XY (z = zPlane). Ortho/Grid act on the plane's
      own two axes (u, v); the third coordinate stays on the plane. */
   let plane: THREE.Plane;
-  if (preset === "front") {
+  if (frame) {
+    plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
+      new THREE.Vector3(...cplaneZAxis(frame)), new THREE.Vector3(...frame.origin));
+    if (Math.abs(ray.ray.direction.dot(plane.normal)) <= 1e-12) return null;
+  } else if (preset === "front") {
     plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(fixedReference ?? last?.[1] ?? 0));
   } else if (preset === "right") {
     plane = new THREE.Plane(new THREE.Vector3(1, 0, 0), -(fixedReference ?? last?.[0] ?? 0));
@@ -816,6 +849,13 @@ export function computeInteractivePoint(
     h.clone().sub(camPos).dot(rayDir) > 0 && h.distanceTo(camPos) < 4000;
   const hit = new THREE.Vector3();
   let hasHit = ray.ray.intersectPlane(plane, hit) !== null && isFrontOfCamera(hit);
+  // Clip depth is along the camera's forward axis, not distance along
+  // the cursor ray. Grid and Ortho can move the hit behind the near plane.
+  const inFrameDepth = (p: THREE.Vector3) => {
+    const depth = -p.clone().applyMatrix4(pane.camera.matrixWorldInverse).z;
+    return Number.isFinite(depth) && depth >= pane.camera.near && depth <= pane.camera.far;
+  };
+  if (frame && (!hasHit || !inFrameDepth(hit))) return null;
   if (!hasHit) {
     /* Looking above the horizon (or parallel): fall back to a
        camera-facing plane through the anchor so picking never fails. */
@@ -830,16 +870,17 @@ export function computeInteractivePoint(
     }
   }
 
-  let u = preset === "right" ? hit.y : hit.x;
-  let v = preset === "top" || preset === "perspective" ? hit.y : hit.z;
+  function toUV(p: CPlanePt): [number, number] {
+    if (frame) {
+      const {u, v} = projectToCPlane(frame, p);
+      return [u, v];
+    }
+    if (preset === "right") return [p[1], p[2]];
+    return [p[0], preset === "front" ? p[2] : p[1]];
+  }
+  let [u, v] = toUV(hit.toArray());
   const fixed = preset === "front" ? hit.y : preset === "right" ? hit.x : hit.z;
-  const lastPair: [number, number] | null = !last
-    ? null
-    : preset === "right"
-      ? [last[1], last[2]]
-      : preset === "front"
-        ? [last[0], last[2]]
-        : [last[0], last[1]];
+  const lastPair = last ? toUV(last) : null;
   let lockAxis: "u" | "v" | null = null;
   let orthoLockedPoint: [number, number] | null = null;
   /* Shift temporarily toggles Ortho, exactly like Rhino. Angle snap honours
@@ -884,7 +925,13 @@ export function computeInteractivePoint(
   }
 
   const point: [number, number, number] =
+    frame ? cplanePointToWorld(frame, u, v) :
     preset === "front" ? [u, fixed, v] : preset === "right" ? [fixed, u, v] : [u, v, fixed];
+
+  if (frame) {
+    const resolved = new THREE.Vector3(...point);
+    if (!point.every(Number.isFinite) || !inFrameDepth(resolved) || resolved.distanceTo(camPos) >= 4000) return null;
+  }
 
   let gridSnapHit: SnapHit | null = null;
   if (a.osnap && filtersGrid && gridActive && step > 0) {

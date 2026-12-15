@@ -28,6 +28,22 @@ const glyphs = {
     <path d="m3 17 9-4 9 4-9 4z" fill="currentColor" fillOpacity=".26"/>
     <path d="M12 2v14M8 6l4-4 4 4M8 12l4 4 4-4"/>
   </>,
+  offsetCurve: <>
+    <path d="M3 20V9a6 6 0 0 1 6-6h12M9 20v-8a3 3 0 0 1 3-3h9"/>
+    <path d="m14 14 6 6m-5 0h5v-5"/>
+  </>,
+  offsetSurface: <>
+    <path d="M3 17 12 13l9 4-9 4z" strokeDasharray="3 3"/>
+    <path d="m3 8 9-4 9 4-9 4z" fill="currentColor" fillOpacity=".32"/>
+  </>,
+  insetFace: <>
+    <path d="M3 3h18v18H3zM3 3l5 5m13-5-5 5m5 13-5-5M3 21l5-5"/>
+    <path d="M8 8h8v8H8z" fill="currentColor" fillOpacity=".32"/>
+  </>,
+  cap: <>
+    <path d="M4 11v6c0 5 16 5 16 0v-6M4 11c0 5 16 5 16 0"/>
+    <ellipse cx="12" cy="5.5" rx="8" ry="3" fill="currentColor" fillOpacity=".42"/>
+  </>,
   extrude: <><path d="M8 8 3 10.5l9 4.5 9-4.5L16 8M3 10.5V17l9 4.5 9-4.5v-6.5M12 15v6.5M12 10V2.5m-3.5 3.5L12 2.5 15.5 6"/><path fill="currentColor" opacity=".2" stroke="none" d="M12 15l9-4.5V17l-9 4.5z"/></>,
   opening: <><path fill="currentColor" fillRule="evenodd" opacity=".16" stroke="none" d="M3 5l18-2v16L3 21zM8 9l8-1v7l-8 1z"/><path d="M3 5l18-2v16L3 21zM8 9l8-1v7l-8 1z"/></>,
   layers: <path d="m2.5 7 9.5-4.5L21.5 7 12 11.5zM3 12l9 4.5 9-4.5M3 17l9 4.5 9-4.5"/>,

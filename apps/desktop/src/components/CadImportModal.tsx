@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Layers, Upload, CheckSquare, Square, AlertTriangle, Compass, X, FileCode2 } from "lucide-react";
+import { hatchNotice } from "../cad/hatchNotices";
 import type { CadImportOptions, CadParsedDocument, DwgHeaderInfo } from "../cad/tomoCad";
 import { insunitsToMeters, largeCadCoordinates } from "../cad/tomoCad";
 
@@ -397,6 +398,7 @@ export function CadImportModal({
             <details style={{ margin: "10px 20px 0", color: "#f0c675", fontSize: 12 }}>
               <summary style={{ cursor: "pointer" }}>
                 {isZh ? `解析提示（${parsedDoc.warnings.length}）` : `DXF notices (${parsedDoc.warnings.length})`}
+                {/\.dxf$/i.test(fileName) && " " + hatchNotice(parsedDoc, isZh, !cannotImport && selectionStats.entities > 0)}
               </summary>
               <ul style={{ maxHeight: 100, overflowY: "auto", overflowWrap: "anywhere" }}>
                 {parsedDoc.warnings.map((message, i) => <li key={i}>{message}</li>)}

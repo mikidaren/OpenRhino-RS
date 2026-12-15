@@ -19,3 +19,19 @@ it("names the source of a planar face rather than suggesting hole cutting", () =
   expect(shortLabelForCommand("PlanarSrf", "zh-CN")).toBe("轮廓成面");
   expect(shortLabelForCommand("SrfPtGrid", "zh-CN")).toBe("点阵成面");
 });
+
+it("keeps offset curves, normal offsets, inset and capping distinct from copy and shell", () => {
+  const edits = ["Offset", "OffsetSrf", "Inset", "Cap"];
+  const marks = [...edits, "Copy", "Shell", "Plane", "Box"].map(name => {
+    const Icon = iconForCommand(name);
+    const svg = renderToStaticMarkup(<Icon size={15} />);
+    if (edits.includes(name)) {
+      expect(svg).toContain('aria-hidden="true"');
+      expect(svg).toContain('width="15"');
+      expect(svg).toContain('stroke="currentColor"');
+    }
+    return svg;
+  });
+  expect(new Set(marks).size).toBe(marks.length);
+  expect(shortLabelForCommand("Inset", "zh-CN")).toBe("面内缩");
+});
