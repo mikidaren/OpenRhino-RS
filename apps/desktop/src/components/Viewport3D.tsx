@@ -858,11 +858,15 @@ export default function Viewport3D({
   const downInfoRef = useRef<DownInfo | null>(null);
 
   function canPaintOnlyMarquee(down: DownInfo) {
-    return down.button === 0 && down.startedOnEmpty && !down.interactive && !down.navigationDragged &&
+    const mode = displayModeRef.current;
+    const sky = gfxQualityRef.current;
+    const animatedSky = mode === "shaded" && cloudDomeRef.current &&
+      sky.volumetricClouds && cloudDriftSpeed(sky.cloudSpeed) > 0;
+    return !animatedSky && down.button === 0 && down.startedOnEmpty && !down.interactive && !down.navigationDragged &&
       !down.sessionAtDown && !sessionRef.current && pointerOwner.mode === "selecting" &&
       down.interactionProfile === interactionProfileRef.current &&
       layoutRef.current === "single" && activePaneRef.current === down.pane && cameraPresetRef.current === down.pane &&
-      (displayModeRef.current === "shaded" || displayModeRef.current === "wireframe") &&
+      (mode === "shaded" || mode === "wireframe") &&
       !turntableRef.current && !orbitingRef.current && !ctrlDollyRef.current && !gripDragRef.current &&
       !gumballDraggingRef.current && !gumballRef.current?.dragging &&
       !gumballCenterDragRef.current && !gumballNumericRef.current && !gumballSnapshotRef.current &&
@@ -5340,7 +5344,8 @@ export default function Viewport3D({
       if (e.key === "Escape") {
         if(pointerOwner.mode==="dragging") cancelHandleDrag();
         else cancelFaceDrag();
-        if (downInfoRef.current?.domOnlyMarquee && pointerOwner.mode === "selecting") {
+        const down = downInfoRef.current;
+        if (down?.domOnlyMarquee && canPaintOnlyMarquee(down)) {
           pointerOwner.cancel("canvas");
           downInfoRef.current = null;
           setMarquee(null);
