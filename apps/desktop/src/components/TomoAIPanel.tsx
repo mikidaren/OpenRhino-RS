@@ -1,6 +1,6 @@
 import type { DrawingPreparation } from "../app/aiDrawingEvidence";
 import { simpleBoxDimensionHint } from "../ai/simpleBoxIntent";
-import { drawingInputNotice,drawingIntent } from "../ai/drawingIntent";
+import { drawingInputNotice,usesLocalDrawingCandidate } from "../ai/drawingIntent";
 import { reviewLines, reviewSources } from "../ai/reviewReading";
 import { measurementHint, selectionElevation } from "../ai/selectedElevation";
 import type { CurveData, TriMeshData } from "../types/blueprint";
@@ -835,7 +835,7 @@ export function TomoAIPanel({
       setPlanSummary(null);
       setPlanNotes([]);
       const drawingNotice=drawingInputNotice(promptSignal.prompt,zh);
-      const localCandidate=drawingNotice && prepareDrawing && drawingIntent(promptSignal.prompt)==="model";
+      const localCandidate=drawingNotice && prepareDrawing && usesLocalDrawingCandidate(promptSignal.prompt);
       if(localCandidate){
         setDrawingHeight("");
         setDrawing(prepareDrawing(""));
@@ -948,7 +948,7 @@ export function TomoAIPanel({
     const notice = drawingInputNotice(prompt, zh);
     if (notice) {
       clearPlan();
-      if(prepareDrawing && drawingIntent(prompt)==="model") setDrawing(prepareDrawing(""));
+      if(prepareDrawing && usesLocalDrawingCandidate(prompt)) setDrawing(prepareDrawing(""));
       else setStatus(notice);
       return;
     }
@@ -1509,9 +1509,20 @@ export function TomoAIPanel({
                         ? "无法核实这条轮廓的来源、单位或原点。请普通导入 DXF 后重新选择。未建模。"
                         : "Cannot verify the contour source, units or origin. Import a DXF normally and reselect it. No model created.")
                         : (zh ? "无法验证轮廓或闭合挤出候选。未建模。" : "Could not verify the contour or a closed extrusion. No model created.")}
+                    {!!drawing.loopCount && <div>{zh
+                      ? `找到 ${drawing.loopCount} 个线段闭环候选。请选中目标的一条边或它的全部边；不会自动挑选。`
+                      : `${drawing.loopCount} closed line candidates. Select one edge or the complete boundary of the intended candidate. No automatic choice.`}</div>}
                   </div> : <>
-                    <div>{drawing.evidence.file} · {zh ? "解析记录" : "parsed record"} #{drawing.evidence.sourceRecord}
-                      {" · "}{drawing.evidence.entityId} · {drawing.evidence.layer}</div>
+                    <div>{drawing.evidence.file} · {zh ? "图层" : "layer"} {drawing.evidence.layer}</div>
+                    {drawing.evidence.lineRecords ? (
+                      <details>
+                        <summary>{zh ? "线段闭环来源" : "Line boundary sources"} ({drawing.evidence.lineRecords.length})</summary>
+                        {drawing.evidence.lineRecords.map(record=><div key={record.entityId}>
+                          {zh ? "解析记录" : "parsed record"} #{record.sourceRecord} · {record.entityId}
+                        </div>)}
+                      </details>
+                    ) : <div>{drawing.evidence.file} · {zh ? "解析记录" : "parsed record"} #{drawing.evidence.sourceRecord}
+                      {" · "}{drawing.evidence.entityId} · {drawing.evidence.layer}</div>}
                     <div>{drawing.evidence.metreScale} m/{zh ? "源单位" : "source unit"}
                       {" · "}{zh ? "DXF 声明" : "DXF declaration"} ({drawing.evidence.declaredUnit})</div>
                     <div>{zh ? "导入时减去的偏移" : "Offset subtracted at import"}: ({drawing.evidence.originOffsetMetres.join(", ")}) m</div>

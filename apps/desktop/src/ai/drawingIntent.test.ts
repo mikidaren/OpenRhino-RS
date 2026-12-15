@@ -1,5 +1,5 @@
 import { afterEach,expect,it,vi } from "vitest";
-import { drawingIntent } from "./drawingIntent";
+import { drawingIntent,usesLocalDrawingCandidate } from "./drawingIntent";
 import { changeTomoAiConfig,defaultTomoAiConfig,generateTomoAiPlan,planTomoAiLocal } from "./tomoAiEngine";
 
 afterEach(()=>vi.unstubAllGlobals());
@@ -37,4 +37,14 @@ it("does not seek approval or contact a configured provider for read or model-fr
   }
   expect(request).not.toHaveBeenCalled();
   expect(approve).not.toHaveBeenCalled();
+});
+
+it("does not replace an explicitly different drawing or building request with the selected DXF",()=>{
+  expect(usesLocalDrawingCandidate("给我按照图纸建模")).toBe(true);
+  expect(usesLocalDrawingCandidate("Model from the selected DXF contour")).toBe(true);
+  for(const prompt of ["Use this PDF to generate a tower","Read the attached floor plan and tell me the dimensions",
+    "根据附件A.dwg建模","按照图纸建模，生成三层办公楼","Reconstruct the model from this PDF"]){
+    expect(drawingIntent(prompt)).not.toBeNull();
+    expect(usesLocalDrawingCandidate(prompt)).toBe(false);
+  }
 });

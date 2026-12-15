@@ -2,7 +2,7 @@ import { captureCadDrawingBatch,prepareDrawingExtrusion,type CadDrawingBatch } f
 import { readBrandPreference } from "./core/brandStorage";
 import { tomoAiCommandPrompt } from "./ai/commandPrompt";
 import { namedLayerTarget, stageCurrentLayerMove } from "./app/rhino/currentLayerMove";
-import { drawingInputNotice,drawingIntent } from "./ai/drawingIntent";
+import { drawingInputNotice,usesLocalDrawingCandidate } from "./ai/drawingIntent";
 import { MAX_ELEVATION_MESHES } from "./ai/selectedElevation";
 import { setLayerMask, trimLayerOwners } from "./app/layerMasks";
 import { selectedRenderMeshes } from "./app/selectedRender";
@@ -11050,7 +11050,7 @@ export default function App() {
           const drawingNotice = drawingInputNotice(promptText, rhinoOptionsRef.current.appearance.language === "zh-CN");
           log(
             drawingNotice ? "info" : "result",
-            drawingNotice && drawingIntent(promptText)==="model" ? (rhinoOptionsRef.current.appearance.language==="zh-CN"
+            drawingNotice && usesLocalDrawingCandidate(promptText) ? (rhinoOptionsRef.current.appearance.language==="zh-CN"
               ? "TomoAI：已打开本地图纸候选面板，未提交任何操作。"
               : "TomoAI: local drawing candidate panel opened. No edit submitted.") : drawingNotice ?? (promptText
               ? `TomoAI: panel opened. Review the local plan before applying it.`
@@ -12496,16 +12496,15 @@ export default function App() {
         interactiveSessionRef.current || subObjectRef.current || nativeSubDSelectionRef.current.length ||
         chainRef.current || subDPostSelectRef.current || blueprintFocusRef.current || selectedLightIdRef.current ||
         selectedAnnotationIdRef.current || selectedClippingSectionIdRef.current) return null;
-    const blockedLayers=new Set(layersRef.current.filter(l=>l.layerHidden || l.layerLocked).map(l=>l.name));
+    const blockedLayers=new Set(layersRef.current.filter(l=>l.layerHidden || l.layerLocked).map(l=>l.name.toLowerCase()));
     const history=historyLinksRef.current;
     return {
       session:documentStore.session,revision:documentStore.revision,batch:aiCadBatch.current,curveIds,
       sceneCurves:sceneCurvesRef.current,
       unavailable:new Set([...hiddenCurveIdsRef.current,...lockedCurveIdsRef.current,
-        ...(curveIds.length===1 ? curveIds.filter(id=>groupsRef.current.some(g=>g.ids.includes(id)) ||
-          blockInstancesRef.current.some(b=>b.objectIds.includes(id)) ||
-          history.has(id) || [...history.values()].includes(id) ||
-          sceneCurvesRef.current.some(c=>c.id===id && (!c.layer || blockedLayers.has(c.layer)))) : [])]),
+        ...groupsRef.current.flatMap(g=>g.ids),...blockInstancesRef.current.flatMap(b=>b.objectIds),
+        ...history.keys(),...history.values(),
+        ...sceneCurvesRef.current.flatMap(c=>c.id && (!c.layer || blockedLayers.has(c.layer.toLowerCase())) ? [c.id] : [])]),
     };
   }, [documentStore,documentStore.revision,selectedCurveIds,selectedMeshIds,sceneCurves,layers,groups,
     hiddenCurveIds,lockedCurveIds,groupEditCtx,subObjectSelection,nativeSubDSelection,

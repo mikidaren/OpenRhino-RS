@@ -1,18 +1,24 @@
 // With a trusted local production/dev server:
 // NODE_PATH=/path/to/node_modules CAD_CHROMIUM=/usr/bin/chromium \
-//   node tools/cad-smoke/ai-cad-evidence.cjs http://127.0.0.1:5173/
+//   node tools/cad-smoke/ai-cad-evidence.cjs http://127.0.0.1:5173/ [lines]
 const assert = require("node:assert/strict");
 const {chromium} = require("playwright-core");
 
 const url=new URL(process.argv[2]);
 assert(url.protocol==="http:" && ["127.0.0.1","localhost","[::1]"].includes(url.hostname) &&
   !url.username && !url.password, "Use a trusted loopback TOMO3D server.");
-const file=Buffer.from([0,"SECTION",2,"HEADER",9,"$INSUNITS",70,4,0,"ENDSEC",0,"SECTION",2,"ENTITIES",
-  0,"LWPOLYLINE",5,"1A",8,"PROFILE_ONLY",90,4,70,1,10,0,20,0,10,6000,20,0,
+const mode=process.argv[3]??"polyline";
+assert(["polyline","lines"].includes(mode));
+const edge=(layer,x,y,u,v)=>[0,"LINE",8,layer,10,x,20,y,11,u,21,v];
+const ring=(layer,x,w,h)=>[...edge(layer,x,0,x+w,0),...edge(layer,x+w,0,x+w,h),
+  ...edge(layer,x+w,h,x,h),...edge(layer,x,h,x,0)];
+const profiles=mode==="lines"
+  ? [...ring("PROFILE_ONLY",0,6000,4000),...ring("OTHER_PROFILE",7000,500,500)]
+  : [0,"LWPOLYLINE",5,"1A",8,"PROFILE_ONLY",90,4,70,1,10,0,20,0,10,6000,20,0,
   10,6000,20,4000,10,0,20,4000,0,"LWPOLYLINE",5,"1B",8,"OTHER_PROFILE",90,4,70,1,
-  10,7000,20,0,10,7500,20,0,10,7500,20,500,10,7000,20,500,
-  0,"LINE",8,"WRONG_HEIGHT",10,8000,20,0,11,8000,21,3300,
-  0,"ENDSEC",0,"EOF",""].join("\n"));
+  10,7000,20,0,10,7500,20,0,10,7500,20,500,10,7000,20,500];
+const file=Buffer.from([0,"SECTION",2,"HEADER",9,"$INSUNITS",70,4,0,"ENDSEC",0,"SECTION",2,"ENTITIES",
+  ...profiles,...edge("WRONG_HEIGHT",8000,0,8000,3300),0,"ENDSEC",0,"EOF",""].join("\n"));
 const exactPrompt="给我按照图纸建模";
 
 async function verify(){
@@ -51,9 +57,9 @@ async function verify(){
       await ai.getByRole("button",{name:"Generate Plan",exact:true}).click();
     }
     async function ask(){await submit(exactPrompt);await evidence.waitFor();}
-    async function select(layer){
+    async function select(layer,count=1){
       await command("SelLayer Layer="+layer);
-      await rows.last().filter({hasText:new RegExp(layer+": 1 object","i")}).waitFor();
+      await rows.last().filter({hasText:new RegExp(layer+": "+count+" object","i")}).waitFor();
     }
     async function preview(){
       await evidence.getByRole("textbox",{name:"Extrusion height (unit required)"}).fill("3000 mm");
@@ -72,7 +78,7 @@ async function verify(){
     }
     await importDxf("local-evidence.dxf",file);
     const before=await save();
-    assert.equal(before.curves.length,3);
+    assert.equal(before.curves.length,mode==="lines" ? 9 : 3);
     assert.equal(before.meshes.length,0);
 
     await command("TomoAI");
@@ -82,10 +88,18 @@ async function verify(){
     assert.equal(await ai.getByRole("textbox",{name:"Command script (editable)",exact:true}).inputValue(),"");
     await ask();
     await evidence.getByText("Select just one closed DXF contour.",{exact:false}).waitFor();
+    if(mode==="lines") await evidence.getByText("2 closed line candidates.",{exact:false}).waitFor();
     assert.deepEqual(await save(),before,"ambiguity never creates geometry");
-    await select("PROFILE_ONLY");
+    await select("PROFILE_ONLY",mode==="lines" ? 4 : 1);
+    await submit("Use this PDF to generate a tower");
+    await ai.getByText("This planner cannot read drawings.",{exact:false}).waitFor();
+    assert.equal(await evidence.count(),0,"do not silently substitute selected DXF for a PDF");
     await ask();
-    assert.match(await evidence.innerText(),/local-evidence\.dxf · parsed record #1 · cad-crv-00001 · PROFILE_ONLY/);
+    if(mode==="lines"){
+      assert.match(await evidence.innerText(),/local-evidence\.dxf · layer PROFILE_ONLY/);
+      await evidence.getByText("Line boundary sources (4)",{exact:true}).click();
+      await evidence.getByText("parsed record #1 · cad-crv-00001",{exact:true}).waitFor();
+    } else assert.match(await evidence.innerText(),/local-evidence\.dxf · parsed record #1 · cad-crv-00001 · PROFILE_ONLY/);
     assert.match(await evidence.innerText(),/0\.001 m\/source unit.*Millimeters/s);
     assert.equal(await evidence.getByRole("button",{name:"Confirm extrusion",exact:true}).count(),0);
     assert.deepEqual(await save(),before,"no explicit height means no geometry");
@@ -96,7 +110,7 @@ async function verify(){
     await evidence.getByRole("button",{name:"Confirm extrusion",exact:true}).waitFor({state:"detached"});
     assert.deepEqual(await save(),before,"stale proof does not write");
 
-    await select("PROFILE_ONLY");
+    await select("PROFILE_ONLY",mode==="lines" ? 4 : 1);
     await ask();
     await preview();
     await evidence.getByRole("button",{name:"Confirm extrusion",exact:true}).click();
@@ -112,9 +126,10 @@ async function verify(){
     await command("Undo");
     await rows.last().filter({hasText:"reverted the last change"}).waitFor();
     assert.deepEqual(await save(),before,"one Undo restores the source-only project");
-    await select("PROFILE_ONLY");
+    await select("PROFILE_ONLY",mode==="lines" ? 4 : 1);
     await ask();
-    await evidence.getByText("Cannot verify the contour source",{exact:false}).waitFor();
+    await evidence.getByText(mode==="lines" ? "Select just one closed DXF contour." :
+      "Cannot verify the contour source",{exact:false}).waitFor();
     assert.deepEqual(await save(),before,"undo may not rebind a prior import proof");
     const unitless=Buffer.from(file.toString().replace("$INSUNITS\n70\n4","$INSUNITS\n70\n0"));
     await importDxf("local-unitless.dxf",unitless,true);
