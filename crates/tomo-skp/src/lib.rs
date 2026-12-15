@@ -129,11 +129,21 @@ pub struct SkpSkippedItem {
     pub reason: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SkpFormatFamily {
+    Classic,
+    Vff,
+    Unknown,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkpInspectSummary {
     pub version: String,
-    pub is_vff: bool,
+    /// None means the container could not be established; JSON null, not false.
+    pub is_vff: Option<bool>,
+    pub format_family: SkpFormatFamily,
     pub definition_count: usize,
     pub layer_count: usize,
     pub material_count: usize,
@@ -168,41 +178,84 @@ fn contains_utf16le(haystack: &[u8], needle: &str) -> bool {
         .any(|window| window == pattern.as_slice())
 }
 
-fn parse_version_from_header(bytes: &[u8]) -> Option<String> {
-    // Classic files store a UTF-16LE version token such as "SketchUp 2017".
-    if let Some(idx) = find_utf16le(bytes, "SketchUp ") {
-        let start = idx;
-        // Read up to ~40 UTF-16 code units after the token.
-        let mut units = Vec::new();
-        let mut i = start;
-        while i + 1 < bytes.len() && units.len() < 40 {
-            let u = u16::from_le_bytes([bytes[i], bytes[i + 1]]);
-            if u == 0 {
-                break;
-            }
-            units.push(u);
-            i += 2;
+/// Read the two length-delimited UTF-16LE header records used by both
+/// Classic and VFF. A version is a short, complete {major.minor.build}
+/// token, never a scan of the model payload.
+fn version_header_record(bytes: &[u8]) -> Option<(String, &[u8])> {
+    fn record(bytes: &[u8]) -> Option<(String, &[u8])> {
+        if !bytes.starts_with(&[0xff, 0xfe, 0xff]) {
+            return None;
         }
-        if let Some(s) = String::from_utf16(&units).ok() {
-            if s.len() >= 9 {
-                return Some(s);
-            }
+        let len = usize::from(*bytes.get(3)?);
+        // The model label and version token are short strings. Do not
+        // interpret extended-length records or unrelated payload as metadata.
+        if len == 0 || len == 0xff {
+            return None;
         }
+        let end = 4 + len * 2;
+        let units: Vec<u16> = bytes.get(4..end)?
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        Some((String::from_utf16(&units).ok()?, bytes.get(end..)?))
     }
-    None
-}
-
-fn find_utf16le(haystack: &[u8], needle: &str) -> Option<usize> {
-    let pattern: Vec<u8> = needle
-        .encode_utf16()
-        .flat_map(|u| u.to_le_bytes())
-        .collect();
-    if pattern.is_empty() || haystack.len() < pattern.len() {
+    let (label, rest) = record(bytes)?;
+    if label != "SketchUp Model" {
         return None;
     }
-    haystack
-        .windows(pattern.len())
-        .position(|window| window == pattern.as_slice())
+    let (version, remainder) = record(rest)?;
+    let body = version.strip_prefix('{')?.strip_suffix('}')?;
+    let parts: Vec<&str> = body.split('.').collect();
+    if parts.len() != 3 || parts.iter().any(|p| {
+        p.is_empty() || !p.bytes().all(|c| c.is_ascii_digit())
+    }) {
+        return None;
+    }
+    Some((version, remainder))
+}
+
+fn parse_version_from_header(bytes: &[u8]) -> Option<String> {
+    version_header_record(bytes).map(|(version, _)| version)
+}
+
+/// Classify only successfully decoded files whose bounded header and
+/// container agree. The VFF trailer follows the two UTF-16 records; the
+/// complete 13-byte trailer and ZIP local-header magic are required.
+fn format_family(bytes: &[u8], model: Option<&openskp::SkpModel>) -> SkpFormatFamily {
+    let Some(model) = model else { return SkpFormatFamily::Unknown; };
+    let Some((version, rest)) = version_header_record(bytes) else {
+        return SkpFormatFamily::Unknown;
+    };
+    if model.version != version {
+        return SkpFormatFamily::Unknown;
+    }
+    let major = version.trim_start_matches('{').split('.').next()
+        .and_then(|v| v.parse::<u32>().ok());
+    if rest.starts_with(b"VFF") {
+        if matches!(major, Some(n) if n >= 21)
+            && rest.starts_with(b"VFF\x08\x00\x01\x00")
+            && rest.get(13..17) == Some(b"PK\x03\x04")
+        {
+            SkpFormatFamily::Vff
+        } else {
+            SkpFormatFamily::Unknown
+        }
+    } else if matches!(major, Some(3..=20)) && openskp::internal::is_legacy(bytes) {
+        SkpFormatFamily::Classic
+    } else {
+        SkpFormatFamily::Unknown
+    }
+}
+
+/// Prefer the decoder's structured version when the header confirms it.
+/// A header-only inspection can still report a complete version record;
+/// an absent or untrustworthy token is not a format-family label.
+fn resolved_version(bytes: &[u8], decoded: Option<&str>) -> String {
+    match (parse_version_from_header(bytes), decoded) {
+        (Some(header), Some(version)) if header == version => version.to_owned(),
+        (Some(header), None) => header,
+        _ => "unknown".into(),
+    }
 }
 
 /// Return true when `bytes` looks like a SketchUp file (classic MFC or VFF).
@@ -304,21 +357,25 @@ pub fn inspect_skp_bytes(bytes: &[u8]) -> Result<SkpInspectSummary, SkpError> {
             "does not begin with a SketchUp MFC or VFF header".into(),
         ));
     }
-    let is_vff = bytes.starts_with(b"SketchUp") || bytes.starts_with(b"VFF");
-    let version = parse_version_from_header(bytes)
-        .unwrap_or_else(|| if is_vff { "SketchUp 2021+ (VFF)" } else { "SketchUp 3-2020" }.into());
+
 
     // Try to gather shallow counts from openskp; fall back to zero counts if
     // parsing fails (inspect must tolerate a truncated file).
+    let model = openskp::parse_skp(bytes, &openskp::observability::ParseOptions::default()).ok();
+    let version = resolved_version(bytes, model.as_ref().map(|m| m.version.as_str()));
+    let format_family = format_family(bytes, model.as_ref());
+    let is_vff = match format_family {
+        SkpFormatFamily::Vff => Some(true),
+        SkpFormatFamily::Classic => Some(false),
+        SkpFormatFamily::Unknown => None,
+    };
     let (definition_count, layer_count, material_count, page_count) =
-        match openskp::parse_skp(bytes, &openskp::observability::ParseOptions::default()) {
-            Ok(model) => model_counts(&model),
-            Err(_) => (0, 0, 0, 0),
-        };
+        model.as_ref().map(model_counts).unwrap_or((0, 0, 0, 0));
 
     Ok(SkpInspectSummary {
         version,
         is_vff,
+        format_family,
         definition_count,
         layer_count,
         material_count,
@@ -332,6 +389,52 @@ fn model_counts(model: &openskp::SkpModel) -> (usize, usize, usize, usize) {
     let material_count = model.materials.len();
     let page_count = model.pages.len();
     (definition_count, layer_count, material_count, page_count)
+}
+
+/// Filter source entity IDs before OpenSKP flattens placements. Shared
+/// definitions remain shared; pruning a placement never deletes its definition.
+/// Keep edges used by retained faces for triangulation, but never turn removed
+/// face boundaries into new loose drawing geometry.
+fn filter_source_visibility(raw: &mut openskp::internal::RawParsed, include_hidden_layers: bool) -> (usize, usize, usize) {
+    use openskp::internal::GeometryBuilder;
+    use std::collections::{BTreeMap, BTreeSet};
+    let hidden = &raw.layer_hidden;
+    let names = &raw.layer_id_to_name;
+    let masked = |id: openskp::EntityId| names.get(&id)
+        .and_then(|name| hidden.get(name)).copied().unwrap_or(false);
+    let masked_text = |layer: &str| {
+        layer.parse::<openskp::EntityId>().ok().map(&masked)
+            .unwrap_or_else(|| hidden.get(layer).copied().unwrap_or(false))
+    };
+    let mut counts = (0, 0, 0);
+    let mut filter = |b: &mut GeometryBuilder| {
+        let n = b.instances.len();
+        b.instances.retain(|i| !i.hidden && (include_hidden_layers || !masked_text(&i.layer)));
+        counts.0 += n - b.instances.len();
+        let used = |faces: &BTreeMap<_, openskp::internal::RawFace>| -> BTreeSet<_> {
+            faces.values().flat_map(|f| f.loops.iter().flatten().map(|e| e.edge_id)).collect()
+        };
+        let original_edges = used(&b.faces);
+        let n = b.faces.len();
+        b.faces.retain(|_, f| !f.hidden && (include_hidden_layers ||
+            !f.layer_id.map(&masked).unwrap_or_else(|| masked_text(&f.layer))));
+        counts.1 += n - b.faces.len();
+        b.face_order.retain(|id| b.faces.contains_key(id));
+        let retained_edges = used(&b.faces);
+        let n = b.edges.len();
+        b.edges.retain(|id, _| retained_edges.contains(id) ||
+            (!original_edges.contains(id) && b.edge_flags.get(id).copied().unwrap_or(0) & 1 == 0 &&
+             (include_hidden_layers || !b.edge_layers.get(id).copied().map(&masked).unwrap_or(false))));
+        counts.2 += n - b.edges.len();
+        b.edge_curves.retain(|id, _| b.edges.contains_key(id));
+        b.edge_layers.retain(|id, _| b.edges.contains_key(id));
+        b.edge_flags.retain(|id, _| b.edges.contains_key(id));
+    };
+    filter(&mut raw.root.builder);
+    for d in raw.definitions.values_mut() {
+        filter(&mut d.builder);
+    }
+    counts
 }
 
 /// Import a `.skp` file into TOMO3D scene payload.
@@ -352,7 +455,11 @@ pub fn import_skp_bytes(bytes: &[u8], opts: &SkpImportOptions) -> Result<SkpImpo
     let parse_opts = openskp::observability::ParseOptions::default();
     let model = openskp::parse_skp(bytes, &parse_opts)
         .map_err(|e| SkpError::InvalidSkp(format!("openskp parse failed: {e}")))?;
-    let scene = openskp::build_scene(bytes, &parse_opts)
+    let version = resolved_version(bytes, Some(&model.version));
+    let mut raw = openskp::internal::full_parse(bytes, &parse_opts)
+        .map_err(|e| SkpError::InvalidSkp(format!("openskp parse failed: {e}")))?;
+    let visibility = filter_source_visibility(&mut raw, opts.include_hidden_layers);
+    let scene = openskp::scene_build::build_scene_raw(raw, &parse_opts)
         .map_err(|e| SkpError::InvalidSkp(format!("openskp build_scene failed: {e}")))?;
 
     let mut layers = Vec::new();
@@ -372,6 +479,12 @@ pub fn import_skp_bytes(bytes: &[u8], opts: &SkpImportOptions) -> Result<SkpImpo
     let mut curves = Vec::new();
     let mut skipped: Vec<SkpSkippedItem> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
+    if visibility != (0, 0, 0) {
+        warnings.push(format!(
+            "source visibility: filtered {} placement records, {} face records and {} edge records (definition-local counts, not expanded geometry)",
+            visibility.0, visibility.1, visibility.2
+        ));
+    }
     let mut vertex_count: usize = 0;
     let mut triangle_count: usize = 0;
 
@@ -404,7 +517,17 @@ pub fn import_skp_bytes(bytes: &[u8], opts: &SkpImportOptions) -> Result<SkpImpo
             .map(|c| y_up_to_z_up([c[0] as f64, c[1] as f64, c[2] as f64]))
             .collect();
         assert_finite(&positions_m)?;
-        assert_precision(&positions_m)?;
+        // OpenSKP already baked positions to f32; widening does not restore
+        // detail. Reject the primitive if its world-space rounding bound
+        // exceeds the tolerance, before charging budget or emitting triangles.
+        if let Err(e) = assert_precision(&positions_m) {
+            let reason = e.to_string();
+            warnings.push(format!("SKP mesh {name}: {reason}"));
+            skipped.push(SkpSkippedItem {
+                kind: "precisionLoss".into(), name: name.into(), reason,
+            });
+            continue;
+        }
         vertex_count += positions_m.len();
         if vertex_count > opts.max_vertices {
             return Err(SkpError::BudgetExceeded(format!(
@@ -494,8 +617,25 @@ pub fn import_skp_bytes(bytes: &[u8], opts: &SkpImportOptions) -> Result<SkpImpo
     }
 
     for (idx, curve_set) in scene.curve_sets.iter().enumerate() {
+        // OpenSKP exposes the resolved curve tag even in its flattened scene.
+        // Exclude hidden tags before charging geometry budget or checking precision.
+        if !opts.include_hidden_layers
+            && scene.layer_hidden.get(&curve_set.layer).copied().unwrap_or(false)
+        {
+            continue;
+        }
+        let points_m: Vec<[f64; 3]> = curve_set.points_m.iter().map(|p| y_up_to_z_up(*p)).collect();
+        assert_finite(&points_m)?;
+        if let Err(e) = assert_precision(&points_m) {
+            let reason = e.to_string();
+            warnings.push(format!("SKP curve {}: {reason}", curve_set.name));
+            skipped.push(SkpSkippedItem {
+                kind: "precisionLoss".into(), name: curve_set.name.clone(), reason,
+            });
+            continue;
+        }
         vertex_count = vertex_count
-            .checked_add(curve_set.points_m.len())
+            .checked_add(points_m.len())
             .ok_or_else(|| SkpError::BudgetExceeded("vertex count overflow".into()))?;
         if vertex_count > opts.max_vertices {
             return Err(SkpError::BudgetExceeded(format!(
@@ -503,13 +643,10 @@ pub fn import_skp_bytes(bytes: &[u8], opts: &SkpImportOptions) -> Result<SkpImpo
                 vertex_count, opts.max_vertices
             )));
         }
-        let points_m: Vec<[f64; 3]> = curve_set.points_m.iter().map(|p| y_up_to_z_up(*p)).collect();
-        assert_finite(&points_m)?;
-        assert_precision(&points_m)?;
         curves.push(SkpCurveOut {
             id: format!("curve-{}", idx),
             name: format!("curve-{}", idx),
-            layer: String::new(),
+            layer: curve_set.layer.clone(),
             color: [0, 0, 0],
             points: points_m,
             closed: curve_set.closed,
@@ -1105,6 +1242,242 @@ mod tests {
     }
 
     #[test]
+    fn hidden_tag_curves_are_filtered_before_budget_and_keep_their_layer() {
+        let layers = vec![
+            SkpLayerInfo {
+                name: "VisibleLines".into(),
+                color: [1, 2, 3],
+                visible: true,
+            },
+            SkpLayerInfo {
+                name: "HiddenLines".into(),
+                color: [4, 5, 6],
+                visible: false,
+            },
+        ];
+        let visible = SkpCurveOut {
+            id: "visible".into(),
+            name: "Visible".into(),
+            layer: "VisibleLines".into(),
+            color: [1, 2, 3],
+            points: vec![[1.0, 2.0, 3.0], [2.0, 2.0, 3.0]],
+            closed: false,
+        };
+        let hidden = SkpCurveOut {
+            id: "hidden".into(),
+            name: "Hidden".into(),
+            layer: "HiddenLines".into(),
+            color: [4, 5, 6],
+            points: vec![[10.0, 20.0, 30.0], [11.0, 20.0, 30.0]],
+            closed: false,
+        };
+        let bytes = export_skp_bytes(
+            &[],
+            &[visible, hidden],
+            &layers,
+            &SkpExportOptions::default(),
+        )
+        .unwrap();
+        let scene = openskp::build_scene(
+            &bytes,
+            &openskp::observability::ParseOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(scene.layer_hidden.get("HiddenLines"), Some(&true));
+        assert_eq!(scene.curve_sets.len(), 2);
+        assert!(scene.curve_sets.iter().any(|c| c.layer == "HiddenLines"));
+
+        let imported = import_skp_bytes(&bytes, &SkpImportOptions::default()).unwrap();
+        assert!(imported.meshes.is_empty());
+        assert_eq!(imported.curves.len(), 1);
+        assert_eq!(imported.curves[0].layer, "VisibleLines");
+        assert!(imported.curves[0].points.iter().all(|p|
+            (1.0 - 1e-5..=2.0 + 1e-5).contains(&p[0])
+                && (p[1] - 2.0).abs() < 1e-5
+                && (p[2] - 3.0).abs() < 1e-5
+        ));
+        let budget = SkpImportOptions {
+            max_vertices: 2,
+            ..Default::default()
+        };
+        assert_eq!(import_skp_bytes(&bytes, &budget).unwrap().curves.len(), 1);
+
+        let include_hidden = SkpImportOptions {
+            include_hidden_layers: true,
+            ..Default::default()
+        };
+        let all = import_skp_bytes(&bytes, &include_hidden).unwrap();
+        assert_eq!(all.curves.len(), 2);
+        assert!(all.curves.iter().any(|c| c.layer == "HiddenLines"));
+    }
+
+    #[test]
+    fn native_visibility_ancestors_and_siblings() {
+        use openskp::{DefinitionOptions, FaceOptions, GroupOptions, InstanceOptions, PolylineOptions};
+        use openskp::create_vff::{create_vff, VffCreateOptions};
+        let mut b = create_vff(VffCreateOptions::default()).unwrap();
+        let visible = b.add_layer("Visible", None, false, &[]).unwrap() as i32;
+        let off = b.add_layer("Off", None, true, &[]).unwrap() as i32;
+        let mut leaf = b.add_component_definition("Leaf", &DefinitionOptions::default()).unwrap();
+        leaf.add_face(&[[0.,0.,0.],[10.,0.,0.],[0.,10.,0.]], &FaceOptions {
+            layer: Some(visible), ..Default::default()
+        }).unwrap();
+        leaf.add_polyline(&[[0.,0.,10.],[10.,0.,10.]], &PolylineOptions {
+            layer: Some(visible), ..Default::default()
+        }).unwrap();
+        let leaf = leaf.close().unwrap();
+        // Two parent groups share the same visible leaf definition. The tag
+        // belongs to the parent placement, not to its child or definition.
+        for (x, tag, hidden) in [(100., off, false), (200., visible, true), (300., visible, false)] {
+            let mut parent = b.add_group(&GroupOptions {
+                name: Some("Parent".into()), translation: [x,0.,0.],
+                layer: Some(tag), hidden, ..Default::default()
+            }).unwrap();
+            parent.add_instance(&leaf, &InstanceOptions {
+                name: Some("Child".into()), translation: [10.,20.,30.],
+                layer: Some(visible), ..Default::default()
+            }).unwrap();
+            parent.close().unwrap();
+        }
+        b.add_instance(&leaf, &InstanceOptions {
+            name: Some("Child".into()), translation: [400.,20.,30.],
+            layer: Some(visible), ..Default::default()
+        }).unwrap();
+        // Independent root loose edge on a closed tag and an actually hidden edge.
+        b.add_polyline(&[[500.,0.,0.],[510.,0.,0.]], &PolylineOptions {
+            layer: Some(off), ..Default::default()
+        }).unwrap();
+        b.add_polyline(&[[600.,0.,0.],[610.,0.,0.]], &PolylineOptions {
+            layer: Some(visible), hidden_edges: true, ..Default::default()
+        }).unwrap();
+        let bytes = b.to_bytes().unwrap();
+        let normal = import_skp_bytes(&bytes, &SkpImportOptions::default()).unwrap();
+        let all_tags = import_skp_bytes(&bytes, &SkpImportOptions {
+            include_hidden_layers: true, ..Default::default()
+        }).unwrap();
+        fn origins(scene: &SkpImportPayload) -> (Vec<i64>,Vec<i64>) {
+            let mut meshes: Vec<_> = scene.meshes.iter().map(|m| (m.positions.iter().map(|p|p[0]).fold(f64::INFINITY,f64::min)/0.0254).round() as i64).collect();
+            let mut curves: Vec<_> = scene.curves.iter().map(|c| (c.points.iter().map(|p|p[0]).fold(f64::INFINITY,f64::min)/0.0254).round() as i64).collect();
+            meshes.sort(); curves.sort(); (meshes,curves)
+        }
+        eprintln!("VISIBILITY default={:?} all_tags={:?}", origins(&normal), origins(&all_tags));
+        assert_eq!(origins(&normal), (vec![310,400], vec![310,400]));
+        assert_eq!(origins(&all_tags), (vec![110,310,400], vec![110,310,400,500]));
+        assert!(normal.meshes.iter().all(|m| m.layer=="Visible"));
+        assert!(normal.curves.iter().all(|c| c.layer=="Visible"));
+        for m in &normal.meshes {
+            assert!(m.positions.iter().all(|p| p[1]>=20.*0.0254-1e-6 && p[1]<=30.*0.0254+1e-6 && (p[2]-30.*0.0254).abs()<1e-6));
+        }
+        let vertices = normal.meshes.iter().map(|m|m.positions.len()).sum::<usize>() +
+            normal.curves.iter().map(|c|c.points.len()).sum::<usize>();
+        let triangles = normal.meshes.iter().map(|m|m.indices.len()/3).sum();
+        let budget = SkpImportOptions { max_vertices: vertices, max_triangles: triangles, ..Default::default() };
+        assert_eq!(origins(&import_skp_bytes(&bytes,&budget).unwrap()), origins(&normal));
+        assert!(normal.warnings.iter().any(|w|w.contains("visibility")));
+    }
+
+    // Fixtures are generated in memory from explicit inch coordinates.
+    #[test]
+    fn native_nested_mirror_world_geometry() {
+        use openskp::{DefinitionOptions, FaceOptions, InstanceOptions, PolylineOptions};
+        use openskp::create_vff::{create_vff, VffCreateOptions};
+        let mut b = create_vff(VffCreateOptions::default()).unwrap();
+        let mut leaf = b.add_component_definition("Leaf", &DefinitionOptions::default()).unwrap();
+        leaf.add_face(&[[0.,0.,0.],[10.,0.,0.],[0.,10.,10.]], &FaceOptions::default()).unwrap();
+        leaf.add_polyline(&[[0.,0.,20.],[10.,0.,20.]], &PolylineOptions::default()).unwrap();
+        let leaf = leaf.close().unwrap();
+        let mut parent = b.add_component_definition("Parent", &DefinitionOptions::default()).unwrap();
+        for (x, sx) in [(10.,-2.),(60.,2.)] {
+            parent.add_instance(&leaf, &InstanceOptions {
+                translation:[x,20.,5.], matrix3x3:Some([sx,0.,0.,0.,3.,0.,0.,0.,4.]),
+                ..Default::default()
+            }).unwrap();
+        }
+        let parent = parent.close().unwrap();
+        b.add_instance(&parent, &InstanceOptions {
+            translation:[100.,200.,30.], matrix3x3:Some([0.,-1.,0.,1.,0.,0.,0.,0.,1.]),
+            ..Default::default()
+        }).unwrap();
+        let scene = import_skp_bytes(&b.to_bytes().unwrap(), &SkpImportOptions::default()).unwrap();
+        let close = |a: [f64;3], b: [f64;3]| (0..3).all(|k| (a[k]-b[k]).abs()<2e-6);
+        let metres = |p:[f64;3]| p.map(|x|x*0.0254);
+        let expected = [
+            [[80.,210.,35.],[80.,190.,35.],[50.,210.,75.]],
+            [[80.,260.,35.],[80.,280.,35.],[50.,260.,75.]]
+        ];
+        assert_eq!(scene.meshes.len(),2);
+        assert_eq!(scene.curves.len(),2);
+        for (n,pts) in expected.iter().enumerate() {
+            let mesh = scene.meshes.iter().find(|m| pts.iter().all(|p|m.positions.iter().any(|q|close(*q,metres(*p))))).unwrap();
+            assert_eq!(mesh.indices.len(),3);
+            let p = mesh.positions[mesh.indices[0] as usize];
+            let q = mesh.positions[mesh.indices[1] as usize];
+            let r = mesh.positions[mesh.indices[2] as usize];
+            let u = [q[0]-p[0],q[1]-p[1],q[2]-p[2]];
+            let v = [r[0]-p[0],r[1]-p[1],r[2]-p[2]];
+            let c = [u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+            let len = c.iter().map(|x|x*x).sum::<f64>().sqrt();
+            assert!(close(c.map(|x|x/len),[0.8,0.,0.6]));
+            assert!(mesh.normals.iter().all(|p|close(*p,[0.8,0.,0.6])));
+            let ends = if n==0 {[[80.,210.,115.],[80.,190.,115.]]} else {[[80.,260.,115.],[80.,280.,115.]]};
+            assert!(scene.curves.iter().any(|c| ends.iter().all(|p|c.points.iter().any(|q|close(*q,metres(*p))))));
+            let bounds = |positions: &[[f64;3]]| -> [[f64;3];2] {
+                [std::array::from_fn(|i|positions.iter().map(|p|p[i]).fold(f64::INFINITY,f64::min)),
+                 std::array::from_fn(|i|positions.iter().map(|p|p[i]).fold(f64::NEG_INFINITY,f64::max))]
+            };
+            let actual=bounds(&mesh.positions);
+            let want=bounds(&pts.map(metres));
+            assert!(close(actual[0],want[0])&&close(actual[1],want[1]));
+            eprintln!("MIRROR instance={} bbox={:?} normal={:?}",n,actual,mesh.normals[0]);
+        }
+    }
+
+    #[test]
+    fn native_far_coordinates_reject_only_lossy_geometry() {
+        use openskp::{DefinitionOptions, FaceOptions, InstanceOptions, PolylineOptions};
+        use openskp::create_vff::{create_vff, VffCreateOptions};
+        let mut b = create_vff(VffCreateOptions::default()).unwrap();
+        let mut leaf = b.add_component_definition("Thin", &DefinitionOptions::default()).unwrap();
+        let a=0.125/0.0254;
+        leaf.add_face(&[[0.,0.,0.],[a,0.,0.],[0.,2.*a,0.]], &FaceOptions::default()).unwrap();
+        leaf.add_polyline(&[[0.,0.,a],[a,0.,a]], &PolylineOptions::default()).unwrap();
+        let leaf=leaf.close().unwrap();
+        b.add_instance(&leaf,&InstanceOptions::default()).unwrap();
+        b.add_instance(&leaf,&InstanceOptions {
+            translation:[40_000_000./0.0254,5_000_000./0.0254,0.], ..Default::default()
+        }).unwrap();
+        let bytes=b.to_bytes().unwrap();
+        let raw=openskp::build_scene(&bytes,&openskp::ParseOptions::default()).unwrap();
+        for prim in raw.glb_primitives.iter().filter(|p|!p.unpainted_back) {
+            let p:Vec<_>=prim.positions.chunks_exact(3).map(|p|[p[0] as f64,-(p[2] as f64),p[1] as f64]).collect();
+            let far=p.iter().any(|v|v[0]>1e7);
+            let x=if far {40_000_000.} else {0.};
+            let y=if far {5_000_000.} else {0.};
+            let expected=[[x,y,0.],[x+0.125,y,0.],[x,y+0.25,0.]];
+            let dist=|a:&[f64;3],b:&[f64;3]| (0..3).map(|k|(a[k]-b[k]).powi(2)).sum::<f64>().sqrt();
+            let max_error=expected.iter().map(|q|p.iter().map(|v|dist(v,q)).fold(f64::INFINITY,f64::min)).fold(0.,f64::max);
+            let span=p.iter().map(|v|v[0]).fold(f64::NEG_INFINITY,f64::max)-p.iter().map(|v|v[0]).fold(f64::INFINITY,f64::min);
+            eprintln!("PRECISION upstream far={} x_span={} edge_error={} max_point_error={}",far,span,(span-0.125).abs(),max_error);
+            if far { assert!(max_error>PRECISION_LIMIT_M); }
+            else { assert!(max_error<1e-6 && (span-0.125).abs()<1e-6); }
+        }
+        let result=import_skp_bytes(&bytes,&SkpImportOptions::default());
+        eprintln!("PRECISION import result={:?}",result.as_ref().map(|s|(s.meshes.len(),s.curves.len(),&s.skipped)).map_err(|e|e.to_string()));
+        let scene=result.unwrap();
+        assert_eq!(scene.meshes.len(),1);
+        assert_eq!(scene.curves.len(),1);
+        assert!(scene.meshes[0].positions.iter().all(|p|p[0].abs()<1.));
+        assert!(scene.curves[0].points.iter().all(|p|p[0].abs()<1.));
+        assert!(scene.skipped.iter().filter(|s|s.kind=="precisionLoss").count()>=2);
+        let budget=SkpImportOptions {
+            max_vertices:scene.meshes[0].positions.len()+scene.curves[0].points.len(),
+            max_triangles:scene.meshes[0].indices.len()/3, ..Default::default()
+        };
+        let again=import_skp_bytes(&bytes,&budget).unwrap();
+        assert_eq!((again.meshes.len(),again.curves.len()),(1,1));
+    }
+
+    #[test]
     fn t22_budget_overflow_rejected() {
         let opts = SkpImportOptions {
             max_vertices: 1,
@@ -1171,16 +1544,96 @@ mod tests {
     }
 
     #[test]
+    fn version_metadata_uses_structured_decoder_and_bounded_header() {
+        for format in [SkpExportFormat::Classic2017, SkpExportFormat::Vff2021] {
+            let bytes = export_skp_bytes(
+                &[cube_mesh()],
+                &[],
+                &test_layers(),
+                &SkpExportOptions { format, ..Default::default() },
+            ).unwrap();
+            let model = openskp::parse_skp(
+                &bytes, &openskp::observability::ParseOptions::default()
+            ).unwrap();
+            assert!(model.version.starts_with('{') && model.version.ends_with('}'));
+            let inspected = inspect_skp_bytes(&bytes).unwrap();
+            let imported = import_skp_bytes(&bytes, &SkpImportOptions::default()).unwrap();
+            assert_eq!(inspected.version, model.version);
+            assert_eq!(imported.version, model.version);
+            assert!(!imported.meshes.is_empty());
+        }
+
+        fn record(s: &str) -> Vec<u8> {
+            let mut bytes = vec![0xff, 0xfe, 0xff, s.encode_utf16().count() as u8];
+            bytes.extend(contains_utf16le_bytes(s));
+            bytes
+        }
+        let mut header = record("SketchUp Model");
+        let no_version = header.clone();
+        header.extend(record("{21.0.394}"));
+        let complete_header = header.clone();
+        header.extend([0x56, 0x46, 0x46, 0x08, 0x01, 0x01, 0x02, 0x03]);
+        assert_eq!(inspect_skp_bytes(&header).unwrap().version, "{21.0.394}");
+        assert_eq!(inspect_skp_bytes(&complete_header).unwrap().version, "{21.0.394}");
+        assert_eq!(inspect_skp_bytes(&complete_header[..complete_header.len()-2]).unwrap().version, "unknown");
+        assert_eq!(inspect_skp_bytes(&no_version).unwrap().version, "unknown");
+        let mut decoy = no_version;
+        decoy.extend([0x11, 0x22, 0x33, 0x44]);
+        decoy.extend(record("{99.0.0}"));
+        assert_eq!(inspect_skp_bytes(&decoy).unwrap().version, "unknown");
+        let mut malformed = record("SketchUp Model");
+        malformed.extend(record("{21.0.394}junk"));
+        assert_eq!(inspect_skp_bytes(&malformed).unwrap().version, "unknown");
+    }
+
+    #[test]
+    fn native_format_family_uses_container_evidence() {
+        let inspect = |b: &[u8]| serde_json::to_value(inspect_skp_bytes(b).unwrap()).unwrap();
+        let classic = export_skp_bytes(&[cube_mesh()], &[], &test_layers(),
+            &SkpExportOptions { format: SkpExportFormat::Classic2017, ..Default::default() }).unwrap();
+        let vff = export_skp_bytes(&[cube_mesh()], &[], &test_layers(),
+            &SkpExportOptions::default()).unwrap();
+        let v = inspect(&vff);
+        assert_eq!(v["isVff"], serde_json::json!(true));
+        assert_eq!(v["formatFamily"], "vff");
+        let c = inspect(&classic);
+        assert_eq!(c["isVff"], serde_json::json!(false));
+        assert_eq!(c["formatFamily"], "classic");
+        assert_ne!(v["version"], c["version"]);
+        // Byte API has no path or suffix. Even a synthetic wrong filename
+        // cannot influence the classification of the same bytes.
+        let mut conflict = vff.clone();
+        let marker = contains_utf16le_bytes("{25.");
+        let offset = conflict.windows(marker.len()).position(|w|w==marker).unwrap();
+        conflict[offset+2] = b'1';
+        conflict[offset+4] = b'7';
+        let unknown = |bytes: &[u8]| {
+            let value = inspect(bytes);
+            assert!(value["isVff"].is_null());
+            assert_eq!(value["formatFamily"], "unknown");
+        };
+        unknown(&conflict);
+        let marker = vff.windows(3).position(|w|w==b"VFF").unwrap();
+        unknown(&vff[..marker+5]);
+        unknown(&vff[..marker]);
+        unknown(&[0xff,0xfe,0xff,0x0e]);
+        unknown(b"SketchUp VFF file");
+        unknown(b"VFF\x00\x01");
+        assert!(inspect_skp_bytes(b"not an skp").is_err());
+    }
+
+    #[test]
     fn t24_version_defaults() {
         let s = SkpInspectSummary {
             version: "v".into(),
-            is_vff: true,
+            is_vff: Some(true),
+            format_family: SkpFormatFamily::Vff,
             definition_count: 0,
             layer_count: 0,
             material_count: 0,
             page_count: 0,
         };
-        assert!(s.is_vff);
+        assert_eq!(s.is_vff, Some(true));
     }
 
     #[test]
