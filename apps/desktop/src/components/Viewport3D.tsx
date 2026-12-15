@@ -1,3 +1,5 @@
+import { createCadReferenceRenderOwner, type CadReferenceRenderState } from "../viewport/cadReferenceRenderOwner";
+import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
 import { axisForKey, canLockAxis, worldAxisPoint, validAxisPreview, type WorldAxis, type SketchAxisLock } from "../viewport/sketchAxis";
 import { PointerOwner } from "../viewport/pointerOwner";
 import { installSketchPull, type SketchPullHost } from "../viewport/sketchPullInput";
@@ -226,6 +228,8 @@ export interface Viewport3DProps {
   result: EvaluationResult | null;
   // Exact authored array only in documents free of block, group, history and SubD owners.
   exactOrigins?: ReadonlyMap<string,[number,number,number]>;
+  /** Validated read-only assets; intentionally outside authored model records. */
+  cadLineReferences?: RetainedDxfAssets;
   standaloneScene?: readonly TriMeshData[];
   extraMeshes?: TriMeshData[];
   extraCurves?: CurveData[];
@@ -376,6 +380,7 @@ export default function Viewport3D({
   result,
   standaloneScene,
   exactOrigins,
+  cadLineReferences,
   extraMeshes = EMPTY,
   extraCurves = EMPTY,
   displayMode,
@@ -473,6 +478,18 @@ export default function Viewport3D({
   // Any React commit may change model materials, overlays, or camera/layout.
   useEffect(() => { quadFrames.invalidate(); });
   const sceneRef = useRef<THREE.Scene | null>(null);
+  const cadRenderOwnerRef = useRef<ReturnType<typeof createCadReferenceRenderOwner> | null>(null);
+  const [cadRenderState, setCadRenderState] = useState<CadReferenceRenderState>("empty");
+  const cadAssets = exactOrigins ? undefined : cadLineReferences;
+  const cadClipped = !!(clippingPlane?.enabled || clippingSections?.some(section=>section.enabled));
+  const cadRenderInputs = useRef({assets:cadAssets,clipped:cadClipped,authored:false,importBounds});
+  cadRenderInputs.current = {assets:cadAssets,clipped:cadClipped,importBounds,
+    authored:!!(extraMeshes.length || extraCurves.length || result?.meshes.length || result?.curves.length)};
+  const lastCadAssets = useRef<RetainedDxfAssets|undefined>(undefined);
+  const pendingCadFit = useRef<{assets:RetainedDxfAssets; reason:"first-reference"|"extents"}>();
+  const framedImportBounds = useRef<typeof importBounds>();
+  const cadFitsDone = useRef(new WeakSet<RetainedDxfAssets>());
+
   const referencePlanesRef = useRef<ReturnType<typeof createReferencePlanes> | null>(null);
   /* Q-10B: baked procedural Studio PMREM texture (disposed on unmount). */
   const studioEnvTextureRef = useRef<THREE.Texture | null>(null);
@@ -940,11 +957,42 @@ export default function Viewport3D({
   /* ---------------------------------------------------------------- */
   /* Fitting (ZoomExtents / ZoomSelected)                              */
   /* ---------------------------------------------------------------- */
-  function computeModelBox(): THREE.Box3 | null {
+  function computeModelBox(includeReferences=false): THREE.Box3 | null {
     const model = modelRef.current;
-    if (!model || model.children.length === 0) return null;
-    const box = new THREE.Box3().setFromObject(model);
+    const box = model?.children.length ? new THREE.Box3().setFromObject(model) : new THREE.Box3();
+    const cadBounds = includeReferences ? cadRenderOwnerRef.current?.bounds() : null;
+    if (cadBounds) box.union(cadBounds);
     return box.isEmpty() ? null : box;
+  }
+
+  function fitReadyCad() {
+    const current = cadRenderInputs.current;
+    const pending = pendingCadFit.current;
+    if (!current.assets || current.clipped || pending?.assets !== current.assets ||
+        !cadRenderOwnerRef.current?.bounds()) return;
+    // The same commit may also request a tighter import fit. Wait for that
+    // effect instead of reframing an already positioned reference-only view.
+    if (pending.reason === "first-reference" && current.importBounds &&
+        current.importBounds !== framedImportBounds.current) return;
+    pendingCadFit.current = undefined;
+    cadFitsDone.current.add(current.assets);
+    fitAllPanes(false);
+  }
+
+  function syncCadRenderOwner() {
+    const owner = cadRenderOwnerRef.current;
+    if (!owner) return;
+    const {assets,clipped,authored} = cadRenderInputs.current;
+    if (lastCadAssets.current !== assets) {
+      if (!assets?.length) pendingCadFit.current = undefined;
+      else if (!lastCadAssets.current?.length && !authored && !cadFitsDone.current.has(assets)) {
+        pendingCadFit.current = {assets, reason:"first-reference"};
+      } else if (pendingCadFit.current?.assets !== assets) pendingCadFit.current = undefined;
+      lastCadAssets.current = assets;
+    }
+    owner.setShown(!clipped);
+    owner.set(assets);
+    fitReadyCad();
   }
 
   function computeSelectedBox(): THREE.Box3 | null {
@@ -989,7 +1037,7 @@ export default function Viewport3D({
   }
 
   function fitAllPanes(usePresetDir: boolean) {
-    fitPanes(computeModelBox(), usePresetDir);
+    fitPanes(computeModelBox(true), usePresetDir);
   }
 
   function fitSelectedPanes() {
@@ -2530,6 +2578,18 @@ export default function Viewport3D({
     scene.background = new THREE.Color(0x191c22);
     sceneRef.current = scene;
     referencePlanesRef.current = createReferencePlanes(scene, quadFrames.invalidate);
+    const cadOwner = createCadReferenceRenderOwner(scene, state => {
+      setCadRenderState(state);
+      quadFrames.invalidate();
+      if (state === "ready") fitReadyCad();
+    });
+    cadRenderOwnerRef.current = cadOwner;
+    const cadContextLost = () => cadOwner.contextLost();
+    const cadContextRestored = () => cadOwner.contextRestored();
+    renderer.domElement.addEventListener("webglcontextlost",cadContextLost);
+    renderer.domElement.addEventListener("webglcontextrestored",cadContextRestored);
+    syncCadRenderOwner();
+
 
     /* Q-10B: procedural Studio PBR environment (PMREM-baked, no HDRI URLs).
        Graceful fallback: bake returns null when PMREM is unsupported. */
@@ -3000,6 +3060,12 @@ export default function Viewport3D({
         studioEnvTextureRef.current.dispose();
         studioEnvTextureRef.current = null;
       }
+      renderer.domElement.removeEventListener("webglcontextlost",cadContextLost);
+      renderer.domElement.removeEventListener("webglcontextrestored",cadContextRestored);
+      cadOwner.dispose();
+      cadRenderOwnerRef.current = null;
+      lastCadAssets.current = undefined;
+      pendingCadFit.current = undefined;
       referencePlanesRef.current?.dispose();
       referencePlanesRef.current = null;
       scene.traverse((obj) => {
@@ -4066,7 +4132,7 @@ export default function Viewport3D({
     setActivePanePreset(cameraPreset);
     const pane = panesRef.current.get(cameraPreset);
     if (pane) {
-      const box = computeModelBox();
+      const box = computeModelBox(true);
       if (box) fitPaneToBox(pane, box, true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -4089,9 +4155,19 @@ export default function Viewport3D({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusReference]);
 
+  useLayoutEffect(() => {
+    syncCadRenderOwner();
+    // Uses committed asset identity and clipping, never transient scene arrays.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cadAssets, cadClipped]);
+
   useEffect(() => {
     if (fitSignal > 0 && fitSignal !== prevFitSignalRef.current) {
       prevFitSignalRef.current = fitSignal;
+      if (cadAssets?.length && !cadClipped && cadRenderOwnerRef.current?.state() === "loading") {
+        pendingCadFit.current = {assets:cadAssets, reason:"extents"};
+        return;
+      }
       fitAllPanes(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -4101,6 +4177,12 @@ export default function Viewport3D({
     if (!importBounds) return;
     const { min, max } = importBounds;
     fitPanes(new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max)), false, "import");
+    framedImportBounds.current = importBounds;
+    const pending = pendingCadFit.current;
+    if (cadAssets && pending?.assets === cadAssets && pending.reason === "first-reference") {
+      pendingCadFit.current = undefined;
+      cadFitsDone.current.add(cadAssets);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [importBounds]);
 
@@ -5771,6 +5853,16 @@ export default function Viewport3D({
           </button>
         </div>
       )}
+
+      {!!cadLineReferences?.length && <div role="status" className="vp-chip"
+        style={{position:"absolute",bottom:36,left:12,zIndex:7,pointerEvents:"none"}}>
+        {exactOrigins ? (isZh ? "精确模型中不显示 CAD 参照" : "CAD reference unavailable in exact mode")
+          : cadClipped ? (isZh ? "剖切时隐藏只读 CAD 参照" : "Read-only CAD reference hidden while clipping")
+          : cadRenderState === "failed" ? (isZh ? "CAD 参照显示失败，数据仍保留" : "CAD reference could not be displayed; data retained")
+          : cadRenderState === "context-lost" ? (isZh ? "图形上下文已丢失，CAD 参照仍保留" : "Graphics context lost; CAD reference data retained")
+          : cadRenderState === "ready" ? (isZh ? "只读 CAD 参照" : "Read-only CAD reference")
+          : (isZh ? "正在准备只读 CAD 参照…" : "Preparing read-only CAD reference…")}
+      </div>}
 
       {wallCut && (cutHover || cutStatus) && <div className="vp-chip" style={{position:"absolute",top:56,left:12,zIndex:7,pointerEvents:"none"}}>
         {(() => {

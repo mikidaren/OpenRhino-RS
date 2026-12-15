@@ -1,15 +1,19 @@
 import type { DocSnapshot } from "./types";
+import type { RetainedDxfAssets } from "../cad/retainedDxfArchive";
 import { DocumentHistory } from "./documentHistory";
 import { clone } from "./sceneHelpers";
 
-type Scene = Readonly<Required<Pick<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves">>>;
+type Scene = Readonly<Required<Pick<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"|"cadLineReferences">>>;
 type Mode = "record" | "update" | "replace";
 type Frame<E> = {scene:Scene; extra:E};
+const NO_CAD_REFERENCES=Object.freeze([]) as unknown as RetainedDxfAssets;
 
 // Exact caches are owned together with their immutable registry. Ordinary
 // mesh tools still consume mutable arrays: detach those for history only.
 function detached(scene:Scene):Scene {
-  return scene.exactRegistry ? scene : Object.freeze(clone(scene));
+  if (scene.exactRegistry) return scene;
+  const {cadLineReferences,...ordinary}=scene;
+  return Object.freeze({...clone(ordinary),cadLineReferences});
 }
 
 function freezeCache(value:unknown) {
@@ -20,18 +24,21 @@ function freezeCache(value:unknown) {
 }
 
 function stage(before:Scene, patch:Partial<DocSnapshot>, mode:Mode):Scene | null {
-  const {exactRegistry,sceneMeshes,sceneCurves}=patch;
+  const {exactRegistry,sceneMeshes,sceneCurves,cadLineReferences}=patch;
   if (before.exactRegistry && exactRegistry===undefined &&
-      (sceneMeshes || sceneCurves || patch.deletedMeshIds || patch.subdCages || patch.blockInstances)) return null;
+      (sceneMeshes || sceneCurves || patch.deletedMeshIds || patch.subdCages || patch.blockInstances || cadLineReferences)) return null;
   if (mode==="replace" && (exactRegistry===undefined || !sceneMeshes || !sceneCurves))
     throw Error("Incomplete document replacement.");
-  if (exactRegistry===undefined && !sceneMeshes && !sceneCurves) return before;
+  if (exactRegistry===undefined && !sceneMeshes && !sceneCurves && !cadLineReferences) return before;
   if (exactRegistry!==undefined && !sceneMeshes) throw Error("Missing exact display meshes.");
   const next = Object.freeze({
     exactRegistry:exactRegistry===undefined ? before.exactRegistry : exactRegistry,
     sceneMeshes:sceneMeshes ?? before.sceneMeshes, sceneCurves:sceneCurves ?? before.sceneCurves,
+    cadLineReferences:cadLineReferences ?? (mode==="replace" ? NO_CAD_REFERENCES : before.cadLineReferences),
   });
+  if (!Object.isFrozen(next.cadLineReferences)) throw Error("Unverified retained CAD references.");
   if (next.exactRegistry) {
+    if (next.cadLineReferences.length) throw Error("Mixed exact and retained CAD document.");
     const ids=new Set<string>();
     if (next.sceneCurves.length || next.sceneMeshes.length!==next.exactRegistry.size)
       throw Error("Mixed or partial exact document.");
@@ -61,7 +68,7 @@ function stage(before:Scene, patch:Partial<DocSnapshot>, mode:Mode):Scene | null
 export class DocumentStore<E> {
   readonly #history=new DocumentHistory<Frame<E>>();
   readonly #listeners=new Set<()=>void>();
-  #scene:Scene=Object.freeze({exactRegistry:null,sceneMeshes:[],sceneCurves:[]});
+  #scene:Scene=Object.freeze({exactRegistry:null,sceneMeshes:[],sceneCurves:[],cadLineReferences:NO_CAD_REFERENCES});
 
   get session() { return this.#history.session; }
   get revision() { return this.#history.revision; }
@@ -123,5 +130,6 @@ function views(read:()=>Scene) {
     sceneMeshesRef:{get current(){return read().sceneMeshes;}},
     sceneCurvesRef:{get current(){return read().sceneCurves;}},
     exactRegistry:{get current(){return read().exactRegistry;}},
+    cadLineReferencesRef:{get current(){return read().cadLineReferences;}},
   };
 }

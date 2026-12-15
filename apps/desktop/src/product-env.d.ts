@@ -7,6 +7,7 @@ interface ImportMetaEnv {
   readonly VITE_WALL_CUT?: string;
   readonly BASE_URL: string;
   readonly VITE_COMMUNITY_DWG_LINES?: string;
+  readonly VITE_RETAINED_DXF_LINES?: string;
 }
 
 interface ImportMeta {

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Layers, Upload, CheckSquare, Square, AlertTriangle, Compass, X, FileCode2 } from "lucide-react";
 import { hatchNotice } from "../cad/hatchNotices";
 import type { CadImportOptions, CadParsedDocument, DwgHeaderInfo } from "../cad/tomoCad";
@@ -30,6 +30,9 @@ export interface CadImportModalProps {
   readProblem?: string;
   zh?: boolean;
   onConfirm: (options: CadImportOptions) => void;
+  onConfirmReadOnlyReferences?: (options: CadImportOptions) => void;
+  readOnlyReferenceProblem?: string;
+  readOnlyReferenceBusy?: boolean;
   onClose: () => void;
 }
 
@@ -148,13 +151,21 @@ export function CadImportModal({
   readProblem,
   zh = false,
   onConfirm,
+  onConfirmReadOnlyReferences,
+  readOnlyReferenceProblem,
+  readOnlyReferenceBusy = false,
   onClose,
 }: CadImportModalProps) {
   // ---- ALL hooks strictly above the `if (!open) return null` early return ----
 
   const [query, setQuery] = useState("");
   const [unitScale, setUnitScale] = useState("auto");
-  const [centerToOrigin, setCenterToOrigin] = useState(false);
+  const [shiftToOrigin, setCenterToOrigin] = useState(false);
+  const [requestReferences, setRequestReferences] = useState(false);
+  const offersReferences = !!onConfirmReadOnlyReferences && /\.dxf$/i.test(fileName)
+    && (parsedDoc?.entityBreakdown.INSERT ?? 0) > 0;
+  const useReferences = offersReferences && requestReferences;
+  const centerToOrigin = !useReferences && shiftToOrigin;
   const [showSkipped, setShowSkipped] = useState(false);
   const defaults = useMemo(() => (parsedDoc?.layers ?? []).filter(autoLayer).map(l => l.name), [parsedDoc]);
   const [selectedLayerNames, setSelectedLayerNames] = useState<string[]>(defaults);
@@ -163,11 +174,20 @@ export function CadImportModal({
   useEffect(() => {
     if (!open) return;
     setCenterToOrigin(false);
+    setRequestReferences(false);
     setSelectedLayerNames(defaults);
     setShowSkipped(false);
     setUnitScale("auto");
     setQuery("");
   }, [open, defaults]);
+
+  const busyCancel = useRef<HTMLButtonElement>(null);
+  const refusalAction = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open || !useReferences) return;
+    if (readOnlyReferenceBusy) busyCancel.current?.focus();
+    else if (readOnlyReferenceProblem) refusalAction.current?.focus();
+  }, [open, useReferences, readOnlyReferenceBusy, readOnlyReferenceProblem]);
 
   // Escape-to-close while the dialog is open.
   useEffect(() => {
@@ -298,10 +318,11 @@ export function CadImportModal({
   const largeCoordinates = !!parsedDoc && (unitScaleOverride === undefined
     ? parsedDoc.bounds.isGeoreferenced : largeCadCoordinates(parsedDoc.bounds, unitScaleOverride));
   const noModel = parsedDoc?.skippedPaperSpace && !parsedDoc.layers.some(layer => layer.entityCount > 0);
-  const cannotImport = needsUnit || selectionStats.selected === 0 || !!noModel;
+  const cannotImport = readOnlyReferenceBusy || needsUnit || selectionStats.selected === 0 || !!noModel;
   const handleConfirm = () => {
     if (cannotImport) return;
-    onConfirm({
+    const confirm = (useReferences ? onConfirmReadOnlyReferences : undefined) ?? onConfirm;
+    confirm({
       unitScaleOverride,
       centerToOrigin,
       includeLayers: selectedLayerNames,
@@ -461,11 +482,24 @@ export function CadImportModal({
               <input
                 type="checkbox"
                 checked={centerToOrigin}
+                disabled={useReferences}
                 onChange={(e) => setCenterToOrigin(e.target.checked)}
                 style={{ width: 15, height: 15, accentColor: "#5b8cff", cursor: "pointer" }}
               />
               <span>{isZh ? "移动几何至原点（含标高）" : "Move geometry to origin (including Z)"}</span>
             </label>
+            {offersReferences && (
+              <label style={{ display: "flex", alignItems: "flex-start", gap: 7, fontSize: 12, color: "#c6d0dc" }}>
+                <input type="checkbox" checked={useReferences} disabled={readOnlyReferenceBusy}
+                  onChange={(event) => setRequestReferences(event.currentTarget.checked)} />
+                <span>
+                  <strong>{isZh ? "以只读参照导入块（试用）" : "Import blocks as read-only references (pilot)"}</strong>
+                  <br />{isZh
+                    ? "保留原图坐标。受支持的非块图元仍可编辑。关闭此选项可按常规导入。"
+                    : "Keeps source coordinates. Supported non-block entities remain editable. Uncheck for regular import."}
+                </span>
+              </label>
+            )}
             {span && (
               <span role="status" style={{ color: "#b6d6ff", fontSize: 12, fontVariantNumeric: "tabular-nums" }}>
                 {isZh ? "原图 XY 坐标跨度（全部图层）" : "Source XY span (all layers)"} ≈ {span}
@@ -637,6 +671,20 @@ export function CadImportModal({
             })}
           </div>
 
+          {readOnlyReferenceBusy && (
+            <p role="status" style={{ margin: "12px 20px 0", color: "#b6d6ff" }}>
+              {isZh ? "正在检查只读块。可取消并关闭。" : "Checking read-only blocks. You can cancel and close."}
+            </p>
+          )}
+          {!readOnlyReferenceBusy && useReferences && readOnlyReferenceProblem && (
+            <div role="alert" style={{ margin: "12px 20px 0", color: "#f0c675", fontSize: 13, lineHeight: 1.5 }}>
+              <div>{isZh ? "无法按只读参照导入，本次没有写入模型。" : "Read-only reference import was refused. Nothing was added to the model."}</div>
+              <div>{readOnlyReferenceProblem}</div>
+              <button type="button" ref={refusalAction} style={batchButtonStyle} onClick={() => setRequestReferences(false)}>
+                {isZh ? "改用常规导入" : "Switch to regular import"}
+              </button>
+            </div>
+          )}
           {conversionProblem && (
             <p role="alert" style={{ margin: "12px 20px 0", color: "#f0c675", fontSize: 13, lineHeight: 1.5 }}>
               {conversionProblem}
@@ -670,6 +718,7 @@ export function CadImportModal({
             <div style={{ display: "flex", gap: 9 }}>
               <button
                 type="button"
+                ref={busyCancel}
                 onClick={onClose}
                 style={{ ...batchButtonStyle, padding: "8px 16px", fontSize: 13 }}
               >

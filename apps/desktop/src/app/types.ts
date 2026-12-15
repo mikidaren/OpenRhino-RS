@@ -31,6 +31,7 @@ export interface LayerState {
 }
 
 export interface DocSnapshot {
+  cadLineReferences?: import("../cad/retainedDxfArchive").RetainedDxfAssets;
   exactRegistry?: import("./rhino/exactDocument").ExactDocumentRegistry | null;
   groups?: import("../core/projectIO").OpenRhinoObjectGroup[];
   blocks?: import("../core/projectIO").OpenRhinoBlockDef[];
