@@ -2,7 +2,7 @@ import type { SubObjectSelection, TriMeshData } from "../../types/blueprint";
 import { hasClosedTriangleShell } from "../meshVolumeGate";
 import { crossPt, dotPt, scalePt, subPt, toVec3, type Pt } from "./math";
 import { extrudeCurveMesh } from "./meshBuilders";
-import { PLANE_EPS, projectPlanarRing } from "./planarRing";
+import { PLANE_EPS, projectPlanarRing, simple } from "./planarRing";
 import { triangleMetrics } from "./triangleMetrics";
 import { rectangularCorners } from "./rectangleSurface";
 
@@ -70,7 +70,7 @@ function patchRim(mesh: TriMeshData, face?: SubObjectSelection | null) {
   }
   if (face && (!(dotPt(face.normal,plane.z) >= 1-1e-8) || !(Math.abs(face.area-area) <= area*1e-7)))
     throw Error("Select the complete current face again.");
-  return { points:rim.map(i=>toVec3(vertices[i])), normal:plane.z, area };
+  return { points:rim.map(i=>toVec3(vertices[i])), normal:plane.z, area, projected:plane.points };
 }
 
 /** Offer the height prompt only for a source the same extrusion can use.
@@ -96,7 +96,14 @@ export function extrudePlanarSurface(
   source: TriMeshData, height: number, direction?: readonly [number,number,number], face?: SubObjectSelection | null,
 ): TriMeshData {
   if (!Number.isFinite(height) || !height) throw Error("Enter a nonzero finite height.");
-  const {points,normal,area} = patchRim(source,face);
+  return extrudeCertifiedPlanarSurface(source,height,direction,patchRim(source,face));
+}
+
+function extrudeCertifiedPlanarSurface(
+  source:TriMeshData,height:number,direction:readonly [number,number,number]|undefined,patch:ReturnType<typeof patchRim>,
+):TriMeshData {
+  if (!Number.isFinite(height) || !height) throw Error("Enter a nonzero finite height.");
+  const {points,normal,area}=patch;
   const axis = direction ?? normal;
   const length = Math.hypot(...axis);
   if (!(length > 0 && Number.isFinite(length))) throw Error("Enter a nonzero direction.");
@@ -130,5 +137,30 @@ export function prepareRectangularSurfacePull(source: TriMeshData, face: SubObje
   return (height: number): TriMeshData => {
     const {positions,indices,normals,edges} = extrudePlanarSurface(source,height,undefined,face);
     return {...source,positions,indices,normals,edges};
+  };
+}
+
+
+/** SketchUp-style P on one complete open standalone mesh. Source/command
+ * ownership (hidden, lock, links, current pick) stays with the editor host.
+ * Authoring provenance, vertex order and triangulation style are irrelevant.
+ * Holes and partial patches are still unsupported. */
+export function prepareStandaloneSimplePlanarSurfacePull(source:TriMeshData,face:SubObjectSelection) {
+  const count=(source.indices.length || source.positions.length)/3;
+  if (!source.id || source.id!==face.meshId || face.kind!=="face" || face.controlComponent ||
+      source.bakeSource || source.vertexColors || source.heatmapMeta ||
+      !Number.isInteger(count) || count<1 || count>4096 || face.triangleIndices.length!==count ||
+      new Set(face.triangleIndices).size!==count || face.triangleIndices.some(i=>!Number.isInteger(i)||i<0||i>=count) ||
+      source.positions.some(p=>!p.every(v=>Number.isFinite(Math.fround(v))))) return;
+  let patch:ReturnType<typeof patchRim>;
+  try { patch=patchRim(source,face); }
+  catch { return; }
+  // P resamples interactive previews; keep quadratic cap certification bounded.
+  if (!(patch.area>0 && Number.isFinite(patch.area)) || patch.projected.length>256 || !simple(patch.projected)) return;
+  return (height:number):TriMeshData=>{
+    const {positions,normals,indices,edges}=extrudeCertifiedPlanarSurface(source,height,undefined,patch);
+    if (positions.some(p=>!p.every(v=>Number.isFinite(Math.fround(v)))))
+      throw Error("Height exceeds the supported mesh coordinate range.");
+    return {...source,positions,normals,indices,edges};
   };
 }

@@ -2,7 +2,7 @@ import type { LayerState } from "../types";
 import type { SubObjectSelection, TriMeshData } from "../../types/blueprint";
 import { preparePushPull } from "../../rhino/arch";
 import { preparePencilSurfacePull } from "../../core/geometry/pencilSurface";
-import { prepareRectangularSurfacePull } from "../../core/geometry/extrudePlanarSurface";
+import { prepareRectangularSurfacePull, prepareStandaloneSimplePlanarSurfacePull } from "../../core/geometry/extrudePlanarSurface";
 
 interface Scene {
   meshes: readonly TriMeshData[];
@@ -32,13 +32,16 @@ type Candidate =
  * tokens: scene edits replace meshes and Undo resets the component selection. */
 export function beginPushPull(source: TriMeshData, face: SubObjectSelection, extrude: boolean,
   current: () => boolean = () => true, sketchOpenFace = false) {
+  const indexCount=source.indices.length || (sketchOpenFace ? source.positions.length : 0);
   if (face.kind !== "face" || face.controlComponent || source.id !== face.meshId ||
       !face.triangleIndices.length || face.triangleIndices.some(i =>
-        !Number.isInteger(i) || i < 0 || i * 3 + 2 >= source.indices.length)) {
+        !Number.isInteger(i) || i < 0 || i * 3 + 2 >= indexCount)) {
     throw new Error("Select one current mesh face.");
   }
   const openFace = sketchOpenFace && extrude
-    ? prepareRectangularSurfacePull(source,face) ?? preparePencilSurfacePull(source,face) : undefined;
+    ? prepareRectangularSurfacePull(source,face) ?? preparePencilSurfacePull(source,face) ??
+      prepareStandaloneSimplePlanarSurfacePull(source,face)
+    : undefined;
   const plan = openFace ? {verified:true,evaluate:openFace} : preparePushPull(source, face, extrude);
   let latest: Candidate | undefined;
   let closed = false;
