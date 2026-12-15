@@ -81,11 +81,15 @@ import {
   buildCurveSegments,
   buildSnapCandidates,
   computeInteractivePoint as computeInteractivePointCore, pointerOrtho, commandDrawingFrame,
-  findOsnapHit as findOsnapHitCore,
+  findOsnapHit as findOsnapHitCore,OSNAP_ORDER,osnapFilterEnabled,
   paneRectForLayout,
   projectToContainer,
 } from "../viewport/osnap";
 import { pickFacePlane } from "../viewport/pickFacePlane";
+import { createPackedCadBrowserTransport } from "../viewport/packedCadBrowserTransport";
+import { PackedCadSnapLifecycle,PREPARING_PACKED_CAD_SNAP,type PackedCadSnapScope } from "../viewport/packedCadSnapLifecycle";
+import type { PackedViewportCadLease } from "../viewport/packedCadViewportProof";
+import type { PackedSnapLease } from "../viewport/packedEndMidSnap";
 import type { PaneRect, SnapCandidate, SnapSegment } from "../viewport/osnap";
 import {
   applyGumballDeltaToOriginals,
@@ -234,6 +238,7 @@ export interface Viewport3DProps {
   sketchPull?: SketchPullHost;
   bindSketchPullViewport?: (start: (() => void) | null) => void;
   documentRevision?: number;
+  readPackedDxfProofLease?:()=>PackedViewportCadLease|null;
   axisLock: MutableRefObject<SketchAxisLock | null>;
   wallCut?: import("../app/rhino/wallCut").WallCut;
   result: EvaluationResult | null;
@@ -368,6 +373,7 @@ interface DownInfo {
   marquee: boolean;
   domOnlyMarquee?: true;
   interactive: boolean;
+  packedProofAtDown?:PackedSnapLease;
   facePlane?: InteractiveSessionState["facePlane"];
   startedOnGrip?: boolean;
   pickedMeshDistance?: number;
@@ -436,6 +442,7 @@ export default function Viewport3D({
   sketchPull,
   bindSketchPullViewport,
   documentRevision,
+  readPackedDxfProofLease,
   axisLock,
   wallCut,
   interactiveSession = null,
@@ -554,6 +561,29 @@ export default function Viewport3D({
   /* Q-9B: dedicated SmartTrack overlay group (survives preview rebuilds). */
   const smartTrackGroupRef = useRef<THREE.Group | null>(null);
   const snapCandidatesRef = useRef<SnapCandidate[]>([]);
+  const packedProofHeld=useRef<PackedCadSnapLifecycle|null>(null);
+  const packedProofRead=useRef(readPackedDxfProofLease);
+  packedProofRead.current=readPackedDxfProofLease;
+  const packedProofLegacy=useRef<PackedSnapLease|null>(null);
+  const [packedProofStatus,setPackedProofStatus]=useState<"preparing"|"ready"|null>(null);
+  const packedProofBoundary=!!readPackedDxfProofLease&&interactionProfile==="rhino"&&viewportLayout==="single"&&
+    cameraPreset==="top"&&!clippingPlane?.enabled&&!clippingSections?.some(section=>section.enabled)&&!focusReference&&
+    !result?.curves?.length&&!result?.meshes?.length&&!extraMeshes.length&&!lockedCurveIds.length&&
+    (!interactiveSession||(interactiveSession.commandName==="Line"&&interactiveSession.pickConstraint.kind==="cplane"&&
+      !interactiveSession.facePlane&&!interactiveSession.rectanglePlane&&!interactiveSession.componentTransform&&
+      !interactiveSession.chamferPick&&!interactiveSession.filletPick&&interactiveSession.options.__selecting!=="Yes"));
+  const packedProofKinds=packedProofBoundary?
+    OSNAP_ORDER.filter(kind=>osnapFilterEnabled(aids.osnapFilters,kind)).join(","):"";
+  const packedProofSupports=packedProofBoundary&&!!packedProofKinds&&
+    packedProofKinds.split(",").every(kind=>kind==="End"||kind==="Mid")&&!aids.gridSnap&&
+    !osnapFilterEnabled(aids.osnapFilters,"Grid");
+  const packedProofScope=useRef<PackedCadSnapScope>({enabled:false,rhino:true,layout:"single",preset:"top",
+    knownUnclipped:true,osnapEnabled:true,filterKinds:[]});
+  packedProofScope.current={enabled:packedProofSupports,rhino:interactionProfile==="rhino",layout:viewportLayout,
+    preset:cameraPreset,knownUnclipped:packedProofBoundary,osnapEnabled:aids.osnap,
+    filterKinds:packedProofKinds?packedProofKinds.split(","):[]};
+  const packedProofDocument=readPackedDxfProofLease?.()?.session;
+  useEffect(()=>()=>{packedProofHeld.current?.close();packedProofHeld.current=null;},[]);
   const snapSegmentsRef = useRef<SnapSegment[]>([]);
   const subObjectGroupRef = useRef<THREE.Group | null>(null);
   const pushPullPreviewRef = useRef<THREE.Group | null>(null);
@@ -1850,6 +1880,7 @@ export default function Viewport3D({
     preset: CameraPreset,
     shiftKey: boolean,
     capturePencilEdge = false,
+    commitPackedPick = false,
   ): InteractivePoint | null {
     const session = sessionRef.current;
     if (session?.facePlane) {
@@ -1920,7 +1951,7 @@ export default function Viewport3D({
     const referenceFixedCoordinate = tracePlaneRef.current === preset && axis !== null && Math.abs(n[axis]) > 0.999999
       ? cp.origin[axis] : undefined;
     // In Pencil mode Shift holds an acquired inference, not Rhino temporary Ortho.
-    const core = computeInteractivePointCore(clientX, clientY, preset, pencil ? false : shiftKey, {
+    const context = {
       referenceFixedCoordinate, cplane: cp,
       session: sessionRef.current,
       panes: panesRef.current,
@@ -1930,8 +1961,24 @@ export default function Viewport3D({
       canvasWrapEl: canvasWrapRef.current,
       ndcForClient,
       findOsnapHit: capturePencilEdge && interactionProfileRef.current === "sketchup" && session?.commandName === "Line"
-        ? (x,y,pane)=>findOsnapHit(x,y,pane,undefined,true) : findOsnapHit,
-    });
+        ? (x:number,y:number,pane:CameraPreset)=>findOsnapHit(x,y,pane,undefined,true) : findOsnapHit,
+    };
+    let core:ReturnType<typeof computeInteractivePointCore>;
+    const packedLease=packedProofRead.current?.();
+    const packedScope=packedProofScope.current;
+    if(packedLease&&packedScope.enabled&&packedScope.osnapEnabled&&preset==="top"&&
+        layoutRef.current==="single"&&interactionProfileRef.current==="rhino"&&!pencilReferenceClipped()&&
+        tracePlaneRef.current===undefined&&session?.commandName==="Line"){
+      const route=packedProofHeld.current?.route(packedScope);
+      if(!route||route.route==="blocked")core=null;
+      else if(route.route==="packed"){
+        const proof=route.receiver.query(packedLease,context,clientX,clientY,preset,shiftKey);
+        // An indexed miss is proven; pending/expired snapshots are not
+        // allowed to turn into an ordinary free CPlane click.
+        core=proof.state!=="ready" ? null : commitPackedPick&&proof.evidence.raw
+          ? route.receiver.authorize(proof.evidence,packedLease,session) : proof.evidence.landed;
+      }else core=computeInteractivePointCore(clientX,clientY,preset,pencil?false:shiftKey,context);
+    }else core=computeInteractivePointCore(clientX,clientY,preset,pencil?false:shiftKey,context);
     if (!core) {
       smartTrackWinRef.current = null;
       setSmartTrackHud(null);
@@ -3707,18 +3754,71 @@ export default function Viewport3D({
     return draftingLayer.replace(scene, viewportAnnotations, viewportSelectedAnnotationId, options?.units);
   }, [viewportAnnotations, viewportSelectedAnnotationId, draftingLayer, options?.units]);
 
-  /* Osnap candidates: rebuilt whenever the scene geometry changes. */
+  /* Osnap candidates: ordinary scenes still use the original synchronous effect. */
   useEffect(() => {
-    const meshes: TriMeshData[] = [...(result?.meshes ?? []), ...extraMeshes];
-    const curves: CurveData[] = [...(result?.curves ?? []), ...extraCurves];
-    snapCandidatesRef.current = buildSnapCandidates(
-      meshes,
-      curves,
-      new Set(hiddenMeshIds),
-      new Set(hiddenCurveIds),
-    );
-    snapSegmentsRef.current = buildCurveSegments(curves, new Set(hiddenCurveIds));
-  }, [result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds]);
+    const lease=packedProofRead.current?.()??null;
+    const sameLegacy=(active:PackedSnapLease)=>{
+      const old=packedProofLegacy.current;
+      return !!old&&old.session===active.session&&old.geometryRevision===active.geometryRevision&&
+        old.visibility===active.visibility&&old.visibilityRevision===active.visibilityRevision;
+    };
+    const buildLegacy=()=>{
+      const meshes: TriMeshData[] = [...(result?.meshes ?? []), ...extraMeshes];
+      const curves: CurveData[] = [...(result?.curves ?? []), ...extraCurves];
+      snapCandidatesRef.current = buildSnapCandidates(
+        meshes,curves,new Set(hiddenMeshIds),new Set(hiddenCurveIds),
+      );
+      snapSegmentsRef.current = buildCurveSegments(curves,new Set(hiddenCurveIds));
+      packedProofLegacy.current=lease&&lease.visibility===hiddenCurveIds&&lease.curves===extraCurves?lease:null;
+    };
+    if(!lease||!packedProofSupports||lease.visibility!==hiddenCurveIds||lease.curves!==extraCurves){
+      if(packedProofHeld.current){
+        // A new document drops authority immediately; an old eligible
+        // document/view can retain a ready cache without being queried here.
+        if(!lease){packedProofHeld.current.close();packedProofHeld.current=null;}
+        else packedProofHeld.current.route({...packedProofScope.current,enabled:false});
+        setPackedProofStatus(null);
+      }
+      buildLegacy();
+      return;
+    }
+    const owner=packedProofHeld.current??(packedProofHeld.current=new PackedCadSnapLifecycle(
+      ()=>packedProofRead.current?.()??null,sameLegacy,createPackedCadBrowserTransport(),
+    ));
+    // Preparing a geometry index is independent of whether F3 is temporarily off.
+    // Pointer evaluation, unlike this schedule, always respects the real Osnap toggle.
+    const scope={...packedProofScope.current,osnapEnabled:true};
+    const stage=owner.start(scope,{lease,curves:extraCurves,hiddenIds:new Set(hiddenCurveIds),editableLinesOnly:true});
+    let timer:number|undefined;
+    const drive=()=>{
+      const live=packedProofRead.current?.();
+      const route=owner.route(scope);
+      // A pending timer can run between the project mutation and React's
+      // effect cleanup. Neither old geometry nor its UI may be republished.
+      if(!live||live.session!==lease.session||live.geometryRevision!==lease.geometryRevision||
+          live.visibility!==lease.visibility||live.visibilityRevision!==lease.visibilityRevision){
+        setPackedProofStatus(null);
+        return;
+      }
+      if(route.route==="packed"){
+        setPackedProofStatus("ready");
+        return;
+      }
+      if(route.route==="blocked"&&route.requestMatchingLegacy){
+        buildLegacy();setPackedProofStatus(null);return;
+      }
+      if(route.route==="blocked")setPackedProofStatus("preparing");
+      else setPackedProofStatus(null);
+      const next=owner.step(512,2);
+      if(next.stage==="legacy"&&route.route==="legacy"){setPackedProofStatus(null);return;}
+      timer=window.setTimeout(drive,4);
+    };
+    if(stage==="legacy"||stage==="stale"){
+      if(!sameLegacy(lease))buildLegacy();
+      setPackedProofStatus(null);
+    }else drive();
+    return ()=>{if(timer!==undefined)window.clearTimeout(timer);};
+  }, [result, extraMeshes, extraCurves, hiddenMeshIds, hiddenCurveIds,packedProofDocument,packedProofSupports,packedProofKinds]);
 
   /* Live ClippingPlane: push axis/position/flip onto every model material
      and show/hide the translucent cyan section gizmo (never clipped).
@@ -4754,6 +4854,7 @@ export default function Viewport3D({
           !ctrlShiftSub,
         marquee: false,
         interactive: interactiveAtDown,
+        packedProofAtDown:packedProofScope.current.enabled ? packedProofRead.current?.()??undefined : undefined,
         facePlane: sessionRef.current?.facePlane,
         startedOnGrip,
         pickedMeshDistance: downPick?.meshDistance,
@@ -5141,6 +5242,12 @@ export default function Viewport3D({
       if (down.interactive) {
         /* Interactive LMB click: snapped 3D point pick (no marquee / object select). */
         if (dist < 5) {
+          if(down.packedProofAtDown){
+            const old=down.packedProofAtDown,live=packedProofRead.current?.();
+            if(!live||old.session!==live.session||old.geometryRevision!==live.geometryRevision||
+                old.visibility!==live.visibility||old.visibilityRevision!==live.visibilityRevision||
+                down.sessionAtDown!==sessionRef.current)return;
+          }
           if (sessionRef.current?.chamferPick || sessionRef.current?.filletPick) {
             // A construction-plane snap cannot identify the retained ray of a crossing line.
             const hit = pickMeshAndCurveAt(e.clientX,e.clientY,down.pane);
@@ -5159,7 +5266,7 @@ export default function Viewport3D({
           if (surfacePick && down.sessionAtDown !== sessionRef.current) return;
           const pencilClick = down.interactionProfile === "sketchup" && sessionRef.current?.commandName === "Line";
           const canReusePick = !surfacePick && !rectanglePlane && !axisLock.current && !down.facePlane &&
-            !pencilClick &&
+            !pencilClick && !packedProofScope.current.enabled &&
             cachedPick !== null &&
             cachedPick.cplane === cplaneRef.current &&
             cachedPick.pane === down.pane &&
@@ -5170,7 +5277,7 @@ export default function Viewport3D({
           const computed =
             canReusePick && cachedPick
               ? { point: cachedPick.point, snap: cachedPick.snap }
-              : computeInteractivePoint(e.clientX, e.clientY, down.pane, e.shiftKey, pencilClick);
+              : computeInteractivePoint(e.clientX, e.clientY, down.pane, e.shiftKey, pencilClick,true);
           const rimLookup=sketchPullRef.current?.rectangleRim;
           if(pencilClick && rimLookup && !axisLock.current && !e.shiftKey && down.pane==="perspective" &&
              layoutRef.current==="single" && !pencilReferenceClipped() && aidsRef.current.osnap) {
@@ -6061,6 +6168,14 @@ export default function Viewport3D({
               background: "#fff",
             }}
           />
+        </div>
+      )}
+
+      {packedProofStatus && packedProofSupports && aids.osnap && (
+        <div className="vp-chip" role="status" data-packed-dxf-snap={packedProofStatus}
+          style={{position:"absolute",left:12,top:58,zIndex:9,pointerEvents:"none"}}>
+          {packedProofStatus==="preparing" ? (language==="zh-CN"?PREPARING_PACKED_CAD_SNAP.zh:PREPARING_PACKED_CAD_SNAP.en)
+            : (language==="zh-CN"?"对象捕捉已就绪":"Object snaps ready")}
         </div>
       )}
 

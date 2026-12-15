@@ -58,7 +58,7 @@ export function prepareSnapPointIndex(candidates: readonly SnapCandidate[]) {
 
 /** Rectangular aperture in clip space, clipped to the active pane. The
  * caller still projects leaf points and checks the exact circular aperture. */
-function aperturePlanes(camera: Camera, pane: PaneRect, x: number, y: number, radius: number): HalfSpace[] {
+export function aperturePlanes(camera: Camera, pane: PaneRect, x: number, y: number, radius: number): HalfSpace[] {
   const left = Math.max(-1,2 * (x - radius - pane.left) / pane.width - 1);
   const right = Math.min(1,2 * (x + radius - pane.left) / pane.width - 1);
   const top = Math.min(1,1 - 2 * (y - radius - pane.top) / pane.height);
@@ -102,4 +102,26 @@ export function visitSnapPointAperture(
     }
   };
   query(root);
+}
+
+/**
+ * Private opt-in worker boundary. Takes ownership of this worker-only index:
+ * once emitted for transfer the old order must not be reused in its WeakMap.
+ */
+export function takePackedSnapIndex(candidates:readonly SnapCandidate[]){
+  const index=indexes.get(candidates);
+  if(!index)return null;
+  indexes.delete(candidates);
+  const queue=[index.root],ids=new Map<Node,number>([[index.root,0]]);
+  for(let i=0;i<queue.length;i++)for(const child of queue[i].children??[]){
+    ids.set(child,queue.length);queue.push(child);
+  }
+  const bounds=new Float64Array(queue.length*6),links=new Uint32Array(queue.length*4);
+  for(let i=0;i<queue.length;i++){
+    const node=queue[i],b=i*6,k=i*4, kids=node.children;
+    bounds.set(node.min,b);bounds.set(node.max,b+3);
+    links[k]=node.from;links[k+1]=node.to;
+    links[k+2]=kids?ids.get(kids[0])!:0xffffffff;links[k+3]=kids?ids.get(kids[1])!:0xffffffff;
+  }
+  return {bounds,links,order:index.order};
 }

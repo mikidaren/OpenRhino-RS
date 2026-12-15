@@ -1,3 +1,4 @@
+import { createPackedViewportCadLeases, packedCadProofImport } from "./viewport/packedCadViewportProof";
 import { captureCadDrawingBatch,prepareDrawingExtrusion,type CadDrawingBatch } from "./app/aiDrawingEvidence";
 import { readBrandPreference } from "./core/brandStorage";
 import { tomoAiCommandPrompt } from "./ai/commandPrompt";
@@ -768,6 +769,9 @@ export default function App() {
 
   type LegacySnapshot = Omit<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"> & { lastCreatedIds: string[] };
   const [documentStore] = useState(() => new DocumentStore<LegacySnapshot>());
+  const packedDxfProofSession=useRef<object|null>(null);
+  const packedDxfProofLease=useMemo(createPackedViewportCadLeases,[]);
+  const packedDxfProofEnabled=import.meta.env.VITE_EXPERIMENTAL_PACKED_TOP_DXF_SNAPS==="1";
   const {sceneMeshes, sceneCurves, cadLineReferences, exactRegistry:renderRegistry} =
     useSyncExternalStore(documentStore.subscribe, documentStore.getSnapshot);
   const {sceneMeshesRef, sceneCurvesRef, exactRegistry} = documentStore.refs;
@@ -4670,6 +4674,9 @@ export default function App() {
       // An exact document can reject the entire append. Only publish extra
       // state when the same transaction installed the fresh selection.
       if (selectedMeshIdsRef.current !== arrival.selectedMeshIds) return;
+      if(packedDxfProofEnabled)packedDxfProofSession.current=!retain&&!calibrationDraft&&!cadImportModalState.pilot&&
+          packedCadProofImport(cadImportModalState.fileName,parsedDoc.entityBreakdown,res)
+        ? documentStore.session : null;
       // Pass the original options, not the calibrated transform or witness:
       // an undeclared DXF still enters the ordinary AI "unverified" branch.
       aiCadBatch.current = !retain && !cadImportModalState.pilot
@@ -4711,7 +4718,7 @@ export default function App() {
           : `ImportCAD: ${partial}imported ${res.stats.curves} curves, ${res.stats.meshes} meshes, ${res.stats.annotations} annotations across ${res.stats.layers} CAD layers. SelLast: ${pickCount} selectable meshes/curves.`,
       );
     },
-    [allMeshesNow, cadImportModalState, closeCadImport, commit, documentStore, finishImport, log, retainedDxfEnabled],
+    [allMeshesNow, cadImportModalState, closeCadImport, commit, documentStore, finishImport, log, packedDxfProofEnabled, retainedDxfEnabled],
   );
 
   const handleExportCad = useCallback(
@@ -14360,6 +14367,11 @@ export default function App() {
               sketchPull={sketchPull}
               bindSketchPullViewport={bindSketchPullViewport}
               documentRevision={documentStore.revision}
+              readPackedDxfProofLease={packedDxfProofEnabled&&packedDxfProofSession.current===documentStore.session ? ()=>{
+                const live=documentStore.session;
+                if(packedDxfProofSession.current!==live)return null;
+                return packedDxfProofLease(live,sceneCurvesRef.current,hiddenCurveIdsRef.current);
+              }:undefined}
               axisLock={sketchAxisLock}
               result={result}
               exactOrigins={previewOrigins ?? renderRegistry?.origins}
