@@ -26,6 +26,12 @@ async function run(){
     const page=await context.newPage();
     const errors=[];
     page.on("pageerror",e=>errors.push(e.message));
+    const confirmationMessages=[];
+    page.on("dialog",dialog=>{
+      confirmationMessages.push(dialog.message());
+      if(dialog.type()==="confirm" && /Replace the current project/.test(dialog.message())) void dialog.accept();
+      else void dialog.dismiss();
+    });
     page.setDefaultTimeout(Number(process.env.CAD_TIMEOUT_MS||40000));
     await page.goto(url.href,{waitUntil:"domcontentloaded"});
     const input=page.locator(".command-bar__input");
@@ -44,7 +50,9 @@ async function run(){
       // While the importer is modal a real Save control still exists in the
       // background. Activate its handler directly to inspect a saved snapshot
       // before confirming; this does not bypass the import/write path.
-      const [dl]=await Promise.all([page.waitForEvent("download"),saveButton.evaluate(button=>button.click())]);
+      const pending=await modal.isVisible();
+      const [dl]=await Promise.all([page.waitForEvent("download"),
+        pending ? saveButton.evaluate(button=>button.click()) : saveButton.click()]);
       const parts=[];for await(const part of await dl.createReadStream()) parts.push(part);
       const {savedAt,...result}=JSON.parse(Buffer.concat(parts).toString("utf8"));
       return result;
@@ -91,6 +99,7 @@ async function run(){
       assert(await final.isEnabled());
     }
     await command("Box 1 1 1");
+    await rows.filter({hasText:/Created Box on layer/}).last().waitFor();
     const base=await save();
     assert.equal(base.meshes.length,1);
     assert.equal(base.curves.length,0);
@@ -113,10 +122,13 @@ async function run(){
     assert.deepEqual(await save(),base,"selecting another DXF does not write");
 
     await draft(450);
-    const generic=page.getByLabel("Import CAD file, TOMO3D project, or Grasshopper .gh/.ghx file",{exact:true});
+    await page.setViewportSize({width:1070,height:900});
+    const generic=page.getByLabel("Open TOMO3D project",{exact:true});
     await generic.setInputFiles({name:"reopen.tomo3d.json",mimeType:"application/json",
       buffer:Buffer.from(JSON.stringify({...base,savedAt:new Date(0).toISOString()}))});
-    await rows.filter({hasText:"Opened project"}).last().waitFor();
+    await rows.filter({hasText:"Opened project"}).last().waitFor({state:"attached"}).catch(async error=>{
+      throw Error(`${error.message}\nRecent workbench log: ${(await rows.allTextContents()).slice(-8).join(" | ")}`);
+    });
     await modal.waitFor({state:"hidden"});
     const reopened=await save();
     assert.deepEqual(reopened.meshes,base.meshes);
@@ -131,6 +143,8 @@ async function run(){
     await adopt.click();
     await final.click();
     await modal.waitFor({state:"hidden"});
+    await rows.filter({hasText:"Calibration: raw span 6000 = known 6 m at 0.001 m/raw unit"}).last().waitFor({state:"attached"});
+    await page.setViewportSize({width:1070,height:900});
     const imported=await save();
     assert.deepEqual(imported.meshes,reopened.meshes,"calibration must not scale existing geometry");
     assert.equal(imported.curves.length,1);
@@ -138,7 +152,6 @@ async function run(){
     assert.deepEqual(imported.curves[0].points,[{x:1,y:2,z:.5},{x:7,y:2,z:.5}],"single 6 m line at scaled source coordinates, not centered");
     assert(!JSON.stringify(imported).includes("Verified synthetic reference"),"evidence reference was not persisted");
 
-    await page.setViewportSize({width:1070,height:900});
     await command("TomoAI");
     const ai=page.getByRole("dialog",{name:"TOMO AI · Design Copilot"});
     await ai.getByRole("textbox",{name:"Natural-language plan prompt"}).fill("给我按照图纸建模");
@@ -158,6 +171,7 @@ async function run(){
     assert(await final.isDisabled(),"skipped source entities cannot silently turn a mixed drawing into a calibration pilot");
     await modal.getByRole("button",{name:"Cancel",exact:true}).click();
     assert.deepEqual(await save(),reopened);
+    assert.equal(confirmationMessages.length,1,"only the synthetic project reopen may prompt");
     assert.deepEqual(errors,[]);
     assert.deepEqual(external,[]);
     console.log("PASS real CAD import: draft-only adoption, Cancel/same-name file/Open invalidation, 7 CSS px at two widths with DPR 2, single 6 m calibrated LINE, 1 m Box preserved, no AI authority, one Undo, XLINE refusal, zero outbound requests");
