@@ -123,6 +123,8 @@ const RhinoLayerPanel = lazy(() =>
 const PluginManagerModal = lazy(() => import("./components/PluginManagerModal"));
 /* Wave C-1I: native AutoCAD DXF/DWG import dialog (own lazy chunk). */
 const CadImportModal = lazy(() => import("./components/CadImportModal"));
+import { retainedImportBounds } from "./cad/retainedImportBounds";
+import { retainedExportNotice } from "./cad/retainedExportNotice";
 import { finishRetainedChooser } from "./cad/retainedChooserState";
 import { importArrival, type ImportBounds } from "./cad/importArrival";
 import { mixedGroupPick } from "./rhino/mixedGroupPick";
@@ -728,7 +730,7 @@ export default function App() {
 
   type LegacySnapshot = Omit<DocSnapshot,"exactRegistry"|"sceneMeshes"|"sceneCurves"> & { lastCreatedIds: string[] };
   const [documentStore] = useState(() => new DocumentStore<LegacySnapshot>());
-  const {sceneMeshes, sceneCurves, exactRegistry:renderRegistry} =
+  const {sceneMeshes, sceneCurves, cadLineReferences, exactRegistry:renderRegistry} =
     useSyncExternalStore(documentStore.subscribe, documentStore.getSnapshot);
   const {sceneMeshesRef, sceneCurvesRef, exactRegistry} = documentStore.refs;
   const [annotations, setAnnotations] = useState<DraftingAnnotation[]>([]);
@@ -2964,7 +2966,7 @@ export default function App() {
   const handleCapturedImage = useCallback(
     (dataUrl: string) => {
       if (documentStore.getSnapshot().cadLineReferences.length) {
-        log("error", "Use Save to preserve read-only DXF references; PNG capture is not supported for them in this build.");
+        log("error", retainedExportNotice(rhinoOptionsRef.current.appearance.language === "zh-CN"));
         return;
       }
       try {
@@ -3839,7 +3841,7 @@ export default function App() {
       sheetView: import("./core/geometry/cadIoR6").SheetView = "top",
     ) => {
       if (documentStore.getSnapshot().cadLineReferences.length) {
-        log("error", "Use Save to preserve read-only DXF references; this export cannot include them.");
+        log("error", retainedExportNotice(rhinoOptionsRef.current.appearance.language === "zh-CN"));
         return;
       }
       // The STEP toolbar calls this directly, bypassing command dispatch.
@@ -4208,8 +4210,15 @@ export default function App() {
       let assets: NonNullable<OpenRhinoProjectFile["cadLineReferences"]> | undefined;
       let retainedBounds: ReturnType<typeof importArrival>["bounds"]=null;
       const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+      const restart=zh ? "工程已改变。重新选择 DXF 文件以继续。" : "The project changed. Reopen the DXF to continue.";
+      let paperRecords=0;
       if (retain) {
-        if (!retainedDxfEnabled || !retainedSource?.current() || exactRegistry.current) return;
+        if (!retainedDxfEnabled || !retainedSource) return;
+        if (!retainedSource.current() || exactRegistry.current) {
+          setCadImportModalState(prev=>prev?.retainedSource===retainedSource ? {...prev,retainedProblem:restart} : prev);
+          log("info",restart);
+          return;
+        }
         const claim={};
         retainedCadClaim.current=claim;
         const current=()=>retainedCadClaim.current===claim && retainedSource.current() && !exactRegistry.current;
@@ -4226,6 +4235,7 @@ export default function App() {
             id:"dxfref-"+crypto.randomUUID(),name:retainedSource.file.name,reference:stage.reference,
           }]);
           retainedBounds=stage.bounds;
+          paperRecords=stage.report.paperRecords;
           converted=stage.editable;
           if (!current()) return;
         } catch(error) {
@@ -4242,10 +4252,7 @@ export default function App() {
         } finally {
           const expired=!retainedSource.current() || !!exactRegistry.current;
           if (retainedCadClaim.current===claim) retainedCadClaim.current=null;
-          const restart=expired ? zh
-            ? "工程已改变。重新选择 DXF 文件以继续。"
-            : "The project changed. Reopen the DXF to continue." : undefined;
-          setCadImportModalState(prev=>finishRetainedChooser(prev,retainedSource,restart));
+          setCadImportModalState(prev=>finishRetainedChooser(prev,retainedSource,expired ? restart : undefined));
         }
       } else try {
         converted=convert(parsedDoc, options);
@@ -4298,9 +4305,11 @@ export default function App() {
       annotationsRef.current = nextAnnotations;
       setAnnotations(nextAnnotations);
       closeCadImport();
-      finishImport(retainedBounds ? {...arrival,bounds:retainedBounds} : arrival);
+      finishImport({...arrival,bounds:retainedImportBounds(retainedBounds,arrival.bounds)});
       if (assets) {
         const count=assets[assets.length-1]?.reference.placements.length ?? 0;
+        if (paperRecords) log("info",zh ? `DXF 引用：已跳过 ${paperRecords} 条布局空间记录。`
+          : `DXF reference: skipped ${paperRecords} paper-space records.`);
         log("info",zh
           ? `DXF 引用：已保留 ${count} 个只读块参照，原坐标不变。SelLast 仅选择可编辑对象。`
           : `DXF reference: retained ${count} read-only block placements at source coordinates. SelLast selects editable objects only.`);
@@ -4328,7 +4337,7 @@ export default function App() {
   const handleExportCad = useCallback(
     async (selectedOnly = false, currentLayerOnly = false) => {
       if (documentStore.getSnapshot().cadLineReferences.length) {
-        log("error", "Use Save to preserve read-only DXF references; this export cannot include them.");
+        log("error", retainedExportNotice(rhinoOptionsRef.current.appearance.language === "zh-CN"));
         return;
       }
       const issue = dxfExportIssue(!!exactRegistry.current);
@@ -4517,7 +4526,7 @@ export default function App() {
   const handleExportSkp = useCallback(
     async (opts?: { format?: "vff" | "2017"; selectedOnly?: boolean; tessellateExact?: boolean }) => {
       if (documentStore.getSnapshot().cadLineReferences.length) {
-        log("error", "Use Save to preserve read-only DXF references; this export cannot include them.");
+        log("error", retainedExportNotice(rhinoOptionsRef.current.appearance.language === "zh-CN"));
         return;
       }
       const hasExactBrep = !!exactRegistry.current;
@@ -11437,7 +11446,7 @@ export default function App() {
          current Blueprint graph as Grasshopper .ghx XML (lazy ghExport). */
       if (projectToken === "exportghx") {
         if (documentStore.getSnapshot().cadLineReferences.length) {
-          log("error","Use Save to preserve read-only DXF references; a Grasshopper export cannot include them.");
+          log("error",retainedExportNotice(rhinoOptionsRef.current.appearance.language === "zh-CN"));
           return;
         }
         log("command", text);
@@ -13394,6 +13403,7 @@ export default function App() {
             {matchUI.panel}
             <Suspense fallback={<div style={{ flex: 1, minHeight: 0, display: "grid", placeItems: "center", color: "var(--text-2)" }}>Loading viewport…</div>}>
             <Viewport3D
+              cadLineReferences={retainedDxfReady ? cadLineReferences : undefined}
               interactionProfile={interactionProfile}
               sketchPull={sketchPull}
               documentRevision={documentStore.revision}
