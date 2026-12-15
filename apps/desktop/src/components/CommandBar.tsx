@@ -200,18 +200,16 @@ export default function CommandBar({
     prevPromptRef.current = activePrompt;
   }, [activePrompt]);
 
-  // A fresh 3D interactive session (new object identity with a new command
-  // name) also starts from a clean line; step changes keep typed text.
-  useEffect(() => {
+  // A draft belongs to its 3D picker, including one finished by a
+  // viewport click or Esc. Do not carry it into the next idle command.
+  useLayoutEffect(() => {
     const prev = prevInteractiveRef.current;
-    if (
-      interactiveSession &&
-      (!prev || prev.commandName !== interactiveSession.commandName)
-    ) {
+    if (prev?.commandName !== interactiveSession?.commandName) {
       setValue("");
       setHighlight(-1);
       setDismissed(false);
       setHistoryIndex(null);
+      historyDraftRef.current = "";
     }
     prevInteractiveRef.current = interactiveSession ?? null;
   }, [interactiveSession]);

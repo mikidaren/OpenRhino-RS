@@ -788,7 +788,15 @@ export default function App() {
   const [enabledPluginCount, setEnabledPluginCount] = useState<number | undefined>(undefined);
 
   const [logs, setLogs] = useState<CommandLogEntry[]>([]);
-  const [activePrompt, setActivePrompt] = useState<ActivePromptState | null>(null);
+  const [activePrompt, setActivePrompt] = useState<(ActivePromptState & {
+    surfaceDrawing?: {
+      session: InteractiveSessionState;
+      rim: Pt[];
+      height(point: Pt): number;
+      current(): boolean;
+      pick(point: Pt): void;
+    };
+  }) | null>(null);
   const pendingPushPull = useRef<object|null>(null);
   const [lastCommand, setLastCommand] = useState<string | null>(null);
   const [focusRequest, setFocusRequest] = useState<{ seq: number; seedText?: string } | undefined>(undefined);
@@ -5555,13 +5563,35 @@ export default function App() {
         const stillRequested = () => current() && coldIntent.current === intent && lastNonEnterCommandRef.current === parsed &&
           (!pendingSurface || (!pendingSurface.cancelled && pendingSurface.session === documentStore.session));
         try {
-          const { extrudePlanarSurface, validatePlanarExtrusionSource } = await import("./core/geometry/extrudePlanarSurface");
+          const { extrudePlanarSurface, planarExtrusionDrawing } = await import("./core/geometry/extrudePlanarSurface");
           if (!stillRequested()) return;
           if (!args) {
-            validatePlanarExtrusionSource(source, face);
-            const prompt = zh ? "ExtrudeSrf：输入沿法线的有符号高度，如 2m 或 Height=-150mm；可指定 Direction=x,y,z。Esc 取消。" : spec.prompt;
-            setActivePrompt({ spec: { ...spec, prompt }, values: {}, isCurrent: current });
-            log("info", prompt);
+            const {rim,axis,basePoint}=planarExtrusionDrawing(source,face);
+            const prompt=zh ? "ExtrudeSrf：单击选取沿法线的距离，或输入有符号高度（如 2m）；也可输入 Height=2m Direction=x,y,z。Esc 取消。"
+              : "ExtrudeSrf: click a distance along the normal, or enter a signed height (e.g. 2m); optional Height=2m Direction=x,y,z. Esc cancels.";
+            const session: InteractiveSessionState={commandName:name,stepIndex:0,prompt,options:{},pickedPoints:[],
+              pickConstraint:{kind:"surface-distance",basePoint,axis},canFinishWithEnter:false,selectedTargetIds:[id]};
+            const height=(point:Pt)=>point.reduce((sum,x,i)=>sum+(x-basePoint[i]!)*axis[i]!,0);
+            let ended=false;
+            const visualCurrent=()=>!ended&&current();
+            const pick=(point:Pt)=>{
+              if(!visualCurrent())return;
+              const amount=height(point);
+              if(!Number.isFinite(amount)||Math.abs(amount)<1e-7)return;
+              try {
+                const solid=extrudePlanarSurface(source,amount,undefined,face);
+                ended=true;
+                setActivePrompt(null);
+                clearCommandFace();
+                finishCreatedMesh(solid,name);
+              } catch(error) {
+                log("error", "ExtrudeSrf: "+(error instanceof Error?error.message:String(error)));
+              }
+            };
+            hoverPointRef.current=basePoint;setHoverPoint(basePoint);
+            setActivePrompt({spec:{...spec,prompt},values:{},isCurrent:current,
+              surfaceDrawing:{session,rim,height,current:visualCurrent,pick}});
+            log("info",prompt);
             return;
           }
           const solid = extrudePlanarSurface(source, args.height, args.direction, face);
@@ -13303,14 +13333,24 @@ export default function App() {
       sceneCurves,sceneMeshes,layers,groups,blockInstancesRef.current,result,lockedMeshIds,hiddenMeshIds,lockedCurveIds,hiddenCurveIds,documentStore.revision,documentStore.marker]);
 
   /* Live rubber-band preview for the active interactive session. */
-  const viewportSession = exactDrawing?.session ?? interactiveSession;
-  const interactivePreview = useMemo(
-    () =>
-      viewportSession
-        ? computeInteractivePreview(viewportSession, hoverPoint, allMeshesRender, sceneCurves)
-        : null,
-    [viewportSession, hoverPoint, allMeshesRender, sceneCurves],
-  );
+  const rawSurfaceDrawing=activePrompt?.surfaceDrawing;
+  const surfaceDrawing=rawSurfaceDrawing?.current()?rawSurfaceDrawing:undefined;
+  const viewportSession=exactDrawing?.session??interactiveSession??surfaceDrawing?.session;
+  const interactivePreview=useMemo(()=>{
+    if(!viewportSession)return null;
+    if(surfaceDrawing?.session!==viewportSession)
+      return computeInteractivePreview(viewportSession,hoverPoint,allMeshesRender,sceneCurves);
+    const constraint=viewportSession.pickConstraint;
+    if(constraint.kind!=="surface-distance")return null;
+    const distance=surfaceDrawing.height(hoverPoint);
+    if(!Number.isFinite(distance)||Math.abs(distance)<1e-7)return null;
+    const {rim}=surfaceDrawing, {axis,basePoint}=constraint;
+    const top=rim.map(p=>p.map((x,i)=>x+distance*axis[i]!) as Pt);
+    if(top.some(p=>!p.every(Number.isFinite)))return null;
+    const guideLines=top.flatMap((p,i)=>[{from:rim[i]!,to:p},{from:p,to:top[(i+1)%top.length]!}]);
+    return {curves:[],meshes:[],markers:[],guideLines,
+      dimensionLabel:formatMeasurement(distance,1,rhinoOptions.units),dimensionAnchor:hoverPoint};
+  },[viewportSession,surfaceDrawing,hoverPoint,allMeshesRender,sceneCurves,rhinoOptions.units]);
 
   /* ---------------- draggable split pane (Rhino viewport | UE-GH) ---------------- */
   const viewportPaneRef = useRef<HTMLElement | null>(null);
@@ -13911,10 +13951,10 @@ export default function App() {
                 markers: revolveUI.session.pickedPoints, curves: [], meshes: [],
                 guideLines: revolveUI.session.pickedPoints.map(from => ({ from, to: hoverPoint, dashed: true })),
               } : interactivePreview}
-              onViewportPickPoint={revolveUI.session ? revolveUI.pick : exactDrawing?.pick ?? handleInteractivePoint}
+              onViewportPickPoint={revolveUI.session ? revolveUI.pick : exactDrawing?.pick ?? surfaceDrawing?.pick ?? handleInteractivePoint}
               onViewportHoverPoint={handleInteractiveHover}
               onInteractiveFinish={revolveUI.active ? revolveUI.advance : exactDrawing ? () => exactPreviewCancel() : finishInteractive}
-              onInteractiveCancel={revolveUI.active ? revolveUI.cancel : exactDrawing ? () => exactPreviewCancel() : () => cancelInteractiveSession()}
+              onInteractiveCancel={revolveUI.active ? revolveUI.cancel : exactDrawing ? () => exactPreviewCancel() : surfaceDrawing ? cancelPrompt : () => cancelInteractiveSession()}
               archPropsMap={archPropsMapComplete}
               options={rhinoOptions}
               subObjectSelection={exactPreviewActive ? null : subObjectSelection}

@@ -1,3 +1,4 @@
+import { surfaceDistancePoint } from "./surfaceDistancePoint";
 import {
   cplaneZAxis, cplanePointToWorld, crossPt, normalizeCPlane, projectToCPlane, sameCPlane,
   WORLD_TOP_CPLANE, type CPlanePt, type CPlaneState,
@@ -746,6 +747,12 @@ export function computeInteractivePoint(
   ray.setFromCamera(ndc, pane.camera);
   const a = ctx.aids;
   const step = a.gridSnapStep;
+
+  if (session.pickConstraint.kind === "surface-distance") {
+    const {basePoint,axis} = session.pickConstraint;
+    const point=surfaceDistancePoint(basePoint,axis,ray.ray,a.gridSnap?step:0);
+    return point?{point,snap:null}:null;
+  }
 
   /* Osnap FIRST — before any plane intersection, in every constraint.
      A snapped 3D point keeps its true height instead of being flattened

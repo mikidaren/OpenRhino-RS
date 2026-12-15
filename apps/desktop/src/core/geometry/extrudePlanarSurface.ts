@@ -79,6 +79,17 @@ export function validatePlanarExtrusionSource(source: TriMeshData, face?: SubObj
   patchRim(source,face);
 }
 
+/** Captured only once when a command starts; the visible wire preview
+ * doesn't rebuild or publish a solid until a valid mouse click. */
+export function planarExtrusionDrawing(source: TriMeshData, face?: SubObjectSelection | null) {
+  const {points,normal}=patchRim(source,face);
+  const rim=points.map(({x,y,z}):Pt=>[x,y,z]);
+  const first=rim[0]!;
+  const basePoint=first.map((x,i)=>x+rim.reduce((sum,p)=>sum+(p[i]!-x)/rim.length,0)) as Pt;
+  if (!basePoint.every(Number.isFinite)) throw Error("Invalid surface base point.");
+  return {rim,axis:normal,basePoint};
+}
+
 /** Signed height in model metres. Only an explicit vector overrides the
  * actual surface normal. Both commands share the same cap/wall builder. */
 export function extrudePlanarSurface(
