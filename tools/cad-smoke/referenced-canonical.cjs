@@ -5,14 +5,32 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const { chromium } = require("playwright-core");
 
-const references = [{
-  id: "dxfref-floor", name: "Floor.dxf", reference: {
-    schema: "tomo.dxf-line-reference/1", unit: "m", includeLayers: null,
-    layers: [{name:"0",color:[100,100,100],hidden:false,frozen:false,locked:false}],
-    definitions: [{name:"Grid",strokes:[{sourceOrdinal:0,layer:0,xy:[0,0,4,1],closed:false}],children:[]}],
-    placements:[{sourceOrdinal:2,definition:0,layer:0,affine:[1,0,0,1,40000,50000,1,0]}],
-  },
-}];
+const { basename, join } = require("node:path");
+
+// Synthetic, block-only survey sample. Declares mm; two occurrences of
+// the same 6 x 4 m grid have different world coordinates and elevations.
+const fixture=join(__dirname,"fixtures","referenced-grid-mm.dxf");
+function checkDxf(project) {
+  assert.equal(project.schemaVersion,6);
+  assert.deepEqual(project.meshes,[]);
+  assert.deepEqual(project.curves,[]);
+  assert.equal(project.cadLineReferences.length,1);
+  const [{id,name,reference}]=project.cadLineReferences;
+  assert.match(id,/^dxfref-/);
+  assert.equal(name,basename(fixture));
+  assert.equal(reference.unit,"m");
+  assert.equal(reference.includeLayers,null);
+  assert.deepEqual(reference.layers.map(l=>l.name),["0","AXES"]);
+  assert.equal(reference.definitions.length,1);
+  assert.equal(reference.definitions[0].name,"Grid");
+  assert.deepEqual(reference.definitions[0].strokes.map(s=>s.xy),[
+    [0,0,6,0],[6,0,6,4],[6,4,0,4],[0,4,0,0],
+  ]);
+  assert.deepEqual(reference.placements.map(p=>[p.sourceOrdinal,p.definition,p.affine]),[
+    [0,0,[1,0,0,1,40000,50000,1,.45]],
+    [1,0,[1,0,0,1,40020,50005,1,6.8]],
+  ]);
+}
 
 (async()=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,
@@ -58,9 +76,25 @@ const references = [{
       return {p,run,save,open,log,errors};
     }
     const {p,run,save,open,log,errors}=await create(Number(process.argv[2]));
-    const empty=await save();
-    await open({...empty,name:"Retained",schemaVersion:6,cadLineReferences:references},/Opened project.*Retained/);
+    const chooser=p.waitForEvent("filechooser");
+    await run("ImportCAD");
+    await (await chooser).setFiles(fixture);
+    const picker=p.getByRole("dialog",{name:"Import CAD Layers"});
+    const readOnly=picker.getByRole("checkbox",{name:/Import blocks as read-only references/});
+    await readOnly.waitFor();
+    assert.equal(await readOnly.isChecked(),false);
+    const units=picker.getByRole("combobox",{name:"Unit Scale"});
+    assert.equal(await units.inputValue(),"auto");
+    assert.match(await units.locator('option[value="auto"]').textContent(),/Millimeters → m, ×0[.]001/);
+    await readOnly.check();
+    assert.equal(await picker.getByRole("checkbox",{name:/Move geometry to origin/}).isDisabled(),true);
+    await picker.getByRole("button",{name:"Import CAD",exact:true}).click();
+    await picker.waitFor({state:"hidden"});
+    await log.filter({hasText:/retained 2 read-only block placements at source coordinates/}).last().waitFor();
     const dxf=await save();
+    checkDxf(dxf);
+    const references=dxf.cadLineReferences;
+    console.log("PASS actual DXF chooser: mm to m, 40/50 km XY retained, two elevations, no editable copies");
     const ready=p.getByRole("status").filter({hasText:/^Read-only CAD reference$/});
     await ready.waitFor();
     await p.waitForFunction(()=>!!window.getDxfSibling());
@@ -69,14 +103,13 @@ const references = [{
       window.dxfDisposals=0;
       for(const line of live.children) line.geometry.addEventListener("dispose",()=>window.dxfDisposals++);
     });
-    assert.equal(dxf.schemaVersion,6);
-    assert.deepEqual(dxf.cadLineReferences,references);
-    await run("ExactBox 4 0.25 3 Origin=40000,50000,0 Yaw=0");
+    await run("ExactBox 4 0.25 3 Origin=40000,50000,0.45 Yaw=0");
     await log.filter({hasText:/Rust B-Rep · 3 m³/}).last().waitFor();
     const mixed=await save();
     assert.equal(mixed.schemaVersion,8);
     assert.equal(mixed.app,"TOMO3D");
     assert.equal(mixed.canonicalBodies.length,1);
+    assert.deepEqual(mixed.canonicalBodies[0].placement.origin,{x:40000,y:50000,z:.45});
     await ready.waitFor();
     const preview=p.locator('[data-exact-preview="ready"]');
     await run("SelAll");
@@ -96,13 +129,23 @@ const references = [{
     await run("Undo");
     assert.deepEqual((await save()).canonicalBodies,mixed.canonicalBodies);
     await run("Undo");
-    assert.equal((await save()).schemaVersion,6);
+    const wallUndone=await save();
+    checkDxf(wallUndone);
+    assert.deepEqual(wallUndone.cadLineReferences,references);
+    await run("Undo");
+    const importUndone=await save();
+    assert.equal(importUndone.schemaVersion,2);
+    assert.equal(importUndone.cadLineReferences,undefined);
+    assert.deepEqual(importUndone.meshes,[]);
+    await run("Redo");
+    assert.deepEqual((await save()).cadLineReferences,references);
     await run("Redo");
     assert.deepEqual((await save()).canonicalBodies,mixed.canonicalBodies);
     const withOutdatedCache=structuredClone(mixed);
     withOutdatedCache.name="Mixed";
     withOutdatedCache.meshes[0].positions[0][0]+=100;
     await open(withOutdatedCache,/Opened project.*Mixed/);
+    await ready.waitFor();
     await run("Volume");
     await log.filter({hasText:/Volume total: 3 m³/}).last().waitFor();
     const reopened=await save();
@@ -131,7 +174,7 @@ const references = [{
       assert.deepEqual(off.errors,[]);
       await off.p.close();
     }
-    console.log("PASS retained v6 to combined v8, real WASM read, undo/redo, reopen, both corrupt authorities rejected");
+    console.log("PASS DXF import to v6 and v8, real WASM read, undo/redo of import and wall, reopen, both corrupt authorities rejected");
   } finally {
     await browser.close();
   }
