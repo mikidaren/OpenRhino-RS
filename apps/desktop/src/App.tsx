@@ -12971,6 +12971,12 @@ export default function App() {
     if (!info) return;
     const ids = info.meshIds.filter(id => !hiddenMeshIds.includes(id) && !lockedMeshIds.includes(id));
     const curves = info.curveIds.filter(id => !hiddenCurveIds.includes(id) && !lockedCurveIds.includes(id));
+    if (!ids.length && !curves.length) {
+      log("info", lang === "zh-CN"
+        ? `图层“${name}”没有可见且未锁定的对象，已保留原选择。`
+        : `No visible, unlocked objects on layer “${name}”. Selection unchanged.`);
+      return;
+    }
     commit({ selectedMeshIds: ids, selectedCurveIds: curves });
     log("result", `Selected ${ids.length + curves.length} object(s) on layer “${name}”.`);
   };

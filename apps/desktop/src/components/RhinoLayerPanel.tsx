@@ -187,6 +187,10 @@ export function RhinoLayerPanel({
   const [menu, setMenu] = useState<{ name: string; x: number; y: number; row: HTMLElement;
     prepare?: RhinoLayerPanelProps["prepareLayerMove"]; move?: () => void } | null>(null);
   const target = menu && filtered.find(layer => layer.name === menu.name);
+  // The badge counts all members, but selection excludes individually hidden
+  // or locked objects. Keep the shortcut and the context menu in sync.
+  const canSelectObjects = (layer: LayerEntry) =>
+    !!onSelectLayerObjects && layer.visible && !layer.locked && objectCounts[layer.name] > 0;
   const popup = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!menu) return;
@@ -657,6 +661,12 @@ export function RhinoLayerPanel({
         {filtered.map((layer) => {
           const isActive = layer.name === activeLayer;
           const count = objectCounts[layer.name] ?? 0;
+          const selectable = canSelectObjects(layer);
+          const total = zh ? `${layer.name}：共 ${count} 个对象` : `${layer.name}: ${count} total`;
+          const countHint = selectable
+            ? total + (zh ? "，选择可见且未锁定的对象" : " · Select visible, unlocked objects")
+            : !layer.visible ? total + (zh ? "，图层已隐藏" : " · Layer hidden")
+            : layer.locked ? total + (zh ? "，图层已锁定" : " · Layer locked") : total;
           const hex = toHexColor(layer.color);
           return (
             <div
@@ -758,25 +768,13 @@ export function RhinoLayerPanel({
                 </span>
               </button>
 
-              {/* Object count — click selects every object on the layer */}
+              {/* Object count — click selects eligible members */}
               <button
                 type="button"
                 data-testid="layer-select-objects"
-                title={
-                  onSelectLayerObjects && count > 0
-                    ? zh
-                      ? `选择 ${layer.name} 上的全部对象`
-                      : `Select all objects on ${layer.name}`
-                    : `${count} ${count === 1 ? (zh ? "个对象" : "object") : zh ? "个对象" : "objects"}`
-                }
-                aria-label={
-                  onSelectLayerObjects && count > 0
-                    ? zh
-                      ? `选择图层 ${layer.name} 的 ${count} 个对象`
-                      : `Select ${count} object(s) on layer ${layer.name}`
-                    : `${layer.name}: ${count}`
-                }
-                disabled={!onSelectLayerObjects || count === 0}
+                title={countHint}
+                aria-label={countHint}
+                disabled={!selectable}
                 onClick={() => onSelectLayerObjects?.(layer.name)}
                 style={{
                   display: "inline-flex",
@@ -792,7 +790,7 @@ export function RhinoLayerPanel({
                   fontSize: 10,
                   fontVariantNumeric: "tabular-nums",
                   lineHeight: 1,
-                  cursor: onSelectLayerObjects && count > 0 ? "pointer" : "default",
+                  cursor: selectable ? "pointer" : "default",
                   justifySelf: "center",
                   boxSizing: "border-box",
                 }}
@@ -946,7 +944,7 @@ export function RhinoLayerPanel({
             }}>
             <strong style={{ padding: "3px 6px", fontSize: 12, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}>{target.name}</strong>
             <button type="button" role="menuitem" className="vp-title-menu__item"
-              disabled={!onSelectLayerObjects || !target.visible || target.locked || !objectCounts[target.name]}
+              disabled={!canSelectObjects(target)}
               onClick={() => { setMenu(null); onSelectLayerObjects?.(target.name); }}>
               {zh ? "选择本层可选对象" : "Select objects on layer"}
             </button>
