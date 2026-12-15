@@ -130,7 +130,7 @@ import { importArrival, type ImportBounds } from "./cad/importArrival";
 import { mixedGroupPick } from "./rhino/mixedGroupPick";
 import { skpGroups } from "./cad/skpGroups";
 import { allocateCadIds } from "./cad/allocateCadIds";
-import { computeLayerIsolation } from "./cad/layerIsolation";
+import { releaseLayerIsolation, stageLayerIsolation, type LayerIsolationState } from "./cad/layerIsolation";
 import { readDxf } from "./cad/readDxf";
 import { decodeDxfImport, DXF_ENCODING_ERROR, dxfEncodingGuidance } from "./cad/decodeDxfImport";
 import { DWG_PILOT_MAX_BYTES, DWG_PILOT_MIN_BYTES, readCadSource } from "./cad/readCadSource";
@@ -334,6 +334,8 @@ import { invertSubObjects } from "./app/invertSubObjects";
 import type { GuardedEdgePick } from "./app/rhino/guardedEdgePick";
 import { SubDChainSession } from "./app/subdChainSession";
 import { dxfLayerScope } from "./app/dxfLayerScope";
+import { draftingVisibleGeometry } from "./app/draftingVisibility";
+import { gltfExportScope } from "./app/gltfExportScope";
 import { dxfExportIssue, dxfScope, selectedOption } from "./app/dxfScope";
 import { hasNativeFillOptions, isNativeSubDEdit, isSoftCreaseEdit, stageNativeSubDEdit } from "./app/nativeSubDEdit";
 const ShortcutsPanel = lazy(() => import("./app/ShortcutsPanel"));
@@ -950,6 +952,7 @@ export default function App() {
   const blockObjectMapRef = useRef<Map<string, string>>(new Map());
   const historyLinksRef = useRef<Map<string, string>>(new Map());
   const previousSelectionRef = useRef<{ meshes: string[]; curves: string[] }>({ meshes: [], curves: [] });
+  const layerIsolationRef = useRef<LayerIsolationState | null>(null);
   const isolateRestoreRef = useRef<{ hiddenMeshes: string[]; hiddenCurves: string[] } | null>(null);
   /* Timestamp of the last interactive-command geometry commit. A RMB click
      that finishes an interactive command must not immediately relaunch it. */
@@ -1161,7 +1164,7 @@ export default function App() {
       cplane: cplaneRef.current,
       annotations: annotationsRef.current,
       sceneLights: sceneLightsRef.current,
-    }), referenceImages: referenceImagesRef.current};
+    }), referenceImages: referenceImagesRef.current, layerIsolation: layerIsolationRef.current};
   }, []);
 
   const pushHistory = useCallback(() => {
@@ -1169,7 +1172,8 @@ export default function App() {
   }, [documentStore, takeSnapshot]);
 
   const applySnapshot = useCallback((snap: LegacySnapshot) => {
-    const { referenceImages: savedReferences, ...metadata } = snap;
+    const { referenceImages: savedReferences, layerIsolation, ...metadata } = snap;
+    layerIsolationRef.current = layerIsolation ?? null;
     const s = clone(metadata) as LegacySnapshot & {
       cplane?: CPlaneState;
       annotations?: DraftingAnnotation[];
@@ -1237,6 +1241,7 @@ export default function App() {
   const publishPatch = useCallback(
     (patch: Partial<DocSnapshot>, nextScene: ReturnType<typeof documentStore.getSnapshot>, nextOwners?: ReturnType<typeof blockMemberIndex>) => {
       if (patch.referenceImages !== undefined) replaceReferenceImages(patch.referenceImages);
+      if (patch.layerIsolation !== undefined) layerIsolationRef.current = patch.layerIsolation;
       if (patch.annotations !== undefined) {
         annotationsRef.current = patch.annotations;
         setAnnotations(patch.annotations);
@@ -3901,9 +3906,19 @@ export default function App() {
       const all = scope ? [] : allMeshesNow();
       const hidden = new Set(hiddenMeshIdsRef.current);
       const visible = all.filter((m) => !hidden.has(m.id));
-      const selected = scope ? [] : resolveSelected();
-      const meshes = scope?.meshes ?? (selected.length > 0 ? selected : visible.length > 0 ? visible : all);
-      const curves = scope?.curves ?? [...(resultRef.current?.curves ?? []), ...sceneCurvesRef.current];
+      const gltf = kind === "gltf" || kind === "glb";
+      const selected = scope || gltf ? [] : resolveSelected();
+      const meshes = scope?.meshes ?? (gltf
+        ? gltfExportScope(all, hiddenMeshIdsRef.current, selectedMeshIdsRef.current,
+            selectedCurveIdsRef.current.length > 0, lockedMeshIdsRef.current)
+        : (selected.length > 0 ? selected : visible.length > 0 ? visible : all));
+      const curves = gltf ? [] : scope?.curves ?? [...(resultRef.current?.curves ?? []), ...sceneCurvesRef.current];
+      if (gltf && !meshes.length) {
+        const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+        log("error", zh ? `Export${kind.toUpperCase()}：没有可导出的可见网格。请显示并选择网格，或清除选择以导出全部可见网格。`
+          : `Export${kind.toUpperCase()}: no visible mesh to export. Show and select meshes, or clear selection to export all visible meshes.`);
+        return;
+      }
       if (meshes.length === 0 && curves.length === 0) {
         log("error", `Export${kind.toUpperCase()}: no geometry yet — create objects or compile the blueprint first.`);
         return;
@@ -4616,32 +4631,37 @@ export default function App() {
     [log],
   );
 
-  const handleIsolateLayer = useCallback(
-    (layerName: string) => {
-      const allLayerNames = Array.from(
-        new Set([
-          ...layersRef.current.map((l) => l.name),
-          ...allMeshesNow().map((m) => m.layer || "Default"),
-          ...sceneCurvesRef.current.map((c) => c.layer || "Default"),
-        ]),
-      );
-      const canonical =
-        allLayerNames.find((n) => n.toLowerCase() === layerName.toLowerCase()) ?? layerName;
-      const { visibleLayers } = computeLayerIsolation(new Set([canonical]), allLayerNames);
-      const visible = new Set(visibleLayers);
-      commit({
-        hiddenMeshIds: allMeshesNow()
-          .filter((m) => !visible.has(m.layer || "Default"))
-          .map((m) => m.id),
-        hiddenCurveIds: sceneCurvesRef.current
-          .filter((c) => !visible.has(c.layer || "Default"))
-          .map((c) => c.id)
-          .filter((id): id is string => Boolean(id)),
-      });
-      log("result", `LayIso: isolated layer “${canonical}”.`);
-    },
-    [allMeshesNow, commit, log],
-  );
+  const applyLayerIsolation = useCallback((targets: ReadonlySet<string>) => {
+    const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+    if (isolateRestoreRef.current) {
+      log("info", zh ? "请先用 Unisolate 退出对象隔离。" : "Exit object isolation with Unisolate first.");
+      return;
+    }
+    const session=documentStore.session;
+    const candidate=layerIsolationRef.current;
+    const prev=candidate?.session === session ? candidate : undefined;
+    const meshes=allMeshesNow(), curves=sceneCurvesRef.current;
+    const current={meshIds:hiddenMeshIdsRef.current,curveIds:hiddenCurveIdsRef.current};
+    const existing=prev ? releaseLayerIsolation(current,prev) : current;
+    if (!meshes.some(m=>targets.has(m.layer || "Default") && !existing.meshIds.includes(m.id)) &&
+        !curves.some(c=>c.id && targets.has(c.layer || "Default") && !existing.curveIds.includes(c.id))) {
+      log("info", zh ? "所选图层没有可隔离的可见对象。请先显示所需对象。" : "No visible objects on those layers. Show objects before isolating.");
+      return;
+    }
+    const {hidden,owned}=stageLayerIsolation(current,{
+      meshIds:meshes.filter(m=>!targets.has(m.layer || "Default")).map(m=>m.id),
+      curveIds:curves.filter(c=>c.id && !targets.has(c.layer || "Default")).map(c=>c.id!),
+    },prev);
+    const same = (a:readonly string[],b:readonly string[]) => a.length===b.length && a.every((id,i)=>id===b[i]);
+    if (prev && same(prev.meshIds,owned.meshIds) && same(prev.curveIds,owned.curveIds) &&
+        same(current.meshIds,hidden.meshIds) && same(current.curveIds,hidden.curveIds)) return;
+    commit({hiddenMeshIds:hidden.meshIds,hiddenCurveIds:hidden.curveIds,layerIsolation:{session,...owned}});
+    log("result",`LayIso: isolated layer(s) ${[...targets].join(", ")}.`);
+  },[allMeshesNow,commit,documentStore,log]);
+
+  const handleIsolateLayer = useCallback((layerName:string) => {
+    applyLayerIsolation(new Set([layerName]));
+  },[applyLayerIsolation]);
 
   const openReferenceImages = useCallback(() => {
     setLayoutMode(previous => previous === "blueprint" ? "split" : previous);
@@ -8622,40 +8642,24 @@ export default function App() {
         return;
       }
       if (name === "LayIso") {
-        const selectedMeshes = allMeshesNow().filter((m) =>
-          selectedMeshIdsRef.current.includes(m.id),
-        );
-        const selectedCurves = sceneCurvesRef.current.filter(
-          (c) => c.id && selectedCurveIdsRef.current.includes(c.id),
-        );
-        const targetLayers = new Set<string>();
-        for (const m of selectedMeshes) targetLayers.add(m.layer || "Default");
-        for (const c of selectedCurves) targetLayers.add(c.layer || "Default");
-        if (targetLayers.size === 0) targetLayers.add(activeLayerRef.current);
-        const allLayerNames = Array.from(
-          new Set([
-            ...layersRef.current.map((l) => l.name),
-            ...allMeshesNow().map((m) => m.layer || "Default"),
-            ...sceneCurvesRef.current.map((c) => c.layer || "Default"),
-          ]),
-        );
-        const { visibleLayers } = computeLayerIsolation(targetLayers, allLayerNames);
-        const visible = new Set(visibleLayers);
-        commit({
-          hiddenMeshIds: allMeshesNow()
-            .filter((m) => !visible.has(m.layer || "Default"))
-            .map((m) => m.id),
-          hiddenCurveIds: sceneCurvesRef.current
-            .filter((c) => !visible.has(c.layer || "Default"))
-            .map((c) => c.id)
-            .filter((id): id is string => Boolean(id)),
-        });
-        log("result", `LayIso: isolated layer(s) ${[...targetLayers].join(", ")}.`);
+        const targets=new Set<string>();
+        for (const mesh of allMeshesNow()) if (selectedMeshIdsRef.current.includes(mesh.id)) targets.add(mesh.layer || "Default");
+        for (const curve of sceneCurvesRef.current) if (curve.id && selectedCurveIdsRef.current.includes(curve.id)) targets.add(curve.layer || "Default");
+        if (!targets.size) targets.add(activeLayerRef.current);
+        applyLayerIsolation(targets);
         return;
       }
       if (name === "LayUniso") {
-        commit({ hiddenMeshIds: [], hiddenCurveIds: [] });
-        log("result", "LayUniso: all layers restored.");
+        const owned=layerIsolationRef.current;
+        const zh=rhinoOptionsRef.current.appearance.language === "zh-CN";
+        if (!owned || owned.session!==documentStore.session) {
+          log("info", zh ? "当前工程没有可恢复的图层隔离；原有隐藏状态未改变。" :
+            "No layer isolation to restore in this project. Existing visibility was not changed.");
+          return;
+        }
+        const next=releaseLayerIsolation({meshIds:hiddenMeshIdsRef.current,curveIds:hiddenCurveIdsRef.current},owned);
+        commit({hiddenMeshIds:next.meshIds,hiddenCurveIds:next.curveIds,layerIsolation:null});
+        log("result", zh ? "已退出图层隔离；其他隐藏状态保留。" : "Layer isolation restored. Other hides were preserved.");
         return;
       }
       if (name === "SelColor") {
@@ -8776,7 +8780,14 @@ export default function App() {
           log("error", "Hide: nothing selected.");
           return;
         }
+        const owner = layerIsolationRef.current;
+        // An explicit Hide promotes these temporary hides to independent
+        // hides, so leaving the isolation cannot reveal them again.
+        const layerIsolation = owner?.session === documentStore.session
+          ? {...owner,...releaseLayerIsolation(owner,{meshIds:selected,curveIds:selectedCurves})}
+          : undefined;
         commit({
+          layerIsolation,
           hiddenMeshIds: Array.from(new Set([...hiddenMeshIdsRef.current, ...selected])),
           hiddenCurveIds: Array.from(new Set([...hiddenCurveIdsRef.current, ...selectedCurves])),
           selectedMeshIds: [],
@@ -8803,6 +8814,11 @@ export default function App() {
         return;
       }
       if (name === "Isolate") {
+        if (layerIsolationRef.current?.session === documentStore.session) {
+          log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
+            ? "请先用 LayUniso 退出图层隔离。" : "Exit layer isolation with LayUniso first.");
+          return;
+        }
         const selected = new Set([...selectedMeshIdsRef.current, ...selectedCurveIdsRef.current]);
         if (selected.size === 0) {
           log("error", "Isolate: select the object(s) to keep visible first.");
@@ -8883,14 +8899,21 @@ export default function App() {
         return;
       }
       if (name === "Unisolate") {
+        if (layerIsolationRef.current?.session === documentStore.session) {
+          log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
+            ? "请先用 LayUniso 退出图层隔离。" : "Exit layer isolation with LayUniso first.");
+          return;
+        }
         const restore = isolateRestoreRef.current;
+        if (!restore) {
+          log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
+            ? "没有可解除的对象隔离，现有隐藏状态不变。若要显示全部隐藏对象，请使用 Show。"
+            : "No object isolation to restore. Existing visibility is unchanged. Use Show to reveal all hidden objects.");
+          return;
+        }
         isolateRestoreRef.current = null;
-        const hiddenCount = hiddenMeshIdsRef.current.length + hiddenCurveIdsRef.current.length;
-        commit({
-          hiddenMeshIds: restore ? restore.hiddenMeshes : [],
-          hiddenCurveIds: restore ? restore.hiddenCurves : [],
-        });
-        log("result", `Unisolate: ${hiddenCount} hidden object(s) restored${restore ? " to their pre-Isolate state" : ""}.`);
+        commit({ hiddenMeshIds: restore.hiddenMeshes, hiddenCurveIds: restore.hiddenCurves });
+        log("result", "Unisolate: restored the pre-Isolate visibility.");
         return;
       }
       if (name === "UnlockSelected") {
@@ -11197,7 +11220,9 @@ export default function App() {
               : "top";
           const includeHidden =
             (findOptString(options, ["IncludeHidden", "Hidden"]) ?? "false").toLowerCase() === "true";
-          const output = computeMake2D(allMeshesNow(), sceneCurvesRef.current, view, includeHidden);
+          const source = draftingVisibleGeometry(allMeshesNow(), sceneCurvesRef.current, layersRef.current,
+            hiddenMeshIdsRef.current, hiddenCurveIdsRef.current);
+          const output = computeMake2D(source.meshes, source.curves, view, includeHidden);
           addGeneratedCurves(`Make2D (${view})`, output.curves);
           log(
             "result",
@@ -11324,7 +11349,7 @@ export default function App() {
           (suggestion ? ` Did you mean ${suggestion.name}?` : ""),
       );
     },
-    [beginEdgeFilter, cancelEdgeFilter, advanceEdgeFilter, interactiveSession, finishChain, liveChainCage, subDPostSelectKind, beginKnife, beginMatch, beginRevolve, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
+    [applyLayerIsolation, beginEdgeFilter, cancelEdgeFilter, advanceEdgeFilter, interactiveSession, finishChain, liveChainCage, subDPostSelectKind, beginKnife, beginMatch, beginRevolve, cancelInteractiveSession, subDSelectionMode, syncNativeSubDSelection, stopSubDPostSelect,
       applyInteractiveOutcome, arraySources, prepareMove,
       aids,
       bakeTransformed,
@@ -12970,6 +12995,10 @@ export default function App() {
   }, [result, sceneMeshes, deletedMeshIds, selectedNodeId]);
 
   /* Q-22B: meshes dimmed while a group/block edit is active. */
+  const layoutGeometry = useMemo(() => layoutOpen
+    ? draftingVisibleGeometry(allMeshesRender, sceneCurves, layers, hiddenMeshIds, hiddenCurveIds) : null,
+    [layoutOpen, allMeshesRender, sceneCurves, layers, hiddenMeshIds, hiddenCurveIds]);
+
   const dimmedMeshIds = useMemo(
     () => computeDimmedIdsForEditMode(allMeshesRender.map((m) => m.id), groupEditCtx),
     [allMeshesRender, groupEditCtx],
@@ -14187,8 +14216,8 @@ export default function App() {
         <LayoutSheetView
           open={layoutOpen}
           sheet={layoutSheet}
-          meshes={allMeshesRender}
-          curves={sceneCurves}
+          meshes={layoutGeometry?.meshes ?? []}
+          curves={layoutGeometry?.curves ?? []}
           onSheetChange={setLayoutSheet}
           onClose={() => setLayoutOpen(false)}
         />

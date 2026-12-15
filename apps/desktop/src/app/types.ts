@@ -31,6 +31,7 @@ export interface LayerState {
 }
 
 export interface DocSnapshot {
+  layerIsolation?: import("../cad/layerIsolation").LayerIsolationState | null;
   annotations?: import("../viewport/drafting").DraftingAnnotation[];
   referenceImages?: import("../core/referenceImage").ReferenceImage[];
   cadLineReferences?: import("../cad/retainedDxfArchive").RetainedDxfAssets;

@@ -1180,8 +1180,8 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "LayUniso", aliases: ["UnisolateLayer", "LayerUnisolate", "取消隔离"], category: "Visibility",
-    summary: "Restore all hidden layers after LayIso",
-    prompt: "LayUniso — show all layers",
+    summary: "Restore only the visibility changed by LayIso in the open document",
+    prompt: "LayUniso — exit layer isolation without showing unrelated hidden objects",
   }),
   c({
     name: "UnlockSelected", aliases: ["unls"], category: "Visibility",
@@ -2167,7 +2167,7 @@ export const RHINO_COMMAND_CATALOG: RhinoCommandSpec[] = [
   }),
   c({
     name: "Make2D", aliases: ["M2D"], category: "Drafting",
-    summary: "Generate a 2D projection (with hidden lines) of the model",
+    summary: "Project visible model objects to 2D; IncludeHidden adds occluded lines, not hidden objects",
     prompt: "Make2D options - View=top|front|right|perspective|4view, IncludeHidden",
     options: [opt("View", "string", "top"), opt("IncludeHidden", "bool", "false")],
   }),

@@ -283,6 +283,35 @@ describe("parseGltfOrGlbBytes (.gltf + .glb)", () => {
     expectFiniteMeshes(result, 4);
   });
 
+  it("imports only reachable nodes of the declared default glTF scene", () => {
+    const doc = JSON.parse(meshesToGltfJson([tetraMesh()]));
+    doc.meshes.push({...doc.meshes[0], name:"Alternate Resource"});
+    doc.meshes.push({...doc.meshes[0], name:"Unused Resource"});
+    doc.nodes = [
+      { name:"Alternate", mesh:1, translation:[500,0,1000] },
+      { name:"Parent", translation:[400,20,500], children:[2,3] },
+      { name:"Anchor", mesh:0, translation:[1,2,3] },
+      { name:"Marker", mesh:0, translation:[11,4,9] },
+    ];
+    doc.scenes = [{nodes:[0]}, {nodes:[1]}];
+    doc.scene = 1;
+    const { meshes } = parseGltfOrGlbBytes(enc(JSON.stringify(doc)));
+    expect(meshes.map(m => m.name)).toEqual(["Anchor","Marker"]);
+    expect(bounds(meshes[0]).min).toEqual([400,21,502]);
+    expect(bounds(meshes[1]).min).toEqual([410,23,508]);
+  });
+  it("does not expand an empty selected glTF scene into any geometry", () => {
+    const doc = JSON.parse(meshesToGltfJson([tetraMesh()]));
+    doc.scenes = [{}];
+    expect(parseGltfOrGlbBytes(enc(JSON.stringify(doc)))).toEqual({meshes:[],curves:[]});
+  });
+  it("continues to import genuinely scene-less glTF geometry libraries", () => {
+    const doc = JSON.parse(meshesToGltfJson([tetraMesh()]));
+    delete doc.scene;
+    delete doc.scenes;
+    delete doc.nodes;
+    expectFiniteMeshes(parseGltfOrGlbBytes(enc(JSON.stringify(doc))),4);
+  });
   it("applies node translation from glTF JSON", () => {
     const doc = JSON.parse(meshesToGltfJson([tetraMesh()])) as {
       nodes: Array<Record<string, unknown>>;
