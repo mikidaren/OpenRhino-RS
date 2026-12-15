@@ -353,6 +353,9 @@ export interface CadParsedDocument {
   invalidUnitDeclaration?: boolean;
   entityCount: number;
   entityBreakdown: Record<string, number>;
+  /** Top-level model-space records the ordinary reader did not interpret.
+   * Does not describe block contents or certify the remaining geometry. */
+  unreadModelRecords?: Readonly<{total:number; types: readonly {kind:string; count:number}[]}>;
   bounds: CadBounds;
   warnings: string[];
   skippedMInsert?: true;
@@ -722,14 +725,17 @@ function parseEntity(name: string, tokens: Token[]): CadEntity | null {
   }
 }
 
-function parseEntityGroups(groups: ReturnType<typeof splitByCode0>, warnings: string[], block?: string): CadEntity[] {
+function parseEntityGroups(
+  groups: ReturnType<typeof splitByCode0>, warnings: string[],
+  block?: string, onUnread?: (kind:string)=>void,
+): CadEntity[] {
   const out: CadEntity[] = [];
   let skipped = 0, surfaces = 0;
   for (let i = 0; i < groups.length; i++) {
     const g = groups[i];
     if (g.name === "HATCH") {
       const hatch = block ? null : readSolidHatch(g.tokens);
-      if (!hatch) skipped++;
+      if (!hatch) { skipped++; onUnread?.(g.name); }
       else {
         out.push({ ...baseEntity(g.name, g.tokens), hatch });
         surfaces++;
@@ -763,12 +769,13 @@ function parseEntityGroups(groups: ReturnType<typeof splitByCode0>, warnings: st
           }
         }
         out.push(poly);
-      }
+      } else onUnread?.(g.name);
       continue;
     }
     if (g.name === "VERTEX" || g.name === "SEQEND") continue;
     const e = parseEntity(g.name, g.tokens);
     if (e) out.push(e);
+    else onUnread?.(g.name);
   }
   if (skipped) warnings.push(`Skipped ${skipped} unsupported or invalid HATCH records${block ? " in block " + block : ""}.`);
   if (surfaces) warnings.push(`${surfaces} SOLID HATCH records read as open triangle surfaces, not solids or editable fills.`);
@@ -1151,6 +1158,15 @@ function drawingUnits(header: Token[]): number | null {
   return unit ?? 0;
 }
 
+// Fixed labels only: a custom record discriminator can itself contain drawing
+// data. Unrecognized extensions are counted without echoing the identifier.
+const UNREAD_DXF_LABELS=new Set([
+  "3DFACE","3DSOLID","ACAD_PROXY_ENTITY","ATTDEF","ATTRIB","BODY","DIMENSION",
+  "HATCH","HELIX","IMAGE","LEADER","LIGHT","MESH","MLINE","MLEADER","OLE2FRAME",
+  "PDFUNDERLAY","POINT","POLYFACE","RAY","REGION","RTEXT","SHAPE","SOLID",
+  "SURFACE","TABLE","TOLERANCE","TRACE","VIEWPORT","WIPEOUT","XLINE",
+]);
+
 export function parseDxfText(dxfText: string): CadParsedDocument {
   const warnings: string[] = [];
   const tokens = tokenizeDxf(dxfText);
@@ -1195,7 +1211,15 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
   }
   const skippedPaperSpace = kept < groups.length;
   groups.length = kept;
-  const entities = parseEntityGroups(groups, warnings);
+  const unreadKinds=new Map<string,number>();
+  const entities = parseEntityGroups(groups, warnings, undefined, name=>{
+    // Type labels only, never source attributes, layer names, or arbitrary text.
+    const kind=UNREAD_DXF_LABELS.has(name) ? name : "OTHER";
+    unreadKinds.set(kind,(unreadKinds.get(kind)??0)+1);
+  });
+  const unreadTotal=[...unreadKinds.values()].reduce((a,b)=>a+b,0);
+  const unreadTypes=[...unreadKinds].map(([kind,count])=>({kind,count}))
+    .sort((a,b)=>b.count-a.count || (a.kind<b.kind ? -1 : a.kind>b.kind ? 1 : 0)).slice(0,8);
   // Source evidence must not inherit a guessed/conversion unit from the scene.
   const unit = insunitsLabel(insunits);
   warnings.push(...dimensionNotices(groups, unit, legacy ? decodeLegacyDxfString : s => s));
@@ -1326,6 +1350,7 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
     ...(skippedPaperSpace ? { skippedPaperSpace } : {}),
     entityCount: entities.length,
     entityBreakdown,
+    ...(unreadTotal ? {unreadModelRecords:{total:unreadTotal,types:unreadTypes}} : {}),
     bounds,
     warnings,
     ...(warnings.includes(SKIPPED_MINSERT) ? { skippedMInsert:true as const } : {}),

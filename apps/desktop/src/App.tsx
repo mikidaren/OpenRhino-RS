@@ -131,6 +131,9 @@ const RhinoLayerPanel = lazy(() =>
 const PluginManagerModal = lazy(() => import("./components/PluginManagerModal"));
 /* Wave C-1I: native AutoCAD DXF/DWG import dialog (own lazy chunk). */
 const CadImportModal = lazy(() => import("./components/CadImportModal"));
+import type {MixedCadImportConfirmation,MixedCadImportLane} from "./components/CadImportModal";
+import type {MixedCadWorkerSession} from "./cad/mixedCadWorkerClient";
+import {mayRouteMixedCadImport} from "./cad/mixedCadImportRoute";
 import { retainedImportBounds } from "./cad/retainedImportBounds";
 import { retainedExportNotice } from "./cad/retainedExportNotice";
 import { finishRetainedChooser } from "./cad/retainedChooserState";
@@ -143,7 +146,7 @@ import { readDxf } from "./cad/readDxf";
 import { decodeDxfImport, DXF_ENCODING_ERROR, dxfEncodingGuidance } from "./cad/decodeDxfImport";
 import { DWG_PILOT_MAX_BYTES, DWG_PILOT_MIN_BYTES, readCadSource } from "./cad/readCadSource";
 import type { CalibrationImportConfirmation, PendingCadCalibrationImport } from "./cad/pendingCadCalibrationImport";
-import type { CadImportOptions, CadParsedDocument, DwgHeaderInfo } from "./cad/tomoCad";
+import type { CadImportOptions, CadParsedDocument, CadSceneImportResult, DwgHeaderInfo } from "./cad/tomoCad";
 import {
   DEFAULT_ARCH_LEVELS,
   DEFAULT_RHINO_OPTIONS,
@@ -733,6 +736,9 @@ export default function App() {
     dwgInfo: DwgHeaderInfo | null;
     conversionProblem?: string;
     calibration?: PendingCadCalibrationImport;
+    mixedCalibration?: MixedCadImportLane;
+    mixedCalibrationBusy?: boolean;
+    mixedCalibrationUnavailable?:boolean;
     retainedSource?: {file:File; current:()=>boolean};
     retainedBusy?: boolean;
     retainedProblem?: string;
@@ -4498,19 +4504,43 @@ export default function App() {
           log("info", `ImportCAD: ${file.name} — ${dwgInfo.isDwg ? "DWG header " + dwgInfo.versionCode : dwgInfo.hintEn} No geometry imported.`);
           return;
         }
-        const background = buffer.byteLength >= 1024 * 1024 && typeof Worker !== "undefined";
-        if (background) {
-          setCadImportModalState({ convert, fileName: file.name, parsedDoc: null, dwgInfo: null, reading: reader });
+        const canCalibrate=()=>current() && !exactRegistry.current;
+        let mixedWorker:MixedCadWorkerSession|undefined;
+        if(typeof Worker!=="undefined" && /\.dxf$/i.test(file.name) && canCalibrate() && mayRouteMixedCadImport(bytes)){
+          const {startMixedCadWorker}=await import("./cad/mixedCadWorkerClient");
+          if(!canCalibrate()) return;
+          try{
+            mixedWorker=startMixedCadWorker(buffer,{sourceRevision:revision,signal:reader.signal,isCurrent:canCalibrate});
+            const stop=documentStore.subscribe(()=>{
+              if(!canCalibrate()){mixedWorker?.close();stop();}
+            });
+            reader.signal.addEventListener("abort",stop,{once:true});
+          }catch(error){
+            // A failure before transfer leaves the ordinary input valid. If
+            // the worker already owns the bytes, do not reopen or decode them.
+            if (!buffer.byteLength) throw error;
+          }
         }
-        const parsedDoc = background
-          ? await readDxf(buffer, reader.signal)
-          : parseDxfText(decodeDxfImport(bytes));
+        const background=mixedWorker || (buffer.byteLength>=1024*1024 && typeof Worker!=="undefined");
+        if(background){
+          setCadImportModalState({convert,fileName:file.name,parsedDoc:null,dwgInfo:null,reading:reader});
+          if(mixedWorker) window.addEventListener("keydown",cancel,true);
+        }
+        const parsedDoc=mixedWorker ? await mixedWorker.standardDocument
+          : background ? await readDxf(buffer,reader.signal) : parseDxfText(decodeDxfImport(bytes));
+        let mixedCalibration:MixedCadImportLane|undefined;
+        if(mixedWorker){
+          const mixedEligibility=await mixedWorker.ready;
+          if(mixedEligibility.eligible && mixedEligibility.summary.counts.LINE>0 &&
+            (mixedEligibility.summary.counts.ARC>0 || mixedEligibility.summary.counts.TEXT>0)){
+            mixedCalibration={session:mixedWorker,summary:mixedEligibility.summary,current:canCalibrate};
+          }else mixedWorker.close();
+        }
         if (!current()) {
           if (cadRead.current===reader) closeCadImport();
           return;
         }
-        const canCalibrate=()=>current() && !exactRegistry.current;
-        const calibration=parsedDoc.insunits===0 && canCalibrate()
+        const calibration=!mixedWorker && parsedDoc.insunits===0 && canCalibrate()
           ? (await import("./cad/pendingCadCalibrationImport")).createPendingCadCalibrationImport(file,parsedDoc,canCalibrate)
           : null;
         if (!current()) {
@@ -4519,6 +4549,8 @@ export default function App() {
         }
         setCadImportModalState({ convert, fileName: file.name, parsedDoc, dwgInfo: null,
           ...(calibration ? {calibration} : {}),
+          ...(mixedCalibration ? {mixedCalibration} : {}),
+          ...(mixedWorker && !mixedCalibration ? {mixedCalibrationUnavailable:true} : {}),
           ...(retainedDxfEnabled ? {retainedSource:{file,current}} : {}),
         });
         log(
@@ -4543,6 +4575,94 @@ export default function App() {
       finally { window.removeEventListener("keydown", cancel, true); }
     },
     [log, documentStore, closeCadImport, isTauri, lang, retainedDxfEnabled],
+  );
+
+  const publishCadImport = useCallback(
+    (converted:CadSceneImportResult,{
+      parsedDoc,fileName,options,retain=false,pilot=false,assets,retainedBounds=null,paperRecords=0,measure,
+    }:{
+      parsedDoc:CadParsedDocument; fileName:string; options:CadImportOptions;
+      retain?:boolean; pilot?:boolean;
+      assets?:NonNullable<Tomo3DProjectFile["cadLineReferences"]>;
+      retainedBounds?:ReturnType<typeof importArrival>["bounds"]; paperRecords?:number;
+      measure?:{kind:"line"|"mixed";rawLength:number;knownMetres:number;metresPerRawUnit:number};
+    }):boolean=>{
+      const zh = rhinoOptionsRef.current.appearance.language === "zh-CN";
+      const meshes=allMeshesNow();
+      const res = allocateCadIds(converted, [
+        ...meshes.map(m => m.id), ...deletedMeshIdsRef.current,
+        ...sceneCurvesRef.current.map(c => c.id), ...annotationsRef.current.map(a => a.id),
+        ...groupsRef.current.flatMap(g => g.ids),
+        ...blockInstancesRef.current.flatMap(b => [b.id, ...b.objectIds]),
+      ]);
+      if (!assets && !res.meshes.length && !res.curves.length && !res.annotations.length) {
+        const problem = res.skippedMInsert ? zh
+          ? "ImportCAD：已跳过不支持的阵列块，所选图层无可导入对象。工程未修改。"
+          : "ImportCAD: Skipped MINSERT array blocks; no supported objects on the chosen layers. No changes made."
+          : zh ? "ImportCAD：所选图层无可导入对象。" : "ImportCAD: no supported objects on the chosen layers.";
+        if (res.skippedMInsert) setCadImportModalState(prev => prev?.parsedDoc === parsedDoc ? {...prev, conversionProblem: problem} : prev);
+        log("info", problem);
+        return false;
+      }
+      /* Register every imported CAD layer with its real AutoCAD ACI RGB
+         color, preserving existing layers and avoiding duplicates. */
+      const mergedLayers = [...layersRef.current];
+      for (const cadLayer of res.layers) {
+        const name = cadLayer.name || "0";
+        if (!mergedLayers.some((l) => l.name.toLowerCase() === name.toLowerCase())) {
+          mergedLayers.push({ name, color: cadLayer.rgb });
+        }
+      }
+      const arrival = importArrival(res, mergedLayers);
+      // All newly imported geometry and annotations share one document transaction.
+      if (!commit({
+        ...(assets ? {cadLineReferences:assets} : {}),
+        layers: mergedLayers,
+        sceneMeshes: [...sceneMeshesRef.current, ...res.meshes],
+        sceneCurves: [...sceneCurvesRef.current, ...res.curves],
+        ...(res.annotations.length ? {annotations:[...annotationsRef.current, ...res.annotations]} : {}),
+        selectedMeshIds: arrival.selectedMeshIds, selectedCurveIds: arrival.selectedCurveIds,
+      })) return false;
+      // Pass the original options, not the calibrated transform or witness:
+      // an undeclared DXF still enters the ordinary AI "unverified" branch.
+      aiCadBatch.current = !retain && !pilot
+        ? captureCadDrawingBatch(documentStore.session,fileName,parsedDoc,options,res) : null;
+      closeCadImport();
+      finishImport({...arrival,bounds:retainedImportBounds(retainedBounds,arrival.bounds)});
+      if (measure) {
+        const {rawLength,knownMetres,metresPerRawUnit}=measure;
+        const pretty=(n:number)=>Number(n.toPrecision(8));
+        log("info",zh
+          ? `校准：原始跨度 ${pretty(rawLength)} = 已知 ${pretty(knownMetres)} m，比例 ${pretty(metresPerRawUnit)} m/原始单位。${measure.kind==="mixed"?"仅应用于本次核验通过的直线、圆弧和文字":"仅应用于此次导入的直线"}，保留原点；原图单位仍未声明。`
+          : `Calibration: raw span ${pretty(rawLength)} = known ${pretty(knownMetres)} m at ${pretty(metresPerRawUnit)} m/raw unit. ${measure.kind==="mixed"?"Verified incoming lines, arcs, and text only":"Incoming lines only"}; source origin preserved and file units remain undeclared.`);
+      }
+      if (assets) {
+        const count=assets[assets.length-1]?.reference.placements.length ?? 0;
+        if (paperRecords) log("info",zh ? `DXF 引用：已跳过 ${paperRecords} 条布局空间记录。`
+          : `DXF reference: skipped ${paperRecords} paper-space records.`);
+        log("info",zh
+          ? `DXF 引用：已保留 ${count} 个只读块参照，原坐标不变。SelLast 仅选择可编辑对象。`
+          : `DXF reference: retained ${count} read-only block placements at source coordinates. SelLast selects editable objects only.`);
+      }
+      if (!retain && options.centerToOrigin && parsedDoc.entityBreakdown.INSERT) {
+        const offset = res.originOffset.map(value => value * res.stats.scaleApplied);
+        log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
+          ? `ImportCAD：按块展开后的全图范围减去 (${offset.join(", ")}) m。`
+          : `ImportCAD: subtracted offset (${offset.join(", ")}) m using all model layers after expanding blocks.`);
+      }
+      const pickCount = arrival.selectedMeshIds.length + arrival.selectedCurveIds.length;
+      const partial = res.skippedMInsert ? zh
+        ? "部分导入：已跳过不支持的阵列块。"
+        : "Partial import: Skipped MINSERT array blocks. " : "";
+      log(
+        "result",
+        zh
+          ? `ImportCAD：${partial}已导入 ${res.stats.curves} 条曲线、${res.stats.meshes} 个网格、${res.stats.annotations} 个标注。SelLast 可重选本批 ${pickCount} 个网格和曲线。`
+          : `ImportCAD: ${partial}imported ${res.stats.curves} curves, ${res.stats.meshes} meshes, ${res.stats.annotations} annotations across ${res.stats.layers} CAD layers. SelLast: ${pickCount} selectable meshes/curves.`,
+      );
+      return true;
+    },
+    [allMeshesNow, closeCadImport, commit, documentStore, finishImport, log],
   );
 
   const handleConfirmCadImport = useCallback(
@@ -4634,85 +4754,51 @@ export default function App() {
         log("error",problem);
         return;
       }
-      const meshes=allMeshesNow();
-      const res = allocateCadIds(converted, [
-        ...meshes.map(m => m.id), ...deletedMeshIdsRef.current,
-        ...sceneCurvesRef.current.map(c => c.id), ...annotationsRef.current.map(a => a.id),
-        ...groupsRef.current.flatMap(g => g.ids),
-        ...blockInstancesRef.current.flatMap(b => [b.id, ...b.objectIds]),
-      ]);
-      if (!assets && !res.meshes.length && !res.curves.length && !res.annotations.length) {
-        const problem = res.skippedMInsert ? zh
-          ? "ImportCAD：已跳过不支持的阵列块，所选图层无可导入对象。工程未修改。"
-          : "ImportCAD: Skipped MINSERT array blocks; no supported objects on the chosen layers. No changes made."
-          : zh ? "ImportCAD：所选图层无可导入对象。" : "ImportCAD: no supported objects on the chosen layers.";
-        if (res.skippedMInsert) setCadImportModalState(prev => prev?.parsedDoc === parsedDoc ? {...prev, conversionProblem: problem} : prev);
-        log("info", problem);
-        return;
-      }
-      /* Register every imported CAD layer with its real AutoCAD ACI RGB
-         color, preserving existing layers and avoiding duplicates. */
-      const mergedLayers = [...layersRef.current];
-      for (const cadLayer of res.layers) {
-        const name = cadLayer.name || "0";
-        if (!mergedLayers.some((l) => l.name.toLowerCase() === name.toLowerCase())) {
-          mergedLayers.push({ name, color: cadLayer.rgb });
-        }
-      }
-      const arrival = importArrival(res, mergedLayers);
-      commit({
-        ...(assets ? {cadLineReferences:assets} : {}),
-        layers: mergedLayers,
-        sceneMeshes: [...sceneMeshesRef.current, ...res.meshes],
-        sceneCurves: [...sceneCurvesRef.current, ...res.curves],
-        selectedMeshIds: arrival.selectedMeshIds, selectedCurveIds: arrival.selectedCurveIds,
+      publishCadImport(converted,{
+        parsedDoc,fileName:cadImportModalState.fileName,options,retain,pilot:!!cadImportModalState.pilot,
+        assets,retainedBounds,paperRecords,
+        ...(verifiedCalibration ? {measure:{kind:"line",...verifiedCalibration.measure}} : {}),
       });
-      // An exact document can reject the entire append. Only publish extra
-      // state when the same transaction installed the fresh selection.
-      if (selectedMeshIdsRef.current !== arrival.selectedMeshIds) return;
-      // Pass the original options, not the calibrated transform or witness:
-      // an undeclared DXF still enters the ordinary AI "unverified" branch.
-      aiCadBatch.current = !retain && !cadImportModalState.pilot
-        ? captureCadDrawingBatch(documentStore.session,cadImportModalState.fileName,parsedDoc,options,res) : null;
-      const nextAnnotations = [...annotationsRef.current, ...res.annotations];
-      annotationsRef.current = nextAnnotations;
-      setAnnotations(nextAnnotations);
-      closeCadImport();
-      finishImport({...arrival,bounds:retainedImportBounds(retainedBounds,arrival.bounds)});
-      if (verifiedCalibration) {
-        const {rawLength,knownMetres,metresPerRawUnit}=verifiedCalibration.measure;
-        const pretty=(n:number)=>Number(n.toPrecision(8));
-        log("info",zh
-          ? `校准：原始跨度 ${pretty(rawLength)} = 已知 ${pretty(knownMetres)} m，比例 ${pretty(metresPerRawUnit)} m/原始单位。仅应用于此次导入的直线，保留原点；原图单位仍未声明。`
-          : `Calibration: raw span ${pretty(rawLength)} = known ${pretty(knownMetres)} m at ${pretty(metresPerRawUnit)} m/raw unit. Incoming lines only; source origin preserved and file units remain undeclared.`);
-      }
-      if (assets) {
-        const count=assets[assets.length-1]?.reference.placements.length ?? 0;
-        if (paperRecords) log("info",zh ? `DXF 引用：已跳过 ${paperRecords} 条布局空间记录。`
-          : `DXF reference: skipped ${paperRecords} paper-space records.`);
-        log("info",zh
-          ? `DXF 引用：已保留 ${count} 个只读块参照，原坐标不变。SelLast 仅选择可编辑对象。`
-          : `DXF reference: retained ${count} read-only block placements at source coordinates. SelLast selects editable objects only.`);
-      }
-      if (!retain && options.centerToOrigin && parsedDoc.entityBreakdown.INSERT) {
-        const offset = res.originOffset.map(value => value * res.stats.scaleApplied);
-        log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
-          ? `ImportCAD：按块展开后的全图范围减去 (${offset.join(", ")}) m。`
-          : `ImportCAD: subtracted offset (${offset.join(", ")}) m using all model layers after expanding blocks.`);
-      }
-      const pickCount = arrival.selectedMeshIds.length + arrival.selectedCurveIds.length;
-      const partial = res.skippedMInsert ? zh
-        ? "部分导入：已跳过不支持的阵列块。"
-        : "Partial import: Skipped MINSERT array blocks. " : "";
-      log(
-        "result",
-        zh
-          ? `ImportCAD：${partial}已导入 ${res.stats.curves} 条曲线、${res.stats.meshes} 个网格、${res.stats.annotations} 个标注。SelLast 可重选本批 ${pickCount} 个网格和曲线。`
-          : `ImportCAD: ${partial}imported ${res.stats.curves} curves, ${res.stats.meshes} meshes, ${res.stats.annotations} annotations across ${res.stats.layers} CAD layers. SelLast: ${pickCount} selectable meshes/curves.`,
-      );
     },
-    [allMeshesNow, cadImportModalState, closeCadImport, commit, documentStore, finishImport, log, retainedDxfEnabled],
+    [cadImportModalState, documentStore, log, publishCadImport, retainedDxfEnabled],
   );
+
+  const handleConfirmMixedCadImport=useCallback(async (options:CadImportOptions,confirmation:MixedCadImportConfirmation)=>{
+    const state=cadImportModalState, mixed=state?.mixedCalibration;
+    if(!mixed || !state.parsedDoc || !mixed.current() || !confirmation.current() || retainedCadClaim.current ||
+      options.unitScaleOverride!==undefined || options.centerToOrigin) return;
+    const layers=new Set(options.includeLayers);
+    if(layers.size!==mixed.summary.layers.length || mixed.summary.layers.some(l=>!layers.has(l.name))) return;
+    const {parsedDoc,fileName}=state, {review}=confirmation;
+    if(review.counts.LINE!==mixed.summary.counts.LINE || review.counts.ARC!==mixed.summary.counts.ARC ||
+      review.counts.TEXT!==mixed.summary.counts.TEXT) return;
+    const claim={};
+    const current=()=>retainedCadClaim.current===claim && mixed.current() && confirmation.current();
+    retainedCadClaim.current=claim;
+    setCadImportModalState(prev=>prev?.mixedCalibration===mixed ? {...prev,mixedCalibrationBusy:true,conversionProblem:undefined} : prev);
+    try {
+      const success=await mixed.session.adopt(review.receipt,result=>{
+        if(!current() || result.stats.scaleApplied!==review.metresPerRawUnit || result.meshes.length ||
+          result.curves.length!==review.counts.LINE+review.counts.ARC || result.annotations.length!==review.counts.TEXT)
+          return false;
+        return publishCadImport(result,{parsedDoc,fileName,options,measure:{kind:"mixed",
+          rawLength:review.rawLength,knownMetres:review.knownMetres,metresPerRawUnit:review.metresPerRawUnit}});
+      });
+      if(!success && current()) throw Error("CAD_MIXED_NOT_COMMITTED");
+    }catch{
+      if(!current()) return;
+      const problem=rhinoOptionsRef.current.appearance.language==="zh-CN"
+        ? "混合校准未提交，工程未修改。请重新打开 DXF 核验并导入。"
+        : "Calibrated import was not committed. The document is unchanged. Reopen the DXF to review and import.";
+      setCadImportModalState(prev=>prev?.mixedCalibration===mixed ? {...prev,conversionProblem:problem} : prev);
+      log("error",problem);
+    }finally{
+      if(retainedCadClaim.current===claim){
+        retainedCadClaim.current=null;
+        setCadImportModalState(prev=>prev?.mixedCalibration===mixed ? {...prev,mixedCalibrationBusy:false} : prev);
+      }
+    }
+  },[cadImportModalState,log,publishCadImport]);
 
   const handleExportCad = useCallback(
     async (selectedOnly = false, currentLayerOnly = false) => {
@@ -15099,6 +15185,10 @@ export default function App() {
             onConfirm={handleConfirmCadImport}
             calibration={cadImportModalState.calibration}
             onConfirmCalibrated={cadImportModalState.calibration ? (options,draft)=>void handleConfirmCadImport(options,false,draft) : undefined}
+            mixedCalibration={cadImportModalState.mixedCalibration}
+            mixedCalibrationBusy={cadImportModalState.mixedCalibrationBusy}
+            mixedCalibrationUnavailable={cadImportModalState.mixedCalibrationUnavailable}
+            onConfirmMixedCalibrated={cadImportModalState.mixedCalibration ? handleConfirmMixedCadImport : undefined}
             onConfirmReadOnlyReferences={cadImportModalState.retainedSource ? options=>void handleConfirmCadImport(options,true) : undefined}
             readOnlyReferenceBusy={cadImportModalState.retainedBusy}
             readOnlyReferenceProblem={cadImportModalState.retainedProblem}

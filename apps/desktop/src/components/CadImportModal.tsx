@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Layers, Upload, CheckSquare, Square, AlertTriangle, Compass, X, FileCode2 } from "lucide-react";
+import { MixedCadCalibrationPanel,type MixedCadUiReview,type MixedCadUiSummary } from "./MixedCadCalibrationPanel";
+import type {MixedCadWorkerSession} from "../cad/mixedCadWorkerClient";
 import { CadCalibrationProof } from "./CadCalibrationProof";
 import { calibrateCadByKnownLength } from "../cad/calibrateCadByKnownLength";
 import type { CalibrationImportConfirmation, PendingCadCalibrationImport } from "../cad/pendingCadCalibrationImport";
@@ -24,6 +26,9 @@ import { insunitsToMeters, largeCadCoordinates } from "../cad/tomoCad";
 const autoLayer = (layer: CadParsedDocument["layers"][number]) =>
   layer.entityCount > 0 && layer.visible && !layer.frozen;
 
+export type MixedCadImportLane=Readonly<{session:MixedCadWorkerSession;summary:MixedCadUiSummary;current:()=>boolean}>;
+export type MixedCadImportConfirmation=Readonly<{review:MixedCadUiReview;current:()=>boolean}>;
+
 export interface CadImportModalProps {
   open: boolean;
   fileName: string;
@@ -36,6 +41,10 @@ export interface CadImportModalProps {
   onConfirm: (options: CadImportOptions) => void;
   calibration?: PendingCadCalibrationImport;
   onConfirmCalibrated?: (options:CadImportOptions, confirmation:CalibrationImportConfirmation) => void;
+  mixedCalibration?: MixedCadImportLane;
+  onConfirmMixedCalibrated?: (options:CadImportOptions, confirmation:MixedCadImportConfirmation) => void;
+  mixedCalibrationBusy?: boolean;
+  mixedCalibrationUnavailable?:boolean;
   onConfirmReadOnlyReferences?: (options: CadImportOptions) => void;
   readOnlyReferenceProblem?: string;
   readOnlyReferenceBusy?: boolean;
@@ -159,6 +168,10 @@ export function CadImportModal({
   onConfirm,
   calibration,
   onConfirmCalibrated,
+  mixedCalibration,
+  onConfirmMixedCalibrated,
+  mixedCalibrationBusy=false,
+  mixedCalibrationUnavailable=false,
   onConfirmReadOnlyReferences,
   readOnlyReferenceProblem,
   readOnlyReferenceBusy = false,
@@ -176,17 +189,31 @@ export function CadImportModal({
     activeAdoption.current=claim;
     setAdoption(value && claim ? {...value,claim} : null);
   };
+  const [mixedOpen,setMixedOpen]=useState(false);
+  const activeMixed=useRef<object|null>(null);
+  const [mixedDraft,setMixedDraft]=useState<{review:MixedCadUiReview;source:MixedCadImportLane;claim:object}|null>(null);
+  const updateMixedDraft=(review:MixedCadUiReview|null)=>{
+    const claim=review && mixedCalibration ? {} : null;
+    activeMixed.current=claim;
+    setMixedDraft(review && mixedCalibration && claim ? {review,source:mixedCalibration,claim} : null);
+  };
+  const closeMixed=()=>{
+    updateMixedDraft(null);
+    setMixedOpen(false);
+    mixedCalibration?.session.invalidateDraft();
+  };
   const [shiftToOrigin, setCenterToOrigin] = useState(false);
   const [requestReferences, setRequestReferences] = useState(false);
   const offersReferences = !!onConfirmReadOnlyReferences && /\.dxf$/i.test(fileName)
     && (parsedDoc?.entityBreakdown.INSERT ?? 0) > 0;
   const useReferences = offersReferences && requestReferences;
-  const centerToOrigin = !useReferences && !calibrationOpen && shiftToOrigin;
+  const centerToOrigin = !useReferences && !calibrationOpen && !mixedOpen && shiftToOrigin;
   const [showSkipped, setShowSkipped] = useState(false);
   const defaults = useMemo(() => (parsedDoc?.layers ?? []).filter(autoLayer).map(l => l.name), [parsedDoc]);
   const [selectedLayerNames, writeLayerNames] = useState<string[]>(defaults);
   const setSelectedLayerNames=(value:React.SetStateAction<string[]>)=>{
     updateAdoption(null);
+    if(mixedOpen) closeMixed();
     writeLayerNames(value);
   };
   const adopted=calibration && calibrationOpen && adoption?.source===calibration &&
@@ -206,9 +233,10 @@ export function CadImportModal({
     setShowSkipped(false);
     setUnitScale("auto");
     setCalibrationOpen(false);
+    closeMixed();
     updateAdoption(null);
     setQuery("");
-  }, [open, defaults, calibration]);
+  }, [open, defaults, calibration, mixedCalibration]);
 
   const busyCancel = useRef<HTMLButtonElement>(null);
   const refusalAction = useRef<HTMLButtonElement>(null);
@@ -254,6 +282,10 @@ export function CadImportModal({
   );
 
   const selectedSet = useMemo(() => new Set(selectedLayerNames), [selectedLayerNames]);
+  const canStageMixed=!!mixedCalibration && mixedCalibration.current() &&
+    selectedSet.size===mixedCalibration.summary.layers.length && mixedCalibration.summary.layers.every(l=>selectedSet.has(l.name));
+  const adoptedMixed=mixedOpen && canStageMixed && mixedDraft?.source===mixedCalibration &&
+    activeMixed.current===mixedDraft.claim ? mixedDraft : null;
   const skipped = (parsedDoc?.layers.length ?? 0) - defaults.length;
   const filteredLayers = useMemo(() => {
     const layers = parsedDoc?.layers ?? [];
@@ -342,16 +374,20 @@ export function CadImportModal({
 
   // The parser uses Unitless for both missing/zero and unrecognized codes.
   const requiresUnit = parsedDoc?.unitLabel === "Unitless";
-  const needsUnit = requiresUnit && unitScale === "auto" && !adopted;
-  const displayScale=adopted?.scale??unitScaleOverride;
+  const needsUnit = requiresUnit && unitScale === "auto" && !adopted && !adoptedMixed;
+  const displayScale=adoptedMixed?.review.metresPerRawUnit??adopted?.scale??unitScaleOverride;
   // Changing units may trigger a warning, never an implicit move.
   const largeCoordinates = !!parsedDoc && (displayScale === undefined
     ? parsedDoc.bounds.isGeoreferenced : largeCadCoordinates(parsedDoc.bounds, displayScale));
   const noModel = parsedDoc?.skippedPaperSpace && !parsedDoc.layers.some(layer => layer.entityCount > 0);
-  const cannotImport = readOnlyReferenceBusy || needsUnit || selectionStats.selected === 0 || !!noModel;
+  const cannotImport = readOnlyReferenceBusy || mixedCalibrationBusy || needsUnit || selectionStats.selected === 0 || !!noModel;
   const handleConfirm = () => {
     if (cannotImport) return;
     const options={unitScaleOverride,centerToOrigin,includeLayers:selectedLayerNames,curveSegments:32};
+    if(adoptedMixed){
+      onConfirmMixedCalibrated?.(options,{review:adoptedMixed.review,current:()=>activeMixed.current===adoptedMixed.claim});
+      return;
+    }
     if(adopted){
       onConfirmCalibrated?.(options,{request:adopted.request,current:()=>activeAdoption.current===adopted.claim});
       return;
@@ -446,11 +482,19 @@ export function CadImportModal({
                 {hasInserts && <div>{blockNotice}</div>}
                 {needsUnit && (
                   <div>{isZh
-                    ? (calibration ? "文件没有可识别的单位。可以用已知长度校准，或手动选择导入比例。" : "文件没有可识别的单位。请先选择原图单位：毫米选 mm → m，米选 m → m。")
-                    : (calibration ? "The drawing has no recognized unit. Calibrate with a known length or choose an import scale manually."
+                    ? (calibration || mixedCalibration ? "文件没有可识别的单位。可以用已知长度校准，或手动选择导入比例。" : "文件没有可识别的单位。请先选择原图单位：毫米选 mm → m，米选 m → m。")
+                    : (calibration || mixedCalibration ? "The drawing has no recognized unit. Calibrate with a known length or choose an import scale manually."
                       : "Choose the drawing unit before importing. For millimeters select mm → m; for meters select m → m.")}</div>
                 )}
               </div>
+            </div>
+          )}
+          {parsedDoc.unreadModelRecords && (
+            <div role="note" style={{ margin: "10px 20px 0", color: "#f0c675", fontSize: 12 }}>
+              {isZh
+                ? `部分导入：${parsedDoc.unreadModelRecords.total} 条顶层模型记录无法读取，不会导入。 `
+                : `Partial import: ${parsedDoc.unreadModelRecords.total} top-level model records could not be read and will not be imported. `}
+              {parsedDoc.unreadModelRecords.types.map(({kind,count})=>`${kind} × ${count}`).join(" · ")}
             </div>
           )}
           {parsedDoc.warnings.length > 0 && (
@@ -490,6 +534,7 @@ export function CadImportModal({
                 onChange={(e) => {
                   setUnitScale(e.target.value);
                   setCalibrationOpen(false);
+                  closeMixed();
                   updateAdoption(null);
                 }}
                 style={{
@@ -517,7 +562,7 @@ export function CadImportModal({
               <input
                 type="checkbox"
                 checked={centerToOrigin}
-                disabled={useReferences||calibrationOpen}
+                disabled={useReferences||calibrationOpen||mixedOpen}
                 onChange={(e) => setCenterToOrigin(e.target.checked)}
                 style={{ width: 15, height: 15, accentColor: "#5b8cff", cursor: "pointer" }}
               />
@@ -552,6 +597,30 @@ export function CadImportModal({
               : (isZh ? "用已知长度校准（两点）" : "Calibrate with a known length (two points)")}</button>
             {calibrationOpen && <CadCalibrationProof key={calibrationDraftVersion} zh={isZh} stage={calibrateCadByKnownLength}
               pending={{load:calibration.preview,onAdopt:value=>updateAdoption(value ? {...value,layers:selectedLayerNames,source:calibration}:null)}}/>}
+          </div>}
+
+          {mixedCalibrationUnavailable && <p role="status" style={{margin:"12px 20px",fontSize:12,color:"#f0c675"}}>
+            {isZh ? "未能核验完整源图，无法使用两点混合校准。手动选择比例的普通导入仍可用，但可能略过不支持的图元。"
+              : "This file could not be fully verified for mixed calibration. Ordinary import with a manually chosen scale is still available, and may skip unsupported entities."}
+          </p>}
+          {mixedCalibration && onConfirmMixedCalibrated && <div>
+            <button type="button" style={{...batchButtonStyle,margin:"12px 20px"}} disabled={!canStageMixed}
+              aria-expanded={mixedOpen} onClick={()=>{
+                if(mixedOpen){closeMixed();return;}
+                setUnitScale("auto");
+                setCenterToOrigin(false);
+                setMixedOpen(true);
+              }}>{mixedOpen ? (isZh ? "关闭混合图纸校准" : "Close mixed DXF calibration")
+                : (isZh ? "用已知长度校准混合图纸（两点）" : "Calibrate mixed DXF with a known length (two points)")}</button>
+            {!canStageMixed && <p role="status" style={{margin:"0 20px 10px"}}>
+              {isZh ? "混合校准须保留整份已核验图纸的图层，且工程不能改变。" :
+                "Mixed calibration requires all verified drawing layers and an unchanged document."}
+            </p>}
+            {mixedOpen && canStageMixed && <MixedCadCalibrationPanel session={mixedCalibration.session}
+              summary={mixedCalibration.summary} onDraft={updateMixedDraft} zh={isZh}/>}
+            {mixedCalibrationBusy && <p role="status" style={{margin:"0 20px 10px"}}>
+              {isZh ? "正在复核并导入，可取消。" : "Rechecking the calibrated import. You can still cancel."}
+            </p>}
           </div>}
 
           {/* Layer toolbar: search + batch actions */}

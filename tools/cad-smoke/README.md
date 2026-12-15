@@ -97,3 +97,13 @@ Next scope: retain LINE endpoints as the evidence, but support incoming ARC
 and TEXT with the same uniform transform; verify retained entity types,
 positions, arc spans, and text content/height across save and reopen. Do not
 silently omit unsupported entities (including those on deselected layers).
+
+`cad-mixed-calibration-import.cjs` covers the distinct **Calibrate mixed DXF**
+entry in the normal ImportCAD dialog. Strict source inventory and confirmation
+live in one local worker; only LINE endpoints are eligible for length evidence.
+The pilot applies one scale to the whole verified drawing. Unsupported records,
+excluded/locked/hidden layers, project changes or draft edits cannot partially
+authorize the import. Ordinary manual scale remains separate. The pilot saves
+editable LINE/Arc curves and plain TEXT annotations using the existing scene
+types; an Arc is sampled, not an analytic curve guarantee. No source witness
+or calibrated authority is serialized or made available to TOMO AI.
