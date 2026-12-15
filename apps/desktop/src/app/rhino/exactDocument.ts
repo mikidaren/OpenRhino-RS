@@ -1,4 +1,7 @@
 import { canonicalEnvelope, graphId, readBytes, type DocumentOwner as ExactOwner, type DocumentRecord, type GraphRecord } from "./canonicalArchive";
+import {
+  CANONICAL_PROJECT_SCHEMA_VERSION, REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION,
+} from "../../core/canonicalProjectSchema";
 import type { Tomo3DProjectFile } from "../../core/projectIO";
 import type { TriMeshData } from "../../types/blueprint";
 import { checkExactBudget, exactEnvelope, exactReadBytes, exactShellId, MAX_EXACT_BODIES, type ExactBox } from "./prismArchive";
@@ -153,9 +156,17 @@ export async function restoreExactDocument(file: Tomo3DProjectFile, read: ReadEx
   return restoreBatch(file,exactEnvelope(file.exactBodies,file),read,current,false);
 }
 
+export function usesCanonicalProjectArchive(file:Tomo3DProjectFile) {
+  return file.schemaVersion===CANONICAL_PROJECT_SCHEMA_VERSION ||
+    file.schemaVersion===REFERENCED_CANONICAL_PROJECT_SCHEMA_VERSION;
+}
+
 export function restoreCanonicalDocument(file:Tomo3DProjectFile,read:ReadExact<DocumentRecord>,current:()=>boolean) {
-  const records:DocumentRecord[]=file.schemaVersion===5
-    ? canonicalEnvelope(file.canonicalBodies,file).map((body):GraphRecord=>({version:"canonical",body}))
+  // The combined file embeds the same canonical portion as v5. Restore the
+  // full exact batch without publishing; the caller commits the CAD assets too.
+  const records:DocumentRecord[]=usesCanonicalProjectArchive(file)
+    ? canonicalEnvelope(file.canonicalBodies,{...file,schemaVersion:CANONICAL_PROJECT_SCHEMA_VERSION})
+      .map((body):GraphRecord=>({version:"canonical",body}))
     : exactEnvelope(file.exactBodies,file);
   return restoreBatch(file,records,read,current,true);
 }

@@ -1,3 +1,4 @@
+import { isCertifiedRetainedDxf, sealRetainedDxf } from "./retainedDxfSeal";
 import type { DxfLineReference } from "./retainedDxfLines";
 import { measureRetainedDxfLinePreview } from "./retainedDxfLineLayout";
 
@@ -10,7 +11,6 @@ declare const checkedAssets: unique symbol;
 export type RetainedDxfAssets = readonly RetainedDxfAsset[] & {readonly [checkedAssets]:true};
 
 const MAX_ASSETS=8, MAX_RECORDS=200_000, MAX_BYTES=32*1024*1024, MAX_DEPTH=12;
-const trusted=new WeakSet<object>();
 function track(value:unknown):void {
   if (value && typeof value==="object") {
     for (const v of Object.values(value)) track(v);
@@ -44,7 +44,7 @@ function label(value:unknown) {
 
 /** Validate authority before Open/Save. Never normalize lossy or partial data. */
 export function readRetainedDxfAssets(value:unknown):RetainedDxfAssets {
-  if (value && typeof value==="object" && trusted.has(value)) return value as RetainedDxfAssets;
+  if (value && typeof value==="object" && isCertifiedRetainedDxf(value)) return value as RetainedDxfAssets;
   const assets=array(value), ids=new Set<string>();
   if (assets.length>MAX_ASSETS) throw Error("Retained CAD asset limit");
   let records=0,bytes=0,displayBytes=0,draws=0;
@@ -142,6 +142,6 @@ export function readRetainedDxfAssets(value:unknown):RetainedDxfAssets {
     if (displayBytes>MAX_BYTES || draws>4096) throw Error("Retained CAD document display limit");
   }
   track(assets);
-  trusted.add(assets);
+  sealRetainedDxf(assets);
   return assets as unknown as RetainedDxfAssets;
 }
