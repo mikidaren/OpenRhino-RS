@@ -310,11 +310,11 @@ export function CadImportModal({
     const hasInserts = parsedDoc.entityBreakdown.INSERT > 0;
     // cadDocumentToScene subtracts the full drawing offset before filtering layers.
     const { min, max, valid } = parsedDoc.bounds;
-    const offset = centerToOrigin && valid && !needsUnit
+    const offset = centerToOrigin && valid && !needsUnit && !hasInserts
       ? [(min[0]+max[0])/2, (min[1]+max[1])/2, min[2]].map(v =>
           v * (unitScaleOverride ?? insunitsToMeters(parsedDoc.insunits)))
       : null;
-    const span = needsUnit ? null : sourceSpan(parsedDoc.bounds, unitScaleOverride ?? insunitsToMeters(parsedDoc.insunits));
+    const span = needsUnit || hasInserts ? null : sourceSpan(parsedDoc.bounds, unitScaleOverride ?? insunitsToMeters(parsedDoc.insunits));
     const fileUnit = requiresUnit
       ? (parsedDoc.insunits ? (isZh ? "未知" : "Unknown") + " (" + parsedDoc.insunits + ")" : (isZh ? "未声明" : "Unitless"))
       : parsedDoc.unitLabel;
@@ -374,6 +374,9 @@ export function CadImportModal({
                     {isZh
                       ? "将平移导入几何的 XY 和 Z 标高，不是移动镜头。工程不保存还原偏移量。"
                       : "Moves the imported XY coordinates and Z elevations, not the camera. The project does not store the offset for reversal."}
+                    {hasInserts && <div>{isZh
+                      ? "块展开后按所有模型图层计算偏移；实际数值见导入日志。"
+                      : "Offset uses all model layers after expanding blocks. See the import log for the applied offset."}</div>}
                     {offset?.every(Number.isFinite) && (
                       <div>{isZh ? "按全图范围减去 (X, Y, Z)：" : "Offset subtracted (all layers, X, Y, Z): "}({offset.join(", ")}) m</div>
                     )}

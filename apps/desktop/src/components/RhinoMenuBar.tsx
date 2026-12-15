@@ -698,6 +698,9 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
         const label = lang === "zh-CN" ? menu.zh : menu.en;
         const entries = open ? buildMenuEntries(menu) : [];
         const drawer = menu.id === "File" && (openGroup === "import" || openGroup === "export");
+        const anchorTop = menuAnchor?.id === menu.id
+          ? (drawer ? Math.max(drawerTop, menuAnchor.top) : menuAnchor.top)
+          : undefined;
         return (
           <div key={menu.id} className="rhino-menu"
             onKeyDown={(e) => {
@@ -738,9 +741,10 @@ export function RhinoMenuBar(props: RhinoMenuBarProps): JSX.Element {
                 aria-label={label}
                 style={{
                   ...(menuAnchor?.id === menu.id
-                    ? { position: "fixed" as const, top: drawer ? Math.max(drawerTop, menuAnchor.top) : menuAnchor.top, left: menuAnchor.left }
+                    ? { position: "fixed" as const, top: anchorTop, left: menuAnchor.left }
                     : null),
-                  maxHeight: "min(70vh, 560px)",
+                  maxHeight: anchorTop === undefined ? "min(70vh, 560px)" :
+                    `min(70vh, 560px, max(0px, calc(100dvh - ${anchorTop}px - 8px)))`,
                   overflowY: "auto" as const,
                 }}
               >

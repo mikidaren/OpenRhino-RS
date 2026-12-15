@@ -4203,6 +4203,12 @@ export default function App() {
       setAnnotations(nextAnnotations);
       closeCadImport();
       finishImport(arrival);
+      if (options.centerToOrigin && parsedDoc.entityBreakdown.INSERT) {
+        const offset = res.originOffset.map(value => value * res.stats.scaleApplied);
+        log("info", rhinoOptionsRef.current.appearance.language === "zh-CN"
+          ? `ImportCAD：按块展开后的全图范围减去 (${offset.join(", ")}) m。`
+          : `ImportCAD: subtracted offset (${offset.join(", ")}) m using all model layers after expanding blocks.`);
+      }
       const pickCount = arrival.selectedMeshIds.length + arrival.selectedCurveIds.length;
       log(
         "result",

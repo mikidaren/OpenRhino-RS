@@ -2218,9 +2218,25 @@ function handlePlan(c: NormCtx): true {
 }
 function handlePlanarSrf(c: NormCtx): true {
   const selected = targetCurves(c);
-  if (selected.length > 1) return done(c, "error", "PlanarSrf: select one closed outline.");
-  const cv = selected[0] ?? (c.curves().length ? null : c.selectedCurve());
+  const selectedIds = c.selectedCurveIds();
+  if (selected.length > 1 || selectedIds.length > 1)
+    return done(c, "error", "PlanarSrf: select one closed outline. Multiple loops and cutouts aren't supported here.");
+  if (c.selectedMeshIds().length || c.selectedMeshes().length)
+    return done(c, "error", "PlanarSrf: deselect surfaces and solids; pick one closed outline.");
+  const widthArg = c.raw.match(/(?:^|\s)Width\s*=\s*([^\s;]+)/i);
+  const heightArg = c.raw.match(/(?:^|\s)Height\s*=\s*([^\s;]+)/i);
+  const layerMasked = (name: string | undefined) => c.layers().some(l =>
+    l.name.toLowerCase() === name?.toLowerCase() && (l.layerHidden || l.layerLocked));
+  if (layerMasked(c.activeLayer()))
+    return done(c, "error", "PlanarSrf: switch to a visible, unlocked current layer first.");
+  const cv = selected[0];
+  if (selectedIds.length && (!cv?.id || selectedIds[0] !== cv.id))
+    return done(c, "error", "PlanarSrf: reselect one visible, unlocked closed outline.");
   if (cv) {
+    if (widthArg || heightArg)
+      return done(c, "error", "PlanarSrf: use either one outline or explicit Width and Height without a selection.");
+    if ((cv.id && (c.lockedCurveIds().includes(cv.id) || c.hiddenCurveIds().includes(cv.id))) || layerMasked(cv.layer))
+      return done(c, "error", "PlanarSrf: select a visible, unlocked closed outline.");
     const pts = curvePts(cv);
     const repeated = pts.length > 1 && pts[0].every((n,i) => n === pts[pts.length-1][i]);
     if (repeated) pts.pop();
@@ -2239,10 +2255,14 @@ function handlePlanarSrf(c: NormCtx): true {
     c.addMesh(mesh, "PlanarSrf");
     return done(c, "result", `PlanarSrf: created a planar surface with ${pts.length} boundary edges.`);
   }
-  const m = firstTargetMesh(c);
-  const width = optNum(c, ["Width"], m ? (meshBounds(m)?.size[0] ?? 20) : 20);
-  const height = optNum(c, ["Height"], m ? (meshBounds(m)?.size[1] ?? 12) : 12);
-  const center = optVec(c, ["Center", "Point"], m ? (meshBounds(m)?.center ?? c.cursor) : c.cursor);
+  // The legacy size form is explicit; never synthesize a face from the
+  // cursor or from the last unrelated mesh when the selection is missing.
+  if (!widthArg || !heightArg)
+    return done(c, "error", "PlanarSrf: select one closed outline, or enter Width=6 Height=4 with nothing selected.");
+  const width = Number(widthArg[1]), height = Number(heightArg[1]);
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0)
+    return done(c, "error", "PlanarSrf: Width and Height must be positive finite numbers.");
+  const center = optVec(c, ["Center", "Point"], c.cursor);
   const z = center[2];
   const quad = quadTris(
     [center[0] - width / 2, center[1] - height / 2, z],

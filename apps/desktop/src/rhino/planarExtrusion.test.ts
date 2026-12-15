@@ -36,3 +36,35 @@ it("does not fill an open chain, crossing, fold or arbitrary first loop", () => 
   expect(planar({...outline,points:[{...points[0],z:1},...points.slice(1)]})).toHaveLength(0);
   expect(planar(outline,outline)).toHaveLength(0);
 });
+
+it("never fabricates a surface from the cursor or a previously authored bound", () => {
+  expect(planar()).toHaveLength(0);
+  const authored=planar(outline)[0]!;
+  const addMesh=(m:TriMeshData)=>meshes.push(m);
+  const meshes:TriMeshData[]=[];
+  executeGapFillR610Command("planarsrf","", {meshes:[authored],addMesh});
+  expect(meshes).toHaveLength(0);
+  executeGapFillR610Command("planarsrf","Width=6", {options:{Width:"6",Height:"12"},addMesh});
+  expect(meshes).toHaveLength(0);
+  executeGapFillR610Command("planarsrf","Width=6 Height=4", {options:{Width:"6",Height:"4"},addMesh});
+  expect(meshes).toHaveLength(1);
+  expect(triangleMetrics(meshes[0]!.positions,meshes[0]!.indices).surfaceArea).toBeCloseTo(24);
+});
+
+it("never fills a stale or masked curve through the raw selection ID fallback", () => {
+  const sources=[{...outline,id:"outline"}];
+  const added:TriMeshData[]=[];
+  for (const mask of [{lockedCurveIds:["outline"]},{hiddenCurveIds:["outline"]},{}]) {
+    executeGapFillR610Command("planarsrf","",{
+      curves:sources,selectedCurves:[],selectedCurveIds:["outline","stale"],...mask,
+      addMesh:m=>added.push(m),
+    });
+  }
+  for (const mask of [{lockedCurveIds:["outline"]},{hiddenCurveIds:["outline"]}]) {
+    executeGapFillR610Command("planarsrf","",{
+      curves:sources,selectedCurves:[],selectedCurveIds:["outline"],...mask,
+      addMesh:m=>added.push(m),
+    });
+  }
+  expect(added).toHaveLength(0);
+});
