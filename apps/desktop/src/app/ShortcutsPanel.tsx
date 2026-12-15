@@ -80,7 +80,8 @@ export default function ShortcutsPanel({ lang = "en" }: { lang?: AppLanguage }) 
   const keys = (profile === "sketchup" ? [
     ...KEYBOARD_SHORTCUTS.slice(2),
     ["L / R / C", zh ? "视口聚焦并空闲时：直线 / 矩形 / 圆" : "Focused idle viewport: Line / Rectangle / Circle"],
-    ["Space", zh ? "在视口取消上述绘制，不重复上一条命令" : "Cancel those drawing tools in the viewport; never repeat the last command"],
+    ["M / Q / S", zh ? "视口聚焦并空闲时：移动 / 旋转 / 缩放" : "Focused idle viewport: Move / Rotate / Scale"],
+    ["Space", zh ? "在视口取消上述工具，不重复上一条命令" : "Cancel these viewport tools without repeating the last command"],
     ["Enter", zh ? "确认当前绘制或命令" : "Confirm the current drawing or command"],
   ] : KEYBOARD_SHORTCUTS).filter(([k, d]) => match(`${k} ${d}`));
   const aliases = RHINO_COMMAND_CATALOG.filter(

@@ -74,7 +74,7 @@ import {
 import type { SunStudyState } from "./rhino/sunStudy";
 import { flushSync } from "react-dom";
 import CommandBar from "./components/CommandBar";
-import { sketchKey } from "./viewport/sketchKeys";
+import { isSketchViewportTool, sketchKey } from "./viewport/sketchKeys";
 import { commandPhysicalText, isCommandImeKey } from "./rhino/commandPhysicalKeys";
 import type { ActivePromptState } from "./components/CommandBar";
 import type { ViewportContextPosition } from "./viewport/viewportContext";
@@ -12389,7 +12389,7 @@ export default function App() {
           target === document.activeElement && viewportInteractionProfile() === "sketchup" &&
           !document.querySelector('dialog[open], [aria-modal="true"]:not([hidden])')) {
         const session = interactiveSessionRef.current;
-        const drawing = session && ["Line", "Rectangle", "Circle"].includes(session.commandName);
+        const drawing = session && !session.componentTransform && isSketchViewportTool(session.commandName);
         const action = sketchKey(e, drawing ? "drawing" : sketchKeysBusy.current || session ? "busy" : "idle");
         if (action) {
           e.preventDefault();
