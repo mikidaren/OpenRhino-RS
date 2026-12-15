@@ -204,3 +204,13 @@ it.each([0,.2])("Cut reuses only the ghost for side %s; release independently re
   slot.confirm(ticket);
   expect(wall.commit.mock.calls[0][0].sceneMeshes[0]).toBe(replacement);
 });
+
+it.each([0,.2])("gives inward progress instead of raw signed world travel (face %s)", side => {
+  const {state,arm} = cutFixture();
+  for (const p of state.curves[0].points) p.x=side;
+  const cut = arm()!;
+  const sign = side === 0 ? 1 : -1;
+  expect(cut.thickness).toBe(.2);
+  expect(cut.inwardDistance(.1*sign)).toBe(.1);
+  expect(cut.inwardDistance(-.1*sign)).toBe(-.1);
+});

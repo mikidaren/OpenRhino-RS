@@ -5725,9 +5725,20 @@ export default function Viewport3D({
         </div>
       )}
 
-      {(cutHover || cutStatus) && <div className="vp-chip" style={{position:"absolute",top:56,left:12,zIndex:7,pointerEvents:"none"}}>
-        {isZh ? "切割 · 沿法向拖穿墙体 · 暂不支持 Shift 双向切割" : "Cut · drag through the wall · two-sided Shift cut unavailable"}
-        {cutStatus && (" · "+cutStatus.distance.toFixed(3)+" m"+(cutStatus.ready ? (isZh ? " · 松开预览" : " · release to review") : ""))}
+      {wallCut && (cutHover || cutStatus) && <div className="vp-chip" style={{position:"absolute",top:56,left:12,zIndex:7,pointerEvents:"none"}}>
+        {(() => {
+          const format = (m: number) => m < .01 ? `${+(m * 1000).toPrecision(3)} mm` : `${+m.toPrecision(4)} m`;
+          const target = format(wallCut.thickness);
+          if (!cutStatus) return isZh ? `切割 · 向墙内拖过 ${target}` : `Cut · drag inward through ${target}`;
+          const inward = wallCut.inwardDistance(cutStatus.distance);
+          if (cutStatus.ready) return isZh ? "已拖穿 · 松开预览" : "Through wall · release to review";
+          if (inward < 0) return isZh ? "正在向外拖 · 请反向" : "Dragging outward · reverse direction";
+          if (inward >= wallCut.thickness || !Number.isFinite(inward)) {
+            return isZh ? "当前拖拽路径不可切割" : "Cut unavailable along this drag path";
+          }
+          const progress = format(inward);
+          return isZh ? `向内拖 · ${progress} / ${target}` : `Drag inward · ${progress} / ${target}`;
+        })()}
       </div>}
 
       {/* Alt/Ctrl tap/hold Copy while dragging the Gumball */}

@@ -68,7 +68,12 @@ export function prepareWallCut(slot: ReturnType<typeof previewSlot>, read:()=>Ex
     const live = wallPair(s,wall.id);
     return live?.wall === wall && live.profile === profile;
   };
-  return {axis, id:profile.id!, current, begin() {
+  return {axis, id:profile.id!, current,
+    // Positive means inward on either wall face; leave the actual release
+    // gate in signed world coordinates, with its original exact threshold.
+    thickness: Math.abs(start.depth),
+    inwardDistance: (delta: number) => delta * Math.sign(start.depth),
+    begin() {
     if (!current() || slot.occupied()) return;
     const request = slot.start(current,()=>{},"drag","MakeHole");
     let ready = false;

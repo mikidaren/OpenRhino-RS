@@ -11,3 +11,14 @@ it("finds Chinese names and live aliases without presenting a shadowed command",
   expect(popupCommands([],[],{wide:"ZoomExtents"},"en","wide")[0].items[0].name).toBe("ZoomExtents");
   expect(popupCommands(["Line"],[],{Line:"Delete"},"en","")).toEqual([]);
 });
+
+it("deduplicates favorites before four recent commands and leaves search unchanged", () => {
+  const favorites = ["Box", "Circle", "Box", "Line", "Delete", "M"];
+  const logs = ["Copy","Move","Rotate","Rectangle","Box"].map(text => ({kind:"command" as const,text}));
+  const groups = popupCommands(["Box","Move","Sphere"],logs,{Line:"Delete"},"en","",favorites);
+  expect(groups.map(g => [g.category,g.items.map(s => s.name)])).toEqual([
+    ["Favorites",["Box","Circle"]],["Recent",["Rectangle","Rotate","Move","Copy"]],["Common commands",["Sphere"]],
+  ]);
+  expect(popupCommands([],[],{},"zh-CN","",favorites)[0].category).toBe("收藏");
+  expect(popupCommands([],[],{},"en","Box",favorites)).toEqual(popupCommands([],[],{},"en","Box"));
+});
