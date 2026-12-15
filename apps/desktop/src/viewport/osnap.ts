@@ -17,6 +17,7 @@ import type {
   ViewportLayout,
 } from "../types/blueprint";
 import { FOUR_POS, finiteOr } from "./constants";
+import { prepareSnapPointIndex, visitSnapPointAperture } from "./snapPointIndex";
 
 
 export interface PaneRect {
@@ -86,12 +87,6 @@ export const OSNAP_DEFAULT_ENABLED: Record<OsnapKind, boolean> = {
   Quad: false,
   Grid: true,
 };
-
-export const SNAP_END_CAP = 1100;
-export const SNAP_MID_CAP = 1100;
-export const SNAP_CEN_CAP = 300;
-export const SNAP_POINT_CAP = 1100;
-export const SNAP_QUAD_CAP = 1100;
 
 export const OSNAP_ORDER: Exclude<OsnapKind, "Grid">[] = [
   "End",
@@ -178,13 +173,6 @@ export function buildSnapCandidates(
     Cen: new Set(),
     Quad: new Set(),
   };
-  const caps: Partial<Record<SnapCandidate["kind"], number>> = {
-    End: SNAP_END_CAP,
-    Point: SNAP_POINT_CAP,
-    Mid: SNAP_MID_CAP,
-    Cen: SNAP_CEN_CAP,
-    Quad: SNAP_QUAD_CAP,
-  };
   const lists: Partial<Record<SnapCandidate["kind"], SnapCandidate[]>> = {
     End: ends,
     Point: points,
@@ -198,8 +186,7 @@ export function buildSnapCandidates(
     const list = lists[kind];
     const seenSet = seen[kind];
     if (!list || !seenSet) return;
-    const cap = caps[kind] ?? 0;
-    if (list.length >= cap) return;
+    if (!Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !Number.isFinite(p[2])) return;
     const key = keyOf(p);
     if (seenSet.has(key)) return;
     seenSet.add(key);
@@ -334,7 +321,11 @@ export function buildSnapCandidates(
       }
     }
   }
-  return [...ends, ...points, ...mids, ...cens, ...quads];
+  const candidates = [...ends, ...points, ...mids, ...cens, ...quads];
+  // Build on geometry changes, never in the pointer hot path. Small ad hoc
+  // candidate arrays, such as face-local points, still use a linear pass.
+  prepareSnapPointIndex(candidates);
+  return candidates;
 }
 
 export interface OsnapPaneLike {
@@ -593,11 +584,11 @@ export function findOsnapHit(
     if (list) list.push(hit);
     else byKind.set(kind, [hit]);
   };
-  for (const cand of ctx.snapCandidates) {
-    if (!enabled(cand.kind)) continue;
+  visitSnapPointAperture(ctx.snapCandidates,pane.camera,paneRect,pointerX,pointerY,osnapRadiusPx,cand => {
+    if (!enabled(cand.kind)) return;
     const hit = projectHit(cand.point);
     if (hit) pushHit(cand.kind, hit);
-  }
+  });
 
   const prev = ctx.prevPoint ?? null;
 
