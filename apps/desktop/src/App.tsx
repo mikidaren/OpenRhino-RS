@@ -596,6 +596,12 @@ export default function App() {
   const [focusReference, setFocusReference] = useState<{ seq: number; image: ReferenceImage }>();
   const referenceFileInputRef = useRef<HTMLInputElement>(null);
   const replaceReferenceImages = useCallback((images: ReferenceImage[]) => {
+    // Snapshots share immutable image metadata and data URLs.
+    for (const image of images) {
+      Object.freeze(image.origin);
+      Object.freeze(image);
+    }
+    Object.freeze(images);
     referenceImagesRef.current = images;
     setReferenceImages(images);
   }, []);
@@ -1128,7 +1134,7 @@ export default function App() {
 
   /* ---------------- undo / redo stack ---------------- */
   const takeSnapshot = useCallback((): LegacySnapshot => {
-    return clone({
+    return {...clone({
       graph: graphRef.current,
       lastCreatedIds: lastCreatedIdsRef.current,
       groups: groupsRef.current,
@@ -1149,7 +1155,7 @@ export default function App() {
       cplane: cplaneRef.current,
       annotations: annotationsRef.current,
       sceneLights: sceneLightsRef.current,
-    });
+    }), referenceImages: referenceImagesRef.current};
   }, []);
 
   const pushHistory = useCallback(() => {
@@ -1157,7 +1163,8 @@ export default function App() {
   }, [documentStore, takeSnapshot]);
 
   const applySnapshot = useCallback((snap: LegacySnapshot) => {
-    const s = clone(snap) as LegacySnapshot & {
+    const { referenceImages: savedReferences, ...metadata } = snap;
+    const s = clone(metadata) as LegacySnapshot & {
       cplane?: CPlaneState;
       annotations?: DraftingAnnotation[];
       sceneLights?: SceneLight[];
@@ -1217,11 +1224,13 @@ export default function App() {
       sceneLightsRef.current = s.sceneLights;
       setSceneLights(s.sceneLights);
     }
+    replaceReferenceImages(savedReferences ?? []);
     setActivePrompt(null);
-  }, [changeGraph]);
+  }, [changeGraph, replaceReferenceImages]);
 
   const publishPatch = useCallback(
     (patch: Partial<DocSnapshot>, nextScene: ReturnType<typeof documentStore.getSnapshot>, nextOwners?: ReturnType<typeof blockMemberIndex>) => {
+      if (patch.referenceImages !== undefined) replaceReferenceImages(patch.referenceImages);
       if (patch.groups !== undefined) {
         groupsRef.current = patch.groups;
         setGroups(patch.groups);
@@ -1289,7 +1298,7 @@ export default function App() {
         setArchPropsMap(patch.archPropsMap);
       }
     },
-    [changeGraph],
+    [changeGraph, replaceReferenceImages],
   );
 
   const commit = useCallback(
@@ -4653,7 +4662,7 @@ export default function App() {
       if (valid?.length !== next.length) {
         throw new Error(lang === "zh-CN" ? "每个工程最多 8 张、总计 24 MiB。请移除旧图或缩小图片。" : "A project can hold up to 8 images and 24 MiB total. Remove or downsize images.");
       }
-      replaceReferenceImages(next);
+      commit({referenceImages:next});
       openReferenceImages();
       setActiveReferenceId(image.id);
       focusReferenceInView(image);
@@ -4661,7 +4670,7 @@ export default function App() {
     } catch (error) {
       if (epoch === referenceEpochRef.current) log("error", error instanceof Error ? error.message : String(error));
     }
-  }, [cameraPreset, focusReferenceInView, lang, log, openReferenceImages, replaceReferenceImages]);
+  }, [cameraPreset, commit, focusReferenceInView, lang, log, openReferenceImages]);
 
   // Only a recognized native header claims the file. TOMO stays on its original route.
   const tryNative3dm = useCallback(
@@ -4983,6 +4992,19 @@ export default function App() {
   );
 
   /** Restore only the latest validated file or built-in example. */
+  // Some durable project metadata does not create an undo entry. A browser
+  // download is not proof that the user kept the file either, so guard
+  // replacement conservatively rather than claiming to detect dirty state.
+  const hasProjectWork = useCallback(() => Boolean(
+    graphRef.current !== EMPTY_GRAPH || layersRef.current !== DEFAULT_LAYERS ||
+    documentStore.hasHistory || exactRegistry.current || documentStore.getSnapshot().cadLineReferences.length ||
+    sceneMeshesRef.current.length || sceneCurvesRef.current.length || groupsRef.current.length ||
+    layoutSheetRef.current !== blankLayoutSheet || annotationsRef.current.length || blocksRef.current.length || sceneLightsRef.current.length ||
+    referenceImagesRef.current.length || interactiveSessionRef.current || cplaneRef.current !== WORLD_TOP_CPLANE ||
+    historyLinksRef.current.size || (pendingCommentGroupsRef.current?.length ?? 0) || namedViewsRef.current.length ||
+    savedLayerStatesRef.current.length || clippingSectionsRef.current.length
+  ), [blankLayoutSheet, documentStore, exactRegistry, sceneCurvesRef, sceneMeshesRef]);
+
   const applyOpenRhinoProject = useCallback(
     async (ticket: OpenTicket, p: OpenRhinoProjectFile, sourceName?: string, migrated = false, creating = false): Promise<boolean> => {
       const canReplace = () => {
@@ -5020,6 +5042,13 @@ export default function App() {
         log("error","Open: " + (error instanceof Error ? error.message : String(error)));
         return false;
       }
+      // Only a complete, still-current user file may ask to replace work.
+      // Internal examples and New have their own entry-point policies.
+      if (!canReplace()) return false;
+      if (!creating && sourceName !== undefined && hasProjectWork() && !window.confirm(lang === "zh-CN"
+        ? "替换当前工程？任何未保存的修改都会丢失。"
+        : "Replace the current project? Any unsaved changes will be lost.")) return false;
+      if (!canReplace()) return false;
       endColdStart();
       exactPreviewCancel();
       interactiveSessionRef.current = null;
@@ -5198,7 +5227,7 @@ export default function App() {
       if (ready) setStatus(`Opened project “${p.name}”.`);
       return true;
     },
-    [clearGhReport, closeCadImport, commit, compileGraph, focusReferenceInView, lang, log, replaceReferenceImages, replaceResult, setRhinoOptions],
+    [clearGhReport, closeCadImport, commit, compileGraph, focusReferenceInView, hasProjectWork, lang, log, replaceReferenceImages, replaceResult, setRhinoOptions],
   );
 
   // Keep open work intact. A web example opens in a new tab when needed.
@@ -11556,16 +11585,7 @@ export default function App() {
           log("error", zh ? "请单独执行 New，不带参数。" : "Run New on its own, without arguments.");
           return;
         }
-        // Conservatively guard all existing work: some project metadata does
-        // not create an undo entry, so the undo stack alone is not a dirty bit.
-        const occupied = graphRef.current !== EMPTY_GRAPH || layersRef.current !== DEFAULT_LAYERS ||
-          documentStore.hasHistory || exactRegistry.current || documentStore.getSnapshot().cadLineReferences.length ||
-          sceneMeshesRef.current.length || sceneCurvesRef.current.length || groupsRef.current.length ||
-          layoutSheetRef.current !== blankLayoutSheet || annotationsRef.current.length || blocksRef.current.length || sceneLightsRef.current.length ||
-          referenceImagesRef.current.length || interactiveSessionRef.current || cplaneRef.current !== WORLD_TOP_CPLANE ||
-          historyLinksRef.current.size || (pendingCommentGroupsRef.current?.length ?? 0) || namedViewsRef.current.length ||
-          savedLayerStatesRef.current.length || clippingSectionsRef.current.length;
-        if (occupied && !window.confirm(zh
+        if (hasProjectWork() && !window.confirm(zh
           ? "新建空白工程？当前工程将关闭，未保存的修改会丢失。"
           : "Start a blank project? The current project will close, and unsaved changes will be lost.")) return;
         const ticket = beginOpen();
@@ -11635,7 +11655,7 @@ export default function App() {
         }
       }
     },
-    [applyOpenRhinoProject, beginOpen, blankLayoutSheet, cancelKnife, cancelMatch, cancelLoft, cancelRevolve, executeRawSingle, log, repeatLast, cancelInteractiveSession],
+    [applyOpenRhinoProject, beginOpen, blankLayoutSheet, cancelKnife, cancelMatch, cancelLoft, cancelRevolve, executeRawSingle, hasProjectWork, log, repeatLast, cancelInteractiveSession],
   );
 
   const acceptPrompt = useCallback((text = "") => {
@@ -13144,8 +13164,15 @@ export default function App() {
   );
 
   const selectActiveLayer = (name: string) => {
+    const previous = activeLayerRef.current;
     activeLayerRef.current = name;
     setActiveLayer(name);
+    const facePlane = interactiveSessionRef.current?.facePlane;
+    if (name !== previous && facePlane && !facePlane.current()) {
+      cancelInteractiveSession(lang === "zh-CN"
+        ? "Polyline OnFace：当前图层已切换，未添加轮廓。请重新选中墙面再开始。"
+        : "Polyline OnFace: current layer changed. No outline added. Reselect the wall face to restart.");
+    }
   };
 
   const parseHexColor = (hex: string): [number, number, number] | null => {
@@ -13594,7 +13621,7 @@ export default function App() {
                 onAdd={() => referenceFileInputRef.current?.click()}
                 onClose={() => setReferencesOpen(false)}
                 onChange={image => replaceReferenceImages(referenceImagesRef.current.map(ref => ref.id === image.id ? image : ref))}
-                onRemove={id => replaceReferenceImages(referenceImagesRef.current.filter(ref => ref.id !== id))}
+                onRemove={id => commit({referenceImages:referenceImagesRef.current.filter(ref => ref.id !== id)})}
                 onTrace={image => {
                   if (!image.visible) replaceReferenceImages(referenceImagesRef.current.map(ref => ref.id === image.id ? { ...ref, visible: true } : ref));
                   focusReferenceInView(image);
