@@ -687,8 +687,8 @@ export default function App() {
   /* Wave C-1I: native CAD (.dxf/.dwg) import dialog + hidden file picker. */
   // Keep the single-source pilot off until the retained reference renderer
   // and the browser replay are both present in the same build.
-  const retainedDxfReady = false as boolean;
-  const retainedDxfEnabled = retainedDxfReady && import.meta.env.VITE_RETAINED_DXF_LINES === "1";
+  const retainedDxfReady = import.meta.env.VITE_RETAINED_DXF_LINES === "1";
+  const retainedDxfEnabled = retainedDxfReady;
   const retainedCadClaim = useRef<object | null>(null);
   const [cadImportModalState, setCadImportModalState] = useState<{
     fileName: string;
@@ -4242,9 +4242,9 @@ export default function App() {
           if (!current()) return;
           const reason=error instanceof Error && error.message === "mixed-model";
           const problem=zh
-            ? reason ? "DXF 引用：所选内容含暂不支持的图元，工程未修改。可按原选项普通导入。"
+            ? reason ? "DXF 参照：源图中含试点暂不支持的图元（可能在未勾选的图层）。工程未修改，可按原选项普通导入。"
               : "DXF 引用：无法保留所选内容为只读引用。工程未修改，可按原选项普通导入。"
-            : reason ? "DXF reference: the selected content includes unsupported entities. Nothing was changed. Use standard import with the same choices."
+            : reason ? "DXF reference: the source drawing contains entities outside this pilot, possibly on unchecked layers. Nothing was changed. Use standard import with the same choices."
               : "DXF reference: the selected content cannot be kept as a read-only reference. Nothing was changed. Use standard import with the same choices.";
           setCadImportModalState(prev => prev?.retainedSource===retainedSource ? {...prev,retainedProblem:problem} : prev);
           log("info",problem);
