@@ -333,6 +333,7 @@ export interface CadEntity {
   insertion?: P3;
   scale?: P3;
   insertRotation?: number;
+  insertArray?: { columns:number; rows:number; columnSpacing:number; rowSpacing:number };
   nonWorldXY?: boolean;
 }
 
@@ -354,6 +355,7 @@ export interface CadParsedDocument {
   entityBreakdown: Record<string, number>;
   bounds: CadBounds;
   warnings: string[];
+  skippedMInsert?: true;
   entities: CadEntity[];
   blocks: Record<string, CadBlock>;
 }
@@ -379,6 +381,7 @@ export interface CadSceneImportResult {
     scaleApplied: number;
   };
   warnings: string[];
+  skippedMInsert?: true;
 }
 
 /* ============================================================
@@ -699,6 +702,19 @@ function parseEntity(name: string, tokens: Token[]): CadEntity | null {
       e.insertion = [numValue(tokens, 10), numValue(tokens, 20), numValue(tokens, 30)];
       e.scale = [numValue(tokens, 41, 1), numValue(tokens, 42, 1), numValue(tokens, 43, 1)];
       e.insertRotation = numValue(tokens, 50, 0);
+      // Missing counts default to 1. A present malformed count must not
+      // silently turn into an ordinary single INSERT.
+      const arrayNumber = (code:number, fallback:number) => {
+        const raw = tokens.find(token => token.code === code)?.value.trim();
+        return raw === undefined ? fallback : raw ? Number(raw) : NaN;
+      };
+      const columns = arrayNumber(70,1), rows = arrayNumber(71,1);
+      if (columns !== 1 || rows !== 1) {
+        e.insertArray = {columns,rows,columnSpacing:arrayNumber(44,0),rowSpacing:arrayNumber(45,0)};
+        e.insertion = [arrayNumber(10,0),arrayNumber(20,0),arrayNumber(30,0)];
+        e.scale = [arrayNumber(41,1),arrayNumber(42,1),arrayNumber(43,1)];
+        e.insertRotation = arrayNumber(50,0);
+      }
       return e;
     }
     default:
@@ -873,6 +889,51 @@ const MAX_INSERT_DEPTH = 8;
 const MAX_INSERT_VISITS = 100_000;
 export const CAD_INSERT_BUDGET_ERROR = "CAD_INSERT_BUDGET_EXCEEDED";
 
+function mInsertGrid(e: CadEntity) {
+  const array = e.insertArray;
+  if (!array) return undefined;
+  const {columns,rows,columnSpacing,rowSpacing} = array;
+  if (!Number.isSafeInteger(columns) || !Number.isSafeInteger(rows) || columns < 1 || rows < 1 ||
+      !composableInsert(e) || ![...e.scale ?? [], ...e.insertion ?? [], e.insertRotation ?? 0,
+        columnSpacing, rowSpacing, (columns - 1) * columnSpacing, (rows - 1) * rowSpacing].every(Number.isFinite))
+    return null;
+  // Equal offsets are the same placement, not overlapping authored copies.
+  return {...array, columns:columnSpacing===0 ? 1 : columns, rows:rowSpacing===0 ? 1 : rows};
+}
+
+const SKIPPED_MINSERT = "已跳过参数无效或变换不受支持的阵列块。Skipped MINSERT with invalid dimensions or unsupported transform.";
+function warnMInsert(warnings:string[]) {
+  if (!warnings.includes(SKIPPED_MINSERT)) warnings.push(SKIPPED_MINSERT);
+}
+
+function insertPositions(e:CadEntity, warnings:string[], budget:{remaining:number}): P3[] {
+  const base=e.insertion ?? [0,0,0];
+  const grid=mInsertGrid(e);
+  if (!grid) {
+    if (grid === null) warnMInsert(warnings);
+    return grid === null ? [] : [base];
+  }
+  const count=grid.columns * grid.rows;
+  // Parent traversal already paid for the base placement. Reserve the other
+  // positions before allocation; all geometry leaves still cost a visit.
+  if (!Number.isSafeInteger(count) || (budget.remaining -= count - 1) < 0) throw Error(CAD_INSERT_BUDGET_ERROR);
+  const rot=e.insertRotation ?? 0;
+  const positions:P3[] = [], unique = new Set<string>();
+  for (let row=0;row<grid.rows;row++) for (let column=0;column<grid.columns;column++) {
+    // DXF spacing is between insertions: rotate it but do not scale it
+    // by this reference's scale. Parent transforms were composed earlier.
+    const p=xformInsert([column*grid.columnSpacing,row*grid.rowSpacing,0],base,[1,1,1],rot,[0,0,0]);
+    const key=p.join(",");
+    if (p.some(x => !Number.isFinite(x)) || unique.has(key)) {
+      warnMInsert(warnings);
+      return [];
+    }
+    unique.add(key);
+    positions.push(p);
+  }
+  return positions;
+}
+
 function expandInserts(entities: CadEntity[], blocks: Record<string, CadBlock>, depth: number, warnings: string[], budget: { remaining: number }, out: CadEntity[]): void {
   for (const e of entities) {
     if (depth === 0 && --budget.remaining < 0) throw Error(CAD_INSERT_BUDGET_ERROR);
@@ -889,40 +950,48 @@ function expandInserts(entities: CadEntity[], blocks: Record<string, CadBlock>, 
       warnings.push(`INSERT references missing block ${e.blockName ?? "?"}.`);
       continue;
     }
-    const insertion = e.insertion ?? [0, 0, 0];
-    const scale = e.scale ?? [1, 1, 1];
-    const rot = e.insertRotation ?? 0;
-    const planar = !e.nonWorldXY && scale[0] > 0 && scale[0] === scale[1];
-    const transformed: CadEntity[] = [];
-    for (const be of block.entities) {
-      if (--budget.remaining < 0) throw Error(CAD_INSERT_BUDGET_ERROR);
-      if (be.kind === "INSERT" && (!composableInsert(e) || !composableInsert(be))) continue;
-      const member = transformEntity(onInsertLayer(be, e.layer),
-        p => xformInsert(p, insertion, scale, rot, block.basePoint),
-        v => xformInsert(v, [0,0,0], scale, rot, [0,0,0]),
-      );
-      if (be.kind === "INSERT") {
-        // The parent already mapped this insertion point. Compose only the
-        // linear parts; the next expansion subtracts the child's own base.
-        const [x,y,z] = be.scale ?? [1,1,1];
-        member.scale = [scale[0]*x, scale[1]*y, scale[2]*z];
-        member.insertRotation = rot + (be.insertRotation ?? 0);
+    for (const insertion of insertPositions(e, warnings, budget)) {
+      const scale = e.scale ?? [1, 1, 1];
+      const rot = e.insertRotation ?? 0;
+      const planar = !e.nonWorldXY && scale[0] > 0 && scale[0] === scale[1];
+      const transformed: CadEntity[] = [];
+      for (const be of block.entities) {
+        if (--budget.remaining < 0) throw Error(CAD_INSERT_BUDGET_ERROR);
+        if (be.kind === "INSERT" && (!composableInsert(e) || !composableInsert(be))) {
+          if (be.insertArray) warnMInsert(warnings);
+          continue;
+        }
+        const member = transformEntity(onInsertLayer(be, e.layer),
+          p => xformInsert(p, insertion, scale, rot, block.basePoint),
+          v => xformInsert(v, [0,0,0], scale, rot, [0,0,0]),
+        );
+        if (be.kind === "INSERT") {
+          // The parent already mapped this insertion point. Compose only the
+          // linear parts; the next expansion subtracts the child's own base.
+          const [x,y,z] = be.scale ?? [1,1,1];
+          member.scale = [scale[0]*x, scale[1]*y, scale[2]*z];
+          member.insertRotation = rot + (be.insertRotation ?? 0);
+          if (be.insertArray) member.insertArray = {...be.insertArray,
+            columnSpacing:be.insertArray.columnSpacing * scale[0],
+            rowSpacing:be.insertArray.rowSpacing * scale[0],
+          };
+        }
+        // Under unequal scale the two parametric axes need not stay orthogonal.
+        // Map the original sine vector, not a perpendicular to the mapped cosine.
+        if (depth === 0 && !e.nonWorldXY && !be.nonWorldXY && be.kind === "ELLIPSE" &&
+            be.majorAxis && !be.majorAxis[2] && scale[0] !== scale[1]) {
+          const [x,y] = be.majorAxis;
+          const r = Math.abs(be.minorRatio ?? 1);
+          member.ellipseSinAxis = xformInsert([-y*r, x*r, 0], [0,0,0], scale, rot, [0,0,0]);
+        }
+        if (planar && !be.nonWorldXY && (be.kind === "TEXT" || be.kind === "MTEXT")) {
+          if (be.height !== undefined) member.height = be.height * scale[0];
+          member.rotation = (be.rotation ?? 0) + rot;
+        }
+        transformed.push(member);
       }
-      // Under unequal scale the two parametric axes need not stay orthogonal.
-      // Map the original sine vector, not a perpendicular to the mapped cosine.
-      if (depth === 0 && !e.nonWorldXY && !be.nonWorldXY && be.kind === "ELLIPSE" &&
-          be.majorAxis && !be.majorAxis[2] && scale[0] !== scale[1]) {
-        const [x,y] = be.majorAxis;
-        const r = Math.abs(be.minorRatio ?? 1);
-        member.ellipseSinAxis = xformInsert([-y*r, x*r, 0], [0,0,0], scale, rot, [0,0,0]);
-      }
-      if (planar && !be.nonWorldXY && (be.kind === "TEXT" || be.kind === "MTEXT")) {
-        if (be.height !== undefined) member.height = be.height * scale[0];
-        member.rotation = (be.rotation ?? 0) + rot;
-      }
-      transformed.push(member);
+      expandInserts(transformed, blocks, depth + 1, warnings, budget, out);
     }
-    expandInserts(transformed, blocks, depth + 1, warnings, budget, out);
   }
 }
 
@@ -1206,8 +1275,11 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
     if (!e.blockName) return;
     const byLayer = target.get(e.blockName) ?? new Map<string, Copies>();
     const count = byLayer.get(e.layer) ?? { total: 0, composable: 0 };
-    count.total += copies;
-    if (composableInsert(e)) count.composable += copies;
+    const grid=mInsertGrid(e);
+    if (grid === null) { warnMInsert(warnings); return; }
+    if (grid) copies = Math.min(MAX_INSERT_VISITS+1, copies * grid.columns * grid.rows);
+    count.total = Math.min(MAX_INSERT_VISITS+1, count.total + copies);
+    if (composableInsert(e)) count.composable = Math.min(MAX_INSERT_VISITS+1, count.composable + copies);
     byLayer.set(e.layer, count);
     target.set(e.blockName, byLayer);
   }
@@ -1224,7 +1296,10 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
           const e = onInsertLayer(member, layer);
           if (e.kind === "INSERT") {
             const supported = composableInsert(e) ? copies.composable : 0;
-            if (supported < copies.total) skippedNested = true;
+            if (supported < copies.total) {
+              skippedNested = true;
+              if (e.insertArray) warnMInsert(warnings);
+            }
             if (supported) countReference(next, e, supported);
           } else registerLayer(e, copies.total);
         }
@@ -1240,7 +1315,7 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
   // skew survey warnings or opt-in origin relocation. Keep them in entities
   // so scene conversion still reports each missing reference.
   const bounds = computeBounds(entities.filter(e => e.kind !== "INSERT" ||
-    (e.blockName && Object.prototype.hasOwnProperty.call(blocks, e.blockName))), insunitsToMeters(insunits));
+    (mInsertGrid(e) !== null && e.blockName && Object.prototype.hasOwnProperty.call(blocks, e.blockName))), insunitsToMeters(insunits));
   return {
     acadVersion,
     insunits,
@@ -1253,6 +1328,7 @@ export function parseDxfText(dxfText: string): CadParsedDocument {
     entityBreakdown,
     bounds,
     warnings,
+    ...(warnings.includes(SKIPPED_MINSERT) ? { skippedMInsert:true as const } : {}),
     entities,
     blocks,
   };
@@ -1552,6 +1628,7 @@ export function cadDocumentToScene(doc: CadParsedDocument, options?: CadImportOp
       scaleApplied: scale,
     },
     warnings,
+    ...(warnings.includes(SKIPPED_MINSERT) ? { skippedMInsert:true as const } : {}),
   };
 }
 

@@ -404,6 +404,9 @@ export function CadImportModal({
           {parsedDoc.warnings.length > 0 && (
             <details style={{ margin: "10px 20px 0", color: "#f0c675", fontSize: 12 }}>
               <summary style={{ cursor: "pointer" }}>
+                {parsedDoc.skippedMInsert && (isZh
+                  ? "部分导入：不支持的阵列块将被跳过。"
+                  : "Partial import: unsupported MINSERT array blocks will be skipped. ")}
                 {isZh ? `解析提示（${parsedDoc.warnings.length}）` : `DXF notices (${parsedDoc.warnings.length})`}
                 {/\.dxf$/i.test(fileName) && " " + hatchNotice(parsedDoc, isZh, !cannotImport && selectionStats.entities > 0)}
               </summary>
@@ -496,6 +499,11 @@ export function CadImportModal({
               />
             </div>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {query.trim() && filteredNames.length > 0 && (
+                <button type="button" onClick={() => setSelectedLayerNames(filteredNames)} style={batchButtonStyle}>
+                  {isZh ? "仅选搜索结果" : "Select only matches"}
+                </button>
+              )}
               <button type="button" onClick={selectAll} style={batchButtonStyle}>
                 <CheckSquare size={13} /> {isZh ? "全选" : "All"}
               </button>
