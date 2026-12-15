@@ -12,12 +12,13 @@ function fixture(cut: boolean) {
     layers:["Default","Architecture"].map(name=>({name,color:[0,0,0]})),
     hidden:[], locked:[], deleted:[], hiddenCurves:[], lockedCurves:[], busy:false, mixed:false, extras:false,
   };
-  const wall = {busy:()=>false, zh:false, commit:vi.fn()};
+  const previewMeshes: ExactScope["meshes"] = [];
+  const wall = {read:()=>({...state,marker:0,previewMeshes,isStandalone:()=>true}),busy:()=>false, zh:false, commit:vi.fn()};
   const host = {read:()=>state, commit:vi.fn(), log:vi.fn(), wall};
   let display: Display = null;
   const slot = createExactRequests(d=>{display=d;});
   const preview = () => {
-    if (cut) slot.wallCut(host.read,wall,host.log)?.begin()?.release(-.21);
+    if (cut) slot.wallCut(wall,host.log)?.begin()?.release(-.21);
     else slot.dispatch("MakeHole",host);
     return display;
   };

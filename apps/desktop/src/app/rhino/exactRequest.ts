@@ -417,13 +417,13 @@ export function createExactRequests(show:(display:Display)=>void, load:()=>Promi
     if (__EXACT_STEP__ && /^exactexportstep$/i.test(token)) return exportExactStep(text,host,slot);
     if (!/^(save|saveas|saveproject|saveacopy)$/i.test(token)) slot.cancel();
     if (host.wall && /^_?makehole$/i.test(text))
-      return Promise.resolve(previewWallHole(slot,host.read,host.wall,host.log));
+      return Promise.resolve(previewWallHole(slot,host.wall,host.log));
     if (__CANONICAL_KERNEL__ && /^exactopenrect$/i.test(token)) return openRect(text,host);
     if (__CANONICAL_KERNEL__ && /^exactsplitthickness$/i.test(token)) return split(text,host);
     if (/^exact(box|move|resize|extrude)$/i.test(token)) return run(text,token,host);
   }
-  function wallCut(read:Host["read"],wall:WallHost,log:Host["log"]) {
-    return prepareWallCut(slot,read,wall,log);
+  function wallCut(wall:WallHost,log:Host["log"]) {
+    return prepareWallCut(slot,wall,log);
   }
   return {dispatch,beginNormal,wallCut,confirm:slot.confirm,cancel:slot.cancel,invalidate(){slot.invalidate();runtime?.invalidate();},
     dispose(){slot.cancel();runtime?.dispose();}};

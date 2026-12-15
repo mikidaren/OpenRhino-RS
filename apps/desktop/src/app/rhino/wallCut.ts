@@ -1,12 +1,12 @@
 import { boxWallCutCandidate } from "../../core/geometry/boxWallCutCandidate";
 import { toPt, type Pt } from "../../core/geometry/math";
-import { wallPair, presentWallHole, type WallHost } from "./wallHole";
-import type { ExactScope, previewSlot } from "./exactRequest";
+import { wallPair, presentWallHole, sameWallLease, type WallHost, type WallScope } from "./wallHole";
+import type { previewSlot } from "./exactRequest";
 
 // Conservative broad phase: include everything touching the swept envelope,
 // even locked/hidden/unsupported meshes. Never infer a target by filtering to
 // editable objects first. Off-axis, malformed or ambiguous scenes fail closed.
-function envelope(s: ExactScope) {
+function envelope(s: WallScope) {
   if (s.selection.length || s.curveSelection.length !== 1 || s.busy || s.mixed || s.extras || s.registry) return;
   const curve = s.curves.find(c => c.id === s.curveSelection[0]);
   if (!curve?.closed || curve.points.length < 4 || curve.points.length > 5) return;
@@ -17,8 +17,8 @@ function envelope(s: ExactScope) {
   if (!pts.every(p => p[axis] === side)) return;
   const lo = pts[0].map((_,i)=>Math.min(...pts.map(p=>p[i])));
   const hi = pts[0].map((_,i)=>Math.max(...pts.map(p=>p[i])));
-  const spans:{wall:ExactScope["meshes"][number];low:number;high:number}[] = [];
-  for (const wall of s.meshes) {
+  const spans:{wall:WallScope["meshes"][number];low:number;high:number}[] = [];
+  for (const wall of [...s.meshes, ...s.previewMeshes]) {
     const min = [Infinity,Infinity,Infinity], max = [-Infinity,-Infinity,-Infinity];
     if (!wall.positions.length) return;
     for (const p of wall.positions) {
@@ -52,19 +52,16 @@ function envelope(s: ExactScope) {
   return { ...start, axis, clear, depth, preview, solve } as const;
 }
 
-export function prepareWallCut(slot: ReturnType<typeof previewSlot>, read:()=>ExactScope,
+export function prepareWallCut(slot: ReturnType<typeof previewSlot>,
     host:WallHost, log:(kind:"error"|"result",message:string)=>void) {
   if (host.busy() || slot.occupied()) return;
-  const initial = read(), start = envelope(initial);
+  const initial = host.read(), start = envelope(initial);
   if (!start) return;
-  const { session,revision,selection,curveSelection,meshes,curves,layers,locked,hidden,deleted,lockedCurves,hiddenCurves } = initial;
+  const {meshes} = initial;
   const { wall,profile,axis } = start;
   const current = () => {
-    const s = read();
-    if (host.busy() || s.session !== session || s.revision !== revision || s.meshes !== meshes ||
-      s.curves !== curves || s.selection !== selection || s.curveSelection !== curveSelection ||
-      s.layers !== layers || s.locked !== locked || s.hidden !== hidden || s.deleted !== deleted ||
-      s.lockedCurves !== lockedCurves || s.hiddenCurves !== hiddenCurves) return false;
+    const s = host.read();
+    if (host.busy() || !sameWallLease(initial, s)) return false;
     const live = wallPair(s,wall.id);
     return live?.wall === wall && live.profile === profile;
   };

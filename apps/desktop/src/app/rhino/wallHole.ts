@@ -2,16 +2,27 @@ import { boxWallOpening } from "../../core/geometry/boxWallOpening";
 import type { TriMeshData } from "../../types/blueprint";
 import type { ExactScope, previewSlot } from "./exactRequest";
 
+export type WallScope = Pick<ExactScope, "session" | "revision" | "registry" | "busy" |
+  "mixed" | "extras" | "face" | "meshes" | "curves" | "layers" | "selection" |
+  "curveSelection" | "locked" | "hidden" | "deleted" | "lockedCurves" | "hiddenCurves"> & {
+  marker: number;
+  previewMeshes: readonly TriMeshData[];
+  isStandalone: (id: string) => boolean;
+};
+export const EMPTY_WALL_OBSTACLES: readonly TriMeshData[] = [];
+
 export type WallHost = {
+  read: () => WallScope;
   busy: () => boolean;
   zh: boolean;
   commit: (patch:{sceneMeshes:TriMeshData[]; selectedMeshIds:string[]; selectedCurveIds:string[]}) => void;
 };
 
-export function wallPair(s: ExactScope, sweptId?:string) {
+export function wallPair(s: WallScope, sweptId?:string) {
   const id = sweptId ?? s.selection[0], [curveId] = s.curveSelection;
   if (s.registry || s.busy || s.mixed || s.extras || s.face || !id || !curveId || id === curveId ||
       s.selection.length !== (sweptId === undefined ? 1 : 0) || s.curveSelection.length !== 1 ||
+      !s.isStandalone(id) || !s.isStandalone(curveId) ||
       s.locked.includes(id) || s.hidden.includes(id) || s.deleted.includes(id) ||
       s.lockedCurves.includes(curveId) || s.hiddenCurves.includes(curveId)) return null;
 
@@ -30,10 +41,18 @@ export function wallPair(s: ExactScope, sweptId?:string) {
 
 // Share only the single-use panel ticket. This ordinary mesh edit neither
 // stages an exact registry nor acquires a worker or a kernel handle.
-export function previewWallHole(slot: ReturnType<typeof previewSlot>, read: () => ExactScope,
+export function sameWallLease(a: WallScope, b: WallScope) {
+  return a.session === b.session && a.revision === b.revision && a.marker === b.marker &&
+    a.meshes === b.meshes && a.curves === b.curves && a.previewMeshes === b.previewMeshes &&
+    a.selection === b.selection && a.curveSelection === b.curveSelection && a.layers === b.layers &&
+    a.locked === b.locked && a.hidden === b.hidden && a.deleted === b.deleted &&
+    a.lockedCurves === b.lockedCurves && a.hiddenCurves === b.hiddenCurves;
+}
+
+export function previewWallHole(slot: ReturnType<typeof previewSlot>,
     host: WallHost, log: (kind:"error"|"result", message:string) => void) {
-  const initial = read();
-  const {session, revision, meshes, curves, selection, curveSelection, layers} = initial;
+  const initial = host.read();
+  const {meshes} = initial;
   const start = !host.busy() && wallPair(initial);
   const replacement = start && boxWallOpening(start.wall, start.profile);
   if (!start || !replacement) return log("error", host.zh
@@ -41,10 +60,8 @@ export function previewWallHole(slot: ReturnType<typeof previewSlot>, read: () =
     : "MakeHole: preselect one axis-aligned box wall and a closed rectangle inside its face in an ordinary scene. Both objects and their layers must be visible and unlocked.");
 
   const current = () => {
-    const s = read();
-    if (host.busy() || session !== s.session || revision !== s.revision ||
-        selection !== s.selection || curveSelection !== s.curveSelection ||
-        meshes !== s.meshes || curves !== s.curves || layers !== s.layers) return false;
+    const s = host.read();
+    if (host.busy() || !sameWallLease(initial, s)) return false;
     const live = wallPair(s);
     return live?.wall === start.wall && live.profile === start.profile;
   };
