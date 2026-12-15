@@ -59,6 +59,7 @@ const BlueprintCanvas = lazy(() => import("./components/BlueprintCanvas"));
 const SelectionFilterBar = lazy(() => import("./components/SelectionFilterBar"));
 import { stopViewportToolKeys } from "./components/stopViewportToolKeys";
 import { sampleTrayObjectBrush, stageTrayMaterial, stageTrayObjectBrush, trayEditableMeshes } from "./app/sketchUpMaterial";
+import { NO_SKETCHUP_MATERIAL_IDS, useSketchUpMaterialView } from "./app/useSketchUpMaterialView";
 import type { TrayObjectBrush, TrayMaterialEdit } from "./app/sketchUpMaterial";
 import { armLocalComponent, armLocalComponentCreation, localComponentChoice, type LocalComponentCreationScope, type LocalComponentWorkspace } from "./app/localComponentPlacement";
 import type { LocalComponentMenu } from "./components/sketchUpTools/SketchupLocalComponents";
@@ -157,7 +158,8 @@ import {
   resizeMeshToDimensions,
 } from "./rhino/arch";
 import { useWallCutPreference, wallCutPreference } from "./rhino/wallCutPreference";
-import { useViewportInteractionProfile, viewportInteractionProfile } from "./rhino/interactionPreference";
+import { isCurrentViewportGesture, subscribeViewportInteractionTransition, useViewportInteractionProfile, viewportInteractionGeneration, viewportInteractionProfile } from "./rhino/interactionPreference";
+import { isWorkspaceProfileDraft, retireWorkspaceInteractionDraft } from "./rhino/workspaceInteractionDraft";
 import { superLineFaceSplitPreference, useSuperLineFaceSplitPreference } from "./rhino/superLineFaceSplitPreference";
 import {
   computeMeshStats,
@@ -3167,8 +3169,8 @@ export default function App() {
   const currentSketchUpMaterialIds = useCallback(():readonly string[] => {
     if (viewportInteractionProfile()!=="sketchup" || exactRegistry.current || groupEditCtxRef.current ||
         interactiveSessionRef.current || subObjectRef.current || nativeSubDSelectionRef.current.length ||
-        selectedCurveIdsRef.current.length || selectedLightIdRef.current || selectedAnnotationIdRef.current) return [];
-    return selectedMeshIdsRef.current;
+        selectedCurveIdsRef.current.length || selectedLightIdRef.current || selectedAnnotationIdRef.current) return NO_SKETCHUP_MATERIAL_IDS;
+    return selectedMeshIdsRef.current.length ? selectedMeshIdsRef.current : NO_SKETCHUP_MATERIAL_IDS;
   },[]);
   const stopSketchUpMaterialPick = useCallback(()=>{
     sketchUpMaterialPickLease.current=null;
@@ -3565,9 +3567,9 @@ export default function App() {
     rimPreference?:ReturnType<typeof superLineFaceSplitPreference>;
   }>();
   const cancelInteractiveSession = useCallback(
-    (message = "Command canceled.") => {
+    (message = "Command canceled.", preserveSelection=false) => {
       if (!interactiveSessionRef.current) return;
-      if (interactiveSessionRef.current.cellPostSelect) {
+      if (interactiveSessionRef.current.cellPostSelect && !preserveSelection) {
         selectedMeshIdsRef.current = []; setSelectedMeshIds([]);
         selectedCurveIdsRef.current = []; setSelectedCurveIds([]);
       }
@@ -5859,6 +5861,7 @@ export default function App() {
       if (ownsAiSession?.() === false) return;
       const spec: RhinoCommandSpec = parsed.spec;
       const name = spec.name;
+      const toolGeneration=viewportInteractionGeneration(), toolProfile=viewportInteractionProfile();
       if (["Copy","Delete","Group","AddToGroup","Block","Move","Rotate","Scale","Scale1D","Scale2D","Mirror","Twist",
            "Array","ArrayLinear","ArrayPolar","ChangeLayer","ChangeToCurrentLayer","SetMaterial"].includes(name) &&
           refuseRectangleLegacyEdit(name,[...selectedMeshIdsRef.current,...(subObjectRef.current?[subObjectRef.current.meshId]:[])])) return;
@@ -8408,6 +8411,13 @@ export default function App() {
         return;
       }
       if ((!parsed.hasExplicitArgs || polarPick || centerArcPick) && isInteractiveViewportCommand(name)) {
+        // Lazy command modules can load across a controls change before any
+        // picker exists to retire. Typed non-interactive commands are distinct.
+        const sketchPencil=name==="Line"&&(toolProfile==="sketchup"||viewportInteractionProfile()==="sketchup");
+        if(isWorkspaceProfileDraft({commandName:name,sketchPencil})&&!isCurrentViewportGesture(toolGeneration)){
+          log("info",rhinoOptionsRef.current.appearance.language==="zh-CN"?"操作习惯已切换，请重新启动待拾取工具。":"Controls changed. Start the picking tool again.");
+          return;
+        }
         const transformCommandNames = new Set(["Move", "Copy", "Rotate", "Scale", "Scale1D", "Scale2D", "Mirror", "ArrayLinear", "ArrayPolar", "Array"]);
         if (transformCommandNames.has(name)) {
           const targetIds = resolveSelected().map((m) => m.id);
@@ -12744,9 +12754,11 @@ export default function App() {
     // Loose-object transforms resolve IDs at release. A reopened file can
     // contain those same IDs; never authorize a drag against its new owners.
     const {session,revision}=documentStore;
+    const controls=viewportInteractionGeneration();
+    const sameControls=()=>isCurrentViewportGesture(controls);
     const loose=():false|undefined=>{
-      if(documentStore.session===session && documentStore.revision===revision) return;
-      log("error",lang==="zh-CN" ? "文档已变更，已取消操作轴变换。" : "Gumball cancelled: document changed.");
+      if(sameControls() && documentStore.session===session && documentStore.revision===revision) return;
+      log("error",lang==="zh-CN" ? "文档或操作习惯已变更，已取消操作轴变换。" : "Gumball cancelled: document or controls changed.");
       return false; // restore preview; undefined alone continues ordinary dispatch
     };
     if(!blockInstancesRef.current.length) return loose;
@@ -12760,10 +12772,13 @@ export default function App() {
     const selection=()=>[...selectedMeshIdsRef.current,...selectedCurveIdsRef.current];
     if (![...ids,...selection()].some(id=>blockObjectMapRef.current.has(id))) return loose;
     const start=context();
-    const guard=(finish?: (delta:GumballTransformDelta)=>boolean|undefined)=>guardBlockCopy(
-      ids,start,()=>groupEditCtxRef.current ? null : {...context(),ids:selection()},finish,()=>log("error",lang==="zh-CN"
-        ? "关联图块仅支持单个完整网格块的平移复制。未生成副本，请使用 Copy 命令。"
-        : "Linked blocks: only a single whole mesh block can be translation-copied here. Nothing copied. Use Copy instead."));
+    const guard=(finish?: (delta:GumballTransformDelta)=>boolean|undefined)=>{
+      const guarded=guardBlockCopy(ids,start,()=>groupEditCtxRef.current ? null : {...context(),ids:selection()},finish,
+        ()=>log("error",lang==="zh-CN"
+          ? "关联图块仅支持单个完整网格块的平移复制。未生成副本，请使用 Copy 命令。"
+          : "Linked blocks: only a single whole mesh block can be translation-copied here. Nothing copied. Use Copy instead."));
+      return (delta:GumballTransformDelta)=>sameControls()?guarded(delta):false;
+    };
     if (groupEditCtxRef.current) return guard();
     // A single picked member of a split block must not fall through to the loose mesh path.
     const owners=new Set(ids.map(id=>blockObjectMapRef.current.get(id)));
@@ -13896,17 +13911,29 @@ export default function App() {
     setDockTab(tab);
     setRightDockOpen(true);
   };
-  const sketchUpScope=sketchUpTrayVisible ? readSketchUpMaterialScope() : null;
-  const sketchUpSelections=sketchUpScope ? trayEditableMeshes(sketchUpScope,currentSketchUpMaterialIds()) : [];
-  const sketchUpMaterialTargetId=sketchUpSelections.length===1?sketchUpSelections[0].id:null;
-  const sketchUpMaterialPreview=sketchUpScope&&sketchUpMaterialTargetId
-    ? sampleTrayObjectBrush(sketchUpScope,sketchUpMaterialTargetId,lang==="zh-CN"):null;
-  const sketchUpMaterialTarget=sketchUpMaterialPreview&&sketchUpMaterialTargetId
-    ? {...sketchUpMaterialPreview,meshId:sketchUpMaterialTargetId}:null;
+  const sketchUpMaterialPanelVisible=sketchUpTrayVisible && sketchUpTrayOpenSections.materials &&
+    !sketchUpTrayClosedSections.includes("materials");
+  const sketchUpMaterialView=useSketchUpMaterialView({
+    visible:sketchUpMaterialPanelVisible,
+    ids:sketchUpMaterialPanelVisible ? currentSketchUpMaterialIds() : NO_SKETCHUP_MATERIAL_IDS,
+    zh:lang==="zh-CN",
+    ordinaryOwners:!blockInstancesRef.current.length && !subdCagesRef.current.size && !historyLinksRef.current.size,
+    session:documentStore.session,revision:documentStore.revision,
+    scene:sceneMeshesRef.current,arch:archPropsMapRef.current,layers:layersRef.current,
+    hidden:hiddenMeshIdsRef.current,locked:lockedMeshIdsRef.current,deleted:deletedMeshIdsRef.current,
+    readScope:readSketchUpMaterialScope,
+  });
   const sketchUpTrayLabel=lang==="zh-CN" ? "打开默认面板" : "Open Default Tray";
-  useLayoutEffect(() => {
-    if (interactionProfile!=="sketchup" && interactiveSessionRef.current?.sketchPencil) cancelInteractiveSession();
-  },[interactionProfile,cancelInteractiveSession]);
+  useLayoutEffect(()=>subscribeViewportInteractionTransition(()=>{
+    retireWorkspaceInteractionDraft({picker:interactiveSessionRef.current,painting:!!sketchUpObjectPaintLease.current,
+      sampling:!!sketchUpMaterialPickLease.current},{
+      picker:()=>cancelInteractiveSession(lang==="zh-CN"?"操作习惯已切换，待拾取工具已取消。":"Controls changed. Pending tool canceled.",true),
+      painting:stopSketchUpObjectPaint,sampling:stopSketchUpMaterialPick,
+    });
+    // Keep existing contexts open. In particular, a child selected within an
+    // edit may never become a loose selection because controls changed twice.
+    if(groupEditCtxRef.current)sketchupGroupEdit.current=true;
+  }),[cancelInteractiveSession,lang,stopSketchUpMaterialPick,stopSketchUpObjectPaint]);
   useLayoutEffect(() => {
     // Changing navigation in Options does not end an edit or convert a
     // child pick into a top-level selection. Once a context uses SketchUp,
@@ -14918,8 +14945,8 @@ export default function App() {
               focusOnMount={sketchUpTrayFocus} onClose={closeSketchUpTray} onAutoClose={()=>setSketchUpTrayOpen(false)}
               onEnvironmentChange={changeSketchUpEnvironment}
               material={{
-                selectedMaterial:sketchUpMaterialTarget,pickedMaterial:sketchUpPickedMaterial,
-                canApply:!!sketchUpSelections.length,picking:sketchUpMaterialPicking,
+                selectedMaterial:sketchUpMaterialView.selectedMaterial,pickedMaterial:sketchUpPickedMaterial,
+                canApply:sketchUpMaterialView.canApply,picking:sketchUpMaterialPicking,
                 onPickMaterial:beginSketchUpMaterialPick,onApply:applySketchUpMaterial,onEdit:editSketchUpMaterial,
                 objectPainting:sketchUpObjectPainting,onArmObjectPaint:beginSketchUpObjectPaint,onCancelObjectPaint:stopSketchUpObjectPaint,
               }}

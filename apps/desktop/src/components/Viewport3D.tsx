@@ -5,6 +5,8 @@ import { axisForKey, wantsSketchInferenceShift, wantsSketchReferenceKey, canLock
 import { findPencilAuthoredOccurrence, inferPencilReference, pointOnPencilReference, PENCIL_REFERENCE_COLOR, type PencilReferenceEdge } from "../viewport/sketchPencilReference";
 import { inferSketchPencilAxis, pencilAxisGridPoint, PENCIL_AXIS_COLORS, visibleSketchAxisPoint } from "../viewport/sketchPencilAxis";
 import { PointerOwner } from "../viewport/pointerOwner";
+import { isCurrentViewportGesture, subscribeViewportInteractionTransition, viewportInteractionGeneration, viewportInteractionProfile } from "../rhino/interactionPreference";
+import { createWorkspaceGroupClickSeries } from "../rhino/workspaceInteractionDraft";
 import { isFaceCopyGrip, type FaceCopyGripLease } from "../viewport/faceCopyGrip";
 import { surfaceExtrudeAxisMask, type SurfaceExtrudeAxis, type SurfaceExtrudeHost, type SurfaceExtrudeLease } from "../viewport/surfaceExtrude";
 import { canSketchPullReplace } from "../viewport/sketchKeys";
@@ -347,6 +349,7 @@ export interface Viewport3DProps {
 interface DownInfo {
   appearanceSample?: (id:string|null) => void;
   interactionProfile: InteractionProfile;
+  interactionGeneration:number;
   sessionAtDown: InteractiveSessionState | null;
   button: number;
   navigationDragged: boolean;
@@ -4582,12 +4585,14 @@ export default function Viewport3D({
     const wrap = canvasWrapRef.current;
     if (!wrap) return;
 
+    const groupClicks=createWorkspaceGroupClickSeries();
     const onContextMenu = (e: Event) => e.preventDefault();
 
     /* Q-22B: double-click enters/exits group & block edit mode. The
        closer of the picked mesh/curve wins; an empty-space double-click
        reports null so App can exit the active edit context. */
     const onDoubleClick = (e: MouseEvent) => {
+      if(sessionRef.current || !groupClicks.consume(viewportInteractionGeneration()))return;
       const pane = paneAtClient(e.clientX, e.clientY) ?? activePaneRef.current;
       const picked = pickMeshAndCurveAt(e.clientX, e.clientY, pane);
       const hitId =
@@ -4610,6 +4615,7 @@ export default function Viewport3D({
        see the gesture. */
     let refreshFrame = 0;
     let capturedProfile: InteractionProfile = "rhino";
+    let capturedGeneration=-1;
     const macOS = /^Mac/.test(window.navigator.platform);
     const onDownCapture = (e: PointerEvent) => {
       if(pointerOwner.mode!=="idle") return;
@@ -4617,7 +4623,8 @@ export default function Viewport3D({
       const pane = paneAtClient(e.clientX, e.clientY);
       if (pane) setActivePanePreset(pane);
       if (e.button === 1) e.preventDefault();
-      capturedProfile = interactionProfileRef.current;
+      capturedProfile=viewportInteractionProfile();
+      capturedGeneration=viewportInteractionGeneration();
       const canvas = rendererRef.current?.domElement;
       if (capturedProfile === "sketchup" && e.button === 0 && canvas && e.target === canvas)
         canvas.focus({ preventScroll: true });
@@ -4635,7 +4642,7 @@ export default function Viewport3D({
        OrbitControls), so a handle grab normally never reaches here;
        the dragging check below stays as a safety net. */
     const onDown = (e: PointerEvent) => {
-      if(pointerOwner.mode!=="idle") return;
+      if(pointerOwner.mode!=="idle" || !isCurrentViewportGesture(capturedGeneration)) return;
       const pane = paneAtClient(e.clientX, e.clientY) ?? activePaneRef.current;
       const rect = wrap.getBoundingClientRect();
       const interactiveAtDown =
@@ -4690,6 +4697,7 @@ export default function Viewport3D({
       downInfoRef.current = {
         appearanceSample,
         interactionProfile: capturedProfile,
+        interactionGeneration:capturedGeneration,
         sessionAtDown: sessionRef.current,
         button: e.button,
         navigationDragged: false,
@@ -5052,7 +5060,7 @@ export default function Viewport3D({
       setMarquee(null);
       if (cancelled) finishGripDrag();
       updateControlsEnabled();
-      if (!down || cancelled) return;
+      if (!down || cancelled || !isCurrentViewportGesture(down.interactionGeneration)) return;
 
       const dist = Math.hypot(e.clientX - down.startX, e.clientY - down.startY);
       const cb = callbacksRef.current;
@@ -5061,7 +5069,6 @@ export default function Viewport3D({
         const activeSession = sessionRef.current;
         const action = viewportRightAction(down, e, dist, down.sessionAtDown === activeSession);
         if (action === "menu" && !activeSession) {
-          if (down.interactionProfile !== interactionProfileRef.current) return;
           const sketchup = down.interactionProfile === "sketchup";
           const invoker = rendererRef.current?.domElement;
           cb.onOpenViewportMenu?.({
@@ -5189,6 +5196,7 @@ export default function Viewport3D({
       }
 
       if (dist < 5) {
+        if(!sessionRef.current)groupClicks.record(down.interactionGeneration);
         /* Left click pick: meshes AND curves; a closer curve hit wins.
            Reuse the pointerdown pick only for a stationary click at the
            exact same pixel with camera/records/locks/filter unchanged;
@@ -5367,6 +5375,28 @@ export default function Viewport3D({
     };
 
     wrap.addEventListener("contextmenu", onContextMenu);
+    const stopProfileTransition=subscribeViewportInteractionTransition(()=>{
+      // Release/number entry from the previous controls must not publish a
+      // Gumball transform, even while the same group or block remains open.
+      cancelGumballNumericInput();
+      if(pointerOwner.mode==="dragging"){
+        cancelHandleDrag();
+        pointerOwner.cancel("gumball");
+      }
+      pointerOwner.cancel("canvas");
+      groupClicks.retire();
+      downInfoRef.current=null;
+      ctrlDollyRef.current=null;
+      orbitingRef.current=false;
+      finishGripDrag(); // completed move samples were already committed
+      lastHoverPickRef.current=null;
+      cancelAnimationFrame(refreshFrame);
+      setMarquee(null);
+      setHoverSnap(null);
+      setHoverScreen(null);
+      clearPickMarker();
+      updateControlsEnabled();
+    });
     wrap.addEventListener("pointerleave", onLeave);
     wrap.addEventListener("mousedown", onMouseDownCapture, true);
     wrap.addEventListener("keydown", onAxisKey);
@@ -5387,6 +5417,7 @@ export default function Viewport3D({
       cancelAnimationFrame(refreshFrame);
       wrap.removeEventListener("contextmenu", onContextMenu);
       clearPencilDwell();
+      stopProfileTransition();
       wrap.removeEventListener("pointerleave", onLeave);
       wrap.removeEventListener("mousedown", onMouseDownCapture, true);
       wrap.removeEventListener("keydown", onAxisKey);
