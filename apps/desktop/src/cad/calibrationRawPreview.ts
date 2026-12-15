@@ -8,11 +8,12 @@ export type RawCadCalibrationEndpoint=Readonly<{
 }>;
 export type LengthBasis="drawing-dimension"|"site-measurement"|"verified-specification";
 export type CalibrationDraftSummary=Readonly<{rawLength:number;knownMetres:number}>;
-export type StagePreviewCalibration=(input:Readonly<{
+export type PreviewCalibrationRequest=Readonly<{
   source:SourceTag; endpoints:readonly [RawCadCalibrationEndpoint,RawCadCalibrationEndpoint];
   known:Readonly<{value:number;unit:MeasurementUnit;confirmedByUser:true;basis:LengthBasis;reference:string}>;
   mode:Readonly<{kind:"preserve-source-origin"}>;
-}>)=>{ok:false;reason:string}|{ok:true;metresPerRawUnit:number;evidence:CalibrationDraftSummary};
+}>;
+export type StagePreviewCalibration=(input:PreviewCalibrationRequest)=>{ok:false;reason:string}|{ok:true;metresPerRawUnit:number;evidence:CalibrationDraftSummary};
 
 const BYTES=4*1024*1024, MAX_LINES=12_000;
 export const LINES_PER_PAGE=1200, SIZE={width:800,height:440};
@@ -82,11 +83,11 @@ export function scanRawLines(text:string):readonly Line[]{
   return lines;
 }
 
-export async function readCalibrationSource(file:File):Promise<PreviewSource>{
+export async function readCalibrationSource(file:File, minimumLines=2):Promise<PreviewSource>{
   if(!/\.dxf$/i.test(file.name) || file.size>BYTES || !crypto.subtle) return refuse();
   const buffer=await file.arrayBuffer();
   const lines=scanRawLines(decodeDxfImport(new Uint8Array(buffer)));
-  if(lines.length<2) return refuse();
+  if(lines.length<minimumLines) return refuse();
   const sha256=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",buffer)),
     x=>x.toString(16).padStart(2,"0")).join("");
   return {name:file.name.replace(/[\x00-\x1f\x7f]/g,"").slice(0,160),
