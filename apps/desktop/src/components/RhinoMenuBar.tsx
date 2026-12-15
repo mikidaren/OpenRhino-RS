@@ -94,7 +94,13 @@ const MENUS: MenuSpec[] = [
       { en: "Export SketchUp (.skp)…", zh: "导出 SketchUp (.skp)…", action: "exportSkp", group: "export", hint: { en: "SketchUp 2021+ VFF (.skp) in inches. Exact B-Rep solids require TessellateExact=Yes.", zh: "导出 SketchUp 2021+ VFF (.skp)。精确实体需显式开启 TessellateExact=Yes。" } },
       { en: "Import DXF", zh: "导入 DXF", command: "ImportDXF", group: "import" },
       { en: "Import PLY", zh: "导入 PLY", command: "ImportPLY", group: "import" },
-      { en: "Import CAD (.dxf / .dwg)…", zh: "导入 CAD (.dxf / .dwg)…", action: "importCad", group: "import" },
+      {
+        en: "Import DXF / Check DWG…", zh: "导入 DXF / 检查 DWG…", action: "importCad", group: "import",
+        scopeNote: {
+          en: "Default: DWG header only. Save as ASCII DXF to import geometry.",
+          zh: "默认只检查 DWG 文件头。另存为 ASCII DXF 后可导入几何。",
+        },
+      },
       { en: "Import SketchUp (.skp)…", zh: "导入 SketchUp (.skp)…", action: "importSkp", group: "import", hint: { en: "SketchUp 3–2025 (.skp) meshes, loose edges and tags converted to metres", zh: "导入 SketchUp 3–2025 (.skp) 网格、独立边线与图层并换算为米" } },
       {
         en: "DXF · Selection only", zh: "DXF · 仅选中", action: "exportSelectedCad", group: "export",

@@ -2,7 +2,7 @@ import { packNative } from "./nativeTransfer";
 // Private experiment. Match the npm 8.4.0 checksums in the distribution notice.
 import init from "three/examples/jsm/libs/rhino3dm/rhino3dm.module.js";
 import wasm from "three/examples/jsm/libs/rhino3dm/rhino3dm.wasm?url";
-import { readCompleteNative3dm } from "./nativeExchange";
+import { readImportableNative3dm } from "./nativeExchange";
 
 self.onmessage = async ({data}:MessageEvent<Uint8Array>) => {
   try {
@@ -14,7 +14,7 @@ self.onmessage = async ({data}:MessageEvent<Uint8Array>) => {
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
     if (Array.from(hash,b=>b.toString(16).padStart(2,"0")).join("") !== "6b2db3e30f39828d53aedcd8d55def981c2ad438747cc2cacd6a2f2d0f77acfc")
       throw Error("Unexpected WASM version");
-    const plan = readCompleteNative3dm(await init({wasmBinary:new Uint8Array(bytes)}),data);
+    const plan = readImportableNative3dm(await init({wasmBinary:new Uint8Array(bytes)}),data,true);
     const packed = packNative(plan);
     self.postMessage({plan:packed.plan}, {transfer:packed.transfer});
   } catch(e) {

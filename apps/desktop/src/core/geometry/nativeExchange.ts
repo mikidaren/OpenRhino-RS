@@ -28,7 +28,8 @@ export interface Native3dmAPI {
 }
 
 type Batch = {meshes:TriMeshData[]; curves:CurveData[]};
-type Report = {skipped: {index:number; id:string; type:string; reason:string}[]; metresPerUnit:number};
+type Report = {skipped: {index:number; id:string; type:string; reason:string; safeToOmit:boolean}[]; metresPerUnit:number};
+class UnmappedRow extends Error {}
 export type Native3dmPlan = Report & (
   | {status:"empty"}
   | {status:"complete"|"partial"; candidate:Batch}
@@ -91,17 +92,24 @@ export function planNative3dm(api:Native3dmAPI, bytes:Uint8Array):Native3dmPlan 
             type=g instanceof api.SubD?"SubD":g instanceof api.NurbsCurve?"NurbsCurve":
               g instanceof api.NurbsSurface?"NurbsSurface":g.constructor.name;
             if(attrs.isInstanceDefinitionObject)throw Error("Definition member, not a placed object");
+            if(!attrs.visible || attrs.mode.value===1 || attrs.activeSpace.value!==1)
+              throw new UnmappedRow("Hidden or outside model space");
             if(!(g instanceof api.LineCurve || g instanceof api.PolylineCurve || g instanceof api.Mesh))
-              throw Error("No editable mapping");
-            if(!attrs.visible || attrs.mode.value!==0 || attrs.activeSpace.value!==1 || attrs.materialIndex>=0)
-              throw Error("Hidden, locked, page or material assignment");
+              throw new UnmappedRow("No editable mapping");
+            if(attrs.mode.value!==0 || attrs.materialIndex>=0)
+              throw Error("Locked or material assignment");
             if(!g.isValid || !id || /^0{8}(-0{4}){3}-0{12}$/.test(id) || seen.has(id))
               throw Error("Invalid geometry or missing/duplicate UUID");
             const layerHandle=layers.findIndex(attrs.layerIndex);
             if(!layerHandle)throw Error("Missing layer");
             const layer=owned(layerHandle,l=>{
-              if(!l.visible || l.locked || l.renderMaterialIndex>=0 || l.parentLayerId!=="00000000-0000-0000-0000-000000000000")
-                throw Error("Hidden, locked, nested or material layer");
+              // Don't resolve leaf visibility alone: an apparently visible
+              // child may inherit a hidden ancestor. Nested rows stay excluded.
+              if(!l.visible) throw new UnmappedRow("Hidden layer");
+              if(l.parentLayerId!=="00000000-0000-0000-0000-000000000000")
+                throw new UnmappedRow("Nested layer (not imported)");
+              if(l.locked || l.renderMaterialIndex>=0)
+                throw Error("Locked or material layer");
               return l.fullPath||l.name;
             });
             if(!layer)throw Error("Unnamed layer");
@@ -143,7 +151,7 @@ export function planNative3dm(api:Native3dmAPI, bytes:Uint8Array):Native3dmPlan 
             }
             seen.add(id);
           })));
-        } catch(e){skipped.push({index,id,type,reason:e instanceof Error?e.message:String(e)})}
+        } catch(e){skipped.push({index,id,type,safeToOmit:e instanceof UnmappedRow,reason:e instanceof Error?e.message:String(e)})}
       }
     }));
     const report={metresPerUnit:scale,skipped};
@@ -151,15 +159,24 @@ export function planNative3dm(api:Native3dmAPI, bytes:Uint8Array):Native3dmPlan 
   });
 }
 
-/** The import boundary never exposes a partial geometry batch. */
-export function readCompleteNative3dm(api:Native3dmAPI, bytes:Uint8Array) {
+/** Only known visibility and representation exclusions may reach UI confirmation. */
+export function readImportableNative3dm(api:Native3dmAPI, bytes:Uint8Array, allowPartial = false) {
   const plan=planNative3dm(api,bytes);
-  if(plan.status!=="complete"){
+  if(plan.status==="empty" || (plan.status==="partial" &&
+      (!allowPartial || plan.skipped.some(row=>!row.safeToOmit)))){
     if(!plan.skipped.length)throw Error("No editable geometry");
-    const details=plan.skipped.slice(0,5).map(({index,type,reason})=>
+    const blockers=allowPartial?plan.skipped.filter(row=>!row.safeToOmit):plan.skipped;
+    const relevant=blockers.length?blockers:plan.skipped;
+    const details=relevant.slice(0,allowPartial?1:5).map(({index,type,reason})=>
       `#${index+1} ${type}: ${reason}`);
-    const more=plan.skipped.length-details.length;
-    throw Error("Unsupported objects: "+details.join("; ")+(more?`; +${more} more`:""));
+    const more=relevant.length-details.length;
+    const prefix=allowPartial?`Skipped ${plan.skipped.length} source object(s); `:"Unsupported objects: ";
+    throw Error(prefix+details.join("; ")+(more?`; +${more} more`:""));
   }
   return plan;
+}
+
+/** Strict consumer, for callers needing a full import. */
+export function readCompleteNative3dm(api:Native3dmAPI, bytes:Uint8Array) {
+  return readImportableNative3dm(api,bytes);
 }

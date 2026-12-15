@@ -261,6 +261,7 @@ import { surfaceExtrusionArgs } from "./rhino/surfaceExtrusionArgs";
 import { createPushPullTextIntent, readPushPullInput } from "./app/rhino/pushPullInput";
 import { explicitExtrusionHeight } from "./rhino/extrusionDistance";
 import { whatCurveLabel } from "./rhino/circularSamples";
+import { explicitDistance } from "./rhino/distanceExplicit";
 import { explicitScale1D } from "./rhino/scale1dExplicit";
 import { t } from "./i18n";
 import type { AppLanguage } from "./i18n";
@@ -4695,7 +4696,7 @@ export default function App() {
                   throw Error("Document changed or editing active");
               };
               check();
-              const { readNative } = await import("./app/readNative");
+              const { readNative, summarizeNative3dmSkips } = await import("./app/readNative");
               const plan = await readNative(new Uint8Array(await file.arrayBuffer()));
               check();
               const { meshes, curves } = plan.candidate;
@@ -4717,10 +4718,13 @@ export default function App() {
                 }
                 if (!current) layers.push({name,color:[170,175,182]});
               }
+              const omissions = plan.skipped.length ?
+                `Skipped ${plan.skipped.length} source object(s) / 跳过 ${plan.skipped.length} 个源对象：${summarizeNative3dmSkips(plan.skipped)}` : "";
               if (!window.confirm("Rhino 3DM · Line, Polyline and Mesh only / 仅导入直线、折线、网格与图层名称。"+
                   "\nMesh: "+meshes.length+" · Line/Polyline: "+curves.length+" · Scale to metres: "+plan.metresPerUnit+
                   "\nQuads triangulated, normals rebuilt. No appearance, metadata or view settings. Add to this project?"+
-                  "\n四边面转三角面，重算法线；不含外观、元数据或视图。确认添加？")) {
+                  "\n四边面转三角面，重算法线；不含外观、元数据或视图。确认添加？"+
+                  (omissions ? "\n\n"+omissions : ""))) {
                 log("info","Native 3DM: cancelled.");
                 return true;
               }
@@ -4731,6 +4735,7 @@ export default function App() {
               if (selectedMeshIdsRef.current !== arrival.selectedMeshIds)
                 throw Error("Document did not accept the import");
               finishImport(arrival);
+              if (omissions) log("info",`Native 3DM: ${omissions}`);
               const count = arrival.selectedMeshIds.length + arrival.selectedCurveIds.length;
               log("result",`Native 3DM: added ${meshes.length} mesh(es), ${curves.length} curve(s), ${names.size} layer(s) used. SelLast: ${count} selectable imported objects.`);
             } catch (e) {
@@ -9470,23 +9475,14 @@ export default function App() {
       }
 
       if (name === "Distance") {
-        const targets = resolveSelected();
-        let a: Pt = [0, 0, 0];
-        let b: Pt;
-        let label: string;
-        if (targets.length >= 2) {
-          a = computeMeshStats(targets[0] as TriMeshData).center;
-          b = computeMeshStats(targets[1] as TriMeshData).center;
-          label = `${(targets[0] as TriMeshData).name} ↔ ${(targets[1] as TriMeshData).name} (centers)`;
-        } else if (targets.length === 1) {
-          b = computeMeshStats(targets[0] as TriMeshData).center;
-          label = `origin ↔ ${(targets[0] as TriMeshData).name} (center)`;
-        } else {
-          b = cursorPos;
-          label = "origin ↔ cursor (CPlane)";
+        const measurement=explicitDistance(parsed.rawArgs);
+        if (!measurement) {
+          log("error", "Distance: use From=x,y,z To=x,y,z, or run Distance on its own and pick two points.");
+          return;
         }
-        const dist = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-        log("result", `Distance ${label}: ${formatMeasurement(dist, 1, rhinoOptionsRef.current.units)} — ${formatCoordinateTriple(a, rhinoOptionsRef.current.units)} → ${formatCoordinateTriple(b, rhinoOptionsRef.current.units)}`);
+        const {from,to,length}=measurement;
+        const units=rhinoOptionsRef.current.units;
+        log("result", `Distance: ${formatMeasurement(length, 1, units)} — ${formatCoordinateTriple(from, units)} → ${formatCoordinateTriple(to, units)}`);
         return;
       }
 
