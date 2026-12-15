@@ -1,0 +1,94 @@
+name: SKP-RUST-02 version-only validation
+on:
+  push:
+    branches: [astra/skp-rust-02-cloud-validation]
+permissions:
+  contents: read
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Version red green
+        shell: bash
+        run: |
+          set -euo pipefail
+          f=crates/tomo-skp/src/lib.rs
+          cp "$f" /tmp/fixed.rs
+          git show 04ec69a5be614233d33ff1193f491ca343d36a30:"$f" > "$f"
+          set +e
+          cargo test -p tomo-skp version_metadata_uses_structured_decoder_and_bounded_header -- --nocapture 2>&1 | tee /tmp/red.log
+          red=${PIPESTATUS[0]}
+          set -e
+          cp /tmp/fixed.rs "$f"
+          echo "RED_EXIT=$red"
+          test "$red" -ne 0
+          grep -F 'test tests::version_metadata_uses_structured_decoder_and_bounded_header ... FAILED' /tmp/red.log
+          cargo test -p tomo-skp version_metadata_uses_structured_decoder_and_bounded_header -- --nocapture
+      - name: Download pinned official fixtures
+        if: always()
+        run: |
+          mkdir -p /tmp/version-fixtures
+          ROOT='https://raw.githubusercontent.com/SketchUp/testup-2/8d9c2acdb0d4a46f5e2cddc60a2fc4a0f67a09bd/tests/SketchUp%20Ruby%20API'
+          curl -fL --retry 3 "$ROOT/TC_Sketchup_Skp/2021.skp" -o /tmp/version-fixtures/2021.skp
+          curl -fL --retry 3 "$ROOT/TC_Sketchup_Model/2021_lc.skp" -o /tmp/version-fixtures/2021_lc.skp
+          sha256sum /tmp/version-fixtures/*.skp
+      - name: Compare complete native payloads before and after
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p crates/tomo-skp/examples
+          cat > crates/tomo-skp/examples/version_probe.rs <<'RS'
+          use tomo_skp::*;
+          fn main() {
+              let stage = std::env::args().nth(1).unwrap();
+              let layer = SkpLayerInfo { name: "Visible".into(), color: [1,2,3], visible: true };
+              let hidden = SkpLayerInfo { name: "Hidden".into(), color: [4,5,6], visible: false };
+              let curve = |name: &str, tag: &str, x: f64| SkpCurveOut {
+                  id: name.into(), name: name.into(), layer: tag.into(), color: [0,0,0],
+                  points: vec![[x,2.,3.],[x+1.,2.,3.]], closed: false,
+              };
+              if stage == "before" {
+                  let data = export_skp_bytes(&[], &[curve("a","Visible",1.),curve("b","Hidden",10.)], &[layer,hidden], &SkpExportOptions::default()).unwrap();
+                  std::fs::write("/tmp/version-fixtures/synthetic.skp", data).unwrap();
+              }
+              for name in ["2021", "2021_lc", "synthetic"] {
+                  let bytes = std::fs::read(format!("/tmp/version-fixtures/{name}.skp")).unwrap();
+                  let inspect = inspect_skp_bytes(&bytes).unwrap();
+                  let mut payloads = Vec::new();
+                  for include_hidden_layers in [false,true] {
+                      let opts=SkpImportOptions {include_hidden_layers,..Default::default()};
+                      payloads.push(import_skp_bytes(&bytes,&opts).unwrap());
+                  }
+                  let output=serde_json::json!({"inspect":inspect,"imports":payloads});
+                  std::fs::write(format!("/tmp/version-fixtures/{name}.{stage}.json"),serde_json::to_vec(&output).unwrap()).unwrap();
+              }
+          }
+          RS
+          f=crates/tomo-skp/src/lib.rs
+          cp "$f" /tmp/version-fixed.rs
+          trap 'cp /tmp/version-fixed.rs "$f"' EXIT
+          git show f6e2ce33e0040a3137ffad910258021c674f7f64:"$f" > "$f"
+          cargo run -p tomo-skp --example version_probe -- before
+          cp /tmp/version-fixed.rs "$f"
+          cargo run -p tomo-skp --example version_probe -- after
+          python - <<'PY'
+          import json, pathlib
+          root=pathlib.Path('/tmp/version-fixtures')
+          for name, expected in [('2021','{21.0.394}'),('2021_lc','{21.0.0}'),('synthetic','{25.0.571}')]:
+              a,b=[json.loads((root/f'{name}.{stage}.json').read_text()) for stage in ['before','after']]
+              print('VERSION',name,repr(a['inspect']['version']),'->',repr(b['inspect']['version']),flush=True)
+              assert b['inspect']['version']==expected
+              a['inspect'].pop('version');b['inspect'].pop('version')
+              for old,new in zip(a['imports'],b['imports']):
+                  assert new['version']==expected
+                  old.pop('version');new.pop('version')
+                  print('PAYLOAD',name,'meshes',len(new['meshes']),'curves',len(new['curves']),'equal',old==new,flush=True)
+                  assert old==new
+              assert a==b
+          PY
