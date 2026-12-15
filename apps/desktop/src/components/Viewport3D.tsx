@@ -4129,6 +4129,13 @@ export default function Viewport3D({
   /* ================================================================== */
   /* Camera preset / layout / fit signals                              */
   /* ================================================================== */
+  useLayoutEffect(() => {
+    // The pressed handle is solved against the camera and pane at pointer-down.
+    // A view change invalidates that gesture, not the original geometry.
+    if (pointerOwner.mode === "dragging") cancelHandleDrag();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cameraPreset, viewportLayout]);
+
   useEffect(() => {
     setActivePanePreset(cameraPreset);
     const pane = panesRef.current.get(cameraPreset);

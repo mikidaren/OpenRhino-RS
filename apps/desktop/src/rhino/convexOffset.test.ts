@@ -1,6 +1,7 @@
 import {expect,it} from "vitest";
 import type {CurveData} from "../types/blueprint";
 import {planarOffset} from "./openOffset";
+import {createCurvePrimitive} from "../core/geometry/localOps";
 
 function ring(...xy:[number,number][]): CurveData {
   return {kind:"Polyline",closed:true,points:xy.map(([x,y])=>({x,y,z:7}))};
@@ -34,8 +35,30 @@ it("refuses collapse and past-inradius flips, including both axes reversed",()=>
 });
 it("rejects concavity, collinear edges, crossings, non-polyline and non-horizontal inputs",()=>{
   const tilted=ring([0,0],[1,0],[1,1],[0,1]);tilted.points[2]!.z=8;
-  const bad:CurveData[]=[tilted,{...rect,kind:"Rectangle"},{...rect,kind:"Circle"},
+  const bad:CurveData[]=[tilted,{...rect,kind:"Circle"},
     ring([0,0],[4,0],[2,1],[4,2],[0,2]),ring([0,0],[1,0],[4,0],[4,2],[0,2]),
     ring([0,0],[4,2],[0,2],[4,0])];
   for(const source of bad)expect(()=>planarOffset(source,".25m")).toThrow();
+});
+
+it("offsets a native closed Rectangle on either side without altering its four source points",()=>{
+  const source=createCurvePrimitive("rectangle",{width:6,height:4,center:[3,2,7]});
+  expect(source.kind).toBe("Rectangle");
+  const original=structuredClone(source);
+  const inset=planarOffset(source,"Distance=250mm");
+  const outset=planarOffset(source,"-250","mm");
+  expect([inset.ring,outset.ring]).toEqual(["CCW, inward","CCW, outward"]);
+  expect([area(inset.curve),area(outset.curve)]).toEqual([19.25,29.25]);
+  expect(inset.curve.points.every(p=>p.z===7)).toBe(true);
+  expect(planarOffset({...source,points:[...source.points,source.points[0]!]},"250mm").curve.points).toEqual(inset.curve.points);
+  expect(source).toEqual(original);
+});
+
+it("does not accept a Rectangle tag instead of a closed, convex, horizontal four-corner shape",()=>{
+  const source:CurveData={...rect,kind:"Rectangle"};
+  expect(()=>planarOffset(source,"1.1m")).toThrow();
+  for(const shape of [{...source,closed:false},{...source,points:source.points.slice(1)},
+    {...source,points:[source.points[0]!,source.points[2]!,source.points[1]!,source.points[3]!]},
+    {...source,points:source.points.map((p,i)=>({...p,z:p.z+Number(i===2)}))}])
+    expect(()=>planarOffset(shape,".25m")).toThrow();
 });

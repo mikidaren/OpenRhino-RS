@@ -317,7 +317,7 @@ import {
   MESH_COLORS,
   PRIMITIVE_KINDS,
 } from "./app/constants";
-import { namedTranslation } from "./rhino/namedTranslation";
+import { copyTranslationUsage, explicitCopyTranslation, namedTranslation } from "./rhino/namedTranslation";
 import {
   clone,
   collectArgPoints,
@@ -8106,9 +8106,10 @@ export default function App() {
         switch (name) {
           case "Move":
           case "Copy": {
-            const named = namedTranslation(parsed.rawArgs);
+            const named = name==="Copy" ? explicitCopyTranslation(parsed.rawArgs) : namedTranslation(parsed.rawArgs);
             if (named === null) {
-              log("error", name + ": expected Delta=x,y,z (m by default; mm, cm, m, ft, in allowed).");
+              log("error", name==="Copy" ? copyTranslationUsage(rhinoOptionsRef.current.appearance.language==="zh-CN")
+                : name + ": expected Delta=x,y,z (m by default; mm, cm, m, ft, in allowed).");
               return;
             }
             const delta = named ?? vec(["Delta", "Offset", "Vector", "Step"], [10, 0, 0]);
@@ -11777,6 +11778,10 @@ export default function App() {
       if (segments.length>1) for(const segment of segments) {
         const transform=resolveCommandInput(segment,aliases);
         const name=transform?.spec.name;
+        if (transform && name==="Copy" && !explicitCopyTranslation(transform.rawArgs)) {
+          log("error",copyTranslationUsage(rhinoOptionsRef.current.appearance.language==="zh-CN"));
+          return;
+        }
         if (transform && (name==="Scale" || name==="Rotate") && !explicitScaleRotate(name,transform.rawArgs)) {
           log("error",scaleRotateUsage(name,rhinoOptionsRef.current.appearance.language==="zh-CN"));
           return;
