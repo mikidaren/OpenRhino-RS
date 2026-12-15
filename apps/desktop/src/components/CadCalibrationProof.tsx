@@ -56,7 +56,7 @@ export function CadCalibrationProof({stage,pending,zh=false}:{stage:StagePreview
     if(!matrix) return;
     const cssScale=Math.hypot(matrix.a,matrix.b);
     if(!(cssScale>0) || !Number.isFinite(cssScale)) return;
-    const hit=view.pick(x,y,Math.min(25,9/cssScale));
+    const hit=view.pick(x,y,9/cssScale);
     if(!hit.ok){
       setStatus(hit.reason==="ambiguity" ? t("端点在俯视图中过近或重叠，无法确定。","Ambiguous pick: endpoints are too close or overlap in Top view.")
         : hit.reason==="off-page" ? t("此端点未显示在当前页。","This endpoint is not displayed on the current page.")
@@ -119,7 +119,7 @@ export function CadCalibrationProof({stage,pending,zh=false}:{stage:StagePreview
         <path d={path} fill="none" stroke="#182a34" strokeWidth={1.4}/>{marks}
       </svg>
       <div><button disabled={page===0} onClick={()=>setPage(page-1)}>{t("上一页","Previous preview page")}</button>
-        {" "}{view.lines.length} / {file.lines.length} {t("可选直线","eligible LINEs displayed")}{" "}
+        {" "}{view.lines.length} {t("已显示","displayed")} / {file.lines.length} {t("可选直线","eligible LINEs")}{" "}
         <button disabled={(page+1)*LINES_PER_PAGE>=file.lines.length} onClick={()=>setPage(page+1)}>{t("下一页","Next preview page")}</button>
       </div>
       <div style={panel}>
