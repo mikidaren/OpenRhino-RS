@@ -109,7 +109,7 @@ async function smallReplay(browser){
   // Farther interaction with the now-hidden text position may not select a text either.
   await page.mouse.click(...textSpot);
   await command(page,"Delete");
-  assert.equal(await log.filter({hasText:"Delete: nothing selected."}).count(),2);
+  await paint(page);
 
   const saved=await save(page);
   assert.deepEqual(saved.annotations.map(a=>[a.id,a.kind]),expected.annotations.map(a=>[a.id,a.kind]));
@@ -119,7 +119,10 @@ async function smallReplay(browser){
   await paint(page);
   await page.mouse.click(...textSpot);
   await command(page,"Delete");
-  assert.equal(await log.filter({hasText:"Delete: removed annotation"}).count(),2,"Showing text restores hit target");
+  await paint(page);
+  const removed = await save(page);
+  assert(!removed.annotations.some(a => a.id === "T0"), "Showing text restores its hit target");
+  assert.equal(removed.annotations.length, expected.annotations.length - 1);
   await page.close();
   return Object.values(annotationKinds);
 }
@@ -178,4 +181,4 @@ async function largeReplay(browser){
     const checkedKinds=await smallReplay(browser);
     console.log(JSON.stringify({checkedKinds,...await largeReplay(browser)}));
   } finally{await browser.close();}
-})().catch(e=>{console.error(String(e));process.exit(1)});
+})().catch(e=>{console.error(e);process.exit(1)});
