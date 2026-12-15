@@ -114,6 +114,7 @@ import {
 } from "../viewport/materials";
 import type { CurveRecord, MeshRecord } from "../viewport/materials";
 import { CurveDisplayPrefix, type CurveDisplayInput } from "../viewport/curveDisplayPrefix";
+import { certifyIdleCurveIds, idleCurveSelectionStamp } from "../viewport/idleCurveSelection";
 import { buildSceneLightsGroup } from "../viewport/lights";
 import type { SceneLight } from "../viewport/lights";
 import type { UvMappingMode } from "../viewport/uvMapping";
@@ -519,7 +520,7 @@ export default function Viewport3D({
   const panesRef = useRef<Map<CameraPreset, PaneState>>(new Map());
   const updateMeshSelection = useRef<ReturnType<typeof selectionUpdater>>(() => {});
   const updateCurveSelection = useRef<ReturnType<typeof selectionUpdater>>(() => {});
-  const idleLineScene = useRef(false);
+  const appliedIdleCurveSelection = useRef<readonly string[]>();
   const idleMeshIds = useRef<ReadonlySet<string>>();
   const recordsRef = useRef<MeshRecord[]>([]);
   const rectangleHitReceipts=useRef(createRectangleRegionPickReceipts<THREE.Mesh>());
@@ -3201,20 +3202,19 @@ export default function Viewport3D({
       // One selected mesh among ordinary opaque Shaded meshes. orbitEdge excludes anchored,
       // preview, locked and preset-material meshes. Selection changes invalidate
       // via the React effect; canvas capture wakes hover even over a handle.
-      const settledGumball =
-        gumball.root.visible && !gumball.dragging && !gumballCenterDragRef.current &&
+      const settledHandles = !gumball.dragging && !gumballCenterDragRef.current &&
         !gumballNumericRef.current && !subObjectDragRef.current.edit && !faceMask.current;
-      const idleSelection = settledGumball && selectedRef.current.length === 1 &&
+      const idleSelection = gumball.root.visible && settledHandles && selectedRef.current.length === 1 &&
         idleMeshIds.current?.has(selectedRef.current[0]) && !curveRecordsRef.current.length;
-      // The same input, camera and React invalidations apply to one selected
-      // standalone line. Keep multi-selection and any live preview drawing.
-      const idleLine = settledGumball && idleLineScene.current && !selectedRef.current.length &&
-        selectedCurveRef.current.length === 1 && !previewGroupRef.current?.children.length &&
-        previewFrame.current === null;
+      // Curve count is not activity. Reuse a settled frame only when this
+      // exact, already-painted standalone Line/Arc selection was certified.
+      const idleCurves = settledHandles && !selectedRef.current.length &&
+        appliedIdleCurveSelection.current === selectedCurveRef.current &&
+        !previewGroupRef.current?.children.length && previewFrame.current === null;
       const frame = quadFrames.take(now, live || (layoutRef.current !== "4view" && (
         (displayModeRef.current !== "shaded" && displayModeRef.current !== "wireframe") ||
         !active || active.preset !== cameraPresetRef.current || (!!selectedRef.current.length && !idleSelection) ||
-        (!!selectedCurveRef.current.length && !idleLine) || !!selectedLightIdRef.current || !!selectedAnnotationIdRef.current ||
+        (!!selectedCurveRef.current.length && !idleCurves) || !!selectedLightIdRef.current || !!selectedAnnotationIdRef.current ||
         !!auxDragRef.current || !!gumballSnapshotRef.current || !!subObjectRef.current || !!pointsOnRef.current ||
         !cameraSettled(active.camera) // Pointer events already invalidate the preserved frame in quadFrames.listen.
       )));
@@ -3407,7 +3407,7 @@ export default function Viewport3D({
       keyLightRef.current = null;
       syncSizesRef.current = null;
       recordsRef.current = [];
-      idleLineScene.current = false;
+      appliedIdleCurveSelection.current = undefined;
       idleMeshIds.current = undefined;
       curveRecordsRef.current = [];
       pickCurvesRef.current = [];
@@ -3502,14 +3502,11 @@ export default function Viewport3D({
     const meshes: TriMeshData[] = [...(result?.meshes ?? []), ...extraMeshes];
     const curves: CurveData[] = [...(result?.curves ?? []), ...extraCurves];
     const visibleCurves: CurveDisplayInput[] = [];
-    let onlyLines = !!standaloneScene && !meshes.length && !result?.curves.length && !!curves.length;
     curves.forEach((curve, curveIndex) => {
       if (!curve.points || curve.points.length < 2) return;
       const curveId = curve.id || "curve_" + curveIndex;
       if (hiddenCurves.has(curveId)) return;
       const isLockedCurve = lockedCurves.has(curveId);
-      if (isLockedCurve || curve.kind !== "Line" || curve.closed || curve.bakeSource ||
-          curve.points.length !== 2 || !curve.id) onlyLines = false;
       visibleCurves.push({
         standalone: !!standaloneScene && extraCurves[curveIndex - (result?.curves.length ?? 0)] === curve,
         curve,curveIndex,isLockedCurve,
@@ -3566,7 +3563,9 @@ export default function Viewport3D({
 
     if (faceMask.current) cancelFaceDrag();
     recordsRef.current = records;
-    idleLineScene.current = onlyLines && curveRecords.length === curves.length;
+    const idleCurveIds = standaloneScene && !meshes.length && !result?.curves.length &&
+      visibleCurves.length === curves.length && curveRecords.length === curves.length
+      ? certifyIdleCurveIds(visibleCurves) : undefined;
     idleMeshIds.current = idleIds;
     // Only the simple static model used by the orbit-edge pass is certified:
     // no authored/exact/preview mix, extra lights, anchored or edited meshes.
@@ -3575,7 +3574,11 @@ export default function Viewport3D({
     curveRecordsRef.current = curveRecords;
     pickCurvesRef.current = pickCurves;
     updateMeshSelection.current = selectionUpdater(records);
-    updateCurveSelection.current = selectionUpdater(curveRecords);
+    const paintCurveSelection = selectionUpdater(curveRecords);
+    updateCurveSelection.current = ids => {
+      paintCurveSelection(ids);
+      appliedIdleCurveSelection.current = idleCurveSelectionStamp(idleCurveIds, ids);
+    };
     updateMeshSelection.current(selectedRef.current);
     updateCurveSelection.current(selectedCurveRef.current);
     /* Fresh materials must inherit the live section cut immediately. */
