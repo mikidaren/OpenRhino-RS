@@ -9,6 +9,7 @@ interface ImportMetaEnv {
   readonly BASE_URL: string;
   readonly VITE_COMMUNITY_DWG_LINES?: string;
   readonly VITE_RETAINED_DXF_LINES?: string;
+  readonly VITE_TOMO3D_CAD_DISPLAY_PILOT?: string;
 }
 
 interface ImportMeta {
