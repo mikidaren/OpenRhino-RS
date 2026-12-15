@@ -68,6 +68,7 @@ differences rather than forcing identical triangulation.
   [strict UI replay](https://github.com/mikidaren/OpenRhino-RS/actions/runs/49481411916/job/152325557628).
   Prior #522 [version tests](https://github.com/mikidaren/OpenRhino-RS/actions/runs/49481299485/job/152325184131).
   New 03 [native ancestor](https://github.com/mikidaren/OpenRhino-RS/actions/runs/49482813744/job/152330238106),
+  03 [mixed faces](https://github.com/mikidaren/OpenRhino-RS/actions/runs/49483361486/job/152332055253),
   04 [native mirror/precision](https://github.com/mikidaren/OpenRhino-RS/actions/runs/49482979659/job/152330788698),
   05 [native format](https://github.com/mikidaren/OpenRhino-RS/actions/runs/49483178217/job/152331446155).
   No new browser result is inferred from 03–05.
